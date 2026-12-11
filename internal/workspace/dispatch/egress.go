@@ -243,7 +243,8 @@ func (d *Dispatcher) Egress(stream workspacepb.WorkspaceService_EgressServer) (e
 }
 
 // egressLimit is the requests out w may have at once: egressPerWorkspace
-// for each workspace it may hold, within minEgress and maxEgress.
+// for each workspace it may hold, within minEgress and maxEgress. Its Link
+// calls in flight take the same bound, counted apart.
 func (w *worker) egressLimit() int {
 	return min(max(w.capacity*egressPerWorkspace, minEgress), maxEgress)
 }

@@ -4942,7 +4942,7 @@ A local worker (`workspace.mode: local` or `local+remote`) runs every principal'
 - a sign-in gate is configured (any number of users sign in through it), or
 - there is more than one credential: the legacy `LOOMCYCLE_AUTH_TOKEN`, each config principal whose token is set, and the live operator tokens in the store, which only the boot can count.
 
-`workspace.local_shared: true` accepts it: every principal then shares the runtime user's reach, and `loomcycle doctor` says so and names the reason. `local_shared` with a mode that starts no local worker is refused. On a shared install run commands on `container`-engine workers instead (`mode: remote`). A token minted at run time is counted at the next boot.
+`workspace.local_shared: true` accepts it: every principal then shares the runtime user's reach, and `loomcycle doctor` says so and names the reason. `local_shared` with a mode that starts no local worker is refused. On a shared install run commands on `container`-engine workers instead (`mode: remote`). A token mint at run time that would make a second principal is refused too, on every mint path (`409 workspace_local_shared` on `POST /v1/_users/{subject}/tokens`), with the same reason.
 
 ```yaml
 workspace:

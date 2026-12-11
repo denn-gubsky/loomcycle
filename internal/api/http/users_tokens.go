@@ -231,15 +231,24 @@ func (s *Server) SetAuditStreamRunning(on bool) { s.auditStream = on }
 // principals unaudited until the next restart, the state before this check;
 // closing that too would need the count inside the insert's transaction on
 // both store backends.
+//
+// The guard also refuses a mint that would share the local workspace worker
+// (workspace.mode local with no workspace.local_shared) between more than
+// one principal: the boot refuses that posture, and before this a token
+// minted at run time shared the worker until the next restart (review G-N2).
+// The count is the same one, so the guard checks both under one lock.
 func (s *Server) AuditStreamMintGuard(ctx context.Context, tenant, name string) (release func(), err error) {
+	cfg := s.cfg()
 	// A posture the config already requires the stream for (a gate, strict
 	// mode, two config credentials) refused to boot without it, so there is
-	// nothing a mint can change, and nothing to hold.
-	if s.auditStream || s.store == nil || s.cfg().AuditStoreRequired() {
+	// nothing a mint can change there.
+	needAudit := !s.auditStream && !cfg.AuditStoreRequired()
+	needLocal := cfg.Workspace.LocalWorker() && !cfg.Workspace.LocalShared
+	if s.store == nil || (!needAudit && !needLocal) {
 		return func() {}, nil
 	}
 	s.mintPostureMu.Lock()
-	if err := s.auditStreamMintRefusal(ctx, tenant, name); err != nil {
+	if err := s.auditStreamMintRefusal(ctx, tenant, name, needAudit, needLocal); err != nil {
 		s.mintPostureMu.Unlock()
 		return nil, err
 	}
@@ -248,8 +257,9 @@ func (s *Server) AuditStreamMintGuard(ctx context.Context, tenant, name string) 
 }
 
 // auditStreamMintRefusal is AuditStreamMintGuard's check, run under
-// mintPostureMu.
-func (s *Server) auditStreamMintRefusal(ctx context.Context, tenant, name string) error {
+// mintPostureMu: the audit posture when audit is set, the local workspace
+// worker's sharing when local is set.
+func (s *Server) auditStreamMintRefusal(ctx context.Context, tenant, name string, audit, local bool) error {
 	names, err := s.store.OperatorTokenDefListNames(ctx)
 	if err != nil {
 		return fmt.Errorf("counting the live tokens that decide the audit posture: %w", err)
@@ -267,16 +277,25 @@ func (s *Server) auditStreamMintRefusal(ctx context.Context, tenant, name string
 	if !held {
 		n++
 	}
-	if r := s.cfg().AuditRequiredReason(n); r != "" {
+	if r := s.cfg().AuditRequiredReason(n); audit && r != "" {
 		return fmt.Errorf("%w: this token would make the deployment require the store-backed audit stream (%s), "+
 			"which this server did not open at boot. Set LOOMCYCLE_SECRET_KEY (and leave LOOMCYCLE_AUDIT_STORE "+
 			"unset or 1), restart, and mint again", errAuditStreamRequired, r)
+	}
+	if local {
+		if err := s.cfg().CheckWorkspaceLocalShared(n); err != nil {
+			return fmt.Errorf("%w: %w", errWorkspaceLocalShared, err)
+		}
 	}
 	return nil
 }
 
 // errAuditStreamRequired marks AuditStreamMintGuard's refusal.
 var errAuditStreamRequired = errors.New("audit stream required")
+
+// errWorkspaceLocalShared marks AuditStreamMintGuard's refusal of a mint that
+// would share the local workspace worker.
+var errWorkspaceLocalShared = errors.New("this token would share the local workspace worker")
 
 // tokenEvent is the audit record of a user-token change.
 func tokenEvent(ctx context.Context, action string, row store.OperatorTokenDefRow) audit.Event {
@@ -801,9 +820,12 @@ func (s *Server) handleMintUserToken(w http.ResponseWriter, r *http.Request) {
 	row.Authority = authority
 	release, err := s.AuditStreamMintGuard(r.Context(), row.TenantID, row.Name)
 	if err != nil {
-		if errors.Is(err, errAuditStreamRequired) {
+		switch {
+		case errors.Is(err, errAuditStreamRequired):
 			writeJSONError(w, http.StatusConflict, "audit_stream_required", err.Error())
-		} else {
+		case errors.Is(err, errWorkspaceLocalShared):
+			writeJSONError(w, http.StatusConflict, "workspace_local_shared", err.Error())
+		default:
 			writeJSONError(w, http.StatusServiceUnavailable, "mint_failed", err.Error())
 		}
 		return
