@@ -128,11 +128,20 @@ func codeBlock(text string, sum func([]byte) [sha256.Size]byte) string {
 	if len(shown)-len(text) > len(text)/4+codeMaxGrowth {
 		return escapedBlock(text)
 	}
-	folded := strings.ToLower(shown)
+	if b, ok := boundaryFor(shown, sum); ok {
+		return fmt.Sprintf("<%s b=%q>\n%s\n</%s b=%q>", codeTag, b, shown, codeTag, b)
+	}
+	return escapedBlock(text)
+}
+
+// boundaryFor derives a block's boundary from its text: the text's hash, or a
+// salted one when the text holds it. ok is false when every try is taken.
+func boundaryFor(text string, sum func([]byte) [sha256.Size]byte) (string, bool) {
+	folded := strings.ToLower(text)
 	for i := 0; i < codeBoundaryTries; i++ {
-		in := shown
+		in := text
 		if i > 0 {
-			in = strconv.Itoa(i) + "\n" + shown
+			in = strconv.Itoa(i) + "\n" + text
 		}
 		h := sum([]byte(in))
 		b := hex.EncodeToString(h[:])[:codeBoundaryHexLen]
@@ -140,10 +149,73 @@ func codeBlock(text string, sum func([]byte) [sha256.Size]byte) string {
 		// not only inside a closing tag: then no spelling of the closing tag
 		// a model might accept can be written without knowing it.
 		if !strings.Contains(folded, b) {
-			return fmt.Sprintf("<%s b=%q>\n%s\n</%s b=%q>", codeTag, b, shown, codeTag, b)
+			return b, true
 		}
 	}
+	return "", false
+}
+
+// dataTag is the tag DataBlock fences stored or fetched content in.
+const dataTag = "untrusted-data"
+
+// DataBlock fences stored or fetched content (a memory value, a document
+// chunk, a fetched page) without changing a byte of it:
+//
+//	<untrusted-data b="H">
+//	…the text…
+//	</untrusted-data b="H">
+//
+// It is CodeBlock's boundary with less rewritten. A model reads such text and
+// often writes it back (a chunk it edits, a value it updates); a fence that
+// changed it would store the change. So no invisible character is shown, as
+// CodeBlock shows them: that would alter every emoji joined by a zero-width
+// joiner. The one rewrite is CodeBlock's own: the fence's tag opened or
+// closed inside the text, in any spelling of "<" and with invisible
+// characters inside the tag name, has its "<" turned into "‹", so the only
+// </untrusted-data a model sees is the real one and it never has to compare
+// boundaries. Only text that writes this tag (text about loomcycle's own
+// fence) comes back changed. The boundary is still derived from the text,
+// which cannot hold it.
+//
+// When every boundary is taken (a hash fixed point, which nobody finds) the
+// text is escaped instead, as the "untrusted" kind is.
+func DataBlock(text string) string {
+	return dataBlock(text, sha256.Sum256)
+}
+
+// dataBlock is DataBlock with the hash passed in, for the fallback's test.
+func dataBlock(text string, sum func([]byte) [sha256.Size]byte) string {
+	kept := ownDataTag.ReplaceAllString(text, lt+"$1")
+	if b, ok := boundaryFor(kept, sum); ok {
+		return fmt.Sprintf("<%s b=%q>\n%s\n</%s b=%q>", dataTag, b, kept, dataTag, b)
+	}
 	return escapedBlock(text)
+}
+
+// ignorableClass is the characters a reader does not see and a model reads
+// through: format characters (zero-width spaces and joiners, bidi controls,
+// tag characters), variation selectors and the other default-ignorables.
+const ignorableClass = `\p{Cf}\x{034F}\x{115F}\x{1160}\x{17B4}\x{17B5}\x{180B}-\x{180F}\x{3164}\x{FE00}-\x{FE0F}\x{FFA0}\x{E0100}-\x{E01EF}`
+
+// ignorable is any run of them.
+const ignorable = `[` + ignorableClass + `]*`
+
+// ownDataTag matches the data fence's own tag opened or closed inside the
+// text: any spelling of "<", optional "/" and blanks, then the tag name with
+// any invisible characters between its letters.
+var ownDataTag = regexp.MustCompile(`(?i)(?:` + ltPattern + `)([\s` + ignorableClass + `]*/?[\s` + ignorableClass + `]*` + spacedName(dataTag) + `)`)
+
+// spacedName is a pattern for name with invisible characters allowed between
+// its letters.
+func spacedName(name string) string {
+	var b strings.Builder
+	for i, r := range name {
+		if i > 0 {
+			b.WriteString(ignorable)
+		}
+		b.WriteString(regexp.QuoteMeta(string(r)))
+	}
+	return b.String()
 }
 
 // escapedBlock is how a code block is fenced when it cannot be kept as

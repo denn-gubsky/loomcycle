@@ -200,9 +200,10 @@ func (c *placementsCall) apply(ctx context.Context, ch PlacementChange) (Placeme
 	}
 	var add, remove *memrank.OntologyConcept
 	for _, side := range []struct {
-		name string
-		into **memrank.OntologyConcept
-	}{{ch.Add, &add}, {ch.Remove, &remove}} {
+		name  string
+		into  **memrank.OntologyConcept
+		isAdd bool
+	}{{ch.Add, &add, true}, {ch.Remove, &remove, false}} {
 		if side.name == "" {
 			continue
 		}
@@ -210,7 +211,9 @@ func (c *placementsCall) apply(ctx context.Context, ch PlacementChange) (Placeme
 		if k == nil {
 			return refusedPlacement(PlacementReasonNotFound), nil
 		}
-		if k.EntryStatus == memrank.OntologyStatusRetired || c.scheme.EntryStatus == memrank.OntologyStatusRetired {
+		// No new placement may use a retired concept; taking one off it is cleanup, and
+		// stays open.
+		if side.isAdd && (k.EntryStatus == memrank.OntologyStatusRetired || c.scheme.EntryStatus == memrank.OntologyStatusRetired) {
 			return refusedPlacement(PlacementReasonRetired), nil
 		}
 		*side.into = k

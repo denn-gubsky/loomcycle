@@ -1773,6 +1773,12 @@ func buildSearchProviders(cfg *config.Config) (*search.Registry, *search.Resolve
 	if len(specs) == 0 {
 		return nil, nil, nil
 	}
+	// Every driver sends the tools' User-Agent: some self-hosted engines
+	// refuse Go's default one.
+	ua := search.WithUserAgent(cfg.Env.ToolUserAgent(buildVersion))
+	for i := range specs {
+		specs[i].Options = append(specs[i].Options, ua)
+	}
 	reg, err := search.BuildRegistry(specs)
 	if err != nil {
 		slog.Error("search: registry build error (WebSearch disabled)", "err", err)

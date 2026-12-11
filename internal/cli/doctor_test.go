@@ -59,6 +59,9 @@ func (s *stubConfig) NonLoopbackListeners() []string {
 func (s *stubConfig) AllowOpenMode() bool     { return s.allowOpen }
 func (s *stubConfig) DeclaredPrincipals() int { return s.principals }
 func (s *stubConfig) LoginPrincipals() int    { return s.loginable }
+func (s *stubConfig) ShortAuthSecrets() []string {
+	return nil
+}
 
 func (s *stubConfig) AWSAuthProviders() map[string]AWSAuthProvider { return s.awsProviders }
 func (s *stubConfig) HostEngineCommands() bool                     { return s.hostEngine }

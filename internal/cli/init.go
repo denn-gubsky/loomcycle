@@ -59,16 +59,18 @@ func runInitWithStdin(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 	profile := fs.String("profile", embedded.DefaultProfile, "which profile's config to write: "+strings.Join(embedded.Profiles(), " or "))
 	full := fs.Bool("full", false, "write the long, fully-commented reference config instead of a profile's short one")
 	force := fs.Bool("force", false, "overwrite existing files (default: refuse with a clear error)")
-	withToken := fs.Bool("with-token", false, "mint a LOOMCYCLE_AUTH_TOKEN, persist it to <configdir>/auth.env (mode 0600, auto-loaded by `loomcycle`), and print the ready-to-open UI URL")
+	withToken := fs.Bool("with-token", false, "mint a LOOMCYCLE_AUTH_TOKEN, persist it to <configdir>/auth.env (mode 0600, auto-loaded by `loomcycle`), and print the ready-to-open UI URL (the personal profile does this by default)")
+	noToken := fs.Bool("no-token", false, "personal profile: mint no token, so the server runs in open mode on loopback")
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "Usage: loomcycle init [--profile personal|server | --full] [--path <dir>]")
-		fmt.Fprintln(stderr, "                      [--interactive|--no-interactive] [--force] [--with-token]")
+		fmt.Fprintln(stderr, "                      [--interactive|--no-interactive] [--force] [--with-token|--no-token]")
 		fmt.Fprintln(stderr)
 		fmt.Fprintln(stderr, "Writes loomcycle.yaml + README.md to the operator's config directory.")
 		fmt.Fprintln(stderr, "The yaml is a profile's short config: it names the profile's preset and holds")
 		fmt.Fprintln(stderr, "what is yours. --full writes the long reference config, which names none.")
-		fmt.Fprintln(stderr, "Auto-on wizard when stdin is a TTY. By default writes no secrets;")
-		fmt.Fprintln(stderr, "--with-token is the explicit opt-in that mints + persists an auth token.")
+		fmt.Fprintln(stderr, "Auto-on wizard when stdin is a TTY. The personal profile mints an auth token")
+		fmt.Fprintln(stderr, "into a 0600 auth.env unless --no-token is given; the other configs write no")
+		fmt.Fprintln(stderr, "secret unless --with-token is given.")
 	}
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -82,6 +84,9 @@ func runInitWithStdin(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 			profileSet = true
 		}
 	})
+	if *withToken && *noToken {
+		return fail(stderr, "init: --with-token and --no-token are mutually exclusive")
+	}
 	if *full && profileSet {
 		return fail(stderr, "init: --full and --profile are mutually exclusive (--full writes the reference config, which is no profile's)")
 	}
@@ -163,8 +168,13 @@ func runInitWithStdin(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 	// THIS run, or when we kept an existing one). The raw token is written ONLY
 	// to that 0600 file — never echoed to stdout and never embedded in a URL
 	// (a token in a URL leaks into browser history / a fronting proxy's logs).
+	//
+	// The personal profile mints by default (ruling R2(a), 2026-12-07): a
+	// tokenless server on loopback is reachable from any web page in the
+	// owner's browser, and a bearer the page cannot read closes that even
+	// where the open-mode guard has a gap. --no-token is the explicit opt-out.
 	var authEnvPersisted string
-	if *withToken {
+	if *withToken || (preset == "personal" && !*noToken) {
 		authEnvPath := filepath.Join(destDir, "auth.env")
 		if !*force && firstExistingFile(authEnvPath) != "" {
 			fmt.Fprintf(stdout, "Kept existing %s (pass --force to mint a fresh token).\n", authEnvPath)
@@ -181,8 +191,8 @@ func runInitWithStdin(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 			if err := os.WriteFile(authEnvPath, []byte(body), 0o600); err != nil {
 				return fail(stderr, "init: write %s: %v", authEnvPath, err)
 			}
-			// WriteFile sets the mode only when it creates the file; --force
-			// over an auth.env left 0644 would keep the new token readable.
+			// WriteFile keeps the mode of a file it overwrites (--force), so
+			// a secrets file left readable by others is narrowed here.
 			if err := os.Chmod(authEnvPath, 0o600); err != nil {
 				return fail(stderr, "init: chmod %s: %v", authEnvPath, err)
 			}
@@ -192,12 +202,7 @@ func runInitWithStdin(args []string, stdin io.Reader, stdout, stderr io.Writer) 
 	}
 
 	fmt.Fprintln(stdout)
-	// The personal profile listens on loopback, where the runtime may run
-	// without a token; say so instead of calling it required.
 	tokenLine := "export LOOMCYCLE_AUTH_TOKEN=$(openssl rand -hex 32)"
-	if preset == "personal" {
-		tokenLine += "   # optional while it listens on loopback only"
-	}
 	if wizard {
 		if authEnvPersisted == "" {
 			fmt.Fprintln(stdout, "Add these to your shell rc (e.g. ~/.zshrc):")

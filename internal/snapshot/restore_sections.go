@@ -104,6 +104,11 @@ func restoreSectionOrder() []sectionRestorer {
 		{migrations.SectionWebhookDefs, restoreWebhookDefsSection},
 		// After webhook_defs.
 		{migrations.SectionWebhookDefActive, restoreWebhookDefActiveSection},
+		// No dependency: a definition names only a URL and credential references
+		// (checked when a run calls it, not here).
+		{migrations.SectionOutboundWebhookDefs, restoreOutboundWebhookDefsSection},
+		// After outbound_webhook_defs (a pointer needs its version).
+		{migrations.SectionOutboundWebhookDefActive, restoreOutboundWebhookDefActiveSection},
 		// After the agent and channel defs a schedule names.
 		{migrations.SectionScheduleDefs, restoreScheduleDefsSection},
 		// After schedule_defs (reads the schedules it restored).

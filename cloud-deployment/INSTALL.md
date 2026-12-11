@@ -653,7 +653,7 @@ to start (the old containers keep running) rather than crash-loop the runtime.
      required even if the bridge stays off.
    - Remove `TELEGRAM_BRIDGE_LOOMCYCLE_TOKEN` from `.env.secure` (the compose
      file no longer reads it) and, if `.env.insecure` pins
-     `BRIDGE_TELEGRAM_VERSION`, set it to `0.5.0` or drop the line.
+     `BRIDGE_TELEGRAM_VERSION`, set it to `0.5.0` or later, or drop the line.
 2. **Before enforcing access control, read what shadow saw.** Under `shadow` an
    explicit deny a tenant operator wrote in Settings → Access was only logged;
    under `enforce` it holds. Count the divergences the running server logged:

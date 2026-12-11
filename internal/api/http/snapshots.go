@@ -435,6 +435,11 @@ func (s *Server) snapshotRestoreOptions(ctx context.Context, includeHistory bool
 		// opt-in. With no config there is nothing to judge against; the section
 		// then restores unvalidated and says so.
 		opts.Validators[migrations.SectionMCPServerDefs] = builtin.MCPServerDefBodyValidator(cfg)
+		// An outbound webhook def says where a stored credential is sent, so
+		// it restores only when an author here could write it: this host's
+		// outbound_webhooks.hosts. With no config the section has no
+		// validator and is skipped whole, with a warning.
+		opts.Validators[migrations.SectionOutboundWebhookDefs] = builtin.OutboundWebhookDefBodyValidator(cfg.OutboundWebhooks.Hosts)
 		if root, ok := builtin.DynamicVolumeRoot(cfg); ok {
 			opts.VolumeRoot = root
 		}
