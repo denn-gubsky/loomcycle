@@ -165,3 +165,42 @@ func TestGrpcTokenLimit_RoundTripAndScope(t *testing.T) {
 		}
 	}
 }
+
+// A member (auth.OwnRowsOnly) lists its tenant's budget and its own user
+// budget over gRPC, never a colleague's user row (review B-4), as on HTTP.
+func TestGrpcTokenLimit_AMemberListsOnlyItsOwnUserRow(t *testing.T) {
+	adapter, st, _ := limitsTestServer(t)
+	ctx := context.Background()
+	i64 := func(v int64) *int64 { return &v }
+	for _, row := range []store.TokenLimitRow{
+		{TenantID: "acme", Scope: "tenant", HardLimit: i64(1000)},
+		{TenantID: "acme", Scope: "user", ScopeID: "alice", HardLimit: i64(10)},
+		{TenantID: "acme", Scope: "user", ScopeID: "bob", HardLimit: i64(20)},
+	} {
+		if err := st.TokenLimitPut(ctx, row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := adapter.TokenLimit(scopedCtx("acme", "alice", auth.ScopeRunsCreate, auth.ScopeRunsRead), &loomcyclepb.TokenLimitRequest{Op: "list"})
+	if err != nil {
+		t.Fatalf("member list: %v", err)
+	}
+	var sawTenant, sawOwn bool
+	for _, e := range got.GetLimits() {
+		switch {
+		case e.GetScope() == "user" && e.GetScopeId() != "alice":
+			t.Fatalf("member alice read %s's budget: %+v", e.GetScopeId(), e)
+		case e.GetScope() == "user":
+			sawOwn = true
+		case e.GetScope() == "tenant":
+			sawTenant = true
+		}
+	}
+	if !sawTenant || !sawOwn {
+		t.Fatalf("member list = %+v, want the tenant row and her own user row", got.GetLimits())
+	}
+	op, err := adapter.TokenLimit(scopedCtx("acme", "op@acme", auth.ScopeTenant), &loomcyclepb.TokenLimitRequest{Op: "list"})
+	if err != nil || len(op.GetLimits()) != 3 {
+		t.Fatalf("tenant operator list = %+v, %v, want all three acme rows", op.GetLimits(), err)
+	}
+}

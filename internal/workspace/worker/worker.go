@@ -100,6 +100,8 @@ type Options struct {
 	// hostEgress is the handler a host workspace's port serves, set by
 	// wireEgress.
 	hostEgress func(workspace string) http.Handler
+	// euid is this process's effective uid; nil is os.Geteuid. Tests set it.
+	euid func() int
 	// Capacity is the workspaces held at most; default DefaultCapacity.
 	Capacity int
 	// IdleStreams is the idle Op streams kept open; default 16, at most 32.
@@ -313,6 +315,13 @@ func newEngine(ctx context.Context, opt *Options, log *slog.Logger) (engine.Engi
 		probes = DefaultToolchains()
 	}
 	if opt.Engine == workspace.EngineHost {
+		euid := os.Geteuid
+		if opt.euid != nil {
+			euid = opt.euid
+		}
+		if err := workspace.HostEngineUserError(euid()); err != nil {
+			return nil, fmt.Errorf("workspace worker: %w", err)
+		}
 		log.Warn("the host engine runs commands as this process's user, with no isolation; use it only on a trusted machine", "root", opt.Root)
 		if opt.Toolchains == nil {
 			opt.Toolchains = DetectToolchains(probes)

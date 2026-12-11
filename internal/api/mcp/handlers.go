@@ -166,6 +166,12 @@ var handlersByName = map[string]toolHandler{
 	"egressroutedef": wrapBuiltin("egressroutedef", func(c connector.Connector, ctx context.Context, in json.RawMessage) (connector.ToolResult, error) {
 		return c.EgressRouteDef(ctx, in)
 	}),
+	// outboundwebhookdef: RFC HX P1 — a tenant's outbound webhook
+	// definitions. Tenant from ctx (operatorCtx → RunIdentity), never the
+	// wire; substrate:tenant by name.
+	"outboundwebhookdef": wrapBuiltin("outboundwebhookdef", func(c connector.Connector, ctx context.Context, in json.RawMessage) (connector.ToolResult, error) {
+		return c.OutboundWebhookDef(ctx, in)
+	}),
 	// RFC AR — secure per-tenant credential store. Tenant/user identity from the
 	// principal ctx (RFC AG mcpPrincipalCtx), never the wire; get/list metadata
 	// only. ops: create/get/list/delete. RFC CN confines an isolated substrate:user

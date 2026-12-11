@@ -73,6 +73,7 @@ NoSuchRPC	substrate:admin	false	-
 OntologyPlacements	substrate:tenant	false	write document:*
 OntologySchemeTree	substrate:tenant	false	read document:*
 OperatorTokenDef	substrate:tenant	false	read principal:token:*
+OutboundWebhookDef	substrate:tenant	false	read def:outboundwebhook/*
 Path	substrate:tenant	false	read document:*
 PauseRuntime	substrate:admin	false	manage runtime:pause
 PeekChannel	channel:read	false	subscribe channel:*

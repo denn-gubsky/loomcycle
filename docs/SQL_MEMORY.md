@@ -328,6 +328,13 @@ recency. Per-scope size is already capped per write by the quota — the budget
 bounds the total. An in-use scope (an in-flight op or open transaction) is never
 evicted; the next sweep catches it once idle.
 
+**What GC keeps.** GC drops a scope whole, its documents with it. So it never
+drops the `tenant` scope, which every user and agent of the tenant shares, or a
+scope that holds documents: on sqlite a scope with a `.doc.db` file, on postgres
+a scope with a document schema or document tables. It drops only scopes that
+hold SQL tables alone. The size budget neither drops nor counts the scopes GC
+keeps. Each sweep logs how many scopes it kept.
+
 > **GC is lossy — opt in deliberately.** A dropped scope's tables are gone; an
 > agent or user that returns *after* the TTL starts empty. Set the TTL generously
 > (days/weeks) so "idle past the TTL" reliably means "abandoned." Last-use is
@@ -488,6 +495,25 @@ is defense-in-depth):
 > PostgreSQL instance/cluster** (not just a separate database). The admin role
 > below needs `CREATEROLE`, which is cluster-wide; an entirely separate cluster
 > removes that surface from the main store's cluster.
+
+> **Two deployments on one Postgres cluster.** Scope role names come from the
+> scope key alone (tenant, scope, scope id), not from the deployment, and roles
+> are cluster-wide. So two deployments on one cluster derive the same role for
+> the same scope; the tenant `default` exists in every deployment. Each
+> deployment records the roles it created in its own SQL Memory database
+> (`sqlmem_meta.scope_roles`). It refuses a scope whose role exists but is not
+> its own, with the error *this scope's database role was created by another
+> deployment on the same Postgres cluster*, and changes nothing of that role:
+> not its password, its settings or its grants. That scope's SQL Memory and
+> documents cannot be used in the second deployment, and a scope drop there
+> leaves the role alone. A role made by an older version is still recognised
+> by its grant on its own schema in this database, so an upgrade needs no step.
+> Give each deployment its own Postgres cluster. If two must share one, do not
+> let them share the SQL Memory admin role, and do not use a superuser as the
+> admin. A deployment on an older version still takes such a role over when
+> its admin may alter it: a superuser, a shared admin role, or any `CREATEROLE`
+> role on Postgres 15 and older. Per-deployment role names are not built yet
+> (RFC HY).
 
 ## Postgres tier — operator provisioning (one-time)
 

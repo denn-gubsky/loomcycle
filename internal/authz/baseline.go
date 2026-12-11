@@ -112,7 +112,7 @@ var memberMCPTools = []string{
 // workspace worker, so a member reaches it only when an operator grants it
 // `invoke mcp-tool:workspace` through an access-control list (RFC GW P9,
 // D-P9-13 as ruled by the owner on 2026-11-23).
-var tenantMCPTools = append([]string{"retention_override", "telemetry", "crypto", "groupdef", "acldef", "aclbinding", "clientdef", "ontology", "erasure", "operatortokendef", "egressroutedef", "workspace"}, memberMCPTools...)
+var tenantMCPTools = append([]string{"retention_override", "telemetry", "crypto", "groupdef", "acldef", "aclbinding", "clientdef", "ontology", "erasure", "operatortokendef", "egressroutedef", "outboundwebhookdef", "workspace"}, memberMCPTools...)
 
 // selfTokenRule is every user's say over its own credentials (RFC FA P5):
 // approving a device login, which mints a token for the approver themselves

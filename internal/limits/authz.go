@@ -71,3 +71,12 @@ func ResolveWrite(scope, wireTenant, scopeID, callerTenant string, all bool) (te
 	}
 	return callerTenant, scopeID, nil
 }
+
+// MemberMayRead reports whether a member (auth.OwnRowsOnly), already confined
+// to its own tenant's rows, may list row: the tenant's and the operator's
+// budgets, and its own user budget, never a colleague's with its
+// month-to-date usage (review B-4). The HTTP list and the gRPC TokenLimit
+// list both apply it.
+func MemberMayRead(scope, scopeID, subject string) bool {
+	return scope != "user" || scopeID == subject
+}

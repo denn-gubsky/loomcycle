@@ -61,8 +61,8 @@ func (r *Resolver) EveryMemberSets(ctx context.Context, tenant string) (member, 
 	now := r.now()
 	base := authz.BaselineMember
 	memberIn := authz.Input{Subject: authz.Subject{TenantID: tenant, Class: "member"}, Now: now, Baseline: base,
-		ACLs: map[string]authz.ACLVersion{base: {ACL: authz.Baselines()[base]}}, Bindings: []authz.Binding{{ACL: base, SubjectKind: authz.SubjectTenant}}, Mode: r.mode}
-	deniesIn := authz.Input{Subject: authz.Subject{TenantID: tenant}, Now: now, ACLs: acls, Mode: r.mode}
+		ACLs: map[string]authz.ACLVersion{base: {ACL: authz.Baselines()[base]}}, Bindings: []authz.Binding{{ACL: base, SubjectKind: authz.SubjectTenant}}, Mode: r.modeFor(tenant)}
+	deniesIn := authz.Input{Subject: authz.Subject{TenantID: tenant}, Now: now, ACLs: acls, Mode: r.modeFor(tenant)}
 	for _, b := range bindings {
 		if b.SubjectKind == authz.SubjectTenant {
 			memberIn.Bindings = append(memberIn.Bindings, b)

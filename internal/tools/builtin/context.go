@@ -943,7 +943,8 @@ func (c *Context) execPermissions(ctx context.Context) (tools.Result, error) {
 		// means keyless ops only.
 		"crypto_scopes": tools.PolicyOf(ctx).Crypto.Scopes,
 		// Tools held in a narrower mode (tool_modes): {Document: read} means
-		// only Document's read ops run. Absent: every tool whole.
+		// only Document's read ops run, {Memory: no_delete} that every Memory
+		// op but its deletes runs. Absent: every tool whole.
 		"tool_modes": tools.PolicyOf(ctx).ToolModes,
 	}
 	return okJSON(out)
