@@ -63,6 +63,8 @@ func (j *ontologyJob) steps() []renameStep {
 		return retagSteps
 	case ontologyJobKindConceptMerge:
 		return conceptMergeSteps()
+	case ontologyJobKindConceptUnmerge:
+		return conceptUnmergeSteps()
 	}
 	return renameSteps
 }

@@ -3029,7 +3029,7 @@ export interface OntologyRenameJobPlan {
   running?: OntologyJobStatus;
   notes?: string[];
   /** The job's kind. */
-  kind?: "class_rename" | "concept_retag" | "class_merge";
+  kind?: "class_rename" | "concept_retag" | "class_merge" | "concept_merge" | "concept_unmerge";
   /** `concept_retag`: the tags the change moves, the topmost only; every tag
    *  equal to `from`, or under it, becomes `to` with the same rest. */
   tag_moves?: OntologyTagMove[];
@@ -3061,7 +3061,7 @@ export interface OntologyRenameCollision {
  *  concept re-tag. */
 export interface OntologyJobStatus {
   id: string;
-  kind: "class_rename" | "concept_retag" | "class_merge";
+  kind: "class_rename" | "concept_retag" | "class_merge" | "concept_merge" | "concept_unmerge";
   /** The renamed or moved entry's chunk id; for a class merge, the merged class's. */
   entry: string;
   /** The old names (a class rename) or the old tags (a re-tag). */
