@@ -166,6 +166,11 @@ var handlersByName = map[string]toolHandler{
 	"egressroutedef": wrapBuiltin("egressroutedef", func(c connector.Connector, ctx context.Context, in json.RawMessage) (connector.ToolResult, error) {
 		return c.EgressRouteDef(ctx, in)
 	}),
+	// designsystemdef: RFC HM Amendment 4 — a tenant's stored design systems.
+	// Tenant from ctx (RunIdentity), never the wire; substrate:tenant by name.
+	"designsystemdef": wrapBuiltin("designsystemdef", func(c connector.Connector, ctx context.Context, in json.RawMessage) (connector.ToolResult, error) {
+		return c.DesignSystemDef(ctx, in)
+	}),
 	// outboundwebhookdef: RFC HX P1 — a tenant's outbound webhook
 	// definitions. Tenant from ctx (operatorCtx → RunIdentity), never the
 	// wire; substrate:tenant by name.

@@ -2636,6 +2636,12 @@ func (s *Server) volumeDefPolicyForAgent(agentDef config.AgentDef) tools.VolumeD
 	return tools.VolumeDefPolicyValue{Scopes: agentDef.VolumeDefScopes}
 }
 
+// designDefPolicyForAgent is the agent's DesignSystemDef write grant (RFC HM
+// Amendment 4 §A4.9). Default-deny: empty DesignDefScopes → no writes.
+func (s *Server) designDefPolicyForAgent(agentDef config.AgentDef) tools.DesignDefPolicyValue {
+	return tools.DesignDefPolicyValue{Scopes: agentDef.DesignDefScopes}
+}
+
 // runPromptProvenance captures the per-run metadata that fed into
 // the resolved system prompt. Used as the payload sidecar on the
 // v0.9.x `system_prompt` event so an operator inspecting the run
@@ -3761,6 +3767,15 @@ func (s *Server) egressRouteDefRoutes(mux *http.ServeMux) *http.ServeMux {
 	return mux
 }
 
+// designSystemDefRoutes registers RFC HM Amendment 4 §A4.9's DesignSystemDef:
+// a tenant's stored FluidUI design systems. Tenant operators only (ScopeTenant
+// in the route table, carved out of the member path); the tool stamps the
+// caller's tenant and admits the operator's own writes on the operator plane.
+func (s *Server) designSystemDefRoutes(mux *http.ServeMux) *http.ServeMux {
+	mux.Handle("POST /v1/_designsystemdef", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleSubstrateDesignSystemDef))))
+	return mux
+}
+
 // ontologyPlanRoutes registers RFC GQ P1's plan: what changes to the ontology would
 // do, before any is made. It writes nothing, but its counts cover every scope of the
 // tenant: gated (the route table, authz.HTTPRoute) and carved out of the member path as the subject
@@ -4505,7 +4520,7 @@ func (s *Server) routes() *http.ServeMux {
 			return recoveryMiddleware(s.authMiddleware(next))
 		})
 	}
-	return s.fileRoutes(s.sqlMemRoutes(s.exposureRoutes(s.inboxPutRoutes(s.ontologyPlanRoutes(s.tenantTelemetryRoutes(s.egressRouteDefRoutes(mux)))))))
+	return s.fileRoutes(s.sqlMemRoutes(s.exposureRoutes(s.inboxPutRoutes(s.ontologyPlanRoutes(s.tenantTelemetryRoutes(s.egressRouteDefRoutes(s.designSystemDefRoutes(mux))))))))
 }
 
 // MuxRegistrar is the minimal mux surface the webhook receiver's Mount

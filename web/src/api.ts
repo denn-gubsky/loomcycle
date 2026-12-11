@@ -2698,6 +2698,104 @@ function substrateDispatch<T>(
   });
 }
 
+// ---- RFC HM Amendment 4 stored design systems (DesignSystemDef) ----
+//
+// A tenant's own FluidUI design systems, versioned like skill definitions, on
+// the op-discriminated POST /v1/_designsystemdef. The tenant is the caller's
+// (server-side); `check` validates and resolves a design without storing it,
+// which the editor's live preview draws.
+
+export const BUILTIN_DESIGNS = ["loom", "paper", "slate", "bloom", "mono", "clear"] as const;
+
+export interface DesignNameSummary {
+  name: string;
+  version_count: number;
+  live_version_count: number;
+  latest_version: number;
+  active_def_id?: string;
+  active_version?: number;
+  last_updated: string;
+}
+
+export interface DesignVersion {
+  def_id: string;
+  name: string;
+  version: number;
+  parent_def_id?: string;
+  description?: string;
+  content_sha256: string;
+  created_at: string;
+  retired: boolean;
+  definition?: Record<string, unknown>;
+  promoted?: boolean;
+}
+
+export interface ResolvedDesignTheme {
+  scheme: string;
+  label?: string;
+  tokens: Record<string, string>;
+}
+
+// ResolvedDesign is a checked design as the page draws it: every value the
+// server's own normalised form (colours as #rrggbb[aa], lengths in px, font
+// roles as stacks), never the author's text.
+export interface ResolvedDesign {
+  label?: string;
+  description?: string;
+  tokens: Record<string, string>;
+  attrs: Record<string, string>;
+  themes: Record<string, ResolvedDesignTheme>;
+  theme_order: string[];
+  default_theme: string;
+}
+
+function designSystemDef<T>(body: Record<string, unknown>): Promise<T> {
+  return substratePost<T>("/v1/_designsystemdef", body);
+}
+
+export async function listDesigns(): Promise<DesignNameSummary[]> {
+  const res = await designSystemDef<{ names: DesignNameSummary[] | null }>({ op: "list" });
+  return res.names ?? [];
+}
+
+export async function listDesignVersions(name: string): Promise<DesignVersion[]> {
+  const res = await designSystemDef<{ versions: DesignVersion[] | null }>({ op: "list", name });
+  return res.versions ?? [];
+}
+
+// getDesign reads a version by def_id, or by name a built-in whole (builtin:
+// true) or the name's active version.
+export function getDesign(by: { def_id: string } | { name: string }): Promise<DesignVersion & { builtin?: boolean }> {
+  return designSystemDef({ op: "get", ...by });
+}
+
+export function checkDesign(
+  design: unknown,
+  name?: string,
+): Promise<{ ok: boolean; resolved: ResolvedDesign; content_sha256: string }> {
+  return designSystemDef({ op: "check", design, ...(name ? { name } : {}) });
+}
+
+// saveDesign stores a new version: create for a name with no version yet,
+// fork (over its active version) for one that has.
+export function saveDesign(
+  op: "create" | "fork",
+  name: string,
+  design: unknown,
+  description: string,
+  promote: boolean,
+): Promise<DesignVersion> {
+  return designSystemDef({ op, name, design, promote, ...(description ? { description } : {}) });
+}
+
+export function promoteDesign(defID: string): Promise<{ def_id: string; promoted: boolean }> {
+  return designSystemDef({ op: "promote", def_id: defID });
+}
+
+export function retireDesign(defID: string, retired: boolean): Promise<{ def_id: string; retired: boolean }> {
+  return designSystemDef({ op: "retire", def_id: defID, retired });
+}
+
 // ---- RFC AH Phase 4 Volumes (Web UI volume management) ----
 //
 // Reads come from two ADDITIVE, tenant-scoped endpoints; CRUD reuses the

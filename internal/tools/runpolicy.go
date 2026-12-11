@@ -62,6 +62,8 @@ type RunPolicy struct {
 	EphemeralWritable bool
 	// VolumeDef gates VolumeDef create/delete/purge.
 	VolumeDef VolumeDefPolicyValue
+	// DesignDef gates DesignSystemDef writes (RFC HM Amendment 4 §A4.9).
+	DesignDef DesignDefPolicyValue
 
 	Memory     MemoryPolicyValue
 	SqlMem     SqlMemPolicyValue
@@ -242,6 +244,7 @@ var inheritRules = map[string]inheritRule{
 	"Volumes":            ruleNarrow,  // child-declared ∩ parent; undeclared works within the parent's
 	"EphemeralWritable":  ruleNarrow,  // writable only if both are
 	"VolumeDef":          ruleOwn,     //
+	"DesignDef":          ruleNarrow,  // a stored design only when the parent may write it too (RFC HM A4 §A4.9)
 	"Memory":             ruleOwn,     // a child's surface is its own definition's
 	"SqlMem":             ruleOwn,     //
 	"CoreBlocks":         ruleOwn,     // already folds in the parent's inheritable blocks (applyMemoryInjection)
@@ -302,6 +305,7 @@ func (p RunPolicy) Inherit(c ChildGrant) RunPolicy {
 		Volumes:           ChildVolumes(p.Volumes, own.Volumes, c.DeclaresVolumes),
 		EphemeralWritable: p.EphemeralWritable && own.EphemeralWritable,
 		VolumeDef:         own.VolumeDef,
+		DesignDef:         DesignDefPolicyValue{Scopes: NarrowDesignDefScopes(p.DesignDef.Scopes, own.DesignDef.Scopes)},
 		Memory:            own.Memory,
 		SqlMem:            own.SqlMem,
 		CoreBlocks:        own.CoreBlocks,

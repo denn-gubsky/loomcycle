@@ -3,6 +3,7 @@ package builtin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -18,22 +19,100 @@ import (
 // (§A4.10), so neither the tree's rev nor the data's moves with it, and the
 // page's stream sends it as an "event: design" frame.
 
-// designs is op=designs: the built-in systems with their themes, or one
-// system whole when name is set, so the agent can read it before
-// overriding.
-func (s *Surface) designs(name string) tools.Result {
+// SurfaceDesignStore reads the run tenant's stored design systems (RFC HM
+// Amendment 4 §A4.9, DesignSystemDef). The Surface tool's store provides it
+// in production; a store that does not leaves the built-ins alone.
+type SurfaceDesignStore interface {
+	DesignSystemDefGetActive(ctx context.Context, tenantID, name string) (store.DesignSystemDefRow, error)
+	DesignSystemDefListActive(ctx context.Context, tenantID string) ([]store.DesignSystemDefRow, error)
+}
+
+// storedDesigns is the store's stored-design reader, nil when it has none.
+func (s *Surface) storedDesigns() SurfaceDesignStore {
+	ds, _ := s.Store.(SurfaceDesignStore)
+	return ds
+}
+
+// storedDesignSummary is a stored design as op=designs lists it: marked
+// stored, so the agent knows it is its tenant's own.
+type storedDesignSummary struct {
+	fluid.DesignSummary
+	Stored  bool `json:"stored"`
+	Version int  `json:"version"`
+}
+
+// designs is op=designs: the built-in systems and the run tenant's stored
+// ones with their themes, or one system whole when name is set, so the agent
+// can read it before overriding. The tenant is the run's, never the input's.
+func (s *Surface) designs(ctx context.Context, name string) tools.Result {
+	tenant := tools.RunIdentity(ctx).TenantID
 	if name != "" {
-		raw, ok := fluid.BuiltinDesign(name)
-		if !ok {
-			return workspaceRefusal(fluid.DesignCodeUnknownSystem, fmt.Sprintf("no design system %q: one of %s", name, strings.Join(fluid.BuiltinDesignNames(), ", ")))
+		if raw, ok := fluid.BuiltinDesign(name); ok {
+			return workspaceOK(map[string]any{"design": json.RawMessage(raw)})
 		}
-		return workspaceOK(map[string]any{"design": json.RawMessage(raw)})
+		row, found, refusal := s.activeStoredDesign(ctx, tenant, name)
+		if refusal != nil {
+			return *refusal
+		}
+		if !found {
+			return s.unknownSystem(ctx, tenant, name)
+		}
+		return workspaceOK(map[string]any{"design": json.RawMessage(row.Definition), "stored": true, "version": row.Version})
 	}
-	list, err := fluid.DesignSummaries()
+	builtins, err := fluid.DesignSummaries()
 	if err != nil {
 		return workspaceRefusal("internal", "the built-in designs are unreadable: "+err.Error())
 	}
+	list := make([]any, 0, len(builtins))
+	for _, b := range builtins {
+		list = append(list, b)
+	}
+	if ds := s.storedDesigns(); ds != nil {
+		rows, err := ds.DesignSystemDefListActive(ctx, tenant)
+		if err != nil {
+			return workspaceRefusal("internal", "the tenant's stored designs are unreadable: "+err.Error())
+		}
+		for _, row := range rows {
+			sum, err := fluid.SummarizeStoredDesign(row.Name, row.Definition)
+			if err != nil {
+				continue // a stored body the checks now refuse is not offered
+			}
+			list = append(list, storedDesignSummary{DesignSummary: sum, Stored: true, Version: row.Version})
+		}
+	}
 	return workspaceOK(map[string]any{"designs": list})
+}
+
+// activeStoredDesign is tenant's active version of name.
+func (s *Surface) activeStoredDesign(ctx context.Context, tenant, name string) (store.DesignSystemDefRow, bool, *tools.Result) {
+	ds := s.storedDesigns()
+	if ds == nil {
+		return store.DesignSystemDefRow{}, false, nil
+	}
+	row, err := ds.DesignSystemDefGetActive(ctx, tenant, name)
+	if err != nil {
+		var nf *store.ErrNotFound
+		if errors.As(err, &nf) {
+			return store.DesignSystemDefRow{}, false, nil
+		}
+		r := workspaceRefusal("internal", "the tenant's stored designs are unreadable: "+err.Error())
+		return store.DesignSystemDefRow{}, false, &r
+	}
+	return row, true, nil
+}
+
+// unknownSystem refuses name, listing the built-ins and the tenant's stored
+// designs (§A4.3).
+func (s *Surface) unknownSystem(ctx context.Context, tenant, name string) tools.Result {
+	names := fluid.BuiltinDesignNames()
+	if ds := s.storedDesigns(); ds != nil {
+		if rows, err := ds.DesignSystemDefListActive(ctx, tenant); err == nil {
+			for _, row := range rows {
+				names = append(names, row.Name)
+			}
+		}
+	}
+	return workspaceRefusal(fluid.DesignCodeUnknownSystem, fmt.Sprintf("no design system %q: one of %s", name, strings.Join(names, ", ")))
 }
 
 // designRefusal answers a design the fluid package refused, under its code.
@@ -45,13 +124,29 @@ func designRefusal(err error) tools.Result {
 	return workspaceRefusal(code, strings.TrimPrefix(err.Error(), fluid.ErrInvalid.Error()+": "))
 }
 
-// newDesign checks a design argument and resolves it.
-func newDesign(raw json.RawMessage) (fluid.DesignState, tools.Result, bool) {
+// newDesign checks a design argument and resolves it: a built-in first,
+// else the run tenant's active stored design of that name (§A4.9), with the
+// overrides merged over either alike. The surface stores what this resolves,
+// so a later version of the stored design never changes it.
+func (s *Surface) newDesign(ctx context.Context, raw json.RawMessage) (fluid.DesignState, tools.Result, bool) {
 	sel, err := fluid.ParseDesignSelection(raw)
 	if err != nil {
 		return fluid.DesignState{}, designRefusal(err), false
 	}
-	d, err := fluid.ResolveDesign(sel)
+	var d fluid.DesignState
+	if fluid.IsBuiltinDesign(sel.System) {
+		d, err = fluid.ResolveDesign(sel)
+	} else {
+		tenant := tools.RunIdentity(ctx).TenantID
+		row, found, refusal := s.activeStoredDesign(ctx, tenant, sel.System)
+		if refusal != nil {
+			return fluid.DesignState{}, *refusal, false
+		}
+		if !found {
+			return fluid.DesignState{}, s.unknownSystem(ctx, tenant, sel.System), false
+		}
+		d, err = fluid.ResolveStoredDesign(sel, row.Definition)
+	}
 	if err != nil {
 		return fluid.DesignState{}, designRefusal(err), false
 	}
@@ -130,7 +225,7 @@ func (s *Surface) design(ctx context.Context, row store.WorkspaceRow, exp store.
 	if len(in.Design) == 0 {
 		return workspaceRefusal("invalid_argument", "design needs design: {system, overrides?, theme?, blend_host?}")
 	}
-	d, refusal, ok := newDesign(in.Design)
+	d, refusal, ok := s.newDesign(ctx, in.Design)
 	if !ok {
 		return refusal
 	}

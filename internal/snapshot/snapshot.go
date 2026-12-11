@@ -163,6 +163,14 @@ func capture(ctx context.Context, s store.Store, opts CaptureOptions) (*store.Sn
 	if err := captureSkillDefActive(ctx, s, &envelope.Sections.SkillDefActive); err != nil {
 		return nil, nil, nil, err
 	}
+	var designs DesignSystemDefsSection
+	var designActive DesignSystemDefActiveSection
+	if err := captureDesignSystemDefs(ctx, s, &designs, &designActive); err != nil {
+		return nil, nil, nil, err
+	}
+	if len(designs.Entries) > 0 {
+		envelope.Sections.DesignSystemDefs, envelope.Sections.DesignSystemDefActive = &designs, &designActive
+	}
 	if err := captureTeamDefs(ctx, s, &envelope.Sections.TeamDefs); err != nil {
 		return nil, nil, nil, err
 	}
