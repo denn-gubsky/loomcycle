@@ -474,6 +474,11 @@ export const registry: Catalog = {
     "У яких областях (agent, user, tenant) агент може повертати видалені документи через Document restore_document і list_deleted. Субагент має лише те, що має і його батьківський агент.",
   "agentdef.restore_scopes.placeholder": "user",
   "agentdef.restore_scopes.unsetMeans": "жодної — агент не може відновлювати видалені документи чи бачити їх список",
+  "agentdef.webhooks.label": "Вихідні вебхуки",
+  "agentdef.webhooks.hint":
+    "Визначення вихідних вебхуків, за точною назвою, які може викликати інструмент Webhook агента. Субагент має лише ті назви, які має і його батьківський агент.",
+  "agentdef.webhooks.placeholder": "notify-team",
+  "agentdef.webhooks.unsetMeans": "жодних — інструмент Webhook нічого не викликає",
   "agentdef.tool_modes.label": "Режими інструментів",
   "agentdef.tool_modes.hint":
     "Звужує наданий інструмент до операцій читання, у вигляді JSON-мапи, наприклад {\"Document\": \"read\", \"Path\": \"read\"}: операцію запису відхиляють ще до виконання. Режим приймають лише Document і Path, і кожен має бути в tools. Форк може додати режим читання, але не може його вилучити.",
