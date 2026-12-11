@@ -115,7 +115,7 @@ func assertConceptUnmerged(t *testing.T, f *conceptMergeFixture) {
 	for name, c := range ch.Counts {
 		counts[name] = c.N
 	}
-	if want := map[string]int{"placements_restored": 3, "placements_on_into_expired": 2, "placements_changed_since": 0, "tags_restored": 2}; !reflect.DeepEqual(counts, want) {
+	if want := map[string]int{"placements_restored": 3, "placements_on_into_expired": 2, "placements_changed_since": 0, "tags_restored": 2, "tags_not_restored": 4}; !reflect.DeepEqual(counts, want) {
 		t.Errorf("unmerge counts = %v, want %v", counts, want)
 	}
 	if ch.Entry.ChunkID != f.risk || ch.Risk != connector.OntologyRiskStales || ch.Job == nil || ch.Job.Kind != ontologyJobKindConceptUnmerge ||

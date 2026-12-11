@@ -351,6 +351,13 @@ func (d *Document) unmergePlan(ctx context.Context, key sqlmem.ScopeKey, seq int
 	if err != nil {
 		return connector.OntologyPlannedChange{}, planReadErr(err)
 	}
+	if bTag != "" {
+		n, err := d.unmergeTagsNotRestored(ctx, key, bTag)
+		if err != nil {
+			return connector.OntologyPlannedChange{}, planReadErr(err)
+		}
+		counts["tags_not_restored"] = connector.OntologyPlanCount{N: n, OtherScopes: n, Effect: connector.OntologyEffectKept}
+	}
 	intoName := um.into
 	if e, ok := planEntries(read)[um.into]; ok {
 		intoName = e.Name
@@ -367,11 +374,41 @@ func (d *Document) unmergePlan(ctx context.Context, key sqlmem.ScopeKey, seq int
 		"a copy changed since the merge (expired, rejected, accepted or deleted), or a document no longer on " + b +
 			", is left as it is, and its original stays expired (placements_changed_since)",
 		"tags: in the tenant scope, each restored document's tag of " + b + " goes back to " + a + "'s" +
-			" (kept as well while the document is still on " + b + "); in user and agent scopes the merge recorded no tag row, so their tags stay on " + b,
+			" (kept as well while the document is still on " + b + "); in user and agent scopes the merge recorded no tag row, so their tags stay on " + b +
+			" (tags_not_restored: the rows tagged " + b + " there, those that were on it all along included); re-tag them by hand",
 	}
 	return connector.OntologyPlannedChange{Op: connector.OntologyPlanUnmerge, Release: seq, Risk: connector.OntologyRiskStales,
 		Entry:  connector.OntologyPlanEntry{ChunkID: um.entry, Name: um.name, Section: memrank.SectionSchemes, Kind: planKindConcept},
 		Counts: counts, Notes: notes, Job: job}, nil
+}
+
+// unmergeTagsNotRestored counts the document and chunk tag rows tagged bTag in the
+// tenant's user and agent scopes: the unmerge leaves them on B, since the merge recorded
+// which of them it moved nowhere (ruled 2026-12-11: tenant scope only, no new record).
+// A scope with no documents, or whose tables are missing, counts nothing.
+func (d *Document) unmergeTagsNotRestored(ctx context.Context, key sqlmem.ScopeKey, bTag string) (int, error) {
+	names, byName, err := d.renameScopeNames(ctx, key)
+	if err != nil {
+		return 0, err
+	}
+	total := 0
+	for _, name := range names[1:] { // names[0] is the tenant scope
+		sc, ok, err := d.renameScopeAt(ctx, key, "", name, byName)
+		if err != nil {
+			return 0, err
+		}
+		if !ok {
+			continue
+		}
+		for _, stmt := range []string{`SELECT count(*) FROM document_tags WHERE tag = ?`, `SELECT count(*) FROM chunk_tags WHERE tag = ?`} {
+			n, err := d.planCount(ctx, sc.key, stmt, bTag)
+			if err != nil {
+				return 0, err
+			}
+			total += n
+		}
+	}
+	return total, nil
 }
 
 // subjectKindSet is the subject relation's kinds as placeholders and their arguments.
