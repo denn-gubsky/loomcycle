@@ -1379,11 +1379,23 @@ func (d *Document) dispatch(ctx context.Context, key sqlmem.ScopeKey, mscope sto
 		return d.exportCanvas(ctx, key, mscope, in)
 	case "import_canvas":
 		return d.importCanvas(ctx, key, mscope, in)
-	case "history":
-		return d.chunkHistory(ctx, key, in)
-	case "get_version":
-		return d.getVersion(ctx, key, in)
-	case "diff":
+	case "history", "get_version", "diff":
+		// A deleted chunk's revision log stays for a restore (RFC HW) and is read
+		// by no one meanwhile: the log is keyed by chunk id, so the chunk's own row
+		// decides.
+		if in.ID != "" {
+			if gone, err := d.chunkDeleted(ctx, key, visibleChunkID(ctx, in.ID)); err != nil {
+				return errFrom(in.Op+": "+err.Error(), err), nil
+			} else if gone {
+				return errNotFound(in.Op+": no such chunk: "+in.ID, "Find the chunk with op=query_chunks or op=search in the same scope."), nil
+			}
+		}
+		switch in.Op {
+		case "history":
+			return d.chunkHistory(ctx, key, in)
+		case "get_version":
+			return d.getVersion(ctx, key, in)
+		}
 		return d.diffVersions(ctx, key, in)
 	case "backlinks":
 		return d.backlinks(ctx, key, in)
@@ -7756,13 +7768,19 @@ func (d *Document) listTags(ctx context.Context, key sqlmem.ScopeKey, in docInpu
 	var args []any
 	switch {
 	case in.ID != "":
-		stmt = `SELECT tag, COUNT(*) AS count FROM chunk_tags WHERE chunk_id = ? GROUP BY tag ORDER BY tag`
+		stmt = `SELECT tag, COUNT(*) AS count FROM chunk_tags WHERE chunk_id = ?
+			AND chunk_id IN (SELECT id FROM chunks WHERE chunks.deleted_at IS NULL) GROUP BY tag ORDER BY tag`
 		args = []any{visibleChunkID(ctx, in.ID)}
 	case in.DocumentID != "":
-		stmt = `SELECT tag, COUNT(*) AS count FROM document_tags WHERE document_id = ? GROUP BY tag ORDER BY tag`
+		stmt = `SELECT tag, COUNT(*) AS count FROM document_tags WHERE document_id = ?
+			AND document_id IN (SELECT id FROM documents WHERE documents.deleted_at IS NULL) GROUP BY tag ORDER BY tag`
 		args = []any{in.DocumentID}
 	default:
-		stmt = `SELECT tag, COUNT(*) AS count FROM (SELECT tag FROM chunk_tags UNION ALL SELECT tag FROM document_tags) t GROUP BY tag ORDER BY tag`
+		// Tags of deleted rows stay for a restore (RFC HW) and are counted by no one.
+		stmt = `SELECT tag, COUNT(*) AS count FROM (
+			SELECT tag FROM chunk_tags WHERE chunk_id IN (SELECT id FROM chunks WHERE chunks.deleted_at IS NULL)
+			UNION ALL SELECT tag FROM document_tags WHERE document_id IN (SELECT id FROM documents WHERE documents.deleted_at IS NULL)) t
+			GROUP BY tag ORDER BY tag`
 	}
 	res, err := d.query(ctx, key, stmt, args...)
 	if err != nil {

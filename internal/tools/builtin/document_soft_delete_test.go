@@ -312,3 +312,32 @@ func TestDocumentSoftDelete_SubjectErasureRemovesDeletedRowsForReal(t *testing.T
 		t.Errorf("the deleted chunk's body survived the erasure")
 	}
 }
+
+// TestDocumentSoftDelete_HistoryTagsAndSnapshotOfADeletedChunkAreHidden: the
+// revision log and the tags stay for a restore; history, get_version, list_tags
+// and graph_snapshot show none of them.
+func TestDocumentSoftDelete_HistoryTagsAndSnapshotOfADeletedChunkAreHidden(t *testing.T) {
+	deletedBothTiers(t, func(t *testing.T, d *Document, ctx context.Context) {
+		doc := histCreateDocument(t, d, ctx, "Hist Gone", "/hw/hist-gone")
+		c := histCreateChunk(t, d, ctx, doc, "", "Hist Section", "hist secret body")
+		if _, r := docExec(t, d, ctx, fmt.Sprintf(`{"op":"add_tags","scope":"user","id":%q,"tags":["hw-hist-tag"]}`, c)); r.IsError {
+			t.Fatalf("add_tags: %s", r.Text)
+		}
+		if _, r := docExec(t, d, ctx, fmt.Sprintf(`{"op":"delete_chunk","scope":"user","id":%q}`, c)); r.IsError {
+			t.Fatalf("delete_chunk: %s", r.Text)
+		}
+		for _, op := range []string{
+			fmt.Sprintf(`{"op":"history","scope":"user","id":%q}`, c),
+			fmt.Sprintf(`{"op":"get_version","scope":"user","id":%q,"revision":1}`, c),
+			fmt.Sprintf(`{"op":"diff","scope":"user","id":%q,"from_revision":1,"to_revision":1}`, c),
+			fmt.Sprintf(`{"op":"list_tags","scope":"user","id":%q}`, c),
+			`{"op":"list_tags","scope":"user"}`,
+			fmt.Sprintf(`{"op":"graph_snapshot","scope":"user","document_ids":[%q]}`, doc),
+		} {
+			_, r := docExec(t, d, ctx, op)
+			if !r.IsError && (strings.Contains(r.Text, c) || strings.Contains(r.Text, "hw-hist-tag") || strings.Contains(r.Text, "hist secret body")) {
+				t.Errorf("%s shows the deleted chunk: %.200s", op, r.Text)
+			}
+		}
+	})
+}

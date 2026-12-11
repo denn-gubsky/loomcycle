@@ -122,6 +122,7 @@ var deletedCensusAllowed = map[string]deletedCensusAllow{
 	"document_deleted.go|SELECT 1 FROM chunks WHERE deleted_at IS NOT NULL": {why: "asks whether any row is deleted"},
 
 	// Soft delete itself (document_soft_delete.go) and the edge visibility.
+	"document_soft_delete.go|SELECT 1 FROM chunks WHERE id = ? AND deleted_at IS NOT NULL":       {why: "chunkDeleted: is this chunk marked deleted"},
 	"document_soft_delete.go|SELECT id FROM chunks WHERE document_id = ? AND deleted_at = ?":     {why: "lists the rows this delete just marked"},
 	"document_statements.go|NOT EXISTS (SELECT 1 FROM chunks dx WHERE dx.deleted_at IS NOT NULL": {why: "edge visibility: an edge with a deleted end is hidden"},
 

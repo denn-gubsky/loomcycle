@@ -268,3 +268,13 @@ func (d *Document) softDeleteChunk(ctx context.Context, key sqlmem.ScopeKey, msc
 	d.dropSearchOf(ctx, key, mscope, ids)
 	return len(ids), "", nil
 }
+
+// chunkDeleted reports whether a chunk row exists and is marked deleted. A chunk
+// with no row at all answers false: what reads of it did before soft delete stays.
+func (d *Document) chunkDeleted(ctx context.Context, key sqlmem.ScopeKey, id string) (bool, error) {
+	res, err := d.query(ctx, key, `SELECT 1 FROM chunks WHERE id = ? AND deleted_at IS NOT NULL LIMIT 1`, id)
+	if err != nil {
+		return false, err
+	}
+	return len(res.Rows) > 0, nil
+}
