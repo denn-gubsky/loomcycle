@@ -365,3 +365,24 @@ func TestResolvePrincipals_RefusesTheWorkspaceApplicationSubject(t *testing.T) {
 		t.Errorf("err = %v, want the subject refused as reserved", err)
 	}
 }
+
+// A declared principal's subject may not start with "_": that prefix is
+// reserved for the runtime's own names (_system, _admin, _operator), and a
+// principal carrying one would be recorded and named as the runtime.
+func TestResolvePrincipals_RefusesASubjectStartingWithUnderscore(t *testing.T) {
+	t.Setenv("LOOMCYCLE_TOKEN_X", "lct_x")
+	for _, subject := range []string{"_system", "_admin", "_operator", "_x"} {
+		c := &Config{Principals: map[string]PrincipalDef{
+			"x": {Tenant: "acme", Subject: subject, Scopes: []string{auth.ScopeTenant}, TokenEnv: "LOOMCYCLE_TOKEN_X"},
+		}}
+		if err := resolvePrincipals(c); err == nil || !strings.Contains(err.Error(), "reserved") {
+			t.Errorf("subject %q: err = %v, want the subject refused as reserved", subject, err)
+		}
+	}
+	c := &Config{Principals: map[string]PrincipalDef{
+		"x": {Tenant: "acme", Subject: "a_b", Scopes: []string{auth.ScopeTenant}, TokenEnv: "LOOMCYCLE_TOKEN_X"},
+	}}
+	if err := resolvePrincipals(c); err != nil {
+		t.Errorf("an ordinary subject with an inner underscore: %v, want it accepted", err)
+	}
+}
