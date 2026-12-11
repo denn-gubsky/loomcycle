@@ -658,7 +658,27 @@ func captureMemory(ctx context.Context, s store.Store, out *MemorySection) error
 		}
 		out.Entries = append(out.Entries, entry)
 	}
+	prev, err := s.SnapshotReadMemoryPrevious(ctx)
+	if err != nil {
+		return fmt.Errorf("snapshot memory previous values: %w", err)
+	}
+	for _, p := range prev {
+		out.Previous = append(out.Previous, MemoryPreviousEntry{
+			TenantID: p.TenantID, Scope: string(p.Scope), ScopeID: p.ScopeID, Key: p.Key, Value: p.Value,
+			ExpiresAt: timePtr(p.ExpiresAt), CreatedAt: p.CreatedAt, SetAt: p.UpdatedAt, ReplacedAt: p.ReplacedAt, Deleted: p.Deleted,
+			Origin: p.Provenance.Origin, Class: p.Provenance.Class, SourceSessionID: p.Provenance.SourceSessionID, SourceRunID: p.Provenance.SourceRunID,
+			ObservedAt: timePtr(p.ObservedAt), ValidAt: timePtr(p.ValidAt), InvalidAt: timePtr(p.InvalidAt),
+		})
+	}
 	return nil
+}
+
+// timePtr is nil for the zero instant, so an absent time stays absent.
+func timePtr(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	return &t
 }
 
 // captureChannelDefs reads every runtime channel definition, every tenant's.
