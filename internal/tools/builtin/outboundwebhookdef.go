@@ -16,6 +16,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/credential"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
+	"github.com/denn-gubsky/loomcycle/internal/webhookout"
 )
 
 // OutboundWebhookDef is the op handler for outbound webhook definitions (RFC
@@ -42,6 +43,10 @@ type OutboundWebhookDef struct {
 	// matches an entry exactly or as a sub-domain of it. Empty, any public
 	// host (the network guard refuses a private address at use).
 	Hosts []string
+	// Sender makes the request of op=test. Nil refuses the op.
+	Sender *webhookout.Sender
+	// Audit is told every test attempt. Nil records none.
+	Audit func(webhookout.Line)
 }
 
 // OutboundWebhookCredentials is the one call authoring makes on the
@@ -63,27 +68,31 @@ const outboundWebhookDefDescription = `Write the outbound webhooks this tenant's
 	`signing_secret ("$cred:<name>"), the params a caller may fill ({in: path|query, type, enum, pattern, max_length, required}), an optional ` +
 	`body_schema (a subset of JSON Schema), modes (call, send), timeout_ms, max_request_bytes, max_response_bytes, retries, send ` +
 	`{max_attempts, max_age_seconds}, rate_limit and enabled. ` +
-	`Operations: create, fork, get, list, promote, retire, delete. level is tenant (the default: every agent of the tenant granted the name) ` +
+	`Operations: create, fork, get, list, promote, retire, delete, test. level is tenant (the default: every agent of the tenant granted the name) ` +
 	`or user with user_id (only runs for that user); a run resolves a name at its user's level first, then at tenant level. ` +
 	`Every credential it names, the signing secret included, must be restricted (allowed_urls) to URLs covering the url up to its first placeholder: a tenant credential ` +
 	`for a tenant-level definition, the user's or the tenant's for a user-level one. A literal secret is refused everywhere. ` +
 	`fork writes a new version from a whole new definition (or the parent's when none is given); create and fork promote the new version ` +
-	`unless promote is false. Definitions are written by people and applications: no agent can call this. ` +
+	`unless promote is false. test sends one real request through a version (def_id, or the active version of name) with the params and body you give, ` +
+	`and returns the status and the response with every credential replaced: use it to check a definition before an agent relies on it. ` +
+	`Definitions are written by people and applications: no agent can call this. ` +
 	`Do NOT use it to receive deliveries — that is WebhookDef, the inbound direction.`
 
 const outboundWebhookDefInputSchema = `{
   "type": "object",
   "properties": {
-    "op":            {"type": "string", "enum": ["create","fork","get","list","promote","retire","delete"]},
+    "op":            {"type": "string", "enum": ["create","fork","get","list","promote","retire","delete","test"]},
     "name":          {"type": "string", "description": "Webhook name (create/fork/list): a lowercase letter, then up to 62 lowercase letters, digits or -. The name an agent's webhooks grant lists."},
     "level":         {"type": "string", "enum": ["tenant","user"], "description": "The level the definition is owned at. Default tenant."},
     "user_id":       {"type": "string", "description": "With level user: the user the definition belongs to."},
-    "def_id":        {"type": "string", "description": "A version's id (get/promote/retire/delete)."},
+    "def_id":        {"type": "string", "description": "A version's id (get/promote/retire/delete; test: the version to try, instead of name)."},
     "parent_def_id": {"type": "string", "description": "fork: the version to fork. Default: the name's active version."},
     "definition":    {"type": "object", "description": "create/fork: the whole definition. A key it does not have is refused.", "additionalProperties": true},
     "description":   {"type": "string", "description": "create/fork: a note on this version."},
     "promote":       {"type": "boolean", "description": "create/fork: make the new version the active one. Default true."},
-    "retired":       {"type": "boolean", "description": "retire: true retires the version, false brings it back."}
+    "retired":       {"type": "boolean", "description": "retire: true retires the version, false brings it back."},
+    "params":        {"type": "object", "description": "test: a value for each parameter the definition declares.", "additionalProperties": true},
+    "body":          {"description": "test: the JSON body to send."}
   },
   "required": ["op"]
 }`
@@ -94,14 +103,16 @@ type outboundWebhookDefInput struct {
 	// Level, not "scope": on a tool, a scope argument is a grant an agent
 	// holds (tools.ScopedTool). This is who owns the definition, and no
 	// agent calls this tool.
-	Level       string          `json:"level,omitempty"`
-	UserID      string          `json:"user_id,omitempty"`
-	DefID       string          `json:"def_id,omitempty"`
-	ParentDefID string          `json:"parent_def_id,omitempty"`
-	Definition  json.RawMessage `json:"definition,omitempty"`
-	Description string          `json:"description,omitempty"`
-	Promote     *bool           `json:"promote,omitempty"`
-	Retired     *bool           `json:"retired,omitempty"`
+	Level       string                     `json:"level,omitempty"`
+	UserID      string                     `json:"user_id,omitempty"`
+	DefID       string                     `json:"def_id,omitempty"`
+	ParentDefID string                     `json:"parent_def_id,omitempty"`
+	Definition  json.RawMessage            `json:"definition,omitempty"`
+	Description string                     `json:"description,omitempty"`
+	Promote     *bool                      `json:"promote,omitempty"`
+	Retired     *bool                      `json:"retired,omitempty"`
+	Params      map[string]json.RawMessage `json:"params,omitempty"`
+	Body        json.RawMessage            `json:"body,omitempty"`
 }
 
 // Name implements tools.Tool.
@@ -156,10 +167,12 @@ func (o *OutboundWebhookDef) Execute(ctx context.Context, raw json.RawMessage) (
 		return o.execRetire(ctx, tenant, in), nil
 	case "delete":
 		return o.execDelete(ctx, tenant, in), nil
+	case "test":
+		return o.execTest(ctx, tenant, in), nil
 	case "":
 		return errResult("missing required field: op"), nil
 	}
-	return errResult(fmt.Sprintf("unknown op %q (must be one of: create, fork, get, list, promote, retire, delete)", in.Op)), nil
+	return errResult(fmt.Sprintf("unknown op %q (must be one of: create, fork, get, list, promote, retire, delete, test)", in.Op)), nil
 }
 
 // key reads the level and name an op addresses.
@@ -506,6 +519,72 @@ func (o *OutboundWebhookDef) execDelete(ctx context.Context, tenant string, in o
 		return errResult(fmt.Sprintf("delete: def_id %q not found", in.DefID))
 	}
 	return outboundWebhookResult(map[string]any{"def_id": in.DefID, "deleted": true})
+}
+
+// execTest sends one real request through a version, for an operator to
+// check a definition before an agent relies on it. It is the request a call
+// would make: the same sender, the same checks at the attempt, the same
+// masking. The definition's rate limit is not applied (an operator's test
+// does not spend an agent's allowance), and a version need not be active.
+func (o *OutboundWebhookDef) execTest(ctx context.Context, tenant string, in outboundWebhookDefInput) tools.Result {
+	if o.Sender == nil {
+		return errResult("test: not configured (no sender)")
+	}
+	var row store.OutboundWebhookDefRow
+	var err error
+	switch {
+	case in.DefID != "":
+		row, err = o.Store.OutboundWebhookDefGet(ctx, tenant, in.DefID)
+		if err != nil {
+			return outboundWebhookNotFound("test", "def_id", in.DefID, err)
+		}
+	case in.Name != "":
+		key, kerr := in.key("test", tenant)
+		if kerr != nil {
+			return errResult(kerr.Error())
+		}
+		row, err = o.Store.OutboundWebhookDefGetActive(ctx, key)
+		if err != nil {
+			var nf *store.ErrNotFound
+			if errors.As(err, &nf) {
+				return errResult(fmt.Sprintf("test: outbound webhook %q has no active version at this level; pass def_id to try another", in.Name))
+			}
+			return errResult(fmt.Sprintf("test: %s", err))
+		}
+	default:
+		return errResult("test: name or def_id is required")
+	}
+	line := webhookout.Line{
+		TenantID: tenant, UserID: outboundWebhookAuthor(ctx),
+		Webhook: row.Name, Level: row.Scope, DefID: row.DefID,
+		Mode: "test", DeliveryID: mintWebhookDeliveryID(), Attempt: 1,
+	}
+	resp, err := o.Sender.Attempt(ctx, webhookout.Request{Row: row, Params: in.Params, Body: in.Body, DeliveryID: line.DeliveryID})
+	if err != nil {
+		line.Refused = err.Error()
+		o.audit(line)
+		return errResult("test: " + err.Error())
+	}
+	line.Host, line.Status, line.DurationMS, line.Bytes = resp.Host, resp.Status, resp.DurationMS, int64(len(in.Body)+len(resp.Body))
+	o.audit(line)
+	out := map[string]any{
+		"def_id": row.DefID, "name": row.Name, "version": row.Version, "delivery_id": line.DeliveryID,
+		"status": resp.Status, "ok": resp.Status >= 200 && resp.Status <= 299,
+		"body": resp.Body, "duration_ms": resp.DurationMS,
+	}
+	if len(resp.Headers) > 0 {
+		out["headers"] = resp.Headers
+	}
+	if resp.Truncated {
+		out["truncated"] = true
+	}
+	return outboundWebhookResult(out)
+}
+
+func (o *OutboundWebhookDef) audit(l webhookout.Line) {
+	if o.Audit != nil {
+		o.Audit(l)
+	}
 }
 
 // outboundWebhookNotFound answers a store miss as the same opaque not-found

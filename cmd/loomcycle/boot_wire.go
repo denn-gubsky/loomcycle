@@ -21,6 +21,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	toolsa2a "github.com/denn-gubsky/loomcycle/internal/tools/a2a"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
+	"github.com/denn-gubsky/loomcycle/internal/webhookout"
 	"github.com/denn-gubsky/loomcycle/internal/wiring"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/dispatch"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/egress"
@@ -192,6 +193,14 @@ func (b *boot) wireCredentials() {
 		return b.srv.Redactor()
 	})
 	registerSecret := secrets.registerCredential
+	// The Webhook tool's sender (RFC HX): every request dials through the
+	// private-address guard, resolves its credentials for the exact URL, and
+	// registers each resolved value so an echo is masked in the transcript.
+	// The host list is read at each attempt, so a config reload applies.
+	webhookSender := webhookout.New(credEngine, func() []string { return cfg.OutboundWebhooks.Hosts }, cfg.OutboundWebhooks.PrivateHostAllowlist)
+	webhookSender.Register = registerSecret
+	b.webhookTool.Store = storeIface
+	b.webhookTool.Sender = webhookSender
 	// A volume created from a git source (RFC EJ): off unless the operator
 	// lists the hosts. The credential a clone names is resolved for the run,
 	// and only when it is restricted to URLs covering the clone's.

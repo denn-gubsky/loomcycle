@@ -310,6 +310,9 @@ var layers = []layer{
 			// OCR / speech-to-text substrate: a runtime subroutine the File
 			// tool drives; its engines will call providers and lanes.
 			"internal/transcribe",
+			// Outbound webhooks (RFC HX): one attempt at a stored
+			// definition, with its credentials, which the Webhook tool drives.
+			"internal/webhookout",
 			"internal/wiring",
 			// Workspace workers (RFC GW): the protocol's shared names, the
 			// core's dispatcher and the worker role. Above the store and the
@@ -458,6 +461,9 @@ var allowedSideways = []subsystemEdge{
 	// The File tool drives OCR (RFC FG): it cuts, reserves and records while
 	// an engine makes one call. transcribe imports nothing of tools.
 	{"internal/tools/builtin", "internal/transcribe"},
+	// The Webhook tool sends through webhookout, which imports nothing of
+	// tools.
+	{"internal/tools/builtin", "internal/webhookout"},
 	// The Workspace tool (RFC GW) opens and uses workspaces through the
 	// core's bookkeeping and dispatcher; nothing in workspace imports tools.
 	{"internal/tools/builtin", "internal/workspace"},

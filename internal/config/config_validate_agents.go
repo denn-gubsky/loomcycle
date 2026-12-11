@@ -412,6 +412,9 @@ func validateAgentGrants(c *Config, name string, agent AgentDef) error {
 	if err := ValidateAgentWorkspace(agent.Workspace); err != nil {
 		return fmt.Errorf("agent %q: %w", name, err)
 	}
+	if err := ValidateAgentWebhooks(agent.Webhooks); err != nil {
+		return fmt.Errorf("agent %q: %w", name, err)
+	}
 	if err := ValidateStatementMethods(agent.Provider, agent.StatementMethods); err != nil {
 		return fmt.Errorf("agent %q: %w", name, err)
 	}

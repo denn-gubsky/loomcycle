@@ -298,3 +298,12 @@ func TestValidateOutboundWebhooks_HostsAreBareNamesListedOnce(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateOutboundWebhooks_PrivateHostAllowlistIsCheckedLikeTheOthers(t *testing.T) {
+	if err := validateOutboundWebhooks(OutboundWebhooksConfig{PrivateHostAllowlist: []string{"hooks.internal", "10.1.0.0/16"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateOutboundWebhooks(OutboundWebhooksConfig{PrivateHostAllowlist: []string{"10.1.0.0/99"}}); err == nil {
+		t.Fatal("a malformed range was accepted")
+	}
+}

@@ -361,6 +361,29 @@ type Event struct {
 	EgressBytes   int64  `json:"egress_bytes,omitempty"`
 	EgressRefused string `json:"egress_refused,omitempty"`
 
+	// --- Outbound webhooks (RFC HX D10; Action = "webhook_out") ---
+	//
+	// One attempt at an outbound webhook: its name, level (tenant or user)
+	// and version, how it was used (call, send, channel, test), the delivery
+	// it belongs to and which attempt of it, the host, the status (0 when no
+	// response came back), the body bytes both ways, the time it took, and
+	// why an attempt was refused or failed. The tenant travels in
+	// TargetTenant, the run's user in TargetSubject, the run in
+	// WebhookOutRunID. Never a path, a query, a header, a body or a
+	// credential.
+	WebhookOutName       string `json:"webhook_out_name,omitempty"`
+	WebhookOutLevel      string `json:"webhook_out_level,omitempty"`
+	WebhookOutDefID      string `json:"webhook_out_def_id,omitempty"`
+	WebhookOutMode       string `json:"webhook_out_mode,omitempty"`
+	WebhookOutDeliveryID string `json:"webhook_out_delivery_id,omitempty"`
+	WebhookOutAttempt    int    `json:"webhook_out_attempt,omitempty"`
+	WebhookOutHost       string `json:"webhook_out_host,omitempty"`
+	WebhookOutStatus     int    `json:"webhook_out_status,omitempty"`
+	WebhookOutBytes      int64  `json:"webhook_out_bytes,omitempty"`
+	WebhookOutDurationMS int64  `json:"webhook_out_duration_ms,omitempty"`
+	WebhookOutRefused    string `json:"webhook_out_refused,omitempty"`
+	WebhookOutRunID      string `json:"webhook_out_run_id,omitempty"`
+
 	// --- Dropped observations (Action = "audit_events_dropped") ---
 	//
 	// The store-backed stream queues observation events (refusals, denials,

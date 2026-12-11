@@ -226,6 +226,13 @@ func (b *boot) buildToolsCore(httpTool *builtin.HTTP) {
 	calcTool := &builtin.Calc{Gate: calc.NewGate()}
 	b.allTools = append(b.allTools, calcTool)
 	b.calcTool = calcTool
+	// Webhook calls the outbound webhooks an operator defined (RFC HX). Not
+	// added to agents by default, and inert without a webhooks: grant: an
+	// agent opts in with tools: [Webhook] and webhooks: [names]. Its store
+	// and sender are late-bound (wireTools), like the store-backed tools.
+	webhookTool := &builtin.Webhook{}
+	b.allTools = append(b.allTools, webhookTool)
+	b.webhookTool = webhookTool
 	b.searchRegistry = searchRegistry
 	b.searchResolver = searchResolver
 	b.searchHostKeys = searchHostKeys

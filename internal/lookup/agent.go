@@ -466,6 +466,11 @@ type SubstrateAgentDef struct {
 	// builtin.mergedDef: dropped on the read, a stored agent would lose its
 	// workspace grant. nil grants nothing.
 	Workspace *config.AgentWorkspace `json:"workspace,omitempty"`
+	// Webhooks mirrors config.AgentDef.Webhooks (RFC HX). Kept in sync with
+	// builtin.mergedDef: dropped on the read, a stored agent's Webhook tool
+	// would lose its grant. Absent and [] both mean none. Not part of
+	// content_sha256.
+	Webhooks []string `json:"webhooks,omitempty"`
 	// StatementMethods mirrors config.AgentDef.StatementMethods. Kept in sync
 	// with builtin.mergedDef: dropped on the read, a stored code-js agent
 	// would stamp every relation it writes manual.
@@ -587,6 +592,7 @@ func SubstrateAgentDefFromConfig(def config.AgentDef) SubstrateAgentDef {
 		ToolModes:              def.ToolModes,
 		GitRemote:              def.GitRemote,
 		Workspace:              def.Workspace.Clone(),
+		Webhooks:               def.Webhooks,
 		StatementMethods:       def.StatementMethods,
 		Spawn:                  config.CloneSpawn(def.Spawn),
 		Interruption:           def.Interruption,
@@ -665,6 +671,7 @@ func (s SubstrateAgentDef) ToConfigDef() config.AgentDef {
 		ToolModes:             s.ToolModes,
 		GitRemote:             s.GitRemote,
 		Workspace:             s.Workspace.Clone(),
+		Webhooks:              s.Webhooks,
 		StatementMethods:      s.StatementMethods,
 		Spawn:                 config.CloneSpawn(s.Spawn),
 		Interruption:          s.Interruption,

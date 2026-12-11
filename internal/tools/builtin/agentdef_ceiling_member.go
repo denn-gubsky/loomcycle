@@ -51,6 +51,7 @@ import (
 //	ceilInterruption         unset only: no plane stamps a member's policy
 //	ceilGitRemote            operator-grade: unset only
 //	ceilWorkspace            operator-grade: unset only (no workspace rule yet)
+//	ceilWebhooks             operator-grade: unset only (no webhook rule yet)
 //	ceilStatementMethods     operator-grade: unset only
 //	ceilSpawn                unbounded: spawn only narrows which agents the
 //	                         Agent tool starts, so a member may set any list
@@ -82,6 +83,7 @@ var memberCeilingClass = map[string]string{
 	"ceilInterruption":        "unset only",
 	"ceilGitRemote":           "operator-grade",
 	"ceilWorkspace":           "operator-grade",
+	"ceilWebhooks":            "operator-grade",
 	"ceilStatementMethods":    "operator-grade",
 	"ceilSpawn":               "unbounded (narrowing only)",
 	"ceilDefScopes":           "operator-grade",
@@ -156,6 +158,7 @@ func (a *AgentDef) memberCeilingCtx(ctx context.Context, def mergedDef) context.
 		rp.Spawn = nil // a member is not bounded: it may narrow freely (RFC HV §4)
 		rp.GitRemote = tools.GitRemotePolicyValue{}
 		rp.Workspace = tools.WorkspacePolicyValue{}
+		rp.Webhooks = tools.WebhookGrant{}
 		rp.AgentDef = tools.AgentDefPolicyValue{}
 		rp.VolumeDef = tools.VolumeDefPolicyValue{}
 		rp.DesignDef = tools.DesignDefPolicyValue{}

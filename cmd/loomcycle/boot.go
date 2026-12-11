@@ -75,30 +75,32 @@ type boot struct {
 
 	// buildTools. allTools is the agent-available catalog; later phases
 	// (MCP, A2A, the decision models) append to it until the server is built.
-	allTools          []tools.Tool
-	staticHosts       []string
-	searchRegistry    *search.Registry
-	searchResolver    *search.Resolver
-	searchHostKeys    map[string]string
-	skillSet          *skills.Set
-	helpSet           *help.Set
-	embedder          providers.Embedder
-	skillTool         *builtin.SkillTool
-	memoryTool        *builtin.Memory
-	channelBus        *channels.Bus
-	channelScheduler  *channels.Scheduler
-	channelTool       *builtin.Channel
-	agentDefTool      *builtin.AgentDef
-	skillDefTool      *builtin.SkillDef
-	teamDefTool       *builtin.TeamDef
-	volumeDefTool     *builtin.VolumeDef
-	gitTool           *builtin.Git
-	credentialDefTool *builtin.CredentialDef
-	cryptoTool        *builtin.Crypto
-	calcTool          *builtin.Calc
-	pathTool          *builtin.Path
-	documentTool      *builtin.Document
-	fileTool          *builtin.File
+	allTools               []tools.Tool
+	staticHosts            []string
+	searchRegistry         *search.Registry
+	searchResolver         *search.Resolver
+	searchHostKeys         map[string]string
+	skillSet               *skills.Set
+	helpSet                *help.Set
+	embedder               providers.Embedder
+	skillTool              *builtin.SkillTool
+	memoryTool             *builtin.Memory
+	channelBus             *channels.Bus
+	channelScheduler       *channels.Scheduler
+	channelTool            *builtin.Channel
+	agentDefTool           *builtin.AgentDef
+	skillDefTool           *builtin.SkillDef
+	teamDefTool            *builtin.TeamDef
+	volumeDefTool          *builtin.VolumeDef
+	gitTool                *builtin.Git
+	credentialDefTool      *builtin.CredentialDef
+	cryptoTool             *builtin.Crypto
+	calcTool               *builtin.Calc
+	webhookTool            *builtin.Webhook
+	outboundWebhookDefTool *builtin.OutboundWebhookDef
+	pathTool               *builtin.Path
+	documentTool           *builtin.Document
+	fileTool               *builtin.File
 
 	// designSystemDefTool is RFC HM Amendment 4 §A4.9's stored designs.
 	designSystemDefTool *builtin.DesignSystemDef

@@ -99,6 +99,7 @@ func (a *AgentDef) checkCapabilityCeiling(ctx context.Context, name string, def 
 		func() error { return ceilToolModes(ctx, def, base, held) },
 		func() error { return ceilGitRemote(ctx, def, base, held) },
 		func() error { return ceilWorkspace(ctx, def, base, held) },
+		func() error { return ceilWebhooks(ctx, def, base, held) },
 		func() error { return ceilStatementMethods(ctx, def, base) },
 		func() error { return ceilSpawn(ctx, def, base, held) },
 		func() error { return ceilSkills(ctx, def, base, held) },
@@ -462,6 +463,25 @@ func ceilGitRemote(ctx context.Context, def mergedDef, base *mergedDef, held str
 		ceiling = scopeUnion(ceiling, tools.GitRemoteFor(base.GitRemote).Ops())
 	}
 	return subsetCeiling("git_remote", def.GitRemote, false, held, ceiling)
+}
+
+// ---- webhooks ----
+
+// ceilWebhooks holds webhooks to the outbound webhooks the author's own run
+// may call (RFC HX D7). Unset and [] grant nothing, so as for git_remote there
+// is no default to wave through: an empty list is within every ceiling, and
+// each name listed must be one the author's run holds (already narrowed by
+// its parent's, for a sub-agent) or the forked version already had — the
+// union rule of crypto_scopes and git_remote (RFC EW D7).
+func ceilWebhooks(ctx context.Context, def mergedDef, base *mergedDef, held string) error {
+	if len(def.Webhooks) == 0 {
+		return nil
+	}
+	ceiling := tools.PolicyOf(ctx).Webhooks.Names
+	if base != nil {
+		ceiling = scopeUnion(ceiling, base.Webhooks)
+	}
+	return subsetCeiling("webhooks", def.Webhooks, false, held, ceiling)
 }
 
 // ---- workspace ----

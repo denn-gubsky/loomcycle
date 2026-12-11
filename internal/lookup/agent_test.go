@@ -330,6 +330,7 @@ func TestAgent_DriftDetection(t *testing.T) {
 		"crypto_scopes":            true, // Crypto tool key-scope gate (authority, not hashed)
 		"tool_modes":               true, // read-only tool grant, RFC GL (authority, not hashed)
 		"git_remote":               true, // RFC FB Git tool network grant (authority, not hashed)
+		"webhooks":                 true, // RFC HX D7 outbound webhook grant (authority, not hashed)
 		"workspace":                true, // RFC GW workspace grant (authority, not hashed)
 		"statement_methods":        true, // relation methods a code-js agent may stamp (authority, not hashed)
 		"spawn":                    true, // RFC HV: which agents the Agent tool may start (authority, not hashed)
