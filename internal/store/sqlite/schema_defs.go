@@ -148,7 +148,7 @@ func agentDefsSection() schemaPlan {
 		// worker and settled by a compare-and-set on lease_token. No
 		// credential column: they are resolved again at every attempt.
 		// lease_until and finished_at hold 0 for "none". Mirrors postgres
-		// migration 0162.
+		// migration 0164.
 		`CREATE TABLE IF NOT EXISTS outbound_webhook_deliveries (
 			delivery_id     TEXT    PRIMARY KEY,
 			tenant_id       TEXT    NOT NULL DEFAULT '',

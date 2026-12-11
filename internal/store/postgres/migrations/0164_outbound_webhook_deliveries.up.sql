@@ -1,4 +1,4 @@
--- 0162_outbound_webhook_deliveries.up.sql — RFC HX P3: the outbox of outbound
+-- 0164_outbound_webhook_deliveries.up.sql — RFC HX P3: the outbox of outbound
 -- webhook sends. An agent's Webhook op=send (or a channel bound to a webhook)
 -- queues a row; a worker leases due rows, attempts each, and settles the
 -- outcome with a compare-and-set on its lease_token. At least once: a worker
