@@ -6366,6 +6366,7 @@ func (s *Server) recordCallUsage(ctx context.Context, runID string, rid tools.Ru
 		TS:                  time.Now(),
 		Purpose:             purpose,
 		UserTier:            rid.UserTier,
+		FunctionKey:         usageFunctionKey(runID, rid),
 	}
 	switch purpose {
 	case store.UsagePurposeChat, store.UsagePurposeConsolidation, store.UsagePurposeGateway:
@@ -6377,6 +6378,18 @@ func (s *Server) recordCallUsage(ctx context.Context, runID string, rid tools.Ru
 	}
 	crossed, _ := s.appendUsageRow(ctx, row)
 	return crossed
+}
+
+// usageFunctionKey is the function key a ledger row charged to runID carries
+// (RFC HZ): the caller's parent_context.function_key on that run, which a
+// sub-agent inherits from its parent. A call charged to no run (a gateway
+// call, an operator route's document job, a summary made for a chat with no
+// run) carries none, whatever identity its ctx holds.
+func usageFunctionKey(runID string, rid tools.RunIdentityValue) string {
+	if runID == "" || rid.ParentContext == nil {
+		return ""
+	}
+	return rid.ParentContext.FunctionKey
 }
 
 // appendUsageRow writes one ledger row and counts its tokens against the
@@ -8623,7 +8636,10 @@ func (s *Server) compactRunWithSource(ctx context.Context, runID, source string)
 	// compaction someone other than its user asked for.
 	summCtx = tools.WithRunIdentity(summCtx, tools.RunIdentityValue{TenantID: run.TenantID, UserID: run.UserID,
 		CredentialsNoUserScope: run.CredentialsNoUserScope || actingForAnother(ctx, run.TenantID, run.UserID),
-		Retention:              summaryRetention(ctx, run.Retention)})
+		Retention:              summaryRetention(ctx, run.Retention),
+		// The summary is charged to the run, so its ledger row carries the
+		// run's function key like the run's own turns (RFC HZ).
+		ParentContext: run.ParentContext})
 	summCtx = tools.WithAgentName(summCtx, run.Agent)
 	summCtx = providers.WithCallObserver(summCtx, s.callObserver(run.ID))
 	summary, serr := loop.Summarize(summCtx, provider, summaryModel, msgs[firstIdx:cut], targetPct)
