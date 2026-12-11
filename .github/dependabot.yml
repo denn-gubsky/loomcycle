@@ -96,6 +96,7 @@ updates:
       - /packages/code-editor
       - /packages/def-fields
       - /packages/explorer
+      - /packages/fluid-host
       - /packages/i18n
       - /packages/library
       - /packages/loomboard

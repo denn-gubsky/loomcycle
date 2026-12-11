@@ -454,3 +454,124 @@ func TestDoctor_NoPresetSelectedSaysWhereToNameOne(t *testing.T) {
 		}
 	}
 }
+
+// readMintedToken returns the LOOMCYCLE_AUTH_TOKEN value in dir/auth.env and
+// the file's mode, failing the test when the file is missing.
+func readMintedToken(t *testing.T, dir string) (string, os.FileMode) {
+	t.Helper()
+	p := filepath.Join(dir, "auth.env")
+	info, err := os.Stat(p)
+	if err != nil {
+		t.Fatalf("auth.env not written: %v", err)
+	}
+	body, _ := os.ReadFile(p)
+	for _, line := range strings.Split(string(body), "\n") {
+		if v, ok := strings.CutPrefix(line, "LOOMCYCLE_AUTH_TOKEN="); ok {
+			return v, info.Mode().Perm()
+		}
+	}
+	t.Fatalf("auth.env holds no LOOMCYCLE_AUTH_TOKEN line")
+	return "", 0
+}
+
+// TestInit_PersonalProfileMintsATokenByDefault pins ruling R2(a) (C-8, A-6):
+// the default `init` (the personal profile) writes a 0600 auth.env with a
+// 256-bit token, never prints it, and no longer calls the token optional.
+func TestInit_PersonalProfileMintsATokenByDefault(t *testing.T) {
+	for _, args := range [][]string{
+		{"--no-interactive"},
+		{"--no-interactive", "--profile", "personal"},
+	} {
+		dir := t.TempDir()
+		var stdout, stderr bytes.Buffer
+		if code := runInitWithStdin(append([]string{"--path", dir}, args...), &bytes.Buffer{}, &stdout, &stderr); code != 0 {
+			t.Fatalf("init %v: exit=%d stderr=%s", args, code, stderr.String())
+		}
+		token, perm := readMintedToken(t, dir)
+		if perm != 0o600 {
+			t.Errorf("init %v: auth.env mode %o, want 600", args, perm)
+		}
+		if len(token) != 64 || strings.Trim(token, "0123456789abcdef") != "" {
+			t.Errorf("init %v: token is not 64 hex characters", args)
+		}
+		out := stdout.String()
+		if strings.Contains(out, token) {
+			t.Errorf("init %v: stdout carries the token", args)
+		}
+		if strings.Contains(out, "optional") {
+			t.Errorf("init %v: stdout still calls the token optional:\n%s", args, out)
+		}
+		if !strings.Contains(out, filepath.Join(dir, "auth.env")) {
+			t.Errorf("init %v: stdout does not say where the token is:\n%s", args, out)
+		}
+	}
+}
+
+// TestInit_NoTokenWritesNoSecretsFile: --no-token is the owner's explicit
+// choice of open mode; nothing is minted.
+func TestInit_NoTokenWritesNoSecretsFile(t *testing.T) {
+	dir := t.TempDir()
+	var stdout, stderr bytes.Buffer
+	if code := runInitWithStdin([]string{"--path", dir, "--no-interactive", "--no-token"}, &bytes.Buffer{}, &stdout, &stderr); code != 0 {
+		t.Fatalf("exit=%d stderr=%s", code, stderr.String())
+	}
+	if _, err := os.Stat(filepath.Join(dir, "auth.env")); !os.IsNotExist(err) {
+		t.Fatalf("--no-token wrote auth.env (stat err %v)", err)
+	}
+	if strings.Contains(stdout.String(), "optional") {
+		t.Errorf("stdout calls the token optional:\n%s", stdout.String())
+	}
+}
+
+// TestInit_WithTokenAndNoTokenAreRefusedTogether: the two flags contradict.
+func TestInit_WithTokenAndNoTokenAreRefusedTogether(t *testing.T) {
+	dir := t.TempDir()
+	var stdout, stderr bytes.Buffer
+	if code := runInitWithStdin([]string{"--path", dir, "--no-interactive", "--with-token", "--no-token"}, &bytes.Buffer{}, &stdout, &stderr); code == 0 {
+		t.Fatal("init accepted --with-token with --no-token")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "loomcycle.yaml")); !os.IsNotExist(err) {
+		t.Errorf("a refused init wrote the yaml (stat err %v)", err)
+	}
+}
+
+// TestInit_ServerAndFullMintNothingUnasked: only the personal profile mints
+// by default; the server profile and the reference config keep --with-token
+// as the opt-in.
+func TestInit_ServerAndFullMintNothingUnasked(t *testing.T) {
+	for _, args := range [][]string{{"--profile", "server"}, {"--full"}} {
+		dir := t.TempDir()
+		var stdout, stderr bytes.Buffer
+		if code := runInitWithStdin(append([]string{"--path", dir, "--no-interactive"}, args...), &bytes.Buffer{}, &stdout, &stderr); code != 0 {
+			t.Fatalf("init %v: exit=%d stderr=%s", args, code, stderr.String())
+		}
+		if _, err := os.Stat(filepath.Join(dir, "auth.env")); !os.IsNotExist(err) {
+			t.Errorf("init %v wrote auth.env unasked (stat err %v)", args, err)
+		}
+	}
+}
+
+// TestInit_ForceOverAWideSecretsFileLeavesItPrivate: os.WriteFile keeps an
+// existing file's mode, so a re-mint with --force over a 0644 auth.env must
+// set 0600 itself.
+func TestInit_ForceOverAWideSecretsFileLeavesItPrivate(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "auth.env")
+	if err := os.WriteFile(p, []byte("LOOMCYCLE_AUTH_TOKEN=old\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(p, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	if code := runInitWithStdin([]string{"--path", dir, "--no-interactive", "--force"}, &bytes.Buffer{}, &stdout, &stderr); code != 0 {
+		t.Fatalf("exit=%d stderr=%s", code, stderr.String())
+	}
+	token, perm := readMintedToken(t, dir)
+	if token == "old" {
+		t.Error("--force kept the old token")
+	}
+	if perm != 0o600 {
+		t.Errorf("auth.env mode %o after --force, want 600", perm)
+	}
+}

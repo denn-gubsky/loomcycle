@@ -27,7 +27,7 @@ Do these in order.
 **1. Write the config and the secrets file.**
 
 ```sh
-loomcycle init --with-token
+loomcycle init
 ```
 
 This writes two files to `~/.config/loomcycle/`: `loomcycle.yaml`, and the secrets file `auth.env` (mode `0600`) with a generated `LOOMCYCLE_AUTH_TOKEN`. loomcycle finds both without a flag. The yaml has one active line, and that line is the whole minimum yaml:
@@ -47,7 +47,7 @@ With both, local models are tried first and the cloud is the fallback. The minim
 
 ```sh
 # ~/.config/loomcycle/auth.env
-LOOMCYCLE_AUTH_TOKEN=          # written by init --with-token
+LOOMCYCLE_AUTH_TOKEN=          # written by init
 ANTHROPIC_API_KEY=             # or another provider's key; no key line at all with Ollama
 ```
 
@@ -64,7 +64,7 @@ loomcycle            # starts on 127.0.0.1:8787
 
 **5. Open the Web UI** at <http://127.0.0.1:8787/ui>, paste the token from the secrets file, and start a chat with `chat/medium`.
 
-Without `--with-token` in step 1 there is no token and no secrets file: the server accepts every caller, which it allows only on a loopback address.
+With `loomcycle init --no-token` in step 1 there is no token and no secrets file: the server accepts every caller, which it allows only on a loopback address.
 
 The profile turns on nothing that reaches outside the runtime. Each of these is something you add yourself:
 
@@ -235,7 +235,7 @@ The file has a different name in each install path, for historical reasons. The 
 
 | Install path | The secrets file | Who reads it | Non-secret environment file beside it |
 |---|---|---|---|
-| `loomcycle init --with-token` (a Homebrew or downloaded binary) | `auth.env`, beside `loomcycle.yaml` | loomcycle itself. The server and the commands that load the config read it at start, and set only the variables the environment does not already set | none; use your shell profile |
+| `loomcycle init` with the personal profile, or `init --with-token` (a Homebrew or downloaded binary) | `auth.env`, beside `loomcycle.yaml` | loomcycle itself. The server and the commands that load the config read it at start, and set only the variables the environment does not already set | none; use your shell profile |
 | [`examples/profiles/personal/`](../examples/profiles/personal/) | `env.local` | Your shell, before you start loomcycle: `set -a; . ./env.local; set +a` | `env.insecure` |
 | [`examples/profiles/server/`](../examples/profiles/server/) | `env.local` | Docker Compose, with `--env-file env.local` on every command; the compose file passes each secret to the container by name | `env.insecure` |
 | A source checkout, started with `loomcycle.sh` or `loomcycle-mcp.sh` | `.env.local` | The launcher script, which sources it after `.env.insecure` | `.env.insecure` |
@@ -4083,7 +4083,7 @@ Stream timeouts, the Ollama `num_gpu` and hosted `num_ctx`, and the code-agent b
 | Variable | Default | Effect |
 |---|---|---|
 | `LOOMCYCLE_MCP_ALLOW_PRIVILEGED_TOOLS` | off | `1` lets agents registered through MCP `register_agent` keep Write, Edit and Workspace; otherwise those tools are stripped. |
-| `LOOMCYCLE_MCP_ALLOW_DYNAMIC_STDIO` | off | `1` lets an `MCPServerDef` created at run time use `transport: stdio`. That is host command execution: the definition's command runs on the core's host as the loomcycle user, for whoever may write MCP server definitions. Such a server starts from `PATH` and its own `env:` (below). Static yaml `mcp_servers:` are unaffected. |
+| `LOOMCYCLE_MCP_ALLOW_DYNAMIC_STDIO` | off | `1` lets an `MCPServerDef` created at run time use `transport: stdio`. That is host command execution: the definition's command runs on the core's host as the loomcycle user. Only an admin, outside a run, may store a stdio definition (or fork one); a tenant operator, a member and a run are refused. Such a server starts from `PATH` and its own `env:` (below). Static yaml `mcp_servers:` are unaffected. |
 | `LOOMCYCLE_MCP_RECIPES_ROOT` | unset | Directory overlay of MCP server recipes for the `loomcycle mcp-registry` and `loomcycle import --emit-recipes` commands. |
 
 **A stdio server's environment.** A stdio MCP server does not inherit loomcycle's environment, which holds the provider keys, `LOOMCYCLE_AUTH_TOKEN`, the database DSN and `LOOMCYCLE_SECRET_KEY`. It starts from `PATH`, then the host variables its `pass_env` list names, then its own `env:` entries, which win over a `pass_env` name of the same name. Name in `pass_env` what the server needs from the host, such as its own token or a proxy setting:
@@ -4982,6 +4982,13 @@ workspace:
     max_feeds: 8           # feeds one surface may declare (RFC HR P2); default 8; 0 for the default, or 1 to 64
     feed_min_interval_s: 10 # a route or MCP feed's shortest polling interval (RFC HR P3); default 10; 0 for the default, or 2 to 86400
     max_feed_calls: 16     # route requests and MCP calls in flight per replica (RFC HR P4); default 16; 0 for the default, or 1 to 256
+    map_tiles:             # optional: the tile source of surfaces' maps (RFC HR P7); absent, no tile is served
+      route: osm           # an operator route of workspace.egress.routes (never a tenant's)
+      path: "{z}/{x}/{y}.png" # the tile's path under the route, {z} {x} {y} each once; the default
+      attribution: "© OpenStreetMap contributors" # required, one line of at most 200 characters
+      max_zoom: 19         # the deepest zoom served; default 19; 0 for the default, or 1 to 22
+      cache_ttl_s: 86400   # how long a tile is kept, by the core and the page (at most a day there); default 86400; at most 2592000
+      cache_max_bytes: 67108864 # tiles kept per replica; default 64 MiB; 0 for the default, or 1048576 to 4294967296
 ```
 
 - **What else it needs.** A surface is an exposed page with declared channels, so `workspace.expose.enabled` and `workspace.link.enabled` must be on too (else `Surface op=open` is refused `expose_off` or `link_off`), and a workspace worker that reports the label `link`. For the person's events to arrive as turns and to wake a parked interactive run, `channel_listen.enabled` (§9q); without it the agent reads them with `Channel op=await` or `subscribe`.
@@ -4991,6 +4998,7 @@ workspace:
 - **Route feeds (RFC HR P3).** A feed may instead poll a route the workspace was opened with, every `every_s` seconds, and pick from its JSON answer. `feed_min_interval_s` is the shortest `every_s` an agent may ask for; a shorter one is refused `invalid_feed`. Each request goes through the workspace's egress gate and counts against the route's rate and byte limits (`workspace.egress`), and a feed polls only while its page is open in a browser.
 - **MCP feeds (RFC HR P4).** A feed may instead call a tool of an MCP server the run uses, every `every_s` seconds, and pick from its result. It calls only a tool the agent definition lists in `workspace.feed_tools` (below), never one its server marks `destructiveHint: true`, with stored credentials only (`$cred:`, `$oauth:`), never the run's own bearer or per-run credentials. One call at a time per server for a surface.
 - **`max_feed_calls`** caps the route requests and MCP calls one replica has in flight for feeds, together. A call over the cap waits for a place; raise it for many watched pages on one replica, lower it to spare upstreams.
+- **Map tiles (RFC HR P7).** A `map` node draws its markers over tiles the core serves from the page's own origin, so the page keeps `img-src 'self'` and the tile provider sees only the core's address. `map_tiles.route` must be one of your own `workspace.egress.routes` (config load refuses anything else), and the core fetches each tile through it with `path` filled in, for any surface whose tree holds a map: the workspace need not hold the route, and a tenant's route of that name is never used. Each tile counts against the surface's workspace's rate and byte limits for the route (`workspace.egress.limits`), and at most 8 tile requests are in flight per replica. A tile must be PNG, JPEG or WebP of at most 1 MiB. No provider is bundled: choose one whose terms allow your use, and give its `attribution`, which the map shows. Absent, maps draw their markers on a plain ground.
 - **The agent's `workspace.feed_tools`.** A list of at most 64 MCP tool names, each exactly `mcp__<server>__<tool>` (no `*` or `?`), that the agent's surfaces may poll as MCP feeds. It grants nothing alone: each tool must also be in the agent's `tools`. Authority, not content (not part of `content_sha256`), not per-run overridable; a sub-agent keeps only the tools both it and its parent list, and an `AgentDef` author may list only feed tools it holds.
 - **Channels and limits.** A surface declares three channels on its workspace (`events`, `input`, `state`), counted toward `workspace.link.max_channels`, and its page is one of `workspace.expose.max_per_workspace`. Its page closes idle as any page does (`workspace.expose.idle_timeout_s` and `max_idle_timeout_s`, and leases by `max_lease_s`). The person's events are bounded by each channel's `max_per_minute` and `channel_listen.max_wakes_per_minute`.
 

@@ -74,7 +74,7 @@ func (s *Surface) Description() string {
 		"open and render take design {system, overrides?, theme?, blend_host?}, op=design replaces it and op=theme switches only the theme (auto follows the person's light or dark), " +
 		"each without resending the tree; values are typed tokens checked by the runtime, and a colour pair under readable contrast is refused. " +
 		"A node is {id, type, ...props, children?, on?, bind?, from?}; from maps a prop to a JSON Pointer into the data model, so the page redraws it when the data changes " +
-		"(live-data types stat, gauge, clock, chart and table; a chart's series name their points by pointer; open and render take an initial data object); " +
+		"(live-data types stat, gauge, clock, chart, table and map; a chart's series and a map's trail name their points by pointer; open and render take an initial data object); " +
 		"on maps a gesture to {event, wake, then?}, then being patch ops the runtime applies at once when the event fires. What the person does reaches you as messages on <workspace>/events (wake: true, " +
 		"which brings you back while you wait) and <workspace>/input (the rest, delivered with your next turn); only values your tree " +
 		"leaves room for get through. Help topic Surface for the node types, and for custom components (type x-<name>, drawn by your file components/<name>.js)."

@@ -719,6 +719,10 @@
       },
       update: (el, node) => drawThemeSwitch(el, node),
     },
+    map: {
+      create: () => buildMap(),
+      update: (el, node) => drawMap(el, node),
+    },
   };
 
   // drawThemeSwitch draws the person's theme switch (RFC HM Amendment 4,
@@ -821,9 +825,10 @@
     gauge: { value: "number" },
     clock: { at: "time" },
     table: { rows: "series" },
+    map: { markers: "series", center: "latlon" },
   };
   // DISPLAY are the types drawn in the page's locale.
-  const DISPLAY = new Set(["stat", "gauge", "clock", "chart", "table"]);
+  const DISPLAY = new Set(["stat", "gauge", "clock", "chart", "table", "map"]);
 
   function applyData(d) {
     if (!d || typeof d !== "object" || !Number.isInteger(d.rev)) return;
@@ -840,6 +845,7 @@
     if (n.type === "chart" && Array.isArray(n.series)) {
       for (const s of n.series) if (s && typeof s.points === "string") out.push(s.points);
     }
+    if (n.type === "map" && typeof n.trail === "string") out.push(n.trail);
     return out;
   }
 
@@ -901,6 +907,14 @@
   // there and of the prop's kind; node itself when nothing binds.
   function bound(node) {
     if (node.type === "chart") return boundChart(node);
+    if (node.type === "map" && typeof node.trail === "string") {
+      const t = lookup(node.trail);
+      return boundFrom(Object.assign({}, node, { trail: Array.isArray(t) ? t : [] }));
+    }
+    return boundFrom(node);
+  }
+
+  function boundFrom(node) {
     if (!node.from || typeof node.from !== "object") return node;
     const custom = !!componentType(node.type);
     const kinds = BINDS[node.type];
@@ -964,6 +978,7 @@
       case "number": return toNumber(v);
       case "series": return Array.isArray(v) ? v : undefined;
       case "time": return typeof v === "string" && Number.isFinite(Date.parse(v)) ? v : undefined;
+      case "latlon": return latLon(v) ? v : undefined;
       case "any": return v;
     }
     return undefined;
@@ -1679,6 +1694,299 @@
     void el.offsetWidth;
     el.classList.add(cls);
     el.addEventListener("animationend", () => el.classList.remove(cls), { once: true });
+  }
+
+  // --- map (RFC HR §6) -----------------------------------------------------
+  // A map places markers by latitude and longitude over tiles the core
+  // serves from the page's own origin (./_fluid/tiles/z/x/y, Web Mercator,
+  // 256 px), so the page loads nothing from anyone else. Whether tiles are
+  // served, and their attribution, the page reads once from ./_fluid/map;
+  // without them the markers sit on a plain ground. A marker keeps its
+  // element by id and glides to a new place; a trail is a line through its
+  // points. The person pans by dragging or with the arrow keys and zooms
+  // with the buttons, + and -, or a double click, on the page only (no
+  // event). Values become positions and text, never markup or an address.
+
+  const TILE = 256, MAP_MARKERS = 500, MAP_TRAIL = 1000, MAP_MAX_ZOOM = 22, MERC_LAT = 85.0511;
+  let mapInfo = null; // the promise of ./_fluid/map's answer
+  const maps = new Set();
+
+  function latLon(v) {
+    if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+    const lat = toNumber(v.lat), lon = toNumber(v.lon);
+    if (lat === undefined || lon === undefined || Math.abs(lat) > MERC_LAT || Math.abs(lon) > 180) return null;
+    return { lat, lon };
+  }
+
+  // worldX and worldY are a place's pixel on the whole world's map at zoom z.
+  function worldX(lon, z) { return ((lon + 180) / 360) * TILE * Math.pow(2, z); }
+  function worldY(lat, z) {
+    const s = Math.sin((lat * Math.PI) / 180);
+    return (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * TILE * Math.pow(2, z);
+  }
+  function lonOf(x, z) { return (x / (TILE * Math.pow(2, z))) * 360 - 180; }
+  function latOf(y, z) {
+    const n = Math.PI - (2 * Math.PI * y) / (TILE * Math.pow(2, z));
+    return (180 / Math.PI) * Math.atan(Math.sinh(n));
+  }
+
+  function readMapInfo() {
+    if (!mapInfo) {
+      mapInfo = fetch("./_fluid/map", { credentials: "same-origin" })
+        .then((res) => (res.ok ? res.json() : { tiles: false }))
+        .then((i) => ({
+          tiles: !!(i && i.tiles === true),
+          attribution: i && typeof i.attribution === "string" ? i.attribution : "",
+          maxZoom: i && Number.isInteger(i.max_zoom) ? Math.min(Math.max(i.max_zoom, 0), MAP_MAX_ZOOM) : MAP_MAX_ZOOM,
+        }))
+        .catch(() => ({ tiles: false, attribution: "", maxZoom: MAP_MAX_ZOOM }));
+      mapInfo.then((info) => {
+        for (const el of maps) {
+          if (!el.isConnected) { maps.delete(el); continue; }
+          const st = drawn(el);
+          st.info = info;
+          if (st.view) { st.view.z = Math.min(st.view.z, info.maxZoom); placeMap(el); }
+        }
+      });
+    }
+    return mapInfo;
+  }
+
+  function buildMap() {
+    const el = document.createElement("div"); el.className = "fl-map";
+    const label = document.createElement("span"); label.className = "fl-map-label";
+    const view = document.createElement("div"); view.className = "fl-map-view"; view.tabIndex = 0;
+    view.setAttribute("role", "img");
+    const tiles = document.createElement("div"); tiles.className = "fl-map-tiles";
+    const trail = svg("svg", { class: "fl-map-trail", "aria-hidden": "true" });
+    trail.appendChild(svg("path", {}));
+    const markers = document.createElement("div"); markers.className = "fl-map-markers";
+    const zoom = document.createElement("div"); zoom.className = "fl-map-zoom";
+    const zin = document.createElement("button"); zin.type = "button"; zin.textContent = "+"; zin.setAttribute("aria-label", "Zoom in");
+    const zout = document.createElement("button"); zout.type = "button"; zout.textContent = "−"; zout.setAttribute("aria-label", "Zoom out");
+    zoom.append(zin, zout);
+    const attr = document.createElement("span"); attr.className = "fl-map-attr"; attr.hidden = true;
+    view.append(tiles, trail, markers, zoom, attr);
+    el.append(label, view);
+    const st = drawn(el);
+    st.parts = { label, view, tiles, trail, markers, attr };
+    st.tileEls = new Map();
+    st.markerEls = new Map();
+    st.info = null;
+    maps.add(el);
+    readMapInfo().then((info) => { st.info = info; });
+    zin.addEventListener("click", () => zoomMap(el, 1));
+    zout.addEventListener("click", () => zoomMap(el, -1));
+    view.addEventListener("dblclick", (e) => { if (!e.target.closest("button")) zoomMap(el, 1); });
+    view.addEventListener("keydown", (e) => keyMap(el, e));
+    view.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || e.target.closest("button")) return;
+      st.drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
+      if (view.setPointerCapture) view.setPointerCapture(e.pointerId);
+    });
+    view.addEventListener("pointermove", (e) => {
+      const d = st.drag;
+      if (!d || d.id !== e.pointerId || !st.view) return;
+      panMap(el, d.x - e.clientX, d.y - e.clientY);
+      d.x = e.clientX; d.y = e.clientY;
+    });
+    const end = (e) => { if (st.drag && st.drag.id === e.pointerId) st.drag = null; };
+    view.addEventListener("pointerup", end);
+    view.addEventListener("pointercancel", end);
+    // A box that changes size is fitted again while the tree still leads.
+    if (typeof ResizeObserver === "function") {
+      new ResizeObserver(() => {
+        if (!st.view) return;
+        if (!st.moved && st.model) {
+          const v = fitView(st.model, view, st.info ? st.info.maxZoom : MAP_MAX_ZOOM);
+          if (v) st.view = v;
+        }
+        placeMap(el);
+      }).observe(view);
+    }
+    return el;
+  }
+
+  // mapModel reads a map node: its markers (unique ids, placeable, at most
+  // 500) and its trail's places (at most 1000). A trail point is {lat, lon},
+  // or a feed's append {t, v} with v a {lat, lon}.
+  function mapModel(node) {
+    const markers = [];
+    const ids = new Set();
+    for (const m of (Array.isArray(node.markers) ? node.markers : []).slice(0, MAP_MARKERS)) {
+      const p = latLon(m);
+      if (!p || (typeof m.id !== "string" && typeof m.id !== "number")) continue;
+      const id = String(m.id);
+      if (ids.has(id)) continue;
+      ids.add(id);
+      markers.push({ id, lat: p.lat, lon: p.lon, label: typeof m.label === "string" || typeof m.label === "number" ? String(m.label) : "",
+        tone: TONES.includes(m.tone) ? m.tone : null });
+    }
+    const trail = [];
+    for (const t of (Array.isArray(node.trail) ? node.trail : []).slice(-MAP_TRAIL)) {
+      const p = latLon(t) || (t && typeof t === "object" ? latLon(t.v) : null);
+      if (p) trail.push(p);
+    }
+    return { markers, trail, center: latLon(node.center), zoom: Number.isInteger(node.zoom) ? Math.min(Math.max(node.zoom, 0), MAP_MAX_ZOOM) : null };
+  }
+
+  function drawMap(el, node) {
+    const st = drawn(el), P = st.parts;
+    P.label.textContent = str(node.label);
+    P.label.hidden = !node.label;
+    const m = mapModel(node);
+    st.model = m;
+    const maxZoom = st.info ? st.info.maxZoom : MAP_MAX_ZOOM;
+    // The view follows the tree until the person moves the map: its center
+    // and zoom when it gives them, else the markers and trail fitted once.
+    const key = JSON.stringify([m.center, m.zoom]);
+    if (!st.moved && (st.viewKey !== key || !st.view || (!m.center && !st.fitted))) {
+      st.viewKey = key;
+      const v = fitView(m, P.view, maxZoom);
+      if (v) { st.view = v; st.fitted = !m.center && (m.markers.length > 0 || m.trail.length > 0); }
+    }
+    if (!st.view) st.view = { lat: 0, lon: 0, z: 1 };
+    // Markers: kept by id; one that moved glides there, a new one appears
+    // where it is, one gone is removed.
+    const seen = new Set();
+    for (const mk of m.markers) {
+      seen.add(mk.id);
+      let it = st.markerEls.get(mk.id);
+      if (!it) {
+        const e = document.createElement("div"); e.className = "fl-map-marker";
+        const pin = document.createElement("span"); pin.className = "fl-map-pin";
+        const lab = document.createElement("span"); lab.className = "fl-map-mlabel";
+        e.append(pin, lab);
+        P.markers.appendChild(e);
+        it = { el: e, at: { lat: mk.lat, lon: mk.lon }, tween: 0 };
+        st.markerEls.set(mk.id, it);
+      }
+      it.el.dataset.markerId = mk.id;
+      it.el.lastChild.textContent = mk.label;
+      it.el.lastChild.hidden = !mk.label;
+      if (mk.tone) it.el.dataset.tone = mk.tone; else delete it.el.dataset.tone;
+      it.el.style.setProperty("--fl-c", mk.tone ? `var(--fl-${mk.tone})` : "var(--fl-accent)");
+      if (it.at.lat !== mk.lat || it.at.lon !== mk.lon) {
+        const from = { lat: it.at.lat, lon: it.at.lon };
+        tween(it, 600, (k) => {
+          it.at = { lat: from.lat + (mk.lat - from.lat) * k, lon: from.lon + (mk.lon - from.lon) * k };
+          placeMarker(el, it);
+        });
+      }
+    }
+    for (const [id, it] of st.markerEls) {
+      if (!seen.has(id)) { it.tween++; it.el.remove(); st.markerEls.delete(id); }
+    }
+    const names = m.markers.map((mk) => mk.label).filter(Boolean).slice(0, 20);
+    P.view.setAttribute("aria-label", [str(node.label) || "map", m.markers.length + " markers" + (names.length ? ": " + names.join(", ") : "")].join(": "));
+    placeMap(el);
+  }
+
+  // fitView is the view the tree asks for: its center and zoom, or the
+  // markers and trail fitted in the view's box at the deepest zoom that
+  // holds them.
+  function fitView(m, view, maxZoom) {
+    const pts = m.markers.concat(m.trail);
+    if (m.center) {
+      return { lat: m.center.lat, lon: m.center.lon, z: Math.min(m.zoom !== null ? m.zoom : pts.length ? fitZoom(pts, view, maxZoom) : 10, maxZoom) };
+    }
+    if (!pts.length) return m.zoom !== null ? { lat: 0, lon: 0, z: Math.min(m.zoom, maxZoom) } : null;
+    let lo = Infinity, hi = -Infinity, w = Infinity, e = -Infinity;
+    for (const p of pts) { lo = Math.min(lo, p.lat); hi = Math.max(hi, p.lat); w = Math.min(w, p.lon); e = Math.max(e, p.lon); }
+    const z = m.zoom !== null ? Math.min(m.zoom, maxZoom) : fitZoom(pts, view, maxZoom);
+    // The middle in pixels, so the fit is even on the Mercator map.
+    return { lat: latOf((worldY(lo, z) + worldY(hi, z)) / 2, z), lon: (w + e) / 2, z };
+  }
+
+  function fitZoom(pts, view, maxZoom) {
+    const W = Math.max(view.clientWidth, 64) - 48, H = Math.max(view.clientHeight, 64) - 48;
+    let lo = Infinity, hi = -Infinity, w = Infinity, e = -Infinity;
+    for (const p of pts) { lo = Math.min(lo, p.lat); hi = Math.max(hi, p.lat); w = Math.min(w, p.lon); e = Math.max(e, p.lon); }
+    for (let z = Math.min(maxZoom, 16); z > 0; z--) {
+      if (worldX(e, z) - worldX(w, z) <= W && worldY(lo, z) - worldY(hi, z) <= H) return z;
+    }
+    return 0;
+  }
+
+  // placeMap draws the view: its tiles, the trail and every marker.
+  function placeMap(el) {
+    const st = drawn(el), P = st.parts, v = st.view;
+    if (!v) return;
+    const W = P.view.clientWidth, H = P.view.clientHeight;
+    const cx = worldX(v.lon, v.z), cy = worldY(v.lat, v.z);
+    const ox = cx - W / 2, oy = cy - H / 2;
+    st.origin = { x: ox, y: oy, z: v.z };
+    const info = st.info;
+    el.dataset.tiles = info && info.tiles ? "on" : "off";
+    P.attr.textContent = info && info.tiles ? info.attribution : "";
+    P.attr.hidden = !(info && info.tiles && info.attribution);
+    // Tiles: those the view shows, x wrapping round the world, y not.
+    const want = new Set();
+    if (info && info.tiles) {
+      const n = Math.pow(2, v.z);
+      for (let ty = Math.floor(oy / TILE); ty <= Math.floor((oy + H) / TILE); ty++) {
+        if (ty < 0 || ty >= n) continue;
+        for (let tx = Math.floor(ox / TILE); tx <= Math.floor((ox + W) / TILE); tx++) {
+          const wx = ((tx % n) + n) % n;
+          const k = v.z + "/" + tx + "/" + ty;
+          want.add(k);
+          let img = st.tileEls.get(k);
+          if (!img) {
+            img = document.createElement("img");
+            img.alt = ""; img.draggable = false; img.decoding = "async";
+            img.className = "fl-map-tile";
+            img.src = "./_fluid/tiles/" + v.z + "/" + wx + "/" + ty;
+            st.tileEls.set(k, img);
+            P.tiles.appendChild(img);
+          }
+          img.style.transform = `translate(${(tx * TILE - ox).toFixed(1)}px, ${(ty * TILE - oy).toFixed(1)}px)`;
+        }
+      }
+    }
+    for (const [k, img] of st.tileEls) if (!want.has(k)) { img.remove(); st.tileEls.delete(k); }
+    // The trail, in the view's pixels.
+    P.trail.setAttribute("viewBox", `0 0 ${Math.max(W, 1)} ${Math.max(H, 1)}`);
+    const tr = st.model ? st.model.trail : [];
+    P.trail.firstChild.setAttribute("d", tr.length > 1
+      ? tr.map((p, i) => (i ? "L" : "M") + (worldX(p.lon, v.z) - ox).toFixed(1) + " " + (worldY(p.lat, v.z) - oy).toFixed(1)).join(" ") : "");
+    for (const it of st.markerEls.values()) placeMarker(el, it);
+  }
+
+  function placeMarker(el, it) {
+    const o = drawn(el).origin;
+    if (!o) return;
+    it.el.style.transform = `translate(${(worldX(it.at.lon, o.z) - o.x).toFixed(1)}px, ${(worldY(it.at.lat, o.z) - o.y).toFixed(1)}px)`;
+  }
+
+  function panMap(el, dx, dy) {
+    const st = drawn(el), v = st.view;
+    if (!v) return;
+    const n = TILE * Math.pow(2, v.z);
+    const y = Math.min(Math.max(worldY(v.lat, v.z) + dy, 0), n);
+    let lon = lonOf(worldX(v.lon, v.z) + dx, v.z);
+    lon = ((((lon + 180) % 360) + 360) % 360) - 180;
+    st.view = { lat: Math.max(Math.min(latOf(y, v.z), MERC_LAT), -MERC_LAT), lon, z: v.z };
+    st.moved = true;
+    placeMap(el);
+  }
+
+  function zoomMap(el, by) {
+    const st = drawn(el), v = st.view;
+    if (!v) return;
+    const maxZoom = st.info ? st.info.maxZoom : MAP_MAX_ZOOM;
+    const z = Math.min(Math.max(v.z + by, 0), maxZoom);
+    if (z === v.z) return;
+    st.view = { lat: v.lat, lon: v.lon, z };
+    st.moved = true;
+    placeMap(el);
+  }
+
+  function keyMap(el, e) {
+    const step = 64;
+    const moves = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
+    if (moves[e.key]) { e.preventDefault(); panMap(el, moves[e.key][0], moves[e.key][1]); }
+    else if (e.key === "+" || e.key === "=") { e.preventDefault(); zoomMap(el, 1); }
+    else if (e.key === "-" || e.key === "_") { e.preventDefault(); zoomMap(el, -1); }
   }
 
   // --- custom components (RFC HM §6, Amendment 3) ------------------------

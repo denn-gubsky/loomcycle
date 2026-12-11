@@ -71,6 +71,7 @@ The types:
 | `clock` | `label`, `mode` (`time`, `countdown`, `elapsed`), `at` (an RFC 3339 time; a countdown or elapsed clock needs it, or `from.at`), `tz` (e.g. `Europe/Kyiv`): ticks on the page by itself | — |
 | `chart` | `label`, `kind` (`line`, `area`, `bar`, `sparkline`), `x` {`key` (`t`), `type` (`time`, `category`, `number`), `label`}, `y` {`key` (`v`), `unit`, `min`, `max`, `decimals`, `label`}, `series` [{`label`, `points`, `tone`}] (1-8; `points` a JSON Pointer to an array in the data model, or the array itself, at most 1000 points), `window` (the last N points shown) | — |
 | `table` | `label`, `columns` [{`key`, `label`, `align` (`start`, `center`, `end`), `format`}] (1-24), `rows` (an array of objects, at most 1000; usually `from.rows`), `row_key`, `sort` {`key`, `dir` (`asc`, `desc`)}, `max_rows` (default 50) | — |
+| `map` | `label`, `center` {`lat`, `lon`}, `zoom` (0-22), `markers` [{`id`, `lat`, `lon`, `label`, `tone`}] (at most 500; usually `from.markers`), `trail` (a JSON Pointer to an array of places, or the array itself, at most 1000) | — |
 | `thinking` | `text`: shown after a waking event, until your next change | — |
 | `toast` | `text`: shown briefly | — |
 | `choice` | `label`, `emoji`, `value` (required), `selected` | `press`: its `value` |
@@ -99,6 +100,17 @@ A **table** draws each row's fields by its columns, as text; its header
 sorts on the page, a row whose values change flashes once and a new row
 slides in, kept apart by `row_key`. Neither sends events.
 
+A **map** places its markers by `lat` and `lon` (`lat` from -85.0511 to
+85.0511, the edge of the map's projection). A marker keeps its place by `id`
+and glides to a new position when the data moves it, so a vehicle or a
+runner moves across the map. `trail` draws a line through places: `{"lat",
+"lon"}` objects, or the `{"t", "v"}` a feed's `append` builds when what it
+picks is a `{"lat", "lon"}`. Without `center` the map fits its markers and
+trail; the person can pan and zoom on the page, and from then on the view
+stays theirs. It sends no events. The map's tiles come through the runtime
+from a tile source the operator chose; when the operator named none, the
+markers sit on a plain ground.
+
 ```json
 {"id": "temps", "type": "chart", "kind": "line",
  "y": {"unit": "°C"}, "window": 96,
@@ -108,6 +120,8 @@ slides in, kept apart by `row_key`. Neither sends events.
  "columns": [{"key": "flight", "label": "Flight"},
              {"key": "at", "label": "Time", "format": {"style": "time"}}],
  "from": {"rows": "/departures"}}
+{"id": "fleet", "type": "map", "center": {"lat": 50.45, "lon": 30.52},
+ "zoom": 12, "from": {"markers": "/buses"}, "trail": "/track/bus7"}
 ```
 
 ## Live data (`from`, `op=data`)
@@ -125,8 +139,9 @@ value changes, with no new tree:
 
 - **What binds.** `text` and `heading`: `text`; `badge`: `text`;
   `progress`: `value`; `stat`: `value`, `delta`, `spark`; `gauge`: `value`;
-  `clock`: `at`; `table`: `rows`; an `x-<name>` component: any prop. A
-  `chart` names its data in each series' `points`, not with `from`. Nothing else binds:
+  `clock`: `at`; `table`: `rows`; `map`: `markers`, `center`; an `x-<name>`
+  component: any prop. A `chart` names its data in each series' `points`,
+  and a `map` its `trail`, not with `from`. Nothing else binds:
   never markdown, an image, a link, a gesture or an id. A `from` on any
   other prop is refused `invalid_tree`, naming the props that type binds.
 - **Until the value arrives** the prop shows what the tree wrote, so give it

@@ -144,6 +144,9 @@ var catalog = map[string]typeSpec{
 	// A chart's series name their points by pointer themselves (§5).
 	"chart": {check: checkChart},
 	"table": {check: checkTable, bindable: props("rows")},
+	// A map's trail names its points by pointer itself, as a series does
+	// (RFC HR §6).
+	"map": {check: checkMap, bindable: props("markers", "center")},
 	// Feedback.
 	"thinking": {},
 	"toast":    {},

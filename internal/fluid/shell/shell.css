@@ -279,6 +279,29 @@ body.fl-waiting .fl-thinking { display: flex; }
 }
 :root[data-motion="reduce"] .fl-tr-flash, :root[data-motion="reduce"] .fl-tr-enter { animation: none; }
 
+/* The map (RFC HR §6): tiles from the page's own origin under a trail and
+   markers, all placed by the page in pixels. Without tiles, a plain ground
+   in the design's own colours. */
+.fl-map { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.fl-row > .fl-map { flex: 1 1 260px; align-self: flex-start; }
+.fl-map [hidden] { display: none; }
+.fl-map-label { color: var(--fl-muted); font-size: .9em; }
+.fl-map-view { position: relative; height: 280px; overflow: hidden; border: 1px solid var(--fl-border); border-radius: var(--fl-radius); background: var(--fl-card); touch-action: none; cursor: grab; outline: none; user-select: none; }
+.fl-map-view:active { cursor: grabbing; }
+.fl-map-view:focus-visible { box-shadow: 0 0 0 2px var(--fl-accent); }
+.fl-map[data-tiles="off"] .fl-map-view { background-image: linear-gradient(var(--fl-border) 1px, transparent 1px), linear-gradient(90deg, var(--fl-border) 1px, transparent 1px); background-size: 48px 48px; }
+.fl-map-tiles, .fl-map-markers { position: absolute; inset: 0; }
+.fl-map-tile { position: absolute; top: 0; left: 0; width: 256px; height: 256px; max-width: none; }
+.fl-map-trail { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.fl-map-trail path { fill: none; stroke: var(--fl-accent); stroke-width: 3; stroke-linejoin: round; stroke-linecap: round; opacity: .85; }
+.fl-map-marker { position: absolute; top: 0; left: 0; display: flex; align-items: center; gap: 4px; pointer-events: none; }
+.fl-map-pin { width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; background: var(--fl-c, var(--fl-accent)); border: 2px solid var(--fl-bg); box-shadow: 0 1px 4px rgb(0 0 0 / .35); flex: none; }
+.fl-map-mlabel { margin-top: -7px; padding: 1px 6px; border-radius: 6px; background: var(--fl-bg); color: var(--fl-fg); font-size: .75em; white-space: nowrap; box-shadow: 0 1px 4px rgb(0 0 0 / .2); }
+.fl-map-zoom { position: absolute; top: 8px; inset-inline-end: 8px; display: flex; flex-direction: column; gap: 4px; }
+.fl-map-zoom button { width: 28px; height: 28px; border: 1px solid var(--fl-border); border-radius: 6px; background: var(--fl-bg); color: var(--fl-fg); font: inherit; line-height: 1; cursor: pointer; }
+.fl-map-zoom button:focus-visible { outline: 2px solid var(--fl-accent); outline-offset: 1px; }
+.fl-map-attr { position: absolute; bottom: 0; inset-inline-end: 0; padding: 1px 6px; font-size: .7em; color: var(--fl-muted); background: color-mix(in srgb, var(--fl-bg) 80%, transparent); border-start-start-radius: 6px; }
+
 /* A value bound under a feed whose last success is too old (RFC HR §3.2). */
 [data-fl-stale] { opacity: .55; filter: grayscale(.6); transition: opacity var(--fl-duration) ease, filter var(--fl-duration) ease; }
 

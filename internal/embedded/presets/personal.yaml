@@ -15,8 +15,9 @@
 #
 # WHAT IS ALREADY THE DEFAULT, and so is not set here: SQLite under the data
 # directory, SQL Memory on it (Documents need it), listening on 127.0.0.1:8787.
-# With no LOOMCYCLE_AUTH_TOKEN the runtime accepts any caller, which it allows
-# only because the address is loopback.
+# `loomcycle init` mints a LOOMCYCLE_AUTH_TOKEN into auth.env. Without one
+# (`init --no-token`) the runtime accepts any caller, which it allows only
+# because the address is loopback.
 #
 # MODELS. Either source is enough; with both, local is tried first.
 #   Local only   Run Ollama (OLLAMA_BASE_URL, default http://localhost:11434)
