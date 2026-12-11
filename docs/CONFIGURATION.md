@@ -2806,6 +2806,7 @@ cp .env.insecure.example  .env.insecure   # then adjust paths/flags
 |---|---|---|
 | `LOOMCYCLE_MAX_LIVE_CHILDREN_PER_RUN` | 32 | Children one run has alive at once, across every `Agent` op that starts one; a spawn past it is refused. |
 | `LOOMCYCLE_MAX_INTERACTIVE_CHILDREN` | 8 | Resident (`op=open`) children one run holds open; `op=open` past it is refused. |
+| `LOOMCYCLE_MAX_AGENT_DEPTH` | 5 | How deep a chain of sub-agents may go. A top-level run is depth 0, its children depth 1. An agent at depth N, this limit, starts no child: `spawn`, `parallel_spawn`, `open` and a `TeamDef op=run` walk are refused. So the deepest agent is at depth N, and a chain holds at most N+1 agents. A team walk counts as one level. Unlike the two above, it bounds the tree, not one run. A whole number from 1 to 16; anything else, `0` included, refuses the start. |
 
 Fixed: a resident child is reaped after 30 minutes with no send (an `open` may name its own `idle_ttl_seconds`) or when its current turn has run 2 hours; one `Agent` poll with `wait` `any`/`all` blocks at most 60 s (a larger `wait_ms` is cut to it); a spawn's `timeout_ms` has no ceiling.
 

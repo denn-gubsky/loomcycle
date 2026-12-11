@@ -537,7 +537,7 @@ The `Agent` built-in lets a parent agent spawn a child run by name:
 - Session — sub-agents get a fresh session.
 - Tenant — inherited only for `user_id` purposes; multi-tenant isolation rules apply equally.
 
-**Recursion cap.** `MaxAgentDepth = 16` by default. Deeper spawning attempts return `IsError: true` tool_results so the parent can decide to retry / fall back / give up.
+**Recursion cap.** `LOOMCYCLE_MAX_AGENT_DEPTH`, default 5, from 1 to 16. A top-level run is depth 0. An agent at depth N, the limit, starts no child (`spawn`, `parallel_spawn` and `open` are refused), so the deepest agent is at depth N and a chain holds at most N+1 agents. A team walk counts as one level. A refused call returns an `IsError: true` tool_result so the parent can decide to retry / fall back / give up.
 
 **Failure mode is a tool error, not a run failure.** A sub-agent that crashes, times out, or rejects its input returns an `IsError: true` tool_result. Loomcycle does NOT tear down the parent on a child failure — the parent sees the error and decides what to do.
 
