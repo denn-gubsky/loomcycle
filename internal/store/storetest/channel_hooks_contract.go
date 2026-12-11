@@ -677,6 +677,20 @@ func testChannelHookReclaimBySameOwnerSupersedesTheLease(t *testing.T, s store.S
 	}
 }
 
+// channelWebhookTests are the contract's cases for a channel's outbound
+// webhook bindings. Run appends them: its own table is at its length limit.
+func channelWebhookTests() []struct {
+	name string
+	fn   func(*testing.T, store.Store)
+} {
+	return []struct {
+		name string
+		fn   func(*testing.T, store.Store)
+	}{
+		{"ChannelsWebhooksRoundTrip", testChannelsWebhooksRoundTrip},
+	}
+}
+
 // A runtime channel's webhooks (RFC HX §5A) round-trip through create, get and
 // list with a large integer param kept exact; a patch that does not name them
 // leaves an operator's binding in place, and an empty value clears them.

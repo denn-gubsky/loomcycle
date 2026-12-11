@@ -351,7 +351,6 @@ func Run(t *testing.T, factory Factory) {
 		{"ChannelHookGCRemovesOrphans", testChannelHookGCRemovesOrphans},
 		{"ChannelTrimTakesDeliveredBeforeAwaiting", testChannelTrimTakesDeliveredBeforeAwaiting},
 		{"ChannelsHooksRoundTrip", testChannelsHooksRoundTrip},
-		{"ChannelsWebhooksRoundTrip", testChannelsWebhooksRoundTrip},
 		{"ChannelSettleNeedsTheLease", testChannelSettleNeedsTheLease},
 		{"ChannelHookReclaimBySameOwnerSupersedesTheLease", testChannelHookReclaimBySameOwnerSupersedesTheLease},
 		{"ChannelStatsCountHeldAndAwaitingSeparately", testChannelStatsCountHeldAndAwaitingSeparately},
@@ -801,7 +800,7 @@ func Run(t *testing.T, factory Factory) {
 	// pool of its own and Postgres refuses past max_connections (100 by
 	// default), whatever -parallel a machine with many cores picks.
 	sem := make(chan struct{}, contractParallelism)
-	for _, tc := range append(append(append(append(tests, channelSubscriberTests()...), agentDefRetireOthersTests()...), batchReadTests()...), gateSignInTests()...) {
+	for _, tc := range append(append(append(append(append(tests, channelSubscriberTests()...), agentDefRetireOthersTests()...), batchReadTests()...), gateSignInTests()...), channelWebhookTests()...) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			sem <- struct{}{}
