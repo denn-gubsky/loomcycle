@@ -358,14 +358,30 @@ func (d *Document) releaseFactRelations(ctx context.Context, key sqlmem.ScopeKey
 // inSet is a SQL condition on a chunk id column written as {col}, with its args,
 // as for snapshotDerivedQuotes; txnID "" runs outside a transaction.
 func (d *Document) expireUnsupportedRelations(ctx context.Context, key sqlmem.ScopeKey, txnID, except, inSet string, args ...any) error {
-	stmt := `UPDATE chunk_edges SET expired_at = ?
+	return d.expireUnsupportedRelationsAt(ctx, key, txnID, except, 0, inSet, args...)
+}
+
+// expireUnsupportedRelationsAt is expireUnsupportedRelations for a soft delete
+// (RFC HW): mark, when non-zero, is the delete's time, written as the relations'
+// expired_at and recorded in expired_by_delete, so the restore of that delete
+// can bring back exactly the relations it expired. mark 0 records nothing: a
+// hard delete, or a fact's retirement, is never undone that way.
+func (d *Document) expireUnsupportedRelationsAt(ctx context.Context, key sqlmem.ScopeKey, txnID, except string, mark int64, inSet string, args ...any) error {
+	at := mark
+	var byDelete any
+	if mark == 0 {
+		at = time.Now().UnixNano()
+	} else {
+		byDelete = mark
+	}
+	stmt := `UPDATE chunk_edges SET expired_at = ?, expired_by_delete = ?
 		WHERE method = '` + edgeMethodConsolidator + `' AND expired_at IS NULL AND operator_ruled_at IS NULL AND id <> ?
 		  AND id IN (SELECT ev.edge_id FROM chunk_edge_evidence ev WHERE ` + strings.ReplaceAll(inSet, "{col}", "ev.chunk_id") + `)
 		  AND NOT EXISTS (SELECT 1 FROM chunk_edge_evidence o WHERE o.edge_id = chunk_edges.id
 		        AND (o.chunk_id IS NULL OR (NOT (` + strings.ReplaceAll(inSet, "{col}", "o.chunk_id") + `)
 		             AND EXISTS (SELECT 1 FROM chunks c WHERE c.deleted_at IS NULL AND c.id = o.chunk_id)
 		             AND NOT EXISTS (SELECT 1 FROM chunk_memory_meta m WHERE m.chunk_id = o.chunk_id AND m.expired_at IS NOT NULL))))`
-	all := append(append([]any{time.Now().UnixNano(), except}, args...), args...)
+	all := append(append([]any{at, byDelete, except}, args...), args...)
 	if txnID != "" {
 		return d.execTxn(ctx, txnID, stmt, all...)
 	}
@@ -379,16 +395,31 @@ func (d *Document) expireUnsupportedRelations(ctx context.Context, key sqlmem.Sc
 // leaves. inSet is a SQL condition on a chunk id column written as {col}, with
 // its args.
 func (d *Document) snapshotDerivedQuotes(ctx context.Context, txnID, inSet string, args ...any) error {
+	return d.snapshotDerivedQuotesAt(ctx, txnID, 0, inSet, args...)
+}
+
+// snapshotDerivedQuotesAt is snapshotDerivedQuotes for a soft delete (RFC HW):
+// mark, when non-zero, is recorded in gone_by_delete on the facts this delete
+// newly marks source-gone, so its restore can clear exactly those. A fact that
+// was already source-gone gets no marker (two deletes are now involved, and
+// restoring one does not bring its source back); mark 0 clears the marker, as
+// a hard delete is never undone that way.
+func (d *Document) snapshotDerivedQuotesAt(ctx context.Context, txnID string, mark int64, inSet string, args ...any) error {
 	cond := strings.ReplaceAll(inSet, "{col}", "e.to_id")
 	factCond := strings.ReplaceAll(inSet, "{col}", "chunk_memory_meta.chunk_id")
+	var byDelete any
+	if mark != 0 {
+		byDelete = mark
+	}
 	stmt := `UPDATE chunk_memory_meta SET source_gone = 1,
+		gone_by_delete = CASE WHEN source_gone = 0 THEN CAST(? AS BIGINT) ELSE NULL END,
 		source_quote = COALESCE(NULLIF(source_quote, ''), (
 			SELECT ev.quote FROM chunk_edges e JOIN chunk_edge_evidence ev ON ev.edge_id = e.id
 			 WHERE e.from_id = chunk_memory_meta.chunk_id AND e.kind = 'derived_from' AND ` + cond + `
 			 ORDER BY ev.created_at LIMIT 1))
 		WHERE chunk_id IN (SELECT e.from_id FROM chunk_edges e WHERE e.kind = 'derived_from' AND ` + cond + `)
 		  AND NOT (` + factCond + `)`
-	all := append(append(append([]any{}, args...), args...), args...)
+	all := append(append(append([]any{byDelete}, args...), args...), args...)
 	return d.execTxn(ctx, txnID, stmt, all...)
 }
 

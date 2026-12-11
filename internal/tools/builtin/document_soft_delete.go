@@ -171,10 +171,10 @@ func (d *Document) softDeleteDocument(ctx context.Context, key sqlmem.ScopeKey, 
 		// chunks, done here too: a fact derived from their text keeps its quote and
 		// is marked source-gone, and a consolidator's relation no live fact states
 		// any more expires. A deleted chunk is not a source anyone can read.
-		if err := d.snapshotDerivedQuotes(ctx, txnID, `{col} IN (`+live+`)`, docID); err != nil {
+		if err := d.snapshotDerivedQuotesAt(ctx, txnID, now, `{col} IN (`+live+`)`, docID); err != nil {
 			return err
 		}
-		if err := d.expireUnsupportedRelations(ctx, key, txnID, "", `{col} IN (`+live+`)`, docID); err != nil {
+		if err := d.expireUnsupportedRelationsAt(ctx, key, txnID, "", now, `{col} IN (`+live+`)`, docID); err != nil {
 			return err
 		}
 		if err := d.execTxn(ctx, txnID, `UPDATE chunk_memory_meta SET deleted_natural_key = natural_key, natural_key = NULL
@@ -282,10 +282,10 @@ func (d *Document) softDeleteChunk(ctx context.Context, key sqlmem.ScopeKey, msc
 				args = append(args, id)
 			}
 			in := `{col} IN (` + placeholders(len(batch)) + `)`
-			if err := d.snapshotDerivedQuotes(ctx, txnID, in, args...); err != nil {
+			if err := d.snapshotDerivedQuotesAt(ctx, txnID, now, in, args...); err != nil {
 				return err
 			}
-			if err := d.expireUnsupportedRelations(ctx, key, txnID, "", in, args...); err != nil {
+			if err := d.expireUnsupportedRelationsAt(ctx, key, txnID, "", now, in, args...); err != nil {
 				return err
 			}
 		}

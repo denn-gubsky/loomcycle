@@ -64,6 +64,32 @@ func (d *Document) migrateDeletedColumns(ctx context.Context, key sqlmem.ScopeKe
 	return d.exec(ctx, key, `CREATE INDEX IF NOT EXISTS chunks_deleted_at ON chunks(deleted_at)`)
 }
 
+// deleteMarkerColumns record what a soft delete changed beyond its own rows
+// (RFC HW P2), so its restore can undo exactly that: the delete's time on the
+// relations it expired because no live fact stated them any more, and on the
+// facts it newly marked source-gone. A later change by anything else leaves a
+// row the restore does not touch (see restoreDeleteMarks).
+var deleteMarkerColumns = []struct{ table, col, typ string }{
+	{"chunk_edges", "expired_by_delete", "BIGINT"},
+	{"chunk_memory_meta", "gone_by_delete", "BIGINT"},
+}
+
+// migrateDeleteMarkers adds deleteMarkerColumns to a scope, new or old.
+func (d *Document) migrateDeleteMarkers(ctx context.Context, key sqlmem.ScopeKey) error {
+	for _, c := range deleteMarkerColumns {
+		if d.tableHasColumn(ctx, key, c.table, c.col) {
+			continue
+		}
+		if err := d.exec(ctx, key, `ALTER TABLE `+c.table+` ADD COLUMN `+c.col+` `+c.typ); err != nil {
+			if d.tableHasColumn(ctx, key, c.table, c.col) {
+				continue
+			}
+			return err
+		}
+	}
+	return nil
+}
+
 // deletedShadowChunkTables are the plane's tables that hold a chunk's id (and so,
 // in several, its text) in the named columns: a raw read hides their rows for a
 // deleted chunk. Mirrors questionShadowFiltered's review of what each table holds.

@@ -118,6 +118,9 @@ var deletedCensusAllowed = map[string]deletedCensusAllow{
 	"document_search_filter.go|=chunks c": {why: "searchFilterIDs: cond starts with c.deleted_at IS NULL"},
 	"document_snapshot.go|=chunks c":      {why: "snapshotChunks: WHERE c.deleted_at IS NULL AND c.document_id IN"},
 
+	// restore_document and list_deleted read and bring back deleted rows by design.
+	"document_restore.go|": {why: "restore and list_deleted (RFC HW P2)"},
+
 	// The raw-SQL shadow asks whether anything in the scope is deleted at all.
 	"document_deleted.go|SELECT 1 FROM chunks WHERE deleted_at IS NOT NULL": {why: "asks whether any row is deleted"},
 
