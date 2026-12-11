@@ -205,7 +205,7 @@ type unmergeItem struct {
 // unmergeOriginals is a page of the merge's originals after id after: the statements to
 // A it expired as merged. Rows past the page come on the next call.
 func (d *Document) unmergeOriginals(ctx context.Context, key sqlmem.ScopeKey, um unmergeOf, after string, limit int) ([]statementRow, []string, error) {
-	res, err := d.planQuery(ctx, key, `SELECT `+statementCols+`, coalesce(c.document_id, '') FROM chunk_edges e LEFT JOIN chunks c ON c.id = e.from_id
+	res, err := d.planQuery(ctx, key, `SELECT `+statementCols+`, coalesce(c.document_id, '') FROM chunk_edges e LEFT JOIN chunks c ON c.id = e.from_id AND c.deleted_at IS NULL
 		WHERE e.to_id = ? AND e.expired_at IS NOT NULL AND e.judge_reason = ? AND e.judged_by = ? AND e.id > ? ORDER BY e.id LIMIT `+strconv.Itoa(limit),
 		um.entry, conceptMergeReason, um.merge, after)
 	if err != nil {
@@ -255,7 +255,7 @@ func (d *Document) unmergeDecide(ctx context.Context, key sqlmem.ScopeKey, into 
 	if len(live) > 0 {
 		kph, kargs := d.subjectKinds(ctx)
 		dph, dargs := inPlaceholders(live)
-		res, err := d.planQuery(ctx, key, `SELECT DISTINCT c.document_id FROM chunk_edges e JOIN chunks c ON c.id = e.from_id
+		res, err := d.planQuery(ctx, key, `SELECT DISTINCT c.document_id FROM chunk_edges e JOIN chunks c ON c.id = e.from_id AND c.deleted_at IS NULL
 			WHERE e.to_id = ? AND e.kind IN (`+kph+`) AND e.expired_at IS NULL AND e.status IN ('`+edgeStatusAsserted+`', '`+edgeStatusProposed+`')
 			AND c.document_id IN (`+dph+`)`, append(append([]any{into}, kargs...), dargs...)...)
 		if err != nil {
@@ -323,7 +323,7 @@ func (d *Document) unmergeCounts(ctx context.Context, key sqlmem.ScopeKey, um un
 				if err != nil {
 					return nil, err
 				}
-				m, err := d.planCount(ctx, key, `SELECT count(*) FROM chunk_tags t JOIN chunks c ON c.id = t.chunk_id WHERE c.document_id = ? AND t.tag = ?`, it.doc, bTag)
+				m, err := d.planCount(ctx, key, `SELECT count(*) FROM chunk_tags t JOIN chunks c ON c.id = t.chunk_id AND c.deleted_at IS NULL WHERE c.document_id = ? AND t.tag = ?`, it.doc, bTag)
 				if err != nil {
 					return nil, err
 				}
@@ -512,7 +512,7 @@ func (d *Document) restoreOriginal(ctx context.Context, tx string, j *ontologyJo
 // chunk_tags of its chunks), and drops bTag where the document has no live placement on
 // into any more.
 func (d *Document) unmergeDocTags(ctx context.Context, tx string, kinds subjectKindSet, into, doc, aTag, bTag string) error {
-	res, err := d.queryTxn(ctx, tx, `SELECT count(*) FROM chunk_edges e JOIN chunks c ON c.id = e.from_id WHERE e.to_id = ? AND e.kind IN (`+kinds.ph+`)
+	res, err := d.queryTxn(ctx, tx, `SELECT count(*) FROM chunk_edges e JOIN chunks c ON c.id = e.from_id AND c.deleted_at IS NULL WHERE e.to_id = ? AND e.kind IN (`+kinds.ph+`)
 		AND e.expired_at IS NULL AND e.status IN ('`+edgeStatusAsserted+`', '`+edgeStatusProposed+`') AND c.document_id = ?`,
 		append(append([]any{into}, kinds.args...), doc)...)
 	if err != nil {
@@ -521,7 +521,7 @@ func (d *Document) unmergeDocTags(ctx context.Context, tx string, kinds subjectK
 	stillOn := len(res.Rows) > 0 && len(res.Rows[0]) > 0 && asInt(res.Rows[0][0]) > 0
 	for _, t := range []struct{ table, idCol, ids string }{
 		{"document_tags", "document_id", `?`},
-		{"chunk_tags", "chunk_id", `SELECT id FROM chunks WHERE document_id = ?`},
+		{"chunk_tags", "chunk_id", `SELECT id FROM chunks WHERE document_id = ? AND deleted_at IS NULL`},
 	} {
 		if err := d.execTxn(ctx, tx, `INSERT INTO `+t.table+` (`+t.idCol+`, tag) SELECT b.`+t.idCol+`, ? FROM `+t.table+` b
 			WHERE b.tag = ? AND b.`+t.idCol+` IN (`+t.ids+`) AND NOT EXISTS (SELECT 1 FROM `+t.table+` x WHERE x.`+t.idCol+` = b.`+t.idCol+` AND x.tag = ?)`,
