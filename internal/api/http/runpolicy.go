@@ -97,6 +97,7 @@ func (s *Server) agentRunPolicy(ctx context.Context, def config.AgentDef, name s
 		Volumes:           tools.NarrowVolumesByACL(ctx, acl, src.Volumes),
 		EphemeralWritable: !src.EphemeralReadOnly && def.EphemeralVolumes != config.EphemeralVolumesReadOnly,
 		VolumeDef:         s.volumeDefPolicyForAgent(def),
+		DesignDef:         s.designDefPolicyForAgent(def),
 		Memory: tools.MemoryPolicyValue{
 			AllowedScopes:      memScopes,
 			ReadOnlyScopes:     tools.ReadOnlyScopesByACL(ctx, acl, "memory", memScopes),

@@ -129,6 +129,10 @@ type OntologyConcept struct {
 	EntryStatus string `json:"entry_status,omitempty"`
 	// Locked: the concept's body carries @locked (RFC FO 3.1a).
 	Locked bool `json:"locked,omitempty"`
+	// MergedInto is the chunk id of the concept a concept merge folded this one into
+	// (RFC HU P3): the merge job writes it on the concept it retires, so a reader,
+	// and a later rollback, can tell a merged concept from a retired one.
+	MergedInto string `json:"merged_into,omitempty"`
 }
 
 // SchemeMaxDepth bounds how many levels of concepts a scheme may hold below itself
@@ -321,6 +325,8 @@ func ParseConceptBody(scheme, name string, path []string, body string) OntologyC
 			c.ACL = v
 		case LockedDirective:
 			c.Locked = lockedFlag(d, &c.Issues) || c.Locked
+		case MergedIntoDirective:
+			c.MergedInto = singleValue(&c.Issues, d, c.MergedInto, firstWord(d.Value))
 		default:
 			c.Issues = append(c.Issues, directiveIssue(d.Name, "concept"))
 		}

@@ -215,7 +215,7 @@ An `image` node shows one of:
 ## Security model
 
 - **The page is the core's.** Every document, script and font in a surface's frame is served by the core from the binary, under a content security policy that allows only its own scripts and styles, pictures from itself or inline, its own bundled fonts, and connections to itself (`sandbox allow-scripts; default-src 'none'; script-src 'self'; …; font-src 'self'; …; form-action 'none'`). Any path of a surface other than the page's files, `./_fluid/event`, `./_fluid/state`, `./_fluid/tree`, `./_fluid/stream`, `./_fluid/files/<path>`, the bundled fonts under `./_fluid/fonts/`, and a map's `./_fluid/map` and `./_fluid/tiles/<z>/<x>/<y>` is 404, and a request other than `GET` or `HEAD` to any path but the two intake paths is 405. No workspace program serves anything in the frame.
-- **An opaque origin.** A client frames the page with `sandbox="allow-scripts"` and without `allow-same-origin`, so the page runs in an opaque origin, reaches nothing of the client's, and is authenticated by the frame capability in its address (RFC HI), re-checked against the credential that minted it. The intake takes only `application/json`, so a plain form cannot post to it.
+- **An opaque origin.** A client frames the page with `sandbox="allow-scripts"` and without `allow-same-origin`, so the page runs in an opaque origin, reaches nothing of the client's, and is authenticated by the frame capability in its address (RFC HI), re-checked against the credential that minted it. The intake takes only `application/json`, so a plain form cannot post to it. The capability is part of the address: a reverse proxy in front of loomcycle should not log paths under `/v1/workspaces/exposures/<id>/~f/`, or should cut them at `~f/`.
 - **Only the person's gestures post.** The page's handlers act only on events the browser reports as trusted (`event.isTrusted`), and the core checks each post against the stored tree. The tree's stream re-checks the page's credential as an open page socket does: a revoked or expired credential, a closed page or an expired frame ends it.
 - **The person label is recorded, not inferred.** The core publishes the person's events under a reserved publisher (`_person:<id>`) with an origin marker; no user or token may have a subject under that prefix, and a listener's delivery says `person` only for a message carrying the marker.
 - **What a workspace program can do:** write files the page may show as pictures (served as images, never documents), publish and read on the workspace's *other* declared channels, as RFC HL allows, and write its own workspace's surface's data model through `_surface` on its egress address (RFC HR P6), with `op=data`'s ops and bounds, at most 10 posts a second. Those values are drawn as text, numbers and shapes like any bound value, and reach the model only fenced as untrusted.
@@ -761,6 +761,23 @@ The agent chooses how a surface looks and changes it while the person uses it, w
 **Custom components.** An `x-` component's frame gets the drawn theme's tokens set as `--fl-<name>` on its own document, so its CSS can read `var(--fl-bg)`, and its optional `theme({theme, scheme, tokens})` is called on each switch. It never gets the client's tokens.
 
 **Refusals:** `unknown_system`, `unknown_theme`, `unknown_token`, `out_of_range`, `invalid_color`, `low_contrast`, `too_large`, `stale_design_rev`, and `no_design` for a theme switch before any design is set.
+
+### A tenant's own design systems
+
+An organisation defines its brand once and every agent of the tenant uses it. The `DesignSystemDef` tool stores the tenant's own design systems; every agent then names one as `design.system`, exactly as it names a built-in, `overrides` included. `op=designs` lists them after the built-ins, marked `stored: true` with their `version`, and `{"op": "designs", "name": "acme"}` returns one whole. A name that is neither a built-in nor an active stored design is refused `unknown_system`, listing both.
+
+- **Where it is written:** HTTP `POST /v1/_designsystemdef`, the gRPC `DesignSystemDef` RPC, the MCP tool `designsystemdef`, the TS adapter's `designSystemDef()`, the Python adapter's `design_system_def()`, and the Web UI's **Design systems** page under agents, which edits the design as JSON beside a live preview of each theme.
+- **What it stores:** a whole design object, the shape `op=designs` returns for a built-in, held to the checks above, contrast included. The name is a lower-case letter, then letters, digits and `-`, at most 32, and never a built-in's, so a name always resolves the same way.
+- **Versions, as a skill definition has them:**
+  - `create` stores a version, promoted by default; `fork` stores a new version over the active one (or `parent_def_id`), not promoted by default;
+  - `get` reads a version by `def_id`, or by `name` a built-in whole or the active version; `list` lists a design's versions, or with no name every design of the tenant;
+  - `retire` retires or un-retires a version (retiring the active one leaves the name with none), and `promote` makes a version the active one;
+  - `check` validates a design and returns it resolved, storing nothing.
+
+  Each version is content-addressed: `content_sha256` over the name and the body.
+- **Who may write:** reading and using a design need no grant. Writing (`create`, `fork`, `retire`, `promote`) needs `design_def_scopes` on the agent, `any` or `named:<design>`, and a sub-agent holds it only where its parent holds it too. An operator writes from its own calls. The route, the RPC and the MCP tool are a tenant operator's: a member token is kept out.
+- **Confined to the tenant:** the tenant is the caller's, never the input's. Another tenant's design never lists, resolves or reads, even by its `def_id`.
+- **Pinned at use:** a surface stores the design it resolved. A new version reaches the surfaces opened, or given `op=design`, after it; a surface already showing keeps its look until the agent sets the design again.
 
 ## See also
 

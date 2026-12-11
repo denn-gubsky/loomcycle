@@ -7,6 +7,20 @@ import (
 	"time"
 )
 
+// TestParseConceptBody_ReadsMergedInto: @merged_into on a concept (RFC HU P3) is read
+// as the chunk id of the concept it was folded into, with no issue; a second, different
+// value is reported and the last one kept.
+func TestParseConceptBody_ReadsMergedInto(t *testing.T) {
+	c := ParseConceptBody("topics", "Risk", []string{"Risk"}, "Risks.\n@merged_into 5bb1a5a77d084d6e954d2d09acd444d0\n")
+	if c.MergedInto != "5bb1a5a77d084d6e954d2d09acd444d0" || len(c.Issues) != 0 {
+		t.Errorf("merged_into = %q, issues %v; want the id and no issue", c.MergedInto, c.Issues)
+	}
+	c = ParseConceptBody("topics", "Risk", []string{"Risk"}, "@merged_into a\n@merged_into b\n")
+	if c.MergedInto != "b" || len(c.Issues) != 1 {
+		t.Errorf("two values: merged_into = %q, issues %v; want b and one issue", c.MergedInto, c.Issues)
+	}
+}
+
 // TestParseConceptBody_ReadsTheConceptDirectives.
 func TestParseConceptBody_ReadsTheConceptDirectives(t *testing.T) {
 	c := ParseConceptBody("file-plan", "Regulatory Reporting", []string{"Compliance Management", "Regulatory Reporting"},

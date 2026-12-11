@@ -258,7 +258,7 @@ const documentInputSchema = `{
 		"meaning":     {"type": "string", "description": "propose_entity change=edit: the entry's new meaning; any @ line stays quoted text. Omit to keep it. Without change, on a class or relation add: the new entry's meaning, which an accept writes as its text in place of the evidence in body."},
 		"signal":      {"type": "string", "enum": ["undeclared_type","undeclared_kind","invalid_ends","recurring_subject","undeclared_field","near_duplicate","unused"], "description": "propose_entity: the signal the proposal answers, carried as data with meaning, directives and evidence. A class or relation add: undeclared_type, undeclared_kind or invalid_ends. An instance add: recurring_subject. A change: undeclared_field (an edit), near_duplicate or unused (a retire)."},
 		"add_fields":  {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}, "type": {"type": "string", "enum": ["text","number","date"]}}, "required": ["name","type"]}, "description": "propose_entity change=edit on a class: fields to append to the class's own, each {name, type} with type text, number or date. A field the class already has (its own or inherited) or one the runtime keeps is refused. Accepting appends the field lines and keeps the rest of the class as it is."},
-		"merge_into":  {"type": "string", "description": "propose_entity change=retire on a class: the class the retired one's rows are to be merged into, by chunk id or name. Both classes must be in force, not retired, with no subclasses, and different. Checked again when an operator accepts."},
+		"merge_into":  {"type": "string", "description": "propose_entity change=retire on a class: the class the retired one's rows are to be merged into, by chunk id or name. Both classes must be in force, not retired, with no subclasses, and different. Checked again when an operator accepts. update_chunk on a concept of the tenant ontology, an operator's only: the concept of the same scheme to merge it into, by chunk id, with the plan_fingerprint of a plan of {op: merge, entry, into}; the call carries nothing else to write."},
 		"directives":  {"type": "object", "description": "propose_entity change=edit: the entry's COMPLETE new directive set, name to value — a string, true for a flag (symmetric), or a list for one that repeats (alt); {} clears them. Only the directives the entry's section takes; never locked. Carried as data, checked again when an operator accepts. Without change, on a class or relation add: the new entry's directives (from a run, a relation's domain and range only)."},
 		"skos_xml":    {"type": "string", "description": "import_scheme: a SKOS concept scheme in RDF/XML (skos:ConceptScheme, skos:Concept, prefLabel, altLabel, notation, definition or scopeNote, broader, narrower, topConceptOf, exactMatch), at most 2 MB. Turtle is not read. Pass this or markdown."},
 		"into":        {"type": "string", "description": "import_scheme: propose the concepts into this scheme in force, by name, when it keeps its concepts in a scheme document (@document) — e.g. a new edition of an adopted scheme. Each new concept is filed as a proposal in that document, top concepts under one import proposal and narrower ones under their parents; a concept whose tag is already there is reported unchanged or changed and not filed again. Up to 50,000 concepts; a large one is filed over several calls with the same input (the answer says complete:false). Without into, the input is a whole new scheme of at most 500 concepts."},
@@ -4064,6 +4064,10 @@ func (d *Document) updateChunk(ctx context.Context, key sqlmem.ScopeKey, mscope 
 	// presence is what tells an explicit null (clear) from an absent key (keep).
 	var present map[string]json.RawMessage
 	_ = json.Unmarshal(raw, &present)
+	if strings.TrimSpace(in.MergeInto) != "" {
+		// RFC HU P3: the concept is merged into another (document_ontology_concept_merge.go).
+		return d.updateConceptMerge(ctx, key, mscope, row, in, present)
+	}
 	_, hasValidAt := present["valid_at"]
 	_, hasInvalidAt := present["invalid_at"]
 	// The interval in force AFTER this update is checked BEFORE the revision
@@ -4800,14 +4804,20 @@ func (d *Document) moveChunk(ctx context.Context, key sqlmem.ScopeKey, in docInp
 	// RFC GQ D3: no entry leaves the ontology by a move (document_ontology_delete.go);
 	// P2.4: a move that changes where the reader places an entry something rests on
 	// needs a plan's fingerprint, judged on the same read.
-	if in.NewParentID != row.ParentID {
+	// A concept merge's job moving the merged concept's narrower ones under the survivor
+	// passes both gates: its plan approved the move, and the job carries the tags itself.
+	byMerge := conceptMergeMoves(ctx, in.ID)
+	if in.NewParentID != row.ParentID && !byMerge {
 		if refused := d.ontologyMoveRefusal(ctx, key, row, in.NewParentID, in.PlanFingerprint); refused != nil {
 			return *refused, nil
 		}
 	}
-	retag, refused := d.ontologyRetagForMove(ctx, key, row, in.NewParentID)
-	if refused != nil {
-		return *refused, nil
+	var retag *conceptRetag
+	if !byMerge {
+		var refused *tools.Result
+		if retag, refused = d.ontologyRetagForMove(ctx, key, row, in.NewParentID); refused != nil {
+			return *refused, nil
+		}
 	}
 	defer retag.release(ctx, d, key)
 	pos := 0

@@ -2698,6 +2698,104 @@ function substrateDispatch<T>(
   });
 }
 
+// ---- RFC HM Amendment 4 stored design systems (DesignSystemDef) ----
+//
+// A tenant's own FluidUI design systems, versioned like skill definitions, on
+// the op-discriminated POST /v1/_designsystemdef. The tenant is the caller's
+// (server-side); `check` validates and resolves a design without storing it,
+// which the editor's live preview draws.
+
+export const BUILTIN_DESIGNS = ["loom", "paper", "slate", "bloom", "mono", "clear"] as const;
+
+export interface DesignNameSummary {
+  name: string;
+  version_count: number;
+  live_version_count: number;
+  latest_version: number;
+  active_def_id?: string;
+  active_version?: number;
+  last_updated: string;
+}
+
+export interface DesignVersion {
+  def_id: string;
+  name: string;
+  version: number;
+  parent_def_id?: string;
+  description?: string;
+  content_sha256: string;
+  created_at: string;
+  retired: boolean;
+  definition?: Record<string, unknown>;
+  promoted?: boolean;
+}
+
+export interface ResolvedDesignTheme {
+  scheme: string;
+  label?: string;
+  tokens: Record<string, string>;
+}
+
+// ResolvedDesign is a checked design as the page draws it: every value the
+// server's own normalised form (colours as #rrggbb[aa], lengths in px, font
+// roles as stacks), never the author's text.
+export interface ResolvedDesign {
+  label?: string;
+  description?: string;
+  tokens: Record<string, string>;
+  attrs: Record<string, string>;
+  themes: Record<string, ResolvedDesignTheme>;
+  theme_order: string[];
+  default_theme: string;
+}
+
+function designSystemDef<T>(body: Record<string, unknown>): Promise<T> {
+  return substratePost<T>("/v1/_designsystemdef", body);
+}
+
+export async function listDesigns(): Promise<DesignNameSummary[]> {
+  const res = await designSystemDef<{ names: DesignNameSummary[] | null }>({ op: "list" });
+  return res.names ?? [];
+}
+
+export async function listDesignVersions(name: string): Promise<DesignVersion[]> {
+  const res = await designSystemDef<{ versions: DesignVersion[] | null }>({ op: "list", name });
+  return res.versions ?? [];
+}
+
+// getDesign reads a version by def_id, or by name a built-in whole (builtin:
+// true) or the name's active version.
+export function getDesign(by: { def_id: string } | { name: string }): Promise<DesignVersion & { builtin?: boolean }> {
+  return designSystemDef({ op: "get", ...by });
+}
+
+export function checkDesign(
+  design: unknown,
+  name?: string,
+): Promise<{ ok: boolean; resolved: ResolvedDesign; content_sha256: string }> {
+  return designSystemDef({ op: "check", design, ...(name ? { name } : {}) });
+}
+
+// saveDesign stores a new version: create for a name with no version yet,
+// fork (over its active version) for one that has.
+export function saveDesign(
+  op: "create" | "fork",
+  name: string,
+  design: unknown,
+  description: string,
+  promote: boolean,
+): Promise<DesignVersion> {
+  return designSystemDef({ op, name, design, promote, ...(description ? { description } : {}) });
+}
+
+export function promoteDesign(defID: string): Promise<{ def_id: string; promoted: boolean }> {
+  return designSystemDef({ op: "promote", def_id: defID });
+}
+
+export function retireDesign(defID: string, retired: boolean): Promise<{ def_id: string; retired: boolean }> {
+  return designSystemDef({ op: "retire", def_id: defID, retired });
+}
+
 // ---- RFC AH Phase 4 Volumes (Web UI volume management) ----
 //
 // Reads come from two ADDITIVE, tenant-scoped endpoints; CRUD reuses the
@@ -4123,6 +4221,235 @@ export function getOntologySchemeConcepts(
   if (after) q.set("after", after);
   if (limit !== undefined) q.set("limit", String(limit));
   return jsonFetch<OntologySchemeConceptsPage>(`/v1/_ontology/schemes/concepts?${q.toString()}`);
+}
+
+/** The scheme a tree level belongs to, with its totals (RFC HU P1). */
+export interface OntologySchemeTreeScheme {
+  name: string;
+  chunk_id?: string;
+  domain?: string;
+  /** adopted, declared or generated; absent when the scheme does not say. */
+  origin?: string;
+  retired?: boolean;
+  /** The documents under any concept of the scheme, each once. */
+  members: number;
+  /** The documents of the classes the scheme arranges under none of its concepts. */
+  unplaced: number;
+}
+
+/** A concept of a scheme tree, with its counts. */
+export interface OntologySchemeTreeNode {
+  chunk_id?: string;
+  tag: string;
+  name: string;
+  /** The documents at the node or under it, each once. */
+  members: number;
+  /** The documents placed on the node itself. */
+  direct_members: number;
+  has_children?: boolean;
+  retired?: boolean;
+}
+
+/** A document placed on a scheme tree node. */
+export interface OntologySchemeTreeDocument {
+  document_id: string;
+  title: string;
+  type?: string;
+  path?: string;
+  brief?: string;
+  placement?: { status: string; method: string; confidence?: number };
+  /** The tags of the scheme's other concepts the document is placed on. */
+  also?: string[];
+}
+
+/** One level of a scheme as a document tree (GET /v1/_ontology/schemes/tree). */
+export interface OntologySchemeTreeResult {
+  tenant: string;
+  scheme: OntologySchemeTreeScheme;
+  /** The level listed; absent at the scheme's top. */
+  node?: OntologySchemeTreeNode;
+  children: OntologySchemeTreeNode[];
+  documents: OntologySchemeTreeDocument[];
+  next_cursor?: string;
+}
+
+/**
+ * Read one level of a scheme as a document tree (RFC HU P1): the node's narrower
+ * concepts with their member counts, and one page of the documents placed on the node
+ * itself. `node` is a concept's chunk id or tag; omitted, the scheme's top. Writes
+ * nothing. A refusal throws an ApiError with the server's code: invalid_scheme,
+ * invalid_limit (400), forbidden (403), scheme_not_found, node_not_found (404).
+ */
+export function getOntologySchemeTree(
+  scheme: string,
+  opts?: { node?: string; after?: string; limit?: number; includeProposed?: boolean },
+): Promise<OntologySchemeTreeResult> {
+  const q = new URLSearchParams({ scheme });
+  if (opts?.node) q.set("node", opts.node);
+  if (opts?.after) q.set("after", opts.after);
+  if (opts?.limit !== undefined) q.set("limit", String(opts.limit));
+  if (opts?.includeProposed) q.set("include_proposed", "true");
+  return jsonFetch<OntologySchemeTreeResult>(`/v1/_ontology/schemes/tree?${q.toString()}`);
+}
+
+/** One change to a document's placements in a scheme (RFC HU P3): add, remove, or
+ *  both (a move). A concept is its chunk id or its tag. */
+export interface OntologyPlacementChange {
+  document_id: string;
+  add?: string;
+  remove?: string;
+}
+
+/** What came of one placements change. */
+export interface OntologyPlacementOutcome {
+  index: number;
+  document_id: string;
+  add?: string;
+  remove?: string;
+  outcome: "added" | "accepted" | "proposed" | "moved" | "removed" | "rejected" | "exists" | "absent" | "refused";
+  reason?: string;
+  detail?: string;
+  add_outcome?: string;
+  remove_outcome?: string;
+  statement_id?: string;
+}
+
+/** The answer of POST /v1/_ontology/placements. Never a title. */
+export interface OntologyPlacementsResult {
+  tenant: string;
+  scheme: string;
+  dry_run: boolean;
+  results: OntologyPlacementOutcome[];
+  counts: Record<string, number>;
+}
+
+/**
+ * Add, remove and move documents' placements under the concepts of one scheme, at
+ * most 500 changes a call (RFC HU P3). Each change is made or refused on its own;
+ * dryRun answers the same outcomes and writes nothing. An operator's only.
+ */
+export function ontologyPlacements(
+  scheme: string,
+  changes: OntologyPlacementChange[],
+  dryRun?: boolean,
+): Promise<OntologyPlacementsResult> {
+  const body: Record<string, unknown> = { scheme, changes };
+  if (dryRun) body.dry_run = true;
+  return postJSON<OntologyPlacementsResult>("/v1/_ontology/placements", JSON.stringify(body));
+}
+
+/**
+ * Rename an ontology entry (its chunk's title), with the fingerprint of a plan of
+ * {op: rename}: an entry something rests on needs one, and a refusal (409
+ * plan_required / plan_stale) is thrown with its code. A concept's rename starts the
+ * re-tag job, which moves its tags.
+ */
+export async function renameOntologyEntry(chunkId: string, name: string, planFingerprint: string): Promise<void> {
+  const chunk = await documentGetChunk(chunkId, "tenant");
+  await substratePost("/v1/_document", {
+    op: "update_chunk",
+    id: chunkId,
+    revision: chunk.revision,
+    scope: "tenant",
+    title: name,
+    plan_fingerprint: planFingerprint,
+  });
+}
+
+/**
+ * Move an ontology entry under another parent (move_chunk), with the fingerprint of a
+ * plan of {op: move}. A concept moves within its own document; the top of a scheme
+ * whose concepts are in a scheme document is that document's root chunk
+ * (schemeTopChunk).
+ */
+export async function moveOntologyEntry(chunkId: string, newParentId: string, planFingerprint: string): Promise<void> {
+  await substratePost("/v1/_document", {
+    op: "move_chunk",
+    id: chunkId,
+    new_parent_id: newParentId,
+    scope: "tenant",
+    plan_fingerprint: planFingerprint,
+  });
+}
+
+/**
+ * Merge concept A into concept B of the same scheme (RFC HU P3): update_chunk on A
+ * with merge_into and the fingerprint of a plan of {op: merge, entry: A, into: B},
+ * and nothing else. The concept_merge job moves A's narrower concepts under B,
+ * re-points A's placements and tags to B, and leaves A retired.
+ */
+export async function mergeOntologyConcept(chunkId: string, intoId: string, planFingerprint: string): Promise<void> {
+  await substratePost("/v1/_document", {
+    op: "update_chunk",
+    id: chunkId,
+    scope: "tenant",
+    merge_into: intoId,
+    plan_fingerprint: planFingerprint,
+  });
+}
+
+/**
+ * The chunk a scheme's top concepts sit under: the scheme entry when its concepts
+ * are inline, else the root chunk of its scheme document (RFC GM P1.5), which stands
+ * for the scheme there.
+ */
+export async function schemeTopChunk(scheme: { chunk_id?: string; document?: string }): Promise<string> {
+  if (!scheme.document) return scheme.chunk_id ?? "";
+  const doc = await substratePost<{ root_chunk_id?: string }>("/v1/_document", {
+    op: "get_document",
+    id: scheme.document,
+    scope: "tenant",
+  });
+  return doc.root_chunk_id ?? "";
+}
+
+/**
+ * Add a concept under parentChunkId (a concept, or a scheme's top chunk): a new chunk
+ * of the parent's document titled with the name. Nothing rests on a new entry, so it
+ * needs no plan. Returns the new concept's chunk id.
+ */
+export async function addOntologyConcept(parentChunkId: string, name: string): Promise<string> {
+  const parent = await documentGetChunk(parentChunkId, "tenant");
+  const made = await substratePost<{ id?: string; chunk_id?: string }>("/v1/_document", {
+    op: "create_chunk",
+    document_id: parent.document_id,
+    parent_id: parentChunkId,
+    title: name,
+    scope: "tenant",
+  });
+  return made.id ?? made.chunk_id ?? "";
+}
+
+/** A recurring group of a concept's direct members: a candidate narrower concept. */
+export interface OntologySplitGroup {
+  key: string;
+  name: string;
+  terms: string[];
+  members: number;
+  documents: { document_id: string; title: string }[];
+}
+
+/** One concept clustered by node_stats mode split. */
+export interface OntologySplitNode {
+  node_id: string;
+  name: string;
+  tag: string;
+  groups: OntologySplitGroup[];
+}
+
+/**
+ * The recurring groups of one scheme's concepts' direct members (node_stats mode
+ * split, writing nothing): candidate new concepts for a split. `note` says why no
+ * clustering ran (no vectors kept).
+ */
+export async function ontologySplitGroups(scheme: string): Promise<{ splits: OntologySplitNode[]; note?: string }> {
+  const res = await substratePost<{ splits?: OntologySplitNode[] | null; note?: string }>("/v1/_document", {
+    op: "node_stats",
+    mode: "split",
+    scheme,
+    scope: "tenant",
+  });
+  return { splits: res.splits ?? [], note: res.note };
 }
 
 /** One `@expect` line of a competency question, as declared (RFC GQ P7.3). */

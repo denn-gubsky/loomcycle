@@ -117,6 +117,11 @@ func CarvedOut(method, path string) bool {
 	// data, with which of its credentials — the operator's, never a member's.
 	case path == "/v1/_egressroutedef":
 		return true
+	// RFC HM Amendment 4 §A4.9: a tenant's stored design is its brand for every
+	// agent of the tenant; writing it is the operator's (or a granted run's),
+	// never a member's.
+	case path == "/v1/_designsystemdef":
+		return true
 	// RFC HX D3: an outbound webhook says where a stored credential is
 	// sent — the operator's call, never a member's.
 	case path == "/v1/_outboundwebhookdef":
