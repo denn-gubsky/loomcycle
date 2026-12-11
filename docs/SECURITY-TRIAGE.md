@@ -32,7 +32,6 @@ dismissal.
 | 154 | go/command-injection | deploy/builder/engine.go:35 | false positive | argv[0] is the operator's SANDBOX_PODMAN_BIN at every call site and runs without a shell; the caller's command is an argument to `podman exec`, so it runs inside the session container, which is the builder's purpose. |
 | 146 | go/request-forgery | internal/memory/backends/remote/remote.go:339 | false positive | The base URL comes from the MemoryBackend definition; the key path segments are url.PathEscape'd, and the client dials through netguard with pinning. |
 | 147 | go/request-forgery | internal/tools/builtin/httptool.go:221 | false positive | The HTTP tool's purpose. The host must pass the operator's allowlist (narrowed by the caller, never widened by the model) before the request and on every redirect, and the dialer enforces the IP-level guard. |
-| 459 | go/request-forgery | internal/webhookout/sender.go:256 | false positive | Calling the URL an OutboundWebhookDef names is the Webhook tool's purpose. The definition is authored outside a run by a tenant operator (never by an agent), is https on the default port, and its host must pass the operator's `outbound_webhooks.hosts` when written and at every attempt. An agent supplies only declared params: a path value fills one segment from a fixed charset (`.` and `..` refused), query values are url.Values-encoded. The dial goes through netguard and no redirect is followed. |
 | 232 | go/allocation-size-overflow | internal/api/http/meminject.go:281 | false positive | Capacity is the sum of two in-memory slice lengths; each is bounded by addressable memory, so the sum cannot overflow a 64-bit int. |
 | 233 | go/allocation-size-overflow | internal/api/http/meminject.go:282 | false positive | As 232 (map size hint from the same two lengths). |
 | 234 | go/allocation-size-overflow | internal/config/config.go:1240 | false positive | len(p.Lanes)+1 over an in-memory config map; cannot overflow. |
@@ -103,6 +102,14 @@ dismissal.
 If an alert listed under "Fixed in code" below is still open after the next
 scan of `main` (CodeQL may not credit the restated guard), dismiss it as a
 false positive with the reason given there.
+
+## Dismiss: CodeQL, added since
+
+Alerts raised after the triage above, in the same form.
+
+| Alert | Rule | Location (at scan) | Dismiss as | Rationale |
+|---|---|---|---|---|
+| 459 | go/request-forgery | internal/webhookout/sender.go:256 | false positive | Calling the URL an OutboundWebhookDef names is the Webhook tool's purpose. The definition is authored outside a run by a tenant operator (never by an agent), is https on the default port, and its host must pass the operator's `outbound_webhooks.hosts` when written and at every attempt. An agent supplies only declared params: a path value fills one segment from a fixed charset (`.` and `..` refused), query values are url.Values-encoded. The dial goes through netguard and no redirect is followed. |
 
 ## Fixed in code (branch `feature-fz-p6c-scanner-triage`)
 
