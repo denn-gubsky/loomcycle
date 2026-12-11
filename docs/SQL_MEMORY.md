@@ -496,6 +496,25 @@ is defense-in-depth):
 > below needs `CREATEROLE`, which is cluster-wide; an entirely separate cluster
 > removes that surface from the main store's cluster.
 
+> **Two deployments on one Postgres cluster.** Scope role names come from the
+> scope key alone (tenant, scope, scope id), not from the deployment, and roles
+> are cluster-wide. So two deployments on one cluster derive the same role for
+> the same scope; the tenant `default` exists in every deployment. Each
+> deployment records the roles it created in its own SQL Memory database
+> (`sqlmem_meta.scope_roles`). It refuses a scope whose role exists but is not
+> its own, with the error *this scope's database role was created by another
+> deployment on the same Postgres cluster*, and changes nothing of that role:
+> not its password, its settings or its grants. That scope's SQL Memory and
+> documents cannot be used in the second deployment, and a scope drop there
+> leaves the role alone. A role made by an older version is still recognised
+> by its grant on its own schema in this database, so an upgrade needs no step.
+> Give each deployment its own Postgres cluster. If two must share one, do not
+> let them share the SQL Memory admin role, and do not use a superuser as the
+> admin. A deployment on an older version still takes such a role over when
+> its admin may alter it: a superuser, a shared admin role, or any `CREATEROLE`
+> role on Postgres 15 and older. Per-deployment role names are not built yet
+> (RFC HY).
+
 ## Postgres tier — operator provisioning (one-time)
 
 The runtime provisions per-scope schemas/roles itself, but the operator must

@@ -17,6 +17,13 @@ import (
 // SQLSTATE. The agent-facing text of each is unchanged; these only name what
 // kind of failure it was.
 
+// ErrScopeRoleNotOwned is a scope whose Postgres role exists on the cluster
+// but was not created by this deployment. Role names are derived from the
+// scope key alone and roles are cluster-wide, so a second deployment on the
+// same cluster derives the first one's role for the same scope; changing its
+// password, settings or grants would take it over. Nothing is changed.
+var ErrScopeRoleNotOwned = errors.New("sqlmem: this scope's database role was created by another deployment on the same Postgres cluster (role names are not yet per-deployment); it is left unchanged and the scope cannot be used here. Give this deployment its own Postgres cluster")
+
 // QuotaError is a write refused because the scope is at its byte quota. Its
 // text is the one the Memory tool has always shown.
 type QuotaError struct {
