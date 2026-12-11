@@ -16,7 +16,6 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/dynvol"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
-	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 )
 
 // OperatorTokenDef is the RFC L built-in that mints, rotates, retires,
@@ -123,7 +122,7 @@ const operatorTokenDefInputSchema = `{
     "name":       {"type": "string", "description": "Token name (required for create/list; create/rotate/retire accept name or def_id)."},
     "def_id":     {"type": "string", "description": "Existing def_id (for get; alternative target for rotate/retire)."},
     "tenant_id":  {"type": "string", "description": "Authoritative tenant (required for create)."},
-    "subject":    {"type": "string", "description": "Authoritative subject (optional for create; defaults to tok-<name>)."},
+    "subject":    {"type": "string", "description": "Authoritative subject (optional for create; defaults to tok-<name>). May not start with \"_\", reserved for the runtime's own names."},
     "scopes":     {"type": "array", "items": {"type": "string"}, "description": "Allowed scopes from the closed catalog. REQUIRED on create (except with import_token) — an omitted list is refused rather than defaulting to [substrate:admin], because that made a mistyped key mint a full-power token. Note the asymmetry: the request field is scopes, the response echoes it as allowed_scopes."},
     "ttl_seconds": {"type": "integer", "description": "Lifetime in seconds (create). The token stops authenticating when it runs out, and a later rotate does not extend it. Omit for a token that never expires. Refused for a token holding substrate:admin."},
     "agents": {"type": "array", "items": {"type": "string"}, "description": "Optional (create). Limits the token to starting these agents as top-level runs, and to the run endpoints: it is refused everywhere else, whatever its scopes. An agent a listed one spawns is not limited. Omit for no limit; an empty list is refused."},
@@ -283,8 +282,8 @@ func (s *OperatorTokenDef) execCreate(ctx context.Context, in operatorTokenDefIn
 		subject = "tok-" + in.Name
 	} else if !operatorTokenNameRe.MatchString(subject) {
 		return errResult(fmt.Sprintf("create: subject %q invalid (must match [a-zA-Z0-9_-]{1,64})", subject)), nil
-	} else if wsspec.IsReservedSubject(subject) {
-		return errResult(fmt.Sprintf("create: subject %q is reserved for a workspace's application", subject)), nil
+	} else if auth.IsReservedSubject(subject) {
+		return errResult(fmt.Sprintf("create: subject %q is reserved: a subject starting with %q names the runtime itself (_system, _admin, _operator, a workspace's application)", subject, auth.ReservedSubjectPrefix)), nil
 	}
 	scopes := in.Scopes
 	if len(scopes) == 0 {
