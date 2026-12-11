@@ -643,6 +643,12 @@ func (s *Server) handleMintUserToken(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "missing_subject", "subject is required")
 		return
 	}
+	// A user stored with a reserved id before the rule keeps its record and
+	// its tokens, but gets no new one: the token would carry the subject.
+	if auth.IsReservedSubject(subject) {
+		writeJSONError(w, http.StatusBadRequest, "reserved_subject", reservedSubjectMessage(subject))
+		return
+	}
 	// tenant is FORCED from the authenticated principal — never the wire.
 	tenant := tenantFromCtx(r.Context())
 	// A token row needs a tenant, and a caller with none (open mode, or an

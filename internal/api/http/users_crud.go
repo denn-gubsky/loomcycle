@@ -110,6 +110,10 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "reserved_subject", "subject "+strconv.Quote(subject)+" is reserved for a workspace's application")
 		return
 	}
+	if auth.IsReservedSubject(subject) {
+		writeJSONError(w, http.StatusBadRequest, "reserved_subject", reservedSubjectMessage(subject))
+		return
+	}
 	tenant, caller, ok := s.userCrudTenant(w, r)
 	if !ok {
 		return
@@ -605,4 +609,11 @@ func (s *Server) refuseErasedUser(w http.ResponseWriter, ctx context.Context, te
 func writeUserErased(w http.ResponseWriter) {
 	writeJSONError(w, http.StatusConflict, "user_erased",
 		"this user was erased: the account is kept as a record with no personal data, and cannot be re-enabled, changed or deleted")
+}
+
+// reservedSubjectMessage is the refusal for a user id starting with "_",
+// the prefix reserved for the runtime's own names (auth.IsReservedSubject).
+func reservedSubjectMessage(subject string) string {
+	return "subject " + strconv.Quote(subject) + " is reserved: a subject starting with " +
+		strconv.Quote(auth.ReservedSubjectPrefix) + " names the runtime itself (_system, _admin, _operator)"
 }

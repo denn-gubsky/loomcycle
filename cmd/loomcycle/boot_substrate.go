@@ -221,7 +221,7 @@ func (b *boot) wireAuth() {
 		b.documentTool.Audit = auditSink
 	}
 	graceSecs := cfg.Env.OperatorTokenRotationGraceSeconds
-	warnReservedTokenSubjects(context.Background(), storeIface, slog.Default())
+	warnReservedSubjects(context.Background(), storeIface, slog.Default())
 	// A config principal whose tenant differs only by case from a minted token's
 	// tenant would share its volume directory on a case-insensitive filesystem.
 	// Config load already compared principals with each other; the token side

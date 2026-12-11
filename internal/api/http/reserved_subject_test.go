@@ -61,3 +61,44 @@ func TestResolvePrincipal_AStoredUnderscoreSubjectStillAuthenticates(t *testing.
 		t.Errorf("principal = %+v, want the stored token's own identity", p)
 	}
 }
+
+// A user id starting with "_" is one of the runtime's own names, so
+// POST /v1/_users refuses it with 400 reserved_subject, as it refuses the
+// workspace application's ids, and stores nothing. An inner "_" is ordinary.
+func TestCreateUser_RefusesASubjectStartingWithUnderscore(t *testing.T) {
+	f := newGateFixture(t)
+	for _, subject := range []string{"_system", "_admin", "_operator", "_x"} {
+		code, body := f.call(t, bAcmeOp, "POST", "/v1/_users", `{"subject":"`+subject+`"}`)
+		if code != http.StatusBadRequest || body["code"] != "reserved_subject" {
+			t.Errorf("create %q: %d %v, want 400 reserved_subject", subject, code, body)
+		}
+		if _, err := f.st.UserGet(context.Background(), "acme", subject); err == nil {
+			t.Errorf("user %q was created", subject)
+		}
+	}
+	if code, body := f.call(t, bAcmeOp, "POST", "/v1/_users", `{"subject":"a_b"}`); code != http.StatusCreated {
+		t.Errorf("create a_b: %d %v, want 201", code, body)
+	}
+}
+
+// A user stored with a "_" id before the rule keeps its record, but no new
+// personal token is minted for it: the token would carry the reserved
+// subject. An ordinary user is minted as before.
+func TestMintUserToken_RefusesAStoredUnderscoreUser(t *testing.T) {
+	f := newGateFixture(t)
+	f.addUser(t, "acme", "_admin", "tenant")
+	f.addUser(t, "acme", "bob", "tenant")
+	code, body := f.call(t, bAcmeOp, "POST", "/v1/_users/_admin/tokens", `{}`)
+	if code != http.StatusBadRequest || body["code"] != "reserved_subject" {
+		t.Errorf("mint for _admin: %d %v, want 400 reserved_subject", code, body)
+	}
+	if rows, err := f.st.OperatorTokenDefListBySubject(context.Background(), "acme", "_admin"); err != nil || len(rows) != 0 {
+		t.Errorf("tokens for _admin after the refusal: %d (%v), want none", len(rows), err)
+	}
+	if _, err := f.st.UserGet(context.Background(), "acme", "_admin"); err != nil {
+		t.Errorf("the stored _admin user is gone: %v", err)
+	}
+	if code, body := f.call(t, bAcmeOp, "POST", "/v1/_users/bob/tokens", `{}`); code != http.StatusCreated {
+		t.Errorf("mint for bob: %d %v, want 201", code, body)
+	}
+}
