@@ -77,7 +77,7 @@ const treeRisk = {
   node: node("Risk", "k-risk", { tag: "topics/Risk" }),
   children: [node("Credit", "k-credit", { tag: "topics/Risk/Credit" })],
   documents: [
-    { document_id: "d1", title: "Memo one", placement: { status: "asserted", method: "manual" } },
+    { document_id: "d1", title: "Memo one", placement: { status: "asserted", method: "manual" }, also: ["topics/Reporting"] },
     { document_id: "d2", title: "Memo two", placement: { status: "proposed", method: "rule:assign" } },
   ],
 };
@@ -524,6 +524,271 @@ describe("the scheme tree", () => {
     const allow = [/topics\/\w+/g, /\b(Topics|Risk|Reporting|Fixed|Credit|Memo one|Memo two)\b/g];
     expect(findUntranslatedText(tree(el), { allow })).toEqual([]);
     await click(tree(el).querySelectorAll(".onto-tree-actions button")[3]); // split
+    expect(findUntranslatedText(tree(el), { allow })).toEqual([]);
+  });
+});
+
+// Placement editing (plan §3.5): the selected concept's documents are added, moved and
+// removed through one placements call each, previewed by a dry run; a proposed placement
+// is accepted or rejected in place through the review queue's ruling.
+describe("placement editing on the scheme tree", () => {
+  const placementsCalls = (calls: Call[]) => calls.filter((c) => c.url === "/v1/_ontology/placements").map((c) => c.body);
+  const rulings = (calls: Call[]) => calls.filter((c) => c.url === "/v1/_statements/rule").map((c) => c.body);
+  const docs = (el: HTMLElement) => tree(el).querySelector(".onto-tree-docs") as HTMLElement;
+  const docRow = (el: HTMLElement, title: string) =>
+    Array.from(docs(el).querySelectorAll<HTMLElement>("li")).find((li) => li.querySelector(".onto-tree-doc-title")?.textContent === title)!;
+  const pick = async (el: HTMLElement, title: string) =>
+    click(docRow(el, title).querySelector<HTMLInputElement>('input[type="checkbox"]'));
+  // outcomesFor answers a placements call with one outcome per change, dry or not.
+  const outcomesFor = (outcome: (i: number) => { outcome: string; reason?: string; detail?: string }) =>
+    (url: string, body?: Record<string, unknown>) => {
+      if (url !== "/v1/_ontology/placements") return undefined;
+      const changes = body!.changes as { document_id: string }[];
+      const results = changes.map((ch, i) => ({ index: i, document_id: ch.document_id, ...outcome(i) }));
+      const counts: Record<string, number> = {};
+      for (const r of results) counts[r.outcome] = (counts[r.outcome] ?? 0) + 1;
+      return json({ tenant: "t", scheme: "Topics", dry_run: !!body!.dry_run, results, counts });
+    };
+
+  it("TestPlacements_DropAddsTheDocumentAndAltDropMovesIt", async () => {
+    const calls: Call[] = [];
+    stub(calls, outcomesFor(() => ({ outcome: "added" })));
+    const confirm = vi.fn((_t: string) => true);
+    vi.stubGlobal("confirm", confirm);
+    const el = await mount(operator);
+    await openTree(el);
+    await selectConcept(el, "Risk");
+
+    await drag(docRow(el, "Memo one"), rowNamed(tree(el), "Reporting")!);
+    expect(placementsCalls(calls)).toEqual([
+      { scheme: "Topics", changes: [{ document_id: "d1", add: "k-reporting" }], dry_run: true },
+      { scheme: "Topics", changes: [{ document_id: "d1", add: "k-reporting" }] },
+    ]);
+    expect(confirm.mock.calls[0][0]).toBe(
+      'Add 1 document of "Risk" to "Reporting"? It stays on "Risk" too.\nWhat each change would come to: added: 1.',
+    );
+    expect(tree(el).querySelector('[role="status"]')?.textContent).toBe("Placements changed: added: 1.");
+
+    await drag(docRow(el, "Memo one"), rowNamed(tree(el), "Reporting")!, true);
+    expect(placementsCalls(calls).slice(2)).toEqual([
+      { scheme: "Topics", changes: [{ document_id: "d1", add: "k-reporting", remove: "k-risk" }], dry_run: true },
+      { scheme: "Topics", changes: [{ document_id: "d1", add: "k-reporting", remove: "k-risk" }] },
+    ]);
+  });
+
+  it("TestPlacements_DropOnTheConceptItCameFromIsNotTaken", async () => {
+    const calls: Call[] = [];
+    stub(calls);
+    const el = await mount(operator);
+    await openTree(el);
+    await selectConcept(el, "Risk");
+    await drag(docRow(el, "Memo one"), rowNamed(tree(el), "Risk")!);
+    expect(placementsCalls(calls)).toEqual([]);
+  });
+
+  it("TestPlacements_BulkMoveFromThePickerIsOneCallAndShowsEachRefusalInline", async () => {
+    const calls: Call[] = [];
+    stub(calls, outcomesFor((i) => (i === 0 ? { outcome: "moved" } : { outcome: "refused", reason: "not_projected" })));
+    const confirm = vi.fn((_t: string) => true);
+    vi.stubGlobal("confirm", confirm);
+    const el = await mount(operator);
+    await openTree(el);
+    await selectConcept(el, "Risk");
+    await click(Array.from(docs(el).querySelectorAll("label")).find((l) => l.textContent === "Pick all")?.querySelector("input"));
+    expect(docs(el).textContent).toContain("2 picked");
+    await click(buttonByText(docs(el), "Move to…"));
+    const form = tree(el).querySelector("form")!;
+    expect(form.textContent).toContain("Move 2 documents to");
+    // documents may go to a narrower concept of the one they are on
+    expect(Array.from(form.querySelectorAll("option")).map((o) => o.textContent)).toEqual(["Risk › Credit", "Reporting", "Fixed"]);
+    await choose(form.querySelector("select")!, "k-reporting");
+    await submit(form);
+
+    expect(placementsCalls(calls)).toEqual([
+      {
+        scheme: "Topics",
+        changes: [
+          { document_id: "d1", add: "k-reporting", remove: "k-risk" },
+          { document_id: "d2", add: "k-reporting", remove: "k-risk" },
+        ],
+        dry_run: true,
+      },
+      {
+        scheme: "Topics",
+        changes: [
+          { document_id: "d1", add: "k-reporting", remove: "k-risk" },
+          { document_id: "d2", add: "k-reporting", remove: "k-risk" },
+        ],
+      },
+    ]);
+    expect(confirm.mock.calls[0][0]).toContain("moved: 1, refused: 1");
+    expect(docRow(el, "Memo two").querySelector(".onto-tree-refusal")?.textContent).toBe(
+      "Refused: the scheme does not arrange documents of this class",
+    );
+    expect(docRow(el, "Memo one").querySelector(".onto-tree-refusal")).toBeNull();
+    expect(docs(el).textContent).toContain("0 picked");
+  });
+
+  it("TestPlacements_RemoveOneDocumentAfterItsDryRun", async () => {
+    const calls: Call[] = [];
+    stub(calls, outcomesFor(() => ({ outcome: "removed" })));
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    const el = await mount(operator);
+    await openTree(el);
+    await selectConcept(el, "Risk");
+    // a proposed placement is ruled on, not removed
+    expect(buttonByText(docRow(el, "Memo two"), "Remove")).toBeUndefined();
+    await click(buttonByText(docRow(el, "Memo one"), "Remove"));
+    expect(placementsCalls(calls)).toEqual([
+      { scheme: "Topics", changes: [{ document_id: "d1", remove: "k-risk" }], dry_run: true },
+      { scheme: "Topics", changes: [{ document_id: "d1", remove: "k-risk" }] },
+    ]);
+  });
+
+  it("TestPlacements_DeclinedPreviewWritesNothing", async () => {
+    const calls: Call[] = [];
+    stub(calls, outcomesFor(() => ({ outcome: "removed" })));
+    vi.stubGlobal("confirm", vi.fn(() => false));
+    const el = await mount(operator);
+    await openTree(el);
+    await selectConcept(el, "Risk");
+    await click(buttonByText(docRow(el, "Memo one"), "Remove"));
+    expect(placementsCalls(calls).map((b) => b?.dry_run)).toEqual([true]);
+  });
+
+  it("TestPlacements_DryRunWithNothingToWriteIsNotSentAgainAndShowsTheRuntimeReason", async () => {
+    const calls: Call[] = [];
+    // a reason this client does not know is shown as the runtime sent it
+    stub(calls, outcomesFor(() => ({ outcome: "refused", reason: "quota_reached", detail: "500 a day" })));
+    const confirm = vi.fn(() => true);
+    vi.stubGlobal("confirm", confirm);
+    const el = await mount(operator);
+    await openTree(el);
+    await selectConcept(el, "Risk");
+    await click(buttonByText(docRow(el, "Memo one"), "Remove"));
+    expect(placementsCalls(calls).map((b) => b?.dry_run)).toEqual([true]);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(docRow(el, "Memo one").querySelector(".onto-tree-refusal")?.textContent).toBe("Refused: quota_reached (500 a day)");
+    expect(tree(el).querySelector('[role="status"]')?.textContent).toBe("Nothing to change: refused: 1.");
+  });
+
+  const queue = (to: string) => ({
+    tenant: "t",
+    scope: "tenant",
+    statements: [{ id: "st-other", from_id: "r2", to_id: "k-reporting", kind: "subject", status: "proposed" }, { id: "st-2", from_id: "r2", to_id: to, kind: "subject", status: "proposed" }],
+  });
+  const ruling = (body: Record<string, unknown> | undefined, extra: Record<string, unknown> = {}) =>
+    json({ tenant: "t", scope: "tenant", action: body?.action, dry_run: body?.dry_run, matched: 1, selected: 1, skipped: 0, to_rule: 1, ruled: body?.dry_run ? 0 : 1, failed: 0, breakdown: [], ...extra });
+
+  it("TestPlacements_AcceptRulesTheProposedStatementInPlace", async () => {
+    const calls: Call[] = [];
+    stub(calls, (url, body) => {
+      if (url.startsWith("/v1/_statements/review")) return json(queue("k-risk"));
+      if (url === "/v1/_statements/rule") return ruling(body);
+      return undefined;
+    });
+    const el = await mount(operator);
+    await openTree(el);
+    await selectConcept(el, "Risk");
+    await click(buttonByText(docRow(el, "Memo two"), "Accept"));
+
+    expect(calls.find((c) => c.url.startsWith("/v1/_statements/review"))?.url).toBe(
+      "/v1/_statements/review?status=proposed&kind_exact=subject&from_document_id=d2&limit=100",
+    );
+    // the statement placing it on this concept, not its other proposal
+    expect(rulings(calls)).toEqual([
+      { action: "accept", ids: ["st-2"], dry_run: true },
+      { action: "accept", ids: ["st-2"], dry_run: false, expect_count: 1 },
+    ]);
+    expect(placementsCalls(calls)).toEqual([]);
+    expect(tree(el).querySelector('[role="status"]')?.textContent).toBe('Accepted "Memo two" on "Risk".');
+  });
+
+  it("TestPlacements_RejectAsksWhyAndRulesWithTheReason", async () => {
+    const calls: Call[] = [];
+    stub(calls, (url, body) => {
+      if (url.startsWith("/v1/_statements/review")) return json(queue("k-risk"));
+      if (url === "/v1/_statements/rule") return ruling(body);
+      return undefined;
+    });
+    const el = await mount(operator);
+    await openTree(el);
+    await selectConcept(el, "Risk");
+    await click(buttonByText(docRow(el, "Memo two"), "Reject"));
+    const form = docRow(el, "Memo two").querySelector("form")!;
+    expect((buttonByText(form, "Reject") as HTMLButtonElement).disabled).toBe(true);
+    await typeInto(form.querySelector("input")!, "about reporting, not risk");
+    await submit(form);
+    expect(rulings(calls)).toEqual([
+      { action: "reject", ids: ["st-2"], reason: "about reporting, not risk", dry_run: true },
+      { action: "reject", ids: ["st-2"], reason: "about reporting, not risk", dry_run: false, expect_count: 1 },
+    ]);
+    expect(docRow(el, "Memo two").querySelector("form")).toBeNull();
+  });
+
+  it("TestPlacements_RefusedRulingIsShownOnTheDocumentAndNotSentForReal", async () => {
+    const calls: Call[] = [];
+    stub(calls, (url, body) => {
+      if (url.startsWith("/v1/_statements/review")) return json(queue("k-risk"));
+      if (url === "/v1/_statements/rule")
+        return ruling(body, { to_rule: 0, failed: 1, items: [{ id: "st-2", error: "not_a_proposal", message: "the statement is rejected" }] });
+      return undefined;
+    });
+    const el = await mount(operator);
+    await openTree(el);
+    await selectConcept(el, "Risk");
+    await click(buttonByText(docRow(el, "Memo two"), "Accept"));
+    expect(rulings(calls).map((b) => b?.dry_run)).toEqual([true]);
+    expect(docRow(el, "Memo two").querySelector(".onto-tree-refusal")?.textContent).toBe(
+      "Refused: not_a_proposal (the statement is rejected)",
+    );
+  });
+
+  it("TestPlacements_ProposalGoneFromTheQueueIsRefusedWithoutARuling", async () => {
+    const calls: Call[] = [];
+    stub(calls, (url) => (url.startsWith("/v1/_statements/review") ? json(queue("k-elsewhere")) : undefined));
+    const el = await mount(operator);
+    await openTree(el);
+    await selectConcept(el, "Risk");
+    await click(buttonByText(docRow(el, "Memo two"), "Accept"));
+    expect(rulings(calls)).toEqual([]);
+    expect(tree(el).querySelector(".settings-error")?.textContent).toContain("no longer in the review queue");
+  });
+
+  it("TestPlacements_MemberSeesDocumentsButNoPlacementControls", async () => {
+    stub([]);
+    const el = await mount(member);
+    await openTree(el);
+    await selectConcept(el, "Risk");
+    expect(docs(el).textContent).toContain("Memo one");
+    expect(docs(el).querySelector('input[type="checkbox"]')).toBeNull();
+    expect(buttonByText(docs(el), "Remove")).toBeUndefined();
+    expect(buttonByText(docs(el), "Accept")).toBeUndefined();
+    expect(docRow(el, "Memo one").getAttribute("draggable")).toBe("false");
+  });
+
+  it("TestPlacements_HaveNoUntranslatedText", async () => {
+    stub([], outcomesFor(() => ({ outcome: "refused", reason: "retired" })));
+    const pseudo = (n: ReactNode) => (
+      <LoomcycleI18nProvider locale={PSEUDO_LOCALE} catalogs={[pseudoBundle(NAMESPACE, en)]}>
+        {n}
+      </LoomcycleI18nProvider>
+    );
+    const el = await mount(operator, pseudo);
+    await click(rowNamed(el, "Topics"));
+    await click(detail(el).querySelectorAll('[role="tab"]')[1]);
+    await click(rowNamed(tree(el), "Risk"));
+    const allow = [/topics\/\w+/g, /\b(Topics|Risk|Reporting|Fixed|Credit|Memo one|Memo two)\b/g];
+    expect(findUntranslatedText(tree(el), { allow })).toEqual([]);
+    const docList = tree(el).querySelector(".onto-tree-docs")!;
+    const rows = docList.querySelectorAll("li");
+    // remove (a refusal shown inline), then the reject form and the add picker
+    await click(rows[0].querySelectorAll("button")[0]);
+    expect(rows[0].querySelector(".onto-tree-refusal")).not.toBeNull();
+    expect(findUntranslatedText(tree(el), { allow })).toEqual([]);
+    await click(rows[1].querySelectorAll("button")[1]);
+    await click(docList.querySelector('input[type="checkbox"]'));
+    await click(docList.querySelectorAll(".onto-tree-actions button")[0]);
     expect(findUntranslatedText(tree(el), { allow })).toEqual([]);
   });
 });

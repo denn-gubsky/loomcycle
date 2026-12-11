@@ -3,6 +3,7 @@ import { useFormat } from "@loomcycle/i18n";
 import {
   addOntologyConcept,
   getOntologySchemeTree,
+  listReviewQueue,
   mergeOntologyConcept,
   moveOntologyEntry,
   ontologyPlacements,
@@ -11,6 +12,7 @@ import {
   planOntologyRetire,
   renameOntologyEntry,
   retireOntologyEntry,
+  ruleStatements,
   schemeTopChunk,
   type OntologyConcept,
   type OntologyScheme,
@@ -24,8 +26,16 @@ import {
   conceptTargets,
   fixedReason,
   outcomeCounts,
+  placementChanges,
+  placementConfirmText,
+  placementRefusals,
+  placementTargets,
+  refusalText,
   splitChanges,
   treeConfirmText,
+  willChange,
+  type PlacementGesture,
+  type PlacementRefusal,
   type TreeGesture,
 } from "../../lib/ontologyTreeEdit";
 import { TreeItem, treeKeyDown } from "../../components/console/parts";
@@ -43,6 +53,12 @@ import { markLabel } from "./entries";
 // picker, so nothing needs a pointer. Drag and drop is native HTML5: a concept dropped
 // on another moves under it, with Alt held it merges into it, and dropped on the
 // scheme's own row it moves to the top.
+//
+// The selected concept's documents are edited in place (plan §3.5): a document (or the
+// picked ones) dropped on another concept is added there, with Alt held moved there;
+// "Add to…", "Move to…" and "Remove" do the same for the picked documents from the
+// keyboard. Each is one placements call, previewed by a dry run. A proposed placement is
+// accepted or rejected in place through the review queue's ruling.
 
 const TOP = "";
 const TOP_TARGET = "__top__";
@@ -79,6 +95,14 @@ export default function SchemeTree({
   const [err, setErr] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const dragged = useRef<OntologySchemeTreeNode | null>(null);
+  // The documents of the selected concept: those picked for a bulk gesture, the
+  // refusals of the last placements call or ruling by document, the picker open for
+  // the picked ones, and the document whose proposal is being rejected (its reason).
+  const [picked, setPicked] = useState<Set<string>>(() => new Set());
+  const [refusals, setRefusals] = useState<Map<string, PlacementRefusal>>(() => new Map());
+  const [docPanel, setDocPanel] = useState<"add" | "move" | null>(null);
+  const [rejecting, setRejecting] = useState<string | null>(null);
+  const draggedDocs = useRef<{ ids: string[]; from: OntologySchemeTreeNode } | null>(null);
   const openRef = useRef(open);
   openRef.current = open;
 
@@ -121,6 +145,10 @@ export default function SchemeTree({
     setPanel(null);
     setNote(null);
     setErr(null);
+    setPicked(new Set());
+    setRefusals(new Map());
+    setDocPanel(null);
+    setRejecting(null);
     void reload();
     // The scheme is the view: another scheme starts it again (reload follows
     // scheme.name through readLevel).
@@ -140,6 +168,10 @@ export default function SchemeTree({
   const select = async (n: OntologySchemeTreeNode | null) => {
     setSelected(n);
     setPanel(null);
+    setPicked(new Set());
+    setRefusals(new Map());
+    setDocPanel(null);
+    setRejecting(null);
     const k = n ? keyOf(n) : TOP;
     if (!levels.has(k)) {
       const lv = await readLevel(k);
@@ -255,7 +287,7 @@ export default function SchemeTree({
       if (changes.length === 0) return t("knowledge.ontology.schemeTree.split.doneNoMoves", { names: names.join(", ") });
       try {
         const res = await ontologyPlacements(scheme.name, changes);
-        return t("knowledge.ontology.schemeTree.split.done", { names: names.join(", "), outcomes: outcomeCounts(res.counts) });
+        return t("knowledge.ontology.schemeTree.split.done", { names: names.join(", "), outcomes: outcomeCounts(res.counts, t) });
       } catch (e) {
         return t("knowledge.ontology.schemeTree.split.partial", {
           names: names.join(", "),
@@ -264,8 +296,57 @@ export default function SchemeTree({
       }
     });
 
-  // Native drag and drop. The dragged node is kept here rather than read back from the
-  // dataTransfer, which a browser hides until the drop.
+  // place makes one placements call for documents of the concept `from`: a dry run first,
+  // whose outcomes the operator confirms, then the call itself. Each change is made or
+  // refused on its own; the refused ones are shown on their documents with the runtime's
+  // reason. A dry run with nothing to write is not sent again.
+  const place = (gesture: PlacementGesture, ids: string[], from: OntologySchemeTreeNode, to?: { chunk_id: string; label: string }) =>
+    run(async () => {
+      setRefusals(new Map());
+      setDocPanel(null);
+      const changes = placementChanges(gesture, ids, from.chunk_id!, to?.chunk_id);
+      const dry = await ontologyPlacements(scheme.name, changes, true);
+      if (!willChange(dry.counts)) {
+        setRefusals(placementRefusals(dry.results));
+        return t("knowledge.ontology.schemeTree.placements.nothing", { outcomes: outcomeCounts(dry.counts, t) });
+      }
+      if (!ask(placementConfirmText(gesture, ids.length, from.name, to?.label ?? "", dry, t))) return null;
+      const res = await ontologyPlacements(scheme.name, changes);
+      setRefusals(placementRefusals(res.results));
+      setPicked(new Set());
+      return t("knowledge.ontology.schemeTree.placements.done", { outcomes: outcomeCounts(res.counts, t) });
+    });
+
+  // rule accepts or rejects a proposed placement in place, through the review queue's
+  // ruling (the statement's id is not on the tree, so it is looked up among the
+  // document's proposed subject statements). A ruling the runtime refuses is shown on
+  // the document.
+  const rule = (d: OntologySchemeTreeDocument, on: OntologySchemeTreeNode, action: "accept" | "reject", reason?: string) =>
+    run(async () => {
+      setRefusals(new Map());
+      const q = await listReviewQueue(
+        { status: "proposed", kind_exact: "subject", from_document_id: d.document_id },
+        { limit: 100 },
+      );
+      const st = (q.statements ?? []).find((s) => s.to_id === on.chunk_id);
+      if (!st) throw new Error(t("knowledge.ontology.schemeTree.placements.proposalGone"));
+      const req = { action, ids: [st.id], ...(reason ? { reason } : {}) };
+      const dry = await ruleStatements({ ...req, dry_run: true });
+      const refusedBy = (items: { error?: string; message?: string }[] | null | undefined): string => {
+        const it = items?.find((i) => i.error);
+        const r: PlacementRefusal = it ? { reason: it.error ?? "", detail: it.message } : { reason: "forbidden" };
+        setRefusals(new Map([[d.document_id, r]]));
+        return t("knowledge.ontology.schemeTree.placements.notRuled");
+      };
+      if (dry.to_rule === 0) return refusedBy(dry.items);
+      const res = await ruleStatements({ ...req, dry_run: false, expect_count: dry.matched });
+      if (res.ruled === 0) return refusedBy(res.items);
+      setRejecting(null);
+      return t(`knowledge.ontology.schemeTree.placements.ruled.${action}`, { title: d.title || d.document_id, name: on.name });
+    });
+
+  // Native drag and drop. The dragged node (or documents) is kept here rather than read
+  // back from the dataTransfer, which a browser hides until the drop.
   const dragProps = (target: OntologySchemeTreeNode | null) => {
     const src = target && editable(target);
     // A concept is taken by the scheme's row unless it is already at the top, and by a
@@ -276,11 +357,15 @@ export default function SchemeTree({
       (target === null
         ? !(levels.get(TOP)?.children ?? []).some((c) => keyOf(c) === keyOf(d))
         : !!target.chunk_id && !target.retired && target.tag !== d.tag && !target.tag.startsWith(d.tag + "/"));
+    // Documents are taken by any concept in force but the one they are dragged from.
+    const takesDocs = (from: OntologySchemeTreeNode | undefined) =>
+      !!from && decides && !!target?.chunk_id && !target.retired && keyOf(target) !== keyOf(from);
     return {
       draggable: !!src,
       onDragStart: src
         ? (e: DragEvent<HTMLDivElement>) => {
             dragged.current = target;
+            draggedDocs.current = null;
             e.dataTransfer?.setData("text/plain", target.tag);
             if (e.dataTransfer) e.dataTransfer.effectAllowed = "move";
           }
@@ -289,11 +374,20 @@ export default function SchemeTree({
         dragged.current = null;
       },
       onDragOver: (e: DragEvent<HTMLDivElement>) => {
-        if (!canTake(dragged.current)) return;
+        if (!canTake(dragged.current) && !takesDocs(draggedDocs.current?.from)) return;
         e.preventDefault();
-        if (e.dataTransfer) e.dataTransfer.dropEffect = "move";
+        if (e.dataTransfer) e.dataTransfer.dropEffect = draggedDocs.current && !e.altKey ? "copy" : "move";
       },
       onDrop: (e: DragEvent<HTMLDivElement>) => {
+        const docs = draggedDocs.current;
+        draggedDocs.current = null;
+        if (docs && target && takesDocs(docs.from)) {
+          // Plan §3.5: a plain drop adds the documents to the concept; with Alt held it
+          // moves them from the concept they were dragged from.
+          e.preventDefault();
+          void place(e.altKey ? "move" : "add", docs.ids, docs.from, { chunk_id: target.chunk_id!, label: target.name });
+          return;
+        }
         const d = dragged.current;
         dragged.current = null;
         if (!d || !canTake(d)) return;
@@ -450,12 +544,26 @@ export default function SchemeTree({
       {decides && sel && (panel === "move" || panel === "merge") && (
         <TargetPicker
           key={`${panel}-${keyOf(sel)}`}
-          mode={panel}
+          label={panel === "move" ? t("knowledge.ontology.schemeTree.move.label") : t("knowledge.ontology.schemeTree.merge.label")}
+          submit={panel === "move" ? t("knowledge.ontology.schemeTree.move.submit") : t("knowledge.ontology.schemeTree.merge.submit")}
           busy={busy}
-          targets={conceptTargets(scheme.concepts ?? [], conceptOf(sel) ?? { tag: sel.tag, path: [] }, panel)}
-          topLabel={t("knowledge.ontology.schemeTree.move.top")}
+          options={[
+            ...(panel === "move" ? [{ chunk_id: TOP_TARGET, label: t("knowledge.ontology.schemeTree.move.top") }] : []),
+            ...conceptTargets(scheme.concepts ?? [], conceptOf(sel) ?? { tag: sel.tag, path: [] }, panel),
+          ]}
           onPick={(target, label) => void (panel === "move" ? move(sel, target, label) : merge(sel, target, label))}
           onCancel={() => setPanel(null)}
+        />
+      )}
+      {decides && sel && sel.chunk_id && (docPanel === "add" || docPanel === "move") && (
+        <TargetPicker
+          key={`docs-${docPanel}-${keyOf(sel)}`}
+          label={t(`knowledge.ontology.schemeTree.placements.${docPanel}.label`, { count: picked.size })}
+          submit={t(`knowledge.ontology.schemeTree.placements.${docPanel}.submit`)}
+          busy={busy}
+          options={placementTargets(scheme.concepts ?? [], sel.tag)}
+          onPick={(target, label) => void place(docPanel, [...picked], sel, { chunk_id: target, label })}
+          onCancel={() => setDocPanel(null)}
         />
       )}
       {decides && sel && panel === "split" && (
@@ -470,7 +578,42 @@ export default function SchemeTree({
         />
       )}
 
-      {sel && selLevel && <Documents node={sel} level={selLevel} />}
+      {sel && selLevel && (
+        <Documents
+          node={sel}
+          level={selLevel}
+          edit={
+            decides && !!sel.chunk_id
+              ? {
+                  busy,
+                  picked,
+                  refusals,
+                  rejecting,
+                  onPick: (id, on) =>
+                    setPicked((cur) => {
+                      const next = new Set(cur);
+                      if (on) next.add(id);
+                      else next.delete(id);
+                      return next;
+                    }),
+                  onPickAll: (on) => setPicked(on ? new Set<string>(selLevel.documents.map((d) => d.document_id)) : new Set()),
+                  onDragStart: (d) => {
+                    dragged.current = null;
+                    draggedDocs.current = { ids: picked.has(d.document_id) ? [...picked] : [d.document_id], from: sel };
+                  },
+                  onDragEnd: () => {
+                    draggedDocs.current = null;
+                  },
+                  onPanel: (p) => setDocPanel(p),
+                  onRemove: (ids) => void place("remove", ids, sel),
+                  onAccept: (d) => void rule(d, sel, "accept"),
+                  onReject: (d, reason) => void rule(d, sel, "reject", reason),
+                  onRejecting: setRejecting,
+                }
+              : undefined
+          }
+        />
+      )}
     </div>
   );
 }
@@ -522,25 +665,24 @@ function NameForm({
   );
 }
 
-// TargetPicker is the keyboard path of a drag: the concepts a move or merge may target,
-// and for a move the top of the scheme.
+// TargetPicker is the keyboard path of a drag: a choice among the concepts a gesture may
+// target (for a concept's move, the top of the scheme first).
 function TargetPicker({
-  mode,
+  label,
+  submit,
   busy,
-  targets,
-  topLabel,
+  options,
   onPick,
   onCancel,
 }: {
-  mode: "move" | "merge";
+  label: string;
+  submit: string;
   busy: boolean;
-  targets: { chunk_id: string; label: string }[];
-  topLabel: string;
+  options: { chunk_id: string; label: string }[];
   onPick: (target: string, label: string) => void;
   onCancel: () => void;
 }) {
   const t = useKnowledgeT();
-  const options = mode === "move" ? [{ chunk_id: TOP_TARGET, label: topLabel }, ...targets] : targets;
   const [value, setValue] = useState(options[0]?.chunk_id ?? "");
   const picked = options.find((o) => o.chunk_id === value);
   return (
@@ -548,16 +690,14 @@ function TargetPicker({
       className="onto-scheme-doc-form"
       onSubmit={(e) => {
         e.preventDefault();
-        if (picked) onPick(picked.chunk_id, picked.chunk_id === TOP_TARGET ? topLabel : picked.label);
+        if (picked) onPick(picked.chunk_id, picked.label);
       }}
     >
       {options.length === 0 ? (
         <p className="settings-help">{t("knowledge.ontology.schemeTree.merge.none")}</p>
       ) : (
         <label>
-          <span>
-            {mode === "move" ? t("knowledge.ontology.schemeTree.move.label") : t("knowledge.ontology.schemeTree.merge.label")}
-          </span>
+          <span>{label}</span>
           <select autoFocus value={value} onChange={(e) => setValue(e.target.value)}>
             {options.map((o) => (
               <option key={o.chunk_id} value={o.chunk_id}>
@@ -569,7 +709,7 @@ function TargetPicker({
       )}
       <div className="settings-row">
         <button type="submit" className="primary" disabled={busy || !picked}>
-          {mode === "move" ? t("knowledge.ontology.schemeTree.move.submit") : t("knowledge.ontology.schemeTree.merge.submit")}
+          {submit}
         </button>
         <button type="button" onClick={onCancel}>
           {t("knowledge.ontology.schemeTree.cancel")}
@@ -715,25 +855,137 @@ function SplitPanel({
   );
 }
 
-// Documents lists the documents placed on the selected node itself (one page).
-function Documents({ node, level }: { node: OntologySchemeTreeNode; level: Level }) {
+// DocumentEdit is what an operator may do to the selected concept's documents: the
+// state the tree keeps and the gestures it applies.
+interface DocumentEdit {
+  busy: boolean;
+  picked: ReadonlySet<string>;
+  refusals: ReadonlyMap<string, PlacementRefusal>;
+  rejecting: string | null;
+  onPick: (documentId: string, on: boolean) => void;
+  onPickAll: (on: boolean) => void;
+  onDragStart: (d: OntologySchemeTreeDocument) => void;
+  onDragEnd: () => void;
+  onPanel: (panel: "add" | "move") => void;
+  onRemove: (documentIds: string[]) => void;
+  onAccept: (d: OntologySchemeTreeDocument) => void;
+  onReject: (d: OntologySchemeTreeDocument, reason: string) => void;
+  onRejecting: (documentId: string | null) => void;
+}
+
+// Documents lists the documents placed on the selected node itself (one page), and for
+// an operator the placement gestures on them.
+function Documents({ node, level, edit }: { node: OntologySchemeTreeNode; level: Level; edit?: DocumentEdit }) {
   const t = useKnowledgeT();
+  const docs = level.documents;
+  const n = edit?.picked.size ?? 0;
+  const allPicked = !!edit && docs.length > 0 && docs.every((d) => edit.picked.has(d.document_id));
   return (
     <div className="onto-tree-docs">
       <div className="console-section-label">{t("knowledge.ontology.schemeTree.documents.title")}</div>
-      {level.documents.length === 0 ? (
+      {docs.length === 0 ? (
         <p className="settings-help">{t("knowledge.ontology.schemeTree.documents.none")}</p>
       ) : (
         <>
+          {edit && (
+            <>
+              <p className="settings-help">{t("knowledge.ontology.schemeTree.placements.dragHint")}</p>
+              <div
+                className="onto-tree-actions"
+                role="group"
+                aria-label={t("knowledge.ontology.schemeTree.placements.actionsAria", { name: node.name })}
+              >
+                <label className="onto-tree-pickall">
+                  <input type="checkbox" checked={allPicked} onChange={(e) => edit.onPickAll(e.target.checked)} />
+                  <span>{t("knowledge.ontology.schemeTree.placements.pickAll")}</span>
+                </label>
+                <span className="settings-help">{t("knowledge.ontology.schemeTree.placements.picked", { count: n })}</span>
+                <button type="button" disabled={edit.busy || n === 0} onClick={() => edit.onPanel("add")}>
+                  {t("knowledge.ontology.schemeTree.placements.action.add")}
+                </button>
+                <button type="button" disabled={edit.busy || n === 0} onClick={() => edit.onPanel("move")}>
+                  {t("knowledge.ontology.schemeTree.placements.action.move")}
+                </button>
+                <button type="button" disabled={edit.busy || n === 0} onClick={() => edit.onRemove([...edit.picked])}>
+                  {t("knowledge.ontology.schemeTree.placements.action.remove")}
+                </button>
+              </div>
+            </>
+          )}
           <ul>
-            {level.documents.map((d) => (
-              <li key={d.document_id} title={d.path ?? d.document_id}>
-                {d.title || d.document_id}
-                {d.placement?.status === "proposed" && (
-                  <span className="console-mark">{t("knowledge.ontology.schemeTree.documents.proposed")}</span>
-                )}
-              </li>
-            ))}
+            {docs.map((d) => {
+              const title = d.title || d.document_id;
+              const proposed = d.placement?.status === "proposed";
+              const refused = edit?.refusals.get(d.document_id);
+              return (
+                <li
+                  key={d.document_id}
+                  title={d.path ?? d.document_id}
+                  draggable={!!edit}
+                  onDragStart={
+                    edit
+                      ? (e) => {
+                          edit.onDragStart(d);
+                          e.dataTransfer?.setData("text/plain", d.document_id);
+                          if (e.dataTransfer) e.dataTransfer.effectAllowed = "copyMove";
+                        }
+                      : undefined
+                  }
+                  onDragEnd={edit ? () => edit.onDragEnd() : undefined}
+                >
+                  <div className="onto-tree-doc">
+                    {edit && (
+                      <input
+                        type="checkbox"
+                        aria-label={t("knowledge.ontology.schemeTree.placements.pickOne", { title })}
+                        checked={edit.picked.has(d.document_id)}
+                        onChange={(e) => edit.onPick(d.document_id, e.target.checked)}
+                      />
+                    )}
+                    <span className="onto-tree-doc-title">{title}</span>
+                    {proposed && <span className="console-mark">{t("knowledge.ontology.schemeTree.documents.proposed")}</span>}
+                    {d.also && d.also.length > 0 && (
+                      <span className="settings-help">
+                        {t("knowledge.ontology.schemeTree.placements.also", { list: d.also.join(", ") })}
+                      </span>
+                    )}
+                    {edit && proposed && (
+                      <>
+                        <button type="button" disabled={edit.busy} onClick={() => edit.onAccept(d)}>
+                          {t("knowledge.ontology.schemeTree.placements.action.accept")}
+                        </button>
+                        <button type="button" disabled={edit.busy} onClick={() => edit.onRejecting(d.document_id)}>
+                          {t("knowledge.ontology.schemeTree.placements.action.reject")}
+                        </button>
+                      </>
+                    )}
+                    {edit && !proposed && (
+                      <button
+                        type="button"
+                        disabled={edit.busy}
+                        aria-label={t("knowledge.ontology.schemeTree.placements.removeOne", { title })}
+                        onClick={() => edit.onRemove([d.document_id])}
+                      >
+                        {t("knowledge.ontology.schemeTree.placements.action.remove")}
+                      </button>
+                    )}
+                  </div>
+                  {refused && (
+                    <div className="settings-error onto-tree-refusal">
+                      {t("knowledge.ontology.schemeTree.placements.refused", { reason: refusalText(refused, t) })}
+                    </div>
+                  )}
+                  {edit && edit.rejecting === d.document_id && (
+                    <RejectForm
+                      title={title}
+                      busy={edit.busy}
+                      onReject={(reason) => edit.onReject(d, reason)}
+                      onCancel={() => edit.onRejecting(null)}
+                    />
+                  )}
+                </li>
+              );
+            })}
           </ul>
           {node.direct_members > level.documents.length && (
             <p className="settings-help">
@@ -743,5 +995,50 @@ function Documents({ node, level }: { node: OntologySchemeTreeNode; level: Level
         </>
       )}
     </div>
+  );
+}
+
+// RejectForm asks why a proposed placement is rejected: the ruling requires a reason, so
+// the proposer never files it again and a later reader knows why.
+function RejectForm({
+  title,
+  busy,
+  onReject,
+  onCancel,
+}: {
+  title: string;
+  busy: boolean;
+  onReject: (reason: string) => void;
+  onCancel: () => void;
+}) {
+  const t = useKnowledgeT();
+  const [reason, setReason] = useState("");
+  const trimmed = reason.trim();
+  return (
+    <form
+      className="onto-scheme-doc-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (trimmed) onReject(trimmed);
+      }}
+    >
+      <label>
+        <span>{t("knowledge.ontology.schemeTree.placements.reject.label", { title })}</span>
+        <input
+          autoFocus
+          value={reason}
+          onChange={(e) => setReason(e.target.value)}
+          onKeyDown={(e) => e.key === "Escape" && onCancel()}
+        />
+      </label>
+      <div className="settings-row">
+        <button type="submit" className="primary" disabled={busy || !trimmed}>
+          {t("knowledge.ontology.schemeTree.placements.reject.submit")}
+        </button>
+        <button type="button" onClick={onCancel}>
+          {t("knowledge.ontology.schemeTree.cancel")}
+        </button>
+      </div>
+    </form>
   );
 }
