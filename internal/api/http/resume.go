@@ -1804,8 +1804,8 @@ func (s *Server) awaitChildResult(ctx context.Context, index int, name, childRun
 			return builtin.ParallelSpawnResult{Index: index, Agent: name, Ok: false, Error: builtin.ChildCappedMessage(name, recordedIterationLimit(child), childRunID),
 				Output: formatSubAgentOutput(child.AgentID, childRunID, out), RunID: childRunID, Status: builtin.ChildStatusMaxIterations}
 		}
-		if child.StopReason == builtin.ChildStatusMaxTokens {
-			return builtin.ParallelSpawnResult{Index: index, Agent: name, Ok: false, Error: builtin.ChildCutMessage(name, childRunID),
+		if builtin.UnfinishedStop(child.StopReason) {
+			return builtin.ParallelSpawnResult{Index: index, Agent: name, Ok: false, Error: builtin.ChildStopMessage(name, childRunID, child.StopReason),
 				Output: formatSubAgentOutput(child.AgentID, childRunID, out), RunID: childRunID, Status: tools.ChildCancelled}
 		}
 		return builtin.ParallelSpawnResult{Index: index, Agent: name, Ok: true,
