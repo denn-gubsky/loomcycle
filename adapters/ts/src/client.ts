@@ -2163,7 +2163,8 @@ export class LoomcycleClient {
   }
 
   /** Aggregated token-usage + cost report (RFC AV). Group by any of
-   *  tenant/user/provider/model/source/purpose/tier/user_tier/agent/class over
+   *  tenant/user/provider/model/source/purpose/tier/user_tier/agent/class/
+   *  function_key over
    *  an optional time window, split into periods with `bucket`;
    *  group by `source` for the operator-vs-tenant split, by `purpose` to see
    *  what OCR and speech-to-text cost (a row's `audio_seconds` is the audio its

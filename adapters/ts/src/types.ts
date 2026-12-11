@@ -8719,7 +8719,11 @@ export type UsageDimension =
   /** The agent that made the calls — the per-call detail window only. */
   | "agent"
   /** foreground | background, derived from the purpose. */
-  | "class";
+  | "class"
+  /** The caller's `parent_context.function_key` on the runs the calls were
+   *  charged to (RFC HZ); calls with no key form the "" row. Kept by the
+   *  archive. The key is caller-set: it names a bucket and grants nothing. */
+  | "function_key";
 
 /** The period a usage report splits its window into (UTC; weeks start Monday). */
 export type UsageBucket = "hour" | "day" | "week" | "month";
@@ -8741,6 +8745,9 @@ export interface UsageAggregate {
   agent?: string;
   /** foreground | background — set when grouped by `class`. */
   class?: string;
+  /** The caller's function key — set when grouped by `function_key`; absent
+   *  (or "") on the row of calls with no key. */
+  function_key?: string;
   /** RFC 3339 start of the UTC period the row sums, when a bucket was asked for. */
   period?: string;
   /** The row folds every value of the first dimension outside `top`. */

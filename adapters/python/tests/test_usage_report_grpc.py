@@ -66,3 +66,32 @@ async def test_a_chart_report_sends_bucket_top_and_filters_and_reads_the_new_fie
     big, rest = got["rows"]
     assert (big["model"], big["period"], big["other"]) == ("big", "2026-10-01T00:00:00Z", False)
     assert (rest["other"], rest["class"], rest["input_chars"]) == (True, "background", 40)
+
+
+class _FunctionKeyStub:
+    def __init__(self):
+        self.req = None
+
+    async def UsageReport(self, req, metadata=None):
+        self.req = req
+        return pb.UsageReportResponse(
+            group_by=list(req.group_by),
+            rows=[
+                pb.UsageAggregate(function_key="app:project:alpha", input_tokens=30, call_count=3),
+                pb.UsageAggregate(input_tokens=5, call_count=1),
+            ],
+        )
+
+
+@pytest.mark.asyncio
+async def test_usage_report_group_by_function_key_and_filter_by_it():
+    stub = _FunctionKeyStub()
+    client = LoomcycleClient(channel=grpc.aio.insecure_channel("127.0.0.1:1"))
+    client._stub = stub  # type: ignore[assignment]
+    got = await client.usage_report(group_by=["function_key"], filters={"function_key": ["app:project:alpha"]})
+    assert list(stub.req.group_by) == ["function_key"]
+    assert {f.dimension: list(f.values) for f in stub.req.filters} == {"function_key": ["app:project:alpha"]}
+    keyed, none = got["rows"]
+    assert (keyed["function_key"], keyed["input_tokens"]) == ("app:project:alpha", 30)
+    # Calls with no key form the "" row.
+    assert (none["function_key"], none["input_tokens"]) == ("", 5)
