@@ -16,6 +16,8 @@ This page covers operator-facing setup for each provider. The substrate, resolve
 | `ollama-local` | None (local trust) | `OLLAMA_BASE_URL` (default `http://localhost:11434`) | Production. Local-network Ollama. |
 | `anthropic-oauth-dev` | OAuth subscription | `https://api.anthropic.com` | **Opt-in. Research/dev only.** Reverse-engineered Anthropic subscription billing via Claude Code's OAuth flow. See below. |
 
+**Gemini stop reasons.** Gemini's `STOP` (and an empty or unspecified reason) is a normal end, `end_turn`. `MAX_TOKENS` and `CONTINUATION` are `max_tokens`. Every other finish reason keeps Gemini's name, lower-cased: `safety`, `recitation`, `language`, `other`, `blocklist`, `prohibited_content`, `spii`, `malformed_function_call`, `image_safety`, `image_prohibited_content`, `image_other`, `no_image`, `image_recitation`, `unexpected_tool_call`, `too_many_tool_calls`, `missing_thought_signature`, `malformed_response`, `escalation`, `pup_limited_disabled`. A run's `stop_reason` shows it; the run is still recorded completed. A sub-agent that ends on one of these is reported to its parent as cancelled, like one cut at `max_tokens` ([TOOLS.md](TOOLS.md)). A finish reason Gemini adds later passes through lower-cased and reads as a normal end until it is listed. Before this, all of these read as `end_turn`.
+
 ## Config-driven providers (`providers:` map)
 
 Providers are declared in a top-level `providers:` map, keyed by the provider id agents reference in `provider:`. Each entry names the compiled-in **driver** that serves it plus how it's wired. This is what lets an operator point loomcycle at a **3rd-party or self-hosted** OpenAI-compatible endpoint (vLLM, groq, together, a second Ollama) **without a code change**.

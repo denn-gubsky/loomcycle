@@ -100,7 +100,7 @@ true}` for that walk, at once and in either mode, with `final_state` and
   not pass the cut answer on; what it wrote is in its run's transcript. Give
   the state a smaller task, ask for a shorter answer, or use an agent with a
   larger `max_tokens`. A member the provider stopped on `refusal`,
-  `model_context_window_exceeded` or `content_filter` fails the state the same
+  `model_context_window_exceeded`, `content_filter` or a Gemini finish reason such as `safety`, `recitation` or `other` fails the state the same
   way, its error naming that stop reason.
 
 ## Examples

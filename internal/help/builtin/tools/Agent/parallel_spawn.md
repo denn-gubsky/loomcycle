@@ -53,7 +53,7 @@ says so, and its last answer is still in `output` — it may be incomplete.
 limit cut: `ok` is false, `error` says the child was cancelled because its
 answer was cut and names `stop_reason=max_tokens`, and what it wrote before
 the cut is still in `output`. A child the provider stopped on `refusal`,
-`model_context_window_exceeded` or `content_filter` reads the same, its
+`model_context_window_exceeded`, `content_filter` or a Gemini finish reason such as `safety`, `recitation` or `other` reads the same, its
 `error` naming that stop reason. `status` is absent otherwise. The rows share a quarter of your context window
 equally: an `error` or `output` longer than its share is cut, and a `state`
 that does not fit is left out whole, replaced by `state_omitted: true` and its

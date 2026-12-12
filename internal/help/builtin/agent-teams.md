@@ -54,7 +54,7 @@ research, …).
   In a `parallel` state or a starter's wave it is a failed entry with that
   `error` and does not count toward `wait`. What it wrote before the cut is in
   its run's transcript. A member the provider stopped on `refusal`,
-  `model_context_window_exceeded` or `content_filter` is treated the same
+  `model_context_window_exceeded`, `content_filter` or a Gemini finish reason such as `safety`, `recitation` or `other` is treated the same
   way, its error naming that stop reason.
 - **A state's prompts.** On `agent`, `parallel` and `consolidator` states,
   `system_prompt` adds this state's role to the agent's own system prompt and
