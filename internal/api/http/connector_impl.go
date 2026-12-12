@@ -861,6 +861,9 @@ func (s *Server) RegisterAgent(ctx context.Context, req connector.RegisterAgentR
 	if err := config.ValidateCryptoScopes(req.CryptoScopes); err != nil {
 		return connector.AgentDescriptor{}, err
 	}
+	if err := config.ValidateRestoreScopes(req.RestoreScopes); err != nil {
+		return connector.AgentDescriptor{}, err
+	}
 	if err := config.ValidateGitRemote(req.GitRemote); err != nil {
 		return connector.AgentDescriptor{}, err
 	}
@@ -912,6 +915,7 @@ func (s *Server) RegisterAgent(ctx context.Context, req connector.RegisterAgentR
 		EvaluationScopes: req.EvaluationScopes,
 		Interruption:     req.Interruption,
 		CryptoScopes:     req.CryptoScopes,
+		RestoreScopes:    req.RestoreScopes,
 		ToolModes:        req.ToolModes,
 		GitRemote:        req.GitRemote,
 		Workspace:        req.Workspace.Clone(),

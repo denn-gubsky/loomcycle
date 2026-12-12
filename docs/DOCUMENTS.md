@@ -348,7 +348,7 @@ What a delete does:
 
 `delete_document` with `purge: true` removes the document at once, as before. Only the operator may purge, and only off-run. The runtime's own removals (a move's source, ontology jobs, the annotation pass) also remove at once.
 
-`list_deleted` lists the deleted documents and the deleted chunk subtrees of live documents, each with `deleted_at`, `deleted_by` and `restorable_until`. `under_path` narrows it to documents that were named under a path.
+`list_deleted` lists the deleted documents and the deleted chunk subtrees of live documents, each with `deleted_at`, `deleted_by`, `restorable_until`, and what the delete holds against the scope's quota until swept: `chunk_count`, and `held_bytes` (the bytes of the chunks' titles and stored revisions). The answer also sums `held_bytes`. `under_path` narrows it to documents that were named under a path. A caller whose access-control rules do not let it read every document of the scope is refused the whole list, so it never sees a title or a name it may not read.
 
 `restore_document` brings one delete back:
 
@@ -364,6 +364,14 @@ Who may restore:
 - a run that holds `Document` in `read` or `no_delete` mode is refused, whatever its grant.
 
 Subject erasure is not affected: it drops the subject's whole SQL Memory database and user Memory, deleted rows included.
+
+Where to call them. Both ops travel the same Document surface as every other op, so each transport has them with the same rules (no separate restore route):
+
+- HTTP: `POST /v1/_document` with `{"op": "restore_document", ...}` or `{"op": "list_deleted", ...}`; `?scope_id=` and `?tenant=` browse another subject or tenant as for any document op. A refusal is a `422 tool_refused` carrying the tool's text (a taken name is named there).
+- gRPC: the `Document` RPC. MCP: the `document` tool.
+- TypeScript: `client.restoreDocument()` and `client.listDeletedDocuments()`. Python: `restore_document()` and `list_deleted_documents()`.
+- Web UI: **Documents → Recently deleted** lists the user or tenant scope's deletes with the time left and the space held, and restores one, under a new name when its old one was taken.
+- An agent registered with MCP `register_agent` takes `restore_scopes` too.
 
 ### Copying documents between scopes (`copy_documents`)
 

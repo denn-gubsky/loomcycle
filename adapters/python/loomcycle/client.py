@@ -1435,6 +1435,48 @@ class LoomcycleClient:
         )
         return await self.document(body)
 
+    async def restore_document(
+        self,
+        *,
+        id: Optional[str] = None,  # noqa: A002 - the wire name
+        path: Optional[str] = None,
+        chunk_id: Optional[str] = None,
+        scope: Optional[str] = None,
+    ) -> Mapping[str, Any]:
+        """Restore a deleted document, or one deleted chunk subtree (``document``
+        op ``restore_document``, RFC HW). Name the document by ``id``, or by a
+        ``path`` it had; with ``id``, ``path`` is a new name for when the old one
+        was taken. ``chunk_id`` restores a chunk subtree of a live document.
+        Off-run, the scope's owner, the tenant's operator and the admin may
+        restore, with the access-control ``delete`` permission.
+
+        Returns ``{restored, document_id, chunk_id?, chunks_restored, paths?}``."""
+        body: dict[str, Any] = {"op": "restore_document"}
+        for k, v in (("scope", scope), ("id", id), ("path", path), ("chunk_id", chunk_id)):
+            if v is not None:
+                body[k] = v
+        return await self.document(body)
+
+    async def list_deleted_documents(
+        self,
+        *,
+        scope: Optional[str] = None,
+        under_path: Optional[str] = None,
+        limit: Optional[int] = None,
+    ) -> Mapping[str, Any]:
+        """The deleted documents and chunk subtrees still restorable
+        (``document`` op ``list_deleted``, RFC HW). Refused when the caller's
+        access-control rules do not let it read every document of the scope.
+
+        Returns ``{documents: [{document_id, title, paths, deleted_at,
+        deleted_by, restorable_until, chunk_count, held_bytes}], chunks: [...],
+        truncated, retention_days, held_bytes}`` (times in unix nanoseconds)."""
+        body: dict[str, Any] = {"op": "list_deleted"}
+        for k, v in (("scope", scope), ("under_path", under_path), ("limit", limit)):
+            if v is not None:
+                body[k] = v
+        return await self.document(body)
+
     async def get_annotation(
         self,
         *,

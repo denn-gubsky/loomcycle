@@ -289,6 +289,10 @@ import type {
   DocumentToolInput,
   DocumentToolResponse,
   DocumentCopyInput,
+  DocumentRestoreInput,
+  DocumentRestoreResult,
+  DocumentListDeletedInput,
+  DocumentListDeletedResult,
   DocumentMoveInput,
   DocumentFindDuplicatesInput,
   DocumentFindDuplicatesResult,
@@ -5114,6 +5118,38 @@ export class LoomcycleClient {
       { op: "copy_documents", ...input } as DocumentToolInput,
       opts,
     )) as DocumentTransferResult;
+  }
+
+  /** Restore a deleted document, or one deleted chunk subtree (the Document
+   *  tool's `restore_document`, RFC HW). Off-run, the scope's owner, the
+   *  tenant's operator and the admin may restore, with the access-control
+   *  `delete` permission; a name or key another document took since the delete
+   *  is refused, naming it — pass a new `path`. `opts` as on
+   *  {@link LoomcycleClient.document}. */
+  async restoreDocument(
+    input: DocumentRestoreInput,
+    opts?: { signal?: AbortSignal; scopeId?: string; tenant?: string },
+  ): Promise<DocumentRestoreResult> {
+    return (await this.document(
+      { op: "restore_document", ...input } as DocumentToolInput,
+      opts,
+    )) as DocumentRestoreResult;
+  }
+
+  /** List the deleted documents and chunk subtrees still restorable (the
+   *  Document tool's `list_deleted`, RFC HW), each with when it was deleted, by
+   *  whom, when the sweep removes it and the space it holds. Refused when the
+   *  caller's access-control rules do not let it read every document of the
+   *  scope, so it never shows what the caller may not read. `opts` as on
+   *  {@link LoomcycleClient.document}. */
+  async listDeletedDocuments(
+    input: DocumentListDeletedInput = {},
+    opts?: { signal?: AbortSignal; scopeId?: string; tenant?: string },
+  ): Promise<DocumentListDeletedResult> {
+    return (await this.document(
+      { op: "list_deleted", ...input } as DocumentToolInput,
+      opts,
+    )) as DocumentListDeletedResult;
   }
 
   /** Move a set of documents into another scope, keeping every id (the

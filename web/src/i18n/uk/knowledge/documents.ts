@@ -188,4 +188,37 @@ export const knowledgeDocuments: Translations<typeof en> = {
   "knowledge.subjectPrincipal.binding": "Прив’язування…",
   "knowledge.subjectPrincipal.confirmClear":
     "Скинути прив’язку цього суб’єкта до {user}? Видалення даних цього користувача більше не знайде цей суб’єкт.",
+
+  "knowledge.deleted.title": "Нещодавно видалені",
+  "knowledge.deleted.back": "До документів",
+  "knowledge.deleted.link": "Нещодавно видалені",
+  "knowledge.deleted.help":
+    "Видалений документ чи розділ зберігається тут {days} дн., і його можна відновити; потім його буде видалено остаточно. Доти він займає {held} місця цієї області.",
+  "knowledge.deleted.helpLoading": "Те, що видалення в цій області ще зберігають до остаточного видалення.",
+  "knowledge.deleted.scope": "Область",
+  "knowledge.deleted.scopeUser": "Мої документи",
+  "knowledge.deleted.scopeTenant": "Документи орендаря",
+  "knowledge.deleted.empty": "Тут немає видаленого.",
+  "knowledge.deleted.colWhat": "Видалено",
+  "knowledge.deleted.colDeleted": "Коли і ким",
+  "knowledge.deleted.colLeft": "Буде видалено через",
+  "knowledge.deleted.colHeld": "Займає",
+  "knowledge.deleted.chunkOf": "Розділ документа {document}",
+  "knowledge.deleted.daysLeft": {
+    one: "{count} день",
+    few: "{count} дні",
+    many: "{count} днів",
+    other: "{count} дня",
+  },
+  "knowledge.deleted.chunks": {
+    one: "{count} розділ",
+    few: "{count} розділи",
+    many: "{count} розділів",
+    other: "{count} розділу",
+  },
+  "knowledge.deleted.restore": "Відновити",
+  "knowledge.deleted.underNewPath": "Відновити під новою назвою…",
+  "knowledge.deleted.restoreAs": "Відновити сюди",
+  "knowledge.deleted.newPathPlaceholder": "/новий/шлях",
+  "knowledge.deleted.truncated": "Видалень більше, ніж показано; спершу йдуть найновіші.",
 };

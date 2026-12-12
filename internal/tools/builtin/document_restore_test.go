@@ -238,3 +238,37 @@ func TestListDeleted_ShowsWhatIsRestorableAndUntilWhen(t *testing.T) {
 		}
 	})
 }
+
+// Q8: deleted rows count against the scope's quota until swept, so the list
+// says how much each deletion holds — its chunks and the bytes of their stored
+// text and revisions — and the total, for the "Recently deleted" view.
+func TestListDeleted_ReportsTheSpaceEachDeletionHolds(t *testing.T) {
+	deletedBothTiers(t, func(t *testing.T, d *Document, ctx context.Context) {
+		gone := histCreateDocument(t, d, ctx, "Held Doc", "/hw/held")
+		histCreateChunk(t, d, ctx, gone, "", "Part", strings.Repeat("x", 500))
+		live := histCreateDocument(t, d, ctx, "Held Live", "/hw/held-live")
+		top := histCreateChunk(t, d, ctx, live, "", "Top", strings.Repeat("y", 300))
+		histCreateChunk(t, d, ctx, live, top, "Below", strings.Repeat("z", 200))
+		mustDoc(t, d, ctx, fmt.Sprintf(`{"op":"delete_document","scope":"user","id":%q}`, gone))
+		mustDoc(t, d, ctx, fmt.Sprintf(`{"op":"delete_chunk","scope":"user","id":%q}`, top))
+		out := mustDoc(t, d, ctx, `{"op":"list_deleted","scope":"user"}`)
+		doc := out["documents"].([]any)[0].(map[string]any)
+		if n, _ := doc["chunk_count"].(float64); n < 2 {
+			t.Errorf("document chunk_count = %v, want its root and its part", doc["chunk_count"])
+		}
+		if b, _ := doc["held_bytes"].(float64); b < 500 {
+			t.Errorf("document held_bytes = %v, want at least the 500-byte part", doc["held_bytes"])
+		}
+		ch := out["chunks"].([]any)[0].(map[string]any)
+		if n, _ := ch["chunk_count"].(float64); n != 2 {
+			t.Errorf("subtree chunk_count = %v, want the top and the one below it", ch["chunk_count"])
+		}
+		if b, _ := ch["held_bytes"].(float64); b < 500 {
+			t.Errorf("subtree held_bytes = %v, want at least its 500 bytes of text", ch["held_bytes"])
+		}
+		total, _ := out["held_bytes"].(float64)
+		if total != doc["held_bytes"].(float64)+ch["held_bytes"].(float64) {
+			t.Errorf("total held_bytes = %v, want the sum of the entries", out["held_bytes"])
+		}
+	})
+}

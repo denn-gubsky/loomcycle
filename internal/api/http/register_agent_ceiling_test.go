@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -29,6 +30,7 @@ func TestRegisterAgent_AMemberIsHeldToTheCapabilityCeiling(t *testing.T) {
 		req   connector.RegisterAgentRequest
 	}{
 		{"crypto_scopes", connector.RegisterAgentRequest{CryptoScopes: []string{"tenant"}}},
+		{"restore_scopes", connector.RegisterAgentRequest{RestoreScopes: []string{"user"}}},
 		{"statement_methods", connector.RegisterAgentRequest{Provider: "code-js", StatementMethods: []string{"rule"}}},
 		{"evaluation_scopes", connector.RegisterAgentRequest{EvaluationScopes: []string{"submit_any"}}},
 		{"git_remote", connector.RegisterAgentRequest{GitRemote: []string{"fetch", "push"}}},
@@ -74,5 +76,32 @@ func TestRegisterAgent_AMemberCannotShadowADefinedAgent(t *testing.T) {
 	operator := auth.WithPrincipal(ctx, auth.Principal{TenantID: "acme", Subject: "ops", Scopes: []string{auth.ScopeTenant}})
 	if _, err := h.srv.RegisterAgent(operator, connector.RegisterAgentRequest{Name: "linker", SystemPrompt: "ops", Tools: []string{"Read"}}); err != nil {
 		t.Errorf("the tenant operator was refused: %v", err)
+	}
+}
+
+// RFC HW: register_agent carries restore_scopes like every other grant: the
+// stored definition holds it, so a run of the registered agent may restore,
+// and an unknown value is refused as AgentDef create refuses it.
+func TestRegisterAgent_CarriesRestoreScopes(t *testing.T) {
+	h := newReviewHarness(t)
+	operator := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "ops", Scopes: []string{auth.ScopeTenant}})
+	if _, err := h.srv.RegisterAgent(operator, connector.RegisterAgentRequest{Name: "restorer", SystemPrompt: "x", Tools: []string{"Document"},
+		RestoreScopes: []string{"user", "tenant"}}); err != nil {
+		t.Fatal(err)
+	}
+	row, err := h.st.DynamicAgentGet(context.Background(), "acme", "restorer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var def config.AgentDef
+	if err := json.Unmarshal(row.Definition, &def); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(def.RestoreScopes, ",") != "user,tenant" {
+		t.Fatalf("stored restore_scopes = %v; want [user tenant]", def.RestoreScopes)
+	}
+	if _, err := h.srv.RegisterAgent(operator, connector.RegisterAgentRequest{Name: "restorer2", SystemPrompt: "x", Tools: []string{"Document"},
+		RestoreScopes: []string{"everything"}}); err == nil || !strings.Contains(err.Error(), "restore_scopes") {
+		t.Fatalf("an unknown restore_scopes value = %v; want refused naming the field", err)
 	}
 }
