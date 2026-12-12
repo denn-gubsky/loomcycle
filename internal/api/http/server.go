@@ -4972,6 +4972,11 @@ type runRequest struct {
 	// POST /v1/runs/{run_id}/input; pair with an unbounded_iterations agent
 	// for a true always-on terminal. Cancel ends it.
 	Interactive bool `json:"interactive,omitempty"`
+	// WakeOnChildEnd (RFC IA): while the interactive run is parked for its
+	// operator, a background child it started with notify that ends starts a
+	// turn of its own, with the children note as its first event. Ignored on
+	// a run that is not interactive.
+	WakeOnChildEnd bool `json:"wake_on_child_end,omitempty"`
 	// Review holds the run for an operator's verdict when its model finishes,
 	// instead of completing: approve, or reject with feedback it revises from,
 	// via POST /v1/runs/{run_id}/review.
@@ -5339,6 +5344,8 @@ type messagesRequest struct {
 	// operator steering at end_turn (interactive terminal). Same semantics as
 	// runRequest.Interactive.
 	Interactive bool `json:"interactive,omitempty"`
+	// WakeOnChildEnd: same semantics as runRequest.WakeOnChildEnd.
+	WakeOnChildEnd bool `json:"wake_on_child_end,omitempty"`
 	// Review: same semantics as runRequest.Review.
 	Review bool `json:"review,omitempty"`
 	// ReviewTTLSeconds ends a held answer that gets no verdict within this many
