@@ -521,6 +521,10 @@ type RegisterAgentRequest struct {
 	// CryptoScopes is the Crypto tool's key-scope grant (config.AgentDef.
 	// CryptoScopes): agent / user / tenant / run, or ["-*"]. Unset = none.
 	CryptoScopes []string `json:"crypto_scopes,omitempty"`
+	// RestoreScopes is the restore grant (config.AgentDef.RestoreScopes, RFC
+	// HW): the scopes a run may restore a deleted document or a previous
+	// Memory value in — agent / user / tenant, or ["-*"]. Unset = none.
+	RestoreScopes []string `json:"restore_scopes,omitempty"`
 	// ToolModes narrows a granted tool to its read operations, or to every
 	// operation but its deletes (config.AgentDef.ToolModes, RFC GL, WP-5):
 	// {Document: read, Path: read}, {Document: no_delete, Memory: no_delete}.
