@@ -10,6 +10,11 @@ number, boolean, list or object. Text is an ordinary string:
 the string: `"value": "\"Prefers email\""` stores the quote marks too, and
 `get` returns them.
 
+The value a `set` replaces is kept as the key's one previous value (it counts
+against the scope's quota until the operator's window for deleted data ends):
+`get` with `previous: true` reads it and `restore` swaps it back (see
+`Memory/restore`). Writing the value already stored keeps nothing new.
+
 ## Arguments
 
 - `scope` (required) — `agent`, `user` or `tenant`.

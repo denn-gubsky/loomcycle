@@ -33,6 +33,7 @@ var memoryUntrustedOps = map[string]untrustedOp{
 	"merge":          memAfter,
 	"append_dedupe":  memAfter,
 	"bounded_list":   memAfter,
+	"restore":        memAfter,
 	"add":            memEffect,
 	"recall":         memStored,
 	"placement":      {fenced: true, why: "returns ontology terms and subjects of the tenant, which runs may write"},

@@ -643,6 +643,10 @@ type spawnRecord struct {
 	// narrows again against it (resumedCryptoPolicy); absent means the parent
 	// held none, so a sub-run recorded before this field resumes with none.
 	CryptoScopes []string `json:"crypto_scopes,omitempty"`
+	// RestoreScopes is the parent run's restore grant at spawn (RFC HW), the
+	// ceiling the child's own restore_scopes were narrowed to. A resume narrows
+	// again against it; absent means the parent held none.
+	RestoreScopes []string `json:"restore_scopes,omitempty"`
 	// ToolModes is the parent run's tool modes at spawn (RFC GL): every read
 	// mode the child was held to beyond its own definition's. A resume adds
 	// them again (resumedToolModes); absent means the parent held none.

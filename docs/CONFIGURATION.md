@@ -4776,6 +4776,23 @@ Each family's `mode` is `off` (the default), `prune` or `export+prune`; any othe
 
 The audit stream's retention is separate and stays in the environment (`LOOMCYCLE_AUDIT_RETENTION_DAYS`), with the rest of the audit posture.
 
+### Deleted documents (`storage.deleted_retention_days`)
+
+A caller's `delete_document` or `delete_chunk` keeps the rows, marked deleted, so `restore_document` can bring them back (RFC HW; see DOCUMENTS.md, "Deleting and restoring"). The deleted sweeper removes them for good once the window has passed:
+
+```yaml
+storage:
+  deleted_retention_days: 30   # 1 to 365; unset means 30
+```
+
+- The window is in days, from 1 to 365. Unset means 30. Zero, a negative number or a value above 365 stops the load. Zero does not mean "keep forever" or "remove at once": keeping forever is what the window prevents, and an immediate removal is the operator's `delete_document` with `purge: true`.
+- The same window applies to Memory: a `set` over a value or a `delete`, through the Memory tool or the Memory routes, keeps the value it replaced as the key's one previous value, which Memory `restore` swaps back. A previous value also ends with the key's own TTL. Previous values count against the scope's Memory quota until they are removed.
+- The sweeper runs whenever there is a store, whether or not `retention.enabled` is set: it removes only what a caller already deleted or overwrote. Documents are swept when SQL Memory and the Document tool are on. It runs every `retention.interval` (default 1h), on one replica of a cluster at a time, and removes at most 500 documents, chunk subtrees and previous values per pass.
+- A document restored, or deleted again, after the sweep listed it is left alone: the sweep reads each one again inside the transaction that removes it.
+- The deleted rows count against the scope's SQL Memory quota until they are removed.
+
+Restoring from a run needs the agent field `restore_scopes`: the scopes (`agent`, `user`, `tenant`) in which its runs may call Document `restore_document` and Memory `restore`. Unset or `["-*"]` grants none; an unknown value stops the load and AgentDef create/fork. A sub-agent holds only the scopes both it and its parent run hold. An in-run author cannot grant a scope it does not hold, and a team's own agents are held to the same rule. Not per-run overridable; not part of `content_sha256`. A run holding `Document` in `read` or `no_delete` mode, or `Memory` in `no_delete` mode (`tool_modes`), is refused that tool's restore whatever its `restore_scopes`. Off-run, the scope's owner, the tenant's operator and the admin restore without it.
+
 ## 9n. Conversion workers (`conversion:`)
 
 File conversion is the one kind of work whose memory is set by what someone put in a file. One Office document at every extraction cap can take about 700 MiB. Inside the runtime's own process, a file that exhausts memory takes every run on the replica with it. `conversion.mode: local` moves every conversion into **conversion workers**: child processes of the same binary that the runtime starts, supervises and restarts (RFC GO).

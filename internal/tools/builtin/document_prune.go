@@ -112,6 +112,18 @@ func (d *Document) cascadeDeleteChunks(ctx context.Context, key sqlmem.ScopeKey,
 // re-read inside the transaction that deletes it. A chunk that stopped matching since
 // the caller selected it — re-dated, made evidential — is kept, body and all.
 func (d *Document) cascadeDeleteChunksWhere(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, ids []string, still string, stillArgs ...any) (int, error) {
+	stmt := ""
+	if still != "" {
+		stmt = `SELECT 1 FROM chunk_memory_meta WHERE chunk_id = ? AND (` + still + `)`
+	}
+	return d.cascadeDeleteChunksCheck(ctx, key, mscope, ids, stmt, stillArgs...)
+}
+
+// cascadeDeleteChunksCheck is the cascade with the re-read given whole: stillStmt,
+// when set, is a SELECT taking the chunk id as its first argument (then
+// stillArgs), run inside the transaction that deletes the chunk; no row keeps
+// the chunk. The deleted sweeper asks it of chunks.deleted_at (RFC HW).
+func (d *Document) cascadeDeleteChunksCheck(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, ids []string, stillStmt string, stillArgs ...any) (int, error) {
 	pruned := 0
 	for _, id := range ids {
 		// The chunk's document, read while its row still exists, for the change
@@ -126,9 +138,8 @@ func (d *Document) cascadeDeleteChunksWhere(ctx context.Context, key sqlmem.Scop
 		// so a retry costs nothing.
 		kept := false
 		if err := d.withSqlTxn(ctx, key, func(txnID string) error {
-			if still != "" {
-				res, err := d.queryTxn(ctx, txnID, `SELECT 1 FROM chunk_memory_meta WHERE chunk_id = ? AND (`+still+`)`,
-					append([]any{id}, stillArgs...)...)
+			if stillStmt != "" {
+				res, err := d.queryTxn(ctx, txnID, stillStmt, append([]any{id}, stillArgs...)...)
 				if err != nil {
 					return err
 				}

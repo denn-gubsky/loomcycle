@@ -92,6 +92,8 @@ var docACLOps = map[string]docACLRule{
 	"query_documents":    {verb: "read", target: docACLListing, filter: docListDocuments},
 	"graph_snapshot":     {verb: "read", target: docACLListing}, // columnar: leaves out the unreadable itself, before it cuts the page
 	"delete_document":    {verb: "delete", target: docACLDocument},
+	"restore_document":   {verb: "delete", target: docACLScope}, // asked of the whole scope: a deleted document is no target the resolver reads, so a rule narrower than the scope refuses (fail closed)
+	"list_deleted":       {verb: "read", target: docACLScope},   // asked of the whole scope, as restore_document is
 	"set_path":           {verb: "write", target: docACLSetPath},
 	"copy_documents":     {verb: "read", target: docACLListing}, // asks per document as it plans: read on each source (an unreadable one is left out), write on each target name
 	"move_documents":     {verb: "read", target: docACLListing}, // as copy_documents, plus write and delete on each source, and link on both ends of a relation it drops

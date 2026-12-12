@@ -344,7 +344,8 @@ func (m *Memory) newInprocess() *inprocess.Backend {
 const memoryDescription = `Persistent storage scoped to this agent, the end-user, or the tenant. ` +
 	`Survives across runs and sessions. Use for: counters, summaries, voice/preferences, ` +
 	`learned facts, notes for your future self. ` +
-	`Key/value operations: get, set, delete, list, incr, search, merge, append_dedupe, bounded_list. ` +
+	`Key/value operations: get, set, delete, list, incr, search, merge, append_dedupe, bounded_list, restore. ` +
+	`A set over a value or a delete keeps the value it replaced as the key's ONE previous value, until the operator's window for deleted data ends: get with previous=true reads it, and restore swaps it back (the replaced value becomes the previous one, so a restore can be undone). restore from a run needs the agent's restore_scopes for that scope. Document bodies keep none: they follow their chunk. ` +
 	`Scope is "agent" (this agent's keyspace, shared across users), "user" (this end-user's keyspace, shared across agents) or "tenant" (shared by every user and agent in the tenant, when granted). ` +
 	`Values are JSON. Optional TTL is in seconds. ` +
 	`Pass embed=true with embed_text on set to enable semantic search; use op=search with query to find rows by similarity. ` +
@@ -356,9 +357,10 @@ const memoryDescription = `Persistent storage scoped to this agent, the end-user
 const memoryInputSchema = `{
   "type": "object",
   "properties": {
-    "op":         {"type": "string", "enum": ["get","set","delete","list","incr","search","merge","append_dedupe","bounded_list","add","recall","placement","sql_query","sql_exec","sql_begin","sql_commit","sql_rollback","cursor_get","cursor_scan","cursor_lease","cursor_advance","cursor_release","supersede","pending_drain","pending_ack"], "description": "Which operation to perform. Families: key/value (get,set,delete,list,incr,merge,append_dedupe,bounded_list,search); memory-layer (add,recall — add enqueues for background consolidation, recall needs the vector stack); SQL (sql_query,sql_exec,sql_begin,sql_commit,sql_rollback — a per-scope SQL database, gated separately by sql_scopes); consolidation (cursor_get,cursor_scan,cursor_lease,cursor_advance,cursor_release,supersede,pending_drain,pending_ack — background memory consolidation, gated separately by a dedicated grant)."},
+    "op":         {"type": "string", "enum": ["get","set","delete","list","incr","search","merge","append_dedupe","bounded_list","restore","add","recall","placement","sql_query","sql_exec","sql_begin","sql_commit","sql_rollback","cursor_get","cursor_scan","cursor_lease","cursor_advance","cursor_release","supersede","pending_drain","pending_ack"], "description": "Which operation to perform. Families: key/value (get,set,delete,list,incr,merge,append_dedupe,bounded_list,search,restore); memory-layer (add,recall — add enqueues for background consolidation, recall needs the vector stack); SQL (sql_query,sql_exec,sql_begin,sql_commit,sql_rollback — a per-scope SQL database, gated separately by sql_scopes); consolidation (cursor_get,cursor_scan,cursor_lease,cursor_advance,cursor_release,supersede,pending_drain,pending_ack — background memory consolidation, gated separately by a dedicated grant)."},
     "scope":      {"type": "string", "enum": ["agent","user","tenant","run"], "description": "Which keyspace/database. ONE scope per call, and a call reads ONLY the scope you name: a user-scope search or recall does NOT see tenant knowledge, and a tenant-scope one does not see the user's. To consult both, make TWO calls and merge the results by score — that recovers exactly what one combined query would have returned. The one exception is documents: documents_scope adds another scope's documents to the same call. agent: this agent's (cross-run, cross-user). user: this end-user's (cross-agent). tenant: knowledge shared across the tenant — the place for what is true of the whole organisation rather than of one person, read by every user and agent, and never included in a user-scope recall. run: ephemeral per-run, dropped at run end — SQL ops only."},
-    "key":        {"type": "string", "description": "The entry's key. Required for get / set / delete / incr / merge / append_dedupe / bounded_list."},
+    "key":        {"type": "string", "description": "The entry's key. Required for get / set / delete / incr / merge / append_dedupe / bounded_list / restore."},
+    "previous":   {"type": "boolean", "description": "get-only: read the key's ONE previous value — what it held before its last set or delete — instead of the current one, without restoring it. Answers value null when there is none (never written over, past the operator's window, or past the key's own expiry); deleted true when a delete set it aside."},
     "path":       {"type": "string", "description": "set: also name this entry in the Path tree at this absolute path (e.g. /prefs/voice), in the same scope. get: read the entry by that path instead of by key."},
     "value":      {"description": "The value itself, placed in the call as it is: a string, number, boolean, list or object. Text is a plain string (\"value\": \"Helix\" stores Helix) — do not add quotes inside it, or they are stored too. Required for set / merge / append_dedupe / bounded_list. For merge: a JSON object whose fields overlay the existing object. For append_dedupe / bounded_list: the item to append."},
     "delta":      {"type": "integer", "description": "Increment delta for incr (default 1, may be negative)."},
@@ -530,6 +532,8 @@ type memoryInput struct {
 	// whether that origin is still inspectable (RFC BL P3). Opt-in: it costs a
 	// second read, and the default output stays byte-identical.
 	IncludeProvenance bool `json:"include_provenance,omitempty"`
+	// Previous asks `get` for the key's one previous value (RFC HW §3.5).
+	Previous bool `json:"previous,omitempty"`
 
 	// IncludeSource is a POINTER so absent and false are distinguishable: absent
 	// means "default", which is ON, and an explicit false is a caller opting out of
@@ -735,6 +739,8 @@ func (m *Memory) Execute(ctx context.Context, raw json.RawMessage) (tools.Result
 		return m.execSet(ctx, scope, scopeID, in)
 	case "delete":
 		return m.execDelete(ctx, scope, scopeID, in)
+	case "restore":
+		return m.execRestore(ctx, scope, scopeID, in)
 	case "list":
 		return m.execList(ctx, scope, scopeID, in)
 	case "incr":
@@ -772,7 +778,7 @@ func (m *Memory) Execute(ctx context.Context, raw json.RawMessage) (tools.Result
 	case "":
 		return errValidation("missing required field: op", "Pass op, for example op=get or op=set."), nil
 	default:
-		return errValidation(fmt.Sprintf("unknown op %q (must be one of: get, set, delete, list, incr, search, merge, append_dedupe, bounded_list, add, recall, placement, cursor_get, cursor_scan, cursor_lease, cursor_advance, cursor_release, supersede, pending_drain, pending_ack, sql_query, sql_exec, sql_begin, sql_commit, sql_rollback)", in.Op), ""), nil
+		return errValidation(fmt.Sprintf("unknown op %q (must be one of: get, set, delete, list, incr, search, restore, merge, append_dedupe, bounded_list, add, recall, placement, cursor_get, cursor_scan, cursor_lease, cursor_advance, cursor_release, supersede, pending_drain, pending_ack, sql_query, sql_exec, sql_begin, sql_commit, sql_rollback)", in.Op), ""), nil
 	}
 }
 
@@ -786,7 +792,8 @@ func (m *Memory) Execute(ctx context.Context, raw json.RawMessage) (tools.Result
 // every op in the schema to this set or the reads it lists.
 var memoryWriteOps = map[string]bool{
 	"set": true, "delete": true, "incr": true, "merge": true, "append_dedupe": true, "bounded_list": true,
-	"add": true, "supersede": true, "pending_ack": true,
+	// restore swaps a key's previous value back in (RFC HW §3.5).
+	"add": true, "supersede": true, "pending_ack": true, "restore": true,
 	"cursor_lease": true, "cursor_advance": true, "cursor_release": true,
 	// sql_commit and sql_rollback finish a transaction only sql_begin opens.
 	"sql_exec": true, "sql_begin": true,
@@ -1226,6 +1233,9 @@ func (m *Memory) execGet(ctx context.Context, scope store.MemoryScope, scopeID s
 	if in.Key == "" {
 		return errValidation("get: missing required field: key (or path)", "Pass key, or the path it was registered at."), nil
 	}
+	if in.Previous {
+		return m.execGetPrevious(ctx, scope, scopeID, in.Key)
+	}
 	entry, found, res, ok := m.gatedGet(ctx, scope, scopeID, in.Key)
 	if !ok {
 		return res, nil
@@ -1427,7 +1437,7 @@ func (m *Memory) execSet(ctx context.Context, scope store.MemoryScope, scopeID s
 	// Quota math charges only the k/v row's key + value bytes;
 	// embeddings are excluded per RFC §8. Operators don't pay for
 	// the vector's storage in their per-scope cap.
-	if err := m.checkQuota(ctx, "set", scope, scopeID, in.Key, len(in.Value)); err != nil {
+	if err := m.checkSetQuota(ctx, scope, scopeID, in.Key, in.Value); err != nil {
 		return memErr(err.Error(), err), nil
 	}
 
@@ -1467,7 +1477,7 @@ func (m *Memory) execSet(ctx context.Context, scope store.MemoryScope, scopeID s
 		return errValidation("set: invalid_at must be after valid_at — the interval is half-open [valid_at, invalid_at)",
 			"Pass an invalid_at later than valid_at, or omit one of them."), nil
 	}
-	res, err := m.backend(ctx).Set(ctx, scope, scopeID, in.Key, in.Value, memrank.SetOptions{
+	res, err := m.backend(ctx).Set(KeepPreviousFor(ctx, in.Key), scope, scopeID, in.Key, in.Value, memrank.SetOptions{
 		TTL:        ttl,
 		Embed:      in.Embed,
 		EmbedText:  in.EmbedText,
@@ -2860,7 +2870,7 @@ func (m *Memory) execDelete(ctx context.Context, scope store.MemoryScope, scopeI
 	// A consolidated fact's body row is the one chunk body deletable by key; the
 	// change feed files its removal under the fact's document (RFC FV §1).
 	bodyCtx := (&Document{Store: m.Store, SqlMem: m.SqlMem}).ChunkBodyChangeCtx(ctx, tools.RunIdentity(ctx).TenantID, scope, scopeID, in.Key)
-	deleted, err := m.backend(ctx).Delete(bodyCtx, scope, scopeID, in.Key)
+	deleted, err := m.backend(ctx).Delete(KeepPreviousFor(bodyCtx, in.Key), scope, scopeID, in.Key)
 	if err != nil {
 		return errFrom(fmt.Sprintf("delete: %s", err), err), nil
 	}

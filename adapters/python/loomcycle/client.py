@@ -1799,7 +1799,8 @@ class LoomcycleClient:
         """Invoke the Memory tool — persistent key/value + vector memory scoped
         to an agent, an end-user, or the tenant (RFC CD Part D). Op-discriminated:
         key/value ``get`` / ``set`` / ``delete`` / ``list`` / ``incr`` /
-        ``merge`` / ``append_dedupe`` / ``bounded_list`` / ``search`` (semantic),
+        ``merge`` / ``append_dedupe`` / ``bounded_list`` / ``search`` (semantic) /
+        ``restore`` (the key's one previous value, after a set or delete),
         plus the memory-layer ``add`` / ``recall``. Scope (agent/user/tenant) +
         tenant are resolved server-side from the authenticated principal, never
         the wire — a ``scope="user"`` op keys on your own subject. ``search`` /

@@ -131,7 +131,7 @@ var pinnedEntryKeys = map[string][]string{
 	"HookDefActiveSection":       {"version", "entries"},
 	"MCPServerDefsSection":       {"version", "entries"},
 	"MCPServerDefActiveSection":  {"version", "entries"},
-	"MemorySection":              {"version", "entries"},
+	"MemorySection":              {"version", "entries", "previous"},
 	"ChannelsSection":            {"version", "config", "messages", "cursors"},
 	"ChannelDefsSection":         {"version", "entries"},
 	"EvaluationsSection":         {"version", "entries"},
@@ -274,6 +274,10 @@ var pinnedEntryKeys = map[string][]string{
 	"MemoryEntry": {"tenant_id", "scope", "scope_id", "key", "value", "expires_at", "created_at", "updated_at",
 		"observed_at", "valid_at", "invalid_at", "embedding"},
 	"MemoryEmbeddingSnapshot": {"provider", "model", "dimension", "vector", "embed_text", "created_at"},
+	// A key's one previous value (RFC HW §3.7): the same user data as a
+	// memory row, with when it was set aside and whether a delete did it.
+	"MemoryPreviousEntry": {"tenant_id", "scope", "scope_id", "key", "value", "expires_at", "created_at", "set_at",
+		"replaced_at", "deleted", "origin", "class", "source_session_id", "source_run_id", "observed_at", "valid_at", "invalid_at"},
 
 	// An undrained consolidation-queue row. The payload is the queued
 	// conversation — user data, not an operator secret. NO drained_at (only

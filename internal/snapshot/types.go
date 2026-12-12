@@ -932,6 +932,33 @@ type DocSourceDefActiveEntry struct {
 type MemorySection struct {
 	Version string        `json:"version"`
 	Entries []MemoryEntry `json:"entries"`
+	// Previous carries each key's one previous value (RFC HW §3.7), so a
+	// restore can still undo an overwrite or a delete. omitempty and no
+	// version bump, as for the temporal fields below: an older reader drops
+	// it, and an older snapshot restores with no previous values.
+	Previous []MemoryPreviousEntry `json:"previous,omitempty"`
+}
+
+// MemoryPreviousEntry is one memory_prev row: the value a key held before its
+// last overwrite or delete, with the times a restore keeps.
+type MemoryPreviousEntry struct {
+	TenantID        string          `json:"tenant_id,omitempty"`
+	Scope           string          `json:"scope"`
+	ScopeID         string          `json:"scope_id"`
+	Key             string          `json:"key"`
+	Value           json.RawMessage `json:"value"`
+	ExpiresAt       *time.Time      `json:"expires_at,omitempty"`
+	CreatedAt       time.Time       `json:"created_at"`
+	SetAt           time.Time       `json:"set_at"`
+	ReplacedAt      time.Time       `json:"replaced_at"`
+	Deleted         bool            `json:"deleted,omitempty"`
+	Origin          string          `json:"origin,omitempty"`
+	Class           string          `json:"class,omitempty"`
+	SourceSessionID string          `json:"source_session_id,omitempty"`
+	SourceRunID     string          `json:"source_run_id,omitempty"`
+	ObservedAt      *time.Time      `json:"observed_at,omitempty"`
+	ValidAt         *time.Time      `json:"valid_at,omitempty"`
+	InvalidAt       *time.Time      `json:"invalid_at,omitempty"`
 }
 
 // MemoryEntry mirrors store.MemorySnapshotEntry with the additional

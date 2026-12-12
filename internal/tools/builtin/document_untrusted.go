@@ -37,6 +37,8 @@ var documentUntrustedOps = map[string]untrustedOp{
 	"query_documents":       docStored,
 	"graph_snapshot":        docStored,
 	"delete_document":       docWrite,
+	"restore_document":      docWrite,
+	"list_deleted":          docStored,
 	"set_path":              docWrite,
 	"copy_documents":        docWrite,
 	"move_documents":        docWrite,

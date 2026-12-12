@@ -2836,6 +2836,12 @@ type SnapshotReadStore interface {
 	// carry already-stale entries.
 	SnapshotReadMemory(ctx context.Context) ([]MemorySnapshotEntry, error)
 
+	// SnapshotReadMemoryPrevious returns every unexpired memory_prev row, every
+	// tenant's (RFC HW §3.7), as SnapshotReadMemory leaves expired rows out. A
+	// restore keeps the times, and the sweep on the target removes what has
+	// run past the window since.
+	SnapshotReadMemoryPrevious(ctx context.Context) ([]MemoryPreviousSnapshotEntry, error)
+
 	// SnapshotReadMemoryPending returns every UN-DRAINED consolidation-queue
 	// row (drained_at IS NULL), every tenant's and every target's, ordered by
 	// (tenant_id, scope, scope_id, created_at, id) — each target's rows in the
@@ -3023,6 +3029,12 @@ type SnapshotRestoreStore interface {
 	// on (tenant_id, scope, scope_id, key). An entry with no TenantID
 	// (an older snapshot) restores under the legacy tenant "".
 	SnapshotRestoreMemory(ctx context.Context, entry MemorySnapshotEntry) (bool, error)
+
+	// SnapshotRestoreMemoryPrevious inserts one memory_prev row keeping its
+	// times. A key that already has a previous value on the target is left
+	// alone, so a restore never replaces a newer one; `inserted` is true only
+	// on the first write.
+	SnapshotRestoreMemoryPrevious(ctx context.Context, entry MemoryPreviousSnapshotEntry) (bool, error)
 
 	// SnapshotRestoreMemoryPending inserts one consolidation-queue row as
 	// UN-DRAINED, keeping its id, target (tenant, scope, scope_id), payload,
@@ -3355,6 +3367,30 @@ type MemoryStore interface {
 	// only rows WITHOUT an embedding. Only key, value and the create/update times are
 	// populated.
 	MemoryListAfter(ctx context.Context, tenantID string, scope MemoryScope, scopeID, keyPrefix, afterKey string, limit int) ([]MemoryEntry, error)
+
+	// RFC HW §3.5: one previous value per key, in memory_prev. A MemorySetTimed
+	// or MemoryDelete whose ctx carries WithKeepPrevious first moves the key's
+	// live value there, in the same transaction, replacing what was there; a
+	// set that writes the value already stored moves nothing. Without the mark
+	// nothing is kept, so the runtime's own writes (document bodies, indexes)
+	// never fill the table. A previous value lives until the sweep removes it
+	// (MemoryPreviousSweep) or its own expires_at passes; MemoryScopeUsage,
+	// MemoryCountScope and MemoryDeleteScope count and remove it with the scope.
+
+	// MemoryPreviousGet reads a key's previous value. *ErrNotFound when there
+	// is none or it has expired.
+	MemoryPreviousGet(ctx context.Context, tenantID string, scope MemoryScope, scopeID, key string) (MemoryPrevious, error)
+
+	// MemoryRestorePrevious swaps a key's previous value back in, in one
+	// transaction: the previous value becomes the live row with its own expiry,
+	// provenance and dates, and the live value, when there is one, becomes the
+	// previous value (so a restore can itself be undone). *ErrNotFound when
+	// there is no previous value. Returns the restored entry.
+	MemoryRestorePrevious(ctx context.Context, tenantID string, scope MemoryScope, scopeID, key string) (MemoryEntry, error)
+
+	// MemoryPreviousSweep removes previous values set aside before cutoff, and
+	// those whose expires_at has passed, at most limit (all when limit <= 0).
+	MemoryPreviousSweep(ctx context.Context, cutoff time.Time, limit int) (int, error)
 }
 
 // MemoryChangeStore persists the memory change-data-capture feed and its

@@ -502,6 +502,14 @@ type StorageConfig struct {
 	// migrations transparently. Env: LOOMCYCLE_PG_AUTOMIGRATE=1.
 	PgAutoMigrate bool `yaml:"pg_automigrate"`
 
+	// DeletedRetentionDays is how long a deleted document or chunk stays
+	// restorable before the retention sweep removes it for good (RFC HW §3.4).
+	// 1 to 365; unset means 30. Zero is refused, not read as "keep forever"
+	// or "remove at once": keeping deleted data forever is what the window
+	// exists to prevent, and an immediate removal is the operator's
+	// delete_document purge:true. Read through DeletedRetention.
+	DeletedRetentionDays *int `yaml:"deleted_retention_days"`
+
 	// --- RFC AA SQL Memory (Phase 1, sqlite-only) ---
 	//
 	// The per-scope databases are a SEPARATE store from the main loomcycle
@@ -2386,6 +2394,21 @@ type AgentDef struct {
 	// per-run overridable. Authority, not content: like the *_def_scopes gates
 	// it is not part of content_sha256.
 	CryptoScopes []string `yaml:"crypto_scopes"`
+
+	// RestoreScopes grants a run of this agent Document restore_document and
+	// Memory restore (RFC HW §3.3, §3.5) in the listed scopes: a closed set of
+	// "agent", "user", "tenant". A restore can undo an owner's deliberate
+	// delete, so it is DEFAULT-DENY with no implied default: unset grants no
+	// restore from a run. `["-*"]` is accepted and means the same. The grant
+	// adds no reach: the scope must also be one memory_scopes and sql_scopes
+	// reach, and a run holding Document in read or no_delete mode, or Memory in
+	// no_delete mode, is refused that tool's restore whatever this says. An off-run restore (the scope's owner, the
+	// tenant's operator, the admin) needs no grant.
+	//
+	// A sub-agent holds only the scopes both it and its parent run hold; an
+	// in-run author cannot grant a scope it does not hold. Not per-run
+	// overridable. Authority, not content: not part of content_sha256.
+	RestoreScopes []string `yaml:"restore_scopes"`
 
 	// ToolModes narrows a granted tool to some of its operations (RFC GL D6):
 	// a map from tool name to mode, e.g. {Document: read, Path: read}. A tool
@@ -6710,6 +6733,7 @@ func agentFromDiscovered(d *agents.Agent) AgentDef {
 		Retention:        d.Retention,
 		EvaluationScopes: d.EvaluationScopes,
 		CryptoScopes:     d.CryptoScopes,
+		RestoreScopes:    d.RestoreScopes,
 		ToolModes:        d.ToolModes,
 		GitRemote:        d.GitRemote,
 		Workspace:        workspaceFromDiscovered(d.Workspace),
@@ -6957,6 +6981,9 @@ func mergeAgentDef(base, override AgentDef) AgentDef {
 	}
 	if override.CryptoScopes != nil {
 		out.CryptoScopes = override.CryptoScopes
+	}
+	if override.RestoreScopes != nil {
+		out.RestoreScopes = override.RestoreScopes
 	}
 	if override.ToolModes != nil {
 		out.ToolModes = override.ToolModes
@@ -7266,7 +7293,7 @@ func looksLikeAnOverrideOnly(a AgentDef) bool {
 		return false
 	}
 	return len(a.MemoryScopes) > 0 || len(a.SqlScopes) > 0 || len(a.HistoryScope) > 0 ||
-		len(a.Volumes) > 0 || len(a.EvaluationScopes) > 0 || len(a.CryptoScopes) > 0 ||
+		len(a.Volumes) > 0 || len(a.EvaluationScopes) > 0 || len(a.CryptoScopes) > 0 || len(a.RestoreScopes) > 0 ||
 		len(a.GitRemote) > 0 || a.Workspace.Grants() || len(a.StatementMethods) > 0 ||
 		len(a.Webhooks) > 0
 }
@@ -7413,6 +7440,34 @@ const cryptoDenyAll = "-*"
 // IsCryptoScope reports whether s is a known crypto_scopes value. The deny-all
 // marker is not a scope.
 func IsCryptoScope(s string) bool { return validCryptoScopes[s] }
+
+// validRestoreScopes is the closed set of restore_scopes values: the Document
+// and Memory scopes a run may restore in (RFC HW §3.3).
+var validRestoreScopes = map[string]bool{
+	"agent":  true,
+	"user":   true,
+	"tenant": true,
+}
+
+// IsRestoreScope reports whether s is a known restore_scopes value.
+func IsRestoreScope(s string) bool { return validRestoreScopes[s] }
+
+// ValidateRestoreScopes refuses a restore_scopes list holding an unknown value,
+// or the deny-all entry beside another.
+func ValidateRestoreScopes(scopes []string) error {
+	for i, sc := range scopes {
+		if sc == cryptoDenyAll {
+			if len(scopes) > 1 {
+				return fmt.Errorf("restore_scopes[%d]: %q must be the only entry (it grants no scope)", i, sc)
+			}
+			continue
+		}
+		if !validRestoreScopes[sc] {
+			return fmt.Errorf("restore_scopes[%d]: unknown scope %q (want one of: %s, or [\"-*\"] for none)", i, sc, scopeNames(validRestoreScopes))
+		}
+	}
+	return nil
+}
 
 // ValidateCryptoScopes refuses a crypto_scopes list holding an unknown value,
 // or the deny-all marker beside a scope (a list that both grants and denies

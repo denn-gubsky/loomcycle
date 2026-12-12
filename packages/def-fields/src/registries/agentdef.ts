@@ -313,6 +313,12 @@ export const agentDefRegistry: DefRegistry = {
     { key: "crypto_scopes", label: "Crypto keys", group: "capabilities", type: "string-list",
       hint: "Which key scopes (agent, user, tenant, run) the Crypto tool's signing, encryption and decryption may use. A sub-agent holds only what its parent also holds.",
       placeholder: "agent", unsetMeans: "no key scope — keyless crypto ops only" },
+    { key: "restore_scopes", label: "Restore deleted", group: "capabilities", type: "string-list",
+      hint: "Which scopes (agent, user, tenant) the agent may bring deleted documents back in, with Document restore_document and list_deleted. A sub-agent holds only what its parent also holds.",
+      placeholder: "user", unsetMeans: "none — the agent cannot restore or list deleted documents" },
+    { key: "webhooks", label: "Outbound webhooks", group: "capabilities", type: "string-list",
+      hint: "The outbound webhook definitions, by exact name, the agent's Webhook tool may call. A sub-agent holds only the names its parent also holds.",
+      placeholder: "notify-team", unsetMeans: "none — the Webhook tool calls nothing" },
     // JSON, as a map of tool name to mode: only Document and Path take one,
     // and the only mode is read.
     { key: "tool_modes", label: "Tool modes", group: "capabilities", type: "json",

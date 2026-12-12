@@ -3979,6 +3979,20 @@ func (s *Store) MemorySetTimed(ctx context.Context, tenantID string, scope store
 	if ttl > 0 {
 		expiresAt = time.Now().Add(ttl).UnixNano()
 	}
+	if store.KeepPrevious(ctx) {
+		return s.inImmediateTxn(ctx, func(conn *sql.Conn) error {
+			if err := movePrevious(ctx, conn, tenantID, scope, scopeID, key, string(value), false); err != nil {
+				return err
+			}
+			return memoryUpsert(ctx, conn, tenantID, scope, scopeID, key, value, expiresAt, now, prov, times)
+		})
+	}
+	return memoryUpsert(ctx, s.db, tenantID, scope, scopeID, key, value, expiresAt, now, prov, times)
+}
+
+// memoryUpsert is MemorySetTimed's one statement, on the pool or inside a
+// transaction that first set the old value aside.
+func memoryUpsert(ctx context.Context, ex execer, tenantID string, scope store.MemoryScope, scopeID, key string, value json.RawMessage, expiresAt any, now int64, prov store.MemoryProvenance, times store.MemoryTimes) error {
 	// nullify keeps an unset provenance field NULL rather than '' so a
 	// "written with no class" row is distinguishable from a legacy row.
 	nullify := func(v string) any {
@@ -3993,7 +4007,7 @@ func (s *Store) MemorySetTimed(ctx context.Context, tenantID string, scope store
 		}
 		return t.UnixNano()
 	}
-	_, err := s.db.ExecContext(ctx,
+	_, err := ex.ExecContext(ctx,
 		`INSERT INTO memory(tenant_id, scope, scope_id, key, value, expires_at, created_at, updated_at,
 		                    origin, class, source_session_id, source_run_id, observed_at, valid_at, invalid_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -4101,7 +4115,23 @@ func (s *Store) MemoryGet(ctx context.Context, tenantID string, scope store.Memo
 // MemoryDelete removes a row. Returns whether a row was actually
 // deleted; both outcomes are non-error.
 func (s *Store) MemoryDelete(ctx context.Context, tenantID string, scope store.MemoryScope, scopeID, key string) (bool, error) {
-	res, err := s.db.ExecContext(ctx,
+	if store.KeepPrevious(ctx) {
+		var deleted bool
+		err := s.inImmediateTxn(ctx, func(conn *sql.Conn) error {
+			if err := movePrevious(ctx, conn, tenantID, scope, scopeID, key, "", true); err != nil {
+				return err
+			}
+			var err error
+			deleted, err = memoryDeleteRow(ctx, conn, tenantID, scope, scopeID, key)
+			return err
+		})
+		return deleted, err
+	}
+	return memoryDeleteRow(ctx, s.db, tenantID, scope, scopeID, key)
+}
+
+func memoryDeleteRow(ctx context.Context, ex execer, tenantID string, scope store.MemoryScope, scopeID, key string) (bool, error) {
+	res, err := ex.ExecContext(ctx,
 		`DELETE FROM memory WHERE tenant_id = ? AND scope = ? AND scope_id = ? AND key = ?`,
 		tenantID, string(scope), scopeID, key,
 	)
@@ -4119,8 +4149,9 @@ func (s *Store) MemoryDelete(ctx context.Context, tenantID string, scope store.M
 func (s *Store) MemoryCountScope(ctx context.Context, tenantID string, scope store.MemoryScope, scopeID string) (int, error) {
 	var n int
 	err := s.db.QueryRowContext(ctx,
-		`SELECT count(*) FROM memory WHERE tenant_id = ? AND scope = ? AND scope_id = ?`,
-		tenantID, string(scope), scopeID,
+		`SELECT (SELECT count(*) FROM memory WHERE tenant_id = ? AND scope = ? AND scope_id = ?)
+		      + (SELECT count(*) FROM memory_prev WHERE tenant_id = ? AND scope = ? AND scope_id = ?)`,
+		tenantID, string(scope), scopeID, tenantID, string(scope), scopeID,
 	).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("memory count scope: %w", err)
@@ -4152,6 +4183,18 @@ func (s *Store) MemoryDeleteScope(ctx context.Context, tenantID string, scope st
 	n, err := res.RowsAffected()
 	if err != nil {
 		return 0, err
+	}
+	// RFC HW: the scope's previous values go with it (an erasure keeps no
+	// restorable copy), and count as rows it removed.
+	prev, err := tx.ExecContext(ctx,
+		`DELETE FROM memory_prev WHERE tenant_id = ? AND scope = ? AND scope_id = ?`,
+		tenantID, string(scope), scopeID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	if p, err := prev.RowsAffected(); err == nil {
+		n += p
 	}
 	if _, err := tx.ExecContext(ctx,
 		`DELETE FROM memory_pending WHERE tenant_id = ? AND scope = ? AND scope_id = ?`,
@@ -4760,22 +4803,24 @@ func (s *Store) MemoryScopeUsage(ctx context.Context, tenantID string, scope sto
 	// rejected it outright ("invalid byte sequence for encoding UTF8: 0x00"), and
 	// any PRINTABLE sentinel is a value a key could theoretically hold. An empty
 	// prefix must exclude NOTHING, and that is simply a different query.
-	q := `SELECT COUNT(*), COALESCE(SUM(LENGTH(key) + LENGTH(value)), 0)
-		   FROM memory
-		  WHERE tenant_id = ? AND scope = ? AND scope_id = ?
-		    AND (expires_at IS NULL OR expires_at > ?)
-		    AND superseded_at IS NULL`
+	where := ` WHERE tenant_id = ? AND scope = ? AND scope_id = ?
+		    AND (expires_at IS NULL OR expires_at > ?)`
 	args := []any{tenantID, string(scope), scopeID, time.Now().UnixNano()}
 	for _, prefix := range excludeKeyPrefixes {
 		if prefix == "" {
 			continue
 		}
-		q += ` AND key NOT LIKE ? ESCAPE '\'`
+		where += ` AND key NOT LIKE ? ESCAPE '\'`
 		args = append(args, escapeLikePrefix(prefix)+"%")
 	}
+	// RFC HW Q8: previous values are held data and count against the quota until
+	// swept — their bytes only, since a previous value is not a key of its own.
+	q := `SELECT (SELECT COUNT(*) FROM memory` + where + ` AND superseded_at IS NULL),
+	             (SELECT COALESCE(SUM(LENGTH(key) + LENGTH(value)), 0) FROM memory` + where + ` AND superseded_at IS NULL)
+	           + (SELECT COALESCE(SUM(LENGTH(key) + LENGTH(value)), 0) FROM memory_prev` + where + `)`
+	all := append(append(append([]any{}, args...), args...), args...)
 	var keys, bytes sql.NullInt64
-	err := s.db.QueryRowContext(ctx, q, args...).Scan(&keys, &bytes)
-	if err != nil {
+	if err := s.db.QueryRowContext(ctx, q, all...).Scan(&keys, &bytes); err != nil {
 		return 0, 0, err
 	}
 	return int(keys.Int64), int(bytes.Int64), nil
@@ -4842,6 +4887,11 @@ func (s *Store) MemorySweep(ctx context.Context) (int, error) {
 		time.Now().UnixNano(),
 	)
 	if err != nil {
+		return 0, err
+	}
+	// A previous value ends with the key's own expiry (RFC HW §3.5).
+	if _, err := s.db.ExecContext(ctx,
+		`DELETE FROM memory_prev WHERE expires_at IS NOT NULL AND expires_at <= ?`, time.Now().UnixNano()); err != nil {
 		return 0, err
 	}
 	n, err := res.RowsAffected()
