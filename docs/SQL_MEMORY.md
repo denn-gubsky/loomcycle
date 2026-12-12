@@ -545,6 +545,17 @@ SQL Memory database uses one version at a time, recorded as `names_version` in
 - **An existing database** stays at version 1 after the upgrade. Old and new
   servers derive the same names, so a rolling upgrade works as before.
 
+**Do not serve a version 2 database with an older loomcycle.** A release from
+before per-installation names cannot read them: it would derive the legacy
+names and show every scope empty. From this release on, the database records
+the first release that served it at version 2 (`min_version` in
+`sqlmem_meta.installation`), and a later release older than that refuses to
+start, naming both versions. Releases from before this feature cannot read
+that record, so do not run one on a version 2 database; run
+`loomcycle sqlmem migrate-names --down` first. Dev builds (a version that is
+not a plain `X.Y.Z` tag) are never refused and record nothing. `--down` clears
+the record.
+
 **Moving an existing database to version 2.** Run this once every server runs
 the new version:
 
@@ -599,8 +610,15 @@ stopped. It does the following:
   must be able to grant itself the old roles, which it can when it created them.
 - It leaves the original deployment's roles alone.
 
-A scope where Postgres refuses the ownership move is skipped and reported; a
-superuser must finish it.
+A scope where Postgres refuses the ownership move is skipped. The command
+then prints, for that scope, the SQL a superuser runs while connected to the
+copy: rename the schemas, create the new roles as the admin role, move the
+objects (`REASSIGN OWNED`, or one `ALTER … OWNER TO` per object when the old
+role does not exist on this cluster), swap the schema grants and rewrite the
+bookkeeping. The script holds no password; a server sets each new role's
+password when it first uses the scope. Until every skipped scope is finished
+and `new-installation` is run again, the copy keeps its old id and its servers
+refuse to start. The second run resumes with the same new id and finishes.
 
 ## Postgres tier — operator provisioning (one-time)
 
