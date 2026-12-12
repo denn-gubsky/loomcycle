@@ -114,6 +114,15 @@ func TestFluidSurface_ServesThePageAndTheTreeItself(t *testing.T) {
 		if got := w.Header().Get("Content-Security-Policy"); got != shell.Policy {
 			t.Errorf("%s: policy %q", p, got)
 		}
+		// Nothing a policy leaves open: no name resolved in advance, and no
+		// device, sensor, payment or clipboard feature for the page or a
+		// frame it holds.
+		if got := w.Header().Get("X-DNS-Prefetch-Control"); got != "off" {
+			t.Errorf("%s: X-DNS-Prefetch-Control %q, want off", p, got)
+		}
+		if got := w.Header().Get("Permissions-Policy"); got != shell.PermissionsPolicy {
+			t.Errorf("%s: Permissions-Policy %q", p, got)
+		}
 	}
 	w := f.as(alice, http.MethodGet, surfaceTree, nil)
 	var snap struct {

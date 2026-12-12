@@ -138,6 +138,8 @@ func (s *Server) fluidSurface(x *exposureHandler, w http.ResponseWriter, r *http
 		h := w.Header()
 		h.Set("Content-Type", ct)
 		h.Set("Content-Security-Policy", shell.Policy)
+		h.Set("X-DNS-Prefetch-Control", "off")
+		h.Set("Permissions-Policy", shell.PermissionsPolicy)
 		h.Set("Cache-Control", "no-store")
 		h.Set("Content-Length", strconv.Itoa(len(b)))
 		w.WriteHeader(http.StatusOK)

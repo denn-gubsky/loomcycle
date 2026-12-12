@@ -96,12 +96,23 @@ var componentHost = []byte("<!doctype html>\n<html lang=\"en\">\n<head>\n<meta c
 // reaches it from the surface's page by postMessage.
 func ComponentHost() []byte { return componentHost }
 
+// PermissionsPolicy is sent with the surface's page and the component host:
+// neither uses a device, sensor, payment, clipboard or ad feature, so none
+// is allowed to it or to a frame it holds. A custom component is the
+// agent's own code; a feature it may not ask for cannot be granted to it.
+const PermissionsPolicy = "accelerometer=(), attribution-reporting=(), bluetooth=(), browsing-topics=(), camera=(), " +
+	"clipboard-read=(), clipboard-write=(), display-capture=(), fullscreen=(), geolocation=(), gyroscope=(), hid=(), " +
+	"idle-detection=(), join-ad-interest-group=(), local-fonts=(), magnetometer=(), microphone=(), midi=(), payment=(), " +
+	"publickey-credentials-create=(), publickey-credentials-get=(), run-ad-auction=(), screen-wake-lock=(), serial=(), " +
+	"usb=(), web-share=(), xr-spatial-tracking=()"
+
 // ComponentHostPolicy is the component host's policy: an opaque origin of
 // its own, the host script by its hash and the component's module from a
 // blob, inline styles and pictures, and no fetch, frame, form or base
 // anywhere. What the component draws it draws from its props. CSP does not
-// govern WebRTC or DNS prefetch: a component can leak what it holds, which
-// is no capability or credential.
+// govern WebRTC or preconnect (the host is served with DNS prefetch off and
+// PermissionsPolicy): a component can leak what it holds, which is no
+// capability, credential or live data.
 var ComponentHostPolicy = func() string {
 	sum := sha256.Sum256([]byte(componentJS))
 	return "sandbox allow-scripts; default-src 'none'; script-src 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) +
