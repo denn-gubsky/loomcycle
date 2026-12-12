@@ -2051,6 +2051,14 @@
   // it answers a ping with this load's nonce, which only the component
   // host does: a document the frame navigated to never gets the
   // component's props, design or updates, and is torn down.
+  //
+  // The ping detects a document that does not cooperate; it is no proof of
+  // origin. The page's frame-src 'self' holds the frame to this origin, so
+  // a document that echoes a ping is the component host itself or a page
+  // the agent's own workspace serves here. Either receives only what the
+  // component already holds: the props the agent wrote and the design's
+  // tokens, never live data (a component binds none) and never a
+  // capability.
   function frameLoaded(id, frame) {
     const c = frames.get(id);
     if (!c || c.frame !== frame || !frame.contentWindow) return;
