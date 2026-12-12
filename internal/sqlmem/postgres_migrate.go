@@ -162,6 +162,7 @@ func (c *namesCmd) begin(ctx context.Context, opt NamesOptions) (bool, error) {
 		}
 		c.from = pgNamer{installation: in.id, version: 3 - target}
 		c.to = pgNamer{installation: in.id, version: target}
+		c.report.FromVersion, c.report.ToVersion = c.from.version, c.to.version
 		if in.migration == "" && in.namesVersion == target {
 			return false, tx.Commit() // the markers may have been cleared
 		}

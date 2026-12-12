@@ -274,6 +274,10 @@ func TestPostgres_MigrateNamesMovesScopesAndDownMovesThemBack(t *testing.T) {
 	}
 	_ = m2.Close()
 
+	if again, err := MigrateNames(ctx, s.dsn, false, NamesOptions{}); err != nil || !again.Nothing || again.ToVersion != 2 {
+		t.Errorf("a second migrate-names = %+v, %v; want nothing to do at version 2", again, err)
+	}
+
 	rep, err = MigrateNames(ctx, s.dsn, true, NamesOptions{})
 	if err != nil {
 		t.Fatalf("migrate-names --down: %v", err)
