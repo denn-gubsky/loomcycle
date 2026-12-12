@@ -218,6 +218,8 @@ import type {
   MemoryEmbedStatsResponse,
   MemoryEntriesResponse,
   MemoryEntryResponse,
+  MemoryPreviousResponse,
+  MemoryRestoreResponse,
   MemoryBackfillResponse,
   MemoryPurgeResponse,
   MemoryReembedResponse,
@@ -3444,6 +3446,43 @@ export class LoomcycleClient {
       this.ctx,
       `/v1/_memory/scopes/${encodeURIComponent(scope)}/${encodeURIComponent(scopeID)}/keys/${encodeURIComponent(key)}${qs ? "?" + qs : ""}`,
       opts,
+    );
+  }
+
+  /** Read a key's one previous value — what its last set or delete replaced —
+   *  without restoring it (RFC HW). 404 `no_previous` when it has none. */
+  async getPreviousMemoryEntry(
+    scope: string,
+    scopeID: string,
+    key: string,
+    opts?: { tenant?: string; signal?: AbortSignal },
+  ): Promise<MemoryPreviousResponse> {
+    const q = LoomcycleClient.memoryFocusQuery(opts?.tenant);
+    q.set("previous", "true");
+    return jsonFetch<MemoryPreviousResponse>(
+      this.ctx,
+      `/v1/_memory/scopes/${encodeURIComponent(scope)}/${encodeURIComponent(scopeID)}/keys/${encodeURIComponent(key)}?${q.toString()}`,
+      opts,
+    );
+  }
+
+  /** Swap a key's previous value back in (RFC HW): it becomes the entry again,
+   *  and the value it replaces becomes the previous one, so a restore can be
+   *  undone. A write, held to the rules of setMemoryEntry; 404 `no_previous`
+   *  when there is nothing to restore. Answers an acknowledgement, without the
+   *  value, as setMemoryEntry does. */
+  async restoreMemoryEntry(
+    scope: string,
+    scopeID: string,
+    key: string,
+    opts?: { tenant?: string; signal?: AbortSignal },
+  ): Promise<MemoryRestoreResponse> {
+    const qs = LoomcycleClient.memoryFocusQuery(opts?.tenant).toString();
+    return postJSON<MemoryRestoreResponse>(
+      this.ctx,
+      `/v1/_memory/scopes/${encodeURIComponent(scope)}/${encodeURIComponent(scopeID)}/restore/${encodeURIComponent(key)}${qs ? "?" + qs : ""}`,
+      {},
+      { signal: opts?.signal },
     );
   }
 

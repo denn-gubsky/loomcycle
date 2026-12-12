@@ -440,6 +440,8 @@ export type {
   MemoryEntriesResponse,
   MemoryEntry,
   MemoryEntryResponse,
+  MemoryPreviousResponse,
+  MemoryRestoreResponse,
   MemoryScopeIDsResponse,
   MemoryScopeIDSummary,
   MemoryScopeKind,

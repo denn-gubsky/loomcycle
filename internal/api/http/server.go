@@ -4311,6 +4311,7 @@ func (s *Server) routes() *http.ServeMux {
 	// (e.g. "company/policy/v1") same as the GET path above.
 	mux.Handle("PUT /v1/_memory/scopes/{scope}/{scope_id}/keys/{key...}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handlePutMemoryEntry))))
 	mux.Handle("DELETE /v1/_memory/scopes/{scope}/{scope_id}/keys/{key...}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleDeleteMemoryEntry))))
+	mux.Handle("POST /v1/_memory/scopes/{scope}/{scope_id}/restore/{key...}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleRestoreMemoryEntry))))
 	// v0.9.0 Vector Memory admin — per-scope embedding stats +
 	// operator-driven re-embedding for model migrations. Bearer-
 	// authed; refuse with 503 when the backend has no vector

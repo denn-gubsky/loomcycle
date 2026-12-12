@@ -161,11 +161,22 @@ paths:
       - $ref: "#/components/parameters/MemoryKey"
     get:
       tags: [memory]
-      summary: Get one entry.
+      summary: Get one entry, or its previous value.
+      description: |
+        With `previous=true`, the key's one previous value (RFC HW): what its last
+        set or delete replaced, with `replaced_at` and `deleted`. 404 `no_previous`
+        when it has none; a document body key is refused (400 `document_row`).
+        Absent or `false`, the entry as before.
       operationId: getMemoryEntry
+      parameters:
+        - name: previous
+          in: query
+          required: false
+          schema: { type: boolean }
+          description: Read the key's previous value instead (RFC HW). Not true or false is a 400.
       responses:
         "200":
-          description: The entry.
+          description: The entry (with `previous=true`, also `replaced_at` and `deleted`).
           content:
             application/json:
               schema:
@@ -174,7 +185,10 @@ paths:
                   scope: { type: string }
                   scope_id: { type: string }
                   entry: { $ref: "#/components/schemas/MemoryEntry" }
+                  replaced_at: { type: string, format: date-time, description: "previous=true: when the value was set aside." }
+                  deleted: { type: boolean, description: "previous=true: true when a delete set it aside." }
                 required: [scope, scope_id, entry]
+        "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -211,6 +225,40 @@ paths:
       operationId: deleteMemoryEntry
       responses:
         "204": { description: Deleted (or already absent). }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /v1/_memory/scopes/{scope}/{scope_id}/restore/{key}:
+    parameters:
+      - $ref: "#/components/parameters/Scope"
+      - $ref: "#/components/parameters/ScopeIDPath"
+      - $ref: "#/components/parameters/MemoryKey"
+    post:
+      tags: [memory]
+      summary: Restore a key's previous value (RFC HW).
+      description: |
+        The value the key's last set or delete replaced becomes the entry again,
+        and the value it replaces becomes the previous one, so a restore can be
+        undone. A write, held to what PUT and DELETE of the key are. The body is
+        empty or a JSON object. 404 `no_previous` when there is nothing to
+        restore; a document body key is refused (400 `document_row`).
+      operationId: restoreMemoryEntry
+      responses:
+        "200":
+          description: An acknowledgement. Like PUT's, it carries no value (a caller may hold write without read); read the entry with GET.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  scope: { type: string }
+                  scope_id: { type: string }
+                  key: { type: string }
+                  restored: { type: boolean }
+                  updated_at: { type: string, format: date-time }
+                  expires_at: { type: string, format: date-time }
+                required: [scope, scope_id, key, restored, updated_at]
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
   /v1/_memory/search:

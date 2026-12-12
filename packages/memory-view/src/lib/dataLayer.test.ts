@@ -441,3 +441,40 @@ describe("listEntries with an after cursor", () => {
     await expect(layer.listEntries("user", "alice", { after: "k" })).rejects.toThrow("bad after cursor");
   });
 });
+
+// RFC HW P4b: a key's previous value. The published client predates the
+// routes, so a connection calls them itself.
+describe("previous value on the connection path", () => {
+  it("getPreviousEntry reads ?previous=true, and answers null when there is none", async () => {
+    const s = stubClient();
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ scope: "user", scope_id: "alice", entry: { key: "k", value: "old" }, replaced_at: "t", deleted: true }), {
+          status: 200,
+        }),
+      )
+      .mockResolvedValueOnce(new Response(JSON.stringify({ code: "no_previous", error: "no previous value" }), { status: 404 }));
+    const layer = dataLayerFromConnection({ baseUrl: "http://rt", token: "tok", fetch: fetchImpl }, s.client, { tenant: "acme" });
+    const prev = await layer.getPreviousEntry!("user", "alice", "a/k");
+    expect(prev?.entry.value).toBe("old");
+    expect(prev?.deleted).toBe(true);
+    expect(fetchImpl.mock.calls[0]![0]).toBe("http://rt/v1/_memory/scopes/user/alice/keys/a%2Fk?tenant=acme&previous=true");
+    expect(await layer.getPreviousEntry!("user", "alice", "k")).toBeNull();
+  });
+
+  it("restoreEntry POSTs to the restore route and surfaces a refusal", async () => {
+    const s = stubClient();
+    const fetchImpl = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ scope: "user", scope_id: "alice", key: "k", restored: true, updated_at: "t" }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ code: "permission_denied", error: "only a tenant operator" }), { status: 403 }));
+    const layer = dataLayerFromConnection({ baseUrl: "", fetch: fetchImpl }, s.client);
+    const res = await layer.restoreEntry!("user", "alice", "k");
+    expect(res.restored).toBe(true);
+    const [url, init] = fetchImpl.mock.calls[0]!;
+    expect(url).toBe("/v1/_memory/scopes/user/alice/restore/k");
+    expect((init as RequestInit).method).toBe("POST");
+    await expect(layer.restoreEntry!("user", "alice", "core/x")).rejects.toThrow("only a tenant operator");
+  });
+});

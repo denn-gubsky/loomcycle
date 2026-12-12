@@ -33,7 +33,8 @@ it with `embed: true`).
 
 ## Returns
 
-`{restored, value, expires_at}` — `value` is the value now stored.
+`{restored, key, expires_at}`. Like `set`, it does not echo the value: read it
+with `get`.
 
 ## Errors
 
@@ -57,5 +58,5 @@ Undo an overwrite (read the previous value first with `get` and
 ```
 
 ```json result
-{"restored": true, "value": {"tone": "concise"}, "expires_at": null}
+{"restored": true, "key": "prefs/voice", "expires_at": null}
 ```

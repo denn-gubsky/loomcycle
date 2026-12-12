@@ -294,8 +294,23 @@ func (s *Server) handleGetMemoryEntry(w http.ResponseWriter, r *http.Request) {
 			"scope_id and key are required")
 		return
 	}
+	// ?previous=true reads the key's previous value instead (RFC HW P4b);
+	// absent or false leaves this answer as it always was.
+	previous := false
+	if v := r.URL.Query().Get("previous"); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, "invalid_previous", "previous must be true or false")
+			return
+		}
+		previous = b
+	}
 	browse, ok := s.memoryRouteCtx(w, r, scope, scopeID, "read")
 	if !ok {
+		return
+	}
+	if previous {
+		s.serveMemoryPrevious(w, r, scope, scopeID, key)
 		return
 	}
 	// A row of a document the caller may not read is answered as a missing one,

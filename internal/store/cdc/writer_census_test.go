@@ -74,6 +74,7 @@ var unstampedWriters = map[string]struct {
 	"internal/api/http/trace_index.go:(*Server).indexUserTurn":                              {1, "trace.turn: rows only"},
 	"internal/api/webhook/oncomplete.go:(*Receiver).dispatchOnCompleteMemorySet":            {1, "an operator-declared on_complete memory.set key; not a document write"},
 	"internal/help/index.go:ReconcileIndex":                                                 {3, "the help namespace's own keys"},
+	"internal/api/http/memory_restore_route.go:(*Server).handleRestoreMemoryEntry":          {1, "RFC HW route restore refuses the document namespaces (MemoryKeepsPrevious)"},
 	"internal/tools/builtin/memory_restore.go:(*Memory).execRestore":                        {1, "RFC HW Memory restore refuses the document namespaces (keepsPrevious)"},
 	"internal/memory/backends/inprocess/inprocess.go:(*Backend).Add":                        {1, "a verbatim mem_<hex> row"},
 	"internal/memory/backends/inprocess/inprocess.go:(*Backend).Set":                        {1, "the Memory tool's set; MemorySetRefusal refuses the doc.chunk: namespace before it"},

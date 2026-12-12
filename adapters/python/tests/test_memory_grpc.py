@@ -141,3 +141,29 @@ async def test_memory_observed_at_on_set_serialises_verbatim():
     await client.memory(sent)
 
     assert json.loads(captured["req"].input_json) == sent
+
+
+@pytest.mark.asyncio
+async def test_restore_memory_sends_restore_with_scope_and_key():
+    client = _make_client()
+    fake, captured = _async_returning(
+        pb.SubstrateResponse(output_json=json.dumps({"restored": True, "key": "plan"}).encode(), is_error=False)
+    )
+    client._stub.Memory = fake  # type: ignore[attr-defined]
+
+    result = await client.restore_memory(scope="user", key="plan")
+    assert result["restored"] is True
+    assert json.loads(captured["req"].input_json) == {"op": "restore", "scope": "user", "key": "plan"}
+
+
+@pytest.mark.asyncio
+async def test_get_previous_memory_sends_get_with_previous():
+    client = _make_client()
+    fake, captured = _async_returning(
+        pb.SubstrateResponse(output_json=json.dumps({"value": "v1", "deleted": False}).encode(), is_error=False)
+    )
+    client._stub.Memory = fake  # type: ignore[attr-defined]
+
+    result = await client.get_previous_memory(scope="agent", key="plan")
+    assert result["value"] == "v1"
+    assert json.loads(captured["req"].input_json) == {"op": "get", "scope": "agent", "key": "plan", "previous": True}

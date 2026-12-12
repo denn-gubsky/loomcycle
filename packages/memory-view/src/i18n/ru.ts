@@ -61,6 +61,11 @@ export const messages = {
   "console.gone": "{key} больше не существует: он удален.",
   "console.unreadable": "Не удалось прочитать {key}: {error}",
   "console.confirmDelete": "Удалить {target}/{key}? Эмбеддинг, если он есть, тоже будет удален.",
+  "console.confirmRestore": "Вернуть {key} к значению до последнего изменения?\n\n{value}",
+  "console.noPrevious": "У {key} нет предыдущего значения: ключ не менялся, или предыдущее значение истекло.",
+  "console.restored": "{key} возвращен к предыдущему значению.",
+  "console.deletedUndo": "{key} удален.",
+  "console.undo": "Отменить",
   "console.confirmPurge":
     "Удалить эмбеддинги строк в {target}, у которых нет текста для индексации? Будут удалены векторы; сами строки не изменятся.",
   "console.confirmReembed":
@@ -80,6 +85,8 @@ export const messages = {
   "entry.editTitle": "Редактировать эту запись",
   "entry.delete": "Удалить",
   "entry.deleteTitle": "Удалить эту запись",
+  "entry.undo": "Отменить последнее изменение",
+  "entry.undoTitle": "Вернуть значение, которое было у ключа до последнего изменения",
   "entry.created": "создано",
   "entry.updated": "обновлено",
   "entry.expires": "действует до",

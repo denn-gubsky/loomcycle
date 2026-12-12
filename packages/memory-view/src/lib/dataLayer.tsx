@@ -116,6 +116,14 @@ export interface MemoryDataLayer {
   ): Promise<SetMemoryEntryResponse>;
   // Delete one entry (idempotent — a missing row is a non-error).
   deleteEntry(scope: MemoryScope, scopeId: string, key: string): Promise<void>;
+  // A key's one previous value — what its last set or delete replaced (RFC HW)
+  // — or null when it has none. OPTIONAL: the console offers Undo only when the
+  // layer can read and restore it.
+  getPreviousEntry?(scope: MemoryScope, scopeId: string, key: string): Promise<MemoryPreviousEntry | null>;
+  // Swap the previous value back in; the value it replaces becomes the
+  // previous one. Answers an acknowledgement, without the value (a write may
+  // be held without read). Rejects with the server's refusal.
+  restoreEntry?(scope: MemoryScope, scopeId: string, key: string): Promise<MemoryRestoreAck>;
   // Per-(provider, model, dimension) embedding row counts for a scope. REJECTS
   // (the runtime 503s) when the store has no vector support / no embedder
   // configured; the console catches that and renders a "not configured" hint
@@ -402,6 +410,27 @@ export function useMemoryData(): MemoryDataLayer {
 // does not expose them — so the capability lives on exactly the path that can honestly
 // provide it, rather than being faked everywhere and failing at runtime on two paths
 // out of three.
+// MemoryPreviousEntry is a key's previous value as GET …?previous=true answers
+// it. Declared here: the published @loomcycle/client predates it.
+export interface MemoryPreviousEntry {
+  scope: string;
+  scope_id: string;
+  entry: MemoryEntryResponse["entry"];
+  replaced_at: string;
+  deleted: boolean;
+}
+
+// MemoryRestoreAck is the restore route's answer. Declared here: the
+// published @loomcycle/client predates it.
+export interface MemoryRestoreAck {
+  scope: string;
+  scope_id: string;
+  key: string;
+  restored: boolean;
+  updated_at: string;
+  expires_at?: string;
+}
+
 export function dataLayerFromConnection(
   conn: ChangeFeedConnection,
   client: LoomcycleClient,
@@ -415,7 +444,61 @@ export function dataLayerFromConnection(
         ? fromClient.listEntries(scope, scopeId, opts)
         : listEntriesAfter(conn, scope, scopeId, { ...opts, after: opts.after }, browse?.tenant?.trim() || undefined),
     streamChanges: (family, opts) => tailChanges(conn, family, opts),
+    getPreviousEntry: async (scope, scopeId, key) => {
+      const params = new URLSearchParams();
+      const tenant = browse?.tenant?.trim();
+      if (tenant) params.set("tenant", tenant);
+      params.set("previous", "true");
+      try {
+        return await connectionRequest<MemoryPreviousEntry>(
+          conn,
+          "GET",
+          `/v1/_memory/scopes/${encodeURIComponent(scope)}/${encodeURIComponent(scopeId)}/keys/${encodeURIComponent(key)}?${params}`,
+        );
+      } catch (e) {
+        // None to restore is an answer, not a failure.
+        if (e instanceof LoomcycleError && e.status === 404) return null;
+        throw e;
+      }
+    },
+    restoreEntry: (scope, scopeId, key) => {
+      const tenant = browse?.tenant?.trim();
+      const qs = tenant ? `?${new URLSearchParams({ tenant })}` : "";
+      return connectionRequest<MemoryRestoreAck>(
+        conn,
+        "POST",
+        `/v1/_memory/scopes/${encodeURIComponent(scope)}/${encodeURIComponent(scopeId)}/restore/${encodeURIComponent(key)}${qs}`,
+      );
+    },
   };
+}
+
+// connectionRequest sends one JSON request on the connection, with the
+// client's headers and error message (as listEntriesAfter does), for the
+// routes the published client does not have yet.
+async function connectionRequest<T>(conn: ChangeFeedConnection, method: string, path: string): Promise<T> {
+  const headers: Record<string, string> = { Accept: "application/json" };
+  if (conn.token) headers.Authorization = `Bearer ${conn.token}`;
+  const init: RequestInit = { method, headers };
+  if (method === "POST") {
+    headers["Content-Type"] = "application/json";
+    init.body = "{}";
+  }
+  const doFetch = conn.fetch ?? ((i: RequestInfo | URL, x?: RequestInit) => fetch(i, x));
+  const resp = await doFetch(conn.baseUrl + path, init);
+  if (!resp.ok) {
+    let body = "";
+    try {
+      body = await resp.text();
+    } catch {
+      // the body could not be read; the status still says what failed
+    }
+    throw new LoomcycleError(body.trim() ? body.slice(0, 1024) : `${resp.status} ${resp.statusText}`.trim(), {
+      status: resp.status,
+      bodyText: body.slice(0, 1024),
+    });
+  }
+  return (await resp.json()) as T;
 }
 
 // listEntriesAfter is the key listing with the `after` cursor, requested
