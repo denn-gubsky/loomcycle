@@ -18,7 +18,8 @@ import (
 // The runtime's notices on a workspace's _runtime channel (RFC HL §4, plan
 // B14). exited and a restarted worker's lost come from the worker over its
 // link (the notice call); lost when the row is marked lost from the
-// workspace's lifecycle (NoticeLost); throttled from the handler itself when
+// workspace's lifecycle (NoticeLost), and ready when it is back
+// (NoticeReady); throttled from the handler itself when
 // it refuses an application's publish over a bound. Each is published only
 // beside a declaration: a workspace without one has no _runtime channel.
 
@@ -32,6 +33,14 @@ const throttleEvery = time.Minute
 // published.
 func (h *Handler) NoticeLost(ctx context.Context, row store.WorkspaceRow) error {
 	return h.notice(ctx, row, wsspec.LostNotice{Notice: wsspec.NoticeLost})
+}
+
+// NoticeReady publishes ready on the workspace's _runtime channel: its row
+// went from lost back to ready at its worker's attach (a compare-and-set, so
+// one replica of several does this). A workspace without a declaration has
+// no such channel, and nothing is published.
+func (h *Handler) NoticeReady(ctx context.Context, row store.WorkspaceRow) error {
+	return h.notice(ctx, row, wsspec.ReadyNotice{Notice: wsspec.NoticeReady})
 }
 
 // notice writes v on row's _runtime channel as the runtime, under the

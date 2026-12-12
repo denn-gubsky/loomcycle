@@ -218,6 +218,16 @@ type LostNotifier func(ctx context.Context, r store.WorkspaceRow) error
 // when never set, no one is told.
 func (m *Manager) SetLostNotifier(fn LostNotifier) { m.lostNotice.Store(&fn) }
 
+// ReadyNotifier publishes ready on a workspace's _runtime channel: its row
+// was just put back in service from lost. It publishes nothing for a
+// workspace without a declaration.
+type ReadyNotifier func(ctx context.Context, r store.WorkspaceRow) error
+
+// SetReadyNotifier sets what tells a linked workspace's run that its worker
+// came back with it. Boot wiring, beside SetLostNotifier; until set, no one
+// is told on the channel (the run's workspace_ready event is told apart).
+func (m *Manager) SetReadyNotifier(fn ReadyNotifier) { m.readyNotice.Store(&fn) }
+
 // markedLost follows the compare-and-set that marked r lost, here (MarkLost)
 // or at its worker's attach (dispatch's markAbsentLost): the one caller whose
 // set won, so of several replicas only one closes the pages and publishes

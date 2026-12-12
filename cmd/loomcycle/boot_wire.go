@@ -473,6 +473,7 @@ func (b *boot) wireWorkspaceLink() {
 	})
 	// A linked workspace marked lost tells its run on _runtime (RFC HL §4).
 	b.workspaces.SetLostNotifier(h.NoticeLost)
+	b.workspaces.SetReadyNotifier(h.NoticeReady)
 }
 
 // loadMCPRegistry loads the stored MCP server defs into the dynamic
