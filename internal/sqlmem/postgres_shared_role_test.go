@@ -6,27 +6,61 @@ import (
 	"errors"
 	"os"
 	"testing"
-	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 )
 
 // A role two deployments both recorded (taken over before the ownership
-// record existed, RFC HY ruling 6) is still in use in the other database. Its
-// record in this database proves nothing then: each side must see the other's
-// use (objects that depend on the role there, or a session there) and refuse.
+// record existed, RFC HY ruling 6) owns objects in the other deployment's
+// database: the tables its agent and Document tool created there. Its record
+// in this database proves nothing then, and each side refuses it. Only owner
+// dependencies count: a grant to the role, or a session of it, can come from
+// someone with no claim on the role, and must not veto this deployment's own.
 
-// TestPostgres_RoleUsedInAnotherDatabaseIsRefusedOnBothSides: both
-// deployments recorded the role and granted it their schema. Neither may
-// provision it any more, and neither's drop may remove it.
-func TestPostgres_RoleUsedInAnotherDatabaseIsRefusedOnBothSides(t *testing.T) {
+// openAs opens a pool on database dbName of the cluster behind base, as user.
+func openAs(t *testing.T, base *pgx.ConnConfig, dbName, user, password string) *sql.DB {
+	t.Helper()
+	cfg := base.Copy()
+	cfg.Database = dbName
+	cfg.User = user
+	cfg.Password = password
+	connStr := stdlib.RegisterConnConfig(cfg)
+	db, err := sql.Open("pgx", connStr)
+	if err != nil {
+		stdlib.UnregisterConnConfig(connStr)
+		t.Fatalf("open %s on %s: %v", user, dbName, err)
+	}
+	t.Cleanup(func() {
+		_ = db.Close()
+		stdlib.UnregisterConnConfig(connStr)
+	})
+	return db
+}
+
+// rebootFirst boots the first deployment again, so its next touch of a scope
+// provisions (and so runs the ownership check).
+func rebootFirst(t *testing.T) *Manager {
+	t.Helper()
+	m, err := NewPostgres(context.Background(), Config{PgDSN: os.Getenv("LOOMCYCLE_TEST_SQLMEM_PG_DSN"), StatementTimeoutMS: 30000, MaxRows: 100})
+	if err != nil {
+		t.Fatalf("first deployment reboot: %v", err)
+	}
+	t.Cleanup(func() { _ = m.Close() })
+	return m
+}
+
+// TestPostgres_RoleOwningObjectsInAnotherDatabaseIsRefusedOnBothSides: both
+// deployments recorded the role, and it owns a table in each database. Neither
+// may provision it any more, and neither's drop may remove it.
+func TestPostgres_RoleOwningObjectsInAnotherDatabaseIsRefusedOnBothSides(t *testing.T) {
 	key := agentKey("default", "taken-over")
-	_, raw, _ := firstDeployment(t, key)
+	_, raw, bA := firstDeployment(t, key)
 	schema, role, err := pgScopeNames(key)
 	if err != nil {
 		t.Fatal(err)
 	}
-	dsn, _, second := pgScratchDB(t)
+	dsn, name, second := pgScratchDB(t)
 	ctx := context.Background()
 
 	mB, err := NewPostgres(ctx, Config{PgDSN: dsn, StatementTimeoutMS: 30000, MaxRows: 100})
@@ -35,7 +69,7 @@ func TestPostgres_RoleUsedInAnotherDatabaseIsRefusedOnBothSides(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = mB.Close() })
 	// What a takeover from before the record left in the second database: the
-	// role recorded as its own, its schema granted to the role.
+	// role recorded as its own, its schema granted to it, a table it created.
 	for _, s := range []string{
 		`CREATE SCHEMA ` + q(schema),
 		`GRANT USAGE, CREATE ON SCHEMA ` + q(schema) + ` TO ` + q(role),
@@ -45,18 +79,18 @@ func TestPostgres_RoleUsedInAnotherDatabaseIsRefusedOnBothSides(t *testing.T) {
 			t.Fatalf("set up the taken-over role: %v", err)
 		}
 	}
+	asRole := openAs(t, bA.baseCfg, name, role, bA.derivePassword(role))
+	if _, err := asRole.ExecContext(ctx, `CREATE TABLE `+q(schema)+`.theirs (x INT)`); err != nil {
+		t.Fatalf("the role's table in the second database: %v", err)
+	}
+	_ = asRole.Close()
 	cfgBefore := roleConfig(t, raw, role)
 
-	// The first deployment, booted again (its first touch provisions).
-	mA2, err := NewPostgres(ctx, Config{PgDSN: os.Getenv("LOOMCYCLE_TEST_SQLMEM_PG_DSN"), StatementTimeoutMS: 30000, MaxRows: 100})
-	if err != nil {
-		t.Fatalf("first deployment reboot: %v", err)
-	}
-	t.Cleanup(func() { _ = mA2.Close() })
+	mA2 := rebootFirst(t)
 	if _, err := mA2.Query(ctx, key, "SELECT 1", nil); !errors.Is(err, ErrScopeRoleNotOwned) {
 		t.Errorf("first deployment's op on the shared role: err = %v; want ErrScopeRoleNotOwned", err)
 	}
-	if _, err := mB.Exec(ctx, key, "CREATE TABLE theirs (x INT)", nil, 0); !errors.Is(err, ErrScopeRoleNotOwned) {
+	if _, err := mB.Exec(ctx, key, "CREATE TABLE more (x INT)", nil, 0); !errors.Is(err, ErrScopeRoleNotOwned) {
 		t.Errorf("second deployment's op on the shared role: err = %v; want ErrScopeRoleNotOwned", err)
 	}
 	if got := roleConfig(t, raw, role); got != cfgBefore {
@@ -72,11 +106,43 @@ func TestPostgres_RoleUsedInAnotherDatabaseIsRefusedOnBothSides(t *testing.T) {
 	}
 }
 
-// TestPostgres_RoleWithASessionOnAnotherDatabaseIsRefused: the role depends on
-// nothing in another database, but a session of it is open there. That is
-// another deployment using it, and provisioning refuses; once the session is
-// gone, this deployment's own role is served again (no lasting false refusal).
-func TestPostgres_RoleWithASessionOnAnotherDatabaseIsRefused(t *testing.T) {
+// TestPostgres_GrantToTheRoleInAnotherDatabaseDoesNotVetoIt: an unrelated
+// user of another database on the cluster grants our scope role a privilege on
+// its own table. That writes a dependency on the role there, but proves
+// nothing: anyone may grant to any role. Our deployment keeps its role.
+func TestPostgres_GrantToTheRoleInAnotherDatabaseDoesNotVetoIt(t *testing.T) {
+	key := agentKey("default", "granted-elsewhere")
+	_, _, bA := firstDeployment(t, key)
+	_, role, err := pgScopeNames(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, pw := pgSecondAdmin(t)
+	_, name, second := pgScratchDB(t)
+	ctx := context.Background()
+	if _, err := second.ExecContext(ctx, `GRANT CREATE ON SCHEMA public TO `+q(user)); err != nil {
+		t.Fatalf("let the outsider create in the other database: %v", err)
+	}
+	outsider := openAs(t, bA.baseCfg, name, user, pw)
+	for _, s := range []string{
+		`CREATE TABLE public.outsider_t (x INT)`,
+		`GRANT SELECT ON public.outsider_t TO ` + q(role),
+	} {
+		if _, err := outsider.ExecContext(ctx, s); err != nil {
+			t.Fatalf("outsider: %v", err)
+		}
+	}
+
+	mA2 := rebootFirst(t)
+	if _, err := mA2.Query(ctx, key, "SELECT 1", nil); err != nil {
+		t.Errorf("an outsider's grant to the role vetoed this deployment's own scope: %v", err)
+	}
+}
+
+// TestPostgres_SessionOnAnotherDatabaseDoesNotVetoTheRole: a session of the
+// scope role on another database is a weak, transient signal (logged, not
+// refused); the ownership record decides.
+func TestPostgres_SessionOnAnotherDatabaseDoesNotVetoTheRole(t *testing.T) {
 	key := agentKey("default", "session-elsewhere")
 	_, _, bA := firstDeployment(t, key)
 	_, role, err := pgScopeNames(key)
@@ -86,44 +152,15 @@ func TestPostgres_RoleWithASessionOnAnotherDatabaseIsRefused(t *testing.T) {
 	_, name, _ := pgScratchDB(t)
 	ctx := context.Background()
 
-	// A session of the scope role on the other database (PUBLIC may connect).
-	scfg := bA.baseCfg.Copy()
-	scfg.Database = name
-	scfg.User = role
-	scfg.Password = bA.derivePassword(role)
-	connStr := stdlib.RegisterConnConfig(scfg)
-	defer stdlib.UnregisterConnConfig(connStr)
-	other, err := sql.Open("pgx", connStr)
-	if err != nil {
-		t.Fatalf("open other-database session: %v", err)
-	}
+	other := openAs(t, bA.baseCfg, name, role, bA.derivePassword(role))
 	conn, err := other.Conn(ctx)
 	if err != nil {
-		_ = other.Close()
 		t.Fatalf("connect as the scope role to the other database: %v", err)
 	}
+	defer func() { _ = conn.Close() }()
 
-	mA2, err := NewPostgres(ctx, Config{PgDSN: os.Getenv("LOOMCYCLE_TEST_SQLMEM_PG_DSN"), StatementTimeoutMS: 30000, MaxRows: 100})
-	if err != nil {
-		t.Fatalf("first deployment reboot: %v", err)
-	}
-	t.Cleanup(func() { _ = mA2.Close() })
-	if _, err := mA2.Query(ctx, key, "SELECT 1", nil); !errors.Is(err, ErrScopeRoleNotOwned) {
-		t.Errorf("op while the role has a session on another database: err = %v; want ErrScopeRoleNotOwned", err)
-	}
-
-	_ = conn.Close()
-	_ = other.Close()
-	// A backend leaves pg_stat_activity shortly after its client goes.
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		_, err := mA2.Query(ctx, key, "SELECT 1", nil)
-		if err == nil {
-			break
-		}
-		if !errors.Is(err, ErrScopeRoleNotOwned) || time.Now().After(deadline) {
-			t.Fatalf("op after the other session closed: %v", err)
-		}
-		time.Sleep(100 * time.Millisecond)
+	mA2 := rebootFirst(t)
+	if _, err := mA2.Query(ctx, key, "SELECT 1", nil); err != nil {
+		t.Errorf("a session on another database vetoed this deployment's own scope: %v", err)
 	}
 }
