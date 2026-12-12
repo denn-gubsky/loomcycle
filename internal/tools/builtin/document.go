@@ -162,6 +162,11 @@ type Document struct {
 	// copied documents there to prove the copy is taken again. Nil in production.
 	duringReleaseCopy func()
 
+	// afterReleaseBodyRead, when set, runs after each body a document release's copy
+	// reads. A test counts them to prove the byte limit stops the read early. Nil in
+	// production.
+	afterReleaseBodyRead func()
+
 	// afterReleaseBatch, when set, runs after each batch of a release's entries is
 	// written; an error stops the release there. A test cuts a copy off with it to prove
 	// an incomplete release is never listed. Nil in production.

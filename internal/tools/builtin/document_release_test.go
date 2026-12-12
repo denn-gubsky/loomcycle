@@ -390,6 +390,66 @@ func TestDocumentRelease_TheOntologyIsRefused(t *testing.T) {
 	}
 }
 
+// TestDocumentRelease_DeleteNeedsWriteAtTheRootPath: a caller who may read a release
+// but not write (or delete) under its root path may not delete it, whatever its grant.
+func TestDocumentRelease_DeleteNeedsWriteAtTheRootPath(t *testing.T) {
+	for _, verb := range []string{"write", "delete"} {
+		t.Run(verb, func(t *testing.T) {
+			d, base, _ := documentFixture(t)
+			open := releaseGranted(tenantDocCtx(base, nil))
+			seedACLDocs(t, d, open)
+			rel := takeDocRelease(t, d, open, `{"op":"take_release","scope":"tenant","under_path":"/kb/public","name":"v1"}`)
+			deny := aclSet(t, authz.Rule{Effect: authz.Deny, Actions: []string{verb}, Resources: []string{"document:tenant:/kb/**"}})
+			ctx := releaseGranted(tenantDocCtx(base, deny))
+			if got := releasesListed(t, d, ctx, `{"op":"list_releases","scope":"tenant"}`); len(got) != 1 {
+				t.Fatalf("the reader must still read the release: %v", got)
+			}
+			if _, r := docExec(t, d, ctx, `{"op":"delete_release","scope":"tenant","id":"`+rel.ID+`"}`); !r.IsError {
+				t.Fatalf("delete_release without %s under the root path was allowed", verb)
+			}
+			if got := releasesListed(t, d, open, `{"op":"list_releases","scope":"tenant"}`); len(got) != 1 {
+				t.Errorf("a refused delete removed the release: %v", got)
+			}
+		})
+	}
+}
+
+// TestDocumentRelease_ByteLimitStopsTheReadEarly: the byte limit is enforced while the
+// set is read, not after it is all in memory: bodies past the limit are never read, and
+// an image over the limit is refused before any body is read.
+func TestDocumentRelease_ByteLimitStopsTheReadEarly(t *testing.T) {
+	d, base, _ := documentFixture(t)
+	ctx := releaseGranted(base)
+	doc := copyExec(t, d, ctx, `{"op":"create_document","scope":"user","title":"Big","path":"/big/doc"}`)
+	docID := asStr(doc["document_id"])
+	for i := 0; i < 6; i++ {
+		copyExec(t, d, ctx, `{"op":"create_chunk","scope":"user","document_id":"`+docID+`","title":"part","body":"`+strings.Repeat("x", 5000)+`"}`)
+	}
+	reads := 0
+	d.afterReleaseBodyRead = func() { reads++ }
+	limit := int64(12000)
+	d.Cfg = &config.Config{}
+	d.Cfg.Storage.DocumentReleases = config.DocumentReleaseLimits{MaxBytes: &limit}
+	_, r := docExec(t, d, ctx, `{"op":"take_release","scope":"user","under_path":"/big","name":"v1"}`)
+	if !r.IsError || !strings.Contains(r.Text, "max_bytes") {
+		t.Fatalf("over the byte limit: %s", r.Text)
+	}
+	if reads == 0 || reads >= 7 {
+		t.Errorf("read %d of 7 bodies; the read must stop once the limit is passed", reads)
+	}
+
+	img := copyExec(t, d, ctx, `{"op":"create_chunk","scope":"user","document_id":"`+docID+`","title":"Image"}`)
+	copyExec(t, d, ctx, `{"op":"set_asset","scope":"user","id":"`+asStr(img["id"])+`","media_type":"image/png","data":"`+base64.StdEncoding.EncodeToString(make([]byte, 20000))+`"}`)
+	reads = 0
+	_, r = docExec(t, d, ctx, `{"op":"take_release","scope":"user","under_path":"/big","name":"v2"}`)
+	if !r.IsError || !strings.Contains(r.Text, "max_bytes") {
+		t.Fatalf("an image over the byte limit: %s", r.Text)
+	}
+	if reads != 0 {
+		t.Errorf("read %d bodies though the images alone pass the limit", reads)
+	}
+}
+
 // TestDocumentRelease_LeaseNameFitsTheLeaseGrammar: the root's lease is a valid
 // document lease name whatever the root path, and differs per scope and root.
 func TestDocumentRelease_LeaseNameFitsTheLeaseGrammar(t *testing.T) {

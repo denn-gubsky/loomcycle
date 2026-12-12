@@ -239,9 +239,17 @@ func (d *Document) takeRelease(ctx context.Context, key sqlmem.ScopeKey, mscope 
 			"Releases are never pruned on their own: delete one you no longer need with op=delete_release, or ask an operator to raise the limit."), nil
 	}
 
+	overBytes := func(n int64) tools.Result {
+		return errBusiness(fmt.Sprintf("%s: the release would record over %d bytes, past the operator's limit of %d (storage.document_releases.max_bytes)", op, n, limits.Bytes()),
+			"Take a release of a narrower set, or ask an operator to raise the limit.")
+	}
 	var cp *docReleaseCopy
 	for attempt := 0; ; attempt++ {
-		c, moved, err := d.copyForDocumentRelease(ctx, key, mscope, ids)
+		c, moved, err := d.copyForDocumentRelease(ctx, key, mscope, ids, limits.Bytes())
+		var big *errReleaseTooLarge
+		if errors.As(err, &big) {
+			return overBytes(big.bytes), nil
+		}
 		if err != nil {
 			return errFrom(op+": "+err.Error(), err), nil
 		}
@@ -255,8 +263,7 @@ func (d *Document) takeRelease(ctx context.Context, key sqlmem.ScopeKey, mscope 
 		}
 	}
 	if cp.bytes > limits.Bytes() {
-		return errBusiness(fmt.Sprintf("%s: the release would record %d bytes, over the operator's limit of %d (storage.document_releases.max_bytes)", op, cp.bytes, limits.Bytes()),
-			"Take a release of a narrower set, or ask an operator to raise the limit."), nil
+		return overBytes(cp.bytes), nil
 	}
 	sel := releaseSelection{UnderPath: "", DocumentIDs: in.DocumentIDs}
 	if strings.TrimSpace(in.UnderPath) != "" {
@@ -395,6 +402,14 @@ type docReleaseCopy struct {
 	bytes                       int64
 }
 
+// errReleaseTooLarge: the copy passed the operator's byte limit and stopped reading;
+// bytes is what it had counted when it stopped.
+type errReleaseTooLarge struct{ bytes int64 }
+
+func (e *errReleaseTooLarge) Error() string {
+	return fmt.Sprintf("the release would record over %d bytes", e.bytes)
+}
+
 // releaseSQLState is the set's SQL side read once: every recorded row but the image
 // bytes, and the fingerprint of all of it.
 type releaseSQLState struct {
@@ -419,10 +434,35 @@ type releaseSQLState struct {
 // (setAssetDescription) changes chunk_assets without one. Statements and their
 // evidence (maintain_statement's verify, stale and relocate) and the Path names change
 // no chunk either, so they are hashed whole as well.
-func (d *Document) copyForDocumentRelease(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, ids []string) (*docReleaseCopy, bool, error) {
+//
+// THE BYTE LIMIT is enforced while reading, never after the whole set is in memory:
+// the rows already read and the images' stored sizes (one SQL sum, no bytes read) are
+// counted first, and each body as it is read; past maxBytes the read stops with
+// errReleaseTooLarge. Bodies live in the Memory plane and have no stored size, so
+// they are counted as they come.
+func (d *Document) copyForDocumentRelease(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, ids []string, maxBytes int64) (*docReleaseCopy, bool, error) {
 	before, err := d.readReleaseSQLState(ctx, key, ids)
 	if err != nil {
 		return nil, false, err
+	}
+	var total int64
+	for _, r := range before.rows {
+		total += int64(len(r.json))
+	}
+	for _, e := range before.edges {
+		total += int64(len(e.row) + len(e.evidence) + len(e.extTitle))
+	}
+	for _, batch := range batchesOf(before.chunkIDs, copyBatch) {
+		res, err := d.query(ctx, key, `SELECT coalesce(sum(size), 0) FROM chunk_assets WHERE chunk_id IN (`+placeholders(len(batch))+`)`, anySlice(batch)...)
+		if err != nil {
+			return nil, false, fmt.Errorf("chunk_assets: %w", err)
+		}
+		if len(res.Rows) == 1 {
+			total += asInt64Val(res.Rows[0][0])
+		}
+	}
+	if total > maxBytes {
+		return nil, false, &errReleaseTooLarge{bytes: total}
 	}
 	cp := &docReleaseCopy{rows: before.rows, edges: before.edges, bodies: map[string]releaseBody{},
 		assets: map[string]releaseAsset{}, fingerprint: before.fingerprint, chunks: len(before.chunkIDs)}
@@ -432,6 +472,12 @@ func (d *Document) copyForDocumentRelease(ctx context.Context, key sqlmem.ScopeK
 		b, err := d.readBody(ctx, mscope, key, id)
 		if err != nil {
 			return nil, false, fmt.Errorf("read the body of %s: %w", id, err)
+		}
+		if d.afterReleaseBodyRead != nil {
+			d.afterReleaseBodyRead()
+		}
+		if total += int64(len(b.Body) + len(b.Fields)); total > maxBytes {
+			return nil, false, &errReleaseTooLarge{bytes: total}
 		}
 		sha := releaseBodySHA(b.Body, string(b.Fields))
 		bodySHA[id] = sha
@@ -1026,6 +1072,16 @@ func (d *Document) deleteRelease(ctx context.Context, key sqlmem.ScopeKey, in do
 	}
 	if refused != nil {
 		return *refused, nil
+	}
+	// Removing a record filed under the root asks what filing it asked (write) and what
+	// removing a document there asks (delete), off-run and in a run alike: reading a
+	// release is not leave to remove it.
+	if acl := d.newDocACL(ctx, key); acl != nil {
+		for _, verb := range []string{"write", "delete"} {
+			if r := acl.path(ctx, op, verb, rel.RootPath); r != nil {
+				return *r, nil
+			}
+		}
 	}
 	held, err := d.holdReleaseLock(ctx, key, "document_release_store", "", documentReleaseStoreLease,
 		errDocumentReleaseBusy, errDocumentReleaseLeaseLost)
