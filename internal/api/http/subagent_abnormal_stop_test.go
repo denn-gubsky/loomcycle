@@ -25,7 +25,9 @@ import (
 
 // abnormalStops are the stop reasons treated as an unfinished answer, beside
 // max_tokens.
-var abnormalStops = []string{"refusal", "model_context_window_exceeded", "content_filter"}
+var abnormalStops = []string{"refusal", "model_context_window_exceeded", "content_filter",
+	// Gemini's (gemini.mapStopReason), one of each kind of hint.
+	"safety", "recitation", "other", "malformed_function_call", "pup_limited_disabled"}
 
 // abnormalStopProvider ends every child's turn with the stop reason its
 // system prompt names ("stop with <reason>"), after a little text.

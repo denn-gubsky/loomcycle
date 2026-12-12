@@ -378,14 +378,67 @@ func (e *ChildCutError) Reason() string {
 // UnfinishedStop reports whether a run that ended without an error on
 // stopReason ended with its answer unfinished: cut at the output limit, or
 // stopped by the provider (a refusal, a full context window, a content
-// filter). Its parent is told it was cancelled. Any other stop — a normal
-// end, or a value a driver passes through unmapped — is left as it was.
+// filter, or one of Gemini's finish reasons other than a natural stop). Its
+// parent is told it was cancelled. Any other stop — a normal end, or a value
+// a driver passes through unmapped — is left as it was.
 func UnfinishedStop(stopReason string) bool {
+	_, _, ok := unfinishedStop(stopReason)
+	return ok
+}
+
+// unfinishedStop is what the parent is told of each UnfinishedStop: why the
+// answer ended, and what to do about it. The Gemini names are the driver's
+// lower-cased finishReason values (providers/gemini mapStopReason).
+func unfinishedStop(stopReason string) (why, hint string, ok bool) {
 	switch stopReason {
-	case ChildStatusMaxTokens, "refusal", "model_context_window_exceeded", "content_filter":
-		return true
+	case ChildStatusMaxTokens:
+		return "its answer was cut at the model's output limit", "Ask it for a shorter answer, split the task into parts, or give it to an agent with a larger max_tokens", true
+	case "refusal":
+		return "the model refused to answer", "Rephrase the task, or give it to another agent", true
+	case "model_context_window_exceeded":
+		return "its context window was full", "Give it a smaller task or less input, or an agent with compaction on", true
+	case "content_filter":
+		return "the provider's content filter stopped its answer", "Rephrase the task, or give it to another agent", true
+	case "safety":
+		return "the provider's safety filter stopped its answer", "Rephrase the task, or give it to another agent", true
+	case "blocklist":
+		return "the provider stopped its answer on a blocked term", "Rephrase the task, or give it to another agent", true
+	case "prohibited_content":
+		return "the provider stopped its answer as prohibited content", "Rephrase the task, or give it to another agent", true
+	case "spii":
+		return "the provider stopped its answer as sensitive personal data", "Leave personal data out of the task, or give it to another agent", true
+	case "image_safety":
+		return "the provider's safety filter stopped its image", "Rephrase the task, or give it to another agent", true
+	case "image_prohibited_content":
+		return "the provider stopped its image as prohibited content", "Rephrase the task, or give it to another agent", true
+	case "escalation":
+		return "the provider filtered the request by an escalation rule", "Rephrase the task, or give it to another agent", true
+	case "pup_limited_disabled":
+		return "the provider account is limited for policy violations", "Tell an operator; retrying will not help", true
+	case "recitation":
+		return "the provider stopped its answer as recited material", "Ask for an answer in its own words", true
+	case "image_recitation":
+		return "the provider stopped its image as recited material", "Ask for different output", true
+	case "language":
+		return "the provider stopped its answer for an unsupported language", "Ask for the answer in a supported language", true
+	case "malformed_function_call":
+		return "the model made a malformed tool call", "Retry, simplify the task, or give it to another agent", true
+	case "unexpected_tool_call":
+		return "the model called a tool it was not given", "Retry, or give it to another agent", true
+	case "too_many_tool_calls":
+		return "the model called too many tools in a row", "Simplify the task, or split it into parts", true
+	case "missing_thought_signature":
+		return "the provider refused the request for a missing thought signature", "Retry; if it repeats, tell an operator", true
+	case "malformed_response":
+		return "the provider returned a malformed response", "Retry, or give it to another agent", true
+	case "other":
+		return "the provider stopped its answer for an unstated reason", "Retry, or give it to another agent", true
+	case "image_other":
+		return "the provider stopped its image for an unstated reason", "Retry, or give it to another agent", true
+	case "no_image":
+		return "the model produced no image where one was expected", "Retry, or give it to another agent", true
 	}
-	return false
+	return "", "", false
 }
 
 // ChildCutMessage is what the caller is told about a child whose answer was
@@ -398,14 +451,9 @@ func ChildCutMessage(name, runID string) string {
 // ChildStopMessage is what the caller is told about a child that ended on an
 // UnfinishedStop, naming that stop reason and what to do about it.
 func ChildStopMessage(name, runID, stopReason string) string {
-	why, hint := "its answer was cut at the model's output limit", "Ask it for a shorter answer, split the task into parts, or give it to an agent with a larger max_tokens"
-	switch stopReason {
-	case "refusal":
-		why, hint = "the model refused to answer", "Rephrase the task, or give it to another agent"
-	case "model_context_window_exceeded":
-		why, hint = "its context window was full", "Give it a smaller task or less input, or an agent with compaction on"
-	case "content_filter":
-		why, hint = "the provider's content filter stopped its answer", "Rephrase the task, or give it to another agent"
+	why, hint, ok := unfinishedStop(stopReason)
+	if !ok {
+		why, hint = "the provider stopped its answer", "Retry, or give it to another agent"
 	}
 	msg := fmt.Sprintf("sub-agent %q was cancelled: %s (stop_reason=%s), so its answer is incomplete or empty", name, why, stopReason)
 	if stopReason == ChildStatusMaxTokens {
@@ -900,7 +948,7 @@ const agentInputSchema = `{
 
 const agentDescription = `Spawn or drive named sub-agents, each with its own tool allowlist (your tool set does not transfer). ` +
 	`Stateless ops: 'spawn' (default; one child, return its final text) and 'parallel_spawn' (N children concurrently, JSON envelope with per-child ok/output/error and the child's run_id) — best when you describe the whole task up front. ` +
-	`A child whose answer was cut at the model's output limit, or that the provider stopped on refusal, model_context_window_exceeded or content_filter, is reported cancelled with its stop_reason and what it wrote, never as a finished answer. ` +
+	`A child whose answer was cut at the model's output limit, or that the provider stopped on refusal, model_context_window_exceeded, content_filter or a Gemini finish reason such as safety, is reported cancelled with its stop_reason and what it wrote, never as a finished answer. ` +
 	`With mode "poll" both return child_run_ids at once and the children work in the background while you continue; 'poll' reads their results (wait "any"/"all" to block for them) and 'cancel' with child_run_ids ends them. You are told when one finishes, and your run waits for any still running when you end your turn. ` +
 	`Resident ops (stateful): 'open' starts a persistent sub-agent and returns a child_run_id with its first turn's output; 'send' gives it the next instruction and returns that turn's output (on both, optional timeout_ms bounds the wait — a long turn returns state "running" + partial output); 'poll' checks a running child without new input; 'cancel' stops a child's current turn (it stays alive); 'close' shuts it down. Use these when the child must keep state between steps — a warm sandbox container, a REPL, a multi-turn analysis — instead of re-spawning and re-threading state by hand. Close what you open. ` +
 	`See Context.help(topic="fan-out-patterns") for spawn vs parallel_spawn vs Channel.publish, and Context.help(topic="resident-sub-agents") for the open/send/close lifecycle.`

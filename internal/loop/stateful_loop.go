@@ -23,6 +23,10 @@ type statefulLoop struct {
 	opts      RunOptions
 	emit      func(providers.Event)
 	toolSpecs []providers.ToolSpec
+	// lastStop is the stop reason of the last model call, told to
+	// RunOptions.OnTurnEnd when a turn parks: a turn whose answer is prose the
+	// provider cut (taken as the answer once the retries are spent) ends on it.
+	lastStop string
 
 	// What the run's Context tool returns is kept across steps (see contextMemo).
 	helpTool string
@@ -361,6 +365,7 @@ func (r *statefulLoop) callUntilAccepted(ctx context.Context, iter int) (*emitSt
 			return nil, ex
 		}
 		call, err := r.callModel(ctx, req)
+		r.lastStop = call.stop
 		input := call.input
 		switch ex := r.callFault(ctx, iter, err); ex.ctl {
 		case loopNext:
@@ -816,6 +821,9 @@ func (r *statefulLoop) endTurn(ctx context.Context, iter int, es *emitStateOut) 
 		// interactiveAtBoundary (not the static flag) so a run promoted or
 		// demoted mid-flight is honoured, exactly as the append loop does.
 		if r.opts.interactiveAtBoundary(ctx) && r.opts.SteerQueue != nil {
+			if r.opts.OnTurnEnd != nil {
+				r.opts.OnTurnEnd(r.lastStop)
+			}
 			next, resumed := parkForStatefulTurn(ctx, &r.opts, iter, r.emit)
 			if resumed {
 				r.obs, r.task = next, next
