@@ -981,7 +981,7 @@ func (d *Document) listReleases(ctx context.Context, key sqlmem.ScopeKey, in doc
 	}); err != nil {
 		return errFrom(op+": "+err.Error(), err), nil
 	}
-	out := make([]DocumentRelease, 0, min(len(headers), limit))
+	out := []DocumentRelease{} // never nil: an empty list is [], not null
 	truncated := false
 	for _, rel := range headers {
 		ok, err := d.releaseReadable(ctx, key, acl, rel.ID)
