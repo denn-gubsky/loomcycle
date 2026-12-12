@@ -280,6 +280,8 @@ export interface RunConfigRecord {
   };
   interactive?: boolean;
   review?: boolean;
+  /** RFC IA: the run wakes from its park when a notify child ends. */
+  wake_on_child_end?: boolean;
   interruption?: { enabled?: boolean; kinds?: string[]; max_pending?: number };
   hosts?: Record<string, unknown>;
 }
@@ -1180,7 +1182,14 @@ export interface AgentEvent {
   awaiting_children?: { child_run_ids?: string[]; since_turn?: number };
   /** Payload on `event: children_note` — the note's text, as the model reads it,
    * and the background children it reports. */
-  children_note?: { text?: string; child_run_ids?: string[] };
+  children_note?: {
+    text?: string;
+    child_run_ids?: string[];
+    /** RFC IA: true when this note ended a park for the operator, because the
+     *  run was started with {@link RunOptions.wakeOnChildEnd}. Absent on a note
+     *  read at the top of an ordinary turn. */
+    wake?: boolean;
+  };
   /** Payload on `event: steer` (RFC AI) — the operator's drained turn. On a
    *  re-attach replay, `source` is `"replay"`. Nil on all other event types. */
   user_input?: { text?: string; source?: string; seen_at?: string };
@@ -1371,6 +1380,10 @@ export interface RunOverrideOptions {
    *  `false` releases a run that was started interactive. Omit to keep whatever
    *  the run has; a retune of anything else must not disturb this. */
   interactive?: boolean;
+  /** RFC IA — arm (`true`) or disarm (`false`) the wake of a parked interactive
+   *  run when a background child it started with notify ends. Applies from the
+   *  run's next park. Omit to keep whatever the run has. */
+  wakeOnChildEnd?: boolean;
 
   /** Hold the run for an operator's verdict each time its model finishes,
    *  instead of completing: {@link LoomcycleClient.reviewRun} approves it, or
@@ -1564,6 +1577,12 @@ export interface RunOptions extends RunOverrideOptions {
    *  {@link LoomcycleClient.streamRunByID}, and `cancelAgent` to end it.
    *  Higher-level: {@link LoomcycleClient.interactiveSession}. */
   interactive?: boolean;
+  /** RFC IA — with `interactive`: while the run is parked for its operator, a
+   *  background child it started with notify that ends starts a turn of its
+   *  own. That turn's first event is a `children_note` with `wake: true`. At
+   *  most 100 such turns (shared with channel wakes) between two operator
+   *  turns, and none over a hard token budget. Ignored without `interactive`. */
+  wakeOnChildEnd?: boolean;
   /** Opt-in observability: when true, the iterator emits client-
    *  synthesized `{ type: "_meta", meta_subtype: "stream_open" | "stream_close" }`
    *  events around the real event stream. `meta_reason` carries the
@@ -1843,6 +1862,8 @@ export interface ContinueOptions extends RunOverrideOptions {
   /** RFC AI — park this continuation at end_turn for operator steering. See
    *  {@link RunOptions.interactive}. */
   interactive?: boolean;
+  /** RFC IA — see {@link RunOptions.wakeOnChildEnd}. */
+  wakeOnChildEnd?: boolean;
   /** Opt-in observability: see {@link RunOptions.debug}. Same shape. */
   debug?: boolean;
   signal?: AbortSignal;
