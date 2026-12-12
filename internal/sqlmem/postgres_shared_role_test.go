@@ -1,10 +1,14 @@
 package sqlmem
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
+	"log/slog"
 	"os"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -162,5 +166,73 @@ func TestPostgres_SessionOnAnotherDatabaseDoesNotVetoTheRole(t *testing.T) {
 	mA2 := rebootFirst(t)
 	if _, err := mA2.Query(ctx, key, "SELECT 1", nil); err != nil {
 		t.Errorf("a session on another database vetoed this deployment's own scope: %v", err)
+	}
+}
+
+// lockedBuffer is a bytes.Buffer safe for the logger's concurrent writes.
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+// captureLog routes the default logger into a buffer for the test's length.
+// The package's tests do not run in parallel, so swapping the default is safe.
+func captureLog(t *testing.T) *lockedBuffer {
+	t.Helper()
+	buf := &lockedBuffer{}
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	return buf
+}
+
+// TestPostgres_SchemaGrantInAnotherDatabaseWarnsAndServes: another database
+// grants our scope role a schema named exactly like the scope's own, which is
+// what another deployment's provisioning would leave, and also what anyone who
+// reads the role's name in pg_roles can plant. It is logged as a warning and
+// the scope is served.
+func TestPostgres_SchemaGrantInAnotherDatabaseWarnsAndServes(t *testing.T) {
+	key := agentKey("default", "schema-granted-elsewhere")
+	_, _, bA := firstDeployment(t, key)
+	schema, role, err := pgScopeNames(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, pw := pgSecondAdmin(t)
+	_, name, second := pgScratchDB(t)
+	ctx := context.Background()
+	if _, err := second.ExecContext(ctx, `GRANT CREATE ON DATABASE `+q(name)+` TO `+q(user)); err != nil {
+		t.Fatalf("let the outsider create schemas: %v", err)
+	}
+	outsider := openAs(t, bA.baseCfg, name, user, pw)
+	for _, s := range []string{
+		`CREATE SCHEMA ` + q(schema),
+		`GRANT USAGE, CREATE ON SCHEMA ` + q(schema) + ` TO ` + q(role),
+	} {
+		if _, err := outsider.ExecContext(ctx, s); err != nil {
+			t.Fatalf("outsider: %v", err)
+		}
+	}
+
+	logs := captureLog(t)
+	mA2 := rebootFirst(t)
+	if _, err := mA2.Query(ctx, key, "SELECT 1", nil); err != nil {
+		t.Fatalf("a schema grant in another database vetoed this deployment's own scope: %v", err)
+	}
+	got := logs.String()
+	if !strings.Contains(got, "granted a schema in another database") || !strings.Contains(got, role) {
+		t.Errorf("no warning for the schema grant in another database; log:\n%s", got)
 	}
 }

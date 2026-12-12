@@ -513,8 +513,8 @@ is defense-in-depth):
 > (tables) in another database of the cluster. Both deployments then refuse the
 > scope, and the operator decides which one keeps the role. Only ownership
 > counts: anyone may grant a privilege to the role, so a grant elsewhere does
-> not refuse it. A session of the role on another database is logged as a
-> warning only.
+> not refuse it. A grant to the role on a schema in another database, and a
+> session of the role there, are logged as warnings only.
 > Give each deployment its own Postgres cluster. If two must share one, do not
 > let them share the SQL Memory admin role, and do not use a superuser as the
 > admin. A deployment on an older version still takes such a role over when

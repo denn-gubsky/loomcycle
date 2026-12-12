@@ -505,24 +505,41 @@ func (b *postgresBackend) runProvisionDDL(ctx context.Context, schema, role stri
 // OWNER TO) or a superuser. Anyone who owns an object may GRANT on it to any
 // role (deptype 'a') or name the role in a policy ('r'), so those rows would
 // let an unrelated user of the cluster veto this deployment's own role. A
-// session of the role on another database is reported, never refused on: it
-// is transient, and the record decides.
+// grant to the role on a schema in another database (what another
+// deployment's provisioning leaves before any table) and a session of the
+// role there are reported, never refused on: the record decides.
 
-// roleOwnership reports whether the role exists, whether this deployment
-// claims it (recorded under its current oid, or granted a privilege on schema
-// in this database: a role from before the record), whether it owns objects in
-// another database of the cluster (shared), and whether a session of it is
-// connected to another database (elsewhere, a warning only). Only a claimed
-// role that is not shared is this deployment's to change.
+// roleState is what the cluster says about a scope role (roleOwnership).
+type roleState struct {
+	exists bool
+	// owned: this deployment claims the role (recorded under its current oid,
+	// or granted a privilege on its schema in this database: a role from before
+	// the record).
+	owned bool
+	// shared: the role owns objects in another database of the cluster. Only a
+	// claimed role that is not shared is this deployment's to change.
+	shared bool
+	// sessionElsewhere and grantElsewhere are warnings only, as anyone may
+	// cause them: a session of the role on another database, and a grant to it
+	// on a schema in another database. Another deployment that provisioned the
+	// role leaves such a grant, but its schema's name is not readable from this
+	// database, so the grant alone cannot be told apart from an outsider's.
+	sessionElsewhere bool
+	grantElsewhere   bool
+}
+
+// roleOwnership reads the role's roleState; a role that does not exist reads
+// as the zero value.
 func roleOwnership(ctx context.Context, db interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
-}, schema, role string) (exists, owned, shared, elsewhere bool, err error) {
+}, schema, role string) (roleState, error) {
 	// pg_shdepend: refobjid is the role (refclassid pg_authid); dbid is the
 	// database of the dependent object (0 for a shared object, which
 	// provisioning never makes the role own). pg_stat_activity: datid and
 	// usesysid are readable without pg_read_all_stats; datid is null for a
 	// background process.
-	err = db.QueryRowContext(ctx,
+	st := roleState{exists: true}
+	err := db.QueryRowContext(ctx,
 		`WITH cur AS (SELECT oid FROM pg_catalog.pg_database WHERE datname = current_database())
 		 SELECT EXISTS (SELECT 1 FROM sqlmem_meta.scope_roles s
 		                 WHERE s.role_name = r.rolname AND s.role_oid = r.oid)
@@ -532,15 +549,20 @@ func roleOwnership(ctx context.Context, db interface {
 		                 WHERE d.refclassid = 'pg_catalog.pg_authid'::regclass AND d.refobjid = r.oid
 		                   AND d.deptype = 'o' AND d.dbid <> 0 AND d.dbid <> cur.oid),
 		        EXISTS (SELECT 1 FROM pg_catalog.pg_stat_activity a, cur
-		                 WHERE a.usesysid = r.oid AND a.datid IS NOT NULL AND a.datid <> cur.oid)
-		   FROM pg_catalog.pg_roles r WHERE r.rolname = $1`, role, schema).Scan(&owned, &shared, &elsewhere)
+		                 WHERE a.usesysid = r.oid AND a.datid IS NOT NULL AND a.datid <> cur.oid),
+		        EXISTS (SELECT 1 FROM pg_catalog.pg_shdepend d, cur
+		                 WHERE d.refclassid = 'pg_catalog.pg_authid'::regclass AND d.refobjid = r.oid
+		                   AND d.deptype = 'a' AND d.classid = 'pg_catalog.pg_namespace'::regclass
+		                   AND d.dbid <> 0 AND d.dbid <> cur.oid)
+		   FROM pg_catalog.pg_roles r WHERE r.rolname = $1`, role, schema).
+		Scan(&st.owned, &st.shared, &st.sessionElsewhere, &st.grantElsewhere)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, false, false, false, nil
+		return roleState{}, nil
 	}
 	if err != nil {
-		return false, false, false, false, err
+		return roleState{}, err
 	}
-	return true, owned, shared, elsewhere, nil
+	return st, nil
 }
 
 // recordRoleSQL records the role, under its current oid, as this deployment's.
@@ -568,25 +590,29 @@ func (b *postgresBackend) provisionTx(ctx context.Context, schema, role, pw stri
 	if _, err := tx.ExecContext(ctx, roleLockSQL, role); err != nil {
 		return err
 	}
-	exists, owned, shared, elsewhere, err := roleOwnership(ctx, tx, schema, role)
+	st, err := roleOwnership(ctx, tx, schema, role)
 	if err != nil {
 		return err
 	}
-	if exists && !owned {
+	if st.exists && !st.owned {
 		slog.ErrorContext(ctx, "sqlmem: a scope role on this Postgres cluster was created by another deployment; the scope is refused and the role left unchanged",
 			"role", role, "remedy", "give each deployment its own Postgres cluster")
 		return ErrScopeRoleNotOwned
 	}
-	if exists && shared {
+	if st.shared {
 		slog.ErrorContext(ctx, "sqlmem: a scope role this deployment recorded also owns objects in another database on this Postgres cluster; the scope is refused and the role left unchanged",
 			"role", role, "remedy", "decide which deployment keeps the role; give each deployment its own Postgres cluster")
 		return ErrScopeRoleNotOwned
 	}
-	if exists && elsewhere {
+	if st.sessionElsewhere {
 		slog.WarnContext(ctx, "sqlmem: a scope role has a session on another database on this Postgres cluster; this deployment's record decides, so the scope is served",
 			"role", role)
 	}
-	if !exists {
+	if st.grantElsewhere {
+		slog.WarnContext(ctx, "sqlmem: a scope role is granted a schema in another database on this Postgres cluster; another deployment may have provisioned it, but anyone may grant, so the scope is served",
+			"role", role)
+	}
+	if !st.exists {
 		// #nosec G201 -- role is runtime-derived hex checked by pgIdentRe and goes in through q(); the password is hex through lit(); DDL takes no bind parameters
 		create := fmt.Sprintf(`CREATE ROLE %s LOGIN PASSWORD %s NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION`, q(role), lit(pw))
 		if _, err := tx.ExecContext(ctx, create); err != nil {
@@ -1092,12 +1118,12 @@ func (b *postgresBackend) dropSchemaRole(ctx context.Context, schema, role strin
 	// Ownership is read before the schema goes: for a role from before the
 	// ownership record, its grant on this schema is the proof, so it is
 	// recorded now and a failed DROP ROLE below leaves the record behind.
-	exists, owned, shared, _, err := roleOwnership(ctx, b.admin, schema, role)
+	st, err := roleOwnership(ctx, b.admin, schema, role)
 	if err != nil {
 		return false, fmt.Errorf("sqlmem: drop scope: role ownership: %w", err)
 	}
 	// A role owning objects in another database is not this deployment's to end.
-	owned = owned && !shared
+	exists, owned := st.exists, st.owned && !st.shared
 	if owned {
 		if _, err := b.admin.ExecContext(ctx, recordRoleSQL, role); err != nil {
 			return false, fmt.Errorf("sqlmem: drop scope: record role: %w", err)
