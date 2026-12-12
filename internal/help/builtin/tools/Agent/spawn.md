@@ -100,8 +100,8 @@ With `result: "object"` the call returns
   iteration limit (its last answer is in `final_text` and may be incomplete);
   `cancelled` with `stop_reason` `max_tokens` when the model's output limit
   cut its answer (what it wrote before the cut is in `final_text`), and
-  likewise with `stop_reason` `refusal`, `model_context_window_exceeded` or
-  `content_filter` when the provider stopped its answer for that reason.
+  likewise with `stop_reason` `refusal`, `model_context_window_exceeded`, `content_filter` or a Gemini
+  finish reason such as `safety`, `recitation` or `other` when the provider stopped its answer for that reason.
 - **A child that ran does not fail the call in this mode.** Anything but
   `completed` comes with `error` saying why and without an answer to use, so
   check `status` first. A child that never started — an unknown agent, a

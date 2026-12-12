@@ -506,7 +506,7 @@ func (b *Background) TakeNotes() (string, []string) {
 	defer b.mu.Unlock()
 	var ended []*bgChild
 	for _, c := range b.children {
-		if c.Notify && !c.Resident && !c.noted && !c.read && childEnded(c.state) {
+		if c.notableLocked() {
 			c.noted = true
 			ended = append(ended, c)
 		}
@@ -519,6 +519,30 @@ func (b *Background) TakeNotes() (string, []string) {
 		return fmt.Sprintf("Background child %s (%s) finished: %s. %s", c.RunID, c.Agent, c.state, readHint(ended)), runIDs(ended)
 	}
 	return "Background children finished: " + listStates(ended) + ". " + readHint(ended), runIDs(ended)
+}
+
+// WakeableEnded is the children whose end may wake a run parked for its
+// operator (RFC IA): those TakeNotes would name, less the ones its own turn
+// end cancelled (on_parent_end: cancel). A turn that leaves such a child
+// behind ends it a moment after the park begins, and it must not wake the run
+// at once with the news. It marks nothing noted.
+func (b *Background) WakeableEnded() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var ids []string
+	for _, c := range b.children {
+		if c.notableLocked() && !(c.CancelOnParentEnd && c.cancelRequested) {
+			ids = append(ids, c.RunID)
+		}
+	}
+	return ids
+}
+
+// notableLocked reports whether TakeNotes would name the child now: started
+// with Notify, not resident, ended, and neither noted nor read. One predicate
+// for TakeNotes and WakeableEnded, so a wake always finds the note it was for.
+func (c *bgChild) notableLocked() bool {
+	return c.Notify && !c.Resident && !c.noted && !c.read && childEnded(c.state)
 }
 
 // WakeNote is the note a run woken from waiting on its children gets: the

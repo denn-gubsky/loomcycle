@@ -448,7 +448,7 @@ func (s *Server) RetuneRun(ctx context.Context, runID string, ov connector.RunOv
 		MemoryIndexMaxBytes: ov.MemoryIndexMaxBytes, InjectToolGuide: ov.InjectToolGuide,
 		Interactive: ov.Interactive, Interruption: ov.Interruption, Review: ov.Review,
 		ToolChoice: ov.ToolChoice, OutputFormat: ov.OutputFormat,
-		Routing: ov.Routing,
+		Routing: ov.Routing, WakeOnChildEnd: ov.WakeOnChildEnd,
 	}
 	_, err = s.retuneRun(ctx, run, &wire)
 	return err

@@ -114,6 +114,10 @@ notice, its `notice` field naming it:
   `stop` sends nothing.
 - `{"notice": "lost"}` — the workspace's worker went away, and the programs
   it ran with it.
+- `{"notice": "ready"}` — after a `lost`, the worker came back with the
+  workspace and it is in service again. A program it ran may have ended
+  with the worker and is not started again: check with `Workspace
+  op=status` and start what you need.
 - `{"notice": "throttled", "channel": "progress", "dropped": 12}` — your
   programs' publishes on a channel were refused over a bound; `dropped`
   counts the refusals since the last such notice, at most one a minute per

@@ -3613,6 +3613,9 @@ class LoomcycleClient:
         memory_index_max_bytes: Optional[int] = None,
         inject_tool_guide: Optional[bool] = None,
         interactive: Optional[bool] = None,
+        # RFC IA: arm (True) or disarm (False) the wake of the parked run when
+        # a notify child ends; applies from its next park. None keeps it.
+        wake_on_child_end: Optional[bool] = None,
         interruption: Optional[Mapping[str, Any]] = None,
         review: Optional[bool] = None,
         tool_choice: Optional[Mapping[str, Any]] = None,
@@ -3665,6 +3668,7 @@ class LoomcycleClient:
                 inject_tool_guide=inject_tool_guide,
                 interactive=interactive,
                 review=review,
+                wake_on_child_end=wake_on_child_end,
             ),
         )
         if interruption is not None:
@@ -3853,6 +3857,9 @@ class LoomcycleClient:
         memory_index_max_bytes: Optional[int] = None,
         inject_tool_guide: Optional[bool] = None,
         interactive: Optional[bool] = None,
+        # RFC IA: arm (True) or disarm (False) the wake of the parked run when
+        # a notify child ends; applies from its next park. None keeps it.
+        wake_on_child_end: Optional[bool] = None,
         interruption: Optional[Mapping[str, Any]] = None,
         review: Optional[bool] = None,
         tool_choice: Optional[Mapping[str, Any]] = None,
@@ -3892,6 +3899,7 @@ class LoomcycleClient:
                 inject_tool_guide=inject_tool_guide,
                 interactive=interactive,
                 review=review,
+                wake_on_child_end=wake_on_child_end,
             ),
         )
         if interruption is not None:
@@ -4272,6 +4280,9 @@ class LoomcycleClient:
         compaction: Optional[Mapping[str, Any]] = None,
         max_context_tokens: int = 0,
         interactive: bool = False,
+        # RFC IA: with interactive, a parked run takes a turn when a
+        # background child it started with notify ends.
+        wake_on_child_end: bool = False,
         review: bool = False,
         review_ttl_seconds: int = 0,
         # Hooks this run adds to its agent's own ({event: [entry, ...]}) and
@@ -4363,6 +4374,7 @@ class LoomcycleClient:
             compaction=compaction,
             max_context_tokens=max_context_tokens,
             interactive=interactive,
+            wake_on_child_end=wake_on_child_end,
             review=review,
             review_ttl_seconds=review_ttl_seconds,
             hooks=hooks,
@@ -4410,6 +4422,9 @@ class LoomcycleClient:
         compaction: Optional[Mapping[str, Any]] = None,
         max_context_tokens: int = 0,
         interactive: bool = False,
+        # RFC IA: with interactive, a parked run takes a turn when a
+        # background child it started with notify ends.
+        wake_on_child_end: bool = False,
         review: bool = False,
         review_ttl_seconds: int = 0,
         # Hooks this run adds to its agent's own ({event: [entry, ...]}) and
@@ -4463,6 +4478,7 @@ class LoomcycleClient:
             user_credentials=dict(user_credentials or {}),
             max_context_tokens=max_context_tokens,
             interactive=interactive,
+            wake_on_child_end=wake_on_child_end,
             review=review,
             review_ttl_seconds=review_ttl_seconds,
             hooks_json=_hooks_json(hooks, tool_hooks),
@@ -5124,6 +5140,7 @@ def _build_run_request(
     compaction: Optional[Mapping[str, Any]] = None,
     max_context_tokens: int = 0,
     interactive: bool = False,
+    wake_on_child_end: bool = False,
     # Hold the finished answer for an operator's verdict (review_run), and end
     # a hold nobody rules on within review_ttl_seconds as rejected (0 = never).
     review: bool = False,
@@ -5179,6 +5196,7 @@ def _build_run_request(
         user_credentials=dict(user_credentials or {}),
         max_context_tokens=max_context_tokens,
         interactive=interactive,
+        wake_on_child_end=wake_on_child_end,
         review=review,
         review_ttl_seconds=review_ttl_seconds,
         hooks_json=_hooks_json(hooks, tool_hooks),

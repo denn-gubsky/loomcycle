@@ -156,6 +156,9 @@ type Manager struct {
 	// (SetLostNotifier). Atomic: a worker's attach may mark a row lost
 	// while boot still wires it.
 	lostNotice atomic.Pointer[LostNotifier]
+	// readyNotice publishes ready for a linked workspace back from lost
+	// (SetReadyNotifier), atomic for the same reason as lostNotice.
+	readyNotice atomic.Pointer[ReadyNotifier]
 }
 
 // New builds a manager. A zero MaxPerRun is 1: a run that may open

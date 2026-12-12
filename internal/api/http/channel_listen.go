@@ -13,7 +13,6 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/channellisten"
-	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"github.com/denn-gubsky/loomcycle/internal/steer"
@@ -96,6 +95,9 @@ type runListener struct {
 	// store is no longer read for the run (a test closing its store) cancels
 	// runCtx and waits on it. Nil when there is no pump.
 	pumpDone chan struct{}
+	// ceiling is the run's wake count since its operator's last turn, shared
+	// by channel and child-end wakes (RFC IA). Never nil on a listener.
+	ceiling *wakeCeiling
 }
 
 // newRunListener makes a top-level run's listener. With both
@@ -103,7 +105,8 @@ type runListener struct {
 // every listen and starts no pump. With only workspace.link on, it listens
 // to the run's own workspace channels and refuses every other.
 func (s *Server) newRunListener(runCtx context.Context, runID, tenantID, userID string, stateful bool, emit func(providers.Event)) *runListener {
-	l := &runListener{s: s, runID: runID, tenantID: tenantID, userID: userID, emit: emit, runCtx: runCtx, listened: map[string]channelListenRow{}}
+	l := &runListener{s: s, runID: runID, tenantID: tenantID, userID: userID, emit: emit, runCtx: runCtx, listened: map[string]channelListenRow{},
+		ceiling: newWakeCeiling(runID, tenantID)}
 	conf := s.cfg()
 	if conf == nil || s.store == nil || s.steerReg == nil {
 		l.refusal, l.wsRefusal = tools.ChannelListenOff, tools.ChannelListenOff
@@ -131,13 +134,11 @@ func (s *Server) newRunListener(runCtx context.Context, runID, tenantID, userID 
 		Paused:            s.runtimePaused,
 		MaxPerRun:         cl.MaxPerRun,
 		MaxWakesPerMinute: cl.MaxWakesPerMinute,
-		// H-N1: a program cannot drive the run past this many turns while
-		// its operator is away. A constant (R8(a)), not a config key.
-		MaxWakesPerOwnerTurn: config.ChannelListenMaxWakesPerOwnerTurn,
-		OnWakeCeiling: func() {
-			slog.Warn("channel listen: the run took its wake ceiling since its operator's last turn; waking messages wait in their channels until the operator's next turn",
-				"run_id", runID, "tenant", tenantID, "max_wakes", config.ChannelListenMaxWakesPerOwnerTurn)
-		},
+		// H-N1: a program cannot drive the run past
+		// config.ChannelListenMaxWakesPerOwnerTurn turns while its operator is
+		// away — channel and child-end wakes together (RFC IA), so the count
+		// lives on the listener, not in the pump.
+		OwnerWakes:  l.ceiling,
 		WakeAllowed: s.wakeBudgetCheck(tenantID, userID),
 		OnWake:      func(ch channellisten.Channel, n int) { s.recordChannelWake(runID, tenantID, ch.Name, n) },
 	})
@@ -457,15 +458,18 @@ func (l *runListener) onChannel(m steer.Message) error {
 // no listener (a resumed sub-run): nil then, so the loop refuses a delivery
 // it could not record.
 // withOwnerTurn is onSteer, which the loop calls at each operator turn, with
-// the pump told of the turn first: it lifts the wake ceiling (H-N1). onSteer
-// itself when the run has no pump.
+// the run's wake ceiling reset and the pump told of the turn first: it lifts
+// the wake ceiling (H-N1) for channel and child-end wakes alike. onSteer
+// itself when the run has no listener.
 func (l *runListener) withOwnerTurn(onSteer func(steer.Message)) func(steer.Message) {
-	if l == nil || l.pump == nil {
+	if l == nil {
 		return onSteer
 	}
-	pump := l.pump
 	return func(m steer.Message) {
-		pump.OwnerTurn()
+		l.ceiling.ownerTurn()
+		if l.pump != nil {
+			l.pump.OwnerTurn()
+		}
 		if onSteer != nil {
 			onSteer(m)
 		}

@@ -1394,6 +1394,7 @@ func (s *Server) Run(req *loomcyclepb.RunRequest, stream loomcyclepb.Loomcycle_R
 		Interactive:      req.GetInteractive(), // RFC AI
 		Review:           req.GetReview(),      // RFC DJ — hold for an operator's verdict
 		ReviewTTLSeconds: int(req.GetReviewTtlSeconds()),
+		WakeOnChildEnd:   req.GetWakeOnChildEnd(),
 		Metadata:         metadataFromProto(req.GetMetadata()),
 		Context:          contextFromProto(req.GetContext()),
 		ParentContext:    parentContextFromProto(req.GetParentContext()),
@@ -1461,6 +1462,7 @@ func (s *Server) Continue(req *loomcyclepb.ContinueRequest, stream loomcyclepb.L
 		Interactive:      req.GetInteractive(), // RFC AI
 		Review:           req.GetReview(),      // RFC DJ — hold for an operator's verdict
 		ReviewTTLSeconds: int(req.GetReviewTtlSeconds()),
+		WakeOnChildEnd:   req.GetWakeOnChildEnd(),
 		Metadata:         metadataFromProto(req.GetMetadata()),
 		Context:          contextFromProto(req.GetContext()),
 		ParentContext:    parentContextFromProto(req.GetParentContext()),
@@ -1742,6 +1744,10 @@ func spawnRequestFromProto(req *loomcyclepb.RunRequest) connector.SpawnRunReques
 		review := true
 		r.Review = &review
 	}
+	if req.GetWakeOnChildEnd() {
+		wake := true
+		r.WakeOnChildEnd = &wake
+	}
 	r.ReviewTTLSeconds = int(req.GetReviewTtlSeconds())
 	if hosts := req.GetAllowedHosts(); hosts != nil {
 		list := hosts.GetList()
@@ -1937,6 +1943,7 @@ type runInputProtoArgs struct {
 	Routing          *config.AgentRouting         // the run's own routing: block (queue-aware start)
 	Compaction       *config.Compaction           // v0.32.0 per-run compaction override
 	Interactive      bool                         // RFC AI — park at end_turn for steering
+	WakeOnChildEnd   bool                         // RFC IA — a parked run wakes when a notify child ends
 	Review           bool                         // RFC DJ — hold for an operator's verdict when done
 	ReviewTTLSeconds int                          // RFC DJ — end an unreviewed hold as rejected after this long
 	Interruption     *config.AgentInterruptionACL // per-run override of whether the agent may ask a human
@@ -2001,6 +2008,7 @@ func runInputFromProto(a runInputProtoArgs) runner.RunInput {
 		Routing:               a.Routing,         // the run's own routing: block
 		Compaction:            a.Compaction,      // v0.32.0 per-run compaction override
 		Interactive:           a.Interactive,     // RFC AI — park at end_turn for steering
+		WakeOnChildEnd:        a.WakeOnChildEnd,  // RFC IA
 		Review:                a.Review,          // RFC DJ — hold for an operator's verdict when done
 		ReviewTTLSeconds:      a.ReviewTTLSeconds,
 		Metadata:              a.Metadata,
@@ -2331,6 +2339,7 @@ func eventToProto(ev providers.Event) *loomcyclepb.Event {
 		out.ChildrenNote = &loomcyclepb.ChildrenNote{
 			Text:        ev.ChildrenNote.Text,
 			ChildRunIds: ev.ChildrenNote.ChildRunIDs,
+			Wake:        ev.ChildrenNote.Wake,
 		}
 	}
 	if ev.UserInput != nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -495,5 +496,114 @@ func TestPump_TheOwnerTurnCeilingHoldsWakesUntilTheOperatorsTurn(t *testing.T) {
 	got[0].SettleChannel(true)
 	p.OwnerTurn()
 	h.publish(loud, `{"n":2}`)
+	h.mustOffer().SettleChannel(true)
+}
+
+// RFC IA: with no OwnerWakes hook the pump counts its own wakes against
+// MaxWakesPerOwnerTurn and tells OnWakeCeiling, exactly as before the hook.
+func TestPump_NilOwnerWakeHookCountsAsBefore(t *testing.T) {
+	h := newHarness(t)
+	h.parked.Store(true)
+	const ceiling = 3
+	var told atomic.Int32
+	loud := appEvents
+	loud.Wake = true
+	p := h.pump("r1", func(o *Options) {
+		o.MaxWakesPerMinute = 0
+		o.MaxWakesPerOwnerTurn = ceiling
+		o.OnWakeCeiling = func() { told.Add(1) }
+		o.OwnerWakes = nil
+	})
+	if err := p.Listen(context.Background(), loud, FromNow); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < ceiling; i++ {
+		h.publish(loud, `{"n":1}`)
+		h.mustOffer().SettleChannel(true)
+	}
+	h.publish(loud, `{"n":1}`)
+	h.mustNotOffer(300 * time.Millisecond)
+	if n := told.Load(); n != 1 {
+		t.Errorf("OnWakeCeiling told %d times, want once", n)
+	}
+}
+
+// sharedWakes is an OwnerWakes a test fills: limit places, counted across
+// every source that takes from it.
+type sharedWakes struct {
+	mu                     sync.Mutex
+	limit, taken, reserved int
+}
+
+func (s *sharedWakes) ReserveWake() WakeReservation {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case s.taken+s.reserved < s.limit:
+		s.reserved++
+		return WakeReserved
+	case s.taken < s.limit:
+		return WakePending
+	}
+	return WakeAtCeiling
+}
+
+func (s *sharedWakes) SettleWake(taken bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.reserved--
+	if taken {
+		s.taken++
+	}
+}
+
+func (s *sharedWakes) counts() (taken, reserved int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.taken, s.reserved
+}
+
+// RFC IA: with an OwnerWakes hook the pump's wakes are counted in it and
+// bounded by it, not by MaxWakesPerOwnerTurn: wakes another source took
+// leave the pump fewer, and an untaken delivery gives its place back.
+func TestPump_OwnerWakeHookIsTheCeiling(t *testing.T) {
+	h := newHarness(t)
+	h.parked.Store(true)
+	shared := &sharedWakes{limit: 3, taken: 1} // one wake another source took
+	var told atomic.Int32
+	loud := appEvents
+	loud.Wake = true
+	p := h.pump("r1", func(o *Options) {
+		o.MaxWakesPerMinute = 0
+		o.MaxWakesPerOwnerTurn = 100 // not the bound: the hook is
+		o.OnWakeCeiling = func() { told.Add(1) }
+		o.OwnerWakes = shared
+	})
+	if err := p.Listen(context.Background(), loud, FromNow); err != nil {
+		t.Fatal(err)
+	}
+	h.publish(loud, `{"n":1}`)
+	h.mustOffer().SettleChannel(false) // not taken: its place comes back
+	if taken, reserved := shared.counts(); taken != 1 || reserved != 0 {
+		t.Fatalf("after an untaken wake: taken %d reserved %d, want 1 and 0", taken, reserved)
+	}
+	h.publish(loud, `{"n":2}`)
+	h.mustOffer().SettleChannel(true) // the untaken message rides with it
+	h.publish(loud, `{"n":3}`)
+	h.mustOffer().SettleChannel(true)
+	h.publish(loud, `{"n":4}`)
+	h.mustNotOffer(300 * time.Millisecond)
+	if taken, _ := shared.counts(); taken != 3 {
+		t.Errorf("taken = %d, want the shared limit 3", taken)
+	}
+	if n := told.Load(); n != 0 {
+		t.Errorf("OnWakeCeiling told %d times with a hook, want 0: the hook's owner tells", n)
+	}
+	// The owner resets the shared count at the operator's turn; OwnerTurn
+	// then offers what the ceiling held back at once.
+	shared.mu.Lock()
+	shared.taken = 0
+	shared.mu.Unlock()
+	p.OwnerTurn()
 	h.mustOffer().SettleChannel(true)
 }

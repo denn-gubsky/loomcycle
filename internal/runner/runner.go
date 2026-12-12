@@ -355,6 +355,10 @@ type RunInput struct {
 	// the run via POST /v1/runs/{run_id}/input; pair with an
 	// unbounded_iterations agent for a true always-on terminal. Cancel ends it.
 	Interactive bool
+	// WakeOnChildEnd (RFC IA) lets the interactive run, parked for its
+	// operator, take a turn by itself when a background child it started
+	// with notify ends. Ignored on a run that is not interactive.
+	WakeOnChildEnd bool
 
 	// Review holds the run for an operator's verdict each time its model
 	// finishes (POST /v1/runs/{run_id}/review), instead of completing.

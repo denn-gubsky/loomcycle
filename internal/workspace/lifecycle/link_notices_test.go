@@ -37,6 +37,7 @@ func (f *fixture) wireLink(t *testing.T, ms ...*Manager) *workspacelink.Handler 
 	})
 	for _, m := range append([]*Manager{f.m}, ms...) {
 		m.SetLostNotifier(h.NoticeLost)
+		m.SetReadyNotifier(h.NoticeReady)
 	}
 	return h
 }
@@ -303,5 +304,40 @@ func TestLinkNotices_AWorkerBackWithoutTheDirectoryTellsTheRunLost(t *testing.T)
 	waitState(t, f, r.ID, store.WorkspaceLost)
 	if got := f.waitNotices(t, r.ID, 1); len(got) != 1 || got[0]["notice"] != wsspec.NoticeLost {
 		t.Fatalf("_runtime = %v, want one lost", got)
+	}
+}
+
+// A linked workspace its worker comes back with tells its run ready on
+// _runtime, after the lost, so a run that lost woke can wake on the return;
+// a second attach finds the row ready and publishes nothing more. One
+// without a declaration has no _runtime channel and is told nothing there.
+func TestLinkNotices_AWorkspaceBackFromLostTellsItsRunReady(t *testing.T) {
+	f := newFixture(t, Limits{MaxPerRun: 4, LostAfter: time.Minute}, worker.Options{})
+	f.wireLink(t)
+	ctx := context.Background()
+	o := f.run(t, "alice")
+	linked := f.openLinked(t, o, "sim")
+	plain := f.open(t, o, "plain")
+	f.h.StopWorker()
+	f.m.now = func() time.Time { return time.Now().Add(time.Hour) }
+	if n, err := f.m.MarkLost(ctx); err != nil || n != 2 {
+		t.Fatalf("marked lost %d, %v; want 2", n, err)
+	}
+	f.m.now = time.Now
+	f.h.StartWorker()
+	waitState(t, f, linked.ID, store.WorkspaceReady)
+	got := f.waitNotices(t, linked.ID, 2)
+	if len(got) != 2 || got[0]["notice"] != wsspec.NoticeLost || got[1]["notice"] != wsspec.NoticeReady {
+		t.Fatalf("_runtime = %v, want lost then ready", got)
+	}
+	f.h.StopWorker()
+	f.h.StartWorker()
+	waitState(t, f, linked.ID, store.WorkspaceReady)
+	time.Sleep(200 * time.Millisecond)
+	if got := f.notices(t, linked.ID); len(got) != 2 {
+		t.Errorf("_runtime after a second attach = %v, want the same two notices", got)
+	}
+	if got := f.notices(t, plain.ID); len(got) != 0 {
+		t.Errorf("a workspace without a declaration got notices %v", got)
 	}
 }

@@ -489,6 +489,7 @@ function applyOverridesToWire(body: Record<string, unknown>, opts: RunOverrideOp
   if (opts.memoryIndexMaxBytes !== undefined) body.memory_index_max_bytes = opts.memoryIndexMaxBytes;
   if (opts.injectToolGuide !== undefined) body.inject_tool_guide = opts.injectToolGuide;
   if (opts.interactive !== undefined) body.interactive = opts.interactive;
+  if (opts.wakeOnChildEnd !== undefined) body.wake_on_child_end = opts.wakeOnChildEnd;
   if (opts.interruption !== undefined) body.interruption = opts.interruption;
   if (opts.review !== undefined) body.review = opts.review;
   // Same keys on the wire as in the option (mode / name / until).

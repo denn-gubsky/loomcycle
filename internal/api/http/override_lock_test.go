@@ -25,7 +25,7 @@ var overrideSamples = map[string]string{
 	"output_format":     `{"schema":{"type":"object"}}`,
 	"web_search_filter": `"x"`, "retry_attempts": `1`,
 	"memory_inject_max_tokens": `10`, "memory_index_max_bytes": `10`, "inject_tool_guide": `false`,
-	"interactive": `true`, "review": `true`, "review_ttl_seconds": `60`,
+	"interactive": `true`, "review": `true`, "review_ttl_seconds": `60`, "wake_on_child_end": `true`,
 	"interruption": `{"enabled":false}`, "hooks": `{"run_end":["some-hook"]}`,
 	"tool_hooks":      `{"Bash":{"pre":["some-hook"]}}`,
 	"history_preload": `"off"`,
