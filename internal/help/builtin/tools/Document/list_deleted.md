@@ -18,9 +18,12 @@ chunk subtrees deleted in documents that are still live. Each carries
 ## Returns
 
 `{documents: [{document_id, title, paths, deleted_at, deleted_by,
-restorable_until}], chunks: [{chunk_id, document_id, title, deleted_at,
-deleted_by, restorable_until}], truncated, retention_days}`, newest delete
-first.
+restorable_until, chunk_count, held_bytes}], chunks: [{chunk_id, document_id,
+title, deleted_at, deleted_by, restorable_until, chunk_count, held_bytes}],
+truncated, retention_days, held_bytes}`, newest delete first. `chunk_count` is
+how many chunks the delete keeps, and `held_bytes` the bytes of their titles
+and stored revisions: what it holds against the scope's quota until swept. The
+top-level `held_bytes` sums the entries returned.
 
 ## Examples
 
@@ -29,5 +32,5 @@ first.
 ```
 
 ```json result
-{"documents": [{"document_id": "b4407b522dc11495d3de371311db17f0", "title": "Old draft", "paths": ["/docs/old-draft"], "deleted_at": 1796880000000000000, "deleted_by": "u1", "restorable_until": 1799472000000000000}], "chunks": [], "truncated": false, "retention_days": 30}
+{"documents": [{"document_id": "b4407b522dc11495d3de371311db17f0", "title": "Old draft", "paths": ["/docs/old-draft"], "deleted_at": 1796880000000000000, "deleted_by": "u1", "restorable_until": 1799472000000000000, "chunk_count": 3, "held_bytes": 2048}], "chunks": [], "truncated": false, "retention_days": 30, "held_bytes": 2048}
 ```

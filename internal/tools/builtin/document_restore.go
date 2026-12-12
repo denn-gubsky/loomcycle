@@ -427,8 +427,13 @@ func (d *Document) listDeleted(ctx context.Context, key sqlmem.ScopeKey, in docI
 		}
 		under = strings.TrimSuffix(c, "/") + "/"
 	}
-	res, err := d.query(ctx, key, `SELECT id, title, deleted_at, coalesce(deleted_by, ''), coalesce(deleted_paths, '')
-		FROM documents WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC LIMIT ?`, limit+1)
+	// Q8: what each deletion holds until swept — its chunks, and the bytes of
+	// their titles and stored revisions (revision 1 is the body as created, so
+	// the sum covers the text and its history). Counted over the rows deleted
+	// with it: the same deleted_at.
+	res, err := d.query(ctx, key, `SELECT d.id, d.title, d.deleted_at, coalesce(d.deleted_by, ''), coalesce(d.deleted_paths, ''),
+		`+deletedHeldColumns("d.id", "d.deleted_at")+`
+		FROM documents d WHERE d.deleted_at IS NOT NULL ORDER BY d.deleted_at DESC LIMIT ?`, limit+1)
 	if err != nil {
 		return errFrom("list_deleted: "+err.Error(), err), nil
 	}
@@ -440,9 +445,12 @@ func (d *Document) listDeleted(ctx context.Context, key sqlmem.ScopeKey, in docI
 			continue
 		}
 		at, _ := asInt64(r[2])
+		n, _ := asInt64(r[5])
+		held, _ := asInt64(r[6])
 		docs = append(docs, map[string]any{
 			"document_id": asStr(r[0]), "title": asStr(r[1]), "paths": paths,
 			"deleted_at": at, "deleted_by": asStr(r[3]), "restorable_until": at + int64(window),
+			"chunk_count": n, "held_bytes": held,
 		})
 	}
 	truncated := len(res.Rows) > limit
@@ -451,7 +459,8 @@ func (d *Document) listDeleted(ctx context.Context, key sqlmem.ScopeKey, in docI
 	}
 	chunks := []map[string]any{}
 	if under == "" {
-		cres, err := d.query(ctx, key, `SELECT c.id, c.document_id, c.title, c.deleted_at, coalesce(c.deleted_by, '')
+		cres, err := d.query(ctx, key, `SELECT c.id, c.document_id, c.title, c.deleted_at, coalesce(c.deleted_by, ''),
+			`+deletedHeldColumns("c.document_id", "c.deleted_at")+`
 			FROM chunks c JOIN documents doc ON doc.id = c.document_id
 			WHERE c.deleted_at IS NOT NULL AND doc.deleted_at IS NULL
 			  AND NOT EXISTS (SELECT 1 FROM chunks p WHERE p.id = c.parent_id AND p.deleted_at IS NOT NULL)
@@ -465,14 +474,31 @@ func (d *Document) listDeleted(ctx context.Context, key sqlmem.ScopeKey, in docI
 				break
 			}
 			at, _ := asInt64(r[3])
+			n, _ := asInt64(r[5])
+			held, _ := asInt64(r[6])
 			chunks = append(chunks, map[string]any{
 				"chunk_id": asStr(r[0]), "document_id": asStr(r[1]), "title": asStr(r[2]),
 				"deleted_at": at, "deleted_by": asStr(r[4]), "restorable_until": at + int64(window),
+				"chunk_count": n, "held_bytes": held,
 			})
 		}
 	}
+	var total int64
+	for _, e := range append(docs, chunks...) {
+		total += e["held_bytes"].(int64)
+	}
 	return jsonResult(map[string]any{"documents": docs, "chunks": chunks, "truncated": truncated,
-		"retention_days": int(window / (24 * time.Hour))})
+		"retention_days": int(window / (24 * time.Hour)), "held_bytes": total})
+}
+
+// deletedHeldColumns is two columns for a deletion of the document docCol at
+// the instant atCol: how many chunks it deleted, and the bytes of their titles
+// and revisions. Two subtrees of one document deleted at different instants
+// are told apart by the instant. The sum is cast: Postgres sums to numeric.
+func deletedHeldColumns(docCol, atCol string) string {
+	return `(SELECT count(*) FROM chunks hc WHERE hc.document_id = ` + docCol + ` AND hc.deleted_at = ` + atCol + `),
+		CAST((SELECT coalesce(sum(length(hc.title)), 0) + coalesce(sum((SELECT coalesce(sum(length(hr.body)), 0) FROM chunk_revisions hr WHERE hr.chunk_id = hc.id)), 0)
+		   FROM chunks hc WHERE hc.document_id = ` + docCol + ` AND hc.deleted_at = ` + atCol + `) AS BIGINT)`
 }
 
 func anyUnder(paths []string, prefix string) bool {
