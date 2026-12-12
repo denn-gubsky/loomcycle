@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"regexp"
 	"sort"
 	"strings"
@@ -105,6 +106,15 @@ type postgresBackend struct {
 	scopes      map[string]*scopeConn  // per-scope connection pools, keyed by role name
 	clock       uint64
 
+	// names derives scope names: the installation id and the names version,
+	// read once at boot (RFC HY). namesStale is set by the heartbeat when the
+	// database's names change under this server (ErrNamesChanged).
+	names      pgNamer
+	namesStale atomic.Bool
+	// The live-server marker and its heartbeat (postgres_install.go).
+	markerID, markerHost string
+	hbStop, hbDone       chan struct{}
+
 	tempLimitWarn sync.Once // setTempFileLimit's refusal is logged once
 	// tempLimitMissing is set once the admin role was refused temp_file_limit
 	// on a scope role (sticky): scopes then run with the server's own limit.
@@ -194,8 +204,16 @@ func newPostgresBackend(ctx context.Context, cfg Config) (*postgresBackend, erro
 		_ = admin.Close()
 		return nil, fmt.Errorf("sqlmem: provision meta tables: %w", err)
 	}
+	// Register this server's live marker and read the names in force. A rename
+	// command left half done stops the boot (RFC HY §4).
+	inst, markerID, err := registerServer(pingCtx, admin, cfg.Version)
+	if err != nil {
+		_ = admin.Close()
+		return nil, err
+	}
+	host, _ := os.Hostname()
 	shared := validateSharedSchemas(pingCtx, admin, cfg.SharedSchemas)
-	return &postgresBackend{
+	b := &postgresBackend{
 		cfg:           cfg,
 		admin:         admin,
 		baseCfg:       baseCfg,
@@ -205,7 +223,12 @@ func newPostgresBackend(ctx context.Context, cfg Config) (*postgresBackend, erro
 		provisioned:   make(map[string]bool),
 		provLocks:     make(map[string]*sync.Mutex),
 		scopes:        make(map[string]*scopeConn),
-	}, nil
+		names:         pgNamer{installation: inst.id, version: inst.namesVersion},
+		markerID:      markerID,
+		markerHost:    host,
+	}
+	b.startHeartbeat()
+	return b, nil
 }
 
 // pgSharedSchemaRe is the shape an operator-configured shared schema name must
@@ -252,73 +275,8 @@ func validateSharedSchemas(ctx context.Context, admin *sql.DB, names []string) [
 // (pgvector installed in sqlmem_ext).
 func (b *postgresBackend) vectorsEnabled() bool { return b.vectors }
 
-// pgIdentRe is the shape EVERY interpolated identifier must match before it is
-// placed into DDL (pgScopeNames produces exactly this). Hex-only names are
-// injection-proof by construction; the assertion + q() quoting are belt-and-
-// braces.
-var pgIdentRe = regexp.MustCompile(`^sqlmem_(?:s|r|d|dr)_[0-9a-f]{32}$`)
-
-// The name prefixes. A scope's agent plane is sqlmem_s_<h> owned through role
-// sqlmem_r_<h>; its doc plane (scopePlane) is sqlmem_d_<h> through sqlmem_dr_<h>,
-// the same <h>, so either pair is derivable from the other.
-const (
-	pgAgentSchemaPrefix = "sqlmem_s_"
-	pgAgentRolePrefix   = "sqlmem_r_"
-	pgDocSchemaPrefix   = "sqlmem_d_"
-	pgDocRolePrefix     = "sqlmem_dr_"
-)
-
-// pgDocPair derives the doc plane's (schema, role) from an agent-plane schema
-// name, as the GC sweepers and the drop path hold only that.
-func pgDocPair(agentSchema string) (schema, role string, ok bool) {
-	h := strings.TrimPrefix(agentSchema, pgAgentSchemaPrefix)
-	schema, role = pgDocSchemaPrefix+h, pgDocRolePrefix+h
-	if h == agentSchema || !pgIdentRe.MatchString(schema) || !pgIdentRe.MatchString(role) {
-		return "", "", false
-	}
-	return schema, role, true
-}
-
-// pgScopeNames derives the (schema, role) identifier pair for a ScopeKey by
-// hashing a canonical key string. Durable scopes hash (tenant, scope, scope_id)
-// — matching the sqlite tier's tenant-keyed durable files; the ephemeral run
-// scope hashes (run, run_id) WITHOUT tenant (run ids are globally unique). The
-// 128-bit hash makes collisions negligible and the names fit Postgres's 63-char
-// identifier limit. Components cannot contain the 0x1f separator (tenant/scope/
-// scope_id are charset-validated upstream), so the join is unambiguous.
-func pgScopeNames(key ScopeKey) (schema, role string, err error) {
-	var canon string
-	if key.Scope == runScope {
-		if strings.TrimSpace(key.ScopeID) == "" {
-			return "", "", fmt.Errorf("sqlmem: empty run id")
-		}
-		canon = "run\x1f" + key.ScopeID
-	} else {
-		if key.Tenant == "" || key.Scope == "" || key.ScopeID == "" {
-			return "", "", fmt.Errorf("sqlmem: empty scope key component")
-		}
-		// Enforced, not assumed. A component carrying the separator makes this join
-		// ambiguous, so distinct scopes would derive the same schema and the same
-		// LOGIN role — see ScopeKey.validate for why the comment alone was not enough.
-		if err := key.validate(); err != nil {
-			return "", "", err
-		}
-		canon = key.Tenant + "\x1f" + key.Scope + "\x1f" + key.ScopeID
-	}
-	sum := sha256.Sum256([]byte(canon))
-	h := hex.EncodeToString(sum[:16]) // 32 hex chars = 128 bits
-	schema, role = pgAgentSchemaPrefix+h, pgAgentRolePrefix+h
-	if key.isDoc() {
-		schema, role = pgDocSchemaPrefix+h, pgDocRolePrefix+h
-	}
-	if !pgIdentRe.MatchString(schema) || !pgIdentRe.MatchString(role) {
-		return "", "", fmt.Errorf("sqlmem: derived identifier failed validation")
-	}
-	return schema, role, nil
-}
-
 // q double-quotes a postgres identifier. Scope identifiers are validated hex
-// (pgScopeNames); the base DB name is operator-trusted; the escaping is
+// (pgNamer.names); the base DB name is operator-trusted; the escaping is
 // belt-and-braces.
 func q(ident string) string { return `"` + strings.ReplaceAll(ident, `"`, `""`) + `"` }
 
@@ -361,6 +319,9 @@ func (b *postgresBackend) provLock(schema string) *sync.Mutex {
 // criteria (not cached on failure → retried) so coverage self-heals; the run
 // scope is never registered (it is not snapshotted).
 func (b *postgresBackend) provision(ctx context.Context, schema, role string, key ScopeKey) error {
+	if err := b.checkNames(); err != nil {
+		return err
+	}
 	b.mu.Lock()
 	done := b.provisioned[schema]
 	b.mu.Unlock()
@@ -384,13 +345,16 @@ func (b *postgresBackend) provision(ctx context.Context, schema, role string, ke
 	// that only ever held documents is listed and swept like any other.
 	if key.isDoc() {
 		agentKey := key.wholeScope()
-		as, ar, err := pgScopeNames(agentKey)
+		as, ar, err := b.names.names(agentKey)
 		if err != nil {
 			return err
 		}
 		if err := b.provision(ctx, as, ar, agentKey); err != nil {
 			return err
 		}
+	}
+	if err := b.refuseUnmigrated(ctx, schema, key); err != nil {
+		return err // NOT cached → refused again until resolved
 	}
 	if err := b.runProvisionDDL(ctx, schema, role, key.isDoc()); err != nil {
 		return err // NOT cached → the next op retries (self-heal)
@@ -698,6 +662,9 @@ func (b *postgresBackend) openScopeDB(role string) (*sql.DB, string, error) {
 // returned *scopeConn is the release IDENTITY (releasing by role would race a
 // concurrent invalidate+reopen that replaced the map entry under the same key).
 func (b *postgresBackend) acquireScope(role string) (*scopeConn, error) {
+	if err := b.checkNames(); err != nil {
+		return nil, err
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.clock++
@@ -842,7 +809,7 @@ func (b *postgresBackend) agentConn(ctx context.Context, db *sql.DB, limited boo
 // in a READ-ONLY transaction (the write backstop). No SET LOCAL ROLE: the
 // connection's session_user IS the scope role.
 func (b *postgresBackend) query(ctx context.Context, key ScopeKey, statement string, args []any, maxBytes int) (*QueryResult, error) {
-	schema, role, err := pgScopeNames(key)
+	schema, role, err := b.names.names(key)
 	if err != nil {
 		return nil, err
 	}
@@ -856,7 +823,7 @@ func (b *postgresBackend) query(ctx context.Context, key ScopeKey, statement str
 // provisioning it: the catalog says whether it is there, and the read runs as
 // its role as it stands.
 func (b *postgresBackend) queryExisting(ctx context.Context, key ScopeKey, statement string, args []any) (*QueryResult, error) {
-	schema, role, err := pgScopeNames(key)
+	schema, role, err := b.names.names(key)
 	if err != nil {
 		return nil, err
 	}
@@ -910,7 +877,7 @@ func (b *postgresBackend) readScope(ctx context.Context, schema, role, statement
 // exec runs a (already-validated, read-write) statement on the scope connection.
 // The quota is checked first (the scope role can read its own schema's sizes).
 func (b *postgresBackend) exec(ctx context.Context, key ScopeKey, statement string, args []any, quotaOverride int) (*ExecResult, error) {
-	schema, role, err := pgScopeNames(key)
+	schema, role, err := b.names.names(key)
 	if err != nil {
 		return nil, err
 	}
@@ -940,7 +907,7 @@ func (b *postgresBackend) exec(ctx context.Context, key ScopeKey, statement stri
 	defer func() { _ = tx.Rollback() }()
 
 	if quota := effectiveQuota(b.cfg, quotaOverride); quota > 0 {
-		size, err := pgScopeSizeBytes(ectx, tx, key)
+		size, err := b.scopeSizeBytes(ectx, tx, key)
 		if err != nil {
 			return nil, fmt.Errorf("sqlmem: quota check: %w", err)
 		}
@@ -979,7 +946,7 @@ func (b *postgresBackend) healAuth(schema, role string, err error) error {
 // as the scope role) so it is not evicted while the txn is open, and opens a
 // transaction on it. release drops the pin.
 func (b *postgresBackend) beginTx(ctx context.Context, key ScopeKey) (*sql.Tx, func(), error) {
-	schema, role, err := pgScopeNames(key)
+	schema, role, err := b.names.names(key)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1008,16 +975,16 @@ func (b *postgresBackend) beginTx(ctx context.Context, key ScopeKey) (*sql.Tx, f
 
 // txnSizeBytes measures the scope's size on the open transaction.
 func (b *postgresBackend) txnSizeBytes(ctx context.Context, tx *sql.Tx, key ScopeKey) (int64, error) {
-	return pgScopeSizeBytes(ctx, tx, key)
+	return b.scopeSizeBytes(ctx, tx, key)
 }
 
-// pgScopeSizeBytes sums pg_total_relation_size over every table of the scope, on
+// scopeSizeBytes sums pg_total_relation_size over every table of the scope, on
 // both planes: the quota is the scope's, wherever its tables live. The schema
 // names are bound as values, not interpolated. Either plane's role can read the
 // sizes (pg_class is public and the size functions check no privilege).
-func pgScopeSizeBytes(ctx context.Context, tx *sql.Tx, key ScopeKey) (int64, error) {
+func (b *postgresBackend) scopeSizeBytes(ctx context.Context, tx *sql.Tx, key ScopeKey) (int64, error) {
 	agentKey := key.wholeScope()
-	agent, _, err := pgScopeNames(agentKey)
+	agent, _, err := b.names.names(agentKey)
 	if err != nil {
 		return 0, err
 	}
@@ -1046,29 +1013,48 @@ func (b *postgresBackend) dropRunScope(runID string) (removed bool, err error) {
 	if strings.TrimSpace(runID) == "" {
 		return false, fmt.Errorf("sqlmem: empty run id")
 	}
-	schema, role, err := pgScopeNames(ScopeKey{Scope: runScope, ScopeID: runID})
+	key := ScopeKey{Scope: runScope, ScopeID: runID}
+	schema, role, err := b.names.names(key)
 	if err != nil {
 		return false, err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	return b.dropScopePG(ctx, schema, role)
+	// A run scope made under the legacy names before the rename (left by a
+	// server that stopped mid-run) is not renamed (RFC HY §3): dropped too.
+	return b.dropBothNames(ctx, key, schema, role)
 }
 
 // dropScope removes one DURABLE (agent/user) scope: schema names are RE-DERIVED
-// from the key via pgScopeNames, then dropScopePG retires the pool + DROP SCHEMA
+// from the key via pgNamer.names, then dropScopePG retires the pool + DROP SCHEMA
 // CASCADE + DROP ROLE + removes both GC meta rows. RFC BM retention reclaim path.
 func (b *postgresBackend) dropScope(key ScopeKey) (removed bool, err error) {
 	if key.Scope == runScope {
 		return false, fmt.Errorf("sqlmem: dropScope is not for the run scope")
 	}
-	schema, role, err := pgScopeNames(key)
+	schema, role, err := b.names.names(key)
 	if err != nil {
 		return false, err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	return b.dropScopePG(ctx, schema, role)
+	return b.dropBothNames(ctx, key, schema, role)
+}
+
+// dropBothNames drops the scope under the names in force and, on version 2,
+// under its legacy names too: a scope the name migration skipped keeps its
+// data there, and a drop by key (retention, erasure, run end) must reach it.
+func (b *postgresBackend) dropBothNames(ctx context.Context, key ScopeKey, schema, role string) (bool, error) {
+	removed, err := b.dropScopePG(ctx, schema, role)
+	if err != nil || b.names.version != 2 {
+		return removed, err
+	}
+	lschema, lrole, err := pgNamer{version: 1}.names(key)
+	if err != nil {
+		return removed, err
+	}
+	lremoved, err := b.dropScopePG(ctx, lschema, lrole)
+	return removed || lremoved, err
 }
 
 // dropScopePG retires the scope's pool, drops its schema (CASCADE) + role, and
@@ -1183,7 +1169,7 @@ func (b *postgresBackend) dropOwnedRole(ctx context.Context, role string) error 
 
 // touchScope records a durable scope's last-use in the GC meta table.
 func (b *postgresBackend) touchScope(key ScopeKey) error {
-	schema, _, err := pgScopeNames(key.wholeScope())
+	schema, _, err := b.names.names(key.wholeScope())
 	if err != nil {
 		return err
 	}
@@ -1211,7 +1197,8 @@ func pgGCKeepExpr(schemaCol string) string {
 // sweepStale drops every durable scope whose meta last_used is before cutoff,
 // except the scopes GC keeps (pgGCKeepExpr). The role is derived from the schema
 // (sqlmem_s_<h> -> sqlmem_r_<h>) and both are re-validated against pgIdentRe
-// before any DDL.
+// before any DDL. Only names of the version in force are swept: a scope the
+// name migration skipped keeps its legacy names and its data (RFC HY §3).
 func (b *postgresBackend) sweepStale(cutoff time.Time) (int, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
@@ -1220,7 +1207,7 @@ func (b *postgresBackend) sweepStale(cutoff time.Time) (int, error) {
 		`SELECT a.schema_name, `+pgGCKeepExpr("a.schema_name")+`
 		   FROM sqlmem_meta.scope_access a
 		   LEFT JOIN sqlmem_meta.scope_registry r ON r.schema_name = a.schema_name
-		  WHERE a.last_used < $1`, cutoff, pgDocSchemaPrefix, pgAgentSchemaPrefix)
+		  WHERE a.last_used < $1 AND left(a.schema_name, length($3)) = $3`, cutoff, b.names.prefixes().docSchema, b.names.prefixes().agentSchema)
 	if err != nil {
 		return 0, err
 	}
@@ -1242,8 +1229,8 @@ func (b *postgresBackend) sweepStale(cutoff time.Time) (int, error) {
 	logGCKept("ttl", kept)
 	var dropped int
 	for _, schema := range schemas {
-		role := pgAgentRolePrefix + strings.TrimPrefix(schema, pgAgentSchemaPrefix)
-		if !pgIdentRe.MatchString(schema) || !pgIdentRe.MatchString(role) {
+		role, ok := pgAgentRole(schema)
+		if !ok || !pgIdentRe.MatchString(schema) {
 			continue // defensive — only our own hashed identifiers
 		}
 		// Skip a scope that is actively in use. beginTx pins the scope pool
@@ -1285,8 +1272,8 @@ func (b *postgresBackend) sweepBudget(budget int64) (int, error) {
 		   JOIN pg_catalog.pg_namespace n
 		     ON n.nspname IN (r.schema_name, $2 || substr(r.schema_name, length($3) + 1))
 		   LEFT JOIN pg_catalog.pg_class c ON c.relnamespace = n.oid AND c.relkind IN ('r','m','p')
-		  WHERE r.scope <> $1
-		  GROUP BY r.schema_name, r.scope`, runScope, pgDocSchemaPrefix, pgAgentSchemaPrefix)
+		  WHERE r.scope <> $1 AND left(r.schema_name, length($3)) = $3
+		  GROUP BY r.schema_name, r.scope`, runScope, b.names.prefixes().docSchema, b.names.prefixes().agentSchema)
 	if err != nil {
 		return 0, err
 	}
@@ -1325,8 +1312,8 @@ func (b *postgresBackend) sweepBudget(budget int64) (int, error) {
 		if total <= budget {
 			break
 		}
-		role := pgAgentRolePrefix + strings.TrimPrefix(s.schema, pgAgentSchemaPrefix)
-		if !pgIdentRe.MatchString(s.schema) || !pgIdentRe.MatchString(role) {
+		role, ok := pgAgentRole(s.schema)
+		if !ok || !pgIdentRe.MatchString(s.schema) {
 			continue // defensive — only our own hashed identifiers
 		}
 		if b.scopeBusy(s.schema, role) {
@@ -1365,29 +1352,6 @@ func (b *postgresBackend) scopeBusy(schema, role string) bool {
 	return false
 }
 
-// ensureMetaTable provisions the bookkeeping schema: scope_access (Phase-3d GC
-// last-used) and scope_registry (Phase-3e snapshot identity — maps the one-way
-// hashed schema name back to the scope's (tenant, scope, scope_id) so a dump can
-// name the scope it restores into). Run once at startup. The admin owns the aux
-// DB, so it can create the schema/tables.
-func ensureMetaTable(ctx context.Context, admin *sql.DB) error {
-	for _, s := range []string{
-		`CREATE SCHEMA IF NOT EXISTS sqlmem_meta`,
-		`CREATE TABLE IF NOT EXISTS sqlmem_meta.scope_access (schema_name text PRIMARY KEY, last_used timestamptz NOT NULL)`,
-		`CREATE TABLE IF NOT EXISTS sqlmem_meta.scope_registry (schema_name text PRIMARY KEY, tenant text NOT NULL, scope text NOT NULL, scope_id text NOT NULL)`,
-		// The scopes whose document tables have moved to their own plane, by
-		// agent schema (adoptTables).
-		`CREATE TABLE IF NOT EXISTS sqlmem_meta.scope_split (schema_name text PRIMARY KEY)`,
-		// The scope roles this deployment created, by name and oid (provisionTx).
-		`CREATE TABLE IF NOT EXISTS sqlmem_meta.scope_roles (role_name text PRIMARY KEY, role_oid oid NOT NULL)`,
-	} {
-		if _, err := admin.ExecContext(ctx, s); err != nil && !isAlreadyExists(err) {
-			return err
-		}
-	}
-	return nil
-}
-
 // registerScope records a durable scope's identity so a snapshot can enumerate
 // it (the hashed schema name is one-way). Idempotent; safe under the cross-
 // replica first-touch race (ON CONFLICT DO NOTHING).
@@ -1404,6 +1368,7 @@ func (b *postgresBackend) registerScope(ctx context.Context, schema string, key 
 // in use is flagged and finalized by its last releaseScope. Deleting the current
 // key during the range is safe in Go.
 func (b *postgresBackend) close() error {
+	b.stopHeartbeat()
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for role := range b.scopes {

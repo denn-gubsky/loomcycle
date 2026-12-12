@@ -1461,7 +1461,7 @@ func (d *Document) resolveScope(ctx context.Context, requested string) (sqlmem.S
 		// The two planes take DIFFERENT scope ids for the same logical scope, and
 		// the asymmetry is load-bearing rather than an oversight:
 		//
-		//   sqlmem  ScopeID = the tenant — pgScopeNames hashes
+		//   sqlmem  ScopeID = the tenant — pgNamer.names hashes
 		//           sha256(tenant \x1f scope \x1f scope_id) into a schema + LOGIN
 		//           role name and REJECTS an empty component.
 		//   Memory  scope_id = ""       — the tenant_id column already carries the

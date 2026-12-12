@@ -77,7 +77,8 @@ func Load(ctx context.Context, mainDB, sqlDB *pgx.Conn, src Source) (*Data, erro
 }
 
 // findDocSchema resolves the tenant scope's schema; a split scope keeps its
-// documents in the sqlmem_d_ twin of its sqlmem_s_ schema.
+// documents in the sqlmem_d_ (sqlmem_d2_) twin of its sqlmem_s_ (sqlmem_s2_)
+// schema.
 func findDocSchema(ctx context.Context, db *pgx.Conn, tenant string) (string, error) {
 	var s string
 	err := db.QueryRow(ctx, `SELECT schema_name FROM sqlmem_meta.scope_registry
@@ -91,7 +92,13 @@ func findDocSchema(ctx context.Context, db *pgx.Conn, tenant string) (string, er
 		return "", fmt.Errorf("read scope_split: %w", err)
 	}
 	if split {
-		s = "sqlmem_d_" + strings.TrimPrefix(s, "sqlmem_s_")
+		// Either names version (RFC HY): sqlmem_s2_<h> -> sqlmem_d2_<h>,
+		// sqlmem_s_<h> -> sqlmem_d_<h>.
+		if h, ok := strings.CutPrefix(s, "sqlmem_s2_"); ok {
+			s = "sqlmem_d2_" + h
+		} else {
+			s = "sqlmem_d_" + strings.TrimPrefix(s, "sqlmem_s_")
+		}
 	}
 	return s, nil
 }

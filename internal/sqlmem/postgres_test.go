@@ -60,7 +60,7 @@ func dropAllScopes(t *testing.T, raw *sql.DB) {
 	_, _ = raw.ExecContext(ctx, `TRUNCATE sqlmem_meta.scope_registry`)
 	_, _ = raw.ExecContext(ctx, `TRUNCATE sqlmem_meta.scope_split`)
 	_, _ = raw.ExecContext(ctx, `TRUNCATE sqlmem_meta.scope_roles`)
-	schemas, err := raw.QueryContext(ctx, `SELECT nspname FROM pg_namespace WHERE (nspname LIKE 'sqlmem\_s\_%' OR nspname LIKE 'sqlmem\_d\_%')`)
+	schemas, err := raw.QueryContext(ctx, `SELECT nspname FROM pg_namespace WHERE nspname ~ '^sqlmem_(s|d)2?_[0-9a-f]{32}$'`)
 	if err == nil {
 		var names []string
 		for schemas.Next() {
@@ -74,7 +74,7 @@ func dropAllScopes(t *testing.T, raw *sql.DB) {
 			_, _ = raw.ExecContext(ctx, `DROP SCHEMA IF EXISTS `+q(n)+` CASCADE`)
 		}
 	}
-	roles, err := raw.QueryContext(ctx, `SELECT rolname FROM pg_roles WHERE (rolname LIKE 'sqlmem\_r\_%' OR rolname LIKE 'sqlmem\_dr\_%')`)
+	roles, err := raw.QueryContext(ctx, `SELECT rolname FROM pg_roles WHERE rolname ~ '^sqlmem_(r|dr)2?_[0-9a-f]{32}$'`)
 	if err == nil {
 		var names []string
 		for roles.Next() {

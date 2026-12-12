@@ -157,7 +157,7 @@ func sanitize(s string) (string, error) {
 func (k ScopeKey) keyPath(root string) (string, error) {
 	// Belt-and-braces alongside the postgres tier's check. sanitize() already makes
 	// two distinct ids land on distinct FILES (it appends a hash of the original), so
-	// this tier cannot collide the way pgScopeNames could — but validating here too
+	// this tier cannot collide the way pgNamer.names could — but validating here too
 	// means a future Manager entry point that forgets the door check still cannot
 	// derive storage from an ambiguous key.
 	if err := k.validate(); err != nil {

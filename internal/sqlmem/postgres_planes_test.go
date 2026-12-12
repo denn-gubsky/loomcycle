@@ -102,7 +102,7 @@ func TestPostgresPlanes_TheScopeIsBothPlanes(t *testing.T) {
 	}
 	var roles int
 	_ = raw.QueryRowContext(ctx, `SELECT count(*) FROM pg_roles WHERE rolname IN ($1, $2)`,
-		"sqlmem_r_"+strings.TrimPrefix(agentSchema, "sqlmem_s_"), "sqlmem_dr_"+strings.TrimPrefix(agentSchema, "sqlmem_s_")).Scan(&roles)
+		agentRoleOf(t, agentSchema), docRoleOf(t, agentSchema)).Scan(&roles)
 	if roles != 0 {
 		t.Errorf("%d scope roles left after DropScope, want 0", roles)
 	}
