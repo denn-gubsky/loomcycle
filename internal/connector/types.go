@@ -208,6 +208,10 @@ type SpawnRunRequest struct {
 	// an operator can steer it. A POINTER: absent keeps what the run has, which
 	// is what a retune of anything else must not disturb.
 	Interactive *bool `json:"interactive,omitempty"`
+	// WakeOnChildEnd (RFC IA) lets the interactive run, parked for its
+	// operator, take a turn by itself when a background child it started
+	// with notify ends. Ignored on a run that is not interactive.
+	WakeOnChildEnd *bool `json:"wake_on_child_end,omitempty"`
 
 	// Review holds the run for an operator's verdict when its model finishes.
 	// A blocking spawn returns once the answer is approved or rejected.
@@ -1198,6 +1202,10 @@ type RunOverrides struct {
 	// what the run has.
 	Interactive  *bool                        `json:"interactive,omitempty"`
 	Interruption *config.AgentInterruptionACL `json:"interruption,omitempty"`
+	// WakeOnChildEnd arms (true) or disarms (false) the wake of a parked
+	// interactive run when a notify child ends (RFC IA), from its next park.
+	// nil = leave what the run has.
+	WakeOnChildEnd *bool `json:"wake_on_child_end,omitempty"`
 	// Review arms or disarms the hold for an operator's verdict; disarming a
 	// held run releases it as approved. nil = leave what the run has.
 	Review *bool `json:"review,omitempty"`
@@ -1226,7 +1234,8 @@ func (o RunOverrides) IsZero() bool {
 		o.MaxConcurrentChildren == 0 && o.RetryAttempts == nil &&
 		o.MemoryInjectMaxTokens == nil && o.MemoryIndexMaxBytes == nil &&
 		o.InjectToolGuide == nil && o.Interactive == nil && o.Interruption == nil &&
-		o.Review == nil && o.ToolChoice == nil && o.OutputFormat == nil && o.Routing == nil
+		o.Review == nil && o.ToolChoice == nil && o.OutputFormat == nil && o.Routing == nil &&
+		o.WakeOnChildEnd == nil
 }
 
 // ConfiguredRunRequest is a run to create without starting it: a spawn request

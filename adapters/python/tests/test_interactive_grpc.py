@@ -165,3 +165,47 @@ async def test_run_input_sends_content_blocks_instead_of_text():
         ("trusted-text", "", "check this"),
         ("untrusted-block", "attached_file", '{"ref":"volume:inbox:documents/a.pdf"}'),
     ]
+
+
+@pytest.mark.asyncio
+async def test_wake_on_child_end_reaches_every_request_path():
+    # RFC IA: the option rides beside interactive on a run, a continuation,
+    # a steered turn's overrides and a retune; None leaves a retune's unset.
+    client = _make_client()
+    captured: dict = {}
+
+    def fake_stream(req, metadata=None):
+        captured.setdefault("streams", []).append(req)
+        return _FakeStream([])
+
+    client._stub.Run = fake_stream  # type: ignore[attr-defined]
+    client._stub.Continue = fake_stream  # type: ignore[attr-defined]
+    async for _ in client.run_streaming(agent="chat", segments=[], interactive=True, wake_on_child_end=True):
+        pass
+    async for _ in client.continue_session(session_id="s1", segments=[], wake_on_child_end=True):
+        pass
+    assert [r.wake_on_child_end for r in captured["streams"]] == [True, True]
+
+    fake, got = _async_returning(pb.RunInputResponse(run_id="r1", delivered=True))
+    client._stub.RunInput = fake  # type: ignore[attr-defined]
+    await client.run_input("r1", "go on", wake_on_child_end=False)
+    assert got["req"].HasField("wake_on_child_end") and got["req"].wake_on_child_end is False
+
+    fake, got = _async_returning(pb.RetuneRunResponse(run_id="r1", retuned=True))
+    client._stub.RetuneRun = fake  # type: ignore[attr-defined]
+    await client.retune_run("r1", wake_on_child_end=True)
+    assert got["req"].wake_on_child_end is True
+    await client.retune_run("r1", max_tokens=10)
+    assert not got["req"].HasField("wake_on_child_end")
+
+
+@pytest.mark.asyncio
+async def test_stream_run_marks_a_waking_children_note():
+    client = _make_client()
+    frames = [
+        pb.Event(type="children_note", children_note=pb.ChildrenNote(text="woke", child_run_ids=["r_1"], wake=True)),
+        pb.Event(type="children_note", children_note=pb.ChildrenNote(text="noted", child_run_ids=["r_2"])),
+    ]
+    client._stub.StreamRun = lambda req, metadata=None: _FakeStream(frames)  # type: ignore[attr-defined]
+    events = [ev async for ev in client.stream_run("r_parent")]
+    assert [e.children_note.wake for e in events] == [True, False]

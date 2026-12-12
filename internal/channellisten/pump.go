@@ -112,6 +112,13 @@ type Options struct {
 	// OnWakeCeiling is told once, the first time MaxWakesPerOwnerTurn holds
 	// a wake back after an operator turn. Nil = not told.
 	OnWakeCeiling func()
+	// OwnerWakes, when set, is a wake ceiling shared with the run's other
+	// wakes (RFC IA: a child's end wakes the parked run too). The pump then
+	// reserves and settles its wakes through it instead of counting against
+	// MaxWakesPerOwnerTurn, and OnWakeCeiling is not told: the counter's
+	// owner resets it at the operator's turn and tells of the ceiling. Nil =
+	// the pump counts on its own, as before.
+	OwnerWakes OwnerWakes
 	// WakeAllowed reports whether a wake may cost a model call now (the run's
 	// hard token budget, RFC AW). Nil allows.
 	WakeAllowed func() error
@@ -130,6 +137,28 @@ type Options struct {
 	// Now is the clock. Default time.Now.
 	Now func() time.Time
 }
+
+// OwnerWakes is a wake ceiling counted outside the pump (Options.OwnerWakes).
+type OwnerWakes interface {
+	// ReserveWake asks for a place for a waking delivery about to be
+	// offered. A WakeReserved place is held until SettleWake.
+	ReserveWake() WakeReservation
+	// SettleWake turns a reserved place into a taken wake, or gives it back.
+	SettleWake(taken bool)
+}
+
+// WakeReservation is OwnerWakes.ReserveWake's answer.
+type WakeReservation int
+
+const (
+	// WakeReserved holds a place.
+	WakeReserved WakeReservation = iota
+	// WakePending refuses for now: the last places are held by wakes not
+	// yet settled, so look again soon.
+	WakePending
+	// WakeAtCeiling refuses until the operator's next turn.
+	WakeAtCeiling
+)
 
 type listened struct {
 	Channel
@@ -461,7 +490,18 @@ func (p *Pump) reserveWake(now time.Time) (time.Time, bool) {
 			return now.Add(time.Minute), false
 		}
 	}
-	if hold, held, tell := p.ownerCeiling(now); held {
+	shared := p.o.OwnerWakes
+	if shared != nil {
+		switch shared.ReserveWake() {
+		case WakePending:
+			return now.Add(p.o.Retry), false
+		case WakeAtCeiling:
+			p.mu.Lock()
+			p.ceilingTold = true // OwnerTurn offers what it held back at once
+			p.mu.Unlock()
+			return now.Add(time.Minute), false
+		}
+	} else if hold, held, tell := p.ownerCeiling(now); held {
 		if tell && p.o.OnWakeCeiling != nil {
 			p.o.OnWakeCeiling() // off the lock: it may log or write
 		}
@@ -480,6 +520,9 @@ func (p *Pump) reserveWake(now time.Time) (time.Time, bool) {
 	if p.o.MaxWakesPerMinute <= 0 || len(p.wakes)+p.pendingWakes < p.o.MaxWakesPerMinute {
 		p.pendingWakes++
 		return now, true
+	}
+	if shared != nil {
+		shared.SettleWake(false) // the minute's bound refused: give the place back
 	}
 	if len(p.wakes) == 0 {
 		// Every place is held by an offer not yet settled.
@@ -512,6 +555,9 @@ func (p *Pump) unreserveWake() {
 	p.mu.Lock()
 	p.pendingWakes--
 	p.mu.Unlock()
+	if p.o.OwnerWakes != nil {
+		p.o.OwnerWakes.SettleWake(false)
+	}
 }
 
 // settleWake turns a reserved wake into a taken one, or gives its place back.
@@ -523,6 +569,9 @@ func (p *Pump) settleWake(now time.Time, taken bool) {
 		p.ownerWakes++
 	}
 	p.mu.Unlock()
+	if p.o.OwnerWakes != nil {
+		p.o.OwnerWakes.SettleWake(taken)
+	}
 }
 
 func (p *Pump) holdBack(l *listened, until time.Time) {
