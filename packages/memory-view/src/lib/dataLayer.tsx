@@ -121,8 +121,9 @@ export interface MemoryDataLayer {
   // layer can read and restore it.
   getPreviousEntry?(scope: MemoryScope, scopeId: string, key: string): Promise<MemoryPreviousEntry | null>;
   // Swap the previous value back in; the value it replaces becomes the
-  // previous one. Rejects with the server's refusal.
-  restoreEntry?(scope: MemoryScope, scopeId: string, key: string): Promise<MemoryEntryResponse>;
+  // previous one. Answers an acknowledgement, without the value (a write may
+  // be held without read). Rejects with the server's refusal.
+  restoreEntry?(scope: MemoryScope, scopeId: string, key: string): Promise<MemoryRestoreAck>;
   // Per-(provider, model, dimension) embedding row counts for a scope. REJECTS
   // (the runtime 503s) when the store has no vector support / no embedder
   // configured; the console catches that and renders a "not configured" hint
@@ -419,6 +420,17 @@ export interface MemoryPreviousEntry {
   deleted: boolean;
 }
 
+// MemoryRestoreAck is the restore route's answer. Declared here: the
+// published @loomcycle/client predates it.
+export interface MemoryRestoreAck {
+  scope: string;
+  scope_id: string;
+  key: string;
+  restored: boolean;
+  updated_at: string;
+  expires_at?: string;
+}
+
 export function dataLayerFromConnection(
   conn: ChangeFeedConnection,
   client: LoomcycleClient,
@@ -452,7 +464,7 @@ export function dataLayerFromConnection(
     restoreEntry: (scope, scopeId, key) => {
       const tenant = browse?.tenant?.trim();
       const qs = tenant ? `?${new URLSearchParams({ tenant })}` : "";
-      return connectionRequest<MemoryEntryResponse>(
+      return connectionRequest<MemoryRestoreAck>(
         conn,
         "POST",
         `/v1/_memory/scopes/${encodeURIComponent(scope)}/${encodeURIComponent(scopeId)}/restore/${encodeURIComponent(key)}${qs}`,

@@ -467,11 +467,11 @@ describe("previous value on the connection path", () => {
     const s = stubClient();
     const fetchImpl = vi
       .fn()
-      .mockResolvedValueOnce(new Response(JSON.stringify({ scope: "user", scope_id: "alice", entry: { key: "k", value: "old" } }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ scope: "user", scope_id: "alice", key: "k", restored: true, updated_at: "t" }), { status: 200 }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ code: "permission_denied", error: "only a tenant operator" }), { status: 403 }));
     const layer = dataLayerFromConnection({ baseUrl: "", fetch: fetchImpl }, s.client);
     const res = await layer.restoreEntry!("user", "alice", "k");
-    expect(res.entry.value).toBe("old");
+    expect(res.restored).toBe(true);
     const [url, init] = fetchImpl.mock.calls[0]!;
     expect(url).toBe("/v1/_memory/scopes/user/alice/restore/k");
     expect((init as RequestInit).method).toBe("POST");

@@ -147,7 +147,7 @@ async def test_memory_observed_at_on_set_serialises_verbatim():
 async def test_restore_memory_sends_restore_with_scope_and_key():
     client = _make_client()
     fake, captured = _async_returning(
-        pb.SubstrateResponse(output_json=json.dumps({"restored": True, "value": "v1"}).encode(), is_error=False)
+        pb.SubstrateResponse(output_json=json.dumps({"restored": True, "key": "plan"}).encode(), is_error=False)
     )
     client._stub.Memory = fake  # type: ignore[attr-defined]
 

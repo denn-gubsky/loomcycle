@@ -244,7 +244,7 @@ paths:
       operationId: restoreMemoryEntry
       responses:
         "200":
-          description: The entry now stored.
+          description: An acknowledgement. Like PUT's, it carries no value (a caller may hold write without read); read the entry with GET.
           content:
             application/json:
               schema:
@@ -252,8 +252,11 @@ paths:
                 properties:
                   scope: { type: string }
                   scope_id: { type: string }
-                  entry: { $ref: "#/components/schemas/MemoryEntry" }
-                required: [scope, scope_id, entry]
+                  key: { type: string }
+                  restored: { type: boolean }
+                  updated_at: { type: string, format: date-time }
+                  expires_at: { type: string, format: date-time }
+                required: [scope, scope_id, key, restored, updated_at]
         "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
         "401": { $ref: "#/components/responses/Unauthorized" }

@@ -1872,7 +1872,8 @@ class LoomcycleClient:
         again, and the value it replaces becomes the previous one. Off-run, the
         scope's owner, the tenant's operator and the admin may restore.
 
-        Returns ``{restored, value, expires_at}``."""
+        Returns ``{restored, key, expires_at}``: like ``set``, no value (read it
+        with :meth:`get_previous_memory` before, or ``get`` after)."""
         return await self.memory({"op": "restore", "scope": scope, "key": key})
 
     async def get_previous_memory(self, *, scope: str, key: str) -> Mapping[str, Any]:

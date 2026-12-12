@@ -219,6 +219,7 @@ import type {
   MemoryEntriesResponse,
   MemoryEntryResponse,
   MemoryPreviousResponse,
+  MemoryRestoreResponse,
   MemoryBackfillResponse,
   MemoryPurgeResponse,
   MemoryReembedResponse,
@@ -3464,15 +3465,16 @@ export class LoomcycleClient {
   /** Swap a key's previous value back in (RFC HW): it becomes the entry again,
    *  and the value it replaces becomes the previous one, so a restore can be
    *  undone. A write, held to the rules of setMemoryEntry; 404 `no_previous`
-   *  when there is nothing to restore. Returns the entry now stored. */
+   *  when there is nothing to restore. Answers an acknowledgement, without the
+   *  value, as setMemoryEntry does. */
   async restoreMemoryEntry(
     scope: string,
     scopeID: string,
     key: string,
     opts?: { tenant?: string; signal?: AbortSignal },
-  ): Promise<MemoryEntryResponse> {
+  ): Promise<MemoryRestoreResponse> {
     const qs = LoomcycleClient.memoryFocusQuery(opts?.tenant).toString();
-    return postJSON<MemoryEntryResponse>(
+    return postJSON<MemoryRestoreResponse>(
       this.ctx,
       `/v1/_memory/scopes/${encodeURIComponent(scope)}/${encodeURIComponent(scopeID)}/restore/${encodeURIComponent(key)}${qs ? "?" + qs : ""}`,
       {},

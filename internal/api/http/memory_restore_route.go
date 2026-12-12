@@ -30,6 +30,18 @@ type memoryPreviousResponse struct {
 	Deleted    bool              `json:"deleted"`
 }
 
+// memoryRestoreResponse acknowledges a restore. Like PUT's answer it carries
+// no value: the route is a write, and a caller may hold write without read.
+// Read the restored value with GET.
+type memoryRestoreResponse struct {
+	Scope     string     `json:"scope"`
+	ScopeID   string     `json:"scope_id"`
+	Key       string     `json:"key"`
+	Restored  bool       `json:"restored"`
+	UpdatedAt time.Time  `json:"updated_at"`
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+}
+
 // writeNoPrevious answers a key with no previous value as the tool does: a
 // clear not-found, never a fault.
 func writeNoPrevious(w http.ResponseWriter, scope, scopeID, key string) {
@@ -138,5 +150,9 @@ func (s *Server) handleRestoreMemoryEntry(w http.ResponseWriter, r *http.Request
 		writeJSONError(w, http.StatusInternalServerError, "internal", err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, memoryEntryResponse{Scope: scope, ScopeID: storeScopeID, Entry: entry})
+	resp := memoryRestoreResponse{Scope: scope, ScopeID: storeScopeID, Key: key, Restored: true, UpdatedAt: entry.UpdatedAt}
+	if !entry.ExpiresAt.IsZero() {
+		resp.ExpiresAt = &entry.ExpiresAt
+	}
+	writeJSON(w, http.StatusOK, resp)
 }

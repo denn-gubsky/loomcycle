@@ -4305,6 +4305,18 @@ export interface MemoryEntryResponse {
   entry: MemoryEntry;
 }
 
+/** The acknowledgement of {@link LoomcycleClient.restoreMemoryEntry}. Like
+ *  setMemoryEntry's, it carries no value: a restore is a write, and a caller
+ *  may hold write without read. Read the entry with getMemoryEntry. */
+export interface MemoryRestoreResponse {
+  scope: string;
+  scope_id: string;
+  key: string;
+  restored: boolean;
+  updated_at: string;
+  expires_at?: string;
+}
+
 /** A key's one previous value (RFC HW): what its last set or delete
  *  replaced. {@link LoomcycleClient.getPreviousMemoryEntry}. */
 export interface MemoryPreviousResponse {

@@ -117,7 +117,7 @@ func callerOwnsMemoryScope(ctx context.Context, scope store.MemoryScope, scopeID
 		p.TenantID == tools.RunIdentity(ctx).TenantID
 }
 
-// execRestore swaps a key's previous value back in. The value it replaces
+// execRestore swaps a key's previous value back in and answers without it. The value it replaces
 // becomes the previous one, so a restore can be undone. It holds no more data
 // than before (the previous value was already charged, Q8), so it runs no
 // quota check; the key's namespace and core-block rules apply as to a set.
@@ -156,9 +156,12 @@ func (m *Memory) execRestore(ctx context.Context, scope store.MemoryScope, scope
 	if err != nil {
 		return errFrom("restore: "+err.Error(), err), nil
 	}
+	// An acknowledgement, never the value, as set answers: a restore is a
+	// write, and off-run a caller may hold write without read (the surfaces ask
+	// write for this op). Read the value with get.
 	return okJSON(map[string]any{
 		"restored":   true,
-		"value":      got.Value,
+		"key":        in.Key,
 		"expires_at": expiresAtRFC3339(got.ExpiresAt),
 	})
 }

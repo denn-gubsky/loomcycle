@@ -195,10 +195,10 @@ describe("getPreviousMemoryEntry / restoreMemoryEntry (RFC HW)", () => {
 
   it("restoreMemoryEntry POSTs to the restore URL", async () => {
     const { client, fetchMock } = makeClient([
-      jsonResponse({ scope: "user", scope_id: "alice", entry: { key: "events/2026", value: "old", created_at: "x", updated_at: "x" } }),
+      jsonResponse({ scope: "user", scope_id: "alice", key: "events/2026", restored: true, updated_at: "x" }),
     ]);
     const res = await client.restoreMemoryEntry("user", "alice", "events/2026");
-    expect(res.entry.value).toBe("old");
+    expect(res.restored).toBe(true);
     const [url, init] = fetchMock.mock.calls[0]!;
     expect(url).toBe("http://test-loomcycle:8787/v1/_memory/scopes/user/alice/restore/events%2F2026");
     expect(init.method).toBe("POST");

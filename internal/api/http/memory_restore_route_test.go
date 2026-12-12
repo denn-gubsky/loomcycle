@@ -55,7 +55,7 @@ func TestMemoryRestoreRoute_ReadsAndRestoresThePreviousValue(t *testing.T) {
 		t.Fatalf("GET previous = %d %s; want the overwritten value with its replace time", code, body)
 	}
 	code, body = memoryCall(t, s, memAdmin, "POST", "/v1/_memory/scopes/user/alice/restore/voice", "")
-	if code != 200 || !strings.Contains(body, "voice-value") {
+	if code != 200 || !strings.Contains(body, `"restored":true`) {
 		t.Fatalf("restore = %d %s", code, body)
 	}
 	if _, body := memoryCall(t, s, memAdmin, "GET", key, ""); !strings.Contains(body, "voice-value") {
@@ -136,10 +136,66 @@ func TestMemoryRestoreRoute_KeepsTheFamilysRules(t *testing.T) {
 	if code, body := memoryCall(t, s, &noWrite, "POST", "/v1/_memory/scopes/user/bob/restore/note", ""); code != 403 {
 		t.Errorf("a member whose rules deny writing its memory restored: %d %s", code, body)
 	}
-	if code, body := memoryCall(t, s, bob, "POST", "/v1/_memory/scopes/user/bob/restore/note", ""); code != 200 || !strings.Contains(body, "v1") {
+	if code, body := memoryCall(t, s, bob, "POST", "/v1/_memory/scopes/user/bob/restore/note", ""); code != 200 || !strings.Contains(body, `"restored":true`) {
 		t.Fatalf("bob restoring his own key = %d %s", code, body)
+	}
+	if v, _ := s.store.MemoryGet(ctx, "acme", store.MemoryScopeUser, "bob", "note"); string(v.Value) != `"v1"` {
+		t.Fatalf("bob's restore left %s", v.Value)
 	}
 	if code, body := memoryCall(t, s, memAdmin, "POST", "/v1/_memory/scopes/user/alice/restore/doc.chunk:abc", ""); code != 400 || !strings.Contains(body, "document") {
 		t.Errorf("restore of a document body = %d %s; want refused", code, body)
+	}
+}
+
+// The restore route is a write, and a write does not show a value: like PUT it
+// answers an acknowledgement, so a caller that may write the scope but not read
+// it restores without learning what it restored. GET …?previous=true is a read.
+func TestMemoryRestoreRoute_AWriteOnlyCallerRestoresButReadsNothing(t *testing.T) {
+	s := memoryAdminFixture(t)
+	ctx := context.Background()
+	keep := store.WithKeepPrevious(ctx)
+	_ = s.store.MemorySet(ctx, "acme", store.MemoryScopeUser, "bob", "secret", json.RawMessage(`"the old secret"`), 0)
+	_ = s.store.MemorySet(keep, "acme", store.MemoryScopeUser, "bob", "secret", json.RawMessage(`"the new secret"`), 0)
+	writeOnly := &auth.Principal{TenantID: "acme", Subject: "bob", Scopes: []string{auth.ScopeRunsCreate},
+		Effective: memberBaselineSet(t, "acme", "bob", authz.Rule{Effect: authz.Deny, Actions: []string{"read"}, Resources: []string{"memory:*"}})}
+
+	if code, body := memoryCall(t, s, writeOnly, "GET", "/v1/_memory/scopes/user/bob/keys/secret?previous=true", ""); code != 403 || strings.Contains(body, "secret\"") || strings.Contains(body, "old secret") {
+		t.Fatalf("a write-only caller read the previous value: %d %s", code, body)
+	}
+	code, body := memoryCall(t, s, writeOnly, "POST", "/v1/_memory/scopes/user/bob/restore/secret", "")
+	if code != 200 || !strings.Contains(body, `"restored":true`) {
+		t.Fatalf("a write-only caller's restore = %d %s; want it done", code, body)
+	}
+	if strings.Contains(body, "old secret") || strings.Contains(body, "new secret") || strings.Contains(body, `"value"`) {
+		t.Fatalf("the restore answer carries a value: %s", body)
+	}
+	if v, _ := s.store.MemoryGet(ctx, "acme", store.MemoryScopeUser, "bob", "secret"); string(v.Value) != `"the old secret"` {
+		t.Fatalf("the restore did not happen: %s", v.Value)
+	}
+}
+
+// With the change feed on, a restore through the route lands in it as a write
+// of the key, as the Memory tool's restore does (the store decorator emits it).
+func TestMemoryRestoreRoute_TheChangeFeedRecordsTheRestore(t *testing.T) {
+	f := newFeedFixture(t)
+	ctx := context.Background()
+	keep := store.WithKeepPrevious(ctx)
+	_ = f.store.MemorySet(ctx, "tnt", store.MemoryScopeUser, "alice", "note", json.RawMessage(`"v1"`), 0)
+	_ = f.store.MemorySet(keep, "tnt", store.MemoryScopeUser, "alice", "note", json.RawMessage(`"v2"`), 0)
+	before, err := f.store.GetMemoryChangesSince(ctx, "tnt", 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.srv.cfgHolder = memoryAdminFixture(t).cfgHolder
+	alice := &auth.Principal{TenantID: "tnt", Subject: "alice", Scopes: []string{auth.ScopeRunsCreate}}
+	if code, body := memoryCall(t, f.srv, alice, "POST", "/v1/_memory/scopes/user/alice/restore/note", ""); code != 200 {
+		t.Fatalf("restore = %d %s", code, body)
+	}
+	after, err := f.store.GetMemoryChangesSince(ctx, "tnt", 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after) != len(before)+1 || after[len(after)-1].Key != "note" {
+		t.Fatalf("change rows %d -> %d (last %+v); want one more, for note", len(before), len(after), after[len(after)-1])
 	}
 }

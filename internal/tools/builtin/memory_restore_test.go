@@ -58,9 +58,11 @@ func TestMemoryRestore_SwapsAnOverwriteBackAndCanBeUndone(t *testing.T) {
 	if got := valueOf(mustMem(t, m, ctx, `{"op":"get","scope":"user","key":"plan","previous":true}`)); got != `"v1"` {
 		t.Fatalf("get previous = %s; want \"v1\"", got)
 	}
+	// A write answers an acknowledgement, never the value: off-run a caller
+	// may hold write without read (the surfaces ask write for this op).
 	out := mustMem(t, m, ctx, `{"op":"restore","scope":"user","key":"plan"}`)
-	if valueOf(out) != `"v1"` || out["restored"] != true {
-		t.Fatalf("restore = %v; want restored v1", out)
+	if _, has := out["value"]; has || out["restored"] != true || out["key"] != "plan" {
+		t.Fatalf("restore = %v; want an acknowledgement naming the key, with no value", out)
 	}
 	if got := valueOf(mustMem(t, m, ctx, `{"op":"get","scope":"user","key":"plan"}`)); got != `"v1"` {
 		t.Fatalf("after restore get = %s", got)
