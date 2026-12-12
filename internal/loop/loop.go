@@ -199,7 +199,7 @@ type RunOptions struct {
 	OnReviewHold func(held bool)
 	// OnTurnEnd, when non-nil, is told the stop reason of the model call that
 	// ended an interactive turn, just before the run parks for its next
-	// message. A parked run's turn has no stop reason of its own anywhere
+	// message — in the append loop and the stateful loop alike. A parked run's turn has no stop reason of its own anywhere
 	// else: a resident child's parent reads it to tell a turn the provider
 	// cut at the output limit from one that finished. Called on the run's
 	// goroutine; it must not block.

@@ -139,8 +139,9 @@ value changes, with no new tree:
 
 - **What binds.** `text` and `heading`: `text`; `badge`: `text`;
   `progress`: `value`; `stat`: `value`, `delta`, `spark`; `gauge`: `value`;
-  `clock`: `at`; `table`: `rows`; `map`: `markers`, `center`; an `x-<name>`
-  component: any prop. A `chart` names its data in each series' `points`,
+  `clock`: `at`; `table`: `rows`; `map`: `markers`, `center`. An
+  `x-<name>` component binds nothing: give it the values it needs as its
+  props. A `chart` names its data in each series' `points`,
   and a `map` its `trail`, not with `from`. Nothing else binds:
   never markdown, an image, a link, a gesture or an id. A `from` on any
   other prop is refused `invalid_tree`, naming the props that type binds.
@@ -489,8 +490,8 @@ export default class Dial {
 ```
 
 - Its props are any keys besides `id`, `type`, `on` and `from` (reserved
-  for data bindings); changing them with a `patch` `update`, or a value
-  they are bound to with `from`, calls `update(props)`.
+  for data bindings, which a component does not take); changing them with
+  a `patch` `update` calls `update(props)`.
 - `on` maps a name of your choosing to `{event, wake}`; `api.emit(event,
   value)` sends an event the node declares. The value is any JSON, at most
   8 KiB; nothing else of it is checked.

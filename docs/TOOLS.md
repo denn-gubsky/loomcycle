@@ -542,9 +542,9 @@ The `Agent` built-in lets a parent agent spawn a child run by name:
 
 **Failure mode is a tool error, not a run failure.** A sub-agent that crashes, times out, or rejects its input returns an `IsError: true` tool_result. Loomcycle does NOT tear down the parent on a child failure — the parent sees the error and decides what to do.
 
-**A child cut at its output limit is reported cancelled.** When the provider stops a child's answer at the model's output limit (`stop_reason` `max_tokens`), its run is recorded completed, but its parent is told the child was cancelled: a blocking `spawn` gets an error naming `stop_reason=max_tokens` and saying the answer was cut, with what the child wrote before the cut after it; a `result: "object"` spawn gets `status: "cancelled"`, `stop_reason: "max_tokens"` and the partial text in `final_text`; a `parallel_spawn` row is `ok: false` with `status: "cancelled"` and an `error` naming `stop_reason=max_tokens`; a poll row is `state: "cancelled"` with `status: "max_tokens"`. Before this, such a child read as completed, even with an empty answer. A child that finishes normally is reported as before. A child the provider stopped on `refusal`, `model_context_window_exceeded` or `content_filter` is reported the same way, with that stop reason in place of `max_tokens` (on a poll row, as its `status`). Other stop values a driver passes through unmapped are reported as before.
+**A child cut at its output limit is reported cancelled.** When the provider stops a child's answer at the model's output limit (`stop_reason` `max_tokens`), its run is recorded completed, but its parent is told the child was cancelled: a blocking `spawn` gets an error naming `stop_reason=max_tokens` and saying the answer was cut, with what the child wrote before the cut after it; a `result: "object"` spawn gets `status: "cancelled"`, `stop_reason: "max_tokens"` and the partial text in `final_text`; a `parallel_spawn` row is `ok: false` with `status: "cancelled"` and an `error` naming `stop_reason=max_tokens`; a poll row is `state: "cancelled"` with `status: "max_tokens"`. Before this, such a child read as completed, even with an empty answer. A child that finishes normally is reported as before. A child the provider stopped on `refusal`, `model_context_window_exceeded` or `content_filter`, or on one of Gemini's finish reasons other than a natural stop (`safety`, `recitation`, `other`, `blocklist`, `prohibited_content`, `spii`, `malformed_function_call` and the rest; see [PROVIDERS.md](PROVIDERS.md)), is reported the same way, with that stop reason in place of `max_tokens` (on a poll row, as its `status`). Other stop values a driver passes through unmapped are reported as before.
 
-**A resident child's turn cut at its output limit is marked as cut.** When the provider stops a resident child's turn at the model's output limit, `open`, `send`, `poll` and `cancel` return an error saying the turn was cancelled because its answer was cut (`stop_reason=max_tokens`), with what the turn wrote after it; a poll row reads `state: "cancelled"`, `status: "max_tokens"`. The child stays open for its next `send`. A resident turn, or a team walk's member, that the provider stopped on `refusal`, `model_context_window_exceeded` or `content_filter` is handled the same way, with that stop reason named.
+**A resident child's turn cut at its output limit is marked as cut.** When the provider stops a resident child's turn at the model's output limit, `open`, `send`, `poll` and `cancel` return an error saying the turn was cancelled because its answer was cut (`stop_reason=max_tokens`), with what the turn wrote after it; a poll row reads `state: "cancelled"`, `status: "max_tokens"`. The child stays open for its next `send`. A resident turn, or a team walk's member, that the provider stopped on any of the other stops above is handled the same way, with that stop reason named. This holds for a stateful (`context.mode: stateful`) resident child too. A resident child whose run has ended on such a stop is read back marked after it leaves the registry, and from its run row on another replica. A turn it parked after is marked only on the replica that holds it: that stop reason is not stored.
 
 References: `internal/tools/builtin/agent.go`, `internal/api/http/server.go runSubAgent`, `internal/api/http/agent_subagent_test.go`.
 
@@ -724,6 +724,9 @@ delete → { "deleted": true | false }
 list   → { "entries": [{"key", "value", "expires_at"}], "truncated": bool }
 search → { "entries": [{"key", "value", "score", "embedded_with", "expires_at"}],
            "query_embedding_dim": number, "truncated": bool }
+// RFC HW: get with "previous": true, and restore (see "Previous values and restore")
+get (previous) → { "value": <previous> | null, "expires_at", "replaced_at"?, "deleted"? }
+restore        → { "restored": true, "key": "string", "expires_at" }  // no value, as set
 ```
 
 ### Scopes
@@ -835,7 +838,7 @@ A `set` over a value and a `delete` keep the value they replace as the key's one
 - Clients: TS `getPreviousMemoryEntry()` and `restoreMemoryEntry()`; Python `get_previous_memory()` and `restore_memory()`.
 - Web UI: on a selected key in Memory, **Undo last change** shows the previous value and restores it after asking. After a delete, the notice offers **Undo**.
 
-A restore is itself undoable: the value it replaces becomes the previous one.
+A restore is itself undoable: the value it replaces becomes the previous one. It answers without the value, as `set` does: read the value with `get`.
 
 ### Vector / semantic search (v0.9.0)
 

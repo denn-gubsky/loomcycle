@@ -817,7 +817,9 @@
   let data = {};
 
   // BINDS are the props each catalog type reads from data, and the kind of
-  // value each takes; an x- component takes any value for any prop.
+  // value each takes. An x- component reads nothing from data, even from a
+  // tree stored before the core refused its "from": its frame could emit
+  // what it holds back to the agent.
   const BINDS = {
     text: { text: "text" }, heading: { text: "text" }, badge: { text: "text" },
     progress: { value: "number" },
@@ -916,14 +918,13 @@
 
   function boundFrom(node) {
     if (!node.from || typeof node.from !== "object") return node;
-    const custom = !!componentType(node.type);
     const kinds = BINDS[node.type];
-    if (!custom && !kinds) return node;
+    if (!kinds) return node;
     let out = null;
     for (const [prop, ptr] of Object.entries(node.from)) {
       if (RESERVED.includes(prop)) continue;
       // By own keys: "constructor" is no prop a type binds.
-      const kind = custom ? "any" : own(kinds, prop) ? kinds[prop] : null;
+      const kind = own(kinds, prop) ? kinds[prop] : null;
       if (!kind) continue;
       const v = accept(kind, lookup(ptr));
       if (v === undefined) continue;
