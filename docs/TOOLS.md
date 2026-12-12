@@ -826,6 +826,17 @@ agents:
 
 `ttl: 3600` on a `set` makes the row expire in one hour. Reads filter expired rows out **before** the sweeper runs them — agents never see stale values, even on a slow sweep cadence. The sweep goroutine just keeps the table bounded over the long haul.
 
+### Previous values and restore (RFC HW)
+
+A `set` over a value and a `delete` keep the value they replace as the key's one previous value, until the operator's window for deleted data ends (`storage.deleted_retention_days`) or the key's own TTL passes. It counts against the scope's quota until then. Document chunk bodies keep none.
+
+- In a run, or over MCP (`memory`) and gRPC (`Memory`): `{"op": "get", "previous": true}` reads it, and `{"op": "restore"}` swaps it back. From a run, `restore` needs the agent's `restore_scopes` for the scope.
+- Over HTTP, on the key routes: `GET /v1/_memory/scopes/{scope}/{scope_id}/keys/{key}?previous=true` reads it, and `POST /v1/_memory/scopes/{scope}/{scope_id}/restore/{key}` swaps it back. They are held to the same rules as `GET`, `PUT` and `DELETE` of the key. A key with no previous value answers `404 no_previous`, and a document body key `400 document_row`.
+- Clients: TS `getPreviousMemoryEntry()` and `restoreMemoryEntry()`; Python `get_previous_memory()` and `restore_memory()`.
+- Web UI: on a selected key in Memory, **Undo last change** shows the previous value and restores it after asking. After a delete, the notice offers **Undo**.
+
+A restore is itself undoable: the value it replaces becomes the previous one.
+
 ### Vector / semantic search (v0.9.0)
 
 The `search` op turns Memory into a retrieval substrate: agents `set` a row with `embed: true` and `embed_text: "..."`, then later `search` for rows by **semantic similarity** to a query. Exact-key lookup (`get`, `list`) is for state retrieval; semantic search is for "what have I learned that's *close to* this?"
