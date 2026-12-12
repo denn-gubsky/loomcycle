@@ -1,4 +1,4 @@
--- 0167_memory_prev.up.sql — RFC HW §3.5: the one previous value a Memory key
+-- 0165_memory_prev.up.sql — RFC HW §3.5: the one previous value a Memory key
 -- keeps. An overwrite or a delete through the Memory tool or the Memory routes
 -- moves the old value here in the same transaction, replacing the one there;
 -- Memory op=restore swaps it back. set_at is the value's own last write,

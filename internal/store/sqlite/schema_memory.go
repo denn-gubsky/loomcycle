@@ -114,7 +114,7 @@ func memorySection() schemaPlan {
 		// index is safe in this block.
 		`CREATE INDEX IF NOT EXISTS memory_by_expires_at ON memory(expires_at) WHERE expires_at IS NOT NULL`,
 		// RFC HW §3.5: the one previous value a key keeps after an overwrite or a
-		// delete through the Memory tool or routes. Mirrors postgres migration 0167.
+		// delete through the Memory tool or routes. Mirrors postgres migration 0165.
 		// set_at is the value's own last write; replaced_at when it was set aside
 		// (the sweep's clock); deleted_at only when a delete did it.
 		`CREATE TABLE IF NOT EXISTS memory_prev (
