@@ -77,6 +77,10 @@ A blocking spawn now reports how its run really ended. A run cancelled from outs
 
 The same three are `GET /v1/_teamdef/{team}/channels`, `GET /v1/_teamdef/{team}/channels/{name}/peek` and `POST /v1/_teamdef/{team}/channels/{name}/release` over HTTP, `ListTeamChannels` / `PeekTeamChannel` / `ReleaseTeamChannel` over gRPC, `listTeamChannels` / `peekTeamChannel` / `releaseTeamChannel` in the TS client and `list_team_channels` / `peek_team_channel` / `release_team_channel` in the Python client.
 
+### Recoverable deletes (RFC HW)
+
+The `document` tool's `delete_document` and `delete_chunk` keep what they delete for the operator's window; `list_deleted` shows it (with the time left and the space it holds) and `restore_document` brings it back. Off-run, the scope's owner, the tenant's operator and the admin restore; an operator's `delete_document` with `purge: true` removes at once. `register_agent` takes `restore_scopes`, the scopes a run of the registered agent may restore in, held to the caller's own grant like its other grants. See [DOCUMENTS.md](DOCUMENTS.md#deleting-and-restoring-rfc-hw).
+
 ## Single-runtime invariant: embedded vs thin-client (`--upstream`)
 
 **Never run two loomcycle runtimes against the same state.** A runtime owns the providers, scheduler, sweepers, and an *in-process event bus* that wakes blocked runs (e.g. an agent parked on `Interruption.ask`). Two runtimes sharing one `./data` each have their own bus, so a signal raised on one — a resolved interruption, a cancel — never reaches a run owned by the other: the state row flips, but the agent never wakes. That two-runtime topology is the root of the cross-process interruption hang and the "wedged session" failures.
