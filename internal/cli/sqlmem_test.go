@@ -11,15 +11,15 @@ import (
 func TestRunSqlmem_UnknownVerbAndMissingDSNAreRefused(t *testing.T) {
 	t.Setenv("LOOMCYCLE_SQLMEM_PG_DSN", "")
 	var out, errb bytes.Buffer
-	if code := RunSqlmem([]string{"rename-all"}, &out, &errb); code == 0 {
+	if code := RunSqlmem([]string{"rename-all"}, "", &out, &errb); code == 0 {
 		t.Errorf("unknown verb exited 0")
 	}
 	errb.Reset()
-	if code := RunSqlmem([]string{"migrate-names"}, &out, &errb); code == 0 || !strings.Contains(errb.String(), "LOOMCYCLE_SQLMEM_PG_DSN") {
+	if code := RunSqlmem([]string{"migrate-names"}, "", &out, &errb); code == 0 || !strings.Contains(errb.String(), "LOOMCYCLE_SQLMEM_PG_DSN") {
 		t.Errorf("no DSN: exit %d, stderr %q; want a refusal naming where a DSN comes from", code, errb.String())
 	}
 	errb.Reset()
-	if code := RunSqlmem(nil, &out, &errb); code != 2 || !strings.Contains(errb.String(), "migrate-names") {
+	if code := RunSqlmem(nil, "", &out, &errb); code != 2 || !strings.Contains(errb.String(), "migrate-names") {
 		t.Errorf("no verb: exit %d, stderr %q; want the usage", code, errb.String())
 	}
 }
@@ -29,7 +29,7 @@ func TestRunSqlmem_UnknownVerbAndMissingDSNAreRefused(t *testing.T) {
 func TestRunSqlmem_FailureNeverPrintsTheDSNPassword(t *testing.T) {
 	const pw = "do-not-print-this-pw"
 	var out, errb bytes.Buffer
-	code := RunSqlmem([]string{"migrate-names", "--dsn", "postgres://admin:" + pw + "@127.0.0.1:1/none?connect_timeout=1"}, &out, &errb)
+	code := RunSqlmem([]string{"migrate-names", "--dsn", "postgres://admin:" + pw + "@127.0.0.1:1/none?connect_timeout=1"}, "", &out, &errb)
 	if code == 0 {
 		t.Fatalf("unreachable database exited 0")
 	}

@@ -5,9 +5,11 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/safego"
@@ -75,6 +77,7 @@ func ensureMetaTable(ctx context.Context, admin *sql.DB) error {
 		   names_version int NOT NULL,
 		   migration text NOT NULL DEFAULT '',
 		   next_id text NOT NULL DEFAULT '',
+		   min_version text NOT NULL DEFAULT '',
 		   created_at timestamptz NOT NULL DEFAULT now())`,
 		`CREATE TABLE IF NOT EXISTS sqlmem_meta.servers (
 		   id text PRIMARY KEY,
@@ -86,6 +89,11 @@ func ensureMetaTable(ctx context.Context, admin *sql.DB) error {
 		if _, err := tx.ExecContext(ctx, s); err != nil {
 			return err
 		}
+	}
+	// A database made by an earlier build of this feature lacks the column.
+	if _, err := tx.ExecContext(ctx,
+		`ALTER TABLE sqlmem_meta.installation ADD COLUMN IF NOT EXISTS min_version text NOT NULL DEFAULT ''`); err != nil {
+		return err
 	}
 	id, err := newInstallationID()
 	if err != nil {
@@ -153,7 +161,7 @@ func opCommand(op string) string {
 // in one transaction under the meta lock: a rename command that has started
 // is seen here (the server refuses to start), and one that starts later sees
 // the marker (the command refuses).
-func registerServer(ctx context.Context, admin *sql.DB) (pgInstallation, string, error) {
+func registerServer(ctx context.Context, admin *sql.DB, version string) (pgInstallation, string, error) {
 	markerID, err := newInstallationID()
 	if err != nil {
 		return pgInstallation{}, "", err
@@ -173,6 +181,9 @@ func registerServer(ctx context.Context, admin *sql.DB) (pgInstallation, string,
 	}
 	if in.migration != "" {
 		return pgInstallation{}, "", errMigrationRunning(in.migration)
+	}
+	if err := checkMinVersion(ctx, tx, in.namesVersion, version); err != nil {
+		return pgInstallation{}, "", err
 	}
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO sqlmem_meta.servers (id, host, pid) VALUES ($1, $2, $3)`, markerID, host, os.Getpid()); err != nil {
@@ -286,4 +297,81 @@ func (b *postgresBackend) refuseUnmigrated(ctx context.Context, schema string, k
 		return ErrScopeNotMigrated
 	}
 	return nil
+}
+
+// The minimum-version marker (RFC HY, owner ruling 2026-12-12). A database at
+// names version 2 records, in installation.min_version, the release that first
+// served it so (a server at boot, or migrate-names / new-installation when it
+// sets version 2). A later release older than that refuses to start, naming
+// both versions: it may predate the new names, and would then recreate the
+// scopes empty under the legacy ones. Releases from before this feature cannot
+// read the marker; the docs and release notes say not to run them on such a
+// database. --down clears the marker, since every release reads version 1.
+//
+// Only a plain release version (X.Y.Z, an optional leading v) counts. A dev
+// build ("unknown", "(devel)", a pseudo-version, a pre-release, "") is never
+// refused and never recorded, so tests and local builds run against any
+// database.
+
+// releaseVersion parses a plain release version.
+func releaseVersion(v string) ([3]int, bool) {
+	var out [3]int
+	parts := strings.Split(strings.TrimPrefix(strings.TrimSpace(v), "v"), ".")
+	if len(parts) != 3 {
+		return out, false
+	}
+	for i, p := range parts {
+		if p == "" || len(p) > 6 {
+			return out, false
+		}
+		n := 0
+		for _, r := range p {
+			if r < '0' || r > '9' {
+				return out, false
+			}
+			n = n*10 + int(r-'0')
+		}
+		out[i] = n
+	}
+	return out, true
+}
+
+func versionLess(a, b [3]int) bool {
+	for i := range a {
+		if a[i] != b[i] {
+			return a[i] < b[i]
+		}
+	}
+	return false
+}
+
+// ErrVersionTooOld is a server refused because the SQL Memory database was
+// first served at names version 2 by a newer release.
+var ErrVersionTooOld = errors.New("sqlmem: this loomcycle version is older than the one recorded on the SQL Memory database")
+
+// checkMinVersion refuses a release older than the marker and records this
+// release as the marker when the database is at version 2 and has none yet.
+// tx holds the meta lock.
+func checkMinVersion(ctx context.Context, tx *sql.Tx, namesVersion int, version string) error {
+	own, release := releaseVersion(version)
+	var marker string
+	if err := tx.QueryRowContext(ctx, `SELECT min_version FROM sqlmem_meta.installation`).Scan(&marker); err != nil {
+		return err
+	}
+	if min, ok := releaseVersion(marker); ok && release && versionLess(own, min) {
+		return fmt.Errorf("%w: this server is %s and the database's role and schema names (names version 2) were first served by %s; run %s or later, or move the database back with `loomcycle sqlmem migrate-names --down` (run by %s or later, every server stopped)",
+			ErrVersionTooOld, version, marker, marker, marker)
+	}
+	return recordMinVersion(ctx, tx, namesVersion, version)
+}
+
+// recordMinVersion sets the marker to version when the database is at names
+// version 2, has no marker yet, and version is a release.
+func recordMinVersion(ctx context.Context, tx *sql.Tx, namesVersion int, version string) error {
+	if _, release := releaseVersion(version); !release || namesVersion != 2 {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx,
+		`UPDATE sqlmem_meta.installation SET min_version = $1 WHERE min_version = ''`, strings.TrimSpace(version))
+	return err
 }

@@ -206,7 +206,7 @@ func newPostgresBackend(ctx context.Context, cfg Config) (*postgresBackend, erro
 	}
 	// Register this server's live marker and read the names in force. A rename
 	// command left half done stops the boot (RFC HY §4).
-	inst, markerID, err := registerServer(pingCtx, admin)
+	inst, markerID, err := registerServer(pingCtx, admin, cfg.Version)
 	if err != nil {
 		_ = admin.Close()
 		return nil, err

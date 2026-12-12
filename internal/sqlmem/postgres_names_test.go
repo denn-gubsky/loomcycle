@@ -630,3 +630,209 @@ func TestPostgres_NewInstallationSeparatesACopiedDatabase(t *testing.T) {
 	defer func() { _ = mo.Close() }()
 	readScopeBack(t, mo, key, "original")
 }
+
+// TestPostgres_ServerOlderThanTheMinVersionMarkerIsRefused: a database at
+// names version 2 records the release that first served it; an older release
+// is refused at boot with both versions named, an equal or newer release and a
+// dev build are served.
+func TestPostgres_ServerOlderThanTheMinVersionMarkerIsRefused(t *testing.T) {
+	s := newScratchInstall(t, 2)
+	ctx := context.Background()
+	if _, err := s.admin.ExecContext(ctx, `UPDATE sqlmem_meta.installation SET min_version = '1.300.0'`); err != nil {
+		t.Fatal(err)
+	}
+	openAt := func(version string) error {
+		m, err := NewPostgres(ctx, Config{PgDSN: s.dsn, StatementTimeoutMS: 30000, MaxRows: 100, Version: version})
+		if err == nil {
+			_ = m.Close()
+		}
+		return err
+	}
+	err := openAt("1.299.9")
+	if !errors.Is(err, ErrVersionTooOld) || !strings.Contains(err.Error(), "1.299.9") || !strings.Contains(err.Error(), "1.300.0") {
+		t.Errorf("an older release: err = %v, want ErrVersionTooOld naming both versions", err)
+	}
+	for _, v := range []string{"1.300.0", "v1.300.0", "1.301.2", "", "unknown", "(devel)", "v1.299.1-0.20261212000000-abcdef123456"} {
+		if err := openAt(v); err != nil {
+			t.Errorf("version %q: refused (%v), want served", v, err)
+		}
+	}
+}
+
+// TestPostgres_MinVersionMarkerIsRecordedOnceAndClearedByDown: the first
+// release to serve a version 2 database records itself; a later one does not
+// move it; a dev build records nothing; --down clears it and migrate-names
+// records the command's own version.
+func TestPostgres_MinVersionMarkerIsRecordedOnceAndClearedByDown(t *testing.T) {
+	s := newScratchInstall(t, 2)
+	ctx := context.Background()
+	marker := func() string {
+		var v string
+		if err := s.admin.QueryRowContext(ctx, `SELECT min_version FROM sqlmem_meta.installation`).Scan(&v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	for _, v := range []string{"", "1.250.0", "1.260.0"} {
+		m, err := NewPostgres(ctx, Config{PgDSN: s.dsn, StatementTimeoutMS: 30000, MaxRows: 100, Version: v})
+		if err != nil {
+			t.Fatalf("open %q: %v", v, err)
+		}
+		_ = m.Close()
+		if v == "" && marker() != "" {
+			t.Fatalf("a dev build recorded the marker %q", marker())
+		}
+	}
+	if got := marker(); got != "1.250.0" {
+		t.Fatalf("marker = %q, want the first release that served it (1.250.0)", got)
+	}
+	if _, err := MigrateNames(ctx, s.dsn, true, NamesOptions{Version: "1.260.0"}); err != nil {
+		t.Fatalf("--down: %v", err)
+	}
+	if got := marker(); got != "" {
+		t.Errorf("marker after --down = %q, want cleared", got)
+	}
+	if _, err := MigrateNames(ctx, s.dsn, false, NamesOptions{Version: "1.270.0"}); err != nil {
+		t.Fatalf("migrate-names: %v", err)
+	}
+	if got := marker(); got != "1.270.0" {
+		t.Errorf("marker after migrate-names = %q, want the command's version", got)
+	}
+}
+
+// superuserOn opens a superuser connection to database name on the test
+// cluster (LOOMCYCLE_TEST_PG_DSN's role), or skips.
+func superuserOn(t *testing.T, name string) *sql.DB {
+	t.Helper()
+	dsn := os.Getenv("LOOMCYCLE_TEST_PG_DSN")
+	if dsn == "" {
+		t.Skip("LOOMCYCLE_TEST_PG_DSN unset: no superuser for this test")
+	}
+	u, err := url.Parse(dsn)
+	if err != nil {
+		t.Skip("LOOMCYCLE_TEST_PG_DSN is not a URL")
+	}
+	u.Path = "/" + name
+	db, err := sql.Open("pgx", u.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var super bool
+	if err := db.QueryRow(`SELECT rolsuper FROM pg_roles WHERE rolname = current_user`).Scan(&super); err != nil || !super {
+		_ = db.Close()
+		t.Skipf("LOOMCYCLE_TEST_PG_DSN's role is not a superuser (%v)", err)
+	}
+	return db
+}
+
+// TestPostgres_NewInstallationPrintsSQLThatFinishesARefusedScope: when
+// Postgres will not let the admin move a scope's objects (it may not grant
+// itself the original's role), new-installation skips the scope, stays
+// unfinished (servers refuse to start), and prints a superuser script with no
+// password. Run as a superuser, the script finishes the scope, and the next
+// run finds nothing left.
+func TestPostgres_NewInstallationPrintsSQLThatFinishesARefusedScope(t *testing.T) {
+	orig := newScratchInstall(t, 2)
+	ctx := context.Background()
+	key := agentKey("default", "needs-superuser")
+	m := orig.open(t)
+	writeScope(t, m, key, "kept")
+	_, agentRole := namesOf(t, m, key)
+	docKey := key
+	docKey.plane = planeDoc
+	_, docRole := namesOf(t, m, docKey)
+	_ = m.Close()
+	_ = orig.admin.Close()
+	copyDSN, copyName := pgCopyDB(t, orig.name)
+
+	super := superuserOn(t, copyName)
+	defer func() { _ = super.Close() }()
+	var admin string
+	cfg, err := pgx.ParseConfig(copyDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin = cfg.User
+	// The original deployment's roles were made by another admin: this one
+	// holds no membership in them.
+	for _, r := range []string{agentRole, docRole} {
+		if _, err := super.ExecContext(ctx, `REVOKE `+q(r)+` FROM `+q(admin)); err != nil {
+			t.Fatalf("revoke the admin's membership in %s: %v", r, err)
+		}
+	}
+	t.Cleanup(func() { superuserDropScopeRoles(t, []string{copyName, orig.name}) })
+
+	rep, err := NewInstallation(ctx, copyDSN, NamesOptions{})
+	if err != nil {
+		t.Fatalf("new-installation: %v", err)
+	}
+	if len(rep.Skipped) != 1 || rep.Skipped[0].FinishSQL == "" || !rep.Unfinished {
+		t.Fatalf("report = %+v, want the scope skipped with a finishing script, unfinished", rep)
+	}
+	script := rep.Skipped[0].FinishSQL
+	if strings.Contains(strings.ToUpper(script), "PASSWORD") || strings.Contains(script, passwordOf(t, copyDSN)) {
+		t.Fatalf("the finishing script carries a password")
+	}
+	if !strings.Contains(script, "REASSIGN OWNED BY "+q(agentRole)) {
+		t.Errorf("the script does not move the agent role's objects:\n%s", script)
+	}
+	if _, err := NewPostgres(ctx, Config{PgDSN: copyDSN, StatementTimeoutMS: 30000, MaxRows: 100}); err == nil {
+		t.Fatal("a server started on the copy while new-installation is unfinished")
+	}
+
+	if _, err := super.ExecContext(ctx, script); err != nil {
+		t.Fatalf("the finishing script, run as a superuser: %v\n%s", err, script)
+	}
+	rep, err = NewInstallation(ctx, copyDSN, NamesOptions{})
+	if err != nil {
+		t.Fatalf("second new-installation: %v", err)
+	}
+	if len(rep.Moved) != 0 || len(rep.Skipped) != 0 || rep.Unfinished || rep.AlreadyDone != 1 {
+		t.Fatalf("second run = moved %d, skipped %+v, unfinished %v, already done %d; want nothing left", len(rep.Moved), rep.Skipped, rep.Unfinished, rep.AlreadyDone)
+	}
+	mc, err := NewPostgres(ctx, Config{PgDSN: copyDSN, StatementTimeoutMS: 30000, MaxRows: 100})
+	if err != nil {
+		t.Fatalf("server on the finished copy: %v", err)
+	}
+	defer func() { _ = mc.Close() }()
+	readScopeBack(t, mc, key, "kept")
+	if s, _ := namesOf(t, mc, key); !strings.Contains(script, q(s)) {
+		t.Errorf("the copy serves %s, not the schema the script named", s)
+	}
+}
+
+// superuserDropScopeRoles drops, as a superuser, every scope role owning
+// anything in the named databases (the admin may no longer hold them).
+func superuserDropScopeRoles(t *testing.T, dbs []string) {
+	var roles []string
+	seen := map[string]bool{}
+	for _, name := range dbs {
+		db := superuserOn(t, name)
+		rows, err := db.Query(`SELECT DISTINCT r.rolname FROM pg_shdepend d JOIN pg_roles r ON r.oid = d.refobjid
+		                        WHERE d.refclassid = 'pg_authid'::regclass AND r.rolname ~ '^sqlmem_(r|dr)2?_[0-9a-f]{32}$'
+		                          AND d.dbid = (SELECT oid FROM pg_database WHERE datname = current_database())`)
+		if err == nil {
+			for rows.Next() {
+				var r string
+				if rows.Scan(&r) == nil && !seen[r] {
+					seen[r] = true
+					roles = append(roles, r)
+				}
+			}
+			rows.Close()
+		}
+		_ = db.Close()
+	}
+	for _, name := range dbs {
+		db := superuserOn(t, name)
+		for _, r := range roles {
+			_, _ = db.Exec(`DROP OWNED BY ` + q(r))
+		}
+		_ = db.Close()
+	}
+	db := superuserOn(t, dbs[0])
+	defer func() { _ = db.Close() }()
+	for _, r := range roles {
+		_, _ = db.Exec(`DROP ROLE IF EXISTS ` + q(r))
+	}
+}

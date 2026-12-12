@@ -33,6 +33,9 @@ type NamesOptions struct {
 	// minute (servers that crashed) instead of refusing. A live marker always
 	// refuses.
 	ForceStale bool
+	// Version is the command binary's version, checked against and recorded
+	// as the database's minimum-version marker like a server's.
+	Version string
 }
 
 // ScopeNames is one scope in a rename report: its key, and its agent schema
@@ -41,6 +44,11 @@ type ScopeNames struct {
 	Tenant, Scope, ScopeID string
 	From, To               string
 	Reason                 string // why it was skipped
+	// FinishSQL (new-installation only) is the script a superuser runs,
+	// connected to this database, to finish a scope Postgres would not let
+	// the admin move. It holds names only, never a password: the new roles
+	// get theirs when a server first provisions them.
+	FinishSQL string
 }
 
 // NamesReport is what a rename command did.
@@ -54,6 +62,10 @@ type NamesReport struct {
 	Unregistered []string // schemas under the old names the registry does not name
 	StaleCleared []string // stale live markers removed (host/pid)
 	Nothing      bool     // the database was already where the command takes it
+	// Unfinished: new-installation skipped a scope, so the copy keeps its
+	// old id and servers refuse to start until the skipped scopes are
+	// finished (FinishSQL) and the command is run again.
+	Unfinished bool
 }
 
 // ErrServersRunning is a rename command refused because a server is running
@@ -86,6 +98,7 @@ type namesCmd struct {
 	to      pgNamer
 	report  *NamesReport
 	adminID string // the admin role's name (current_user)
+	version string // the command binary's version (min_version marker)
 }
 
 func runNamesCommand(ctx context.Context, dsn, op string, opt NamesOptions) (*NamesReport, error) {
@@ -123,6 +136,14 @@ func runNamesCommand(ctx context.Context, dsn, op string, opt NamesOptions) (*Na
 	if err := c.findUnregistered(ctx); err != nil {
 		return c.report, err
 	}
+	if op == "new-installation" && len(c.report.Skipped) > 0 {
+		// A scope left under the old id's names would be served empty under
+		// the new id's: the operation stays recorded, so servers refuse to
+		// start, until the skipped scopes are finished and the command runs
+		// again (it resumes with the same new id).
+		c.report.Unfinished = true
+		return c.report, nil
+	}
 	return c.report, c.finish(ctx)
 }
 
@@ -154,6 +175,10 @@ func (c *namesCmd) begin(ctx context.Context, opt NamesOptions) (bool, error) {
 	if err := c.checkMarkers(ctx, tx, opt); err != nil {
 		return false, err
 	}
+	if err := checkMinVersion(ctx, tx, 1, opt.Version); err != nil { // 1: check only, never record here
+		return false, err
+	}
+	c.version = opt.Version
 	switch c.op {
 	case "up", "down":
 		target := 2
@@ -330,7 +355,18 @@ func (c *namesCmd) moveScope(ctx context.Context, registered string, key ScopeKe
 		if reason, err := c.movePlane(ctx, tx, p); err != nil {
 			return err
 		} else if reason != "" {
-			return c.skip(key, registered, planes[0].toSchema, reason)
+			if err := tx.Rollback(); err != nil {
+				return err
+			}
+			script, err := c.finishSQL(ctx, planes)
+			if err != nil {
+				return err
+			}
+			c.report.Skipped = append(c.report.Skipped, ScopeNames{
+				Tenant: key.Tenant, Scope: key.Scope, ScopeID: key.ScopeID,
+				From: registered, To: planes[0].toSchema, Reason: reason, FinishSQL: script,
+			})
+			return nil
 		}
 	}
 	for _, s := range []struct{ sql, from, to string }{
@@ -665,5 +701,120 @@ func (c *namesCmd) finish(ctx context.Context) error {
 		c.to.installation, c.to.version); err != nil {
 		return err
 	}
+	if c.to.version == 1 {
+		// Every release reads the legacy names.
+		if _, err := tx.ExecContext(ctx, `UPDATE sqlmem_meta.installation SET min_version = ''`); err != nil {
+			return err
+		}
+	} else if err := recordMinVersion(ctx, tx, 2, c.version); err != nil {
+		return err
+	}
 	return tx.Commit()
+}
+
+// finishSQL writes the script that moves one scope to the new installation's
+// names as a superuser, for both planes: the same steps movePlane and newRole
+// take. A new role gets no password here; the first server to provision it
+// sets the derived one. Every name is runtime-derived hex or read from the
+// catalog, quoted with q().
+func (c *namesCmd) finishSQL(ctx context.Context, planes [2]planePair) (string, error) {
+	var b strings.Builder
+	var dbName string
+	if err := c.admin.QueryRowContext(ctx, `SELECT current_database()`).Scan(&dbName); err != nil {
+		return "", err
+	}
+	fmt.Fprintf(&b, "-- Run as a superuser, connected to database %s. Then run `loomcycle sqlmem new-installation` again.\n", q(dbName))
+	b.WriteString("BEGIN;\n")
+	for i, p := range planes {
+		var schemaOK, roleOK bool
+		if err := c.admin.QueryRowContext(ctx,
+			`SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = $1),
+			        EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = $2)`, p.fromSchema, p.fromRole).Scan(&schemaOK, &roleOK); err != nil {
+			return "", err
+		}
+		if !schemaOK {
+			continue
+		}
+		fmt.Fprintf(&b, "ALTER SCHEMA %s RENAME TO %s;\n", q(p.fromSchema), q(p.toSchema))
+		// Made as the admin role, so the admin holds it as it holds every scope
+		// role it provisions (it sets the role's password at first use).
+		fmt.Fprintf(&b, "SET ROLE %s;\n", q(c.adminID))
+		fmt.Fprintf(&b, "CREATE ROLE %s LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION;\n", q(p.toRole))
+		b.WriteString("RESET ROLE;\n")
+		if roleOK {
+			fmt.Fprintf(&b, "REASSIGN OWNED BY %s TO %s;\n", q(p.fromRole), q(p.toRole))
+			fmt.Fprintf(&b, "REVOKE ALL ON SCHEMA %s FROM %s;\n", q(p.toSchema), q(p.fromRole))
+		} else {
+			alters, err := c.ownerAlters(ctx, p)
+			if err != nil {
+				return "", err
+			}
+			for _, a := range alters {
+				b.WriteString(a + "\n")
+			}
+		}
+		fmt.Fprintf(&b, "GRANT USAGE, CREATE ON SCHEMA %s TO %s;\n", q(p.toSchema), q(p.toRole))
+		fmt.Fprintf(&b, "ALTER ROLE %s SET search_path TO %s;\n", q(p.toRole), q(p.toSchema))
+		fmt.Fprintf(&b, "DELETE FROM sqlmem_meta.scope_roles WHERE role_name = %s;\n", lit(p.fromRole))
+		fmt.Fprintf(&b, "INSERT INTO sqlmem_meta.scope_roles (role_name, role_oid) SELECT rolname, oid FROM pg_catalog.pg_roles WHERE rolname = %s ON CONFLICT (role_name) DO UPDATE SET role_oid = EXCLUDED.role_oid;\n", lit(p.toRole))
+		if i == 0 {
+			for _, t := range []string{"scope_registry", "scope_access", "scope_split"} {
+				fmt.Fprintf(&b, "UPDATE sqlmem_meta.%s SET schema_name = %s WHERE schema_name = %s;\n", t, lit(p.toSchema), lit(p.fromSchema))
+			}
+		}
+	}
+	b.WriteString("COMMIT;\n")
+	return b.String(), nil
+}
+
+// ownerAlters lists ALTER ... OWNER TO statements for the objects in a scope
+// schema whose old role does not exist on this cluster (so REASSIGN OWNED
+// cannot name it). A sequence owned by a table column follows its table.
+func (c *namesCmd) ownerAlters(ctx context.Context, p planePair) ([]string, error) {
+	rows, err := c.admin.QueryContext(ctx, `
+		SELECT CASE cl.relkind WHEN 'v' THEN 'VIEW' WHEN 'm' THEN 'MATERIALIZED VIEW'
+		                       WHEN 'f' THEN 'FOREIGN TABLE' WHEN 'S' THEN 'SEQUENCE' ELSE 'TABLE' END,
+		       cl.relname
+		  FROM pg_catalog.pg_class cl JOIN pg_catalog.pg_namespace n ON n.oid = cl.relnamespace
+		 WHERE n.nspname = $1 AND cl.relkind IN ('r','p','v','m','f','S')
+		   AND NOT (cl.relkind = 'S' AND EXISTS (SELECT 1 FROM pg_catalog.pg_depend d
+		             WHERE d.objid = cl.oid AND d.classid = 'pg_catalog.pg_class'::regclass AND d.deptype IN ('a','i')))
+		UNION ALL
+		SELECT 'TYPE', t.typname FROM pg_catalog.pg_type t JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
+		 WHERE n.nspname = $1 AND t.typtype IN ('e','d','c') AND (t.typrelid = 0 OR
+		       (SELECT relkind FROM pg_catalog.pg_class WHERE oid = t.typrelid) = 'c')
+		ORDER BY 1, 2`, p.fromSchema)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var kind, name string
+		if err := rows.Scan(&kind, &name); err != nil {
+			return nil, err
+		}
+		out = append(out, fmt.Sprintf("ALTER %s %s.%s OWNER TO %s;", kind, q(p.toSchema), q(name), q(p.toRole)))
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	fns, err := c.admin.QueryContext(ctx, `
+		SELECT p.proname, pg_catalog.pg_get_function_identity_arguments(p.oid)
+		  FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+		 WHERE n.nspname = $1 ORDER BY 1, 2`, p.fromSchema)
+	if err != nil {
+		return nil, err
+	}
+	defer fns.Close()
+	for fns.Next() {
+		var name, args string
+		if err := fns.Scan(&name, &args); err != nil {
+			return nil, err
+		}
+		// An argument of a type in the scope's own schema names the schema.
+		args = strings.ReplaceAll(args, p.fromSchema, p.toSchema)
+		out = append(out, fmt.Sprintf("ALTER ROUTINE %s.%s(%s) OWNER TO %s;", q(p.toSchema), q(name), args, q(p.toRole)))
+	}
+	return out, fns.Err()
 }

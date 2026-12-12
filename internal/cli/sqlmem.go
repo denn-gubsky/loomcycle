@@ -34,7 +34,7 @@ Flags:
 `
 
 // RunSqlmem is `loomcycle sqlmem`.
-func RunSqlmem(args []string, stdout, stderr io.Writer) int {
+func RunSqlmem(args []string, version string, stdout, stderr io.Writer) int {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
 		fmt.Fprint(stderr, sqlmemUsage)
 		if len(args) == 0 {
@@ -64,7 +64,7 @@ func RunSqlmem(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return fail(stderr, "%v", err)
 	}
-	opt := sqlmem.NamesOptions{ForceStale: *forceStale}
+	opt := sqlmem.NamesOptions{ForceStale: *forceStale, Version: version}
 	ctx := context.Background()
 	var rep *sqlmem.NamesReport
 	if verb == "new-installation" {
@@ -106,6 +106,12 @@ func printNamesReport(w io.Writer, r *sqlmem.NamesReport) {
 	}
 	for _, s := range r.Skipped {
 		fmt.Fprintf(w, "SKIPPED  %s/%s/%s (%s): %s\n", s.Tenant, s.Scope, s.ScopeID, s.From, s.Reason)
+		if s.FinishSQL != "" {
+			fmt.Fprintf(w, "%s", s.FinishSQL)
+		}
+	}
+	if r.Unfinished {
+		fmt.Fprintln(w, "new-installation is NOT finished: the database keeps its old id and servers will not start until every skipped scope is finished with the SQL above and the command is run again")
 	}
 	if len(r.Unregistered) > 0 {
 		fmt.Fprintf(w, "not in the scope registry, left as they are (a run scope left by a stopped server, or a scope from before the registry): %s\n",

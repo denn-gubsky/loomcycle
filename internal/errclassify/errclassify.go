@@ -297,6 +297,10 @@ func categoryOf(err error) (tools.ErrorInfo, bool) {
 		return business(
 			"This scope's SQL Memory was not moved to this deployment's new database names, so it cannot be used until an operator resolves it. Retrying will not help.",
 		), true
+	case errors.Is(err, sqlmem.ErrVersionTooOld):
+		return business(
+			"This server's loomcycle version is older than the one its SQL Memory database requires, so SQL Memory is unavailable. Retrying will not help; an operator must run a newer version.",
+		), true
 	case errors.Is(err, sqlmem.ErrNamesChanged):
 		return business(
 			"This server's SQL Memory names changed while it was running, so SQL Memory is unavailable until an operator restarts the server. Retrying will not help.",

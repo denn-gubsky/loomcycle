@@ -41,6 +41,12 @@ import (
 // expected to supply (see cmd/loomcycle wiring); the Manager itself treats
 // a zero StatementTimeoutMS / MaxRows / QuotaBytes as "no bound".
 type Config struct {
+	// Version is this binary's version (its release tag, e.g. 1.183.0 or
+	// v1.183.0). Postgres tier only: it keeps a database at names version 2
+	// from being served by an older release (RFC HY). Anything that is not a
+	// plain X.Y.Z (a dev build, "unknown", "") is never refused and never
+	// recorded.
+	Version string
 	// Root is the parent directory under which every per-scope .db file
 	// lives (<DataDir>/sqlmem by convention). Required for the sqlite tier.
 	Root string

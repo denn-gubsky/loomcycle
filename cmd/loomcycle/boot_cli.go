@@ -83,7 +83,7 @@ func dispatchSubcommand() (mcpMode, done bool) {
 			os.Exit(cli.RunMigrate(os.Args[2:], os.Stdout, os.Stderr))
 		case "sqlmem":
 			// RFC HY — offline renames of SQL Memory's role and schema names.
-			os.Exit(cli.RunSqlmem(os.Args[2:], os.Stdout, os.Stderr))
+			os.Exit(cli.RunSqlmem(os.Args[2:], buildVersion, os.Stdout, os.Stderr))
 		case "operator-token":
 			// RFC L — mint / rotate / retire / show / list auth tokens
 			// against the running instance's admin endpoint.
