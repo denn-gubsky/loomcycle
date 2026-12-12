@@ -226,6 +226,17 @@ console.log(`restored memory rows: ${result.memory_restored}`);
 | `listMemoryScopeIDs(scope)` | `Promise<MemoryScopeIDsResponse>` | scope_ids with row counts. |
 | `listMemoryEntries(scope, scopeID, opts?)` | `Promise<MemoryEntriesResponse>` | Optional `prefix` + `limit`. |
 | `getMemoryEntry(scope, scopeID, key)` | `Promise<MemoryEntryResponse>` | Single row read. |
+| `getPreviousMemoryEntry(scope, scopeID, key, opts?)` | `Promise<MemoryPreviousResponse>` | The key's one previous value, from its last set or delete (RFC HW), with `replaced_at` and `deleted`. A read. 404 `no_previous` when it has none. |
+| `restoreMemoryEntry(scope, scopeID, key, opts?)` | `Promise<MemoryRestoreResponse>` | Swap the previous value back in; the replaced value becomes the previous one. A write. Answers `{scope, scope_id, key, restored, updated_at}`, without the value. |
+
+### Recoverable deletes (documents)
+
+A deleted document or chunk stays restorable for the operator's window, `storage.deleted_retention_days` (RFC HW). Both methods wrap `document()`.
+
+| Method | Returns | Notes |
+|---|---|---|
+| `restoreDocument({scope?, id?, path?, chunk_id?}, opts?)` | `Promise<DocumentRestoreResult>` | Restore a deleted document by `id` (optionally under a new `path`) or by a `path` it had, or one chunk subtree by `chunk_id`. A taken name or key is refused, naming it. |
+| `listDeletedDocuments({scope?, under_path?, limit?}, opts?)` | `Promise<DocumentListDeletedResult>` | What is restorable and until when, with `chunk_count` and `held_bytes` per entry and in total. Refused when the caller may not read every document of the scope. |
 
 ### SQL Memory
 
