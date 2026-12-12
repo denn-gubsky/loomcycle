@@ -258,6 +258,14 @@ var questionShadowFiltered = map[string]shadowFilter{
 	// A release's export_md is the whole ontology document as Markdown, Questions
 	// section included: blanked, its other columns kept.
 	"ontology_releases": {blank: []string{"export_md"}},
+	// A document release's statements (RFC IB review point 9). A take refuses the
+	// ontology's documents, but a statement leaving the set can end on a question, and
+	// an operator's take records that end's title; a statement whose live row has a
+	// withheld end, or whose live evidence quotes a withheld chunk, is left out too.
+	"document_release_edges": {where: func(in, edges string, base func(string) string) string {
+		return "(external_id IS NULL OR external_id NOT IN " + in + ") AND edge_id NOT IN (" + edges + ")" +
+			" AND edge_id NOT IN (SELECT edge_id FROM " + base("chunk_edge_evidence") + " WHERE chunk_id IN " + in + ")"
+	}},
 }
 
 // questionShadowOpen is the REVIEWED list of document-plane tables that hold nothing of
@@ -269,6 +277,11 @@ var questionShadowOpen = map[string]bool{
 	"document_moves": true, "chunk_types": true, "chunk_projection_basis": true, "ontology_jobs": true,
 	"subject_key_aliases": true, "statement_rulings": true, "measure_points": true,
 	"measure_point_terms": true, "node_definitions": true, "node_stats": true,
+	// Document releases (RFC IB): take_release refuses the tenant ontology and its
+	// scheme documents, so their rows, bodies and assets hold no chunk of it. Their
+	// statements are filtered (document_release_edges above).
+	"document_releases": true, "document_release_rows": true, "document_release_bodies": true,
+	"document_release_assets": true,
 }
 
 // questionShadows builds the views a raw query_chunks SELECT runs under (RFC GQ P7.2):

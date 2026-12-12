@@ -474,6 +474,11 @@ export const registry: Catalog = {
     "У яких областях (agent, user, tenant) агент може відновлювати: видалені документи (Document restore_document і list_deleted) і, де сервер їх зберігає, попереднє значення ключа пам’яті (Memory restore). Субагент має лише те, що має і його батьківський агент.",
   "agentdef.restore_scopes.placeholder": "user",
   "agentdef.restore_scopes.unsetMeans": "жодної — агент нічого не відновлює",
+  "agentdef.release_scopes.label": "Випуски документів",
+  "agentdef.release_scopes.hint":
+    "У яких областях (agent, user, tenant) агент може створювати й видаляти випуски документів (Document take_release і delete_release). Права на запис в області недостатньо. Субагент має лише те, що має і його батьківський агент.",
+  "agentdef.release_scopes.placeholder": "tenant",
+  "agentdef.release_scopes.unsetMeans": "жодної — агент не створює й не видаляє випусків",
   "agentdef.webhooks.label": "Вихідні вебхуки",
   "agentdef.webhooks.hint":
     "Визначення вихідних вебхуків, за точною назвою, які може викликати інструмент Webhook агента. Субагент має лише ті назви, які має і його батьківський агент.",

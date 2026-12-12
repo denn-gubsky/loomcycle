@@ -510,6 +510,12 @@ type StorageConfig struct {
 	// delete_document purge:true. Read through DeletedRetention.
 	DeletedRetentionDays *int `yaml:"deleted_retention_days"`
 
+	// DocumentReleases bounds Document take_release (RFC IB §3.3). A release
+	// is the consumer's record and is never pruned on its own, so these are
+	// the only thing that stops a caller filling a scope with them: past one,
+	// a take is refused. Read through the DocumentReleaseLimits methods.
+	DocumentReleases DocumentReleaseLimits `yaml:"document_releases"`
+
 	// --- RFC AA SQL Memory (Phase 1, sqlite-only) ---
 	//
 	// The per-scope databases are a SEPARATE store from the main loomcycle
@@ -2409,6 +2415,21 @@ type AgentDef struct {
 	// in-run author cannot grant a scope it does not hold. Not per-run
 	// overridable. Authority, not content: not part of content_sha256.
 	RestoreScopes []string `yaml:"restore_scopes"`
+
+	// ReleaseScopes grants a run of this agent Document take_release and
+	// delete_release (RFC IB Q7) in the listed scopes: a closed set of "agent",
+	// "user", "tenant". A release is the record a consumer keeps of a set of
+	// documents, so taking or deleting one is DEFAULT-DENY with no implied
+	// default: the scope's write grant is not enough, and unset grants neither
+	// from a run. `["-*"]` is accepted and means the same. The grant adds no
+	// reach: the scope must also be one memory_scopes and sql_scopes reach. An
+	// off-run take or delete (the scope's owner, the tenant's operator, the
+	// admin) needs no grant.
+	//
+	// A sub-agent holds only the scopes both it and its parent run hold; an
+	// in-run author cannot grant a scope it does not hold. Not per-run
+	// overridable. Authority, not content: not part of content_sha256.
+	ReleaseScopes []string `yaml:"release_scopes"`
 
 	// ToolModes narrows a granted tool to some of its operations (RFC GL D6):
 	// a map from tool name to mode, e.g. {Document: read, Path: read}. A tool
@@ -6734,6 +6755,7 @@ func agentFromDiscovered(d *agents.Agent) AgentDef {
 		EvaluationScopes: d.EvaluationScopes,
 		CryptoScopes:     d.CryptoScopes,
 		RestoreScopes:    d.RestoreScopes,
+		ReleaseScopes:    d.ReleaseScopes,
 		ToolModes:        d.ToolModes,
 		GitRemote:        d.GitRemote,
 		Workspace:        workspaceFromDiscovered(d.Workspace),
@@ -6984,6 +7006,9 @@ func mergeAgentDef(base, override AgentDef) AgentDef {
 	}
 	if override.RestoreScopes != nil {
 		out.RestoreScopes = override.RestoreScopes
+	}
+	if override.ReleaseScopes != nil {
+		out.ReleaseScopes = override.ReleaseScopes
 	}
 	if override.ToolModes != nil {
 		out.ToolModes = override.ToolModes
@@ -7293,7 +7318,7 @@ func looksLikeAnOverrideOnly(a AgentDef) bool {
 		return false
 	}
 	return len(a.MemoryScopes) > 0 || len(a.SqlScopes) > 0 || len(a.HistoryScope) > 0 ||
-		len(a.Volumes) > 0 || len(a.EvaluationScopes) > 0 || len(a.CryptoScopes) > 0 || len(a.RestoreScopes) > 0 ||
+		len(a.Volumes) > 0 || len(a.EvaluationScopes) > 0 || len(a.CryptoScopes) > 0 || len(a.RestoreScopes) > 0 || len(a.ReleaseScopes) > 0 ||
 		len(a.GitRemote) > 0 || a.Workspace.Grants() || len(a.StatementMethods) > 0 ||
 		len(a.Webhooks) > 0
 }
@@ -7464,6 +7489,34 @@ func ValidateRestoreScopes(scopes []string) error {
 		}
 		if !validRestoreScopes[sc] {
 			return fmt.Errorf("restore_scopes[%d]: unknown scope %q (want one of: %s, or [\"-*\"] for none)", i, sc, scopeNames(validRestoreScopes))
+		}
+	}
+	return nil
+}
+
+// validReleaseScopes is the closed set of release_scopes values: the Document
+// scopes a run may take or delete a release in (RFC IB Q7).
+var validReleaseScopes = map[string]bool{
+	"agent":  true,
+	"user":   true,
+	"tenant": true,
+}
+
+// IsReleaseScope reports whether s is a known release_scopes value.
+func IsReleaseScope(s string) bool { return validReleaseScopes[s] }
+
+// ValidateReleaseScopes refuses a release_scopes list holding an unknown value,
+// or the deny-all entry beside another.
+func ValidateReleaseScopes(scopes []string) error {
+	for i, sc := range scopes {
+		if sc == cryptoDenyAll {
+			if len(scopes) > 1 {
+				return fmt.Errorf("release_scopes[%d]: %q must be the only entry (it grants no scope)", i, sc)
+			}
+			continue
+		}
+		if !validReleaseScopes[sc] {
+			return fmt.Errorf("release_scopes[%d]: unknown scope %q (want one of: %s, or [\"-*\"] for none)", i, sc, scopeNames(validReleaseScopes))
 		}
 	}
 	return nil

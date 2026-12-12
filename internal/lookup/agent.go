@@ -456,6 +456,9 @@ type SubstrateAgentDef struct {
 	// RestoreScopes mirrors config.AgentDef.RestoreScopes (RFC HW). Kept in sync
 	// with builtin.mergedDef, for the same reason. Not part of content_sha256.
 	RestoreScopes []string `json:"restore_scopes,omitempty"`
+	// ReleaseScopes mirrors config.AgentDef.ReleaseScopes (RFC IB). Kept in sync
+	// with builtin.mergedDef, for the same reason. Not part of content_sha256.
+	ReleaseScopes []string `json:"release_scopes,omitempty"`
 	// ToolModes mirrors config.AgentDef.ToolModes (RFC GL). Kept in sync with
 	// builtin.mergedDef: dropped on the read, a stored read-only agent would
 	// come back holding Document or Path whole. Not part of content_sha256.
@@ -593,6 +596,7 @@ func SubstrateAgentDefFromConfig(def config.AgentDef) SubstrateAgentDef {
 		EvaluationScopes:       def.EvaluationScopes,
 		CryptoScopes:           def.CryptoScopes,
 		RestoreScopes:          def.RestoreScopes,
+		ReleaseScopes:          def.ReleaseScopes,
 		ToolModes:              def.ToolModes,
 		GitRemote:              def.GitRemote,
 		Workspace:              def.Workspace.Clone(),
@@ -673,6 +677,7 @@ func (s SubstrateAgentDef) ToConfigDef() config.AgentDef {
 		EvaluationScopes:      s.EvaluationScopes,
 		CryptoScopes:          s.CryptoScopes,
 		RestoreScopes:         s.RestoreScopes,
+		ReleaseScopes:         s.ReleaseScopes,
 		ToolModes:             s.ToolModes,
 		GitRemote:             s.GitRemote,
 		Workspace:             s.Workspace.Clone(),

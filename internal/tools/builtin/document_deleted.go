@@ -107,6 +107,11 @@ var deletedShadowChunkTables = map[string][]string{
 	"document_renders":        {"root_chunk_id"},
 }
 
+// The document release tables (RFC IB) are deliberately on neither list: deleting a
+// document does not touch the releases that hold it, which are the record a consumer
+// asked to keep, so a raw read still shows a deleted document's recorded rows. Such a
+// read already needs the whole scope to be readable (docACLChunkList).
+
 // deletedShadowDocumentTables hold a document's id.
 var deletedShadowDocumentTables = map[string][]string{
 	"document_tags": {"document_id"},

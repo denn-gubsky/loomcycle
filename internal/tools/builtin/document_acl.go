@@ -211,6 +211,14 @@ var docACLOps = map[string]docACLRule{
 	"set_remote":        {verb: "write", target: docACLDocument},
 	"sync":              {verb: "write", target: docACLDocument},
 	"diff_remote":       {verb: "read", target: docACLDocument},
+	// Releases (RFC IB) ask per document themselves: take_release refuses whole when
+	// any document of its set is unreadable (Q4) and asks write on the root path;
+	// get/list/delete ask read of each recorded document at its recorded Path names,
+	// leaving out (or answering as missing) a release the caller may not read.
+	"take_release":   {verb: "read", target: docACLListing},
+	"list_releases":  {verb: "read", target: docACLListing},
+	"get_release":    {verb: "read", target: docACLListing},
+	"delete_release": {verb: "read", target: docACLListing},
 }
 
 // docACL is the caller's set for one Document call.

@@ -653,6 +653,9 @@ type spawnRecord struct {
 	// ceiling the child's own restore_scopes were narrowed to. A resume narrows
 	// again against it; absent means the parent held none.
 	RestoreScopes []string `json:"restore_scopes,omitempty"`
+	// ReleaseScopes is the parent run's document release grant at spawn (RFC
+	// IB), as RestoreScopes is for restore. Absent means the parent held none.
+	ReleaseScopes []string `json:"release_scopes,omitempty"`
 	// ToolModes is the parent run's tool modes at spawn (RFC GL): every read
 	// mode the child was held to beyond its own definition's. A resume adds
 	// them again (resumedToolModes); absent means the parent held none.
