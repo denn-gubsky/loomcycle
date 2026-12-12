@@ -2836,9 +2836,10 @@ type SnapshotReadStore interface {
 	// carry already-stale entries.
 	SnapshotReadMemory(ctx context.Context) ([]MemorySnapshotEntry, error)
 
-	// SnapshotReadMemoryPrevious returns every memory_prev row, every tenant's
-	// (RFC HW §3.7), expired ones included: a restore keeps the times, and the
-	// sweep on the target removes what has run out.
+	// SnapshotReadMemoryPrevious returns every unexpired memory_prev row, every
+	// tenant's (RFC HW §3.7), as SnapshotReadMemory leaves expired rows out. A
+	// restore keeps the times, and the sweep on the target removes what has
+	// run past the window since.
 	SnapshotReadMemoryPrevious(ctx context.Context) ([]MemoryPreviousSnapshotEntry, error)
 
 	// SnapshotReadMemoryPending returns every UN-DRAINED consolidation-queue
