@@ -496,31 +496,111 @@ is defense-in-depth):
 > below needs `CREATEROLE`, which is cluster-wide; an entirely separate cluster
 > removes that surface from the main store's cluster.
 
-> **Two deployments on one Postgres cluster.** Scope role names come from the
-> scope key alone (tenant, scope, scope id), not from the deployment, and roles
-> are cluster-wide. So two deployments on one cluster derive the same role for
-> the same scope; the tenant `default` exists in every deployment. Each
-> deployment records the roles it created in its own SQL Memory database
-> (`sqlmem_meta.scope_roles`). It refuses a scope whose role exists but is not
-> its own, with the error *this scope's database role was created by another
-> deployment on the same Postgres cluster*, and changes nothing of that role:
-> not its password, its settings or its grants. That scope's SQL Memory and
-> documents cannot be used in the second deployment, and a scope drop there
-> leaves the role alone. A role made by an older version is still recognised
-> by its grant on its own schema in this database, so an upgrade needs no step.
-> A role taken over before this check existed is recorded by both deployments.
-> So a deployment also refuses a role it recorded when the role owns objects
-> (tables) in another database of the cluster. Both deployments then refuse the
-> scope, and the operator decides which one keeps the role. Only ownership
-> counts: anyone may grant a privilege to the role, so a grant elsewhere does
-> not refuse it. A grant to the role on a schema in another database, and a
-> session of the role there, are logged as warnings only.
-> Give each deployment its own Postgres cluster. If two must share one, do not
-> let them share the SQL Memory admin role, and do not use a superuser as the
-> admin. A deployment on an older version still takes such a role over when
-> its admin may alter it: a superuser, a shared admin role, or any `CREATEROLE`
-> role on Postgres 15 and older. Per-deployment role names are not built yet
-> (RFC HY).
+> **Two deployments on one Postgres cluster.** Roles are cluster-wide. Each
+> SQL Memory database has its own installation id (a random value in
+> `sqlmem_meta.installation`, made once, never configured), and scope role and
+> schema names are derived from it as well as from the scope key, so two
+> deployments on one cluster derive different names (see *Per-installation
+> names* below). An install from before this keeps the legacy names, which come
+> from the scope key alone, until `loomcycle sqlmem migrate-names` moves it.
+>
+> As a second line, each deployment records the roles it created in its own
+> SQL Memory database (`sqlmem_meta.scope_roles`). It refuses a scope whose role
+> exists but is not its own, with the error *this scope's database role was
+> created by another deployment on the same Postgres cluster*, and changes
+> nothing of that role: not its password, its settings or its grants. That
+> scope's SQL Memory and documents cannot be used in the second deployment, and
+> a scope drop there leaves the role alone. A role made by an older version is
+> still recognised by its grant on its own schema in this database, so an
+> upgrade needs no step. A role taken over before this check existed is
+> recorded by both deployments. So a deployment also refuses a role it recorded
+> when the role owns objects (tables) in another database of the cluster. Both
+> deployments then refuse the scope, and the operator decides which one keeps
+> the role. Only ownership counts: anyone may grant a privilege to the role, so
+> a grant elsewhere does not refuse it. A grant to the role on a schema in
+> another database, and a session of the role there, are logged as warnings
+> only.
+>
+> Give each deployment its own Postgres cluster if you can. If two must share
+> one, do not let them share the SQL Memory admin role, and do not use a
+> superuser as the admin. A deployment on an older version still takes such a
+> role over when its admin may alter it: a superuser, a shared admin role, or
+> any `CREATEROLE` role on Postgres 15 and older.
+
+## Postgres tier — per-installation names
+
+A scope's names carry a version in their prefix:
+
+| | agent schema | agent role | document schema | document role |
+|---|---|---|---|---|
+| legacy (version 1) | `sqlmem_s_<h>` | `sqlmem_r_<h>` | `sqlmem_d_<h>` | `sqlmem_dr_<h>` |
+| per-installation (version 2) | `sqlmem_s2_<h>` | `sqlmem_r2_<h>` | `sqlmem_d2_<h>` | `sqlmem_dr2_<h>` |
+
+Version 1 hashes the scope key. Version 2 also hashes the installation id. A
+SQL Memory database uses one version at a time, recorded as `names_version` in
+`sqlmem_meta.installation`:
+
+- **A new database** (no scope in it yet) starts at version 2. Do not let a
+  server of an older loomcycle version touch it once a new one has started.
+- **An existing database** stays at version 1 after the upgrade. Old and new
+  servers derive the same names, so a rolling upgrade works as before.
+
+**Moving an existing database to version 2.** Run this once every server runs
+the new version:
+
+1. Stop every loomcycle server that uses the SQL Memory database.
+2. Run `loomcycle sqlmem migrate-names --config <yaml>` (or `--dsn <dsn>`, or
+   with `LOOMCYCLE_SQLMEM_PG_DSN` set). It needs the SQL Memory admin DSN.
+3. Read its report, then start the servers.
+
+The command renames each registered scope's schemas and roles, gives each role
+its new password and `search_path`, and rewrites the bookkeeping, one scope per
+transaction. It is safe to run again: a run cut short resumes where it stopped.
+
+- **Servers must be stopped.** Each server keeps a live marker in
+  `sqlmem_meta.servers` with a heartbeat every 15 seconds, and removes it on a
+  clean shutdown. The command refuses while any marker is younger than 60
+  seconds. A marker older than that was left by a server that crashed. The
+  command names it and refuses; if that server really is stopped, run the
+  command again with `--force-stale`, which clears the stale markers only.
+- **A half-done rename stops the servers.** While the command has not finished,
+  a server refuses to start and says to run the command again (to finish) or
+  `loomcycle sqlmem migrate-names --down` (to reverse it). A server that was
+  running anyway refuses SQL Memory from its next heartbeat until it restarts.
+- **Skipped scopes.** A scope whose legacy role may be shared with another
+  deployment is skipped and reported (exit status 3). That is a role that owns
+  objects in another database, is granted a schema there, or has a session
+  there. Its data stays under the legacy names. A version 2 server refuses that
+  scope (*this scope was not moved…*) rather than serve an empty one, and GC
+  never drops it. Resolve the role with the other deployment's operator, then
+  run the command again.
+- **Unregistered schemas.** Schemas under the legacy names that the scope
+  registry does not name are reported and left as they are. These are run
+  scopes left by a stopped server, or scopes from before the registry. Their key
+  cannot be recovered, because the hash is one-way.
+- **Functions.** A function body that names its own schema
+  (`sqlmem_s_<h>.table`) is text and is not rewritten. Unqualified names follow
+  the role's `search_path` and keep working.
+
+**Going back.** `loomcycle sqlmem migrate-names --down` moves every scope back to
+the legacy names and sets version 1, under the same rules. Run it before you
+downgrade to a loomcycle version without per-installation names.
+
+**A copied SQL Memory database.** A database restored as a second deployment's
+keeps the first one's installation id, so the two derive the same names again.
+Run `loomcycle sqlmem new-installation` against the copy, with the copy's servers
+stopped. It does the following:
+
+- It gives the copy a new id.
+- It renames each scope's schemas to the new names and creates new roles for
+  them.
+- It moves the ownership of the scope's objects in the copy to the new roles
+  (`REASSIGN OWNED`, which acts in that database only). For this, the admin role
+  must be able to grant itself the old roles, which it can when it created them.
+- It leaves the original deployment's roles alone.
+
+A scope where Postgres refuses the ownership move is skipped and reported; a
+superuser must finish it.
 
 ## Postgres tier — operator provisioning (one-time)
 
@@ -626,8 +706,11 @@ to one the runtime created itself. `run` scopes are never snapshotted.
 - **Same-tier:** a dump is tier-specific (a postgres dump carries per-column
   cast types a sqlite scope can't replay). Restore into a **different** tier is
   **skipped** with a warning (mirrors the embedding snapshot's vector-support
-  skip); restore into the **same** tier on any host works (scope identity is a
-  deterministic hash, so a postgres scope restores under the same schema name).
+  skip); restore into the **same** tier on any host works. A postgres dump's
+  statements name the schema they were exported from; restore rewrites every
+  SQL Memory schema name in them to the target's name for that scope, so a dump
+  from another installation, or one taken before `migrate-names`, lands under
+  the target's own names. Table data is not rewritten.
 - **Idempotent:** a re-restore skips a table that is already non-empty.
 - **Per-scope cap:** set `sqlmem_snapshot_max_scope_bytes` (off by default) and a
   scope whose serialized dump exceeds it is **excluded** from the snapshot and
