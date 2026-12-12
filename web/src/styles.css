@@ -4218,6 +4218,31 @@ a.login-btn {
   --ex-text-h2: var(--lc-text-lg);
   font-size: var(--ex-text-ui);
 }
+/* The Documents page: a link to "Recently deleted" (RFC HW) above the
+ * explorer, which takes the rest of the height. */
+.paths-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.paths-page > .loomcycle-explorer {
+  flex: 1;
+  height: auto;
+}
+.paths-deleted-link {
+  align-self: flex-end;
+  padding: 0 4px 4px;
+  font-size: var(--lc-text-sm);
+}
+.deleted-page .deleted-table td {
+  vertical-align: top;
+}
+.deleted-page .deleted-table form {
+  display: flex;
+  gap: 4px;
+}
+
 /* Controls take the scale, not the browser's own 13.33px. */
 .loomcycle-explorer :is(button, input, select, textarea) {
   font: inherit;

@@ -272,3 +272,40 @@ async def test_list_annotations_sends_only_the_filters_given():
         "level": "document",
         "stale": True,
     }
+
+
+@pytest.mark.asyncio
+async def test_restore_document_sends_only_the_arguments_given():
+    client = _make_client()
+    fake, captured = _async_returning(
+        pb.SubstrateResponse(output_json=json.dumps({"restored": True, "document_id": "d1"}).encode(), is_error=False)
+    )
+    client._stub.Document = fake  # type: ignore[attr-defined]
+
+    result = await client.restore_document(id="d1", path="/notes/plan-2")
+    assert result["restored"] is True
+    assert json.loads(captured["req"].input_json) == {
+        "op": "restore_document",
+        "id": "d1",
+        "path": "/notes/plan-2",
+    }
+
+
+@pytest.mark.asyncio
+async def test_list_deleted_documents_sends_scope_and_under_path():
+    client = _make_client()
+    fake, captured = _async_returning(
+        pb.SubstrateResponse(
+            output_json=json.dumps({"documents": [], "chunks": [], "retention_days": 30, "held_bytes": 0}).encode(),
+            is_error=False,
+        )
+    )
+    client._stub.Document = fake  # type: ignore[attr-defined]
+
+    result = await client.list_deleted_documents(scope="tenant", under_path="/kb")
+    assert result["retention_days"] == 30
+    assert json.loads(captured["req"].input_json) == {
+        "op": "list_deleted",
+        "scope": "tenant",
+        "under_path": "/kb",
+    }
