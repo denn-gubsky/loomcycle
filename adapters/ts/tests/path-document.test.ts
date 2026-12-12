@@ -415,3 +415,44 @@ describe("annotations", () => {
     expect(body).toEqual({ op: "get_annotation", scope: "tenant", document_id: "d1" });
   });
 });
+
+describe("restoreDocument / listDeletedDocuments (RFC HW)", () => {
+  it("restoreDocument posts restore_document with the id, a new path or a chunk", async () => {
+    const { client, fetchMock } = makeClient([
+      jsonResponse({ restored: true, document_id: "d1", chunks_restored: 3, paths: ["/notes/plan-2"] }),
+      jsonResponse({ restored: true, document_id: "d1", chunk_id: "c9", chunks_restored: 2 }),
+    ]);
+    const res = await client.restoreDocument({ scope: "user", id: "d1", path: "/notes/plan-2" });
+    expect(res.restored).toBe(true);
+    expect(res.paths).toEqual(["/notes/plan-2"]);
+    expect(JSON.parse((fetchMock.mock.calls[0]![1] as RequestInit).body as string)).toEqual({
+      op: "restore_document", scope: "user", id: "d1", path: "/notes/plan-2",
+    });
+    const chunk = await client.restoreDocument({ scope: "tenant", chunk_id: "c9" }, { tenant: "acme" });
+    expect(chunk.chunk_id).toBe("c9");
+    expect(fetchMock.mock.calls[1]![0]).toBe("http://test-loomcycle:8787/v1/_document?tenant=acme");
+    expect(JSON.parse((fetchMock.mock.calls[1]![1] as RequestInit).body as string)).toEqual({
+      op: "restore_document", scope: "tenant", chunk_id: "c9",
+    });
+  });
+
+  it("listDeletedDocuments posts list_deleted and types the window, the time left and the space held", async () => {
+    const { client, fetchMock } = makeClient([
+      jsonResponse({
+        documents: [{ document_id: "d1", title: "Plan", paths: ["/notes/plan"], deleted_at: 10, deleted_by: "alice",
+          restorable_until: 20, chunk_count: 3, held_bytes: 1200 }],
+        chunks: [{ chunk_id: "c9", document_id: "d2", title: "Old part", deleted_at: 11, deleted_by: "alice",
+          restorable_until: 21, chunk_count: 2, held_bytes: 300 }],
+        truncated: false, retention_days: 30, held_bytes: 1500,
+      }),
+    ]);
+    const res = await client.listDeletedDocuments({ scope: "user", under_path: "/notes" });
+    expect(res.retention_days).toBe(30);
+    expect(res.held_bytes).toBe(1500);
+    expect(res.documents[0]!.restorable_until).toBe(20);
+    expect(res.chunks[0]!.held_bytes).toBe(300);
+    expect(JSON.parse((fetchMock.mock.calls[0]![1] as RequestInit).body as string)).toEqual({
+      op: "list_deleted", scope: "user", under_path: "/notes",
+    });
+  });
+});

@@ -6004,6 +6004,70 @@ export interface DocumentTransferEntry {
 
 /** What copyDocuments / moveDocuments answer, dry run or real. Fields a call
  *  did not produce are absent. */
+/** Input of {@link LoomcycleClient.restoreDocument} (the Document tool's
+ *  `restore_document`, RFC HW). Name the deleted document by `id`, or by a
+ *  `path` it had (the most recent one deleted under it); with `id`, `path` is a
+ *  new name to restore it under, for when its old one was taken. `chunk_id`
+ *  restores one deleted chunk subtree of a live document instead. */
+export interface DocumentRestoreInput {
+  scope?: "agent" | "user" | "tenant";
+  id?: string;
+  path?: string;
+  chunk_id?: string;
+}
+
+/** Answer of {@link LoomcycleClient.restoreDocument}. */
+export interface DocumentRestoreResult {
+  restored: boolean;
+  document_id: string;
+  /** Set when a chunk subtree was restored. */
+  chunk_id?: string;
+  chunks_restored: number;
+  /** The Path names the document came back under. */
+  paths?: string[];
+  [key: string]: unknown;
+}
+
+/** Input of {@link LoomcycleClient.listDeletedDocuments} (the Document tool's
+ *  `list_deleted`). */
+export interface DocumentListDeletedInput {
+  scope?: "agent" | "user" | "tenant";
+  /** Only documents that had a Path name at or under this path (chunk
+   *  subtrees are then left out). */
+  under_path?: string;
+  limit?: number;
+}
+
+/** One deletion still inside the window. Times are unix nanoseconds. */
+export interface DeletedEntry {
+  document_id: string;
+  /** Set for a chunk subtree deleted in a live document. */
+  chunk_id?: string;
+  title: string;
+  /** The Path names a deleted document had. */
+  paths?: string[];
+  deleted_at: number;
+  deleted_by: string;
+  /** When the sweep removes it for good. */
+  restorable_until: number;
+  /** The chunks the deletion holds. */
+  chunk_count: number;
+  /** Bytes of their titles and stored revisions: what it holds against the
+   *  scope's quota until swept (Q8). */
+  held_bytes: number;
+}
+
+/** Answer of {@link LoomcycleClient.listDeletedDocuments}. */
+export interface DocumentListDeletedResult {
+  documents: DeletedEntry[];
+  chunks: DeletedEntry[];
+  truncated: boolean;
+  /** The operator's window, storage.deleted_retention_days. */
+  retention_days: number;
+  /** The sum of held_bytes over the entries returned. */
+  held_bytes: number;
+}
+
 export interface DocumentTransferResult {
   scope: string;
   to_scope: string;
