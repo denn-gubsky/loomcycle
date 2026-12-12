@@ -204,6 +204,7 @@ func (s *Server) decideSubRunPolicy(ctx context.Context, name string, def config
 		Volumes:      s.volumePolicyForAgent(ctx, def),
 		Crypto:       cryptoPolicyForAgent(def),
 		Restore:      restorePolicyForAgent(def),
+		Release:      releasePolicyForAgent(def),
 		Compaction:   def.Compaction,
 		Context:      def.Context,
 		FanoutCap:    def.MaxConcurrentChildren,
@@ -236,6 +237,7 @@ func recordInheritedPolicy(ctx context.Context, subRunCfg *runConfigRecord, pare
 	subRunCfg.Spawn = spawnRecordOf(parentPolicy.Volumes, childPolicy.FanoutCap)
 	subRunCfg.Spawn.CryptoScopes = parentPolicy.Crypto.Scopes
 	subRunCfg.Spawn.RestoreScopes = parentPolicy.Restore.Scopes
+	subRunCfg.Spawn.ReleaseScopes = parentPolicy.Release.Scopes
 	subRunCfg.Spawn.ToolModes = parentPolicy.ToolModes
 	subRunCfg.Spawn.GitRemote = parentPolicy.GitRemote.Ops()
 	subRunCfg.Spawn.Workspace = parentPolicy.Workspace.Grant()

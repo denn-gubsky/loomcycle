@@ -525,6 +525,11 @@ type RegisterAgentRequest struct {
 	// HW): the scopes a run may restore a deleted document or a previous
 	// Memory value in — agent / user / tenant, or ["-*"]. Unset = none.
 	RestoreScopes []string `json:"restore_scopes,omitempty"`
+	// ReleaseScopes is the document release grant
+	// (config.AgentDef.ReleaseScopes, RFC IB): the scopes a run may take and
+	// delete document releases in — agent / user / tenant, or ["-*"]. Unset =
+	// none.
+	ReleaseScopes []string `json:"release_scopes,omitempty"`
 	// ToolModes narrows a granted tool to its read operations, or to every
 	// operation but its deletes (config.AgentDef.ToolModes, RFC GL, WP-5):
 	// {Document: read, Path: read}, {Document: no_delete, Memory: no_delete}.

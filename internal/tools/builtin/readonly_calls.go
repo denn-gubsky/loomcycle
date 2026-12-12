@@ -28,6 +28,8 @@ type documentReadOnlyCall struct {
 var documentReadOnlyOps = map[string]func(documentReadOnlyCall) bool{
 	"get_document":       nil,
 	"list_deleted":       nil,
+	"list_releases":      nil,
+	"get_release":        nil,
 	"documents_summary":  nil,
 	"query_documents":    nil,
 	"graph_snapshot":     nil,
@@ -81,6 +83,7 @@ var documentReadOnlyOps = map[string]func(documentReadOnlyCall) bool{
 var documentWriteOps = map[string]bool{
 	"create_document": true, "delete_document": true, "restore_document": true, "set_path": true,
 	"copy_documents": true, "move_documents": true, "mark_source": true,
+	"take_release": true, "delete_release": true,
 	"create_chunk": true, "update_chunk": true, "delete_chunk": true, "move_chunk": true, "reorder_chunk": true,
 	"upsert_chunk": true, "supersede_chunk": true, "remember": true, "judge_fact": true,
 	"propose_entity": true, "import_scheme": true, "propose_subject": true,

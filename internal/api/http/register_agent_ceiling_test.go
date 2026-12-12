@@ -31,6 +31,7 @@ func TestRegisterAgent_AMemberIsHeldToTheCapabilityCeiling(t *testing.T) {
 	}{
 		{"crypto_scopes", connector.RegisterAgentRequest{CryptoScopes: []string{"tenant"}}},
 		{"restore_scopes", connector.RegisterAgentRequest{RestoreScopes: []string{"user"}}},
+		{"release_scopes", connector.RegisterAgentRequest{ReleaseScopes: []string{"user"}}},
 		{"statement_methods", connector.RegisterAgentRequest{Provider: "code-js", StatementMethods: []string{"rule"}}},
 		{"evaluation_scopes", connector.RegisterAgentRequest{EvaluationScopes: []string{"submit_any"}}},
 		{"git_remote", connector.RegisterAgentRequest{GitRemote: []string{"fetch", "push"}}},

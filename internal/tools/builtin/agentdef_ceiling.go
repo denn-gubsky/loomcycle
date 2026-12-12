@@ -97,6 +97,7 @@ func (a *AgentDef) checkCapabilityCeiling(ctx context.Context, name string, def 
 		func() error { return ceilEvaluation(ctx, def, base, held) },
 		func() error { return ceilCrypto(ctx, def, base, held) },
 		func() error { return ceilRestore(ctx, def, base, held) },
+		func() error { return ceilRelease(ctx, def, base, held) },
 		func() error { return ceilToolModes(ctx, def, base, held) },
 		func() error { return ceilGitRemote(ctx, def, base, held) },
 		func() error { return ceilWorkspace(ctx, def, base, held) },
@@ -461,6 +462,24 @@ func ceilRestore(ctx context.Context, def mergedDef, base *mergedDef, held strin
 		ceiling = scopeUnion(ceiling, tools.EffectiveRestoreScopes(base.RestoreScopes))
 	}
 	return subsetCeiling("restore_scopes", eff, false, held, ceiling)
+}
+
+// ---- release ----
+
+// ceilRelease holds release_scopes to the author's own release grant (RFC IB
+// Q7), as ceilRestore holds restore_scopes: unset or deny-all is within every
+// ceiling, and any scope named must be one the author's run holds (or the
+// forked version already had). A team's own agents pass through here too.
+func ceilRelease(ctx context.Context, def mergedDef, base *mergedDef, held string) error {
+	eff := tools.EffectiveReleaseScopes(def.ReleaseScopes)
+	if len(eff) == 0 {
+		return nil
+	}
+	ceiling := tools.PolicyOf(ctx).Release.Scopes
+	if base != nil {
+		ceiling = scopeUnion(ceiling, tools.EffectiveReleaseScopes(base.ReleaseScopes))
+	}
+	return subsetCeiling("release_scopes", eff, false, held, ceiling)
 }
 
 // ---- git remote ----

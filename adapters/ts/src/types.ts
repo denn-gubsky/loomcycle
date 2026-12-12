@@ -2081,6 +2081,10 @@ export interface RunSpec {
      *  child's own `restore_scopes` were narrowed to, and are narrowed to again
      *  on resume. Absent: the parent held none. */
     restore_scopes?: string[];
+    /** The parent run's document release grant at spawn (RFC IB) — the
+     *  ceiling the child's own `release_scopes` were narrowed to, and are
+     *  narrowed to again on resume. Absent: the parent held none. */
+    release_scopes?: string[];
     /** The parent run's tool modes at spawn (e.g. `{ Document: "read" }`):
      *  read modes the child holds on top of its own `tool_modes`, and holds
      *  again on resume. Absent: the parent held none. */
@@ -5401,6 +5405,10 @@ export type DocumentToolInput = {
     | "set_path"
     | "copy_documents"
     | "move_documents"
+    | "take_release"
+    | "list_releases"
+    | "get_release"
+    | "delete_release"
     | "find_duplicates"
     | "mark_source"
     | "create_chunk"
@@ -5690,6 +5698,8 @@ export type DocumentToolInput = {
   /** delete_document: remove at once instead of keeping the document
    *  restorable for the retention window. The operator's, off-run only. */
   purge?: boolean;
+  /** take_release: a note kept on the release (at most 4000 characters). */
+  note?: string;
   /** move_documents: relations leaving the set refuse the move (`refuse`, the
    *  default) or are deleted with the source (`drop`). */
   dangling?: "refuse" | "drop";
@@ -7824,6 +7834,12 @@ export interface AgentDefOverlay {
    *  Held to the author's own grant; a sub-agent holds only what its parent
    *  run also holds. */
   restore_scopes?: string[];
+  /** Scopes a run of this agent may take and delete document releases in
+   *  (RFC IB): Document take_release and delete_release. `agent` | `user` |
+   *  `tenant`. Unset (or `["-*"]`) grants none; the scope's write grant is not
+   *  enough. Held to the author's own grant; a sub-agent holds only what its
+   *  parent run also holds. */
+  release_scopes?: string[];
   /** Narrows a granted tool before its calls run. `read`: only its read
    *  operations, e.g. `{ Document: "read", Path: "read" }`. `no_delete`: every
    *  operation except the ones that delete stored data, e.g.

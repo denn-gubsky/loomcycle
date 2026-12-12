@@ -189,6 +189,19 @@ var narrowAtMost = map[string]struct {
 		widerChild:    RunPolicy{Restore: RestorePolicyValue{Scopes: []string{"tenant"}}},
 		widerOfParent: RunPolicy{Restore: RestorePolicyValue{Scopes: []string{"user"}}},
 	},
+	"Release": {
+		atMost: func(c, p RunPolicy) bool {
+			for _, s := range c.Release.Scopes {
+				if !containsScope(p.Release.Scopes, s) {
+					return false
+				}
+			}
+			return true
+		},
+		wideOwn:       RunPolicy{Release: ReleasePolicyValue{Scopes: []string{"agent", "user", "tenant"}}},
+		widerChild:    RunPolicy{Release: ReleasePolicyValue{Scopes: []string{"tenant"}}},
+		widerOfParent: RunPolicy{Release: ReleasePolicyValue{Scopes: []string{"user"}}},
+	},
 	"DesignDef": {
 		// Zero is "no write", not "unbounded", as for Crypto.
 		atMost: func(c, p RunPolicy) bool {
