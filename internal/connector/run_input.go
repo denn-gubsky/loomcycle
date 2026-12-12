@@ -57,5 +57,7 @@ func SpawnRequestToRunInput(req SpawnRunRequest) runner.RunInput {
 		HistoryPreload:   req.HistoryPreload, // RFC HE F3: "off" only narrows
 		Hooks:            req.Hooks,
 		ToolHooks:        req.ToolHooks,
+		// RFC IA: a parked interactive run wakes when a notify child ends.
+		WakeOnChildEnd: req.WakeOnChildEnd != nil && *req.WakeOnChildEnd,
 	}
 }

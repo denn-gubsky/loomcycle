@@ -254,3 +254,27 @@ func TestAgentTool_ResultIsValidatedAndRefusedWhereItCannotApply(t *testing.T) {
 		t.Errorf("a refused call started %d child(ren)", len(r.sawSink))
 	}
 }
+
+// Every stop Gemini's driver maps from a finish reason other than a natural
+// stop leaves the answer unfinished, and the message names it; a natural end
+// and an unknown pass-through value do not.
+func TestUnfinishedStop_CoversTheGeminiStopsWithAMessageNamingEach(t *testing.T) {
+	gemini := []string{"safety", "recitation", "language", "other", "blocklist", "prohibited_content", "spii",
+		"malformed_function_call", "image_safety", "image_prohibited_content", "image_other", "no_image",
+		"image_recitation", "unexpected_tool_call", "too_many_tool_calls", "missing_thought_signature",
+		"malformed_response", "escalation", "pup_limited_disabled"}
+	for _, r := range gemini {
+		if !UnfinishedStop(r) {
+			t.Errorf("UnfinishedStop(%q) = false, want true", r)
+		}
+		msg := ChildStopMessage("x", "r_1", r)
+		if !strings.Contains(msg, "was cancelled") || !strings.Contains(msg, "stop_reason="+r) || !strings.Contains(msg, "(run r_1)") {
+			t.Errorf("ChildStopMessage(%q) = %q, want it cancelled with the stop reason and run named", r, msg)
+		}
+	}
+	for _, r := range []string{"end_turn", "stop_sequence", "tool_use", "", "some_new_reason", "load", "function_call"} {
+		if UnfinishedStop(r) {
+			t.Errorf("UnfinishedStop(%q) = true, want false", r)
+		}
+	}
+}

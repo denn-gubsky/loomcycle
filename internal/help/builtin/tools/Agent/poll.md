@@ -50,7 +50,7 @@ which may be incomplete, is still in `output`. `status` is `"max_tokens"`
 for one whose answer the model's output limit cut: its `state` is
 `cancelled`, `error` says the answer was cut (`stop_reason=max_tokens`), and
 what it wrote before the cut is still in `output`. A child the provider
-stopped on `refusal`, `model_context_window_exceeded` or `content_filter`
+stopped on `refusal`, `model_context_window_exceeded`, `content_filter` or a Gemini finish reason such as `safety`, `recitation` or `other`
 reads `cancelled` the same way, with that stop reason as its `status`. A team walk's row
 has `kind: "team"`, `agent: "team:<name>"`, and its final output as `output`;
 `TeamDef op=poll` reads its whole answer (final state, steps). `pending` counts the

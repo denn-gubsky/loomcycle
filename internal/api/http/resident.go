@@ -368,7 +368,7 @@ func (rc *residentChild) tombstone(now time.Time) residentTombstone {
 	return residentTombstone{
 		tenantID: rc.tenantID, userID: rc.userID, agentName: rc.agentName,
 		reason: rc.reapReason, closedBy: rc.closedBy,
-		state: rc.state, output: rc.buf.String(), capped: rc.capped, at: now,
+		state: rc.state, output: rc.buf.String(), capped: rc.capped, cutStop: unfinishedOrNone(rc.turnStop), at: now,
 		notCaptured: rc.notCaptured,
 	}
 }
@@ -444,7 +444,10 @@ type residentTombstone struct {
 	state     string // its run's final state: "completed" | "failed"
 	output    string // its last turn's output
 	capped    *builtin.ChildCappedError
-	at        time.Time
+	// cutStop: its last turn, or its run, ended on a builtin.UnfinishedStop;
+	// "" otherwise.
+	cutStop string
+	at      time.Time
 	// notCaptured: see residentEnding.notCaptured.
 	notCaptured bool
 }
@@ -696,6 +699,11 @@ func (s *Server) openResidentChild(ctx context.Context, name, prompt, defID stri
 			releaseTree()
 		}()
 		res, runErr := loop.Run(prep.LoopCtx, prep.Opts)
+		if runErr == nil && builtin.UnfinishedStop(res.StopReason) {
+			// Its run ended — not parked — on a turn the provider cut or
+			// stopped; OnTurnEnd fires only at a park.
+			rc.setTurnStop(res.StopReason)
+		}
 		st := "completed"
 		if runErr != nil {
 			st = "failed"
@@ -744,10 +752,11 @@ func (s *Server) residentHandBack(ctx context.Context, runID, agentName string, 
 		capped.Output = out
 		err, status = &capped, string(store.RunFailed)
 	}
-	if e.cutStop != "" && err == nil && state == "awaiting_input" {
+	if e.cutStop != "" && err == nil && (state == "awaiting_input" || (e.ended && state == "completed")) {
 		// The turn ended because the provider cut its answer at the output
-		// limit: handed back as cut — cancelled, what it wrote kept — not as
-		// a finished turn. The child stays open for its next send.
+		// limit (or stopped it): handed back as cut — cancelled, what it
+		// wrote kept — not as a finished turn. A child still open stays open
+		// for its next send; one whose run ended on it is read back the same.
 		err, status = &builtin.ChildCutError{Name: agentName, RunID: runID, StopReason: e.cutStop, Output: out}, string(store.RunCancelled)
 	}
 	out, herr := s.subagentStop(ctx, agentName, runID, status, out, err)
@@ -895,7 +904,7 @@ func (s *Server) handBackEnding(ctx context.Context, childRunID string, t reside
 	if err := t.endedForItErr(childRunID); err != nil {
 		return "", "", err
 	}
-	out, err := s.residentHandBack(ctx, childRunID, t.agentName, residentEnding{ended: true, capped: t.capped, notCaptured: t.notCaptured}, t.output, t.state, nil)
+	out, err := s.residentHandBack(ctx, childRunID, t.agentName, residentEnding{ended: true, capped: t.capped, cutStop: t.cutStop, notCaptured: t.notCaptured}, t.output, t.state, nil)
 	return out, t.state, err
 }
 

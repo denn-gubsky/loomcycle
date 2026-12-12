@@ -699,25 +699,26 @@ func streamEvents(ctx context.Context, body io.ReadCloser, out chan<- providers.
 // mapStopReason translates Gemini's finishReason vocabulary into the
 // shared stop-reason vocabulary the loop branches on.
 //
-//	STOP        → end_turn
-//	MAX_TOKENS  → max_tokens
-//	SAFETY      → end_turn (the loop treats it as a regular stop;
-//	              the safety-rejected text is the model's final
-//	              answer, surfaced as IsError if Gemini set the
-//	              candidate's content to a safety block)
-//	RECITATION  → end_turn
-//	OTHER       → end_turn (catch-all)
-//	(empty)     → end_turn
+//	STOP, FINISH_REASON_UNSPECIFIED, (empty) → end_turn
+//	MAX_TOKENS, CONTINUATION                 → max_tokens (both stop at a
+//	                                           token limit before the end)
+//	anything else                            → the reason lower-cased
+//
+// Only a natural stop is a normal end. Every other documented reason — a
+// safety or policy filter, a recitation, a malformed or refused tool call, an
+// unknown reason — ends the answer unfinished, and used to read as end_turn,
+// so a caller took a filtered or empty answer for a finished one. They keep
+// Gemini's own name, which builtin.UnfinishedStop lists. A reason added to the
+// API later passes through lower-cased: visible, but a normal end until it is
+// listed there.
 func mapStopReason(reason string) string {
 	switch reason {
-	case "STOP", "":
+	case "STOP", "FINISH_REASON_UNSPECIFIED", "":
 		return "end_turn"
-	case "MAX_TOKENS":
+	case "MAX_TOKENS", "CONTINUATION":
 		return "max_tokens"
-	case "SAFETY", "RECITATION", "OTHER":
-		return "end_turn"
 	default:
-		return "end_turn"
+		return strings.ToLower(reason)
 	}
 }
 

@@ -107,6 +107,14 @@ type Event struct {
 	ChannelWakeRunID    string `json:"channel_wake_run_id,omitempty"`
 	ChannelWakeMessages int    `json:"channel_wake_messages,omitempty"`
 
+	// --- Wake on child end (Action = "child_wake", RFC IA) ---
+	//
+	// A background child's end started a turn of its parked interactive
+	// parent: a model call no person asked for. The run travels in TargetName
+	// as `run:<id>`, its tenant in TargetTenant.
+	ChildWakeRunID       string   `json:"child_wake_run_id,omitempty"`
+	ChildWakeChildRunIDs []string `json:"child_wake_child_run_ids,omitempty"`
+
 	// --- Tenant telemetry export (Action = "tenant_telemetry_set" |
 	// "tenant_telemetry_delete") ---
 	//

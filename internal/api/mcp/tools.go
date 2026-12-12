@@ -46,6 +46,7 @@ const spawnPerRunProps = `
 	"memory_index_max_bytes": {"type": "integer", "minimum": 0, "description": "Byte budget for this child's memory index. 0 omits it."},
 	"inject_tool_guide": {"type": "boolean", "description": "Whether to inject the generated tool guide into this child's prompt."},
 	"interactive": {"type": "boolean", "description": "Park this child at its turn boundaries instead of finishing, so an operator can steer it. Also settable on a run that is ALREADY GOING \u2014 that is the point, since nobody knows at start that they will need to correct it. false releases a run that was started interactive."},
+	"wake_on_child_end": {"type": "boolean", "description": "With interactive: while the run is parked for its operator, a background child it started with notify that ends starts a turn of its own, with the children note (marked wake) as its first event. Bounded with channel wakes: at most 100 such turns between two operator turns, and not over a hard token budget. Also settable on a run that is already going; it applies from the run's next park. Ignored on a run that is not interactive."},
 	"review": {"type": "boolean", "description": "Hold this child's finished answer for an operator's verdict instead of completing. The call returns once the answer is approved, or when the run is rejected. Also settable on a run that is already going; false releases a held run as approved."},
 	"review_ttl_seconds": {"type": "integer", "minimum": 0, "description": "With review: end a held answer that gets no verdict within this many seconds as rejected. Each hold gets the full window. Omit or 0 for no deadline — a hold then waits for a person."},
 	"hooks": {"type": "object", "description": "Hooks this child adds to its agent's own, by event (pre, post, post_failure, agent_start, agent_stop, subagent_start, subagent_stop, pre_compact, post_compact, run_end). Each event takes a list of entries: a hook definition name (\"gate\", or \"gate@3\" pinned) or an inline webhook {name, url, fail_mode, timeout_ms, headers}. Only ever added — nothing here removes a hook the agent carries — and sub-agents it starts inherit them. They cannot widen the hosts the agent may reach.", "additionalProperties": {"type": "array"}},
@@ -67,7 +68,7 @@ var retuneProps = filterProps(spawnPerRunProps, []string{
 	"max_tokens", "max_iterations", "unbounded_iterations", "max_concurrent_children",
 	"retry_attempts", "memory_inject_max_tokens", "memory_index_max_bytes",
 	"inject_tool_guide", "interactive", "interruption", "review",
-	"tool_choice", "output_format", "routing",
+	"tool_choice", "output_format", "routing", "wake_on_child_end",
 })
 
 // filterProps keeps the named entries of a schema-property fragment, in the

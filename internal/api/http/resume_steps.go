@@ -886,6 +886,9 @@ func (r *resumeAttempt) buildRunOptions() {
 		InteractiveNow:      s.interactiveNowFn(run.ID, run.Interactive || resident),
 		Review:              reviewArmed,
 		ReviewNow:           s.reviewNowFn(run.ID, reviewArmed),
+		WakeOnChildEnd:      wakeArmed(runCfg), // RFC IA: restored from the run's record
+		WakeOnChildEndNow:   s.wakeOnChildEndNowFn(run.ID, wakeArmed(runCfg)),
+		ChildWakeAllowed:    r.listener.childWakeGate(),
 		ReviewTTL:           runCfg.reviewTTL(), // the deadline runs from when the hold began, restart or not
 		StartParked:         startParked,        // RFC DD Gap 3: it was waiting; put it back to waiting
 		ResumeHeld:          resumeHeld,         // it was held for a verdict; hold it again

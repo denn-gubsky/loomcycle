@@ -102,6 +102,12 @@ type runConfigRecord struct {
 	// whatever a retune set since. Absent means never armed.
 	Review *bool `json:"review,omitempty"`
 
+	// WakeOnChildEnd is whether the parked interactive run wakes when a notify
+	// child ends (RFC IA): true when the run began armed, and whatever a
+	// retune set since. Absent means never armed. Kept here, as Review is, so
+	// a resume restores it with no column.
+	WakeOnChildEnd *bool `json:"wake_on_child_end,omitempty"`
+
 	// ReviewTTLSeconds is the run's review deadline, kept so a restored hold
 	// expires when it would have, not a full window after the restart.
 	ReviewTTLSeconds int `json:"review_ttl_seconds,omitempty"`

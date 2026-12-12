@@ -55,7 +55,8 @@ func (s *Server) RunInput(ctx context.Context, req *loomcyclepb.RunInputRequest)
 		Interactive: req.Interactive, Interruption: req.GetInterruption(),
 		Review:     req.Review,
 		ToolChoice: req.GetToolChoice(), OutputFormat: req.GetOutputFormat(),
-		Routing: req.GetRouting(),
+		Routing:        req.GetRouting(),
+		WakeOnChildEnd: req.WakeOnChildEnd,
 	}); !ov.IsZero() {
 		if err := s.connector.RetuneRun(ctx, runID, ov); err != nil {
 			return nil, retuneErrStatus(err)
@@ -244,6 +245,7 @@ type protoOverrideFields struct {
 	ToolChoice                                      *loomcyclepb.ToolChoice
 	OutputFormat                                    *loomcyclepb.OutputFormat
 	Routing                                         *loomcyclepb.RunRouting
+	WakeOnChildEnd                                  *bool // RFC IA
 }
 
 func overridesFromProto(f protoOverrideFields) connector.RunOverrides {
@@ -268,6 +270,8 @@ func overridesFromProto(f protoOverrideFields) connector.RunOverrides {
 		ToolChoice:   toolChoiceFromProto(f.ToolChoice),
 		OutputFormat: outputFormatFromProto(f.OutputFormat),
 		Routing:      routingFromProto(f.Routing),
+		// RFC IA: nil leaves what the run has.
+		WakeOnChildEnd: f.WakeOnChildEnd,
 	}
 }
 
@@ -295,7 +299,8 @@ func (s *Server) RetuneRun(ctx context.Context, req *loomcyclepb.RetuneRunReques
 		Interactive: req.Interactive, Interruption: req.GetInterruption(),
 		Review:     req.Review,
 		ToolChoice: req.GetToolChoice(), OutputFormat: req.GetOutputFormat(),
-		Routing: req.GetRouting(),
+		Routing:        req.GetRouting(),
+		WakeOnChildEnd: req.WakeOnChildEnd,
 	})
 	if ov.IsZero() {
 		return nil, status.Error(codes.InvalidArgument, "at least one override is required")
