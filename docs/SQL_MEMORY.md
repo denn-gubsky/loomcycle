@@ -508,6 +508,11 @@ is defense-in-depth):
 > documents cannot be used in the second deployment, and a scope drop there
 > leaves the role alone. A role made by an older version is still recognised
 > by its grant on its own schema in this database, so an upgrade needs no step.
+> A role taken over before this check existed is recorded by both deployments.
+> So a deployment also refuses a role it recorded when the role is in use in
+> another database of the cluster: objects there depend on it, or a session of
+> it is connected there. Both deployments then refuse the scope, and the
+> operator decides which one keeps the role.
 > Give each deployment its own Postgres cluster. If two must share one, do not
 > let them share the SQL Memory admin role, and do not use a superuser as the
 > admin. A deployment on an older version still takes such a role over when
