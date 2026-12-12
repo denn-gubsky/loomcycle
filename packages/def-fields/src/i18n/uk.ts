@@ -471,9 +471,9 @@ export const registry: Catalog = {
   "agentdef.crypto_scopes.unsetMeans": "немає області ключів — лише операції без ключів",
   "agentdef.restore_scopes.label": "Відновлення видаленого",
   "agentdef.restore_scopes.hint":
-    "У яких областях (agent, user, tenant) агент може повертати видалені документи через Document restore_document і list_deleted. Субагент має лише те, що має і його батьківський агент.",
+    "У яких областях (agent, user, tenant) агент може відновлювати: видалені документи (Document restore_document і list_deleted) і, де сервер їх зберігає, попереднє значення ключа пам’яті (Memory restore). Субагент має лише те, що має і його батьківський агент.",
   "agentdef.restore_scopes.placeholder": "user",
-  "agentdef.restore_scopes.unsetMeans": "жодної — агент не може відновлювати видалені документи чи бачити їх список",
+  "agentdef.restore_scopes.unsetMeans": "жодної — агент нічого не відновлює",
   "agentdef.webhooks.label": "Вихідні вебхуки",
   "agentdef.webhooks.hint":
     "Визначення вихідних вебхуків, за точною назвою, які може викликати інструмент Webhook агента. Субагент має лише ті назви, які має і його батьківський агент.",

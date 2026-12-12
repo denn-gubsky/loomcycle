@@ -1546,6 +1546,45 @@ export function documentDelete(
   return substratePost("/v1/_document", { op: "delete_document", id, scope }, browse);
 }
 
+// DeletedEntry is one deletion still restorable (Document list_deleted, RFC
+// HW): a document, or a chunk subtree of a live document (chunk_id set). Times
+// are unix nanoseconds; held_bytes is what it holds against the scope's quota
+// until the sweep removes it.
+export interface DeletedEntry {
+  document_id: string;
+  chunk_id?: string;
+  title: string;
+  paths?: string[];
+  deleted_at: number;
+  deleted_by: string;
+  restorable_until: number;
+  chunk_count: number;
+  held_bytes: number;
+}
+
+export interface DeletedListing {
+  documents: DeletedEntry[];
+  chunks: DeletedEntry[];
+  truncated: boolean;
+  retention_days: number;
+  held_bytes: number;
+}
+
+// documentListDeleted lists what a scope's deletes still keep (RFC HW).
+export function documentListDeleted(scope: DocScope, browse?: BrowseScope): Promise<DeletedListing> {
+  return substratePost("/v1/_document", { op: "list_deleted", scope }, browse);
+}
+
+// documentRestore brings back a deleted document (id, optionally under a new
+// path) or a deleted chunk subtree (chunk_id).
+export function documentRestore(
+  target: { id?: string; chunk_id?: string; path?: string },
+  scope: DocScope,
+  browse?: BrowseScope,
+): Promise<{ restored: boolean; document_id: string; chunks_restored: number; paths?: string[] }> {
+  return substratePost("/v1/_document", { op: "restore_document", scope, ...target }, browse);
+}
+
 // ChunkRow is the structural record returned by query_chunks (no body — kept
 // light; fetch the body with documentGetChunk).
 export interface ChunkRow {

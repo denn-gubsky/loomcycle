@@ -1,4 +1,5 @@
 import { lazy, Suspense } from "react";
+import { Link } from "react-router-dom";
 import { PathExplorer } from "@loomcycle/explorer";
 import { useFocusTenant, usePrincipal, useUserId } from "../components/Layout";
 import DocumentAssistantPanel from "../components/DocumentAssistantPanel";
@@ -52,47 +53,53 @@ export default function PathTreeView() {
   const focusTenant = useFocusTenant();
 
   return (
-    <PathExplorer
-      connection={{ baseUrl: "", fetch: cookieFetch }}
-      principal={principal ?? undefined}
-      // RFC AS browse-by-subject: the topbar user/tenant picker drives WHICH
-      // subject's tree this console browses (?scope_id= / ?tenant=). Empty →
-      // the caller's own subject. The server re-authorizes.
-      browse={{ scopeId: userId || undefined, tenant: focusTenant || undefined }}
-      // Regenerate starts the annotator in the caller's own tenant, so it is
-      // offered only to an operator who is not focused on another tenant.
-      // Edits are written as the operator's manual annotations; anyone else is
-      // refused by the server, so only an operator is offered Edit.
-      canEditAnnotations={canRegenerateAnnotations(principal)}
-      onRegenerateAnnotation={
-        canRegenerateAnnotations(principal) && !focusTenant
-          ? (target) => regenerateAnnotation(target, startRun)
-          : undefined
-      }
-      renderAssistant={(ctx) => (
-        <DocumentAssistantPanel
-          documentId={ctx.documentId}
-          scope={ctx.scope as DocScope}
-          // The package's slot ctx does not thread the live chunk selection, so
-          // the assistant grounds itself via its own Document tool (query_chunks)
-          // rather than a prefilled outline. onChanged refreshes the viewer at
-          // each turn boundary; onStopped also refreshes (the panel's LiveRunPane
-          // shows the terminal state / error inline).
-          chunks={[]}
-          selectedChunk={null}
-          onChanged={() => ctx.onChanged?.()}
-          onStopped={() => ctx.onChanged?.()}
-        />
-      )}
-      // The `taxonomy` navigator (RFC HU): the tenant scope's documents by the
-      // concept schemes of the tenant ontology, read over the same cookie
-      // transport (GET /v1/_ontology, /v1/_ontology/schemes/tree).
-      taxonomy
-      renderNavigator={(ctx) => (
-        <Suspense fallback={<div className="empty">{t("knowledge.paths.loadingStars")}</div>}>
-          <UniverseNavigatorPane ctx={ctx} fetchFn={cookieFetch} />
-        </Suspense>
-      )}
-    />
+    <div className="paths-page">
+      {/* RFC HW: deleted documents stay restorable for the operator's window. */}
+      <div className="paths-deleted-link">
+        <Link to="/documents/deleted">{t("knowledge.deleted.link")}</Link>
+      </div>
+      <PathExplorer
+        connection={{ baseUrl: "", fetch: cookieFetch }}
+        principal={principal ?? undefined}
+        // RFC AS browse-by-subject: the topbar user/tenant picker drives WHICH
+        // subject's tree this console browses (?scope_id= / ?tenant=). Empty →
+        // the caller's own subject. The server re-authorizes.
+        browse={{ scopeId: userId || undefined, tenant: focusTenant || undefined }}
+        // Regenerate starts the annotator in the caller's own tenant, so it is
+        // offered only to an operator who is not focused on another tenant.
+        // Edits are written as the operator's manual annotations; anyone else is
+        // refused by the server, so only an operator is offered Edit.
+        canEditAnnotations={canRegenerateAnnotations(principal)}
+        onRegenerateAnnotation={
+          canRegenerateAnnotations(principal) && !focusTenant
+            ? (target) => regenerateAnnotation(target, startRun)
+            : undefined
+        }
+        renderAssistant={(ctx) => (
+          <DocumentAssistantPanel
+            documentId={ctx.documentId}
+            scope={ctx.scope as DocScope}
+            // The package's slot ctx does not thread the live chunk selection, so
+            // the assistant grounds itself via its own Document tool (query_chunks)
+            // rather than a prefilled outline. onChanged refreshes the viewer at
+            // each turn boundary; onStopped also refreshes (the panel's LiveRunPane
+            // shows the terminal state / error inline).
+            chunks={[]}
+            selectedChunk={null}
+            onChanged={() => ctx.onChanged?.()}
+            onStopped={() => ctx.onChanged?.()}
+          />
+        )}
+        // The `taxonomy` navigator (RFC HU): the tenant scope's documents by the
+        // concept schemes of the tenant ontology, read over the same cookie
+        // transport (GET /v1/_ontology, /v1/_ontology/schemes/tree).
+        taxonomy
+        renderNavigator={(ctx) => (
+          <Suspense fallback={<div className="empty">{t("knowledge.paths.loadingStars")}</div>}>
+            <UniverseNavigatorPane ctx={ctx} fetchFn={cookieFetch} />
+          </Suspense>
+        )}
+      />
+    </div>
   );
 }
