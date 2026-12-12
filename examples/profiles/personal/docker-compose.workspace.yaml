@@ -43,7 +43,7 @@ name: loomcycle-personal
 
 services:
   loomcycle:
-    image: denngubsky/loomcycle:1.180.0
+    image: denngubsky/loomcycle:1.182.0
     command: [--config, /config/loomcycle.yaml]
     restart: unless-stopped
     ports:
@@ -68,7 +68,7 @@ services:
     networks: [default, workers]
 
   workspace-worker:
-    image: denngubsky/loomcycle-ws-worker:1.180.0
+    image: denngubsky/loomcycle-ws-worker:1.182.0
     command: [--role, workspace, --id, ws1] # keep the id across restarts
     restart: unless-stopped
     environment:
@@ -77,7 +77,7 @@ services:
       LOOMCYCLE_WORKER_INSECURE: "1" # the workers network is internal
       LOOMCYCLE_WORKSPACE_ROOT: /srv/loomcycle/workspaces
       LOOMCYCLE_WORKSPACE_ENGINE: container
-      LOOMCYCLE_WORKSPACE_CONTAINER_IMAGE: denngubsky/loomcycle-workspace:1.180.0
+      LOOMCYCLE_WORKSPACE_CONTAINER_IMAGE: denngubsky/loomcycle-workspace:1.182.0
       LOOMCYCLE_WORKSPACE_CONTAINER_EGRESS_DIR: /srv/loomcycle/wse
       DOCKER_HOST: tcp://docker-filter:2375 # the filter, never the socket itself
     volumes:
@@ -95,13 +95,13 @@ services:
   # worker's engine sends and refuses the rest. It speaks plain HTTP with no
   # authentication, so it sits on `dockerapi`, which only the worker shares.
   docker-filter:
-    image: denngubsky/loomcycle-ws-worker:1.180.0
+    image: denngubsky/loomcycle-ws-worker:1.182.0
     command: [--role, docker-filter, --id, ws1] # the worker's own id
     restart: unless-stopped
     environment:
       LOOMCYCLE_WORKSPACE_ROOT: /srv/loomcycle/workspaces
       LOOMCYCLE_WORKSPACE_ENGINE: container
-      LOOMCYCLE_WORKSPACE_CONTAINER_IMAGE: denngubsky/loomcycle-workspace:1.180.0
+      LOOMCYCLE_WORKSPACE_CONTAINER_IMAGE: denngubsky/loomcycle-workspace:1.182.0
       LOOMCYCLE_WORKSPACE_CONTAINER_EGRESS_DIR: /srv/loomcycle/wse
     group_add: ["<gid of /var/run/docker.sock>"] # stat -c %g /var/run/docker.sock
     volumes:
