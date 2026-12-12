@@ -724,6 +724,9 @@ delete → { "deleted": true | false }
 list   → { "entries": [{"key", "value", "expires_at"}], "truncated": bool }
 search → { "entries": [{"key", "value", "score", "embedded_with", "expires_at"}],
            "query_embedding_dim": number, "truncated": bool }
+// RFC HW: get with "previous": true, and restore (see "Previous values and restore")
+get (previous) → { "value": <previous> | null, "expires_at", "replaced_at"?, "deleted"? }
+restore        → { "restored": true, "key": "string", "expires_at" }  // no value, as set
 ```
 
 ### Scopes
@@ -835,7 +838,7 @@ A `set` over a value and a `delete` keep the value they replace as the key's one
 - Clients: TS `getPreviousMemoryEntry()` and `restoreMemoryEntry()`; Python `get_previous_memory()` and `restore_memory()`.
 - Web UI: on a selected key in Memory, **Undo last change** shows the previous value and restores it after asking. After a delete, the notice offers **Undo**.
 
-A restore is itself undoable: the value it replaces becomes the previous one.
+A restore is itself undoable: the value it replaces becomes the previous one. It answers without the value, as `set` does: read the value with `get`.
 
 ### Vector / semantic search (v0.9.0)
 

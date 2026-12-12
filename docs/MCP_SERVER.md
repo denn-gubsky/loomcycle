@@ -79,7 +79,7 @@ The same three are `GET /v1/_teamdef/{team}/channels`, `GET /v1/_teamdef/{team}/
 
 ### Recoverable deletes (RFC HW)
 
-The `document` tool's `delete_document` and `delete_chunk` keep what they delete for the operator's window; `list_deleted` shows it (with the time left and the space it holds) and `restore_document` brings it back. Off-run, the scope's owner, the tenant's operator and the admin restore; an operator's `delete_document` with `purge: true` removes at once. `register_agent` takes `restore_scopes`, the scopes a run of the registered agent may restore in, held to the caller's own grant like its other grants. See [DOCUMENTS.md](DOCUMENTS.md#deleting-and-restoring-rfc-hw).
+The `document` tool's `delete_document` and `delete_chunk` keep what they delete for the operator's window; `list_deleted` shows it (with the time left and the space it holds) and `restore_document` brings it back. Off-run, the scope's owner, the tenant's operator and the admin restore; an operator's `delete_document` with `purge: true` removes at once. The `memory` tool keeps one previous value per key the same way: `get` with `previous: true` reads it and `restore` swaps it back (see [TOOLS.md](TOOLS.md#previous-values-and-restore-rfc-hw)). `restore` answers without the value. `register_agent` takes `restore_scopes`, the scopes a run of the registered agent may restore in, held to the caller's own grant like its other grants. See [DOCUMENTS.md](DOCUMENTS.md#deleting-and-restoring-rfc-hw).
 
 ## Single-runtime invariant: embedded vs thin-client (`--upstream`)
 
