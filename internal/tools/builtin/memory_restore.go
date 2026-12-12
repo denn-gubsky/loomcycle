@@ -20,6 +20,10 @@ import (
 // Document bodies and derived units do not: they follow their chunk (§3.1).
 func keepsPrevious(key string) bool { return !inDocumentNamespace(key) }
 
+// MemoryKeepsPrevious is keepsPrevious for the Memory routes, which apply the
+// tool's rules to a key outside a run.
+func MemoryKeepsPrevious(key string) bool { return keepsPrevious(key) }
+
 // KeepPreviousFor marks a set or delete of key by the Memory tool or the
 // Memory routes, so the store keeps the value it replaces. A remote backend
 // never reaches the store and ignores the mark.

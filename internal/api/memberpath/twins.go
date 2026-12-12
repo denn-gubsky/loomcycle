@@ -154,6 +154,7 @@ var twins = map[string][]Twin{
 		{Method: http.MethodGet, Path: "/v1/_memory/scopes/user/u/keys/k"},
 		{Method: http.MethodPut, Path: "/v1/_memory/scopes/user/u/keys/k"},
 		{Method: http.MethodDelete, Path: "/v1/_memory/scopes/user/u/keys/k"},
+		{Method: http.MethodPost, Path: "/v1/_memory/scopes/user/u/restore/k"},
 		{Method: http.MethodPost, Path: "/v1/_memory/search"},
 	},
 	// Access-control management: the op travels inside input_json, so these
