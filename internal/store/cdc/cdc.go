@@ -93,6 +93,16 @@ func (c *Store) MemoryIncrement(ctx context.Context, tenantID string, scope stor
 	return v, err
 }
 
+// MemoryRestorePrevious writes the key's live row (RFC HW §3.5): a change like
+// any set.
+func (c *Store) MemoryRestorePrevious(ctx context.Context, tenantID string, scope store.MemoryScope, scopeID, key string) (store.MemoryEntry, error) {
+	e, err := c.Store.MemoryRestorePrevious(ctx, tenantID, scope, scopeID, key)
+	if err == nil {
+		c.emitKey(ctx, tenantID, scope, scopeID, key, false)
+	}
+	return e, err
+}
+
 func (c *Store) MemoryDelete(ctx context.Context, tenantID string, scope store.MemoryScope, scopeID, key string) (bool, error) {
 	existed, err := c.Store.MemoryDelete(ctx, tenantID, scope, scopeID, key)
 	if err == nil && existed {

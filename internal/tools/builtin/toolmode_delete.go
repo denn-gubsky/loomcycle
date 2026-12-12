@@ -57,6 +57,10 @@ func (d *Document) CallDeletes(raw json.RawMessage) (string, bool, error) {
 // deletes when its statement does (sqlmem.RemovesData).
 var memoryDeleteOps = map[string]bool{
 	"delete": true,
+	// Not a delete, but refused with them (RFC HW §3.3), as restore_document
+	// is for Document: a run held to no_delete may not undo an owner's
+	// overwrite or delete either, whatever its restore_scopes say.
+	"restore": true,
 }
 
 // memoryInputDeletes classifies a decoded Memory call. An op the tool does

@@ -7730,8 +7730,9 @@ export interface AgentDefOverlay {
    *  only. Held to the author's own grant; a sub-agent holds only what its
    *  parent run also holds. */
   crypto_scopes?: string[];
-  /** Document scopes a run of this agent may restore a deleted document in
-   *  (RFC HW): `agent` | `user` | `tenant`. Unset (or `["-*"]`) grants none.
+  /** Scopes a run of this agent may restore in (RFC HW): a deleted document
+   *  (Document restore_document) or a key's previous Memory value (Memory
+   *  restore). `agent` | `user` | `tenant`. Unset (or `["-*"]`) grants none.
    *  Held to the author's own grant; a sub-agent holds only what its parent
    *  run also holds. */
   restore_scopes?: string[];

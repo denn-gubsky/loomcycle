@@ -120,6 +120,10 @@ var tableCoverageMap = map[string]tableCoverage{
 	// an operator secret. Only undrained rows travel, and never a lease (that
 	// is memory_cursors). The consolidator reads the queue from the store per
 	// pass; nothing is cached.
+	// RFC HW §3.7: each key's one previous value travels with the section, so
+	// a restore can still undo an overwrite or a delete.
+	"memory_prev": {Kind: coverSection, Section: "memory", Secrets: "none", Backends: onBoth,
+		Reason: "carried as the memory section's previous values, times kept"},
 	"memory_pending": {Kind: coverSection, Section: "memory_pending", Secrets: "none", Backends: onBoth,
 		Reason: "undrained rows only, captured before memory (at-least-once) and restored un-drained"},
 	"runs": {Kind: coverSection, Section: "paused_runs", Backends: onBoth,
