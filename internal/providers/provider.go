@@ -1451,6 +1451,10 @@ type ChildrenNoteEventInfo struct {
 	// ChildRunIDs are the children the note reports, so a resumed run does not
 	// report them again.
 	ChildRunIDs []string `json:"child_run_ids,omitempty"`
+	// Wake is set when the note ended an interactive run's park for its
+	// operator (RFC IA wake_on_child_end): it is the first event of a turn no
+	// person started. Absent when the note came at the top of an iteration.
+	Wake bool `json:"wake,omitempty"`
 }
 
 // AwaitingReviewEventInfo is the structured payload on EventAwaitingReview.

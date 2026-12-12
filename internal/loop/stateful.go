@@ -108,7 +108,7 @@ func parkForStatefulTurn(ctx context.Context, opts *RunOptions, sinceTurn int, e
 	defer pp.done()
 	since, deadline := time.Now(), opts.idleDeadline()
 	for {
-		m, end := parkForInput(ctx, opts, since, deadline, pp)
+		m, end := parkForInput(ctx, opts, since, deadline, pp, nil) // a stateful run has no background table
 		switch end {
 		case parkGone:
 			return "", false
