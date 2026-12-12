@@ -450,6 +450,8 @@ var httpRoutes = []Route{
 	row("DELETE /v1/_memory/scopes/{scope}/{scope_id}/keys/{key...}", ScopeTenant, false, q("write", "memory", "*")),
 	row("GET /v1/_memory/scopes/{scope}/{scope_id}/keys/{key...}", ScopeTenant, false, q("read", "memory", "*")),
 	row("PUT /v1/_memory/scopes/{scope}/{scope_id}/keys/{key...}", ScopeTenant, false, q("write", "memory", "*")),
+	// RFC HW: restore a key's previous value — a write, as PUT and DELETE are.
+	row("POST /v1/_memory/scopes/{scope}/{scope_id}/restore/{key...}", ScopeTenant, false, q("write", "memory", "*")),
 	row("POST /v1/_memory/search", ScopeTenant, false, q("read", "memory", "*")),
 	// SQL Memory off any run, as the signed-in person (RFC HN). Scope ""
 	// because an isolated user reaches its own user scope here too, which the

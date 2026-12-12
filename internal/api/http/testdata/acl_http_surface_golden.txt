@@ -563,6 +563,11 @@ POST /v1/_memory/home_facts	substrate:tenant	false	write memory:*
 POST /v1/_memory/purge_stale_embeddings	substrate:tenant	false	write memory:*
 POST /v1/_memory/reembed	substrate:tenant	false	write memory:*
 POST /v1/_memory/repair-tenant	substrate:admin	false	manage runtime:tenants
+POST /v1/_memory/scopes/user/u/restore/k	substrate:tenant	false	write memory:*
+POST /v1/_memory/scopes/user/u/restore/k/x	substrate:tenant	false	write memory:*
+POST /v1/_memory/scopes/user/u/restore/k/x/y	substrate:tenant	false	write memory:*
+POST /v1/_memory/scopes/user/u/restore/k/x/y/z	substrate:tenant	false	write memory:*
+POST /v1/_memory/scopes/x/x/restore/x	substrate:tenant	false	write memory:*
 POST /v1/_memory/search	substrate:tenant	false	read memory:*
 POST /v1/_memory/sql/x/batch	any	false	read sqlmem:x
 POST /v1/_memory/sql/x/exec	any	false	write sqlmem:x
