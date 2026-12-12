@@ -1271,6 +1271,12 @@ message RunRequest {
   // agent's. queue_aware on an agent or run pinned to a provider or model is
   // INVALID_ARGUMENT. Mirrors POST /v1/runs `routing`.
   RunRouting routing = 42;
+  // wake_on_child_end (RFC IA): while the interactive run is parked for its
+  // operator, a background child it started with notify that ends starts a
+  // turn of its own; its first event is the children_note, marked wake.
+  // Ignored on a run that is not interactive. Mirrors POST /v1/runs
+  // `wake_on_child_end`.
+  bool wake_on_child_end = 43;
 }
 
 message ContinueRequest {
@@ -1362,6 +1368,8 @@ message ContinueRequest {
   bytes hooks_json = 34;
   // routing — the continuation's own `routing:` block, as on RunRequest.
   RunRouting routing = 35;
+  // wake_on_child_end — as on RunRequest (RFC IA).
+  bool wake_on_child_end = 36;
 }
 
 // RunRouting mirrors config.AgentRouting — a run's own `routing:` block.
@@ -1844,6 +1852,9 @@ message RunInputRequest {
   // untrusted-block, each untrusted-block fenced as one in a run's prompt is.
   // Exclusive with text; an image block is refused (InvalidArgument).
   repeated PromptContentBlock content = 22;
+  // Arm (true) or disarm (false) the wake of the parked interactive run when
+  // a notify child ends (RFC IA); applies from the run's next park.
+  optional bool wake_on_child_end = 23;
 }
 
 // RetuneRunRequest changes a run's settings and delivers no turn. The override
@@ -1879,6 +1890,9 @@ message RetuneRunRequest {
   // empty message turns queue-aware routing off. Read at the run's next call
   // boundary.
   RunRouting routing = 19;
+  // Arm (true) or disarm (false) the wake of the parked interactive run when
+  // a notify child ends (RFC IA); applies from the run's next park.
+  optional bool wake_on_child_end = 20;
 }
 
 message RetuneRunResponse {
@@ -2285,6 +2299,7 @@ message AwaitingChildren {
 message ChildrenNote {
   string text = 1;                    // the note, as the model reads it
   repeated string child_run_ids = 2;  // the background children it reports
+  bool wake = 3;                      // the note ended a park for the operator (RFC IA wake_on_child_end)
 }
 
 // TeamDecision is the type=team_decision payload. Mirrors

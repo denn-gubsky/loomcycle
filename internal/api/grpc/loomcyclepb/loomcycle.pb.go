@@ -209,9 +209,15 @@ type RunRequest struct {
 	// empty message turns queue-aware routing off for this run. Unset = the
 	// agent's. queue_aware on an agent or run pinned to a provider or model is
 	// INVALID_ARGUMENT. Mirrors POST /v1/runs `routing`.
-	Routing       *RunRouting `protobuf:"bytes,42,opt,name=routing,proto3" json:"routing,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Routing *RunRouting `protobuf:"bytes,42,opt,name=routing,proto3" json:"routing,omitempty"`
+	// wake_on_child_end (RFC IA): while the interactive run is parked for its
+	// operator, a background child it started with notify that ends starts a
+	// turn of its own; its first event is the children_note, marked wake.
+	// Ignored on a run that is not interactive. Mirrors POST /v1/runs
+	// `wake_on_child_end`.
+	WakeOnChildEnd bool `protobuf:"varint,43,opt,name=wake_on_child_end,json=wakeOnChildEnd,proto3" json:"wake_on_child_end,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *RunRequest) Reset() {
@@ -538,6 +544,13 @@ func (x *RunRequest) GetRouting() *RunRouting {
 	return nil
 }
 
+func (x *RunRequest) GetWakeOnChildEnd() bool {
+	if x != nil {
+		return x.WakeOnChildEnd
+	}
+	return false
+}
+
 type ContinueRequest struct {
 	state           protoimpl.MessageState `protogen:"open.v1"`
 	SessionId       string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
@@ -617,9 +630,11 @@ type ContinueRequest struct {
 	// hooks_json — hooks this continuation's run adds, as on RunRequest.
 	HooksJson []byte `protobuf:"bytes,34,opt,name=hooks_json,json=hooksJson,proto3" json:"hooks_json,omitempty"`
 	// routing — the continuation's own `routing:` block, as on RunRequest.
-	Routing       *RunRouting `protobuf:"bytes,35,opt,name=routing,proto3" json:"routing,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Routing *RunRouting `protobuf:"bytes,35,opt,name=routing,proto3" json:"routing,omitempty"`
+	// wake_on_child_end — as on RunRequest (RFC IA).
+	WakeOnChildEnd bool `protobuf:"varint,36,opt,name=wake_on_child_end,json=wakeOnChildEnd,proto3" json:"wake_on_child_end,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *ContinueRequest) Reset() {
@@ -895,6 +910,13 @@ func (x *ContinueRequest) GetRouting() *RunRouting {
 		return x.Routing
 	}
 	return nil
+}
+
+func (x *ContinueRequest) GetWakeOnChildEnd() bool {
+	if x != nil {
+		return x.WakeOnChildEnd
+	}
+	return false
 }
 
 // RunRouting mirrors config.AgentRouting — a run's own `routing:` block.
@@ -4116,9 +4138,12 @@ type RunInputRequest struct {
 	// The turn as content blocks instead of text (RFC HE): trusted-text and
 	// untrusted-block, each untrusted-block fenced as one in a run's prompt is.
 	// Exclusive with text; an image block is refused (InvalidArgument).
-	Content       []*PromptContentBlock `protobuf:"bytes,22,rep,name=content,proto3" json:"content,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Content []*PromptContentBlock `protobuf:"bytes,22,rep,name=content,proto3" json:"content,omitempty"`
+	// Arm (true) or disarm (false) the wake of the parked interactive run when
+	// a notify child ends (RFC IA); applies from the run's next park.
+	WakeOnChildEnd *bool `protobuf:"varint,23,opt,name=wake_on_child_end,json=wakeOnChildEnd,proto3,oneof" json:"wake_on_child_end,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *RunInputRequest) Reset() {
@@ -4305,6 +4330,13 @@ func (x *RunInputRequest) GetContent() []*PromptContentBlock {
 	return nil
 }
 
+func (x *RunInputRequest) GetWakeOnChildEnd() bool {
+	if x != nil && x.WakeOnChildEnd != nil {
+		return *x.WakeOnChildEnd
+	}
+	return false
+}
+
 // RetuneRunRequest changes a run's settings and delivers no turn. The override
 // field set is RunInputRequest's, minus the text.
 type RetuneRunRequest struct {
@@ -4337,9 +4369,12 @@ type RetuneRunRequest struct {
 	// Replace the run's own routing block whole (see RunRequest.routing); an
 	// empty message turns queue-aware routing off. Read at the run's next call
 	// boundary.
-	Routing       *RunRouting `protobuf:"bytes,19,opt,name=routing,proto3" json:"routing,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Routing *RunRouting `protobuf:"bytes,19,opt,name=routing,proto3" json:"routing,omitempty"`
+	// Arm (true) or disarm (false) the wake of the parked interactive run when
+	// a notify child ends (RFC IA); applies from the run's next park.
+	WakeOnChildEnd *bool `protobuf:"varint,20,opt,name=wake_on_child_end,json=wakeOnChildEnd,proto3,oneof" json:"wake_on_child_end,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *RetuneRunRequest) Reset() {
@@ -4503,6 +4538,13 @@ func (x *RetuneRunRequest) GetRouting() *RunRouting {
 		return x.Routing
 	}
 	return nil
+}
+
+func (x *RetuneRunRequest) GetWakeOnChildEnd() bool {
+	if x != nil && x.WakeOnChildEnd != nil {
+		return *x.WakeOnChildEnd
+	}
+	return false
 }
 
 type RetuneRunResponse struct {
@@ -6599,6 +6641,7 @@ type ChildrenNote struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Text          string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`                                    // the note, as the model reads it
 	ChildRunIds   []string               `protobuf:"bytes,2,rep,name=child_run_ids,json=childRunIds,proto3" json:"child_run_ids,omitempty"` // the background children it reports
+	Wake          bool                   `protobuf:"varint,3,opt,name=wake,proto3" json:"wake,omitempty"`                                   // the note ended a park for the operator (RFC IA wake_on_child_end)
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6645,6 +6688,13 @@ func (x *ChildrenNote) GetChildRunIds() []string {
 		return x.ChildRunIds
 	}
 	return nil
+}
+
+func (x *ChildrenNote) GetWake() bool {
+	if x != nil {
+		return x.Wake
+	}
+	return false
 }
 
 // TeamDecision is the type=team_decision payload. Mirrors
@@ -22089,7 +22139,7 @@ var File_loomcycle_proto protoreflect.FileDescriptor
 
 const file_loomcycle_proto_rawDesc = "" +
 	"\n" +
-	"\x0floomcycle.proto\x12\floomcycle.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xd7\x0f\n" +
+	"\x0floomcycle.proto\x12\floomcycle.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\x82\x10\n" +
 	"\n" +
 	"RunRequest\x12\x14\n" +
 	"\x05agent\x18\x01 \x01(\tR\x05agent\x12\x1d\n" +
@@ -22141,7 +22191,8 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\x10max_wall_seconds\x18' \x01(\x05R\x0emaxWallSeconds\x12\x1c\n" +
 	"\tretention\x18( \x01(\tR\tretention\x12\x1c\n" +
 	"\tadmission\x18) \x01(\tR\tadmission\x122\n" +
-	"\arouting\x18* \x01(\v2\x18.loomcycle.v1.RunRoutingR\arouting\x1aB\n" +
+	"\arouting\x18* \x01(\v2\x18.loomcycle.v1.RunRoutingR\arouting\x12)\n" +
+	"\x11wake_on_child_end\x18+ \x01(\bR\x0ewakeOnChildEnd\x1aB\n" +
 	"\x14UserCredentialsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x17\n" +
@@ -22150,7 +22201,7 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\x19_memory_inject_max_tokensB\x19\n" +
 	"\x17_memory_index_max_bytesB\x14\n" +
 	"\x12_inject_tool_guideB\x0f\n" +
-	"\r_interruption\"\x86\x0e\n" +
+	"\r_interruption\"\xb1\x0e\n" +
 	"\x0fContinueRequest\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x127\n" +
@@ -22194,7 +22245,8 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\x12review_ttl_seconds\x18! \x01(\x05R\x10reviewTtlSeconds\x12\x1d\n" +
 	"\n" +
 	"hooks_json\x18\" \x01(\fR\thooksJson\x122\n" +
-	"\arouting\x18# \x01(\v2\x18.loomcycle.v1.RunRoutingR\arouting\x1aB\n" +
+	"\arouting\x18# \x01(\v2\x18.loomcycle.v1.RunRoutingR\arouting\x12)\n" +
+	"\x11wake_on_child_end\x18$ \x01(\bR\x0ewakeOnChildEnd\x1aB\n" +
 	"\x14UserCredentialsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x17\n" +
@@ -22499,7 +22551,7 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\x0enew_session_id\x18\x01 \x01(\tR\fnewSessionId\x12\x1e\n" +
 	"\vseed_run_id\x18\x02 \x01(\tR\tseedRunId\x12#\n" +
 	"\revents_copied\x18\x03 \x01(\x05R\feventsCopied\x12\x1c\n" +
-	"\tcompacted\x18\x04 \x01(\bR\tcompacted\"\xd8\b\n" +
+	"\tcompacted\x18\x04 \x01(\bR\tcompacted\"\x9e\t\n" +
 	"\x0fRunInputRequest\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x12\n" +
 	"\x04text\x18\x02 \x01(\tR\x04text\x12\x16\n" +
@@ -22525,7 +22577,8 @@ const file_loomcycle_proto_rawDesc = "" +
 	"toolChoice\x12?\n" +
 	"\routput_format\x18\x14 \x01(\v2\x1a.loomcycle.v1.OutputFormatR\foutputFormat\x122\n" +
 	"\arouting\x18\x15 \x01(\v2\x18.loomcycle.v1.RunRoutingR\arouting\x12:\n" +
-	"\acontent\x18\x16 \x03(\v2 .loomcycle.v1.PromptContentBlockR\acontentB\x17\n" +
+	"\acontent\x18\x16 \x03(\v2 .loomcycle.v1.PromptContentBlockR\acontent\x12.\n" +
+	"\x11wake_on_child_end\x18\x17 \x01(\bH\bR\x0ewakeOnChildEnd\x88\x01\x01B\x17\n" +
 	"\x15_unbounded_iterationsB\x11\n" +
 	"\x0f_retry_attemptsB\x1b\n" +
 	"\x19_memory_inject_max_tokensB\x19\n" +
@@ -22533,7 +22586,8 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\x12_inject_tool_guideB\x0e\n" +
 	"\f_interactiveB\x0f\n" +
 	"\r_interruptionB\t\n" +
-	"\a_review\"\xf1\a\n" +
+	"\a_reviewB\x14\n" +
+	"\x12_wake_on_child_end\"\xb7\b\n" +
 	"\x10RetuneRunRequest\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x14\n" +
 	"\x05model\x18\x02 \x01(\tR\x05model\x12\x1a\n" +
@@ -22556,7 +22610,8 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\vtool_choice\x18\x11 \x01(\v2\x18.loomcycle.v1.ToolChoiceR\n" +
 	"toolChoice\x12?\n" +
 	"\routput_format\x18\x12 \x01(\v2\x1a.loomcycle.v1.OutputFormatR\foutputFormat\x122\n" +
-	"\arouting\x18\x13 \x01(\v2\x18.loomcycle.v1.RunRoutingR\aroutingB\x17\n" +
+	"\arouting\x18\x13 \x01(\v2\x18.loomcycle.v1.RunRoutingR\arouting\x12.\n" +
+	"\x11wake_on_child_end\x18\x14 \x01(\bH\bR\x0ewakeOnChildEnd\x88\x01\x01B\x17\n" +
 	"\x15_unbounded_iterationsB\x11\n" +
 	"\x0f_retry_attemptsB\x1b\n" +
 	"\x19_memory_inject_max_tokensB\x19\n" +
@@ -22564,7 +22619,8 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\x12_inject_tool_guideB\x0e\n" +
 	"\f_interactiveB\x0f\n" +
 	"\r_interruptionB\t\n" +
-	"\a_review\"D\n" +
+	"\a_reviewB\x14\n" +
+	"\x12_wake_on_child_end\"D\n" +
 	"\x11RetuneRunResponse\x12\x15\n" +
 	"\x06run_id\x18\x01 \x01(\tR\x05runId\x12\x18\n" +
 	"\aretuned\x18\x02 \x01(\bR\aretuned\"G\n" +
@@ -22730,10 +22786,11 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\x10AwaitingChildren\x12\"\n" +
 	"\rchild_run_ids\x18\x01 \x03(\tR\vchildRunIds\x12\x1d\n" +
 	"\n" +
-	"since_turn\x18\x02 \x01(\x05R\tsinceTurn\"F\n" +
+	"since_turn\x18\x02 \x01(\x05R\tsinceTurn\"Z\n" +
 	"\fChildrenNote\x12\x12\n" +
 	"\x04text\x18\x01 \x01(\tR\x04text\x12\"\n" +
-	"\rchild_run_ids\x18\x02 \x03(\tR\vchildRunIds\"z\n" +
+	"\rchild_run_ids\x18\x02 \x03(\tR\vchildRunIds\x12\x12\n" +
+	"\x04wake\x18\x03 \x01(\bR\x04wake\"z\n" +
 	"\fTeamDecision\x12\x14\n" +
 	"\x05state\x18\x01 \x01(\tR\x05state\x12\x14\n" +
 	"\x05visit\x18\x02 \x01(\x05R\x05visit\x12\x12\n" +
