@@ -300,7 +300,7 @@ var pinnedEntryKeys = map[string][]string{
 	// id, no secret, and a restored run reads on from its own cursor.
 	"ChannelCursorEntry": {"channel", "tenant_id", "scope", "scope_id", "cursor", "updated_at", "subscriber"},
 	"ChannelDefEntry": {"name", "tenant_id", "description", "scope", "semantic", "default_ttl", "max_messages",
-		"publisher", "period", "hold", "hooks", "created_at"},
+		"publisher", "period", "hold", "hooks", "webhooks", "created_at"},
 
 	"EvaluationEntry": {"eval_id", "run_id", "def_id", "score", "dimensions", "judgement", "rationale",
 		"emitter_role", "emitter_agent_id", "emitter_run_id", "created_at"},

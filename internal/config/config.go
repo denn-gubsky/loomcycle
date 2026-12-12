@@ -3617,6 +3617,14 @@ type Channel struct {
 	// entries are HookDef names or inline webhooks, run in order. A hold on
 	// the same channel applies to what the hooks release.
 	Hooks hooks.EventHooks `yaml:"hooks"`
+
+	// Webhooks are the outbound webhooks each message published to the
+	// channel is delivered to (RFC HX §5A), through the outbox. A static
+	// channel's bindings are checked for shape and scope at load only: the
+	// webhooks are runtime definitions, so a name that does not resolve, or
+	// a param the definition refuses, is found by the forwarder and recorded
+	// per message as a refused delivery.
+	Webhooks []ChannelWebhook `yaml:"webhooks"`
 }
 
 // HasHooks reports whether the channel carries any channel_publish hook.

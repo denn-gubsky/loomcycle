@@ -1061,6 +1061,10 @@ type ChannelCreateRequest struct {
 	// Hooks decide on each message published to the channel before any
 	// reader sees it: {"channel_publish": [HookDef name | inline webhook]}.
 	Hooks hooks.EventHooks `json:"hooks,omitempty"`
+	// Webhooks are the outbound webhooks each message published to the
+	// channel is delivered to (RFC HX §5A). Written outside a run only; a
+	// tenant- or global-scope channel only.
+	Webhooks []config.ChannelWebhook `json:"webhooks,omitempty"`
 }
 
 // ChannelUpdateRequest is the input to Connector.UpdateChannel. Nil
@@ -1075,6 +1079,9 @@ type ChannelUpdateRequest struct {
 	// Hooks replaces the channel's hooks; {} removes them. Absent (or null)
 	// leaves them as they are.
 	Hooks *hooks.EventHooks `json:"hooks,omitempty"`
+	// Webhooks replaces the channel's webhooks; [] removes them. Absent (or
+	// null) leaves them as they are. Written outside a run only.
+	Webhooks *[]config.ChannelWebhook `json:"webhooks,omitempty"`
 }
 
 // ChannelReleaseRequest is the input to Connector.ReleaseChannel — hand the

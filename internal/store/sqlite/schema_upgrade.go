@@ -427,6 +427,9 @@ func columnsSection2() schemaPlan {
 		// gains it in rebuildWidenedKeys, the index is in indexesSection.
 		`ALTER TABLE token_usage ADD COLUMN function_key TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE usage_archive ADD COLUMN function_key TEXT NOT NULL DEFAULT ''`,
+		// A channel's outbound webhooks (RFC HX §5A), a JSON array; NULL, no
+		// webhook, for every row before. Mirrors postgres 0166.
+		`ALTER TABLE channels ADD COLUMN webhooks TEXT`,
 	}}
 }
 

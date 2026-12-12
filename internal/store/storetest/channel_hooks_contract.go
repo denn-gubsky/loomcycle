@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -673,5 +674,70 @@ func testChannelHookReclaimBySameOwnerSupersedesTheLease(t *testing.T, s store.S
 	}
 	if ok, err := s.ChannelReleaseHookHeld(ctx, key, cur, nil, time.Time{}); err != nil || !ok {
 		t.Errorf("the current claim could not release: ok=%v err=%v", ok, err)
+	}
+}
+
+// channelWebhookTests are the contract's cases for a channel's outbound
+// webhook bindings. Run appends them: its own table is at its length limit.
+func channelWebhookTests() []struct {
+	name string
+	fn   func(*testing.T, store.Store)
+} {
+	return []struct {
+		name string
+		fn   func(*testing.T, store.Store)
+	}{
+		{"ChannelsWebhooksRoundTrip", testChannelsWebhooksRoundTrip},
+	}
+}
+
+// A runtime channel's webhooks (RFC HX §5A) round-trip through create, get and
+// list with a large integer param kept exact; a patch that does not name them
+// leaves an operator's binding in place, and an empty value clears them.
+func testChannelsWebhooksRoundTrip(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	webhooks := json.RawMessage(`[{"name":"crm","params":{"topic":"orders","id":12345678901234567890}}]`)
+	if err := s.ChannelsCreate(ctx, store.ChannelRow{Name: "wh-def", TenantID: "t1", Scope: "tenant", Semantic: "queue", Webhooks: webhooks}); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	got, err := s.ChannelGet(ctx, "t1", "wh-def")
+	if err != nil || !jsonEqual(got.Webhooks, string(webhooks)) || !strings.Contains(string(got.Webhooks), "12345678901234567890") {
+		t.Fatalf("get: webhooks %s (err %v)", got.Webhooks, err)
+	}
+	rows, err := s.ChannelsList(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rows {
+		if r.Name == "wh-def" && !jsonEqual(r.Webhooks, string(webhooks)) {
+			t.Errorf("list: webhooks %s", r.Webhooks)
+		}
+	}
+	desc, hold := "d", true
+	hooksJSON := json.RawMessage(`{"channel_publish":["screen"]}`)
+	if err := s.ChannelsUpdate(ctx, "t1", "wh-def", store.ChannelPatch{Description: &desc, Hold: &hold, Hooks: &hooksJSON}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.ChannelGet(ctx, "t1", "wh-def"); !jsonEqual(got.Webhooks, string(webhooks)) {
+		t.Errorf("a patch without webhooks changed them: %s", got.Webhooks)
+	}
+	replaced := json.RawMessage(`[{"name":"other"}]`)
+	if err := s.ChannelsUpdate(ctx, "t1", "wh-def", store.ChannelPatch{Webhooks: &replaced}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.ChannelGet(ctx, "t1", "wh-def"); !jsonEqual(got.Webhooks, string(replaced)) {
+		t.Errorf("replaced webhooks = %s", got.Webhooks)
+	}
+	for _, none := range []string{`[]`, `null`, ``} {
+		clear := json.RawMessage(none)
+		if err := s.ChannelsUpdate(ctx, "t1", "wh-def", store.ChannelPatch{Webhooks: &clear}); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := s.ChannelGet(ctx, "t1", "wh-def"); got.Webhooks != nil {
+			t.Errorf("clearing with %q left %s", none, got.Webhooks)
+		}
+		if err := s.ChannelsUpdate(ctx, "t1", "wh-def", store.ChannelPatch{Webhooks: &replaced}); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

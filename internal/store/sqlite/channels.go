@@ -21,7 +21,7 @@ import (
 func (s *Store) ChannelsList(ctx context.Context) ([]store.ChannelRow, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT name, tenant_id, description, scope, semantic,
-		       default_ttl, max_messages, publisher, period, hold, hooks, created_at
+		       default_ttl, max_messages, publisher, period, hold, hooks, webhooks, created_at
 		FROM channels
 		ORDER BY tenant_id, name
 	`)
@@ -33,15 +33,16 @@ func (s *Store) ChannelsList(ctx context.Context) ([]store.ChannelRow, error) {
 	for rows.Next() {
 		var r store.ChannelRow
 		var createdNano int64
-		var hooks sql.NullString
+		var hooks, webhooks sql.NullString
 		if err := rows.Scan(
 			&r.Name, &r.TenantID, &r.Description, &r.Scope, &r.Semantic,
 			&r.DefaultTTL, &r.MaxMessages, &r.Publisher, &r.Period,
-			&r.Hold, &hooks, &createdNano,
+			&r.Hold, &hooks, &webhooks, &createdNano,
 		); err != nil {
 			return nil, fmt.Errorf("channels list scan: %w", err)
 		}
 		r.Hooks = hooksFrom(hooks)
+		r.Webhooks = hooksFrom(webhooks)
 		r.CreatedAt = time.Unix(0, createdNano).UTC()
 		out = append(out, r)
 	}
@@ -56,18 +57,19 @@ func (s *Store) ChannelsList(ctx context.Context) ([]store.ChannelRow, error) {
 func (s *Store) ChannelGet(ctx context.Context, tenantID, name string) (store.ChannelRow, error) {
 	var r store.ChannelRow
 	var createdNano int64
-	var hooks sql.NullString
+	var hooks, webhooks sql.NullString
 	err := s.db.QueryRowContext(ctx, `
 		SELECT name, tenant_id, description, scope, semantic,
-		       default_ttl, max_messages, publisher, period, hold, hooks, created_at
+		       default_ttl, max_messages, publisher, period, hold, hooks, webhooks, created_at
 		FROM channels
 		WHERE tenant_id = ? AND name = ?
 	`, tenantID, name).Scan(
 		&r.Name, &r.TenantID, &r.Description, &r.Scope, &r.Semantic,
 		&r.DefaultTTL, &r.MaxMessages, &r.Publisher, &r.Period,
-		&r.Hold, &hooks, &createdNano,
+		&r.Hold, &hooks, &webhooks, &createdNano,
 	)
 	r.Hooks = hooksFrom(hooks)
+	r.Webhooks = hooksFrom(webhooks)
 	if errors.Is(err, sql.ErrNoRows) {
 		return store.ChannelRow{}, &store.ErrNotFound{Kind: "channel", ID: name}
 	}
@@ -89,12 +91,12 @@ func (s *Store) ChannelsCreate(ctx context.Context, row store.ChannelRow) error 
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO channels (
 			name, description, scope, semantic,
-			default_ttl, max_messages, publisher, period, hold, hooks, created_at, tenant_id
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			default_ttl, max_messages, publisher, period, hold, hooks, webhooks, created_at, tenant_id
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`,
 		row.Name, row.Description, row.Scope, row.Semantic,
 		row.DefaultTTL, row.MaxMessages, row.Publisher, row.Period,
-		row.Hold, hooksArg(row.Hooks), row.CreatedAt.UnixNano(), row.TenantID,
+		row.Hold, hooksArg(row.Hooks), webhooksArg(row.Webhooks), row.CreatedAt.UnixNano(), row.TenantID,
 	)
 	if err != nil {
 		// modernc.org/sqlite surfaces UNIQUE-constraint failures
@@ -141,6 +143,10 @@ func (s *Store) ChannelsUpdate(ctx context.Context, tenantID, name string, patch
 	if patch.Hooks != nil {
 		sets = append(sets, "hooks = ?")
 		args = append(args, hooksArg(*patch.Hooks))
+	}
+	if patch.Webhooks != nil {
+		sets = append(sets, "webhooks = ?")
+		args = append(args, webhooksArg(*patch.Webhooks))
 	}
 	if len(sets) == 0 {
 		// Nothing to update — verify existence and return.
@@ -263,6 +269,15 @@ func hooksArg(h json.RawMessage) any {
 		return nil
 	}
 	return string(h)
+}
+
+// webhooksArg is a channel's webhooks as stored: NULL for none, so "no
+// webhooks" has one spelling.
+func webhooksArg(w json.RawMessage) any {
+	if store.NoChannelWebhooks(w) {
+		return nil
+	}
+	return string(w)
 }
 
 func hooksFrom(v sql.NullString) json.RawMessage {

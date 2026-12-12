@@ -5233,8 +5233,20 @@ type ChannelRow struct {
 	// Hooks is the channel's hooks, as JSON ({"channel_publish": [...]});
 	// nil for none. Kept as JSON so the store does not depend on the hooks
 	// package; the server validates it before it is written.
-	Hooks     json.RawMessage
+	Hooks json.RawMessage
+	// Webhooks are the outbound webhooks each message is delivered to (RFC
+	// HX §5A), as JSON ([{"name": ..., "params": {...}}]); nil for none.
+	// JSON for the same reason as Hooks: the server validates it (shape, and
+	// that each name resolves in this tenant) before it is written.
+	Webhooks  json.RawMessage
 	CreatedAt time.Time
+}
+
+// NoChannelWebhooks reports whether a channel's stored webhooks are none:
+// absent, JSON null, or an empty array.
+func NoChannelWebhooks(w json.RawMessage) bool {
+	t := bytes.TrimSpace(w)
+	return len(t) == 0 || bytes.Equal(t, []byte("null")) || bytes.Equal(t, []byte("[]"))
 }
 
 // NoChannelHooks reports whether a channel's stored hooks are none: absent,
@@ -5269,6 +5281,8 @@ type ChannelPatch struct {
 	Hold        *bool
 	// Hooks replaces the channel's hooks; an empty value clears them.
 	Hooks *json.RawMessage
+	// Webhooks replaces the channel's webhooks; an empty value clears them.
+	Webhooks *json.RawMessage
 }
 
 // MemoryScope is the addressing axis for a Memory or Channel row.

@@ -28,6 +28,8 @@ func restoreOrderDeps() [][2]string {
 		// Channel defs before the messages they govern; a team's own
 		// channels' rows only for a team defined here.
 		{migrations.SectionChannelDefs, migrations.SectionChannels},
+		// A channel's webhooks resolve when it is validated (RFC HX §5A).
+		{migrations.SectionOutboundWebhookDefActive, migrations.SectionChannelDefs},
 		{migrations.SectionTeamDefs, migrations.SectionChannels},
 		// Triggers after the agent and channel defs they name.
 		{migrations.SectionAgentDefs, migrations.SectionWebhookDefs},
