@@ -80,7 +80,7 @@ export type { Connection } from "./lib/createClient";
 // The data-layer seam: inject a custom implementation, or build one from a
 // @loomcycle/client instance.
 export { dataLayerFromClient, dataLayerFromConnection } from "./lib/dataLayer";
-export type { MemoryDataLayer, FactListOptions } from "./lib/dataLayer";
+export type { MemoryDataLayer, FactListOptions, MemoryPreviousEntry } from "./lib/dataLayer";
 export { loadFactEdges, EDGE_PAGE_CAP } from "./lib/edgePages";
 
 // The shared data-source contract (connection | client | dataLayer), for hosts

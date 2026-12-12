@@ -77,6 +77,12 @@ export default function MemoryConsole({ target }: { target?: EntriesTarget } = {
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [selection, setSelection] = useState<Selection | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  // RFC HW: a key's previous value. canUndo when the data layer can read and
+  // restore it; deletedUndo offers it right after a delete, since the deleted
+  // key is no longer in the tree to select.
+  const canUndo = !!(data.getPreviousEntry && data.restoreEntry);
+  const [deletedUndo, setDeletedUndo] = useState<{ subject: string; key: string } | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
   const [treeHidden, setTreeHidden] = usePersistedFlag("loomcycle.memory.collapsed.entries");
 
   // null = embed_stats rejected (vectors not configured).
@@ -354,10 +360,41 @@ export default function MemoryConsole({ target }: { target?: EntriesTarget } = {
     try {
       await data.deleteEntry(scope, sel.subject, sel.key);
       setSelection({ kind: "subject", subject: sel.subject });
+      if (canUndo) setDeletedUndo({ subject: sel.subject, key: sel.key });
       triggerReload();
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     }
+  };
+
+  const restorePrevious = async (subject: string, key: string) => {
+    try {
+      await data.restoreEntry!(scope, subject, key);
+      setDeletedUndo(null);
+      setInfo(t("console.restored", { key }));
+      triggerReload();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  // Undo on a selected key: show what it brings back, ask, then restore.
+  const handleUndo = async (sel: Extract<Selection, { kind: "entry" }>) => {
+    setInfo(null);
+    try {
+      const prev = await data.getPreviousEntry!(scope, sel.subject, sel.key);
+      if (!prev) {
+        setInfo(t("console.noPrevious", { key: sel.key }));
+        return;
+      }
+      const shown = JSON.stringify(prev.entry.value, null, 2) ?? "";
+      const value = shown.length > 400 ? shown.slice(0, 400) + "…" : shown;
+      if (!window.confirm(t("console.confirmRestore", { key: sel.key, value }))) return;
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+      return;
+    }
+    await restorePrevious(sel.subject, sel.key);
   };
 
   const runMaint = async (subject: string, kind: "backfill" | "purge", dryRun: boolean) => {
@@ -523,6 +560,7 @@ export default function MemoryConsole({ target }: { target?: EntriesTarget } = {
           onSelectFolder={(p) => selectFolder(selection.subject, p)}
           onEdit={() => setModal({ kind: "edit", sel: { ...selection, entry: liveEntry.entry } })}
           onDelete={() => void handleDelete(selection)}
+          onUndo={canUndo ? () => void handleUndo(selection) : undefined}
         />
       )}
     </div>
@@ -531,6 +569,19 @@ export default function MemoryConsole({ target }: { target?: EntriesTarget } = {
   return (
     <div className="mv-console">
       {err && <div className="err memory-err">{err}</div>}
+      {info && (
+        <div className="mv-notice" role="status">
+          <span>{info}</span>
+        </div>
+      )}
+      {deletedUndo && (
+        <div className="mv-notice" role="status">
+          <span>{t("console.deletedUndo", { key: deletedUndo.key })}</span>
+          <button type="button" className="mv-btn" onClick={() => void restorePrevious(deletedUndo.subject, deletedUndo.key)}>
+            {t("console.undo")}
+          </button>
+        </div>
+      )}
       {notice && (
         <div className="mv-notice" role="status">
           <span>

@@ -53,6 +53,7 @@ export function EntryDetail({
   onSelectFolder,
   onEdit,
   onDelete,
+  onUndo,
 }: {
   base: CrumbBase;
   entry: MemoryEntry;
@@ -60,6 +61,8 @@ export function EntryDetail({
   onSelectFolder: (prefix: string) => void;
   onEdit: () => void;
   onDelete: () => void;
+  /** Restore the key's previous value (RFC HW); omitted, no Undo is offered. */
+  onUndo?: () => void;
 }) {
   const t = useMvT();
   const path = keyPath(entry.key);
@@ -85,6 +88,11 @@ export function EntryDetail({
             <button type="button" className="mv-btn mv-btn-primary" onClick={onEdit} title={t("entry.editTitle")}>
               {t("entry.edit")}
             </button>
+            {onUndo && (
+              <button type="button" className="mv-btn" onClick={onUndo} title={t("entry.undoTitle")}>
+                {t("entry.undo")}
+              </button>
+            )}
             <button type="button" className="mv-btn mv-btn-danger" onClick={onDelete} title={t("entry.deleteTitle")}>
               {t("entry.delete")}
             </button>
