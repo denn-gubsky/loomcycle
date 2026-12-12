@@ -1865,6 +1865,22 @@ class LoomcycleClient:
         """
         return await self._dispatch_substrate("Memory", input)
 
+
+    async def restore_memory(self, *, scope: str, key: str) -> Mapping[str, Any]:
+        """Swap a key's one previous value back in (``memory`` op ``restore``,
+        RFC HW): the value its last set or delete replaced becomes the entry
+        again, and the value it replaces becomes the previous one. Off-run, the
+        scope's owner, the tenant's operator and the admin may restore.
+
+        Returns ``{restored, value, expires_at}``."""
+        return await self.memory({"op": "restore", "scope": scope, "key": key})
+
+    async def get_previous_memory(self, *, scope: str, key: str) -> Mapping[str, Any]:
+        """Read a key's one previous value without restoring it (``memory`` op
+        ``get`` with ``previous``). ``value`` is None when there is none.
+
+        Returns ``{value, expires_at, replaced_at?, deleted?}``."""
+        return await self.memory({"op": "get", "scope": scope, "key": key, "previous": True})
     async def _dispatch_substrate(
         self, tool: str, input: Mapping[str, Any]
     ) -> Mapping[str, Any]:

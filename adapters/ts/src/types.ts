@@ -4305,6 +4305,18 @@ export interface MemoryEntryResponse {
   entry: MemoryEntry;
 }
 
+/** A key's one previous value (RFC HW): what its last set or delete
+ *  replaced. {@link LoomcycleClient.getPreviousMemoryEntry}. */
+export interface MemoryPreviousResponse {
+  scope: string;
+  scope_id: string;
+  entry: MemoryEntry;
+  /** When the value was set aside. */
+  replaced_at: string;
+  /** True when a delete set it aside, false for an overwrite. */
+  deleted: boolean;
+}
+
 // ---- RFC BV memory-view: off-run unified search + embed-admin reads ----
 
 /** Input for {@link LoomcycleClient.memorySearch}. camelCase here; the
