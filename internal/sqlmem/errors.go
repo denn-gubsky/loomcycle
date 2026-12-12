@@ -22,7 +22,18 @@ import (
 // scope key alone and roles are cluster-wide, so a second deployment on the
 // same cluster derives the first one's role for the same scope; changing its
 // password, settings or grants would take it over. Nothing is changed.
-var ErrScopeRoleNotOwned = errors.New("sqlmem: this scope's database role was created by another deployment on the same Postgres cluster (role names are not yet per-deployment); it is left unchanged and the scope cannot be used here. Give this deployment its own Postgres cluster")
+var ErrScopeRoleNotOwned = errors.New("sqlmem: this scope's database role was created by another deployment on the same Postgres cluster; it is left unchanged and the scope cannot be used here. Give this deployment its own Postgres cluster")
+
+// ErrScopeNotMigrated is a scope `loomcycle sqlmem migrate-names` skipped: its
+// data is still under the legacy names while this database derives the new
+// ones (RFC HY). Serving it under the new names would show an empty scope, so
+// it is refused until an operator resolves it and runs the command again.
+var ErrScopeNotMigrated = errors.New("sqlmem: this scope was not moved to this database's new role and schema names (loomcycle sqlmem migrate-names skipped it); its data is kept under the old names and the scope is refused until an operator resolves it")
+
+// ErrNamesChanged is SQL Memory refusing every operation after the database's
+// names changed under a running server (a rename command ran while this
+// server was thought stopped). Restarting the server picks up the new names.
+var ErrNamesChanged = errors.New("sqlmem: this database's role and schema names changed while this server was running (loomcycle sqlmem migrate-names or new-installation ran); SQL Memory is refused until the server restarts")
 
 // QuotaError is a write refused because the scope is at its byte quota. Its
 // text is the one the Memory tool has always shown.

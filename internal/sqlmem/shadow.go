@@ -174,7 +174,7 @@ func (m *Manager) QueryCappedShadowed(ctx context.Context, key ScopeKey, stateme
 	}
 	schemas := []string{"main", "temp"}
 	if m.dialect == dialectPostgres {
-		schema, _, err := pgScopeNames(m.onPlane(key))
+		schema, _, err := m.pgNames(m.onPlane(key))
 		if err != nil {
 			return nil, err
 		}
@@ -259,7 +259,7 @@ func (b *sqliteBackend) queryShadowed(ctx context.Context, key ScopeKey, stateme
 // statement runs — the same write backstop readScope gives, for the agent's SQL.
 // Rolled back, which drops the views.
 func (b *postgresBackend) queryShadowed(ctx context.Context, key ScopeKey, statement string, maxBytes int, views []ShadowView) (*QueryResult, error) {
-	schema, role, err := pgScopeNames(key)
+	schema, role, err := b.names.names(key)
 	if err != nil {
 		return nil, err
 	}

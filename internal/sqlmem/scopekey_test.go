@@ -92,6 +92,7 @@ func TestScopeKey_EveryEntryPointValidates(t *testing.T) {
 	scopeKeyValidationExempt := map[string]string{
 		"touch":   "internal; reached only from Query/Exec/BeginTxn, which validate first",
 		"onPlane": "internal; stamps the plane on a key its caller has already validated",
+		"pgNames": "internal; derives through pgNamer.names, which validates the key",
 	}
 
 	fset := token.NewFileSet()

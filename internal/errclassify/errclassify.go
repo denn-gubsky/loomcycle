@@ -291,6 +291,17 @@ func categoryOf(err error) (tools.ErrorInfo, bool) {
 			"This scope's SQL Memory database role belongs to another deployment on the same Postgres cluster, so its SQL Memory and documents cannot be used here. Retrying will not help; an operator must give this deployment its own Postgres cluster.",
 		), true
 
+	// Deployment faults too: a scope the name migration skipped, and a server
+	// that kept running through a rename. Only an operator can resolve either.
+	case errors.Is(err, sqlmem.ErrScopeNotMigrated):
+		return business(
+			"This scope's SQL Memory was not moved to this deployment's new database names, so it cannot be used until an operator resolves it. Retrying will not help.",
+		), true
+	case errors.Is(err, sqlmem.ErrNamesChanged):
+		return business(
+			"This server's SQL Memory names changed while it was running, so SQL Memory is unavailable until an operator restarts the server. Retrying will not help.",
+		), true
+
 	// --- permission: caller lacks authority it could be granted ---
 
 	// NOTE: nothing here is about another tenant's rows. A cross-tenant miss
