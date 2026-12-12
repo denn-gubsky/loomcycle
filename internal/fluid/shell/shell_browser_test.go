@@ -258,6 +258,18 @@ window.EventSource = class {
 window.__emit = (type, obj) => {
   for (const s of window.__streams) for (const f of s.l[type] || []) f({ data: JSON.stringify(obj) });
 };
+// The harness may hold the page's animation frames and step them at times it
+// chooses, so a check of an animation's middle and end does not depend on
+// when a headless browser on a busy runner sends a frame (#3477). Unheld,
+// frames pass through to the browser.
+(() => {
+  const real = window.requestAnimationFrame.bind(window);
+  let held = null;
+  window.requestAnimationFrame = (f) => { if (held) { held.push(f); return 0; } return real(f); };
+  window.__holdFrames = () => { if (!held) held = []; };
+  window.__stepFrames = (now) => { const q = held || []; if (held) held = []; for (const f of q) f(now); };
+  window.__releaseFrames = () => { const q = held || []; held = null; for (const f of q) real(f); };
+})();
 `
 
 // frameJS is the harness's client: it frames the page and relays a host
@@ -374,6 +386,8 @@ const checkJS = `"use strict";
   const clockBefore = q("c").querySelector(".fl-clock-time").textContent;
 
   const next = Object.assign({}, values, { w: { temp: 30, change: 2, series: [1, 2] }, g: 75 });
+  window.__holdFrames();
+  const t0 = performance.now();
   window.__emit("data", { rev: 2, values: next });
   if (reduce) {
     check(stv.textContent === "30.0 °C", "under reduced motion the stat lands at once, got " + stv.textContent);
@@ -382,12 +396,17 @@ const checkJS = `"use strict";
     check(stv.textContent !== "30.0 °C", "the stat counts to its new value rather than jumping");
     check(needle() === "rotate(-45.00 60 62)", "the needle eases rather than jumping, got " + needle());
   }
-  await sleep(250);
   if (!reduce) {
+    // A frame a quarter of the way through the 400 ms count, then one past
+    // its end.
+    window.__stepFrames(t0 + 100);
     const mid = parseFloat(stv.textContent);
     check(mid > 21.5 && mid < 30, "mid-count the stat shows a number between, got " + stv.textContent);
+    window.__stepFrames(t0 + 1000);
   }
-  await sleep(1000);
+  window.__releaseFrames();
+  // The countdown checked below ticks once a second.
+  await sleep(1250);
   mo.disconnect();
   check(stv.textContent === "30.0 °C", "the stat ends at its new value, got " + stv.textContent);
   check(needle() === "rotate(45.00 60 62)", "the needle ends at 75, got " + needle());
