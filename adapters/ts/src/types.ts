@@ -2032,6 +2032,8 @@ export interface RunSpec {
   context?: Record<string, unknown>;
   max_context_tokens?: number;
   run_timeout_seconds?: number;
+  /** RFC IA: the run wakes from its park when a notify child ends. */
+  wake_on_child_end?: boolean;
   /** The run's own lifetime limit, in seconds, when it was started with
    *  `maxWallSeconds`: past it the run ends `cancelled` with
    *  `stop_reason: "wall_limit"`. Absent when the run has no such limit. */
