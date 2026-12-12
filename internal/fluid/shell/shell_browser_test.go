@@ -141,6 +141,8 @@ func serveHarness(t *testing.T, check string, reduce, framed bool) (harnessResul
 			body = []byte(check)
 		case "/_fluid/component/probe.js":
 			body = []byte(probeComponentJS)
+		case "/_fluid/component/wander.js":
+			body = []byte(wanderComponentJS)
 		case "/result":
 			var res harnessResult
 			if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&res); err == nil {

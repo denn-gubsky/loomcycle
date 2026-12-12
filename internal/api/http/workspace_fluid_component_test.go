@@ -115,6 +115,15 @@ func TestFluidComponent_TheHostIsStaticFramableAndFetchesNothing(t *testing.T) {
 	if rec.Header().Get("Referrer-Policy") != "no-referrer" || rec.Header().Get("X-Content-Type-Options") != "nosniff" {
 		t.Errorf("headers %v", rec.Header())
 	}
+	// A component's markup may not have a name resolved in advance (no
+	// content security policy governs it), nor ask for a device, sensor,
+	// payment or clipboard feature.
+	if got := rec.Header().Get("X-DNS-Prefetch-Control"); got != "off" {
+		t.Errorf("X-DNS-Prefetch-Control %q, want off", got)
+	}
+	if got := rec.Header().Get("Permissions-Policy"); got != shell.PermissionsPolicy {
+		t.Errorf("Permissions-Policy %q", got)
+	}
 	// It is there to be framed: the server-wide DENY would refuse every
 	// component's frame.
 	if xfo := rec.Header().Values("X-Frame-Options"); len(xfo) != 0 {

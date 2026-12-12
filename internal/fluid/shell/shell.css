@@ -180,6 +180,8 @@ body.fl-waiting .fl-thinking { display: flex; }
 :root[data-motion="reduce"]::view-transition-new(*) { animation: none !important; }
 :root[data-motion="reduce"] .fl-spinner { animation: none; }
 .fl-component { display: block; width: 100%; height: 120px; border: 0; background: transparent; }
+/* A component frame the page tore down: it navigated away from its host. */
+.fl-component-gone { display: none; }
 
 /* Live data (RFC HR §5): stat, gauge and clock. Tones are the shell's own
    colours; shell.js animates a value's change (none under reduced motion)
