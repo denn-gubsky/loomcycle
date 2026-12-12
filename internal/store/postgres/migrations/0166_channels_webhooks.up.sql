@@ -1,4 +1,4 @@
--- 0165_channels_webhooks.up.sql — a runtime channel delivers to outbound
+-- 0166_channels_webhooks.up.sql — a runtime channel delivers to outbound
 -- webhooks (RFC HX §5A).
 --
 -- The channel's webhooks, as JSON ([{"name": ..., "params": {...}}]): each
