@@ -46,11 +46,17 @@ func parseFrom(raw json.RawMessage, id string) (map[string]string, error) {
 // checkFrom refuses a binding of a prop the node's type does not let data
 // set. Markdown, pictures, links, gestures and ids never bind: a value a
 // third party wrote is drawn only as text, a number or a shape. A custom
-// component binds any prop, since it draws only from its props and has no
-// network.
+// component binds nothing: its own code can emit what it holds back to the
+// agent as an event, and some of what it could hold leaves by paths no
+// policy closes (WebRTC, DNS prefetch), so the data model, which reaches
+// the agent only when it asks and fenced, never reaches its frame (owner
+// ruling 2026-12-12, after the component leak review).
 func checkFrom(n *Node, spec typeSpec) error {
-	if len(n.From) == 0 || spec.custom {
+	if len(n.From) == 0 {
 		return nil
+	}
+	if spec.custom {
+		return invalidf(`node %q: a custom component binds no data: drop "from" and pass the values it needs as its props`, n.ID)
 	}
 	if len(spec.bindable) == 0 && n.Type == "chart" {
 		return invalidf(`node %q: a chart binds through its series: give each series' points a JSON Pointer, and drop "from"`, n.ID)

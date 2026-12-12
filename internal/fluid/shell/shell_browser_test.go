@@ -48,24 +48,24 @@ func runHarness(t *testing.T, reduce bool) {
 		t.Error(f)
 	}
 
-	// The x- component's frame got its bound prop by postMessage, as the
-	// last data frame held it, beside its own props and never the "from"
-	// map. (When it mounts is the browser's, so which earlier values it saw
-	// is not asserted.)
+	// The x- component's frame got its own props by postMessage and nothing
+	// from the data model, though the tree (stored before the core refused
+	// a component's "from") binds one: its code could emit what it holds
+	// back to the agent. Nor is it handed the "from" map.
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		got := componentEvents()
-		if strings.Contains(got, `"temp":30`) {
+		if strings.Contains(got, `"label":"probe"`) {
+			if strings.Contains(got, `"temp"`) {
+				t.Errorf("the component was handed data: %s", got)
+			}
 			if strings.Contains(got, `"from"`) {
 				t.Errorf("the component was handed its from map: %s", got)
-			}
-			if !strings.Contains(got, `"label":"probe"`) {
-				t.Errorf("the component lost its unbound prop: %s", got)
 			}
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the component never saw its bound prop:\n%s", got)
+			t.Fatalf("the component never saw its props:\n%s", got)
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
