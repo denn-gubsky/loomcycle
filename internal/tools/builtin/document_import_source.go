@@ -40,7 +40,7 @@ const (
 )
 
 // ImportSourceKinds are the kinds of place a document is imported from.
-var ImportSourceKinds = []string{"sharepoint", "email", "attachment", "web", "skybits", "other"}
+var ImportSourceKinds = []string{"sharepoint", "email", "attachment", "web", "skybits", "git", "other"}
 
 // importProvenanceKey is the root field the provenance is kept in.
 const importProvenanceKey = "provenance"

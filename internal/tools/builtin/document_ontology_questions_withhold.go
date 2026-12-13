@@ -293,6 +293,9 @@ var questionShadowOpen = map[string]bool{
 	// A sync binding (RFC IC) names a document, a source and a remote reference,
 	// never a chunk or its text.
 	"document_sync_bindings": true,
+	// A folder binding (RFC IC Q7) names a Path folder, a source and a
+	// repository directory.
+	"document_sync_folders": true,
 }
 
 // questionShadows builds the views a raw query_chunks SELECT runs under (RFC GQ P7.2):

@@ -412,6 +412,23 @@ func (d *Document) recheckBindingSubject(ctx context.Context, key sqlmem.ScopeKe
 // into a row. A failure to record is logged by the caller's answer staying as
 // it was: the sync itself stands.
 func (d *Document) recordSync(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, b syncBinding, ok bool) error {
+	return d.recordSyncResult(ctx, key, mscope, b, syncRecord{OK: ok})
+}
+
+// syncRecord is how a sync went: whether it worked, and, from a sync that knows
+// more than that (a git binding, RFC IC P2), the state it left and what both
+// sides were at. An empty State is in_sync when it worked, error when not; an
+// empty revision or hash keeps the one recorded.
+type syncRecord struct {
+	OK             bool
+	State          string
+	RemoteRevision string
+	LocalHash      string
+}
+
+// recordSyncResult stores r on the binding, turning a legacy binding into a row.
+func (d *Document) recordSyncResult(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, b syncBinding, r syncRecord) error {
+	ok := r.OK
 	now := time.Now().UnixNano()
 	b.LastSyncAt = &now
 	b.UpdatedAt = now
@@ -428,6 +445,15 @@ func (d *Document) recordSync(ctx context.Context, key sqlmem.ScopeKey, mscope s
 	} else {
 		b.LastOutcome, b.State = syncOutcomeFailed, syncStateError
 	}
+	if r.State != "" {
+		b.State = r.State
+	}
+	if r.RemoteRevision != "" {
+		b.RemoteRevision = r.RemoteRevision
+	}
+	if r.LocalHash != "" {
+		b.LocalHash = r.LocalHash
+	}
 	if err := d.saveBinding(ctx, key, b); err != nil {
 		return err
 	}
@@ -440,6 +466,12 @@ func (d *Document) recordSync(ctx context.Context, key sqlmem.ScopeKey, mscope s
 // ---- ops: get_binding, list_bindings, unbind ----
 
 func (d *Document) getBinding(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, in docInput) (tools.Result, error) {
+	if folder, isFolder, err := syncFolderTarget(in); isFolder {
+		if err != nil {
+			return errValidation("get_binding: under_path: "+err.Error(), ""), nil
+		}
+		return d.getFolderBinding(ctx, key, folder)
+	}
 	docID, err := d.docIDFromInput(ctx, key, in)
 	if err != nil {
 		return errNotFound("get_binding: "+err.Error(), "Pass the document's id or path; find it with op=query_documents."), nil
@@ -499,7 +531,12 @@ func (d *Document) listBindings(ctx context.Context, key sqlmem.ScopeKey, in doc
 		}
 		out = append(out, b.view())
 	}
-	return okJSON(map[string]any{"bindings": out, "truncated": truncated})
+	// Folder bindings (RFC IC Q7), each at the folder it names.
+	folders, foldersCut, err := d.listedFolders(ctx, key, under, limit)
+	if err != nil {
+		return errFrom("list_bindings: "+err.Error(), err), nil
+	}
+	return okJSON(map[string]any{"bindings": out, "folders": folders, "truncated": truncated || foldersCut})
 }
 
 // namedUnder reports whether any of a document's names is at or under prefix.
@@ -518,6 +555,12 @@ func namedUnder(names []string, prefix string) bool {
 // unbind ends a document's binding: its row, its base, and a legacy `_remote`
 // field. It never reaches the remote.
 func (d *Document) unbind(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, in docInput) (tools.Result, error) {
+	if folder, isFolder, err := syncFolderTarget(in); isFolder {
+		if err != nil {
+			return errValidation("unbind: under_path: "+err.Error(), ""), nil
+		}
+		return d.unbindFolder(ctx, key, folder)
+	}
 	docID, err := d.docIDFromInput(ctx, key, in)
 	if err != nil {
 		return errNotFound("unbind: "+err.Error(), "Pass the document's id or path; find it with op=query_documents."), nil
