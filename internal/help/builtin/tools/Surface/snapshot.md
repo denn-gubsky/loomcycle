@@ -26,12 +26,36 @@ The operator turns it on with `workspace.surface.snapshot.enabled`.
   else `en`).
 - `to_model` — false returns only the picture's size, hash and notices,
   not the picture (default true).
+- `actions` — steps to take on the page before the picture, as a person
+  would: up to 20, each an object with exactly one key:
+  - `{"tap": "<node>"}` — click the node.
+  - `{"type": {"node": "<node>", "text": "..."}}` — click the field and
+    type the text (at most 2000 characters).
+  - `{"clear": "<node>"}` — click the field and empty it.
+  - `{"select": {"node": "<node>", "value": ...}}` — pick the option of
+    that value of a `choices` node.
+  - `{"key": "Enter"}` — press Enter, Tab, Escape, Space or an arrow key.
+  - `{"wait_ms": 500}` — let the page run, at most 2000 ms.
+  - `{"shot": true}` — take a picture at this point too (at most 4).
+
+  A step on a node the page does not draw, or cannot act on, stops the
+  list there; the final picture is still taken.
 
 ## Returns
 
 `{workspace, rev, data_rev, width, height, scale, bytes, sha256,
 media_type, notices, notices_truncated, design_rev?, theme?, errors?}`,
 and the picture itself as an image unless `to_model` is false.
+
+With `actions`, also `actions` (how each step went: `{step, ok, reason?}`;
+a reason is `not_found`, `hidden`, `disabled`, `covered`, `skipped` or
+`not_a_field`), `events` (what the page would have sent, each with the
+step that caused it, `check` — `ok` or why the runtime would refuse it —
+and `then`: `applied_locally` when the node has a prepared reaction, the
+one drawn), `state` (the person's input as the page last reported it),
+and `step_pictures`; the `shot` pictures come before the final one.
+Nothing is published: no run hears the events, and the stored surface
+does not change.
 
 `notices` lists what the page noticed, as `{node, kind}`: `text_clipped`,
 `overflow_x`, `image_failed`, `empty`, `skipped` and `below_fold`.
@@ -54,4 +78,12 @@ over the size a snapshot may be (try a smaller viewport, scale 1 or no
 
 ```json
 {"op": "snapshot", "workspace": "board", "width": 390, "height": 844, "scale": 2, "theme": "dark"}
+```
+
+```json
+{"op": "snapshot", "workspace": "board", "actions": [
+  {"type": {"node": "note", "text": "a fish"}},
+  {"select": {"node": "pick", "value": "blue"}},
+  {"shot": true},
+  {"tap": "send"}]}
 ```

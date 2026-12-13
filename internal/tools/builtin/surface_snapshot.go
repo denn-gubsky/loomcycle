@@ -88,6 +88,10 @@ func (s *Surface) snapshot(ctx context.Context, owner lifecycle.Owner, row store
 	if !ok {
 		return refusal
 	}
+	steps, echo, err := parseSnapshotActions(in.Actions, cur)
+	if err != nil {
+		return workspaceRefusal("invalid_argument", err.Error())
+	}
 	if !s.shots.take(owner.RunID, time.Now(), cfg.MaxPerMinute) {
 		return workspaceRefusal("rate_limited", fmt.Sprintf("a run takes at most %d snapshots a minute (workspace.surface.snapshot.max_per_minute)", cfg.MaxPerMinute))
 	}
@@ -95,7 +99,7 @@ func (s *Surface) snapshot(ctx context.Context, owner lifecycle.Owner, row store
 		return workspaceRefusal("invalid_argument", fmt.Sprintf("locale is a BCP 47 tag of at most %d characters", fluid.MaxHostLocale))
 	}
 	host := map[string]any{"color_scheme": snapshotScheme(in.ColorScheme), "locale": s.snapshotLocale(ctx, row, in.Locale), "width": args.Width, "height": args.Height}
-	bundle, err := s.snapshotBundle(ctx, row, cur, data, design, host, args.FullHeight)
+	bundle, err := s.snapshotBundle(ctx, row, cur, data, design, host, args.FullHeight, steps)
 	if err != nil {
 		return workspaceRefusal("too_large", err.Error())
 	}
@@ -129,9 +133,24 @@ func (s *Surface) snapshot(ctx context.Context, owner lifecycle.Owner, row store
 	if errs := snapshotErrors(res.Report.Errors); errs != "" {
 		out["errors"] = errs
 	}
+	if len(steps) > 0 {
+		events, state := snapshotEvents(cur, res.Report.Posts)
+		out["actions"] = snapshotActionsOut(echo, res.Report.Actions)
+		out["events"] = events
+		if state != nil {
+			out["state"] = state
+		}
+		if len(res.Steps) > 0 {
+			out["step_pictures"] = len(res.Steps)
+		}
+	}
 	r := workspaceOK(out)
 	if in.ToModel == nil || *in.ToModel {
-		r.Images = []tools.Image{{Data: res.PNG}}
+		// The step pictures first, in the order taken, then the final one.
+		for _, p := range res.Steps {
+			r.Images = append(r.Images, tools.Image{Data: p})
+		}
+		r.Images = append(r.Images, tools.Image{Data: res.PNG})
 	}
 	return r
 }
@@ -188,7 +207,7 @@ func (s *Surface) snapshotLocale(ctx context.Context, row store.WorkspaceRow, as
 // the pictures the tree shows (read by the ./_fluid/files/ rules, as many
 // as fit), a map that has no tiles, and the intake's paths, which answer
 // 204 and do nothing.
-func (s *Surface) snapshotBundle(ctx context.Context, row store.WorkspaceRow, cur fluid.Tree, data fluid.Data, design *fluid.DesignState, host map[string]any, fullHeight bool) ([]byte, error) {
+func (s *Surface) snapshotBundle(ctx context.Context, row store.WorkspaceRow, cur fluid.Tree, data fluid.Data, design *fluid.DesignState, host map[string]any, fullHeight bool, steps []workspace.SnapshotStep) ([]byte, error) {
 	state := map[string]any{
 		"tree":        map[string]any{"fluid": fluid.Version, "rev": cur.Rev, "tree": cur.Root, "closed": false},
 		"data":        data,
@@ -210,7 +229,7 @@ func (s *Surface) snapshotBundle(ctx context.Context, row store.WorkspaceRow, cu
 	if err != nil {
 		return nil, err
 	}
-	b := workspace.SnapshotBundle{Entry: snapshotEntry, Files: map[string]workspace.SnapshotFile{}}
+	b := workspace.SnapshotBundle{Entry: snapshotEntry, Files: map[string]workspace.SnapshotFile{}, Actions: steps}
 	b.Files[snapshotEntry] = workspace.SnapshotFile{Headers: map[string]string{
 		"Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": shell.Policy,
 		"Permissions-Policy": shell.PermissionsPolicy, "X-Content-Type-Options": "nosniff",

@@ -19,6 +19,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/workspace"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/lifecycle"
+	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 )
 
 // driverSnapshotter draws a snapshot with the real driver
@@ -43,6 +44,10 @@ func (d *driverSnapshotter) SurfaceSnapshot(_ context.Context, _ lifecycle.Owner
 	args := []string{"../../workspace/snapshotdriver/snapshot.py", strconv.Itoa(a.Width), strconv.Itoa(a.Height), strconv.Itoa(a.Scale), full, strconv.Itoa(a.MaxHeight), "--",
 		"--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--no-first-run", "--no-default-browser-check", "--deny-permission-prompts",
 		"--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1", "--proxy-server=0.0.0.0:9", "--proxy-bypass-list=<-loopback>"}
+	if dir := os.Getenv("LOOMCYCLE_TEST_SNAPSHOT_OUT"); dir != "" {
+		_ = os.WriteFile(dir+"/bundle.json", bundle, 0o600)
+		_ = os.WriteFile(dir+"/args.txt", []byte(strings.Join(args[1:], "\n")), 0o600)
+	}
 	cmd := exec.Command("python3", args...)
 	cmd.Env = append(os.Environ(), "LOOMCYCLE_SNAPSHOT_BROWSER="+d.chrome)
 	cmd.Stdin = bytes.NewReader(bundle)
@@ -274,4 +279,131 @@ func TestSurfaceSnapshot_RateLimited(t *testing.T) {
 	if !r.take("run", now.Add(61e9), 2) {
 		t.Error("a minute later it was still refused")
 	}
+}
+
+const actionTree = `{"id":"s1","type":"screen","children":[
+  {"id":"q","type":"heading","text":"Does it live in water?"},
+  {"id":"note","type":"text_input","label":"Note","bind":"note","on":{"change":{"event":"note"}}},
+  {"id":"pick","type":"choices","label":"Colour","bind":"colour","options":[{"value":"red","label":"Red"},{"value":"blue","label":"Blue"}],"on":{"change":{"event":"colour"}}},
+  {"id":"yes","type":"choice","label":"Yes","value":true,"on":{"press":{"event":"choose","wake":true,"then":[
+    {"op":"update","id":"q","props":{"text":"Does it have fins?"}}]}}}
+]}`
+
+// RFC IE §4.9: the steps run as a person's gestures. The events the page
+// would have sent come back checked, with the step that caused them, and
+// the prepared reaction is drawn. Nothing is published, and the stored
+// tree is untouched.
+func TestSurfaceSnapshot_TapReturnsTheEventAndPublishesNothing(t *testing.T) {
+	f, _, ctx := snapshotFixture(t)
+	f.surfaceOK(t, ctx, `{"op":"open","workspace":"board","title":"Board","tree":`+actionTree+`}`)
+	_, before := f.storedTree(t, ctx, "board")
+	res := f.surfaceCall(t, ctx, `{"op":"snapshot","workspace":"board","width":400,"height":600,"actions":[
+	  {"type":{"node":"note","text":"a fish"}},{"key":"Tab"},
+	  {"select":{"node":"pick","value":"blue"}},
+	  {"shot":true},
+	  {"tap":"yes"}]}`)
+	if res.IsError {
+		t.Fatalf("snapshot: %s", res.Text)
+	}
+	var out map[string]any
+	if err := json.Unmarshal([]byte(res.Text), &out); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("result: %s", res.Text)
+	acts, _ := out["actions"].([]any)
+	if len(acts) != 5 {
+		t.Fatalf("actions = %v", out["actions"])
+	}
+	for _, a := range acts {
+		if a.(map[string]any)["ok"] != true {
+			t.Errorf("a step failed: %v", a)
+		}
+	}
+	got := map[string]map[string]any{}
+	for _, e := range out["events"].([]any) {
+		m := e.(map[string]any)
+		got[m["node"].(string)] = m
+	}
+	if e := got["yes"]; e == nil || e["name"] != "choose" || e["check"] != "ok" || e["then"] != "applied_locally" || e["label"] != "Yes" || e["step"] != float64(4) {
+		t.Errorf("the tap's event = %v", got["yes"])
+	}
+	if e := got["note"]; e == nil || e["check"] != "ok" || e["value"] != "a fish" {
+		t.Errorf("the note's change = %v", got["note"])
+	}
+	if e := got["pick"]; e == nil || e["check"] != "ok" || e["value"] != "blue" {
+		t.Errorf("the pick = %v", got["pick"])
+	}
+	if st, _ := out["state"].(map[string]any); st == nil || st["local"].(map[string]any)["note"] != "a fish" {
+		t.Errorf("state = %v", out["state"])
+	}
+	if out["step_pictures"] != float64(1) || len(res.Images) != 2 {
+		t.Errorf("step pictures %v, images %d; want 1 and 2", out["step_pictures"], len(res.Images))
+	}
+	if _, after := f.storedTree(t, ctx, "board"); *after.FluidTree != *before.FluidTree {
+		t.Error("the snapshot's tap moved the stored tree")
+	}
+	for _, ch := range []string{"events", "input", "state"} {
+		if n := len(f.channelMessages(t, ctx, "board", ch)); n != 0 {
+			t.Errorf("%s holds %d messages after a snapshot", ch, n)
+		}
+	}
+}
+
+// A step on a node the page does not draw stops the list there; the
+// picture is still taken.
+func TestSurfaceSnapshot_ActionOnMissingNodeStopsAndStillShoots(t *testing.T) {
+	f, _, ctx := snapshotFixture(t)
+	f.surfaceOK(t, ctx, `{"op":"open","workspace":"board","tree":`+actionTree+`}`)
+	res := f.surfaceCall(t, ctx, `{"op":"snapshot","workspace":"board","actions":[{"tap":"nowhere"},{"tap":"yes"}]}`)
+	if res.IsError {
+		t.Fatalf("snapshot: %s", res.Text)
+	}
+	var out map[string]any
+	_ = json.Unmarshal([]byte(res.Text), &out)
+	acts, _ := out["actions"].([]any)
+	if len(acts) != 1 || acts[0].(map[string]any)["reason"] != "not_found" {
+		t.Errorf("actions = %v", out["actions"])
+	}
+	if evs, _ := out["events"].([]any); len(evs) != 0 {
+		t.Errorf("a step past the failed one ran: %v", evs)
+	}
+	if len(res.Images) != 1 {
+		t.Errorf("images = %d, want the final picture", len(res.Images))
+	}
+}
+
+// What the action list refuses before any browser starts.
+func TestSurfaceSnapshot_ActionsRefused(t *testing.T) {
+	f := newFluidFixture(t)
+	d := &driverSnapshotter{t: t}
+	f.surface.Snapshotter = d
+	f.surface.Config.Snapshot = config.WorkspaceSurfaceSnapshot{Enabled: true, MaxHeightPx: 4000, MaxPerMinute: 100}
+	ctx := f.runCtx(t, "alice", "", wsSurface)
+	f.mustOK(t, ctx, `{"op":"open","name":"board"}`)
+	f.surfaceOK(t, ctx, `{"op":"open","workspace":"board","tree":`+actionTree+`}`)
+	many := strings.Repeat(`{"key":"Tab"},`, 21)
+	for _, a := range []string{
+		`{"tap":"yes","key":"Tab"}`, `{"jump":"yes"}`, `{"key":"F5"}`, `{"wait_ms":5000}`, `{"shot":false}`,
+		`{"type":{"node":"note"}}`, `{"type":{"node":"note","text":"` + strings.Repeat("x", 2001) + `"}}`,
+		`{"select":{"node":"pick","value":"green"}}`, `{"select":{"node":"yes","value":true}}`,
+		`{"shot":true},{"shot":true},{"shot":true},{"shot":true},{"shot":true}`, many[:len(many)-1],
+	} {
+		if res := f.surfaceCall(t, ctx, `{"op":"snapshot","workspace":"board","actions":[`+a+`]}`); refusalClass(res) != "invalid_argument" {
+			t.Errorf("%.60s: %s", a, res.Text)
+		}
+	}
+	if d.calls != 0 {
+		t.Errorf("a refused action list reached the browser %d times", d.calls)
+	}
+}
+
+// channelMessages is what workspace ws's channel ch holds.
+func (f *fluidFixture) channelMessages(t *testing.T, ctx context.Context, ws, ch string) []store.ChannelMessage {
+	t.Helper()
+	row := f.row(t, ctx, ws)
+	msgs, err := f.st.ChannelPeek(context.Background(), row.TenantID, wsspec.StoredName(row.ID, ch), store.MemoryScopeTenant, "", "", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return msgs
 }

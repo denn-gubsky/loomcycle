@@ -2261,7 +2261,7 @@
         const s = parseInt(res.headers.get("Retry-After"), 10);
         scheduleState(Math.min(Math.max(Number.isFinite(s) ? s : 5, 1), 60) * 1000);
       }, () => {});
-    }, delay || 1000);
+    }, delay || (snapshotMode ? 50 : 1000));
   }
 
   async function send(node, h, value) {
@@ -2865,6 +2865,8 @@
     await settle();
     let notices = [];
     try { notices = snapshotNotices(snap); } catch (e) { err(e); }
+    // The driver counts again after it acts on the page (RFC IE §4.9).
+    window.__fluidSnapshotNotices = () => snapshotNotices(snap);
     window.__fluidSnapshot = { done: true, notices, errors };
   }
 
