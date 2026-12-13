@@ -430,6 +430,9 @@ func columnsSection2() schemaPlan {
 		// A channel's outbound webhooks (RFC HX §5A), a JSON array; NULL, no
 		// webhook, for every row before. Mirrors postgres 0166.
 		`ALTER TABLE channels ADD COLUMN webhooks TEXT`,
+		// Who placed a user's credential for them (RFC ID part B); '' for
+		// every row before, which the user wrote. Mirrors postgres 0167.
+		`ALTER TABLE credential_defs ADD COLUMN placed_by TEXT NOT NULL DEFAULT ''`,
 	}}
 }
 

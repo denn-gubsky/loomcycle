@@ -98,7 +98,10 @@ var catalog = []TypeSpec{
 	globType("channel", "publish", "subscribe", "ack", "await", "broadcast", "manage"),
 	scopedType("def", '/', defFamilies, "author", "retire", "read", "manage"),
 	globType("team", "run", "read", "cancel", "author"),
-	scopedType("credential", ':', credentialScopes, "use", "manage"),
+	// place stores a credential in a named user's or agent's scope from the
+	// operator plane (RFC ID part B): held by grant, never implied by manage,
+	// and in no member baseline (manage there covers the caller's own only).
+	scopedType("credential", ':', credentialScopes, "use", "manage", "place"),
 	enumType("crypto", cryptoScopes, "use", "manage"),
 	globType("model", "use"),
 	globType("tier", "use"),

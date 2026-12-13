@@ -25,6 +25,14 @@ replaced by anything else: a provider call naming it fails instead of using
 the operator's key, a header or webhook secret refuses the call. Only a name with no stored credential falls
 back.
 
+### A credential placed for you
+
+An operator can place a credential in a user's or an agent's scope from outside
+any run (a placement): it carries `placed_by` in `get` and `list`, and resolves
+for that user's or agent's runs as their own. A user may delete it, and its own
+`create` of the same name replaces it. A run can never place one: `scope_id` in
+a call made inside a run is refused.
+
 ### Restricting where a credential may be sent — `allowed_urls`
 
 `op=create` takes an optional `allowed_urls`: the https URLs the value may be
