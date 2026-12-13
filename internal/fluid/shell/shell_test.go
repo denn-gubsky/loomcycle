@@ -225,3 +225,32 @@ func TestPermissionsPolicy_DeniesEveryFeatureItNames(t *testing.T) {
 		}
 	}
 }
+
+// RFC IE §4.2: only the snapshot's page carries the state the shell draws
+// as a snapshot. The page served live never does, so a live page never
+// enters snapshot mode; a state that could end its element is refused.
+func TestShellSnapshot_ModeOnlyFromTheBundlePage(t *testing.T) {
+	live, _, _ := Asset("/index.html")
+	if strings.Contains(string(live), "fluid-snapshot") {
+		t.Fatal("the live page carries the snapshot's element")
+	}
+	page, err := SnapshotPage([]byte(`{"tree":{"rev":1}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(page)
+	at := strings.Index(s, `<script type="application/json" id="fluid-snapshot">{"tree":{"rev":1}}</script>`)
+	if at < 0 || at > strings.Index(s, `<script src="./shell.js" defer></script>`) {
+		t.Errorf("the state is not before the shell's script:\n%s", s)
+	}
+	if _, err := SnapshotPage([]byte(`{"x":"</script><script>alert(1)</script>"}`)); err == nil {
+		t.Error("a state that could end its element was taken")
+	}
+	js, _, _ := Asset("/shell.js")
+	if !strings.Contains(string(js), `document.getElementById("fluid-snapshot")`) || !strings.Contains(string(js), "fl-component-placeholder") {
+		t.Error("shell.js lacks its snapshot mode")
+	}
+	if len(FontNames()) == 0 {
+		t.Error("no bundled fonts to send with a snapshot")
+	}
+}

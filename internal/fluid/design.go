@@ -319,6 +319,21 @@ type DesignState struct {
 	Resolved  ResolvedDesign  `json:"resolved"`
 }
 
+// DesignFrame is the design as the page draws it (RFC HM Amendment 4,
+// §A4.10): the resolved tokens, the theme and who set it, and blend_host.
+// What the agent wrote (its system name and overrides) stays in the store;
+// the page needs only what the core resolved. The stream and a snapshot's
+// bundle (RFC IE §4.2) both send it.
+func DesignFrame(d DesignState) ([]byte, error) {
+	return json.Marshal(struct {
+		Rev       int            `json:"rev"`
+		Theme     string         `json:"theme"`
+		SetBy     string         `json:"set_by"`
+		BlendHost bool           `json:"blend_host"`
+		Resolved  ResolvedDesign `json:"resolved"`
+	}{d.Rev, d.Theme, d.SetBy, d.BlendHost, d.Resolved})
+}
+
 // ParseDesignState reads a stored design.
 func ParseDesignState(raw []byte) (DesignState, error) {
 	var d DesignState

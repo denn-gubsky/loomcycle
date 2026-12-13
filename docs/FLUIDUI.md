@@ -80,6 +80,7 @@ agents:
 | `feeds` | replace the channels that keep the data model current with no turn of the agent's; `{}` removes them (see "Feeds" below) | `workspace`, `feeds` | `{workspace, feeds}` |
 | `state` | read the tree's revision, the revision as of the page's last state post, the bound input and the host context; with `with_data`, the data model too | `workspace`, `with_data?` | `{workspace, rev, shown_rev, local, host?, data_rev?, data?}` |
 | `close` | close the page, end its feeds, and drop the three channels with their messages; the workspace stays open | `workspace` | `{workspace, closed: true, channels, listening}` |
+| `snapshot` | draw the surface as stored in a headless browser and return its picture and what the page noticed; changes nothing (see "A picture of the surface" below) | `workspace`, `width?`, `height?`, `scale?`, `full_height?`, `theme?`, `color_scheme?`, `locale?`, `to_model?` | `{workspace, rev, data_rev, design_rev?, theme?, width, height, scale, bytes, sha256, media_type, notices, notices_truncated, errors?}` and the picture |
 
 `open` emits the existing `surface` event on the run's stream with one new field, `fluid: 1`, so a client knows to frame it as a FluidUI surface. `surface_closed` follows when it closes. The agent does not read the page back after `render`, `patch` or `data`: the returned `rev` or `data_rev` is the revision the page will show.
 
@@ -212,6 +213,34 @@ An `image` node shows one of:
 - `file`: a picture file of the workspace, a path relative to the workspace's root (e.g. `pics/owl.png`). The page loads it from `./_fluid/files/<path>`; the core reads it through the workspace's worker and serves it only when it has a picture's extension (`png`, `jpg`, `jpeg`, `gif`, `webp`, `svg`), no segment is a dot-file, and it is at most 8 MiB. It is served with its image type, `nosniff` and a content security policy of `sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:`, so an SVG file opened on its own runs no script and loads nothing. Put the file there first (`Workspace op=write` for an SVG, `File op=copy` from a volume, or a command that makes it), then send the node that shows it.
 
 `alt` labels the picture for a screen reader. There is no image search and no image generation (RFC HM D4): draw, use emoji, or make a file.
+
+## A picture of the surface: `Surface op=snapshot` (RFC IE)
+
+`Surface op=snapshot` draws the surface as it is stored (its tree, data and design) in a headless browser and returns the picture to the agent, with a short list of what the page noticed about its own drawing. Nothing of the surface changes, and nothing is published.
+
+```json
+{"op": "snapshot", "workspace": "game", "width": 390, "height": 844, "scale": 2, "theme": "dark"}
+```
+
+```json
+{"workspace": "game", "rev": 7, "data_rev": 3, "design_rev": 2, "theme": "dark", "width": 390, "height": 844, "scale": 2,
+ "bytes": 184223, "sha256": "…", "media_type": "image/png",
+ "notices": [{"node": "price", "kind": "text_clipped"}, {"node": "hero", "kind": "image_failed"}], "notices_truncated": false}
+```
+
+- **Arguments.** `width` and `height` set the viewport in CSS pixels: at most 1920 by 1080, default 1280 by 800. `scale` is the device pixel ratio, 1 or 2. `full_height` draws the whole page, up to the operator's `max_height_px`. `theme` draws in one of the design's themes without changing the surface. `color_scheme` (`light`, the default, or `dark`) is what an `auto` theme follows. `locale` is the host locale to draw with: by default the person's last, else `en`. `to_model: false` returns no picture, only its size, hash and notices.
+- **Notices.** At most 50, each `{node, kind}`:
+  - `text_clipped`: a text's content is cut by its box.
+  - `overflow_x`: a node is wider than the viewport.
+  - `image_failed`: a picture did not load.
+  - `empty`: a node bound to data drew nothing.
+  - `skipped`: a node a snapshot does not draw.
+  - `below_fold`: without `full_height`, the first node under the viewport.
+  
+  `errors`, when the page threw, comes fenced as untrusted text.
+- **What it does not draw.** A custom component is a labelled placeholder, reported `skipped`: no code of the agent's runs in a snapshot. A map draws its markers on a plain ground, since no tile is fetched. Feeds are not polled, so the data model is drawn as last stored. The person's own typing in a live page (`local`) is not applied.
+- **How it is drawn.** The core freezes the surface into a bundle: the shell's files, the state as data in the page, the bundled fonts, and the pictures the tree shows, read by the same rules as `./_fluid/files/`. The bundle is at most 8 MiB; a picture that does not fit is noticed `image_failed`. The workspace's worker runs the snapshot driver in the workspace's browser session. The driver drives Chromium over its DevTools pipe and answers every request the page makes from the bundle, or fails it. No port is opened, and the browser reaches no address, the session's own loopback included.
+- **What it needs.** The operator's `workspace.surface.snapshot.enabled`, and a `container`-engine worker whose session image carries the browser and the snapshot driver (the `surface-snapshot` label); otherwise it is refused `snapshot_off` or `browser_unavailable`. One shot at a time per workspace, shared with `Workspace op=screenshot` (`busy`). At most 45 s (`timeout`). At most `max_per_minute` a run (`rate_limited`). The picture is scaled for the model as `view`'s is, and refused for a model that cannot see images; `to_model: false` works with any model.
 
 ## Security model
 

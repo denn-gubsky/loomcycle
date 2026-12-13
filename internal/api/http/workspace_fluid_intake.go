@@ -212,12 +212,9 @@ func fluidDataFrame(stored *string) ([]byte, bool) {
 	return b, err == nil
 }
 
-// fluidDesignFrame is the design the page draws (RFC HM Amendment 4,
-// §A4.10): the resolved tokens, the theme and who set it, and blend_host.
-// What the agent wrote (its system name and overrides) stays in the store;
-// the page needs only what the core resolved. ok is false when no design is
-// stored or the stored text is unreadable: either way the page keeps the
-// look it has.
+// fluidDesignFrame is the design the page draws (fluid.DesignFrame). ok is
+// false when no design is stored or the stored text is unreadable: either
+// way the page keeps the look it has.
 func fluidDesignFrame(stored *string) ([]byte, bool) {
 	if stored == nil {
 		return nil, false
@@ -226,13 +223,7 @@ func fluidDesignFrame(stored *string) ([]byte, bool) {
 	if err != nil {
 		return nil, false
 	}
-	b, err := json.Marshal(struct {
-		Rev       int                  `json:"rev"`
-		Theme     string               `json:"theme"`
-		SetBy     string               `json:"set_by"`
-		BlendHost bool                 `json:"blend_host"`
-		Resolved  fluid.ResolvedDesign `json:"resolved"`
-	}{d.Rev, d.Theme, d.SetBy, d.BlendHost, d.Resolved})
+	b, err := fluid.DesignFrame(d)
 	return b, err == nil
 }
 

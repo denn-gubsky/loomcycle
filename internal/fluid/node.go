@@ -264,6 +264,19 @@ func (n *Node) clone() *Node {
 	return c
 }
 
+// NodeIDs lists the ids of the tree's nodes, depth first.
+func NodeIDs(t Tree) []string {
+	var out []string
+	if t.Root == nil {
+		return nil
+	}
+	walk(t.Root, nil, func(n, _ *Node) bool {
+		out = append(out, n.ID)
+		return true
+	})
+	return out
+}
+
 // walk visits every node depth first, with its parent (nil for the root).
 func walk(n, parent *Node, fn func(n, parent *Node) bool) bool {
 	if !fn(n, parent) {

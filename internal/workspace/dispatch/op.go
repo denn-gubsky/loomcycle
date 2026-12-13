@@ -192,7 +192,8 @@ var declaredTimeouts = map[string]func(Request) (time.Duration, bool){
 		var a workspace.RunCellArgs
 		return positiveMS(peekJSON(r.Input, &a), a.TimeoutMS, a.GraceMS)
 	},
-	workspace.OpScreenshot: func(Request) (time.Duration, bool) { return workspace.ScreenshotTimeout, true },
+	workspace.OpScreenshot:      func(Request) (time.Duration, bool) { return workspace.ScreenshotTimeout, true },
+	workspace.OpSurfaceSnapshot: func(Request) (time.Duration, bool) { return workspace.SnapshotTimeout, true },
 }
 
 // positiveMS is ms+graceMS as a duration when decoding them succeeded and ms

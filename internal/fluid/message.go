@@ -199,6 +199,12 @@ const (
 // tag gets through it.
 var hostLocale = regexp.MustCompile(`^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8}){0,4}$`)
 
+// ValidLocale reports whether s is a locale the host context may carry: a
+// BCP 47 tag of at most MaxHostLocale characters.
+func ValidLocale(s string) bool {
+	return s != "" && len(s) <= MaxHostLocale && hostLocale.MatchString(s)
+}
+
 // checkHost holds the host context to values a client can mean.
 func checkHost(h *Host) error {
 	switch h.ColorScheme {

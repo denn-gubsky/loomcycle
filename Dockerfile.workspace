@@ -111,6 +111,12 @@ RUN set -eux; \
     apt-get clean; \
     rm -rf /var/lib/apt/lists/*; \
     command -v chromium
+# The surface snapshot driver (RFC IE §4.2): one python3 file the worker
+# runs to draw a FluidUI surface's page from the bundle the core sends,
+# answering every request the page makes itself. Root-owned and read-only
+# like the interpreter drivers; the worker finds it at its start
+# (engine.Container.ProbeSnapshot) and reports the surface-snapshot label.
+COPY --chmod=0644 internal/workspace/snapshotdriver/snapshot.py /opt/loomcycle/drivers/snapshot.py
 USER 65532:65532
 
 # The default target stays the plain session image.

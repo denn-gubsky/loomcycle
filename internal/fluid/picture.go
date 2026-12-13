@@ -1,6 +1,7 @@
 package fluid
 
 import (
+	"encoding/json"
 	"path"
 	"strings"
 )
@@ -31,4 +32,24 @@ func PicturePath(rel string) bool {
 		}
 	}
 	return true
+}
+
+// PictureFiles lists the workspace files the tree's nodes show as pictures
+// (a node's "file"), each once, in tree order. Whether each may be shown is
+// PicturePath's to say.
+func PictureFiles(t Tree) []string {
+	var out []string
+	seen := map[string]bool{}
+	if t.Root == nil {
+		return nil
+	}
+	walk(t.Root, nil, func(n, _ *Node) bool {
+		var f string
+		if raw, ok := n.Props["file"]; ok && json.Unmarshal(raw, &f) == nil && f != "" && !seen[f] {
+			seen[f] = true
+			out = append(out, f)
+		}
+		return true
+	})
+	return out
 }

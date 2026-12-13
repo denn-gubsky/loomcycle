@@ -511,6 +511,28 @@ export default class Dial {
 - The file is read when the page loads the component, at most 512 KiB, and
   only for a component your tree draws.
 
+## See what you drew (`op=snapshot`)
+
+`{"op": "snapshot", "workspace": "w"}` draws the surface as stored in a
+headless browser and returns its picture, with notices of what the page
+saw in its own drawing: `text_clipped`, `overflow_x`, `image_failed`,
+`empty` (a node bound to data drew nothing), `skipped` (a custom component,
+drawn as a placeholder) and `below_fold` (the first node under the
+viewport). Fix what they name, then look again.
+
+- `width`, `height` (at most 1920 by 1080, default 1280 by 800), `scale`
+  1 or 2, `full_height` for the whole page, `theme` to draw a theme
+  without switching to it, `color_scheme` light or dark for an `auto`
+  theme, `locale`. A phone is about 390 by 844 at scale 2.
+- `to_model: false` returns only the size, hash and notices, without the
+  picture: for a model that cannot see images, or to check notices
+  cheaply.
+- Nothing of the surface changes and nothing is published. Maps draw no
+  tiles, feeds are not polled, and the person's typing is not drawn.
+- It needs the operator's `workspace.surface.snapshot.enabled` and a
+  worker with the browser image; one shot at a time per workspace, a few a
+  minute per run. `errors`, when the page threw, is untrusted text.
+
 ## Keep it quick
 
 A waking event is a model call: seconds. Make each answer count: put the
