@@ -134,6 +134,11 @@ type Meta struct {
 	// OAuth is an OAuth credential's config and status (RFC GB); nil for any
 	// other. Usage is UsageOAuth for one. Never a token.
 	OAuth *OAuthMeta
+
+	// ReplacedPlacement is set by PutInline only: the placer of the placed
+	// credential this write replaced (RFC ID part B), "" when it replaced
+	// none. Read for the audit record.
+	ReplacedPlacement string
 }
 
 // PutInline seals plaintext and upserts the row (create / update / rotate —
@@ -162,6 +167,83 @@ func (e *Engine) PutInline(ctx context.Context, id Identity, plaintext string, e
 	}
 	e.cryptoMu.Lock()
 	defer e.cryptoMu.Unlock()
+	// The caller's own write replaces a credential an operator placed for it
+	// (RFC ID part B), and the row is its own from then on: the write carries
+	// no placed_by. Which placement it replaced is reported for the audit.
+	var replaced string
+	if row, err := e.store.CredentialDefGet(ctx, id.TenantID, id.Scope, id.ScopeID, id.Name); err == nil {
+		replaced = row.PlacedBy
+	}
+	m, err := e.putInlineLocked(ctx, id, plaintext, expiresAt, allowedURLs, username, "")
+	if err != nil {
+		return Meta{}, err
+	}
+	m.ReplacedPlacement = replaced
+	return m, nil
+}
+
+// ErrPlacementConflict refuses a placement over a credential the user wrote
+// themselves, or that another operator placed; and a placer's delete of a
+// credential it did not place. Nothing is changed.
+var ErrPlacementConflict = errors.New("credential: conflict: the user's credential of this name was not placed by you")
+
+// ErrPlacementNeedsURLs refuses a placement with no allowed_urls: a
+// credential placed for someone else always names where it may go.
+var ErrPlacementNeedsURLs = errors.New("credential: a credential placed for a user needs allowed_urls")
+
+// PlaceInline is PutInline for a credential an operator places in a user's
+// scope (RFC ID part B). placedBy names the placer and is stored with the
+// row. It never silently overwrites: a row of that name the user wrote, or
+// another placer placed, is refused with ErrPlacementConflict, checked under
+// the same lock as the write. allowedURLs is required (ErrPlacementNeedsURLs).
+func (e *Engine) PlaceInline(ctx context.Context, id Identity, plaintext string, expiresAt *time.Time, allowedURLs *[]string, username *string, placedBy string) (Meta, error) {
+	if placedBy == "" {
+		return Meta{}, errors.New("credential: a placement needs the placer's name")
+	}
+	if allowedURLs == nil {
+		return Meta{}, ErrPlacementNeedsURLs
+	}
+	if !e.sealer.Enabled() {
+		return Meta{}, ErrNoKey
+	}
+	if err := e.checkExpiresAt(expiresAt); err != nil {
+		return Meta{}, err
+	}
+	e.cryptoMu.Lock()
+	defer e.cryptoMu.Unlock()
+	row, err := e.store.CredentialDefGet(ctx, id.TenantID, id.Scope, id.ScopeID, id.Name)
+	switch {
+	case err == nil && row.PlacedBy != placedBy:
+		return Meta{}, ErrPlacementConflict
+	case err != nil && !isNotFound(err):
+		return Meta{}, err
+	}
+	return e.putInlineLocked(ctx, id, plaintext, expiresAt, allowedURLs, username, placedBy)
+}
+
+// DeletePlaced deletes a credential a placer placed (RFC ID part B) and
+// reports who placed it; a row the user wrote is refused with
+// ErrPlacementConflict and kept. (false, "", nil) when there is no such row.
+func (e *Engine) DeletePlaced(ctx context.Context, id Identity) (found bool, placedBy string, err error) {
+	e.cryptoMu.Lock()
+	defer e.cryptoMu.Unlock()
+	row, err := e.store.CredentialDefGet(ctx, id.TenantID, id.Scope, id.ScopeID, id.Name)
+	if err != nil {
+		if isNotFound(err) {
+			return false, "", nil
+		}
+		return false, "", err
+	}
+	if row.PlacedBy == "" {
+		return true, "", ErrPlacementConflict
+	}
+	found, err = e.store.CredentialDefDelete(ctx, id.TenantID, id.Scope, id.ScopeID, id.Name)
+	return found, row.PlacedBy, err
+}
+
+// putInlineLocked is the shared body of PutInline and PlaceInline; the caller
+// holds cryptoMu.
+func (e *Engine) putInlineLocked(ctx context.Context, id Identity, plaintext string, expiresAt *time.Time, allowedURLs *[]string, username *string, placedBy string) (Meta, error) {
 	// The upsert would replace a crypto key's every version with one secret,
 	// destroying material that may still protect data; or an OAuth
 	// credential's grant with a value nothing refreshes.
@@ -196,7 +278,7 @@ func (e *Engine) PutInline(ctx context.Context, id Identity, plaintext string, e
 	}
 	row, err := e.store.CredentialDefPut(ctx, credentialdef.Row{
 		TenantID: id.TenantID, Scope: id.Scope, ScopeID: id.ScopeID, Name: id.Name,
-		Backend: BackendInline, Definition: def, ExpiresAt: expiresAt,
+		Backend: BackendInline, Definition: def, ExpiresAt: expiresAt, PlacedBy: placedBy,
 	})
 	if err != nil {
 		return Meta{}, err
