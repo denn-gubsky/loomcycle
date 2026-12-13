@@ -133,19 +133,14 @@ func (d *Document) syncDocument(ctx context.Context, key sqlmem.ScopeKey, mscope
 	if r := d.schemeDocumentPeerRefusal(ctx, key, "sync", in); r != nil {
 		return *r, nil
 	}
-	// The run's sync grant and who the sync acts as are asked before the
-	// remote is reached (Q8, Q11). The grant covers the direction this sync
-	// runs in: the one passed, else the binding's.
-	check := func(sb syncBinding) *tools.Result {
-		runs := direction
-		if runs == "" {
-			runs = sb.Direction
-		}
-		if r := syncGrantRefusal(ctx, "sync", runs); r != nil {
-			return r
-		}
-		return d.recheckBindingSubject(ctx, key, "sync", sb)
+	// The run's sync grant (Q8), at the op, whatever kind the binding is: it
+	// covers the direction this sync runs in, the one passed, else the
+	// binding's.
+	if r := d.boundGrantRefusal(ctx, key, mscope, in, "sync", direction); r != nil {
+		return *r, nil
 	}
+	// Who the sync acts as is asked before the remote is reached (Q11).
+	check := func(sb syncBinding) *tools.Result { return d.recheckBindingSubject(ctx, key, "sync", sb) }
 	b, errRes := d.resolveRemoteBinding(ctx, key, mscope, in, "sync", check)
 	if errRes != nil {
 		return *errRes, nil
@@ -1519,6 +1514,11 @@ type diffEntry struct {
 // only one side are counted. Unkeyed chunks on each side are counted (never
 // reconcilable).
 func (d *Document) diffRemote(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, in docInput) (tools.Result, error) {
+	// diff_remote writes nothing but reads the remote: in a run it needs the
+	// grant for the binding's direction, as sync does.
+	if r := d.boundGrantRefusal(ctx, key, mscope, in, "diff_remote", ""); r != nil {
+		return *r, nil
+	}
 	b, errRes := d.resolveRemoteBinding(ctx, key, mscope, in, "diff_remote", nil)
 	if errRes != nil {
 		return *errRes, nil

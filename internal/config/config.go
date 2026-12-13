@@ -2474,7 +2474,7 @@ type AgentDef struct {
 
 	// DocumentSync says in which directions a run of this agent may bind a
 	// document to an outside copy and sync it (RFC IC 3.8, ruling Q8):
-	// "pull" and "push". It is asked on Document set_remote, sync and unbind
+	// "pull" and "push". It is asked on Document set_remote, sync, diff_remote and unbind
 	// before the remote is reached: the binding's direction must be listed
 	// ("both" needs both). A push writes to someone else's system, so this is
 	// DEFAULT-DENY: absent and `[]` both mean none from a run, whatever the run

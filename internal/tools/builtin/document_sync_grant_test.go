@@ -30,7 +30,7 @@ func wantSyncGrantRefusal(t *testing.T, res tools.Result, what string) {
 	}
 }
 
-// RFC IC 3.8 / Q8: inside a run, set_remote, sync and unbind need the agent's
+// RFC IC 3.8 / Q8: inside a run, set_remote, sync, diff_remote and unbind need the agent's
 // document_sync to cover the binding's direction. A run without it is refused
 // before the peer is reached and before anything is written; off-run, the
 // grant is not asked.
@@ -59,9 +59,14 @@ func TestDocumentSyncGrant_ARunWithoutTheGrantIsRefusedBeforeThePeer(t *testing.
 		if b := syncDo(t, d, ctx, fmt.Sprintf(`{"op":"get_binding","scope":"user","id":%q}`, docID)); b["bound"] != true || b["state"] != "never_synced" {
 			t.Errorf("a refused sync or unbind changed the binding: %v", b)
 		}
-		// diff_remote only reads: the grant is not asked (RFC IC 3.8 asks read).
-		if _, res := docExec(t, d, none, fmt.Sprintf(`{"op":"diff_remote","scope":"user","id":%q}`, docID)); res.IsError && strings.Contains(res.Text, "document_sync grant") {
-			t.Errorf("diff_remote asked the sync grant: %s", res.Text)
+		// diff_remote writes nothing but reads the remote: refused too.
+		_, res = docExec(t, d, none, fmt.Sprintf(`{"op":"diff_remote","scope":"user","id":%q}`, docID))
+		wantSyncGrantRefusal(t, res, "diff_remote without the grant")
+		if peerCalls.Load() != before {
+			t.Errorf("a refused diff_remote reached the peer")
+		}
+		if _, res := docExec(t, d, withDocSync(ctx, "pull"), fmt.Sprintf(`{"op":"diff_remote","scope":"user","id":%q}`, docID)); res.IsError {
+			t.Errorf("diff_remote of a pull binding with the pull grant: %s", res.Text)
 		}
 	})
 }

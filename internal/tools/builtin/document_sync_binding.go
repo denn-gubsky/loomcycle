@@ -410,8 +410,8 @@ func (d *Document) recheckBindingSubject(ctx context.Context, key sqlmem.ScopeKe
 
 // syncGrantRefusal is the Document sync grant inside a run (RFC IC 3.8, ruling
 // Q8): the agent's document_sync must cover the binding's direction ("both"
-// needs pull and push), whatever the run may write. It is asked by set_remote,
-// sync and unbind before the remote is reached and before anything is
+// needs pull and push), whatever the run may write. It is asked by set_remote, sync,
+// diff_remote and unbind before the remote is reached and before anything is
 // written. Off-run (an operator, an MCP or HTTP caller) nothing is asked here;
 // the document's own sync and write checks still are.
 func syncGrantRefusal(ctx context.Context, op, direction string) *tools.Result {
@@ -421,6 +421,32 @@ func syncGrantRefusal(ctx context.Context, op, direction string) *tools.Result {
 	r := errPermission(fmt.Sprintf("%s: this run's agent holds no document_sync grant for direction %q", op, direction),
 		"An operator grants it with the agent's document_sync (pull, push, or both), or binds and syncs the document off-run.")
 	return &r
+}
+
+// boundGrantRefusal is syncGrantRefusal for an op on an existing binding (sync,
+// diff_remote), asked at the op before any kind's resolution: the direction is
+// the one passed, else the binding's. Off-run it reads nothing. A document
+// that is not bound, or not found, is left to the op to report.
+func (d *Document) boundGrantRefusal(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, in docInput, op, direction string) *tools.Result {
+	if tools.IsOffRunPlane(ctx) {
+		return nil
+	}
+	if direction == "" {
+		docID, err := d.docIDFromInput(ctx, key, in)
+		if err != nil {
+			return nil
+		}
+		b, ok, err := d.readBinding(ctx, key, mscope, docID)
+		if err != nil {
+			r := errFrom(op+": "+err.Error(), err)
+			return &r
+		}
+		if !ok {
+			return nil
+		}
+		direction = b.Direction
+	}
+	return syncGrantRefusal(ctx, op, direction)
 }
 
 // recordSync stores how a sync went on the binding, turning a legacy binding

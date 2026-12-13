@@ -7911,8 +7911,8 @@ export interface AgentDefOverlay {
    *  only when its parent run also may. */
   git_remote?: Array<'fetch' | 'push'>;
   /** The directions a run of this agent may bind a document to an outside
-   *  copy and sync it in (RFC IC): Document `set_remote`, `sync` and
-   *  `unbind`, asked against the binding's direction (`both` needs both).
+   *  copy and sync it in (RFC IC): Document `set_remote`, `sync`, `diff_remote`
+   *  and `unbind`, asked against the binding's direction (`both` needs both).
    *  Unset or `[]` = none from a run; off-run callers need no grant. Held to
    *  the author's own grant; a sub-agent holds a direction only when its
    *  parent run also does. */

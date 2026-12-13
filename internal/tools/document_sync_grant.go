@@ -2,7 +2,7 @@ package tools
 
 // DocumentSyncPolicyValue is the per-run document sync grant (RFC IC 3.8, ruling
 // Q8): which directions a run may bind a document to an outside copy in, and
-// sync it in, through Document set_remote, sync and unbind. A push writes to
+// sync it in, through Document set_remote, sync, diff_remote and unbind. A push writes to
 // someone else's system, so the grant is DEFAULT-DENY: the zero value allows
 // neither from a run, whatever the run may write. Off-run callers are not
 // asked (the document's own sync and write checks still are).

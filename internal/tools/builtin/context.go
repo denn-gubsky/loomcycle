@@ -1537,7 +1537,7 @@ func (c *Context) selfNames(ctx context.Context, ident tools.RunIdentityValue) [
 // workspace access".
 func reportReachGrants(out map[string]any, p tools.RunPolicy) {
 	out["git_remote"] = p.GitRemote.Ops()
-	// The directions Document set_remote and sync may bind and sync in (RFC
+	// The directions Document set_remote, sync, diff_remote and unbind may act in (RFC
 	// IC); empty means none from this run.
 	out["document_sync"] = p.DocumentSync.Directions()
 	out["workspace"] = p.Workspace.Report()

@@ -501,7 +501,7 @@ export const registry: Catalog = {
   "agentdef.git_remote.unsetMeans": "нет — только локальные репозитории",
   "agentdef.document_sync.label": "Синхронизация документов",
   "agentdef.document_sync.hint":
-    "В каких направлениях (pull, push) агент может привязывать документ к внешней копии и синхронизировать его (Document set_remote, sync и unbind). Для привязки both нужны оба. Субагент получает только то, что есть и у родительского агента.",
+    "В каких направлениях (pull, push) агент может привязывать документ к внешней копии и синхронизировать его (Document set_remote, sync, diff_remote и unbind). Для привязки both нужны оба. Субагент получает только то, что есть и у родительского агента.",
   "agentdef.document_sync.placeholder": "pull",
   "agentdef.document_sync.unsetMeans": "нет — агент не привязывает и не синхронизирует документы",
   "agentdef.workspace.label": "Рабочее пространство",
