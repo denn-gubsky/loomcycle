@@ -494,7 +494,10 @@ func (s *Server) oauthForm(w http.ResponseWriter, r *http.Request) (map[string]s
 	}
 	client, ok, err := s.appClient(r.Context(), cred.id)
 	if err != nil {
-		slog.Error("oauth: reading the client failed", "err", err)
+		// The error text is not logged: the client id it may carry came out
+		// of the Authorization header beside the secret, and CodeQL
+		// (go/clear-text-logging) cannot tell the two halves apart.
+		slog.Error("oauth: reading the client failed")
 		oauthTokenError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "")
 		return nil, config.AppClient{}, false
 	}
