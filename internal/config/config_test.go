@@ -196,6 +196,12 @@ func TestDocumentSourcesValidation(t *testing.T) {
 		{"unlisted api_key_env", "document_sources:\n  peerA: { config: { base_url: \"https://peer\", api_key_env: RANDOM_SECRET } }", true},
 		{"bad tenancy kind", "document_sources:\n  peerA: { config: { base_url: \"https://peer\" }, tenancy_strategy: { kind: shared_key } }", true},
 		{"key_per_tenant env_pattern missing token", "document_sources:\n  peerA: { config: { base_url: \"https://peer\" }, tenancy_strategy: { kind: key_per_tenant, env_pattern: \"LOOMCYCLE_PEER_KEY\" } }", true},
+		// RFC IC 3.1: a source declares its kind; only loomcycle is built.
+		{"kind loomcycle", "document_sources:\n  peerA: { kind: loomcycle, config: { base_url: \"https://peer.example.com\" } }", false},
+		{"kind git not built", "document_sources:\n  peerA: { kind: git, config: { base_url: \"https://peer.example.com\" } }", true},
+		{"kind skybits not built", "document_sources:\n  peerA: { kind: skybits, config: { base_url: \"https://peer.example.com\" } }", true},
+		{"kind google_docs not built", "document_sources:\n  peerA: { kind: google_docs, config: { base_url: \"https://peer.example.com\" } }", true},
+		{"unknown kind", "document_sources:\n  peerA: { kind: ftp, config: { base_url: \"https://peer.example.com\" } }", true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

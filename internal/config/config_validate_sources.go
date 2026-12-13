@@ -104,6 +104,9 @@ func validateDocumentSources(c *Config) error {
 		default:
 			return fmt.Errorf("document_sources.%s: tenancy_strategy.kind %q must be \"\" or key_per_tenant", dname, ds.TenancyStrategy.Kind)
 		}
+		if err := ValidateDocumentSourceKind(ds.Kind); err != nil {
+			return fmt.Errorf("document_sources.%s: %w", dname, err)
+		}
 		if !ValidDocumentSourceTrust(ds.Trust) {
 			return fmt.Errorf("document_sources.%s: trust %q must be proposed (the default) or asserted", dname, ds.Trust)
 		}
