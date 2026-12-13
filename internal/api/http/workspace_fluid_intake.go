@@ -64,16 +64,7 @@ const (
 	// fluidStreamLife bounds a stream when the operator sets no socket
 	// lifetime; the page's EventSource opens another.
 	fluidStreamLife = 4 * time.Hour
-	// fluidMaxPicture bounds a picture of the workspace.
-	fluidMaxPicture = 8 << 20
 )
-
-// fluidPictureTypes are the pictures a surface's page may show, by
-// extension.
-var fluidPictureTypes = map[string]string{
-	".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
-	".gif": "image/gif", ".webp": "image/webp", ".svg": "image/svg+xml",
-}
 
 // fluidPicturePolicy keeps a picture from acting as a document: an SVG
 // opened on its own runs no script and loads nothing.
@@ -414,7 +405,7 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 // could run a script.
 func fluidPicture(x *exposureHandler, w http.ResponseWriter, r *http.Request, row store.WorkspaceRow, escaped string) {
 	rel, err := url.PathUnescape(escaped)
-	if err != nil || !fluidPicturePath(rel) {
+	if err != nil || !fluid.PicturePath(rel) {
 		http.Error(w, "no such picture", http.StatusNotFound)
 		return
 	}
@@ -424,12 +415,12 @@ func fluidPicture(x *exposureHandler, w http.ResponseWriter, r *http.Request, ro
 		return
 	}
 	var buf bytes.Buffer
-	if _, err := reader.GetFileRow(r.Context(), row, workspace.GetArgs{Path: rel}, &buf, fluidMaxPicture); err != nil {
+	if _, err := reader.GetFileRow(r.Context(), row, workspace.GetArgs{Path: rel}, &buf, fluid.MaxPicture); err != nil {
 		http.Error(w, "no such picture", http.StatusNotFound)
 		return
 	}
 	h := w.Header()
-	h.Set("Content-Type", fluidPictureTypes[strings.ToLower(path.Ext(rel))])
+	h.Set("Content-Type", fluid.PictureTypes[strings.ToLower(path.Ext(rel))])
 	h.Set("Content-Security-Policy", fluidPicturePolicy)
 	h.Set("Cache-Control", "no-store")
 	h.Set("Content-Length", strconv.Itoa(buf.Len()))
@@ -437,24 +428,6 @@ func fluidPicture(x *exposureHandler, w http.ResponseWriter, r *http.Request, ro
 	if r.Method == http.MethodGet {
 		_, _ = w.Write(buf.Bytes())
 	}
-}
-
-// fluidPicturePath reports whether rel names a picture a surface may show:
-// a relative path, already clean, with a picture's extension and no
-// dot-file or empty segment.
-func fluidPicturePath(rel string) bool {
-	if _, ok := fluidPictureTypes[strings.ToLower(path.Ext(rel))]; !ok {
-		return false
-	}
-	if strings.Contains(rel, "\\") || path.Clean("/"+rel) != "/"+rel {
-		return false
-	}
-	for _, seg := range strings.Split(rel, "/") {
-		if seg == "" || strings.HasPrefix(seg, ".") {
-			return false
-		}
-	}
-	return true
 }
 
 // fluidPost takes the person's event or bound input from the surface's
