@@ -262,6 +262,10 @@ var layers = []layer{
 			"internal/erasure",
 			"internal/memory",
 			"internal/retention",
+			// A person's verified sign-in address, picked from the store's
+			// identity rows (RFC ID): the Git tool's commit author and the
+			// OIDC email claim share it.
+			"internal/useraddr",
 		},
 	},
 	{
