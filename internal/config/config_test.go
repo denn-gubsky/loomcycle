@@ -2192,6 +2192,32 @@ channels:
 	}
 }
 
+// TestSystemChannel_DocumentsReleasedNeedsNoPeriod (RFC IB §3.3): documents/released is
+// event-driven and system-published, so a declaration with publisher: system and no
+// period loads, and no agent can forge a release event.
+func TestSystemChannel_DocumentsReleasedNeedsNoPeriod(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "c.yaml")
+	if err := os.WriteFile(p, []byte(`
+defaults: { provider: anthropic, model: claude-sonnet-4-6 }
+agents:
+  default: { model: claude-sonnet-4-6 }
+channels:
+  documents/released:
+    publisher: system
+    scope: tenant
+    semantic: queue
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(p)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Channels["documents/released"].Publisher != "system" {
+		t.Errorf("publisher = %q, want system", cfg.Channels["documents/released"].Publisher)
+	}
+}
+
 // TestChannelScope_TenantLoadsFromYaml: a yaml channel may be tenant-scoped, the
 // scope the runtime publishes its tenant-scope events under (memory/subjects); an
 // unknown scope is still refused.

@@ -150,6 +150,7 @@
  *     listClientDefs(opts?): Promise<ClientDefListResponse>
  *     retireClientDef(name): Promise<ClientDefRetireResult>
  *     verifyClientDef(name, {contentSha256}?): Promise<ClientDefVerifyResult>
+ *     rotateClientDefSecret(name, {overlap}?): Promise<ClientDefSecretRotation> // confidential apps
  *     listClientDefNames(opts?): Promise<ClientDefNamesResponse> // GET /v1/_clientdef/names
  *
  *     // App sign-in (RFC FL) — also standalone as `new LoomcycleOAuth(...)`
@@ -954,6 +955,7 @@ export type {
   ClientDefListResponse,
   ClientDefVerifyResult,
   ClientDefRetireResult,
+  ClientDefSecretRotation,
   ClientDefNameSummary,
   ClientDefNamesResponse,
   DeviceLoginPrompt,

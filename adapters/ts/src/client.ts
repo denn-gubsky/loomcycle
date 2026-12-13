@@ -357,6 +357,7 @@ import type {
   ClientDefNamesResponse,
   ClientDefRecord,
   ClientDefRetireResult,
+  ClientDefSecretRotation,
   ClientDefVerifyResult,
   TokenProvider,
   DeviceLoginOptions,
@@ -4332,6 +4333,18 @@ export class LoomcycleClient {
    *  is not reusable. */
   async retireClientDef(name: string, opts?: { signal?: AbortSignal }): Promise<ClientDefRetireResult> {
     return (await this.clientDef({ op: "retire", name }, opts)) as ClientDefRetireResult;
+  }
+
+  /** Give a confidential app a new client secret (`op: "rotate_secret"`),
+   *  shown this once; the secrets it replaces keep working for `overlap`
+   *  (default 24h, at most 30d, "0s" ends them at once). */
+  async rotateClientDefSecret(
+    name: string,
+    opts?: { overlap?: string; signal?: AbortSignal },
+  ): Promise<ClientDefSecretRotation> {
+    const input: ClientDefInput = { op: "rotate_secret", name };
+    if (opts?.overlap !== undefined) input.overlap = opts.overlap;
+    return (await this.clientDef(input, signalOpts(opts))) as ClientDefSecretRotation;
   }
 
   /** Whether an app is deployed and, with `contentSha256`, whether it matches

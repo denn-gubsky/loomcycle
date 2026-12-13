@@ -172,6 +172,12 @@ type Document struct {
 	// an incomplete release is never listed. Nil in production.
 	afterReleaseBatch func() error
 
+	// afterReleaseRedactWrites, when set, runs once a release redaction has committed
+	// its recorded rows and statements, before it flags the releases and removes the
+	// content nothing uses; an error stops it there. A test cuts a redaction off with
+	// it to prove a re-run finishes what it left. Nil in production.
+	afterReleaseRedactWrites func() error
+
 	// onNodeStatsPlan, when set, runs each time a node statistics plan is built,
 	// with whether it is a series read's light plan. A test counts them to prove a
 	// with_summary call builds at most one, and a light one when that is enough.
@@ -409,6 +415,7 @@ const documentInputSchema = `{
 		"dry_run":     {"type": "boolean", "description": "copy_documents / move_documents: true (the default) checks the whole set and reports what would be copied or moved, refused and left behind, writing nothing; false does it."},
 		"note":        {"type": "string", "description": "take_release: a note kept on the release, at most 4000 characters."},
 		"purge":       {"type": "boolean", "description": "delete_document: remove the document at once instead of keeping it deleted for the retention window. The operator's, off-run only; refused inside a run."},
+		"purge_releases": {"type": "boolean", "description": "delete_document with purge: also redact the document from every document release of the scope (its recorded rows erased, each release flagged redacted) and count them. Without it a purge leaves the releases as they are."},
 		"dangling":    {"type": "string", "enum": ["refuse","drop"], "description": "move_documents: a relation between a moved document and one outside the set cannot cross scopes. refuse (the default) refuses the move and lists them; drop moves the set and deletes those relations with the source."},
 		"basis":       {"type": "array", "items": {"type": "string", "enum": ["sha256","title"]}, "description": "find_duplicates: how documents match — sha256 (the same text, whitespace aside) and/or title (the same title once copy markers are stripped, and the same kind of document). Omit for both."},
 		"propose":     {"type": "boolean", "description": "find_duplicates: false (the default) only reports the pairs; true files a duplicate_of proposal from each copy to its original, through propose_statement, skipping a pair that already has one in either direction. node_stats mode misfits: true files a subject proposal (method rule:centroid) from each misfit to the nearer concept, at most limit per call (default 20, at most 100), never one a reviewer rejected or one already proposed or live. node_stats mode split: true files each recurring group as a proposed concept (propose_entity) and each merge as a retire proposal of the smaller concept (propose_entity change=retire), at most limit per call (default 10, at most 50); every filing is inert until an operator accepts it. node_stats mode assign: true files a subject proposal (method rule:assign, confidence the margin) for each ranking whose margin clears its level's threshold, of a document placed under none of that level's concepts (compared or not), at most limit per call (default 20, at most 100), never one a reviewer rejected or one already proposed or live; nothing is made live."},
@@ -460,6 +467,10 @@ type docInput struct {
 	// Purge (delete_document): remove at once instead of marking the document
 	// deleted (RFC HW Q7, Q12). The operator's, off-run only.
 	Purge bool `json:"purge,omitempty"`
+	// PurgeReleases (delete_document with purge, RFC IB Q9): also redact the
+	// document from every release of the scope. Off by default: a release is the
+	// record the consumer asked to keep.
+	PurgeReleases bool `json:"purge_releases,omitempty"`
 	// Note (take_release, RFC IB): the caller's note on a release.
 	Note        string `json:"note,omitempty"`
 	Dangling    string `json:"dangling,omitempty"`
@@ -3414,6 +3425,10 @@ func (d *Document) deleteDocument(ctx context.Context, key sqlmem.ScopeKey, msco
 		return errPermission("delete_document: purge is the operator's, off-run only — not a member's and not an agent's inside a run",
 			"Delete without purge: the document is kept deleted for the retention window, then removed."), nil
 	}
+	if in.PurgeReleases && !in.Purge {
+		return errValidation("delete_document: purge_releases goes with purge: true",
+			"Pass purge: true with it, or leave it out: a delete that keeps the document restorable leaves its releases as they are."), nil
+	}
 	hard := in.Purge || hardRemoval(ctx)
 	docID, err := d.docIDFromInput(ctx, key, in)
 	if err != nil {
@@ -3429,6 +3444,17 @@ func (d *Document) deleteDocument(ctx context.Context, key sqlmem.ScopeKey, msco
 	refused, ontCheck := d.ontologyDeleteGuard(ctx, key, mscope, "delete_document", docID, "")
 	if refused != nil {
 		return *refused, nil
+	}
+	// The releases first (RFC IB Q9): redaction finds the rows by the document id
+	// alone, so one that fails part-way keeps the document, and the same call again
+	// redacts what is left and then deletes it.
+	var redacted *DocumentReleaseErasure
+	if in.PurgeReleases {
+		r, err := d.redactDocumentReleases(ctx, key, []string{docID}, false)
+		if err != nil {
+			return errFrom("delete_document: redact the document's releases: "+err.Error()+"; the document was not deleted, call again to finish", err), nil
+		}
+		redacted = &r
 	}
 	changed := ""
 	var recheck func(txnID string, ids []string) error
@@ -3461,6 +3487,9 @@ func (d *Document) deleteDocument(ctx context.Context, key sqlmem.ScopeKey, msco
 		slog.WarnContext(ctx, "delete_document: purge change feed", "document_id", docID, "err", perr)
 	}
 	out := map[string]any{"deleted": true, "document_id": docID, "n_chunks_deleted": n}
+	if redacted != nil {
+		out["release_rows_redacted"], out["releases_redacted"], out["release_statements_redacted"] = redacted.Rows, redacted.Releases, redacted.Statements
+	}
 	if isSubject {
 		if why := d.publishSubjectEvent(ctx, key, mscope, subjectEvent{
 			Op: "removed", NaturalKey: subject.NaturalKey, DocumentID: subject.DocumentID, RootChunkID: subject.RootChunkID,
