@@ -100,8 +100,9 @@ func snapshotList(one string, many []string) []string {
 	return out
 }
 
-func parseSnapshotRequest(in docInput) (snapshotRequest, *tools.Result) {
-	const op = "graph_snapshot"
+// parseSnapshotRequest reads graph_snapshot's arguments; op names the op in a
+// refusal, since release_snapshot (document_release_read.go) reads them too.
+func parseSnapshotRequest(op string, in docInput) (snapshotRequest, *tools.Result) {
 	fail := func(msg, fix string) (snapshotRequest, *tools.Result) {
 		r := errValidation(op+": "+msg, fix)
 		return snapshotRequest{}, &r
@@ -211,7 +212,7 @@ type snapshotChunk struct {
 
 func (d *Document) graphSnapshot(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, in docInput) (tools.Result, error) {
 	const op = "graph_snapshot"
-	req, refused := parseSnapshotRequest(in)
+	req, refused := parseSnapshotRequest(op, in)
 	if refused != nil {
 		return *refused, nil
 	}
@@ -599,6 +600,19 @@ func (d *Document) snapshotDocuments(ctx context.Context, key sqlmem.ScopeKey, m
 	if err != nil {
 		return nil, err
 	}
+	// Decoration: one unreadable root must not fail the page, as in
+	// documents_summary.
+	rootBody := func(id string) chunkBody {
+		body, _ := d.readBody(ctx, mscope, key, id)
+		return body
+	}
+	return snapshotDocumentSection(docs, names, rootBody, types, statuses, withScheme), nil
+}
+
+// snapshotDocumentSection lays out the documents section from the page's documents,
+// their Path names and a reader of each root's body (for the colour). The live scope
+// and a release (release_snapshot) both build it here.
+func snapshotDocumentSection(docs []snapshotDoc, names map[string][]string, rootBody func(id string) chunkBody, types, statuses *snapshotCodes, withScheme bool) map[string]any {
 	n := len(docs)
 	ids, titles, roots := make([]string, n), make([]string, n), make([]string, n)
 	typeCode, statusCode := make([]int, n), make([]int, n)
@@ -619,10 +633,7 @@ func (d *Document) snapshotDocuments(ctx context.Context, key sqlmem.ScopeKey, m
 		})
 		paths[i] = p
 		if doc.root != "" {
-			// Decoration: one unreadable root must not fail the page, as in
-			// documents_summary.
-			body, _ := d.readBody(ctx, mscope, key, doc.root)
-			enabled, scheme := docColorMeta(body)
+			enabled, scheme := docColorMeta(rootBody(doc.root))
 			colorEnabled[i] = enabled
 			if len(scheme) > 0 {
 				colorScheme[i] = scheme
@@ -637,7 +648,7 @@ func (d *Document) snapshotDocuments(ctx context.Context, key sqlmem.ScopeKey, m
 	if withScheme {
 		sec["color_scheme"] = colorScheme
 	}
-	return sec, nil
+	return sec
 }
 
 // snapshotChunkSection lays the page's chunks out document by document, each

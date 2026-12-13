@@ -2465,24 +2465,31 @@ func (d *Document) exportEdgeLines(ctx context.Context, key sqlmem.ScopeKey, doc
 			}
 			from = "@" + nk
 		}
-		line := from + " -> " + s.ToID + " [" + s.Kind + "]"
-		env := mdEdgeEnvelope{Confidence: s.Confidence, ValidAt: s.ValidAt, InvalidAt: s.InvalidAt, Attributes: s.Attributes}
-		if s.Status != edgeStatusAsserted {
-			env.Status = s.Status
-		}
-		for _, e := range ev[s.ID] {
-			env.Evidence = append(env.Evidence, edgeEvidenceIn{
-				ChunkID: e.ChunkID, SessionID: e.SessionID, EventSeq: e.EventSeq,
-				Scope: e.Scope, NaturalKey: e.NaturalKey, Quote: e.Quote,
-			})
-		}
-		if env.Status != "" || env.Confidence != nil || env.ValidAt != nil || env.InvalidAt != nil || len(env.Attributes) > 0 || len(env.Evidence) > 0 {
-			b, _ := json.Marshal(env)
-			line += " " + string(b)
-		}
-		lines = append(lines, line)
+		lines = append(lines, exportEdgeLine(from, s, ev[s.ID]))
 	}
 	return lines, nil
+}
+
+// exportEdgeLine is one line of export_md's edges trailer: `from -> to [kind]`, then
+// the statement's envelope as JSON when it carries anything. A release's export
+// (document_release_read.go) writes its recorded statements through it too.
+func exportEdgeLine(from string, s statementRow, ev []edgeEvidenceRow) string {
+	line := from + " -> " + s.ToID + " [" + s.Kind + "]"
+	env := mdEdgeEnvelope{Confidence: s.Confidence, ValidAt: s.ValidAt, InvalidAt: s.InvalidAt, Attributes: s.Attributes}
+	if s.Status != edgeStatusAsserted {
+		env.Status = s.Status
+	}
+	for _, e := range ev {
+		env.Evidence = append(env.Evidence, edgeEvidenceIn{
+			ChunkID: e.ChunkID, SessionID: e.SessionID, EventSeq: e.EventSeq,
+			Scope: e.Scope, NaturalKey: e.NaturalKey, Quote: e.Quote,
+		})
+	}
+	if env.Status != "" || env.Confidence != nil || env.ValidAt != nil || env.InvalidAt != nil || len(env.Attributes) > 0 || len(env.Evidence) > 0 {
+		b, _ := json.Marshal(env)
+		line += " " + string(b)
+	}
+	return line
 }
 
 // importEdges writes the trailer's statements into the imported document and
