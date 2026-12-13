@@ -18,6 +18,10 @@ you bind from a run. Every `sync` checks again that this subject may still
 next sync. Binding asks the access-control verb `sync` on the document beside
 `write`.
 
+Inside a run, binding also needs the agent's `document_sync` grant to list the
+binding's direction (`both` needs `pull` and `push`). Unset grants none. An
+off-run caller needs no grant.
+
 ## Arguments
 
 - `source` (required) — the configured document source's name, e.g.
@@ -48,6 +52,9 @@ to the binding and remove the field.
 
 ## Errors
 
+- `set_remote: this run's agent holds no document_sync grant for direction
+  "..."` — ask an operator to add the direction to the agent's
+  `document_sync`, or bind off-run.
 - `set_remote: unknown document source "..."` — no source by that name is
   configured. Ask the operator; retrying with the same name is pointless.
 - `set_remote: missing required field: remote_ref ...`.

@@ -2116,6 +2116,10 @@ export interface RunSpec {
      *  the child's own `git_remote` was narrowed to, and is narrowed to again
      *  on resume. Absent: the parent had none. */
     git_remote?: Array<'fetch' | 'push'>;
+    /** The parent run's Document sync grant at spawn (RFC IC): the
+     *  directions the child's own `document_sync` was narrowed to, and is
+     *  narrowed to again on resume. Absent: the parent had none. */
+    document_sync?: Array<'pull' | 'push'>;
     /** The parent run's outbound webhook grant at spawn (RFC HX): the names
      *  the child's own `webhooks` was narrowed to, and is narrowed to again
      *  on resume. Absent: the parent had none. */
@@ -7896,6 +7900,13 @@ export interface AgentDefOverlay {
    *  Held to the author's own grant; a sub-agent may perform an operation
    *  only when its parent run also may. */
   git_remote?: Array<'fetch' | 'push'>;
+  /** The directions a run of this agent may bind a document to an outside
+   *  copy and sync it in (RFC IC): Document `set_remote`, `sync` and
+   *  `unbind`, asked against the binding's direction (`both` needs both).
+   *  Unset or `[]` = none from a run; off-run callers need no grant. Held to
+   *  the author's own grant; a sub-agent holds a direction only when its
+   *  parent run also does. */
+  document_sync?: Array<'pull' | 'push'>;
   /** The outbound webhooks the agent's runs may call through the `Webhook`
    *  tool (RFC HX): exact names, no patterns. Absent or empty: none. */
   webhooks?: string[];

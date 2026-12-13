@@ -170,6 +170,9 @@ type Agent struct {
 	// config.AgentDef.GitRemote, RFC FB). Authority, not content: not part
 	// of the content hash.
 	GitRemote []string
+	// DocumentSync is the Document sync grant (see
+	// config.AgentDef.DocumentSync, RFC IC). Authority, not content.
+	DocumentSync []string
 	// Workspace is the workspace grant (see config.AgentDef.Workspace, RFC
 	// GW). nil grants nothing. Authority, not content: not part of the
 	// content hash.
@@ -579,6 +582,7 @@ type frontmatter struct {
 	ToolModes             map[string]string          `yaml:"tool_modes"`
 	ShellCredentials      yaml.Node                  `yaml:"shell_credentials"` // removed (RFC GW P15): presence only
 	GitRemote             []string                   `yaml:"git_remote"`
+	DocumentSync          []string                   `yaml:"document_sync"`
 	Workspace             *AgentWorkspace            `yaml:"workspace"`
 	Webhooks              []string                   `yaml:"webhooks"`
 	StatementMethods      []string                   `yaml:"statement_methods"`
@@ -677,6 +681,7 @@ func parseAgent(raw []byte) (*Agent, error) {
 		a.RemovedFields = []string{"shell_credentials"}
 	}
 	a.GitRemote = fm.GitRemote
+	a.DocumentSync = fm.DocumentSync
 	a.Workspace = fm.Workspace
 	a.Webhooks = fm.Webhooks
 	a.StatementMethods = fm.StatementMethods

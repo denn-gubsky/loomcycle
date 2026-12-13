@@ -137,7 +137,10 @@ var agentDefOverridability = map[string]overridability{
 	// The Git tool's network grant (RFC FB): authority over what leaves the
 	// host, like the key and credential grants above. A sub-agent's narrowing
 	// is the spawn invariant, not an override.
-	"GitRemote":        notOverridable,
+	"GitRemote": notOverridable,
+	// The Document sync grant (RFC IC): a push writes to someone else's
+	// system, so a run cannot set it, as for git_remote.
+	"DocumentSync":     notOverridable,
 	"Webhooks":         notOverridable,
 	"Channels":         notOverridable,
 	"MemoryRoots":      notOverridable,

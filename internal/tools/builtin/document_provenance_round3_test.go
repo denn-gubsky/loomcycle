@@ -18,7 +18,7 @@ func TestSyncPull_ARunPullsAPeersRememberedFact(t *testing.T) {
 		localDoc, pd, pctx, remoteDoc := carryPair(t, d, ctx)
 		upsertKeyed(t, pd, operatorCtx(pctx), remoteDoc, "memory/operator/ada-takes-tea", "Ada takes tea.")
 		upsertKeyed(t, pd, pctx, remoteDoc, "nkB", "b")
-		out, r := docExec(t, d, tenantRunCtx(ctx), fmt.Sprintf(`{"op":"sync","id":%q}`, localDoc))
+		out, r := docExec(t, d, withDocSyncGrant(tenantRunCtx(ctx)), fmt.Sprintf(`{"op":"sync","id":%q}`, localDoc))
 		if r.IsError {
 			t.Fatalf("a run's pull of a peer's remembered fact failed: %s", r.Text)
 		}

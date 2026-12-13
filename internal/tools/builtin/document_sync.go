@@ -94,6 +94,9 @@ func (d *Document) setRemote(ctx context.Context, key sqlmem.ScopeKey, mscope st
 	if rule != syncConflictLocal && rule != syncConflictRemote && rule != syncConflictHold {
 		return errValidation(fmt.Sprintf("set_remote: conflict_rule must be \"local\" (default), \"remote\" or \"hold\", got %q", rule), ""), nil
 	}
+	if r := syncGrantRefusal(ctx, "set_remote", direction); r != nil {
+		return *r, nil
+	}
 	docID, err := d.docIDFromInput(ctx, key, in)
 	if err != nil {
 		return errNotFound("set_remote: "+err.Error(), "Pass the local document's id or path; find it with op=query_documents."), nil
@@ -130,8 +133,19 @@ func (d *Document) syncDocument(ctx context.Context, key sqlmem.ScopeKey, mscope
 	if r := d.schemeDocumentPeerRefusal(ctx, key, "sync", in); r != nil {
 		return *r, nil
 	}
-	// Who the sync acts as is asked before the remote is reached (Q11).
-	check := func(sb syncBinding) *tools.Result { return d.recheckBindingSubject(ctx, key, "sync", sb) }
+	// The run's sync grant and who the sync acts as are asked before the
+	// remote is reached (Q8, Q11). The grant covers the direction this sync
+	// runs in: the one passed, else the binding's.
+	check := func(sb syncBinding) *tools.Result {
+		runs := direction
+		if runs == "" {
+			runs = sb.Direction
+		}
+		if r := syncGrantRefusal(ctx, "sync", runs); r != nil {
+			return r
+		}
+		return d.recheckBindingSubject(ctx, key, "sync", sb)
+	}
 	b, errRes := d.resolveRemoteBinding(ctx, key, mscope, in, "sync", check)
 	if errRes != nil {
 		return *errRes, nil

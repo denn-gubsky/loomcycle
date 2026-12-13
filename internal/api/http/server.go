@@ -2631,6 +2631,12 @@ func releasePolicyForAgent(def config.AgentDef) tools.ReleasePolicyValue {
 	return tools.ReleasePolicyValue{Scopes: tools.EffectiveReleaseScopes(def.ReleaseScopes)}
 }
 
+// documentSyncPolicyForAgent is the Document sync grant of a run with no
+// parent: its agent's own document_sync (no default — unset grants none).
+func documentSyncPolicyForAgent(def config.AgentDef) tools.DocumentSyncPolicyValue {
+	return tools.DocumentSyncFor(def.DocumentSync)
+}
+
 // subAgentCryptoPolicy is a spawned child's Crypto grant: its own definition's
 // scopes narrowed to those its parent's run holds. Never wider than either.
 func subAgentCryptoPolicy(parent tools.CryptoPolicyValue, def config.AgentDef) tools.CryptoPolicyValue {

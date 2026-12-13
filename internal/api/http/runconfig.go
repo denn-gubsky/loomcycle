@@ -666,6 +666,10 @@ type spawnRecord struct {
 	// a record written before the field means, since no run had a Git network
 	// grant before it existed.
 	GitRemote []string `json:"git_remote,omitempty"`
+	// DocumentSync is the parent run's Document sync grant at spawn (RFC IC),
+	// as GitRemote is for the Git network. Absent means the parent held none,
+	// which is also what a record written before the field means.
+	DocumentSync []string `json:"document_sync,omitempty"`
 	// Workspace is the parent run's workspace grant at spawn (RFC GW): what
 	// the child's own workspace was narrowed to. A resume narrows again
 	// against it. Absent means the parent had none, which is also what a

@@ -408,6 +408,21 @@ func (d *Document) recheckBindingSubject(ctx context.Context, key sqlmem.ScopeKe
 	return nil
 }
 
+// syncGrantRefusal is the Document sync grant inside a run (RFC IC 3.8, ruling
+// Q8): the agent's document_sync must cover the binding's direction ("both"
+// needs pull and push), whatever the run may write. It is asked by set_remote,
+// sync and unbind before the remote is reached and before anything is
+// written. Off-run (an operator, an MCP or HTTP caller) nothing is asked here;
+// the document's own sync and write checks still are.
+func syncGrantRefusal(ctx context.Context, op, direction string) *tools.Result {
+	if tools.IsOffRunPlane(ctx) || tools.PolicyOf(ctx).DocumentSync.AllowsDirection(direction) {
+		return nil
+	}
+	r := errPermission(fmt.Sprintf("%s: this run's agent holds no document_sync grant for direction %q", op, direction),
+		"An operator grants it with the agent's document_sync (pull, push, or both), or binds and syncs the document off-run.")
+	return &r
+}
+
 // recordSync stores how a sync went on the binding, turning a legacy binding
 // into a row. A failure to record is logged by the caller's answer staying as
 // it was: the sync itself stands.
@@ -528,6 +543,10 @@ func (d *Document) unbind(ctx context.Context, key sqlmem.ScopeKey, mscope store
 	}
 	if !ok {
 		return okJSON(map[string]any{"document_id": docID, "unbound": false})
+	}
+	// A run ends only a binding of a direction it could have made.
+	if r := syncGrantRefusal(ctx, "unbind", b.Direction); r != nil {
+		return *r, nil
 	}
 	if err := d.withSqlTxn(ctx, key, func(txnID string) error { return d.dropBindingTxn(ctx, txnID, docID) }); err != nil {
 		return errFrom("unbind: "+err.Error(), err), nil

@@ -100,6 +100,7 @@ func (a *AgentDef) checkCapabilityCeiling(ctx context.Context, name string, def 
 		func() error { return ceilRelease(ctx, def, base, held) },
 		func() error { return ceilToolModes(ctx, def, base, held) },
 		func() error { return ceilGitRemote(ctx, def, base, held) },
+		func() error { return ceilDocumentSync(ctx, def, base, held) },
 		func() error { return ceilWorkspace(ctx, def, base, held) },
 		func() error { return ceilWebhooks(ctx, def, base, held) },
 		func() error { return ceilStatementMethods(ctx, def, base) },
@@ -501,6 +502,23 @@ func ceilGitRemote(ctx context.Context, def mergedDef, base *mergedDef, held str
 		ceiling = scopeUnion(ceiling, tools.GitRemoteFor(base.GitRemote).Ops())
 	}
 	return subsetCeiling("git_remote", def.GitRemote, false, held, ceiling)
+}
+
+// ---- document sync ----
+
+// ceilDocumentSync holds document_sync to the directions the author's own run
+// may bind and sync in (RFC IC Q8), as ceilGitRemote holds git_remote: unset
+// and [] are within every ceiling, and each direction listed must be one the
+// author's run holds or the forked version already had.
+func ceilDocumentSync(ctx context.Context, def mergedDef, base *mergedDef, held string) error {
+	if len(def.DocumentSync) == 0 {
+		return nil
+	}
+	ceiling := tools.PolicyOf(ctx).DocumentSync.Directions()
+	if base != nil {
+		ceiling = scopeUnion(ceiling, tools.DocumentSyncFor(base.DocumentSync).Directions())
+	}
+	return subsetCeiling("document_sync", def.DocumentSync, false, held, ceiling)
 }
 
 // ---- webhooks ----

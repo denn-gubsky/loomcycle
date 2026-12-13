@@ -332,6 +332,9 @@ export const agentDefRegistry: DefRegistry = {
     { key: "git_remote", label: "Git network", group: "capabilities", type: "string-list",
       hint: "Which network operations the agent's Git tool may perform: fetch (clone, fetch, pull, ls_remote), and push alongside fetch. A sub-agent may do only what its parent also may.",
       placeholder: "fetch", unsetMeans: "none — local repositories only" },
+    { key: "document_sync", label: "Document sync", group: "capabilities", type: "string-list",
+      hint: "Which directions (pull, push) the agent may bind a document to an outside copy and sync it in (Document set_remote, sync and unbind). A binding of both needs both. A sub-agent holds only what its parent also holds.",
+      placeholder: "pull", unsetMeans: "none — the agent binds and syncs no document" },
     // The grant's keys, one control each, so a single switch (link, expose)
     // can be turned on without writing JSON. Any key the server does not know
     // is refused there; a drift test pins these to config.AgentWorkspace.

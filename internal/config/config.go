@@ -2472,6 +2472,21 @@ type AgentDef struct {
 	// content_sha256.
 	GitRemote []string `yaml:"git_remote"`
 
+	// DocumentSync says in which directions a run of this agent may bind a
+	// document to an outside copy and sync it (RFC IC 3.8, ruling Q8):
+	// "pull" and "push". It is asked on Document set_remote, sync and unbind
+	// before the remote is reached: the binding's direction must be listed
+	// ("both" needs both). A push writes to someone else's system, so this is
+	// DEFAULT-DENY: absent and `[]` both mean none from a run, whatever the run
+	// may write. An off-run caller (operator, MCP) needs no grant; the
+	// document's sync and write checks still apply. It is separate from
+	// git_remote, which keeps governing the Git tool.
+	//
+	// A sub-agent holds a direction only when both it and its parent run hold
+	// it. Not per-run overridable. Authority, not content: not part of
+	// content_sha256.
+	DocumentSync []string `yaml:"document_sync"`
+
 	// Workspace is the agent's workspace grant (RFC GW): which operations it
 	// may perform in a workspace, whether it may open its own, and the least
 	// isolating engine it accepts. nil grants nothing. A sub-agent holds what
@@ -6788,6 +6803,7 @@ func agentFromDiscovered(d *agents.Agent) AgentDef {
 		ReleaseScopes:    d.ReleaseScopes,
 		ToolModes:        d.ToolModes,
 		GitRemote:        d.GitRemote,
+		DocumentSync:     d.DocumentSync,
 		Workspace:        workspaceFromDiscovered(d.Workspace),
 		Webhooks:         d.Webhooks,
 		StatementMethods: d.StatementMethods,
@@ -7045,6 +7061,9 @@ func mergeAgentDef(base, override AgentDef) AgentDef {
 	}
 	if override.GitRemote != nil {
 		out.GitRemote = override.GitRemote
+	}
+	if override.DocumentSync != nil {
+		out.DocumentSync = override.DocumentSync
 	}
 	if override.Workspace != nil {
 		out.Workspace = override.Workspace.Clone()
@@ -7349,7 +7368,7 @@ func looksLikeAnOverrideOnly(a AgentDef) bool {
 	}
 	return len(a.MemoryScopes) > 0 || len(a.SqlScopes) > 0 || len(a.HistoryScope) > 0 ||
 		len(a.Volumes) > 0 || len(a.EvaluationScopes) > 0 || len(a.CryptoScopes) > 0 || len(a.RestoreScopes) > 0 || len(a.ReleaseScopes) > 0 ||
-		len(a.GitRemote) > 0 || a.Workspace.Grants() || len(a.StatementMethods) > 0 ||
+		len(a.GitRemote) > 0 || len(a.DocumentSync) > 0 || a.Workspace.Grants() || len(a.StatementMethods) > 0 ||
 		len(a.Webhooks) > 0
 }
 
@@ -7581,6 +7600,24 @@ func ValidateGitRemote(ops []string) error {
 	}
 	if seen["push"] && !seen["fetch"] {
 		return fmt.Errorf("git_remote: push needs fetch too (a push starts from what was fetched); write [fetch, push]")
+	}
+	return nil
+}
+
+// ValidateDocumentSync refuses a document_sync list (RFC IC Q8) holding a
+// value other than "pull" or "push", or a duplicate. As ValidateGitRemote, one
+// function for every place a definition is authored. Push does not need pull:
+// a push-only binding reads nothing from the remote.
+func ValidateDocumentSync(dirs []string) error {
+	seen := map[string]bool{}
+	for i, d := range dirs {
+		if d != "pull" && d != "push" {
+			return fmt.Errorf("document_sync[%d]: unknown direction %q (want pull, push, or both of them)", i, d)
+		}
+		if seen[d] {
+			return fmt.Errorf("document_sync[%d]: %q is listed twice", i, d)
+		}
+		seen[d] = true
 	}
 	return nil
 }

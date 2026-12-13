@@ -332,6 +332,7 @@ func TestAgent_DriftDetection(t *testing.T) {
 		"release_scopes":           true, // RFC IB document release grant (authority, not hashed)
 		"tool_modes":               true, // read-only tool grant, RFC GL (authority, not hashed)
 		"git_remote":               true, // RFC FB Git tool network grant (authority, not hashed)
+		"document_sync":            true, // RFC IC Document sync grant (authority, not hashed)
 		"webhooks":                 true, // RFC HX D7 outbound webhook grant (authority, not hashed)
 		"workspace":                true, // RFC GW workspace grant (authority, not hashed)
 		"statement_methods":        true, // relation methods a code-js agent may stamp (authority, not hashed)

@@ -66,6 +66,7 @@ func CheckRegisteredAgent(ctx context.Context, cfg *config.Config, st store.Stor
 		ReleaseScopes:    req.ReleaseScopes,
 		ToolModes:        req.ToolModes,
 		GitRemote:        req.GitRemote,
+		DocumentSync:     req.DocumentSync,
 		Workspace:        req.Workspace,
 		StatementMethods: req.StatementMethods,
 	}, nil)

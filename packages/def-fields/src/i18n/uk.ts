@@ -494,6 +494,11 @@ export const registry: Catalog = {
     "Які мережеві операції може виконувати інструмент Git агента: fetch (clone, fetch, pull, ls_remote) і push разом із fetch. Субагент може робити лише те, що може й батьківський агент.",
   "agentdef.git_remote.placeholder": "fetch",
   "agentdef.git_remote.unsetMeans": "немає — лише локальні репозиторії",
+  "agentdef.document_sync.label": "Синхронізація документів",
+  "agentdef.document_sync.hint":
+    "У яких напрямках (pull, push) агент може прив'язувати документ до зовнішньої копії та синхронізувати його (Document set_remote, sync і unbind). Для прив'язки both потрібні обидва. Субагент має лише те, що має і його батьківський агент.",
+  "agentdef.document_sync.placeholder": "pull",
+  "agentdef.document_sync.unsetMeans": "немає — агент не прив'язує й не синхронізує документів",
   "agentdef.workspace.label": "Робочий простір",
   "agentdef.workspace.hint":
     "Дозвіл агента на робочий простір. Субагент має лише те, що має й батьківський агент.",

@@ -55,6 +55,8 @@ import (
 //	ceilRelease              operator-grade: unset only (as ceilRestore: no
 //	                         plane stamps a member's release grant)
 //	ceilGitRemote            operator-grade: unset only
+//	ceilDocumentSync         operator-grade: unset only (no plane stamps a
+//	                         member's sync grant; off-run it needs none)
 //	ceilWorkspace            operator-grade: unset only (no workspace rule yet)
 //	ceilWebhooks             operator-grade: unset only (no webhook rule yet)
 //	ceilStatementMethods     operator-grade: unset only
@@ -89,6 +91,7 @@ var memberCeilingClass = map[string]string{
 	"ceilRestore":             "operator-grade",
 	"ceilRelease":             "operator-grade",
 	"ceilGitRemote":           "operator-grade",
+	"ceilDocumentSync":        "operator-grade",
 	"ceilWorkspace":           "operator-grade",
 	"ceilWebhooks":            "operator-grade",
 	"ceilStatementMethods":    "operator-grade",
@@ -164,6 +167,7 @@ func (a *AgentDef) memberCeilingCtx(ctx context.Context, def mergedDef) context.
 		rp.StatementMethods = nil
 		rp.Spawn = nil // a member is not bounded: it may narrow freely (RFC HV §4)
 		rp.GitRemote = tools.GitRemotePolicyValue{}
+		rp.DocumentSync = tools.DocumentSyncPolicyValue{}
 		rp.Workspace = tools.WorkspacePolicyValue{}
 		rp.Webhooks = tools.WebhookGrant{}
 		rp.AgentDef = tools.AgentDefPolicyValue{}

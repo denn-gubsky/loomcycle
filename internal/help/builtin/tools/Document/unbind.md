@@ -8,7 +8,9 @@ is removed. The document's content is unchanged, and the remote is never
 contacted or changed.
 
 It asks the access-control verbs `sync` and `write` on the document. A run
-whose tool mode is `no_delete` may not call it.
+whose tool mode is `no_delete` may not call it, and a run ends only a binding
+whose direction its agent's `document_sync` grant lists (`both` needs `pull`
+and `push`).
 
 ## Arguments
 

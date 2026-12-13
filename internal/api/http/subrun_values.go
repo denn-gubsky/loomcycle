@@ -205,6 +205,7 @@ func (s *Server) decideSubRunPolicy(ctx context.Context, name string, def config
 		Crypto:       cryptoPolicyForAgent(def),
 		Restore:      restorePolicyForAgent(def),
 		Release:      releasePolicyForAgent(def),
+		DocumentSync: documentSyncPolicyForAgent(def),
 		Compaction:   def.Compaction,
 		Context:      def.Context,
 		FanoutCap:    def.MaxConcurrentChildren,
@@ -240,6 +241,7 @@ func recordInheritedPolicy(ctx context.Context, subRunCfg *runConfigRecord, pare
 	subRunCfg.Spawn.ReleaseScopes = parentPolicy.Release.Scopes
 	subRunCfg.Spawn.ToolModes = parentPolicy.ToolModes
 	subRunCfg.Spawn.GitRemote = parentPolicy.GitRemote.Ops()
+	subRunCfg.Spawn.DocumentSync = parentPolicy.DocumentSync.Directions()
 	subRunCfg.Spawn.Workspace = parentPolicy.Workspace.Grant()
 	subRunCfg.Spawn.Webhooks = parentPolicy.Webhooks.Names
 	// The offer the child passes on to its own children is its parent's
