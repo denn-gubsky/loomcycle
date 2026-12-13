@@ -13,6 +13,14 @@ const RefPrefix = "@"
 // declared channels.
 const RuntimeChannel = "_runtime"
 
+// SurfaceErrorChannel holds a workspace's FluidUI surface's last render
+// error (RFC IE §4.6): one message, the runtime's, which Surface op=state
+// reads as last_error. Like RuntimeChannel it starts with '_', so no
+// declaration may name it; unlike it, no agent or application reads it by
+// name (ParseRef and Split refuse it): it is the runtime's record, kept in
+// the store under the workspace's prefix so it goes with the workspace.
+const SurfaceErrorChannel = "_surface_error"
+
 // MaxChannelNameLen bounds a declared channel's name.
 const MaxChannelNameLen = 32
 

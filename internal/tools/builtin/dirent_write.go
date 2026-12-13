@@ -64,12 +64,18 @@ func createDirent(ctx context.Context, st store.Store, row store.DirentRow) (sto
 	if err := annotationNameErr(ctx, row.Scope, row.ParentPath+row.Name); err != nil {
 		return store.DirentRow{}, err
 	}
+	if err := taxonomyMountWriteErr(row.Scope, row.ParentPath+row.Name); err != nil {
+		return store.DirentRow{}, err
+	}
 	return st.DirentCreate(ctx, row)
 }
 
 // deleteDirent removes one name.
 func deleteDirent(ctx context.Context, st store.Store, tenantID, scope, scopeID, parent, name string) (bool, error) {
 	if err := reservedDirentErr(ctx, scope, parent+name); err != nil {
+		return false, err
+	}
+	if err := taxonomyMountWriteErr(scope, parent+name); err != nil {
 		return false, err
 	}
 	return st.DirentDelete(ctx, tenantID, scope, scopeID, parent, name)
@@ -84,6 +90,9 @@ func deleteDirentsUnder(ctx context.Context, st store.Store, tenantID, scope, sc
 	if err := reservedDirentErr(ctx, scope, dir); err != nil {
 		return 0, err
 	}
+	if err := taxonomyMountWriteErr(scope, dir); err != nil {
+		return 0, err
+	}
 	return st.DirentDeleteUnder(ctx, tenantID, scope, scopeID, prefix)
 }
 
@@ -93,6 +102,9 @@ func moveDirent(ctx context.Context, st store.Store, tenantID, scope, scopeID, f
 		return false, err
 	}
 	if err := annotationNameErr(ctx, scope, fromParent+fromName, toParent+toName); err != nil {
+		return false, err
+	}
+	if err := taxonomyMountWriteErr(scope, fromParent+fromName, toParent+toName); err != nil {
 		return false, err
 	}
 	return st.DirentMove(ctx, tenantID, scope, scopeID, fromParent, fromName, toParent, toName)

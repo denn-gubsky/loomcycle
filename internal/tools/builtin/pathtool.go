@@ -37,6 +37,9 @@ type Path struct {
 	// the documents' metadata (RFC HA). Nil, or a scope whose documents cannot
 	// be queried, leaves counts out and refuses the filters.
 	Documents PathDocumentSource
+	// Taxonomies, when set, serves the read-only taxonomy mount /taxonomies of the
+	// tenant tree (RFC HU P2). Nil in a deployment without SQL Memory: no mount.
+	Taxonomies PathTaxonomySource
 	// listingBudget overrides lsListingBudget when positive (tests only).
 	listingBudget int
 }
@@ -75,7 +78,8 @@ func (p *Path) Description() string {
 		"Takes `op` and `path`; paths are scoped (agent / user / tenant, default agent) and tenant-isolated, segments are [a-zA-Z0-9._-] and \"..\" is refused. " +
 		"Use this to BROWSE or reorganise — to see what exists under /docs, or to rename something without touching its content. " +
 		"Do NOT use it to read or write the content behind a name: resolve the path, then use the Document tool for a document, Memory for a memory entry, or Read/Write for a file on a volume. " +
-		"`rm` removes the NAME, not the thing it points at, so a document unlinked from the tree still exists and is still reachable by id." +
+		"`rm` removes the NAME, not the thing it points at, so a document unlinked from the tree still exists and is still reachable by id. " +
+		"In the tenant scope /taxonomies is a read-only mount: each taxonomy of the ontology as folders of its concepts, holding the documents placed on them; walk it with ls and resolve like any folder. " +
 		"When you mention a document in your answer, link it as [title](loom:doc/<document_id>) with the document_id this tool resolved, adding ?scope=tenant or ?scope=agent when it is not in the user scope (help topic Document/citing)."
 }
 
@@ -266,6 +270,9 @@ type pathEntry struct {
 	// Matched marks, in a filtered listing, a document entry that matches the
 	// filters itself; one kept only for what is below it does not carry it.
 	Matched bool `json:"matched,omitempty"`
+	// Taxonomy marks an entry of the taxonomy mount (RFC HU P2): the scheme, concept
+	// or document it stands for.
+	Taxonomy *pathTaxonomy `json:"taxonomy,omitempty"`
 }
 
 func (p *Path) resolve(ctx context.Context, tenantID, scope, scopeID string, in pathInput) (tools.Result, error) {
@@ -277,10 +284,16 @@ func (p *Path) resolve(ctx context.Context, tenantID, scope, scopeID string, in 
 	if isRoot {
 		return jsonResult(map[string]any{"kind": "directory", "full_path": "/"})
 	}
+	if scope == "tenant" && inTaxonomyMount(canonical) {
+		return p.resolveInMount(ctx, "resolve", scope, scopeID, canonical)
+	}
 	row, err := p.Store.DirentGet(ctx, tenantID, scope, scopeID, parent, name)
 	if err != nil {
 		var nf *store.ErrNotFound
 		if asNotFound(err, &nf) {
+			if scope == "tenant" && canonical == taxonomiesPath && p.mountShown(ctx) {
+				return jsonResult(map[string]any{"kind": "directory", "full_path": canonical, "mount": "taxonomies"})
+			}
 			return errNotFound("no such path: "+canonical, "List the parent directory with op=ls to find the right path."), nil
 		}
 		return errFrom("resolve: "+err.Error(), err), nil
@@ -300,6 +313,9 @@ func (p *Path) ls(ctx context.Context, tenantID, scope, scopeID string, in pathI
 	if r := validateListing(in); r != nil {
 		return *r, nil
 	}
+	if scope == "tenant" && inTaxonomyMount(canonical) {
+		return p.lsInMount(ctx, scope, scopeID, canonical, in)
+	}
 
 	// Recursive ls returns every descendant dirent, flat (full paths).
 	if in.Recursive {
@@ -310,6 +326,11 @@ func (p *Path) ls(ctx context.Context, tenantID, scope, scopeID string, in pathI
 		entries := make([]pathEntry, 0, len(rows))
 		for _, r := range rows {
 			if in.KindFilter != "" && r.Kind != in.KindFilter {
+				continue
+			}
+			// A name in the taxonomy mount is hidden by it; the mount itself is listed
+			// one level at a time.
+			if scope == "tenant" && inTaxonomyMount(r.ParentPath+r.Name) {
 				continue
 			}
 			entries = append(entries, pathEntry{Name: r.Name, Kind: r.Kind, FullPath: r.ParentPath + r.Name, ResourceRef: r.ResourceRef})
@@ -366,6 +387,11 @@ func (p *Path) ls(ctx context.Context, tenantID, scope, scopeID string, in pathI
 				continue
 			}
 			entries = append(entries, pathEntry{Name: name, Kind: "directory", FullPath: prefix + name})
+		}
+	}
+	if scope == "tenant" {
+		if entries, err = p.mountTopEntries(ctx, canonical, entries, in); err != nil {
+			return mountFailure("ls", canonical, err), nil
 		}
 	}
 	acl := newPathACL(ctx, scope, scopeID)
@@ -492,10 +518,16 @@ func (p *Path) stat(ctx context.Context, tenantID, scope, scopeID string, in pat
 	if isRoot {
 		return jsonResult(map[string]any{"kind": "directory", "full_path": "/", "scope": scope})
 	}
+	if scope == "tenant" && inTaxonomyMount(canonical) {
+		return p.resolveInMount(ctx, "stat", scope, scopeID, canonical)
+	}
 	row, err := p.Store.DirentGet(ctx, tenantID, scope, scopeID, parent, name)
 	if err != nil {
 		var nf *store.ErrNotFound
 		if asNotFound(err, &nf) {
+			if scope == "tenant" && canonical == taxonomiesPath && p.mountShown(ctx) {
+				return jsonResult(map[string]any{"kind": "directory", "full_path": canonical, "scope": scope, "mount": "taxonomies"})
+			}
 			return errNotFound("no such path: "+canonical, "List the parent directory with op=ls to find the right path."), nil
 		}
 		return errFrom("stat: "+err.Error(), err), nil
@@ -565,6 +597,9 @@ func (p *Path) mkdir(ctx context.Context, tenantID, scope, scopeID string, in pa
 	if isRoot {
 		return errValidation("cannot mkdir the root path (it always exists)", ""), nil
 	}
+	if r := taxonomyMountRefusal("mkdir", scope, canonical); r != nil {
+		return *r, nil
+	}
 	if r := newPathACL(ctx, scope, scopeID).allows(ctx, "mkdir", "directory", canonical, nil, "write"); r != nil {
 		return *r, nil
 	}
@@ -622,6 +657,9 @@ func (p *Path) mv(ctx context.Context, tenantID, scope, scopeID string, in pathI
 	if fromC == toC {
 		return errValidation("source and destination are the same path", "Pass a `to` that differs from `path`."), nil
 	}
+	if r := taxonomyMountRefusal("mv", scope, fromC, toC); r != nil {
+		return *r, nil
+	}
 	// A directory can't be moved into itself or its own subtree — the
 	// descendant-rewrite would reparent the moved node beneath itself and
 	// orphan the whole subtree (real filesystems reject this, EINVAL). The
@@ -668,6 +706,9 @@ func (p *Path) rm(ctx context.Context, tenantID, scope, scopeID string, in pathI
 	parent, name, isRoot := splitPath(canonical)
 	if isRoot {
 		return errValidation("cannot remove the root path", ""), nil
+	}
+	if r := taxonomyMountRefusal("rm", scope, canonical); r != nil {
+		return *r, nil
 	}
 	if in.ResourceToo {
 		return errValidation("resource_too is not supported in v1 — rm removes only the path entry; delete the backing resource via its own tool (Memory/Volume/Document)", ""), nil
