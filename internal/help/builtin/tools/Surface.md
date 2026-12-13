@@ -503,8 +503,9 @@ export default class Dial {
   everything it needs comes in its props. The page sizes the frame to what
   the component draws, up to 2000 px high.
 - What it holds is not sealed in: the browser's content policy does not
-  govern WebRTC or DNS prefetch, so a component can leak its own props and
-  what the person types into it. It holds no credential of theirs. Do not
+  govern WebRTC or preconnect, so a component can leak its own props and
+  what the person types into it. A component that navigates its own frame
+  away is removed from the page. It holds no credential of theirs. Do not
   put in its props, or ask the person to type into it, anything that must
   not leave the page.
 - The file is read when the page loads the component, at most 512 KiB, and
