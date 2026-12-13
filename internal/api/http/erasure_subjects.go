@@ -43,6 +43,10 @@ func (s *Server) wireErasureSubjects(svc *erasure.Service) {
 		return erasure.ReleaseRedaction{Entries: r.Entries, Releases: r.Releases, InForce: r.InForce,
 			Summaries: r.Summaries}, err
 	}
+	svc.DocumentReleaseRows = func(ctx context.Context, tenant string, subjects []erasure.BoundSubject, dryRun bool) (erasure.DocumentReleaseRedaction, error) {
+		r, err := s.ontologyDocument().EraseSubjectsFromDocumentReleases(dctx(ctx, tenant), toSubjectBindings(subjects), dryRun)
+		return erasure.DocumentReleaseRedaction{Rows: r.Rows, Releases: r.Releases, Statements: r.Statements}, err
+	}
 }
 
 func toSubjectBindings(in []erasure.BoundSubject) []builtin.SubjectBinding {
