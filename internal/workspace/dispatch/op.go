@@ -94,6 +94,11 @@ type Request struct {
 	// then sends to the reader's end, and fails the op with size_mismatch,
 	// ending it without InputEnd, past MaxInput bytes.
 	MaxInput int64
+	// MinProtocol, when set, is the oldest worker protocol the op may run
+	// on: an op whose arguments an older worker would drop in silence (a
+	// git commit's separate committer) is refused there with
+	// ClassProtocolTooOld before anything is sent.
+	MinProtocol uint32
 }
 
 // Result is a finished op's answer.
@@ -155,6 +160,10 @@ func (d *Dispatcher) target(workerID string, req Request) (*worker, error) {
 		// for another tenant, or another user on a personal worker, is a bug
 		// or a forgery, and nothing is sent.
 		return nil, &OpError{Class: workspace.ClassNoWorker, Detail: "the worker does not serve this tenant or user"}
+	}
+	if w.protocol < req.MinProtocol {
+		return nil, &OpError{Class: workspace.ClassProtocolTooOld,
+			Detail: fmt.Sprintf("the worker speaks workspace protocol %d; this op needs %d", w.protocol, req.MinProtocol)}
 	}
 	return w, nil
 }

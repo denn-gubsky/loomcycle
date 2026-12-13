@@ -326,9 +326,10 @@ func TestDurable_DiscardNeedsTheGrantToCoverItsRoutes(t *testing.T) {
 }
 
 // A durable git workspace (RFC GW P11) is neither re-opened nor discarded
-// by another run until P11 settles the grant that covers its repository and
-// credential: refused not_granted, nothing touched.
-func TestDurable_AGitWorkspaceIsNotTakenByAnotherRun(t *testing.T) {
+// by a run without the grant that covers its repository (RFC ID ruling Q9:
+// here no git_remote): refused, nothing touched. The takeover itself is in
+// workspace_git_durable_test.go.
+func TestDurable_AGitWorkspaceIsNotTakenByARunWithoutGitRemote(t *testing.T) {
 	f := durableFixture(t, 8)
 	maker := f.runAsAgent(t, "acme", "alice", "a1", wsKeeper)
 	f.mustOK(t, maker, openDurable)
@@ -342,8 +343,8 @@ func TestDurable_AGitWorkspaceIsNotTakenByAnotherRun(t *testing.T) {
 	f.endRun(t, maker)
 	next := f.runAsAgent(t, "acme", "alice", "a2", wsKeeper)
 	for _, in := range []string{openDurable, `{"op":"release","name":"work","discard":true}`} {
-		if c := refusalClass(f.call(t, next, in)); c != "not_granted" {
-			t.Errorf("%s on a parked git workspace = %q, want not_granted", in, c)
+		if c := refusalClass(f.call(t, next, in)); c != "git_remote_not_allowed" {
+			t.Errorf("%s on a parked git workspace = %q, want git_remote_not_allowed", in, c)
 		}
 	}
 	if got, err := f.st.WorkspaceGetDurable(context.Background(), "acme", "alice", "work"); err != nil || got.OwnerKind != store.WorkspaceOwnerParked || got.Git == nil {

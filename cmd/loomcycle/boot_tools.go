@@ -435,11 +435,16 @@ func (b *boot) buildToolsFiles(httpTool *builtin.HTTP) {
 	// go-git, in process. Local ops need only the tool; the network is late-
 	// bound below with the git-source settings (off unless the operator
 	// lists hosts) and gated per agent by git_remote.
+	// RFC ID part A: git.author, shared by the Git tool and git workspaces;
+	// its directory (the user rows and sign-in identities) is bound with
+	// the store.
+	gitAuthor := &builtin.GitAuthor{Config: cfg.Git.Author.Resolved()}
 	gitTool := &builtin.Git{
 		PushHosts:    cfg.Env.GitPushHosts,
 		PushMaxBytes: builtin.GitPushMaxBytes,
 		AuthorName:   cfg.Env.GitAuthorName,
 		AuthorEmail:  cfg.Env.GitAuthorEmail,
+		Author:       gitAuthor,
 	}
 	b.allTools = append(b.allTools, gitTool)
 
@@ -456,6 +461,7 @@ func (b *boot) buildToolsFiles(httpTool *builtin.HTTP) {
 		// A git workspace's commits are signed as the Git tool's are.
 		GitAuthorName:  cfg.Env.GitAuthorName,
 		GitAuthorEmail: cfg.Env.GitAuthorEmail,
+		GitAuthor:      gitAuthor,
 	}
 	b.allTools = append(b.allTools, b.workspaceTool)
 

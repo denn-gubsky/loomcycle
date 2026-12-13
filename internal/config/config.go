@@ -237,6 +237,9 @@ type Config struct {
 	// OutboundWebhooks bounds the outbound webhooks a tenant writes (RFC HX
 	// §7). The definitions themselves are runtime data, not yaml.
 	OutboundWebhooks OutboundWebhooksConfig `yaml:"outbound_webhooks,omitempty"`
+	// Git is operator policy for the commits the Git tool and git workspaces
+	// make: the commit author (RFC ID part A).
+	Git GitConfig `yaml:"git,omitempty"`
 
 	// Volumes is the RFC AH registry of named filesystem volumes — the
 	// universe of ro/rw roots an AgentDef may bind to (the filesystem
@@ -7411,9 +7414,13 @@ var eventDrivenSystemChannels = map[string]bool{
 	// plant one: the links agent would work on the document it names, and one
 	// naming another scope stops its drain.
 	"documents/ingested": true,
+	// The Document tool's release events (RFC IB §3.3: a release taken and
+	// complete), in the release's scope. System-published so no agent can
+	// announce a release that was never taken.
+	"documents/released": true,
 
 	// RESERVED, NOT PUBLISHED. Nothing in the runtime writes these: a sweep of
-	// every SystemPublisher call site finds only the two above. They stay in
+	// every SystemPublisher call site finds only the publishers above. They stay in
 	// the set so an operator who declares one still gets a config that loads
 	// (removing them would turn a working-but-silent declaration into a fatal
 	// "requires a period"), and so the names stay claimed.
@@ -8594,6 +8601,11 @@ func validateAccess(c *Config) error {
 	}
 	// RFC FA: the auth mode, session lifetimes and login gates.
 	if err := resolveAuth(c); err != nil {
+		return err
+	}
+	// After the gates resolve: an email gate auth.gates does not declare
+	// is warned about.
+	if err := validateGitAuthor(c); err != nil {
 		return err
 	}
 	// After the principals and the gates resolve, which it counts.

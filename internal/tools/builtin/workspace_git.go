@@ -12,6 +12,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/gitsource"
+	"github.com/denn-gubsky/loomcycle/internal/gitsource/gitrepo"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/workspace"
@@ -37,6 +38,12 @@ func gitNetworkCall(in workspaceInput) bool {
 		return in.Repo != ""
 	}
 	return false
+}
+
+// durableCall reports whether in may take over a durable workspace: a
+// durable open, or a discard.
+func durableCall(in workspaceInput) bool {
+	return in.Op == "open" && in.Lifetime == store.WorkspaceLifetimeDurable || in.Op == "release" && in.Discard
 }
 
 // gitNetCheck is what the checks of one network op settle.
@@ -126,6 +133,51 @@ func (w *Workspace) gitOpen(ctx context.Context, o lifecycle.Owner, in workspace
 	return lifecycle.GitOpen{URL: in.Repo, Branch: in.Branch, BaseRef: in.Base, Credential: in.Credential,
 		Username: c.username, Token: c.token, MaxObjectBytes: src.MaxObjectBytes, MaxReadBytes: src.MaxBytes,
 		Timeout: c.timeout, Push: w.GitPush}, c.release, tools.Result{}, true
+}
+
+// durableGitTakeover runs, for the user's durable git workspace of in.Name,
+// the checks a run must pass to take it over (RFC ID part D, ruling Q9):
+// the agent's git_remote fetch, the operator's host list and the user's
+// access-control rules on the row's own repository, and the row's own
+// credential reference resolved for this run. The run is the user's own,
+// since only the user's row is found. It answers nil, ok, for no durable
+// workspace of the name, one that is not a git workspace, and one this run
+// holds already. An open that names repo, credential, branch or base must
+// name the row's own. release frees the git slot the checks hold.
+func (w *Workspace) durableGitTakeover(ctx context.Context, o lifecycle.Owner, in workspaceInput) (*lifecycle.GitTakeover, func(), tools.Result, bool) {
+	none := func() {}
+	row, err := w.Manager.GetDurable(ctx, o, in.Name)
+	if errors.Is(err, lifecycle.ErrNotFound) {
+		return nil, none, tools.Result{}, true
+	}
+	if err != nil {
+		return nil, nil, workspaceError(err, in.Name), false
+	}
+	if row.Git == nil {
+		// A general workspace; a git row with no record is refused by the
+		// lifecycle's own grant check.
+		return nil, none, tools.Result{}, true
+	}
+	g := row.Git
+	if in.Op == "open" && in.Repo != "" {
+		switch {
+		case in.Repo != g.URL:
+			return nil, nil, workspaceRefusal("exists", fmt.Sprintf("your durable %q is on another repository; open it without repo, or name another workspace", in.Name)), false
+		case in.Credential != g.Credential, in.Branch != "" && in.Branch != g.Branch, in.Base != "" && in.Base != g.BaseRef:
+			return nil, nil, workspaceRefusal("invalid_argument", fmt.Sprintf("your durable %q keeps the credential, branch and base it was opened with; open it without repo, or with those", in.Name)), false
+		}
+	}
+	if row.OwnerKind == store.WorkspaceOwnerRun && row.OwnerRunID == o.RunID {
+		return nil, none, tools.Result{}, true
+	}
+	if ev := gitAuditOf(ctx); ev != nil {
+		ev.WorkspaceID, ev.WorkspaceOwnerRunID = row.ID, row.OwnerRunID
+	}
+	c, res, ok := w.checkGitNet(ctx, o, false, g.URL, g.Credential)
+	if !ok {
+		return nil, nil, res, false
+	}
+	return &lifecycle.GitTakeover{URL: g.URL, Credential: g.Credential, Username: c.username, Token: c.token, Timeout: c.timeout}, c.release, tools.Result{}, true
 }
 
 // gitNetOp runs git_fetch, git_pull or git_push on the run's own workspace
@@ -272,15 +324,25 @@ func (w *Workspace) gitLocal(ctx context.Context, row store.WorkspaceRow, in wor
 		return workspaceRefusal("not_granted", in.Op+" changes the repository: it needs the owner's workspace write grant")
 	}
 	a := workspace.GitLocalArgs{Mirror: row.Git.Mirror, URL: row.Git.URL, Branch: row.Git.Branch, Op: strings.TrimPrefix(in.Op, "git_")}
+	req := dispatch.Request{Op: workspace.OpGitLocal, MaxOutput: 2 * gitDiffMaxBytes}
+	person := false
 	switch in.Op {
 	case "git_diff":
 		a.Path, a.Staged, a.Rev, a.MaxBytes = in.Path, in.Staged, in.Rev, gitDiffMaxBytes
 	case "git_log":
 		a.Rev, a.Max = in.Rev, gitLogMax(in.Max)
 	case "git_commit":
-		sig := commitSignature(ctx, w.GitAuthorName, w.GitAuthorEmail)
+		var author, committer gitrepo.Signature
+		author, committer, person = w.GitAuthor.identity(ctx, w.GitAuthorName, w.GitAuthorEmail)
 		a.Message, a.Paths, a.All = withRunTrailer(in.Message, tools.RunID(ctx)), in.Paths, in.All
-		a.AuthorName, a.AuthorEmail, a.When = sig.Name, sig.Email, sig.When.Unix()
+		a.AuthorName, a.AuthorEmail, a.When = author.Name, author.Email, author.When.Unix()
+		if person {
+			// An older worker drops the committer and would write the
+			// person as both: the dispatcher refuses it before sending.
+			a.Message = withAgentTrailer(a.Message, commitAgent(ctx))
+			a.CommitterName, a.CommitterEmail = committer.Name, committer.Email
+			req.MinProtocol = workspace.CommitterProtocolVersion
+		}
 	case "git_branch":
 		a.Create, a.From = in.Create, in.From
 	case "git_checkout":
@@ -296,8 +358,14 @@ func (w *Workspace) gitLocal(ctx context.Context, row store.WorkspaceRow, in wor
 	if err != nil {
 		return workspaceRefusal("failed", "could not encode the op")
 	}
-	res, err := w.Manager.Do(ctx, row, dispatch.Request{Op: workspace.OpGitLocal, Args: b, MaxOutput: 2 * gitDiffMaxBytes})
+	req.Args = b
+	res, err := w.Manager.Do(ctx, row, req)
 	if err != nil {
+		var oe *dispatch.OpError
+		if person && errors.As(err, &oe) && oe.Class == workspace.ClassProtocolTooOld {
+			return workspaceRefusal(oe.Class, fmt.Sprintf("git.author mode user records the person as author and the operator as committer, "+
+				"and the worker holding %q is too old to keep them apart (%s); nothing was committed: upgrade the worker to this release", row.Name, oe.Detail))
+		}
 		return workspaceError(err, row.Name)
 	}
 	return tools.Result{Text: string(res.Output)}

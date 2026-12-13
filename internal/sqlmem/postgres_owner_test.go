@@ -166,6 +166,13 @@ func TestPostgres_SecondDeploymentWithAnotherAdminIsRefusedTheRole(t *testing.T)
 	if _, err := second.ExecContext(ctx, `GRANT CREATE ON DATABASE `+q(name)+` TO `+q(user)); err != nil {
 		t.Fatalf("grant create on scratch database: %v", err)
 	}
+	// The second deployment's own admin makes its meta tables.
+	asSecond, err := sql.Open("pgx", withUser(t, dsn, user, pw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sameInstallation(t, asSecond)
+	_ = asSecond.Close()
 	cfgBefore := roleConfig(t, raw, role)
 
 	mB, err := NewPostgres(ctx, Config{PgDSN: withUser(t, dsn, user, pw), StatementTimeoutMS: 12345, MaxRows: 100})
@@ -212,6 +219,7 @@ func TestPostgres_SecondDeploymentSharingTheAdminIsRefusedTheRole(t *testing.T) 
 		t.Fatal(err)
 	}
 	dsn, _, second := pgScratchDB(t)
+	sameInstallation(t, second)
 	ctx := context.Background()
 	if _, err := second.ExecContext(ctx, `CREATE SCHEMA `+q(schema)); err != nil {
 		t.Fatalf("leftover schema: %v", err)

@@ -56,6 +56,7 @@ var deletedCensusAllowed = map[string]deletedCensusAllow{
 	"document.go|SELECT id FROM chunks WHERE parent_id = ?":                            {why: "deleteChunk: the subtree a removal takes"},
 	"document.go|SELECT 1 FROM chunks WHERE id = ?":                                    {why: "update_chunk's race check: was the row removed during the write (existence, not liveness)"},
 	"document_prune.go|=SELECT id FROM chunks":                                         {why: "PruneScopeChunks: the whole scope a hard removal takes"},
+	"document_release_erasure.go|SELECT id FROM chunks WHERE document_id IN (":         {why: "release redaction: a deleted chunk of the erased document can still be recorded in a release or quoted in a recorded statement, so its id is erased too (RFC IB §3.6)"},
 	"document_prune.go|chunk_id NOT IN (SELECT id FROM chunks WHERE document_id IN (":  {why: "the ontology's own chunks are kept out of the prune, deleted or not"},
 	"document_prune.go|c.id <> d.root_chunk_id) = 0":                                   {why: "a dossier holding only deleted facts is not empty: they can be restored"},
 

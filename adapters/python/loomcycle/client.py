@@ -1158,7 +1158,11 @@ class LoomcycleClient:
         ``access_token_ttl``, ``refresh``, ``restrictions``,
         ``allowed_gates`` — and
         ``description``), ``get`` (``name`` or ``def_id``), ``list``,
-        ``retire`` (``name``), ``verify`` (``name``, ``content_sha256``).
+        ``retire`` (``name``), ``verify`` (``name``, ``content_sha256``),
+        ``rotate_secret`` (``name``, ``overlap``). A ``kind: confidential``
+        client gets a generated ``client_secret`` in the ``create`` answer
+        and from ``rotate_secret``, shown once; the replaced secrets keep
+        working for ``overlap`` (default 24h, at most 30d).
         A tenant operator (``substrate:tenant``) registers its own tenant's
         apps; an admin any tenant's, or one for every tenant (``tenant``,
         ``""`` the default). Config clients are read only here, and another
@@ -1644,8 +1648,12 @@ class LoomcycleClient:
         (shared, operator authority); ``scope_id`` is resolved server-side from
         the authenticated principal, never the wire. RFC CN: an isolated
         ``substrate:user`` token may only manage ``scope="user"`` — requesting
-        ``tenant``/``agent`` raises :class:`SubstrateToolRefusedError`. Mirror of
-        :meth:`document`."""
+        ``tenant``/``agent`` raises :class:`SubstrateToolRefusedError`. An
+        operator outside a run may name ``scope_id`` with ``scope`` ``user`` or
+        ``agent`` on ``create`` / ``list`` / ``delete`` to place a credential for
+        that user or agent (RFC ID part B; ``allowed_urls`` required, ``tenant``
+        for an admin naming another tenant); the metadata then carries
+        ``placed_by``. Mirror of :meth:`document`."""
         return await self._dispatch_substrate("CredentialDef", input)
 
     # OAuth credentials: a credential with usage "oauth" holds a connection to

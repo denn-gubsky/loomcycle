@@ -239,6 +239,10 @@ var tableCoverageMap = map[string]tableCoverage{
 	// sign-ins (above) never travel; a target registers its own clients.
 	"client_defs": {Kind: coverOmitted, Backends: onBoth,
 		Reason: "runtime app clients registered on THIS deployment; a restored one would send this deployment's sign-in codes to the source's apps"},
+	// RFC ID part C: hashes of confidential clients' secrets. Like a
+	// bearer, a carried one would let the source's app authenticate here.
+	"client_secrets": {Kind: coverNever, Backends: onBoth,
+		Reason: "hashes of confidential app-client secrets; carried, one would authenticate a source app on the target"},
 	"oauth_refresh_tokens": {Kind: coverNever, Backends: onBoth,
 		Reason: "hashes of app refresh tokens; carried, one would authenticate a source app on the target"},
 	"token_usage": {Kind: coverNever, Backends: onBoth,

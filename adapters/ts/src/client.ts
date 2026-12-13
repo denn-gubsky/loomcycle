@@ -357,6 +357,7 @@ import type {
   ClientDefNamesResponse,
   ClientDefRecord,
   ClientDefRetireResult,
+  ClientDefSecretRotation,
   ClientDefVerifyResult,
   TokenProvider,
   DeviceLoginOptions,
@@ -4334,6 +4335,18 @@ export class LoomcycleClient {
     return (await this.clientDef({ op: "retire", name }, opts)) as ClientDefRetireResult;
   }
 
+  /** Give a confidential app a new client secret (`op: "rotate_secret"`),
+   *  shown this once; the secrets it replaces keep working for `overlap`
+   *  (default 24h, at most 30d, "0s" ends them at once). */
+  async rotateClientDefSecret(
+    name: string,
+    opts?: { overlap?: string; signal?: AbortSignal },
+  ): Promise<ClientDefSecretRotation> {
+    const input: ClientDefInput = { op: "rotate_secret", name };
+    if (opts?.overlap !== undefined) input.overlap = opts.overlap;
+    return (await this.clientDef(input, signalOpts(opts))) as ClientDefSecretRotation;
+  }
+
   /** Whether an app is deployed and, with `contentSha256`, whether it matches
    *  (`op: "verify"`). An absent app answers `deployed: false`. */
   async verifyClientDef(
@@ -6350,15 +6363,22 @@ export class LoomcycleClient {
    *  `user` = your own subject's tokens (per-user, e.g. a personal Telegram bot
    *  token); `tenant` = shared across the tenant (operator authority). RFC CN: a
    *  user token may only address `user`; `tenant` requires substrate:tenant.
-   *  Mirrors `POST /v1/_credentialdef {op:list}`. */
+   *  Mirrors `POST /v1/_credentialdef {op:list}`.
+   *
+   *  `scope_id` (with scope `user` or `agent`) lists the credentials an
+   *  operator placed for that user or agent (RFC ID part B); `tenant` is an
+   *  admin's, naming another tenant. Outside a run only. */
   async listCredentials(
     scope: CredentialScope,
-    opts?: { signal?: AbortSignal },
+    opts?: { signal?: AbortSignal; scope_id?: string; tenant?: string },
   ): Promise<CredentialListResponse> {
+    const body: Record<string, unknown> = { op: "list", scope };
+    if (opts?.scope_id !== undefined) body.scope_id = opts.scope_id;
+    if (opts?.tenant !== undefined) body.tenant = opts.tenant;
     return postJSON<CredentialListResponse>(
       this.ctx,
       "/v1/_credentialdef",
-      { op: "list", scope },
+      body,
       opts,
     );
   }
@@ -6382,10 +6402,17 @@ export class LoomcycleClient {
    *  `expires_at` is an RFC3339 timestamp (`"2026-12-31T00:00:00Z"`) stored
    *  with the credential and reported back in its metadata; any other format
    *  is refused. `backend` is where the value is kept: `"inline"` (encrypted
-   *  in loomcycle's own store, the default) is the only one accepted. */
+   *  in loomcycle's own store, the default) is the only one accepted.
+   *
+   *  `scope_id` places the credential for a named user (scope `user`) or
+   *  agent (scope `agent`) — an operator's call outside a run (RFC ID part
+   *  B); `allowed_urls` is then required, and `tenant` names another tenant
+   *  (admin only). The result carries `placed_by`. */
   async createCredential(
     input: {
       scope: CredentialScope;
+      scope_id?: string;
+      tenant?: string;
       name: string;
       value: string;
       allowed_urls?: string[];
@@ -6421,9 +6448,11 @@ export class LoomcycleClient {
   }
 
   /** Delete a credential (RFC AR). Anything referencing `$cred:<name>` at that
-   *  scope stops resolving. Mirrors `POST /v1/_credentialdef {op:delete}`. */
+   *  scope stops resolving. Mirrors `POST /v1/_credentialdef {op:delete}`.
+   *  `scope_id` (and an admin's `tenant`) deletes a credential the caller
+   *  placed for that user or agent (RFC ID part B). */
   async deleteCredential(
-    input: { scope: CredentialScope; name: string },
+    input: { scope: CredentialScope; name: string; scope_id?: string; tenant?: string },
     opts?: { signal?: AbortSignal },
   ): Promise<{ name: string; scope: string; deleted: boolean }> {
     return postJSON(

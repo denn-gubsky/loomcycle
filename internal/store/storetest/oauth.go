@@ -109,6 +109,7 @@ func testOAuthFamilyRoundTripsTouchesAndRevokesOnce(t *testing.T, s store.Store)
 	ctx := context.Background()
 	f := oauthFamily("fam-1", "board")
 	f.RestrictionsJSON = `{"retention":"none"}`
+	f.ClientConfidential = true
 	if err := s.OAuthFamilyCreate(ctx, f); err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +121,7 @@ func testOAuthFamilyRoundTripsTouchesAndRevokesOnce(t *testing.T, s store.Store)
 	if err != nil || got.ClientID != "board" || got.TenantID != "acme" || got.Subject != "alice" || got.Gate != "pw" ||
 		len(got.AMR) != 1 || len(got.ScopeCap) != 2 || got.RestrictionsJSON != f.RestrictionsJSON ||
 		!got.LastUsedAt.Equal(pwgT0) || !got.IdleExpiresAt.Equal(f.IdleExpiresAt) ||
-		!got.AbsoluteExpiresAt.Equal(f.AbsoluteExpiresAt) || !got.RevokedAt.IsZero() {
+		!got.AbsoluteExpiresAt.Equal(f.AbsoluteExpiresAt) || !got.RevokedAt.IsZero() || !got.ClientConfidential {
 		t.Fatalf("round trip = %+v, %v", got, err)
 	}
 	touch := pwgT0.Add(time.Hour)

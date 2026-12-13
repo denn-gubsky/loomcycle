@@ -189,6 +189,21 @@ type Event struct {
 	// phrase or the authorization server's error code.
 	OAuthReason string `json:"oauth_reason,omitempty"`
 
+	// --- A credential placed for a user or an agent (RFC ID part B; Action =
+	// "credential_placed" | "credential_place_deleted") ---
+	//
+	// Who placed, rotated or removed a credential in a user's or an agent's scope: never
+	// its value (no field holds one). The credential's name travels in
+	// TargetName, its tenant and user in TargetTenant / TargetSubject, the
+	// caller in the Actor fields; an agent's name travels in CredentialAgent.
+	CredentialScope    string `json:"credential_scope,omitempty"` // user | agent
+	CredentialAgent    string `json:"credential_agent,omitempty"`
+	CredentialPlacedBy string `json:"credential_placed_by,omitempty"`
+	// CredentialReason is placed | rotated for credential_placed, and
+	// deleted_by_placer | deleted_by_user | replaced_by_user for
+	// credential_place_deleted.
+	CredentialReason string `json:"credential_reason,omitempty"`
+
 	// --- Git network operation (Action = "git_clone" | "git_fetch" |
 	// "git_pull" | "git_push" | "git_ls_remote") ---
 	//

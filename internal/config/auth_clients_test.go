@@ -134,7 +134,7 @@ func TestAuthClients_RefusesWhatTheRFCRefuses(t *testing.T) {
 	}{
 		"bad id":         {"Bad Id", func(*AuthClientConfig) {}, "invalid client id"},
 		"no kind":        {"a", func(c *AuthClientConfig) { c.Kind = "" }, "kind is required"},
-		"confidential":   {"a", func(c *AuthClientConfig) { c.Kind = "confidential" }, "not supported"},
+		"secret env":     {"a", func(c *AuthClientConfig) { c.SecretEnv = "LOOMCYCLE_X" }, "config only"},
 		"no redirects":   {"a", func(c *AuthClientConfig) { c.RedirectURIs = nil }, "at least one"},
 		"bad redirect":   {"a", func(c *AuthClientConfig) { c.RedirectURIs = []string{"http://evil.example/cb"} }, "loopback"},
 		"origin path":    {"a", func(c *AuthClientConfig) { c.AllowedOrigins = []string{"https://a.example/x"} }, "nothing after"},

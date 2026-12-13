@@ -2028,9 +2028,9 @@
   // (sandbox allow-scripts and nothing more) at the core's component
   // host, an address that carries no credential. The page fetches the
   // component's file (./_fluid/component/<name>.js) and hands its source and
-  // props to the frame by postMessage, so the agent's code never sees this
-  // page's address or its capability. What the component emits comes back
-  // by postMessage, taken only from that node's own frame, and is posted to
+  // props to the frame on a MessageChannel of its own, so the agent's code
+  // never sees this page's address or its capability. What the component
+  // emits comes back on that channel only, and is posted to
   // ./_fluid/component-event: the core publishes it as the component's,
   // never as the person's.
 
@@ -2038,7 +2038,7 @@
     const at = location.pathname.indexOf("/v1/workspaces/exposures/");
     return (at >= 0 ? location.pathname.slice(0, at) : "") + "/v1/fluid/component-host";
   })();
-  const frames = new Map(); // node id -> {frame, name, props, ready, verified, nonce, pingTimer, loads, loadAt}
+  const frames = new Map(); // node id -> {frame, name, props, ready, verified, nonce, port, pingTimer, loads, loadAt}
 
   // PONG_WAIT is how long a frame has, after it loads, to answer the page's
   // ping before the page tears it down.
@@ -2064,7 +2064,7 @@
       frame.setAttribute("sandbox", "allow-scripts");
       frame.setAttribute("referrerpolicy", "no-referrer");
       frame.setAttribute("title", str(node.title || node.alt || node.type));
-      frames.set(node.id, { frame, name: componentType(node.type), props: null, ready: false, verified: false, nonce: "", pingTimer: 0, loads: 0, loadAt: 0 });
+      frames.set(node.id, { frame, name: componentType(node.type), props: null, ready: false, verified: false, nonce: "", port: null, pingTimer: 0, loads: 0, loadAt: 0 });
       frame.addEventListener("load", () => frameLoaded(node.id, frame));
       frame.src = COMPONENT_HOST;
       return frame;
@@ -2074,17 +2074,21 @@
       if (!c || c.frame !== el) return;
       const props = componentProps(node);
       const text = JSON.stringify(props);
-      if (c.ready && c.props !== text) el.contentWindow.postMessage({ fluidComponent: 1, type: "update", props }, "*");
+      if (c.ready && c.props !== text) toComponent(c, { fluidComponent: 1, type: "update", props });
       c.props = text;
     },
   };
 
   // frameLoaded runs on each load of a component's frame: its first, a
   // reload when the frame moved in the page, or a navigation of the
-  // component's own making. The page says nothing more to the frame until
-  // it answers a ping with this load's nonce, which only the component
+  // component's own making. The ping hands the frame's new document a
+  // MessageChannel port with this load's nonce; the page says nothing more
+  // to the frame until it answers on that port, which only the component
   // host does: a document the frame navigated to never gets the
-  // component's props, design or updates, and is torn down.
+  // component's props, design or updates, and is torn down. Everything
+  // after the ping goes on the port, never to the frame's window, so
+  // nothing the page says reaches a document the frame moved to before its
+  // load event: the port stayed with the document it was handed to.
   //
   // The ping detects a document that does not cooperate; it is no proof of
   // origin. The page's frame-src 'self' holds the frame to this origin, so
@@ -2098,12 +2102,29 @@
     if (!c || c.frame !== frame || !frame.contentWindow) return;
     c.ready = false;
     c.verified = false;
+    closePort(c);
     const bytes = new Uint8Array(16);
     crypto.getRandomValues(bytes);
     c.nonce = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    const ch = new MessageChannel();
+    c.port = ch.port1;
+    ch.port1.onmessage = (e) => fromComponent(id, c, ch.port1, e.data);
     clearTimeout(c.pingTimer);
     c.pingTimer = setTimeout(() => { if (frames.get(id) === c && !c.verified) tearDownComponent(id, c); }, PONG_WAIT);
-    frame.contentWindow.postMessage({ fluidComponent: 1, type: "ping", nonce: c.nonce }, "*");
+    // The frame's origin is opaque, so no target origin can name it; the
+    // ping carries only the nonce and the port.
+    frame.contentWindow.postMessage({ fluidComponent: 1, type: "ping", nonce: c.nonce }, "*", [ch.port2]);
+  }
+
+  function toComponent(c, m) {
+    if (c.port) c.port.postMessage(m);
+  }
+
+  function closePort(c) {
+    if (!c.port) return;
+    c.port.onmessage = null;
+    c.port.close();
+    c.port = null;
   }
 
   // tearDownComponent ends a component frame that is no longer the
@@ -2115,6 +2136,7 @@
     clearTimeout(c.pingTimer);
     c.ready = false;
     c.verified = false;
+    closePort(c);
     c.frame.classList.add("fl-component-gone");
     c.frame.src = "about:blank";
     if (els.get(id) === c.frame) els.delete(id);
@@ -2131,11 +2153,11 @@
       toast("A part of this page could not be loaded.");
       return;
     }
-    if (frames.get(id) !== c || !c.verified || !c.frame.contentWindow) return;
+    if (frames.get(id) !== c || !c.verified || !c.port) return;
     c.ready = true;
-    c.frame.contentWindow.postMessage({ fluidComponent: 1, type: "load", node: id, source, props: JSON.parse(c.props || "{}") }, "*");
+    toComponent(c, { fluidComponent: 1, type: "load", node: id, source, props: JSON.parse(c.props || "{}") });
     const m = designMessage();
-    if (m) c.frame.contentWindow.postMessage(m, "*");
+    if (m) toComponent(c, m);
   }
 
   function dropComponent(id) {
@@ -2143,7 +2165,8 @@
     if (!c) return;
     frames.delete(id);
     clearTimeout(c.pingTimer);
-    if (c.ready && c.frame.contentWindow) c.frame.contentWindow.postMessage({ fluidComponent: 1, type: "unmount" }, "*");
+    if (c.ready) toComponent(c, { fluidComponent: 1, type: "unmount" });
+    closePort(c);
   }
 
   // takeLoad lets a frame have its component's file again only when it has
@@ -2171,11 +2194,10 @@
     return true;
   }
 
-  window.addEventListener("message", (e) => {
-    let id = null, c = null;
-    for (const [k, v] of frames) if (e.source && v.frame.contentWindow === e.source) { id = k; c = v; break; }
-    if (!c) return; // only a component's own frame is heard
-    const m = e.data;
+  // fromComponent takes a message on a component's port: only the port of
+  // the frame's current load is heard.
+  function fromComponent(id, c, port, m) {
+    if (frames.get(id) !== c || c.port !== port) return;
     if (!m || m.fluidComponent !== 1) return;
     if (m.type === "pong") {
       // The answer to this load's ping: the frame is the component host.
@@ -2193,7 +2215,7 @@
       if (m.value !== null && m.value !== undefined) body.value = m.value;
       post("./_fluid/component-event", body).catch(() => {});
     }
-  });
+  }
 
   // --- what the person does ----------------------------------------------
 
@@ -2722,7 +2744,7 @@
   function themeComponents() {
     const m = designMessage();
     if (!m) return;
-    for (const c of frames.values()) if (c.ready && c.frame.contentWindow) c.frame.contentWindow.postMessage(m, "*");
+    for (const c of frames.values()) if (c.ready) toComponent(c, m);
   }
 
   // auto follows the browser's scheme and contrast as they change.

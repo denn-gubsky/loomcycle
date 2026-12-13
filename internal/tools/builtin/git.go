@@ -79,6 +79,11 @@ type Git struct {
 	// (LOOMCYCLE_GIT_AUTHOR_NAME / _EMAIL). Empty: the agent's name and an
 	// address under .invalid.
 	AuthorName, AuthorEmail string
+	// Author is the operator's git.author policy (RFC ID part A): in mode
+	// user a commit made for a person names them as its author, and
+	// AuthorName / AuthorEmail stay the committer. A tag's tagger is always
+	// AuthorName / AuthorEmail. Nil commits as before.
+	Author *GitAuthor
 	// Audit records every network operation, refused ones included. Nil
 	// records nothing.
 	Audit audit.Sink
@@ -690,14 +695,18 @@ func (g *Git) local(ctx context.Context, r *gitrepo.Repo, in gitInput) tools.Res
 			return gitLocalRefusal(err)
 		}
 	case "commit":
-		sig := g.signature(ctx)
+		author, committer, person := g.Author.identity(ctx, g.AuthorName, g.AuthorEmail)
 		signer, res, ok := g.signer(ctx, in)
 		if !ok {
 			return res
 		}
+		msg := withRunTrailer(in.Message, tools.RunID(ctx))
+		if person {
+			msg = withAgentTrailer(msg, commitAgent(ctx))
+		}
 		o := gitrepo.CommitOptions{
-			Message: withRunTrailer(in.Message, tools.RunID(ctx)),
-			Author:  sig, Committer: sig,
+			Message: msg,
+			Author:  author, Committer: committer,
 			All: in.All, AllowEmpty: in.AllowEmpty, Amend: in.Amend,
 		}
 		if signer != nil {

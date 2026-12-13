@@ -25,7 +25,16 @@ package builtin
 //
 // A release is never pruned on its own: it is the consumer's record. The operator's
 // limits (storage.document_releases) refuse a take instead. Deleting a document does
-// not touch the releases that hold it.
+// not touch the releases that hold it; a subject erasure and an operator's purge with
+// purge_releases redact it from them (document_release_erasure.go).
+//
+// SNAPSHOT RISK (RFC IB Q8, review point 10). The release tables are document-plane
+// tables of their scope, so a runtime snapshot carries them in its sqlmem section with
+// the rest of the scope, image bytes included. Their bytes count toward the per-scope
+// cap storage.sqlmem_snapshot_max_scope_bytes, and a scope whose dump passes the cap
+// is left out of the snapshot WHOLE, its live documents included: releases can push a
+// scope that fitted before over the cap. storage.document_releases.max_bytes and
+// max_per_root bound how far.
 
 import (
 	"context"
@@ -34,10 +43,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -276,7 +287,47 @@ func (d *Document) takeRelease(ctx context.Context, key sqlmem.ScopeKey, mscope 
 	if err := d.writeDocumentRelease(ctx, key, held, rel, cp); err != nil {
 		return errFrom(op+": "+err.Error(), err), nil
 	}
-	return jsonResult(map[string]any{"release": rel})
+	out := map[string]any{"release": rel}
+	if why := d.publishReleased(ctx, key, mscope, rel); why != "" {
+		out["not_announced"] = why
+	}
+	return jsonResult(out)
+}
+
+// publishReleased tells the scope's documents/released channel that a release was
+// taken and is complete (RFC IB §3.3), so a consumer can react to a mark rather than
+// poll list_releases. Only after writeDocumentRelease marked it complete: a refused
+// take, or one cut off part-way, never announces a release a reader cannot see.
+//
+// As publishIngested: everyone on the channel reads the event, which names the root
+// path and the release, so it goes only when the caller's rules hide no part of the
+// scope from reading. Returns why nothing was published, or "".
+func (d *Document) publishReleased(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, rel DocumentRelease) string {
+	if d.Bus == nil {
+		return ""
+	}
+	if limited, err := d.newDocACL(ctx, key).limitsReading(ctx); err != nil || limited {
+		return "documents/released was not published: the caller's access-control rules hide part of this scope from reading, so the event could name this release to subscribers who may not read it"
+	}
+	payload, _ := json.Marshal(map[string]any{"release_id": rel.ID, "name": rel.Name, "root_path": rel.RootPath,
+		"scope": string(mscope), "actor": rel.Actor})
+	w := d.Writer
+	if w == nil {
+		w = &channels.StorePublisher{Store: d.Store, Bus: d.Bus}
+	}
+	if _, err := w.Write(ctx, channels.WriteRequest{
+		Channel:     "documents/released",
+		TenantID:    tools.RunIdentity(ctx).TenantID,
+		Scope:       mscope,
+		ScopeID:     docMemScopeID(mscope, key),
+		Payload:     payload,
+		PublishedBy: tools.RunIdentity(ctx).UserID,
+		MaxMessages: 256,
+	}); err != nil {
+		// The release is taken either way; a lost event is logged, not an error.
+		slog.WarnContext(ctx, "take_release: publish documents/released", "release_id", rel.ID, "err", err)
+	}
+	return ""
 }
 
 // releaseSet resolves take_release's selection: document_ids and under_path, their
