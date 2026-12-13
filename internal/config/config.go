@@ -7411,9 +7411,13 @@ var eventDrivenSystemChannels = map[string]bool{
 	// plant one: the links agent would work on the document it names, and one
 	// naming another scope stops its drain.
 	"documents/ingested": true,
+	// The Document tool's release events (RFC IB §3.3: a release taken and
+	// complete), in the release's scope. System-published so no agent can
+	// announce a release that was never taken.
+	"documents/released": true,
 
 	// RESERVED, NOT PUBLISHED. Nothing in the runtime writes these: a sweep of
-	// every SystemPublisher call site finds only the two above. They stay in
+	// every SystemPublisher call site finds only the publishers above. They stay in
 	// the set so an operator who declares one still gets a config that loads
 	// (removing them would turn a working-but-silent declaration into a fatal
 	// "requires a period"), and so the names stay claimed.
