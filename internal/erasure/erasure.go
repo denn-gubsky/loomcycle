@@ -105,6 +105,12 @@ type Service struct {
 	// it: the releases are in the tenant's document plane. nil, or the bound-subject
 	// plane unwired = the releases are not examined.
 	ReleaseCopies func(ctx context.Context, tenant string, subjects []BoundSubject, dryRun bool) (ReleaseRedaction, error)
+	// DocumentReleaseRows redacts the bound subjects' documents from the document
+	// releases of the tenant's tenant and agent scopes, or with dryRun counts them
+	// (RFC IB §3.6): a release is a record and is kept, its copy of the subject
+	// erased. A user scope's releases go with the scope. The transport owns it, as
+	// ReleaseCopies. nil, or the bound-subject plane unwired = not examined.
+	DocumentReleaseRows func(ctx context.Context, tenant string, subjects []BoundSubject, dryRun bool) (DocumentReleaseRedaction, error)
 	// TemplateArchive returns where the archive of workspace template id is
 	// kept (RFC GW §5.5). The transport owns it: the archive folder and its
 	// naming are the workspace layer's, above this one. nil: the rows of the
@@ -155,6 +161,49 @@ type ReleaseRedaction struct {
 	Summaries int
 }
 
+// DocumentReleaseRedaction is what an erasure did to the tenant's document releases,
+// or would do. Counts only.
+type DocumentReleaseRedaction struct {
+	// Rows is the recorded rows of the subjects' documents redacted (or that would
+	// be); Releases the releases changed; Statements the recorded statements whose
+	// text naming them was erased.
+	Rows       int
+	Releases   int
+	Statements int
+}
+
+// docReleaseRowsPlane names the document release rows in Tier2 and Deleted.
+const docReleaseRowsPlane = "document_release_rows"
+
+// errDocReleasesUnread stands in for the document release plane's error, as
+// errReleaseCopiesUnread does for the ontology releases'.
+var errDocReleasesUnread = errors.New("the document releases could not be read")
+
+// docReleasesWired reports whether the document release plane is examined.
+func (s *Service) docReleasesWired() bool {
+	return s.DocumentReleaseRows != nil && s.subjectBindingsWired()
+}
+
+// retainedDocReleases is the Retained entry for the document release plane; "" when
+// it holds nothing to say.
+func retainedDocReleases(r DocumentReleaseRedaction, dryRun bool) string {
+	if r.Rows == 0 && r.Statements == 0 {
+		return ""
+	}
+	verb := "were redacted"
+	if dryRun {
+		verb = "would be redacted"
+	}
+	return fmt.Sprintf("document releases: %d recorded row(s) of the bound subjects' documents in %d release(s) "+
+		"of the tenant and agent scopes, and %d recorded statement(s) touching or quoting them, %s (titles, "+
+		"bodies, fields, tags, Path names and quotes erased; each release keeps its header and the content "+
+		"version it recorded, flagged redacted). Releases in the user's own scope went with that scope. Not "+
+		"rewritten: the subjects' live documents, which an erasure keeps (delete_document with purge: true and "+
+		"purge_releases: true removes one and redacts its release rows); a statement's evidence citing a "+
+		"subject by natural key from another scope; and a release taken after this erasure, which records the "+
+		"live documents again.", r.Rows, r.Releases, r.Statements, verb)
+}
+
 // releaseCopiesPlane and releaseSummariesPlane name the release entries and the
 // release plan summaries in Tier2 and Deleted.
 const (
@@ -203,11 +252,11 @@ func (s *Service) eraseSubjectBindings(ctx context.Context, req ExecuteRequest, 
 		if err == nil {
 			s.eraseReleaseCopies(ctx, tenant, bound, true, res, fail)
 		}
-	} else if s.releaseCopiesWired() && !s.eraseReleaseCopiesFirst(ctx, tenant, subject, res, fail) {
+	} else if (s.releaseCopiesWired() || s.docReleasesWired()) && !s.eraseReleaseCopiesFirst(ctx, tenant, subject, res, fail) {
 		// The binding is what ties the subjects to the principal: cleared, a re-run
 		// could not find their release copies again. Kept until they are redacted.
-		fail("subject_bindings", errors.New("the bindings were left in place because the ontology releases "+
-			"could not be redacted; re-run the erasure"))
+		fail("subject_bindings", errors.New("the bindings were left in place because the ontology or document "+
+			"releases could not be redacted; re-run the erasure"))
 	} else {
 		bound, err = s.ClearBoundSubjects(ctx, tenant, subject)
 		unbound = bound
@@ -227,9 +276,34 @@ func (s *Service) eraseSubjectBindings(ctx context.Context, req ExecuteRequest, 
 	return unbound
 }
 
-// eraseReleaseCopies redacts (or with dryRun counts) the release copies of bound and
-// records it in res; it reports whether the release plane answered.
+// eraseReleaseCopies redacts (or with dryRun counts) the ontology and document release
+// copies of bound and records them in res; it reports whether every release plane
+// answered. Both run even when the first fails, so a dry run counts both.
 func (s *Service) eraseReleaseCopies(ctx context.Context, tenant string, bound []BoundSubject, dryRun bool, res *Result, fail func(string, error)) bool {
+	ok := s.eraseOntologyReleaseCopies(ctx, tenant, bound, dryRun, res, fail)
+	return s.eraseDocumentReleaseRows(ctx, tenant, bound, dryRun, res, fail) && ok
+}
+
+// eraseDocumentReleaseRows is eraseReleaseCopies' document release plane.
+func (s *Service) eraseDocumentReleaseRows(ctx context.Context, tenant string, bound []BoundSubject, dryRun bool, res *Result, fail func(string, error)) bool {
+	if !s.docReleasesWired() {
+		return true
+	}
+	r, err := s.DocumentReleaseRows(ctx, tenant, bound, dryRun)
+	// A redaction that faulted part-way still redacted what it reports.
+	res.Deleted[docReleaseRowsPlane] = r.Rows
+	if err != nil {
+		fail("document_releases", errDocReleasesUnread)
+		return false
+	}
+	if n := retainedDocReleases(r, dryRun); n != "" {
+		res.Retained["document_releases"] = n
+	}
+	return true
+}
+
+// eraseOntologyReleaseCopies is eraseReleaseCopies' ontology release plane.
+func (s *Service) eraseOntologyReleaseCopies(ctx context.Context, tenant string, bound []BoundSubject, dryRun bool, res *Result, fail func(string, error)) bool {
 	if !s.releaseCopiesWired() {
 		return true
 	}
@@ -252,7 +326,12 @@ func (s *Service) eraseReleaseCopiesFirst(ctx context.Context, tenant, subject s
 	bound, err := s.BoundSubjects(ctx, tenant, subject)
 	if err != nil {
 		// Fail closed: the copies were not redacted, so the bindings that find them stay.
-		fail("ontology_releases", errReleaseCopiesUnread)
+		if s.releaseCopiesWired() {
+			fail("ontology_releases", errReleaseCopiesUnread)
+		}
+		if s.docReleasesWired() {
+			fail("document_releases", errDocReleasesUnread)
+		}
 		return false
 	}
 	return s.eraseReleaseCopies(ctx, tenant, bound, false, res, fail)
@@ -782,6 +861,16 @@ func (s *Service) Report(ctx context.Context, tenant, subject string) (Report, e
 					}
 				}
 			}
+			if s.docReleasesWired() {
+				if r, err := s.DocumentReleaseRows(ctx, tenant, bound, true); err != nil {
+					fail("document_releases", errDocReleasesUnread)
+				} else {
+					rep.Tier2.set(docReleaseRowsPlane, int64(r.Rows))
+					if n := retainedDocReleases(r, true); n != "" {
+						aclNotes = append(aclNotes, n)
+					}
+				}
+			}
 		}
 	}
 	if creds, err := s.Store.CredentialDefList(ctx, tenant, "user", subject); err != nil {
@@ -932,6 +1021,9 @@ func (s *Service) Execute(ctx context.Context, req ExecuteRequest) (Result, erro
 	}
 	if s.releaseCopiesWired() {
 		res.Deleted[releaseCopiesPlane], res.Deleted[releaseSummariesPlane] = 0, 0
+	}
+	if s.docReleasesWired() {
+		res.Deleted[docReleaseRowsPlane] = 0
 	}
 	fail := func(plane string, err error) { res.Errors = append(res.Errors, plane+": "+err.Error()) }
 
