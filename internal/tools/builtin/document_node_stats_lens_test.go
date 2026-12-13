@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/denn-gubsky/loomcycle/internal/connector"
 )
 
 // RFC HU P4 — node statistics in the scheme's lens.
@@ -323,5 +325,23 @@ func TestNodeStatsLens_ConceptCandidatesCompareInTheLens(t *testing.T) {
 	l, okL := score[k.letter]
 	if !okM || !okL || l <= m+0.5 {
 		t.Errorf("centroid scores memo %.3f (%v) letter %.3f (%v); want letter far ahead in the lens", m, okM, l, okL)
+	}
+}
+
+// TestNodeStatsLens_PlanCountsTheLensSchemesNodeStats: a lens's schemes' node
+// statistics rest on it — retiring or deleting it stales them (never orphans).
+func TestNodeStatsLens_PlanCountsTheLensSchemesNodeStats(t *testing.T) {
+	d, k := newLensStatsCorpus(t, lensStatsOntologyMD, false)
+	nodeStatsRun(t, d, k.f.operator, computeAll)
+	lens := k.lensChunk(t, "shape")
+	for _, op := range []string{connector.OntologyPlanRetire, connector.OntologyPlanDelete} {
+		res, err := d.PlanOntology(k.f.operator, []connector.OntologyChange{{Op: op, Entry: lens}})
+		if err != nil || len(res.Changes) != 1 {
+			t.Fatalf("%s: %v %+v", op, err, res)
+		}
+		got := planCount(t, res.Changes[0], "node_stats")
+		if got.N != 2 || got.Effect != connector.OntologyEffectStale || len(got.Sample) != 2 {
+			t.Errorf("%s shape: node_stats = %+v, want memo and letter, stale", op, got)
+		}
 	}
 }
