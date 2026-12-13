@@ -101,6 +101,13 @@ type Document struct {
 	// resolves to nothing, so sync / diff_remote fail.
 	PeerCredentials *PeerCredentials
 
+	// SubjectACL compiles a subject's CURRENT access-control set (the resolver's
+	// ResolveSubject): a sync asks it for the subject its binding acts as, so a
+	// right revoked since binding stops the sync (RFC IC Q11). Nil (open mode, a
+	// unit test) refuses a sync by anyone but the binding's own subject while a
+	// caller set is in force.
+	SubjectACL tools.LiveResolveFunc
+
 	// Audience answers which documents every member of a tenant may read: the
 	// taxonomy's figures (node statistics, series, node annotations) are computed
 	// from those alone (RFC GM C8, document_audience.go). main.go sets the access-
@@ -251,7 +258,7 @@ func (d *Document) Description() string {
 const documentInputSchema = `{
 	"type": "object",
 	"properties": {
-		"op":          {"type": "string", "enum": ["create_document","get_document","documents_summary","query_documents","graph_snapshot","delete_document","restore_document","list_deleted","set_path","copy_documents","move_documents","take_release","list_releases","get_release","delete_release","find_duplicates","mark_source","create_chunk","propose_entity","import_scheme","propose_subject","judge_fact","upsert_chunk","get_chunk","lineage","update_chunk","delete_chunk","supersede_chunk","graph_recall","list_facts","verbatim_answer","verification_stats","remember","move_chunk","reorder_chunk","link_chunks","unlink_chunks","get_edges","get_edge","propose_statement","accept_statement","reject_statement","list_statements","judge_statements","maintain_statement","resolve_anchor","lease","release","set_annotation","get_annotation","annotation_inputs","list_annotations","delete_annotation","describe_ontology","ontology_signals","node_stats","measure","effective_policy","memberships","place","extract_citations","classify","accept_classification","query_chunks","add_tags","remove_tags","list_tags","define_type","list_types","set_asset","get_asset","export_md","import_md","export_canvas","import_canvas","history","get_version","diff","backlinks","search","related","unlinked_mentions","set_remote","sync","diff_remote"]},
+		"op":          {"type": "string", "enum": ["create_document","get_document","documents_summary","query_documents","graph_snapshot","delete_document","restore_document","list_deleted","set_path","copy_documents","move_documents","take_release","list_releases","get_release","delete_release","find_duplicates","mark_source","create_chunk","propose_entity","import_scheme","propose_subject","judge_fact","upsert_chunk","get_chunk","lineage","update_chunk","delete_chunk","supersede_chunk","graph_recall","list_facts","verbatim_answer","verification_stats","remember","move_chunk","reorder_chunk","link_chunks","unlink_chunks","get_edges","get_edge","propose_statement","accept_statement","reject_statement","list_statements","judge_statements","maintain_statement","resolve_anchor","lease","release","set_annotation","get_annotation","annotation_inputs","list_annotations","delete_annotation","describe_ontology","ontology_signals","node_stats","measure","effective_policy","memberships","place","extract_citations","classify","accept_classification","query_chunks","add_tags","remove_tags","list_tags","define_type","list_types","set_asset","get_asset","export_md","import_md","export_canvas","import_canvas","history","get_version","diff","backlinks","search","related","unlinked_mentions","set_remote","sync","diff_remote","list_bindings","get_binding","unbind"]},
 		"scope":       {"type": "string", "enum": ["agent","user","tenant"], "description": "Which store (default user). ONE scope per call — a search, graph_recall or list_facts reads ONLY the scope you name, so a user-scope search never returns tenant chunks and vice versa; consult both by making two calls. agent = this agent; user = this end-user (needs a user_id on the run); tenant = shared by every user and agent in the tenant — anything written here is read by all of them, so use it for curated reference material, not for anything derived from untrusted text. tenant requires the operator to grant BOTH memory_scopes and sql_scopes with the tenant value."},
 		"id":          {"type": "string", "description": "Document id (get/delete_document, set_path) or chunk id (get/update/delete/move_chunk), or a statement id (get_edge, unlink_chunks, accept/reject_statement, maintain_statement, judge_fact; propose_statement: the statement a competing proposal revises), or a release id (get_release, delete_release)."},
 		"path":        {"type": "string", "description": "create_document: name the doc in the Path tree (default /documents/<title> if omitted). set_path: the path to attach to an existing document (by id). get/delete_document: address by path instead of id."},
@@ -280,7 +287,7 @@ const documentInputSchema = `{
 		"new_parent_id": {"type": "string", "description": "move_chunk: the new parent. Empty moves the chunk directly under the document's title (the root chunk)."},
 		"plan_fingerprint": {"type": "string", "description": "update_chunk / move_chunk on an entry of the tenant ontology that something rests on: the fingerprint of a plan of the change (POST /v1/_ontology/plan, or the ontology tool's plan op). Needed to rename it, retire it, move it under another parent or change its directives (identity, a relation characteristic, policy); refused plan_required without it and plan_stale when the ontology changed since the plan, each answer carrying the current fingerprint. An edit of the meaning alone, and any change to an entry nothing rests on, needs none."},
 		"after_id":    {"type": "string", "description": "create_chunk: insert the new chunk immediately AFTER this sibling (same parent; shifts later siblings). Overrides parent_id/position."},
-		"direction":   {"type": "string", "enum": ["up","down","pull","push","out","in","both"], "description": "get_edges: out (statements leaving the document), in (arriving) or both (default). graph_recall: follow relations out of (out), into (in) or both ways from (both, default) each chunk. reorder_chunk: move the chunk up or down within its current level. sync: pull (default) copies the peer document's keyed chunks into this one; push writes this document's keyed chunks up to the peer (reconciled by natural_key, carrying body/tags/hierarchy/manual-links; the losing side keeps the overwritten body in its history)."},
+		"direction":   {"type": "string", "enum": ["up","down","pull","push","out","in","both"], "description": "get_edges: out (statements leaving the document), in (arriving) or both (default). graph_recall: follow relations out of (out), into (in) or both ways from (both, default) each chunk. reorder_chunk: move the chunk up or down within its current level. sync: pull (default) copies the peer document's keyed chunks into this one; push writes this document's keyed chunks up to the peer (reconciled by natural_key, carrying body/tags/hierarchy/manual-links; the losing side keeps the overwritten body in its history); without direction, the binding's own direction, else pull. set_remote: the binding's direction, pull (default), push or both; push and both are set explicitly, and from a run only with the agent's document_sync grant."},
 		"type":        {"type": "string", "description": "Optional supertag-like chunk type. list_facts (browse the scope's facts — chunks that carry entity metadata — newest first, metadata only, no bodies): return only facts of this type. On list_facts, query_chunks, query_documents, search and related the filter INCLUDES SUBTYPES — asking for a general type also returns the more specific kinds of it, so filter by the broadest type that still answers your question. The response reports type_expanded_to when this widened the filter."},
 		"types":       {"type": "array", "items": {"type": "string"}, "description": "search / related: return only chunks of any of these types, each including its subtypes (with type, the union of both). graph_snapshot: documents of these types (the root chunk's), subtypes included."},
 		"body":        {"type": "string", "description": "Markdown body."},
@@ -438,6 +445,8 @@ const documentInputSchema = `{
 		"canvas":      {"type": "object", "description": "import_canvas: a JSON Canvas v1.0 object ({\"nodes\":[...],\"edges\":[...]}) — e.g. the contents of an Obsidian .canvas file. Each node becomes a chunk (positioned via its x/y/width/height); each edge becomes a link. Pass title/path to name the new document."},
 		"source":      {"type": "string", "description": "set_remote: the document_sources name (a peer loomcycle declared in operator config) to bind this document to."},
 		"remote_ref":  {"type": "string", "description": "set_remote: the remote document's path (or id) on the peer. sync reconciles that document's keyed chunks with this one."},
+		"conflict_rule": {"type": "string", "enum": ["local","remote","hold"], "description": "set_remote: what a sync in both directions does with a part both sides changed: local (default) keeps this document's, remote takes the remote's, hold writes neither until a person resolves it. Kept on the binding."},
+		"auto":        {"type": "boolean", "description": "set_remote: the binding syncs on its own when a trigger fires (default false: only an explicit sync runs it)."},
 		"source_url":  {"type": "string", "description": "import_md: a link to where the text came from (the email, the SharePoint file, the web page): an http(s) URL, at most 2048 bytes, stored with any signature or token in its query masked. Naming a source marks the document as imported: its text is then never served as a remembered fact. Taken when the import makes a new document, and on a reimport, where it must be the URL the document was imported from (else source_mismatch); the reimport then refreshes the provenance and keeps the earlier one in the root's history."},
 		"source_kind": {"type": "string", "enum": ["sharepoint", "email", "attachment", "web", "skybits", "other"], "description": "import_md: what kind of place the text came from (default other when a source is given; a reimport keeps the stored kind when it is left out). Also tags the document source/<kind>."},
 		"source_title": {"type": "string", "description": "import_md: the source's own name, e.g. an email's subject. One line, at most 300 characters."},
@@ -871,6 +880,10 @@ type docInput struct {
 	Canvas    json.RawMessage `json:"canvas"`
 	Source    string          `json:"source,omitempty"`     // set_remote: the document_sources name
 	RemoteRef string          `json:"remote_ref,omitempty"` // set_remote: the remote doc's path or id
+	// ConflictRule / Auto (set_remote, RFC IC 3.2): the binding's rule for a part
+	// both sides changed, and whether it syncs on its own.
+	ConflictRule string `json:"conflict_rule,omitempty"`
+	Auto         *bool  `json:"auto,omitempty"`
 	// SourceURL / SourceKind / SourceTitle are import_md's link to where the
 	// document came from (an email, a SharePoint file). Three fields rather
 	// than one `source` object because `source` is set_remote's string.
@@ -1063,6 +1076,13 @@ var docSchemaDDL = []string{
 	documentReleaseRowsAssetDDL,
 	documentReleaseBodiesDDL,
 	documentReleaseEdgesDDL,
+	// document_sync_bindings / _base / _base_text: a document's binding to an
+	// outside copy and the parts it had at the last sync (RFC IC,
+	// document_sync_binding.go, document_sync_base.go).
+	documentSyncBindingsDDL,
+	documentSyncBaseDDL,
+	documentSyncBaseShaDDL,
+	documentSyncBaseTextDDL,
 	// chunk_annotations: a brief and an abstract per (chunk, level), beside the
 	// content and never part of it (document_annotations.go).
 	chunkAnnotationsDDL,
@@ -1455,6 +1475,12 @@ func (d *Document) dispatch(ctx context.Context, key sqlmem.ScopeKey, mscope sto
 		return d.syncDocument(ctx, key, mscope, in)
 	case "diff_remote":
 		return d.diffRemote(ctx, key, mscope, in)
+	case "list_bindings":
+		return d.listBindings(ctx, key, in)
+	case "get_binding":
+		return d.getBinding(ctx, key, mscope, in)
+	case "unbind":
+		return d.unbind(ctx, key, mscope, in)
 	case "":
 		return errValidation("missing required field: op", "Pass `op`, e.g. op=query_documents to list documents or op=get_document to read one."), nil
 	default:
@@ -3558,6 +3584,11 @@ func (d *Document) removeDocumentChecked(ctx context.Context, key sqlmem.ScopeKe
 		}
 		// The render log goes with its document (RFC GR §4.8).
 		if err := d.execTxn(ctx, txnID, `DELETE FROM document_renders WHERE document_id = ?`, docID); err != nil {
+			return err
+		}
+		// A removed document ends its binding and leaves the remote alone (RFC IC
+		// Q6); a moved one is bound again in its new scope if wanted.
+		if err := d.dropBindingTxn(ctx, txnID, docID); err != nil {
 			return err
 		}
 		// Same ordering constraint for the entity-tier sidecar, and the same reason

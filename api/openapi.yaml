@@ -4367,6 +4367,9 @@ components:
             - set_remote
             - sync
             - diff_remote
+            - list_bindings
+            - get_binding
+            - unbind
         scope: { type: string, enum: [agent, user, tenant] }
         id: { type: string, description: "Document id or chunk id (op-dependent)." }
         path: { type: string }

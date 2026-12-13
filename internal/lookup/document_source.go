@@ -101,6 +101,7 @@ func resolveDocumentSourceSubstrate(ctx context.Context, s DocumentSourceStore, 
 // resolver.
 type SubstrateDocumentSourceDef struct {
 	Name            string                         `json:"name,omitempty"`
+	Kind            string                         `json:"kind,omitempty"`
 	Config          SubstrateDocumentSourceConfig  `json:"config,omitempty"`
 	TenancyStrategy SubstrateDocumentSourceTenancy `json:"tenancy_strategy,omitempty"`
 	Trust           string                         `json:"trust,omitempty"`
@@ -124,6 +125,7 @@ type SubstrateDocumentSourceTenancy struct {
 // Name field — the name is the map key / the def's Name column.)
 func (s SubstrateDocumentSourceDef) ToConfigDef() config.DocumentSource {
 	return config.DocumentSource{
+		Kind: s.Kind,
 		Config: config.DocumentSourceConfig{
 			BaseURL:    s.Config.BaseURL,
 			APIVersion: s.Config.APIVersion,

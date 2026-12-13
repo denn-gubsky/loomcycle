@@ -30,6 +30,9 @@ var documentDeleteOps = map[string]bool{
 	// A release is the record a consumer asked to keep (RFC IB): removing it is a
 	// delete, whatever release_scopes say.
 	"delete_release": true,
+	// Ending a binding (RFC IC) removes its row and its base; the remote is never
+	// touched, but what the binding recorded is gone.
+	"unbind": true,
 }
 
 // documentInputDeletes classifies a decoded Document call. An op the tool does

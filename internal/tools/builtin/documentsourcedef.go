@@ -619,6 +619,9 @@ func validateDocumentSourceDef(cfg *config.Config, def mergedDocumentSourceDef, 
 	default:
 		return fmt.Errorf("tenancy_strategy.kind %q must be \"\" or key_per_tenant", def.TenancyStrategy.Kind)
 	}
+	if err := config.ValidateDocumentSourceKind(def.Kind); err != nil {
+		return err
+	}
 	if !config.ValidDocumentSourceTrust(def.Trust) {
 		return fmt.Errorf("trust %q must be proposed (the default) or asserted", def.Trust)
 	}
@@ -658,6 +661,7 @@ func documentSourceRowResponseMap(row store.DocumentSourceDefRow) map[string]any
 // (TestMergedDocumentSourceDef_DriftDetection_VsLookupSubstrate).
 type mergedDocumentSourceDef struct {
 	Name            string                      `json:"name,omitempty"`
+	Kind            string                      `json:"kind,omitempty"`
 	Config          mergedDocumentSourceConfig  `json:"config,omitempty"`
 	TenancyStrategy mergedDocumentSourceTenancy `json:"tenancy_strategy,omitempty"`
 	Trust           string                      `json:"trust,omitempty"`
@@ -677,6 +681,9 @@ type mergedDocumentSourceTenancy struct {
 }
 
 func (d *mergedDocumentSourceDef) applyOverlay(ov mergedDocumentSourceDef) {
+	if ov.Kind != "" {
+		d.Kind = ov.Kind
+	}
 	if ov.Config.BaseURL != "" {
 		d.Config.BaseURL = ov.Config.BaseURL
 	}
@@ -699,6 +706,7 @@ func (d *mergedDocumentSourceDef) applyOverlay(ov mergedDocumentSourceDef) {
 
 func staticToMergedDocumentSourceDef(m config.DocumentSource) mergedDocumentSourceDef {
 	return mergedDocumentSourceDef{
+		Kind: m.Kind,
 		Config: mergedDocumentSourceConfig{
 			BaseURL:    m.Config.BaseURL,
 			APIVersion: m.Config.APIVersion,

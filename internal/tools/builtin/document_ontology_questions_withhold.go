@@ -255,6 +255,14 @@ var questionShadowFiltered = map[string]shadowFilter{
 	"ontology_release_bodies": {where: func(in, _ string, base func(string) string) string {
 		return "sha NOT IN (SELECT body_sha FROM " + base("ontology_release_entries") + " WHERE chunk_id IN " + in + ")"
 	}},
+	// A sync binding's base (RFC IC): a part's local chunk id, and its text by
+	// hash. A base taken from a document holding a question names its chunk.
+	"document_sync_base": {where: func(in, _ string, _ func(string) string) string {
+		return "(chunk_id IS NULL OR chunk_id NOT IN " + in + ")"
+	}},
+	"document_sync_base_text": {where: func(in, _ string, base func(string) string) string {
+		return "sha NOT IN (SELECT text_sha FROM " + base("document_sync_base") + " WHERE chunk_id IN " + in + ")"
+	}},
 	// A release's export_md is the whole ontology document as Markdown, Questions
 	// section included: blanked, its other columns kept.
 	"ontology_releases": {blank: []string{"export_md"}},
@@ -282,6 +290,9 @@ var questionShadowOpen = map[string]bool{
 	// statements are filtered (document_release_edges above).
 	"document_releases": true, "document_release_rows": true, "document_release_bodies": true,
 	"document_release_assets": true,
+	// A sync binding (RFC IC) names a document, a source and a remote reference,
+	// never a chunk or its text.
+	"document_sync_bindings": true,
 }
 
 // questionShadows builds the views a raw query_chunks SELECT runs under (RFC GQ P7.2):

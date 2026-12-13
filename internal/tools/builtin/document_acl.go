@@ -72,6 +72,10 @@ type docACLRule struct {
 	verb   string
 	target docACLTarget
 	filter *docACLFilter
+	// also is a second verb asked of the same document after verb (docACLDocument
+	// targets only): the sync verb (RFC IC 3.8) is asked beside write, never
+	// instead of it.
+	also string
 }
 
 var (
@@ -80,7 +84,14 @@ var (
 	docListEdges       = &docACLFilter{key: "edges", fields: []string{"from_document_id", "to_document_id"}}
 	docListStatements  = &docACLFilter{key: "statements", fields: []string{"from_document_id", "to_document_id"}}
 	docListAnnotations = &docACLFilter{key: "annotations", fields: []string{"document_id"}, required: true}
+	docListBindings    = &docACLFilter{key: "bindings", fields: []string{"document_id"}, required: true}
 )
+
+// docSyncVerbOps are the ops the sync verb is asked on (RFC IC 3.8). An op here
+// that the tool has is mapped to {sync, also write} on its document, which
+// TestDocumentACL_SyncVerbOpsAskSyncAndWrite holds; resolve_conflict is reserved
+// here for RFC IC P3, which adds the op.
+var docSyncVerbOps = []string{"set_remote", "sync", "unbind", "resolve_conflict"}
 
 // docACLOps is every op's question. TestDocumentACL_EveryOpIsMapped holds it
 // to the input schema's op enum; an op missing here is asked every verb on
@@ -208,9 +219,16 @@ var docACLOps = map[string]docACLRule{
 	"search":            {verb: "read", target: docACLListing, filter: docListChunks},
 	"related":           {verb: "read", target: docACLScope},
 	"unlinked_mentions": {verb: "read", target: docACLScope},
-	"set_remote":        {verb: "write", target: docACLDocument},
-	"sync":              {verb: "write", target: docACLDocument},
-	"diff_remote":       {verb: "read", target: docACLDocument},
+	// Binding a document to an outside copy and syncing it ask the sync verb
+	// (RFC IC 3.8) and write beside it, as they asked write alone before; a
+	// binding is read with read. docSyncVerbOps lists every op the verb is asked
+	// on, resolve_conflict (RFC IC P3) included before it exists.
+	"set_remote":    {verb: "sync", also: "write", target: docACLDocument},
+	"sync":          {verb: "sync", also: "write", target: docACLDocument},
+	"unbind":        {verb: "sync", also: "write", target: docACLDocument},
+	"diff_remote":   {verb: "read", target: docACLDocument},
+	"get_binding":   {verb: "read", target: docACLDocument},
+	"list_bindings": {verb: "read", target: docACLListing, filter: docListBindings},
 	// Releases (RFC IB) ask per document themselves: take_release refuses whole when
 	// any document of its set is unreadable (Q4) and asks write on the root path;
 	// get/list/delete ask read of each recorded document at its recorded Path names,
@@ -609,11 +627,20 @@ func (d *Document) guardDocumentACL(ctx context.Context, key sqlmem.ScopeKey, in
 	case docACLDocument:
 		// Every id the call names: an op that prefers document_id over id must
 		// not be steered past the check by naming a different one in each.
-		check(doc(in.ID))
-		check(doc(in.DocumentID))
+		ids := []string{in.ID, in.DocumentID}
 		if in.ID == "" && in.DocumentID == "" && in.Path != "" {
 			if id, perr := d.docIDFromInput(ctx, key, in); perr == nil {
-				check(doc(id))
+				ids = append(ids, id)
+			}
+		}
+		for _, id := range ids {
+			check(doc(id))
+		}
+		if rule.also != "" {
+			for _, id := range ids {
+				if id != "" {
+					check(func() (*tools.Result, error) { return a.document(ctx, op, rule.also, id) })
+				}
 			}
 		}
 	case docACLDocumentField:

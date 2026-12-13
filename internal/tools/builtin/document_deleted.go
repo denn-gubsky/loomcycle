@@ -112,6 +112,10 @@ var deletedShadowChunkTables = map[string][]string{
 // asked to keep, so a raw read still shows a deleted document's recorded rows. Such a
 // read already needs the whole scope to be readable (docACLChunkList).
 
+// The sync binding tables (RFC IC) are on neither list either, for the opposite
+// reason: deleting a document drops its binding and base in the same transaction
+// (dropBindingTxn), so no row of a deleted document is left to hide.
+
 // deletedShadowDocumentTables hold a document's id.
 var deletedShadowDocumentTables = map[string][]string{
 	"document_tags": {"document_id"},

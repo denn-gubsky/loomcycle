@@ -147,6 +147,7 @@ func TestDocumentSource_TenantSubstrateBeforeStatic(t *testing.T) {
 func TestDocumentSource_DriftDetection(t *testing.T) {
 	want := map[string]bool{
 		"name":             true,
+		"kind":             true,
 		"config":           true,
 		"tenancy_strategy": true,
 		"trust":            true,
@@ -159,7 +160,7 @@ func TestDocumentSource_DriftDetection(t *testing.T) {
 	// column, never a field on config.DocumentSource). So the merged↔substrate↔
 	// config loop still closes: a field added to config's config/tenancy_strategy
 	// without the other two mirrors fails CI here.
-	wantCfg := map[string]bool{"config": true, "tenancy_strategy": true, "trust": true}
+	wantCfg := map[string]bool{"kind": true, "config": true, "tenancy_strategy": true, "trust": true}
 	cfgTags := a2aJSONTagsOf(reflect.TypeOf(config.DocumentSource{}))
 	assertTagSetsEqual(t, "config.DocumentSource", wantCfg, cfgTags)
 }

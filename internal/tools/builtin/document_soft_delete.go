@@ -189,6 +189,11 @@ func (d *Document) softDeleteDocument(ctx context.Context, key sqlmem.ScopeKey, 
 			WHERE document_id = ? AND work_key IS NOT NULL AND deleted_at IS NULL`, docID); err != nil {
 			return err
 		}
+		// A deleted document ends its binding (RFC IC Q6); restoring it does not
+		// bring the binding back, so no raw read finds a binding to a deleted one.
+		if err := d.dropBindingTxn(ctx, txnID, docID); err != nil {
+			return err
+		}
 		return d.execTxn(ctx, txnID, `UPDATE chunks SET deleted_at = ?, deleted_by = ?
 			WHERE document_id = ? AND deleted_at IS NULL`, now, actor, docID)
 	})
