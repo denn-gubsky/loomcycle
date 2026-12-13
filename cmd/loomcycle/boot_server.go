@@ -280,6 +280,7 @@ func (b *boot) openSQLMemory() {
 			sqlMemRoot = filepath.Join(cfg.Env.DataDir, "sqlmem")
 		}
 		sqlMemCfg := sqlmem.Config{
+			Version:              buildVersion,
 			Root:                 sqlMemRoot,
 			PgDSN:                cfg.Storage.SqlMemPgDSN,
 			QuotaBytes:           cfg.Storage.SqlMemQuotaBytes,
