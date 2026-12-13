@@ -14,7 +14,17 @@ and images are stored once per scope, however many releases hold them.
 set carry the same one, so comparing versions tells whether anything changed.
 
 Revisions, annotations, render logs, embeddings and derived units are not
-recorded. Deleting a document later does not touch the releases that hold it.
+recorded. Deleting a document later does not touch the releases that hold it;
+the operator's `delete_document` with `purge: true, purge_releases: true`, and a
+subject erasure of a person bound to a document of the tenant or an agent scope,
+redact it from them (the release is then marked `redacted` and keeps the
+`content_version` it recorded).
+
+Once the release is complete, `{release_id, name, root_path, scope, actor}` is
+published on the scope's `documents/released` channel, which only the runtime
+writes. A refused take, or one cut off before it completed, publishes nothing.
+When your access-control rules hide part of the scope from reading, nothing is
+published and the answer carries `not_announced` saying why.
 
 ## Arguments
 
@@ -49,8 +59,9 @@ recorded. Deleting a document later does not touch the releases that hold it.
 ## Returns
 
 `{release: {id, name, root_path, selection, content_version, fingerprint, note,
-actor, created_at, documents, chunks, statements, assets, bytes}}`. `bytes` is
-what the release records before bodies and images are shared.
+actor, created_at, documents, chunks, statements, assets, bytes},
+not_announced?}`. `bytes` is what the release records before bodies and images
+are shared.
 
 ## Examples
 
