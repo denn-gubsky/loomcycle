@@ -4181,6 +4181,12 @@ type MemoryBackendTenancy struct {
 // connection shape; api_key_env is an env-var NAME resolved (allowlist-gated)
 // at use time, never at config load.
 type DocumentSource struct {
+	// Kind is what the source is (RFC IC 3.1): "" or "loomcycle" (the default)
+	// is a peer loomcycle, the only kind built so far. git, skybits and
+	// google_docs are reserved for later phases and refused where a source is
+	// declared (ValidateDocumentSourceKind), so a deployment never holds a
+	// source it cannot sync. Not to be confused with tenancy_strategy.kind.
+	Kind            string                `json:"kind,omitempty" yaml:"kind"`
 	Config          DocumentSourceConfig  `json:"config,omitempty" yaml:"config"`
 	TenancyStrategy DocumentSourceTenancy `json:"tenancy_strategy,omitempty" yaml:"tenancy_strategy"`
 	// Trust is how a pull from this peer files the statements it carries:
@@ -4196,6 +4202,27 @@ const (
 	DocumentSourceTrustProposed = "proposed"
 	DocumentSourceTrustAsserted = "asserted"
 )
+
+// Document source kinds (DocumentSource.Kind, RFC IC 3.1).
+const (
+	DocumentSourceKindLoomcycle  = "loomcycle"
+	DocumentSourceKindGit        = "git"
+	DocumentSourceKindSkybits    = "skybits"
+	DocumentSourceKindGoogleDocs = "google_docs"
+)
+
+// ValidateDocumentSourceKind accepts the kinds a source may declare today: ""
+// and loomcycle. The kinds RFC IC reserves for later phases are refused with a
+// message saying so, rather than accepted and refused at the first sync.
+func ValidateDocumentSourceKind(kind string) error {
+	switch kind {
+	case "", DocumentSourceKindLoomcycle:
+		return nil
+	case DocumentSourceKindGit, DocumentSourceKindSkybits, DocumentSourceKindGoogleDocs:
+		return fmt.Errorf("kind %q is not built yet (RFC IC); only loomcycle (a peer loomcycle) can be declared today", kind)
+	}
+	return fmt.Errorf("kind %q must be loomcycle (the default)", kind)
+}
 
 // ValidDocumentSourceTrust reports a trust value a document source may declare.
 func ValidDocumentSourceTrust(t string) bool {

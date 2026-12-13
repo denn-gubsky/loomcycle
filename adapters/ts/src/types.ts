@@ -5518,6 +5518,10 @@ export type DocumentToolInput = {
     | "set_remote"
     | "sync"
     | "diff_remote"
+    // A document's binding to an outside copy (RFC IC).
+    | "list_bindings"
+    | "get_binding"
+    | "unbind"
     // A chunk's sections, document and folders, each with its brief (RFC GL P2).
     | "lineage";
   scope?: "agent" | "user" | "tenant";
@@ -5620,8 +5624,19 @@ export type DocumentToolInput = {
    *  Recorded, never used to hide anything; only a judge_fact verdict withholds. */
   confidence?: number;
   /** get_edges: out | in | both (default both). reorder_chunk: up | down. sync /
-   *  diff_remote: pull (default) | push. */
+   *  diff_remote: pull (default) | push. set_remote: the binding's direction,
+   *  pull (default) | push | both (RFC IC). */
   direction?: "out" | "in" | "both" | "up" | "down" | "pull" | "push";
+  /** set_remote: the document_sources name to bind to. */
+  source?: string;
+  /** set_remote: the remote document's path (or id) on the source. */
+  remote_ref?: string;
+  /** set_remote: what a sync in both directions does with a part both sides
+   *  changed: local (default) | remote | hold (RFC IC). */
+  conflict_rule?: "local" | "remote" | "hold";
+  /** set_remote: the binding syncs on its own when a trigger fires (default
+   *  false). */
+  auto?: boolean;
   /** get_edges / backlinks / list_statements / graph_snapshot: the next_cursor
    *  of the previous page (list_statements: with the same `order`;
    *  graph_snapshot: `page.next_cursor`). */

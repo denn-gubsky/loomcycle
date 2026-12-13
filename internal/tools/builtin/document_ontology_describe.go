@@ -132,6 +132,10 @@ type ontologyDescription struct {
 	// P8.1), each with its parts, whether it is in force and why not. Absent without
 	// such a section, so an answer from a document without one is unchanged.
 	Measures []memrank.OntologyMeasure `json:"measures,omitempty"`
+	// Lenses are the lenses of a Lenses section (RFC HU P4), each with its kind,
+	// anchors, whether it is in force and why not; described as measures are. Absent
+	// without such a section, so an answer from a document without one is unchanged.
+	Lenses []memrank.OntologyLens `json:"lenses,omitempty"`
 	// Questions are the Questions section's competency questions in document order, each
 	// with its own issues, and QuestionIssues the section's own (RFC GQ P7.3). Only with
 	// with_questions, which only the operator plane may ask: absent otherwise, so an
@@ -409,6 +413,11 @@ func describeOntologyRead(read OntologyRead) ontologyDescription {
 		// check appends to the described measure.
 		m.Issues = append([]string(nil), m.Issues...)
 		out.Measures = append(out.Measures, m)
+	}
+	// Copies of each lens's slices, as for measures: the read is shared through the cache.
+	for _, l := range read.Lenses {
+		l.Issues, l.Anchors = append([]string(nil), l.Issues...), append([]string(nil), l.Anchors...)
+		out.Lenses = append(out.Lenses, l)
 	}
 	if hasSection(read.Sections, memrank.SectionInstances) {
 		// Matched as adoption matches them: case-insensitively, against the classes in

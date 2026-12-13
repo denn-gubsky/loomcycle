@@ -48,9 +48,15 @@ type Surface struct {
 	// refuses mcp feeds.
 	FeedTools SurfaceFeedTools
 
+	// Snapshotter draws a snapshot (RFC IE §4.2); nil is the workspace
+	// manager. Tests stand in for it.
+	Snapshotter SurfaceSnapshotter
+
 	// posts bounds each surface's posts from its workspace's programs
 	// (RFC HR §3.6), on this replica.
 	posts postRate
+	// shots bounds each run's snapshots (RFC IE §4.7), on this replica.
+	shots shotRate
 }
 
 // SurfaceStore is what the Surface tool reads and writes in the store.
@@ -78,14 +84,15 @@ func (s *Surface) Description() string {
 		"(live-data types stat, gauge, clock, chart, table and map; a chart's series and a map's trail name their points by pointer; open and render take an initial data object); " +
 		"on maps a gesture to {event, wake, then?}, then being patch ops the runtime applies at once when the event fires. What the person does reaches you as messages on <workspace>/events (wake: true, " +
 		"which brings you back while you wait) and <workspace>/input (the rest, delivered with your next turn); only values your tree " +
-		"leaves room for get through. Help topic Surface for the node types, and for custom components (type x-<name>, drawn by your file components/<name>.js)."
+		"leaves room for get through. snapshot draws the surface as stored in a headless browser and returns its picture and what the page noticed (clipped text, overflow, a picture that did not load), changing nothing. " +
+		"Help topic Surface for the node types, and for custom components (type x-<name>, drawn by your file components/<name>.js)."
 }
 
 func (s *Surface) InputSchema() json.RawMessage {
 	return json.RawMessage(`{
 		"type": "object",
 		"properties": {
-			"op":             {"type": "string", "enum": ["open","render","patch","data","feeds","state","close","design","theme","designs"]},
+			"op":             {"type": "string", "enum": ["open","render","patch","data","feeds","state","close","design","theme","designs","snapshot"]},
 			"workspace":      {"type": "string", "description": "The workspace (open it first with Workspace op=open). Every op but designs needs it."},
 			"title":          {"type": "string", "description": "open: the page's title, one line."},
 			"kind":           {"type": "string", "enum": ["page","panel"], "description": "open: a page (the default) or a panel beside the chat."},
@@ -98,7 +105,14 @@ func (s *Surface) InputSchema() json.RawMessage {
 			"feeds":          {"type": "object", "description": "open, feeds: names to feeds the core runs, replacing the set ({} removes them). A feed is {channel, pick, into, append?, stale_after_s?, replay?}: each message on the channel (one you may read) has pick (a pointer, or names to pointers) read from it and written at into; append {from, into, max} adds {t, v} to an array. Or {route, path, every_s, pick, into, append?, stale_after_s?}: a GET of path under a route the workspace holds, JSON only, every every_s seconds (at least 10) while the page is open. Or {mcp: {server, tool, args?}, every_s, pick, into, ...}: a tool your definition lists in workspace.feed_tools, called with args every every_s seconds while the page is open; its structured content (or its text as JSON) is what pick reads. The status of each is at /_feeds/<name>."},
 			"transition":     {"description": "render, patch: morph (default), fade, slide or none, or {kind, ms}."},
 			"design":         {"type": "object", "description": "open, render, design: {system, overrides?, theme?, blend_host?}. system is a built-in (op=designs lists them); overrides is a partial design merged over it (type, space, shape, motion, density, components, themes; a new theme needs a scheme); theme is one of its themes or auto (the default follows the person's light or dark); blend_host keeps the client's own colours and fonts. A render without design keeps the design."},
-			"theme":          {"type": "string", "description": "theme: a theme of the surface's design, or auto."},
+			"theme":          {"type": "string", "description": "theme: a theme of the surface's design, or auto. snapshot: draw in this theme without changing the surface."},
+			"width":          {"type": "integer", "description": "snapshot: the viewport's width in CSS pixels, at most 1920 (default 1280)."},
+			"height":         {"type": "integer", "description": "snapshot: the viewport's height in CSS pixels, at most 1080 (default 800)."},
+			"scale":          {"type": "integer", "enum": [1, 2], "description": "snapshot: the device pixel ratio (default 1)."},
+			"full_height":    {"type": "boolean", "description": "snapshot: draw the whole page, up to the operator's max_height_px, instead of one viewport."},
+			"color_scheme":   {"type": "string", "enum": ["light","dark"], "description": "snapshot: what an auto theme resolves against (default light)."},
+			"locale":         {"type": "string", "description": "snapshot: the host locale to draw with (default the person's last, else en)."},
+			"to_model":       {"type": "boolean", "description": "snapshot: return the picture to you (default true); false returns only its size, hash and notices."},
 			"base_design_rev": {"type": "integer", "description": "design, theme: the design's revision the change was made against. Refused when it has moved on."},
 			"name":           {"type": "string", "description": "designs: one built-in system to return whole, to read before overriding it."}
 		},
@@ -124,6 +138,15 @@ type surfaceInput struct {
 	Theme         string          `json:"theme"`
 	BaseDesignRev *int            `json:"base_design_rev"`
 	Name          string          `json:"name"`
+	// Width, Height, Scale, FullHeight, ColorScheme, Locale and ToModel are
+	// a snapshot's (RFC IE §4.1); Theme is its too.
+	Width       int    `json:"width"`
+	Height      int    `json:"height"`
+	Scale       int    `json:"scale"`
+	FullHeight  bool   `json:"full_height"`
+	ColorScheme string `json:"color_scheme"`
+	Locale      string `json:"locale"`
+	ToModel     *bool  `json:"to_model"`
 }
 
 // surfaceOpArgs lists the arguments each op takes beside op and workspace.
@@ -139,6 +162,8 @@ var surfaceOpArgs = map[string][]string{
 	"design":  {"design", "base_design_rev"},
 	"theme":   {"theme", "base_design_rev"},
 	"designs": {"name"},
+	// RFC IE: a picture of the surface, drawn in the workspace's browser.
+	"snapshot": {"width", "height", "scale", "full_height", "theme", "color_scheme", "locale", "to_model"},
 }
 
 func decodeSurfaceInput(raw json.RawMessage) (surfaceInput, error) {
@@ -150,7 +175,7 @@ func decodeSurfaceInput(raw json.RawMessage) (surfaceInput, error) {
 	}
 	takes, ok := surfaceOpArgs[in.Op]
 	if !ok {
-		return in, fmt.Errorf("op must be open, render, patch, data, feeds, state, close, design, theme or designs")
+		return in, fmt.Errorf("op must be open, render, patch, data, feeds, state, close, design, theme, designs or snapshot")
 	}
 	var fields map[string]json.RawMessage
 	_ = json.Unmarshal(raw, &fields)
@@ -224,6 +249,8 @@ func (s *Surface) Execute(ctx context.Context, raw json.RawMessage) (tools.Resul
 		return s.design(ctx, row, exp, in), nil
 	case "theme":
 		return s.theme(ctx, row, exp, in), nil
+	case "snapshot":
+		return s.snapshot(ctx, owner, row, exp, cur, in), nil
 	default:
 		return s.close(ctx, owner, row, exp), nil
 	}

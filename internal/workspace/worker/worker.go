@@ -93,6 +93,10 @@ type Options struct {
 	// browser is whether the container engine's session image carries the
 	// browser, probed at the start; it adds the browser label.
 	browser bool
+	// snapshot is whether the session image also carries python3 and the
+	// surface snapshot driver (RFC IE §4.2), probed at the start; it adds
+	// the surface-snapshot label.
+	snapshot bool
 	// link is whether the container engine's session image carries
 	// loomlink on its PATH (RFC HL ruling 9), probed at the start; it adds
 	// the link label on a container worker.
@@ -259,6 +263,10 @@ func Run(ctx context.Context, opt Options) error {
 		opt.Labels = append(opt.Labels, workspace.LabelBrowser)
 		log.Info("the session image carries a browser; this worker takes screenshots")
 	}
+	if opt.snapshot {
+		opt.Labels = append(opt.Labels, workspace.LabelSurfaceSnapshot)
+		log.Info("the session image carries the snapshot driver; this worker draws surface snapshots")
+	}
 	// The checkpoint mechanism is the disk's, probed once and reported as a
 	// label (RFC GW §5.4).
 	mech := probeMechanism(root)
@@ -357,6 +365,12 @@ func newEngine(ctx context.Context, opt *Options, log *slog.Logger) (engine.Engi
 		log.Warn("cannot tell whether the session image carries a browser; this worker takes no screenshot", "err", err)
 	} else {
 		opt.browser = ok
+	}
+	// The same for the snapshot driver (RFC IE §4.2).
+	if ok, err := c.ProbeSnapshot(ctx); err != nil {
+		log.Warn("cannot tell whether the session image carries the snapshot driver; this worker draws no surface snapshot", "err", err)
+	} else {
+		opt.snapshot = ok
 	}
 	// The same for loomlink: a failed probe is no link label.
 	if ok, err := c.ProbeLink(ctx); err != nil {

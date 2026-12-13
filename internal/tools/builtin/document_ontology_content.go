@@ -11,8 +11,8 @@ package builtin
 // entrySignature compares, with the meaning added back — so an edit the plan calls a
 // directive change always moves the version. Left out on purpose: proposals and
 // rejections, the Review section (owner ruling, 2026-11-25), section headers, the
-// root, anything under a section this build does not know, advisories (a measure's
-// in_force with them: it follows from its issues), and sibling position (a concept's rank in an @ordered scheme is part of its declaration, so it
+// root, anything under a section this build does not know, advisories (a measure's or
+// a lens's in_force with them: it follows from its issues), and sibling position (a concept's rank in an @ordered scheme is part of its declaration, so it
 // counts).
 
 import (
@@ -85,6 +85,13 @@ func instanceDeclaration(in memrank.OntologyInstance) memrank.OntologyInstance {
 func measureDeclaration(m memrank.OntologyMeasure) memrank.OntologyMeasure {
 	m.Issues, m.InForce = nil, false
 	return m
+}
+
+// lensDeclaration is a lens as declared (RFC HU P4), as measureDeclaration is a
+// measure: re-anchoring a lens moves the content version, its advisories do not.
+func lensDeclaration(l memrank.OntologyLens) memrank.OntologyLens {
+	l.Issues, l.InForce = nil, false
+	return l
 }
 
 // ontologyContentVersion hashes the in-force entries of a read. treeParent maps each
@@ -202,6 +209,9 @@ func ontologyContentItems(r OntologyRead, treeParent map[string]string) []ontolo
 	}
 	for _, m := range r.Measures {
 		add(m.ChunkID, planKindMeasure, "", measureDeclaration(m)) // measures do not nest
+	}
+	for _, l := range r.Lenses {
+		add(l.ChunkID, planKindLens, "", lensDeclaration(l)) // lenses do not nest
 	}
 
 	sort.Slice(items, func(i, j int) bool { return items[i].ChunkID < items[j].ChunkID })

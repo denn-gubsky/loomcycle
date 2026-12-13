@@ -4231,6 +4231,8 @@ export interface OntologyScheme {
   /** RFC GM P1.5: the id of the scheme document holding the concepts; absent when
    *  they are inline under the entry in the ontology document. */
   document?: string;
+  /** RFC HU P4: the lens the scheme arranges documents in (@lens); absent = raw. */
+  lens?: string;
 }
 
 /** One page of a scheme's concepts (GET /v1/_ontology/schemes/concepts, RFC GM P1.5). */
@@ -4584,6 +4586,22 @@ export interface OntologyMeasureFactor {
   value?: number;
 }
 
+/** One declared lens (RFC HU P4): a section of the embedding space a scheme can arrange documents in. */
+export interface OntologyLens {
+  name: string;
+  meaning?: string;
+  kind?: "subspace" | "raw";
+  /** A subspace lens's anchor texts, in the order written. */
+  anchors?: string[];
+  /** A scheme whose directions the lens removes (@excluding). */
+  excluding?: string;
+  in_force: boolean;
+  chunk_id?: string;
+  issues?: string[];
+  entry_status?: "retired";
+  locked?: boolean;
+}
+
 /** One declared measure (RFC GM P8.1): a series the tenant defines over a taxonomy. */
 export interface OntologyMeasure {
   name: string;
@@ -4733,6 +4751,9 @@ export interface OntologyResponse {
   // RFC GM P8.1 — filled only when the document declares a Measures section.
   /** The declared measures as written, each with in_force and its issues. */
   measures?: OntologyMeasure[];
+  // RFC HU P4 — filled only when the document declares a Lenses section.
+  /** The declared lenses as written, each with in_force and its issues. */
+  lenses?: OntologyLens[];
   // RFC GQ P7.3 — filled only when the document declares a Questions section, and only
   // for the operator (a member's read leaves `questions` out of `sections` too).
   /** The competency questions as declared, in document order. */

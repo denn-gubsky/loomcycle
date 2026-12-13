@@ -166,7 +166,7 @@ func Baselines() map[string]ACL {
 				// define (CREATE/ALTER/DROP) on its own scopes only: a tenant's
 				// tables are the operator's to shape (RFC HN §3.3).
 				{Effect: Allow, Actions: []string{"define"}, Resources: []string{"sqlmem:user", "sqlmem:agent"}},
-				{Effect: Allow, Actions: []string{"read", "write", "delete", "link", "propose"}, Resources: []string{"document:user", "document:agent", "document:tenant"}},
+				{Effect: Allow, Actions: []string{"read", "write", "delete", "link", "propose", "sync"}, Resources: []string{"document:user", "document:agent", "document:tenant"}},
 				{Effect: Allow, Actions: []string{"browse"}, Resources: []string{"document:user", "document:agent"}, When: &Condition{OwnerIsSelf: &self}},
 				{Effect: Allow, Actions: []string{"read"}, Resources: []string{"history:self", "history:user"}},
 				// manage: the member path admits the /v1/_channels writes
@@ -215,7 +215,7 @@ func Baselines() map[string]ACL {
 				{Effect: Allow, Actions: []string{"invoke"}, Resources: []string{"mcp-tool:credentialdef", "mcp-tool:evaluation", "mcp-tool:authz", "mcp-tool:calc"}},
 				{Effect: Allow, Actions: []string{"read", "write", "recall"}, Resources: []string{"memory:user", "memory:agent"}},
 				{Effect: Allow, Actions: []string{"read", "write", "define"}, Resources: []string{"sqlmem:user", "sqlmem:agent"}},
-				{Effect: Allow, Actions: []string{"read", "write", "delete", "link", "propose"}, Resources: []string{"document:user", "document:agent"}},
+				{Effect: Allow, Actions: []string{"read", "write", "delete", "link", "propose", "sync"}, Resources: []string{"document:user", "document:agent"}},
 				{Effect: Allow, Actions: []string{"read"}, Resources: []string{"history:self", "history:user"}},
 				// The per-user channel surface (its own subject only) and the
 				// channel RPCs, which the channel scopes admit an isolated
@@ -237,7 +237,7 @@ func Baselines() map[string]ACL {
 				selfTokenRule,
 				{Effect: Deny, Actions: []string{"read", "write", "recall", "browse"}, Resources: []string{"memory:tenant", "memory:global"}},
 				{Effect: Deny, Actions: []string{"read", "write", "define"}, Resources: []string{"sqlmem:tenant"}},
-				{Effect: Deny, Actions: []string{"read", "write", "delete", "link", "browse", "propose", "review"}, Resources: []string{"document:tenant"}},
+				{Effect: Deny, Actions: []string{"read", "write", "delete", "link", "browse", "propose", "review", "sync"}, Resources: []string{"document:tenant"}},
 				{Effect: Deny, Actions: []string{"read"}, Resources: []string{"history:tenant", "history:global"}},
 			}},
 		// RFC FA D16: a website's user-management credential. The roster and

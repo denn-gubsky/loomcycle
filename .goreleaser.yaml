@@ -392,6 +392,7 @@ dockers:
     extra_files:
       - internal/workspace/kernel/drivers/python_driver.py
       - internal/workspace/kernel/drivers/node_driver.js
+      - internal/workspace/snapshotdriver/snapshot.py
       - internal/workspace/link/loomlink
     use: buildx
     build_flag_templates:
@@ -416,6 +417,7 @@ dockers:
     extra_files:
       - internal/workspace/kernel/drivers/python_driver.py
       - internal/workspace/kernel/drivers/node_driver.js
+      - internal/workspace/snapshotdriver/snapshot.py
       - internal/workspace/link/loomlink
     use: buildx
     build_flag_templates:
@@ -448,6 +450,7 @@ dockers:
     extra_files:
       - internal/workspace/kernel/drivers/python_driver.py
       - internal/workspace/kernel/drivers/node_driver.js
+      - internal/workspace/snapshotdriver/snapshot.py
       - internal/workspace/link/loomlink
     use: buildx
     build_flag_templates:
@@ -473,6 +476,7 @@ dockers:
     extra_files:
       - internal/workspace/kernel/drivers/python_driver.py
       - internal/workspace/kernel/drivers/node_driver.js
+      - internal/workspace/snapshotdriver/snapshot.py
       - internal/workspace/link/loomlink
     use: buildx
     build_flag_templates:

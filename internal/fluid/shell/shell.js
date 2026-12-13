@@ -18,6 +18,11 @@
   const overlay = document.getElementById("fluid-thinking");
   const toastEl = document.getElementById("fluid-toast");
   const els = new Map(); // node id -> element
+  // A snapshot (RFC IE §4.2, §4.3): the core's snapshot bundle carries the
+  // surface as data in the page, which draws it once, still, and reports
+  // what it noticed. The page the core serves live never carries it.
+  const snapshotEl = document.getElementById("fluid-snapshot");
+  const snapshotMode = !!snapshotEl;
   let tree = null;
   let rev = 0;
   let local = {};
@@ -2059,6 +2064,14 @@
 
   const component = {
     create: (node) => {
+      if (snapshotMode) {
+        // A snapshot runs no model-written code (RFC IE §4.4): the
+        // component's box, labelled, and a notice that it was skipped.
+        const box = document.createElement("div");
+        box.className = "fl-component-placeholder";
+        box.textContent = "Custom component: " + (componentType(node.type) || str(node.type));
+        return box;
+      }
       const frame = document.createElement("iframe");
       frame.className = "fl-component";
       frame.setAttribute("sandbox", "allow-scripts");
@@ -2829,8 +2842,91 @@
     new ResizeObserver(() => { clearTimeout(timer); timer = setTimeout(report, 100); }).observe(document.body);
   }
 
-  hostListen();
-  watchDesignMedia();
-  connect();
-  setInterval(markStale, 5000);
+  // --- a snapshot ----------------------------------------------------------
+
+  // startSnapshot draws the surface the bundle carries: the host context it
+  // gives (with no motion), the design, the tree and the data, in the order
+  // the stream sends them. Once fonts and pictures have loaded (or 10 s have
+  // passed) it reports, for the driver, what it noticed and the errors it
+  // hit.
+  async function startSnapshot() {
+    const errors = [];
+    const err = (e) => { if (errors.length < 10) errors.push(String((e && e.message) || e || "an error").slice(0, 1000)); };
+    window.addEventListener("error", (e) => err(e.error || e.message));
+    window.addEventListener("unhandledrejection", (e) => err(e.reason));
+    let snap = {};
+    try { snap = JSON.parse(snapshotEl.textContent) || {}; } catch (e) { err(e); }
+    try {
+      onContext(Object.assign({}, snap.host || {}, { reduced_motion: true }));
+      if (snap.tree) apply(Object.assign({}, snap.tree, { transition: "none" }));
+      if (snap.data) applyData(snap.data);
+      if (snap.design && typeof snap.design === "object" && snap.design.resolved) { design = storedDesign = snap.design; applyDesign(); }
+    } catch (e) { err(e); }
+    await settle();
+    let notices = [];
+    try { notices = snapshotNotices(snap); } catch (e) { err(e); }
+    window.__fluidSnapshot = { done: true, notices, errors };
+  }
+
+  // settle waits for the page's fonts and pictures, at most 10 s, then two
+  // frames, so what is drawn is what the shot takes.
+  function settle() {
+    const loads = [...root.querySelectorAll("img")].filter((img) => !img.complete).map((img) => new Promise((r) => {
+      img.addEventListener("load", r, { once: true });
+      img.addEventListener("error", r, { once: true });
+    }));
+    const fonts = document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve();
+    const frames2 = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    return Promise.race([Promise.all([fonts].concat(loads)), new Promise((r) => setTimeout(r, 10000))]).then(frames2);
+  }
+
+  // snapshotNotices checks the page as drawn (RFC IE §4.3): at most 50,
+  // each {node, kind} by the tree's node id.
+  function snapshotNotices(snap) {
+    const out = [];
+    const add = (node, kind) => {
+      if (out.length < 50 && !out.some((n) => n.node === node && n.kind === kind)) out.push({ node, kind });
+    };
+    const vw = document.documentElement.clientWidth, vh = window.innerHeight;
+    const all = [...root.querySelectorAll("[data-fl-id]")];
+    const bound = new Set();
+    const tree = snap.tree && snap.tree.tree;
+    (function walk(n) {
+      if (!n || typeof n !== "object") return;
+      if (n.from && typeof n.from === "object" && Object.keys(n.from).length) bound.add(n.id);
+      (Array.isArray(n.children) ? n.children : []).forEach(walk);
+    })(tree);
+    const wide = new Set();
+    for (const el of all) if (el.getBoundingClientRect().right > vw + 1) wide.add(el);
+    let fold = false;
+    for (const el of all) {
+      const id = el.dataset.flId;
+      if (componentType(el.dataset.flType || "")) { add(id, "skipped"); continue; }
+      const r = el.getBoundingClientRect();
+      if (r.width === 0 && r.height === 0) continue;
+      const leaf = !el.querySelector("[data-fl-id]");
+      // The deepest node that is too wide: its own fault, not its parent's.
+      if (wide.has(el) && ![...el.querySelectorAll("[data-fl-id]")].some((k) => wide.has(k))) add(id, "overflow_x");
+      if (leaf && el.textContent.trim()) {
+        const cs = getComputedStyle(el);
+        const cut = cs.overflowX !== "visible" || cs.overflowY !== "visible" || cs.textOverflow === "ellipsis" || Number(cs.webkitLineClamp) > 0;
+        if (cut && (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1)) add(id, "text_clipped");
+      }
+      for (const img of el.querySelectorAll("img")) {
+        if (img.closest("[data-fl-id]") === el && img.complete && img.naturalWidth === 0) add(id, "image_failed");
+      }
+      if (bound.has(id) && !el.textContent.trim() && !el.querySelector("img, svg, canvas")) add(id, "empty");
+      if (!snap.full_height && !fold && leaf && r.top >= vh) { fold = true; add(id, "below_fold"); }
+    }
+    return out;
+  }
+
+  if (snapshotMode) {
+    startSnapshot();
+  } else {
+    hostListen();
+    watchDesignMedia();
+    connect();
+    setInterval(markStale, 5000);
+  }
 })();

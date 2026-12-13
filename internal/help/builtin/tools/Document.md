@@ -194,6 +194,9 @@ Every edge is a statement: an id, a status (`proposed`, `asserted`,
 | `set_remote` | bind a document to a document on a peer loomcycle | `source`, `remote_ref`, and `id` or `path` |
 | `sync` | reconcile the bound documents' keyed chunks, `pull` (default) or `push` | `id` or `path` |
 | `diff_remote` | dry run: what a `sync` would change | `id` or `path` |
+| `list_bindings` | the bound documents of the scope, with each binding's state | — |
+| `get_binding` | one document's binding: source, reference, direction, rule, who it acts as, last sync | `id` or `path` |
+| `unbind` | end a document's binding; the remote is never touched | `id` or `path` |
 
 A source declared in the operator's yaml reaches its peer wherever it runs. A
 source authored at runtime (`DocumentSourceDef`) reaches only a host the

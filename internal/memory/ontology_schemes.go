@@ -42,7 +42,11 @@ type OntologyScheme struct {
 	Version string `json:"version,omitempty"`
 	// Period is the length of the periods the taxonomy's series are kept in (RFC GM
 	// 6A.1, D32): day, week or month; "" means the default, month.
-	Period   string            `json:"period,omitempty"`
+	Period string `json:"period,omitempty"`
+	// Lens names the entry of the Lenses section the scheme's concepts are compared
+	// through (RFC HU P4); "" means raw. Kept as written even when it resolves to no
+	// lens in force: CheckLensReferences reports that.
+	Lens     string            `json:"lens,omitempty"`
 	Meaning  string            `json:"meaning,omitempty"`
 	Concepts []OntologyConcept `json:"concepts,omitempty"`
 	ChunkID  string            `json:"chunk_id,omitempty"`
@@ -166,7 +170,7 @@ const (
 )
 
 // ParseSchemeBody reads a scheme entry's body: @ordered, @render, the header (@domain,
-// @projects, @origin, @source, @version, @period), @document and its prose.
+// @projects, @origin, @source, @version, @period), @lens, @document and its prose.
 //
 // Whether a @projects class exists is not known here — the classes are another
 // section — so CheckSchemeReferences reports that once the whole document is read.
@@ -209,6 +213,12 @@ func ParseSchemeBody(name, body string) OntologyScheme {
 				s.Issues = append(s.Issues, "@period "+strconv.Quote(d.Value)+" is not a period (want "+
 					SchemePeriodDay+", "+SchemePeriodWeek+" or "+SchemePeriodMonth+"); the default, month, applies")
 			}
+		case "lens":
+			if w := strings.Fields(d.Value); len(w) > 1 {
+				s.Issues = append(s.Issues, "@lens takes one lens name; ignored")
+				continue
+			}
+			s.Lens = singleValue(&s.Issues, d, s.Lens, strings.TrimSpace(d.Value))
 		case "document":
 			if v, ok := schemeDocumentRef(&s.Issues, strings.TrimSpace(d.Value)); ok {
 				s.Document = singleValue(&s.Issues, d, s.Document, v)

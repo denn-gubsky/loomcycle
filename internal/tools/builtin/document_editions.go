@@ -511,6 +511,37 @@ type incomingPart struct {
 	parentAn string // "" = under the root
 }
 
+// incomingEditionParts keys an edition's parts (its chunks below the title, in
+// document order) by heading path with the anchor grammar of the held document,
+// the way every held part was keyed. A sync's match against its base (RFC IC
+// 3.3) builds its parts here too, so both find a part by the same anchor.
+func (d *Document) incomingEditionParts(ctx context.Context, key sqlmem.ScopeKey, rootID string, chunks []mdChunk) []incomingPart {
+	keyer := &anchorKeyer{d: d, ctx: ctx, grammar: d.anchorGrammarFor(ctx, key, rootID), taken: map[string]bool{}}
+	var parts []incomingPart
+	type frame struct {
+		level         int
+		title, anchor string
+	}
+	var stack []frame
+	for _, c := range chunks {
+		for len(stack) > 0 && stack[len(stack)-1].level >= c.level {
+			stack = stack[:len(stack)-1]
+		}
+		path := make([]string, 0, len(stack)+1)
+		for _, f := range stack {
+			path = append(path, f.title)
+		}
+		path = append(path, c.title)
+		p := incomingPart{c: c, anchor: keyer.next(path)}
+		if len(stack) > 0 {
+			p.parentAn = stack[len(stack)-1].anchor
+		}
+		parts = append(parts, p)
+		stack = append(stack, frame{level: c.level, title: c.title, anchor: p.anchor})
+	}
+	return parts
+}
+
 // reimportReport is what a keyed reimport did.
 type reimportReport struct {
 	Unchanged          int      `json:"unchanged"`
@@ -704,29 +735,7 @@ func (d *Document) reimportMD(ctx context.Context, key sqlmem.ScopeKey, mscope s
 	}
 
 	// The incoming edition's parts, keyed the same way the held ones were.
-	keyer := &anchorKeyer{d: d, ctx: ctx, grammar: d.anchorGrammarFor(ctx, key, rootID), taken: map[string]bool{}}
-	var parts []incomingPart
-	type frame struct {
-		level         int
-		title, anchor string
-	}
-	var stack []frame
-	for _, c := range chunks[1:] {
-		for len(stack) > 0 && stack[len(stack)-1].level >= c.level {
-			stack = stack[:len(stack)-1]
-		}
-		path := make([]string, 0, len(stack)+1)
-		for _, f := range stack {
-			path = append(path, f.title)
-		}
-		path = append(path, c.title)
-		p := incomingPart{c: c, anchor: keyer.next(path)}
-		if len(stack) > 0 {
-			p.parentAn = stack[len(stack)-1].anchor
-		}
-		parts = append(parts, p)
-		stack = append(stack, frame{level: c.level, title: c.title, anchor: p.anchor})
-	}
+	parts := d.incomingEditionParts(ctx, key, rootID, chunks[1:])
 
 	// A part whose new version an earlier, interrupted run of this edition already
 	// wrote (joined by `supersedes`) is finished here, not matched again: its

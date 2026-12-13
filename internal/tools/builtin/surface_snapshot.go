@@ -1,0 +1,351 @@
+package builtin
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"path"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/denn-gubsky/loomcycle/internal/fence"
+	"github.com/denn-gubsky/loomcycle/internal/fluid"
+	"github.com/denn-gubsky/loomcycle/internal/fluid/shell"
+	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/tools"
+	"github.com/denn-gubsky/loomcycle/internal/workspace"
+	"github.com/denn-gubsky/loomcycle/internal/workspace/dispatch"
+	"github.com/denn-gubsky/loomcycle/internal/workspace/lifecycle"
+	"github.com/denn-gubsky/loomcycle/internal/wsspec"
+)
+
+// SurfaceSnapshotter draws a snapshot's bundle in a workspace's browser
+// session and reads the pictures the bundle carries: the lifecycle
+// manager. Tests stand in for it.
+type SurfaceSnapshotter interface {
+	SurfaceSnapshot(ctx context.Context, o lifecycle.Owner, name string, args workspace.SurfaceSnapshotArgs, bundle []byte) (workspace.SurfaceSnapshotResult, error)
+	GetFileRow(ctx context.Context, r store.WorkspaceRow, args workspace.GetArgs, out io.Writer, maxBytes int64) (int64, error)
+}
+
+// snapshotEntry is the page's address in a snapshot: the shape the shell
+// reads its own paths from. The driver answers every request itself, so no
+// exposure has this id.
+const snapshotEntry = "/v1/workspaces/exposures/snapshot/"
+
+// snapshotNoticeKinds are the notices a snapshot returns (RFC IE §4.3);
+// anything else the page reports is dropped.
+var snapshotNoticeKinds = map[string]bool{"text_clipped": true, "overflow_x": true, "image_failed": true, "empty": true, "skipped": true, "below_fold": true}
+
+const (
+	maxSnapshotNotices = 50
+	maxSnapshotErrors  = 10
+)
+
+// snapshotter is the worker a snapshot is drawn by.
+func (s *Surface) snapshotter() SurfaceSnapshotter {
+	if s.Snapshotter != nil {
+		return s.Snapshotter
+	}
+	return s.Workspace.Manager
+}
+
+// snapshot draws the surface as stored (RFC IE §4): its tree, data and
+// design, with the theme, colour scheme and locale the call names, in the
+// workspace's browser session, and returns the picture and what the page
+// noticed. Nothing of the surface changes.
+func (s *Surface) snapshot(ctx context.Context, owner lifecycle.Owner, row store.WorkspaceRow, exp store.WorkspaceExposure, cur fluid.Tree, in surfaceInput) tools.Result {
+	cfg := s.Config.Snapshot
+	if !cfg.Enabled {
+		return workspaceRefusal("snapshot_off", "this runtime does not let agents take snapshots of surfaces (workspace.surface.snapshot.enabled is off)")
+	}
+	args, refusal, ok := snapshotArgs(in, cfg.MaxHeightPx)
+	if !ok {
+		return refusal
+	}
+	design, refusal, ok := readDesign(exp)
+	if !ok {
+		return refusal
+	}
+	if in.Theme != "" {
+		if design == nil {
+			return workspaceRefusal("unknown_theme", "the surface has no design to draw a theme of")
+		}
+		if _, found := design.Resolved.Themes[in.Theme]; !found && in.Theme != fluid.ThemeAuto {
+			return workspaceRefusal("unknown_theme", fmt.Sprintf("the surface's design has no theme %q", in.Theme))
+		}
+		d := *design
+		d.Theme = in.Theme
+		design = &d
+	}
+	data, refusal, ok := readData(exp)
+	if !ok {
+		return refusal
+	}
+	if !s.shots.take(owner.RunID, time.Now(), cfg.MaxPerMinute) {
+		return workspaceRefusal("rate_limited", fmt.Sprintf("a run takes at most %d snapshots a minute (workspace.surface.snapshot.max_per_minute)", cfg.MaxPerMinute))
+	}
+	if in.Locale != "" && !fluid.ValidLocale(in.Locale) {
+		return workspaceRefusal("invalid_argument", fmt.Sprintf("locale is a BCP 47 tag of at most %d characters", fluid.MaxHostLocale))
+	}
+	host := map[string]any{"color_scheme": snapshotScheme(in.ColorScheme), "locale": s.snapshotLocale(ctx, row, in.Locale), "width": args.Width, "height": args.Height}
+	bundle, err := s.snapshotBundle(ctx, row, cur, data, design, host, args.FullHeight)
+	if err != nil {
+		return workspaceRefusal("too_large", err.Error())
+	}
+	res, err := s.snapshotter().SurfaceSnapshot(ctx, owner, row.Name, args, bundle)
+	if err != nil {
+		var oe *dispatch.OpError
+		switch {
+		case errors.Is(err, lifecycle.ErrNoSnapshot):
+			return workspaceRefusal(workspace.ClassBrowserUnavailable, err.Error())
+		case errors.As(err, &oe) && oe.Class == workspace.ClassBrowserBusy:
+			return workspaceRefusal("busy", oe.Error())
+		case errors.As(err, &oe) && oe.Class == workspace.ClassBrowserTimedOut:
+			return workspaceRefusal("timeout", oe.Error())
+		case errors.As(err, &oe) && oe.Class == workspace.ClassOutputTooLarge:
+			return workspaceRefusal("too_large", fmt.Sprintf("the picture is over the %d MiB a snapshot may be; try a smaller viewport, scale 1 or no full_height", workspace.MaxScreenshotBytes>>20))
+		}
+		return workspaceError(err, row.Name)
+	}
+	sum := sha256.Sum256(res.PNG)
+	notices, truncated := snapshotNotices(cur, res.Report.Notices)
+	out := map[string]any{
+		"workspace": row.Name, "rev": cur.Rev, "data_rev": data.Rev,
+		"width": res.Report.Width, "height": res.Report.Height, "scale": args.Scale,
+		"bytes": len(res.PNG), "sha256": hex.EncodeToString(sum[:]), "media_type": "image/png",
+		"notices": notices, "notices_truncated": truncated,
+	}
+	if design != nil {
+		out["design_rev"] = design.Rev
+		out["theme"] = design.Theme
+	}
+	if errs := snapshotErrors(res.Report.Errors); errs != "" {
+		out["errors"] = errs
+	}
+	r := workspaceOK(out)
+	if in.ToModel == nil || *in.ToModel {
+		r.Images = []tools.Image{{Data: res.PNG}}
+	}
+	return r
+}
+
+// snapshotArgs are the call's viewport, scale and height, defaulted and
+// checked.
+func snapshotArgs(in surfaceInput, maxHeight int) (workspace.SurfaceSnapshotArgs, tools.Result, bool) {
+	w, h, err := workspace.ScreenshotViewport(in.Width, in.Height)
+	if err != nil {
+		return workspace.SurfaceSnapshotArgs{}, workspaceRefusal("invalid_argument", err.Error()), false
+	}
+	scale := in.Scale
+	if scale == 0 {
+		scale = 1
+	}
+	if in.ColorScheme != "" && in.ColorScheme != "light" && in.ColorScheme != "dark" {
+		return workspace.SurfaceSnapshotArgs{}, workspaceRefusal("invalid_argument", "color_scheme is light or dark"), false
+	}
+	if maxHeight < h {
+		maxHeight = h
+	}
+	a := workspace.SurfaceSnapshotArgs{Width: w, Height: h, Scale: scale, FullHeight: in.FullHeight, MaxHeight: maxHeight}
+	if err := a.Check(); err != nil {
+		return workspace.SurfaceSnapshotArgs{}, workspaceRefusal("invalid_argument", err.Error()), false
+	}
+	return a, tools.Result{}, true
+}
+
+func snapshotScheme(s string) string {
+	if s == "dark" {
+		return "dark"
+	}
+	return "light"
+}
+
+// snapshotLocale is the call's locale, else the person's last one (the
+// surface's stored host context), else en.
+func (s *Surface) snapshotLocale(ctx context.Context, row store.WorkspaceRow, asked string) string {
+	if asked != "" {
+		return asked
+	}
+	msgs, err := s.Store.ChannelPeek(ctx, row.TenantID, wsspec.StoredName(row.ID, fluid.ChannelState), store.MemoryScopeTenant, "", "", 50)
+	if err == nil && len(msgs) > 0 {
+		var st fluid.State
+		if json.Unmarshal(msgs[len(msgs)-1].Payload, &st) == nil && st.Host != nil && st.Host.Locale != "" {
+			return st.Host.Locale
+		}
+	}
+	return "en"
+}
+
+// snapshotBundle is the page the worker draws (RFC IE §4.2): the shell's
+// files with the surface's state as data in its page, the bundled fonts,
+// the pictures the tree shows (read by the ./_fluid/files/ rules, as many
+// as fit), a map that has no tiles, and the intake's paths, which answer
+// 204 and do nothing.
+func (s *Surface) snapshotBundle(ctx context.Context, row store.WorkspaceRow, cur fluid.Tree, data fluid.Data, design *fluid.DesignState, host map[string]any, fullHeight bool) ([]byte, error) {
+	state := map[string]any{
+		"tree":        map[string]any{"fluid": fluid.Version, "rev": cur.Rev, "tree": cur.Root, "closed": false},
+		"data":        data,
+		"host":        host,
+		"full_height": fullHeight,
+	}
+	if design != nil {
+		frame, err := fluid.DesignFrame(*design)
+		if err != nil {
+			return nil, err
+		}
+		state["design"] = json.RawMessage(frame)
+	}
+	raw, err := json.Marshal(state)
+	if err != nil {
+		return nil, err
+	}
+	page, err := shell.SnapshotPage(raw)
+	if err != nil {
+		return nil, err
+	}
+	b := workspace.SnapshotBundle{Entry: snapshotEntry, Files: map[string]workspace.SnapshotFile{}}
+	b.Files[snapshotEntry] = workspace.SnapshotFile{Headers: map[string]string{
+		"Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": shell.Policy,
+		"Permissions-Policy": shell.PermissionsPolicy, "X-Content-Type-Options": "nosniff",
+	}, Body: page}
+	for _, name := range []string{"shell.js", "shell.css"} {
+		body, ct, ok := shell.Asset("/" + name)
+		if !ok {
+			return nil, fmt.Errorf("the shell has no %s", name)
+		}
+		b.Files[snapshotEntry+name] = workspace.SnapshotFile{Headers: map[string]string{"Content-Type": ct, "X-Content-Type-Options": "nosniff"}, Body: body}
+	}
+	for _, name := range shell.FontNames() {
+		body, ct, ok := shell.Font(name)
+		if ok {
+			b.Files[snapshotEntry+"_fluid/fonts/"+name] = workspace.SnapshotFile{Headers: map[string]string{"Content-Type": ct}, Body: body}
+		}
+	}
+	b.Files[snapshotEntry+"_fluid/map"] = workspace.SnapshotFile{Headers: map[string]string{"Content-Type": "application/json"}, Body: []byte(`{"tiles":false}`)}
+	for _, p := range []string{"_fluid/event", "_fluid/state", "_fluid/component-event", "_fluid/error"} {
+		b.Posts = append(b.Posts, snapshotEntry+p)
+	}
+	// What the pictures may take: the bundle's bound, less what it holds
+	// already, with room for base64 (4/3) and the JSON around it.
+	room := int64(workspace.MaxSnapshotBundle)*3/4 - 64<<10
+	for _, f := range b.Files {
+		room -= int64(len(f.Body))
+	}
+	for _, rel := range fluid.PictureFiles(cur) {
+		if !fluid.PicturePath(rel) || room <= 0 {
+			continue
+		}
+		// Not min: a test file of this package declares its own, on ints.
+		limit := int64(fluid.MaxPicture)
+		if room < limit {
+			limit = room
+		}
+		var buf bytes.Buffer
+		n, err := s.snapshotter().GetFileRow(ctx, row, workspace.GetArgs{Path: rel}, &buf, limit)
+		if err != nil {
+			// A picture that cannot be read is one the page cannot show:
+			// it notices image_failed, as the live page would show none.
+			continue
+		}
+		room -= n
+		ct := fluid.PictureTypes[strings.ToLower(path.Ext(rel))]
+		b.Files[snapshotEntry+"_fluid/files/"+rel] = workspace.SnapshotFile{Headers: map[string]string{"Content-Type": ct, "X-Content-Type-Options": "nosniff"}, Body: buf.Bytes()}
+	}
+	out, err := json.Marshal(b)
+	if err != nil {
+		return nil, err
+	}
+	if len(out) > workspace.MaxSnapshotBundle {
+		return nil, fmt.Errorf("the surface's page is over the %d MiB a snapshot may send", workspace.MaxSnapshotBundle>>20)
+	}
+	return out, nil
+}
+
+// snapshotNotices keeps of what the page reported only notices of a known
+// kind about a node of the tree, each once, at most maxSnapshotNotices.
+func snapshotNotices(t fluid.Tree, in []workspace.SnapshotNotice) ([]map[string]string, bool) {
+	ids := map[string]bool{}
+	for _, id := range fluid.NodeIDs(t) {
+		ids[id] = true
+	}
+	out := []map[string]string{}
+	seen := map[string]bool{}
+	for _, n := range in {
+		key := n.Node + "\x00" + n.Kind
+		if !snapshotNoticeKinds[n.Kind] || !ids[n.Node] || seen[key] {
+			continue
+		}
+		if len(out) == maxSnapshotNotices {
+			return out, true
+		}
+		seen[key] = true
+		out = append(out, map[string]string{"node": n.Node, "kind": n.Kind})
+	}
+	return out, len(in) >= maxSnapshotNotices
+}
+
+// snapshotErrors is the page's errors as one block fenced as untrusted:
+// what a page throws is built from the tree and the browser, never an
+// instruction. At most maxSnapshotErrors, each cut to fluid.MaxErrorMessage
+// characters; "" for none.
+func snapshotErrors(errs []string) string {
+	var lines []string
+	for _, e := range errs {
+		if len(lines) == maxSnapshotErrors {
+			break
+		}
+		e = strings.ToValidUTF8(strings.TrimSpace(e), "")
+		if e == "" {
+			continue
+		}
+		if utf8.RuneCountInString(e) > fluid.MaxErrorMessage {
+			e = string([]rune(e)[:fluid.MaxErrorMessage])
+		}
+		lines = append(lines, e)
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("<%s>\n%s\n</%s>", surfaceDataKind, fence.EscapeUntrusted(strings.Join(lines, "\n")), surfaceDataKind)
+}
+
+// shotRate is each run's snapshots in the last minute, on this replica.
+type shotRate struct {
+	mu   sync.Mutex
+	runs map[string][]time.Time
+}
+
+// take spends one of run's snapshots at now, against limit a minute.
+func (r *shotRate) take(run string, now time.Time, limit int) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.runs == nil {
+		r.runs = map[string][]time.Time{}
+	}
+	if len(r.runs) > 4096 {
+		for k, ts := range r.runs {
+			if len(ts) == 0 || now.Sub(ts[len(ts)-1]) >= time.Minute {
+				delete(r.runs, k)
+			}
+		}
+	}
+	keep := r.runs[run][:0]
+	for _, t := range r.runs[run] {
+		if now.Sub(t) < time.Minute {
+			keep = append(keep, t)
+		}
+	}
+	if len(keep) >= limit {
+		r.runs[run] = keep
+		return false
+	}
+	r.runs[run] = append(keep, now)
+	return true
+}

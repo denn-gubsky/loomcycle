@@ -285,6 +285,14 @@ func (w *worker) run(ctx context.Context, start *workspacepb.OpStart, input []by
 		// A failed load's detail is the browser's log, which may name the
 		// session's folders; the picture itself is returned as it is.
 		return hidePaths(a, false, real, dir, w.opt.Root)
+	case workspace.OpSurfaceSnapshot:
+		dir, real, a := w.workspaceDir(id)
+		if a.class == "" {
+			a = w.surfaceSnapshotOp(ctx, id, real, start.GetArgs(), input)
+		}
+		// A failed draw's detail is the browser's log, which may name the
+		// session's folders; the report and picture are returned as they are.
+		return hidePaths(a, false, real, dir, w.opt.Root)
 	case workspace.OpMDSplice:
 		dir, real, a := w.workspaceDir(id)
 		if a.class == "" {
