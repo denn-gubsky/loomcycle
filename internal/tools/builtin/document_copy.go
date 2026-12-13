@@ -65,6 +65,9 @@ const (
 	// A scheme document the ontology references (RFC GM P1.5) is part of the
 	// ontology, and is copied or moved no more than it is.
 	copyIsSchemeDocument = "is_scheme_document"
+	// copy_documents from_release only (RFC IB P3): the release holds the document
+	// redacted, so there is no text left to copy.
+	copyErased = "erased"
 	// move_documents only.
 	moveIDCollision = "id_collision"
 )
@@ -175,6 +178,9 @@ func (d *Document) copyDocuments(ctx context.Context, src sqlmem.ScopeKey, srcMe
 	if src == dst && len(pathMap) == 0 {
 		return errValidation(op+": a copy into the same scope needs a path_map",
 			"Every copy would take a name its original already holds. Pass path_map, e.g. {\"/docs\": \"/docs-copy\"}."), nil
+	}
+	if in.FromRelease != "" {
+		return d.copyFromRelease(ctx, src, srcMem, dst, dstMem, in, pathMap)
 	}
 	ids, unreadable, refused := d.copySet(ctx, src, op, in, false, copyMaxDocuments)
 	if refused != nil {
