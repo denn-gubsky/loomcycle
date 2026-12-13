@@ -59,6 +59,26 @@ Directories are implicit: a document at `/a/b/c` makes `/a` and `/a/b` list
 as directories without anyone creating them. `mkdir` is only needed to keep an
 EMPTY directory.
 
+## The taxonomy mount
+
+In the `tenant` tree, `/taxonomies` is a read-only view of the tenant
+ontology's taxonomies, computed on every call from the live placements:
+
+- `/taxonomies/<scheme>/` lists the scheme's top concepts as folders, and
+  `_unplaced`, the documents the scheme arranges that no concept holds.
+- `/taxonomies/<scheme>/<concept>/…` lists the narrower concepts, then the
+  documents placed on that concept. A document entry points at the real
+  document (`resource_ref.document_id`); its name ends in `.` and the first
+  twelve characters of its id. A document under two concepts is in both.
+- Each entry carries `taxonomy`: a folder's tag and `members`, a document's
+  title, type, own `path` and `placement`.
+
+`ls` lists one level at a time (no `recursive`, no filters there). `mkdir`,
+`mv`, `rm`, and naming anything inside it, are refused with
+`read_only_mount`; to change what is under a concept, change its placements.
+Names directly under `/taxonomies` that start with a dot (`/taxonomies/.drafts`)
+are ordinary.
+
 ## How a resource gets a path
 
 Nothing is named automatically, except documents:

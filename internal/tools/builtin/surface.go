@@ -15,6 +15,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/lifecycle"
+	"github.com/denn-gubsky/loomcycle/internal/workspacelink"
 	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 )
 
@@ -762,6 +763,9 @@ func (s *Surface) state(ctx context.Context, row store.WorkspaceRow, exp store.W
 	if b := designState(design, host); b != nil {
 		out["design"] = b
 	}
+	if e, ok := s.lastError(ctx, row, exp); ok {
+		out["last_error"] = e
+	}
 	if withData {
 		d, refusal, ok := readData(exp)
 		if !ok {
@@ -771,6 +775,24 @@ func (s *Surface) state(ctx context.Context, row store.WorkspaceRow, exp store.W
 		out["data"] = fencedData(d)
 	}
 	return workspaceOK(out)
+}
+
+// lastError is the surface's last render error (RFC IE §4.6), as the page
+// reported it: its revision, when, and its text fenced as untrusted, since
+// it is built from the agent's tree and the person's browser. None when
+// this surface's pages reported none, or the record cannot be read.
+func (s *Surface) lastError(ctx context.Context, row store.WorkspaceRow, exp store.WorkspaceExposure) (map[string]any, bool) {
+	msgs, err := s.Store.ChannelPeek(ctx, row.TenantID, wsspec.StoredName(row.ID, wsspec.SurfaceErrorChannel), store.MemoryScopeTenant, "", "", 1)
+	if err != nil {
+		slog.WarnContext(ctx, "surface: cannot read the last render error", "workspace", row.ID, "err", err)
+		return nil, false
+	}
+	rec, ok := workspacelink.LastSurfaceError(msgs, exp.ID)
+	if !ok {
+		return nil, false
+	}
+	msg := fmt.Sprintf("<%s>\n%s\n</%s>", surfaceDataKind, fence.EscapeUntrusted(rec.Message), surfaceDataKind)
+	return map[string]any{"rev": rec.Rev, "at": rec.At, "message": msg}, true
 }
 
 // close ends the surface: its page closed (the stream tells an open page),
