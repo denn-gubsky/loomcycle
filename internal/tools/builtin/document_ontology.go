@@ -108,6 +108,9 @@ type OntologyRead struct {
 	// checked against the classes, relations and schemes the document would put in
 	// force; one with any issue is out of force (InForce false) on its own.
 	Measures []memrank.OntologyMeasure
+	// Lenses are the Lenses section's entries in document order (RFC HU P4), each
+	// checked against the schemes; one with any issue is out of force on its own.
+	Lenses []memrank.OntologyLens
 	// Questions are the Questions section's competency questions in document order (RFC
 	// GQ P7.2). Not entries: no prompt render, content version or plan reads them, and
 	// each one's issues stay on it.
@@ -580,10 +583,10 @@ func parseOntology(src ontologySource, ov *ontologyOverlay) (OntologyRead, map[s
 				}
 			}
 			review = &p
-		case memrank.SectionMeasures, memrank.SectionQuestions, sectionOutOfForce:
-			// Measures are read once the classes are (readMeasures), questions after the
-			// walk (readQuestions); an unknown section kind not at all. Their own arm, so
-			// the catch-all never reads them as classes.
+		case memrank.SectionMeasures, memrank.SectionLenses, memrank.SectionQuestions, sectionOutOfForce:
+			// Measures and lenses are read after the walk (readMeasures, readLenses), as
+			// are questions (readQuestions); an unknown section kind not at all. Their own
+			// arm, so the catch-all never reads them as classes.
 		default: // no directive: a class as before sections, unless a whole proposed scheme
 			if !sw.rootProposal(c) {
 				walk([]ontologyChunk{c}, rootID, "", 1, false)
@@ -598,7 +601,7 @@ func parseOntology(src ontologySource, ov *ontologyOverlay) (OntologyRead, map[s
 		Terms: out, Confirmed: confirmed, DepthCapped: depthCapped,
 		Proposals: withEntryMarks(withChangeMarks(proposals, chunkOf), chunkOf), DocumentID: docID, RootChunkID: rootID,
 		Sections: sections, Grammars: grammars, Issues: issues, RootRevision: rootRevision,
-		Relations: relations, SectionChunks: sectionChunks, partial: partial,
+		Relations: relations, SectionChunks: sectionChunks, partial: partial, Lenses: readLenses(kids, sectionChunks, entityName, bodyOf, schemes),
 		Schemes: checkedSchemes(schemes, out, instances), Instances: instances, Review: review, SchemesOutOfForce: sw.outOfForce,
 		classChunks: classChunks, Measures: readMeasures(kids, sectionChunks, entityName, bodyOf, out, relations, schemes),
 	}
@@ -657,6 +660,40 @@ func readMeasures(kids map[string][]ontologyChunk, sectionChunks map[string]stri
 	}
 	memrank.CheckMeasureReferences(out, memrank.EffectiveClasses(terms, true),
 		memrank.EffectiveRelations(relations, sectionChunks[memrank.SectionRelations] != "", true), schemes)
+	return out
+}
+
+// readLenses reads the Lenses section (RFC HU P4) as readMeasures reads measures: each
+// child is one lens, a chunk under one takes it out of force (anchors written there
+// would otherwise be silently left out of the basis), proposed, rejected and unnamed
+// chunks are skipped. It then checks each lens's @excluding against schemes AND each
+// scheme's @lens against the lenses, adding the scheme's issues to schemes in place —
+// run even with no Lenses section, so a scheme naming a lens that does not exist is
+// told so.
+func readLenses(kids map[string][]ontologyChunk, sectionChunks map[string]string, entityName func(ontologyChunk) string,
+	bodyOf func(string) string, schemes []memrank.OntologyScheme) []memrank.OntologyLens {
+	var out []memrank.OntologyLens
+	if section := sectionChunks[memrank.SectionLenses]; section != "" { // kids[""] is the root's own row
+		for _, c := range kids[section] {
+			if memrank.IsInertEntityStatus(c.status) {
+				continue
+			}
+			name := entityName(c)
+			if name == "" {
+				continue
+			}
+			l := memrank.ParseLensBody(name, bodyOf(c.id))
+			l.ChunkID, l.EntryStatus = c.id, memrank.EntryStatusOf(c.status)
+			for _, k := range kids[c.id] {
+				if !memrank.IsInertEntityStatus(k.status) {
+					l.Issues = append(l.Issues, "lenses do not nest: the chunk "+strconv.Quote(memrank.TrimOntologyName(k.title))+
+						" under it is not read")
+				}
+			}
+			out = append(out, l)
+		}
+	}
+	memrank.CheckLensReferences(out, schemes)
 	return out
 }
 

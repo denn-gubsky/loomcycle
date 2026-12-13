@@ -364,6 +364,36 @@ A `@projects` class that does not exist, an `@origin` or `@period` outside
 the three, and a `@focus` that names no class or instance are reported in the
 entry's `issues` and ignored.
 
+- `@lens <name>` — the lens the scheme's concepts are compared through (see
+  Lenses below); raw without it. A name that is not a lens in force, or a lens
+  whose `@excluding` is this scheme, is reported in the scheme's `issues`.
+
+## Lenses
+
+The Lenses section (`@section lenses`) holds one entry per lens: a heading (its
+name: lower case, a letter then letters, digits, `_` or `-`) and directives.
+
+```text
+### stance
+Where a text stands between the two poles.
+@kind subspace
+@anchors The policy is good and should be kept.
+@anchors The policy is harmful and should be dropped.
+@excluding topics
+```
+
+- `@kind subspace|raw` — required. A raw lens takes no anchors.
+- `@anchors <text>` — a subspace lens's anchor texts, one per line: 2 to 64 of
+  them, each up to 500 characters, none twice.
+- `@excluding <scheme>` — a scheme of this ontology.
+- `@locked` — as on any entry.
+
+`lenses` lists each with `kind`, `anchors`, `excluding`, `in_force` and
+`issues`. Any issue — an unknown directive, a missing `@kind`, too few
+anchors, an `@excluding` naming no scheme, a chunk under the lens — takes that
+lens, and only it, out of force. A lens is changed by an operator's own edit,
+never by a proposal.
+
 ## Paging a scheme
 
 A scheme kept in a scheme document can hold up to 50,000 concepts. With

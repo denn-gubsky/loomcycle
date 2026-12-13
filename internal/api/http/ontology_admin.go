@@ -169,6 +169,11 @@ type ontologyResponse struct {
 	// issues. The @acl group's existence is not checked here (describe_ontology does).
 	Measures []meminject.OntologyMeasure `json:"measures,omitempty"`
 
+	// --- RFC HU P4. Filled only when the document declares a Lenses section.
+
+	// Lenses are the declared lenses as written, each with in_force and its issues.
+	Lenses []meminject.OntologyLens `json:"lenses,omitempty"`
+
 	// --- RFC GQ P7.3. Filled only when the document declares a Questions section, and
 	// only for the operator: questions are withheld from every other reader, as every
 	// Document read off the operator plane withholds their chunks.
@@ -444,6 +449,7 @@ func (s *Server) ontologyState(ctx context.Context, tenant string) (ontologyResp
 			}
 		}
 		resp.Measures = read.Measures
+		resp.Lenses = read.Lenses
 		if tools.IsOperatorPlane(dctx) {
 			resp.Questions, resp.QuestionIssues = read.Questions, read.QuestionIssues
 		} else {

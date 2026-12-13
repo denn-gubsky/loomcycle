@@ -231,6 +231,13 @@ func (d *Document) checkChange(ctx context.Context, key sqlmem.ScopeKey, mscope 
 			"Ask an operator to edit or retire the measure in the ontology document.")
 		return refuse(&res)
 	}
+	if e.Kind == planKindLens {
+		// A lens's anchors shape every comparison its schemes make (RFC HU P4), and the
+		// proposal paths know none of its directives, as for a measure.
+		res := errBusiness("propose_entity: "+strconv.Quote(e.Name)+" is a lens; a lens is changed by an operator's own edit, not by a proposal",
+			"Ask an operator to edit or retire the lens in the ontology document.")
+		return refuse(&res)
+	}
 	if why := tg.retired[e.ChunkID]; why != "" {
 		if op == memrank.ChangeOpRetire {
 			res := errBusiness("propose_entity: already_retired: "+why+" is already retired",

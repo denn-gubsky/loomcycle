@@ -57,6 +57,7 @@ const (
 	planKindConcept  = "concept"
 	planKindInstance = "instance"
 	planKindMeasure  = "measure" // RFC GM P8.1
+	planKindLens     = "lens"    // RFC HU P4
 )
 
 // planEntry is one in-force entry of the ontology as a plan addresses it.
@@ -583,6 +584,11 @@ func planEntries(r OntologyRead) map[string]planEntry {
 	for _, m := range r.Measures {
 		put(m.ChunkID, m.Name, memrank.SectionMeasures, planKindMeasure, m.Locked)
 	}
+	// A lens likewise (RFC HU P4): nothing is stored under one until its basis is
+	// computed, so its changes stay direct too.
+	for _, l := range r.Lenses {
+		put(l.ChunkID, l.Name, memrank.SectionLenses, planKindLens, l.Locked)
+	}
 	return out
 }
 
@@ -743,6 +749,8 @@ func planMoveParent(at string, e planEntry, parent string, r OntologyRead, entri
 		return refuse("is an entry; a scheme sits directly under the Schemes section")
 	case planKindMeasure:
 		return refuse("is an entry; a measure sits directly under the Measures section")
+	case planKindLens:
+		return refuse("is an entry; a lens sits directly under the Lenses section")
 	case planKindConcept:
 		if pe.Kind != planKindScheme && pe.Kind != planKindConcept {
 			return refuse("is not a scheme or a concept")
@@ -782,6 +790,9 @@ func ontologyIssues(r OntologyRead) []string {
 	}
 	for _, m := range r.Measures {
 		add("measure "+strconv.Quote(m.Name), m.Issues...)
+	}
+	for _, l := range r.Lenses {
+		add("lens "+strconv.Quote(l.Name), l.Issues...)
 	}
 	if r.Review != nil {
 		add("review", r.Review.Issues...)
@@ -875,6 +886,14 @@ func entrySignature(r OntologyRead, e planEntry) string {
 				m = measureDeclaration(m)
 				m.Meaning = ""
 				v = m
+			}
+		}
+	case planKindLens:
+		for _, l := range r.Lenses {
+			if l.ChunkID == e.ChunkID {
+				l = lensDeclaration(l)
+				l.Meaning = ""
+				v = l
 			}
 		}
 	}
