@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -989,19 +988,10 @@ func (g *Git) network(ctx context.Context, in gitInput, kind gitOpKind) tools.Re
 	if !pol.Allows(need) {
 		return deny("git_remote_not_allowed", fmt.Sprintf("this agent's git_remote does not include %q", need))
 	}
-	src := g.Source
-	if src == nil || len(src.Hosts) == 0 || src.Transport == nil {
-		return deny("git_network_disabled", "the operator has not enabled git hosts (LOOMCYCLE_GIT_SOURCE_HOSTS)")
+	if e := g.gitNetworkPrecheck(kind == gitPush); e != nil {
+		return deny(e.Class, e.Detail)
 	}
-	hosts := src.Hosts
-	if kind == gitPush {
-		if len(g.PushHosts) == 0 {
-			return deny("git_push_disabled", "the operator has not enabled push (LOOMCYCLE_GIT_PUSH_HOSTS)")
-		}
-		hosts = g.PushHosts
-	}
-
-	timeout := src.Timeout
+	timeout := g.Source.Timeout
 	if timeout <= 0 {
 		timeout = gitOpTimeoutFallback
 	}
@@ -1073,85 +1063,20 @@ func (g *Git) network(ctx context.Context, in gitInput, kind gitOpKind) tools.Re
 		}
 		rawURL = u
 	}
-	ev.GitRepository = redactURLPath(rawURL)
-	host, err := gitsource.ValidateURL(rawURL)
-	if err != nil {
-		return deny("invalid_argument", strings.TrimPrefix(err.Error(), gitsource.ErrInvalidRequest.Error()+": "))
+	// The checks every git network operation passes, the audit line
+	// included (git_network.go).
+	var out map[string]any
+	if e := g.RunNetwork(ctx, GitNetworkCall{
+		Op: in.Op, URL: rawURL, Credential: in.Credential,
+		ACL: tools.CallerACL(ctx), ACLHolder: "the user who started this run", Event: ev,
+	}, func(ctx context.Context, n gitrepo.Network) ([]gitrepo.RefUpdate, error) {
+		var err error
+		out, err = g.runNetwork(ctx, in, repo, wt, n, remote)
+		refs, _ := out["updated"].([]gitrepo.RefUpdate)
+		return refs, err
+	}); e != nil {
+		return gitRefusal(e.Class, e.Detail)
 	}
-	ev.GitHost = host
-	if !hostListed(hosts, host) {
-		return deny("host_not_allowed", "")
-	}
-	// The caller's access-control rules on the remote (RFC FY Part E):
-	// `fetch` or `push` of git:<host>/<path>, after the operator's host lists
-	// and the agent's own grant, which they narrow and never widen.
-	if res := gitACLResource(host, rawURL); !tools.ACLAllowsInstance(ctx, tools.CallerACL(ctx), need, res) {
-		return deny("acl_denied", fmt.Sprintf("the access-control rules of the user who started this run do not allow %s of %s", need, res.Name))
-	}
-
-	// The credential, resolved for this run and this URL only.
-	var username, token string
-	if in.Credential != "" {
-		resolve := src.Credential
-		if kind == gitPush {
-			resolve = g.PushCredential
-		}
-		var class, detail string
-		if username, token, class, detail = resolveGitCredential(ctx, resolve, in.Credential, rawURL, host); class != "" {
-			return deny(class, detail)
-		}
-	}
-
-	if src.Slots != nil {
-		select {
-		case src.Slots <- struct{}{}:
-			defer func() { <-src.Slots }()
-		case <-ctx.Done():
-			return deny("timeout", "waiting for a free git slot")
-		}
-	}
-	spool, err := os.MkdirTemp("", "loomcycle-git-")
-	if err != nil {
-		return deny("git_failed", "spool directory")
-	}
-	defer os.RemoveAll(spool)
-
-	n := gitrepo.Network{
-		URL: rawURL, Username: username, Token: token,
-		Guard: gitsource.Guard{
-			Host: host, Transport: src.Transport,
-			MaxReadBytes: src.MaxBytes, MaxWriteBytes: gitFetchUploadBytes,
-		},
-		MaxObjectBytes: src.MaxObjectBytes,
-		SpoolDir:       spool,
-	}
-	if kind == gitPush {
-		n.Guard.MaxWriteBytes = g.PushMaxBytes
-		if n.Guard.MaxWriteBytes <= 0 {
-			n.Guard.MaxWriteBytes = gitDefaultPushBytes
-		}
-	}
-
-	out, err := g.runNetwork(ctx, in, repo, wt, n, remote)
-	if err != nil {
-		class := gitrepo.Class(err)
-		ev.GitOutcome = class
-		g.record(ev)
-		// The detail can hold a server's words: the operator's log only.
-		slog.WarnContext(ctx, "git: network op failed", "op", in.Op, "url", redactURLPath(rawURL), "host", host, "err", err)
-		if class == gitrepo.ErrNotFastForward.Error() || class == gitrepo.ErrWorktreeDirty.Error() ||
-			class == gitrepo.ErrInvalidArgument.Error() || class == gitrepo.ErrAlreadyExists.Error() {
-			return gitRefusal(class, localDetail(err))
-		}
-		return gitRefusal(class, "")
-	}
-	ev.GitOutcome = "ok"
-	if refs, ok := out["updated"].([]gitrepo.RefUpdate); ok {
-		for _, u := range refs {
-			ev.GitRefs = append(ev.GitRefs, u.Name)
-		}
-	}
-	g.record(ev)
 	return gitOK(out)
 }
 
