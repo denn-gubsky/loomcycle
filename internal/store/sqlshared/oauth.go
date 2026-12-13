@@ -39,9 +39,11 @@ func scanList(s string, dst *[]string) error {
 
 // OAuthCodeCreate inserts an authorization code.
 func OAuthCodeCreate(ctx context.Context, db DB, row store.OAuthCodeRow) error {
-	if row.CodeHash == "" || row.ClientID == "" || row.RedirectURI == "" || row.CodeChallenge == "" ||
+	// code_challenge may be empty: a confidential client need not use PKCE
+	// (RFC ID part C), and the exchange then refuses any code_verifier.
+	if row.CodeHash == "" || row.ClientID == "" || row.RedirectURI == "" ||
 		row.TenantID == "" || row.Subject == "" || row.Gate == "" || row.ExpiresAt.IsZero() {
-		return errors.New("oauth_code: code_hash, client_id, redirect_uri, code_challenge, tenant_id, subject, gate and expires_at are required")
+		return errors.New("oauth_code: code_hash, client_id, redirect_uri, tenant_id, subject, gate and expires_at are required")
 	}
 	if row.CreatedAt.IsZero() {
 		row.CreatedAt = time.Now().UTC()

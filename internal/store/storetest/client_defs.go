@@ -121,3 +121,47 @@ func testClientDefConcurrentCreatesHaveOneOwner(t *testing.T, s store.Store) {
 		t.Fatalf("%d tenants created one name", wins.Load())
 	}
 }
+
+// RFC ID part C contract: a confidential ClientDef's secrets. A rotation adds
+// the new secret and cuts every older live one off at the overlap's end; an
+// expiry cuts them all off.
+func testClientSecretRotationKeepsTheOldSecretOnlyForTheOverlap(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	t1 := pwgT0.Add(time.Hour)
+	if err := s.ClientSecretRotate(ctx, store.ClientSecretRow{ClientID: "forge", SecretHash: "h1", CreatedAt: pwgT0, CreatedBy: "alice"}, pwgT0); err != nil {
+		t.Fatal(err)
+	}
+	live, err := s.ClientSecretsLive(ctx, "forge", pwgT0)
+	if err != nil || len(live) != 1 || live[0].SecretHash != "h1" || live[0].CreatedBy != "alice" || !live[0].ExpiresAt.IsZero() {
+		t.Fatalf("after create: %+v, %v", live, err)
+	}
+	overlapEnd := t1.Add(24 * time.Hour)
+	if err := s.ClientSecretRotate(ctx, store.ClientSecretRow{ClientID: "forge", SecretHash: "h2", CreatedAt: t1}, overlapEnd); err != nil {
+		t.Fatal(err)
+	}
+	live, err = s.ClientSecretsLive(ctx, "forge", t1)
+	if err != nil || len(live) != 2 || live[0].SecretHash != "h2" || live[1].SecretHash != "h1" || !live[1].ExpiresAt.Equal(overlapEnd) {
+		t.Fatalf("in the overlap: %+v, %v", live, err)
+	}
+	live, err = s.ClientSecretsLive(ctx, "forge", overlapEnd)
+	if err != nil || len(live) != 1 || live[0].SecretHash != "h2" {
+		t.Fatalf("after the overlap: %+v, %v", live, err)
+	}
+	// A second rotation inside the overlap never lengthens an older cut-off.
+	if err := s.ClientSecretRotate(ctx, store.ClientSecretRow{ClientID: "forge", SecretHash: "h3", CreatedAt: t1.Add(time.Second)}, overlapEnd.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	live, _ = s.ClientSecretsLive(ctx, "forge", overlapEnd)
+	if len(live) != 2 || live[0].SecretHash != "h3" || live[1].SecretHash != "h2" {
+		t.Fatalf("after a second rotation: %+v", live)
+	}
+	if n, err := s.ClientSecretsExpire(ctx, "forge", t1); err != nil || n != 3 {
+		t.Fatalf("expire = %d, %v", n, err)
+	}
+	if live, _ := s.ClientSecretsLive(ctx, "forge", t1); len(live) != 0 {
+		t.Fatalf("after expire: %+v", live)
+	}
+	if live, _ := s.ClientSecretsLive(ctx, "other", t1); len(live) != 0 {
+		t.Fatalf("another client: %+v", live)
+	}
+}

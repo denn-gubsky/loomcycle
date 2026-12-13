@@ -340,6 +340,16 @@ func oauthSection() schemaPlan {
 			UNIQUE (name, version)
 		)`,
 		`CREATE INDEX IF NOT EXISTS client_defs_by_tenant ON client_defs(tenant_id)`,
+		// RFC ID part C confidential-client secrets. Mirrors postgres
+		// migration 0167 (see 0167_client_secrets.up.sql).
+		`CREATE TABLE IF NOT EXISTS client_secrets (
+			secret_hash TEXT    PRIMARY KEY,
+			client_id   TEXT    NOT NULL,
+			created_at  INTEGER NOT NULL,
+			expires_at  INTEGER,
+			created_by  TEXT    NOT NULL DEFAULT ''
+		)`,
+		`CREATE INDEX IF NOT EXISTS client_secrets_by_client ON client_secrets(client_id)`,
 		// RFC FA P6 passkeys, WebAuthn ceremonies and SCIM resources.
 		// Mirrors postgres migration 0126 (see 0126_passkeys_scim.up.sql
 		// for the design).

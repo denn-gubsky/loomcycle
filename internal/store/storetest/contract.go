@@ -555,6 +555,7 @@ func Run(t *testing.T, factory Factory) {
 		{"ClientDefNameBelongsToOneTenant", testClientDefNameBelongsToOneTenant},
 		{"ClientDefRetireTakesEveryVersionOutOfForce", testClientDefRetireTakesEveryVersionOutOfForce},
 		{"ClientDefConcurrentCreatesHaveOneOwner", testClientDefConcurrentCreatesHaveOneOwner},
+		{"ClientSecretRotationKeepsTheOldSecretOnlyForTheOverlap", testClientSecretRotationKeepsTheOldSecretOnlyForTheOverlap},
 		{"UserStatusPendingIsStored", testUserStatusPendingIsStored},
 		{"UserIdentityTakenLoginAndSecondIdentityAtGateConflict", testUserIdentityTakenLoginAndSecondIdentityAtGateConflict},
 		{"UserIdentityRenameToTakenNameConflictsAndKeepsOldName", testUserIdentityRenameToTakenNameConflictsAndKeepsOldName},
