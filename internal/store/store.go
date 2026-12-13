@@ -7467,6 +7467,10 @@ type OAuthFamilyRow struct {
 	AbsoluteExpiresAt time.Time
 	RevokedAt         time.Time
 	RevokeReason      string
+	// ClientConfidential records that the sign-in was made by a confidential
+	// client (RFC ID part C): its refresh needs a confidential client still,
+	// never one later turned public.
+	ClientConfidential bool
 }
 
 // OAuthRefreshRow is one refresh token, by its SHA-256.

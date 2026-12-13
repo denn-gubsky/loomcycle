@@ -369,3 +369,30 @@ func TestClientDef_ConfidentialToPublicEndsTheSignInsIssuedWithASecret(t *testin
 		t.Fatalf("access token after going public = %d", c)
 	}
 }
+
+// A config client edited from confidential to public (no ClientDef update
+// to end its sign-ins) still cannot refresh what it issued with a secret:
+// the sign-in records that it was made by a confidential client.
+func TestOAuthConfidential_AConfigClientTurnedPublicCannotRefreshItsSecretSignIns(t *testing.T) {
+	f := newAppFixture(t, "tenant")
+	f.withForge(t)
+	_, body := f.post(t, "/v1/_oauth/token", forgeExchangeForm(f.forgeCode(t, "forge", forgeRedirect, false)),
+		"Authorization", basicAuth("forge", forgeSecret))
+	rt, _ := body["refresh_token"].(string)
+	if rt == "" {
+		t.Fatalf("exchange = %v", body)
+	}
+	clients := f.s.cfg().ResolvedAuth.Clients
+	for i := range clients {
+		if clients[i].ID == "forge" {
+			clients[i].Confidential, clients[i].SecretSHA256 = false, nil
+		}
+	}
+	rec, body := f.post(t, "/v1/_oauth/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {rt}, "client_id": {"forge"}})
+	if rec.Code != http.StatusBadRequest || body["error"] != "invalid_grant" {
+		t.Fatalf("refresh after the config turned public = %d %v", rec.Code, body)
+	}
+	if e := lastEvent(t, f.sink, "oauth_token_refused"); e.AuthReason != "client_kind" {
+		t.Fatalf("refusal reason = %q", e.AuthReason)
+	}
+}

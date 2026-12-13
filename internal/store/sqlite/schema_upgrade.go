@@ -430,6 +430,10 @@ func columnsSection2() schemaPlan {
 		// A channel's outbound webhooks (RFC HX §5A), a JSON array; NULL, no
 		// webhook, for every row before. Mirrors postgres 0166.
 		`ALTER TABLE channels ADD COLUMN webhooks TEXT`,
+		// Whether an app sign-in was made by a confidential client (RFC ID
+		// part C), so a client later turned public cannot refresh it with
+		// no secret. 0 for every row before. Mirrors postgres 0167.
+		`ALTER TABLE oauth_refresh_families ADD COLUMN client_confidential INTEGER NOT NULL DEFAULT 0`,
 	}}
 }
 

@@ -15,3 +15,8 @@ CREATE TABLE IF NOT EXISTS client_secrets (
     created_by  TEXT        NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS client_secrets_by_client ON client_secrets (client_id);
+
+-- Whether an app sign-in was made by a confidential client: a client later
+-- turned public (a config edit, a ClientDef update) must not refresh it with
+-- no secret. false for every sign-in before.
+ALTER TABLE oauth_refresh_families ADD COLUMN IF NOT EXISTS client_confidential BOOLEAN NOT NULL DEFAULT false;

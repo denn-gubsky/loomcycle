@@ -19,7 +19,7 @@ const oauthCodeCols = `code_hash, client_id, redirect_uri, code_challenge, tenan
 	session_hash, scope_cap, restrictions, created_at, expires_at, consumed_at, family_id`
 
 const oauthFamilyCols = `family_id, client_id, tenant_id, subject, gate, amr, scope_cap, restrictions,
-	created_at, last_used_at, idle_expires_at, absolute_expires_at, revoked_at, revoke_reason`
+	created_at, last_used_at, idle_expires_at, absolute_expires_at, revoked_at, revoke_reason, client_confidential`
 
 func jsonList(v []string) (string, error) {
 	if v == nil {
@@ -144,9 +144,10 @@ func OAuthFamilyCreate(ctx context.Context, db DB, row store.OAuthFamilyRow) err
 	}
 	d := db.Dialect()
 	_, err = db.Exec(ctx, `INSERT INTO oauth_refresh_families (`+oauthFamilyCols+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, '')`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, '', ?)`,
 		row.FamilyID, row.ClientID, row.TenantID, row.Subject, row.Gate, amr, caps, row.RestrictionsJSON,
-		d.TimeArg(row.CreatedAt), d.TimeArg(row.LastUsedAt), d.TimeArg(row.IdleExpiresAt), d.TimeArg(row.AbsoluteExpiresAt))
+		d.TimeArg(row.CreatedAt), d.TimeArg(row.LastUsedAt), d.TimeArg(row.IdleExpiresAt), d.TimeArg(row.AbsoluteExpiresAt),
+		row.ClientConfidential)
 	if IsUniqueViolation(err) {
 		return &store.ErrConflict{Kind: "oauth_family", ID: row.FamilyID}
 	}
@@ -166,7 +167,7 @@ func OAuthFamilyGet(ctx context.Context, db DB, familyID string) (store.OAuthFam
 	err := db.QueryRow(ctx, `SELECT `+oauthFamilyCols+` FROM oauth_refresh_families WHERE family_id = ?`, familyID).Scan(
 		&out.FamilyID, &out.ClientID, &out.TenantID, &out.Subject, &out.Gate, &amr, &caps, &out.RestrictionsJSON,
 		d.TimeDest(&out.CreatedAt), d.TimeDest(&out.LastUsedAt), d.TimeDest(&out.IdleExpiresAt),
-		d.TimeDest(&out.AbsoluteExpiresAt), &nullTimeDest{&out.RevokedAt}, &out.RevokeReason)
+		d.TimeDest(&out.AbsoluteExpiresAt), &nullTimeDest{&out.RevokedAt}, &out.RevokeReason, &out.ClientConfidential)
 	if err != nil {
 		return store.OAuthFamilyRow{}, NotFound(err, "oauth_family", familyID)
 	}
@@ -199,7 +200,7 @@ func OAuthFamilyList(ctx context.Context, db DB, tenantID, subject string, now t
 		)
 		if err := rows.Scan(&f.FamilyID, &f.ClientID, &f.TenantID, &f.Subject, &f.Gate, &amr, &caps, &f.RestrictionsJSON,
 			d.TimeDest(&f.CreatedAt), d.TimeDest(&f.LastUsedAt), d.TimeDest(&f.IdleExpiresAt),
-			d.TimeDest(&f.AbsoluteExpiresAt), &nullTimeDest{&f.RevokedAt}, &f.RevokeReason); err != nil {
+			d.TimeDest(&f.AbsoluteExpiresAt), &nullTimeDest{&f.RevokedAt}, &f.RevokeReason, &f.ClientConfidential); err != nil {
 			return nil, err
 		}
 		if err := scanList(amr, &f.AMR); err != nil {

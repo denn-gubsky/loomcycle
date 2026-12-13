@@ -656,6 +656,7 @@ func (s *Server) oauthCodeGrant(w http.ResponseWriter, r *http.Request, f map[st
 		FamilyID: famID, ClientID: client.ID, TenantID: code.TenantID, Subject: code.Subject, Gate: code.Gate,
 		AMR: code.AMR, ScopeCap: code.ScopeCap, RestrictionsJSON: code.RestrictionsJSON, CreatedAt: now, LastUsedAt: now,
 		IdleExpiresAt: now.Add(client.RefreshIdle), AbsoluteExpiresAt: now.Add(client.RefreshAbs),
+		ClientConfidential: client.Confidential,
 	}
 	if err := s.store.OAuthFamilyCreate(ctx, fam); err != nil {
 		var conflict *store.ErrConflict
@@ -782,6 +783,14 @@ func (s *Server) oauthRefreshFamily(w http.ResponseWriter, r *http.Request, clie
 	}
 	if !client.GateAllowed(fam.Gate) {
 		refused("gate")
+		return
+	}
+	// A sign-in made by a confidential client is refreshed only by a client
+	// that still authenticates (RFC ID part C): a config edit or update that
+	// made it public must not let anyone holding the refresh token go on
+	// with no secret.
+	if fam.ClientConfidential && !client.Confidential {
+		refused("client_kind")
 		return
 	}
 	idle := now.Add(client.RefreshIdle)
