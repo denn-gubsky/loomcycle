@@ -20,6 +20,7 @@ import { LoomcycleClient, LoomcycleOAuth } from "../src/index.js";
 const root = (rel: string) => fileURLToPath(new URL(`../../../${rel}`, import.meta.url));
 const SERVER = "internal/api/http/oauth_server.go";
 const CLIENTDEF = "internal/api/http/oauth_clientdef.go";
+const CLIENT_AUTH = "internal/api/http/oauth_client_auth.go";
 const CONFIG = "internal/config/auth_clients.go";
 const haveGo = existsSync(root("go.mod")) && existsSync(root(SERVER));
 
@@ -133,7 +134,13 @@ describe.skipIf(!haveGo)("app sign-in types and parameters match the Go server",
   });
 
   it("the token and revoke forms carry exactly the parameters their handlers read", async () => {
-    const shared = paramsRead(goFunc(SERVER, "oauthForm"), "f"); // client_id
+    // client_id, read where the client authenticates. client_secret is a
+    // confidential client's; this SDK signs in public apps and never sends
+    // one (the server refuses a secret from a public client).
+    const shared = [
+      ...paramsRead(goFunc(SERVER, "oauthForm"), "f"),
+      ...paramsRead(goFunc(CLIENT_AUTH, "oauthClientCredentials"), "f"),
+    ].filter((k, i, all) => k !== "client_secret" && all.indexOf(k) === i);
     const grant = paramsRead(goFunc(SERVER, "handleOAuthToken"), "f"); // grant_type
     const { calls, fetchImpl } = capture(tokenAnswer);
     const oauth = new LoomcycleOAuth({ baseUrl: "https://x.test", fetch: fetchImpl });
@@ -162,11 +169,13 @@ describe.skipIf(!haveGo)("app sign-in types and parameters match the Go server",
 
 describe.skipIf(!haveGo)("ClientDef types match the Go server", () => {
   it("AppClientConfig ⇔ config.AuthClientConfig", () => {
-    // `branding` is read from the server's config file only: a ClientDef
-    // carrying it is refused, so the type an app authors must not offer it.
+    // `branding` and the secret env vars are read from the server's config
+    // file only: a ClientDef carrying them is refused, so the type an app
+    // authors must not offer them.
+    const configOnly = new Set(["branding", "secret_env", "previous_secret_env"]);
     bothWays(
       "AppClientConfig",
-      goKeys(CONFIG, "AuthClientConfig").filter((k) => k !== "branding"),
+      goKeys(CONFIG, "AuthClientConfig").filter((k) => !configOnly.has(k)),
     );
   });
 
@@ -191,7 +200,10 @@ describe.skipIf(!haveGo)("ClientDef types match the Go server", () => {
   });
 
   it("ClientDefRecord ⇔ clientDefView", () => {
-    bothWays("ClientDefRecord", mapKeys(goFunc(CLIENTDEF, "clientDefView")));
+    // client_secret is added to the view by the write that made a
+    // confidential client's secret, and only then (clientDefWrite).
+    expect(goFunc(CLIENTDEF, "clientDefWrite")).toContain(`view["client_secret"]`);
+    bothWays("ClientDefRecord", [...mapKeys(goFunc(CLIENTDEF, "clientDefView")), "client_secret"]);
   });
 
   it("ConfigAppClient ⇔ configClientView", () => {
