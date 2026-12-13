@@ -20,15 +20,16 @@ import (
 func (s *Store) CredentialDefPut(ctx context.Context, row credentialdef.Row) (credentialdef.Row, error) {
 	now := time.Now().UTC()
 	if _, err := s.pool.Exec(ctx,
-		`INSERT INTO credential_defs (tenant_id, scope, scope_id, name, backend, definition, expires_at, created_at, updated_at)
-		 VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9)
+		`INSERT INTO credential_defs (tenant_id, scope, scope_id, name, backend, definition, expires_at, placed_by, created_at, updated_at)
+		 VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10)
 		 ON CONFLICT (tenant_id, scope, scope_id, name) DO UPDATE SET
 		     backend    = EXCLUDED.backend,
 		     definition = EXCLUDED.definition,
 		     expires_at = EXCLUDED.expires_at,
+		     placed_by  = EXCLUDED.placed_by,
 		     updated_at = EXCLUDED.updated_at`,
 		row.TenantID, row.Scope, row.ScopeID, row.Name, row.Backend, string(row.Definition),
-		row.ExpiresAt, now, now,
+		row.ExpiresAt, row.PlacedBy, now, now,
 	); err != nil {
 		return credentialdef.Row{}, err
 	}
@@ -41,10 +42,10 @@ func (s *Store) CredentialDefGet(ctx context.Context, tenantID, scope, scopeID, 
 		definition string
 	)
 	err := s.pool.QueryRow(ctx,
-		`SELECT tenant_id, scope, scope_id, name, backend, definition::text, expires_at, created_at, updated_at
+		`SELECT tenant_id, scope, scope_id, name, backend, definition::text, expires_at, placed_by, created_at, updated_at
 		 FROM credential_defs WHERE tenant_id = $1 AND scope = $2 AND scope_id = $3 AND name = $4`,
 		tenantID, scope, scopeID, name,
-	).Scan(&out.TenantID, &out.Scope, &out.ScopeID, &out.Name, &out.Backend, &definition, &out.ExpiresAt, &out.CreatedAt, &out.UpdatedAt)
+	).Scan(&out.TenantID, &out.Scope, &out.ScopeID, &out.Name, &out.Backend, &definition, &out.ExpiresAt, &out.PlacedBy, &out.CreatedAt, &out.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return credentialdef.Row{}, &store.ErrNotFound{Kind: "credential_def", ID: name}
 	}
@@ -57,14 +58,14 @@ func (s *Store) CredentialDefGet(ctx context.Context, tenantID, scope, scopeID, 
 
 func (s *Store) CredentialDefList(ctx context.Context, tenantID, scope, scopeID string) ([]credentialdef.Row, error) {
 	return s.credentialDefQuery(ctx,
-		`SELECT tenant_id, scope, scope_id, name, backend, definition::text, expires_at, created_at, updated_at
+		`SELECT tenant_id, scope, scope_id, name, backend, definition::text, expires_at, placed_by, created_at, updated_at
 		 FROM credential_defs WHERE tenant_id = $1 AND scope = $2 AND scope_id = $3 ORDER BY name`,
 		tenantID, scope, scopeID)
 }
 
 func (s *Store) CredentialDefListAll(ctx context.Context) ([]credentialdef.Row, error) {
 	return s.credentialDefQuery(ctx,
-		`SELECT tenant_id, scope, scope_id, name, backend, definition::text, expires_at, created_at, updated_at
+		`SELECT tenant_id, scope, scope_id, name, backend, definition::text, expires_at, placed_by, created_at, updated_at
 		 FROM credential_defs ORDER BY tenant_id, scope, scope_id, name`)
 }
 
@@ -81,7 +82,7 @@ func (s *Store) credentialDefQuery(ctx context.Context, query string, args ...an
 			r          credentialdef.Row
 			definition string
 		)
-		if err := rows.Scan(&r.TenantID, &r.Scope, &r.ScopeID, &r.Name, &r.Backend, &definition, &r.ExpiresAt, &r.CreatedAt, &r.UpdatedAt); err != nil {
+		if err := rows.Scan(&r.TenantID, &r.Scope, &r.ScopeID, &r.Name, &r.Backend, &definition, &r.ExpiresAt, &r.PlacedBy, &r.CreatedAt, &r.UpdatedAt); err != nil {
 			return nil, err
 		}
 		r.Definition = json.RawMessage(definition)

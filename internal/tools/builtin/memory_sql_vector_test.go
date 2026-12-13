@@ -142,7 +142,7 @@ func dropAllSqlmemScopes(t *testing.T, raw *sql.DB) {
 	// A split marker outliving its scope would make the next test's scope of the
 	// same name look split already.
 	_, _ = raw.ExecContext(ctx, `TRUNCATE sqlmem_meta.scope_split`)
-	if rows, err := raw.QueryContext(ctx, `SELECT nspname FROM pg_namespace WHERE (nspname LIKE 'sqlmem\_s\_%' OR nspname LIKE 'sqlmem\_d\_%')`); err == nil {
+	if rows, err := raw.QueryContext(ctx, `SELECT nspname FROM pg_namespace WHERE nspname ~ '^sqlmem_(s|d)2?_[0-9a-f]{32}$'`); err == nil {
 		var names []string
 		for rows.Next() {
 			var n string
@@ -155,7 +155,7 @@ func dropAllSqlmemScopes(t *testing.T, raw *sql.DB) {
 			_, _ = raw.ExecContext(ctx, `DROP SCHEMA IF EXISTS "`+n+`" CASCADE`)
 		}
 	}
-	if rr, err := raw.QueryContext(ctx, `SELECT rolname FROM pg_roles WHERE (rolname LIKE 'sqlmem\_r\_%' OR rolname LIKE 'sqlmem\_dr\_%')`); err == nil {
+	if rr, err := raw.QueryContext(ctx, `SELECT rolname FROM pg_roles WHERE rolname ~ '^sqlmem_(r|dr)2?_[0-9a-f]{32}$'`); err == nil {
 		var names []string
 		for rr.Next() {
 			var n string

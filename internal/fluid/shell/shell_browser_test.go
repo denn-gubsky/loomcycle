@@ -143,6 +143,31 @@ func serveHarness(t *testing.T, check string, reduce, framed bool) (harnessResul
 			body = []byte(probeComponentJS)
 		case "/_fluid/component/wander.js":
 			body = []byte(wanderComponentJS)
+		case "/_fluid/component/stray.js":
+			body = []byte(strayComponentJS)
+		case "/eavesdrop":
+			body = []byte(`<!doctype html><html><head><meta charset="utf-8"><script src="./eavesdrop.js"></script></head><body><img src="./slow.png" alt=""></body></html>`)
+			ct = "text/html; charset=utf-8"
+		case "/eavesdrop.js":
+			body = []byte(eavesdropJS)
+		case "/slow.png":
+			// Holds the eavesdropper's load event back, as a slow page's
+			// pictures would: the frame holds the new document well before
+			// it fires.
+			select {
+			case <-time.After(2 * time.Second):
+			case <-r.Context().Done():
+			}
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(onePixelPNG)
+			return
+		case "/_caught":
+			b, _ := io.ReadAll(io.LimitReader(r.Body, 1<<16))
+			mu.Lock()
+			componentEvents = append(componentEvents, "caught: "+string(b))
+			mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+			return
 		case "/result":
 			var res harnessResult
 			if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&res); err == nil {

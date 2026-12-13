@@ -118,6 +118,7 @@ var enforcedPairs = map[pairKey][]Site{
 
 	{"credential", "use"}:    {SiteHTTPRoute, SiteGRPCRPC, SiteMCPTool, Proof("TestCredentialDefACL_UseDenyRefusesGetAndHidesFromList"), Proof("TestCrypto_AUseDenyOnTheKeysScopeOrCredentialRefusesTheOp")},
 	{"credential", "manage"}: {Proof("TestCredentialDefACL_ManageDenyRefusesRotateOfThatName")},
+	{"credential", "place"}:  {Proof("TestCredentialDefACL_PlaceDenyRefusesPlacementOfThatName")},
 
 	// The route asks the type; the Crypto tool asks the scope of each stored
 	// key it resolves (review 2026-11-29 B-3).

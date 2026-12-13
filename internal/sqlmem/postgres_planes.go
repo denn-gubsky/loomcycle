@@ -39,7 +39,7 @@ var pgTableNameRe = regexp.MustCompile(`^[a-z_][a-z0-9_]{0,62}$`)
 
 // agentTables returns which of tables exist in the scope's agent schema.
 func (b *postgresBackend) agentTables(ctx context.Context, key ScopeKey, tables []string) ([]string, error) {
-	schema, _, err := pgScopeNames(key.wholeScope())
+	schema, _, err := b.names.names(key.wholeScope())
 	if err != nil {
 		return nil, err
 	}
@@ -90,11 +90,11 @@ func (b *postgresBackend) adoptTables(ctx context.Context, key ScopeKey, tables 
 	agentKey := key.wholeScope()
 	docKey := key
 	docKey.plane = planeDoc
-	aSchema, aRole, err := pgScopeNames(agentKey)
+	aSchema, aRole, err := b.names.names(agentKey)
 	if err != nil {
 		return err
 	}
-	dSchema, dRole, err := pgScopeNames(docKey)
+	dSchema, dRole, err := b.names.names(docKey)
 	if err != nil {
 		return err
 	}
@@ -141,7 +141,7 @@ func (b *postgresBackend) adoptTables(ctx context.Context, key ScopeKey, tables 
 
 // markSplit records the scope's split in the admin's bookkeeping.
 func (b *postgresBackend) markSplit(ctx context.Context, key ScopeKey) error {
-	schema, _, err := pgScopeNames(key.wholeScope())
+	schema, _, err := b.names.names(key.wholeScope())
 	if err != nil {
 		return err
 	}

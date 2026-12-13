@@ -65,6 +65,7 @@ func TestPostgres_RoleOwningObjectsInAnotherDatabaseIsRefusedOnBothSides(t *test
 		t.Fatal(err)
 	}
 	dsn, name, second := pgScratchDB(t)
+	sameInstallation(t, second)
 	ctx := context.Background()
 
 	mB, err := NewPostgres(ctx, Config{PgDSN: dsn, StatementTimeoutMS: 30000, MaxRows: 100})

@@ -41,6 +41,12 @@ import (
 // expected to supply (see cmd/loomcycle wiring); the Manager itself treats
 // a zero StatementTimeoutMS / MaxRows / QuotaBytes as "no bound".
 type Config struct {
+	// Version is this binary's version (its release tag, e.g. 1.183.0 or
+	// v1.183.0). Postgres tier only: it keeps a database at names version 2
+	// from being served by an older release (RFC HY). Anything that is not a
+	// plain X.Y.Z (a dev build, "unknown", "") is never refused and never
+	// recorded.
+	Version string
 	// Root is the parent directory under which every per-scope .db file
 	// lives (<DataDir>/sqlmem by convention). Required for the sqlite tier.
 	Root string
@@ -246,14 +252,14 @@ type ScopeKey struct {
 	Tenant string
 	// Scope is "agent" | "user" | "tenant" | "run".
 	//
-	// Nothing in this package validates the value — pgScopeNames hashes the
+	// Nothing in this package validates the value — pgNamer.names hashes the
 	// triple, the sqlite backend joins root/<tenant>/<scope>/<id>.db, and
 	// scope_registry records it verbatim — so a new scope needs no plumbing here.
 	// The list is documentation, not enforcement; the closed set that matters is
 	// the per-agent grant in config (validMemoryScopes / validSqlScopes).
 	Scope string
 	// ScopeID must be NON-EMPTY for every durable scope, including `tenant`, where
-	// it repeats the tenant. pgScopeNames rejects an empty component because the
+	// it repeats the tenant. pgNamer.names rejects an empty component because the
 	// value becomes half of a schema + LOGIN role name. Note the k/v Memory plane
 	// uses an EMPTY scope_id for its tenant scope for the opposite reason — its
 	// tenant_id column already carries the identity.
@@ -374,7 +380,7 @@ func newManager(d dialect, cfg Config, b backend) *Manager {
 // construct yourself (with bound values), never on raw model/user SQL.
 // scopeKeySep is the byte that joins a ScopeKey's components into the canonical
 // strings three subsystems derive identity from: the postgres schema/role names
-// (pgScopeNames), the GC debounce key (touchKey), and the transaction-registry
+// (pgNamer.names), the GC debounce key (touchKey), and the transaction-registry
 // key (txn.go). A component containing it makes those joins ambiguous.
 const scopeKeySep = '\x1f'
 
@@ -398,7 +404,7 @@ const scopeKeySep = '\x1f'
 // ScopeTenant maps a runtime tenant id onto the tenant SQL Memory keys by.
 //
 // THIS IS THE ONLY CORRECT WAY to build a ScopeKey.Tenant from a runtime tenant,
-// and it lives here because it exists for THIS package's constraint: pgScopeNames
+// and it lives here because it exists for THIS package's constraint: pgNamer.names
 // rejects an empty tenant (it has to — the empty string would derive a schema and
 // a LOGIN role shared by every single-tenant deployment), while the k/v Memory
 // plane and the Path tree key on the RAW tenant and leave the default one "".

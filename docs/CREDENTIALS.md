@@ -66,7 +66,8 @@ Via the `credentialdef` MCP meta-tool (thin client) or in-band
 ```
 
 Scope is `tenant` | `user` | `agent`; `scope_id` is derived from your identity,
-never supplied. `create` is create-or-rotate (re-supplying the value re-seals it).
+never supplied — except by an operator placing a credential for someone else
+([below](#placing-a-credential-for-a-user-or-an-agent-operator)). `create` is create-or-rotate (re-supplying the value re-seals it).
 
 ### Expiry — `expires_at`
 
@@ -145,6 +146,61 @@ A `$ghapp:<name>` App config can be restricted the same way: the minted token th
 - `get` and `list` show it. It is not a secret.
 - **Rotation keeps it.** Creating the credential again without `username` keeps the one it has; `"username": ""` removes it.
 - It is stored in the clear and is **not** sealed with the value, unlike `allowed_urls`: changing it cannot send the value anywhere it was not already allowed to go.
+
+## Placing a credential for a user or an agent (operator)
+
+A provisioning server that has just made a person's account at a forge, or an
+operator setting up an agent's own forge identity, can store that token where
+only that user's runs, or only that agent's runs, resolve it. This is a
+**placement**: an ordinary `create`, `delete` or `list` with a `scope_id`
+naming the target.
+
+```jsonc
+// for the user ana (her runs resolve it as her own $cred:forge)
+{"op":"create","scope":"user","scope_id":"ana","name":"forge","value":"<token>",
+ "allowed_urls":["https://forge.example/acme"]}
+
+// for the agent orchestrator (its runs resolve it, including runs that act for
+// no user, such as a webhook's or a schedule's)
+{"op":"create","scope":"agent","scope_id":"orchestrator","name":"forge","value":"<token>",
+ "allowed_urls":["https://forge.example/acme"]}
+
+{"op":"list","scope":"user","scope_id":"ana"}            // the placements' metadata
+{"op":"delete","scope":"user","scope_id":"ana","name":"forge"}
+```
+
+- **Who.** An admin (any tenant, named with `tenant`) or a `substrate:tenant`
+  operator in its own tenant, on the HTTP route, the gRPC `CredentialDef` RPC
+  or the MCP `credentialdef` tool. **Never inside a run**: a placement from a
+  run is refused, whatever the caller. Only `create`, `delete` and `list` take a
+  `scope_id`, and only with `scope` `user` or `agent`; only secrets are placed
+  (not crypto keys or OAuth credentials).
+- **The target must exist.** A user must be in the tenant's users table and not
+  erased (`pending` and `disabled` users may be placed for, so the credential is
+  ready when the account is enabled). An agent's `scope_id` is its name, as the
+  agent scope is keyed everywhere, and it must be a declared or runtime-defined
+  agent of the tenant. A target the caller may not name — a member naming
+  anyone, a tenant operator naming another tenant — gets the same not-found as
+  one that does not exist.
+- **`allowed_urls` is required**: a credential placed for someone else always
+  names where it may go.
+- **No silent overwrite.** A placement over a credential of that name the user
+  (or the agent's own runs) wrote is refused with a conflict, and so is a
+  placement over another operator's placement; the placer may rotate its own.
+  A placer deletes only placements, never the target's own credential.
+- **`placed_by`.** The row records the placer (its subject), shown in `get` and
+  `list`, including the user's own. The user may delete a placed credential, and
+  a user's own `create` of the same name replaces it and clears `placed_by`.
+- **Audit.** Each placement and rotation is recorded as `credential_placed`,
+  each removal (by the placer, by the user, or the user's replacing create) as
+  `credential_place_deleted`, with the tenant, the scope, the user or agent,
+  the name, the placer and the reason, never the value.
+- **Access control.** A placement asks `place credential:<scope>:<name>`, owned by
+  the target user for user scope. The operator and admin baselines grant it; a
+  member's `manage` on `credential:user:*` does not imply it.
+- **Snapshots.** A snapshot carries no ordinary credential (their values are
+  sealed under this deployment's key), so a placed credential does not travel
+  either, and is placed again on the target.
 
 ## Using a credential — `$cred:<name>`
 

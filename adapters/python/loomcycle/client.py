@@ -1648,8 +1648,12 @@ class LoomcycleClient:
         (shared, operator authority); ``scope_id`` is resolved server-side from
         the authenticated principal, never the wire. RFC CN: an isolated
         ``substrate:user`` token may only manage ``scope="user"`` — requesting
-        ``tenant``/``agent`` raises :class:`SubstrateToolRefusedError`. Mirror of
-        :meth:`document`."""
+        ``tenant``/``agent`` raises :class:`SubstrateToolRefusedError`. An
+        operator outside a run may name ``scope_id`` with ``scope`` ``user`` or
+        ``agent`` on ``create`` / ``list`` / ``delete`` to place a credential for
+        that user or agent (RFC ID part B; ``allowed_urls`` required, ``tenant``
+        for an admin naming another tenant); the metadata then carries
+        ``placed_by``. Mirror of :meth:`document`."""
         return await self._dispatch_substrate("CredentialDef", input)
 
     # OAuth credentials: a credential with usage "oauth" holds a connection to

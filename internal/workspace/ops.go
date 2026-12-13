@@ -959,6 +959,13 @@ type GitLocalArgs struct {
 	AuthorName  string `json:"author_name,omitempty"`
 	AuthorEmail string `json:"author_email,omitempty"`
 	When        int64  `json:"when,omitempty"`
+	// CommitterName and CommitterEmail, when set, are the committer, apart
+	// from the author (RFC ID part A: the person authors, the operator or
+	// agent commits). Unset, the author also commits. A worker before
+	// CommitterProtocolVersion drops them, so the core sends them only to
+	// a worker of that protocol or later.
+	CommitterName  string `json:"committer_name,omitempty"`
+	CommitterEmail string `json:"committer_email,omitempty"`
 	// branch: Create names a new branch at From ("" for HEAD); empty lists.
 	Create string `json:"create,omitempty"`
 	From   string `json:"from,omitempty"`

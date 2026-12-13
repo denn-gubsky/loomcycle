@@ -27,7 +27,9 @@ import (
 
 // listScopes reads the durable scopes from the identity registry, skipping any
 // whose schema has since been dropped (a dangling row that a missed cleanup
-// left) by joining against information_schema.schemata.
+// left) by joining against information_schema.schemata, and any still under
+// the names version not in force (a scope the name migration skipped: it
+// cannot be read under this version's names, RFC HY §3).
 //
 // A tenant limits the rows to it ("" lists every tenant).
 func (b *postgresBackend) listScopes(ctx context.Context, tenant string) ([]ScopeKey, error) {
@@ -36,7 +38,8 @@ func (b *postgresBackend) listScopes(ctx context.Context, tenant string) ([]Scop
 		   FROM sqlmem_meta.scope_registry r
 		   JOIN information_schema.schemata s ON s.schema_name = r.schema_name
 		  WHERE r.scope <> $1 AND ($2 = '' OR r.tenant = $2)
-		  ORDER BY r.schema_name`, runScope, tenant)
+		    AND left(r.schema_name, length($3)) = $3
+		  ORDER BY r.schema_name`, runScope, tenant, b.names.prefixes().agentSchema)
 	if err != nil {
 		return nil, fmt.Errorf("sqlmem: list scopes: %w", err)
 	}
@@ -59,7 +62,7 @@ func (b *postgresBackend) listScopes(ctx context.Context, tenant string) ([]Scop
 // A scope exists when either plane does; a doc-plane key asks about that plane
 // alone.
 func (b *postgresBackend) scopeExists(ctx context.Context, key ScopeKey) (bool, error) {
-	schema, _, err := pgScopeNames(key)
+	schema, _, err := b.names.names(key)
 	if err != nil {
 		return false, err
 	}
@@ -80,7 +83,7 @@ func (b *postgresBackend) scopeExists(ctx context.Context, key ScopeKey) (bool, 
 // exportScope reconstructs the scope's schema DDL + data from the catalog,
 // running as the scope role inside a read-only transaction for a consistent view.
 func (b *postgresBackend) exportScope(ctx context.Context, key ScopeKey) (*ScopeDump, error) {
-	schema, role, err := pgScopeNames(key)
+	schema, role, err := b.names.names(key)
 	if err != nil {
 		return nil, err
 	}
@@ -408,7 +411,7 @@ func pgIndexDDL(ctx context.Context, tx *sql.Tx, schema, table string) ([]string
 // (already-exists tolerated → idempotent schema), loads each empty table, then
 // applies the deferred FK constraints.
 func (b *postgresBackend) restoreScope(ctx context.Context, key ScopeKey, dump *ScopeDump) error {
-	schema, role, err := pgScopeNames(key)
+	schema, role, err := b.names.names(key)
 	if err != nil {
 		return err
 	}
@@ -421,7 +424,12 @@ func (b *postgresBackend) restoreScope(ctx context.Context, key ScopeKey, dump *
 	}
 	defer b.releaseScope(sc)
 
-	for _, stmt := range dump.DDL {
+	// The statements name the schema they were exported from: another
+	// installation's, or this one's under the other names version (RFC HY §5).
+	// They are replayed into this installation's schema for the key.
+	ddl := pgRewriteSchemaNames(dump.DDL, schema)
+	postDDL := pgRewriteSchemaNames(dump.PostDDL, schema)
+	for _, stmt := range ddl {
 		if _, err := sc.db.ExecContext(ctx, stmt); err != nil && !isAlreadyExists(err) {
 			return fmt.Errorf("sqlmem: restore DDL: %w", b.healAuth(schema, role, err))
 		}
@@ -438,7 +446,7 @@ func (b *postgresBackend) restoreScope(ctx context.Context, key ScopeKey, dump *
 			return err
 		}
 	}
-	for _, stmt := range dump.PostDDL {
+	for _, stmt := range postDDL {
 		if _, err := sc.db.ExecContext(ctx, stmt); err != nil && !isAlreadyExists(err) {
 			return fmt.Errorf("sqlmem: restore FK: %w", err)
 		}

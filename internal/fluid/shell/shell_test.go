@@ -116,19 +116,23 @@ func TestPolicy_StaysTheOwnSourcesOnly(t *testing.T) {
 }
 
 // A custom component's frame is an opaque origin at the core's component
-// host, which carries no credential; the page hears only that frame, and
-// posts what it emits to the component path, never the person's.
+// host, which carries no credential; the page hears only that frame, on the
+// port its ping handed it, and posts what it emits to the component path,
+// never the person's.
 func TestPage_KeepsCustomComponentsInTheirOwnFrames(t *testing.T) {
 	js, _, _ := Asset("/shell.js")
 	src := string(js)
 	for _, want := range []string{
 		`"./_fluid/component-event"`, `"./_fluid/component/"`, `"/v1/fluid/component-host"`,
 		`setAttribute("sandbox", "allow-scripts")`, `setAttribute("referrerpolicy", "no-referrer")`,
-		"v.frame.contentWindow === e.source", "node: id, name: m.name",
+		"new MessageChannel()", "[ch.port2]", "c.port !== port", "node: id, name: m.name",
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("shell.js lacks %s", want)
 		}
+	}
+	if n := strings.Count(src, "contentWindow.postMessage("); n != 1 {
+		t.Errorf("shell.js posts to a component frame's window %d times; only the ping may", n)
 	}
 	if strings.Contains(src, "allow-same-origin") {
 		t.Error("shell.js gives a frame allow-same-origin")
@@ -142,7 +146,7 @@ func TestPage_KeepsCustomComponentsInTheirOwnFrames(t *testing.T) {
 			t.Errorf("the component host has %q", never)
 		}
 	}
-	for _, want := range []string{"e.source !== window.parent", "URL.createObjectURL", `id="fluid-component"`} {
+	for _, want := range []string{"e.source !== window.parent", "port = e.ports[0]", "port.postMessage(msg)", "URL.createObjectURL", `id="fluid-component"`} {
 		if !strings.Contains(host, want) {
 			t.Errorf("the component host lacks %q", want)
 		}
