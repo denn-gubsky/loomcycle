@@ -12,6 +12,7 @@ package memory
 //	@section instances   nesting is a declared relation between real things
 //	@section review      the review policy: its list items are rules (ontology_review.go)
 //	@section measures    declared measures, one entry each (ontology_measures.go)
+//	@section lenses      how a scheme's concepts are compared (ontology_lenses.go)
 //
 // ONE document, one editor, one confirm gate, rather than a document per concern: a
 // relation whose domain names a class renamed in another document is drift this project
@@ -41,7 +42,7 @@ const (
 
 // SectionKinds lists the recognised section kinds in document order.
 func SectionKinds() []string {
-	return []string{SectionClasses, SectionRelations, SectionSchemes, SectionInstances, SectionReview, SectionMeasures, SectionQuestions}
+	return []string{SectionClasses, SectionRelations, SectionSchemes, SectionInstances, SectionReview, SectionMeasures, SectionLenses, SectionQuestions}
 }
 
 func isSectionKind(s string) bool {
@@ -90,7 +91,7 @@ var knownDirectives = map[string]bool{
 	"retention": true, "acl": true, "render": true, MergedIntoDirective: true,
 	// scheme header and concept focus (RFC GM); "domain" and "version" are listed above
 	"projects": true, "origin": true, "source": true, "focus": true, "period": true,
-	"document": true,
+	"document": true, "lens": true,
 	// instances
 	"a": true, "nesting": true,
 	// any entry of the four sections (RFC FO 3.1a)
