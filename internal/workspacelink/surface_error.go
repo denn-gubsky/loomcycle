@@ -27,9 +27,10 @@ type SurfaceError struct {
 	At       time.Time `json:"at"`
 }
 
-// PublishSurfaceError publishes an error the core's page reported while
-// drawing a revision of the surface of exposure, body being the error
-// message the intake built and checked, on channel (input). It is the
+// PublishSurfaceError publishes a notice that the core's page could not
+// draw a revision of the surface of exposure, body being the error message
+// the intake built (in the runtime's own words), on channel (input), and
+// records message, the page's own text, as the surface's last error. It is the
 // runtime's report, not the person's: published as wsspec.PublisherRuntime,
 // held to the channel's declaration and bounds as the person's events are,
 // and to SurfaceErrorsPerMinute. Once published it is recorded as the

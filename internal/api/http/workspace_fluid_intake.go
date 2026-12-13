@@ -564,8 +564,9 @@ func (s *Server) fluidPost(w http.ResponseWriter, r *http.Request, e store.Works
 }
 
 // fluidErrorPost takes an error the page hit while drawing a revision of the
-// surface (RFC IE §4.6), {rev, message}, and publishes it on input as the
-// runtime's report, never as the person's: the person did nothing. One per
+// surface (RFC IE §4.6), {rev, message}, and publishes a notice of it on
+// input as the runtime's, never as the person's: the person did nothing.
+// The notice's text is the runtime's; the page's is kept on the record. One per
 // revision of each surface, and SurfaceErrorsPerMinute a minute, held by
 // the core whatever the page does. Nothing wakes for it.
 func (s *Server) fluidErrorPost(w http.ResponseWriter, r *http.Request, e store.WorkspaceExposure, row store.WorkspaceRow, tree fluid.Tree, raw []byte) {
@@ -591,7 +592,17 @@ func (s *Server) fluidErrorPost(w http.ResponseWriter, r *http.Request, e store.
 		fluidAnswer(w, http.StatusOK, map[string]any{"reported": "already"})
 		return
 	}
-	fluidPublishAnswer(w, s.fluidLink.PublishSurfaceError(ctx, row, e.ID, fluid.ChannelInput, body, *in.Rev, in.Message))
+	// What goes out under the runtime's name is the runtime's own words: the
+	// page's text could be written by hand in the person's browser, and the
+	// loop's trusted line would vouch for it as the runtime's. The page's
+	// text is kept only on the record, which op=state returns fenced.
+	notice, err := json.Marshal(fluid.Message{Fluid: fluid.Version, Kind: fluid.KindError, Rev: in.Rev,
+		Message: fmt.Sprintf("the page could not draw revision %d; Surface op=state reports what it said as last_error", *in.Rev)})
+	if err != nil {
+		fluidAnswer(w, http.StatusInternalServerError, map[string]any{"error": "internal"})
+		return
+	}
+	fluidPublishAnswer(w, s.fluidLink.PublishSurfaceError(ctx, row, e.ID, fluid.ChannelInput, notice, *in.Rev, in.Message))
 }
 
 // fluidLastError is the surface's last recorded render error, when one is

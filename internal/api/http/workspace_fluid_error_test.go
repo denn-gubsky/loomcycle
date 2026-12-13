@@ -20,8 +20,14 @@ func TestFluidErrorIntake_PublishedAsSystemNeverAsPerson(t *testing.T) {
 		t.Fatalf("an error: %d %s", w.Code, w.Body)
 	}
 	in := f.surfaceMessages(t, "input")
-	if len(in) != 1 || string(in[0].Payload) != `{"fluid":1,"kind":"error","rev":3,"message":"the chart broke"}` {
+	if len(in) != 1 || !strings.Contains(string(in[0].Payload), `"kind":"error","rev":3`) {
 		t.Fatalf("input = %+v", in)
+	}
+	// The runtime vouches only for its own words: the page's text, which
+	// a person could write by hand, never goes out under the runtime's
+	// name. It is kept for op=state, fenced there.
+	if strings.Contains(string(in[0].Payload), "the chart broke") {
+		t.Errorf("the page's text was published as the runtime's: %s", in[0].Payload)
 	}
 	if in[0].PublishedByUserID != wsspec.PublisherRuntime {
 		t.Errorf("published by %q, want the runtime", in[0].PublishedByUserID)

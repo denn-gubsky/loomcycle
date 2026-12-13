@@ -191,7 +191,7 @@ A message on `events` wakes an interactive run parked waiting for its operator, 
 
 **When the page cannot draw a revision** (RFC IE §4.6). If drawing a revision throws, the person sees "This page could not be drawn." rather than a half-drawn page, and the page posts the error to `./_fluid/error`. The core:
 
-- checks it and publishes `{"fluid": 1, "kind": "error", "rev", "message"}` (message 1 to 1000 characters) on `input`;
+- checks it (a message of 1 to 1000 characters) and publishes `{"fluid": 1, "kind": "error", "rev", "message"}` on `input`, the message in the runtime's own words ("the page could not draw revision N; …"): the page's text could be written by hand in the person's browser, so it never goes out under the runtime's name, and is kept only for `op=state`'s `last_error`;
 - publishes it as the runtime's (`publisher_kind: "runtime"`), never as the person's, since the person did nothing;
 - takes one per revision and at most five a minute per surface, whatever the page sends.
 
