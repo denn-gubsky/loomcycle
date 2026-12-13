@@ -256,6 +256,10 @@ func (s *Server) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 			back("invalid_scope", "an OpenID Connect client must ask for the openid scope")
 			return
 		}
+		if code, desc := oidcRefusedAuthorize(q); code != "" {
+			back(code, desc)
+			return
+		}
 		if nonce = q["nonce"]; len(nonce) > oidcMaxNonceLen || strings.ContainsFunc(nonce, func(r rune) bool { return r < 0x21 || r > 0x7e }) {
 			back("invalid_request", "nonce must be at most 512 printable ASCII characters")
 			return

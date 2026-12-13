@@ -50,6 +50,16 @@ const (
 	// oidcMaxNonceLen bounds the relying party's nonce, which is stored with
 	// the code and echoed in the id_token.
 	oidcMaxNonceLen = 512
+	// oidcKeyReplaceAfter is how old the signing key must be before one this
+	// server cannot open (LOOMCYCLE_SECRET_KEY changed) is replaced at once.
+	// The floor stops two replicas with different secret keys from minting a
+	// key on every request, each unable to open the other's.
+	oidcKeyReplaceAfter = time.Hour
+	// oidcUserinfoFailLimit is how many tokens that fail verification one
+	// client address may send to userinfo per oauthThrottleWindow. Only
+	// failures count, so junk bearers behind a shared proxy cannot lock a
+	// relying party out; the limit bounds the work a flood costs.
+	oidcUserinfoFailLimit = 3000
 	// oidcMaxScopeLen bounds the scope parameter.
 	oidcMaxScopeLen = 1024
 	// oidcKeySealScope names the signing key in its sealed value's AAD, so a
@@ -147,11 +157,7 @@ func (s *Server) oidcKeys(ctx context.Context, now time.Time) ([]store.OIDCSigni
 		add = &now
 	}
 	if add != nil {
-		k, err := s.oidcNewKey(now, *add)
-		if err != nil {
-			return nil, err
-		}
-		if err := s.store.OIDCSigningKeyCreate(ctx, k); err != nil {
+		if err := s.oidcAddKey(ctx, keys, now, *add); err != nil {
 			return nil, err
 		}
 		if keys, err = s.store.OIDCSigningKeyList(ctx); err != nil {
@@ -169,6 +175,27 @@ func (s *Server) oidcKeys(ctx context.Context, now time.Time) ([]store.OIDCSigni
 		out = append(out, k)
 	}
 	return out, nil
+}
+
+// oidcAddKey makes the next signing key, active at activeAt. Its generation
+// is one past the newest key's, unique in the store: of replicas rotating at
+// once only one writes a key, and the others read it.
+func (s *Server) oidcAddKey(ctx context.Context, keys []store.OIDCSigningKeyRow, now, activeAt time.Time) error {
+	var gen int64
+	for _, k := range keys {
+		gen = max(gen, k.Generation)
+	}
+	k, err := s.oidcNewKey(now, activeAt)
+	if err != nil {
+		return err
+	}
+	k.Generation = gen + 1
+	err = s.store.OIDCSigningKeyCreate(ctx, k)
+	var conflict *store.ErrConflict
+	if errors.As(err, &conflict) {
+		return nil
+	}
+	return err
 }
 
 // oidcSignerIndex is the key that signs at now: the last one active by then,
@@ -245,11 +272,24 @@ func (s *Server) oidcSign(ctx context.Context, now time.Time, claims map[string]
 	if i < 0 {
 		return "", errors.New("oidc: no signing key is active")
 	}
-	var sealed credential.Sealed
-	if err := json.Unmarshal([]byte(keys[i].PrivateSealed), &sealed); err != nil {
-		return "", err
+	priv, err := s.oidcOpenKey(keys[i])
+	if err != nil && now.Sub(keys[i].CreatedAt) >= oidcKeyReplaceAfter {
+		// The key was sealed under a LOOMCYCLE_SECRET_KEY this server no
+		// longer has: replace it now rather than leave OpenID Connect down
+		// until the next rotation. Tokens it signed stay verifiable, its
+		// public half being still published.
+		slog.WarnContext(ctx, "oidc: the signing key cannot be opened, replacing it", "kid", keys[i].KID, "err", err)
+		if err = s.oidcAddKey(ctx, keys, now, now); err != nil {
+			return "", err
+		}
+		if keys, err = s.oidcKeys(ctx, now); err != nil {
+			return "", err
+		}
+		if i = oidcSignerIndex(keys, now); i < 0 {
+			return "", errors.New("oidc: no signing key is active")
+		}
+		priv, err = s.oidcOpenKey(keys[i])
 	}
-	priv, err := s.oidcSealer.Open(sealed, oidcKeyIdentity(keys[i].KID))
 	if err != nil {
 		return "", err
 	}
@@ -258,6 +298,14 @@ func (s *Server) oidcSign(ctx context.Context, now time.Time, claims map[string]
 		return "", err
 	}
 	return cryptoops.SignJWT(cryptoops.ECDSAP256, priv, payload, keys[i].KID)
+}
+
+func (s *Server) oidcOpenKey(k store.OIDCSigningKeyRow) ([]byte, error) {
+	var sealed credential.Sealed
+	if err := json.Unmarshal([]byte(k.PrivateSealed), &sealed); err != nil {
+		return nil, err
+	}
+	return s.oidcSealer.Open(sealed, oidcKeyIdentity(k.KID))
 }
 
 // oidcAccessClaims are an OIDC access token's claims, read after its
@@ -468,6 +516,34 @@ func (s *Server) oidcRevokeAccess(r *http.Request, client config.AppClient, tok 
 	return true
 }
 
+// oidcUserinfoFailKey is the throttle key of the userinfo tokens from r's
+// client address that failed to verify.
+func (s *Server) oidcUserinfoFailKey(r *http.Request) (string, bool) {
+	h, err := s.hasher()
+	if err != nil {
+		return "", false
+	}
+	return "oauth:" + h.Hash("oidc-userinfo-fail\x00"+throttleSourceKey(s.clientSource(r))), true
+}
+
+// oidcRefusedAuthorize refuses what an OIDC authorize request asks that this
+// server does not do, rather than ignore it: prompt (none, login, consent,
+// select_account) and max_age both ask for something about the sign-in, a
+// fresh one or none at all, that it would not honour. A code from an old
+// session must not answer a relying party that asked for a new one. code is
+// "" when the request may go on.
+func oidcRefusedAuthorize(q map[string]string) (code, desc string) {
+	switch {
+	case q["prompt"] == "none":
+		return "login_required", "prompt=none is not supported: the person must sign in"
+	case q["prompt"] != "":
+		return "invalid_request", "prompt is not supported"
+	case q["max_age"] != "":
+		return "invalid_request", "max_age is not supported"
+	}
+	return "", ""
+}
+
 // ---- GET /.well-known/openid-configuration ----
 
 func (s *Server) handleOIDCDiscovery(w http.ResponseWriter, r *http.Request) {
@@ -491,6 +567,8 @@ func (s *Server) handleOIDCDiscovery(w http.ResponseWriter, r *http.Request) {
 		"subject_types_supported":               []string{"public"},
 		"id_token_signing_alg_values_supported": []string{"ES256"},
 		"scopes_supported":                      oidcScopesSupported,
+		// prompt and max_age are refused (oidcRefusedAuthorize).
+		"prompt_values_supported": []string{},
 		"claims_supported": []string{"sub", "iss", "aud", "exp", "iat", "nonce", "name", "email", "email_verified",
 			"groups", "loomcycle_tenant"},
 		"code_challenge_methods_supported":               []string{"S256"},
@@ -536,17 +614,37 @@ func (s *Server) handleOIDCUserinfo(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid_token"})
 		return
 	}
-	// Throttled per client address before the signature check, so a flood
-	// of forged tokens costs no signature work past the limit; the client
-	// id is not known until the token verifies.
-	if !s.oauthAllowed(ctx, r, "\x00userinfo") {
-		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "slow_down"})
+	slowDown := func() { writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "slow_down"}) }
+	// Two throttles. Before the signature check, only tokens that FAILED to
+	// verify count, per client address, against oidcUserinfoFailLimit: a
+	// flood of forged tokens is bounded, yet junk from a shared proxy cannot
+	// lock out the relying parties behind it. A verified token is then
+	// throttled per client and address, as the token endpoint is.
+	now := time.Now().UTC()
+	failKey, ok := s.oidcUserinfoFailKey(r)
+	if !ok {
+		slowDown()
 		return
 	}
-	now := time.Now().UTC()
+	if _, until, err := s.store.AuthThrottleGet(ctx, failKey, now); err != nil || until.After(now) {
+		slowDown()
+		return
+	}
 	c, ok := s.oidcVerifyAccess(ctx, tok, now)
 	if !ok {
+		if _, _, err := s.store.AuthThrottleRecordFailure(ctx, failKey, now, oauthThrottleWindow, func(n int) time.Duration {
+			if n >= oidcUserinfoFailLimit {
+				return oauthThrottleWindow
+			}
+			return 0
+		}); err != nil {
+			slog.WarnContext(ctx, "oidc: recording a failed userinfo token failed", "err", err)
+		}
 		invalid()
+		return
+	}
+	if !s.oauthAllowed(ctx, r, c.ClientID) {
+		slowDown()
 		return
 	}
 	fam, err := s.store.OAuthFamilyGet(ctx, c.Family)

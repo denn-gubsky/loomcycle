@@ -454,3 +454,81 @@ func TestOIDC_AnAPITokenStopsWhenItsClientBecomesOIDC(t *testing.T) {
 		t.Fatalf("the app token after its client became OIDC = %d, want 401", code)
 	}
 }
+
+// Junk bearers from one address (a shared proxy) must not lock a relying
+// party out of userinfo: only failed verifications count, before the
+// signature check, against a limit far above the token endpoint's.
+func TestOIDC_UserinfoJunkTokensDoNotLockOutAValidOne(t *testing.T) {
+	f := newAppFixture(t, "tenant")
+	f.withOIDC(t)
+	at, _ := f.rpSignIn(t, "openid")["access_token"].(string)
+	for i := 0; i <= oauthThrottleLimit; i++ {
+		if rec, _ := f.get(t, f.s.handleOIDCUserinfo, "/v1/_oauth/userinfo", "x.y.z"); rec.Code != http.StatusUnauthorized {
+			t.Fatalf("junk token %d = %d, want 401", i, rec.Code)
+		}
+	}
+	if rec, _ := f.get(t, f.s.handleOIDCUserinfo, "/v1/_oauth/userinfo", at); rec.Code != http.StatusOK {
+		t.Fatalf("a valid token after %d junk ones = %d, want 200", oauthThrottleLimit+1, rec.Code)
+	}
+	for i := 0; i < oidcUserinfoFailLimit; i++ {
+		f.get(t, f.s.handleOIDCUserinfo, "/v1/_oauth/userinfo", "x.y.z")
+	}
+	if rec, _ := f.get(t, f.s.handleOIDCUserinfo, "/v1/_oauth/userinfo", "x.y.z"); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("past the failure limit = %d, want 429", rec.Code)
+	}
+}
+
+// prompt and max_age are refused, never silently ignored: a relying party
+// that asks for a fresh sign-in must not get an old session's.
+func TestOIDC_AuthorizeRefusesPromptAndMaxAge(t *testing.T) {
+	f := newAppFixture(t, "tenant")
+	f.withOIDC(t)
+	for _, c := range []struct{ param, value, want string }{
+		{"prompt", "none", "login_required"},
+		{"prompt", "login", "invalid_request"},
+		{"prompt", "consent", "invalid_request"},
+		{"prompt", "select_account", "invalid_request"},
+		{"max_age", "0", "invalid_request"},
+		{"max_age", "3600", "invalid_request"},
+	} {
+		q := url.Values{"response_type": {"code"}, "client_id": {"rp"}, "redirect_uri": {rpRedirect}, "state": {"s"},
+			"code_challenge": {pkceChallenge(appTestVerifier)}, "code_challenge_method": {"S256"},
+			"scope": {"openid"}, c.param: {c.value}}
+		rec := f.authorize(t, q, true)
+		if e, _ := errorOf(t, rec); e != c.want || !strings.HasPrefix(rec.Header().Get("Location"), rpRedirect) {
+			t.Errorf("%s=%s: %d %s, want %s at the redirect URI", c.param, c.value, rec.Code, rec.Header().Get("Location"), c.want)
+		}
+	}
+	_, d := f.get(t, f.s.handleOIDCDiscovery, "/.well-known/openid-configuration", "")
+	if v, ok := d["prompt_values_supported"].([]any); !ok || len(v) != 0 {
+		t.Fatalf("prompt_values_supported = %v, want an empty list", d["prompt_values_supported"])
+	}
+	if l, _ := d["claims_supported"].([]any); slices.Contains(l, any("auth_time")) {
+		t.Fatal("auth_time is not a claim this server makes")
+	}
+}
+
+// A signing key sealed under a LOOMCYCLE_SECRET_KEY the server no longer
+// has is replaced at once, rather than leaving OpenID Connect down until the
+// next rotation.
+func TestOIDC_AKeyThatCannotBeOpenedIsReplacedAtOnce(t *testing.T) {
+	f := newAppFixture(t, "tenant")
+	f.withOIDC(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	if _, err := f.s.oidcSign(ctx, now, map[string]any{"iss": rpIssuer}); err != nil {
+		t.Fatal(err)
+	}
+	other, err := credential.NewSealer("AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.s.SetOIDCKeySealer(other)
+	tok, err := f.s.oidcSign(ctx, now.Add(oidcKeyReplaceAfter+time.Minute), map[string]any{"iss": rpIssuer})
+	if err != nil {
+		t.Fatalf("signing after the secret key changed: %v, want a fresh key", err)
+	}
+	if _, ok := verifyAgainst(t, f.jwks(t), tok); !ok {
+		t.Fatal("the fresh key's token does not verify against the JWKS")
+	}
+}
