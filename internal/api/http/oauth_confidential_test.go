@@ -344,3 +344,28 @@ func TestClientDef_RetireOrPublicEndsTheSecrets(t *testing.T) {
 		t.Fatalf("a plain update minted a secret: %v", again)
 	}
 }
+
+// An update from confidential to public must not leave the sign-ins made
+// while the client authenticated refreshable with no secret: the change
+// ends them, as a retire does.
+func TestClientDef_ConfidentialToPublicEndsTheSignInsIssuedWithASecret(t *testing.T) {
+	f := newAppFixture(t, "tenant")
+	ctx := clientOperatorCtx("acme", "op-a")
+	secret := mustClientDef(t, f.s, ctx, map[string]any{"op": "create", "name": "acme-forge", "client": forgeDefClient()})["client_secret"].(string)
+	rec, body := f.post(t, "/v1/_oauth/token", forgeExchangeForm(f.forgeCode(t, "acme-forge", forgeRedirect, false)),
+		"Authorization", basicAuth("acme-forge", secret))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("exchange = %d %v", rec.Code, body)
+	}
+	rt, at := body["refresh_token"].(string), body["access_token"].(string)
+	pub := forgeDefClient()
+	pub["kind"] = "public"
+	mustClientDef(t, f.s, ctx, map[string]any{"op": "update", "name": "acme-forge", "client": pub})
+	if rec, body := f.post(t, "/v1/_oauth/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {rt},
+		"client_id": {"acme-forge"}}); rec.Code != http.StatusBadRequest || body["error"] != "invalid_grant" {
+		t.Fatalf("refresh with no secret after going public = %d %v", rec.Code, body)
+	}
+	if c, _ := f.bearerMe(t, at); c != http.StatusUnauthorized {
+		t.Fatalf("access token after going public = %d", c)
+	}
+}

@@ -187,6 +187,10 @@ func (s *Server) clientDefWrite(ctx context.Context, caller clientDefCaller, in 
 		return connector.ToolResult{}, curErr
 	}
 	exists := curErr == nil
+	// A confidential client turned public: the sign-ins it issued were bound
+	// to a client that authenticated, and must not become refreshable with
+	// no secret. They end, as at retire.
+	wasConfidential := exists && in.Op == "update" && decodeClientDef(cur).Confidential
 	var tenant string
 	switch {
 	case op == "update":
@@ -242,6 +246,9 @@ func (s *Server) clientDefWrite(ctx context.Context, caller clientDefCaller, in 
 		// redirect URI the change removed must not still be exchangeable.
 		if _, err := s.store.OAuthCodeInvalidateClient(ctx, in.Name, time.Now().UTC()); err != nil {
 			slog.Error("clientdef: voiding a changed client's codes failed", "client", in.Name, "err", err)
+		}
+		if wasConfidential && !cl.Confidential {
+			s.endClientSignIns(ctx, in.Name, time.Now().UTC())
 		}
 	}
 	s.recordAuthEvent(audit.Event{Action: action, ActorTenant: caller.tenant, ActorSubject: caller.subject,
