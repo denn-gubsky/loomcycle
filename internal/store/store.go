@@ -4976,6 +4976,15 @@ type ClientDefStore interface {
 	// ClientDefRetire retires every live version of name at `at` and reports
 	// whether any was live.
 	ClientDefRetire(ctx context.Context, name string, at time.Time) (bool, error)
+	// ClientSecretRotate adds row as a live secret of row.ClientID and, in
+	// the same transaction, sets the end of every other live secret of that
+	// client to oldExpiresAt (an end already earlier is kept).
+	ClientSecretRotate(ctx context.Context, row ClientSecretRow, oldExpiresAt time.Time) error
+	// ClientSecretsLive returns the client's secrets live at now (no end, or
+	// an end after now), newest first.
+	ClientSecretsLive(ctx context.Context, clientID string, now time.Time) ([]ClientSecretRow, error)
+	// ClientSecretsExpire ends every secret of the client live at `at`.
+	ClientSecretsExpire(ctx context.Context, clientID string, at time.Time) (int64, error)
 }
 
 // EvaluationStore persists evaluation scores.
@@ -7458,6 +7467,10 @@ type OAuthFamilyRow struct {
 	AbsoluteExpiresAt time.Time
 	RevokedAt         time.Time
 	RevokeReason      string
+	// ClientConfidential records that the sign-in was made by a confidential
+	// client (RFC ID part C): its refresh needs a confidential client still,
+	// never one later turned public.
+	ClientConfidential bool
 }
 
 // OAuthRefreshRow is one refresh token, by its SHA-256.
@@ -8123,4 +8136,16 @@ type ChannelCursorEntry struct {
 	Subscriber string    `json:"subscriber,omitempty"`
 	Cursor     string    `json:"cursor"`
 	UpdatedAt  time.Time `json:"updated_at"`
+}
+
+// ClientSecretRow is one secret of a confidential ClientDef (RFC ID part C).
+// SecretHash is the hex SHA-256 of the secret, which is 256 random bits and
+// never stored. ExpiresAt zero is a secret with no end; a rotation sets the
+// older ones' end to the overlap's.
+type ClientSecretRow struct {
+	ClientID   string
+	SecretHash string
+	CreatedAt  time.Time
+	ExpiresAt  time.Time
+	CreatedBy  string
 }

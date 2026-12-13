@@ -113,6 +113,18 @@ describe("ClientDef methods", () => {
     expect(sent(fetchMock, 2).body).toEqual({ op: "verify", name: "gone" });
   });
 
+  it("rotateClientDefSecret posts rotate_secret with the overlap", async () => {
+    const { client, fetchMock } = makeClient([
+      jsonResponse({ name: "forge", client_secret: "lccs_x", previous_secret_expires_at: "2026-12-14T00:00:00Z" }),
+      jsonResponse({ name: "forge", client_secret: "lccs_y", previous_secret_expires_at: "2026-12-13T00:00:00Z" }),
+    ]);
+    const r = await client.rotateClientDefSecret("forge", { overlap: "1h" });
+    expect(r.client_secret).toBe("lccs_x");
+    await client.rotateClientDefSecret("forge");
+    expect(sent(fetchMock, 0).body).toEqual({ op: "rotate_secret", name: "forge", overlap: "1h" });
+    expect(sent(fetchMock, 1).body).toEqual({ op: "rotate_secret", name: "forge" });
+  });
+
   it("a refusal raises SubstrateToolRefusedError", async () => {
     const { client } = makeClient([
       errorResponse(422, JSON.stringify({ code: "tool_refused", error: 'create: the name "x" is not available; choose another', tool: "ClientDef" })),

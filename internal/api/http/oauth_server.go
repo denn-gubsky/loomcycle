@@ -17,8 +17,9 @@ package http
 // exact redirect matching, refresh rotation with reuse detection), metadata
 // (RFC 8414), revocation (RFC 7009) and the iss response parameter (RFC 9207).
 //
-// What it is not: an OpenID Connect provider (no id_token, D1), and it has no
-// consent screen (D3) — only operator-registered clients exist.
+// It has no consent screen (D3) — only operator-registered clients exist.
+// Confidential clients (a server-side app with a secret) are in
+// oauth_client_auth.go.
 
 import (
 	"context"
@@ -229,13 +230,19 @@ func (s *Server) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 		back("unsupported_response_type", "only response_type=code is supported")
 		return
 	}
-	if q["code_challenge_method"] != "S256" {
-		back("invalid_request", "PKCE with code_challenge_method=S256 is required")
-		return
-	}
-	if !pkceUnreserved(q["code_challenge"], 43, 43) {
-		back("invalid_request", "code_challenge must be a base64url SHA-256 (43 characters)")
-		return
+	// PKCE is what binds a public client's code to it. A confidential client
+	// authenticates at the token endpoint instead, so PKCE is optional for it
+	// (RFC ID part C), but when sent it is checked in full.
+	pkceAsked := q["code_challenge"] != "" || q["code_challenge_method"] != ""
+	if pkceAsked || !client.Confidential {
+		if q["code_challenge_method"] != "S256" {
+			back("invalid_request", "PKCE with code_challenge_method=S256 is required")
+			return
+		}
+		if !pkceUnreserved(q["code_challenge"], 43, 43) {
+			back("invalid_request", "code_challenge must be a base64url SHA-256 (43 characters)")
+			return
+		}
 	}
 	if !s.oauthAllowed(ctx, r, client.ID) {
 		oauthErrorPage(w, r, http.StatusTooManyRequests, "oauth.throttled.title", "oauth.throttled.body")
@@ -442,9 +449,11 @@ func oauthTokenError(w http.ResponseWriter, status int, code, desc string) {
 
 // oauthForm reads a token or revoke request: POST, form-encoded, nothing in
 // the URL (a code or token must never travel in one), each parameter once,
-// and a known client. The client's CORS origin is answered here, and a
-// browser request from an origin the client did not allow is refused before
-// anything is consumed.
+// and a known client, authenticated when it is confidential (RFC ID part C:
+// client_secret_basic or client_secret_post). The client's CORS origin is
+// answered here, and a browser request from an origin the client did not
+// allow is refused before anything is consumed; so is a request whose client
+// authentication fails, so a wrong secret never burns a code.
 func (s *Server) oauthForm(w http.ResponseWriter, r *http.Request) (map[string]string, config.AppClient, bool) {
 	h := w.Header()
 	h.Set("Cache-Control", "no-store")
@@ -472,9 +481,23 @@ func (s *Server) oauthForm(w http.ResponseWriter, r *http.Request) (map[string]s
 		oauthTokenError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "")
 		return nil, config.AppClient{}, false
 	}
-	client, ok, err := s.appClient(r.Context(), f["client_id"])
+	cred, err := oauthClientCredentials(r, f)
 	if err != nil {
-		slog.Error("oauth: reading the client failed", "err", err)
+		var ae *oauthAuthError
+		if errors.As(err, &ae) && ae.invalidClient {
+			h.Set("WWW-Authenticate", `Basic realm="loomcycle"`)
+			oauthTokenError(w, http.StatusUnauthorized, "invalid_client", ae.msg)
+		} else {
+			oauthTokenError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		}
+		return nil, config.AppClient{}, false
+	}
+	client, ok, err := s.appClient(r.Context(), cred.id)
+	if err != nil {
+		// The error text is not logged: the client id it may carry came out
+		// of the Authorization header beside the secret, and CodeQL
+		// (go/clear-text-logging) cannot tell the two halves apart.
+		slog.Error("oauth: reading the client failed")
 		oauthTokenError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "")
 		return nil, config.AppClient{}, false
 	}
@@ -493,6 +516,9 @@ func (s *Server) oauthForm(w http.ResponseWriter, r *http.Request) (map[string]s
 	if !s.oauthAllowed(r.Context(), r, client.ID) {
 		h.Set("Retry-After", strconv.Itoa(int(oauthThrottleWindow/time.Second)))
 		oauthTokenError(w, http.StatusTooManyRequests, "temporarily_unavailable", "too many requests; retry later")
+		return nil, config.AppClient{}, false
+	}
+	if !s.oauthClientAuthenticated(w, r, client, cred) {
 		return nil, config.AppClient{}, false
 	}
 	return f, client, true
@@ -558,11 +584,11 @@ func (s *Server) handleOAuthToken(w http.ResponseWriter, r *http.Request) {
 func (s *Server) oauthCodeGrant(w http.ResponseWriter, r *http.Request, f map[string]string, client config.AppClient) {
 	ctx := r.Context()
 	codeStr, redirectURI, verifier := f["code"], f["redirect_uri"], f["code_verifier"]
-	if codeStr == "" || redirectURI == "" || verifier == "" {
+	if codeStr == "" || redirectURI == "" || verifier == "" && !client.Confidential {
 		oauthTokenError(w, http.StatusBadRequest, "invalid_request", "code, redirect_uri and code_verifier are required")
 		return
 	}
-	if !pkceUnreserved(verifier, 43, 128) {
+	if verifier != "" && !pkceUnreserved(verifier, 43, 128) {
 		oauthTokenError(w, http.StatusBadRequest, "invalid_request", "code_verifier must be 43 to 128 characters of the PKCE alphabet")
 		return
 	}
@@ -613,7 +639,7 @@ func (s *Server) oauthCodeGrant(w http.ResponseWriter, r *http.Request, f map[st
 	case code.RedirectURI != redirectURI:
 		refused("redirect_uri")
 		return
-	case !pkceS256Matches(verifier, code.CodeChallenge):
+	case !codePKCEHolds(code.CodeChallenge, verifier, client):
 		refused("pkce")
 		return
 	case !client.ServesTenant(code.TenantID):
@@ -633,6 +659,7 @@ func (s *Server) oauthCodeGrant(w http.ResponseWriter, r *http.Request, f map[st
 		FamilyID: famID, ClientID: client.ID, TenantID: code.TenantID, Subject: code.Subject, Gate: code.Gate,
 		AMR: code.AMR, ScopeCap: code.ScopeCap, RestrictionsJSON: code.RestrictionsJSON, CreatedAt: now, LastUsedAt: now,
 		IdleExpiresAt: now.Add(client.RefreshIdle), AbsoluteExpiresAt: now.Add(client.RefreshAbs),
+		ClientConfidential: client.Confidential,
 	}
 	if err := s.store.OAuthFamilyCreate(ctx, fam); err != nil {
 		var conflict *store.ErrConflict
@@ -759,6 +786,14 @@ func (s *Server) oauthRefreshFamily(w http.ResponseWriter, r *http.Request, clie
 	}
 	if !client.GateAllowed(fam.Gate) {
 		refused("gate")
+		return
+	}
+	// A sign-in made by a confidential client is refreshed only by a client
+	// that still authenticates (RFC ID part C): a config edit or update that
+	// made it public must not let anyone holding the refresh token go on
+	// with no secret.
+	if fam.ClientConfidential && !client.Confidential {
+		refused("client_kind")
 		return
 	}
 	idle := now.Add(client.RefreshIdle)
@@ -1015,8 +1050,8 @@ func (s *Server) handleOAuthMetadata(w http.ResponseWriter, r *http.Request) {
 		"response_types_supported":                       []string{"code"},
 		"grant_types_supported":                          []string{"authorization_code", "refresh_token"},
 		"code_challenge_methods_supported":               []string{"S256"},
-		"token_endpoint_auth_methods_supported":          []string{"none"},
-		"revocation_endpoint_auth_methods_supported":     []string{"none"},
+		"token_endpoint_auth_methods_supported":          oauthClientAuthMethods,
+		"revocation_endpoint_auth_methods_supported":     oauthClientAuthMethods,
 		"authorization_response_iss_parameter_supported": true,
 	})
 }

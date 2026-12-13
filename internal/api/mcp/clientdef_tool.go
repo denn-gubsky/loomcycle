@@ -16,7 +16,8 @@ func clientDefToolDescriptor() loommcp.ToolDescriptor {
 	return loommcp.ToolDescriptor{
 		Name: clientDefToolName,
 		Description: "Register the APPS that sign people in through this server's own sign-in page — OAuth clients such as the loomboard web, extension or desktop app. " +
-			"Ops: create, update, get, list, retire, verify. A client is a name (its client_id) and a client object: kind public (no secret; PKCE is required), " +
+			"Ops: create, update, get, list, retire, verify, rotate_secret. A client is a name (its client_id) and a client object: kind public (no secret; PKCE is required) " +
+			"or confidential (a server-side app: create returns a generated client_secret ONCE, only its hash is kept; rotate_secret returns a new one and keeps the old working for overlap, default 24h, at most 30d, 0 ends it at once), " +
 			"redirect_uris (https with a host, http only to 127.0.0.1 or [::1] on any port, or an app's private-use scheme; matched exactly, never a wildcard or fragment), " +
 			"allowed_origins for browser calls to the token endpoint, access_token_ttl, refresh {idle, absolute}, restrictions every token of the app carries, " +
 			"and allowed_gates (omit for every gate; else only sign-ins through these gates become codes for the app, and an authorize gate hint may start only these). " +
@@ -27,14 +28,14 @@ func clientDefToolDescriptor() loommcp.ToolDescriptor {
 		InputSchema: json.RawMessage(`{
   "type": "object",
   "properties": {
-    "op":             {"type": "string", "enum": ["create", "update", "get", "list", "retire", "verify"], "description": "Operation to perform."},
-    "name":           {"type": "string", "description": "The client's id (create, update, get, retire, verify): lowercase letters, digits, - and _."},
+    "op":             {"type": "string", "enum": ["create", "update", "get", "list", "retire", "verify", "rotate_secret"], "description": "Operation to perform."},
+    "name":           {"type": "string", "description": "The client's id (create, update, get, retire, verify, rotate_secret): lowercase letters, digits, - and _."},
     "def_id":         {"type": "string", "description": "get: one stored version by its id instead of the name."},
     "client": {
       "type": "object",
       "description": "create / update: the client.",
       "properties": {
-        "kind":             {"type": "string", "enum": ["public"]},
+        "kind":             {"type": "string", "enum": ["public", "confidential"]},
         "label":            {"type": "string", "description": "The name the sign-in page shows."},
         "redirect_uris":    {"type": "array", "items": {"type": "string"}},
         "allowed_origins":  {"type": "array", "items": {"type": "string"}},
@@ -47,7 +48,8 @@ func clientDefToolDescriptor() loommcp.ToolDescriptor {
     },
     "description":    {"type": "string", "description": "create / update: what the app is."},
     "tenant":         {"type": "string", "description": "Admin only. create: the tenant the app serves (empty = every tenant). list: show one tenant's apps."},
-    "content_sha256": {"type": "string", "description": "verify: the hash to compare with the version in force."}
+    "content_sha256": {"type": "string", "description": "verify: the hash to compare with the version in force."},
+    "overlap":        {"type": "string", "description": "rotate_secret: how long the replaced secrets keep working, a Go duration or whole days (default 24h, at most 30d; 0 ends them at once)."}
   },
   "required": ["op"],
   "additionalProperties": false
