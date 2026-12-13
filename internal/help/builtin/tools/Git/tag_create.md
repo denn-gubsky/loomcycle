@@ -6,7 +6,8 @@ description: "Git op=tag_create — tag a commit: a lightweight tag, or an annot
 lightweight tag (a name for the commit); with one, an annotated tag that
 records the message, the tagger and the time. The tagger is the identity the
 operator configured; without one, your agent's name at an address under
-`loomcycle.invalid`. Needs a read-write volume. To publish a tag, `push` with
+`loomcycle.invalid`. It stays so under `git.author.mode: user`: a tag records
+who published, not who authored. Needs a read-write volume. To publish a tag, `push` with
 `tags` or a `refs/tags/...` refspec.
 
 An annotated tag can be signed with `sign_key`: the name of an `ed25519`

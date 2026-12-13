@@ -3012,10 +3012,23 @@ The limits of one clone are fixed:
 | Setting | Default | Meaning |
 |---|---|---|
 | `LOOMCYCLE_GIT_PUSH_HOSTS` | unset: no push | hosts a push may reach, comma-separated, as `host` or `host:port`. An agent also needs `git_remote: [fetch, push]` |
-| `LOOMCYCLE_GIT_AUTHOR_NAME` | the agent's name | author and committer name of every commit the Git tool makes |
+| `LOOMCYCLE_GIT_AUTHOR_NAME` | the agent's name | author and committer name of every commit the Git tool and a git workspace's `git_commit` make; the committer and tagger alone under `git.author.mode: user` |
 | `LOOMCYCLE_GIT_AUTHOR_EMAIL` | `<agent>@loomcycle.invalid` | their email |
+| `git.author.mode` (yaml) | `operator` | `operator`: as above. `user`: a commit made for a person names that person as its **author**, and the identity above stays the **committer** (RFC ID part A). Applies to the Git tool's `commit` and a git workspace's `git_commit`; a tag's tagger stays the identity above. A run with no user, or one that may not use its user's scope (a channel-hook run, a run started for another user, a run steered by someone other than its user), commits as `operator` |
+| `git.author.domain` (yaml) | `loomcycle.invalid` | the domain of the address used when the person has no verified one: `<subject>@users.<domain>` |
+| `git.author.email_gates` (yaml) | every gate | the sign-in gates whose verified address may enter a commit. Each gate decides what "verified" means (OIDC and ALB read `email_verified`; the Cloudflare and GitHub-style OAuth gates mark any address verified), so list only the gates you trust for this. An empty list is refused; a name `auth.gates` does not declare is a warning |
 
 Every commit also carries a `Loomcycle-Run: <run id>` trailer. See `docs/TOOLS.md`, "The `Git` tool".
+
+```yaml
+git:
+  author:
+    mode: user              # the person authors, the identity above commits
+    domain: people.example  # fallback address <subject>@users.people.example
+    email_gates: [sso]      # only the sso gate's verified address
+```
+
+Under `mode: user` the person's name is their user row's display name, else the subject. Their address is the one on the most recently used sign-in identity whose gate reports it verified, among `email_gates`; with none, or no user row at all (a free-form `user_id`), the fallback above. An address no gate verified never enters history. The message also gets a `Loomcycle-Agent: <agent>` trailer, added once (an amend does not repeat it). A git workspace records the two apart only on a worker of this release or later (workspace protocol 5): on an older worker such a commit is refused with `worker_protocol_too_old`, never written with the person as committer. A commit made by `git` in a workspace's `exec` is whatever that session configured.
 
 **The credential.** `$cred:<name>` or `$ghapp:<name>`, resolved for the run. It must carry `allowed_urls` covering the repository's URL (`docs/CREDENTIALS.md`): the URL of a clone can come from untrusted text, and the restriction is what stops the token following it. A credential with no `allowed_urls` is refused. The token is sent as HTTP basic auth. The user name is the credential's own `username` when it has one (`docs/CREDENTIALS.md`); otherwise `oauth2` for a host whose name has a `gitlab` label and `x-access-token` for any other. A `$ghapp:` token always goes with `x-access-token`.
 
