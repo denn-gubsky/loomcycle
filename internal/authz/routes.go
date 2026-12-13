@@ -242,6 +242,8 @@ func httpRouteIndex() map[string]int {
 // authentication, outside the HTTP gates, and asks no route question.
 var httpRoutes = []Route{
 	rowOpen("GET /.well-known/oauth-authorization-server", "", false),
+	// RFC ID part C: OpenID Connect discovery, public like the metadata.
+	rowOpen("GET /.well-known/openid-configuration", "", false),
 	// The A2A extended card, registered by a2a.Server.Mount behind the HTTP
 	// gates: a tenant operator or an admin, no ACL question. The handler
 	// then holds an operator to its own tenant's card.
@@ -474,6 +476,10 @@ var httpRoutes = []Route{
 	// refresh token, not a bearer; never behind the HTTP gates.
 	rowOpen("GET /v1/_oauth/authorize", ScopeAdmin, false),
 	rowOpen("GET /v1/_oauth/clients/{id}/logo", ScopeAdmin, false),
+	// RFC ID part C: the public signing keys, and userinfo, authenticated
+	// by an OIDC access token the handler verifies, not a bearer.
+	rowOpen("GET /v1/_oauth/jwks", ScopeAdmin, false),
+	rowOpen("GET /v1/_oauth/userinfo", ScopeAdmin, false),
 	rowOpen("OPTIONS /v1/_oauth/revoke", ScopeAdmin, false),
 	rowOpen("POST /v1/_oauth/revoke", ScopeAdmin, false),
 	rowOpen("OPTIONS /v1/_oauth/token", ScopeAdmin, false),

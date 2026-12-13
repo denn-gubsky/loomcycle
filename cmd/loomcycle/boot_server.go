@@ -222,6 +222,9 @@ func (b *boot) buildServer() {
 	// RFC EI P3: a queued run's per-run secrets are sealed with the same key,
 	// so a restart can start it again. No key ⇒ such a run is failed instead.
 	srv.SetQueueSealer(credSealer)
+	// RFC ID part C: the OpenID Connect signing keys are sealed with it too.
+	// No key ⇒ OpenID Connect stays off.
+	srv.SetOIDCKeySealer(credSealer)
 	// RFC AX: the keyability probe backs credential-aware routing for a
 	// restricted run (resolves only to providers the tenant can key itself).
 	srv.SetCredKeyable(credKeyable)

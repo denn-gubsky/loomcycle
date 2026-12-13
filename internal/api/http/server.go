@@ -148,6 +148,10 @@ type Server struct {
 	// SetWebUIBundle, before Mux() and before serving; read-only after.
 	uiBundle *webui.Bundle
 	uiStatus webui.Status
+	// oidcSealer seals the OpenID Connect id_token signing keys (RFC ID part
+	// C); nil or disabled leaves OpenID Connect off. Wired via
+	// SetOIDCKeySealer.
+	oidcSealer *credential.Sealer
 	// queueSealer seals a queued run's per-run secrets so a restart can start
 	// it again (queued_runs.go). nil or disabled ⇒ such a run stores none and
 	// is failed at the restart. Wired at boot via SetQueueSealer.
@@ -4517,6 +4521,12 @@ func (s *Server) routes() *http.ServeMux {
 	mux.Handle("OPTIONS /v1/_oauth/token", recoveryMiddleware(http.HandlerFunc(s.handleOAuthPreflight)))
 	mux.Handle("POST /v1/_oauth/revoke", recoveryMiddleware(http.HandlerFunc(s.handleOAuthRevoke)))
 	mux.Handle("OPTIONS /v1/_oauth/revoke", recoveryMiddleware(http.HandlerFunc(s.handleOAuthPreflight)))
+	// RFC ID part C: OpenID Connect for clients declared oidc: true. The
+	// discovery document and the JWKS are public; userinfo is authenticated
+	// by the OIDC access token itself, never a loomcycle bearer.
+	mux.Handle("GET /.well-known/openid-configuration", recoveryMiddleware(http.HandlerFunc(s.handleOIDCDiscovery)))
+	mux.Handle("GET "+oidcJWKSPath, recoveryMiddleware(http.HandlerFunc(s.handleOIDCJWKS)))
+	mux.Handle("GET "+oidcUserinfoPath, recoveryMiddleware(http.HandlerFunc(s.handleOIDCUserinfo)))
 	s.oauthPublicRoutes(mux)
 	// OpenAPI contract (RFC CD Part A) — served UNAUTHENTICATED, like /ui:
 	// the machine-readable contract is non-secret and must be discoverable

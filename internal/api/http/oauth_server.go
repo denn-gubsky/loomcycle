@@ -19,7 +19,9 @@ package http
 //
 // It has no consent screen (D3) — only operator-registered clients exist.
 // Confidential clients (a server-side app with a secret) are in
-// oauth_client_auth.go.
+// oauth_client_auth.go, and OpenID Connect for a client declared oidc: true
+// (an id_token and a userinfo-only access token instead of the user token) in
+// oauth_oidc.go.
 
 import (
 	"context"
@@ -244,6 +246,25 @@ func (s *Server) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// An OIDC client's request must ask for openid; its granted scope and
+	// nonce ride on the code to the id_token. A plain client's scope and
+	// nonce are ignored, as they always were.
+	var oidcScope, nonce string
+	if client.OIDC {
+		var granted bool
+		if oidcScope, granted = oidcGrantedScope(q["scope"]); !granted || len(q["scope"]) > oidcMaxScopeLen {
+			back("invalid_scope", "an OpenID Connect client must ask for the openid scope")
+			return
+		}
+		if nonce = q["nonce"]; len(nonce) > oidcMaxNonceLen || strings.ContainsFunc(nonce, func(r rune) bool { return r < 0x21 || r > 0x7e }) {
+			back("invalid_request", "nonce must be at most 512 printable ASCII characters")
+			return
+		}
+		if !s.oidcAvailable() {
+			back("temporarily_unavailable", "OpenID Connect is not available on this server")
+			return
+		}
+	}
 	if !s.oauthAllowed(ctx, r, client.ID) {
 		oauthErrorPage(w, r, http.StatusTooManyRequests, "oauth.throttled.title", "oauth.throttled.body")
 		return
@@ -261,11 +282,14 @@ func (s *Server) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 	if ok {
 		p, ui, ok = s.sessionPrincipal(r, id)
 	}
-	req := appCodeRequest{client: client, redirectURI: redirectURI, challenge: q["code_challenge"], state: state}
+	req := appCodeRequest{client: client, redirectURI: redirectURI, challenge: q["code_challenge"], state: state,
+		oidcScope: oidcScope, nonce: nonce}
 	if !ok || ui.session == nil {
 		// A gate hint starts that gate's login here, so the person sees only
-		// the provider and the app; any other hint is ignored.
-		if s.startAppGateLogin(w, r, req, q["gate"]) {
+		// the provider and the app; any other hint is ignored. An OIDC
+		// request skips it: the gate's waiting login keeps no scope or
+		// nonce, while the login page comes back with this whole query.
+		if !client.OIDC && s.startAppGateLogin(w, r, req, q["gate"]) {
 			return
 		}
 		http.Redirect(w, r, "/ui/login?"+url.Values{"oauth": {r.URL.RawQuery}}.Encode(), http.StatusSeeOther)
@@ -292,6 +316,9 @@ type appCodeRequest struct {
 	redirectURI string
 	challenge   string
 	state       string
+	// oidcScope and nonce are an OIDC client's granted scope and nonce.
+	oidcScope string
+	nonce     string
 }
 
 // issueAppCode is the half of an app sign-in that runs once a session is in
@@ -372,6 +399,7 @@ func (s *Server) issueAppCode(w http.ResponseWriter, r *http.Request, req appCod
 		CodeHash: hashOAuthSecret(code), ClientID: client.ID, RedirectURI: redirectURI, CodeChallenge: req.challenge,
 		TenantID: sess.TenantID, Subject: sess.Subject, Gate: sess.Gate, AMR: sess.AMR, SessionHash: sess.SessionHash,
 		ScopeCap: scopeCap, RestrictionsJSON: rj, CreatedAt: now, ExpiresAt: now.Add(oauthCodeTTL),
+		OIDCScope: req.oidcScope, Nonce: req.nonce,
 	}); err != nil {
 		slog.Error("oauth: storing a code failed", "err", err)
 		back("server_error", "")
@@ -558,7 +586,10 @@ type oauthTokenResponse struct {
 	AccessToken  string `json:"access_token"`
 	TokenType    string `json:"token_type"`
 	ExpiresIn    int64  `json:"expires_in"`
-	RefreshToken string `json:"refresh_token"`
+	RefreshToken string `json:"refresh_token,omitempty"`
+	// IDToken and Scope are an OpenID Connect sign-in's (RFC ID part C).
+	IDToken string `json:"id_token,omitempty"`
+	Scope   string `json:"scope,omitempty"`
 }
 
 func (s *Server) handleOAuthToken(w http.ResponseWriter, r *http.Request) {
@@ -649,6 +680,12 @@ func (s *Server) oauthCodeGrant(w http.ResponseWriter, r *http.Request, f map[st
 		// allowed_gates narrowed between authorize and the exchange.
 		refused("gate")
 		return
+	case (code.OIDCScope != "") != client.OIDC:
+		// The client's oidc setting changed since the code was issued: an
+		// OIDC code never becomes an API bearer, and a plain one never an
+		// id_token.
+		refused("client_kind")
+		return
 	case !s.codeSessionLive(ctx, code, now):
 		// The person signed out (or the session ended) between approving
 		// the sign-in and the app exchanging the code.
@@ -659,7 +696,7 @@ func (s *Server) oauthCodeGrant(w http.ResponseWriter, r *http.Request, f map[st
 		FamilyID: famID, ClientID: client.ID, TenantID: code.TenantID, Subject: code.Subject, Gate: code.Gate,
 		AMR: code.AMR, ScopeCap: code.ScopeCap, RestrictionsJSON: code.RestrictionsJSON, CreatedAt: now, LastUsedAt: now,
 		IdleExpiresAt: now.Add(client.RefreshIdle), AbsoluteExpiresAt: now.Add(client.RefreshAbs),
-		ClientConfidential: client.Confidential,
+		ClientConfidential: client.Confidential, OIDCScope: code.OIDCScope,
 	}
 	if err := s.store.OAuthFamilyCreate(ctx, fam); err != nil {
 		var conflict *store.ErrConflict
@@ -681,7 +718,7 @@ func (s *Server) oauthCodeGrant(w http.ResponseWriter, r *http.Request, f map[st
 		refused("session")
 		return
 	}
-	s.oauthIssue(w, r, client, fam, "authorization_code")
+	s.oauthIssue(w, r, client, fam, "authorization_code", code.Nonce)
 }
 
 // codeSessionLive reports whether the session that approved code still
@@ -796,6 +833,17 @@ func (s *Server) oauthRefreshFamily(w http.ResponseWriter, r *http.Request, clie
 		refused("client_kind")
 		return
 	}
+	// An OIDC sign-in is refreshed only by a client still OIDC, and only
+	// with offline_access; a plain one never by a client that became OIDC
+	// (RFC ID part C), so neither kind turns into the other.
+	if (fam.OIDCScope != "") != client.OIDC {
+		refused("client_kind")
+		return
+	}
+	if fam.OIDCScope != "" && !oidcHasScope(fam.OIDCScope, oidcScopeOffline) {
+		refused("scope")
+		return
+	}
 	idle := now.Add(client.RefreshIdle)
 	if idle.After(fam.AbsoluteExpiresAt) {
 		idle = fam.AbsoluteExpiresAt
@@ -803,7 +851,7 @@ func (s *Server) oauthRefreshFamily(w http.ResponseWriter, r *http.Request, clie
 	if err := s.store.OAuthFamilyTouch(ctx, fam.FamilyID, now, idle); err != nil {
 		slog.Warn("oauth: recording a refresh failed", "err", err)
 	}
-	s.oauthIssue(w, r, client, fam, "refresh_token")
+	s.oauthIssue(w, r, client, fam, "refresh_token", "")
 }
 
 // appFamilyExpiresAt is when a family's refresh stops working: its own idle
@@ -822,7 +870,14 @@ func appFamilyExpiresAt(fam store.OAuthFamilyRow, client config.AppClient) time.
 // oauthIssue mints an access token and a new refresh token in fam and writes
 // the token response. It re-reads the family afterwards: a replay that
 // revoked it while the tokens were being minted must not leave them live.
-func (s *Server) oauthIssue(w http.ResponseWriter, r *http.Request, client config.AppClient, fam store.OAuthFamilyRow, grant string) {
+//
+// An OpenID Connect sign-in (fam.OIDCScope set) is answered by oidcIssue
+// instead, with nonce, and never gets a loomcycle API bearer.
+func (s *Server) oauthIssue(w http.ResponseWriter, r *http.Request, client config.AppClient, fam store.OAuthFamilyRow, grant, nonce string) {
+	if fam.OIDCScope != "" {
+		s.oidcIssue(w, r, client, fam, grant, nonce)
+		return
+	}
 	ctx := r.Context()
 	restr, err := auth.ParseRestrictions(fam.RestrictionsJSON)
 	if err != nil {
@@ -1010,6 +1065,10 @@ func (s *Server) handleOAuthRevoke(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		return
 	}
+	if s.oidcRevokeAccess(r, client, tok) {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
 	h, err := s.hasher()
 	if err != nil {
 		oauthTokenError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "")
@@ -1125,5 +1184,7 @@ func (s *Server) appTokenStands(ctx context.Context, p auth.Principal) bool {
 		}
 		return false
 	}
-	return ok && c.ServesTenant(p.TenantID)
+	// An OIDC client gets no loomcycle API token (RFC ID part C): one a
+	// client held before it became an OIDC client stops here too.
+	return ok && c.ServesTenant(p.TenantID) && !c.OIDC
 }
