@@ -4296,6 +4296,8 @@ components:
             - take_release
             - list_releases
             - get_release
+            - release_snapshot
+            - release_diff
             - delete_release
             - find_duplicates
             - mark_source

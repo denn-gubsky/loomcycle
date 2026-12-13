@@ -5431,6 +5431,8 @@ export type DocumentToolInput = {
     | "take_release"
     | "list_releases"
     | "get_release"
+    | "release_snapshot"
+    | "release_diff"
     | "delete_release"
     | "find_duplicates"
     | "mark_source"
@@ -5727,6 +5729,14 @@ export type DocumentToolInput = {
   purge_releases?: boolean;
   /** take_release: a note kept on the release (at most 4000 characters). */
   note?: string;
+  /** get_chunk / get_document / export_md: read as this release (its id)
+   *  recorded it, writing nothing (RFC IB P2). */
+  release?: string;
+  /** release_diff: the release compared from (its id). */
+  from_release?: string;
+  /** release_diff: the release compared to (its id), or `"current"` for the
+   *  live documents it recorded. */
+  to_release?: string;
   /** move_documents: relations leaving the set refuse the move (`refuse`, the
    *  default) or are deleted with the source (`drop`). */
   dangling?: "refuse" | "drop";

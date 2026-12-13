@@ -41,6 +41,22 @@ level six, so re-importing such a document flattens them. Tags are not part of
 the export. A mermaid chunk renders as a ```` ```mermaid ```` fence and an
 image chunk as an inline base64 data URL, which can make the output large.
 
+## From a release
+
+With `release` (a release id from `list_releases`), the document is exported as
+the release recorded it, and nothing is written: `document_id`, `id` or a `path`
+the release recorded names it. The Markdown is what `export_md` gave when the
+release was taken, with two exceptions: the trailer leaves out the inbound
+lines a subject's fact writes by natural key (`@key -> …`), since a release
+records no fact metadata; and a clean export expands an embed only when its
+target is a chunk the release holds, named by id. The answer adds `release`
+(`{id, name, created_at}`). A redacted document's headings read `[erased]`. A
+release the caller may not read in full is answered as missing.
+
+```json
+{"op": "export_md", "scope": "tenant", "path": "/projects/alpha/plan", "release": "5f0c2a9e4b7d41c88e3a1f6b2d9c0e17", "include_metadata": false}
+```
+
 ## Errors
 
 - `export_md: missing required field: document_id (or id, or path)` — you passed neither

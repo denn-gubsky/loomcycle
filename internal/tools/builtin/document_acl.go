@@ -219,6 +219,10 @@ var docACLOps = map[string]docACLRule{
 	"list_releases":  {verb: "read", target: docACLListing},
 	"get_release":    {verb: "read", target: docACLListing},
 	"delete_release": {verb: "read", target: docACLListing},
+	// release_snapshot and release_diff read a release as get_release does, whole or
+	// not at all; release_diff asks a read of each live document it compares.
+	"release_snapshot": {verb: "read", target: docACLListing},
+	"release_diff":     {verb: "read", target: docACLListing},
 }
 
 // docACL is the caller's set for one Document call.
@@ -553,6 +557,12 @@ func (d *Document) guardDocumentACL(ctx context.Context, key sqlmem.ScopeKey, in
 			}
 		}
 		return a, nil, nil
+	}
+	// A read of a release asks about the documents at the names the release recorded
+	// (releaseReadable, RFC IB §3.4), not about the live document of that id, which
+	// may since have moved, been renamed or been deleted.
+	if in.Release != "" && releaseReadOps[in.Op] {
+		rule = docACLRule{verb: "read", target: docACLListing}
 	}
 	op, verb := in.Op, rule.verb
 	// across_scopes reads the subject in the caller's other scopes too.

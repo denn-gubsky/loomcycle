@@ -30,6 +30,8 @@ var documentReadOnlyOps = map[string]func(documentReadOnlyCall) bool{
 	"list_deleted":       nil,
 	"list_releases":      nil,
 	"get_release":        nil,
+	"release_snapshot":   nil,
+	"release_diff":       nil,
 	"documents_summary":  nil,
 	"query_documents":    nil,
 	"graph_snapshot":     nil,

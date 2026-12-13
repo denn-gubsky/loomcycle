@@ -279,7 +279,7 @@ func documentReadOp(op string) bool {
 		"list_tags", "list_types", "get_asset", "export_md", "export_canvas", "history",
 		"get_version", "diff", "backlinks", "search", "related", "unlinked_mentions",
 		"diff_remote", "get_annotation", "annotation_inputs", "list_annotations", "list_deleted",
-		"list_releases", "get_release":
+		"list_releases", "get_release", "release_snapshot", "release_diff":
 		return true
 	}
 	return false

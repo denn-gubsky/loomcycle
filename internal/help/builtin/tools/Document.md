@@ -97,6 +97,8 @@ and examples, as `Document/<op>` — for example
 | `take_release` | a named, immutable record of a set of documents, to come back to; in a run only under the agent's `release_scopes` | `name`, `under_path` or `document_ids` |
 | `list_releases` | the releases at or under a path, newest first | — |
 | `get_release` | one release's header | `id`, or `name` (+ `under_path`) |
+| `release_snapshot` | one release read in `graph_snapshot`'s shape, paged by whole documents | `id`, or `name` (+ `under_path`) |
+| `release_diff` | what changed from one release to another, or to the live documents (`to_release: current`) | `from_release`, `to_release` |
 | `delete_release` | remove a release; the scope's owner or an operator, in a run only under `release_scopes` | `id` |
 | `set_path` | give an existing document a (further) Path-tree name | `id`, `path` |
 | `find_duplicates` | the copies in a set of documents (same text, or same title without copy markers), each pointed at its original; `propose: true` files them for review | `document_ids` or `under_path` |
@@ -178,7 +180,7 @@ Every edge is a statement: an id, a status (`proposed`, `asserted`,
 
 | op | What it does | Required besides `op` |
 |---|---|---|
-| `export_md` | render a document as Markdown | `document_id`, `id` or `path` |
+| `export_md` | render a document as Markdown; with `release`, as a release recorded it | `document_id`, `id` or `path` |
 | `import_md` | build a document (or a subtree) from Markdown; `reimport: true` reconciles a new edition | `markdown` |
 | `export_canvas` | render a document as a JSON Canvas spatial graph | `document_id`, `id` or `path` |
 | `import_canvas` | build a new document from a JSON Canvas | `canvas` |

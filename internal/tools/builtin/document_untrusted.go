@@ -45,6 +45,8 @@ var documentUntrustedOps = map[string]untrustedOp{
 	"take_release":          docWrite,
 	"list_releases":         docStored,
 	"get_release":           docStored,
+	"release_snapshot":      docStored,
+	"release_diff":          docStored,
 	"delete_release":        docWrite,
 	"find_duplicates":       docStored,
 	"mark_source":           docWrite,
