@@ -169,6 +169,21 @@ func (s *Store) UserIdentityTouchLogin(ctx context.Context, gate, issuer, extern
 	return nil
 }
 
+// UserIdentityRecordLogin implements store.AuthIdentityStore.
+func (s *Store) UserIdentityRecordLogin(ctx context.Context, gate, issuer, externalSubject, email string, emailVerified bool, at time.Time) error {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE user_identities SET last_login_at = $1, email = $2, email_verified = $3
+		WHERE gate = $4 AND issuer = $5 AND external_subject = $6`,
+		gateStamp(at), email, emailVerified, gate, issuer, externalSubject)
+	if err != nil {
+		return fmt.Errorf("user identity record login: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return &store.ErrNotFound{Kind: "user_identity", ID: externalSubject}
+	}
+	return nil
+}
+
 // ---- credentials -----------------------------------------------------------
 
 // putCredential inserts or replaces a credential with its throttle reset.

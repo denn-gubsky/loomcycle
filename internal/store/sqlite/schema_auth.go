@@ -357,7 +357,8 @@ func oauthSection() schemaPlan {
 			public_jwk     TEXT    NOT NULL,
 			private_sealed TEXT    NOT NULL,
 			created_at     INTEGER NOT NULL,
-			active_at      INTEGER NOT NULL
+			active_at      INTEGER NOT NULL,
+			generation     INTEGER NOT NULL UNIQUE
 		)`,
 		// RFC FA P6 passkeys, WebAuthn ceremonies and SCIM resources.
 		// Mirrors postgres migration 0126 (see 0126_passkeys_scim.up.sql

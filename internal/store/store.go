@@ -4954,7 +4954,7 @@ type OAuthStore interface {
 	// refresh tokens. Nothing it deletes could still authenticate.
 	OAuthDeleteExpired(ctx context.Context, before time.Time) (int, error)
 	// OIDCSigningKeyCreate inserts an id_token signing key. ErrConflict when
-	// the kid exists.
+	// the kid or the generation exists.
 	OIDCSigningKeyCreate(ctx context.Context, row OIDCSigningKeyRow) error
 	// OIDCSigningKeyList returns every signing key, by ActiveAt then kid. A
 	// deployment holds a handful: rotation deletes keys past their overlap.
@@ -7502,6 +7502,10 @@ type OIDCSigningKeyRow struct {
 	PrivateSealed string
 	CreatedAt     time.Time
 	ActiveAt      time.Time
+	// Generation numbers the keys in the order they were made, unique: two
+	// replicas rotating at once both try the next one and only one row is
+	// written, so a rotation mints one key.
+	Generation int64
 }
 
 // OAuthRefreshRow is one refresh token, by its SHA-256.

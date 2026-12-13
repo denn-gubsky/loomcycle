@@ -17,8 +17,8 @@ func OIDCSigningKeyCreate(ctx context.Context, db DB, row store.OIDCSigningKeyRo
 		return errors.New("oidc_signing_key: kid, public_jwk, private_sealed, created_at and active_at are required")
 	}
 	d := db.Dialect()
-	_, err := db.Exec(ctx, `INSERT INTO oidc_signing_keys (kid, public_jwk, private_sealed, created_at, active_at)
-		VALUES (?, ?, ?, ?, ?)`, row.KID, row.PublicJWK, row.PrivateSealed, d.TimeArg(row.CreatedAt), d.TimeArg(row.ActiveAt))
+	_, err := db.Exec(ctx, `INSERT INTO oidc_signing_keys (kid, public_jwk, private_sealed, created_at, active_at, generation)
+		VALUES (?, ?, ?, ?, ?, ?)`, row.KID, row.PublicJWK, row.PrivateSealed, d.TimeArg(row.CreatedAt), d.TimeArg(row.ActiveAt), row.Generation)
 	if IsUniqueViolation(err) {
 		return &store.ErrConflict{Kind: "oidc_signing_key", ID: row.KID}
 	}
@@ -31,7 +31,7 @@ func OIDCSigningKeyCreate(ctx context.Context, db DB, row store.OIDCSigningKeyRo
 // OIDCSigningKeyList returns every signing key, by active_at then kid.
 func OIDCSigningKeyList(ctx context.Context, db DB) ([]store.OIDCSigningKeyRow, error) {
 	d := db.Dialect()
-	rows, err := db.Query(ctx, `SELECT kid, public_jwk, private_sealed, created_at, active_at
+	rows, err := db.Query(ctx, `SELECT kid, public_jwk, private_sealed, created_at, active_at, generation
 		FROM oidc_signing_keys ORDER BY active_at, kid`)
 	if err != nil {
 		return nil, fmt.Errorf("oidc_signing_key list: %w", err)
@@ -40,7 +40,7 @@ func OIDCSigningKeyList(ctx context.Context, db DB) ([]store.OIDCSigningKeyRow, 
 	var out []store.OIDCSigningKeyRow
 	for rows.Next() {
 		var k store.OIDCSigningKeyRow
-		if err := rows.Scan(&k.KID, &k.PublicJWK, &k.PrivateSealed, d.TimeDest(&k.CreatedAt), d.TimeDest(&k.ActiveAt)); err != nil {
+		if err := rows.Scan(&k.KID, &k.PublicJWK, &k.PrivateSealed, d.TimeDest(&k.CreatedAt), d.TimeDest(&k.ActiveAt), &k.Generation); err != nil {
 			return nil, err
 		}
 		out = append(out, k)

@@ -355,3 +355,24 @@ func TestSignInKinds_CoverEveryPerUserStoreFamily(t *testing.T) {
 		t.Fatalf("signInKinds = %v: the census read no kinds, so it proves nothing", kinds)
 	}
 }
+
+// Each identity login replaces the address the gate asserted (RFC ID part
+// C): one the provider dropped or no longer verifies stops being asserted as
+// the OIDC email claim and the Git tool's author.
+func TestProvision_ALoginRefreshesTheGatesAddress(t *testing.T) {
+	s, st := tokenAuthServer(t, "legacy")
+	ctx := context.Background()
+	g := identityGateCfg("google", config.AuthIdentityMap{Tenant: "acme", Provision: config.ProvisionAuto})
+	if _, err := s.provisionOrRefuse(ctx, g, assertion("111", nil), ""); err != nil {
+		t.Fatal(err)
+	}
+	a := assertion("111", nil)
+	a.Email, a.EmailVerified = "alice@new.example", false
+	if _, err := s.provisionOrRefuse(ctx, g, a, ""); err != nil {
+		t.Fatal(err)
+	}
+	id, err := st.UserIdentityGet(ctx, "google", testIssuer, "111")
+	if err != nil || id.Email != "alice@new.example" || id.EmailVerified {
+		t.Fatalf("identity after the second login = %+v %v, want the new unverified address", id, err)
+	}
+}

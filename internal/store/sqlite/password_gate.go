@@ -201,6 +201,25 @@ func (s *Store) UserIdentityTouchLogin(ctx context.Context, gate, issuer, extern
 	return nil
 }
 
+// UserIdentityRecordLogin implements store.AuthIdentityStore.
+func (s *Store) UserIdentityRecordLogin(ctx context.Context, gate, issuer, externalSubject, email string, emailVerified bool, at time.Time) error {
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE user_identities SET last_login_at = ?, email = ?, email_verified = ?
+		WHERE gate = ? AND issuer = ? AND external_subject = ?`,
+		gateStamp(at).UnixNano(), email, gateBool(emailVerified), gate, issuer, externalSubject)
+	if err != nil {
+		return fmt.Errorf("user identity record login: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return &store.ErrNotFound{Kind: "user_identity", ID: externalSubject}
+	}
+	return nil
+}
+
 // ---- credentials -----------------------------------------------------------
 
 // putCredential inserts or replaces a credential with its throttle reset.

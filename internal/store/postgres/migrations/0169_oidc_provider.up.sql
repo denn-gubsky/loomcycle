@@ -6,14 +6,16 @@
 -- JSON of a credential envelope), never the key itself; public_jwk is what
 -- the JWKS endpoint publishes. A key signs from active_at until a newer key's
 -- active_at; rotation adds a key ahead of its active_at, so relying parties
--- can fetch it first, and deletes keys past their overlap.
+-- can fetch it first, and deletes keys past their overlap. generation is
+-- unique so that replicas rotating at once mint one key between them.
 
 CREATE TABLE IF NOT EXISTS oidc_signing_keys (
     kid            TEXT        PRIMARY KEY,
     public_jwk     TEXT        NOT NULL,
     private_sealed TEXT        NOT NULL,
     created_at     TIMESTAMPTZ NOT NULL,
-    active_at      TIMESTAMPTZ NOT NULL
+    active_at      TIMESTAMPTZ NOT NULL,
+    generation     BIGINT      NOT NULL UNIQUE
 );
 
 -- An OpenID Connect sign-in's granted scopes and the relying party's nonce,
