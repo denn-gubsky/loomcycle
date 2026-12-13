@@ -298,6 +298,14 @@ type Connector interface {
 	// *OntologySchemeTreeRefusal. Reachable via GET /v1/_ontology/schemes/tree.
 	OntologySchemeTree(ctx context.Context, req OntologySchemeTreeRequest) (OntologySchemeTreeResult, error)
 
+	// OntologyPlacements adds, removes and moves documents' placements under the
+	// concepts of one scheme of the tenant's confirmed ontology, in bulk (RFC HU P3):
+	// up to 500 changes, each made or refused on its own, with a dry run. An
+	// operator's write: an admin or a tenant operator, off the run plane. A refused
+	// call is an *OntologyPlacementsRefusal. Reachable via POST
+	// /v1/_ontology/placements.
+	OntologyPlacements(ctx context.Context, req OntologyPlacementsRequest) (OntologyPlacementsResult, error)
+
 	// CreateOntologySchemeDocument gives an empty scheme of the tenant ontology
 	// a scheme document (RFC GM P1.5, plan question 3): it creates an empty
 	// tenant document and writes `@document <id>` into the scheme's entry

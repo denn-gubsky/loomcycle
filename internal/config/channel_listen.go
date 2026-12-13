@@ -27,9 +27,15 @@ type ChannelListenConfig struct {
 // the RFC's, to be reviewed after the first real use.
 const (
 	DefaultChannelListenMaxWakesPerMinute = 20
-	DefaultChannelListenMaxPerRun         = 8
-	maxChannelListenWakesPerMinute        = 600
-	maxChannelListenPerRun                = 64
+	// ChannelListenMaxWakesPerOwnerTurn is how many turns waking channels may
+	// start in a parked run between two turns of its operator (H-N1). Over
+	// it, waking messages wait in their channels and come with the
+	// operator's next turn. A fixed bound, not a key (ruling R8(a)): at the
+	// full default rate it is five minutes of turns.
+	ChannelListenMaxWakesPerOwnerTurn = 100
+	DefaultChannelListenMaxPerRun     = 8
+	maxChannelListenWakesPerMinute    = 600
+	maxChannelListenPerRun            = 64
 )
 
 // Resolved returns the block with its defaults applied.

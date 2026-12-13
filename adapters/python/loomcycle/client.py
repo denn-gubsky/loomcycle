@@ -2709,6 +2709,76 @@ class LoomcycleClient:
             "next_cursor": resp.next_cursor,
         }
 
+    async def ontology_placements(
+        self,
+        scheme: str,
+        changes: Sequence[Mapping[str, str]],
+        *,
+        dry_run: bool = False,
+        tenant: str = "",
+    ) -> Mapping[str, Any]:
+        """Add, remove and move documents' placements under the concepts of
+        one scheme of the tenant ontology, in bulk. *changes* is 1 to 500
+        ``{"document_id", "add"?, "remove"?}``, each concept a chunk id or a
+        tag; both ``add`` and ``remove`` is a move. A placement is a
+        ``subject`` statement from the document's root to the concept: an add
+        asserts one (method manual) or accepts the document's proposed one; a
+        remove expires a live one (reason ``removed``) or rejects a proposed
+        one. Each change is made or refused on its own; *dry_run* answers the
+        same outcomes and writes nothing. Mirrors ``POST
+        /v1/_ontology/placements`` over the ``OntologyPlacements`` RPC.
+
+        Returns ``{tenant, scheme, dry_run, results, counts}``: each result
+        ``{index, document_id, add, remove, outcome, reason, detail,
+        add_outcome, remove_outcome, statement_id}`` (``""`` where absent),
+        ``outcome`` one of ``added``, ``accepted``, ``proposed``, ``moved``,
+        ``removed``, ``rejected``, ``exists``, ``absent``, ``refused`` (with
+        ``reason`` ``invalid``, ``not_found``, ``forbidden``,
+        ``not_projected``, ``retired``, ``run_plane``,
+        ``statement_rejected`` or ``write_refused``); ``counts`` by outcome.
+        Never a title.
+
+        For an admin or a tenant operator only; *tenant* is honored only for
+        an admin token. A refused call raises with the code on ``.reason``:
+        ``invalid_request``, ``forbidden``, ``scheme_not_found``,
+        ``ontology_unavailable``, ``ontology_write_failed``."""
+        req = pb.OntologyPlacementsRequest(
+            tenant=tenant,
+            scheme=scheme,
+            dry_run=dry_run,
+            changes=[
+                pb.OntologyPlacementChange(
+                    document_id=c.get("document_id", ""), add=c.get("add", ""), remove=c.get("remove", "")
+                )
+                for c in changes
+            ],
+        )
+        try:
+            resp = await self._stub.OntologyPlacements(req, metadata=self._auth_metadata())
+        except grpc.aio.AioRpcError as e:
+            _raise_from_grpc(e)
+        return {
+            "tenant": resp.tenant,
+            "scheme": resp.scheme,
+            "dry_run": resp.dry_run,
+            "results": [
+                {
+                    "index": r.index,
+                    "document_id": r.document_id,
+                    "add": r.add,
+                    "remove": r.remove,
+                    "outcome": r.outcome,
+                    "reason": r.reason,
+                    "detail": r.detail,
+                    "add_outcome": r.add_outcome,
+                    "remove_outcome": r.remove_outcome,
+                    "statement_id": r.statement_id,
+                }
+                for r in resp.results
+            ],
+            "counts": dict(resp.counts),
+        }
+
     async def list_ontology_releases(self, *, tenant: str = "") -> Mapping[str, Any]:
         """List the tenant ontology's releases — the copies taken when it
         was confirmed and on each applied or rolled-back change, the newest

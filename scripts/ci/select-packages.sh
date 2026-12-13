@@ -16,6 +16,11 @@
 # from the root does not. Run the result with scripts/ci/in-modules.sh, which
 # tests each package from its own module.
 #
+# CI_SELECT_DIRECT=1 narrows the pull-request case to the packages the change
+# itself is in and the tests that read a changed path, leaving out their
+# importers (affected -direct). The race shards run -race on that set and the
+# rest of the selection without it. It has no effect where everything runs.
+#
 # Empty output means the step has nothing to run.
 set -euo pipefail
 
@@ -35,4 +40,6 @@ if ! ci_selective; then
 fi
 
 # -explain goes to stderr, so the job log says why each package runs.
-"$bin" -base HEAD^1 -head HEAD -within "$within" -exclude "$exclude" -explain | tr '\n' ' '
+direct=()
+[ "${CI_SELECT_DIRECT:-}" = 1 ] && direct=(-direct)
+"$bin" -base HEAD^1 -head HEAD -within "$within" -exclude "$exclude" ${direct[@]+"${direct[@]}"} -explain | tr '\n' ' '

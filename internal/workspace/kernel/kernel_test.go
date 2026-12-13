@@ -251,6 +251,11 @@ func TestKernel_AGibibyteFromACellKeepsTheSupervisorsMemoryBounded(t *testing.T)
 	if testing.Short() {
 		t.Skip("moves a gibibyte")
 	}
+	// Minutes under -race on a loaded shared runner; CI sets this on pull
+	// requests and the nightly run moves the gibibyte.
+	if os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") == "1" {
+		t.Skip("moves a gibibyte against a deadline: LOOMCYCLE_TEST_SKIP_TIMING is set")
+	}
 	const limit = 64 << 20
 	for _, tc := range []struct{ name, code string }{
 		{"printed", "import sys\nchunk = 'x' * (1 << 20)\nfor _ in range(1024): sys.stdout.write(chunk)\n'done'"},

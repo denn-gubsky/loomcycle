@@ -773,6 +773,60 @@ describe("ontology scheme document", () => {
   });
 });
 
+describe("ontologyPlacements", () => {
+  const answer = {
+    tenant: "acme",
+    scheme: "topics",
+    dry_run: true,
+    results: [
+      { index: 0, document_id: "d1", add: "topics/b", remove: "topics/a", outcome: "moved", add_outcome: "added", remove_outcome: "removed", statement_id: "e1" },
+      { index: 1, document_id: "d2", add: "topics/b", outcome: "refused", reason: "not_projected" },
+    ],
+    counts: { moved: 1, refused: 1 },
+  };
+
+  it("POSTs the scheme, the changes and dry_run, and returns the outcomes typed", async () => {
+    const { client, fetchMock } = makeClient([jsonResponse(answer)]);
+    const res = await client.ontologyPlacements(
+      "topics",
+      [{ document_id: "d1", add: "topics/b", remove: "topics/a" }, { document_id: "d2", add: "topics/b" }],
+      { dryRun: true, tenant: "globex" },
+    );
+    expect(res.results[0]!.outcome).toBe("moved");
+    expect(res.results[1]!.reason).toBe("not_projected");
+    expect(res.counts.moved).toBe(1);
+    const call = fetchMock.mock.calls[0]!;
+    expect(call[0]).toBe("http://test-loomcycle:8787/v1/_ontology/placements?tenant=globex");
+    expect(call[1]?.method).toBe("POST");
+    expect(JSON.parse(call[1]?.body as string)).toEqual({
+      scheme: "topics",
+      changes: [{ document_id: "d1", add: "topics/b", remove: "topics/a" }, { document_id: "d2", add: "topics/b" }],
+      dry_run: true,
+    });
+  });
+
+  it("sends no dry_run and no tenant when none is given", async () => {
+    const { client, fetchMock } = makeClient([jsonResponse({ ...answer, dry_run: false })]);
+    await client.ontologyPlacements("topics", [{ document_id: "d1", add: "topics/b" }]);
+    const call = fetchMock.mock.calls[0]!;
+    expect(call[0]).toBe("http://test-loomcycle:8787/v1/_ontology/placements");
+    expect(JSON.parse(call[1]?.body as string)).toEqual({ scheme: "topics", changes: [{ document_id: "d1", add: "topics/b" }] });
+  });
+
+  it.each([
+    [400, "invalid_request"],
+    [403, "forbidden"],
+    [404, "scheme_not_found"],
+    [503, "ontology_unavailable"],
+  ])("throws %i %s", async (status, code) => {
+    const { client } = makeClient([jsonResponse({ code, error: "refused" }, status)]);
+    const err = await client.ontologyPlacements("topics", [{ document_id: "d1", add: "x" }]).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(LoomcycleError);
+    expect((err as LoomcycleError).status).toBe(status);
+    expect((err as LoomcycleError).code).toBe(code);
+  });
+});
+
 describe("ontologySchemeTree", () => {
   const level = {
     tenant: "acme",

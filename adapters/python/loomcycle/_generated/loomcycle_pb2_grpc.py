@@ -273,6 +273,11 @@ class LoomcycleStub:
                 request_serializer=loomcycle__pb2.OntologySchemeTreeRequest.SerializeToString,
                 response_deserializer=loomcycle__pb2.OntologySchemeTreeResponse.FromString,
                 _registered_method=True)
+        self.OntologyPlacements = channel.unary_unary(
+                '/loomcycle.v1.Loomcycle/OntologyPlacements',
+                request_serializer=loomcycle__pb2.OntologyPlacementsRequest.SerializeToString,
+                response_deserializer=loomcycle__pb2.OntologyPlacementsResponse.FromString,
+                _registered_method=True)
         self.ListOntologyReleases = channel.unary_unary(
                 '/loomcycle.v1.Loomcycle/ListOntologyReleases',
                 request_serializer=loomcycle__pb2.ListOntologyReleasesRequest.SerializeToString,
@@ -1249,6 +1254,28 @@ class LoomcycleServicer:
         ontology_unavailable (UNAVAILABLE), ontology_read_failed (INTERNAL).
 
         Mirrors GET /v1/_ontology/schemes/tree.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def OntologyPlacements(self, request, context):
+        """OntologyPlacements adds, removes and moves documents' placements under
+        the concepts of one scheme of the tenant ontology, in bulk (RFC HU P3).
+        A placement is a `subject` statement from a document's root to a
+        concept: an add asserts one (method manual) or accepts the document's
+        proposed one, a remove expires a live one (reason removed) or rejects a
+        proposed one. Each change is made or refused on its own, its outcome in
+        results; dry_run answers the same outcomes and writes nothing. Never a
+        title.
+
+        An operator's write: an admin or a tenant operator, write document. A
+        refused call carries a google.rpc.ErrorInfo whose reason is the code
+        HTTP returns: invalid_request (INVALID_ARGUMENT), forbidden
+        (PERMISSION_DENIED), scheme_not_found (NOT_FOUND), ontology_unavailable
+        (UNAVAILABLE), ontology_write_failed (INTERNAL).
+
+        Mirrors POST /v1/_ontology/placements.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -2285,6 +2312,11 @@ def add_LoomcycleServicer_to_server(servicer, server):
                     servicer.OntologySchemeTree,
                     request_deserializer=loomcycle__pb2.OntologySchemeTreeRequest.FromString,
                     response_serializer=loomcycle__pb2.OntologySchemeTreeResponse.SerializeToString,
+            ),
+            'OntologyPlacements': grpc.unary_unary_rpc_method_handler(
+                    servicer.OntologyPlacements,
+                    request_deserializer=loomcycle__pb2.OntologyPlacementsRequest.FromString,
+                    response_serializer=loomcycle__pb2.OntologyPlacementsResponse.SerializeToString,
             ),
             'ListOntologyReleases': grpc.unary_unary_rpc_method_handler(
                     servicer.ListOntologyReleases,
@@ -3865,6 +3897,33 @@ class Loomcycle:
             '/loomcycle.v1.Loomcycle/OntologySchemeTree',
             loomcycle__pb2.OntologySchemeTreeRequest.SerializeToString,
             loomcycle__pb2.OntologySchemeTreeResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def OntologyPlacements(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/loomcycle.v1.Loomcycle/OntologyPlacements',
+            loomcycle__pb2.OntologyPlacementsRequest.SerializeToString,
+            loomcycle__pb2.OntologyPlacementsResponse.FromString,
             options,
             channel_credentials,
             insecure,

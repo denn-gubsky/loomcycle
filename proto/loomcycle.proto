@@ -500,6 +500,24 @@ service Loomcycle {
   // Mirrors GET /v1/_ontology/schemes/tree.
   rpc OntologySchemeTree(OntologySchemeTreeRequest) returns (OntologySchemeTreeResponse);
 
+  // OntologyPlacements adds, removes and moves documents' placements under
+  // the concepts of one scheme of the tenant ontology, in bulk (RFC HU P3).
+  // A placement is a `subject` statement from a document's root to a
+  // concept: an add asserts one (method manual) or accepts the document's
+  // proposed one, a remove expires a live one (reason removed) or rejects a
+  // proposed one. Each change is made or refused on its own, its outcome in
+  // results; dry_run answers the same outcomes and writes nothing. Never a
+  // title.
+  //
+  // An operator's write: an admin or a tenant operator, write document. A
+  // refused call carries a google.rpc.ErrorInfo whose reason is the code
+  // HTTP returns: invalid_request (INVALID_ARGUMENT), forbidden
+  // (PERMISSION_DENIED), scheme_not_found (NOT_FOUND), ontology_unavailable
+  // (UNAVAILABLE), ontology_write_failed (INTERNAL).
+  //
+  // Mirrors POST /v1/_ontology/placements.
+  rpc OntologyPlacements(OntologyPlacementsRequest) returns (OntologyPlacementsResponse);
+
   // ListOntologyReleases lists the tenant ontology's releases — the copies
   // taken when it was confirmed and on each applied or rolled-back change,
   // the newest 50 kept — newest first. It writes nothing.
@@ -3326,6 +3344,60 @@ message OntologySchemeTreeResponse {
   repeated OntologySchemeTreeDocument documents = 5;
   // Empty on the last page.
   string next_cursor = 6;
+}
+
+// OntologyPlacementChange is one change to a document's placements in the
+// scheme: add, remove, or both (a move). A concept is its chunk id or tag.
+message OntologyPlacementChange {
+  string document_id = 1;
+  string add = 2;
+  string remove = 3;
+}
+
+message OntologyPlacementsRequest {
+  // Whose ontology. Only an admin may name a tenant; for anyone else it is
+  // the caller's own.
+  string tenant = 1;
+  // The scheme's name.
+  string scheme = 2;
+  // 1 to 500 changes, each made or refused on its own.
+  repeated OntologyPlacementChange changes = 3;
+  // Answer the outcomes and write nothing.
+  bool dry_run = 4;
+}
+
+// OntologyPlacementOutcome is what came of one change.
+message OntologyPlacementOutcome {
+  // The change's position in the request.
+  int32 index = 1;
+  string document_id = 2;
+  // The concepts as the change named them.
+  string add = 3;
+  string remove = 4;
+  // added | accepted | proposed | moved | removed | rejected | exists |
+  // absent | refused
+  string outcome = 5;
+  // With refused: invalid | not_found | forbidden | not_projected | retired
+  // | run_plane | statement_rejected | write_refused.
+  string reason = 6;
+  // Why a write refused it (reason write_refused only).
+  string detail = 7;
+  // A move's two halves.
+  string add_outcome = 8;
+  string remove_outcome = 9;
+  // The placement the add made, accepted, filed or found.
+  string statement_id = 10;
+}
+
+message OntologyPlacementsResponse {
+  // Whose ontology was changed.
+  string tenant = 1;
+  string scheme = 2;
+  bool dry_run = 3;
+  // Each change's outcome, in the request's order.
+  repeated OntologyPlacementOutcome results = 4;
+  // How many changes came to each outcome.
+  map<string, int32> counts = 5;
 }
 
 // OntologyQuestionsRun is a run of the tenant ontology's competency questions

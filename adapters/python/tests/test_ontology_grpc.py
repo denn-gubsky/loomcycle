@@ -1096,3 +1096,81 @@ async def test_ontology_scheme_tree_refusal_carries_the_code_as_reason(code, sta
     with pytest.raises(LoomcycleError) as ei:
         await _client(_Refusing()).ontology_scheme_tree("topics")
     assert ei.value.reason == reason
+
+
+class _PlacementsStub:
+    def __init__(self):
+        self.req = None
+
+    async def OntologyPlacements(self, req, metadata=None):
+        self.req = req
+        return pb.OntologyPlacementsResponse(
+            tenant="acme",
+            scheme="topics",
+            dry_run=True,
+            results=[
+                pb.OntologyPlacementOutcome(
+                    index=0, document_id="d1", add="topics/b", remove="topics/a", outcome="moved",
+                    add_outcome="added", remove_outcome="removed", statement_id="e1",
+                ),
+                pb.OntologyPlacementOutcome(index=1, document_id="d2", add="topics/b", outcome="refused", reason="not_projected"),
+            ],
+            counts={"moved": 1, "refused": 1},
+        )
+
+
+@pytest.mark.asyncio
+async def test_ontology_placements_sends_the_changes_and_returns_the_outcomes():
+    stub = _PlacementsStub()
+    got = await _client(stub).ontology_placements(
+        "topics",
+        [{"document_id": "d1", "add": "topics/b", "remove": "topics/a"}, {"document_id": "d2", "add": "topics/b"}],
+        dry_run=True,
+        tenant="globex",
+    )
+    r = stub.req
+    assert (r.scheme, r.dry_run, r.tenant) == ("topics", True, "globex")
+    assert [(c.document_id, c.add, c.remove) for c in r.changes] == [("d1", "topics/b", "topics/a"), ("d2", "topics/b", "")]
+    assert got == {
+        "tenant": "acme",
+        "scheme": "topics",
+        "dry_run": True,
+        "results": [
+            {"index": 0, "document_id": "d1", "add": "topics/b", "remove": "topics/a", "outcome": "moved", "reason": "",
+             "detail": "", "add_outcome": "added", "remove_outcome": "removed", "statement_id": "e1"},
+            {"index": 1, "document_id": "d2", "add": "topics/b", "remove": "", "outcome": "refused", "reason": "not_projected",
+             "detail": "", "add_outcome": "", "remove_outcome": "", "statement_id": ""},
+        ],
+        "counts": {"moved": 1, "refused": 1},
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("code", "status", "reason"),
+    [
+        (grpc.StatusCode.INVALID_ARGUMENT, 3, "invalid_request"),
+        (grpc.StatusCode.PERMISSION_DENIED, 7, "forbidden"),
+        (grpc.StatusCode.NOT_FOUND, 5, "scheme_not_found"),
+        (grpc.StatusCode.UNAVAILABLE, 14, "ontology_unavailable"),
+        (grpc.StatusCode.INTERNAL, 13, "ontology_write_failed"),
+    ],
+)
+async def test_ontology_placements_refusal_carries_the_code_as_reason(code, status, reason):
+    trailing = grpc.aio.Metadata()
+    trailing.add("grpc-status-details-bin", _status_details(status, "refused", reason))
+    err = grpc.aio.AioRpcError(
+        code=code,
+        initial_metadata=grpc.aio.Metadata(),
+        trailing_metadata=trailing,
+        details="refused",
+        debug_error_string="",
+    )
+
+    class _Refusing:
+        async def OntologyPlacements(self, req, metadata=None):
+            raise err
+
+    with pytest.raises(LoomcycleError) as ei:
+        await _client(_Refusing()).ontology_placements("topics", [{"document_id": "d1", "add": "x"}])
+    assert ei.value.reason == reason

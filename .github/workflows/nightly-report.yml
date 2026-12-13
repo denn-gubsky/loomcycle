@@ -1,0 +1,73 @@
+name: Nightly CI report
+
+# A failed nightly CI run (the full suite: every package under -race, the
+# timing bounds, and the heavy suites a pull request runs only for its own
+# area) opens an issue labelled nightly-ci, or comments on the open one, with
+# the failed jobs and the commits since the last green nightly run. Pull
+# requests no longer run what only the nightly run catches, so its failures
+# need somewhere to land other than the Actions tab.
+#
+# A separate workflow, so the issues permission never reaches a job that runs
+# pull-request code: workflow_run runs this file as it is on main.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    name: Report a failed nightly run
+    if: github.event.workflow_run.event == 'schedule' && github.event.workflow_run.conclusion == 'failure'
+    # GitHub-hosted: the cloud-home main runners admit only push, schedule and
+    # workflow_dispatch (their job-started hook), not workflow_run. One short
+    # job, and only after a failed nightly run.
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      issues: write
+    steps:
+      - name: Open or update the nightly-ci issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          api() {
+            curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              -H "X-GitHub-Api-Version: 2022-11-28" "$@"
+          }
+          base="https://api.github.com/repos/$REPO"
+
+          failed=$(api "$base/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" |
+            jq -r '.jobs[] | select(.conclusion == "failure") | "- [\(.name)](\(.html_url))"')
+          green=$(api "$base/actions/workflows/ci.yml/runs?event=schedule&status=success&per_page=1" |
+            jq -r '.workflow_runs[0].head_sha // empty')
+          if [ -n "$green" ]; then
+            range="Commits since the last green nightly run: https://github.com/$REPO/compare/$green...$HEAD_SHA"
+          else
+            range="No green nightly run to compare against."
+          fi
+          body=$(printf 'Nightly CI failed: %s\n\nCommit: %s\n\n%s\n\nFailed jobs:\n%s\n' \
+            "$RUN_URL" "$HEAD_SHA" "$range" "${failed:-(none reported; see the run)}")
+
+          # The label may exist already: 422 is that answer.
+          api -X POST "$base/labels" -d '{"name":"nightly-ci","color":"d73a4a","description":"A failed nightly CI run"}' \
+            >/dev/null 2>&1 || true
+
+          open=$(api "$base/issues?state=open&labels=nightly-ci&per_page=1" | jq -r '.[0].number // empty')
+          if [ -n "$open" ]; then
+            api -X POST "$base/issues/$open/comments" -d "$(jq -n --arg b "$body" '{body: $b}')" >/dev/null
+            echo "commented on #$open"
+          else
+            n=$(api -X POST "$base/issues" \
+              -d "$(jq -n --arg b "$body" '{title: "Nightly CI failed", body: $b, labels: ["nightly-ci"]}')" |
+              jq -r .number)
+            echo "opened #$n"
+          fi

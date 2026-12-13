@@ -282,6 +282,16 @@ type Event struct {
 	OntologyPlanRisk   string         `json:"ontology_plan_risk,omitempty"`
 	OntologyPlanCounts map[string]int `json:"ontology_plan_counts,omitempty"`
 
+	// --- Placements changed (Action = "placement_changed") ---
+	//
+	// One record per call to POST /v1/_ontology/placements (or a twin) that wrote (RFC
+	// HU P3): the scheme and how many changes came to each outcome (added, accepted,
+	// proposed, moved, removed, rejected, exists, absent, refused). The statements carry
+	// the rest: judged_by names the operator on each removal. The tenant travels in
+	// TargetTenant, the caller in the Actor fields. Never a title or a document id.
+	PlacementScheme string         `json:"placement_scheme,omitempty"`
+	PlacementCounts map[string]int `json:"placement_counts,omitempty"`
+
 	// --- Directory lookup (Action = "identity_lookup") ---
 	//
 	// A run, or a session on the MCP server, reading what the directory holds

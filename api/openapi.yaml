@@ -1444,6 +1444,89 @@ paths:
         "500": { description: "`ontology_write_failed`: the move failed and was undone; see the server log." }
         "503": { description: "`unavailable`: no SQL Memory on this server." }
         "401": { $ref: "#/components/responses/Unauthorized" }
+  /v1/_ontology/placements:
+    post:
+      tags: [documents]
+      summary: Add, remove and move documents' placements under a scheme's concepts, in bulk.
+      description: |
+        RFC HU P3. A placement is a `subject` statement from a document to a
+        concept. Each change adds a document under a concept (an asserted
+        statement from its root, method manual; or the ordinary acceptance of
+        its proposed placement there), removes it (the live placement expires
+        with reason `removed`, judged by the caller; a proposed one is
+        rejected), or both, a move. Each change is made or refused on its own,
+        its outcome in `results`; `dry_run` answers the same outcomes and
+        writes nothing. Never a title or a body. A call that wrote leaves one
+        `placement_changed` audit record with the scheme and the counts by
+        outcome. For a tenant operator (`substrate:tenant`, its own tenant) or
+        an admin (`?tenant=` focuses another). MCP twin: `ontology
+        op=placements` (the change list as `placements`); gRPC:
+        `OntologyPlacements`.
+      operationId: ontologyPlacements
+      parameters:
+        - { $ref: "#/components/parameters/OntologyReleaseTenant" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [scheme, changes]
+              additionalProperties: false
+              properties:
+                scheme: { type: string, description: "The scheme's name." }
+                changes:
+                  type: array
+                  minItems: 1
+                  maxItems: 500
+                  items:
+                    type: object
+                    required: [document_id]
+                    properties:
+                      document_id: { type: string, description: "A tenant document's id." }
+                      add: { type: string, description: "Place it under this concept: its chunk id or tag." }
+                      remove: { type: string, description: "Take it off this concept: its chunk id or tag. With add, a move." }
+                dry_run: { type: boolean, default: false, description: "Answer the outcomes and write nothing." }
+      responses:
+        "200":
+          description: Each change's outcome.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tenant, scheme, dry_run, results, counts]
+                properties:
+                  tenant: { type: string }
+                  scheme: { type: string }
+                  dry_run: { type: boolean }
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      required: [index, document_id, outcome]
+                      properties:
+                        index: { type: integer, description: "The change's position in the request." }
+                        document_id: { type: string }
+                        add: { type: string }
+                        remove: { type: string }
+                        outcome: { type: string, enum: [added, accepted, proposed, moved, removed, rejected, exists, absent, refused] }
+                        reason:
+                          type: string
+                          enum: [invalid, not_found, forbidden, not_projected, retired, run_plane, statement_rejected, write_refused]
+                          description: "With refused: why."
+                        detail: { type: string, description: "Why a write refused it (reason write_refused only)." }
+                        add_outcome: { type: string, description: "A move's add half." }
+                        remove_outcome: { type: string, description: "A move's remove half." }
+                        statement_id: { type: string, description: "The placement the add made, accepted, filed or found." }
+                  counts: { type: object, additionalProperties: { type: integer }, description: "How many changes came to each outcome." }
+        "400":
+          description: "`invalid_body`, or `invalid_request` (no scheme, or not 1 to 500 changes)."
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "403": { description: "`forbidden`: not an admin or a tenant operator, the ontology document is not readable, or no tenant scope." }
+        "404": { description: "`scheme_not_found`: no scheme of that name in a confirmed ontology." }
+        "500": { description: "`ontology_write_failed`: a store fault; the changes before it stay made. See the server log." }
+        "503": { description: "`ontology_unavailable`: no SQL Memory on this server, or the ontology could not be read completely." }
+        "401": { $ref: "#/components/responses/Unauthorized" }
   /v1/_ontology/proposals:
     post:
       tags: [documents]
