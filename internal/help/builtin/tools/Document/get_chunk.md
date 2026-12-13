@@ -47,6 +47,22 @@ A fact also carries `entity`: `retired` (always present; true once a
 verdict `judged_at`, `withheld`, `judge_reason`, `judged_by`. Times are unix
 nanoseconds.
 
+## From a release
+
+With `release` (a release id from `list_releases`), the chunk is read as the
+release recorded it, and nothing is written: its body, fields, tags, revision
+and image metadata then, even if it has since changed or been deleted, plus
+`release` (`{id, name, created_at}`). A release records no fact metadata, so
+`entity`, `children`, `definitional` and `boilerplate` are not returned. A chunk
+a subject erasure or a purge redacted reads `erased: true`, titled `[erased]`,
+with an empty body. `with_summary` is refused with `release`. A release the
+caller may not read in full is answered as missing; a chunk it does not hold is
+`get_chunk: the release holds no chunk <id>`.
+
+```json
+{"op": "get_chunk", "scope": "tenant", "id": "5d8e2f1a0b9c4d3e7f6a5b4c3d2e1f00", "release": "5f0c2a9e4b7d41c88e3a1f6b2d9c0e17"}
+```
+
 ## Errors
 
 - `get_chunk: missing required field: id`.
