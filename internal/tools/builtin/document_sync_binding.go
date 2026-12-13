@@ -218,7 +218,7 @@ func (d *Document) documentAuthor(ctx context.Context, key sqlmem.ScopeKey, docI
 		arg  string
 	}{
 		{`SELECT actor FROM chunk_revisions WHERE chunk_id = ? AND actor IS NOT NULL AND actor <> '' ORDER BY revision LIMIT 1`, root},
-		{`SELECT actor FROM chunk_revisions WHERE chunk_id IN (SELECT id FROM chunks WHERE document_id = ?)
+		{`SELECT actor FROM chunk_revisions WHERE chunk_id IN (SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ?)
 			AND actor IS NOT NULL AND actor <> '' ORDER BY created_at, chunk_id LIMIT 1`, docID},
 	} {
 		res, err := d.query(ctx, key, q.stmt, q.arg)
