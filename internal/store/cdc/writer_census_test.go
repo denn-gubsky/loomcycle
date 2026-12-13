@@ -54,6 +54,8 @@ var stampedWriters = map[string]int{
 	"internal/tools/builtin/document_change_feed.go:(*Document).deleteBody": 1,
 	// copy_documents: each copy's bodies, filed under the NEW document.
 	"internal/tools/builtin/document_copy.go:(*Document).copyDocumentBodies": 2,
+	// copy_documents from_release (RFC IB P3): each copy's bodies, under the NEW document.
+	"internal/tools/builtin/document_release_copy.go:(*Document).writeReleasedBodies": 2,
 	// DELETE /v1/_memory/scopes/…/keys/doc.chunk:<id> — a consolidated fact's
 	// body row, the one chunk body removable by key (MemoryDeleteRefusal).
 	"internal/api/http/memory.go:(*Server).handleDeleteMemoryEntry": 1,

@@ -517,11 +517,11 @@ func (d *Document) writeReleasedBodies(ctx context.Context, p *copyPlan, rc *fro
 		value, _ := json.Marshal(cb)
 		newKey := chunkBodyKey(nc)
 		var err error
-		wctx := store.WithChangeDocument(ctx, doc.newID)
+		// Each body is filed under the NEW document, so the change feed places it.
 		if prov.IsZero() {
-			err = d.Store.MemorySet(wctx, tenant, p.dstMem, dstID, newKey, value, 0)
+			err = d.Store.MemorySet(store.WithChangeDocument(ctx, doc.newID), tenant, p.dstMem, dstID, newKey, value, 0)
 		} else {
-			err = d.Store.MemorySetProvenance(wctx, tenant, p.dstMem, dstID, newKey, value, 0, prov)
+			err = d.Store.MemorySetProvenance(store.WithChangeDocument(ctx, doc.newID), tenant, p.dstMem, dstID, newKey, value, 0, prov)
 		}
 		if err != nil {
 			p.bodyFailures++
