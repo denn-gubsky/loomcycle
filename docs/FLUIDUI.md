@@ -78,7 +78,7 @@ agents:
 | `patch` | change part of the tree | `workspace`, `ops`, `base_rev?`, `transition?` | `{workspace, rev}` |
 | `data` | change the data model nodes bind to, without touching the tree (see "Live data" below) | `workspace`, `ops`, `base_rev?` (the data's revision) | `{workspace, data_rev}` |
 | `feeds` | replace the channels that keep the data model current with no turn of the agent's; `{}` removes them (see "Feeds" below) | `workspace`, `feeds` | `{workspace, feeds}` |
-| `state` | read the tree's revision, the revision as of the page's last state post, the bound input and the host context; with `with_data`, the data model too | `workspace`, `with_data?` | `{workspace, rev, shown_rev, local, host?, data_rev?, data?}` |
+| `state` | read the tree's revision, the revision as of the page's last state post, the bound input, the host context and the page's last render error; with `with_data`, the data model too | `workspace`, `with_data?` | `{workspace, rev, shown_rev, local, host?, last_error?, data_rev?, data?}` |
 | `close` | close the page, end its feeds, and drop the three channels with their messages; the workspace stays open | `workspace` | `{workspace, closed: true, channels, listening}` |
 
 `open` emits the existing `surface` event on the run's stream with one new field, `fluid: 1`, so a client knows to frame it as a FluidUI surface. `surface_closed` follows when it closes. The agent does not read the page back after `render`, `patch` or `data`: the returned `rev` or `data_rev` is the revision the page will show.
@@ -189,6 +189,14 @@ A message on `events` wakes an interactive run parked waiting for its operator, 
 
 **`publisher_kind: "person"`.** On the stream's `channel_delivery` (RFC HL Amendment 1) a surface's event carries `publisher_kind: "person"` (a custom component's carries `component`, below) and `publisher` naming the person. The core records the person's marker when it publishes; nothing else can carry it, so a client may show the event as the person's own action ("You chose: Yes"). The payload is the message above, with the node's `label` and `value_label` when the tree gives them.
 
+**When the page cannot draw a revision** (RFC IE §4.6). If drawing a revision throws, the person sees "This page could not be drawn." rather than a half-drawn page, and the page posts the error to `./_fluid/error`. The core:
+
+- checks it (a message of 1 to 1000 characters) and publishes `{"fluid": 1, "kind": "error", "rev", "message"}` on `input`, the message in the runtime's own words ("the page could not draw revision N; …"): the page's text could be written by hand in the person's browser, so it never goes out under the runtime's name, and is kept only for `op=state`'s `last_error`;
+- publishes it as the runtime's (`publisher_kind: "runtime"`), never as the person's, since the person did nothing;
+- takes one per revision and at most five a minute per surface, whatever the page sends.
+
+It wakes nothing: the agent sees it with its next turn, fenced as untrusted, and `op=state` reports it as `last_error` (below). There is no `ready` message: `shown_rev` already says which revision the page drew.
+
 **While the agent works.** On a waking event the page at once shows the tree's `thinking` nodes, or its own small overlay when the tree has none, until the next revision arrives. Give the tree a `thinking` node with a line in your voice.
 
 ## Reading the page: `Surface op=state`
@@ -198,6 +206,8 @@ Bound inputs stay on the page as the person types; the page posts them to the co
 ```json
 {"workspace": "game", "rev": 7, "shown_rev": 7, "local": {"guess": "a narwhal"}, "host": {"color_scheme": "dark", "locale": "uk-UA", "width": 390, "height": 720, "reduced_motion": false, "visible": true}}
 ```
+
+`last_error`, when the page reported one for this surface, is `{rev, at, message}`, the message fenced as untrusted: it is built from your tree and the person's browser.
 
 `rev` is the stored tree's revision; `shown_rev` is the stored tree's revision at the moment the page last posted its state (null until its first post, and it can lag behind `rev`); `local` is the bound values; `host` is the person's device as the client told the page: `color_scheme` (`light` or `dark`), `locale` (a BCP 47 tag), `width` and `height` (px), `reduced_motion` and `visible`, each present once the client has said it (see "The host channel" below).
 
@@ -215,7 +225,7 @@ An `image` node shows one of:
 
 ## Security model
 
-- **The page is the core's.** Every document, script and font in a surface's frame is served by the core from the binary, under a content security policy that allows only its own scripts and styles, pictures from itself or inline, its own bundled fonts, and connections to itself (`sandbox allow-scripts; default-src 'none'; script-src 'self'; …; font-src 'self'; …; form-action 'none'`). Any path of a surface other than the page's files, `./_fluid/event`, `./_fluid/state`, `./_fluid/tree`, `./_fluid/stream`, `./_fluid/files/<path>`, the bundled fonts under `./_fluid/fonts/`, and a map's `./_fluid/map` and `./_fluid/tiles/<z>/<x>/<y>` is 404, and a request other than `GET` or `HEAD` to any path but the two intake paths is 405. No workspace program serves anything in the frame.
+- **The page is the core's.** Every document, script and font in a surface's frame is served by the core from the binary, under a content security policy that allows only its own scripts and styles, pictures from itself or inline, its own bundled fonts, and connections to itself (`sandbox allow-scripts; default-src 'none'; script-src 'self'; …; font-src 'self'; …; form-action 'none'`). Any path of a surface other than the page's files, `./_fluid/event`, `./_fluid/state`, `./_fluid/error`, `./_fluid/tree`, `./_fluid/stream`, `./_fluid/files/<path>`, the bundled fonts under `./_fluid/fonts/`, and a map's `./_fluid/map` and `./_fluid/tiles/<z>/<x>/<y>` is 404, and a request other than `GET` or `HEAD` to any path but the intake paths is 405. No workspace program serves anything in the frame.
 - **An opaque origin.** A client frames the page with `sandbox="allow-scripts"` and without `allow-same-origin`, so the page runs in an opaque origin, reaches nothing of the client's, and is authenticated by the frame capability in its address (RFC HI), re-checked against the credential that minted it. The intake takes only `application/json`, so a plain form cannot post to it. The capability is part of the address: a reverse proxy in front of loomcycle should not log paths under `/v1/workspaces/exposures/<id>/~f/`, or should cut them at `~f/`.
 - **Only the person's gestures post.** The page's handlers act only on events the browser reports as trusted (`event.isTrusted`), and the core checks each post against the stored tree. The tree's stream re-checks the page's credential as an open page socket does: a revoked or expired credential, a closed page or an expired frame ends it.
 - **The person label is recorded, not inferred.** The core publishes the person's events under a reserved publisher (`_person:<id>`) with an origin marker; no user or token may have a subject under that prefix, and a listener's delivery says `person` only for a message carrying the marker.

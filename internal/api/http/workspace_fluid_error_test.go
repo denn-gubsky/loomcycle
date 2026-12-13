@@ -1,0 +1,86 @@
+package http
+
+import (
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/denn-gubsky/loomcycle/internal/workspacelink"
+	"github.com/denn-gubsky/loomcycle/internal/wsspec"
+)
+
+var intakeError = surfaceBase + fluidErrorPath
+
+// RFC IE §4.6: an error the page hit drawing a revision is published on
+// input as the runtime's report, never as the person's, and recorded as the
+// surface's last error. What the page could not have sent is refused.
+func TestFluidErrorIntake_PublishedAsSystemNeverAsPerson(t *testing.T) {
+	f := surfaceExposure(t, true)
+	if w := f.postAs(alice, intakeError, "application/json", `{"rev":3,"message":"the chart broke"}`); w.Code != http.StatusAccepted {
+		t.Fatalf("an error: %d %s", w.Code, w.Body)
+	}
+	in := f.surfaceMessages(t, "input")
+	if len(in) != 1 || !strings.Contains(string(in[0].Payload), `"kind":"error","rev":3`) {
+		t.Fatalf("input = %+v", in)
+	}
+	// The runtime vouches only for its own words: the page's text, which
+	// a person could write by hand, never goes out under the runtime's
+	// name. It is kept for op=state, fenced there.
+	if strings.Contains(string(in[0].Payload), "the chart broke") {
+		t.Errorf("the page's text was published as the runtime's: %s", in[0].Payload)
+	}
+	if in[0].PublishedByUserID != wsspec.PublisherRuntime {
+		t.Errorf("published by %q, want the runtime", in[0].PublishedByUserID)
+	}
+	if k := wsspec.PublisherKind(wsspec.StoredName("ws_1", "input"), in[0].PublishedByUserID); k != wsspec.PublisherKindRuntime {
+		t.Errorf("publisher_kind = %q, want runtime", k)
+	}
+	if ev := f.surfaceMessages(t, "events"); len(ev) != 0 {
+		t.Errorf("an error woke something: events = %+v", ev)
+	}
+	rec, ok := workspacelink.LastSurfaceError(f.surfaceMessages(t, wsspec.SurfaceErrorChannel), testExposureID)
+	if !ok || rec.Rev != 3 || rec.Message != "the chart broke" {
+		t.Errorf("the last error recorded = %+v, %v", rec, ok)
+	}
+	for _, c := range []struct{ name, body string }{
+		{"a node", `{"rev":3,"node":"yes","message":"x"}`},
+		{"a revision the surface never had", `{"rev":4,"message":"x"}`},
+		{"no revision", `{"message":"x"}`},
+		{"no message", `{"rev":3,"message":""}`},
+		{"a message too long", `{"rev":3,"message":"` + strings.Repeat("x", 1001) + `"}`},
+	} {
+		if w := f.postAs(alice, intakeError, "application/json", c.body); w.Code != http.StatusUnprocessableEntity {
+			t.Errorf("%s: %d %s, want 422", c.name, w.Code, w.Body)
+		}
+	}
+	if in := f.surfaceMessages(t, "input"); len(in) != 1 {
+		t.Errorf("a refused error was published: input holds %d", len(in))
+	}
+}
+
+// The core holds the page to one report per revision and five a minute,
+// whatever the page sends.
+func TestFluidErrorIntake_CoreBoundsPerRevisionAndPerMinute(t *testing.T) {
+	tree := `{"rev":9,"root":{"id":"s1","type":"screen","children":[{"id":"t","type":"text","text":"hi"}]}}`
+	f := surfaceExposureOf(t, true, tree, `{"from": "app", "wake": true}`)
+	post := func(rev string) int {
+		return f.postAs(alice, intakeError, "application/json", `{"rev":`+rev+`,"message":"broke"}`).Code
+	}
+	if c := post("1"); c != http.StatusAccepted {
+		t.Fatalf("the first: %d", c)
+	}
+	if c := post("1"); c != http.StatusOK {
+		t.Errorf("the same revision again: %d, want 200 (already reported)", c)
+	}
+	for _, rev := range []string{"2", "3", "4", "5"} {
+		if c := post(rev); c != http.StatusAccepted {
+			t.Fatalf("revision %s: %d", rev, c)
+		}
+	}
+	if c := post("6"); c != http.StatusTooManyRequests {
+		t.Errorf("the sixth in a minute: %d, want 429", c)
+	}
+	if in := f.surfaceMessages(t, "input"); len(in) != 5 {
+		t.Errorf("input holds %d errors, want 5", len(in))
+	}
+}
