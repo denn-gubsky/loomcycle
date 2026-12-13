@@ -96,6 +96,14 @@ func TestBaselines_ClassesDifferWhereTheyShould(t *testing.T) {
 	check(iso, "read", "memory", "user", Allowed)
 	check(iso, "read", "memory", "tenant", Denied)
 	check(iso, "read", "document", "tenant:/kb/x", Denied)
+	// The sync verb (RFC IC 3.8): granted wherever write is, so a binding a
+	// member could make before still works; the shared keyspace stays denied
+	// to an isolated user.
+	check(op, "sync", "document", "tenant:/kb/x", Allowed)
+	check(member, "sync", "document", "tenant:/kb/x", Allowed)
+	check(member, "sync", "document", "user", Allowed)
+	check(iso, "sync", "document", "user", Allowed)
+	check(iso, "sync", "document", "tenant:/kb/x", Denied)
 	// The gateway is the scope gate's to refuse (llm:gateway by name; the
 	// decision call on runs:create): a baseline deny refused both even in
 	// compat (TestACLBaseline_HTTPRoutesMatchTheLegacyGatePerClass).

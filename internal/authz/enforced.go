@@ -92,6 +92,8 @@ var enforcedPairs = map[pairKey][]Site{
 	{"document", "link"}:    {Proof("TestDocumentACL_EveryOpIsMapped")},
 	{"document", "propose"}: {Proof("TestDocumentACL_EveryOpIsMapped")},
 	{"document", "review"}:  {Proof("TestReviewStatement_AMemberNeedsTheReviewGrant")},
+	// Asked with write on set_remote, sync and unbind (RFC IC 3.8).
+	{"document", "sync"}: {Proof("TestDocumentACL_SyncVerbOpsAskSyncAndWrite"), Proof("TestDocumentSync_ADenyOfSyncRefusesEveryBindingOp")},
 
 	{"history", "read"}: {SiteHTTPRoute, SiteGRPCRPC, SiteMCPTool, Proof("TestNarrowScopesByACL")},
 

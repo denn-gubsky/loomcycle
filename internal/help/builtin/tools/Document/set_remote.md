@@ -12,6 +12,12 @@ Binding is only a record: it contacts nobody and changes no content. The peer
 is first reached by `diff_remote` or `sync`. Binding again replaces the
 previous binding.
 
+The binding records who made it: the tenant, your subject, and the agent when
+you bind from a run. Every `sync` checks again that this subject may still
+`sync` and `write` the document, so a right taken away after binding stops the
+next sync. Binding asks the access-control verb `sync` on the document beside
+`write`.
+
 ## Arguments
 
 - `source` (required) — the configured document source's name, e.g.
@@ -25,12 +31,20 @@ previous binding.
 - `scope` — `user` (default), `agent` or `tenant`. See
   `{"op":"help","topic":"scopes"}`. `sync` and `diff_remote` read the peer's
   document in this same scope.
+- `direction` — `pull` (default), `push` or `both`: what a `sync` called
+  without a direction does; `push` and `both` are set explicitly. `both` is
+  not built yet: a `sync` on such a binding is refused until it is.
+- `conflict_rule` — `local` (default), `remote` or `hold`: what a sync in both
+  directions will do with a part both sides changed. Kept on the binding.
+- `auto` — `true` lets the binding sync on its own when a trigger fires;
+  default `false`.
 
 ## Returns
 
-`{document_id, source, remote_ref, bound: true}`. The binding is
-stored in the document root chunk's fields as `_remote`, so `get_chunk` on the
-root shows it.
+`{document_id, source, remote_ref, bound: true}`. `get_binding` shows the
+whole binding. A document bound before bindings had their own record carries
+`_remote` in its root chunk's fields; `set_remote`, `sync` and `unbind` move it
+to the binding and remove the field.
 
 ## Errors
 

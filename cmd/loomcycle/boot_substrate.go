@@ -309,6 +309,8 @@ func (b *boot) wireAuth() {
 	// the tenant may read, decided by the same rules (the sweeper's Document is
 	// handed this one in startBackground).
 	b.documentTool.Audience = aclResolver
+	// RFC IC Q11: a sync asks the current rules of the subject its binding acts as.
+	b.documentTool.SubjectACL = aclResolver.ResolveSubject
 	// LOOMCYCLE_ACL_LIVE unset follows the mode: live for a tenant under enforce.
 	live := "on under enforce"
 	if cfg.Env.ACLLiveSet {

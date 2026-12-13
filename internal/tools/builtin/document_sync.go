@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"sort"
 	"strings"
@@ -72,44 +73,49 @@ func (d *Document) setRemote(ctx context.Context, key sqlmem.ScopeKey, mscope st
 	// Resolve against BOTH static document_sources: yaml AND the tenant-scoped
 	// DocumentSourceDef substrate (dynamic, runtime-authored).
 	tenantID := tools.RunIdentity(ctx).TenantID
-	if _, _, ok := lookup.DocumentSource(ctx, d.Store, d.Cfg, tenantID, in.Source); !ok {
+	ds, _, ok := lookup.DocumentSource(ctx, d.Store, d.Cfg, tenantID, in.Source)
+	if !ok {
 		return errNotFound(fmt.Sprintf("set_remote: unknown document source %q (declare it under document_sources: or author a DocumentSourceDef)", in.Source), ""), nil
 	}
 	if in.RemoteRef == "" {
 		return errValidation("set_remote: missing required field: remote_ref (the remote document's path or id)", ""), nil
 	}
+	direction := in.Direction
+	if direction == "" {
+		direction = syncDirectionPull
+	}
+	if direction != syncDirectionPull && direction != syncDirectionPush && direction != syncDirectionBoth {
+		return errValidation(fmt.Sprintf("set_remote: direction must be \"pull\" (default), \"push\" or \"both\", got %q", direction), ""), nil
+	}
+	rule := in.ConflictRule
+	if rule == "" {
+		rule = syncConflictLocal
+	}
+	if rule != syncConflictLocal && rule != syncConflictRemote && rule != syncConflictHold {
+		return errValidation(fmt.Sprintf("set_remote: conflict_rule must be \"local\" (default), \"remote\" or \"hold\", got %q", rule), ""), nil
+	}
 	docID, err := d.docIDFromInput(ctx, key, in)
 	if err != nil {
 		return errNotFound("set_remote: "+err.Error(), "Pass the local document's id or path; find it with op=query_documents."), nil
 	}
-	root, err := d.documentRootChunk(ctx, key, docID)
-	if err != nil {
+	if _, err := d.documentRootChunk(ctx, key, docID); err != nil {
 		return errNotFound("set_remote: "+err.Error(), "Pass the local document's id or path; find it with op=query_documents."), nil
 	}
-	// Merge the binding into the root chunk's fields (round-trips via readBody /
-	// get_document). Read the current fields so we don't blank a color scheme.
-	cb, err := d.readBody(ctx, mscope, key, root)
-	if err != nil {
-		return errFrom("set_remote: read root fields: "+err.Error(), err), nil
+	kind := ds.Kind
+	if kind == "" {
+		kind = config.DocumentSourceKindLoomcycle
 	}
-	fields := map[string]any{}
-	if len(cb.Fields) > 0 {
-		_ = json.Unmarshal(cb.Fields, &fields)
-	}
-	fields["_remote"] = map[string]any{"source": in.Source, "ref": in.RemoteRef}
-	fj, _ := json.Marshal(fields)
-	rev, err := d.chunkRevision(ctx, key, root)
-	if err != nil {
+	now := time.Now().UnixNano()
+	b := syncBinding{DocumentID: docID, Source: in.Source, RemoteRef: in.RemoteRef, Kind: kind, Direction: direction,
+		ConflictRule: rule, Auto: in.Auto != nil && *in.Auto, State: syncStateNeverSynced, CreatedAt: now, UpdatedAt: now}
+	b.TenantID, b.Subject, b.SubjectClass, b.SubjectToken, b.Agent = bindingIdentity(ctx)
+	if err := d.saveBinding(ctx, key, b); err != nil {
 		return errFrom("set_remote: "+err.Error(), err), nil
 	}
-	// raw carries only the keys we set, so update_chunk touches ONLY fields.
-	raw, _ := json.Marshal(map[string]any{"id": root, "revision": rev, "fields": json.RawMessage(fj)})
-	res, uerr := d.updateChunk(ctx, key, mscope, docInput{ID: root, Revision: &rev, Fields: json.RawMessage(fj)}, raw)
-	if uerr != nil {
-		return errFrom("set_remote: "+uerr.Error(), uerr), nil
-	}
-	if res.IsError {
-		return res, nil
+	// A binding made before RFC IC lives in the root's _remote field; the row
+	// replaces it, so the field cannot bring an old binding back.
+	if err := d.clearLegacyRemote(ctx, key, mscope, docID); err != nil {
+		return errFrom("set_remote: "+err.Error(), err), nil
 	}
 	return okJSON(map[string]any{"document_id": docID, "source": in.Source, "remote_ref": in.RemoteRef, "bound": true})
 }
@@ -118,29 +124,47 @@ func (d *Document) setRemote(ctx context.Context, key sqlmem.ScopeKey, mscope st
 
 func (d *Document) syncDocument(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, in docInput) (tools.Result, error) {
 	direction := in.Direction
-	if direction == "" {
-		direction = "pull"
-	}
-	if direction != "pull" && direction != "push" {
+	if direction != "" && direction != "pull" && direction != "push" {
 		return errValidation(fmt.Sprintf("sync: direction must be \"pull\" (default) or \"push\", got %q", direction), ""), nil
 	}
 	if r := d.schemeDocumentPeerRefusal(ctx, key, "sync", in); r != nil {
 		return *r, nil
 	}
-	b, errRes := d.resolveRemoteBinding(ctx, key, mscope, in, "sync")
+	// Who the sync acts as is asked before the remote is reached (Q11).
+	check := func(sb syncBinding) *tools.Result { return d.recheckBindingSubject(ctx, key, "sync", sb) }
+	b, errRes := d.resolveRemoteBinding(ctx, key, mscope, in, "sync", check)
 	if errRes != nil {
 		return *errRes, nil
 	}
-	if direction == "push" {
-		return d.syncPush(ctx, key, mscope, b)
+	// A sync without a direction takes the binding's: a peer binding behaves as
+	// before until its direction is changed (RFC IC 4).
+	if direction == "" {
+		direction = b.binding.Direction
 	}
-	return d.syncPull(ctx, key, mscope, b)
+	var res tools.Result
+	var err error
+	switch direction {
+	case syncDirectionPush:
+		res, err = d.syncPush(ctx, key, mscope, b)
+	case syncDirectionBoth:
+		return errBusiness("sync: this binding's direction is both, which is not built yet (RFC IC P3)",
+			"Pass direction pull or push, or bind again with op=set_remote direction pull or push."), nil
+	default:
+		res, err = d.syncPull(ctx, key, mscope, b)
+	}
+	if rerr := d.recordSync(ctx, key, mscope, b.binding, err == nil && !res.IsError); rerr != nil {
+		slog.WarnContext(ctx, "document sync: record the sync on its binding", "document_id", b.localDocID, "err", rerr)
+	}
+	return res, err
 }
 
 // remoteBinding is the resolved connection to a bound peer document, shared by
 // sync and diff_remote: an authed client, the source/ref, and the local + remote
 // document ids (the remote root distinguishes structural chunks from content).
 type remoteBinding struct {
+	// binding is the document's binding (RFC IC 3.2): its row, or a legacy
+	// _remote field read as one.
+	binding     syncBinding
 	client      *docremote.Client
 	source, ref string
 	localDocID  string
@@ -156,7 +180,10 @@ type remoteBinding struct {
 // the local document, read its _remote binding, build the peer client, and fetch
 // the peer document id. On any user-facing error it returns a non-nil *Result to
 // return verbatim (op names the caller so the message reads right).
-func (d *Document) resolveRemoteBinding(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, in docInput, op string) (*remoteBinding, *tools.Result) {
+//
+// check, when set, is asked of the binding before the remote is reached; a
+// non-nil answer is returned as the refusal.
+func (d *Document) resolveRemoteBinding(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, in docInput, op string, check func(syncBinding) *tools.Result) (*remoteBinding, *tools.Result) {
 	fail := func(kind func(msg, next string) tools.Result, msg, next string) (*remoteBinding, *tools.Result) {
 		r := kind(op+": "+msg, next)
 		return nil, &r
@@ -169,12 +196,21 @@ func (d *Document) resolveRemoteBinding(ctx context.Context, key sqlmem.ScopeKey
 	if err != nil {
 		return fail(errNotFound, err.Error(), "Pass the local document's id or path; find it with op=query_documents.")
 	}
-	source, ref, err := d.readRemoteBinding(ctx, key, mscope, localDocID)
+	binding, bound, err := d.readBinding(ctx, key, mscope, localDocID)
 	if err != nil {
 		return fail(errNotFound, err.Error(), "Pass the local document's id or path; find it with op=query_documents.")
 	}
-	if source == "" {
+	if !bound {
 		return fail(errBusiness, "this document is not bound to a remote (call set_remote first)", "")
+	}
+	source, ref := binding.Source, binding.RemoteRef
+	if binding.Kind != "" && binding.Kind != docremote.KindLoomcycle {
+		return fail(errBusiness, fmt.Sprintf("this document is bound to a %s source, which is not built yet (RFC IC)", binding.Kind), "")
+	}
+	if check != nil {
+		if r := check(binding); r != nil {
+			return nil, r
+		}
 	}
 	// Resolve against BOTH static document_sources: yaml AND the tenant-scoped
 	// DocumentSourceDef substrate (dynamic, runtime-authored).
@@ -191,19 +227,18 @@ func (d *Document) resolveRemoteBinding(ctx context.Context, key sqlmem.ScopeKey
 	if scope == "" {
 		scope = "user"
 	}
-	rawDoc, err := client.Do(ctx, map[string]any{"op": "get_document", "path": ref, "scope": scope})
+	// The peer behind the Remote interface (RFC IC 3.1) sends the get_document
+	// the bridge always sent.
+	remoteDoc, err := client.Resolve(ctx, docremote.Locator{Ref: ref, Scope: scope})
 	if err != nil {
 		return failFrom("fetch remote document: "+err.Error(), err)
 	}
-	var remoteDoc struct {
-		DocumentID  string `json:"document_id"`
-		RootChunkID string `json:"root_chunk_id"`
-	}
-	if uerr := json.Unmarshal(rawDoc, &remoteDoc); uerr != nil || remoteDoc.DocumentID == "" {
+	if remoteDoc.DocumentID == "" {
 		return fail(errNotFound, "remote document not found at "+ref, "Rebind with op=set_remote, passing the peer document's path or id as remote_ref.")
 	}
 	return &remoteBinding{
-		client: client, source: source, ref: ref, localDocID: localDocID,
+		binding: binding,
+		client:  client, source: source, ref: ref, localDocID: localDocID,
 		remoteDocID: remoteDoc.DocumentID, remoteRoot: remoteDoc.RootChunkID, scope: scope,
 		trusted: ds.Trust == config.DocumentSourceTrustAsserted,
 	}, nil
@@ -1467,7 +1502,7 @@ type diffEntry struct {
 // only one side are counted. Unkeyed chunks on each side are counted (never
 // reconcilable).
 func (d *Document) diffRemote(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, in docInput) (tools.Result, error) {
-	b, errRes := d.resolveRemoteBinding(ctx, key, mscope, in, "diff_remote")
+	b, errRes := d.resolveRemoteBinding(ctx, key, mscope, in, "diff_remote", nil)
 	if errRes != nil {
 		return *errRes, nil
 	}
@@ -1708,24 +1743,12 @@ func (d *Document) chunkRevision(ctx context.Context, key sqlmem.ScopeKey, chunk
 	return int(rev), nil
 }
 
+// readRemoteBinding is a document's bound source and reference ("" when it is
+// not bound): its binding row, else a legacy _remote field.
 func (d *Document) readRemoteBinding(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, docID string) (source, ref string, err error) {
-	root, err := d.documentRootChunk(ctx, key, docID)
-	if err != nil {
+	b, ok, err := d.readBinding(ctx, key, mscope, docID)
+	if err != nil || !ok {
 		return "", "", err
 	}
-	cb, err := d.readBody(ctx, mscope, key, root)
-	if err != nil {
-		return "", "", err
-	}
-	if len(cb.Fields) == 0 {
-		return "", "", nil
-	}
-	var f struct {
-		Remote struct {
-			Source string `json:"source"`
-			Ref    string `json:"ref"`
-		} `json:"_remote"`
-	}
-	_ = json.Unmarshal(cb.Fields, &f)
-	return f.Remote.Source, f.Remote.Ref, nil
+	return b.Source, b.RemoteRef, nil
 }

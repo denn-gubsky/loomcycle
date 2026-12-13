@@ -1,0 +1,62 @@
+## set_remote (error=false)
+{"bound":true,"document_id":"<id>","remote_ref":"/docs/remote","source":"peerA"}
+-- sent --
+
+
+## diff_remote before (error=false)
+{"diverged":[],"edges_only_local":0,"edges_only_remote":0,"excluded_unkeyed_local":1,"excluded_unkeyed_remote":0,"local_document_id":"<id>","only_local":[{"natural_key":"nk1","title":"Alpha"},{"natural_key":"nk2","title":"Beta"}],"only_remote":[],"remote_document_id":"remoteDoc","remote_ref":"/docs/remote","reparented":[],"retagged":[],"same":0,"source":"peerA"}
+-- sent --
+{"document_id":"remoteDoc","include_proposed":false,"limit":5000,"op":"get_edges","scope":"user"}
+{"document_id":"remoteDoc","include_refuted":true,"limit":10000,"op":"list_facts","scope":"user"}
+{"document_id":"remoteDoc","limit":10000,"op":"query_chunks","scope":"user"}
+{"op":"get_document","path":"/docs/remote","scope":"user"}
+
+## sync push (error=false)
+{"created":2,"direction":"push","edges_added":0,"edges_skipped_rejected":0,"excluded_unkeyed":1,"excluded_withheld":0,"local_document_id":"<id>","remote_document_id":"remoteDoc","remote_ref":"/docs/remote","reparented":2,"source":"peerA","unchanged":0,"updated":0}
+-- sent --
+{"body":"local-1","document_id":"remoteDoc","natural_key":"nk1","op":"upsert_chunk","scope":"user","status":"","tags":[],"title":"Alpha","type":"note"}
+{"body":"local-2","document_id":"remoteDoc","natural_key":"nk2","op":"upsert_chunk","scope":"user","status":"","tags":[],"title":"Beta","type":"note"}
+{"document_id":"remoteDoc","include_proposed":false,"limit":5000,"op":"get_edges","scope":"user"}
+{"document_id":"remoteDoc","include_refuted":true,"limit":10000,"op":"list_facts","scope":"user"}
+{"document_id":"remoteDoc","limit":10000,"op":"query_chunks","scope":"user"}
+{"id":"","new_parent_id":"","op":"move_chunk","position":0,"scope":"user"}
+{"id":"","new_parent_id":"","op":"move_chunk","position":1,"scope":"user"}
+{"op":"get_document","path":"/docs/remote","scope":"user"}
+{"op":"query_chunks","scope":"user","sql":"SELECT c.document_id FROM chunk_memory_meta m JOIN chunks c ON c.id = m.chunk_id WHERE m.natural_key = 'nk1'"}
+{"op":"query_chunks","scope":"user","sql":"SELECT c.document_id FROM chunk_memory_meta m JOIN chunks c ON c.id = m.chunk_id WHERE m.natural_key = 'nk2'"}
+
+## sync push again (error=false)
+{"created":0,"direction":"push","edges_added":0,"edges_skipped_rejected":0,"excluded_unkeyed":1,"excluded_withheld":0,"local_document_id":"<id>","remote_document_id":"remoteDoc","remote_ref":"/docs/remote","reparented":1,"source":"peerA","unchanged":2,"updated":0}
+-- sent --
+{"document_id":"remoteDoc","include_proposed":false,"limit":5000,"op":"get_edges","scope":"user"}
+{"document_id":"remoteDoc","include_refuted":true,"limit":10000,"op":"list_facts","scope":"user"}
+{"document_id":"remoteDoc","limit":10000,"op":"query_chunks","scope":"user"}
+{"id":"peer-1","op":"get_chunk","scope":"user"}
+{"id":"peer-2","new_parent_id":"","op":"move_chunk","position":1,"scope":"user"}
+{"id":"peer-2","op":"get_chunk","scope":"user"}
+{"op":"get_document","path":"/docs/remote","scope":"user"}
+
+## sync pull (error=false)
+{"created":0,"direction":"pull","edges_added":0,"edges_skipped_rejected":0,"excluded_unkeyed":0,"excluded_withheld":0,"local_document_id":"<id>","remote_document_id":"remoteDoc","remote_ref":"/docs/remote","reparented":1,"source":"peerA","unchanged":2,"updated":0}
+-- sent --
+{"document_id":"remoteDoc","include_proposed":false,"limit":5000,"op":"get_edges","scope":"user"}
+{"document_id":"remoteDoc","include_refuted":true,"limit":10000,"op":"list_facts","scope":"user"}
+{"document_id":"remoteDoc","limit":10000,"op":"query_chunks","scope":"user"}
+{"id":"peer-1","op":"get_chunk","scope":"user"}
+{"id":"peer-2","op":"get_chunk","scope":"user"}
+{"op":"get_document","path":"/docs/remote","scope":"user"}
+
+## diff_remote after (error=false)
+{"diverged":[],"edges_only_local":0,"edges_only_remote":0,"excluded_unkeyed_local":1,"excluded_unkeyed_remote":0,"local_document_id":"<id>","only_local":[],"only_remote":[],"remote_document_id":"remoteDoc","remote_ref":"/docs/remote","reparented":[],"retagged":[],"same":2,"source":"peerA"}
+-- sent --
+{"document_id":"remoteDoc","include_proposed":false,"limit":5000,"op":"get_edges","scope":"user"}
+{"document_id":"remoteDoc","include_refuted":true,"limit":10000,"op":"list_facts","scope":"user"}
+{"document_id":"remoteDoc","limit":10000,"op":"query_chunks","scope":"user"}
+{"id":"peer-1","op":"get_chunk","scope":"user"}
+{"id":"peer-2","op":"get_chunk","scope":"user"}
+{"op":"get_document","path":"/docs/remote","scope":"user"}
+
+## sync bad direction (error=true)
+sync: direction must be "pull" (default) or "push", got "sideways"
+-- sent --
+

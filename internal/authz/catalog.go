@@ -93,7 +93,10 @@ var catalog = []TypeSpec{
 	// propose_statement), so every baseline grants it wherever it grants read.
 	// review rules on proposed relations in bulk (RFC FS): held by grant on a
 	// path, never implied by another verb, and in no member baseline.
-	scopedType("document", ':', documentScopes, "read", "write", "delete", "link", "browse", "propose", "review"),
+	// sync binds a document to an outside copy and moves changes across (RFC IC
+	// 3.8): set_remote, sync, unbind and resolve_conflict ask it beside write, so
+	// a rule can let a member edit a document and still keep it from a remote.
+	scopedType("document", ':', documentScopes, "read", "write", "delete", "link", "browse", "propose", "review", "sync"),
 	enumType("history", historyScopes, "read"),
 	globType("channel", "publish", "subscribe", "ack", "await", "broadcast", "manage"),
 	scopedType("def", '/', defFamilies, "author", "retire", "read", "manage"),

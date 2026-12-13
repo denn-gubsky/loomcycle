@@ -115,6 +115,9 @@ var documentUntrustedOps = map[string]untrustedOp{
 	"unlinked_mentions":     docStored,
 	"set_remote":            docWrite,
 	"sync":                  docWrite,
+	"unbind":                docWrite,
+	"list_bindings":         docStored,
+	"get_binding":           docStored,
 	"diff_remote":           docStored,
 }
 

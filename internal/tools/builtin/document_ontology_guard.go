@@ -263,7 +263,7 @@ func ontologyWriteOp(op string) bool {
 	case "create_chunk", "upsert_chunk",
 		"update_chunk", "delete_chunk", "move_chunk", "reorder_chunk",
 		"supersede_chunk", "import_md", "import_canvas", "delete_document", "set_path",
-		"set_remote", "sync", "add_tags", "remove_tags", "define_type", "set_asset", "restore_document",
+		"set_remote", "sync", "unbind", "add_tags", "remove_tags", "define_type", "set_asset", "restore_document",
 		"judge_fact", "classify", "mark_source":
 		return true
 	}
@@ -279,7 +279,7 @@ func documentReadOp(op string) bool {
 		"list_tags", "list_types", "get_asset", "export_md", "export_canvas", "history",
 		"get_version", "diff", "backlinks", "search", "related", "unlinked_mentions",
 		"diff_remote", "get_annotation", "annotation_inputs", "list_annotations", "list_deleted",
-		"list_releases", "get_release":
+		"list_releases", "get_release", "list_bindings", "get_binding":
 		return true
 	}
 	return false
