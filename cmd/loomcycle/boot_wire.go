@@ -137,6 +137,13 @@ func (b *boot) wireCredentials() {
 	}
 	credEngine := credential.NewEngine(storeIface, credSealer)
 	credentialDefTool.Engine = credEngine
+	// RFC ID part B: a credential placed for a user or an agent names one
+	// that exists in the tenant, checked at the placement.
+	credentialDefTool.Users = storeIface
+	credentialDefTool.Agents = func(ctx context.Context, tenantID, name string) bool {
+		_, ok := lookup.Agent(ctx, storeIface, cfg, tenantID, name)
+		return ok
+	}
 	cryptoTool.Engine = credEngine
 	// RFC EP P3 — crypto keys held in an external KMS. A Vault address is the
 	// key author's, so it is dialled through the SSRF guard (and must be on
