@@ -329,6 +329,7 @@ func TestAgent_DriftDetection(t *testing.T) {
 		"evaluation_scopes":        true, // F14 — Evaluation tool scope gate
 		"crypto_scopes":            true, // Crypto tool key-scope gate (authority, not hashed)
 		"restore_scopes":           true, // RFC HW restore grant (authority, not hashed)
+		"release_scopes":           true, // RFC IB document release grant (authority, not hashed)
 		"tool_modes":               true, // read-only tool grant, RFC GL (authority, not hashed)
 		"git_remote":               true, // RFC FB Git tool network grant (authority, not hashed)
 		"webhooks":                 true, // RFC HX D7 outbound webhook grant (authority, not hashed)

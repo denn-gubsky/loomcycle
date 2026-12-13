@@ -200,3 +200,24 @@ func TestPage_SendsFormsWithoutTheBrowsersSubmission(t *testing.T) {
 		}
 	}
 }
+
+// The policy names every feature it denies with an empty allowlist, and
+// no feature twice: a typo would leave a feature at its default.
+func TestPermissionsPolicy_DeniesEveryFeatureItNames(t *testing.T) {
+	seen := map[string]bool{}
+	for _, d := range strings.Split(PermissionsPolicy, ", ") {
+		name, list, ok := strings.Cut(d, "=")
+		if !ok || list != "()" || name == "" || strings.ContainsAny(name, " ;,") {
+			t.Errorf("directive %q is not feature=()", d)
+		}
+		if seen[name] {
+			t.Errorf("%s is named twice", name)
+		}
+		seen[name] = true
+	}
+	for _, must := range []string{"camera", "microphone", "geolocation", "clipboard-read", "clipboard-write", "payment", "display-capture"} {
+		if !seen[must] {
+			t.Errorf("the policy does not deny %s", must)
+		}
+	}
+}

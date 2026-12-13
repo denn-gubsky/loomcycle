@@ -5,9 +5,12 @@
 // document. Its source arrives from the surface's page by postMessage and is
 // loaded from a blob, so neither its document nor its module address holds
 // the page's frame capability. The policy allows no fetch, frame or form;
-// CSP does not govern WebRTC, DNS prefetch or the frame navigating itself,
-// so a component can still leak what it holds (its props, what the person
-// types into it), but it holds no capability or credential.
+// CSP does not govern WebRTC or DNS prefetch, so a component can still leak
+// what it holds (its props, what the person types into it), but it holds
+// no capability or credential, and no live data. After each load of its
+// frame the page sends a ping with a fresh nonce and loads the component
+// only once this host answers it: a document the frame navigated to cannot,
+// and the page then tears the frame down.
 //
 // The module exports (default, or as Component) a class with mount(el,
 // props, api), update(props) and unmount(); api.emit(name, value) sends an
@@ -86,7 +89,9 @@
     if (e.source !== window.parent) return;
     const m = e.data;
     if (!m || m.fluidComponent !== 1) return;
-    if (m.type === "load" && !started && typeof m.source === "string") {
+    if (m.type === "ping" && typeof m.nonce === "string") {
+      toParent({ type: "pong", nonce: m.nonce });
+    } else if (m.type === "load" && !started && typeof m.source === "string") {
       started = true;
       node = String(m.node || "");
       load(m.source, m.props);
@@ -101,5 +106,4 @@
   });
 
   if (window.ResizeObserver) new ResizeObserver(size).observe(document.documentElement);
-  toParent({ type: "hello" });
 })();

@@ -2005,7 +2005,11 @@
     const at = location.pathname.indexOf("/v1/workspaces/exposures/");
     return (at >= 0 ? location.pathname.slice(0, at) : "") + "/v1/fluid/component-host";
   })();
-  const frames = new Map(); // node id -> {frame, name, props, ready}
+  const frames = new Map(); // node id -> {frame, name, props, ready, verified, nonce, pingTimer, loads, loadAt}
+
+  // PONG_WAIT is how long a frame has, after it loads, to answer the page's
+  // ping before the page tears it down.
+  const PONG_WAIT = 5000;
   const emitBudget = { tokens: 10, at: Date.now() };
 
   const RESERVED = ["id", "type", "on", "children", "bind", "from"];
@@ -2027,7 +2031,8 @@
       frame.setAttribute("sandbox", "allow-scripts");
       frame.setAttribute("referrerpolicy", "no-referrer");
       frame.setAttribute("title", str(node.title || node.alt || node.type));
-      frames.set(node.id, { frame, name: componentType(node.type), props: null, ready: false, hellos: 0, helloAt: 0 });
+      frames.set(node.id, { frame, name: componentType(node.type), props: null, ready: false, verified: false, nonce: "", pingTimer: 0, loads: 0, loadAt: 0 });
+      frame.addEventListener("load", () => frameLoaded(node.id, frame));
       frame.src = COMPONENT_HOST;
       return frame;
     },
@@ -2041,6 +2046,48 @@
     },
   };
 
+  // frameLoaded runs on each load of a component's frame: its first, a
+  // reload when the frame moved in the page, or a navigation of the
+  // component's own making. The page says nothing more to the frame until
+  // it answers a ping with this load's nonce, which only the component
+  // host does: a document the frame navigated to never gets the
+  // component's props, design or updates, and is torn down.
+  //
+  // The ping detects a document that does not cooperate; it is no proof of
+  // origin. The page's frame-src 'self' holds the frame to this origin, so
+  // a document that echoes a ping is the component host itself or a page
+  // the agent's own workspace serves here. Either receives only what the
+  // component already holds: the props the agent wrote and the design's
+  // tokens, never live data (a component binds none) and never a
+  // capability.
+  function frameLoaded(id, frame) {
+    const c = frames.get(id);
+    if (!c || c.frame !== frame || !frame.contentWindow) return;
+    c.ready = false;
+    c.verified = false;
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    c.nonce = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    clearTimeout(c.pingTimer);
+    c.pingTimer = setTimeout(() => { if (frames.get(id) === c && !c.verified) tearDownComponent(id, c); }, PONG_WAIT);
+    frame.contentWindow.postMessage({ fluidComponent: 1, type: "ping", nonce: c.nonce }, "*");
+  }
+
+  // tearDownComponent ends a component frame that is no longer the
+  // component host's: the page forgets it, points it at an empty document
+  // and tells the person. A later render that draws the node again builds
+  // a new frame.
+  function tearDownComponent(id, c) {
+    frames.delete(id);
+    clearTimeout(c.pingTimer);
+    c.ready = false;
+    c.verified = false;
+    c.frame.classList.add("fl-component-gone");
+    c.frame.src = "about:blank";
+    if (els.get(id) === c.frame) els.delete(id);
+    toast("A part of this page stopped working and was removed.");
+  }
+
   async function loadComponent(id, c) {
     let source;
     try {
@@ -2051,7 +2098,7 @@
       toast("A part of this page could not be loaded.");
       return;
     }
-    if (frames.get(id) !== c || !c.frame.contentWindow) return;
+    if (frames.get(id) !== c || !c.verified || !c.frame.contentWindow) return;
     c.ready = true;
     c.frame.contentWindow.postMessage({ fluidComponent: 1, type: "load", node: id, source, props: JSON.parse(c.props || "{}") }, "*");
     const m = designMessage();
@@ -2062,18 +2109,20 @@
     const c = frames.get(id);
     if (!c) return;
     frames.delete(id);
+    clearTimeout(c.pingTimer);
     if (c.ready && c.frame.contentWindow) c.frame.contentWindow.postMessage({ fluidComponent: 1, type: "unmount" }, "*");
   }
 
-  // takeHello lets a frame ask for its component's file again only when it
-  // has plausibly reloaded (moved in the page): each hello costs a fetch of
-  // up to 512 KiB through the worker, and the component's own code can post
-  // one. At most one each two seconds, and twenty in a frame's life.
-  function takeHello(c) {
+  // takeLoad lets a frame have its component's file again only when it has
+  // plausibly reloaded (moved in the page): each load costs a fetch of up to
+  // 512 KiB through the worker, and the component's own code can make its
+  // frame load again. At most one each two seconds, and twenty in a frame's
+  // life.
+  function takeLoad(c) {
     const now = Date.now();
-    if (c.hellos >= 20 || (c.hellos > 0 && now - c.helloAt < 2000)) return false;
-    c.hellos += 1;
-    c.helloAt = now;
+    if (c.loads >= 20 || (c.loads > 0 && now - c.loadAt < 2000)) return false;
+    c.loads += 1;
+    c.loadAt = now;
     return true;
   }
 
@@ -2095,8 +2144,16 @@
     if (!c) return; // only a component's own frame is heard
     const m = e.data;
     if (!m || m.fluidComponent !== 1) return;
-    if (m.type === "hello") { if (takeHello(c)) { c.ready = false; loadComponent(id, c); } } // again after the frame reloads
-    else if (m.type === "size" && Number.isFinite(m.height)) c.frame.style.height = Math.min(Math.max(m.height, 16), 2000) + "px";
+    if (m.type === "pong") {
+      // The answer to this load's ping: the frame is the component host.
+      if (c.verified || typeof m.nonce !== "string" || m.nonce !== c.nonce) return;
+      c.verified = true;
+      clearTimeout(c.pingTimer);
+      if (takeLoad(c)) loadComponent(id, c);
+      return;
+    }
+    if (!c.verified) return; // nothing is taken from a frame before it answers
+    if (m.type === "size" && Number.isFinite(m.height)) c.frame.style.height = Math.min(Math.max(m.height, 16), 2000) + "px";
     else if (m.type === "emit" && typeof m.name === "string" && takeEmit()) {
       // The node is the frame's own, whatever the message says.
       const body = { node: id, name: m.name };

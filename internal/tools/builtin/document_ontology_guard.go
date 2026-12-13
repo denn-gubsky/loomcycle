@@ -278,7 +278,8 @@ func documentReadOp(op string) bool {
 		"get_edges", "get_edge", "list_statements", "describe_ontology", ontologySignalsOp, "measure", "effective_policy", "memberships", "place", "query_chunks",
 		"list_tags", "list_types", "get_asset", "export_md", "export_canvas", "history",
 		"get_version", "diff", "backlinks", "search", "related", "unlinked_mentions",
-		"diff_remote", "get_annotation", "annotation_inputs", "list_annotations", "list_deleted":
+		"diff_remote", "get_annotation", "annotation_inputs", "list_annotations", "list_deleted",
+		"list_releases", "get_release":
 		return true
 	}
 	return false
@@ -292,6 +293,8 @@ func ontologyGuardExemption(op string) string {
 		return "makes a new document; the reserved names are refused by reservedTargetRefusal"
 	case "copy_documents", "move_documents":
 		return "planCopy refuses the ontology as a member of the set and as a target name"
+	case "take_release", "delete_release":
+		return "writes the release tables beside the documents, never a chunk; releaseSet refuses the ontology's documents"
 	case "propose_entity", "import_scheme", "propose_subject":
 		return "files an inert proposal, which is what an agent may do to the ontology"
 	case "remember":

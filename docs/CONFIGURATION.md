@@ -4795,6 +4795,23 @@ storage:
 
 Restoring from a run needs the agent field `restore_scopes`: the scopes (`agent`, `user`, `tenant`) in which its runs may call Document `restore_document` and Memory `restore`. Unset or `["-*"]` grants none; an unknown value stops the load and AgentDef create/fork. A sub-agent holds only the scopes both it and its parent run hold. An in-run author cannot grant a scope it does not hold, and a team's own agents are held to the same rule. Not per-run overridable; not part of `content_sha256`. A run holding `Document` in `read` or `no_delete` mode, or `Memory` in `no_delete` mode (`tool_modes`), is refused that tool's restore whatever its `restore_scopes`. Off-run, the scope's owner, the tenant's operator and the admin restore without it.
 
+### Document releases (`storage.document_releases`)
+
+Document `take_release` records a set of documents as a named, immutable release (RFC IB; see the Document help for `take_release`). A release is the caller's record and is never pruned on its own, so these limits are what stops a scope filling with them: past one, a take is refused and nothing is written.
+
+```yaml
+storage:
+  document_releases:
+    max_documents: 1000      # documents one release records
+    max_bytes: 268435456     # bytes one release records (256 MiB), before bodies and images are shared
+    max_per_root: 100        # releases kept under one root path of a scope
+```
+
+- Unset means the value shown. Zero or a negative value stops the load.
+- `max_bytes` counts the rows, bodies, images and statements one release records. Bodies and images are stored once per scope however many releases hold them, so the space a second release of an unchanged set takes is its rows alone. Release bytes count against the scope's SQL Memory quota.
+
+Taking or deleting a release from a run needs the agent field `release_scopes`: the scopes (`agent`, `user`, `tenant`) in which its runs may call Document `take_release` and `delete_release`. The scope's write grant is not enough. Unset or `["-*"]` grants none; an unknown value stops the load and AgentDef create/fork. A sub-agent holds only the scopes both it and its parent run hold. An in-run author cannot grant a scope it does not hold, and a team's own agents are held to the same rule. Not per-run overridable; not part of `content_sha256`. A run holding `Document` in `read` mode is refused both, and in `no_delete` mode is refused `delete_release`. Off-run, a caller who may read every document of the set and write at its root path takes a release; the scope's owner, the tenant's operator and the admin delete one.
+
 ## 9n. Conversion workers (`conversion:`)
 
 File conversion is the one kind of work whose memory is set by what someone put in a file. One Office document at every extraction cap can take about 700 MiB. Inside the runtime's own process, a file that exhausts memory takes every run on the replica with it. `conversion.mode: local` moves every conversion into **conversion workers**: child processes of the same binary that the runtime starts, supervises and restarts (RFC GO).
