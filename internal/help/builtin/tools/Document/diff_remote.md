@@ -1,12 +1,18 @@
 ---
 name: Document/diff_remote
-description: "Document op=diff_remote — dry run: what a sync between a bound document and its peer copy would change, without writing anything."
+description: "Document op=diff_remote — dry run: what a sync between a bound document and its peer copy or git file would change, without writing anything."
 ---
 `diff_remote` compares a local document with the peer document it was bound to
 by `set_remote` and reports the differences, changing neither side. Use it
 before `sync` to decide on `pull` or `push`. Like `sync`, it needs a document
 source configured by the operator, and it compares only keyed chunks (chunks
 with a `natural_key`), matched by that key.
+
+For a document bound to a git file, or a folder bound to a directory
+(`under_path`), `diff_remote` reads the repository and answers what `sync` in
+the binding's direction (or `direction`) would answer, with `dry_run: true`,
+writing nothing on either side. It asks the binding's subject's rights as a
+sync does.
 
 ## Arguments
 

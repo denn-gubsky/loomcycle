@@ -10,6 +10,10 @@ contacted or changed.
 It asks the access-control verbs `sync` and `write` on the document. A run
 whose tool mode is `no_delete` may not call it.
 
+With `under_path` and no document it ends a folder's binding. The bindings
+the folder made for its documents stay; each is ended with `unbind` on the
+document.
+
 ## Arguments
 
 - `document_id` (or `id`), or `path` — the local document.

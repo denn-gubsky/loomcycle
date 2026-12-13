@@ -425,7 +425,7 @@ export interface RunFileImportSource {
   /** An http(s) link, at most 2048 bytes; a signature in its query is masked. */
   url?: string;
   /** Default `other`; a reimport keeps the stored kind when it is left out. */
-  kind?: "sharepoint" | "email" | "attachment" | "web" | "skybits" | "other";
+  kind?: "sharepoint" | "email" | "attachment" | "web" | "skybits" | "git" | "other";
   /** One line, at most 300 characters. */
   title?: string;
   /** The source's own name for this version, e.g. `doc:r12`; at most 64
@@ -5625,9 +5625,12 @@ export type DocumentToolInput = {
    *  diff_remote: pull (default) | push. set_remote: the binding's direction,
    *  pull (default) | push | both (RFC IC). */
   direction?: "out" | "in" | "both" | "up" | "down" | "pull" | "push";
-  /** set_remote: the document_sources name to bind to. */
+  /** set_remote: the document_sources name to bind to: a peer loomcycle, or
+   *  a git repository (kind git, RFC IC P2). */
   source?: string;
-  /** set_remote: the remote document's path (or id) on the source. */
+  /** set_remote: on a peer, the remote document's path (or id) there; on a git
+   *  source, `<branch>:<path>` of a file in its repository (with `under_path`
+   *  and no document, `<branch>:<directory>`). */
   remote_ref?: string;
   /** set_remote: what a sync in both directions does with a part both sides
    *  changed: local (default) | remote | hold (RFC IC). */
@@ -5701,7 +5704,9 @@ export type DocumentToolInput = {
    *  at/under this Path-tree path. search / related: return only chunks of
    *  documents named at or under it — applied inside every retrieval leg before
    *  its limit, so the best matches come from that part of the tree.
-   *  list_statements: relations with either end in a document named there. */
+   *  list_statements: relations with either end in a document named there.
+   *  set_remote / sync / diff_remote / get_binding / unbind with no document:
+   *  a folder bound to a git directory (RFC IC P2). */
   under_path?: string;
   /** query_documents: only documents whose title contains this text, ignoring
    *  case (on a SQLite store only for A-Z; the exact text always matches);

@@ -20,7 +20,9 @@ A document bound before bindings had their own record (its root still carries
 ## Returns
 
 `{bindings: [{document_id, source, remote_ref, kind, direction, conflict_rule,
-auto, tenant_id, subject, state, ...}], truncated}`.
+auto, tenant_id, subject, state, ...}], folders: [{under_path, folder: true,
+source, remote_ref, ...}], truncated}`. `folders` holds the folder bindings at or
+under `under_path` whose folder the caller may read.
 
 ## Examples
 

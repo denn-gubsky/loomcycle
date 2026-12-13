@@ -1,9 +1,11 @@
 ---
 name: Document/set_remote
-description: "Document op=set_remote — bind a local document to a document on a peer loomcycle server that the operator configured as a document source."
+description: "Document op=set_remote — bind a local document to a document on a peer loomcycle or to a file in a git repository, or a folder to a repository directory, through a document source the operator configured."
 ---
 `set_remote` connects one of your documents to a document on another loomcycle
-server, so that `diff_remote` and `sync` can compare and copy between them.
+server, or to a file in a git repository, so that `diff_remote` and `sync` can
+compare and copy between them. A folder can be bound to a directory of a git
+repository (below).
 **It only works with a document source the operator has configured** — you
 name that source; you cannot point at an arbitrary URL. If no source is
 configured, federation is not available on this server.
@@ -21,10 +23,14 @@ next sync. Binding asks the access-control verb `sync` on the document beside
 ## Arguments
 
 - `source` (required) — the configured document source's name, e.g.
-  `hq-docs`.
-- `remote_ref` (required) — the document's Path-tree path ON THE PEER, e.g.
-  `/docs/runbook`. It must be a path starting with `/`; a document id is not
-  resolved on the peer.
+  `hq-docs`. Its `kind` decides what `remote_ref` names: `loomcycle` (a peer)
+  or `git` (a repository).
+- `remote_ref` (required) — for a peer, the document's Path-tree path ON THE
+  PEER, e.g. `/docs/runbook`; it must start with `/`, and a document id is not
+  resolved on the peer. For a git source, `<branch>:<path>` of a file in the
+  source's repository, e.g. `main:docs/runbook.md` (the form
+  `<repository>#<branch>:<path>` is taken when the repository is the
+  source's own). The path is relative, with no `.`, `..` or `.git` segment.
 - `document_id` (or `id`), or `path` — one is required: the LOCAL document, by
   its id or its path. Passing both `id` and `document_id` with different values
   is refused.
@@ -39,9 +45,20 @@ next sync. Binding asks the access-control verb `sync` on the document beside
 - `auto` — `true` lets the binding sync on its own when a trigger fires;
   default `false`.
 
+## A folder and a git directory
+
+With `under_path` and no document, `set_remote` binds a Path folder to a
+directory of a git source's repository: `remote_ref` is `<branch>:<directory>`
+(`main:` for the repository's top). Each document named under the folder is
+bound to the file its name gives (`/kb/handbook/ops/oncall` under
+`/kb/handbook` bound to `main:docs` is `docs/ops/oncall.md`) by a binding of its
+own, made by the folder's first sync with the folder's identity. Binding a
+folder asks `sync` and `write` on the folder. Only a git source binds a folder.
+
 ## Returns
 
-`{document_id, source, remote_ref, bound: true}`. `get_binding` shows the
+`{document_id, source, remote_ref, bound: true}`; for a folder,
+`{under_path, source, remote_ref, bound: true}`. `get_binding` shows the
 whole binding. A document bound before bindings had their own record carries
 `_remote` in its root chunk's fields; `set_remote`, `sync` and `unbind` move it
 to the binding and remove the field.
@@ -54,6 +71,8 @@ to the binding and remove the field.
 - `set_remote: missing required field: document_id (or id, or path)` — name the
   local document.
 - `set_remote: no such path: ...` — the local path is not in this scope.
+- `set_remote: remote_ref must be <branch>:<path> ...` — a git source's
+  reference names a branch and a file (or, for a folder, a directory).
 
 ## Examples
 
@@ -65,6 +84,22 @@ Bind a local runbook to the same runbook on a peer:
 
 ```json result
 {"document_id": "b4407b522dc11495d3de371311db17f0", "source": "hq-docs", "remote_ref": "/docs/runbook", "bound": true}
+```
+
+Bind a document to a file on the `docs` branch of a git source:
+
+```json
+{"op": "set_remote", "path": "/docs/runbook", "source": "handbook-repo", "remote_ref": "docs:runbook.md", "direction": "push"}
+```
+
+Bind a folder to a repository directory:
+
+```json
+{"op": "set_remote", "under_path": "/kb/handbook", "source": "handbook-repo", "remote_ref": "docs:handbook"}
+```
+
+```json result
+{"under_path": "/kb/handbook", "source": "handbook-repo", "remote_ref": "docs:handbook", "bound": true}
 ```
 
 The same, naming the local document by id:
