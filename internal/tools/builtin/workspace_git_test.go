@@ -369,6 +369,37 @@ func TestWorkspaceGit_TheForgesWordsNeverReachTheResult(t *testing.T) {
 	}
 }
 
+// Gitea and Forgejo advertise push-options; go-git then asks for it and
+// sends an empty push-options section. The push goes through, and the
+// forge's branch moves.
+func TestWorkspaceGit_PushesToAForgeThatAdvertisesPushOptions(t *testing.T) {
+	forge := newWSForge(t)
+	cmd := exec.Command("git", "config", "receive.advertisePushOptions", "true")
+	cmd.Dir = forge.bare
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null")
+	if b, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git config: %v\n%s", err, b)
+	}
+	f := newWSGitFixture(t, forge)
+	f.tool.GitPushHosts = f.tool.GitSource.Hosts
+	ctx := withPushGrant(f.runCtx(t, "alice", "", gitWritePol()))
+	f.mustOK(t, ctx, gitOpenInput(forge, nil))
+	gitWSCommit(t, gitWSDir(t, f, ctx, "app"))
+	res := f.call(t, ctx, `{"op":"git_push","name":"app"}`)
+	var out struct {
+		Updated []string `json:"updated"`
+	}
+	if res.IsError || json.Unmarshal([]byte(res.Text), &out) != nil || len(out.Updated) != 1 {
+		t.Fatalf("push to a forge advertising push-options answered %s", res.Text)
+	}
+	show := exec.Command("git", "rev-parse", "--verify", out.Updated[0])
+	show.Dir = forge.bare
+	show.Env = cmd.Env
+	if b, err := show.CombinedOutput(); err != nil {
+		t.Fatalf("the forge has no %s after the push: %v\n%s", out.Updated[0], err, b)
+	}
+}
+
 // The network ops are a git workspace's own: refused on a general one.
 func TestWorkspaceGit_NetworkOpsRefuseAGeneralWorkspace(t *testing.T) {
 	forge := newWSForge(t)
