@@ -59,6 +59,10 @@ type Workspace struct {
 	// GitAuthorName and GitAuthorEmail sign a git workspace's git_commit
 	// (LOOMCYCLE_GIT_AUTHOR_NAME / _EMAIL); empty: the agent's name.
 	GitAuthorName, GitAuthorEmail string
+	// GitAuthor is the operator's git.author policy (RFC ID part A), the
+	// Git tool's: in mode user git_commit names the person as author and
+	// GitAuthorName / GitAuthorEmail as committer. Nil commits as before.
+	GitAuthor *GitAuthor
 	// Link is workspace.link, resolved (RFC HL P2): whether a workspace may
 	// declare channels, and how many. Off unless enabled.
 	Link config.WorkspaceLinkConfig

@@ -12,6 +12,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/gitsource"
+	"github.com/denn-gubsky/loomcycle/internal/gitsource/gitrepo"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/workspace"
@@ -323,15 +324,25 @@ func (w *Workspace) gitLocal(ctx context.Context, row store.WorkspaceRow, in wor
 		return workspaceRefusal("not_granted", in.Op+" changes the repository: it needs the owner's workspace write grant")
 	}
 	a := workspace.GitLocalArgs{Mirror: row.Git.Mirror, URL: row.Git.URL, Branch: row.Git.Branch, Op: strings.TrimPrefix(in.Op, "git_")}
+	req := dispatch.Request{Op: workspace.OpGitLocal, MaxOutput: 2 * gitDiffMaxBytes}
+	person := false
 	switch in.Op {
 	case "git_diff":
 		a.Path, a.Staged, a.Rev, a.MaxBytes = in.Path, in.Staged, in.Rev, gitDiffMaxBytes
 	case "git_log":
 		a.Rev, a.Max = in.Rev, gitLogMax(in.Max)
 	case "git_commit":
-		sig := commitSignature(ctx, w.GitAuthorName, w.GitAuthorEmail)
+		var author, committer gitrepo.Signature
+		author, committer, person = w.GitAuthor.identity(ctx, w.GitAuthorName, w.GitAuthorEmail)
 		a.Message, a.Paths, a.All = withRunTrailer(in.Message, tools.RunID(ctx)), in.Paths, in.All
-		a.AuthorName, a.AuthorEmail, a.When = sig.Name, sig.Email, sig.When.Unix()
+		a.AuthorName, a.AuthorEmail, a.When = author.Name, author.Email, author.When.Unix()
+		if person {
+			// An older worker drops the committer and would write the
+			// person as both: the dispatcher refuses it before sending.
+			a.Message = withAgentTrailer(a.Message, commitAgent(ctx))
+			a.CommitterName, a.CommitterEmail = committer.Name, committer.Email
+			req.MinProtocol = workspace.CommitterProtocolVersion
+		}
 	case "git_branch":
 		a.Create, a.From = in.Create, in.From
 	case "git_checkout":
@@ -347,8 +358,14 @@ func (w *Workspace) gitLocal(ctx context.Context, row store.WorkspaceRow, in wor
 	if err != nil {
 		return workspaceRefusal("failed", "could not encode the op")
 	}
-	res, err := w.Manager.Do(ctx, row, dispatch.Request{Op: workspace.OpGitLocal, Args: b, MaxOutput: 2 * gitDiffMaxBytes})
+	req.Args = b
+	res, err := w.Manager.Do(ctx, row, req)
 	if err != nil {
+		var oe *dispatch.OpError
+		if person && errors.As(err, &oe) && oe.Class == workspace.ClassProtocolTooOld {
+			return workspaceRefusal(oe.Class, fmt.Sprintf("git.author mode user records the person as author and the operator as committer, "+
+				"and the worker holding %q is too old to keep them apart (%s); nothing was committed: upgrade the worker to this release", row.Name, oe.Detail))
+		}
 		return workspaceError(err, row.Name)
 	}
 	return tools.Result{Text: string(res.Output)}

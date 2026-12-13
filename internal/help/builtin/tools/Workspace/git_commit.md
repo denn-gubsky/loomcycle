@@ -6,7 +6,11 @@ description: "Workspace op=git_commit — commit a git workspace's changes, sign
 with `paths`, or every modified and deleted tracked file with `all`. The
 author is the operator's (`LOOMCYCLE_GIT_AUTHOR_NAME`) or your agent's
 name, never one you choose, and a `Loomcycle-Run:` line naming your run
-is added to the message. You may also commit with git in `exec`. Push with
+is added to the message. When the operator sets `git.author.mode: user`
+and your run acts for a person, the author is that person and the
+operator's identity is the committer, with a `Loomcycle-Agent:` line
+naming your agent. A commit made by git in `exec` is whatever that
+session configured. You may also commit with git in `exec`. Push with
 `git_push`.
 
 ## Arguments
@@ -26,6 +30,10 @@ is added to the message. You may also commit with git in `exec`. Push with
 - `nothing_to_commit` — nothing is staged.
 - `invalid_argument` — an empty message, or a path outside the workspace.
 - `unsupported_repository_feature` — as for `git_status`.
+- `worker_protocol_too_old` — under `git.author.mode: user`, the worker
+  holding the workspace is too old to record the person as author and the
+  operator as committer apart; nothing was committed. The operator upgrades
+  the worker.
 
 ## Examples
 

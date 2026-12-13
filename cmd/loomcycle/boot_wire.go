@@ -128,6 +128,11 @@ func (b *boot) wireCredentials() {
 	documentTool := b.documentTool
 	storeIface := b.storeIface
 
+	// RFC ID part A: git.author mode user reads the person's display name
+	// and verified addresses from the store. The Workspace tool holds the
+	// same policy.
+	gitTool.Author.Directory = storeIface
+
 	// RFC AR — build the credential Sealer (per-tenant AES-GCM under the master
 	// KEK) + Engine now that the store exists. A malformed LOOMCYCLE_SECRET_KEY
 	// is fatal (fail-closed); an empty key leaves the inline backend disabled.

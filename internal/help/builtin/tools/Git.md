@@ -55,7 +55,11 @@ repository needs a read-write volume.
 | `submodule_update` | fetch one submodule at its recorded commit | `submodule` (a name from submodule_list), `credential` |
 
 Commits are made under the identity the operator configured, and each carries
-a `Loomcycle-Run:` trailer naming the run, so a reviewer can trace it.
+a `Loomcycle-Run:` trailer naming the run, so a reviewer can trace it. When
+the operator sets `git.author.mode: user`, a commit made for the person your
+run acts for names that person as its author, the configured identity stays
+the committer, and the message also gets a `Loomcycle-Agent:` trailer naming
+your agent. A tag's tagger is always the configured identity.
 
 To sign a commit or an annotated tag, pass `sign_key`: the name of an
 `ed25519` crypto key your crypto_scopes reach (`sign_key_scope` picks the
