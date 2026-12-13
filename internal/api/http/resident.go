@@ -686,7 +686,9 @@ func (s *Server) openResidentChild(ctx context.Context, name, prompt, defID stri
 	// The parent's end closes the child but does not wait for it, so the tree
 	// it works in is held until its goroutine has returned.
 	releaseTree := s.holdRunTree(parent.RootRunID)
-	go func() {
+	// Counted in s.detached, so a store owner that waits for detached runs
+	// (WaitDetached) also waits for this one's last writes.
+	s.goDetached(func() {
 		defer func() {
 			if r := recover(); r != nil {
 				slog.Error("resident child panicked", "run_id", prep.RunID, "panic", r)
@@ -718,7 +720,7 @@ func (s *Server) openResidentChild(ctx context.Context, name, prompt, defID stri
 		}
 		rc.noteCancelled(context.Cause(prep.SteerCtx))
 		rc.markDone(st, capped)
-	}()
+	})
 
 	out, state, aerr := rc.awaitTurn(ctx, turnDone, time.Duration(timeoutMs)*time.Millisecond, true)
 	out, aerr = s.residentHandBack(ctx, rc.runID, rc.agentName, rc.ending(), out, state, aerr)

@@ -27,7 +27,6 @@ var exemptRawGo = map[string]rawGo{
 	"internal/scheduler/scheduler.go":               {1, "fireOne recovers and parks the schedule"},
 	"internal/scheduler/tracked.go":                 {1, "runOnceRecovered recovers the run"},
 	"internal/api/http/resume.go":                   {1, "the resumed run's goroutine has a panic-safe teardown"},
-	"internal/api/http/resident.go":                 {1, "the resident child recovers"},
 	"internal/api/http/detached_run.go":             {1, "the detached loop has a panic-safe teardown"},
 	"internal/tools/builtin/document_index_text.go": {1, "the reindex pass recovers"},
 
