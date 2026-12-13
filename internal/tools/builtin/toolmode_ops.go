@@ -68,6 +68,8 @@ var documentOpModes = map[string]opRead{
 	"take_release":          writeOp,
 	"list_releases":         readOp,
 	"get_release":           readOp,
+	"release_snapshot":      readOp,
+	"release_diff":          readOp,
 	"delete_release":        writeOp,
 	"find_duplicates":       {read: true, writes: func(in docInput) bool { return in.Propose }},
 	"mark_source":           writeOp,
