@@ -34,6 +34,7 @@ import (
 	"log/slog"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -57,7 +58,17 @@ type clientDefInput struct {
 	Description   string                   `json:"description,omitempty"`
 	Tenant        *string                  `json:"tenant,omitempty"`
 	ContentSHA256 string                   `json:"content_sha256,omitempty"`
+	// Overlap is rotate_secret's: how long the secrets it replaces keep
+	// working (a Go duration or whole days, default 24h, at most 30d; 0 ends
+	// them at once).
+	Overlap string `json:"overlap,omitempty"`
 }
+
+// Rotation overlap bounds (RFC ID part C).
+const (
+	defaultClientSecretOverlap = 24 * time.Hour
+	maxClientSecretOverlap     = 30 * 24 * time.Hour
+)
 
 // clientDefCaller is who is asking: an admin (every tenant), or a tenant
 // operator confined to its own tenant.
@@ -141,10 +152,12 @@ func (s *Server) ClientDef(ctx context.Context, raw json.RawMessage) (connector.
 		return s.clientDefRetire(ctx, caller, in)
 	case "verify":
 		return s.clientDefVerify(ctx, caller, in)
+	case "rotate_secret":
+		return s.clientDefRotateSecret(ctx, caller, in)
 	case "":
 		return clientDefErr("missing required field: op"), nil
 	}
-	return clientDefErr(fmt.Sprintf("unknown op %q (must be one of: create, update, get, list, retire, verify)", in.Op)), nil
+	return clientDefErr(fmt.Sprintf("unknown op %q (must be one of: create, update, get, list, retire, verify, rotate_secret)", in.Op)), nil
 }
 
 // clientDefNotFound is the one answer for a client that does not exist and
@@ -233,7 +246,114 @@ func (s *Server) clientDefWrite(ctx context.Context, caller clientDefCaller, in 
 	}
 	s.recordAuthEvent(audit.Event{Action: action, ActorTenant: caller.tenant, ActorSubject: caller.subject,
 		TargetTenant: tenant, TargetName: in.Name, TargetDefID: row.DefID, AuthClient: in.Name, AuthRedirectURIs: cl.RedirectURIs})
-	return clientDefOK(clientDefView(row, cl), -1)
+	view := clientDefView(row, cl)
+	secret, err := s.clientDefSecretsFollowKind(ctx, caller, in.Name, cl.Confidential)
+	if err != nil {
+		// The definition is written; a confidential client with no secret
+		// signs nobody in, so this fails closed. rotate_secret mends it.
+		slog.Error("clientdef: setting a client's secret failed", "client", in.Name, "err", err)
+		return clientDefErr(fmt.Sprintf("%s: the client was saved but its secret was not; run rotate_secret to give it one", op)), nil
+	}
+	if secret != "" {
+		// Shown this once: only its hash is kept.
+		view["client_secret"] = secret
+	}
+	return clientDefOK(view, -1)
+}
+
+// clientDefSecretsFollowKind keeps a client's secrets in step with its kind
+// after a write: a public client has none, and a confidential one without a
+// live secret gets one, returned here and never again. A confidential client
+// that already has a secret keeps it.
+func (s *Server) clientDefSecretsFollowKind(ctx context.Context, caller clientDefCaller, name string, confidential bool) (string, error) {
+	now := time.Now().UTC()
+	if !confidential {
+		_, err := s.store.ClientSecretsExpire(ctx, name, now)
+		return "", err
+	}
+	live, err := s.store.ClientSecretsLive(ctx, name, now)
+	if err != nil || len(live) > 0 {
+		return "", err
+	}
+	secret, hash, err := newClientSecret()
+	if err != nil {
+		return "", err
+	}
+	if err := s.store.ClientSecretRotate(ctx, store.ClientSecretRow{ClientID: name, SecretHash: hash, CreatedAt: now,
+		CreatedBy: caller.subject}, now); err != nil {
+		return "", err
+	}
+	return secret, nil
+}
+
+// clientDefRotateSecret gives a confidential client a new secret, shown once,
+// and keeps the ones it replaces working until the overlap ends, so the app
+// can move over without a gap.
+func (s *Server) clientDefRotateSecret(ctx context.Context, caller clientDefCaller, in clientDefInput) (connector.ToolResult, error) {
+	if in.Name == "" {
+		return clientDefErr("rotate_secret: name is required"), nil
+	}
+	if _, ok := s.cfg().ResolvedAuth.Client(in.Name); ok {
+		return clientDefErr(fmt.Sprintf("rotate_secret: %q is declared in the server's config; its secret comes from secret_env", in.Name)), nil
+	}
+	overlap, err := parseClientSecretOverlap(in.Overlap)
+	if err != nil {
+		return clientDefErr("rotate_secret: " + err.Error()), nil
+	}
+	row, err := s.store.ClientDefGetActive(ctx, in.Name)
+	if isNotFound(err) || err == nil && !caller.sees(row.TenantID) {
+		return clientDefNotFound("rotate_secret", in.Name), nil
+	}
+	if err != nil {
+		return connector.ToolResult{}, err
+	}
+	if !caller.alters(row.TenantID) {
+		return clientDefErr(fmt.Sprintf("rotate_secret: client %q serves every tenant; only an admin may change it", in.Name)), nil
+	}
+	if !decodeClientDef(row).Confidential {
+		return clientDefErr(fmt.Sprintf("rotate_secret: client %q is public and has no secret", in.Name)), nil
+	}
+	secret, hash, err := newClientSecret()
+	if err != nil {
+		return connector.ToolResult{}, err
+	}
+	now := time.Now().UTC()
+	oldEnd := now.Add(overlap)
+	if err := s.store.ClientSecretRotate(ctx, store.ClientSecretRow{ClientID: in.Name, SecretHash: hash, CreatedAt: now,
+		CreatedBy: caller.subject}, oldEnd); err != nil {
+		return connector.ToolResult{}, err
+	}
+	s.recordAuthEvent(audit.Event{Action: "client_def_secret_rotated", ActorTenant: caller.tenant, ActorSubject: caller.subject,
+		TargetTenant: row.TenantID, TargetName: in.Name, TargetDefID: row.DefID, AuthClient: in.Name,
+		AuthReason: "overlap=" + overlap.String()})
+	return clientDefOK(map[string]any{"name": in.Name, "client_secret": secret,
+		"previous_secret_expires_at": oldEnd.Format(time.RFC3339Nano)}, -1)
+}
+
+// parseClientSecretOverlap reads rotate_secret's overlap: a Go duration or
+// whole days ("7d"), 0 to 30 days, default 24h.
+func parseClientSecretOverlap(v string) (time.Duration, error) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return defaultClientSecretOverlap, nil
+	}
+	var d time.Duration
+	if days, ok := strings.CutSuffix(v, "d"); ok {
+		n, err := strconv.Atoi(days)
+		if err != nil {
+			return 0, fmt.Errorf("overlap %q is not a duration (e.g. 24h or 7d)", v)
+		}
+		d = time.Duration(n) * 24 * time.Hour
+	} else {
+		var err error
+		if d, err = time.ParseDuration(v); err != nil {
+			return 0, fmt.Errorf("overlap %q is not a duration (e.g. 24h or 7d)", v)
+		}
+	}
+	if d < 0 || d > maxClientSecretOverlap {
+		return 0, fmt.Errorf("overlap must be between 0 and %s", maxClientSecretOverlap)
+	}
+	return d, nil
 }
 
 func (s *Server) clientDefGet(ctx context.Context, caller clientDefCaller, in clientDefInput) (connector.ToolResult, error) {
@@ -318,6 +438,9 @@ func (s *Server) clientDefRetire(ctx context.Context, caller clientDefCaller, in
 	now := time.Now().UTC()
 	if _, err := s.store.ClientDefRetire(ctx, in.Name, now); err != nil {
 		return connector.ToolResult{}, err
+	}
+	if _, err := s.store.ClientSecretsExpire(ctx, in.Name, now); err != nil {
+		slog.Error("clientdef: ending a retired client's secrets failed", "client", in.Name, "err", err)
 	}
 	s.endClientSignIns(ctx, in.Name, now)
 	s.recordAuthEvent(audit.Event{Action: "client_def_retired", ActorTenant: caller.tenant, ActorSubject: caller.subject,
