@@ -10,8 +10,9 @@ import (
 	"strings"
 )
 
-// applyEnvToolLimits reads the payload caps of the tools and the run
-// ingest, refusing a cap that does not parse where a default would widen it.
+// applyEnvToolLimits reads the payload caps of the tools, the sub-agent depth
+// limit and the run ingest, refusing a cap that does not parse where a default
+// would widen it.
 func applyEnvToolLimits(cfg *Config) error {
 	// Run-ingest body cap (RFC AT). Default 16 MiB so a request can carry an
 	// inline base64 image; a positive override tunes it, a non-positive value
@@ -85,6 +86,17 @@ func applyEnvToolLimits(cfg *Config) error {
 		if n > 0 {
 			cfg.Env.ExtractConcurrency = n
 		}
+	}
+	// The sub-agent depth limit. Refused rather than defaulted when it does
+	// not parse or is out of range: a limit the operator meant to lower, read
+	// as the default, would let chains run deeper than allowed.
+	cfg.Env.MaxAgentDepth = MaxAgentDepthDefault
+	if v := strings.TrimSpace(os.Getenv("LOOMCYCLE_MAX_AGENT_DEPTH")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > MaxAgentDepthBound {
+			return fmt.Errorf("LOOMCYCLE_MAX_AGENT_DEPTH: %q is not a whole number from 1 to %d", v, MaxAgentDepthBound)
+		}
+		cfg.Env.MaxAgentDepth = n
 	}
 	cfg.Env.KMSVaultAllowHTTP = os.Getenv("LOOMCYCLE_KMS_VAULT_ALLOW_HTTP") == "1"
 	return nil

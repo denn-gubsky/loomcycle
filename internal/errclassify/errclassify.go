@@ -26,6 +26,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/resolve"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
+	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -109,6 +110,10 @@ func byRefusalCode(code string) (tools.ErrorInfo, bool) {
 		return categoryOf(runner.ErrAgentNotAllowed)
 	case "override_not_allowed":
 		return categoryOf(runner.ErrOverrideNotAllowed)
+	case "agent_spawn_refused":
+		return permission(
+			"This agent's definition does not allow it to start that agent (its spawn list). Retrying will not help; start an agent the list allows, or do the work in this agent.",
+		), true
 	case "retention_none_unsupported":
 		return categoryOf(runner.ErrRetentionUnsupported)
 	case "run_not_configured":
@@ -201,6 +206,12 @@ func categoryOf(err error) (tools.ErrorInfo, bool) {
 			nil,
 		), true
 
+	case errors.Is(err, store.ErrChannelBusy):
+		return transient(
+			"A write on this channel is still committing, so the read could not run yet. Nothing was read and no cursor moved; read again.",
+			nil,
+		), true
+
 	case errors.Is(err, context.DeadlineExceeded):
 		return transient(
 			"The operation exceeded its time budget before completing. Retrying may succeed, particularly with a smaller request.",
@@ -270,6 +281,29 @@ func categoryOf(err error) (tools.ErrorInfo, bool) {
 	case errors.Is(err, providers.ErrAuthUnavailable):
 		return business(
 			"The model provider authenticates with this server's AWS credentials, and none could be obtained. Retrying will not help; an operator must configure AWS credentials for this server.",
+		), true
+
+	// A deployment fault, not the caller's: another deployment on the same
+	// Postgres cluster created this scope's role first, and nothing the caller
+	// sends or waits for changes that.
+	case errors.Is(err, sqlmem.ErrScopeRoleNotOwned):
+		return business(
+			"This scope's SQL Memory database role belongs to another deployment on the same Postgres cluster, so its SQL Memory and documents cannot be used here. Retrying will not help; an operator must give this deployment its own Postgres cluster.",
+		), true
+
+	// Deployment faults too: a scope the name migration skipped, and a server
+	// that kept running through a rename. Only an operator can resolve either.
+	case errors.Is(err, sqlmem.ErrScopeNotMigrated):
+		return business(
+			"This scope's SQL Memory was not moved to this deployment's new database names, so it cannot be used until an operator resolves it. Retrying will not help.",
+		), true
+	case errors.Is(err, sqlmem.ErrVersionTooOld):
+		return business(
+			"This server's loomcycle version is older than the one its SQL Memory database requires, so SQL Memory is unavailable. Retrying will not help; an operator must run a newer version.",
+		), true
+	case errors.Is(err, sqlmem.ErrNamesChanged):
+		return business(
+			"This server's SQL Memory names changed while it was running, so SQL Memory is unavailable until an operator restarts the server. Retrying will not help.",
 		), true
 
 	// --- permission: caller lacks authority it could be granted ---
@@ -378,6 +412,14 @@ func transient(desc string, after *time.Duration) tools.ErrorInfo {
 func business(desc string) tools.ErrorInfo {
 	return tools.ErrorInfo{
 		Category:    tools.CategoryBusiness,
+		Retryable:   false,
+		Description: desc,
+	}
+}
+
+func permission(desc string) tools.ErrorInfo {
+	return tools.ErrorInfo{
+		Category:    tools.CategoryPermission,
 		Retryable:   false,
 		Description: desc,
 	}

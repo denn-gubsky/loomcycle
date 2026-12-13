@@ -65,7 +65,7 @@ var (
 	// defFamilies are the definition families a rule may name under `def:`.
 	// `acl` and `group` are the RFC EY families themselves, so authoring an
 	// ACL is an ACL decision like any other.
-	defFamilies = []string{"agent", "skill", "team", "mcpserver", "schedule", "webhook", "volume", "a2a", "a2aserver", "hook", "credential", "memorybackend", "documentsource", "acl", "group", "client", "egressroute"}
+	defFamilies = []string{"agent", "skill", "team", "mcpserver", "schedule", "webhook", "volume", "a2a", "a2aserver", "hook", "credential", "memorybackend", "documentsource", "acl", "group", "client", "egressroute", "outboundwebhook", "design"}
 )
 
 // catalog is the closed set (RFC EY §3.3, owner decision D8: every primitive
@@ -98,7 +98,10 @@ var catalog = []TypeSpec{
 	globType("channel", "publish", "subscribe", "ack", "await", "broadcast", "manage"),
 	scopedType("def", '/', defFamilies, "author", "retire", "read", "manage"),
 	globType("team", "run", "read", "cancel", "author"),
-	scopedType("credential", ':', credentialScopes, "use", "manage"),
+	// place stores a credential in a named user's or agent's scope from the
+	// operator plane (RFC ID part B): held by grant, never implied by manage,
+	// and in no member baseline (manage there covers the caller's own only).
+	scopedType("credential", ':', credentialScopes, "use", "manage", "place"),
 	enumType("crypto", cryptoScopes, "use", "manage"),
 	globType("model", "use"),
 	globType("tier", "use"),

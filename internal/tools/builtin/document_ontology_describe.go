@@ -472,7 +472,7 @@ func (d *Document) describeInstanceSubjects(ctx context.Context, key sqlmem.Scop
 	ph, args := inPlaceholders(keys)
 	res, err := d.query(ctx, key,
 		`SELECT m.natural_key, m.chunk_id, c.document_id FROM chunk_memory_meta m
-		   JOIN chunks c ON c.id = m.chunk_id
+		   JOIN chunks c ON c.deleted_at IS NULL AND c.id = m.chunk_id
 		  WHERE m.natural_key IN (`+ph+`)`, args...)
 	if err != nil {
 		unreadable()

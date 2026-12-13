@@ -24,10 +24,12 @@ import LibraryView from "./pages/LibraryView";
 import IntegrationsView from "./pages/IntegrationsView";
 import VolumesView from "./pages/VolumesView";
 import PathTreeView from "./pages/PathTreeView";
+import DeletedDocumentsView from "./pages/DeletedDocumentsView";
 import DocumentsView from "./pages/DocumentsView";
 import ChannelsView from "./pages/ChannelsView";
 import SchedulesView from "./pages/SchedulesView";
 import TeamsView from "./pages/TeamsView";
+import DesignsView from "./pages/DesignsView";
 import SectionPage, { SECTION_IDS, SettingsRedirect } from "./pages/SectionPages";
 import MyCredentialsView from "./pages/MyCredentialsView";
 import Layout from "./components/Layout";
@@ -85,6 +87,7 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
             <Route path="my-credentials" element={<MyCredentialsView />} />
             <Route path="account" element={<AccountView />} />
             <Route path="teams" element={<TeamsView />} />
+            <Route path="designs" element={<DesignsView />} />
             <Route path="agents" element={<AgentsView />} />
             <Route path="agents/:agentId" element={<AgentIdRedirect />} />
             <Route path="library" element={<LibraryView />}>
@@ -102,6 +105,9 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
             {/* The Path tree is shown as Documents; /paths is its old address. */}
             <Route path="documents" element={<PathTreeView />} />
             <Route path="paths" element={<Navigate to="/documents" replace />} />
+            {/* RFC HW: what deletes still keep. A static segment, so it is matched
+                before documents/:documentId. */}
+            <Route path="documents/deleted" element={<DeletedDocumentsView />} />
             <Route path="documents/:documentId" element={<DocumentsView />} />
             <Route path="review" element={<ReviewView />} />
             <Route path="channels" element={<ChannelsView />} />

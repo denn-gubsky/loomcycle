@@ -458,7 +458,7 @@ func (d *Document) writeInstanceStatements(ctx context.Context, key sqlmem.Scope
 func (d *Document) orphanedInstanceSubjects(ctx context.Context, key sqlmem.ScopeKey, current map[string]bool) []string {
 	res, err := d.query(ctx, key,
 		`SELECT coalesce(m.natural_key, ''), doc.title FROM document_tags t
-		   JOIN documents doc ON doc.id = t.document_id
+		   JOIN documents doc ON doc.deleted_at IS NULL AND doc.id = t.document_id
 		   LEFT JOIN chunk_memory_meta m ON m.chunk_id = doc.root_chunk_id
 		  WHERE t.tag = ?`, instanceSubjectTag)
 	if err != nil {

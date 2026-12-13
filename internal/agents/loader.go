@@ -130,6 +130,10 @@ type Agent struct {
 	// gate. Closed set: "named:<volume-name>" / "any". Empty =
 	// default-deny. No "self" (volumes have no agent identity).
 	VolumeDefScopes []string
+	// DesignDefScopes is the DesignSystemDef-tool capability gate (RFC HM
+	// Amendment 4 §A4.9). Closed set: "named:<design-name>" / "any". Empty =
+	// default-deny for writes.
+	DesignDefScopes []string
 	// AllowOverrides: false refuses every per-run override of this agent
 	// (see config.AgentDef.AllowOverrides). nil = allowed.
 	AllowOverrides *bool
@@ -148,6 +152,12 @@ type Agent struct {
 	// config.AgentDef.CryptoScopes). Authority, not content: like
 	// AgentDefScopes it round-trips but is NOT part of content_sha256.
 	CryptoScopes []string
+	// RestoreScopes is the Document restore grant (see
+	// config.AgentDef.RestoreScopes, RFC HW). Authority, not content.
+	RestoreScopes []string
+	// ReleaseScopes is the Document release grant (see
+	// config.AgentDef.ReleaseScopes, RFC IB). Authority, not content.
+	ReleaseScopes []string
 	// ToolModes narrows a granted tool to its read operations (see
 	// config.AgentDef.ToolModes, RFC GL). Authority, not content: not part of
 	// the content hash, like CryptoScopes.
@@ -164,6 +174,10 @@ type Agent struct {
 	// GW). nil grants nothing. Authority, not content: not part of the
 	// content hash.
 	Workspace *AgentWorkspace
+	// Webhooks names the outbound webhooks the agent's Webhook tool may call
+	// (see config.AgentDef.Webhooks, RFC HX). Authority, not content: not
+	// part of the content hash.
+	Webhooks []string
 	// StatementMethods is which methods a code-js agent may stamp on the
 	// relations it writes (see config.AgentDef.StatementMethods). Authority,
 	// not content: not part of the content hash.
@@ -554,15 +568,19 @@ type frontmatter struct {
 	Channels              AgentChannelACL            `yaml:"channels"`
 	AgentDefScopes        []string                   `yaml:"agent_def_scopes"`
 	VolumeDefScopes       []string                   `yaml:"volume_def_scopes"`
+	DesignDefScopes       []string                   `yaml:"design_def_scopes"`
 	AllowOverrides        *bool                      `yaml:"allow_overrides"`
 	EphemeralVolumes      string                     `yaml:"ephemeral_volumes"`
 	Retention             string                     `yaml:"retention"`
 	EvaluationScopes      []string                   `yaml:"evaluation_scopes"`
 	CryptoScopes          []string                   `yaml:"crypto_scopes"`
+	RestoreScopes         []string                   `yaml:"restore_scopes"`
+	ReleaseScopes         []string                   `yaml:"release_scopes"`
 	ToolModes             map[string]string          `yaml:"tool_modes"`
 	ShellCredentials      yaml.Node                  `yaml:"shell_credentials"` // removed (RFC GW P15): presence only
 	GitRemote             []string                   `yaml:"git_remote"`
 	Workspace             *AgentWorkspace            `yaml:"workspace"`
+	Webhooks              []string                   `yaml:"webhooks"`
 	StatementMethods      []string                   `yaml:"statement_methods"`
 	Interruption          AgentInterruptionACL       `yaml:"interruption"` // F14: round-trips like channels
 	SystemPromptFile      string                     `yaml:"system_prompt_file"`
@@ -646,17 +664,21 @@ func parseAgent(raw []byte) (*Agent, error) {
 	a.Channels = fm.Channels
 	a.AgentDefScopes = fm.AgentDefScopes
 	a.VolumeDefScopes = fm.VolumeDefScopes
+	a.DesignDefScopes = fm.DesignDefScopes
 	a.AllowOverrides = fm.AllowOverrides
 	a.EphemeralVolumes = fm.EphemeralVolumes
 	a.Retention = fm.Retention
 	a.EvaluationScopes = fm.EvaluationScopes
 	a.CryptoScopes = fm.CryptoScopes
+	a.RestoreScopes = fm.RestoreScopes
+	a.ReleaseScopes = fm.ReleaseScopes
 	a.ToolModes = fm.ToolModes
 	if !fm.ShellCredentials.IsZero() {
 		a.RemovedFields = []string{"shell_credentials"}
 	}
 	a.GitRemote = fm.GitRemote
 	a.Workspace = fm.Workspace
+	a.Webhooks = fm.Webhooks
 	a.StatementMethods = fm.StatementMethods
 	a.Interruption = fm.Interruption
 	a.SystemPromptFile = fm.SystemPromptFile

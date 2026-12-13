@@ -146,7 +146,7 @@ func (d *Document) recopyChunkRows(ctx context.Context, p *copyPlan, doc *copyDo
 	chunkRemap := func(v any) any { return remapID(v, p.chunkMap) }
 	docRemap := func(v any) any { return remapID(v, map[string]string{doc.id: doc.newID}) }
 	root := ""
-	if res, err := d.query(ctx, p.src, `SELECT root_chunk_id FROM documents WHERE id = ?`, doc.id); err == nil && len(res.Rows) > 0 {
+	if res, err := d.query(ctx, p.src, `SELECT root_chunk_id FROM documents WHERE documents.deleted_at IS NULL AND id = ?`, doc.id); err == nil && len(res.Rows) > 0 {
 		root = asStr(res.Rows[0][0])
 	}
 	keyed := []copyTable{

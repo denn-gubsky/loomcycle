@@ -53,17 +53,19 @@ type renameCursor struct {
 	ScopesDone int    `json:"scopes_done,omitempty"`
 	Doc        string `json:"doc,omitempty"`
 	Alias      string `json:"alias,omitempty"`
+	Into       string `json:"into,omitempty"`
+	Merge      string `json:"merge,omitempty"`
 }
 
 func (j *ontologyJob) cursor() string {
-	b, _ := json.Marshal(renameCursor{Done: j.Done, ScopesDone: j.ScopesDone, Doc: j.Doc, Alias: j.Alias})
+	b, _ := json.Marshal(renameCursor{Done: j.Done, ScopesDone: j.ScopesDone, Doc: j.Doc, Alias: j.Alias, Into: j.Into, Merge: j.Merge})
 	return string(b)
 }
 
 func (j *ontologyJob) readCursor(raw string) {
 	var c renameCursor
 	if json.Unmarshal([]byte(raw), &c) == nil {
-		j.Done, j.ScopesDone, j.Doc, j.Alias = c.Done, c.ScopesDone, c.Doc, c.Alias
+		j.Done, j.ScopesDone, j.Doc, j.Alias, j.Into, j.Merge = c.Done, c.ScopesDone, c.Doc, c.Alias, c.Into, c.Merge
 	}
 }
 
@@ -192,6 +194,12 @@ func pendingJobLanded(read OntologyRead, j *ontologyJob) bool {
 	if j.Kind == ontologyJobKindClassMerge {
 		return mergeJobLanded(read, j)
 	}
+	if j.Kind == ontologyJobKindConceptMerge {
+		return conceptMergeLanded(read, j)
+	}
+	if j.Kind == ontologyJobKindConceptUnmerge {
+		return conceptUnmergeLanded(read, j)
+	}
 	e, ok := planEntries(read)[j.Entry]
 	return ok && strings.EqualFold(e.Name, j.To)
 }
@@ -250,7 +258,7 @@ func (d *Document) runOntologyJob(ctx context.Context, key sqlmem.ScopeKey, msco
 	}
 	j.State, j.Step, j.Scope, j.Remain = jobStateDone, "", "", 0
 	_ = d.saveOntologyJob(ctx, key, j)
-	if j.Kind == ontologyJobKindClassRename || j.Kind == ontologyJobKindClassMerge {
+	if j.Kind == ontologyJobKindClassRename || j.Kind == ontologyJobKindClassMerge || j.Kind == ontologyJobKindConceptMerge {
 		// A re-tag changes no ontology content, so it has nothing to release.
 		d.renameJobRelease(ctx, key, j)
 	}

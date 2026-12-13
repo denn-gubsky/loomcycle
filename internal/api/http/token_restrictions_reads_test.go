@@ -395,7 +395,7 @@ func TestListUserAgents_IsolatedCrossUserReadsAsAUserWithNoRuns(t *testing.T) {
 		list := func(path string) string {
 			t.Helper()
 			rec := httptest.NewRecorder()
-			mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil).WithContext(ctx))
+			mux.ServeHTTP(rec, newLocalRequest(http.MethodGet, path, nil).WithContext(ctx))
 			if rec.Code != http.StatusOK {
 				t.Fatalf("%s %s = %d %s, want a listing", name, path, rec.Code, rec.Body)
 			}

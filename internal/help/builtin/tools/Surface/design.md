@@ -12,7 +12,10 @@ its `rev` and the data and its `data_rev` do not change.
 - `workspace` (required) — the workspace that shows the surface.
 - `design` (required) — `{system, overrides?, theme?, blend_host?}`:
   - `system` — a built-in: `loom`, `paper`, `slate`, `bloom`, `mono` or
-    `clear` (`op=designs` lists them and their themes);
+    `clear`, or a design your tenant stored with `DesignSystemDef`
+    (`op=designs` lists them all and their themes). The surface keeps the
+    design as it resolved now: a later version of a stored design reaches
+    it only when you set the design again;
   - `overrides` — a partial design merged over the system: `type`, `space`,
     `shape`, `motion`, `density`, `components`, `themes`. A new theme needs a
     `scheme` (`light` or `dark`);

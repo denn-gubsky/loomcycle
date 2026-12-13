@@ -32,6 +32,13 @@ workspace:
     max_feeds: 8           # a surface's feeds (RFC HR P2); default 8, 1 to 64 (0 = the default)
     feed_min_interval_s: 10 # a route or MCP feed's shortest interval (RFC HR P3); default 10, 2 to 86400 (0 = the default)
     max_feed_calls: 16     # route and MCP feed calls in flight per replica (RFC HR P4); default 16, 1 to 256 (0 = the default)
+    map_tiles:             # optional: where maps' tiles come from (RFC HR P7); absent, maps draw on a plain ground
+      route: osm           # an operator route of workspace.egress.routes (never a tenant's)
+      path: "{z}/{x}/{y}.png" # the tile's path under the route, {z} {x} {y} each once; the default
+      attribution: "© OpenStreetMap contributors" # required: shown over the map, as the provider's terms ask
+      max_zoom: 19         # the deepest zoom served; default 19, 1 to 22
+      cache_ttl_s: 86400   # how long the core and the page keep a tile; default a day, at most 30 days
+      cache_max_bytes: 67108864 # tiles kept per replica; default 64 MiB, 1 MiB to 4 GiB
 channel_listen:
   enabled: true            # a top-level run hears the person's events as turns, and is woken by them
 ```
@@ -60,6 +67,7 @@ agents:
 - A feed (see "Feeds") reads a channel through the agent's `Channel` grant: list the channel under the agent's `channels` subscribe grant, as for `Channel op=peek`.
 - A route feed polls a route the workspace was opened with (`egress` on `Workspace op=open`), so it needs no grant beyond the one that let the workspace hold the route.
 - An MCP feed calls only a tool the agent's definition lists in `workspace.feed_tools`, by its full name (`feed_tools: [mcp__flights__status]`). See "MCP feeds".
+- A map needs no grant: its tiles come through the operator's `map_tiles` route for every surface, whatever routes the workspace holds. See "Map".
 
 ## The tool
 
@@ -95,7 +103,7 @@ A node is a JSON object:
 - **`on`**: maps a gesture of the type to `{"event": "<name>", "wake": true|false, "then"?: [ops]}`, and any other key is refused. The event name is `a-z 0-9 _`, starting with a letter, at most 32. `wake` (default false) chooses the channel: `events` with `wake: true`, `input` without. `then` is a prepared reaction, a patch the core applies when the event fires (see "Prepared reactions" below).
 - **`bind`**: a key (a letter or `_`, then letters, digits and `_`, at most 64) under which the page keeps an input's value as the person types, without the agent. Only `choices`, `text_input`, `slider` and `toggle` bind.
 - **`from`**: binds props to the surface's data model, a prop name to a JSON Pointer (see "Live data" below). Reserved like `on` and `bind`.
-- **Every other key is a prop**, kept as sent; the page reads the ones its type uses.
+- **Every other key is a prop**, kept as sent; the page reads the ones its type uses. A few props pick among the design's options on the types they apply to (`variant`, `size`, `gap`, `pad`, a card's `style`; see "Design systems and themes").
 
 The catalog, version 1, with what each type's events may carry (the **value rule** the core checks):
 
@@ -113,6 +121,7 @@ The catalog, version 1, with what each type's events may carry (the **value rule
 | `clock` | `mode` (`time`, `countdown`, `elapsed`), `at` (RFC 3339), `tz` (e.g. `Europe/Kyiv`), `label` | — | — |
 | `chart` | `label`, `kind` (`line`, `area`, `bar`, `sparkline`), `x` (`{key, type, label}`), `y` (`{key, unit, min, max, decimals, label}`), `series` (1 to 8 of `{label, points, tone}`), `window` (see "Chart and table") | — | — |
 | `table` | `label`, `columns` (1 to 24 of `{key, label, align, format}`), `rows`, `row_key`, `sort` (`{key, dir}`), `max_rows` (default 50) | — | — |
+| `map` | `label`, `center` (`{lat, lon}`), `zoom` (0 to 22), `markers` (at most 500 of `{id, lat, lon, label, tone}`), `trail` (see "Map") | — | — |
 | `thinking` | `text`: shown after a waking event until the next revision | — | — |
 | `toast` | `text`: shown briefly | — | — |
 | `choice` | `label`, `emoji`, `value` (required), `selected` | `press` | exactly the node's own `value` (compared by meaning: `1` and `1.0` match, key order does not count) |
@@ -122,6 +131,7 @@ The catalog, version 1, with what each type's events may carry (the **value rule
 | `slider` | `label`, `min` (default 0), `max` (default 100, above `min`), `step` | `change` | a number within `min`..`max` |
 | `toggle` | `label` | `change` | `true` or `false` |
 | `form` | children; `submit_label` (default "Send") | `submit` | an object whose keys are bind keys of inputs inside the form, each value by that input's rule (a key may be left out) |
+| `theme_switch` | `label`, `themes` (2 to 8 distinct: `auto` or themes of the surface's design) | none to declare: the core's own `theme` event, on `input` (see "Design systems and themes") | one of its `themes` that the design has |
 
 Bounds: a tree is at most 32 levels deep, `workspace.surface.max_nodes` nodes (default 2000) and `max_tree_bytes` (default 256 KiB). One command (an `open` with a tree, a `render` or a `patch`) is at most 64 KiB, and a patch at most 500 operations, so a tree grows past 64 KiB, up to `max_tree_bytes`, only through patches. A JSON object anywhere in a command that names a key twice, or two keys that differ only in case, is refused, so the check and the agent never read different values.
 
@@ -205,13 +215,14 @@ An `image` node shows one of:
 
 ## Security model
 
-- **The page is the core's.** Every document, script and font in a surface's frame is served by the core from the binary, under a content security policy that allows only its own scripts and styles, pictures from itself or inline, its own bundled fonts, and connections to itself (`sandbox allow-scripts; default-src 'none'; script-src 'self'; …; font-src 'self'; …; form-action 'none'`). Any path of a surface other than the page's files, `./_fluid/event`, `./_fluid/state`, `./_fluid/tree`, `./_fluid/stream`, `./_fluid/files/<path>` and the bundled fonts under `./_fluid/fonts/` is 404, and a request other than `GET` or `HEAD` to any path but the two intake paths is 405. No workspace program serves anything in the frame.
-- **An opaque origin.** A client frames the page with `sandbox="allow-scripts"` and without `allow-same-origin`, so the page runs in an opaque origin, reaches nothing of the client's, and is authenticated by the frame capability in its address (RFC HI), re-checked against the credential that minted it. The intake takes only `application/json`, so a plain form cannot post to it.
+- **The page is the core's.** Every document, script and font in a surface's frame is served by the core from the binary, under a content security policy that allows only its own scripts and styles, pictures from itself or inline, its own bundled fonts, and connections to itself (`sandbox allow-scripts; default-src 'none'; script-src 'self'; …; font-src 'self'; …; form-action 'none'`). Any path of a surface other than the page's files, `./_fluid/event`, `./_fluid/state`, `./_fluid/tree`, `./_fluid/stream`, `./_fluid/files/<path>`, the bundled fonts under `./_fluid/fonts/`, and a map's `./_fluid/map` and `./_fluid/tiles/<z>/<x>/<y>` is 404, and a request other than `GET` or `HEAD` to any path but the two intake paths is 405. No workspace program serves anything in the frame.
+- **An opaque origin.** A client frames the page with `sandbox="allow-scripts"` and without `allow-same-origin`, so the page runs in an opaque origin, reaches nothing of the client's, and is authenticated by the frame capability in its address (RFC HI), re-checked against the credential that minted it. The intake takes only `application/json`, so a plain form cannot post to it. The capability is part of the address: a reverse proxy in front of loomcycle should not log paths under `/v1/workspaces/exposures/<id>/~f/`, or should cut them at `~f/`.
 - **Only the person's gestures post.** The page's handlers act only on events the browser reports as trusted (`event.isTrusted`), and the core checks each post against the stored tree. The tree's stream re-checks the page's credential as an open page socket does: a revoked or expired credential, a closed page or an expired frame ends it.
 - **The person label is recorded, not inferred.** The core publishes the person's events under a reserved publisher (`_person:<id>`) with an origin marker; no user or token may have a subject under that prefix, and a listener's delivery says `person` only for a message carrying the marker.
 - **What a workspace program can do:** write files the page may show as pictures (served as images, never documents), publish and read on the workspace's *other* declared channels, as RFC HL allows, and write its own workspace's surface's data model through `_surface` on its egress address (RFC HR P6), with `op=data`'s ops and bounds, at most 10 posts a second. Those values are drawn as text, numbers and shapes like any bound value, and reach the model only fenced as untrusted.
 - **What it cannot do:** publish on `events`, `input` or `state` (`403 surface_owned` while the surface is live; the surface's channels are declared only after its tree is kept, so there is no window), serve the page or any script in its frame, change the tree, write under `_feeds`, write another workspace's surface, or speak as the person.
 - **What the agent can do:** change the tree (checked against the catalog and bounds), and receive only values its tree left room for. It never sees the frame capability or any credential, and no credential of the run, the user or the client enters the tree, an event or the state.
+- **A map's tiles are the core's to fetch** (RFC HR P7). The page loads them from its own origin, so its policy is unchanged and the tile provider sees only the core's address. The core fetches a tile only for a surface whose tree holds a map, only one that exists at a zoom the operator serves, through the operator's route alone (a tenant's route never), with the path the operator wrote: nothing the agent or the page sends reaches the upstream address. A tile must be a PNG, JPEG or WebP picture of at most 1 MiB, and is served under the picture policy with `nosniff`. Tiles are cached by tenant and user, so how fast a tile comes says nothing about where another person looked.
 - **The page is still model-written content in front of a person**, which is why both the operator's switches and the agent's grant are off by default.
 
 ## Worked example: "Who am I?"
@@ -301,12 +312,14 @@ An `on` entry may carry `then`: a list of patch operations, in the same format a
 
 ### Custom components (`x-<name>`) and `publisher_kind: "component"`
 
-- **Custom components (`x-<name>`).** When the catalog has no fitting type, the agent writes `components/<name>.js` in the workspace (name `[a-z0-9-]{1,48}`), an ES module whose default export (or export `Component`) is a class with `mount(el, props, api)`, `update(props)` and `unmount()`, and uses a node of type `x-<name>`. Its props are free; its `on` maps names it chooses to `{event, wake}`; it cannot bind, hold children or carry `then`. The core's page draws it as a nested `<iframe sandbox="allow-scripts">` (no `allow-same-origin`, no referrer) whose document is the core's **component host**, `GET /v1/fluid/component-host`: one static page for every surface, served with no credential, so nothing in the component's frame carries the page's frame capability. Its policy is `sandbox allow-scripts; default-src 'none'; script-src 'sha256-…' blob:; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; base-uri 'none'; form-action 'none'`: the component can fetch, frame or post a form nowhere. CSP does not govern WebRTC, DNS prefetch or the frame navigating itself, so a component can still leak what it holds (its props, what the person types into it); it holds no capability or credential. The page fetches the component's file through its own path, `./_fluid/component/<name>.js` (only a component the tree draws, only from `components/`, at most 512 KiB, served as JavaScript with `nosniff`), and passes the source to the frame by `postMessage`; the host imports it from a blob. `api.emit(event, value)` posts `{fluidComponent: 1, type: "emit", node, name, value}` to the page, which takes it only from that node's own frame and posts it to `./_fluid/component-event` with the frame's own node id. The core checks it against the node's `on` by name and a value of at most 8 KiB. `./_fluid/event` refuses an `x-` node's event (422), so a component's event can never be published as the person's.
+- **Custom components (`x-<name>`).** When the catalog has no fitting type, the agent writes `components/<name>.js` in the workspace (name `[a-z0-9-]{1,48}`), an ES module whose default export (or export `Component`) is a class with `mount(el, props, api)`, `update(props)` and `unmount()`, and uses a node of type `x-<name>`. Its props are free; its `on` maps names it chooses to `{event, wake}`; it cannot bind, hold children or carry `then`. The core's page draws it as a nested `<iframe sandbox="allow-scripts">` (no `allow-same-origin`, no referrer) whose document is the core's **component host**, `GET /v1/fluid/component-host`: one static page for every surface, served with no credential, so nothing in the component's frame carries the page's frame capability. Its policy is `sandbox allow-scripts; default-src 'none'; script-src 'sha256-…' blob:; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; base-uri 'none'; form-action 'none'`: the component can fetch, frame or post a form nowhere. The host and the surface's page are also served with `X-DNS-Prefetch-Control: off` and a `Permissions-Policy` that denies every device, sensor, payment, clipboard and ad feature. CSP does not govern WebRTC or preconnect, so a component can still leak what it holds (its props, what the person types into it); it holds no capability, credential or live data. After each load of a component's frame (its first, or a reload when it moves in the page) the page sends it a ping carrying a fresh nonce and a `MessageChannel` port, and loads the component, or sends it anything else, only once the host answers on that port; everything after the ping, both ways, goes on the port, so nothing reaches a document the component navigated its frame to, even before that document finishes loading; a frame that does not answer within 5 seconds, because the component navigated it away, is torn down and the person is told a part of the page was removed. The page fetches the component's file through its own path, `./_fluid/component/<name>.js` (only a component the tree draws, only from `components/`, at most 512 KiB, served as JavaScript with `nosniff`), and passes the source to the frame on its port; the host imports it from a blob. `api.emit(event, value)` sends `{fluidComponent: 1, type: "emit", node, name, value}` to the page on the port, which the page hears only for the frame's current load, and the page posts it to `./_fluid/component-event` with the frame's own node id. The core checks it against the node's `on` by name and a value of at most 8 KiB. `./_fluid/event` refuses an `x-` node's event (422), so a component's event can never be published as the person's.
 - **`publisher_kind: "component"`.** An event a custom component emits is published under the reserved `_component:<subject>` marker and delivered with `publisher_kind: "component"` (and `publisher` the person whose page showed it), never `person`: the agent's own code can emit with no gesture of the person's, so a client shows it neutrally ("Puzzle reported: solved"), never as "You …". The loop's trusted line names it a custom component of the surface, not the person.
 
 ## The host channel, `$host`, tokens (RFC HM P3)
 
 The page and the client that frames it exchange a small fixed set of `postMessage` messages, each an object with `fluidHost: 1` and a `type`. Everything is data. Neither side acts on anything else, and no credential travels. An older client, or none, sends nothing; the page then uses its own defaults and the system's settings. loomboard's note `/loomboard/plans/fluidui-surfaces` §6 is the client's half.
+
+A host that is a React app does not have to write that half: the npm package `@loomcycle/fluid-host` (`packages/fluid-host`) has a `SurfaceFrame` component that mints the frame path, holds the page's lease while mounted, draws the sandboxed frame and speaks this protocol, with props for the tokens, the colour scheme, the locale, a fixed or automatic height and a frame kept mounted but hidden. Its README has the props and an example.
 
 **Client to page.** The page takes a message only when the browser marks it trusted, it comes from the page's parent window (`event.source === window.parent`, and the page is framed), it carries `fluidHost: 1`, and its type is one of these two. Anything else is ignored silently. The client sends with `targetOrigin "*"`, because the page's origin is opaque.
 
@@ -366,10 +379,10 @@ The model is at most `workspace.surface.max_data_bytes` (64 KiB by default, 1 Mi
  "format": {"unit": "°C", "decimals": 0}}
 ```
 
-- **Only these props bind:** `text`'s, `heading`'s and `badge`'s `text`; `progress`'s `value`; `stat`'s `value`, `delta` and `spark`; `gauge`'s `value`; `clock`'s `at`; `table`'s `rows`. Every prop of an `x-` component binds. A `chart` takes no `from`: each of its series names its points by pointer itself (see "Chart and table"). A `from` on any other prop is refused `invalid_tree`: markdown, a picture's `svg` or `file`, a link, a gesture or an id never come from data. `from` is reserved, so an `x-` component whose prop was named `from` must rename it.
+- **Only these props bind:** `text`'s, `heading`'s and `badge`'s `text`; `progress`'s `value`; `stat`'s `value`, `delta` and `spark`; `gauge`'s `value`; `clock`'s `at`; `table`'s `rows`; `map`'s `markers` and `center`. An `x-` component binds nothing: its own code could send what it holds back to the agent as an event, so data from a feed, which reaches the agent only when it asks, never reaches a component's frame; give it the values it needs as its props. A `chart` takes no `from`: each of its series names its points by pointer itself (see "Chart and table"), and a `map` names its `trail` the same way (see "Map"). A `from` on any other prop is refused `invalid_tree`: markdown, a picture's `svg` or `file`, a link, a gesture or an id never come from data. `from` is reserved, so an `x-` component whose prop was named `from` must rename it.
 - **A missing value keeps the tree's prop.** Write the placeholder in the tree (`"value": "—"`); it shows until the value arrives, and again if the value is removed.
 - **Kinds.** A text prop shows a string, number or boolean as text; an object or array keeps the placeholder. A number prop takes a number, or a string that reads as one, else keeps the placeholder. `spark` takes an array of numbers or of `{v}` objects (other items are skipped). `clock`'s `at` takes a date string the browser reads.
-- **Values are drawn, never run.** The page sets a value only as text, an attribute or SVG geometry, never as markup, a picture or an address: `<img src=x onerror=…>` from a webhook shows as those characters. An `x-` component receives its bound props through the same `postMessage` that brings its other props (its `update(props)`), never the `from` map, and still has no network.
+- **Values are drawn, never run.** The page sets a value only as text, an attribute or SVG geometry, never as markup, a picture or an address: `<img src=x onerror=…>` from a webhook shows as those characters. An `x-` component is handed nothing from the model, not even from a tree stored before it was refused a `from`.
 
 **Delivery.** The page's stream (`./_fluid/stream`) reads the exposure row every 500 ms. Beside `event: snapshot` it sends `event: data` with the whole model, `{"rev", "values"}` (the empty model at `rev` 0 when none is stored): right after the snapshot when the page connects or reconnects, in the same flush, so the page never draws a tree without its data; and again whenever the stored model changes. A data change sends no snapshot, and a tree change no data. The page applies a data frame to the nodes that bind and nothing else: it never rebuilds the tree, moves focus or touches a field the person is typing in.
 
@@ -422,6 +435,29 @@ The chart writes its y axis's ends with the unit, its x axis's two ends (a time 
 - **`max_rows`**: how many rows are shown, 1 to 1000, default 50.
 
 Both count for the feed staleness mark (see "Feeds"): a chart through its series' pointers, a table through `from.rows`.
+
+## Map (RFC HR P7)
+
+A `map` places markers by latitude and longitude, so a vehicle, a runner or a parcel moves across it as a feed brings new positions. Like the chart it is drawn by the shell itself (no map library), takes the theme's colours, sends no events, and moves only when the person has not asked for reduced motion.
+
+```json
+{"id": "fleet", "type": "map", "label": "Buses", "center": {"lat": 50.45, "lon": 30.52}, "zoom": 12,
+ "from": {"markers": "/buses"}, "trail": "/track/bus7"}
+```
+
+- **`markers`**: at most 500 of `{id, lat, lon, label, tone}`, usually bound with `from.markers`. `lat` runs from -85.0511 to 85.0511 (where the map's projection ends) and `lon` from -180 to 180. `id` (letters, digits, `_ . -`) keeps a marker's place from one data frame to the next: a marker whose position changed **glides** there over 600 ms, a new one appears, and one gone from the data is removed. `label` is shown beside the marker as text; `tone` is one of `good`, `warn`, `bad`, `muted`, `accent` (the accent colour without one). A bound marker the page cannot place, or a second marker with an id already shown, is left out; the tree's own markers are checked and refused instead.
+- **`trail`**: a line through places, as a JSON Pointer to an array in the data model (a map names its trail here, never with `from`) or the array itself, at most 1000 places. A place is `{lat, lon}`, or the `{t, v}` a feed's `append` builds when what it picks is a `{lat, lon}`, so `append {"from": "/position", "into": "/track/bus7", "max": 200}` draws where the bus has been.
+- **`center`** (`{lat, lon}`, bindable) and **`zoom`** (0 to 22): the view. Without `center` the map fits its markers and trail in its box. The tree leads the view until the person moves the map: they pan by dragging or with the arrow keys and zoom with the buttons, `+` and `-`, or a double click, all on the page with no event, and from then on a data frame keeps the view they chose.
+- A screen reader hears the map's label, how many markers it shows, and their labels.
+
+**Tiles.** The map's ground is tiles the core serves from the page's own origin, `./_fluid/tiles/<z>/<x>/<y>` (Web Mercator, 256 px), fetched through the operator's route named in `workspace.surface.map_tiles` (see "Turning it on"). The page reads once, from `./_fluid/map`, whether tiles are served, the provider's attribution (shown in the map's corner) and the deepest zoom, which bounds the person's zoom and the tree's. So the page still loads nothing from anyone else (`img-src 'self'`, `connect-src 'self'`), and the tile provider sees the core's address, never the person's.
+
+- The core serves a tile only to a surface whose tree holds a map, only one that exists at a zoom up to `max_zoom`, and fetches it with the operator's `path` template: nothing the page sends reaches the upstream address. The route is the operator's, never a tenant's, and the workspace need not hold it. The request goes through the same egress gate as a workspace's (netguard at dial, the route's credential and audit, the workspace's rate and byte limits for the route).
+- A tile must be a PNG, JPEG or WebP picture of at most 1 MiB; anything else, or an upstream failure, is a `502` and the map shows its ground there.
+- Tiles are kept for `cache_ttl_s` (a day by default) within `cache_max_bytes` per replica, and the person's browser keeps one for the same time, at most a day. The cache is keyed by tenant and user, so how fast a tile comes never tells one person where another looked. At most 8 tile requests are in flight per replica.
+- **No tile source named, no tiles:** loomcycle bundles no provider. The markers and trail then sit on a plain ground drawn in the design's colours. Choose a provider whose terms allow your use, and give its attribution; OpenStreetMap's own tile servers, for one, suit only light use under their tile usage policy.
+
+A map counts for the feed staleness mark (see "Feeds") through `from.markers`, `from.center` and its trail's pointer.
 
 ## Feeds: a channel, a route or an MCP tool keeps the data current (RFC HR P2–P4)
 
@@ -719,13 +755,51 @@ The agent chooses how a surface looks and changes it while the person uses it, w
 
 - **The agent** sets `theme` or switches it with `op=theme`. The page cross-fades the colours, or switches at once under reduced motion; it never rebuilds the tree or moves focus.
 - **`auto`** draws the first theme of the person's scheme: the client's `color_scheme`, else the browser's. When the browser asks for more contrast and the design has a `contrast-` theme of that scheme, `auto` draws it. It follows changes live.
+- **The person** switches with a `theme_switch` node, drawn as a segmented control of the themes it lists that the design has, each labelled by the theme's `label` (or its name; `auto` as "Auto"):
+
+  ```json
+  {"id": "look", "type": "theme_switch", "label": "Theme", "themes": ["auto", "light", "dark", "contrast-light"]}
+  ```
+
+  - **A tap** switches the page at once, with no model turn. The arrow keys move the selection.
+  - **The core** checks it (a trusted gesture, a theme of the switch and of the stored design), stores the theme by compare-and-set with `set_by: person`, and publishes `{"kind": "event", "node": "look", "name": "theme", "value": "dark"}` on `input`, with no wake: the agent sees it with its next turn and on `state`.
+  - **Afterwards:** a later `op=theme` or `op=design` of the agent's wins, as any later write does, and the control shows the stored theme whoever set it. When the agent's change lands between the tap and the core's write, the tap is skipped and the page goes back to the stored theme.
+  - **The rules:** a switch takes no `on`, lists 2 to 8 distinct themes, each the design's or `auto` (else `unknown_theme`), and needs a design (else `no_design`); a new design must keep the themes a switch on the page lists.
 - **`op=state`** reports `design`: `system`, `theme`, `theme_resolved` (the theme the page draws, as it reports it), `scheme`, `set_by`, and the themes. The agent adapts from there: "bigger text" is `type.base_px`, "less cramped" is `density` or `space`, "I can't read it" is `clear` or a `contrast-` theme.
+
+**Per node.** A few props pick among the design's options, never a raw value. A value outside its list is refused `invalid_tree`; on a type it does not apply to, the prop stays free and unread, as any unknown prop is.
+
+| Prop | On | Values |
+|---|---|---|
+| `variant` | `button`, `choice` | `primary` (the design's main action), `secondary`, `ghost`, `danger`; it replaces `tone` |
+| `size` | `button`, `choice`, `choices`, `text_input`, `slider`, `toggle`, `theme_switch`, `text`, `heading` | `sm`, `md`, `lg`: text is never under 12 px, a button never under 32 px |
+| `gap`, `pad` | `screen`, `stack`, `row`, `grid`, `card`, `form` | 0 to 12 steps of the design's space unit (4 px with no design) |
+| `style` | `card` | `flat`, `outlined`, `raised`, `filled`, over the design's card style |
+
+`ghost` and `danger` draw their text in the theme's `fg`, `danger` marked by a border in the `bad` tone, so every variant keeps a pair the contrast floor holds.
 
 **The client's look.** A design wins over the colours and fonts a client sends as host tokens. With `blend_host: true` the page keeps the client's `bg`, `fg`, `muted`, `card`, `border`, `accent`, `accent-fg`, fonts and `radius`, and takes everything else from the design: sizes, spacing, density, motion and component styles. A client colour pair that would fall below the floor is drawn in the design's own two colours instead, and `state` names it in `host_blend_rejected`.
 
 **Custom components.** An `x-` component's frame gets the drawn theme's tokens set as `--fl-<name>` on its own document, so its CSS can read `var(--fl-bg)`, and its optional `theme({theme, scheme, tokens})` is called on each switch. It never gets the client's tokens.
 
 **Refusals:** `unknown_system`, `unknown_theme`, `unknown_token`, `out_of_range`, `invalid_color`, `low_contrast`, `too_large`, `stale_design_rev`, and `no_design` for a theme switch before any design is set.
+
+### A tenant's own design systems
+
+An organisation defines its brand once and every agent of the tenant uses it. The `DesignSystemDef` tool stores the tenant's own design systems; every agent then names one as `design.system`, exactly as it names a built-in, `overrides` included. `op=designs` lists them after the built-ins, marked `stored: true` with their `version`, and `{"op": "designs", "name": "acme"}` returns one whole. A name that is neither a built-in nor an active stored design is refused `unknown_system`, listing both.
+
+- **Where it is written:** HTTP `POST /v1/_designsystemdef`, the gRPC `DesignSystemDef` RPC, the MCP tool `designsystemdef`, the TS adapter's `designSystemDef()`, the Python adapter's `design_system_def()`, and the Web UI's **Design systems** page under agents, which edits the design as JSON beside a live preview of each theme.
+- **What it stores:** a whole design object, the shape `op=designs` returns for a built-in, held to the checks above, contrast included. The name is a lower-case letter, then letters, digits and `-`, at most 32, and never a built-in's, so a name always resolves the same way.
+- **Versions, as a skill definition has them:**
+  - `create` stores a version, promoted by default; `fork` stores a new version over the active one (or `parent_def_id`), not promoted by default;
+  - `get` reads a version by `def_id`, or by `name` a built-in whole or the active version; `list` lists a design's versions, or with no name every design of the tenant;
+  - `retire` retires or un-retires a version (retiring the active one leaves the name with none), and `promote` makes a version the active one;
+  - `check` validates a design and returns it resolved, storing nothing.
+
+  Each version is content-addressed: `content_sha256` over the name and the body.
+- **Who may write:** reading and using a design need no grant. Writing (`create`, `fork`, `retire`, `promote`) needs `design_def_scopes` on the agent, `any` or `named:<design>`, and a sub-agent holds it only where its parent holds it too. An operator writes from its own calls. The route, the RPC and the MCP tool are a tenant operator's: a member token is kept out.
+- **Confined to the tenant:** the tenant is the caller's, never the input's. Another tenant's design never lists, resolves or reads, even by its `def_id`.
+- **Pinned at use:** a surface stores the design it resolved. A new version reaches the surfaces opened, or given `op=design`, after it; a surface already showing keeps its look until the agent sets the design again.
 
 ## See also
 

@@ -120,6 +120,10 @@ var tableCoverageMap = map[string]tableCoverage{
 	// an operator secret. Only undrained rows travel, and never a lease (that
 	// is memory_cursors). The consolidator reads the queue from the store per
 	// pass; nothing is cached.
+	// RFC HW §3.7: each key's one previous value travels with the section, so
+	// a restore can still undo an overwrite or a delete.
+	"memory_prev": {Kind: coverSection, Section: "memory", Secrets: "none", Backends: onBoth,
+		Reason: "carried as the memory section's previous values, times kept"},
 	"memory_pending": {Kind: coverSection, Section: "memory_pending", Secrets: "none", Backends: onBoth,
 		Reason: "undrained rows only, captured before memory (at-least-once) and restored un-drained"},
 	"runs": {Kind: coverSection, Section: "paused_runs", Backends: onBoth,
@@ -139,8 +143,11 @@ var tableCoverageMap = map[string]tableCoverage{
 	"schedule_run_state": {Kind: coverSection, Section: "schedule_defs", Secrets: "none", Backends: onBoth,
 		Reason: "travels as the run_state of its def's entry"},
 	"skill_def_active": {Kind: coverSection, Section: "skill_def_active", Secrets: "none", Backends: onBoth},
-	"skill_defs":       {Kind: coverSection, Section: "skill_defs", Secrets: "none", Backends: onBoth},
-	"teamdef_active":   {Kind: coverSection, Section: "team_def_active", Secrets: "none", Backends: onBoth},
+	// RFC HM Amendment 4 §A4.9: a tenant's stored design systems.
+	"design_system_defs":       {Kind: coverSection, Section: "design_system_defs", Secrets: "none", Backends: onBoth},
+	"design_system_def_active": {Kind: coverSection, Section: "design_system_def_active", Secrets: "none", Backends: onBoth},
+	"skill_defs":               {Kind: coverSection, Section: "skill_defs", Secrets: "none", Backends: onBoth},
+	"teamdef_active":           {Kind: coverSection, Section: "team_def_active", Secrets: "none", Backends: onBoth},
 	"teamdefs": {Kind: coverSection, Section: "team_defs", Backends: onBoth,
 		Secrets: "reported: a literal header value in an inline hook block (capture_findings)"},
 	// A marker is the only record that an emptied tenant once had an owner,
@@ -196,6 +203,10 @@ var tableCoverageMap = map[string]tableCoverage{
 	// the row per resolution, so nothing is cached.
 	"volume_defs": {Kind: coverSection, Section: "volume_defs", Secrets: "none", Backends: onBoth,
 		Reason: "name and mode only; the host path is re-derived on the target and the empty directory created there"},
+	// RFC HX: outbound webhooks name their credentials as $cred: references only (D6).
+	"outbound_webhook_defs": {Kind: coverSection, Section: "outbound_webhook_defs", Backends: onBoth,
+		Secrets: "by-reference: credentials and the signing secret are $cred: names, never values (RFC HX D6)"},
+	"outbound_webhook_def_active": {Kind: coverSection, Section: "outbound_webhook_def_active", Secrets: "none", Backends: onBoth},
 	// The receiver re-reads the active def per delivery; nothing is cached.
 	"webhook_def_active": {Kind: coverSection, Section: "webhook_def_active", Secrets: "none", Backends: onBoth},
 	"webhook_defs": {Kind: coverSection, Section: "webhook_defs", Backends: onBoth,
@@ -228,6 +239,10 @@ var tableCoverageMap = map[string]tableCoverage{
 	// sign-ins (above) never travel; a target registers its own clients.
 	"client_defs": {Kind: coverOmitted, Backends: onBoth,
 		Reason: "runtime app clients registered on THIS deployment; a restored one would send this deployment's sign-in codes to the source's apps"},
+	// RFC ID part C: hashes of confidential clients' secrets. Like a
+	// bearer, a carried one would let the source's app authenticate here.
+	"client_secrets": {Kind: coverNever, Backends: onBoth,
+		Reason: "hashes of confidential app-client secrets; carried, one would authenticate a source app on the target"},
 	"oauth_refresh_tokens": {Kind: coverNever, Backends: onBoth,
 		Reason: "hashes of app refresh tokens; carried, one would authenticate a source app on the target"},
 	"token_usage": {Kind: coverNever, Backends: onBoth,
@@ -341,6 +356,11 @@ var tableCoverageMap = map[string]tableCoverage{
 		Reason: "derived change log"},
 	"memory_cursors": {Kind: coverOmitted, Backends: onBoth,
 		Reason: "consolidation watermarks and a lease owned by a source replica"},
+	// RFC HX §6: deliveries waiting in the outbox are not captured. Their
+	// bodies are agent data in flight, and a restore on another deployment
+	// would send them a second time from there.
+	"outbound_webhook_deliveries": {Kind: coverOmitted, Backends: onBoth,
+		Reason: "RFC HX §6: queued sends are agent data in flight; a restore elsewhere would re-send them"},
 	"auth_login_states": {Kind: coverNever, Backends: onBoth,
 		Reason: "not carried: ten-minute half-finished redirect logins bound to one browser on THIS deployment"},
 	"auth_throttle": {Kind: coverOmitted, Backends: onBoth,

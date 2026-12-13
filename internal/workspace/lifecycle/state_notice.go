@@ -42,8 +42,26 @@ func (m *Manager) SetWorkspaceStateNotifier(fn WorkspaceStateNotifier) { m.state
 // markedReady follows the compare-and-set that put lost workspace r back in
 // service at its worker's attach (dispatch's recoverLost): the one caller
 // whose set won, so of several replicas only one tells the run, and a row
-// already ready is never told again.
+// already ready is never told again. A linked workspace also gets ready on
+// its _runtime channel, after the lost markedLost published there, so a run
+// that lost woke can wake again on the return.
 func (m *Manager) markedReady(ctx context.Context, r store.WorkspaceRow) {
+	m.tellRunReady(ctx, r)
+	if r.Channels == nil || len(*r.Channels) == 0 {
+		return
+	}
+	fn := m.readyNotice.Load()
+	if fn == nil {
+		return
+	}
+	if err := (*fn)(ctx, r); err != nil {
+		m.log.Warn("cannot tell a linked workspace's run that it is ready again", "workspace_id", r.ID, "err", err)
+	}
+}
+
+// tellRunReady tells r's owning run that r is ready again, with the pages
+// still live.
+func (m *Manager) tellRunReady(ctx context.Context, r store.WorkspaceRow) {
 	if !m.tellsRun(r) {
 		return
 	}

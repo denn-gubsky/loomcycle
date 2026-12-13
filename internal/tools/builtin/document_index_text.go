@@ -54,11 +54,11 @@ func (d *Document) chunkLineage(ctx context.Context, key sqlmem.ScopeKey, chunkI
 	}
 	res, err := d.query(ctx, key, `
 		WITH RECURSIVE lineage(id, parent_id, title, type, depth) AS (
-			SELECT id, parent_id, title, type, 0 FROM chunks WHERE id = ?
+			SELECT id, parent_id, title, type, 0 FROM chunks WHERE chunks.deleted_at IS NULL AND id = ?
 			UNION ALL
 			SELECT c.id, c.parent_id, c.title, c.type, l.depth + 1
 			  FROM chunks c JOIN lineage l ON c.id = l.parent_id
-			 WHERE l.depth < ?
+			 WHERE c.deleted_at IS NULL AND l.depth < ?
 		)
 		SELECT title, type, depth FROM lineage ORDER BY depth DESC`, chunkID, chunkLineageMaxDepth)
 	if err != nil || len(res.Rows) == 0 {
@@ -218,11 +218,11 @@ const reindexSyncMax = 32
 func (d *Document) subtreeChunks(ctx context.Context, key sqlmem.ScopeKey, chunkID string) (ids, types []string, err error) {
 	res, err := d.query(ctx, key, `
 		WITH RECURSIVE sub(id, type, depth) AS (
-			SELECT id, type, 0 FROM chunks WHERE id = ?
+			SELECT id, type, 0 FROM chunks WHERE chunks.deleted_at IS NULL AND id = ?
 			UNION ALL
 			SELECT c.id, c.type, s.depth + 1
 			  FROM chunks c JOIN sub s ON c.parent_id = s.id
-			 WHERE s.depth < ?
+			 WHERE c.deleted_at IS NULL AND s.depth < ?
 		)
 		SELECT id, type FROM sub`, chunkID, chunkLineageMaxDepth)
 	if err != nil {

@@ -36,6 +36,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 	"github.com/denn-gubsky/loomcycle/internal/tools/mcp"
+	"github.com/denn-gubsky/loomcycle/internal/webhookout"
 	wsdispatch "github.com/denn-gubsky/loomcycle/internal/workspace/dispatch"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/lifecycle"
 
@@ -75,30 +76,45 @@ type boot struct {
 
 	// buildTools. allTools is the agent-available catalog; later phases
 	// (MCP, A2A, the decision models) append to it until the server is built.
-	allTools          []tools.Tool
-	staticHosts       []string
-	searchRegistry    *search.Registry
-	searchResolver    *search.Resolver
-	searchHostKeys    map[string]string
-	skillSet          *skills.Set
-	helpSet           *help.Set
-	embedder          providers.Embedder
-	skillTool         *builtin.SkillTool
-	memoryTool        *builtin.Memory
-	channelBus        *channels.Bus
-	channelScheduler  *channels.Scheduler
-	channelTool       *builtin.Channel
-	agentDefTool      *builtin.AgentDef
-	skillDefTool      *builtin.SkillDef
-	teamDefTool       *builtin.TeamDef
-	volumeDefTool     *builtin.VolumeDef
-	gitTool           *builtin.Git
-	credentialDefTool *builtin.CredentialDef
-	cryptoTool        *builtin.Crypto
-	calcTool          *builtin.Calc
-	pathTool          *builtin.Path
-	documentTool      *builtin.Document
-	fileTool          *builtin.File
+	allTools               []tools.Tool
+	staticHosts            []string
+	searchRegistry         *search.Registry
+	searchResolver         *search.Resolver
+	searchHostKeys         map[string]string
+	skillSet               *skills.Set
+	helpSet                *help.Set
+	embedder               providers.Embedder
+	skillTool              *builtin.SkillTool
+	memoryTool             *builtin.Memory
+	channelBus             *channels.Bus
+	channelScheduler       *channels.Scheduler
+	channelTool            *builtin.Channel
+	agentDefTool           *builtin.AgentDef
+	skillDefTool           *builtin.SkillDef
+	teamDefTool            *builtin.TeamDef
+	volumeDefTool          *builtin.VolumeDef
+	gitTool                *builtin.Git
+	credentialDefTool      *builtin.CredentialDef
+	cryptoTool             *builtin.Crypto
+	calcTool               *builtin.Calc
+	webhookTool            *builtin.Webhook
+	outboundWebhookDefTool *builtin.OutboundWebhookDef
+	// webhookOutbox delivers queued sends (RFC HX P3); started with the
+	// background workers. webhookOutAudit is the audit sink's recorder for
+	// outbound webhook attempts, nil when there is no sink; the outbox reads
+	// it at each attempt because the sink is wired after the outbox is built.
+	// webhookSender is the sender they share, which the channel feed checks
+	// each delivery with before queuing it (RFC HX P4).
+	webhookOutbox   *webhookout.Outbox
+	webhookOutAudit func(webhookout.Line)
+	webhookSender   *webhookout.Sender
+	pathTool        *builtin.Path
+	documentTool    *builtin.Document
+	fileTool        *builtin.File
+
+	// designSystemDefTool is RFC HM Amendment 4 §A4.9's stored designs.
+	designSystemDefTool *builtin.DesignSystemDef
+
 	// conversion is the conversion worker pool (RFC GO); nil in mode
 	// inprocess, where none is started.
 	conversion *dispatch.Dispatcher

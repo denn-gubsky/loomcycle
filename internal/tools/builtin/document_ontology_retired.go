@@ -556,7 +556,7 @@ func (d *Document) retiredProposalRefusal(ctx context.Context, key sqlmem.ScopeK
 			return d.schemeDocRetiredProposalRefusal(ctx, key, docID, docs.schemes[docID], selfID, parentID, title)
 		}
 	}
-	res, err := d.query(ctx, key, `SELECT id, coalesce(parent_id, ''), coalesce(status, ''), coalesce(title, '') FROM chunks WHERE document_id = ?`, docID)
+	res, err := d.query(ctx, key, `SELECT id, coalesce(parent_id, ''), coalesce(status, ''), coalesce(title, '') FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ?`, docID)
 	if err != nil {
 		return nil, err
 	}

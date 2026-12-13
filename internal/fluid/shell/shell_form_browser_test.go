@@ -314,12 +314,13 @@ func (c *cdp) pressEnter(ctx context.Context, t *testing.T) {
 	}
 }
 
+// waitFor evaluates expr until it is true. An evaluation that fails (in the
+// page's first moments DevTools may have no execution context yet) counts
+// as not yet, so a test never fails on how early it connected.
 func waitFor(ctx context.Context, t *testing.T, c *cdp, expr string) {
 	t.Helper()
 	for {
-		var ok bool
-		c.evalInto(ctx, t, expr, &ok)
-		if ok {
+		if c.tryTrue(ctx, t, expr) {
 			return
 		}
 		select {
@@ -327,5 +328,34 @@ func waitFor(ctx context.Context, t *testing.T, c *cdp, expr string) {
 			t.Fatalf("the page never drew: %s", expr)
 		case <-time.After(100 * time.Millisecond):
 		}
+	}
+}
+
+// tryTrue is whether expr evaluates to true; false when it cannot be
+// evaluated.
+func (c *cdp) tryTrue(ctx context.Context, t *testing.T, expr string) bool {
+	t.Helper()
+	c.id++
+	msg, _ := json.Marshal(map[string]any{"id": c.id, "method": "Runtime.evaluate", "params": map[string]any{"expression": expr, "returnByValue": true}})
+	if err := c.conn.Write(ctx, websocket.MessageText, msg); err != nil {
+		t.Fatalf("evaluate %s: %v", expr, err)
+	}
+	for {
+		_, b, err := c.conn.Read(ctx)
+		if err != nil {
+			t.Fatalf("evaluate %s: %v", expr, err)
+		}
+		var res struct {
+			ID     int `json:"id"`
+			Result struct {
+				Result struct {
+					Value bool `json:"value"`
+				} `json:"result"`
+			} `json:"result"`
+		}
+		if json.Unmarshal(b, &res) != nil || res.ID != c.id {
+			continue // an event, or another call's answer
+		}
+		return res.Result.Result.Value
 	}
 }

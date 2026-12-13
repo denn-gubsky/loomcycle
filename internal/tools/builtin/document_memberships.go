@@ -106,7 +106,7 @@ func (d *Document) memberships(ctx context.Context, key sqlmem.ScopeKey, in docI
 func (d *Document) membershipsOf(ctx context.Context, key sqlmem.ScopeKey, docID string, includeProposed bool) (membershipsAnswer, bool, error) {
 	out := membershipsAnswer{DocumentID: docID, Scope: key.Scope, Classes: []string{},
 		Taxonomies: []taxonomyMembership{}, Folders: []membershipFolder{}}
-	res, err := d.query(ctx, key, `SELECT type FROM documents WHERE id = ? LIMIT 1`, docID)
+	res, err := d.query(ctx, key, `SELECT type FROM documents WHERE documents.deleted_at IS NULL AND id = ? LIMIT 1`, docID)
 	if err != nil {
 		return out, false, err
 	}
@@ -250,7 +250,7 @@ func (d *Document) statementPlacements(ctx context.Context, key sqlmem.ScopeKey,
 		iph, iargs := inPlaceholders(ids[start:min(start+ontologyCountConceptBatch, len(ids))])
 		args := append(append(append([]any{docID}, kargs...), iargs...), vargs...)
 		res, err := d.query(ctx, key, `SELECT e.id, e.from_id, e.to_id, e.kind, e.method, e.status, e.confidence
-			  FROM chunk_edges e JOIN chunks c ON c.id = e.from_id
+			  FROM chunk_edges e JOIN chunks c ON c.deleted_at IS NULL AND c.id = e.from_id
 			 WHERE c.document_id = ? AND e.kind IN (`+kph+`) AND e.to_id IN (`+iph+`) AND `+vis+`
 			 ORDER BY e.to_id, e.created_at, e.id`, args...)
 		if err != nil {
@@ -286,7 +286,7 @@ func (d *Document) tagPlacements(ctx context.Context, key sqlmem.ScopeKey, docID
 			}
 		}
 	}
-	res, err := d.query(ctx, key, `SELECT t.chunk_id, t.tag FROM chunk_tags t JOIN chunks c ON c.id = t.chunk_id
+	res, err := d.query(ctx, key, `SELECT t.chunk_id, t.tag FROM chunk_tags t JOIN chunks c ON c.deleted_at IS NULL AND c.id = t.chunk_id
 		 WHERE c.document_id = ? ORDER BY t.tag, t.chunk_id`, docID)
 	if err != nil {
 		return nil, err

@@ -59,6 +59,9 @@ func (s *stubConfig) NonLoopbackListeners() []string {
 func (s *stubConfig) AllowOpenMode() bool     { return s.allowOpen }
 func (s *stubConfig) DeclaredPrincipals() int { return s.principals }
 func (s *stubConfig) LoginPrincipals() int    { return s.loginable }
+func (s *stubConfig) ShortAuthSecrets() []string {
+	return nil
+}
 
 func (s *stubConfig) AWSAuthProviders() map[string]AWSAuthProvider { return s.awsProviders }
 func (s *stubConfig) HostEngineCommands() bool                     { return s.hostEngine }
@@ -151,6 +154,10 @@ func TestDoctor_ConfigNotFound_ReportsFAIL_AndSuggestsInit(t *testing.T) {
 // TestDoctor_AllPass — happy path with everything green.
 func TestDoctor_AllPass(t *testing.T) {
 	tmp := t.TempDir()
+	// A data directory open to others is a WARN; all-pass means closed.
+	if err := os.Chmod(tmp, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	withTempHome(t)
 	withStubLoader(t, &stubConfig{
 		providers: []string{"anthropic"},

@@ -74,7 +74,7 @@ func systemChannelFixture(t *testing.T) (*Server, store.Store, func()) {
 
 // authedRequest builds an HTTP request with the test bearer attached.
 func authedRequest(method, target string, body io.Reader) *http.Request {
-	req := httptest.NewRequest(method, target, body)
+	req := newLocalRequest(method, target, body)
 	req.Header.Set("Authorization", "Bearer test-token")
 	req.Header.Set("Content-Type", "application/json")
 	return req

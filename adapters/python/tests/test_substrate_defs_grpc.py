@@ -53,6 +53,8 @@ _CASES = [
     ("volume_def", "VolumeDef"),
     # RFC GW P4 — a tenant's workspace egress routes.
     ("egress_route_def", "EgressRouteDef"),
+    # RFC HM Amendment 4 — a tenant's stored design systems.
+    ("design_system_def", "DesignSystemDef"),
     ("team_def", "TeamDef"),
     ("hook_def", "HookDef"),
     # RFC BE History — not a versioned def, but shares the op-discriminated

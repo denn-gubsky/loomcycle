@@ -2,6 +2,7 @@ package loop
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -33,7 +34,7 @@ func channelTurnContent(b *steer.ChannelBatch) []providers.ContentBlock {
 	out = append(out, providers.ContentBlock{Type: "text", Text: head.String()})
 	for i, m := range b.Messages {
 		out = append(out, providers.ContentBlock{Type: "text",
-			Text: fmt.Sprintf("Message %d of %d, id %s, published by %s:", i+1, n, m.ID, publisherName(b.Stored, m.Publisher))})
+			Text: fmt.Sprintf("Message %d of %d, id %s, published by %s:", i+1, n, m.ID, messagePublisher(b.Stored, m))})
 		out = append(out, flattenContent(PromptContentBlock{Type: "untrusted-block", Kind: ChannelMessageKind, Text: m.Payload}))
 	}
 	return out
@@ -44,13 +45,39 @@ func channelTurnContent(b *steer.ChannelBatch) []providers.ContentBlock {
 // exactly as the run read it (RFC HL §1).
 func ChannelTurnContent(b *steer.ChannelBatch) []providers.ContentBlock { return channelTurnContent(b) }
 
+// messagePublisher is publisherName for one message, with the runtime's
+// exited notice named apart (H-N3): it carries the application's last
+// output, which is the application's text even though the runtime publishes
+// it.
+func messagePublisher(stored string, m steer.ChannelItem) string {
+	name := publisherName(stored, m.Publisher)
+	if m.Publisher == wsspec.PublisherRuntime && strings.HasPrefix(stored, wsspec.ChannelPrefix) && carriesOutputTail(m.Payload) {
+		return name + ", reporting your application's output (its output_tail is the application's own text)"
+	}
+	return name
+}
+
+// carriesOutputTail reports whether a notice's payload holds a non-empty
+// output_tail.
+func carriesOutputTail(payload string) bool {
+	var n struct {
+		OutputTail string `json:"output_tail"`
+	}
+	return json.Unmarshal([]byte(payload), &n) == nil && n.OutputTail != ""
+}
+
 // publisherName names a message's publisher in the trusted line. On a
 // workspace's own channel (stored under wsspec.ChannelPrefix) the two
 // sentinels are named for what they are (RFC HL B6): there only the link
 // writes as the application and only the runtime as _system, since the
-// agent may publish only on a from: agent channel and reads none. Anywhere
-// else either id may be a run's (a team walk and a channel-hook run publish
-// as _system) or a principal's, so it is named as stored.
+// agent may publish only on a from: agent channel and reads none.
+//
+// Anywhere else the operator's, the runtime's and a team walk's ids are
+// named for what they are too (H-N2), with the id beside them, so "_admin"
+// does not read as a person. _system there may also be a run the runtime
+// started (a team walk and a channel-hook run publish as _system), and the
+// name says so. An external publish records its caller's subject, never one
+// of these ids (externalPublisher); the application's id is named as stored.
 func publisherName(stored, p string) string {
 	if p == "" {
 		return "an unnamed publisher"
@@ -70,6 +97,16 @@ func publisherName(stored, p string) string {
 		if person, ok := wsspec.ComponentOf(p); ok {
 			return "a custom component of its surface (code you wrote, not the person's action), on the page of " + person
 		}
+	}
+	switch p {
+	case "_admin":
+		return "the operator's API (_admin)"
+	case "_operator":
+		return "the operator's API with no sign-in (_operator)"
+	case wsspec.PublisherRuntime:
+		return "the runtime or a run it started, such as a team walk or a channel hook (_system)"
+	case "_team":
+		return "a team walk (_team)"
 	}
 	return p
 }

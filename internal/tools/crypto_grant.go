@@ -82,3 +82,91 @@ func containsScope(list []string, s string) bool {
 	}
 	return false
 }
+
+// RestorePolicyValue is the per-run restore grant (RFC HW §3.3): the Document
+// scopes ("agent", "user", "tenant") in which the run may call restore_document
+// (and, from RFC HW P3, Memory restore). DEFAULT-DENY: the zero value grants
+// no restore from a run. Scopes is always effective.
+type RestorePolicyValue struct {
+	Scopes []string
+}
+
+// Allows reports whether the policy grants restore in scope.
+func (p RestorePolicyValue) Allows(scope string) bool {
+	return containsScope(p.Scopes, scope)
+}
+
+// EffectiveRestoreScopes resolves an agent's declared restore_scopes to the
+// grant a run holds. No default, as for crypto_scopes: a restore can undo an
+// owner's deliberate delete, so nothing grants it implicitly. Unknown values
+// are dropped; duplicates removed; a deny-all entry means none.
+func EffectiveRestoreScopes(declared []string) []string {
+	if deniedAll(declared) {
+		return nil
+	}
+	var out []string
+	for _, s := range declared {
+		if config.IsRestoreScope(s) && !containsScope(out, s) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// NarrowRestoreScopes is a sub-agent's restore grant: the scopes its own
+// definition declares that its parent's run also holds.
+func NarrowRestoreScopes(parent, child []string) []string {
+	p := EffectiveRestoreScopes(parent)
+	var out []string
+	for _, s := range EffectiveRestoreScopes(child) {
+		if containsScope(p, s) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// ReleasePolicyValue is the per-run document release grant (RFC IB Q7): the
+// Document scopes ("agent", "user", "tenant") in which the run may call
+// take_release and delete_release. DEFAULT-DENY: the zero value grants
+// neither from a run, whatever the run may write. Scopes is always effective.
+type ReleasePolicyValue struct {
+	Scopes []string
+}
+
+// Allows reports whether the policy grants taking and deleting releases in
+// scope.
+func (p ReleasePolicyValue) Allows(scope string) bool {
+	return containsScope(p.Scopes, scope)
+}
+
+// EffectiveReleaseScopes resolves an agent's declared release_scopes to the
+// grant a run holds. No default, as for restore_scopes: a release is the
+// record a consumer keeps, so nothing grants taking or deleting one
+// implicitly. Unknown values are dropped; duplicates removed; a deny-all
+// entry means none.
+func EffectiveReleaseScopes(declared []string) []string {
+	if deniedAll(declared) {
+		return nil
+	}
+	var out []string
+	for _, s := range declared {
+		if config.IsReleaseScope(s) && !containsScope(out, s) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// NarrowReleaseScopes is a sub-agent's release grant: the scopes its own
+// definition declares that its parent's run also holds.
+func NarrowReleaseScopes(parent, child []string) []string {
+	p := EffectiveReleaseScopes(parent)
+	var out []string
+	for _, s := range EffectiveReleaseScopes(child) {
+		if containsScope(p, s) {
+			out = append(out, s)
+		}
+	}
+	return out
+}

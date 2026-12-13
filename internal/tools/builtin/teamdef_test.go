@@ -868,7 +868,8 @@ func TestTeamDefTool_CreateUnderExistingLegacyNameAddsVersion(t *testing.T) {
 	defer done()
 	seedLegacyTeam(t, tool, "", "legacy/team:1")
 
-	out := createTeam(t, tool, ctx, "legacy/team:1", validTeamGraph)
+	// The operator, off-run: the seeded pointer's holder is unrecorded.
+	out := createTeam(t, tool, tools.WithCallerTier(ctx, tools.TierOperatorPlane), "legacy/team:1", validTeamGraph)
 	if v, _ := out["version"].(float64); v != 2 {
 		t.Errorf("version = %v, want 2 (a new version under the existing legacy name)", out["version"])
 	}
@@ -882,6 +883,8 @@ func TestTeamDefTool_LegacyNameStillReadsRunsAndForks(t *testing.T) {
 	})
 	const name = "legacy/team:1"
 	defID := seedLegacyTeam(t, tool, "", name)
+	// The operator, off-run: the seeded pointer's holder is unrecorded.
+	ctx = tools.WithCallerTier(ctx, tools.TierOperatorPlane)
 
 	for _, in := range []map[string]any{
 		{"op": "get", "def_id": defID},
@@ -915,7 +918,7 @@ func TestTeamDefTool_CreateInvalidNameHeldOnlyByAnotherTenantRefused(t *testing.
 			t.Errorf("tenant %q created %q, held only by tenant acme; want a name refusal", tenant, "legacy/team")
 		}
 	}
-	own := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_test", TenantID: "acme"})
+	own := tools.WithCallerTier(tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_test", TenantID: "acme"}), tools.TierOperatorPlane)
 	if res, _ := tool.Execute(own, in); res.IsError {
 		t.Errorf("tenant acme could not add a version to its own legacy team: %s", res.Text)
 	}

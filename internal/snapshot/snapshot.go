@@ -163,6 +163,14 @@ func capture(ctx context.Context, s store.Store, opts CaptureOptions) (*store.Sn
 	if err := captureSkillDefActive(ctx, s, &envelope.Sections.SkillDefActive); err != nil {
 		return nil, nil, nil, err
 	}
+	var designs DesignSystemDefsSection
+	var designActive DesignSystemDefActiveSection
+	if err := captureDesignSystemDefs(ctx, s, &designs, &designActive); err != nil {
+		return nil, nil, nil, err
+	}
+	if len(designs.Entries) > 0 {
+		envelope.Sections.DesignSystemDefs, envelope.Sections.DesignSystemDefActive = &designs, &designActive
+	}
 	if err := captureTeamDefs(ctx, s, &envelope.Sections.TeamDefs); err != nil {
 		return nil, nil, nil, err
 	}
@@ -211,6 +219,14 @@ func capture(ctx context.Context, s store.Store, opts CaptureOptions) (*store.Sn
 	}
 	if err := captureWebhooks(ctx, s, &envelope.Sections.WebhookDefs, &envelope.Sections.WebhookDefActive); err != nil {
 		return nil, nil, nil, err
+	}
+	var outbound OutboundWebhookDefsSection
+	var outboundActive OutboundWebhookDefActiveSection
+	if err := captureOutboundWebhookDefs(ctx, s, &outbound, &outboundActive); err != nil {
+		return nil, nil, nil, err
+	}
+	if len(outbound.Entries) > 0 {
+		envelope.Sections.OutboundWebhookDefs, envelope.Sections.OutboundWebhookDefActive = &outbound, &outboundActive
 	}
 	if err := captureSchedules(ctx, s, &envelope.Sections.ScheduleDefs, &envelope.Sections.ScheduleDefActive); err != nil {
 		return nil, nil, nil, err
@@ -642,7 +658,27 @@ func captureMemory(ctx context.Context, s store.Store, out *MemorySection) error
 		}
 		out.Entries = append(out.Entries, entry)
 	}
+	prev, err := s.SnapshotReadMemoryPrevious(ctx)
+	if err != nil {
+		return fmt.Errorf("snapshot memory previous values: %w", err)
+	}
+	for _, p := range prev {
+		out.Previous = append(out.Previous, MemoryPreviousEntry{
+			TenantID: p.TenantID, Scope: string(p.Scope), ScopeID: p.ScopeID, Key: p.Key, Value: p.Value,
+			ExpiresAt: timePtr(p.ExpiresAt), CreatedAt: p.CreatedAt, SetAt: p.UpdatedAt, ReplacedAt: p.ReplacedAt, Deleted: p.Deleted,
+			Origin: p.Provenance.Origin, Class: p.Provenance.Class, SourceSessionID: p.Provenance.SourceSessionID, SourceRunID: p.Provenance.SourceRunID,
+			ObservedAt: timePtr(p.ObservedAt), ValidAt: timePtr(p.ValidAt), InvalidAt: timePtr(p.InvalidAt),
+		})
+	}
 	return nil
+}
+
+// timePtr is nil for the zero instant, so an absent time stays absent.
+func timePtr(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	return &t
 }
 
 // captureChannelDefs reads every runtime channel definition, every tenant's.
@@ -670,6 +706,9 @@ func captureChannelDefs(ctx context.Context, s store.Store, out *ChannelDefsSect
 		}
 		if !store.NoChannelHooks(r.Hooks) {
 			entry.Hooks = r.Hooks
+		}
+		if !store.NoChannelWebhooks(r.Webhooks) {
+			entry.Webhooks = r.Webhooks
 		}
 		out.Entries = append(out.Entries, entry)
 	}

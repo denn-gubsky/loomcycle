@@ -146,7 +146,7 @@ func audioServer(t *testing.T, prov *speakingProvider, eng *hearingEngine) (*Ser
 
 func postAudioJSON(srv *Server, path, body string) *httptest.ResponseRecorder {
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest("POST", path, strings.NewReader(body))
+	req := newLocalRequest("POST", path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	srv.Mux().ServeHTTP(rec, req)
 	return rec
@@ -166,7 +166,7 @@ func upload(srv *Server, file []byte, filename, mediaType string, fields map[str
 	_, _ = part.Write(file)
 	_ = mw.Close()
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest("POST", "/v1/audio/transcriptions", &body)
+	req := newLocalRequest("POST", "/v1/audio/transcriptions", &body)
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	srv.Mux().ServeHTTP(rec, req)
 	return rec
@@ -456,7 +456,7 @@ func TestAudioTranscriptions_RefusedCallerUploadIsNotRead(t *testing.T) {
 	_ = mw.Close()
 	body := &countingReader{r: &form}
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest("POST", "/v1/audio/transcriptions", body)
+	req := newLocalRequest("POST", "/v1/audio/transcriptions", body)
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	srv.Mux().ServeHTTP(rec, req)
 	if rec.Code != 429 || errorCode(t, rec.Body.Bytes()) != "token_limit_exceeded" {
@@ -535,7 +535,7 @@ func TestAudioRoutes_CancelledWaiterLeavesQueue(t *testing.T) {
 func TestSpeechInfo_ListsWhatAClientMayPick(t *testing.T) {
 	srv, _ := audioServer(t, &speakingProvider{}, &hearingEngine{readsWhole: true})
 	rec := httptest.NewRecorder()
-	srv.Mux().ServeHTTP(rec, httptest.NewRequest("GET", "/v1/_speech", nil))
+	srv.Mux().ServeHTTP(rec, newLocalRequest("GET", "/v1/_speech", nil))
 	if rec.Code != 200 {
 		t.Fatalf("%d %s", rec.Code, rec.Body.String())
 	}
@@ -568,7 +568,7 @@ func TestSpeechInfo_ListsWhatAClientMayPick(t *testing.T) {
 	srv.cfg().Transcription.STT.Languages = []string{"uk", "ru", "en"}
 	srv.SetSTT(&builtin.FileSTT{Config: srv.cfg().Transcription.Resolved(), Engine: srv.stt.Engine, Ledger: srv.stt.Ledger})
 	rec = httptest.NewRecorder()
-	srv.Mux().ServeHTTP(rec, httptest.NewRequest("GET", "/v1/_speech", nil))
+	srv.Mux().ServeHTTP(rec, newLocalRequest("GET", "/v1/_speech", nil))
 	info = speechInfo{}
 	if err := json.Unmarshal(rec.Body.Bytes(), &info); err != nil {
 		t.Fatal(err)
@@ -580,7 +580,7 @@ func TestSpeechInfo_ListsWhatAClientMayPick(t *testing.T) {
 	srv.cfg().Speech.Engine = config.SpeechEngineOff
 	srv.SetSTT(nil)
 	rec = httptest.NewRecorder()
-	srv.Mux().ServeHTTP(rec, httptest.NewRequest("GET", "/v1/_speech", nil))
+	srv.Mux().ServeHTTP(rec, newLocalRequest("GET", "/v1/_speech", nil))
 	if got := strings.TrimSpace(rec.Body.String()); got != `{"speech":{"enabled":false},"transcription":{"enabled":false}}` {
 		t.Errorf("both off: %s", got)
 	}

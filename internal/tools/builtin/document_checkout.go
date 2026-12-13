@@ -117,7 +117,7 @@ func (d *Document) checkoutListing(ctx context.Context, key sqlmem.ScopeKey, in 
 	for start := 0; start < len(ids); start += 500 {
 		batch := ids[start:min(start+500, len(ids))]
 		ph, args := inPlaceholders(batch)
-		res, err := d.query(ctx, key, `SELECT id, title FROM documents WHERE `+notMoving+` AND id IN (`+ph+`)`, args...)
+		res, err := d.query(ctx, key, `SELECT id, title FROM documents WHERE documents.deleted_at IS NULL AND `+notMoving+` AND id IN (`+ph+`)`, args...)
 		if err != nil {
 			return errFrom("query_documents: "+err.Error(), err), nil
 		}

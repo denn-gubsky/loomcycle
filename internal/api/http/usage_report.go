@@ -42,8 +42,10 @@ func (s *Server) UsageDetailSince() time.Time {
 //
 // Query params (all optional):
 //
-//	group_by=tenant,user,provider,model,source,purpose,tier,user_tier,agent,class
-//	               dimensions to group by (default: tenant,source)
+//	group_by=tenant,user,provider,model,source,purpose,tier,user_tier,agent,class,function_key
+//	               dimensions to group by (default: tenant,source); function_key
+//	               is the caller's parent_context.function_key on the run a
+//	               call was charged to (RFC HZ), "" for none
 //	from=RFC3339   ts >= from
 //	to=RFC3339     ts <= to
 //	bucket=hour|day|week|month
@@ -55,7 +57,8 @@ func (s *Server) UsageDetailSince() time.Time {
 //	               rows marked other
 //	<dimension>=a,b
 //	               keep rows whose dimension is one of the values, for any
-//	               dimension but tenant
+//	               dimension but tenant (function_key: exact match, at most
+//	               store.UsageFunctionKeyMaxLen bytes per value)
 //	tenant=acme    admin-only focus on one tenant (a tenant operator is always
 //	               scoped to its own tenant; the param is ignored)
 //

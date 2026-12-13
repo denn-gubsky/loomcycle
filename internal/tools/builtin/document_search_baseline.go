@@ -61,7 +61,7 @@ func (d *Document) newFacetBaseline(ctx context.Context, key sqlmem.ScopeKey, ac
 	}
 	b := &facetBaseline{list: list, acl: acl}
 	if list == nil || list.unnamedReadable {
-		res, err := d.query(ctx, key, `SELECT count(*) FROM documents`)
+		res, err := d.query(ctx, key, `SELECT count(*) FROM documents WHERE documents.deleted_at IS NULL`)
 		if err != nil {
 			return nil, err
 		}
@@ -79,7 +79,7 @@ func (d *Document) newFacetBaseline(ctx context.Context, key sqlmem.ScopeKey, ac
 			sign = -1 // the listed documents are hidden
 		}
 		// Only listed documents that exist: a name can outlive its document.
-		if _, err := d.eachFacetBatch(ctx, key, docs, `SELECT id FROM documents WHERE id IN (%s)`, nil, nil, func([]any) {
+		if _, err := d.eachFacetBatch(ctx, key, docs, `SELECT id FROM documents WHERE documents.deleted_at IS NULL AND id IN (%s)`, nil, nil, func([]any) {
 			b.total += sign
 		}); err != nil {
 			return nil, err
@@ -190,7 +190,7 @@ func (d *Document) conceptCorpusCounts(ctx context.Context, key sqlmem.ScopeKey,
 		kph, kargs := inPlaceholders(kinds)
 		iph, iargs := inPlaceholders(ids)
 		live, largs := statementVisibility{}.clause()
-		stmt := `SELECT e.to_id, COUNT(DISTINCT c.document_id) FROM chunk_edges e JOIN chunks c ON c.id = e.from_id
+		stmt := `SELECT e.to_id, COUNT(DISTINCT c.document_id) FROM chunk_edges e JOIN chunks c ON c.deleted_at IS NULL AND c.id = e.from_id
 		          LEFT JOIN chunk_memory_meta m ON m.chunk_id = c.id
 		          WHERE e.kind IN (` + kph + `) AND e.to_id IN (` + iph + `) AND ` + live + ` AND ` + chunkLive + `%s
 		          GROUP BY e.to_id`
@@ -221,7 +221,7 @@ func (d *Document) conceptCorpusCounts(ctx context.Context, key sqlmem.ScopeKey,
 				args = append(args, c, escapeLike(c+"/", '!')+"%")
 			}
 		}
-		stmt := `SELECT '', COUNT(DISTINCT c.document_id) FROM chunk_tags t JOIN chunks c ON c.id = t.chunk_id
+		stmt := `SELECT '', COUNT(DISTINCT c.document_id) FROM chunk_tags t JOIN chunks c ON c.deleted_at IS NULL AND c.id = t.chunk_id
 		          LEFT JOIN chunk_memory_meta m ON m.chunk_id = c.id
 		          WHERE ` + cond + ` AND ` + chunkLive + `%s`
 		n, cut, err := d.countReadableGrouped(ctx, key, b.list, stmt, append(args, cargs...))

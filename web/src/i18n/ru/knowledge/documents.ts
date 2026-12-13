@@ -188,4 +188,37 @@ export const knowledgeDocuments: Translations<typeof en> = {
   "knowledge.subjectPrincipal.binding": "Привязка…",
   "knowledge.subjectPrincipal.confirmClear":
     "Сбросить привязку этого субъекта к {user}? Удаление данных этого пользователя больше не найдет этот субъект.",
+
+  "knowledge.deleted.title": "Недавно удаленные",
+  "knowledge.deleted.back": "К документам",
+  "knowledge.deleted.link": "Недавно удаленные",
+  "knowledge.deleted.help":
+    "Удаленный документ или раздел хранится здесь {days} дн., и его можно восстановить; затем он удаляется окончательно. До тех пор он занимает {held} места этой области.",
+  "knowledge.deleted.helpLoading": "То, что удаления в этой области еще хранят до окончательного удаления.",
+  "knowledge.deleted.scope": "Область",
+  "knowledge.deleted.scopeUser": "Мои документы",
+  "knowledge.deleted.scopeTenant": "Документы арендатора",
+  "knowledge.deleted.empty": "Здесь нет удаленного.",
+  "knowledge.deleted.colWhat": "Удалено",
+  "knowledge.deleted.colDeleted": "Когда и кем",
+  "knowledge.deleted.colLeft": "Будет удалено через",
+  "knowledge.deleted.colHeld": "Занимает",
+  "knowledge.deleted.chunkOf": "Раздел документа {document}",
+  "knowledge.deleted.daysLeft": {
+    one: "{count} день",
+    few: "{count} дня",
+    many: "{count} дней",
+    other: "{count} дня",
+  },
+  "knowledge.deleted.chunks": {
+    one: "{count} раздел",
+    few: "{count} раздела",
+    many: "{count} разделов",
+    other: "{count} раздела",
+  },
+  "knowledge.deleted.restore": "Восстановить",
+  "knowledge.deleted.underNewPath": "Восстановить под новым именем…",
+  "knowledge.deleted.restoreAs": "Восстановить сюда",
+  "knowledge.deleted.newPathPlaceholder": "/новый/путь",
+  "knowledge.deleted.truncated": "Удалений больше, чем показано; сначала идут самые новые.",
 };

@@ -307,6 +307,7 @@ func TestRequiredScopeFor(t *testing.T) {
 		{"GET", "/v1/_memory/scopes/user/alice/keys/voice", auth.ScopeTenant},
 		{"PUT", "/v1/_memory/scopes/user/alice/keys/voice", auth.ScopeTenant},
 		{"DELETE", "/v1/_memory/scopes/user/alice/keys/voice", auth.ScopeTenant},
+		{"POST", "/v1/_memory/scopes/user/alice/restore/voice", auth.ScopeTenant},
 		{"GET", "/v1/_memory/embed_stats", auth.ScopeTenant},
 		{"POST", "/v1/_memory/reembed", auth.ScopeTenant},
 		{"POST", "/v1/_memory/backfill_embeddings", auth.ScopeTenant},

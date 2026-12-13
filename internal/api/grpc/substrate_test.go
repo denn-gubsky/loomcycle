@@ -124,6 +124,10 @@ func (m *substrateMock) EgressRouteDef(_ context.Context, in json.RawMessage) (c
 	return m.egressRouteDefResult, m.egressRouteDefErr
 }
 
+func (m *substrateMock) OutboundWebhookDef(context.Context, json.RawMessage) (connector.ToolResult, error) {
+	return connector.ToolResult{}, nil
+}
+
 func (m *substrateMock) TeamDef(_ context.Context, in json.RawMessage) (connector.ToolResult, error) {
 	m.gotTeamDefInput = in
 	return m.teamDefResult, m.teamDefErr
@@ -544,6 +548,7 @@ type realToolConnector struct {
 	scheduleTool *builtin.ScheduleDef
 	volumeTool   *builtin.VolumeDef
 	egressTool   *builtin.EgressRouteDef
+	outboundTool *builtin.OutboundWebhookDef
 }
 
 func (c *realToolConnector) SkillDef(ctx context.Context, in json.RawMessage) (connector.ToolResult, error) {
@@ -563,6 +568,11 @@ func (c *realToolConnector) VolumeDef(ctx context.Context, in json.RawMessage) (
 
 func (c *realToolConnector) EgressRouteDef(ctx context.Context, in json.RawMessage) (connector.ToolResult, error) {
 	res, err := c.egressTool.Execute(ctx, in)
+	return connector.ToolResult{Text: res.Text, IsError: res.IsError}, err
+}
+
+func (c *realToolConnector) OutboundWebhookDef(ctx context.Context, in json.RawMessage) (connector.ToolResult, error) {
+	res, err := c.outboundTool.Execute(ctx, in)
 	return connector.ToolResult{Text: res.Text, IsError: res.IsError}, err
 }
 
@@ -890,5 +900,33 @@ func TestGrpcCredentialDef_IsolatedConfinedToUserScope(t *testing.T) {
 	}
 	if !strings.Contains(string(mc3.gotCredentialDefInput), `"scope":"tenant"`) {
 		t.Errorf("tenant principal's scope=tenant was altered: %s", mc3.gotCredentialDefInput)
+	}
+}
+
+// The OutboundWebhookDef RPC reaches the tool off-run, as EgressRouteDef's
+// does: the tool refuses any call with a run on ctx (RFC HX D3). A definition
+// created over gRPC is the version the tenant then lists.
+func TestGrpcOutboundWebhookDef_CreatesAndListsOffRun(t *testing.T) {
+	st, err := storesqlite.Open(":memory:")
+	if err != nil {
+		t.Fatalf("sqlite.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	mc := &realToolConnector{outboundTool: &builtin.OutboundWebhookDef{Store: st}}
+	client, cleanup := startTestServerWithConnector(t, mc)
+	defer cleanup()
+
+	resp, err := client.OutboundWebhookDef(context.Background(), &loomcyclepb.SubstrateRequest{
+		InputJson: []byte(`{"op":"create","name":"crm-alerts","definition":{"url":"https://crm.example.com/hooks/in"}}`),
+	})
+	if err != nil || resp.GetIsError() {
+		t.Fatalf("create: err=%v output=%s", err, resp.GetOutputJson())
+	}
+	resp, err = client.OutboundWebhookDef(context.Background(), &loomcyclepb.SubstrateRequest{InputJson: []byte(`{"op":"list"}`)})
+	if err != nil || resp.GetIsError() {
+		t.Fatalf("list: err=%v output=%s", err, resp.GetOutputJson())
+	}
+	if !strings.Contains(string(resp.GetOutputJson()), `"crm-alerts"`) {
+		t.Fatalf("the created webhook is not listed: %s", resp.GetOutputJson())
 	}
 }

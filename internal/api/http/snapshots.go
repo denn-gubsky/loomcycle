@@ -435,6 +435,11 @@ func (s *Server) snapshotRestoreOptions(ctx context.Context, includeHistory bool
 		// opt-in. With no config there is nothing to judge against; the section
 		// then restores unvalidated and says so.
 		opts.Validators[migrations.SectionMCPServerDefs] = builtin.MCPServerDefBodyValidator(cfg)
+		// An outbound webhook def says where a stored credential is sent, so
+		// it restores only when an author here could write it: this host's
+		// outbound_webhooks.hosts. With no config the section has no
+		// validator and is skipped whole, with a warning.
+		opts.Validators[migrations.SectionOutboundWebhookDefs] = builtin.OutboundWebhookDefBodyValidator(cfg.OutboundWebhooks.Hosts)
 		if root, ok := builtin.DynamicVolumeRoot(cfg); ok {
 			opts.VolumeRoot = root
 		}
@@ -491,6 +496,20 @@ func (s *Server) restoredChannelDefValidator(ctx context.Context) func(json.RawM
 		}
 		if e.DefaultTTL < 0 || e.MaxMessages < 0 {
 			return fmt.Errorf("default_ttl and max_messages must be >= 0")
+		}
+		// The webhooks a create would accept: shape, scope, and each name
+		// resolving in the channel's tenant to a definition that takes the
+		// binding (outbound_webhook_defs restore first, so one this restore
+		// brought back resolves). A restore is not a run, so the in-run
+		// refusal never fires here.
+		if !store.NoChannelWebhooks(e.Webhooks) {
+			var ws []config.ChannelWebhook
+			if err := json.Unmarshal(e.Webhooks, &ws); err != nil {
+				return fmt.Errorf("webhooks do not decode: %w", err)
+			}
+			if _, err := s.checkChannelWebhooks(ctx, e.Name, e.Scope, e.TenantID, ws); err != nil {
+				return err
+			}
 		}
 		if store.NoChannelHooks(e.Hooks) {
 			return nil

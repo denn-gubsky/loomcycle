@@ -1269,12 +1269,36 @@ func resumedCryptoPolicy(run store.Run, rec *spawnRecord, def config.AgentDef) t
 	return subAgentCryptoPolicy(tools.CryptoPolicyValue{Scopes: rec.CryptoScopes}, def)
 }
 
+// resumedRestorePolicy is resumedCryptoPolicy for the restore grant (RFC HW): a
+// sub-run with no spawn record fails closed with none.
+func resumedRestorePolicy(run store.Run, rec *spawnRecord, def config.AgentDef) tools.RestorePolicyValue {
+	if !isSubRun(run) {
+		return restorePolicyForAgent(def)
+	}
+	if rec == nil {
+		return tools.RestorePolicyValue{}
+	}
+	return tools.RestorePolicyValue{Scopes: tools.NarrowRestoreScopes(rec.RestoreScopes, def.RestoreScopes)}
+}
+
+// resumedReleasePolicy is resumedRestorePolicy for the document release grant
+// (RFC IB): a sub-run with no spawn record fails closed with none.
+func resumedReleasePolicy(run store.Run, rec *spawnRecord, def config.AgentDef) tools.ReleasePolicyValue {
+	if !isSubRun(run) {
+		return releasePolicyForAgent(def)
+	}
+	if rec == nil {
+		return tools.ReleasePolicyValue{}
+	}
+	return tools.ReleasePolicyValue{Scopes: tools.NarrowReleaseScopes(rec.ReleaseScopes, def.ReleaseScopes)}
+}
+
 // resumedToolModes is the tool modes a resumed run gets back: a top-level
 // run's are its definition's; a sub-run's are its definition's with the read
 // modes its parent held at spawn added again (tools.NarrowToolModes). A
-// sub-run with no record holds every tool that can take a mode in read mode:
-// its parent's modes are unknown, and its own definition's alone is exactly
-// the widening the sticky rule prevents.
+// sub-run with no record holds every tool that can take a mode in its
+// strictest mode: its parent's modes are unknown, and its own definition's
+// alone is exactly the widening the sticky rule prevents.
 func resumedToolModes(run store.Run, rec *spawnRecord, def config.AgentDef) map[string]string {
 	if !isSubRun(run) {
 		return def.ToolModes
@@ -1282,7 +1306,7 @@ func resumedToolModes(run store.Run, rec *spawnRecord, def config.AgentDef) map[
 	if rec == nil {
 		all := make(map[string]string, len(config.ToolModeTools))
 		for tool := range config.ToolModeTools {
-			all[tool] = config.ToolModeRead
+			all[tool] = config.StrictestToolMode(tool)
 		}
 		return tools.NarrowToolModes(all, def.ToolModes)
 	}
@@ -1319,6 +1343,23 @@ func resumedWorkspace(run store.Run, rec *spawnRecord, def config.AgentDef) *too
 	v := tools.WorkspacePolicyValue{}
 	if rec != nil {
 		v = tools.NarrowWorkspace(tools.WorkspaceFor(rec.Workspace), tools.WorkspaceFor(def.Workspace))
+	}
+	return &v
+}
+
+// resumedWebhooks is the outbound webhook grant a resumed run gets back (RFC
+// HX): a top-level run its definition's (nil: agentRunPolicy reads it), and a
+// sub-run its definition's narrowed again to its recorded parent's, as Inherit
+// narrowed it live. A sub-run with no record fails CLOSED with no webhook, as
+// resumedGitRemote does: its parent's grant is unknown, and its own
+// definition's is exactly the widening the narrowing prevents.
+func resumedWebhooks(run store.Run, rec *spawnRecord, def config.AgentDef) *tools.WebhookGrant {
+	if !isSubRun(run) {
+		return nil
+	}
+	v := tools.WebhookGrant{}
+	if rec != nil {
+		v = tools.NarrowWebhookGrant(tools.WebhookGrant{Names: rec.Webhooks}, tools.WebhookGrant{Names: def.Webhooks})
 	}
 	return &v
 }
@@ -1791,6 +1832,10 @@ func (s *Server) awaitChildResult(ctx context.Context, index int, name, childRun
 		if child.StopReason == loop.StopReasonMaxIterations {
 			return builtin.ParallelSpawnResult{Index: index, Agent: name, Ok: false, Error: builtin.ChildCappedMessage(name, recordedIterationLimit(child), childRunID),
 				Output: formatSubAgentOutput(child.AgentID, childRunID, out), RunID: childRunID, Status: builtin.ChildStatusMaxIterations}
+		}
+		if builtin.UnfinishedStop(child.StopReason) {
+			return builtin.ParallelSpawnResult{Index: index, Agent: name, Ok: false, Error: builtin.ChildStopMessage(name, childRunID, child.StopReason),
+				Output: formatSubAgentOutput(child.AgentID, childRunID, out), RunID: childRunID, Status: tools.ChildCancelled}
 		}
 		return builtin.ParallelSpawnResult{Index: index, Agent: name, Ok: true,
 			Output: formatSubAgentOutput(child.AgentID, childRunID, out), RunID: childRunID}
@@ -2289,7 +2334,10 @@ func (s *Server) resumedPolicySource(ctx context.Context, run store.Run, runCfg 
 		// read-only, as it resumes confined to no volume.
 		EphemeralReadOnly: runCfg.EphemeralReadOnly || (runCfg.Spawn == nil && isSubRun(run)),
 		Crypto:            resumedCryptoPolicy(run, runCfg.Spawn, agentDef),
+		Restore:           resumedRestorePolicy(run, runCfg.Spawn, agentDef),
+		Release:           resumedReleasePolicy(run, runCfg.Spawn, agentDef),
 		GitRemote:         resumedGitRemote(run, runCfg.Spawn, agentDef),
+		Webhooks:          resumedWebhooks(run, runCfg.Spawn, agentDef),
 		Workspace:         resumedWorkspace(run, runCfg.Spawn, agentDef),
 		// A sub-run's parent read modes again, so it and the children it
 		// spawns are held to them after a resume as they were live.
@@ -2315,7 +2363,7 @@ func (s *Server) resumedPolicySource(ctx context.Context, run store.Run, runCfg 
 // walk.
 func (s *Server) recordedSpawnDepth(ctx context.Context, run store.Run) int {
 	d := 0
-	for p := run.ParentRunID; p != "" && d <= builtin.MaxAgentDepth; d++ {
+	for p := run.ParentRunID; p != "" && d <= s.maxAgentDepth(); d++ {
 		parent, err := s.store.GetRun(ctx, p)
 		if err != nil {
 			return d + 1

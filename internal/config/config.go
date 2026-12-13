@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"gopkg.in/yaml.v3"
 
@@ -232,6 +233,13 @@ type Config struct {
 	// (set_remote) and pulled from (Document op=sync). Peer creds mirror
 	// memory_backends (base_url + api_key_env + tenancy). Empty / nil = none.
 	DocumentSources map[string]DocumentSource `yaml:"document_sources"`
+
+	// OutboundWebhooks bounds the outbound webhooks a tenant writes (RFC HX
+	// §7). The definitions themselves are runtime data, not yaml.
+	OutboundWebhooks OutboundWebhooksConfig `yaml:"outbound_webhooks,omitempty"`
+	// Git is operator policy for the commits the Git tool and git workspaces
+	// make: the commit author (RFC ID part A).
+	Git GitConfig `yaml:"git,omitempty"`
 
 	// Volumes is the RFC AH registry of named filesystem volumes — the
 	// universe of ro/rw roots an AgentDef may bind to (the filesystem
@@ -496,6 +504,20 @@ type StorageConfig struct {
 	// `loomcycle migrate up` explicitly. When true, Open() runs
 	// migrations transparently. Env: LOOMCYCLE_PG_AUTOMIGRATE=1.
 	PgAutoMigrate bool `yaml:"pg_automigrate"`
+
+	// DeletedRetentionDays is how long a deleted document or chunk stays
+	// restorable before the retention sweep removes it for good (RFC HW §3.4).
+	// 1 to 365; unset means 30. Zero is refused, not read as "keep forever"
+	// or "remove at once": keeping deleted data forever is what the window
+	// exists to prevent, and an immediate removal is the operator's
+	// delete_document purge:true. Read through DeletedRetention.
+	DeletedRetentionDays *int `yaml:"deleted_retention_days"`
+
+	// DocumentReleases bounds Document take_release (RFC IB §3.3). A release
+	// is the consumer's record and is never pruned on its own, so these are
+	// the only thing that stops a caller filling a scope with them: past one,
+	// a take is refused. Read through the DocumentReleaseLimits methods.
+	DocumentReleases DocumentReleaseLimits `yaml:"document_releases"`
 
 	// --- RFC AA SQL Memory (Phase 1, sqlite-only) ---
 	//
@@ -2294,6 +2316,19 @@ type AgentDef struct {
 	// read posture).
 	VolumeDefScopes []string `yaml:"volume_def_scopes"`
 
+	// DesignDefScopes is the DesignSystemDef tool's capability gate (RFC HM
+	// Amendment 4 §A4.9): which stored FluidUI design systems of its tenant
+	// the agent may write. Default-deny when empty. Closed set:
+	//
+	//   - "named:<design-name>" → may create/fork/retire/promote that design
+	//   - "any"                 → every design name of the tenant
+	//
+	// Gates the writes only. Every agent of the tenant may USE a stored
+	// design by name (Surface design.system) and read it (get/list).
+	// Authority, not content: excluded from the content hash like the other
+	// *_def_scopes gates.
+	DesignDefScopes []string `yaml:"design_def_scopes"`
+
 	// AllowOverrides: false makes every run of this agent run on the
 	// definition as written: a request that sets a per-run override (the
 	// fields auth.LockableOverrides lists — model, effort, limits, sampling,
@@ -2369,18 +2404,52 @@ type AgentDef struct {
 	// it is not part of content_sha256.
 	CryptoScopes []string `yaml:"crypto_scopes"`
 
+	// RestoreScopes grants a run of this agent Document restore_document and
+	// Memory restore (RFC HW §3.3, §3.5) in the listed scopes: a closed set of
+	// "agent", "user", "tenant". A restore can undo an owner's deliberate
+	// delete, so it is DEFAULT-DENY with no implied default: unset grants no
+	// restore from a run. `["-*"]` is accepted and means the same. The grant
+	// adds no reach: the scope must also be one memory_scopes and sql_scopes
+	// reach, and a run holding Document in read or no_delete mode, or Memory in
+	// no_delete mode, is refused that tool's restore whatever this says. An off-run restore (the scope's owner, the
+	// tenant's operator, the admin) needs no grant.
+	//
+	// A sub-agent holds only the scopes both it and its parent run hold; an
+	// in-run author cannot grant a scope it does not hold. Not per-run
+	// overridable. Authority, not content: not part of content_sha256.
+	RestoreScopes []string `yaml:"restore_scopes"`
+
+	// ReleaseScopes grants a run of this agent Document take_release and
+	// delete_release (RFC IB Q7) in the listed scopes: a closed set of "agent",
+	// "user", "tenant". A release is the record a consumer keeps of a set of
+	// documents, so taking or deleting one is DEFAULT-DENY with no implied
+	// default: the scope's write grant is not enough, and unset grants neither
+	// from a run. `["-*"]` is accepted and means the same. The grant adds no
+	// reach: the scope must also be one memory_scopes and sql_scopes reach. An
+	// off-run take or delete (the scope's owner, the tenant's operator, the
+	// admin) needs no grant.
+	//
+	// A sub-agent holds only the scopes both it and its parent run hold; an
+	// in-run author cannot grant a scope it does not hold. Not per-run
+	// overridable. Authority, not content: not part of content_sha256.
+	ReleaseScopes []string `yaml:"release_scopes"`
+
 	// ToolModes narrows a granted tool to some of its operations (RFC GL D6):
 	// a map from tool name to mode, e.g. {Document: read, Path: read}. A tool
-	// in read mode runs only its read operations; a write operation is refused
-	// at dispatch, before the tool runs, whoever made the call (the model, a
-	// code-js agent, a hook, a sub-agent's own run). Absent: every listed tool
-	// is granted whole, as before the field existed.
+	// in read mode runs only its read operations; a tool in no_delete mode
+	// (WP-5 part A) runs every operation except the ones that delete stored
+	// data. A refused operation is refused at dispatch, before the tool runs,
+	// whoever made the call (the model, a code-js agent, a hook, a sub-agent's
+	// own run). Absent: every listed tool is granted whole, as before the field
+	// existed.
 	//
-	// Closed sets, refused at load: the mode is "read", the tool is one of
-	// ToolModeTools, and the tool must be granted by `tools`. Sticky down the
-	// spawn tree: a sub-agent holds its own modes plus every read mode of the
-	// run that spawned it, so a read-mode run cannot write through a child that
-	// holds the tool whole. Not per-run overridable. Authority, not content: not
+	// Closed sets, refused at load: the tool is one of ToolModeTools, the mode
+	// one that tool accepts there (Document read or no_delete, Path read,
+	// Memory no_delete), and the tool must be granted by `tools`. Sticky down
+	// the spawn tree: a sub-agent holds its own modes plus every mode of the
+	// run that spawned it, the stricter winning, so a read-mode run cannot
+	// write, and a no_delete run cannot delete, through a child that holds the
+	// tool whole. Not per-run overridable. Authority, not content: not
 	// part of content_sha256, like crypto_scopes.
 	ToolModes map[string]string `yaml:"tool_modes"`
 
@@ -2410,6 +2479,17 @@ type AgentDef struct {
 	// content: not part of content_sha256.
 	Workspace *AgentWorkspace `yaml:"workspace"`
 
+	// Webhooks names the outbound webhooks (OutboundWebhookDef, RFC HX) the
+	// agent's Webhook tool may call: exact names, no patterns, at most
+	// MaxAgentWebhooks, each one a webhook name could be. Absent and [] both
+	// mean none — default deny. Not the top-level `webhooks:`, which declares
+	// INBOUND webhooks.
+	//
+	// A sub-agent may call a webhook only when both it and its parent run
+	// may. Not per-run overridable. Authority, not content: not part of
+	// content_sha256.
+	Webhooks []string `yaml:"webhooks"`
+
 	// StatementMethods is which methods the agent may stamp on the document
 	// relations it writes: "rule" (code found it) and/or "extractor" (a
 	// model it drives found it). A run then names its method per write
@@ -2432,6 +2512,18 @@ type AgentDef struct {
 	// overridable; a sub-agent holds only its own definition's grant.
 	// Authority, not content: not part of content_sha256.
 	StatementMethods []string `yaml:"statement_methods"`
+
+	// Spawn bounds which agents this agent's Agent tool may start (RFC HV):
+	// agent names or `/`-globs, a `-pattern` entry denying (see SpawnList).
+	// Unset: no bound from the definition. `[]`: no child at all; the Agent
+	// tool keeps its other ops. Matched against the name the child runs
+	// under, on every path that starts a child from a run (spawn, each
+	// parallel_spawn index, a resident open, code-js Agent.<op>), before the
+	// access rules are asked and before the child's row exists. A team walk's
+	// members are the team definition's, not bound by it. Each agent's own:
+	// a child is bound by its own list, not its parent's. Not per-run
+	// overridable. Authority, not content: not part of content_sha256.
+	Spawn *SpawnList `yaml:"spawn,omitempty"`
 
 	// HistoryScope gates the RFC BE History tool (browse/search/annotate
 	// past chats). Owner-scope vocabulary:
@@ -3549,6 +3641,14 @@ type Channel struct {
 	// entries are HookDef names or inline webhooks, run in order. A hold on
 	// the same channel applies to what the hooks release.
 	Hooks hooks.EventHooks `yaml:"hooks"`
+
+	// Webhooks are the outbound webhooks each message published to the
+	// channel is delivered to (RFC HX §5A), through the outbox. A static
+	// channel's bindings are checked for shape and scope at load only: the
+	// webhooks are runtime definitions, so a name that does not resolve, or
+	// a param the definition refuses, is found by the forwarder and recorded
+	// per message as a refused delivery.
+	Webhooks []ChannelWebhook `yaml:"webhooks"`
 }
 
 // HasHooks reports whether the channel carries any channel_publish hook.
@@ -4497,6 +4597,11 @@ type Env struct {
 	// only narrow operator's list, never widen. Operator opts in once
 	// via LOOMCYCLE_HTTP_CALLER_AUTHORITATIVE=1.
 	HTTPCallerAuthoritative bool
+	// HTTPUserAgent replaces the User-Agent the outbound tools (HTTP, WebFetch,
+	// File's transfers, WebSearch) send when a call names none. Sourced from
+	// LOOMCYCLE_HTTP_USER_AGENT; empty = DefaultToolUserAgent. A value with a
+	// control character refuses the boot (header injection).
+	HTTPUserAgent string
 	// TeamSubscriptions enables the armed-subscription sweep: a PROMOTED team
 	// whose entry state is a Starter is driven automatically when its source
 	// channel has work, with no human asking for each run.
@@ -4522,6 +4627,12 @@ type Env struct {
 	// run, not per tree: a child's children count against the child.
 	// Env: LOOMCYCLE_MAX_LIVE_CHILDREN_PER_RUN.
 	MaxLiveChildrenPerRun int
+	// MaxAgentDepth caps how deep a chain of sub-agents may go: a top-level run
+	// is depth 0, its children depth 1, and a run at this depth may start no
+	// child (Agent spawn, parallel_spawn, open, or a TeamDef op=run walk).
+	// Env: LOOMCYCLE_MAX_AGENT_DEPTH, 1..MaxAgentDepthBound; default
+	// MaxAgentDepthDefault. Operator-only: no agent, run or caller sets it.
+	MaxAgentDepth int
 	// InteractiveIdleTimeout ends a top-level interactive run (or a detached
 	// interactive continuation) that has waited parked for its operator this
 	// long: it finishes with stop reason idle_timeout and releases what it
@@ -5451,6 +5562,7 @@ func applyEnvCore(cfg *Config) {
 		HTTPPrivateHostAllowlist: splitCSV(os.Getenv("LOOMCYCLE_HTTP_PRIVATE_HOST_ALLOWLIST")),
 		MCPAllowPrivateIPs:       getenvBool("LOOMCYCLE_MCP_ALLOW_PRIVATE_IPS", true),
 		HTTPCallerAuthoritative:  os.Getenv("LOOMCYCLE_HTTP_CALLER_AUTHORITATIVE") == "1",
+		HTTPUserAgent:            strings.TrimSpace(os.Getenv("LOOMCYCLE_HTTP_USER_AGENT")),
 		TeamSubscriptions:        os.Getenv("LOOMCYCLE_TEAM_SUBSCRIPTIONS") == "1",
 		MaxInteractiveChildren:   getenvInt("LOOMCYCLE_MAX_INTERACTIVE_CHILDREN", 0),
 		MaxLiveChildrenPerRun:    getenvInt("LOOMCYCLE_MAX_LIVE_CHILDREN_PER_RUN", 0),
@@ -6639,14 +6751,18 @@ func agentFromDiscovered(d *agents.Agent) AgentDef {
 		},
 		AgentDefScopes:   d.AgentDefScopes,
 		VolumeDefScopes:  d.VolumeDefScopes,
+		DesignDefScopes:  d.DesignDefScopes,
 		AllowOverrides:   d.AllowOverrides,
 		EphemeralVolumes: d.EphemeralVolumes,
 		Retention:        d.Retention,
 		EvaluationScopes: d.EvaluationScopes,
 		CryptoScopes:     d.CryptoScopes,
+		RestoreScopes:    d.RestoreScopes,
+		ReleaseScopes:    d.ReleaseScopes,
 		ToolModes:        d.ToolModes,
 		GitRemote:        d.GitRemote,
 		Workspace:        workspaceFromDiscovered(d.Workspace),
+		Webhooks:         d.Webhooks,
 		StatementMethods: d.StatementMethods,
 		// F14: an MD-declared `interruption:` block now flows to config
 		// (parity with channels) so it takes effect at runtime AND the
@@ -6854,6 +6970,9 @@ func mergeAgentDef(base, override AgentDef) AgentDef {
 	if override.StatementMethods != nil {
 		out.StatementMethods = override.StatementMethods
 	}
+	if override.Spawn != nil {
+		out.Spawn = override.Spawn
+	}
 	if override.A2AServerCardDefScopes != nil {
 		out.A2AServerCardDefScopes = override.A2AServerCardDefScopes
 	}
@@ -6862,6 +6981,9 @@ func mergeAgentDef(base, override AgentDef) AgentDef {
 	}
 	if override.VolumeDefScopes != nil {
 		out.VolumeDefScopes = override.VolumeDefScopes
+	}
+	if override.DesignDefScopes != nil {
+		out.DesignDefScopes = override.DesignDefScopes
 	}
 	if override.AllowOverrides != nil {
 		v := *override.AllowOverrides
@@ -6885,6 +7007,12 @@ func mergeAgentDef(base, override AgentDef) AgentDef {
 	if override.CryptoScopes != nil {
 		out.CryptoScopes = override.CryptoScopes
 	}
+	if override.RestoreScopes != nil {
+		out.RestoreScopes = override.RestoreScopes
+	}
+	if override.ReleaseScopes != nil {
+		out.ReleaseScopes = override.ReleaseScopes
+	}
 	if override.ToolModes != nil {
 		out.ToolModes = override.ToolModes
 	}
@@ -6893,6 +7021,9 @@ func mergeAgentDef(base, override AgentDef) AgentDef {
 	}
 	if override.Workspace != nil {
 		out.Workspace = override.Workspace.Clone()
+	}
+	if override.Webhooks != nil {
+		out.Webhooks = override.Webhooks
 	}
 	if override.HistoryScope != nil {
 		out.HistoryScope = override.HistoryScope
@@ -7055,6 +7186,15 @@ const (
 	HTTPMaxResponseBytesBound   = 64 << 20
 )
 
+// MaxAgentDepthDefault is the sub-agent depth limit when
+// LOOMCYCLE_MAX_AGENT_DEPTH is unset. MaxAgentDepthBound is the most it may be
+// set to: every level can fan out, so the tree a deeper limit allows grows
+// fast, and no workflow has needed more than a handful of levels.
+const (
+	MaxAgentDepthDefault = 5
+	MaxAgentDepthBound   = 16
+)
+
 // splitCSV trims whitespace and drops empties from a comma-separated env value.
 func splitCSV(s string) []string {
 	if s == "" {
@@ -7181,8 +7321,9 @@ func looksLikeAnOverrideOnly(a AgentDef) bool {
 		return false
 	}
 	return len(a.MemoryScopes) > 0 || len(a.SqlScopes) > 0 || len(a.HistoryScope) > 0 ||
-		len(a.Volumes) > 0 || len(a.EvaluationScopes) > 0 || len(a.CryptoScopes) > 0 ||
-		len(a.GitRemote) > 0 || a.Workspace.Grants() || len(a.StatementMethods) > 0
+		len(a.Volumes) > 0 || len(a.EvaluationScopes) > 0 || len(a.CryptoScopes) > 0 || len(a.RestoreScopes) > 0 || len(a.ReleaseScopes) > 0 ||
+		len(a.GitRemote) > 0 || a.Workspace.Grants() || len(a.StatementMethods) > 0 ||
+		len(a.Webhooks) > 0
 }
 
 // sqlScopeNames renders validSqlScopes for an error message. Derived from the
@@ -7327,6 +7468,62 @@ const cryptoDenyAll = "-*"
 // IsCryptoScope reports whether s is a known crypto_scopes value. The deny-all
 // marker is not a scope.
 func IsCryptoScope(s string) bool { return validCryptoScopes[s] }
+
+// validRestoreScopes is the closed set of restore_scopes values: the Document
+// and Memory scopes a run may restore in (RFC HW §3.3).
+var validRestoreScopes = map[string]bool{
+	"agent":  true,
+	"user":   true,
+	"tenant": true,
+}
+
+// IsRestoreScope reports whether s is a known restore_scopes value.
+func IsRestoreScope(s string) bool { return validRestoreScopes[s] }
+
+// ValidateRestoreScopes refuses a restore_scopes list holding an unknown value,
+// or the deny-all entry beside another.
+func ValidateRestoreScopes(scopes []string) error {
+	for i, sc := range scopes {
+		if sc == cryptoDenyAll {
+			if len(scopes) > 1 {
+				return fmt.Errorf("restore_scopes[%d]: %q must be the only entry (it grants no scope)", i, sc)
+			}
+			continue
+		}
+		if !validRestoreScopes[sc] {
+			return fmt.Errorf("restore_scopes[%d]: unknown scope %q (want one of: %s, or [\"-*\"] for none)", i, sc, scopeNames(validRestoreScopes))
+		}
+	}
+	return nil
+}
+
+// validReleaseScopes is the closed set of release_scopes values: the Document
+// scopes a run may take or delete a release in (RFC IB Q7).
+var validReleaseScopes = map[string]bool{
+	"agent":  true,
+	"user":   true,
+	"tenant": true,
+}
+
+// IsReleaseScope reports whether s is a known release_scopes value.
+func IsReleaseScope(s string) bool { return validReleaseScopes[s] }
+
+// ValidateReleaseScopes refuses a release_scopes list holding an unknown value,
+// or the deny-all entry beside another.
+func ValidateReleaseScopes(scopes []string) error {
+	for i, sc := range scopes {
+		if sc == cryptoDenyAll {
+			if len(scopes) > 1 {
+				return fmt.Errorf("release_scopes[%d]: %q must be the only entry (it grants no scope)", i, sc)
+			}
+			continue
+		}
+		if !validReleaseScopes[sc] {
+			return fmt.Errorf("release_scopes[%d]: unknown scope %q (want one of: %s, or [\"-*\"] for none)", i, sc, scopeNames(validReleaseScopes))
+		}
+	}
+	return nil
+}
 
 // ValidateCryptoScopes refuses a crypto_scopes list holding an unknown value,
 // or the deny-all marker beside a scope (a list that both grants and denies
@@ -7615,6 +7812,23 @@ func validateVolumeDefScope(sc string) error {
 	return fmt.Errorf("unknown scope %q (want \"any\", \"named:<volume-name>\" or \"source:git\")", sc)
 }
 
+// validateDesignDefScope checks one entry in an agent's design_def_scopes
+// list (RFC HM Amendment 4 §A4.9). Closed set, as volume_def_scopes without
+// its source grant: "any", or "named:<design-name>" with a name a stored
+// design may take.
+func validateDesignDefScope(sc string) error {
+	if sc == "any" {
+		return nil
+	}
+	if ref, ok := strings.CutPrefix(sc, "named:"); ok {
+		if ref == "" {
+			return fmt.Errorf("design_def_scopes: \"named:\" requires a non-empty design name (e.g. \"named:acme\")")
+		}
+		return nil
+	}
+	return fmt.Errorf("unknown scope %q (want \"any\" or \"named:<design-name>\")", sc)
+}
+
 // validateAgentChannelEntry checks one publish/subscribe entry on
 // an AgentDef.Channels list. Exact match → must reference a declared
 // channel. Trailing "/*" wildcard → must match at least one declared
@@ -7695,6 +7909,7 @@ func agentGateWarnings(name string, a AgentDef) []string {
 		w = append(w, fmt.Sprintf("agent %q: tools includes Channel but channels.publish and channels.subscribe are both empty — every Channel op will default-deny", name))
 	}
 	w = append(w, cryptoGateWarnings(name, a, has(CryptoToolName))...)
+	w = append(w, webhookGateWarnings(name, a, has(WebhookToolName))...)
 	// The def-authoring tools are each gated by a per-agent `*_def_scopes`
 	// capability list; an empty list default-denies EVERY op (checkScopeForName
 	// gates reads too, not just mutations), so a tool listed without its scope
@@ -7717,6 +7932,9 @@ func agentGateWarnings(name string, a AgentDef) []string {
 	}
 	if has("VolumeDef") && len(a.VolumeDefScopes) == 0 {
 		w = append(w, fmt.Sprintf("agent %q: tools includes VolumeDef but volume_def_scopes is empty — every VolumeDef op will default-deny; add volume_def_scopes (e.g. [any] or [named:<vol>])", name))
+	}
+	if has("DesignSystemDef") && len(a.DesignDefScopes) == 0 {
+		w = append(w, fmt.Sprintf("agent %q: tools includes DesignSystemDef but design_def_scopes is empty — it may read the tenant's designs but every write (create, fork, retire, promote) will default-deny; add design_def_scopes (e.g. [any] or [named:<design>])", name))
 	}
 	// NOTE: no Interruption warning — listing the Interruption tool in `tools`
 	// now enables it automatically (interruptionPolicyForAgent derives Enabled
@@ -8177,6 +8395,9 @@ func validate(c *Config) error {
 	if err := validateConversion(c); err != nil {
 		return err
 	}
+	if err := validateOutboundWebhooks(c.OutboundWebhooks); err != nil {
+		return err
+	}
 	if err := validateWorkspace(c); err != nil {
 		return err
 	}
@@ -8284,6 +8505,11 @@ func validateEnvPolicy(c *Config) error {
 	if err := netguard.ValidatePrivateHostAllowlistMode(c.Env.HTTPPrivateHostAllowlistMode, c.Env.HTTPPrivateHostAllowlist); err != nil {
 		return fmt.Errorf("LOOMCYCLE_HTTP_PRIVATE_HOST_ALLOWLIST_MODE: %w", err)
 	}
+	// A CR or LF in a header value would start another header; Go refuses any
+	// control character at send time, which would fail every fetch instead.
+	if strings.ContainsFunc(c.Env.HTTPUserAgent, unicode.IsControl) {
+		return errors.New("LOOMCYCLE_HTTP_USER_AGENT: contains a control character (CR, LF, tab or other); a User-Agent is one line of printable text")
+	}
 	// The mode is one policy over every private-address exemption: a name
 	// in the hooks list, or MCP servers free to reach any private address
 	// their name resolves to, would trust DNS as much as a name in the HTTP
@@ -8371,6 +8597,11 @@ func validateAccess(c *Config) error {
 	}
 	// RFC FA: the auth mode, session lifetimes and login gates.
 	if err := resolveAuth(c); err != nil {
+		return err
+	}
+	// After the gates resolve: an email gate auth.gates does not declare
+	// is warned about.
+	if err := validateGitAuthor(c); err != nil {
 		return err
 	}
 	// After the principals and the gates resolve, which it counts.
@@ -8767,6 +8998,27 @@ func workspaceFromDiscovered(w *agents.AgentWorkspace) *AgentWorkspace {
 
 // NetPolicy is the operator's private-address policy (netguard.Policy), the
 // one every private-host exemption is checked against.
+// DefaultToolUserAgent is the User-Agent the outbound tools send when neither
+// the call nor the operator names one: the binary and its version, so a site
+// owner can tell the fetches apart from a bare Go client (which many sites
+// refuse) and find the project. It names no operator, host or tenant.
+func DefaultToolUserAgent(version string) string {
+	name := "loomcycle"
+	if version != "" {
+		name += "/" + version
+	}
+	return name + " (+https://github.com/denn-gubsky/loomcycle)"
+}
+
+// ToolUserAgent is the User-Agent the outbound tools send: the operator's
+// LOOMCYCLE_HTTP_USER_AGENT whole, else DefaultToolUserAgent(version).
+func (e Env) ToolUserAgent(version string) string {
+	if e.HTTPUserAgent != "" {
+		return e.HTTPUserAgent
+	}
+	return DefaultToolUserAgent(version)
+}
+
 func (e Env) NetPolicy() netguard.Policy {
 	return netguard.Policy{Mode: e.HTTPPrivateHostAllowlistMode}
 }

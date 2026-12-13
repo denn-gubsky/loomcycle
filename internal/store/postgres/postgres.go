@@ -126,6 +126,10 @@ type Store struct {
 	// replace it.
 	nowFn func() time.Time
 
+	// channelReadLockTimeout overrides the package's channelReadLockTimeout
+	// (see channel_stream_lock.go); zero means the default. Only tests set it.
+	channelReadLockTimeout time.Duration
+
 	// closeOnce guards the Close() idempotency contract.
 	closeOnce sync.Once
 }
@@ -602,8 +606,8 @@ func (s *Store) RecordCallUsage(ctx context.Context, row store.TokenUsageRow) er
 			input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens,
 			cost, cost_currency, ts,
 			duration_ms, ttft_ms, load_ms, prefill_ms, decode_ms, queue_ms,
-			purpose, audio_seconds, input_chars, tier, user_tier
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29)`,
+			purpose, audio_seconds, input_chars, tier, user_tier, function_key
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30)`,
 		row.RunID, nullableText(row.SessionID), row.TenantID, nullableText(row.UserID),
 		nullableText(row.AgentID), nullableText(row.ParentRunID),
 		row.Iteration, row.Provider, row.Model, row.CredentialSource, row.CredentialScopeID,
@@ -611,7 +615,7 @@ func (s *Store) RecordCallUsage(ctx context.Context, row store.TokenUsageRow) er
 		costArg, nullableText(row.CostCurrency), ts,
 		nullableMs(row.DurationMs), nullableMs(row.TTFTMs), nullableMs(row.LoadMs),
 		nullableMs(row.PrefillMs), nullableMs(row.DecodeMs), nullableMs(row.QueueMs),
-		purpose, audioSeconds, row.InputChars, row.Tier, row.UserTier,
+		purpose, audioSeconds, row.InputChars, row.Tier, row.UserTier, row.FunctionKey,
 	)
 	if err != nil {
 		return fmt.Errorf("record call usage: %w", err)
@@ -675,7 +679,7 @@ func (s *Store) TokenUsageForRun(ctx context.Context, runID string) ([]store.Tok
 			input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens,
 			cost, cost_currency, ts,
 			duration_ms, ttft_ms, load_ms, prefill_ms, decode_ms, queue_ms,
-			purpose, audio_seconds, input_chars, tier, user_tier
+			purpose, audio_seconds, input_chars, tier, user_tier, function_key
 		 FROM token_usage WHERE run_id = $1 ORDER BY iteration ASC, id ASC`, runID)
 	if err != nil {
 		return nil, fmt.Errorf("token usage for run: %w", err)
@@ -693,7 +697,7 @@ func (s *Store) TokenUsageForRun(ctx context.Context, runID string) ([]store.Tok
 			&r.InputTokens, &r.OutputTokens, &r.CacheCreationTokens, &r.CacheReadTokens,
 			&cost, &costCurrency, &r.TS,
 			&dur, &ttft, &load, &prefill, &decode, &queue,
-			&r.Purpose, &r.AudioSeconds, &r.InputChars, &r.Tier, &r.UserTier,
+			&r.Purpose, &r.AudioSeconds, &r.InputChars, &r.Tier, &r.UserTier, &r.FunctionKey,
 		); err != nil {
 			return nil, fmt.Errorf("scan token usage: %w", err)
 		}
@@ -1037,7 +1041,7 @@ func (s *Store) UsageReport(ctx context.Context, q store.UsageQuery) ([]store.Us
 		var period *time.Time
 		if err := rows.Scan(
 			&a.TenantID, &a.UserID, &a.Provider, &a.Model, &a.CredentialSource, &a.Purpose,
-			&a.Tier, &a.UserTier, &a.AgentID, &a.Class,
+			&a.Tier, &a.UserTier, &a.AgentID, &a.Class, &a.FunctionKey,
 			&a.InputTokens, &a.OutputTokens, &a.CacheCreationTokens, &a.CacheReadTokens,
 			&a.Cost, &a.CallCount, &a.UnpricedCalls, &a.AudioSeconds, &a.InputChars, &a.Currency, &period,
 		); err != nil {
@@ -1104,16 +1108,16 @@ func (s *Store) RollupAndPruneUsage(ctx context.Context, olderThan time.Time) (i
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	if _, err := tx.Exec(ctx, `
-		INSERT INTO usage_archive (period_start, tenant_id, user_id, provider, model, credential_source, purpose, tier, user_tier,
+		INSERT INTO usage_archive (period_start, tenant_id, user_id, provider, model, credential_source, purpose, tier, user_tier, function_key,
 			input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens,
 			cost, cost_currency, call_count, unpriced_calls, audio_seconds, input_chars)
-		SELECT date_trunc('day', ts AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AS period_start, tenant_id, COALESCE(user_id,''), provider, model, credential_source, purpose, tier, user_tier,
+		SELECT date_trunc('day', ts AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AS period_start, tenant_id, COALESCE(user_id,''), provider, model, credential_source, purpose, tier, user_tier, function_key,
 			SUM(input_tokens), SUM(output_tokens), SUM(cache_creation_tokens), SUM(cache_read_tokens),
 			SUM(COALESCE(cost,0)), COALESCE(MAX(cost_currency),''),
 			COUNT(*), SUM(CASE WHEN cost IS NULL THEN 1 ELSE 0 END), SUM(audio_seconds), SUM(input_chars)
 		FROM token_usage WHERE ts < $1
-		GROUP BY date_trunc('day', ts AT TIME ZONE 'UTC') AT TIME ZONE 'UTC', tenant_id, COALESCE(user_id,''), provider, model, credential_source, purpose, tier, user_tier
-		ON CONFLICT (period_start, tenant_id, user_id, provider, model, credential_source, purpose, tier, user_tier) DO UPDATE SET
+		GROUP BY date_trunc('day', ts AT TIME ZONE 'UTC') AT TIME ZONE 'UTC', tenant_id, COALESCE(user_id,''), provider, model, credential_source, purpose, tier, user_tier, function_key
+		ON CONFLICT (period_start, tenant_id, user_id, provider, model, credential_source, purpose, tier, user_tier, function_key) DO UPDATE SET
 			input_tokens          = usage_archive.input_tokens + excluded.input_tokens,
 			output_tokens         = usage_archive.output_tokens + excluded.output_tokens,
 			cache_creation_tokens = usage_archive.cache_creation_tokens + excluded.cache_creation_tokens,
@@ -4978,6 +4982,28 @@ func (s *Store) MemorySetTimed(ctx context.Context, tenantID string, scope store
 	if ttl > 0 {
 		expiresAt = now.Add(ttl)
 	}
+	if store.KeepPrevious(ctx) {
+		if err := s.inTx(ctx, func(tx pgx.Tx) error {
+			if err := movePreviousPG(ctx, tx, tenantID, scope, scopeID, key, string(value), false); err != nil {
+				return err
+			}
+			return memoryUpsertPG(ctx, tx, tenantID, scope, scopeID, key, value, expiresAt, now, prov, times)
+		}); err != nil {
+			return fmt.Errorf("memory set: %w", err)
+		}
+		return nil
+	}
+	if err := retryOnTransientConn(ctx, func() error {
+		return memoryUpsertPG(ctx, s.pool, tenantID, scope, scopeID, key, value, expiresAt, now, prov, times)
+	}); err != nil {
+		return fmt.Errorf("memory set: %w", err)
+	}
+	return nil
+}
+
+// memoryUpsertPG is MemorySetTimed's one statement, on the pool or inside a
+// transaction that first set the old value aside.
+func memoryUpsertPG(ctx context.Context, ex pgExecer, tenantID string, scope store.MemoryScope, scopeID, key string, value json.RawMessage, expiresAt any, now time.Time, prov store.MemoryProvenance, times store.MemoryTimes) error {
 	// nullify keeps an unset provenance field NULL rather than '' so a
 	// "written with no class" row is distinguishable from a legacy row.
 	nullify := func(v string) any {
@@ -4992,35 +5018,30 @@ func (s *Store) MemorySetTimed(ctx context.Context, tenantID string, scope store
 		}
 		return t.UTC()
 	}
-	if err := retryOnTransientConn(ctx, func() error {
-		_, err := s.pool.Exec(ctx,
-			`INSERT INTO memory (tenant_id, scope, scope_id, key, value, expires_at, created_at, updated_at,
-			                     origin, class, source_session_id, source_run_id, observed_at, valid_at, invalid_at)
-			 VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
-			 ON CONFLICT (tenant_id, scope, scope_id, key) DO UPDATE SET
-			    value = EXCLUDED.value,
-			    expires_at = EXCLUDED.expires_at,
-			    updated_at = EXCLUDED.updated_at,
-			    origin = EXCLUDED.origin,
-			    class = EXCLUDED.class,
-			    source_session_id = EXCLUDED.source_session_id,
-			    source_run_id = EXCLUDED.source_run_id,
-			    -- COALESCE, not EXCLUDED: a plain re-set of an already-dated row must
-			    -- not silently erase its observed time. Re-dating is possible, but
-			    -- only by passing a new one.
-			    observed_at = COALESCE(EXCLUDED.observed_at, memory.observed_at),
-			    valid_at    = COALESCE(EXCLUDED.valid_at, memory.valid_at),
-			    invalid_at  = COALESCE(EXCLUDED.invalid_at, memory.invalid_at),
-			    superseded_at = NULL`,
-			tenantID, string(scope), scopeID, key, string(value), expiresAt, now, now,
-			nullify(prov.Origin), nullify(prov.Class), nullify(prov.SourceSessionID), nullify(prov.SourceRunID),
-			ts(times.ObservedAt), ts(times.ValidAt), ts(times.InvalidAt),
-		)
-		return err
-	}); err != nil {
-		return fmt.Errorf("memory set: %w", err)
-	}
-	return nil
+	_, err := ex.Exec(ctx,
+		`INSERT INTO memory (tenant_id, scope, scope_id, key, value, expires_at, created_at, updated_at,
+		                     origin, class, source_session_id, source_run_id, observed_at, valid_at, invalid_at)
+		 VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+		 ON CONFLICT (tenant_id, scope, scope_id, key) DO UPDATE SET
+		    value = EXCLUDED.value,
+		    expires_at = EXCLUDED.expires_at,
+		    updated_at = EXCLUDED.updated_at,
+		    origin = EXCLUDED.origin,
+		    class = EXCLUDED.class,
+		    source_session_id = EXCLUDED.source_session_id,
+		    source_run_id = EXCLUDED.source_run_id,
+		    -- COALESCE, not EXCLUDED: a plain re-set of an already-dated row must
+		    -- not silently erase its observed time. Re-dating is possible, but
+		    -- only by passing a new one.
+		    observed_at = COALESCE(EXCLUDED.observed_at, memory.observed_at),
+		    valid_at    = COALESCE(EXCLUDED.valid_at, memory.valid_at),
+		    invalid_at  = COALESCE(EXCLUDED.invalid_at, memory.invalid_at),
+		    superseded_at = NULL`,
+		tenantID, string(scope), scopeID, key, string(value), expiresAt, now, now,
+		nullify(prov.Origin), nullify(prov.Class), nullify(prov.SourceSessionID), nullify(prov.SourceRunID),
+		ts(times.ObservedAt), ts(times.ValidAt), ts(times.InvalidAt),
+	)
+	return err
 }
 
 // MemoryProvenanceGet reads one row's provenance, applying MemoryGet's
@@ -5116,21 +5137,38 @@ func (s *Store) MemoryGet(ctx context.Context, tenantID string, scope store.Memo
 // MemoryDelete removes a row. The boolean reports whether a row was
 // actually present. Both branches are non-error.
 func (s *Store) MemoryDelete(ctx context.Context, tenantID string, scope store.MemoryScope, scopeID, key string) (bool, error) {
-	tag, err := s.pool.Exec(ctx,
-		`DELETE FROM memory WHERE tenant_id = $1 AND scope = $2 AND scope_id = $3 AND key = $4`,
-		tenantID, string(scope), scopeID, key,
-	)
+	var deleted bool
+	del := func(ex pgExecer) error {
+		tag, err := ex.Exec(ctx,
+			`DELETE FROM memory WHERE tenant_id = $1 AND scope = $2 AND scope_id = $3 AND key = $4`,
+			tenantID, string(scope), scopeID, key,
+		)
+		deleted = err == nil && tag.RowsAffected() > 0
+		return err
+	}
+	var err error
+	if store.KeepPrevious(ctx) {
+		err = s.inTx(ctx, func(tx pgx.Tx) error {
+			if err := movePreviousPG(ctx, tx, tenantID, scope, scopeID, key, "", true); err != nil {
+				return err
+			}
+			return del(tx)
+		})
+	} else {
+		err = del(s.pool)
+	}
 	if err != nil {
 		return false, fmt.Errorf("memory delete: %w", err)
 	}
-	return tag.RowsAffected() > 0, nil
+	return deleted, nil
 }
 
 // MemoryCountScope counts the rows MemoryDeleteScope would delete — see the interface.
 func (s *Store) MemoryCountScope(ctx context.Context, tenantID string, scope store.MemoryScope, scopeID string) (int, error) {
 	var n int
 	err := s.pool.QueryRow(ctx,
-		`SELECT count(*) FROM memory WHERE tenant_id = $1 AND scope = $2 AND scope_id = $3`,
+		`SELECT (SELECT count(*) FROM memory WHERE tenant_id = $1 AND scope = $2 AND scope_id = $3)
+		      + (SELECT count(*) FROM memory_prev WHERE tenant_id = $1 AND scope = $2 AND scope_id = $3)`,
 		tenantID, string(scope), scopeID,
 	).Scan(&n)
 	if err != nil {
@@ -5161,6 +5199,17 @@ func (s *Store) MemoryDeleteScope(ctx context.Context, tenantID string, scope st
 		return 0, fmt.Errorf("memory delete scope: %w", err)
 	}
 	n := int(tag.RowsAffected())
+
+	// RFC HW: the scope's previous values go with it (an erasure keeps no
+	// restorable copy), and count as rows it removed.
+	prevTag, err := tx.Exec(ctx,
+		`DELETE FROM memory_prev WHERE tenant_id = $1 AND scope = $2 AND scope_id = $3`,
+		tenantID, string(scope), scopeID,
+	)
+	if err != nil {
+		return 0, fmt.Errorf("memory delete scope previous: %w", err)
+	}
+	n += int(prevTag.RowsAffected())
 
 	if _, err := tx.Exec(ctx,
 		`DELETE FROM memory_pending WHERE tenant_id = $1 AND scope = $2 AND scope_id = $3`,
@@ -5763,19 +5812,21 @@ func (s *Store) MemoryScopeUsage(ctx context.Context, tenantID string, scope sto
 	// not even representable here — Postgres rejects it with "invalid byte sequence
 	// for encoding UTF8: 0x00", which is how the first cut was caught — and any
 	// printable one is a value a key could theoretically hold.
-	q := `SELECT COUNT(*), COALESCE(SUM(LENGTH(key) + LENGTH(value::text)), 0)
-		   FROM memory
-		  WHERE tenant_id = $1 AND scope = $2 AND scope_id = $3
-		    AND (expires_at IS NULL OR expires_at > NOW())
-		    AND superseded_at IS NULL`
+	where := ` WHERE tenant_id = $1 AND scope = $2 AND scope_id = $3
+		    AND (expires_at IS NULL OR expires_at > NOW())`
 	args := []any{tenantID, string(scope), scopeID}
 	for _, prefix := range excludeKeyPrefixes {
 		if prefix == "" {
 			continue
 		}
 		args = append(args, escapeLikePrefix(prefix)+"%")
-		q += fmt.Sprintf(` AND key NOT LIKE $%d ESCAPE '\'`, len(args))
+		where += fmt.Sprintf(` AND key NOT LIKE $%d ESCAPE '\'`, len(args))
 	}
+	// RFC HW Q8: previous values are held data and count against the quota until
+	// swept — their bytes only, since a previous value is not a key of its own.
+	q := `SELECT (SELECT COUNT(*) FROM memory` + where + ` AND superseded_at IS NULL),
+	             (SELECT COALESCE(SUM(LENGTH(key) + LENGTH(value::text)), 0) FROM memory` + where + ` AND superseded_at IS NULL)
+	           + (SELECT COALESCE(SUM(LENGTH(key) + LENGTH(value::text)), 0) FROM memory_prev` + where + `)`
 	var keys, bytes int64
 	err := s.pool.QueryRow(ctx, q, args...).Scan(&keys, &bytes)
 	if err != nil {
@@ -5792,6 +5843,10 @@ func (s *Store) MemorySweep(ctx context.Context) (int, error) {
 	)
 	if err != nil {
 		return 0, fmt.Errorf("memory sweep: %w", err)
+	}
+	// A previous value ends with the key's own expiry (RFC HW §3.5).
+	if _, err := s.pool.Exec(ctx, `DELETE FROM memory_prev WHERE expires_at IS NOT NULL AND expires_at <= NOW()`); err != nil {
+		return 0, fmt.Errorf("memory sweep previous: %w", err)
 	}
 	return int(tag.RowsAffected()), nil
 }
@@ -6262,10 +6317,14 @@ func (s *Store) MemoryCursorReleaseByOwner(ctx context.Context, owner string) (i
 // GREATEST does the clamp that the Go code used to: a caller-supplied
 // visible_at in the future is a DEFERRED publish and is honoured as
 // given (it is the caller's schedule, not a clock reading), while an
-// unset or already-past value collapses to the server's NOW(). Doing it
+// unset or already-past value collapses to the server's clock. Doing it
 // in SQL is what keeps the immediate case off the caller's clock — a
 // Go-side comparison would need a client-clock `now` to compare against
 // and would reintroduce the straddle it is meant to remove.
+//
+// The server clock is read with clock_timestamp() after the stream lock,
+// not NOW(): see channel_stream_lock.go for why a stamp taken at the
+// transaction's start could commit behind a reader's cursor.
 func (s *Store) ChannelPublish(ctx context.Context, msg store.ChannelMessage, maxMessages int) (string, int, error) {
 	now := s.now().UTC()
 	msg.ID = store.MintChannelMessageID(now)
@@ -6303,10 +6362,13 @@ func (s *Store) ChannelPublish(ctx context.Context, msg store.ChannelMessage, ma
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	if err := lockChannelStreamForWrite(ctx, tx, msg.TenantID, msg.Channel, msg.Scope, msg.ScopeID); err != nil {
+		return "", 0, fmt.Errorf("channel publish lock: %w", err)
+	}
 	if _, err := tx.Exec(ctx,
 		`INSERT INTO channel_messages (id, channel, scope, scope_id, payload, published_at, expires_at, visible_at, published_by_user_id, tenant_id,
 		                               origin, hook_tenant, requested_visible_at)
-		 VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, GREATEST(NOW(), COALESCE($8::timestamptz, NOW())), $9, $10, $11, $12, $13)`,
+		 VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, GREATEST(clock_timestamp(), COALESCE($8::timestamptz, clock_timestamp())), $9, $10, $11, $12, $13)`,
 		msg.ID, msg.Channel, string(msg.Scope), msg.ScopeID, string(msg.Payload),
 		now, expiresAt, visibleAt, publishedByUserID, msg.TenantID,
 		msg.Origin, nullIfEmpty(msg.HookTenant), timeOrNil(msg.RequestedVisibleAt),
@@ -6410,6 +6472,9 @@ func (s *Store) ChannelPeek(ctx context.Context, tenantID, channel string, scope
 // on to the next held messages instead of double-releasing.
 //
 // The UPDATE re-states the held predicate for the same reason.
+//
+// The release instant is clock_timestamp() under the stream lock, not NOW():
+// see channel_stream_lock.go.
 func (s *Store) ChannelRelease(ctx context.Context, tenantID, channel string, scope store.MemoryScope, scopeID string, count int) ([]string, int, error) {
 	if count <= 0 {
 		count = 1
@@ -6425,6 +6490,10 @@ func (s *Store) ChannelRelease(ctx context.Context, tenantID, channel string, sc
 		return nil, 0, fmt.Errorf("channel release begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+
+	if err := lockChannelStreamForWrite(ctx, tx, tenantID, channel, scope, scopeID); err != nil {
+		return nil, 0, fmt.Errorf("channel release lock: %w", err)
+	}
 
 	rows, err := tx.Query(ctx,
 		`SELECT id FROM channel_messages
@@ -6454,7 +6523,7 @@ func (s *Store) ChannelRelease(ctx context.Context, tenantID, channel string, sc
 
 	for _, id := range ids {
 		if _, err := tx.Exec(ctx,
-			`UPDATE channel_messages SET visible_at = NOW() WHERE id = $1 AND visible_at = $2`,
+			`UPDATE channel_messages SET visible_at = clock_timestamp() WHERE id = $1 AND visible_at = $2`,
 			id, held); err != nil {
 			return nil, 0, fmt.Errorf("channel release update: %w", err)
 		}
@@ -6634,6 +6703,10 @@ func (s *Store) backfillContentSHA256(ctx context.Context, table string, signFn 
 // disagree about whether the same message is visible; the database is
 // the one clock every replica already shares. See ChannelPublish for the
 // write half.
+//
+// The read runs under the exclusive lock of each stream it reads, so it never
+// returns a position past a writer still committing; see
+// channel_stream_lock.go.
 func (s *Store) channelRead(ctx context.Context, key store.ChannelCursorKey, fromCursor string, limit int) ([]store.ChannelMessage, string, error) {
 	tenantID, channel, scope, scopeID := key.TenantID, key.Channel, key.Scope, key.ScopeID
 	own, shared := store.ChannelReadTenants(tenantID, scope)
@@ -6653,46 +6726,46 @@ func (s *Store) channelRead(ctx context.Context, key store.ChannelCursorKey, fro
 		}
 	}
 
-	// Retry Query on transient connection-acquire errors so a
-	// launch-storm subscriber doesn't read empty + wake the
-	// readWithRetry bounded-retry path unnecessarily. Once Query
-	// returns rows, the connection is pinned for the iteration.
-	var rows pgx.Rows
-	if err := retryOnTransientConn(ctx, func() error {
-		var qErr error
-		if fromOldest {
-			rows, qErr = s.pool.Query(ctx,
-				`SELECT id, payload::text, published_at, expires_at, visible_at, published_by_user_id, tenant_id
-				 FROM channel_messages
-				 WHERE tenant_id IN ($5, $6) AND channel = $1 AND scope = $2 AND scope_id = $3
-				   AND visible_at <= NOW()
-				   AND (expires_at IS NULL OR expires_at > NOW())
-				 ORDER BY visible_at ASC, id ASC
-				 LIMIT $4`,
-				channel, string(scope), scopeID, limit, own, shared)
-		} else {
-			// With ownFromStart the cursor bounds the operator layer only
-			// (own, $7, is then a tenant, never the operator's "").
-			after := `(visible_at > $4 OR (visible_at = $4 AND id > $5))`
-			if ownFromStart {
-				after = `(tenant_id = $7 OR ` + after + `)`
-			}
-			rows, qErr = s.pool.Query(ctx,
-				`SELECT id, payload::text, published_at, expires_at, visible_at, published_by_user_id, tenant_id
-				 FROM channel_messages
-				 WHERE tenant_id IN ($7, $8) AND channel = $1 AND scope = $2 AND scope_id = $3
-				   AND visible_at <= NOW()
-				   AND (expires_at IS NULL OR expires_at > NOW())
-				   AND `+after+`
-				 ORDER BY visible_at ASC, id ASC
-				 LIMIT $6`,
-				channel, string(scope), scopeID,
-				cursorVisibleAt.UTC(), cursorMsgID, limit, own, shared)
+	// queryChannelStreamsLocked retries transient connection-acquire errors
+	// so a launch-storm subscriber doesn't read empty + wake the
+	// readWithRetry bounded-retry path unnecessarily.
+	var (
+		rows pgx.Rows
+		done func() error
+	)
+	if fromOldest {
+		rows, done, err = s.queryChannelStreamsLocked(ctx, []string{own, shared}, channel, scope, scopeID,
+			`SELECT id, payload::text, published_at, expires_at, visible_at, published_by_user_id, tenant_id
+			 FROM channel_messages
+			 WHERE tenant_id IN ($5, $6) AND channel = $1 AND scope = $2 AND scope_id = $3
+			   AND visible_at <= NOW()
+			   AND (expires_at IS NULL OR expires_at > NOW())
+			 ORDER BY visible_at ASC, id ASC
+			 LIMIT $4`,
+			channel, string(scope), scopeID, limit, own, shared)
+	} else {
+		// With ownFromStart the cursor bounds the operator layer only
+		// (own, $7, is then a tenant, never the operator's "").
+		after := `(visible_at > $4 OR (visible_at = $4 AND id > $5))`
+		if ownFromStart {
+			after = `(tenant_id = $7 OR ` + after + `)`
 		}
-		return qErr
-	}); err != nil {
+		rows, done, err = s.queryChannelStreamsLocked(ctx, []string{own, shared}, channel, scope, scopeID,
+			`SELECT id, payload::text, published_at, expires_at, visible_at, published_by_user_id, tenant_id
+			 FROM channel_messages
+			 WHERE tenant_id IN ($7, $8) AND channel = $1 AND scope = $2 AND scope_id = $3
+			   AND visible_at <= NOW()
+			   AND (expires_at IS NULL OR expires_at > NOW())
+			   AND `+after+`
+			 ORDER BY visible_at ASC, id ASC
+			 LIMIT $6`,
+			channel, string(scope), scopeID,
+			cursorVisibleAt.UTC(), cursorMsgID, limit, own, shared)
+	}
+	if err != nil {
 		return nil, "", fmt.Errorf("channel read: %w", err)
 	}
+	defer func() { _ = done() }()
 	defer rows.Close()
 
 	var msgs []store.ChannelMessage
@@ -6733,6 +6806,10 @@ func (s *Store) channelRead(ctx context.Context, key store.ChannelCursorKey, fro
 	}
 	if err := rows.Err(); err != nil {
 		return nil, "", fmt.Errorf("channel read rows: %w", err)
+	}
+	rows.Close()
+	if err := done(); err != nil {
+		return nil, "", fmt.Errorf("channel read: %w", err)
 	}
 	var nextCursor string
 	if lastID != "" {
@@ -6881,7 +6958,9 @@ func (s *Store) ChannelTailCursor(ctx context.Context, tenantID, channel string,
 		id        string
 		visibleAt time.Time
 	)
-	err := s.pool.QueryRow(ctx,
+	// Under the read lock like channelRead: a tail taken past a writer still
+	// committing would start a listener after a message it should get.
+	rows, done, err := s.queryChannelStreamsLocked(ctx, []string{own, shared}, channel, scope, scopeID,
 		`SELECT id, visible_at FROM channel_messages
 		  WHERE tenant_id IN ($4, $5) AND channel = $1 AND scope = $2 AND scope_id = $3
 		    AND visible_at <= NOW()
@@ -6889,12 +6968,26 @@ func (s *Store) ChannelTailCursor(ctx context.Context, tenantID, channel string,
 		  ORDER BY visible_at DESC, id DESC
 		  LIMIT 1`,
 		channel, string(scope), scopeID, own, shared,
-	).Scan(&id, &visibleAt)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil
+	)
+	if err != nil {
+		return "", fmt.Errorf("channel tail cursor: %w", err)
+	}
+	found := rows.Next()
+	if found {
+		err = rows.Scan(&id, &visibleAt)
+	}
+	rows.Close()
+	if err == nil {
+		err = rows.Err()
+	}
+	if doneErr := done(); err == nil {
+		err = doneErr
 	}
 	if err != nil {
 		return "", fmt.Errorf("channel tail cursor: %w", err)
+	}
+	if !found {
+		return "", nil
 	}
 	return store.EncodeChannelCursor(visibleAt, id), nil
 }

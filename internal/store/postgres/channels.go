@@ -24,7 +24,7 @@ import (
 func (s *Store) ChannelsList(ctx context.Context) ([]store.ChannelRow, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT name, tenant_id, description, scope, semantic,
-		       default_ttl, max_messages, publisher, period, hold, hooks::text, created_at
+		       default_ttl, max_messages, publisher, period, hold, hooks::text, webhooks::text, created_at
 		FROM channels
 		ORDER BY tenant_id, name
 	`)
@@ -36,15 +36,16 @@ func (s *Store) ChannelsList(ctx context.Context) ([]store.ChannelRow, error) {
 	for rows.Next() {
 		var r store.ChannelRow
 		var createdAt time.Time
-		var hooks *string
+		var hooks, webhooks *string
 		if err := rows.Scan(
 			&r.Name, &r.TenantID, &r.Description, &r.Scope, &r.Semantic,
 			&r.DefaultTTL, &r.MaxMessages, &r.Publisher, &r.Period,
-			&r.Hold, &hooks, &createdAt,
+			&r.Hold, &hooks, &webhooks, &createdAt,
 		); err != nil {
 			return nil, fmt.Errorf("channels list scan: %w", err)
 		}
 		r.Hooks = hooksFrom(hooks)
+		r.Webhooks = hooksFrom(webhooks)
 		r.CreatedAt = createdAt.UTC()
 		out = append(out, r)
 	}
@@ -59,18 +60,19 @@ func (s *Store) ChannelsList(ctx context.Context) ([]store.ChannelRow, error) {
 func (s *Store) ChannelGet(ctx context.Context, tenantID, name string) (store.ChannelRow, error) {
 	var r store.ChannelRow
 	var createdAt time.Time
-	var hooks *string
+	var hooks, webhooks *string
 	err := s.pool.QueryRow(ctx, `
 		SELECT name, tenant_id, description, scope, semantic,
-		       default_ttl, max_messages, publisher, period, hold, hooks::text, created_at
+		       default_ttl, max_messages, publisher, period, hold, hooks::text, webhooks::text, created_at
 		FROM channels
 		WHERE tenant_id = $1 AND name = $2
 	`, tenantID, name).Scan(
 		&r.Name, &r.TenantID, &r.Description, &r.Scope, &r.Semantic,
 		&r.DefaultTTL, &r.MaxMessages, &r.Publisher, &r.Period,
-		&r.Hold, &hooks, &createdAt,
+		&r.Hold, &hooks, &webhooks, &createdAt,
 	)
 	r.Hooks = hooksFrom(hooks)
+	r.Webhooks = hooksFrom(webhooks)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return store.ChannelRow{}, &store.ErrNotFound{Kind: "channel", ID: name}
 	}
@@ -92,11 +94,11 @@ func (s *Store) ChannelsCreate(ctx context.Context, row store.ChannelRow) error 
 	_, err := s.pool.Exec(ctx, `
 		INSERT INTO channels (
 			name, description, scope, semantic,
-			default_ttl, max_messages, publisher, period, hold, hooks, created_at, tenant_id
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12)
+			default_ttl, max_messages, publisher, period, hold, hooks, webhooks, created_at, tenant_id
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11::jsonb, $12, $13)
 	`,
 		row.Name, row.Description, row.Scope, row.Semantic,
-		row.DefaultTTL, row.MaxMessages, row.Publisher, row.Period, row.Hold, hooksArg(row.Hooks), createdAt, row.TenantID,
+		row.DefaultTTL, row.MaxMessages, row.Publisher, row.Period, row.Hold, hooksArg(row.Hooks), webhooksArg(row.Webhooks), createdAt, row.TenantID,
 	)
 	if err != nil {
 		var pgErr *pgconn.PgError
@@ -144,6 +146,11 @@ func (s *Store) ChannelsUpdate(ctx context.Context, tenantID, name string, patch
 	if patch.Hooks != nil {
 		sets = append(sets, fmt.Sprintf("hooks = $%d::jsonb", idx))
 		args = append(args, hooksArg(*patch.Hooks))
+		idx++
+	}
+	if patch.Webhooks != nil {
+		sets = append(sets, fmt.Sprintf("webhooks = $%d::jsonb", idx))
+		args = append(args, webhooksArg(*patch.Webhooks))
 		idx++
 	}
 	if len(sets) == 0 {
@@ -255,6 +262,15 @@ func hooksArg(h json.RawMessage) any {
 		return nil
 	}
 	return string(h)
+}
+
+// webhooksArg is a channel's webhooks as stored: NULL for none, so "no
+// webhooks" has one spelling.
+func webhooksArg(w json.RawMessage) any {
+	if store.NoChannelWebhooks(w) {
+		return nil
+	}
+	return string(w)
 }
 
 func hooksFrom(v *string) json.RawMessage {

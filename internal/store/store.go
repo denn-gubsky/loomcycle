@@ -882,6 +882,13 @@ type TokenUsageRow struct {
 	// are kept by the archive, so a tier report reaches past the detail window.
 	Tier     string
 	UserTier string
+
+	// FunctionKey is the parent_context.function_key of the run the call was
+	// charged to (RFC HZ): the caller's own name for the piece of work, set on
+	// the root run and inherited by its sub-agents. "" for a call charged to no
+	// run, a run that set none, and every row from before it was recorded. The
+	// archive keeps it, so a report by it reaches past the detail window.
+	FunctionKey string
 }
 
 // UsageTierPinned is TokenUsageRow.Tier for a call whose agent names its
@@ -1059,7 +1066,15 @@ const (
 	// UsageByClass is foreground or background, derived from the purpose
 	// (UsagePurposeClass) rather than stored.
 	UsageByClass UsageDimension = "class"
+	// UsageByFunctionKey is the caller's parent_context.function_key on the run
+	// the call was charged to (RFC HZ). The archive keeps it.
+	UsageByFunctionKey UsageDimension = "function_key"
 )
+
+// UsageFunctionKeyMaxLen bounds a function_key filter value: the field itself
+// is capped at this length where a parent_context enters (connector's
+// parentContextMaxFieldLen), so a longer value can match no row.
+const UsageFunctionKeyMaxLen = 256
 
 // UsageQuery filters + groups a usage report.
 type UsageQuery struct {
@@ -1103,6 +1118,7 @@ type UsageAggregate struct {
 	UserTier         string `json:"user_tier,omitempty"`
 	AgentID          string `json:"agent,omitempty"`
 	Class            string `json:"class,omitempty"`
+	FunctionKey      string `json:"function_key,omitempty"`
 
 	// Period is the start of the UTC bucket the row sums, when the query asked
 	// for buckets; zero (and absent from JSON) otherwise.
@@ -1835,6 +1851,9 @@ type Store interface {
 	ChannelStore
 	AgentDefStore
 	SkillDefStore
+	DesignSystemDefStore
+	OutboundWebhookDefStore
+	OutboundDeliveryStore
 	TeamDefStore
 	WebhookDeliveryStore
 	HookDefStore
@@ -2817,6 +2836,12 @@ type SnapshotReadStore interface {
 	// carry already-stale entries.
 	SnapshotReadMemory(ctx context.Context) ([]MemorySnapshotEntry, error)
 
+	// SnapshotReadMemoryPrevious returns every unexpired memory_prev row, every
+	// tenant's (RFC HW §3.7), as SnapshotReadMemory leaves expired rows out. A
+	// restore keeps the times, and the sweep on the target removes what has
+	// run past the window since.
+	SnapshotReadMemoryPrevious(ctx context.Context) ([]MemoryPreviousSnapshotEntry, error)
+
 	// SnapshotReadMemoryPending returns every UN-DRAINED consolidation-queue
 	// row (drained_at IS NULL), every tenant's and every target's, ordered by
 	// (tenant_id, scope, scope_id, created_at, id) — each target's rows in the
@@ -3004,6 +3029,12 @@ type SnapshotRestoreStore interface {
 	// on (tenant_id, scope, scope_id, key). An entry with no TenantID
 	// (an older snapshot) restores under the legacy tenant "".
 	SnapshotRestoreMemory(ctx context.Context, entry MemorySnapshotEntry) (bool, error)
+
+	// SnapshotRestoreMemoryPrevious inserts one memory_prev row keeping its
+	// times. A key that already has a previous value on the target is left
+	// alone, so a restore never replaces a newer one; `inserted` is true only
+	// on the first write.
+	SnapshotRestoreMemoryPrevious(ctx context.Context, entry MemoryPreviousSnapshotEntry) (bool, error)
 
 	// SnapshotRestoreMemoryPending inserts one consolidation-queue row as
 	// UN-DRAINED, keeping its id, target (tenant, scope, scope_id), payload,
@@ -3336,6 +3367,30 @@ type MemoryStore interface {
 	// only rows WITHOUT an embedding. Only key, value and the create/update times are
 	// populated.
 	MemoryListAfter(ctx context.Context, tenantID string, scope MemoryScope, scopeID, keyPrefix, afterKey string, limit int) ([]MemoryEntry, error)
+
+	// RFC HW §3.5: one previous value per key, in memory_prev. A MemorySetTimed
+	// or MemoryDelete whose ctx carries WithKeepPrevious first moves the key's
+	// live value there, in the same transaction, replacing what was there; a
+	// set that writes the value already stored moves nothing. Without the mark
+	// nothing is kept, so the runtime's own writes (document bodies, indexes)
+	// never fill the table. A previous value lives until the sweep removes it
+	// (MemoryPreviousSweep) or its own expires_at passes; MemoryScopeUsage,
+	// MemoryCountScope and MemoryDeleteScope count and remove it with the scope.
+
+	// MemoryPreviousGet reads a key's previous value. *ErrNotFound when there
+	// is none or it has expired.
+	MemoryPreviousGet(ctx context.Context, tenantID string, scope MemoryScope, scopeID, key string) (MemoryPrevious, error)
+
+	// MemoryRestorePrevious swaps a key's previous value back in, in one
+	// transaction: the previous value becomes the live row with its own expiry,
+	// provenance and dates, and the live value, when there is one, becomes the
+	// previous value (so a restore can itself be undone). *ErrNotFound when
+	// there is no previous value. Returns the restored entry.
+	MemoryRestorePrevious(ctx context.Context, tenantID string, scope MemoryScope, scopeID, key string) (MemoryEntry, error)
+
+	// MemoryPreviousSweep removes previous values set aside before cutoff, and
+	// those whose expires_at has passed, at most limit (all when limit <= 0).
+	MemoryPreviousSweep(ctx context.Context, cutoff time.Time, limit int) (int, error)
 }
 
 // MemoryChangeStore persists the memory change-data-capture feed and its
@@ -4921,6 +4976,15 @@ type ClientDefStore interface {
 	// ClientDefRetire retires every live version of name at `at` and reports
 	// whether any was live.
 	ClientDefRetire(ctx context.Context, name string, at time.Time) (bool, error)
+	// ClientSecretRotate adds row as a live secret of row.ClientID and, in
+	// the same transaction, sets the end of every other live secret of that
+	// client to oldExpiresAt (an end already earlier is kept).
+	ClientSecretRotate(ctx context.Context, row ClientSecretRow, oldExpiresAt time.Time) error
+	// ClientSecretsLive returns the client's secrets live at now (no end, or
+	// an end after now), newest first.
+	ClientSecretsLive(ctx context.Context, clientID string, now time.Time) ([]ClientSecretRow, error)
+	// ClientSecretsExpire ends every secret of the client live at `at`.
+	ClientSecretsExpire(ctx context.Context, clientID string, at time.Time) (int64, error)
 }
 
 // EvaluationStore persists evaluation scores.
@@ -5178,8 +5242,20 @@ type ChannelRow struct {
 	// Hooks is the channel's hooks, as JSON ({"channel_publish": [...]});
 	// nil for none. Kept as JSON so the store does not depend on the hooks
 	// package; the server validates it before it is written.
-	Hooks     json.RawMessage
+	Hooks json.RawMessage
+	// Webhooks are the outbound webhooks each message is delivered to (RFC
+	// HX §5A), as JSON ([{"name": ..., "params": {...}}]); nil for none.
+	// JSON for the same reason as Hooks: the server validates it (shape, and
+	// that each name resolves in this tenant) before it is written.
+	Webhooks  json.RawMessage
 	CreatedAt time.Time
+}
+
+// NoChannelWebhooks reports whether a channel's stored webhooks are none:
+// absent, JSON null, or an empty array.
+func NoChannelWebhooks(w json.RawMessage) bool {
+	t := bytes.TrimSpace(w)
+	return len(t) == 0 || bytes.Equal(t, []byte("null")) || bytes.Equal(t, []byte("[]"))
 }
 
 // NoChannelHooks reports whether a channel's stored hooks are none: absent,
@@ -5214,6 +5290,8 @@ type ChannelPatch struct {
 	Hold        *bool
 	// Hooks replaces the channel's hooks; an empty value clears them.
 	Hooks *json.RawMessage
+	// Webhooks replaces the channel's webhooks; an empty value clears them.
+	Webhooks *json.RawMessage
 }
 
 // MemoryScope is the addressing axis for a Memory or Channel row.
@@ -6145,6 +6223,13 @@ type ChannelStats struct {
 // the cursor is monotonic by design.
 var ErrChannelCursorRegression = &ChannelError{Code: "cursor_regression", Msg: "channel: ack cursor older than committed"}
 
+// ErrChannelBusy is returned by a channel read that could not take its
+// place in the stream's order in time: a writer on the stream has been
+// committing for longer than the read may wait. Nothing was read and no
+// cursor moved; the same read can be made again later and loses nothing.
+// Postgres only (see internal/store/postgres/channel_stream_lock.go).
+var ErrChannelBusy = errors.New("channel: busy, a write on this channel is still committing; read again")
+
 // ErrChannelValueTooLarge is returned by ChannelPublish when a
 // payload exceeds the per-write byte cap (64 KB). Mirrors
 // ErrMemoryValueTooLarge — same shape, separate type so tool-layer
@@ -6646,12 +6731,17 @@ type TeamDefNameSummary struct {
 
 // DefPromoter class values (RFC HP §2): which plane made a version active.
 // DefPromoterNobody is a promote with no subject on ctx at all (open mode, a
-// server-internal write, a run nobody's set binds). It is its own state, never
-// folded into operator: nothing may read "no principal" as operator authority.
+// server-internal write). It is its own state, never folded into operator:
+// nothing may read "no principal" as operator authority. DefPromoterRun is a
+// promote made inside a run, whoever started it (RFC HP addendum 2026-12-10):
+// the one class a later run may promote over, so it is never folded into
+// operator or member either. Its Subject is the run's subject, or nil for a
+// run no subject reaches.
 const (
 	DefPromoterOperator = "operator"
 	DefPromoterMember   = "member"
 	DefPromoterNobody   = "nobody"
+	DefPromoterRun      = "run"
 )
 
 // DefPromoter is who made a definition's active version active — the
@@ -6663,7 +6753,8 @@ const (
 // Three states, which must never collapse into each other:
 //
 //   - recorded: Class DefPromoterOperator or DefPromoterMember, Subject the
-//     promoter (tools.AuthorACLOwner).
+//     promoter (tools.AuthorACLOwner); or Class DefPromoterRun, Subject the
+//     run's subject when one reaches it.
 //   - recorded as nobody: Class DefPromoterNobody, Subject nil — a promote
 //     with no subject on ctx (open mode, a server-internal write, a run no
 //     set binds). Not an operator promote; the guard reads it as held.
@@ -7376,6 +7467,10 @@ type OAuthFamilyRow struct {
 	AbsoluteExpiresAt time.Time
 	RevokedAt         time.Time
 	RevokeReason      string
+	// ClientConfidential records that the sign-in was made by a confidential
+	// client (RFC ID part C): its refresh needs a confidential client still,
+	// never one later turned public.
+	ClientConfidential bool
 }
 
 // OAuthRefreshRow is one refresh token, by its SHA-256.
@@ -8041,4 +8136,16 @@ type ChannelCursorEntry struct {
 	Subscriber string    `json:"subscriber,omitempty"`
 	Cursor     string    `json:"cursor"`
 	UpdatedAt  time.Time `json:"updated_at"`
+}
+
+// ClientSecretRow is one secret of a confidential ClientDef (RFC ID part C).
+// SecretHash is the hex SHA-256 of the secret, which is 256 random bits and
+// never stored. ExpiresAt zero is a secret with no end; a rotation sets the
+// older ones' end to the overlap's.
+type ClientSecretRow struct {
+	ClientID   string
+	SecretHash string
+	CreatedAt  time.Time
+	ExpiresAt  time.Time
+	CreatedBy  string
 }

@@ -107,6 +107,14 @@ type Event struct {
 	ChannelWakeRunID    string `json:"channel_wake_run_id,omitempty"`
 	ChannelWakeMessages int    `json:"channel_wake_messages,omitempty"`
 
+	// --- Wake on child end (Action = "child_wake", RFC IA) ---
+	//
+	// A background child's end started a turn of its parked interactive
+	// parent: a model call no person asked for. The run travels in TargetName
+	// as `run:<id>`, its tenant in TargetTenant.
+	ChildWakeRunID       string   `json:"child_wake_run_id,omitempty"`
+	ChildWakeChildRunIDs []string `json:"child_wake_child_run_ids,omitempty"`
+
 	// --- Tenant telemetry export (Action = "tenant_telemetry_set" |
 	// "tenant_telemetry_delete") ---
 	//
@@ -180,6 +188,21 @@ type Event struct {
 	// OAuthReason is why a connect failed or a grant was lost: a fixed
 	// phrase or the authorization server's error code.
 	OAuthReason string `json:"oauth_reason,omitempty"`
+
+	// --- A credential placed for a user or an agent (RFC ID part B; Action =
+	// "credential_placed" | "credential_place_deleted") ---
+	//
+	// Who placed, rotated or removed a credential in a user's or an agent's scope: never
+	// its value (no field holds one). The credential's name travels in
+	// TargetName, its tenant and user in TargetTenant / TargetSubject, the
+	// caller in the Actor fields; an agent's name travels in CredentialAgent.
+	CredentialScope    string `json:"credential_scope,omitempty"` // user | agent
+	CredentialAgent    string `json:"credential_agent,omitempty"`
+	CredentialPlacedBy string `json:"credential_placed_by,omitempty"`
+	// CredentialReason is placed | rotated for credential_placed, and
+	// deleted_by_placer | deleted_by_user | replaced_by_user for
+	// credential_place_deleted.
+	CredentialReason string `json:"credential_reason,omitempty"`
 
 	// --- Git network operation (Action = "git_clone" | "git_fetch" |
 	// "git_pull" | "git_push" | "git_ls_remote") ---
@@ -360,6 +383,29 @@ type Event struct {
 	EgressStatus  int    `json:"egress_status,omitempty"`
 	EgressBytes   int64  `json:"egress_bytes,omitempty"`
 	EgressRefused string `json:"egress_refused,omitempty"`
+
+	// --- Outbound webhooks (RFC HX D10; Action = "webhook_out") ---
+	//
+	// One attempt at an outbound webhook: its name, level (tenant or user)
+	// and version, how it was used (call, send, channel, test), the delivery
+	// it belongs to and which attempt of it, the host, the status (0 when no
+	// response came back), the body bytes both ways, the time it took, and
+	// why an attempt was refused or failed. The tenant travels in
+	// TargetTenant, the run's user in TargetSubject, the run in
+	// WebhookOutRunID. Never a path, a query, a header, a body or a
+	// credential.
+	WebhookOutName       string `json:"webhook_out_name,omitempty"`
+	WebhookOutLevel      string `json:"webhook_out_level,omitempty"`
+	WebhookOutDefID      string `json:"webhook_out_def_id,omitempty"`
+	WebhookOutMode       string `json:"webhook_out_mode,omitempty"`
+	WebhookOutDeliveryID string `json:"webhook_out_delivery_id,omitempty"`
+	WebhookOutAttempt    int    `json:"webhook_out_attempt,omitempty"`
+	WebhookOutHost       string `json:"webhook_out_host,omitempty"`
+	WebhookOutStatus     int    `json:"webhook_out_status,omitempty"`
+	WebhookOutBytes      int64  `json:"webhook_out_bytes,omitempty"`
+	WebhookOutDurationMS int64  `json:"webhook_out_duration_ms,omitempty"`
+	WebhookOutRefused    string `json:"webhook_out_refused,omitempty"`
+	WebhookOutRunID      string `json:"webhook_out_run_id,omitempty"`
 
 	// --- Dropped observations (Action = "audit_events_dropped") ---
 	//

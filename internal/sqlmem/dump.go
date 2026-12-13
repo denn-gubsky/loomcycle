@@ -144,11 +144,11 @@ func (m *Manager) ExportScope(ctx context.Context, key ScopeKey) (*ScopeDump, er
 	// is replayed into the agent plane, so it names that schema instead: the two
 	// names differ only in their prefix around one 128-bit hash, so the rename
 	// cannot touch anything else.
-	agentSchema, _, err := pgScopeNames(key.wholeScope())
+	agentSchema, _, err := m.pgNames(key.wholeScope())
 	if err != nil {
 		return nil, err
 	}
-	docSchema, _, err := pgScopeNames(docKey)
+	docSchema, _, err := m.pgNames(docKey)
 	if err != nil {
 		return nil, err
 	}
@@ -217,11 +217,11 @@ func (m *Manager) RestoreScope(ctx context.Context, key ScopeKey, dump *ScopeDum
 		// restore marks the split in the transaction that writes the rows.
 		return m.backend.restoreScope(ctx, docKey, docPart)
 	}
-	agentSchema, _, err := pgScopeNames(key.wholeScope())
+	agentSchema, _, err := m.pgNames(key.wholeScope())
 	if err != nil {
 		return err
 	}
-	docSchema, _, err := pgScopeNames(docKey)
+	docSchema, _, err := m.pgNames(docKey)
 	if err != nil {
 		return err
 	}
@@ -243,4 +243,14 @@ func (m *Manager) RestoreScope(ctx context.Context, key ScopeKey, dump *ScopeDum
 	// The scope now has its document plane: what appears on its agent plane under
 	// a document table's name from here on is never copied across.
 	return m.backend.markSplit(ctx, key)
+}
+
+// pgNames derives a scope's schema and role on the postgres tier, with the
+// backend's installation and names version.
+func (m *Manager) pgNames(key ScopeKey) (schema, role string, err error) {
+	b, ok := m.backend.(*postgresBackend)
+	if !ok {
+		return "", "", fmt.Errorf("sqlmem: postgres names asked of a %T backend", m.backend)
+	}
+	return b.names.names(key)
 }

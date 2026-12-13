@@ -103,8 +103,38 @@ func restoreMemorySection(ctx context.Context, rs *restoreRun) error {
 				}
 			}
 		}
+		restoreMemoryPrevious(ctx, s, sec.Previous, result)
 	}
 	return nil
+}
+
+// restoreMemoryPrevious puts back each key's previous value (RFC HW §3.7),
+// keeping its times: the deleted-values sweep on this side then removes what
+// ran out while the snapshot was stored.
+func restoreMemoryPrevious(ctx context.Context, s store.Store, rows []MemoryPreviousEntry, result *RestoreResult) {
+	at := func(t *time.Time) time.Time {
+		if t == nil {
+			return time.Time{}
+		}
+		return *t
+	}
+	for _, p := range rows {
+		_, err := s.SnapshotRestoreMemoryPrevious(ctx, store.MemoryPreviousSnapshotEntry{
+			TenantID: p.TenantID,
+			Scope:    store.MemoryScope(p.Scope),
+			ScopeID:  p.ScopeID,
+			MemoryPrevious: store.MemoryPrevious{
+				MemoryEntry: store.MemoryEntry{Key: p.Key, Value: p.Value, ExpiresAt: at(p.ExpiresAt), CreatedAt: p.CreatedAt, UpdatedAt: p.SetAt,
+					ObservedAt: at(p.ObservedAt), ValidAt: at(p.ValidAt), InvalidAt: at(p.InvalidAt)},
+				Provenance: store.MemoryProvenance{Origin: p.Origin, Class: p.Class, SourceSessionID: p.SourceSessionID, SourceRunID: p.SourceRunID},
+				ReplacedAt: p.ReplacedAt,
+				Deleted:    p.Deleted,
+			},
+		})
+		if err != nil {
+			result.Warnings = append(result.Warnings, fmt.Sprintf("memory previous value %s/%s/%s: %v", p.Scope, p.ScopeID, p.Key, err))
+		}
+	}
 }
 
 // memory_pending: after memory and the memory-backend defs, before any

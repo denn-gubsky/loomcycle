@@ -161,11 +161,22 @@ paths:
       - $ref: "#/components/parameters/MemoryKey"
     get:
       tags: [memory]
-      summary: Get one entry.
+      summary: Get one entry, or its previous value.
+      description: |
+        With `previous=true`, the key's one previous value (RFC HW): what its last
+        set or delete replaced, with `replaced_at` and `deleted`. 404 `no_previous`
+        when it has none; a document body key is refused (400 `document_row`).
+        Absent or `false`, the entry as before.
       operationId: getMemoryEntry
+      parameters:
+        - name: previous
+          in: query
+          required: false
+          schema: { type: boolean }
+          description: Read the key's previous value instead (RFC HW). Not true or false is a 400.
       responses:
         "200":
-          description: The entry.
+          description: The entry (with `previous=true`, also `replaced_at` and `deleted`).
           content:
             application/json:
               schema:
@@ -174,7 +185,10 @@ paths:
                   scope: { type: string }
                   scope_id: { type: string }
                   entry: { $ref: "#/components/schemas/MemoryEntry" }
+                  replaced_at: { type: string, format: date-time, description: "previous=true: when the value was set aside." }
+                  deleted: { type: boolean, description: "previous=true: true when a delete set it aside." }
                 required: [scope, scope_id, entry]
+        "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -211,6 +225,40 @@ paths:
       operationId: deleteMemoryEntry
       responses:
         "204": { description: Deleted (or already absent). }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /v1/_memory/scopes/{scope}/{scope_id}/restore/{key}:
+    parameters:
+      - $ref: "#/components/parameters/Scope"
+      - $ref: "#/components/parameters/ScopeIDPath"
+      - $ref: "#/components/parameters/MemoryKey"
+    post:
+      tags: [memory]
+      summary: Restore a key's previous value (RFC HW).
+      description: |
+        The value the key's last set or delete replaced becomes the entry again,
+        and the value it replaces becomes the previous one, so a restore can be
+        undone. A write, held to what PUT and DELETE of the key are. The body is
+        empty or a JSON object. 404 `no_previous` when there is nothing to
+        restore; a document body key is refused (400 `document_row`).
+      operationId: restoreMemoryEntry
+      responses:
+        "200":
+          description: An acknowledgement. Like PUT's, it carries no value (a caller may hold write without read); read the entry with GET.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  scope: { type: string }
+                  scope_id: { type: string }
+                  key: { type: string }
+                  restored: { type: boolean }
+                  updated_at: { type: string, format: date-time }
+                  expires_at: { type: string, format: date-time }
+                required: [scope, scope_id, key, restored, updated_at]
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
   /v1/_memory/search:
@@ -820,7 +868,7 @@ paths:
                       name: { type: string, description: "rename: the new name, one line, at most 200 characters." }
                       parent: { type: string, description: "move: the new parent — the entry's section, or an entry of it that can hold it." }
                       body: { type: string, description: "edit: the new body, at most 32 KiB." }
-                      into: { type: string, description: "merge (required, with entry and nothing else): the surviving class's chunk id (RFC GQ P7.10). Both are leaf classes in force, not retired, and different; a relation or instance is refused (listed_only). The change carries job with kind class_merge: the rename job's steps toward into's name and the collisions in every scope, any of which refuses the accept. A retire proposal with merge_into plans as this change." }
+                      into: { type: string, description: "merge (required, with entry and nothing else): the surviving class's chunk id (RFC GQ P7.10). Both are leaf classes in force, not retired, and different; a relation or instance is refused (listed_only). Two concepts of one scheme merge too (RFC HU P3): job kind concept_merge moves entry's narrower concepts under into, re-points its placements and tags, and retires it; apply with update_chunk on entry with merge_into and the fingerprint. A class merge carries job with kind class_merge: the rename job's steps toward into's name and the collisions in every scope, any of which refuses the accept. A retire proposal with merge_into plans as this change." }
                       id: { type: string, description: "proposal (required, and its only other field): an open proposal's chunk id. A change or retire proposal plans as the direct changes accepting it makes (retire; rename, edit, move), each carrying `proposal`; an add proposal plans as op `add`, risk `none`. The proposal is checked again as accepting it would be. Several proposals, with direct changes or without, are planned together: one fingerprint, the same as a plan of the direct changes." }
       responses:
         "200":
@@ -897,7 +945,15 @@ paths:
         else retired; an entry removed since is added back under a new chunk id;
         a class rename is carried by the rename job, and refused as a whole when
         the job cannot carry it. Before each write the ontology must be what the
-        previous one left; a write by anyone else stops the rollback. A rollback
+        previous one left; a write by anyone else stops the rollback. A concept
+        merge recorded since the release is undone too (RFC HU P3): the plan
+        carries a fixed change of op `unmerge` per merge, and the apply runs a
+        `concept_unmerge` job (listed under `rename_jobs`) that re-lives the
+        placements the merge expired, expires their copies on the survivor, and
+        moves the restored tenant documents' tags back; a copy changed since
+        the merge is left as it is (`placements_changed_since`). The plan is
+        refused while such a merge is unfinished, or when a concept says
+        `@merged_into` with no merge of it recorded since the release. A rollback
         that applied takes a `rollback` release. `matches` says whether the
         content version in force is now the release's (it is not after an entry
         is added back, or a class renamed through the job keeps `@renamed_from`).
@@ -4232,9 +4288,15 @@ components:
             - query_documents
             - graph_snapshot
             - delete_document
+            - restore_document
+            - list_deleted
             - set_path
             - copy_documents
             - move_documents
+            - take_release
+            - list_releases
+            - get_release
+            - delete_release
             - find_duplicates
             - mark_source
             - create_chunk

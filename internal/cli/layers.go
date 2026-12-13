@@ -342,6 +342,10 @@ func assembleConfigStack(o stackOptions) (ConfigStack, error) {
 	// repeat call sets nothing. A presets-only stack has no file to load from.
 	if len(stack.Files) > 0 {
 		authEnvPath, n, err := LoadAuthEnv(stack.Files[len(stack.Files)-1])
+		if perm, open, permErr := OpenToOthers(authEnvPath); verbose && permErr == nil && open {
+			slog.Warn("auth.env: the file is open to other users; it holds a bearer token, chmod 600 it",
+				"path", authEnvPath, "mode", fmt.Sprintf("%04o", perm))
+		}
 		switch {
 		case err != nil:
 			if verbose {

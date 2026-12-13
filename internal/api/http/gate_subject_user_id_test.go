@@ -24,7 +24,7 @@ func TestGateSubject_ListsOwnRunsAndInterrupts(t *testing.T) {
 	get := func(path string) *httptest.ResponseRecorder {
 		t.Helper()
 		rec := httptest.NewRecorder()
-		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil).WithContext(ctx))
+		mux.ServeHTTP(rec, newLocalRequest(http.MethodGet, path, nil).WithContext(ctx))
 		return rec
 	}
 	base := "/v1/users/" + url.PathEscape(gateSubject)
@@ -50,7 +50,7 @@ func TestGateSubject_PathUserIDWithSlashStillRefused(t *testing.T) {
 	_, mux := runReadServer(t)
 	ctx := principalCtx("loomcycle-dev", gateSubject, auth.ScopeUser, auth.ScopeRunsRead)
 	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/users/"+url.PathEscape("a/b")+"/agents", nil).WithContext(ctx))
+	mux.ServeHTTP(rec, newLocalRequest(http.MethodGet, "/v1/users/"+url.PathEscape("a/b")+"/agents", nil).WithContext(ctx))
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("a '/' user id in the path = %d, want 400", rec.Code)
 	}
@@ -71,7 +71,7 @@ func TestGateSubject_StartsARunNamingItself(t *testing.T) {
 			"segments": []map[string]any{{"role": "user", "content": []map[string]any{{"type": "trusted-text", "text": "hi"}}}},
 		})
 		rec := httptest.NewRecorder()
-		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/runs", strings.NewReader(string(body))).WithContext(ctx))
+		mux.ServeHTTP(rec, newLocalRequest(http.MethodPost, "/v1/runs", strings.NewReader(string(body))).WithContext(ctx))
 		if rec.Code != http.StatusOK {
 			t.Errorf("%s: POST /v1/runs = %d %s, want 200", subject, rec.Code, rec.Body)
 		}
@@ -83,7 +83,7 @@ func TestGateSubject_AnotherUsersMalformedIDStillRefused(t *testing.T) {
 	ctx := principalCtx("loomcycle-dev", gateSubject, auth.ScopeUser, auth.ScopeRunsCreate)
 	body := `{"agent":"writer","user_id":"someone/else","segments":[{"role":"user","content":[{"type":"trusted-text","text":"hi"}]}]}`
 	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/v1/runs", strings.NewReader(body)).WithContext(ctx))
+	mux.ServeHTTP(rec, newLocalRequest(http.MethodPost, "/v1/runs", strings.NewReader(body)).WithContext(ctx))
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("POST /v1/runs naming another, malformed user = %d %s, want 400", rec.Code, rec.Body)
 	}

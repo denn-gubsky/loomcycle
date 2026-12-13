@@ -16,6 +16,8 @@ import (
 //	promoter_class   NULL      — promoted before the record existed: unknown.
 //	                 'operator' | 'member' — recorded, with a subject.
 //	                 'nobody'  — recorded; no subject was on the promote's ctx.
+//	                 'run'     — recorded; promoted inside a run, with the run's
+//	                             subject or none (RFC HP addendum 2026-12-10).
 //	promoter_subject ''        — beside 'nobody' only.
 //	                 JSON      — the promoter's authz.SubjectRef.
 //
@@ -54,20 +56,21 @@ func DefPromoterClassArg(class string) (any, error) {
 	switch class {
 	case "":
 		return nil, nil
-	case store.DefPromoterOperator, store.DefPromoterMember, store.DefPromoterNobody:
+	case store.DefPromoterOperator, store.DefPromoterMember, store.DefPromoterNobody, store.DefPromoterRun:
 		return class, nil
 	}
-	return nil, fmt.Errorf("promoter_class %q is not %q, %q or %q", class, store.DefPromoterOperator, store.DefPromoterMember, store.DefPromoterNobody)
+	return nil, fmt.Errorf("promoter_class %q is not %q, %q, %q or %q", class, store.DefPromoterOperator, store.DefPromoterMember, store.DefPromoterNobody, store.DefPromoterRun)
 }
 
 // CheckDefPromoterSubject refuses a recorded class that disagrees with the
 // subject: an operator or member promote names who it was, and only a promote
 // with no subject is nobody's. Otherwise "no principal" could be stored as an
 // operator's (or a subject's promote as nobody's), and a later reader of the
-// class would take it for authority it never had. "" (unrecorded) passes.
+// class would take it for authority it never had. "" (unrecorded) passes, and
+// so does a run's promote either way: a run no subject reaches is still a run.
 func CheckDefPromoterSubject(hasSubject bool, class string) error {
 	switch {
-	case class == "":
+	case class == "", class == store.DefPromoterRun:
 		return nil
 	case class == store.DefPromoterNobody && hasSubject:
 		return fmt.Errorf("promoter_class %q with a subject", class)

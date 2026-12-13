@@ -432,3 +432,58 @@ func TestMetadataFromProto_MalformedIsDroppedNotFatal(t *testing.T) {
 		t.Errorf("malformed metadata = %v, want nil (dropped)", got)
 	}
 }
+
+// RFC IA: the children note that ended a park reaches a gRPC stream marked
+// wake; an ordinary note is not.
+func TestRunStream_ChildrenNoteMarksWake(t *testing.T) {
+	mc := &interactiveMock{streamEvents: []providers.Event{
+		{Type: providers.EventChildrenNote, ChildrenNote: &providers.ChildrenNoteEventInfo{Text: "woke", ChildRunIDs: []string{"r_1"}, Wake: true}},
+		{Type: providers.EventChildrenNote, ChildrenNote: &providers.ChildrenNoteEventInfo{Text: "noted", ChildRunIDs: []string{"r_2"}}},
+	}}
+	client, cleanup := startTestServerWithConnector(t, mc)
+	defer cleanup()
+	stream, err := client.StreamRun(context.Background(), &loomcyclepb.StreamRunRequest{RunId: "r_parent"})
+	if err != nil {
+		t.Fatalf("StreamRun: %v", err)
+	}
+	var got []*loomcyclepb.Event
+	for {
+		ev, err := stream.Recv()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatalf("Recv: %v", err)
+		}
+		got = append(got, ev)
+	}
+	if len(got) != 2 {
+		t.Fatalf("got %d events, want 2", len(got))
+	}
+	if !got[0].GetChildrenNote().GetWake() {
+		t.Errorf("the waking note = %+v, want wake", got[0].GetChildrenNote())
+	}
+	if got[1].GetChildrenNote().GetWake() {
+		t.Errorf("an ordinary note = %+v, want no wake", got[1].GetChildrenNote())
+	}
+}
+
+// RFC IA: wake_on_child_end on a gRPC run start, continuation, batch child
+// and retune reaches the runner as the HTTP field does.
+func TestGrpc_WakeOnChildEndRoundTrips(t *testing.T) {
+	if !runInputFromProto(runInputProtoArgs{Agent: "a", WakeOnChildEnd: true}).WakeOnChildEnd {
+		t.Error("runInputFromProto dropped wake_on_child_end")
+	}
+	sp := spawnRequestFromProto(&loomcyclepb.RunRequest{Agent: "a", WakeOnChildEnd: true})
+	if sp.WakeOnChildEnd == nil || !*sp.WakeOnChildEnd {
+		t.Error("spawnRequestFromProto dropped wake_on_child_end")
+	}
+	on := true
+	ov := overridesFromProto(protoOverrideFields{WakeOnChildEnd: &on})
+	if ov.WakeOnChildEnd == nil || !*ov.WakeOnChildEnd || ov.IsZero() {
+		t.Errorf("a retune of wake_on_child_end = %+v, want it set and not empty", ov)
+	}
+	if overridesFromProto(protoOverrideFields{}).WakeOnChildEnd != nil {
+		t.Error("an absent wake_on_child_end became a value: it must leave what the run has")
+	}
+}

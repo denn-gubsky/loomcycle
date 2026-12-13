@@ -320,6 +320,7 @@ func TestSkillTool_ResolvesDBActiveOverStatic(t *testing.T) {
 	// RFC BA: an empty allowlist = allow all (create-anywhere), the old ["any"].
 	dctx := tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) { rp.Skill = tools.SkillPolicyValue{Granted: true} })
 	dctx = tools.WithRunIdentity(dctx, tools.RunIdentityValue{AgentID: "a_seed"})
+	dctx = tools.WithCallerTier(dctx, tools.TierOperatorPlane) // the operator seeds off-run
 	res, _ := skillDefTool.Execute(dctx, json.RawMessage(`{"op":"fork","name":"shared-skill","overlay":{"body":"DB BODY"},"promote":true}`))
 	if res.IsError {
 		t.Fatalf("seed fork+promote: %s", res.Text)
@@ -609,6 +610,7 @@ func TestSkillTool_RetiredActiveSkillDefIsNotServed(t *testing.T) {
 		tools.RunIdentityValue{AgentID: "a_seed", TenantID: "acme"})
 	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) { rp.Skill = tools.SkillPolicyValue{Granted: true} })
 	authoring := &SkillDef{Store: st, Set: set}
+	ctx = tools.WithCallerTier(ctx, tools.TierOperatorPlane) // the operator seeds off-run
 	defIDs := map[string]string{}
 	for _, seed := range []string{
 		`{"op":"fork","name":"with-static","overlay":{"body":"DB BODY"},"promote":true}`,
@@ -692,6 +694,9 @@ func TestSkillTool_EveryListedSkillCanBeInvoked(t *testing.T) {
 		t.Helper()
 		ctx := tools.UpdateRunPolicy(tools.UpdateRunPolicy(allSkills(), func(rp *tools.RunPolicy) { rp.Tools = []string{"Read"} }), func(rp *tools.RunPolicy) { rp.Skill = tools.SkillPolicyValue{Granted: true} })
 		ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a_seed", TenantID: tenant})
+		// The operator seeds off-run: a run may not promote over a static
+		// skill (RFC HP addendum 2026-12-10).
+		ctx = tools.WithCallerTier(ctx, tools.TierOperatorPlane)
 		res, _ := authoring.Execute(ctx, json.RawMessage(op))
 		if res.IsError {
 			t.Fatalf("seed %q %s: %s", tenant, op, res.Text)

@@ -364,3 +364,54 @@ describe("MemoryConsole detail", () => {
     expect(el.querySelector(".splitter-left")?.hasAttribute("hidden")).toBe(false);
   });
 });
+
+// RFC HW P4b: a key's previous value. Undo restores it (asking first, showing
+// what it will bring back); after a delete, the notice offers it at once.
+describe("MemoryConsole undo", () => {
+  async function openX(el: HTMLElement) {
+    await until(() => hasRow(el, "alice"), "the subject");
+    await click(row(el, "alice").querySelector(".etree-row"));
+    await until(() => hasRow(el, "x"), "x");
+    await click(row(el, "x").querySelector(".etree-row"));
+  }
+
+  it("restores the previous value after asking, and says when there is none", async () => {
+    const getPreviousEntry = vi
+      .fn()
+      .mockResolvedValueOnce({ scope: "user", scope_id: "alice", entry: { key: "x", value: "old text" }, replaced_at: "t", deleted: false })
+      .mockResolvedValueOnce(null);
+    const restoreEntry = vi.fn(async () => ({ scope: "user", scope_id: "alice", entry: { key: "x", value: "old text" } }) as never);
+    const { data } = layer({ "": { entries: [entry("x")] } }, { getPreviousEntry, restoreEntry });
+    const el = await mount(data);
+    await openX(el);
+    const ask = vi.fn((_message?: string) => true);
+    window.confirm = ask;
+    await click(byText(el, "Undo last change"));
+    await until(() => restoreEntry.mock.calls.length === 1, "the restore");
+    expect(String(ask.mock.calls[0]?.[0])).toContain("old text");
+    expect(restoreEntry).toHaveBeenCalledWith("user", "alice", "x");
+    await click(byText(el, "Undo last change"));
+    await until(() => (el.textContent ?? "").includes("has no previous value"), "the no-previous notice");
+    expect(restoreEntry).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers undo after a delete", async () => {
+    const restoreEntry = vi.fn(async () => ({ scope: "user", scope_id: "alice", entry: { key: "x", value: 1 } }) as never);
+    const { data } = layer({ "": { entries: [entry("x")] } }, { getPreviousEntry: vi.fn(), restoreEntry });
+    const el = await mount(data);
+    await openX(el);
+    window.confirm = vi.fn(() => true);
+    await click(byText(el, "Delete"));
+    await until(() => (el.textContent ?? "").includes("Deleted x"), "the deleted notice");
+    await click(byText(el, "Undo"));
+    await until(() => restoreEntry.mock.calls.length === 1, "the restore");
+    expect(restoreEntry).toHaveBeenCalledWith("user", "alice", "x");
+  });
+
+  it("offers no undo when the data layer cannot restore", async () => {
+    const { data } = layer({ "": { entries: [entry("x")] } });
+    const el = await mount(data);
+    await openX(el);
+    expect(Array.from(el.querySelectorAll("button")).some((b) => b.textContent === "Undo last change")).toBe(false);
+  });
+});

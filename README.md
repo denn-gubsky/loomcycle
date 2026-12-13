@@ -22,7 +22,7 @@
 
 ---
 
-> 🌳 **Stable and in production.** loomcycle is past v1.0 (currently v1.181) — feature-complete, hardened, and distribution-ready (Homebrew, multi-arch Docker, a Claude Code plugin, TS + Python adapters, a TrueNAS app). **Validated by two months of continuous production operation at JobEmber.ai** under real user load, with multi-replica HA on Postgres. Development since v1.0 has been new primitives plus hardening — see [`REVISIONS.md`](REVISIONS.md) for recent releases and [the releases page](https://github.com/denn-gubsky/loomcycle/releases) for the full history. Apache-2.0. We welcome bug reports, security disclosures, feature contributions, downstream consumers, and forks. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
+> 🌳 **Stable and in production.** loomcycle is past v1.0 (currently v1.182) — feature-complete, hardened, and distribution-ready (Homebrew, multi-arch Docker, a Claude Code plugin, TS + Python adapters, a TrueNAS app). **Validated by two months of continuous production operation at JobEmber.ai** under real user load, with multi-replica HA on Postgres. Development since v1.0 has been new primitives plus hardening — see [`REVISIONS.md`](REVISIONS.md) for recent releases and [the releases page](https://github.com/denn-gubsky/loomcycle/releases) for the full history. Apache-2.0. We welcome bug reports, security disclosures, feature contributions, downstream consumers, and forks. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ---
 
@@ -117,7 +117,7 @@ curl -L https://github.com/denn-gubsky/loomcycle/releases/latest/download/loomcy
 ## Quick start (seconds, authenticated)
 
 ```sh
-loomcycle init --with-token       # writes a short config + mints a token to ~/.config/loomcycle/auth.env (0600)
+loomcycle init                    # writes a short config + mints a token to ~/.config/loomcycle/auth.env (0600)
 export ANTHROPIC_API_KEY=sk-...   # (or OPENAI_API_KEY / DEEPSEEK_API_KEY / GEMINI_API_KEY); none if you run Ollama
 loomcycle doctor                  # verify env + keys + storage + the just-minted token
 loomcycle                         # starts on 127.0.0.1:8787 (auto-loads auth.env)
@@ -134,7 +134,7 @@ loomcycle                         # starts on 127.0.0.1:8787 (auto-loads auth.en
 
 [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md) opens with a start page for each profile (what to set, in order), one table of which settings are environment variables and which are yaml keys, and the names the secrets file has in each install path.
 
-`init --with-token` prints the Web UI URL (`http://127.0.0.1:8787/ui`). Open it, then paste the token from `~/.config/loomcycle/auth.env` at the login prompt. (The token is kept in the `0600` file and never embedded in a URL. A `?token=` link would leak the bearer into browser history and into any fronting proxy's logs.) `loomcycle` and `loomcycle doctor` both auto-load `auth.env` from the config dir; a real `export LOOMCYCLE_AUTH_TOKEN=…` always overrides it.
+`init` mints the token for the personal profile (`--no-token` skips it; the other configs mint only with `--with-token`) and prints the Web UI URL (`http://127.0.0.1:8787/ui`). Open it, then paste the token from `~/.config/loomcycle/auth.env` at the login prompt. (The token is kept in the `0600` file and never embedded in a URL. A `?token=` link would leak the bearer into browser history and into any fronting proxy's logs.) `loomcycle` and `loomcycle doctor` both auto-load `auth.env` from the config dir; a real `export LOOMCYCLE_AUTH_TOKEN=…` always overrides it.
 
 ## Bootstrap tiers
 
@@ -151,15 +151,15 @@ loomcycle                           # open mode: /v1/* + /ui pass through unauth
 open http://127.0.0.1:8787/ui
 ```
 
-With no `LOOMCYCLE_AUTH_TOKEN`, no config `principals:` and no minted tokens, the runtime runs **open** on localhost. Every request is allowed, whoami returns a synthetic admin. Good for a 10-second smoke test. **Never** expose this off localhost: the server refuses to start in open mode on a non-loopback address (`0.0.0.0`, `:8787`, a LAN IP) unless `LOOMCYCLE_ALLOW_OPEN_MODE=1` is set.
+With no `LOOMCYCLE_AUTH_TOKEN`, no config `principals:` and no minted tokens, the runtime runs **open** on localhost. Every request is allowed, whoami returns a synthetic admin. Good for a 10-second smoke test. **Never** expose this off localhost: the server refuses to start in open mode on a non-loopback address (`0.0.0.0`, `:8787`, a LAN IP) unless `LOOMCYCLE_ALLOW_OPEN_MODE=1` is set. A web page in your browser can still reach localhost, so open mode refuses a request from another site or for another host name, and a write that is not `application/json` (see [SECURITY.md](SECURITY.md)). Scripts that call it with `curl` must send `-H 'Content-Type: application/json'`.
 
 ### Tier 2: single shared token (the recommended default)
 
-One bearer gates everything. `init --with-token` is the easy button (above). Equivalent manual setup:
+One bearer gates everything. `loomcycle init` mints it for the personal profile (above). Equivalent manual setup:
 
 ```sh
-loomcycle init
-export LOOMCYCLE_AUTH_TOKEN=$(openssl rand -hex 32)   # or: loomcycle init --with-token
+loomcycle init --no-token
+export LOOMCYCLE_AUTH_TOKEN=$(openssl rand -hex 32)
 export ANTHROPIC_API_KEY=sk-...
 loomcycle
 open "http://127.0.0.1:8787/ui"   # paste $LOOMCYCLE_AUTH_TOKEN on the sign-in page
@@ -214,18 +214,23 @@ been primitives plus hardening: memory, documents, teams, sandboxing, retention
 and erasure. The agentic-memory subsystem and the document surfaces built on it
 remain the main direction.
 
-The most recent line (v1.181.0) gives a FluidUI surface live data: a data
-model its nodes bind to, new `stat`, `gauge` and `clock` components, and
-feeds the core runs from a channel or by polling one of the workspace's
-routes, so a board stays current without a model turn. A file a run keeps in
-a volume now records who wrote it and can be downloaded after the run ends,
-and a chat's inbox lasts as long as the chat. An app's sign-in can go straight
-to an identity-provider gate. Read the upgrade notes in
+The most recent line (v1.182.0) lets a FluidUI surface take a design system
+and a theme: six built-in designs with bundled fonts and a contrast floor, a
+theme switch the person uses with no model turn, and a tenant's own stored
+designs. Live data gains MCP feeds, charts, tables, a map and posts from a
+workspace program. A taxonomy can be browsed and edited as a document tree,
+an agent definition can bound which agents its runs may spawn, a caller's
+document delete can be restored within a window before a sweep removes it,
+and the usage report groups by the caller's function key. Open mode now
+refuses cross-site requests, and `init` mints a token for the personal
+profile. Read the upgrade notes in
 [`REVISIONS.md`](REVISIONS.md).
 
-Before it, v1.180.0 animates each change to a FluidUI surface the way the
-agent asks and tells a run when a workspace's worker goes away and comes
-back; v1.179.0 adds FluidUI: with the `Surface` tool an
+Before it, v1.181.0 gives a FluidUI surface live data (a data model, `stat`,
+`gauge` and `clock`, channel and route feeds) and lets a file a run keeps in a
+volume be downloaded after the run ends; v1.180.0 animates each change to a
+FluidUI surface the way the agent asks and tells a run when a workspace's
+worker goes away and comes back; v1.179.0 adds FluidUI: with the `Surface` tool an
 agent shows the person a page the runtime draws from the agent's UI tree,
 changes it with patches while the person uses it, and hears what the person
 does as the person's own events, checked against the tree and published by

@@ -77,7 +77,7 @@ func (d *Document) ReplaceUnits(ctx context.Context, scope, chunkID string, unit
 		return 0, err
 	}
 	// The chunk ROW, not its body: a body read of a missing chunk is just empty.
-	res, err := d.query(ctx, key, `SELECT id FROM chunks WHERE id = ?`, chunkID)
+	res, err := d.query(ctx, key, `SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND id = ?`, chunkID)
 	if err != nil {
 		return 0, fmt.Errorf("derived units: chunk %s: %w", chunkID, err)
 	}

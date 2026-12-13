@@ -15,12 +15,14 @@ import (
 // ZERO MEANS DENY. A run whose entry point built no policy reads the zero
 // RunPolicy, and every grant in it is withheld: no tools ceiling, no volume,
 // no memory, SQL, history, channel, interruption, def-family, skill,
-// evaluation or key scope, no ephemeral write, no Git network operation, not
-// operator-authored. The fields that NARROW something the operator configured
-// rather than grant it — Hosts, Decision, CoreBlocks, FanoutCap, Overrides,
-// Compaction, Context — fall back to that floor when zero: the operator's host
-// list and decision models, no core blocks to guard, the definition's fan-out
-// width, no inherited override, no compaction or context setting.
+// evaluation or key scope, no ephemeral write, no Git network operation, no
+// outbound webhook, not operator-authored. The fields that NARROW something
+// the operator configured rather than grant it — Hosts, Decision,
+// CoreBlocks, FanoutCap, Overrides, Compaction, Context, Spawn — fall back to
+// that floor when zero: the operator's host list and decision models, no core
+// blocks to guard, the definition's fan-out width, no inherited override, no
+// compaction or context setting, no bound on which agents the Agent tool
+// starts.
 //
 // Before RunPolicy each of these rode its own ctx key with its own setter, and
 // a child inherited whatever its spawn path forgot to restamp: a per-spawn
@@ -61,6 +63,8 @@ type RunPolicy struct {
 	EphemeralWritable bool
 	// VolumeDef gates VolumeDef create/delete/purge.
 	VolumeDef VolumeDefPolicyValue
+	// DesignDef gates DesignSystemDef writes (RFC HM Amendment 4 §A4.9).
+	DesignDef DesignDefPolicyValue
 
 	Memory     MemoryPolicyValue
 	SqlMem     SqlMemPolicyValue
@@ -84,17 +88,31 @@ type RunPolicy struct {
 	Skill      SkillPolicyValue
 	Evaluation EvaluationPolicyValue
 	Crypto     CryptoPolicyValue
+	// Restore is which Document scopes the run may restore in (RFC HW). Zero:
+	// none.
+	Restore RestorePolicyValue
+	// Release is which Document scopes the run may take and delete document
+	// releases in (RFC IB). Zero: none.
+	Release ReleasePolicyValue
 	// GitRemote is what the Git tool may do over the network (RFC FB). Zero:
 	// nothing, local repository work only.
 	GitRemote GitRemotePolicyValue
 	// Workspace is what the run may do with workspaces (RFC GW). Zero:
 	// nothing.
 	Workspace WorkspacePolicyValue
+	// Webhooks is the outbound webhooks the run may call through the
+	// Webhook tool (RFC HX D7). Zero: none.
+	Webhooks WebhookGrant
 	// StatementMethods is which statement methods the run may stamp on the
 	// relations it writes: "rule" and/or "extractor". Only a code-js agent
 	// is ever given any, because a rule-stamped relation claims code made
 	// it. Zero: none, every relation the run writes is stamped manual.
 	StatementMethods []string
+	// Spawn is which agents the run's Agent tool may start: its definition's
+	// `spawn:` list (config.AgentDef.Spawn, RFC HV). A narrowing, not a grant
+	// (the Agent tool is the grant), so zero is the floor: nil bounds nothing.
+	// Each run's own; a child is bound by its own definition's list.
+	Spawn *config.SpawnList
 	// OperatorAuthored is whether the run's agent definition was written by
 	// an operator rather than by an agent at runtime.
 	OperatorAuthored bool
@@ -236,6 +254,7 @@ var inheritRules = map[string]inheritRule{
 	"Volumes":            ruleNarrow,  // child-declared ∩ parent; undeclared works within the parent's
 	"EphemeralWritable":  ruleNarrow,  // writable only if both are
 	"VolumeDef":          ruleOwn,     //
+	"DesignDef":          ruleNarrow,  // a stored design only when the parent may write it too (RFC HM A4 §A4.9)
 	"Memory":             ruleOwn,     // a child's surface is its own definition's
 	"SqlMem":             ruleOwn,     //
 	"CoreBlocks":         ruleOwn,     // already folds in the parent's inheritable blocks (applyMemoryInjection)
@@ -248,9 +267,13 @@ var inheritRules = map[string]inheritRule{
 	"Skill":              ruleOwn,     //
 	"Evaluation":         ruleOwn,     //
 	"Crypto":             ruleNarrow,  // the child's own scopes its parent also holds
+	"Restore":            ruleNarrow,  // the child's own restore scopes its parent also holds (RFC HW)
+	"Release":            ruleNarrow,  // the child's own release scopes its parent also holds (RFC IB)
 	"GitRemote":          ruleNarrow,  // each network op only when both the parent and the child allow it (RFC FB)
 	"Workspace":          ruleNarrow,  // ops and open only when both allow them, the stricter engine (RFC GW)
+	"Webhooks":           ruleNarrow,  // the names the child lists that its parent also holds (RFC HX D7)
 	"StatementMethods":   ruleOwn,     // each agent's own: a child is code itself or stamps nothing
+	"Spawn":              ruleOwn,     // each agent's own list (RFC HV Q2): the parent's list already chose the child
 	"OperatorAuthored":   ruleOwn,     //
 	"ACL":                ruleInherit, // the originating principal's set binds the whole tree (RFC EY)
 	"ACLRemovedTools":    ruleOwn,     // what this hop's definition lost to the ACL
@@ -295,6 +318,7 @@ func (p RunPolicy) Inherit(c ChildGrant) RunPolicy {
 		Volumes:           ChildVolumes(p.Volumes, own.Volumes, c.DeclaresVolumes),
 		EphemeralWritable: p.EphemeralWritable && own.EphemeralWritable,
 		VolumeDef:         own.VolumeDef,
+		DesignDef:         DesignDefPolicyValue{Scopes: NarrowDesignDefScopes(p.DesignDef.Scopes, own.DesignDef.Scopes)},
 		Memory:            own.Memory,
 		SqlMem:            own.SqlMem,
 		CoreBlocks:        own.CoreBlocks,
@@ -307,9 +331,13 @@ func (p RunPolicy) Inherit(c ChildGrant) RunPolicy {
 		Skill:             own.Skill,
 		Evaluation:        own.Evaluation,
 		Crypto:            CryptoPolicyValue{Scopes: NarrowCryptoScopes(p.Crypto.Scopes, own.Crypto.Scopes)},
+		Restore:           RestorePolicyValue{Scopes: NarrowRestoreScopes(p.Restore.Scopes, own.Restore.Scopes)},
+		Release:           ReleasePolicyValue{Scopes: NarrowReleaseScopes(p.Release.Scopes, own.Release.Scopes)},
 		GitRemote:         NarrowGitRemote(p.GitRemote, own.GitRemote),
 		Workspace:         NarrowWorkspace(p.Workspace, own.Workspace),
+		Webhooks:          NarrowWebhookGrant(p.Webhooks, own.Webhooks),
 		StatementMethods:  own.StatementMethods,
+		Spawn:             own.Spawn,
 		OperatorAuthored:  own.OperatorAuthored,
 		ACL:               p.ACL,
 		ACLRemovedTools:   own.ACLRemovedTools,

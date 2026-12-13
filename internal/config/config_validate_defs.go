@@ -57,6 +57,9 @@ func validateChannels(c *Config) error {
 		if err := ValidateChannelHooks(name, ch.Publisher, ch.Hooks); err != nil {
 			return fmt.Errorf("channels.%s: %w", name, err)
 		}
+		if err := ValidateChannelWebhooks(name, ch.Scope, ch.Webhooks, true); err != nil {
+			return fmt.Errorf("channels.%s: %w", name, err)
+		}
 		// `_system/` prefix is reserved — channels with this prefix
 		// can only be operator-declared (we're inside the iteration
 		// over the operator yaml, so any channel here IS declared);

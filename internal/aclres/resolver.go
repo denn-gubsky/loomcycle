@@ -67,6 +67,31 @@ type Resolver struct {
 	// bindings (RFC EY §9) at compile time, so a config reload is seen by
 	// the next compile. nil: none declared.
 	static func() *authz.Static
+	// modes reads the tenants' acl_modes (RFC EZ P5) at compile time, as
+	// static does; nil: none.
+	modes func() map[string]authz.Mode
+}
+
+// SetTenantModes wires the tenants' acl_modes, read on every compile, so a
+// tenant's set records the mode that tenant runs under (authz.TenantMode):
+// the floor authz.ModeOf falls back to for an unstamped evaluation (review
+// B-5). The deployment's mode stays Mode().
+func (r *Resolver) SetTenantModes(src func() map[string]authz.Mode) {
+	r.mu.Lock()
+	r.modes = src
+	r.mu.Unlock()
+}
+
+// modeFor is the mode tenant's sets are compiled under: its acl_modes entry
+// when stricter than the deployment's, else the deployment's.
+func (r *Resolver) modeFor(tenant string) authz.Mode {
+	r.mu.Lock()
+	src := r.modes
+	r.mu.Unlock()
+	if src == nil {
+		return r.mode
+	}
+	return authz.TenantMode(r.mode, src(), tenant)
 }
 
 // SetStatic wires the config-declared access control. It is read on every
@@ -338,7 +363,7 @@ func (r *Resolver) StaticBaseline(p auth.Principal) (*authz.Effective, error) {
 		ACLs:     map[string]authz.ACLVersion{base: {ACL: baselines[base]}},
 		Bindings: []authz.Binding{{ACL: base, SubjectKind: authz.SubjectTenant}},
 		Baseline: base,
-		Mode:     r.mode,
+		Mode:     r.modeFor(p.TenantID),
 	}
 	if runPlane {
 		in.Bindings = append(in.Bindings, authz.Binding{ACL: authz.BaselineRunPlane, SubjectKind: authz.SubjectTenant})
@@ -352,7 +377,7 @@ func (r *Resolver) compile(ctx context.Context, subj authz.Subject, version int6
 	if err != nil {
 		return nil, err
 	}
-	in.Mode = r.mode
+	in.Mode = r.modeFor(subj.TenantID)
 	return authz.Compile(in)
 }
 

@@ -86,7 +86,15 @@ func seedTriageToken(t *testing.T, st store.Store, bearer, tenant, subject, scop
 // header; hdr (may be nil) is copied onto the request.
 func triageDo(h http.Handler, method, path, bearer string, body []byte, hdr http.Header) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, path, bytes.NewReader(body))
+	// A local JSON client, as the open-mode guard serves one: a loopback
+	// Host (httptest's default, example.com, is a foreign host) and a JSON
+	// Content-Type on a body unless the test sets its own.
+	req.Host = "127.0.0.1:8787"
+	if len(body) > 0 {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	for k, vs := range hdr {
+		req.Header.Del(k)
 		for _, v := range vs {
 			req.Header.Add(k, v)
 		}

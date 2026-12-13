@@ -47,7 +47,8 @@ func TestTeamDefRun_ByNameReachesASharedTeamFromATenant(t *testing.T) {
 
 func TestTeamDefRun_ATenantsOwnVersionShadowsTheSharedOne(t *testing.T) {
 	tool, sharedID, acme := sharedTeamFixture(t)
-	forked, _ := tool.Execute(acme, json.RawMessage(`{"op":"fork","name":"shared-team","promote":true,"overlay":{"max_iterations":3}}`))
+	// acme's operator, off-run: a run may not promote over the shared name.
+	forked, _ := tool.Execute(tools.WithCallerTier(acme, tools.TierOperatorPlane), json.RawMessage(`{"op":"fork","name":"shared-team","promote":true,"overlay":{"max_iterations":3}}`))
 	if forked.IsError {
 		t.Fatalf("acme's fork of the shared team: %s", forked.Text)
 	}

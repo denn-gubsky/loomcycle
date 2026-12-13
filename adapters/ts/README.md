@@ -12,7 +12,7 @@ TypeScript client for the [loomcycle](https://github.com/denn-gubsky/loomcycle) 
 
 ### What's new since v0.8.18
 
-- **Sign in with loomcycle (apps)** (RFC FL) — `LoomcycleOAuth` (also `client.oauth`) drives loomcycle's own OAuth sign-in for an app: `beginAuthorize` / `completeAuthorize` (PKCE S256, state and RFC 9207 `iss` checked), `refresh`, `revoke`, `discover`. A new `tokenProvider` client option (instead of `authToken`) takes short-lived bearers; `OAuthTokenProvider` refreshes before expiry and once after a 401. ClientDef methods register the apps: `createClientDef` / `updateClientDef` / `getClientDef` / `listClientDefs` / `retireClientDef` / `verifyClientDef` / `listClientDefNames`. See [Sign in with loomcycle (apps)](#sign-in-with-loomcycle-apps). Additive — an `authToken` client is unchanged.
+- **Sign in with loomcycle (apps)** (RFC FL) — `LoomcycleOAuth` (also `client.oauth`) drives loomcycle's own OAuth sign-in for an app: `beginAuthorize` / `completeAuthorize` (PKCE S256, state and RFC 9207 `iss` checked), `refresh`, `revoke`, `discover`. A new `tokenProvider` client option (instead of `authToken`) takes short-lived bearers; `OAuthTokenProvider` refreshes before expiry and once after a 401. ClientDef methods register the apps: `createClientDef` / `updateClientDef` / `getClientDef` / `listClientDefs` / `retireClientDef` / `verifyClientDef` / `rotateClientDefSecret` / `listClientDefNames`. See [Sign in with loomcycle (apps)](#sign-in-with-loomcycle-apps). Additive — an `authToken` client is unchanged.
 - **Breaking — `tools` replaces `allowedTools`** — the per-run tool allowlist is now a single canonical key. The `runStreaming` / `continueSession` option is renamed from `allowedTools` to **`tools`**, and the `AgentDefOverlay` + library wire field is likewise **`tools`**, matching the loomcycle YAML rename and aligning with Claude Code agent frontmatter. No dual-key fallback — update call sites to `runStreaming({ …, tools: [...] })`. Requires a loomcycle server carrying the same rename.
 - **Path/Document browse-by-subject + the full Document op set** (v1.12.1, RFC AS/AK) — `path(input, opts)` and `document(input, opts)` accept optional `scopeId` / `tenant` browse overrides, sent as `?scope_id=` / `?tenant=` query params (the server reads them from the URL and re-checks authorization — a tenant principal's `tenant` is ignored, `scopeId` picks any subject it may see); omit both to browse your own subject (byte-identical to the pre-RFC-AS request). `DocumentToolInput.op` now covers all 16 backend ops — adds **`set_path`** (attach/re-home a Path-tree name for an existing document), **`export_md`** (render to Markdown; `include_metadata: false` for clean human-facing output), and **`import_md`** (build a document from export_md-shaped `markdown`). Additive — existing `path()` / `document()` callers are unchanged.
 - **`interactiveSession` / `sendRunInput` / `streamRunByID` + the `interactive` flag** (v1.1.1, RFC AI) — the interactive agentic session, the adapter port of the Web UI's run terminal. Pass `interactive: true` to `runStreaming` / `continueSession` to start a **persistent** run that parks at end_turn (an `awaiting_input` frame) instead of ending; **`sendRunInput(runId, text)`** steers it (the response arrives on the same stream); **`streamRunByID(runId, {fromSeq})`** re-attaches by run_id (the operator's prior turns replay as `steer` events, `user_input.source === "replay"`, so a cold client — e.g. another device — reconstructs the whole conversation). The high-level **`client.interactiveSession({agent, segments})`** returns an `InteractiveSession` with `events()` / `send()` / `cancel()`; **`attachInteractiveSession(runId)`** resumes one. The `AgentEvent` union gains `awaiting_input` / `steer` / `context_compaction`.
@@ -226,6 +226,17 @@ console.log(`restored memory rows: ${result.memory_restored}`);
 | `listMemoryScopeIDs(scope)` | `Promise<MemoryScopeIDsResponse>` | scope_ids with row counts. |
 | `listMemoryEntries(scope, scopeID, opts?)` | `Promise<MemoryEntriesResponse>` | Optional `prefix` + `limit`. |
 | `getMemoryEntry(scope, scopeID, key)` | `Promise<MemoryEntryResponse>` | Single row read. |
+| `getPreviousMemoryEntry(scope, scopeID, key, opts?)` | `Promise<MemoryPreviousResponse>` | The key's one previous value, from its last set or delete (RFC HW), with `replaced_at` and `deleted`. A read. 404 `no_previous` when it has none. |
+| `restoreMemoryEntry(scope, scopeID, key, opts?)` | `Promise<MemoryRestoreResponse>` | Swap the previous value back in; the replaced value becomes the previous one. A write. Answers `{scope, scope_id, key, restored, updated_at}`, without the value. |
+
+### Recoverable deletes (documents)
+
+A deleted document or chunk stays restorable for the operator's window, `storage.deleted_retention_days` (RFC HW). Both methods wrap `document()`.
+
+| Method | Returns | Notes |
+|---|---|---|
+| `restoreDocument({scope?, id?, path?, chunk_id?}, opts?)` | `Promise<DocumentRestoreResult>` | Restore a deleted document by `id` (optionally under a new `path`) or by a `path` it had, or one chunk subtree by `chunk_id`. A taken name or key is refused, naming it. |
+| `listDeletedDocuments({scope?, under_path?, limit?}, opts?)` | `Promise<DocumentListDeletedResult>` | What is restorable and until when, with `chunk_count` and `held_bytes` per entry and in total. Refused when the caller may not read every document of the scope. |
 
 ### SQL Memory
 
@@ -532,6 +543,14 @@ Per-tenant, ro/rw filesystem roots an agent can be bound to. `volumeDef` provisi
 | `listVolumes()` | `Promise<PersistentVolumesResponse>` | Static (read-only floor) + the tenant's dynamic volumes. `GET /v1/_volumes`. |
 | `listEphemeralVolumes()` | `Promise<EphemeralVolumesResponse>` | Live, run-scoped volumes (auto-purged at run completion). `GET /v1/_volumes/ephemeral`. |
 
+#### Stored design systems (RFC HM Amendment 4)
+
+A tenant's own FluidUI design systems, which every agent of the tenant names as a surface's `design.system`. Tenant operators only (`ScopeTenant`).
+
+| Method | Returns | Notes |
+|---|---|---|
+| `designSystemDef(input)` | `Promise<SubstrateToolResponse>` | Op-discriminated, versioned like SkillDef: `create` / `fork` / `get` / `list` / `retire` / `promote`, plus `check` (validate and resolve a design, storing nothing). A body is a whole design object, held to the checks a built-in is (contrast included). Mirrors `POST /v1/_designsystemdef`. |
+
 A Volume is **flat** — a pointer to mutable on-disk state, not a versioned definition — so the op set is `create` / `get` / `list` / `delete` / `purge` (no retire/promote/fork). The runtime DERIVES the path inside an operator-blessed `dynamic_root` (`<root>/<tenant>/<name>`), so you pass `{name, mode}` and never a host path:
 
 ```ts
@@ -795,6 +814,7 @@ Things to know:
 | `listClientDefs({tenant?}?)` | `op: list` | `{clients: AppClientEntry[]}` |
 | `retireClientDef(name)` | `op: retire` | `{name, retired}` — its sign-ins are revoked and their tokens retired |
 | `verifyClientDef(name, {contentSha256?}?)` | `op: verify` | `ClientDefVerifyResult` |
+| `rotateClientDefSecret(name, {overlap?}?)` | `op: rotate_secret` | `ClientDefSecretRotation` — a confidential app's new secret, shown once; the old one works for `overlap` (default 24h) |
 | `listClientDefNames({tenant?}?)` | `GET /v1/_clientdef/names` | `{names: ClientDefNameSummary[]}` |
 | `clientDef(input)` | `POST /v1/_clientdef` | the op dispatch, as sent |
 

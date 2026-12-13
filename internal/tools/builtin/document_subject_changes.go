@@ -35,8 +35,8 @@ func (d *Document) subjectRootOf(ctx context.Context, key sqlmem.ScopeKey, id st
 	res, err := d.query(ctx, key,
 		`SELECT m.natural_key, doc.id, doc.root_chunk_id, coalesce(c.type, '') FROM documents doc
 		   JOIN chunk_memory_meta m ON m.chunk_id = doc.root_chunk_id
-		   JOIN chunks c ON c.id = doc.root_chunk_id
-		  WHERE `+where+` AND coalesce(m.natural_key, '') <> '' LIMIT 1`, id)
+		   JOIN chunks c ON c.deleted_at IS NULL AND c.id = doc.root_chunk_id
+		  WHERE doc.deleted_at IS NULL AND `+where+` AND coalesce(m.natural_key, '') <> '' LIMIT 1`, id)
 	if err != nil || len(res.Rows) == 0 || len(res.Rows[0]) < 4 {
 		return subjectRoot{}, false, err
 	}

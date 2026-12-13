@@ -92,6 +92,13 @@ func (s *Server) resolveSubRunAgent(ctx context.Context, tenant, name string, sr
 // or its definition's override lock does not allow.
 func (s *Server) admitSubRun(ctx context.Context, tenant, name string, src nameSource, def config.AgentDef, interactive bool, parentPolicy tools.RunPolicy) (string, error) {
 	s.runPhase("subrun.admit")
+	// RFC HV: the parent's own `spawn:` list. Asked of the name the child runs
+	// under (resolveSubRunAgent resolved it), before the access rules and
+	// before the child's row exists. A team definition's members are the team
+	// author's choice (RFC HV Q1), so a walk's states are not asked.
+	if src != nameFromDefinition && !config.SpawnAllows(parentPolicy.Spawn, name) {
+		return "", &errSpawnRefused{child: name, parent: tools.AgentName(ctx)}
+	}
 	subRetention := s.resolveRetention(ctx, tenant, name, def, "")
 	if err := admitNoTraceStart(subRetention, interactive, false, ""); err != nil {
 		return "", fmt.Errorf("sub-agent %q: %w", name, err)
@@ -123,6 +130,19 @@ func (s *Server) admitSubRun(ctx context.Context, tenant, name string, src nameS
 	}
 	return subRetention, nil
 }
+
+// errSpawnRefused is a child its parent's `spawn:` list does not allow (RFC
+// HV). It names the child and the parent, never the list: the model reads it
+// as an ordinary tool error and may choose another child, and the list is the
+// operator's, not the model's to probe.
+type errSpawnRefused struct{ child, parent string }
+
+func (e *errSpawnRefused) Error() string {
+	return fmt.Sprintf("sub-agent %q: agent_spawn_refused: agent %q may not start it (its definition's spawn list does not allow that agent)", e.child, e.parent)
+}
+
+// ErrorCode is the refusal's machine code (errclassify.RefusalCode).
+func (e *errSpawnRefused) ErrorCode() string { return "agent_spawn_refused" }
 
 // subRunConfigOf is the child's own part of its configuration record.
 func subRunConfigOf(ctx context.Context, def config.AgentDef) runConfigRecord {
@@ -183,6 +203,8 @@ func (s *Server) decideSubRunPolicy(ctx context.Context, name string, def config
 	childOwn, _ := s.agentRunPolicy(ctx, def, name, runPolicySource{
 		Volumes:      s.volumePolicyForAgent(ctx, def),
 		Crypto:       cryptoPolicyForAgent(def),
+		Restore:      restorePolicyForAgent(def),
+		Release:      releasePolicyForAgent(def),
 		Compaction:   def.Compaction,
 		Context:      def.Context,
 		FanoutCap:    def.MaxConcurrentChildren,
@@ -214,9 +236,12 @@ func recordInheritedPolicy(ctx context.Context, subRunCfg *runConfigRecord, pare
 	// a resume narrows against the first two again and restores the third.
 	subRunCfg.Spawn = spawnRecordOf(parentPolicy.Volumes, childPolicy.FanoutCap)
 	subRunCfg.Spawn.CryptoScopes = parentPolicy.Crypto.Scopes
+	subRunCfg.Spawn.RestoreScopes = parentPolicy.Restore.Scopes
+	subRunCfg.Spawn.ReleaseScopes = parentPolicy.Release.Scopes
 	subRunCfg.Spawn.ToolModes = parentPolicy.ToolModes
 	subRunCfg.Spawn.GitRemote = parentPolicy.GitRemote.Ops()
 	subRunCfg.Spawn.Workspace = parentPolicy.Workspace.Grant()
+	subRunCfg.Spawn.Webhooks = parentPolicy.Webhooks.Names
 	// The offer the child passes on to its own children is its parent's
 	// (Inherit), which a resume cannot read off a parent ctx.
 	subRunCfg.Spawn.OfferedOverrides = offeredOverridesRecordOf(childPolicy.Overrides)

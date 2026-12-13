@@ -229,3 +229,48 @@ func TestLimits_TenantScopingConfinesWrites(t *testing.T) {
 }
 
 func strPtr(s string) *string { return &s }
+
+// A member (auth.OwnRowsOnly) lists its tenant's budget and its own user
+// budget, never a colleague's user row with its month-to-date usage (review
+// B-4); a tenant operator still sees every row of its tenant.
+func TestLimits_AMemberListsOnlyItsOwnUserRow(t *testing.T) {
+	srv, _ := makeServer(t, completingProvider(), makeBaseConfig())
+	ctx := context.Background()
+	for _, row := range []store.TokenLimitRow{
+		{TenantID: "acme", Scope: "tenant", HardLimit: i64p(1000)},
+		{TenantID: "acme", Scope: "user", ScopeID: "alice", HardLimit: i64p(10)},
+		{TenantID: "acme", Scope: "user", ScopeID: "bob", HardLimit: i64p(20)},
+	} {
+		if err := srv.store.TokenLimitPut(ctx, row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list := func(p auth.Principal) []limitRowResponse {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		srv.handleLimitsList(rec, httptest.NewRequest(http.MethodGet, "/v1/_limits", nil).WithContext(auth.WithPrincipal(ctx, p)))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("list: status %d: %s", rec.Code, rec.Body.String())
+		}
+		var out limitsListResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.Limits
+	}
+	keys := func(rows []limitRowResponse) string {
+		var ks []string
+		for _, r := range rows {
+			ks = append(ks, r.Scope+":"+r.ScopeID)
+		}
+		return strings.Join(ks, ",")
+	}
+	member := auth.Principal{TenantID: "acme", Subject: "alice", Scopes: []string{auth.ScopeRunsCreate, auth.ScopeRunsRead}}
+	if got := keys(list(member)); strings.Contains(got, "bob") || !strings.Contains(got, "user:alice") || !strings.Contains(got, "tenant:") {
+		t.Fatalf("member alice lists %q, want the tenant row and her own user row, not bob's", got)
+	}
+	op := auth.Principal{TenantID: "acme", Subject: "op@acme", Scopes: []string{auth.ScopeTenant}}
+	if got := keys(list(op)); !strings.Contains(got, "user:bob") || !strings.Contains(got, "user:alice") {
+		t.Fatalf("the tenant operator lists %q, want every user row of acme", got)
+	}
+}

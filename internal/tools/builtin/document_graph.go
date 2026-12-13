@@ -493,7 +493,7 @@ func (d *Document) graphChunksByID(ctx context.Context, key sqlmem.ScopeKey, ids
 		res, err := d.query(ctx, key,
 			`SELECT `+graphChunkCols+`
 			   FROM chunks c LEFT JOIN chunk_memory_meta m ON m.chunk_id = c.id
-			  WHERE c.id IN (`+placeholders(len(batch))+`)`, args...)
+			  WHERE c.deleted_at IS NULL AND c.id IN (`+placeholders(len(batch))+`)`, args...)
 		if err != nil {
 			return out
 		}
@@ -646,7 +646,7 @@ func (d *Document) graphSeedIDs(ctx context.Context, key sqlmem.ScopeKey, in doc
 	}
 	stmt := `SELECT ` + graphChunkCols + `
 	           FROM chunks c LEFT JOIN chunk_memory_meta m ON m.chunk_id = c.id
-	          WHERE ` + strings.Join(where, " AND ") + `
+	          WHERE c.deleted_at IS NULL AND ` + strings.Join(where, " AND ") + `
 	          ORDER BY c.title LIMIT ?`
 	args = append(args, fetch)
 	res, err := d.query(ctx, key, stmt, args...)
@@ -876,14 +876,14 @@ func (d *Document) walkNeighbours(ctx context.Context, key sqlmem.ScopeKey, fron
 	if w.outgoing {
 		branch(`SELECT `+graphChunkCols+`, e.kind, e.from_id, e.status, e.id
 	           FROM chunk_edges e
-	           JOIN chunks c ON c.id = e.to_id
+	           JOIN chunks c ON c.deleted_at IS NULL AND c.id = e.to_id
 	           LEFT JOIN chunk_memory_meta m ON m.chunk_id = c.id
 	          WHERE e.from_id IN (`+marks+`)`+edge+extra, true)
 	}
 	if w.incoming {
 		branch(`SELECT `+graphChunkCols+`, e.kind, e.to_id, e.status, e.id
 	           FROM chunk_edges e
-	           JOIN chunks c ON c.id = e.from_id
+	           JOIN chunks c ON c.deleted_at IS NULL AND c.id = e.from_id
 	           LEFT JOIN chunk_memory_meta m ON m.chunk_id = c.id
 	          WHERE e.to_id IN (`+marks+`)`+edge+extra, true)
 	}
@@ -892,15 +892,15 @@ func (d *Document) walkNeighbours(ctx context.Context, key sqlmem.ScopeKey, fron
 	if w.up {
 		branch(`SELECT `+graphChunkCols+`, 'part_of', ch.id, '', ''
 	           FROM chunks ch
-	           JOIN chunks c ON c.id = ch.parent_id
+	           JOIN chunks c ON c.deleted_at IS NULL AND c.id = ch.parent_id
 	           LEFT JOIN chunk_memory_meta m ON m.chunk_id = c.id
-	          WHERE ch.id IN (`+marks+`)`+extra, false)
+	          WHERE ch.deleted_at IS NULL AND ch.id IN (`+marks+`)`+extra, false)
 	}
 	if w.down {
 		branch(`SELECT `+graphChunkCols+`, 'has_part', c.parent_id, '', ''
 	           FROM chunks c
 	           LEFT JOIN chunk_memory_meta m ON m.chunk_id = c.id
-	          WHERE c.parent_id IN (`+marks+`)`+extra, false)
+	          WHERE c.deleted_at IS NULL AND c.parent_id IN (`+marks+`)`+extra, false)
 	}
 	if len(branches) == 0 {
 		return nil, false, nil

@@ -186,7 +186,8 @@ func TestHookDef_ATenantCannotForkOrReadAnotherTenantsHook(t *testing.T) {
 	// The shared layer is the operator's to write.
 	shared := tools.WithUnauthenticatedOperator(hookTenantCtx(""))
 	acme := hookTenantCtx("acme")
-	other := hookTenantCtx("other")
+	// other's operator, off-run: a run may not promote over the shared name.
+	other := tools.WithCallerTier(hookTenantCtx("other"), tools.TierOperatorPlane)
 	sv := mustHookDef(t, tool, shared, `{"op":"create","name":"gate","overlay":`+httpHookOverlay+`}`)
 	ov := mustHookDef(t, tool, other, `{"op":"create","name":"gate","overlay":`+httpHookOverlay+`}`)
 

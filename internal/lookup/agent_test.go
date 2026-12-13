@@ -328,10 +328,14 @@ func TestAgent_DriftDetection(t *testing.T) {
 		"channels":                 true, // F14 — Channel tool ACL on MCP/HTTP-authored agents
 		"evaluation_scopes":        true, // F14 — Evaluation tool scope gate
 		"crypto_scopes":            true, // Crypto tool key-scope gate (authority, not hashed)
+		"restore_scopes":           true, // RFC HW restore grant (authority, not hashed)
+		"release_scopes":           true, // RFC IB document release grant (authority, not hashed)
 		"tool_modes":               true, // read-only tool grant, RFC GL (authority, not hashed)
 		"git_remote":               true, // RFC FB Git tool network grant (authority, not hashed)
+		"webhooks":                 true, // RFC HX D7 outbound webhook grant (authority, not hashed)
 		"workspace":                true, // RFC GW workspace grant (authority, not hashed)
 		"statement_methods":        true, // relation methods a code-js agent may stamp (authority, not hashed)
+		"spawn":                    true, // RFC HV: which agents the Agent tool may start (authority, not hashed)
 		"interruption":             true, // F14 — Interruption tool gate (enabled/kinds/max_pending)
 		// F40 — the *_def_scopes capability gates (substrate-def slice of the
 		// F14 closure) so a runtime-authored meta-agent can fork/schedule others.
@@ -341,6 +345,7 @@ func TestAgent_DriftDetection(t *testing.T) {
 		"a2a_agent_def_scopes":       true,
 		// RFC AH Phase 2a — the dynamic-volume slice of the F40 closure.
 		"volume_def_scopes": true,
+		"design_def_scopes": true, // RFC HM A4 §A4.9
 		"allow_overrides":   true,
 		"ephemeral_volumes": true,
 		"retention":         true,

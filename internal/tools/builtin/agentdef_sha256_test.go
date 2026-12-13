@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
 func TestAgentDefTool_ForkPopulatesContentSHA256(t *testing.T) {
@@ -144,7 +146,7 @@ func TestAgentDefTool_VerifyMatchesOnSameHash(t *testing.T) {
 
 	// Fork + promote one row so verify has an active deployment to
 	// answer against.
-	forkRes, _ := tool.Execute(ctx, json.RawMessage(`{"op":"fork","name":"researcher","overlay":{"system_prompt":"deployed"},"promote":true}`))
+	forkRes, _ := tool.Execute(tools.WithCallerTier(ctx, tools.TierOperatorPlane), json.RawMessage(`{"op":"fork","name":"researcher","overlay":{"system_prompt":"deployed"},"promote":true}`))
 	deployedHash := decodeResult(t, forkRes.Text)["content_sha256"].(string)
 
 	verifyRes, _ := tool.Execute(ctx, json.RawMessage(`{"op":"verify","name":"researcher","content_sha256":"`+deployedHash+`"}`))
@@ -166,7 +168,7 @@ func TestAgentDefTool_VerifyMatchesOnSameHash(t *testing.T) {
 func TestAgentDefTool_VerifyFalseOnDifferentHash(t *testing.T) {
 	tool, ctx, cleanup := agentDefFixture(t)
 	defer cleanup()
-	_, _ = tool.Execute(ctx, json.RawMessage(`{"op":"fork","name":"researcher","overlay":{"system_prompt":"deployed"},"promote":true}`))
+	_, _ = tool.Execute(tools.WithCallerTier(ctx, tools.TierOperatorPlane), json.RawMessage(`{"op":"fork","name":"researcher","overlay":{"system_prompt":"deployed"},"promote":true}`))
 
 	res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"verify","name":"researcher","content_sha256":"sha256:0000000000000000000000000000000000000000000000000000000000000000"}`))
 	if res.IsError {
@@ -204,7 +206,7 @@ func TestAgentDefTool_VerifyDeployedFalseOnUnknownName(t *testing.T) {
 func TestAgentDefTool_VerifyFalseWhenCallerOmitsHash(t *testing.T) {
 	tool, ctx, cleanup := agentDefFixture(t)
 	defer cleanup()
-	_, _ = tool.Execute(ctx, json.RawMessage(`{"op":"fork","name":"researcher","overlay":{"system_prompt":"deployed"},"promote":true}`))
+	_, _ = tool.Execute(tools.WithCallerTier(ctx, tools.TierOperatorPlane), json.RawMessage(`{"op":"fork","name":"researcher","overlay":{"system_prompt":"deployed"},"promote":true}`))
 
 	// Omitting content_sha256 from the input must NEVER report matches=true
 	// (avoid the empty-string == empty-string trap that would falsely

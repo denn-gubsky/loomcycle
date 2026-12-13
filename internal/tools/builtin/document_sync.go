@@ -343,7 +343,7 @@ func (d *Document) loadLocalSnapshot(ctx context.Context, key sqlmem.ScopeKey, m
 	// Live statements are what this side carries; rejected ones (at any valid_at)
 	// are read too, as the relations a pull must not bring back.
 	rows, err := d.query(ctx, key, `SELECT `+statementCols+` FROM chunk_edges e
-		WHERE (e.from_id IN (SELECT id FROM chunks WHERE document_id = ?) OR e.to_id IN (SELECT id FROM chunks WHERE document_id = ?))
+		WHERE (e.from_id IN (SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ?) OR e.to_id IN (SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ?))
 		  AND (e.status = '`+edgeStatusRejected+`' OR (e.status = '`+edgeStatusAsserted+`' AND `+edgeLiveClause+`))`, docID, docID)
 	if err != nil {
 		return nil, err
@@ -658,7 +658,7 @@ func (d *Document) keyHeldOutside(ctx context.Context, key sqlmem.ScopeKey, nk, 
 	if err != nil || existing == "" {
 		return false, err
 	}
-	res, err := d.query(ctx, key, `SELECT document_id FROM chunks WHERE id = ? LIMIT 1`, existing)
+	res, err := d.query(ctx, key, `SELECT document_id FROM chunks WHERE chunks.deleted_at IS NULL AND id = ? LIMIT 1`, existing)
 	if err != nil {
 		return false, err
 	}
@@ -1654,7 +1654,7 @@ type keyedChunk struct {
 func (d *Document) localKeyedChunks(ctx context.Context, key sqlmem.ScopeKey, docID string) ([]keyedChunk, error) {
 	stmt := `SELECT c.id, coalesce(c.title,''), coalesce(c.type,''), coalesce(c.status,''), m.natural_key, m.confidence
 	           FROM chunks c JOIN chunk_memory_meta m ON m.chunk_id = c.id
-	          WHERE c.document_id = ?`
+	          WHERE c.deleted_at IS NULL AND c.document_id = ?`
 	res, err := d.query(ctx, key, stmt, docID)
 	if err != nil {
 		return nil, err
@@ -1674,7 +1674,7 @@ func (d *Document) localKeyedChunks(ctx context.Context, key sqlmem.ScopeKey, do
 }
 
 func (d *Document) documentChunkCount(ctx context.Context, key sqlmem.ScopeKey, docID string) (int, error) {
-	res, err := d.query(ctx, key, `SELECT count(*) FROM chunks WHERE document_id = ?`, docID)
+	res, err := d.query(ctx, key, `SELECT count(*) FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ?`, docID)
 	if err != nil {
 		return 0, err
 	}
@@ -1686,7 +1686,7 @@ func (d *Document) documentChunkCount(ctx context.Context, key sqlmem.ScopeKey, 
 }
 
 func (d *Document) documentRootChunk(ctx context.Context, key sqlmem.ScopeKey, docID string) (string, error) {
-	res, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE id = ?`, docID)
+	res, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE documents.deleted_at IS NULL AND id = ?`, docID)
 	if err != nil {
 		return "", err
 	}
@@ -1697,7 +1697,7 @@ func (d *Document) documentRootChunk(ctx context.Context, key sqlmem.ScopeKey, d
 }
 
 func (d *Document) chunkRevision(ctx context.Context, key sqlmem.ScopeKey, chunkID string) (int, error) {
-	res, err := d.query(ctx, key, `SELECT revision FROM chunks WHERE id = ?`, chunkID)
+	res, err := d.query(ctx, key, `SELECT revision FROM chunks WHERE chunks.deleted_at IS NULL AND id = ?`, chunkID)
 	if err != nil {
 		return 0, err
 	}

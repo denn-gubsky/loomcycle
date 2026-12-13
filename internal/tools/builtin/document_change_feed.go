@@ -57,7 +57,7 @@ func (d *Document) bodyDocument(ctx context.Context, key sqlmem.ScopeKey, chunkI
 // gone or cannot be read (a change row then names no document, which the reader
 // feed never sends — it never names the wrong one).
 func (d *Document) chunkDocumentID(ctx context.Context, key sqlmem.ScopeKey, chunkID string) string {
-	res, err := d.query(ctx, key, `SELECT document_id FROM chunks WHERE id = ? LIMIT 1`, chunkID)
+	res, err := d.query(ctx, key, `SELECT document_id FROM chunks WHERE chunks.deleted_at IS NULL AND id = ? LIMIT 1`, chunkID)
 	if err != nil || len(res.Rows) == 0 {
 		return ""
 	}

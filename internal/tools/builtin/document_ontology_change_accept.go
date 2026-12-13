@@ -187,7 +187,7 @@ func (d *Document) AcceptChangeProposal(ctx context.Context, scope, chunkID, pla
 	}
 	rep.Superseded, rep.Warnings = d.supersedeChangeProposals(ctx, a)
 	rep.Warnings = append(rep.Warnings, releaseWarnings...)
-	if _, err := d.execOp(ctx, map[string]any{"op": "delete_chunk", "scope": "tenant", "id": chunkID}); err != nil {
+	if _, err := d.execOp(withHardRemoval(ctx), map[string]any{"op": "delete_chunk", "scope": "tenant", "id": chunkID}); err != nil {
 		return true, rep, fmt.Errorf("the change was applied to %s, but the proposal could not be removed (reject it): %w",
 			strconv.Quote(a.mark.TargetName), err)
 	}

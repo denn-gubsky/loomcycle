@@ -435,6 +435,10 @@ export const registry: Catalog = {
   "agentdef.volume_def_scopes.hint": "Дозволяє агенту визначати томи файлової системи.",
   "agentdef.volume_def_scopes.placeholder": "область…",
   "agentdef.volume_def_scopes.unsetMeans": "немає дозволу — можливість заборонено",
+  "agentdef.design_def_scopes.label": "Дизайн-системи",
+  "agentdef.design_def_scopes.hint": "Дозволяє агенту змінювати збережені дизайн-системи FluidUI орендаря: named:<дизайн> або any. Користуватися збереженим дизайном може будь-який агент.",
+  "agentdef.design_def_scopes.placeholder": "область…",
+  "agentdef.design_def_scopes.unsetMeans": "немає дозволу — можливість заборонено",
   "agentdef.allow_overrides.label": "Дозволити перевизначення для запуску",
   "agentdef.allow_overrides.hint":
     "Вимкнено: кожен запуск використовує це визначення як є. Запит, що задає власну модель, глибину міркувань, ліміти, параметри генерації чи хуки, відхиляється, хоч би хто його надіслав.",
@@ -465,6 +469,21 @@ export const registry: Catalog = {
     "Які області ключів (agent, user, tenant, run) можуть використовувати підписування, шифрування й розшифрування інструмента Crypto. Субагент має лише те, що має й батьківський агент.",
   "agentdef.crypto_scopes.placeholder": "agent",
   "agentdef.crypto_scopes.unsetMeans": "немає області ключів — лише операції без ключів",
+  "agentdef.restore_scopes.label": "Відновлення видаленого",
+  "agentdef.restore_scopes.hint":
+    "У яких областях (agent, user, tenant) агент може відновлювати: видалені документи (Document restore_document і list_deleted) і, де сервер їх зберігає, попереднє значення ключа пам’яті (Memory restore). Субагент має лише те, що має і його батьківський агент.",
+  "agentdef.restore_scopes.placeholder": "user",
+  "agentdef.restore_scopes.unsetMeans": "жодної — агент нічого не відновлює",
+  "agentdef.release_scopes.label": "Випуски документів",
+  "agentdef.release_scopes.hint":
+    "У яких областях (agent, user, tenant) агент може створювати й видаляти випуски документів (Document take_release і delete_release). Права на запис в області недостатньо. Субагент має лише те, що має і його батьківський агент.",
+  "agentdef.release_scopes.placeholder": "tenant",
+  "agentdef.release_scopes.unsetMeans": "жодної — агент не створює й не видаляє випусків",
+  "agentdef.webhooks.label": "Вихідні вебхуки",
+  "agentdef.webhooks.hint":
+    "Визначення вихідних вебхуків, за точною назвою, які може викликати інструмент Webhook агента. Субагент має лише ті назви, які має і його батьківський агент.",
+  "agentdef.webhooks.placeholder": "notify-team",
+  "agentdef.webhooks.unsetMeans": "жодних — інструмент Webhook нічого не викликає",
   "agentdef.tool_modes.label": "Режими інструментів",
   "agentdef.tool_modes.hint":
     "Звужує наданий інструмент до операцій читання, у вигляді JSON-мапи, наприклад {\"Document\": \"read\", \"Path\": \"read\"}: операцію запису відхиляють ще до виконання. Режим приймають лише Document і Path, і кожен має бути в tools. Форк може додати режим читання, але не може його вилучити.",
@@ -530,6 +549,11 @@ export const registry: Catalog = {
     "Що запуски агента можуть робити з твердженнями документів: rule (зв’язок знайшов його код), extractor (зв’язок знайшла модель, якою він керує) і judge — лише для агента code-js; link одразу приймає його зв’язки link_chunks у тенанті замість подання їх на перевірку; remember дозволяє викликати Document remember. Субагент має лише методи власного визначення.",
   "agentdef.statement_methods.placeholder": "rule",
   "agentdef.statement_methods.unsetMeans": "немає",
+  "agentdef.spawn.label": "Може запускати",
+  "agentdef.spawn.hint":
+    "Яких агентів може запускати інструмент Agent цього агента: імена або шаблони (chat/*), запис -шаблон забороняє. Кожен агент обмежений власним списком, а не списком батька.",
+  "agentdef.spawn.placeholder": "chat/*",
+  "agentdef.spawn.unsetMeans": "будь-якого агента",
   "agentdef.history_scope.label": "Історія",
   "agentdef.history_scope.hint":
     "Які минулі чати агент може переглядати, шукати й анотувати. Порожньо — інструмент History заборонено.",

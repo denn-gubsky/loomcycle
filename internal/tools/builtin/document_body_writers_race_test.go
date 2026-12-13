@@ -256,7 +256,7 @@ func TestUpdateChunk_LeavesNoBodyForAChunkDeletedMeanwhile(t *testing.T) {
 	inner := d.Store
 	w := &beforeBodyWrite{Store: inner, marker: "from the update"}
 	w.hook = func() {
-		if _, r := docExec(t, d, ctx, fmt.Sprintf(`{"op":"delete_chunk","scope":"user","id":%q}`, id)); r.IsError {
+		if _, r := docExec(t, d, withHardRemoval(ctx), fmt.Sprintf(`{"op":"delete_chunk","scope":"user","id":%q}`, id)); r.IsError {
 			t.Errorf("delete_chunk: %s", r.Text)
 		}
 	}

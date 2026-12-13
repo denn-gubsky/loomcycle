@@ -50,7 +50,7 @@ const subjectRefsCap = 100
 // result: a filter naming a chunk that is not there is a caller mistake, and
 // answering it with "no facts" hides that.
 func (d *Document) documentOfChunk(ctx context.Context, key sqlmem.ScopeKey, chunkID string) (string, bool, error) {
-	res, err := d.query(ctx, key, `SELECT document_id FROM chunks WHERE id = ?`, chunkID)
+	res, err := d.query(ctx, key, `SELECT document_id FROM chunks WHERE chunks.deleted_at IS NULL AND id = ?`, chunkID)
 	if err != nil {
 		return "", false, err
 	}
@@ -81,7 +81,7 @@ func (d *Document) inboundSubjectRefs(ctx context.Context, key sqlmem.ScopeKey,
 
 	res, err := d.query(ctx, key,
 		`SELECT c.id, coalesce(c.title, ''), coalesce(c.type, ''), c.document_id, e.kind
-		   FROM chunk_edges e JOIN chunks c ON c.id = e.from_id
+		   FROM chunk_edges e JOIN chunks c ON c.deleted_at IS NULL AND c.id = e.from_id
 		  WHERE e.to_id = ? AND e.kind = ? AND c.document_id <> ? AND `+edgeLiveClause+`
 		  ORDER BY c.id LIMIT ?`,
 		entityChunkID, aboutEdgeKind, documentID, subjectRefsCap+1)

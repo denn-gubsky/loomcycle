@@ -24,17 +24,18 @@ func (f *retiredFixture) placeUnder(conceptTag string) string {
 // edgesTouching counts the statements at either end of id in the tenant scope.
 func (f *retiredFixture) edgesTouching(id string) int {
 	f.t.Helper()
-	res, err := f.d.query(f.ctx, mustTenantKey(f.t, f.d, f.ctx), `SELECT count(*) FROM chunk_edges WHERE from_id = ? OR to_id = ?`, id, id)
+	res, err := f.d.query(f.ctx, mustTenantKey(f.t, f.d, f.ctx), `SELECT count(*) FROM chunk_edges e WHERE (e.from_id = ? OR e.to_id = ?) AND `+edgeEndsNotDeleted, id, id)
 	if err != nil || len(res.Rows) != 1 {
 		f.t.Fatalf("count edges: %v %v", err, res)
 	}
 	return asInt(res.Rows[0][0])
 }
 
-// exists reports whether chunk id is still in the tenant scope.
+// exists reports whether chunk id is still in the tenant scope, as a reader sees it:
+// a caller's delete marks the row deleted (RFC HW) rather than removing it.
 func (f *retiredFixture) exists(id string) bool {
 	f.t.Helper()
-	res, err := f.d.query(f.ctx, mustTenantKey(f.t, f.d, f.ctx), `SELECT 1 FROM chunks WHERE id = ?`, id)
+	res, err := f.d.query(f.ctx, mustTenantKey(f.t, f.d, f.ctx), `SELECT 1 FROM chunks WHERE id = ? AND deleted_at IS NULL`, id)
 	if err != nil {
 		f.t.Fatal(err)
 	}

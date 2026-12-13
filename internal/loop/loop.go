@@ -174,6 +174,27 @@ type RunOptions struct {
 	// nil = use the static flag, which is every run that was never retuned.
 	InteractiveNow func(ctx context.Context) bool
 
+	// WakeOnChildEnd (RFC IA) lets a run parked for its operator start a turn
+	// by itself when a background child it started with notify ends: the
+	// children note it would have had at its next model call, delivered then.
+	// WakeOnChildEndNow, when non-nil, is read at each park instead, the way
+	// InteractiveNow is, so a retune arms or disarms it from the next park.
+	// Ignored on a run that is not interactive at the boundary.
+	//
+	// ChildWakeAllowed is the server's gate on each such wake, asked with the
+	// children that would wake the run: the shared wake ceiling since the
+	// operator's last turn, the hard token budget and the audit. nil = the
+	// wake is off, whatever WakeOnChildEnd says. A refusal leaves the run
+	// parked and its children un-noted, and the park stops watching them
+	// until the operator's next turn: a run that may not wake now must not
+	// ask again at every change of its table.
+	WakeOnChildEnd    bool
+	WakeOnChildEndNow func(ctx context.Context) bool
+	ChildWakeAllowed  func(ctx context.Context, childRunIDs []string) error
+	// childWakeRefused is set when ChildWakeAllowed refused a wake, and
+	// cleared by the operator's next turn (OnSteer). On the run's goroutine.
+	childWakeRefused bool
+
 	// Review holds the run for an operator's verdict each time the model
 	// finishes its answer, instead of completing. Requires SteerQueue: the
 	// verdict arrives on it. ReviewNow, when non-nil, is read at each finish
@@ -197,6 +218,13 @@ type RunOptions struct {
 	// person deciding must not race, so it stops that clock while a run is
 	// held. Called on the run's goroutine; it must not block.
 	OnReviewHold func(held bool)
+	// OnTurnEnd, when non-nil, is told the stop reason of the model call that
+	// ended an interactive turn, just before the run parks for its next
+	// message — in the append loop and the stateful loop alike. A parked run's turn has no stop reason of its own anywhere
+	// else: a resident child's parent reads it to tell a turn the provider
+	// cut at the output limit from one that finished. Called on the run's
+	// goroutine; it must not block.
+	OnTurnEnd func(stopReason string)
 
 	// IdleTimeout, when positive, ends a parked interactive run that gets no
 	// operator turn within it. The run finishes on the turn it had already
@@ -1374,7 +1402,67 @@ const (
 	parkInput parkEnd = iota // a message arrived
 	parkGone                 // ctx cancelled, or the queue closed
 	parkIdle                 // the idle deadline passed with nothing waiting
+	// A notify child ended and the wake gate allowed it (RFC IA).
+	parkChildEnded
 )
+
+// childWatch is a park's watch on its run's background table for
+// wake_on_child_end (RFC IA). A nil *childWatch watches nothing.
+type childWatch struct {
+	bg      *tools.Background
+	allowed func(ctx context.Context, childRunIDs []string) error
+}
+
+// childWatchFor is the watch a park for the operator keeps, or nil: the
+// option is read now, at the park, so a retune applies from the next one;
+// without the server's gate the wake is off.
+func (o *RunOptions) childWatchFor(ctx context.Context) *childWatch {
+	if o.ChildWakeAllowed == nil {
+		return nil
+	}
+	armed := o.WakeOnChildEnd
+	if o.WakeOnChildEndNow != nil {
+		armed = o.WakeOnChildEndNow(ctx)
+	}
+	if !armed {
+		return nil
+	}
+	bg := tools.BackgroundOf(ctx)
+	if bg == nil {
+		return nil
+	}
+	return &childWatch{bg: bg, allowed: o.ChildWakeAllowed}
+}
+
+// changed is the table's change channel while the watch is on: nil (never
+// ready) when there is no watch or a refusal turned it off until the
+// operator's next turn.
+func (cw *childWatch) changed(opts *RunOptions) <-chan struct{} {
+	if cw == nil || opts.childWakeRefused {
+		return nil
+	}
+	return cw.bg.Changed()
+}
+
+// wakes reports whether a child's end ends the park now: one qualifies and
+// the gate allows the wake. A refusal is remembered (childWakeRefused) so the
+// park stops asking until the operator's next turn.
+func (cw *childWatch) wakes(ctx context.Context, opts *RunOptions) bool {
+	if cw == nil || opts.childWakeRefused {
+		return false
+	}
+	ids := cw.bg.WakeableEnded()
+	if len(ids) == 0 {
+		return false
+	}
+	if err := cw.allowed(ctx, ids); err != nil {
+		opts.childWakeRefused = true
+		slog.InfoContext(ctx, "loop: a child's end did not wake the parked run; its note waits for the operator's next turn",
+			"child_run_ids", strings.Join(ids, ","), "err", err)
+		return false
+	}
+	return true
+}
 
 // idleDeadline is when a park that begins now ends for want of input
 // (RunOptions.IdleTimeout); the zero time when it never does.
@@ -1412,7 +1500,12 @@ func (o *RunOptions) endTurnOrIdle() string {
 //
 // since is when the park began (IdleExtend's idleSince): one value for every
 // re-park of one wait, as deadline is.
-func parkForInput(ctx context.Context, opts *RunOptions, since, deadline time.Time, pp *parkPause) (steer.Message, parkEnd) {
+//
+// cw, when non-nil, also ends the park when a background child's end may wake
+// the run (RFC IA): looked at before the wait, so a child that ended before
+// the park wakes it at once, and at each change of the table. Not while the
+// park is recorded paused: a child that ended then wakes the run at the lift.
+func parkForInput(ctx context.Context, opts *RunOptions, since, deadline time.Time, pp *parkPause, cw *childWatch) (steer.Message, parkEnd) {
 	defer providers.BeginWait(ctx)()
 	t := time.NewTicker(parkHeartbeatInterval)
 	defer t.Stop()
@@ -1424,6 +1517,15 @@ func parkForInput(ctx context.Context, opts *RunOptions, since, deadline time.Ti
 		idle = timer.C
 	}
 	idleWhilePaused := false
+	// The channel is taken before the table is read, so an end between the
+	// two closes it rather than being missed.
+	changed := cw.changed(opts)
+	if !pp.recording() && cw.wakes(ctx, opts) {
+		return steer.Message{}, parkChildEnded
+	}
+	if opts.childWakeRefused {
+		changed = nil
+	}
 	for {
 		select {
 		case m, ok := <-opts.SteerQueue:
@@ -1431,6 +1533,14 @@ func parkForInput(ctx context.Context, opts *RunOptions, since, deadline time.Ti
 				return steer.Message{}, parkGone
 			}
 			return m, parkInput
+		case <-changed:
+			changed = cw.changed(opts)
+			if !pp.recording() && cw.wakes(ctx, opts) {
+				return steer.Message{}, parkChildEnded
+			}
+			if opts.childWakeRefused {
+				changed = nil
+			}
 		case <-t.C:
 			if opts.OnHeartbeat != nil {
 				opts.OnHeartbeat()
@@ -1440,11 +1550,17 @@ func parkForInput(ctx context.Context, opts *RunOptions, since, deadline time.Ti
 		case <-pp.lifted():
 			pp.onLifted()
 			if idleWhilePaused {
-				if extendIdle(ctx, opts, since, timer) {
-					idleWhilePaused = false
-					continue
+				if !extendIdle(ctx, opts, since, timer) {
+					return endIdlePark(opts)
 				}
-				return endIdlePark(opts)
+				idleWhilePaused = false
+			}
+			changed = cw.changed(opts)
+			if cw.wakes(ctx, opts) {
+				return steer.Message{}, parkChildEnded
+			}
+			if opts.childWakeRefused {
+				changed = nil
 			}
 		case <-idle:
 			if pp.recording() {
@@ -1541,8 +1657,9 @@ func parkForChildren(ctx context.Context, opts *RunOptions, bg *tools.Background
 
 // appendChildrenNote adds a runtime note about background children as a user
 // turn, and records it with the children it names.
-func appendChildrenNote(messages []providers.Message, note string, noted []string, emit func(providers.Event)) []providers.Message {
-	emit(providers.Event{Type: providers.EventChildrenNote, ChildrenNote: &providers.ChildrenNoteEventInfo{Text: note, ChildRunIDs: noted}})
+// wake marks a note that ended a park for the operator (RFC IA).
+func appendChildrenNote(messages []providers.Message, note string, noted []string, wake bool, emit func(providers.Event)) []providers.Message {
+	emit(providers.Event{Type: providers.EventChildrenNote, ChildrenNote: &providers.ChildrenNoteEventInfo{Text: note, ChildRunIDs: noted, Wake: wake}})
 	return append(messages, providers.Message{
 		Role:    "user",
 		Content: []providers.ContentBlock{{Type: "text", Text: note}},
@@ -1591,14 +1708,34 @@ func parkForOperatorTurn(ctx context.Context, opts *RunOptions, messages []provi
 		opts.idleSince = time.Now()
 	}
 	since, deadline := opts.idleSince, opts.idleDeadlineFrom(opts.idleSince)
+	cw := opts.childWatchFor(ctx)
 	for {
-		m, end := parkForInput(ctx, opts, since, deadline, pp)
+		m, end := parkForInput(ctx, opts, since, deadline, pp, cw)
 		switch end {
 		case parkGone:
 			return messages, lastCtxTokens, false // ctx cancelled (or queue closed) → terminate
 		case parkIdle:
 			opts.idledOut = true
 			return messages, lastCtxTokens, false // no operator turn in time → end on this answer
+		case parkChildEnded:
+			// RFC IA: the note the next iteration would have taken, taken now
+			// and marked as the wake. Not an operator turn: OnSteer is not
+			// told, so the idle window and the wake ceiling go on counting.
+			note, noted := cw.bg.TakeNotes()
+			if note == "" {
+				// Not reachable while WakeableEnded and TakeNotes share their
+				// predicate; if they ever part, stop watching until the
+				// operator's turn rather than wake again at once, forever.
+				opts.childWakeRefused = true
+				continue
+			}
+			messages = appendChildrenNote(messages, note, noted, true, emit)
+			// As a channel wake does: what waited in the run's channels
+			// rides this turn, and it runs on the routing in force now.
+			messages = opts.appendChannelBacklog(ctx, messages)
+			reResolveForOperatorTurn(ctx, opts, emit)
+			reReadShapeForOperatorTurn(ctx, opts)
+			return messages, lastCtxTokens, true
 		}
 		if m.Kind == steer.KindCompact {
 			messages = applyCompactSummary(messages, m.Text, m.KeepN, m.KeepFirst, emit)
@@ -2113,7 +2250,13 @@ func summarizeWith(ctx context.Context, provider providers.Provider, model strin
 			case "tool_use":
 				fmt.Fprintf(&convo, "%s [tool_use %s]: %s\n\n", m.Role, c.ToolName, string(c.ToolInput))
 			case "tool_result":
-				fmt.Fprintf(&convo, "%s [tool_result]: %s\n\n", m.Role, c.Text)
+				// The summarizer is a model too: stored or fetched content
+				// reaches it fenced, as it reached the run.
+				text := c.Text
+				if c.Untrusted != "" && !c.IsError {
+					text = FencedToolResult(c.Untrusted, text)
+				}
+				fmt.Fprintf(&convo, "%s [tool_result]: %s\n\n", m.Role, text)
 			}
 		}
 	}
@@ -3351,6 +3494,7 @@ func observeRun(ctx context.Context, opts *RunOptions) context.Context {
 	onTurn := opts.OnSteer
 	opts.OnSteer = func(m steer.Message) {
 		opts.idleSince = time.Time{}
+		opts.childWakeRefused = false // RFC IA: a refused child wake may be asked for again
 		if onTurn != nil {
 			onTurn(m)
 		}
@@ -3448,6 +3592,9 @@ func composeConversation(ctx context.Context, opts *RunOptions) ([]providers.Con
 	messages := make([]providers.Message, 0, len(opts.PriorMessages)+len(freshMessages))
 	messages = append(messages, opts.PriorMessages...)
 	messages = append(messages, freshMessages...)
+	// A prior run that ended mid-tool-call may have left calls unanswered; no
+	// provider takes that history, so answer them before the first call.
+	messages = answerOrphanToolUses(messages)
 
 	var toolSpecs []providers.ToolSpec
 	if opts.Dispatcher != nil {
@@ -3842,7 +3989,7 @@ func (s *runState) resumeParked(ctx context.Context) (bool, loopExit) {
 			}
 			return false, exitReturn(RunResult{StopReason: "cancelled", FinalText: lastAssistantText(s.messages), Usage: s.totalUsage}, err)
 		}
-		s.messages = appendChildrenNote(s.messages, note, noted, s.emit)
+		s.messages = appendChildrenNote(s.messages, note, noted, false, s.emit)
 	}
 
 	return parkAbandoned, loopExit{}
@@ -4104,7 +4251,7 @@ func (s *runState) takeBoundaryInput() {
 	// note, here — after the last tool results, never between a tool_use
 	// and its result — the boundary operator messages use.
 	if note, noted := s.bg.TakeNotes(); note != "" {
-		s.messages = appendChildrenNote(s.messages, note, noted, s.emit)
+		s.messages = appendChildrenNote(s.messages, note, noted, false, s.emit)
 	}
 
 }
@@ -5256,6 +5403,9 @@ func (s *runState) finishAnswer(ctx context.Context, iterSpan trace.Span, iter i
 	// trade-off of an always-on terminal agent (bounded by the
 	// existing per-user / global run caps).
 	if s.opts.interactiveAtBoundary(ctx) && s.opts.SteerQueue != nil && !s.closingTurn {
+		if s.opts.OnTurnEnd != nil {
+			s.opts.OnTurnEnd(iterStop)
+		}
 		// RFC BH: the turn ended and the run is about to park — no longer
 		// mid-turn, so disarm the turn-cancel token (a cancel while parked
 		// finds nothing armed → the handler 409s it).
@@ -5288,7 +5438,7 @@ func (s *runState) finishAnswer(ctx context.Context, iterSpan trace.Span, iter i
 				}
 				return exitReturn(RunResult{StopReason: "cancelled", FinalText: s.finalText, Usage: s.totalUsage}, err)
 			}
-			s.messages = appendChildrenNote(s.messages, note, noted, s.emit)
+			s.messages = appendChildrenNote(s.messages, note, noted, false, s.emit)
 			return loopExit{ctl: loopNext}
 		}
 	}
@@ -5668,6 +5818,14 @@ func executePendingTools(
 		if r.res.IsError {
 			ev.ErrorInfo = r.res.Error
 		}
+		// Stored or fetched content (F-7): the event and the history keep the
+		// raw text with its label beside it; transformOutbound fences it in
+		// the copy a model is sent.
+		untrusted := ""
+		if !r.res.IsError {
+			untrusted = r.res.Untrusted
+		}
+		ev.UntrustedResult = untrusted
 		emit(ev)
 		// Place by index so the message we hand back to the model
 		// stays in tool_call order regardless of finish order.
@@ -5686,6 +5844,7 @@ func executePendingTools(
 
 			NotRetained: r.notRetained,
 			NotCaptured: r.notCaptured,
+			Untrusted:   untrusted,
 		}
 	}
 	return results

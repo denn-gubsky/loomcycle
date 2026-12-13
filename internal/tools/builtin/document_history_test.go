@@ -282,7 +282,7 @@ func assertHistoryCascade(t *testing.T, d *Document, ctx context.Context) {
 	if got := countRows(t, d, ctx, `SELECT COUNT(*) FROM chunk_revisions WHERE chunk_id = ? OR chunk_id = ?`, parent, child); got != 3 {
 		t.Fatalf("pre-delete_chunk revision rows = %d, want 3", got)
 	}
-	if _, r := docExec(t, d, ctx, fmt.Sprintf(`{"op":"delete_chunk","scope":"user","id":%q}`, parent)); r.IsError {
+	if _, r := docExec(t, d, withHardRemoval(ctx), fmt.Sprintf(`{"op":"delete_chunk","scope":"user","id":%q}`, parent)); r.IsError {
 		t.Fatalf("delete_chunk: %s", r.Text)
 	}
 	if got := countRows(t, d, ctx, `SELECT COUNT(*) FROM chunk_revisions WHERE chunk_id = ? OR chunk_id = ?`, parent, child); got != 0 {
@@ -297,7 +297,7 @@ func assertHistoryCascade(t *testing.T, d *Document, ctx context.Context) {
 	if got := countRows(t, d, ctx, `SELECT COUNT(*) FROM chunk_revisions WHERE chunk_id = ?`, only); got != 2 {
 		t.Fatalf("pre-delete_document revision rows = %d, want 2", got)
 	}
-	if _, r := docExec(t, d, ctx, fmt.Sprintf(`{"op":"delete_document","scope":"user","id":%q}`, doc2)); r.IsError {
+	if _, r := docExec(t, d, withHardRemoval(ctx), fmt.Sprintf(`{"op":"delete_document","scope":"user","id":%q}`, doc2)); r.IsError {
 		t.Fatalf("delete_document: %s", r.Text)
 	}
 	if got := countRows(t, d, ctx, `SELECT COUNT(*) FROM chunk_revisions WHERE chunk_id = ?`, only); got != 0 {

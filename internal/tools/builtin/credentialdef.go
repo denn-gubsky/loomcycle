@@ -41,6 +41,19 @@ type CredentialDef struct {
 	// OAuth connects and disconnects OAuth credentials (RFC GB). Nil: they
 	// can be created and listed, not connected.
 	OAuth *credential.OAuthManager
+	// Users looks up the user a credential is placed for (RFC ID part B): it
+	// must exist and not be erased. Nil: no credential can be placed for a
+	// user.
+	Users UserLookup
+	// Agents reports whether an agent of that name exists in the tenant,
+	// declared or runtime-defined: the agent a credential is placed for (RFC
+	// ID amendment 1). Nil: no credential can be placed for an agent.
+	Agents func(ctx context.Context, tenantID, name string) bool
+}
+
+// UserLookup is what placing a credential needs of the users table.
+type UserLookup interface {
+	UserGet(ctx context.Context, tenantID, subject string) (store.UserRow, error)
 }
 
 // CredentialToolName is the in-band tool name (tools:[CredentialDef]).
@@ -67,7 +80,9 @@ func (c *CredentialDef) Description() string {
 		"keys are made and changed in agent scope only. An OAuth credential (usage oauth, with an oauth object naming the resource) " +
 		"connects to an OAuth authorization server: its owner runs oauth_connect_start and approves the code shown, " +
 		"oauth_connect_status reports the state, oauth_disconnect revokes it; other config names it as $oauth:<name> and the " +
-		"runtime sends a fresh access token. OAuth credentials are managed outside a run."
+		"runtime sends a fresh access token. OAuth credentials are managed outside a run. Outside a run, an operator may place " +
+		"a secret for a named user or agent of its tenant (create, delete and list with scope_id; allowed_urls required): " +
+		"it records placed_by, never overwrites a credential its owner wrote, and is refused inside a run."
 }
 
 const credentialDefInputSchema = `{
@@ -83,7 +98,9 @@ const credentialDefInputSchema = `{
     "passphrase": {"type": "string", "description": "export_key and import_key: at least 16 characters; the exported key is encrypted with it. Operators only, outside a run. Masked from the persisted transcript."},
     "blob":       {"type": "string", "description": "import_key: what export_key returned on the deployment the key comes from."},
     "name":       {"type": "string", "description": "Credential name (charset ^[A-Za-z0-9_-]{1,128}$). Referenced elsewhere as $cred:<name>. Required for create/get/delete."},
-    "scope":      {"type": "string", "enum": ["tenant","user","agent"], "description": "Which bucket (default tenant). user = the calling principal's own subject (per-user tokens); agent = the calling agent. scope_id is derived from your identity, never supplied."},
+    "scope":      {"type": "string", "enum": ["tenant","user","agent"], "description": "Which bucket (default tenant). user = the calling principal's own subject (per-user tokens); agent = the calling agent. scope_id is derived from your identity unless an operator names one (below)."},
+    "scope_id":   {"type": "string", "description": "An operator's placement, outside a run only: the user (scope user) or agent (scope agent) to create, delete or list a credential for, in the operator's own tenant. allowed_urls is then required; the row records placed_by, its user or agent resolves it as its own, and a name it wrote itself is never overwritten (conflict). Refused inside a run; a target you may not name reads as not found."},
+    "tenant":     {"type": "string", "description": "With scope_id, ADMIN ONLY: the tenant the user or agent is in. Leave it out otherwise."},
     "value":      {"type": "string", "description": "create only: the plaintext secret to encrypt (inline backend). Masked from the persisted transcript; never returned."},
     "backend":    {"type": "string", "enum": ["inline","vault","aws_kms","gcp_kms"], "description": "create only: where it is held. inline (default) stores it here, encrypted. vault, aws_kms and gcp_kms are for a crypto key held in that external KMS (usage crypto, with external): only a reference is stored, every Crypto op is a call to the KMS, and the key is rotated and retired there. Such a key is added outside a run."},
     "external":   {"type": "object", "description": "create with backend vault, aws_kms or gcp_kms: the key in the KMS. vault: address (https URL; its host must be on the operator's host allowlist), mount (default transit), key (the Transit key name), namespace (optional), token. aws_kms: region, key_id (key id, ARN or alias/<name>), access_key_id, secret_access_key, session_token (optional). gcp_kms: key (projects/<p>/locations/<l>/keyRings/<r>/cryptoKeys/<k>, optionally /cryptoKeyVersions/<n>), service_account (a service-account key JSON). Each credential field (token, access_key_id, secret_access_key, session_token, service_account) is $cred:<name>, an ordinary credential in the same scope as the key.", "properties": {"address": {"type": "string"}, "mount": {"type": "string"}, "key": {"type": "string"}, "namespace": {"type": "string"}, "token": {"type": "string"}, "region": {"type": "string"}, "key_id": {"type": "string"}, "access_key_id": {"type": "string"}, "secret_access_key": {"type": "string"}, "session_token": {"type": "string"}, "service_account": {"type": "string"}}, "additionalProperties": false},
@@ -99,9 +116,14 @@ func (c *CredentialDef) InputSchema() json.RawMessage {
 }
 
 type credentialDefInput struct {
-	Op        string `json:"op"`
-	Name      string `json:"name"`
-	Scope     string `json:"scope"`
+	Op    string `json:"op"`
+	Name  string `json:"name"`
+	Scope string `json:"scope"`
+	// ScopeID and Tenant name the user or agent an operator places a
+	// credential for (RFC ID part B), outside a run only; see
+	// credentialdef_placed.go. Never read for the caller's own scope.
+	ScopeID   string `json:"scope_id"`
+	Tenant    string `json:"tenant"`
 	Value     string `json:"value"`
 	Backend   string `json:"backend"`
 	ExpiresAt string `json:"expires_at"`
@@ -137,6 +159,9 @@ func (c *CredentialDef) Execute(ctx context.Context, raw json.RawMessage) (tools
 	var in credentialDefInput
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return errResult("invalid input JSON: " + err.Error()), nil
+	}
+	if in.isPlacement() {
+		return c.execPlacement(ctx, in)
 	}
 	tenantID, scope, scopeID, serr := c.resolveScope(ctx, in.Scope)
 	if serr != nil {
@@ -253,6 +278,10 @@ func (c *CredentialDef) execCreate(ctx context.Context, tenantID, scope, scopeID
 	if err != nil {
 		return errResult("create: " + err.Error()), nil
 	}
+	if row.ReplacedPlacement != "" {
+		// The owner's own write took over a placed credential (RFC ID part B).
+		c.recordPlacementBy(ctx, "credential_place_deleted", id, row.ReplacedPlacement, "replaced_by_owner")
+	}
 	return jsonResult(credentialMeta(row, "stored"))
 }
 
@@ -293,7 +322,8 @@ func (c *CredentialDef) execDelete(ctx context.Context, tenantID, scope, scopeID
 		return errResult("delete: name is required"), nil
 	}
 	id := credential.Identity{TenantID: tenantID, Scope: scope, ScopeID: scopeID, Name: in.Name}
-	if m, err := c.Engine.Get(ctx, id); err == nil && m.Usage == credential.UsageOAuth {
+	m, gerr := c.Engine.Get(ctx, id)
+	if gerr == nil && m.Usage == credential.UsageOAuth {
 		// Managed outside a run, by whoever may connect it.
 		if res, ok := oauthScopeAllowed(ctx, "delete", scope); !ok {
 			return res, nil
@@ -307,6 +337,10 @@ func (c *CredentialDef) execDelete(ctx context.Context, tenantID, scope, scopeID
 	found, err := c.Engine.Delete(ctx, id)
 	if err != nil {
 		return errResult("delete: " + err.Error()), nil
+	}
+	if found && gerr == nil && m.PlacedBy != "" {
+		// The owner removed a credential placed for it (RFC ID part B).
+		c.recordPlacementBy(ctx, "credential_place_deleted", id, m.PlacedBy, "deleted_by_owner")
 	}
 	return jsonResult(map[string]any{"name": in.Name, "scope": scope, "deleted": found})
 }
@@ -355,6 +389,11 @@ func credentialMeta(row credential.Meta, note string) map[string]any {
 	}
 	if row.Username != "" {
 		m["username"] = row.Username
+	}
+	// Who placed it for its user or agent (RFC ID part B); absent for one its
+	// owner wrote.
+	if row.PlacedBy != "" {
+		m["placed_by"] = row.PlacedBy
 	}
 	// A crypto key (RFC EP): its type and versions, never its material.
 	if row.Usage == credential.UsageCrypto {

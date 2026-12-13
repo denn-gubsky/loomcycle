@@ -49,9 +49,18 @@ import (
 //	                         at run start
 //	ceilEvaluation           the token's grant (submit_self for a member)
 //	ceilInterruption         unset only: no plane stamps a member's policy
+//	ceilRestore              operator-grade: unset only (no plane stamps a
+//	                         member's restore grant; off-run, a member restores
+//	                         its own scope without one)
+//	ceilRelease              operator-grade: unset only (as ceilRestore: no
+//	                         plane stamps a member's release grant)
 //	ceilGitRemote            operator-grade: unset only
 //	ceilWorkspace            operator-grade: unset only (no workspace rule yet)
+//	ceilWebhooks             operator-grade: unset only (no webhook rule yet)
 //	ceilStatementMethods     operator-grade: unset only
+//	ceilSpawn                unbounded: spawn only narrows which agents the
+//	                         Agent tool starts, so a member may set any list
+//	                         or none (RFC HV §4)
 //	ceilDefScopes            operator-grade: unset only (every *_def_scopes)
 //	decisionAuthorityIssues  rules: use gateway:decide
 //
@@ -77,9 +86,13 @@ var memberCeilingClass = map[string]string{
 	"ceilSkills":              "plane",
 	"ceilEvaluation":          "token",
 	"ceilInterruption":        "unset only",
+	"ceilRestore":             "operator-grade",
+	"ceilRelease":             "operator-grade",
 	"ceilGitRemote":           "operator-grade",
 	"ceilWorkspace":           "operator-grade",
+	"ceilWebhooks":            "operator-grade",
 	"ceilStatementMethods":    "operator-grade",
+	"ceilSpawn":               "unbounded (narrowing only)",
 	"ceilDefScopes":           "operator-grade",
 	"decisionAuthorityIssues": "rules: use gateway:decide",
 }
@@ -149,10 +162,13 @@ func (a *AgentDef) memberCeilingCtx(ctx context.Context, def mergedDef) context.
 		rp.Evaluation = tools.OffRunEvaluationPolicy(p, ok)
 		rp.Interruption = nil
 		rp.StatementMethods = nil
+		rp.Spawn = nil // a member is not bounded: it may narrow freely (RFC HV §4)
 		rp.GitRemote = tools.GitRemotePolicyValue{}
 		rp.Workspace = tools.WorkspacePolicyValue{}
+		rp.Webhooks = tools.WebhookGrant{}
 		rp.AgentDef = tools.AgentDefPolicyValue{}
 		rp.VolumeDef = tools.VolumeDefPolicyValue{}
+		rp.DesignDef = tools.DesignDefPolicyValue{}
 	})
 	ctx = tools.WithScheduleDefPolicy(ctx, tools.ScheduleDefPolicyValue{})
 	ctx = tools.WithA2AServerCardDefPolicy(ctx, tools.A2AServerCardDefPolicyValue{})

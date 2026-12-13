@@ -142,7 +142,7 @@ func (d *Document) openProposalCount(ctx context.Context, key sqlmem.ScopeKey) (
 		return 0, nil
 	}
 	ph, args := inPlaceholders(ids)
-	res, err := d.query(ctx, key, `SELECT count(*) FROM chunks WHERE status = ? AND document_id IN (`+ph+`)`,
+	res, err := d.query(ctx, key, `SELECT count(*) FROM chunks WHERE chunks.deleted_at IS NULL AND status = ? AND document_id IN (`+ph+`)`,
 		append([]any{memrank.OntologyStatusProposed}, args...)...)
 	if err != nil {
 		return 0, err

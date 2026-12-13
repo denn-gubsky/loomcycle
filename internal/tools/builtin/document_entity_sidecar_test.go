@@ -193,7 +193,7 @@ func TestSidecar_CascadesOnChunkDelete(t *testing.T) {
 		t.Fatalf("seed sidecar: %v", err)
 	}
 
-	if _, r := docExec(t, d, ctx, `{"op":"delete_chunk","scope":"user","id":"`+cid+`"}`); r.IsError {
+	if _, r := docExec(t, d, withHardRemoval(ctx), `{"op":"delete_chunk","scope":"user","id":"`+cid+`"}`); r.IsError {
 		t.Fatalf("delete_chunk: %s", r.Text)
 	}
 	if n := sidecarCount(t, d, ctx); n != 0 {
@@ -213,7 +213,7 @@ func TestSidecar_CascadesOnDocumentDelete(t *testing.T) {
 		t.Fatalf("seed sidecar: %v", err)
 	}
 
-	if _, r := docExec(t, d, ctx, `{"op":"delete_document","scope":"user","id":"`+docID+`"}`); r.IsError {
+	if _, r := docExec(t, d, withHardRemoval(ctx), `{"op":"delete_document","scope":"user","id":"`+docID+`"}`); r.IsError {
 		t.Fatalf("delete_document: %s", r.Text)
 	}
 	if n := sidecarCount(t, d, ctx); n != 0 {
@@ -325,7 +325,7 @@ func TestSidecar_PostgresTierParity(t *testing.T) {
 	if n := sidecarRowsFor(t, d, ctx, root); n != 1 {
 		t.Fatalf("postgres: seeded row not found (got %d)", n)
 	}
-	if _, r := docExec(t, d, ctx, `{"op":"delete_document","scope":"user","id":"`+docID+`"}`); r.IsError {
+	if _, r := docExec(t, d, withHardRemoval(ctx), `{"op":"delete_document","scope":"user","id":"`+docID+`"}`); r.IsError {
 		t.Fatalf("delete_document(pg): %s", r.Text)
 	}
 	if n := sidecarRowsFor(t, d, ctx, root); n != 0 {

@@ -80,17 +80,24 @@ func stampIteration(ctx context.Context, opts *RunOptions, iter, iterCap int, un
 // persisted transcript + code-js replay input) stay untouched. Skipped for the
 // synthetic code-js provider (local replay, no external leak; redacting its
 // bytes would trip replay divergence). A failure is emitted here and returned
-// for the caller to end the run on.
+// for the caller to end the run on. The copy also has its stored or fetched
+// tool results fenced (fenceUntrustedResults, F-7).
 func transformOutbound(ctx context.Context, opts *RunOptions, system []providers.ContentBlock, msgs []providers.Message, emit func(providers.Event)) ([]providers.ContentBlock, []providers.Message, error) {
-	if len(opts.ContextPlugins) > 0 && opts.Provider.ID() != codeJSProviderID {
+	// code-js is no model: it replays its script against the raw results, and
+	// a fence or a redaction would change what the script reads.
+	if opts.Provider.ID() == codeJSProviderID {
+		return system, msgs, nil
+	}
+	if len(opts.ContextPlugins) > 0 {
 		cs, cm, perr := contextplugin.Apply(ctx, opts.ContextPlugins, system, msgs)
 		if perr != nil {
 			emit(providers.Event{Type: providers.EventError, Error: "context transform: " + perr.Error()})
 			return nil, nil, perr
 		}
-		return cs, cm, nil
+		system, msgs = cs, cm
 	}
-	return system, msgs, nil
+	// Last, so the fence holds the text as the model reads it (redacted).
+	return system, fenceUntrustedResults(msgs), nil
 }
 
 // failedResult is the one shape a run ends in, in both loops, when a context

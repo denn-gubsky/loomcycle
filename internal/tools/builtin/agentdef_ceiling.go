@@ -96,10 +96,14 @@ func (a *AgentDef) checkCapabilityCeiling(ctx context.Context, name string, def 
 		func() error { return ceilInterruption(ctx, def, base, held) },
 		func() error { return ceilEvaluation(ctx, def, base, held) },
 		func() error { return ceilCrypto(ctx, def, base, held) },
+		func() error { return ceilRestore(ctx, def, base, held) },
+		func() error { return ceilRelease(ctx, def, base, held) },
 		func() error { return ceilToolModes(ctx, def, base, held) },
 		func() error { return ceilGitRemote(ctx, def, base, held) },
 		func() error { return ceilWorkspace(ctx, def, base, held) },
+		func() error { return ceilWebhooks(ctx, def, base, held) },
 		func() error { return ceilStatementMethods(ctx, def, base) },
+		func() error { return ceilSpawn(ctx, def, base, held) },
 		func() error { return ceilSkills(ctx, def, base, held) },
 		func() error { return ceilDefScopes(ctx, name, def, base, held) },
 	}
@@ -442,6 +446,42 @@ func ceilCrypto(ctx context.Context, def mergedDef, base *mergedDef, held string
 	return subsetCeiling("crypto_scopes", eff, false, held, ceiling)
 }
 
+// ---- restore ----
+
+// ceilRestore holds restore_scopes to the author's own restore grant (RFC HW
+// §3.3). No default, as for crypto: unset or deny-all is within every ceiling,
+// and any scope named must be one the author's run holds (or the forked version
+// already had). A team's own agents pass through here too (gateNewDef).
+func ceilRestore(ctx context.Context, def mergedDef, base *mergedDef, held string) error {
+	eff := tools.EffectiveRestoreScopes(def.RestoreScopes)
+	if len(eff) == 0 {
+		return nil
+	}
+	ceiling := tools.PolicyOf(ctx).Restore.Scopes
+	if base != nil {
+		ceiling = scopeUnion(ceiling, tools.EffectiveRestoreScopes(base.RestoreScopes))
+	}
+	return subsetCeiling("restore_scopes", eff, false, held, ceiling)
+}
+
+// ---- release ----
+
+// ceilRelease holds release_scopes to the author's own release grant (RFC IB
+// Q7), as ceilRestore holds restore_scopes: unset or deny-all is within every
+// ceiling, and any scope named must be one the author's run holds (or the
+// forked version already had). A team's own agents pass through here too.
+func ceilRelease(ctx context.Context, def mergedDef, base *mergedDef, held string) error {
+	eff := tools.EffectiveReleaseScopes(def.ReleaseScopes)
+	if len(eff) == 0 {
+		return nil
+	}
+	ceiling := tools.PolicyOf(ctx).Release.Scopes
+	if base != nil {
+		ceiling = scopeUnion(ceiling, tools.EffectiveReleaseScopes(base.ReleaseScopes))
+	}
+	return subsetCeiling("release_scopes", eff, false, held, ceiling)
+}
+
 // ---- git remote ----
 
 // ceilGitRemote holds git_remote to the Git network operations the author's
@@ -461,6 +501,25 @@ func ceilGitRemote(ctx context.Context, def mergedDef, base *mergedDef, held str
 		ceiling = scopeUnion(ceiling, tools.GitRemoteFor(base.GitRemote).Ops())
 	}
 	return subsetCeiling("git_remote", def.GitRemote, false, held, ceiling)
+}
+
+// ---- webhooks ----
+
+// ceilWebhooks holds webhooks to the outbound webhooks the author's own run
+// may call (RFC HX D7). Unset and [] grant nothing, so as for git_remote there
+// is no default to wave through: an empty list is within every ceiling, and
+// each name listed must be one the author's run holds (already narrowed by
+// its parent's, for a sub-agent) or the forked version already had — the
+// union rule of crypto_scopes and git_remote (RFC EW D7).
+func ceilWebhooks(ctx context.Context, def mergedDef, base *mergedDef, held string) error {
+	if len(def.Webhooks) == 0 {
+		return nil
+	}
+	ceiling := tools.PolicyOf(ctx).Webhooks.Names
+	if base != nil {
+		ceiling = scopeUnion(ceiling, base.Webhooks)
+	}
+	return subsetCeiling("webhooks", def.Webhooks, false, held, ceiling)
 }
 
 // ---- workspace ----
@@ -793,9 +852,11 @@ func ceilDefScopes(ctx context.Context, name string, def mergedDef, base *merged
 		{field: "a2a_agent_def_scopes", child: def.A2AAgentDefScopes, ceil: aa.Scopes, selfName: aa.SelfName, baseVal: b.A2AAgentDefScopes},
 		// Volume grants have no "self": a volume has no agent identity.
 		{field: "volume_def_scopes", child: def.VolumeDefScopes, ceil: tools.PolicyOf(ctx).VolumeDef.Scopes, baseVal: b.VolumeDefScopes},
+		// Nor a design grant (RFC HM A4 §A4.9): a design is not an agent.
+		{field: "design_def_scopes", child: def.DesignDefScopes, ceil: tools.PolicyOf(ctx).DesignDef.Scopes, baseVal: b.DesignDefScopes},
 	} {
 		childName := name
-		if g.field == "volume_def_scopes" {
+		if g.field == "volume_def_scopes" || g.field == "design_def_scopes" {
 			childName = ""
 		}
 		v, bad := firstUncovered(g.child, func(c string) bool {
@@ -908,4 +969,93 @@ func refuseDescendantsGrant(ov mergedDef) error {
 		}
 	}
 	return nil
+}
+
+// ceilSpawn holds `spawn:` for a definition authored from inside a run (RFC HV
+// §4 as ruled on 2026-12-11). An author whose own run is unbounded (its
+// definition sets no spawn) may write any list, or none, and a fork keeps the
+// lineage's. An author bound by a list may produce only a definition whose
+// list is within its own, create and fork alike, and may not leave the field
+// unset: unset is unbounded.
+//
+// base is deliberately not a second ceiling here, unlike the other grants: a
+// fork that keeps a base list wider than its author's, even one that only
+// rewrites the prompt, would let a bounded author steer an agent that reaches
+// more than it may. Such a fork is refused, never narrowed behind the author's
+// back; the author sends a spawn list within its own.
+func ceilSpawn(ctx context.Context, def mergedDef, base *mergedDef, held string) error {
+	author := tools.PolicyOf(ctx).Spawn
+	if spawnWithin(def.Spawn, author) {
+		return nil
+	}
+	own := listOrNone([]string(*author))
+	if base != nil {
+		got := "unset (any agent)"
+		if def.Spawn != nil {
+			got = fmt.Sprintf("%v", []string(*def.Spawn))
+		}
+		return fmt.Errorf("spawn: this fork would hold %s, which is not within this agent's own spawn %s. "+
+			"An agent bound by a spawn list may fork only to a list within it, whatever the forked version holds: "+
+			"send spawn explicitly with entries within that list ([] for none), or ask an operator to fork this agent", got, own)
+	}
+	if def.Spawn == nil {
+		return fmt.Errorf("spawn: left unset, the new agent could start any agent, which is not within %s spawn %s. "+
+			"A new agent can only be granted authority its author holds: set spawn explicitly to entries within that list "+
+			"([] for none), or ask an operator to author this agent", held, own)
+	}
+	return fmt.Errorf("spawn: %v allows agents that %s spawn %s does not. "+
+		"A new agent can only be granted authority its author holds: keep every deny entry of that list and narrow the "+
+		"allow entries to names or patterns within it, or ask an operator to author this agent", []string(*def.Spawn), held, own)
+}
+
+// spawnWithin reports whether every agent the spawn list child allows, the
+// list ceiling allows too. nil is unbounded on either side. Unlike skills:, a
+// list with no allow entry allows nothing (config.SpawnAllows).
+func spawnWithin(child, ceiling *config.SpawnList) bool {
+	if ceiling == nil {
+		return true
+	}
+	if child == nil {
+		return false
+	}
+	var childNeg, childPos []string
+	for _, e := range *child {
+		if neg, pat, ok := skillEntry(e); ok {
+			if neg {
+				childNeg = append(childNeg, pat)
+			} else {
+				childPos = append(childPos, pat)
+			}
+		}
+	}
+	if len(childPos) == 0 {
+		return true // allows nothing
+	}
+	var ceilPos []string
+	for _, e := range *ceiling {
+		neg, pat, ok := skillEntry(e)
+		if !ok {
+			continue
+		}
+		// Every agent the ceiling denies, the child must deny too.
+		if neg && !contains(childNeg, pat) {
+			return false
+		}
+		if !neg {
+			ceilPos = append(ceilPos, pat)
+		}
+	}
+	for _, p := range childPos {
+		covered := false
+		for _, q := range ceilPos {
+			if skillPatternCovered(p, q) {
+				covered = true
+				break
+			}
+		}
+		if !covered {
+			return false
+		}
+	}
+	return true
 }

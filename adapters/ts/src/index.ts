@@ -140,6 +140,9 @@
  *     // Workspace egress routes (RFC GW P4; tenant operators only)
  *     egressRouteDef(input): Promise<SubstrateToolResponse>       // create/get/list/delete
  *
+ *     // Stored FluidUI design systems (RFC HM Amendment 4; tenant operators only)
+ *     designSystemDef(input): Promise<SubstrateToolResponse>      // create/fork/get/list/retire/promote/check
+ *
  *     // App clients (RFC FL ClientDef; tenant operator or admin)
  *     clientDef(input): Promise<unknown>                          // POST /v1/_clientdef
  *     createClientDef / updateClientDef(name, client, opts?): Promise<ClientDefRecord>
@@ -147,6 +150,7 @@
  *     listClientDefs(opts?): Promise<ClientDefListResponse>
  *     retireClientDef(name): Promise<ClientDefRetireResult>
  *     verifyClientDef(name, {contentSha256}?): Promise<ClientDefVerifyResult>
+ *     rotateClientDefSecret(name, {overlap}?): Promise<ClientDefSecretRotation> // confidential apps
  *     listClientDefNames(opts?): Promise<ClientDefNamesResponse> // GET /v1/_clientdef/names
  *
  *     // App sign-in (RFC FL) — also standalone as `new LoomcycleOAuth(...)`
@@ -437,6 +441,8 @@ export type {
   MemoryEntriesResponse,
   MemoryEntry,
   MemoryEntryResponse,
+  MemoryPreviousResponse,
+  MemoryRestoreResponse,
   MemoryScopeIDsResponse,
   MemoryScopeIDSummary,
   MemoryScopeKind,
@@ -535,6 +541,11 @@ export type {
   DocumentSchemeHeader,
   DocumentToolResponse,
   DocumentCopyInput,
+  DocumentRestoreInput,
+  DocumentRestoreResult,
+  DocumentListDeletedInput,
+  DocumentListDeletedResult,
+  DeletedEntry,
   DocumentMoveInput,
   DocumentTransferEntry,
   DocumentTransferResult,
@@ -936,11 +947,15 @@ export type {
   EgressRouteDefInput,
   EgressRouteMethod,
   EgressRouteView,
+  DesignSystemDefInput,
+  DesignSystemDefRecord,
+  DesignSystemDefNameSummary,
   ConfigAppClient,
   AppClientEntry,
   ClientDefListResponse,
   ClientDefVerifyResult,
   ClientDefRetireResult,
+  ClientDefSecretRotation,
   ClientDefNameSummary,
   ClientDefNamesResponse,
   DeviceLoginPrompt,

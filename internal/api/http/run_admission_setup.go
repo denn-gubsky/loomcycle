@@ -197,6 +197,7 @@ func (a *runAdmission) mergeRunConfig() {
 		Tools:             toolsRecordOf(a.in.Tools),       // the caller's tool narrowing, for a resume
 		ACLOrigin:         aclOriginOf(a.ctx, a.callerACL), // whose rules a resume narrows it by again
 		Review:            reviewRecord(a.in.Review),
+		WakeOnChildEnd:    reviewRecord(a.in.WakeOnChildEnd), // the same absent-when-off shape
 		ReviewTTLSeconds:  positiveOrZero(a.in.ReviewTTLSeconds),
 		Hooks:             additionsRecord(hooks.Additions{Hooks: a.in.Hooks, ToolHooks: a.in.ToolHooks}),
 		Interruption:      a.in.Interruption,          // the run's own block, so a resume re-narrows from it
@@ -484,6 +485,8 @@ func (a *runAdmission) buildLoopCtx() {
 		Volumes:    s.volumePolicyForAgent(a.loopCtx, a.agentDef),
 		CoreBlocks: a.coreBlocks,
 		Crypto:     cryptoPolicyForAgent(a.agentDef),
+		Restore:    restorePolicyForAgent(a.agentDef),
+		Release:    releasePolicyForAgent(a.agentDef),
 		// Resolved compaction and layered-context settings flow down the spawn
 		// tree: a sub-agent inherits the parent's effective policy (its def
 		// fills any gaps the parent left unset), compaction overridable
@@ -619,6 +622,9 @@ func (a *runAdmission) buildOptions() {
 		ArmTurnCancel:       s.armTurnCancelIf(a.in.Interactive, a.runID), // an interactive run's turn can be stopped; it parks
 		Review:              a.in.Review,
 		ReviewNow:           s.reviewNowFn(a.runID, a.in.Review),
+		WakeOnChildEnd:      a.in.WakeOnChildEnd, // RFC IA
+		WakeOnChildEndNow:   s.wakeOnChildEndNowFn(a.runID, a.in.WakeOnChildEnd),
+		ChildWakeAllowed:    a.listener.childWakeGate(), // the shared wake ceiling, the hard budget, the audit
 		ReviewTTL:           a.runCfg.reviewTTL(),
 		Sampling:            a.runCfg.Sampling,   // merged once, above
 		ToolChoice:          a.runCfg.ToolChoice, // merged once, above

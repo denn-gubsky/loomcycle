@@ -104,6 +104,8 @@ type Provider interface {
 type base struct {
 	endpoint string       // "" → the driver's default
 	client   *http.Client // nil → http.DefaultClient (relies on the ctx deadline)
+	// userAgent is sent on every request; "" leaves Go's default.
+	userAgent string
 }
 
 // Option customizes a driver at construction — the seam tests use to point a
@@ -115,6 +117,10 @@ func WithEndpoint(url string) Option { return func(b *base) { b.endpoint = url }
 
 // WithHTTPClient injects an *http.Client (tests control dialing).
 func WithHTTPClient(c *http.Client) Option { return func(b *base) { b.client = c } }
+
+// WithUserAgent sets the User-Agent every request of the driver carries (some
+// self-hosted engines refuse Go's default one).
+func WithUserAgent(ua string) Option { return func(b *base) { b.userAgent = ua } }
 
 func (b base) httpClient() *http.Client {
 	if b.client != nil {
@@ -129,6 +135,9 @@ func (b base) doJSON(ctx context.Context, method, url string, headers map[string
 	req, err := http.NewRequestWithContext(ctx, method, url, body)
 	if err != nil {
 		return nil, 0, err
+	}
+	if b.userAgent != "" {
+		req.Header.Set("User-Agent", b.userAgent)
 	}
 	for k, v := range headers {
 		req.Header.Set(k, v)

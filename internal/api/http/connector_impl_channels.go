@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
@@ -153,14 +154,9 @@ func (s *Server) PublishChannel(ctx context.Context, req connector.ChannelPublis
 		}
 		deliverAt = parsed
 	}
-	// Audit attribution: "_admin" for global-scope (operator), the
-	// user_id for user-scope (per-end-user). The bearer's identity
-	// is the same either way (operator's LOOMCYCLE_AUTH_TOKEN);
-	// the audit string distinguishes the addressed surface.
-	publishedBy := "_admin"
-	if scope == store.MemoryScopeUser {
-		publishedBy = scopeID
-	}
+	// Recorded under the caller who published (H-N2), never the user it is
+	// addressed to: a listening run's trusted line names this publisher.
+	publishedBy := externalPublisher(ctx)
 
 	// RFC N: the owning tenant is derived from the authenticated principal,
 	// never from the request body or scope_id.
@@ -188,6 +184,32 @@ func (s *Server) PublishChannel(ctx context.Context, req connector.ChannelPublis
 		out.VisibleAt = msg.VisibleAt.UTC().Format(time.RFC3339Nano)
 	}
 	return out, nil
+}
+
+// The publisher ids of an external publish that no subject names (H-N2):
+// the legacy LOOMCYCLE_AUTH_TOKEN is the operator, and so is open mode, which
+// has no sign-in at all.
+const (
+	publisherAdmin    = "_admin"
+	publisherOperator = "_operator"
+)
+
+// externalPublisher is who a publish over HTTP, gRPC or MCP is recorded as:
+// the authenticated caller's subject; _admin for the legacy token; _operator
+// with no principal (open mode). A subject that is itself one of the
+// runtime's publisher ids (a minted subject may be "_system") is recorded
+// as "principal:<subject>", so it cannot read as the runtime or the operator.
+func externalPublisher(ctx context.Context) string {
+	p, ok := auth.PrincipalFromContext(ctx)
+	switch {
+	case !ok:
+		return publisherOperator
+	case p.Legacy || p.Subject == "":
+		return publisherAdmin
+	case strings.HasPrefix(p.Subject, "_"):
+		return "principal:" + p.Subject
+	}
+	return p.Subject
 }
 
 // channelWriterTenant is the keyspace a caller's write to a channel lands in.
@@ -552,10 +574,7 @@ func (s *Server) BroadcastChannels(ctx context.Context, req connector.ChannelBro
 		targets = append(targets, target{name, def})
 	}
 
-	publishedBy := "_admin"
-	if scope == store.MemoryScopeUser {
-		publishedBy = scopeID
-	}
+	publishedBy := externalPublisher(ctx) // the caller, as for a publish (H-N2)
 	out := connector.ChannelBroadcastResult{Results: make([]connector.ChannelBroadcastEntry, 0, len(targets))}
 	for _, t := range targets {
 		res, perr := s.writeChannel(ctx, channels.WriteRequest{

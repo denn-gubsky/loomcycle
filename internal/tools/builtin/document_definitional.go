@@ -62,8 +62,8 @@ func (d *Document) definitionalChunks(ctx context.Context, key sqlmem.ScopeKey, 
 	}
 
 	ph, args := inPlaceholders(docIDs)
-	res, err := d.query(ctx, key, `SELECT doc.id, c.type FROM documents doc JOIN chunks c ON c.id = doc.root_chunk_id
-		WHERE doc.id IN (`+ph+`)`, args...)
+	res, err := d.query(ctx, key, `SELECT doc.id, c.type FROM documents doc JOIN chunks c ON c.deleted_at IS NULL AND c.id = doc.root_chunk_id
+		WHERE doc.deleted_at IS NULL AND doc.id IN (`+ph+`)`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -108,10 +108,10 @@ func (d *Document) definitionalChunks(ctx context.Context, key sqlmem.ScopeKey, 
 	ph, args = inPlaceholders(startIDs)
 	res, err = d.query(ctx, key, `
 		WITH RECURSIVE lineage(id, parent_id, title, document_id) AS (
-			SELECT id, parent_id, title, document_id FROM chunks WHERE id IN (`+ph+`)
+			SELECT id, parent_id, title, document_id FROM chunks WHERE chunks.deleted_at IS NULL AND id IN (`+ph+`)
 			UNION
 			SELECT c.id, c.parent_id, c.title, c.document_id
-			  FROM chunks c JOIN lineage l ON c.id = l.parent_id AND c.document_id = l.document_id
+			  FROM chunks c JOIN lineage l ON c.id = l.parent_id AND c.document_id = l.document_id WHERE c.deleted_at IS NULL
 		)
 		SELECT l.id, l.parent_id, l.title, m.chunk_id
 		  FROM lineage l LEFT JOIN chunk_memory_meta m ON m.chunk_id = l.id`, args...)

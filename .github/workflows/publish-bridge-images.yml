@@ -79,6 +79,8 @@ jobs:
     needs: resolve
     if: vars.DOCKER_PUBLISH_ENABLED == 'true' && needs.resolve.outputs.name != ''
     runs-on: ubuntu-latest
+    # Protected: the owner approves each publish (release.yml header).
+    environment: release
     permissions:
       contents: read
       packages: write      # the GHCR mirror, with the built-in GITHUB_TOKEN
@@ -91,6 +93,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: recipe
+      # The source built is the tag's, so the tag's commit must be on main
+      # (on a dispatch too, where the workflow itself runs from a branch).
+      - name: The tagged commit is on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+        run: recipe/scripts/ci/tag-on-main.sh "$TAG"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: refs/tags/${{ needs.resolve.outputs.tag }}

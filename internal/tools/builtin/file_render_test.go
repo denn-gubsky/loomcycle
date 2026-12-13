@@ -251,7 +251,7 @@ func TestFileRender_DeletingTheDocumentDropsItsRenders(t *testing.T) {
 	if count() != 1 {
 		t.Fatal("no render logged")
 	}
-	if _, res := docExec(t, d, ctx, `{"op":"delete_document","scope":"user","id":"`+docID+`"}`); res.IsError {
+	if _, res := docExec(t, d, withHardRemoval(ctx), `{"op":"delete_document","scope":"user","id":"`+docID+`"}`); res.IsError {
 		t.Fatal(res.Text)
 	}
 	if n := count(); n != 0 {

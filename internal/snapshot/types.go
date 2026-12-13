@@ -90,8 +90,13 @@ type Sections struct {
 	AgentDefActive  AgentDefActiveSection   `json:"agent_def_active"`
 	SkillDefs       SkillDefsSection        `json:"skill_defs"`
 	SkillDefActive  SkillDefActiveSection   `json:"skill_def_active"`
-	TeamDefs        TeamDefsSection         `json:"team_defs"`
-	TeamDefActive   TeamDefActiveSection    `json:"team_def_active"`
+	// DesignSystemDefs are the tenants' stored FluidUI design systems (RFC
+	// HM Amendment 4 §A4.9). Present only when a tenant stored one, so a
+	// snapshot of a host without them reads as it did before.
+	DesignSystemDefs      *DesignSystemDefsSection      `json:"design_system_defs,omitempty"`
+	DesignSystemDefActive *DesignSystemDefActiveSection `json:"design_system_def_active,omitempty"`
+	TeamDefs              TeamDefsSection               `json:"team_defs"`
+	TeamDefActive         TeamDefActiveSection          `json:"team_def_active"`
 	// HookDefs travel with the definitions that name them, so a restored
 	// agent or team is gated the way it was.
 	HookDefs           HookDefsSection           `json:"hook_defs"`
@@ -138,6 +143,11 @@ type Sections struct {
 	// schedules do; a def that lost any travels disabled.
 	WebhookDefs      WebhookDefsSection      `json:"webhook_defs"`
 	WebhookDefActive WebhookDefActiveSection `json:"webhook_def_active"`
+	// OutboundWebhookDefs are the outbound webhooks agents call (RFC HX),
+	// tenant- and user-level. Present only when a tenant stored one, so a
+	// snapshot of a host without them reads as it did before.
+	OutboundWebhookDefs      *OutboundWebhookDefsSection      `json:"outbound_webhook_defs,omitempty"`
+	OutboundWebhookDefActive *OutboundWebhookDefActiveSection `json:"outbound_webhook_def_active,omitempty"`
 	// ScheduleDefs carry each def's run state inside its entry, so a fire
 	// count can never travel without its def or a def without its count.
 	// Literal user_credentials values are stripped at capture.
@@ -922,6 +932,33 @@ type DocSourceDefActiveEntry struct {
 type MemorySection struct {
 	Version string        `json:"version"`
 	Entries []MemoryEntry `json:"entries"`
+	// Previous carries each key's one previous value (RFC HW §3.7), so a
+	// restore can still undo an overwrite or a delete. omitempty and no
+	// version bump, as for the temporal fields below: an older reader drops
+	// it, and an older snapshot restores with no previous values.
+	Previous []MemoryPreviousEntry `json:"previous,omitempty"`
+}
+
+// MemoryPreviousEntry is one memory_prev row: the value a key held before its
+// last overwrite or delete, with the times a restore keeps.
+type MemoryPreviousEntry struct {
+	TenantID        string          `json:"tenant_id,omitempty"`
+	Scope           string          `json:"scope"`
+	ScopeID         string          `json:"scope_id"`
+	Key             string          `json:"key"`
+	Value           json.RawMessage `json:"value"`
+	ExpiresAt       *time.Time      `json:"expires_at,omitempty"`
+	CreatedAt       time.Time       `json:"created_at"`
+	SetAt           time.Time       `json:"set_at"`
+	ReplacedAt      time.Time       `json:"replaced_at"`
+	Deleted         bool            `json:"deleted,omitempty"`
+	Origin          string          `json:"origin,omitempty"`
+	Class           string          `json:"class,omitempty"`
+	SourceSessionID string          `json:"source_session_id,omitempty"`
+	SourceRunID     string          `json:"source_run_id,omitempty"`
+	ObservedAt      *time.Time      `json:"observed_at,omitempty"`
+	ValidAt         *time.Time      `json:"valid_at,omitempty"`
+	InvalidAt       *time.Time      `json:"invalid_at,omitempty"`
 }
 
 // MemoryEntry mirrors store.MemorySnapshotEntry with the additional
@@ -1112,7 +1149,11 @@ type ChannelDefEntry struct {
 	Hold        bool   `json:"hold,omitempty"`
 	// Hooks is the channel's hooks as stored ({"channel_publish": [...]});
 	// omitted for none. The HookDefs they name travel in hook_defs.
-	Hooks     json.RawMessage `json:"hooks,omitempty"`
+	Hooks json.RawMessage `json:"hooks,omitempty"`
+	// Webhooks are the outbound webhooks the channel delivers to (RFC HX
+	// §5A), as stored ([{"name", "params"}]); omitted for none. The
+	// definitions they name travel in outbound_webhook_defs, restored first.
+	Webhooks  json.RawMessage `json:"webhooks,omitempty"`
 	CreatedAt time.Time       `json:"created_at"`
 }
 

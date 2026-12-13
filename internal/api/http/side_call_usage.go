@@ -132,6 +132,7 @@ func (s *Server) RecordEmbedCall(ctx context.Context, c providers.EmbedCall) {
 		InputChars:       c.Chars,
 		Purpose:          store.UsagePurposeEmbedding,
 		UserTier:         rid.UserTier,
+		FunctionKey:      usageFunctionKey(runID, rid),
 		TS:               time.Now(),
 	}
 	if cfg := s.cfg(); cfg != nil {

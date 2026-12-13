@@ -96,7 +96,8 @@ func TestRoundTrip_RuntimeChannelDefsKeepTheirTenantAndSettings(t *testing.T) {
 	hooksJSON := json.RawMessage(`{"channel_publish":[{"name":"screen","url":"https://hooks.example/screen","fail_mode":"closed"}]}`)
 	want := []store.ChannelRow{
 		{Name: "gate", TenantID: "acme", Description: "review queue", Scope: "user", Semantic: "queue",
-			DefaultTTL: 3600, MaxMessages: 7, Hold: true, Hooks: hooksJSON},
+			DefaultTTL: 3600, MaxMessages: 7, Hold: true, Hooks: hooksJSON,
+			Webhooks: json.RawMessage(`[{"name":"crm","params":{"topic":"orders"}}]`)},
 		{Name: "bcast", TenantID: store.ChannelOperatorTenant, Scope: "global", Semantic: "broadcast",
 			Publisher: "system", Period: "1m"},
 	}
@@ -135,6 +136,10 @@ func TestRoundTrip_RuntimeChannelDefsKeepTheirTenantAndSettings(t *testing.T) {
 		if store.NoChannelHooks(w.Hooks) != store.NoChannelHooks(got.Hooks) ||
 			(!store.NoChannelHooks(w.Hooks) && !sameJSON(t, got.Hooks, w.Hooks)) {
 			t.Errorf("%q/%q hooks = %s, want %s", w.TenantID, w.Name, got.Hooks, w.Hooks)
+		}
+		if store.NoChannelWebhooks(w.Webhooks) != store.NoChannelWebhooks(got.Webhooks) ||
+			(!store.NoChannelWebhooks(w.Webhooks) && !sameJSON(t, got.Webhooks, w.Webhooks)) {
+			t.Errorf("%q/%q webhooks = %s, want %s", w.TenantID, w.Name, got.Webhooks, w.Webhooks)
 		}
 		if !got.CreatedAt.Equal(srcRow.CreatedAt) {
 			t.Errorf("%q/%q created_at = %v, want the source's %v", w.TenantID, w.Name, got.CreatedAt, srcRow.CreatedAt)

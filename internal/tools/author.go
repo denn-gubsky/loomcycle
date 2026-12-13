@@ -75,14 +75,20 @@ func AuthorACLOwner(ctx context.Context) *authz.SubjectRef {
 //
 // The class is the plane, not the token's scopes alone:
 //
-//   - no subject at all (open mode, a server-internal write, a run no set
-//     binds and no principal reaches) is DefPromoterNobody — never the
-//     operator's. This cannot tell whether auth is configured, so it does not
-//     guess authority from an absence; the guard reads nobody as held.
-//   - off-run it is the caller tier the transport stamped (IsOperatorPlane):
-//     a substrate:tenant token acting on another tenant is a member there.
-//   - in a run (or with no stamp) it is the subject's token class: a run a
-//     member started promotes as that member.
+//   - in a run (or with no stamp: the guard reads that as a run too) it is
+//     DefPromoterRun, whoever started the run and whether or not a subject
+//     reaches it (RFC HP addendum 2026-12-10). A later run may promote over a
+//     run's version and over nothing else held, so an operator's own run
+//     must not record its promote as the operator's: that would let the
+//     operator's next run be refused over its own run's work, and — the
+//     reverse that matters — make a run's version look operator-held.
+//   - off-run with no subject at all (open mode) is DefPromoterNobody —
+//     never the operator's. This cannot tell whether auth is configured, so
+//     it does not guess authority from an absence; the guard reads nobody as
+//     held.
+//   - off-run otherwise it is the caller tier the transport stamped
+//     (IsOperatorPlane): a substrate:tenant token acting on another tenant is
+//     a member there.
 //
 // Always recorded: a promote never leaves the class empty, which would read
 // back as "holder unknown".
@@ -90,13 +96,11 @@ func AuthorDefPromoter(ctx context.Context) store.DefPromoter {
 	subject := AuthorACLOwner(ctx)
 	class := store.DefPromoterMember
 	switch {
+	case !IsOffRunPlane(ctx):
+		class = store.DefPromoterRun
 	case subject == nil:
 		class = store.DefPromoterNobody
 	case IsOperatorPlane(ctx):
-		class = store.DefPromoterOperator
-	case IsOffRunPlane(ctx):
-		// A member or an isolated member, off-run.
-	case aclres.IsOperatorClass(subject.Class):
 		class = store.DefPromoterOperator
 	}
 	return store.DefPromoter{Subject: subject, Class: class}

@@ -102,6 +102,12 @@ type runConfigRecord struct {
 	// whatever a retune set since. Absent means never armed.
 	Review *bool `json:"review,omitempty"`
 
+	// WakeOnChildEnd is whether the parked interactive run wakes when a notify
+	// child ends (RFC IA): true when the run began armed, and whatever a
+	// retune set since. Absent means never armed. Kept here, as Review is, so
+	// a resume restores it with no column.
+	WakeOnChildEnd *bool `json:"wake_on_child_end,omitempty"`
+
 	// ReviewTTLSeconds is the run's review deadline, kept so a restored hold
 	// expires when it would have, not a full window after the restart.
 	ReviewTTLSeconds int `json:"review_ttl_seconds,omitempty"`
@@ -643,6 +649,13 @@ type spawnRecord struct {
 	// narrows again against it (resumedCryptoPolicy); absent means the parent
 	// held none, so a sub-run recorded before this field resumes with none.
 	CryptoScopes []string `json:"crypto_scopes,omitempty"`
+	// RestoreScopes is the parent run's restore grant at spawn (RFC HW), the
+	// ceiling the child's own restore_scopes were narrowed to. A resume narrows
+	// again against it; absent means the parent held none.
+	RestoreScopes []string `json:"restore_scopes,omitempty"`
+	// ReleaseScopes is the parent run's document release grant at spawn (RFC
+	// IB), as RestoreScopes is for restore. Absent means the parent held none.
+	ReleaseScopes []string `json:"release_scopes,omitempty"`
 	// ToolModes is the parent run's tool modes at spawn (RFC GL): every read
 	// mode the child was held to beyond its own definition's. A resume adds
 	// them again (resumedToolModes); absent means the parent held none.
@@ -659,6 +672,12 @@ type spawnRecord struct {
 	// record written before the field means, since no run had a workspace
 	// grant before it existed.
 	Workspace *config.AgentWorkspace `json:"workspace,omitempty"`
+	// Webhooks is the parent run's outbound webhook grant at spawn (RFC HX):
+	// the names the child's own webhooks were narrowed to. A resume narrows
+	// again against it. Absent means the parent held none, which is also what
+	// a record written before the field means, since no run held a webhook
+	// grant before it existed.
+	Webhooks []string `json:"webhooks,omitempty"`
 	// OfferedOverrides is the override offer the child holds for its own
 	// children: its parent's, passed down unchanged (tools.RunPolicy.Inherit),
 	// so a grandchild of the offering run's definition takes that run's

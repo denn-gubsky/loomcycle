@@ -61,6 +61,11 @@ export const messages = {
   "console.gone": "{key} більше не існує: його видалено.",
   "console.unreadable": "Не вдалося прочитати {key}: {error}",
   "console.confirmDelete": "Видалити {target}/{key}? Ембединг, якщо він є, теж буде видалено.",
+  "console.confirmRestore": "Повернути {key} до значення перед останньою зміною?\n\n{value}",
+  "console.noPrevious": "У {key} немає попереднього значення: ключ не змінювався, або попереднє значення спливло.",
+  "console.restored": "{key} повернуто до попереднього значення.",
+  "console.deletedUndo": "{key} видалено.",
+  "console.undo": "Скасувати",
   "console.confirmPurge":
     "Видалити ембединги рядків у {target}, які не мають тексту для індексування? Буде видалено вектори; самі рядки не зміняться.",
   "console.confirmReembed":
@@ -80,6 +85,8 @@ export const messages = {
   "entry.editTitle": "Редагувати цей запис",
   "entry.delete": "Видалити",
   "entry.deleteTitle": "Видалити цей запис",
+  "entry.undo": "Скасувати останню зміну",
+  "entry.undoTitle": "Повернути значення, яке мав ключ до останньої зміни",
   "entry.created": "створено",
   "entry.updated": "оновлено",
   "entry.expires": "діє до",

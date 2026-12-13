@@ -10,9 +10,11 @@ package http
 //   - The frame's document is the core's component host, served from an
 //     address with no credential in it (/v1/fluid/component-host), in an
 //     opaque origin of its own, under a policy that allows no fetch, frame
-//     or form (CSP does not govern WebRTC, DNS prefetch or the frame
-//     navigating itself: a component can leak its own props and what the
-//     person types into it, never a capability, since it holds none).
+//     or form, with X-DNS-Prefetch-Control off and every browser feature
+//     denied (CSP does not govern WebRTC or preconnect: a component can
+//     leak its own props and what the person types into it, never a
+//     capability, since it holds none). The page tears down a frame that
+//     no longer answers its per-load ping: one that navigated away.
 //     The surface's page fetches the component's file through its own,
 //     authenticated, address and hands the source to the frame by
 //     postMessage; the frame loads it from a blob. So the component never
@@ -68,6 +70,11 @@ func handleFluidComponentHost(w http.ResponseWriter, r *http.Request) {
 	h.Del("X-Frame-Options")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "no-referrer")
+	// A component's markup could ask the browser to resolve a name in
+	// advance (<link rel=dns-prefetch>), which no content security policy
+	// governs: the name could carry what the component holds.
+	h.Set("X-DNS-Prefetch-Control", "off")
+	h.Set("Permissions-Policy", shell.PermissionsPolicy)
 	h.Set("Cache-Control", "no-store")
 	h.Set("Content-Length", strconv.Itoa(len(b)))
 	w.WriteHeader(http.StatusOK)

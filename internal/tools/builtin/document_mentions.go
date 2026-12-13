@@ -105,7 +105,7 @@ func (d *Document) migrateMentionKinds(ctx context.Context, key sqlmem.ScopeKey)
 // mentionedIn lists the chunks that mention a subject node (newest first,
 // bounded), for a dossier read.
 func (d *Document) mentionedIn(ctx context.Context, key sqlmem.ScopeKey, subjectID string, limit int) ([]map[string]any, error) {
-	res, err := d.query(ctx, key, `SELECT c.id, c.title, c.document_id FROM chunk_edges e JOIN chunks c ON c.id = e.from_id
+	res, err := d.query(ctx, key, `SELECT c.id, c.title, c.document_id FROM chunk_edges e JOIN chunks c ON c.deleted_at IS NULL AND c.id = e.from_id
 		WHERE e.to_id = ? AND e.kind = 'mentions' AND `+edgeLiveClause+`
 		ORDER BY e.created_at DESC LIMIT ?`, subjectID, limit)
 	if err != nil {
@@ -148,7 +148,7 @@ func (d *Document) publishSubjectEvent(ctx context.Context, key sqlmem.ScopeKey,
 		return "memory/subjects was not published: the caller's access-control rules hide part of this scope from reading, so the event could name this subject to subscribers who may not read it"
 	}
 	if ev.DocumentID == "" && ev.RootChunkID != "" {
-		if res, err := d.query(ctx, key, `SELECT document_id FROM chunks WHERE id = ?`, ev.RootChunkID); err == nil && len(res.Rows) > 0 {
+		if res, err := d.query(ctx, key, `SELECT document_id FROM chunks WHERE chunks.deleted_at IS NULL AND id = ?`, ev.RootChunkID); err == nil && len(res.Rows) > 0 {
 			ev.DocumentID = asStr(res.Rows[0][0])
 		}
 	}

@@ -149,6 +149,7 @@ func TestPostgres_ScopeConnectDeniedNamesTheGrantRemedy(t *testing.T) {
 	}
 
 	dsn, name, admin := pgScratchDB(t)
+	sameInstallation(t, admin) // the cleanup above drops the role by this name
 	ctx := context.Background()
 	if _, err := admin.ExecContext(ctx, `REVOKE CONNECT ON DATABASE `+q(name)+` FROM PUBLIC`); err != nil {
 		t.Fatalf("revoke: %v", err)

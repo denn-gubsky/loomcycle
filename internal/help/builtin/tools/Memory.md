@@ -52,6 +52,7 @@ examples, as `Memory/<op>` — for example `{"op":"help","topic":"Memory/set"}`.
 | `merge` | atomically overlay fields onto a JSON object | `key`, `value` |
 | `append_dedupe` | atomically add an item to a JSON array unless present | `key`, `value` |
 | `bounded_list` | atomically append to a JSON array, keeping the newest N | `key`, `value`, `limit` |
+| `restore` | swap a key's one previous value back in, undoing its last `set` or `delete` | `key` |
 
 **Facts and notes**
 

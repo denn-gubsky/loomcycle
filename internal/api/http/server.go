@@ -94,6 +94,9 @@ type ProviderResolver interface {
 
 // Server holds dependencies and serves HTTP requests.
 type Server struct {
+	// bearerBlocks caches the sources the failed-bearer throttle blocked
+	// (bearer_throttle.go).
+	bearerBlocks bearerBlocks
 	// cfgHolder holds the current *Config behind an atomic pointer (RFC CK): every
 	// read goes through the s.cfg() accessor, so a runtime reload (POST
 	// /v1/_config/reload) can swap the whole config in one atomic Store and every
@@ -554,6 +557,9 @@ type Server struct {
 	// within fluidLimits (RFC HM Amendment 3); nil skips every reaction.
 	fluidTrees  fluidTreeWriter
 	fluidLimits fluid.Limits
+	// fluidTiles serves the tiles of surfaces' maps (RFC HR §6); nil while
+	// workspace.surface.map_tiles is unset.
+	fluidTiles *fluidTiles
 	// frameCreds keeps a page frame capability's resolved credential for
 	// at most 30 s (RFC HI §1).
 	frameCreds exposureFrameCache
@@ -680,6 +686,12 @@ type Server struct {
 	// the MCP meta-tool `egressroutedef` + the gRPC EgressRouteDef RPC. Nil =
 	// those surfaces return "not configured". Set via SetEgressRouteDefTool.
 	egressRouteDefTool tools.Tool
+
+	// outboundWebhookDefTool is the OutboundWebhookDef tool (RFC HX P1, the
+	// outbound webhooks a tenant's agents may call). Dedicated slot, NOT in
+	// s.tools: no agent may write where a credential is sent. Nil = its
+	// surfaces return "not configured". Set via SetOutboundWebhookDefTool.
+	outboundWebhookDefTool tools.Tool
 
 	// a2aServerCardDefTool + a2aAgentDefTool are the v1.x RFC G A2A
 	// substrate tools. Same operator-admin-only posture as
@@ -940,6 +952,9 @@ func New(cfg *config.Config, pr ProviderResolver, builtinTools []tools.Tool, sem
 		CloseChild:   s.closeResidentChild,
 		LiveChildren: s.liveChildren,
 		HoldRunTree:  s.holdRunTree,
+		// LOOMCYCLE_MAX_AGENT_DEPTH, read on each call as the live-children
+		// limit is.
+		MaxDepth: s.maxAgentDepth,
 		// v0.11.8 — per-agent max_concurrent_children cap for
 		// Agent.parallel_spawn. Walks the same resolver chain as
 		// sub-run dispatch (yaml > dynamic_agents > AgentDef
@@ -1426,6 +1441,13 @@ func (s *Server) SetEgressRouteDefTool(t tools.Tool) {
 	s.egressRouteDefTool = t
 }
 
+// SetOutboundWebhookDefTool wires the OutboundWebhookDef tool. Without this
+// call, Connector.OutboundWebhookDef + POST /v1/_outboundwebhookdef + the gRPC
+// RPC + the MCP meta-tool all refuse with "not configured".
+func (s *Server) SetOutboundWebhookDefTool(t tools.Tool) {
+	s.outboundWebhookDefTool = t
+}
+
 // SetTeamDefTool wires the RFC AP TeamDef substrate tool. Without this call,
 // Connector.TeamDef + POST /v1/_teamdef + the LoomCycle MCP meta-tool all refuse
 // with "not configured". The tool only needs the store + byte caps, so it can be
@@ -1595,8 +1617,8 @@ func (s *Server) admitTeamRun(ctx context.Context) (context.Context, error) {
 	if err := s.admitPrincipalRate(ctx); err != nil {
 		return nil, err
 	}
-	if builtin.AgentDepth(ctx) >= builtin.MaxAgentDepth {
-		return nil, fmt.Errorf("team run exceeds max agent depth %d (nested too deep)", builtin.MaxAgentDepth)
+	if limit := s.maxAgentDepth(); builtin.AgentDepth(ctx) >= limit {
+		return nil, fmt.Errorf("team run exceeds max agent depth %d (nested too deep)", limit)
 	}
 	id := tools.RunIdentity(ctx)
 	if dec := s.limits.Check(id.TenantID, id.UserID); !dec.Allowed {
@@ -2596,6 +2618,19 @@ func cryptoPolicyForAgent(def config.AgentDef) tools.CryptoPolicyValue {
 	return tools.CryptoPolicyValue{Scopes: tools.EffectiveCryptoScopes(def.CryptoScopes)}
 }
 
+// restorePolicyForAgent is the restore grant of a run with no parent: its
+// agent's own restore_scopes, resolved (no default — unset grants no restore).
+func restorePolicyForAgent(def config.AgentDef) tools.RestorePolicyValue {
+	return tools.RestorePolicyValue{Scopes: tools.EffectiveRestoreScopes(def.RestoreScopes)}
+}
+
+// releasePolicyForAgent is the document release grant of a run with no
+// parent: its agent's own release_scopes, resolved (no default — unset grants
+// neither take_release nor delete_release).
+func releasePolicyForAgent(def config.AgentDef) tools.ReleasePolicyValue {
+	return tools.ReleasePolicyValue{Scopes: tools.EffectiveReleaseScopes(def.ReleaseScopes)}
+}
+
 // subAgentCryptoPolicy is a spawned child's Crypto grant: its own definition's
 // scopes narrowed to those its parent's run holds. Never wider than either.
 func subAgentCryptoPolicy(parent tools.CryptoPolicyValue, def config.AgentDef) tools.CryptoPolicyValue {
@@ -2615,6 +2650,12 @@ func (s *Server) skillPolicyForAgent(agentDef config.AgentDef) tools.SkillPolicy
 // purge ops.
 func (s *Server) volumeDefPolicyForAgent(agentDef config.AgentDef) tools.VolumeDefPolicyValue {
 	return tools.VolumeDefPolicyValue{Scopes: agentDef.VolumeDefScopes}
+}
+
+// designDefPolicyForAgent is the agent's DesignSystemDef write grant (RFC HM
+// Amendment 4 §A4.9). Default-deny: empty DesignDefScopes → no writes.
+func (s *Server) designDefPolicyForAgent(agentDef config.AgentDef) tools.DesignDefPolicyValue {
+	return tools.DesignDefPolicyValue{Scopes: agentDef.DesignDefScopes}
 }
 
 // runPromptProvenance captures the per-run metadata that fed into
@@ -3220,6 +3261,15 @@ func (s *Server) ChannelHookDef(ctx context.Context, tenant, channel string) (ch
 	}
 }
 
+// StaticChannels returns the operator's config channels as they are now, a
+// reload included: what the channel-webhook feed reads each pass.
+func (s *Server) StaticChannels() map[string]config.Channel {
+	if c := s.cfg(); c != nil {
+		return c.Channels
+	}
+	return nil
+}
+
 // fallbackForRun builds the v0.8.2 PR-2 runtime-fallback policy +
 // re-resolve closure for one run. Returns zero/nil when the
 // operator has no user_tiers configured OR the resolved tier has
@@ -3659,8 +3709,11 @@ func (s *Server) RunSessionLockGC(ctx context.Context, interval, maxIdle time.Du
 func (s *Server) Mux() http.Handler {
 	// The header gates' filter runs before every route (RFC FA P3): it
 	// strips smuggled aliases of a gate's identity header before any
-	// handler can read one.
-	return s.securityHeaders(s.edgeHeaderFilter(s.routes()))
+	// handler can read one. The open-mode guard runs before it: with no
+	// credential, a request a web page sent is refused before anything else
+	// reads it (openmode_guard.go).
+	routes := s.routes()
+	return s.securityHeaders(s.openModeGuard(routes, s.edgeHeaderFilter(routes)))
 }
 
 // routes is the route table Mux serves.
@@ -3736,6 +3789,18 @@ func (s *Server) exposureRoutes(mux *http.ServeMux) *http.ServeMux {
 // tenant. Here, beside routes, so the route censuses that read this file see it.
 func (s *Server) egressRouteDefRoutes(mux *http.ServeMux) *http.ServeMux {
 	mux.Handle("POST /v1/_egressroutedef", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleSubstrateEgressRouteDef))))
+	// RFC HX P1: outbound webhook definitions, on the same terms (tenant
+	// operators only, carved out of the member path).
+	mux.Handle("POST /v1/_outboundwebhookdef", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleSubstrateOutboundWebhookDef))))
+	return mux
+}
+
+// designSystemDefRoutes registers RFC HM Amendment 4 §A4.9's DesignSystemDef:
+// a tenant's stored FluidUI design systems. Tenant operators only (ScopeTenant
+// in the route table, carved out of the member path); the tool stamps the
+// caller's tenant and admits the operator's own writes on the operator plane.
+func (s *Server) designSystemDefRoutes(mux *http.ServeMux) *http.ServeMux {
+	mux.Handle("POST /v1/_designsystemdef", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleSubstrateDesignSystemDef))))
 	return mux
 }
 
@@ -4262,6 +4327,7 @@ func (s *Server) routes() *http.ServeMux {
 	// (e.g. "company/policy/v1") same as the GET path above.
 	mux.Handle("PUT /v1/_memory/scopes/{scope}/{scope_id}/keys/{key...}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handlePutMemoryEntry))))
 	mux.Handle("DELETE /v1/_memory/scopes/{scope}/{scope_id}/keys/{key...}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleDeleteMemoryEntry))))
+	mux.Handle("POST /v1/_memory/scopes/{scope}/{scope_id}/restore/{key...}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleRestoreMemoryEntry))))
 	// v0.9.0 Vector Memory admin — per-scope embedding stats +
 	// operator-driven re-embedding for model migrations. Bearer-
 	// authed; refuse with 503 when the backend has no vector
@@ -4483,7 +4549,7 @@ func (s *Server) routes() *http.ServeMux {
 			return recoveryMiddleware(s.authMiddleware(next))
 		})
 	}
-	return s.fileRoutes(s.sqlMemRoutes(s.exposureRoutes(s.inboxPutRoutes(s.ontologyPlanRoutes(s.tenantTelemetryRoutes(s.egressRouteDefRoutes(mux)))))))
+	return s.fileRoutes(s.sqlMemRoutes(s.exposureRoutes(s.inboxPutRoutes(s.ontologyPlanRoutes(s.tenantTelemetryRoutes(s.egressRouteDefRoutes(s.designSystemDefRoutes(mux))))))))
 }
 
 // MuxRegistrar is the minimal mux surface the webhook receiver's Mount
@@ -4652,9 +4718,8 @@ type systemChannelPublishRequest struct {
 //   - Bearer auth via the existing middleware (already enforced
 //     before this handler runs).
 //
-// published_by_user_id is set to the bearer's resolved user_id if
-// one is in context; otherwise falls back to "_admin" (operator
-// used a raw bearer with no user mapping).
+// published_by_user_id is the caller (externalPublisher): its subject,
+// _admin for the legacy token, _operator in open mode.
 // handleMCPHTTP routes POST/DELETE /v1/_mcp requests through the
 // installed HTTP MCP transport handler. Returns 503 with a JSON-RPC
 // error envelope when no handler is wired — distinct from the
@@ -4757,9 +4822,8 @@ func (s *Server) handleSystemChannelPublish(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	// Audit attribution. tools.RunIdentity isn't on r.Context() (this
-	// isn't a run-bound request), so we fall back to "_admin".
-	publishedBy := "_admin"
+	// Recorded under the caller who published (H-N2).
+	publishedBy := externalPublisher(r.Context())
 
 	// RFC N: the owning tenant is derived from the authenticated principal,
 	// never from the request body.
@@ -4915,6 +4979,11 @@ type runRequest struct {
 	// POST /v1/runs/{run_id}/input; pair with an unbounded_iterations agent
 	// for a true always-on terminal. Cancel ends it.
 	Interactive bool `json:"interactive,omitempty"`
+	// WakeOnChildEnd (RFC IA): while the interactive run is parked for its
+	// operator, a background child it started with notify that ends starts a
+	// turn of its own, with the children note as its first event. Ignored on
+	// a run that is not interactive.
+	WakeOnChildEnd bool `json:"wake_on_child_end,omitempty"`
 	// Review holds the run for an operator's verdict when its model finishes,
 	// instead of completing: approve, or reject with feedback it revises from,
 	// via POST /v1/runs/{run_id}/review.
@@ -5282,6 +5351,8 @@ type messagesRequest struct {
 	// operator steering at end_turn (interactive terminal). Same semantics as
 	// runRequest.Interactive.
 	Interactive bool `json:"interactive,omitempty"`
+	// WakeOnChildEnd: same semantics as runRequest.WakeOnChildEnd.
+	WakeOnChildEnd bool `json:"wake_on_child_end,omitempty"`
 	// Review: same semantics as runRequest.Review.
 	Review bool `json:"review,omitempty"`
 	// ReviewTTLSeconds ends a held answer that gets no verdict within this many
@@ -5613,6 +5684,7 @@ func replayTranscript(events []store.Event) []providers.Message {
 					IsError:     pe.IsError,
 					Images:      storedToolImages(ev.Payload),
 					NotCaptured: storedNotCaptured(ev.Payload),
+					Untrusted:   storedUntrusted(ev.Payload),
 				})
 			}
 			// Don't flush pendingToolResults yet — multiple tools at the
@@ -6227,6 +6299,11 @@ func (s *Server) makeRecordingEmit(ctx context.Context, runID string, rid tools.
 		if err == nil && !ev.ContentNotRetained && len(ev.ToolImages) > 0 {
 			payload = withToolImages(payload, ev.ToolImages)
 		}
+		// Stored or fetched content keeps its label beside the raw text, so
+		// a rebuilt conversation fences it for the model as the live run did.
+		if err == nil && !ev.ContentNotRetained && ev.UntrustedResult != "" {
+			payload = withUntrustedMark(payload, ev.UntrustedResult)
+		}
 		if err == nil {
 			if err := s.store.AppendEvent(ctx, runID, string(ev.Type), payload); err != nil {
 				slog.Error("store: AppendEvent failed", "run_id", runID, "type", ev.Type, "err", err)
@@ -6325,6 +6402,7 @@ func (s *Server) recordCallUsage(ctx context.Context, runID string, rid tools.Ru
 		TS:                  time.Now(),
 		Purpose:             purpose,
 		UserTier:            rid.UserTier,
+		FunctionKey:         usageFunctionKey(runID, rid),
 	}
 	switch purpose {
 	case store.UsagePurposeChat, store.UsagePurposeConsolidation, store.UsagePurposeGateway:
@@ -6336,6 +6414,18 @@ func (s *Server) recordCallUsage(ctx context.Context, runID string, rid tools.Ru
 	}
 	crossed, _ := s.appendUsageRow(ctx, row)
 	return crossed
+}
+
+// usageFunctionKey is the function key a ledger row charged to runID carries
+// (RFC HZ): the caller's parent_context.function_key on that run, which a
+// sub-agent inherits from its parent. A call charged to no run (a gateway
+// call, an operator route's document job, a summary made for a chat with no
+// run) carries none, whatever identity its ctx holds.
+func usageFunctionKey(runID string, rid tools.RunIdentityValue) string {
+	if runID == "" || rid.ParentContext == nil {
+		return ""
+	}
+	return rid.ParentContext.FunctionKey
 }
 
 // appendUsageRow writes one ledger row and counts its tokens against the
@@ -6588,7 +6678,11 @@ func (s *Server) runAgentToolChild(ctx context.Context, name, prompt, defID stri
 	hold := &childHold{name: name, parentEmit: tools.EventEmitter(ctx)}
 	out, state, runID, err := s.runSubRun(ctx, name, "", prompt, defID, nil, nil, false, false, hold)
 	status := string(store.RunCompleted)
-	if err != nil {
+	var cut *builtin.ChildCutError
+	switch {
+	case errors.As(err, &cut):
+		status = string(store.RunCancelled)
+	case err != nil:
 		status = string(store.RunFailed)
 	}
 	out, err = s.subagentStop(ctx, name, runID, status, out, err)
@@ -6734,6 +6828,14 @@ func (s *Server) runSubRun(ctx context.Context, name, systemExtra, prompt, defID
 			Name: name, Limit: iterationLimitOf(prep.Opts), RunID: prep.RunID, Output: out, State: res.State,
 		}
 	}
+	if builtin.UnfinishedStop(res.StopReason) {
+		// Recorded completed, but the provider cut its answer at the model's
+		// output limit, or stopped it (a refusal, a full context window, a
+		// content filter): an empty or half answer handed back as a result
+		// read as a success. Its parent is told it was cancelled, with what
+		// it wrote beside the error.
+		return out, res.State, prep.RunID, &builtin.ChildCutError{Name: name, RunID: prep.RunID, StopReason: res.StopReason, Output: out, State: res.State}
+	}
 	return out, res.State, prep.RunID, nil
 }
 
@@ -6829,6 +6931,9 @@ func (h *childHold) released(status store.RunStatus) {
 //     walk can tell a rejected member from a failed one.
 //   - A member that stopped at its iteration limit is an error to the walk,
 //     with its answer kept (SpawnResult.Capped); its row stays completed.
+//   - A member whose answer was cut at the output limit (max_tokens) is a
+//     cancelled member to the walk (builtin.ChildCutError); its row stays
+//     completed.
 func (s *Server) runTeamMember(ctx context.Context, name string, p teamrun.Prompt, defID string) (teamrun.SpawnResult, error) {
 	// `name` is the team definition's own: "./x" for one of the team's agents,
 	// anything else a global agent — never shadowed by a local of that name.
@@ -6873,6 +6978,14 @@ func (s *Server) runTeamMember(ctx context.Context, name string, p teamrun.Promp
 		// keeps its answer where an entry carries one.
 		out.Capped = true
 		return out, &builtin.ChildCappedError{Name: name, Limit: iterationLimitOf(prep.Opts), RunID: prep.RunID}
+	}
+	if builtin.UnfinishedStop(res.StopReason) {
+		// Recorded completed, but the provider cut its answer at the output
+		// limit. The walk treats it as it treats a member cancelled mid-run
+		// — an error, status cancelled — rather than threading a cut answer
+		// into the next state. The answer stays on the result.
+		out.Status = string(store.RunCancelled)
+		return out, &builtin.ChildCutError{Name: name, RunID: prep.RunID, StopReason: res.StopReason, Output: res.FinalText}
 	}
 	return out, nil
 }
@@ -8571,7 +8684,10 @@ func (s *Server) compactRunWithSource(ctx context.Context, runID, source string)
 	// compaction someone other than its user asked for.
 	summCtx = tools.WithRunIdentity(summCtx, tools.RunIdentityValue{TenantID: run.TenantID, UserID: run.UserID,
 		CredentialsNoUserScope: run.CredentialsNoUserScope || actingForAnother(ctx, run.TenantID, run.UserID),
-		Retention:              summaryRetention(ctx, run.Retention)})
+		Retention:              summaryRetention(ctx, run.Retention),
+		// The summary is charged to the run, so its ledger row carries the
+		// run's function key like the run's own turns (RFC HZ).
+		ParentContext: run.ParentContext})
 	summCtx = tools.WithAgentName(summCtx, run.Agent)
 	summCtx = providers.WithCallObserver(summCtx, s.callObserver(run.ID))
 	summary, serr := loop.Summarize(summCtx, provider, summaryModel, msgs[firstIdx:cut], targetPct)

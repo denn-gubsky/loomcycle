@@ -280,6 +280,8 @@ export interface RunConfigRecord {
   };
   interactive?: boolean;
   review?: boolean;
+  /** RFC IA: the run wakes from its park when a notify child ends. */
+  wake_on_child_end?: boolean;
   interruption?: { enabled?: boolean; kinds?: string[]; max_pending?: number };
   hosts?: Record<string, unknown>;
 }
@@ -1180,7 +1182,14 @@ export interface AgentEvent {
   awaiting_children?: { child_run_ids?: string[]; since_turn?: number };
   /** Payload on `event: children_note` — the note's text, as the model reads it,
    * and the background children it reports. */
-  children_note?: { text?: string; child_run_ids?: string[] };
+  children_note?: {
+    text?: string;
+    child_run_ids?: string[];
+    /** RFC IA: true when this note ended a park for the operator, because the
+     *  run was started with {@link RunOptions.wakeOnChildEnd}. Absent on a note
+     *  read at the top of an ordinary turn. */
+    wake?: boolean;
+  };
   /** Payload on `event: steer` (RFC AI) — the operator's drained turn. On a
    *  re-attach replay, `source` is `"replay"`. Nil on all other event types. */
   user_input?: { text?: string; source?: string; seen_at?: string };
@@ -1371,6 +1380,10 @@ export interface RunOverrideOptions {
    *  `false` releases a run that was started interactive. Omit to keep whatever
    *  the run has; a retune of anything else must not disturb this. */
   interactive?: boolean;
+  /** RFC IA — arm (`true`) or disarm (`false`) the wake of a parked interactive
+   *  run when a background child it started with notify ends. Applies from the
+   *  run's next park. Omit to keep whatever the run has. */
+  wakeOnChildEnd?: boolean;
 
   /** Hold the run for an operator's verdict each time its model finishes,
    *  instead of completing: {@link LoomcycleClient.reviewRun} approves it, or
@@ -1564,6 +1577,12 @@ export interface RunOptions extends RunOverrideOptions {
    *  {@link LoomcycleClient.streamRunByID}, and `cancelAgent` to end it.
    *  Higher-level: {@link LoomcycleClient.interactiveSession}. */
   interactive?: boolean;
+  /** RFC IA — with `interactive`: while the run is parked for its operator, a
+   *  background child it started with notify that ends starts a turn of its
+   *  own. That turn's first event is a `children_note` with `wake: true`. At
+   *  most 100 such turns (shared with channel wakes) between two operator
+   *  turns, and none over a hard token budget. Ignored without `interactive`. */
+  wakeOnChildEnd?: boolean;
   /** Opt-in observability: when true, the iterator emits client-
    *  synthesized `{ type: "_meta", meta_subtype: "stream_open" | "stream_close" }`
    *  events around the real event stream. `meta_reason` carries the
@@ -1843,6 +1862,8 @@ export interface ContinueOptions extends RunOverrideOptions {
   /** RFC AI — park this continuation at end_turn for operator steering. See
    *  {@link RunOptions.interactive}. */
   interactive?: boolean;
+  /** RFC IA — see {@link RunOptions.wakeOnChildEnd}. */
+  wakeOnChildEnd?: boolean;
   /** Opt-in observability: see {@link RunOptions.debug}. Same shape. */
   debug?: boolean;
   signal?: AbortSignal;
@@ -2011,6 +2032,8 @@ export interface RunSpec {
   context?: Record<string, unknown>;
   max_context_tokens?: number;
   run_timeout_seconds?: number;
+  /** RFC IA: the run wakes from its park when a notify child ends. */
+  wake_on_child_end?: boolean;
   /** The run's own lifetime limit, in seconds, when it was started with
    *  `maxWallSeconds`: past it the run ends `cancelled` with
    *  `stop_reason: "wall_limit"`. Absent when the run has no such limit. */
@@ -2077,6 +2100,14 @@ export interface RunSpec {
      *  own `crypto_scopes` were narrowed to, and are narrowed to again on
      *  resume. Absent: the parent held none. */
     crypto_scopes?: string[];
+    /** The parent run's restore grant at spawn (RFC HW) — the ceiling the
+     *  child's own `restore_scopes` were narrowed to, and are narrowed to again
+     *  on resume. Absent: the parent held none. */
+    restore_scopes?: string[];
+    /** The parent run's document release grant at spawn (RFC IB) — the
+     *  ceiling the child's own `release_scopes` were narrowed to, and are
+     *  narrowed to again on resume. Absent: the parent held none. */
+    release_scopes?: string[];
     /** The parent run's tool modes at spawn (e.g. `{ Document: "read" }`):
      *  read modes the child holds on top of its own `tool_modes`, and holds
      *  again on resume. Absent: the parent held none. */
@@ -2085,6 +2116,10 @@ export interface RunSpec {
      *  the child's own `git_remote` was narrowed to, and is narrowed to again
      *  on resume. Absent: the parent had none. */
     git_remote?: Array<'fetch' | 'push'>;
+    /** The parent run's outbound webhook grant at spawn (RFC HX): the names
+     *  the child's own `webhooks` was narrowed to, and is narrowed to again
+     *  on resume. Absent: the parent had none. */
+    webhooks?: string[];
     /** The parent run's workspace grant at spawn (RFC GW): what the child's
      *  own `workspace` was narrowed to, and is narrowed to again on resume.
      *  Absent: the parent had none. */
@@ -3025,7 +3060,7 @@ export interface OntologyRenameJobPlan {
   running?: OntologyJobStatus;
   notes?: string[];
   /** The job's kind. */
-  kind?: "class_rename" | "concept_retag" | "class_merge";
+  kind?: "class_rename" | "concept_retag" | "class_merge" | "concept_merge" | "concept_unmerge";
   /** `concept_retag`: the tags the change moves, the topmost only; every tag
    *  equal to `from`, or under it, becomes `to` with the same rest. */
   tag_moves?: OntologyTagMove[];
@@ -3057,7 +3092,7 @@ export interface OntologyRenameCollision {
  *  concept re-tag. */
 export interface OntologyJobStatus {
   id: string;
-  kind: "class_rename" | "concept_retag" | "class_merge";
+  kind: "class_rename" | "concept_retag" | "class_merge" | "concept_merge" | "concept_unmerge";
   /** The renamed or moved entry's chunk id; for a class merge, the merged class's. */
   entry: string;
   /** The old names (a class rename) or the old tags (a re-tag). */
@@ -4297,6 +4332,30 @@ export interface MemoryEntryResponse {
   entry: MemoryEntry;
 }
 
+/** The acknowledgement of {@link LoomcycleClient.restoreMemoryEntry}. Like
+ *  setMemoryEntry's, it carries no value: a restore is a write, and a caller
+ *  may hold write without read. Read the entry with getMemoryEntry. */
+export interface MemoryRestoreResponse {
+  scope: string;
+  scope_id: string;
+  key: string;
+  restored: boolean;
+  updated_at: string;
+  expires_at?: string;
+}
+
+/** A key's one previous value (RFC HW): what its last set or delete
+ *  replaced. {@link LoomcycleClient.getPreviousMemoryEntry}. */
+export interface MemoryPreviousResponse {
+  scope: string;
+  scope_id: string;
+  entry: MemoryEntry;
+  /** When the value was set aside. */
+  replaced_at: string;
+  /** True when a delete set it aside, false for an overwrite. */
+  deleted: boolean;
+}
+
 // ---- RFC BV memory-view: off-run unified search + embed-admin reads ----
 
 /** Input for {@link LoomcycleClient.memorySearch}. camelCase here; the
@@ -4965,6 +5024,7 @@ export type TeamIssueKind =
   | "local_webhook_authority"
   | "local_webhook_invalid"
   | "agent_missing"
+  | "spawn_authority"
   | "decision_authority"
   | "decision_unconfigured"
   | "decision_model_unknown"
@@ -5363,9 +5423,15 @@ export type DocumentToolInput = {
     | "query_documents"
     | "graph_snapshot"
     | "delete_document"
+    | "restore_document"
+    | "list_deleted"
     | "set_path"
     | "copy_documents"
     | "move_documents"
+    | "take_release"
+    | "list_releases"
+    | "get_release"
+    | "delete_release"
     | "find_duplicates"
     | "mark_source"
     | "create_chunk"
@@ -5532,7 +5598,8 @@ export type DocumentToolInput = {
   /** maintain_statement stale_evidence / relocate_evidence: the evidence row
    *  (its id from get_edge). */
   evidence_id?: string;
-  /** maintain_statement relocate_evidence: the chunk the row's quote is in now. */
+  /** maintain_statement relocate_evidence: the chunk the row's quote is in now.
+   *  restore_document: the top of a deleted chunk subtree to restore. */
   chunk_id?: string;
   /** link_chunks / propose_statement: the text the relation rests on. Each row
    *  names ONE source (chunk_id; session_id + event_seq; or scope + natural_key)
@@ -5651,6 +5718,11 @@ export type DocumentToolInput = {
   /** copy_documents / move_documents: true (the default) reports without
    *  writing. */
   dry_run?: boolean;
+  /** delete_document: remove at once instead of keeping the document
+   *  restorable for the retention window. The operator's, off-run only. */
+  purge?: boolean;
+  /** take_release: a note kept on the release (at most 4000 characters). */
+  note?: string;
   /** move_documents: relations leaving the set refuse the move (`refuse`, the
    *  default) or are deleted with the source (`drop`). */
   dangling?: "refuse" | "drop";
@@ -5989,6 +6061,70 @@ export interface DocumentTransferEntry {
 
 /** What copyDocuments / moveDocuments answer, dry run or real. Fields a call
  *  did not produce are absent. */
+/** Input of {@link LoomcycleClient.restoreDocument} (the Document tool's
+ *  `restore_document`, RFC HW). Name the deleted document by `id`, or by a
+ *  `path` it had (the most recent one deleted under it); with `id`, `path` is a
+ *  new name to restore it under, for when its old one was taken. `chunk_id`
+ *  restores one deleted chunk subtree of a live document instead. */
+export interface DocumentRestoreInput {
+  scope?: "agent" | "user" | "tenant";
+  id?: string;
+  path?: string;
+  chunk_id?: string;
+}
+
+/** Answer of {@link LoomcycleClient.restoreDocument}. */
+export interface DocumentRestoreResult {
+  restored: boolean;
+  document_id: string;
+  /** Set when a chunk subtree was restored. */
+  chunk_id?: string;
+  chunks_restored: number;
+  /** The Path names the document came back under. */
+  paths?: string[];
+  [key: string]: unknown;
+}
+
+/** Input of {@link LoomcycleClient.listDeletedDocuments} (the Document tool's
+ *  `list_deleted`). */
+export interface DocumentListDeletedInput {
+  scope?: "agent" | "user" | "tenant";
+  /** Only documents that had a Path name at or under this path (chunk
+   *  subtrees are then left out). */
+  under_path?: string;
+  limit?: number;
+}
+
+/** One deletion still inside the window. Times are unix nanoseconds. */
+export interface DeletedEntry {
+  document_id: string;
+  /** Set for a chunk subtree deleted in a live document. */
+  chunk_id?: string;
+  title: string;
+  /** The Path names a deleted document had. */
+  paths?: string[];
+  deleted_at: number;
+  deleted_by: string;
+  /** When the sweep removes it for good. */
+  restorable_until: number;
+  /** The chunks the deletion holds. */
+  chunk_count: number;
+  /** Bytes of their titles and stored revisions: what it holds against the
+   *  scope's quota until swept (Q8). */
+  held_bytes: number;
+}
+
+/** Answer of {@link LoomcycleClient.listDeletedDocuments}. */
+export interface DocumentListDeletedResult {
+  documents: DeletedEntry[];
+  chunks: DeletedEntry[];
+  truncated: boolean;
+  /** The operator's window, storage.deleted_retention_days. */
+  retention_days: number;
+  /** The sum of held_bytes over the entries returned. */
+  held_bytes: number;
+}
+
 export interface DocumentTransferResult {
   scope: string;
   to_scope: string;
@@ -7715,18 +7851,35 @@ export interface AgentDefOverlay {
    *  only. Held to the author's own grant; a sub-agent holds only what its
    *  parent run also holds. */
   crypto_scopes?: string[];
-  /** Narrows a granted tool to its read operations, e.g.
-   *  `{ Document: "read", Path: "read" }`: a write op is refused before it
-   *  runs. Only `Document` and `Path` take a mode, and each must be in
-   *  `tools`. Unset = every tool whole. A fork may add a read mode and may not
-   *  remove one. */
-  tool_modes?: Record<string, "read">;
+  /** Scopes a run of this agent may restore in (RFC HW): a deleted document
+   *  (Document restore_document) or a key's previous Memory value (Memory
+   *  restore). `agent` | `user` | `tenant`. Unset (or `["-*"]`) grants none.
+   *  Held to the author's own grant; a sub-agent holds only what its parent
+   *  run also holds. */
+  restore_scopes?: string[];
+  /** Scopes a run of this agent may take and delete document releases in
+   *  (RFC IB): Document take_release and delete_release. `agent` | `user` |
+   *  `tenant`. Unset (or `["-*"]`) grants none; the scope's write grant is not
+   *  enough. Held to the author's own grant; a sub-agent holds only what its
+   *  parent run also holds. */
+  release_scopes?: string[];
+  /** Narrows a granted tool before its calls run. `read`: only its read
+   *  operations, e.g. `{ Document: "read", Path: "read" }`. `no_delete`: every
+   *  operation except the ones that delete stored data, e.g.
+   *  `{ Document: "no_delete", Memory: "no_delete" }`. `Document` takes either,
+   *  `Path` takes `read`, `Memory` takes `no_delete`; each must be in `tools`.
+   *  Unset = every tool whole. A fork may add or tighten a mode and may not
+   *  remove or widen one. */
+  tool_modes?: Record<string, "read" | "no_delete">;
   /** Which network operations the agent's `Git` tool may perform (RFC FB):
    *  `['fetch']` (clone, fetch, pull, ls_remote) or `['fetch', 'push']`.
    *  Unset or `[]` = none, local repositories only; `push` needs `fetch`.
    *  Held to the author's own grant; a sub-agent may perform an operation
    *  only when its parent run also may. */
   git_remote?: Array<'fetch' | 'push'>;
+  /** The outbound webhooks the agent's runs may call through the `Webhook`
+   *  tool (RFC HX): exact names, no patterns. Absent or empty: none. */
+  webhooks?: string[];
   /** The agent's workspace grant (RFC GW): which operations it may perform
    *  in a workspace, whether it may open workspaces of its own, and the least
    *  isolating engine it accepts. Unset = no workspace access. Held to the
@@ -7745,6 +7898,13 @@ export interface AgentDefOverlay {
    *  Unset or `[]` = none. A new agent may list only what its author holds; a
    *  fork only what the version it forks held. */
   statement_methods?: Array<'rule' | 'extractor' | 'judge' | 'link' | 'remember' | 'annotate' | 'ontology'>;
+  /** Which agents this agent's `Agent` tool may start (RFC HV): agent names
+   *  or `/`-globs (`*` one segment, `**` any number); a `-pattern` entry
+   *  denies and beats every allow entry. Unset = any agent; `[]` = none (the
+   *  tool keeps its other ops). Matched against the name the child runs
+   *  under; a refused child is the tool error `agent_spawn_refused`. A fork
+   *  that does not send it keeps its parent's. */
+  spawn?: string[];
   /** Channel tool ACL (default-deny until set). */
   channels?: AgentChannelACL;
   /** Interruption tool gate — `enabled: true` REQUIRED for the tool to work. */
@@ -7839,6 +7999,10 @@ export interface AgentDefOverlay {
   /** Which volumes this agent may create / delete / purge: `named:<volume>`
    *  or `any`. Default-deny. */
   volume_def_scopes?: string[];
+  /** Which stored FluidUI design systems of its tenant this agent may create /
+   *  fork / retire / promote: `named:<design>` or `any`. Default-deny; reading
+   *  and using a stored design need no grant. */
+  design_def_scopes?: string[];
   [extra: string]: unknown;
 }
 
@@ -8713,7 +8877,11 @@ export type UsageDimension =
   /** The agent that made the calls — the per-call detail window only. */
   | "agent"
   /** foreground | background, derived from the purpose. */
-  | "class";
+  | "class"
+  /** The caller's `parent_context.function_key` on the runs the calls were
+   *  charged to (RFC HZ); calls with no key form the "" row. Kept by the
+   *  archive. The key is caller-set: it names a bucket and grants nothing. */
+  | "function_key";
 
 /** The period a usage report splits its window into (UTC; weeks start Monday). */
 export type UsageBucket = "hour" | "day" | "week" | "month";
@@ -8735,6 +8903,9 @@ export interface UsageAggregate {
   agent?: string;
   /** foreground | background — set when grouped by `class`. */
   class?: string;
+  /** The caller's function key — set when grouped by `function_key`; absent
+   *  (or "") on the row of calls with no key. */
+  function_key?: string;
   /** RFC 3339 start of the UTC period the row sums, when a bucket was asked for. */
   period?: string;
   /** The row folds every value of the first dimension outside `top`. */
@@ -8941,6 +9112,9 @@ export interface CredentialMeta {
   /** The user name sent with the value where a destination takes one (HTTP
    *  basic auth for a git source). Absent when none is stored. */
   username?: string;
+  /** Who placed this credential for its user or agent (RFC ID part B);
+   *  absent for one its owner wrote. */
+  placed_by?: string;
   /** Present with `expires_at`: true once that time has passed. An expired
    *  credential is kept so it can be seen and rotated, but resolves nowhere. */
   expired?: boolean;
@@ -10823,8 +10997,10 @@ export interface AppClientRefresh {
 /** An app client's definition: an entry of the config's `auth.clients`, and
  *  the body of a ClientDef. */
 export interface AppClientConfig {
-  /** `public`, the only kind: the app holds no secret and PKCE binds a code
-   *  to it. */
+  /** `public`: the app holds no secret and PKCE binds a code to it.
+   *  `confidential`: a server-side app that authenticates to the token and
+   *  revoke endpoints with a client secret (Basic or form); PKCE is then
+   *  optional. A ClientDef's secret is generated by the server. */
   kind: string;
   /** The name the login page shows. */
   label?: string;
@@ -10884,9 +11060,63 @@ export interface EgressRouteView {
   created_at: string;
 }
 
+/** The body of `POST /v1/_designsystemdef` (RFC HM Amendment 4): a tenant's
+ *  stored FluidUI design systems, versioned like SkillDef. `check` validates
+ *  a design and returns it resolved without storing it. */
+export interface DesignSystemDefInput {
+  op: "create" | "fork" | "get" | "list" | "retire" | "promote" | "check";
+  /** create/fork, list (one design's versions), check (optional): a
+   *  lowercase letter, then lowercase letters, digits or `-`, at most 32,
+   *  never a built-in's (`loom`, `paper`, `slate`, `bloom`, `mono`, `clear`). */
+  name?: string;
+  /** get/retire/promote: the version. get takes `name` instead to read a
+   *  built-in whole, or the name's active version. */
+  def_id?: string;
+  /** fork: the version to fork (default: the name's active one). */
+  parent_def_id?: string;
+  /** create/check (required), fork (optional): the whole design object —
+   *  `type`, `space`, `shape`, `motion`, `density`, `components`, `themes`,
+   *  `default_theme`, optional `label` and `description`. */
+  design?: Record<string, unknown>;
+  /** create/fork: why this version. */
+  description?: string;
+  /** create defaults true, fork false. */
+  promote?: boolean;
+  /** retire: true to retire, false to un-retire. */
+  retired?: boolean;
+}
+
+/** One stored design version as create/fork/get report it. */
+export interface DesignSystemDefRecord {
+  def_id: string;
+  name: string;
+  version: number;
+  parent_def_id?: string;
+  description?: string;
+  content_sha256: string;
+  created_at: string;
+  created_by_agent_id?: string;
+  retired: boolean;
+  /** The whole design object (absent from `list`'s versions). */
+  definition?: Record<string, unknown>;
+  /** create/fork: whether this version was made active. */
+  promoted?: boolean;
+}
+
+/** One design name of the tenant, as `list` with no name reports it. */
+export interface DesignSystemDefNameSummary {
+  name: string;
+  version_count: number;
+  live_version_count: number;
+  latest_version: number;
+  active_def_id?: string;
+  active_version?: number;
+  last_updated: string;
+}
+
 /** The body of `POST /v1/_clientdef`. */
 export interface ClientDefInput {
-  op: "create" | "update" | "get" | "list" | "retire" | "verify";
+  op: "create" | "update" | "get" | "list" | "retire" | "verify" | "rotate_secret";
   /** The client id. Unique across the deployment, retired names included. */
   name?: string;
   def_id?: string;
@@ -10898,6 +11128,17 @@ export interface ClientDefInput {
   tenant?: string;
   /** verify: the content hash to compare with the deployed one. */
   content_sha256?: string;
+  /** rotate_secret: how long the replaced secrets keep working (a Go
+   *  duration or whole days; default 24h, at most 30d, "0s" ends them now). */
+  overlap?: string;
+}
+
+/** `rotate_secret`'s answer. The secret is shown this once. */
+export interface ClientDefSecretRotation {
+  name: string;
+  client_secret: string;
+  /** When the secrets it replaced stop working. */
+  previous_secret_expires_at: string;
 }
 
 /** A runtime-registered client (a ClientDef version). */
@@ -10919,6 +11160,9 @@ export interface ClientDefRecord {
   created_by: string;
   created_by_tenant: string;
   read_only: false;
+  /** Present only in the answer to the create (or update) that made a
+   *  confidential client's secret: shown this once, never stored. */
+  client_secret?: string;
 }
 
 /** A client declared in the server's config: read only through the API. */

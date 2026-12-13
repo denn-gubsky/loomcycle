@@ -208,6 +208,10 @@ type SpawnRunRequest struct {
 	// an operator can steer it. A POINTER: absent keeps what the run has, which
 	// is what a retune of anything else must not disturb.
 	Interactive *bool `json:"interactive,omitempty"`
+	// WakeOnChildEnd (RFC IA) lets the interactive run, parked for its
+	// operator, take a turn by itself when a background child it started
+	// with notify ends. Ignored on a run that is not interactive.
+	WakeOnChildEnd *bool `json:"wake_on_child_end,omitempty"`
 
 	// Review holds the run for an operator's verdict when its model finishes.
 	// A blocking spawn returns once the answer is approved or rejected.
@@ -521,8 +525,18 @@ type RegisterAgentRequest struct {
 	// CryptoScopes is the Crypto tool's key-scope grant (config.AgentDef.
 	// CryptoScopes): agent / user / tenant / run, or ["-*"]. Unset = none.
 	CryptoScopes []string `json:"crypto_scopes,omitempty"`
-	// ToolModes narrows a granted tool to its read operations
-	// (config.AgentDef.ToolModes, RFC GL): {Document: read, Path: read}.
+	// RestoreScopes is the restore grant (config.AgentDef.RestoreScopes, RFC
+	// HW): the scopes a run may restore a deleted document or a previous
+	// Memory value in — agent / user / tenant, or ["-*"]. Unset = none.
+	RestoreScopes []string `json:"restore_scopes,omitempty"`
+	// ReleaseScopes is the document release grant
+	// (config.AgentDef.ReleaseScopes, RFC IB): the scopes a run may take and
+	// delete document releases in — agent / user / tenant, or ["-*"]. Unset =
+	// none.
+	ReleaseScopes []string `json:"release_scopes,omitempty"`
+	// ToolModes narrows a granted tool to its read operations, or to every
+	// operation but its deletes (config.AgentDef.ToolModes, RFC GL, WP-5):
+	// {Document: read, Path: read}, {Document: no_delete, Memory: no_delete}.
 	// Absent = every tool whole.
 	ToolModes map[string]string `json:"tool_modes,omitempty"`
 	// GitRemote is the Git tool's network grant (config.AgentDef.GitRemote,
@@ -1056,6 +1070,10 @@ type ChannelCreateRequest struct {
 	// Hooks decide on each message published to the channel before any
 	// reader sees it: {"channel_publish": [HookDef name | inline webhook]}.
 	Hooks hooks.EventHooks `json:"hooks,omitempty"`
+	// Webhooks are the outbound webhooks each message published to the
+	// channel is delivered to (RFC HX §5A). Written outside a run only; a
+	// tenant- or global-scope channel only.
+	Webhooks []config.ChannelWebhook `json:"webhooks,omitempty"`
 }
 
 // ChannelUpdateRequest is the input to Connector.UpdateChannel. Nil
@@ -1070,6 +1088,9 @@ type ChannelUpdateRequest struct {
 	// Hooks replaces the channel's hooks; {} removes them. Absent (or null)
 	// leaves them as they are.
 	Hooks *hooks.EventHooks `json:"hooks,omitempty"`
+	// Webhooks replaces the channel's webhooks; [] removes them. Absent (or
+	// null) leaves them as they are. Written outside a run only.
+	Webhooks *[]config.ChannelWebhook `json:"webhooks,omitempty"`
 }
 
 // ChannelReleaseRequest is the input to Connector.ReleaseChannel — hand the
@@ -1186,6 +1207,10 @@ type RunOverrides struct {
 	// what the run has.
 	Interactive  *bool                        `json:"interactive,omitempty"`
 	Interruption *config.AgentInterruptionACL `json:"interruption,omitempty"`
+	// WakeOnChildEnd arms (true) or disarms (false) the wake of a parked
+	// interactive run when a notify child ends (RFC IA), from its next park.
+	// nil = leave what the run has.
+	WakeOnChildEnd *bool `json:"wake_on_child_end,omitempty"`
 	// Review arms or disarms the hold for an operator's verdict; disarming a
 	// held run releases it as approved. nil = leave what the run has.
 	Review *bool `json:"review,omitempty"`
@@ -1214,7 +1239,8 @@ func (o RunOverrides) IsZero() bool {
 		o.MaxConcurrentChildren == 0 && o.RetryAttempts == nil &&
 		o.MemoryInjectMaxTokens == nil && o.MemoryIndexMaxBytes == nil &&
 		o.InjectToolGuide == nil && o.Interactive == nil && o.Interruption == nil &&
-		o.Review == nil && o.ToolChoice == nil && o.OutputFormat == nil && o.Routing == nil
+		o.Review == nil && o.ToolChoice == nil && o.OutputFormat == nil && o.Routing == nil &&
+		o.WakeOnChildEnd == nil
 }
 
 // ConfiguredRunRequest is a run to create without starting it: a spawn request
@@ -1556,13 +1582,21 @@ const (
 	OntologyPlanUnretire = "unretire"
 	// OntologyPlanRelease plans rolling the ontology back to release Seq: the
 	// direct changes that make the ontology in force declare what the release
-	// declared, each carrying Release (RFC GQ P5.7, D8). It is the request's
-	// only change.
+	// declared, each carrying Release (RFC GQ P5.7, D8), plus an OntologyPlanUnmerge
+	// per concept merge recorded since the release (RFC HU P3). It is the
+	// request's only change.
 	OntologyPlanRelease = "release"
 	// OntologyPlanMerge plans merging the class Entry into the class Into (RFC GQ
 	// P7.10): the class_merge job moves Entry's rows to Into's name, then Entry's
-	// entry goes, or stays retired when Into already records a former name.
+	// entry goes, or stays retired when Into already records a former name. Two
+	// concepts of one scheme merge too (RFC HU P3): the concept_merge job moves
+	// Entry's narrower concepts under Into, re-points Entry's placements and tags to
+	// Into, and Entry stays retired with @merged_into.
 	OntologyPlanMerge = "merge"
+	// OntologyPlanUnmerge is a fixed change a rollback plan carries (never asked
+	// for): undoing a concept merge recorded since the release, its placements
+	// and tenant-scope tags included (RFC HU P3).
+	OntologyPlanUnmerge = "unmerge"
 	// OntologyPlanMoveScheme plans moving a scheme's concepts, in place and
 	// keeping every chunk id, into a scheme document or back into the ontology
 	// document (RFC GM P1.5 PR7). Entry is the scheme entry's chunk id. The
@@ -1616,7 +1650,8 @@ type OntologyChange struct {
 	Body   string `json:"body,omitempty"`
 	ID     string `json:"id,omitempty"`
 	Seq    int64  `json:"seq,omitempty"`
-	// Into is, for op merge only, the surviving class's chunk id (RFC GQ P7.10).
+	// Into is, for op merge only, the survivor's chunk id: a class (RFC GQ P7.10) or
+	// a concept of the same scheme (RFC HU P3).
 	Into string `json:"into,omitempty"`
 }
 
@@ -1827,7 +1862,8 @@ type OntologyRollbackReport struct {
 	Matches               bool                   `json:"matches"`
 	Risk                  string                 `json:"risk"`
 	Applied               []OntologyRollbackStep `json:"applied"`
-	// RenameJobs are the class-rename jobs the rollback's renames started.
+	// RenameJobs are the ontology jobs the rollback started: the class-rename jobs
+	// of its renames, and the concept_unmerge job of each merge it undid.
 	RenameJobs []OntologyJobStatus `json:"rename_jobs,omitempty"`
 	// RollbackRelease is the release taken of the ontology the rollback left.
 	RollbackRelease int64    `json:"rollback_release,omitempty"`

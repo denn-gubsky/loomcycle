@@ -333,7 +333,7 @@ func TestToolModes_AReadModeParentCannotWriteThroughAWholeChild(t *testing.T) {
 }
 
 // A resumed sub-run is narrowed again by the parent modes its record holds;
-// one with no record holds every modal tool in read mode (its parent's modes
+// one with no record holds every modal tool in its strictest mode (its parent's modes
 // are unknown, and its own definition's are the widening this prevents).
 func TestResumedToolModes(t *testing.T) {
 	def := config.AgentDef{Tools: []string{"Document", "Path"}}
@@ -349,7 +349,8 @@ func TestResumedToolModes(t *testing.T) {
 		{"top-level run", top, nil, nil},
 		{"sub-run with the parent's read mode", sub, &spawnRecord{ToolModes: map[string]string{"Document": read}}, map[string]string{"Document": read}},
 		{"sub-run whose parent held none", sub, &spawnRecord{}, nil},
-		{"sub-run with no record", sub, nil, map[string]string{"Document": read, "Path": read}},
+		{"sub-run with no record", sub, nil, map[string]string{"Document": read, "Path": read, "Memory": config.ToolModeNoDelete}},
+		{"sub-run with the parent's no_delete mode", sub, &spawnRecord{ToolModes: map[string]string{"Memory": config.ToolModeNoDelete}}, map[string]string{"Memory": config.ToolModeNoDelete}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := resumedToolModes(tc.run, tc.rec, def)

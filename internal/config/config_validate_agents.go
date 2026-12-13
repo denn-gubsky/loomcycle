@@ -250,6 +250,7 @@ func validateAgentGrants(c *Config, name string, agent AgentDef) error {
 	// logged once at boot, never fatal — an operator may legitimately list a
 	// tool they haven't gated yet.
 	c.Warnings = append(c.Warnings, agentGateWarnings(name, agent)...)
+	c.Warnings = append(c.Warnings, spawnWarnings(name, agent, c.Agents)...)
 	c.Warnings = append(c.Warnings, gitRemoteWarnings(name, agent, c.Env, c.bundledGitRemote[name])...)
 	c.Warnings = append(c.Warnings, c.workspaceGrantWarnings(name, agent)...)
 	c.Warnings = append(c.Warnings, workspaceEgressWarnings(name, agent, c.Workspace.Egress)...)
@@ -364,6 +365,9 @@ func validateAgentGrants(c *Config, name string, agent AgentDef) error {
 			return fmt.Errorf("agent %q: skills[%d]: %w", name, i, err)
 		}
 	}
+	if err := ValidateSpawn(agent.Spawn); err != nil {
+		return fmt.Errorf("agent %q: %w", name, err)
+	}
 	if err := ValidateAgentHooks(agent); err != nil {
 		return fmt.Errorf("agent %q: %w", name, err)
 	}
@@ -380,6 +384,12 @@ func validateAgentGrants(c *Config, name string, agent AgentDef) error {
 			return fmt.Errorf("agent %q: volume_def_scopes[%d]: %w", name, i, err)
 		}
 	}
+	// DesignSystemDef tool (RFC HM Amendment 4 §A4.9): design_def_scopes.
+	for i, sc := range agent.DesignDefScopes {
+		if err := validateDesignDefScope(sc); err != nil {
+			return fmt.Errorf("agent %q: design_def_scopes[%d]: %w", name, i, err)
+		}
+	}
 	// Evaluation tool (v0.8.5): validate evaluation_scopes entries.
 	// Closed set as documented on AgentDef.EvaluationScopes.
 	for i, sc := range agent.EvaluationScopes {
@@ -393,6 +403,12 @@ func validateAgentGrants(c *Config, name string, agent AgentDef) error {
 	if err := ValidateCryptoScopes(agent.CryptoScopes); err != nil {
 		return fmt.Errorf("agent %q: %w", name, err)
 	}
+	if err := ValidateRestoreScopes(agent.RestoreScopes); err != nil {
+		return fmt.Errorf("agent %q: %w", name, err)
+	}
+	if err := ValidateReleaseScopes(agent.ReleaseScopes); err != nil {
+		return fmt.Errorf("agent %q: %w", name, err)
+	}
 	if err := ValidateToolModes(agent.ToolModes, agent.Tools); err != nil {
 		return fmt.Errorf("agent %q: %w", name, err)
 	}
@@ -400,6 +416,9 @@ func validateAgentGrants(c *Config, name string, agent AgentDef) error {
 		return fmt.Errorf("agent %q: %w", name, err)
 	}
 	if err := ValidateAgentWorkspace(agent.Workspace); err != nil {
+		return fmt.Errorf("agent %q: %w", name, err)
+	}
+	if err := ValidateAgentWebhooks(agent.Webhooks); err != nil {
 		return fmt.Errorf("agent %q: %w", name, err)
 	}
 	if err := ValidateStatementMethods(agent.Provider, agent.StatementMethods); err != nil {

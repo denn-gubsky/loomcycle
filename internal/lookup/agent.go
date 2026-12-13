@@ -158,11 +158,11 @@ func keepStaticOverrideLock(cfg *config.Config, name string, def *config.AgentDe
 	// would otherwise keep the default tool. Applied here, at resolution, so no
 	// stored version or its content hash changes.
 	def.Tools = config.WithRemovals(def.Tools, static.Tools)
-	// The operator's read modes (tool_modes) hold over the tenant's version
-	// too, a read mode winning: a version forked before the operator added
+	// The operator's modes (tool_modes) hold over the tenant's version too,
+	// the stricter mode winning: a version forked before the operator added
 	// one would otherwise hold the tool whole.
 	for tool, mode := range static.ToolModes {
-		if mode != config.ToolModeRead || def.ToolModes[tool] == config.ToolModeRead {
+		if config.ToolModeWithin(def.ToolModes[tool], mode) {
 			continue
 		}
 		modes := make(map[string]string, len(def.ToolModes)+1)
@@ -453,6 +453,12 @@ type SubstrateAgentDef struct {
 	// builtin.mergedDef: a key-scope grant that did not survive the read would
 	// come back default-deny. Not part of content_sha256 (authority).
 	CryptoScopes []string `json:"crypto_scopes,omitempty"`
+	// RestoreScopes mirrors config.AgentDef.RestoreScopes (RFC HW). Kept in sync
+	// with builtin.mergedDef, for the same reason. Not part of content_sha256.
+	RestoreScopes []string `json:"restore_scopes,omitempty"`
+	// ReleaseScopes mirrors config.AgentDef.ReleaseScopes (RFC IB). Kept in sync
+	// with builtin.mergedDef, for the same reason. Not part of content_sha256.
+	ReleaseScopes []string `json:"release_scopes,omitempty"`
 	// ToolModes mirrors config.AgentDef.ToolModes (RFC GL). Kept in sync with
 	// builtin.mergedDef: dropped on the read, a stored read-only agent would
 	// come back holding Document or Path whole. Not part of content_sha256.
@@ -466,10 +472,20 @@ type SubstrateAgentDef struct {
 	// builtin.mergedDef: dropped on the read, a stored agent would lose its
 	// workspace grant. nil grants nothing.
 	Workspace *config.AgentWorkspace `json:"workspace,omitempty"`
+	// Webhooks mirrors config.AgentDef.Webhooks (RFC HX). Kept in sync with
+	// builtin.mergedDef: dropped on the read, a stored agent's Webhook tool
+	// would lose its grant. Absent and [] both mean none. Not part of
+	// content_sha256.
+	Webhooks []string `json:"webhooks,omitempty"`
 	// StatementMethods mirrors config.AgentDef.StatementMethods. Kept in sync
 	// with builtin.mergedDef: dropped on the read, a stored code-js agent
 	// would stamp every relation it writes manual.
 	StatementMethods []string `json:"statement_methods,omitempty"`
+	// Spawn mirrors config.AgentDef.Spawn (RFC HV). Kept in sync with
+	// builtin.mergedDef: dropped on the read, a stored agent bound to some
+	// children would come back able to start any. A pointer, because unset
+	// (any child) and [] (none) differ.
+	Spawn *config.SpawnList `json:"spawn,omitempty"`
 	// F40: the *_def_scopes capability gates — the substrate-def slice of the
 	// F14 closure, so a runtime-authored meta-agent's fork/schedule/etc.
 	// authority survives the round-trip instead of defaulting to deny. The
@@ -484,6 +500,10 @@ type SubstrateAgentDef struct {
 	// F40 closure, so a runtime-authored ensemble launcher's volume
 	// authority survives the round-trip instead of defaulting to deny.
 	VolumeDefScopes []string `json:"volume_def_scopes,omitempty"`
+	// DesignDefScopes (RFC HM Amendment 4 §A4.9) — the stored-design slice
+	// of the F40 closure: a runtime-authored agent's design authority
+	// survives the round-trip instead of defaulting to deny.
+	DesignDefScopes []string `json:"design_def_scopes,omitempty"`
 	// AllowOverrides mirrors config.AgentDef.AllowOverrides. Kept in sync with
 	// builtin.mergedDef: a lock that did not survive the read would come back
 	// open.
@@ -575,16 +595,21 @@ func SubstrateAgentDefFromConfig(def config.AgentDef) SubstrateAgentDef {
 		Channels:               def.Channels,
 		EvaluationScopes:       def.EvaluationScopes,
 		CryptoScopes:           def.CryptoScopes,
+		RestoreScopes:          def.RestoreScopes,
+		ReleaseScopes:          def.ReleaseScopes,
 		ToolModes:              def.ToolModes,
 		GitRemote:              def.GitRemote,
 		Workspace:              def.Workspace.Clone(),
+		Webhooks:               def.Webhooks,
 		StatementMethods:       def.StatementMethods,
+		Spawn:                  config.CloneSpawn(def.Spawn),
 		Interruption:           def.Interruption,
 		AgentDefScopes:         def.AgentDefScopes,
 		ScheduleDefScopes:      def.ScheduleDefScopes,
 		A2AServerCardDefScopes: def.A2AServerCardDefScopes,
 		A2AAgentDefScopes:      def.A2AAgentDefScopes,
 		VolumeDefScopes:        def.VolumeDefScopes,
+		DesignDefScopes:        def.DesignDefScopes,
 		AllowOverrides:         copyBoolPtr(def.AllowOverrides),
 		EphemeralVolumes:       def.EphemeralVolumes,
 		Retention:              def.Retention,
@@ -651,10 +676,14 @@ func (s SubstrateAgentDef) ToConfigDef() config.AgentDef {
 		Channels:              s.Channels,
 		EvaluationScopes:      s.EvaluationScopes,
 		CryptoScopes:          s.CryptoScopes,
+		RestoreScopes:         s.RestoreScopes,
+		ReleaseScopes:         s.ReleaseScopes,
 		ToolModes:             s.ToolModes,
 		GitRemote:             s.GitRemote,
 		Workspace:             s.Workspace.Clone(),
+		Webhooks:              s.Webhooks,
 		StatementMethods:      s.StatementMethods,
+		Spawn:                 config.CloneSpawn(s.Spawn),
 		Interruption:          s.Interruption,
 		// F40: surface the capability gates to the policy layer so a
 		// runtime-authored meta-agent's AgentDef/Schedule/etc. scopes apply.
@@ -663,6 +692,7 @@ func (s SubstrateAgentDef) ToConfigDef() config.AgentDef {
 		A2AServerCardDefScopes: s.A2AServerCardDefScopes,
 		A2AAgentDefScopes:      s.A2AAgentDefScopes,
 		VolumeDefScopes:        s.VolumeDefScopes,
+		DesignDefScopes:        s.DesignDefScopes,
 		AllowOverrides:         copyBoolPtr(s.AllowOverrides),
 		EphemeralVolumes:       s.EphemeralVolumes,
 		Retention:              s.Retention,

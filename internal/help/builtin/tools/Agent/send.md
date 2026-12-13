@@ -45,6 +45,11 @@ finished and the child is ready for the next `send`.
   turn used the last iterations its agent's `max_iterations` allows, and the
   child has ended with it. Its answer follows the message; check it before
   relying on it. To go on, `open` a new one.
+- `sub-agent "X" was cancelled: its answer was cut at the model's output limit
+  (stop_reason=max_tokens), so it is incomplete or empty (run r_...). ...` —
+  the provider stopped this turn's answer at its output limit. What the turn
+  wrote follows the message. The child is still open: `send` it a shorter
+  instruction, or `close` it.
 
 ## Examples
 

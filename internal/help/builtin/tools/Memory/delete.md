@@ -6,6 +6,10 @@ description: "Memory op=delete — remove one key/value entry; reports whether i
 an error — the result just says `deleted: false`. It does not remove a Path
 name the entry was given with `set`'s `path`; remove that with `Path op=rm`.
 
+The deleted value is kept as the key's one previous value until the
+operator's window for deleted data ends, and `restore` brings it back (see
+`Memory/restore`). A Document chunk body keeps none.
+
 ## Arguments
 
 - `scope` (required) — `agent`, `user` or `tenant`.

@@ -106,7 +106,7 @@ func (d *Document) subjectAcrossScopes(ctx context.Context, current string, natu
 	for _, sc := range d.readableScopesOtherThan(ctx, current) {
 		res, err := d.query(ctx, sc.Key,
 			`SELECT m.chunk_id, c.document_id FROM chunk_memory_meta m
-			   JOIN chunks c ON c.id = m.chunk_id
+			   JOIN chunks c ON c.deleted_at IS NULL AND c.id = m.chunk_id
 			  WHERE m.natural_key = ? LIMIT 1`, naturalKey)
 		if err != nil || len(res.Rows) == 0 {
 			// A scope that has never heard of this subject, or has no entity tier at
@@ -125,7 +125,7 @@ func (d *Document) subjectAcrossScopes(ctx context.Context, current string, natu
 		stmt := `SELECT c.id, c.document_id, coalesce(c.title, ''), coalesce(c.type, ''),
 		                coalesce(m.natural_key, ''), coalesce(m.subject, '')
 		           FROM chunks c JOIN chunk_memory_meta m ON m.chunk_id = c.id
-		          WHERE ` + frag + ` AND c.id <> ? ORDER BY m.created_at DESC LIMIT ?`
+		          WHERE c.deleted_at IS NULL AND (` + frag + `) AND c.id <> ? ORDER BY m.created_at DESC LIMIT ?`
 		args := append(append([]any{}, fargs...), entityID, limit+1)
 		rows, qerr := d.query(ctx, sc.Key, stmt, args...)
 		if qerr != nil {

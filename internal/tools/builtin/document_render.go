@@ -267,7 +267,7 @@ func (d *Document) renderLinks(ctx context.Context, key sqlmem.ScopeKey, scope s
 				return "", "", false
 			}
 			docID = row.DocumentID
-		} else if res, err := d.query(ctx, key, `SELECT id FROM documents WHERE id = ? LIMIT 1`, id); err != nil || len(res.Rows) == 0 {
+		} else if res, err := d.query(ctx, key, `SELECT id FROM documents WHERE documents.deleted_at IS NULL AND id = ? LIMIT 1`, id); err != nil || len(res.Rows) == 0 {
 			return "", "", false
 		}
 		if acl != nil {
@@ -433,7 +433,7 @@ func (d *Document) embedTagsAndRelations(ctx context.Context, key sqlmem.ScopeKe
 		}
 	}
 	res, err := d.query(ctx, key, `SELECT from_id, to_id, kind, status FROM chunk_edges
-		WHERE from_id IN (SELECT id FROM chunks WHERE document_id = ?) AND to_id IN (SELECT id FROM chunks WHERE document_id = ?)
+		WHERE from_id IN (SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ?) AND to_id IN (SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ?)
 		  AND status <> ? ORDER BY from_id, to_id, kind`, docID, docID, edgeStatusRejected)
 	if err != nil {
 		return err

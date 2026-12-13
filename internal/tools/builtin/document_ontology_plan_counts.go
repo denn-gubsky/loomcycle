@@ -467,6 +467,11 @@ func (d *Document) countPlanTenant(ctx context.Context, key sqlmem.ScopeKey, bef
 	if err := d.countSubtreeRows(ctx, key, p); err != nil {
 		return err
 	}
+	if p.in.Op == connector.OntologyPlanMerge && p.entry.Kind == planKindConcept {
+		if err := d.countConceptMerge(ctx, key, p); err != nil {
+			return fmt.Errorf("concept merge: %w", err)
+		}
+	}
 	if len(p.concepts) > 0 {
 		docs := map[string]bool{}
 		for _, id := range p.concepts {

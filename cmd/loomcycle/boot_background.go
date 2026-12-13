@@ -21,6 +21,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 	"github.com/denn-gubsky/loomcycle/internal/usage"
+	"github.com/denn-gubsky/loomcycle/internal/webhookout"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/lifecycle"
 )
 
@@ -374,6 +375,30 @@ func (b *boot) startRunSweepers() {
 		goSupervised(bgCtx, "channelhooks.worker", srv.NewChannelHookWorker(hookOwner, channelScheduler, interruptionTool).Run)
 	}
 
+	// Outbound webhooks (RFC HX): the outbox that makes queued sends. Every
+	// replica runs one; per-delivery leases share the work, and with nothing
+	// queued it only polls.
+	if b.webhookOutbox != nil && storeIface != nil {
+		goSupervised(bgCtx, "webhookout.outbox", b.webhookOutbox.Run)
+		// The channel feed (RFC HX P4): queues each message of a channel
+		// bound to outbound webhooks for the outbox. Every replica runs one;
+		// a message's delivery id is its own, so two replicas queue it once.
+		// With no channel bound it reads the channel definitions and stops.
+		if srv != nil {
+			feed := webhookout.NewChannelFeed(webhookout.ChannelFeedConfig{
+				Store: storeIface, Sender: b.webhookSender, Static: srv.StaticChannels,
+				MaxPending: func() int { return cfg.OutboundWebhooks.Resolved().MaxPendingPerTenant },
+				Kick:       b.webhookOutbox.Kick,
+				Audit: func(l webhookout.Line) {
+					if b.webhookOutAudit != nil {
+						b.webhookOutAudit(l)
+					}
+				},
+			})
+			goSupervised(bgCtx, "webhookout.channelfeed", feed.Run)
+		}
+	}
+
 	// RFC DI D5: discard configured runs (drafts) older than their TTL. Each
 	// discard is one guarded transaction, so every replica may run it without
 	// a lock; LOOMCYCLE_CONFIGURED_RUN_TTL_MS=0 turns it off.
@@ -486,6 +511,29 @@ func (b *boot) startRunSweepers() {
 		goSupervised(bgCtx, "retention.sweeper", retentionSweeper.Run)
 	} else {
 		slog.Info("retention: sweeper disabled (retention.enabled is not true in the yaml, or no Store)")
+	}
+
+	// RFC HW: deleted documents and chunks, and previous Memory values, past
+	// storage.deleted_retention_days are removed for good. On whenever there is
+	// a store, apart from the opt-in sweeper above: it removes only what a
+	// caller already deleted or overwrote, and keeping that forever is its own
+	// risk. Documents only when the Document tool and SQL Memory are wired;
+	// same typed-nil discipline.
+	if storeIface != nil {
+		dCfg := retention.DeletedConfig{
+			Interval: cfg.Env.RetentionInterval,
+			Window:   cfg.Storage.DeletedRetention(),
+			Previous: storeIface,
+		}
+		if documentTool != nil && sqlMemMgr != nil {
+			dCfg.Purger = documentTool
+			dCfg.Scopes = sqlMemMgr.DocPlane()
+		}
+		if advisoryLock != nil {
+			dCfg.AdvisoryLock = advisoryLock
+			dCfg.AdvisoryLockKey = coord.LockKeyDeletedSweeper
+		}
+		goSupervised(bgCtx, "retention.deleted_sweeper", retention.NewDeletedSweeper(dCfg).Run)
 	}
 }
 

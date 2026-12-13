@@ -440,6 +440,10 @@ export const registry: Catalog = {
   "agentdef.volume_def_scopes.hint": "Позволяет агенту определять тома файловой системы.",
   "agentdef.volume_def_scopes.placeholder": "область…",
   "agentdef.volume_def_scopes.unsetMeans": "нет разрешения — возможность запрещена",
+  "agentdef.design_def_scopes.label": "Дизайн-системы",
+  "agentdef.design_def_scopes.hint": "Позволяет агенту изменять сохранённые дизайн-системы FluidUI арендатора: named:<дизайн> или any. Пользоваться сохранённым дизайном может любой агент.",
+  "agentdef.design_def_scopes.placeholder": "область…",
+  "agentdef.design_def_scopes.unsetMeans": "нет разрешения — возможность запрещена",
   "agentdef.allow_overrides.label": "Разрешить настройки запуска",
   "agentdef.allow_overrides.hint":
     "Выключено: каждый запуск использует это определение как есть. Запрос, задающий собственную модель, глубину рассуждений, лимиты, параметры генерации или хуки, отклоняется, кто бы его ни отправил.",
@@ -470,6 +474,21 @@ export const registry: Catalog = {
     "Какие области ключей (agent, user, tenant, run) может использовать инструмент Crypto для подписи, шифрования и расшифровки. Субагент имеет только то, что есть и у его родителя.",
   "agentdef.crypto_scopes.placeholder": "agent",
   "agentdef.crypto_scopes.unsetMeans": "нет области ключей — только операции без ключей",
+  "agentdef.restore_scopes.label": "Восстановление удалённого",
+  "agentdef.restore_scopes.hint":
+    "В каких областях (agent, user, tenant) агент может восстанавливать: удалённые документы (Document restore_document и list_deleted) и, где сервер их хранит, предыдущее значение ключа памяти (Memory restore). Субагент получает только то, что есть и у родительского агента.",
+  "agentdef.restore_scopes.placeholder": "user",
+  "agentdef.restore_scopes.unsetMeans": "никаких — агент ничего не восстанавливает",
+  "agentdef.release_scopes.label": "Выпуски документов",
+  "agentdef.release_scopes.hint":
+    "В каких областях (agent, user, tenant) агент может создавать и удалять выпуски документов (Document take_release и delete_release). Права на запись в области недостаточно. Субагент получает только то, что есть и у родительского агента.",
+  "agentdef.release_scopes.placeholder": "tenant",
+  "agentdef.release_scopes.unsetMeans": "никаких — агент не создаёт и не удаляет выпуски",
+  "agentdef.webhooks.label": "Исходящие вебхуки",
+  "agentdef.webhooks.hint":
+    "Определения исходящих вебхуков, по точному имени, которые может вызывать инструмент Webhook агента. Субагент получает только те имена, что есть и у родительского агента.",
+  "agentdef.webhooks.placeholder": "notify-team",
+  "agentdef.webhooks.unsetMeans": "никаких — инструмент Webhook ничего не вызывает",
   "agentdef.tool_modes.label": "Режимы инструментов",
   "agentdef.tool_modes.hint":
     "Сужает разрешенный инструмент до операций чтения, в виде JSON-карты, например {\"Document\": \"read\", \"Path\": \"read\"}: операция записи отклоняется до выполнения. Режим принимают только Document и Path, и каждый из них должен быть в tools. Форк может добавить режим чтения, но не может убрать его.",
@@ -535,6 +554,11 @@ export const registry: Catalog = {
     "Что запуски агента могут делать с утверждениями документов: rule (связь нашел его код), extractor (ее нашла модель, которой он управляет) и judge — только для агента code-js; link делает его вызовы link_chunks в области тенанта сразу принятыми, а не отправленными на проверку; remember позволяет вызывать Document remember. Субагент имеет только методы собственного определения.",
   "agentdef.statement_methods.placeholder": "rule",
   "agentdef.statement_methods.unsetMeans": "нет",
+  "agentdef.spawn.label": "Может запускать",
+  "agentdef.spawn.hint":
+    "Каких агентов может запускать инструмент Agent этого агента: имена или шаблоны (chat/*), запись -шаблон запрещает. Каждый агент ограничен собственным списком, а не списком родителя.",
+  "agentdef.spawn.placeholder": "chat/*",
+  "agentdef.spawn.unsetMeans": "любого агента",
   "agentdef.history_scope.label": "История",
   "agentdef.history_scope.hint":
     "Какие прошлые чаты агент может просматривать, искать и аннотировать. Пусто — инструмент History запрещен.",

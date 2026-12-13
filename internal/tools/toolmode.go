@@ -22,6 +22,17 @@ type ModalTool interface {
 	CallIsRead(input json.RawMessage) (op string, read bool, decodeErr error)
 }
 
+// DeleteClassifier is a tool that says which of its calls delete stored data,
+// so an agent definition can grant it in no_delete mode (tool_modes, WP-5
+// part A). As with ModalTool, the classification belongs to the tool.
+type DeleteClassifier interface {
+	// CallDeletes reports the operation input names and whether the call may
+	// delete stored data. A call it cannot classify — an unknown op, an input
+	// it cannot decode — deletes: the dispatcher then refuses it in no_delete
+	// mode. decodeErr is as for ModalTool.CallIsRead.
+	CallDeletes(input json.RawMessage) (op string, deletes bool, decodeErr error)
+}
+
 // SetToolModes narrows tools this dispatcher holds to some of their
 // operations: modes maps a tool name to its mode (config.AgentDef.ToolModes).
 // Set once, when a run's dispatcher is built from its definition, so every
@@ -36,22 +47,32 @@ func (d *Dispatcher) SetToolModes(modes map[string]string) {
 
 // refuseToolMode refuses a call the tool's mode does not allow, before the
 // tool runs, so nothing is changed. It fails closed: a tool with a mode that
-// cannot classify the call (not a ModalTool, or not this dispatcher's), or a
-// mode other than read, refuses the call.
+// cannot classify the call (not a ModalTool for read, not a DeleteClassifier
+// for no_delete, or not this dispatcher's), or an unknown mode, refuses the
+// call.
 func (d *Dispatcher) refuseToolMode(name string, input json.RawMessage) (Result, bool) {
 	mode, ok := d.modes[name]
 	if !ok {
 		return Result{}, false
 	}
-	op, read := "", false
-	if m, isModal := d.tools[name].(ModalTool); isModal {
-		var decodeErr error
-		op, read, decodeErr = m.CallIsRead(input)
-		if decodeErr != nil {
-			return InputDecodeRefusal(name, decodeErr), true
+	op, allowed := "", false
+	var decodeErr error
+	switch mode {
+	case config.ToolModeRead:
+		if m, isModal := d.tools[name].(ModalTool); isModal {
+			op, allowed, decodeErr = m.CallIsRead(input)
+		}
+	case config.ToolModeNoDelete:
+		if m, classifies := d.tools[name].(DeleteClassifier); classifies {
+			var deletes bool
+			op, deletes, decodeErr = m.CallDeletes(input)
+			allowed = !deletes
 		}
 	}
-	if read && mode == config.ToolModeRead {
+	if decodeErr != nil {
+		return InputDecodeRefusal(name, decodeErr), true
+	}
+	if allowed {
 		return Result{}, false
 	}
 	return ToolModeRefusal(name, mode, op), true
@@ -64,6 +85,20 @@ func ToolModeRefusal(name, mode, op string) Result {
 	what := "op " + op
 	if op == "" {
 		what = "a call with no recognised op"
+	}
+	if mode == config.ToolModeNoDelete {
+		msg := fmt.Sprintf("%s refused: this agent holds the %s tool in no_delete mode, which refuses the operations that delete stored data, and %s is one. Nothing was changed.",
+			name, name, what)
+		if op == "" {
+			msg = fmt.Sprintf("%s refused: this agent holds the %s tool in no_delete mode, and %s cannot be shown to keep stored data. Nothing was changed.",
+				name, name, what)
+		}
+		return Result{
+			Text:    msg,
+			IsError: true,
+			Error: &ErrorInfo{Category: CategoryPermission, Retryable: false,
+				Description: "Leave the data in place (overwrite or mark it instead), or ask the owner to delete it."},
+		}
 	}
 	msg := fmt.Sprintf("%s refused: this agent holds the %s tool in %s mode, which allows only its read operations, and %s is not one. Nothing was changed.",
 		name, name, mode, what)
@@ -90,11 +125,12 @@ func InputDecodeRefusal(name string, decodeErr error) Result {
 }
 
 // NarrowToolModes is a spawned child's tool modes: its own definition's, with
-// every read mode its parent run holds added (a read mode wins). A read mode
-// is sticky down the spawn tree, so a read-mode run cannot write through a
-// child whose own definition holds the tool whole. A parent mode on a tool the
-// child does not hold is kept too: it narrows nothing there, and keeping it
-// needs no knowledge of the child's tools.
+// every mode its parent run holds added, the stricter one winning (read over
+// no_delete, config.StricterToolMode). A mode is sticky down the spawn tree,
+// so a read-mode run cannot write, and a no_delete run cannot delete, through
+// a child whose own definition holds the tool whole. A parent mode on a tool
+// the child does not hold is kept too: it narrows nothing there, and keeping
+// it needs no knowledge of the child's tools.
 func NarrowToolModes(parent, child map[string]string) map[string]string {
 	if len(parent) == 0 {
 		return child
@@ -104,9 +140,7 @@ func NarrowToolModes(parent, child map[string]string) map[string]string {
 		out = make(map[string]string, len(parent))
 	}
 	for tool, mode := range parent {
-		if mode == config.ToolModeRead || out[tool] == "" {
-			out[tool] = mode
-		}
+		out[tool] = config.StricterToolMode(out[tool], mode)
 	}
 	return out
 }

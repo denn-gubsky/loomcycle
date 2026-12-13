@@ -10,6 +10,14 @@ one, your agent's name at an address under `loomcycle.invalid`. You cannot
 choose them. The message gets a `Loomcycle-Run: <run id>` trailer, so a
 reviewer can trace the commit to the run that made it.
 
+When the operator sets `git.author.mode: user` and your run acts for a
+person (and may use that person's scope), the author is that person: their
+display name, and the most recently used address a sign-in gate verified, or
+`<user>@users.<domain>` when there is none. The committer stays the
+configured identity, and the message also gets a `Loomcycle-Agent: <agent>`
+trailer. An amend whose message already carries the trailers does not repeat
+them.
+
 The commit can be signed with `sign_key`: the name of an `ed25519` crypto key
 your crypto_scopes reach. The runtime signs with it in git's SSH signature
 format; you never see the key. Each signature counts as one Crypto operation

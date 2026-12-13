@@ -54,6 +54,11 @@ type runOverridesWire struct {
 	// approved.
 	Review *bool `json:"review,omitempty"`
 
+	// WakeOnChildEnd arms (true) or disarms (false) the wake of the parked
+	// interactive run when a background child it started with notify ends
+	// (RFC IA). It applies from the run's next park.
+	WakeOnChildEnd *bool `json:"wake_on_child_end,omitempty"`
+
 	// Interruption narrows the run's interruption policy — kinds, max_pending,
 	// or enabled:false to switch it off. It never grants the Interruption tool
 	// to an agent whose definition does not hold it. A parked run adopts it at
@@ -93,7 +98,8 @@ func (w *runOverridesWire) isZero() bool {
 		w.MaxConcurrentChildren == 0 && w.RetryAttempts == nil &&
 		w.MemoryInjectMaxTokens == nil && w.MemoryIndexMaxBytes == nil &&
 		w.InjectToolGuide == nil && w.Interactive == nil && w.Interruption == nil &&
-		w.Review == nil && w.ToolChoice == nil && w.OutputFormat == nil && w.Routing == nil
+		w.Review == nil && w.ToolChoice == nil && w.OutputFormat == nil && w.Routing == nil &&
+		w.WakeOnChildEnd == nil
 }
 
 // split turns the wire object into the three records the run's configuration
@@ -306,6 +312,9 @@ func (s *Server) retuneRun(ctx context.Context, run store.Run, in *runOverridesW
 		}
 		if in.Review != nil {
 			merged.Review = in.Review
+		}
+		if in.WakeOnChildEnd != nil {
+			merged.WakeOnChildEnd = in.WakeOnChildEnd
 		}
 		if in.Interruption != nil {
 			merged.Interruption = in.Interruption
@@ -681,6 +690,32 @@ func (s *Server) reviewNowFn(runID string, startedArmed bool) func(context.Conte
 	}
 }
 
+// wakeOnChildEndNowFn returns the callback the loop reads at each park to
+// decide whether a notify child's end wakes the run (RFC IA). The same shape
+// as reviewNowFn: the start-time answer unless a retune recorded another.
+func (s *Server) wakeOnChildEndNowFn(runID string, startedArmed bool) func(context.Context) bool {
+	return func(ctx context.Context) bool {
+		if s == nil || s.store == nil || runID == "" {
+			return startedArmed
+		}
+		run, err := s.store.GetRun(ctx, runID)
+		if err != nil {
+			return startedArmed
+		}
+		rec, ok := decodeRunConfig(run.RunConfig)
+		if !ok || rec.WakeOnChildEnd == nil {
+			return startedArmed
+		}
+		return *rec.WakeOnChildEnd
+	}
+}
+
+// wakeArmed is a resumed run's start-time answer to wake_on_child_end: what
+// its record says, off when it says nothing.
+func wakeArmed(rc runConfigRecord) bool {
+	return rc.WakeOnChildEnd != nil && *rc.WakeOnChildEnd
+}
+
 // setFields returns the override keys this request actually set, in a stable
 // order, so a reader can see WHAT an operator changed.
 //
@@ -716,6 +751,7 @@ func (w *runOverridesWire) setFields() []string {
 	add("inject_tool_guide", w.InjectToolGuide != nil)
 	add("interactive", w.Interactive != nil)
 	add("review", w.Review != nil)
+	add("wake_on_child_end", w.WakeOnChildEnd != nil)
 	add("interruption", w.Interruption != nil)
 	add("tool_choice", w.ToolChoice != nil)
 	add("output_format", w.OutputFormat != nil)

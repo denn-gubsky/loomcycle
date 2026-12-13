@@ -294,8 +294,23 @@ func (s *Server) handleGetMemoryEntry(w http.ResponseWriter, r *http.Request) {
 			"scope_id and key are required")
 		return
 	}
+	// ?previous=true reads the key's previous value instead (RFC HW P4b);
+	// absent or false leaves this answer as it always was.
+	previous := false
+	if v := r.URL.Query().Get("previous"); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, "invalid_previous", "previous must be true or false")
+			return
+		}
+		previous = b
+	}
 	browse, ok := s.memoryRouteCtx(w, r, scope, scopeID, "read")
 	if !ok {
+		return
+	}
+	if previous {
+		s.serveMemoryPrevious(w, r, scope, scopeID, key)
 		return
 	}
 	// A row of a document the caller may not read is answered as a missing one,
@@ -613,7 +628,8 @@ func (s *Server) handlePutMemoryEntry(w http.ResponseWriter, r *http.Request) {
 			"invalid_at must be after valid_at — the interval is half-open [valid_at, invalid_at)")
 		return
 	}
-	if err := s.store.MemorySetTimed(r.Context(), s.adminFocusedTenant(r.Context(), r.URL.Query().Get("tenant")), store.MemoryScope(scope), storeScopeID, key, body.Value, ttl, store.MemoryProvenance{}, times); err != nil {
+	// RFC HW §3.5: the value this replaces stays restorable.
+	if err := s.store.MemorySetTimed(builtin.KeepPreviousFor(r.Context(), key), s.adminFocusedTenant(r.Context(), r.URL.Query().Get("tenant")), store.MemoryScope(scope), storeScopeID, key, body.Value, ttl, store.MemoryProvenance{}, times); err != nil {
 		if errors.Is(err, store.ErrMemoryQuotaExceeded) {
 			writeJSONError(w, http.StatusRequestEntityTooLarge, "memory_quota_exceeded", err.Error())
 			return
@@ -706,7 +722,7 @@ func (s *Server) handleDeleteMemoryEntry(w http.ResponseWriter, r *http.Request)
 	// removal under the fact's document (RFC FV §1).
 	storeScopeID := adminMemoryStoreScopeID(scope, scopeID)
 	doc := &builtin.Document{Store: s.store, SqlMem: s.sqlMem}
-	if _, err := s.store.MemoryDelete(doc.ChunkBodyChangeCtx(r.Context(), tenantID, store.MemoryScope(scope), storeScopeID, key),
+	if _, err := s.store.MemoryDelete(doc.ChunkBodyChangeCtx(builtin.KeepPreviousFor(r.Context(), key), tenantID, store.MemoryScope(scope), storeScopeID, key),
 		tenantID, store.MemoryScope(scope), storeScopeID, key); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "internal", err.Error())
 		return

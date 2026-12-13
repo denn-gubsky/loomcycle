@@ -176,6 +176,46 @@ var narrowAtMost = map[string]struct {
 		widerChild:    RunPolicy{Crypto: CryptoPolicyValue{Scopes: []string{"tenant"}}},
 		widerOfParent: RunPolicy{Crypto: CryptoPolicyValue{Scopes: []string{"user"}}},
 	},
+	"Restore": {
+		atMost: func(c, p RunPolicy) bool {
+			for _, s := range c.Restore.Scopes {
+				if !containsScope(p.Restore.Scopes, s) {
+					return false
+				}
+			}
+			return true
+		},
+		wideOwn:       RunPolicy{Restore: RestorePolicyValue{Scopes: []string{"agent", "user", "tenant"}}},
+		widerChild:    RunPolicy{Restore: RestorePolicyValue{Scopes: []string{"tenant"}}},
+		widerOfParent: RunPolicy{Restore: RestorePolicyValue{Scopes: []string{"user"}}},
+	},
+	"Release": {
+		atMost: func(c, p RunPolicy) bool {
+			for _, s := range c.Release.Scopes {
+				if !containsScope(p.Release.Scopes, s) {
+					return false
+				}
+			}
+			return true
+		},
+		wideOwn:       RunPolicy{Release: ReleasePolicyValue{Scopes: []string{"agent", "user", "tenant"}}},
+		widerChild:    RunPolicy{Release: ReleasePolicyValue{Scopes: []string{"tenant"}}},
+		widerOfParent: RunPolicy{Release: ReleasePolicyValue{Scopes: []string{"user"}}},
+	},
+	"DesignDef": {
+		// Zero is "no write", not "unbounded", as for Crypto.
+		atMost: func(c, p RunPolicy) bool {
+			for _, s := range c.DesignDef.Scopes {
+				if !containsScope(p.DesignDef.Scopes, "any") && !containsScope(p.DesignDef.Scopes, s) {
+					return false
+				}
+			}
+			return true
+		},
+		wideOwn:       RunPolicy{DesignDef: DesignDefPolicyValue{Scopes: []string{"any"}}},
+		widerChild:    RunPolicy{DesignDef: DesignDefPolicyValue{Scopes: []string{"named:acme", "named:beta"}}},
+		widerOfParent: RunPolicy{DesignDef: DesignDefPolicyValue{Scopes: []string{"named:acme"}}},
+	},
 	"GitRemote": {
 		// Zero is "no network", not "unbounded": a parent that may not fetch
 		// passes no fetch on, so this comparator does not set
@@ -201,6 +241,20 @@ var narrowAtMost = map[string]struct {
 		wideOwn:       RunPolicy{Workspace: WorkspacePolicyValue{Read: true, Write: true, Exec: true, Open: true}},
 		widerChild:    RunPolicy{Workspace: WorkspacePolicyValue{Read: true, Write: true, Exec: true, Open: true}},
 		widerOfParent: RunPolicy{Workspace: WorkspacePolicyValue{Read: true, Engine: "container"}},
+	},
+	"Webhooks": {
+		// Zero is "no webhook", not "unbounded", as for Crypto.
+		atMost: func(c, p RunPolicy) bool {
+			for _, n := range c.Webhooks.Names {
+				if !p.Webhooks.Allows(n) {
+					return false
+				}
+			}
+			return true
+		},
+		wideOwn:       RunPolicy{Webhooks: WebhookGrant{Names: []string{"x", "a", "b", "c"}}},
+		widerChild:    RunPolicy{Webhooks: WebhookGrant{Names: []string{"a", "b"}}},
+		widerOfParent: RunPolicy{Webhooks: WebhookGrant{Names: []string{"a"}}},
 	},
 	"FanoutCap": {
 		// A capped parent's child is capped no wider (0 would hand the

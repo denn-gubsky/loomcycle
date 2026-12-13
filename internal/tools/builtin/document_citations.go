@@ -86,7 +86,7 @@ func (d *Document) extractCitations(ctx context.Context, key sqlmem.ScopeKey, ms
 		}
 		docID, only = row.DocumentID, &row
 	}
-	res, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE id = ? LIMIT 1`, docID)
+	res, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE documents.deleted_at IS NULL AND id = ? LIMIT 1`, docID)
 	if err != nil {
 		return errFrom("extract_citations: "+err.Error(), err), nil
 	}
@@ -157,7 +157,7 @@ func (d *Document) extractCitations(ctx context.Context, key sqlmem.ScopeKey, ms
 // chunksInForce lists a document's chunks in force at `at`, in document order (depth
 // first, by position), so hits read in the order the text does.
 func (d *Document) chunksInForce(ctx context.Context, key sqlmem.ScopeKey, docID string, at int64) ([]chunkRow, error) {
-	res, err := d.query(ctx, key, `SELECT `+chunkSelectCols+` FROM chunks WHERE document_id = ?
+	res, err := d.query(ctx, key, `SELECT `+chunkSelectCols+` FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ?
 		AND (valid_at IS NULL OR valid_at <= ?) AND (invalid_at IS NULL OR invalid_at > ?)`, docID, at, at)
 	if err != nil {
 		return nil, err

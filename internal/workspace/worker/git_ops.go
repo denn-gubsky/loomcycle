@@ -208,7 +208,11 @@ func (w *worker) gitLocal(id, dir string, raw []byte) answer {
 			}
 		}
 		sig := gitrepo.Signature{Name: in.AuthorName, Email: in.AuthorEmail, When: time.Unix(in.When, 0)}
-		h, err := r.Commit(gitrepo.CommitOptions{Message: in.Message, Author: sig, Committer: sig, All: in.All})
+		committer := sig
+		if in.CommitterName != "" || in.CommitterEmail != "" {
+			committer = gitrepo.Signature{Name: in.CommitterName, Email: in.CommitterEmail, When: sig.When}
+		}
+		h, err := r.Commit(gitrepo.CommitOptions{Message: in.Message, Author: sig, Committer: committer, All: in.All})
 		if err != nil {
 			return fail(err)
 		}

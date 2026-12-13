@@ -13,6 +13,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/workerlink"
+	"github.com/denn-gubsky/loomcycle/internal/workspace"
 	wsdispatch "github.com/denn-gubsky/loomcycle/internal/workspace/dispatch"
 )
 
@@ -38,6 +39,12 @@ var localWorkspacePassEnv = []string{"LOOMCYCLE_WORKSPACE_CAPACITY", "LOOMCYCLE_
 // backoff, exits when this process does (--parent-pid), and is stopped at
 // shutdown before the socket closes.
 func (b *boot) startLocalWorkspace(d *wsdispatch.Dispatcher, token, tenant, why string) {
+	// The child runs on the host engine, which refuses root; refused there,
+	// it would only be restarted with backoff, so the boot stops here with
+	// the reason.
+	if err := workspace.HostEngineUserError(os.Geteuid()); err != nil {
+		fatal("workspace: refusing to start the local worker", "err", err)
+	}
 	bin, err := os.Executable()
 	if err != nil {
 		fatal("workspace: cannot find this binary to start the local worker", "err", err)

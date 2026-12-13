@@ -142,7 +142,7 @@ const agentDefDescription = `Author, fork, promote, retire, and inspect agent de
 	`produces the DERIVED layer of agent-authored versions. Tools may be NARROWED ` +
 	`on forks but never WIDENED — operator-blessed root is the permanent capability ceiling. ` +
 	`Every other grant is held to what you hold yourself: memory_scopes, sql_scopes, history_scope, ` +
-	`core_blocks, volumes, channels, interruption, evaluation_scopes, crypto_scopes, git_remote, workspace, skills and the *_def_scopes must be within ` +
+	`core_blocks, volumes, channels, interruption, evaluation_scopes, crypto_scopes, restore_scopes, release_scopes, git_remote, workspace, webhooks, skills and the *_def_scopes must be within ` +
 	`your own (a fork may also keep what the forked version has). An unset memory_scopes or sql_scopes takes the ` +
 	`ordinary memory default; any other unset field is judged at its default (the operator's default volume, ` +
 	`the user's history, the question interruption kind, every skill), so set it explicitly when yours is narrower. ` +
@@ -1454,6 +1454,12 @@ func decodeAgentOverlay(overlay json.RawMessage) (mergedDef, error) {
 	if err := config.ValidateCryptoScopes(ov.CryptoScopes); err != nil {
 		return mergedDef{}, fmt.Errorf("AgentDef tool: %w", err)
 	}
+	if err := config.ValidateRestoreScopes(ov.RestoreScopes); err != nil {
+		return mergedDef{}, fmt.Errorf("AgentDef tool: %w", err)
+	}
+	if err := config.ValidateReleaseScopes(ov.ReleaseScopes); err != nil {
+		return mergedDef{}, fmt.Errorf("AgentDef tool: %w", err)
+	}
 	// The tool names and the mode alone; that each tool is granted is judged
 	// on the merged definition (buildDefinition), whose tools a fork may keep.
 	if err := config.ValidateToolModeNames(ov.ToolModes); err != nil {
@@ -1462,7 +1468,13 @@ func decodeAgentOverlay(overlay json.RawMessage) (mergedDef, error) {
 	if err := config.ValidateGitRemote(ov.GitRemote); err != nil {
 		return mergedDef{}, fmt.Errorf("AgentDef tool: %w", err)
 	}
+	if err := config.ValidateSpawn(ov.Spawn); err != nil {
+		return mergedDef{}, fmt.Errorf("AgentDef tool: %w", err)
+	}
 	if err := config.ValidateAgentWorkspace(ov.Workspace); err != nil {
+		return mergedDef{}, fmt.Errorf("AgentDef tool: %w", err)
+	}
+	if err := config.ValidateAgentWebhooks(ov.Webhooks); err != nil {
 		return mergedDef{}, fmt.Errorf("AgentDef tool: %w", err)
 	}
 	// Left as written ("none" or "default") so a fork can tell "say nothing"
@@ -1853,6 +1865,16 @@ type mergedDef struct {
 	// own grant by ceilCrypto, and a fork that does not send it keeps its
 	// parent's.
 	CryptoScopes []string `json:"crypto_scopes,omitempty"`
+	// RestoreScopes is the Document restore grant (config.AgentDef.RestoreScopes,
+	// RFC HW). Authority, not content: excluded from content_sha256, held to the
+	// author's own grant by ceilRestore, and a fork that does not send it keeps
+	// its parent's.
+	RestoreScopes []string `json:"restore_scopes,omitempty"`
+	// ReleaseScopes is the Document release grant (config.AgentDef.ReleaseScopes,
+	// RFC IB). Authority, not content: excluded from content_sha256, held to the
+	// author's own grant by ceilRelease, and a fork that does not send it keeps
+	// its parent's.
+	ReleaseScopes []string `json:"release_scopes,omitempty"`
 	// ToolModes narrows a granted tool to its read operations
 	// (config.AgentDef.ToolModes, RFC GL). Authority, not content: excluded
 	// from content_sha256 like crypto_scopes, so every existing row's hash is
@@ -1871,12 +1893,24 @@ type mergedDef struct {
 	// content_sha256, held to the author's own grant by ceilWorkspace, and a
 	// fork that does not send it keeps its parent's.
 	Workspace *config.AgentWorkspace `json:"workspace,omitempty"`
+	// Webhooks names the outbound webhooks the agent's Webhook tool may call
+	// (config.AgentDef.Webhooks, RFC HX D7). Absent and [] both mean none.
+	// Authority, not content: excluded from content_sha256, held to the
+	// author's own grant by ceilWebhooks, and a fork that does not send it
+	// keeps its parent's.
+	Webhooks []string `json:"webhooks,omitempty"`
 	// StatementMethods is which methods a code-js agent may stamp on the
 	// relations it writes (config.AgentDef.StatementMethods). Absent and []
 	// both mean none. Authority, not content: excluded from content_sha256,
 	// held by ceilStatementMethods, and a fork that does not send it keeps
 	// its parent's.
 	StatementMethods []string `json:"statement_methods,omitempty"`
+	// Spawn is which agents the Agent tool may start
+	// (config.AgentDef.Spawn, RFC HV). A pointer, because unset (any child)
+	// and [] (none) differ; SpawnList writes a nil list as []. Authority, not
+	// content: excluded from content_sha256, and a fork that does not send it
+	// keeps its parent's.
+	Spawn *config.SpawnList `json:"spawn,omitempty"`
 	// The *_def_scopes capability gates (F40) — the substrate-def slice of the
 	// F14 closure. Without these a runtime-authored meta-agent (one that
 	// forks/promotes/schedules other agents) comes back default-deny and can't
@@ -1893,6 +1927,10 @@ type mergedDef struct {
 	// dynamic volumes comes back default-deny on reload. Same exclusion
 	// from content_sha256 (authority, not content).
 	VolumeDefScopes []string `json:"volume_def_scopes,omitempty"`
+	// DesignDefScopes (RFC HM Amendment 4 §A4.9): which stored design systems
+	// of its tenant the agent may write. Authority, not content: excluded from
+	// content_sha256 like the gates above.
+	DesignDefScopes []string `json:"design_def_scopes,omitempty"`
 	// AllowOverrides: false locks the agent's per-run overrides for every
 	// caller (config.AgentDef.AllowOverrides). Authority, not content, so it
 	// is excluded from content_sha256 like the gates above. A fork that does
@@ -2115,6 +2153,12 @@ func (d *mergedDef) applyOverlay(ov mergedDef) {
 	if ov.CryptoScopes != nil {
 		d.CryptoScopes = ov.CryptoScopes
 	}
+	if ov.RestoreScopes != nil {
+		d.RestoreScopes = ov.RestoreScopes
+	}
+	if ov.ReleaseScopes != nil {
+		d.ReleaseScopes = ov.ReleaseScopes
+	}
 	if ov.ToolModes != nil {
 		d.ToolModes = ov.ToolModes
 	}
@@ -2124,8 +2168,14 @@ func (d *mergedDef) applyOverlay(ov mergedDef) {
 	if ov.Workspace != nil {
 		d.Workspace = ov.Workspace.Clone()
 	}
+	if ov.Webhooks != nil {
+		d.Webhooks = ov.Webhooks
+	}
 	if ov.StatementMethods != nil {
 		d.StatementMethods = ov.StatementMethods
+	}
+	if ov.Spawn != nil {
+		d.Spawn = config.CloneSpawn(ov.Spawn)
 	}
 	// Interruption: any non-zero field signals the operator set the block
 	// (Enabled true, or kinds/max_pending supplied). A fork that wants to
@@ -2150,6 +2200,9 @@ func (d *mergedDef) applyOverlay(ov mergedDef) {
 	}
 	if ov.VolumeDefScopes != nil {
 		d.VolumeDefScopes = ov.VolumeDefScopes
+	}
+	if ov.DesignDefScopes != nil {
+		d.DesignDefScopes = ov.DesignDefScopes
 	}
 	if ov.AllowOverrides != nil {
 		v := *ov.AllowOverrides
@@ -2206,19 +2259,24 @@ var unhashedCapabilityTags = []string{
 	"crypto_scopes",
 	"ephemeral_volumes",
 	"git_remote", // RFC FB: the Git tool's network grant is authority, not content
+	"restore_scopes",
+	"release_scopes", // RFC IB: the document release grant is authority, not content
 	"retention",
 	"a2a_agent_def_scopes",
 	"a2a_server_card_def_scopes",
 	"agent_def_scopes",
+	"design_def_scopes", // RFC HM A4 §A4.9: the stored-design write grant is authority, not content
 	"retry_attempts",
 	"run_timeout_seconds",
 	"schedule_def_scopes",
 	"skills",            // the skills: pattern allowlist is authority, not content
+	"spawn",             // RFC HV: which agents the Agent tool may start is authority, not content
 	"statement_methods", // which relation methods a code-js agent may stamp: authority, not content
 	"system_prompt_base",
 	"tool_modes", // RFC GL: a read-only tool grant is authority, not content
 	"volume_def_scopes",
 	"volumes",
+	"webhooks",  // RFC HX D7: the outbound webhook grant is authority, not content
 	"workspace", // RFC GW: the workspace grant is authority, not content
 }
 
@@ -2328,6 +2386,8 @@ func staticToMergedDef(s config.AgentDef) mergedDef {
 		EvaluationScopes: s.EvaluationScopes,
 		Interruption:     s.Interruption,
 		CryptoScopes:     s.CryptoScopes,
+		RestoreScopes:    s.RestoreScopes,
+		ReleaseScopes:    s.ReleaseScopes,
 		// RFC GL: a fork of a static read-only agent stays read-only; without
 		// this copy it came back holding Document and Path whole.
 		ToolModes: s.ToolModes,
@@ -2337,9 +2397,14 @@ func staticToMergedDef(s config.AgentDef) mergedDef {
 		// RFC GW: a fork of a static agent keeps its workspace grant, as it
 		// keeps its Git network grant.
 		Workspace: s.Workspace.Clone(),
+		// RFC HX: a fork of a static agent keeps the outbound webhooks the
+		// operator granted it, as it keeps its workspace grant.
+		Webhooks: s.Webhooks,
 		// A fork of a static code-js agent keeps the methods the operator let
 		// it stamp.
 		StatementMethods: s.StatementMethods,
+		// RFC HV: a fork of a static agent keeps the children it may start.
+		Spawn: config.CloneSpawn(s.Spawn),
 		// F40: a static meta-agent bootstrapped into the substrate keeps its
 		// capability gates, so a fork of it inherits them.
 		AgentDefScopes:         s.AgentDefScopes,
@@ -2347,6 +2412,7 @@ func staticToMergedDef(s config.AgentDef) mergedDef {
 		A2AServerCardDefScopes: s.A2AServerCardDefScopes,
 		A2AAgentDefScopes:      s.A2AAgentDefScopes,
 		VolumeDefScopes:        s.VolumeDefScopes,
+		DesignDefScopes:        s.DesignDefScopes,
 		AllowOverrides:         boolPtrCopy(s.AllowOverrides),
 		EphemeralVolumes:       s.EphemeralVolumes,
 		Retention:              s.Retention,

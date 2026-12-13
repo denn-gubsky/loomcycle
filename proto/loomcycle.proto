@@ -898,6 +898,25 @@ service Loomcycle {
   // (is_error carries tool refusals).
   rpc EgressRouteDef(SubstrateRequest) returns (SubstrateResponse);
 
+  // DesignSystemDef dispatches to RFC HM Amendment 4's stored design systems:
+  // a tenant's own FluidUI designs, versioned like SkillDef (create / fork /
+  // get / list / retire / promote, plus a read-only check). Mirrors POST
+  // /v1/_designsystemdef. TENANT-CONFINED (ScopeTenant): the tool stamps the
+  // caller's authoritative tenant and reads another tenant's version as not
+  // found. Same SubstrateRequest/Response body shape (is_error carries tool
+  // refusals).
+  rpc DesignSystemDef(SubstrateRequest) returns (SubstrateResponse);
+
+  // OutboundWebhookDef dispatches to the RFC HX outbound webhook definitions:
+  // the remote endpoints a tenant's agents may call through the Webhook tool,
+  // owned at tenant or user level. Mirrors POST /v1/_outboundwebhookdef.
+  // TENANT-CONFINED (ScopeTenant): the tool stamps the caller's authoritative
+  // tenant + opaque-404s cross-tenant reads. Versioned: create / fork / get /
+  // list / promote / retire / delete. Not an in-run tool: a definition says
+  // where a stored credential is sent. Same SubstrateRequest/Response body
+  // shape (is_error carries tool refusals).
+  rpc OutboundWebhookDef(SubstrateRequest) returns (SubstrateResponse);
+
   // TeamDef dispatches to the RFC AP team-workflow substrate. Mirrors
   // POST /v1/_teamdef. TENANT-CONFINED (ScopeTenant, like AgentDef/SkillDef):
   // the tool stamps the caller's authoritative tenant + opaque-404s
@@ -1252,6 +1271,12 @@ message RunRequest {
   // agent's. queue_aware on an agent or run pinned to a provider or model is
   // INVALID_ARGUMENT. Mirrors POST /v1/runs `routing`.
   RunRouting routing = 42;
+  // wake_on_child_end (RFC IA): while the interactive run is parked for its
+  // operator, a background child it started with notify that ends starts a
+  // turn of its own; its first event is the children_note, marked wake.
+  // Ignored on a run that is not interactive. Mirrors POST /v1/runs
+  // `wake_on_child_end`.
+  bool wake_on_child_end = 43;
 }
 
 message ContinueRequest {
@@ -1343,6 +1368,8 @@ message ContinueRequest {
   bytes hooks_json = 34;
   // routing — the continuation's own `routing:` block, as on RunRequest.
   RunRouting routing = 35;
+  // wake_on_child_end — as on RunRequest (RFC IA).
+  bool wake_on_child_end = 36;
 }
 
 // RunRouting mirrors config.AgentRouting — a run's own `routing:` block.
@@ -1825,6 +1852,9 @@ message RunInputRequest {
   // untrusted-block, each untrusted-block fenced as one in a run's prompt is.
   // Exclusive with text; an image block is refused (InvalidArgument).
   repeated PromptContentBlock content = 22;
+  // Arm (true) or disarm (false) the wake of the parked interactive run when
+  // a notify child ends (RFC IA); applies from the run's next park.
+  optional bool wake_on_child_end = 23;
 }
 
 // RetuneRunRequest changes a run's settings and delivers no turn. The override
@@ -1860,6 +1890,9 @@ message RetuneRunRequest {
   // empty message turns queue-aware routing off. Read at the run's next call
   // boundary.
   RunRouting routing = 19;
+  // Arm (true) or disarm (false) the wake of the parked interactive run when
+  // a notify child ends (RFC IA); applies from the run's next park.
+  optional bool wake_on_child_end = 20;
 }
 
 message RetuneRunResponse {
@@ -2266,6 +2299,7 @@ message AwaitingChildren {
 message ChildrenNote {
   string text = 1;                    // the note, as the model reads it
   repeated string child_run_ids = 2;  // the background children it reports
+  bool wake = 3;                      // the note ended a park for the operator (RFC IA wake_on_child_end)
 }
 
 // TeamDecision is the type=team_decision payload. Mirrors
@@ -2732,8 +2766,8 @@ message ListChildRunsResponse {
 }
 
 // UsageReportRequest mirrors GET /v1/_usage query params. group_by is a subset
-// of {tenant,user,provider,model,source,purpose,tier,user_tier,agent,class}; an
-// unknown dimension is rejected. from
+// of {tenant,user,provider,model,source,purpose,tier,user_tier,agent,class,
+// function_key}; an unknown dimension is rejected. from
 // / to are RFC3339 (empty = unbounded). tenant is an admin-only focus (ignored
 // for a scoped principal, which is confined to its own tenant).
 message UsageReportRequest {
@@ -2799,6 +2833,10 @@ message UsageAggregate {
   bool other = 21;
   // Summed characters text-to-speech and embedding calls sent.
   int64 input_chars = 22;
+  // The caller's parent_context.function_key on the runs the calls were
+  // charged to (RFC HZ); set only when grouped by it, and empty on the row of
+  // calls with no key.
+  string function_key = 23;
 }
 
 message UsageReportResponse {

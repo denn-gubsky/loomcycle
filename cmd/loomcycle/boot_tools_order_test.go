@@ -21,8 +21,8 @@ var buildToolsStepOrder = []string{
 // order.
 var buildToolsCatalog = []string{
 	"Read", "Write", "Edit", "Grep", "Glob", "NotebookEdit", "HTTP", "WebFetch",
-	"WebSearch", "Skill", "Calc", "Memory", "Recall", "Channel",
-	"AgentDef", "SkillDef", "TeamDef", "VolumeDef", "File", "Git",
+	"WebSearch", "Skill", "Calc", "Webhook", "Memory", "Recall", "Channel",
+	"AgentDef", "SkillDef", "TeamDef", "VolumeDef", "DesignSystemDef", "File", "Git",
 	"Workspace", "Surface", "CredentialDef", "Crypto", "Path", "Document", "History", "Evaluation",
 	"Interruption", "Context", "Identity",
 }
@@ -66,6 +66,18 @@ func TestBuildTools_EgressRouteDefIsNotAnAgentTool(t *testing.T) {
 	for _, tool := range b.allTools {
 		if tool.Name() == "EgressRouteDef" {
 			t.Fatal("EgressRouteDef is in the agent tool catalog; an agent could write its own egress route")
+		}
+	}
+}
+
+// RFC HX D3: an outbound webhook definition says where a stored credential is
+// sent, so it is wired on the operator surfaces only.
+func TestBuildTools_OutboundWebhookDefIsNotAnAgentTool(t *testing.T) {
+	b := &boot{cfg: &config.Config{Conversion: config.ConversionConfig{Mode: config.ConversionInProcess}}, pr: &providerResolver{}, secrets: &secretSink{}}
+	b.buildTools()
+	for _, tool := range b.allTools {
+		if tool.Name() == "OutboundWebhookDef" {
+			t.Fatal("OutboundWebhookDef is in the agent tool catalog; an agent could choose where a credential is sent")
 		}
 	}
 }

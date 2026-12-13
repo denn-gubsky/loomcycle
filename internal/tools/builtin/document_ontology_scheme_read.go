@@ -63,7 +63,7 @@ func (d *Document) readSchemeDoc(ctx context.Context, key sqlmem.ScopeKey, main,
 	if err != nil || problem != "" {
 		return schemeDocRead{problem: problem}, err
 	}
-	res, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE id = ? LIMIT 1`, docID)
+	res, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE documents.deleted_at IS NULL AND id = ? LIMIT 1`, docID)
 	if err != nil {
 		return schemeDocRead{}, err
 	}
@@ -89,7 +89,7 @@ func (d *Document) pagedChunkRows(ctx context.Context, key sqlmem.ScopeKey, docI
 	after := ""
 	for {
 		res, err := d.query(ctx, key, `SELECT id, coalesce(parent_id, ''), coalesce(title, ''), position, coalesce(status, '')
-			FROM chunks WHERE document_id = ? AND id > ? ORDER BY id LIMIT ?`, docID, after, page)
+			FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ? AND id > ? ORDER BY id LIMIT ?`, docID, after, page)
 		if err != nil {
 			return nil, false, err
 		}

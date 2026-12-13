@@ -103,6 +103,14 @@ If an alert listed under "Fixed in code" below is still open after the next
 scan of `main` (CodeQL may not credit the restated guard), dismiss it as a
 false positive with the reason given there.
 
+## Dismiss: CodeQL, added since
+
+Alerts raised after the triage above, in the same form.
+
+| Alert | Rule | Location (at scan) | Dismiss as | Rationale |
+|---|---|---|---|---|
+| 459 | go/request-forgery | internal/webhookout/sender.go:256 | false positive | Calling the URL an OutboundWebhookDef names is the Webhook tool's purpose. The definition is authored outside a run by a tenant operator (never by an agent), is https on the default port, and its host must pass the operator's `outbound_webhooks.hosts` when written and at every attempt. An agent supplies only declared params: a path value fills one segment from a fixed charset (`.` and `..` refused), query values are url.Values-encoded. The dial goes through netguard and no redirect is followed. |
+
 ## Fixed in code (branch `feature-fz-p6c-scanner-triage`)
 
 | Alert(s) | Rule | Change | Commit |

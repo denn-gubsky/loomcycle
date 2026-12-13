@@ -31,7 +31,7 @@ func TestWhoami_CapabilitiesReflectConfig(t *testing.T) {
 	get := func(t *testing.T, srv *Server) (map[string]any, string) {
 		t.Helper()
 		rec := httptest.NewRecorder()
-		srv.Mux().ServeHTTP(rec, httptest.NewRequest("GET", "/v1/_me", nil))
+		srv.Mux().ServeHTTP(rec, newLocalRequest("GET", "/v1/_me", nil))
 		if rec.Code != 200 {
 			t.Fatalf("GET /v1/_me = %d, want 200; body=%s", rec.Code, rec.Body.String())
 		}

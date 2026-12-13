@@ -68,7 +68,7 @@ func principalCtx(tenant, subject string, scopes ...string) context.Context {
 // (nil = open mode) and decodes a 200 body.
 func getRun(t *testing.T, mux http.Handler, ctx context.Context, runID string) (int, agentResponse) {
 	t.Helper()
-	req := httptest.NewRequest(http.MethodGet, "/v1/runs/"+runID, nil)
+	req := newLocalRequest(http.MethodGet, "/v1/runs/"+runID, nil)
 	if ctx != nil {
 		req = req.WithContext(ctx)
 	}
@@ -131,7 +131,7 @@ func TestGetRun_TwoWalksOfOneTeamEachReadByTheirOwnRunID(t *testing.T) {
 		t.Errorf("second walk read as (run %q, status %q, live %v), want (%q, running, true)", b.RunID, b.Status, b.Live, second)
 	}
 
-	req := httptest.NewRequest(http.MethodGet, "/v1/agents/"+teamWalkAgentPrefix+"triage", nil)
+	req := newLocalRequest(http.MethodGet, "/v1/agents/"+teamWalkAgentPrefix+"triage", nil)
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest {
@@ -178,7 +178,7 @@ func TestGetRun_UnknownIDIs404AndAMalformedOneIs400(t *testing.T) {
 	}
 	// The 404 body is JSON a client can decode for its code.
 	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/runs/r_nope", nil))
+	mux.ServeHTTP(rec, newLocalRequest(http.MethodGet, "/v1/runs/r_nope", nil))
 	var body struct{ Code, Error string }
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body.Code != "unknown_run_id" {
 		t.Errorf("404 body %s = (%+v, %v), want JSON with code unknown_run_id", rec.Body, body, err)

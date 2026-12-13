@@ -98,6 +98,7 @@ func channelsSection() schemaPlan {
 			period       TEXT    NOT NULL DEFAULT '',
 			hold         INTEGER NOT NULL DEFAULT 0,
 			hooks        TEXT,
+			webhooks     TEXT,
 			created_at   INTEGER NOT NULL,
 			tenant_id    TEXT    NOT NULL DEFAULT '',
 			PRIMARY KEY (tenant_id, name)

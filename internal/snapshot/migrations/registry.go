@@ -40,6 +40,8 @@ const (
 	SectionAgentDefActive         = "agent_def_active"
 	SectionSkillDefs              = "skill_defs"
 	SectionSkillDefActive         = "skill_def_active"
+	SectionDesignSystemDefs       = "design_system_defs"
+	SectionDesignSystemDefActive  = "design_system_def_active"
 	SectionTeamDefs               = "team_defs"
 	SectionTeamDefActive          = "team_def_active"
 	SectionHookDefs               = "hook_defs"
@@ -71,6 +73,10 @@ const (
 	SectionSqlMem                 = "sqlmem"
 	SectionDirents                = "dirents"
 	SectionCaptureFindings        = "capture_findings"
+
+	// RFC HX: outbound webhooks agents call, tenant- and user-level.
+	SectionOutboundWebhookDefs      = "outbound_webhook_defs"
+	SectionOutboundWebhookDefActive = "outbound_webhook_def_active"
 )
 
 // Migrator transforms a section's raw JSON bytes from one version
@@ -131,6 +137,8 @@ var registry = map[string]map[string]Migrator{
 	SectionAgentDefActive:         {"1.0": identityMigrator},
 	SectionSkillDefs:              {"1.0": identityMigrator},
 	SectionSkillDefActive:         {"1.0": identityMigrator},
+	SectionDesignSystemDefs:       {"1.0": identityMigrator},
+	SectionDesignSystemDefActive:  {"1.0": identityMigrator},
 	SectionTeamDefs:               {"1.0": identityMigrator},
 	SectionTeamDefActive:          {"1.0": identityMigrator},
 	SectionHookDefs:               {"1.0": identityMigrator},
@@ -162,6 +170,10 @@ var registry = map[string]map[string]Migrator{
 	SectionSqlMem:                 {"1.0": identityMigrator},
 	SectionDirents:                {"1.0": identityMigrator},
 	SectionCaptureFindings:        {"1.0": identityMigrator},
+
+	// RFC HX outbound webhooks.
+	SectionOutboundWebhookDefs:      {"1.0": identityMigrator},
+	SectionOutboundWebhookDefActive: {"1.0": identityMigrator},
 }
 
 // KnownSection reports whether this reader understands the named envelope

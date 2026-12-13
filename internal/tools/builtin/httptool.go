@@ -20,6 +20,7 @@ import (
 
 	"golang.org/x/text/transform"
 
+	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/netguard"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/inbox"
@@ -83,6 +84,11 @@ type HTTP struct {
 	// the other way round: it matches resolved addresses, whatever the
 	// URL's hostname.
 	PrivateHostAllowlist []string
+	// UserAgent is sent on every request this backend makes (HTTP, WebFetch,
+	// File's transfers, WebFetch's assets) that does not carry its own: the
+	// HTTP tool's caller may name one, WebFetch's model cannot. Boot sets it
+	// from config.Env.ToolUserAgent; empty = config.DefaultToolUserAgent("").
+	UserAgent string
 }
 
 func (h *HTTP) Name() string { return "HTTP" }
@@ -254,9 +260,9 @@ func (h *HTTP) do(ctx context.Context, method, rawURL string, headers map[string
 
 	client := &http.Client{
 		Timeout: timeout,
-		Transport: &http.Transport{
+		Transport: h.withUserAgent(&http.Transport{
 			DialContext: h.dialContext,
-		},
+		}),
 		// Re-validate the destination on each redirect hop. Without
 		// this, an allowlisted host could 302 to an internal URL and
 		// the second TCP connect would happen to a non-allowlisted
@@ -429,6 +435,33 @@ func responseTruncatedMarker(maxResp int64, atCeiling bool) string {
 		return fmt.Sprintf("\n[truncated at %d bytes; ceiling]", maxResp)
 	}
 	return fmt.Sprintf("\n[truncated at %d bytes]", maxResp)
+}
+
+// withUserAgent wraps a transport of this backend so that a request carrying
+// no User-Agent goes out with h.UserAgent. It sits on the transport, not on
+// each request, so redirect hops and every caller of the backend (HTTP,
+// WebFetch, File's transfers, WebFetch's assets) get it alike.
+func (h *HTTP) withUserAgent(base http.RoundTripper) http.RoundTripper {
+	ua := h.UserAgent
+	if ua == "" {
+		ua = config.DefaultToolUserAgent("")
+	}
+	return userAgentTransport{base: base, ua: ua}
+}
+
+type userAgentTransport struct {
+	base http.RoundTripper
+	ua   string
+}
+
+func (t userAgentTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.Header.Get("User-Agent") != "" {
+		return t.base.RoundTrip(r)
+	}
+	// A RoundTripper must not modify the request it is given.
+	r = r.Clone(r.Context())
+	r.Header.Set("User-Agent", t.ua)
+	return t.base.RoundTrip(r)
 }
 
 // dialContext is the connection-level SSRF guard. By the time we reach

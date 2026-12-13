@@ -164,4 +164,28 @@ export const knowledgeDocuments = {
   "knowledge.subjectPrincipal.binding": "Binding…",
   "knowledge.subjectPrincipal.confirmClear":
     "Clear this subject's binding to {user}? Erasing that user will no longer find this subject.",
+
+  // DeletedDocumentsView: the "Recently deleted" page (RFC HW).
+  "knowledge.deleted.title": "Recently deleted",
+  "knowledge.deleted.back": "Back to documents",
+  "knowledge.deleted.link": "Recently deleted",
+  "knowledge.deleted.help":
+    "A deleted document or section stays here for {days} days and can be restored; then it is removed for good. Until then it holds {held} of this scope's space.",
+  "knowledge.deleted.helpLoading": "What this scope's deletes still keep, until they are removed for good.",
+  "knowledge.deleted.scope": "Scope",
+  "knowledge.deleted.scopeUser": "My documents",
+  "knowledge.deleted.scopeTenant": "Tenant documents",
+  "knowledge.deleted.empty": "Nothing deleted is waiting here.",
+  "knowledge.deleted.colWhat": "Deleted",
+  "knowledge.deleted.colDeleted": "When and by whom",
+  "knowledge.deleted.colLeft": "Removed in",
+  "knowledge.deleted.colHeld": "Space held",
+  "knowledge.deleted.chunkOf": "A section of document {document}",
+  "knowledge.deleted.daysLeft": { one: "{count} day", other: "{count} days" },
+  "knowledge.deleted.chunks": { one: "{count} section", other: "{count} sections" },
+  "knowledge.deleted.restore": "Restore",
+  "knowledge.deleted.underNewPath": "Restore under a new name…",
+  "knowledge.deleted.restoreAs": "Restore here",
+  "knowledge.deleted.newPathPlaceholder": "/new/path",
+  "knowledge.deleted.truncated": "More deletions than shown; the newest are listed first.",
 } as const satisfies Catalog;

@@ -70,6 +70,9 @@
 #
 # The operator overlay can override any field by re-declaring the key (last layer
 # wins per field). It cannot WIDEN tools (the AgentDef ceiling is unchanged).
+#
+# SPAWN REACH. Each agent here sets `spawn: [chat/*]` (RFC HV): its Agent tool
+# starts only the chat agents; re-declare `spawn` in an overlay to widen it.
 
 agents:
   chat/medium:
@@ -80,6 +83,7 @@ agents:
     # Pinning a value would only IMPOSE a per-reply cap, not add headroom.
     unbounded_iterations: true              # interactive chat parks at end_turn
     tools: [Read, Write, Edit, Grep, Glob, WebSearch, WebFetch, HTTP, Workspace, Channel, File, Document, Memory, Path, Skill, SkillDef, Agent, Interruption, History]
+    spawn: [chat/*]                         # RFC HV: Agent starts only the chat agents
     # Commands run in a workspace (RFC GW).
     # A chat may show the user a page it serves (RFC GW D22); the operator's
     # workspace.expose.enabled still gates it (off by default). No share,
@@ -98,6 +102,14 @@ agents:
     # interactive operator agent having a queryable per-user database is plausibly
     # wanted; drop it if you would rather chat could not run raw SQL.
     sql_scopes: [user, tenant]
+    # No deletes (F-6): a page this agent reads can ask it to delete, and a
+    # deleted document, Memory key or SQL table cannot be brought back. In
+    # no_delete mode Document delete_document / delete_chunk / move_documents
+    # with dangling: drop, Memory delete and a sql_exec DROP / ALTER / TRUNCATE
+    # are refused before the tool runs; writes and edits still run (an edited
+    # chunk keeps its revisions). Sticky down the spawn tree. To let a chat
+    # agent delete, set `tool_modes: null` on it in an operator overlay.
+    tool_modes: {Document: no_delete, Memory: no_delete}
     sampling:
       temperature: 0.7
     context:
@@ -217,6 +229,7 @@ agents:
     # max_tokens OMITTED — each provider applies its own default.
     unbounded_iterations: true
     tools: [Read, Write, Edit, Grep, Glob, WebSearch, WebFetch, HTTP, Workspace, Channel, File, Document, Memory, Path, Skill, SkillDef, Agent, Interruption, History]
+    spawn: [chat/*]                         # RFC HV: Agent starts only the chat agents
     # Commands run in a workspace (RFC GW).
     # A chat may show the user a page it serves (RFC GW D22); the operator's
     # workspace.expose.enabled still gates it (off by default). No share,
@@ -230,6 +243,7 @@ agents:
     workspace: {ops: [read, write, exec], open: true, expose: true, link: true}
     memory_scopes: [user, tenant]
     sql_scopes: [user, tenant]
+    tool_modes: {Document: no_delete, Memory: no_delete}   # no deletes, see chat/medium
     sampling:
       temperature: 0.7
     context:
@@ -362,6 +376,7 @@ agents:
     # (set the window via LOOMCYCLE_OLLAMA_LOCAL_NUM_CTX, e.g. 131072 for 128K).
     unbounded_iterations: true
     tools: [Read, Write, Edit, Grep, Glob, WebSearch, WebFetch, HTTP, Workspace, Channel, File, Document, Memory, Path, Skill, SkillDef, Agent, Interruption, History]
+    spawn: [chat/*]                         # RFC HV: Agent starts only the chat agents
     # Commands run in a workspace (RFC GW).
     # A chat may show the user a page it serves (RFC GW D22); the operator's
     # workspace.expose.enabled still gates it (off by default). No share,
@@ -375,6 +390,7 @@ agents:
     workspace: {ops: [read, write, exec], open: true, expose: true, link: true}
     memory_scopes: [user, tenant]
     sql_scopes: [user, tenant]
+    tool_modes: {Document: no_delete, Memory: no_delete}   # no deletes, see chat/medium
     sampling:
       temperature: 0.7
     context:

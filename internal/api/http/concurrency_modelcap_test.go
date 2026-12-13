@@ -71,7 +71,7 @@ func TestConcurrencyStats_ReportsCallsHeldBackByTheirModelCap(t *testing.T) {
 	}
 
 	rec = httptest.NewRecorder()
-	srv.handleMetricsProm(rec, httptest.NewRequest("GET", "/metrics", nil))
+	srv.handleMetricsProm(rec, newLocalRequest("GET", "/metrics", nil))
 	if want := `loomcycle_provider_lane_queue_depth_blocked_on_model{kind="chat",provider="P"} 1`; !strings.Contains(rec.Body.String(), want) {
 		t.Errorf("metrics missing %q; body:\n%s", want, rec.Body.String())
 	}

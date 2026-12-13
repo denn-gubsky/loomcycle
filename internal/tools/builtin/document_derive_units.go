@@ -131,7 +131,7 @@ func (d *Document) DeriveUnits(ctx context.Context, scope string, gen memrank.Un
 	// the last id seen. (Not "id >= last+NUL": Postgres rejects a NUL in text.)
 	op, docCursor := ">=", afterDoc
 	for {
-		res, err := d.query(ctx, key, `SELECT id, title, root_chunk_id FROM documents WHERE id `+op+` ? ORDER BY id LIMIT ?`,
+		res, err := d.query(ctx, key, `SELECT id, title, root_chunk_id FROM documents WHERE documents.deleted_at IS NULL AND id `+op+` ? ORDER BY id LIMIT ?`,
 			docCursor, deriveDocPage)
 		if err != nil {
 			return rep, err
@@ -178,7 +178,7 @@ func (d *Document) deriveDocument(ctx context.Context, key sqlmem.ScopeKey, msco
 		}
 		return true, nil
 	}
-	res, err := d.query(ctx, key, `SELECT id, title, type, revision FROM chunks WHERE document_id = ? AND id > ? ORDER BY id`, docID, fromChunk)
+	res, err := d.query(ctx, key, `SELECT id, title, type, revision FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ? AND id > ? ORDER BY id`, docID, fromChunk)
 	if err != nil {
 		return false, err
 	}
@@ -352,7 +352,7 @@ func (d *Document) unitsRefusedFor(ctx context.Context, key sqlmem.ScopeKey, doc
 			return "it is named in a memory tree (/facts, /memory)", p
 		}
 	}
-	res, err := d.query(ctx, key, `SELECT 1 FROM chunk_memory_meta m JOIN chunks c ON c.id = m.chunk_id WHERE c.document_id = ? LIMIT 1`, docID)
+	res, err := d.query(ctx, key, `SELECT 1 FROM chunk_memory_meta m JOIN chunks c ON c.deleted_at IS NULL AND c.id = m.chunk_id WHERE c.document_id = ? LIMIT 1`, docID)
 	if err != nil {
 		// Unknowable is refused: the rule protects against a recursion, and a pass
 		// that cannot tell must not risk one.

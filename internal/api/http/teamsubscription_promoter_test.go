@@ -123,6 +123,18 @@ func (h *promoterHarness) promote(run tools.RunIdentityValue, principal *auth.Pr
 	h.teamCall(run, principal, `{"op":"promote","def_id":"`+defID+`"}`)
 }
 
+// promoteAsOperator promotes defID on the operator's own off-run plane, as
+// the HTTP route stamps an admin: a pointer with no recorded holder is the
+// operator's to promote again (RFC HP D1 and its 2026-12-10 addendum).
+func (h *promoterHarness) promoteAsOperator(run tools.RunIdentityValue, principal auth.Principal, defID string) {
+	h.t.Helper()
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), run)
+	ctx = tools.WithCallerTier(auth.WithPrincipal(ctx, principal), tools.TierOperatorPlane)
+	if res, err := h.srv.TeamDef(ctx, json.RawMessage(`{"op":"promote","def_id":"`+defID+`"}`)); err != nil || res.IsError {
+		h.t.Fatalf("promote %s as the operator: %v %s", defID, err, res.Text)
+	}
+}
+
 // walkOnce puts one message on the source, runs one sweep, and returns the
 // identities and operator-key permission the walk's member ran under.
 func (h *promoterHarness) walkOnce() ([]tools.RunIdentityValue, bool) {
@@ -234,7 +246,7 @@ func TestTeamSubscription_UncapturedPromoterWalksConfinedAndWarnsOnce(t *testing
 	}
 
 	admin := auth.Principal{Subject: "root", Scopes: []string{auth.ScopeAdmin}}
-	h.promote(tools.RunIdentityValue{AgentID: "a_root", TenantID: "acme"}, &admin, defID)
+	h.promoteAsOperator(tools.RunIdentityValue{AgentID: "a_root", TenantID: "acme"}, admin, defID)
 	seen, allowed := h.walkOnce()
 	assertWalkUnconfined(t, "re-promoted walk", seen, allowed)
 }

@@ -107,13 +107,6 @@ type CloseChildRunner func(ctx context.Context, childRunID string) (err error)
 // dev runs where every agent shares the default.
 type MaxConcurrentChildrenLookup func(ctx context.Context, callingAgentName string) int
 
-// MaxAgentDepth caps recursion: a top-level run is depth 0, the agents
-// it spawns are depth 1, etc. The cap is a safety rail against runaway
-// self-spawning prompt loops; cv-batch-adapter spawning cv-adapter is
-// depth 1 today. Hardcoded for v0.4.0; lifted to config in a later
-// release if a real workflow demands deeper.
-const MaxAgentDepth = 3
-
 // DefaultMaxConcurrentChildren caps how many sub-agents Agent.parallel_spawn
 // will spin up concurrently for one call when the calling agent has
 // no explicit `max_concurrent_children` yaml override. Four is a
@@ -225,6 +218,12 @@ type AgentTool struct {
 	// admit theirs here; the server admits resident children at open. nil =
 	// no limit.
 	LiveChildren *tools.LiveChildren
+
+	// MaxDepth returns the operator's sub-agent depth limit
+	// (LOOMCYCLE_MAX_AGENT_DEPTH): a run at this depth starts no child. Read
+	// on each call, as LiveChildren's limit is. nil or a value below 1 =
+	// config.MaxAgentDepthDefault. Set by the HTTP server.
+	MaxDepth func() int
 
 	// PollWaitCapMs bounds how long one poll with wait "any" or "all" may
 	// block. 0 = DefaultPollWaitCapMs.
@@ -342,6 +341,129 @@ func ChildCappedMessage(name string, limit int, runID string) string {
 		msg += fmt.Sprintf(" (run %s)", runID)
 	}
 	return msg
+}
+
+// ChildStatusMaxTokens is the stop reason of a child whose answer the provider
+// cut at the model's output limit (max_tokens), and its status on a poll row
+// (whose state is cancelled). A parallel_spawn row has no state, so its
+// status is cancelled and the stop reason is named in its error.
+const ChildStatusMaxTokens = "max_tokens"
+
+// ChildCutError is a child run whose answer the provider cut at the model's
+// output limit. Its run is recorded completed with stop reason max_tokens, but
+// its answer is incomplete or empty, so its parent is told it was cancelled —
+// never handed the cut answer as a result — with what it wrote before the cut
+// kept beside the error (Output, under the sub-agent header, and State).
+//
+// The same holds for the other stops that end a model's answer unfinished
+// (UnfinishedStop): StopReason then names it, and "" means max_tokens.
+type ChildCutError struct {
+	Name       string
+	RunID      string
+	StopReason string
+	Output     string
+	State      map[string]any
+}
+
+func (e *ChildCutError) Error() string { return ChildStopMessage(e.Name, e.RunID, e.Reason()) }
+
+// Reason is the stop reason the child ended on.
+func (e *ChildCutError) Reason() string {
+	if e.StopReason == "" {
+		return ChildStatusMaxTokens
+	}
+	return e.StopReason
+}
+
+// UnfinishedStop reports whether a run that ended without an error on
+// stopReason ended with its answer unfinished: cut at the output limit, or
+// stopped by the provider (a refusal, a full context window, a content
+// filter, or one of Gemini's finish reasons other than a natural stop). Its
+// parent is told it was cancelled. Any other stop — a normal end, or a value
+// a driver passes through unmapped — is left as it was.
+func UnfinishedStop(stopReason string) bool {
+	_, _, ok := unfinishedStop(stopReason)
+	return ok
+}
+
+// unfinishedStop is what the parent is told of each UnfinishedStop: why the
+// answer ended, and what to do about it. The Gemini names are the driver's
+// lower-cased finishReason values (providers/gemini mapStopReason).
+func unfinishedStop(stopReason string) (why, hint string, ok bool) {
+	switch stopReason {
+	case ChildStatusMaxTokens:
+		return "its answer was cut at the model's output limit", "Ask it for a shorter answer, split the task into parts, or give it to an agent with a larger max_tokens", true
+	case "refusal":
+		return "the model refused to answer", "Rephrase the task, or give it to another agent", true
+	case "model_context_window_exceeded":
+		return "its context window was full", "Give it a smaller task or less input, or an agent with compaction on", true
+	case "content_filter":
+		return "the provider's content filter stopped its answer", "Rephrase the task, or give it to another agent", true
+	case "safety":
+		return "the provider's safety filter stopped its answer", "Rephrase the task, or give it to another agent", true
+	case "blocklist":
+		return "the provider stopped its answer on a blocked term", "Rephrase the task, or give it to another agent", true
+	case "prohibited_content":
+		return "the provider stopped its answer as prohibited content", "Rephrase the task, or give it to another agent", true
+	case "spii":
+		return "the provider stopped its answer as sensitive personal data", "Leave personal data out of the task, or give it to another agent", true
+	case "image_safety":
+		return "the provider's safety filter stopped its image", "Rephrase the task, or give it to another agent", true
+	case "image_prohibited_content":
+		return "the provider stopped its image as prohibited content", "Rephrase the task, or give it to another agent", true
+	case "escalation":
+		return "the provider filtered the request by an escalation rule", "Rephrase the task, or give it to another agent", true
+	case "pup_limited_disabled":
+		return "the provider account is limited for policy violations", "Tell an operator; retrying will not help", true
+	case "recitation":
+		return "the provider stopped its answer as recited material", "Ask for an answer in its own words", true
+	case "image_recitation":
+		return "the provider stopped its image as recited material", "Ask for different output", true
+	case "language":
+		return "the provider stopped its answer for an unsupported language", "Ask for the answer in a supported language", true
+	case "malformed_function_call":
+		return "the model made a malformed tool call", "Retry, simplify the task, or give it to another agent", true
+	case "unexpected_tool_call":
+		return "the model called a tool it was not given", "Retry, or give it to another agent", true
+	case "too_many_tool_calls":
+		return "the model called too many tools in a row", "Simplify the task, or split it into parts", true
+	case "missing_thought_signature":
+		return "the provider refused the request for a missing thought signature", "Retry; if it repeats, tell an operator", true
+	case "malformed_response":
+		return "the provider returned a malformed response", "Retry, or give it to another agent", true
+	case "other":
+		return "the provider stopped its answer for an unstated reason", "Retry, or give it to another agent", true
+	case "image_other":
+		return "the provider stopped its image for an unstated reason", "Retry, or give it to another agent", true
+	case "no_image":
+		return "the model produced no image where one was expected", "Retry, or give it to another agent", true
+	}
+	return "", "", false
+}
+
+// ChildCutMessage is what the caller is told about a child whose answer was
+// cut at the output limit. It names the stop reason, so a model can tell the
+// cut from a cancel by its parent or an operator.
+func ChildCutMessage(name, runID string) string {
+	return ChildStopMessage(name, runID, ChildStatusMaxTokens)
+}
+
+// ChildStopMessage is what the caller is told about a child that ended on an
+// UnfinishedStop, naming that stop reason and what to do about it.
+func ChildStopMessage(name, runID, stopReason string) string {
+	why, hint, ok := unfinishedStop(stopReason)
+	if !ok {
+		why, hint = "the provider stopped its answer", "Retry, or give it to another agent"
+	}
+	msg := fmt.Sprintf("sub-agent %q was cancelled: %s (stop_reason=%s), so its answer is incomplete or empty", name, why, stopReason)
+	if stopReason == ChildStatusMaxTokens {
+		// Worded as #3457 shipped it.
+		msg = fmt.Sprintf("sub-agent %q was cancelled: %s (stop_reason=%s), so it is incomplete or empty", name, why, stopReason)
+	}
+	if runID != "" {
+		msg += fmt.Sprintf(" (run %s)", runID)
+	}
+	return msg + ". " + hint
 }
 
 // admitChildren reserves n of the calling run's live children, or says why
@@ -786,7 +908,7 @@ const agentInputSchema = `{
   "properties": {
     "op": {"type": "string", "enum": ["spawn","parallel_spawn","open","send","poll","cancel","close"], "description": "Which operation (default spawn). spawn: run one sub-agent and return its final text (or, with mode poll, its child_run_id at once). parallel_spawn: run several at once and return a per-child envelope (or, with mode poll, their child_run_ids at once). open: start a RESIDENT sub-agent you steer over several turns (returns child_run_id). send: give a resident child its next instruction. poll: read your background children's states and results (child_run_ids, batch_id, or none = every child you have not read yet), or check on one resident child (child_run_id). cancel: end background children (child_run_ids), or stop a resident child's current turn (child_run_id; it stays alive). close: shut a resident child down and free its resources — always close what you open."},
     "mode": {"type": "string", "enum": ["wait","poll"], "description": "spawn / parallel_spawn (optional). wait (default): return when the children finish. poll: return at once with the child_run_id(s); the children run in the background while you keep working, you are told when they finish, and you read their results with op=poll. Your run does not end while one is still running: ending your turn waits for all of them, then you get one more turn."},
-    "notify": {"type": "boolean", "description": "spawn / parallel_spawn with mode poll (optional, default true): add a short note to your next turn when a child finishes. false = no note; you poll."},
+    "notify": {"type": "boolean", "description": "spawn / parallel_spawn with mode poll (optional, default true): add a short note to your next turn when a child finishes. false = no note; you poll. In a run started with wake_on_child_end that is parked for its operator, a notify child's end starts that turn at once."},
     "on_parent_end": {"type": "string", "enum": ["wait","cancel"], "description": "spawn / parallel_spawn with mode poll (optional). wait (default): ending your turn waits for these children. cancel: they are cancelled when you end your turn."},
     "child_run_ids": {"type": "array", "items": {"type": "string"}, "description": "poll / cancel: children of this run, by the child_run_id spawn, parallel_spawn or open returned. poll: omit (and omit batch_id) to get every background child whose result you have not read yet."},
     "batch_id": {"type": "string", "description": "poll: every child of one mode poll parallel_spawn, by the batch_id it returned."},
@@ -826,6 +948,7 @@ const agentInputSchema = `{
 
 const agentDescription = `Spawn or drive named sub-agents, each with its own tool allowlist (your tool set does not transfer). ` +
 	`Stateless ops: 'spawn' (default; one child, return its final text) and 'parallel_spawn' (N children concurrently, JSON envelope with per-child ok/output/error and the child's run_id) — best when you describe the whole task up front. ` +
+	`A child whose answer was cut at the model's output limit, or that the provider stopped on refusal, model_context_window_exceeded, content_filter or a Gemini finish reason such as safety, is reported cancelled with its stop_reason and what it wrote, never as a finished answer. ` +
 	`With mode "poll" both return child_run_ids at once and the children work in the background while you continue; 'poll' reads their results (wait "any"/"all" to block for them) and 'cancel' with child_run_ids ends them. You are told when one finishes, and your run waits for any still running when you end your turn. ` +
 	`Resident ops (stateful): 'open' starts a persistent sub-agent and returns a child_run_id with its first turn's output; 'send' gives it the next instruction and returns that turn's output (on both, optional timeout_ms bounds the wait — a long turn returns state "running" + partial output); 'poll' checks a running child without new input; 'cancel' stops a child's current turn (it stays alive); 'close' shuts it down. Use these when the child must keep state between steps — a warm sandbox container, a REPL, a multi-turn analysis — instead of re-spawning and re-threading state by hand. Close what you open. ` +
 	`See Context.help(topic="fan-out-patterns") for spawn vs parallel_spawn vs Channel.publish, and Context.help(topic="resident-sub-agents") for the open/send/close lifecycle.`
@@ -841,9 +964,16 @@ func (a *AgentTool) runName(ctx context.Context, name string) (string, error) {
 // Name implements tools.Tool.
 func (a *AgentTool) Name() string { return "Agent" }
 
-// UsageHint implements tools.HintedTool — surfaced by Context op=guide.
+// UsageHint implements tools.HintedTool — surfaced by Context op=guide. It
+// states what RunPolicy.Inherit does: a child runs on its own definition's
+// grants, which may be wider than the caller's, and takes only a few fields
+// from the caller as a narrowing. The only bound on which agent a run may
+// spawn is an access rule (`spawn agent:<name>`), see SECURITY.md.
 func (a *AgentTool) UsageHint() string {
-	return "Spawn only REGISTERED agent names; use op=parallel_spawn for a fan-out. A sub-agent can never widen your own tool ceiling."
+	return "Spawn only REGISTERED agent names; use op=parallel_spawn for a fan-out. " +
+		"A sub-agent runs with its own definition's tools, memory, skills and definition rights, which may be wider than yours. " +
+		"It takes from you, as a narrowing, only your host list, crypto scopes, git remote, workspace, tool modes, fan-out limit and access rules, " +
+		"and your volumes when you have any."
 }
 
 // Description implements tools.Tool.
@@ -928,10 +1058,10 @@ func (a *AgentTool) executeSpawn(ctx context.Context, in agentInput) (tools.Resu
 		return errValidation(err.Error(), ""), nil
 	}
 	in.Name = name
-	if AgentDepth(ctx) >= MaxAgentDepth {
+	if limit := a.depthLimit(); AgentDepth(ctx) >= limit {
 		return errBusiness(fmt.Sprintf(
 			"max sub-agent recursion depth (%d) reached at agent %q; refusing to spawn deeper",
-			MaxAgentDepth, in.Name,
+			limit, in.Name,
 		), "Do this work in the current agent instead of spawning another level."), nil
 	}
 	var bg *tools.Background
@@ -979,11 +1109,17 @@ func (a *AgentTool) executeSpawn(ctx context.Context, in agentInput) (tools.Resu
 	// A child that stopped at its iteration limit is an error, with its last
 	// answer after the message, under the same bound as a result.
 	var capped *ChildCappedError
+	var cut *ChildCutError
 	if errors.As(err, &capped) {
 		output, state, err = capped.Output, capped.State, nil
+	} else if errors.As(err, &cut) {
+		output, state, err = cut.Output, cut.State, nil
 	}
 	if err != nil {
 		return errFrom(err.Error(), err), nil
+	}
+	if cut != nil && strings.TrimSpace(bareAnswer(output)) == "" && len(state) == 0 {
+		return errBusiness(cut.Error()+". It wrote no answer before the cut.", ""), nil
 	}
 	if output == "" && len(state) == 0 && capped == nil {
 		return tools.Result{Text: fmt.Sprintf("(sub-agent %q completed with no final text)", in.Name)}, nil
@@ -1012,6 +1148,9 @@ func (a *AgentTool) executeSpawn(ctx context.Context, in agentInput) (tools.Resu
 		return errBusiness(capped.Error()+". Its last answer:\n\n"+withSubAgentState(output, state)+omitted,
 			"Use its answer if it is enough; otherwise split the task into smaller ones, or give it to an agent with a higher iteration limit."), nil
 	}
+	if cut != nil {
+		return errBusiness(cut.Error()+". What it wrote before the cut:\n\n"+withSubAgentState(output, state)+omitted, ""), nil
+	}
 	return tools.Result{Text: withSubAgentState(output, state) + omitted}, nil
 }
 
@@ -1039,7 +1178,7 @@ func withSubAgentState(text string, state map[string]any) string {
 // Concurrency is bounded by min(per-agent max_concurrent_children,
 // len(spawns)) — a semaphore-shaped channel rate-limits goroutine
 // admission. Depth is guarded once for the entire call: the parent's
-// current depth must be < MaxAgentDepth (so children dispatch at
+// current depth must be below the depth limit (so children dispatch at
 // depth+1, identical to the single-spawn path).
 //
 // Result text is a deterministic-ordering JSON envelope:
@@ -1121,10 +1260,10 @@ func (a *AgentTool) executeParallelSpawn(ctx context.Context, in agentInput) (to
 	}
 	// Depth guard fires once for the whole call. Each child
 	// dispatches at depth+1 (same as single-spawn).
-	if AgentDepth(ctx) >= MaxAgentDepth {
+	if limit := a.depthLimit(); AgentDepth(ctx) >= limit {
 		return errBusiness(fmt.Sprintf(
 			"max sub-agent recursion depth (%d) reached; refusing to parallel_spawn at depth %d",
-			MaxAgentDepth, AgentDepth(ctx),
+			limit, AgentDepth(ctx),
 		), "Do this work in the current agent instead of spawning another level."), nil
 	}
 	var bg *tools.Background
@@ -1244,6 +1383,8 @@ func (a *AgentTool) executeParallelSpawn(ctx context.Context, in agentInput) (to
 				r = ParallelSpawnResult{Index: i, Agent: sp.Name, Ok: false, Error: ChildTimedOutMessage(sp.Name, sp.TimeoutMs, childRunID), RunID: childRunID, Status: "timeout"}
 			} else if capped := (*ChildCappedError)(nil); errors.As(err, &capped) {
 				r = ParallelSpawnResult{Index: i, Agent: sp.Name, Ok: false, Error: capped.Error(), Output: capped.Output, State: capped.State, RunID: childRunID, Status: ChildStatusMaxIterations}
+			} else if cut := (*ChildCutError)(nil); errors.As(err, &cut) {
+				r = ParallelSpawnResult{Index: i, Agent: sp.Name, Ok: false, Error: cut.Error(), Output: cut.Output, State: cut.State, RunID: childRunID, Status: tools.ChildCancelled}
 			} else if err != nil {
 				r = ParallelSpawnResult{Index: i, Agent: sp.Name, Ok: false, Error: err.Error(), RunID: childRunID}
 			} else {
@@ -1415,6 +1556,18 @@ func residentCappedResult(c *ChildCappedError) tools.Result {
 	return errBusiness(msg, "The child has ended and takes no more sends. Use its answer if it is enough; otherwise open a new one with a smaller step, or use an agent with a higher iteration limit.")
 }
 
+// residentCutResult is what a resident op returns when the child's turn
+// ended because the provider cut its answer at the output limit: an error,
+// as spawn's is, with what the turn wrote after the message. Unlike a capped
+// child, it is still open for its next send.
+func residentCutResult(c *ChildCutError) tools.Result {
+	msg := c.Error() + ". It wrote no answer before the cut."
+	if strings.TrimSpace(c.Output) != "" {
+		msg = c.Error() + ". What its turn wrote before the cut:\n\n" + c.Output
+	}
+	return errBusiness(msg, "The child is still open: send it a shorter instruction, or close it.")
+}
+
 // residentResult marshals the resident-child envelope.
 func residentResult(childRunID, state, output string) (tools.Result, error) {
 	body, err := json.Marshal(residentChildResult{ChildRunID: childRunID, State: state, Output: output})
@@ -1461,9 +1614,9 @@ func (a *AgentTool) executeOpen(ctx context.Context, in agentInput) (tools.Resul
 		return errValidation(err.Error(), ""), nil
 	}
 	in.Name = name
-	if AgentDepth(ctx) >= MaxAgentDepth {
+	if limit := a.depthLimit(); AgentDepth(ctx) >= limit {
 		return errBusiness(fmt.Sprintf(
-			"max sub-agent recursion depth (%d) reached at agent %q; refusing to open deeper", MaxAgentDepth, in.Name),
+			"max sub-agent recursion depth (%d) reached at agent %q; refusing to open deeper", limit, in.Name),
 			"Do this work in the current agent instead of opening another level."), nil
 	}
 	// A resident child's shares are not built yet: a spawn's are made in
@@ -1483,6 +1636,9 @@ func (a *AgentTool) executeOpen(ctx context.Context, in agentInput) (tools.Resul
 	var capped *ChildCappedError
 	if errors.As(err, &capped) {
 		return residentCappedResult(capped), nil
+	}
+	if cut := (*ChildCutError)(nil); errors.As(err, &cut) {
+		return residentCutResult(cut), nil
 	}
 	if err != nil {
 		return errFrom(err.Error(), err), nil
@@ -1522,6 +1678,9 @@ func (a *AgentTool) executeSend(ctx context.Context, in agentInput) (tools.Resul
 	if capped := (*ChildCappedError)(nil); errors.As(err, &capped) {
 		return residentCappedResult(capped), nil
 	}
+	if cut := (*ChildCutError)(nil); errors.As(err, &cut) {
+		return residentCutResult(cut), nil
+	}
 	if err != nil {
 		return errFrom(err.Error(), err), nil
 	}
@@ -1552,6 +1711,9 @@ func (a *AgentTool) executePoll(ctx context.Context, in agentInput) (tools.Resul
 	if capped := (*ChildCappedError)(nil); errors.As(err, &capped) {
 		return residentCappedResult(capped), nil
 	}
+	if cut := (*ChildCutError)(nil); errors.As(err, &cut) {
+		return residentCutResult(cut), nil
+	}
 	if err != nil {
 		return errFrom(err.Error(), err), nil
 	}
@@ -1577,6 +1739,9 @@ func (a *AgentTool) executeCancel(ctx context.Context, in agentInput) (tools.Res
 	output, state, err := a.CancelChild(ctx, in.ChildRunID)
 	if capped := (*ChildCappedError)(nil); errors.As(err, &capped) {
 		return residentCappedResult(capped), nil
+	}
+	if cut := (*ChildCutError)(nil); errors.As(err, &cut) {
+		return residentCutResult(cut), nil
 	}
 	if err != nil {
 		return errFrom(err.Error(), err), nil
@@ -1605,6 +1770,18 @@ func (a *AgentTool) executeClose(ctx context.Context, in agentInput) (tools.Resu
 // caller that wants to break out of the loop entirely (rather than let
 // the model self-correct) can return this from a SubAgentRunner.
 var errAgentBadInput = errors.New("agent: bad input")
+
+// depthLimit is the sub-agent depth limit: a run at this depth starts no
+// child. A top-level run is depth 0, the agents it spawns depth 1, and so on;
+// the limit is a safety rail against a runaway self-spawning prompt loop.
+func (a *AgentTool) depthLimit() int {
+	if a.MaxDepth != nil {
+		if n := a.MaxDepth(); n > 0 {
+			return n
+		}
+	}
+	return config.MaxAgentDepthDefault
+}
 
 type ctxKeyAgentDepth struct{}
 

@@ -17,6 +17,10 @@ const (
 	// the row is marked lost, and by a worker that restarts with linked
 	// servers it was running (plan ruling 5).
 	NoticeLost = "lost"
+	// NoticeReady: a lost workspace is in service again, {notice}: its
+	// worker came back with it. Sent once per return, when the row moves
+	// from lost to ready, so a run that lost woke can wake again on it.
+	NoticeReady = "ready"
 	// NoticeThrottled: the application's publishes on channel were refused
 	// over a bound, {notice, channel, dropped}, at most once a minute per
 	// channel; dropped counts the refusals since the last such notice.
@@ -46,6 +50,11 @@ type ExitedNotice struct {
 
 // LostNotice is a lost notice.
 type LostNotice struct {
+	Notice string `json:"notice"`
+}
+
+// ReadyNotice is a ready notice.
+type ReadyNotice struct {
 	Notice string `json:"notice"`
 }
 

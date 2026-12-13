@@ -218,6 +218,8 @@ import type {
   MemoryEmbedStatsResponse,
   MemoryEntriesResponse,
   MemoryEntryResponse,
+  MemoryPreviousResponse,
+  MemoryRestoreResponse,
   MemoryBackfillResponse,
   MemoryPurgeResponse,
   MemoryReembedResponse,
@@ -287,6 +289,10 @@ import type {
   DocumentToolInput,
   DocumentToolResponse,
   DocumentCopyInput,
+  DocumentRestoreInput,
+  DocumentRestoreResult,
+  DocumentListDeletedInput,
+  DocumentListDeletedResult,
   DocumentMoveInput,
   DocumentFindDuplicatesInput,
   DocumentFindDuplicatesResult,
@@ -346,10 +352,12 @@ import type {
   AppClientEntry,
   ClientDefInput,
   EgressRouteDefInput,
+  DesignSystemDefInput,
   ClientDefListResponse,
   ClientDefNamesResponse,
   ClientDefRecord,
   ClientDefRetireResult,
+  ClientDefSecretRotation,
   ClientDefVerifyResult,
   TokenProvider,
   DeviceLoginOptions,
@@ -482,6 +490,7 @@ function applyOverridesToWire(body: Record<string, unknown>, opts: RunOverrideOp
   if (opts.memoryIndexMaxBytes !== undefined) body.memory_index_max_bytes = opts.memoryIndexMaxBytes;
   if (opts.injectToolGuide !== undefined) body.inject_tool_guide = opts.injectToolGuide;
   if (opts.interactive !== undefined) body.interactive = opts.interactive;
+  if (opts.wakeOnChildEnd !== undefined) body.wake_on_child_end = opts.wakeOnChildEnd;
   if (opts.interruption !== undefined) body.interruption = opts.interruption;
   if (opts.review !== undefined) body.review = opts.review;
   // Same keys on the wire as in the option (mode / name / until).
@@ -2162,7 +2171,8 @@ export class LoomcycleClient {
   }
 
   /** Aggregated token-usage + cost report (RFC AV). Group by any of
-   *  tenant/user/provider/model/source/purpose/tier/user_tier/agent/class over
+   *  tenant/user/provider/model/source/purpose/tier/user_tier/agent/class/
+   *  function_key over
    *  an optional time window, split into periods with `bucket`;
    *  group by `source` for the operator-vs-tenant split, by `purpose` to see
    *  what OCR and speech-to-text cost (a row's `audio_seconds` is the audio its
@@ -3441,6 +3451,43 @@ export class LoomcycleClient {
     );
   }
 
+  /** Read a key's one previous value — what its last set or delete replaced —
+   *  without restoring it (RFC HW). 404 `no_previous` when it has none. */
+  async getPreviousMemoryEntry(
+    scope: string,
+    scopeID: string,
+    key: string,
+    opts?: { tenant?: string; signal?: AbortSignal },
+  ): Promise<MemoryPreviousResponse> {
+    const q = LoomcycleClient.memoryFocusQuery(opts?.tenant);
+    q.set("previous", "true");
+    return jsonFetch<MemoryPreviousResponse>(
+      this.ctx,
+      `/v1/_memory/scopes/${encodeURIComponent(scope)}/${encodeURIComponent(scopeID)}/keys/${encodeURIComponent(key)}?${q.toString()}`,
+      opts,
+    );
+  }
+
+  /** Swap a key's previous value back in (RFC HW): it becomes the entry again,
+   *  and the value it replaces becomes the previous one, so a restore can be
+   *  undone. A write, held to the rules of setMemoryEntry; 404 `no_previous`
+   *  when there is nothing to restore. Answers an acknowledgement, without the
+   *  value, as setMemoryEntry does. */
+  async restoreMemoryEntry(
+    scope: string,
+    scopeID: string,
+    key: string,
+    opts?: { tenant?: string; signal?: AbortSignal },
+  ): Promise<MemoryRestoreResponse> {
+    const qs = LoomcycleClient.memoryFocusQuery(opts?.tenant).toString();
+    return postJSON<MemoryRestoreResponse>(
+      this.ctx,
+      `/v1/_memory/scopes/${encodeURIComponent(scope)}/${encodeURIComponent(scopeID)}/restore/${encodeURIComponent(key)}${qs ? "?" + qs : ""}`,
+      {},
+      { signal: opts?.signal },
+    );
+  }
+
   // ---- RFC BV memory-view: off-run search + embed-admin reads ----
 
   /** Off-run unified semantic search over one scope's memory
@@ -4194,6 +4241,34 @@ export class LoomcycleClient {
     return postJSON<SubstrateToolResponse>(this.ctx, "/v1/_egressroutedef", input, opts);
   }
 
+  // ---- Stored design systems (RFC HM Amendment 4) ----
+
+  /** Invoke the DesignSystemDef tool over HTTP: this tenant's own FluidUI
+   *  design systems, which every agent of the tenant may name as a surface's
+   *  `design.system`. Tenant operators only (`substrate:tenant`); the runtime
+   *  stamps the caller's tenant and reads another tenant's version as not
+   *  found.
+   *
+   *  - `create` — `{op, name, design, description?, promote?}`; promoted by
+   *    default. The design is held to the checks a built-in is, contrast
+   *    included.
+   *  - `fork` — `{op, name, parent_def_id?, design?, promote?}`; not promoted
+   *    by default.
+   *  - `get` — `{op, def_id}`, a {@link DesignSystemDefRecord} with its design.
+   *  - `list` — `{op, name?}`: a design's versions, or every design name as
+   *    {@link DesignSystemDefNameSummary}.
+   *  - `retire` / `promote` — `{op, def_id, retired?}`.
+   *  - `check` — `{op, design, name?}`: validate and resolve without storing.
+   *
+   *  Raises {@link SubstrateToolRefusedError} on a refusal (a built-in's name,
+   *  a design under the contrast floor, a token out of range). */
+  async designSystemDef(
+    input: DesignSystemDefInput,
+    opts?: { signal?: AbortSignal },
+  ): Promise<SubstrateToolResponse> {
+    return postJSON<SubstrateToolResponse>(this.ctx, "/v1/_designsystemdef", input, opts);
+  }
+
   // ---- App clients (RFC FL ClientDef) ----
   //
   // The apps that sign people in through this server's gates, registered at
@@ -4258,6 +4333,18 @@ export class LoomcycleClient {
    *  is not reusable. */
   async retireClientDef(name: string, opts?: { signal?: AbortSignal }): Promise<ClientDefRetireResult> {
     return (await this.clientDef({ op: "retire", name }, opts)) as ClientDefRetireResult;
+  }
+
+  /** Give a confidential app a new client secret (`op: "rotate_secret"`),
+   *  shown this once; the secrets it replaces keep working for `overlap`
+   *  (default 24h, at most 30d, "0s" ends them at once). */
+  async rotateClientDefSecret(
+    name: string,
+    opts?: { overlap?: string; signal?: AbortSignal },
+  ): Promise<ClientDefSecretRotation> {
+    const input: ClientDefInput = { op: "rotate_secret", name };
+    if (opts?.overlap !== undefined) input.overlap = opts.overlap;
+    return (await this.clientDef(input, signalOpts(opts))) as ClientDefSecretRotation;
   }
 
   /** Whether an app is deployed and, with `contentSha256`, whether it matches
@@ -5045,6 +5132,38 @@ export class LoomcycleClient {
       { op: "copy_documents", ...input } as DocumentToolInput,
       opts,
     )) as DocumentTransferResult;
+  }
+
+  /** Restore a deleted document, or one deleted chunk subtree (the Document
+   *  tool's `restore_document`, RFC HW). Off-run, the scope's owner, the
+   *  tenant's operator and the admin may restore, with the access-control
+   *  `delete` permission; a name or key another document took since the delete
+   *  is refused, naming it — pass a new `path`. `opts` as on
+   *  {@link LoomcycleClient.document}. */
+  async restoreDocument(
+    input: DocumentRestoreInput,
+    opts?: { signal?: AbortSignal; scopeId?: string; tenant?: string },
+  ): Promise<DocumentRestoreResult> {
+    return (await this.document(
+      { op: "restore_document", ...input } as DocumentToolInput,
+      opts,
+    )) as DocumentRestoreResult;
+  }
+
+  /** List the deleted documents and chunk subtrees still restorable (the
+   *  Document tool's `list_deleted`, RFC HW), each with when it was deleted, by
+   *  whom, when the sweep removes it and the space it holds. Refused when the
+   *  caller's access-control rules do not let it read every document of the
+   *  scope, so it never shows what the caller may not read. `opts` as on
+   *  {@link LoomcycleClient.document}. */
+  async listDeletedDocuments(
+    input: DocumentListDeletedInput = {},
+    opts?: { signal?: AbortSignal; scopeId?: string; tenant?: string },
+  ): Promise<DocumentListDeletedResult> {
+    return (await this.document(
+      { op: "list_deleted", ...input } as DocumentToolInput,
+      opts,
+    )) as DocumentListDeletedResult;
   }
 
   /** Move a set of documents into another scope, keeping every id (the
@@ -6244,15 +6363,22 @@ export class LoomcycleClient {
    *  `user` = your own subject's tokens (per-user, e.g. a personal Telegram bot
    *  token); `tenant` = shared across the tenant (operator authority). RFC CN: a
    *  user token may only address `user`; `tenant` requires substrate:tenant.
-   *  Mirrors `POST /v1/_credentialdef {op:list}`. */
+   *  Mirrors `POST /v1/_credentialdef {op:list}`.
+   *
+   *  `scope_id` (with scope `user` or `agent`) lists the credentials an
+   *  operator placed for that user or agent (RFC ID part B); `tenant` is an
+   *  admin's, naming another tenant. Outside a run only. */
   async listCredentials(
     scope: CredentialScope,
-    opts?: { signal?: AbortSignal },
+    opts?: { signal?: AbortSignal; scope_id?: string; tenant?: string },
   ): Promise<CredentialListResponse> {
+    const body: Record<string, unknown> = { op: "list", scope };
+    if (opts?.scope_id !== undefined) body.scope_id = opts.scope_id;
+    if (opts?.tenant !== undefined) body.tenant = opts.tenant;
     return postJSON<CredentialListResponse>(
       this.ctx,
       "/v1/_credentialdef",
-      { op: "list", scope },
+      body,
       opts,
     );
   }
@@ -6276,10 +6402,17 @@ export class LoomcycleClient {
    *  `expires_at` is an RFC3339 timestamp (`"2026-12-31T00:00:00Z"`) stored
    *  with the credential and reported back in its metadata; any other format
    *  is refused. `backend` is where the value is kept: `"inline"` (encrypted
-   *  in loomcycle's own store, the default) is the only one accepted. */
+   *  in loomcycle's own store, the default) is the only one accepted.
+   *
+   *  `scope_id` places the credential for a named user (scope `user`) or
+   *  agent (scope `agent`) — an operator's call outside a run (RFC ID part
+   *  B); `allowed_urls` is then required, and `tenant` names another tenant
+   *  (admin only). The result carries `placed_by`. */
   async createCredential(
     input: {
       scope: CredentialScope;
+      scope_id?: string;
+      tenant?: string;
       name: string;
       value: string;
       allowed_urls?: string[];
@@ -6315,9 +6448,11 @@ export class LoomcycleClient {
   }
 
   /** Delete a credential (RFC AR). Anything referencing `$cred:<name>` at that
-   *  scope stops resolving. Mirrors `POST /v1/_credentialdef {op:delete}`. */
+   *  scope stops resolving. Mirrors `POST /v1/_credentialdef {op:delete}`.
+   *  `scope_id` (and an admin's `tenant`) deletes a credential the caller
+   *  placed for that user or agent (RFC ID part B). */
   async deleteCredential(
-    input: { scope: CredentialScope; name: string },
+    input: { scope: CredentialScope; name: string; scope_id?: string; tenant?: string },
     opts?: { signal?: AbortSignal },
   ): Promise<{ name: string; scope: string; deleted: boolean }> {
     return postJSON(

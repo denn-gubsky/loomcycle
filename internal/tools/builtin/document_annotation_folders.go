@@ -230,7 +230,7 @@ func (d *Document) direntDocument(ctx context.Context, key sqlmem.ScopeKey, pare
 }
 
 func (d *Document) rootChunkOf(ctx context.Context, key sqlmem.ScopeKey, docID string) (string, error) {
-	res, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE id = ?`, docID)
+	res, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE documents.deleted_at IS NULL AND id = ?`, docID)
 	if err != nil || len(res.Rows) == 0 {
 		return "", err
 	}
@@ -361,7 +361,7 @@ func (s *annotationScope) folderInputsFor(ctx context.Context, canonical string,
 	for start := 0; start < len(ids); start += 500 {
 		end := min(start+500, len(ids))
 		ph, args := inPlaceholders(ids[start:end])
-		res, err := d.query(ctx, key, `SELECT id, title, type, root_chunk_id, coalesce(status, '') FROM documents WHERE id IN (`+ph+`)`, args...)
+		res, err := d.query(ctx, key, `SELECT id, title, type, root_chunk_id, coalesce(status, '') FROM documents WHERE documents.deleted_at IS NULL AND id IN (`+ph+`)`, args...)
 		if err != nil {
 			return in, err
 		}
@@ -479,13 +479,13 @@ func (s *annotationScope) folderInputsFor(ctx context.Context, canonical string,
 	// The topics the covered documents are about, and how they relate.
 	if len(in.Covers) > 0 {
 		if in.Concepts, err = s.coveredCounts(ctx, `SELECT ct.title FROM chunk_edges e
-			JOIN chunks cf ON cf.id = e.from_id JOIN chunks ct ON ct.id = e.to_id
+			JOIN chunks cf ON cf.deleted_at IS NULL AND cf.id = e.from_id JOIN chunks ct ON ct.deleted_at IS NULL AND ct.id = e.to_id
 			WHERE e.kind = 'subject' AND e.status = 'asserted' AND e.expired_at IS NULL AND cf.document_id IN (%s)`,
 			in.Covers, maxFolderConcepts); err != nil {
 			return in, err
 		}
 		if in.Relations, err = s.coveredCounts(ctx, `SELECT e.kind FROM chunk_edges e
-			JOIN chunks cf ON cf.id = e.from_id JOIN chunks ct ON ct.id = e.to_id
+			JOIN chunks cf ON cf.deleted_at IS NULL AND cf.id = e.from_id JOIN chunks ct ON ct.deleted_at IS NULL AND ct.id = e.to_id
 			WHERE e.status = 'asserted' AND e.expired_at IS NULL AND e.kind <> 'subject'
 			  AND cf.document_id <> ct.document_id AND cf.document_id IN (%s) AND ct.document_id IN (%[1]s)`,
 			in.Covers, 0); err != nil {
@@ -1103,7 +1103,7 @@ func (a *docACL) annotationDocumentWithheld(ctx context.Context, docID string) (
 	}
 	res, err := a.d.query(ctx, a.key, `SELECT a.covers FROM documents d
 		JOIN chunk_annotations a ON a.chunk_id = d.root_chunk_id AND a.level = ?
-		WHERE d.id = ? AND d.type = ?`, annotationLevelPath, docID, annotationDocType)
+		WHERE d.deleted_at IS NULL AND d.id = ? AND d.type = ?`, annotationLevelPath, docID, annotationDocType)
 	if err != nil || len(res.Rows) == 0 {
 		return false, err
 	}
@@ -1158,7 +1158,7 @@ func (d *Document) PathEntrySummaries(ctx context.Context, scope string, entries
 	roots := map[string]string{}
 	if len(docIDs) > 0 {
 		ph, args := inPlaceholders(docIDs)
-		if res, err := d.query(ctx, key, `SELECT id, root_chunk_id FROM documents WHERE id IN (`+ph+`)`, args...); err == nil {
+		if res, err := d.query(ctx, key, `SELECT id, root_chunk_id FROM documents WHERE documents.deleted_at IS NULL AND id IN (`+ph+`)`, args...); err == nil {
 			for _, r := range res.Rows {
 				roots[asStr(r[0])] = asStr(r[1])
 			}
@@ -1271,7 +1271,7 @@ func (d *Document) folderOfChunk(ctx context.Context, key sqlmem.ScopeKey, chunk
 	if rec, ok := recs[chunkID][annotationLevelPath]; ok && rec.Folder != "" {
 		return rec.Folder, nil
 	}
-	res, err := d.query(ctx, key, `SELECT id FROM documents WHERE root_chunk_id = ? AND type = ?`, chunkID, annotationDocType)
+	res, err := d.query(ctx, key, `SELECT id FROM documents WHERE documents.deleted_at IS NULL AND root_chunk_id = ? AND type = ?`, chunkID, annotationDocType)
 	if err != nil || len(res.Rows) == 0 {
 		return "", err
 	}

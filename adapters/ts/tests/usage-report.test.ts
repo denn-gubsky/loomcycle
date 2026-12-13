@@ -60,3 +60,25 @@ describe("usageReport chart parameters", () => {
     expect(res.rows[1]?.input_chars).toBe(40);
   });
 });
+
+describe("usageReport by function key", () => {
+  it("groups and filters by function_key, and reads it back on each row", async () => {
+    const rows: UsageAggregate[] = [
+      { function_key: "app:project:alpha", input_tokens: 30, output_tokens: 0, cache_creation_tokens: 0,
+        cache_read_tokens: 0, cost: 3, currency: "USD", call_count: 3, unpriced_calls: 0 },
+      { input_tokens: 5, output_tokens: 0, cache_creation_tokens: 0,
+        cache_read_tokens: 0, cost: 0.5, currency: "USD", call_count: 1, unpriced_calls: 0 },
+    ];
+    const { client, fetchMock } = makeClient([jsonResponse({ group_by: ["function_key"], rows })]);
+    const groupBy: UsageDimension[] = ["function_key"];
+
+    const res = await client.usageReport({ groupBy, filters: { function_key: ["app:project:alpha"] } });
+
+    const url = new URL(fetchMock.mock.calls[0]![0] as string);
+    expect(url.searchParams.get("group_by")).toBe("function_key");
+    expect(url.searchParams.get("function_key")).toBe("app:project:alpha");
+    expect(res.rows[0]?.function_key).toBe("app:project:alpha");
+    // Calls with no key form the "" row, sent without the field.
+    expect(res.rows[1]?.function_key).toBeUndefined();
+  });
+});

@@ -247,7 +247,7 @@ func (d *Document) copyOntologyForRelease(ctx context.Context, key sqlmem.ScopeK
 		return releaseCopy{}, false, errors.New("the ontology could not be read whole, so it has no content version to release")
 	}
 	// Materialised before any body is read: a SQLite scope has one connection.
-	res, err := d.query(ctx, key, `SELECT `+chunkSelectCols+` FROM chunks WHERE document_id = ? ORDER BY parent_id, position, id`, docID)
+	res, err := d.query(ctx, key, `SELECT `+chunkSelectCols+` FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ? ORDER BY parent_id, position, id`, docID)
 	if err != nil {
 		return releaseCopy{}, false, err
 	}
@@ -354,7 +354,7 @@ func (d *Document) copyOntologyForRelease(ctx context.Context, key sqlmem.ScopeK
 // exists. A document past the ceiling the read allows is an error: the read followed it,
 // so it grew since and the copy would not be of the ontology the read describes.
 func (d *Document) releaseSchemeDocRows(ctx context.Context, key sqlmem.ScopeKey, docID string) (rows []chunkRow, gone bool, err error) {
-	res, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE id = ? LIMIT 1`, docID)
+	res, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE documents.deleted_at IS NULL AND id = ? LIMIT 1`, docID)
 	if err != nil {
 		return nil, false, err
 	}
@@ -363,7 +363,7 @@ func (d *Document) releaseSchemeDocRows(ctx context.Context, key sqlmem.ScopeKey
 	}
 	after := ""
 	for {
-		res, err := d.query(ctx, key, `SELECT `+chunkSelectCols+` FROM chunks WHERE document_id = ? AND id > ? ORDER BY id LIMIT ?`,
+		res, err := d.query(ctx, key, `SELECT `+chunkSelectCols+` FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ? AND id > ? ORDER BY id LIMIT ?`,
 			docID, after, schemeDocPageRows)
 		if err != nil {
 			return nil, false, err
@@ -532,36 +532,48 @@ var (
 	ErrOntologyReleaseLeaseLost = errors.New("the ontology release lease expired while the release was taken; it was not completed")
 )
 
-// releaseLock is a held release lock: the in-process one and the scope lease.
+// releaseLock is a held release lock: the in-process one and the scope lease. The
+// ontology's releases and document releases (document_release.go) hold one each, under
+// their own lease name, so the same lock serves both kinds.
 type releaseLock struct {
 	d      *Document
 	key    sqlmem.ScopeKey
 	owner  string
+	lease  string
+	lost   error
 	unlock func()
 }
 
-// holdOntologyReleaseLock takes the release lock of key's tenant: first the in-process
-// lock, so releases of one replica queue without polling the database, then the scope
-// lease, waiting up to ontologyReleaseLeaseWait for another replica to let go.
+// holdOntologyReleaseLock takes the release lock of key's tenant.
 func (d *Document) holdOntologyReleaseLock(ctx context.Context, key sqlmem.ScopeKey) (*releaseLock, error) {
-	unlock, err := d.editions.lock(ctx, key, "ontology_release", memrank.OntologyPath)
+	return d.holdReleaseLock(ctx, key, "ontology_release", memrank.OntologyPath, ontologyReleaseLease,
+		ErrOntologyReleaseBusy, ErrOntologyReleaseLeaseLost)
+}
+
+// holdReleaseLock takes a release lock: first the in-process lock (kind, name), so
+// releases of one replica queue without polling the database, then the scope lease
+// named lease, waiting up to ontologyReleaseLeaseWait for another replica to let go.
+// busy is returned when another replica holds it past the wait, lost by renew when the
+// lease expired under a slow release and another replica took it.
+func (d *Document) holdReleaseLock(ctx context.Context, key sqlmem.ScopeKey, kind, name, lease string, busy, lost error) (*releaseLock, error) {
+	unlock, err := d.editions.lock(ctx, key, kind, name)
 	if err != nil {
 		return nil, err
 	}
 	owner := randomLeaseOwner()
 	deadline := time.Now().Add(ontologyReleaseLeaseWait)
 	for {
-		lease, err := d.acquireDocumentLease(ctx, key, ontologyReleaseLease, owner, time.Now(), ontologyReleaseLeaseTTL)
+		got, err := d.acquireDocumentLease(ctx, key, lease, owner, time.Now(), ontologyReleaseLeaseTTL)
 		if err != nil {
 			unlock()
 			return nil, err
 		}
-		if lease.Acquired {
+		if got.Acquired {
 			break
 		}
 		if time.Now().After(deadline) {
 			unlock()
-			return nil, ErrOntologyReleaseBusy
+			return nil, busy
 		}
 		select {
 		case <-ctx.Done():
@@ -570,22 +582,22 @@ func (d *Document) holdOntologyReleaseLock(ctx context.Context, key sqlmem.Scope
 		case <-time.After(ontologyReleaseLeasePoll):
 		}
 	}
-	l := &releaseLock{d: d, key: key, owner: owner}
+	l := &releaseLock{d: d, key: key, owner: owner, lease: lease, lost: lost}
 	l.unlock = func() {
-		_, _ = d.releaseDocumentLease(context.WithoutCancel(ctx), key, ontologyReleaseLease, owner)
+		_, _ = d.releaseDocumentLease(context.WithoutCancel(ctx), key, lease, owner)
 		unlock()
 	}
 	return l, nil
 }
 
-// renew extends the lease; ErrOntologyReleaseLeaseLost when another replica holds it.
+// renew extends the lease; the lock's lost error when another replica holds it.
 func (l *releaseLock) renew(ctx context.Context) error {
-	lease, err := l.d.acquireDocumentLease(ctx, l.key, ontologyReleaseLease, l.owner, time.Now(), ontologyReleaseLeaseTTL)
+	lease, err := l.d.acquireDocumentLease(ctx, l.key, l.lease, l.owner, time.Now(), ontologyReleaseLeaseTTL)
 	if err != nil {
 		return err
 	}
 	if !lease.Acquired {
-		return ErrOntologyReleaseLeaseLost
+		return l.lost
 	}
 	return nil
 }

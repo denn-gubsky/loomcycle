@@ -62,14 +62,18 @@ generated client covers the whole surface below.
 ## What's covered
 
 - **Memory (REST):** list scopes / scope_ids / entries, get / put / delete an
-  entry, semantic `search` (over KV entries **and** document-chunk bodies),
+  entry, read a key's previous value (`GET …/keys/{key}?previous=true`) or
+  restore it (`POST /v1/_memory/scopes/{scope}/{scope_id}/restore/{key}`;
+  RFC HW), semantic `search` (over KV entries **and** document-chunk bodies),
   `embed_stats`, and `reembed`.
 - **Documents + Path (op-dispatch):** `POST /v1/_document` and `POST /v1/_path`
   each take a single request body discriminated on an `op` field — the request
   body mirrors the `Document` / `Path` tool input, and the response is the
   tool's own JSON result (shape varies by `op`). A tool refusal returns HTTP 422
   with `{code:"tool_refused", ...}`. This models the endpoints exactly as they
-  behave (they forward the body to the tool verbatim).
+  behave (they forward the body to the tool verbatim). Restoring a deleted
+  document is the `restore_document` op here, and `list_deleted` lists what
+  can be restored (RFC HW).
 - **Assets:** `GET /v1/_document/asset/{chunk_id}` returns a chunk's binary
   image.
 - **Exports:** `GET /v1/_document/export/{document_id}?format=pdf|docx|odt|epub|html|md`

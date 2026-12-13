@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
+	"github.com/denn-gubsky/loomcycle/internal/credential"
 	"github.com/denn-gubsky/loomcycle/internal/mcp"
 	"github.com/denn-gubsky/loomcycle/internal/netguard"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -77,17 +78,23 @@ type MCPServerDef struct {
 
 	// MaxDescriptionBytes caps the description field. 0 = no cap.
 	MaxDescriptionBytes int
+
+	// Credentials answers metadata lookups for the $cred:<name> references
+	// of a definition that is not operator-authored (credentialRefusal). Nil
+	// refuses every such reference: the check cannot be made.
+	Credentials EgressRouteCredentials
 }
 
 const mcpServerDefDescription = `Register, fork, promote, retire, rediscover, and inspect MCP server registrations at runtime. ` +
 	`Static yaml mcp_servers: entries remain the operator's stable ground truth; this tool ` +
-	`produces the DERIVED layer of runtime registrations. Transport restricted to http + ` +
-	`streamable-http (stdio stays yaml-only). URL hostname must be in the operator's HTTP host ` +
+	`produces the DERIVED layer of runtime registrations. Transport http or streamable-http; ` +
+	`stdio only where the operator set LOOMCYCLE_MCP_ALLOW_DYNAMIC_STDIO=1, and then only an admin, outside a run, may store one. URL hostname must be in the operator's HTTP host ` +
 	`allowlist. create/fork auto-discover the upstream's tools (tools/list) at ingestion ` +
 	`(best-effort; opt out with discover:false), so a separate rediscover is only needed to ` +
 	`refresh a changed tool surface. A ${NAME} reference in url, headers or a stdio command/args/env ` +
 	`reads the server's environment when it dials, so only an admin, outside a run, may store one; anyone else uses ` +
-	`${run.credentials.<name>}, $cred:<name>, or $oauth:<name> for an OAuth-protected server. A stored definition holding one that an admin did not ` +
+	`${run.credentials.<name>}, $cred:<name>, or $oauth:<name> for an OAuth-protected server. A $cred:<name> in a definition an admin did not save ` +
+	`needs a tenant credential of that name whose allowed_urls cover the url. A stored definition holding a ${NAME} that an admin did not ` +
 	`save is logged as a warning, and the server may be set to refuse to dial it. ` +
 	`Operations: create, fork, get, list, retire, promote, rediscover, verify.`
 
@@ -293,6 +300,9 @@ func (m *MCPServerDef) execCreate(ctx context.Context, in mcpServerDefInput) (to
 	if err := m.validateOverlay(def); err != nil {
 		return errResult(fmt.Sprintf("create: %s", err)), nil
 	}
+	if err := m.admitAuthor(ctx, tenantID, def); err != nil {
+		return errResult(fmt.Sprintf("create: %s", err)), nil
+	}
 
 	defJSON, err := json.Marshal(def)
 	if err != nil {
@@ -443,6 +453,9 @@ func (m *MCPServerDef) execFork(ctx context.Context, in mcpServerDefInput) (tool
 		return errResult(fmt.Sprintf("fork: %s", err)), nil
 	}
 	if err := m.validateOverlay(def); err != nil {
+		return errResult(fmt.Sprintf("fork: %s", err)), nil
+	}
+	if err := m.admitAuthor(ctx, tools.RunIdentity(ctx).TenantID, def); err != nil {
 		return errResult(fmt.Sprintf("fork: %s", err)), nil
 	}
 
@@ -955,6 +968,75 @@ func sameMCPConnection(a, b mcpServerOverlay) bool {
 func definitionOperatorAuthored(raw json.RawMessage) bool {
 	var ov mcpServerOverlay
 	return json.Unmarshal(raw, &ov) == nil && ov.OperatorAuthored
+}
+
+// admitAuthor holds a version to what its author may store, after
+// bindOperatorEnv has stamped OperatorAuthored and validateOverlay the shape:
+//
+//   - transport stdio runs any command as the loomcycle user, so only an admin
+//     outside a run may store one (callerHasOperatorAuthority), even when it
+//     keeps a yaml entry's command. LOOMCYCLE_MCP_ALLOW_DYNAMIC_STDIO stays a
+//     second switch (validateOverlay). A fork inherits the parent's transport,
+//     so a fork of an admin's stdio server is held to the same rule.
+//   - a version that is not operator-authored may carry $cred:<name> only when
+//     the tenant's credential of that name is restricted to URLs covering the
+//     version's url (credentialRefusal).
+func (m *MCPServerDef) admitAuthor(ctx context.Context, tenantID string, def mcpServerOverlay) error {
+	if def.Transport == "stdio" && !callerHasOperatorAuthority(ctx) {
+		return fmt.Errorf("transport \"stdio\" runs a local command as the server's user; only an admin, outside a run, may register one")
+	}
+	if def.OperatorAuthored {
+		return nil
+	}
+	return m.credentialRefusal(ctx, tenantID, def)
+}
+
+// credentialRefusal checks every $cred:<name> reference of a version that is
+// not operator-authored, from credential metadata only, as an egress route's
+// credential is checked (EgressRouteDef.credentialRefusal): the tenant-scope
+// credential of that name must exist, be restricted to URLs, and cover the
+// version's url. Each run that dials the server resolves the reference from
+// its own identity and sends it to that url, so without this an author could
+// point an unrestricted credential at any host on the allowlist.
+//
+// Assumed residual: a user- or agent-scope credential of the same name, which
+// outranks the tenant's for a run, is not checked here; at dial it resolves
+// for the url like every credential (an allowed_urls list is enforced there).
+func (m *MCPServerDef) credentialRefusal(ctx context.Context, tenantID string, def mcpServerOverlay) error {
+	var names []string
+	for _, v := range def.Headers {
+		names = append(names, credential.RefNames(v)...)
+	}
+	names = append(names, credential.RefNames(def.URL)...)
+	names = append(names, credential.RefNames(def.Command)...)
+	for _, a := range def.Args {
+		names = append(names, credential.RefNames(a)...)
+	}
+	for _, v := range def.Env {
+		names = append(names, credential.RefNames(v)...)
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	if m.Credentials == nil {
+		return fmt.Errorf("$cred: no credential store is configured, so a $cred: reference cannot be checked")
+	}
+	slices.Sort(names)
+	for _, name := range slices.Compact(names) {
+		meta, err := m.Credentials.Get(ctx, credential.Identity{TenantID: tenantID, Scope: "tenant", Name: name})
+		var nf *store.ErrNotFound
+		switch {
+		case errors.As(err, &nf):
+			return fmt.Errorf("$cred:%s: no tenant credential %q; an admin may store this server, or create the credential restricted to URLs covering its url", name, name)
+		case err != nil:
+			return fmt.Errorf("$cred:%s: the credential could not be read", name)
+		case meta.AllowedURLs == nil:
+			return fmt.Errorf("$cred:%s: %q is not restricted to URLs; only a credential whose allowed_urls cover the server's url may be sent to it", name, name)
+		case !credential.URLAllowed(meta.AllowedURLs, def.URL):
+			return fmt.Errorf("$cred:%s: the allowed_urls of %q do not cover the server's url", name, name)
+		}
+	}
+	return nil
 }
 
 // validateOverlay enforces transport whitelist + URL parseability +

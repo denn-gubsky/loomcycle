@@ -103,10 +103,26 @@ func (d *Dispatcher) Link(stream workspacepb.WorkspaceService_LinkServer) error 
 	// The id is built from what this stream's own token grants: a stream
 	// naming a worker another principal attached finds nothing.
 	w := d.workers[owner+"/"+start.GetWorkerId()]
-	d.mu.Unlock()
 	if w == nil {
+		d.mu.Unlock()
 		return status.Error(codes.PermissionDenied, "no worker this token grants is attached under that id")
 	}
+	// A worker's calls are bounded as its requests out are (G-N1): a read
+	// holds its stream, a goroutine and a bus wait for up to a minute, and
+	// the worker's own bound on calls in flight does not hold against a
+	// client holding its token.
+	if limit := w.egressLimit(); w.linkLive >= limit {
+		d.refuseLocked("link", "over_limit")
+		d.mu.Unlock()
+		return status.Errorf(codes.ResourceExhausted, "the worker already has %d link calls in flight, its bound; this one is refused", limit)
+	}
+	w.linkLive++
+	d.mu.Unlock()
+	defer func() {
+		d.mu.Lock()
+		w.linkLive--
+		d.mu.Unlock()
+	}()
 	select {
 	case <-w.lost:
 		return status.Error(codes.PermissionDenied, "the worker is no longer attached")

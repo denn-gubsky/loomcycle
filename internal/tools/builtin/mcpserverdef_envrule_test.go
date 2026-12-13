@@ -22,17 +22,18 @@ import (
 
 func mcpTenantOperatorCtx(tenant string) context.Context {
 	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_tenant", TenantID: tenant})
-	return auth.WithPrincipal(ctx, auth.Principal{TenantID: tenant, Subject: "op", Scopes: []string{auth.ScopeTenant}})
+	// Off-run, as the operator surfaces stamp it.
+	return tools.WithCallerTier(auth.WithPrincipal(ctx, auth.Principal{TenantID: tenant, Subject: "op", Scopes: []string{auth.ScopeTenant}}), tools.TierOperatorPlane)
 }
 
 func mcpAdminCtx(tenant string) context.Context {
 	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_admin", TenantID: tenant})
-	return auth.WithPrincipal(ctx, auth.Principal{TenantID: tenant, Subject: "root", Scopes: []string{auth.ScopeAdmin}})
+	return tools.WithCallerTier(auth.WithPrincipal(ctx, auth.Principal{TenantID: tenant, Subject: "root", Scopes: []string{auth.ScopeAdmin}}), tools.TierOperatorPlane)
 }
 
 func mcpOpenModeOperatorCtx() context.Context {
-	return tools.WithUnauthenticatedOperator(
-		tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_op"}))
+	return tools.WithCallerTier(tools.WithUnauthenticatedOperator(
+		tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_op"})), tools.TierOperatorPlane)
 }
 
 // mcpEnvRuleFixture is mcpServerDefFixture with dynamic stdio enabled, so the
@@ -105,6 +106,9 @@ func TestMCPServerDefAuthoring_NonOperatorMayUseRunAndCredRefs(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			tool, done := mcpEnvRuleFixture(t)
 			defer done()
+			// $cred:x needs a tenant credential restricted to the url
+			// (mcpserverdef_stdio_cred_test.go).
+			tool.Credentials = fakeRouteCreds{"acme/tenant//x": restrictedTo("https://n8n.example.com")}
 			if res := execDef(t, tool, mcpTenantOperatorCtx("acme"), `{"op":"create","name":"peer","overlay":`+overlay+`}`); res.IsError {
 				t.Fatalf("create refused: %s", res.Text)
 			}

@@ -52,8 +52,9 @@ func TestTeamDefCreate_RefusesBadLocalChannelBody(t *testing.T) {
 		`{"scope":"user","publisher":"system"}`: "operator's config",
 		`{"scope":"user","period":"1m"}`:        "operator's config",
 		hooked:                                  "cannot carry hooks",
-		`{"scope":"user","name":"events"}`:      "remove `name`",
-		`{"scope":"user","colour":"red"}`:       "not a channel definition",
+		`{"scope":"tenant","webhooks":[{"name":"crm"}]}`: "cannot deliver to a webhook",
+		`{"scope":"user","name":"events"}`:               "remove `name`",
+		`{"scope":"user","colour":"red"}`:                "not a channel definition",
 	} {
 		res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"create","name":"triage","overlay":`+localChannelTeam(body)+`}`))
 		wantRefused(t, res, body, `local.channels["events"]`, want)

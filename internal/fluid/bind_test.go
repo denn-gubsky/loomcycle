@@ -17,8 +17,8 @@ func TestParseNode_TakesFromOnTheTypesBindableProps(t *testing.T) {
 		`{"id":"a","type":"badge","text":"?","from":{"text":"/status/0"}}`,
 		`{"id":"a","type":"text","from":{"text":"/a~1b/m~0n"}}`,
 		`{"id":"a","type":"text","from":null}`,
-		// A custom component binds any of its props.
-		`{"id":"a","type":"x-dial","label":"Vol","from":{"value":"/vol","steps":"/steps","label":"/name"}}`,
+		// A custom component with no binding, or a null one.
+		`{"id":"a","type":"x-dial","label":"Vol","from":null}`,
 	} {
 		if _, err := ParseNode([]byte(raw)); err != nil {
 			t.Errorf("ParseNode(%s): %v", raw, err)
@@ -66,6 +66,23 @@ func TestParseNode_RefusesFromOnPropsTheTypeDoesNotBind(t *testing.T) {
 	b, _ := json.Marshal(map[string]any{"id": "a", "type": "x-dial", "from": many})
 	_, err := ParseNode(b)
 	wantInvalid(t, err, "over 32")
+}
+
+// A custom component binds no data, on its first render or by a later
+// patch: its own code could emit what it was handed back to the agent as an
+// event, so feed data, which reaches the agent only when it asks and fenced,
+// would reach it unasked (ruling 2026-12-12).
+func TestParseNode_RefusesFromOnACustomComponent(t *testing.T) {
+	_, err := ParseNode([]byte(`{"id":"a","type":"x-dial","label":"Vol","from":{"value":"/vol"}}`))
+	wantInvalid(t, err, "a custom component binds no data")
+
+	tr := rendered(t, `{"id":"s","type":"stack","children":[{"id":"d","type":"x-dial","label":"Vol"}]}`)
+	c, err := ParseCommand([]byte(`{"fluid":1,"kind":"patch","ops":[{"op":"update","id":"d","props":{"from":{"value":"/vol"}}}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = Apply(tr, c, Limits{})
+	wantInvalid(t, err, "a custom component binds no data")
 }
 
 // Compatibility: "from" is reserved now, so a custom component that used a

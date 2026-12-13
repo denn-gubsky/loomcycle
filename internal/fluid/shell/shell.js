@@ -46,7 +46,7 @@
       let d;
       try { d = JSON.parse(e.data); } catch (_) { return; }
       if (d && typeof d === "object" && d.resolved && typeof d.resolved === "object") {
-        design = d;
+        design = storedDesign = d;
         applyDesign();
       }
     });
@@ -389,8 +389,29 @@
       els.set(node.id, el);
     }
     typeOf(node).update(el, bound(withHost(node)), keep);
+    if (!componentType(node.type)) nodeDesign(el, node);
     return el;
   }
+
+  // nodeDesign sets a node's own design choices (RFC HM Amendment 4,
+  // §A4.8): each picks among the stylesheet's options, never a value. The
+  // core has checked them; the page holds them to the same lists again.
+  const NODE_VARIANTS = ["primary", "secondary", "ghost", "danger"];
+  const NODE_SIZES = ["sm", "md", "lg"];
+  const CARD_STYLES = ["flat", "outlined", "raised", "filled"];
+  function nodeDesign(el, node) {
+    const pick = (v, list) => (list.includes(v) ? v : null);
+    const attr = (name, v) => { if (v) el.setAttribute(name, v); else el.removeAttribute(name); };
+    attr("data-variant", node.type === "button" || node.type === "choice" ? pick(node.variant, NODE_VARIANTS) : null);
+    attr("data-size", pick(node.size, NODE_SIZES));
+    attr("data-style", node.type === "card" ? pick(node.style, CARD_STYLES) : null);
+    const step = (v) => (Number.isInteger(v) && v >= 0 && v <= 12 ? `calc(var(--fl-space-unit, 4px) * ${v})` : "");
+    const spaced = CONTAINERS.includes(node.type);
+    const gap = spaced ? step(node.gap) : "", pad = spaced ? step(node.pad) : "";
+    if (gap) el.style.gap = gap; else el.style.removeProperty("gap");
+    if (pad) el.style.padding = pad; else el.style.removeProperty("padding");
+  }
+  const CONTAINERS = ["screen", "stack", "row", "grid", "card", "form"];
 
   function create(node) {
     return typeOf(node).create(node);
@@ -538,7 +559,10 @@
       create: () => { const el = document.createElement("button"); el.type = "button"; el.className = "fl-button"; return el; },
       update: (el, node) => {
         el.textContent = str(node.label);
-        if (node.tone) el.dataset.tone = str(node.tone); else delete el.dataset.tone;
+        // A variant picks the look itself; primary is the design's main
+        // action, as tone primary is (§A4.8).
+        const tone = node.variant ? (node.variant === "primary" ? "primary" : "") : str(node.tone);
+        if (tone) el.dataset.tone = tone; else delete el.dataset.tone;
         el.disabled = !!node.disabled;
         el.onclick = (e) => { if (!e.isTrusted) return; const h = handler(node, "press"); if (h) send(node, h, null); };
       },
@@ -685,7 +709,88 @@
       },
       update: (el, node) => drawTable(el, node),
     },
+    theme_switch: {
+      create: () => {
+        const el = document.createElement("div"); el.className = "fl-theme-switch";
+        const label = document.createElement("span"); label.className = "fl-theme-switch-label";
+        const opts = document.createElement("div"); opts.className = "fl-theme-switch-options"; opts.setAttribute("role", "radiogroup");
+        el.append(label, opts);
+        return el;
+      },
+      update: (el, node) => drawThemeSwitch(el, node),
+    },
+    map: {
+      create: () => buildMap(),
+      update: (el, node) => drawMap(el, node),
+    },
   };
+
+  // drawThemeSwitch draws the person's theme switch (RFC HM Amendment 4,
+  // §A4.5): one option per theme it lists that the design has (or auto),
+  // labelled with the theme's label or name, the selected one the theme set,
+  // whoever set it. With no design there is nothing to switch, and it hides.
+  function drawThemeSwitch(el, node) {
+    const [label, opts] = el.children;
+    label.textContent = str(node.label);
+    label.hidden = !node.label;
+    if (node.label) opts.setAttribute("aria-label", str(node.label)); else opts.removeAttribute("aria-label");
+    const themes = (design && design.resolved && design.resolved.themes) || {};
+    const list = (Array.isArray(node.themes) ? node.themes : []).filter((t) => typeof t === "string" && (t === "auto" || themes[t]));
+    el.hidden = !design || list.length < 2;
+    // The options are rebuilt only when the list changes, so a tap or a
+    // switch from elsewhere never takes the focus from the option it is on.
+    const key = list.join(" ");
+    if (opts.dataset.key !== key) {
+      opts.dataset.key = key;
+      opts.replaceChildren(...list.map((t) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.setAttribute("role", "radio");
+        b.dataset.theme = t;
+        return b;
+      }));
+    }
+    const current = design && list.includes(design.theme) ? design.theme : list[0];
+    for (const b of opts.children) {
+      const t = b.dataset.theme;
+      const th = themes[t];
+      b.textContent = t === "auto" ? "Auto" : str(th && typeof th.label === "string" && th.label ? th.label : t);
+      b.setAttribute("aria-checked", design && design.theme === t ? "true" : "false");
+      b.tabIndex = t === current ? 0 : -1;
+      b.onclick = (e) => { if (e.isTrusted) switchTheme(node, t); };
+      b.onkeydown = (e) => {
+        if (!e.isTrusted || !["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return;
+        e.preventDefault();
+        const i = list.indexOf(t), n = list.length;
+        const next = list[(i + (e.key === "ArrowLeft" || e.key === "ArrowUp" ? n - 1 : 1)) % n];
+        switchTheme(node, next);
+        const nb = opts.querySelector('[data-theme="' + next + '"]');
+        if (nb) nb.focus();
+      };
+    }
+  }
+
+  // switchTheme is the person's tap on a theme switch: the page draws the
+  // theme at once, and posts it as the person's event; the core stores it
+  // (set_by person) and tells the agent, waking nothing. When the core did
+  // not store it and has sent no newer design, the page goes back to the
+  // stored one.
+  async function switchTheme(node, t) {
+    if (!design || design.theme === t) return;
+    const sent = storedDesign;
+    design = Object.assign({}, design, { theme: t, set_by: "person" });
+    applyDesign();
+    let applied = false;
+    try {
+      const res = await post("./_fluid/event", { node: node.id, name: "theme", value: t });
+      if (res.status === 202) applied = (await res.json()).theme === "applied";
+      else if (res.status === 429) toast("Too many changes. Try again in a moment.");
+    } catch (_) { /* not stored: go back */ }
+    if (!applied && storedDesign === sent && sent) {
+      design = sent;
+      applyDesign();
+    }
+  }
 
   function same(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
 
@@ -712,7 +817,9 @@
   let data = {};
 
   // BINDS are the props each catalog type reads from data, and the kind of
-  // value each takes; an x- component takes any value for any prop.
+  // value each takes. An x- component reads nothing from data, even from a
+  // tree stored before the core refused its "from": its frame could emit
+  // what it holds back to the agent.
   const BINDS = {
     text: { text: "text" }, heading: { text: "text" }, badge: { text: "text" },
     progress: { value: "number" },
@@ -720,9 +827,10 @@
     gauge: { value: "number" },
     clock: { at: "time" },
     table: { rows: "series" },
+    map: { markers: "series", center: "latlon" },
   };
   // DISPLAY are the types drawn in the page's locale.
-  const DISPLAY = new Set(["stat", "gauge", "clock", "chart", "table"]);
+  const DISPLAY = new Set(["stat", "gauge", "clock", "chart", "table", "map"]);
 
   function applyData(d) {
     if (!d || typeof d !== "object" || !Number.isInteger(d.rev)) return;
@@ -739,6 +847,7 @@
     if (n.type === "chart" && Array.isArray(n.series)) {
       for (const s of n.series) if (s && typeof s.points === "string") out.push(s.points);
     }
+    if (n.type === "map" && typeof n.trail === "string") out.push(n.trail);
     return out;
   }
 
@@ -789,7 +898,7 @@
   // element. Only leaves bind: a container is never redrawn here, so no
   // child is built again.
   function redraw(n, pick) {
-    if (pick(n) && (BINDS[n.type] || n.type === "chart" || componentType(n.type))) {
+    if (pick(n) && (BINDS[n.type] || n.type === "chart" || n.type === "theme_switch" || componentType(n.type))) {
       const el = els.get(n.id);
       if (el && el.isConnected && el.dataset.flType === n.type) typeOf(n).update(el, bound(withHost(n)), null);
     }
@@ -800,15 +909,22 @@
   // there and of the prop's kind; node itself when nothing binds.
   function bound(node) {
     if (node.type === "chart") return boundChart(node);
+    if (node.type === "map" && typeof node.trail === "string") {
+      const t = lookup(node.trail);
+      return boundFrom(Object.assign({}, node, { trail: Array.isArray(t) ? t : [] }));
+    }
+    return boundFrom(node);
+  }
+
+  function boundFrom(node) {
     if (!node.from || typeof node.from !== "object") return node;
-    const custom = !!componentType(node.type);
     const kinds = BINDS[node.type];
-    if (!custom && !kinds) return node;
+    if (!kinds) return node;
     let out = null;
     for (const [prop, ptr] of Object.entries(node.from)) {
       if (RESERVED.includes(prop)) continue;
       // By own keys: "constructor" is no prop a type binds.
-      const kind = custom ? "any" : own(kinds, prop) ? kinds[prop] : null;
+      const kind = own(kinds, prop) ? kinds[prop] : null;
       if (!kind) continue;
       const v = accept(kind, lookup(ptr));
       if (v === undefined) continue;
@@ -863,6 +979,7 @@
       case "number": return toNumber(v);
       case "series": return Array.isArray(v) ? v : undefined;
       case "time": return typeof v === "string" && Number.isFinite(Date.parse(v)) ? v : undefined;
+      case "latlon": return latLon(v) ? v : undefined;
       case "any": return v;
     }
     return undefined;
@@ -1580,14 +1697,307 @@
     el.addEventListener("animationend", () => el.classList.remove(cls), { once: true });
   }
 
+  // --- map (RFC HR §6) -----------------------------------------------------
+  // A map places markers by latitude and longitude over tiles the core
+  // serves from the page's own origin (./_fluid/tiles/z/x/y, Web Mercator,
+  // 256 px), so the page loads nothing from anyone else. Whether tiles are
+  // served, and their attribution, the page reads once from ./_fluid/map;
+  // without them the markers sit on a plain ground. A marker keeps its
+  // element by id and glides to a new place; a trail is a line through its
+  // points. The person pans by dragging or with the arrow keys and zooms
+  // with the buttons, + and -, or a double click, on the page only (no
+  // event). Values become positions and text, never markup or an address.
+
+  const TILE = 256, MAP_MARKERS = 500, MAP_TRAIL = 1000, MAP_MAX_ZOOM = 22, MERC_LAT = 85.0511;
+  let mapInfo = null; // the promise of ./_fluid/map's answer
+  const maps = new Set();
+
+  function latLon(v) {
+    if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+    const lat = toNumber(v.lat), lon = toNumber(v.lon);
+    if (lat === undefined || lon === undefined || Math.abs(lat) > MERC_LAT || Math.abs(lon) > 180) return null;
+    return { lat, lon };
+  }
+
+  // worldX and worldY are a place's pixel on the whole world's map at zoom z.
+  function worldX(lon, z) { return ((lon + 180) / 360) * TILE * Math.pow(2, z); }
+  function worldY(lat, z) {
+    const s = Math.sin((lat * Math.PI) / 180);
+    return (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * TILE * Math.pow(2, z);
+  }
+  function lonOf(x, z) { return (x / (TILE * Math.pow(2, z))) * 360 - 180; }
+  function latOf(y, z) {
+    const n = Math.PI - (2 * Math.PI * y) / (TILE * Math.pow(2, z));
+    return (180 / Math.PI) * Math.atan(Math.sinh(n));
+  }
+
+  function readMapInfo() {
+    if (!mapInfo) {
+      mapInfo = fetch("./_fluid/map", { credentials: "same-origin" })
+        .then((res) => (res.ok ? res.json() : { tiles: false }))
+        .then((i) => ({
+          tiles: !!(i && i.tiles === true),
+          attribution: i && typeof i.attribution === "string" ? i.attribution : "",
+          maxZoom: i && Number.isInteger(i.max_zoom) ? Math.min(Math.max(i.max_zoom, 0), MAP_MAX_ZOOM) : MAP_MAX_ZOOM,
+        }))
+        .catch(() => ({ tiles: false, attribution: "", maxZoom: MAP_MAX_ZOOM }));
+      mapInfo.then((info) => {
+        for (const el of maps) {
+          if (!el.isConnected) { maps.delete(el); continue; }
+          const st = drawn(el);
+          st.info = info;
+          if (st.view) { st.view.z = Math.min(st.view.z, info.maxZoom); placeMap(el); }
+        }
+      });
+    }
+    return mapInfo;
+  }
+
+  function buildMap() {
+    const el = document.createElement("div"); el.className = "fl-map";
+    const label = document.createElement("span"); label.className = "fl-map-label";
+    const view = document.createElement("div"); view.className = "fl-map-view"; view.tabIndex = 0;
+    view.setAttribute("role", "img");
+    const tiles = document.createElement("div"); tiles.className = "fl-map-tiles";
+    const trail = svg("svg", { class: "fl-map-trail", "aria-hidden": "true" });
+    trail.appendChild(svg("path", {}));
+    const markers = document.createElement("div"); markers.className = "fl-map-markers";
+    const zoom = document.createElement("div"); zoom.className = "fl-map-zoom";
+    const zin = document.createElement("button"); zin.type = "button"; zin.textContent = "+"; zin.setAttribute("aria-label", "Zoom in");
+    const zout = document.createElement("button"); zout.type = "button"; zout.textContent = "−"; zout.setAttribute("aria-label", "Zoom out");
+    zoom.append(zin, zout);
+    const attr = document.createElement("span"); attr.className = "fl-map-attr"; attr.hidden = true;
+    view.append(tiles, trail, markers, zoom, attr);
+    el.append(label, view);
+    const st = drawn(el);
+    st.parts = { label, view, tiles, trail, markers, attr };
+    st.tileEls = new Map();
+    st.markerEls = new Map();
+    st.info = null;
+    maps.add(el);
+    readMapInfo().then((info) => { st.info = info; });
+    zin.addEventListener("click", () => zoomMap(el, 1));
+    zout.addEventListener("click", () => zoomMap(el, -1));
+    view.addEventListener("dblclick", (e) => { if (!e.target.closest("button")) zoomMap(el, 1); });
+    view.addEventListener("keydown", (e) => keyMap(el, e));
+    view.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 || e.target.closest("button")) return;
+      st.drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
+      if (view.setPointerCapture) view.setPointerCapture(e.pointerId);
+    });
+    view.addEventListener("pointermove", (e) => {
+      const d = st.drag;
+      if (!d || d.id !== e.pointerId || !st.view) return;
+      panMap(el, d.x - e.clientX, d.y - e.clientY);
+      d.x = e.clientX; d.y = e.clientY;
+    });
+    const end = (e) => { if (st.drag && st.drag.id === e.pointerId) st.drag = null; };
+    view.addEventListener("pointerup", end);
+    view.addEventListener("pointercancel", end);
+    // A box that changes size is fitted again while the tree still leads.
+    if (typeof ResizeObserver === "function") {
+      new ResizeObserver(() => {
+        if (!st.view) return;
+        if (!st.moved && st.model) {
+          const v = fitView(st.model, view, st.info ? st.info.maxZoom : MAP_MAX_ZOOM);
+          if (v) st.view = v;
+        }
+        placeMap(el);
+      }).observe(view);
+    }
+    return el;
+  }
+
+  // mapModel reads a map node: its markers (unique ids, placeable, at most
+  // 500) and its trail's places (at most 1000). A trail point is {lat, lon},
+  // or a feed's append {t, v} with v a {lat, lon}.
+  function mapModel(node) {
+    const markers = [];
+    const ids = new Set();
+    for (const m of (Array.isArray(node.markers) ? node.markers : []).slice(0, MAP_MARKERS)) {
+      const p = latLon(m);
+      if (!p || (typeof m.id !== "string" && typeof m.id !== "number")) continue;
+      const id = String(m.id);
+      if (ids.has(id)) continue;
+      ids.add(id);
+      markers.push({ id, lat: p.lat, lon: p.lon, label: typeof m.label === "string" || typeof m.label === "number" ? String(m.label) : "",
+        tone: TONES.includes(m.tone) ? m.tone : null });
+    }
+    const trail = [];
+    for (const t of (Array.isArray(node.trail) ? node.trail : []).slice(-MAP_TRAIL)) {
+      const p = latLon(t) || (t && typeof t === "object" ? latLon(t.v) : null);
+      if (p) trail.push(p);
+    }
+    return { markers, trail, center: latLon(node.center), zoom: Number.isInteger(node.zoom) ? Math.min(Math.max(node.zoom, 0), MAP_MAX_ZOOM) : null };
+  }
+
+  function drawMap(el, node) {
+    const st = drawn(el), P = st.parts;
+    P.label.textContent = str(node.label);
+    P.label.hidden = !node.label;
+    const m = mapModel(node);
+    st.model = m;
+    const maxZoom = st.info ? st.info.maxZoom : MAP_MAX_ZOOM;
+    // The view follows the tree until the person moves the map: its center
+    // and zoom when it gives them, else the markers and trail fitted once.
+    const key = JSON.stringify([m.center, m.zoom]);
+    if (!st.moved && (st.viewKey !== key || !st.view || (!m.center && !st.fitted))) {
+      st.viewKey = key;
+      const v = fitView(m, P.view, maxZoom);
+      if (v) { st.view = v; st.fitted = !m.center && (m.markers.length > 0 || m.trail.length > 0); }
+    }
+    if (!st.view) st.view = { lat: 0, lon: 0, z: 1 };
+    // Markers: kept by id; one that moved glides there, a new one appears
+    // where it is, one gone is removed.
+    const seen = new Set();
+    for (const mk of m.markers) {
+      seen.add(mk.id);
+      let it = st.markerEls.get(mk.id);
+      if (!it) {
+        const e = document.createElement("div"); e.className = "fl-map-marker";
+        const pin = document.createElement("span"); pin.className = "fl-map-pin";
+        const lab = document.createElement("span"); lab.className = "fl-map-mlabel";
+        e.append(pin, lab);
+        P.markers.appendChild(e);
+        it = { el: e, at: { lat: mk.lat, lon: mk.lon }, tween: 0 };
+        st.markerEls.set(mk.id, it);
+      }
+      it.el.dataset.markerId = mk.id;
+      it.el.lastChild.textContent = mk.label;
+      it.el.lastChild.hidden = !mk.label;
+      if (mk.tone) it.el.dataset.tone = mk.tone; else delete it.el.dataset.tone;
+      it.el.style.setProperty("--fl-c", mk.tone ? `var(--fl-${mk.tone})` : "var(--fl-accent)");
+      if (it.at.lat !== mk.lat || it.at.lon !== mk.lon) {
+        const from = { lat: it.at.lat, lon: it.at.lon };
+        tween(it, 600, (k) => {
+          it.at = { lat: from.lat + (mk.lat - from.lat) * k, lon: from.lon + (mk.lon - from.lon) * k };
+          placeMarker(el, it);
+        });
+      }
+    }
+    for (const [id, it] of st.markerEls) {
+      if (!seen.has(id)) { it.tween++; it.el.remove(); st.markerEls.delete(id); }
+    }
+    const names = m.markers.map((mk) => mk.label).filter(Boolean).slice(0, 20);
+    P.view.setAttribute("aria-label", [str(node.label) || "map", m.markers.length + " markers" + (names.length ? ": " + names.join(", ") : "")].join(": "));
+    placeMap(el);
+  }
+
+  // fitView is the view the tree asks for: its center and zoom, or the
+  // markers and trail fitted in the view's box at the deepest zoom that
+  // holds them.
+  function fitView(m, view, maxZoom) {
+    const pts = m.markers.concat(m.trail);
+    if (m.center) {
+      return { lat: m.center.lat, lon: m.center.lon, z: Math.min(m.zoom !== null ? m.zoom : pts.length ? fitZoom(pts, view, maxZoom) : 10, maxZoom) };
+    }
+    if (!pts.length) return m.zoom !== null ? { lat: 0, lon: 0, z: Math.min(m.zoom, maxZoom) } : null;
+    let lo = Infinity, hi = -Infinity, w = Infinity, e = -Infinity;
+    for (const p of pts) { lo = Math.min(lo, p.lat); hi = Math.max(hi, p.lat); w = Math.min(w, p.lon); e = Math.max(e, p.lon); }
+    const z = m.zoom !== null ? Math.min(m.zoom, maxZoom) : fitZoom(pts, view, maxZoom);
+    // The middle in pixels, so the fit is even on the Mercator map.
+    return { lat: latOf((worldY(lo, z) + worldY(hi, z)) / 2, z), lon: (w + e) / 2, z };
+  }
+
+  function fitZoom(pts, view, maxZoom) {
+    const W = Math.max(view.clientWidth, 64) - 48, H = Math.max(view.clientHeight, 64) - 48;
+    let lo = Infinity, hi = -Infinity, w = Infinity, e = -Infinity;
+    for (const p of pts) { lo = Math.min(lo, p.lat); hi = Math.max(hi, p.lat); w = Math.min(w, p.lon); e = Math.max(e, p.lon); }
+    for (let z = Math.min(maxZoom, 16); z > 0; z--) {
+      if (worldX(e, z) - worldX(w, z) <= W && worldY(lo, z) - worldY(hi, z) <= H) return z;
+    }
+    return 0;
+  }
+
+  // placeMap draws the view: its tiles, the trail and every marker.
+  function placeMap(el) {
+    const st = drawn(el), P = st.parts, v = st.view;
+    if (!v) return;
+    const W = P.view.clientWidth, H = P.view.clientHeight;
+    const cx = worldX(v.lon, v.z), cy = worldY(v.lat, v.z);
+    const ox = cx - W / 2, oy = cy - H / 2;
+    st.origin = { x: ox, y: oy, z: v.z };
+    const info = st.info;
+    el.dataset.tiles = info && info.tiles ? "on" : "off";
+    P.attr.textContent = info && info.tiles ? info.attribution : "";
+    P.attr.hidden = !(info && info.tiles && info.attribution);
+    // Tiles: those the view shows, x wrapping round the world, y not.
+    const want = new Set();
+    if (info && info.tiles) {
+      const n = Math.pow(2, v.z);
+      for (let ty = Math.floor(oy / TILE); ty <= Math.floor((oy + H) / TILE); ty++) {
+        if (ty < 0 || ty >= n) continue;
+        for (let tx = Math.floor(ox / TILE); tx <= Math.floor((ox + W) / TILE); tx++) {
+          const wx = ((tx % n) + n) % n;
+          const k = v.z + "/" + tx + "/" + ty;
+          want.add(k);
+          let img = st.tileEls.get(k);
+          if (!img) {
+            img = document.createElement("img");
+            img.alt = ""; img.draggable = false; img.decoding = "async";
+            img.className = "fl-map-tile";
+            img.src = "./_fluid/tiles/" + v.z + "/" + wx + "/" + ty;
+            st.tileEls.set(k, img);
+            P.tiles.appendChild(img);
+          }
+          img.style.transform = `translate(${(tx * TILE - ox).toFixed(1)}px, ${(ty * TILE - oy).toFixed(1)}px)`;
+        }
+      }
+    }
+    for (const [k, img] of st.tileEls) if (!want.has(k)) { img.remove(); st.tileEls.delete(k); }
+    // The trail, in the view's pixels.
+    P.trail.setAttribute("viewBox", `0 0 ${Math.max(W, 1)} ${Math.max(H, 1)}`);
+    const tr = st.model ? st.model.trail : [];
+    P.trail.firstChild.setAttribute("d", tr.length > 1
+      ? tr.map((p, i) => (i ? "L" : "M") + (worldX(p.lon, v.z) - ox).toFixed(1) + " " + (worldY(p.lat, v.z) - oy).toFixed(1)).join(" ") : "");
+    for (const it of st.markerEls.values()) placeMarker(el, it);
+  }
+
+  function placeMarker(el, it) {
+    const o = drawn(el).origin;
+    if (!o) return;
+    it.el.style.transform = `translate(${(worldX(it.at.lon, o.z) - o.x).toFixed(1)}px, ${(worldY(it.at.lat, o.z) - o.y).toFixed(1)}px)`;
+  }
+
+  function panMap(el, dx, dy) {
+    const st = drawn(el), v = st.view;
+    if (!v) return;
+    const n = TILE * Math.pow(2, v.z);
+    const y = Math.min(Math.max(worldY(v.lat, v.z) + dy, 0), n);
+    let lon = lonOf(worldX(v.lon, v.z) + dx, v.z);
+    lon = ((((lon + 180) % 360) + 360) % 360) - 180;
+    st.view = { lat: Math.max(Math.min(latOf(y, v.z), MERC_LAT), -MERC_LAT), lon, z: v.z };
+    st.moved = true;
+    placeMap(el);
+  }
+
+  function zoomMap(el, by) {
+    const st = drawn(el), v = st.view;
+    if (!v) return;
+    const maxZoom = st.info ? st.info.maxZoom : MAP_MAX_ZOOM;
+    const z = Math.min(Math.max(v.z + by, 0), maxZoom);
+    if (z === v.z) return;
+    st.view = { lat: v.lat, lon: v.lon, z };
+    st.moved = true;
+    placeMap(el);
+  }
+
+  function keyMap(el, e) {
+    const step = 64;
+    const moves = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
+    if (moves[e.key]) { e.preventDefault(); panMap(el, moves[e.key][0], moves[e.key][1]); }
+    else if (e.key === "+" || e.key === "=") { e.preventDefault(); zoomMap(el, 1); }
+    else if (e.key === "-" || e.key === "_") { e.preventDefault(); zoomMap(el, -1); }
+  }
+
   // --- custom components (RFC HM §6, Amendment 3) ------------------------
   // A node of type x-<name> is drawn in a frame of its own: an opaque origin
   // (sandbox allow-scripts and nothing more) at the core's component
   // host, an address that carries no credential. The page fetches the
   // component's file (./_fluid/component/<name>.js) and hands its source and
-  // props to the frame by postMessage, so the agent's code never sees this
-  // page's address or its capability. What the component emits comes back
-  // by postMessage, taken only from that node's own frame, and is posted to
+  // props to the frame on a MessageChannel of its own, so the agent's code
+  // never sees this page's address or its capability. What the component
+  // emits comes back on that channel only, and is posted to
   // ./_fluid/component-event: the core publishes it as the component's,
   // never as the person's.
 
@@ -1595,7 +2005,11 @@
     const at = location.pathname.indexOf("/v1/workspaces/exposures/");
     return (at >= 0 ? location.pathname.slice(0, at) : "") + "/v1/fluid/component-host";
   })();
-  const frames = new Map(); // node id -> {frame, name, props, ready}
+  const frames = new Map(); // node id -> {frame, name, props, ready, verified, nonce, port, pingTimer, loads, loadAt}
+
+  // PONG_WAIT is how long a frame has, after it loads, to answer the page's
+  // ping before the page tears it down.
+  const PONG_WAIT = 5000;
   const emitBudget = { tokens: 10, at: Date.now() };
 
   const RESERVED = ["id", "type", "on", "children", "bind", "from"];
@@ -1617,7 +2031,8 @@
       frame.setAttribute("sandbox", "allow-scripts");
       frame.setAttribute("referrerpolicy", "no-referrer");
       frame.setAttribute("title", str(node.title || node.alt || node.type));
-      frames.set(node.id, { frame, name: componentType(node.type), props: null, ready: false, hellos: 0, helloAt: 0 });
+      frames.set(node.id, { frame, name: componentType(node.type), props: null, ready: false, verified: false, nonce: "", port: null, pingTimer: 0, loads: 0, loadAt: 0 });
+      frame.addEventListener("load", () => frameLoaded(node.id, frame));
       frame.src = COMPONENT_HOST;
       return frame;
     },
@@ -1626,10 +2041,74 @@
       if (!c || c.frame !== el) return;
       const props = componentProps(node);
       const text = JSON.stringify(props);
-      if (c.ready && c.props !== text) el.contentWindow.postMessage({ fluidComponent: 1, type: "update", props }, "*");
+      if (c.ready && c.props !== text) toComponent(c, { fluidComponent: 1, type: "update", props });
       c.props = text;
     },
   };
+
+  // frameLoaded runs on each load of a component's frame: its first, a
+  // reload when the frame moved in the page, or a navigation of the
+  // component's own making. The ping hands the frame's new document a
+  // MessageChannel port with this load's nonce; the page says nothing more
+  // to the frame until it answers on that port, which only the component
+  // host does: a document the frame navigated to never gets the
+  // component's props, design or updates, and is torn down. Everything
+  // after the ping goes on the port, never to the frame's window, so
+  // nothing the page says reaches a document the frame moved to before its
+  // load event: the port stayed with the document it was handed to.
+  //
+  // The ping detects a document that does not cooperate; it is no proof of
+  // origin. The page's frame-src 'self' holds the frame to this origin, so
+  // a document that echoes a ping is the component host itself or a page
+  // the agent's own workspace serves here. Either receives only what the
+  // component already holds: the props the agent wrote and the design's
+  // tokens, never live data (a component binds none) and never a
+  // capability.
+  function frameLoaded(id, frame) {
+    const c = frames.get(id);
+    if (!c || c.frame !== frame || !frame.contentWindow) return;
+    c.ready = false;
+    c.verified = false;
+    closePort(c);
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    c.nonce = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    const ch = new MessageChannel();
+    c.port = ch.port1;
+    ch.port1.onmessage = (e) => fromComponent(id, c, ch.port1, e.data);
+    clearTimeout(c.pingTimer);
+    c.pingTimer = setTimeout(() => { if (frames.get(id) === c && !c.verified) tearDownComponent(id, c); }, PONG_WAIT);
+    // The frame's origin is opaque, so no target origin can name it; the
+    // ping carries only the nonce and the port.
+    frame.contentWindow.postMessage({ fluidComponent: 1, type: "ping", nonce: c.nonce }, "*", [ch.port2]);
+  }
+
+  function toComponent(c, m) {
+    if (c.port) c.port.postMessage(m);
+  }
+
+  function closePort(c) {
+    if (!c.port) return;
+    c.port.onmessage = null;
+    c.port.close();
+    c.port = null;
+  }
+
+  // tearDownComponent ends a component frame that is no longer the
+  // component host's: the page forgets it, points it at an empty document
+  // and tells the person. A later render that draws the node again builds
+  // a new frame.
+  function tearDownComponent(id, c) {
+    frames.delete(id);
+    clearTimeout(c.pingTimer);
+    c.ready = false;
+    c.verified = false;
+    closePort(c);
+    c.frame.classList.add("fl-component-gone");
+    c.frame.src = "about:blank";
+    if (els.get(id) === c.frame) els.delete(id);
+    toast("A part of this page stopped working and was removed.");
+  }
 
   async function loadComponent(id, c) {
     let source;
@@ -1641,29 +2120,32 @@
       toast("A part of this page could not be loaded.");
       return;
     }
-    if (frames.get(id) !== c || !c.frame.contentWindow) return;
+    if (frames.get(id) !== c || !c.verified || !c.port) return;
     c.ready = true;
-    c.frame.contentWindow.postMessage({ fluidComponent: 1, type: "load", node: id, source, props: JSON.parse(c.props || "{}") }, "*");
+    toComponent(c, { fluidComponent: 1, type: "load", node: id, source, props: JSON.parse(c.props || "{}") });
     const m = designMessage();
-    if (m) c.frame.contentWindow.postMessage(m, "*");
+    if (m) toComponent(c, m);
   }
 
   function dropComponent(id) {
     const c = frames.get(id);
     if (!c) return;
     frames.delete(id);
-    if (c.ready && c.frame.contentWindow) c.frame.contentWindow.postMessage({ fluidComponent: 1, type: "unmount" }, "*");
+    clearTimeout(c.pingTimer);
+    if (c.ready) toComponent(c, { fluidComponent: 1, type: "unmount" });
+    closePort(c);
   }
 
-  // takeHello lets a frame ask for its component's file again only when it
-  // has plausibly reloaded (moved in the page): each hello costs a fetch of
-  // up to 512 KiB through the worker, and the component's own code can post
-  // one. At most one each two seconds, and twenty in a frame's life.
-  function takeHello(c) {
+  // takeLoad lets a frame have its component's file again only when it has
+  // plausibly reloaded (moved in the page): each load costs a fetch of up to
+  // 512 KiB through the worker, and the component's own code can make its
+  // frame load again. At most one each two seconds, and twenty in a frame's
+  // life.
+  function takeLoad(c) {
     const now = Date.now();
-    if (c.hellos >= 20 || (c.hellos > 0 && now - c.helloAt < 2000)) return false;
-    c.hellos += 1;
-    c.helloAt = now;
+    if (c.loads >= 20 || (c.loads > 0 && now - c.loadAt < 2000)) return false;
+    c.loads += 1;
+    c.loadAt = now;
     return true;
   }
 
@@ -1679,21 +2161,28 @@
     return true;
   }
 
-  window.addEventListener("message", (e) => {
-    let id = null, c = null;
-    for (const [k, v] of frames) if (e.source && v.frame.contentWindow === e.source) { id = k; c = v; break; }
-    if (!c) return; // only a component's own frame is heard
-    const m = e.data;
+  // fromComponent takes a message on a component's port: only the port of
+  // the frame's current load is heard.
+  function fromComponent(id, c, port, m) {
+    if (frames.get(id) !== c || c.port !== port) return;
     if (!m || m.fluidComponent !== 1) return;
-    if (m.type === "hello") { if (takeHello(c)) { c.ready = false; loadComponent(id, c); } } // again after the frame reloads
-    else if (m.type === "size" && Number.isFinite(m.height)) c.frame.style.height = Math.min(Math.max(m.height, 16), 2000) + "px";
+    if (m.type === "pong") {
+      // The answer to this load's ping: the frame is the component host.
+      if (c.verified || typeof m.nonce !== "string" || m.nonce !== c.nonce) return;
+      c.verified = true;
+      clearTimeout(c.pingTimer);
+      if (takeLoad(c)) loadComponent(id, c);
+      return;
+    }
+    if (!c.verified) return; // nothing is taken from a frame before it answers
+    if (m.type === "size" && Number.isFinite(m.height)) c.frame.style.height = Math.min(Math.max(m.height, 16), 2000) + "px";
     else if (m.type === "emit" && typeof m.name === "string" && takeEmit()) {
       // The node is the frame's own, whatever the message says.
       const body = { node: id, name: m.name };
       if (m.value !== null && m.value !== undefined) body.value = m.value;
       post("./_fluid/component-event", body).catch(() => {});
     }
-  });
+  }
 
   // --- what the person does ----------------------------------------------
 
@@ -2047,7 +2536,8 @@
   // could load or break out of a declaration is never set. With no design
   // the page keeps its own look and the client's tokens, as before.
 
-  let design = null; // the last design frame
+  let design = null; // the design drawn: the last frame, or a person's pick ahead of it
+  let storedDesign = null; // the last design frame the core sent
   let designVars = []; // custom properties the design set
   let designAttrs = []; // data attributes the design set
   let drawnTheme = "";
@@ -2203,7 +2693,7 @@
     drawnTheme = theme;
     themeComponents();
     if (changed) scheduleState();
-    if (tree) redraw(tree, (n) => n.type === "chart");
+    if (tree) redraw(tree, (n) => n.type === "chart" || n.type === "theme_switch");
   }
 
   // designMessage is what a custom component is told of the look: the theme
@@ -2221,7 +2711,7 @@
   function themeComponents() {
     const m = designMessage();
     if (!m) return;
-    for (const c of frames.values()) if (c.ready && c.frame.contentWindow) c.frame.contentWindow.postMessage(m, "*");
+    for (const c of frames.values()) if (c.ready) toComponent(c, m);
   }
 
   // auto follows the browser's scheme and contrast as they change.

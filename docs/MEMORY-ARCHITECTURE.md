@@ -257,6 +257,21 @@ And the cost axis is where it earns its place: measured on the harder corpus, **
 
 Measurements: `bench/results/locomo/2026-09-20-longmemeval/`, `2026-09-21-qpp-probe/`, `2026-09-21-gate-arms/`, `2026-09-23-cascade-locomo/`.
 
+## Undoing a change: one previous value per key
+
+A `set` over a value and a `delete` keep the value they replace (RFC HW). Each key keeps one previous value: a second change replaces it.
+
+- It lasts until the operator's window ends (`storage.deleted_retention_days`, 30 days by default), or until the key's own TTL passes. It counts against the scope's quota until then.
+- Only `set` and `delete` keep one. `incr`, `merge`, `append_dedupe`, `bounded_list` and `supersede` keep none. Document chunk bodies keep none: they follow their chunk. The runtime's own writes (indexes, consolidation) keep none.
+- `get` with `previous: true` reads it. `restore` swaps it back, and the value it replaces becomes the previous one, so a restore can be undone.
+- `restore` answers without the value, as `set` does. Read the value with `get`.
+- From a run, `restore` needs the agent's `restore_scopes` for the scope. A run that holds Memory in `no_delete` mode is refused it. Off-run, the scope's owner, the tenant's operator and the admin restore.
+- A restored value has no embedding. Set it again with `embed: true` to make it searchable.
+- A remote memory backend keeps no previous values.
+- Subject erasure removes previous values with the subject's Memory. Snapshots carry them.
+
+Where to call it: the Memory tool, MCP `memory` and gRPC `Memory`; over HTTP, `GET …/keys/{key}?previous=true` and `POST /v1/_memory/scopes/{scope}/{scope_id}/restore/{key}`; the Web UI's **Undo** in Memory; TS `getPreviousMemoryEntry()` and `restoreMemoryEntry()`; Python `get_previous_memory()` and `restore_memory()`. See TOOLS.md, "Previous values and restore (RFC HW)".
+
 ## Known limitations
 
 **The default path is the losing one.** `Memory add` stores no retrievable row, so a deployment's recall path is facts-only — the arm that scored 0.157. Recall-augmented distillation exists to close this and has only recently become reachable.

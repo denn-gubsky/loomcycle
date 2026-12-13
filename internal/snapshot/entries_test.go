@@ -106,34 +106,48 @@ func TestSnapshotEntries_NeverEmbedStoreRows(t *testing.T) {
 // person adding it must decide it is safe in a PORTABLE file that leaves this
 // deployment. Do not add a key without that decision.
 var pinnedEntryKeys = map[string][]string{
-	"Sections": {"users", "token_limits", "acl", "oauth_credentials", "tenant_telemetry", "agent_defs", "agent_def_active", "skill_defs", "skill_def_active", "team_defs",
+	"Sections": {"users", "token_limits", "acl", "oauth_credentials", "tenant_telemetry", "agent_defs", "agent_def_active", "skill_defs", "skill_def_active", "design_system_defs", "design_system_def_active", "team_defs",
 		"team_def_active", "hook_defs", "hook_def_active", "mcp_server_defs", "mcp_server_def_active", "volume_defs", "workspaces",
 		"memory_backend_defs", "memory_backend_def_active", "document_source_defs", "document_source_def_active",
 		"a2a_agent_defs", "a2a_agent_def_active", "a2a_server_card_defs", "a2a_server_card_def_active",
-		"memory", "memory_pending", "channels", "channel_defs", "webhook_defs", "webhook_def_active", "schedule_defs",
+		"memory", "memory_pending", "channels", "channel_defs", "webhook_defs", "webhook_def_active", "outbound_webhook_defs", "outbound_webhook_def_active", "schedule_defs",
 		"schedule_def_active", "evaluations", "paused_runs", "queued_runs", "interaction_history", "sqlmem", "dirents", "capture_findings"},
 
-	"UsersSection":              {"version", "entries", "bootstraps"},
-	"TokenLimitsSection":        {"version", "entries", "usage_mtd"},
-	"AgentDefsSection":          {"version", "entries"},
-	"AgentDefActiveSection":     {"version", "entries"},
-	"SkillDefsSection":          {"version", "entries"},
-	"SkillDefActiveSection":     {"version", "entries"},
-	"TeamDefsSection":           {"version", "entries"},
-	"TeamDefActiveSection":      {"version", "entries"},
-	"HookDefsSection":           {"version", "entries"},
-	"HookDefActiveSection":      {"version", "entries"},
-	"MCPServerDefsSection":      {"version", "entries"},
-	"MCPServerDefActiveSection": {"version", "entries"},
-	"MemorySection":             {"version", "entries"},
-	"ChannelsSection":           {"version", "config", "messages", "cursors"},
-	"ChannelDefsSection":        {"version", "entries"},
-	"EvaluationsSection":        {"version", "entries"},
-	"PausedRunsSection":         {"version", "entries"},
-	"QueuedRunsSection":         {"version", "entries"},
-	"InteractionHistorySection": {"version", "since_ts", "events"},
-	"SqlMemSection":             {"version", "tier", "scopes", "skipped_scopes"},
-	"CaptureFindingsSection":    {"version", "entries"},
+	"UsersSection":          {"version", "entries", "bootstraps"},
+	"TokenLimitsSection":    {"version", "entries", "usage_mtd"},
+	"AgentDefsSection":      {"version", "entries"},
+	"AgentDefActiveSection": {"version", "entries"},
+	"SkillDefsSection":      {"version", "entries"},
+	// RFC HM A4 §A4.9: a design is typed tokens; it names no host and holds no secret.
+	"DesignSystemDefsSection":      {"version", "entries"},
+	"DesignSystemDefActiveSection": {"version", "entries"},
+	"DesignSystemDefEntry": {"def_id", "tenant_id", "name", "version", "parent_def_id", "definition", "description",
+		"content_sha256", "created_at", "created_by_agent_id", "created_by_run_id", "retired"},
+	"DesignSystemDefActiveEntry": {"tenant_id", "name", "def_id", "promoted_at", "promoted_by_agent_id"},
+	"SkillDefActiveSection":      {"version", "entries"},
+	"TeamDefsSection":            {"version", "entries"},
+	"TeamDefActiveSection":       {"version", "entries"},
+	"HookDefsSection":            {"version", "entries"},
+	"HookDefActiveSection":       {"version", "entries"},
+	"MCPServerDefsSection":       {"version", "entries"},
+	"MCPServerDefActiveSection":  {"version", "entries"},
+	"MemorySection":              {"version", "entries", "previous"},
+	"ChannelsSection":            {"version", "config", "messages", "cursors"},
+	"ChannelDefsSection":         {"version", "entries"},
+	"EvaluationsSection":         {"version", "entries"},
+	"PausedRunsSection":          {"version", "entries"},
+	"QueuedRunsSection":          {"version", "entries"},
+	"InteractionHistorySection":  {"version", "since_ts", "events"},
+	"SqlMemSection":              {"version", "tier", "scopes", "skipped_scopes"},
+	"CaptureFindingsSection":     {"version", "entries"},
+
+	// RFC HX: an outbound webhook names its URL and its credentials by $cred:
+	// reference only (D6); no value travels, and created_by is a subject.
+	"OutboundWebhookDefsSection":      {"version", "entries"},
+	"OutboundWebhookDefActiveSection": {"version", "entries"},
+	"OutboundWebhookDefEntry": {"def_id", "tenant_id", "scope", "scope_id", "name", "version", "parent_def_id", "definition",
+		"description", "content_sha256", "created_at", "created_by", "retired"},
+	"OutboundWebhookDefActiveEntry": {"tenant_id", "scope", "scope_id", "name", "def_id", "promoted_at", "promoted_by"},
 
 	// erased_at marks an erasure's tombstone (a time, no personal data).
 	"UserEntry": {"tenant_id", "subject", "display_name", "access_mode", "status", "created_at", "created_by", "erased_at"},
@@ -260,6 +274,10 @@ var pinnedEntryKeys = map[string][]string{
 	"MemoryEntry": {"tenant_id", "scope", "scope_id", "key", "value", "expires_at", "created_at", "updated_at",
 		"observed_at", "valid_at", "invalid_at", "embedding"},
 	"MemoryEmbeddingSnapshot": {"provider", "model", "dimension", "vector", "embed_text", "created_at"},
+	// A key's one previous value (RFC HW §3.7): the same user data as a
+	// memory row, with when it was set aside and whether a delete did it.
+	"MemoryPreviousEntry": {"tenant_id", "scope", "scope_id", "key", "value", "expires_at", "created_at", "set_at",
+		"replaced_at", "deleted", "origin", "class", "source_session_id", "source_run_id", "observed_at", "valid_at", "invalid_at"},
 
 	// An undrained consolidation-queue row. The payload is the queued
 	// conversation — user data, not an operator secret. NO drained_at (only
@@ -282,7 +300,7 @@ var pinnedEntryKeys = map[string][]string{
 	// id, no secret, and a restored run reads on from its own cursor.
 	"ChannelCursorEntry": {"channel", "tenant_id", "scope", "scope_id", "cursor", "updated_at", "subscriber"},
 	"ChannelDefEntry": {"name", "tenant_id", "description", "scope", "semantic", "default_ttl", "max_messages",
-		"publisher", "period", "hold", "hooks", "created_at"},
+		"publisher", "period", "hold", "hooks", "webhooks", "created_at"},
 
 	"EvaluationEntry": {"eval_id", "run_id", "def_id", "score", "dimensions", "judgement", "rationale",
 		"emitter_role", "emitter_agent_id", "emitter_run_id", "created_at"},

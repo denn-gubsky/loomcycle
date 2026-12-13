@@ -173,7 +173,7 @@ func (m *Memory) subjectKnownToTenant(ctx context.Context, subject string) bool 
 	}
 	res, err := d.query(ctx, key,
 		`SELECT 1 FROM chunks c JOIN chunk_memory_meta mm ON mm.chunk_id = c.id
-		  WHERE lower(coalesce(c.title, '')) = lower(?) LIMIT 1`, subject)
+		  WHERE c.deleted_at IS NULL AND lower(coalesce(c.title, '')) = lower(?) LIMIT 1`, subject)
 	if err != nil || res == nil {
 		return false
 	}
@@ -218,7 +218,7 @@ func (m *Memory) typesForSubject(ctx context.Context, scope store.MemoryScope, s
 	res, err := d.query(ctx, key,
 		`SELECT DISTINCT coalesce(c.type, '') FROM chunks c
 		   JOIN chunk_memory_meta mm ON mm.chunk_id = c.id
-		  WHERE lower(coalesce(c.title, '')) = lower(?)`, subject)
+		  WHERE c.deleted_at IS NULL AND lower(coalesce(c.title, '')) = lower(?)`, subject)
 	if err != nil || res == nil {
 		return nil
 	}

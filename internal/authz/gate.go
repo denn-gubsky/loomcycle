@@ -25,8 +25,8 @@ func WithMode(ctx context.Context, m Mode) context.Context {
 func ModeFrom(ctx context.Context) Mode { return ModeOf(ctx, nil) }
 
 // ModeOf returns the mode a request is evaluated under: the one its surface
-// stamped, else the deployment's mode the set eff was compiled under (the
-// resolver records it), else compat. An unstamped ctx used to read as compat
+// stamped, else the mode the set eff was compiled under (the resolver records
+// its tenant's mode, acl_modes included: review B-5), else compat. An unstamped ctx used to read as compat
 // even on an enforce deployment, so a path that forgot to stamp dropped
 // enforce without a sound (review 2026-11-29, B-5). Every surface stamps
 // today; this is the floor for one that does not.

@@ -102,6 +102,7 @@ func (b *boot) buildToolsHTTP() *builtin.HTTP {
 		// MaxResponseBytes, which would also become every call's default and
 		// WebFetch's raw read (RFC HO D1: only a call that asks reads more).
 		MaxResponseCeiling: cfg.Env.HTTPMaxResponseBytes,
+		UserAgent:          cfg.Env.ToolUserAgent(buildVersion),
 	}
 	b.staticHosts = staticHosts
 	return httpTool
@@ -225,6 +226,13 @@ func (b *boot) buildToolsCore(httpTool *builtin.HTTP) {
 	calcTool := &builtin.Calc{Gate: calc.NewGate()}
 	b.allTools = append(b.allTools, calcTool)
 	b.calcTool = calcTool
+	// Webhook calls the outbound webhooks an operator defined (RFC HX). Not
+	// added to agents by default, and inert without a webhooks: grant: an
+	// agent opts in with tools: [Webhook] and webhooks: [names]. Its store
+	// and sender are late-bound (wireTools), like the store-backed tools.
+	webhookTool := &builtin.Webhook{}
+	b.allTools = append(b.allTools, webhookTool)
+	b.webhookTool = webhookTool
 	b.searchRegistry = searchRegistry
 	b.searchResolver = searchResolver
 	b.searchHostKeys = searchHostKeys
@@ -381,6 +389,13 @@ func (b *boot) buildToolsDefs() {
 		MaxNameLen: 64,
 	}
 	b.allTools = append(b.allTools, volumeDefTool)
+
+	// DesignSystemDef tool (RFC HM Amendment 4 §A4.9) — a tenant's stored
+	// FluidUI design systems. In-loop: writes are gated by the agent's
+	// design_def_scopes (default-deny), reads are not. Store late-bound below.
+	designSystemDefTool := &builtin.DesignSystemDef{}
+	b.allTools = append(b.allTools, designSystemDefTool)
+	b.designSystemDefTool = designSystemDefTool
 	b.agentDefTool = agentDefTool
 	b.skillDefTool = skillDefTool
 	b.teamDefTool = teamDefTool
@@ -420,11 +435,16 @@ func (b *boot) buildToolsFiles(httpTool *builtin.HTTP) {
 	// go-git, in process. Local ops need only the tool; the network is late-
 	// bound below with the git-source settings (off unless the operator
 	// lists hosts) and gated per agent by git_remote.
+	// RFC ID part A: git.author, shared by the Git tool and git workspaces;
+	// its directory (the user rows and sign-in identities) is bound with
+	// the store.
+	gitAuthor := &builtin.GitAuthor{Config: cfg.Git.Author.Resolved()}
 	gitTool := &builtin.Git{
 		PushHosts:    cfg.Env.GitPushHosts,
 		PushMaxBytes: builtin.GitPushMaxBytes,
 		AuthorName:   cfg.Env.GitAuthorName,
 		AuthorEmail:  cfg.Env.GitAuthorEmail,
+		Author:       gitAuthor,
 	}
 	b.allTools = append(b.allTools, gitTool)
 
@@ -441,6 +461,7 @@ func (b *boot) buildToolsFiles(httpTool *builtin.HTTP) {
 		// A git workspace's commits are signed as the Git tool's are.
 		GitAuthorName:  cfg.Env.GitAuthorName,
 		GitAuthorEmail: cfg.Env.GitAuthorEmail,
+		GitAuthor:      gitAuthor,
 	}
 	b.allTools = append(b.allTools, b.workspaceTool)
 

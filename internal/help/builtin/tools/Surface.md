@@ -71,15 +71,17 @@ The types:
 | `clock` | `label`, `mode` (`time`, `countdown`, `elapsed`), `at` (an RFC 3339 time; a countdown or elapsed clock needs it, or `from.at`), `tz` (e.g. `Europe/Kyiv`): ticks on the page by itself | — |
 | `chart` | `label`, `kind` (`line`, `area`, `bar`, `sparkline`), `x` {`key` (`t`), `type` (`time`, `category`, `number`), `label`}, `y` {`key` (`v`), `unit`, `min`, `max`, `decimals`, `label`}, `series` [{`label`, `points`, `tone`}] (1-8; `points` a JSON Pointer to an array in the data model, or the array itself, at most 1000 points), `window` (the last N points shown) | — |
 | `table` | `label`, `columns` [{`key`, `label`, `align` (`start`, `center`, `end`), `format`}] (1-24), `rows` (an array of objects, at most 1000; usually `from.rows`), `row_key`, `sort` {`key`, `dir` (`asc`, `desc`)}, `max_rows` (default 50) | — |
+| `map` | `label`, `center` {`lat`, `lon`}, `zoom` (0-22), `markers` [{`id`, `lat`, `lon`, `label`, `tone`}] (at most 500; usually `from.markers`), `trail` (a JSON Pointer to an array of places, or the array itself, at most 1000) | — |
 | `thinking` | `text`: shown after a waking event, until your next change | — |
 | `toast` | `text`: shown briefly | — |
 | `choice` | `label`, `emoji`, `value` (required), `selected` | `press`: its `value` |
-| `button` | `label`, `tone` (`primary`) | `press`: none |
+| `button` | `label`, `tone` (`primary`), `variant` | `press`: none |
 | `choices` | `options` [{`value`, `label`}], `multiple` | `change`: one option's value, or an array of them |
 | `text_input` | `label`, `placeholder`, `max_length` (default 2000), `multiline` | `change`, `submit` (Enter): the text |
 | `slider` | `label`, `min` (0), `max` (100), `step` | `change`: the number |
 | `toggle` | `label` | `change`: true or false |
 | `form` | children; `submit_label` | `submit`: an object of its inputs' bind keys |
+| `theme_switch` | `label`, `themes` (2-8: `auto` or themes of the design) | none of yours: the person's pick reaches you on `input` (below) |
 | `x-<name>` | any (a custom component, below) | names of your choosing: any JSON, at most 8 KiB |
 
 A tree is at most 2000 nodes and 256 KiB, a `render` or `patch` 64 KiB (the
@@ -98,6 +100,17 @@ A **table** draws each row's fields by its columns, as text; its header
 sorts on the page, a row whose values change flashes once and a new row
 slides in, kept apart by `row_key`. Neither sends events.
 
+A **map** places its markers by `lat` and `lon` (`lat` from -85.0511 to
+85.0511, the edge of the map's projection). A marker keeps its place by `id`
+and glides to a new position when the data moves it, so a vehicle or a
+runner moves across the map. `trail` draws a line through places: `{"lat",
+"lon"}` objects, or the `{"t", "v"}` a feed's `append` builds when what it
+picks is a `{"lat", "lon"}`. Without `center` the map fits its markers and
+trail; the person can pan and zoom on the page, and from then on the view
+stays theirs. It sends no events. The map's tiles come through the runtime
+from a tile source the operator chose; when the operator named none, the
+markers sit on a plain ground.
+
 ```json
 {"id": "temps", "type": "chart", "kind": "line",
  "y": {"unit": "°C"}, "window": 96,
@@ -107,6 +120,8 @@ slides in, kept apart by `row_key`. Neither sends events.
  "columns": [{"key": "flight", "label": "Flight"},
              {"key": "at", "label": "Time", "format": {"style": "time"}}],
  "from": {"rows": "/departures"}}
+{"id": "fleet", "type": "map", "center": {"lat": 50.45, "lon": 30.52},
+ "zoom": 12, "from": {"markers": "/buses"}, "trail": "/track/bus7"}
 ```
 
 ## Live data (`from`, `op=data`)
@@ -124,8 +139,10 @@ value changes, with no new tree:
 
 - **What binds.** `text` and `heading`: `text`; `badge`: `text`;
   `progress`: `value`; `stat`: `value`, `delta`, `spark`; `gauge`: `value`;
-  `clock`: `at`; `table`: `rows`; an `x-<name>` component: any prop. A
-  `chart` names its data in each series' `points`, not with `from`. Nothing else binds:
+  `clock`: `at`; `table`: `rows`; `map`: `markers`, `center`. An
+  `x-<name>` component binds nothing: give it the values it needs as its
+  props. A `chart` names its data in each series' `points`,
+  and a `map` its `trail`, not with `from`. Nothing else binds:
   never markdown, an image, a link, a gesture or an id. A `from` on any
   other prop is refused `invalid_tree`, naming the props that type binds.
 - **Until the value arrives** the prop shows what the tree wrote, so give it
@@ -423,6 +440,25 @@ component is drawn) with named colour **themes**.
 - **The client's look.** A design replaces the colours and fonts the client
   framing the page sends. `blend_host: true` keeps them and applies only the
   design's sizes, spacing and component styles.
+- **Let the person switch.** A `theme_switch` node,
+  `{"id": "look", "type": "theme_switch", "label": "Theme", "themes": ["auto",
+  "light", "dark"]}`, draws the design's themes as a segmented control. A
+  tap switches the page at once and is stored as the surface's theme
+  (`set_by: person`); you get `{"kind": "event", "node": "look", "name":
+  "theme", "value": "dark"}` on `input`, with no wake, so you see it on your
+  next turn and on `state`. It takes no `on`. Each theme it lists must be
+  the design's or `auto` (else `unknown_theme`), it needs a design (else
+  `no_design`), and a new design must keep its themes. A later `op=theme`
+  of yours wins over the person's pick.
+- **Per node.** A few props pick among the design's options:
+  - `variant` on `button` and `choice`: `primary` (the design's main
+    action), `secondary`, `ghost` or `danger`; it replaces `tone`;
+  - `size` on controls, `text` and `heading`: `sm`, `md` or `lg`;
+  - `gap` and `pad` on `screen`, `stack`, `row`, `grid`, `card` and `form`:
+    0-12 steps of the design's space unit;
+  - `style` on a `card`: `flat`, `outlined`, `raised` or `filled`.
+
+  A value outside its list is refused `invalid_tree`.
 - **Refusals:** `unknown_system`, `unknown_theme`, `unknown_token`,
   `out_of_range`, `invalid_color`, `low_contrast`, `too_large` (overrides
   over 16 KiB), `stale_design_rev`, `no_design` (a theme switch before any
@@ -454,8 +490,8 @@ export default class Dial {
 ```
 
 - Its props are any keys besides `id`, `type`, `on` and `from` (reserved
-  for data bindings); changing them with a `patch` `update`, or a value
-  they are bound to with `from`, calls `update(props)`.
+  for data bindings, which a component does not take); changing them with
+  a `patch` `update` calls `update(props)`.
 - `on` maps a name of your choosing to `{event, wake}`; `api.emit(event,
   value)` sends an event the node declares. The value is any JSON, at most
   8 KiB; nothing else of it is checked.
@@ -467,8 +503,9 @@ export default class Dial {
   everything it needs comes in its props. The page sizes the frame to what
   the component draws, up to 2000 px high.
 - What it holds is not sealed in: the browser's content policy does not
-  govern WebRTC or DNS prefetch, so a component can leak its own props and
-  what the person types into it. It holds no credential of theirs. Do not
+  govern WebRTC or preconnect, so a component can leak its own props and
+  what the person types into it. A component that navigates its own frame
+  away is removed from the page. It holds no credential of theirs. Do not
   put in its props, or ask the person to type into it, anything that must
   not leave the page.
 - The file is read when the page loads the component, at most 512 KiB, and

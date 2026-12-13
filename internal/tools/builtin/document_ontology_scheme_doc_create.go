@@ -177,7 +177,7 @@ func (d *Document) emptySchemeEntry(ctx context.Context, key sqlmem.ScopeKey, re
 	if schemeDocumentOf(got.Body) != "" {
 		return schemeEntry{}, schemeDocErr(SchemeDocCodeHasDocument, "scheme "+strconv.Quote(name)+" already carries @document in its entry")
 	}
-	res, err := d.query(ctx, key, `SELECT count(*) FROM chunks WHERE parent_id = ?`, scheme.ChunkID)
+	res, err := d.query(ctx, key, `SELECT count(*) FROM chunks WHERE chunks.deleted_at IS NULL AND parent_id = ?`, scheme.ChunkID)
 	if err != nil {
 		return schemeEntry{}, schemeDocErr(SchemeDocCodeUnavailable, "count the chunks under the scheme entry: "+err.Error())
 	}
@@ -313,7 +313,7 @@ func (d *Document) writeSchemeDocReference(ctx context.Context, e schemeEntry, d
 // operator can find it; the original refusal is what the caller is answered.
 func (d *Document) dropSchemeDoc(ctx context.Context, docID string) {
 	req, _ := json.Marshal(map[string]any{"op": "delete_document", "scope": "tenant", "id": docID})
-	res, err := d.Execute(context.WithoutCancel(ctx), req)
+	res, err := d.Execute(withHardRemoval(context.WithoutCancel(ctx)), req)
 	if err == nil && res.IsError {
 		err = errors.New(res.Text)
 	}

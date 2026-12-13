@@ -673,6 +673,15 @@ type Connector interface {
 	// dispatch through this single Connector method.
 	VolumeDef(ctx context.Context, input json.RawMessage) (ToolResult, error)
 
+	// DesignSystemDef — RFC HM Amendment 4 §A4.9: a tenant's stored FluidUI
+	// design systems, versioned like SkillDef (create / fork / get / list /
+	// retire / promote, plus a read-only check). TENANT-CONFINED
+	// (ScopeTenant): the tool stamps the caller's authoritative tenant and
+	// reads another tenant's version as not found. Reachable via POST
+	// /v1/_designsystemdef, the gRPC DesignSystemDef RPC, the MCP meta-tool
+	// `designsystemdef` and the adapters.
+	DesignSystemDef(ctx context.Context, input json.RawMessage) (ToolResult, error)
+
 	// EgressRouteDef — RFC GW P4: the egress routes a tenant writes for its
 	// workspaces. Op-discriminated (create / get / list / delete), flat like
 	// VolumeDef. TENANT-CONFINED (ScopeTenant) and NOT an in-run tool: no agent
@@ -680,6 +689,15 @@ type Connector interface {
 	// gRPC EgressRouteDef RPC, the MCP meta-tool `egressroutedef` and the
 	// adapters — all dispatch through this single Connector method.
 	EgressRouteDef(ctx context.Context, input json.RawMessage) (ToolResult, error)
+
+	// OutboundWebhookDef — RFC HX P1: the outbound webhooks a tenant's agents
+	// may call through the Webhook tool, owned at tenant or user level.
+	// Op-discriminated (create / fork / get / list / promote / retire /
+	// delete). TENANT-CONFINED (ScopeTenant) and NOT an in-run tool: a
+	// definition says where a stored credential is sent. Reachable via POST
+	// /v1/_outboundwebhookdef, the gRPC OutboundWebhookDef RPC, the MCP
+	// meta-tool `outboundwebhookdef` and the adapters.
+	OutboundWebhookDef(ctx context.Context, input json.RawMessage) (ToolResult, error)
 
 	// CredentialDef — RFC AR secure per-tenant credential store. Op-discriminated
 	// (create / get / list / delete). TENANT-CONFINED (ScopeTenant): the tool

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"math/rand/v2"
 	"strings"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	toolsa2a "github.com/denn-gubsky/loomcycle/internal/tools/a2a"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
+	"github.com/denn-gubsky/loomcycle/internal/webhookout"
 	"github.com/denn-gubsky/loomcycle/internal/wiring"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/dispatch"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/egress"
@@ -103,6 +105,7 @@ func (b *boot) wireMemory() {
 	skillDefTool.Store = storeIface
 	teamDefTool.Store = storeIface
 	volumeDefTool.Store = storeIface
+	b.designSystemDefTool.Store = storeIface
 
 	b.inProcBackend = inProcBackend
 	b.accessFlusher = accessFlusher
@@ -125,6 +128,11 @@ func (b *boot) wireCredentials() {
 	documentTool := b.documentTool
 	storeIface := b.storeIface
 
+	// RFC ID part A: git.author mode user reads the person's display name
+	// and verified addresses from the store. The Workspace tool holds the
+	// same policy.
+	gitTool.Author.Directory = storeIface
+
 	// RFC AR — build the credential Sealer (per-tenant AES-GCM under the master
 	// KEK) + Engine now that the store exists. A malformed LOOMCYCLE_SECRET_KEY
 	// is fatal (fail-closed); an empty key leaves the inline backend disabled.
@@ -134,6 +142,13 @@ func (b *boot) wireCredentials() {
 	}
 	credEngine := credential.NewEngine(storeIface, credSealer)
 	credentialDefTool.Engine = credEngine
+	// RFC ID part B: a credential placed for a user or an agent names one
+	// that exists in the tenant, checked at the placement.
+	credentialDefTool.Users = storeIface
+	credentialDefTool.Agents = func(ctx context.Context, tenantID, name string) bool {
+		_, ok := lookup.Agent(ctx, storeIface, cfg, tenantID, name)
+		return ok
+	}
 	cryptoTool.Engine = credEngine
 	// RFC EP P3 — crypto keys held in an external KMS. A Vault address is the
 	// key author's, so it is dialled through the SSRF guard (and must be on
@@ -191,6 +206,33 @@ func (b *boot) wireCredentials() {
 		return b.srv.Redactor()
 	})
 	registerSecret := secrets.registerCredential
+	// The Webhook tool's sender (RFC HX): every request dials through the
+	// private-address guard, resolves its credentials for the exact URL, and
+	// registers each resolved value so an echo is masked in the transcript.
+	// The host list is read at each attempt, so a config reload applies.
+	webhookSender := webhookout.New(credEngine, func() []string { return cfg.OutboundWebhooks.Hosts }, cfg.OutboundWebhooks.PrivateHostAllowlist)
+	webhookSender.Register = registerSecret
+	b.webhookTool.Store = storeIface
+	b.webhookTool.Sender = webhookSender
+	// One limiter for calls and queued sends, so a webhook's rate_limit is
+	// one allowance per replica however it is used.
+	webhookLimiter := &webhookout.Limiter{}
+	b.webhookTool.Limiter = webhookLimiter
+	b.webhookTool.MaxPending = func() int { return cfg.OutboundWebhooks.Resolved().MaxPendingPerTenant }
+	// The outbox that makes queued sends. Every replica runs one: rows are
+	// shared by lease, so no lock and no leader.
+	b.webhookOutbox = webhookout.NewOutbox(webhookout.OutboxConfig{
+		Store: storeIface, Sender: webhookSender, Limiter: webhookLimiter,
+		Retention: time.Duration(cfg.OutboundWebhooks.Resolved().DeliveredRetentionDays) * 24 * time.Hour,
+		Jitter:    func() float64 { return 0.8 + 0.4*rand.Float64() },
+		Audit: func(l webhookout.Line) {
+			if b.webhookOutAudit != nil {
+				b.webhookOutAudit(l)
+			}
+		},
+	})
+	b.webhookTool.Kick = b.webhookOutbox.Kick
+	b.webhookSender = webhookSender
 	// A volume created from a git source (RFC EJ): off unless the operator
 	// lists the hosts. The credential a clone names is resolved for the run,
 	// and only when it is restricted to URLs covering the clone's.
@@ -303,6 +345,9 @@ func (b *boot) bindStoreToTools() {
 	contextTool.Embedder = embedder
 	interruptionTool.Store = storeIface
 	mcpServerDefTool.Store = storeIface
+	// A non-operator definition's $cred: references are checked against the
+	// credential's URL restriction at create and fork (metadata only).
+	mcpServerDefTool.Credentials = b.credEngine
 	// RFC HE F4 / RFC HS S1: keep, copy and render with to record who wrote
 	// a volume file; stat reports it.
 	if storeIface != nil {
@@ -430,6 +475,11 @@ func (b *boot) wireWorkspaceLink() {
 	if b.srv != nil {
 		surface := b.cfg.Workspace.Surface
 		b.srv.SetFluidIntake(h, b.storeIface, fluid.Limits{MaxNodes: surface.MaxNodes, MaxTreeBytes: surface.MaxTreeBytes})
+		// A map's tiles come through the operator's tile route, served from
+		// the page's own origin (RFC HR §6); unset, no tile is served.
+		if surface.Enabled {
+			b.srv.SetFluidTiles(surface.MapTiles.Resolved())
+		}
 	}
 	b.workspace.SetLink(func(ctx context.Context, row store.WorkspaceRow, c dispatch.LinkCall) dispatch.LinkAnswer {
 		a := h.Serve(ctx, row, workspacelink.Call{Name: c.Call, Channel: c.Channel, Body: c.Body, Wait: c.Wait, Limit: c.Limit, Cursor: c.Cursor})
@@ -437,6 +487,7 @@ func (b *boot) wireWorkspaceLink() {
 	})
 	// A linked workspace marked lost tells its run on _runtime (RFC HL §4).
 	b.workspaces.SetLostNotifier(h.NoticeLost)
+	b.workspaces.SetReadyNotifier(h.NoticeReady)
 }
 
 // loadMCPRegistry loads the stored MCP server defs into the dynamic

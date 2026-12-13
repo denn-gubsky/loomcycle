@@ -38,6 +38,8 @@ jobs:
   publish:
     name: Publish @loomcycle/library
     runs-on: ubuntu-latest
+    # Protected: the owner approves each publish (release.yml header).
+    environment: release
     permissions:
       contents: read
       # npm publish --provenance signs its provenance statement through the
@@ -45,6 +47,12 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # A tag on a commit that is not on main publishes nothing.
+      - name: The tagged commit is on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/tag-on-main.sh
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:

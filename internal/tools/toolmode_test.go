@@ -140,3 +140,81 @@ func TestRunPolicy_InheritKeepsTheParentsReadModes(t *testing.T) {
 		t.Fatalf("child of a parent with no modes = %v, want its own", got)
 	}
 }
+
+// deleteStub classifies its calls by delete (tool_modes no_delete): op "drop"
+// deletes, every other op does not.
+type deleteStub struct {
+	name string
+	runs int
+}
+
+func (m *deleteStub) Name() string                 { return m.name }
+func (m *deleteStub) Description() string          { return "" }
+func (m *deleteStub) InputSchema() json.RawMessage { return json.RawMessage(`{"type":"object"}`) }
+func (m *deleteStub) Execute(context.Context, json.RawMessage) (Result, error) {
+	m.runs++
+	return Result{Text: "ran"}, nil
+}
+func (m *deleteStub) CallDeletes(in json.RawMessage) (string, bool, error) {
+	var c struct {
+		Op string `json:"op"`
+	}
+	if err := json.Unmarshal(in, &c); err != nil {
+		return "", true, err
+	}
+	return c.Op, c.Op == "drop", nil
+}
+
+// no_delete refuses a call that deletes before the tool runs, names the op,
+// and lets every other call — a write included — run.
+func TestDispatcher_NoDeleteModeRefusesADeleteBeforeTheToolRuns(t *testing.T) {
+	mem := &deleteStub{name: "Mem"}
+	d := NewDispatcher([]Tool{mem})
+	d.SetToolModes(map[string]string{"Mem": "no_delete"})
+	r := d.Execute(context.Background(), "Mem", json.RawMessage(`{"op":"drop"}`))
+	if !r.IsError || mem.runs != 0 {
+		t.Fatalf("delete = %+v (runs %d), want refused before dispatch", r, mem.runs)
+	}
+	if !strings.Contains(r.Text, "no_delete") || !strings.Contains(r.Text, "drop") {
+		t.Errorf("refusal does not name the mode and the op: %s", r.Text)
+	}
+	if r := d.Execute(context.Background(), "Mem", json.RawMessage(`{"op":"put"}`)); r.IsError || mem.runs != 1 {
+		t.Fatalf("write = %+v (runs %d), want it to run", r, mem.runs)
+	}
+}
+
+// no_delete on a tool that cannot say which of its calls delete refuses every
+// call: an unclassified call is not shown to keep the data.
+func TestDispatcher_NoDeleteModeOnAnUnclassifiableToolRefusesEveryCall(t *testing.T) {
+	doc := &modalStub{name: "Doc"} // classifies reads, not deletes
+	d := NewDispatcher([]Tool{doc})
+	d.SetToolModes(map[string]string{"Doc": "no_delete"})
+	if r := d.Execute(context.Background(), "Doc", json.RawMessage(`{"op":"get"}`)); !r.IsError || doc.runs != 0 {
+		t.Fatalf("call = %+v (runs %d), want refused", r, doc.runs)
+	}
+}
+
+// A no_delete mode is sticky down the spawn tree like a read mode, and the
+// stricter of the parent's and the child's mode wins: read over no_delete.
+func TestNarrowToolModes_TheStricterModeWinsAndNoDeleteIsSticky(t *testing.T) {
+	for _, tc := range []struct {
+		parent, child map[string]string
+		want          map[string]string
+	}{
+		{map[string]string{"Memory": "no_delete"}, nil, map[string]string{"Memory": "no_delete"}},
+		{map[string]string{"Document": "no_delete"}, map[string]string{"Document": "read"}, map[string]string{"Document": "read"}},
+		{map[string]string{"Document": "read"}, map[string]string{"Document": "no_delete"}, map[string]string{"Document": "read"}},
+		{map[string]string{"Document": "no_delete"}, map[string]string{"Path": "read"}, map[string]string{"Document": "no_delete", "Path": "read"}},
+	} {
+		got := NarrowToolModes(tc.parent, tc.child)
+		if len(got) != len(tc.want) {
+			t.Errorf("NarrowToolModes(%v, %v) = %v, want %v", tc.parent, tc.child, got, tc.want)
+			continue
+		}
+		for k, v := range tc.want {
+			if got[k] != v {
+				t.Errorf("NarrowToolModes(%v, %v) = %v, want %v", tc.parent, tc.child, got, tc.want)
+			}
+		}
+	}
+}

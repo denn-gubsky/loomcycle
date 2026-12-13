@@ -80,6 +80,12 @@ func (v storedResident) ending() residentTombstone {
 		}
 	case v.run.Status == store.RunCompleted && v.run.StopReason == loop.StopReasonMaxIterations:
 		t.capped = &builtin.ChildCappedError{Name: v.run.Agent, Limit: recordedIterationLimit(v.run), RunID: v.run.ID}
+	case v.run.Status == store.RunCompleted && builtin.UnfinishedStop(v.run.StopReason):
+		// Its run ended on a turn the provider cut or stopped: the row's stop
+		// reason says so. A turn it PARKED after is not durably recorded
+		// (only the live record knows it), so a parked child read from here
+		// is not marked.
+		t.cutStop = v.run.StopReason
 	}
 	return t
 }

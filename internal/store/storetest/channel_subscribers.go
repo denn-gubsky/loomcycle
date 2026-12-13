@@ -26,6 +26,7 @@ func channelSubscriberTests() []struct {
 		name string
 		fn   func(*testing.T, store.Store)
 	}{
+		{"ChannelCursorReaderGetsEveryConcurrentPublish", testChannelCursorReaderGetsEveryConcurrentPublish},
 		{"ChannelSubscribersAdvanceApart", testChannelSubscribersAdvanceApart},
 		{"ChannelSharedSubscriberIsTheOldCursor", testChannelSharedSubscriberIsTheOldCursor},
 		{"ChannelSubscriberRegressionIsPerSubscriber", testChannelSubscriberRegressionIsPerSubscriber},

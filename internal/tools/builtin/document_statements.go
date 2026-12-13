@@ -876,8 +876,8 @@ func (d *Document) checkEvidence(ctx context.Context, key sqlmem.ScopeKey, mscop
 		// A folder's annotation document says what the annotation pass wrote
 		// about other documents: never evidence of anything.
 		if ev.ChunkID != "" {
-			if res, err := d.query(ctx, key, `SELECT 1 FROM chunks c JOIN documents dd ON dd.id = c.document_id
-				WHERE c.id = ? AND dd.type = ?`, ev.ChunkID, annotationDocType); err != nil {
+			if res, err := d.query(ctx, key, `SELECT 1 FROM chunks c JOIN documents dd ON dd.deleted_at IS NULL AND dd.id = c.document_id
+				WHERE c.deleted_at IS NULL AND c.id = ? AND dd.type = ?`, ev.ChunkID, annotationDocType); err != nil {
 				return nil, nil, err
 			} else if len(res.Rows) > 0 {
 				r := errValidation(where+": evidence_source_operational — chunk "+ev.ChunkID+" is in a folder's annotation document, which is not a source",
@@ -1280,11 +1280,15 @@ func (v statementVisibility) clause() (string, []any) {
 		parts = append(parts, "(e.valid_at IS NULL OR e.valid_at <= ?) AND (e.invalid_at IS NULL OR e.invalid_at > ?)")
 		args = append(args, *v.asOf, *v.asOf)
 	}
-	if len(parts) == 0 {
-		return "1=1", nil
-	}
+	// An edge with a deleted end is hidden with it (RFC HW §3.1): the edge stays,
+	// so a restore brings it back. An end in another scope is no chunk here, and
+	// so never a deleted one.
+	parts = append(parts, edgeEndsNotDeleted)
 	return strings.Join(parts, " AND "), args
 }
+
+// edgeEndsNotDeleted is the statement visibility's soft-delete condition on alias e.
+const edgeEndsNotDeleted = "NOT EXISTS (SELECT 1 FROM chunks dx WHERE dx.deleted_at IS NOT NULL AND dx.id IN (e.from_id, e.to_id))"
 
 // edgeLiveClause is the walk's visibility: asserted (or a status this build does
 // not know, which reads as live), not rejected, not refuted, not retired.
@@ -1694,7 +1698,7 @@ func callerOwnsUserScope(ctx context.Context, key sqlmem.ScopeKey) bool {
 // from-document. A statement that does not exist is asked about the scope as
 // a whole, so the refusal does not tell a member which ids exist.
 func (d *Document) memberMayReview(ctx context.Context, key sqlmem.ScopeKey, id string) (bool, error) {
-	res, err := d.query(ctx, key, `SELECT cf.document_id FROM chunk_edges e LEFT JOIN chunks cf ON cf.id = e.from_id WHERE e.id = ?`, id)
+	res, err := d.query(ctx, key, `SELECT cf.document_id FROM chunk_edges e LEFT JOIN chunks cf ON cf.deleted_at IS NULL AND cf.id = e.from_id WHERE e.id = ?`, id)
 	if err != nil {
 		return false, err
 	}
@@ -1984,7 +1988,7 @@ func (d *Document) getEdge(ctx context.Context, key sqlmem.ScopeKey, in docInput
 	}
 	res, err := d.query(ctx, key, `SELECT `+statementCols+`,
 		cf.title, cf.document_id, ct.title, ct.document_id
-		FROM chunk_edges e LEFT JOIN chunks cf ON cf.id = e.from_id LEFT JOIN chunks ct ON ct.id = e.to_id
+		FROM chunk_edges e LEFT JOIN chunks cf ON cf.deleted_at IS NULL AND cf.id = e.from_id LEFT JOIN chunks ct ON ct.deleted_at IS NULL AND ct.id = e.to_id
 		WHERE e.id = ?`, in.ID)
 	if err != nil {
 		return errFrom("get_edge: "+err.Error(), err), nil
@@ -2066,7 +2070,7 @@ func (d *Document) listStatements(ctx context.Context, key sqlmem.ScopeKey, in d
 	args = append(args, limit+1)
 	res, err := d.query(ctx, key, `SELECT `+statementCols+`,
 		cf.title, cf.document_id, ct.title, ct.document_id
-		FROM chunk_edges e LEFT JOIN chunks cf ON cf.id = e.from_id LEFT JOIN chunks ct ON ct.id = e.to_id
+		FROM chunk_edges e LEFT JOIN chunks cf ON cf.deleted_at IS NULL AND cf.id = e.from_id LEFT JOIN chunks ct ON ct.deleted_at IS NULL AND ct.id = e.to_id
 		WHERE `+strings.Join(where, " AND ")+`
 		ORDER BY `+orderBy+` LIMIT ?`, args...)
 	if err != nil {
@@ -2142,6 +2146,8 @@ func (d *Document) statementSelection(ctx context.Context, key sqlmem.ScopeKey, 
 		}
 		return acl.readable(ctx, docID)
 	}
+	// A statement with a deleted end is hidden with it (RFC HW), before LIMIT.
+	where = append(where, edgeEndsNotDeleted)
 	if limited {
 		// Withhold in the query, before LIMIT: rows dropped after it would shrink
 		// the page and leave truncated / next_cursor standing on rows the reader
@@ -2175,7 +2181,7 @@ func (d *Document) statementSelection(ctx context.Context, key sqlmem.ScopeKey, 
 		if err != nil || !ok {
 			return nil, nil, !ok, nil, err
 		}
-		where = append(where, `EXISTS (SELECT 1 FROM chunk_edge_evidence v JOIN chunks vc ON vc.id = v.chunk_id
+		where = append(where, `EXISTS (SELECT 1 FROM chunk_edge_evidence v JOIN chunks vc ON vc.deleted_at IS NULL AND vc.id = v.chunk_id
 			WHERE v.edge_id = e.id AND vc.document_id = ?)`)
 		args = append(args, in.EvidenceDocumentID)
 	}
@@ -2247,7 +2253,7 @@ func (d *Document) readableEndpointDocuments(ctx context.Context, key sqlmem.Sco
 	after := ""
 	for {
 		res, err := d.query(ctx, key, `SELECT DISTINCT c.document_id FROM chunks c
-			WHERE c.document_id > ? AND (c.id IN (SELECT from_id FROM chunk_edges) OR c.id IN (SELECT to_id FROM chunk_edges))
+			WHERE c.deleted_at IS NULL AND c.document_id > ? AND (c.id IN (SELECT from_id FROM chunk_edges) OR c.id IN (SELECT to_id FROM chunk_edges))
 			ORDER BY c.document_id LIMIT ?`, after, searchFilterPage)
 		if err != nil {
 			return nil, err
@@ -2414,14 +2420,14 @@ type mdEdgeEnvelope struct {
 // as a fresh, live statement. A proposed one is carried, its status in the envelope.
 func (d *Document) exportEdgeLines(ctx context.Context, key sqlmem.ScopeKey, docID string) ([]string, error) {
 	res, err := d.query(ctx, key, `SELECT `+statementCols+`, '' AS nk FROM chunk_edges e
-		WHERE e.from_id IN (SELECT id FROM chunks WHERE document_id = ?) AND `+edgeExportClause+`
+		WHERE e.from_id IN (SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ?) AND `+edgeExportClause+`
 		ORDER BY e.from_id, e.to_id, e.kind, e.id`, docID)
 	if err != nil {
 		return nil, err
 	}
 	inb, err := d.query(ctx, key, `SELECT `+statementCols+`, m.natural_key FROM chunk_edges e
 		JOIN chunk_memory_meta m ON m.chunk_id = e.from_id
-		WHERE e.to_id IN (SELECT id FROM chunks WHERE document_id = ?)
+		WHERE e.to_id IN (SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ?)
 		  AND e.from_id NOT IN (SELECT id FROM chunks WHERE document_id = ?)
 		  AND m.natural_key IS NOT NULL AND m.natural_key <> '' AND `+edgeExportClause+`
 		ORDER BY m.natural_key, e.to_id, e.kind, e.id`, docID, docID)

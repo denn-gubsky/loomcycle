@@ -32,8 +32,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"sync"
+
+	"github.com/denn-gubsky/loomcycle/internal/auth"
 )
 
 // maxHTTPRequestBodyBytes caps each Streamable HTTP request body.
@@ -94,6 +97,19 @@ func (h *HTTPHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// sessionOwner is who a new session is counted against: the principal the
+// bearer resolved to, or, in open mode (no principal), the peer address.
+func sessionOwner(r *http.Request) string {
+	if p, ok := auth.PrincipalFromContext(r.Context()); ok {
+		return "principal:" + p.TenantID + "\x00" + p.Subject
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	return "source:" + host
+}
+
 // handlePost dispatches a single JSON-RPC request. The protocol shape
 // is identical to stdio MCP — we just route the inbound frame through
 // the same handleFrame method on a per-request disposable *Server.
@@ -131,7 +147,7 @@ func (h *HTTPHandler) handlePost(w http.ResponseWriter, r *http.Request) {
 		// fresh session on the server. (Clients implementing the spec
 		// don't send the header on initialize anyway.)
 		sess = NewSession()
-		sessionID = h.sessions.Create(sess)
+		sessionID = h.sessions.Create(sessionOwner(r), sess)
 	} else {
 		if sessionID == "" {
 			writeJSONError(w, http.StatusBadRequest,

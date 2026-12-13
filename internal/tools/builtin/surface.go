@@ -74,7 +74,7 @@ func (s *Surface) Description() string {
 		"open and render take design {system, overrides?, theme?, blend_host?}, op=design replaces it and op=theme switches only the theme (auto follows the person's light or dark), " +
 		"each without resending the tree; values are typed tokens checked by the runtime, and a colour pair under readable contrast is refused. " +
 		"A node is {id, type, ...props, children?, on?, bind?, from?}; from maps a prop to a JSON Pointer into the data model, so the page redraws it when the data changes " +
-		"(live-data types stat, gauge, clock, chart and table; a chart's series name their points by pointer; open and render take an initial data object); " +
+		"(live-data types stat, gauge, clock, chart, table and map; a chart's series and a map's trail name their points by pointer; open and render take an initial data object); " +
 		"on maps a gesture to {event, wake, then?}, then being patch ops the runtime applies at once when the event fires. What the person does reaches you as messages on <workspace>/events (wake: true, " +
 		"which brings you back while you wait) and <workspace>/input (the rest, delivered with your next turn); only values your tree " +
 		"leaves room for get through. Help topic Surface for the node types, and for custom components (type x-<name>, drawn by your file components/<name>.js)."
@@ -183,10 +183,10 @@ func (s *Surface) Execute(ctx context.Context, raw json.RawMessage) (tools.Resul
 	if !s.Config.Enabled {
 		return workspaceRefusal("surface_off", "this runtime does not let agents open surfaces (workspace.surface.enabled is off)"), nil
 	}
-	// The built-in designs are the binary's: listing them needs no
-	// workspace, no surface and no run.
+	// The designs are the binary's and the run tenant's stored ones: listing
+	// them needs no workspace and no surface.
 	if in.Op == "designs" {
-		return s.designs(in.Name), nil
+		return s.designs(ctx, in.Name), nil
 	}
 	if s.Workspace == nil || s.Workspace.Manager == nil {
 		return workspaceRefusal("workspaces_off", "this runtime serves no workspaces (workspace.mode is off)"), nil
@@ -322,11 +322,14 @@ func (s *Surface) open(ctx context.Context, owner lifecycle.Owner, pol tools.Wor
 	}
 	var design *fluid.DesignState
 	if len(in.Design) > 0 {
-		d, refusal, ok := newDesign(in.Design)
+		d, refusal, ok := s.newDesign(ctx, in.Design)
 		if !ok {
 			return refusal
 		}
 		design = &d
+	}
+	if err := fluid.CheckThemeSwitches(first, design); err != nil {
+		return designRefusal(err)
 	}
 	var feeds map[string]fluid.StoredFeed
 	if len(in.Feeds) > 0 {
@@ -528,11 +531,24 @@ func (s *Surface) change(ctx context.Context, row store.WorkspaceRow, exp store.
 	}
 	var design *fluid.DesignState
 	if len(in.Design) > 0 {
-		d, refusal, ok := newDesign(in.Design)
+		d, refusal, ok := s.newDesign(ctx, in.Design)
 		if !ok {
 			return refusal
 		}
 		design = &d
+	}
+	// A theme switch is held to the design the page will draw: the one
+	// this command sets, else the stored one (RFC HM Amendment 4, §A4.5).
+	drawn := design
+	if drawn == nil {
+		cur, refusal, ok := readDesign(exp)
+		if !ok {
+			return refusal
+		}
+		drawn = cur
+	}
+	if err := fluid.CheckThemeSwitches(next, drawn); err != nil {
+		return designRefusal(err)
 	}
 	stored, _ := json.Marshal(next)
 	text := string(stored)

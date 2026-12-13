@@ -19,6 +19,7 @@ crypto	substrate:tenant	false
 decision	runs:create	false
 delete_run_tree	runs:delete	false
 delete_snapshot	-	false
+designsystemdef	substrate:tenant	false
 document	-	false
 documentsourcedef	-	false
 egressroutedef	substrate:tenant	false
@@ -45,6 +46,7 @@ memorybackenddef	-	false
 no_such_tool	-	false
 ontology	substrate:tenant	false
 operatortokendef	substrate:tenant	false
+outboundwebhookdef	substrate:tenant	false
 path	-	false
 pause_runtime	-	false
 peek_channel	channel:read	false

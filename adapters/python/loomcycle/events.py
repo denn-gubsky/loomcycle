@@ -93,11 +93,13 @@ class AwaitingChildren:
 class ChildrenNote:
     """Structured payload on ``children_note`` events — the runtime note that
     ends a run's wait for its background children, as the model reads it.
-    ``child_run_ids`` names the children it reports. Mirrors
-    ``providers.ChildrenNoteEventInfo``."""
+    ``child_run_ids`` names the children it reports. ``wake`` is True when
+    the note ended a park for the operator because the run was started with
+    ``wake_on_child_end`` (RFC IA). Mirrors ``providers.ChildrenNoteEventInfo``."""
 
     text: str
     child_run_ids: tuple = ()  # tuple of str — frozen for the dataclass
+    wake: bool = False
 
 
 @dataclass(frozen=True)
@@ -577,6 +579,7 @@ class AgentEvent:
             cn = ChildrenNote(
                 text=ev.children_note.text,
                 child_run_ids=tuple(ev.children_note.child_run_ids),
+                wake=ev.children_note.wake,
             )
         td: Optional[TeamDecision] = None
         if ev.HasField("team_decision"):

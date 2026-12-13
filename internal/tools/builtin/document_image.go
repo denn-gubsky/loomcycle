@@ -172,7 +172,7 @@ func (d *Document) ListUndescribedAssets(ctx context.Context, scope string, limi
 	}
 	res, err := d.query(ctx, key,
 		`SELECT a.chunk_id, c.document_id, a.media_type, a.size FROM chunk_assets a
-		 JOIN chunks c ON c.id = a.chunk_id
+		 JOIN chunks c ON c.deleted_at IS NULL AND c.id = a.chunk_id
 		 WHERE a.described_at IS NULL ORDER BY a.chunk_id LIMIT ?`, limit)
 	if err != nil {
 		return nil, err

@@ -108,7 +108,7 @@ func parkForStatefulTurn(ctx context.Context, opts *RunOptions, sinceTurn int, e
 	defer pp.done()
 	since, deadline := time.Now(), opts.idleDeadline()
 	for {
-		m, end := parkForInput(ctx, opts, since, deadline, pp)
+		m, end := parkForInput(ctx, opts, since, deadline, pp, nil) // a stateful run has no background table
 		switch end {
 		case parkGone:
 			return "", false
@@ -579,6 +579,8 @@ type emitStateCall struct {
 	reasoning    string
 	reasoningSig string
 	callID       string
+	// stop is the call's stop reason, from EventDone.
+	stop string
 	// cutOff is the token estimate of a call that ended before its done
 	// event (a cancel, a mid-stream failure), which reports no usage; 0 for
 	// a call that finished. See RunOptions.ChargeEstimate.
@@ -638,6 +640,7 @@ func callForEmitState(ctx context.Context, provider providers.Provider, req prov
 				out.usage = &u
 			}
 			out.reasoning, out.reasoningSig = ev.Reasoning, ev.ReasoningSignature
+			out.stop = ev.StopReason
 			sawDone = true
 		case providers.EventError:
 			streamErr = ev.Error

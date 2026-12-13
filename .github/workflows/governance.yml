@@ -1,9 +1,17 @@
 name: Governance
 
 # Weekly checks that the repository's own controls still hold: the `main`
-# ruleset matches .github/rulesets/main-protect.json, and no code-scanning
-# alert sits open untriaged. Neither changes with a commit, so a push-driven
-# job would never see the drift; the schedule is what does.
+# ruleset matches .github/rulesets/main-protect.json (and the tag ruleset its
+# tags-protect.json, once exported), no ruleset version of the past week
+# allowed a bypass, and no code-scanning alert sits open untriaged. None of
+# them changes with a commit, so a push-driven job would never see the drift;
+# the schedule is what does.
+#
+# RULESET_READ_TOKEN (optional repository secret, not in the release
+# environment): a fine-grained token with "Administration: read" on this
+# repository only. The workflow's own token cannot read a ruleset's
+# bypass_actors, so without it the drift check leaves them out and the
+# bypass-history check is skipped with a note.
 on:
   schedule:
     - cron: "41 5 * * 1"
@@ -13,6 +21,7 @@ on:
       - .github/rulesets/**
       - .github/workflows/governance.yml
       - scripts/ci/ruleset-check.sh
+      - scripts/ci/ruleset-bypass-history.sh
       - scripts/ci/code-scanning-open.sh
 
 permissions:
@@ -25,9 +34,31 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: scripts/ci/ruleset-check.sh
+      - name: main-protect
+        run: scripts/ci/ruleset-check.sh main-protect
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.RULESET_READ_TOKEN || github.token }}
+      # Skipped with a note until the owner creates the tag ruleset and
+      # exports it to .github/rulesets/tags-protect.json.
+      - name: tags-protect
+        run: scripts/ci/ruleset-check.sh tags-protect
+        env:
+          GH_TOKEN: ${{ secrets.RULESET_READ_TOKEN || github.token }}
+
+  ruleset-bypass:
+    name: Ruleset bypass history
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: No bypass in the past week
+        env:
+          GH_TOKEN: ${{ secrets.RULESET_READ_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::notice::RULESET_READ_TOKEN is not set: the ruleset bypass history is not checked"
+            exit 0
+          fi
+          scripts/ci/ruleset-bypass-history.sh
 
   open-alerts:
     name: Open code-scanning alerts

@@ -12,6 +12,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/codehook"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
+	"github.com/denn-gubsky/loomcycle/internal/webhookout"
 )
 
 // wireSubstrateTools hands the server the substrate def tools that are not
@@ -142,6 +143,22 @@ func (b *boot) wireSubstrateTools() {
 		Credentials: credEngine,
 	})
 
+	// RFC HX P1 — the outbound webhooks a tenant's agents may call. NOT in
+	// allTools: a definition says where a stored credential is sent, so no
+	// agent may write one (D3). Authoring reads credential metadata only.
+	outboundDef := &builtin.OutboundWebhookDef{Store: storeIface, Hosts: cfg.OutboundWebhooks.Hosts}
+	if credEngine != nil {
+		// Assigned only when set: a nil *Engine in the interface would not
+		// be a nil interface, and the tool's "no credential store" refusal
+		// would become a nil dereference.
+		outboundDef.Credentials = credEngine
+	}
+	// op=test sends through the Webhook tool's own sender (built in
+	// wireTools), so an operator's test is the request an agent's call makes.
+	outboundDef.Sender = b.webhookTool.Sender
+	b.outboundWebhookDefTool = outboundDef
+	srv.SetOutboundWebhookDefTool(outboundDef)
+
 	b.hookDefTool = hookDefTool
 }
 
@@ -173,6 +190,18 @@ func (b *boot) wireAuth() {
 		b.oauthMgr.SetAudit(auditSink)
 		// RFC FB: every Git network operation.
 		b.gitTool.Audit = auditSink
+		recordWebhookOut := func(l webhookout.Line) {
+			_ = auditSink.Record(audit.Event{
+				Action: "webhook_out", TargetTenant: l.TenantID, TargetSubject: l.UserID,
+				WebhookOutRunID: l.RunID, WebhookOutName: l.Webhook, WebhookOutLevel: l.Level,
+				WebhookOutDefID: l.DefID, WebhookOutMode: l.Mode, WebhookOutDeliveryID: l.DeliveryID,
+				WebhookOutAttempt: l.Attempt, WebhookOutHost: l.Host, WebhookOutStatus: l.Status,
+				WebhookOutBytes: l.Bytes, WebhookOutDurationMS: l.DurationMS, WebhookOutRefused: l.Refused,
+			}) // best effort, as for egress: a sink that fails does not fail the call
+		}
+		b.webhookTool.Audit = recordWebhookOut
+		b.webhookOutAudit = recordWebhookOut
+		b.outboundWebhookDefTool.Audit = recordWebhookOut
 		b.workspaceTool.GitAudit = auditSink
 		// RFC GW P8: every workspace share, unshare and use through a share.
 		if b.workspaces != nil {
@@ -209,6 +238,7 @@ func (b *boot) wireAuth() {
 		b.documentTool.Audit = auditSink
 	}
 	graceSecs := cfg.Env.OperatorTokenRotationGraceSeconds
+	warnReservedSubjects(context.Background(), storeIface, slog.Default())
 	// A config principal whose tenant differs only by case from a minted token's
 	// tenant would share its volume directory on a case-insensitive filesystem.
 	// Config load already compared principals with each other; the token side

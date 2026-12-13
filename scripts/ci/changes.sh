@@ -74,9 +74,9 @@ if [ "$go" = true ] && grep -qE "$deps|^internal/(sqlmem|memory|projection|searc
 echo "kb=$kb"
 echo "workspace=$(has "$deps|^internal/(workspace|wsspec|workspacelink|workerlink|toolchainname|procgroup|netguard)/|^test/runtime/workspace/|^Dockerfile\.workspace$")"
 echo "render=$(has "$deps|^internal/(files|convert|conversion)/|^internal/tools/builtin/(file|render)[^/]*$|^Dockerfile\.(worker|workspace)$")"
-echo "web=$(has '^(web|packages/(i18n|library|explorer|memory-view|def-fields|universe|code-editor))/')"
+echo "web=$(has '^(web|packages/(i18n|library|explorer|memory-view|def-fields|universe|code-editor|fluid-host))/')"
 # The published React packages, as a Next.js host app builds them.
-echo "hosts=$(has '^packages/(library|explorer|memory-view|def-fields|universe|code-editor|loomboard)/')"
+echo "hosts=$(has '^packages/(library|explorer|memory-view|def-fields|universe|code-editor|loomboard|fluid-host)/')"
 echo "ts=$(has '^adapters/ts/')"
 echo "python=$(has '^adapters/python/')"
 echo "bridges=$(has '^(packages/bridge-[^/]+|deploy/bridges)/')"

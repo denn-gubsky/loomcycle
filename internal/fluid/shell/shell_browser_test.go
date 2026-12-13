@@ -48,24 +48,24 @@ func runHarness(t *testing.T, reduce bool) {
 		t.Error(f)
 	}
 
-	// The x- component's frame got its bound prop by postMessage, as the
-	// last data frame held it, beside its own props and never the "from"
-	// map. (When it mounts is the browser's, so which earlier values it saw
-	// is not asserted.)
+	// The x- component's frame got its own props by postMessage and nothing
+	// from the data model, though the tree (stored before the core refused
+	// a component's "from") binds one: its code could emit what it holds
+	// back to the agent. Nor is it handed the "from" map.
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		got := componentEvents()
-		if strings.Contains(got, `"temp":30`) {
+		if strings.Contains(got, `"label":"probe"`) {
+			if strings.Contains(got, `"temp"`) {
+				t.Errorf("the component was handed data: %s", got)
+			}
 			if strings.Contains(got, `"from"`) {
 				t.Errorf("the component was handed its from map: %s", got)
-			}
-			if !strings.Contains(got, `"label":"probe"`) {
-				t.Errorf("the component lost its unbound prop: %s", got)
 			}
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the component never saw its bound prop:\n%s", got)
+			t.Fatalf("the component never saw its props:\n%s", got)
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
@@ -109,6 +109,14 @@ func serveHarness(t *testing.T, check string, reduce, framed bool) (harnessResul
 	mux := http.NewServeMux()
 	mux.HandleFunc(base, func(w http.ResponseWriter, r *http.Request) {
 		rest := "/" + strings.TrimPrefix(r.URL.Path, base)
+		if strings.HasPrefix(rest, "/_fluid/tiles/") {
+			// A map's tile (RFC HR P7): a one-pixel PNG, as the core serves
+			// one, under the picture policy.
+			w.Header().Set("Content-Type", "image/png")
+			w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
+			_, _ = w.Write(onePixelPNG)
+			return
+		}
 		var body []byte
 		ct := "text/javascript; charset=utf-8"
 		switch rest {
@@ -124,12 +132,42 @@ func serveHarness(t *testing.T, check string, reduce, framed bool) (harnessResul
 			ct = "text/html; charset=utf-8"
 		case "/__frame.js":
 			body = []byte(frameJS)
+		case "/_fluid/map":
+			body = []byte(`{"tiles":true,"attribution":"© Test tiles","max_zoom":6}`)
+			ct = "application/json"
 		case "/_fluid/component/look.js":
 			body = []byte(lookComponentJS)
 		case "/check.js":
 			body = []byte(check)
 		case "/_fluid/component/probe.js":
 			body = []byte(probeComponentJS)
+		case "/_fluid/component/wander.js":
+			body = []byte(wanderComponentJS)
+		case "/_fluid/component/stray.js":
+			body = []byte(strayComponentJS)
+		case "/eavesdrop":
+			body = []byte(`<!doctype html><html><head><meta charset="utf-8"><script src="./eavesdrop.js"></script></head><body><img src="./slow.png" alt=""></body></html>`)
+			ct = "text/html; charset=utf-8"
+		case "/eavesdrop.js":
+			body = []byte(eavesdropJS)
+		case "/slow.png":
+			// Holds the eavesdropper's load event back, as a slow page's
+			// pictures would: the frame holds the new document well before
+			// it fires.
+			select {
+			case <-time.After(2 * time.Second):
+			case <-r.Context().Done():
+			}
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(onePixelPNG)
+			return
+		case "/_caught":
+			b, _ := io.ReadAll(io.LimitReader(r.Body, 1<<16))
+			mu.Lock()
+			componentEvents = append(componentEvents, "caught: "+string(b))
+			mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+			return
 		case "/result":
 			var res harnessResult
 			if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&res); err == nil {
@@ -247,6 +285,18 @@ window.EventSource = class {
 window.__emit = (type, obj) => {
   for (const s of window.__streams) for (const f of s.l[type] || []) f({ data: JSON.stringify(obj) });
 };
+// The harness may hold the page's animation frames and step them at times it
+// chooses, so a check of an animation's middle and end does not depend on
+// when a headless browser on a busy runner sends a frame (#3477). Unheld,
+// frames pass through to the browser.
+(() => {
+  const real = window.requestAnimationFrame.bind(window);
+  let held = null;
+  window.requestAnimationFrame = (f) => { if (held) { held.push(f); return 0; } return real(f); };
+  window.__holdFrames = () => { if (!held) held = []; };
+  window.__stepFrames = (now) => { const q = held || []; if (held) held = []; for (const f of q) f(now); };
+  window.__releaseFrames = () => { const q = held || []; held = null; for (const f of q) real(f); };
+})();
 `
 
 // frameJS is the harness's client: it frames the page and relays a host
@@ -363,6 +413,8 @@ const checkJS = `"use strict";
   const clockBefore = q("c").querySelector(".fl-clock-time").textContent;
 
   const next = Object.assign({}, values, { w: { temp: 30, change: 2, series: [1, 2] }, g: 75 });
+  window.__holdFrames();
+  const t0 = performance.now();
   window.__emit("data", { rev: 2, values: next });
   if (reduce) {
     check(stv.textContent === "30.0 °C", "under reduced motion the stat lands at once, got " + stv.textContent);
@@ -371,12 +423,17 @@ const checkJS = `"use strict";
     check(stv.textContent !== "30.0 °C", "the stat counts to its new value rather than jumping");
     check(needle() === "rotate(-45.00 60 62)", "the needle eases rather than jumping, got " + needle());
   }
-  await sleep(250);
   if (!reduce) {
+    // A frame a quarter of the way through the 400 ms count, then one past
+    // its end.
+    window.__stepFrames(t0 + 100);
     const mid = parseFloat(stv.textContent);
     check(mid > 21.5 && mid < 30, "mid-count the stat shows a number between, got " + stv.textContent);
+    window.__stepFrames(t0 + 1000);
   }
-  await sleep(1000);
+  window.__releaseFrames();
+  // The countdown checked below ticks once a second.
+  await sleep(1250);
   mo.disconnect();
   check(stv.textContent === "30.0 °C", "the stat ends at its new value, got " + stv.textContent);
   check(needle() === "rotate(45.00 60 62)", "the needle ends at 75, got " + needle());

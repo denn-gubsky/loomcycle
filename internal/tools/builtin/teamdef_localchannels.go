@@ -46,6 +46,11 @@ func decodeLocalChannel(body json.RawMessage) (tools.ChannelDef, error) {
 		return tools.ChannelDef{}, fmt.Errorf("publisher/period: a channel the runtime writes on a cadence is declared only in the operator's config")
 	case len(req.Hooks) > 0:
 		return tools.ChannelDef{}, fmt.Errorf("hooks: a team's own channel cannot carry hooks")
+	case len(req.Webhooks) > 0:
+		// A team definition is written from inside a run too (the TeamDef
+		// tool); a binding would let a model route the channel's messages
+		// to an endpoint carrying a stored credential (RFC HX §5A).
+		return tools.ChannelDef{}, fmt.Errorf("webhooks: a team's own channel cannot deliver to a webhook; bind a runtime channel's webhooks outside a run")
 	}
 	scope, semantic, err := connector.NormalizeChannelFields(strings.TrimSpace(req.Scope), strings.TrimSpace(req.Semantic), req.DefaultTTL, req.MaxMessages)
 	if err != nil {

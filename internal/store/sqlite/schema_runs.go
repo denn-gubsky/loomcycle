@@ -82,7 +82,10 @@ func runsSection() schemaPlan {
 			-- agent that names its model) and the run's user tier; '' when
 			-- unknown. Mirrors postgres 0125.
 			tier                  TEXT NOT NULL DEFAULT '',
-			user_tier             TEXT NOT NULL DEFAULT ''
+			user_tier             TEXT NOT NULL DEFAULT '',
+			-- The caller's parent_context.function_key on the run the call
+			-- was charged to (RFC HZ); '' for none. Mirrors postgres 0163.
+			function_key          TEXT NOT NULL DEFAULT ''
 		)`,
 		`CREATE INDEX IF NOT EXISTS token_usage_by_run ON token_usage(run_id)`,
 		`CREATE INDEX IF NOT EXISTS token_usage_tenant_ts ON token_usage(tenant_id, ts)`,
@@ -121,7 +124,11 @@ func runsSection() schemaPlan {
 			-- one. Mirrors postgres 0125.
 			tier                  TEXT NOT NULL DEFAULT '',
 			user_tier             TEXT NOT NULL DEFAULT '',
-			PRIMARY KEY (period_start, tenant_id, user_id, provider, model, credential_source, purpose, tier, user_tier)
+			-- The caller's function key joins the key too (RFC HZ), so a
+			-- report by it reaches past the detail window. Mirrors postgres
+			-- 0163.
+			function_key          TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (period_start, tenant_id, user_id, provider, model, credential_source, purpose, tier, user_tier, function_key)
 		)`,
 		`CREATE INDEX IF NOT EXISTS usage_archive_tenant_period ON usage_archive(tenant_id, period_start)`,
 		// RFC AW — per-scope token budgets (soft + hard). A row's absence =

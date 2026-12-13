@@ -229,7 +229,9 @@ func TestRehydrate_ConcurrentPromoteKeepsTheNewVersion(t *testing.T) {
 	g := newGatedMCPDefStore(s, true)
 	reg := loommcp.NewDynamicRegistry()
 	tool := &MCPServerDef{Store: g, Cfg: &config.Config{}, Registry: reg}
-	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_admin"})
+	// The operator, off-run: the seeded pointer has no recorded holder, which
+	// a run may not promote over (RFC HP addendum 2026-12-10).
+	ctx := tools.WithCallerTier(tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_admin"}), tools.TierOperatorPlane)
 
 	g.arm()
 	rehydrated := make(chan error, 1)

@@ -388,7 +388,7 @@ class LoomcycleClient:
     ) -> Mapping[str, Any]:
         """Aggregated token-usage + cost report (RFC AV). Group by any of
         ``tenant``/``user``/``provider``/``model``/``source``/``purpose``/
-        ``tier``/``user_tier``/``agent``/``class`` over an optional RFC3339
+        ``tier``/``user_tier``/``agent``/``class``/``function_key`` over an optional RFC3339
         window (``from_time``/``to_time``); group by ``source`` for the
         operator-vs-tenant split, by ``purpose`` or ``class`` to see what the
         background calls cost. ``bucket`` (``hour``/``day``/``week``/``month``,
@@ -448,6 +448,7 @@ class LoomcycleClient:
                     "period": r.period,
                     "other": r.other,
                     "input_chars": r.input_chars,
+                    "function_key": r.function_key,
                 }
                 for r in resp.rows
             ],
@@ -1157,7 +1158,11 @@ class LoomcycleClient:
         ``access_token_ttl``, ``refresh``, ``restrictions``,
         ``allowed_gates`` — and
         ``description``), ``get`` (``name`` or ``def_id``), ``list``,
-        ``retire`` (``name``), ``verify`` (``name``, ``content_sha256``).
+        ``retire`` (``name``), ``verify`` (``name``, ``content_sha256``),
+        ``rotate_secret`` (``name``, ``overlap``). A ``kind: confidential``
+        client gets a generated ``client_secret`` in the ``create`` answer
+        and from ``rotate_secret``, shown once; the replaced secrets keep
+        working for ``overlap`` (default 24h, at most 30d).
         A tenant operator (``substrate:tenant``) registers its own tenant's
         apps; an admin any tenant's, or one for every tenant (``tenant``,
         ``""`` the default). Config clients are read only here, and another
@@ -1289,6 +1294,19 @@ class LoomcycleClient:
         :meth:`agent_def`; same error contract."""
         return await self._dispatch_substrate("EgressRouteDef", input)
 
+    async def design_system_def(self, input: Mapping[str, Any]) -> Mapping[str, Any]:
+        """Invoke the DesignSystemDef tool — this tenant's stored FluidUI
+        design systems (RFC HM Amendment 4), which every agent of the tenant
+        may name as a surface's ``design.system``. Versioned like
+        :meth:`skill_def`: ``create`` (``name``, ``design`` — a whole design
+        object), ``fork`` (``name``, optional ``parent_def_id`` / ``design``),
+        ``get`` (``def_id``), ``list`` (optional ``name``), ``retire``
+        (``def_id``, ``retired``), ``promote`` (``def_id``) and ``check``
+        (``design``: validate and resolve without storing). Tenant operators
+        only (``substrate:tenant``). Mirror of :meth:`agent_def`; same error
+        contract."""
+        return await self._dispatch_substrate("DesignSystemDef", input)
+
     async def team_def(self, input: Mapping[str, Any]) -> Mapping[str, Any]:
         """Invoke the TeamDef substrate tool — agent-team workflow graphs
         (RFC AP). Op-discriminated: create / fork / get / list / retire /
@@ -1419,6 +1437,48 @@ class LoomcycleClient:
         body = _transfer_body(
             "copy_documents", to_scope, scope, document_ids, under_path, under_paths, path_map, dry_run
         )
+        return await self.document(body)
+
+    async def restore_document(
+        self,
+        *,
+        id: Optional[str] = None,  # noqa: A002 - the wire name
+        path: Optional[str] = None,
+        chunk_id: Optional[str] = None,
+        scope: Optional[str] = None,
+    ) -> Mapping[str, Any]:
+        """Restore a deleted document, or one deleted chunk subtree (``document``
+        op ``restore_document``, RFC HW). Name the document by ``id``, or by a
+        ``path`` it had; with ``id``, ``path`` is a new name for when the old one
+        was taken. ``chunk_id`` restores a chunk subtree of a live document.
+        Off-run, the scope's owner, the tenant's operator and the admin may
+        restore, with the access-control ``delete`` permission.
+
+        Returns ``{restored, document_id, chunk_id?, chunks_restored, paths?}``."""
+        body: dict[str, Any] = {"op": "restore_document"}
+        for k, v in (("scope", scope), ("id", id), ("path", path), ("chunk_id", chunk_id)):
+            if v is not None:
+                body[k] = v
+        return await self.document(body)
+
+    async def list_deleted_documents(
+        self,
+        *,
+        scope: Optional[str] = None,
+        under_path: Optional[str] = None,
+        limit: Optional[int] = None,
+    ) -> Mapping[str, Any]:
+        """The deleted documents and chunk subtrees still restorable
+        (``document`` op ``list_deleted``, RFC HW). Refused when the caller's
+        access-control rules do not let it read every document of the scope.
+
+        Returns ``{documents: [{document_id, title, paths, deleted_at,
+        deleted_by, restorable_until, chunk_count, held_bytes}], chunks: [...],
+        truncated, retention_days, held_bytes}`` (times in unix nanoseconds)."""
+        body: dict[str, Any] = {"op": "list_deleted"}
+        for k, v in (("scope", scope), ("under_path", under_path), ("limit", limit)):
+            if v is not None:
+                body[k] = v
         return await self.document(body)
 
     async def get_annotation(
@@ -1588,8 +1648,12 @@ class LoomcycleClient:
         (shared, operator authority); ``scope_id`` is resolved server-side from
         the authenticated principal, never the wire. RFC CN: an isolated
         ``substrate:user`` token may only manage ``scope="user"`` — requesting
-        ``tenant``/``agent`` raises :class:`SubstrateToolRefusedError`. Mirror of
-        :meth:`document`."""
+        ``tenant``/``agent`` raises :class:`SubstrateToolRefusedError`. An
+        operator outside a run may name ``scope_id`` with ``scope`` ``user`` or
+        ``agent`` on ``create`` / ``list`` / ``delete`` to place a credential for
+        that user or agent (RFC ID part B; ``allowed_urls`` required, ``tenant``
+        for an admin naming another tenant); the metadata then carries
+        ``placed_by``. Mirror of :meth:`document`."""
         return await self._dispatch_substrate("CredentialDef", input)
 
     # OAuth credentials: a credential with usage "oauth" holds a connection to
@@ -1785,7 +1849,8 @@ class LoomcycleClient:
         """Invoke the Memory tool — persistent key/value + vector memory scoped
         to an agent, an end-user, or the tenant (RFC CD Part D). Op-discriminated:
         key/value ``get`` / ``set`` / ``delete`` / ``list`` / ``incr`` /
-        ``merge`` / ``append_dedupe`` / ``bounded_list`` / ``search`` (semantic),
+        ``merge`` / ``append_dedupe`` / ``bounded_list`` / ``search`` (semantic) /
+        ``restore`` (the key's one previous value, after a set or delete),
         plus the memory-layer ``add`` / ``recall``. Scope (agent/user/tenant) +
         tenant are resolved server-side from the authenticated principal, never
         the wire — a ``scope="user"`` op keys on your own subject. ``search`` /
@@ -1850,6 +1915,23 @@ class LoomcycleClient:
         """
         return await self._dispatch_substrate("Memory", input)
 
+
+    async def restore_memory(self, *, scope: str, key: str) -> Mapping[str, Any]:
+        """Swap a key's one previous value back in (``memory`` op ``restore``,
+        RFC HW): the value its last set or delete replaced becomes the entry
+        again, and the value it replaces becomes the previous one. Off-run, the
+        scope's owner, the tenant's operator and the admin may restore.
+
+        Returns ``{restored, key, expires_at}``: like ``set``, no value (read it
+        with :meth:`get_previous_memory` before, or ``get`` after)."""
+        return await self.memory({"op": "restore", "scope": scope, "key": key})
+
+    async def get_previous_memory(self, *, scope: str, key: str) -> Mapping[str, Any]:
+        """Read a key's one previous value without restoring it (``memory`` op
+        ``get`` with ``previous``). ``value`` is None when there is none.
+
+        Returns ``{value, expires_at, replaced_at?, deleted?}``."""
+        return await self.memory({"op": "get", "scope": scope, "key": key, "previous": True})
     async def _dispatch_substrate(
         self, tool: str, input: Mapping[str, Any]
     ) -> Mapping[str, Any]:
@@ -3539,6 +3621,9 @@ class LoomcycleClient:
         memory_index_max_bytes: Optional[int] = None,
         inject_tool_guide: Optional[bool] = None,
         interactive: Optional[bool] = None,
+        # RFC IA: arm (True) or disarm (False) the wake of the parked run when
+        # a notify child ends; applies from its next park. None keeps it.
+        wake_on_child_end: Optional[bool] = None,
         interruption: Optional[Mapping[str, Any]] = None,
         review: Optional[bool] = None,
         tool_choice: Optional[Mapping[str, Any]] = None,
@@ -3591,6 +3676,7 @@ class LoomcycleClient:
                 inject_tool_guide=inject_tool_guide,
                 interactive=interactive,
                 review=review,
+                wake_on_child_end=wake_on_child_end,
             ),
         )
         if interruption is not None:
@@ -3779,6 +3865,9 @@ class LoomcycleClient:
         memory_index_max_bytes: Optional[int] = None,
         inject_tool_guide: Optional[bool] = None,
         interactive: Optional[bool] = None,
+        # RFC IA: arm (True) or disarm (False) the wake of the parked run when
+        # a notify child ends; applies from its next park. None keeps it.
+        wake_on_child_end: Optional[bool] = None,
         interruption: Optional[Mapping[str, Any]] = None,
         review: Optional[bool] = None,
         tool_choice: Optional[Mapping[str, Any]] = None,
@@ -3818,6 +3907,7 @@ class LoomcycleClient:
                 inject_tool_guide=inject_tool_guide,
                 interactive=interactive,
                 review=review,
+                wake_on_child_end=wake_on_child_end,
             ),
         )
         if interruption is not None:
@@ -4198,6 +4288,9 @@ class LoomcycleClient:
         compaction: Optional[Mapping[str, Any]] = None,
         max_context_tokens: int = 0,
         interactive: bool = False,
+        # RFC IA: with interactive, a parked run takes a turn when a
+        # background child it started with notify ends.
+        wake_on_child_end: bool = False,
         review: bool = False,
         review_ttl_seconds: int = 0,
         # Hooks this run adds to its agent's own ({event: [entry, ...]}) and
@@ -4289,6 +4382,7 @@ class LoomcycleClient:
             compaction=compaction,
             max_context_tokens=max_context_tokens,
             interactive=interactive,
+            wake_on_child_end=wake_on_child_end,
             review=review,
             review_ttl_seconds=review_ttl_seconds,
             hooks=hooks,
@@ -4336,6 +4430,9 @@ class LoomcycleClient:
         compaction: Optional[Mapping[str, Any]] = None,
         max_context_tokens: int = 0,
         interactive: bool = False,
+        # RFC IA: with interactive, a parked run takes a turn when a
+        # background child it started with notify ends.
+        wake_on_child_end: bool = False,
         review: bool = False,
         review_ttl_seconds: int = 0,
         # Hooks this run adds to its agent's own ({event: [entry, ...]}) and
@@ -4389,6 +4486,7 @@ class LoomcycleClient:
             user_credentials=dict(user_credentials or {}),
             max_context_tokens=max_context_tokens,
             interactive=interactive,
+            wake_on_child_end=wake_on_child_end,
             review=review,
             review_ttl_seconds=review_ttl_seconds,
             hooks_json=_hooks_json(hooks, tool_hooks),
@@ -5050,6 +5148,7 @@ def _build_run_request(
     compaction: Optional[Mapping[str, Any]] = None,
     max_context_tokens: int = 0,
     interactive: bool = False,
+    wake_on_child_end: bool = False,
     # Hold the finished answer for an operator's verdict (review_run), and end
     # a hold nobody rules on within review_ttl_seconds as rejected (0 = never).
     review: bool = False,
@@ -5105,6 +5204,7 @@ def _build_run_request(
         user_credentials=dict(user_credentials or {}),
         max_context_tokens=max_context_tokens,
         interactive=interactive,
+        wake_on_child_end=wake_on_child_end,
         review=review,
         review_ttl_seconds=review_ttl_seconds,
         hooks_json=_hooks_json(hooks, tool_hooks),

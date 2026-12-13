@@ -413,7 +413,7 @@ func (d *Document) documentsByType(ctx context.Context, key sqlmem.ScopeKey) (ma
 	out := map[string][]string{}
 	after := ""
 	for {
-		res, err := d.query(ctx, key, `SELECT id, type FROM documents WHERE type IS NOT NULL AND type <> '' AND id > ?
+		res, err := d.query(ctx, key, `SELECT id, type FROM documents WHERE documents.deleted_at IS NULL AND type IS NOT NULL AND type <> '' AND id > ?
 			ORDER BY id LIMIT ?`, after, searchFilterPage)
 		if err != nil {
 			return nil, err
@@ -435,7 +435,7 @@ func (d *Document) loadStatDocs(ctx context.Context, key sqlmem.ScopeKey, ids []
 	byRoot := map[string]*statDoc{}
 	for start := 0; start < len(ids); start += nodeStatsDocBatch {
 		ph, args := inPlaceholders(ids[start:min(start+nodeStatsDocBatch, len(ids))])
-		res, err := d.query(ctx, key, `SELECT id, root_chunk_id, title FROM documents WHERE id IN (`+ph+`)`, args...)
+		res, err := d.query(ctx, key, `SELECT id, root_chunk_id, title FROM documents WHERE documents.deleted_at IS NULL AND id IN (`+ph+`)`, args...)
 		if err != nil {
 			return err
 		}

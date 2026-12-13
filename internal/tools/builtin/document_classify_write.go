@@ -82,8 +82,8 @@ func (d *Document) classifyVote(ctx context.Context, key sqlmem.ScopeKey, mscope
 	}
 
 	ph, args := inPlaceholders(neighbourDocs)
-	res, err := d.query(ctx, key, `SELECT doc.root_chunk_id, c.type FROM documents doc JOIN chunks c ON c.id = doc.root_chunk_id
-		WHERE doc.id IN (`+ph+`)`, args...)
+	res, err := d.query(ctx, key, `SELECT doc.root_chunk_id, c.type FROM documents doc JOIN chunks c ON c.deleted_at IS NULL AND c.id = doc.root_chunk_id
+		WHERE doc.deleted_at IS NULL AND doc.id IN (`+ph+`)`, args...)
 	if err != nil {
 		return step, concepts, err
 	}

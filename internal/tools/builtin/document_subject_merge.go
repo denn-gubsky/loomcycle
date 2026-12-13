@@ -236,7 +236,7 @@ func (d *Document) MergeSubjects(ctx context.Context, scope, duplicate, survivor
 // a subject's document in this scope.
 func (d *Document) mergeSubjectRef(ctx context.Context, key sqlmem.ScopeKey, ref string) (mergeSubject, error) {
 	var docID, rootID string
-	res, err := d.query(ctx, key, `SELECT id, root_chunk_id FROM documents WHERE id = ?`, ref)
+	res, err := d.query(ctx, key, `SELECT id, root_chunk_id FROM documents WHERE documents.deleted_at IS NULL AND id = ?`, ref)
 	if err != nil {
 		return mergeSubject{}, err
 	}
@@ -400,7 +400,7 @@ func (d *Document) applySubjectMerge(ctx context.Context, key sqlmem.ScopeKey, d
 		if r.RowsAffected == 0 {
 			return connector.WithMessage(connector.ErrSubjectMergeConflict, dup.NaturalKey+" changed while it was being merged; nothing was merged, so read it again and retry")
 		}
-		sv, err := d.queryTxn(ctx, tx, `SELECT coalesce(status, '') FROM chunks WHERE id = ?`, surv.RootChunkID)
+		sv, err := d.queryTxn(ctx, tx, `SELECT coalesce(status, '') FROM chunks WHERE chunks.deleted_at IS NULL AND id = ?`, surv.RootChunkID)
 		if err != nil {
 			return err
 		}

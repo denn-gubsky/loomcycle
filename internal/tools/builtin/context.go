@@ -820,7 +820,7 @@ func sideEffectClassFor(name string) string {
 	// Pure reads (no state mutation, no network beyond reading a URL).
 	case "Read":
 		return "filesystem"
-	case "WebFetch", "WebSearch", "HTTP":
+	case "WebFetch", "WebSearch", "HTTP", "Webhook":
 		return "network"
 	// State mutations.
 	case "Write", "Edit":
@@ -942,11 +942,30 @@ func (c *Context) execPermissions(ctx context.Context) (tools.Result, error) {
 		// The key scopes the Crypto tool's key-backed ops may use; empty
 		// means keyless ops only.
 		"crypto_scopes": tools.PolicyOf(ctx).Crypto.Scopes,
+		// The Document scopes a restore_document may run in (RFC HW); empty
+		// means none from this run.
+		"restore_scopes": tools.PolicyOf(ctx).Restore.Scopes,
+		// The Document scopes a take_release or delete_release may run in (RFC
+		// IB); empty means none from this run.
+		"release_scopes": tools.PolicyOf(ctx).Release.Scopes,
 		// Tools held in a narrower mode (tool_modes): {Document: read} means
-		// only Document's read ops run. Absent: every tool whole.
+		// only Document's read ops run, {Memory: no_delete} that every Memory
+		// op but its deletes runs. Absent: every tool whole.
 		"tool_modes": tools.PolicyOf(ctx).ToolModes,
+		// Which agents the Agent tool may start (RFC HV): the definition's
+		// spawn list, or "unbounded" when it sets none.
+		"spawn": spawnReach(tools.PolicyOf(ctx).Spawn),
 	}
 	return okJSON(out)
+}
+
+// spawnReach is how Context op=permissions reports a spawn list: the list
+// itself ([] for none), or "unbounded" when the definition sets none.
+func spawnReach(l *config.SpawnList) any {
+	if l == nil {
+		return "unbounded"
+	}
+	return []string(append(config.SpawnList{}, *l...))
 }
 
 // ---- agents ----

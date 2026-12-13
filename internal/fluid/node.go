@@ -183,7 +183,7 @@ func checkNode(n *Node, spec typeSpec) error {
 		}
 	}
 	if n.Bind != "" {
-		if spec.value == nil || spec.custom || n.Type == "form" || n.Type == "button" || n.Type == "choice" {
+		if spec.value == nil || spec.custom || n.Type == "form" || n.Type == "button" || n.Type == "choice" || n.Type == ThemeSwitchType {
 			return invalidf("node %q: a %s cannot bind", n.ID, n.Type)
 		}
 		if !bindPattern.MatchString(n.Bind) {
@@ -192,6 +192,11 @@ func checkNode(n *Node, spec typeSpec) error {
 	}
 	if err := checkFrom(n, spec); err != nil {
 		return err
+	}
+	if !spec.custom {
+		if err := checkDesignProps(n); err != nil {
+			return err
+		}
 	}
 	if spec.check != nil {
 		return spec.check(n)

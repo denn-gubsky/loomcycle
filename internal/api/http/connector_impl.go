@@ -861,6 +861,12 @@ func (s *Server) RegisterAgent(ctx context.Context, req connector.RegisterAgentR
 	if err := config.ValidateCryptoScopes(req.CryptoScopes); err != nil {
 		return connector.AgentDescriptor{}, err
 	}
+	if err := config.ValidateRestoreScopes(req.RestoreScopes); err != nil {
+		return connector.AgentDescriptor{}, err
+	}
+	if err := config.ValidateReleaseScopes(req.ReleaseScopes); err != nil {
+		return connector.AgentDescriptor{}, err
+	}
 	if err := config.ValidateGitRemote(req.GitRemote); err != nil {
 		return connector.AgentDescriptor{}, err
 	}
@@ -912,6 +918,8 @@ func (s *Server) RegisterAgent(ctx context.Context, req connector.RegisterAgentR
 		EvaluationScopes: req.EvaluationScopes,
 		Interruption:     req.Interruption,
 		CryptoScopes:     req.CryptoScopes,
+		RestoreScopes:    req.RestoreScopes,
+		ReleaseScopes:    req.ReleaseScopes,
 		ToolModes:        req.ToolModes,
 		GitRemote:        req.GitRemote,
 		Workspace:        req.Workspace.Clone(),
@@ -1115,6 +1123,28 @@ func (s *Server) EgressRouteDef(ctx context.Context, input json.RawMessage) (con
 		return connector.ToolResult{}, fmt.Errorf("EgressRouteDef: not configured (no tool wired via SetEgressRouteDefTool)")
 	}
 	res, err := s.execBuiltin(ctx, s.egressRouteDefTool, input)
+	if err != nil {
+		return connector.ToolResult{}, err
+	}
+	return connector.ToolResult{Text: res.Text, IsError: res.IsError, Count: res.Count, ErrorInfo: res.Error}, nil
+}
+
+// DesignSystemDef dispatches to the RFC HM Amendment 4 §A4.9 stored-design
+// tool. In the per-agent dispatcher (s.tools) like VolumeDef: an agent with
+// design_def_scopes writes designs in-run; this is what POST
+// /v1/_designsystemdef, the gRPC RPC and the MCP meta-tool reach.
+func (s *Server) DesignSystemDef(ctx context.Context, input json.RawMessage) (connector.ToolResult, error) {
+	return s.dispatchBuiltin(ctx, "DesignSystemDef", input)
+}
+
+// OutboundWebhookDef dispatches to the RFC HX P1 outbound webhook definition
+// tool. NOT in the per-agent dispatcher (s.tools): a definition says where a
+// stored credential is sent, so it has a dedicated slot like EgressRouteDef.
+func (s *Server) OutboundWebhookDef(ctx context.Context, input json.RawMessage) (connector.ToolResult, error) {
+	if s.outboundWebhookDefTool == nil {
+		return connector.ToolResult{}, fmt.Errorf("OutboundWebhookDef: not configured (no tool wired via SetOutboundWebhookDefTool)")
+	}
+	res, err := s.execBuiltin(ctx, s.outboundWebhookDefTool, input)
 	if err != nil {
 		return connector.ToolResult{}, err
 	}

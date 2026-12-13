@@ -257,7 +257,7 @@ func (d *Document) ensureEntitiesDocument(ctx context.Context, key sqlmem.ScopeK
 	}
 	resp := map[string]any{"document_id": docID, "title": entitiesDocumentTitle, "path": memrank.EntitiesPath,
 		"created": existing == ""}
-	if res, qerr := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE id = ? LIMIT 1`, docID); qerr == nil &&
+	if res, qerr := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE documents.deleted_at IS NULL AND id = ? LIMIT 1`, docID); qerr == nil &&
 		len(res.Rows) > 0 && len(res.Rows[0]) > 0 {
 		resp["root_chunk_id"] = asStr(res.Rows[0][0])
 	}

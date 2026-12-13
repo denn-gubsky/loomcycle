@@ -41,6 +41,10 @@ Interruption, History` (plus `Context`, auto-added), and a workspace grant
 only: `Bash` and `Bashbox` were removed in v1.172.0
 (`docs/MIGRATING-FROM-BASH.md`).
 
+`Agent` starts only the chat agents: each sets `spawn: [chat/*]` (RFC HV), so a
+page that injects a chat turn cannot reach a stronger agent you register. To
+let them start others, re-declare `spawn` on them in an operator overlay.
+
 ### Requirements
 
 - **A read-write volume.** The agents declare no `volumes:`, so they use the

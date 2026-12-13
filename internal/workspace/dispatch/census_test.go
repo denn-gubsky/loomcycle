@@ -14,7 +14,8 @@ import (
 // Every stream handler of the worker service opens its stream through
 // openStream, which holds a grant's streams before their first frame to a
 // bound; past it each handler has a bound of its own (attaches paced, idle
-// Op streams, requests out), pinned by the tests in limits_test.go.
+// Op streams, requests out, link calls), pinned by the tests in
+// limits_test.go.
 func TestStreamHandlers_EachOpensThroughTheStreamBound(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	if err != nil {

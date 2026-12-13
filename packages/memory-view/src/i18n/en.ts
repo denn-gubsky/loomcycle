@@ -53,6 +53,11 @@ export const en = {
   "console.gone": "{key} no longer exists: it was deleted.",
   "console.unreadable": "{key} could not be read: {error}",
   "console.confirmDelete": "Delete {target}/{key}? This also removes any embedding.",
+  "console.confirmRestore": "Restore {key} to the value it held before its last change?\n\n{value}",
+  "console.noPrevious": "{key} has no previous value: it was never changed, or the previous value has expired.",
+  "console.restored": "{key} restored to its previous value.",
+  "console.deletedUndo": "Deleted {key}.",
+  "console.undo": "Undo",
   "console.confirmPurge":
     "Drop the embeddings of rows under {target} that have no indexable text? This deletes vectors; the rows themselves are untouched.",
   "console.confirmReembed":
@@ -74,6 +79,8 @@ export const en = {
   "entry.editTitle": "Edit this entry",
   "entry.delete": "Delete",
   "entry.deleteTitle": "Delete this entry",
+  "entry.undo": "Undo last change",
+  "entry.undoTitle": "Restore the value this key held before its last change",
   "entry.created": "created",
   "entry.updated": "updated",
   "entry.expires": "expires",

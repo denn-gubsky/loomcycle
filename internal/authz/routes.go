@@ -396,7 +396,9 @@ var httpRoutes = []Route{
 	row("POST /v1/_document/reindex", ScopeTenant, false, q("write", "document", "*")),
 	row("POST /v1/_documentsourcedef", ScopeTenant, false, q("read", "def", "documentsource/*")),
 	row("GET /v1/_documentsourcedef/names", ScopeTenant, false, q("read", "def", "documentsource/*")),
+	row("POST /v1/_designsystemdef", ScopeTenant, false, q("read", "def", "design/*")),
 	row("POST /v1/_egressroutedef", ScopeTenant, false, q("read", "def", "egressroute/*")),
+	row("POST /v1/_outboundwebhookdef", ScopeTenant, false, q("read", "def", "outboundwebhook/*")),
 	row("GET /v1/_env_template", ScopeAdmin, false, q("read", "runtime", "config")),
 	row("GET /v1/_erasure", ScopeTenant, false, q("read", "runtime", "erasure")),
 	row("POST /v1/_erasure", ScopeTenant, false, q("manage", "runtime", "erasure")),
@@ -448,6 +450,8 @@ var httpRoutes = []Route{
 	row("DELETE /v1/_memory/scopes/{scope}/{scope_id}/keys/{key...}", ScopeTenant, false, q("write", "memory", "*")),
 	row("GET /v1/_memory/scopes/{scope}/{scope_id}/keys/{key...}", ScopeTenant, false, q("read", "memory", "*")),
 	row("PUT /v1/_memory/scopes/{scope}/{scope_id}/keys/{key...}", ScopeTenant, false, q("write", "memory", "*")),
+	// RFC HW: restore a key's previous value — a write, as PUT and DELETE are.
+	row("POST /v1/_memory/scopes/{scope}/{scope_id}/restore/{key...}", ScopeTenant, false, q("write", "memory", "*")),
 	row("POST /v1/_memory/search", ScopeTenant, false, q("read", "memory", "*")),
 	// SQL Memory off any run, as the signed-in person (RFC HN). Scope ""
 	// because an isolated user reaches its own user scope here too, which the

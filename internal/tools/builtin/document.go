@@ -133,6 +133,9 @@ type Document struct {
 	// interruption would. A test sets both; nil in production.
 	renameJobBudget time.Duration
 	renameJobStop   func(scope, step string) bool
+	// unmergeStartHook, when set, runs as a rollback starts a concept unmerge, before it
+	// takes the ontology job lease. A test sets it; nil in production.
+	unmergeStartHook func()
 
 	// beforeMoveWrite, when set, runs in move_chunk after its checks and before its
 	// write. A test moves the chunk there to prove the write is conditional on the
@@ -154,10 +157,15 @@ type Document struct {
 	// when the ontology is not exactly what the update left. Nil in production.
 	betweenAcceptWrites func()
 
-	// duringReleaseCopy, when set, runs in an ontology release's copy after every chunk
-	// is read and before the fingerprint is read again. A test edits the ontology there
-	// to prove the copy is taken again. Nil in production.
+	// duringReleaseCopy, when set, runs in an ontology or document release's copy after
+	// every chunk is read and before the fingerprint is read again. A test edits the
+	// copied documents there to prove the copy is taken again. Nil in production.
 	duringReleaseCopy func()
+
+	// afterReleaseBodyRead, when set, runs after each body a document release's copy
+	// reads. A test counts them to prove the byte limit stops the read early. Nil in
+	// production.
+	afterReleaseBodyRead func()
 
 	// afterReleaseBatch, when set, runs after each batch of a release's entries is
 	// written; an error stops the release there. A test cuts a copy off with it to prove
@@ -227,7 +235,7 @@ func (d *Document) UsageHint() string {
 func (d *Document) Description() string {
 	return "Search, read and follow the relations of the documents in a scope (imported corpora, knowledge bases, notes). " +
 		"Do NOT use Grep, Glob, Read or Bash on a document or its Path name: documents are not files. " +
-		"A chunked-graph document: each chunk is a first-class unit (UUID, hierarchy, type, fields, graph edges, Markdown body) that agents and humans co-author and query. Ops: create_document/get_document/documents_summary (per-document type/status + display metadata for a set of ids or a Path subtree)/query_documents (filter documents by type/status/tag/under_path, title_contains, created_after/created_before)/graph_snapshot (a whole scope's documents, chunk trees, relations and Path names as columns, paged by whole documents — for drawing or syncing a scope, not for reading text)/delete_document/set_path, copy_documents (copy a set of documents into another scope — to_scope — or the same scope under path_map names, with their history, tags, images and the relations between them; a dry run unless dry_run is false)/move_documents (move a set of documents into another scope keeping every id, removing them from this one; a dry run unless dry_run is false, which then needs expect_count)/find_duplicates (the copies in a set of documents — the same text by sha256, or the same title once copy markers like \"Copy of\" or \" (1)\" are stripped — each pointed at its original; a report unless propose is true, which files a duplicate_of proposal per pair)/mark_source (an imported document's source is present, removed or trashed: set in its provenance as a revision of the root, the document tagged source/removed while gone; never touches a body; an operator, or a run granted statement_methods), create_chunk (optional after_id inserts right after a sibling)/get_chunk/update_chunk/delete_chunk/move_chunk/reorder_chunk (move up|down within a level), lineage (from a chunk up: its sections, its document and every folder above it, each with its brief, in one call), the fact tier — upsert_chunk (write a fact by natural_key)/supersede_chunk (correct one without deleting it)/list_facts/graph_recall (recall across relations, optionally as of a past instant)/remember (store a statement a PERSON supplied as a fact that cites ITSELF — the text becomes both the claim and its source span, filed as evidential; additive only, and never a way to delete)/verbatim_answer (answer a LOOKUP question with a stored fact quoted verbatim plus the source span it was verified against, and NO generated text — returns an answer only when one verified fact clearly matches, and explains itself when it declines)/verification_stats (how much of this scope's fact store carries a span and a verdict)/judge_fact (record whether a fact is supported by the source span recorded on it — an unsupported fact is withheld from list_facts and graph_recall rather than deleted, and stays readable with include_refuted)/propose_entity (suggest an entity type for the tenant ontology — or, with section=schemes, a concept or a whole new scheme with its concepts; inert until an operator accepts it)/import_scheme (file a published classification — a Markdown outline or SKOS RDF/XML — as one proposed scheme, @origin adopted, or with into its new concepts as proposals in an existing scheme's scheme document; inert until an operator accepts it), link_chunks/unlink_chunks/get_edges (the relations touching a document — each a statement with its status, provenance and evidence quotes, enriched with its endpoints' titles/types/statuses)/get_edge (one relation with all its evidence)/propose_statement (suggest a relation for review; nothing live changes until an operator accepts it)/list_statements (the review queue)/accept_statement/reject_statement (an operator's ruling; refused inside a run)/judge_statements (record a judge's verdicts on proposals and rule on those the review policy routes to the judge, at or above its floor; only for a code agent granted the judge statement method)/maintain_statement (upkeep of a statement by a code agent granted statement methods, or an operator: verify, expire, demote, merge, mark or re-point an evidence row, flag; never asserts or deletes)/resolve_anchor (find a work by its key and a part of it by anchor, as of a date)/describe_ontology (the tenant ontology in force, parsed: classes with their effective directives and fields, relation kinds, grammars, concept schemes, instances with the subject each was adopted as, and each concept's effective retention and groups; with_counts adds member counts, with_stats the stored node statistics and each node's latest count, share and trend, with_questions the competency questions as declared — an operator's read, refused from a run)/ontology_signals (an operator's read of what the tenant's corpus uses and the ontology does not declare: the types on documents, chunks and facts that no class declares, the relation kinds no relation declares, and the statements of a declared kind marked ontology_valid:false grouped by kind and the two ends' types; counts over every scope of the tenant and sample ids from the tenant scope, never a title or a body; writes nothing; signals adds the opt-in lists recurring_subjects — subjects that should be instances —, undeclared_fields — fields a class's chunks carry and it does not declare —, near_duplicates — entries declared twice under near-identical names — and unused_entries — old entries nothing uses)/node_stats (an operator's or a granted pass: report which taxonomy nodes' statistics and series periods are stale, or compute them; mode misfits lists the documents nearer a sibling concept than their own, and with propose files subject proposals for them; mode growth ranks concepts by recent growth and lists quiet nodes and rising unplaced periods; mode split lists recurring groups of a concept's members or a scheme's unplaced things as candidate new concepts, and sibling concepts to merge, and with propose files them as proposals, mode assign compares each document with one level's centroids at a time and reports the margin of the nearest over the second and its agreement with the live placements by margin bucket, and with propose files subject proposals where the margin clears the level's threshold)/measure (the taxonomy's built-in series per node and period — count, share, shift, and per scheme unplaced; shown_at reads them as stored at a past moment, compare orders the concepts by share change)/effective_policy (the retention and groups a confirmed ontology's concepts set on one document — the concepts it is under, the longest retention and every group they require, and what contributes nothing; reported only, nothing is enforced)/memberships (every place one document holds: its class chain, its concepts per taxonomy with each placement's statement, method, status and confidence and the broader concepts it is under through them marked implied, and its folders; get_document with_memberships adds the same; lineage with_memberships adds the chunk's class chain and concept chains, each node with its brief)/place (for a set of documents, or the top hits of a query: per taxonomy and for the class tree, the lowest node that covers min_share of them, with its brief and the share)/extract_citations (apply the document class's citation grammar to a document's or a chunk's text and resolve each citation it finds; read-only)/classify (say what a document is from the confirmed ontology — its class and work key by the classes' patterns, its issuer, the classes and concepts of its neighbours, and, where those leave it open, the operator's classifier model; one class matching by rule is applied, the rest proposed; write:report writes nothing)/accept_classification (an operator's ruling on a document's pending classification; refused inside a run)/backlinks (the chunks that link TO a chunk — both manual links and inline [[name]] links)/related (the chunks whose bodies are semantically closest to a chunk's — ranked by score; needs a configured embedder)/unlinked_mentions (the chunks whose body text mentions a chunk's title but do NOT already link to it), history/get_version/diff (a chunk's body-change log: list the revisions its body changed at, read one revision's exact body, or unified-diff two of them), search (search chunk BODIES for free text, by meaning and, where the server has a word index, by the words too — the entry point when you do not know which document holds the answer; returns chunk_id + title/type/document_id, so no key format to learn; aim it — and related — at part of the scope with under_path(s), exclude_under_path(s), document_ids, exclude_document_ids, type(s), status(es), tag, tag_prefix or as_of, applied before ranking), query_chunks (structured filters incl. tag/tag_prefix + a raw sql escape hatch), add_tags/remove_tags (incremental tags on a chunk (id) or document (document_id))/list_tags (distinct tags + counts for a chunk, a document, or the whole scope), define_type/list_types, set_asset (attach an image's bytes to a chunk → type=image, served by GET /v1/_document/asset/{id})/get_asset (asset metadata), export_md (render the document to Markdown), import_md (build a document from export_md-shaped Markdown; reimport:true reconciles a new edition onto the held one part by part), export_canvas (render the document as a JSON Canvas v1.0 spatial graph — content chunks as nodes + their cross-reference edges, for Obsidian Canvas / spatial views)/import_canvas (build a new document from a JSON Canvas), set_remote (bind this document to a peer loomcycle declared in the operator's document_sources — pass source + remote_ref)/sync (reconcile the bound peer document's keyed chunks with this one by natural_key — carrying body, tags, hierarchy (each chunk under its keyed parent, at its sibling position) and manual links — direction:pull (default) copies the peer's chunks in, direction:push writes this document's chunks up to the peer)/diff_remote (dry-run: what a sync would change — keyed chunks only_local/only_remote/diverged/retagged/reparented, without touching either side). Scope is agent, user (the default) or tenant (tenant needs the operator's grant); documents are named in the Path tree (path:) — create_document defaults to /documents/<title> if you omit one, and set_path attaches/re-homes a path for an existing document. When you mention a document or chunk in your answer, link it as [title](loom:doc/<document_id>) or [title](loom:chunk/<chunk_id>), adding ?scope=tenant or ?scope=agent when it is not in the user scope, with the ids copied exactly from this tool's output, never invented (help topic Document/citing)."
+		"A chunked-graph document: each chunk is a first-class unit (UUID, hierarchy, type, fields, graph edges, Markdown body) that agents and humans co-author and query. Ops: create_document/get_document/documents_summary (per-document type/status + display metadata for a set of ids or a Path subtree)/query_documents (filter documents by type/status/tag/under_path, title_contains, created_after/created_before)/graph_snapshot (a whole scope's documents, chunk trees, relations and Path names as columns, paged by whole documents — for drawing or syncing a scope, not for reading text)/delete_document (kept deleted, restorable, for the retention window; an operator's off-run purge:true removes at once)/restore_document (bring back a deleted document by id or path, optionally under a new path, or a deleted chunk subtree by chunk_id; off-run for the scope's owner or an operator, in a run only with the agent's restore_scopes)/list_deleted (what can still be restored, with when it goes)/set_path, copy_documents (copy a set of documents into another scope — to_scope — or the same scope under path_map names, with their history, tags, images and the relations between them; a dry run unless dry_run is false)/move_documents (move a set of documents into another scope keeping every id, removing them from this one; a dry run unless dry_run is false, which then needs expect_count)/take_release (a named, immutable record of a set of documents — under_path or document_ids — with their bodies, tags, layout, images, Path names and the statements touching them; refused whole when the caller may not read every document of it; never searched, never pruned on its own; in a run only with the agent's release_scopes)/list_releases/get_release (release headers, by id or name + under_path)/delete_release (the scope's owner or an operator off-run; in a run only with release_scopes)/find_duplicates (the copies in a set of documents — the same text by sha256, or the same title once copy markers like \"Copy of\" or \" (1)\" are stripped — each pointed at its original; a report unless propose is true, which files a duplicate_of proposal per pair)/mark_source (an imported document's source is present, removed or trashed: set in its provenance as a revision of the root, the document tagged source/removed while gone; never touches a body; an operator, or a run granted statement_methods), create_chunk (optional after_id inserts right after a sibling)/get_chunk/update_chunk/delete_chunk/move_chunk/reorder_chunk (move up|down within a level), lineage (from a chunk up: its sections, its document and every folder above it, each with its brief, in one call), the fact tier — upsert_chunk (write a fact by natural_key)/supersede_chunk (correct one without deleting it)/list_facts/graph_recall (recall across relations, optionally as of a past instant)/remember (store a statement a PERSON supplied as a fact that cites ITSELF — the text becomes both the claim and its source span, filed as evidential; additive only, and never a way to delete)/verbatim_answer (answer a LOOKUP question with a stored fact quoted verbatim plus the source span it was verified against, and NO generated text — returns an answer only when one verified fact clearly matches, and explains itself when it declines)/verification_stats (how much of this scope's fact store carries a span and a verdict)/judge_fact (record whether a fact is supported by the source span recorded on it — an unsupported fact is withheld from list_facts and graph_recall rather than deleted, and stays readable with include_refuted)/propose_entity (suggest an entity type for the tenant ontology — or, with section=schemes, a concept or a whole new scheme with its concepts; inert until an operator accepts it)/import_scheme (file a published classification — a Markdown outline or SKOS RDF/XML — as one proposed scheme, @origin adopted, or with into its new concepts as proposals in an existing scheme's scheme document; inert until an operator accepts it), link_chunks/unlink_chunks/get_edges (the relations touching a document — each a statement with its status, provenance and evidence quotes, enriched with its endpoints' titles/types/statuses)/get_edge (one relation with all its evidence)/propose_statement (suggest a relation for review; nothing live changes until an operator accepts it)/list_statements (the review queue)/accept_statement/reject_statement (an operator's ruling; refused inside a run)/judge_statements (record a judge's verdicts on proposals and rule on those the review policy routes to the judge, at or above its floor; only for a code agent granted the judge statement method)/maintain_statement (upkeep of a statement by a code agent granted statement methods, or an operator: verify, expire, demote, merge, mark or re-point an evidence row, flag; never asserts or deletes)/resolve_anchor (find a work by its key and a part of it by anchor, as of a date)/describe_ontology (the tenant ontology in force, parsed: classes with their effective directives and fields, relation kinds, grammars, concept schemes, instances with the subject each was adopted as, and each concept's effective retention and groups; with_counts adds member counts, with_stats the stored node statistics and each node's latest count, share and trend, with_questions the competency questions as declared — an operator's read, refused from a run)/ontology_signals (an operator's read of what the tenant's corpus uses and the ontology does not declare: the types on documents, chunks and facts that no class declares, the relation kinds no relation declares, and the statements of a declared kind marked ontology_valid:false grouped by kind and the two ends' types; counts over every scope of the tenant and sample ids from the tenant scope, never a title or a body; writes nothing; signals adds the opt-in lists recurring_subjects — subjects that should be instances —, undeclared_fields — fields a class's chunks carry and it does not declare —, near_duplicates — entries declared twice under near-identical names — and unused_entries — old entries nothing uses)/node_stats (an operator's or a granted pass: report which taxonomy nodes' statistics and series periods are stale, or compute them; mode misfits lists the documents nearer a sibling concept than their own, and with propose files subject proposals for them; mode growth ranks concepts by recent growth and lists quiet nodes and rising unplaced periods; mode split lists recurring groups of a concept's members or a scheme's unplaced things as candidate new concepts, and sibling concepts to merge, and with propose files them as proposals, mode assign compares each document with one level's centroids at a time and reports the margin of the nearest over the second and its agreement with the live placements by margin bucket, and with propose files subject proposals where the margin clears the level's threshold)/measure (the taxonomy's built-in series per node and period — count, share, shift, and per scheme unplaced; shown_at reads them as stored at a past moment, compare orders the concepts by share change)/effective_policy (the retention and groups a confirmed ontology's concepts set on one document — the concepts it is under, the longest retention and every group they require, and what contributes nothing; reported only, nothing is enforced)/memberships (every place one document holds: its class chain, its concepts per taxonomy with each placement's statement, method, status and confidence and the broader concepts it is under through them marked implied, and its folders; get_document with_memberships adds the same; lineage with_memberships adds the chunk's class chain and concept chains, each node with its brief)/place (for a set of documents, or the top hits of a query: per taxonomy and for the class tree, the lowest node that covers min_share of them, with its brief and the share)/extract_citations (apply the document class's citation grammar to a document's or a chunk's text and resolve each citation it finds; read-only)/classify (say what a document is from the confirmed ontology — its class and work key by the classes' patterns, its issuer, the classes and concepts of its neighbours, and, where those leave it open, the operator's classifier model; one class matching by rule is applied, the rest proposed; write:report writes nothing)/accept_classification (an operator's ruling on a document's pending classification; refused inside a run)/backlinks (the chunks that link TO a chunk — both manual links and inline [[name]] links)/related (the chunks whose bodies are semantically closest to a chunk's — ranked by score; needs a configured embedder)/unlinked_mentions (the chunks whose body text mentions a chunk's title but do NOT already link to it), history/get_version/diff (a chunk's body-change log: list the revisions its body changed at, read one revision's exact body, or unified-diff two of them), search (search chunk BODIES for free text, by meaning and, where the server has a word index, by the words too — the entry point when you do not know which document holds the answer; returns chunk_id + title/type/document_id, so no key format to learn; aim it — and related — at part of the scope with under_path(s), exclude_under_path(s), document_ids, exclude_document_ids, type(s), status(es), tag, tag_prefix or as_of, applied before ranking), query_chunks (structured filters incl. tag/tag_prefix + a raw sql escape hatch), add_tags/remove_tags (incremental tags on a chunk (id) or document (document_id))/list_tags (distinct tags + counts for a chunk, a document, or the whole scope), define_type/list_types, set_asset (attach an image's bytes to a chunk → type=image, served by GET /v1/_document/asset/{id})/get_asset (asset metadata), export_md (render the document to Markdown), import_md (build a document from export_md-shaped Markdown; reimport:true reconciles a new edition onto the held one part by part), export_canvas (render the document as a JSON Canvas v1.0 spatial graph — content chunks as nodes + their cross-reference edges, for Obsidian Canvas / spatial views)/import_canvas (build a new document from a JSON Canvas), set_remote (bind this document to a peer loomcycle declared in the operator's document_sources — pass source + remote_ref)/sync (reconcile the bound peer document's keyed chunks with this one by natural_key — carrying body, tags, hierarchy (each chunk under its keyed parent, at its sibling position) and manual links — direction:pull (default) copies the peer's chunks in, direction:push writes this document's chunks up to the peer)/diff_remote (dry-run: what a sync would change — keyed chunks only_local/only_remote/diverged/retagged/reparented, without touching either side). Scope is agent, user (the default) or tenant (tenant needs the operator's grant); documents are named in the Path tree (path:) — create_document defaults to /documents/<title> if you omit one, and set_path attaches/re-homes a path for an existing document. When you mention a document or chunk in your answer, link it as [title](loom:doc/<document_id>) or [title](loom:chunk/<chunk_id>), adding ?scope=tenant or ?scope=agent when it is not in the user scope, with the ids copied exactly from this tool's output, never invented (help topic Document/citing)."
 }
 
 // documentInputSchema is a package const so the LoomCycle MCP server can
@@ -237,13 +245,13 @@ func (d *Document) Description() string {
 const documentInputSchema = `{
 	"type": "object",
 	"properties": {
-		"op":          {"type": "string", "enum": ["create_document","get_document","documents_summary","query_documents","graph_snapshot","delete_document","set_path","copy_documents","move_documents","find_duplicates","mark_source","create_chunk","propose_entity","import_scheme","propose_subject","judge_fact","upsert_chunk","get_chunk","lineage","update_chunk","delete_chunk","supersede_chunk","graph_recall","list_facts","verbatim_answer","verification_stats","remember","move_chunk","reorder_chunk","link_chunks","unlink_chunks","get_edges","get_edge","propose_statement","accept_statement","reject_statement","list_statements","judge_statements","maintain_statement","resolve_anchor","lease","release","set_annotation","get_annotation","annotation_inputs","list_annotations","delete_annotation","describe_ontology","ontology_signals","node_stats","measure","effective_policy","memberships","place","extract_citations","classify","accept_classification","query_chunks","add_tags","remove_tags","list_tags","define_type","list_types","set_asset","get_asset","export_md","import_md","export_canvas","import_canvas","history","get_version","diff","backlinks","search","related","unlinked_mentions","set_remote","sync","diff_remote"]},
+		"op":          {"type": "string", "enum": ["create_document","get_document","documents_summary","query_documents","graph_snapshot","delete_document","restore_document","list_deleted","set_path","copy_documents","move_documents","take_release","list_releases","get_release","delete_release","find_duplicates","mark_source","create_chunk","propose_entity","import_scheme","propose_subject","judge_fact","upsert_chunk","get_chunk","lineage","update_chunk","delete_chunk","supersede_chunk","graph_recall","list_facts","verbatim_answer","verification_stats","remember","move_chunk","reorder_chunk","link_chunks","unlink_chunks","get_edges","get_edge","propose_statement","accept_statement","reject_statement","list_statements","judge_statements","maintain_statement","resolve_anchor","lease","release","set_annotation","get_annotation","annotation_inputs","list_annotations","delete_annotation","describe_ontology","ontology_signals","node_stats","measure","effective_policy","memberships","place","extract_citations","classify","accept_classification","query_chunks","add_tags","remove_tags","list_tags","define_type","list_types","set_asset","get_asset","export_md","import_md","export_canvas","import_canvas","history","get_version","diff","backlinks","search","related","unlinked_mentions","set_remote","sync","diff_remote"]},
 		"scope":       {"type": "string", "enum": ["agent","user","tenant"], "description": "Which store (default user). ONE scope per call — a search, graph_recall or list_facts reads ONLY the scope you name, so a user-scope search never returns tenant chunks and vice versa; consult both by making two calls. agent = this agent; user = this end-user (needs a user_id on the run); tenant = shared by every user and agent in the tenant — anything written here is read by all of them, so use it for curated reference material, not for anything derived from untrusted text. tenant requires the operator to grant BOTH memory_scopes and sql_scopes with the tenant value."},
-		"id":          {"type": "string", "description": "Document id (get/delete_document, set_path) or chunk id (get/update/delete/move_chunk), or a statement id (get_edge, unlink_chunks, accept/reject_statement, maintain_statement, judge_fact; propose_statement: the statement a competing proposal revises)."},
+		"id":          {"type": "string", "description": "Document id (get/delete_document, set_path) or chunk id (get/update/delete/move_chunk), or a statement id (get_edge, unlink_chunks, accept/reject_statement, maintain_statement, judge_fact; propose_statement: the statement a competing proposal revises), or a release id (get_release, delete_release)."},
 		"path":        {"type": "string", "description": "create_document: name the doc in the Path tree (default /documents/<title> if omitted). set_path: the path to attach to an existing document (by id). get/delete_document: address by path instead of id."},
 		"title":       {"type": "string", "description": "The document's or chunk's title. update_chunk on the root chunk (root_chunk_id) renames the document; its path stays put (Path op=mv moves it)."},
 		"document_id": {"type": "string", "description": "The document an op works on. search / related: return only this document's chunks. list_statements: only statements with either end in this document."},
-		"document_ids": {"type": "array", "items": {"type": "string"}, "description": "documents_summary: the document ids to summarize (combine with or instead of under_path). The response is bounded (default 500, max 5000) and reports truncated:true when it clips — an under_path over a subject-homed fact store is as large as the tenant's entity count, so page the directory with path op=ls and pass each page's ids here. search / related: return only chunks of these documents. graph_snapshot: only these documents (with chunk_ids, the union). copy_documents / move_documents / find_duplicates: the set (with under_path(s), the union). place: the documents to place, at most 50 (or pass query)."},
+		"document_ids": {"type": "array", "items": {"type": "string"}, "description": "documents_summary: the document ids to summarize (combine with or instead of under_path). The response is bounded (default 500, max 5000) and reports truncated:true when it clips — an under_path over a subject-homed fact store is as large as the tenant's entity count, so page the directory with path op=ls and pass each page's ids here. search / related: return only chunks of these documents. graph_snapshot: only these documents (with chunk_ids, the union). copy_documents / move_documents / find_duplicates: the set (with under_path(s), the union). take_release: the set (with under_path, the union; without it the root path is /). place: the documents to place, at most 50 (or pass query)."},
 		"chunk_ids":   {"type": "array", "items": {"type": "string"}, "description": "graph_snapshot: only the documents holding these chunks (with document_ids, the union)."},
 		"include":     {"type": "array", "items": {"type": "string", "enum": ["documents","chunks","edges","dirents","facts","projection","renders"]}, "description": "graph_snapshot: the sections to return (default all but projection). chunks needs documents; edges, facts and projection need chunks. history: renders adds the files rendered from the subtree rooted at the chunk (File op=render) — a document's root chunk lists the whole document's."},
 		"page_documents": {"type": "integer", "description": "graph_snapshot: documents per page (default 200, at most 1000; a larger value is lowered, never refused). A page always holds whole documents."},
@@ -258,7 +266,7 @@ const documentInputSchema = `{
 		"meaning":     {"type": "string", "description": "propose_entity change=edit: the entry's new meaning; any @ line stays quoted text. Omit to keep it. Without change, on a class or relation add: the new entry's meaning, which an accept writes as its text in place of the evidence in body."},
 		"signal":      {"type": "string", "enum": ["undeclared_type","undeclared_kind","invalid_ends","recurring_subject","undeclared_field","near_duplicate","unused"], "description": "propose_entity: the signal the proposal answers, carried as data with meaning, directives and evidence. A class or relation add: undeclared_type, undeclared_kind or invalid_ends. An instance add: recurring_subject. A change: undeclared_field (an edit), near_duplicate or unused (a retire)."},
 		"add_fields":  {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}, "type": {"type": "string", "enum": ["text","number","date"]}}, "required": ["name","type"]}, "description": "propose_entity change=edit on a class: fields to append to the class's own, each {name, type} with type text, number or date. A field the class already has (its own or inherited) or one the runtime keeps is refused. Accepting appends the field lines and keeps the rest of the class as it is."},
-		"merge_into":  {"type": "string", "description": "propose_entity change=retire on a class: the class the retired one's rows are to be merged into, by chunk id or name. Both classes must be in force, not retired, with no subclasses, and different. Checked again when an operator accepts."},
+		"merge_into":  {"type": "string", "description": "propose_entity change=retire on a class: the class the retired one's rows are to be merged into, by chunk id or name. Both classes must be in force, not retired, with no subclasses, and different. Checked again when an operator accepts. update_chunk on a concept of the tenant ontology, an operator's only: the concept of the same scheme to merge it into, by chunk id, with the plan_fingerprint of a plan of {op: merge, entry, into}; the call carries nothing else to write."},
 		"directives":  {"type": "object", "description": "propose_entity change=edit: the entry's COMPLETE new directive set, name to value — a string, true for a flag (symmetric), or a list for one that repeats (alt); {} clears them. Only the directives the entry's section takes; never locked. Carried as data, checked again when an operator accepts. Without change, on a class or relation add: the new entry's directives (from a run, a relation's domain and range only)."},
 		"skos_xml":    {"type": "string", "description": "import_scheme: a SKOS concept scheme in RDF/XML (skos:ConceptScheme, skos:Concept, prefLabel, altLabel, notation, definition or scopeNote, broader, narrower, topConceptOf, exactMatch), at most 2 MB. Turtle is not read. Pass this or markdown."},
 		"into":        {"type": "string", "description": "import_scheme: propose the concepts into this scheme in force, by name, when it keeps its concepts in a scheme document (@document) — e.g. a new edition of an adopted scheme. Each new concept is filed as a proposal in that document, top concepts under one import proposal and narrower ones under their parents; a concept whose tag is already there is reported unchanged or changed and not filed again. Up to 50,000 concepts; a large one is filed over several calls with the same input (the answer says complete:false). Without into, the input is a whole new scheme of at most 500 concepts."},
@@ -352,7 +360,7 @@ const documentInputSchema = `{
 		"action":      {"type": "string", "enum": ["verify","expire","demote","merge","stale_evidence","relocate_evidence","flag"], "description": "maintain_statement: verify (stamp verified_at), expire (retire it, reason required), demote (asserted back to proposed, reason required), merge (move its evidence onto survivor_id and expire it), stale_evidence (mark evidence_id stale), relocate_evidence (re-point evidence_id to chunk_id, where its quote must occur), flag (attributes.needs_review). A statement a person wrote takes only verify and flag, and so does one an operator ruled on, from inside a run. expire, demote and merge need the link permission on both ends."},
 		"survivor_id": {"type": "string", "description": "maintain_statement merge: the live statement of the same from_id, to_id, kind and status that keeps the evidence."},
 		"evidence_id": {"type": "string", "description": "maintain_statement stale_evidence / relocate_evidence: the evidence row, by its id from get_edge."},
-		"chunk_id":    {"type": "string", "description": "maintain_statement relocate_evidence: the chunk the evidence's quote is in now."},
+		"chunk_id":    {"type": "string", "description": "maintain_statement relocate_evidence: the chunk the evidence's quote is in now. restore_document: the top of a chunk subtree deleted by delete_chunk, to restore it in its live document."},
 		"evidence":    {"type": "array", "description": "link_chunks / propose_statement: the text that supports the relation. Each item names ONE source — chunk_id (a chunk of this scope), session_id + event_seq (a chat turn), or scope + natural_key (another scope) — and the verbatim quote. A quote that does not occur in its chunk or turn is refused. A chunk quote is from the chunk's body unless part is \"title\": then it is from the chunk's title (a document's name is its root chunk's title), and char_start/char_end count characters of the title. propose_entity (an add, a change or a retire): up to five quotes, each from a chunk of the tenant scope by chunk_id.", "items": {"type": "object", "properties": {"chunk_id": {"type": "string"}, "session_id": {"type": "string"}, "event_seq": {"type": "integer"}, "scope": {"type": "string", "enum": ["agent","user","tenant"]}, "natural_key": {"type": "string"}, "quote": {"type": "string"}, "char_start": {"type": "integer"}, "char_end": {"type": "integer"}, "part": {"type": "string", "enum": ["body","title"], "description": "With chunk_id: which text of the chunk the quote is from. Default body."}}, "required": ["quote"]}},
 		"include_proposed": {"type": "boolean", "description": "get_edges / memberships / get_document with_memberships (default true) / backlinks (default false) / graph_snapshot (default false): include statements proposed for review and not yet accepted. graph_recall (default false): also follow them."},
 		"after":       {"type": "string", "description": "get_edges / backlinks / list_statements / graph_snapshot / node_stats mode assign: continue a truncated listing — pass the next_cursor from the previous page (list_statements: with the same order; graph_snapshot: page.next_cursor). describe_ontology with scheme: the next of the page before, or the scheme's concepts_next."},
@@ -394,11 +402,13 @@ const documentInputSchema = `{
 		"media_type":  {"type": "string", "description": "set_asset: the image MIME type (image/png, image/jpeg, image/gif, image/webp)."},
 		"data":        {"type": "string", "description": "set_asset: the image bytes as standard base64 (no data: prefix)."},
 		"filename":    {"type": "string", "description": "set_asset: an optional original filename (metadata only)."},
-		"under_path":  {"type": "string", "description": "query_chunks / query_documents / documents_summary / graph_snapshot: restrict to documents at/under this Path-tree path. search / related: return only chunks of documents named at or under it — applied before ranking, so the best matches come from that part of the tree. list_statements: only statements with either end in a document named at or under it. copy_documents / move_documents / find_duplicates: the documents named at or under it are the set."},
+		"under_path":  {"type": "string", "description": "query_chunks / query_documents / documents_summary / graph_snapshot: restrict to documents at/under this Path-tree path. search / related: return only chunks of documents named at or under it — applied before ranking, so the best matches come from that part of the tree. list_statements: only statements with either end in a document named at or under it. copy_documents / move_documents / find_duplicates: the documents named at or under it are the set. take_release: the documents named at or under it are the set, and it is the release's root path. list_releases: only releases whose root path is at or under it. get_release with name: the release's root path (default /)."},
 		"under_paths": {"type": "array", "items": {"type": "string"}, "description": "search / related: return only chunks of documents named at or under ANY of these Path-tree paths (with under_path, the union of both)."},
 		"to_scope":    {"type": "string", "enum": ["agent","user","tenant"], "description": "copy_documents / move_documents: the scope the documents go to (scope names the one they come from). A copy into the same scope is a duplicate, and needs path_map; a move into the same scope is refused (use the Path tool's mv)."},
 		"path_map":    {"type": "object", "additionalProperties": {"type": "string"}, "description": "copy_documents / move_documents: Path prefixes to rewrite on the way, from → to, e.g. {\"/loomcycle\": \"/kb/loomcycle\"}; the longest matching prefix wins, and a name no prefix matches is kept as it is."},
 		"dry_run":     {"type": "boolean", "description": "copy_documents / move_documents: true (the default) checks the whole set and reports what would be copied or moved, refused and left behind, writing nothing; false does it."},
+		"note":        {"type": "string", "description": "take_release: a note kept on the release, at most 4000 characters."},
+		"purge":       {"type": "boolean", "description": "delete_document: remove the document at once instead of keeping it deleted for the retention window. The operator's, off-run only; refused inside a run."},
 		"dangling":    {"type": "string", "enum": ["refuse","drop"], "description": "move_documents: a relation between a moved document and one outside the set cannot cross scopes. refuse (the default) refuses the move and lists them; drop moves the set and deletes those relations with the source."},
 		"basis":       {"type": "array", "items": {"type": "string", "enum": ["sha256","title"]}, "description": "find_duplicates: how documents match — sha256 (the same text, whitespace aside) and/or title (the same title once copy markers are stripped, and the same kind of document). Omit for both."},
 		"propose":     {"type": "boolean", "description": "find_duplicates: false (the default) only reports the pairs; true files a duplicate_of proposal from each copy to its original, through propose_statement, skipping a pair that already has one in either direction. node_stats mode misfits: true files a subject proposal (method rule:centroid) from each misfit to the nearer concept, at most limit per call (default 20, at most 100), never one a reviewer rejected or one already proposed or live. node_stats mode split: true files each recurring group as a proposed concept (propose_entity) and each merge as a retire proposal of the smaller concept (propose_entity change=retire), at most limit per call (default 10, at most 50); every filing is inert until an operator accepts it. node_stats mode assign: true files a subject proposal (method rule:assign, confidence the margin) for each ranking whose margin clears its level's threshold, of a document placed under none of that level's concepts (compared or not), at most limit per call (default 20, at most 100), never one a reviewer rejected or one already proposed or live; nothing is made live."},
@@ -412,7 +422,7 @@ const documentInputSchema = `{
 		"concept_prefix": {"type": "string", "description": "search / related: like concept, for every concept whose tag is this path or lies under it, e.g. concept_prefix=topics covers the whole topics scheme."},
 		"sql":         {"type": "string", "description": "query_chunks: raw read-only SELECT against the chunk tables (escape hatch; validator-gated)."},
 		"limit":       {"type": "integer", "description": "The most rows to return. The default depends on the op (graph_recall: 50 chunks); each op's help article gives its own."},
-		"name":        {"type": "string", "description": "define/list_types: the type name. set_annotation / get_annotation / annotation_inputs / delete_annotation with level class: the document class, instead of its chunk id. lease / release: the lease's name, e.g. linker (1–64 of a-z 0-9 _ . : / -). import_scheme: the scheme's name (default: the outline's # title or the SKOS scheme's label). propose_entity: the proposed entry's name; with change=edit, the entry's new name."},
+		"name":        {"type": "string", "description": "define/list_types: the type name. set_annotation / get_annotation / annotation_inputs / delete_annotation with level class: the document class, instead of its chunk id. lease / release: the lease's name, e.g. linker (1–64 of a-z 0-9 _ . : / -). import_scheme: the scheme's name (default: the outline's # title or the SKOS scheme's label). propose_entity: the proposed entry's name; with change=edit, the entry's new name. take_release: the release's name, unique under its root path and never reused there. get_release: the release by name, with under_path."},
 		"ttl_ms":      {"type": "integer", "description": "lease: how long to hold it, in milliseconds (default 60000, capped at one hour). The lease expires on its own; the holder re-leases to extend it."},
 		"write":       {"type": "string", "enum": ["propose","report","rule","recommend"], "description": "classify: propose (default) applies an unambiguous rule match and files the rest for review; report writes nothing and returns the same answer. judge_statements: rule (default) rules each routed proposal whose verdict clears the floor; recommend only records the verdicts."},
 		"judgements":  {"type": "array", "description": "judge_statements: 1-100 verdicts, each {id (a statement), verdict (accept|reject|unsure), confidence (0..1), rationale (one sentence), verdict_run_id? (the run that judged it, from the sub-agent result header)}.", "items": {"type": "object", "properties": {"id": {"type": "string"}, "verdict": {"type": "string", "enum": ["accept","reject","unsure"]}, "confidence": {"type": "number"}, "rationale": {"type": "string"}, "verdict_run_id": {"type": "string"}}, "required": ["id","verdict","confidence","rationale"]}},
@@ -444,11 +454,16 @@ type docInput struct {
 	// name prefixes to rewrite on the way, and whether to only report (the
 	// default). A move also takes what to do with relations leaving the set and
 	// the count its dry run reported.
-	ToScope     string            `json:"to_scope,omitempty"`
-	PathMap     map[string]string `json:"path_map,omitempty"`
-	DryRun      *bool             `json:"dry_run,omitempty"`
-	Dangling    string            `json:"dangling,omitempty"`
-	ExpectCount *int              `json:"expect_count,omitempty"`
+	ToScope string            `json:"to_scope,omitempty"`
+	PathMap map[string]string `json:"path_map,omitempty"`
+	DryRun  *bool             `json:"dry_run,omitempty"`
+	// Purge (delete_document): remove at once instead of marking the document
+	// deleted (RFC HW Q7, Q12). The operator's, off-run only.
+	Purge bool `json:"purge,omitempty"`
+	// Note (take_release, RFC IB): the caller's note on a release.
+	Note        string `json:"note,omitempty"`
+	Dangling    string `json:"dangling,omitempty"`
+	ExpectCount *int   `json:"expect_count,omitempty"`
 	// find_duplicates (RFC GB A1.2): how documents match (sha256, title; nil
 	// for both), and whether to file a proposal per pair rather than report.
 	Basis       []string `json:"basis,omitempty"`
@@ -1027,6 +1042,16 @@ var docSchemaDDL = []string{
 	ontologyReleaseEntriesDDL,
 	ontologyReleaseEntriesBodyDDL,
 	ontologyReleaseBodiesDDL,
+	// document_releases / _rows / _bodies / _edges: named records of a set of
+	// documents (RFC IB, document_release.go). document_release_assets holds binary
+	// bytes and is built per tier in provisionTables.
+	documentReleasesDDL,
+	documentReleasesNameDDL,
+	documentReleaseRowsDDL,
+	documentReleaseRowsBodyDDL,
+	documentReleaseRowsAssetDDL,
+	documentReleaseBodiesDDL,
+	documentReleaseEdgesDDL,
 	// chunk_annotations: a brief and an abstract per (chunk, level), beside the
 	// content and never part of it (document_annotations.go).
 	chunkAnnotationsDDL,
@@ -1234,12 +1259,24 @@ func (d *Document) dispatch(ctx context.Context, key sqlmem.ScopeKey, mscope sto
 		return d.graphSnapshot(ctx, key, mscope, in)
 	case "delete_document":
 		return d.deleteDocument(ctx, key, mscope, in)
+	case "restore_document":
+		return d.restoreDocument(ctx, key, mscope, in)
+	case "list_deleted":
+		return d.listDeleted(ctx, key, in)
 	case "set_path":
 		res, err := d.setPath(ctx, key, in)
 		d.announceChange(ctx, key, mscope, in.ID, "", res, err)
 		return res, err
 	case "copy_documents":
 		return d.copyDocuments(ctx, key, mscope, in)
+	case "take_release":
+		return d.takeRelease(ctx, key, mscope, in)
+	case "list_releases":
+		return d.listReleases(ctx, key, in)
+	case "get_release":
+		return d.getRelease(ctx, key, in)
+	case "delete_release":
+		return d.deleteRelease(ctx, key, in)
 	case "move_documents":
 		return d.moveDocuments(ctx, key, mscope, in)
 	case "find_duplicates":
@@ -1375,11 +1412,23 @@ func (d *Document) dispatch(ctx context.Context, key sqlmem.ScopeKey, mscope sto
 		return d.exportCanvas(ctx, key, mscope, in)
 	case "import_canvas":
 		return d.importCanvas(ctx, key, mscope, in)
-	case "history":
-		return d.chunkHistory(ctx, key, in)
-	case "get_version":
-		return d.getVersion(ctx, key, in)
-	case "diff":
+	case "history", "get_version", "diff":
+		// A deleted chunk's revision log stays for a restore (RFC HW) and is read
+		// by no one meanwhile: the log is keyed by chunk id, so the chunk's own row
+		// decides.
+		if in.ID != "" {
+			if gone, err := d.chunkDeleted(ctx, key, visibleChunkID(ctx, in.ID)); err != nil {
+				return errFrom(in.Op+": "+err.Error(), err), nil
+			} else if gone {
+				return errNotFound(in.Op+": no such chunk: "+in.ID, "Find the chunk with op=query_chunks or op=search in the same scope."), nil
+			}
+		}
+		switch in.Op {
+		case "history":
+			return d.chunkHistory(ctx, key, in)
+		case "get_version":
+			return d.getVersion(ctx, key, in)
+		}
 		return d.diffVersions(ctx, key, in)
 	case "backlinks":
 		return d.backlinks(ctx, key, in)
@@ -1438,7 +1487,7 @@ func (d *Document) resolveScope(ctx context.Context, requested string) (sqlmem.S
 		// The two planes take DIFFERENT scope ids for the same logical scope, and
 		// the asymmetry is load-bearing rather than an oversight:
 		//
-		//   sqlmem  ScopeID = the tenant — pgScopeNames hashes
+		//   sqlmem  ScopeID = the tenant — pgNamer.names hashes
 		//           sha256(tenant \x1f scope \x1f scope_id) into a schema + LOGIN
 		//           role name and REJECTS an empty component.
 		//   Memory  scope_id = ""       — the tenant_id column already carries the
@@ -1693,12 +1742,19 @@ func (d *Document) provisionTables(ctx context.Context, key sqlmem.ScopeKey) err
 	if _, err := d.docSQL().Exec(ctx, key, chunkProjectionBasisDDL(binType), nil, 0); err != nil {
 		return err
 	}
+	// A document release's image bytes (RFC IB): per tier, as chunk_assets.
+	if _, err := d.docSQL().Exec(ctx, key, documentReleaseAssetsDDL(binType), nil, 0); err != nil {
+		return err
+	}
 	// node_stats (RFC GM P2.1) keeps a binary centroid: per tier, as the basis above.
 	if _, err := d.docSQL().Exec(ctx, key, nodeStatsDDL(binType), nil, 0); err != nil {
 		return err
 	}
 	// node_definitions (RFC GM P3.3) keeps each concept's definition vector: per tier.
 	if _, err := d.docSQL().Exec(ctx, key, nodeDefinitionsDDL(binType), nil, 0); err != nil {
+		return err
+	}
+	if err := d.migrateDeletedColumns(ctx, key); err != nil {
 		return err
 	}
 	if err := d.migrateProjectionMethod(ctx, key); err != nil {
@@ -1770,7 +1826,12 @@ func (d *Document) provisionTables(ctx context.Context, key sqlmem.ScopeKey) err
 	if err := d.migrateOntologyContent(ctx, key); err != nil {
 		return err
 	}
-	return d.migrateReleaseRedacted(ctx, key)
+	if err := d.migrateReleaseRedacted(ctx, key); err != nil {
+		return err
+	}
+	// Last: chunk_edges is rebuilt by migrateEdgeStatements on an old scope, which
+	// would drop a column added before it.
+	return d.migrateDeleteMarkers(ctx, key)
 }
 
 // migrateConfidencePrecision widens chunk_memory_meta.confidence from postgres
@@ -1999,7 +2060,7 @@ func (d *Document) migrateAssetDescription(ctx context.Context, key sqlmem.Scope
 // the column is absent). col is a hardcoded literal ("type" | "status"), never
 // caller input.
 func (d *Document) documentsHasColumn(ctx context.Context, key sqlmem.ScopeKey, col string) bool {
-	_, err := d.query(ctx, key, `SELECT `+col+` FROM documents WHERE 1=0`)
+	_, err := d.query(ctx, key, `SELECT `+col+` FROM documents WHERE documents.deleted_at IS NULL AND 1=0`)
 	return err == nil
 }
 
@@ -2340,7 +2401,7 @@ func (d *Document) chunkTitle(ctx context.Context, key sqlmem.ScopeKey, chunkID 
 	if d.SqlMem == nil {
 		return ""
 	}
-	res, err := d.query(ctx, key, `SELECT title FROM chunks WHERE id = ? LIMIT 1`, chunkID)
+	res, err := d.query(ctx, key, `SELECT title FROM chunks WHERE chunks.deleted_at IS NULL AND id = ? LIMIT 1`, chunkID)
 	if err != nil || len(res.Rows) == 0 || len(res.Rows[0]) == 0 {
 		return ""
 	}
@@ -2572,7 +2633,7 @@ func (d *Document) getChunkRow(ctx context.Context, key sqlmem.ScopeKey, id stri
 	if questionWithholdingOf(ctx).withholds(id) {
 		return chunkRow{}, false, nil
 	}
-	res, err := d.query(ctx, key, `SELECT `+chunkSelectCols+` FROM chunks WHERE id = ? LIMIT 1`, id)
+	res, err := d.query(ctx, key, `SELECT `+chunkSelectCols+` FROM chunks WHERE chunks.deleted_at IS NULL AND id = ? LIMIT 1`, id)
 	if err != nil {
 		return chunkRow{}, false, err
 	}
@@ -2877,7 +2938,7 @@ func (d *Document) setPath(ctx context.Context, key sqlmem.ScopeKey, in docInput
 	}
 	// Verify the document exists in THIS scope — never name a phantom (and so a
 	// cross-scope id opaquely 404s rather than creating a dangling dirent).
-	res, err := d.query(ctx, key, `SELECT id FROM documents WHERE id = ? LIMIT 1`, docID)
+	res, err := d.query(ctx, key, `SELECT id FROM documents WHERE documents.deleted_at IS NULL AND id = ? LIMIT 1`, docID)
 	if err != nil {
 		return errFrom("set_path: "+err.Error(), err), nil
 	}
@@ -3024,7 +3085,7 @@ func (d *Document) getDocument(ctx context.Context, key sqlmem.ScopeKey, mscope 
 	if err != nil {
 		return docFail("get_document: ", err), nil
 	}
-	res, err := d.query(ctx, key, `SELECT id, title, root_chunk_id, type, status, created_at, updated_at FROM documents WHERE id = ? LIMIT 1`, docID)
+	res, err := d.query(ctx, key, `SELECT id, title, root_chunk_id, type, status, created_at, updated_at FROM documents WHERE documents.deleted_at IS NULL AND id = ? LIMIT 1`, docID)
 	if err != nil {
 		return errFrom("get_document: "+err.Error(), err), nil
 	}
@@ -3270,7 +3331,7 @@ func (d *Document) documentsSummary(ctx context.Context, key sqlmem.ScopeKey, ms
 	}
 	// Batch: the documents rows.
 	ph, args := inPlaceholders(uniq)
-	dres, err := d.query(ctx, key, `SELECT id, title, root_chunk_id FROM documents WHERE id IN (`+ph+`)`, args...)
+	dres, err := d.query(ctx, key, `SELECT id, title, root_chunk_id FROM documents WHERE documents.deleted_at IS NULL AND id IN (`+ph+`)`, args...)
 	if err != nil {
 		return errFrom("documents_summary: "+err.Error(), err), nil
 	}
@@ -3288,7 +3349,7 @@ func (d *Document) documentsSummary(ctx context.Context, key sqlmem.ScopeKey, ms
 	rootRows := map[string]chunkRow{}
 	if len(rootIDs) > 0 {
 		rph, rargs := inPlaceholders(rootIDs)
-		rres, err := d.query(ctx, key, `SELECT `+chunkSelectCols+` FROM chunks WHERE id IN (`+rph+`)`, rargs...)
+		rres, err := d.query(ctx, key, `SELECT `+chunkSelectCols+` FROM chunks WHERE chunks.deleted_at IS NULL AND id IN (`+rph+`)`, rargs...)
 		if err != nil {
 			return errFrom("documents_summary: "+err.Error(), err), nil
 		}
@@ -3347,6 +3408,13 @@ func (d *Document) documentsSummary(ctx context.Context, key sqlmem.ScopeKey, ms
 }
 
 func (d *Document) deleteDocument(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, in docInput) (tools.Result, error) {
+	// A caller's delete marks the document deleted, restorable until the retention
+	// sweep (RFC HW); purge removes at once and is the operator's alone (Q7, Q12).
+	if in.Purge && !tools.IsOperatorPlane(ctx) {
+		return errPermission("delete_document: purge is the operator's, off-run only — not a member's and not an agent's inside a run",
+			"Delete without purge: the document is kept deleted for the retention window, then removed."), nil
+	}
+	hard := in.Purge || hardRemoval(ctx)
 	docID, err := d.docIDFromInput(ctx, key, in)
 	if err != nil {
 		return docFail("delete_document: ", err), nil
@@ -3373,7 +3441,13 @@ func (d *Document) deleteDocument(ctx context.Context, key sqlmem.ScopeKey, msco
 			return err
 		}
 	}
-	n, txErr := d.removeDocumentChecked(ctx, key, mscope, docID, recheck)
+	var n int
+	var txErr error
+	if hard {
+		n, txErr = d.removeDocumentChecked(ctx, key, mscope, docID, recheck)
+	} else {
+		n, txErr = d.softDeleteDocument(ctx, key, mscope, docID, recheck)
+	}
 	if changed != "" {
 		return errOntologyChangedDuringDelete("delete_document", changed), nil
 	}
@@ -4061,6 +4135,10 @@ func (d *Document) updateChunk(ctx context.Context, key sqlmem.ScopeKey, mscope 
 	// presence is what tells an explicit null (clear) from an absent key (keep).
 	var present map[string]json.RawMessage
 	_ = json.Unmarshal(raw, &present)
+	if strings.TrimSpace(in.MergeInto) != "" {
+		// RFC HU P3: the concept is merged into another (document_ontology_concept_merge.go).
+		return d.updateConceptMerge(ctx, key, mscope, row, in, present)
+	}
 	_, hasValidAt := present["valid_at"]
 	_, hasInvalidAt := present["invalid_at"]
 	// The interval in force AFTER this update is checked BEFORE the revision
@@ -4448,7 +4526,7 @@ func (d *Document) writeChunkUpdate(ctx context.Context, key sqlmem.ScopeKey, ms
 			// What the cascade changes is read first, so a failed body write can undo it.
 			if len(retireSubtree) > 0 {
 				ph, args := inPlaceholders(retireSubtree)
-				res, err := d.queryTxn(ctx, txnID, `SELECT id, coalesce(status, ''), revision FROM chunks WHERE id IN (`+ph+`)`, args...)
+				res, err := d.queryTxn(ctx, txnID, `SELECT id, coalesce(status, ''), revision FROM chunks WHERE chunks.deleted_at IS NULL AND id IN (`+ph+`)`, args...)
 				if err != nil {
 					return err
 				}
@@ -4496,9 +4574,12 @@ func (d *Document) writeChunkUpdate(ctx context.Context, key sqlmem.ScopeKey, ms
 		return errFrom("update_chunk: "+err.Error(), err), nil
 	}
 	// The body is written last, still under the lease, so no later claim can come
-	// between the revision this update holds and the body it writes.
+	// between the revision this update holds and the body it writes. It is written
+	// without its embedding: the embed runs after the lease is released, below. An
+	// embed can outlast the lease (a cold local embedder), and a lapsed lease let a
+	// second update claim the next revision under this one (F-9).
 	if hasBody || hasFields {
-		if err := d.writeBody(ctx, mscope, key, in.ID, effType, cb.Body, cb.Fields); err != nil {
+		if err := d.storeBody(ctx, mscope, key, in.ID, effType, cb.Body, cb.Fields, "", nil, false); err != nil {
 			if uerr := d.undoChunkClaim(context.WithoutCancel(ctx), key, row, *in.Revision, hasTitle || hasType || hasStatus, prior); uerr != nil {
 				// No error text: it can carry SQL detail, and the body write's error
 				// is what the caller gets.
@@ -4532,15 +4613,20 @@ func (d *Document) writeChunkUpdate(ctx context.Context, key sqlmem.ScopeKey, ms
 			}
 		}
 	}
-	// The re-indexing below can take a while (a root rename re-embeds the whole
-	// document) and writes no revision-bound state, so it runs without the lease.
+	// The embedding and the re-indexing below can take a while (a cold embedder; a
+	// root rename re-embeds the whole document) and write no revision-bound state, so
+	// they run without the lease.
 	release()
-	if hasType && in.Type != row.Type && !hasBody && !hasFields && d.Embedder != nil {
+	if (hasBody || hasFields) && d.Embedder != nil {
+		// The body written above. reindexChunk reads the chunk's current body and
+		// re-derives after storing, so an update that landed meanwhile is not
+		// overwritten by this one's older vector: the last write wins.
+		d.reindexChunk(ctx, direntTenant(ctx), key, mscope, in.ID, effType)
+	} else if hasType && in.Type != row.Type && d.Embedder != nil {
 		// The type decides the content half of the chunk's index text (a mermaid chunk is
 		// indexed under its labels, an image under its description), so a type change
 		// with no body write re-indexes the chunk. Only the chunk: descendants' headers
-		// carry titles, never a type. A body write above already embedded under the new
-		// type.
+		// carry titles, never a type.
 		d.reindexChunk(ctx, direntTenant(ctx), key, mscope, in.ID, in.Type)
 	}
 	if _, has := present["title"]; has && in.Title != row.Title {
@@ -4575,7 +4661,7 @@ func (d *Document) deleteChunk(ctx context.Context, key sqlmem.ScopeKey, mscope 
 	// documents row (root_chunk_id dangling, zero chunks). Use delete_document.
 	// Fail CLOSED if the lookup errors: a guard that silently skips on a query
 	// fault would let exactly the orphan it protects against slip through.
-	if rr, rerr := d.query(ctx, key, `SELECT 1 FROM documents WHERE root_chunk_id = ? LIMIT 1`, in.ID); rerr != nil {
+	if rr, rerr := d.query(ctx, key, `SELECT 1 FROM documents WHERE documents.deleted_at IS NULL AND root_chunk_id = ? LIMIT 1`, in.ID); rerr != nil {
 		return errFrom("delete_chunk: "+rerr.Error(), rerr), nil
 	} else if len(rr.Rows) > 0 {
 		return errBusiness("delete_chunk: refusing to delete a document's root chunk — use delete_document", ""), nil
@@ -4591,6 +4677,19 @@ func (d *Document) deleteChunk(ctx context.Context, key sqlmem.ScopeKey, mscope 
 	}
 	if refused != nil {
 		return *refused, nil
+	}
+	// A caller's delete marks the subtree deleted, restorable until the retention
+	// sweep (RFC HW); the runtime's own removals stay hard (Q11).
+	if !hardRemoval(ctx) {
+		n, why, serr := d.softDeleteChunk(ctx, key, mscope, row.DocumentID, in.ID, ontCheck)
+		if why != "" {
+			return errOntologyChangedDuringDelete("delete_chunk", why), nil
+		}
+		if serr != nil {
+			return errFrom("delete_chunk: "+serr.Error(), serr), nil
+		}
+		d.publishChange(ctx, mscope, docMemScopeID(mscope, key), row.DocumentID, "delete_chunk", in.ID)
+		return jsonResult(map[string]any{"deleted": true, "cascade_deleted_descendants": n - 1})
 	}
 	changed := ""
 	// The cascade runs in ONE transaction: enumerate the chunk + all
@@ -4789,14 +4888,20 @@ func (d *Document) moveChunk(ctx context.Context, key sqlmem.ScopeKey, in docInp
 	// RFC GQ D3: no entry leaves the ontology by a move (document_ontology_delete.go);
 	// P2.4: a move that changes where the reader places an entry something rests on
 	// needs a plan's fingerprint, judged on the same read.
-	if in.NewParentID != row.ParentID {
+	// A concept merge's job moving the merged concept's narrower ones under the survivor
+	// passes both gates: its plan approved the move, and the job carries the tags itself.
+	byMerge := conceptMergeMoves(ctx, in.ID)
+	if in.NewParentID != row.ParentID && !byMerge {
 		if refused := d.ontologyMoveRefusal(ctx, key, row, in.NewParentID, in.PlanFingerprint); refused != nil {
 			return *refused, nil
 		}
 	}
-	retag, refused := d.ontologyRetagForMove(ctx, key, row, in.NewParentID)
-	if refused != nil {
-		return *refused, nil
+	var retag *conceptRetag
+	if !byMerge {
+		var refused *tools.Result
+		if retag, refused = d.ontologyRetagForMove(ctx, key, row, in.NewParentID); refused != nil {
+			return *refused, nil
+		}
 	}
 	defer retag.release(ctx, d, key)
 	pos := 0
@@ -4863,9 +4968,9 @@ func (d *Document) reorderChunk(ctx context.Context, key sqlmem.ScopeKey, mscope
 	// portable parent comparison.
 	var sres *sqlmem.QueryResult
 	if row.ParentID == "" {
-		sres, err = d.query(ctx, key, `SELECT id FROM chunks WHERE document_id = ? AND parent_id IS NULL ORDER BY position, id`, row.DocumentID)
+		sres, err = d.query(ctx, key, `SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ? AND parent_id IS NULL ORDER BY position, id`, row.DocumentID)
 	} else {
-		sres, err = d.query(ctx, key, `SELECT id FROM chunks WHERE document_id = ? AND parent_id = ? ORDER BY position, id`, row.DocumentID, row.ParentID)
+		sres, err = d.query(ctx, key, `SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ? AND parent_id = ? ORDER BY position, id`, row.DocumentID, row.ParentID)
 	}
 	if err != nil {
 		return errFrom("reorder_chunk: "+err.Error(), err), nil
@@ -4939,13 +5044,13 @@ func (d *Document) getEdges(ctx context.Context, key sqlmem.ScopeKey, in docInpu
 	var args []any
 	switch in.Direction {
 	case "", "both":
-		dirCond = "(e.from_id IN (SELECT id FROM chunks WHERE document_id = ?) OR e.to_id IN (SELECT id FROM chunks WHERE document_id = ?))"
+		dirCond = "(e.from_id IN (SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ?) OR e.to_id IN (SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ?))"
 		args = []any{in.DocumentID, in.DocumentID}
 	case "out":
-		dirCond = "e.from_id IN (SELECT id FROM chunks WHERE document_id = ?)"
+		dirCond = "e.from_id IN (SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ?)"
 		args = []any{in.DocumentID}
 	case "in":
-		dirCond = "e.to_id IN (SELECT id FROM chunks WHERE document_id = ?)"
+		dirCond = "e.to_id IN (SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ?)"
 		args = []any{in.DocumentID}
 	default:
 		return errValidation("get_edges: direction must be out, in or both", ""), nil
@@ -5034,8 +5139,8 @@ func (d *Document) listEdges(ctx context.Context, key sqlmem.ScopeKey, in docInp
        cf.title, cf.type, cf.status, cf.document_id,
        ct.title, ct.type, ct.status, ct.document_id
 FROM chunk_edges e
-LEFT JOIN chunks cf ON cf.id = e.from_id
-LEFT JOIN chunks ct ON ct.id = e.to_id
+LEFT JOIN chunks cf ON cf.deleted_at IS NULL AND cf.id = e.from_id
+LEFT JOIN chunks ct ON ct.deleted_at IS NULL AND ct.id = e.to_id
 WHERE `+strings.Join(w, " AND ")+`
 ORDER BY e.kind, e.created_at, e.id
 LIMIT ?`, a...)
@@ -5337,7 +5442,7 @@ func (d *Document) chunkMetaByIDs(ctx context.Context, key sqlmem.ScopeKey, ids 
 		args[i] = id
 	}
 	res, err := d.query(ctx, key,
-		"SELECT id, title, type, document_id, valid_at, invalid_at FROM chunks WHERE id IN ("+strings.Join(placeholders, ",")+")", args...)
+		"SELECT id, title, type, document_id, valid_at, invalid_at FROM chunks WHERE chunks.deleted_at IS NULL AND id IN ("+strings.Join(placeholders, ",")+")", args...)
 	if err != nil {
 		return nil, err
 	}
@@ -5795,7 +5900,7 @@ func (d *Document) unlinkedMentions(ctx context.Context, key sqlmem.ScopeKey, ms
 		limit = 200
 	}
 	// Resolve the target's title — the text to look for in other bodies.
-	tres, err := d.query(ctx, key, `SELECT title FROM chunks WHERE id = ? LIMIT 1`, visibleChunkID(ctx, in.ID))
+	tres, err := d.query(ctx, key, `SELECT title FROM chunks WHERE chunks.deleted_at IS NULL AND id = ? LIMIT 1`, visibleChunkID(ctx, in.ID))
 	if err != nil {
 		return errFrom("unlinked_mentions: "+err.Error(), err), nil
 	}
@@ -5930,7 +6035,7 @@ func (d *Document) resolveLinkTarget(ctx context.Context, key sqlmem.ScopeKey, t
 		if err != nil || docID == "" {
 			return "", false
 		}
-		res, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE id = ? LIMIT 1`, docID)
+		res, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE documents.deleted_at IS NULL AND id = ? LIMIT 1`, docID)
 		if err != nil || len(res.Rows) == 0 {
 			return "", false
 		}
@@ -5940,13 +6045,13 @@ func (d *Document) resolveLinkTarget(ctx context.Context, key sqlmem.ScopeKey, t
 		return "", false
 	}
 	// Title: prefer a document with this exact title (→ its root chunk).
-	if res, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE title = ? ORDER BY created_at LIMIT 1`, target); err == nil && len(res.Rows) > 0 {
+	if res, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE documents.deleted_at IS NULL AND title = ? ORDER BY created_at LIMIT 1`, target); err == nil && len(res.Rows) > 0 {
 		if rc := asStr(res.Rows[0][0]); rc != "" {
 			return rc, true
 		}
 	}
 	// Else a chunk with this exact title.
-	if res, err := d.query(ctx, key, `SELECT id FROM chunks WHERE title = ? ORDER BY created_at LIMIT 1`, target); err == nil && len(res.Rows) > 0 {
+	if res, err := d.query(ctx, key, `SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND title = ? ORDER BY created_at LIMIT 1`, target); err == nil && len(res.Rows) > 0 {
 		if id := asStr(res.Rows[0][0]); id != "" {
 			return id, true
 		}
@@ -5979,7 +6084,7 @@ func docNoSuchPath(canonical string) error {
 func (d *Document) resolveEmbedTarget(ctx context.Context, key sqlmem.ScopeKey, target string) (string, bool) {
 	// An exact chunk id embeds that one chunk directly. Checked first so a
 	// uuid-shaped target is never mistaken for a title.
-	if res, err := d.query(ctx, key, `SELECT id FROM chunks WHERE id = ? LIMIT 1`, target); err == nil && len(res.Rows) > 0 {
+	if res, err := d.query(ctx, key, `SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND id = ? LIMIT 1`, target); err == nil && len(res.Rows) > 0 {
 		if id := asStr(res.Rows[0][0]); id != "" {
 			return id, true
 		}
@@ -5991,7 +6096,7 @@ func (d *Document) resolveEmbedTarget(ctx context.Context, key sqlmem.ScopeKey, 
 			if anchor != "" {
 				docID, err := d.docIDFromInput(ctx, key, docInput{Path: pathPart})
 				if err == nil && docID != "" {
-					if res, err := d.query(ctx, key, `SELECT id FROM chunks WHERE document_id = ? AND title = ? ORDER BY position LIMIT 1`, docID, anchor); err == nil && len(res.Rows) > 0 {
+					if res, err := d.query(ctx, key, `SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ? AND title = ? ORDER BY position LIMIT 1`, docID, anchor); err == nil && len(res.Rows) > 0 {
 						if id := asStr(res.Rows[0][0]); id != "" {
 							return id, true
 						}
@@ -6064,6 +6169,11 @@ func (d *Document) reconcileNameLinks(ctx context.Context, key sqlmem.ScopeKey, 
 
 // --- ops: query ---
 
+// rawQueryChunksTimeout bounds a raw query_chunks statement (sql=), below the
+// runtime's own statement timeout: on SQLite a scope has one connection, so a
+// runaway statement stalls every Document op of the scope while it runs (F-10).
+const rawQueryChunksTimeout = 5 * time.Second
+
 func (d *Document) queryChunks(ctx context.Context, key sqlmem.ScopeKey, in docInput) (tools.Result, error) {
 	// Raw escape hatch: route the model's SELECT straight to SQL Memory (the
 	// validator gates it — read-only, no ATTACH/etc.).
@@ -6080,8 +6190,18 @@ func (d *Document) queryChunks(ctx context.Context, key sqlmem.ScopeKey, in docI
 		if err != nil {
 			return errFrom("query_chunks: shadow the ontology's withheld chunks: "+err.Error(), err), nil
 		}
-		res, err := d.docSQL().QueryCappedShadowed(ctx, key, in.SQL, views)
+		// Deleted documents and chunks are hidden the same way (RFC HW §3.2).
+		if views, err = d.deletedShadows(ctx, key, views); err != nil {
+			return errFrom("query_chunks: shadow the deleted rows: "+err.Error(), err), nil
+		}
+		qctx, cancel := context.WithTimeout(ctx, rawQueryChunksTimeout)
+		defer cancel()
+		res, err := d.docSQL().QueryCappedShadowed(qctx, key, in.SQL, views)
 		if err != nil {
+			if qctx.Err() != nil && ctx.Err() == nil {
+				return errValidation(fmt.Sprintf("query_chunks: the raw sql statement ran past its %s limit and was stopped", rawQueryChunksTimeout),
+					"Narrow the statement (a WHERE, a LIMIT, no unbounded recursion), or use query_chunks without sql."), nil
+			}
 			return docRawSQLFail("query_chunks: "+err.Error(), err), nil
 		}
 		return jsonResult(map[string]any{"columns": res.Columns, "rows": rawSQLRows(ctx, res.Rows), "truncated": res.Truncated})
@@ -6169,7 +6289,7 @@ func (d *Document) queryChunks(ctx context.Context, key sqlmem.ScopeKey, in docI
 	// updated_at is selected here rather than added to chunkSelectCols: that list
 	// feeds every chunk read, and only this op's rows carry it (RFC FQ — a client
 	// diffing a scope against a snapshot asks what changed since).
-	res, err := d.query(ctx, key, `SELECT `+chunkSelectCols+`, updated_at FROM chunks WHERE `+where+` ORDER BY document_id, parent_id, position LIMIT ?`, args...)
+	res, err := d.query(ctx, key, `SELECT `+chunkSelectCols+`, updated_at FROM chunks WHERE chunks.deleted_at IS NULL AND `+where+` ORDER BY document_id, parent_id, position LIMIT ?`, args...)
 	if err != nil {
 		return errFrom("query_chunks: "+err.Error(), err), nil
 	}
@@ -6353,7 +6473,7 @@ func (d *Document) exportMD(ctx context.Context, key sqlmem.ScopeKey, mscope sto
 			return docFail("export_md: ", err), nil
 		}
 	}
-	dres, err := d.query(ctx, key, `SELECT title, root_chunk_id FROM documents WHERE id = ? LIMIT 1`, docID)
+	dres, err := d.query(ctx, key, `SELECT title, root_chunk_id FROM documents WHERE documents.deleted_at IS NULL AND id = ? LIMIT 1`, docID)
 	if err != nil {
 		return errFrom("export_md: "+err.Error(), err), nil
 	}
@@ -6440,7 +6560,7 @@ func (d *Document) loadChunkTree(ctx context.Context, key sqlmem.ScopeKey, docID
 	// position, then id as a stable tiebreaker — makes the byParent grouping
 	// below deterministic even if two siblings somehow share a position
 	// (reachable via an explicit `position` on create_chunk/move_chunk).
-	cres, err := d.query(ctx, key, `SELECT `+chunkSelectCols+` FROM chunks WHERE document_id = ? ORDER BY parent_id, position, id`, docID)
+	cres, err := d.query(ctx, key, `SELECT `+chunkSelectCols+` FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ? ORDER BY parent_id, position, id`, docID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -6993,7 +7113,7 @@ func (d *Document) importMD(ctx context.Context, key sqlmem.ScopeKey, mscope sto
 		docID = in.DocumentID
 		base := in.ParentID
 		if base == "" {
-			dres, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE id = ? LIMIT 1`, docID)
+			dres, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE documents.deleted_at IS NULL AND id = ? LIMIT 1`, docID)
 			if err != nil {
 				return errFrom("import_md: "+err.Error(), err), nil
 			}
@@ -7171,7 +7291,7 @@ func (d *Document) exportCanvas(ctx context.Context, key sqlmem.ScopeKey, mscope
 			return docFail("export_canvas: ", err), nil
 		}
 	}
-	dres, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE id = ? LIMIT 1`, docID)
+	dres, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE documents.deleted_at IS NULL AND id = ? LIMIT 1`, docID)
 	if err != nil {
 		return errFrom("export_canvas: "+err.Error(), err), nil
 	}
@@ -7182,14 +7302,14 @@ func (d *Document) exportCanvas(ctx context.Context, key sqlmem.ScopeKey, mscope
 
 	// Content chunks in the SAME deterministic order export_md walks
 	// (parent_id, position, id) so the auto-grid index is stable across exports.
-	cres, err := d.query(ctx, key, `SELECT `+chunkSelectCols+` FROM chunks WHERE document_id = ? ORDER BY parent_id, position, id`, docID)
+	cres, err := d.query(ctx, key, `SELECT `+chunkSelectCols+` FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ? ORDER BY parent_id, position, id`, docID)
 	if err != nil {
 		return errFrom("export_canvas: "+err.Error(), err), nil
 	}
 
 	// Stored layouts for this document's chunks in one query.
 	layouts := map[string]canvasLayout{}
-	lres, err := d.query(ctx, key, `SELECT chunk_id, x, y, width, height, color FROM chunk_layout WHERE chunk_id IN (SELECT id FROM chunks WHERE document_id = ?)`, docID)
+	lres, err := d.query(ctx, key, `SELECT chunk_id, x, y, width, height, color FROM chunk_layout WHERE chunk_id IN (SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ?)`, docID)
 	if err != nil {
 		return errFrom("export_canvas: layout: "+err.Error(), err), nil
 	}
@@ -7235,7 +7355,7 @@ func (d *Document) exportCanvas(ctx context.Context, key sqlmem.ScopeKey, mscope
 	// the root (the one in-document chunk that is not a node). Live statements
 	// only: a canvas edge has no status, and import_canvas asserts every edge, so a
 	// proposal or a rejection drawn here would come back asserted.
-	eres, err := d.query(ctx, key, `SELECT e.from_id, e.to_id, e.kind FROM chunk_edges e WHERE e.from_id IN (SELECT id FROM chunks WHERE document_id = ?) AND e.to_id IN (SELECT id FROM chunks WHERE document_id = ?) AND `+edgeLiveClause+` ORDER BY e.from_id, e.to_id, e.kind`, docID, docID)
+	eres, err := d.query(ctx, key, `SELECT e.from_id, e.to_id, e.kind FROM chunk_edges e WHERE e.from_id IN (SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ?) AND e.to_id IN (SELECT id FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ?) AND `+edgeLiveClause+` ORDER BY e.from_id, e.to_id, e.kind`, docID, docID)
 	if err != nil {
 		return errFrom("export_canvas: edges: "+err.Error(), err), nil
 	}
@@ -7612,7 +7732,7 @@ func (d *Document) tagList(ctx context.Context, key sqlmem.ScopeKey, stmt, id st
 
 // documentExists reports whether a document row is present in this scope.
 func (d *Document) documentExists(ctx context.Context, key sqlmem.ScopeKey, docID string) (bool, error) {
-	res, err := d.query(ctx, key, `SELECT 1 FROM documents WHERE id = ? LIMIT 1`, docID)
+	res, err := d.query(ctx, key, `SELECT 1 FROM documents WHERE documents.deleted_at IS NULL AND id = ? LIMIT 1`, docID)
 	if err != nil {
 		return false, err
 	}
@@ -7700,13 +7820,19 @@ func (d *Document) listTags(ctx context.Context, key sqlmem.ScopeKey, in docInpu
 	var args []any
 	switch {
 	case in.ID != "":
-		stmt = `SELECT tag, COUNT(*) AS count FROM chunk_tags WHERE chunk_id = ? GROUP BY tag ORDER BY tag`
+		stmt = `SELECT tag, COUNT(*) AS count FROM chunk_tags WHERE chunk_id = ?
+			AND chunk_id IN (SELECT id FROM chunks WHERE chunks.deleted_at IS NULL) GROUP BY tag ORDER BY tag`
 		args = []any{visibleChunkID(ctx, in.ID)}
 	case in.DocumentID != "":
-		stmt = `SELECT tag, COUNT(*) AS count FROM document_tags WHERE document_id = ? GROUP BY tag ORDER BY tag`
+		stmt = `SELECT tag, COUNT(*) AS count FROM document_tags WHERE document_id = ?
+			AND document_id IN (SELECT id FROM documents WHERE documents.deleted_at IS NULL) GROUP BY tag ORDER BY tag`
 		args = []any{in.DocumentID}
 	default:
-		stmt = `SELECT tag, COUNT(*) AS count FROM (SELECT tag FROM chunk_tags UNION ALL SELECT tag FROM document_tags) t GROUP BY tag ORDER BY tag`
+		// Tags of deleted rows stay for a restore (RFC HW) and are counted by no one.
+		stmt = `SELECT tag, COUNT(*) AS count FROM (
+			SELECT tag FROM chunk_tags WHERE chunk_id IN (SELECT id FROM chunks WHERE chunks.deleted_at IS NULL)
+			UNION ALL SELECT tag FROM document_tags WHERE document_id IN (SELECT id FROM documents WHERE documents.deleted_at IS NULL)) t
+			GROUP BY tag ORDER BY tag`
 	}
 	res, err := d.query(ctx, key, stmt, args...)
 	if err != nil {
@@ -7796,7 +7922,7 @@ func (d *Document) queryDocuments(ctx context.Context, key sqlmem.ScopeKey, in d
 	if err != nil {
 		return errFrom("query_documents: "+err.Error(), err), nil
 	}
-	const cols = `SELECT id, title, type, status, root_chunk_id, created_at, updated_at FROM documents WHERE `
+	const cols = `SELECT id, title, type, status, root_chunk_id, created_at, updated_at FROM documents WHERE documents.deleted_at IS NULL AND `
 	if !limited {
 		args = append(args, limit)
 		res, err := d.query(ctx, key, cols+where+` ORDER BY title, id LIMIT ?`, args...)

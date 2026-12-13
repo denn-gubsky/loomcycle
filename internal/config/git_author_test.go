@@ -1,0 +1,51 @@
+package config
+
+import (
+	"slices"
+	"strings"
+	"testing"
+)
+
+// RFC ID part A: absent, git.author is the operator mode, which commits as
+// before; written, it reaches the config as written.
+func TestGitAuthorConfig_AbsentIsOperatorAndWrittenIsKept(t *testing.T) {
+	cfg, err := loadYAMLString(t, workspaceYAMLHead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Git.Author.Resolved(); got.Mode != GitAuthorModeOperator || got.Domain != DefaultGitAuthorDomain || got.EmailGates != nil {
+		t.Errorf("absent git.author resolves to %+v, want operator mode, domain %s, every gate", got, DefaultGitAuthorDomain)
+	}
+	cfg, err = loadYAMLString(t, workspaceYAMLHead+"git:\n  author:\n    mode: user\n    domain: people.example\n    email_gates: [sso, sso]\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := cfg.Git.Author.Resolved()
+	if got.Mode != GitAuthorModeUser || got.Domain != "people.example" || !slices.Equal(got.EmailGates, []string{"sso"}) {
+		t.Errorf("written git.author resolves to %+v", got)
+	}
+	// A gate auth.gates does not declare is a warning, not an error: a gate
+	// may be taken out for now and its identities stay in the store.
+	if !slices.ContainsFunc(cfg.Warnings, func(w string) bool { return strings.Contains(w, `git.author.email_gates: "sso"`) }) {
+		t.Errorf("no warning for a gate auth.gates does not declare: %v", cfg.Warnings)
+	}
+}
+
+// A mode, domain or gate name that could not mean what it says fails the
+// load, and so does a key the block does not have.
+func TestGitAuthorConfig_RefusesBadValuesAndUnknownKeys(t *testing.T) {
+	for _, tc := range []struct{ yaml, want string }{
+		{"git:\n  author:\n    mode: person\n", `git.author.mode: "person"`},
+		{"git:\n  author:\n    domain: Users.Example\n", `git.author.domain: "Users.Example"`},
+		{"git:\n  author:\n    domain: https://x.example\n", `git.author.domain`},
+		{"git:\n  author:\n    email_gates: []\n", "git.author.email_gates: an empty list"},
+		{"git:\n  author:\n    email_gates: [Bad Gate]\n", `git.author.email_gates: invalid gate name "Bad Gate"`},
+		{"git:\n  author:\n    name: x\n", `unknown key "name"`},
+		{"git:\n  committer: {}\n", `unknown key "committer"`},
+	} {
+		_, err := loadYAMLString(t, workspaceYAMLHead+tc.yaml)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%q: err = %v, want it to contain %q", tc.yaml, err, tc.want)
+		}
+	}
+}

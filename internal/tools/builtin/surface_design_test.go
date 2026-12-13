@@ -216,3 +216,40 @@ func TestSurface_StateTakesTheThemeThePageDraws(t *testing.T) {
 		t.Errorf("a drawn theme against the theme set was taken: %v", d)
 	}
 }
+
+// switchTree draws the person's theme switch over paper's themes.
+const switchTree = `{"id":"s","type":"screen","children":[{"id":"look","type":"theme_switch","label":"Theme","themes":["auto","light","sepia"]}]}`
+
+// A theme switch is held to the design the page draws (RFC HM Amendment 4,
+// §A4.5): refused with no design, refused naming a theme the design lacks,
+// on open, render and patch alike; and a new design must keep the themes a
+// switch on the page lists. Nothing is written by a refused call.
+func TestSurface_ThemeSwitchIsHeldToTheDesign(t *testing.T) {
+	f := newFluidFixture(t)
+	ctx := f.runCtx(t, "alice", "", wsSurface)
+	f.mustOK(t, ctx, `{"op":"open","name":"game"}`)
+	if res := f.surfaceCall(t, ctx, `{"op":"open","workspace":"game","tree":`+switchTree+`}`); refusalClass(res) != fluid.DesignCodeNoDesign {
+		t.Fatalf("a switch with no design: %s", res.Text)
+	}
+	if res := f.surfaceCall(t, ctx, `{"op":"open","workspace":"game","tree":`+switchTree+`,"design":{"system":"slate"}}`); refusalClass(res) != fluid.DesignCodeUnknownTheme {
+		t.Fatalf("a switch naming a theme slate lacks: %s", res.Text)
+	}
+	f.surfaceOK(t, ctx, `{"op":"open","workspace":"game","tree":`+switchTree+`,"design":{"system":"paper"}}`)
+	// op=design to a system without sepia is refused, and the design stays.
+	if res := f.surfaceCall(t, ctx, `{"op":"design","workspace":"game","design":{"system":"bloom"}}`); refusalClass(res) != fluid.DesignCodeUnknownTheme {
+		t.Errorf("a design that drops the switch's theme: %s", res.Text)
+	}
+	if d := f.storedDesign(t, ctx, "game"); d == nil || d.System != "paper" || d.Rev != 1 {
+		t.Errorf("a refused design was written: %+v", d)
+	}
+	// A patch that adds a switch naming a theme paper lacks is refused, and
+	// the tree stays at its revision.
+	if res := f.surfaceCall(t, ctx, `{"op":"patch","workspace":"game","base_rev":1,"ops":[{"op":"insert","parent":"s","node":{"id":"l2","type":"theme_switch","themes":["light","midnight"]}}]}`); refusalClass(res) != fluid.DesignCodeUnknownTheme {
+		t.Errorf("a patch adding a switch naming a missing theme: %s", res.Text)
+	}
+	if tr, _ := f.storedTree(t, ctx, "game"); tr.Rev != 1 {
+		t.Errorf("a refused patch moved the tree to rev %d", tr.Rev)
+	}
+	// A render that sets a design keeping the themes passes.
+	f.surfaceOK(t, ctx, `{"op":"render","workspace":"game","tree":`+switchTree+`,"design":{"system":"paper","theme":"dark"}}`)
+}

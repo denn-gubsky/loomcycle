@@ -1,6 +1,7 @@
 package docversion
 
 import (
+	"encoding/json"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -50,29 +51,55 @@ func shippedComposeFiles(t *testing.T, root string) []string {
 
 // ownImage matches loomcycle's own images, in a compose line or a comment, with
 // the tag as a literal or as the default of a `${VAR:-tag}`. The bridges and
-// loomboard are versioned on their own and are not matched.
+// loomboard are versioned on their own: bridgeImage covers the bridges,
+// loomboard (another repository's release) is not matched.
 var ownImage = regexp.MustCompile(`denngubsky/loomcycle(?:-browser|-worker|-ws-worker|-workspace-browser|-workspace)?:(?:\$\{[A-Za-z_]+:-)?(\d+)\.(\d+)\.\d+`)
+
+// bridgeImage matches a platform bridge's image and its version, as ownImage
+// does.
+var bridgeImage = regexp.MustCompile(`denngubsky/loomcycle-bridge-([a-z]+):(?:\$\{[A-Za-z_]+:-)?(\d+\.\d+\.\d+)`)
+
+// composeReference is the version the shipped compose files are checked
+// against: LOOMCYCLE_LATEST_TAG when set (release.yml sets it to the tag it
+// builds), else README.md's "(currently vX.Y)". README needs no tags, so the
+// check runs on every pull request (ci.yml's census job), and the release-notes
+// pull request, which moves README, fails until the compose tags move with it.
+func composeReference(t *testing.T, root string) (name string, major, minor int) {
+	t.Helper()
+	if tag := os.Getenv("LOOMCYCLE_LATEST_TAG"); tag != "" {
+		major, minor, ok := majorMinor(strings.TrimPrefix(tag, "v"))
+		if !ok {
+			t.Fatalf("LOOMCYCLE_LATEST_TAG %q is not vMAJOR.MINOR.PATCH", tag)
+		}
+		return tag, major, minor
+	}
+	raw, err := os.ReadFile(filepath.Join(root, "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := readmeCurrent.FindAllStringSubmatch(string(raw), -1)
+	if len(m) != 1 {
+		t.Fatalf("README.md: %d matches of %q, want exactly 1", len(m), readmeCurrent)
+	}
+	major, _ = strconv.Atoi(m[0][1])
+	minor, _ = strconv.Atoi(m[0][2])
+	return "README.md v" + m[0][1] + "." + m[0][2], major, minor
+}
+
+// readmeCurrent is README.md's claim in docversion_test.go's claims.
+var readmeCurrent = regexp.MustCompile(`\(currently v(\d+)\.(\d+)\)`)
 
 // TestComposeVersionDrift_OwnImagesNameTheCurrentMinorOrTheOneBefore: a compose
 // a person pastes from the repo must not pin a runtime that is many releases
 // old (the TrueNAS and cloud files named 1.153.0 at 1.177.0, so a copy of them
-// missed every fix since, and 1.153.0 has no docker filter role to run). A tag
-// may be the newest tag's minor or the one before; the one after is allowed for
-// the window between a release's notes merge and its tag, as in
-// TestDocVersionDrift_EachCurrentVersionIsTheNewestTag. The release's notes
-// pull request moves the tags.
+// missed every fix since, and 1.153.0 has no docker filter role to run; v1.180.0
+// shipped them at 1.178.0). A tag may be the reference's minor or the one
+// before it (composeReference). The release's notes pull request moves them.
 func TestComposeVersionDrift_OwnImagesNameTheCurrentMinorOrTheOneBefore(t *testing.T) {
 	root := filepath.Join("..", "..", "..")
-	latest := os.Getenv("LOOMCYCLE_LATEST_TAG")
-	if latest == "" {
-		latest = newestLocalTag(root)
-	}
-	if latest == "" {
-		t.Skip("no release tag: set LOOMCYCLE_LATEST_TAG or fetch tags")
-	}
-	tagMajor, tagMinor, ok := majorMinor(strings.TrimPrefix(latest, "v"))
-	if !ok {
-		t.Fatalf("newest tag %q is not vMAJOR.MINOR.PATCH", latest)
+	ref, refMajor, refMinor := composeReference(t, root)
+	ok := func(major, minor int) bool {
+		return major == refMajor && minor >= refMinor-1 && minor <= refMinor
 	}
 	seen := 0
 	for _, f := range shippedComposeFiles(t, root) {
@@ -84,9 +111,9 @@ func TestComposeVersionDrift_OwnImagesNameTheCurrentMinorOrTheOneBefore(t *testi
 			seen++
 			major, _ := strconv.Atoi(m[1])
 			minor, _ := strconv.Atoi(m[2])
-			if major != tagMajor || minor < tagMinor-1 || minor > tagMinor+1 {
-				t.Errorf("%s: %q names %d.%d; the newest tag is %s — move it to %d.%d.0 (a release's notes pull request moves these)",
-					rel(root, f), m[0], major, minor, latest, tagMajor, tagMinor)
+			if !ok(major, minor) {
+				t.Errorf("%s: %q names %d.%d; the reference is %s — move it to %d.%d.0 (a release's notes pull request moves these)",
+					rel(root, f), m[0], major, minor, ref, refMajor, refMinor)
 			}
 		}
 		// The catalog's values file names the image and its tag apart.
@@ -102,15 +129,53 @@ func TestComposeVersionDrift_OwnImagesNameTheCurrentMinorOrTheOneBefore(t *testi
 					continue
 				}
 				seen++
-				major, minor, ok := majorMinor(img.Tag)
-				if !ok || major != tagMajor || minor < tagMinor-1 || minor > tagMinor+1 {
-					t.Errorf("%s: images.%s.tag %q; the newest tag is %s", rel(root, f), name, img.Tag, latest)
+				major, minor, valid := majorMinor(img.Tag)
+				if !valid || !ok(major, minor) {
+					t.Errorf("%s: images.%s.tag %q; the reference is %s", rel(root, f), name, img.Tag, ref)
 				}
 			}
 		}
 	}
 	if seen < 8 {
 		t.Fatalf("saw only %d own-image tags: the pattern no longer matches the files", seen)
+	}
+}
+
+// TestComposeVersionDrift_BridgeImagesNameTheirPackageVersion: a bridge image
+// in a shipped compose names its package's version (packages/bridge-<name>),
+// so the patch releases reach a deployment that copies the file. The cloud
+// compose defaulted the Telegram bridge to 0.5.0 three patch releases after
+// it. A bridge release's pull request moves the compose with the package.
+func TestComposeVersionDrift_BridgeImagesNameTheirPackageVersion(t *testing.T) {
+	root := filepath.Join("..", "..", "..")
+	seen := 0
+	for _, f := range shippedComposeFiles(t, root) {
+		raw, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range bridgeImage.FindAllStringSubmatch(string(raw), -1) {
+			seen++
+			pkg := filepath.Join(root, "packages", "bridge-"+m[1], "package.json")
+			b, err := os.ReadFile(pkg)
+			if err != nil {
+				t.Errorf("%s: %q names bridge %q, which has no %s", rel(root, f), m[0], m[1], rel(root, pkg))
+				continue
+			}
+			var p struct {
+				Version string `json:"version"`
+			}
+			if err := json.Unmarshal(b, &p); err != nil {
+				t.Fatalf("%s: %v", rel(root, pkg), err)
+			}
+			if m[2] != p.Version {
+				t.Errorf("%s: %q names %s; %s is at %s — move the compose to it",
+					rel(root, f), m[0], m[2], rel(root, pkg), p.Version)
+			}
+		}
+	}
+	if seen == 0 {
+		t.Fatal("no bridge image in a shipped compose: the pattern no longer matches the files")
 	}
 }
 

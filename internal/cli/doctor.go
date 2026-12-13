@@ -124,6 +124,12 @@ func RunDoctor(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
+	// A hand-set secret short enough to guess (ruling R10, A-7). A WARN, not
+	// a FAIL: refusing would stop existing installs on upgrade.
+	for _, name := range cfg.ShortAuthSecrets() {
+		r.warn("Secret length", fmt.Sprintf("%s is shorter than %d characters, which can be guessed on a server others can reach. Use a minted token: `openssl rand -hex 32`", name, config.MinHandSetSecretLen))
+	}
+
 	checkTokenPepper(r, cfg, legacySet || principals > 0)
 
 	providers := providerListFromConfig(cfg)
@@ -173,6 +179,7 @@ func RunDoctor(args []string, stdout, stderr io.Writer) int {
 	} else {
 		r.fail("Storage backend", storageDetail)
 	}
+	checkSecretFileModes(r, cfg, stack)
 
 	// doctor reads the configuration only and opens no database, so it cannot
 	// see the grant; on a Postgres store with several principals it says what
@@ -398,6 +405,9 @@ type configForDoctor interface {
 	// DeclaredPrincipals counts the config `principals:`, inert ones included;
 	// any at all turns authentication on.
 	DeclaredPrincipals() int
+	// ShortAuthSecrets names each hand-set bearer secret under 32 characters
+	// (config.Config.ShortAuthSecrets): names only, never a value.
+	ShortAuthSecrets() []string
 	// LoginPrincipals counts the declared principals that can log in (their
 	// token_env set in this environment).
 	LoginPrincipals() int
@@ -618,6 +628,29 @@ func checkTokenPepper(r *doctorRun, cfg configForDoctor, authOn bool) {
 			r.warn(label, "none — anyone who can write the database can mint a working token; set LOOMCYCLE_SECRET_KEY (a pepper is derived from it) or LOOMCYCLE_OPERATOR_TOKEN_PEPPER")
 		} else {
 			r.pass(label, "none (no auth configured)")
+		}
+	}
+}
+
+// checkSecretFileModes WARNs when the SQLite data directory or the auth.env
+// beside the config is open to the group or other users (E-6). It never
+// changes a mode: the directory may be a shared volume.
+func checkSecretFileModes(r *doctorRun, cfg configForDoctor, stack ConfigStack) {
+	if b := cfg.StorageBackend(); b == "" || b == "sqlite" {
+		dir := cfg.StorageDataDir()
+		if dir == "" {
+			dir = "./data"
+		}
+		if perm, open, err := OpenToOthers(dir); err == nil && open {
+			r.warn("Data directory permissions", fmt.Sprintf(
+				"%s is mode %04o: other local users can read the store (transcripts, token hashes). chmod 700 it unless another service must share it", dir, perm))
+		}
+	}
+	if len(stack.Files) > 0 {
+		authEnv := filepath.Join(filepath.Dir(stack.Files[len(stack.Files)-1]), authEnvFileName)
+		if perm, open, err := OpenToOthers(authEnv); err == nil && open {
+			r.warn("auth.env permissions", fmt.Sprintf(
+				"%s is mode %04o and holds a bearer token: chmod 600 it", authEnv, perm))
 		}
 	}
 }

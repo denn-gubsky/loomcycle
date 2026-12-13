@@ -62,3 +62,57 @@ func TestSweepMirrors_RemovesOnlyAnIdleUnpinnedMirror(t *testing.T) {
 		t.Fatal("a sweep with no idle bound removed a mirror")
 	}
 }
+
+// RFC ID part D: a durable git workspace's park keeps its mirror pin, so the
+// idle sweep never removes the mirror under a parked workspace, however long
+// it waits for its user's next run.
+func TestPark_KeepsAGitWorkspacesMirrorPinAndTheSweepSkipsIt(t *testing.T) {
+	w, root := newTestWorker(t)
+	w.log = slog.New(slog.DiscardHandler)
+	w.opt.MirrorIdle = time.Hour
+	const id = "ws_0123456789abcdef01234567"
+	if err := os.Mkdir(filepath.Join(root, id), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const key = "0000000000000000000000000000000e"
+	fs, done, err := w.mirrorFS(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := gitrepo.OpenMirror(fs)
+	if err == nil {
+		err = m.Pin(id, "base", plumbing.NewHash("1111111111111111111111111111111111111111"))
+	}
+	done()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The marker beside the directory is what makes it a git workspace of
+	// that mirror, as git_open writes it.
+	if err := os.WriteFile(filepath.Join(root, id+gitMarkerSuffix), []byte(key+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w.touchMirror(key)
+	long := time.Now().Add(-2 * time.Hour)
+	dir := filepath.Join(root, mirrorsDir, key)
+	if err := os.Chtimes(filepath.Join(dir, mirrorUsedFile), long, long); err != nil {
+		t.Fatal(err)
+	}
+	mustOK(t, park(w, id), "park")
+	w.sweepMirrors(time.Now().Add(48 * time.Hour))
+	if _, err := os.Stat(dir); err != nil {
+		t.Fatalf("the sweep removed the mirror of a parked workspace: %v", err)
+	}
+	fs, done, err = w.mirrorFS(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer done()
+	m, err = gitrepo.OpenMirror(fs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pinned, err := m.Pinned(); err != nil || len(pinned) != 1 || pinned[0] != id {
+		t.Fatalf("pins after the park = %v, %v; want %s", pinned, err, id)
+	}
+}

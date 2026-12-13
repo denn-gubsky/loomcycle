@@ -228,6 +228,24 @@ agents:
 	}
 }
 
+// An invalid design_def_scopes entry (not "any" / "named:<x>") errors (RFC
+// HM Amendment 4 §A4.9); the two shapes load.
+func TestLoadAgents_DesignDefScopesHoldsToItsClosedSet(t *testing.T) {
+	for _, bad := range []string{"[self]", "[descendants]", `["named:"]`} {
+		_, err := Load(writeVolConfig(t, "agents:\n  a: { model: claude-sonnet-4-6, design_def_scopes: "+bad+" }\n"))
+		if err == nil || !strings.Contains(err.Error(), "design_def_scopes") {
+			t.Errorf("%s: %v, want a design_def_scopes error", bad, err)
+		}
+	}
+	cfg, err := Load(writeVolConfig(t, "agents:\n  a: { model: claude-sonnet-4-6, design_def_scopes: [any, named:acme] }\n"))
+	if err != nil {
+		t.Fatalf("a valid grant: %v", err)
+	}
+	if got := cfg.Agents["a"].DesignDefScopes; len(got) != 2 || got[1] != "named:acme" {
+		t.Errorf("loaded %v", got)
+	}
+}
+
 // RFC HS D5: downloads opens a static volume to the download route; it is
 // off by default.
 func TestLoadVolumes_DownloadsLoadsAndIsOffByDefault(t *testing.T) {

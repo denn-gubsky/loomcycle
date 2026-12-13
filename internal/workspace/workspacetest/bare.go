@@ -22,6 +22,13 @@ import (
 // test.
 func (h *Harness) AttachBareWorker(id string, labels []string) string {
 	h.t.Helper()
+	return h.AttachBareWorkerAt(id, labels, workspace.ProtocolVersion)
+}
+
+// AttachBareWorkerAt is AttachBareWorker for a worker that attaches with
+// protocol, standing for a worker of an older release.
+func (h *Harness) AttachBareWorkerAt(id string, labels []string, protocol uint32) string {
+	h.t.Helper()
 	t := h.t
 	conn, err := grpc.NewClient(h.target, append(workerlink.DialOptions(), grpc.WithTransportCredentials(insecure.NewCredentials()))...)
 	if err != nil {
@@ -33,7 +40,7 @@ func (h *Harness) AttachBareWorker(id string, labels []string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	hello := &workspacepb.Hello{WorkerId: id, ProtocolVersion: workspace.ProtocolVersion, Engine: workspace.EngineHost, Capacity: 4,
+	hello := &workspacepb.Hello{WorkerId: id, ProtocolVersion: protocol, Engine: workspace.EngineHost, Capacity: 4,
 		Toolchains: h.opt.Toolchains, Labels: labels}
 	if err := att.Send(&workspacepb.WorkerMessage{Msg: &workspacepb.WorkerMessage_Hello{Hello: hello}}); err != nil {
 		t.Fatal(err)

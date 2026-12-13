@@ -5,8 +5,11 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"sort"
+	"strings"
+	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 )
@@ -126,6 +129,67 @@ type WorkspaceSurfaceConfig struct {
 	// replica, route requests and MCP tool calls together (RFC HR §3.5,
 	// D9), so dashboards never flood a stdio pool. Default 16.
 	MaxFeedCalls int `yaml:"max_feed_calls,omitempty"`
+	// MapTiles is where a map node's tiles come from (RFC HR §6, P7): an
+	// operator route the core fetches tiles through and serves from the
+	// page's own origin. Absent, the runtime serves no tiles and a map
+	// draws its markers on a plain ground.
+	MapTiles *WorkspaceSurfaceMapTiles `yaml:"map_tiles,omitempty"`
+}
+
+// WorkspaceSurfaceMapTiles is `workspace.surface.map_tiles` (RFC HR §6): the
+// tile source of a surface's maps. The core GETs each tile through Route, an
+// operator route of workspace.egress.routes, so the page keeps img-src
+// 'self' and the tile provider sees only the core's address.
+type WorkspaceSurfaceMapTiles struct {
+	// Route is an operator route (workspace.egress.routes), never a
+	// tenant's: the operator alone chooses the tile provider.
+	Route string `yaml:"route"`
+	// Path is the tile's path under the route, with {z}, {x} and {y} each
+	// once. Default "{z}/{x}/{y}.png".
+	Path string `yaml:"path,omitempty"`
+	// Attribution is the text the map shows over its tiles, as the
+	// provider's terms ask (e.g. "© OpenStreetMap contributors").
+	Attribution string `yaml:"attribution"`
+	// MaxZoom is the deepest zoom the core serves. Default 19.
+	MaxZoom int `yaml:"max_zoom,omitempty"`
+	// CacheTTLS is how long a tile is kept by the core and the page.
+	// Default 86400 (a day).
+	CacheTTLS int `yaml:"cache_ttl_s,omitempty"`
+	// CacheMaxBytes bounds the tiles one replica keeps. Default 64 MiB.
+	CacheMaxBytes int64 `yaml:"cache_max_bytes,omitempty"`
+}
+
+// The workspace.surface.map_tiles defaults and bounds.
+const (
+	DefaultMapTilesPath          = "{z}/{x}/{y}.png"
+	DefaultMapTilesMaxZoom       = 19
+	MaxMapTilesMaxZoom           = 22
+	DefaultMapTilesCacheTTLS     = 86400
+	MaxMapTilesCacheTTLS         = 30 * 86400
+	DefaultMapTilesCacheMaxBytes = 64 << 20
+	MaxMapTilesCacheMaxBytes     = 4 << 30
+	MaxMapTilesAttribution       = 200
+)
+
+// Resolved is t with its defaults, in a new value; nil stays nil.
+func (t *WorkspaceSurfaceMapTiles) Resolved() *WorkspaceSurfaceMapTiles {
+	if t == nil {
+		return nil
+	}
+	r := *t
+	if r.Path == "" {
+		r.Path = DefaultMapTilesPath
+	}
+	if r.MaxZoom == 0 {
+		r.MaxZoom = DefaultMapTilesMaxZoom
+	}
+	if r.CacheTTLS == 0 {
+		r.CacheTTLS = DefaultMapTilesCacheTTLS
+	}
+	if r.CacheMaxBytes == 0 {
+		r.CacheMaxBytes = DefaultMapTilesCacheMaxBytes
+	}
+	return &r
 }
 
 // The workspace.surface defaults and bounds. They are the fluid package's
@@ -510,6 +574,7 @@ func (w WorkspaceConfig) Resolved() WorkspaceConfig {
 	if w.Surface.MaxFeedCalls == 0 {
 		w.Surface.MaxFeedCalls = DefaultWorkspaceSurfaceMaxFeedCalls
 	}
+	w.Surface.MapTiles = w.Surface.MapTiles.Resolved()
 	if w.Expose.MaxConnections == 0 {
 		w.Expose.MaxConnections = DefaultWorkspaceExposeMaxConnections
 	}
@@ -701,6 +766,11 @@ func validateWorkspace(c *Config) error {
 	if err := validateWorkspaceSurface(w.Surface); err != nil {
 		return err
 	}
+	if t := w.Surface.MapTiles; t != nil {
+		if _, ok := w.Egress.Routes[t.Route]; !ok {
+			return fmt.Errorf("workspace.surface.map_tiles.route: %q is not an operator route (workspace.egress.routes)", t.Route)
+		}
+	}
 	if v := w.MCP.IdleReleaseS; v < 0 || v > maxWorkspaceMCPSeconds {
 		return fmt.Errorf("workspace.mcp.idle_release_s: %d is out of range (1 to %d)", v, maxWorkspaceMCPSeconds)
 	}
@@ -868,6 +938,9 @@ func (w *WorkspaceConfig) UnmarshalYAML(n *yaml.Node) error {
 	if err := strictKeys(valueOf(n, "surface"), "workspace.surface", nil, reflect.TypeOf(WorkspaceSurfaceConfig{})); err != nil {
 		return err
 	}
+	if err := strictKeys(valueOf(valueOf(n, "surface"), "map_tiles"), "workspace.surface.map_tiles", nil, reflect.TypeOf(WorkspaceSurfaceMapTiles{})); err != nil {
+		return err
+	}
 	type plain WorkspaceConfig
 	return n.Decode((*plain)(w))
 }
@@ -960,6 +1033,45 @@ func validateWorkspaceSurface(s WorkspaceSurfaceConfig) error {
 	}
 	if n := s.MaxFeedCalls; n < 0 || n > MaxWorkspaceSurfaceMaxFeedCalls {
 		return fmt.Errorf("workspace.surface.max_feed_calls: %d is out of range (0 for the default %d, or 1 to %d)", n, DefaultWorkspaceSurfaceMaxFeedCalls, MaxWorkspaceSurfaceMaxFeedCalls)
+	}
+	return validateMapTiles(s.MapTiles)
+}
+
+// mapTilesPathRe is a tile path: a relative path of plain characters, with
+// an optional query, the placeholders checked apart.
+var mapTilesPathRe = regexp.MustCompile(`^[A-Za-z0-9{}@._~\-]+(/[A-Za-z0-9{}@._~\-]+)*(\?[A-Za-z0-9{}._~=&\-]*)?$`)
+
+// validateMapTiles refuses a map_tiles block the core could not serve from.
+// The route's existence is checked beside workspace.egress, which this
+// block does not see.
+func validateMapTiles(t *WorkspaceSurfaceMapTiles) error {
+	if t == nil {
+		return nil
+	}
+	if !ValidEgressRouteName(t.Route) {
+		return fmt.Errorf("workspace.surface.map_tiles.route: %q is not a route name", t.Route)
+	}
+	if p := t.Path; p != "" {
+		ok := mapTilesPathRe.MatchString(p) && !strings.Contains(p, "..")
+		for _, ph := range []string{"{z}", "{x}", "{y}"} {
+			ok = ok && strings.Count(p, ph) == 1
+		}
+		rest := strings.NewReplacer("{z}", "", "{x}", "", "{y}", "").Replace(p)
+		if !ok || strings.ContainsAny(rest, "{}") {
+			return fmt.Errorf("workspace.surface.map_tiles.path: %q must be a relative path under the route with {z}, {x} and {y} each once, e.g. %s", p, DefaultMapTilesPath)
+		}
+	}
+	if a := strings.TrimSpace(t.Attribution); a == "" || utf8.RuneCountInString(t.Attribution) > MaxMapTilesAttribution || strings.ContainsAny(t.Attribution, "\r\n") {
+		return fmt.Errorf("workspace.surface.map_tiles.attribution: the provider's attribution is required, one line of at most %d characters", MaxMapTilesAttribution)
+	}
+	if z := t.MaxZoom; z < 0 || z > MaxMapTilesMaxZoom {
+		return fmt.Errorf("workspace.surface.map_tiles.max_zoom: %d is out of range (0 for the default %d, or 1 to %d)", z, DefaultMapTilesMaxZoom, MaxMapTilesMaxZoom)
+	}
+	if v := t.CacheTTLS; v < 0 || v > MaxMapTilesCacheTTLS {
+		return fmt.Errorf("workspace.surface.map_tiles.cache_ttl_s: %d is out of range (0 for the default %d, or 1 to %d)", v, DefaultMapTilesCacheTTLS, MaxMapTilesCacheTTLS)
+	}
+	if b := t.CacheMaxBytes; b < 0 || (b > 0 && b < 1<<20) || b > MaxMapTilesCacheMaxBytes {
+		return fmt.Errorf("workspace.surface.map_tiles.cache_max_bytes: %d is out of range (0 for the default %d, or %d to %d)", b, int64(DefaultMapTilesCacheMaxBytes), int64(1<<20), int64(MaxMapTilesCacheMaxBytes))
 	}
 	return nil
 }

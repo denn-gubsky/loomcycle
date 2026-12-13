@@ -112,6 +112,12 @@ var agentDefOverridability = map[string]overridability{
 	// following evaluation_scopes; a sub-agent's narrowing is the spawn
 	// invariant, not an override.
 	"CryptoScopes": notOverridable,
+	// The restore grant (RFC HW): authority to undo an owner's delete, so a run
+	// cannot set it, as for crypto_scopes.
+	"RestoreScopes": notOverridable,
+	// The document release grant (RFC IB): taking or deleting the record a
+	// consumer keeps, so a run cannot set it, as for restore_scopes.
+	"ReleaseScopes": notOverridable,
 	// A read-only tool grant (RFC GL). A per-run override could only matter by
 	// removing a read mode, which widens what the run may change, so a caller
 	// may neither set nor clear it per run. The run's dispatcher is built from
@@ -121,6 +127,10 @@ var agentDefOverridability = map[string]overridability{
 	// stamp can skip review, so a caller may not grant or move it per run.
 	// A sub-agent holds only its own definition's grant.
 	"StatementMethods": notOverridable,
+	// Which agents the Agent tool may start (RFC HV). A caller-chosen value
+	// could only matter by widening the operator's list, so a run may not set
+	// it.
+	"Spawn": notOverridable,
 	// The workspace grant (RFC GW): what a run may execute and change on a
 	// worker. A sub-agent's narrowing is the spawn invariant, not an override.
 	"Workspace": notOverridable,
@@ -128,6 +138,7 @@ var agentDefOverridability = map[string]overridability{
 	// host, like the key and credential grants above. A sub-agent's narrowing
 	// is the spawn invariant, not an override.
 	"GitRemote":        notOverridable,
+	"Webhooks":         notOverridable,
 	"Channels":         notOverridable,
 	"MemoryRoots":      notOverridable,
 	"MemoryQuotaBytes": notOverridable,
@@ -199,6 +210,7 @@ var agentDefOverridability = map[string]overridability{
 	"A2AAgentDefScopes":      notOverridable,
 	"SkillDefScopes":         notOverridable,
 	"VolumeDefScopes":        notOverridable,
+	"DesignDefScopes":        notOverridable,
 	"AllowOverrides":         notOverridable,
 	// Takes write access to a run's ephemeral volumes away. A run request has
 	// no field for it: it is a property of the definition.

@@ -15,7 +15,7 @@ name: Publish loomcycle to PyPI
 #      project's Publishing settings page.
 #   4. Owner: denn-gubsky, Repository: loomcycle,
 #      Workflow filename: publish-python-adapter.yml,
-#      Environment name: (blank).
+#      Environment name: release (the job runs in it; see release.yml).
 #
 # Per the GitHub workflow-injection guide, GITHUB_REF_NAME is
 # routed through `env:` rather than direct template expansion as
@@ -41,8 +41,16 @@ jobs:
   publish:
     name: Publish loomcycle (Python adapter)
     runs-on: ubuntu-latest
+    # Protected: the owner approves each publish (release.yml header).
+    environment: release
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # A tag on a commit that is not on main publishes nothing.
+      - name: The tagged commit is on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci/tag-on-main.sh
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:

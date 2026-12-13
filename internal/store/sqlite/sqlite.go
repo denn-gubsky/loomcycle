@@ -51,6 +51,10 @@ type Store struct {
 	// writeGate admits one write transaction (beginWrite) of this process at a
 	// time; see write_txn.go.
 	writeGate chan struct{}
+
+	// channelOrder keeps channel delivery order equal to commit order; see
+	// channel_order.go.
+	channelOrder sync.RWMutex
 }
 
 // Open opens (or creates) a SQLite database at path and applies the schema.
@@ -470,8 +474,8 @@ func (s *Store) RecordCallUsage(ctx context.Context, row store.TokenUsageRow) er
 			input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens,
 			cost, cost_currency, ts,
 			duration_ms, ttft_ms, load_ms, prefill_ms, decode_ms, queue_ms,
-			purpose, audio_seconds, input_chars, tier, user_tier
-		) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			purpose, audio_seconds, input_chars, tier, user_tier, function_key
+		) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		row.RunID, nilIfEmpty(row.SessionID), row.TenantID, nilIfEmpty(row.UserID),
 		nilIfEmpty(row.AgentID), nilIfEmpty(row.ParentRunID),
 		row.Iteration, row.Provider, row.Model, row.CredentialSource, row.CredentialScopeID,
@@ -479,7 +483,7 @@ func (s *Store) RecordCallUsage(ctx context.Context, row store.TokenUsageRow) er
 		costArg, nilIfEmpty(row.CostCurrency), ts.UnixNano(),
 		nilIfZeroMs(row.DurationMs), nilIfZeroMs(row.TTFTMs), nilIfZeroMs(row.LoadMs),
 		nilIfZeroMs(row.PrefillMs), nilIfZeroMs(row.DecodeMs), nilIfZeroMs(row.QueueMs),
-		purpose, audioSeconds, row.InputChars, row.Tier, row.UserTier,
+		purpose, audioSeconds, row.InputChars, row.Tier, row.UserTier, row.FunctionKey,
 	)
 	return err
 }
@@ -537,7 +541,7 @@ func (s *Store) TokenUsageForRun(ctx context.Context, runID string) ([]store.Tok
 			input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens,
 			cost, cost_currency, ts,
 			duration_ms, ttft_ms, load_ms, prefill_ms, decode_ms, queue_ms,
-			purpose, audio_seconds, input_chars, tier, user_tier
+			purpose, audio_seconds, input_chars, tier, user_tier, function_key
 		 FROM token_usage WHERE run_id = ? ORDER BY iteration ASC, id ASC`,
 		runID,
 	)
@@ -558,7 +562,7 @@ func (s *Store) TokenUsageForRun(ctx context.Context, runID string) ([]store.Tok
 			&r.InputTokens, &r.OutputTokens, &r.CacheCreationTokens, &r.CacheReadTokens,
 			&cost, &costCurrency, &tsNano,
 			&dur, &ttft, &load, &prefill, &decode, &queue,
-			&r.Purpose, &r.AudioSeconds, &r.InputChars, &r.Tier, &r.UserTier,
+			&r.Purpose, &r.AudioSeconds, &r.InputChars, &r.Tier, &r.UserTier, &r.FunctionKey,
 		); err != nil {
 			return nil, err
 		}
@@ -923,7 +927,7 @@ func (s *Store) UsageReport(ctx context.Context, q store.UsageQuery) ([]store.Us
 		var period int64
 		if err := rows.Scan(
 			&a.TenantID, &a.UserID, &a.Provider, &a.Model, &a.CredentialSource, &a.Purpose,
-			&a.Tier, &a.UserTier, &a.AgentID, &a.Class,
+			&a.Tier, &a.UserTier, &a.AgentID, &a.Class, &a.FunctionKey,
 			&a.InputTokens, &a.OutputTokens, &a.CacheCreationTokens, &a.CacheReadTokens,
 			&a.Cost, &a.CallCount, &a.UnpricedCalls, &a.AudioSeconds, &a.InputChars, &a.Currency, &period,
 		); err != nil {
@@ -999,16 +1003,16 @@ func (s *Store) RollupAndPruneUsage(ctx context.Context, olderThan time.Time) (i
 	defer func() { _ = tx.Rollback() }()
 
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO usage_archive (period_start, tenant_id, user_id, provider, model, credential_source, purpose, tier, user_tier,
+		INSERT INTO usage_archive (period_start, tenant_id, user_id, provider, model, credential_source, purpose, tier, user_tier, function_key,
 			input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens,
 			cost, cost_currency, call_count, unpriced_calls, audio_seconds, input_chars)
-		SELECT (ts/?)*? AS period_start, tenant_id, COALESCE(user_id,''), provider, model, credential_source, purpose, tier, user_tier,
+		SELECT (ts/?)*? AS period_start, tenant_id, COALESCE(user_id,''), provider, model, credential_source, purpose, tier, user_tier, function_key,
 			SUM(input_tokens), SUM(output_tokens), SUM(cache_creation_tokens), SUM(cache_read_tokens),
 			SUM(COALESCE(cost,0)), COALESCE(MAX(cost_currency),''),
 			COUNT(*), SUM(CASE WHEN cost IS NULL THEN 1 ELSE 0 END), SUM(audio_seconds), SUM(input_chars)
 		FROM token_usage WHERE ts < ?
-		GROUP BY period_start, tenant_id, COALESCE(user_id,''), provider, model, credential_source, purpose, tier, user_tier
-		ON CONFLICT(period_start, tenant_id, user_id, provider, model, credential_source, purpose, tier, user_tier) DO UPDATE SET
+		GROUP BY period_start, tenant_id, COALESCE(user_id,''), provider, model, credential_source, purpose, tier, user_tier, function_key
+		ON CONFLICT(period_start, tenant_id, user_id, provider, model, credential_source, purpose, tier, user_tier, function_key) DO UPDATE SET
 			input_tokens          = input_tokens + excluded.input_tokens,
 			output_tokens         = output_tokens + excluded.output_tokens,
 			cache_creation_tokens = cache_creation_tokens + excluded.cache_creation_tokens,
@@ -3975,6 +3979,20 @@ func (s *Store) MemorySetTimed(ctx context.Context, tenantID string, scope store
 	if ttl > 0 {
 		expiresAt = time.Now().Add(ttl).UnixNano()
 	}
+	if store.KeepPrevious(ctx) {
+		return s.inImmediateTxn(ctx, func(conn *sql.Conn) error {
+			if err := movePrevious(ctx, conn, tenantID, scope, scopeID, key, string(value), false); err != nil {
+				return err
+			}
+			return memoryUpsert(ctx, conn, tenantID, scope, scopeID, key, value, expiresAt, now, prov, times)
+		})
+	}
+	return memoryUpsert(ctx, s.db, tenantID, scope, scopeID, key, value, expiresAt, now, prov, times)
+}
+
+// memoryUpsert is MemorySetTimed's one statement, on the pool or inside a
+// transaction that first set the old value aside.
+func memoryUpsert(ctx context.Context, ex execer, tenantID string, scope store.MemoryScope, scopeID, key string, value json.RawMessage, expiresAt any, now int64, prov store.MemoryProvenance, times store.MemoryTimes) error {
 	// nullify keeps an unset provenance field NULL rather than '' so a
 	// "written with no class" row is distinguishable from a legacy row.
 	nullify := func(v string) any {
@@ -3989,7 +4007,7 @@ func (s *Store) MemorySetTimed(ctx context.Context, tenantID string, scope store
 		}
 		return t.UnixNano()
 	}
-	_, err := s.db.ExecContext(ctx,
+	_, err := ex.ExecContext(ctx,
 		`INSERT INTO memory(tenant_id, scope, scope_id, key, value, expires_at, created_at, updated_at,
 		                    origin, class, source_session_id, source_run_id, observed_at, valid_at, invalid_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -4097,7 +4115,23 @@ func (s *Store) MemoryGet(ctx context.Context, tenantID string, scope store.Memo
 // MemoryDelete removes a row. Returns whether a row was actually
 // deleted; both outcomes are non-error.
 func (s *Store) MemoryDelete(ctx context.Context, tenantID string, scope store.MemoryScope, scopeID, key string) (bool, error) {
-	res, err := s.db.ExecContext(ctx,
+	if store.KeepPrevious(ctx) {
+		var deleted bool
+		err := s.inImmediateTxn(ctx, func(conn *sql.Conn) error {
+			if err := movePrevious(ctx, conn, tenantID, scope, scopeID, key, "", true); err != nil {
+				return err
+			}
+			var err error
+			deleted, err = memoryDeleteRow(ctx, conn, tenantID, scope, scopeID, key)
+			return err
+		})
+		return deleted, err
+	}
+	return memoryDeleteRow(ctx, s.db, tenantID, scope, scopeID, key)
+}
+
+func memoryDeleteRow(ctx context.Context, ex execer, tenantID string, scope store.MemoryScope, scopeID, key string) (bool, error) {
+	res, err := ex.ExecContext(ctx,
 		`DELETE FROM memory WHERE tenant_id = ? AND scope = ? AND scope_id = ? AND key = ?`,
 		tenantID, string(scope), scopeID, key,
 	)
@@ -4115,8 +4149,9 @@ func (s *Store) MemoryDelete(ctx context.Context, tenantID string, scope store.M
 func (s *Store) MemoryCountScope(ctx context.Context, tenantID string, scope store.MemoryScope, scopeID string) (int, error) {
 	var n int
 	err := s.db.QueryRowContext(ctx,
-		`SELECT count(*) FROM memory WHERE tenant_id = ? AND scope = ? AND scope_id = ?`,
-		tenantID, string(scope), scopeID,
+		`SELECT (SELECT count(*) FROM memory WHERE tenant_id = ? AND scope = ? AND scope_id = ?)
+		      + (SELECT count(*) FROM memory_prev WHERE tenant_id = ? AND scope = ? AND scope_id = ?)`,
+		tenantID, string(scope), scopeID, tenantID, string(scope), scopeID,
 	).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("memory count scope: %w", err)
@@ -4148,6 +4183,18 @@ func (s *Store) MemoryDeleteScope(ctx context.Context, tenantID string, scope st
 	n, err := res.RowsAffected()
 	if err != nil {
 		return 0, err
+	}
+	// RFC HW: the scope's previous values go with it (an erasure keeps no
+	// restorable copy), and count as rows it removed.
+	prev, err := tx.ExecContext(ctx,
+		`DELETE FROM memory_prev WHERE tenant_id = ? AND scope = ? AND scope_id = ?`,
+		tenantID, string(scope), scopeID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	if p, err := prev.RowsAffected(); err == nil {
+		n += p
 	}
 	if _, err := tx.ExecContext(ctx,
 		`DELETE FROM memory_pending WHERE tenant_id = ? AND scope = ? AND scope_id = ?`,
@@ -4756,22 +4803,24 @@ func (s *Store) MemoryScopeUsage(ctx context.Context, tenantID string, scope sto
 	// rejected it outright ("invalid byte sequence for encoding UTF8: 0x00"), and
 	// any PRINTABLE sentinel is a value a key could theoretically hold. An empty
 	// prefix must exclude NOTHING, and that is simply a different query.
-	q := `SELECT COUNT(*), COALESCE(SUM(LENGTH(key) + LENGTH(value)), 0)
-		   FROM memory
-		  WHERE tenant_id = ? AND scope = ? AND scope_id = ?
-		    AND (expires_at IS NULL OR expires_at > ?)
-		    AND superseded_at IS NULL`
+	where := ` WHERE tenant_id = ? AND scope = ? AND scope_id = ?
+		    AND (expires_at IS NULL OR expires_at > ?)`
 	args := []any{tenantID, string(scope), scopeID, time.Now().UnixNano()}
 	for _, prefix := range excludeKeyPrefixes {
 		if prefix == "" {
 			continue
 		}
-		q += ` AND key NOT LIKE ? ESCAPE '\'`
+		where += ` AND key NOT LIKE ? ESCAPE '\'`
 		args = append(args, escapeLikePrefix(prefix)+"%")
 	}
+	// RFC HW Q8: previous values are held data and count against the quota until
+	// swept — their bytes only, since a previous value is not a key of its own.
+	q := `SELECT (SELECT COUNT(*) FROM memory` + where + ` AND superseded_at IS NULL),
+	             (SELECT COALESCE(SUM(LENGTH(key) + LENGTH(value)), 0) FROM memory` + where + ` AND superseded_at IS NULL)
+	           + (SELECT COALESCE(SUM(LENGTH(key) + LENGTH(value)), 0) FROM memory_prev` + where + `)`
+	all := append(append(append([]any{}, args...), args...), args...)
 	var keys, bytes sql.NullInt64
-	err := s.db.QueryRowContext(ctx, q, args...).Scan(&keys, &bytes)
-	if err != nil {
+	if err := s.db.QueryRowContext(ctx, q, all...).Scan(&keys, &bytes); err != nil {
 		return 0, 0, err
 	}
 	return int(keys.Int64), int(bytes.Int64), nil
@@ -4838,6 +4887,11 @@ func (s *Store) MemorySweep(ctx context.Context) (int, error) {
 		time.Now().UnixNano(),
 	)
 	if err != nil {
+		return 0, err
+	}
+	// A previous value ends with the key's own expiry (RFC HW §3.5).
+	if _, err := s.db.ExecContext(ctx,
+		`DELETE FROM memory_prev WHERE expires_at IS NOT NULL AND expires_at <= ?`, time.Now().UnixNano()); err != nil {
 		return 0, err
 	}
 	n, err := res.RowsAffected()
@@ -5364,6 +5418,8 @@ func (s *Store) MemoryCursorReleaseByOwner(ctx context.Context, owner string) (i
 // scheduler schedules a Bus.Notify(channel) at visible_at so
 // long-poll subscribers wake on time.
 func (s *Store) ChannelPublish(ctx context.Context, msg store.ChannelMessage, maxMessages int) (string, int, error) {
+	s.channelOrder.RLock()
+	defer s.channelOrder.RUnlock()
 	now := time.Now()
 	msg.ID = store.MintChannelMessageID(now)
 	msg.PublishedAt = now
@@ -5501,6 +5557,8 @@ func (s *Store) ChannelRelease(ctx context.Context, tenantID, channel string, sc
 	if count <= 0 {
 		count = 1
 	}
+	s.channelOrder.RLock()
+	defer s.channelOrder.RUnlock()
 	now := time.Now()
 	nowNs := now.UnixNano()
 	heldNs := store.ChannelHeldVisibleAt().UnixNano()
@@ -5756,7 +5814,7 @@ func (s *Store) channelRead(ctx context.Context, key store.ChannelCursorKey, fro
 		}
 	}
 
-	now := time.Now().UnixNano()
+	now := s.channelReadBound()
 	var (
 		rows  *sql.Rows
 		qErr  error
@@ -5991,7 +6049,7 @@ func ownLayerFromStart(ctx context.Context, q interface {
 // now; see store.ChannelStore.
 func (s *Store) ChannelTailCursor(ctx context.Context, tenantID, channel string, scope store.MemoryScope, scopeID string) (string, error) {
 	own, shared := store.ChannelReadTenants(tenantID, scope)
-	now := time.Now().UnixNano()
+	now := s.channelReadBound()
 	var (
 		id        string
 		visibleAt int64

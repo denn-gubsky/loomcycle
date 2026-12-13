@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import type { OntologyResponse } from "../../api";
+import type { OntologyResponse, OntologyScheme } from "../../api";
 import { ontologyEditHref } from "../../lib/ontologyEditHref";
 import { defaultSchemeDocPath, defaultSchemeDocTitle, schemeIsEmpty } from "../../lib/ontologySchemeDocument";
 import { useKnowledgeT } from "../../i18n/knowledge";
@@ -47,6 +47,7 @@ export default function EntryDetail({
   actions,
   onLoadMoreConcepts,
   note,
+  schemeTree,
 }: {
   entry: OntologyEntry;
   // The entries from the root down to this one, for the breadcrumb.
@@ -60,10 +61,15 @@ export default function EntryDetail({
   onLoadMoreConcepts?: (scheme: string) => Promise<void>;
   // What the last page read said about the scheme (read again from the top).
   note?: string | null;
+  // RFC HU P3: a scheme's Tree tab, the taxonomy tree editor. Absent → no tabs.
+  schemeTree?: (scheme: OntologyScheme) => ReactNode;
 }) {
   const t = useKnowledgeT();
   // The entry whose scheme-document form is open; another entry selected closes it.
   const [docFormFor, setDocFormFor] = useState<string | null>(null);
+  // The entry whose Tree tab is open; another entry selected opens on its details.
+  const [treeFor, setTreeFor] = useState<string | null>(null);
+  const treeOpen = !!entry.scheme && !!schemeTree && treeFor === entry.id;
   const crumbs: Crumb[] = [
     { label: sectionLabel, onClick: onSelectSection },
     ...path.slice(0, -1).map((e) => ({ label: e.name, onClick: () => onSelectEntry(e.id) })),
@@ -188,7 +194,33 @@ export default function EntryDetail({
             onCancel={() => setDocFormFor(null)}
           />
         )}
-        <EntryBody entry={entry} onLoadMoreConcepts={onLoadMoreConcepts} note={note} />
+        {entry.scheme && schemeTree && (
+          <div className="scope-tabs" role="tablist" aria-label={t("knowledge.ontology.schemeTree.tabsAria")}>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={!treeOpen}
+              className={treeOpen ? undefined : "on"}
+              onClick={() => setTreeFor(null)}
+            >
+              {t("knowledge.ontology.schemeTree.tab.details")}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={treeOpen}
+              className={treeOpen ? "on" : undefined}
+              onClick={() => setTreeFor(entry.id)}
+            >
+              {t("knowledge.ontology.schemeTree.tab.tree")}
+            </button>
+          </div>
+        )}
+        {treeOpen && entry.scheme && schemeTree ? (
+          schemeTree(entry.scheme)
+        ) : (
+          <EntryBody entry={entry} onLoadMoreConcepts={onLoadMoreConcepts} note={note} />
+        )}
       </div>
     </div>
   );

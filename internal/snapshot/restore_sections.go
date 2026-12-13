@@ -61,6 +61,10 @@ func restoreSectionOrder() []sectionRestorer {
 		{migrations.SectionSkillDefs, restoreSkillDefsSection},
 		// After skill_defs (FK).
 		{migrations.SectionSkillDefActive, restoreSkillDefActiveSection},
+		// No dependency: a design names nothing else.
+		{migrations.SectionDesignSystemDefs, restoreDesignSystemDefsSection},
+		// After design_system_defs (a pointer needs its version).
+		{migrations.SectionDesignSystemDefActive, restoreDesignSystemDefActiveSection},
 		// After oauth_credentials; before channels (a team's own channels).
 		{migrations.SectionTeamDefs, restoreTeamDefsSection},
 		// After team_defs (FK).
@@ -96,7 +100,14 @@ func restoreSectionOrder() []sectionRestorer {
 		{migrations.SectionMemory, restoreMemorySection},
 		// After memory and memory_backend_defs.
 		{migrations.SectionMemoryPending, restoreMemoryPendingSection},
-		// After oauth_credentials; before the channel messages they govern.
+		// A definition names only a URL and credential references (checked
+		// when it is used, not here); before channel_defs, whose webhooks
+		// must resolve to one when a restored channel is validated.
+		{migrations.SectionOutboundWebhookDefs, restoreOutboundWebhookDefsSection},
+		// After outbound_webhook_defs (a pointer needs its version).
+		{migrations.SectionOutboundWebhookDefActive, restoreOutboundWebhookDefActiveSection},
+		// After oauth_credentials and outbound_webhook_def_active; before the
+		// channel messages they govern.
 		{migrations.SectionChannelDefs, restoreChannelDefsSection},
 		// After channel_defs and team_defs.
 		{migrations.SectionChannels, restoreChannelsSection},

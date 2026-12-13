@@ -90,6 +90,95 @@ func agentDefsSection() schemaPlan {
 			promoter_class        TEXT,
 			PRIMARY KEY(tenant_id, name)
 		)`,
+		// RFC HM Amendment 4 §A4.9 — a tenant's stored FluidUI design
+		// systems (DesignSystemDef). Mirrors postgres migration 0162.
+		`CREATE TABLE IF NOT EXISTS design_system_defs (
+			def_id              TEXT    PRIMARY KEY,
+			tenant_id           TEXT    NOT NULL DEFAULT '',
+			name                TEXT    NOT NULL,
+			version             INTEGER NOT NULL,
+			parent_def_id       TEXT    NOT NULL DEFAULT '',
+			definition          TEXT    NOT NULL,
+			description         TEXT    NOT NULL DEFAULT '',
+			content_sha256      TEXT    NOT NULL,
+			created_at          INTEGER NOT NULL,
+			created_by_agent_id TEXT    NOT NULL DEFAULT '',
+			created_by_run_id   TEXT    NOT NULL DEFAULT '',
+			retired             INTEGER NOT NULL DEFAULT 0,
+			UNIQUE(tenant_id, name, version)
+		)`,
+		`CREATE TABLE IF NOT EXISTS design_system_def_active (
+			tenant_id            TEXT    NOT NULL DEFAULT '',
+			name                 TEXT    NOT NULL,
+			def_id               TEXT    NOT NULL,
+			promoted_at          INTEGER NOT NULL,
+			promoted_by_agent_id TEXT    NOT NULL DEFAULT '',
+			PRIMARY KEY(tenant_id, name)
+		)`,
+		// RFC HX §3.3 — outbound webhooks an agent calls, at tenant level
+		// (scope 'tenant', scope_id '') or one user's level (scope 'user').
+		// Mirrors postgres migration 0161.
+		`CREATE TABLE IF NOT EXISTS outbound_webhook_defs (
+			def_id         TEXT    PRIMARY KEY,
+			tenant_id      TEXT    NOT NULL DEFAULT '',
+			scope          TEXT    NOT NULL DEFAULT 'tenant',
+			scope_id       TEXT    NOT NULL DEFAULT '',
+			name           TEXT    NOT NULL,
+			version        INTEGER NOT NULL,
+			parent_def_id  TEXT    NOT NULL DEFAULT '',
+			definition     TEXT    NOT NULL,
+			description    TEXT    NOT NULL DEFAULT '',
+			content_sha256 TEXT    NOT NULL,
+			created_at     INTEGER NOT NULL,
+			created_by     TEXT    NOT NULL DEFAULT '',
+			retired        INTEGER NOT NULL DEFAULT 0,
+			UNIQUE(tenant_id, scope, scope_id, name, version)
+		)`,
+		`CREATE TABLE IF NOT EXISTS outbound_webhook_def_active (
+			tenant_id   TEXT    NOT NULL DEFAULT '',
+			scope       TEXT    NOT NULL DEFAULT 'tenant',
+			scope_id    TEXT    NOT NULL DEFAULT '',
+			name        TEXT    NOT NULL,
+			def_id      TEXT    NOT NULL,
+			promoted_at INTEGER NOT NULL,
+			promoted_by TEXT    NOT NULL DEFAULT '',
+			PRIMARY KEY(tenant_id, scope, scope_id, name)
+		)`,
+		// RFC HX P3 — the outbox of outbound webhook sends, leased by a
+		// worker and settled by a compare-and-set on lease_token. No
+		// credential column: they are resolved again at every attempt.
+		// lease_until and finished_at hold 0 for "none". Mirrors postgres
+		// migration 0164.
+		`CREATE TABLE IF NOT EXISTS outbound_webhook_deliveries (
+			delivery_id     TEXT    PRIMARY KEY,
+			tenant_id       TEXT    NOT NULL DEFAULT '',
+			user_id         TEXT    NOT NULL DEFAULT '',
+			run_id          TEXT    NOT NULL DEFAULT '',
+			root_run_id     TEXT    NOT NULL DEFAULT '',
+			name            TEXT    NOT NULL,
+			scope           TEXT    NOT NULL DEFAULT 'tenant',
+			scope_id        TEXT    NOT NULL DEFAULT '',
+			def_id          TEXT    NOT NULL,
+			mode            TEXT    NOT NULL,
+			params          TEXT    NOT NULL DEFAULT '',
+			body            TEXT    NOT NULL DEFAULT '',
+			state           TEXT    NOT NULL DEFAULT 'queued',
+			attempts        INTEGER NOT NULL DEFAULT 0,
+			max_attempts    INTEGER NOT NULL,
+			next_attempt_at INTEGER NOT NULL,
+			expires_at      INTEGER NOT NULL,
+			lease_token     TEXT    NOT NULL DEFAULT '',
+			lease_until     INTEGER NOT NULL DEFAULT 0,
+			last_status     INTEGER NOT NULL DEFAULT 0,
+			last_error      TEXT    NOT NULL DEFAULT '',
+			created_at      INTEGER NOT NULL,
+			finished_at     INTEGER NOT NULL DEFAULT 0,
+			idempotency_key TEXT    NOT NULL DEFAULT ''
+		)`,
+		`CREATE INDEX IF NOT EXISTS outbound_webhook_deliveries_claim ON outbound_webhook_deliveries(state, next_attempt_at)`,
+		`CREATE INDEX IF NOT EXISTS outbound_webhook_deliveries_by_webhook ON outbound_webhook_deliveries(tenant_id, scope, scope_id, name, created_at)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS outbound_webhook_deliveries_idempotency ON outbound_webhook_deliveries(tenant_id, root_run_id, name, idempotency_key) WHERE idempotency_key <> ''`,
+		`CREATE INDEX IF NOT EXISTS outbound_webhook_deliveries_by_user ON outbound_webhook_deliveries(tenant_id, user_id)`,
 		// TeamDef substrate — mirror of skill_defs with the same
 		// identity / lineage / promotion semantics. The `definition`
 		// column carries an opaque JSON workflow-graph blob (the store

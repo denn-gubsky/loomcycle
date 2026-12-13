@@ -85,6 +85,9 @@ const (
 func classify(action string) eventClass {
 	switch action {
 	case "auth_login_failed", "auth_assertion_refused", "oauth_refused", "oauth_token_refused",
+		// A token or revoke request whose client secret failed (RFC ID part
+		// C): anyone can send one, authenticated by nothing.
+		"oauth_client_auth_failed",
 		// A stale code or refresh token presented again after its sign-in
 		// was already ended: the alarm was written once, these only count.
 		"oauth_code_reuse_repeat", "oauth_refresh_reuse_repeat", "oauth_revoke_repeat":
@@ -95,7 +98,10 @@ func classify(action string) eventClass {
 		// One per request a workspace's script sends through a credentialed
 		// or tenant route (RFC GW P4): per request, so queued like a fetch,
 		// and never held against the answer being passed back.
-		"workspace_egress":
+		"workspace_egress",
+		// One per attempt at an outbound webhook (RFC HX): per request too,
+		// and never held against the answer going back to the run.
+		"webhook_out":
 		return classObserved
 	}
 	return classSync

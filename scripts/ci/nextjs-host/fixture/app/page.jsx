@@ -4,12 +4,13 @@
 import * as CodeEditor from "@loomcycle/code-editor";
 import * as DefFields from "@loomcycle/def-fields";
 import * as Explorer from "@loomcycle/explorer";
+import * as FluidHost from "@loomcycle/fluid-host";
 import * as Library from "@loomcycle/library";
 import * as Loomboard from "@loomcycle/loomboard";
 import * as MemoryView from "@loomcycle/memory-view";
 import * as Universe from "@loomcycle/universe";
 
-const packages = { CodeEditor, DefFields, Explorer, Library, Loomboard, MemoryView, Universe };
+const packages = { CodeEditor, DefFields, Explorer, FluidHost, Library, Loomboard, MemoryView, Universe };
 
 export default function Page() {
   return (

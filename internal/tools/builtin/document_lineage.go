@@ -60,7 +60,7 @@ func (d *Document) lineage(ctx context.Context, key sqlmem.ScopeKey, mscope stor
 	if !ok {
 		return notFound()
 	}
-	docRes, err := d.query(ctx, key, `SELECT id, title, root_chunk_id, type, status FROM documents WHERE id = ? LIMIT 1`, row.DocumentID)
+	docRes, err := d.query(ctx, key, `SELECT id, title, root_chunk_id, type, status FROM documents WHERE documents.deleted_at IS NULL AND id = ? LIMIT 1`, row.DocumentID)
 	if err != nil {
 		return errFrom(op+": "+err.Error(), err), nil
 	}

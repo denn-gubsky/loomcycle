@@ -233,7 +233,7 @@ func (d *Document) HomeFactsUnderSubjects(ctx context.Context, tenantID string,
 // chunks, which are entities of a different kind entirely — filing `person` under
 // `/facts/person` would make a type into a subject.
 func (d *Document) collectHomingSubjects(ctx context.Context, key sqlmem.ScopeKey, sharedID string) ([]homingSubject, int, error) {
-	rootRes, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE id = ?`, sharedID)
+	rootRes, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE documents.deleted_at IS NULL AND id = ?`, sharedID)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -245,7 +245,7 @@ func (d *Document) collectHomingSubjects(ctx context.Context, key sqlmem.ScopeKe
 	res, err := d.query(ctx, key,
 		`SELECT c.id, coalesce(c.title, ''), coalesce(c.type, ''), coalesce(c.status, ''), coalesce(m.natural_key, ''), coalesce(m.subject, '')
 		   FROM chunks c LEFT JOIN chunk_memory_meta m ON m.chunk_id = c.id
-		  WHERE c.document_id = ?`, sharedID)
+		  WHERE c.deleted_at IS NULL AND c.document_id = ?`, sharedID)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -417,7 +417,7 @@ func (d *Document) subjectHomeTarget(ctx context.Context, key sqlmem.ScopeKey, p
 	if existing == "" {
 		return homeTarget{docID: newDocID()}, nil
 	}
-	res, qerr := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE id = ?`, existing)
+	res, qerr := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE documents.deleted_at IS NULL AND id = ?`, existing)
 	if qerr != nil {
 		return homeTarget{}, qerr
 	}
@@ -438,7 +438,7 @@ func (d *Document) subjectHomeTarget(ctx context.Context, key sqlmem.ScopeKey, p
 			"merge two subjects onto one node", path, asStr(kres.Rows[0][0]), s.naturalKey)
 	}
 	// Anything parented under the placeholder root would be orphaned by removing it.
-	cres, cerr := d.query(ctx, key, `SELECT count(*) FROM chunks WHERE parent_id = ?`, root)
+	cres, cerr := d.query(ctx, key, `SELECT count(*) FROM chunks WHERE chunks.deleted_at IS NULL AND parent_id = ?`, root)
 	if cerr != nil {
 		return homeTarget{}, cerr
 	}

@@ -48,7 +48,7 @@ The default install (after `loomcycle init`) lays out:
 
 ## Required environment variables
 
-`loomcycle init` writes no secret to disk, with one exception: `loomcycle init --with-token` generates `LOOMCYCLE_AUTH_TOKEN` and writes it to `auth.env` (mode `0600`) beside `loomcycle.yaml`, where `loomcycle` loads it. Set the rest in your shell rc (`~/.zshrc` / `~/.bashrc` / etc.), or add them to that file:
+`loomcycle init` writes one secret to disk: for the personal profile (and for any config with `--with-token`) it generates `LOOMCYCLE_AUTH_TOKEN` and writes it to `auth.env` (mode `0600`) beside `loomcycle.yaml`, where `loomcycle` loads it. `--no-token` skips it. Set the rest in your shell rc (`~/.zshrc` / `~/.bashrc` / etc.), or add them to that file:
 
 | Env var | Purpose | How to get it |
 |---|---|---|

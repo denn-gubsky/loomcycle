@@ -51,7 +51,7 @@ func (d *Document) OntologyUsageIn(ctx context.Context, scope string) (OntologyU
 	}
 	var u OntologyUsage
 	res, err := d.query(ctx, key,
-		`SELECT type, count(*) FROM chunks WHERE type IS NOT NULL AND type <> '' GROUP BY type ORDER BY count(*) DESC, type LIMIT ?`,
+		`SELECT type, count(*) FROM chunks WHERE chunks.deleted_at IS NULL AND type IS NOT NULL AND type <> '' GROUP BY type ORDER BY count(*) DESC, type LIMIT ?`,
 		maxUsageTypes)
 	if err != nil {
 		return OntologyUsage{}, nil // no schema yet: nothing in use

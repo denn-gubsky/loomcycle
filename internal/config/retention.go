@@ -199,6 +199,13 @@ func age(d *HumanDuration) time.Duration {
 // "any age" deletes everything eligible on the first sweep, and has to be
 // asked for with an explicit zero.
 func applyRetention(cfg *Config) error {
+	if err := validateDeletedRetention(cfg.Storage); err != nil {
+		return err
+	}
+	// Beside the deleted window: both are storage keys checked once at load.
+	if err := validateDocumentReleaseLimits(cfg.Storage.DocumentReleases); err != nil {
+		return err
+	}
 	r := &cfg.Retention
 	for _, f := range r.families() {
 		switch f.mode {
@@ -245,6 +252,86 @@ func applyRetention(cfg *Config) error {
 	e.UsageDetailRetention = r.UsageDetail.MaxAge.Duration()
 	e.MemoryTraceMaxAge = r.Trace.MaxAge.Duration()
 	e.RetentionEnabled = r.Enabled
+	return nil
+}
+
+// DefaultDeletedRetentionDays is storage.deleted_retention_days when unset.
+const DefaultDeletedRetentionDays = 30
+
+// DeletedRetention is how long a deleted document or chunk stays restorable:
+// storage.deleted_retention_days, or 30 days when it is unset.
+func (s StorageConfig) DeletedRetention() time.Duration {
+	days := DefaultDeletedRetentionDays
+	if s.DeletedRetentionDays != nil {
+		days = *s.DeletedRetentionDays
+	}
+	return time.Duration(days) * 24 * time.Hour
+}
+
+// validateDeletedRetention refuses a window outside 1 to 365 days at load.
+func validateDeletedRetention(s StorageConfig) error {
+	if d := s.DeletedRetentionDays; d != nil && (*d < 1 || *d > 365) {
+		return fmt.Errorf("storage.deleted_retention_days: %d is outside 1 to 365 (days a deleted document stays restorable; unset means %d)", *d, DefaultDeletedRetentionDays)
+	}
+	return nil
+}
+
+// DocumentReleaseLimits is storage.document_releases (RFC IB §3.3). Each is
+// unset for its default; zero or a negative value is refused at load, since
+// "no limit" is what the limits exist to prevent.
+type DocumentReleaseLimits struct {
+	// MaxDocuments is the most documents one release records.
+	MaxDocuments *int `yaml:"max_documents"`
+	// MaxBytes is the most bytes one release records: its rows, bodies, assets
+	// and statements as written, before bodies and assets are shared with
+	// other releases.
+	MaxBytes *int64 `yaml:"max_bytes"`
+	// MaxPerRoot is the most releases kept under one root path of a scope.
+	MaxPerRoot *int `yaml:"max_per_root"`
+}
+
+// Defaults for storage.document_releases.
+const (
+	DefaultDocumentReleaseMaxDocuments = 1000
+	DefaultDocumentReleaseMaxBytes     = 256 << 20
+	DefaultDocumentReleaseMaxPerRoot   = 100
+)
+
+// Documents is max_documents, or its default.
+func (l DocumentReleaseLimits) Documents() int {
+	if l.MaxDocuments != nil {
+		return *l.MaxDocuments
+	}
+	return DefaultDocumentReleaseMaxDocuments
+}
+
+// Bytes is max_bytes, or its default.
+func (l DocumentReleaseLimits) Bytes() int64 {
+	if l.MaxBytes != nil {
+		return *l.MaxBytes
+	}
+	return DefaultDocumentReleaseMaxBytes
+}
+
+// PerRoot is max_per_root, or its default.
+func (l DocumentReleaseLimits) PerRoot() int {
+	if l.MaxPerRoot != nil {
+		return *l.MaxPerRoot
+	}
+	return DefaultDocumentReleaseMaxPerRoot
+}
+
+// validateDocumentReleaseLimits refuses a limit that is not positive at load.
+func validateDocumentReleaseLimits(l DocumentReleaseLimits) error {
+	if v := l.MaxDocuments; v != nil && *v < 1 {
+		return fmt.Errorf("storage.document_releases.max_documents: %d is not positive (unset means %d)", *v, DefaultDocumentReleaseMaxDocuments)
+	}
+	if v := l.MaxBytes; v != nil && *v < 1 {
+		return fmt.Errorf("storage.document_releases.max_bytes: %d is not positive (unset means %d)", *v, DefaultDocumentReleaseMaxBytes)
+	}
+	if v := l.MaxPerRoot; v != nil && *v < 1 {
+		return fmt.Errorf("storage.document_releases.max_per_root: %d is not positive (unset means %d)", *v, DefaultDocumentReleaseMaxPerRoot)
+	}
 	return nil
 }
 

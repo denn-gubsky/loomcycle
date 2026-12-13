@@ -144,6 +144,9 @@ var catalog = map[string]typeSpec{
 	// A chart's series name their points by pointer themselves (§5).
 	"chart": {check: checkChart},
 	"table": {check: checkTable, bindable: props("rows")},
+	// A map's trail names its points by pointer itself, as a series does
+	// (RFC HR §6).
+	"map": {check: checkMap, bindable: props("markers", "center")},
 	// Feedback.
 	"thinking": {},
 	"toast":    {},
@@ -154,6 +157,9 @@ var catalog = map[string]typeSpec{
 	"text_input": {gestures: gestures("change", "submit"), check: checkTextInput, value: valueText},
 	"slider":     {gestures: gestures("change"), check: checkSlider, value: valueSlider},
 	"toggle":     {gestures: gestures("change"), value: valueToggle},
+	// The person's theme switch (RFC HM Amendment 4, §A4.5): its one event
+	// is the core's, so it declares no gesture.
+	ThemeSwitchType: {check: checkThemeSwitch, value: valueThemeSwitch},
 }
 
 // The form's value check reads the catalog for its inputs' rules, so it

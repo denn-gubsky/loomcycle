@@ -397,7 +397,7 @@ func (d *Document) rootTitles(ctx context.Context, key sqlmem.ScopeKey, p *nodeS
 	out := map[string]string{}
 	for start := 0; start < len(roots); start += nodeStatsDocBatch {
 		ph, args := inPlaceholders(roots[start:min(start+nodeStatsDocBatch, len(roots))])
-		res, err := d.query(ctx, key, `SELECT id, title FROM chunks WHERE id IN (`+ph+`)`, args...)
+		res, err := d.query(ctx, key, `SELECT id, title FROM chunks WHERE chunks.deleted_at IS NULL AND id IN (`+ph+`)`, args...)
 		if err != nil {
 			return nil, err
 		}
@@ -428,7 +428,7 @@ func (d *Document) misfitBlockedPlacements(ctx context.Context, key sqlmem.Scope
 		dph, dargs := inPlaceholders(docs[start:min(start+nodeStatsDocBatch, len(docs))])
 		args := append(append(append([]any{}, kargs...), targs...), dargs...)
 		res, err := d.query(ctx, key, `SELECT c.document_id, e.to_id, e.status, CASE WHEN e.expired_at IS NULL THEN 0 ELSE 1 END
-			FROM chunk_edges e JOIN chunks c ON c.id = e.from_id
+			FROM chunk_edges e JOIN chunks c ON c.deleted_at IS NULL AND c.id = e.from_id
 			WHERE e.kind IN (`+kph+`) AND e.to_id IN (`+tph+`) AND c.document_id IN (`+dph+`)`, args...)
 		if err != nil {
 			return nil, err

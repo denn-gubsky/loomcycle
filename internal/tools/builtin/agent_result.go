@@ -41,14 +41,17 @@ type spawnObject struct {
 	AgentID string `json:"agent_id"`
 	RunID   string `json:"run_id"`
 	// Status is the run's terminal status — completed, failed, cancelled,
-	// rejected — except "timeout" for a child its timeout_ms stopped and
+	// rejected — except "timeout" for a child its timeout_ms stopped,
 	// "max_iterations" for one that stopped at its iteration limit, as a
-	// parallel_spawn row reports them.
+	// parallel_spawn row reports them, and "cancelled" for one whose answer
+	// was cut at the output limit (stop_reason max_tokens; its run is
+	// recorded completed).
 	Status     string `json:"status"`
 	StopReason string `json:"stop_reason,omitempty"`
 	// FinalText is the child's answer with no attribution line. Present for a
-	// completed child and for one stopped at its iteration limit (its last
-	// answer, which may be incomplete); absent for every other end.
+	// completed child, for one stopped at its iteration limit (its last
+	// answer, which may be incomplete) and for one cut at the output limit
+	// (what it wrote before the cut); absent for every other end.
 	FinalText string `json:"final_text,omitempty"`
 	// Structured is the answer parsed against the child's output_format;
 	// State a stateful child's final state.
@@ -106,12 +109,18 @@ func newSpawnObject(out *tools.ChildOutcome, name string, timeoutMs int, output 
 		},
 	}
 	var capped *ChildCappedError
+	var cut *ChildCutError
 	switch {
 	case timedOut:
 		obj.Status, obj.Error = "timeout", ChildTimedOutMessage(name, timeoutMs, out.RunID)
 	case errors.As(err, &capped):
 		obj.Status, obj.Error = ChildStatusMaxIterations, capped.Error()
 		obj.FinalText, obj.Structured, obj.State = bareAnswer(capped.Output), out.Structured, capped.State
+	case errors.As(err, &cut):
+		// The run completed, but its answer was cut at the output limit: it
+		// is reported cancelled, stop_reason max_tokens, with what it wrote.
+		obj.Status, obj.Error = tools.ChildCancelled, cut.Error()
+		obj.FinalText, obj.Structured, obj.State = bareAnswer(cut.Output), out.Structured, cut.State
 	case err != nil:
 		obj.Error = err.Error()
 		if obj.Status == "completed" {

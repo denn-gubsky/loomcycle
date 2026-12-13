@@ -15,6 +15,11 @@ input and focus as they are.
   follows the person's light or dark setting.
 - `base_design_rev` — the design's revision you switched against.
 
+The person may switch too, with a `theme_switch` node on the page: their
+pick is stored with `set_by: person` and reaches you on `input` as
+`{"name": "theme", "value": ...}`, waking nothing. Whoever writes last
+wins; `op=state` shows the theme set and who set it.
+
 ## Returns
 
 `{workspace, design_rev, system, theme, themes}`.

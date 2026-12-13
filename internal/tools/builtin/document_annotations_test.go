@@ -441,13 +441,13 @@ func TestAnnotations_FollowTheirChunks(t *testing.T) {
 	if n := len(stale["annotations"].([]any)); n != 0 {
 		t.Fatalf("copied records stale: %v", stale)
 	}
-	if _, r := docExec(t, d, ctx, `{"op":"delete_chunk","scope":"tenant","id":"`+c.setup+`"}`); r.IsError {
+	if _, r := docExec(t, d, withHardRemoval(ctx), `{"op":"delete_chunk","scope":"tenant","id":"`+c.setup+`"}`); r.IsError {
 		t.Fatal(r.Text)
 	}
 	if n := count(); n != 3 {
 		t.Fatalf("records after delete_chunk = %d, want 3", n)
 	}
-	if _, r := docExec(t, d, ctx, `{"op":"delete_document","scope":"tenant","id":"`+c.doc+`"}`); r.IsError {
+	if _, r := docExec(t, d, withHardRemoval(ctx), `{"op":"delete_document","scope":"tenant","id":"`+c.doc+`"}`); r.IsError {
 		t.Fatal(r.Text)
 	}
 	if n := count(); n != 2 {

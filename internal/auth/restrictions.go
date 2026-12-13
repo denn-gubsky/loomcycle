@@ -183,6 +183,7 @@ var LockableOverrides = []string{
 	"retry_attempts", "memory_inject_max_tokens", "memory_index_max_bytes", "inject_tool_guide",
 	// behaviour: how the run is driven and what watches it
 	"interactive", "review", "review_ttl_seconds", "interruption", "hooks", "tool_hooks",
+	"wake_on_child_end",
 	// context: what a new session starts with (RFC HE F3; only "off")
 	"history_preload",
 }

@@ -1,18 +1,21 @@
 ---
 name: Document/delete_document
-description: "Document op=delete_document — permanently delete a document, every chunk in it, their edges and history, and its Path-tree names."
+description: "Document op=delete_document — delete a document; it stays restorable (restore_document) for the retention window, then is removed for good."
 ---
-`delete_document` removes a whole document: every chunk, every edge touching
-those chunks (including links from other documents), tags, images, body history,
-and every Path-tree name pointing at it. It cannot be undone. To remove only
-part of a document, use `delete_chunk`; to correct a fact, use
-`supersede_chunk`.
+`delete_document` deletes a whole document. Every read stops showing it and its
+chunks at once, and its Path-tree names are freed, but its rows are kept for
+`storage.deleted_retention_days` (default 30): `restore_document` brings it back,
+`list_deleted` shows what can be. After the window a sweep removes it for good,
+with its edges, tags, images and body history. To remove only part of a
+document, use `delete_chunk`; to correct a fact, use `supersede_chunk`.
 
 ## Arguments
 
 - `id` (or `document_id`) — the **document** id (not a chunk id). Or:
 - `path` — the document's Path-tree name. Used only when `id` is empty.
 - `scope` — `user` (default), `agent` or `tenant`.
+- `purge` — `true` removes the document at once, with no restore. Only the
+  operator may, off-run; a run or a member is refused.
 
 ## Returns
 

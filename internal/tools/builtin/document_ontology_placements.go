@@ -200,9 +200,10 @@ func (c *placementsCall) apply(ctx context.Context, ch PlacementChange) (Placeme
 	}
 	var add, remove *memrank.OntologyConcept
 	for _, side := range []struct {
-		name string
-		into **memrank.OntologyConcept
-	}{{ch.Add, &add}, {ch.Remove, &remove}} {
+		name  string
+		into  **memrank.OntologyConcept
+		isAdd bool
+	}{{ch.Add, &add, true}, {ch.Remove, &remove, false}} {
 		if side.name == "" {
 			continue
 		}
@@ -210,7 +211,9 @@ func (c *placementsCall) apply(ctx context.Context, ch PlacementChange) (Placeme
 		if k == nil {
 			return refusedPlacement(PlacementReasonNotFound), nil
 		}
-		if k.EntryStatus == memrank.OntologyStatusRetired || c.scheme.EntryStatus == memrank.OntologyStatusRetired {
+		// No new placement may use a retired concept; taking one off it is cleanup, and
+		// stays open.
+		if side.isAdd && (k.EntryStatus == memrank.OntologyStatusRetired || c.scheme.EntryStatus == memrank.OntologyStatusRetired) {
 			return refusedPlacement(PlacementReasonRetired), nil
 		}
 		*side.into = k
@@ -223,7 +226,7 @@ func (c *placementsCall) apply(ctx context.Context, ch PlacementChange) (Placeme
 		return refusedPlacement(PlacementReasonRunPlane), nil
 	}
 
-	res, err := c.d.query(ctx, c.key, `SELECT type, root_chunk_id FROM documents WHERE id = ? LIMIT 1`, ch.DocumentID)
+	res, err := c.d.query(ctx, c.key, `SELECT type, root_chunk_id FROM documents WHERE documents.deleted_at IS NULL AND id = ? LIMIT 1`, ch.DocumentID)
 	if err != nil {
 		return PlacementOutcome{}, err
 	}
@@ -315,7 +318,7 @@ func (c *placementsCall) held(ctx context.Context, doc, concept string) ([]heldP
 	vis, vargs := statementVisibility{includeProposed: true}.clause()
 	args := append(append(append([]any{}, kargs...), concept, doc), vargs...)
 	res, err := c.d.query(ctx, c.key, `SELECT e.id, e.status, e.from_id FROM chunk_edges e
-	           JOIN chunks ch ON ch.id = e.from_id
+	           JOIN chunks ch ON ch.deleted_at IS NULL AND ch.id = e.from_id
 	          WHERE e.kind IN (`+kph+`) AND e.to_id = ? AND ch.document_id = ? AND `+vis+`
 	          ORDER BY e.id`, args...)
 	if err != nil {

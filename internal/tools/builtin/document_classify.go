@@ -383,7 +383,7 @@ func (a *classifyAnswer) addStatement(res *edgeWriteResult, warn string, rec *cl
 // classifyRead loads the root, its fields and record, and the first sections.
 func (d *Document) classifyRead(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, docID string) (classifyDoc, bool, error) {
 	cd := classifyDoc{id: docID}
-	res, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE id = ? LIMIT 1`, docID)
+	res, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE documents.deleted_at IS NULL AND id = ? LIMIT 1`, docID)
 	if err != nil || len(res.Rows) == 0 {
 		return cd, false, err
 	}
@@ -410,7 +410,7 @@ func (d *Document) classifyRead(ctx context.Context, key sqlmem.ScopeKey, mscope
 			}
 		}
 	}
-	res, err = d.query(ctx, key, `SELECT id, title FROM chunks WHERE document_id = ? AND parent_id = ?
+	res, err = d.query(ctx, key, `SELECT id, title FROM chunks WHERE chunks.deleted_at IS NULL AND document_id = ? AND parent_id = ?
 		ORDER BY position LIMIT `+strconv.Itoa(classifySections), docID, cd.rootID)
 	if err != nil {
 		return cd, false, err

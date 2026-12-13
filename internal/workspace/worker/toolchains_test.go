@@ -157,3 +157,26 @@ func TestRun_RefusesAMalformedToolchainList(t *testing.T) {
 		t.Fatalf("err = %v, want a refusal naming the binary", err)
 	}
 }
+
+// The host engine runs commands as this process's user with no isolation,
+// so it refuses to start as root, naming the container engine; there is no
+// opt-in (review G-N4, ruling R7(a)). The container engine already refuses
+// root on its own.
+func TestNewEngine_HostEngineRefusesToStartAsRoot(t *testing.T) {
+	fakePath(t, "python3")
+	opt := Options{Engine: workspace.EngineHost, euid: func() int { return 0 }}
+	_, err := newEngine(context.Background(), &opt, slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)))
+	if err == nil || !strings.Contains(err.Error(), "root") || !strings.Contains(err.Error(), "container engine") {
+		t.Fatalf("host engine as uid 0: err = %v, want a refusal naming root and the container engine", err)
+	}
+	opt = Options{Engine: workspace.EngineHost, euid: func() int { return 1000 }}
+	if _, err := newEngine(context.Background(), &opt, slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))); err != nil {
+		t.Fatalf("host engine as uid 1000: %v", err)
+	}
+	if err := workspace.HostEngineUserError(0); err == nil {
+		t.Fatal("HostEngineUserError(0) = nil, want the refusal the local worker's boot reports")
+	}
+	if err := workspace.HostEngineUserError(1000); err != nil {
+		t.Fatalf("HostEngineUserError(1000) = %v", err)
+	}
+}

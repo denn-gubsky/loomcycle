@@ -38,6 +38,8 @@ const keyWhere = `tenant_id = ? AND channel = ? AND scope = ? AND scope_id = ? A
 
 // ChannelReleaseHookHeld implements store.Store.
 func (s *Store) ChannelReleaseHookHeld(ctx context.Context, key store.ChannelMessageKey, lease string, payload json.RawMessage, to time.Time) (bool, error) {
+	s.channelOrder.RLock()
+	defer s.channelOrder.RUnlock()
 	now := time.Now()
 	// Never earlier than now: a release that landed in the past would sort
 	// behind a subscriber that has already read past it.

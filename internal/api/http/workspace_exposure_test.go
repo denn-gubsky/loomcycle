@@ -59,6 +59,9 @@ type exposureFixture struct {
 	// reads.
 	files     map[string][]byte
 	fileReads []string
+	// tileFetch, when set, fetches a map's tiles in place of the tile
+	// route (RFC HR P7).
+	tileFetch func(tenantID, workspaceID, route, path string) ([]byte, string, error)
 }
 
 // GetFileRow reads the fixture's files in place of the worker.

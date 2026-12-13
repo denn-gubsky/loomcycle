@@ -38,10 +38,10 @@ import (
 // a scope from before the split until the Document tool's first use moves it.
 
 // documentTableExtras are names Document creates outside docSchemaDDL:
-// chunk_assets, chunk_projection_basis, node_stats and node_definitions, whose DDL is built per tier
-// (BLOB or BYTEA) in ensureSchema, and the table migrateEdgeStatements builds and
-// renames into chunk_edges.
-var documentTableExtras = []string{"chunk_assets", "chunk_projection_basis", "node_stats", "node_definitions", "chunk_edges_statements"}
+// chunk_assets, chunk_projection_basis, node_stats, node_definitions and
+// document_release_assets, whose DDL is built per tier (BLOB or BYTEA) in
+// ensureSchema, and the table migrateEdgeStatements builds and renames into chunk_edges.
+var documentTableExtras = []string{"chunk_assets", "chunk_projection_basis", "node_stats", "node_definitions", "document_release_assets", "chunk_edges_statements"}
 
 // documentIndexExtras are the indexes Document's migrations create outside
 // docSchemaDDL. Dropping one would let duplicates in or slow every document op.
@@ -49,6 +49,7 @@ var documentIndexExtras = []string{
 	"chunk_edge_evidence_chunk", "chunk_edge_evidence_edge", "chunk_edges_from_kind",
 	"chunk_edges_statement", "chunk_edges_status", "chunks_doc_anchor", "chunks_identity_key",
 	"chunks_stable_id", "chunks_validity", "chunks_work_key", "documents_type_status",
+	"documents_deleted_at", "chunks_deleted_at",
 }
 
 var (

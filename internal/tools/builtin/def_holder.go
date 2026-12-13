@@ -31,6 +31,12 @@ const (
 	holderMember
 	holderOperator
 	holderUnknown
+	// holderRun is a version promoted inside a run (store.DefPromoterRun):
+	// held for a member off-run, free for a later run (runPromoteHolder).
+	holderRun
+	// holderAMember is a member's promote as a run reads it: the run may be
+	// that member's own, so the refusal does not say "another".
+	holderAMember
 )
 
 // refusalWords is how the refusal names a holder: its class only, never its
@@ -41,27 +47,49 @@ func (h nameHolder) refusalWords() string {
 		return "another member"
 	case holderOperator:
 		return "an operator"
+	case holderRun:
+		return "a run"
+	case holderAMember:
+		return "a member"
 	}
 	return "an unknown holder"
 }
 
 // memberPromoteGuard is the one guard over every family's promote path (RFC
-// HP §1, §3): on the member plane (an off-run member or isolated member; the
-// operator plane and runs are not narrowed here), making a version of name the
-// active one is allowed only when the name's holder is the caller or nobody.
-// Any other holder refuses — another member (D3), an operator, a static or
-// bundled definition or a shared-tier active (D4), a promoter that was never
-// recorded (D1) or one recorded as nobody. A fork without promote stays open,
-// so the member may still propose a version for the holder to promote.
+// HP §1, §3). The operator's own off-run call is not narrowed. Everyone else
+// may make a version of name the active one only over a name it may take:
+//
+//   - on the member plane (an off-run member or isolated member), a name whose
+//     holder is the caller or nobody. Any other holder refuses — another
+//     member (D3), an operator, a static or bundled definition or a
+//     shared-tier active (D4), a promoter that was never recorded (D1) or one
+//     recorded as nobody.
+//   - inside a run, whatever principal started it (RFC HP addendum
+//     2026-12-10), a name nobody holds or one whose tenant active version was
+//     itself promoted inside a run (runPromoteHolder). A run reads the web,
+//     so one injected turn must not replace a bundled or operator-held
+//     definition that later sessions load.
+//
+// A fork without promote stays open, so the caller may still propose a
+// version for the holder to promote. An unstamped ctx is a run (TierRun is the
+// zero value), so a path that forgot to stamp is narrowed, not trusted.
 //
 // static reports a static or bundled definition of the name (nil: the family
 // has none). A store fault refuses: the guard does not pass on a check that
 // did not run.
 func memberPromoteGuard(ctx context.Context, st store.Store, fam defFamily, static func(string) bool, op, tenantID, name string) error {
-	if tools.IsOperatorPlane(ctx) || !tools.IsOffRunPlane(ctx) {
+	if tools.IsOperatorPlane(ctx) {
 		return nil
 	}
-	h, err := nameHolderOf(ctx, st, fam, static, tenantID, name)
+	var (
+		h   nameHolder
+		err error
+	)
+	if tools.IsOffRunPlane(ctx) {
+		h, err = nameHolderOf(ctx, st, fam, static, tenantID, name)
+	} else {
+		h, err = runPromoteHolder(ctx, st, fam, static, tenantID, name)
+	}
 	if err != nil {
 		return fmt.Errorf("%s: %w", op, err)
 	}
@@ -70,6 +98,46 @@ func memberPromoteGuard(ctx context.Context, st store.Store, fam defFamily, stat
 		return nil
 	}
 	return fmt.Errorf("%s: %s %q is held by %s; you may fork it without promote, and its holder or an operator makes a version active", op, fam, name, h.refusalWords())
+}
+
+// runPromoteHolder reads who holds name for a promote inside a run. A static
+// or bundled definition is operator-held whatever the pointer says, so a name
+// the operator ships later is not left to a run's earlier version. Else the
+// tenant's active pointer decides: promoted inside a run (in this tenant: the
+// pointer is the tenant's) reads as the caller's, any other recorded or
+// unrecorded promoter as held. With no tenant pointer, a shared-tier active
+// is operator-held (D4), and nothing at all is nobody's. For the default
+// tenant "" its pointer is the tenant's own and is read first.
+func runPromoteHolder(ctx context.Context, st store.Store, fam defFamily, static func(string) bool, tenantID, name string) (nameHolder, error) {
+	if st == nil {
+		return holderUnknown, fmt.Errorf("no definition store to read the holder of %q", name)
+	}
+	if static != nil && static(name) {
+		return holderOperator, nil
+	}
+	p, found, err := activeDefPromoter(ctx, st, fam, tenantID, name)
+	if err != nil {
+		return holderUnknown, err
+	}
+	if found {
+		switch p.Class {
+		case store.DefPromoterRun:
+			return holderCaller, nil
+		case store.DefPromoterMember:
+			return holderAMember, nil
+		}
+		return classifyHolder(p, nil), nil
+	}
+	if tenantID != "" {
+		_, found, err := activeDefPromoter(ctx, st, fam, "", name)
+		switch {
+		case err != nil:
+			return holderUnknown, err
+		case found:
+			return holderOperator, nil
+		}
+	}
+	return holderNobody, nil
 }
 
 // nameHolderOf reads who holds name in tenantID, in the order a run of the
@@ -149,16 +217,23 @@ func activeDefPromoter(ctx context.Context, st store.Store, fam defFamily, tenan
 // classifyHolder reads a recorded promoter against the caller. The same
 // subject is the same tenant and subject id — not the same token: a member who
 // rotated its token still holds what it promoted. Unrecorded and nobody are
-// both unknown to a member (D1; RFC HP P1: nobody is held).
+// both unknown to a member (D1; RFC HP P1: nobody is held). A version the
+// member's own run promoted is the member's; any other run's is held.
 func classifyHolder(p store.DefPromoter, caller *authz.SubjectRef) nameHolder {
+	sameSubject := caller != nil && p.Subject != nil && caller.TenantID == p.Subject.TenantID && caller.Subject == p.Subject.Subject
 	switch p.Class {
 	case store.DefPromoterOperator:
 		return holderOperator
 	case store.DefPromoterMember:
-		if caller != nil && p.Subject != nil && caller.TenantID == p.Subject.TenantID && caller.Subject == p.Subject.Subject {
+		if sameSubject {
 			return holderCaller
 		}
 		return holderMember
+	case store.DefPromoterRun:
+		if sameSubject {
+			return holderCaller
+		}
+		return holderRun
 	}
 	return holderUnknown
 }
