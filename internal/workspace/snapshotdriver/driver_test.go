@@ -13,8 +13,10 @@ import (
 // The tests run the driver with python3 and a local Chrome or Chromium
 // (LOOMCYCLE_TEST_CHROME, else the usual places); without either they are
 // skipped. The switches are the worker's that matter here: no address is
-// reachable but through the driver's interception.
-var testSwitches = []string{"--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check",
+// reachable but through the driver's interception. --no-sandbox and
+// --disable-dev-shm-usage are the worker's too: Ubuntu 24.04 runners restrict
+// the user namespaces Chrome's own sandbox needs, and the browser crashes.
+var testSwitches = []string{"--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--no-first-run", "--no-default-browser-check",
 	"--deny-permission-prompts", "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1",
 	"--proxy-server=0.0.0.0:9", "--proxy-bypass-list=<-loopback>"}
 

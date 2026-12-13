@@ -41,7 +41,7 @@ func (d *driverSnapshotter) SurfaceSnapshot(_ context.Context, _ lifecycle.Owner
 		full = "1"
 	}
 	args := []string{"../../workspace/snapshotdriver/snapshot.py", strconv.Itoa(a.Width), strconv.Itoa(a.Height), strconv.Itoa(a.Scale), full, strconv.Itoa(a.MaxHeight), "--",
-		"--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--deny-permission-prompts",
+		"--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--no-first-run", "--no-default-browser-check", "--deny-permission-prompts",
 		"--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1", "--proxy-server=0.0.0.0:9", "--proxy-bypass-list=<-loopback>"}
 	cmd := exec.Command("python3", args...)
 	cmd.Env = append(os.Environ(), "LOOMCYCLE_SNAPSHOT_BROWSER="+d.chrome)
