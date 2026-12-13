@@ -42,7 +42,13 @@ workspace unchanged.
   it returns on the worker that holds it. Only one run holds it at a time.
   Needs your grant's `workspace.durable` and the operator's
   `workspace.durable.enabled`. An open without `lifetime` never reaches a
-  durable workspace: it makes an ephemeral one.
+  durable workspace: it makes an ephemeral one. With `repo` it is a durable
+  git workspace: its branch and uncommitted work are kept too. A later run
+  of yours reopens or discards it only if its agent's `git_remote` allows
+  fetch of the repository and the credential it was opened with resolves
+  for that run; on every reopen the forge must let that credential in
+  again, or it stays parked (`git_access_denied`). Repeating `repo` on a
+  reopen is allowed; `credential`, `branch` and `base` must then be its own.
 - `root` — a folder of your user's own machine, by the name their personal
   worker offers it under. The workspace IS that folder: the user's real
   files, not a copy, and a command runs with the user's own rights there.
@@ -55,7 +61,7 @@ workspace unchanged.
 - `repo` — an `https` repository URL on a host the operator lists: the
   workspace is that repository checked out on its own branch (a git
   workspace; see Workspace/git_status and the git ops). Needs your
-  `git_remote` fetch. Not with `template` or `root`; never durable.
+  `git_remote` fetch. Not with `template` or `root`. May be `durable`.
 - `credential` — with `repo`: `$cred:<name>`, restricted to URLs covering
   the repository. Omit for a public repository. The forge must let it read
   the repository, or the open is refused (`git_access_denied`).
@@ -90,6 +96,8 @@ it started at) and `default_branch`.
   route has the name, and tenant routes are off or your tenant has none of
   it. The detail names it and what would make it one.
 - `durable_off` — durable workspaces are off here.
+- `exists` — a durable open with `repo` of a name your durable git
+  workspace holds on another repository.
 - `held` — another run of yours holds that durable workspace; the detail
   names its agent id. It is free when that run releases it or ends.
 - `lost` — the durable workspace's worker is away: try later, or
