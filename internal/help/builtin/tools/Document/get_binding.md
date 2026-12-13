@@ -8,6 +8,7 @@ nothing and contacts nobody.
 ## Arguments
 
 - `document_id` (or `id`), or `path` — the local document.
+- `under_path` — instead of a document: a Path folder bound to a git directory.
 - `scope` — `user` (default), `agent` or `tenant`.
 
 ## Returns

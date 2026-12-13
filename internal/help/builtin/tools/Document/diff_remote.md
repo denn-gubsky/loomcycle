@@ -17,6 +17,7 @@ sync does.
 ## Arguments
 
 - `document_id` (or `id`), or `path` — one is required: the LOCAL document.
+- `under_path` — instead of a document: a Path folder bound to a git directory.
 - `scope` — `user` (default), `agent` or `tenant`. See
   `{"op":"help","topic":"scopes"}`.
 

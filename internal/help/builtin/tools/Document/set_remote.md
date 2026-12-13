@@ -34,6 +34,7 @@ next sync. Binding asks the access-control verb `sync` on the document beside
 - `document_id` (or `id`), or `path` — one is required: the LOCAL document, by
   its id or its path. Passing both `id` and `document_id` with different values
   is refused.
+- `under_path` — instead of a document: a Path folder bound to a git directory.
 - `scope` — `user` (default), `agent` or `tenant`. See
   `{"op":"help","topic":"scopes"}`. `sync` and `diff_remote` read the peer's
   document in this same scope.

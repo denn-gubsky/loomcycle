@@ -82,6 +82,7 @@ state, and a link a judge refuted or an operator rejected stays where it is.
   bound with `set_remote`.
 - `direction` — `pull` (default): the peer's chunks are written into your
   document. `push`: your chunks are written to the peer.
+- `under_path` — instead of a document: a Path folder bound to a git directory.
 - `scope` — `user` (default), `agent` or `tenant`: the scope of the local
   document, and the scope read on the peer. See
   `{"op":"help","topic":"scopes"}`.
