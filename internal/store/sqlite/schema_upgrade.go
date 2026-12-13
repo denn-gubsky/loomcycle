@@ -437,6 +437,11 @@ func columnsSection2() schemaPlan {
 		// part C), so a client later turned public cannot refresh it with
 		// no secret. 0 for every row before. Mirrors postgres 0168.
 		`ALTER TABLE oauth_refresh_families ADD COLUMN client_confidential INTEGER NOT NULL DEFAULT 0`,
+		// An OpenID Connect sign-in's granted scopes and nonce (RFC ID part
+		// C); '' for every row before. Mirrors postgres 0169.
+		`ALTER TABLE oauth_codes ADD COLUMN oidc_scope TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE oauth_codes ADD COLUMN nonce TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE oauth_refresh_families ADD COLUMN oidc_scope TEXT NOT NULL DEFAULT ''`,
 	}}
 }
 
