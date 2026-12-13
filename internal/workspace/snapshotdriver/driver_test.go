@@ -111,12 +111,13 @@ func probeBundle() map[string]any {
 }
 
 // RFC IE §4.2: the page is drawn from the bundle alone. Nothing outside it
-// answers, the loopback included; a post the bundle names answers 204; the
-// page's own report comes back in the header.
+// answers, the loopback included; an event post the bundle names answers
+// 202, as the intake answers an applied reaction (§4.9); the page's own
+// report comes back in the header.
 func TestSnapshotDriver_AnswersOnlyFromTheBundleAndFailsTheRest(t *testing.T) {
 	h, pic := runDriver(t, probeBundle(), "400", "300", "1", "0", "4000")
-	if len(h.Errors) != 1 || h.Errors[0] != "post:204" {
-		t.Errorf("the page reached %v; want only the bundle's post (post:204)", h.Errors)
+	if len(h.Errors) != 1 || h.Errors[0] != "post:202" {
+		t.Errorf("the page reached %v; want only the bundle's event post (post:202)", h.Errors)
 	}
 	if len(h.Notices) != 1 || h.Notices[0]["node"] != "tall" {
 		t.Errorf("notices = %v", h.Notices)
