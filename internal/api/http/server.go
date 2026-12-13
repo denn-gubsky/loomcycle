@@ -4521,12 +4521,6 @@ func (s *Server) routes() *http.ServeMux {
 	mux.Handle("OPTIONS /v1/_oauth/token", recoveryMiddleware(http.HandlerFunc(s.handleOAuthPreflight)))
 	mux.Handle("POST /v1/_oauth/revoke", recoveryMiddleware(http.HandlerFunc(s.handleOAuthRevoke)))
 	mux.Handle("OPTIONS /v1/_oauth/revoke", recoveryMiddleware(http.HandlerFunc(s.handleOAuthPreflight)))
-	// RFC ID part C: OpenID Connect for clients declared oidc: true. The
-	// discovery document and the JWKS are public; userinfo is authenticated
-	// by the OIDC access token itself, never a loomcycle bearer.
-	mux.Handle("GET /.well-known/openid-configuration", recoveryMiddleware(http.HandlerFunc(s.handleOIDCDiscovery)))
-	mux.Handle("GET "+oidcJWKSPath, recoveryMiddleware(http.HandlerFunc(s.handleOIDCJWKS)))
-	mux.Handle("GET "+oidcUserinfoPath, recoveryMiddleware(http.HandlerFunc(s.handleOIDCUserinfo)))
 	s.oauthPublicRoutes(mux)
 	// OpenAPI contract (RFC CD Part A) — served UNAUTHENTICATED, like /ui:
 	// the machine-readable contract is non-secret and must be discoverable
