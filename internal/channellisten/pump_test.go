@@ -533,11 +533,13 @@ func TestPump_NilOwnerWakeHookCountsAsBefore(t *testing.T) {
 type sharedWakes struct {
 	mu                     sync.Mutex
 	limit, taken, reserved int
+	asks                   int // ReserveWake calls
 }
 
 func (s *sharedWakes) ReserveWake() WakeReservation {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.asks++
 	switch {
 	case s.taken+s.reserved < s.limit:
 		s.reserved++
@@ -606,4 +608,35 @@ func TestPump_OwnerWakeHookIsTheCeiling(t *testing.T) {
 	shared.mu.Unlock()
 	p.OwnerTurn()
 	h.mustOffer().SettleChannel(true)
+}
+
+// RFC IA: a parked pump polling a waking channel with nothing in it holds no
+// place under the shared ceiling, so it cannot refuse a background child's
+// end wake that comes while it reads.
+func TestPump_AnEmptyChannelHoldsNoWakePlace(t *testing.T) {
+	h := newHarness(t)
+	h.parked.Store(true)
+	shared := &sharedWakes{limit: 3}
+	loud := appEvents
+	loud.Wake = true
+	p := h.pump("r1", func(o *Options) {
+		o.MaxWakesPerMinute = 0
+		o.Poll = 10 * time.Millisecond
+		o.OwnerWakes = shared
+	})
+	if err := p.Listen(context.Background(), loud, FromNow); err != nil {
+		t.Fatal(err)
+	}
+	h.mustNotOffer(200 * time.Millisecond)
+	shared.mu.Lock()
+	asks := shared.asks
+	shared.mu.Unlock()
+	if asks != 0 {
+		t.Errorf("the pump asked for a wake place %d times with nothing to deliver, want 0", asks)
+	}
+	h.publish(loud, `{"n":1}`)
+	h.mustOffer().SettleChannel(true)
+	if taken, reserved := shared.counts(); taken != 1 || reserved != 0 {
+		t.Errorf("after one delivered wake: taken %d reserved %d, want 1 and 0", taken, reserved)
+	}
 }

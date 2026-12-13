@@ -142,7 +142,7 @@ const agentDefDescription = `Author, fork, promote, retire, and inspect agent de
 	`produces the DERIVED layer of agent-authored versions. Tools may be NARROWED ` +
 	`on forks but never WIDENED — operator-blessed root is the permanent capability ceiling. ` +
 	`Every other grant is held to what you hold yourself: memory_scopes, sql_scopes, history_scope, ` +
-	`core_blocks, volumes, channels, interruption, evaluation_scopes, crypto_scopes, restore_scopes, git_remote, workspace, webhooks, skills and the *_def_scopes must be within ` +
+	`core_blocks, volumes, channels, interruption, evaluation_scopes, crypto_scopes, restore_scopes, release_scopes, git_remote, workspace, webhooks, skills and the *_def_scopes must be within ` +
 	`your own (a fork may also keep what the forked version has). An unset memory_scopes or sql_scopes takes the ` +
 	`ordinary memory default; any other unset field is judged at its default (the operator's default volume, ` +
 	`the user's history, the question interruption kind, every skill), so set it explicitly when yours is narrower. ` +
@@ -1457,6 +1457,9 @@ func decodeAgentOverlay(overlay json.RawMessage) (mergedDef, error) {
 	if err := config.ValidateRestoreScopes(ov.RestoreScopes); err != nil {
 		return mergedDef{}, fmt.Errorf("AgentDef tool: %w", err)
 	}
+	if err := config.ValidateReleaseScopes(ov.ReleaseScopes); err != nil {
+		return mergedDef{}, fmt.Errorf("AgentDef tool: %w", err)
+	}
 	// The tool names and the mode alone; that each tool is granted is judged
 	// on the merged definition (buildDefinition), whose tools a fork may keep.
 	if err := config.ValidateToolModeNames(ov.ToolModes); err != nil {
@@ -1867,6 +1870,11 @@ type mergedDef struct {
 	// author's own grant by ceilRestore, and a fork that does not send it keeps
 	// its parent's.
 	RestoreScopes []string `json:"restore_scopes,omitempty"`
+	// ReleaseScopes is the Document release grant (config.AgentDef.ReleaseScopes,
+	// RFC IB). Authority, not content: excluded from content_sha256, held to the
+	// author's own grant by ceilRelease, and a fork that does not send it keeps
+	// its parent's.
+	ReleaseScopes []string `json:"release_scopes,omitempty"`
 	// ToolModes narrows a granted tool to its read operations
 	// (config.AgentDef.ToolModes, RFC GL). Authority, not content: excluded
 	// from content_sha256 like crypto_scopes, so every existing row's hash is
@@ -2148,6 +2156,9 @@ func (d *mergedDef) applyOverlay(ov mergedDef) {
 	if ov.RestoreScopes != nil {
 		d.RestoreScopes = ov.RestoreScopes
 	}
+	if ov.ReleaseScopes != nil {
+		d.ReleaseScopes = ov.ReleaseScopes
+	}
 	if ov.ToolModes != nil {
 		d.ToolModes = ov.ToolModes
 	}
@@ -2249,6 +2260,7 @@ var unhashedCapabilityTags = []string{
 	"ephemeral_volumes",
 	"git_remote", // RFC FB: the Git tool's network grant is authority, not content
 	"restore_scopes",
+	"release_scopes", // RFC IB: the document release grant is authority, not content
 	"retention",
 	"a2a_agent_def_scopes",
 	"a2a_server_card_def_scopes",
@@ -2375,6 +2387,7 @@ func staticToMergedDef(s config.AgentDef) mergedDef {
 		Interruption:     s.Interruption,
 		CryptoScopes:     s.CryptoScopes,
 		RestoreScopes:    s.RestoreScopes,
+		ReleaseScopes:    s.ReleaseScopes,
 		// RFC GL: a fork of a static read-only agent stays read-only; without
 		// this copy it came back holding Document and Path whole.
 		ToolModes: s.ToolModes,

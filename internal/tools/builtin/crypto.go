@@ -267,9 +267,9 @@ func (c *Crypto) Execute(ctx context.Context, raw json.RawMessage) (tools.Result
 	case "random":
 		res = c.execRandom(in)
 	case "hash_password":
-		res = c.execHashPassword(in)
+		res = c.execArgon2idHash(in)
 	case "verify_password":
-		res = c.execVerifyPassword(in)
+		res = c.execArgon2idVerify(in)
 	case "encrypt", "decrypt", "rewrap", "mac", "verify_mac", "sign", "verify", "public_key", "totp":
 		res, ev = c.execKeyed(ctx, in)
 	default:
@@ -427,28 +427,28 @@ func (c *Crypto) execRandom(in cryptoInput) tools.Result {
 	}
 }
 
-// execHashPassword returns an Argon2id hash of a password to store. The
+// execArgon2idHash returns an Argon2id hash of a password to store. The
 // password is masked out of the stored tool call (CryptoPasswordField); the
 // hash is safe to keep and show.
-func (c *Crypto) execHashPassword(in cryptoInput) tools.Result {
+func (c *Crypto) execArgon2idHash(in cryptoInput) tools.Result {
 	if in.Password == "" {
 		return errValidation("hash_password: password is required", "")
 	}
-	h, err := cryptoops.HashPassword([]byte(in.Password))
+	h, err := cryptoops.Argon2idHash([]byte(in.Password))
 	if err != nil {
 		return errValidation("hash_password: "+err.Error(), "")
 	}
 	return cryptoJSON(map[string]any{"password_hash": h, "algorithm": "argon2id"})
 }
 
-// execVerifyPassword checks a password against a stored hash. A hash that is
+// execArgon2idVerify checks a password against a stored hash. A hash that is
 // malformed, or names parameters outside the accepted bounds, is refused
 // rather than answered false: something is wrong with what was stored.
-func (c *Crypto) execVerifyPassword(in cryptoInput) tools.Result {
+func (c *Crypto) execArgon2idVerify(in cryptoInput) tools.Result {
 	if in.Password == "" || in.PasswordHash == "" {
 		return errValidation("verify_password: password and password_hash are required", "")
 	}
-	ok, err := cryptoops.VerifyPassword([]byte(in.Password), in.PasswordHash)
+	ok, err := cryptoops.Argon2idVerify([]byte(in.Password), in.PasswordHash)
 	if err != nil {
 		return errValidation("verify_password: "+err.Error(), "Pass the hash exactly as hash_password returned it.")
 	}

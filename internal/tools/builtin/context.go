@@ -945,6 +945,9 @@ func (c *Context) execPermissions(ctx context.Context) (tools.Result, error) {
 		// The Document scopes a restore_document may run in (RFC HW); empty
 		// means none from this run.
 		"restore_scopes": tools.PolicyOf(ctx).Restore.Scopes,
+		// The Document scopes a take_release or delete_release may run in (RFC
+		// IB); empty means none from this run.
+		"release_scopes": tools.PolicyOf(ctx).Release.Scopes,
 		// Tools held in a narrower mode (tool_modes): {Document: read} means
 		// only Document's read ops run, {Memory: no_delete} that every Memory
 		// op but its deletes runs. Absent: every tool whole.

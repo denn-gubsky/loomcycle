@@ -18,7 +18,7 @@ const AGENTDEF_OVERLAY_KEYS = [
   "memory_index_max_bytes", "memory_inject_max_tokens", "memory_protocol",
   "memory_quota_bytes", "memory_rerank", "memory_roots", "memory_scopes", "memory_units", "model", "models",
   "output_format", "provider", "providers", "recall_attach_traces", "recall_include_turns",
-  "restore_scopes", "retention", "retry_attempts", "routing",
+  "release_scopes", "restore_scopes", "retention", "retry_attempts", "routing",
   "run_timeout_seconds", "sampling", "telemetry",
   "schedule_def_scopes", "search_providers", "skills", "spawn", "speech", "sql_quota_bytes",
   "sql_scopes", "statement_methods", "system_prompt", "system_prompt_base", "tier", "tool_choice", "tool_hooks", "tool_modes", "tools", "transcription",
