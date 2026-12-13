@@ -506,7 +506,6 @@ func Run(t *testing.T, factory Factory) {
 		{"CredentialDefPutIfWritesOnlyWhenDefinitionUnchanged", testCredentialDefPutIfWritesOnlyWhenDefinitionUnchanged},
 		{"CredentialDefPutIfMissingRowIsNotFound", testCredentialDefPutIfMissingRowIsNotFound},
 		{"CredentialDefListAllSpansTenantsAndScopes", testCredentialDefListAllSpansTenantsAndScopes},
-		{"CredentialDefPlacedByRoundTripsAndAPlainWriteClearsIt", testCredentialDefPlacedByRoundTripsAndAPlainWriteClearsIt},
 		{"VolumeDefDelete", testVolumeDefDelete},
 		{"VolumeDefList", testVolumeDefList},
 		{"VolumeDefCreateUpdatesDefinition", testVolumeDefCreateUpdatesDefinition},
@@ -801,7 +800,7 @@ func Run(t *testing.T, factory Factory) {
 	// pool of its own and Postgres refuses past max_connections (100 by
 	// default), whatever -parallel a machine with many cores picks.
 	sem := make(chan struct{}, contractParallelism)
-	for _, tc := range append(append(append(append(append(append(append(tests, channelSubscriberTests()...), agentDefRetireOthersTests()...), batchReadTests()...), gateSignInTests()...), functionKeyUsageTests()...), memoryPreviousTests()...), channelWebhookTests()...) {
+	for _, tc := range append(append(append(append(append(append(append(append(tests, channelSubscriberTests()...), agentDefRetireOthersTests()...), batchReadTests()...), gateSignInTests()...), functionKeyUsageTests()...), memoryPreviousTests()...), channelWebhookTests()...), credentialPlacedTests()...) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			sem <- struct{}{}

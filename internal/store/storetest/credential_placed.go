@@ -49,3 +49,17 @@ func testCredentialDefPlacedByRoundTripsAndAPlainWriteClearsIt(t *testing.T, s s
 		t.Errorf("placed_by after the user's own put = %q, want cleared", got.PlacedBy)
 	}
 }
+
+// credentialPlacedTests are the RFC ID part B cases, appended to Run's table
+// (kept out of it so Run stays within its length allowance).
+func credentialPlacedTests() []struct {
+	name string
+	fn   func(*testing.T, store.Store)
+} {
+	return []struct {
+		name string
+		fn   func(*testing.T, store.Store)
+	}{
+		{"CredentialDefPlacedByRoundTripsAndAPlainWriteClearsIt", testCredentialDefPlacedByRoundTripsAndAPlainWriteClearsIt},
+	}
+}
