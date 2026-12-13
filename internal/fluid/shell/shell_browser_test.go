@@ -155,6 +155,13 @@ func serveHarness(t *testing.T, check string, reduce, framed bool) (harnessResul
 			}
 			w.WriteHeader(http.StatusNoContent)
 			return
+		case "/_fluid/error":
+			b, _ := io.ReadAll(io.LimitReader(r.Body, 1<<16))
+			mu.Lock()
+			componentEvents = append(componentEvents, "error: "+string(b))
+			mu.Unlock()
+			w.WriteHeader(http.StatusAccepted)
+			return
 		case "/_fluid/component-event":
 			b, _ := io.ReadAll(io.LimitReader(r.Body, 1<<16))
 			mu.Lock()

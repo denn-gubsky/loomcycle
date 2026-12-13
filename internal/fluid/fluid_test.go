@@ -274,7 +274,6 @@ func TestCheckMessage_PassesWhatARealClickSends(t *testing.T) {
 		{ChannelEvents, `{"fluid":1,"kind":"event","rev":1,"node":"answer-yes","name":"choose","value":true}`},
 		{ChannelEvents, `{"fluid":1,"kind":"event","rev":1,"node":"answer-no","name":"choose","value":false}`},
 		{ChannelInput, `{"fluid":1,"kind":"event","rev":1,"node":"note","name":"note","value":"a cat?"}`},
-		{ChannelInput, `{"fluid":1,"kind":"ready","rev":0}`},
 		{ChannelInput, `{"fluid":1,"kind":"error","rev":1,"message":"the picture did not load"}`},
 	}
 	for _, c := range ok {
@@ -299,12 +298,12 @@ func TestCheckMessage_RefusesWhatNoClickCouldSend(t *testing.T) {
 		{"text over max_length", ChannelInput, `{"fluid":1,"kind":"event","rev":1,"node":"note","name":"note","value":"` + strings.Repeat("x", 21) + `"}`, "max_length"},
 		{"text not a string", ChannelInput, `{"fluid":1,"kind":"event","rev":1,"node":"note","name":"note","value":{"a":1}}`, "sends a string"},
 		{"node that sends nothing", ChannelInput, `{"fluid":1,"kind":"event","rev":1,"node":"q","name":"note","value":"x"}`, "declares no event"},
-		{"ready on events", ChannelEvents, `{"fluid":1,"kind":"ready","rev":1}`, "ready goes on input"},
-		{"ready with a node", ChannelInput, `{"fluid":1,"kind":"ready","rev":1,"node":"q"}`, "ready goes on input"},
+		{"ready, which no page sends (RFC IE §8 Q6)", ChannelInput, `{"fluid":1,"kind":"ready","rev":1}`, "kind must be"},
 		{"error without message", ChannelInput, `{"fluid":1,"kind":"error","rev":1}`, "1 to"},
 		{"error too long", ChannelInput, `{"fluid":1,"kind":"error","rev":1,"message":"` + strings.Repeat("x", MaxErrorMessage+1) + `"}`, "1 to"},
 		{"event with a message", ChannelEvents, `{"fluid":1,"kind":"event","rev":1,"node":"answer-yes","name":"choose","value":true,"message":"hi"}`, "carries no message"},
 		{"unknown kind", ChannelInput, `{"fluid":1,"kind":"render","rev":1}`, "kind must be"},
+		{"error with a node", ChannelInput, `{"fluid":1,"kind":"error","rev":1,"node":"q","message":"x"}`, "error goes on input"},
 		{"another channel", "ui", `{"fluid":1,"kind":"event","rev":1}`, "not a channel the shell publishes on"},
 	}
 	for _, c := range cases {
@@ -620,8 +619,8 @@ func TestEventLabels_NameWhatThePersonSaw(t *testing.T) {
 	if err := CheckMessage(tree, ChannelEvents, ev(`,"label":"No"`)); err == nil {
 		t.Error("an event naming a label the tree does not have passed")
 	}
-	if err := CheckMessage(tree, ChannelInput, []byte(`{"fluid":1,"kind":"ready","rev":1,"label":"x"}`)); err == nil {
-		t.Error("a ready notice carrying a label passed")
+	if err := CheckMessage(tree, ChannelInput, []byte(`{"fluid":1,"kind":"error","rev":1,"message":"x","label":"x"}`)); err == nil {
+		t.Error("an error notice carrying a label passed")
 	}
 }
 

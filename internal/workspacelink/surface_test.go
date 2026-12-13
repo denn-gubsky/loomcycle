@@ -75,7 +75,7 @@ func TestSurfaceCheck_NoProgramPublishesOnASurfacesChannels(t *testing.T) {
 		{"events", `{"fluid":1,"kind":"event","rev":1,"node":"yes","name":"choose","value":true}`},
 		{"state", `{"fluid":1,"rev":1,"local":{"note":"a cat"}}`},
 		{"input", `{"fluid":1,"kind":"event","rev":1,"node":"note","name":"note","value":"a cat"}`},
-		{"input", `{"fluid":1,"kind":"ready","rev":1}`},
+		{"input", `{"fluid":1,"kind":"error","rev":1,"message":"drawn badly"}`},
 	} {
 		if a := pub(c.ch, c.body); a.Status != http.StatusForbidden || errorClass(a) != "surface_owned" {
 			t.Errorf("a program's %s %s: %d %s, want 403 surface_owned", c.ch, c.body, a.Status, a.Body)

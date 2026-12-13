@@ -26,10 +26,10 @@ const (
 // Channels lists them in declaration order.
 var Channels = []string{ChannelEvents, ChannelInput, ChannelState}
 
-// Message kinds the shell publishes.
+// Message kinds the shell publishes. There is no "ready": op=state's
+// shown_rev already says which revision a page drew (RFC IE §8 Q6).
 const (
 	KindEvent = "event"
-	KindReady = "ready"
 	KindError = "error"
 )
 
@@ -91,11 +91,6 @@ func checkEvent(t Tree, channel string, raw []byte) error {
 		return invalidf("rev must be a revision the surface has had (0..%d)", t.Rev)
 	}
 	switch m.Kind {
-	case KindReady:
-		if channel != ChannelInput || m.Node != "" || m.Name != "" || len(m.Value) > 0 || m.Message != "" || m.Label != "" || m.ValueLabel != "" {
-			return invalidf("ready goes on input and carries only rev")
-		}
-		return nil
 	case KindError:
 		if channel != ChannelInput || m.Node != "" || m.Name != "" || len(m.Value) > 0 || m.Label != "" || m.ValueLabel != "" {
 			return invalidf("error goes on input and carries only rev and message")
@@ -106,7 +101,7 @@ func checkEvent(t Tree, channel string, raw []byte) error {
 		return nil
 	case KindEvent:
 	default:
-		return invalidf("kind must be event, ready or error")
+		return invalidf("kind must be event or error")
 	}
 	if m.Message != "" {
 		return invalidf("an event carries no message")

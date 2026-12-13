@@ -38,7 +38,7 @@
     es.addEventListener("data", (e) => {
       let d;
       try { d = JSON.parse(e.data); } catch (_) { return; }
-      applyData(d);
+      try { applyData(d); } catch (err) { drawFailed(err); }
     });
     // The surface's design (RFC HM Amendment 4): whole on every frame, after
     // the data; none is sent while the surface has no design.
@@ -47,7 +47,7 @@
       try { d = JSON.parse(e.data); } catch (_) { return; }
       if (d && typeof d === "object" && d.resolved && typeof d.resolved === "object") {
         design = storedDesign = d;
-        applyDesign();
+        try { applyDesign(); } catch (err) { drawFailed(err); }
       }
     });
     // EventSource reconnects by itself; the next snapshot is whole.
@@ -80,12 +80,16 @@
       return;
     }
     stored = tree = snap.tree;
-    // Local values are pruned against the runtime's tree, never a reaction
-    // shown ahead of it: the core checks state posts against its own.
-    pruneLocal(tree);
-    // The hint is the revision's: a snapshot of the revision already shown
-    // (a reconnect) is drawn without motion.
-    show(tree, changed ? snap.transition : "none");
+    try {
+      // Local values are pruned against the runtime's tree, never a reaction
+      // shown ahead of it: the core checks state posts against its own.
+      pruneLocal(tree);
+      // The hint is the revision's: a snapshot of the revision already shown
+      // (a reconnect) is drawn without motion.
+      show(tree, changed ? snap.transition : "none");
+    } catch (err) {
+      drawFailed(err);
+    }
     if (changed) hostTreeChanged(first);
   }
 
@@ -93,10 +97,39 @@
     tree = t;
     transition(hint, () => {
       const keep = new Set();
-      setChildren(root, [build(tree, keep)]);
+      try {
+        setChildren(root, [build(tree, keep)]);
+      } catch (err) {
+        drawFailed(err);
+      }
       for (const id of [...els.keys()]) if (!keep.has(id)) { els.delete(id); dropComponent(id); }
       markStale();
     });
+  }
+
+  // drawFailed handles a revision the page cannot draw: the person sees
+  // that, rather than a half-drawn page, and the agent is told (RFC IE §4.6).
+  function drawFailed(err) {
+    const p = document.createElement("p");
+    p.className = "fl-closed";
+    p.textContent = "This page could not be drawn.";
+    root.replaceChildren(p);
+    reportError(err);
+  }
+
+  // reportError tells the agent that drawing this revision threw: once per
+  // revision and at most five a minute. The core holds the same bounds, and
+  // publishes it as the runtime's report on input, never as the person's.
+  let reportedRev = -1;
+  const reportedAt = [];
+  function reportError(err) {
+    const now = Date.now();
+    while (reportedAt.length && now - reportedAt[0] > 60000) reportedAt.shift();
+    if (rev === reportedRev || reportedAt.length >= 5) return;
+    reportedRev = rev;
+    reportedAt.push(now);
+    const message = String((err && err.message) || err || "").slice(0, 1000) || "drawing failed";
+    post("./_fluid/error", { rev, message }).catch(() => {});
   }
 
   // pruneLocal drops the bound values of inputs the new tree no longer

@@ -48,6 +48,7 @@ import (
 const (
 	fluidEventPath  = "/_fluid/event"
 	fluidStatePath  = "/_fluid/state"
+	fluidErrorPath  = "/_fluid/error"
 	fluidTreePath   = "/_fluid/tree"
 	fluidStreamPath = "/_fluid/stream"
 	fluidFilesPath  = "/_fluid/files/"
@@ -110,7 +111,7 @@ func (s *Server) fluidSurface(x *exposureHandler, w http.ResponseWriter, r *http
 		return false
 	}
 	switch {
-	case rest == fluidEventPath || rest == fluidStatePath || rest == fluidComponentEventPath:
+	case rest == fluidEventPath || rest == fluidStatePath || rest == fluidComponentEventPath || rest == fluidErrorPath:
 		s.fluidPost(w, r, e, row, p, rest)
 	case r.Method != http.MethodGet && r.Method != http.MethodHead:
 		w.Header().Set("Allow", "GET, HEAD")
@@ -486,6 +487,10 @@ func (s *Server) fluidPost(w http.ResponseWriter, r *http.Request, e store.Works
 		fluidAnswer(w, http.StatusServiceUnavailable, map[string]any{"error": "unavailable"})
 		return
 	}
+	if rest == fluidErrorPath {
+		s.fluidErrorPost(w, r, e, row, tree, raw)
+		return
+	}
 	var channel string
 	var body []byte
 	switch rest {
@@ -556,6 +561,51 @@ func (s *Server) fluidPost(w http.ResponseWriter, r *http.Request, e store.Works
 		a.Body = sw.answer(a.Body)
 	}
 	fluidPublishAnswer(w, a)
+}
+
+// fluidErrorPost takes an error the page hit while drawing a revision of the
+// surface (RFC IE §4.6), {rev, message}, and publishes it on input as the
+// runtime's report, never as the person's: the person did nothing. One per
+// revision of each surface, and SurfaceErrorsPerMinute a minute, held by
+// the core whatever the page does. Nothing wakes for it.
+func (s *Server) fluidErrorPost(w http.ResponseWriter, r *http.Request, e store.WorkspaceExposure, row store.WorkspaceRow, tree fluid.Tree, raw []byte) {
+	var in struct {
+		Rev     *int   `json:"rev"`
+		Message string `json:"message"`
+	}
+	if err := decodeFluidStrict(raw, &in); err != nil {
+		fluidAnswer(w, http.StatusUnprocessableEntity, map[string]any{"error": "invalid_event", "detail": err.Error()})
+		return
+	}
+	body, err := json.Marshal(fluid.Message{Fluid: fluid.Version, Kind: fluid.KindError, Rev: in.Rev, Message: in.Message})
+	if err == nil {
+		err = fluid.CheckMessage(tree, fluid.ChannelInput, body)
+	}
+	if err != nil {
+		fluidAnswer(w, http.StatusUnprocessableEntity, map[string]any{"error": "invalid_event", "detail": err.Error()})
+		return
+	}
+	ctx := r.Context()
+	if last, ok := s.fluidLastError(ctx, row, e.ID); ok && last.Rev == *in.Rev {
+		// This revision's error is already reported: once is enough.
+		fluidAnswer(w, http.StatusOK, map[string]any{"reported": "already"})
+		return
+	}
+	fluidPublishAnswer(w, s.fluidLink.PublishSurfaceError(ctx, row, e.ID, fluid.ChannelInput, body, *in.Rev, in.Message))
+}
+
+// fluidLastError is the surface's last recorded render error, when one is
+// recorded for exposure and can be read.
+func (s *Server) fluidLastError(ctx context.Context, row store.WorkspaceRow, exposure string) (workspacelink.SurfaceError, bool) {
+	p, ok := s.fluidLink.Store.(statePeeker)
+	if !ok {
+		return workspacelink.SurfaceError{}, false
+	}
+	msgs, err := p.ChannelPeek(ctx, row.TenantID, wsspec.StoredName(row.ID, wsspec.SurfaceErrorChannel), store.MemoryScopeTenant, "", "", 1)
+	if err != nil {
+		return workspacelink.SurfaceError{}, false
+	}
+	return workspacelink.LastSurfaceError(msgs, exposure)
 }
 
 // fluidDesignWriter stores a surface's design by compare-and-set: the
