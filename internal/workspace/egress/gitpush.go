@@ -80,7 +80,7 @@ type PushSection struct {
 }
 
 func pushRefusal(format string, a ...any) *Refusal {
-	return &Refusal{Status: http.StatusForbidden, Reason: "the push is refused: " + fmt.Sprintf(format, a...)}
+	return &Refusal{Status: http.StatusForbidden, Reason: "the push is refused: " + fmt.Sprintf(format, a...), Class: RefusalPushRefused}
 }
 
 // ReadPushSection reads the command section at the start of r: pkt-lines up

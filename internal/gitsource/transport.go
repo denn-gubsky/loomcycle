@@ -42,6 +42,10 @@ type call struct {
 	// packRefused points at the store's flag for a pack turned away over an
 	// object's size (packguard.go).
 	packRefused *atomic.Bool
+	// pushRefused is the first ErrPushRefused the guard's transport
+	// returned: go-git wraps a transport's error in a type that drops its
+	// chain, so Classify reads it here.
+	pushRefused atomic.Pointer[error]
 }
 
 var (
@@ -94,6 +98,9 @@ func (dispatcher) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	resp, err := st.rt.RoundTrip(r)
 	if err != nil {
+		if errors.Is(err, ErrPushRefused) {
+			st.pushRefused.CompareAndSwap(nil, &err)
+		}
 		return nil, err
 	}
 	if resp.StatusCode >= 400 {

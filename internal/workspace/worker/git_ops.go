@@ -138,6 +138,13 @@ func (w *worker) gitPush(ctx context.Context, id, dir string, raw []byte) answer
 	res, err := r.Push(ctx, n, gitrepo.PushOptions{RefSpecs: []string{own + ":" + own}, Force: in.Force})
 	if err != nil {
 		w.log.Warn("git: a workspace's push failed", "workspace", id, "err", err)
+		// The core's push policy refused it: its line is the core's own
+		// and says what to change, so it is the detail. Any other failure
+		// may hold the forge's words, which stay in this log.
+		var refused *pushRefusedError
+		if errors.As(err, &refused) {
+			return refuse(gitClass(err), "%s", refused.reason)
+		}
 		return refuse(gitClass(err), "the push did not go through")
 	}
 	out := workspace.GitNetAnswer{UpToDate: res.UpToDate, Updated: []string{}}
