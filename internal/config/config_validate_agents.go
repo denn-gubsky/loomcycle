@@ -406,6 +406,9 @@ func validateAgentGrants(c *Config, name string, agent AgentDef) error {
 	if err := ValidateRestoreScopes(agent.RestoreScopes); err != nil {
 		return fmt.Errorf("agent %q: %w", name, err)
 	}
+	if err := ValidateReleaseScopes(agent.ReleaseScopes); err != nil {
+		return fmt.Errorf("agent %q: %w", name, err)
+	}
 	if err := ValidateToolModes(agent.ToolModes, agent.Tools); err != nil {
 		return fmt.Errorf("agent %q: %w", name, err)
 	}

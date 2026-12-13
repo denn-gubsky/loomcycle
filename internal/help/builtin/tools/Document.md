@@ -94,6 +94,10 @@ and examples, as `Document/<op>` — for example
 | `delete_document` | delete a document, every chunk in it, and its path; recoverable until the operator's window ends (`purge: true`, operator only, removes it now) | `id` or `path` |
 | `restore_document` | bring back a deleted document, or one deleted chunk with its subtree, under the agent's `restore_scopes` | `id`, `path` or `chunk_id` |
 | `list_deleted` | what is deleted and still restorable, and until when, under the agent's `restore_scopes` | — |
+| `take_release` | a named, immutable record of a set of documents, to come back to; in a run only under the agent's `release_scopes` | `name`, `under_path` or `document_ids` |
+| `list_releases` | the releases at or under a path, newest first | — |
+| `get_release` | one release's header | `id`, or `name` (+ `under_path`) |
+| `delete_release` | remove a release; the scope's owner or an operator, in a run only under `release_scopes` | `id` |
 | `set_path` | give an existing document a (further) Path-tree name | `id`, `path` |
 | `find_duplicates` | the copies in a set of documents (same text, or same title without copy markers), each pointed at its original; `propose: true` files them for review | `document_ids` or `under_path` |
 | `mark_source` | say an imported document's source is `present`, `removed` or `trashed` (tags a gone one `source/removed`); an operator or a run granted statement methods | `id` or `path`, `status` |

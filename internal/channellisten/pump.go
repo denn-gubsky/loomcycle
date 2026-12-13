@@ -453,20 +453,20 @@ func (p *Pump) offerDue(ctx context.Context) time.Duration {
 	p.mu.Unlock()
 
 	for _, l := range due {
+		// Read before reserving: the read commits nothing (settle does), and
+		// a place reserved for an empty channel would refuse a background
+		// child's end wake (RFC IA) that came during the read.
+		m, ok := p.read(ctx, l, parked)
+		if !ok {
+			p.release(l)
+			continue
+		}
 		if parked {
 			if hold, ok := p.reserveWake(now); !ok {
 				p.holdBack(l, hold)
 				wait = min(wait, hold.Sub(now))
 				continue
 			}
-		}
-		m, ok := p.read(ctx, l, parked)
-		if !ok {
-			p.release(l)
-			if parked {
-				p.unreserveWake()
-			}
-			continue
 		}
 		if !p.o.Offer(m) {
 			// Not on the queue, so never settled: free it here.
