@@ -59,17 +59,29 @@ type ScopedTool interface {
 }
 
 // SchemaEnum returns the enum of property prop in a JSON-Schema object, or nil
-// when the schema does not parse or the property has no enum.
+// when the schema does not parse or the property has no string enum.
+//
+// Only prop is decoded: another property's enum may hold numbers (Surface's
+// scale is [1, 2]), and decoding every enum as strings failed the whole
+// schema, which emptied the op list the help pointers and arg checks read.
 func SchemaEnum(schema json.RawMessage, prop string) []string {
 	var s struct {
-		Properties map[string]struct {
-			Enum []string `json:"enum"`
-		} `json:"properties"`
+		Properties map[string]json.RawMessage `json:"properties"`
 	}
 	if err := json.Unmarshal(schema, &s); err != nil {
 		return nil
 	}
-	return s.Properties[prop].Enum
+	raw, ok := s.Properties[prop]
+	if !ok {
+		return nil
+	}
+	var p struct {
+		Enum []string `json:"enum"`
+	}
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return nil
+	}
+	return p.Enum
 }
 
 // ScopesHelpTopic is the help topic that explains scopes across every tool.
