@@ -23,10 +23,19 @@ import (
 const renderActorPlane = "document_render_actors"
 
 // renderActorRows counts (clear false) or clears (clear true) the render log
-// rows of the tenant's tenant and agent scopes whose actor is subject. A
-// scope whose document plane was never provisioned, or that predates the
-// render log, has none; nothing here provisions one.
+// rows of the tenant's tenant and agent scopes whose actor is subject.
 func (s *Service) renderActorRows(ctx context.Context, tenant, subject string, clear bool) (int, error) {
+	return s.docPlaneRows(ctx, tenant, "document_renders", clear,
+		`SELECT COUNT(*) FROM document_renders WHERE actor = ?`,
+		`UPDATE document_renders SET actor = '' WHERE actor = ?`, subject)
+}
+
+// docPlaneRows counts with countSQL (clear false) or changes with clearSQL
+// (clear true) the rows of a document-plane table in the tenant's tenant,
+// agent and user scopes; args bind both statements. A scope whose document
+// plane was never provisioned, or that predates the table, has none; nothing
+// here provisions one.
+func (s *Service) docPlaneRows(ctx context.Context, tenant, table string, clear bool, countSQL, clearSQL string, args ...any) (int, error) {
 	if s.SqlMem == nil {
 		return 0, nil
 	}
@@ -48,8 +57,8 @@ func (s *Service) renderActorRows(ctx context.Context, tenant, subject string, c
 			continue
 		}
 		if clear {
-			res, err := dp.Exec(ctx, key, dp.Rebind(`UPDATE document_renders SET actor = '' WHERE actor = ?`), []any{subject}, 0)
-			if tableMissing(err) {
+			res, err := dp.Exec(ctx, key, dp.Rebind(clearSQL), args, 0)
+			if tableMissing(err, table) {
 				continue
 			}
 			if err != nil {
@@ -58,8 +67,8 @@ func (s *Service) renderActorRows(ctx context.Context, tenant, subject string, c
 			total += int(res.RowsAffected)
 			continue
 		}
-		res, err := dp.Query(ctx, key, dp.Rebind(`SELECT COUNT(*) FROM document_renders WHERE actor = ?`), []any{subject})
-		if tableMissing(err) {
+		res, err := dp.Query(ctx, key, dp.Rebind(countSQL), args)
+		if tableMissing(err, table) {
 			continue
 		}
 		if err != nil {
@@ -72,14 +81,14 @@ func (s *Service) renderActorRows(ctx context.Context, tenant, subject string, c
 	return total, nil
 }
 
-// tableMissing is a scope whose render log table does not exist yet.
-func tableMissing(err error) bool {
+// tableMissing is a scope whose table does not exist yet.
+func tableMissing(err error, table string) bool {
 	if err == nil {
 		return false
 	}
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "no such table") || strings.Contains(msg, "42p01") ||
-		(strings.Contains(msg, "document_renders") && strings.Contains(msg, "does not exist"))
+		(strings.Contains(msg, table) && strings.Contains(msg, "does not exist"))
 }
 
 func asCount(v any) int {
