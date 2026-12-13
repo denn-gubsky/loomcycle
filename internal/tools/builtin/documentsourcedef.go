@@ -63,7 +63,12 @@ const documentSourceDefDescription = `Author, fork, retire, and inspect named do
 	`tenancy_strategy key_per_tenant with an env_pattern containing {tenant_id}, so each run sends its own tenant's key. ` +
 	`trust says how a sync pull files the peer's statements: proposed (the default) files each for review; asserted keeps ` +
 	`the peer's asserted ones asserted, and only an operator outside a run may declare it (a fork of a trusted source by ` +
-	`anyone else must set trust to proposed).`
+	`anyone else must set trust to proposed). ` +
+	`kind is loomcycle (the default, a peer) or git: a git source's config.base_url is a repository's https URL, its ` +
+	`api_key_env empty or a "$cred:<name>" / "$ghapp:<name>" credential resolved at each sync for the binding's subject ` +
+	`and only for a repository its allowed_urls cover, and its host must be in the operator's git host lists ` +
+	`(LOOMCYCLE_GIT_SOURCE_HOSTS, LOOMCYCLE_GIT_PUSH_HOSTS to push) rather than the HTTP allowlist; config.allow_default_branch ` +
+	`lets its bindings push to the repository's default branch, and only an operator outside a run may set it.`
 
 const documentSourceDefInputSchema = `{
   "type": "object",
@@ -169,6 +174,9 @@ func (s *DocumentSourceDef) execCreate(ctx context.Context, policy tools.Documen
 		return errResult(fmt.Sprintf("create: %s", err)), nil
 	}
 	if err := requireOperatorForAssertedTrust(ctx, def); err != nil {
+		return errResult(fmt.Sprintf("create: %s", err)), nil
+	}
+	if err := requireOperatorForDefaultBranch(ctx, def); err != nil {
 		return errResult(fmt.Sprintf("create: %s", err)), nil
 	}
 	defJSON, err := json.Marshal(def)
@@ -310,6 +318,9 @@ func (s *DocumentSourceDef) execFork(ctx context.Context, policy tools.DocumentS
 		return errResult(fmt.Sprintf("fork: %s", err)), nil
 	}
 	if err := requireOperatorForAssertedTrust(ctx, def); err != nil {
+		return errResult(fmt.Sprintf("fork: %s", err)), nil
+	}
+	if err := requireOperatorForDefaultBranch(ctx, def); err != nil {
 		return errResult(fmt.Sprintf("fork: %s", err)), nil
 	}
 	defJSON, err := json.Marshal(def)
@@ -524,6 +535,13 @@ func (s *DocumentSourceDef) bootstrapStatic(ctx context.Context, name string, st
 // checkAuthorCredential applies requireAuthorBoundCredential to a merged def,
 // against the yaml entry of the same name when there is one.
 func (s *DocumentSourceDef) checkAuthorCredential(ctx context.Context, def mergedDocumentSourceDef) error {
+	// A git source's credential is not the author's to send: it resolves at
+	// each sync for the binding's subject (user over tenant), only for a
+	// repository its allowed_urls cover, and only to a host the operator lists
+	// for git (RFC IC 3.5).
+	if def.Kind == config.DocumentSourceKindGit {
+		return nil
+	}
 	peer := remotePeerCredential{
 		BaseURL: def.Config.BaseURL, APIKeyEnv: def.Config.APIKeyEnv,
 		TenancyKind: def.TenancyStrategy.Kind, EnvPattern: def.TenancyStrategy.EnvPattern,
@@ -550,6 +568,17 @@ func requireOperatorForAssertedTrust(ctx context.Context, def mergedDocumentSour
 		return nil
 	}
 	return fmt.Errorf("trust: asserted lets every statement this peer sends hold without review, and only an operator outside a run may declare it; set trust to proposed (statements arrive for review), or ask an operator")
+}
+
+// requireOperatorForDefaultBranch refuses a definition that lets its bindings
+// push to the repository's default branch unless the operator authors it from
+// the operator plane (RFC IC ruling Q3: when the operator allows it for the
+// source).
+func requireOperatorForDefaultBranch(ctx context.Context, def mergedDocumentSourceDef) error {
+	if !def.Config.AllowDefaultBranch || tools.IsOperatorPlane(ctx) {
+		return nil
+	}
+	return fmt.Errorf("config.allow_default_branch lets every binding of this source push to the repository's default branch, and only an operator outside a run may declare it; leave it unset (a binding then pushes to any other branch), or ask an operator")
 }
 
 // DocumentSourceDefBodyValidator returns the check a snapshot restore runs
@@ -583,6 +612,21 @@ func DocumentSourceDefBodyValidator(cfg *config.Config) func(json.RawMessage) er
 //
 // Runs on create AND fork.
 func validateDocumentSourceDef(cfg *config.Config, def mergedDocumentSourceDef, operatorBaseURL string) error {
+	if err := config.ValidateDocumentSourceKind(def.Kind); err != nil {
+		return err
+	}
+	// A git source (RFC IC 3.5) is a repository: its host is checked against
+	// the operator's git host lists at each sync, not the HTTP peer allowlist,
+	// and its credential is a $cred: or $ghapp: reference.
+	if def.Kind == config.DocumentSourceKindGit {
+		if err := config.ValidateGitDocumentSource(def.toConfig()); err != nil {
+			return err
+		}
+		return requirePublicIPLiteral("config.base_url", def.Config.BaseURL)
+	}
+	if def.Config.AllowDefaultBranch {
+		return fmt.Errorf("config.allow_default_branch is for a git source")
+	}
 	// base_url is required and dialed. Unlike MemoryBackend's optional
 	// inprocess base_url, a document source has no meaning without a peer.
 	if def.Config.BaseURL == "" {
@@ -618,9 +662,6 @@ func validateDocumentSourceDef(cfg *config.Config, def mergedDocumentSourceDef, 
 		}
 	default:
 		return fmt.Errorf("tenancy_strategy.kind %q must be \"\" or key_per_tenant", def.TenancyStrategy.Kind)
-	}
-	if err := config.ValidateDocumentSourceKind(def.Kind); err != nil {
-		return err
 	}
 	if !config.ValidDocumentSourceTrust(def.Trust) {
 		return fmt.Errorf("trust %q must be proposed (the default) or asserted", def.Trust)
@@ -672,6 +713,8 @@ type mergedDocumentSourceConfig struct {
 	BaseURL    string `json:"base_url,omitempty"`
 	APIVersion string `json:"api_version,omitempty"`
 	APIKeyEnv  string `json:"api_key_env,omitempty"`
+	// AllowDefaultBranch mirrors config.DocumentSourceConfig.AllowDefaultBranch.
+	AllowDefaultBranch bool `json:"allow_default_branch,omitempty"`
 }
 
 // mergedDocumentSourceTenancy mirrors config.DocumentSourceTenancy.
@@ -693,6 +736,9 @@ func (d *mergedDocumentSourceDef) applyOverlay(ov mergedDocumentSourceDef) {
 	if ov.Config.APIKeyEnv != "" {
 		d.Config.APIKeyEnv = ov.Config.APIKeyEnv
 	}
+	if ov.Config.AllowDefaultBranch {
+		d.Config.AllowDefaultBranch = true
+	}
 	if ov.TenancyStrategy.Kind != "" {
 		d.TenancyStrategy.Kind = ov.TenancyStrategy.Kind
 	}
@@ -711,11 +757,26 @@ func staticToMergedDocumentSourceDef(m config.DocumentSource) mergedDocumentSour
 			BaseURL:    m.Config.BaseURL,
 			APIVersion: m.Config.APIVersion,
 			APIKeyEnv:  m.Config.APIKeyEnv,
+
+			AllowDefaultBranch: m.Config.AllowDefaultBranch,
 		},
 		TenancyStrategy: mergedDocumentSourceTenancy{
 			Kind:       m.TenancyStrategy.Kind,
 			EnvPattern: m.TenancyStrategy.EnvPattern,
 		},
 		Trust: m.Trust,
+	}
+}
+
+// toConfig is the definition as the runtime reads it.
+func (d mergedDocumentSourceDef) toConfig() config.DocumentSource {
+	return config.DocumentSource{
+		Kind: d.Kind,
+		Config: config.DocumentSourceConfig{
+			BaseURL: d.Config.BaseURL, APIVersion: d.Config.APIVersion, APIKeyEnv: d.Config.APIKeyEnv,
+			AllowDefaultBranch: d.Config.AllowDefaultBranch,
+		},
+		TenancyStrategy: config.DocumentSourceTenancy{Kind: d.TenancyStrategy.Kind, EnvPattern: d.TenancyStrategy.EnvPattern},
+		Trust:           d.Trust,
 	}
 }
