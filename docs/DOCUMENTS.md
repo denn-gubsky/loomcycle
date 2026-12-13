@@ -1301,6 +1301,13 @@ keys the resolution's first point `resolution/point-1`, the approved act's chapt
 
 A read of a release asks the access-control question a read of each document it holds asks, at the Path names the release recorded; a redacted document, which keeps no name, is asked about on the bare scope. A release the caller may not read in full is answered as missing by every read, as `get_release` answers it, rather than shown with documents left out. Outside the release the live rules apply: a relation leaving it is shown only when its far end still exists in a document the caller may read now, and a live document the caller may not read is not on a diff's `current` side (it shows as removed, its new name never shown). A redacted document or chunk reads `[erased]` in every read, and a diff reports it as `erased` without comparing it.
 
+**Copying from a release (RFC IB).** `copy_documents` with `from_release: <id>` writes live documents from what a release recorded rather than from the live set: the fork from a mark. Each copy gets new ids, the recorded bodies, fields, tags, layout, images and the Path names the release recorded (rewritten by `path_map`), and the statements between the copied documents come along with their evidence. `to_scope`, `path_map`, the dry run by default, the 500-document bound and every `copy_documents` refusal apply. The set is the whole release; `document_ids` narrows it to ids the release holds, and `under_path` is refused. The release must be one the caller may read in full, as for a read. History and annotations are not carried: each chunk starts at revision 1 with its recorded body, and the scheduled walk writes the fork's annotations anew. The root's `fields.copied_from` records `{scope, document_id, release_id}`. A document the release holds redacted is refused as `erased` and nothing of it is written, so `[erased]` never becomes live content; a relation to it, or one whose evidence was erased, is left behind under `dangling`. A release records no fact metadata, so `is_subject` and `holds_facts` are asked of the live scope by the recorded chunk ids.
+
+```json
+{"op": "copy_documents", "scope": "tenant", "to_scope": "tenant", "from_release": "5f0c2a9e4b7d41c88e3a1f6b2d9c0e17",
+ "path_map": {"/projects/alpha": "/projects/alpha-fork"}, "dry_run": false}
+```
+
 ### Facts and documents
 
 A fact (a chunk with fact metadata, written by `upsert_chunk`) and the documents it was taken from are joined by statements, so a fact can be checked against its passage and a passage can show what was learned from it.

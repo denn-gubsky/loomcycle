@@ -38,6 +38,34 @@ It writes nothing. Run it first.
   `{"/loomcycle": "/kb/loomcycle"}`. The longest matching prefix wins; a name
   no prefix matches keeps its path.
 - `dry_run` — `true` (default) reports without writing; `false` copies.
+- `from_release` — copy the documents as this release (its id, from
+  `list_releases`) recorded them, not the live ones. See below.
+
+## From a release
+
+With `from_release`, the copies are written from what the release recorded: the
+bodies, fields, tags, layout, images and Path names as they were when it was
+taken, and the statements between the copied documents. It is the fork from a
+mark: a document deleted since is copied too, and an edit made since is not.
+`to_scope`, `path_map`, `dry_run`, the 500-document bound and every refusal
+work as above, with these differences:
+- The set is the whole release. `document_ids` narrows it to ids the release
+  holds; an id it does not hold is refused as `not_found`. `under_path` and
+  `under_paths` are refused.
+- The release must be one the caller may read in full, as for
+  `release_snapshot`; otherwise the answer is `no such release`.
+- History is not carried: each chunk starts at revision 1, its body as
+  recorded. Annotations and derived search units are not carried either.
+- The root's `copied_from` adds `release_id`.
+- `erased` — a document the release holds redacted (by a subject erasure or
+  `purge_releases`) is refused, and nothing of it is written. A relation to it
+  is left behind under `dangling`, as is one whose evidence was erased
+  (`outside: erased`).
+- `is_subject` and `holds_facts` are asked of the live scope, since a release
+  does not record fact metadata: a document whose chunks still carry it is
+  refused.
+
+The answer adds `from_release: {id, name, created_at}`.
 
 ## Returns
 
@@ -112,4 +140,12 @@ Copy them, under a new folder:
 ```json
 {"op": "copy_documents", "scope": "user", "to_scope": "tenant", "under_path": "/loomcycle",
  "path_map": {"/loomcycle": "/kb/loomcycle"}, "dry_run": false}
+```
+
+Start a fork of a project from its release "approved", in the same scope:
+
+```json
+{"op": "copy_documents", "scope": "tenant", "to_scope": "tenant",
+ "from_release": "5f0c2a9e4b7d41c88e3a1f6b2d9c0e17",
+ "path_map": {"/projects/alpha": "/projects/alpha-fork"}, "dry_run": false}
 ```
