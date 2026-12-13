@@ -182,18 +182,20 @@ func (e *Engine) PutInline(ctx context.Context, id Identity, plaintext string, e
 	return m, nil
 }
 
-// ErrPlacementConflict refuses a placement over a credential the user wrote
-// themselves, or that another operator placed; and a placer's delete of a
-// credential it did not place. Nothing is changed.
-var ErrPlacementConflict = errors.New("credential: conflict: the user's credential of this name was not placed by you")
+// ErrPlacementConflict refuses a placement over a credential the scope's
+// owner (the user or the agent) wrote itself, or that another operator
+// placed; and a placer's delete of a credential the owner wrote. Nothing is
+// changed.
+var ErrPlacementConflict = errors.New("credential: conflict: the credential of this name in that scope was not placed by you")
 
 // ErrPlacementNeedsURLs refuses a placement with no allowed_urls: a
 // credential placed for someone else always names where it may go.
-var ErrPlacementNeedsURLs = errors.New("credential: a credential placed for a user needs allowed_urls")
+var ErrPlacementNeedsURLs = errors.New("credential: a placed credential needs allowed_urls")
 
 // PlaceInline is PutInline for a credential an operator places in a user's
-// scope (RFC ID part B). placedBy names the placer and is stored with the
-// row. It never silently overwrites: a row of that name the user wrote, or
+// or an agent's scope (RFC ID part B). placedBy names the placer and is
+// stored with the row. It never silently overwrites: a row of that name the
+// owner wrote, or
 // another placer placed, is refused with ErrPlacementConflict, checked under
 // the same lock as the write. allowedURLs is required (ErrPlacementNeedsURLs).
 func (e *Engine) PlaceInline(ctx context.Context, id Identity, plaintext string, expiresAt *time.Time, allowedURLs *[]string, username *string, placedBy string) (Meta, error) {
