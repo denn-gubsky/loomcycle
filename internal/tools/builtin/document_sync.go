@@ -152,8 +152,11 @@ func (d *Document) syncDocument(ctx context.Context, key sqlmem.ScopeKey, mscope
 	default:
 		res, err = d.syncPull(ctx, key, mscope, b)
 	}
+	// The sync stands whether or not its record is written. The error is not
+	// logged: a store error can quote the statement's bound values, and the
+	// binding's row is caller-supplied text.
 	if rerr := d.recordSync(ctx, key, mscope, b.binding, err == nil && !res.IsError); rerr != nil {
-		slog.WarnContext(ctx, "document sync: record the sync on its binding", "document_id", b.localDocID, "err", rerr)
+		slog.WarnContext(ctx, "document sync: the sync ran but its binding could not record it", "document_id", b.localDocID)
 	}
 	return res, err
 }

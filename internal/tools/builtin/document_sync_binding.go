@@ -487,7 +487,7 @@ func (d *Document) listBindings(ctx context.Context, key sqlmem.ScopeKey, in doc
 			return errFrom("list_bindings: "+err.Error(), err), nil
 		}
 	}
-	out := make([]any, 0, min(len(rows), limit))
+	out := []any{} // grown by append: limit is the caller's, the rows the scope's
 	truncated := false
 	for _, b := range rows {
 		if under != "" && !namedUnder(names[b.DocumentID], under) {
