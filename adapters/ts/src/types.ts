@@ -9096,6 +9096,9 @@ export interface CredentialMeta {
   /** The user name sent with the value where a destination takes one (HTTP
    *  basic auth for a git source). Absent when none is stored. */
   username?: string;
+  /** Who placed this credential for its user or agent (RFC ID part B);
+   *  absent for one its owner wrote. */
+  placed_by?: string;
   /** Present with `expires_at`: true once that time has passed. An expired
    *  credential is kept so it can be seen and rotated, but resolves nowhere. */
   expired?: boolean;
