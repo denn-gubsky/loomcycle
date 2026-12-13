@@ -5721,6 +5721,10 @@ export type DocumentToolInput = {
   /** delete_document: remove at once instead of keeping the document
    *  restorable for the retention window. The operator's, off-run only. */
   purge?: boolean;
+  /** delete_document with `purge: true`: also redact the document from every
+   *  document release of the scope (RFC IB Q9). Without it a purge leaves the
+   *  releases as they are. */
+  purge_releases?: boolean;
   /** take_release: a note kept on the release (at most 4000 characters). */
   note?: string;
   /** move_documents: relations leaving the set refuse the move (`refuse`, the
