@@ -29,7 +29,8 @@ document, use `delete_chunk`; to correct a fact, use `supersede_chunk`.
 root too. A `document_id` that matched nothing returns `n_chunks_deleted: 0`.
 With `purge_releases`, also `release_rows_redacted`, `releases_redacted` and
 `release_statements_redacted`. The releases are redacted before the document
-is removed, so if that fails nothing is deleted and the call can be repeated.
+is removed, so if that fails the document is kept; the same call again redacts
+what is left and deletes it.
 
 Deleting a **subject** (a document whose root chunk carries a `natural_key`)
 publishes `removed` on the scope's `memory/subjects` channel, with the key, so

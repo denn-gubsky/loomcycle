@@ -3439,14 +3439,14 @@ func (d *Document) deleteDocument(ctx context.Context, key sqlmem.ScopeKey, msco
 	if refused != nil {
 		return *refused, nil
 	}
-	// The releases first (RFC IB Q9): redacting keys on the document id alone, so a
-	// redaction that fails leaves the document to delete again, and the retry finds
-	// what is left.
+	// The releases first (RFC IB Q9): redaction finds the rows by the document id
+	// alone, so one that fails part-way keeps the document, and the same call again
+	// redacts what is left and then deletes it.
 	var redacted *DocumentReleaseErasure
 	if in.PurgeReleases {
 		r, err := d.redactDocumentReleases(ctx, key, []string{docID}, false)
 		if err != nil {
-			return errFrom("delete_document: redact the document's releases: "+err.Error()+"; nothing was deleted", err), nil
+			return errFrom("delete_document: redact the document's releases: "+err.Error()+"; the document was not deleted, call again to finish", err), nil
 		}
 		redacted = &r
 	}
