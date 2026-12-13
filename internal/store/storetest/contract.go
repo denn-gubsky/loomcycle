@@ -555,7 +555,6 @@ func Run(t *testing.T, factory Factory) {
 		{"ClientDefNameBelongsToOneTenant", testClientDefNameBelongsToOneTenant},
 		{"ClientDefRetireTakesEveryVersionOutOfForce", testClientDefRetireTakesEveryVersionOutOfForce},
 		{"ClientDefConcurrentCreatesHaveOneOwner", testClientDefConcurrentCreatesHaveOneOwner},
-		{"ClientSecretRotationKeepsTheOldSecretOnlyForTheOverlap", testClientSecretRotationKeepsTheOldSecretOnlyForTheOverlap},
 		{"UserStatusPendingIsStored", testUserStatusPendingIsStored},
 		{"UserIdentityTakenLoginAndSecondIdentityAtGateConflict", testUserIdentityTakenLoginAndSecondIdentityAtGateConflict},
 		{"UserIdentityRenameToTakenNameConflictsAndKeepsOldName", testUserIdentityRenameToTakenNameConflictsAndKeepsOldName},
@@ -801,7 +800,7 @@ func Run(t *testing.T, factory Factory) {
 	// pool of its own and Postgres refuses past max_connections (100 by
 	// default), whatever -parallel a machine with many cores picks.
 	sem := make(chan struct{}, contractParallelism)
-	for _, tc := range append(append(append(append(append(append(append(append(tests, channelSubscriberTests()...), agentDefRetireOthersTests()...), batchReadTests()...), gateSignInTests()...), functionKeyUsageTests()...), memoryPreviousTests()...), channelWebhookTests()...), credentialPlacedTests()...) {
+	for _, tc := range append(append(append(append(append(append(append(append(append(tests, channelSubscriberTests()...), agentDefRetireOthersTests()...), batchReadTests()...), gateSignInTests()...), functionKeyUsageTests()...), memoryPreviousTests()...), channelWebhookTests()...), credentialPlacedTests()...), clientSecretTests()...) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			sem <- struct{}{}

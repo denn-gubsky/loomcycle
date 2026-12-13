@@ -165,3 +165,17 @@ func testClientSecretRotationKeepsTheOldSecretOnlyForTheOverlap(t *testing.T, s 
 		t.Fatalf("another client: %+v", live)
 	}
 }
+
+// clientSecretTests are the RFC ID part C cases, appended to Run's table
+// (kept out of it so Run stays within its length allowance).
+func clientSecretTests() []struct {
+	name string
+	fn   func(*testing.T, store.Store)
+} {
+	return []struct {
+		name string
+		fn   func(*testing.T, store.Store)
+	}{
+		{"ClientSecretRotationKeepsTheOldSecretOnlyForTheOverlap", testClientSecretRotationKeepsTheOldSecretOnlyForTheOverlap},
+	}
+}
