@@ -6634,22 +6634,50 @@ type treeChunk struct {
 // (RFC BS Phase 2b). export_md and the renderer (RFC GR) both read a document
 // through it, so the two cannot drift on what a document holds.
 func (d *Document) walkChunkTree(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, rows []chunkRow, byParent map[string][]chunkRow, depth int, expand bool, visit func(c treeChunk) error) error {
-	// An export that renders headings with silently-empty bodies is
-	// indistinguishable from a document that genuinely has none — precisely the
-	// failure mode that let the v1.33.0 tenant regression pass for a full
-	// table-of-contents export. Abort the walk on the first fault instead.
-	var walkErr error
+	return walkChunkTreeFrom(d.liveTreeSource(ctx, key, mscope), rows, byParent, depth, expand, visit)
+}
+
+// chunkTreeSource is what a tree walk reads of each chunk: its body, an image
+// chunk's picture, and its embeds expanded as a clean export shows them. The live
+// scope is one source; a document release (document_release_read.go) is another,
+// so export_md renders both through the same walk.
+type chunkTreeSource struct {
+	body   func(id string) (chunkBody, error)
+	asset  func(id string) (mediaType string, data []byte, ok bool)
+	expand func(body, chunkID string) string
+}
+
+// liveTreeSource reads the scope's own chunks.
+func (d *Document) liveTreeSource(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope) chunkTreeSource {
 	// An embed's target is asked on its own, by the reverse index: a render
 	// reads a few documents' names, never the whole tree (the section renderer
 	// builds one of these per section).
 	acl := d.newDocACL(ctx, key)
 	acl.useIndex()
+	return chunkTreeSource{
+		body:  func(id string) (chunkBody, error) { return d.readBody(ctx, mscope, key, id) },
+		asset: func(id string) (string, []byte, bool) { return d.readAssetRow(ctx, key, id) },
+		expand: func(body, chunkID string) string {
+			// The chain seeds with THIS chunk's id so a chunk embedding itself
+			// is caught as a cycle.
+			return d.expandTransclusions(ctx, key, mscope, acl, body, []string{chunkID}, 0)
+		},
+	}
+}
+
+// walkChunkTreeFrom is walkChunkTree over any source.
+func walkChunkTreeFrom(src chunkTreeSource, rows []chunkRow, byParent map[string][]chunkRow, depth int, expand bool, visit func(c treeChunk) error) error {
+	// An export that renders headings with silently-empty bodies is
+	// indistinguishable from a document that genuinely has none — precisely the
+	// failure mode that let the v1.33.0 tenant regression pass for a full
+	// table-of-contents export. Abort the walk on the first fault instead.
+	var walkErr error
 	var walk func(row chunkRow, depth int)
 	walk = func(row chunkRow, depth int) {
 		if walkErr != nil {
 			return
 		}
-		cb, rerr := d.readBody(ctx, mscope, key, row.ID)
+		cb, rerr := src.body(row.ID)
 		if rerr != nil {
 			walkErr = rerr
 			return
@@ -6657,12 +6685,10 @@ func (d *Document) walkChunkTree(ctx context.Context, key sqlmem.ScopeKey, mscop
 		c := treeChunk{row: row, depth: depth, body: cb}
 		switch {
 		case row.Type == "image":
-			c.assetMT, c.asset, c.hasAsset = d.readAssetRow(ctx, key, row.ID)
+			c.assetMT, c.asset, c.hasAsset = src.asset(row.ID)
 		case row.Type == "mermaid":
 		case expand && cb.Body != "":
-			// The chain seeds with THIS chunk's id so a chunk embedding itself
-			// is caught as a cycle.
-			c.body.Body = d.expandTransclusions(ctx, key, mscope, acl, cb.Body, []string{row.ID}, 0)
+			c.body.Body = src.expand(cb.Body, row.ID)
 		}
 		if walkErr = visit(c); walkErr != nil {
 			return
@@ -6683,11 +6709,16 @@ func (d *Document) walkChunkTree(ctx context.Context, key sqlmem.ScopeKey, mscop
 // depth of rows themselves, so a subtree keeps the heading levels it has in the
 // whole document.
 func (d *Document) renderChunkTree(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, b *strings.Builder, rows []chunkRow, byParent map[string][]chunkRow, depth int, includeMeta bool) error {
+	return renderChunkTreeFrom(d.liveTreeSource(ctx, key, mscope), b, rows, byParent, depth, includeMeta)
+}
+
+// renderChunkTreeFrom is renderChunkTree over any source.
+func renderChunkTreeFrom(src chunkTreeSource, b *strings.Builder, rows []chunkRow, byParent map[string][]chunkRow, depth int, includeMeta bool) error {
 	// RFC BS Phase 2b — expand `![[…]]` embeds ONLY in clean mode. In
 	// metadata/round-trip mode the body stays verbatim, or an
 	// export(include_metadata=true)→import_md would bake the expanded copy in
 	// and lose the embed.
-	return d.walkChunkTree(ctx, key, mscope, rows, byParent, depth, !includeMeta, func(c treeChunk) error {
+	return walkChunkTreeFrom(src, rows, byParent, depth, !includeMeta, func(c treeChunk) error {
 		row, cb := c.row, c.body
 		level := c.depth + 1
 		if level > 6 {
