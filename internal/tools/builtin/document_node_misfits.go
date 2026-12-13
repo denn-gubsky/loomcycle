@@ -162,7 +162,7 @@ func (d *Document) NodeMisfits(ctx context.Context, key sqlmem.ScopeKey, read On
 		return ans, nil
 	}
 	found, skipped, issues := p.misfits()
-	ans.MembersSkipped, ans.Issues = len(skipped), issues
+	ans.MembersSkipped, ans.Issues = len(skipped), append(p.lensIssues(read, scheme), issues...)
 	names := map[string]string{}
 	for _, n := range p.nodes {
 		if n.Kind == nodeKindConcept {
@@ -237,12 +237,16 @@ func (p *nodeStatsPlan) misfits() (out []nodestats.Misfit, skipped []string, iss
 	groups := map[string][]nodestats.Node{}
 	var order []string
 	for _, n := range p.nodes {
-		if n.Kind != nodeKindConcept {
+		// A scheme in an unavailable lens is left out whole (lensIssues says so):
+		// its concepts are never compared raw.
+		lens := p.nodeLens(n)
+		if n.Kind != nodeKindConcept || !lens.usable() {
 			continue
 		}
 		node := nodestats.Node{ID: n.ID}
 		for _, id := range n.members {
-			v, ok := p.vecs[id]
+			// In the scheme's lens (RFC HU P4): siblings share it.
+			v, ok := lens.vector(id, p.vecs)
 			if !ok {
 				continue
 			}
