@@ -10925,8 +10925,15 @@ export interface OAuthTokenResponse {
   /** Seconds the access token lives. */
   expires_in: number;
   /** Single use: each refresh returns a new one and spends the old one.
-   *  Presenting a spent one ends the whole sign-in. */
+   *  Presenting a spent one ends the whole sign-in. Absent only from an
+   *  OpenID Connect sign-in that did not ask for `offline_access`. */
   refresh_token: string;
+  /** An OpenID Connect client's sign-in (RFC ID part C): the ES256 id_token,
+   *  to verify against the server's JWKS. `access_token` is then good only
+   *  for the userinfo endpoint, never the loomcycle API. */
+  id_token?: string;
+  /** An OpenID Connect sign-in's granted scope. */
+  scope?: string;
 }
 
 /** A token answer with the moment the access token expires — what a caller
@@ -10951,6 +10958,13 @@ export interface BeginAuthorizeOptions {
    *  allows. With no session visible, the server starts that gate's login
    *  instead of showing its login page; any other value is ignored. */
   gate?: string;
+  /** For a client registered `oidc: true` (RFC ID part C): the OpenID
+   *  Connect scope, which must include `openid` (`profile`, `email`,
+   *  `offline_access` optional); a plain client's is ignored. */
+  scope?: string;
+  /** For an OpenID Connect client: the value the id_token's `nonce` claim
+   *  must carry back. At most 512 printable ASCII characters. */
+  nonce?: string;
 }
 
 /** What `LoomcycleOAuth.beginAuthorize` returns. Persist `verifier` and
@@ -11048,6 +11062,15 @@ export interface AppClientConfig {
   /** The sign-in gates the app accepts, and the gates an authorize `gate`
    *  hint may start. Omit for every gate; an empty list is refused. */
   allowed_gates?: string[];
+  /** OpenID Connect (RFC ID part C): the app's sign-ins get an `id_token`
+   *  and an access token good only for userinfo, never a loomcycle API
+   *  token, and a refresh token only with `offline_access`. */
+  oidc?: boolean;
+  /** With `oidc`: the person's groups in the `groups` claim. */
+  oidc_groups?: boolean;
+  /** With `oidc`: the gates whose verified address may fill `email`. Omit
+   *  for every gate; an empty list is refused. */
+  oidc_email_gates?: string[];
 }
 
 /** A method an egress route may allow (RFC GW P4). */
@@ -11205,6 +11228,11 @@ export interface ConfigAppClient {
   allowed_origins: string[];
   /** Present only when the config lists gates; absent is every gate. */
   allowed_gates?: string[];
+  /** Present (true) only on an OpenID Connect client, with `oidc_groups`;
+   *  `oidc_email_gates` only when the config lists them. */
+  oidc?: true;
+  oidc_groups?: boolean;
+  oidc_email_gates?: string[];
   access_token_ttl: string;
   refresh_idle: string;
   refresh_absolute: string;

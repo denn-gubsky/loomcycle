@@ -351,8 +351,12 @@ func (s *Server) provision(ctx context.Context, g config.AuthGate, a authgate.As
 			return out, err
 		}
 	}
-	if err := s.store.UserIdentityTouchLogin(ctx, g.Name, a.Issuer, ext, now); err != nil {
-		slog.Warn("auth gate: recording the login time failed", "gate", g.Name, "err", err)
+	// The address is replaced with what the gate asserts at this login, so
+	// one the provider dropped or no longer verifies stops being asserted
+	// (the OIDC email claim, a commit's author). A failure stops the login:
+	// going on would keep asserting the old address.
+	if err := s.store.UserIdentityRecordLogin(ctx, g.Name, a.Issuer, ext, a.Email, a.EmailVerified, now); err != nil {
+		return out, fmt.Errorf("recording the login: %w", err)
 	}
 	out.Pending = user.Status == store.UserStatusPending
 	return out, nil

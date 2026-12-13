@@ -350,6 +350,16 @@ func oauthSection() schemaPlan {
 			created_by  TEXT    NOT NULL DEFAULT ''
 		)`,
 		`CREATE INDEX IF NOT EXISTS client_secrets_by_client ON client_secrets(client_id)`,
+		// RFC ID part C id_token signing keys. Mirrors postgres migration
+		// 0169 (see 0169_oidc_provider.up.sql for the design).
+		`CREATE TABLE IF NOT EXISTS oidc_signing_keys (
+			kid            TEXT    PRIMARY KEY,
+			public_jwk     TEXT    NOT NULL,
+			private_sealed TEXT    NOT NULL,
+			created_at     INTEGER NOT NULL,
+			active_at      INTEGER NOT NULL,
+			generation     INTEGER NOT NULL UNIQUE
+		)`,
 		// RFC FA P6 passkeys, WebAuthn ceremonies and SCIM resources.
 		// Mirrors postgres migration 0126 (see 0126_passkeys_scim.up.sql
 		// for the design).

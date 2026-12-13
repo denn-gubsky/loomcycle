@@ -107,6 +107,12 @@ func (s *Server) checkLinkApp(w http.ResponseWriter, ctx context.Context, id, te
 func (s *Server) oauthPublicRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /.well-known/oauth-authorization-server", recoveryMiddleware(http.HandlerFunc(s.handleOAuthMetadata)))
 	mux.Handle("GET /v1/_oauth/clients/{id}/logo", recoveryMiddleware(http.HandlerFunc(s.handleOAuthClientLogo)))
+	// RFC ID part C: OpenID Connect for clients declared oidc: true. The
+	// discovery document and the JWKS are public; userinfo is authenticated
+	// by the OIDC access token itself, never a loomcycle bearer.
+	mux.Handle("GET /.well-known/openid-configuration", recoveryMiddleware(http.HandlerFunc(s.handleOIDCDiscovery)))
+	mux.Handle("GET /v1/_oauth/jwks", recoveryMiddleware(http.HandlerFunc(s.handleOIDCJWKS)))
+	mux.Handle("GET /v1/_oauth/userinfo", recoveryMiddleware(http.HandlerFunc(s.handleOIDCUserinfo)))
 }
 
 // handleOAuthClientLogo serves GET /v1/_oauth/clients/{id}/logo: a config

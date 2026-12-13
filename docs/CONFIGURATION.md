@@ -2642,7 +2642,7 @@ In strict mode a hand-minted **per-user** token (a minted token, frozen or inher
 
 ### App sign-in — `auth.clients` and ClientDef (RFC FL)
 
-**Why loomcycle signs its apps in, and not each app.** An app such as loomboard (web, Chrome extension, desktop) should not ask a person to paste a token, nor carry its own copy of every gate and its secrets. loomcycle is an **OAuth 2.0 authorization server for its own registered apps**: the app sends the person to loomcycle's sign-in page, which offers exactly the gates configured above, and gets back a short-lived token for that same user in that same tenant. The app never sees a password, a provider secret or the gate configuration, and every call it makes is authorized as the user is anywhere else (`access_mode`, groups, ACL bindings, `pending`/`disabled`). It is not an OpenID Connect provider (no `id_token`) and has no consent screen: only clients the operator registered exist.
+**Why loomcycle signs its apps in, and not each app.** An app such as loomboard (web, Chrome extension, desktop) should not ask a person to paste a token, nor carry its own copy of every gate and its secrets. loomcycle is an **OAuth 2.0 authorization server for its own registered apps**: the app sends the person to loomcycle's sign-in page, which offers exactly the gates configured above, and gets back a short-lived token for that same user in that same tenant. The app never sees a password, a provider secret or the gate configuration, and every call it makes is authorized as the user is anywhere else (`access_mode`, groups, ACL bindings, `pending`/`disabled`). For a client registered `oidc: true` it is also an OpenID Connect provider (see **OpenID Connect clients** below), and it has no consent screen: only clients the operator registered exist.
 
 ```yaml
 auth:
@@ -2734,9 +2734,34 @@ auth:
 
 **The token never exceeds the user**: it is an ordinary gate-issued user token (scopes from the user's `access_mode`, named `u-app-<client>`, tagged with the gate that signed the person in), capped by the signing-in session's own scopes and restrictions and by the client's `restrictions`. The tenant is the session's, never the request's. It stands only while its client does: removing a client from the config or retiring its ClientDef stops its tokens on their next use.
 
+**OpenID Connect clients** (RFC ID part C). An app that signs people in to itself with OpenID Connect — a self-hosted forge, say — is registered with `oidc: true`, public or confidential:
+
+```yaml
+auth:
+  clients:
+    forge:
+      kind: confidential
+      secret_env: LOOMCYCLE_FORGE_CLIENT_SECRET
+      redirect_uris: [https://forge.example.com/user/oauth2/loomcycle/callback]
+      oidc: true
+      oidc_groups: true                  # optional: the person's groups in the groups claim
+      oidc_email_gates: [entra, google]  # optional: whose verified address may fill email (absent = every gate)
+```
+
+- **It needs** `LOOMCYCLE_PUBLIC_URL` (the issuer) and `LOOMCYCLE_SECRET_KEY` (the signing keys are sealed with it). Without both, `GET /.well-known/openid-configuration` and the JWKS answer 404 `oidc_unavailable`, an OIDC client's authorize goes back to the app as `error=temporarily_unavailable`, and a ClientDef with `oidc: true` is refused.
+- **Discovery** is at `GET /.well-known/openid-configuration`, the keys at `GET /v1/_oauth/jwks`, userinfo at `GET /v1/_oauth/userinfo`. Authorization code only (`response_type=code`), PKCE as for any client of its kind.
+- **The authorize request must ask for `openid`** (else `error=invalid_scope`); `profile`, `email` and `offline_access` are honoured, other values ignored. A `nonce` (at most 512 printable ASCII characters) comes back in the id_token. A gate hint (`&gate=`) is not used for an OIDC request: the person goes through the login page, which keeps the scope and nonce. `prompt` and `max_age` are refused rather than ignored, so a relying party that asks for a fresh sign-in never gets an old session's code: `prompt=none` goes back as `error=login_required`, any other `prompt` value or a `max_age` as `error=invalid_request` (discovery lists `prompt_values_supported: []`, and `auth_time` is not a claim).
+- **The token answer** carries an ES256 `id_token` (`iss`, `aud` = the client id, `sub`, `exp`, `iat`, `nonce`, `loomcycle_tenant`; `name` with `profile`; `email` and `email_verified: true` with `email`; `groups` for an `oidc_groups` client), the granted `scope`, and an `access_token` good **only** for userinfo — never a loomcycle API token, which an OIDC client does not get at all (an API token it held from before it was marked `oidc` stops working too). A refresh token comes only with `offline_access`, and each refresh returns a new id_token.
+- **`sub`** is the tenant and the subject together, `<tenant>:<subject>`, each with every character outside `A-Z a-z 0-9 - . _ ~ @ +` percent-escaped (so `acme:google%3A100`). The same person has the same `sub` at every client, and one subject in two tenants is two people.
+- **`email`** is only ever a verified address: the one most recently used to sign in among the person's verified sign-in identities of the gates `oidc_email_gates` lists (every gate when absent) — the same choice the Git tool makes for a commit author. With none, `email` is left out. Each login through an identity gate replaces the stored address and its verified flag with what the provider asserts then, so an address the provider dropped or stopped verifying is no longer asserted after the person's next login. An empty `oidc_email_gates` is refused, and `oidc_groups`/`oidc_email_gates` without `oidc: true` are refused.
+- **Throttling**: userinfo counts only tokens that fail to verify, per client address (3,000 per 10 minutes), so junk tokens from a shared proxy cannot lock out the relying parties behind it; a verified token is then throttled per client and address as the token endpoint is.
+- **Userinfo** answers the same claims as the id_token while the sign-in still stands: the access token's signature, issuer, audience and expiry are checked, then that the sign-in is not revoked, the client still exists, is still OIDC and serves the tenant, the gate is still allowed and the user active; otherwise `401` with `WWW-Authenticate: Bearer error="invalid_token"`. Revoking the access token (or the refresh token) at `/v1/_oauth/revoke` ends the sign-in.
+- **A sign-in keeps its kind**: a code or a refresh token issued while the client was OIDC is refused once it is not (and the reverse), `invalid_grant`, audited `oauth_token_refused` with reason `client_kind`.
+- **Signing keys** are generated by loomcycle, one deployment-wide P-256 key at a time, private half sealed in the store. A key signs for 30 days; its successor is published in the JWKS 24 hours before it starts signing, and the old key stays published 7 days after it stops, so a relying party that caches the JWKS (served with `max-age=300`) never meets an unknown `kid`. Replicas rotating at once mint one key between them. A key sealed under a `LOOMCYCLE_SECRET_KEY` the server no longer has is replaced at the next signature once it is an hour old, rather than at its next rotation. Signing keys are never carried in snapshots: a restored one would let the target sign tokens relying parties trust as the source's.
+
 **Metadata** (RFC 8414) is published at `GET /.well-known/oauth-authorization-server` with `issuer` = `LOOMCYCLE_PUBLIC_URL` (404 until that is set). The endpoints are throttled per client and client address. Audit actions: `oauth_code_issued`, `oauth_token_issued`, `oauth_code_reuse`, `oauth_refresh_reuse`, `oauth_client_mismatch`, `oauth_revoked`, `oauth_refused`, `oauth_token_refused`. A replayed code or refresh token, or a refresh token presented by another client, ends its sign-in and is recorded once, on the first replay even when the sign-in had already ended for another reason; replaying the same stale token again is recorded as `oauth_code_reuse_repeat` or `oauth_refresh_reuse_repeat`, and an app revoking a sign-in that had already ended as `oauth_revoke_repeat` — queued observations.
 
-**Runtime clients (ClientDef).** A client can also be registered at runtime, with the same fields under `client`, through `POST /v1/_clientdef` (`op`: `create`, `update`, `get`, `list`, `retire`, `verify`; `GET /v1/_clientdef/names`), the MCP `clientdef` tool and the gRPC `ClientDef` RPC:
+**Runtime clients (ClientDef).** A client can also be registered at runtime, with the same fields under `client`, through `POST /v1/_clientdef` (`op`: `create`, `update`, `get`, `list`, `retire`, `verify`, `rotate_secret`; `GET /v1/_clientdef/names`), the MCP `clientdef` tool and the gRPC `ClientDef` RPC:
 
 ```json
 {"op": "create", "name": "acme-board", "description": "Acme's board",
