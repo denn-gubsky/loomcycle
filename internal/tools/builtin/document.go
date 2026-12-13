@@ -172,6 +172,12 @@ type Document struct {
 	// an incomplete release is never listed. Nil in production.
 	afterReleaseBatch func() error
 
+	// afterReleaseRedactWrites, when set, runs once a release redaction has committed
+	// its recorded rows and statements, before it flags the releases and removes the
+	// content nothing uses; an error stops it there. A test cuts a redaction off with
+	// it to prove a re-run finishes what it left. Nil in production.
+	afterReleaseRedactWrites func() error
+
 	// onNodeStatsPlan, when set, runs each time a node statistics plan is built,
 	// with whether it is a series read's light plan. A test counts them to prove a
 	// with_summary call builds at most one, and a light one when that is enough.

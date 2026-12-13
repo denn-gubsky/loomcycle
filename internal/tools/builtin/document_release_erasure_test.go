@@ -201,3 +201,31 @@ func TestDocumentRelease_UserScopeReleasesGoWithTheErasedUsersScope(t *testing.T
 		t.Errorf("the user's scope, and its releases, are still there: %v %v", ok, err)
 	}
 }
+
+// TestDocumentReleaseErasure_ReRunFinishesARedactionCutOffAfterItsWrites: a redaction
+// that committed its rows and statements and then failed (a lost lease, a store fault)
+// left the releases unflagged and the subject's body rows in the scope; a re-run finds
+// no row or statement left to rewrite and must still flag the releases and remove the
+// bodies nothing uses.
+func TestDocumentReleaseErasure_ReRunFinishesARedactionCutOffAfterItsWrites(t *testing.T) {
+	statementsBothTiers(t, func(t *testing.T, d *Document, base context.Context) {
+		ctx := releaseAllScopes(base)
+		s := seedReleaseErasure(t, d, ctx, "tenant")
+		key := scopeKeyOf(t, d, ctx, "tenant")
+		bound := []SubjectBinding{{DocumentID: s.subject}}
+		d.afterReleaseRedactWrites = func() error { return fmt.Errorf("store fault") }
+		if _, err := d.EraseSubjectsFromDocumentReleases(ctx, bound, false); err == nil {
+			t.Fatal("the cut-off redaction reported success")
+		}
+		d.afterReleaseRedactWrites = nil
+		if _, err := d.EraseSubjectsFromDocumentReleases(ctx, bound, false); err != nil {
+			t.Fatalf("re-run: %v", err)
+		}
+		if n := countIn(t, d, ctx, key, `SELECT count(*) FROM document_release_bodies WHERE body LIKE '%Jane Roe%'`); n != 0 {
+			t.Errorf("after the re-run %d body row(s) still hold the subject's text", n)
+		}
+		if n := countIn(t, d, ctx, key, `SELECT count(*) FROM document_releases WHERE redacted = 1`); n != 2 {
+			t.Errorf("after the re-run %d of 2 releases are flagged redacted", n)
+		}
+	})
+}

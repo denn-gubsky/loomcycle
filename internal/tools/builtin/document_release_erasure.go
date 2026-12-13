@@ -165,7 +165,14 @@ type pendingReleaseEdge struct {
 
 // redactDocumentReleases redacts, in every release of the scope, the rows of docIDs and
 // the statement text tied to their chunks (see the file comment); with dryRun it counts
-// and writes nothing. Run again, it finds nothing left.
+// and writes nothing. Run again, it finds nothing left to rewrite and counts nothing.
+//
+// A RE-RUN FINISHES A CUT-OFF ONE. The rows and statements are written in batches,
+// each its own transaction, so a redaction can stop after them and before the releases
+// are flagged and the content nothing uses is removed (a lost lease, a store fault).
+// That second half therefore never depends on there being anything left to rewrite: a
+// live run flags every release holding a mark for these documents, already written or
+// not, and always removes the unused bodies and images, which are the subject's text.
 func (d *Document) redactDocumentReleases(ctx context.Context, key sqlmem.ScopeKey, docIDs []string, dryRun bool) (DocumentReleaseErasure, error) {
 	var out DocumentReleaseErasure
 	if len(docIDs) == 0 {
@@ -185,11 +192,14 @@ func (d *Document) redactDocumentReleases(ctx context.Context, key sqlmem.ScopeK
 		}
 		defer held.unlock()
 	}
-	rows, erased, err := d.releaseRowsToRedact(ctx, key, docIDs)
+	// touched is every release holding these documents' rows or a statement tied to
+	// their chunks, redacted now or before: the releases to flag.
+	touched := map[string]bool{}
+	rows, erased, err := d.releaseRowsToRedact(ctx, key, docIDs, touched)
 	if err != nil {
 		return out, err
 	}
-	edges, err := d.releaseEdgesToRedact(ctx, key, erased)
+	edges, err := d.releaseEdgesToRedact(ctx, key, erased, touched)
 	if err != nil {
 		return out, err
 	}
@@ -201,7 +211,7 @@ func (d *Document) redactDocumentReleases(ctx context.Context, key sqlmem.ScopeK
 		releases[e.release] = true
 	}
 	out = DocumentReleaseErasure{Rows: len(rows), Releases: len(releases), Statements: len(edges)}
-	if dryRun || len(releases) == 0 {
+	if dryRun {
 		return out, nil
 	}
 	for start := 0; start < len(rows); start += documentReleaseBatch {
@@ -242,16 +252,22 @@ func (d *Document) redactDocumentReleases(ctx context.Context, key sqlmem.ScopeK
 			return DocumentReleaseErasure{}, err
 		}
 	}
-	ids := make([]string, 0, len(releases))
-	for id := range releases {
+	if d.afterReleaseRedactWrites != nil {
+		if err := d.afterReleaseRedactWrites(); err != nil {
+			return DocumentReleaseErasure{}, err
+		}
+	}
+	ids := make([]string, 0, len(touched))
+	for id := range touched {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
 	for _, batch := range batchesOf(ids, copyBatch) {
-		if err := d.exec(ctx, key, `UPDATE document_releases SET redacted = 1 WHERE id IN (`+placeholders(len(batch))+`)`, anySlice(batch)...); err != nil {
+		if err := d.exec(ctx, key, `UPDATE document_releases SET redacted = 1 WHERE redacted = 0 AND id IN (`+placeholders(len(batch))+`)`, anySlice(batch)...); err != nil {
 			return DocumentReleaseErasure{}, err
 		}
 	}
+	// Always, not only when this run rewrote something: see the function comment.
 	if err := d.removeUnusedReleaseContent(ctx, key); err != nil {
 		return DocumentReleaseErasure{}, fmt.Errorf("remove the bodies only the redacted rows used: %w", err)
 	}
@@ -262,7 +278,8 @@ func (d *Document) redactDocumentReleases(ctx context.Context, key sqlmem.ScopeK
 // its redacted JSON ("" when the row goes), and the chunk ids whose statement text is
 // erased: the documents' chunks as any release recorded them and as the scope holds
 // them now (a release that left a document out still names its chunks as outside ends).
-func (d *Document) releaseRowsToRedact(ctx context.Context, key sqlmem.ScopeKey, docIDs []string) ([]pendingReleaseRow, map[string]bool, error) {
+// Every release holding a row of docIDs, redacted or not, is added to touched.
+func (d *Document) releaseRowsToRedact(ctx context.Context, key sqlmem.ScopeKey, docIDs []string, touched map[string]bool) ([]pendingReleaseRow, map[string]bool, error) {
 	var rows []pendingReleaseRow
 	erased := map[string]bool{}
 	for _, batch := range batchesOf(docIDs, copyBatch) {
@@ -270,6 +287,7 @@ func (d *Document) releaseRowsToRedact(ctx context.Context, key sqlmem.ScopeKey,
 		if err := d.copyRows(ctx, key, `SELECT release_id, table_name, row_key, row_json, coalesce(body_sha, '') FROM document_release_rows
 			WHERE document_id IN (`+ph+`)`, "release_id, table_name, row_key", anySlice(batch), func(_ []string, r []any) error {
 			table, rowKey := asStr(r[1]), asStr(r[2])
+			touched[asStr(r[0])] = true
 			if table == "chunks" {
 				erased[rowKey] = true
 			}
@@ -299,8 +317,9 @@ const releaseEdgeProbe = 100
 // releaseEdgesToRedact reads every recorded statement whose text names an erased
 // chunk, as an end, an outside end or an evidence row's chunk, and returns those with
 // something left to erase. Chunk ids are hex, so a LIKE on one matches it literally;
-// each candidate is then parsed and checked exactly.
-func (d *Document) releaseEdgesToRedact(ctx context.Context, key sqlmem.ScopeKey, erased map[string]bool) ([]pendingReleaseEdge, error) {
+// each candidate is then parsed and checked exactly. The release of each one changed
+// now, or carrying an erased mark from before, is added to touched.
+func (d *Document) releaseEdgesToRedact(ctx context.Context, key sqlmem.ScopeKey, erased map[string]bool, touched map[string]bool) ([]pendingReleaseEdge, error) {
 	ids := make([]string, 0, len(erased))
 	for id := range erased {
 		if id != "" && !strings.ContainsAny(id, `%_\`) {
@@ -327,6 +346,9 @@ func (d *Document) releaseEdgesToRedact(ctx context.Context, key sqlmem.ScopeKey
 			row, ev, title, changed := erasedReleaseEdge(asStr(r[2]), asStr(r[3]), asStr(r[4]), asStr(r[5]), erased)
 			if changed {
 				out = append(out, pendingReleaseEdge{release: rel, edge: edge, row: row, evidence: ev, title: title})
+				touched[rel] = true
+			} else if strings.Contains(row, `"erased":true`) || strings.Contains(ev, `"erased":true`) || title == releaseErasedTitle {
+				touched[rel] = true // redacted by an earlier run
 			}
 			return nil
 		}); err != nil {
