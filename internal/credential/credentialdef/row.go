@@ -37,6 +37,10 @@ type Row struct {
 	// credential engine refuses an expired row on every by-name lookup; the
 	// row is kept so it can be listed and rotated.
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
-	CreatedAt time.Time  `json:"created_at"`
-	UpdatedAt time.Time  `json:"updated_at"`
+	// PlacedBy names the operator who placed this user-scope credential for
+	// the user (RFC ID part B); "" for one the user wrote themselves. A plain
+	// put writes it as given, so the user's own create clears it.
+	PlacedBy  string    `json:"placed_by,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
