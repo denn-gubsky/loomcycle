@@ -295,20 +295,20 @@ func TestDecryptJWE_RefusesTamperingAndSteering(t *testing.T) {
 }
 
 func TestPasswords_HashVerifyAndBounds(t *testing.T) {
-	h, err := HashPassword([]byte("correct horse battery staple"))
+	h, err := Argon2idHash([]byte("correct horse battery staple"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(h, "$argon2id$v=19$m=19456,t=2,p=1$") {
 		t.Errorf("hash %q", h)
 	}
-	if ok, err := VerifyPassword([]byte("correct horse battery staple"), h); err != nil || !ok {
+	if ok, err := Argon2idVerify([]byte("correct horse battery staple"), h); err != nil || !ok {
 		t.Errorf("verify right = %v %v", ok, err)
 	}
-	if ok, err := VerifyPassword([]byte("wrong"), h); err != nil || ok {
+	if ok, err := Argon2idVerify([]byte("wrong"), h); err != nil || ok {
 		t.Errorf("verify wrong = %v %v", ok, err)
 	}
-	h2, _ := HashPassword([]byte("correct horse battery staple"))
+	h2, _ := Argon2idHash([]byte("correct horse battery staple"))
 	if h2 == h {
 		t.Error("two hashes of one password are equal: the salt is not random")
 	}
@@ -323,14 +323,14 @@ func TestPasswords_HashVerifyAndBounds(t *testing.T) {
 		"not phc":       "plain",
 		"leading zeros": "$argon2id$v=19$m=019456,t=2,p=1$" + f[4] + "$" + f[5],
 	} {
-		if _, err := VerifyPassword([]byte("x"), bad); err == nil {
+		if _, err := Argon2idVerify([]byte("x"), bad); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}
-	if _, err := HashPassword(make([]byte, MaxPasswordBytes+1)); err == nil {
+	if _, err := Argon2idHash(make([]byte, MaxPasswordBytes+1)); err == nil {
 		t.Error("an over-long password was hashed")
 	}
-	if _, err := HashPassword(nil); err == nil {
+	if _, err := Argon2idHash(nil); err == nil {
 		t.Error("an empty password was hashed")
 	}
 }
