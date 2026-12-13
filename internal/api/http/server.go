@@ -2624,6 +2624,13 @@ func restorePolicyForAgent(def config.AgentDef) tools.RestorePolicyValue {
 	return tools.RestorePolicyValue{Scopes: tools.EffectiveRestoreScopes(def.RestoreScopes)}
 }
 
+// releasePolicyForAgent is the document release grant of a run with no
+// parent: its agent's own release_scopes, resolved (no default — unset grants
+// neither take_release nor delete_release).
+func releasePolicyForAgent(def config.AgentDef) tools.ReleasePolicyValue {
+	return tools.ReleasePolicyValue{Scopes: tools.EffectiveReleaseScopes(def.ReleaseScopes)}
+}
+
 // subAgentCryptoPolicy is a spawned child's Crypto grant: its own definition's
 // scopes narrowed to those its parent's run holds. Never wider than either.
 func subAgentCryptoPolicy(parent tools.CryptoPolicyValue, def config.AgentDef) tools.CryptoPolicyValue {

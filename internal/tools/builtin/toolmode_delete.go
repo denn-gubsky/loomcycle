@@ -27,6 +27,9 @@ var documentDeleteOps = map[string]bool{
 	// Not a delete, but refused with them (RFC HW Q1): a run held to no_delete
 	// may not undo an owner's delete either, whatever its restore_scopes say.
 	"restore_document": true,
+	// A release is the record a consumer asked to keep (RFC IB): removing it is a
+	// delete, whatever release_scopes say.
+	"delete_release": true,
 }
 
 // documentInputDeletes classifies a decoded Document call. An op the tool does

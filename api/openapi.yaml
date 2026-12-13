@@ -4293,6 +4293,10 @@ components:
             - set_path
             - copy_documents
             - move_documents
+            - take_release
+            - list_releases
+            - get_release
+            - delete_release
             - find_duplicates
             - mark_source
             - create_chunk
