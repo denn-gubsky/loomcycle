@@ -134,6 +134,23 @@ type WorkspaceSurfaceConfig struct {
 	// page's own origin. Absent, the runtime serves no tiles and a map
 	// draws its markers on a plain ground.
 	MapTiles *WorkspaceSurfaceMapTiles `yaml:"map_tiles,omitempty"`
+	// Snapshot is workspace.surface.snapshot (RFC IE §4.7): Surface
+	// op=snapshot, a picture of the surface drawn in the workspace's
+	// browser session.
+	Snapshot WorkspaceSurfaceSnapshot `yaml:"snapshot,omitempty"`
+}
+
+// WorkspaceSurfaceSnapshot is workspace.surface.snapshot (RFC IE §4.7).
+type WorkspaceSurfaceSnapshot struct {
+	// Enabled lets an agent with the surface grant take snapshots. Off by
+	// default; it also needs a worker whose session image carries the
+	// snapshot driver.
+	Enabled bool `yaml:"enabled,omitempty"`
+	// MaxHeightPx bounds full_height's whole page, in CSS pixels. Default
+	// 4000.
+	MaxHeightPx int `yaml:"max_height_px,omitempty"`
+	// MaxPerMinute bounds one run's snapshots each minute. Default 12.
+	MaxPerMinute int `yaml:"max_per_minute,omitempty"`
 }
 
 // WorkspaceSurfaceMapTiles is `workspace.surface.map_tiles` (RFC HR §6): the
@@ -204,10 +221,16 @@ const (
 	DefaultWorkspaceSurfaceMaxFeeds         = 8
 	MaxWorkspaceSurfaceMaxFeeds             = 64
 	DefaultWorkspaceSurfaceFeedMinIntervalS = 10
-	LeastWorkspaceSurfaceFeedMinIntervalS   = 2
-	MaxWorkspaceSurfaceFeedMinIntervalS     = 86400
-	DefaultWorkspaceSurfaceMaxFeedCalls     = 16
-	MaxWorkspaceSurfaceMaxFeedCalls         = 256
+	// workspace.surface.snapshot's bounds (RFC IE §4.7). The height's
+	// ceiling is the worker's own (workspace.MaxSnapshotHeight).
+	DefaultWorkspaceSurfaceSnapshotMaxHeightPx  = 4000
+	MaxWorkspaceSurfaceSnapshotMaxHeightPx      = 16000
+	DefaultWorkspaceSurfaceSnapshotMaxPerMinute = 12
+	MaxWorkspaceSurfaceSnapshotMaxPerMinute     = 600
+	LeastWorkspaceSurfaceFeedMinIntervalS       = 2
+	MaxWorkspaceSurfaceFeedMinIntervalS         = 86400
+	DefaultWorkspaceSurfaceMaxFeedCalls         = 16
+	MaxWorkspaceSurfaceMaxFeedCalls             = 256
 )
 
 // WorkspaceLinkConfig is `workspace.link` (RFC HL §6, §7): whether an agent
@@ -575,6 +598,12 @@ func (w WorkspaceConfig) Resolved() WorkspaceConfig {
 		w.Surface.MaxFeedCalls = DefaultWorkspaceSurfaceMaxFeedCalls
 	}
 	w.Surface.MapTiles = w.Surface.MapTiles.Resolved()
+	if w.Surface.Snapshot.MaxHeightPx == 0 {
+		w.Surface.Snapshot.MaxHeightPx = DefaultWorkspaceSurfaceSnapshotMaxHeightPx
+	}
+	if w.Surface.Snapshot.MaxPerMinute == 0 {
+		w.Surface.Snapshot.MaxPerMinute = DefaultWorkspaceSurfaceSnapshotMaxPerMinute
+	}
 	if w.Expose.MaxConnections == 0 {
 		w.Expose.MaxConnections = DefaultWorkspaceExposeMaxConnections
 	}
@@ -1033,6 +1062,12 @@ func validateWorkspaceSurface(s WorkspaceSurfaceConfig) error {
 	}
 	if n := s.MaxFeedCalls; n < 0 || n > MaxWorkspaceSurfaceMaxFeedCalls {
 		return fmt.Errorf("workspace.surface.max_feed_calls: %d is out of range (0 for the default %d, or 1 to %d)", n, DefaultWorkspaceSurfaceMaxFeedCalls, MaxWorkspaceSurfaceMaxFeedCalls)
+	}
+	if n := s.Snapshot.MaxHeightPx; n < 0 || (n > 0 && n < 200) || n > MaxWorkspaceSurfaceSnapshotMaxHeightPx {
+		return fmt.Errorf("workspace.surface.snapshot.max_height_px: %d is out of range (0 for the default %d, or 200 to %d)", n, DefaultWorkspaceSurfaceSnapshotMaxHeightPx, MaxWorkspaceSurfaceSnapshotMaxHeightPx)
+	}
+	if n := s.Snapshot.MaxPerMinute; n < 0 || n > MaxWorkspaceSurfaceSnapshotMaxPerMinute {
+		return fmt.Errorf("workspace.surface.snapshot.max_per_minute: %d is out of range (0 for the default %d, or 1 to %d)", n, DefaultWorkspaceSurfaceSnapshotMaxPerMinute, MaxWorkspaceSurfaceSnapshotMaxPerMinute)
 	}
 	return validateMapTiles(s.MapTiles)
 }

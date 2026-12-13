@@ -472,3 +472,6 @@ body.fl-waiting .fl-thinking { display: flex; }
 :root .fl-card[data-style="filled"][data-fl-id] { background: var(--fl-card); border-color: var(--fl-border); box-shadow: none; padding-inline: var(--fl-pad, 16px); }
 :root .fl-card[data-style="raised"][data-fl-id] { background: var(--fl-card); border-color: transparent; padding-inline: var(--fl-pad, 16px);
   box-shadow: 0 6px 18px rgb(0 0 0 / .12), 0 2px 6px rgb(0 0 0 / .08); }
+
+/* A custom component in a snapshot (RFC IE §4.4): its box, labelled. */
+.fl-component-placeholder{display:flex;align-items:center;justify-content:center;min-height:4rem;padding:.75rem;border:1px dashed currentColor;border-radius:.5rem;opacity:.6;font-size:.875rem}

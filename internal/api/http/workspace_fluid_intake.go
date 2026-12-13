@@ -65,16 +65,7 @@ const (
 	// fluidStreamLife bounds a stream when the operator sets no socket
 	// lifetime; the page's EventSource opens another.
 	fluidStreamLife = 4 * time.Hour
-	// fluidMaxPicture bounds a picture of the workspace.
-	fluidMaxPicture = 8 << 20
 )
-
-// fluidPictureTypes are the pictures a surface's page may show, by
-// extension.
-var fluidPictureTypes = map[string]string{
-	".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
-	".gif": "image/gif", ".webp": "image/webp", ".svg": "image/svg+xml",
-}
 
 // fluidPicturePolicy keeps a picture from acting as a document: an SVG
 // opened on its own runs no script and loads nothing.
@@ -222,12 +213,9 @@ func fluidDataFrame(stored *string) ([]byte, bool) {
 	return b, err == nil
 }
 
-// fluidDesignFrame is the design the page draws (RFC HM Amendment 4,
-// §A4.10): the resolved tokens, the theme and who set it, and blend_host.
-// What the agent wrote (its system name and overrides) stays in the store;
-// the page needs only what the core resolved. ok is false when no design is
-// stored or the stored text is unreadable: either way the page keeps the
-// look it has.
+// fluidDesignFrame is the design the page draws (fluid.DesignFrame). ok is
+// false when no design is stored or the stored text is unreadable: either
+// way the page keeps the look it has.
 func fluidDesignFrame(stored *string) ([]byte, bool) {
 	if stored == nil {
 		return nil, false
@@ -236,13 +224,7 @@ func fluidDesignFrame(stored *string) ([]byte, bool) {
 	if err != nil {
 		return nil, false
 	}
-	b, err := json.Marshal(struct {
-		Rev       int                  `json:"rev"`
-		Theme     string               `json:"theme"`
-		SetBy     string               `json:"set_by"`
-		BlendHost bool                 `json:"blend_host"`
-		Resolved  fluid.ResolvedDesign `json:"resolved"`
-	}{d.Rev, d.Theme, d.SetBy, d.BlendHost, d.Resolved})
+	b, err := fluid.DesignFrame(d)
 	return b, err == nil
 }
 
@@ -415,7 +397,7 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 // could run a script.
 func fluidPicture(x *exposureHandler, w http.ResponseWriter, r *http.Request, row store.WorkspaceRow, escaped string) {
 	rel, err := url.PathUnescape(escaped)
-	if err != nil || !fluidPicturePath(rel) {
+	if err != nil || !fluid.PicturePath(rel) {
 		http.Error(w, "no such picture", http.StatusNotFound)
 		return
 	}
@@ -425,12 +407,12 @@ func fluidPicture(x *exposureHandler, w http.ResponseWriter, r *http.Request, ro
 		return
 	}
 	var buf bytes.Buffer
-	if _, err := reader.GetFileRow(r.Context(), row, workspace.GetArgs{Path: rel}, &buf, fluidMaxPicture); err != nil {
+	if _, err := reader.GetFileRow(r.Context(), row, workspace.GetArgs{Path: rel}, &buf, fluid.MaxPicture); err != nil {
 		http.Error(w, "no such picture", http.StatusNotFound)
 		return
 	}
 	h := w.Header()
-	h.Set("Content-Type", fluidPictureTypes[strings.ToLower(path.Ext(rel))])
+	h.Set("Content-Type", fluid.PictureTypes[strings.ToLower(path.Ext(rel))])
 	h.Set("Content-Security-Policy", fluidPicturePolicy)
 	h.Set("Cache-Control", "no-store")
 	h.Set("Content-Length", strconv.Itoa(buf.Len()))
@@ -438,24 +420,6 @@ func fluidPicture(x *exposureHandler, w http.ResponseWriter, r *http.Request, ro
 	if r.Method == http.MethodGet {
 		_, _ = w.Write(buf.Bytes())
 	}
-}
-
-// fluidPicturePath reports whether rel names a picture a surface may show:
-// a relative path, already clean, with a picture's extension and no
-// dot-file or empty segment.
-func fluidPicturePath(rel string) bool {
-	if _, ok := fluidPictureTypes[strings.ToLower(path.Ext(rel))]; !ok {
-		return false
-	}
-	if strings.Contains(rel, "\\") || path.Clean("/"+rel) != "/"+rel {
-		return false
-	}
-	for _, seg := range strings.Split(rel, "/") {
-		if seg == "" || strings.HasPrefix(seg, ".") {
-			return false
-		}
-	}
-	return true
 }
 
 // fluidPost takes the person's event or bound input from the surface's

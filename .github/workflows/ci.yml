@@ -588,6 +588,19 @@ jobs:
           grep -q -- '--- PASS: TestContainerScreenshot_' screenshot.log
           ! grep -q -- '--- SKIP' screenshot.log
 
+      # A surface snapshot (RFC IE §4.2) in the same image: the driver draws
+      # the bundle, and nothing the page asks for leaves the browser, the
+      # workspace's own server on the session's loopback included.
+      - name: Take a surface snapshot in a session
+        env:
+          LOOMCYCLE_REQUIRE_DOCKER: "1"
+          LOOMCYCLE_TEST_BROWSER_IMAGE: ci-loomcycle-workspace-browser
+        run: |
+          set -o pipefail
+          go test -count=1 -timeout 20m -run '^TestContainerSurfaceSnapshot_' -v ./internal/workspace/worker/ | tee snapshot.log
+          grep -q -- '--- PASS: TestContainerSurfaceSnapshot_' snapshot.log
+          ! grep -q -- '--- SKIP' snapshot.log
+
   go-race:
     # The race suite, split across runners (RFC EX Phase 1). On one 4-core
     # runner it took ~15 min, set by internal/api/http and

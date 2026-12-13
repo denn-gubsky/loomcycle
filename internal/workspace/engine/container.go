@@ -341,6 +341,25 @@ func (c *Container) ProbeBrowser(ctx context.Context) (bool, error) {
 	return slices.Contains(strings.Fields(string(out)), "browser"), nil
 }
 
+// ProbeSnapshot reports whether the session image carries what a surface
+// snapshot runs (RFC IE §4.2): chromium on its PATH, python3, and the
+// snapshot driver at its image path, by starting a session as Probe does.
+// Only the one word the probe prints is taken.
+func (c *Container) ProbeSnapshot(ctx context.Context) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	defer cancel()
+	args, err := c.probeArgs()
+	if err != nil {
+		return false, err
+	}
+	args = append(args, c.opt.Image, "/bin/sh", "-c", `command -v chromium >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1 && [ -r `+ImageSnapshotDriver+` ] && echo snapshot; true`)
+	out, err := c.cli(ctx, args...)
+	if err != nil {
+		return false, fmt.Errorf("container engine: starting a session of %s: %w", c.opt.Image, err)
+	}
+	return slices.Contains(strings.Fields(string(out)), "snapshot"), nil
+}
+
 // ProbeLink reports whether the session image carries loomlink first on
 // its PATH, at the image's own path, and the python3 it and the link relay
 // run with (RFC HL ruling 9), by starting a session as Probe does. Only the
@@ -359,6 +378,11 @@ func (c *Container) ProbeLink(ctx context.Context) (bool, error) {
 	}
 	return slices.Contains(strings.Fields(string(out)), "link"), nil
 }
+
+// ImageSnapshotDriver is where the browser session image carries the
+// surface snapshot driver (Dockerfile.workspace;
+// internal/workspace/snapshotdriver).
+const ImageSnapshotDriver = "/opt/loomcycle/drivers/snapshot.py"
 
 // ImageLoomlink is where the session image carries loomlink
 // (Dockerfile.workspace; internal/workspace/link.ImageBinDir).

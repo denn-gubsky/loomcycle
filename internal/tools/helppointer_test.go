@@ -301,3 +301,19 @@ func TestOffRunCallFormat_DropsOnlyTheReference(t *testing.T) {
 		t.Error("nil produced a format")
 	}
 }
+
+// A number enum on another property must not hide the op enum: Surface's
+// scale is [1, 2], and decoding every enum as strings emptied its op list.
+func TestSchemaEnum_ReadsOpBesideANumberEnum(t *testing.T) {
+	schema := json.RawMessage(`{"type":"object","properties":{
+		"op":    {"type":"string","enum":["open","snapshot"]},
+		"scale": {"type":"integer","enum":[1,2]}
+	}}`)
+	got := SchemaEnum(schema, "op")
+	if len(got) != 2 || got[0] != "open" || got[1] != "snapshot" {
+		t.Fatalf("SchemaEnum(op) = %v, want [open snapshot]", got)
+	}
+	if got := SchemaEnum(schema, "scale"); got != nil {
+		t.Fatalf("SchemaEnum(scale) = %v, want nil for a number enum", got)
+	}
+}

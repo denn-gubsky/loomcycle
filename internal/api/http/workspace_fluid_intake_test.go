@@ -246,8 +246,8 @@ func TestFluidSurface_ServesOnlyPicturesOfTheWorkspace(t *testing.T) {
 		{"notes.txt", false}, {".env.png", false}, {"img/.hidden.png", false}, {"../x.png", false},
 		{"a//b.png", false}, {"a/./b.png", false}, {`a\b.png`, false}, {"png", false},
 	} {
-		if got := fluidPicturePath(c.path); got != c.ok {
-			t.Errorf("fluidPicturePath(%q) = %v, want %v", c.path, got, c.ok)
+		if got := fluid.PicturePath(c.path); got != c.ok {
+			t.Errorf("fluid.PicturePath(%q) = %v, want %v", c.path, got, c.ok)
 		}
 	}
 	f := surfaceExposure(t, true)

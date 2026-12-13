@@ -6,9 +6,11 @@
 package shell
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"embed"
 	"encoding/base64"
+	"errors"
 	"path"
 	"strings"
 )
@@ -38,12 +40,55 @@ func Asset(p string) ([]byte, string, bool) {
 	return b, a.contentType, true
 }
 
+// shellScript is the page's script tag, before which a snapshot's state goes.
+const shellScript = `<script src="./shell.js" defer></script>`
+
+// SnapshotPage is the page a surface snapshot draws (RFC IE §4.2): the
+// page's own index.html with the surface's state as data, in a script
+// element the shell reads instead of opening its stream. The page the core
+// serves live never carries it, so a live page never draws as a snapshot.
+// state must be JSON as encoding/json writes it, which escapes "<", so it
+// cannot end the element; one holding "</" is refused.
+func SnapshotPage(state []byte) ([]byte, error) {
+	if bytes.Contains(state, []byte("</")) {
+		return nil, errors.New("a snapshot's state may not hold \"</\"")
+	}
+	page, err := files.ReadFile("index.html")
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.Contains(page, []byte(shellScript)) {
+		return nil, errors.New("the page has no shell script tag")
+	}
+	data := []byte(`<script type="application/json" id="fluid-snapshot">`)
+	data = append(data, state...)
+	data = append(data, "</script>\n"+shellScript...)
+	return bytes.Replace(page, []byte(shellScript), data, 1), nil
+}
+
 // fonts are the bundled font files and their licences (RFC HM Amendment 4,
 // §A4.4, D21): six SIL OFL families as variable woff2, subset to Latin,
 // Latin Extended and Cyrillic. fonts/README.md says where each came from.
 //
 //go:embed fonts/*.woff2 fonts/*-OFL.txt
 var fonts embed.FS
+
+// FontNames lists the bundled font files (woff2 only, not their licences),
+// for a snapshot's bundle (RFC IE §4.2): the page loads them by these
+// names under ./_fluid/fonts/.
+func FontNames() []string {
+	entries, err := fonts.ReadDir("fonts")
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".woff2") {
+			out = append(out, e.Name())
+		}
+	}
+	return out
+}
 
 // FontCacheControl is how long a browser may keep a font file: a year, never
 // in a shared cache. A file's name carries its content's hash, so a new font
