@@ -309,6 +309,10 @@ type OpenRequest struct {
 	Git *GitOpen
 	// Lifetime is "" (ephemeral) or store.WorkspaceLifetimeDurable.
 	Lifetime string
+	// GitTakeover is the run's proof that it may take over the user's
+	// parked durable git workspace of Name (RFC ID part D, ruling Q9):
+	// required for one, ignored for any other workspace.
+	GitTakeover *GitTakeover
 	// Root, set, opens the workspace on the user's own folder of that name
 	// on their personal worker (RFC GW §4.5, P13): the workspace is that
 	// folder, never a copy. Not with Template, Toolchains or durable, and
@@ -375,11 +379,6 @@ func (m *Manager) open(ctx context.Context, o Owner, req OpenRequest) (store.Wor
 	}
 	if err := checkRootOpen(o, req); err != nil {
 		return store.WorkspaceRow{}, err
-	}
-	// A durable git workspace would keep a mirror's pins and a branch
-	// across runs, each of which must prove access again: not built yet.
-	if req.Git != nil && req.Lifetime == store.WorkspaceLifetimeDurable {
-		return store.WorkspaceRow{}, fmt.Errorf("%w: a durable workspace", ErrGitUnsupported)
 	}
 	switch req.Lifetime {
 	case "", store.WorkspaceLifetimeEphemeral:

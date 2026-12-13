@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
+	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/workspace"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/dispatch"
+	"github.com/denn-gubsky/loomcycle/internal/workspace/egress"
 )
 
 // Durable workspaces (RFC GW §4.2, P12 plan §3.2). A durable workspace is
@@ -72,6 +75,11 @@ func (m *Manager) openDurable(ctx context.Context, o Owner, req OpenRequest) (st
 		r, err := m.store.WorkspaceGetDurable(ctx, o.TenantID, o.UserID, req.Name)
 		var nf *store.ErrNotFound
 		if errors.As(err, &nf) {
+			// A takeover asked for a git workspace that is gone: never
+			// answer it with a new general one.
+			if req.GitTakeover != nil && req.Git == nil {
+				return store.WorkspaceRow{}, ErrNotFound
+			}
 			row, err := m.openNewDurable(ctx, o, req)
 			if errors.Is(err, errDurableRace) {
 				continue
@@ -80,6 +88,12 @@ func (m *Manager) openDurable(ctx context.Context, o Owner, req OpenRequest) (st
 		}
 		if err != nil {
 			return store.WorkspaceRow{}, err
+		}
+		// A git open is answered only with a git workspace of the same
+		// repository, as a repeated ephemeral open is; an open without
+		// repo reopens the user's workspace of the name, whatever it is.
+		if req.Git != nil && (r.Git == nil || r.Git.URL != req.Git.URL) {
+			return store.WorkspaceRow{}, fmt.Errorf("%w: your durable %q is another kind of workspace, or on another repository", ErrNameTaken, req.Name)
 		}
 		switch {
 		case r.OwnerKind == store.WorkspaceOwnerRun && r.OwnerRunID == o.RunID:
@@ -176,17 +190,30 @@ func (m *Manager) checkDurableLimit(ctx context.Context, o Owner) error {
 }
 
 // pin pins the parked row r to this run. The run's grant must cover what r
-// was opened with, its worker must be attached here, and what ran in it
-// before is ended first.
+// was opened with, its worker must be attached here, a git workspace's
+// forge must let the run's credential in again, and what ran in it before
+// is ended first.
 func (m *Manager) pin(ctx context.Context, o Owner, req OpenRequest, r store.WorkspaceRow) (store.WorkspaceRow, error) {
+	// The query asks for these already; a store that ever got it wrong
+	// must not hand one user's workspace to another.
+	if r.TenantID != o.TenantID || r.UserID != o.UserID {
+		return store.WorkspaceRow{}, ErrNotFound
+	}
 	if req.Template != nil {
 		return store.WorkspaceRow{}, ErrDurableTemplate
 	}
-	if err := grantCovers(req.Engine, req.Egress, r); err != nil {
+	if err := grantCovers(req.Engine, req.Egress, r, req.GitTakeover); err != nil {
 		return store.WorkspaceRow{}, err
 	}
 	if !m.disp.Attached(r.WorkerID, r.TenantID, r.UserID) {
 		return store.WorkspaceRow{}, dispatch.ErrWorkerLost
+	}
+	// RFC ID ruling Q8: before the pin, never after it, so a refusal leaves
+	// the row parked and no run-keyed read of this run reaches it.
+	if r.Git != nil {
+		if err := m.reproveGit(ctx, r, *req.GitTakeover); err != nil {
+			return store.WorkspaceRow{}, err
+		}
 	}
 	// Nothing of the last run may still run in it (a park its worker never
 	// got). A worker without the op answers unsupported_op: its session
@@ -220,16 +247,24 @@ func (m *Manager) pin(ctx context.Context, o Owner, req OpenRequest, r store.Wor
 
 // grantCovers refuses a run whose grant does not cover what the durable
 // workspace r was made with: its engine (a run held to a more isolating one
-// takes none on a weaker engine) and its routes (each one the run's grant
-// names). Pinning it and discarding it both ask it, so a run never takes,
+// takes none on a weaker engine), its routes (each one the run's grant
+// names) and, for a git workspace, its repository and credential reference
+// (git). Pinning it and discarding it both ask it, so a run never takes,
 // nor destroys, more than its own grant would have made.
-func grantCovers(engine string, egress []string, r store.WorkspaceRow) error {
+func grantCovers(engine string, egress []string, r store.WorkspaceRow, git *GitTakeover) error {
 	// A git workspace (RFC GW P11) holds a repository and a credential
-	// reference its ops resolve in the run's name. No grant yet says which
-	// runs may take those over, so another run takes none: deny until P11
-	// settles it.
+	// reference its ops resolve in the run's name. RFC ID ruling Q9: another
+	// run of the user takes it over only with the proof the Workspace tool
+	// built in that run, for the row's own repository and reference.
 	if r.Git != nil || r.Kind == store.WorkspaceKindGit {
-		return fmt.Errorf("%w: it is a git workspace, which another run may not take over or discard yet", ErrDurableGrant)
+		switch {
+		case r.Git == nil:
+			return fmt.Errorf("%w: it is a git workspace with no repository record", ErrDurableGrant)
+		case git == nil:
+			return fmt.Errorf("%w: it is a git workspace, and this run has not shown it may reach its repository with the credential it was opened with", ErrDurableGrant)
+		case git.URL != r.Git.URL || git.Credential != r.Git.Credential:
+			return fmt.Errorf("%w: it is a git workspace of another repository or credential than this run's checks were for", ErrDurableGrant)
+		}
 	}
 	if !engineAccepted(engine, r.Engine) {
 		return fmt.Errorf("%w: it runs on the %s engine, and this agent accepts %s only", ErrDurableGrant, r.Engine, engine)
@@ -309,8 +344,10 @@ func (m *Manager) ReleaseDiscard(ctx context.Context, r store.WorkspaceRow) erro
 // run holds: a parked one, or one whose run has ended. One a live run holds
 // is refused with *HeldError; none, ErrNotFound. engine and egress are the
 // run's grant, which must cover what it was made with, as for a pin
-// (ErrDurableGrant). The caller has checked the run's durable grant.
-func (m *Manager) DiscardParked(ctx context.Context, o Owner, name, engine string, egress []string) error {
+// (ErrDurableGrant); git is the run's proof for a git workspace (RFC ID
+// ruling Q9), nil for any other. The caller has checked the run's durable
+// grant. A discard asks the forge nothing: it only removes.
+func (m *Manager) DiscardParked(ctx context.Context, o Owner, name, engine string, egress []string, git *GitTakeover) error {
 	if o.IsPrincipal() || o.UserID == "" || !ValidName(name) {
 		return ErrNotFound
 	}
@@ -336,10 +373,32 @@ func (m *Manager) DiscardParked(ctx context.Context, o Owner, name, engine strin
 			return &HeldError{Name: name, AgentID: r.OwnerAgentID}
 		}
 	}
-	if err := grantCovers(engine, egress, r); err != nil {
+	if err := grantCovers(engine, egress, r, git); err != nil {
 		return err
 	}
 	return m.remove(ctx, r)
+}
+
+// GetDurable returns the user's durable workspace of name, held or parked,
+// so the Workspace tool sees what a takeover of it must prove (RFC ID part
+// D). None, or an owner with no run user, is ErrNotFound. It grants nothing:
+// a pin or a discard asks grantCovers again.
+func (m *Manager) GetDurable(ctx context.Context, o Owner, name string) (store.WorkspaceRow, error) {
+	if o.IsPrincipal() || o.UserID == "" || !ValidName(name) {
+		return store.WorkspaceRow{}, ErrNotFound
+	}
+	r, err := m.store.WorkspaceGetDurable(ctx, o.TenantID, o.UserID, name)
+	var nf *store.ErrNotFound
+	if errors.As(err, &nf) {
+		return store.WorkspaceRow{}, ErrNotFound
+	}
+	if err != nil {
+		return store.WorkspaceRow{}, err
+	}
+	if r.TenantID != o.TenantID || r.UserID != o.UserID || r.Lifetime != store.WorkspaceLifetimeDurable {
+		return store.WorkspaceRow{}, ErrNotFound
+	}
+	return r, nil
 }
 
 // EraseDurable removes every durable workspace of user in tenant, pinned or
@@ -371,3 +430,58 @@ func (m *Manager) EraseDurable(ctx context.Context, tenantID, userID string) (in
 	}
 	return n, errors.Join(errs...)
 }
+
+// GitTakeover is a run's proof that it may take over a durable git
+// workspace (RFC ID part D, ruling Q9). The Workspace tool builds it in the
+// run, from the row's own repository and credential reference: the agent's
+// git_remote, the operator's host list and the user's access-control rules
+// let the run fetch the repository, and the reference resolved for this run
+// to Username and Token.
+type GitTakeover struct {
+	// URL and Credential are what the run's checks ran on; a takeover is
+	// refused unless both are the row's.
+	URL, Credential string
+	// Username and Token are what Credential resolved to for this run, for
+	// the reopen's check against the forge only.
+	Username, Token string
+	// Timeout bounds the reopen's check; 0 is defaultGitOpenTimeout.
+	Timeout time.Duration
+}
+
+// reproveGit asks the forge again whether the credential the run resolved
+// still reads r's repository (RFC ID part D, ruling Q8). The core sends the
+// GET of info/refs itself, under a ticket of r's own for that one shape,
+// through the git proxy a worker's request takes, so the host checks, the
+// pinned dialing and the redirect and header rules are the same. Anything
+// but the forge's 200 with a smart advertisement is ErrGitAccess.
+func (m *Manager) reproveGit(ctx context.Context, r store.WorkspaceRow, g GitTakeover) error {
+	timeout := g.Timeout
+	if timeout <= 0 {
+		timeout = defaultGitOpenTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	tk, err := m.MintGitTicket(GitTicketSpec{Row: r, TTL: timeout, Grant: egress.GitGrant{
+		WorkspaceID: r.ID, RepoURL: r.Git.URL, Username: g.Username, Token: g.Token,
+		Shapes: []egress.GitShape{egress.GitAdvertiseUpload},
+	}})
+	if err != nil {
+		return err
+	}
+	defer tk.End()
+	resp, err := m.GitEgress(ctx, r, tk.Secret(), egress.GitRequest{Shape: egress.GitAdvertiseUpload})
+	if err != nil {
+		return fmt.Errorf("%w (%v)", ErrGitAccess, err)
+	}
+	// The status and type decide; the refs themselves are not wanted, so
+	// the body is closed unread.
+	_ = resp.Body.Close()
+	if resp.Status != http.StatusOK || resp.Header.Get("Content-Type") != gitUploadAdvertisement || !tk.advertised.Load() {
+		return ErrGitAccess
+	}
+	return nil
+}
+
+// gitUploadAdvertisement is the type of a smart HTTP upload advertisement:
+// a 200 of any other type (a sign-in page) proves nothing.
+const gitUploadAdvertisement = "application/x-git-upload-pack-advertisement"

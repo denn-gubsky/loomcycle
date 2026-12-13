@@ -93,7 +93,7 @@ func (w *Workspace) InputSchema() json.RawMessage {
 			"name":             {"type": "string", "description": "The workspace's name, your label for it within this run: 1-64 letters, digits, '.', '-', '_'. Every op but list takes it. A workspace shared with you: <name>@<owner agent id> (read, write, edit, glob, grep only)."},
 			"with":             {"type": "string", "description": "share/unshare: the agent id of the run to share with: your parent, a child, a sibling or another run of your user."},
 			"access":           {"type": "string", "enum": ["read","read_write"], "description": "share: read (read, glob, grep and copying files out) or read_write (also writing files in). Never commands."},
-			"lifetime":         {"type": "string", "enum": ["ephemeral","durable"], "description": "open: ephemeral (default, gone when your run ends) or durable (kept under your user and this name for your next run; needs workspace.durable)."},
+			"lifetime":         {"type": "string", "enum": ["ephemeral","durable"], "description": "open: ephemeral (default, gone when your run ends) or durable (kept under your user and this name for your next run; needs workspace.durable). With repo, a durable git workspace: a later run reopens it only if its git_remote covers the repository and the recorded credential resolves, and the forge lets it in again."},
 			"root":             {"type": "string", "description": "open: a folder of your user's own machine, by the name their personal worker offers it under; the workspace IS that folder, the user's real files (needs workspace.roots; not with template, toolchain or lifetime durable). Checkpoints, fork, templates and shares are refused on it, and release leaves the folder."},
 			"channels":         {"type": "object", "description": "open, channels: the workspace's declared channels, the messaging between you and the programs you run in it: channel name (1-32 of a-z 0-9 _ -) to {from: app|agent, wake?, listen?, max_messages?, ttl_s?, max_per_minute?, max_bytes?, schema?}. Replaces the declaration; {} declares none. Needs workspace.link."},
 			"discard":          {"type": "boolean", "description": "release: delete a durable workspace, files and all, instead of keeping it (default false)."},
@@ -414,7 +414,18 @@ func (w *Workspace) Execute(ctx context.Context, input json.RawMessage) (tools.R
 		return res, nil
 	}
 	if !gitNetworkCall(in) {
-		return w.execute(ctx, in)
+		if !durableCall(in) {
+			return w.execute(ctx, in)
+		}
+		// A durable open or discard is a git workspace's takeover only
+		// when the name turns out to be one: its line is written when its
+		// checks ran (they name the host first), refused or not.
+		ev := w.gitAuditEvent(ctx, in)
+		res, err := w.execute(withGitAudit(ctx, &ev), in)
+		if ev.GitHost != "" {
+			w.recordGit(ev, res)
+		}
+		return res, err
 	}
 	// Every network op of a git workspace writes one audit line, a refused
 	// one too (RFC GW P11 plan §3.7).
@@ -547,7 +558,15 @@ func (w *Workspace) execute(ctx context.Context, in workspaceInput) (tools.Resul
 		// A durable workspace of the user that no live run holds is
 		// discarded by name (RFC GW §5: release {discard: true}).
 		if in.Op == "release" && in.Discard && errors.Is(err, lifecycle.ErrNotFound) {
-			if derr := w.Manager.DiscardParked(ctx, owner, in.Name, pol.Engine, pol.Egress); derr != nil {
+			// A durable git workspace is discarded only by a run that may
+			// take it over (RFC ID ruling Q9).
+			git, release, refusal, ok := w.durableGitTakeover(ctx, owner, in)
+			if !ok {
+				return refusal, nil
+			}
+			derr := w.Manager.DiscardParked(ctx, owner, in.Name, pol.Engine, pol.Egress, git)
+			release()
+			if derr != nil {
 				return workspaceError(derr, in.Name), nil
 			}
 			return workspaceOK(map[string]any{"name": in.Name, "released": true, "discarded": true}), nil
@@ -757,7 +776,18 @@ func (w *Workspace) open(ctx context.Context, o lifecycle.Owner, pol tools.Works
 		}
 		return w.finishOpen(ctx, o, req, warnings)
 	}
-	if in.Repo != "" {
+	if in.Lifetime == store.WorkspaceLifetimeDurable && in.Root == "" {
+		// The user's durable git workspace of the name is taken over, never
+		// opened anew (RFC ID part D): its own repository and credential
+		// reference are what this run's checks run on.
+		git, release, refusal, ok := w.durableGitTakeover(ctx, o, in)
+		if !ok {
+			return refusal
+		}
+		defer release()
+		req.GitTakeover = git
+	}
+	if in.Repo != "" && req.GitTakeover == nil {
 		if in.Template != "" {
 			return workspaceRefusal("invalid_argument", "a git workspace does not start from a template")
 		}
