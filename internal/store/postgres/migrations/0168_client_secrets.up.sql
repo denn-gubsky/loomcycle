@@ -1,4 +1,4 @@
--- 0167_client_secrets.up.sql — RFC ID part C: the secrets of a confidential
+-- 0168_client_secrets.up.sql — RFC ID part C: the secrets of a confidential
 -- ClientDef (a server-side app that authenticates to the token endpoint).
 --
 -- secret_hash is the hex SHA-256 of a 256-bit server-generated secret, shown

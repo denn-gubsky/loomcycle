@@ -341,7 +341,7 @@ func oauthSection() schemaPlan {
 		)`,
 		`CREATE INDEX IF NOT EXISTS client_defs_by_tenant ON client_defs(tenant_id)`,
 		// RFC ID part C confidential-client secrets. Mirrors postgres
-		// migration 0167 (see 0167_client_secrets.up.sql).
+		// migration 0168 (see 0168_client_secrets.up.sql).
 		`CREATE TABLE IF NOT EXISTS client_secrets (
 			secret_hash TEXT    PRIMARY KEY,
 			client_id   TEXT    NOT NULL,
