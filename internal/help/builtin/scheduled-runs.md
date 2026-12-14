@@ -150,8 +150,13 @@ scheduled_runs:
   yaml schedule has no author and acts as the binding's subject; in scope
   `user` it needs `user_id` (whose user scope holds the binding). A
   `ScheduleDef` in scope `user` reaches its author's own user scope.
-- From a run, writing such a schedule needs the agent's `document_sync`
-  grant for the direction it names (both, when it names none).
+- Writing one needs an author to act as (a caller with an access-control
+  set), and its `user_id` must be one the author may act as; only the
+  operator's yaml acts with no author. From a run it also needs the agent's
+  `document_sync` grant for the direction it names (both, when it names
+  none); that grant is recorded on the schedule (`author_grant`), and a tick
+  whose direction, or whose binding's own direction, is outside it is
+  refused.
 - Refused here: `agent`, `prompt`, `channel`, `team`/`vars`/`input`,
   `on_complete`, credentials, `metadata` and `concurrency_policy`. Missed
   slots collapse into one tick. A refused or failed sync is a failed fire;

@@ -507,9 +507,12 @@ webhooks:
   the repository's changes against its base itself.
 - The sync acts as the definition's author, as if the author called
   `Document op=sync`; a yaml webhook has no author, syncs scope `tenant`
-  only, and acts as the binding's subject. From a run, writing such a
-  webhook needs the agent's `document_sync` grant for its direction (both,
-  when it names none).
+  only, and acts as the binding's subject; a `WebhookDef` must be written by
+  a caller with an access-control set, so it has an author. From a run,
+  writing one needs the agent's `document_sync` grant for its direction
+  (both, when it names none), recorded on the webhook (`author_grant`): a
+  delivery whose direction, or whose binding's own direction, is outside it
+  is refused.
 
 ## A team's own webhooks
 
