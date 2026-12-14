@@ -1274,6 +1274,20 @@ document_sources:
 - `allow_default_branch` (git only, default off): a push to the branch the remote's HEAD names is refused without it. On a runtime `DocumentSourceDef` only the operator plane may set it.
 - `tenancy_strategy`, `trust` and `api_version` are refused on a git source.
 
+**`document_sources.<name>.kind: skybits` — a Skybits doc as a sync source (RFC IC P5).** A document bound to it syncs with one Skybits doc, by section, through a mounted MCP server (see [DOCUMENTS.md](DOCUMENTS.md#sync-with-a-skybits-doc)):
+
+```yaml
+document_sources:
+  skybits:
+    kind: skybits
+    config:
+      mcp_server: skybits      # the mcp_servers entry (or a tenant's MCPServerDef) to sync through
+```
+
+- `mcp_server` is required; `base_url`, `api_key_env`, `api_version`, `allow_default_branch`, `tenancy_strategy` and `trust` are refused. The server carries its own credential (an `$oauth:` or `$cred:` header), resolved at each sync for the binding's subject.
+- The server must be mounted for the binding's tenant (static `mcp_servers`, or the tenant's own) and its tools filter must show `read_document`, `document_history` and `edit_document`; a sync calls no other tool. The binding's subject needs `invoke` on `mcp:<server>/<tool>` where access-control rules are in force.
+- `kind: google_docs` is still refused at config load.
+
 **Unset scope gates.** `memory_scopes` and `evaluation_scopes` used to deny everything when empty. They now resolve, at run time, to what the caller already owns: `memory_scopes` to `user` (plus `tenant` for a non-isolated tenant member) and `evaluation_scopes` to `[submit_self]`. Two yaml-only gates follow the same rule: unset `sql_scopes` resolves to `[user]` and unset `history_scope` to `[user]`. The three `user` defaults need a `user_id` on the run; a run without one gets nothing. `agent_def_scopes` and `volume_def_scopes` are unchanged: empty still denies.
 
 To grant none, set the gate to `["-*"]` in a definition overlay (AgentDef create / fork). The config loader does not accept that value: in a `.md` file or the operator yaml it fails config-load as an unknown scope. For a static agent, leave the tool itself (`Memory`, `Evaluation`, `History`) out of `tools:`.
