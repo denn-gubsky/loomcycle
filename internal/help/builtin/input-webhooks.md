@@ -9,7 +9,8 @@ An input webhook turns an external HTTP POST into loomcycle work: an
 external system (GitHub, Stripe, Linear, a CI server, n8n cloud) signs and
 POSTs an event, and loomcycle **spawns an agent run** (`delivery:
 spawn`), **publishes to a channel** to wake an agent already waiting on a
-callback (`delivery: channel`), or **starts a team walk** (`delivery: team`).
+callback (`delivery: channel`), **starts a team walk** (`delivery: team`), or
+**syncs a bound document** (`delivery: sync`).
 `WebhookDef` is the fifth substrate
 primitive, alongside AgentDef / SkillDef / MCPServerDef / ScheduleDef.
 
@@ -199,7 +200,8 @@ A shared front-half runs for every request, then forks on `delivery`:
 7. **Deliver**: spawn → build a RunInput (the mapped `goal` enters as an
    **untrusted-block**, fenced in `<untrusted>` tags — a webhook payload is
    external, attacker-influenceable input) and run it; channel → publish +
-   notify; team → start a detached walk (see "`delivery: team`" below).
+   notify; team → start a detached walk (see "`delivery: team`" below); sync →
+   answer 202 and sync the bound document (see "`delivery: sync`" below).
 
 ## Forge events — `provider` and `events`
 
@@ -475,6 +477,39 @@ read before its signature verifies.
   spawned run). `team` and `vars` are refused on the other deliveries.
 - **A redelivery starts no second walk**: the walk's run carries the
   delivery's keys, as a spawned run does.
+
+## `delivery: sync` — a delivery that syncs a bound document
+
+A webhook can sync a document or a folder bound to an outside copy
+(`Document op=set_remote`) instead of starting a run: a forge `push` event
+pulls a bound repository directory, for example.
+
+```yaml
+webhooks:
+  handbook-push:
+    enabled: true
+    provider: github
+    events: [push]
+    delivery: sync
+    auth: { kind: hmac, signing_secret_env: LOOMCYCLE_HANDBOOK_SECRET }
+    document_sync: { scope: tenant, under_path: /kb/handbook, direction: pull }
+```
+
+- The target is the definition's only: `document_sync.scope` (`tenant` or
+  `user`), a `document_id` or an `under_path` (exactly one) and an optional
+  `direction`. Nothing in the body reaches it, so `payload_mapping` is
+  refused, as are `agent`, `channel`, `team`/`vars`, `user_tier`,
+  credentials, `metadata`, `on_complete` and `sync_response`.
+- A verified delivery is answered `202` with `"delivery": "sync"`; the sync
+  runs after the answer (at most two minutes), and how it went is in the
+  binding's state (`Document op=get_binding`), its audit line and the log.
+  The sync does not read which files the push changed: a folder sync reads
+  the repository's changes against its base itself.
+- The sync acts as the definition's author, as if the author called
+  `Document op=sync`; a yaml webhook has no author, syncs scope `tenant`
+  only, and acts as the binding's subject. From a run, writing such a
+  webhook needs the agent's `document_sync` grant for its direction (both,
+  when it names none).
 
 ## A team's own webhooks
 

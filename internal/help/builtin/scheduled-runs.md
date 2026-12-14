@@ -127,6 +127,36 @@ Through the tool:
 - The walk runs as the schedule's `user_id` in its `tenant_id`, with the
   access its author had, exactly as the schedule's agent run would.
 
+## `delivery: sync` — a tick that syncs a bound document
+
+A schedule can sync a document or a folder bound to an outside copy
+(`Document op=set_remote`) instead of starting a run. It serves remotes that
+send no event, and catches up the others.
+
+```yaml
+scheduled_runs:
+  handbook-mirror:
+    delivery: sync
+    schedule: "*/15 * * * *"
+    document_sync: { scope: tenant, under_path: /kb/handbook, direction: both }
+```
+
+- `document_sync.scope` is `tenant` or `user`; name a `document_id` or an
+  `under_path` (a bound folder), exactly one; `direction` is `pull`, `push`
+  or `both`, and empty runs the binding's own.
+- The tick acts as the definition's author, as if the author called
+  `Document op=sync`: the author's `sync` and `write` rights on the document
+  are asked, and the binding's subject is asked again as on every sync. A
+  yaml schedule has no author and acts as the binding's subject; in scope
+  `user` it needs `user_id` (whose user scope holds the binding). A
+  `ScheduleDef` in scope `user` reaches its author's own user scope.
+- From a run, writing such a schedule needs the agent's `document_sync`
+  grant for the direction it names (both, when it names none).
+- Refused here: `agent`, `prompt`, `channel`, `team`/`vars`/`input`,
+  `on_complete`, credentials, `metadata` and `concurrency_policy`. Missed
+  slots collapse into one tick. A refused or failed sync is a failed fire;
+  the tick waits for the sync, at most two minutes.
+
 ## `max_fires` — bounded / one-shot schedules
 
 `max_fires: N` caps the schedule's LIFETIME fire count. The sweeper
