@@ -170,6 +170,16 @@ func serveHarnessWith(t *testing.T, check string, reduce, framed bool, o browser
 			body = []byte(afarComponentJS)
 		case "/_fluid/component/forge.js":
 			body = []byte(forgeComponentJS)
+		case "/_fluid/component/mimic.js":
+			body = []byte(mimicComponentJS)
+		case "/mimic":
+			mu.Lock()
+			componentEvents = append(componentEvents, "served: mimic")
+			mu.Unlock()
+			body = []byte(`<!doctype html><html><head><meta charset="utf-8"><script src="./mimic.js"></script></head><body></body></html>`)
+			ct = "text/html; charset=utf-8"
+		case "/mimic.js":
+			body = []byte(mimicJS)
 		case "/forger":
 			body = []byte(`<!doctype html><html><head><meta charset="utf-8"><script src="./forger.js"></script></head><body></body></html>`)
 			ct = "text/html; charset=utf-8"
