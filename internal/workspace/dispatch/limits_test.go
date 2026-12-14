@@ -149,15 +149,29 @@ func TestEgress_AWorkerHoldsABoundedNumberOfRequestsOut(t *testing.T) {
 // A stream that authenticates and never sends its first frame is held only
 // up to a bound per token grant: past it, more are refused at once.
 func TestStreams_StreamsWithoutAFirstFrameAreBoundedPerGrant(t *testing.T) {
-	d, target := core(t, newMemStore(), dispatch.Options{})
+	// A first-frame wait far past the test's own: no held stream gives its
+	// place back while the test waits below.
+	d, target := core(t, newMemStore(), dispatch.Options{FirstFrameWait: 5 * time.Minute})
 	f := dialFake(t, target, tokAcme)
 	bounded(t, f)
-	for range 599 {
+	const opened = 599
+	for range opened {
 		// gRPC sends a stream's headers when it opens it: the core sees each
 		// stream, which then never sends a frame.
 		if _, err := f.client.Op(f.ctx); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// The core handles streams concurrently, not in the order they were
+	// opened: until it has handled all of them, the next stream may be held
+	// in one of the bound's places, and an earlier one refused instead (seen
+	// in CI under -race). Wait until every stream is held or refused, then
+	// the next is past the bound whatever the order.
+	waitFor(t, "every stream to be held or refused", func() bool {
+		return dispatch.PendingStreams(d)+int(d.Stats().StreamsRefused["op/pending"]) == opened
+	})
+	if n := dispatch.PendingStreams(d); n != dispatch.MaxPendingPerGrant {
+		t.Fatalf("the core holds %d streams with no first frame, want %d", n, dispatch.MaxPendingPerGrant)
 	}
 	_, err := lastOp(t, f, nil).Recv()
 	if status.Code(err) != codes.ResourceExhausted {
