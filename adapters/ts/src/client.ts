@@ -289,6 +289,8 @@ import type {
   DocumentToolInput,
   DocumentToolResponse,
   DocumentCopyInput,
+  DocumentClusterInput,
+  DocumentClusterResult,
   DocumentRestoreInput,
   DocumentRestoreResult,
   DocumentListDeletedInput,
@@ -5132,6 +5134,23 @@ export class LoomcycleClient {
       { op: "copy_documents", ...input } as DocumentToolInput,
       opts,
     )) as DocumentTransferResult;
+  }
+
+  /** Cluster the tenant's documents in one lens into a tree, written as a
+   *  draft taxonomy at `/taxonomies/.drafts/<name>` (the Document tool's
+   *  `cluster`, RFC HU P5). No model call; the draft is an untyped document
+   *  that governs nothing. Writes the draft unless `dry_run: true`. Without
+   *  vectors the answer has `vectors: false` and a `note`, and nothing is
+   *  written. Always the tenant scope; `opts` as on
+   *  {@link LoomcycleClient.document}. */
+  async clusterDocuments(
+    input: DocumentClusterInput,
+    opts?: { signal?: AbortSignal; scopeId?: string; tenant?: string },
+  ): Promise<DocumentClusterResult> {
+    return (await this.document(
+      { op: "cluster", scope: "tenant", ...input } as DocumentToolInput,
+      opts,
+    )) as DocumentClusterResult;
   }
 
   /** Restore a deleted document, or one deleted chunk subtree (the Document
