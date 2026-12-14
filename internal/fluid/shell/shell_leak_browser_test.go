@@ -286,9 +286,10 @@ const prefetchCheckJS = `"use strict";
 // page says is taken: it speaks as the component would, on the page's
 // window and on the port the page's ping handed it, without answering the
 // ping. No event of its reaches the core, its size is never applied, and a
-// guessed pong verifies nothing. (A page that echoes the ping's nonce is the
-// limit SECURITY.md names under "A component frame is held to its host";
-// this one does not.)
+// guessed pong verifies nothing. (The page's pin on its frames now refuses
+// the navigation before the forger loads; the frame's error document is
+// torn down the same way. A page that echoes the ping's nonce is
+// TestShell_AFrameNavigatedToAPingEchoingPageIsRefusedAndTornDown.)
 func TestShell_AComponentFrameNavigatedOnItsOriginIsTornDownUnheard(t *testing.T) {
 	res, events := servePage(t, forgeCheckJS, true)
 	if res.Checks == 0 {
