@@ -25,9 +25,23 @@ annotation also gets:
 
 Elsewhere, and below three members with a vector, a row keeps the counts only.
 
+**In the scheme's lens.** A scheme whose `@lens` names a `subspace` lens is
+compared in that lens: its concepts' centroids, spread, exemplars and siblings,
+and the misfits, split, assign and shift comparisons, all use each vector mapped
+through the lens's basis, so they measure only what the lens's anchors span.
+A scheme with no `@lens`, one naming a `raw` lens, and every document class are
+compared as they are. When the lens cannot be used — it is unknown, retired or
+not in force, or no basis is fitted for the embed model yet — the scheme's
+nodes are **not** computed: they are reported with the reason
+`lens_unavailable: <lens> (<why>)`, their stored rows are kept, and the other
+modes leave the scheme out with an issue; nothing is ever computed raw in the
+lens's place. A `compute` without `scheme` fits the basis first.
+
 A row is **stale** when its node's definition (name, meaning line, place in the
 scheme), its member set, a member's annotation or the embed model changed since
-it was computed. An ontology edit to another node marks nothing stale.
+it was computed, or — for a concept in a lens — the lens or its basis version
+did (`lens_changed: computed in <was>, now <now>`). An ontology edit to another
+node marks nothing stale.
 
 A node's members are only the documents every member of the tenant may read: a
 document the tenant's access-control rules keep from some member (a deny bound
@@ -280,7 +294,9 @@ fresh, stale, missing, computed, removed, series, definitions?, lenses?}`:
 - `vectors` — whether the vector stage runs here; `note` says why it does not.
 - `nodes` — `{node_id, kind (concept | class), name, tag?, members,
   members_with_vector?, status (fresh | stale | missing), reason?, computed?,
-  error?}`. `members` is the current count over the whole scope.
+  error?, lens?, lens_version?}`. `members` is the current count over the whole
+  scope. `lens` and `lens_version` name the lens and basis version the node's
+  row was computed in; absent for raw space.
   `members_with_vector` is, in a report, the stored row's figure; after a
   compute, the members a vector was found for. `error` says why a node's
   statistics could not be computed (its counts were still stored).
@@ -288,8 +304,8 @@ fresh, stale, missing, computed, removed, series, definitions?, lenses?}`:
 - `series` — the taxonomy's series per node and period, which `measure`
   reads: `{shift?, fresh, stale, missing, computed, points?, truncated?}`.
   A point is stale when the documents it is computed from changed (a late
-  member, a removed placement, a new date; for shift, a member's annotation or
-  the embed model). `compute` appends a row for each stale or missing point
+  member, a removed placement, a new date; for shift, a member's annotation,
+  the embed model, or the scheme's lens and its basis version). `compute` appends a row for each stale or missing point
   and never changes a stored one; a period that lost every member gets an
   empty row. `points` lists the stale and missing ones (at most 200),
   `{measure, node_id, period, label, status, reason}`. `shift` says why shift

@@ -991,6 +991,12 @@ func planEffect(name string, p *plannedChange) string {
 		}
 		return connector.OntologyEffectStale
 	}
+	// A lens's node statistics are its schemes' (RFC HU P4): whatever happens to the
+	// lens, they are computed again in what the scheme then names, or held while it
+	// names nothing usable; never orphaned.
+	if p.entry.Kind == planKindLens && name == "node_stats" {
+		return connector.OntologyEffectStale
+	}
 	// A concept's statistics and series are keyed by its chunk id, so a rename keeps
 	// them; a class's are keyed by its name, so a rename leaves them under the old one.
 	if op == connector.OntologyPlanRename && p.entry.Kind == planKindClass && (name == "node_stats" || name == "measure_points") {

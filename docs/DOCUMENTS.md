@@ -2321,6 +2321,40 @@ Dragging a picked document carries every picked one. **Pick all** picks the docu
 
 **What is offered.** A concept that is locked (`@locked`, on it or on a broader concept), retired, or in a scheme that is locked or adopted (`@origin adopted`) shows rename, move, merge, split and retire disabled, with the reason. A concept may still be added under an adopted scheme's concepts. The runtime checks every gesture again; the page's rules only spare a refusal.
 
+### Lenses — a scheme in its own section of the embedding space (RFC HU P4)
+
+A document's vector mixes everything the document is: its subject, its form, its jurisdiction, its audience. A scheme built for one point of view should arrange documents by the part of that mixture the point of view cares about. A **lens** names that part, and a scheme that names a lens has its statistics computed in it: centroids, spread, siblings, misfits, split, assign, the `shift` series and the centroid side of `classify`'s concept candidates.
+
+**Declaring a lens.** A `Lenses` section of the ontology (`@section lenses`) holds one heading per lens:
+
+```
+## Lenses
+@section lenses
+
+### shape
+What kind of document it is, whatever its subject.
+@kind subspace
+@anchors an internal memo to colleagues
+@anchors a formal letter to an outside party
+@anchors meeting minutes
+@excluding topics
+```
+
+- `@kind subspace` or `@kind raw` is required. A raw lens is the document vector as it is, the behaviour of a scheme with no lens.
+- `@anchors <text>`, one per line, 2 to 64 of them, each at most 500 characters and none given twice: a subspace lens is the span of their embeddings.
+- `@excluding <scheme>` removes that scheme's directions first (the centroids of its concepts, over their members' raw vectors), so the lens's clusters are orthogonal to a taxonomy already in force.
+- `@locked`, as in the other sections.
+
+Any issue takes the lens out of force: a missing or unknown kind, anchors on a raw lens, too few or too many anchors, an unknown directive, a chunk nested under the lens, a name an earlier lens already took, `@excluding` naming no scheme. A lens is an entry of the ontology: planned, locked, retired, released and rolled back like any other, and part of the content version.
+
+**Naming it on a scheme.** `@lens <name>` on a scheme's entry. Without it the scheme uses the raw lens. A `@lens` naming an unknown, retired or out-of-force lens, or a lens that excludes that same scheme, is an issue on the scheme.
+
+**The basis.** For a subspace lens the server keeps a basis per lens and embed model in the tenant's SQL Memory (`lens_basis`, the current and previous versions): the anchors' span with the corpus mean removed, scaled so each direction has unit spread over the corpus. A lens maps a vector to one of the same dimension, so every comparison keeps working. The basis is fitted at the start of a full `node_stats mode=compute` pass (and the scheduled pass), and fitted again when there is none for the current model, when the lens's declaration or the excluded scheme's concepts change, or when the corpus has grown or shrunk by at least 50 documents and 10%. `node_stats` reports each lens as fitted, kept or skipped, with the reason.
+
+**Statistics in a lens.** A scheme's nodes are computed in its lens; a class node is always raw. A node's stats carry `lens` and `lens_version` (in `node_stats` and `describe_ontology with_stats`), absent for a raw node, whose numbers are unchanged. A new basis version makes the scheme's nodes stale with `lens_changed`. A scheme whose lens cannot be used (an issue on its `@lens`, or no basis yet) is never computed in raw space under the lens's name: its nodes are reported `lens_unavailable` and left as they were, and misfits, split and assign leave the scheme out with an issue. A plan of a change to a lens lists the stored statistics of the schemes naming it.
+
+**Why it matters.** Two concepts that differ only by form (memos and letters on the same subjects) are nearly the same in the raw space; in a lens anchored on form they are far apart, so misfits, assign and split can tell them apart. Different lenses over the same vectors give different neighbourhoods, which is what the clustering of RFC HU P5 builds alternative taxonomies from.
+
 ### Proposing a taxonomy from the corpus — `kb/taxonomist`
 
 A tenant with no topic scheme can have one proposed from its own documents. The knowledge-base bundle's `kb/taxonomist` (code-js) reads the **document briefs** (`list_annotations` level `document`, with each document's title and type from `documents_summary`), never a document's text, so it needs the annotations `kb/annotator` writes. Its one model is `kb/taxonomy-writer` (your `middle` tier, `effort: low`, `max_tokens: 32768`, no tools). It is the only agent of the bundle that proposes concepts, and what it files is one whole-scheme proposal through `propose_entity`: inert until an operator accepts or rejects it on the Ontology page.

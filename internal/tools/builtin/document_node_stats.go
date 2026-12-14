@@ -20,7 +20,8 @@ package builtin
 // STALENESS. A row is recomputed when its inputs hash moves: the node's own
 // definition (kind, name, meaning line, tag or parent chain), its sorted member ids,
 // each member's annotation inputs_sha256, whether each member has a vector, and the
-// embed model. The ontology version is not in it: it moves on every ontology edit
+// embed model; for a concept of a scheme in a subspace lens, also the lens and its
+// basis version (document_node_stats_lens.go). The ontology version is not in it: it moves on every ontology edit
 // and would mark every node stale. A
 // sibling's change does not mark a node stale either (RFC GM §3.2), so its siblings
 // and terms can be one pass behind; the sweeper's next pass after the sibling's own
@@ -101,7 +102,7 @@ func nodeStatsDDL(binType string) string {
 		spread DOUBLE PRECISION, centroid ` + binType + `, embed_model TEXT,
 		exemplars TEXT, siblings TEXT, terms TEXT,
 		inputs_sha256 TEXT NOT NULL, members_sha256 TEXT NOT NULL,
-		computed_at BIGINT NOT NULL,
+		computed_at BIGINT NOT NULL, lens TEXT, lens_version INTEGER,
 		PRIMARY KEY (node_id, kind))`
 }
 
@@ -114,6 +115,9 @@ type statNode struct {
 	// def is the node's own definition, as hashed.
 	def     string
 	members []string // sorted document ids
+	// scheme is a concept's scheme name, whose @lens its vectors are compared in
+	// (RFC HU P4); "" for a class, which is always compared raw.
+	scheme string
 }
 
 // statDoc is what a pass knows of one member document.
@@ -136,6 +140,10 @@ type storedNodeStats struct {
 	terms               []string
 	inputs, memberSHA   string
 	computedAt          int64
+	// lens and lensVersion are the lens the row was computed in (RFC HU P4): "" and 0
+	// for raw space.
+	lens        string
+	lensVersion int
 }
 
 // current reports whether the row was computed under RFC GM C8, from unrestricted
@@ -164,6 +172,10 @@ type nodeStatsPlan struct {
 	// tierCol says chunk_annotations has the tier column (C9), probed once per plan.
 	unrestricted *docReadList
 	tierCol      bool
+	// lenses is each scheme's lens, by scheme name, when it names a usable or an
+	// unavailable subspace lens (RFC HU P4, document_node_stats_lens.go); a scheme
+	// compared raw has no entry. Resolved only where the vector stage runs.
+	lenses map[string]*planLens
 }
 
 func nodeStatsKey(kind, id string) string { return kind + "\x00" + id }
@@ -177,6 +189,11 @@ func nodeStatsKey(kind, id string) string { return kind + "\x00" + id }
 func (p *nodeStatsPlan) nodeHash(n statNode) string {
 	h := sha256.New()
 	fmt.Fprintf(h, "%s\n%s\n%s\nmodel %s\n", nodeStatsHashVersion, n.Kind, n.def, p.model)
+	// Only a node in a lens hashes one: a raw node's hash stays what it was before
+	// lenses, so no raw row goes stale for them.
+	if line := p.nodeLens(n).hashLine(); line != "" {
+		fmt.Fprintf(h, "%s\n", line)
+	}
 	for _, id := range n.members {
 		fmt.Fprintf(h, "%s\n", p.memberLine(id))
 	}
@@ -301,7 +318,7 @@ func (d *Document) buildNodeStatsPlanFor(ctx context.Context, key sqlmem.ScopeKe
 				parent = c.Tag[:i]
 			}
 			n := statNode{ID: c.ChunkID, Kind: nodeKindConcept, Name: c.Name, Tag: c.Tag, group: "concept\x00" + parent,
-				def: fmt.Sprintf("tag %s\nname %s\nmeaning %s\nrank %d", c.Tag, c.Name, c.Meaning, c.Rank)}
+				def: fmt.Sprintf("tag %s\nname %s\nmeaning %s\nrank %d", c.Tag, c.Name, c.Meaning, c.Rank), scheme: s.Name}
 			n.members = sortedSet(membership.members[c.ChunkID])
 			p.nodes = append(p.nodes, n)
 		}
@@ -334,6 +351,9 @@ func (d *Document) buildNodeStatsPlanFor(ctx context.Context, key sqlmem.ScopeKe
 		} else if err != nil {
 			return nil, err
 		}
+	}
+	if p.lenses, err = d.schemeLenses(ctx, key, read, p.model); err != nil {
+		return nil, err
 	}
 	if err := d.loadStoredNodeStats(ctx, key, p.stored); err != nil {
 		return nil, err
@@ -480,7 +500,7 @@ func (d *Document) loadStatDocs(ctx context.Context, key sqlmem.ScopeKey, ids []
 // loadStoredNodeStats reads every node_stats row of the scope, without centroids.
 func (d *Document) loadStoredNodeStats(ctx context.Context, key sqlmem.ScopeKey, out map[string]storedNodeStats) error {
 	res, err := d.query(ctx, key, `SELECT node_id, kind, members, members_with_vector, spread, embed_model,
-		exemplars, siblings, terms, inputs_sha256, members_sha256, computed_at FROM node_stats`)
+		exemplars, siblings, terms, inputs_sha256, members_sha256, computed_at, lens, lens_version FROM node_stats`)
 	if err != nil {
 		return err
 	}
@@ -489,7 +509,8 @@ func (d *Document) loadStoredNodeStats(ctx context.Context, key sqlmem.ScopeKey,
 	}
 	for _, r := range res.Rows {
 		row := storedNodeStats{members: asInt(r[2]), withVector: asInt(r[3]), spread: asFloat64Ptr(r[4]),
-			embedModel: asStr(r[5]), inputs: asStr(r[9]), memberSHA: asStr(r[10]), computedAt: asInt64Val(r[11])}
+			embedModel: asStr(r[5]), inputs: asStr(r[9]), memberSHA: asStr(r[10]), computedAt: asInt64Val(r[11]),
+			lens: asStr(r[12]), lensVersion: asInt(r[13])}
 		// A malformed JSON column (a row from a later version) reads as empty.
 		_ = json.Unmarshal([]byte(asStr(r[6])), &row.exemplars)
 		_ = json.Unmarshal([]byte(asStr(r[7])), &row.siblings)
@@ -555,6 +576,10 @@ type nodeStatsNode struct {
 	Computed bool `json:"computed,omitempty"`
 	// Error: the statistics of this node could not be computed (counts were kept).
 	Error string `json:"error,omitempty"`
+	// Lens and LensVersion are the lens the node's row was computed in (RFC HU P4);
+	// absent for raw space.
+	Lens        string `json:"lens,omitempty"`
+	LensVersion int    `json:"lens_version,omitempty"`
 }
 
 // NodeStatsReport is node_stats' answer, and a sweeper pass's.
@@ -736,11 +761,17 @@ func (d *Document) NodeStatsPass(ctx context.Context, key sqlmem.ScopeKey, tenan
 		}
 		if len(lenses.Lenses) > 0 {
 			ans.Lenses = lenses
+			// The plan resolved its lenses before the stage fitted any: read them
+			// again, so a basis fitted now is the one this pass computes in.
+			if p.lenses, err = d.schemeLenses(ctx, key, read, p.model); err != nil {
+				return ans, err
+			}
 		}
 	}
 
 	var stale []nodeStatsPending
 	inForce := map[string]bool{}
+	held := make([]bool, 0, len(p.nodes))
 	for _, n := range p.nodes {
 		inForce[nodeStatsKey(n.Kind, n.ID)] = true
 		node := nodeStatsNode{NodeID: n.ID, Kind: n.Kind, Name: n.Name, Tag: n.Tag, Members: len(n.members), Status: "fresh"}
@@ -754,7 +785,16 @@ func (d *Document) NodeStatsPass(ctx context.Context, key sqlmem.ScopeKey, tenan
 		if ok {
 			wv := row.withVector
 			node.MembersWithVector = &wv
+			node.Lens, node.LensVersion = row.lens, row.lensVersion
 		}
+		// A node whose scheme's lens cannot be used is not computed: a raw figure
+		// under the lens's name would be read as one of the lens (RFC HU P4).
+		l := p.nodeLens(n)
+		unusable := l != nil && l.unavailable != ""
+		if unusable {
+			node.Reason = l.unavailableReason()
+		}
+		held = append(held, unusable)
 		ans.Nodes = append(ans.Nodes, node)
 	}
 	for i := range ans.Nodes {
@@ -766,7 +806,7 @@ func (d *Document) NodeStatsPass(ctx context.Context, key sqlmem.ScopeKey, tenan
 		case "missing":
 			ans.Missing++
 		}
-		if ans.Nodes[i].Status != "fresh" {
+		if ans.Nodes[i].Status != "fresh" && !held[i] {
 			stale = append(stale, nodeStatsPending{n: p.nodes[i], node: &ans.Nodes[i]})
 		}
 	}
@@ -857,6 +897,7 @@ func (d *Document) computeNodeStats(ctx context.Context, key sqlmem.ScopeKey, p 
 		row.computedAt = now
 		wv := row.withVector
 		s.node.MembersWithVector, s.node.Computed = &wv, true
+		s.node.Lens, s.node.LensVersion = row.lens, row.lensVersion
 		rows = append(rows, row)
 	}
 	return d.writeNodeStats(ctx, key, rows, orphans)
@@ -869,6 +910,8 @@ func (p *nodeStatsPlan) staleReason(row storedNodeStats, n statNode) string {
 		return "computed before statistics left out restricted documents; not served until recomputed"
 	case row.embedModel != p.model:
 		return "embed model changed"
+	case row.lens != p.nodeLens(n).nameOrRaw() || row.lensVersion != p.nodeLens(n).versionOrZero():
+		return lensChangedReason(row.lens, row.lensVersion, p.nodeLens(n))
 	case row.memberSHA != p.memberSetHash(n.members):
 		return "members changed"
 	}
@@ -889,8 +932,9 @@ func (p *nodeStatsPlan) figures(vecs map[string]nodestats.Vector) map[string]*no
 	out := make(map[string]*nodeFigures, len(p.nodes))
 	for _, n := range p.nodes {
 		f := &nodeFigures{}
+		l := p.nodeLens(n)
 		for _, id := range n.members {
-			if v, ok := vecs[id]; ok {
+			if v, ok := l.vector(id, vecs); ok {
 				f.members = append(f.members, nodestats.Member{ID: id, Vec: v})
 			}
 			if sd := p.docs[id]; sd != nil && sd.annotated && !sd.metadataOnly {
@@ -926,6 +970,8 @@ type nodeStatsRow struct {
 	inputs, memberSHA   string
 	computedAt          int64
 	countsOnly          bool
+	lens                string
+	lensVersion         int
 }
 
 // computeRow is n's row. Counts are always kept; the statistics only with a vector
@@ -934,7 +980,8 @@ type nodeStatsRow struct {
 func (p *nodeStatsPlan) computeRow(n statNode, vecs map[string]nodestats.Vector, figures map[string]*nodeFigures) (nodeStatsRow, error) {
 	f := figures[nodeStatsKey(n.Kind, n.ID)]
 	row := nodeStatsRow{id: n.ID, kind: n.Kind, members: len(n.members), withVector: len(f.members),
-		embedModel: p.model, inputs: p.nodeHash(n), memberSHA: p.memberSetHash(n.members), countsOnly: true}
+		embedModel: p.model, inputs: p.nodeHash(n), memberSHA: p.memberSetHash(n.members), countsOnly: true,
+		lens: p.nodeLens(n).nameOrRaw(), lensVersion: p.nodeLens(n).versionOrZero()}
 	if p.model == "" || f.centroid == nil {
 		return row, f.err
 	}
@@ -1008,17 +1055,22 @@ func (d *Document) writeNodeStats(ctx context.Context, key sqlmem.ScopeKey, rows
 			if r.embedModel != "" {
 				model = r.embedModel
 			}
+			// Raw space is NULL, so a raw row is stored as it was before lenses.
+			lens, lensVersion := any(nil), any(nil)
+			if r.lens != "" {
+				lens, lensVersion = r.lens, r.lensVersion
+			}
 			if err := d.execTxn(ctx, txnID, `INSERT INTO node_stats (node_id, kind, members, members_with_vector, spread,
-				centroid, embed_model, exemplars, siblings, terms, inputs_sha256, members_sha256, computed_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				centroid, embed_model, exemplars, siblings, terms, inputs_sha256, members_sha256, computed_at, lens, lens_version)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 				ON CONFLICT (node_id, kind) DO UPDATE SET members = excluded.members,
 				members_with_vector = excluded.members_with_vector, spread = excluded.spread, centroid = excluded.centroid,
 				embed_model = excluded.embed_model, exemplars = excluded.exemplars, siblings = excluded.siblings,
 				terms = excluded.terms, inputs_sha256 = excluded.inputs_sha256, members_sha256 = excluded.members_sha256,
-				computed_at = excluded.computed_at`,
+				computed_at = excluded.computed_at, lens = excluded.lens, lens_version = excluded.lens_version`,
 				r.id, r.kind, r.members, r.withVector, spread, centroid, model,
 				jsonText(r.exemplars, r.countsOnly), jsonText(r.siblings, r.countsOnly), jsonText(r.terms, r.countsOnly),
-				r.inputs, r.memberSHA, r.computedAt); err != nil {
+				r.inputs, r.memberSHA, r.computedAt, lens, lensVersion); err != nil {
 				return fmt.Errorf("node_stats %s %s: %w", r.kind, r.id, err)
 			}
 		}
@@ -1042,6 +1094,10 @@ type nodeStatsView struct {
 	Siblings          []string          `json:"siblings,omitempty"`
 	Terms             []string          `json:"terms,omitempty"`
 	ComputedAt        int64             `json:"computed_at,omitempty"`
+	// Lens and LensVersion are the lens the row was computed in (RFC HU P4); absent
+	// for raw space.
+	Lens        string `json:"lens,omitempty"`
+	LensVersion int    `json:"lens_version,omitempty"`
 	// Stale: an input of the row moved since it was computed.
 	Stale bool `json:"stale,omitempty"`
 	// Recomputing: the node's members are no longer the ones the row was computed
@@ -1115,7 +1171,7 @@ func (p *nodeStatsPlan) statsView(n statNode, row storedNodeStats, names map[str
 		return &nodeStatsView{Members: &members, ComputedAt: row.computedAt, Stale: true, Recomputing: nodeStatsRecomputing}
 	}
 	v := &nodeStatsView{Members: &row.members, MembersWithVector: &row.withVector, Spread: row.spread,
-		Terms: row.terms, ComputedAt: row.computedAt, Stale: row.inputs != p.nodeHash(n)}
+		Terms: row.terms, ComputedAt: row.computedAt, Stale: row.inputs != p.nodeHash(n), Lens: row.lens, LensVersion: row.lensVersion}
 	for _, e := range row.exemplars {
 		if sd := p.docs[e.ID]; sd != nil {
 			v.Exemplars = append(v.Exemplars, nodeStatsTitled{DocumentID: e.ID, Title: sd.title})

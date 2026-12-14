@@ -131,8 +131,10 @@ type seriesRow struct {
 	fallback       float64
 	inputs, readSH string
 	empty          bool
-	// shift only: the ids of the period's members and of every earlier member.
+	// shift only: the ids of the period's members and of every earlier member, and
+	// the lens they are compared in (RFC HU P4; nil: raw space).
 	periodIDs, earlierIDs []string
+	lens                  *planLens
 	// recheck, shift only: the inputs hash of the stored row when that row is
 	// empty. It may have been left empty for lack of vectors, which no plan hash
 	// sees, so the point is recomputed; a result as empty as before is not written.
@@ -171,6 +173,10 @@ type seriesPlan struct {
 	period map[string]string
 	// shiftOff says why shift is not computed here, "" when it is.
 	shiftOff string
+	// shiftHeld are the nodes whose shift is not computed because their scheme's
+	// lens is unavailable (RFC HU P4): their stored shift rows are left as they are,
+	// as where shiftOff is set.
+	shiftHeld map[string]bool
 	// readSH is, per point the current members date into, the members_sha256 a
 	// stored row of it carries when it was computed from exactly those members
 	// (servable). Shift's is set for every period, whether or not the shift itself
@@ -486,7 +492,13 @@ func (sp *seriesPlan) nodeRows(n statNode, ss *seriesScheme, period string, p *n
 		sort.Strings(all)
 		shiftKey := pointKey{measure: measureShift, node: n.ID, period: period, start: start}
 		sp.readSH[shiftKey] = membersHash(all)
-		if p.model != "" && len(ids) >= nodestats.MinMembers && len(earlier) >= nodestats.MinMembers {
+		lens := p.nodeLens(n)
+		if !lens.usable() {
+			if sp.shiftHeld == nil {
+				sp.shiftHeld = map[string]bool{}
+			}
+			sp.shiftHeld[n.ID] = true
+		} else if p.model != "" && len(ids) >= nodestats.MinMembers && len(earlier) >= nodestats.MinMembers {
 			k := shiftKey
 			lines := make([]string, 0, len(ids))
 			for _, group := range []struct {
@@ -497,9 +509,15 @@ func (sp *seriesPlan) nodeRows(n statNode, ss *seriesScheme, period string, p *n
 					lines = append(lines, group.tag+" "+p.memberLine(id))
 				}
 			}
+			// Shift moves in the scheme's lens, as its centroids do: how far the members
+			// moved in what the scheme compares. A raw node's hash is as before lenses.
+			model := "model " + p.model
+			if line := lens.hashLine(); line != "" {
+				model += "\n" + line
+			}
 			sp.add(seriesRow{pointKey: k, members: len(ids), fallback: fb,
-				inputs: seriesHash(k, withFallback("model "+p.model, fb), lines), readSH: membersHash(all),
-				periodIDs: ids, earlierIDs: append([]string{}, earlier...)})
+				inputs: seriesHash(k, withFallback(model, fb), lines), readSH: membersHash(all),
+				periodIDs: ids, earlierIDs: append([]string{}, earlier...), lens: lens})
 		}
 		earlier = append(earlier, ids...)
 	}
@@ -670,7 +688,7 @@ func (sp *seriesPlan) seriesDiff(stored map[pointKey]storedPoint) (SeriesReport,
 		if yielded[k] || (s.members == 0 && s.basis == 0) || sp.period[k.node] != k.period {
 			continue
 		}
-		if k.measure == measureShift && sp.shiftOff != "" {
+		if k.measure == measureShift && (sp.shiftOff != "" || sp.shiftHeld[k.node]) {
 			continue
 		}
 		gone = append(gone, k)
@@ -717,15 +735,16 @@ func withoutShift(rows []seriesRow) []seriesRow {
 	return out
 }
 
-// fillShift computes the value of each shift row in rows from vecs; one with too
-// few members with a vector on either side becomes an empty row, hashed with the
-// members that had one, so a vector arriving later makes it differ. It returns rows
-// without the rechecked ones that came out as empty as their stored row.
+// fillShift computes the value of each shift row in rows from vecs, in the row's
+// lens; one with too few members with a vector on either side becomes an empty row,
+// hashed with the members that had one, so a vector arriving later makes it differ.
+// It returns rows without the rechecked ones that came out as empty as their stored
+// row.
 func fillShift(rows []seriesRow, vecs map[string]nodestats.Vector) []seriesRow {
-	centroid := func(ids []string) (nodestats.Centroid, int, error) {
+	centroid := func(ids []string, lens *planLens) (nodestats.Centroid, int, error) {
 		var vs []nodestats.Vector
 		for _, id := range ids {
-			if v, ok := vecs[id]; ok {
+			if v, ok := lens.vector(id, vecs); ok {
 				vs = append(vs, v)
 			}
 		}
@@ -740,10 +759,10 @@ func fillShift(rows []seriesRow, vecs map[string]nodestats.Vector) []seriesRow {
 		if r.measure != measureShift || r.empty {
 			continue
 		}
-		cp, n, err := centroid(r.periodIDs)
+		cp, n, err := centroid(r.periodIDs, r.lens)
 		var ce nodestats.Centroid
 		if err == nil {
-			ce, _, err = centroid(r.earlierIDs)
+			ce, _, err = centroid(r.earlierIDs, r.lens)
 		}
 		var shift float64
 		if err == nil {

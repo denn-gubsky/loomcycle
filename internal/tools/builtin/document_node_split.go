@@ -296,9 +296,10 @@ func (s *splitState) recur(ctx context.Context, members []nodestats.Member) (nod
 	return res, err
 }
 
-// usable is the member's vector when it can be clustered (of dim, finite, not zero).
-func (s *splitState) usable(vecs map[string]nodestats.Vector, id string) (nodestats.Vector, bool) {
-	v, ok := vecs[id]
+// usable is the member's vector in scheme's lens (RFC HU P4) when it can be
+// clustered (of dim, finite, not zero). A scheme in an unavailable lens has none.
+func (s *splitState) usable(scheme string, vecs map[string]nodestats.Vector, id string) (nodestats.Vector, bool) {
+	v, ok := s.p.schemeLens(scheme).vector(id, vecs)
 	if !ok {
 		return nil, false
 	}
@@ -359,7 +360,7 @@ func (d *Document) NodeSplit(ctx context.Context, key sqlmem.ScopeKey, read Onto
 		}
 		var vecs []nodestats.Vector
 		for _, id := range n.members {
-			if v, ok := s.usable(p.vecs, id); ok {
+			if v, ok := s.usable(c.scheme, p.vecs, id); ok {
 				vecs = append(vecs, v)
 			}
 		}
@@ -421,6 +422,7 @@ func (d *Document) NodeSplit(ctx context.Context, key sqlmem.ScopeKey, read Onto
 	}
 	ans.Merges = s.merges()
 	ans.MembersSkipped = len(s.bad)
+	ans.Issues = append(p.lensIssues(read, scheme), ans.Issues...)
 	if propose {
 		ans.Skipped = map[string]int{}
 		d.proposeSplits(ctx, read, &ans)
@@ -440,7 +442,7 @@ func (d *Document) NodeSplit(ctx context.Context, key sqlmem.ScopeKey, read Onto
 func (s *splitState) splitNode(ctx context.Context, n statNode, c splitConcept, direct []string, ans *NodeSplitReport) (splitNode, bool, error) {
 	var members []nodestats.Member
 	for _, id := range direct {
-		if v, ok := s.usable(s.p.vecs, id); ok {
+		if v, ok := s.usable(c.scheme, s.p.vecs, id); ok {
 			members = append(members, nodestats.Member{ID: id, Vec: v})
 		}
 	}
@@ -672,7 +674,7 @@ func (s *splitState) groupUnplaced(ctx context.Context, read OntologyRead, queue
 		}
 		var members []nodestats.Member
 		for _, id := range q {
-			if v, ok := s.usable(vecs, id); ok {
+			if v, ok := s.usable(sc.Name, vecs, id); ok {
 				members = append(members, nodestats.Member{ID: id, Vec: v})
 			}
 		}

@@ -231,7 +231,9 @@ in `members` and left out of the centroid, the exemplars and the terms.
   rare in the siblings';
 - `computed_at` (unix nanoseconds) and `stale` — true when the node's
   definition, its members, a member's annotation or the embed model changed
-  since.
+  since, or for a concept in a lens, the lens or its basis version;
+- `lens` and `lens_version` — the scheme's lens and its basis version the
+  figures were computed in; absent when they were computed raw.
 
 Without a vector store (Postgres with pgvector) a stored row has counts only.
 A node with no stored row has no `stats`, and neither has one whose row was
