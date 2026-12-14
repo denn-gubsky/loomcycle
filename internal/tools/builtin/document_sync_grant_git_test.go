@@ -76,3 +76,33 @@ func TestDocumentSyncGrant_GitDocumentAndFolderAreRefusedWithoutIt(t *testing.T)
 		}
 	})
 }
+
+// Binding again replaces a binding, which ends it: a pull-only run may not
+// re-bind a push binding of a document or a folder as a pull one, and the row
+// stays as it was.
+func TestDocumentSyncGrant_RebindingNeedsTheOldDirection(t *testing.T) {
+	statementsBothTiers(t, func(t *testing.T, d *Document, ctx context.Context) {
+		e := newGitSyncEnvOn(t, d, ctx)
+		op := operatorCtx(withDocSync(e.ctx))
+		pull := withDocSync(e.ctx, "pull")
+		docID := syncNewDoc(t, e.d, e.ctx, "Guide", "/kb/guide")
+
+		e.do(t, op, fmt.Sprintf(`{"op":"set_remote","scope":"user","id":%q,"source":"repo","remote_ref":"docs:docs/guide.md","direction":"push"}`, docID))
+		_, res := docExec(t, e.d, pull, fmt.Sprintf(`{"op":"set_remote","scope":"user","id":%q,"source":"repo","remote_ref":"main:other.md"}`, docID))
+		wantSyncGrantRefusal(t, res, "a pull-only run re-binding a push document")
+		if b := e.do(t, e.ctx, fmt.Sprintf(`{"op":"get_binding","scope":"user","id":%q}`, docID)); b["direction"] != "push" || b["remote_ref"] != "docs:docs/guide.md" {
+			t.Errorf("the document's binding changed: %v", b)
+		}
+
+		e.do(t, op, `{"op":"set_remote","scope":"user","under_path":"/kb/handbook","source":"repo","remote_ref":"docs:handbook","direction":"push"}`)
+		_, res = docExec(t, e.d, pull, `{"op":"set_remote","scope":"user","under_path":"/kb/handbook","source":"repo","remote_ref":"main:elsewhere"}`)
+		wantSyncGrantRefusal(t, res, "a pull-only run re-binding a push folder")
+		if b := e.do(t, e.ctx, `{"op":"get_binding","scope":"user","under_path":"/kb/handbook"}`); b["direction"] != "push" || b["remote_ref"] != "docs:handbook" {
+			t.Errorf("the folder's binding changed: %v", b)
+		}
+
+		// A pull binding is one a pull-only run may bind again.
+		e.do(t, op, fmt.Sprintf(`{"op":"set_remote","scope":"user","id":%q,"source":"repo","remote_ref":"docs:docs/guide.md"}`, docID))
+		e.do(t, pull, fmt.Sprintf(`{"op":"set_remote","scope":"user","id":%q,"source":"repo","remote_ref":"main:docs/guide.md"}`, docID))
+	})
+}

@@ -120,6 +120,19 @@ func (d *Document) setRemote(ctx context.Context, key sqlmem.ScopeKey, mscope st
 	if _, err := d.documentRootChunk(ctx, key, docID); err != nil {
 		return errNotFound("set_remote: "+err.Error(), "Pass the local document's id or path; find it with op=query_documents."), nil
 	}
+	// Binding again replaces the binding, which ends the old one: a run must
+	// hold the old direction too, as unbind asks.
+	if !tools.IsOffRunPlane(ctx) {
+		old, bound, err := d.readBinding(ctx, key, mscope, docID)
+		if err != nil {
+			return errFrom("set_remote: "+err.Error(), err), nil
+		}
+		if bound {
+			if r := syncGrantRefusal(ctx, "set_remote", old.Direction); r != nil {
+				return *r, nil
+			}
+		}
+	}
 	kind := ds.Kind
 	if kind == "" {
 		kind = config.DocumentSourceKindLoomcycle
