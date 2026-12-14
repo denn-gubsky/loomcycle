@@ -109,3 +109,40 @@ func TestUnmarshalDef_ASyncDeliveryNeedsAValidTarget(t *testing.T) {
 		t.Errorf("a folder target: %v", err)
 	}
 }
+
+// Security review (P4, finding 1): a runtime-written def with no recorded
+// author would sync as the binding's subject in whatever user scope its
+// user_id names. Only a yaml or operator-layer def may act without an author.
+func TestScheduler_SyncDeliveryARuntimeDefWithNoAuthorSyncsNothing(t *testing.T) {
+	def := syncDeliveryDef()
+	def.ACLOwner = nil
+	def.DocumentSync = &config.TriggerDocumentSync{Scope: "user", DocumentID: "doc1"}
+	def.UserID = "victim"
+	sched, _, _, defID, st := schedulerFixture(t, def, time.Now().Add(-1*time.Minute))
+	fs := &fakeSyncer{out: runner.DocumentSyncOutcome{OK: true}}
+	sched.SetDocumentSyncer(fs)
+	fireT(t, sched)
+	if len(fs.calls) != 0 {
+		t.Fatalf("a runtime def with no author synced: %+v", fs.calls)
+	}
+	state, err := st.ScheduleRunStateGet(context.Background(), defID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.LastStatus != "failed" {
+		t.Errorf("state = %q, want failed", state.LastStatus)
+	}
+}
+
+// The writer's document_sync grant recorded on the def reaches the syncer.
+func TestScheduler_SyncDeliveryCarriesTheWritersGrant(t *testing.T) {
+	def := syncDeliveryDef()
+	def.DocumentSync.AuthorGrant = []string{"pull"}
+	sched, _, _, _, _ := schedulerFixture(t, def, time.Now().Add(-1*time.Minute))
+	fs := &fakeSyncer{out: runner.DocumentSyncOutcome{OK: true}}
+	sched.SetDocumentSyncer(fs)
+	fireT(t, sched)
+	if len(fs.calls) != 1 || len(fs.calls[0].AllowedDirections) != 1 || fs.calls[0].AllowedDirections[0] != "pull" {
+		t.Fatalf("sync calls = %+v, want the writer's grant [pull]", fs.calls)
+	}
+}

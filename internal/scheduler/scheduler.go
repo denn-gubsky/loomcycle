@@ -744,12 +744,18 @@ func (s *Scheduler) syncTick(ctx context.Context, def scheduleDef) error {
 	if t == nil {
 		return fmt.Errorf("delivery=sync missing `document_sync`")
 	}
+	// With no recorded author the sync acts as the binding's subject in the
+	// scope user_id names, which only the operator may ask for: a yaml def or
+	// an operator-layer one (security review of P4, finding 1).
+	if def.ACLOwner == nil && !def.staticRow && !def.OperatorLayer {
+		return fmt.Errorf("delivery=sync: this schedule records no author to act as; re-save it as an authenticated caller")
+	}
 	ctx, cancel := context.WithTimeout(ctx, syncTickTimeout)
 	defer cancel()
 	out, err := s.docSync.SyncDocument(ctx, runner.DocumentSyncInput{
 		TenantID: def.TenantID, Scope: t.Scope, UserID: def.UserID,
 		DocumentID: t.DocumentID, UnderPath: t.UnderPath, Direction: t.Direction,
-		ACLOwner: def.ACLOwner,
+		ACLOwner: def.ACLOwner, AllowedDirections: t.AuthorGrant,
 	})
 	if err != nil {
 		return err

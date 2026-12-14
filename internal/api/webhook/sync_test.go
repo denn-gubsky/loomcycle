@@ -83,3 +83,19 @@ func TestReceiver_SyncDelivery_AnUnsignedDeliveryOrNoSyncerSyncsNothing(t *testi
 		t.Errorf("no syncer: answer %d, want 503", code)
 	}
 }
+
+// Security review (P4, finding 1): only a yaml webhook may sync with no
+// recorded author; a runtime def with none syncs nothing.
+func TestSyncDeliveryAuthor_ARuntimeDefNeedsAnAuthor(t *testing.T) {
+	h := syncHook()
+	if err := syncDeliveryAuthor(h, false); err != nil {
+		t.Errorf("a runtime def with an author: %v", err)
+	}
+	h.ACLOwner = nil
+	if err := syncDeliveryAuthor(h, true); err != nil {
+		t.Errorf("a yaml def with no author: %v", err)
+	}
+	if err := syncDeliveryAuthor(h, false); err == nil {
+		t.Error("a runtime def with no author was allowed to sync")
+	}
+}

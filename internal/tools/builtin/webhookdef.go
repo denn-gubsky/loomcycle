@@ -179,7 +179,7 @@ func (s *WebhookDef) execCreate(ctx context.Context, policy tools.WebhookDefPoli
 	if err := validateWebhookDef(def); err != nil {
 		return errResult(fmt.Sprintf("create: %s", err)), nil
 	}
-	if r := triggerSyncGrantRefusal(ctx, "WebhookDef", def.Delivery, def.DocumentSync); r != nil {
+	if r := triggerSyncWriteRefusal(ctx, "WebhookDef", def.Delivery, def.DocumentSync, ""); r != nil {
 		return *r, nil
 	}
 	if err := s.checkServerLimits(def); err != nil {
@@ -423,7 +423,7 @@ func (s *WebhookDef) execFork(ctx context.Context, policy tools.WebhookDefPolicy
 	if err := validateWebhookDef(def); err != nil {
 		return errResult(fmt.Sprintf("fork: %s", err)), nil
 	}
-	if r := triggerSyncGrantRefusal(ctx, "WebhookDef", def.Delivery, def.DocumentSync); r != nil {
+	if r := triggerSyncWriteRefusal(ctx, "WebhookDef", def.Delivery, def.DocumentSync, ""); r != nil {
 		return *r, nil
 	}
 	if err := s.checkServerLimits(def); err != nil {

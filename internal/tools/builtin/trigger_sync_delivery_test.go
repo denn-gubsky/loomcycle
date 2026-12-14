@@ -3,12 +3,14 @@ package builtin
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/lookup"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
+	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
 // RFC IC P4: a schedule or a webhook with `delivery: sync` syncs a bound
@@ -18,9 +20,19 @@ const syncScheduleOverlay = `"delivery":"sync","schedule":"*/15 * * * *","docume
 
 const syncWebhookOverlay = `"enabled":true,"delivery":"sync","document_sync":{"scope":"tenant","document_id":"d1","direction":"pull"},"auth":{"kind":"hmac","signing_secret_env":"LOOMCYCLE_S"}`
 
+// withAuthorSet is ctx with a compiled access-control set, so a definition
+// written through it records its author (acl_owner).
+func withAuthorSet(t *testing.T, ctx context.Context) context.Context {
+	t.Helper()
+	eff := aclSet(t, authz.Rule{Effect: authz.Allow, Actions: []string{"read", "write", "sync"}, Resources: []string{"document:*"}})
+	eff.Subject.Class = "member"
+	return tools.UpdateRunPolicy(ctx, func(p *tools.RunPolicy) { p.ACL = eff })
+}
+
 func TestScheduleDefTool_SyncDeliveryRoundTripsAndNeedsTheRunsSyncGrant(t *testing.T) {
 	tool, ctx, cleanup := scheduleDefFixture(t)
 	defer cleanup()
+	ctx = withAuthorSet(t, ctx)
 
 	// A run without the document_sync grant may not write a trigger that
 	// will push as it, off any run.
@@ -61,7 +73,7 @@ func TestScheduleDefTool_SyncDeliveryRefusesRunShapedFieldsAndBadTargets(t *test
 			tool, ctx, cleanup := scheduleDefFixture(t)
 			defer cleanup()
 			body := `{"op":"create","name":"bad","overlay":{` + tc.overlay + `}}`
-			res, _ := tool.Execute(withDocSyncGrant(ctx), json.RawMessage(body))
+			res, _ := tool.Execute(withDocSyncGrant(withAuthorSet(t, ctx)), json.RawMessage(body))
 			if !res.IsError || !strings.Contains(res.Text, tc.want) {
 				t.Errorf("create = %v %s, want a refusal mentioning %q", res.IsError, res.Text, tc.want)
 			}
@@ -72,6 +84,7 @@ func TestScheduleDefTool_SyncDeliveryRefusesRunShapedFieldsAndBadTargets(t *test
 func TestWebhookDefTool_SyncDeliveryRoundTripsAndRefusesAPayloadTarget(t *testing.T) {
 	tool, ctx, cleanup := webhookDefFixture(t)
 	defer cleanup()
+	ctx = withAuthorSet(t, ctx)
 	if res, _ := tool.Execute(ctx, json.RawMessage(`{"op":"create","name":"forge","overlay":{`+syncWebhookOverlay+`}}`)); !res.IsError {
 		t.Fatal("a run without the document_sync grant wrote a sync webhook")
 	}
@@ -130,5 +143,67 @@ func TestDocumentSyncDocument_ATriggerActsAsItsAuthor(t *testing.T) {
 	}
 	if !strings.Contains(remoteFile(t, e.f, "docs", "notes/trig.md"), "from a trigger") {
 		t.Error("the trigger's sync did not push the edit")
+	}
+}
+
+// Security review (P4, finding 1): a sync definition acts as its author, so
+// one written with no author to record, or naming a user scope its author may
+// not act as, is refused.
+func TestTriggerDefs_ASyncDefinitionNeedsAnAuthorWhoMayActAsItsUser(t *testing.T) {
+	tool, ctx, cleanup := scheduleDefFixture(t)
+	defer cleanup()
+	granted := withDocSyncGrant(ctx)
+	if res, _ := tool.Execute(granted, json.RawMessage(`{"op":"create","name":"m","overlay":{`+syncScheduleOverlay+`}}`)); !res.IsError || !strings.Contains(res.Text, "author") {
+		t.Errorf("create with no author = %v %s, want a refusal", res.IsError, res.Text)
+	}
+	authored := withAuthorSet(t, granted)
+	other := `{"op":"create","name":"m2","overlay":{"delivery":"sync","schedule":"0 * * * *","user_id":"someone-else","document_sync":{"scope":"user","document_id":"d1"}}}`
+	if res, _ := tool.Execute(authored, json.RawMessage(other)); !res.IsError || !strings.Contains(res.Text, "user_id") {
+		t.Errorf("create naming another user's scope = %v %s, want a refusal", res.IsError, res.Text)
+	}
+	wtool, wctx, wcleanup := webhookDefFixture(t)
+	defer wcleanup()
+	if res, _ := wtool.Execute(withDocSyncGrant(wctx), json.RawMessage(`{"op":"create","name":"f","overlay":{`+syncWebhookOverlay+`}}`)); !res.IsError || !strings.Contains(res.Text, "author") {
+		t.Errorf("webhook create with no author = %v %s, want a refusal", res.IsError, res.Text)
+	}
+}
+
+// Security review (P4, finding 2): the writer's document_sync grant is
+// recorded on the def, whatever the overlay says; off a run none is recorded.
+func TestTriggerDefs_TheWritersSyncGrantIsRecordedByTheServer(t *testing.T) {
+	tool, ctx, cleanup := scheduleDefFixture(t)
+	defer cleanup()
+	pullOnly := withDocSync(withAuthorSet(t, ctx), "pull")
+	forged := `{"op":"create","name":"m","overlay":{"delivery":"sync","schedule":"0 * * * *","document_sync":{"scope":"tenant","document_id":"d1","direction":"pull","author_grant":["pull","push"]}}}`
+	res, _ := tool.Execute(pullOnly, json.RawMessage(forged))
+	def := storedDefinition(t, tool, pullOnly, res)
+	ds, _ := def["document_sync"].(map[string]any)
+	if g := fmt.Sprint(ds["author_grant"]); g != "[pull]" {
+		t.Errorf("author_grant = %s, want [pull] (the run's grant, not the overlay's)", g)
+	}
+}
+
+// Security review (P4, finding 2): a trigger whose writer held only pull may
+// not run a binding that pushes, whatever direction it asks for.
+func TestDocumentSyncDocument_ABindingWiderThanTheWritersGrantIsRefused(t *testing.T) {
+	e, _ := newSyncPushEnv(t)
+	docID := e.bindPushed(t, "grant", "push", false)
+	head := e.docsHead(t)
+	e.setBody(t, docID, "Two", "past the grant")
+	for _, dir := range []string{"", "pull", "push"} {
+		out, err := e.d.SyncDocument(context.Background(), runner.DocumentSyncInput{
+			TenantID: "tnt", Scope: "user", UserID: "u1", DocumentID: docID, Direction: dir, AllowedDirections: []string{"pull"},
+		})
+		if err == nil && out.OK {
+			t.Errorf("direction %q: a pull-only writer's trigger ran a push binding", dir)
+		}
+	}
+	if e.docsHead(t) != head {
+		t.Fatal("the file moved")
+	}
+	if out, err := e.d.SyncDocument(context.Background(), runner.DocumentSyncInput{
+		TenantID: "tnt", Scope: "user", UserID: "u1", DocumentID: docID, AllowedDirections: []string{"pull", "push"},
+	}); err != nil || !out.OK {
+		t.Fatalf("within the grant = %+v %v", out, err)
 	}
 }

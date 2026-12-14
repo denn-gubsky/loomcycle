@@ -472,7 +472,7 @@ func (rec *Receiver) handle(w http.ResponseWriter, r *http.Request) {
 	case "team":
 		rec.deliverTeam(ctx, w, span, name, whKey, did, dk, held, wd, proj, body)
 	case "sync":
-		rec.deliverSync(ctx, w, span, name, whKey, did, dk, held, wd)
+		rec.deliverSync(ctx, w, span, name, whKey, did, dk, held, wd, owner.Static)
 	case "spawn", "":
 		rec.deliverSpawn(ctx, w, span, name, whKey, did, dk, held, wd, proj, screened.event, r)
 	default:

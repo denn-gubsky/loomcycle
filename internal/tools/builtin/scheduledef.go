@@ -264,7 +264,7 @@ func (s *ScheduleDef) execCreate(ctx context.Context, policy tools.ScheduleDefPo
 	if err := validateScheduleDef(def); err != nil {
 		return errResult(fmt.Sprintf("create: %s", err)), nil
 	}
-	if r := triggerSyncGrantRefusal(ctx, "ScheduleDef", def.Delivery, def.DocumentSync); r != nil {
+	if r := triggerSyncWriteRefusal(ctx, "ScheduleDef", def.Delivery, def.DocumentSync, def.UserID); r != nil {
 		return *r, nil
 	}
 	if err := checkUserBearerAuthority(ctx, s.Credentials, def.UserBearer); err != nil {
@@ -516,7 +516,7 @@ func (s *ScheduleDef) execFork(ctx context.Context, policy tools.ScheduleDefPoli
 	if err := validateScheduleDef(def); err != nil {
 		return errResult(fmt.Sprintf("fork: %s", err)), nil
 	}
-	if r := triggerSyncGrantRefusal(ctx, "ScheduleDef", def.Delivery, def.DocumentSync); r != nil {
+	if r := triggerSyncWriteRefusal(ctx, "ScheduleDef", def.Delivery, def.DocumentSync, def.UserID); r != nil {
 		return *r, nil
 	}
 	if err := checkUserBearerAuthority(ctx, s.Credentials, def.UserBearer); err != nil {
@@ -847,7 +847,7 @@ func (s *ScheduleDef) persistForkFromHookEdit(ctx context.Context, parent store.
 	if err := validateScheduleDef(def); err != nil {
 		return errResult(fmt.Sprintf("%s: %s", opLabel, err)), nil
 	}
-	if r := triggerSyncGrantRefusal(ctx, "ScheduleDef", def.Delivery, def.DocumentSync); r != nil {
+	if r := triggerSyncWriteRefusal(ctx, "ScheduleDef", def.Delivery, def.DocumentSync, def.UserID); r != nil {
 		return *r, nil
 	}
 	if err := assertRequiredCredentials(def); err != nil {

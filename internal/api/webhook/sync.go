@@ -2,6 +2,7 @@ package webhook
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
@@ -28,18 +29,25 @@ const syncDeliveryTimeout = 2 * time.Minute
 // binding's state, its audit line and the log. A redelivery inside the
 // replay window is acked without a second sync; one after it syncs again,
 // which writes nothing when nothing changed.
-func (rec *Receiver) deliverSync(ctx context.Context, w http.ResponseWriter, span trace.Span, name, whKey, did string, dk deliveryKeys, held *heldKeys, wd config.Webhook) {
+func (rec *Receiver) deliverSync(ctx context.Context, w http.ResponseWriter, span trace.Span, name, whKey, did string, dk deliveryKeys, held *heldKeys, wd config.Webhook, static bool) {
 	if rec.docSync == nil || wd.DocumentSync == nil {
 		rec.releaseHeld(ctx, name, held)
 		rec.finish(span, whKey, did, "rejected_no_runner", "")
 		writeError(w, http.StatusServiceUnavailable, "runtime_unavailable", "")
 		return
 	}
+	if err := syncDeliveryAuthor(wd, static); err != nil {
+		rec.releaseHeld(ctx, name, held)
+		rec.finish(span, whKey, did, verdictRejectedTeamStart, "")
+		rec.logger.Warn("webhook: sync delivery refused", "webhook", name, "err", err)
+		writeError(w, http.StatusForbidden, "invalid_run", "")
+		return
+	}
 	t := wd.DocumentSync
 	in := runner.DocumentSyncInput{
 		TenantID: wd.TenantID, Scope: t.Scope,
 		DocumentID: t.DocumentID, UnderPath: t.UnderPath, Direction: t.Direction,
-		ACLOwner: wd.ACLOwner,
+		ACLOwner: wd.ACLOwner, AllowedDirections: wd.DocumentSync.AuthorGrant,
 	}
 	rec.dedup.recordAccepted(dk)
 	rec.finish(span, whKey, did, verdictAccepted, "")
@@ -62,4 +70,14 @@ func (rec *Receiver) deliverSync(ctx context.Context, w http.ResponseWriter, spa
 			rec.logger.Info("webhook: sync delivery synced", "webhook", name, "tenant", wd.TenantID)
 		}
 	})
+}
+
+// syncDeliveryAuthor refuses a runtime-written sync webhook that records no
+// author: with none, the sync would act as the binding's subject, which only
+// the operator's yaml may ask for (security review of P4, finding 1).
+func syncDeliveryAuthor(wd config.Webhook, static bool) error {
+	if wd.ACLOwner == nil && !static {
+		return errors.New("a runtime-written sync webhook records no author to act as")
+	}
+	return nil
 }

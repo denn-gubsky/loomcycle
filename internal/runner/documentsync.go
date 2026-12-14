@@ -38,6 +38,11 @@ type DocumentSyncInput struct {
 	// ACLOwner is the trigger definition's recorded author. nil — a yaml
 	// trigger — acts as the binding's subject.
 	ACLOwner *authz.SubjectRef
+	// AllowedDirections is the document_sync grant the definition's writer
+	// held when it was written in a run (RFC IC Q8), recorded on the def. A
+	// sync whose direction, or whose binding's (a folder's own) direction, is
+	// outside it is refused. nil: written off any run, no grant to hold to.
+	AllowedDirections []string
 }
 
 // DocumentSyncOutcome is how a trigger's sync ended.

@@ -23,6 +23,12 @@ type TriggerDocumentSync struct {
 	UnderPath  string `json:"under_path,omitempty" yaml:"under_path"`
 	// Direction is pull, push or both; "" runs the binding's own.
 	Direction string `json:"direction,omitempty" yaml:"direction"`
+	// AuthorGrant is the document_sync grant (pull, push) the definition's
+	// writer held when it wrote the definition in a run. Server authority:
+	// the def tools stamp it on every write, whatever an overlay sends, and
+	// yaml cannot set it. nil: written off any run (an operator, a person),
+	// where no grant is asked. A sync outside it is refused at fire.
+	AuthorGrant []string `json:"author_grant,omitempty" yaml:"-"`
 }
 
 // MaxSyncTargetLen bounds a sync target's id and path.
