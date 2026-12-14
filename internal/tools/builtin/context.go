@@ -644,16 +644,7 @@ func (c *Context) execSelf(ctx context.Context) (tools.Result, error) {
 	// their user row, their groups and the access lists that apply — read by
 	// the run's own identity only (context_identity.go). The flat `principal`
 	// block above stays as it was for its existing readers.
-	if id := c.identityReport(ctx); id != nil {
-		out["identity"] = id
-	}
-	// git_author: who this run's commits would name as author (RFC IF Q5),
-	// under git.author mode user and for a run that would commit as its user
-	// (GitAuthor.identity's conditions); absent when it would commit as the
-	// operator. Not secret: every such commit shows it.
-	if ga := c.gitAuthorReport(ctx, ident); ga != nil {
-		out["git_author"] = ga
-	}
+	c.reportPerson(ctx, ident, out)
 	// loomcycle: which BUILD is running. An agent (or an MCP client deciding
 	// whether a feature exists) otherwise has no way to ask, and "unknown"
 	// values are themselves the useful signal that the binary was built outside
@@ -1535,6 +1526,20 @@ func (c *Context) selfNames(ctx context.Context, ident tools.RunIdentityValue) [
 		return nil
 	}
 	return memrank.ParseSelfNames(out.Markdown)
+}
+
+// reportPerson adds identity and git_author to op=self. git_author is who
+// this run's commits would name as author (RFC IF Q5), under git.author mode
+// user and for a run that would commit as its user (GitAuthor.identity's
+// conditions); absent when it would commit as the operator. Not secret:
+// every such commit shows it.
+func (c *Context) reportPerson(ctx context.Context, ident tools.RunIdentityValue, out map[string]any) {
+	if id := c.identityReport(ctx); id != nil {
+		out["identity"] = id
+	}
+	if ga := c.gitAuthorReport(ctx, ident); ga != nil {
+		out["git_author"] = ga
+	}
 }
 
 // gitAuthorReport is the author a commit by this run would name, nil when
