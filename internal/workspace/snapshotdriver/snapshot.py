@@ -305,7 +305,16 @@ def main():
         global ERR
         ERR = os.path.join(d, "err")
         err = open(ERR, "wb")
-        proc = subprocess.Popen([browser] + switches + ["--remote-debugging-pipe", "--user-data-dir=" + os.path.join(d, "profile"), "about:blank"],
+        # No key store: the cookie store waits for its encryption key before
+        # it answers, and Fetch.requestPaused waits for the request's
+        # cookies. On macOS that key comes from the Keychain, which can take
+        # tens of seconds to answer (or never does for a scratch HOME); the
+        # navigation's pause is then never reported and the snapshot hangs.
+        # The profile is thrown away, so nothing needs the real key store.
+        # (--use-mock-keychain is the macOS switch, --password-store=basic
+        # the Linux one; each browser ignores the other's.)
+        keys = ["--use-mock-keychain", "--password-store=basic"]
+        proc = subprocess.Popen([browser] + switches + keys + ["--remote-debugging-pipe", "--user-data-dir=" + os.path.join(d, "profile"), "about:blank"],
                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err, env=env,
                                 # 3 and 4 are kept too: the child closes what
                                 # pass_fds does not name after preexec_fn has
