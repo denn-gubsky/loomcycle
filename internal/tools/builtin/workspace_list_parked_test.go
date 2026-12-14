@@ -50,9 +50,9 @@ func TestWorkspaceList_ParkedShowsTheUsersDurableWorkspacesOnly(t *testing.T) {
 	bob := f.runAsAgent(t, "acme", "bob", "b1", wsKeeper)
 	f.mustOK(t, bob, `{"op":"open","name":"bobs","lifetime":"durable"}`)
 	f.endRun(t, bob)
-	other := f.runAsAgent(t, "beta", "alice", "x1", wsKeeper)
-	f.mustOK(t, other, `{"op":"open","name":"betas","lifetime":"durable"}`)
-	f.endRun(t, other)
+	// The fixture's worker serves acme only, so the same user name's
+	// parked workspace in another tenant is written as a row.
+	parkedRow(t, f, "beta", "alice", "betas")
 
 	next := f.runAsAgent(t, "acme", "alice", "a2", wsKeeper)
 	out, _ := listOf(t, f, next)
@@ -148,17 +148,29 @@ func TestWorkspaceList_ParkedEntriesStripTheURLUserPart(t *testing.T) {
 	}
 }
 
-// Past the bound, list answers MaxParkedListed entries and says so.
+// Past the bound, list answers MaxParkedListed entries and says so. The
+// rows are written directly: a worker's capacity counts parked workspaces,
+// and the bound is the list's, not the worker's.
 func TestWorkspaceList_ParkedIsBoundedAndSaysTruncated(t *testing.T) {
 	f := durableFixture(t, 0)
-	run := f.runAsAgent(t, "acme", "alice", "a1", wsKeeper)
 	for i := range lifecycle.MaxParkedListed + 1 {
-		n := fmt.Sprintf("w%03d", i)
-		f.mustOK(t, run, fmt.Sprintf(`{"op":"open","name":%q,"lifetime":"durable"}`, n))
-		f.mustOK(t, run, fmt.Sprintf(`{"op":"release","name":%q}`, n))
+		parkedRow(t, f, "acme", "alice", fmt.Sprintf("w%03d", i))
 	}
 	out, _ := listOf(t, f, f.runAsAgent(t, "acme", "alice", "a2", wsKeeper))
 	if len(out.Parked) != lifecycle.MaxParkedListed || !out.ParkedTruncated {
 		t.Errorf("parked = %d entries, truncated %v; want %d and true", len(out.Parked), out.ParkedTruncated, lifecycle.MaxParkedListed)
+	}
+}
+
+// parkedRow writes a parked durable workspace of user in tenant, named name.
+func parkedRow(t *testing.T, f *wsFixture, tenant, user, name string) {
+	t.Helper()
+	id := "ws_" + tenant + "_" + user + "_" + name
+	if _, err := f.st.WorkspaceCreate(context.Background(), store.WorkspaceRow{
+		ID: id, TenantID: tenant, UserID: user, Name: name,
+		WorkerID: "tenant:" + tenant + "/w1", Lifetime: store.WorkspaceLifetimeDurable, Engine: "host",
+		OwnerKind: store.WorkspaceOwnerParked, OwnerRunID: store.WorkspaceParkedKey(id), State: store.WorkspaceReady,
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
