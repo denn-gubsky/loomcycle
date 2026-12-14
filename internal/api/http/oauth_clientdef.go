@@ -578,6 +578,9 @@ func configClientView(cl config.AppClient) map[string]any {
 		if cl.OIDCEmailGates != nil {
 			v["oidc_email_gates"] = cl.OIDCEmailGates
 		}
+		if cl.OIDCFallbackEmail {
+			v["oidc_fallback_email"] = true
+		}
 	}
 	return v
 }

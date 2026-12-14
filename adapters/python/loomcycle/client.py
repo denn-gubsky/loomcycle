@@ -1156,7 +1156,8 @@ class LoomcycleClient:
         ``update`` (``name``, ``client`` — the same fields as a config
         client: ``kind``, ``label``, ``redirect_uris``, ``allowed_origins``,
         ``access_token_ttl``, ``refresh``, ``restrictions``,
-        ``allowed_gates``, ``oidc``, ``oidc_groups``, ``oidc_email_gates`` — and
+        ``allowed_gates``, ``oidc``, ``oidc_groups``, ``oidc_email_gates``,
+        ``oidc_fallback_email`` — and
         ``description``), ``get`` (``name`` or ``def_id``), ``list``,
         ``retire`` (``name``), ``verify`` (``name``, ``content_sha256``),
         ``rotate_secret`` (``name``, ``overlap``). A ``kind: confidential``
