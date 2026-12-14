@@ -311,6 +311,8 @@ func (b *boot) wireAuth() {
 	b.documentTool.Audience = aclResolver
 	// RFC IC Q11: a sync asks the current rules of the subject its binding acts as.
 	b.documentTool.SubjectACL = aclResolver.ResolveSubject
+	// RFC IC P4: a sync a trigger starts carries its tenant's rollout mode.
+	b.documentTool.ACLMode = srv.ACLModeFor
 	// LOOMCYCLE_ACL_LIVE unset follows the mode: live for a tenant under enforce.
 	live := "on under enforce"
 	if cfg.Env.ACLLiveSet {

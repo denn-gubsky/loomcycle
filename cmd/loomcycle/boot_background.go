@@ -636,6 +636,7 @@ func (b *boot) runStoreSweeperSteps(sweeperStepHook func(step string)) {
 		{"memory_pending", b.startMemoryPendingSweeper},
 		{"memory_changes", b.startMemoryChangesSweeper},
 		{"change_subscriptions", b.startChangeSubscriptionPush},
+		{"document_sync_push", b.startDocumentSyncPush},
 		{"deadlink", b.startDeadLinkGC},
 		{"document_boot_pass", b.startDocumentBootPass},
 		{"projection", b.startDocumentProjectionSweeper},
@@ -897,6 +898,21 @@ func (b *boot) startChangeSubscriptionPush() {
 			slog.Info("memory: change-subscription push engine enabled", "subscriptions", len(subs), "interval", interval)
 		}
 	}
+}
+
+// startDocumentSyncPush starts the RFC IC P4 change-driven push: a local edit
+// to a document bound with auto, in direction push or both, syncs it. It reads
+// the change feed, so it runs only when the feed is on; advisory-gated so ONE
+// replica pushes per tick (its cursor is shared). With the feed off a binding
+// syncs only when called or on a schedule.
+func (b *boot) startDocumentSyncPush() {
+	if !b.cfg.Env.MemoryChangesEnabled || b.storeIface == nil || b.sqlMemMgr == nil || b.documentTool == nil {
+		return
+	}
+	pusher := builtin.NewDocumentSyncPusher(b.documentTool, slog.Default())
+	goAdvisoryGatedSweeper(b.bgCtx, builtin.DocumentSyncPushInterval, b.advisoryLock, coord.LockKeyDocumentSyncPush, "document_sync_push",
+		pusher.RunOnce)
+	slog.Info("document sync: change-driven push enabled (bindings with auto)", "interval", builtin.DocumentSyncPushInterval)
 }
 
 // deadLinkGCRun turns the configured mode into what the sweeper does: whether
