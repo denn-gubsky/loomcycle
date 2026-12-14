@@ -156,8 +156,8 @@ func (d *Document) setRemote(ctx context.Context, key sqlmem.ScopeKey, mscope st
 
 func (d *Document) syncDocument(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, in docInput) (tools.Result, error) {
 	direction := in.Direction
-	if direction != "" && direction != "pull" && direction != "push" {
-		return errValidation(fmt.Sprintf("sync: direction must be \"pull\" (default) or \"push\", got %q", direction), ""), nil
+	if direction != "" && direction != syncDirectionPull && direction != syncDirectionPush && direction != syncDirectionBoth {
+		return errValidation(fmt.Sprintf("sync: direction must be \"pull\" (default), \"push\" or \"both\" (git), got %q", direction), ""), nil
 	}
 	if r := d.schemeDocumentPeerRefusal(ctx, key, "sync", in); r != nil {
 		return *r, nil
@@ -189,7 +189,9 @@ func (d *Document) syncDocument(ctx context.Context, key sqlmem.ScopeKey, mscope
 	case syncDirectionPush:
 		res, err = d.syncPush(ctx, key, mscope, b)
 	case syncDirectionBoth:
-		return errBusiness("sync: this binding's direction is both, which is not built yet (RFC IC P3)",
+		// RFC IC P3 builds both directions for git: a peer reconciles keyed
+		// chunks with no base, so it cannot tell which side changed a chunk.
+		return errBusiness("sync: a peer loomcycle binding syncs one direction per call; both is built for git sources (RFC IC P3)",
 			"Pass direction pull or push, or bind again with op=set_remote direction pull or push."), nil
 	default:
 		res, err = d.syncPull(ctx, key, mscope, b)

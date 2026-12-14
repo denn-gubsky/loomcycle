@@ -263,6 +263,10 @@ var questionShadowFiltered = map[string]shadowFilter{
 	"document_sync_base_text": {where: func(in, _ string, base func(string) string) string {
 		return "sha NOT IN (SELECT text_sha FROM " + base("document_sync_base") + " WHERE chunk_id IN " + in + ")"
 	}},
+	// A conflict record (RFC IC P3) holds a part's chunk id and both its texts.
+	"document_sync_conflicts": {where: func(in, _ string, _ func(string) string) string {
+		return "(chunk_id IS NULL OR chunk_id NOT IN " + in + ")"
+	}},
 	// A release's export_md is the whole ontology document as Markdown, Questions
 	// section included: blanked, its other columns kept.
 	"ontology_releases": {blank: []string{"export_md"}},

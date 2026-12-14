@@ -57,6 +57,6 @@
 {"op":"get_document","path":"/docs/remote","scope":"user"}
 
 ## sync bad direction (error=true)
-sync: direction must be "pull" (default) or "push", got "sideways"
+sync: direction must be "pull" (default), "push" or "both" (git), got "sideways"
 -- sent --
 

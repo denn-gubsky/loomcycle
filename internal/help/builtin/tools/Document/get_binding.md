@@ -24,7 +24,7 @@ last_outcome?, remote_revision?, local_hash?, created_at?, legacy}`.
 - `subject` — who a sync acts as: the subject that made the binding. Each sync
   checks again that it may still `sync` and `write` the document.
 - `state` — `never_synced` until the first sync, then `in_sync` or `error`; a
-  git binding also `local_ahead`, `remote_ahead`, `conflicts`, `remote_gone` or
+  git binding also `local_ahead`, `remote_ahead`, `conflicts`, `diverged`, `remote_gone` or
   `needs_reauth`.
 - `remote_revision` — for a git binding, `<commit>:<blob>`: the commit read
   and the file's blob id at the last sync.

@@ -292,7 +292,7 @@ func (d *Document) reservedRootRefusal(ctx context.Context, key sqlmem.ScopeKey,
 				err = rootOf(existing)
 			}
 		}
-	case "import_md", "sync", "set_remote", "unbind", "define_type", "classify":
+	case "import_md", "sync", "set_remote", "unbind", "resolve_conflict", "define_type", "classify":
 		// These six name a DOCUMENT, by id or document_id; two that differ would let
 		// this gate judge one document while the handler writes the other.
 		if a, b := strings.TrimSpace(in.ID), strings.TrimSpace(in.DocumentID); a != "" && b != "" && a != b {

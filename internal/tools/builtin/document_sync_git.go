@@ -32,7 +32,6 @@ package builtin
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -54,6 +53,9 @@ const (
 	syncStateConflicts   = "conflicts"
 	syncStateRemoteGone  = "remote_gone"
 	syncStateNeedsReauth = "needs_reauth"
+	// syncStateDiverged: after a sync in both directions the sides still differ,
+	// by a part one of them removed that the other keeps (ruling Q6).
+	syncStateDiverged = "diverged"
 )
 
 // gitLocalDoc is a document as a git sync sees it: its clean Markdown, and its
@@ -64,6 +66,8 @@ type gitLocalDoc struct {
 	parts    []incomingPart // c.oldID is the chunk's id
 	parentID []string       // index-aligned with parts: the chunk's parent
 	revision map[string]int
+	// The head: the root's title and the text before the first section.
+	headTitle, headBody string
 }
 
 // errGitSyncNoRoundTrip: the document's Markdown does not read back as its own
@@ -108,7 +112,7 @@ func (d *Document) gitLocalSnapshot(ctx context.Context, key sqlmem.ScopeKey, ms
 		}
 		chunks[i].oldID = order[i].id
 	}
-	doc := gitLocalDoc{rootID: order[0].id, text: text, revision: rev}
+	doc := gitLocalDoc{rootID: order[0].id, text: text, revision: rev, headTitle: chunks[0].title, headBody: chunks[0].body}
 	doc.parts = d.incomingEditionParts(ctx, key, doc.rootID, chunks[1:])
 	for _, w := range order[1:] {
 		doc.parentID = append(doc.parentID, w.parent)
@@ -128,6 +132,16 @@ func (d *Document) gitRemoteParts(ctx context.Context, key sqlmem.ScopeKey, root
 		chunks[i].oldID = ""
 	}
 	return d.incomingEditionParts(ctx, key, rootID, chunks[1:])
+}
+
+// gitRemoteHead is a remote text's head: its first heading's title and the
+// text under it before the first section.
+func gitRemoteHead(text string) mdChunk {
+	chunks, _ := parseLoomMarkdown(text)
+	if len(chunks) == 0 {
+		return mdChunk{}
+	}
+	return mdChunk{title: chunks[0].title, body: chunks[0].body}
 }
 
 // asHeld is the local document's parts as a base: what a first pull reads the
@@ -190,64 +204,6 @@ func matchGitSides(base []editionPart, local, remote []incomingPart) gitSidesMat
 		m.remote[s.held.id], m.remoteAct[s.held.id] = i, s.act
 	}
 	return m
-}
-
-// gitPullPlan is what a pull will write: local parts to update from a remote
-// part, and remote parts to create; and what it reports.
-type gitPullPlan struct {
-	updates   [][2]int // {local part, remote part}
-	creates   []int    // remote parts, in document order
-	paired    map[int]string
-	conflicts []gitPartNote
-	removedRm []gitPartNote
-	removedLc []gitPartNote
-	unchanged int
-}
-
-func planGitPull(m gitSidesMatch) gitPullPlan {
-	p := gitPullPlan{paired: map[int]string{}}
-	for _, b := range m.base {
-		li, hasL := m.local[b.id]
-		ri, hasR := m.remote[b.id]
-		switch {
-		case !hasR && hasL:
-			p.removedRm = append(p.removedRm, noteHeld(b, "removed on the remote"))
-		case !hasR:
-		case m.remoteAct[b.id] == actUnchanged:
-			p.unchanged++
-		case !hasL:
-			p.conflicts = append(p.conflicts, notePart(m.remParts[ri], "changed on the remote, removed here"))
-		case sameGitPart(m.localParts[li], m.remParts[ri]):
-			p.unchanged++
-		case m.localAct[b.id] != actUnchanged:
-			p.conflicts = append(p.conflicts, notePart(m.remParts[ri], "changed on both sides"))
-		default:
-			p.updates = append(p.updates, [2]int{li, ri})
-		}
-	}
-	for _, b := range m.base {
-		if _, hasL := m.local[b.id]; !hasL {
-			if _, hasR := m.remote[b.id]; hasR && m.remoteAct[b.id] == actUnchanged {
-				p.removedLc = append(p.removedLc, noteHeld(b, "removed here"))
-			}
-		}
-	}
-	// A part added on both sides with the same text is one part, not two.
-	takenLocal := map[int]bool{}
-	for _, ri := range m.remoteNew {
-		found := false
-		for _, li := range m.localNew {
-			if !takenLocal[li] && sameGitPart(m.localParts[li], m.remParts[ri]) {
-				takenLocal[li], found = true, true
-				p.paired[ri] = m.localParts[li].c.oldID
-				break
-			}
-		}
-		if !found {
-			p.creates = append(p.creates, ri)
-		}
-	}
-	return p
 }
 
 // gitPushBlockers is what a push would lose: remote parts changed or added since
@@ -349,6 +305,10 @@ type gitDocWork struct {
 	base      []editionPart
 	hasBase   bool
 	remoteOff []incomingPart
+	// The remote's head, and the head the base records (RFC IC P3).
+	remoteHead  mdChunk
+	headBase    mdChunk
+	hasHeadBase bool
 }
 
 // gitDocReport is a git sync's answer for one document.
@@ -369,6 +329,16 @@ type gitDocReport struct {
 	RemovedRemote  []gitPartNote `json:"removed_on_remote,omitempty"`
 	RemovedLocal   []gitPartNote `json:"removed_here,omitempty"`
 	Error          string        `json:"error,omitempty"`
+	// RFC IC P3: parts moved here from the file's structure, whether the title
+	// came from the file, how many parts the file took from this side, the
+	// mass-change guard's reading, the conflict records this sync filed or
+	// renewed, and whether a gone remote marked the document's source removed.
+	Moved        int            `json:"moved,omitempty"`
+	TitleUpdated bool           `json:"title_updated,omitempty"`
+	Outgoing     int            `json:"outgoing,omitempty"`
+	MassChange   *gitMassChange `json:"mass_change,omitempty"`
+	ConflictIDs  []string       `json:"conflict_ids,omitempty"`
+	SourceMarked bool           `json:"source_marked_removed,omitempty"`
 }
 
 // gitRemoteRevision is the binding's record of the remote: the commit read and
@@ -393,16 +363,26 @@ func (d *Document) prepareGitDoc(ctx context.Context, key sqlmem.ScopeKey, mscop
 	if w.base, err = d.loadSyncBase(ctx, key, b.DocumentID); err != nil {
 		return nil, err
 	}
-	w.hasBase = len(w.base) > 0 || b.RemoteRevision != ""
+	if w.headBase, w.hasHeadBase, err = d.loadSyncHead(ctx, key, b.DocumentID); err != nil {
+		return nil, err
+	}
+	w.hasBase = len(w.base) > 0 || w.hasHeadBase || b.RemoteRevision != ""
 	if w.exists {
 		w.remoteOff = d.gitRemoteParts(ctx, key, w.local.rootID, w.remote)
+		w.remoteHead = gitRemoteHead(w.remote)
 	}
 	return w, nil
 }
 
-// pullGitDoc writes into the document what changed on the remote only, unless
-// dryRun, and saves the base.
-func (d *Document) pullGitDoc(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, w *gitDocWork, head string, dryRun bool) (gitDocReport, error) {
+// massRefused reports a merge the guard stopped.
+func (r *gitMergeResult) massRefused(allow bool) bool {
+	return r != nil && r.mass != nil && r.mass.Over && !allow
+}
+
+// pullGitDoc writes into the document what changed on the remote (and, under
+// the rule remote, what changed on both sides), unless dryRun, and saves the
+// base.
+func (d *Document) pullGitDoc(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, w *gitDocWork, head string, dryRun, allowMass bool) (gitDocReport, *gitMergeResult, error) {
 	rep := gitDocReport{DocumentID: w.b.DocumentID, RemoteRef: w.ref.String(), Direction: syncDirectionPull, DryRun: dryRun, Conflicts: []gitPartNote{}}
 	if !w.exists {
 		// A file that was there at the last sync and is gone: the remote went
@@ -411,104 +391,50 @@ func (d *Document) pullGitDoc(ctx context.Context, key sqlmem.ScopeKey, mscope s
 		if w.hasBase {
 			rep.State = syncStateRemoteGone
 		}
-		return rep, nil
+		return rep, nil, nil
 	}
 	rep.RemoteRevision = gitRemoteRevision(head, w.blob)
-	base := w.base
-	if !w.hasBase {
-		base = w.local.asHeld()
+	res, err := d.mergeGitDoc(ctx, key, mscope, w, w.b.ConflictRule, false, dryRun, allowMass, &rep)
+	if err != nil {
+		return rep, res, err
 	}
-	m := matchGitSides(base, w.local.parts, w.remoteOff)
-	plan := planGitPull(m)
-	rep.Unchanged, rep.Conflicts, rep.RemovedRemote, rep.RemovedLocal = plan.unchanged, append(rep.Conflicts, plan.conflicts...), plan.removedRm, plan.removedLc
-	rep.Updated, rep.Created = len(plan.updates), len(plan.creates)
-	if dryRun {
+	if dryRun || res.massRefused(allowMass) {
 		rep.State = w.b.State
-		return rep, nil
+		return rep, res, nil
 	}
-	// Each remote part's local chunk: by the base, when that chunk is still
-	// here (a part deleted here since is no parent to place a new one under).
-	remoteLocal := map[int]string{}
-	for id, ri := range m.remote {
-		if _, here := w.local.revision[id]; here {
-			remoteLocal[ri] = id
-		}
-	}
-	for ri, id := range plan.paired {
-		remoteLocal[ri] = id
-	}
-	for _, u := range plan.updates {
-		lp, rp := w.local.parts[u[0]], w.remoteOff[u[1]]
-		id := lp.c.oldID
-		rev := w.local.revision[id]
-		raw, _ := json.Marshal(map[string]any{"id": id, "revision": rev, "title": rp.c.title, "body": rp.c.body})
-		res, err := d.updateChunk(ctx, key, mscope, docInput{ID: id, Revision: &rev, Title: rp.c.title, Body: rp.c.body}, raw)
-		if err != nil {
-			return rep, err
-		}
-		if res.IsError {
-			return rep, fmt.Errorf("update part %q: %s", lp.anchor, res.Text)
-		}
-		rep.Written = true
-	}
-	// A new remote part lands under the local part its remote parent is, right
-	// after the local part its previous remote sibling is.
-	anchorIdx := map[string]int{}
-	for i, p := range w.remoteOff {
-		anchorIdx[p.anchor] = i
-	}
-	for _, ri := range plan.creates {
-		rp := w.remoteOff[ri]
-		parent := w.local.rootID
-		if pi, ok := anchorIdx[rp.parentAn]; ok && rp.parentAn != "" && remoteLocal[pi] != "" {
-			parent = remoteLocal[pi]
-		}
-		after := ""
-		for j := ri - 1; j >= 0; j-- {
-			if w.remoteOff[j].parentAn == rp.parentAn && remoteLocal[j] != "" {
-				after = remoteLocal[j]
-				break
-			}
-		}
-		in := docInput{DocumentID: w.b.DocumentID, ParentID: parent, AfterID: after, Title: rp.c.title, Body: rp.c.body}
-		if after == "" {
-			zero := 0
-			in.Position = &zero
-		}
-		res, err := d.createChunk(ctx, key, mscope, in)
-		if err != nil {
-			return rep, err
-		}
-		if res.IsError {
-			return rep, fmt.Errorf("create part %q: %s", rp.anchor, res.Text)
-		}
-		var out struct {
-			ID string `json:"id"`
-		}
-		_ = json.Unmarshal([]byte(res.Text), &out)
-		remoteLocal[ri] = out.ID
-		rep.Written = true
-	}
-	after := w.local
-	if rep.Written {
-		var err error
-		if after, err = d.gitLocalSnapshot(ctx, key, mscope, w.b.DocumentID); err != nil {
-			return rep, err
-		}
-	}
-	if err := d.saveSyncBase(ctx, key, w.b.DocumentID, gitAgreedBase(after, w.remoteOff, remoteLocal, w.base)); err != nil {
-		return rep, err
-	}
-	w.local = after
+	after := res.after
 	switch {
 	case len(rep.Conflicts) > 0:
 		rep.State = syncStateConflicts
-	case !gitSidesAgree(after, w.remoteOff, remoteLocal):
+	case !gitSidesAgree(after, w.remoteOff, res.remoteLocal) || !sameHead(after.headTitle, after.headBody, w.remoteHead.title, w.remoteHead.body):
 		rep.State = syncStateLocalAhead
 	default:
 		rep.State = syncStateInSync
 	}
-	return rep, nil
+	return rep, res, nil
+}
+
+// gitPushMapping is each local part's remote part for a push: by the base
+// match, and a part added on both sides with the same text.
+func gitPushMapping(w *gitDocWork) map[string]int {
+	m := matchGitSides(w.base, w.local.parts, w.remoteOff)
+	out := map[string]int{}
+	for id, ri := range m.remote {
+		if _, here := w.local.revision[id]; here {
+			out[id] = ri
+		}
+	}
+	taken := map[int]bool{}
+	for _, ri := range m.remoteNew {
+		for _, li := range m.localNew {
+			if !taken[li] && sameGitPart(m.localParts[li], m.remParts[ri]) {
+				taken[li] = true
+				out[m.localParts[li].c.oldID] = ri
+				break
+			}
+		}
+	}
+	return out
 }
 
 // pushGitDoc checks that a push would lose nothing on the remote. It answers
@@ -527,9 +453,20 @@ func (d *Document) pushGitDoc(w *gitDocWork, head string) (gitDocReport, bool) {
 	}
 	m := matchGitSides(w.base, w.local.parts, w.remoteOff)
 	conflicts, remoteChanges, removedRm := gitPushBlockers(m)
+	// The head: a title changed there since the base is the remote's change.
+	if w.hasHeadBase && !sameHead(w.local.headTitle, w.local.headBody, w.remoteHead.title, w.remoteHead.body) &&
+		!sameHead(w.remoteHead.title, w.remoteHead.body, w.headBase.title, w.headBase.body) {
+		note := gitPartNote{Anchor: "", Title: w.remoteHead.title, Reason: "the title or opening text changed on the remote"}
+		if !sameHead(w.local.headTitle, w.local.headBody, w.headBase.title, w.headBase.body) {
+			note.Reason = "the title or opening text changed on both sides"
+			conflicts = append(conflicts, note)
+		} else {
+			remoteChanges = append(remoteChanges, note)
+		}
+	}
 	rep.Conflicts, rep.RemoteChanges, rep.RemovedRemote = append(rep.Conflicts, conflicts...), remoteChanges, removedRm
-	// The file is written whole, so a part removed here leaves it too; its
-	// history keeps it. Said, so a reader of the answer knows.
+	// A part removed here leaves the file too (P2); its history keeps it.
+	// Said, so a reader of the answer knows.
 	for _, b := range m.base {
 		if _, hasL := m.local[b.id]; !hasL {
 			if _, hasR := m.remote[b.id]; hasR {
@@ -548,13 +485,33 @@ func (d *Document) pushGitDoc(w *gitDocWork, head string) (gitDocReport, bool) {
 	return rep, true
 }
 
+// pushText is the file a push writes: the remote spliced with the document
+// (the remote's bytes kept for every part it already holds), or the document's
+// whole export where there is no file or it cannot be cut into parts. It
+// answers whether anything would change, and how many parts.
+func pushText(w *gitDocWork) (text string, changed bool, written, dropped int) {
+	if !w.exists {
+		return w.local.text, true, len(w.local.parts) + 1, 0
+	}
+	out, err := spliceGitFile(gitSpliceIn{local: w.local, remoteText: w.remote, remoteParts: w.remoteOff,
+		remoteHead: w.remoteHead, localToRemote: gitPushMapping(w)})
+	if err != nil {
+		changed := w.blob != gitBlobID([]byte(w.local.text))
+		return w.local.text, changed, len(w.local.parts) + 1, 0
+	}
+	return out.text, out.changed, out.written, out.dropped
+}
+
 // finishGitPush saves the base a pushed document now agrees on.
 func (d *Document) finishGitPush(ctx context.Context, key sqlmem.ScopeKey, w *gitDocWork) error {
 	all := map[int]string{}
 	for i, p := range w.local.parts {
 		all[i] = p.c.oldID
 	}
-	return d.saveSyncBase(ctx, key, w.b.DocumentID, gitAgreedBase(w.local, w.local.parts, all, nil))
+	if err := d.saveSyncBase(ctx, key, w.b.DocumentID, gitAgreedBase(w.local, w.local.parts, all, nil)); err != nil {
+		return err
+	}
+	return d.saveSyncHead(ctx, key, w.b.DocumentID, w.local.rootID, mdChunk{title: w.local.headTitle, body: w.local.headBody})
 }
 
 // gitCommitMessage is a sync's commit message: what it writes, and a trailer
@@ -625,8 +582,9 @@ func gitFailureResult(op string, f *gitSyncFailure) tools.Result {
 }
 
 // syncGitDocument runs a sync (or a diff_remote, dryRun) of one document bound
-// to a git source.
-func (d *Document) syncGitDocument(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, op string, b syncBinding, direction string, dryRun bool) (tools.Result, error) {
+// to a git source. A sync in both directions that loses its push to another
+// writer of the file starts again from a fresh read, a bounded number of times.
+func (d *Document) syncGitDocument(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, op string, b syncBinding, direction string, dryRun, allowMass bool) (tools.Result, error) {
 	ds, r := d.gitSourceFor(ctx, b.Source)
 	if r != nil {
 		return *r, nil
@@ -646,67 +604,299 @@ func (d *Document) syncGitDocument(ctx context.Context, key sqlmem.ScopeKey, msc
 		return errFrom(op+": "+err.Error(), err), nil
 	}
 	defer unlock()
+	for attempt := 1; ; attempt++ {
+		res, retry := d.syncGitDocumentOnce(ctx, key, mscope, op, b, ds, ref, acl, direction, dryRun, allowMass, attempt == gitSyncPushAttempts)
+		if !retry {
+			return res, nil
+		}
+		// The base and the binding may have moved with the pull half.
+		if nb, ok, err := d.bindingRow(ctx, key, b.DocumentID); err == nil && ok {
+			b = nb
+		}
+	}
+}
+
+// syncGitDocumentOnce is one attempt of syncGitDocument. retry asks for another
+// attempt (only before the last one, and only when the file moved under a
+// push in both directions).
+func (d *Document) syncGitDocumentOnce(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, op string, b syncBinding,
+	ds config.DocumentSource, ref gitSyncRef, acl *authz.Effective, direction string, dryRun, allowMass, last bool) (tools.Result, bool) {
 	s, f := openGitSession(ctx, d.Git, ds, b.actor(), acl, "document:"+key.Scope+":"+b.DocumentID, ref.Branch)
 	if f != nil {
 		if !dryRun {
 			d.recordGitSync(ctx, key, mscope, b, false, gitFailState(f), "", "")
+			d.auditGitSync(ctx, key, ds, b, direction, gitFailState(f), "", "", nil)
 		}
-		return gitFailureResult(op, f), nil
+		return gitFailureResult(op, f), false
 	}
 	defer s.close()
 	w, err := d.prepareGitDoc(ctx, key, mscope, s, b, ref)
 	if err != nil {
 		if !dryRun {
 			d.recordGitSync(ctx, key, mscope, b, false, syncStateError, "", "")
+			d.auditGitSync(ctx, key, ds, b, direction, syncStateError, "", "", nil)
 		}
-		return errBusiness(op+": "+err.Error(), ""), nil
+		return errBusiness(op+": "+err.Error(), ""), false
 	}
 	head := s.head()
 	var rep gitDocReport
-	if direction == syncDirectionPull || dryRun && direction != syncDirectionPush {
-		if rep, err = d.pullGitDoc(ctx, key, mscope, w, head, dryRun); err != nil {
-			d.recordGitSync(ctx, key, mscope, b, false, syncStateError, "", "")
-			return errFrom(op+": "+err.Error(), err), nil
+	var merged *gitMergeResult
+	fail := func(err error) (tools.Result, bool) {
+		d.recordGitSync(ctx, key, mscope, b, false, syncStateError, "", "")
+		d.auditGitSync(ctx, key, ds, b, direction, syncStateError, "", "", nil)
+		return errFrom(op+": "+err.Error(), err), false
+	}
+	switch direction {
+	case syncDirectionPull:
+		if rep, merged, err = d.pullGitDoc(ctx, key, mscope, w, head, dryRun, allowMass); err != nil {
+			return fail(err)
 		}
-	} else {
+	case syncDirectionBoth:
+		var retry bool
+		if rep, merged, retry, err = d.bothGitDoc(ctx, key, mscope, s, w, head, dryRun, allowMass); err != nil {
+			var gf *gitSyncFailure
+			if errors.As(err, &gf) {
+				d.recordGitSync(ctx, key, mscope, b, false, gitFailState(gf), "", "")
+				d.auditGitSync(ctx, key, ds, b, direction, gitFailState(gf), "", "", nil)
+				return gitFailureResult(op, gf), false
+			}
+			if errors.Is(err, errGitSyncNoSplice) {
+				d.recordGitSync(ctx, key, mscope, b, false, syncStateError, "", "")
+				d.auditGitSync(ctx, key, ds, b, direction, syncStateError, "", "", nil)
+				return errBusiness(op+": "+err.Error(), "Sync one way (direction pull or push) to bring the two sides together, then sync both again."), false
+			}
+			return fail(err)
+		}
+		if retry && !last {
+			return tools.Result{}, true
+		}
+	default:
 		var ok bool
 		rep, ok = d.pushGitDoc(w, head)
 		rep.DryRun = dryRun
-		if ok && !dryRun && w.exists && w.blob == gitBlobID([]byte(w.local.text)) {
-			// The file already holds the document: nothing to push.
-			if err := d.finishGitPush(ctx, key, w); err != nil {
-				return errFrom(op+": "+err.Error(), err), nil
+		if ok {
+			text, changed, written, dropped := pushText(w)
+			rep.Outgoing = written
+			if w.hasBase && w.exists {
+				rep.MassChange = newGitMassChange(d.Cfg, written+dropped, max(len(w.base), 1))
 			}
-			rep.State = syncStateInSync
-		} else if ok && !dryRun {
-			commit, f, err := s.publish(map[string]string{ref.Path: w.local.text}, map[string]string{ref.Path: w.blob}, gitCommitMessage(ref.Path, key.Scope+"/"+b.DocumentID, b.Subject))
 			switch {
-			case errors.Is(err, errGitSyncRemoteMoved):
-				rep.State = syncStateRemoteAhead
-				rep.Error = err.Error()
-			case err != nil:
-				d.recordGitSync(ctx, key, mscope, b, false, syncStateError, "", "")
-				return errFrom(op+": "+err.Error(), err), nil
-			case f != nil:
-				d.recordGitSync(ctx, key, mscope, b, false, gitFailState(f), "", "")
-				return gitFailureResult(op, f), nil
-			default:
-				if err := d.finishGitPush(ctx, key, w); err != nil {
-					return errFrom(op+": "+err.Error(), err), nil
+			case rep.MassChange != nil && rep.MassChange.Over && !allowMass:
+				if !dryRun {
+					return massChangeRefusal(op, rep.MassChange), false
 				}
-				rep.Written, rep.Commit, rep.State = commit != "", commit, syncStateInSync
-				if commit != "" {
-					rep.RemoteRevision = gitRemoteRevision(commit, gitBlobID([]byte(w.local.text)))
+				rep.State = w.b.State
+			case dryRun:
+				rep.State = w.b.State
+			case !changed:
+				// The file already holds the document: nothing to push.
+				if err := d.finishGitPush(ctx, key, w); err != nil {
+					return errFrom(op+": "+err.Error(), err), false
+				}
+				rep.State = syncStateInSync
+			default:
+				commit, f, err := s.publish(map[string]string{ref.Path: text}, map[string]string{ref.Path: w.blob}, gitCommitMessage(ref.Path, key.Scope+"/"+b.DocumentID, b.Subject))
+				switch {
+				case errors.Is(err, errGitSyncRemoteMoved):
+					rep.State = syncStateRemoteAhead
+					rep.Error = err.Error()
+				case err != nil:
+					return fail(err)
+				case f != nil:
+					d.recordGitSync(ctx, key, mscope, b, false, gitFailState(f), "", "")
+					d.auditGitSync(ctx, key, ds, b, direction, gitFailState(f), "", "", nil)
+					return gitFailureResult(op, f), false
+				default:
+					if err := d.finishGitPush(ctx, key, w); err != nil {
+						return errFrom(op+": "+err.Error(), err), false
+					}
+					rep.Written, rep.Commit, rep.State = commit != "", commit, syncStateInSync
+					if commit != "" {
+						rep.RemoteRevision = gitRemoteRevision(commit, gitBlobID([]byte(text)))
+					}
 				}
 			}
-		} else if ok {
+		} else if dryRun {
 			rep.State = w.b.State
+		} else {
+			d.recordPushBlockers(ctx, key, w)
 		}
 	}
-	if !dryRun {
-		d.recordGitSync(ctx, key, mscope, b, true, rep.State, rep.RemoteRevision, sha256Hex(w.local.text))
+	if merged.massRefused(allowMass) && !dryRun {
+		return massChangeRefusal(op, merged.mass), false
 	}
-	return okJSON(rep)
+	if !dryRun {
+		if merged != nil {
+			ids, err := d.recordGitConflicts(ctx, key, w.b, merged)
+			if err != nil {
+				return errFrom(op+": "+err.Error(), err), false
+			}
+			rep.ConflictIDs = ids
+		}
+		if rep.State == syncStateRemoteGone {
+			rep.SourceMarked = d.markRemoteGone(ctx, key, mscope, b.DocumentID)
+		}
+		d.recordGitSync(ctx, key, mscope, b, true, rep.State, rep.RemoteRevision, sha256Hex(w.local.text))
+		d.auditGitSync(ctx, key, ds, b, direction, rep.State, rep.RemoteRevision, sha256Hex(w.local.text), map[string]int{
+			"updated": rep.Updated, "created": rep.Created, "moved": rep.Moved, "outgoing": rep.Outgoing,
+			"conflicts": len(rep.Conflicts), "unchanged": rep.Unchanged,
+		})
+	}
+	res, _ := okJSON(rep)
+	return res, false
+}
+
+// massChangeRefusal is the answer of a sync the mass-change guard stopped.
+func massChangeRefusal(op string, m *gitMassChange) tools.Result {
+	return errBusiness(fmt.Sprintf("%s: mass_change: this sync would change %d of %d parts (the limit is %d), so nothing was written", op, m.Changes, m.Parts, m.Limit),
+		"Look at what it would do with op=diff_remote; if it is meant, sync again with allow_mass_change: true.")
+}
+
+// bothGitDoc is a sync in both directions of one document: the pull half
+// writes the local side, then the file is spliced and pushed in one commit.
+// retry asks for a fresh attempt: the file changed between the read and the
+// push.
+func (d *Document) bothGitDoc(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, s *gitSyncSession, w *gitDocWork, head string, dryRun, allowMass bool) (gitDocReport, *gitMergeResult, bool, error) {
+	rep := gitDocReport{DocumentID: w.b.DocumentID, RemoteRef: w.ref.String(), Direction: syncDirectionBoth, DryRun: dryRun, Conflicts: []gitPartNote{}}
+	rep.RemoteRevision = gitRemoteRevision(head, w.blob)
+	msg := gitCommitMessage(w.ref.Path, key.Scope+"/"+w.b.DocumentID, w.b.Subject)
+	if !w.exists {
+		if w.hasBase {
+			rep.State = syncStateRemoteGone
+			return rep, nil, false, nil
+		}
+		// No file yet: the document is written as it.
+		rep.Outgoing = len(w.local.parts) + 1
+		if dryRun {
+			rep.State = w.b.State
+			return rep, nil, false, nil
+		}
+		rep, retry, err := d.publishBoth(ctx, key, s, w, rep, w.local.text, nil, nil, msg)
+		return rep, nil, retry, err
+	}
+	res, err := d.mergeGitDoc(ctx, key, mscope, w, w.b.ConflictRule, true, dryRun, allowMass, &rep)
+	if err != nil {
+		return rep, res, false, err
+	}
+	if dryRun || res.massRefused(allowMass) {
+		rep.Outgoing = res.plan.outgoing
+		if res.headTake == conflictKeptLocal {
+			rep.Outgoing++
+		}
+		rep.State = w.b.State
+		return rep, res, false, nil
+	}
+	after := res.after
+	localToRemote := map[string]int{}
+	for ri, id := range res.remoteLocal {
+		if _, here := after.revision[id]; here && id != "" {
+			localToRemote[id] = ri
+		}
+	}
+	skip := map[string]bool{}
+	for _, id := range res.plan.removedRmIDs {
+		skip[id] = true
+	}
+	out, err := spliceGitFile(gitSpliceIn{local: after, remoteText: w.remote, remoteParts: w.remoteOff, remoteHead: w.remoteHead,
+		localToRemote: localToRemote, keepRemote: res.plan.keepRemote, skipLocal: skip, keepUnmatched: true,
+		headRemote: res.headTake == syncConflictHold})
+	if err != nil {
+		return rep, res, false, err
+	}
+	rep.Outgoing = out.written
+	if !out.changed {
+		rep, err := d.finishBoth(ctx, key, w, res, rep, w.remote, out.partLocal)
+		return rep, res, false, err
+	}
+	rep, retry, err := d.publishBoth(ctx, key, s, w, rep, out.text, res, out.partLocal, msg)
+	return rep, res, retry, err
+}
+
+// publishBoth pushes text as the file and, when it lands, saves the base the
+// two sides then agree on.
+func (d *Document) publishBoth(ctx context.Context, key sqlmem.ScopeKey, s *gitSyncSession, w *gitDocWork, rep gitDocReport, text string,
+	res *gitMergeResult, partLocal []string, msg string) (gitDocReport, bool, error) {
+	commit, f, err := s.publish(map[string]string{w.ref.Path: text}, map[string]string{w.ref.Path: w.blob}, msg)
+	switch {
+	case errors.Is(err, errGitSyncRemoteMoved):
+		rep.State, rep.Error = syncStateRemoteAhead, err.Error()
+		return rep, true, nil
+	case err != nil:
+		return rep, false, err
+	case f != nil:
+		return rep, false, f
+	}
+	rep.Written, rep.Commit = rep.Written || commit != "", commit
+	if commit != "" {
+		rep.RemoteRevision = gitRemoteRevision(commit, gitBlobID([]byte(text)))
+	}
+	if res == nil {
+		// A new file: the document as it is.
+		if err := d.finishGitPush(ctx, key, w); err != nil {
+			return rep, false, err
+		}
+		rep.State = syncStateInSync
+		return rep, false, nil
+	}
+	rep, err = d.finishBoth(ctx, key, w, res, rep, text, partLocal)
+	return rep, false, err
+}
+
+// finishBoth saves the base after a sync in both directions, against the file
+// as it now is (text, whose parts partLocal names), and sets the state.
+func (d *Document) finishBoth(ctx context.Context, key sqlmem.ScopeKey, w *gitDocWork, res *gitMergeResult, rep gitDocReport, text string, partLocal []string) (gitDocReport, error) {
+	after := res.after
+	outParts := d.gitRemoteParts(ctx, key, after.rootID, text)
+	outHead := gitRemoteHead(text)
+	outLocal := map[int]string{}
+	for i, id := range partLocal {
+		if i < len(outParts) && id != "" {
+			outLocal[i] = id
+		}
+	}
+	nb := keepRemovedBase(gitAgreedBase(after, outParts, outLocal, w.base), w.base, after, res.remoteHas)
+	if err := d.saveSyncBase(ctx, key, w.b.DocumentID, nb); err != nil {
+		return rep, err
+	}
+	agreeHead := sameHead(after.headTitle, after.headBody, outHead.title, outHead.body)
+	if agreeHead {
+		if err := d.saveSyncHead(ctx, key, w.b.DocumentID, after.rootID, outHead); err != nil {
+			return rep, err
+		}
+	}
+	held := len(res.plan.keepRemote) > 0 || len(res.plan.notes) > 0 || res.headTake == syncConflictHold
+	switch {
+	case held:
+		rep.State = syncStateConflicts
+	case agreeHead && gitSidesAgree(after, outParts, outLocal):
+		rep.State = syncStateInSync
+	default:
+		// The sides still differ by a part one of them removed (Q6).
+		rep.State = syncStateDiverged
+	}
+	return rep, nil
+}
+
+// recordPushBlockers files the conflicts a refused push found, so they can be
+// listed and resolved (the push itself writes nothing).
+func (d *Document) recordPushBlockers(ctx context.Context, key sqlmem.ScopeKey, w *gitDocWork) {
+	m := matchGitSides(w.base, w.local.parts, w.remoteOff)
+	var cs []gitMergeConflict
+	for _, b := range m.base {
+		li, hasL := m.local[b.id]
+		ri, hasR := m.remote[b.id]
+		if !hasL || !hasR || m.localAct[b.id] == actUnchanged || m.remoteAct[b.id] == actUnchanged || sameGitPart(m.localParts[li], m.remParts[ri]) {
+			continue
+		}
+		cs = append(cs, gitMergeConflict{anchor: b.anchor, chunkID: m.localParts[li].c.oldID, baseBody: b.body,
+			local: m.localParts[li], remote: m.remParts[ri], kept: conflictKeptNeither})
+	}
+	if len(cs) == 0 {
+		return
+	}
+	if _, err := d.recordGitConflicts(ctx, key, w.b, &gitMergeResult{plan: gitMergePlan{conflicts: cs}}); err != nil {
+		slog.WarnContext(ctx, "document sync: a push's conflicts could not be recorded", "document_id", w.b.DocumentID)
+	}
 }
 
 // gitFailState is the binding state a failed git step leaves.

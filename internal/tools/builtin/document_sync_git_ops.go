@@ -56,7 +56,7 @@ func (d *Document) syncOrDiffGit(ctx context.Context, key sqlmem.ScopeKey, mscop
 		if direction == "" {
 			direction = f.Direction
 		}
-		res, err := d.syncGitFolder(ctx, key, mscope, op, f, direction, dryRun)
+		res, err := d.syncGitFolder(ctx, key, mscope, op, f, direction, dryRun, in.AllowMassChange)
 		if err != nil {
 			return errFrom(op+": "+err.Error(), err), true
 		}
@@ -73,11 +73,7 @@ func (d *Document) syncOrDiffGit(ctx context.Context, key sqlmem.ScopeKey, mscop
 	if direction == "" {
 		direction = b.Direction
 	}
-	if direction == syncDirectionBoth {
-		return errBusiness(op+": this binding's direction is both, which is not built yet (RFC IC P3)",
-			"Pass direction pull or push, or bind again with op=set_remote direction pull or push."), true
-	}
-	res, err := d.syncGitDocument(ctx, key, mscope, op, b, direction, dryRun)
+	res, err := d.syncGitDocument(ctx, key, mscope, op, b, direction, dryRun, in.AllowMassChange)
 	if err != nil {
 		return errFrom(op+": "+err.Error(), err), true
 	}

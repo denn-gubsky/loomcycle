@@ -81,7 +81,11 @@ state, and a link a judge refuted or an operator rejected stays where it is.
 - `document_id` (or `id`), or `path` — one is required: the LOCAL document, as
   bound with `set_remote`.
 - `direction` — `pull` (default): the peer's chunks are written into your
-  document. `push`: your chunks are written to the peer.
+  document. `push`: your chunks are written to the peer. `both` (a git
+  binding only): each side's changes go to the other in one call. Omitted,
+  the binding's own direction.
+- `allow_mass_change` — a git sync the mass-change guard stopped runs anyway
+  (see "A git binding").
 - `under_path` — instead of a document: a Path folder bound to a git directory.
 - `scope` — `user` (default), `agent` or `tenant`: the scope of the local
   document, and the scope read on the peer. See
@@ -128,8 +132,13 @@ such a key.
   has no tenant-level credential of that name` — the source names a stored
   credential that the tenant owning the source does not hold; nothing was
   sent. Create it with `CredentialDef` (`scope: tenant`) in that tenant.
-- `sync: direction must be "pull" (default) or "push" ...` — `up` and `down`
-  belong to `reorder_chunk`.
+- `sync: direction must be "pull" (default), "push" or "both" (git) ...` —
+  `up` and `down` belong to `reorder_chunk`.
+- `sync: a peer loomcycle binding syncs one direction per call ...` — `both`
+  needs a base, which only a git binding keeps.
+- `sync: mass_change: this sync would change N of M parts ...` — the guard
+  stopped a git sync; nothing was written. Check with `diff_remote`, then pass
+  `allow_mass_change: true` if it is meant.
 - The sync is not all-or-nothing: if it fails part-way, what was already
   written stays. Running it again continues from where it stands.
 
@@ -163,10 +172,15 @@ changes since are known. One direction per call:
 
 - **pull** writes each part changed only in the file into the document
   (`update_chunk`, so the part's `history` keeps what it replaced) and creates a
-  part added there. A part changed on both sides is a **conflict**: it is
-  listed in `conflicts` and written on neither side. A part removed on either
-  side is listed (`removed_on_remote`, `removed_here`), never deleted.
-- **push** writes the document as the file in one commit on the bound branch,
+  part added there. The document's title and the text before its first
+  section cross like a part (`title_updated`). A part the file moved under
+  another section, or a reordering of a section's parts there, is carried
+  here when this side left them as they were (`moved`). A part changed on
+  both sides is a **conflict**, settled by the binding's `conflict_rule`:
+  `remote` takes the file's; `local` (the default) and `hold` keep this
+  side's. A part removed on either side is listed (`removed_on_remote`,
+  `removed_here`), never deleted and never brought back.
+- **push** writes the document into the file in one commit on the bound branch,
   by the operator's git identity, with a `Loomcycle-Sync:` trailer naming the
   binding and its subject. It writes nothing when the file holds a part changed
   or added there since the base: `remote_changes` and `conflicts` name them and
@@ -174,7 +188,18 @@ changes since are known. One direction per call:
   the file is written back (`removed_on_remote`), and a part removed here
   leaves the file (`removed_here`; the file's history keeps it). A push to the repository's
   default branch is refused (`default_branch_not_allowed`) unless the source
-  allows it.
+  allows it. The file is spliced, not rewritten: each part the file already
+  holds keeps its own bytes there, and only the parts that changed are
+  replaced.
+- **both** runs both halves in one call: what changed only in the file is
+  written here, what changed only here goes into the file, and a part changed
+  on both sides follows the binding's `conflict_rule` — `local` (the default)
+  writes this side's into the file, `remote` takes the file's here, and `hold`
+  writes neither side for that part (the state is then `conflicts`). A part
+  added on one side is created on the other. A part removed on one side stays
+  on the other and is not written back; each sync lists it again, and the
+  state is `diverged`. The file is written in one commit; if another writer
+  changed it in between, the sync starts again from a fresh read.
 - **A first sync** (no base yet) takes the side being read: a pull takes the
   file's parts, a push writes the document over the file, whose history keeps
   what was there.
@@ -185,20 +210,40 @@ the binding's subject, the source's `$cred:` or `$ghapp:` credential resolved
 for that subject and that repository only, and a `git_<op>` audit line per
 attempt. A rejected push (another writer moved the branch) is tried again over
 the new head when the file itself was not changed there; otherwise the sync
-stops (`remote_ahead`). Both directions in one call (`both`), merging a part
-both sides changed, are not built yet.
+stops (`remote_ahead`). A sync also writes one `document_sync` audit line: the
+binding, the repository, the direction, the state, the revisions on both sides
+and the counts.
+
+**Conflict records.** Every part changed on both sides is kept as a record —
+the base text, both versions, and which one both sides hold now (`kept`:
+`local`, `remote`, or `neither` for `hold` and a one-way sync) — named in
+`conflict_ids`. A later sync renews an open record; one that finds the two
+sides agreeing on a held part marks it resolved. Read them with
+`list_conflicts`, settle one with `resolve_conflict`.
+
+**The mass-change guard.** A sync that has a base and would change more than
+`storage.sync_max_change_percent` (default 30%, never fewer than three) of the
+document's parts — or, for a folder, of its documents — writes nothing and
+fails with `mass_change`. `diff_remote` shows the reading as `mass_change`
+(`changes`, `parts`, `limit`, `over`); pass `allow_mass_change: true` to run it.
+
+**A file gone from the remote** leaves the binding `remote_gone`. A document
+that was imported (one a folder pull made) is also marked with its source
+removed (`source_marked_removed`, the `source/removed` tag), as
+`mark_source` does.
 
 Returns `{document_id, remote_ref, direction, state, remote_revision, commit?,
 written, updated, created, unchanged, conflicts, remote_changes?,
-removed_on_remote?, removed_here?}`. `state` is `in_sync`, `local_ahead`,
-`remote_ahead`, `conflicts` or `remote_gone` (the file was there at the last
-sync and is gone). A refused credential leaves the binding `needs_reauth`.
+removed_on_remote?, removed_here?, moved?, title_updated?, outgoing?,
+mass_change?, conflict_ids?, source_marked_removed?}`. `state` is `in_sync`,
+`local_ahead`, `remote_ahead`, `conflicts`, `diverged` or `remote_gone` (the
+file was there at the last sync and is gone). A refused credential leaves the binding `needs_reauth`.
 
 **A folder.** `sync` with `under_path` (and no document) syncs a folder bound to
 a directory: one clone for the folder. Each document under it is bound to its
 file and synced as above; a pull makes a document (`source_kind: git`) for each
-`.md` file under the directory that no document is named for, and a push writes
-the folder's documents in one commit. A document bound elsewhere, a file whose
+`.md` file under the directory that no document is named for, a push writes
+the folder's documents in one commit, and `both` does both, in one commit. A document bound elsewhere, a file whose
 name is not a Path name, and anything the folder's subject may not `sync` and
 `write` are listed in `skipped` and left alone.
 

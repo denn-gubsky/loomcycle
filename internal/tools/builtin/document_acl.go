@@ -85,12 +85,12 @@ var (
 	docListStatements  = &docACLFilter{key: "statements", fields: []string{"from_document_id", "to_document_id"}}
 	docListAnnotations = &docACLFilter{key: "annotations", fields: []string{"document_id"}, required: true}
 	docListBindings    = &docACLFilter{key: "bindings", fields: []string{"document_id"}, required: true}
+	docListConflicts   = &docACLFilter{key: "conflicts", fields: []string{"document_id"}, required: true}
 )
 
 // docSyncVerbOps are the ops the sync verb is asked on (RFC IC 3.8). An op here
 // that the tool has is mapped to {sync, also write} on its document, which
-// TestDocumentACL_SyncVerbOpsAskSyncAndWrite holds; resolve_conflict is reserved
-// here for RFC IC P3, which adds the op.
+// TestDocumentACL_SyncVerbOpsAskSyncAndWrite holds.
 var docSyncVerbOps = []string{"set_remote", "sync", "unbind", "resolve_conflict"}
 
 // docACLOps is every op's question. TestDocumentACL_EveryOpIsMapped holds it
@@ -222,13 +222,17 @@ var docACLOps = map[string]docACLRule{
 	// Binding a document to an outside copy and syncing it ask the sync verb
 	// (RFC IC 3.8) and write beside it, as they asked write alone before; a
 	// binding is read with read. docSyncVerbOps lists every op the verb is asked
-	// on, resolve_conflict (RFC IC P3) included before it exists.
-	"set_remote":    {verb: "sync", also: "write", target: docACLDocument},
-	"sync":          {verb: "sync", also: "write", target: docACLDocument},
-	"unbind":        {verb: "sync", also: "write", target: docACLDocument},
-	"diff_remote":   {verb: "read", target: docACLDocument},
-	"get_binding":   {verb: "read", target: docACLDocument},
-	"list_bindings": {verb: "read", target: docACLListing, filter: docListBindings},
+	// on. resolve_conflict (RFC IC P3) writes both sides as a sync does; a
+	// conflict record is read with read, and list_conflicts leaves out the
+	// records of documents the caller may not read.
+	"set_remote":       {verb: "sync", also: "write", target: docACLDocument},
+	"sync":             {verb: "sync", also: "write", target: docACLDocument},
+	"unbind":           {verb: "sync", also: "write", target: docACLDocument},
+	"diff_remote":      {verb: "read", target: docACLDocument},
+	"get_binding":      {verb: "read", target: docACLDocument},
+	"list_bindings":    {verb: "read", target: docACLListing, filter: docListBindings},
+	"resolve_conflict": {verb: "sync", also: "write", target: docACLDocument},
+	"list_conflicts":   {verb: "read", target: docACLListing, filter: docListConflicts},
 	// Releases (RFC IB) ask per document themselves: take_release refuses whole when
 	// any document of its set is unreadable (Q4) and asks write on the root path;
 	// get/list/delete ask read of each recorded document at its recorded Path names,
