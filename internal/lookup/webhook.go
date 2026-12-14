@@ -178,6 +178,8 @@ type SubstrateWebhookDef struct {
 	// starts, and its variables as JSONPaths into the body.
 	Team string            `json:"team,omitempty"`
 	Vars map[string]string `json:"vars,omitempty"`
+	// DocumentSync is the delivery=sync target (RFC IC P4).
+	DocumentSync *config.TriggerDocumentSync `json:"document_sync,omitempty"`
 	// OperatorKeyRestricted (RFC AX) mirrors mergedWebhookDef — captured from the
 	// authoring principal, projected onto config.Webhook for the receiver.
 	OperatorKeyRestricted bool `json:"operator_key_restricted,omitempty"`
@@ -271,6 +273,7 @@ func (s SubstrateWebhookDef) ToConfigDef() config.Webhook {
 		DedupTTLSeconds:       s.DedupTTLSeconds,
 		Team:                  s.Team,
 		Vars:                  s.Vars,
+		DocumentSync:          s.DocumentSync,
 		OperatorKeyRestricted: s.OperatorKeyRestricted,
 		Isolated:              s.Isolated,
 		ACLOwner:              s.ACLOwner,

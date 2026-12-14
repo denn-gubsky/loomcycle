@@ -150,6 +150,8 @@ type SubstrateScheduleDef struct {
 	Team  string            `json:"team,omitempty"`
 	Vars  map[string]string `json:"vars,omitempty"`
 	Input string            `json:"input,omitempty"`
+	// DocumentSync is the delivery=sync target (RFC IC P4).
+	DocumentSync *config.TriggerDocumentSync `json:"document_sync,omitempty"`
 	// OperatorLayer mirrors mergedScheduleDef's server-stamped authority bit:
 	// the def was written, with no tenant, by a caller holding operator
 	// authority. The scheduler reads it via scheduler.scheduleDef to decide
@@ -211,6 +213,7 @@ func (s SubstrateScheduleDef) ToConfigDef() config.ScheduledRun {
 		Team:                   s.Team,
 		Vars:                   s.Vars,
 		Input:                  s.Input,
+		DocumentSync:           s.DocumentSync,
 		Agent:                  s.Agent,
 		Schedule:               s.Schedule,
 		UserTierSchedules:      s.UserTierSchedules,

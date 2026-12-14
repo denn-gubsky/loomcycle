@@ -708,6 +708,7 @@ export type {
   ScheduledRunHook,
   ScheduledRunPromptContent,
   ScheduledRunPromptSegment,
+  TriggerDocumentSync,
   WebhookDefAuth,
   WebhookDefFilter,
   WebhookDefInput,

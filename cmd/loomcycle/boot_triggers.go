@@ -15,6 +15,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/lanegate"
 	"github.com/denn-gubsky/loomcycle/internal/metrics"
 	"github.com/denn-gubsky/loomcycle/internal/pause"
+	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"github.com/denn-gubsky/loomcycle/internal/scheduler"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -458,6 +459,9 @@ func (b *boot) startScheduler() {
 		// A `delivery: team` tick starts its walk through the server, which
 		// owns the walk — the same instance that runs a tick's agent run.
 		sched.SetTeamWalkStarter(srv)
+		// RFC IC P4: a `delivery: sync` tick syncs a bound document through
+		// the Document tool (nil when SQL Memory is off: such a tick fails).
+		sched.SetDocumentSyncer(documentSyncer(b.documentTool))
 		// RFC DZ: a concurrency_policy: replace slot cancels the schedule's
 		// running run through the server, on whichever replica runs it.
 		sched.SetRunCanceller(srv)
@@ -691,4 +695,14 @@ func workspacePrincipalRule(c config.WorkspaceMCPConfig, st store.Store) lifecyc
 		return row.ValidAt(time.Now()), nil
 	}
 	return rule
+}
+
+// documentSyncer is the Document tool as a trigger's sync seam, nil (a nil
+// interface, not a nil pointer in one) when there is no Document tool, so a
+// delivery=sync trigger reports it is not wired instead of panicking.
+func documentSyncer(d *builtin.Document) runner.DocumentSyncer {
+	if d == nil || d.SqlMem == nil {
+		return nil
+	}
+	return d
 }

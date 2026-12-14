@@ -250,6 +250,7 @@ func TestWebhook_DriftDetection(t *testing.T) {
 		"dedup_ttl_seconds":         true, // how long that name is held
 		"team":                      true, // delivery=team: the team whose walk a delivery starts
 		"vars":                      true, // delivery=team: the walk's variables, as JSONPaths into the body
+		"document_sync":             true, // delivery=sync (RFC IC P4): the bound document or folder a delivery syncs
 		"operator_key_restricted":   true, // RFC AX: captured operator-key restriction (anti-bypass)
 		"isolated":                  true, // RFC BX P2b: captured isolation bit (anti-bypass)
 		"acl_owner":                 true, // RFC EZ §1.5: captured owner whose ACL set binds each delivery

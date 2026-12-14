@@ -3750,6 +3750,11 @@ type ScheduledRun struct {
 	// Input is the optional literal input a delivery=team walk starts with.
 	Input string `yaml:"input"`
 
+	// DocumentSync is the delivery=sync target (RFC IC P4): a bound document
+	// or folder a tick syncs instead of starting a run. Required there,
+	// forbidden otherwise.
+	DocumentSync *TriggerDocumentSync `yaml:"document_sync"`
+
 	// Agent is the agent name to invoke. Must resolve via lookup.Agent
 	// (static cfg.Agents or substrate). Required for delivery=run.
 	Agent string `yaml:"agent"`
@@ -4088,6 +4093,10 @@ type Webhook struct {
 	// projected value is UNTRUSTED text and is checked like any value a caller
 	// supplies at start; one that fails refuses the delivery.
 	Vars map[string]string `json:"vars,omitempty" yaml:"vars"`
+	// DocumentSync is the delivery=sync target (RFC IC P4): a bound document
+	// or folder a delivery syncs instead of starting a run. The target is the
+	// definition's only; nothing in the payload reaches it.
+	DocumentSync *TriggerDocumentSync `json:"document_sync,omitempty" yaml:"document_sync"`
 	// OperatorKeyRestricted is the RFC AX negative permission bit. For a DYNAMIC
 	// WebhookDef it is CAPTURED from the authoring principal (server authority);
 	// the receiver copies it into RunInput so the fired run keeps its creator's
@@ -8221,6 +8230,17 @@ func validateScheduleDelivery(name string, sr ScheduledRun) error {
 		if scheduleHasTeamFields(sr) {
 			return fmt.Errorf("scheduled_runs.%s: delivery=run forbids `team`, `vars` and `input` (set delivery: team to start a team walk instead of running)", name)
 		}
+	case "sync":
+		if err := CheckTriggerDocumentSync(sr.DocumentSync); err != nil {
+			return fmt.Errorf("scheduled_runs.%s: %w", name, err)
+		}
+		if sr.DocumentSync.Scope == "user" && sr.UserID == "" {
+			return fmt.Errorf("scheduled_runs.%s: delivery=sync in scope user requires `user_id` (whose user scope holds the binding)", name)
+		}
+		if field := ScheduleSyncDeliveryForbids(sr.Agent, sr.Channel, len(sr.Prompt) > 0, len(sr.OnComplete) > 0,
+			len(sr.RequiredCredentials) > 0 || len(sr.UserCredentialsFromEnv) > 0 || sr.UserBearer != "", len(sr.Metadata) > 0, scheduleHasTeamFields(sr)); field != "" {
+			return fmt.Errorf("scheduled_runs.%s: delivery=sync forbids %s", name, field)
+		}
 	case "team":
 		if err := CheckScheduleTeamDelivery(sr.Team, sr.Vars); err != nil {
 			return fmt.Errorf("scheduled_runs.%s: %w", name, err)
@@ -8268,7 +8288,10 @@ func validateScheduleDelivery(name string, sr ScheduledRun) error {
 			return fmt.Errorf("scheduled_runs.%s: delivery=channel forbids credentials (they exist to authorize a run, and no run fires)", name)
 		}
 	default:
-		return fmt.Errorf("scheduled_runs.%s: unknown delivery %q (want run, channel or team)", name, sr.Delivery)
+		return fmt.Errorf("scheduled_runs.%s: unknown delivery %q (want run, channel, team or sync)", name, sr.Delivery)
+	}
+	if sr.Delivery != "sync" && sr.DocumentSync != nil {
+		return fmt.Errorf("scheduled_runs.%s: `document_sync` is read only by delivery: sync", name)
 	}
 	return nil
 }
@@ -8321,8 +8344,23 @@ func validateStaticWebhook(name string, w Webhook) error {
 		if field := WebhookTeamDeliveryForbids(w); field != "" {
 			return fmt.Errorf("webhooks.%s: delivery=team forbids %s", name, field)
 		}
+	case "sync":
+		if err := CheckTriggerDocumentSync(w.DocumentSync); err != nil {
+			return fmt.Errorf("webhooks.%s: %w", name, err)
+		}
+		// A yaml webhook has no author whose user scope it could reach, and
+		// the payload never names one.
+		if w.DocumentSync.Scope != "tenant" {
+			return fmt.Errorf("webhooks.%s: a yaml delivery=sync webhook syncs scope tenant only (a WebhookDef syncs its author's user scope)", name)
+		}
+		if field := WebhookSyncDeliveryForbids(w); field != "" {
+			return fmt.Errorf("webhooks.%s: delivery=sync forbids %s", name, field)
+		}
 	default:
-		return fmt.Errorf("webhooks.%s: unknown delivery %q (want spawn, channel or team)", name, w.Delivery)
+		return fmt.Errorf("webhooks.%s: unknown delivery %q (want spawn, channel, team or sync)", name, w.Delivery)
+	}
+	if w.Delivery != "sync" && w.DocumentSync != nil {
+		return fmt.Errorf("webhooks.%s: `document_sync` is read only by delivery: sync", name)
 	}
 	if err := CheckOnCompleteChannels(w.OnComplete); err != nil {
 		return fmt.Errorf("webhooks.%s: %w", name, err)
