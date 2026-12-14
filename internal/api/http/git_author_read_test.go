@@ -16,7 +16,7 @@ import (
 // commit computes it.
 func TestGitAuthorRead_PresentOnlyInUserMode(t *testing.T) {
 	s, st := tokenAuthServer(t, "legacy")
-	if err := st.UserCreate(context.Background(), store.UserRow{TenantID: "acme", Subject: "anna", DisplayName: "Anna K", AccessMode: "inherit", Status: "active"}); err != nil {
+	if err := st.UserCreate(context.Background(), store.UserRow{TenantID: "acme", Subject: "anna", DisplayName: "Anna K", AccessMode: "tenant", Status: "active"}); err != nil {
 		t.Fatal(err)
 	}
 	tenantOp := auth.Principal{TenantID: "acme", Subject: "ops", Scopes: []string{auth.ScopeTenant}}
