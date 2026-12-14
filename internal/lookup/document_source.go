@@ -112,6 +112,8 @@ type SubstrateDocumentSourceConfig struct {
 	BaseURL    string `json:"base_url,omitempty"`
 	APIVersion string `json:"api_version,omitempty"`
 	APIKeyEnv  string `json:"api_key_env,omitempty"`
+	// AllowDefaultBranch mirrors config.DocumentSourceConfig.AllowDefaultBranch.
+	AllowDefaultBranch bool `json:"allow_default_branch,omitempty"`
 }
 
 // SubstrateDocumentSourceTenancy mirrors config.DocumentSourceTenancy.
@@ -130,6 +132,8 @@ func (s SubstrateDocumentSourceDef) ToConfigDef() config.DocumentSource {
 			BaseURL:    s.Config.BaseURL,
 			APIVersion: s.Config.APIVersion,
 			APIKeyEnv:  s.Config.APIKeyEnv,
+
+			AllowDefaultBranch: s.Config.AllowDefaultBranch,
 		},
 		TenancyStrategy: config.DocumentSourceTenancy{
 			Kind:       s.TenancyStrategy.Kind,

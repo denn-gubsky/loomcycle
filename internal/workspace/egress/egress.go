@@ -115,7 +115,19 @@ type Response struct {
 type Refusal struct {
 	Status int
 	Reason string
+	// Class names a refusal the worker reports by its own class, carried
+	// to it in the RefusalClassHeader of the answer; "" for any other.
+	Class string
 }
+
+// RefusalClassHeader is the header of a core refusal that names its Class.
+// The core sets it on its own refusals only, and strips it from a forge's
+// answer, so a worker reading it on a refusal knows the core refused.
+const RefusalClassHeader = "Loomcycle-Refusal-Class"
+
+// RefusalPushRefused is the class of a push the core's push policy
+// refused (gitpush.go): told apart from the forge refusing the credential.
+const RefusalPushRefused = "push_refused"
 
 func (r *Refusal) Error() string { return fmt.Sprintf("egress refused (%d): %s", r.Status, r.Reason) }
 

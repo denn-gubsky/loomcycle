@@ -389,6 +389,7 @@ func gitResponseHeader(in http.Header) http.Header {
 		h.Del(k)
 	}
 	h.Del("Proxy-Authenticate")
+	h.Del(RefusalClassHeader)
 	return h
 }
 

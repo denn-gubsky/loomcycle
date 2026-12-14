@@ -196,9 +196,18 @@ func TestDocumentSourcesValidation(t *testing.T) {
 		{"unlisted api_key_env", "document_sources:\n  peerA: { config: { base_url: \"https://peer\", api_key_env: RANDOM_SECRET } }", true},
 		{"bad tenancy kind", "document_sources:\n  peerA: { config: { base_url: \"https://peer\" }, tenancy_strategy: { kind: shared_key } }", true},
 		{"key_per_tenant env_pattern missing token", "document_sources:\n  peerA: { config: { base_url: \"https://peer\" }, tenancy_strategy: { kind: key_per_tenant, env_pattern: \"LOOMCYCLE_PEER_KEY\" } }", true},
-		// RFC IC 3.1: a source declares its kind; only loomcycle is built.
+		// RFC IC 3.1: a source declares its kind; loomcycle and git are built.
 		{"kind loomcycle", "document_sources:\n  peerA: { kind: loomcycle, config: { base_url: \"https://peer.example.com\" } }", false},
-		{"kind git not built", "document_sources:\n  peerA: { kind: git, config: { base_url: \"https://peer.example.com\" } }", true},
+		// RFC IC 3.5: a git source is a repository's https URL and a $cred: / $ghapp: credential.
+		{"kind git", "document_sources:\n  repo: { kind: git, config: { base_url: \"https://git.example.com/acme/docs.git\", api_key_env: \"$cred:forge\", allow_default_branch: true } }", false},
+		{"kind git ghapp", "document_sources:\n  repo: { kind: git, config: { base_url: \"https://git.example.com/acme/docs.git\", api_key_env: \"$ghapp:app\" } }", false},
+		{"kind git anonymous", "document_sources:\n  repo: { kind: git, config: { base_url: \"https://git.example.com/acme/docs.git\" } }", false},
+		{"kind git over http", "document_sources:\n  repo: { kind: git, config: { base_url: \"http://git.example.com/acme/docs.git\" } }", true},
+		{"kind git with no repository path", "document_sources:\n  repo: { kind: git, config: { base_url: \"https://git.example.com\" } }", true},
+		{"kind git with an env-var credential", "document_sources:\n  repo: { kind: git, config: { base_url: \"https://git.example.com/acme/docs.git\", api_key_env: LOOMCYCLE_GIT_KEY } }", true},
+		{"kind git with a tenancy strategy", "document_sources:\n  repo: { kind: git, config: { base_url: \"https://git.example.com/acme/docs.git\" }, tenancy_strategy: { kind: key_per_tenant } }", true},
+		{"kind git with trust", "document_sources:\n  repo: { kind: git, trust: asserted, config: { base_url: \"https://git.example.com/acme/docs.git\" } }", true},
+		{"allow_default_branch on a peer", "document_sources:\n  peerA: { config: { base_url: \"https://peer.example.com\", allow_default_branch: true } }", true},
 		{"kind skybits not built", "document_sources:\n  peerA: { kind: skybits, config: { base_url: \"https://peer.example.com\" } }", true},
 		{"kind google_docs not built", "document_sources:\n  peerA: { kind: google_docs, config: { base_url: \"https://peer.example.com\" } }", true},
 		{"unknown kind", "document_sources:\n  peerA: { kind: ftp, config: { base_url: \"https://peer.example.com\" } }", true},

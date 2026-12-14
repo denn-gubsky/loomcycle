@@ -113,6 +113,7 @@ func (s *Surface) InputSchema() json.RawMessage {
 			"color_scheme":   {"type": "string", "enum": ["light","dark"], "description": "snapshot: what an auto theme resolves against (default light)."},
 			"locale":         {"type": "string", "description": "snapshot: the host locale to draw with (default the person's last, else en)."},
 			"to_model":       {"type": "boolean", "description": "snapshot: return the picture to you (default true); false returns only its size, hash and notices."},
+			"actions":        {"type": "array", "items": {"type": "object"}, "description": "snapshot: up to 20 steps taken on the page before the picture, as a person would: {tap: node}, {type: {node, text}}, {clear: node}, {select: {node, value}} (an option of a choices node), {key: Enter|Tab|Escape|ArrowUp|ArrowDown|ArrowLeft|ArrowRight|Space}, {wait_ms: n} (at most 2000), {shot: true} (a picture now too, at most 4). Nothing is published: the result returns the events the page would have sent, checked as the runtime checks them."},
 			"base_design_rev": {"type": "integer", "description": "design, theme: the design's revision the change was made against. Refused when it has moved on."},
 			"name":           {"type": "string", "description": "designs: one built-in system to return whole, to read before overriding it."}
 		},
@@ -147,6 +148,8 @@ type surfaceInput struct {
 	ColorScheme string `json:"color_scheme"`
 	Locale      string `json:"locale"`
 	ToModel     *bool  `json:"to_model"`
+	// Actions are a snapshot's steps on the page (RFC IE §4.9).
+	Actions json.RawMessage `json:"actions"`
 }
 
 // surfaceOpArgs lists the arguments each op takes beside op and workspace.
@@ -163,7 +166,7 @@ var surfaceOpArgs = map[string][]string{
 	"theme":   {"theme", "base_design_rev"},
 	"designs": {"name"},
 	// RFC IE: a picture of the surface, drawn in the workspace's browser.
-	"snapshot": {"width", "height", "scale", "full_height", "theme", "color_scheme", "locale", "to_model"},
+	"snapshot": {"width", "height", "scale", "full_height", "theme", "color_scheme", "locale", "to_model", "actions"},
 }
 
 func decodeSurfaceInput(raw json.RawMessage) (surfaceInput, error) {

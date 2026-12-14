@@ -182,6 +182,10 @@ func (s *Server) clientDefWrite(ctx context.Context, caller clientDefCaller, in 
 	if err != nil {
 		return clientDefErr(op + ": " + err.Error()), nil
 	}
+	if cl.OIDC && !s.oidcAvailable() {
+		return clientDefErr(op + ": client.oidc: OpenID Connect needs LOOMCYCLE_PUBLIC_URL (the issuer) and " +
+			"LOOMCYCLE_SECRET_KEY (to seal the signing keys) on this server"), nil
+	}
 	cur, curErr := s.store.ClientDefGetActive(ctx, in.Name)
 	if curErr != nil && !isNotFound(curErr) {
 		return connector.ToolResult{}, curErr
@@ -567,6 +571,13 @@ func configClientView(cl config.AppClient) map[string]any {
 	// empty list (no gate at all).
 	if cl.AllowedGates != nil {
 		v["allowed_gates"] = cl.AllowedGates
+	}
+	if cl.OIDC {
+		v["oidc"] = true
+		v["oidc_groups"] = cl.OIDCGroups
+		if cl.OIDCEmailGates != nil {
+			v["oidc_email_gates"] = cl.OIDCEmailGates
+		}
 	}
 	return v
 }

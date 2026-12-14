@@ -14,8 +14,17 @@
 # worker's proxy switches, which send everything to an address where
 # nothing answers.
 #
-# Output: one line of JSON ({"notices", "errors", "width", "height"}), a
-# newline, then the PNG. Standard library only.
+# The bundle may carry "actions" (RFC IE §4.9): steps the driver takes
+# once the page has drawn, through the browser's input layer, so the page
+# takes them as a person's (trusted events): tap, type, clear, tap_option,
+# key, wait, shot. Every post the page makes is answered as the intake
+# would (an event: 202 with its reaction applied) and recorded with the
+# step that caused it; nothing leaves the browser.
+#
+# Output: one line of JSON ({"notices", "errors", "width", "height",
+# "actions", "posts", "shots"}), a newline, then the PNGs: one per shot
+# step, then the final picture; "shots" lists their lengths in that order.
+# Standard library only.
 import base64
 import fcntl
 import json
@@ -29,6 +38,9 @@ import time
 import urllib.parse
 
 PAGE_WAIT = 20.0     # how long the page has to draw and say it is done
+SETTLE = 0.3         # how long the page has to answer one action
+MAX_POSTS = 200      # posts recorded, of every step together
+MAX_POST_BODY = 16384
 TOTAL = 40.0         # the whole run; the worker kills it at 45 s
 ORIGIN = "fluid.snapshot"
 ERR = None  # the browser's standard error, for a failure's message
@@ -63,6 +75,8 @@ class CDP:
         self.bundle = bundle
         self.deadline = deadline
         self.session = None
+        self.step = -1   # the action being taken; -1 while the page draws
+        self.posts = []  # what the page posted, with its step
 
     def send(self, method, params=None, session=True):
         # session: True for the page's, False for the browser's, or a
@@ -134,10 +148,130 @@ class CDP:
                 self.send("Fetch.fulfillRequest", {"requestId": p["requestId"], "responseCode": 200,
                                                    "responseHeaders": headers, "body": f.get("body", "")}, on)
                 return
+            # The page's origin is opaque (its CSP sandboxes it), so a JSON
+            # post is preceded by a CORS preflight; answered as the server
+            # answers a frame's (workspace_exposure_frame.go), never with
+            # credentials.
+            cors = [{"name": "Access-Control-Allow-Origin", "value": "*"}]
+            if method == "OPTIONS" and path in posts:
+                self.send("Fetch.fulfillRequest", {"requestId": p["requestId"], "responseCode": 204, "responseHeaders": cors + [
+                    {"name": "Access-Control-Allow-Methods", "value": "POST"},
+                    {"name": "Access-Control-Allow-Headers", "value": "Content-Type"},
+                    {"name": "Access-Control-Max-Age", "value": "600"}]}, on)
+                return
             if method == "POST" and path in posts:
-                self.send("Fetch.fulfillRequest", {"requestId": p["requestId"], "responseCode": 204, "responseHeaders": []}, on)
+                if len(self.posts) < MAX_POSTS:
+                    self.posts.append({"step": self.step, "path": path, "body": (req.get("postData") or "")[:MAX_POST_BODY]})
+                if path.endswith("/_fluid/event"):
+                    # As the intake answers an event whose reaction or
+                    # theme was applied: the page keeps what it drew.
+                    body = base64.b64encode(b'{"id":"snapshot","reaction":"applied","theme":"applied"}').decode()
+                    self.send("Fetch.fulfillRequest", {"requestId": p["requestId"], "responseCode": 202,
+                                                       "responseHeaders": cors + [{"name": "Content-Type", "value": "application/json"}], "body": body}, on)
+                else:
+                    self.send("Fetch.fulfillRequest", {"requestId": p["requestId"], "responseCode": 204, "responseHeaders": cors}, on)
                 return
         self.send("Fetch.failRequest", {"requestId": p["requestId"], "errorReason": "BlockedByClient"}, on)
+
+
+# The keys a key step may press: name to (code, key code, text).
+KEYS = {
+    "Enter": ("Enter", 13, "\r"), "Tab": ("Tab", 9, ""), "Escape": ("Escape", 27, ""),
+    "ArrowUp": ("ArrowUp", 38, ""), "ArrowDown": ("ArrowDown", 40, ""),
+    "ArrowLeft": ("ArrowLeft", 37, ""), "ArrowRight": ("ArrowRight", 39, ""), "Space": ("Space", 32, " "),
+}
+
+# FIND reads where a node is and whether a person could act on it. It reads
+# the page and changes nothing but its scroll; it calls none of the shell's
+# functions. %s is the node id as JSON; %d the option, or -1.
+FIND = """(() => {
+  const el = document.querySelector('[data-fl-id="' + CSS.escape(%s) + '"]');
+  if (!el) return {r: "not_found"};
+  if (el.classList.contains("fl-component-placeholder")) return {r: "skipped"};
+  let t = el;
+  const opt = %d;
+  if (opt >= 0) { const o = el.querySelectorAll("label")[opt]; if (!o) return {r: "not_found"}; t = o; }
+  t.scrollIntoView({block: "center", inline: "center"});
+  const b = t.getBoundingClientRect();
+  if (b.width === 0 || b.height === 0 || getComputedStyle(t).visibility === "hidden") return {r: "hidden"};
+  const f = t.matches("input, textarea, button, select") ? t : t.querySelector("input, textarea, button, select");
+  if ((f && f.disabled) || t.getAttribute("aria-disabled") === "true") return {r: "disabled"};
+  const x = b.left + b.width / 2, y = b.top + b.height / 2;
+  const at = document.elementFromPoint(x, y);
+  if (!at || !(t === at || t.contains(at))) return {r: "covered"};
+  return {x, y};
+})()"""
+
+
+def evaluate(cdp, expr):
+    r = cdp.call("Runtime.evaluate", {"expression": expr, "returnByValue": True})
+    return r.get("result", {}).get("value")
+
+
+def click(cdp, x, y):
+    for t in ("mouseMoved", "mousePressed", "mouseReleased"):
+        cdp.call("Input.dispatchMouseEvent", {"type": t, "x": x, "y": y, "button": "left", "buttons": 1 if t == "mousePressed" else 0, "clickCount": 1})
+
+
+def press(cdp, name, commands=None, modifiers=0):
+    code, vk, text = KEYS.get(name, (name, 0, ""))
+    down = {"type": "keyDown" if text else "rawKeyDown", "key": name if name != "Space" else " ", "code": code,
+            "windowsVirtualKeyCode": vk, "modifiers": modifiers}
+    if text:
+        down["text"] = text
+    if commands:
+        down["commands"] = commands
+    cdp.call("Input.dispatchKeyEvent", down)
+    cdp.call("Input.dispatchKeyEvent", {"type": "keyUp", "key": down["key"], "code": code, "windowsVirtualKeyCode": vk, "modifiers": modifiers})
+
+
+def act(cdp, a):
+    """Takes one step; returns None, or the reason it could not."""
+    op = a.get("op")
+    if op == "wait":
+        cdp.pump(min(max(int(a.get("ms", 0)), 0), 2000) / 1000.0)
+        return None
+    if op == "key":
+        if a.get("key") not in KEYS:
+            return "invalid"
+        press(cdp, a["key"])
+        return None
+    if op not in ("tap", "type", "clear", "tap_option"):
+        return "invalid"
+    opt = int(a.get("index", -1)) if op == "tap_option" else -1
+    if op == "tap_option" and opt < 0:
+        return "not_found"
+    found = evaluate(cdp, FIND % (json.dumps(str(a.get("node", ""))), opt))
+    if not isinstance(found, dict):
+        return "not_found"
+    if "r" in found:
+        return found["r"]
+    click(cdp, found["x"], found["y"])
+    if op in ("type", "clear"):
+        focused = evaluate(cdp, "(() => { const e = document.activeElement; return !!e && (e.tagName === 'INPUT' || e.tagName === 'TEXTAREA' || e.isContentEditable); })()")
+        if not focused:
+            return "not_a_field"
+        if op == "clear":
+            press(cdp, "a", commands=["selectAll"])
+            cdp.call("Input.dispatchKeyEvent", {"type": "rawKeyDown", "key": "Backspace", "code": "Backspace", "windowsVirtualKeyCode": 8})
+            cdp.call("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Backspace", "code": "Backspace", "windowsVirtualKeyCode": 8})
+        else:
+            cdp.call("Input.insertText", {"text": str(a.get("text", ""))[:2000]})
+    return None
+
+
+def shoot(cdp, width, height, scale, full, max_h):
+    shot_h = height
+    if full:
+        h = evaluate(cdp, "Math.ceil(document.documentElement.scrollHeight)")
+        if isinstance(h, int):
+            shot_h = max(height, min(h, max_h))
+        cdp.call("Emulation.setDeviceMetricsOverride", {"width": width, "height": shot_h, "deviceScaleFactor": scale, "mobile": False})
+        cdp.call("Runtime.evaluate", {"expression": "new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))", "awaitPromise": True})
+    png = base64.b64decode(cdp.call("Page.captureScreenshot", {"format": "png"})["data"])
+    if full:
+        cdp.call("Emulation.setDeviceMetricsOverride", {"width": width, "height": height, "deviceScaleFactor": scale, "mobile": False})
+    return png, shot_h
 
 
 def main():
@@ -206,19 +340,36 @@ def main():
         if state is None:
             state = {"notices": [], "errors": ["the page did not finish drawing within %d s" % PAGE_WAIT]}
 
-        shot_h = height
-        if full:
-            r = cdp.call("Runtime.evaluate", {"expression": "Math.ceil(document.documentElement.scrollHeight)", "returnByValue": True})
-            h = r.get("result", {}).get("value")
-            if isinstance(h, int):
-                shot_h = max(height, min(h, max_h))
-            cdp.call("Emulation.setDeviceMetricsOverride", {"width": width, "height": shot_h, "deviceScaleFactor": scale, "mobile": False})
-            cdp.call("Runtime.evaluate", {"expression": "new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))", "awaitPromise": True})
-        png = base64.b64decode(cdp.call("Page.captureScreenshot", {"format": "png"})["data"])
-        head = {"notices": state.get("notices") or [], "errors": state.get("errors") or [], "width": width, "height": shot_h}
+        results, shots = [], []
+        actions = bundle.get("actions") or []
+        for i, a in enumerate(actions[:20]):
+            cdp.step = i
+            if a.get("op") == "shot":
+                if len(shots) < 4:
+                    shots.append(shoot(cdp, width, height, scale, full, max_h)[0])
+                results.append({"step": i, "ok": True})
+                continue
+            why = act(cdp, a)
+            results.append({"step": i, "ok": why is None} if why is None else {"step": i, "ok": False, "reason": why})
+            # The page answers the step: its handlers run, a post is
+            # answered, a prepared reaction is drawn.
+            cdp.pump(SETTLE)
+            if why is not None:
+                break
+        cdp.step = len(actions)
+        if actions:
+            # What the page notices now, after the steps.
+            again = evaluate(cdp, "window.__fluidSnapshotNotices ? JSON.stringify(window.__fluidSnapshotNotices()) : ''")
+            if again:
+                state["notices"] = json.loads(again)
+        png, shot_h = shoot(cdp, width, height, scale, full, max_h)
+        shots.append(png)
+        head = {"notices": state.get("notices") or [], "errors": state.get("errors") or [], "width": width, "height": shot_h,
+                "actions": results, "posts": cdp.posts, "shots": [len(p) for p in shots]}
         out = sys.stdout.buffer
         out.write(json.dumps(head).encode() + b"\n")
-        out.write(png)
+        for p in shots:
+            out.write(p)
         out.flush()
         try:
             cdp.send("Browser.close", session=False)

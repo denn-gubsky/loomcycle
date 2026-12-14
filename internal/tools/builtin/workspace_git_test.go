@@ -17,6 +17,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
+	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/egress"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/lifecycle"
@@ -366,6 +367,74 @@ func TestWorkspaceGit_TheForgesWordsNeverReachTheResult(t *testing.T) {
 	// ("pre-receive hook declined", its side band) stays in the log.
 	if strings.Contains(res.Text, "FORGE-MARKER") || out.Detail != "the push did not go through" {
 		t.Fatalf("a push the forge's hook rejected answered %s", res.Text)
+	}
+}
+
+// Gitea and Forgejo advertise push-options; go-git then asks for it and
+// sends an empty push-options section. The push goes through, and the
+// forge's branch moves.
+func TestWorkspaceGit_PushesToAForgeThatAdvertisesPushOptions(t *testing.T) {
+	forge := newWSForge(t)
+	cmd := exec.Command("git", "config", "receive.advertisePushOptions", "true")
+	cmd.Dir = forge.bare
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null")
+	if b, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git config: %v\n%s", err, b)
+	}
+	f := newWSGitFixture(t, forge)
+	f.tool.GitPushHosts = f.tool.GitSource.Hosts
+	ctx := withPushGrant(f.runCtx(t, "alice", "", gitWritePol()))
+	f.mustOK(t, ctx, gitOpenInput(forge, nil))
+	gitWSCommit(t, gitWSDir(t, f, ctx, "app"))
+	res := f.call(t, ctx, `{"op":"git_push","name":"app"}`)
+	var out struct {
+		Updated []string `json:"updated"`
+	}
+	if res.IsError || json.Unmarshal([]byte(res.Text), &out) != nil || len(out.Updated) != 1 {
+		t.Fatalf("push to a forge advertising push-options answered %s", res.Text)
+	}
+	show := exec.Command("git", "rev-parse", "--verify", out.Updated[0])
+	show.Dir = forge.bare
+	show.Env = cmd.Env
+	if b, err := show.CombinedOutput(); err != nil {
+		t.Fatalf("the forge has no %s after the push: %v\n%s", out.Updated[0], err, b)
+	}
+}
+
+// A push the core's own push policy refuses answers push_refused with the
+// core's reason, told apart from auth_failed (the forge refusing the
+// credential). The refusal here is the real reader and policy over go-git's
+// real request, with a policy whose own branch is another.
+func TestWorkspaceGit_APushThePolicyRefusesIsPushRefusedWithTheReason(t *testing.T) {
+	forge := newWSForge(t)
+	f := newWSGitFixture(t, forge)
+	f.h.D.SetGitEgress(func(ctx context.Context, row store.WorkspaceRow, ticket []byte, req egress.GitRequest) (*egress.Response, error) {
+		if req.Shape == egress.GitReceivePack {
+			s, err := egress.ReadPushSection(req.Body)
+			if err == nil {
+				err = egress.PushPolicy{Branch: "someone-else", DefaultBranch: "refs/heads/main"}.Check(s)
+			}
+			return nil, err
+		}
+		return f.tool.Manager.GitEgress(ctx, row, ticket, req)
+	})
+	f.tool.GitPushHosts = f.tool.GitSource.Hosts
+	ctx := withPushGrant(f.runCtx(t, "alice", "", gitWritePol()))
+	f.mustOK(t, ctx, gitOpenInput(forge, nil))
+	gitWSCommit(t, gitWSDir(t, f, ctx, "app"))
+	res := f.call(t, ctx, `{"op":"git_push","name":"app"}`)
+	var out struct{ Error, Detail string }
+	if err := json.Unmarshal([]byte(res.Text), &out); err != nil || !res.IsError {
+		t.Fatalf("push answered %s", res.Text)
+	}
+	if out.Error != "push_refused" || !strings.Contains(out.Detail, "is not this workspace's own branch") {
+		t.Fatalf("a push the core's policy refused answered %s", res.Text)
+	}
+	refs := exec.Command("git", "for-each-ref", "refs/heads/loom/")
+	refs.Dir = forge.bare
+	refs.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null")
+	if b, err := refs.CombinedOutput(); err != nil || len(b) != 0 {
+		t.Fatalf("the forge's refs moved on a refused push: %v %s", err, b)
 	}
 }
 

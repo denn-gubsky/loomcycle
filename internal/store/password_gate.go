@@ -201,6 +201,11 @@ type AuthIdentityStore interface {
 	UserIdentityRename(ctx context.Context, tenantID, subject, gate, newExternalSubject string) error
 	// UserIdentityTouchLogin stamps last_login_at.
 	UserIdentityTouchLogin(ctx context.Context, gate, issuer, externalSubject string, at time.Time) error
+	// UserIdentityRecordLogin stamps last_login_at and replaces the address
+	// and its verified flag with what the gate asserted at this login, so a
+	// dropped or unverified address stops being trusted. *ErrNotFound when
+	// there is no such identity.
+	UserIdentityRecordLogin(ctx context.Context, gate, issuer, externalSubject, email string, emailVerified bool, at time.Time) error
 	// UserIdentityDelete removes the subject's identity at gate (an account
 	// unlink) and reports whether one went.
 	UserIdentityDelete(ctx context.Context, tenantID, subject, gate string) (bool, error)

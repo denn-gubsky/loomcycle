@@ -275,7 +275,7 @@ parent?, compared, nearest, second, margin, agrees?, threshold?, eligible?}`,
 ## Returns
 
 `{mode, scheme?, vectors, note?, embed_model?, min_members, nodes, orphans?,
-fresh, stale, missing, computed, removed, series, definitions?}`:
+fresh, stale, missing, computed, removed, series, definitions?, lenses?}`:
 
 - `vectors` — whether the vector stage runs here; `note` says why it does not.
 - `nodes` — `{node_id, kind (concept | class), name, tag?, members,
@@ -301,6 +301,15 @@ fresh, stale, missing, computed, removed, series, definitions?}`:
   or embed model changed is embedded again. `{fresh, embedded, pending?,
   removed?, error?}`: `pending` counts the ones left for the next pass (past
   1000 a pass, or after an embedder `error`).
+- `lenses` — `compute` without `scheme`, when the ontology declares a
+  `subspace` lens: each lens in force gets a basis fitted over the documents
+  the nodes count (its anchors embedded, the `@excluding` scheme's concept
+  centroids projected out, each direction scaled to the corpus's spread), kept
+  and never returned. A lens is fitted again when its declaration, the
+  excluded scheme's concepts, or the embed model changed, or the corpus moved by
+  at least 50 documents and a tenth. `{lenses: [{lens, status (fitted | fresh
+  | skipped), reason?, version?, k?, corpus_n?}]}`; `skipped` says why no basis
+  could be fitted (no embedder, an embedder error, no direction left).
 
 ## Errors
 

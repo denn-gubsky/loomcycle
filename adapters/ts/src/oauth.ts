@@ -103,6 +103,8 @@ export class LoomcycleOAuth {
       state,
     });
     if (opts.gate) q.set("gate", opts.gate);
+    if (opts.scope) q.set("scope", opts.scope);
+    if (opts.nonce) q.set("nonce", opts.nonce);
     return { url: `${this.baseUrl}/v1/_oauth/authorize?${q.toString()}`, verifier, state };
   }
 
