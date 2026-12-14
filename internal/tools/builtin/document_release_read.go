@@ -56,8 +56,11 @@ func releaseArgRefusal(in docInput) *tools.Result {
 				"Leave them out, or read the live document without release.")
 		}
 	}
-	if (in.FromRelease != "" || in.ToRelease != "") && in.Op != "release_diff" {
-		return fail("from_release and to_release are release_diff's", "Leave them out.")
+	if in.ToRelease != "" && in.Op != "release_diff" {
+		return fail("to_release is release_diff's", "Leave it out.")
+	}
+	if in.FromRelease != "" && in.Op != "release_diff" && in.Op != "copy_documents" {
+		return fail("from_release is taken by release_diff and copy_documents only", "Leave it out.")
 	}
 	return nil
 }
@@ -109,6 +112,17 @@ type releasedDoc struct {
 	tags   []string // sorted, as listDocumentTags returns them
 	paths  []string // sorted
 	chunks []releasedChunk
+	// raw is every row recorded of the document, decoded, in the read's order: what a
+	// copy from the release writes (document_release_copy.go).
+	raw []releasedRow
+}
+
+// releasedRow is one recorded row as written: its table, key, decoded SELECT * row,
+// and the hashes of its body and image.
+type releasedRow struct {
+	table, key        string
+	row               map[string]any
+	bodySHA, assetSHA string
 }
 
 // releasedChunk is one chunk as a release recorded it.
@@ -143,23 +157,23 @@ func (d *Document) readReleasedDocs(ctx context.Context, key sqlmem.ScopeKey, re
 					doc = &releasedDoc{id: docID}
 					out[docID] = doc
 				}
-				switch asStr(r[1]) {
+				table, m := asStr(r[1]), decodeReleaseRow(asStr(r[3]))
+				doc.raw = append(doc.raw, releasedRow{table: table, key: asStr(r[2]), row: m, bodySHA: asStr(r[4]), assetSHA: asStr(r[5])})
+				switch table {
 				case "documents":
-					doc.row = decodeReleaseRow(asStr(r[3]))
+					doc.row = m
 					doc.erased = doc.row["erased"] == true
 				case "chunks":
-					m := decodeReleaseRow(asStr(r[3]))
 					c := releasedChunk{row: releasedChunkRow(m), bodySHA: asStr(r[4])}
 					c.erased = m["erased"] == true || c.bodySHA == releaseErasedSHA
 					c.updated, _ = asInt64(m["updated_at"])
 					doc.chunks = append(doc.chunks, c)
 				case "document_tags":
-					doc.tags = append(doc.tags, asStr(decodeReleaseRow(asStr(r[3]))["tag"]))
+					doc.tags = append(doc.tags, asStr(m["tag"]))
 				case "chunk_tags":
-					m := decodeReleaseRow(asStr(r[3]))
 					chunkTags[asStr(m["chunk_id"])] = append(chunkTags[asStr(m["chunk_id"])], asStr(m["tag"]))
 				case "chunk_assets":
-					assets[asStr(r[2])] = asset{row: decodeReleaseRow(asStr(r[3])), sha: asStr(r[5])}
+					assets[asStr(r[2])] = asset{row: m, sha: asStr(r[5])}
 				case releaseDirentTable:
 					doc.paths = append(doc.paths, asStr(r[2]))
 				}
@@ -542,6 +556,10 @@ type recordedStatement struct {
 	s        statementRow
 	evidence []edgeEvidenceRow
 	erased   bool
+	// row and evidenceRows are the decoded SELECT * rows as recorded, which a copy
+	// from the release writes back (document_release_copy.go).
+	row          map[string]any
+	evidenceRows []map[string]any
 }
 
 // statementColNames are statementCols' column names, in its order, so a recorded row
@@ -563,11 +581,12 @@ func decodeRecordedStatement(rowJSON, evidenceJSON string) recordedStatement {
 			vals[i] = m[c]
 		}
 	}
-	rs := recordedStatement{s: scanStatement(vals), erased: m["erased"] == true}
+	rs := recordedStatement{s: scanStatement(vals), erased: m["erased"] == true, row: m}
 	var items []json.RawMessage
 	_ = json.Unmarshal([]byte(evidenceJSON), &items)
 	for _, it := range items {
 		e := decodeReleaseRow(string(it))
+		rs.evidenceRows = append(rs.evidenceRows, e)
 		ev := edgeEvidenceRow{ID: asStr(e["id"]), ChunkID: asStr(e["chunk_id"]), SessionID: asStr(e["session_id"]),
 			EventSeq: asInt64Ptr(e["event_seq"]), Scope: asStr(e["ref_scope"]), NaturalKey: asStr(e["ref_natural_key"]),
 			Quote: asStr(e["quote"]), CharStart: asInt64Ptr(e["char_start"]), CharEnd: asInt64Ptr(e["char_end"]),
