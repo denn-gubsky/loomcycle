@@ -1,9 +1,9 @@
 ---
 name: Document/set_remote
-description: "Document op=set_remote — bind a local document to a document on a peer loomcycle or to a file in a git repository, or a folder to a repository directory, through a document source the operator configured."
+description: "Document op=set_remote — bind a local document to a document on a peer loomcycle, to a file in a git repository or to a Skybits doc, or a folder to a repository directory, through a document source the operator configured."
 ---
 `set_remote` connects one of your documents to a document on another loomcycle
-server, or to a file in a git repository, so that `diff_remote` and `sync` can
+server, to a file in a git repository, or to a Skybits doc, so that `diff_remote` and `sync` can
 compare and copy between them. A folder can be bound to a directory of a git
 repository (below).
 **It only works with a document source the operator has configured** — you
@@ -28,14 +28,18 @@ grant.
 ## Arguments
 
 - `source` (required) — the configured document source's name, e.g.
-  `hq-docs`. Its `kind` decides what `remote_ref` names: `loomcycle` (a peer)
-  or `git` (a repository).
+  `hq-docs`. Its `kind` decides what `remote_ref` names: `loomcycle` (a peer),
+  `git` (a repository) or `skybits` (a Skybits doc, reached through the MCP
+  server the source names).
 - `remote_ref` (required) — for a peer, the document's Path-tree path ON THE
   PEER, e.g. `/docs/runbook`; it must start with `/`, and a document id is not
   resolved on the peer. For a git source, `<branch>:<path>` of a file in the
   source's repository, e.g. `main:docs/runbook.md` (the form
   `<repository>#<branch>:<path>` is taken when the repository is the
   source's own). The path is relative, with no `.`, `..` or `.git` segment.
+  For a skybits source, the Skybits doc's id or its
+  `https://<host>/documents/<id>` URL; the doc must exist (a sync never
+  creates one).
 - `document_id` (or `id`), or `path` — one is required: the LOCAL document, by
   its id or its path. Passing both `id` and `document_id` with different values
   is refused.
@@ -45,8 +49,8 @@ grant.
   document in this same scope.
 - `direction` — `pull` (default), `push` or `both`: what a `sync` called
   without a direction does; `push` and `both` are set explicitly. `both` is
-  built for git sources; a `sync` of a peer binding in both directions is
-  refused.
+  built for git and skybits sources; a `sync` of a peer binding in both
+  directions is refused.
 - `conflict_rule` — `local` (default), `remote` or `hold`: what a sync does
   with a part both sides changed. `local` keeps this document's (and, in both
   directions, writes it into the file); `remote` takes the file's; `hold`
@@ -88,6 +92,8 @@ to the binding and remove the field.
 - `set_remote: no such path: ...` — the local path is not in this scope.
 - `set_remote: remote_ref must be <branch>:<path> ...` — a git source's
   reference names a branch and a file (or, for a folder, a directory).
+- `set_remote: remote_ref "..." is not a Skybits document id or URL` — pass
+  the doc's id or its `https://<host>/documents/<id>` URL.
 
 ## Examples
 
@@ -105,6 +111,12 @@ Bind a document to a file on the `docs` branch of a git source:
 
 ```json
 {"op": "set_remote", "path": "/docs/runbook", "source": "handbook-repo", "remote_ref": "docs:runbook.md", "direction": "push"}
+```
+
+Bind a document to a Skybits doc, syncing both ways:
+
+```json
+{"op": "set_remote", "path": "/docs/runbook", "source": "skybits", "remote_ref": "https://skybits.ai/documents/f948b718-337f-4768-97e9-0454ca80fbdd", "direction": "both"}
 ```
 
 Bind a folder to a repository directory:

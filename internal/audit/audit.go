@@ -227,6 +227,15 @@ type Event struct {
 	DocSyncLocalHash      string         `json:"doc_sync_local_hash,omitempty"`
 	DocSyncCounts         map[string]int `json:"doc_sync_counts,omitempty"`
 
+	// --- A document sync's MCP call (Action = "document_sync_mcp", RFC IC
+	// 3.6) --- one line per call a sync makes to an MCP-backed remote's server
+	// (a Skybits doc), refused calls included: the server, the tool and how it
+	// went. The binding's subject travels in the Actor fields, the document in
+	// TargetName. Never the call's arguments or its answer: they hold text.
+	DocSyncMCPServer  string `json:"doc_sync_mcp_server,omitempty"`
+	DocSyncMCPTool    string `json:"doc_sync_mcp_tool,omitempty"`
+	DocSyncMCPOutcome string `json:"doc_sync_mcp_outcome,omitempty"` // ok | tool_error | refused | failed
+
 	// --- Sign-in (Action = "auth_login" | "auth_login_failed" | "auth_logout" |
 	// "auth_session_expired" | "auth_session_revoked" | "auth_downgrade_refused") ---
 	//

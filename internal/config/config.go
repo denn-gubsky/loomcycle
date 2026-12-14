@@ -4215,10 +4215,12 @@ type DocumentSource struct {
 	// Kind is what the source is (RFC IC 3.1): "" or "loomcycle" (the default)
 	// is a peer loomcycle; "git" is an https repository (config.base_url), its
 	// credential a "$cred:" or "$ghapp:" reference in config.api_key_env
-	// (ValidateGitDocumentSource). skybits and google_docs are reserved for
-	// later phases and refused where a source is declared
-	// (ValidateDocumentSourceKind), so a deployment never holds a source it
-	// cannot sync. Not to be confused with tenancy_strategy.kind.
+	// (ValidateGitDocumentSource); "skybits" is a Skybits doc reached through
+	// the mounted MCP server config.mcp_server names
+	// (ValidateSkybitsDocumentSource). google_docs is reserved for a later phase
+	// and refused where a source is declared (ValidateDocumentSourceKind), so a
+	// deployment never holds a source it cannot sync. Not to be confused with
+	// tenancy_strategy.kind.
 	Kind            string                `json:"kind,omitempty" yaml:"kind"`
 	Config          DocumentSourceConfig  `json:"config,omitempty" yaml:"config"`
 	TenancyStrategy DocumentSourceTenancy `json:"tenancy_strategy,omitempty" yaml:"tenancy_strategy"`
@@ -4245,16 +4247,48 @@ const (
 )
 
 // ValidateDocumentSourceKind accepts the kinds a source may declare today: "",
-// loomcycle and git. The kinds RFC IC reserves for later phases are refused
-// with a message saying so, rather than accepted and refused at the first sync.
+// loomcycle, git and skybits. google_docs, which RFC IC reserves for a later
+// phase, is refused with a message saying so, rather than accepted and refused
+// at the first sync.
 func ValidateDocumentSourceKind(kind string) error {
 	switch kind {
-	case "", DocumentSourceKindLoomcycle, DocumentSourceKindGit:
+	case "", DocumentSourceKindLoomcycle, DocumentSourceKindGit, DocumentSourceKindSkybits:
 		return nil
-	case DocumentSourceKindSkybits, DocumentSourceKindGoogleDocs:
-		return fmt.Errorf("kind %q is not built yet (RFC IC); only loomcycle (a peer loomcycle) and git can be declared today", kind)
+	case DocumentSourceKindGoogleDocs:
+		return fmt.Errorf("kind %q is not built yet (RFC IC); only loomcycle (a peer loomcycle), git and skybits can be declared today", kind)
 	}
-	return fmt.Errorf("kind %q must be loomcycle (the default) or git", kind)
+	return fmt.Errorf("kind %q must be loomcycle (the default), git or skybits", kind)
+}
+
+// mcpServerNameRe is a name a skybits source may give its MCP server: the
+// shape the MCP tool names it is called by (mcp__<server>__<tool>) can carry.
+var mcpServerNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
+
+// ValidateSkybitsDocumentSource checks a source of kind skybits (RFC IC 3.6):
+// config.mcp_server names the mounted MCP server its bindings are synced
+// through, and nothing else is set. The server carries its own credential (an
+// $oauth: or $cred: header, resolved for each binding's subject), so the
+// source names none; whether the server exists for a binding's tenant is asked
+// at each sync, since a tenant may mount it at run time.
+func ValidateSkybitsDocumentSource(ds DocumentSource) error {
+	if !mcpServerNameRe.MatchString(ds.Config.MCPServer) || strings.Contains(ds.Config.MCPServer, "__") {
+		return fmt.Errorf("config.mcp_server %q must name the MCP server the source syncs through (letters, digits, '.', '_' and '-', no '__')", ds.Config.MCPServer)
+	}
+	switch {
+	case ds.Config.BaseURL != "":
+		return fmt.Errorf("config.base_url is not used by a skybits source: its MCP server (config.mcp_server) says where it is")
+	case ds.Config.APIKeyEnv != "":
+		return fmt.Errorf("config.api_key_env is not used by a skybits source: its MCP server carries the credential, resolved for each binding's subject")
+	case ds.Config.APIVersion != "":
+		return fmt.Errorf("config.api_version is not used by a skybits source")
+	case ds.Config.AllowDefaultBranch:
+		return fmt.Errorf("config.allow_default_branch is for a git source")
+	case ds.TenancyStrategy.Kind != "" || ds.TenancyStrategy.EnvPattern != "":
+		return fmt.Errorf("tenancy_strategy is not used by a skybits source: its credential resolves for the binding's subject")
+	case ds.Trust != "":
+		return fmt.Errorf("trust is for a peer loomcycle's statements; a skybits source carries none")
+	}
+	return nil
 }
 
 // gitSourceCredentialRe is the credential a git source may name: a stored
@@ -4303,6 +4337,9 @@ type DocumentSourceConfig struct {
 	// the remote's HEAD names is refused. Only the operator may set it: in yaml,
 	// or on a definition authored from the operator plane.
 	AllowDefaultBranch bool `json:"allow_default_branch,omitempty" yaml:"allow_default_branch"`
+	// MCPServer names the mounted MCP server a skybits source's bindings are
+	// synced through (RFC IC 3.6); used by no other kind.
+	MCPServer string `json:"mcp_server,omitempty" yaml:"mcp_server"`
 }
 
 // DocumentSourceTenancy: key_per_tenant resolves a distinct peer key per local

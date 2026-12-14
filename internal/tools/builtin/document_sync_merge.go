@@ -559,7 +559,7 @@ func (d *Document) mergeGitDoc(ctx context.Context, key sqlmem.ScopeKey, mscope 
 	after := w.local
 	if rep.Written {
 		var err error
-		if after, err = d.gitLocalSnapshot(ctx, key, mscope, w.b.DocumentID); err != nil {
+		if after, err = d.snapshotFor(ctx, key, mscope, w); err != nil {
 			return res, err
 		}
 	}
@@ -569,7 +569,7 @@ func (d *Document) mergeGitDoc(ctx context.Context, key sqlmem.ScopeKey, mscope 
 	}
 	if n > 0 {
 		rep.Written = true
-		if after, err = d.gitLocalSnapshot(ctx, key, mscope, w.b.DocumentID); err != nil {
+		if after, err = d.snapshotFor(ctx, key, mscope, w); err != nil {
 			return res, err
 		}
 	}

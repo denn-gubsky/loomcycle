@@ -68,7 +68,9 @@ const documentSourceDefDescription = `Author, fork, retire, and inspect named do
 	`api_key_env empty or a "$cred:<name>" / "$ghapp:<name>" credential resolved at each sync for the binding's subject ` +
 	`and only for a repository its allowed_urls cover, and its host must be in the operator's git host lists ` +
 	`(LOOMCYCLE_GIT_SOURCE_HOSTS, LOOMCYCLE_GIT_PUSH_HOSTS to push) rather than the HTTP allowlist; config.allow_default_branch ` +
-	`lets its bindings push to the repository's default branch, and only an operator outside a run may set it.`
+	`lets its bindings push to the repository's default branch, and only an operator outside a run may set it. ` +
+	`kind skybits is a Skybits doc reached through a mounted MCP server: config.mcp_server names it, and nothing else is set ` +
+	`(the server carries its own credential, resolved at each sync for the binding's subject).`
 
 const documentSourceDefInputSchema = `{
   "type": "object",
@@ -539,7 +541,7 @@ func (s *DocumentSourceDef) checkAuthorCredential(ctx context.Context, def merge
 	// each sync for the binding's subject (user over tenant), only for a
 	// repository its allowed_urls cover, and only to a host the operator lists
 	// for git (RFC IC 3.5).
-	if def.Kind == config.DocumentSourceKindGit {
+	if def.Kind == config.DocumentSourceKindGit || def.Kind == config.DocumentSourceKindSkybits {
 		return nil
 	}
 	peer := remotePeerCredential{
@@ -624,8 +626,17 @@ func validateDocumentSourceDef(cfg *config.Config, def mergedDocumentSourceDef, 
 		}
 		return requirePublicIPLiteral("config.base_url", def.Config.BaseURL)
 	}
+	// A skybits source (RFC IC 3.6) names a mounted MCP server; the server is
+	// the tenant's or the operator's, under the MCP access rules, and carries
+	// its own credential, so the source dials nothing and sends nothing itself.
+	if def.Kind == config.DocumentSourceKindSkybits {
+		return config.ValidateSkybitsDocumentSource(def.toConfig())
+	}
 	if def.Config.AllowDefaultBranch {
 		return fmt.Errorf("config.allow_default_branch is for a git source")
+	}
+	if def.Config.MCPServer != "" {
+		return fmt.Errorf("config.mcp_server is for a skybits source")
 	}
 	// base_url is required and dialed. Unlike MemoryBackend's optional
 	// inprocess base_url, a document source has no meaning without a peer.
@@ -715,6 +726,8 @@ type mergedDocumentSourceConfig struct {
 	APIKeyEnv  string `json:"api_key_env,omitempty"`
 	// AllowDefaultBranch mirrors config.DocumentSourceConfig.AllowDefaultBranch.
 	AllowDefaultBranch bool `json:"allow_default_branch,omitempty"`
+	// MCPServer mirrors config.DocumentSourceConfig.MCPServer.
+	MCPServer string `json:"mcp_server,omitempty"`
 }
 
 // mergedDocumentSourceTenancy mirrors config.DocumentSourceTenancy.
@@ -739,6 +752,9 @@ func (d *mergedDocumentSourceDef) applyOverlay(ov mergedDocumentSourceDef) {
 	if ov.Config.AllowDefaultBranch {
 		d.Config.AllowDefaultBranch = true
 	}
+	if ov.Config.MCPServer != "" {
+		d.Config.MCPServer = ov.Config.MCPServer
+	}
 	if ov.TenancyStrategy.Kind != "" {
 		d.TenancyStrategy.Kind = ov.TenancyStrategy.Kind
 	}
@@ -759,6 +775,7 @@ func staticToMergedDocumentSourceDef(m config.DocumentSource) mergedDocumentSour
 			APIKeyEnv:  m.Config.APIKeyEnv,
 
 			AllowDefaultBranch: m.Config.AllowDefaultBranch,
+			MCPServer:          m.Config.MCPServer,
 		},
 		TenancyStrategy: mergedDocumentSourceTenancy{
 			Kind:       m.TenancyStrategy.Kind,
@@ -774,7 +791,7 @@ func (d mergedDocumentSourceDef) toConfig() config.DocumentSource {
 		Kind: d.Kind,
 		Config: config.DocumentSourceConfig{
 			BaseURL: d.Config.BaseURL, APIVersion: d.Config.APIVersion, APIKeyEnv: d.Config.APIKeyEnv,
-			AllowDefaultBranch: d.Config.AllowDefaultBranch,
+			AllowDefaultBranch: d.Config.AllowDefaultBranch, MCPServer: d.Config.MCPServer,
 		},
 		TenancyStrategy: config.DocumentSourceTenancy{Kind: d.TenancyStrategy.Kind, EnvPattern: d.TenancyStrategy.EnvPattern},
 		Trust:           d.Trust,

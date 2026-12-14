@@ -8,8 +8,8 @@ before `sync` to decide on `pull` or `push`. Like `sync`, it needs a document
 source configured by the operator, and it compares only keyed chunks (chunks
 with a `natural_key`), matched by that key.
 
-For a document bound to a git file, or a folder bound to a directory
-(`under_path`), `diff_remote` reads the repository and answers what `sync` in
+For a document bound to a git file or a Skybits doc, or a folder bound to a
+directory (`under_path`), `diff_remote` reads the remote and answers what `sync` in
 the binding's direction (or `direction`) would answer, with `dry_run: true`,
 writing nothing on either side. It asks the binding's subject's rights as a
 sync does. Its answer carries the mass-change guard's reading as
@@ -20,7 +20,7 @@ is `over` writes nothing unless it passes `allow_mass_change`.
 
 - `document_id` (or `id`), or `path` — one is required: the LOCAL document.
 - `under_path` — instead of a document: a Path folder bound to a git directory.
-- `direction` — a git binding: `pull`, `push` or `both`, the sync to preview;
+- `direction` — a git or Skybits binding: `pull`, `push` or `both`, the sync to preview;
   default the binding's.
 - `scope` — `user` (default), `agent` or `tenant`. See
   `{"op":"help","topic":"scopes"}`.

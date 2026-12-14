@@ -171,4 +171,9 @@ func (b *boot) buildMCP() {
 	if b.surfaceTool != nil {
 		b.surfaceTool.FeedTools = b.mcpFeedTools
 	}
+	// RFC IC P5: a document bound to a Skybits doc reaches it through the
+	// mounted MCP server its source names, as the binding's subject.
+	if b.documentTool != nil {
+		b.documentTool.SyncMCP = &mcp.SyncTools{Pool: mcpPool, Cfg: cfg, Dynamic: dynamicMCPRegistry}
+	}
 }

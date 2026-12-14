@@ -1,13 +1,15 @@
 ---
 name: Document/resolve_conflict
-description: "Document op=resolve_conflict — settle one conflict record of a git binding: the chosen text is written to whichever side lacks it, that part alone."
+description: "Document op=resolve_conflict — settle one conflict record of a git or Skybits binding: the chosen text is written to whichever side lacks it, that part alone."
 ---
 `resolve_conflict` settles a record `list_conflicts` shows. The chosen text —
 this document's current part (`take: local`), the file's current part
 (`take: remote`), or a text you give (`take: text`) — is written to each side
 that does not hold it yet: here with `update_chunk` (the part's `history` keeps
 what it replaced), in the file as one commit that replaces that part alone and
-keeps every other byte. The binding's base then records the chosen text, so the
+keeps every other byte, or in a Skybits doc as one exact replace of that
+section (refused, writing nothing there, when the section changed since it was
+read). The binding's base then records the chosen text, so the
 next `sync` finds the part agreed. The record becomes `resolved`.
 
 It asks what a sync asks: the access-control verbs `sync` and `write` on the

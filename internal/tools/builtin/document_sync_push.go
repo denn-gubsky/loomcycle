@@ -263,9 +263,9 @@ func (p *DocumentSyncPusher) syncOne(ctx context.Context, c syncPushCandidate) {
 	if err != nil || !bound || !b.Auto || b.Direction == syncDirectionPull {
 		return // unbound, or no longer auto, since collect read it
 	}
-	// A peer push writes only the peer, so it cannot loop; a git binding keeps a
-	// hash of what it last saw here.
-	gitKind := b.Kind == config.DocumentSourceKindGit
+	// A peer push writes only the peer, so it cannot loop; a git or Skybits
+	// binding keeps a hash of what it last saw here.
+	gitKind := b.Kind == config.DocumentSourceKindGit || b.Kind == config.DocumentSourceKindSkybits
 	if gitKind {
 		h, ok := p.localHash(ctx, key, mscope, c.doc)
 		if ok && (h == b.LocalHash || h == p.lastAfter(c.syncPushDoc)) {
