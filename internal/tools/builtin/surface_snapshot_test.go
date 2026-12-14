@@ -19,7 +19,6 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/workspace"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/lifecycle"
-	"github.com/denn-gubsky/loomcycle/internal/workspace/snapshotdriver"
 	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 )
 
@@ -74,7 +73,7 @@ func (d *driverSnapshotter) GetFileRow(_ context.Context, _ store.WorkspaceRow, 
 
 // snapshotFixture is a fluid fixture whose surface takes snapshots with the
 // real driver; skipped when the driver cannot run here (see
-// snapshotdriver.TestCommand).
+// snapshotDriverCommand).
 func snapshotFixture(t *testing.T) (*fluidFixture, *driverSnapshotter, context.Context) {
 	t.Helper()
 	if testing.Short() {
@@ -82,7 +81,7 @@ func snapshotFixture(t *testing.T) (*fluidFixture, *driverSnapshotter, context.C
 	}
 	// Built here, on the test's goroutine, where a skip can happen; the
 	// snapshots run on the tool's.
-	driver := snapshotdriver.TestCommand(t)
+	driver := snapshotDriverCommand(t)
 	f := newFluidFixture(t)
 	d := &driverSnapshotter{t: t, driver: driver, files: map[string][]byte{"pics/dot.png": tinyPNG(t)}}
 	f.surface.Snapshotter = d

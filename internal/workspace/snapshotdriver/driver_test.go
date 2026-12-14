@@ -10,7 +10,7 @@ import (
 
 // The tests run the driver with python3 and a local Chrome or Chromium
 // (LOOMCYCLE_TEST_CHROME, else the usual places), or in a browser session
-// image (LOOMCYCLE_TEST_SNAPSHOT_IMAGE; see TestCommand); without either they
+// image (LOOMCYCLE_TEST_SNAPSHOT_IMAGE; see driverCommand); without either they
 // are skipped. The switches are the worker's that matter here: no address is
 // reachable but through the driver's interception. --no-sandbox and
 // --disable-dev-shm-usage are the worker's too: Ubuntu 24.04 runners restrict
@@ -36,7 +36,7 @@ func runDriver(t *testing.T, bundle map[string]any, args ...string) (header, []b
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := TestCommand(t, append(append(append([]string{}, args...), "--"), testSwitches...)...)
+	cmd := driverCommand(t, append(append(append([]string{}, args...), "--"), testSwitches...)...)
 	cmd.Stdin = bytes.NewReader(in)
 	var out, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &stderr
