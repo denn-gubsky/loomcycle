@@ -195,6 +195,8 @@ The race step compiles `modernc.org/...` without race instrumentation: the SQLit
 
 `make test` runs every module without `-race`. `go test ./...` from the root alone skips the nested modules.
 
+**Browser tests.** Tests that drive a browser use a local Chrome or Chromium (`LOOMCYCLE_TEST_CHROME` names one, else the usual install places) and are skipped without one, and under `-short`. The surface snapshot tests (`internal/workspace/snapshotdriver`, and `TestSurfaceSnapshot_*` in `internal/tools/builtin`) run the snapshot driver, `snapshot.py`, which may not be able to drive a local browser newer than it knows. Set `LOOMCYCLE_TEST_SNAPSHOT_IMAGE` to the browser session image (`docker build -f Dockerfile.workspace --target browser -t <name> .`) and they run the driver inside that image instead, with its own Chromium and the checked-out `snapshot.py` mounted read-only. The tests are skipped when docker is missing or does not have the image. Unset, nothing changes; CI does not set it.
+
 **The Postgres tiers** run as three parallel legs, each with its own Postgres container:
 - the store contract;
 - snapshot, the no-trace canary and the replicas boot;
