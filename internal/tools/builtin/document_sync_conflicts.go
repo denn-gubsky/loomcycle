@@ -253,8 +253,16 @@ func (d *Document) listConflicts(ctx context.Context, key sqlmem.ScopeKey, in do
 	}
 	out := []any{}
 	truncated := false
+	// A record holds a part's text: one whose part is withheld from this
+	// caller (the tenant ontology's Questions, RFC GQ P7.2) is left out before
+	// the page is cut, as get_chunk would answer the part as missing. The
+	// tool's guard asks read on each record's document (docListConflicts).
+	withheld := questionWithholdingOf(ctx)
 	for _, c := range rows {
 		if under != "" && !namedUnder(names[c.DocumentID], under) {
+			continue
+		}
+		if withheld.withholds(c.ChunkID) {
 			continue
 		}
 		if len(out) == limit {
@@ -310,7 +318,9 @@ func (d *Document) resolveConflict(ctx context.Context, key sqlmem.ScopeKey, msc
 	if err != nil {
 		return errFrom(op+": "+err.Error(), err), nil
 	}
-	if !ok || c.DocumentID != docID {
+	// A record of a withheld part is answered as missing, as list_conflicts
+	// leaves it out: resolving it would read and write that part's text.
+	if !ok || c.DocumentID != docID || questionWithholdingOf(ctx).withholds(c.ChunkID) {
 		return errNotFound(op+": no conflict record "+in.ConflictID+" on this document", "List the document's records with op=list_conflicts."), nil
 	}
 	if c.State != conflictStateOpen {

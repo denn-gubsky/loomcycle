@@ -9,8 +9,10 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
+	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
 // RFC IC P3: a git binding synced in both directions — the three-way merge,
@@ -453,4 +455,55 @@ func TestDocumentSyncGit_BothTiersTwoWayConflictRecords(t *testing.T) {
 			t.Errorf("file = %q", file)
 		}
 	})
+}
+
+// A conflict record holds a part's text, so it shows only what the caller may
+// read live: a record of a part withheld from the caller (the ontology's
+// Questions) is neither listed nor resolvable, and a record of a document the
+// caller may not read is not listed.
+func TestDocumentSyncGit_ConflictRecordsHideWhatTheCallerCannotRead(t *testing.T) {
+	e := newGitSyncEnv(t)
+	docID := e.bindBoth(t, "hold")
+	remoteCommit(t, e.f, "docs", map[string]string{"docs/guide.md": "# Guide\n\n## Intro\n\nthere\n\n## Usage\n\nrun it\n"})
+	e.setBody(t, docID, "Intro", "here")
+	e.sync(t, docID, "")
+	recs := e.conflicts(t, docID, "open")
+	if len(recs) != 1 {
+		t.Fatalf("records = %v", recs)
+	}
+	recID := asStr(recs[0].(map[string]any)["id"])
+	introID, _ := e.partID(t, docID, "Intro")
+
+	// Straight through dispatch, without Execute's row backstop.
+	key, mscope, err := e.d.resolveScope(e.ctx, "user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	withheld := withQuestionWithholding(e.ctx, &questionWithholding{chunks: map[string]bool{introID: true}})
+	call := func(v map[string]any) tools.Result {
+		b, _ := json.Marshal(v)
+		var in docInput
+		_ = json.Unmarshal(b, &in)
+		res, err := e.d.dispatch(withheld, key, mscope, in, b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	res := call(map[string]any{"op": "list_conflicts", "scope": "user", "id": docID})
+	if res.IsError || strings.Contains(res.Text, recID) || strings.Contains(res.Text, "there") {
+		t.Errorf("list_conflicts showed a withheld part's record: %s", res.Text)
+	}
+	res = call(map[string]any{"op": "resolve_conflict", "scope": "user", "id": docID, "conflict_id": recID, "take": "remote"})
+	if !res.IsError || !strings.Contains(res.Text, "no conflict record") {
+		t.Errorf("resolve_conflict of a withheld part's record = %v %s", res.IsError, res.Text)
+	}
+
+	denied := userDocCtx(e.ctx, aclSet(t,
+		authz.Rule{Effect: authz.Allow, Actions: []string{"read", "write", "sync"}, Resources: []string{"document:user"}},
+		denyRule("read", "document:user:/kb/**")))
+	out := e.do(t, denied, `{"op":"list_conflicts","scope":"user"}`)
+	if list, _ := out["conflicts"].([]any); len(list) != 0 {
+		t.Errorf("list_conflicts showed an unreadable document's records: %v", list)
+	}
 }
