@@ -10,9 +10,10 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
-// RFC IC 3.1: a document source declares its kind. A peer loomcycle and a git
-// repository are built; the kinds reserved for later phases are refused when
-// the source is authored, so a tenant never holds a source no sync can serve.
+// RFC IC 3.1: a document source declares its kind. A peer loomcycle, a git
+// repository and a Skybits doc are built; google_docs, reserved for a later
+// phase, is refused when the source is authored, so a tenant never holds a
+// source no sync can serve.
 func TestDocumentSourceDef_KindNotBuiltYetIsRefused(t *testing.T) {
 	tool, run, cleanup := documentSourceDefFixture(t)
 	defer cleanup()
@@ -24,7 +25,7 @@ func TestDocumentSourceDef_KindNotBuiltYetIsRefused(t *testing.T) {
 		}
 		return !res.IsError, res.Text
 	}
-	for _, kind := range []string{"skybits", "google_docs"} {
+	for _, kind := range []string{"google_docs"} {
 		ok, text := exec(`{"op":"create","name":"src-` + kind + `","overlay":{"kind":"` + kind + `","config":{"base_url":"https://local.example.com"}}}`)
 		if ok || !strings.Contains(text, "not built yet") {
 			t.Errorf("kind %s was accepted or refused without saying it is not built: ok=%v %s", kind, ok, text)
@@ -105,5 +106,40 @@ func TestDocumentSource_AllowDefaultBranchSurvivesEveryMirror(t *testing.T) {
 	over.applyOverlay(merged)
 	if !over.Config.AllowDefaultBranch {
 		t.Error("an overlay setting allow_default_branch was not applied")
+	}
+}
+
+// RFC IC 3.6: a skybits source names the mounted MCP server it syncs through.
+// It dials nothing and sends nothing itself, so a base_url or a credential on
+// it is refused, and mcp_server is refused on any other kind.
+func TestDocumentSourceDef_SkybitsKindNamesAnMCPServerOnly(t *testing.T) {
+	tool, run, cleanup := documentSourceDefFixture(t)
+	defer cleanup()
+	exec := func(body string) (bool, string) {
+		t.Helper()
+		res, err := tool.Execute(run, json.RawMessage(body))
+		if err != nil {
+			t.Fatalf("%s: %v", body, err)
+		}
+		return !res.IsError, res.Text
+	}
+	ok, text := exec(`{"op":"create","name":"sb","overlay":{"kind":"skybits","config":{"mcp_server":"skybits"}}}`)
+	if !ok {
+		t.Fatalf("a skybits source was refused: %s", text)
+	}
+	def, _ := json.Marshal(decodeResult(t, text)["definition"])
+	if !strings.Contains(string(def), `"mcp_server":"skybits"`) {
+		t.Fatalf("definition = %s, want mcp_server kept", def)
+	}
+	for name, overlay := range map[string]string{
+		"no server":   `{"kind":"skybits"}`,
+		"a base_url":  `{"kind":"skybits","config":{"mcp_server":"skybits","base_url":"https://local.example.com"}}`,
+		"credential":  `{"kind":"skybits","config":{"mcp_server":"skybits","api_key_env":"$cred:sb"}}`,
+		"on a peer":   `{"kind":"loomcycle","config":{"base_url":"https://local.example.com","mcp_server":"skybits"}}`,
+		"server name": `{"kind":"skybits","config":{"mcp_server":"a__b"}}`,
+	} {
+		if ok, text := exec(`{"op":"create","name":"bad-sb","overlay":` + overlay + `}`); ok {
+			t.Errorf("%s: accepted: %s", name, text)
+		}
 	}
 }

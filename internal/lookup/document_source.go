@@ -114,6 +114,8 @@ type SubstrateDocumentSourceConfig struct {
 	APIKeyEnv  string `json:"api_key_env,omitempty"`
 	// AllowDefaultBranch mirrors config.DocumentSourceConfig.AllowDefaultBranch.
 	AllowDefaultBranch bool `json:"allow_default_branch,omitempty"`
+	// MCPServer mirrors config.DocumentSourceConfig.MCPServer.
+	MCPServer string `json:"mcp_server,omitempty"`
 }
 
 // SubstrateDocumentSourceTenancy mirrors config.DocumentSourceTenancy.
@@ -134,6 +136,7 @@ func (s SubstrateDocumentSourceDef) ToConfigDef() config.DocumentSource {
 			APIKeyEnv:  s.Config.APIKeyEnv,
 
 			AllowDefaultBranch: s.Config.AllowDefaultBranch,
+			MCPServer:          s.Config.MCPServer,
 		},
 		TenancyStrategy: config.DocumentSourceTenancy{
 			Kind:       s.TenancyStrategy.Kind,
