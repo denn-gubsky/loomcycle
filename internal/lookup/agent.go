@@ -468,6 +468,9 @@ type SubstrateAgentDef struct {
 	// would lose its network grant. Absent and [] both mean none, so a plain
 	// omitempty list is enough here.
 	GitRemote []string `json:"git_remote,omitempty"`
+	// DocumentSync mirrors config.AgentDef.DocumentSync (RFC IC). Kept in sync
+	// with builtin.mergedDef, for the same reason. Not part of content_sha256.
+	DocumentSync []string `json:"document_sync,omitempty"`
 	// Workspace mirrors config.AgentDef.Workspace (RFC GW). Kept in sync with
 	// builtin.mergedDef: dropped on the read, a stored agent would lose its
 	// workspace grant. nil grants nothing.
@@ -599,6 +602,7 @@ func SubstrateAgentDefFromConfig(def config.AgentDef) SubstrateAgentDef {
 		ReleaseScopes:          def.ReleaseScopes,
 		ToolModes:              def.ToolModes,
 		GitRemote:              def.GitRemote,
+		DocumentSync:           def.DocumentSync,
 		Workspace:              def.Workspace.Clone(),
 		Webhooks:               def.Webhooks,
 		StatementMethods:       def.StatementMethods,
@@ -680,6 +684,7 @@ func (s SubstrateAgentDef) ToConfigDef() config.AgentDef {
 		ReleaseScopes:         s.ReleaseScopes,
 		ToolModes:             s.ToolModes,
 		GitRemote:             s.GitRemote,
+		DocumentSync:          s.DocumentSync,
 		Workspace:             s.Workspace.Clone(),
 		Webhooks:              s.Webhooks,
 		StatementMethods:      s.StatementMethods,

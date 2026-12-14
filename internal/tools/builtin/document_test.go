@@ -35,7 +35,7 @@ func documentFixture(t *testing.T) (*Document, context.Context, store.Store) {
 	t.Cleanup(func() { _ = mgr.Close() })
 	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "doc-agent")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a", UserID: "u1", TenantID: "tnt"})
-	return &Document{Store: s, SqlMem: mgr, Bus: channels.NewBus()}, ctx, s
+	return &Document{Store: s, SqlMem: mgr, Bus: channels.NewBus()}, withDocSyncGrant(ctx), s
 }
 
 func docExec(t *testing.T, d *Document, ctx context.Context, body string) (map[string]any, tools.Result) {

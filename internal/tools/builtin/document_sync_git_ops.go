@@ -114,6 +114,10 @@ func (d *Document) unbindFolder(ctx context.Context, key sqlmem.ScopeKey, folder
 	if !ok {
 		return okJSON(map[string]any{"under_path": folder, "unbound": false})
 	}
+	// A run ends only a folder binding of a direction it could have made (Q8).
+	if r := syncGrantRefusal(ctx, "unbind", f.Direction); r != nil {
+		return *r, nil
+	}
 	if err := d.exec(ctx, key, `DELETE FROM document_sync_folders WHERE path = ?`, folder); err != nil {
 		return errFrom("unbind: "+err.Error(), err), nil
 	}

@@ -94,6 +94,9 @@ type RunPolicy struct {
 	// Release is which Document scopes the run may take and delete document
 	// releases in (RFC IB). Zero: none.
 	Release ReleasePolicyValue
+	// DocumentSync is which directions the run may bind and sync a document
+	// with an outside copy in (RFC IC Q8). Zero: neither.
+	DocumentSync DocumentSyncPolicyValue
 	// GitRemote is what the Git tool may do over the network (RFC FB). Zero:
 	// nothing, local repository work only.
 	GitRemote GitRemotePolicyValue
@@ -269,6 +272,7 @@ var inheritRules = map[string]inheritRule{
 	"Crypto":             ruleNarrow,  // the child's own scopes its parent also holds
 	"Restore":            ruleNarrow,  // the child's own restore scopes its parent also holds (RFC HW)
 	"Release":            ruleNarrow,  // the child's own release scopes its parent also holds (RFC IB)
+	"DocumentSync":       ruleNarrow,  // each direction only when both the parent and the child allow it (RFC IC)
 	"GitRemote":          ruleNarrow,  // each network op only when both the parent and the child allow it (RFC FB)
 	"Workspace":          ruleNarrow,  // ops and open only when both allow them, the stricter engine (RFC GW)
 	"Webhooks":           ruleNarrow,  // the names the child lists that its parent also holds (RFC HX D7)
@@ -333,6 +337,7 @@ func (p RunPolicy) Inherit(c ChildGrant) RunPolicy {
 		Crypto:            CryptoPolicyValue{Scopes: NarrowCryptoScopes(p.Crypto.Scopes, own.Crypto.Scopes)},
 		Restore:           RestorePolicyValue{Scopes: NarrowRestoreScopes(p.Restore.Scopes, own.Restore.Scopes)},
 		Release:           ReleasePolicyValue{Scopes: NarrowReleaseScopes(p.Release.Scopes, own.Release.Scopes)},
+		DocumentSync:      NarrowDocumentSync(p.DocumentSync, own.DocumentSync),
 		GitRemote:         NarrowGitRemote(p.GitRemote, own.GitRemote),
 		Workspace:         NarrowWorkspace(p.Workspace, own.Workspace),
 		Webhooks:          NarrowWebhookGrant(p.Webhooks, own.Webhooks),

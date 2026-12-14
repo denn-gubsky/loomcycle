@@ -547,6 +547,8 @@ interface AgentDefBody {
   tool_modes?: Record<string, string>;
   // RFC FB: absent and [] both mean no Git network operation.
   git_remote?: string[];
+  // RFC IC: absent and [] both mean no Document sync from a run.
+  document_sync?: string[];
   // RFC GW: absent = no workspace access.
   workspace?: { ops?: string[]; open?: boolean; share?: boolean; templates?: boolean; roots?: boolean; link?: boolean; egress?: string[]; engine?: string };
   // Only a code-js agent holds it; absent and [] both mean none.
@@ -661,6 +663,7 @@ function AgentGrants({ body }: { body: AgentDefBody }) {
     ["crypto_scopes", body.crypto_scopes],
     ["tool_modes", body.tool_modes && Object.entries(body.tool_modes).map(([tool, mode]) => `${tool}: ${mode}`)],
     ["git_remote", body.git_remote],
+    ["document_sync", body.document_sync],
     ["workspace", workspaceGrantLines(body.workspace)],
     ["statement_methods", body.statement_methods],
     ["volumes", body.volumes],

@@ -103,6 +103,12 @@ such a key.
 
 ## Errors
 
+- `sync: this run's agent holds no document_sync grant for direction "..."` —
+  inside a run, the agent's `document_sync` must list the direction this sync
+  runs in (the one passed, else the binding's). A folder sync (`under_path`)
+  also needs the folder binding's own direction, since it binds each document
+  it meets in that direction. Nothing was sent. Ask an operator to grant it,
+  or sync off-run.
 - `sync: this document is not bound to a remote (call set_remote first)`.
 - `sync: unknown document source ...` — the source was removed from the
   configuration. Ask the operator.

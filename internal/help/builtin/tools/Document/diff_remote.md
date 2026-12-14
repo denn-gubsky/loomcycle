@@ -44,6 +44,10 @@ edges_only_remote, excluded_unkeyed_local, excluded_unkeyed_remote}`.
 
 ## Errors
 
+- `diff_remote: this run's agent holds no document_sync grant for direction
+  "..."` — inside a run, reading the remote needs the agent's `document_sync`
+  to list the binding's direction. Nothing was sent. Ask an operator to grant
+  it, or compare off-run.
 - `diff_remote: this document is not bound to a remote (call set_remote first)`.
 - `diff_remote: unknown document source ...` — ask the operator.
 - `diff_remote: fetch remote document: ...` / `remote document not found at ...`

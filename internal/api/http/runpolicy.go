@@ -35,6 +35,8 @@ type runPolicySource struct {
 	Restore tools.RestorePolicyValue
 	// Release is the run's document release grant (RFC IB).
 	Release tools.ReleasePolicyValue
+	// DocumentSync is the run's Document sync grant (RFC IC).
+	DocumentSync tools.DocumentSyncPolicyValue
 	// GitRemote, when set, is the run's Git network grant from outside its
 	// definition (a resumed sub-run's, narrowed again against its recorded
 	// parent). nil: its definition's git_remote (RFC FB).
@@ -138,6 +140,7 @@ func (s *Server) agentRunPolicy(ctx context.Context, def config.AgentDef, name s
 		Crypto:           src.Crypto,
 		Restore:          src.Restore,
 		Release:          src.Release,
+		DocumentSync:     src.DocumentSync,
 		GitRemote:        gitRemoteOf(def, src.GitRemote),
 		Workspace:        workspaceOf(def, src.Workspace),
 		Webhooks:         webhooksOf(def, src.Webhooks),

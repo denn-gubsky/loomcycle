@@ -155,7 +155,7 @@ func pgDocumentWithOrSkip(t *testing.T, cfg sqlmem.Config) (*Document, context.C
 	d := &Document{Store: st, SqlMem: mgr, Bus: channels.NewBus()}
 	ctx := tools.WithAgentName(authz.WithMode(context.Background(), authz.ModeCompat), "pg-tags")
 	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{UserID: "u1", TenantID: "tnt"})
-	return d, ctx
+	return d, withDocSyncGrant(ctx)
 }
 
 func assertDocumentTagFacets(t *testing.T, d *Document, ctx context.Context) {

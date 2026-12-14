@@ -633,6 +633,13 @@ func (s *Service) eraseSQLMemory(ctx context.Context, tenant, subject string, dr
 	} else {
 		deleted[renderActorPlane] = n
 	}
+	// So do the document sync bindings: a binding keeps its row and stops
+	// acting as the subject (RFC IC 3.2).
+	if n, err := s.syncBindingRows(ctx, tenant, subject, !dryRun); err != nil {
+		fail(syncBindingPlane, err)
+	} else {
+		deleted[syncBindingPlane] = n
+	}
 }
 
 // ExecuteRequest carries a resolved erasure. Tenant is authoritative and comes
@@ -777,6 +784,11 @@ func (s *Service) Report(ctx context.Context, tenant, subject string) (Report, e
 			fail(renderActorPlane, err)
 		} else {
 			rep.Tier1.set(renderActorPlane, int64(n))
+		}
+		if n, err := s.syncBindingRows(ctx, tenant, subject, false); err != nil {
+			fail(syncBindingPlane, err)
+		} else {
+			rep.Tier1.set(syncBindingPlane, int64(n))
 		}
 	} else {
 		sqlMemUnexamined = true
@@ -1012,6 +1024,7 @@ func (s *Service) Execute(ctx context.Context, req ExecuteRequest) (Result, erro
 	if s.SqlMem != nil {
 		res.Deleted["sql_memory_scopes"] = 0
 		res.Deleted[renderActorPlane] = 0
+		res.Deleted[syncBindingPlane] = 0
 	}
 	if s.ListTokens != nil && s.RetireTokens != nil {
 		res.Deleted["operator_tokens"] = 0
@@ -1198,6 +1211,9 @@ func (s *Service) Execute(ctx context.Context, req ExecuteRequest) (Result, erro
 
 	if s.SqlMem != nil {
 		s.eraseSQLMemory(ctx, tenant, subject, req.DryRun, res.Deleted, fail)
+		if res.Deleted[syncBindingPlane] > 0 {
+			res.Retained[syncBindingPlane] = retainedSyncRemote
+		}
 	}
 
 	if rows, err := s.Store.DirentListUnder(ctx, tenant, "user", subject, "/"); err != nil {
