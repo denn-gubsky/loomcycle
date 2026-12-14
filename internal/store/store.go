@@ -4953,6 +4953,14 @@ type OAuthStore interface {
 	// revoked or past their absolute lifetime before it, and those families'
 	// refresh tokens. Nothing it deletes could still authenticate.
 	OAuthDeleteExpired(ctx context.Context, before time.Time) (int, error)
+	// OIDCSigningKeyCreate inserts an id_token signing key. ErrConflict when
+	// the kid or the generation exists.
+	OIDCSigningKeyCreate(ctx context.Context, row OIDCSigningKeyRow) error
+	// OIDCSigningKeyList returns every signing key, by ActiveAt then kid. A
+	// deployment holds a handful: rotation deletes keys past their overlap.
+	OIDCSigningKeyList(ctx context.Context) ([]OIDCSigningKeyRow, error)
+	// OIDCSigningKeyDelete removes a signing key; an unknown kid is no error.
+	OIDCSigningKeyDelete(ctx context.Context, kid string) error
 }
 
 // ClientDefStore persists runtime-registered app clients (RFC FL P0b). A
@@ -7444,6 +7452,11 @@ type OAuthCodeRow struct {
 	// FamilyID is the refresh-token family the exchange created; "" until
 	// the code is used.
 	FamilyID string
+	// OIDCScope is an OpenID Connect sign-in's granted scopes, space
+	// separated ("openid email ..."), and Nonce the relying party's nonce
+	// for the id_token (RFC ID part C). Both "" for a plain OAuth sign-in.
+	OIDCScope string
+	Nonce     string
 }
 
 // OAuthFamilyListMax bounds OAuthFamilyList: a person signs in to a handful
@@ -7471,6 +7484,28 @@ type OAuthFamilyRow struct {
 	// client (RFC ID part C): its refresh needs a confidential client still,
 	// never one later turned public.
 	ClientConfidential bool
+	// OIDCScope is the granted scopes of an OpenID Connect sign-in (RFC ID
+	// part C), "" for a plain OAuth one. Recorded at the exchange, so the
+	// sign-in never mints a loomcycle API bearer whatever its client's
+	// setting becomes.
+	OIDCScope string
+}
+
+// OIDCSigningKeyRow is one id_token signing key (RFC ID part C): ES256,
+// runtime-wide. PublicJWK is the public half as a JWK (what JWKS serves);
+// PrivateSealed is the private half sealed under LOOMCYCLE_SECRET_KEY, as
+// the JSON of a credential.Sealed. A key signs from ActiveAt until a newer
+// key's ActiveAt, and is published before and after that window.
+type OIDCSigningKeyRow struct {
+	KID           string
+	PublicJWK     string
+	PrivateSealed string
+	CreatedAt     time.Time
+	ActiveAt      time.Time
+	// Generation numbers the keys in the order they were made, unique: two
+	// replicas rotating at once both try the next one and only one row is
+	// written, so a rotation mints one key.
+	Generation int64
 }
 
 // OAuthRefreshRow is one refresh token, by its SHA-256.

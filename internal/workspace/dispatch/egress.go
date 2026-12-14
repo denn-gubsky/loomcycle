@@ -196,7 +196,7 @@ func (d *Dispatcher) Egress(stream workspacepb.WorkspaceService_EgressServer) (e
 		}
 		var ref *egress.Refusal
 		if errors.As(err, &ref) {
-			return sendEgressText(stream, ref.Status, ref.Reason)
+			return sendEgressRefusal(stream, ref)
 		}
 		outcome = "failed"
 		// The proxy's errors name the route and the transport's failure,
@@ -328,16 +328,17 @@ func receiveEgressBody(stream workspacepb.WorkspaceService_EgressServer, pw *io.
 
 // sendEgressText answers the session with status and a one-line plain-text
 // body, then ends the stream.
-func sendEgressText(stream workspacepb.WorkspaceService_EgressServer, code int, reason string) error {
+func sendEgressText(stream workspacepb.WorkspaceService_EgressServer, code int, reason string, extra ...*workspacepb.Header) error {
 	if code < 100 || code > 599 {
 		code = http.StatusBadGateway
 	}
 	body := []byte(reason + "\n")
+	headers := append([]*workspacepb.Header{
+		{Name: "Content-Type", Value: "text/plain; charset=utf-8"},
+		{Name: "Content-Length", Value: fmt.Sprint(len(body))},
+	}, extra...)
 	for _, m := range []*workspacepb.EgressToWorker{
-		{Msg: &workspacepb.EgressToWorker_Head{Head: &workspacepb.EgressHead{Status: int32(code), Headers: []*workspacepb.Header{
-			{Name: "Content-Type", Value: "text/plain; charset=utf-8"},
-			{Name: "Content-Length", Value: fmt.Sprint(len(body))},
-		}}}},
+		{Msg: &workspacepb.EgressToWorker_Head{Head: &workspacepb.EgressHead{Status: int32(code), Headers: headers}}},
 		{Msg: &workspacepb.EgressToWorker_Body{Body: &workspacepb.Chunk{Data: body}}},
 		{Msg: &workspacepb.EgressToWorker_Done{Done: &workspacepb.EgressDone{}}},
 	} {
@@ -346,6 +347,16 @@ func sendEgressText(stream workspacepb.WorkspaceService_EgressServer, code int, 
 		}
 	}
 	return nil
+}
+
+// sendEgressRefusal answers a core refusal: its line, and its class in
+// egress.RefusalClassHeader when it has one, so the worker can tell the
+// core's policy from the upstream's refusal.
+func sendEgressRefusal(stream workspacepb.WorkspaceService_EgressServer, ref *egress.Refusal) error {
+	if ref.Class == "" {
+		return sendEgressText(stream, ref.Status, ref.Reason)
+	}
+	return sendEgressText(stream, ref.Status, ref.Reason, &workspacepb.Header{Name: egress.RefusalClassHeader, Value: ref.Class})
 }
 
 func protoHeaders(h http.Header) []*workspacepb.Header {

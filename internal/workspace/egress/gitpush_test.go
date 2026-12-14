@@ -102,7 +102,6 @@ func TestPushPolicy_RefusesEveryRefButTheOwnBranch(t *testing.T) {
 // send, are refused: the core reads only what it knows.
 func TestPushPolicy_RefusesPushOptionsAndUnknownCapabilities(t *testing.T) {
 	for name, capList := range map[string]string{
-		"push options": "report-status push-options",
 		"unknown":      "report-status no-such-capability",
 		"a delete cap": "report-status delete-refs",
 		"other format": "report-status object-format=sha256",
@@ -124,6 +123,54 @@ func TestPushPolicy_RefusesPushOptionsAndUnknownCapabilities(t *testing.T) {
 	}
 	if err := ownPolicy.Check(s); err != nil {
 		t.Fatalf("the capabilities git sends were refused: %v", err)
+	}
+}
+
+// go-git asks for push-options whenever the forge advertises it (Gitea and
+// Forgejo do), and then sends a push-options section after the commands
+// even with no option in it: one bare flush. That empty section passes, and
+// is replayed to the forge byte for byte; a section holding any option is
+// refused, since an option can set off behaviour on the forge.
+func TestPushPolicy_PassesAnEmptyPushOptionsSectionOnly(t *testing.T) {
+	head := pkt(cmd(oldID, newID, "refs/heads/loom/fix-1")+"\x00report-status side-band-64k push-options agent=go-git/5.19.3\n") + "0000"
+	pack := "PACK\x00\x00\x00\x02rest-of-pack"
+
+	body := head + "0000" + pack
+	r := strings.NewReader(body)
+	s, err := ReadPushSection(r)
+	if err != nil {
+		t.Fatalf("an empty push-options section was refused by the reader: %v", err)
+	}
+	if err := ownPolicy.Check(s); err != nil {
+		t.Fatalf("an empty push-options section was refused by the policy: %v", err)
+	}
+	rest, _ := io.ReadAll(r)
+	if got := string(s.Raw) + string(rest); got != body {
+		t.Fatalf("raw+rest = %q, want %q", got, body)
+	}
+	if string(rest) != pack {
+		t.Fatalf("the reader left %q, want only the pack", rest)
+	}
+
+	for name, options := range map[string]string{
+		"one option":           pkt("ci.skip") + "0000",
+		"an option with value": pkt("merge_request.create") + pkt("merge_request.target=main") + "0000",
+		"a pack, no flush":     "",
+		"truncated":            "00",
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, err := ReadPushSection(strings.NewReader(head + options + pack))
+			if err == nil {
+				err = ownPolicy.Check(s)
+			}
+			wantPushRefusal(t, err, "push option")
+		})
+	}
+
+	// A section built by hand with the capability but not read by the
+	// reader is refused: only the reader knows the options were empty.
+	if err := ownPolicy.Check(PushSection{Commands: s.Commands, Capabilities: []string{"report-status", "push-options"}}); err == nil {
+		t.Fatal("push-options passed without the reader having read an empty section")
 	}
 }
 

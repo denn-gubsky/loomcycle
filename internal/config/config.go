@@ -4182,10 +4182,12 @@ type MemoryBackendTenancy struct {
 // at use time, never at config load.
 type DocumentSource struct {
 	// Kind is what the source is (RFC IC 3.1): "" or "loomcycle" (the default)
-	// is a peer loomcycle, the only kind built so far. git, skybits and
-	// google_docs are reserved for later phases and refused where a source is
-	// declared (ValidateDocumentSourceKind), so a deployment never holds a
-	// source it cannot sync. Not to be confused with tenancy_strategy.kind.
+	// is a peer loomcycle; "git" is an https repository (config.base_url), its
+	// credential a "$cred:" or "$ghapp:" reference in config.api_key_env
+	// (ValidateGitDocumentSource). skybits and google_docs are reserved for
+	// later phases and refused where a source is declared
+	// (ValidateDocumentSourceKind), so a deployment never holds a source it
+	// cannot sync. Not to be confused with tenancy_strategy.kind.
 	Kind            string                `json:"kind,omitempty" yaml:"kind"`
 	Config          DocumentSourceConfig  `json:"config,omitempty" yaml:"config"`
 	TenancyStrategy DocumentSourceTenancy `json:"tenancy_strategy,omitempty" yaml:"tenancy_strategy"`
@@ -4211,17 +4213,49 @@ const (
 	DocumentSourceKindGoogleDocs = "google_docs"
 )
 
-// ValidateDocumentSourceKind accepts the kinds a source may declare today: ""
-// and loomcycle. The kinds RFC IC reserves for later phases are refused with a
-// message saying so, rather than accepted and refused at the first sync.
+// ValidateDocumentSourceKind accepts the kinds a source may declare today: "",
+// loomcycle and git. The kinds RFC IC reserves for later phases are refused
+// with a message saying so, rather than accepted and refused at the first sync.
 func ValidateDocumentSourceKind(kind string) error {
 	switch kind {
-	case "", DocumentSourceKindLoomcycle:
+	case "", DocumentSourceKindLoomcycle, DocumentSourceKindGit:
 		return nil
-	case DocumentSourceKindGit, DocumentSourceKindSkybits, DocumentSourceKindGoogleDocs:
-		return fmt.Errorf("kind %q is not built yet (RFC IC); only loomcycle (a peer loomcycle) can be declared today", kind)
+	case DocumentSourceKindSkybits, DocumentSourceKindGoogleDocs:
+		return fmt.Errorf("kind %q is not built yet (RFC IC); only loomcycle (a peer loomcycle) and git can be declared today", kind)
 	}
-	return fmt.Errorf("kind %q must be loomcycle (the default)", kind)
+	return fmt.Errorf("kind %q must be loomcycle (the default) or git", kind)
+}
+
+// gitSourceCredentialRe is the credential a git source may name: a stored
+// credential ("$cred:") or a GitHub App ("$ghapp:"), as the Git tool takes them.
+// An env-var name is not taken: a git credential is resolved for the binding's
+// subject and only for a repository its allowed_urls cover.
+var gitSourceCredentialRe = regexp.MustCompile(`^\$(cred|ghapp):[A-Za-z0-9_-]{1,128}$`)
+
+// ValidateGitDocumentSource checks a source of kind git (RFC IC 3.5): base_url
+// is the repository, an https URL with a host and nothing but a path;
+// api_key_env is empty (anonymous) or a "$cred:" / "$ghapp:" reference; there
+// is no per-tenant key pattern and no API version. Which hosts it may reach is
+// the operator's git host lists, asked at each sync.
+func ValidateGitDocumentSource(ds DocumentSource) error {
+	u, err := url.Parse(ds.Config.BaseURL)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
+		strings.Trim(u.Path, "/") == "" {
+		return fmt.Errorf("config.base_url %q must be the repository's https URL (https://host/owner/repo.git), with no user, query or fragment", ds.Config.BaseURL)
+	}
+	if ds.Config.APIKeyEnv != "" && !gitSourceCredentialRe.MatchString(ds.Config.APIKeyEnv) {
+		return fmt.Errorf("config.api_key_env %q must be a $cred:<name> or $ghapp:<name> reference for a git source", ds.Config.APIKeyEnv)
+	}
+	if ds.Config.APIVersion != "" {
+		return fmt.Errorf("config.api_version is not used by a git source")
+	}
+	if ds.TenancyStrategy.Kind != "" || ds.TenancyStrategy.EnvPattern != "" {
+		return fmt.Errorf("tenancy_strategy is not used by a git source: its credential resolves for the binding's subject")
+	}
+	if ds.Trust != "" {
+		return fmt.Errorf("trust is for a peer loomcycle's statements; a git source carries none")
+	}
+	return nil
 }
 
 // ValidDocumentSourceTrust reports a trust value a document source may declare.
@@ -4233,6 +4267,11 @@ type DocumentSourceConfig struct {
 	BaseURL    string `json:"base_url,omitempty" yaml:"base_url"`
 	APIVersion string `json:"api_version,omitempty" yaml:"api_version"`
 	APIKeyEnv  string `json:"api_key_env,omitempty" yaml:"api_key_env"`
+	// AllowDefaultBranch lets a binding of a git source push to the
+	// repository's default branch (RFC IC ruling Q3). Off, a push to the branch
+	// the remote's HEAD names is refused. Only the operator may set it: in yaml,
+	// or on a definition authored from the operator plane.
+	AllowDefaultBranch bool `json:"allow_default_branch,omitempty" yaml:"allow_default_branch"`
 }
 
 // DocumentSourceTenancy: key_per_tenant resolves a distinct peer key per local

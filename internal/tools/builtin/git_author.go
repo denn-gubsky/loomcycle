@@ -3,13 +3,13 @@ package builtin
 import (
 	"context"
 	"log/slog"
-	"slices"
 	"strings"
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/gitsource/gitrepo"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
+	"github.com/denn-gubsky/loomcycle/internal/useraddr"
 )
 
 // GitAuthorDirectory is what the commit author is read from: the user row
@@ -81,24 +81,8 @@ func (a *GitAuthor) person(ctx context.Context, tenant, subject string) (name, e
 		slog.WarnContext(ctx, "git: reading the commit author's sign-in identities failed", "tenant", tenant, "subject", subject, "err", err)
 		return name, email
 	}
-	var best *store.UserIdentityRow
-	for i := range ids {
-		id := &ids[i]
-		if !id.EmailVerified || !gitAddressUsable(id.Email) {
-			continue
-		}
-		if a.Config.EmailGates != nil && !slices.Contains(a.Config.EmailGates, id.Gate) {
-			continue
-		}
-		// Most recently used first; a tie goes to the gate name, so the
-		// choice does not depend on the order the store returns.
-		if best == nil || id.LastLoginAt.After(best.LastLoginAt) ||
-			id.LastLoginAt.Equal(best.LastLoginAt) && id.Gate < best.Gate {
-			best = id
-		}
-	}
-	if best != nil {
-		email = best.Email
+	if addr, ok := useraddr.Verified(ids, a.Config.EmailGates); ok {
+		email = addr
 	}
 	return name, email
 }
@@ -113,13 +97,6 @@ func gitHeaderSafe(s string) string {
 		}
 		return r
 	}, s))
-}
-
-// gitAddressUsable reports whether s can stand as a commit's address: one
-// @ with text on both sides, and nothing a commit header cannot carry.
-func gitAddressUsable(s string) bool {
-	at := strings.IndexByte(s, '@')
-	return at > 0 && at < len(s)-1 && strings.Count(s, "@") == 1 && !strings.ContainsAny(s, "<> \t\n\r\x00")
 }
 
 // withAgentTrailer adds a trailer naming the agent, for a commit whose

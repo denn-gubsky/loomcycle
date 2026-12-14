@@ -40,6 +40,21 @@ that point at it (`[{id, title, type, document_id, kind}]`, at most 100; then
 with `about`). With `across_scopes`, `across_scopes` lists each other scope that
 knows the subject: `[{scope, document_id, entity_chunk_id, facts}]`.
 
+## From a release
+
+With `release` (a release id from `list_releases`), the document is read as the
+release recorded it, and nothing is written: `id` or `path` names it, `path`
+being a name the release recorded (the document may since have moved or been
+deleted). The answer adds `paths` (its recorded Path names) and `release`
+(`{id, name, created_at}`), and `erased: true` with the title `[erased]` for a
+document a subject erasure or a purge redacted. `with_summary`,
+`with_memberships` and `across_scopes` read the live scope and are refused with
+`release`. A release the caller may not read in full is answered as missing.
+
+```json
+{"op": "get_document", "scope": "tenant", "path": "/projects/alpha/plan", "release": "5f0c2a9e4b7d41c88e3a1f6b2d9c0e17"}
+```
+
 ## Errors
 
 - `get_document: missing required field: document_id (or id, or path)`.

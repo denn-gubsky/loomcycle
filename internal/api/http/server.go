@@ -148,6 +148,10 @@ type Server struct {
 	// SetWebUIBundle, before Mux() and before serving; read-only after.
 	uiBundle *webui.Bundle
 	uiStatus webui.Status
+	// oidcSealer seals the OpenID Connect id_token signing keys (RFC ID part
+	// C); nil or disabled leaves OpenID Connect off. Wired via
+	// SetOIDCKeySealer.
+	oidcSealer *credential.Sealer
 	// queueSealer seals a queued run's per-run secrets so a restart can start
 	// it again (queued_runs.go). nil or disabled ⇒ such a run stores none and
 	// is failed at the restart. Wired at boot via SetQueueSealer.

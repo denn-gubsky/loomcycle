@@ -2899,15 +2899,56 @@ paths:
       responses:
         "200": { description: The metadata document. }
         "404": { description: "`oauth_issuer_unset`." }
+  /.well-known/openid-configuration:
+    get:
+      tags: [oauth]
+      summary: OpenID Connect discovery (RFC ID part C).
+      description: |
+        For clients registered `oidc: true`. 404 `oidc_unavailable` unless
+        both `LOOMCYCLE_PUBLIC_URL` and `LOOMCYCLE_SECRET_KEY` are set.
+        ES256 id_tokens, authorization code only, scopes `openid`,
+        `profile`, `email`, `offline_access`.
+      operationId: oidcDiscovery
+      security: []
+      responses:
+        "200": { description: The discovery document. }
+        "404": { description: "`oidc_unavailable`." }
+  /v1/_oauth/jwks:
+    get:
+      tags: [oauth]
+      summary: The id_token signing keys (JWKS).
+      description: |
+        Every published P-256 key: the one signing, the next one a day
+        before it signs, and a retired one for a week after. Cacheable for
+        five minutes.
+      operationId: oidcJWKS
+      security: []
+      responses:
+        "200": { description: "`{keys: [JWK…]}`." }
+        "404": { description: "`oidc_unavailable`." }
+  /v1/_oauth/userinfo:
+    get:
+      tags: [oauth]
+      summary: The signed-in person's claims (OpenID Connect userinfo).
+      description: |
+        Authenticated by the access token an OIDC client's sign-in got
+        (`Authorization: Bearer`), never a loomcycle API token. Answers the
+        id_token's person claims while the sign-in stands; otherwise 401
+        with `WWW-Authenticate: Bearer error="invalid_token"`.
+      operationId: oidcUserinfo
+      security: []
+      responses:
+        "200": { description: "`sub`, `loomcycle_tenant`, and `name`, `email`, `email_verified`, `groups` as granted." }
+        "401": { description: "`invalid_token`." }
   /v1/_clientdef:
     post:
       tags: [oauth]
       summary: Register the apps that sign people in (ClientDef).
       description: |
         Op-dispatched: `create`, `update`, `get`, `list`, `retire`,
-        `verify`. `client` is an `auth.clients` entry (kind, label,
+        `verify`, `rotate_secret`. `client` is an `auth.clients` entry (kind, label,
         redirect_uris, allowed_origins, access_token_ttl, refresh,
-        restrictions, allowed_gates). An admin registers for any tenant (`tenant`) or for
+        restrictions, allowed_gates, oidc, oidc_groups, oidc_email_gates). An admin registers for any tenant (`tenant`) or for
         every tenant (no `tenant`); a tenant operator for its own tenant
         only. Config clients are listed read-only and never changed. `update`
         voids the client's unused codes; `retire` also revokes every sign-in
@@ -2922,13 +2963,14 @@ paths:
               additionalProperties: false
               required: [op]
               properties:
-                op: { type: string, enum: [create, update, get, list, retire, verify] }
+                op: { type: string, enum: [create, update, get, list, retire, verify, rotate_secret] }
                 name: { type: string }
                 def_id: { type: string }
                 client: { type: object }
                 description: { type: string }
                 tenant: { type: string }
                 content_sha256: { type: string }
+                overlap: { type: string, description: "rotate_secret: how long the replaced secrets keep working (default 24h, at most 30d)." }
       responses:
         "200": { description: "The client (or `{clients}` for list)." }
         "403": { description: "Needs substrate:tenant; `acl_denied`." }
@@ -4296,6 +4338,8 @@ components:
             - take_release
             - list_releases
             - get_release
+            - release_snapshot
+            - release_diff
             - delete_release
             - find_duplicates
             - mark_source

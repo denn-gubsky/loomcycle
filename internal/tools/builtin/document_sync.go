@@ -94,6 +94,21 @@ func (d *Document) setRemote(ctx context.Context, key sqlmem.ScopeKey, mscope st
 	if rule != syncConflictLocal && rule != syncConflictRemote && rule != syncConflictHold {
 		return errValidation(fmt.Sprintf("set_remote: conflict_rule must be \"local\" (default), \"remote\" or \"hold\", got %q", rule), ""), nil
 	}
+	// A folder (under_path, no document) is bound to a repository directory
+	// (RFC IC Q7, document_sync_git_folder.go).
+	if folder, isFolder, ferr := syncFolderTarget(in); isFolder {
+		if ferr != nil {
+			return errValidation("set_remote: under_path: "+ferr.Error(), ""), nil
+		}
+		return d.setRemoteFolder(ctx, key, folder, in, ds, direction, rule)
+	}
+	// A git binding names a file on a branch of the source's repository; the
+	// reference is checked now, the remote is not reached.
+	if ds.Kind == config.DocumentSourceKindGit {
+		if _, gerr := parseGitSyncRef(in.RemoteRef, ds.Config.BaseURL, false); gerr != nil {
+			return errValidation("set_remote: "+gerr.Error(), "Pass remote_ref as <branch>:<path>, e.g. main:docs/guide.md."), nil
+		}
+	}
 	docID, err := d.docIDFromInput(ctx, key, in)
 	if err != nil {
 		return errNotFound("set_remote: "+err.Error(), "Pass the local document's id or path; find it with op=query_documents."), nil
@@ -129,6 +144,10 @@ func (d *Document) syncDocument(ctx context.Context, key sqlmem.ScopeKey, mscope
 	}
 	if r := d.schemeDocumentPeerRefusal(ctx, key, "sync", in); r != nil {
 		return *r, nil
+	}
+	// A git binding or a folder binding (RFC IC P2, document_sync_git_ops.go).
+	if res, handled := d.syncOrDiffGit(ctx, key, mscope, "sync", in, false); handled {
+		return res, nil
 	}
 	// Who the sync acts as is asked before the remote is reached (Q11).
 	check := func(sb syncBinding) *tools.Result { return d.recheckBindingSubject(ctx, key, "sync", sb) }
@@ -1505,6 +1524,10 @@ type diffEntry struct {
 // only one side are counted. Unkeyed chunks on each side are counted (never
 // reconcilable).
 func (d *Document) diffRemote(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, in docInput) (tools.Result, error) {
+	// A git binding or a folder binding: the sync's plan, nothing written.
+	if res, handled := d.syncOrDiffGit(ctx, key, mscope, "diff_remote", in, true); handled {
+		return res, nil
+	}
 	b, errRes := d.resolveRemoteBinding(ctx, key, mscope, in, "diff_remote", nil)
 	if errRes != nil {
 		return *errRes, nil

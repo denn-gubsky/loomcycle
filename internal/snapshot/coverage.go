@@ -243,6 +243,12 @@ var tableCoverageMap = map[string]tableCoverage{
 	// bearer, a carried one would let the source's app authenticate here.
 	"client_secrets": {Kind: coverNever, Backends: onBoth,
 		Reason: "hashes of confidential app-client secrets; carried, one would authenticate a source app on the target"},
+	// RFC ID part C: the id_token signing keys. A carried key would let the
+	// target sign id_tokens relying parties trust as the source's (and its
+	// private half is sealed under the source's LOOMCYCLE_SECRET_KEY anyway);
+	// a target makes its own on first use.
+	"oidc_signing_keys": {Kind: coverNever, Backends: onBoth,
+		Reason: "id_token signing keys of THIS deployment; carried, the target could sign tokens relying parties trust as the source's"},
 	"oauth_refresh_tokens": {Kind: coverNever, Backends: onBoth,
 		Reason: "hashes of app refresh tokens; carried, one would authenticate a source app on the target"},
 	"token_usage": {Kind: coverNever, Backends: onBoth,

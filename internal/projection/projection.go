@@ -296,14 +296,7 @@ func negate(a []float64) {
 // orthonormalize removes v's components along each of basis (unit vectors) and
 // scales the rest to unit length; a remainder too small to normalise is zeroed.
 func orthonormalize(v []float64, basis [][]float64) {
-	for range 2 { // twice: one Gram-Schmidt pass loses orthogonality in float64
-		for _, u := range basis {
-			s := dot(v, u)
-			for j := range v {
-				v[j] -= s * u[j]
-			}
-		}
-	}
+	deflate(v, basis)
 	n := norm(v)
 	if n < 1e-300 {
 		clear(v)
@@ -311,5 +304,17 @@ func orthonormalize(v []float64, basis [][]float64) {
 	}
 	for j := range v {
 		v[j] /= n
+	}
+}
+
+// deflate removes v's components along each of basis (unit vectors), in place.
+func deflate(v []float64, basis [][]float64) {
+	for range 2 { // twice: one Gram-Schmidt pass loses orthogonality in float64
+		for _, u := range basis {
+			s := dot(v, u)
+			for j := range v {
+				v[j] -= s * u[j]
+			}
+		}
 	}
 }
