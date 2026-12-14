@@ -704,5 +704,29 @@ func documentSyncer(d *builtin.Document) runner.DocumentSyncer {
 	if d == nil || d.SqlMem == nil {
 		return nil
 	}
-	return d
+	return triggerDocumentSyncer{d: d}
+}
+
+// triggerDocumentSyncer adapts the Document tool's SyncFromTrigger to the
+// trigger seam. It lives here, in the wiring, so internal/tools/builtin does
+// not import internal/runner (a sibling subsystem of the same layer).
+type triggerDocumentSyncer struct{ d *builtin.Document }
+
+// syncOutcomeMax bounds the op's answer a trigger logs or records.
+const syncOutcomeMax = 300
+
+func (s triggerDocumentSyncer) SyncDocument(ctx context.Context, in runner.DocumentSyncInput) (runner.DocumentSyncOutcome, error) {
+	res, err := s.d.SyncFromTrigger(ctx, builtin.SyncTarget{
+		TenantID: in.TenantID, Scope: in.Scope, ScopeID: in.UserID,
+		DocumentID: in.DocumentID, UnderPath: in.UnderPath, Direction: in.Direction,
+		Actor: in.ACLOwner, AllowedDirections: in.AllowedDirections,
+	})
+	if err != nil {
+		return runner.DocumentSyncOutcome{}, err
+	}
+	msg := res.Text
+	if len(msg) > syncOutcomeMax {
+		msg = msg[:syncOutcomeMax] + "…"
+	}
+	return runner.DocumentSyncOutcome{OK: !res.IsError, Message: msg}, nil
 }

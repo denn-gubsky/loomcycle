@@ -32,7 +32,6 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
-	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -288,19 +287,3 @@ func directionWithin(direction string, grant []string) bool {
 	}
 	return false
 }
-
-// SyncDocument is SyncFromTrigger as a trigger's seam (runner.DocumentSyncer):
-// a schedule's or a webhook's delivery=sync.
-func (d *Document) SyncDocument(ctx context.Context, in runner.DocumentSyncInput) (runner.DocumentSyncOutcome, error) {
-	res, err := d.SyncFromTrigger(ctx, SyncTarget{
-		TenantID: in.TenantID, Scope: in.Scope, ScopeID: in.UserID,
-		DocumentID: in.DocumentID, UnderPath: in.UnderPath, Direction: in.Direction,
-		Actor: in.ACLOwner, AllowedDirections: in.AllowedDirections,
-	})
-	if err != nil {
-		return runner.DocumentSyncOutcome{}, err
-	}
-	return runner.DocumentSyncOutcome{OK: !res.IsError, Message: truncateForLog(res.Text)}, nil
-}
-
-var _ runner.DocumentSyncer = (*Document)(nil)

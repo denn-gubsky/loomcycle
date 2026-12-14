@@ -9,7 +9,6 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/lookup"
-	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -129,16 +128,16 @@ func TestDocumentSyncDocument_ATriggerActsAsItsAuthor(t *testing.T) {
 	e.d.SubjectACL = func(context.Context, authz.Subject) (*authz.Effective, error) {
 		return set(allowAll, denyRule("sync", "document:user")), nil
 	}
-	out, err := e.d.SyncDocument(context.Background(), runner.DocumentSyncInput{TenantID: "tnt", Scope: "user", DocumentID: docID, ACLOwner: author})
+	out, err := e.d.SyncFromTrigger(context.Background(), SyncTarget{TenantID: "tnt", Scope: "user", DocumentID: docID, Actor: author})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out.OK || e.docsHead(t) != head {
+	if !out.IsError || e.docsHead(t) != head {
 		t.Fatalf("an author denied sync synced: %+v", out)
 	}
 	e.d.SubjectACL = func(context.Context, authz.Subject) (*authz.Effective, error) { return set(allowAll), nil }
-	out, err = e.d.SyncDocument(context.Background(), runner.DocumentSyncInput{TenantID: "tnt", Scope: "user", DocumentID: docID, ACLOwner: author})
-	if err != nil || !out.OK {
+	out, err = e.d.SyncFromTrigger(context.Background(), SyncTarget{TenantID: "tnt", Scope: "user", DocumentID: docID, Actor: author})
+	if err != nil || out.IsError {
 		t.Fatalf("sync as the author = %+v %v", out, err)
 	}
 	if !strings.Contains(remoteFile(t, e.f, "docs", "notes/trig.md"), "from a trigger") {
@@ -191,19 +190,19 @@ func TestDocumentSyncDocument_ABindingWiderThanTheWritersGrantIsRefused(t *testi
 	head := e.docsHead(t)
 	e.setBody(t, docID, "Two", "past the grant")
 	for _, dir := range []string{"", "pull", "push"} {
-		out, err := e.d.SyncDocument(context.Background(), runner.DocumentSyncInput{
-			TenantID: "tnt", Scope: "user", UserID: "u1", DocumentID: docID, Direction: dir, AllowedDirections: []string{"pull"},
+		out, err := e.d.SyncFromTrigger(context.Background(), SyncTarget{
+			TenantID: "tnt", Scope: "user", ScopeID: "u1", DocumentID: docID, Direction: dir, AllowedDirections: []string{"pull"},
 		})
-		if err == nil && out.OK {
+		if err == nil && !out.IsError {
 			t.Errorf("direction %q: a pull-only writer's trigger ran a push binding", dir)
 		}
 	}
 	if e.docsHead(t) != head {
 		t.Fatal("the file moved")
 	}
-	if out, err := e.d.SyncDocument(context.Background(), runner.DocumentSyncInput{
-		TenantID: "tnt", Scope: "user", UserID: "u1", DocumentID: docID, AllowedDirections: []string{"pull", "push"},
-	}); err != nil || !out.OK {
+	if out, err := e.d.SyncFromTrigger(context.Background(), SyncTarget{
+		TenantID: "tnt", Scope: "user", ScopeID: "u1", DocumentID: docID, AllowedDirections: []string{"pull", "push"},
+	}); err != nil || out.IsError {
 		t.Fatalf("within the grant = %+v %v", out, err)
 	}
 }

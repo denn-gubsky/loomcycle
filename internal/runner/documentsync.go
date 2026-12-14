@@ -9,8 +9,9 @@ import (
 // DocumentSyncer is the seam a TRIGGER syncs a bound document through (RFC IC
 // P4, a schedule's or a webhook's `delivery: sync`). It sits beside Runner for
 // the same reason: the scheduler and the webhook receiver must not import the
-// Document tool, which owns the sync. *builtin.Document satisfies it, and
-// main.go hands the one instance to each trigger.
+// Document tool, which owns the sync, and the Document tool must not import
+// this package either: main's wiring adapts the Document tool's
+// SyncFromTrigger to it and hands the one instance to each trigger.
 type DocumentSyncer interface {
 	// SyncDocument runs Document op=sync on in's target through every check a
 	// caller's op=sync passes, acting as in.ACLOwner (the trigger's author) or,
