@@ -53,8 +53,9 @@ grant.
   writes neither side for that part until `resolve_conflict` settles it.
   Every such part is also kept as a conflict record (`list_conflicts`). Kept
   on the binding.
-- `auto` — `true` lets the binding sync on its own when a trigger fires;
-  default `false`.
+- `auto` — `true` lets a `push` or `both` binding sync on its own when its
+  document changes here (needs the change feed; see `sync`, "Syncs no one
+  calls"); default `false`.
 
 ## A folder and a git directory
 
