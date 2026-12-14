@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"image/png"
+	"os"
+	"os/exec"
 	"testing"
 )
 
