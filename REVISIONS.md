@@ -8,6 +8,97 @@ Each entry is the release's tag annotation, so the tag and this file cannot disa
 
 For the **public roadmap**, see [`docs/PLAN.md`](docs/PLAN.md).
 
+## What's in v1.183.0
+
+*A set of documents can be recorded as a named, immutable release, read back and diffed as recorded, and copied into live documents again (RFC IB). A document, or a folder of documents, can be kept in step with a file or a directory of a git repository, one direction per sync, under a new `document_sync` grant (RFC IC). loomcycle can act for a person at a forge (RFC ID): a commit can name the person as its author, an operator can place a credential in a user's or an agent's own scope, loomcycle is an OpenID Connect provider with confidential app clients, and a git workspace can be durable and taken over by a later run that proves access again. An agent can take a picture of its FluidUI surface, act on the page first, try a tree it has not shown, and store the picture in a document; a page that cannot draw now tells the run (RFC IE). A taxonomy can be walked as folders under `/taxonomies`, and a scheme can compute its statistics in a lens of its own (RFC HU). A parked interactive run can wake when a background child ends (RFC IA). SQL Memory names its Postgres roles and schemas per installation (RFC HY), and FluidUI custom components get no live data and are held to their host.*
+
+The v1.183 line: #3484 to #3516.
+- `@loomcycle/client` moves to 1.183.0 with `rotateClientDefSecret()` and `ClientDefSecretRotation` (#3500); `oidc`, `oidc_groups` and `oidc_email_gates` on app clients and ClientDefs, `id_token` and `scope` on `OAuthTokenResponse`, and `scope` and `nonce` on `beginAuthorize` (#3505); `scope_id` and `tenant` on `createCredential`, `deleteCredential` and `listCredentials`, and `placed_by` on `CredentialMeta` (#3499); `wakeOnChildEnd` on runs, continuations, steer and retune, and `wake` on the `children_note` event (#3491); the `take_release`, `list_releases`, `get_release`, `delete_release`, `release_snapshot` and `release_diff` Document ops with `release`, `from_release`, `to_release`, `purge_releases` and `note` (#3493, #3501, #3508, #3515); the `list_bindings`, `get_binding` and `unbind` ops with `source`, `remote_ref`, `conflict_rule` and `auto` (#3507); the `git` source kind (#3512); and `release_scopes` (#3493) and `document_sync` (#3514) on `AgentDefOverlay` and the spawn record. The Python adapter moves to 1.183.0 (`python-v1.183.0`) with `wake_on_child_end` on runs, continuations, steer and retune and `wake` on `ChildrenNote` (#3491); its `client_def` and `credential_def` pass the new fields through (#3499, #3500, #3505).
+- Migrations 0167–0169: `credential_defs.placed_by` (#3499); `client_secrets` and `oauth_refresh_families.client_confidential` (#3500); `oidc_signing_keys`, `oauth_codes.oidc_scope` and `nonce`, and `oauth_refresh_families.oidc_scope` (#3505). The document plane's release tables (#3493), sync binding, base and folder tables (#3507, #3512), `lens_basis` (#3509) and the `node_stats.lens` and `lens_version` columns (#3516), and SQL Memory's `sqlmem_meta.installation` and `servers` (#3492), are added by SQL Memory's own provisioning, not a store migration.
+- Proto: `wake_on_child_end` on `RunRequest` (43), `ContinueRequest` (36), `RunInputRequest` (23, optional) and `RetuneRunRequest` (20, optional), and `ChildrenNote.wake = 3` (#3491). Code-js ABI unchanged (1.5.0).
+- The workspace worker protocol moves from 4 to 5 (#3498).
+- New packages: `internal/useraddr` (#3505) and the snapshot driver `internal/workspace/snapshotdriver` (#3504).
+
+### Upgrade notes
+
+- **A SQL Memory database at names version 2 must not be served by an older loomcycle (#3492).** Every new SQL Memory database starts at version 2, and an existing one moves there with `loomcycle sqlmem migrate-names`. Older releases cannot read the minimum-version guard and would serve every scope empty. Run `loomcycle sqlmem migrate-names --down` before downgrading. An existing database stays at version 1, where old and new servers derive the same names. To move it: stop every server that uses it, run `loomcycle sqlmem migrate-names` with the SQL Memory admin DSN, read the report (exit 3 means some scopes were skipped because their role is shared with another deployment), then start the servers. A server refuses to start while a rename is half done and names the command. A copied database becomes a deployment of its own with `loomcycle sqlmem new-installation`.
+- **SQL Memory refuses a scope role that owns objects in another database (#3487)**, with `ErrScopeRoleNotOwned`, on both deployments that share it; the operator decides who keeps it. A session of the role, or a schema grant to it, in another database is only warned about.
+- **In a run, document sync needs the new `document_sync` grant (#3514).** `set_remote`, `sync`, `unbind` and `diff_remote` inside a run are refused unless the agent definition holds the direction they use: `document_sync: [pull, push]`, unset by default. An agent that synced documents in v1.182 needs the grant added. Off-run callers are not asked.
+- **Binding and syncing a document asks the new `sync` verb (#3507).** `set_remote`, `sync` and `unbind` ask `sync` and then `write` on the document. The baselines grant `sync` wherever they grant `write`; a custom rule list that allows `write` but not `sync` now refuses them. Every sync asks the binding subject's current rules, and a legacy `_remote` binding synced by someone else under an access-control set is refused `binding_subject_unverifiable` until it is bound again.
+- **The workspace worker protocol is 5 (#3498).** Run the same release on the core and its workers: a version 5 worker does not attach to an older core. With `git.author.mode: user`, a commit on an older worker is refused `worker_protocol_too_old` and nothing is committed.
+- **A Gemini answer stopped by a filter or policy keeps its own `stop_reason` (#3488).** `SAFETY`, `RECITATION`, `OTHER`, `MALFORMED_FUNCTION_CALL` and the other non-natural finish reasons now record `safety`, `recitation` and so on instead of `end_turn`, in the run row, the done event and the adapters. The run is still `completed`, the OpenAI-compatible gateway still answers `finish_reason: "stop"`, an `output_format` answer is no longer parsed on such a stop, and a sub-agent ending this way is reported `cancelled` to its parent.
+- **A FluidUI custom component binds no data (#3489).** A tree whose `x-` node carries `from` is refused `invalid_tree`; pass the values as props. A stored tree that binds one hands the frame nothing.
+- **A FluidUI page no longer sends `ready` (#3502).** The surface channel's message check refuses it; `op=state`'s `shown_rev` says which revision the page drew.
+- **`/taxonomies` in the tenant Path tree is a read-only mount (#3503).** A name at or under it (other than a dot-name directly under it) can no longer be created there; names already there are hidden by the mount and cannot be moved or removed through the Path tool.
+- **`@lens` is a scheme directive (#3506)**, so an ontology instance can no longer use `@lens X` as a relation kind.
+- **A public OAuth client that sends a client secret is refused (#3500)**, not ignored.
+- **A durable workspace may hold a git repository (#3497).** A later run of the same user takes it over only with the run's own git checks against the row's URL and credential reference and a fresh answer from the forge. A same-user run without `git_remote` is now told `git_remote_not_allowed` instead of `not_granted`.
+- **A push the core's policy refuses answers `push_refused` with the core's reason (#3513)**, no longer `auth_failed`. An older worker still answers `auth_failed`.
+- **Channel wakes and child wakes share one ceiling of 100 per operator turn (#3491)**, counted for every top-level run.
+
+### Document releases (RFC IB)
+
+- **Take, list, get and delete (P1a, #3493).** `take_release` records a set of documents (`document_ids` or `under_path`) as a named, immutable release: rows, bodies, images, Path names and the statements touching the set, with a `content_version` that is the same for an unchanged set. A take that would leave out a document the caller may not read is refused whole. A run needs the new `release_scopes` grant to take or delete; off-run, a delete needs `write` and `delete` at the release's root. Limits `storage.document_releases.{max_documents, max_bytes, max_per_root}` (defaults 1000, 256 MiB, 100). Releases are never pruned automatically.
+- **Erasure, purge, event and snapshot (P1b, #3501).** A subject erasure redacts the subject's documents in every tenant and agent scope release (`[erased]`), and `delete_document` with `purge: true` and `purge_releases: true` redacts the document from every release of the scope. `take_release` publishes `documents/released` once the release is complete. Release tables travel in a snapshot's SQL Memory section and count toward `storage.sqlmem_snapshot_max_scope_bytes`.
+- **Read and diff (P2, #3508).** `release_snapshot` answers in `graph_snapshot`'s shape; `get_chunk`, `get_document` and `export_md` take `release` to read what was recorded; `release_diff` compares two releases, or a release and `current`. A release the caller may not read in full is answered as missing.
+- **Copy from a release (P3, #3515).** `copy_documents` takes `from_release` and writes live documents under new ids from the recorded rows, with `copy_documents`' grants, refusals and dry-run default. An `[erased]` document is refused `erased`.
+
+### Two-way document sync (RFC IC)
+
+- **Bindings, the `sync` verb and the remote seam (P1, #3507).** A document's binding is a row with its source, remote ref, direction, conflict rule and the subject a sync acts as. New ops `list_bindings`, `get_binding` and `unbind`; `set_remote` takes `direction`, `conflict_rule` and `auto` and answers as before. A deleted document ends its binding; a copy carries none.
+- **The `document_sync` grant and erasure (#3514).** See the upgrade notes. The grant narrows down the spawn tree and is held to the author. A subject erasure clears the subject from sync bindings in every scope of the tenant; such a binding then refuses to sync until bound again.
+- **Git as a sync remote (P2, #3512).** A document source of `kind: git` names a repository. `set_remote` binds a document to `[<repository>#]<branch>:<path>`, or a folder to a directory. A pull writes parts changed only in the file and reports a part changed on both sides; a push writes the document as the file in one fast-forward commit with a `Loomcycle-Sync:` trailer and writes nothing while the file has changes of its own. A push to the remote's default branch is refused unless the source sets `allow_default_branch` (operator only). The sync acts as the binding's subject, through the Git tool's host lists, access-control rules and credential checks.
+
+### Acting for a person (RFC ID)
+
+- **Commits by the person (part A, #3498).** `git.author.mode: user` makes the run's person the author of a commit, with a verified address from the gates in `email_gates` or `<subject>@users.<domain>`, and a `Loomcycle-Agent:` trailer; the operator stays the committer. `mode: operator`, the default, commits as before.
+- **Placed credentials (part B, #3499).** An admin, or a tenant operator in its own tenant, may place a secret in a user's or an agent's own scope with `scope_id` on CredentialDef `create`, `list` and `delete`, never from inside a run. `allowed_urls` is required, a placement never overwrites the owner's own credential, `placed_by` is shown to the owner, and every placement is audited without the value. The new access-control verb `place` is granted to operators and admins only.
+- **Confidential app clients (part C, #3500).** `auth.clients` entries take `kind: confidential` with `secret_env` (and `previous_secret_env` for a rotation); a ClientDef gets a generated secret, shown once and stored hashed, and `rotate_secret` with an `overlap`. The token and revoke endpoints accept `client_secret_basic` and `client_secret_post`, compared in constant time; PKCE is optional for a confidential client and checked when sent.
+- **OpenID Connect provider (part C, #3505).** `oidc: true` on a client adds discovery at `/.well-known/openid-configuration`, a JWKS at `/v1/_oauth/jwks` and userinfo at `/v1/_oauth/userinfo`, with an ES256 `id_token`. `sub` is the tenant and the subject; `email` is a verified address from `oidc_email_gates`; `oidc_groups` adds groups. An OIDC client gets a userinfo-only access token, never a loomcycle API token. Signing keys rotate by themselves every 30 days, sealed under `LOOMCYCLE_SECRET_KEY`. Needs `LOOMCYCLE_PUBLIC_URL` and `LOOMCYCLE_SECRET_KEY`.
+- **Durable git workspaces (part D, #3497).** `lifetime: durable` works with `repo`. See the upgrade notes.
+
+### Surface snapshots (RFC IE)
+
+- **A page that cannot draw tells the run (#3502).** The page shows "This page could not be drawn." and reports once per revision, at most five a minute. The run hears a notice in the runtime's own words, and `Surface op=state` gains `last_error` with the page's text fenced as untrusted.
+- **`Surface op=snapshot` (#3504).** Draws the surface in the workspace's browser session and returns a PNG with what the page noticed (clipped text, overflow, failed images, nodes below the fold). The page reaches nothing but the core's bundle, and nothing is stored or published. Off until `workspace.surface.snapshot.enabled`; `max_height_px` (4000) and `max_per_minute` (12).
+- **Steps on the page (#3510).** `actions` taps, types, selects, presses keys, waits and takes pictures mid-way, up to 20 steps. The events the page would send are returned with the runtime's check of each; none is published.
+- **A given tree, and storing the picture (#3511).** `tree`, `data` and `design` draw a trial tree checked as `render` checks it, with nothing stored. `store: {document: {scope, chunk_id}}` writes the picture as the chunk's image through the run's own Document call, with its grants and hooks.
+
+### Taxonomies and lenses (RFC HU)
+
+- **The `/taxonomies` mount (P2, #3503).** In the tenant Path tree, `/taxonomies/<scheme>/<concept>/…` lists concepts as folders and the documents placed on them, with `_unplaced`, computed from the confirmed ontology on every call. It is read-only.
+- **Lenses (P4, #3506, #3509, #3516).** An ontology's `lenses` section declares a lens: a `subspace` of the embedding space spanned by anchor texts, optionally `@excluding` a scheme, or `raw`. A scheme names one with `@lens`. A full `node_stats` compute fits each lens's basis and refits it when the declaration or the corpus moves; a scheme with a lens then computes its statistics, misfits, splits, assignments, candidates and shift in that lens. A lens with no usable basis is reported `lens_unavailable` and never replaced by the raw space.
+
+### Interactive runs (RFC IA)
+
+- **A parked run wakes when a notify child ends (#3491).** `wake_on_child_end` on a run, a continuation, steer or retune: while an interactive run is parked for its operator, a background child it started with `notify` that ends starts a turn. The wake is gated by the shared wake ceiling and the token budget, audited as `child_wake`, and leaves the idle deadline alone.
+
+### SQL Memory (RFC HY)
+
+- **Per-installation names (#3492).** A new SQL Memory database names its Postgres roles and schemas from a random installation id as well as the scope key, so two deployments on one cluster no longer collide. `loomcycle sqlmem migrate-names [--down] [--force-stale]` and `loomcycle sqlmem new-installation` move an existing or copied database. A snapshot restore rewrites schema names to the target's. See the upgrade notes.
+- **Shared roles are refused (#3487).** See the upgrade notes.
+
+### FluidUI security
+
+- **Custom components get no live data (#3489).** See the upgrade notes.
+- **A component frame is held to its host (#3490).** The component host and the page send `X-DNS-Prefetch-Control: off` and a `Permissions-Policy` denying device, sensor, payment, clipboard and ad features. After every load the page pings the frame with a fresh nonce and sends or takes nothing until the host answers; a frame that does not answer in 5 s is torn down and the person told.
+- **One `MessageChannel` per frame load (#3495).** Everything after the ping travels on a port handed with it, so a document the frame navigates to hears nothing of the page.
+
+### Fixes
+
+- **A workspace back from `lost` publishes `ready` on `_runtime` (#3485)**, so a parked run waiting for it wakes.
+- **A parked channel pump reserves a wake place only when it has a message to deliver (#3496)**, so a child's end wake is not refused by an empty read.
+- **`Workspace op=git_push` works against Gitea and Forgejo (#3513).** The core passes the empty push-options section they send; a section holding any option is still refused.
+- **A stateful resident child's cut turn, and a resident child's cut ending read from its tombstone or row, are marked (#3488).**
+
+### Docs
+
+- Recoverable deletes end to end: MEMORY-ARCHITECTURE, SECURITY, TOOLS, MCP_SERVER, EXTERNAL_API and the adapter READMEs (RFC HW P5, #3486). DOCUMENTS.md covers releases, sync with a git repository, the taxonomy mount and lenses; CONFIGURATION.md covers `git.author`, OpenID Connect clients, `kind: git` sources and the snapshot settings; CREDENTIALS.md covers placed credentials; SQL_MEMORY.md covers per-installation names.
+
+### CI and tests
+
+- The live-data browser test steps the page's animation frames itself (#3484), and a resident child's goroutine is counted in the detached group so test cleanup waits for it (#3494).
+
 ## What's in v1.182.0
 
 *A FluidUI surface can take a design system and a theme (RFC HM Amendment 4): six built-in designs with bundled fonts, a contrast floor, a theme switch the person uses with no model turn, per-node design props, and a tenant's own stored designs (`DesignSystemDef`). Live data gains MCP feeds, `chart`, `table` and `map` components, and posts from a workspace program (RFC HR P4–P7). A taxonomy can be browsed as a document tree and edited on the Ontology page (RFC HU). An agent definition can bound which agents its runs may spawn (`spawn:`, RFC HV), and the chat agents now spawn only chat agents and may not delete documents or memory. A caller's document delete now marks the rows instead of removing them, and `restore_document` brings them back within a window before a sweep removes them; a Memory key keeps its previous value, which `restore` swaps back; the Web UI has a Recently deleted page and an Undo for memory (RFC HW P1–P4). The usage report groups by the caller's function key (RFC HZ), and an agent can call an outbound webhook its operator or user defined, with a credential it never sees, now or through a queued outbox, and a channel can deliver its messages to outbound webhooks (RFC HX P1–P4). Most of the rest is the security re-grade's fix plan: open mode refuses cross-site requests, a run can no longer promote over a definition someone else holds, stored and fetched tool results reach the model fenced as data, and a dynamic stdio MCP server needs an admin.*

@@ -22,7 +22,7 @@
 
 ---
 
-> 🌳 **Stable and in production.** loomcycle is past v1.0 (currently v1.182) — feature-complete, hardened, and distribution-ready (Homebrew, multi-arch Docker, a Claude Code plugin, TS + Python adapters, a TrueNAS app). **Validated by two months of continuous production operation at JobEmber.ai** under real user load, with multi-replica HA on Postgres. Development since v1.0 has been new primitives plus hardening — see [`REVISIONS.md`](REVISIONS.md) for recent releases and [the releases page](https://github.com/denn-gubsky/loomcycle/releases) for the full history. Apache-2.0. We welcome bug reports, security disclosures, feature contributions, downstream consumers, and forks. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
+> 🌳 **Stable and in production.** loomcycle is past v1.0 (currently v1.183) — feature-complete, hardened, and distribution-ready (Homebrew, multi-arch Docker, a Claude Code plugin, TS + Python adapters, a TrueNAS app). **Validated by two months of continuous production operation at JobEmber.ai** under real user load, with multi-replica HA on Postgres. Development since v1.0 has been new primitives plus hardening — see [`REVISIONS.md`](REVISIONS.md) for recent releases and [the releases page](https://github.com/denn-gubsky/loomcycle/releases) for the full history. Apache-2.0. We welcome bug reports, security disclosures, feature contributions, downstream consumers, and forks. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ---
 
@@ -214,19 +214,23 @@ been primitives plus hardening: memory, documents, teams, sandboxing, retention
 and erasure. The agentic-memory subsystem and the document surfaces built on it
 remain the main direction.
 
-The most recent line (v1.182.0) lets a FluidUI surface take a design system
-and a theme: six built-in designs with bundled fonts and a contrast floor, a
-theme switch the person uses with no model turn, and a tenant's own stored
-designs. Live data gains MCP feeds, charts, tables, a map and posts from a
-workspace program. A taxonomy can be browsed and edited as a document tree,
-an agent definition can bound which agents its runs may spawn, a caller's
-document delete can be restored within a window before a sweep removes it,
-and the usage report groups by the caller's function key. Open mode now
-refuses cross-site requests, and `init` mints a token for the personal
-profile. Read the upgrade notes in
-[`REVISIONS.md`](REVISIONS.md).
+The most recent line (v1.183.0) records a set of documents as a named,
+immutable release that can be read back, diffed and copied again, and keeps a
+document or a folder in step with a git repository, one direction per sync,
+under a new `document_sync` grant. loomcycle can act for a person at a forge:
+a commit can name the person as its author, an operator can place a
+credential in a user's or an agent's own scope, loomcycle is an OpenID
+Connect provider with confidential app clients, and a git workspace can be
+durable. An agent can take a picture of its FluidUI surface and try taps and
+typing on it first; a taxonomy can be walked as folders and computed in a lens
+of its own; and a parked interactive run can wake when a background child
+ends. SQL Memory names its Postgres roles per installation. Read the upgrade
+notes in [`REVISIONS.md`](REVISIONS.md).
 
-Before it, v1.181.0 gives a FluidUI surface live data (a data model, `stat`,
+Before it, v1.182.0 lets a FluidUI surface take a design system and a theme,
+adds MCP feeds, charts, tables and a map to live data, bounds which agents a
+run may spawn, and makes a caller's document delete restorable within a
+window; v1.181.0 gives a FluidUI surface live data (a data model, `stat`,
 `gauge` and `clock`, channel and route feeds) and lets a file a run keeps in a
 volume be downloaded after the run ends; v1.180.0 animates each change to a
 FluidUI surface the way the agent asks and tells a run when a workspace's
