@@ -32,8 +32,13 @@ const (
 	// MaxSnapshotHeight bounds full_height's whole page, whatever the
 	// operator sets.
 	MaxSnapshotHeight = 16000
-	// MaxSnapshotHeader bounds the driver's report line.
-	MaxSnapshotHeader = 64 << 10
+	// MaxSnapshotHeader bounds the driver's report line, the posts its
+	// actions caused included.
+	MaxSnapshotHeader = 1 << 20
+	// MaxSnapshotActions and MaxSnapshotShots bound a snapshot's action
+	// list and the pictures its steps take (RFC IE §4.9).
+	MaxSnapshotActions = 20
+	MaxSnapshotShots   = 4
 )
 
 // SurfaceSnapshotArgs are the op's arguments: the viewport, the device
@@ -69,6 +74,20 @@ type SnapshotBundle struct {
 	Entry string                  `json:"entry"`
 	Files map[string]SnapshotFile `json:"files"`
 	Posts []string                `json:"posts,omitempty"`
+	// Actions are the steps the driver takes once the page has drawn
+	// (RFC IE §4.9), as the core translated them.
+	Actions []SnapshotStep `json:"actions,omitempty"`
+}
+
+// SnapshotStep is one step for the driver: op is tap, type, clear,
+// tap_option, key, wait or shot.
+type SnapshotStep struct {
+	Op    string `json:"op"`
+	Node  string `json:"node,omitempty"`
+	Text  string `json:"text,omitempty"`
+	Index int    `json:"index,omitempty"`
+	Key   string `json:"key,omitempty"`
+	MS    int    `json:"ms,omitempty"`
 }
 
 // SnapshotFile is one file of a bundle: its response headers and body
@@ -85,6 +104,27 @@ type SnapshotReport struct {
 	Errors  []string         `json:"errors"`
 	Width   int              `json:"width"`
 	Height  int              `json:"height"`
+	// Actions is how each step went; Posts what the page posted, with the
+	// step that caused it (-1: while it drew); Shots the lengths of the
+	// pictures after the line, the step shots first, the final last.
+	Actions []SnapshotStepResult `json:"actions,omitempty"`
+	Posts   []SnapshotPost       `json:"posts,omitempty"`
+	Shots   []int                `json:"shots,omitempty"`
+}
+
+// SnapshotStepResult is how one step went.
+type SnapshotStepResult struct {
+	Step   int    `json:"step"`
+	OK     bool   `json:"ok"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// SnapshotPost is a post the page made in a snapshot, which the driver
+// answered and kept.
+type SnapshotPost struct {
+	Step int    `json:"step"`
+	Path string `json:"path"`
+	Body string `json:"body"`
 }
 
 // SnapshotNotice is one thing the page noticed about its drawing (RFC IE
@@ -94,10 +134,12 @@ type SnapshotNotice struct {
 	Kind string `json:"kind"`
 }
 
-// SurfaceSnapshotResult is the op's answer: the report and the PNG.
+// SurfaceSnapshotResult is the op's answer: the report, the final PNG,
+// and the pictures shot steps took, in order.
 type SurfaceSnapshotResult struct {
 	Report SnapshotReport
 	PNG    []byte
+	Steps  [][]byte
 }
 
 // ParseSnapshotOutput reads the driver's output: one line of JSON (the
@@ -112,12 +154,31 @@ func ParseSnapshotOutput(out []byte) (SurfaceSnapshotResult, error) {
 	if err := json.Unmarshal(out[:i], &rep); err != nil {
 		return SurfaceSnapshotResult{}, fmt.Errorf("the report: %w", err)
 	}
-	png := out[i+1:]
-	if !bytes.HasPrefix(png, []byte("\x89PNG\r\n\x1a\n")) {
-		return SurfaceSnapshotResult{}, errors.New("no PNG after the report")
+	rest := out[i+1:]
+	if len(rest) > MaxScreenshotBytes {
+		return SurfaceSnapshotResult{}, fmt.Errorf("the pictures are over %d MiB", MaxScreenshotBytes>>20)
 	}
-	if len(png) > MaxScreenshotBytes {
-		return SurfaceSnapshotResult{}, fmt.Errorf("the picture is over %d MiB", MaxScreenshotBytes>>20)
+	lens := rep.Shots
+	if len(lens) == 0 {
+		lens = []int{len(rest)}
 	}
-	return SurfaceSnapshotResult{Report: rep, PNG: png}, nil
+	if len(lens) > MaxSnapshotShots+1 {
+		return SurfaceSnapshotResult{}, errors.New("more pictures than a snapshot takes")
+	}
+	var pics [][]byte
+	for _, n := range lens {
+		if n <= 0 || n > len(rest) {
+			return SurfaceSnapshotResult{}, errors.New("the pictures' lengths do not match")
+		}
+		pics, rest = append(pics, rest[:n]), rest[n:]
+	}
+	if len(rest) != 0 {
+		return SurfaceSnapshotResult{}, errors.New("the pictures' lengths do not match")
+	}
+	for _, p := range pics {
+		if !bytes.HasPrefix(p, []byte("\x89PNG\r\n\x1a\n")) {
+			return SurfaceSnapshotResult{}, errors.New("no PNG after the report")
+		}
+	}
+	return SurfaceSnapshotResult{Report: rep, PNG: pics[len(pics)-1], Steps: pics[:len(pics)-1]}, nil
 }
