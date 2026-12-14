@@ -45,9 +45,14 @@ grant.
   document in this same scope.
 - `direction` — `pull` (default), `push` or `both`: what a `sync` called
   without a direction does; `push` and `both` are set explicitly. `both` is
-  not built yet: a `sync` on such a binding is refused until it is.
-- `conflict_rule` — `local` (default), `remote` or `hold`: what a sync in both
-  directions will do with a part both sides changed. Kept on the binding.
+  built for git sources; a `sync` of a peer binding in both directions is
+  refused.
+- `conflict_rule` — `local` (default), `remote` or `hold`: what a sync does
+  with a part both sides changed. `local` keeps this document's (and, in both
+  directions, writes it into the file); `remote` takes the file's; `hold`
+  writes neither side for that part until `resolve_conflict` settles it.
+  Every such part is also kept as a conflict record (`list_conflicts`). Kept
+  on the binding.
 - `auto` — `true` lets the binding sync on its own when a trigger fires;
   default `false`.
 

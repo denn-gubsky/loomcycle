@@ -34,6 +34,7 @@ var documentReadOnlyOps = map[string]func(documentReadOnlyCall) bool{
 	"release_diff":       nil,
 	"list_bindings":      nil,
 	"get_binding":        nil,
+	"list_conflicts":     nil,
 	"documents_summary":  nil,
 	"query_documents":    nil,
 	"graph_snapshot":     nil,
@@ -97,7 +98,7 @@ var documentWriteOps = map[string]bool{
 	"lease": true, "release": true, "accept_classification": true,
 	"set_annotation": true, "delete_annotation": true,
 	"add_tags": true, "remove_tags": true, "define_type": true, "set_asset": true,
-	"import_md": true, "import_canvas": true, "set_remote": true, "sync": true, "unbind": true,
+	"import_md": true, "import_canvas": true, "set_remote": true, "sync": true, "unbind": true, "resolve_conflict": true,
 }
 
 // DocumentCallReadsOnly reports whether a Document call reads and changes

@@ -217,6 +217,16 @@ type Event struct {
 	GitRefs       []string `json:"git_refs,omitempty"`    // refs updated
 	GitOutcome    string   `json:"git_outcome,omitempty"` // ok | a failure class
 
+	// --- Document sync (Action = "document_sync", RFC IC 3.8) --- one line
+	// per sync and per conflict resolution, beside the git_<op> lines of the
+	// network steps. The repository, credential reference and outcome (the
+	// state the sync left) travel in the Git fields above. Never a text.
+	DocSyncKind           string         `json:"doc_sync_kind,omitempty"`
+	DocSyncDirection      string         `json:"doc_sync_direction,omitempty"` // pull | push | both | resolve_<take>
+	DocSyncRemoteRevision string         `json:"doc_sync_remote_revision,omitempty"`
+	DocSyncLocalHash      string         `json:"doc_sync_local_hash,omitempty"`
+	DocSyncCounts         map[string]int `json:"doc_sync_counts,omitempty"`
+
 	// --- Sign-in (Action = "auth_login" | "auth_login_failed" | "auth_logout" |
 	// "auth_session_expired" | "auth_session_revoked" | "auth_downgrade_refused") ---
 	//

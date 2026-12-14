@@ -114,7 +114,8 @@ var deletedShadowChunkTables = map[string][]string{
 
 // The sync binding tables (RFC IC) are on neither list either, for the opposite
 // reason: deleting a document drops its binding and base in the same transaction
-// (dropBindingTxn), so no row of a deleted document is left to hide.
+// (dropBindingTxn), so no row of a deleted document is left to hide. That
+// includes its conflict records (RFC IC P3, document_sync_conflicts).
 
 // deletedShadowDocumentTables hold a document's id.
 var deletedShadowDocumentTables = map[string][]string{

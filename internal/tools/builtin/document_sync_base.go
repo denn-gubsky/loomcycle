@@ -51,7 +51,8 @@ func (d *Document) saveSyncBase(ctx context.Context, key sqlmem.ScopeKey, docID 
 		anchorOf[p.id] = p.anchor
 	}
 	return d.withSqlTxn(ctx, key, func(txnID string) error {
-		if err := d.execTxn(ctx, txnID, `DELETE FROM document_sync_base WHERE document_id = ?`, docID); err != nil {
+		// The head row (anchor "") is saveSyncHead's.
+		if err := d.execTxn(ctx, txnID, `DELETE FROM document_sync_base WHERE document_id = ? AND anchor <> ''`, docID); err != nil {
 			return err
 		}
 		for i, p := range parts {
@@ -75,7 +76,7 @@ func (d *Document) saveSyncBase(ctx context.Context, key sqlmem.ScopeKey, docID 
 func (d *Document) loadSyncBase(ctx context.Context, key sqlmem.ScopeKey, docID string) ([]editionPart, error) {
 	res, err := d.query(ctx, key, `SELECT b.anchor, b.stable_id, COALESCE(b.chunk_id, ''), COALESCE(b.parent_anchor, ''), t.body
 		FROM document_sync_base b JOIN document_sync_base_text t ON t.sha = b.text_sha
-		WHERE b.document_id = ? ORDER BY b.ord`, docID)
+		WHERE b.document_id = ? AND b.anchor <> '' ORDER BY b.ord`, docID)
 	if err != nil {
 		return nil, err
 	}

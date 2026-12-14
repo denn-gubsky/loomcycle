@@ -120,6 +120,8 @@ var documentUntrustedOps = map[string]untrustedOp{
 	"unbind":                docWrite,
 	"list_bindings":         docStored,
 	"get_binding":           docStored,
+	"list_conflicts":        docStored,
+	"resolve_conflict":      docWrite,
 	"diff_remote":           docStored,
 }
 

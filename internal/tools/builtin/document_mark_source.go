@@ -18,6 +18,7 @@ package builtin
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -56,27 +57,51 @@ func (d *Document) markSource(ctx context.Context, key sqlmem.ScopeKey, mscope s
 		return errFrom(markSourceOp+": "+err.Error(), err), nil
 	}
 	defer unlock()
-	res, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE documents.deleted_at IS NULL AND id = ?`, docID)
+	changed, imported, err := d.setSourceStatus(ctx, key, mscope, docID, status)
+	switch {
+	case errors.Is(err, errMarkSourceNoDocument):
+		return errNotFound(markSourceOp+": no such document: "+docID, "Find the document with op=query_documents in the same scope."), nil
+	case err != nil:
+		return errFrom(markSourceOp+": "+err.Error(), err), nil
+	case !imported:
+		return errBusiness(markSourceOp+": not_imported: the document was not imported, so it has no source to mark",
+			"Only a document made by File op=import, or by import_md with a source, has one."), nil
+	}
+	tags, err := d.listDocumentTags(ctx, key, docID)
 	if err != nil {
 		return errFrom(markSourceOp+": "+err.Error(), err), nil
 	}
+	return jsonResult(map[string]any{"document_id": docID, "source_status": status, "changed": changed, "tags": tags})
+}
+
+// errMarkSourceNoDocument: setSourceStatus found no live document.
+var errMarkSourceNoDocument = errors.New("no such document")
+
+// setSourceStatus sets an imported document's source status and its
+// source/removed tag; imported is false (and nothing written) for a document
+// that was not imported. The caller holds the document's editions lock and has
+// decided the caller may mark it: mark_source asks its gate, a git sync that
+// finds its file gone (RFC IC 3.4) marks it as the runtime.
+func (d *Document) setSourceStatus(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, docID, status string) (changed, imported bool, err error) {
+	res, err := d.query(ctx, key, `SELECT root_chunk_id FROM documents WHERE documents.deleted_at IS NULL AND id = ?`, docID)
+	if err != nil {
+		return false, false, err
+	}
 	if len(res.Rows) == 0 {
-		return errNotFound(markSourceOp+": no such document: "+docID, "Find the document with op=query_documents in the same scope."), nil
+		return false, false, errMarkSourceNoDocument
 	}
 	rootID := asStr(res.Rows[0][0])
 	cb, err := d.readBody(ctx, mscope, key, rootID)
 	if err != nil {
-		return errFrom(markSourceOp+": "+err.Error(), err), nil
+		return false, false, err
 	}
 	prov := d.importedProvenance(ctx, mscope, key, rootID, cb)
 	if prov == nil {
-		return errBusiness(markSourceOp+": not_imported: the document was not imported, so it has no source to mark",
-			"Only a document made by File op=import, or by import_md with a source, has one."), nil
+		return false, false, nil
 	}
 	prov[importFieldSourceStatus] = status
-	changed, err := d.reviseProvenance(ctx, key, mscope, rootID, prov)
-	if err != nil {
-		return errFrom(markSourceOp+": "+err.Error(), err), nil
+	if changed, err = d.reviseProvenance(ctx, key, mscope, rootID, prov); err != nil {
+		return false, true, err
 	}
 	if status == "present" {
 		err = d.removeTagRows(ctx, key, "document_tags", "document_id", docID, []string{sourceRemovedTag})
@@ -84,11 +109,7 @@ func (d *Document) markSource(ctx context.Context, key sqlmem.ScopeKey, mscope s
 		err = d.addTagRows(ctx, key, "document_tags", "document_id", docID, []string{sourceRemovedTag})
 	}
 	if err != nil {
-		return errFrom(markSourceOp+": tags: "+err.Error(), err), nil
+		return changed, true, fmt.Errorf("tags: %w", err)
 	}
-	tags, err := d.listDocumentTags(ctx, key, docID)
-	if err != nil {
-		return errFrom(markSourceOp+": "+err.Error(), err), nil
-	}
-	return jsonResult(map[string]any{"document_id": docID, "source_status": status, "changed": changed, "tags": tags})
+	return changed, true, nil
 }

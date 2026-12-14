@@ -143,6 +143,8 @@ var documentOpModes = map[string]opRead{
 	"unbind":                writeOp,
 	"list_bindings":         readOp,
 	"get_binding":           readOp,
+	"list_conflicts":        readOp,
+	"resolve_conflict":      writeOp,
 	"diff_remote":           readOp,
 }
 

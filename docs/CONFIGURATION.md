@@ -4866,6 +4866,19 @@ storage:
 
 Restoring from a run needs the agent field `restore_scopes`: the scopes (`agent`, `user`, `tenant`) in which its runs may call Document `restore_document` and Memory `restore`. Unset or `["-*"]` grants none; an unknown value stops the load and AgentDef create/fork. A sub-agent holds only the scopes both it and its parent run hold. An in-run author cannot grant a scope it does not hold, and a team's own agents are held to the same rule. Not per-run overridable; not part of `content_sha256`. A run holding `Document` in `read` or `no_delete` mode, or `Memory` in `no_delete` mode (`tool_modes`), is refused that tool's restore whatever its `restore_scopes`. Off-run, the scope's owner, the tenant's operator and the admin restore without it.
 
+### Document sync guard (`storage.sync_max_change_percent`)
+
+A document sync with a git source (RFC IC; see DOCUMENTS.md, "Sync with a git repository") that already has a base, and would change more than this share of a document's parts, or of a folder binding's documents, writes nothing and fails with `mass_change`. The caller runs it anyway with `allow_mass_change: true`, after `diff_remote` has shown what it would do.
+
+```yaml
+storage:
+  sync_max_change_percent: 30   # 1 to 100; unset means 30
+```
+
+- A percent from 1 to 100; unset means 30. Zero, a negative number or a value above 100 stops the load. 100 turns the guard off.
+- The limit is never below three parts (or three documents), so a small document can still take a few edits.
+- A first sync (no base yet) is not guarded: it takes the side being read by design.
+
 ### Document releases (`storage.document_releases`)
 
 Document `take_release` records a set of documents as a named, immutable release (RFC IB; see the Document help for `take_release`). A release is the caller's record and is never pruned on its own, so these limits are what stops a scope filling with them: past one, a take is refused and nothing is written.

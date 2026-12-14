@@ -204,6 +204,8 @@ type gitFolderReport struct {
 	// Skipped: documents and files the folder binding leaves alone, and why.
 	Skipped   []map[string]string `json:"skipped"`
 	Truncated bool                `json:"truncated"`
+	// MassChange: the guard's reading over the folder's documents (RFC IC P3).
+	MassChange *gitMassChange `json:"mass_change,omitempty"`
 }
 
 // folderMember is one document under the folder and its file.
@@ -212,10 +214,7 @@ type folderMember struct {
 }
 
 // syncGitFolder runs a sync (or a dry run) of a folder binding.
-func (d *Document) syncGitFolder(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, op string, f syncFolder, direction string, dryRun bool) (tools.Result, error) {
-	if direction == syncDirectionBoth {
-		return errBusiness(op+": this folder binding's direction is both, which is not built yet (RFC IC P3)", "Pass direction pull or push."), nil
-	}
+func (d *Document) syncGitFolder(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, op string, f syncFolder, direction string, dryRun, allowMass bool) (tools.Result, error) {
 	ds, r := d.gitSourceFor(ctx, f.Source)
 	if r != nil {
 		return *r, nil
@@ -298,10 +297,27 @@ func (d *Document) syncGitFolder(ctx context.Context, key sqlmem.ScopeKey, mscop
 		works = append(works, w)
 	}
 
-	if direction == syncDirectionPush {
-		d.pushGitFolder(ctx, key, mscope, s, f, works, head, dryRun, &rep)
-	} else {
-		if err := d.pullGitFolder(ctx, key, mscope, s, f, ds, ref, subj, works, claimed, head, dryRun, &rep, skip); err != nil {
+	// The mass-change guard over the folder (RFC IC 3.8): a sync that would
+	// change more than the set share of its documents that have a base writes
+	// nothing. Each document is also guarded on its own below.
+	if mass := d.folderMassChange(ctx, key, mscope, works, direction, head); mass != nil {
+		rep.MassChange = mass
+		if mass.Over && !allowMass && !dryRun {
+			return massChangeRefusal(op, mass), nil
+		}
+	}
+	switch direction {
+	case syncDirectionPush:
+		d.pushGitFolder(ctx, key, mscope, s, f, works, head, dryRun, allowMass, &rep)
+	case syncDirectionBoth:
+		if err := d.bothGitFolder(ctx, key, mscope, s, f, ds, ref, subj, works, claimed, head, dryRun, allowMass, &rep, skip); err != nil {
+			if !dryRun {
+				d.recordFolderSync(ctx, key, f, false, syncStateError)
+			}
+			return errFrom(op+": "+err.Error(), err), nil
+		}
+	default:
+		if err := d.pullGitFolder(ctx, key, mscope, s, f, ds, ref, subj, works, claimed, head, dryRun, allowMass, &rep, skip); err != nil {
 			if !dryRun {
 				d.recordFolderSync(ctx, key, f, false, syncStateError)
 			}
@@ -311,6 +327,8 @@ func (d *Document) syncGitFolder(ctx context.Context, key sqlmem.ScopeKey, mscop
 	rep.State = folderState(rep.Documents)
 	if !dryRun {
 		d.recordFolderSync(ctx, key, f, true, rep.State)
+		d.auditSyncEvent(ctx, ds, f.syncBinding, "folder:"+key.Scope+":"+f.Path, direction, rep.State, head, "", map[string]int{
+			"documents": len(rep.Documents), "created": len(rep.Created), "skipped": len(rep.Skipped)})
 	}
 	return okJSON(rep)
 }
@@ -374,22 +392,29 @@ func (d *Document) folderMembers(ctx context.Context, key sqlmem.ScopeKey, folde
 
 // pullGitFolder pulls each member, then makes a document for each new file.
 func (d *Document) pullGitFolder(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, s *gitSyncSession, f syncFolder, ds config.DocumentSource,
-	ref gitSyncRef, subj *docACL, works []*gitDocWork, claimed map[string]bool, head string, dryRun bool, rep *gitFolderReport, skip func(kind, name, why string)) error {
+	ref gitSyncRef, subj *docACL, works []*gitDocWork, claimed map[string]bool, head string, dryRun, allowMass bool, rep *gitFolderReport, skip func(kind, name, why string)) error {
 	for _, w := range works {
 		unlock, err := d.editions.lock(ctx, key, "document", w.b.DocumentID)
 		if err != nil {
 			return err
 		}
-		dr, err := d.pullGitDoc(ctx, key, mscope, w, head, dryRun)
+		dr, merged, err := d.pullGitDoc(ctx, key, mscope, w, head, dryRun, allowMass)
+		if err == nil && !dryRun {
+			err = d.finishFolderDoc(ctx, key, mscope, w, &dr, merged, allowMass)
+		}
 		unlock()
 		if err != nil {
 			return err
 		}
 		rep.Documents = append(rep.Documents, dr)
-		if !dryRun {
-			d.recordGitSync(ctx, key, mscope, w.b, true, dr.State, dr.RemoteRevision, sha256Hex(w.local.text))
-		}
 	}
+	return d.createFolderFiles(ctx, key, mscope, s, f, ds, ref, subj, len(works), claimed, head, dryRun, rep, skip)
+}
+
+// createFolderFiles makes a document for each .md file under the folder's
+// directory that no document is named for (a pull's, and both directions').
+func (d *Document) createFolderFiles(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, s *gitSyncSession, f syncFolder, ds config.DocumentSource,
+	ref gitSyncRef, subj *docACL, members int, claimed map[string]bool, head string, dryRun bool, rep *gitFolderReport, skip func(kind, name, why string)) error {
 	files, err := s.listMarkdown(ref.Path)
 	if err != nil {
 		return err
@@ -399,7 +424,7 @@ func (d *Document) pullGitFolder(ctx context.Context, key sqlmem.ScopeKey, mscop
 		if claimed[file] {
 			continue
 		}
-		if len(works)+made >= gitSyncFolderMax {
+		if members+made >= gitSyncFolderMax {
 			rep.Truncated = true
 			break
 		}
@@ -487,21 +512,37 @@ func (d *Document) createFromGitFile(ctx context.Context, key sqlmem.ScopeKey, m
 }
 
 // pushGitFolder writes every member a push may write in one commit.
-func (d *Document) pushGitFolder(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, s *gitSyncSession, f syncFolder, works []*gitDocWork, head string, dryRun bool, rep *gitFolderReport) {
+func (d *Document) pushGitFolder(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, s *gitSyncSession, f syncFolder, works []*gitDocWork, head string, dryRun, allowMass bool, rep *gitFolderReport) {
 	files, expect := map[string]string{}, map[string]string{}
 	var ready []int
 	for _, w := range works {
 		dr, ok := d.pushGitDoc(w, head)
 		dr.DryRun = dryRun
-		if ok && w.exists && w.blob == gitBlobID([]byte(w.local.text)) {
+		text, changed, written, dropped := "", false, 0, 0
+		if ok {
+			text, changed, written, dropped = pushText(w)
+			dr.Outgoing = written
+			if w.hasBase && w.exists {
+				dr.MassChange = newGitMassChange(d.Cfg, written+dropped, max(len(w.base), 1))
+			}
+		}
+		switch {
+		case ok && dr.MassChange != nil && dr.MassChange.Over && !allowMass:
+			dr.State = w.b.State
+			if !dryRun {
+				dr.Error = massChangeRefusal("sync", dr.MassChange).Text
+			}
+		case ok && !changed:
 			dr.State = syncStateInSync
 			if !dryRun {
 				_ = d.finishGitPush(ctx, key, w)
 			}
-		} else if ok {
-			files[w.ref.Path], expect[w.ref.Path] = w.local.text, w.blob
+		case ok:
+			files[w.ref.Path], expect[w.ref.Path] = text, w.blob
 			ready = append(ready, len(rep.Documents))
 			dr.State = w.b.State
+		case !dryRun:
+			d.recordPushBlockers(ctx, key, w)
 		}
 		rep.Documents = append(rep.Documents, dr)
 	}
@@ -528,6 +569,9 @@ func (d *Document) pushGitFolder(ctx context.Context, key sqlmem.ScopeKey, mscop
 	if !dryRun {
 		for i, w := range works {
 			dr := rep.Documents[i]
+			if dr.MassChange != nil && dr.MassChange.Over && !allowMass {
+				continue // the guard stopped it: nothing ran, nothing to record
+			}
 			ok := dr.Error == ""
 			if ok && dr.State == syncStateInSync && dr.Written {
 				_ = d.finishGitPush(ctx, key, w)
@@ -540,7 +584,7 @@ func (d *Document) pushGitFolder(ctx context.Context, key sqlmem.ScopeKey, mscop
 // folderState is the worst of its documents' states.
 func folderState(docs []gitDocReport) string {
 	rank := map[string]int{syncStateInSync: 0, syncStateNeverSynced: 0, syncStateLocalAhead: 1, syncStateRemoteAhead: 2,
-		syncStateRemoteGone: 3, syncStateConflicts: 4, syncStateNeedsReauth: 5, syncStateError: 6}
+		syncStateDiverged: 2, syncStateRemoteGone: 3, syncStateConflicts: 4, syncStateNeedsReauth: 5, syncStateError: 6}
 	state := syncStateInSync
 	for _, dr := range docs {
 		if rank[dr.State] > rank[state] {

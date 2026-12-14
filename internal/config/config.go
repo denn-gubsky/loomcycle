@@ -513,6 +513,13 @@ type StorageConfig struct {
 	// delete_document purge:true. Read through DeletedRetention.
 	DeletedRetentionDays *int `yaml:"deleted_retention_days"`
 
+	// SyncMaxChangePct is the document sync mass-change guard (RFC IC 3.8): the
+	// most a sync with a base may change, as a percent of a document's parts or
+	// a folder binding's documents, before it writes nothing and asks for
+	// allow_mass_change. 1 to 100; unset means 30. Read through
+	// SyncMaxChangePercent.
+	SyncMaxChangePct *int `yaml:"sync_max_change_percent"`
+
 	// DocumentReleases bounds Document take_release (RFC IB §3.3). A release
 	// is the consumer's record and is never pruned on its own, so these are
 	// the only thing that stops a caller filling a scope with them: past one,

@@ -300,6 +300,8 @@ func (d *Document) dropBindingTxn(ctx context.Context, txnID, docID string) erro
 	for _, stmt := range []string{
 		`DELETE FROM document_sync_bindings WHERE document_id = ?`,
 		`DELETE FROM document_sync_base WHERE document_id = ?`,
+		// Its conflict records (RFC IC P3) are the binding's too.
+		`DELETE FROM document_sync_conflicts WHERE document_id = ?`,
 	} {
 		if err := d.execTxn(ctx, txnID, stmt, docID); err != nil {
 			return err

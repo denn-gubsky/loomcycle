@@ -4414,6 +4414,8 @@ components:
             - list_bindings
             - get_binding
             - unbind
+            - list_conflicts
+            - resolve_conflict
         scope: { type: string, enum: [agent, user, tenant] }
         id: { type: string, description: "Document id or chunk id (op-dependent)." }
         path: { type: string }

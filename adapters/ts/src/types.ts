@@ -5526,6 +5526,9 @@ export type DocumentToolInput = {
     | "list_bindings"
     | "get_binding"
     | "unbind"
+    // Conflict records of a git binding (RFC IC P3).
+    | "list_conflicts"
+    | "resolve_conflict"
     // A chunk's sections, document and folders, each with its brief (RFC GL P2).
     | "lineage";
   scope?: "agent" | "user" | "tenant";
@@ -5644,6 +5647,15 @@ export type DocumentToolInput = {
   /** set_remote: the binding syncs on its own when a trigger fires (default
    *  false). */
   auto?: boolean;
+  /** resolve_conflict: the conflict record to settle, as list_conflicts
+   *  returns it (RFC IC P3). */
+  conflict_id?: string;
+  /** resolve_conflict: the version both sides get: this document's part,
+   *  the file's, or `body` (and `title`) given here. */
+  take?: "local" | "remote" | "text";
+  /** sync: run a git sync the mass-change guard would stop (one changing more
+   *  than storage.sync_max_change_percent of the parts). */
+  allow_mass_change?: boolean;
   /** get_edges / backlinks / list_statements / graph_snapshot: the next_cursor
    *  of the previous page (list_statements: with the same `order`;
    *  graph_snapshot: `page.next_cursor`). */

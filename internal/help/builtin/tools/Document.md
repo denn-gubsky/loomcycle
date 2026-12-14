@@ -197,6 +197,8 @@ Every edge is a statement: an id, a status (`proposed`, `asserted`,
 | `list_bindings` | the bound documents of the scope, with each binding's state | — |
 | `get_binding` | one document's binding: source, reference, direction, rule, who it acts as, last sync | `id` or `path` |
 | `unbind` | end a document's binding; the remote is never touched | `id` or `path` |
+| `list_conflicts` | the records of parts a sync found changed on both sides | — |
+| `resolve_conflict` | settle one conflict record: write the chosen text to both sides | `id` or `path`, `conflict_id`, `take` |
 
 A source declared in the operator's yaml reaches its peer wherever it runs. A
 source authored at runtime (`DocumentSourceDef`) reaches only a host the

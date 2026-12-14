@@ -206,6 +206,9 @@ func applyRetention(cfg *Config) error {
 	if err := validateDocumentReleaseLimits(cfg.Storage.DocumentReleases); err != nil {
 		return err
 	}
+	if err := validateSyncMaxChange(cfg.Storage); err != nil {
+		return err
+	}
 	r := &cfg.Retention
 	for _, f := range r.families() {
 		switch f.mode {
@@ -272,6 +275,29 @@ func (s StorageConfig) DeletedRetention() time.Duration {
 func validateDeletedRetention(s StorageConfig) error {
 	if d := s.DeletedRetentionDays; d != nil && (*d < 1 || *d > 365) {
 		return fmt.Errorf("storage.deleted_retention_days: %d is outside 1 to 365 (days a deleted document stays restorable; unset means %d)", *d, DefaultDeletedRetentionDays)
+	}
+	return nil
+}
+
+// DefaultSyncMaxChangePercent is storage.sync_max_change_percent when unset.
+const DefaultSyncMaxChangePercent = 30
+
+// SyncMaxChangePercent is the share of a document's parts (or of a folder
+// binding's documents) a document sync with a base may change before its
+// mass-change guard stops it (RFC IC 3.8): storage.sync_max_change_percent, or
+// 30 when unset. The guard never stops fewer than three.
+func (s StorageConfig) SyncMaxChangePercent() int {
+	if s.SyncMaxChangePct != nil {
+		return *s.SyncMaxChangePct
+	}
+	return DefaultSyncMaxChangePercent
+}
+
+// validateSyncMaxChange refuses a share outside 1 to 100 at load: zero would
+// stop every sync, and "no guard" is 100.
+func validateSyncMaxChange(s StorageConfig) error {
+	if p := s.SyncMaxChangePct; p != nil && (*p < 1 || *p > 100) {
+		return fmt.Errorf("storage.sync_max_change_percent: %d is outside 1 to 100 (the share of parts one document sync may change; unset means %d)", *p, DefaultSyncMaxChangePercent)
 	}
 	return nil
 }
