@@ -2,6 +2,8 @@ package builtin
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"strings"
 	"sync/atomic"
@@ -134,7 +136,7 @@ func TestGitAuthor_NoUserOrNoUserScopeKeepsTodaysAuthor(t *testing.T) {
 
 // The name falls back to the subject when there is no users row (a
 // token-only deployment with a free-form user_id) or the row has no display
-// name; the address falls back to <subject>@users.<domain>.
+// name; the address falls back to <subject>@<tenant>.users.<domain> (RFC IF).
 func TestGitAuthor_NameAndAddressFallBack(t *testing.T) {
 	noName := aliceDirectory()
 	noName.users["acme/alice"] = store.UserRow{TenantID: "acme", Subject: "alice"}
@@ -144,12 +146,12 @@ func TestGitAuthor_NameAndAddressFallBack(t *testing.T) {
 		wantName  string
 		wantEmail string
 	}{
-		"no users row, default domain": {&fakeGitDirectory{}, "", "alice", "alice@users.loomcycle.invalid"},
-		"no users row, own domain":     {&fakeGitDirectory{}, "people.example", "alice", "alice@users.people.example"},
+		"no users row, default domain": {&fakeGitDirectory{}, "", "alice", "alice@acme.users.loomcycle.invalid"},
+		"no users row, own domain":     {&fakeGitDirectory{}, "people.example", "alice", "alice@acme.users.people.example"},
 		"no display name":              {noName, "", "alice", "alice@corp.example"},
 		"no identities": {&fakeGitDirectory{users: map[string]store.UserRow{"acme/alice": {DisplayName: "Alice Liddell"}}},
-			"", "Alice Liddell", "alice@users.loomcycle.invalid"},
-		"a store fault": {&fakeGitDirectory{err: errors.New("disk on fire")}, "", "alice", "alice@users.loomcycle.invalid"},
+			"", "Alice Liddell", "alice@acme.users.loomcycle.invalid"},
+		"a store fault": {&fakeGitDirectory{err: errors.New("disk on fire")}, "", "alice", "alice@acme.users.loomcycle.invalid"},
 	} {
 		a := userModeAuthor(tc.dir, func(c *config.GitAuthorConfig) { c.Domain = tc.domain })
 		author, _, person := a.identity(gitAuthorCtx(aliceRun()), "", "")
@@ -159,7 +161,7 @@ func TestGitAuthor_NameAndAddressFallBack(t *testing.T) {
 	}
 	// No directory bound (no store): the same fallbacks.
 	author, _, _ := userModeAuthor(nil, nil).identity(gitAuthorCtx(aliceRun()), "", "")
-	if author.Name != "alice" || author.Email != "alice@users.loomcycle.invalid" {
+	if author.Name != "alice" || author.Email != "alice@acme.users.loomcycle.invalid" {
 		t.Errorf("no directory: author = %s <%s>", author.Name, author.Email)
 	}
 }
@@ -175,7 +177,7 @@ func TestGitAuthor_AnUnverifiedAddressNeverEntersTheCommit(t *testing.T) {
 	only := []store.UserIdentityRow{{Gate: "mail", Email: "alice@unverified.example", LastLoginAt: time.Now()}}
 	dir.ids["acme/alice"] = only
 	author, _, _ = userModeAuthor(dir, nil).identity(gitAuthorCtx(aliceRun()), "", "")
-	if author.Email != "alice@users.loomcycle.invalid" {
+	if author.Email != "alice@acme.users.loomcycle.invalid" {
 		t.Errorf("with only an unverified address, author email = %s, want the fallback", author.Email)
 	}
 }
@@ -189,7 +191,7 @@ func TestGitAuthor_OnlyATrustedGatesAddressIsUsed(t *testing.T) {
 	}
 	a = userModeAuthor(aliceDirectory(), func(c *config.GitAuthorConfig) { c.EmailGates = []string{"mail"} })
 	author, _, _ = a.identity(gitAuthorCtx(aliceRun()), "", "")
-	if author.Email != "alice@users.loomcycle.invalid" {
+	if author.Email != "alice@acme.users.loomcycle.invalid" {
 		t.Errorf("email_gates [mail] (unverified there): author email = %s, want the fallback", author.Email)
 	}
 }
@@ -205,9 +207,53 @@ func TestGitAuthor_AHeaderBreakingNameIsCleaned(t *testing.T) {
 	if strings.ContainsAny(author.Name+author.Email, "<>\n\r\x00") {
 		t.Fatalf("author = %q <%q> carries a header-breaking character", author.Name, author.Email)
 	}
-	if author.Email != "alice@users.loomcycle.invalid" {
+	if author.Email != "alice@acme.users.loomcycle.invalid" {
 		t.Errorf("a malformed verified address was used: %s", author.Email)
 	}
+}
+
+// RFC IF: tenant_in_address false keeps the address of before byte for
+// byte, gitEmailLocal(subject)@users.<domain>; on (the default) puts the
+// tenant label in it and fixes the local part's own collisions.
+func TestGitAuthor_TenantInAddressSwitchChoosesTheFallbackForm(t *testing.T) {
+	off, on := false, true
+	for name, tc := range map[string]struct {
+		tenant, subject string
+		sw              *bool
+		want            string
+	}{
+		"off, plain":        {"acme", "alice", &off, "alice@users.loomcycle.invalid"},
+		"off, mixed case":   {"Acme_Co", "Anna B", &off, gitEmailLocal("Anna B") + "@users.loomcycle.invalid"},
+		"off, an address":   {"acme", "anna@example.com", &off, "anna-example.com@users.loomcycle.invalid"},
+		"unset is on":       {"acme", "alice", nil, "alice@acme.users.loomcycle.invalid"},
+		"on, plain":         {"acme", "alice", &on, "alice@acme.users.loomcycle.invalid"},
+		"on, shared tenant": {"", "alice", &on, "alice@e3b0c442.users.loomcycle.invalid"},
+		"on, lossy tenant":  {"a_b", "alice", &on, "alice@a-b-" + hash8("a_b") + ".users.loomcycle.invalid"},
+		"on, lossy subject": {"acme", "Anna", &on, "anna-" + hash8("Anna") + "@acme.users.loomcycle.invalid"},
+	} {
+		run := tools.RunIdentityValue{UserID: tc.subject, TenantID: tc.tenant, AgentID: "a1"}
+		a := userModeAuthor(&fakeGitDirectory{}, func(c *config.GitAuthorConfig) { c.TenantInAddress = tc.sw })
+		author, _, person := a.identity(gitAuthorCtx(run), "", "")
+		if !person || author.Email != tc.want {
+			t.Errorf("%s: author email = %q (person %v), want %q", name, author.Email, person, tc.want)
+		}
+	}
+}
+
+// A verified address is used as it is, whatever the switch says.
+func TestGitAuthor_VerifiedAddressIgnoresTenantInAddress(t *testing.T) {
+	for _, sw := range []bool{false, true} {
+		a := userModeAuthor(aliceDirectory(), func(c *config.GitAuthorConfig) { c.TenantInAddress = &sw })
+		author, _, _ := a.identity(gitAuthorCtx(aliceRun()), "", "")
+		if author.Email != "alice@corp.example" {
+			t.Errorf("tenant_in_address %v: author email = %s, want the verified alice@corp.example", sw, author.Email)
+		}
+	}
+}
+
+func hash8(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:4])
 }
 
 // The agent trailer is added once: a message that already carries it (an

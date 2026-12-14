@@ -21,6 +21,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/gitsource/rootbilly"
 	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
+	"github.com/denn-gubsky/loomcycle/internal/useraddr"
 	"github.com/go-git/go-billy/v5"
 )
 
@@ -933,19 +934,10 @@ func commitSignature(ctx context.Context, name, email string) gitrepo.Signature 
 
 // gitEmailLocal makes an agent name safe as an address's local part.
 func gitEmailLocal(s string) string {
-	b := make([]rune, 0, len(s))
-	for _, r := range s {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_', r == '.':
-			b = append(b, r)
-		default:
-			b = append(b, '-')
-		}
+	if l := useraddr.SafeLocal(s); l != "" {
+		return l
 	}
-	if len(b) == 0 {
-		return "agent"
-	}
-	return string(b)
+	return "agent"
 }
 
 // withRunTrailer adds a trailer naming the run, so a reviewer can trace a

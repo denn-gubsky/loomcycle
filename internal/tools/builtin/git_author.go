@@ -2,12 +2,10 @@ package builtin
 
 import (
 	"context"
-	"log/slog"
 	"strings"
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/gitsource/gitrepo"
-	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/useraddr"
 )
@@ -15,10 +13,7 @@ import (
 // GitAuthorDirectory is what the commit author is read from: the user row
 // (its display name) and the user's sign-in identities (their addresses).
 // The store implements it.
-type GitAuthorDirectory interface {
-	UserGet(ctx context.Context, tenantID, subject string) (store.UserRow, error)
-	UserIdentityListSubject(ctx context.Context, tenantID, subject string) ([]store.UserIdentityRow, error)
-}
+type GitAuthorDirectory = useraddr.Directory
 
 // GitAuthor is the operator's git.author policy (RFC ID part A), shared by
 // the Git tool and the Workspace tool. Nil, or mode operator, commits as
@@ -37,67 +32,42 @@ type GitAuthor struct {
 // author is committer. Never the model's choice.
 func (a *GitAuthor) identity(ctx context.Context, opName, opEmail string) (author, committer gitrepo.Signature, person bool) {
 	committer = commitSignature(ctx, opName, opEmail)
-	if a == nil || a.Config.Mode != config.GitAuthorModeUser {
+	if a == nil {
 		return committer, committer, false
 	}
 	ri := tools.RunIdentity(ctx)
-	// A run that may not use its user's scope (a channel-hook run, one
-	// started by someone acting for another user, one steered by someone
-	// other than its user) does not commit as that user either.
-	if ri.UserID == "" || ri.NoUserScope() {
+	if !commitsAsUser(a.Config, ri) {
 		return committer, committer, false
 	}
 	name, email := a.person(ctx, ri.TenantID, ri.UserID)
 	return gitrepo.Signature{Name: name, Email: email, When: committer.When}, committer, true
 }
 
-// person is the name and address a commit names the user by. The name is
-// the user row's display name, else the subject. The address is the one on
-// the most recently used sign-in identity whose gate reports it verified,
-// among the gates git.author.email_gates trusts; else
-// <subject>@users.<domain>. A store fault is logged and falls back: the
-// fallback names the person without an address nobody verified, so a
-// directory read never decides more than which honest name is used.
+// commitsAsUser reports whether a commit by the run ri names its user as
+// author: git.author mode user and a run that acts for a user. A run that
+// may not use its user's scope (a channel-hook run, one started by someone
+// acting for another user, one steered by someone other than its user)
+// does not commit as that user either. Context op=self asks the same.
+func commitsAsUser(c config.GitAuthorConfig, ri tools.RunIdentityValue) bool {
+	return c.Mode == config.GitAuthorModeUser && ri.UserID != "" && !ri.NoUserScope()
+}
+
+// person is the name and address a commit names the user by: useraddr's
+// Author under this git.author policy, the same answer the user read, /v1/_me
+// and Context op=self report (RFC IF).
 func (a *GitAuthor) person(ctx context.Context, tenant, subject string) (name, email string) {
-	name = gitHeaderSafe(subject)
-	if name == "" {
-		name = gitEmailLocal(subject)
-	}
-	email = gitEmailLocal(subject) + "@users." + a.Config.Domain
-	if a.Directory == nil {
-		return name, email
-	}
-	row, err := a.Directory.UserGet(ctx, tenant, subject)
-	switch {
-	case err == nil:
-		if n := gitHeaderSafe(row.DisplayName); n != "" {
-			name = n
-		}
-	case !isNotFound(err):
-		slog.WarnContext(ctx, "git: reading the commit author's user row failed", "tenant", tenant, "subject", subject, "err", err)
-	}
-	ids, err := a.Directory.UserIdentityListSubject(ctx, tenant, subject)
-	if err != nil {
-		slog.WarnContext(ctx, "git: reading the commit author's sign-in identities failed", "tenant", tenant, "subject", subject, "err", err)
-		return name, email
-	}
-	if addr, ok := useraddr.Verified(ids, a.Config.EmailGates); ok {
-		email = addr
-	}
-	return name, email
+	au := GitAuthorPolicy(a.Config).Author(ctx, a.Directory, tenant, subject)
+	return au.Name, au.Email
+}
+
+// GitAuthorPolicy is the naming part of a resolved git.author block.
+func GitAuthorPolicy(c config.GitAuthorConfig) useraddr.Policy {
+	return useraddr.Policy{Domain: c.Domain, TenantInAddress: c.TenantInAddressOn(), EmailGates: c.EmailGates}
 }
 
 // gitHeaderSafe is s with the characters a commit header cannot carry (<, >,
 // line breaks, NUL) dropped and its spaces trimmed.
-func gitHeaderSafe(s string) string {
-	return strings.TrimSpace(strings.Map(func(r rune) rune {
-		switch r {
-		case '<', '>', '\n', '\r', 0:
-			return -1
-		}
-		return r
-	}, s))
-}
+func gitHeaderSafe(s string) string { return useraddr.HeaderSafe(s) }
 
 // withAgentTrailer adds a trailer naming the agent, for a commit whose
 // author is a person, in the paragraph of the run's trailer when the

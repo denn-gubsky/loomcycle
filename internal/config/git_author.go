@@ -26,8 +26,15 @@ type GitAuthorConfig struct {
 	// the committer stays the operator's or the agent's).
 	Mode string `yaml:"mode,omitempty"`
 	// Domain is the domain of the address a person with no verified address
-	// commits under: <subject>@users.<domain>. Default loomcycle.invalid.
+	// commits under: <subject>@<tenant-label>.users.<domain>, or
+	// <subject>@users.<domain> with TenantInAddress false. Default
+	// loomcycle.invalid.
 	Domain string `yaml:"domain,omitempty"`
+	// TenantInAddress puts the tenant in that fallback address (RFC IF), so
+	// two tenants' people with one subject never share an address on a
+	// forge the tenants share. A pointer because the default is true: only
+	// an explicit false keeps the address without the tenant.
+	TenantInAddress *bool `yaml:"tenant_in_address,omitempty"`
 	// EmailGates are the sign-in gates whose verified address may enter a
 	// commit. Unset: every gate. Each gate decides what "verified" means, so
 	// an operator lists only the gates it trusts for this.
@@ -43,6 +50,12 @@ const (
 // DefaultGitAuthorDomain is git.author.domain's default: an address under it
 // can never be delivered (RFC 2606).
 const DefaultGitAuthorDomain = "loomcycle.invalid"
+
+// TenantInAddressOn reports git.author.tenant_in_address: true unless set
+// false.
+func (a GitAuthorConfig) TenantInAddressOn() bool {
+	return a.TenantInAddress == nil || *a.TenantInAddress
+}
 
 // Resolved is the block with its defaults filled in and email_gates without
 // repeats. EmailGates stays nil when unset: nil is every gate.
