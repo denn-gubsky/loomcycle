@@ -147,6 +147,42 @@ func TestSnapshotDriver_ScaleAndFullHeight(t *testing.T) {
 	}
 }
 
+// The driver starts the browser without the system key store. A macOS
+// Keychain that is slow to answer held the cookie store, and with it the
+// navigation's Fetch.requestPaused, past the driver's deadline: every
+// snapshot hung. Checked with a stand-in browser that records its switches.
+func TestSnapshotDriver_StartsTheBrowserWithoutTheKeyStore(t *testing.T) {
+	py, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("no python3")
+	}
+	dir := t.TempDir()
+	args := dir + "/args"
+	fake := dir + "/browser"
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > '"+args+"'\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	in, err := json.Marshal(probeBundle())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(py, "snapshot.py", "200", "100", "1", "0", "4000", "--", "--headless=new")
+	cmd.Env = append(os.Environ(), "LOOMCYCLE_SNAPSHOT_BROWSER="+fake)
+	cmd.Stdin = bytes.NewReader(in)
+	if err := cmd.Run(); err == nil {
+		t.Fatal("the driver succeeded with a browser that never answers")
+	}
+	got, err := os.ReadFile(args)
+	if err != nil {
+		t.Fatalf("the stand-in browser did not run: %v", err)
+	}
+	for _, want := range []string{"--use-mock-keychain", "--password-store=basic"} {
+		if !bytes.Contains(got, []byte(want+"\n")) {
+			t.Errorf("the browser was started without %s; switches:\n%s", want, got)
+		}
+	}
+}
+
 // A page that never says it is done is still shot at the deadline, and the
 // header says it did not finish.
 func TestSnapshotDriver_APageThatNeverFinishesIsShotAnyway(t *testing.T) {
