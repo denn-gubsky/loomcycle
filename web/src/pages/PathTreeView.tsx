@@ -2,6 +2,7 @@ import { lazy, Suspense } from "react";
 import { Link } from "react-router-dom";
 import { PathExplorer } from "@loomcycle/explorer";
 import { useFocusTenant, usePrincipal, useUserId } from "../components/Layout";
+import { FolderSyncList } from "../components/SyncPanel";
 import DocumentAssistantPanel from "../components/DocumentAssistantPanel";
 import { startRun, type DocScope } from "../api";
 import { canRegenerateAnnotations, regenerateAnnotation } from "../lib/annotationRegen";
@@ -58,6 +59,10 @@ export default function PathTreeView() {
       <div className="paths-deleted-link">
         <Link to="/documents/deleted">{t("knowledge.deleted.link")}</Link>
       </div>
+      {/* RFC IC P4: the folders bound to an outside copy, in the user and the
+          tenant scope, each with its Sync panel. */}
+      <FolderSyncList scope="user" browse={{ scopeId: userId || undefined, tenant: focusTenant || undefined }} />
+      <FolderSyncList scope="tenant" browse={{ tenant: focusTenant || undefined }} />
       <PathExplorer
         connection={{ baseUrl: "", fetch: cookieFetch }}
         principal={principal ?? undefined}

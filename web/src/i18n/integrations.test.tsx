@@ -60,7 +60,10 @@ const ALWAYS_ALLOWED: (string | RegExp)[] = [
   // Wire values shown as the definition spells them: delivery modes, auth
   // kinds, memory-backend kinds, trust levels, A2A bindings and schemes, the
   // forge presets (product names) and the capabilities.
-  /\b(spawn|channel|team|hmac|bearer|inprocess|remote|proposed|asserted|none|github|gitea|gitlab|http|apiKey|oauth2|mtls|jsonrpc|grpc|rest|streaming|endpoint|binding|description)\b/,
+  /\b(spawn|channel|team|sync|hmac|bearer|inprocess|remote|proposed|asserted|none|github|gitea|gitlab|http|apiKey|oauth2|mtls|jsonrpc|grpc|rest|streaming|endpoint|binding|description)\b/,
+  // A sync delivery's scope and direction options, each shown alone as the
+  // definition spells it (RFC IC P4).
+  /^(tenant|user|pull|push|both)$/,
 ];
 
 const DEF_ROW = (name: string, version: number, definition: Record<string, unknown>, over: Record<string, unknown> = {}) => ({

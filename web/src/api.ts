@@ -6331,3 +6331,80 @@ export function listRulings(opts: { limit?: number; after?: string } & ReviewWhe
   const s = q.toString();
   return jsonFetch<ListRulingsResponse>(`/v1/_statements/rulings${s ? `?${s}` : ""}`);
 }
+
+// ---- Document sync (RFC IC P4): the Sync panel on a document and a folder ----
+
+/** A sync's direction; a binding keeps one, a sync may pass another. */
+export type SyncDirection = "pull" | "push" | "both";
+
+/** What a sync op names: one bound document, or one bound folder. */
+export type SyncTarget = { document_id: string } | { under_path: string };
+
+/** A binding as get_binding / list_bindings answer it. `bound` is false (and
+ *  nothing else set) for a document or folder that is not bound. */
+export interface SyncBinding {
+  bound?: boolean;
+  document_id?: string;
+  under_path?: string;
+  folder?: boolean;
+  source?: string;
+  remote_ref?: string;
+  kind?: string;
+  direction?: SyncDirection;
+  conflict_rule?: "local" | "remote" | "hold";
+  auto?: boolean;
+  subject?: string;
+  state?: string;
+  last_sync_at?: number;
+  last_outcome?: string;
+  remote_revision?: string;
+}
+
+/** One conflict record (Document op=list_conflicts). */
+export interface SyncConflict {
+  id: string;
+  document_id: string;
+  anchor: string;
+  part?: string;
+  rule: string;
+  kept: string;
+  state: string;
+  base: { body: string };
+  local: { title: string; body: string };
+  remote: { title: string; body: string };
+  updated_at: number;
+}
+
+export function syncGetBinding(target: SyncTarget, scope: DocScope, browse?: BrowseScope): Promise<SyncBinding> {
+  return substratePost("/v1/_document", { op: "get_binding", scope, ...target }, browse);
+}
+
+export function syncListFolders(scope: DocScope, browse?: BrowseScope): Promise<{ folders: SyncBinding[]; truncated: boolean }> {
+  return substratePost("/v1/_document", { op: "list_bindings", scope }, browse);
+}
+
+/** sync (dryRun false) or diff_remote (dryRun true) with the given direction;
+ *  the answer is the op's report, shown as it is. */
+export function syncRun(
+  target: SyncTarget,
+  scope: DocScope,
+  direction: SyncDirection,
+  dryRun: boolean,
+  browse?: BrowseScope,
+): Promise<Record<string, unknown>> {
+  return substratePost("/v1/_document", { op: dryRun ? "diff_remote" : "sync", scope, direction, ...target }, browse);
+}
+
+export function syncListConflicts(documentId: string, scope: DocScope, browse?: BrowseScope): Promise<{ conflicts: SyncConflict[]; truncated: boolean }> {
+  return substratePost("/v1/_document", { op: "list_conflicts", scope, document_id: documentId }, browse);
+}
+
+export function syncResolveConflict(
+  documentId: string,
+  conflictId: string,
+  take: "local" | "remote",
+  scope: DocScope,
+  browse?: BrowseScope,
+): Promise<Record<string, unknown>> {
+  return substratePost("/v1/_document", { op: "resolve_conflict", scope, document_id: documentId, conflict_id: conflictId, take }, browse);
+}
