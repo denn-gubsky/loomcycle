@@ -160,6 +160,11 @@ var docACLOps = map[string]docACLRule{
 	// document_node_assign.go),
 	// and each mode split files what propose_entity asks (document_node_split.go).
 	"node_stats": {verb: "read", target: docACLListing},
+	// cluster reads every document of the tenant scope as node_stats does, and refuses
+	// a caller whose rules hide any of them itself. The draft it writes goes through
+	// create_document and create_chunk, each asking what it asks of a caller's own
+	// write (document_cluster_draft.go).
+	clusterOp: {verb: "read", target: docACLListing},
 	// measure reads the series stored beside the documents; it asks read on the
 	// ontology document itself. The series are computed from the documents every
 	// member may read (RFC GM C8), so every such reader gets the same rows.

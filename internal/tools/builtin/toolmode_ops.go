@@ -53,6 +53,8 @@ var writeOp = opRead{}
 //   - diff_remote: a read; it fetches the peer and compares, and only sync
 //     writes.
 //   - verification_stats / verbatim_answer: reads (aggregate queries).
+//   - cluster: a write unless dry_run is true (the default false writes a
+//     draft document).
 var documentOpModes = map[string]opRead{
 	"create_document":       writeOp,
 	"get_document":          readOp,
@@ -112,6 +114,7 @@ var documentOpModes = map[string]opRead{
 	"describe_ontology":     readOp,
 	"ontology_signals":      readOp,
 	"node_stats":            {read: true, writes: func(in docInput) bool { return in.Mode == "compute" || in.Propose }},
+	clusterOp:               {read: true, writes: func(in docInput) bool { return in.DryRun == nil || !*in.DryRun }},
 	"measure":               readOp,
 	"effective_policy":      readOp,
 	"memberships":           readOp,

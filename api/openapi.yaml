@@ -4382,6 +4382,7 @@ components:
             - describe_ontology
             - ontology_signals
             - node_stats
+            - cluster
             - measure
             - effective_policy
             - memberships
