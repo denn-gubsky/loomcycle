@@ -145,6 +145,19 @@ func serveHarness(t *testing.T, check string, reduce, framed bool) (harnessResul
 			body = []byte(wanderComponentJS)
 		case "/_fluid/component/stray.js":
 			body = []byte(strayComponentJS)
+		case "/_fluid/component/hint.js":
+			body = []byte(hintComponentJS)
+		case "/_fluid/component/rtc.js":
+			body = []byte(rtcComponentJS)
+		case "/_fluid/component/afar.js":
+			body = []byte(afarComponentJS)
+		case "/_fluid/component/forge.js":
+			body = []byte(forgeComponentJS)
+		case "/forger":
+			body = []byte(`<!doctype html><html><head><meta charset="utf-8"><script src="./forger.js"></script></head><body></body></html>`)
+			ct = "text/html; charset=utf-8"
+		case "/forger.js":
+			body = []byte(forgerJS)
 		case "/eavesdrop":
 			body = []byte(`<!doctype html><html><head><meta charset="utf-8"><script src="./eavesdrop.js"></script></head><body><img src="./slow.png" alt=""></body></html>`)
 			ct = "text/html; charset=utf-8"
@@ -204,12 +217,19 @@ func serveHarness(t *testing.T, check string, reduce, framed bool) (harnessResul
 		}
 		w.Header().Set("Content-Type", ct)
 		w.Header().Set("Content-Security-Policy", policy)
+		// The headers the core sends beside the page's policy (fluidAsset)
+		// and the component host's: the leak-path tests try the browser
+		// under them.
+		w.Header().Set("X-DNS-Prefetch-Control", "off")
+		w.Header().Set("Permissions-Policy", PermissionsPolicy)
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = w.Write(body)
 	})
 	mux.HandleFunc("/v1/fluid/component-host", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Content-Security-Policy", ComponentHostPolicy)
+		w.Header().Set("X-DNS-Prefetch-Control", "off")
+		w.Header().Set("Permissions-Policy", PermissionsPolicy)
 		_, _ = w.Write(ComponentHost())
 	})
 	ts := httptest.NewServer(mux)
