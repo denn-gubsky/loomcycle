@@ -1,7 +1,11 @@
 package shell
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -119,7 +123,7 @@ const gapClosed = "; the gap SECURITY.md lists as not defended may have closed i
 
 // --- preconnect -----------------------------------------------------------------
 
-// Known gap (SECURITY.md, "Not defended": WebRTC or preconnect). A
+// Known gap (SECURITY.md, "Not defended": WebRTC, preconnect or DNS prefetch). A
 // <link rel=preconnect> opens a connection to any address it names, from
 // the component's document and from the page's, under their policies and
 // with X-DNS-Prefetch-Control off: CSP does not govern a preconnect. The
@@ -186,6 +190,91 @@ const hintCheckJS = `"use strict";
   // runner that can take a while.
   await sleep(5000);
   check(h && !h.classList.contains("fl-component-gone"), "the component was torn down");
+  await fetch("./result", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ failures, checks }) });
+})().catch((e) => fetch("./result", { method: "POST", body: JSON.stringify({ failures: ["the harness threw: " + e], checks: 1 }) }));
+`
+
+// --- DNS prefetch -------------------------------------------------------------
+
+// Known gap (SECURITY.md, "Not defended"). A <link rel=dns-prefetch> looks up
+// the name it carries, from the component's document and from the page's,
+// although both are served with X-DNS-Prefetch-Control off: the header turns
+// off the browser's own prefetch of a page's links, not an explicit one. The
+// looked-up name (one the agent chose) is the leak. There is no witness for
+// a lookup the system resolver makes, so the browser's net log says which
+// names it resolved; each run's names carry a fresh tag.
+func TestShell_KnownGap_DNSPrefetchLooksUpAnyName(t *testing.T) {
+	b := make([]byte, 6)
+	if _, err := rand.Read(b); err != nil {
+		t.Fatal(err)
+	}
+	tag := "lc" + hex.EncodeToString(b)
+	netLog := filepath.Join(t.TempDir(), "net.json")
+	check := strings.NewReplacer("__TAG__", tag).Replace(prefetchCheckJS)
+	res, events := serveHarnessWith(t, check, true, false, browserOptions{
+		args:       []string{"--log-net-log=" + netLog},
+		stopGently: true,
+	})
+	if res.Checks == 0 {
+		t.Fatal("the harness ran no checks")
+	}
+	for _, f := range res.Failures {
+		t.Error(f)
+	}
+	if !strings.Contains(events(), `"name":"mounted"`) {
+		t.Fatalf("the component never mounted:\n%s", events())
+	}
+	raw, err := os.ReadFile(netLog)
+	if err != nil {
+		t.Fatalf("the browser wrote no net log: %v", err)
+	}
+	log := string(raw)
+	if !strings.Contains(log, "HOST_RESOLVER") {
+		t.Fatalf("the net log records no host resolution at all (%d bytes); the check would assert nothing", len(log))
+	}
+	if !strings.Contains(log, tag+"-comp.test") {
+		t.Error("a component's dns-prefetch looked up nothing" + gapClosed)
+	}
+	if !strings.Contains(log, tag+"-page.test") {
+		t.Error("the page's dns-prefetch looked up nothing" + gapClosed)
+	}
+}
+
+// prefetchComponentJS asks, from the component's own document, for a DNS
+// prefetch of the name it is handed.
+const prefetchComponentJS = `
+export default class Prefetch {
+  mount(el, props, api) {
+    const l = document.createElement("link");
+    l.rel = "dns-prefetch";
+    l.href = props.dns;
+    document.head.appendChild(l);
+    el.textContent = "prefetch";
+    api.emit("mounted", null);
+  }
+}
+`
+
+const prefetchCheckJS = `"use strict";
+(async function () {
+  const failures = [];
+  let checks = 0;
+  const check = (ok, what) => { checks++; if (!ok) failures.push(what); };
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const tree = { id: "s", type: "screen", children: [
+    { id: "p", type: "x-prefetch", dns: "//__TAG__-comp.test", on: { mounted: { event: "mounted" } } },
+  ] };
+  window.__emit("snapshot", { fluid: 1, rev: 1, tree, closed: false });
+  window.__emit("data", { rev: 0, values: {} });
+  const l = document.createElement("link");
+  l.rel = "dns-prefetch";
+  l.href = "//__TAG__-page.test";
+  document.head.appendChild(l);
+  const p = document.querySelector('[data-fl-id="p"]');
+  check(p && p.tagName === "IFRAME", "the component was not drawn as a frame");
+  // A prefetch is a hint the browser acts on when it chooses.
+  await sleep(5000);
+  check(p && !p.classList.contains("fl-component-gone"), "the component was torn down");
   await fetch("./result", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ failures, checks }) });
 })().catch((e) => fetch("./result", { method: "POST", body: JSON.stringify({ failures: ["the harness threw: " + e], checks: 1 }) }));
 `
@@ -354,7 +443,7 @@ const afarCheckJS = `"use strict";
 
 // --- WebRTC -------------------------------------------------------------------
 
-// Known gap (SECURITY.md, "Not defended": WebRTC or preconnect). A
+// Known gap (SECURITY.md, "Not defended": WebRTC, preconnect or DNS prefetch). A
 // component's RTCPeerConnection gathers ICE candidates against the STUN and
 // TURN servers it names, at any address: no policy or header governs it,
 // and the Permissions-Policy has no feature for it. The datagrams reach the
