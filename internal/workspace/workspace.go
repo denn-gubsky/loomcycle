@@ -153,7 +153,7 @@ var KnownWorkerClasses = map[string]bool{
 	// this to gitrepo.Classes.
 	"git_failed": true, "not_a_repository": true, "already_exists": true, "invalid_argument": true, "invalid_revision": true,
 	"non_fast_forward": true, "nothing_to_commit": true, "worktree_dirty": true, "push_rejected": true, "already_up_to_date": true,
-	"unsupported_repository_feature": true, "upload_too_large": true, "invalid_request": true, "auth_failed": true,
+	"unsupported_repository_feature": true, "upload_too_large": true, "invalid_request": true, "auth_failed": true, "push_refused": true,
 	ClassRepositoryNotFound: true, ClassMirrorTooLarge: true, "commit_not_found": true, "source_too_large": true, ClassTimeout: true,
 	"merge_base_not_found": true, "fetch_failed": true,
 }

@@ -19,6 +19,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/gitsource/rootbilly"
 	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"github.com/denn-gubsky/loomcycle/internal/workspace"
+	"github.com/denn-gubsky/loomcycle/internal/workspace/egress"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/engine"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/workspacepb"
 )
@@ -191,6 +192,10 @@ func (t *gitTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	for _, h := range head.GetHeaders() {
 		resp.Header.Add(h.GetName(), h.GetValue())
 	}
+	if shape == workspacepb.GitShape_GIT_SHAPE_RECEIVE_PACK && resp.StatusCode == http.StatusForbidden &&
+		resp.Header.Get(egress.RefusalClassHeader) == egress.RefusalPushRefused {
+		return nil, readPushRefusal(s)
+	}
 	pr, pw := io.Pipe()
 	safego.Go(r.Context(), "workspace.worker.git-answer", func() {
 		// After a panic go-git's read must still end: a no-op once the pipe
@@ -222,6 +227,44 @@ func (t *gitTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	})
 	resp.Body = pr
 	return resp, nil
+}
+
+// maxPushRefusalReason bounds the core's refusal line a worker keeps.
+const maxPushRefusalReason = 512
+
+// pushRefusedError is a push the core's push policy refused. Its reason is
+// the core's own line, never the forge's words, so it may reach the model.
+type pushRefusedError struct{ reason string }
+
+func (e *pushRefusedError) Error() string        { return gitsource.ErrPushRefused.Error() + ": " + e.reason }
+func (e *pushRefusedError) Is(target error) bool { return target == gitsource.ErrPushRefused }
+
+// readPushRefusal reads the core's refusal line from the rest of its answer,
+// bounded, as a *pushRefusedError. Returned from RoundTrip, it reaches
+// gitsource's Session, which classifies the push by it rather than as the
+// authorization failure go-git makes of any 403.
+func readPushRefusal(s workspacepb.WorkspaceService_EgressClient) error {
+	var b []byte
+	for len(b) < maxPushRefusalReason {
+		m, err := s.Recv()
+		if err != nil || m.GetBody() == nil {
+			break
+		}
+		b = append(b, m.GetBody().GetData()...)
+	}
+	if len(b) > maxPushRefusalReason {
+		b = b[:maxPushRefusalReason]
+	}
+	reason := strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return ' '
+		}
+		return r
+	}, strings.ToValidUTF8(strings.TrimSpace(string(b)), ""))
+	if reason == "" {
+		reason = "the push is refused by the runtime's push policy"
+	}
+	return &pushRefusedError{reason: strings.TrimSpace(reason)}
 }
 
 // gitFetch fills a mirror from the forge.
