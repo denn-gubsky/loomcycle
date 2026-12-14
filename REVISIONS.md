@@ -8,6 +8,38 @@ Each entry is the release's tag annotation, so the tag and this file cannot disa
 
 For the **public roadmap**, see [`docs/PLAN.md`](docs/PLAN.md).
 
+## What's in v1.184.0
+
+*A git-bound document can now sync both ways in one call: a part changed on one side goes to the other, and a part changed on both follows the binding's conflict rule and is kept as a conflict record until someone settles it (RFC IC P3). A binding marked `auto` pushes on its own once its document has been quiet for a moment (RFC IC P4), and a guard stops a sync that would rewrite most of a document. `Surface op=snapshot` takes `data` and `design` with a trial tree again, and the snapshot driver no longer hangs on a macOS browser whose Keychain answers slowly.*
+
+The v1.184 line: #3518 to #3529.
+- `@loomcycle/client` moves to 1.184.0 with the `list_conflicts` and `resolve_conflict` ops and `conflict_id`, `take` and `allow_mass_change` on `DocumentToolInput` (#3518). The Python package moves to 1.184.0 with no change of its own.
+- No Postgres migration. Conflict records live in a per-scope document-plane table, `document_sync_conflicts` (#3518).
+- No proto change. Code-js ABI unchanged (1.5.0).
+
+### Upgrade notes
+
+- **A sync that would change more than 30% of a document's parts is stopped (#3518).** `storage.sync_max_change_percent` (1–100, default 30, never below 3 parts or documents) sets the share; such a sync writes nothing and fails `mass_change`, and `diff_remote` reports `mass_change`. Pass `allow_mass_change: true` to run it. A first sync, with no base yet, is not guarded.
+- **A binding with `auto: true` that pushes now syncs on its own (#3522)** when the change feed is on (`LOOMCYCLE_MEMORY_CHANGES_ENABLED`) with SQL Memory: about 10 seconds after its document stops changing, at most 5 minutes after the first change. It acts as the binding's subject with the subject's current rules. A binding made in open mode is not pushed on change while access control is wired; bind it again as an authenticated caller.
+- **A change subscription name may not start with `loomcycle:` (#3522).** The runtime keeps its own cursor under that prefix.
+
+### Two-way document sync (RFC IC)
+
+- **Both directions and conflict records (P3, #3518).** `direction: both` on a git binding, or on the call, merges by part against the base: a part changed on one side goes to the other; a part changed on both follows the binding's `conflict_rule` (`local`, the default, `remote`, or `hold`, which writes neither side) and is kept as a record with the base and both versions. Added parts are created on the other side; a part removed on one side is reported, never deleted and never brought back. New ops `list_conflicts` and `resolve_conflict` (`take: local | remote | text`). The file is spliced at its headings, so the parts a sync leaves alone keep their bytes. The document's title and opening text merge like a part, a part the file moved is carried here when this side left it alone, and a file gone from the remote marks an imported document's source removed. One `document_sync` audit line per sync and per resolution.
+- **Sync on change (P4, #3522).** See the upgrade notes. A sync started by a change runs `op=sync` with every gate of a caller's sync; it does not start another from its own pull, and a failed one waits for the next manual or scheduled sync.
+
+### Surface snapshots (RFC IE)
+
+- **`data` and `design` are taken with a trial tree (#3523).** The check that refuses another operation's arguments read them as `open`'s and `design`'s, so every trial tree drawn with data or a design was refused before the tool ran.
+- **The snapshot driver starts the browser without the system key store (#3524).** A macOS Keychain that answered slowly held every page load past the driver's deadline; the driver now passes `--use-mock-keychain` and `--password-store=basic`. Its profile is temporary, and request confinement is unchanged.
+
+### CI and tests
+
+- The snapshot driver test imports `os` and `os/exec` again (#3529); two pull requests merged back to back had left it unable to compile.
+- `LOOMCYCLE_TEST_SNAPSHOT_IMAGE` runs the snapshot tests' driver inside a browser session image (#3520); see "Browser tests" in ARCHITECTURE.md.
+- Browser tests of a custom component's ways out (#3521): its frame navigated on its own origin is torn down unheard, and it reaches no other origin. Preconnect and WebRTC are pinned as the known gaps SECURITY.md lists.
+- The pending-stream bound test waits for every stream before its probe (#3519); it had assumed the core handles streams in the order they were opened.
+
 ## What's in v1.183.0
 
 *A set of documents can be recorded as a named, immutable release, read back and diffed as recorded, and copied into live documents again (RFC IB). A document, or a folder of documents, can be kept in step with a file or a directory of a git repository, one direction per sync, under a new `document_sync` grant (RFC IC). loomcycle can act for a person at a forge (RFC ID): a commit can name the person as its author, an operator can place a credential in a user's or an agent's own scope, loomcycle is an OpenID Connect provider with confidential app clients, and a git workspace can be durable and taken over by a later run that proves access again. An agent can take a picture of its FluidUI surface, act on the page first, try a tree it has not shown, and store the picture in a document; a page that cannot draw now tells the run (RFC IE). A taxonomy can be walked as folders under `/taxonomies`, and a scheme can compute its statistics in a lens of its own (RFC HU). A parked interactive run can wake when a background child ends (RFC IA). SQL Memory names its Postgres roles and schemas per installation (RFC HY), and FluidUI custom components get no live data and are held to their host.*
