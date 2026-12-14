@@ -21,8 +21,9 @@ next sync. Binding asks the access-control verb `sync` on the document beside
 `write`.
 
 Inside a run, binding also needs the agent's `document_sync` grant to list the
-binding's direction (`both` needs `pull` and `push`). Unset grants none. An
-off-run caller needs no grant.
+binding's direction (`both` needs `pull` and `push`), for a document and for a
+folder (`under_path`) alike. Unset grants none. An off-run caller needs no
+grant.
 
 ## Arguments
 

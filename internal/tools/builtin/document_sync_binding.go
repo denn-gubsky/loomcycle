@@ -427,9 +427,33 @@ func syncGrantRefusal(ctx context.Context, op, direction string) *tools.Result {
 // diff_remote), asked at the op before any kind's resolution: the direction is
 // the one passed, else the binding's. Off-run it reads nothing. A document
 // that is not bound, or not found, is left to the op to report.
+//
+// A folder binding (under_path, no document) is asked its own direction as
+// well as the one passed: its sync makes a binding of the folder's direction
+// for each document it meets, so a run may sync a folder only when it could
+// have bound each of those documents itself.
 func (d *Document) boundGrantRefusal(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, in docInput, op, direction string) *tools.Result {
 	if tools.IsOffRunPlane(ctx) {
 		return nil
+	}
+	if folder, isFolder, err := syncFolderTarget(in); isFolder {
+		if err != nil {
+			return nil
+		}
+		f, ok, err := d.folderRow(ctx, key, folder)
+		if err != nil {
+			r := errFrom(op+": "+err.Error(), err)
+			return &r
+		}
+		if ok {
+			if r := syncGrantRefusal(ctx, op, f.Direction); r != nil {
+				return r
+			}
+		}
+		if direction == "" {
+			return nil
+		}
+		return syncGrantRefusal(ctx, op, direction)
 	}
 	if direction == "" {
 		docID, err := d.docIDFromInput(ctx, key, in)
