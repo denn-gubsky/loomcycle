@@ -173,6 +173,21 @@ func TestLsRemote_ListsTheServedRefs(t *testing.T) {
 	}
 }
 
+// RemoteHead names the branch the remote's HEAD points at, from the ref
+// advertisement alone.
+func TestRemoteHead_NamesTheDefaultBranch(t *testing.T) {
+	s := newServer(t, false)
+	run(t, s.bare, "symbolic-ref", "HEAD", "refs/heads/trunk")
+	run(t, s.bare, "branch", "trunk", "main")
+	head, err := RemoteHead(context.Background(), s.network(t, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if head != "trunk" {
+		t.Errorf("RemoteHead = %q, want trunk", head)
+	}
+}
+
 func TestFetchPull_FastForwardsAndReportsUpToDate(t *testing.T) {
 	s := newServer(t, true)
 	wt, dir := osWorktree(t)

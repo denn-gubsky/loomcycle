@@ -195,7 +195,7 @@ func (f *File) InputSchema() json.RawMessage {
 			"amending_document_id": {"type": "string", "description": "import with reimport: the document of the same scope that made the edition — the amending act. Each part the edition renumbered or moved gets an amends statement from its root. You must be able to read and link it."},
 			"source":        {"type": "object", "description": "import: where the document came from, kept on it as a link back. Pass the item's web link (a SharePoint file's webUrl, an email's webLink), never a download or upload link. Default: for a downloaded file, its URL without the query.", "properties": {
 				"url":   {"type": "string", "description": "An http(s) link, at most 2048 bytes. Any signature or token in its query is masked before it is stored."},
-				"kind":  {"type": "string", "enum": ["sharepoint", "email", "attachment", "web", "skybits", "other"], "description": "What kind of place it is. Default other (a reimport keeps the stored kind). The document is also tagged source/<kind>."},
+				"kind":  {"type": "string", "enum": ["sharepoint", "email", "attachment", "web", "skybits", "git", "other"], "description": "What kind of place it is. Default other (a reimport keeps the stored kind). The document is also tagged source/<kind>."},
 				"title": {"type": "string", "description": "The source's own name, e.g. the email's subject. One line, at most 300 characters."},
 				"revision": {"type": "string", "description": "The source's own name for this version, e.g. doc:r12, sheet:r3, file:v2. At most 64 characters."},
 				"updated_at": {"type": "string", "description": "When the source itself was last updated, RFC 3339 (e.g. 2026-10-01T08:00:00Z)."}

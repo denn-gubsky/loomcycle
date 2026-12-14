@@ -33,6 +33,12 @@ type Guard struct {
 // ErrUploadTooLarge is a push whose pack passed Guard.MaxWriteBytes.
 var ErrUploadTooLarge = errors.New("upload_too_large")
 
+// ErrPushRefused is a push the caller's own policy refused before it reached
+// the remote (a workspace push the core's push guard turned away). Only a
+// Guard.Transport returns it, wrapped with the policy's reason; the remote's
+// own refusal is ErrAuthFailed or a rejected ref.
+var ErrPushRefused = errors.New("push_refused")
+
 // Session is one bound operation's state, for classifying its failure.
 type Session struct {
 	st *call
@@ -60,6 +66,9 @@ func (s *Session) WatchPacks(g *GuardedStorage) { s.st.packRefused = &g.refused 
 func (s *Session) Classify(ctx context.Context, err error) error {
 	if err == nil {
 		return nil
+	}
+	if p := s.st.pushRefused.Load(); p != nil {
+		return *p
 	}
 	if errors.Is(err, errWriteOverLimit) || s.st.writeOver.Load() {
 		return fmt.Errorf("%w: the upload passed %d bytes", ErrUploadTooLarge, s.st.maxWrite)

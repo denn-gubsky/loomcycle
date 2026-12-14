@@ -36,9 +36,18 @@ const (
 const zeroOID = "0000000000000000000000000000000000000000"
 
 // pushCapabilities are the capabilities git and go-git send on a push that
-// the core passes, besides agent=…. Anything else, push-options above all,
-// refuses the push: the core reads only what it knows.
+// the core passes, besides agent=… and an empty push-options (below).
+// Anything else refuses the push: the core reads only what it knows.
 var pushCapabilities = []string{"report-status", "report-status-v2", "side-band-64k", "side-band", "quiet", "atomic", "ofs-delta", "object-format=sha1"}
+
+// capPushOptions is passed only with an empty push-options section. go-git
+// asks for it whenever the forge advertises it (Gitea and Forgejo do; GitHub
+// does not) and then writes the section after the commands even with no
+// option to send: a lone flush. git sends the capability only with an
+// option. A push option is read by the forge's hooks and can set off
+// behaviour there (open a merge request, skip CI), so any option refuses the
+// push.
+const capPushOptions = "push-options"
 
 // PushPolicy is what one workspace's push may do.
 type PushPolicy struct {
@@ -60,20 +69,27 @@ type PushCommand struct{ Old, New, Ref string }
 type PushSection struct {
 	Commands     []PushCommand
 	Capabilities []string
-	// Raw is the section's bytes as read, the flush included: the core
-	// sends them to the forge ahead of the rest of the body, unchanged.
+	// Raw is the section's bytes as read, the flush included (and the
+	// empty push-options section's flush after it): the core sends them to
+	// the forge ahead of the rest of the body, unchanged.
 	Raw []byte
+	// emptyPushOptions is set by ReadPushSection when the commands asked
+	// for push-options and the section that followed held none; Check
+	// passes the capability on nothing else.
+	emptyPushOptions bool
 }
 
 func pushRefusal(format string, a ...any) *Refusal {
-	return &Refusal{Status: http.StatusForbidden, Reason: "the push is refused: " + fmt.Sprintf(format, a...)}
+	return &Refusal{Status: http.StatusForbidden, Reason: "the push is refused: " + fmt.Sprintf(format, a...), Class: RefusalPushRefused}
 }
 
 // ReadPushSection reads the command section at the start of r: pkt-lines up
 // to the first flush, at most maxPushSection bytes and maxPushCommands
-// commands. It reads nothing past the flush. Anything else is a *Refusal:
-// a malformed or oversized line, a shallow line, a capability list on any
-// line but the first, a ref git would refuse.
+// commands. When the commands ask for push-options it reads the next four
+// bytes too, which must be a flush: an empty push-options section. It reads
+// nothing past that. Anything else is a *Refusal: a malformed or oversized
+// line, a shallow line, a capability list on any line but the first, a ref
+// git would refuse, a push option.
 func ReadPushSection(r io.Reader) (PushSection, error) {
 	var s PushSection
 	var raw bytes.Buffer
@@ -115,6 +131,17 @@ func ReadPushSection(r io.Reader) (PushSection, error) {
 	}
 	if len(s.Commands) == 0 {
 		return PushSection{}, pushRefusal("no ref update")
+	}
+	if slices.Contains(s.Capabilities, capPushOptions) {
+		if raw.Len()+4 > maxPushSection {
+			return PushSection{}, pushRefusal("the command section is over %d KiB", maxPushSection>>10)
+		}
+		var flush [4]byte
+		if _, err := io.ReadFull(r, flush[:]); err != nil || string(flush[:]) != "0000" {
+			return PushSection{}, pushRefusal("a push option (the core passes only an empty push-options section)")
+		}
+		raw.Write(flush[:])
+		s.emptyPushOptions = true
 	}
 	s.Raw = raw.Bytes()
 	return s, nil
@@ -202,10 +229,10 @@ func truncateName(s string) string {
 // refuses all of them.
 func (p PushPolicy) Check(s PushSection) error {
 	for _, c := range s.Capabilities {
-		if strings.HasPrefix(c, "agent=") || slices.Contains(pushCapabilities, c) {
+		if strings.HasPrefix(c, "agent=") || slices.Contains(pushCapabilities, c) || (c == capPushOptions && s.emptyPushOptions) {
 			continue
 		}
-		return pushRefusal("the capability %q is not one the core passes (push options and every capability outside a short list are refused)", truncateName(c))
+		return pushRefusal("the capability %q is not one the core passes (a push option and every capability outside a short list are refused)", truncateName(c))
 	}
 	own := "refs/heads/" + p.Branch
 	for _, c := range s.Commands {

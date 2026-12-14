@@ -68,7 +68,7 @@ var ownClasses = []error{
 // last: a classified error never also wraps it, and an unclassified network
 // error is reported as a network failure rather than as git_failed.
 var networkClasses = []error{
-	gitsource.ErrUploadTooLarge, gitsource.ErrInvalidRequest, gitsource.ErrAuthFailed,
+	gitsource.ErrUploadTooLarge, gitsource.ErrPushRefused, gitsource.ErrInvalidRequest, gitsource.ErrAuthFailed,
 	gitsource.ErrNotFound, gitsource.ErrCommitNotFound, gitsource.ErrTooLarge,
 	gitsource.ErrTimeout, gitsource.ErrMergeBaseNotFound, gitsource.ErrFetchFailed,
 }

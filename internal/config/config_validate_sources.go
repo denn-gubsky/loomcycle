@@ -81,6 +81,18 @@ func validateDocumentSources(c *Config) error {
 	// Static document sources (RFC CE): a misconfigured peer can never sync, so
 	// fail fast at load. base_url is dialed and api_key_env is SENT to it.
 	for dname, ds := range c.DocumentSources {
+		if err := ValidateDocumentSourceKind(ds.Kind); err != nil {
+			return fmt.Errorf("document_sources.%s: %w", dname, err)
+		}
+		if ds.Kind == DocumentSourceKindGit {
+			if err := ValidateGitDocumentSource(ds); err != nil {
+				return fmt.Errorf("document_sources.%s: %w", dname, err)
+			}
+			continue
+		}
+		if ds.Config.AllowDefaultBranch {
+			return fmt.Errorf("document_sources.%s: config.allow_default_branch is for a git source", dname)
+		}
 		if ds.Config.BaseURL == "" {
 			return fmt.Errorf("document_sources.%s: config.base_url is required", dname)
 		}
@@ -103,9 +115,6 @@ func validateDocumentSources(c *Config) error {
 			}
 		default:
 			return fmt.Errorf("document_sources.%s: tenancy_strategy.kind %q must be \"\" or key_per_tenant", dname, ds.TenancyStrategy.Kind)
-		}
-		if err := ValidateDocumentSourceKind(ds.Kind); err != nil {
-			return fmt.Errorf("document_sources.%s: %w", dname, err)
 		}
 		if !ValidDocumentSourceTrust(ds.Trust) {
 			return fmt.Errorf("document_sources.%s: trust %q must be proposed (the default) or asserted", dname, ds.Trust)

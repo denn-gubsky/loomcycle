@@ -308,6 +308,27 @@ func listRemote(ctx context.Context, url string, auth transport.AuthMethod) ([]*
 	return refs, err
 }
 
+// RemoteHead is the branch the remote's HEAD names ("main"), or "" when the
+// remote advertises no symbolic HEAD (an empty repository, or a server that
+// does not say). A caller that must not write the default branch asks it
+// before a push.
+func RemoteHead(ctx context.Context, n Network) (string, error) {
+	ctx, sess, auth, err := n.bind(ctx)
+	if err != nil {
+		return "", err
+	}
+	refs, err := listRemote(ctx, n.URL, auth)
+	if err := finish(ctx, sess, err); err != nil {
+		return "", err
+	}
+	for _, ref := range refs {
+		if ref.Name() == plumbing.HEAD && ref.Type() == plumbing.SymbolicReference && ref.Target().IsBranch() {
+			return ref.Target().Short(), nil
+		}
+	}
+	return "", nil
+}
+
 // LsRemote lists the refs n.URL advertises, sorted by name. A symbolic ref
 // (HEAD) is given the hash of what it names.
 func LsRemote(ctx context.Context, n Network) ([]RefInfo, error) {

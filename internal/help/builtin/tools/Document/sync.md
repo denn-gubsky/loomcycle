@@ -5,7 +5,8 @@ description: "Document op=sync — reconcile a bound document with its peer copy
 `sync` copies changes between a local document and the peer document it was
 bound to with `set_remote`. It only works when the operator has configured
 that peer as a document source. Run `diff_remote` first to see what it will
-change.
+change. A document bound to a file in a git repository syncs by part instead:
+see "A git binding" below.
 
 **Only keyed chunks travel** — chunks that carry a `natural_key` (written with
 `upsert_chunk`). Chunks are matched across the two servers by that key, never
@@ -81,6 +82,7 @@ state, and a link a judge refuted or an operator rejected stays where it is.
   bound with `set_remote`.
 - `direction` — `pull` (default): the peer's chunks are written into your
   document. `push`: your chunks are written to the peer.
+- `under_path` — instead of a document: a Path folder bound to a git directory.
 - `scope` — `user` (default), `agent` or `tenant`: the scope of the local
   document, and the scope read on the peer. See
   `{"op":"help","topic":"scopes"}`.
@@ -147,4 +149,61 @@ Push local edits up to the peer:
 
 ```json
 {"op": "sync", "id": "b4407b522dc11495d3de371311db17f0", "direction": "push"}
+```
+
+## A git binding
+
+A document bound to a git source (`remote_ref` `<branch>:<path>`) crosses as its
+clean Markdown (`export_md` without metadata or the provenance line) and comes
+back split into parts by heading, as `import_md reimport` keys them. The binding
+remembers the parts both sides held at the last sync (the base), so each side's
+changes since are known. One direction per call:
+
+- **pull** writes each part changed only in the file into the document
+  (`update_chunk`, so the part's `history` keeps what it replaced) and creates a
+  part added there. A part changed on both sides is a **conflict**: it is
+  listed in `conflicts` and written on neither side. A part removed on either
+  side is listed (`removed_on_remote`, `removed_here`), never deleted.
+- **push** writes the document as the file in one commit on the bound branch,
+  by the operator's git identity, with a `Loomcycle-Sync:` trailer naming the
+  binding and its subject. It writes nothing when the file holds a part changed
+  or added there since the base: `remote_changes` and `conflicts` name them and
+  the state is `remote_ahead` or `conflicts`; pull first. A part removed from
+  the file is written back (`removed_on_remote`), and a part removed here
+  leaves the file (`removed_here`; the file's history keeps it). A push to the repository's
+  default branch is refused (`default_branch_not_allowed`) unless the source
+  allows it.
+- **A first sync** (no base yet) takes the side being read: a pull takes the
+  file's parts, a push writes the document over the file, whose history keeps
+  what was there.
+
+Every request to the repository goes through the same checks as the Git tool:
+the operator's git host lists, `fetch` / `push` on `git:<host>/<path>` asked of
+the binding's subject, the source's `$cred:` or `$ghapp:` credential resolved
+for that subject and that repository only, and a `git_<op>` audit line per
+attempt. A rejected push (another writer moved the branch) is tried again over
+the new head when the file itself was not changed there; otherwise the sync
+stops (`remote_ahead`). Both directions in one call (`both`), merging a part
+both sides changed, are not built yet.
+
+Returns `{document_id, remote_ref, direction, state, remote_revision, commit?,
+written, updated, created, unchanged, conflicts, remote_changes?,
+removed_on_remote?, removed_here?}`. `state` is `in_sync`, `local_ahead`,
+`remote_ahead`, `conflicts` or `remote_gone` (the file was there at the last
+sync and is gone). A refused credential leaves the binding `needs_reauth`.
+
+**A folder.** `sync` with `under_path` (and no document) syncs a folder bound to
+a directory: one clone for the folder. Each document under it is bound to its
+file and synced as above; a pull makes a document (`source_kind: git`) for each
+`.md` file under the directory that no document is named for, and a push writes
+the folder's documents in one commit. A document bound elsewhere, a file whose
+name is not a Path name, and anything the folder's subject may not `sync` and
+`write` are listed in `skipped` and left alone.
+
+```json
+{"op": "sync", "path": "/docs/runbook", "direction": "pull"}
+```
+
+```json
+{"op": "sync", "under_path": "/kb/handbook", "direction": "push"}
 ```

@@ -338,3 +338,34 @@ func EventChannel(t Tree, node, name string) (string, error) {
 	}
 	return ChannelInput, nil
 }
+
+// EventMessage builds the message of an event of node, as the core's
+// intake publishes it: placed on events or input by the node's wake,
+// checked against the tree (CheckMessage), and labelled from the tree
+// (EventLabels). A snapshot's actions (RFC IE §4.9) are checked by it too,
+// so what they return is what the intake would have published.
+func EventMessage(t Tree, node, name string, value json.RawMessage) (string, []byte, error) {
+	channel, err := EventChannel(t, node, name)
+	if err != nil {
+		return "", nil, err
+	}
+	rev := t.Rev
+	m := Message{Fluid: Version, Kind: KindEvent, Rev: &rev, Node: node, Name: name, Value: value}
+	body, err := json.Marshal(m)
+	if err != nil {
+		return "", nil, err
+	}
+	// The labels are looked up only for a value the check has passed, so
+	// an oversized value is refused before any work is done on it.
+	if err := CheckMessage(t, channel, body); err != nil {
+		return "", nil, err
+	}
+	m.Label, m.ValueLabel = EventLabels(t, node, value)
+	if m.Label == "" && m.ValueLabel == "" {
+		return channel, body, nil
+	}
+	if body, err = json.Marshal(m); err != nil {
+		return "", nil, err
+	}
+	return channel, body, nil
+}

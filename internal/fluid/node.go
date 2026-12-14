@@ -290,6 +290,15 @@ func walk(n, parent *Node, fn func(n, parent *Node) bool) bool {
 	return true
 }
 
+// FindNode is the tree's node with this id; nil when it has none.
+func FindNode(t Tree, id string) *Node {
+	if t.Root == nil {
+		return nil
+	}
+	n, _ := find(t.Root, id)
+	return n
+}
+
 // find returns the node with this id and its parent.
 func find(root *Node, id string) (node, parent *Node) {
 	walk(root, nil, func(n, p *Node) bool {
