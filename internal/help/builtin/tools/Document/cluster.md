@@ -53,20 +53,18 @@ is a success with `vectors: false` and a `note`, and nothing is written.
 
 ## Arguments
 
-| argument | |
-|---|---|
-| `lens` | required: the lens's name |
-| `scope` | required: `tenant` |
-| `projects` | classes whose documents are clustered; also chooses the schemes compared |
-| `under_path` | only documents named at or under this path |
-| `levels` | 1 to 3 (default 1) |
-| `k` | clusters per level, `k[0]` for level 1; 0 chooses by silhouette |
-| `min_size` | the smallest cluster kept (default 10, at least 3) |
-| `runs` | the clusterings that judge stability (default 5, 3 to 10) |
-| `seed` | seeds every draw (default 1); the same seed on the same corpus gives the same tree |
-| `name` | the draft's name, one Path segment not starting with a dot (default `<lens>-<UTC yyyymmdd-hhmmss>`) |
-| `dry_run` | `true` answers and writes nothing (default `false`) |
-| `compare_drafts` | earlier drafts' paths whose level-1 clusters are compared with these |
+- `lens` — required: the lens's name
+- `scope` — required: `tenant`
+- `projects` — classes whose documents are clustered; also chooses the schemes compared
+- `under_path` — only documents named at or under this path
+- `levels` — 1 to 3 (default 1)
+- `k` — clusters per level, `k[0]` for level 1; 0 chooses by silhouette
+- `min_size` — the smallest cluster kept (default 10, at least 3)
+- `runs` — the clusterings that judge stability (default 5, 3 to 10)
+- `seed` — seeds every draw (default 1); the same seed on the same corpus gives the same tree
+- `name` — the draft's name, one Path segment not starting with a dot (default `<lens>-<UTC yyyymmdd-hhmmss>`)
+- `dry_run` — `true` answers and writes nothing (default `false`)
+- `compare_drafts` — earlier drafts' paths whose level-1 clusters are compared with these
 
 ## The answer
 
