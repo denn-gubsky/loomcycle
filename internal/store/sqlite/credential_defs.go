@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/credential/credentialdef"
@@ -73,6 +74,19 @@ func (s *Store) CredentialDefList(ctx context.Context, tenantID, scope, scopeID 
 		`SELECT tenant_id, scope, scope_id, name, backend, definition, expires_at, placed_by, created_at, updated_at
 		 FROM credential_defs WHERE tenant_id = ? AND scope = ? AND scope_id = ? ORDER BY name`,
 		tenantID, scope, scopeID)
+}
+
+// CredentialDefAgentScopeHas reports whether the agent scope of any agent of
+// tenantID holds a credential named name (credential.Engine.HeldByAnyAgent).
+func (s *Store) CredentialDefAgentScopeHas(ctx context.Context, tenantID, name string) (bool, error) {
+	var one int
+	err := s.db.QueryRowContext(ctx,
+		`SELECT 1 FROM credential_defs WHERE tenant_id = ? AND scope = 'agent' AND name = ? LIMIT 1`,
+		tenantID, name).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func (s *Store) CredentialDefListAll(ctx context.Context) ([]credentialdef.Row, error) {

@@ -1200,21 +1200,25 @@ func (g *Git) record(ev audit.Event) {
 // answers the refusal's class and detail. The resolver's rules hold: a
 // credential must be restricted to URLs covering rawURL, and a GitHub App
 // config is never sent as a token.
-func resolveGitCredential(ctx context.Context, resolve GitCredentialFunc, ref, rawURL, host string) (username, token, class, detail string) {
+//
+// gone is whether the credential no longer exists (ErrGitCredentialNotFound).
+// It is never in the refusal the model sees, so a run cannot learn from it
+// whether another agent holds a credential of the name.
+func resolveGitCredential(ctx context.Context, resolve GitCredentialFunc, ref, rawURL, host string) (username, token, class, detail string, gone bool) {
 	if resolve == nil {
-		return "", "", "credential_unresolvable", ""
+		return "", "", "credential_unresolvable", "", false
 	}
 	username, token, err := resolve(ctx, ref, rawURL)
 	switch {
 	case errors.Is(err, ErrGitCredentialURLNotAllowed):
-		return "", "", "credential_url_not_allowed", ""
+		return "", "", "credential_url_not_allowed", "", false
 	case errors.Is(err, errGitCredentialIsAppConfig):
-		return "", "", "credential_unresolvable", errGitCredentialIsAppConfig.Error()
+		return "", "", "credential_unresolvable", errGitCredentialIsAppConfig.Error(), false
 	case err != nil:
 		slog.WarnContext(ctx, "git: credential for a host could not be resolved", "host", host, "err", err)
-		return "", "", "credential_unresolvable", ""
+		return "", "", "credential_unresolvable", "", errors.Is(err, ErrGitCredentialNotFound)
 	}
-	return username, token, "", ""
+	return username, token, "", "", false
 }
 
 // gitACLResource is the git:<host>/<path> instance a network op asks about,

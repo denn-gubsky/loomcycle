@@ -128,7 +128,7 @@ func (g *Git) RunNetwork(ctx context.Context, call GitNetworkCall, fn func(conte
 			resolve = g.PushCredential
 		}
 		var class, detail string
-		if username, token, class, detail = resolveGitCredential(ctx, resolve, call.Credential, call.URL, host); class != "" {
+		if username, token, class, detail, _ = resolveGitCredential(ctx, resolve, call.Credential, call.URL, host); class != "" {
 			return deny(class, detail)
 		}
 	}

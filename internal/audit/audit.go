@@ -218,8 +218,8 @@ type Event struct {
 	GitOutcome    string   `json:"git_outcome,omitempty"` // ok | a failure class
 	// GitProofSkipped is why a durable git workspace's discard went ahead
 	// without the run's credential proof (RFC ID ruling Q9, amended
-	// 2026-12-14): "credential_unresolvable" when the recorded credential
-	// no longer resolves for the run. Empty when the proof was made.
+	// 2026-12-14): "credential_deleted" when the recorded credential no
+	// longer exists. Empty when the proof was made.
 	GitProofSkipped string `json:"git_proof_skipped,omitempty"`
 
 	// --- Document sync (Action = "document_sync", RFC IC 3.8) --- one line

@@ -49,8 +49,11 @@ func durableCall(in workspaceInput) bool {
 // gitNetCheck is what the checks of one network op settle.
 type gitNetCheck struct {
 	username, token string
-	release         func()
-	timeout         time.Duration
+	// credentialGone is set on a refusal whose credential no longer exists
+	// (ErrGitCredentialNotFound); the refusal itself does not say so.
+	credentialGone bool
+	release        func()
+	timeout        time.Duration
 }
 
 // checkGitNet runs a network op's checks on rawURL with the credential
@@ -102,8 +105,9 @@ func (w *Workspace) checkGitNet(ctx context.Context, o lifecycle.Owner, push boo
 	var c gitNetCheck
 	if cred != "" {
 		var class, detail string
-		if c.username, c.token, class, detail = resolveGitCredential(ctx, resolve, cred, rawURL, host); class != "" {
-			return no(class, detail)
+		var gone bool
+		if c.username, c.token, class, detail, gone = resolveGitCredential(ctx, resolve, cred, rawURL, host); class != "" {
+			return gitNetCheck{credentialGone: gone}, workspaceRefusal(class, detail), false
 		}
 	}
 	c.release = func() {}
@@ -143,9 +147,9 @@ func (w *Workspace) gitOpen(ctx context.Context, o lifecycle.Owner, in workspace
 // since only the user's row is found. It answers nil, ok, for no durable
 // workspace of the name, one that is not a git workspace, and one this run
 // holds already. An open that names repo, credential, branch or base must
-// name the row's own. A discard whose recorded credential no longer resolves
-// skips that credential's proof alone (see below). release frees the git slot
-// the checks hold.
+// name the row's own. A discard whose recorded credential was deleted skips
+// that credential's proof alone (see below). release frees the git slot the
+// checks hold.
 func (w *Workspace) durableGitTakeover(ctx context.Context, o lifecycle.Owner, in workspaceInput) (*lifecycle.GitTakeover, func(), tools.Result, bool) {
 	none := func() {}
 	row, err := w.Manager.GetDurable(ctx, o, in.Name)
@@ -177,23 +181,23 @@ func (w *Workspace) durableGitTakeover(ctx context.Context, o lifecycle.Owner, i
 	}
 	c, res, ok := w.checkGitNet(ctx, o, false, g.URL, g.Credential)
 	if !ok {
-		class, _ := refusalParts(res)
-		if in.Op != "release" || !in.Discard || class != "credential_unresolvable" {
+		if in.Op != "release" || !in.Discard || !c.credentialGone {
 			return nil, nil, res, false
 		}
-		// Ruling Q9, amended 2026-12-14: a credential that no longer
-		// resolves (deleted, say) would leave the user's own workspace
-		// neither openable nor discardable. A discard only removes what
-		// is the user's own and asks the forge nothing, so it goes ahead
-		// with every other check of the takeover passed; the credential's
-		// proof is skipped, and the audit line says so. An open, a
-		// credential that resolves but no longer covers the repository,
-		// and every other refusal still refuse.
+		// Ruling Q9, amended 2026-12-14: a deleted credential would leave
+		// the user's own workspace neither openable nor discardable. A
+		// discard only removes what is the user's own and asks the forge
+		// nothing, so it goes ahead with every other check of the
+		// takeover passed; the credential's proof is skipped, and the
+		// audit line says so. Only a credential that no longer exists
+		// (ErrGitCredentialNotFound) counts: one placed for another agent,
+		// a store fault, no resolver, a misnamed App config and every
+		// other refusal still refuse, as does an open.
 		if c, res, ok = w.checkGitNet(ctx, o, false, g.URL, ""); !ok {
 			return nil, nil, res, false
 		}
 		if ev := gitAuditOf(ctx); ev != nil {
-			ev.GitCredential, ev.GitProofSkipped = g.Credential, class
+			ev.GitCredential, ev.GitProofSkipped = g.Credential, "credential_deleted"
 		}
 		return &lifecycle.GitTakeover{URL: g.URL, Credential: g.Credential, Timeout: c.timeout}, c.release, tools.Result{}, true
 	}

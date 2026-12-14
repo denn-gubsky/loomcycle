@@ -4420,6 +4420,11 @@ type CredentialDefStore interface {
 	// capture only, which keeps an OAuth credential's config and drops
 	// everything else — sealed definitions must not leave the caller.
 	CredentialDefListAll(ctx context.Context) ([]credentialdef.Row, error)
+	// CredentialDefAgentScopeHas reports whether the agent scope of ANY
+	// agent of tenantID holds a row named name. It returns no row: it
+	// tells a credential deleted from one placed for another agent, which
+	// a run cannot see (RFC ID ruling Q9, amended).
+	CredentialDefAgentScopeHas(ctx context.Context, tenantID, name string) (bool, error)
 }
 
 // DirentStore persists the Path VFS naming layer.

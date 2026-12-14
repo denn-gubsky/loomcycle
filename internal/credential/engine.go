@@ -436,6 +436,27 @@ func (e *Engine) ResolveFor(ctx context.Context, tenantID, agentName, userID, na
 	return e.resolve(ctx, tenantID, agentName, userID, name, &targetURL)
 }
 
+// agentScopeNameStore is the store query HeldByAnyAgent asks. It is optional
+// so a Store without it (a test fake) answers "maybe", never "no".
+type agentScopeNameStore interface {
+	CredentialDefAgentScopeHas(ctx context.Context, tenantID, name string) (bool, error)
+}
+
+// HeldByAnyAgent reports whether name may be held in the agent scope of any
+// agent of tenantID. A run sees only its own agent's scope, so a name that
+// does not resolve for it may still be placed for another agent: that is a
+// credential hidden from the run, not one that is gone. A store fault, or a
+// store that cannot answer, reports true, so a caller that treats false as
+// "deleted" fails closed.
+func (e *Engine) HeldByAnyAgent(ctx context.Context, tenantID, name string) bool {
+	st, ok := e.store.(agentScopeNameStore)
+	if !ok {
+		return true
+	}
+	held, err := st.CredentialDefAgentScopeHas(ctx, tenantID, name)
+	return err != nil || held
+}
+
 func (e *Engine) resolve(ctx context.Context, tenantID, agentName, userID, name string, target *string) (Resolved, bool, error) {
 	row, found, err := e.find(ctx, tenantID, agentName, userID, name)
 	// A crypto key or an OAuth credential is never handed out as a secret,
