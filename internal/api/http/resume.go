@@ -1293,6 +1293,18 @@ func resumedReleasePolicy(run store.Run, rec *spawnRecord, def config.AgentDef) 
 	return tools.ReleasePolicyValue{Scopes: tools.NarrowReleaseScopes(rec.ReleaseScopes, def.ReleaseScopes)}
 }
 
+// resumedDocumentSyncPolicy is resumedReleasePolicy for the Document sync
+// grant (RFC IC): a sub-run with no spawn record fails closed with none.
+func resumedDocumentSyncPolicy(run store.Run, rec *spawnRecord, def config.AgentDef) tools.DocumentSyncPolicyValue {
+	if !isSubRun(run) {
+		return documentSyncPolicyForAgent(def)
+	}
+	if rec == nil {
+		return tools.DocumentSyncPolicyValue{}
+	}
+	return tools.NarrowDocumentSync(tools.DocumentSyncFor(rec.DocumentSync), tools.DocumentSyncFor(def.DocumentSync))
+}
+
 // resumedToolModes is the tool modes a resumed run gets back: a top-level
 // run's are its definition's; a sub-run's are its definition's with the read
 // modes its parent held at spawn added again (tools.NarrowToolModes). A
@@ -2336,6 +2348,7 @@ func (s *Server) resumedPolicySource(ctx context.Context, run store.Run, runCfg 
 		Crypto:            resumedCryptoPolicy(run, runCfg.Spawn, agentDef),
 		Restore:           resumedRestorePolicy(run, runCfg.Spawn, agentDef),
 		Release:           resumedReleasePolicy(run, runCfg.Spawn, agentDef),
+		DocumentSync:      resumedDocumentSyncPolicy(run, runCfg.Spawn, agentDef),
 		GitRemote:         resumedGitRemote(run, runCfg.Spawn, agentDef),
 		Webhooks:          resumedWebhooks(run, runCfg.Spawn, agentDef),
 		Workspace:         resumedWorkspace(run, runCfg.Spawn, agentDef),

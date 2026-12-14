@@ -542,6 +542,10 @@ type RegisterAgentRequest struct {
 	// GitRemote is the Git tool's network grant (config.AgentDef.GitRemote,
 	// RFC FB): [fetch] or [fetch, push]. Absent or [] = none.
 	GitRemote []string `json:"git_remote,omitempty"`
+	// DocumentSync is the Document sync grant (config.AgentDef.DocumentSync,
+	// RFC IC): the directions a run may bind and sync a document in — pull,
+	// push. Absent or [] = none.
+	DocumentSync []string `json:"document_sync,omitempty"`
 	// Workspace is the workspace grant (config.AgentDef.Workspace, RFC GW):
 	// {ops, open, engine}. Absent = none.
 	Workspace *config.AgentWorkspace `json:"workspace,omitempty"`

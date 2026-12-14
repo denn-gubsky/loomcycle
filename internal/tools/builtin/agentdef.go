@@ -142,7 +142,7 @@ const agentDefDescription = `Author, fork, promote, retire, and inspect agent de
 	`produces the DERIVED layer of agent-authored versions. Tools may be NARROWED ` +
 	`on forks but never WIDENED — operator-blessed root is the permanent capability ceiling. ` +
 	`Every other grant is held to what you hold yourself: memory_scopes, sql_scopes, history_scope, ` +
-	`core_blocks, volumes, channels, interruption, evaluation_scopes, crypto_scopes, restore_scopes, release_scopes, git_remote, workspace, webhooks, skills and the *_def_scopes must be within ` +
+	`core_blocks, volumes, channels, interruption, evaluation_scopes, crypto_scopes, restore_scopes, release_scopes, git_remote, document_sync, workspace, webhooks, skills and the *_def_scopes must be within ` +
 	`your own (a fork may also keep what the forked version has). An unset memory_scopes or sql_scopes takes the ` +
 	`ordinary memory default; any other unset field is judged at its default (the operator's default volume, ` +
 	`the user's history, the question interruption kind, every skill), so set it explicitly when yours is narrower. ` +
@@ -1468,6 +1468,9 @@ func decodeAgentOverlay(overlay json.RawMessage) (mergedDef, error) {
 	if err := config.ValidateGitRemote(ov.GitRemote); err != nil {
 		return mergedDef{}, fmt.Errorf("AgentDef tool: %w", err)
 	}
+	if err := config.ValidateDocumentSync(ov.DocumentSync); err != nil {
+		return mergedDef{}, fmt.Errorf("AgentDef tool: %w", err)
+	}
 	if err := config.ValidateSpawn(ov.Spawn); err != nil {
 		return mergedDef{}, fmt.Errorf("AgentDef tool: %w", err)
 	}
@@ -1888,6 +1891,11 @@ type mergedDef struct {
 	// the author's own grant by ceilGitRemote, and a fork that does not send
 	// it keeps its parent's.
 	GitRemote []string `json:"git_remote,omitempty"`
+	// DocumentSync is the Document sync grant (config.AgentDef.DocumentSync,
+	// RFC IC). Absent and [] both mean none. Authority, not content: excluded
+	// from content_sha256, held to the author's own grant by ceilDocumentSync,
+	// and a fork that does not send it keeps its parent's.
+	DocumentSync []string `json:"document_sync,omitempty"`
 	// Workspace is the workspace grant (config.AgentDef.Workspace, RFC GW).
 	// nil grants nothing. Authority, not content: excluded from
 	// content_sha256, held to the author's own grant by ceilWorkspace, and a
@@ -2165,6 +2173,9 @@ func (d *mergedDef) applyOverlay(ov mergedDef) {
 	if ov.GitRemote != nil {
 		d.GitRemote = ov.GitRemote
 	}
+	if ov.DocumentSync != nil {
+		d.DocumentSync = ov.DocumentSync
+	}
 	if ov.Workspace != nil {
 		d.Workspace = ov.Workspace.Clone()
 	}
@@ -2258,7 +2269,8 @@ var unhashedCapabilityTags = []string{
 	"allow_overrides",
 	"crypto_scopes",
 	"ephemeral_volumes",
-	"git_remote", // RFC FB: the Git tool's network grant is authority, not content
+	"git_remote",    // RFC FB: the Git tool's network grant is authority, not content
+	"document_sync", // RFC IC: the Document sync grant is authority, not content
 	"restore_scopes",
 	"release_scopes", // RFC IB: the document release grant is authority, not content
 	"retention",
@@ -2394,6 +2406,8 @@ func staticToMergedDef(s config.AgentDef) mergedDef {
 		// RFC FB: a fork of a static agent keeps its Git network grant; it is
 		// authority the operator gave, not something the fork asks for.
 		GitRemote: s.GitRemote,
+		// RFC IC: and its Document sync grant, for the same reason.
+		DocumentSync: s.DocumentSync,
 		// RFC GW: a fork of a static agent keeps its workspace grant, as it
 		// keeps its Git network grant.
 		Workspace: s.Workspace.Clone(),

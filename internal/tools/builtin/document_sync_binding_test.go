@@ -30,12 +30,14 @@ func countingPeer(t *testing.T) (*httptest.Server, *atomic.Int64) {
 	return srv, &n
 }
 
-// userDocCtx is a run granted the user document scope, bound to eff.
+// userDocCtx is a run granted the user document scope and the sync grant,
+// bound to eff.
 func userDocCtx(base context.Context, eff *authz.Effective) context.Context {
 	return tools.WithRunPolicy(base, tools.RunPolicy{
-		Memory: tools.MemoryPolicyValue{AllowedScopes: []string{"user"}},
-		SqlMem: tools.SqlMemPolicyValue{AllowedScopes: []string{"user"}},
-		ACL:    eff,
+		Memory:       tools.MemoryPolicyValue{AllowedScopes: []string{"user"}},
+		SqlMem:       tools.SqlMemPolicyValue{AllowedScopes: []string{"user"}},
+		DocumentSync: tools.DocumentSyncPolicyValue{Pull: true, Push: true},
+		ACL:          eff,
 	})
 }
 

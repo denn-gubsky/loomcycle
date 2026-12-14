@@ -487,6 +487,9 @@ func (a *runAdmission) buildLoopCtx() {
 		Crypto:     cryptoPolicyForAgent(a.agentDef),
 		Restore:    restorePolicyForAgent(a.agentDef),
 		Release:    releasePolicyForAgent(a.agentDef),
+		// The Document sync grant (RFC IC): a top-level run holds what its
+		// definition lists.
+		DocumentSync: documentSyncPolicyForAgent(a.agentDef),
 		// Resolved compaction and layered-context settings flow down the spawn
 		// tree: a sub-agent inherits the parent's effective policy (its def
 		// fills any gaps the parent left unset), compaction overridable

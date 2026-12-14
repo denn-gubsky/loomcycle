@@ -167,6 +167,19 @@ func (d *Document) setRemoteFolder(ctx context.Context, key sqlmem.ScopeKey, fol
 	if _, err := parseGitSyncRef(in.RemoteRef, ds.Config.BaseURL, true); err != nil {
 		return errValidation("set_remote: "+err.Error(), "Pass remote_ref as <branch>:<directory>, e.g. main:docs."), nil
 	}
+	// Binding the folder again ends its old binding: a run must hold the old
+	// direction too, as unbind asks (RFC IC Q8).
+	if !tools.IsOffRunPlane(ctx) {
+		old, bound, err := d.folderRow(ctx, key, folder)
+		if err != nil {
+			return errFrom("set_remote: "+err.Error(), err), nil
+		}
+		if bound {
+			if r := syncGrantRefusal(ctx, "set_remote", old.Direction); r != nil {
+				return *r, nil
+			}
+		}
+	}
 	now := time.Now().UnixNano()
 	f := syncFolder{Path: folder, syncBinding: syncBinding{Source: in.Source, RemoteRef: in.RemoteRef, Kind: config.DocumentSourceKindGit,
 		Direction: direction, ConflictRule: rule, Auto: in.Auto != nil && *in.Auto, State: syncStateNeverSynced, CreatedAt: now, UpdatedAt: now}}

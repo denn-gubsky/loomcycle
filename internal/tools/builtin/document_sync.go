@@ -94,6 +94,10 @@ func (d *Document) setRemote(ctx context.Context, key sqlmem.ScopeKey, mscope st
 	if rule != syncConflictLocal && rule != syncConflictRemote && rule != syncConflictHold {
 		return errValidation(fmt.Sprintf("set_remote: conflict_rule must be \"local\" (default), \"remote\" or \"hold\", got %q", rule), ""), nil
 	}
+	// The run's sync grant (Q8), before a document or a folder is bound.
+	if r := syncGrantRefusal(ctx, "set_remote", direction); r != nil {
+		return *r, nil
+	}
 	// A folder (under_path, no document) is bound to a repository directory
 	// (RFC IC Q7, document_sync_git_folder.go).
 	if folder, isFolder, ferr := syncFolderTarget(in); isFolder {
@@ -115,6 +119,19 @@ func (d *Document) setRemote(ctx context.Context, key sqlmem.ScopeKey, mscope st
 	}
 	if _, err := d.documentRootChunk(ctx, key, docID); err != nil {
 		return errNotFound("set_remote: "+err.Error(), "Pass the local document's id or path; find it with op=query_documents."), nil
+	}
+	// Binding again replaces the binding, which ends the old one: a run must
+	// hold the old direction too, as unbind asks.
+	if !tools.IsOffRunPlane(ctx) {
+		old, bound, err := d.readBinding(ctx, key, mscope, docID)
+		if err != nil {
+			return errFrom("set_remote: "+err.Error(), err), nil
+		}
+		if bound {
+			if r := syncGrantRefusal(ctx, "set_remote", old.Direction); r != nil {
+				return *r, nil
+			}
+		}
 	}
 	kind := ds.Kind
 	if kind == "" {
@@ -143,6 +160,12 @@ func (d *Document) syncDocument(ctx context.Context, key sqlmem.ScopeKey, mscope
 		return errValidation(fmt.Sprintf("sync: direction must be \"pull\" (default) or \"push\", got %q", direction), ""), nil
 	}
 	if r := d.schemeDocumentPeerRefusal(ctx, key, "sync", in); r != nil {
+		return *r, nil
+	}
+	// The run's sync grant (Q8), at the op, whatever kind the binding is and
+	// for a folder too: it covers the direction this sync runs in, the one
+	// passed, else the binding's.
+	if r := d.boundGrantRefusal(ctx, key, mscope, in, "sync", direction); r != nil {
 		return *r, nil
 	}
 	// A git binding or a folder binding (RFC IC P2, document_sync_git_ops.go).
@@ -1524,6 +1547,11 @@ type diffEntry struct {
 // only one side are counted. Unkeyed chunks on each side are counted (never
 // reconcilable).
 func (d *Document) diffRemote(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, in docInput) (tools.Result, error) {
+	// diff_remote writes nothing but reads the remote: in a run it needs the
+	// grant for the binding's direction (or the one passed), as sync does.
+	if r := d.boundGrantRefusal(ctx, key, mscope, in, "diff_remote", in.Direction); r != nil {
+		return *r, nil
+	}
 	// A git binding or a folder binding: the sync's plan, nothing written.
 	if res, handled := d.syncOrDiffGit(ctx, key, mscope, "diff_remote", in, true); handled {
 		return res, nil

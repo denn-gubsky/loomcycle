@@ -415,6 +415,9 @@ func validateAgentGrants(c *Config, name string, agent AgentDef) error {
 	if err := ValidateGitRemote(agent.GitRemote); err != nil {
 		return fmt.Errorf("agent %q: %w", name, err)
 	}
+	if err := ValidateDocumentSync(agent.DocumentSync); err != nil {
+		return fmt.Errorf("agent %q: %w", name, err)
+	}
 	if err := ValidateAgentWorkspace(agent.Workspace); err != nil {
 		return fmt.Errorf("agent %q: %w", name, err)
 	}

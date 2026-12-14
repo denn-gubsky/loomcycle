@@ -216,6 +216,15 @@ var narrowAtMost = map[string]struct {
 		widerChild:    RunPolicy{DesignDef: DesignDefPolicyValue{Scopes: []string{"named:acme", "named:beta"}}},
 		widerOfParent: RunPolicy{DesignDef: DesignDefPolicyValue{Scopes: []string{"named:acme"}}},
 	},
+	"DocumentSync": {
+		// Zero is "no sync", not "unbounded", as for GitRemote.
+		atMost: func(c, p RunPolicy) bool {
+			return (!c.DocumentSync.Pull || p.DocumentSync.Pull) && (!c.DocumentSync.Push || p.DocumentSync.Push)
+		},
+		wideOwn:       RunPolicy{DocumentSync: DocumentSyncPolicyValue{Pull: true, Push: true}},
+		widerChild:    RunPolicy{DocumentSync: DocumentSyncPolicyValue{Pull: true, Push: true}},
+		widerOfParent: RunPolicy{DocumentSync: DocumentSyncPolicyValue{Pull: true}},
+	},
 	"GitRemote": {
 		// Zero is "no network", not "unbounded": a parent that may not fetch
 		// passes no fetch on, so this comparator does not set
