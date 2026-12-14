@@ -19,6 +19,7 @@ import (
 	"github.com/pmezard/go-difflib/difflib"
 
 	"github.com/denn-gubsky/loomcycle/internal/audit"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	memrank "github.com/denn-gubsky/loomcycle/internal/memory"
@@ -107,6 +108,11 @@ type Document struct {
 	// unit test) refuses a sync by anyone but the binding's own subject while a
 	// caller set is in force.
 	SubjectACL tools.LiveResolveFunc
+
+	// ACLMode is the access-control rollout mode of a tenant (the server's
+	// ACLModeFor), stamped on a sync a trigger starts, which no surface stamps
+	// (RFC IC P4, document_sync_trigger.go). Nil: compat.
+	ACLMode func(tenant string) authz.Mode
 
 	// Git is the Git tool whose network core a git sync binding reaches its
 	// repository through (RFC IC P2, Git.RunNetwork): the same host lists,
