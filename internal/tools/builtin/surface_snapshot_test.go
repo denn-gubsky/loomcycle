@@ -19,15 +19,19 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/workspace"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/lifecycle"
+	"github.com/denn-gubsky/loomcycle/internal/workspace/snapshotdriver"
 	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 )
 
 // driverSnapshotter draws a snapshot with the real driver
-// (internal/workspace/snapshotdriver) and a local Chrome or Chromium, as a
-// browser session would, and reads pictures from files.
+// (internal/workspace/snapshotdriver) and a local Chrome or Chromium, or in
+// the browser session image LOOMCYCLE_TEST_SNAPSHOT_IMAGE names, as a browser
+// session would, and reads pictures from files.
 type driverSnapshotter struct {
-	t      *testing.T
-	chrome string
+	t *testing.T
+	// driver runs the driver with no arguments of its own yet; each snapshot
+	// copies it with its arguments appended.
+	driver *exec.Cmd
 	files  map[string][]byte
 	mu     sync.Mutex
 	calls  int
@@ -41,15 +45,15 @@ func (d *driverSnapshotter) SurfaceSnapshot(_ context.Context, _ lifecycle.Owner
 	if a.FullHeight {
 		full = "1"
 	}
-	args := []string{"../../workspace/snapshotdriver/snapshot.py", strconv.Itoa(a.Width), strconv.Itoa(a.Height), strconv.Itoa(a.Scale), full, strconv.Itoa(a.MaxHeight), "--",
+	args := []string{strconv.Itoa(a.Width), strconv.Itoa(a.Height), strconv.Itoa(a.Scale), full, strconv.Itoa(a.MaxHeight), "--",
 		"--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--no-first-run", "--no-default-browser-check", "--deny-permission-prompts",
 		"--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1", "--proxy-server=0.0.0.0:9", "--proxy-bypass-list=<-loopback>"}
 	if dir := os.Getenv("LOOMCYCLE_TEST_SNAPSHOT_OUT"); dir != "" {
 		_ = os.WriteFile(dir+"/bundle.json", bundle, 0o600)
-		_ = os.WriteFile(dir+"/args.txt", []byte(strings.Join(args[1:], "\n")), 0o600)
+		_ = os.WriteFile(dir+"/args.txt", []byte(strings.Join(args, "\n")), 0o600)
 	}
-	cmd := exec.Command("python3", args...)
-	cmd.Env = append(os.Environ(), "LOOMCYCLE_SNAPSHOT_BROWSER="+d.chrome)
+	cmd := exec.Command(d.driver.Path, append(append([]string{}, d.driver.Args[1:]...), args...)...)
+	cmd.Env = d.driver.Env
 	cmd.Stdin = bytes.NewReader(bundle)
 	var out, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &stderr
@@ -69,18 +73,18 @@ func (d *driverSnapshotter) GetFileRow(_ context.Context, _ store.WorkspaceRow, 
 }
 
 // snapshotFixture is a fluid fixture whose surface takes snapshots with the
-// real driver; skipped without python3 and a Chrome or Chromium.
+// real driver; skipped when the driver cannot run here (see
+// snapshotdriver.TestCommand).
 func snapshotFixture(t *testing.T) (*fluidFixture, *driverSnapshotter, context.Context) {
 	t.Helper()
 	if testing.Short() {
 		t.Skip("starts a browser")
 	}
-	chrome := findTestChrome()
-	if _, err := exec.LookPath("python3"); err != nil || chrome == "" {
-		t.Skip("no python3, or no Chrome or Chromium (set LOOMCYCLE_TEST_CHROME)")
-	}
+	// Built here, on the test's goroutine, where a skip can happen; the
+	// snapshots run on the tool's.
+	driver := snapshotdriver.TestCommand(t)
 	f := newFluidFixture(t)
-	d := &driverSnapshotter{t: t, chrome: chrome, files: map[string][]byte{"pics/dot.png": tinyPNG(t)}}
+	d := &driverSnapshotter{t: t, driver: driver, files: map[string][]byte{"pics/dot.png": tinyPNG(t)}}
 	f.surface.Snapshotter = d
 	f.surface.Config.Snapshot.Enabled = true
 	f.surface.Config.Snapshot.MaxHeightPx = 3000
@@ -88,23 +92,6 @@ func snapshotFixture(t *testing.T) (*fluidFixture, *driverSnapshotter, context.C
 	ctx := f.runCtx(t, "alice", "", wsSurface)
 	f.mustOK(t, ctx, `{"op":"open","name":"board"}`)
 	return f, d, ctx
-}
-
-func findTestChrome() string {
-	if p := os.Getenv("LOOMCYCLE_TEST_CHROME"); p != "" {
-		return p
-	}
-	for _, p := range []string{"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium"} {
-		if _, err := os.Stat(p); err == nil {
-			return p
-		}
-	}
-	for _, n := range []string{"chromium", "chromium-browser", "google-chrome", "google-chrome-stable"} {
-		if p, err := exec.LookPath(n); err == nil {
-			return p
-		}
-	}
-	return ""
 }
 
 func tinyPNG(t *testing.T) []byte {

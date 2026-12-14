@@ -5,37 +5,19 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"image/png"
-	"os"
-	"os/exec"
 	"testing"
 )
 
 // The tests run the driver with python3 and a local Chrome or Chromium
-// (LOOMCYCLE_TEST_CHROME, else the usual places); without either they are
-// skipped. The switches are the worker's that matter here: no address is
+// (LOOMCYCLE_TEST_CHROME, else the usual places), or in a browser session
+// image (LOOMCYCLE_TEST_SNAPSHOT_IMAGE; see TestCommand); without either they
+// are skipped. The switches are the worker's that matter here: no address is
 // reachable but through the driver's interception. --no-sandbox and
 // --disable-dev-shm-usage are the worker's too: Ubuntu 24.04 runners restrict
 // the user namespaces Chrome's own sandbox needs, and the browser crashes.
 var testSwitches = []string{"--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--no-first-run", "--no-default-browser-check",
 	"--deny-permission-prompts", "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1",
 	"--proxy-server=0.0.0.0:9", "--proxy-bypass-list=<-loopback>"}
-
-func findChrome() string {
-	if p := os.Getenv("LOOMCYCLE_TEST_CHROME"); p != "" {
-		return p
-	}
-	for _, p := range []string{"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/Applications/Chromium.app/Contents/MacOS/Chromium"} {
-		if _, err := os.Stat(p); err == nil {
-			return p
-		}
-	}
-	for _, n := range []string{"chromium", "chromium-browser", "google-chrome", "google-chrome-stable"} {
-		if p, err := exec.LookPath(n); err == nil {
-			return p
-		}
-	}
-	return ""
-}
 
 type header struct {
 	Notices []map[string]any `json:"notices"`
@@ -50,17 +32,11 @@ func runDriver(t *testing.T, bundle map[string]any, args ...string) (header, []b
 	if testing.Short() {
 		t.Skip("starts a browser")
 	}
-	chrome := findChrome()
-	py, err := exec.LookPath("python3")
-	if chrome == "" || err != nil {
-		t.Skip("no Chrome or Chromium, or no python3")
-	}
 	in, err := json.Marshal(bundle)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(py, append(append([]string{"snapshot.py"}, args...), append([]string{"--"}, testSwitches...)...)...)
-	cmd.Env = append(os.Environ(), "LOOMCYCLE_SNAPSHOT_BROWSER="+chrome)
+	cmd := TestCommand(t, append(append(append([]string{}, args...), "--"), testSwitches...)...)
 	cmd.Stdin = bytes.NewReader(in)
 	var out, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &stderr
