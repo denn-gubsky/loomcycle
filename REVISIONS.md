@@ -10,10 +10,10 @@ For the **public roadmap**, see [`docs/PLAN.md`](docs/PLAN.md).
 
 ## What's in v1.184.0
 
-*A git-bound document can now sync both ways in one call: a part changed on one side goes to the other, and a part changed on both follows the binding's conflict rule and is kept as a conflict record until someone settles it (RFC IC P3). A binding marked `auto` pushes on its own once its document has been quiet for a moment (RFC IC P4), and a guard stops a sync that would rewrite most of a document. `Surface op=snapshot` takes `data` and `design` with a trial tree again, and the snapshot driver no longer hangs on a macOS browser whose Keychain answers slowly.*
+*A git-bound document can now sync both ways in one call: a part changed on one side goes to the other, and a part changed on both follows the binding's conflict rule and is kept as a conflict record until someone settles it (RFC IC P3). A binding marked `auto` pushes on its own once its document has been quiet for a moment, a schedule or a webhook can sync a document with no agent run (`delivery: sync`), and the Web UI gains a Sync panel (RFC IC P4); a guard stops a sync that would rewrite most of a document. `Surface op=snapshot` takes `data` and `design` with a trial tree again, and the snapshot driver no longer hangs on a macOS browser whose Keychain answers slowly.*
 
-The v1.184 line: #3518 to #3529.
-- `@loomcycle/client` moves to 1.184.0 with the `list_conflicts` and `resolve_conflict` ops and `conflict_id`, `take` and `allow_mass_change` on `DocumentToolInput` (#3518). The Python package moves to 1.184.0 with no change of its own.
+The v1.184 line: #3518 to #3529 and #3526 (#3525 and #3528 merged after the tag and ship in the next release).
+- `@loomcycle/client` moves to 1.184.0 with the `list_conflicts` and `resolve_conflict` ops and `conflict_id`, `take` and `allow_mass_change` on `DocumentToolInput` (#3518), and `delivery: "sync"`, `document_sync` and the exported `TriggerDocumentSync` on the ScheduleDef and WebhookDef overlays (#3526). The Python package moves to 1.184.0 with no change of its own.
 - No Postgres migration. Conflict records live in a per-scope document-plane table, `document_sync_conflicts` (#3518).
 - No proto change. Code-js ABI unchanged (1.5.0).
 
@@ -22,11 +22,13 @@ The v1.184 line: #3518 to #3529.
 - **A sync that would change more than 30% of a document's parts is stopped (#3518).** `storage.sync_max_change_percent` (1–100, default 30, never below 3 parts or documents) sets the share; such a sync writes nothing and fails `mass_change`, and `diff_remote` reports `mass_change`. Pass `allow_mass_change: true` to run it. A first sync, with no base yet, is not guarded.
 - **A binding with `auto: true` that pushes now syncs on its own (#3522)** when the change feed is on (`LOOMCYCLE_MEMORY_CHANGES_ENABLED`) with SQL Memory: about 10 seconds after its document stops changing, at most 5 minutes after the first change. It acts as the binding's subject with the subject's current rules. A binding made in open mode is not pushed on change while access control is wired; bind it again as an authenticated caller.
 - **A change subscription name may not start with `loomcycle:` (#3522).** The runtime keeps its own cursor under that prefix.
+- **A `delivery: sync` schedule or webhook refuses the run-shaped fields (#3526)** (agent, prompt, channel, team, on_complete, credentials and the rest, and on a webhook `payload_mapping`), and needs an author: written from a run, the agent's `document_sync` grant for the direction is asked and recorded as the definition's `author_grant`.
 
 ### Two-way document sync (RFC IC)
 
 - **Both directions and conflict records (P3, #3518).** `direction: both` on a git binding, or on the call, merges by part against the base: a part changed on one side goes to the other; a part changed on both follows the binding's `conflict_rule` (`local`, the default, `remote`, or `hold`, which writes neither side) and is kept as a record with the base and both versions. Added parts are created on the other side; a part removed on one side is reported, never deleted and never brought back. New ops `list_conflicts` and `resolve_conflict` (`take: local | remote | text`). The file is spliced at its headings, so the parts a sync leaves alone keep their bytes. The document's title and opening text merge like a part, a part the file moved is carried here when this side left it alone, and a file gone from the remote marks an imported document's source removed. One `document_sync` audit line per sync and per resolution.
 - **Sync on change (P4, #3522).** See the upgrade notes. A sync started by a change runs `op=sync` with every gate of a caller's sync; it does not start another from its own pull, and a failed one waits for the next manual or scheduled sync.
+- **Sync deliveries and the Sync panel (P4, #3526).** `delivery: sync` on a ScheduleDef or WebhookDef, and on yaml `scheduled_runs` and `webhooks`, takes `document_sync: {scope, document_id | under_path, direction?}` and syncs that target as the definition's author, with no agent run. The target comes from the definition only; nothing in a webhook body reaches it. A schedule's missed slots collapse and a refused sync is a failed fire; a webhook answers `202 {"delivery":"sync"}` after its signature and replay checks and syncs detached. The Web UI's knowledge base gains a Sync panel for bindings, conflicts and these deliveries (en, ru, uk).
 
 ### Surface snapshots (RFC IE)
 
