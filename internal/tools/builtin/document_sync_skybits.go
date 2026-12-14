@@ -33,7 +33,7 @@ package builtin
 //
 // The doc's title is not part of its HTML and no tool this adapter calls reads
 // it, so the title does not cross (a departure from ruling Q5, recorded in RFC
-// IC section 12); neither do tags. The text before the doc's first heading
+// IC section 13); neither do tags. The text before the doc's first heading
 // crosses as the document's opening text. Skybits docs are never created or
 // removed by a sync: a binding names an existing doc, and one gone from Skybits
 // sets the binding's state to remote_gone.
