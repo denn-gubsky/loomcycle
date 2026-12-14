@@ -143,7 +143,9 @@ func (w *Workspace) gitOpen(ctx context.Context, o lifecycle.Owner, in workspace
 // since only the user's row is found. It answers nil, ok, for no durable
 // workspace of the name, one that is not a git workspace, and one this run
 // holds already. An open that names repo, credential, branch or base must
-// name the row's own. release frees the git slot the checks hold.
+// name the row's own. A discard whose recorded credential no longer resolves
+// skips that credential's proof alone (see below). release frees the git slot
+// the checks hold.
 func (w *Workspace) durableGitTakeover(ctx context.Context, o lifecycle.Owner, in workspaceInput) (*lifecycle.GitTakeover, func(), tools.Result, bool) {
 	none := func() {}
 	row, err := w.Manager.GetDurable(ctx, o, in.Name)
@@ -175,7 +177,25 @@ func (w *Workspace) durableGitTakeover(ctx context.Context, o lifecycle.Owner, i
 	}
 	c, res, ok := w.checkGitNet(ctx, o, false, g.URL, g.Credential)
 	if !ok {
-		return nil, nil, res, false
+		class, _ := refusalParts(res)
+		if in.Op != "release" || !in.Discard || class != "credential_unresolvable" {
+			return nil, nil, res, false
+		}
+		// Ruling Q9, amended 2026-12-14: a credential that no longer
+		// resolves (deleted, say) would leave the user's own workspace
+		// neither openable nor discardable. A discard only removes what
+		// is the user's own and asks the forge nothing, so it goes ahead
+		// with every other check of the takeover passed; the credential's
+		// proof is skipped, and the audit line says so. An open, a
+		// credential that resolves but no longer covers the repository,
+		// and every other refusal still refuse.
+		if c, res, ok = w.checkGitNet(ctx, o, false, g.URL, ""); !ok {
+			return nil, nil, res, false
+		}
+		if ev := gitAuditOf(ctx); ev != nil {
+			ev.GitCredential, ev.GitProofSkipped = g.Credential, class
+		}
+		return &lifecycle.GitTakeover{URL: g.URL, Credential: g.Credential, Timeout: c.timeout}, c.release, tools.Result{}, true
 	}
 	return &lifecycle.GitTakeover{URL: g.URL, Credential: g.Credential, Username: c.username, Token: c.token, Timeout: c.timeout}, c.release, tools.Result{}, true
 }
