@@ -114,6 +114,11 @@ type Document struct {
 	// sync.
 	Git *Git
 
+	// SyncMCP calls the tools of the mounted MCP server an MCP-backed sync
+	// binding (a Skybits doc, RFC IC P5) reaches its remote through, as the
+	// binding's subject (mcp.SyncTools). Nil: such a binding cannot sync.
+	SyncMCP SyncMCP
+
 	// Audience answers which documents every member of a tenant may read: the
 	// taxonomy's figures (node statistics, series, node annotations) are computed
 	// from those alone (RFC GM C8, document_audience.go). main.go sets the access-

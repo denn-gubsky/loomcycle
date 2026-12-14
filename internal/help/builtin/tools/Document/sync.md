@@ -1,12 +1,13 @@
 ---
 name: Document/sync
-description: "Document op=sync — reconcile a bound document with its peer copy, pulling the peer's keyed chunks in (default) or pushing yours up."
+description: "Document op=sync — reconcile a bound document with its peer copy, git file or Skybits doc, pulling the other side's changes in (default), pushing yours, or both."
 ---
 `sync` copies changes between a local document and the peer document it was
 bound to with `set_remote`. It only works when the operator has configured
 that peer as a document source. Run `diff_remote` first to see what it will
 change. A document bound to a file in a git repository syncs by part instead:
-see "A git binding" below.
+see "A git binding" below; one bound to a Skybits doc syncs by section: see "A
+Skybits binding".
 
 **Only keyed chunks travel** — chunks that carry a `natural_key` (written with
 `upsert_chunk`). Chunks are matched across the two servers by that key, never
@@ -81,9 +82,9 @@ state, and a link a judge refuted or an operator rejected stays where it is.
 - `document_id` (or `id`), or `path` — one is required: the LOCAL document, as
   bound with `set_remote`.
 - `direction` — `pull` (default): the peer's chunks are written into your
-  document. `push`: your chunks are written to the peer. `both` (a git
-  binding only): each side's changes go to the other in one call. Omitted,
-  the binding's own direction.
+  document. `push`: your chunks are written to the peer. `both` (a git or
+  Skybits binding only): each side's changes go to the other in one call.
+  Omitted, the binding's own direction.
 - `allow_mass_change` — a git sync the mass-change guard stopped runs anyway
   (see "A git binding").
 - `under_path` — instead of a document: a Path folder bound to a git directory.
@@ -253,4 +254,50 @@ name is not a Path name, and anything the folder's subject may not `sync` and
 
 ```json
 {"op": "sync", "under_path": "/kb/handbook", "direction": "push"}
+```
+
+## A Skybits binding
+
+A document bound to a Skybits doc (a source of `kind: skybits`) syncs through
+the Skybits MCP server the source names, by section: each heading of the doc
+is a part, a level below the document's title, matched against the base as a
+git file's parts are. `pull`, `push` and `both`, the conflict rules, conflict
+records, the mass-change guard and `diff_remote` behave as for git. What
+differs:
+
+- **The text.** The doc's HTML is read as Markdown, and a part's Markdown is
+  written as HTML. Both sides are compared in the form a text has after a
+  trip to Skybits and back, so a spelling Skybits does not keep
+  (`__bold__` for `**bold**`) is never an edit. Formatting Markdown has no
+  syntax for (underline, superscript, colour) is not carried; a heading
+  crosses as plain text; an image crosses only when its source is an http(s)
+  URL (a chunk image crosses as its alt text).
+- **What a push writes.** Only the sections whose text differs, each as an
+  exact replace of that section's HTML as read, all in one atomic batch: the
+  other sections and every section's id stay. A section anyone changed since
+  the read makes the whole batch fail and nothing is written; `both` then
+  starts again from a fresh read. A part new here is inserted before the
+  section it precedes. A sync never removes or moves a section in Skybits,
+  and never creates or removes a doc.
+- **The title** does not cross (no tool the sync calls reads it); neither do
+  tags. The text before the doc's first heading crosses as the document's
+  opening text.
+- **The account's settings.** An edit the Skybits account blocks or holds for
+  review leaves the state `needs_review`; nothing is counted as written, and
+  the next sync tries again.
+- **Nothing to do.** A sync whose binding is `in_sync`, whose doc is still at
+  the revision recorded (from `document_history`) and whose document still
+  has the text recorded writes nothing and reads no more.
+
+Every call to the server acts as the binding's subject (its tenant and user,
+never the agent), so the server's own credential resolves for that subject.
+The server must be one the subject's tenant or the operator mounted; only
+`read_document`, `document_history` and `edit_document` are called; each call
+is asked of the subject's access-control rules as `invoke` on
+`mcp:<server>/<tool>`; and each call writes a `document_sync_mcp` audit line
+(server, tool, outcome; never the text), besides the sync's `document_sync`
+line. `remote_revision` is the doc's Skybits revision.
+
+```json
+{"op": "sync", "path": "/docs/runbook", "direction": "both"}
 ```

@@ -19,15 +19,17 @@ A bound one: `{document_id, bound: true, source, remote_ref, kind, direction,
 conflict_rule, auto, tenant_id, subject, agent?, state, last_sync_at?,
 last_outcome?, remote_revision?, local_hash?, created_at?, legacy}`.
 
-- `kind` — what the source is: `loomcycle` (a peer loomcycle) or `git` (a file
-  in a repository).
+- `kind` — what the source is: `loomcycle` (a peer loomcycle), `git` (a file
+  in a repository) or `skybits` (a Skybits doc).
 - `subject` — who a sync acts as: the subject that made the binding. Each sync
   checks again that it may still `sync` and `write` the document.
 - `state` — `never_synced` until the first sync, then `in_sync` or `error`; a
-  git binding also `local_ahead`, `remote_ahead`, `conflicts`, `diverged`, `remote_gone` or
-  `needs_reauth`.
+  git or Skybits binding also `local_ahead`, `remote_ahead`, `conflicts`, `diverged`, `remote_gone` or
+  `needs_reauth`; a Skybits binding also `needs_review` (the account's settings
+  blocked the sync's edit or hold it for review).
 - `remote_revision` — for a git binding, `<commit>:<blob>`: the commit read
-  and the file's blob id at the last sync.
+  and the file's blob id at the last sync; for a Skybits binding, the doc's
+  revision.
 
 With `under_path` and no document, `get_binding` reads a folder's binding:
 `{under_path, folder: true, bound, source, remote_ref, kind, direction, ...}`.

@@ -334,8 +334,11 @@ func (d *Document) resolveConflict(ctx context.Context, key sqlmem.ScopeKey, msc
 	if err != nil {
 		return errFrom(op+": "+err.Error(), err), nil
 	}
+	if ok && b.Kind == config.DocumentSourceKindSkybits {
+		return d.resolveSkybitsConflict(ctx, key, mscope, in, c, b, docID), nil
+	}
 	if !ok || b.Kind != config.DocumentSourceKindGit {
-		return errBusiness(op+": the document is no longer bound to a git source", "Bind it again with op=set_remote, or leave the record."), nil
+		return errBusiness(op+": the document is no longer bound to a git or skybits source", "Bind it again with op=set_remote, or leave the record."), nil
 	}
 	if r := d.recheckBindingSubject(ctx, key, op, b); r != nil {
 		return *r, nil

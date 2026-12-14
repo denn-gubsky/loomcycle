@@ -309,6 +309,19 @@ type gitDocWork struct {
 	remoteHead  mdChunk
 	headBase    mdChunk
 	hasHeadBase bool
+	// canon, when set, puts the document's parts in the form the remote's text
+	// is compared in (a Skybits binding's canonical Markdown, RFC IC P5); nil
+	// compares the document's text as it is (git).
+	canon func(gitLocalDoc) gitLocalDoc
+}
+
+// snapshotFor reads the document again for w, in the form w compares in.
+func (d *Document) snapshotFor(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, w *gitDocWork) (gitLocalDoc, error) {
+	l, err := d.gitLocalSnapshot(ctx, key, mscope, w.b.DocumentID)
+	if err != nil || w.canon == nil {
+		return l, err
+	}
+	return w.canon(l), nil
 }
 
 // gitDocReport is a git sync's answer for one document.
