@@ -22,7 +22,7 @@
 
 ---
 
-> 🌳 **Stable and in production.** loomcycle is past v1.0 (currently v1.183) — feature-complete, hardened, and distribution-ready (Homebrew, multi-arch Docker, a Claude Code plugin, TS + Python adapters, a TrueNAS app). **Validated by two months of continuous production operation at JobEmber.ai** under real user load, with multi-replica HA on Postgres. Development since v1.0 has been new primitives plus hardening — see [`REVISIONS.md`](REVISIONS.md) for recent releases and [the releases page](https://github.com/denn-gubsky/loomcycle/releases) for the full history. Apache-2.0. We welcome bug reports, security disclosures, feature contributions, downstream consumers, and forks. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
+> 🌳 **Stable and in production.** loomcycle is past v1.0 (currently v1.184) — feature-complete, hardened, and distribution-ready (Homebrew, multi-arch Docker, a Claude Code plugin, TS + Python adapters, a TrueNAS app). **Validated by two months of continuous production operation at JobEmber.ai** under real user load, with multi-replica HA on Postgres. Development since v1.0 has been new primitives plus hardening — see [`REVISIONS.md`](REVISIONS.md) for recent releases and [the releases page](https://github.com/denn-gubsky/loomcycle/releases) for the full history. Apache-2.0. We welcome bug reports, security disclosures, feature contributions, downstream consumers, and forks. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ---
 
@@ -214,24 +214,23 @@ been primitives plus hardening: memory, documents, teams, sandboxing, retention
 and erasure. The agentic-memory subsystem and the document surfaces built on it
 remain the main direction.
 
-The most recent line (v1.183.0) records a set of documents as a named,
-immutable release that can be read back, diffed and copied again, and keeps a
-document or a folder in step with a git repository, one direction per sync,
-under a new `document_sync` grant. loomcycle can act for a person at a forge:
-a commit can name the person as its author, an operator can place a
-credential in a user's or an agent's own scope, loomcycle is an OpenID
-Connect provider with confidential app clients, and a git workspace can be
-durable. An agent can take a picture of its FluidUI surface and try taps and
-typing on it first; a taxonomy can be walked as folders and computed in a lens
-of its own; and a parked interactive run can wake when a background child
-ends. SQL Memory names its Postgres roles per installation. Read the upgrade
-notes in [`REVISIONS.md`](REVISIONS.md).
+The most recent line (v1.184.0) lets a document bound to a git repository
+sync both ways in one call: each side's changes go to the other, and a part
+changed on both follows the binding's conflict rule and is kept as a record
+until someone settles it. A binding marked `auto` pushes on its own once its
+document is quiet, and a guard stops a sync that would rewrite most of a
+document. `Surface op=snapshot` takes `data` and `design` with a trial tree
+again. Read the upgrade notes in [`REVISIONS.md`](REVISIONS.md).
 
-Before it, v1.182.0 lets a FluidUI surface take a design system and a theme,
-adds MCP feeds, charts, tables and a map to live data, bounds which agents a
-run may spawn, and makes a caller's document delete restorable within a
-window; v1.181.0 gives a FluidUI surface live data (a data model, `stat`,
-`gauge` and `clock`, channel and route feeds) and lets a file a run keeps in a
+Before it, v1.183.0 records a set of documents as a named, immutable release,
+keeps a document in step with a git repository one direction per sync, lets
+loomcycle act for a person at a forge (commit author, placed credentials, an
+OpenID Connect provider, durable git workspaces) and lets an agent take a
+picture of its FluidUI surface; v1.182.0 lets a FluidUI surface take a design
+system and a theme, adds MCP feeds, charts, tables and a map to live data,
+bounds which agents a run may spawn, and makes a caller's document delete
+restorable within a window; v1.181.0 gives a FluidUI surface live data (a
+data model, `stat`, `gauge` and `clock`, channel and route feeds) and lets a file a run keeps in a
 volume be downloaded after the run ends; v1.180.0 animates each change to a
 FluidUI surface the way the agent asks and tells a run when a workspace's
 worker goes away and comes back; v1.179.0 adds FluidUI: with the `Surface` tool an
