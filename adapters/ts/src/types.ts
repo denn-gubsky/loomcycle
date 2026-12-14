@@ -5768,7 +5768,9 @@ export type DocumentToolInput = {
   /** get_chunk / get_document / export_md: read as this release (its id)
    *  recorded it, writing nothing (RFC IB P2). */
   release?: string;
-  /** release_diff: the release compared from (its id). */
+  /** release_diff: the release compared from (its id). copy_documents: copy
+   *  the documents as this release recorded them instead of the live ones
+   *  (RFC IB P3); `document_ids` narrows it, `under_path` is refused. */
   from_release?: string;
   /** release_diff: the release compared to (its id), or `"current"` for the
    *  live documents it recorded. */

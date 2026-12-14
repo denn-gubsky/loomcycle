@@ -65,6 +65,9 @@ const (
 	// A scheme document the ontology references (RFC GM P1.5) is part of the
 	// ontology, and is copied or moved no more than it is.
 	copyIsSchemeDocument = "is_scheme_document"
+	// copy_documents from_release only (RFC IB P3): the release holds the document
+	// redacted, so there is no text left to copy.
+	copyErased = "erased"
 	// move_documents only.
 	moveIDCollision = "id_collision"
 )
@@ -175,6 +178,9 @@ func (d *Document) copyDocuments(ctx context.Context, src sqlmem.ScopeKey, srcMe
 	if src == dst && len(pathMap) == 0 {
 		return errValidation(op+": a copy into the same scope needs a path_map",
 			"Every copy would take a name its original already holds. Pass path_map, e.g. {\"/docs\": \"/docs-copy\"}."), nil
+	}
+	if in.FromRelease != "" {
+		return d.copyFromRelease(ctx, src, srcMem, dst, dstMem, in, pathMap)
 	}
 	ids, unreadable, refused := d.copySet(ctx, src, op, in, false, copyMaxDocuments)
 	if refused != nil {
@@ -355,65 +361,9 @@ func (d *Document) planCopy(ctx context.Context, p *copyPlan, op string, ids []s
 		if len(sourceNames) == 0 {
 			sourceNames = []string{"/documents/" + docDefaultPathSegment(doc.title, id)}
 		}
-		ok := true
-		for _, n := range sourceNames {
-			t := mapPath(n, pathMap)
-			canonical, nerr := normalizePath(t)
-			if nerr != nil {
-				p.refuse(id, copyPathCollision, "target name "+t+" is not a valid path: "+nerr.Error())
-				ok = false
-				break
-			}
-			if p.dst.Scope == "tenant" && canonical == memrank.OntologyPath {
-				p.refuse(id, copyIsOntology, "the target name is the tenant ontology's")
-				ok = false
-				break
-			}
-			// The other reserved names are the operator's to give (RFC FY Part C).
-			if reservedNameRefusal(ctx, op, p.dst.Scope, canonical) != nil {
-				p.refuse(id, copyReservedName, "the target name "+canonical+" is reserved in the tenant scope; only an operator may give it")
-				ok = false
-				break
-			}
-			if taxonomyMountWriteErr(p.dst.Scope, canonical) != nil {
-				p.refuse(id, copyReservedName, "the target name "+canonical+" is in the read-only taxonomy mount (read_only_mount)")
-				ok = false
-				break
-			}
-			if other, taken := claimed[canonical]; taken {
-				p.refuse(id, copyPathCollision, "target name "+canonical+" is also the target of document "+other)
-				ok = false
-				break
-			}
-			// Asked before the target is probed for what holds the name, so a
-			// name the caller may not write says nothing about the target scope.
-			if dstACL != nil {
-				if r := dstACL.path(ctx, op, "write", canonical); r != nil {
-					p.refuse(id, copyForbidden, "write on the target name "+canonical+" is not allowed")
-					ok = false
-					break
-				}
-			}
-			parent, name, _ := splitPath(canonical)
-			if row, gerr := d.Store.DirentGet(ctx, direntTenant(ctx), p.dst.Scope, direntScopeID(p.dst), parent, name); gerr == nil {
-				// A move that stopped after naming its target already holds the
-				// name, for the same document: that is its own work.
-				if p.move && doc.resumed && direntDocumentID(row) == id {
-					doc.targets = append(doc.targets, canonical)
-					continue
-				}
-				p.refuse(id, copyPathCollision, "target name "+canonical+" already names something in scope "+p.dst.Scope)
-				ok = false
-				break
-			} else {
-				var nf *store.ErrNotFound
-				if !asNotFound(gerr, &nf) {
-					return gerr
-				}
-			}
-			doc.targets = append(doc.targets, canonical)
-		}
-		if !ok {
+		if ok, err := d.planTargetNames(ctx, p, op, dstACL, doc, sourceNames, pathMap, claimed); err != nil {
+			return err
+		} else if !ok {
 			continue
 		}
 		// A resumed move's own rows hold its keys already.
@@ -439,6 +389,64 @@ func (d *Document) planCopy(ctx context.Context, p *copyPlan, op string, ids []s
 		p.docs = append(p.docs, doc)
 	}
 	return d.countCopy(ctx, p)
+}
+
+// planTargetNames decides doc's names in the target scope: each of sourceNames
+// rewritten by pathMap, checked against the target's reserved names, the names other
+// members take (claimed), the caller's write rules and what the target holds. A
+// name that cannot be given refuses the document (recorded on p) and ok is false.
+func (d *Document) planTargetNames(ctx context.Context, p *copyPlan, op string, dstACL *docACL, doc *copyDoc, sourceNames []string, pathMap [][2]string, claimed map[string]string) (bool, error) {
+	for _, n := range sourceNames {
+		t := mapPath(n, pathMap)
+		canonical, nerr := normalizePath(t)
+		if nerr != nil {
+			p.refuse(doc.id, copyPathCollision, "target name "+t+" is not a valid path: "+nerr.Error())
+			return false, nil
+		}
+		if p.dst.Scope == "tenant" && canonical == memrank.OntologyPath {
+			p.refuse(doc.id, copyIsOntology, "the target name is the tenant ontology's")
+			return false, nil
+		}
+		// The other reserved names are the operator's to give (RFC FY Part C).
+		if reservedNameRefusal(ctx, op, p.dst.Scope, canonical) != nil {
+			p.refuse(doc.id, copyReservedName, "the target name "+canonical+" is reserved in the tenant scope; only an operator may give it")
+			return false, nil
+		}
+		if taxonomyMountWriteErr(p.dst.Scope, canonical) != nil {
+			p.refuse(doc.id, copyReservedName, "the target name "+canonical+" is in the read-only taxonomy mount (read_only_mount)")
+			return false, nil
+		}
+		if other, taken := claimed[canonical]; taken {
+			p.refuse(doc.id, copyPathCollision, "target name "+canonical+" is also the target of document "+other)
+			return false, nil
+		}
+		// Asked before the target is probed for what holds the name, so a
+		// name the caller may not write says nothing about the target scope.
+		if dstACL != nil {
+			if r := dstACL.path(ctx, op, "write", canonical); r != nil {
+				p.refuse(doc.id, copyForbidden, "write on the target name "+canonical+" is not allowed")
+				return false, nil
+			}
+		}
+		parent, name, _ := splitPath(canonical)
+		if row, gerr := d.Store.DirentGet(ctx, direntTenant(ctx), p.dst.Scope, direntScopeID(p.dst), parent, name); gerr == nil {
+			// A move that stopped after naming its target already holds the
+			// name, for the same document: that is its own work.
+			if p.move && doc.resumed && direntDocumentID(row) == doc.id {
+				doc.targets = append(doc.targets, canonical)
+				continue
+			}
+			p.refuse(doc.id, copyPathCollision, "target name "+canonical+" already names something in scope "+p.dst.Scope)
+			return false, nil
+		} else {
+			var nf *store.ErrNotFound
+			if !asNotFound(gerr, &nf) {
+				return false, gerr
+			}
+		}
+		doc.targets = append(doc.targets, canonical)
+	}
+	return true, nil
 }
 
 // moveSourceRefusal asks what removing a source document needs besides reading
@@ -472,23 +480,35 @@ func (d *Document) copyKeyCollision(ctx context.Context, p *copyPlan, dstACL *do
 			}
 			return "", "", err
 		}
+		keys := make([]string, 0, len(res.Rows))
 		for _, r := range res.Rows {
-			k := asStr(r[0])
-			hit, err := d.query(ctx, p.dst, `SELECT document_id FROM chunks WHERE `+col+` = ? LIMIT 1`, k)
-			if err != nil {
-				if isNoSuchColumn(err) {
-					break
-				}
+			keys = append(keys, asStr(r[0]))
+		}
+		if code, detail, err := d.targetKeyCollision(ctx, p, dstACL, col, keys); err != nil || code != "" {
+			return code, detail, err
+		}
+	}
+	return "", "", nil
+}
+
+// targetKeyCollision asks the target scope whether it holds any of keys in col
+// (work_key or identity_key), answering as copyKeyCollision does.
+func (d *Document) targetKeyCollision(ctx context.Context, p *copyPlan, dstACL *docACL, col string, keys []string) (string, string, error) {
+	for _, k := range keys {
+		hit, err := d.query(ctx, p.dst, `SELECT document_id FROM chunks WHERE `+col+` = ? LIMIT 1`, k)
+		if err != nil {
+			if isNoSuchColumn(err) {
+				return "", "", nil
+			}
+			return "", "", err
+		}
+		if len(hit.Rows) > 0 {
+			if readable, err := dstACL.permits(ctx, "read", asStr(hit.Rows[0][0])); err != nil {
 				return "", "", err
+			} else if !readable {
+				return copyForbidden, copyTargetForbidden, nil
 			}
-			if len(hit.Rows) > 0 {
-				if readable, err := dstACL.permits(ctx, "read", asStr(hit.Rows[0][0])); err != nil {
-					return "", "", err
-				} else if !readable {
-					return copyForbidden, copyTargetForbidden, nil
-				}
-				return copyKeyCollision, fmt.Sprintf("scope %s already holds %s %q", p.dst.Scope, col, k), nil
-			}
+			return copyKeyCollision, fmt.Sprintf("scope %s already holds %s %q", p.dst.Scope, col, k), nil
 		}
 	}
 	return "", "", nil
@@ -814,30 +834,42 @@ func (d *Document) readTableRows(ctx context.Context, src, dst sqlmem.ScopeKey, 
 	}
 	var out []copyInsert
 	err = d.copyRows(ctx, src, `SELECT * FROM `+t.name+` WHERE `+t.where, t.orderBy, []any{arg}, func(columns []string, row []any) error {
-		cols := make([]string, 0, len(columns))
-		vals := make([]any, 0, len(columns))
-		for i, c := range columns {
-			v := row[i]
-			if !dstCols[c] {
-				if v == nil {
-					continue
-				}
-				return fmt.Errorf("the target scope's %s has no column %s", t.name, c)
-			}
-			if f := t.remap[c]; f != nil {
-				v = f(v)
-			}
-			cols = append(cols, c)
-			vals = append(vals, v)
+		ins, err := copyInsertFor(t, dstCols, columns, row)
+		if err != nil {
+			return err
 		}
-		out = append(out, copyInsert{
-			stmt: `INSERT INTO ` + t.name + ` (` + strings.Join(cols, ", ") + `) VALUES (` + placeholders(len(cols)) + `)`,
-			cols: cols,
-			vals: vals,
-		})
+		out = append(out, ins)
 		return nil
 	})
 	return out, err
+}
+
+// copyInsertFor turns one source row into the insert the target gets, its id
+// columns re-pointed by t.remap. A source column the target lacks is refused
+// rather than dropped, since dropping it would lose data silently; one holding
+// nothing is left out.
+func copyInsertFor(t copyTable, dstCols map[string]bool, columns []string, row []any) (copyInsert, error) {
+	cols := make([]string, 0, len(columns))
+	vals := make([]any, 0, len(columns))
+	for i, c := range columns {
+		v := row[i]
+		if !dstCols[c] {
+			if v == nil {
+				continue
+			}
+			return copyInsert{}, fmt.Errorf("the target scope's %s has no column %s", t.name, c)
+		}
+		if f := t.remap[c]; f != nil {
+			v = f(v)
+		}
+		cols = append(cols, c)
+		vals = append(vals, v)
+	}
+	return copyInsert{
+		stmt: `INSERT INTO ` + t.name + ` (` + strings.Join(cols, ", ") + `) VALUES (` + placeholders(len(cols)) + `)`,
+		cols: cols,
+		vals: vals,
+	}, nil
 }
 
 // copyRows runs a SELECT page by page in a stable order and hands each row to
@@ -978,18 +1010,7 @@ func (d *Document) copyStatements(ctx context.Context, p *copyPlan) {
 			continue
 		}
 		from, to := asStr(res.Rows[0][0]), asStr(res.Rows[0][1])
-		// A run without the link grant writing into the tenant scope carries a
-		// relation as a proposal: what it asserted in a scope of its own is not
-		// the tenant's until reviewed there (RFC FZ Part C). Who made a statement
-		// is its method, not its kind: the runtime's own (about and derived_from
-		// from a fact upsert, [[name]] links) is the documents' structure and
-		// travels as it is — and so does a structural kind an old scope's
-		// statements migration stamped manual with no run id. A row a run wrote
-		// (method agent, or any run id) is demoted. A rejection stays rejected.
-		method, kind, runID := asStr(res.Rows[0][2]), asStr(res.Rows[0][3]), asStr(res.Rows[0][4])
-		structural := method == edgeMethodRuntime || method == edgeMethodWikilink ||
-			(isReservedEdgeKind(kind) && method == edgeMethodManual && runID == "")
-		demote := runFilesProposals(ctx, p.dstMem) && !structural
+		demote := carriedAsProposal(ctx, p.dstMem, asStr(res.Rows[0][2]), asStr(res.Rows[0][3]), asStr(res.Rows[0][4]))
 		failEnds := func() {
 			p.failDoc(p.chunkDoc[from], "a relation could not be written")
 			p.failDoc(p.chunkDoc[to], "a relation could not be written")
@@ -1030,6 +1051,20 @@ func (d *Document) copyStatements(ctx context.Context, p *copyPlan) {
 		written++
 	}
 	p.counts["statements"] = written
+}
+
+// carriedAsProposal: a run without the link grant writing into the tenant scope
+// carries a relation as a proposal: what it asserted in a scope of its own is not
+// the tenant's until reviewed there (RFC FZ Part C). Who made a statement is its
+// method, not its kind: the runtime's own (about and derived_from from a fact
+// upsert, [[name]] links) is the documents' structure and travels as it is — and so
+// does a structural kind an old scope's statements migration stamped manual with
+// no run id. A row a run wrote (method agent, or any run id) is demoted. A
+// rejection stays rejected.
+func carriedAsProposal(ctx context.Context, dstMem store.MemoryScope, method, kind, runID string) bool {
+	structural := method == edgeMethodRuntime || method == edgeMethodWikilink ||
+		(isReservedEdgeKind(kind) && method == edgeMethodManual && runID == "")
+	return runFilesProposals(ctx, dstMem) && !structural
 }
 
 // copyResult is the answer, the same shape for a dry run and a real one.
