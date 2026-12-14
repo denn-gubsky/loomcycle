@@ -4,10 +4,13 @@
 // runs here in an opaque origin of its own and cannot reach the page's
 // document. Its source arrives from the surface's page by postMessage and is
 // loaded from a blob, so neither its document nor its module address holds
-// the page's frame capability. The policy allows no fetch, frame or form;
-// CSP does not govern WebRTC or DNS prefetch, so a component can still leak
-// what it holds (its props, what the person types into it), but it holds
-// no capability or credential, and no live data. After each load of its
+// the page's frame capability. The policy allows no fetch, frame or form,
+// and this script removes WebRTC before the component runs (below). CSP
+// does not govern preconnect or DNS prefetch, nor the name a navigation
+// looks up, so a component can still leak what it holds (its props, what
+// the person types into it) in the names and addresses it has the browser
+// look up and connect to, but it holds no capability or credential, and
+// no live data. After each load of its
 // frame the page sends a ping with a fresh nonce and a MessageChannel port,
 // and loads the component only once this host answers on that port: a
 // document the frame navigated to cannot, and the page then tears the
@@ -23,6 +26,21 @@
 // theme({theme, scheme, tokens}) is called on each switch.
 "use strict";
 (function () {
+  // WebRTC is the one way to reach any address that no policy governs here:
+  // no engine enforces CSP's webrtc directive (Chrome 158 tested; Firefox
+  // and Safari have not built it), and no header or sandbox flag covers it.
+  // So its constructors leave this document before the component's module
+  // runs, and the component cannot get them back: a frame it makes is a
+  // document of another opaque origin (this host's sandbox), so it cannot
+  // reach that frame's constructors; the only script that frame can run is
+  // this one (the policy allows no other inline script, and a blob made
+  // here is not its origin's), which removes them there too; and a worker
+  // has none. shell_leak_browser_test.go tries each way.
+  for (const n of Object.getOwnPropertyNames(window)) {
+    if (/^(webkit)?RTC/.test(n)) {
+      try { delete window[n]; } catch (_) { /* not configurable: none is */ }
+    }
+  }
   const root = document.getElementById("fluid-component");
   let started = false;
   let node = "";

@@ -11,10 +11,11 @@ package http
 //     address with no credential in it (/v1/fluid/component-host), in an
 //     opaque origin of its own, under a policy that allows no fetch, frame
 //     or form, with X-DNS-Prefetch-Control off and every browser feature
-//     denied (CSP does not govern WebRTC or preconnect: a component can
-//     leak its own props and what the person types into it, never a
-//     capability, since it holds none). The page tears down a frame that
-//     no longer answers its per-load ping: one that navigated away.
+//     denied, and with WebRTC removed by its script (CSP does not govern
+//     preconnect or DNS lookups: a component can leak its own props and
+//     what the person types into it, never a capability, since it holds
+//     none). The page tears down a frame that no longer answers its
+//     per-load ping: one that navigated away.
 //     The surface's page fetches the component's file through its own,
 //     authenticated, address and hands the source to the frame by
 //     postMessage; the frame loads it from a blob. So the component never

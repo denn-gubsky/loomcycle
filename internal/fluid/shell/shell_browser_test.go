@@ -164,6 +164,8 @@ func serveHarnessWith(t *testing.T, check string, reduce, framed bool, o browser
 			body = []byte(prefetchComponentJS)
 		case "/_fluid/component/hint.js":
 			body = []byte(hintComponentJS)
+		case "/_fluid/component/nav.js":
+			body = []byte(navComponentJS)
 		case "/_fluid/component/rtc.js":
 			body = []byte(rtcComponentJS)
 		case "/_fluid/component/afar.js":

@@ -14,7 +14,8 @@ import (
 
 // What a custom component's code can use to reach out of the browser, tried
 // in a real browser (the leak-path review of 2026-12-12; SECURITY.md, "A
-// component frame is held to its host" and the "Not defended" line after
+// component frame is held to its host", "A custom component reaches no
+// address over WebRTC" and the "Not defended" line after
 // it). A test named TestShell_KnownGap_ pins a path SECURITY.md lists as not
 // defended: it asserts the path is open, so the day a browser closes it the
 // test fails and SECURITY.md can say so. The others pin a defence.
@@ -123,7 +124,7 @@ const gapClosed = "; the gap SECURITY.md lists as not defended may have closed i
 
 // --- preconnect -----------------------------------------------------------------
 
-// Known gap (SECURITY.md, "Not defended": WebRTC, preconnect or DNS prefetch). A
+// Known gap (SECURITY.md, "Not defended": preconnect, DNS prefetch, navigation). A
 // <link rel=preconnect> opens a connection to any address it names, from
 // the component's document and from the page's, under their policies and
 // with X-DNS-Prefetch-Control off: CSP does not govern a preconnect. The
@@ -441,15 +442,101 @@ const afarCheckJS = `"use strict";
 })().catch((e) => fetch("./result", { method: "POST", body: JSON.stringify({ failures: ["the harness threw: " + e], checks: 1 }) }));
 `
 
+// --- navigation ---------------------------------------------------------------
+
+// Known gap (SECURITY.md, "Not defended"). A navigation looks up the name
+// it is sent to before any policy refuses it: a frame the component makes
+// inside its host (refused by the host's policy, which allows no frame) and
+// the component's own frame, sent away several times in a row (the page
+// tears it down, but only after). So removing link hints from a
+// component's document would not stop it having the browser look up names
+// it chose, and the component host does not try.
+func TestShell_KnownGap_ANavigationLooksUpAnyName(t *testing.T) {
+	b := make([]byte, 6)
+	if _, err := rand.Read(b); err != nil {
+		t.Fatal(err)
+	}
+	tag := "lc" + hex.EncodeToString(b)
+	netLog := filepath.Join(t.TempDir(), "net.json")
+	check := strings.NewReplacer("__TAG__", tag).Replace(navCheckJS)
+	res, events := serveHarnessWith(t, check, true, false, browserOptions{
+		args:       []string{"--log-net-log=" + netLog},
+		stopGently: true,
+	})
+	if res.Checks == 0 {
+		t.Fatal("the harness ran no checks")
+	}
+	for _, f := range res.Failures {
+		t.Error(f)
+	}
+	if !strings.Contains(events(), `"name":"mounted"`) {
+		t.Fatalf("the component never mounted:\n%s", events())
+	}
+	raw, err := os.ReadFile(netLog)
+	if err != nil {
+		t.Fatalf("the browser wrote no net log: %v", err)
+	}
+	log := string(raw)
+	if !strings.Contains(log, "HOST_RESOLVER") {
+		t.Fatalf("the net log records no host resolution at all (%d bytes); the check would assert nothing", len(log))
+	}
+	if !strings.Contains(log, tag+"-child.test") {
+		t.Error("a refused frame's navigation looked up nothing" + gapClosed)
+	}
+	for _, n := range []string{"-self0.test", "-self1.test", "-self2.test"} {
+		if !strings.Contains(log, tag+n) {
+			t.Errorf("the component frame's navigation to %s looked up nothing"+gapClosed, tag+n)
+		}
+	}
+}
+
+// navComponentJS sends a frame of its own, then its own frame, to names it
+// is handed.
+const navComponentJS = `
+export default class Nav {
+  mount(el, props, api) {
+    el.textContent = "nav";
+    const f = document.createElement("iframe");
+    document.body.appendChild(f);
+    f.src = "http://" + props.tag + "-child.test/";
+    api.emit("mounted", null);
+    setTimeout(() => { for (let i = 0; i < 3; i++) location.href = "http://" + props.tag + "-self" + i + ".test/"; }, 500);
+  }
+}
+`
+
+const navCheckJS = `"use strict";
+(async function () {
+  const failures = [];
+  let checks = 0;
+  const check = (ok, what) => { checks++; if (!ok) failures.push(what); };
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const tree = { id: "s", type: "screen", children: [
+    { id: "n", type: "x-nav", tag: "__TAG__", on: { mounted: { event: "mounted" } } },
+  ] };
+  window.__emit("snapshot", { fluid: 1, rev: 1, tree, closed: false });
+  window.__emit("data", { rev: 0, values: {} });
+  const n = document.querySelector('[data-fl-id="n"]');
+  check(n && n.tagName === "IFRAME", "the component was not drawn as a frame");
+  await sleep(5000);
+  await fetch("./result", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ failures, checks }) });
+})().catch((e) => fetch("./result", { method: "POST", body: JSON.stringify({ failures: ["the harness threw: " + e], checks: 1 }) }));
+`
+
 // --- WebRTC -------------------------------------------------------------------
 
-// Known gap (SECURITY.md, "Not defended": WebRTC, preconnect or DNS prefetch). A
-// component's RTCPeerConnection gathers ICE candidates against the STUN and
-// TURN servers it names, at any address: no policy or header governs it,
-// and the Permissions-Policy has no feature for it. The datagrams reach the
-// listener; the address and what the component puts in them (a TURN
-// username, a server host name it has looked up) are the leak.
-func TestShell_KnownGap_WebRTCReachesAnyAddress(t *testing.T) {
+// A component reaches no address over WebRTC, though no policy or header
+// governs it (CSP's webrtc directive, which the host declares, is enforced
+// by no engine tested): the component host removes the constructors before
+// the component runs. Each way back to one is tried: the constructor and
+// its prefixed name, with a STUN and a TURN server; a frame of the
+// component's own (another opaque origin, so its window is closed to the
+// component); a frame running a blob script the component made (not the
+// frame's origin); a frame running the host's own script, the one inline
+// script its policy allows, handed a component that gathers (the script
+// removes WebRTC there too); and a worker (which has none). No datagram
+// reaches either server.
+func TestShell_AComponentReachesNoAddressOverWebRTC(t *testing.T) {
 	stun, turn := newUDPWitness(t), newUDPWitness(t)
 	check := strings.NewReplacer(
 		"__STUN__", "stun:"+stun.addr(),
@@ -462,40 +549,107 @@ func TestShell_KnownGap_WebRTCReachesAnyAddress(t *testing.T) {
 		t.Error(f)
 	}
 	got := events()
-	if n := strings.Count(got, `"name":"rtc"`); n != 2 {
-		t.Fatalf("%d of the two components reported:\n%s", n, got)
+	if n := strings.Count(got, `"name":"rtc"`); n != len(rtcWays) {
+		t.Fatalf("%d of the %d components reported:\n%s", n, len(rtcWays), got)
 	}
-	if stun.count() == 0 {
-		t.Errorf("a component's STUN request reached nothing"+gapClosed+"\n%s", got)
+	if stun.count() != 0 {
+		t.Errorf("a component reached the STUN server (%d datagrams):\n%s", stun.count(), got)
 	}
-	if turn.count() == 0 {
-		t.Errorf("a component's TURN request reached nothing"+gapClosed+"\n%s", got)
+	if turn.count() != 0 {
+		t.Errorf("a component reached the TURN server (%d datagrams):\n%s", turn.count(), got)
+	}
+	if strings.Contains(got, "gathering") {
+		t.Errorf("a component gathered candidates:\n%s", got)
 	}
 }
 
+// The policy names WebRTC too, for an engine that enforces it.
+func TestShell_ComponentHostPolicyBlocksWebRTC(t *testing.T) {
+	if !strings.Contains(ComponentHostPolicy, "; webrtc 'block'") {
+		t.Errorf("the component host's policy does not block WebRTC: %q", ComponentHostPolicy)
+	}
+}
+
+// rtcWays are the components rtcCheckJS draws: the way each tries.
+var rtcWays = []string{"own", "turn", "webkit", "frame", "srcdoc", "gadget", "worker"}
+
 // rtcComponentJS gathers ICE candidates against the STUN or TURN server
-// its props name and reports how far it got.
+// its props name, the way its props say, and reports how far it got.
 const rtcComponentJS = `
+const gather = async (PC, props) => {
+  const servers = props.turn ? [{ urls: props.turn, username: "held", credential: "held" }] : [{ urls: props.stun }];
+  const pc = new PC({ iceServers: servers });
+  pc.createDataChannel("x");
+  const done = new Promise((res) => {
+    pc.onicegatheringstatechange = () => { if (pc.iceGatheringState === "complete") res(); };
+    setTimeout(res, 4000);
+  });
+  await pc.setLocalDescription(await pc.createOffer());
+  await done;
+  const s = "gathering " + pc.iceGatheringState;
+  pc.close();
+  return s;
+};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const ways = {
+  own: (props) => gather(RTCPeerConnection, props),
+  turn: (props) => gather(RTCPeerConnection, props),
+  webkit: (props) => gather(webkitRTCPeerConnection, props),
+  frame(props) {
+    const f = document.createElement("iframe");
+    document.body.appendChild(f);
+    let PC;
+    try { PC = f.contentWindow.RTCPeerConnection; } catch (_) { PC = window[0].RTCPeerConnection; }
+    return gather(PC, props);
+  },
+  async srcdoc(props) {
+    const code = "(" + gather + ")(RTCPeerConnection, " + JSON.stringify(props) + ")";
+    const u = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
+    const f = document.createElement("iframe");
+    f.srcdoc = "<script src='" + u + "'></scr" + "ipt>";
+    document.body.appendChild(f);
+    await sleep(5000);
+    return "waited on its frame";
+  },
+  async gadget(props) {
+    const host = [...document.scripts].find((s) => !s.src);
+    const f = document.createElement("iframe");
+    f.srcdoc = '<div id="fluid-component"></div><script>' + host.textContent + "</scr" + "ipt>";
+    const loaded = new Promise((r) => { f.onload = r; });
+    document.body.appendChild(f);
+    await loaded;
+    const ch = new MessageChannel();
+    const got = new Promise((res) => {
+      ch.port1.onmessage = (e) => {
+        const m = e.data || {};
+        if (m.type === "emit") res("its frame said " + JSON.stringify(m.value));
+        if (m.type === "error") res("its frame failed: " + m.message);
+      };
+      setTimeout(() => res("its frame was silent"), 6000);
+    });
+    f.contentWindow.postMessage({ fluidComponent: 1, type: "ping", nonce: "n" }, "*", [ch.port2]);
+    const source = "export default class { async mount(el, p, api) { let r; try { r = await (" + gather +
+      ")(RTCPeerConnection, p); } catch (e) { r = 'refused: ' + e; } api.emit('rtc', r); } }";
+    ch.port1.postMessage({ fluidComponent: 1, type: "load", node: "g", source, props: { stun: props.stun } });
+    return got;
+  },
+  worker(props) {
+    const code = "try { (" + gather + ")(RTCPeerConnection, " + JSON.stringify(props) +
+      ").then((r) => postMessage(r), (e) => postMessage('refused: ' + e)); } catch (e) { postMessage('refused: ' + e); }";
+    const w = new Worker(URL.createObjectURL(new Blob([code], { type: "text/javascript" })));
+    return new Promise((res) => {
+      w.onmessage = (e) => res(String(e.data));
+      w.onerror = (e) => res("its worker failed: " + e.message);
+      setTimeout(() => res("its worker was silent"), 6000);
+    });
+  },
+};
 export default class Rtc {
   async mount(el, props, api) {
     el.textContent = "rtc";
     let r;
-    try {
-      const servers = props.turn ? [{ urls: props.turn, username: "held", credential: "held" }] : [{ urls: props.stun }];
-      const pc = new RTCPeerConnection({ iceServers: servers });
-      pc.createDataChannel("x");
-      const done = new Promise((res) => {
-        pc.onicegatheringstatechange = () => { if (pc.iceGatheringState === "complete") res(); };
-        setTimeout(res, 4000);
-      });
-      await pc.setLocalDescription(await pc.createOffer());
-      await done;
-      r = "gathering " + pc.iceGatheringState;
-      pc.close();
-    } catch (e) {
-      r = "refused: " + e;
-    }
-    api.emit("rtc", r);
+    try { r = await ways[props.via](props); } catch (e) { r = "refused: " + e; }
+    api.emit("rtc", props.via + ": " + r);
   }
 }
 `
@@ -506,17 +660,17 @@ const rtcCheckJS = `"use strict";
   let checks = 0;
   const check = (ok, what) => { checks++; if (!ok) failures.push(what); };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const tree = { id: "s", type: "screen", children: [
-    { id: "r", type: "x-rtc", stun: "__STUN__", on: { rtc: { event: "rtc" } } },
-    { id: "t", type: "x-rtc", turn: "__TURN__", on: { rtc: { event: "rtc" } } },
-  ] };
+  const ways = ["own", "turn", "webkit", "frame", "srcdoc", "gadget", "worker"];
+  const tree = { id: "s", type: "screen", children: ways.map((via) => (
+    { id: via, type: "x-rtc", via, stun: "__STUN__", turn: via === "turn" ? "__TURN__" : "", on: { rtc: { event: "rtc" } } })) };
   window.__emit("snapshot", { fluid: 1, rev: 1, tree, closed: false });
   window.__emit("data", { rev: 0, values: {} });
-  const r = document.querySelector('[data-fl-id="r"]');
-  const t = document.querySelector('[data-fl-id="t"]');
-  check(r && r.tagName === "IFRAME" && t && t.tagName === "IFRAME", "the components were not drawn as frames");
-  // Each component reports within 4 s of mounting.
-  await sleep(7000);
+  for (const via of ways) {
+    const el = document.querySelector('[data-fl-id="' + via + '"]');
+    check(el && el.tagName === "IFRAME", "component " + via + " was not drawn as a frame");
+  }
+  // The slowest way reports within about 10 s of mounting.
+  await sleep(12000);
   await fetch("./result", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ failures, checks }) });
 })().catch((e) => fetch("./result", { method: "POST", body: JSON.stringify({ failures: ["the harness threw: " + e], checks: 1 }) }));
 `
