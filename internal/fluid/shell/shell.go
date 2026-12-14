@@ -121,7 +121,11 @@ func Font(name string) ([]byte, string, bool) {
 // Policy is the page's content security policy, on top of the exposure
 // route's sandbox: its own scripts and styles only, pictures from itself or
 // inline, fonts from itself (the bundled ones), connections to itself, and
-// frames of the core's own (a custom component's host).
+// frames of the core's own (a custom component's host). frame-src 'self' is
+// only the outer bound: the page's script adds a policy of its own that
+// allows the component host's exact address (shell.js, "custom
+// components"), which the server cannot write here because it does not
+// know a reverse proxy's path prefix.
 const Policy = "sandbox allow-scripts; default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
 	"img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'"
 

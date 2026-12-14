@@ -2043,6 +2043,23 @@
     const at = location.pathname.indexOf("/v1/workspaces/exposures/");
     return (at >= 0 ? location.pathname.slice(0, at) : "") + "/v1/fluid/component-host";
   })();
+
+  // The served policy's frame-src 'self' lets a frame load any page on this
+  // origin, a workspace's exposed page among them, and such a page could
+  // answer the ping below as the host does. So the page adds a policy of
+  // its own, before it draws a frame, that allows the component host's
+  // exact address only (a path with no trailing slash matches only
+  // itself); a navigation a component makes of its frame is refused. The
+  // page builds it because only the page knows the host's address behind a
+  // reverse proxy's path prefix. Policies add up: neither can widen the
+  // other. A host the policy cannot express (an IPv6 literal) refuses every
+  // frame, the component host's too: components are not drawn there.
+  if (!snapshotMode) {
+    const pin = document.createElement("meta");
+    pin.httpEquiv = "Content-Security-Policy";
+    pin.content = "frame-src " + location.protocol + "//" + location.host + COMPONENT_HOST;
+    document.head.appendChild(pin);
+  }
   const frames = new Map(); // node id -> {frame, name, props, ready, verified, nonce, port, pingTimer, loads, loadAt}
 
   // PONG_WAIT is how long a frame has, after it loads, to answer the page's
@@ -2104,12 +2121,10 @@
   // load event: the port stayed with the document it was handed to.
   //
   // The ping detects a document that does not cooperate; it is no proof of
-  // origin. The page's frame-src 'self' holds the frame to this origin, so
-  // a document that echoes a ping is the component host itself or a page
-  // the agent's own workspace serves here. Either receives only what the
-  // component already holds: the props the agent wrote and the design's
-  // tokens, never live data (a component binds none) and never a
-  // capability.
+  // origin. What holds the frame to the component host is the policy the
+  // page added above (frame-src the host's exact address): a navigation to
+  // any other page, one the agent's own workspace serves here included, is
+  // refused, so the frame is left on an error document that cannot answer.
   function frameLoaded(id, frame) {
     const c = frames.get(id);
     if (!c || c.frame !== frame || !frame.contentWindow) return;
