@@ -8,6 +8,7 @@ nothing and contacts nobody.
 ## Arguments
 
 - `document_id` (or `id`), or `path` — the local document.
+- `under_path` — instead of a document: a Path folder bound to a git directory.
 - `scope` — `user` (default), `agent` or `tenant`.
 
 ## Returns
@@ -18,11 +19,18 @@ A bound one: `{document_id, bound: true, source, remote_ref, kind, direction,
 conflict_rule, auto, tenant_id, subject, agent?, state, last_sync_at?,
 last_outcome?, remote_revision?, local_hash?, created_at?, legacy}`.
 
-- `kind` — what the source is; `loomcycle` (a peer loomcycle) is the only kind
-  built so far.
+- `kind` — what the source is: `loomcycle` (a peer loomcycle) or `git` (a file
+  in a repository).
 - `subject` — who a sync acts as: the subject that made the binding. Each sync
   checks again that it may still `sync` and `write` the document.
-- `state` — `never_synced` until the first sync, then `in_sync` or `error`.
+- `state` — `never_synced` until the first sync, then `in_sync` or `error`; a
+  git binding also `local_ahead`, `remote_ahead`, `conflicts`, `remote_gone` or
+  `needs_reauth`.
+- `remote_revision` — for a git binding, `<commit>:<blob>`: the commit read
+  and the file's blob id at the last sync.
+
+With `under_path` and no document, `get_binding` reads a folder's binding:
+`{under_path, folder: true, bound, source, remote_ref, kind, direction, ...}`.
 - `legacy: true` — the document was bound before bindings had their own record
   and still carries `_remote` in its root's fields; it is read as a `pull`
   binding whose subject is the root's author. The next `set_remote`, `sync` or

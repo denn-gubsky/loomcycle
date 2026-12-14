@@ -1256,6 +1256,23 @@ document_sources:
 - **`asserted`:** the peer's asserted statements stay asserted (still recorded as `peer:<name>`, never as a person's), and a statement an earlier pull wrote follows the peer's changes.
 - Only the operator plane may declare `asserted` on a runtime `DocumentSourceDef` (an admin, the legacy token, or a tenant operator in its own tenant); a run or a member authors sources as `proposed`, and must say so when it forks a trusted one (the Web UI sends `proposed` for them). Any other value fails config load.
 
+**`document_sources.<name>.kind: git` — a repository as a sync source (RFC IC P2).** A document or a folder bound to it syncs with a file or a directory of the repository (see [DOCUMENTS.md](DOCUMENTS.md#sync-with-a-git-repository)):
+
+```yaml
+document_sources:
+  handbook-repo:
+    kind: git
+    config:
+      base_url: "https://git.example.com/acme/handbook.git"
+      api_key_env: "$cred:handbook-forge"   # or $ghapp:<name>; empty = anonymous
+      allow_default_branch: false           # default; true lets bindings push to the default branch
+```
+
+- `base_url` is the repository's https URL; `api_key_env` is empty or a `$cred:` / `$ghapp:` reference (an env-var name is refused). The credential resolves at each sync for the binding's subject, user over tenant, and only for a repository its `allowed_urls` cover.
+- The host must be in `LOOMCYCLE_GIT_SOURCE_HOSTS` (and `LOOMCYCLE_GIT_PUSH_HOSTS` to push); the HTTP peer allowlists do not apply. Limits are the Git tool's.
+- `allow_default_branch` (git only, default off): a push to the branch the remote's HEAD names is refused without it. On a runtime `DocumentSourceDef` only the operator plane may set it.
+- `tenancy_strategy`, `trust` and `api_version` are refused on a git source.
+
 **Unset scope gates.** `memory_scopes` and `evaluation_scopes` used to deny everything when empty. They now resolve, at run time, to what the caller already owns: `memory_scopes` to `user` (plus `tenant` for a non-isolated tenant member) and `evaluation_scopes` to `[submit_self]`. Two yaml-only gates follow the same rule: unset `sql_scopes` resolves to `[user]` and unset `history_scope` to `[user]`. The three `user` defaults need a `user_id` on the run; a run without one gets nothing. `agent_def_scopes` and `volume_def_scopes` are unchanged: empty still denies.
 
 To grant none, set the gate to `["-*"]` in a definition overlay (AgentDef create / fork). The config loader does not accept that value: in a `.md` file or the operator yaml it fails config-load as an unknown scope. For a static agent, leave the tool itself (`Memory`, `Evaluation`, `History`) out of `tools:`.

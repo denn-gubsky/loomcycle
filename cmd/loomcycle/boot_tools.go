@@ -520,6 +520,10 @@ func (b *boot) buildToolsDocument() {
 		Bus:      channelBus,
 		Embedder: embedder,
 		Cfg:      cfg, // RFC CE: resolve document_sources: for set_remote / sync
+		// RFC IC P2: a git binding reaches its repository through the Git
+		// tool's network core (its hosts, limits, resolvers and audit sink,
+		// all set on gitTool later in the boot).
+		Git: gitTool,
 	}
 	b.allTools = append(b.allTools, documentTool)
 	// RFC EP P2 — a Crypto `from` / `to` reference reads and writes Memory and

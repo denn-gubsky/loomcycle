@@ -45,7 +45,7 @@ existing one.** A new document always gets a Path-tree name.
   SharePoint file's `webUrl` — never a download or upload link; at most 2048
   bytes, with no user name or password, and a signature or token in its query
   is masked before it is kept. `source_kind` is `sharepoint`, `email`,
-  `attachment`, `web`, `skybits` or `other` (the default) and tags the
+  `attachment`, `web`, `skybits`, `git` or `other` (the default) and tags the
   document `source/<kind>`. `source_title` is the source's own name, such as
   the email's subject: one line, at most 300 characters. For a source that
   keeps changing, `source_revision` is its own name for the version imported
