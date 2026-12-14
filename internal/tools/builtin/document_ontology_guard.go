@@ -312,6 +312,8 @@ func ontologyGuardExemption(op string) string {
 		return "writes the annotation table beside a document, never its chunks"
 	case "find_duplicates":
 		return "files its proposals through propose_statement, which passes every gate itself"
+	case clusterOp:
+		return "writes one new document under " + clusterDraftsPath + ", through create_document, update_chunk and create_chunk, each passing every gate itself, and the taxonomy_draft_clusters table beside it"
 	case "node_stats":
 		return "writes the node_stats and node_definitions tables beside the documents (mode compute), never a chunk; modes misfits and assign file their proposals through propose_statement and mode split through propose_entity, each passing every gate itself"
 	}

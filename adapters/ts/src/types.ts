@@ -5473,6 +5473,8 @@ export type DocumentToolInput = {
     | "ontology_signals"
     // Node statistics of the taxonomy's nodes (RFC GM P2.1).
     | "node_stats"
+    // A lens clustered into a draft taxonomy (RFC HU P5).
+    | "cluster"
     // The taxonomy's built-in series (RFC GM P2.2).
     | "measure"
     | "effective_policy"

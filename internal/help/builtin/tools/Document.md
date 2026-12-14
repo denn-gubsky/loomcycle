@@ -151,6 +151,7 @@ Every edge is a statement: an id, a status (`proposed`, `asserted`,
 | `describe_ontology` | the tenant ontology in force: classes, relation kinds, concept schemes, instances | — |
 | `ontology_signals` | what the corpus uses and the ontology does not declare: undeclared types and relation kinds, and statements marked `ontology_valid:false` by kind and ends (an operator's read; ids and counts only) | — |
 | `node_stats` | report or recompute the statistics and series of the taxonomy's nodes (an operator's or a granted pass) | — |
+| `cluster` | cluster the tenant's documents in one lens into a tree and write it as an inert draft at `/taxonomies/.drafts/<name>` (an operator's or a granted pass; `dry_run` writes nothing) | `lens` |
 | `measure` | the taxonomy's series per node and period: count, share, shift, unplaced; as stored at a past moment; concepts ordered by share change | `measure` |
 | `extract_citations` | find and resolve the citations in a document's or a chunk's text; read-only | `document_id` or `id` |
 | `resolve_anchor` | find a work by its key and a part of it by anchor, as of a date; optionally file a placeholder | `work_key` |

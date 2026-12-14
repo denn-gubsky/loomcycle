@@ -302,6 +302,10 @@ var questionShadowOpen = map[string]bool{
 	// A folder binding (RFC IC Q7) names a Path folder, a source and a
 	// repository directory.
 	"document_sync_folders": true,
+	// A draft's clusters (RFC HU P5): the chunk ids of a draft document under
+	// /taxonomies/.drafts, never the ontology's, its members' document ids and a
+	// centroid; no text.
+	"taxonomy_draft_clusters": true,
 }
 
 // questionShadows builds the views a raw query_chunks SELECT runs under (RFC GQ P7.2):

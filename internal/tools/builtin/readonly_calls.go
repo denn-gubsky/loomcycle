@@ -96,7 +96,7 @@ var documentWriteOps = map[string]bool{
 	"propose_statement": true, "accept_statement": true, "reject_statement": true,
 	"judge_statements": true, "maintain_statement": true,
 	"lease": true, "release": true, "accept_classification": true,
-	"set_annotation": true, "delete_annotation": true,
+	"set_annotation": true, "delete_annotation": true, "cluster": true,
 	"add_tags": true, "remove_tags": true, "define_type": true, "set_asset": true,
 	"import_md": true, "import_canvas": true, "set_remote": true, "sync": true, "unbind": true, "resolve_conflict": true,
 }
