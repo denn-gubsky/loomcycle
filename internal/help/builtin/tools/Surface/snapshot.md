@@ -26,12 +26,14 @@ The operator turns it on with `workspace.surface.snapshot.enabled`.
   else `en`).
 - `to_model` — false returns only the picture's size, hash and notices,
   not the picture (default true).
-- `tree` — draw this tree instead of the surface as stored, with `data`
-  and `design` (both optional) for it. They are checked as `render`,
-  `data` and `design` check them, and nothing of them is stored: use it to
-  try a screen before you show it. The workspace need show no surface;
-  pictures are read from it as for a surface. `data` and `design` are
-  taken only with `tree`.
+- `tree` — draw this tree instead of the surface as stored. It is checked
+  as `render` checks it, and nothing of it is stored: use it to try a
+  screen before you show it. The workspace need show no surface; pictures
+  are read from it as for a surface.
+- `data` — the data for the `tree`, checked as `data` checks it (optional;
+  taken only with `tree`).
+- `design` — the design for the `tree`, `{system, overrides}`, checked as
+  `design` checks it (optional; taken only with `tree`).
 - `store` — `{document: {scope, chunk_id}}`: also write the final picture,
   full size, as that chunk's image, as `Document op=set_asset` from your
   run would. The Document tool, the scope, the chunk's rules, the image

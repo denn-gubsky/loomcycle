@@ -271,6 +271,19 @@ func TestArgumentCheck_AcceptsArgumentsTheOpReads(t *testing.T) {
 	}
 }
 
+// Surface op=snapshot takes data and design with a trial tree. The article once
+// named them only inside the tree bullet, so the sibling-argument check read
+// them as open's and design's and refused every trial tree drawn with sample
+// data or a design system before the tool ran.
+func TestArgumentCheck_SurfaceSnapshotTakesTreeDataAndDesign(t *testing.T) {
+	set := bundledHelp(t)
+	d := tools.NewDispatcher([]tools.Tool{&Surface{}, &Context{Help: set}})
+	call := `{"op":"snapshot","workspace":"w1","tree":{"type":"page"},"data":{"n":1},"design":{"system":"s1"},"store":{"document":{"scope":"tenant","chunk_id":"c1"}}}`
+	if msg, refused := d.ArgumentRefusal("Surface", json.RawMessage(call)); refused {
+		t.Errorf("a trial-tree snapshot with data and design was refused:\n%s", msg)
+	}
+}
+
 // Every argument an operation article lists is one the tool's schema declares.
 // The dispatcher refuses a call using another op's argument based on these
 // lists, so a misspelt or stale name here would make the documentation lie
