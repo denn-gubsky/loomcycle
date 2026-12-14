@@ -31,6 +31,7 @@ import (
 	"strings"
 
 	"github.com/denn-gubsky/loomcycle/internal/authz"
+	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -54,7 +55,15 @@ type SyncTarget struct {
 	// Actor is who asked for the sync: a schedule's or a webhook's author. nil
 	// acts as the binding's subject.
 	Actor *authz.SubjectRef
+	// AllowedDirections is the trigger writer's recorded document_sync grant
+	// (author_grant). Non-nil: the direction run and the binding's own must
+	// both be inside it. nil: no grant to hold to (written off a run).
+	AllowedDirections []string
 }
+
+// ErrSyncOutsideGrant: the sync, or the binding it would run, goes past the
+// document_sync grant its trigger's writer held.
+var ErrSyncOutsideGrant = errors.New("document sync: outside the trigger writer's document_sync grant")
 
 // Trigger sync refusals a caller branches on.
 var (
@@ -102,14 +111,23 @@ func (d *Document) SyncFromTrigger(ctx context.Context, t SyncTarget) (tools.Res
 	if !ok {
 		return tools.Result{}, fmt.Errorf("%w: scope cannot be keyed", ErrSyncTargetInvalid)
 	}
+	b, bound, err := d.triggerBinding(ctx, key, t)
+	if err != nil {
+		return tools.Result{}, err
+	}
+	if !bound {
+		return tools.Result{}, ErrSyncTargetNotBound
+	}
+	if t.AllowedDirections != nil {
+		run := t.Direction
+		if run == "" {
+			run = b.Direction
+		}
+		if !directionWithin(run, t.AllowedDirections) || !directionWithin(b.Direction, t.AllowedDirections) {
+			return tools.Result{}, fmt.Errorf("%w: the sync runs %q on a binding of direction %q, the writer held %v", ErrSyncOutsideGrant, run, b.Direction, t.AllowedDirections)
+		}
+	}
 	if t.Actor == nil {
-		b, bound, err := d.triggerBinding(ctx, key, t)
-		if err != nil {
-			return tools.Result{}, err
-		}
-		if !bound {
-			return tools.Result{}, ErrSyncTargetNotBound
-		}
 		id = syncIdentity{TenantID: b.TenantID, Subject: b.Subject, Class: b.SubjectClass, Token: b.SubjectToken}
 		// A user scope is its user's: a binding there acts as that user, and
 		// a trigger never reaches another user's scope in someone else's name.
@@ -200,4 +218,72 @@ func (d *Document) triggerCtx(ctx context.Context, id syncIdentity, scope string
 		p.SqlMem = tools.SqlMemPolicyValue{AllowedScopes: []string{scope}}
 		p.ACL = eff
 	}), nil
+}
+
+// triggerSyncWriteRefusal is what writing a schedule or a webhook that syncs
+// asks, and it records the writer's grant on the target. The definition fires
+// later as its author, off any run, so:
+//
+//   - it must have an author to act as: written with no access-control set,
+//     it would act as the binding's own subject, which only the operator's
+//     yaml may do (security review of P4, finding 1);
+//   - a schedule's user_id must be one its author may act as;
+//   - in a run, the agent's document_sync grant (RFC IC Q8) is asked for the
+//     direction it names ("" runs the binding's, which may be either: both),
+//     and recorded as author_grant, whatever the overlay sent; off a run none
+//     is recorded. At fire a sync outside it is refused, the binding's own
+//     direction included (finding 2), since the binding may push where the
+//     sync was asked only to pull.
+func triggerSyncWriteRefusal(ctx context.Context, tool, delivery string, t *config.TriggerDocumentSync, userID string) *tools.Result {
+	if delivery != "sync" || t == nil {
+		return nil
+	}
+	op := tool + " delivery=sync"
+	if tools.AuthorACLOwner(ctx) == nil {
+		r := errPermission(op+": a sync definition acts as its author, and this call records no author (no access-control set)",
+			"Write it as an authenticated caller, or declare it in the operator's yaml.")
+		return &r
+	}
+	if userID != "" && !authorMayActAs(ctx, userID) {
+		r := errPermission(op+": user_id names a user this author may not act as",
+			"Name your own user, or leave user_id out: a user-scope sync reaches the author's own user scope.")
+		return &r
+	}
+	direction := t.Direction
+	if direction == "" {
+		direction = syncDirectionBoth
+	}
+	if r := syncGrantRefusal(ctx, op, direction); r != nil {
+		return r
+	}
+	t.AuthorGrant = nil
+	if !tools.IsOffRunPlane(ctx) {
+		g := tools.PolicyOf(ctx).DocumentSync
+		if g.Pull {
+			t.AuthorGrant = append(t.AuthorGrant, syncDirectionPull)
+		}
+		if g.Push {
+			t.AuthorGrant = append(t.AuthorGrant, syncDirectionPush)
+		}
+	}
+	return nil
+}
+
+// directionWithin reports whether a direction is inside a recorded grant.
+func directionWithin(direction string, grant []string) bool {
+	has := func(d string) bool {
+		for _, g := range grant {
+			if g == d {
+				return true
+			}
+		}
+		return false
+	}
+	switch direction {
+	case syncDirectionBoth:
+		return has(syncDirectionPull) && has(syncDirectionPush)
+	case syncDirectionPull, syncDirectionPush:
+		return has(direction)
+	}
+	return false
 }

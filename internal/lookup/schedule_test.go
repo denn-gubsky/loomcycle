@@ -250,6 +250,8 @@ func TestSchedule_DriftDetection(t *testing.T) {
 		"team":  true,
 		"vars":  true,
 		"input": true,
+		// delivery=sync (RFC IC P4): the bound document or folder a tick syncs.
+		"document_sync": true,
 	}
 	have := scheduleJsonTagsOf(reflect.TypeOf(lookup.SubstrateScheduleDef{}))
 	for tag := range want {

@@ -179,6 +179,9 @@ func (s *WebhookDef) execCreate(ctx context.Context, policy tools.WebhookDefPoli
 	if err := validateWebhookDef(def); err != nil {
 		return errResult(fmt.Sprintf("create: %s", err)), nil
 	}
+	if r := triggerSyncWriteRefusal(ctx, "WebhookDef", def.Delivery, def.DocumentSync, ""); r != nil {
+		return *r, nil
+	}
 	if err := s.checkServerLimits(def); err != nil {
 		return errResult(fmt.Sprintf("create: %s", err)), nil
 	}
@@ -419,6 +422,9 @@ func (s *WebhookDef) execFork(ctx context.Context, policy tools.WebhookDefPolicy
 	}
 	if err := validateWebhookDef(def); err != nil {
 		return errResult(fmt.Sprintf("fork: %s", err)), nil
+	}
+	if r := triggerSyncWriteRefusal(ctx, "WebhookDef", def.Delivery, def.DocumentSync, ""); r != nil {
+		return *r, nil
 	}
 	if err := s.checkServerLimits(def); err != nil {
 		return errResult(fmt.Sprintf("fork: %s", err)), nil
@@ -879,8 +885,31 @@ func validateWebhookDef(def mergedWebhookDef) error {
 		if def.Team != "" || len(def.Vars) > 0 {
 			return fmt.Errorf("delivery=channel forbids team and vars (set delivery: team to start a team walk)")
 		}
+	case "sync":
+		if err := config.CheckTriggerDocumentSync(def.DocumentSync); err != nil {
+			return err
+		}
+		if field := config.WebhookSyncDeliveryForbids(config.Webhook{
+			Agent:                  def.Agent,
+			Channel:                def.Channel,
+			Team:                   def.Team,
+			Vars:                   def.Vars,
+			UserTier:               def.UserTier,
+			UserCredentials:        def.UserCredentials,
+			UserCredentialsFromEnv: def.UserCredentialsFromEnv,
+			UserBearer:             def.UserBearer,
+			Metadata:               def.Metadata,
+			OnComplete:             def.OnComplete,
+			SyncResponse:           config.WebhookSyncResponse{Enabled: def.SyncResponse.Enabled},
+			PayloadMapping:         def.PayloadMapping,
+		}); field != "" {
+			return fmt.Errorf("delivery=sync forbids %s", field)
+		}
 	default:
-		return fmt.Errorf("unknown delivery %q (must be one of: spawn, channel, team)", def.Delivery)
+		return fmt.Errorf("unknown delivery %q (must be one of: spawn, channel, team, sync)", def.Delivery)
+	}
+	if def.Delivery != "sync" && def.DocumentSync != nil {
+		return fmt.Errorf("document_sync is read only by delivery: sync")
 	}
 	if err := config.CheckOnCompleteChannels(def.OnComplete); err != nil {
 		return err
@@ -1144,6 +1173,10 @@ type mergedWebhookDef struct {
 	// own tenant.
 	Team string            `json:"team,omitempty"`
 	Vars map[string]string `json:"vars,omitempty"`
+	// DocumentSync is the delivery=sync target (RFC IC P4): the bound
+	// document or folder a delivery syncs, acting as the def's author. The
+	// payload never reaches it.
+	DocumentSync *config.TriggerDocumentSync `json:"document_sync,omitempty"`
 	// CaptureDisabled is the marker a snapshot restore writes on a def whose
 	// literal user_credentials values were stripped from the snapshot (they
 	// never travel). Server authority: only restore sets it, and applyOverlay
@@ -1266,28 +1299,42 @@ func (d *mergedWebhookDef) applyOverlay(ov mergedWebhookDef) {
 	//
 	// delivery=team adds a third target (team, with its vars) under the same
 	// rule: an overlay naming exactly one target clears the other two.
+	//
+	// delivery=sync adds a fourth (document_sync), under the same rule.
 	overlayHasAgent := ov.Agent != ""
 	overlayHasChannel := ov.Channel != ""
 	overlayHasTeam := ov.Team != ""
+	overlayHasSync := ov.DocumentSync != nil
 	if overlayHasAgent {
 		d.Agent = ov.Agent
-		if !overlayHasChannel && !overlayHasTeam {
+		if !overlayHasChannel && !overlayHasTeam && !overlayHasSync {
 			d.Channel = ""
 			d.Team, d.Vars = "", nil
+			d.DocumentSync = nil
 		}
 	}
 	if overlayHasChannel {
 		d.Channel = ov.Channel
-		if !overlayHasAgent && !overlayHasTeam {
+		if !overlayHasAgent && !overlayHasTeam && !overlayHasSync {
 			d.Agent = ""
 			d.Team, d.Vars = "", nil
+			d.DocumentSync = nil
 		}
 	}
 	if overlayHasTeam {
 		d.Team = ov.Team
-		if !overlayHasAgent && !overlayHasChannel {
+		if !overlayHasAgent && !overlayHasChannel && !overlayHasSync {
 			d.Agent = ""
 			d.Channel = ""
+			d.DocumentSync = nil
+		}
+	}
+	if overlayHasSync {
+		d.DocumentSync = ov.DocumentSync
+		if !overlayHasAgent && !overlayHasChannel && !overlayHasTeam {
+			d.Agent = ""
+			d.Channel = ""
+			d.Team, d.Vars = "", nil
 		}
 	}
 	// Replaced wholesale, like payload_mapping: the variables a delivery
@@ -1461,6 +1508,7 @@ func staticToMergedWebhookDef(w config.Webhook) mergedWebhookDef {
 		UserBearer:      w.UserBearer,
 		Team:            w.Team,
 		Vars:            w.Vars,
+		DocumentSync:    w.DocumentSync,
 	}
 	return out
 }

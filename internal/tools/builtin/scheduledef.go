@@ -264,6 +264,9 @@ func (s *ScheduleDef) execCreate(ctx context.Context, policy tools.ScheduleDefPo
 	if err := validateScheduleDef(def); err != nil {
 		return errResult(fmt.Sprintf("create: %s", err)), nil
 	}
+	if r := triggerSyncWriteRefusal(ctx, "ScheduleDef", def.Delivery, def.DocumentSync, def.UserID); r != nil {
+		return *r, nil
+	}
 	if err := checkUserBearerAuthority(ctx, s.Credentials, def.UserBearer); err != nil {
 		return errResult(fmt.Sprintf("create: %s", err)), nil
 	}
@@ -512,6 +515,9 @@ func (s *ScheduleDef) execFork(ctx context.Context, policy tools.ScheduleDefPoli
 	}
 	if err := validateScheduleDef(def); err != nil {
 		return errResult(fmt.Sprintf("fork: %s", err)), nil
+	}
+	if r := triggerSyncWriteRefusal(ctx, "ScheduleDef", def.Delivery, def.DocumentSync, def.UserID); r != nil {
+		return *r, nil
 	}
 	if err := checkUserBearerAuthority(ctx, s.Credentials, def.UserBearer); err != nil {
 		return errResult(fmt.Sprintf("fork: %s", err)), nil
@@ -840,6 +846,9 @@ func (s *ScheduleDef) persistForkFromHookEdit(ctx context.Context, parent store.
 	stampOperatorLayer(ctx, &def, parent.TenantID)
 	if err := validateScheduleDef(def); err != nil {
 		return errResult(fmt.Sprintf("%s: %s", opLabel, err)), nil
+	}
+	if r := triggerSyncWriteRefusal(ctx, "ScheduleDef", def.Delivery, def.DocumentSync, def.UserID); r != nil {
+		return *r, nil
 	}
 	if err := assertRequiredCredentials(def); err != nil {
 		return errResult(fmt.Sprintf("%s: %s", opLabel, err)), nil
@@ -1242,6 +1251,15 @@ func validateScheduleDef(def mergedScheduleDef) error {
 		if def.hasTeamFields() {
 			return fmt.Errorf("delivery=run forbids team, vars and input (set delivery: team to start a team walk instead of running)")
 		}
+	case "sync":
+		if err := config.CheckTriggerDocumentSync(def.DocumentSync); err != nil {
+			return err
+		}
+		if field := config.ScheduleSyncDeliveryForbids(def.Agent, def.Channel, len(def.Prompt) > 0, len(def.OnComplete) > 0,
+			len(def.RequiredCredentials) > 0 || len(def.UserCredentials) > 0 || len(def.UserCredentialsFromEnv) > 0 || def.UserBearer != "",
+			len(def.Metadata) > 0, def.hasTeamFields()); field != "" {
+			return fmt.Errorf("delivery=sync forbids %s", field)
+		}
 	case "team":
 		if err := config.CheckScheduleTeamDelivery(def.Team, def.Vars); err != nil {
 			return err
@@ -1289,7 +1307,10 @@ func validateScheduleDef(def mergedScheduleDef) error {
 			return fmt.Errorf("delivery=channel forbids credentials (they exist to authorize a run, and no run fires)")
 		}
 	default:
-		return fmt.Errorf("unknown delivery %q (want run, channel or team)", def.Delivery)
+		return fmt.Errorf("unknown delivery %q (want run, channel, team or sync)", def.Delivery)
+	}
+	if def.Delivery != "sync" && def.DocumentSync != nil {
+		return fmt.Errorf("document_sync is read only by delivery: sync")
 	}
 	if def.Schedule != "" && len(def.UserTierSchedules) > 0 {
 		return fmt.Errorf("cannot set both schedule and user_tier_schedules (pick one)")
@@ -1616,6 +1637,9 @@ type mergedScheduleDef struct {
 	Team  string            `json:"team,omitempty"`
 	Vars  map[string]string `json:"vars,omitempty"`
 	Input string            `json:"input,omitempty"`
+	// DocumentSync is the delivery=sync target (RFC IC P4): the bound
+	// document or folder a tick syncs, acting as the def's author.
+	DocumentSync *config.TriggerDocumentSync `json:"document_sync,omitempty"`
 	// OperatorLayer records that this version was written with no tenant by a
 	// caller holding operator authority (callerHasOperatorAuthority). A
 	// consolidation fan-out with no tenant sweeps EVERY tenant, running its
@@ -1744,6 +1768,11 @@ func (d *mergedScheduleDef) applyOverlay(ov mergedScheduleDef) {
 	}
 	if ov.Delivery != "" {
 		d.Delivery = ov.Delivery
+		// A fork that moves the def off delivery=sync drops its target, which
+		// no other delivery reads (an overlay cannot send a null).
+		if ov.Delivery != "sync" {
+			d.DocumentSync = nil
+		}
 	}
 	if ov.Channel != "" {
 		d.Channel = ov.Channel
@@ -1759,6 +1788,10 @@ func (d *mergedScheduleDef) applyOverlay(ov mergedScheduleDef) {
 	if ov.Input != "" {
 		d.Input = ov.Input
 	}
+	// Replaced wholesale: the target is one statement.
+	if ov.DocumentSync != nil {
+		d.DocumentSync = ov.DocumentSync
+	}
 }
 
 func staticToMergedScheduleDef(sr config.ScheduledRun) mergedScheduleDef {
@@ -1769,6 +1802,7 @@ func staticToMergedScheduleDef(sr config.ScheduledRun) mergedScheduleDef {
 		Team:                   sr.Team,
 		Vars:                   sr.Vars,
 		Input:                  sr.Input,
+		DocumentSync:           sr.DocumentSync,
 		Agent:                  sr.Agent,
 		Schedule:               sr.Schedule,
 		UserTierSchedules:      sr.UserTierSchedules,

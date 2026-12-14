@@ -155,6 +155,9 @@ type Scheduler struct {
 	chScope ChannelScopeResolver
 	chWrite channels.Writer
 	teams   runner.TeamWalkStarter
+	// docSync is what a delivery=sync tick syncs a bound document through
+	// (RFC IC P4).
+	docSync runner.DocumentSyncer
 	logger  *slog.Logger
 
 	// Consolidation fan-out dependencies (RFC BL P2), both optional and both
@@ -257,6 +260,12 @@ func (s *Scheduler) SetChannelWriter(w channels.Writer) {
 // through. Must be called before Start; with none, a team tick fails.
 func (s *Scheduler) SetTeamWalkStarter(w runner.TeamWalkStarter) {
 	s.teams = w
+}
+
+// SetDocumentSyncer wires what a `delivery: sync` tick syncs a bound
+// document through. Must be called before Start; with none, a sync tick fails.
+func (s *Scheduler) SetDocumentSyncer(d runner.DocumentSyncer) {
+	s.docSync = d
 }
 
 // writeChannel writes one scheduler message through the channel writer.
@@ -440,7 +449,7 @@ func (s *Scheduler) fireOne(ctx context.Context, row store.ScheduleDueRow, now t
 func (s *Scheduler) fireSlot(ctx context.Context, row store.ScheduleDueRow, def scheduleDef, now time.Time) (store.ScheduleDueRow, bool) {
 	disabled := (def.Enabled != nil && !*def.Enabled) || def.CaptureDisabled != nil
 	keep := def.CatchUpMax
-	if disabled || def.Delivery == "channel" || isConsolidationFanout(def) {
+	if disabled || def.Delivery == "channel" || def.Delivery == "sync" || isConsolidationFanout(def) {
 		// A disabled schedule catches nothing up. A channel tick and a
 		// consolidation sweep collapse an outage into one fire: a sweep
 		// resumes from its own watermarks, and missed ticks carry nothing a
@@ -501,7 +510,7 @@ func (s *Scheduler) fireSlot(ctx context.Context, row store.ScheduleDueRow, def 
 	// catch-up slot has already been through catchUpMustWait). A channel
 	// tick starts nothing to overlap, and a consolidation sweep keeps to one
 	// per def on its own (startConsolidationFanout).
-	if !plan.catchUp() && def.Delivery != "channel" && !isConsolidationFanout(def) && !s.admitOverlap(ctx, row, def, now) {
+	if !plan.catchUp() && def.Delivery != "channel" && def.Delivery != "sync" && !isConsolidationFanout(def) && !s.admitOverlap(ctx, row, def, now) {
 		return row, false
 	}
 
@@ -515,6 +524,11 @@ func (s *Scheduler) fireSlot(ctx context.Context, row store.ScheduleDueRow, def 
 	// sentence true.
 	if def.Delivery == "channel" {
 		s.fireChannelDelivery(ctx, row, def, now)
+		return row, false
+	}
+	// RFC IC P4: a sync tick syncs a bound document and starts no run either.
+	if def.Delivery == "sync" {
+		s.fireSyncDelivery(ctx, row, def, now)
 		return row, false
 	}
 
@@ -699,6 +713,57 @@ func TickPayload(scheduleName string, firedAt time.Time, payload any) (json.RawM
 		"delivery":      "channel",
 		"payload":       payload,
 	})
+}
+
+// syncTickTimeout bounds one sync tick: the sync runs on the sweeper's own
+// goroutine, so a remote that does not answer must not hold up the schedules
+// behind it for longer.
+const syncTickTimeout = 2 * time.Minute
+
+// fireSyncDelivery is the RFC IC P4 tick that syncs a bound document or
+// folder instead of starting a run. It acts as the def's author (acl_owner),
+// as if the author had called Document op=sync; a yaml def, which has none,
+// acts as the binding's own subject. The tick's bookkeeping is a channel
+// tick's: next_run_at advances, max_fires counts, and a refused or failed
+// sync is recorded as failed, since it will fail the same way next time.
+func (s *Scheduler) fireSyncDelivery(ctx context.Context, row store.ScheduleDueRow, def scheduleDef, now time.Time) {
+	status, errStr := "completed", ""
+	if err := s.syncTick(ctx, def); err != nil {
+		status, errStr = "failed", err.Error()
+		s.logger.Warn("scheduler: schedule sync delivery failed", "schedule", row.Name, "tenant", def.TenantID, "err", err)
+	}
+	_, done := s.recordFireOutcome(ctx, row, def, now, fireOutcome{Status: status, Err: errStr, CountAsFire: true})
+	done()
+}
+
+func (s *Scheduler) syncTick(ctx context.Context, def scheduleDef) error {
+	if s.docSync == nil {
+		return fmt.Errorf("delivery=sync: no document syncer wired (SQL Memory off?)")
+	}
+	t := def.DocumentSync
+	if t == nil {
+		return fmt.Errorf("delivery=sync missing `document_sync`")
+	}
+	// With no recorded author the sync acts as the binding's subject in the
+	// scope user_id names, which only the operator may ask for: a yaml def or
+	// an operator-layer one (security review of P4, finding 1).
+	if def.ACLOwner == nil && !def.staticRow && !def.OperatorLayer {
+		return fmt.Errorf("delivery=sync: this schedule records no author to act as; re-save it as an authenticated caller")
+	}
+	ctx, cancel := context.WithTimeout(ctx, syncTickTimeout)
+	defer cancel()
+	out, err := s.docSync.SyncDocument(ctx, runner.DocumentSyncInput{
+		TenantID: def.TenantID, Scope: t.Scope, UserID: def.UserID,
+		DocumentID: t.DocumentID, UnderPath: t.UnderPath, Direction: t.Direction,
+		ACLOwner: def.ACLOwner, AllowedDirections: t.AuthorGrant,
+	})
+	if err != nil {
+		return err
+	}
+	if !out.OK {
+		return fmt.Errorf("sync refused or failed: %s", out.Message)
+	}
+	return nil
 }
 
 // fireTeamDelivery is the tick that starts a team walk.

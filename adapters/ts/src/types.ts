@@ -8338,8 +8338,9 @@ export interface ScheduledRunPromptSegment {
  *  `operator_layer`), which an overlay can neither set nor clear. */
 export interface ScheduleDefOverlay {
   /** `"run"` (default) invokes `agent`; `"channel"` publishes a tick to
-   *  `channel` and starts no run; `"team"` starts a detached walk of `team`. */
-  delivery?: "run" | "channel" | "team";
+   *  `channel` and starts no run; `"team"` starts a detached walk of `team`;
+   *  `"sync"` syncs the bound document or folder `document_sync` names. */
+  delivery?: "run" | "channel" | "team" | "sync";
   channel?: string;
   agent?: string;
   prompt?: ScheduledRunPromptSegment[];
@@ -8386,7 +8387,20 @@ export interface ScheduleDefOverlay {
   team?: string;
   vars?: Record<string, string>;
   input?: string;
+  /** `delivery: "sync"` only (RFC IC P4): the bound document or folder a
+   *  tick syncs, as its author. */
+  document_sync?: TriggerDocumentSync;
   [extra: string]: unknown;
+}
+
+/** A `delivery: "sync"` target on a schedule or a webhook (RFC IC P4). Name a
+ *  `document_id` or an `under_path` (a bound folder), exactly one. */
+export interface TriggerDocumentSync {
+  scope: "tenant" | "user";
+  document_id?: string;
+  under_path?: string;
+  /** `pull`, `push` or `both`; absent runs the binding's own. */
+  direction?: "pull" | "push" | "both";
 }
 
 /** Typed input for {@link LoomcycleClient.scheduleDef}, one shape per op. */
@@ -8498,8 +8512,9 @@ export interface WebhookDefOverlay {
   enabled?: boolean;
   /** `"spawn"` (default) starts a run of `agent`; `"channel"` publishes the
    *  body to `channel`; `"team"` starts a detached walk of `team` with the body
-   *  as its input. */
-  delivery?: "spawn" | "channel" | "team";
+   *  as its input; `"sync"` syncs the bound document or folder `document_sync`
+   *  names. */
+  delivery?: "spawn" | "channel" | "team" | "sync";
   agent?: string;
   channel?: string;
   auth?: WebhookDefAuth;
@@ -8565,6 +8580,8 @@ export interface WebhookDefOverlay {
    *  the body (`$`, `.key` and `[N]` only). */
   team?: string;
   vars?: Record<string, string>;
+  /** `delivery: "sync"` only (RFC IC P4): the target, the definition's alone. */
+  document_sync?: TriggerDocumentSync;
   [extra: string]: unknown;
 }
 

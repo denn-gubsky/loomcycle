@@ -107,6 +107,7 @@ func (b *boot) mountWebhooks() {
 			Cfg:                  cfg,
 			Runner:               srv,
 			TeamWalks:            srv,
+			DocumentSyncs:        documentSyncer(b.documentTool),
 			TeamWebhooks:         srv.ReceiveTeamWebhooks(), // a team's own, while a walk of it runs here
 			Publisher:            sysPublisher,
 			RunStateBus:          runStateBus,

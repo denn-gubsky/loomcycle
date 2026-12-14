@@ -98,8 +98,8 @@ func CheckScheduleConcurrencyPolicy(policy, delivery string) error {
 	default:
 		return fmt.Errorf("unknown concurrency_policy %q (want forbid, allow or replace)", policy)
 	}
-	if policy != "" && delivery == "channel" {
-		return fmt.Errorf("delivery=channel forbids concurrency_policy (a channel tick starts no run that could overlap)")
+	if policy != "" && (delivery == "channel" || delivery == "sync") {
+		return fmt.Errorf("delivery=%s forbids concurrency_policy (the tick starts no run that could overlap)", delivery)
 	}
 	return nil
 }

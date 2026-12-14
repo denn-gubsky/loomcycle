@@ -155,6 +155,7 @@ type Receiver struct {
 	runner       runner.Runner
 	teams        runner.TeamWalkStarter
 	teamHooks    runner.TeamWebhookResolver
+	docSync      runner.DocumentSyncer
 	publisher    channels.SystemPublisher
 	runStateBus  *runstate.Bus
 	envAllowlist map[string]bool
@@ -212,9 +213,12 @@ type Deps struct {
 	Runner       runner.Runner
 	TeamWalks    runner.TeamWalkStarter
 	TeamWebhooks runner.TeamWebhookResolver
-	Publisher    channels.SystemPublisher
-	RunStateBus  *runstate.Bus
-	EnvAllowlist map[string]bool
+	// DocumentSyncs syncs a bound document for a delivery=sync webhook (RFC
+	// IC P4). Nil: such a webhook answers 503.
+	DocumentSyncs runner.DocumentSyncer
+	Publisher     channels.SystemPublisher
+	RunStateBus   *runstate.Bus
+	EnvAllowlist  map[string]bool
 	// Credentials reads a verification secret stored as a credential. May
 	// be nil (a webhook whose auth.secret names one then 503s).
 	Credentials CredentialResolver
@@ -263,6 +267,7 @@ func New(d Deps) *Receiver {
 		cfg:                  d.Cfg,
 		runner:               d.Runner,
 		teams:                d.TeamWalks,
+		docSync:              d.DocumentSyncs,
 		teamHooks:            d.TeamWebhooks,
 		publisher:            d.Publisher,
 		runStateBus:          d.RunStateBus,
@@ -466,6 +471,8 @@ func (rec *Receiver) handle(w http.ResponseWriter, r *http.Request) {
 		rec.deliverChannel(ctx, w, span, name, whKey, did, dk, durableDeliveryKeys(dk, env), held, wd, body)
 	case "team":
 		rec.deliverTeam(ctx, w, span, name, whKey, did, dk, held, wd, proj, body)
+	case "sync":
+		rec.deliverSync(ctx, w, span, name, whKey, did, dk, held, wd, owner.Static)
 	case "spawn", "":
 		rec.deliverSpawn(ctx, w, span, name, whKey, did, dk, held, wd, proj, screened.event, r)
 	default:

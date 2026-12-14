@@ -4,6 +4,7 @@ import { useFocusTenant, usePrincipal, useUserId } from "../components/Layout";
 import DocumentAssistantPanel from "../components/DocumentAssistantPanel";
 import SubjectMergePanel, { canMergeSubjects } from "../components/SubjectMergePanel";
 import SubjectPrincipalPanel from "../components/SubjectPrincipalPanel";
+import SyncPanel from "../components/SyncPanel";
 import { startRun, type DocScope } from "../api";
 import { canRegenerateAnnotations, regenerateAnnotation } from "../lib/annotationRegen";
 import { useKnowledgeT } from "../i18n/knowledge";
@@ -61,6 +62,12 @@ export default function DocumentsView() {
           <SubjectMergePanel documentId={documentId} tenant={focusTenant || undefined} />
         </>
       )}
+      {/* RFC IC P4: the document's binding to an outside copy, when it has one. */}
+      <SyncPanel
+        target={{ document_id: documentId }}
+        scope={scope}
+        browse={{ scopeId: userId || undefined, tenant: focusTenant || undefined }}
+      />
       <DocumentViewer
         documentId={documentId}
         chunkId={chunkId}
