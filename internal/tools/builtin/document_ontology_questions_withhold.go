@@ -285,6 +285,8 @@ var questionShadowOpen = map[string]bool{
 	"document_moves": true, "chunk_types": true, "chunk_projection_basis": true, "ontology_jobs": true,
 	"subject_key_aliases": true, "statement_rulings": true, "measure_points": true,
 	"measure_point_terms": true, "node_definitions": true, "node_stats": true,
+	// A lens's basis (RFC HU P4): its name, hashes and vectors, no chunk id or text.
+	"lens_basis": true,
 	// Document releases (RFC IB): take_release refuses the tenant ontology and its
 	// scheme documents, so their rows, bodies and assets hold no chunk of it. Their
 	// statements are filtered (document_release_edges above).

@@ -583,6 +583,9 @@ type NodeStatsReport struct {
 	// Definitions is the definitions stage's part (compute, where the vector stage
 	// runs and a concept is in force: document_node_definitions.go).
 	Definitions *NodeDefinitionsReport `json:"definitions,omitempty"`
+	// Lenses is the lens stage's part (RFC HU P4, document_lens_basis.go): compute
+	// without scheme, when the ontology declares a subspace lens.
+	Lenses *LensBasisReport `json:"lenses,omitempty"`
 }
 
 // nodeStats is Document op=node_stats: report what is stale and why, or compute
@@ -724,6 +727,17 @@ func (d *Document) NodeStatsPass(ctx context.Context, key sqlmem.ScopeKey, tenan
 		return ans, err
 	}
 	ans.Vectors, ans.Note, ans.EmbedModel = p.model != "", p.note, p.model
+	// The lens stage (RFC HU P4): first, so a basis exists before anything computed
+	// with a lens. Only a pass over every node sees the whole corpus it is fitted on.
+	if compute && scheme == "" {
+		lenses, err := d.refreshLensBases(ctx, key, read, p)
+		if err != nil {
+			return ans, err
+		}
+		if len(lenses.Lenses) > 0 {
+			ans.Lenses = lenses
+		}
+	}
 
 	var stale []nodeStatsPending
 	inForce := map[string]bool{}

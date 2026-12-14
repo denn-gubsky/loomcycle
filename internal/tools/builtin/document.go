@@ -1816,6 +1816,10 @@ func (d *Document) provisionTables(ctx context.Context, key sqlmem.ScopeKey) err
 	if _, err := d.docSQL().Exec(ctx, key, nodeDefinitionsDDL(binType), nil, 0); err != nil {
 		return err
 	}
+	// lens_basis (RFC HU P4) keeps each lens's fitted basis: per tier.
+	if _, err := d.docSQL().Exec(ctx, key, lensBasisDDL(binType), nil, 0); err != nil {
+		return err
+	}
 	if err := d.migrateDeletedColumns(ctx, key); err != nil {
 		return err
 	}
