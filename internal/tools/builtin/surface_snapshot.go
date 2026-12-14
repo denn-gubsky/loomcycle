@@ -56,11 +56,63 @@ func (s *Surface) snapshotter() SurfaceSnapshotter {
 	return s.Workspace.Manager
 }
 
-// snapshot draws the surface as stored (RFC IE §4): its tree, data and
-// design, with the theme, colour scheme and locale the call names, in the
+// snapshotSource is what a snapshot draws: the surface as stored, or a
+// tree the call gives (RFC IE §4.10) with its own design and data.
+type snapshotSource struct {
+	tree   fluid.Tree
+	data   fluid.Data
+	design *fluid.DesignState
+	given  bool // the call's tree: nothing stored, so no revisions
+}
+
+// storedSnapshotSource is the surface the workspace shows: its tree, data
+// and design as stored.
+func storedSnapshotSource(exp store.WorkspaceExposure, cur fluid.Tree) (snapshotSource, tools.Result, bool) {
+	design, refusal, ok := readDesign(exp)
+	if !ok {
+		return snapshotSource{}, refusal, false
+	}
+	data, refusal, ok := readData(exp)
+	if !ok {
+		return snapshotSource{}, refusal, false
+	}
+	return snapshotSource{tree: cur, data: data, design: design}, tools.Result{}, true
+}
+
+// givenSnapshotSource is the call's tree, design and data, checked as
+// render, design and data check them (RFC IE §4.10). Nothing of them is
+// stored.
+func (s *Surface) givenSnapshotSource(ctx context.Context, in surfaceInput) (snapshotSource, tools.Result, bool) {
+	_, tree, refusal, ok := s.command(fluid.Tree{}, fluid.KindRender, in.Tree, nil, nil, nil)
+	if !ok {
+		return snapshotSource{}, refusal, false
+	}
+	src := snapshotSource{tree: tree, given: true}
+	if len(in.Data) > 0 {
+		d, refusal, ok := s.newData(in.Data, 0)
+		if !ok {
+			return snapshotSource{}, refusal, false
+		}
+		src.data = d
+	}
+	if len(in.Design) > 0 {
+		d, refusal, ok := s.newDesign(ctx, in.Design)
+		if !ok {
+			return snapshotSource{}, refusal, false
+		}
+		src.design = &d
+	}
+	if err := fluid.CheckThemeSwitches(tree, src.design); err != nil {
+		return snapshotSource{}, designRefusal(err), false
+	}
+	return src, tools.Result{}, true
+}
+
+// snapshot draws a surface (RFC IE §4): the one as stored, or the call's
+// tree, with the theme, colour scheme and locale the call names, in the
 // workspace's browser session, and returns the picture and what the page
 // noticed. Nothing of the surface changes.
-func (s *Surface) snapshot(ctx context.Context, owner lifecycle.Owner, row store.WorkspaceRow, exp store.WorkspaceExposure, cur fluid.Tree, in surfaceInput) tools.Result {
+func (s *Surface) snapshot(ctx context.Context, owner lifecycle.Owner, row store.WorkspaceRow, src snapshotSource, in surfaceInput) tools.Result {
 	cfg := s.Config.Snapshot
 	if !cfg.Enabled {
 		return workspaceRefusal("snapshot_off", "this runtime does not let agents take snapshots of surfaces (workspace.surface.snapshot.enabled is off)")
@@ -69,10 +121,11 @@ func (s *Surface) snapshot(ctx context.Context, owner lifecycle.Owner, row store
 	if !ok {
 		return refusal
 	}
-	design, refusal, ok := readDesign(exp)
+	target, refusal, ok := parseSnapshotStore(in.Store)
 	if !ok {
 		return refusal
 	}
+	cur, data, design := src.tree, src.data, src.design
 	if in.Theme != "" {
 		if design == nil {
 			return workspaceRefusal("unknown_theme", "the surface has no design to draw a theme of")
@@ -83,10 +136,6 @@ func (s *Surface) snapshot(ctx context.Context, owner lifecycle.Owner, row store
 		d := *design
 		d.Theme = in.Theme
 		design = &d
-	}
-	data, refusal, ok := readData(exp)
-	if !ok {
-		return refusal
 	}
 	steps, echo, err := parseSnapshotActions(in.Actions, cur)
 	if err != nil {
@@ -126,9 +175,25 @@ func (s *Surface) snapshot(ctx context.Context, owner lifecycle.Owner, row store
 		"bytes": len(res.PNG), "sha256": hex.EncodeToString(sum[:]), "media_type": "image/png",
 		"notices": notices, "notices_truncated": truncated,
 	}
+	if src.given {
+		// Nothing was stored: the tree has no revision of the surface's,
+		// and the design and data none at all.
+		out["rev"] = 0
+		delete(out, "data_rev")
+	}
 	if design != nil {
-		out["design_rev"] = design.Rev
+		if !src.given {
+			out["design_rev"] = design.Rev
+		}
 		out["theme"] = design.Theme
+	}
+	if target != nil {
+		stored, storeErr := s.storeSnapshot(ctx, *target, res.PNG)
+		if storeErr != nil {
+			out["store_error"] = storeErr
+		} else {
+			out["stored"] = stored
+		}
 	}
 	if errs := snapshotErrors(res.Report.Errors); errs != "" {
 		out["errors"] = errs

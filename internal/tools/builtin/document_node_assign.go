@@ -259,8 +259,10 @@ func (a *assignPass) ranker(group string) *nodestats.Ranker {
 	var nodes []nodestats.Node
 	for _, id := range a.groups[group] {
 		n := nodestats.Node{ID: id}
+		// In the concept's scheme's lens (RFC HU P4); a group is one scheme's.
+		lens := a.p.schemeLens(a.concept[id].scheme)
 		for _, m := range a.members[id] {
-			if v, ok := a.vecs[m]; ok && a.p.averaged(m) {
+			if v, ok := lens.vector(m, a.vecs); ok && a.p.averaged(m) {
 				n.Members = append(n.Members, nodestats.Member{ID: m, Vec: v})
 			}
 		}
@@ -285,6 +287,13 @@ func (a *assignPass) rank(doc string, s memrank.OntologyScheme) []assignRanking 
 		parent string
 		level  int
 	}
+	// The document in the scheme's lens, as the centroids it is compared with; a
+	// scheme in an unavailable lens is not walked (NodeAssign reports it).
+	lens := a.p.schemeLens(s.Name)
+	vec, ok := lens.vector(doc, a.vecs)
+	if !ok {
+		return nil
+	}
 	var out []assignRanking
 	queue := []step{{parent: "", level: 1}}
 	seen := map[string]bool{}
@@ -304,7 +313,7 @@ func (a *assignPass) rank(doc string, s memrank.OntologyScheme) []assignRanking 
 		if r == nil {
 			continue
 		}
-		scores, err := r.Rank(doc, a.vecs[doc])
+		scores, err := r.Rank(doc, vec)
 		if err != nil {
 			a.issues = append(a.issues, fmt.Sprintf("document %s was not compared under %s: %v", doc, parent, err))
 			continue
@@ -437,7 +446,7 @@ func (d *Document) NodeAssign(ctx context.Context, key sqlmem.ScopeKey, read Ont
 	for _, l := range sortedLevels(levels) {
 		ans.Levels = append(ans.Levels, *levels[l])
 	}
-	ans.Issues = a.issues
+	ans.Issues = append(p.lensIssues(read, in.Scheme), a.issues...)
 	if !in.Propose {
 		ans.Page = page
 		if ans.Page == nil {

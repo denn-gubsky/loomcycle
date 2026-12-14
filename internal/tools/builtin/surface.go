@@ -97,14 +97,14 @@ func (s *Surface) InputSchema() json.RawMessage {
 			"title":          {"type": "string", "description": "open: the page's title, one line."},
 			"kind":           {"type": "string", "enum": ["page","panel"], "description": "open: a page (the default) or a panel beside the chat."},
 			"idle_timeout_s": {"type": "integer", "description": "open: the page's own idle timeout."},
-			"tree":           {"type": "object", "description": "open, render: the UI tree's root node."},
+			"tree":           {"type": "object", "description": "open, render: the UI tree's root node. snapshot: draw this tree instead of the surface as stored; nothing of it is stored, and the workspace need show no surface."},
 			"ops":            {"type": "array", "items": {"type": "object"}, "description": "patch: [{op: replace|update|insert|remove, id, node?, props?, parent?, index?}]. data: [{op: set|append|remove, path, value?, max?}], path a JSON Pointer such as /weather/kyiv/temp; append adds to an array and keeps its newest max (at most 1000); all apply or none."},
 			"base_rev":       {"type": "integer", "description": "patch: the tree's revision the patch was written against; data: the data model's revision. Refused when it has moved on."},
-			"data":           {"type": "object", "description": "open, render: the data model's values, which nodes bind to with from. A render without data keeps the data as it is."},
+			"data":           {"type": "object", "description": "open, render: the data model's values, which nodes bind to with from. A render without data keeps the data as it is. snapshot, with tree: the values the given tree draws with."},
 			"with_data":      {"type": "boolean", "description": "state: also return the data model, fenced as untrusted."},
 			"feeds":          {"type": "object", "description": "open, feeds: names to feeds the core runs, replacing the set ({} removes them). A feed is {channel, pick, into, append?, stale_after_s?, replay?}: each message on the channel (one you may read) has pick (a pointer, or names to pointers) read from it and written at into; append {from, into, max} adds {t, v} to an array. Or {route, path, every_s, pick, into, append?, stale_after_s?}: a GET of path under a route the workspace holds, JSON only, every every_s seconds (at least 10) while the page is open. Or {mcp: {server, tool, args?}, every_s, pick, into, ...}: a tool your definition lists in workspace.feed_tools, called with args every every_s seconds while the page is open; its structured content (or its text as JSON) is what pick reads. The status of each is at /_feeds/<name>."},
 			"transition":     {"description": "render, patch: morph (default), fade, slide or none, or {kind, ms}."},
-			"design":         {"type": "object", "description": "open, render, design: {system, overrides?, theme?, blend_host?}. system is a built-in (op=designs lists them); overrides is a partial design merged over it (type, space, shape, motion, density, components, themes; a new theme needs a scheme); theme is one of its themes or auto (the default follows the person's light or dark); blend_host keeps the client's own colours and fonts. A render without design keeps the design."},
+			"design":         {"type": "object", "description": "open, render, design: {system, overrides?, theme?, blend_host?}. system is a built-in (op=designs lists them); overrides is a partial design merged over it (type, space, shape, motion, density, components, themes; a new theme needs a scheme); theme is one of its themes or auto (the default follows the person's light or dark); blend_host keeps the client's own colours and fonts. A render without design keeps the design. snapshot, with tree: the design the given tree draws in."},
 			"theme":          {"type": "string", "description": "theme: a theme of the surface's design, or auto. snapshot: draw in this theme without changing the surface."},
 			"width":          {"type": "integer", "description": "snapshot: the viewport's width in CSS pixels, at most 1920 (default 1280)."},
 			"height":         {"type": "integer", "description": "snapshot: the viewport's height in CSS pixels, at most 1080 (default 800)."},
@@ -113,6 +113,7 @@ func (s *Surface) InputSchema() json.RawMessage {
 			"color_scheme":   {"type": "string", "enum": ["light","dark"], "description": "snapshot: what an auto theme resolves against (default light)."},
 			"locale":         {"type": "string", "description": "snapshot: the host locale to draw with (default the person's last, else en)."},
 			"to_model":       {"type": "boolean", "description": "snapshot: return the picture to you (default true); false returns only its size, hash and notices."},
+			"store":          {"type": "object", "description": "snapshot: {document: {scope, chunk_id}} also writes the final picture, full size, as that chunk's image asset, as Document op=set_asset from this run would (the Document grant, scope, rules, size cap and hooks apply). A refused store fails the store, not the picture: the result carries store_error."},
 			"actions":        {"type": "array", "items": {"type": "object"}, "description": "snapshot: up to 20 steps taken on the page before the picture, as a person would: {tap: node}, {type: {node, text}}, {clear: node}, {select: {node, value}} (an option of a choices node), {key: Enter|Tab|Escape|ArrowUp|ArrowDown|ArrowLeft|ArrowRight|Space}, {wait_ms: n} (at most 2000), {shot: true} (a picture now too, at most 4). Nothing is published: the result returns the events the page would have sent, checked as the runtime checks them."},
 			"base_design_rev": {"type": "integer", "description": "design, theme: the design's revision the change was made against. Refused when it has moved on."},
 			"name":           {"type": "string", "description": "designs: one built-in system to return whole, to read before overriding it."}
@@ -150,6 +151,9 @@ type surfaceInput struct {
 	ToModel     *bool  `json:"to_model"`
 	// Actions are a snapshot's steps on the page (RFC IE §4.9).
 	Actions json.RawMessage `json:"actions"`
+	// Store names the Document chunk a snapshot's picture is written to
+	// (RFC IE §4.5).
+	Store json.RawMessage `json:"store"`
 }
 
 // surfaceOpArgs lists the arguments each op takes beside op and workspace.
@@ -166,7 +170,8 @@ var surfaceOpArgs = map[string][]string{
 	"theme":   {"theme", "base_design_rev"},
 	"designs": {"name"},
 	// RFC IE: a picture of the surface, drawn in the workspace's browser.
-	"snapshot": {"width", "height", "scale", "full_height", "theme", "color_scheme", "locale", "to_model", "actions"},
+	// tree, data and design draw a tree the call gives (§4.10).
+	"snapshot": {"width", "height", "scale", "full_height", "theme", "color_scheme", "locale", "to_model", "actions", "store", "tree", "data", "design"},
 }
 
 func decodeSurfaceInput(raw json.RawMessage) (surfaceInput, error) {
@@ -235,6 +240,18 @@ func (s *Surface) Execute(ctx context.Context, raw json.RawMessage) (tools.Resul
 	if in.Op == "open" {
 		return s.open(ctx, owner, pol, row, in), nil
 	}
+	if in.Op == "snapshot" && len(in.Tree) > 0 {
+		// A tree given as data (RFC IE §4.10): the workspace need show no
+		// surface, and its own is not read.
+		src, refusal, ok := s.givenSnapshotSource(ctx, in)
+		if !ok {
+			return refusal, nil
+		}
+		return s.snapshot(ctx, owner, row, src, in), nil
+	}
+	if in.Op == "snapshot" && (len(in.Data) > 0 || len(in.Design) > 0) {
+		return workspaceRefusal("invalid_argument", "snapshot takes data and design only with tree; to draw the surface as stored, give none of them"), nil
+	}
 	cur, exp, refusal, ok := s.current(ctx, row)
 	if !ok {
 		return refusal, nil
@@ -253,7 +270,11 @@ func (s *Surface) Execute(ctx context.Context, raw json.RawMessage) (tools.Resul
 	case "theme":
 		return s.theme(ctx, row, exp, in), nil
 	case "snapshot":
-		return s.snapshot(ctx, owner, row, exp, cur, in), nil
+		src, refusal, ok := storedSnapshotSource(exp, cur)
+		if !ok {
+			return refusal, nil
+		}
+		return s.snapshot(ctx, owner, row, src, in), nil
 	default:
 		return s.close(ctx, owner, row, exp), nil
 	}

@@ -3,8 +3,8 @@ name: Surface/snapshot
 description: "Surface op=snapshot — see a picture of the surface as stored, and what the page noticed."
 ---
 `snapshot` draws the surface in a headless browser in the workspace and
-returns its picture: the tree, the data and the design as stored, the way
-the person's page would show them. Use it to check your own work after a
+returns its picture: the tree, the data and the design as stored (or a
+tree you give), the way the person's page would show them. Use it to check your own work after a
 `render` or `patch`. It changes nothing on the surface, and the person's
 page does not see it.
 
@@ -26,6 +26,16 @@ The operator turns it on with `workspace.surface.snapshot.enabled`.
   else `en`).
 - `to_model` — false returns only the picture's size, hash and notices,
   not the picture (default true).
+- `tree` — draw this tree instead of the surface as stored, with `data`
+  and `design` (both optional) for it. They are checked as `render`,
+  `data` and `design` check them, and nothing of them is stored: use it to
+  try a screen before you show it. The workspace need show no surface;
+  pictures are read from it as for a surface. `data` and `design` are
+  taken only with `tree`.
+- `store` — `{document: {scope, chunk_id}}`: also write the final picture,
+  full size, as that chunk's image, as `Document op=set_asset` from your
+  run would. The Document tool, the scope, the chunk's rules, the image
+  size cap and any hook apply.
 - `actions` — steps to take on the page before the picture, as a person
   would: up to 20, each an object with exactly one key:
   - `{"tap": "<node>"}` — click the node.
@@ -45,7 +55,10 @@ The operator turns it on with `workspace.surface.snapshot.enabled`.
 
 `{workspace, rev, data_rev, width, height, scale, bytes, sha256,
 media_type, notices, notices_truncated, design_rev?, theme?, errors?}`,
-and the picture itself as an image unless `to_model` is false.
+and the picture itself as an image unless `to_model` is false. With
+`tree`, `rev` is 0 and there is no `data_rev` or `design_rev`. With
+`store`, `stored {scope, chunk_id, revision}`, or `store_error {code,
+message}` when the store was refused: the picture is still returned.
 
 With `actions`, also `actions` (how each step went: `{step, ok, reason?}`;
 a reason is `not_found`, `hidden`, `disabled`, `covered`, `skipped` or
@@ -78,6 +91,12 @@ over the size a snapshot may be (try a smaller viewport, scale 1 or no
 
 ```json
 {"op": "snapshot", "workspace": "board", "width": 390, "height": 844, "scale": 2, "theme": "dark"}
+```
+
+```json
+{"op": "snapshot", "workspace": "board",
+ "tree": {"id": "s1", "type": "screen", "children": [{"id": "h", "type": "heading", "text": "Draft"}]},
+ "store": {"document": {"scope": "user", "chunk_id": "<chunk id>"}}}
 ```
 
 ```json

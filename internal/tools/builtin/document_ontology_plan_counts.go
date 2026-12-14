@@ -467,6 +467,11 @@ func (d *Document) countPlanTenant(ctx context.Context, key sqlmem.ScopeKey, bef
 	if err := d.countSubtreeRows(ctx, key, p); err != nil {
 		return err
 	}
+	if p.entry.Kind == planKindLens {
+		if err := d.countLensNodeStats(ctx, key, before, p); err != nil {
+			return fmt.Errorf("node_stats: %w", err)
+		}
+	}
 	if p.in.Op == connector.OntologyPlanMerge && p.entry.Kind == planKindConcept {
 		if err := d.countConceptMerge(ctx, key, p); err != nil {
 			return fmt.Errorf("concept merge: %w", err)
@@ -693,6 +698,42 @@ func (d *Document) countSubtreeRows(ctx context.Context, key sqlmem.ScopeKey, p 
 		}
 		p.add(table, true, n, nil, sample)
 	}
+	return nil
+}
+
+// countLensNodeStats counts the node statistics a lens's schemes' concepts keep
+// (RFC HU P4): computed in the lens, they rest on it as on their own scheme.
+func (d *Document) countLensNodeStats(ctx context.Context, key sqlmem.ScopeKey, before OntologyRead, p *plannedChange) error {
+	var concepts []string
+	for _, s := range before.Schemes {
+		if s.Lens != p.entry.Name {
+			continue
+		}
+		for _, c := range s.Concepts {
+			if c.ChunkID != "" {
+				concepts = append(concepts, c.ChunkID)
+			}
+		}
+	}
+	n := 0
+	var sample []string
+	for start := 0; start < len(concepts); start += ontologyCountConceptBatch {
+		ph, ids := inPlaceholders(concepts[start:min(start+ontologyCountConceptBatch, len(concepts))])
+		where := `kind = 'concept' AND node_id IN (` + ph + `)`
+		k, err := d.planCount(ctx, key, `SELECT count(*) FROM node_stats WHERE `+where, ids...)
+		if err != nil {
+			return err
+		}
+		n += k
+		if k > 0 && len(sample) < ontologyPlanSample {
+			got, err := d.planIDs(ctx, key, `SELECT node_id FROM node_stats WHERE `+where+` ORDER BY node_id`, ids...)
+			if err != nil {
+				return err
+			}
+			sample = append(sample, got...)
+		}
+	}
+	p.add("node_stats", true, n, nil, sample)
 	return nil
 }
 

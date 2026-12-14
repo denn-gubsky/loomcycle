@@ -14,6 +14,13 @@ package builtin
 // vocabulary (one request already) is asked whole as before: narrowing it could only
 // lose concepts.
 //
+// IN THE SCHEME'S LENS (RFC HU P4). A concept of a scheme in a subspace lens is
+// compared there: the document's vector and the concept's definition vector are
+// mapped through the lens at comparison time (the stored definition stays raw), and
+// its centroid is used only when node_stats computed it in that lens and basis
+// version. A concept whose scheme's lens is unavailable is compared by neither —
+// never raw in the lens's place.
+//
 // The candidates are what the MODEL is asked; what classify files from its answer is
 // a proposal exactly as before. Vectors leave this file as similarities only.
 
@@ -58,10 +65,17 @@ func (d *Document) docAnnotationVector(ctx context.Context, key sqlmem.ScopeKey,
 	return nodestats.Vector(rows[0].Vector), nil
 }
 
+// storedCentroid is a concept's stored centroid and the lens it was computed in.
+type storedCentroid struct {
+	vec         nodestats.Vector
+	lens        string
+	lensVersion int
+}
+
 // loadConceptCentroids is each concept's stored centroid of model, from rows of
 // unrestrictedFamily only (RFC GM C8: the same figures every reader is served).
-func (d *Document) loadConceptCentroids(ctx context.Context, key sqlmem.ScopeKey, model string) (map[string]nodestats.Vector, error) {
-	res, err := d.query(ctx, key, `SELECT node_id, centroid, inputs_sha256 FROM node_stats
+func (d *Document) loadConceptCentroids(ctx context.Context, key sqlmem.ScopeKey, model string) (map[string]storedCentroid, error) {
+	res, err := d.query(ctx, key, `SELECT node_id, centroid, inputs_sha256, lens, lens_version FROM node_stats
 		WHERE kind = ? AND embed_model = ? AND centroid IS NOT NULL`, nodeKindConcept, model)
 	if err != nil {
 		return nil, err
@@ -69,7 +83,7 @@ func (d *Document) loadConceptCentroids(ctx context.Context, key sqlmem.ScopeKey
 	if res.Truncated {
 		return nil, fmt.Errorf("node_stats: the centroids were cut short")
 	}
-	out := map[string]nodestats.Vector{}
+	out := map[string]storedCentroid{}
 	for _, r := range res.Rows {
 		if !strings.HasPrefix(asStr(r[2]), unrestrictedFamily) {
 			continue
@@ -79,7 +93,7 @@ func (d *Document) loadConceptCentroids(ctx context.Context, key sqlmem.ScopeKey
 			continue
 		}
 		if v, err := projection.DecodeFloat32s(b, len(b)/4); err == nil {
-			out[asStr(r[0])] = nodestats.Vector(v)
+			out[asStr(r[0])] = storedCentroid{vec: nodestats.Vector(v), lens: asStr(r[3]), lensVersion: asInt(r[4])}
 		}
 	}
 	return out, nil
@@ -126,21 +140,55 @@ func (d *Document) conceptCandidates(ctx context.Context, key sqlmem.ScopeKey, r
 			byID[c.ChunkID] = c
 		}
 	}
+	lenses, err := d.schemeLenses(ctx, key, read, model)
+	if err != nil {
+		return nil, err
+	}
 	defVecs, err := d.loadNodeDefinitionVectors(ctx, key, nodeDefinitionsOf(read, "", model), model)
 	if err != nil {
 		return nil, err
 	}
-	cenVecs, err := d.loadConceptCentroids(ctx, key, model)
+	stored, err := d.loadConceptCentroids(ctx, key, model)
 	if err != nil {
 		return nil, err
 	}
-	rank := func(vecs map[string]nodestats.Vector) []nodestats.Scored {
+	// A centroid is in the space node_stats computed it in: compared only when that
+	// is the concept's scheme's lens and basis version now.
+	cenVecs := map[string]nodestats.Vector{}
+	for id, c := range stored {
+		if l := lenses[byID[id].Scheme]; l.usable() && c.lens == l.nameOrRaw() && c.lensVersion == l.versionOrZero() {
+			cenVecs[id] = c.vec
+		}
+	}
+	// The document in each lens, mapped once per lens.
+	docIn := map[*planLens]nodestats.Vector{}
+	docVec := func(l *planLens) (nodestats.Vector, bool) {
+		v, seen := docIn[l]
+		if !seen {
+			v, _ = l.project(doc)
+			docIn[l] = v
+		}
+		return v, v != nil
+	}
+	rank := func(vecs map[string]nodestats.Vector, mapped bool) []nodestats.Scored {
 		var out []nodestats.Scored
 		for id, v := range vecs {
-			if _, ok := byID[id]; !ok {
+			c, ok := byID[id]
+			if !ok {
 				continue
 			}
-			if s, ok := cosine32(doc, v); ok {
+			l := lenses[c.Scheme]
+			dv, ok := docVec(l)
+			if !ok {
+				continue
+			}
+			// A definition vector is stored raw: into the lens here.
+			if !mapped {
+				if v, ok = l.project(v); !ok {
+					continue
+				}
+			}
+			if s, ok := cosine32(dv, v); ok {
 				out = append(out, nodestats.Scored{ID: id, Score: s})
 			}
 		}
@@ -152,7 +200,7 @@ func (d *Document) conceptCandidates(ctx context.Context, key sqlmem.ScopeKey, r
 		})
 		return out
 	}
-	byDef, byCen := rank(defVecs), rank(cenVecs)
+	byDef, byCen := rank(defVecs, false), rank(cenVecs, true)
 	if len(byDef) == 0 && len(byCen) == 0 {
 		return nil, nil
 	}

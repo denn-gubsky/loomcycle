@@ -1835,6 +1835,9 @@ func (d *Document) provisionTables(ctx context.Context, key sqlmem.ScopeKey) err
 	if err := d.migrateProjectionMethod(ctx, key); err != nil {
 		return err
 	}
+	if err := d.migrateNodeStatsLens(ctx, key); err != nil {
+		return err
+	}
 	if err := d.migrateConfidencePrecision(ctx, key); err != nil {
 		return err
 	}
