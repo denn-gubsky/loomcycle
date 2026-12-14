@@ -162,6 +162,42 @@ async def test_copy_documents_sends_only_the_arguments_given():
 
 
 @pytest.mark.asyncio
+async def test_cluster_documents_sends_the_tenant_scope_and_only_the_arguments_given():
+    client = _make_client()
+    fake, captured = _async_returning(
+        pb.SubstrateResponse(
+            output_json=json.dumps({"lens": "plain", "vectors": False, "note": "no vectors", "clusters": []}).encode(),
+            is_error=False,
+        )
+    )
+    client._stub.Document = fake  # type: ignore[attr-defined]
+
+    result = await client.cluster_documents(lens="plain", levels=2, k=(4,), seed=0, dry_run=True)
+    assert result["vectors"] is False
+    assert json.loads(captured["req"].input_json) == {
+        "op": "cluster",
+        "scope": "tenant",
+        "lens": "plain",
+        "levels": 2,
+        "k": [4],
+        "seed": 0,
+        "dry_run": True,
+    }
+
+
+@pytest.mark.asyncio
+async def test_cluster_documents_refusal_raises():
+    client = _make_client()
+    fake, _ = _async_returning(
+        pb.SubstrateResponse(output_json=b"cluster: lens_unavailable: no lens is named so", is_error=True)
+    )
+    client._stub.Document = fake  # type: ignore[attr-defined]
+
+    with pytest.raises(SubstrateToolRefusedError):
+        await client.cluster_documents(lens="nosuch")
+
+
+@pytest.mark.asyncio
 async def test_move_documents_carries_expect_count_and_dangling():
     client = _make_client()
     fake, captured = _async_returning(
