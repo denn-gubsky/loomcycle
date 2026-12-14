@@ -1162,6 +1162,13 @@ func (s *Server) handleWhoami(w http.ResponseWriter, r *http.Request) {
 	// A user awaiting approval may learn that it waits, nothing else.
 	if ui, ok := uiAuthFrom(r.Context()); !ok || !ui.pending {
 		s.addTraceURLTemplate(out)
+		// RFC IF Q5: who the caller's commits name, under git.author mode
+		// user. A legacy token names no person.
+		if !p.Legacy {
+			if ga := s.gitAuthorOf(r.Context(), p.TenantID, p.Subject); ga != nil {
+				out["git_author"] = ga
+			}
+		}
 	}
 	writeJSONOK(w, out)
 }

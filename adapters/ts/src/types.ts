@@ -2395,6 +2395,20 @@ export interface DirectoryInspection {
   usage: { calls: number; cost: number };
   errors?: string[];
   notes?: string[];
+  /** Who this person's commits name as author. Present only under
+   *  `git.author.mode: user` (RFC IF). */
+  git_author?: GitAuthor;
+}
+
+/** The author a commit made for a person names (RFC IF): the display name,
+ *  else the subject; the newest verified address among `git.author.email_gates`
+ *  (`source: "verified"`), else the fallback address (`source: "fallback"`),
+ *  `<local>@<tenant-label>.users.<domain>` while `git.author.tenant_in_address`
+ *  is on. Not secret: every such commit shows it. */
+export interface GitAuthor {
+  name: string;
+  email: string;
+  source: "verified" | "fallback";
 }
 
 /** One tenant with derived counts. */
@@ -4018,6 +4032,9 @@ export interface WhoamiResponse {
   auth?: WhoamiAuth;
   /** What narrows the caller's token below its scopes, when anything does. */
   restrictions?: TokenRestrictions;
+  /** Who the caller's commits name as author. Present only under
+   *  `git.author.mode: user`, and never for a legacy token (RFC IF). */
+  git_author?: GitAuthor;
 }
 
 /** GET /v1/_me's sign-in block. `mode` is always present; the rest only when
@@ -11120,6 +11137,10 @@ export interface AppClientConfig {
   /** With `oidc`: the gates whose verified address may fill `email`. Omit
    *  for every gate; an empty list is refused. */
   oidc_email_gates?: string[];
+  /** With `oidc`: with no verified address from those gates, fill `email`
+   *  with the `git.author` fallback address, `email_verified: false`
+   *  (RFC IF). */
+  oidc_fallback_email?: boolean;
 }
 
 /** A method an egress route may allow (RFC GW P4). */
@@ -11282,6 +11303,8 @@ export interface ConfigAppClient {
   oidc?: true;
   oidc_groups?: boolean;
   oidc_email_gates?: string[];
+  /** Present (true) only on an OpenID Connect client that sets it. */
+  oidc_fallback_email?: true;
   access_token_ttl: string;
   refresh_idle: string;
   refresh_absolute: string;

@@ -78,6 +78,11 @@ Present when they apply:
   replacement (usually the `Workspace` tool) where you hold it. Absent means
   none.
 - `self_names` — the names the end-user declared for themselves.
+- `git_author` — `{name, email, source}`: who a commit you make with the Git
+  tool or a git workspace would name as its author, when the operator set
+  `git.author.mode: user` and your run acts for its user. `source` is
+  `verified` (an address a sign-in gate verified) or `fallback`. Absent when
+  your commits would name the operator's identity.
 - `principal` — the credential this run acts under: `tenant_id`, `subject`,
   `scopes`, `is_admin`, `legacy`, `token_def_id`, `token_suffix`. Never the
   token itself. When `is_admin` is true inside a run, `admin_in_run: false`
