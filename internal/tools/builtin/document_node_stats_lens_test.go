@@ -1,6 +1,7 @@
 package builtin
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -43,6 +44,13 @@ type lensStatsCorpus struct {
 func newLensStatsCorpus(t *testing.T, md string, stray bool) (*Document, *lensStatsCorpus) {
 	t.Helper()
 	d, base, _ := documentFixture(t)
+	return d, newLensStatsCorpusOn(t, d, base, md, stray)
+}
+
+// newLensStatsCorpusOn is newLensStatsCorpus over the Document d (either SQL Memory
+// tier).
+func newLensStatsCorpusOn(t *testing.T, d *Document, base context.Context, md string, stray bool) *lensStatsCorpus {
+	t.Helper()
 	k := &lensStatsCorpus{statsCorpus: newStatsCorpusMD(t, d, base, md)}
 	d.Embedder = newFakeEmbedder("fake", "m1", "alpha", "beta", "gamma", "delta")
 	k.memo, k.letter = k.f.concepts["form/memo"], k.f.concepts["form/letter"]
@@ -59,7 +67,7 @@ func newLensStatsCorpus(t *testing.T, md string, stray bool) (*Document, *lensSt
 	if stray {
 		k.memos = append(k.memos, k.addDoc(t, "/form/stray", "stray text", []float32{1, 0, 0.05, 0.1}, k.memo))
 	}
-	return d, k
+	return k
 }
 
 func (k *lensStatsCorpus) addDoc(t *testing.T, path, brief string, vec []float32, concept string) string {
