@@ -263,6 +263,27 @@ describe("webhook form", () => {
     expect(ov.agent).toBeUndefined();
   });
 
+  // RFC IC P4: editing a sync webhook keeps it one, and its target is the
+  // definition's alone, so a payload_mapping is never sent with it.
+  it("keeps a sync webhook a sync webhook", () => {
+    const s = initWebhook({
+      delivery: "sync",
+      document_sync: { scope: "tenant", under_path: "/kb/handbook", direction: "pull", author_grant: ["pull"] },
+      auth: { signing_secret_env: "LOOMCYCLE_S" },
+    });
+    expect(s.delivery).toBe("sync");
+    expect(validateWebhook(s)).toBeNull();
+    const ov = buildWebhookOverlay({ ...s, payloadMapping: [] }, "");
+    expect(ov.delivery).toBe("sync");
+    // author_grant is the server's: the editor never sends it back.
+    expect(ov.document_sync).toEqual({ scope: "tenant", under_path: "/kb/handbook", direction: "pull" });
+    expect(ov.agent).toBeUndefined();
+    expect(ov.payload_mapping).toBeUndefined();
+    expect(validateWebhook({ ...s, syncUnderPath: "" })).toContain("exactly one");
+    expect(validateWebhook({ ...s, syncDocumentId: "d1" })).toContain("exactly one");
+    expect(validateWebhook({ ...s, payloadMapping: [{ key: "user_id", value: "$.sender" }] })).toContain("payload_mapping");
+  });
+
   it("refuses what the server would refuse", () => {
     const ok = initWebhook(forgeDef);
     for (const [bad, want] of [

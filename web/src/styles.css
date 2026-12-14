@@ -4235,6 +4235,47 @@ a.login-btn {
   padding: 0 4px 4px;
   font-size: var(--lc-text-sm);
 }
+/* RFC IC P4: the Sync panel on a document and the bound folders on Paths. */
+.sync-panel,
+.folder-sync-list {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px 10px;
+  margin: 0 0 8px;
+  font-size: var(--lc-text-sm);
+}
+.sync-panel-binding {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 2px 12px;
+  margin: 8px 0;
+}
+.sync-panel-binding dd {
+  margin: 0;
+}
+.sync-panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.sync-panel-report pre,
+.sync-conflict pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 16em;
+  overflow: auto;
+}
+.sync-conflict {
+  border-top: 1px solid var(--border);
+  padding-top: 6px;
+  margin-top: 6px;
+}
+.sync-conflict-sides {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14em, 1fr));
+  gap: 12px;
+}
 .deleted-page .deleted-table td {
   vertical-align: top;
 }

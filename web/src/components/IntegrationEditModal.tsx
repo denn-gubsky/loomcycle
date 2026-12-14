@@ -51,11 +51,16 @@ type KV = { key: string; value: string };
 
 export interface WebhookFormState {
   enabled: boolean;
-  delivery: "spawn" | "channel" | "team";
+  delivery: "spawn" | "channel" | "team" | "sync";
   agent: string;
   channel: string;
   team: string;
   vars: KV[];
+  // delivery=sync (RFC IC P4): the bound document or folder a delivery syncs.
+  syncScope: "tenant" | "user";
+  syncDocumentId: string;
+  syncUnderPath: string;
+  syncDirection: "" | "pull" | "push" | "both";
   provider: "" | "github" | "gitea" | "gitlab";
   events: string; // comma-separated
   // "" leaves auth.kind out: the provider preset's (or hmac) applies.
@@ -435,6 +440,7 @@ function WebhookFields(props: {
               ["spawn", t("integrations.edit.wh.delivery.spawn", { value: "spawn" })],
               ["channel", t("integrations.edit.wh.delivery.channel", { value: "channel" })],
               ["team", t("integrations.edit.wh.delivery.team", { value: "team" })],
+              ["sync", t("integrations.edit.wh.delivery.sync", { value: "sync" })],
             ] as const
           ).map(([d, text]) => (
             <label key={d}>
@@ -499,6 +505,57 @@ function WebhookFields(props: {
             valuePlaceholder="$.repository.full_name"
             submitting={submitting}
           />
+        </>
+      )}
+      {s.delivery === "sync" && (
+        <>
+          <div className="library-form-row">
+            <label htmlFor="int-wh-sync-scope">{t("integrations.edit.wh.syncScope")}</label>
+            <select
+              id="int-wh-sync-scope"
+              value={s.syncScope}
+              onChange={(e) => patch({ syncScope: e.target.value as WebhookFormState["syncScope"] })}
+              disabled={submitting}
+            >
+              <option value="tenant">{/* i18n-allow: wire value */}tenant</option>
+              <option value="user">{/* i18n-allow: wire value */}user</option>
+            </select>
+          </div>
+          <div className="library-form-row">
+            <label htmlFor="int-wh-sync-doc">{t("integrations.edit.wh.syncDocument")}</label>
+            <input
+              id="int-wh-sync-doc"
+              type="text"
+              value={s.syncDocumentId}
+              onChange={(e) => patch({ syncDocumentId: e.target.value })}
+              disabled={submitting}
+            />
+          </div>
+          <div className="library-form-row">
+            <label htmlFor="int-wh-sync-path">{t("integrations.edit.wh.syncUnderPath")}</label>
+            <input
+              id="int-wh-sync-path"
+              type="text"
+              value={s.syncUnderPath}
+              onChange={(e) => patch({ syncUnderPath: e.target.value })}
+              disabled={submitting}
+              placeholder={t("integrations.edit.wh.syncUnderPathPlaceholder")}
+            />
+          </div>
+          <div className="library-form-row">
+            <label htmlFor="int-wh-sync-direction">{t("integrations.edit.wh.syncDirection")}</label>
+            <select
+              id="int-wh-sync-direction"
+              value={s.syncDirection}
+              onChange={(e) => patch({ syncDirection: e.target.value as WebhookFormState["syncDirection"] })}
+              disabled={submitting}
+            >
+              <option value="">{t("integrations.edit.wh.syncDirectionBinding")}</option>
+              <option value="pull">{/* i18n-allow: wire value */}pull</option>
+              <option value="push">{/* i18n-allow: wire value */}push</option>
+              <option value="both">{/* i18n-allow: wire value */}both</option>
+            </select>
+          </div>
         </>
       )}
 
@@ -845,6 +902,8 @@ export function initWebhook(def: unknown): WebhookFormState {
   const rl = pickObject(def, "rate_limit");
   const sync = pickObject(def, "sync_response");
   const deliveryRaw = pickString(def, "delivery");
+  const docSync = pickObject(def, "document_sync");
+  const syncDirRaw = pickString(docSync, "direction");
   const authKindRaw = pickString(auth, "kind");
   const providerRaw = pickString(def, "provider");
   const secret = pickString(auth, "secret");
@@ -852,11 +911,16 @@ export function initWebhook(def: unknown): WebhookFormState {
   const shapes = (def as Record<string, unknown> | undefined)?.event_shapes;
   return {
     enabled: pickBool(def, "enabled"),
-    delivery: deliveryRaw === "channel" ? "channel" : deliveryRaw === "team" ? "team" : "spawn",
+    delivery:
+      deliveryRaw === "channel" || deliveryRaw === "team" || deliveryRaw === "sync" ? deliveryRaw : "spawn",
     agent: pickString(def, "agent"),
     channel: pickString(def, "channel"),
     team: pickString(def, "team"),
     vars: kvFromMap(def, "vars"),
+    syncScope: pickString(docSync, "scope") === "user" ? "user" : "tenant",
+    syncDocumentId: pickString(docSync, "document_id"),
+    syncUnderPath: pickString(docSync, "under_path"),
+    syncDirection: syncDirRaw === "pull" || syncDirRaw === "push" || syncDirRaw === "both" ? syncDirRaw : "",
     provider:
       providerRaw === "github" || providerRaw === "gitea" || providerRaw === "gitlab" ? providerRaw : "",
     events: pickStringArray(def, "events").join(", "),
@@ -904,6 +968,9 @@ export function validateWebhook(s: WebhookFormState, t: IntegrationEditT = engli
   } else if (s.delivery === "channel") {
     if (!s.channel.trim()) return t("integrations.edit.wh.err.channelChannel");
     if (s.userCredentialsFromEnv.some((r) => r.key.trim())) return t("integrations.edit.wh.err.channelCredentials");
+  } else if (s.delivery === "sync") {
+    if (!s.syncDocumentId.trim() === !s.syncUnderPath.trim()) return t("integrations.edit.wh.err.syncTarget");
+    if (s.payloadMapping.some((r) => r.key.trim())) return t("integrations.edit.wh.err.syncPayloadMapping");
   } else if (!s.team.trim()) {
     return t("integrations.edit.wh.err.teamTeam");
   }
@@ -974,6 +1041,12 @@ export function buildWebhookOverlay(s: WebhookFormState, description: string): R
     if (s.agent.trim()) ov.agent = s.agent.trim();
   } else if (s.delivery === "channel") {
     if (s.channel.trim()) ov.channel = s.channel.trim();
+  } else if (s.delivery === "sync") {
+    const target: Record<string, unknown> = { scope: s.syncScope };
+    if (s.syncDocumentId.trim()) target.document_id = s.syncDocumentId.trim();
+    if (s.syncUnderPath.trim()) target.under_path = s.syncUnderPath.trim();
+    if (s.syncDirection) target.direction = s.syncDirection;
+    ov.document_sync = target;
   } else {
     if (s.team.trim()) ov.team = s.team.trim();
     const vars = mapFromKV(s.vars);
@@ -1034,8 +1107,9 @@ export function buildWebhookOverlay(s: WebhookFormState, description: string): R
     const creds = mapFromKV(s.userCredentialsFromEnv);
     if (Object.keys(creds).length > 0) ov.user_credentials_from_env = creds;
   }
+  // A sync delivery's target is the definition's alone: no payload_mapping.
   const mapping = mapFromKV(s.payloadMapping);
-  if (Object.keys(mapping).length > 0) ov.payload_mapping = mapping;
+  if (Object.keys(mapping).length > 0 && s.delivery !== "sync") ov.payload_mapping = mapping;
 
   if (s.delivery === "spawn" && s.syncEnabled) {
     const t = posInt(s.syncTimeoutMs);
