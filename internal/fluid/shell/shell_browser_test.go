@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -86,6 +87,20 @@ func servePage(t *testing.T, check string, reduce bool) (harnessResult, func() s
 // a host context, which the page takes only from its parent.
 func serveHarness(t *testing.T, check string, reduce, framed bool) (harnessResult, func() string) {
 	t.Helper()
+	return serveHarnessWith(t, check, reduce, framed, browserOptions{})
+}
+
+// browserOptions shape the browser a harness run starts.
+type browserOptions struct {
+	// args are added to the browser's command line.
+	args []string
+	// stopGently ends the browser with SIGTERM and waits for it to exit, so
+	// a log it writes (--log-net-log) is whole when the harness returns.
+	stopGently bool
+}
+
+func serveHarnessWith(t *testing.T, check string, reduce, framed bool, o browserOptions) (harnessResult, func() string) {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("starts a browser")
 	}
@@ -145,6 +160,8 @@ func serveHarness(t *testing.T, check string, reduce, framed bool) (harnessResul
 			body = []byte(wanderComponentJS)
 		case "/_fluid/component/stray.js":
 			body = []byte(strayComponentJS)
+		case "/_fluid/component/prefetch.js":
+			body = []byte(prefetchComponentJS)
 		case "/_fluid/component/hint.js":
 			body = []byte(hintComponentJS)
 		case "/_fluid/component/rtc.js":
@@ -256,13 +273,26 @@ func serveHarness(t *testing.T, check string, reduce, framed bool) (harnessResul
 		args = append(args, "--force-prefers-reduced-motion")
 		url += "?motion=reduce"
 	}
+	args = append(args, o.args...)
 	cmd := exec.CommandContext(ctx, chrome, append(args, url)...)
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start the browser: %v", err)
 	}
 	defer func() {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
+		if !o.stopGently {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+			return
+		}
+		exited := make(chan struct{})
+		go func() { _ = cmd.Wait(); close(exited) }()
+		_ = cmd.Process.Signal(syscall.SIGTERM)
+		select {
+		case <-exited:
+		case <-time.After(15 * time.Second):
+			_ = cmd.Process.Kill()
+			<-exited
+		}
 	}()
 
 	select {

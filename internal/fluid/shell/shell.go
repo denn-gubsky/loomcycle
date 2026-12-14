@@ -155,9 +155,10 @@ const PermissionsPolicy = "accelerometer=(), attribution-reporting=(), bluetooth
 // its own, the host script by its hash and the component's module from a
 // blob, inline styles and pictures, and no fetch, frame, form or base
 // anywhere. What the component draws it draws from its props. CSP does not
-// govern WebRTC or preconnect (the host is served with DNS prefetch off and
-// PermissionsPolicy): a component can leak what it holds, which is no
-// capability, credential or live data.
+// govern WebRTC, preconnect or an explicit <link rel=dns-prefetch> (the host
+// is served with DNS prefetch off, which stops only the browser's own
+// prefetch, and PermissionsPolicy): a component can leak what it holds,
+// which is no capability, credential or live data.
 var ComponentHostPolicy = func() string {
 	sum := sha256.Sum256([]byte(componentJS))
 	return "sandbox allow-scripts; default-src 'none'; script-src 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) +
