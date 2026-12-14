@@ -122,7 +122,11 @@ var (
 	// LockKeyChangeSubDelivery gates the RFC CD Part C (push) outbound
 	// change-subscription delivery so ONE replica delivers per tick — the
 	// persisted cursor is shared, so N replicas would double-deliver and race.
-	LockKeyChangeSubDelivery   int64
+	LockKeyChangeSubDelivery int64
+	// LockKeyDocumentSyncPush gates the RFC IC P4 change-driven document push,
+	// so one replica reads the change feed and pushes per tick (its cursor is
+	// shared, and two replicas would push the same document twice).
+	LockKeyDocumentSyncPush    int64
 	LockKeyDynamicAgentSweeper int64
 	LockKeyReplicasSweeper     int64
 	// LockKeyResumePausedRuns gates the one-shot boot-time re-dispatch of
@@ -264,6 +268,7 @@ func init() {
 	LockKeyMetricsSweeper = fnvKey("metrics_sweeper")
 	LockKeyMemoryChangesSweeper = fnvKey("memory_changes_sweeper")
 	LockKeyChangeSubDelivery = fnvKey("change_sub_delivery")
+	LockKeyDocumentSyncPush = fnvKey("document_sync_push")
 	LockKeyDynamicAgentSweeper = fnvKey("dynamic_agent_sweeper")
 	LockKeyReplicasSweeper = fnvKey("replicas_sweeper")
 	LockKeyResumePausedRuns = fnvKey("resume_paused_runs")

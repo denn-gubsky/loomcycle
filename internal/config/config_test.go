@@ -160,6 +160,8 @@ func TestChangeSubscriptionsValidation(t *testing.T) {
 		{"bad scope", "change_subscriptions:\n  s1: { callback_url: \"https://example.com\", scope: cluster }", true},
 		{"unknown kind", "change_subscriptions:\n  s1: { callback_url: \"https://example.com\", kinds: [bogus] }", true},
 		{"disabled skips validation", "change_subscriptions:\n  s1: { disabled: true }", false},
+		// RFC IC P4: the runtime's own cursors share the table under this prefix.
+		{"reserved name", "change_subscriptions:\n  \"loomcycle:document_sync_push\": { disabled: true }", true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

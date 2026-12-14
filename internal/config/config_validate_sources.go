@@ -37,6 +37,10 @@ func validateMemoryBackends(c *Config) error {
 	return nil
 }
 
+// ReservedChangeCursorPrefix starts the names of the runtime's own change-feed
+// cursors, which share the change-subscription cursor table.
+const ReservedChangeCursorPrefix = "loomcycle:"
+
 // validateChangeSubscriptions checks the static change subscriptions. Part of
 // validate.
 func validateChangeSubscriptions(c *Config) error {
@@ -48,6 +52,12 @@ func validateChangeSubscriptions(c *Config) error {
 		"document.chunk.updated": true, "document.chunk.deleted": true,
 	}
 	for sname, sub := range c.ChangeSubscriptions {
+		// The runtime keeps its own change-feed cursors in the same table, under
+		// this prefix (the RFC IC P4 document push); a subscription of such a
+		// name would move the runtime's cursor.
+		if strings.HasPrefix(sname, ReservedChangeCursorPrefix) {
+			return fmt.Errorf("change_subscriptions.%s: a name starting with %q is reserved for the runtime", sname, ReservedChangeCursorPrefix)
+		}
 		if sub.Disabled {
 			continue
 		}

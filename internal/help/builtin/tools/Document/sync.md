@@ -301,3 +301,16 @@ line. `remote_revision` is the doc's Skybits revision.
 ```json
 {"op": "sync", "path": "/docs/runbook", "direction": "both"}
 ```
+
+## Syncs no one calls
+
+A binding made with `auto: true` in direction `push` or `both` is synced when
+its document changes here, a while after the last edit (the edit has to be
+about ten seconds old; a document edited without pause is still synced every
+few minutes). It needs the change feed (`LOOMCYCLE_MEMORY_CHANGES_ENABLED`);
+without it, such a binding syncs only when called. The sync acts as the
+binding's subject and asks that subject's current `sync` and `write` rights,
+as every sync does. One server in a cluster runs these syncs. A sync that
+fails is not retried: the next call carries the change. A sync's own writes
+here do not start another. A document a folder sync has not bound yet waits
+for the folder's next sync.
