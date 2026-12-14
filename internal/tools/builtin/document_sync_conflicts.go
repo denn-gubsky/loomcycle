@@ -370,34 +370,9 @@ func (d *Document) resolveConflict(ctx context.Context, key sqlmem.ScopeKey, msc
 		return errBusiness(op+": the file is gone from the remote", "Sync the document to see its state."), nil
 	}
 	isHead := c.Anchor == syncHeadAnchor
-	li, ri := -1, -1
-	if !isHead {
-		for i, p := range w.local.parts {
-			if p.c.oldID == c.ChunkID {
-				li = i
-			}
-		}
-		m := matchGitSides(w.base, w.local.parts, w.remoteOff)
-		for _, bp := range w.base {
-			if bp.anchor == c.Anchor {
-				if i, ok := m.remote[bp.id]; ok {
-					ri = i
-				}
-			}
-		}
-		if ri < 0 && li >= 0 {
-			for i, p := range w.remoteOff {
-				if p.anchor == w.local.parts[li].anchor {
-					ri = i
-				}
-			}
-		}
-		if li < 0 {
-			return errBusiness(op+": this document no longer holds the part", "Sync the document; the record is renewed or resolved there."), nil
-		}
-		if ri < 0 {
-			return errBusiness(op+": the file no longer holds the part", "Sync the document; the record is renewed or resolved there."), nil
-		}
+	li, ri, gone := conflictPartIndexes(w, c)
+	if gone != "" {
+		return errBusiness(op+": "+gone+" no longer holds the part", "Sync the document; the record is renewed or resolved there."), nil
 	}
 	local := mdChunk{title: w.local.headTitle, body: w.local.headBody}
 	remote := w.remoteHead
@@ -478,6 +453,44 @@ func (d *Document) resolveConflict(ctx context.Context, key sqlmem.ScopeKey, msc
 		out["commit"] = commit
 	}
 	return okJSON(out)
+}
+
+// conflictPartIndexes finds a conflict record's part on both sides: its local
+// part (li) and its remote part (ri), by the base's match, else by anchor. gone
+// names the side that no longer holds it ("this document", "the file"). The
+// head's record has neither (-1, -1).
+func conflictPartIndexes(w *gitDocWork, c syncConflict) (li, ri int, gone string) {
+	li, ri = -1, -1
+	if c.Anchor == syncHeadAnchor {
+		return li, ri, ""
+	}
+	for i, p := range w.local.parts {
+		if p.c.oldID == c.ChunkID {
+			li = i
+		}
+	}
+	m := matchGitSides(w.base, w.local.parts, w.remoteOff)
+	for _, bp := range w.base {
+		if bp.anchor == c.Anchor {
+			if i, ok := m.remote[bp.id]; ok {
+				ri = i
+			}
+		}
+	}
+	if ri < 0 && li >= 0 {
+		for i, p := range w.remoteOff {
+			if p.anchor == w.local.parts[li].anchor {
+				ri = i
+			}
+		}
+	}
+	switch {
+	case li < 0:
+		return li, ri, "this document"
+	case ri < 0:
+		return li, ri, "the file"
+	}
+	return li, ri, ""
 }
 
 func boolInt(b bool) int {
