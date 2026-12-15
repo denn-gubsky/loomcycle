@@ -64,6 +64,11 @@ The types:
 | Type | Props | Gestures, and the value sent |
 |---|---|---|
 | `screen`, `stack`, `row`, `card`, `grid` | children; `card`: `title`; `grid`: `columns` (1-6) | — |
+| `tabs` | children: the panels (at most 12), each with a `label` for its tab; `label`, `selected` (the starting index) | `change`, only if you declare it: the panel's index |
+| `section` | children; `title` (required), `open` (false): folds on the page | — |
+| `dialog` | children; `title`, `open` (false): drawn over the page while `open` | `dismiss` (the person closed it): none; the core stores `open: false` |
+| `divider` | `spacing` (0-12 space steps) | — |
+| `spacer` | `size` (0-12 space steps, default 4) | — |
 | `heading` | `text`, `level` (1-3) | — |
 | `text` | `text`, `tone` (`muted`) | — |
 | `markdown` | `text` (bold, italic, code, lists, https links) | — |
@@ -92,6 +97,15 @@ The types:
 
 A tree is at most 2000 nodes and 256 KiB, a `render` or `patch` 64 KiB (the
 operator may set other bounds).
+
+Tabs, sections and dialogs change on the page at once, and keep what the
+person did across your redraws until you set a new `selected` or `open`. A
+tabs' `selected` must name one of its panels after every change. Open a
+dialog with `render`, `patch` or a button's `then` (`{"op": "update", "id":
+"<dialog>", "props": {"open": true}}`); the person closes it with its close
+button or Escape, and with `on.dismiss` declared the core stores `open:
+false` before you hear of it (unless your `then` does). A dialog is drawn
+inside the page, in its look, never as a browser prompt.
 
 `format`, on `stat` and `gauge`, is `{"decimals"?: 0-10, "unit"?: "°C",
 "style"?: "percent"|"compact"}`; numbers are shown in the page's locale. A
