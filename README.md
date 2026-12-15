@@ -22,7 +22,7 @@
 
 ---
 
-> 🌳 **Stable and in production.** loomcycle is past v1.0 (currently v1.184) — feature-complete, hardened, and distribution-ready (Homebrew, multi-arch Docker, a Claude Code plugin, TS + Python adapters, a TrueNAS app). **Validated by two months of continuous production operation at JobEmber.ai** under real user load, with multi-replica HA on Postgres. Development since v1.0 has been new primitives plus hardening — see [`REVISIONS.md`](REVISIONS.md) for recent releases and [the releases page](https://github.com/denn-gubsky/loomcycle/releases) for the full history. Apache-2.0. We welcome bug reports, security disclosures, feature contributions, downstream consumers, and forks. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
+> 🌳 **Stable and in production.** loomcycle is past v1.0 (currently v1.185) — feature-complete, hardened, and distribution-ready (Homebrew, multi-arch Docker, a Claude Code plugin, TS + Python adapters, a TrueNAS app). **Validated by two months of continuous production operation at JobEmber.ai** under real user load, with multi-replica HA on Postgres. Development since v1.0 has been new primitives plus hardening — see [`REVISIONS.md`](REVISIONS.md) for recent releases and [the releases page](https://github.com/denn-gubsky/loomcycle/releases) for the full history. Apache-2.0. We welcome bug reports, security disclosures, feature contributions, downstream consumers, and forks. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ---
 
@@ -214,15 +214,19 @@ been primitives plus hardening: memory, documents, teams, sandboxing, retention
 and erasure. The agentic-memory subsystem and the document surfaces built on it
 remain the main direction.
 
-The most recent line (v1.184.0) lets a document bound to a git repository
-sync both ways in one call: each side's changes go to the other, and a part
-changed on both follows the binding's conflict rule and is kept as a record
-until someone settles it. A binding marked `auto` pushes on its own once its
-document is quiet, and a guard stops a sync that would rewrite most of a
-document. `Surface op=snapshot` takes `data` and `design` with a trial tree
-again. Read the upgrade notes in [`REVISIONS.md`](REVISIONS.md).
+The most recent line (v1.185.0) gives FluidUI surfaces more controls (a
+dropdown, number, date and multi-line inputs; tabs, sections and dialogs;
+lists, ratings, steppers and selectable tables) and lets a tenant upload its
+own WOFF2 fonts and name them in a design. A document can sync with a Skybits
+doc, and `Document op=cluster` writes a lens's clusters as a draft taxonomy. A
+commit made for a person names the tenant in its fallback address, a
+credential can be sent over http to a host on the operator's private-host
+allowlist, and an agent can be retired by name. A custom component's frame is
+pinned to the component host and has no WebRTC. Read the upgrade notes in
+[`REVISIONS.md`](REVISIONS.md).
 
-Before it, v1.183.0 records a set of documents as a named, immutable release,
+Before it, v1.184.0 lets a document bound to a git repository sync both ways
+with conflict records, and a binding marked `auto` push on its own; v1.183.0 records a set of documents as a named, immutable release,
 keeps a document in step with a git repository one direction per sync, lets
 loomcycle act for a person at a forge (commit author, placed credentials, an
 OpenID Connect provider, durable git workspaces) and lets an agent take a
