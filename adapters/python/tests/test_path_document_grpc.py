@@ -198,6 +198,52 @@ async def test_cluster_documents_refusal_raises():
 
 
 @pytest.mark.asyncio
+async def test_cluster_edit_sends_the_tenant_scope_and_only_the_arguments_given():
+    client = _make_client()
+    fake, captured = _async_returning(
+        pb.SubstrateResponse(
+            output_json=json.dumps({"draft": "/taxonomies/.drafts/plain", "action": "split", "clusters": []}).encode(),
+            is_error=False,
+        )
+    )
+    client._stub.Document = fake  # type: ignore[attr-defined]
+
+    result = await client.cluster_edit(draft="/taxonomies/.drafts/plain", action="split", id="c1", k=2, seed=0)
+    assert result["action"] == "split"
+    assert json.loads(captured["req"].input_json) == {
+        "op": "cluster_edit",
+        "scope": "tenant",
+        "draft": "/taxonomies/.drafts/plain",
+        "action": "split",
+        "id": "c1",
+        "k": [2],
+        "seed": 0,
+    }
+
+
+@pytest.mark.asyncio
+async def test_cluster_edit_move_to_the_root_sends_an_empty_parent():
+    client = _make_client()
+    fake, captured = _async_returning(pb.SubstrateResponse(output_json=b"{}", is_error=False))
+    client._stub.Document = fake  # type: ignore[attr-defined]
+
+    await client.cluster_edit(draft="d1", action="move", id="c2", new_parent_id="")
+    assert json.loads(captured["req"].input_json)["new_parent_id"] == ""
+
+
+@pytest.mark.asyncio
+async def test_cluster_edit_refusal_raises():
+    client = _make_client()
+    fake, _ = _async_returning(
+        pb.SubstrateResponse(output_json=b"delete_chunk: use_cluster_edit: chunk c1 is a cluster", is_error=True)
+    )
+    client._stub.Document = fake  # type: ignore[attr-defined]
+
+    with pytest.raises(SubstrateToolRefusedError):
+        await client.cluster_edit(draft="d1", action="merge", from_ids=["c2"], into_id="c1")
+
+
+@pytest.mark.asyncio
 async def test_move_documents_carries_expect_count_and_dangling():
     client = _make_client()
     fake, captured = _async_returning(
