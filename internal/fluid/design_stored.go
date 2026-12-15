@@ -62,7 +62,7 @@ func CheckStoredDesign(name string, body json.RawMessage) (json.RawMessage, Reso
 	if err != nil {
 		return nil, ResolvedDesign{}, designErrorf(DesignCodeInvalid, "themes must be an object of theme names")
 	}
-	r, err := resolve(d, order)
+	r, err := resolve(d, order, nil)
 	if err != nil {
 		return nil, ResolvedDesign{}, err
 	}
@@ -77,7 +77,13 @@ func CheckStoredDesign(name string, body json.RawMessage) (json.RawMessage, Reso
 // CheckStoredDesign, exactly as ResolveDesign resolves sel over a built-in.
 // sel.System is the stored design's name.
 func ResolveStoredDesign(sel DesignSelection, body json.RawMessage) (DesignState, error) {
-	return resolveOver(sel, body)
+	return resolveOver(sel, body, nil)
+}
+
+// ResolveStoredDesignWithFonts is ResolveStoredDesign with each
+// font:<name> resolved through fonts, as ResolveDesignWithFonts.
+func ResolveStoredDesignWithFonts(sel DesignSelection, body json.RawMessage, fonts FontLookup) (DesignState, error) {
+	return resolveOver(sel, body, fonts)
 }
 
 // SummarizeStoredDesign is the stored design name as op=designs lists it.
