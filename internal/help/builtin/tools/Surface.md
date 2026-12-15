@@ -79,7 +79,10 @@ The types:
 | `gauge` | `value`, `min` (0), `max` (100), `kind` (`radial`, `linear`), `bands` [{`to`, `tone`}] (tones `good`, `warn`, `bad`, `muted`, `accent`), `format` | — |
 | `clock` | `label`, `mode` (`time`, `countdown`, `elapsed`), `at` (an RFC 3339 time; a countdown or elapsed clock needs it, or `from.at`), `tz` (e.g. `Europe/Kyiv`): ticks on the page by itself | — |
 | `chart` | `label`, `kind` (`line`, `area`, `bar`, `sparkline`), `x` {`key` (`t`), `type` (`time`, `category`, `number`), `label`}, `y` {`key` (`v`), `unit`, `min`, `max`, `decimals`, `label`}, `series` [{`label`, `points`, `tone`}] (1-8; `points` a JSON Pointer to an array in the data model, or the array itself, at most 1000 points), `window` (the last N points shown) | — |
-| `table` | `label`, `columns` [{`key`, `label`, `align` (`start`, `center`, `end`), `format`}] (1-24), `rows` (an array of objects, at most 1000; usually `from.rows`), `row_key`, `sort` {`key`, `dir` (`asc`, `desc`)}, `max_rows` (default 50) | — |
+| `table` | `label`, `columns` [{`key`, `label`, `align` (`start`, `center`, `end`), `format`}] (1-24), `rows` (an array of objects, at most 1000; usually `from.rows`), `row_key`, `sort` {`key`, `dir` (`asc`, `desc`)}, `max_rows` (default 50), `sortable` (default true: the person sorts by a header on the page), `selectable` (`single`, `multi`; needs `row_key`) | `select` (selectable only): the chosen row's key (single) or an array of the selected rows' keys (multi) |
+| `list` | `label`, `items` [{`key`, `title`, `subtitle`, `badge`, `actions` [{`name`, `label`, `variant`}] (at most 4)}] (at most 500; usually `from.items`); a `key` is letters, digits, `_ . : -` | `action`: `{"key", "action"}`, an item's key and one of its actions' names |
+| `rating` | `label`, `max` (3-10, default 5), `value`, `allow_half` | `change`: 0 to `max`, in steps of 1 (0.5 with `allow_half`); the held value tapped again clears to 0 |
+| `stepper` | `label`, `steps` (2-12 labels), `current` (an index; binds) | — |
 | `map` | `label`, `center` {`lat`, `lon`}, `zoom` (0-22), `markers` [{`id`, `lat`, `lon`, `label`, `tone`}] (at most 500; usually `from.markers`), `trail` (a JSON Pointer to an array of places, or the array itself, at most 1000) | — |
 | `thinking` | `text`: shown after a waking event, until your next change | — |
 | `toast` | `text`: shown briefly | — |
@@ -106,6 +109,12 @@ dialog with `render`, `patch` or a button's `then` (`{"op": "update", "id":
 button or Escape, and with `on.dismiss` declared the core stores `open:
 false` before you hear of it (unless your `then` does). A dialog is drawn
 inside the page, in its look, never as a browser prompt.
+
+A list's `action` and a table's `select` name a row by its key, and the
+key must be one of the rows the surface holds when the event comes: the
+tree's, or for a bound list or table (`from.items`, `from.rows`) the data
+model's, so a row your data dropped is refused. Bound items are drawn
+only where they follow the item rules; the rest are left out.
 
 `format`, on `stat` and `gauge`, is `{"decimals"?: 0-10, "unit"?: "°C",
 "style"?: "percent"|"compact"}`; numbers are shown in the page's locale. A
@@ -159,7 +168,8 @@ value changes, with no new tree:
 
 - **What binds.** `text` and `heading`: `text`; `badge`: `text`;
   `progress`: `value`; `stat`: `value`, `delta`, `spark`; `gauge`: `value`;
-  `clock`: `at`; `table`: `rows`; `map`: `markers`, `center`. An
+  `clock`: `at`; `table`: `rows`; `map`: `markers`, `center`; `list`:
+  `items`; `stepper`: `current`. An
   `x-<name>` component binds nothing: give it the values it needs as its
   props. A `chart` names its data in each series' `points`,
   and a `map` its `trail`, not with `from`. Nothing else binds:

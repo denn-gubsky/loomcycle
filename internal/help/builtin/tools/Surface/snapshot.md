@@ -42,6 +42,9 @@ The operator turns it on with `workspace.surface.snapshot.enabled`.
   would: up to 20, each an object with exactly one key:
   - `{"tap": "<node>"}` — click the node. A `tabs`' panel is clicked on its
     tab, a `section` on its title row, a `dialog` on its close button.
+  - `{"tap": {"node": "<list>", "key": "<item>", "action": "<name>"}}` —
+    click that item's action; `{"tap": {"node": "<rating>", "value": 3}}`
+    — click the rating's star (or half star) of that value.
   - `{"type": {"node": "<node>", "text": "..."}}` — click the field and
     type the text (at most 2000 characters). On a `date_input` the text is
     a value it may send (`2026-12-15`, `09:30`, `2026-12-15T09:30` by its
@@ -51,7 +54,9 @@ The operator turns it on with `workspace.surface.snapshot.enabled`.
   - `{"select": {"node": "<node>", "value": ...}}` — pick the option of
     that value of a `choices` node. On a `dropdown` the picker is opened
     and the option clicked; in a `multiple` one the click adds the option
-    or takes it out.
+    or takes it out. On a selectable `table` the value is a row's key: the
+    row's select control is clicked wherever the page's sort put it (in a
+    `multi` table the click adds the row or takes it out).
   - `{"key": "Enter"}` — press Enter, Tab, Escape, Space or an arrow key.
   - `{"wait_ms": 500}` — let the page run, at most 2000 ms.
   - `{"shot": true}` — take a picture at this point too (at most 4).
