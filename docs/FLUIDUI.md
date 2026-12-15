@@ -767,7 +767,7 @@ The agent chooses how a surface looks and changes it while the person uses it, w
 | `mono` | technical, terminal-like: monospace, square corners, upper-case buttons | `amber`, `green` |
 | `clear` | accessibility first: a large readable face, a strong focus ring, no motion | `contrast-light`, `contrast-dark` (7:1) |
 
-`Surface op=designs` lists them with their themes and needs no workspace; `{"op": "designs", "name": "paper"}` returns one whole, to read before overriding it.
+`Surface op=designs` lists them with their themes, beside the tenant's stored designs and font names (see [A tenant's own fonts](#a-tenants-own-fonts)), and needs no workspace; `{"op": "designs", "name": "paper"}` returns one whole, to read before overriding it.
 
 **Picking and changing a design.**
 
@@ -880,7 +880,7 @@ An organisation uploads its own brand fonts once, as WOFF2 files, and keeps them
 - **Drawn with a fallback:** the token draws the tenant family first, then the bundled `sans` (`mono` for the `mono` token), then the device's fonts, so a glyph the tenant's faces lack (Cyrillic, say) still draws, and text shows in the fallback until the face arrives (`font-display: swap`). The family name in the page's styles is the core's own, `fl-t-<name>-v<version>`, never the display `family`, and the page adds each face as a `FontFace` from checked descriptors, never as stylesheet text.
 - **Served on the surface's own path:** `./_fluid/fonts/t/<sha256>.woff2`, behind the exposure's authentication like the bundled fonts, as `font/woff2` with `nosniff` and a year's private `Cache-Control` (the name is the hash). A face is served only when the surface's pinned design names its hash, and it is read in the tenant of the surface's own workspace; anything else under that path is the same 404, so the route tells nothing about what this or any other tenant stores. The page's policy keeps `font-src 'self'`.
 - **In a surface snapshot:** the bundle carries the faces the design pins, read in the workspace's tenant, after the bundled fonts and before the pictures; a face that does not fit in the bundle's 8 MiB is left out and its text draws in the fallback. The bundle goes to the workspace's browser session, which draws it; the picture comes back to the agent, never the faces' bytes.
-- **What an agent sees:** a font's name, and the refusal `unknown_font`. No tool answer carries a face's bytes or hash, and an agent cannot write a font.
+- **What an agent sees:** a font's name, and the refusal `unknown_font`. `Surface op=designs` lists the tenant's fonts that have an active version as `fonts: [{name, family}]` beside the designs, read in the run's own tenant through the same lookup a design resolves by, so another tenant's font and a retired one never list. No tool answer carries a face's bytes or hash, or a font's versions, and an agent cannot write a font.
 - **Custom components:** an `x-` component's frame loads no tenant font; it draws the role's fallback stack in the device's fonts.
 - **Not in a runtime snapshot:** the runtime snapshot (backup) does not carry font files; a tenant uploads them again on a restored host. A restored surface whose design pins a face the host does not hold draws that text in the fallback.
 
