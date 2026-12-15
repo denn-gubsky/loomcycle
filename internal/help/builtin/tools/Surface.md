@@ -421,7 +421,8 @@ text size and scale, spacing, corners, shadows, motion, density, how each
 component is drawn) with named colour **themes**.
 
 - **See what there is.** `{"op": "designs"}` lists the built-ins and their
-  themes (no workspace needed); `{"op": "designs", "name": "paper"}`
+  themes, your tenant's stored designs, and your tenant's font names (no
+  workspace needed); `{"op": "designs", "name": "paper"}`
   returns one whole, to read before you override it.
 
   | System | For | Themes beyond light and dark |
@@ -458,7 +459,8 @@ component is drawn) with named colour **themes**.
   so a glyph the font lacks still draws. The surface keeps the version it
   found when the design was set; a newer version reaches it only when you
   set the design again. A name your tenant has no active font of is refused
-  `unknown_font`. You name a font; you never read its files.
+  `unknown_font`; `op=designs` lists the names it has. You name a font; you
+  never read its files.
 - **Readable or refused.** Each theme's colours are checked for contrast:
   text (`fg`, `muted`, `accent` on `bg`, `fg` on `surface`, `accent_fg` on
   `accent`) at least 4.5:1, a `contrast-` theme 7:1, and `focus` and the
