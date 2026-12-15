@@ -80,12 +80,17 @@ type SnapshotBundle struct {
 }
 
 // SnapshotStep is one step for the driver: op is tap, type, clear,
-// tap_option, key, wait or shot.
+// tap_option, key, wait or shot; or, since RFC HM Amendment 5, pick_option
+// (an option of a dropdown's select) or type_date (a date_input's value,
+// typed part by part). A driver older than the core answers those two
+// "invalid", and the step fails as any other would.
 type SnapshotStep struct {
-	Op    string `json:"op"`
-	Node  string `json:"node,omitempty"`
-	Text  string `json:"text,omitempty"`
-	Index int    `json:"index,omitempty"`
+	Op   string `json:"op"`
+	Node string `json:"node,omitempty"`
+	Text string `json:"text,omitempty"`
+	// Index is always sent: the driver reads a missing index as none, so
+	// omitempty dropped the first option (index 0) and its step failed.
+	Index int    `json:"index"`
 	Key   string `json:"key,omitempty"`
 	MS    int    `json:"ms,omitempty"`
 }

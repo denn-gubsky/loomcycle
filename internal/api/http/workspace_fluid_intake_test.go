@@ -327,6 +327,45 @@ func TestFluidSurface_RefusesWhatThePageCouldNotHaveSent(t *testing.T) {
 	}
 }
 
+// RFC HM Amendment 5 (D29): a date_input's event carries the person's
+// wall-clock value and, beside it as its own field, the page's zone. The
+// zone never becomes the value, and only a date's event may carry one.
+func TestFluidSurface_PublishesTheDatesZoneBesideItsValue(t *testing.T) {
+	f := surfaceExposureOf(t, true, `{"rev":2,"root":{"id":"s1","type":"screen","children":[
+	  {"id":"day","type":"date_input","label":"Day","min":"2026-01-01","on":{"change":{"event":"day"}}},
+	  {"id":"w","type":"number_input","label":"Weight","step":0.5,"on":{"change":{"event":"w"}}}
+	]}}`, `{"from": "app", "wake": true}`)
+	if w := f.postAs(alice, intakeEvent, "application/json", `{"node":"day","name":"day","value":"2026-06-01","tz":"Europe/Kyiv"}`); w.Code != http.StatusAccepted {
+		t.Fatalf("a date: %d %s", w.Code, w.Body)
+	}
+	if w := f.postAs(alice, intakeEvent, "application/json", `{"node":"w","name":"w","value":2.5}`); w.Code != http.StatusAccepted {
+		t.Fatalf("a number: %d %s", w.Code, w.Body)
+	}
+	for _, body := range []string{
+		`{"node":"w","name":"w","value":2.5,"tz":"Europe/Kyiv"}`,
+		`{"node":"day","name":"day","value":"2026-06-01","tz":"Europe/Kyiv; rm -rf /"}`,
+		`{"node":"day","name":"day","value":"2025-06-01","tz":"UTC"}`,
+		`{"node":"w","name":"w","value":2.4}`,
+	} {
+		if w := f.postAs(alice, intakeEvent, "application/json", body); w.Code != http.StatusUnprocessableEntity {
+			t.Errorf("%s: %d %s, want 422", body, w.Code, w.Body)
+		}
+	}
+	in := f.surfaceMessages(t, "input")
+	want := map[string]bool{
+		`{"fluid":1,"kind":"event","rev":2,"node":"day","name":"day","value":"2026-06-01","label":"Day","tz":"Europe/Kyiv"}`: true,
+		`{"fluid":1,"kind":"event","rev":2,"node":"w","name":"w","value":2.5,"label":"Weight"}`:                              true,
+	}
+	if len(in) != len(want) {
+		t.Fatalf("input holds %d messages, want %d: %+v", len(in), len(want), in)
+	}
+	for _, m := range in {
+		if !want[string(m.Payload)] {
+			t.Errorf("published %s", m.Payload)
+		}
+	}
+}
+
 // RFC HM P3: the page publishes its client's display context on state under
 // host, beside the bound input, for the agent to read. Only the context's
 // own scalar keys pass, within bounds; the client's tokens stay in the page.

@@ -517,17 +517,20 @@
           if (!h) return;
           const value = {};
           for (const k of bindsUnder(node)) if (k in local) value[k] = local[k];
-          send(node, h, value);
+          send(node, h, value, hasBoundDate(node) ? pageZone() : "");
         };
         submit.onclick = (e) => { if (e.isTrusted) sendForm(); };
         el.onkeydown = (e) => {
-          // Enter in a single-line text field, as a browser's implicit
-          // submission would; a field that sends its own submit has already
-          // taken the key (defaultPrevented), and an inner form's field is
-          // that form's.
+          // Enter in a single-line field, as a browser's implicit
+          // submission would, and Ctrl/Cmd+Enter in a multi-line one; a
+          // field that sends its own submit has already taken the key
+          // (defaultPrevented), and an inner form's field is that form's.
           if (!e.isTrusted || e.key !== "Enter" || e.defaultPrevented || e.isComposing) return;
           const t = e.target;
-          if (!t || t.tagName !== "INPUT" || t.type !== "text" || t.closest("form") !== el) return;
+          if (!t || t.closest("form") !== el) return;
+          const line = t.tagName === "INPUT" && SUBMITTING_INPUTS.includes(t.type);
+          const area = t.tagName === "TEXTAREA" && (e.ctrlKey || e.metaKey);
+          if (!line && !area) return;
           e.preventDefault();
           sendForm();
         };
@@ -608,7 +611,13 @@
     choices: {
       create: () => { const el = document.createElement("fieldset"); el.className = "fl-choices"; return el; },
       update: (el, node) => {
-        const multi = !!node.multiple;
+        // RFC HM Amendment 5, §A5.3: a list (radios or checkboxes, the
+        // default), a dropdown (a select) or a segmented row (radios).
+        const shown = ["list", "dropdown", "segmented"].includes(node.display) ? node.display : "list";
+        if (el.dataset.display !== shown) { el.replaceChildren(); el.dataset.display = shown; }
+        if (node.label) el.setAttribute("aria-label", str(node.label)); else el.removeAttribute("aria-label");
+        if (shown === "dropdown") { drawDropdown(el, node); return; }
+        const multi = !!node.multiple && shown === "list";
         const group = "fl-" + node.id;
         const current = node.bind && node.bind in local ? local[node.bind] : (multi ? [] : undefined);
         const opts = Array.isArray(node.options) ? node.options : [];
@@ -634,26 +643,53 @@
       },
     },
     text_input: {
-      create: (node) => {
+      create: () => {
         const label = document.createElement("label"); label.className = "fl-field";
-        label.append(document.createElement("span"), document.createElement(node.multiline ? "textarea" : "input"));
+        label.append(document.createElement("span"), document.createElement("input"));
         return label;
       },
       update: (el, node) => {
         el.firstChild.textContent = str(node.label);
+        // multiline may change under the same id: the field is replaced,
+        // the node's element kept.
+        const tag = node.multiline ? "TEXTAREA" : "INPUT";
+        if (el.lastChild.tagName !== tag) el.replaceChild(document.createElement(tag.toLowerCase()), el.lastChild);
         const input = el.lastChild;
         if (input.tagName === "INPUT") input.type = "text";
+        else input.rows = Number.isInteger(node.rows) && node.rows >= 2 && node.rows <= 20 ? node.rows : 3;
         input.placeholder = str(node.placeholder);
         input.maxLength = Number.isInteger(node.max_length) ? node.max_length : 2000;
         if (document.activeElement !== input) input.value = node.bind && node.bind in local ? str(local[node.bind]) : str(node.value);
         input.oninput = (e) => { if (e.isTrusted) bindValue(node, input.value); };
         input.onchange = (e) => { if (!e.isTrusted) return; const h = handler(node, "change"); if (h) send(node, h, input.value); };
         input.onkeydown = (e) => {
-          if (!e.isTrusted || e.key !== "Enter" || node.multiline) return;
+          // Enter sends a single line; a multi-line field takes Enter as a
+          // new line and sends on Ctrl/Cmd+Enter.
+          if (!e.isTrusted || e.key !== "Enter" || e.isComposing || (node.multiline && !e.ctrlKey && !e.metaKey)) return;
           const h = handler(node, "submit");
           if (h) { e.preventDefault(); send(node, h, input.value); }
         };
       },
+    },
+    number_input: {
+      create: () => {
+        const label = document.createElement("label"); label.className = "fl-field";
+        const box = document.createElement("span"); box.className = "fl-number";
+        const input = document.createElement("input"); input.type = "number";
+        const unit = document.createElement("span"); unit.className = "fl-unit";
+        box.append(input, unit);
+        label.append(document.createElement("span"), box);
+        return label;
+      },
+      update: (el, node) => drawNumberInput(el, node),
+    },
+    date_input: {
+      create: () => {
+        const label = document.createElement("label"); label.className = "fl-field";
+        label.append(document.createElement("span"), document.createElement("input"));
+        return label;
+      },
+      update: (el, node) => drawDateInput(el, node),
     },
     slider: {
       create: () => {
@@ -681,6 +717,11 @@
       update: (el, node) => {
         const input = el.firstChild;
         el.lastChild.textContent = str(node.label);
+        // A switch (the default) or a plain checkbox (§A5.3): one native
+        // checkbox either way, a switch announced as one.
+        const shown = node.display === "checkbox" ? "checkbox" : "switch";
+        el.dataset.display = shown;
+        if (shown === "switch") input.setAttribute("role", "switch"); else input.removeAttribute("role");
         input.checked = node.bind && node.bind in local ? !!local[node.bind] : !!node.value;
         input.onchange = (e) => {
           if (!e.isTrusted) return;
@@ -762,6 +803,205 @@
       update: (el, node) => drawMap(el, node),
     },
   };
+
+  // --- form inputs (RFC HM Amendment 5, §A5.3) ----------------------------
+  // Each is the browser's own control, so it is labelled, reached by the
+  // keyboard and localised by the browser. The page holds each value to the
+  // core's rule (catalog's inputs.go) before it binds or sends it: a value
+  // the core would refuse is neither sent nor kept as the person's input.
+
+  // The inputs Enter submits a form from, as a browser would.
+  const SUBMITTING_INPUTS = ["text", "number", "date", "time", "datetime-local"];
+
+  // drawDropdown draws a choices as a select: one option picked, or with
+  // multiple a list box. Its options are rebuilt only when they change, so
+  // a redraw never closes the picker under the person's hand. The single
+  // select draws its picker in the page (appearance: base-select, where the
+  // browser has it), styled by the design's tokens.
+  function drawDropdown(el, node) {
+    const opts = Array.isArray(node.options) ? node.options : [];
+    const multi = !!node.multiple;
+    let field = el.firstChild;
+    if (!field) {
+      field = document.createElement("label"); field.className = "fl-field";
+      field.append(document.createElement("span"), document.createElement("select"));
+      el.appendChild(field);
+    }
+    field.firstChild.textContent = str(node.label);
+    field.firstChild.hidden = !node.label;
+    const select = field.lastChild;
+    const current = node.bind && node.bind in local ? local[node.bind] : (multi ? [] : undefined);
+    const picked = (o) => (multi ? Array.isArray(current) && current.some((c) => same(c, o.value)) : same(current, o.value));
+    const sig = JSON.stringify([multi, opts.map((o) => [o.value, o.label])]);
+    if (select.dataset.sig !== sig) {
+      select.dataset.sig = sig;
+      select.multiple = multi;
+      select.size = multi ? Math.min(Math.max(opts.length, 2), 8) : 0;
+      const kids = [];
+      if (!multi) {
+        // Until the person picks, the select shows no option as theirs.
+        const none = document.createElement("option");
+        none.value = ""; none.disabled = true; none.textContent = "—";
+        kids.push(none);
+      }
+      opts.forEach((o, i) => {
+        const opt = document.createElement("option");
+        opt.value = String(i);
+        opt.textContent = str(o.label !== undefined ? o.label : o.value);
+        kids.push(opt);
+      });
+      select.replaceChildren(...kids);
+    }
+    if (document.activeElement !== select) {
+      let any = false;
+      for (const opt of select.options) {
+        if (opt.value === "") continue;
+        opt.selected = picked(opts[Number(opt.value)]);
+        any = any || opt.selected;
+      }
+      if (!multi && !any && select.options[0]) select.options[0].selected = true;
+    }
+    select.onchange = (e) => {
+      if (!e.isTrusted) return;
+      const chosen = [...select.selectedOptions].filter((o) => o.value !== "").map((o) => opts[Number(o.value)].value);
+      if (!multi && chosen.length !== 1) return;
+      const value = multi ? chosen : chosen[0];
+      bindValue(node, value);
+      const h = handler(node, "change");
+      if (h) send(node, h, value);
+    };
+  }
+
+  // numberValue reads a number_input: {ok, value}, value null when the
+  // field is empty. Its rule is the core's valueNumber: finite, within min
+  // and max, on the step grid from min (from 0 with no min), null only when
+  // not required.
+  function numberValue(input, node) {
+    if (input.value === "") {
+      if (input.validity.badInput) return { ok: false };
+      return { ok: !node.required, value: null };
+    }
+    const v = Number(input.value);
+    if (!Number.isFinite(v)) return { ok: false };
+    const num = (x) => typeof x === "number" && Number.isFinite(x);
+    if ((num(node.min) && v < node.min) || (num(node.max) && v > node.max)) return { ok: false };
+    if (num(node.step) && node.step > 0) {
+      const k = (v - (num(node.min) ? node.min : 0)) / node.step;
+      if (Math.abs(k - Math.round(k)) > 1e-9) return { ok: false };
+    }
+    return { ok: true, value: v };
+  }
+
+  function drawNumberInput(el, node) {
+    el.firstChild.textContent = str(node.label);
+    const box = el.lastChild;
+    const input = box.firstChild;
+    const num = (x) => typeof x === "number" && Number.isFinite(x);
+    input.min = num(node.min) ? String(node.min) : "";
+    input.max = num(node.max) ? String(node.max) : "";
+    input.step = num(node.step) && node.step > 0 ? String(node.step) : "any";
+    input.placeholder = str(node.placeholder);
+    input.required = !!node.required;
+    input.inputMode = "decimal";
+    box.lastChild.textContent = str(node.unit);
+    box.lastChild.hidden = !node.unit;
+    if (document.activeElement !== input) {
+      const v = node.bind && node.bind in local ? local[node.bind] : node.value;
+      input.value = num(v) ? String(v) : "";
+    }
+    const read = () => {
+      const r = numberValue(input, node);
+      input.setAttribute("aria-invalid", r.ok ? "false" : "true");
+      return r;
+    };
+    input.oninput = (e) => {
+      if (!e.isTrusted) return;
+      const r = read();
+      if (r.ok) bindValue(node, r.value); else unbindValue(node);
+    };
+    input.onchange = (e) => {
+      if (!e.isTrusted) return;
+      const r = read();
+      const h = handler(node, "change");
+      if (r.ok && h) send(node, h, r.value);
+    };
+    input.onkeydown = (e) => {
+      if (!e.isTrusted || e.key !== "Enter" || e.isComposing) return;
+      const h = handler(node, "submit");
+      if (!h) return;
+      e.preventDefault();
+      const r = read();
+      if (r.ok) send(node, h, r.value);
+    };
+  }
+
+  // A date_input's modes, the native input each is, and its value's form
+  // (the core's dateForms). The bounds keep a picker's year to four digits.
+  const DATE_MODES = {
+    date: { type: "date", form: /^\d{4}-\d{2}-\d{2}$/, lo: "0001-01-01", hi: "9999-12-31" },
+    time: { type: "time", form: /^\d{2}:\d{2}$/, lo: "", hi: "" },
+    datetime: { type: "datetime-local", form: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/, lo: "0001-01-01T00:00", hi: "9999-12-31T23:59" },
+  };
+  // A date's change waits for the person to finish: a native date field
+  // reports a whole value at each part typed (a year typed 2, 0, 2, 6 is
+  // four dates), and each would be an event for the agent. It is sent once
+  // the field has held still this long, or at once when the person leaves
+  // the field or presses Enter.
+  const DATE_SETTLE_MS = 800;
+
+  // pageZone is the page's IANA zone, sent beside a date's value; "" when
+  // the browser gives none that reads as a zone name (the core's pattern).
+  function pageZone() {
+    let z = "";
+    try { z = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (_) { /* none */ }
+    return typeof z === "string" && z.length <= 64 && /^[A-Za-z][A-Za-z0-9_+-]*(\/[A-Za-z0-9_+-]+){0,2}$/.test(z) ? z : "";
+  }
+
+  function hasBoundDate(node) {
+    return (node.children || []).some((c) => (c.type === "date_input" && c.bind) || hasBoundDate(c));
+  }
+
+  function drawDateInput(el, node) {
+    el.firstChild.textContent = str(node.label);
+    const input = el.lastChild;
+    const mode = DATE_MODES[node.mode] ? node.mode : "date";
+    const m = DATE_MODES[mode];
+    if (input.type !== m.type) input.type = m.type;
+    if (mode !== "date") input.step = "60"; else input.removeAttribute("step");
+    const bound = (v) => (typeof v === "string" && m.form.test(v) ? v : "");
+    input.min = bound(node.min) || m.lo;
+    input.max = bound(node.max) || m.hi;
+    const st = drawn(el);
+    if (document.activeElement !== input) {
+      const v = node.bind && node.bind in local ? local[node.bind] : node.value;
+      input.value = bound(v);
+      st.dateSent = input.value;
+    }
+    const valid = () => {
+      const v = input.value;
+      return m.form.test(v) && !(node.min && v < bound(node.min)) && !(node.max && v > bound(node.max));
+    };
+    const commit = () => {
+      clearTimeout(st.dateTimer);
+      const h = handler(node, "change");
+      if (!h || !valid() || input.value === st.dateSent) return;
+      st.dateSent = input.value;
+      send(node, h, input.value, pageZone());
+    };
+    input.oninput = (e) => {
+      if (!e.isTrusted) return;
+      const ok = valid();
+      input.setAttribute("aria-invalid", ok || input.value === "" ? "false" : "true");
+      if (ok) bindValue(node, input.value); else unbindValue(node);
+    };
+    input.onchange = (e) => {
+      if (!e.isTrusted) return;
+      clearTimeout(st.dateTimer);
+      st.dateTimer = setTimeout(commit, DATE_SETTLE_MS);
+    };
+    input.onblur = (e) => { if (e.isTrusted) commit(); };
+    input.onkeydown = (e) => { if (e.isTrusted && e.key === "Enter" && !e.isComposing) commit(); };
+  }
 
   // drawThemeSwitch draws the person's theme switch (RFC HM Amendment 4,
   // §A4.5): one option per theme it lists that the design has (or auto),
@@ -2254,6 +2494,16 @@
     scheduleState();
   }
 
+  // unbindValue drops a field's bound value while it holds none the core
+  // would take (a number out of range, a date half typed): the core refuses
+  // a state post whole when one value breaks its input's rule.
+  function unbindValue(node) {
+    if (!node.bind || !(node.bind in local)) return;
+    delete local[node.bind];
+    localBound = true;
+    scheduleState();
+  }
+
   // The core merges a state post into the stored state: a half the post
   // leaves out is kept. So the page sends local only once the person has
   // bound something since this load (another view of the surface, or this
@@ -2279,13 +2529,16 @@
     }, delay || (snapshotMode ? 50 : 1000));
   }
 
-  async function send(node, h, value) {
+  // tz, when given, is the page's zone beside a date's value (RFC HM
+  // Amendment 5): display context the core passes on, never the value.
+  async function send(node, h, value, tz) {
     const sentRev = rev;
     // A prepared reaction is the next screen already: no waiting line.
     const ahead = Array.isArray(h.then) && react(h.then);
     if (h.wake && !ahead) setWaiting(true);
     const body = { node: node.id, name: h.event };
     if (value !== null && value !== undefined) body.value = value;
+    if (tz) body.tz = tz;
     // Back to the runtime's tree when it did not apply the reaction and has
     // sent nothing newer.
     const back = () => { if (ahead && rev === sentRev && stored) show(stored); };
