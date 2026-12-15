@@ -93,7 +93,7 @@ const mcpServerDefDescription = `Register, fork, promote, retire, rediscover, an
 	`allowlist. create/fork auto-discover the upstream's tools (tools/list) at ingestion ` +
 	`(best-effort; opt out with discover:false), so a separate rediscover is only needed to ` +
 	`refresh a changed tool surface. The answer's discovery says how that went: status ok, skipped or failed, with a reason; a failed one ` +
-	`still saves the definition. Discovery uses the tenant's stored credential, never a user's or an agent's, or none with overlay discovery: anonymous; ` +
+	`still saves the definition. Discovery resolves a stored credential as the tenant, never as a user or an agent, or sends none with overlay discovery: anonymous; ` +
 	`tool calls use the run's own. A ${NAME} reference in url, headers or a stdio command/args/env ` +
 	`reads the server's environment when it dials, so only an admin, outside a run, may store one; anyone else uses ` +
 	`${run.credentials.<name>}, $cred:<name>, or $oauth:<name> for an OAuth-protected server. A $cred:<name> in a definition an admin did not save ` +
@@ -118,7 +118,7 @@ const mcpServerDefInputSchema = `{
         "description": {"type": "string"},
         "binary_results": {"type": "string", "enum": ["passthrough","capture"], "description": "passthrough (default) hands the server's text to the model as it came. capture keeps a file the server returns as base64 inside a text block (whole, or as a JSON string field) in the run's inbox and hands the model a one-line reference instead. Opt in only for a server that returns files that way: a long opaque token could otherwise look like one."},
         "binary_results_min_bytes": {"type": "integer", "minimum": 128, "description": "Under capture: the shortest base64 string (in characters) considered a file. Default 4096. Lower it (at least 128) for a server that returns small files, such as short text notes, as base64; only with binary_results: capture. A candidate is kept only when it decodes to a recognisable file or readable text, so an opaque id is left alone."},
-        "discovery": {"type": "string", "enum": ["tenant","anonymous"], "description": "Whose credential lists the server's tools (initialize and tools/list). tenant (default): the tenant's stored one, never a user's or an agent's, because the list is shown to the whole tenant. anonymous: none, for a server that lists its tools without sign-in; headers that name a credential are left out, plain ones are sent. Tool calls always use the run's own credential."}
+        "discovery": {"type": "string", "enum": ["tenant","anonymous"], "description": "Whose credential lists the server's tools (initialize and tools/list). tenant (default): a stored one resolves for the tenant, never for a user or an agent, because the list is shown to the whole tenant; a header with a per-run value (${run.user_bearer}, ${run.credentials.<name>}) sends that of the run that starts the discovery, and the whole tenant sees what it lists. anonymous: none, for a server that lists its tools without sign-in; headers that name a credential are left out, plain ones are sent. Tool calls always use the run's own credential."}
       }
     },
     "description":   {"type": "string"},
@@ -745,7 +745,8 @@ func specFromOverlay(tenantID, name string, ov mcpServerOverlay) loommcp.Dynamic
 // rediscover (fatal on error).
 //
 // The caller's own credentials are not the discovery's: the list goes to the
-// whole tenant, so WithMCPDiscovery resolves stored ones at tenant scope. A
+// whole tenant, so WithMCPDiscovery resolves stored ones at tenant scope. (A
+// per-run value in a header is still the calling run's.) A
 // failure is logged here whole; callers report only its reason code.
 func (m *MCPServerDef) discoverTools(ctx context.Context, tenantID, name string) ([]toolDescriptor, error) {
 	if m.Pool == nil {
@@ -856,9 +857,8 @@ func (m *MCPServerDef) execRediscover(ctx context.Context, in mcpServerDefInput)
 	newTools, err := m.discoverTools(ctx, tenantID, in.Name)
 	if err != nil {
 		// The code, not the error: it can quote the server's URL or answer.
-		reason := loommcp.DiscoveryReason(err)
 		return errResult(fmt.Sprintf("rediscover: discovery failed (%s): %s. The server log has the full error",
-			reason, loommcp.DiscoveryAdvice(reason, definitionDiscovery(active.Definition) == config.MCPDiscoveryAnonymous))), nil
+			loommcp.DiscoveryReason(err), loommcp.DiscoveryAdvice(err, definitionDiscovery(active.Definition) == config.MCPDiscoveryAnonymous))), nil
 	}
 	// Reshape onto a new row version (fork-from-current; preserves audit history).
 	var ov mcpServerOverlay

@@ -102,8 +102,8 @@ func TestMCPServerDefTool_AFailedDiscoveryIsReportedByItsReason(t *testing.T) {
 		t.Errorf("the failed discovery did not keep the fork: description %q", got)
 	}
 	again := execDef(t, tool, ctx, `{"op":"rediscover","name":"a"}`)
-	if !again.IsError || !strings.Contains(again.Text, "auth_rejected") {
-		t.Errorf("rediscover = %s, want an error with the code", again.Text)
+	if !again.IsError || !strings.Contains(again.Text, "(auth_rejected)") || !strings.Contains(again.Text, "the tenant's stored credential") {
+		t.Errorf("rediscover = %s, want an error with the code and whose credential to check", again.Text)
 	}
 	// create and fork echo the definition, the header as its author wrote it;
 	// up's own address is not in it (the pool dials it whatever the url says).

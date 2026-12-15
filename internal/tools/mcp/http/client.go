@@ -165,32 +165,46 @@ func New(cfg Config) (*Client, error) {
 // per request: $cred:, $oauth:, $ghapp:, ${run.user_bearer} or
 // ${run.credentials.<name>}, with or without a fallback.
 func NamesCredential(headerValue string) bool {
-	return credential.HasAnyRef(headerValue) || runBearerRe.MatchString(headerValue) || runCredRe.MatchString(headerValue)
+	return credentialKinds(headerValue) != mcp.CredentialKinds{}
 }
 
-type droppedHeaderKey struct{}
-
-// watchDroppedHeader returns a ctx on which do notes a header it left out
-// because its credential did not resolve, and the note itself (markDropped).
-func watchDroppedHeader(ctx context.Context) (context.Context, *atomic.Bool) {
-	dropped := &atomic.Bool{}
-	return context.WithValue(ctx, droppedHeaderKey{}, dropped), dropped
+// credentialNote is what the requests of one call did with the credentials the
+// server's headers name.
+type credentialNote struct {
+	sent    mcp.CredentialKinds
+	dropped mcp.CredentialKinds // the header was left out: it did not resolve
 }
 
-func noteDroppedHeader(ctx context.Context) {
-	if d, ok := ctx.Value(droppedHeaderKey{}).(*atomic.Bool); ok {
-		d.Store(true)
+type credentialNoteKey struct{}
+
+// withCredentialNote returns a ctx on which do keeps the note (see mark).
+func withCredentialNote(ctx context.Context) (context.Context, *credentialNote) {
+	n := &credentialNote{}
+	return context.WithValue(ctx, credentialNoteKey{}, n), n
+}
+
+func credentialNoteOf(ctx context.Context) *credentialNote {
+	if n, ok := ctx.Value(credentialNoteKey{}).(*credentialNote); ok {
+		return n
 	}
+	return &credentialNote{}
 }
 
-// markDropped records on err, when it is the server's refusal, that the
-// request went out without a header its credential did not resolve for.
-func markDropped(err error, dropped *atomic.Bool) error {
+// mark records the note on err when it is the server's refusal.
+func (n *credentialNote) mark(err error) error {
 	var se *mcp.HTTPStatusError
-	if dropped.Load() && errors.As(err, &se) {
-		se.CredentialDropped = true
+	if errors.As(err, &se) {
+		se.Sent, se.Dropped = n.sent, n.dropped
 	}
 	return err
+}
+
+// credentialKinds are the kinds of credential a header value names.
+func credentialKinds(headerValue string) mcp.CredentialKinds {
+	return mcp.CredentialKinds{
+		Stored: credential.HasAnyRef(headerValue),
+		PerRun: runBearerRe.MatchString(headerValue) || runCredRe.MatchString(headerValue),
+	}
 }
 
 func headersUseOAuth(h map[string]string) bool {
@@ -225,7 +239,7 @@ func (c *Client) Call(ctx context.Context, method string, params any) (json.RawM
 		attempt = credential.NewOAuthAttempt()
 		ctx = credential.WithOAuthAttempt(ctx, attempt)
 	}
-	ctx, dropped := watchDroppedHeader(ctx)
+	ctx, note := withCredentialNote(ctx)
 	id, body, err := encodeRequest(c.ids.Next(), method, params)
 	if err != nil {
 		return nil, err
@@ -236,11 +250,11 @@ func (c *Client) Call(ctx context.Context, method string, params any) (json.RawM
 	}
 	if attempt != nil && attempt.Sent() && refusedAsInvalidToken(resp) {
 		if resp, respBody, err = c.refreshAndRetry(ctx, attempt, method, sid, body); err != nil {
-			return nil, err
+			return nil, note.mark(err)
 		}
 	}
 	out, err := c.decode(id, resp, respBody)
-	return out, markDropped(err, dropped)
+	return out, note.mark(err)
 }
 
 // refreshAndRetry answers a request refused as invalid_token: the server
@@ -452,7 +466,7 @@ func (c *Client) Notify(ctx context.Context, method string, params any) error {
 	if err != nil {
 		return err
 	}
-	ctx, dropped := watchDroppedHeader(ctx)
+	ctx, note := withCredentialNote(ctx)
 	resp, _, err := c.do(ctx, body, true)
 	if err != nil {
 		return err
@@ -460,7 +474,7 @@ func (c *Client) Notify(ctx context.Context, method string, params any) error {
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, resp.Body)
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusAccepted {
-		return markDropped(statusErrorf(resp.StatusCode, "mcp http notify: %d", resp.StatusCode), dropped)
+		return note.mark(statusErrorf(resp.StatusCode, "mcp http notify: %d", resp.StatusCode))
 	}
 	return nil
 }
@@ -552,6 +566,7 @@ func (c *Client) do(ctx context.Context, body []byte, withSession bool) (*http.R
 	if discovery {
 		credCtx = tenantScope(ctx, runIdent)
 	}
+	note := credentialNoteOf(ctx)
 	for k, v := range c.headers {
 		if anonymous && NamesCredential(v) {
 			continue
@@ -570,7 +585,7 @@ func (c *Client) do(ctx context.Context, body []byte, withSession bool) (*http.R
 			if refuseUnresolved {
 				return nil, "", fmt.Errorf("header %q needs ${run.user_bearer}, which this run does not carry: %w", k, tools.ErrRunCredentialUnavailable)
 			}
-			noteDroppedHeader(ctx)
+			note.dropped.PerRun = true
 			continue
 		}
 		subV, credDrop, missingCreds := substituteCredentialRefs(subV, runCreds)
@@ -580,7 +595,7 @@ func (c *Client) do(ctx context.Context, body []byte, withSession bool) (*http.R
 			if refuseUnresolved {
 				return nil, "", fmt.Errorf("header %q needs credential(s) %v, which this run does not carry: %w", k, missingCreds, tools.ErrRunCredentialUnavailable)
 			}
-			noteDroppedHeader(ctx)
+			note.dropped.PerRun = true
 			continue
 		}
 		// RFC AR $cred:<name> — durable tenant/user credential store, resolved
@@ -604,7 +619,7 @@ func (c *Client) do(ctx context.Context, body []byte, withSession bool) (*http.R
 					// resolve.
 					return nil, "", fmt.Errorf("header %q needs a stored credential that could not be resolved: %w", k, tools.ErrRunCredentialUnavailable)
 				}
-				noteDroppedHeader(ctx)
+				note.dropped.Stored = true
 				continue
 			}
 			if len(unresolved) > 0 {
@@ -613,7 +628,7 @@ func (c *Client) do(ctx context.Context, body []byte, withSession bool) (*http.R
 				if refuseUnresolved {
 					return nil, "", fmt.Errorf("header %q needs stored credential(s) %v, which are not available to this run: %w", k, unresolved, tools.ErrRunCredentialUnavailable)
 				}
-				noteDroppedHeader(ctx)
+				note.dropped.Stored = true
 				continue
 			}
 			subV = resolvedV
@@ -624,6 +639,7 @@ func (c *Client) do(ctx context.Context, body []byte, withSession bool) (*http.R
 		// run-liveness GC). Never drops (empty when the run carries none).
 		subV = substituteRunIDs(subV, runIdent.RootRunID, runIdent.TenantID)
 		req.Header.Set(k, subV)
+		note.sent = note.sent.With(credentialKinds(v))
 	}
 	sid := ""
 	if withSession {

@@ -23,8 +23,12 @@ import (
 var storedCredentialHeaders = map[string]string{"Authorization": "Bearer $cred:jobs", "X-Env": "prod"}
 
 // storedJobsCredential answers $cred:jobs as a store would that holds one of
-// that name for the agent, for the user and for the tenant.
+// that name for the agent, for the user and for the tenant; nobody has
+// $cred:missing.
 func storedJobsCredential(ctx context.Context, s, _ string) (string, []string, error) {
+	if strings.Contains(s, "$cred:missing") {
+		return s, []string{"missing"}, nil
+	}
 	who := "tenant"
 	switch {
 	case tools.AgentName(ctx) != "":
@@ -239,6 +243,38 @@ func TestDynamicToolsForRun_AFailureIsReportedByItsReason(t *testing.T) {
 			}
 			if !strings.Contains(logged.String(), "reason="+tc.want) || !strings.Contains(logged.String(), "err=") {
 				t.Errorf("the operator log lacks the reason or the error: %s", logged.String())
+			}
+		})
+	}
+}
+
+// The advice points at the credential that was used, or missing: the tenant's
+// stored one is not to blame for a value the run was started with.
+func TestDynamicToolsForRun_TheAdviceNamesTheCredentialAtFault(t *testing.T) {
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusUnauthorized) }))
+	t.Cleanup(up.Close)
+	with := tools.WithMCPDiscoveryCredentials(context.Background(), "b", map[string]string{"jobs": "t"})
+	const stored, perRun = "Bearer $cred:jobs", "Bearer ${run.user_bearer}"
+	for name, tc := range map[string]struct {
+		ctx       context.Context
+		headers   map[string]string
+		anonymous bool
+		want      string
+	}{
+		"stored, refused":      {with, map[string]string{"Authorization": stored}, false, "(auth_rejected): the server refused to list its tools; discovery signs in with the tenant's stored credential, never a user's or an agent's, so check that one. "},
+		"per-run, refused":     {with, map[string]string{"Authorization": perRun}, false, "(auth_rejected): the server refused to list its tools with the value the run was started with (its bearer or one of its credentials), so check that one. "},
+		"both, refused":        {with, map[string]string{"Authorization": stored, "X-Run": "${run.credentials.jobs}"}, false, "(auth_rejected): the server refused to list its tools; its headers carried the tenant's stored credential and a value the run was started with, so check both. "},
+		"none, refused":        {with, map[string]string{"X-Env": "prod"}, false, "(auth_rejected): the server refused to list its tools, and no header of its definition names a credential. "},
+		"anonymous, refused":   {with, map[string]string{"Authorization": stored}, true, "(auth_rejected): the server does not list its tools without sign-in; set discovery: tenant on it. "},
+		"stored, missing":      {with, map[string]string{"Authorization": "$cred:missing", "X-Run": perRun}, false, "(credential_unresolved): a stored credential the server's headers name did not resolve for discovery, which uses only the tenant's; store it for the tenant. "},
+		"per-run, missing":     {context.Background(), map[string]string{"Authorization": stored, "X-Run": "${run.credentials.jobs}"}, false, "(credential_unresolved): the server's headers name a per-run value (the run's bearer or one of its credentials) that this discovery did not have; only a run started with it can list the tools. "},
+		"bearer's own missing": {tools.WithMCPDiscoveryCredentials(context.Background(), "$cred:missing", nil), map[string]string{"Authorization": perRun}, false, "(credential_unresolved): the run's bearer is a stored credential that did not resolve; check that the tenant has it. "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, failed := discoverStored(tc.ctx, jobsPool(t, up.URL, tc.headers, tc.anonymous), map[bool]string{
+				true: `{"transport":"http","discovery":"anonymous"}`, false: `{"transport":"http"}`}[tc.anonymous], 5*time.Second, nil)
+			if len(failed) != 1 || !strings.Contains(failed[0].Message, tc.want) {
+				t.Errorf("report = %+v, want %q", failed, tc.want)
 			}
 		})
 	}

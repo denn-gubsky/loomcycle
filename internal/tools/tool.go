@@ -664,7 +664,9 @@ type ctxKeyMCPDiscovery struct{}
 //
 // A per-run credential is sent only by a run whose identity holds it, or a run
 // being created: its own credentials, handed over with
-// WithMCPDiscoveryCredentials, are used when its identity holds none yet.
+// WithMCPDiscoveryCredentials, are used when its identity holds none yet. What
+// the server lists for that one run is then shown to the whole tenant, as a
+// server that takes only per-run credentials could not be listed otherwise.
 func WithMCPDiscovery(ctx context.Context) context.Context {
 	return context.WithValue(ctx, ctxKeyMCPDiscovery{}, true)
 }
