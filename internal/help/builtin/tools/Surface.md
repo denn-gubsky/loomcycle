@@ -506,9 +506,11 @@ export default class Dial {
 - It runs in a frame of its own, with no fetch and no access to the page:
   everything it needs comes in its props. The page sizes the frame to what
   the component draws, up to 2000 px high.
-- What it holds is not sealed in: the browser's content policy does not
-  govern WebRTC, preconnect or DNS prefetch, so a component can leak its
-  own props and what the person types into it. A component that navigates
+- What it holds is not sealed in. WebRTC is removed from its frame, but
+  the browser's content policy does not govern preconnect, DNS prefetch
+  or the name a navigation looks up, so a component can leak its own
+  props and what the person types into it in the host names it has the
+  browser look up. A component that navigates
   its own frame away is removed from the page. It holds no credential of theirs. Do not
   put in its props, or ask the person to type into it, anything that must
   not leave the page.

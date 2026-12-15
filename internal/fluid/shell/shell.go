@@ -158,14 +158,18 @@ const PermissionsPolicy = "accelerometer=(), attribution-reporting=(), bluetooth
 // ComponentHostPolicy is the component host's policy: an opaque origin of
 // its own, the host script by its hash and the component's module from a
 // blob, inline styles and pictures, and no fetch, frame, form or base
-// anywhere. What the component draws it draws from its props. CSP does not
-// govern WebRTC, preconnect or an explicit <link rel=dns-prefetch> (the host
-// is served with DNS prefetch off, which stops only the browser's own
-// prefetch, and PermissionsPolicy): a component can leak what it holds,
+// anywhere. What the component draws it draws from its props. It blocks
+// WebRTC for an engine that enforces the webrtc directive, which none
+// tested does (Chrome 158 ignores it); component.js removes WebRTC's
+// constructors instead. CSP does not govern preconnect, an explicit
+// <link rel=dns-prefetch> or the name a navigation looks up (the host is
+// served with DNS prefetch off, which stops only the browser's own
+// prefetch, and PermissionsPolicy): a component can leak what it holds in
+// the names and addresses it has the browser look up and connect to,
 // which is no capability, credential or live data.
 var ComponentHostPolicy = func() string {
 	sum := sha256.Sum256([]byte(componentJS))
 	return "sandbox allow-scripts; default-src 'none'; script-src 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) +
 		"' blob:; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; " +
-		"base-uri 'none'; form-action 'none'"
+		"base-uri 'none'; form-action 'none'; webrtc 'block'"
 }()
