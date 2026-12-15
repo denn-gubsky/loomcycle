@@ -1,0 +1,402 @@
+package http
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/channels"
+	"github.com/denn-gubsky/loomcycle/internal/fluid"
+	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/workspace/lifecycle"
+	"github.com/denn-gubsky/loomcycle/internal/workspacelink"
+	"github.com/denn-gubsky/loomcycle/internal/wsspec"
+)
+
+// RFC IH P1 at the route: several people of one tenant in one surface,
+// each with their own credential and role.
+
+const sharedID = "fedcba9876543210fedcba98"
+
+var (
+	sharedBase = exposurePrefix + sharedID
+	carol      = &auth.Principal{TenantID: "acme", Subject: "carol", Scopes: []string{"runs:read"}}
+	dave       = &auth.Principal{TenantID: "acme", Subject: "dave", Scopes: []string{"runs:read"}}
+	zedElse    = &auth.Principal{TenantID: "other", Subject: "bob", Scopes: []string{"runs:read"}}
+	opAcme     = &auth.Principal{TenantID: "acme", Subject: "olga", Scopes: []string{"substrate:tenant"}}
+)
+
+// memberDirectory is the tenant's people for these tests.
+type memberDirectory map[string]lifecycle.MemberFacts
+
+func (d memberDirectory) Member(_ context.Context, tenant, subject, _ string) (lifecycle.MemberFacts, error) {
+	return d[tenant+"/"+subject], nil
+}
+func (d memberDirectory) GroupExists(_ context.Context, tenant, group string) (bool, error) {
+	return tenant == "acme" && group == "proj", nil
+}
+func (memberDirectory) FloorGroup(string) bool { return false }
+
+// sharedFixture is a surface opened by alice's run of agent planner on
+// workspace web2, shared with bob (participant) and carol (viewer), with
+// sharing on and the link wired; erin is in group proj.
+type sharedFixture struct {
+	*exposureFixture
+	srv *Server
+}
+
+func newSharedFixture(t *testing.T, tree string, lim lifecycle.SharingLimits) *sharedFixture {
+	t.Helper()
+	f := newExposureFixture(t)
+	ctx := context.Background()
+	sess, err := f.st.CreateSession(ctx, "acme", "planner", "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := f.st.CreateRun(ctx, sess.ID, store.RunIdentity{AgentID: "a_alice", UserID: "alice", TenantID: "acme"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.st.WorkspaceCreate(ctx, store.WorkspaceRow{ID: "ws_2", TenantID: "acme", UserID: "alice", Name: "web2",
+		WorkerID: "wk1", Engine: "host", OwnerRunID: run.ID, RootRunID: run.ID, State: store.WorkspaceReady}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.st.WorkspaceExposureCreate(ctx, store.WorkspaceExposure{ID: sharedID, TenantID: "acme", UserID: "alice",
+		WorkspaceID: "ws_2", Port: 8790, Kind: store.WorkspaceExposurePage, RunID: run.ID, WorkspaceName: "web2"}, 2); err != nil {
+		t.Fatal(err)
+	}
+	decl, err := workspacelink.ParseDeclaration(json.RawMessage(`{
+		"events": {"from": "app", "wake": true}, "input": {"from": "app"},
+		"state": {"from": "app", "max_messages": 1, "listen": false}}`), 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := f.st.WorkspaceSetChannels(ctx, "acme", "ws_2", nil, &decl); err != nil || !ok {
+		t.Fatalf("declare: %v, %v", ok, err)
+	}
+	if ok, err := f.st.WorkspaceExposureSetTree(ctx, "acme", sharedID, nil, &tree); err != nil || !ok {
+		t.Fatalf("tree: %v, %v", ok, err)
+	}
+	all := lifecycle.MemberFacts{Exists: true, View: true, Act: true}
+	erin := all
+	erin.Groups = []string{"proj"}
+	lim.Enabled = true
+	if lim.MaxMembers == 0 {
+		lim.MaxMembers = 8
+	}
+	if lim.EventsPerMember == 0 {
+		lim.EventsPerMember, lim.WakesPerMember = 30, 6
+	}
+	f.m.SetSurfaceSharing(lim, memberDirectory{"acme/bob": all, "acme/carol": all, "acme/dave": all, "acme/erin": erin})
+	srv := &Server{}
+	bus := channels.NewBus()
+	srv.SetFluidIntake(workspacelink.NewHandler(f.st, &channels.StorePublisher{Store: f.st, Bus: bus}, bus, 60), f.st, fluid.Limits{})
+	srv.exposures = newExposureHandler(testExposures{Manager: f.m, f: f}, f.lim)
+	f.fluid = srv.fluidSurface
+	f.recheck = 50 * time.Millisecond
+	f.rebuild()
+	if _, err := f.m.ShareSurface(ctx, "acme", sharedID, lifecycle.MemberGrantor{Kind: "run", ID: run.ID},
+		[]lifecycle.MemberEntry{{Kind: "user", ID: "bob", Role: "participant"}, {Kind: "user", ID: "carol", Role: "viewer"}}, false, false); err != nil {
+		t.Fatal(err)
+	}
+	return &sharedFixture{exposureFixture: f, srv: srv}
+}
+
+func (f *sharedFixture) messages(t *testing.T, channel string) []store.ChannelMessage {
+	t.Helper()
+	msgs, err := f.st.ChannelPeek(context.Background(), "acme", wsspec.StoredName("ws_2", channel), store.MemoryScopeTenant, "", "", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return msgs
+}
+
+// call serves one member-route request as p, with a bearer header.
+func (f *sharedFixture) call(p *auth.Principal, method, path, body string, h func(http.ResponseWriter, *http.Request), hdr map[string]string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(method, path, strings.NewReader(body))
+	r.Header.Set("Authorization", "Bearer lc_test")
+	for k, v := range hdr {
+		r.Header.Set(k, v)
+	}
+	r.SetPathValue("id", sharedID)
+	r = r.WithContext(auth.WithPrincipal(r.Context(), *p))
+	w := httptest.NewRecorder()
+	h(w, r)
+	return w
+}
+
+func TestFluidIntake_ViewerPostRefused(t *testing.T) {
+	f := newSharedFixture(t, intakeTree, lifecycle.SharingLimits{})
+	for _, c := range []struct{ path, body string }{
+		{fluidEventPath, `{"node":"yes","name":"choose","value":true}`},
+		{fluidStatePath, `{"local":{"note":"hi"}}`},
+		{fluidComponentEventPath, `{"node":"x","name":"y"}`},
+	} {
+		w := f.postAs(carol, sharedBase+c.path, "application/json", c.body)
+		if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), `"viewer"`) {
+			t.Errorf("a viewer's %s: %d %s; want 403 viewer", c.path, w.Code, w.Body)
+		}
+	}
+	if n := len(f.messages(t, "events")) + len(f.messages(t, "input")) + len(f.messages(t, "state")); n != 0 {
+		t.Fatalf("a viewer's refused posts published %d messages", n)
+	}
+	// Their own host context is all a viewer posts, kept apart from the
+	// owner's state.
+	w := f.postAs(carol, sharedBase+fluidStatePath, "application/json", `{"host":{"color_scheme":"dark"}}`)
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("a viewer's host context: %d %s", w.Code, w.Body)
+	}
+	if n := len(f.messages(t, "state")); n != 0 {
+		t.Fatalf("a viewer's host context landed on the owner's state (%d)", n)
+	}
+	// A participant's event and state pass.
+	if w := f.postAs(bob, sharedBase+fluidEventPath, "application/json", `{"node":"yes","name":"choose","value":true}`); w.Code != http.StatusAccepted {
+		t.Fatalf("a participant's event: %d %s", w.Code, w.Body)
+	}
+	if w := f.postAs(bob, sharedBase+fluidStatePath, "application/json", `{"local":{"note":"hi"}}`); w.Code != http.StatusAccepted {
+		t.Fatalf("a participant's state: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestFluidIntake_ParticipantEventPublishedUnderOwnId(t *testing.T) {
+	f := newSharedFixture(t, intakeTree, lifecycle.SharingLimits{})
+	if w := f.postAs(bob, sharedBase+fluidEventPath, "application/json", `{"node":"yes","name":"choose","value":true}`); w.Code != http.StatusAccepted {
+		t.Fatalf("bob's event: %d %s", w.Code, w.Body)
+	}
+	if w := f.postAs(alice, sharedBase+fluidEventPath, "application/json", `{"node":"yes","name":"choose","value":true}`); w.Code != http.StatusAccepted {
+		t.Fatalf("alice's event: %d %s", w.Code, w.Body)
+	}
+	ev := f.messages(t, "events")
+	if len(ev) != 2 || ev[0].PublishedByUserID != wsspec.PersonPublisher("bob") || ev[1].PublishedByUserID != wsspec.PersonPublisher("alice") {
+		t.Fatalf("events = %+v", ev)
+	}
+}
+
+func TestFluidIntake_RoleRecordedAtPublish(t *testing.T) {
+	f := newSharedFixture(t, intakeTree, lifecycle.SharingLimits{})
+	f.postAs(bob, sharedBase+fluidEventPath, "application/json", `{"node":"yes","name":"choose","value":true}`)
+	f.postAs(alice, sharedBase+fluidEventPath, "application/json", `{"node":"yes","name":"choose","value":true}`)
+	ev := f.messages(t, "events")
+	if len(ev) != 2 || ev[0].Origin != wsspec.SurfaceRoleOrigin("participant") || ev[1].Origin != wsspec.SurfaceRoleOrigin("owner") {
+		t.Fatalf("origins = %q, %q; want the roles at publish", ev[0].Origin, ev[1].Origin)
+	}
+	// bob's role changing later does not rewrite what he did.
+	if _, err := f.m.ShareSurface(context.Background(), "acme", sharedID, lifecycle.MemberGrantor{Kind: "person", ID: "alice"},
+		[]lifecycle.MemberEntry{{Kind: "user", ID: "bob", Role: "viewer"}}, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if ev := f.messages(t, "events"); ev[0].Origin != wsspec.SurfaceRoleOrigin("participant") {
+		t.Fatalf("bob's recorded role moved to %q", ev[0].Origin)
+	}
+}
+
+func TestSharedSurface_OwnerOnlySurfaceUnchanged(t *testing.T) {
+	f := surfaceExposure(t, true)
+	if w := f.postAs(alice, intakeEvent, "application/json", `{"node":"yes","name":"choose","value":true}`); w.Code != http.StatusAccepted {
+		t.Fatalf("alice's event: %d %s", w.Code, w.Body)
+	}
+	if ev := f.surfaceMessages(t, "events"); len(ev) != 1 || ev[0].Origin != "" {
+		t.Fatalf("an owner-only surface's event carries origin %q", ev[0].Origin)
+	}
+}
+
+func TestFluidIntake_MemberStateKeptApartFromOwners(t *testing.T) {
+	f := newSharedFixture(t, intakeTree, lifecycle.SharingLimits{})
+	if w := f.postAs(alice, sharedBase+fluidStatePath, "application/json", `{"local":{"note":"mine"}}`); w.Code != http.StatusAccepted {
+		t.Fatalf("alice's state: %d %s", w.Code, w.Body)
+	}
+	if w := f.postAs(bob, sharedBase+fluidStatePath, "application/json", `{"local":{"note":"bobs"}}`); w.Code != http.StatusAccepted {
+		t.Fatalf("bob's state: %d %s", w.Code, w.Body)
+	}
+	st := f.messages(t, "state")
+	if len(st) != 1 || !strings.Contains(string(st[0].Payload), `"mine"`) || st[0].PublishedByUserID != wsspec.PersonPublisher("alice") {
+		t.Fatalf("the owner's state = %+v", st)
+	}
+	own := f.messages(t, wsspec.MemberStateChannel(sharedID, "bob"))
+	if len(own) != 1 || !strings.Contains(string(own[0].Payload), `"bobs"`) || own[0].PublishedByUserID != wsspec.PersonPublisher("bob") {
+		t.Fatalf("bob's state = %+v", own)
+	}
+}
+
+func TestFluidPicture_MemberGetsOnlyTreesPictures(t *testing.T) {
+	tree := `{"rev":1,"root":{"id":"s1","type":"screen","children":[{"id":"img","type":"image","file":"shown.png","alt":"x"}]}}`
+	f := newSharedFixture(t, tree, lifecycle.SharingLimits{})
+	if w := f.as(carol, http.MethodGet, sharedBase+fluidFilesPath+"secret.png", nil); w.Code != http.StatusNotFound {
+		t.Fatalf("a member's picture the tree does not name: %d", w.Code)
+	}
+	e, err := f.st.WorkspaceExposureGet(context.Background(), "acme", sharedID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.MemberRole = store.WorkspaceRoleViewer
+	if !fluidMemberMayShow(e, "shown.png") || fluidMemberMayShow(e, "secret.png") {
+		t.Fatal("a member may load only the pictures the tree names")
+	}
+	e.MemberRole = ""
+	if !fluidMemberMayShow(e, "secret.png") {
+		t.Fatal("the owner's pictures are narrowed")
+	}
+}
+
+func TestExposure_MemberOpensSharedSurfaceAtTheRoute(t *testing.T) {
+	f := newSharedFixture(t, intakeTree, lifecycle.SharingLimits{})
+	for _, p := range []*auth.Principal{alice, bob, carol} {
+		if w := f.as(p, http.MethodGet, sharedBase+fluidTreePath, nil); w.Code != http.StatusOK {
+			t.Errorf("%s reads the tree: %d", p.Subject, w.Code)
+		}
+	}
+	unknown := f.as(alice, http.MethodGet, exposurePrefix+"aaaaaaaaaaaaaaaaaaaaaaaa"+fluidTreePath, nil)
+	for _, p := range []*auth.Principal{dave, zedElse} {
+		w := f.as(p, http.MethodGet, sharedBase+fluidTreePath, nil)
+		if w.Code != http.StatusNotFound || w.Body.String() != unknown.Body.String() {
+			t.Errorf("%s/%s: %d %q; want the unknown id's 404", p.TenantID, p.Subject, w.Code, w.Body)
+		}
+	}
+}
+
+// One person's prepared reaction moves the tree everyone sees (D7).
+func TestFluidIntake_ParticipantReactionSeenByOtherMembers(t *testing.T) {
+	f := newSharedFixture(t, reactionTree, lifecycle.SharingLimits{})
+	w := f.postAs(bob, sharedBase+fluidEventPath, "application/json", `{"node":"yes","name":"choose","value":true}`)
+	if w.Code != http.StatusAccepted || !strings.Contains(w.Body.String(), `"reaction":"applied"`) {
+		t.Fatalf("bob's tap: %d %s", w.Code, w.Body)
+	}
+	for _, p := range []*auth.Principal{carol, alice} {
+		if w := f.as(p, http.MethodGet, sharedBase+fluidTreePath, nil); !strings.Contains(w.Body.String(), `"rev":4`) || !strings.Contains(w.Body.String(), "fins") {
+			t.Errorf("%s reads %s", p.Subject, w.Body)
+		}
+	}
+}
+
+func TestFluidBounds_OneMemberOverBoundOthersUnaffected(t *testing.T) {
+	f := newSharedFixture(t, intakeTree, lifecycle.SharingLimits{EventsPerMember: 2, WakesPerMember: 2})
+	ev := `{"node":"yes","name":"choose","value":true}`
+	for i := 0; i < 2; i++ {
+		if w := f.postAs(bob, sharedBase+fluidEventPath, "application/json", ev); w.Code != http.StatusAccepted {
+			t.Fatalf("bob's event %d: %d", i, w.Code)
+		}
+	}
+	if w := f.postAs(bob, sharedBase+fluidEventPath, "application/json", ev); w.Code != http.StatusTooManyRequests {
+		t.Fatalf("bob over his bound: %d %s; want 429", w.Code, w.Body)
+	}
+	if w := f.postAs(alice, sharedBase+fluidEventPath, "application/json", ev); w.Code != http.StatusAccepted {
+		t.Fatalf("alice after bob's bound: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestExposure_RevokeEndsMemberStreamWithin30s(t *testing.T) {
+	f := newSharedFixture(t, intakeTree, lifecycle.SharingLimits{})
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	r := httptest.NewRequest(http.MethodGet, sharedBase+fluidStreamPath, nil).WithContext(auth.WithPrincipal(ctx, *carol))
+	r.Host = "board.example"
+	r.Header.Set("Authorization", "Bearer lc_test")
+	w := &syncRecorder{ResponseRecorder: httptest.NewRecorder()}
+	done := make(chan struct{})
+	go func() { defer close(done); f.mux.ServeHTTP(w, r) }()
+	w.waitFor(t, `"rev":3`)
+	if _, err := f.m.UnshareSurface(context.Background(), "acme", sharedID, lifecycle.MemberGrantor{Kind: "person", ID: "alice"},
+		[]store.WorkspaceExposureMemberKey{{Kind: "user", MemberID: "carol"}}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(15 * time.Second):
+		t.Fatal("a revoked member's stream stayed open")
+	}
+	if !strings.Contains(w.body(), `"closed":true`) {
+		t.Errorf("the revoked stream did not say the page closed:\n%s", w.body())
+	}
+}
+
+func TestExposureMembers_OwnerSharesWithAGroupOverHTTP(t *testing.T) {
+	f := newSharedFixture(t, intakeTree, lifecycle.SharingLimits{})
+	w := f.call(alice, http.MethodPut, "/", `{"members":[{"kind":"group","id":"proj","role":"participant"},{"kind":"group","id":"nope","role":"viewer"}]}`, f.srv.handleExposureMembersPut, nil)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"id":"proj","role":"participant","status":"added"`) ||
+		!strings.Contains(w.Body.String(), `"error":"member_not_found"`) {
+		t.Fatalf("owner shares with a group: %d %s", w.Code, w.Body)
+	}
+	erin := &auth.Principal{TenantID: "acme", Subject: "erin", Scopes: []string{"runs:read"}}
+	if w := f.postAs(erin, sharedBase+fluidEventPath, "application/json", `{"node":"yes","name":"choose","value":true}`); w.Code != http.StatusAccepted {
+		t.Fatalf("erin, a participant through proj: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestSurfaceShare_MemberCannotShareOrChangeRole(t *testing.T) {
+	f := newSharedFixture(t, intakeTree, lifecycle.SharingLimits{})
+	for _, p := range []*auth.Principal{bob, carol, opAcme, dave} {
+		w := f.call(p, http.MethodPut, "/", `{"members":[{"kind":"user","id":"carol","role":"participant"}]}`, f.srv.handleExposureMembersPut, nil)
+		if w.Code != http.StatusNotFound {
+			t.Errorf("%s adds a member: %d %s; want 404", p.Subject, w.Code, w.Body)
+		}
+	}
+	// A member removes no one but themselves.
+	if w := f.call(carol, http.MethodDelete, "/", `{"members":[{"kind":"user","id":"bob"}]}`, f.srv.handleExposureMembersDelete, nil); w.Code != http.StatusNotFound {
+		t.Fatalf("carol removes bob: %d", w.Code)
+	}
+	if role, _ := roleAt(t, f, "carol"); role != store.WorkspaceRoleViewer {
+		t.Fatalf("carol's role became %q", role)
+	}
+	if w := f.call(carol, http.MethodDelete, "/", ``, f.srv.handleExposureMembersDelete, nil); w.Code != http.StatusOK {
+		t.Fatalf("carol leaves: %d %s", w.Code, w.Body)
+	}
+	if _, err := roleAt(t, f, "carol"); err == nil {
+		t.Fatal("carol still opens the page after leaving")
+	}
+	// A tenant operator lists and removes, and adds nothing (above).
+	if w := f.call(opAcme, http.MethodGet, "/", ``, f.srv.handleExposureMembers, nil); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"bob"`) {
+		t.Fatalf("operator lists: %d %s", w.Code, w.Body)
+	}
+	if w := f.call(opAcme, http.MethodDelete, "/", `{"all":true}`, f.srv.handleExposureMembersDelete, nil); w.Code != http.StatusOK {
+		t.Fatalf("operator removes: %d %s", w.Code, w.Body)
+	}
+	if _, err := roleAt(t, f, "bob"); err == nil {
+		t.Fatal("bob still opens the page after the operator removed everyone")
+	}
+}
+
+func roleAt(t *testing.T, f *sharedFixture, subject string) (string, error) {
+	t.Helper()
+	e, _, err := f.m.OpenExposureAs(context.Background(), "acme", subject, sharedID)
+	return e.MemberRole, err
+}
+
+func TestSharedExposureList_RoleOwnerAgentAndETag(t *testing.T) {
+	f := newSharedFixture(t, intakeTree, lifecycle.SharingLimits{})
+	list := func(p *auth.Principal, hdr map[string]string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, "/v1/workspaces/exposures?shared=true", nil)
+		for k, v := range hdr {
+			r.Header.Set(k, v)
+		}
+		r = r.WithContext(auth.WithPrincipal(r.Context(), *p))
+		w := httptest.NewRecorder()
+		f.srv.handleExposureList(w, r)
+		return w
+	}
+	w := list(carol, nil)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"role":"viewer","owner":"alice","agent":"planner"`) {
+		t.Fatalf("carol's shared list: %d %s", w.Code, w.Body)
+	}
+	tag := w.Header().Get("ETag")
+	if tag == "" {
+		t.Fatal("no ETag")
+	}
+	if w := list(carol, map[string]string{"If-None-Match": tag}); w.Code != http.StatusNotModified {
+		t.Fatalf("unchanged list: %d", w.Code)
+	}
+	if _, err := f.m.UnshareSurface(context.Background(), "acme", sharedID, lifecycle.MemberGrantor{Kind: "person", ID: "alice"},
+		[]store.WorkspaceExposureMemberKey{{Kind: "user", MemberID: "carol"}}); err != nil {
+		t.Fatal(err)
+	}
+	if w := list(carol, map[string]string{"If-None-Match": tag}); w.Code != http.StatusOK || strings.Contains(w.Body.String(), sharedID) {
+		t.Fatalf("after the revoke: %d %s", w.Code, w.Body)
+	}
+	if w := list(dave, nil); !strings.Contains(w.Body.String(), `"exposures":[]`) {
+		t.Fatalf("dave's shared list: %s", w.Body)
+	}
+}

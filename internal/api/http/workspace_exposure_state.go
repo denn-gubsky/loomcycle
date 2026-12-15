@@ -45,6 +45,12 @@ type exposureState struct {
 	LeaseExpiresAt *time.Time `json:"lease_expires_at,omitempty"`
 	ClosedReason   string     `json:"closed_reason,omitempty"`
 	ClosedAt       *time.Time `json:"closed_at,omitempty"`
+	// Role, Owner and Agent are a shared surface's, in the listing of the
+	// surfaces shared with the caller (RFC IH §6.3): the caller's role,
+	// the owner's subject and the opening agent's name. Absent elsewhere.
+	Role  string `json:"role,omitempty"`
+	Owner string `json:"owner,omitempty"`
+	Agent string `json:"agent,omitempty"`
 }
 
 const (
@@ -107,6 +113,10 @@ func (s *Server) handleExposureList(w http.ResponseWriter, r *http.Request) {
 	p, ok := exposureStatePrincipal(r)
 	if s.exposures == nil || !ok {
 		writeJSON(w, http.StatusOK, map[string]any{"exposures": out})
+		return
+	}
+	if r.URL.Query().Get("shared") == "true" {
+		s.handleSharedExposureList(w, r, p)
 		return
 	}
 	list, err := s.exposures.x.UserExposures(r.Context(), p.TenantID, p.Subject)

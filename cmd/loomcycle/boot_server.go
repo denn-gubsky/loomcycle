@@ -28,6 +28,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/tools/mcp"
 	"github.com/denn-gubsky/loomcycle/internal/webui"
 	"github.com/denn-gubsky/loomcycle/internal/wiring"
+	"github.com/denn-gubsky/loomcycle/internal/workspace/lifecycle"
 )
 
 // buildServer is boot phase 7: the decision models, the HTTP server
@@ -417,6 +418,12 @@ func (b *boot) wireServerCatalog() {
 			srv.SetWorkspaces(b.workspaces)
 			srv.SetWorkspaceLinkApps(b.workspaces)
 			srv.SetWorkspaceExposures(b.workspaces, b.cfg.Workspace.Resolved().Expose)
+			// RFC IH: a surface's members, read in the server's store and
+			// access-control resolver; off unless the operator turns it on.
+			sh := b.cfg.Workspace.Resolved().Surface.Sharing
+			b.workspaces.SetSurfaceSharing(lifecycle.SharingLimits{Enabled: sh.Enabled, MaxMembers: sh.MaxMembers,
+				MaxMemberTTL: time.Duration(sh.MaxMemberTTLS) * time.Second, EventsPerMember: sh.MaxEventsPerMemberPerMinute,
+				WakesPerMember: sh.MaxWakesPerMemberPerMinute, AllowWithFeeds: sh.AllowWithFeeds}, srv.SurfaceMemberDirectory())
 		}
 	}
 	srv.SetMCPPoolInspector(func(name string) json.RawMessage {

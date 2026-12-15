@@ -188,11 +188,23 @@ func (m *Manager) Exposures(ctx context.Context, o Owner, name string) ([]store.
 // exposure has neither closed nor gone idle. Every other case is
 // ErrExposureNotFound, the answer for an unknown id, so an id cannot be
 // probed. There is no admin exemption: a page is model-written active
-// content shown to one user, or, for a surface shared under RFC IH, to the
-// members its owner named, each with their own credential and a role the
-// returned row carries in MemberRole. A store fault is returned as it is (the route
-// fails closed on it).
+// content shown to one user. A store fault is returned as it is (the route
+// fails closed on it). A member of a shared surface is refused here as any
+// other caller is: only OpenExposureAs admits one.
 func (m *Manager) OpenExposure(ctx context.Context, tenantID, userID, id string) (store.WorkspaceExposure, store.WorkspaceRow, error) {
+	e, r, err := m.OpenExposureAs(ctx, tenantID, userID, id)
+	if err == nil && e.IsMember() {
+		return store.WorkspaceExposure{}, store.WorkspaceRow{}, ErrExposureNotFound
+	}
+	return e, r, err
+}
+
+// OpenExposureAs is OpenExposure that also admits a member of a shared
+// surface (RFC IH §6.3), with their role in the returned row's MemberRole.
+// Its caller takes on enforcing that role: a viewer may read the page and
+// post nothing but their own host context. Only the paths that do call it,
+// so a path that never learned of roles stays the owner's alone.
+func (m *Manager) OpenExposureAs(ctx context.Context, tenantID, userID, id string) (store.WorkspaceExposure, store.WorkspaceRow, error) {
 	e, r, err := m.liveExposure(ctx, tenantID, userID, id)
 	if err != nil {
 		return store.WorkspaceExposure{}, store.WorkspaceRow{}, err

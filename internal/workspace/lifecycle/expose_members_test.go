@@ -102,7 +102,7 @@ func share(t *testing.T, f *fixture, o Owner, id string, entries ...MemberEntry)
 
 func roleOf(t *testing.T, f *fixture, tenant, subject, id string) (string, error) {
 	t.Helper()
-	e, _, err := f.m.OpenExposure(context.Background(), tenant, subject, id)
+	e, _, err := f.m.OpenExposureAs(context.Background(), tenant, subject, id)
 	return e.MemberRole, err
 }
 
@@ -114,6 +114,10 @@ func TestExposure_MemberOpensSharedSurface(t *testing.T) {
 	}
 	if role, err := roleOf(t, f, "acme", "carol", e.ID); err != nil || role != store.WorkspaceRoleViewer {
 		t.Fatalf("carol = %q, %v; want viewer", role, err)
+	}
+	// A path that never learned of roles stays the owner's alone.
+	if _, _, err := f.m.OpenExposure(context.Background(), "acme", "bob", e.ID); !errors.Is(err, ErrExposureNotFound) {
+		t.Fatalf("OpenExposure admits a member: %v", err)
 	}
 	// The owner's path is today's: no role.
 	if role, err := roleOf(t, f, "acme", "alice", e.ID); err != nil || role != "" {

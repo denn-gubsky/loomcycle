@@ -106,7 +106,7 @@ func (s *Server) fluidSurface(x *exposureHandler, w http.ResponseWriter, r *http
 	}
 	switch {
 	case rest == fluidEventPath || rest == fluidStatePath || rest == fluidComponentEventPath || rest == fluidErrorPath:
-		s.fluidPost(w, r, e, row, p, rest)
+		s.fluidPost(x, w, r, e, row, p, rest)
 	case r.Method != http.MethodGet && r.Method != http.MethodHead:
 		w.Header().Set("Allow", "GET, HEAD")
 		fluidAnswer(w, http.StatusMethodNotAllowed, map[string]any{"error": "method_not_allowed"})
@@ -115,7 +115,7 @@ func (s *Server) fluidSurface(x *exposureHandler, w http.ResponseWriter, r *http
 	case rest == fluidStreamPath:
 		fluidStream(x, w, r, e, p, frame)
 	case strings.HasPrefix(rest, fluidFilesPath):
-		fluidPicture(x, w, r, row, strings.TrimPrefix(rest, fluidFilesPath))
+		fluidPicture(x, w, r, e, row, strings.TrimPrefix(rest, fluidFilesPath))
 	case strings.HasPrefix(rest, fluidComponentPath):
 		fluidComponentScript(x, w, r, e, row, strings.TrimPrefix(rest, fluidComponentPath))
 	case rest == fluidMapPath:
@@ -380,7 +380,7 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 			if cur, err := x.reauth(r); err != nil || cur.TenantID != p.TenantID || cur.Subject != p.Subject {
 				return
 			}
-			open, _, err := x.x.OpenExposure(ctx, p.TenantID, p.Subject, e.ID)
+			open, _, err := x.x.OpenExposureAs(ctx, p.TenantID, p.Subject, e.ID)
 			if err != nil {
 				send(last, true)
 				return
@@ -440,9 +440,11 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 // through the workspace's worker (which confines the path to the
 // workspace). It is served as the picture it is, never as a document that
 // could run a script.
-func fluidPicture(x *exposureHandler, w http.ResponseWriter, r *http.Request, row store.WorkspaceRow, escaped string) {
+func fluidPicture(x *exposureHandler, w http.ResponseWriter, r *http.Request, e store.WorkspaceExposure, row store.WorkspaceRow, escaped string) {
 	rel, err := url.PathUnescape(escaped)
-	if err != nil || !fluid.PicturePath(rel) {
+	// A member loads only a picture the tree names (RFC IH D15): the
+	// workspace is the owner's, not a member's to browse.
+	if err != nil || !fluid.PicturePath(rel) || !fluidMemberMayShow(e, rel) {
 		http.Error(w, "no such picture", http.StatusNotFound)
 		return
 	}
@@ -469,7 +471,7 @@ func fluidPicture(x *exposureHandler, w http.ResponseWriter, r *http.Request, ro
 
 // fluidPost takes the person's event or bound input from the surface's
 // page, checks it against the tree, and publishes it as theirs.
-func (s *Server) fluidPost(w http.ResponseWriter, r *http.Request, e store.WorkspaceExposure, row store.WorkspaceRow, p auth.Principal, rest string) {
+func (s *Server) fluidPost(x *exposureHandler, w http.ResponseWriter, r *http.Request, e store.WorkspaceExposure, row store.WorkspaceRow, p auth.Principal, rest string) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
 		fluidAnswer(w, http.StatusMethodNotAllowed, map[string]any{"error": "method_not_allowed"})
@@ -490,6 +492,11 @@ func (s *Server) fluidPost(w http.ResponseWriter, r *http.Request, e store.Works
 		fluidAnswer(w, http.StatusRequestEntityTooLarge, map[string]any{"error": "too_large"})
 		return
 	}
+	// RFC IH §6.3: the one gate a viewer's post is refused at, before
+	// anything below reads the tree, publishes or writes.
+	if !fluidPostGate(w, e, rest, raw) {
+		return
+	}
 	tree, err := fluid.ParseTree([]byte(*e.FluidTree))
 	if err != nil {
 		slog.WarnContext(r.Context(), "fluid surface: the stored tree is unreadable", "exposure_id", e.ID, "err", err)
@@ -500,6 +507,12 @@ func (s *Server) fluidPost(w http.ResponseWriter, r *http.Request, e store.Works
 		s.fluidErrorPost(w, r, e, row, tree, raw)
 		return
 	}
+	person, err := fluidPersonOf(r.Context(), x.x, e, p)
+	if err != nil {
+		slog.WarnContext(r.Context(), "fluid surface: cannot read whether the surface is shared", "exposure_id", e.ID, "err", err)
+		fluidAnswer(w, http.StatusServiceUnavailable, map[string]any{"error": "unavailable"})
+		return
+	}
 	var channel string
 	var body []byte
 	switch rest {
@@ -507,8 +520,17 @@ func (s *Server) fluidPost(w http.ResponseWriter, r *http.Request, e store.Works
 		channel, body, err = fluidEventMessage(tree, e.FluidData, raw)
 	case fluidComponentEventPath:
 		channel, body, err = fluidComponentMessage(tree, raw)
-	default:
+	case fluidStatePath:
+		if e.IsMember() {
+			// A member's state is their own (RFC IH §6.5): merged into
+			// and kept on their own channel, never the owner's.
+			channel, body, err = fluidStateMessage(tree, raw, s.fluidMemberStoredState(r.Context(), row, e.ID, p.Subject))
+			break
+		}
 		channel, body, err = fluidStateMessage(tree, raw, s.fluidStoredState(r.Context(), row, p.Subject))
+	default:
+		fluidAnswer(w, http.StatusNotFound, map[string]any{"error": "not_found"})
+		return
 	}
 	switch {
 	case errors.Is(err, fluid.ErrNoNode):
@@ -524,7 +546,11 @@ func (s *Server) fluidPost(w http.ResponseWriter, r *http.Request, e store.Works
 	if rest == fluidComponentEventPath {
 		// A component's event: published as the component's, never the
 		// person's, and it prepares no reaction (RFC HM Amendment 3).
-		fluidPublishAnswer(w, h.PublishComponent(ctx, row, channel, body, p.Subject))
+		fluidPublishAnswer(w, h.PublishComponentAs(ctx, row, channel, body, person))
+		return
+	}
+	if rest == fluidStatePath && e.IsMember() {
+		fluidPublishAnswer(w, h.PublishMemberState(ctx, row, e.ID, body, person))
 		return
 	}
 	var re *fluidReaction
@@ -539,6 +565,13 @@ func (s *Server) fluidPost(w http.ResponseWriter, r *http.Request, e store.Works
 		}
 	}
 	var beforeWrite func(context.Context)
+	if sw != nil && e.IsMember() {
+		// A member's theme pick never changes the design everyone sees
+		// (RFC IH D6). P1 stores none of it: the event is published as
+		// theirs and the answer says skipped, so their page goes back to
+		// the stored design; their own pick is P2's.
+		sw.designs = nil
+	}
 	if sw != nil {
 		// As a reaction's: the theme and the event's write go together.
 		var cancel context.CancelFunc
@@ -556,7 +589,7 @@ func (s *Server) fluidPost(w http.ResponseWriter, r *http.Request, e store.Works
 		defer cancel()
 		beforeWrite = re.apply
 	}
-	a := h.PublishPersonAfter(ctx, row, channel, body, p.Subject, beforeWrite)
+	a := h.PublishPersonAs(ctx, row, channel, body, person, beforeWrite)
 	if re != nil {
 		if re.applied && a.Status != http.StatusAccepted {
 			// The tree moved and the event was not written (the store

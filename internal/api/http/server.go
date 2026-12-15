@@ -3804,6 +3804,11 @@ func (s *Server) exposureRoutes(mux *http.ServeMux) *http.ServeMux {
 	// A page's frame capability (RFC HI §1). Beside the ticket, not under
 	// exposures/{id}/, for the reason the lease is.
 	mux.Handle("POST /v1/workspaces/exposure-frames/{id}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleExposureFrame))))
+	// A surface's members (RFC IH §6.2). Beside the frame, not under
+	// exposures/{id}/, for the reason the lease is.
+	mux.Handle("GET /v1/workspaces/exposure-members/{id}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleExposureMembers))))
+	mux.Handle("PUT /v1/workspaces/exposure-members/{id}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleExposureMembersPut))))
+	mux.Handle("DELETE /v1/workspaces/exposure-members/{id}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleExposureMembersDelete))))
 	// RFC HM Amendment 3: a FluidUI custom component's host document. The
 	// same static page for every surface, holding nothing of any of them,
 	// and served without a credential on purpose: a component's frame must

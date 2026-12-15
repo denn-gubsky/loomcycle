@@ -327,7 +327,7 @@ func (s *Server) handleExposureFrame(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("id")
-	e, _, err := s.exposures.x.OpenExposure(r.Context(), p.TenantID, p.Subject, id)
+	e, _, err := s.exposures.x.OpenExposureAs(r.Context(), p.TenantID, p.Subject, id)
 	if err != nil {
 		if errors.Is(err, lifecycle.ErrExposureNotFound) {
 			exposureNotFound(w)
@@ -377,7 +377,7 @@ func (s *Server) handleExposureFrame(w http.ResponseWriter, r *http.Request) {
 	// page's live lease's end. A renewed lease carries it further.
 	writeJSON(w, http.StatusOK, map[string]string{
 		"frame_path": exposurePrefix + id + "/" + exposureFrameSegment + "/" + frameCap + "/",
-		"expires_at": exposureFrameEnd(c, e.LeaseExpiresAt, maxLease, now).UTC().Format(time.RFC3339Nano),
+		"expires_at": exposureFrameEnd(c, e.LatestLease(), maxLease, now).UTC().Format(time.RFC3339Nano),
 	})
 }
 
@@ -391,7 +391,7 @@ type frameAdmission struct {
 
 // validFor reports whether the capability is valid now on page e.
 func (f frameAdmission) validFor(e store.WorkspaceExposure, now time.Time) bool {
-	return now.Before(exposureFrameEnd(f.claims, e.LeaseExpiresAt, f.maxLease(), now))
+	return now.Before(exposureFrameEnd(f.claims, e.LatestLease(), f.maxLease(), now))
 }
 
 // needsLease reports whether the capability is past its own ten minutes, so

@@ -24,6 +24,11 @@ import (
 // bookkeeping (internal/workspace/lifecycle.Manager).
 type workspaceExposures interface {
 	OpenExposure(ctx context.Context, tenantID, userID, id string) (store.WorkspaceExposure, store.WorkspaceRow, error)
+	// OpenExposureAs also admits a member of a shared surface (RFC IH
+	// §6.3), its role in MemberRole: only paths that enforce the role call
+	// it (the surface's own routes, the frame mint, its stream).
+	OpenExposureAs(ctx context.Context, tenantID, userID, id string) (store.WorkspaceExposure, store.WorkspaceRow, error)
+	surfaceSharing
 	DialExposure(ctx context.Context, r store.WorkspaceRow, port int) (io.ReadWriteCloser, error)
 	// The page's state on request (RFC HI §4).
 	ExposureState(ctx context.Context, tenantID, userID, id string) (store.WorkspaceExposure, error)
@@ -191,7 +196,13 @@ func exposureFrameExpired(w http.ResponseWriter) {
 // serve opens page id for p and serves the request, by its bearer or, with
 // frame set, by the frame capability frameCap.
 func (h *exposureHandler) serve(w http.ResponseWriter, r *http.Request, p auth.Principal, id, frameCap string, frame *frameAdmission) {
-	e, row, err := h.x.OpenExposure(r.Context(), p.TenantID, p.Subject, id)
+	e, row, err := h.x.OpenExposureAs(r.Context(), p.TenantID, p.Subject, id)
+	if err == nil && e.IsMember() && (h.fluid == nil || e.FluidTree == nil) {
+		// A member is let into a surface only, and only through the
+		// surface's own handler, which enforces the role (RFC IH §6.3):
+		// nothing of it ever reaches the workspace's programs.
+		err = lifecycle.ErrExposureNotFound
+	}
 	switch {
 	case errors.Is(err, lifecycle.ErrExposureNotFound):
 		exposureNotFound(w)
