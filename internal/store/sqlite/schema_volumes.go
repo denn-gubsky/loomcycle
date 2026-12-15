@@ -203,10 +203,29 @@ func volumesSection() schemaPlan {
 			fluid_feeds      TEXT,
 			feed_lease_holder     TEXT,
 			feed_lease_expires_at INTEGER,
-			fluid_design     TEXT
+			fluid_design     TEXT,
+			viewer_lease_expires_at INTEGER,
+			shared                  INTEGER NOT NULL DEFAULT 0,
+			shared_with_feeds       INTEGER NOT NULL DEFAULT 0
 		)`,
 		`CREATE INDEX IF NOT EXISTS workspace_exposures_by_workspace ON workspace_exposures (tenant_id, workspace_id)`,
 		`CREATE INDEX IF NOT EXISTS workspace_exposures_by_last_used ON workspace_exposures (last_used_at)`,
+		// RFC IH P1: a FluidUI surface's members, users and groups of its
+		// tenant, each with a role. Deleted with the surface's close.
+		// Mirrors postgres migration 0172.
+		`CREATE TABLE IF NOT EXISTS workspace_exposure_members (
+			tenant_id       TEXT NOT NULL DEFAULT '',
+			exposure_id     TEXT NOT NULL,
+			kind            TEXT NOT NULL,
+			member_id       TEXT NOT NULL,
+			role            TEXT NOT NULL,
+			granted_by_kind TEXT NOT NULL DEFAULT '',
+			granted_by      TEXT NOT NULL DEFAULT '',
+			created_at      INTEGER NOT NULL,
+			expires_at      INTEGER,
+			PRIMARY KEY (tenant_id, exposure_id, kind, member_id)
+		)`,
+		`CREATE INDEX IF NOT EXISTS workspace_exposure_members_by_member ON workspace_exposure_members (tenant_id, kind, member_id)`,
 		// RFC L OSS multi-tenant authorization — bearer tokens bound to
 		// an authoritative principal (tenant_id + subject + allowed_scopes).
 		// NOT versioned/forkable: no version, no active pointer, no parent.

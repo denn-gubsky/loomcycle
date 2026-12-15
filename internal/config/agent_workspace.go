@@ -27,7 +27,8 @@ import (
 //
 // Only the keys built so far exist (P1's, P8's share, P4's egress, P9's
 // expose, P6's templates, P12's durable, P13's roots, RFC HH's toolchains,
-// RFC HL's link, RFC HM's surface and RFC HR's feed_tools). A key a later phase adds is refused as unknown, in yaml and
+// RFC HL's link, RFC HM's surface, RFC HR's feed_tools and RFC IH's
+// surface_share). A key a later phase adds is refused as unknown, in yaml and
 // in JSON, so no stored grant can name something that does nothing yet.
 type AgentWorkspace struct {
 	// Ops is a subset of read, write and exec.
@@ -70,6 +71,12 @@ type AgentWorkspace struct {
 	// and exposes a page, so it needs link and expose too, and
 	// workspace.surface on.
 	Surface bool `json:"surface,omitempty" yaml:"surface,omitempty"`
+	// SurfaceShare lets the agent add members to a surface it opened, and
+	// remove them (RFC IH §6.2): users and groups of its own tenant, who
+	// each open the page with their own credential, as viewers or
+	// participants. It needs workspace.surface.sharing on. A sub-agent
+	// holds it only when its parent does. Authority, not content.
+	SurfaceShare bool `json:"surface_share,omitempty" yaml:"surface_share,omitempty"`
 	// Egress names the routes (workspace.egress.routes, or a tenant's) a
 	// workspace this agent opens may reach the network through (RFC GW
 	// §6.3). A sub-agent holds only the names both it and its parent list.

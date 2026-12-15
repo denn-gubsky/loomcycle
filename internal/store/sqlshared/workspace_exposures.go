@@ -15,7 +15,7 @@ import (
 
 const (
 	exposureInsertCols = "id, tenant_id, user_id, workspace_id, port, title, kind, created_at, last_used_at, workspace_name, run_id, idle_timeout_s"
-	exposureCols       = exposureInsertCols + ", lease_expires_at, closed_at, closed_reason, fluid_tree, fluid_data, fluid_feeds, feed_lease_holder, feed_lease_expires_at, fluid_design"
+	exposureCols       = exposureInsertCols + ", lease_expires_at, closed_at, closed_reason, fluid_tree, fluid_data, fluid_feeds, feed_lease_holder, feed_lease_expires_at, fluid_design, viewer_lease_expires_at, shared, shared_with_feeds"
 	// exposureLive selects the rows that serve a page (RFC HI D6).
 	exposureLive = "closed_at IS NULL"
 )
@@ -23,13 +23,17 @@ const (
 func scanExposure(d Dialect, sc Row) (store.WorkspaceExposure, error) {
 	var e store.WorkspaceExposure
 	var idle sql.NullInt64
-	var lease, closed, feedLease time.Time
+	var lease, closed, feedLease, viewerLease time.Time
 	var feedHolder sql.NullString
 	if err := sc.Scan(&e.ID, &e.TenantID, &e.UserID, &e.WorkspaceID, &e.Port, &e.Title, &e.Kind,
 		d.TimeDest(&e.CreatedAt), d.TimeDest(&e.LastUsedAt), &e.WorkspaceName, &e.RunID, &idle,
 		&nullTimeDest{&lease}, &nullTimeDest{&closed}, &e.ClosedReason, &e.FluidTree, &e.FluidData,
-		&e.FluidFeeds, &feedHolder, &nullTimeDest{&feedLease}, &e.FluidDesign); err != nil {
+		&e.FluidFeeds, &feedHolder, &nullTimeDest{&feedLease}, &e.FluidDesign, &nullTimeDest{&viewerLease}, &e.Shared, &e.SharedWithFeeds); err != nil {
 		return store.WorkspaceExposure{}, err
+	}
+	if !viewerLease.IsZero() {
+		v := viewerLease.UTC()
+		e.ViewerLeaseExpiresAt = &v
 	}
 	e.CreatedAt, e.LastUsedAt = e.CreatedAt.UTC(), e.LastUsedAt.UTC()
 	if idle.Valid {
@@ -150,10 +154,20 @@ func WorkspaceExposureListByUser(ctx context.Context, q Querier, tenantID, userI
 // WorkspaceExposureClose marks a live row closed and drops its data model
 // (RFC HR, Privacy), its feeds and its feed lease in the same write. Only a
 // live row matches, so a second close keeps the first reason and reports
-// false.
-func WorkspaceExposureClose(ctx context.Context, q Querier, tenantID, id, reason string, at time.Time) (bool, error) {
-	n, err := q.Exec(ctx, `UPDATE workspace_exposures SET closed_at = ?, closed_reason = ?, fluid_data = NULL, fluid_feeds = NULL, feed_lease_holder = NULL, feed_lease_expires_at = NULL WHERE tenant_id = ? AND id = ? AND `+exposureLive,
-		q.Dialect().TimeArg(at.UTC()), reason, tenantID, id)
+// false. Its member entries go in the same transaction (RFC IH D1): a
+// closed surface lets no member in, and keeps no list of who was one.
+func WorkspaceExposureClose(ctx context.Context, db DB, tenantID, id, reason string, at time.Time) (bool, error) {
+	var n int64
+	err := db.InTx(ctx, func(tx Querier) error {
+		var err error
+		n, err = tx.Exec(ctx, `UPDATE workspace_exposures SET closed_at = ?, closed_reason = ?, fluid_data = NULL, fluid_feeds = NULL, feed_lease_holder = NULL, feed_lease_expires_at = NULL WHERE tenant_id = ? AND id = ? AND `+exposureLive,
+			tx.Dialect().TimeArg(at.UTC()), reason, tenantID, id)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `DELETE FROM workspace_exposure_members WHERE tenant_id = ? AND exposure_id = ?`, tenantID, id)
+		return err
+	})
 	if err != nil {
 		return false, fmt.Errorf("workspace exposure close: %w", err)
 	}
@@ -196,6 +210,12 @@ func WorkspaceExposureClearLease(ctx context.Context, q Querier, tenantID, id st
 }
 
 func WorkspaceExposurePurgeClosed(ctx context.Context, q Querier, before time.Time) (int64, error) {
+	// A closed page's entries went with its close; any a store kept go with
+	// the row.
+	if _, err := q.Exec(ctx, `DELETE FROM workspace_exposure_members WHERE exposure_id IN (SELECT id FROM workspace_exposures WHERE closed_at < ?)`,
+		q.Dialect().TimeArg(before.UTC())); err != nil {
+		return 0, fmt.Errorf("workspace exposure purge: %w", err)
+	}
 	n, err := q.Exec(ctx, `DELETE FROM workspace_exposures WHERE closed_at < ?`, q.Dialect().TimeArg(before.UTC()))
 	if err != nil {
 		return 0, fmt.Errorf("workspace exposure purge: %w", err)
@@ -281,12 +301,26 @@ func textIs(col string, from *string, args []any) (string, []any) {
 
 // WorkspaceExposureSetFeeds is a compare-and-set on the live row's
 // fluid_feeds, as WorkspaceExposureSetData is on fluid_data, and writes no
-// other column.
+// other column. Feeds on a shared surface need its share's opt-in (RFC IH
+// D11): the condition is on the row the member write marks, in the same
+// statement, so the two writes are serialised on the row and neither side
+// can slip past the other.
 func WorkspaceExposureSetFeeds(ctx context.Context, q Querier, tenantID, id string, from, to *string) (bool, error) {
 	cond, args := textIs("fluid_feeds", from, []any{to, tenantID, id})
+	if to != nil {
+		cond += ` AND (NOT shared OR shared_with_feeds)`
+	}
 	n, err := q.Exec(ctx, `UPDATE workspace_exposures SET fluid_feeds = ? WHERE tenant_id = ? AND id = ? AND `+exposureLive+` AND `+cond, args...)
 	if err != nil {
 		return false, fmt.Errorf("workspace exposure set feeds: %w", err)
+	}
+	if n == 0 && to != nil {
+		var shared, withFeeds bool
+		err := q.QueryRow(ctx, `SELECT shared, shared_with_feeds FROM workspace_exposures WHERE tenant_id = ? AND id = ? AND `+exposureLive,
+			tenantID, id).Scan(&shared, &withFeeds)
+		if err == nil && shared && !withFeeds {
+			return false, &store.ErrFeedsShared{ID: id}
+		}
 	}
 	return n > 0, nil
 }

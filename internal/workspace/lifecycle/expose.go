@@ -189,8 +189,22 @@ func (m *Manager) Exposures(ctx context.Context, o Owner, name string) ([]store.
 // ErrExposureNotFound, the answer for an unknown id, so an id cannot be
 // probed. There is no admin exemption: a page is model-written active
 // content shown to one user. A store fault is returned as it is (the route
-// fails closed on it).
+// fails closed on it). A member of a shared surface is refused here as any
+// other caller is: only OpenExposureAs admits one.
 func (m *Manager) OpenExposure(ctx context.Context, tenantID, userID, id string) (store.WorkspaceExposure, store.WorkspaceRow, error) {
+	e, r, err := m.OpenExposureAs(ctx, tenantID, userID, id)
+	if err == nil && e.IsMember() {
+		return store.WorkspaceExposure{}, store.WorkspaceRow{}, ErrExposureNotFound
+	}
+	return e, r, err
+}
+
+// OpenExposureAs is OpenExposure that also admits a member of a shared
+// surface (RFC IH §6.3), with their role in the returned row's MemberRole.
+// Its caller takes on enforcing that role: a viewer may read the page and
+// post nothing but their own host context. Only the paths that do call it,
+// so a path that never learned of roles stays the owner's alone.
+func (m *Manager) OpenExposureAs(ctx context.Context, tenantID, userID, id string) (store.WorkspaceExposure, store.WorkspaceRow, error) {
 	e, r, err := m.liveExposure(ctx, tenantID, userID, id)
 	if err != nil {
 		return store.WorkspaceExposure{}, store.WorkspaceRow{}, err
@@ -230,9 +244,22 @@ func (m *Manager) liveExposure(ctx context.Context, tenantID, userID, id string)
 	// The queries ask for the tenant already; this keeps a store that ever
 	// got it wrong from widening who may open a page.
 	// A closed row is kept (RFC HI D6) and answers as a missing one.
-	if !e.Live() || e.TenantID != tenantID || r.TenantID != tenantID || r.UserID != userID || e.UserID != userID ||
+	if !e.Live() || e.TenantID != tenantID || r.TenantID != tenantID || r.UserID != e.UserID ||
 		r.OwnerKind != store.WorkspaceOwnerRun || r.State != store.WorkspaceReady {
 		return none()
+	}
+	if e.UserID != userID {
+		// Not the page's own user: a member of a shared surface (RFC IH
+		// §6.3), or no one. Every other check above holds for a member as
+		// for the owner.
+		role, err := m.memberRole(ctx, e, userID)
+		if err != nil {
+			return store.WorkspaceExposure{}, store.WorkspaceRow{}, err
+		}
+		if role == "" {
+			return none()
+		}
+		e.MemberRole = role
 	}
 	now := m.now().UTC()
 	if now.After(m.ExposureDeadline(e)) {
@@ -282,6 +309,7 @@ func (m *Manager) SweepExposures(ctx context.Context) (int, error) {
 	if _, err := m.store.WorkspaceExposurePurgeClosed(ctx, now.Add(-closedExposureKeep)); err != nil {
 		m.log.Warn("cannot purge closed exposures", "err", err)
 	}
+	m.sweepExpiredMembers(ctx)
 	return n, nil
 }
 
@@ -295,17 +323,19 @@ func (m *Manager) ExposureIdleTimeout(e store.WorkspaceExposure) time.Duration {
 }
 
 // ExposureDeadline is when live page e closes idle: its last use plus its
-// idle timeout, or its lease's end when that is later (RFC HI §4).
+// idle timeout, or its lease's end when that is later (RFC HI §4): its
+// viewers' lease counts too (RFC IH D14).
 func (m *Manager) ExposureDeadline(e store.WorkspaceExposure) time.Time {
 	at := e.LastUsedAt.Add(m.ExposureIdleTimeout(e))
-	if e.LeaseExpiresAt != nil && e.LeaseExpiresAt.After(at) {
-		at = *e.LeaseExpiresAt
+	if l := e.LatestLease(); l != nil && l.After(at) {
+		at = *l
 	}
 	return at
 }
 
 // ExposureState is the state of page id for its own user (RFC HI §4): the
-// row, live or closed. Every case the route refuses as unknown (another
+// row, live or closed; for a member of a shared surface (RFC IH §6.3) the
+// live row only, with MemberRole set. Every case the route refuses as unknown (another
 // user's or tenant's, an unknown id, workspace.expose off) is
 // ErrExposureNotFound. A live page past its idle deadline is closed now, as
 // the route would close it, so the answer never reads live past it, except
@@ -323,9 +353,31 @@ func (m *Manager) ExposureState(ctx context.Context, tenantID, userID, id string
 	if err != nil {
 		return store.WorkspaceExposure{}, err
 	}
-	if e.TenantID != tenantID || e.UserID != userID {
+	if e.TenantID != tenantID {
 		return store.WorkspaceExposure{}, ErrExposureNotFound
 	}
+	role := ""
+	if e.UserID != userID {
+		// A member reads a live shared surface's state (RFC IH §6.3); a
+		// closed one's entries went with its close, so it reads as unknown.
+		if !e.Live() {
+			return store.WorkspaceExposure{}, ErrExposureNotFound
+		}
+		if role, err = m.memberRole(ctx, e, userID); err != nil {
+			return store.WorkspaceExposure{}, err
+		}
+		if role == "" {
+			return store.WorkspaceExposure{}, ErrExposureNotFound
+		}
+	}
+	e, err = m.exposureStateOf(ctx, tenantID, id, e)
+	e.MemberRole = role
+	return e, err
+}
+
+// exposureStateOf is ExposureState's answer for an admitted caller: e,
+// closed first when past its idle deadline.
+func (m *Manager) exposureStateOf(ctx context.Context, tenantID, id string, e store.WorkspaceExposure) (store.WorkspaceExposure, error) {
 	now := m.now().UTC()
 	if e.Live() && now.After(m.ExposureDeadline(e)) {
 		ok, err := m.closeExposure(ctx, tenantID, e, SurfaceIdle, now)

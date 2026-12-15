@@ -70,10 +70,43 @@ type WorkspaceExposure struct {
 	// draws its own look. The fluid package reads and writes it; the store
 	// keeps it as text.
 	FluidDesign *string
+	// ViewerLeaseExpiresAt is the end of the latest lease a viewer of a
+	// shared surface took (RFC IH D14): it keeps the page from going idle,
+	// as LeaseExpiresAt does, but holds no parked run. nil is none.
+	ViewerLeaseExpiresAt *time.Time
+	// Shared is set by the first member write and cleared when a delete
+	// leaves no entry (RFC IH); SharedWithFeeds records that a share opted
+	// in to showing the surface's feeds to its members (D11). While Shared
+	// and not SharedWithFeeds, WorkspaceExposureSetFeeds stores no feeds
+	// (*ErrFeedsShared): each side of the rule is checked on this row.
+	Shared, SharedWithFeeds bool
+
+	// MemberRole is not stored. It is how the caller a read opened the page
+	// for reaches it (RFC IH §6.3): "" for the page's own user, else the
+	// member's role (WorkspaceRoleViewer or WorkspaceRoleParticipant). Set
+	// only by the lifecycle's admission, never by the store.
+	MemberRole string
 }
 
 // Live reports whether the page has not closed.
 func (e WorkspaceExposure) Live() bool { return e.ClosedAt == nil }
+
+// IsMember reports whether the read that returned e opened it for a member
+// of the surface rather than its own user.
+func (e WorkspaceExposure) IsMember() bool { return e.MemberRole != "" }
+
+// LatestLease is the later of the page's lease and its viewers' lease (RFC
+// IH D14): what keeps the page from going idle, and a frame valid past its
+// own ten minutes. nil when neither is set.
+func (e WorkspaceExposure) LatestLease() *time.Time {
+	switch {
+	case e.ViewerLeaseExpiresAt == nil:
+		return e.LeaseExpiresAt
+	case e.LeaseExpiresAt == nil || e.ViewerLeaseExpiresAt.After(*e.LeaseExpiresAt):
+		return e.ViewerLeaseExpiresAt
+	}
+	return e.LeaseExpiresAt
+}
 
 // The kinds of an exposure (RFC GW D24).
 const (
@@ -155,7 +188,8 @@ type WorkspaceExposureStore interface {
 	// a losing writer re-reads rather than overwriting the winner. It
 	// writes no other column. It reports whether it wrote; false when the
 	// feeds are no longer from, or the tenant has no live exposure of this
-	// id. to nil clears the feeds.
+	// id. to nil clears the feeds. A non-nil to on a Shared row whose share
+	// did not opt in to feeds is refused with *ErrFeedsShared (RFC IH D11).
 	WorkspaceExposureSetFeeds(ctx context.Context, tenantID, id string, from, to *string) (bool, error)
 	// WorkspaceExposureSetDesign replaces the live exposure's FluidUI design
 	// (RFC HM Amendment 4) by compare-and-set, as WorkspaceExposureSetData

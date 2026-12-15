@@ -362,6 +362,8 @@ export const agentDefRegistry: DefRegistry = {
           hint: "Lets it declare channels on a workspace it opens, through which the workspace's applications message it; needs workspace.link on." },
         { key: "surface", label: "Surface", group: "capabilities", type: "bool",
           hint: "Lets it open a FluidUI surface: a page the runtime draws from the agent's UI tree, whose events reach it; needs open, link and expose too, and workspace.surface on." },
+        { key: "surface_share", label: "Share surfaces", group: "capabilities", type: "bool",
+          hint: "Lets it add users and groups of its tenant to a surface it opened, as viewers or participants, and remove them; each opens the page with their own sign-in. Needs surface too, and workspace.surface.sharing on." },
         { key: "egress", label: "Egress routes", group: "capabilities", type: "string-list", placeholder: "pypi",
           hint: "The egress routes a workspace it opens may reach the network through, e.g. pypi, pypi-files." },
         { key: "engine", label: "Engine", group: "capabilities", type: "enum", options: ["host", "container"],

@@ -48,10 +48,17 @@ func (m *Manager) LeaseExposure(ctx context.Context, tenantID, userID, id string
 	if max := m.expose.MaxLease; ttl < time.Second || ttl > max {
 		return time.Time{}, fmt.Errorf("%w: ttl_s must be from 1 to %d (workspace.expose.max_lease_s)", ErrLeaseTTL, int(max/time.Second))
 	}
-	if _, _, err := m.liveExposure(ctx, tenantID, userID, id); err != nil {
+	e, _, err := m.liveExposure(ctx, tenantID, userID, id)
+	if err != nil {
 		return time.Time{}, err
 	}
-	end, err := m.store.WorkspaceExposureExtendLease(ctx, tenantID, id, m.now().UTC().Add(ttl))
+	extend := m.store.WorkspaceExposureExtendLease
+	if e.MemberRole == store.WorkspaceRoleViewer {
+		// A viewer's lease keeps the page from going idle and holds no
+		// parked run (RFC IH D14); a participant's holds it, as the owner's.
+		extend = m.store.WorkspaceExposureExtendViewerLease
+	}
+	end, err := extend(ctx, tenantID, id, m.now().UTC().Add(ttl))
 	var nf *store.ErrNotFound
 	if errors.As(err, &nf) {
 		// Closed between the decision and the write.
@@ -67,8 +74,15 @@ func (m *Manager) ReleaseExposureLease(ctx context.Context, tenantID, userID, id
 	if err := m.leasesOn(); err != nil {
 		return err
 	}
-	if _, _, err := m.liveExposure(ctx, tenantID, userID, id); err != nil {
+	e, _, err := m.liveExposure(ctx, tenantID, userID, id)
+	if err != nil {
 		return err
+	}
+	if e.IsMember() {
+		// The lease is everyone's latest expiry, not one per person: a
+		// member's release would end the owner's too. It lapses instead
+		// (RFC IH §6.11).
+		return nil
 	}
 	ok, err := m.store.WorkspaceExposureClearLease(ctx, tenantID, id)
 	if err != nil {

@@ -1091,6 +1091,10 @@ export interface ChannelEventInfo {
    *  person's action), `subject` anywhere else (an agent's publish carries
    *  its user's id). */
   publisher_kind?: "app" | "runtime" | "person" | "component" | "subject";
+  /** A listener's delivery from a shared FluidUI surface (RFC IH): the
+   *  person's role when the runtime published their message. Absent on an
+   *  owner-only surface's messages and anywhere else. */
+  publisher_role?: "owner" | "participant";
   /** A listener's delivery: the message's whole JSON when it is at most
    *  16 KiB. The publisher's content, untrusted: render it as text. */
   payload?: unknown;

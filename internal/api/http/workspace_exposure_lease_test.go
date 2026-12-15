@@ -249,7 +249,7 @@ func TestExposureLease_ALeasedPageKeepsItsParkedRun(t *testing.T) {
 	t.Cleanup(app.Close)
 	f.mgr.SetExpose(lifecycle.ExposeLimits{Enabled: true, MaxLease: 8 * time.Hour})
 	f.srv.SetWorkspaceExposures(leaseRunExposures{Manager: f.mgr, app: app}, config.WorkspaceExposeConfig{MaxConnections: 8,
-		RequestsPerSecond: 100, BytesPerSecond: 1 << 30, MaxMessageBytes: 1 << 20, IdleTimeoutS: 900, SocketLifetimeS: 3600})
+		RequestsPerSecond: 100, BytesPerSecond: 1 << 30, MaxMessageBytes: 1 << 20, IdleTimeoutS: 900, SocketLifetimeS: 3600}, 0)
 	const idle = 300 * time.Millisecond
 	f.srv.cfg().Env.InteractiveIdleTimeout = idle
 
@@ -329,7 +329,7 @@ func TestExposureLease_ALeasedPageKeepsARestoredParkedRun(t *testing.T) {
 	m := lifecycle.New(nil, srv.store, lifecycle.Limits{}, nil)
 	m.SetExpose(lifecycle.ExposeLimits{Enabled: true, MaxLease: 8 * time.Hour})
 	srv.SetWorkspaceExposures(m, config.WorkspaceExposeConfig{MaxConnections: 8, RequestsPerSecond: 100, BytesPerSecond: 1 << 30,
-		MaxMessageBytes: 1 << 20, IdleTimeoutS: 900, SocketLifetimeS: 3600})
+		MaxMessageBytes: 1 << 20, IdleTimeoutS: 900, SocketLifetimeS: 3600}, 0)
 	if _, err := srv.store.WorkspaceCreate(ctx, store.WorkspaceRow{ID: "ws_r", TenantID: run.TenantID, UserID: "alice", Name: "web",
 		WorkerID: "wk1", Engine: "host", OwnerRunID: run.ID, RootRunID: run.ID, State: store.WorkspaceReady}); err != nil {
 		t.Fatal(err)

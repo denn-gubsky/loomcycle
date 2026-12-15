@@ -5821,7 +5821,7 @@ func (s *Store) channelRead(ctx context.Context, key store.ChannelCursorKey, fro
 		query string
 	)
 	if fromOldest {
-		query = `SELECT id, payload, published_at, expires_at, visible_at, published_by_user_id, tenant_id
+		query = `SELECT id, payload, published_at, expires_at, visible_at, published_by_user_id, tenant_id, COALESCE(origin, '')
 			 FROM channel_messages
 			 WHERE tenant_id IN (?, ?) AND channel = ? AND scope = ? AND scope_id = ?
 			   AND visible_at <= ?
@@ -5841,7 +5841,7 @@ func (s *Store) channelRead(ctx context.Context, key store.ChannelCursorKey, fro
 			args = append(args, own)
 		}
 		args = append(args, cursorVisibleAt.UnixNano(), cursorVisibleAt.UnixNano(), cursorMsgID, limit)
-		query = `SELECT id, payload, published_at, expires_at, visible_at, published_by_user_id, tenant_id
+		query = `SELECT id, payload, published_at, expires_at, visible_at, published_by_user_id, tenant_id, COALESCE(origin, '')
 			 FROM channel_messages
 			 WHERE tenant_id IN (?, ?) AND channel = ? AND scope = ? AND scope_id = ?
 			   AND visible_at <= ?
@@ -5868,14 +5868,16 @@ func (s *Store) channelRead(ctx context.Context, key store.ChannelCursorKey, fro
 			visibleAt         int64
 			publishedByUserID sql.NullString
 			msgTenant         string
+			msgOrigin         string
 		)
-		if err := rows.Scan(&id, &payload, &publishedAt, &expiresAt, &visibleAt, &publishedByUserID, &msgTenant); err != nil {
+		if err := rows.Scan(&id, &payload, &publishedAt, &expiresAt, &visibleAt, &publishedByUserID, &msgTenant, &msgOrigin); err != nil {
 			return nil, "", err
 		}
 		msg := store.ChannelMessage{
 			ID:          id,
 			Channel:     channel,
 			TenantID:    msgTenant,
+			Origin:      msgOrigin,
 			Scope:       scope,
 			ScopeID:     scopeID,
 			Payload:     json.RawMessage(payload),

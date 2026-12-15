@@ -59,6 +59,8 @@ type exposureFixture struct {
 	// reads.
 	files     map[string][]byte
 	fileReads []string
+	// stateAs is the user each ExposureState call asked as, in order.
+	stateAs []string
 	// tileFetch, when set, fetches a map's tiles in place of the tile
 	// route (RFC HR P7).
 	tileFetch func(tenantID, workspaceID, route, path string) ([]byte, string, error)
@@ -93,6 +95,13 @@ func (x testExposures) DialExposure(ctx context.Context, _ store.WorkspaceRow, _
 	}
 	var d net.Dialer
 	return d.DialContext(ctx, "tcp", x.f.app.Listener.Addr().String())
+}
+
+func (x testExposures) ExposureState(ctx context.Context, tenantID, userID, id string) (store.WorkspaceExposure, error) {
+	x.f.mu.Lock()
+	x.f.stateAs = append(x.f.stateAs, userID)
+	x.f.mu.Unlock()
+	return x.Manager.ExposureState(ctx, tenantID, userID, id)
 }
 
 func newExposureFixture(t *testing.T) *exposureFixture {

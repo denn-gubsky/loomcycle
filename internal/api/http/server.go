@@ -1349,9 +1349,11 @@ type workspaceReleaser interface {
 }
 
 // SetWorkspaceExposures serves the workspaces' exposed ports (RFC GW §5.3)
-// with workspace.expose's bounds (resolved). Boot wiring only.
-func (s *Server) SetWorkspaceExposures(x workspaceExposures, c config.WorkspaceExposeConfig) {
-	s.exposures = newExposureHandler(x, exposeRouteLimits{MaxConnections: c.MaxConnections,
+// with workspace.expose's bounds (resolved), and each shared surface
+// member's bound on open requests (workspace.surface.sharing.
+// max_connections_per_member; 0 is its default). Boot wiring only.
+func (s *Server) SetWorkspaceExposures(x workspaceExposures, c config.WorkspaceExposeConfig, memberConns int) {
+	s.exposures = newExposureHandler(x, exposeRouteLimits{MaxConnections: c.MaxConnections, MemberConnections: memberConns,
 		RequestsPerSecond: c.RequestsPerSecond, BytesPerSecond: c.BytesPerSecond, MaxMessageBytes: c.MaxMessageBytes,
 		SocketIdle: time.Duration(c.IdleTimeoutS) * time.Second, SocketLifetime: time.Duration(c.SocketLifetimeS) * time.Second})
 	// A page's socket re-checks its credential as the document feed does.
@@ -3828,6 +3830,11 @@ func (s *Server) exposureRoutes(mux *http.ServeMux) *http.ServeMux {
 	// A page's frame capability (RFC HI §1). Beside the ticket, not under
 	// exposures/{id}/, for the reason the lease is.
 	mux.Handle("POST /v1/workspaces/exposure-frames/{id}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleExposureFrame))))
+	// A surface's members (RFC IH §6.2). Beside the frame, not under
+	// exposures/{id}/, for the reason the lease is.
+	mux.Handle("GET /v1/workspaces/exposure-members/{id}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleExposureMembers))))
+	mux.Handle("PUT /v1/workspaces/exposure-members/{id}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleExposureMembersPut))))
+	mux.Handle("DELETE /v1/workspaces/exposure-members/{id}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleExposureMembersDelete))))
 	// RFC HM Amendment 3: a FluidUI custom component's host document. The
 	// same static page for every surface, holding nothing of any of them,
 	// and served without a credential on purpose: a component's frame must
