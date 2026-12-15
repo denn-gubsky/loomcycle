@@ -482,7 +482,7 @@ paths:
             schema: { $ref: "#/components/schemas/DocumentToolInput" }
       responses:
         "200":
-          description: The tool's JSON result (op-dependent).
+          description: "The tool's JSON result (op-dependent). op=cluster answers a DocumentClusterResult."
           content:
             application/json:
               schema: { type: object, additionalProperties: true }
@@ -4450,7 +4450,7 @@ components:
         under_path: { type: string }
         under_paths: { type: array, items: { type: string } }
         path_map: { type: object, additionalProperties: { type: string }, description: "copy_documents / move_documents: Path prefixes to rewrite, from → to; the longest wins." }
-        dry_run: { type: boolean, description: "copy_documents / move_documents: true (the default) reports without writing." }
+        dry_run: { type: boolean, description: "copy_documents / move_documents: true (the default) reports without writing. cluster: true answers the clusters and writes no draft; false (the default) also writes the draft." }
         dangling: { type: string, enum: [refuse, drop], description: "move_documents: relations leaving the set refuse the move (refuse, the default) or are deleted with the source (drop)." }
         expect_count: { type: integer, description: "move_documents: required with dry_run false — the dry run's counts.documents." }
         basis: { type: array, items: { type: string, enum: [sha256, title] }, description: "find_duplicates: how documents match — sha256 (the same text) and/or title (the same title once copy markers are stripped). Omitted = both." }
@@ -4474,6 +4474,140 @@ components:
         to: { type: integer, format: int64, description: "measure: only periods starting before this instant (unix nanos, exclusive)." }
         shown_at: { type: integer, format: int64, description: "measure: read the series as stored at this moment (unix nanos). Default: the latest." }
         compare: { type: object, properties: { from: { type: integer, format: int64 }, to: { type: integer, format: int64 } }, description: "measure share: the baseline range; returns the concepts ordered by the capped log-ratio of their share against it." }
+        lens: { type: string, description: "cluster (required): the lens of the tenant ontology's Lenses section the documents are compared in. A lens that cannot be used is refused lens_unavailable and nothing is clustered." }
+        levels: { type: integer, minimum: 1, maximum: 3, description: "cluster: how deep the tree goes (default 1)." }
+        k: { type: array, items: { type: integer }, description: "cluster: the number of clusters per level (k[0] for level 1); 0 or a missing entry chooses it by silhouette." }
+        min_size: { type: integer, description: "cluster: the smallest cluster kept (default 10, at least 3); smaller or unstable ones go to their parent's loose bucket." }
+        runs: { type: integer, minimum: 3, maximum: 10, description: "cluster: the clusterings that judge a cluster's stability (default 5)." }
+        projects: { type: array, items: { type: string }, description: "cluster: only documents of these classes (and their subclasses); also chooses the schemes the clusters are compared with." }
+        compare_drafts: { type: array, items: { type: string }, maxItems: 10, description: "cluster: earlier drafts (their paths under /taxonomies/.drafts) whose level-1 clusters this clustering is compared with by the adjusted Rand index." }
+        seed: { type: integer, format: int64, minimum: 0, description: "cluster: seeds every random draw (default 1); the same seed on the same corpus gives the same tree." }
+        name: { type: string, description: "Op-dependent (the Document tool's schema lists each use). cluster: the draft's name, a Path segment not starting with a dot (default <lens>-<UTC yyyymmdd-hhmmss>); a name taken is refused draft_exists." }
+    # DocumentClusterResult is Document op=cluster's answer (RFC HU P5), the
+    # JSON of builtin.ClusterReport (internal/tools/builtin/document_cluster.go).
+    DocumentClusterResult:
+      type: object
+      required: [lens, vectors, dry_run, inputs, corpus, clustered, routed, skipped, clusters, loose]
+      properties:
+        lens: { type: string }
+        lens_version: { type: integer, description: "The fitted basis version of a subspace lens." }
+        vectors: { type: boolean, description: "false: the store keeps no vectors (SQLite, or no embedder) — nothing was clustered or written, and note says why." }
+        note: { type: string }
+        embed_model: { type: string }
+        dry_run: { type: boolean }
+        inputs:
+          type: object
+          description: "The call's inputs with the defaults applied."
+          properties:
+            lens: { type: string }
+            projects: { type: array, items: { type: string } }
+            under_path: { type: string }
+            levels: { type: integer }
+            k: { type: array, items: { type: integer } }
+            min_size: { type: integer }
+            runs: { type: integer }
+            seed: { type: integer, format: int64 }
+            compare_drafts: { type: array, items: { type: string } }
+        corpus: { type: integer, description: "The documents the call covers." }
+        clustered: { type: integer, description: "Of them, those clustered (the sample)." }
+        routed: { type: integer, description: "Of them, those routed down the tree past the sample cap." }
+        skipped:
+          type: object
+          description: "The documents with nothing to cluster, by why."
+          properties:
+            no_annotation: { type: integer }
+            metadata_only: { type: integer }
+            no_vector: { type: integer }
+            unusable: { type: integer }
+            lens_zero: { type: integer }
+        truncated: { type: boolean, description: "The time budget ended level 1: nothing was clustered or written." }
+        overall:
+          type: object
+          description: "The figures of the whole tree."
+          properties:
+            k: { type: integer }
+            silhouette: { type: number }
+            coverage: { type: number }
+            found: { type: array, items: { type: integer }, description: "Clusters found per level." }
+            kept: { type: array, items: { type: integer }, description: "Clusters kept per level." }
+            truncated: { type: boolean, description: "The budget cut a level below the first." }
+            levels_cut: { type: integer, description: "Levels left out to keep the draft within 500 cluster chunks." }
+            agreement:
+              type: array
+              description: "The level-1 clusters against each scheme's top-level concepts; ari is absent when fewer than two documents could be compared."
+              items:
+                type: object
+                properties:
+                  scheme: { type: string }
+                  ari: { type: number }
+                  compared: { type: integer }
+                  loose: { type: integer }
+                  unplaced: { type: integer }
+                  multi_placed: { type: integer }
+            compare:
+              type: array
+              description: "The level-1 clusters against each of compare_drafts'."
+              items:
+                type: object
+                properties:
+                  draft: { type: string }
+                  ari: { type: number }
+                  compared: { type: integer }
+                  only_here: { type: integer }
+                  only_there: { type: integer }
+        clusters: { type: array, items: { $ref: "#/components/schemas/DocumentClusterView" }, description: "The level-1 clusters kept, largest first." }
+        loose: { type: integer, description: "The documents in no level-1 cluster." }
+        draft:
+          type: object
+          description: "The draft written; absent with dry_run or when nothing was written."
+          properties:
+            path: { type: string }
+            document_id: { type: string }
+            chunks: { type: integer }
+    DocumentClusterView:
+      type: object
+      description: "One kept cluster of DocumentClusterResult, with its children."
+      properties:
+        key: { type: string }
+        level: { type: integer }
+        name: { type: string }
+        size: { type: integer, description: "Sampled and routed members." }
+        clustered: { type: integer, description: "Sampled members." }
+        spread: { type: number }
+        stability: { type: number }
+        exemplars:
+          type: array
+          items:
+            type: object
+            properties:
+              document_id: { type: string }
+              title: { type: string }
+              brief: { type: string }
+              similarity: { type: number }
+        terms: { type: array, items: { type: string } }
+        overlap:
+          type: array
+          description: "The cluster's overlap with each scheme's top-level concepts."
+          items:
+            type: object
+            properties:
+              scheme: { type: string }
+              concepts:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    node_id: { type: string }
+                    name: { type: string }
+                    tag: { type: string }
+                    share: { type: number }
+              unplaced: { type: number }
+        k: { type: integer, description: "How the cluster was clustered again; absent on a leaf." }
+        silhouette: { type: number }
+        loose: { type: integer, description: "Members in none of its kept children." }
+        truncated: { type: boolean }
+        children: { type: array, items: { $ref: "#/components/schemas/DocumentClusterView" } }
+        chunk_id: { type: string, description: "The cluster's chunk in the draft, once written." }
     PathToolInput:
       type: object
       additionalProperties: true

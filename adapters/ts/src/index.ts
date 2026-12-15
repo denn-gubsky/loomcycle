@@ -176,6 +176,7 @@
  *     document(input): Promise<DocumentToolResponse>              // 13 ops; needs SQL Memory
  *     copyDocuments(input) / moveDocuments(input): Promise<DocumentTransferResult> // RFC FT, dry run by default
  *     findDuplicates(input): Promise<DocumentFindDuplicatesResult> // RFC GB, a report unless propose: true
+ *     clusterDocuments(input): Promise<DocumentClusterResult>   // RFC HU P5, a lens's clusters as a draft taxonomy
  *     getAnnotation / listAnnotations / annotate                  // a brief + abstract per section, document, folder
  *     exportDocument(documentId, format, opts?): Promise<DocumentExport> // RFC GR: pdf/docx/odt/epub/html/md file
  *
@@ -552,6 +553,9 @@ export type {
   DocumentMoveInput,
   DocumentTransferEntry,
   DocumentTransferResult,
+  DocumentClusterInput,
+  DocumentClusterView,
+  DocumentClusterResult,
   DocumentFindDuplicatesInput,
   DocumentDuplicatePair,
   DocumentFindDuplicatesResult,

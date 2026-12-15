@@ -6230,6 +6230,133 @@ export interface DocumentTransferResult {
   statement_error?: string;
 }
 
+/** The inputs of {@link LoomcycleClient.clusterDocuments} — the Document
+ *  tool's `cluster` (RFC HU P5), in its wire shape. The call always runs in
+ *  the tenant scope; omitted fields take the server's defaults. */
+export interface DocumentClusterInput {
+  /** The lens of the tenant ontology's Lenses section the documents are
+   *  compared in. One that cannot be used is refused `lens_unavailable`. */
+  lens: string;
+  /** How deep the tree goes, 1 to 3 (default 1). */
+  levels?: number;
+  /** Clusters per level (`k[0]` for level 1); 0 or a missing entry chooses
+   *  it by silhouette. */
+  k?: number[];
+  /** The smallest cluster kept (default 10, at least 3). */
+  min_size?: number;
+  /** The clusterings that judge a cluster's stability (default 5, 3 to 10). */
+  runs?: number;
+  /** Only documents of these classes (and their subclasses). */
+  projects?: string[];
+  /** Only documents named at or under this Path. */
+  under_path?: string;
+  /** Seeds every random draw (default 1); the same seed on the same corpus
+   *  gives the same tree. */
+  seed?: number;
+  /** The draft's name under `/taxonomies/.drafts` (default
+   *  `<lens>-<UTC yyyymmdd-hhmmss>`); a name taken is refused `draft_exists`. */
+  name?: string;
+  /** Earlier drafts (paths under `/taxonomies/.drafts`, at most 10) compared
+   *  with by the adjusted Rand index. */
+  compare_drafts?: string[];
+  /** true answers the clusters and writes no draft; false (the default) also
+   *  writes it. */
+  dry_run?: boolean;
+}
+
+/** One kept cluster of {@link DocumentClusterResult}, with its children. */
+export interface DocumentClusterView {
+  key: string;
+  level: number;
+  name: string;
+  /** Sampled and routed members. */
+  size: number;
+  /** Sampled members. */
+  clustered: number;
+  spread: number;
+  stability: number;
+  exemplars: { document_id: string; title: string; brief?: string; similarity: number }[];
+  terms: string[];
+  /** Overlap with each scheme's top-level concepts. */
+  overlap?: {
+    scheme: string;
+    concepts: { node_id: string; name: string; tag: string; share: number }[];
+    unplaced: number;
+  }[];
+  /** How the cluster was clustered again; absent on a leaf. */
+  k?: number;
+  silhouette?: number;
+  /** Members in none of its kept children. */
+  loose?: number;
+  truncated?: boolean;
+  children?: DocumentClusterView[];
+  /** The cluster's chunk in the draft, once written. */
+  chunk_id?: string;
+}
+
+/** What {@link LoomcycleClient.clusterDocuments} answers. `vectors: false`
+ *  means the store keeps no vectors (SQLite, or no embedder): nothing was
+ *  clustered or written, and `note` says why. */
+export interface DocumentClusterResult {
+  lens: string;
+  lens_version?: number;
+  vectors: boolean;
+  note?: string;
+  embed_model?: string;
+  dry_run: boolean;
+  /** The call's inputs with the defaults applied. */
+  inputs: {
+    lens: string;
+    projects?: string[];
+    under_path?: string;
+    levels: number;
+    k?: number[];
+    min_size: number;
+    runs: number;
+    seed: number;
+    compare_drafts?: string[];
+  };
+  /** The documents the call covers; `clustered` of them were clustered,
+   *  `routed` routed down the tree past the sample cap. */
+  corpus: number;
+  clustered: number;
+  routed: number;
+  /** The documents with nothing to cluster, by why. */
+  skipped: {
+    no_annotation: number;
+    metadata_only: number;
+    no_vector: number;
+    unusable: number;
+    lens_zero: number;
+  };
+  /** The time budget ended level 1: nothing was clustered or written. */
+  truncated?: boolean;
+  overall?: {
+    k: number;
+    silhouette?: number;
+    coverage: number;
+    found: number[];
+    kept: number[];
+    truncated?: boolean;
+    levels_cut?: number;
+    agreement: {
+      scheme: string;
+      ari?: number;
+      compared: number;
+      loose: number;
+      unplaced: number;
+      multi_placed: number;
+    }[];
+    compare?: { draft: string; ari?: number; compared: number; only_here: number; only_there: number }[];
+  };
+  /** The level-1 clusters kept, largest first. */
+  clusters: DocumentClusterView[];
+  /** The documents in no level-1 cluster. */
+  loose: number;
+  /** The draft written; absent with `dry_run` or when nothing was written. */
+  draft?: { path: string; document_id: string; chunks: number };
+}
+
 /** The set and options of {@link LoomcycleClient.findDuplicates} — the
  *  Document tool's find_duplicates, in its wire shape. `document_ids`,
  *  `under_path` and `under_paths` combine (at most 5000 documents). A report
