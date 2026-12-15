@@ -442,7 +442,9 @@ type GitTakeover struct {
 	// refused unless both are the row's.
 	URL, Credential string
 	// Username and Token are what Credential resolved to for this run, for
-	// the reopen's check against the forge only.
+	// the reopen's check against the forge only. A discard's proof may
+	// carry neither: it asks the forge nothing, and the Workspace tool lets
+	// it go ahead when the credential no longer resolves (Q9, amended).
 	Username, Token string
 	// Timeout bounds the reopen's check; 0 is defaultGitOpenTimeout.
 	Timeout time.Duration

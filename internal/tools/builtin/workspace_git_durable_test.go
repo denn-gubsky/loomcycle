@@ -3,6 +3,7 @@ package builtin
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -224,5 +225,106 @@ func TestWorkspaceGit_DurableTakeoverWritesOneAuditLine(t *testing.T) {
 		if strings.Contains(ev.GitCredential+ev.GitRepository+ev.GitOutcome, wsForgeToken) {
 			t.Fatal("an audit line holds the token")
 		}
+	}
+}
+
+// credentialDeleted makes the fixture's resolver answer as the runtime's does
+// once the recorded CredentialDef is gone: no such credential for this run.
+func credentialDeleted(f *wsFixture) {
+	f.tool.GitSource.Credential = func(context.Context, string, string) (string, string, error) {
+		return "", "", fmt.Errorf("%w: %w for this run", ErrGitCredentialUnresolvable, ErrGitCredentialNotFound)
+	}
+}
+
+// credentialFails makes the resolver fail with err, a credential_unresolvable
+// that is not a deleted credential.
+func credentialFails(err error) func(f *wsFixture) {
+	return func(f *wsFixture) {
+		f.tool.GitSource.Credential = func(context.Context, string, string) (string, string, error) { return "", "", err }
+	}
+}
+
+// credentialNoLongerCovers makes the recorded credential resolve but no
+// longer cover the workspace's repository: it exists, so it is not gone.
+func credentialNoLongerCovers(f *wsFixture) {
+	f.tool.GitSource.Credential = func(context.Context, string, string) (string, string, error) {
+		return "", "", ErrGitCredentialURLNotAllowed
+	}
+}
+
+// RFC ID ruling Q9, amended 2026-12-14: once the recorded credential is gone,
+// the user may still discard their own parked git workspace, with every other
+// takeover check passed, and the audit line says the proof was skipped.
+func TestWorkspaceGit_DurableDiscardSucceedsAfterTheCredentialIsDeleted(t *testing.T) {
+	forge := newWSForge(t)
+	f := gitDurableFixture(t, forge)
+	row := parkedGit(t, f, forge)
+	credentialDeleted(f)
+	sink := &recordingSink{}
+	f.tool.GitAudit = sink
+	before := forge.requests.Load()
+	f.mustOK(t, f.gitRun(t, "alice", "a2", true), `{"op":"release","name":"app","discard":true}`)
+	if n := forge.requests.Load() - before; n != 0 {
+		t.Fatalf("the discard sent %d requests to the forge", n)
+	}
+	var nf *store.ErrNotFound
+	if _, err := f.st.WorkspaceGetDurable(context.Background(), "acme", "alice", "app"); !errors.As(err, &nf) {
+		t.Fatalf("after the discard: %v, want not found", err)
+	}
+	if _, err := os.Stat(filepath.Join(f.h.Root, row.ID)); !os.IsNotExist(err) {
+		t.Fatalf("the discard left the workspace's files: %v", err)
+	}
+	if len(sink.evs) != 1 {
+		t.Fatalf("the discard wrote %d audit lines, want 1", len(sink.evs))
+	}
+	ev := sink.evs[0]
+	if ev.GitOutcome != "ok" || ev.WorkspaceID != row.ID || ev.GitCredential != "$cred:forge" || ev.GitProofSkipped != "credential_deleted" {
+		t.Fatalf("audit line = %+v", ev)
+	}
+}
+
+// The amendment is for discard only: an open of the same workspace is still
+// refused while the credential is gone, and leaves it parked.
+func TestWorkspaceGit_DurableOpenAfterTheCredentialIsDeletedIsRefused(t *testing.T) {
+	forge := newWSForge(t)
+	f := gitDurableFixture(t, forge)
+	row := parkedGit(t, f, forge)
+	credentialDeleted(f)
+	ctx := f.gitRun(t, "alice", "a2", true)
+	if c := refusalClass(f.call(t, ctx, reopenGitDurable)); c != "credential_unresolvable" {
+		t.Fatalf("reopen = %q, want credential_unresolvable", c)
+	}
+	stillParkedFor(t, f, ctx, row)
+}
+
+// A discard still needs every other takeover check: with the credential gone
+// it is refused for a run that may not reach the repository. And only a
+// deleted credential lets it through: a credential that exists but no longer
+// covers the repository, a store fault, no resolver and a misnamed App config
+// each still refuse it.
+func TestWorkspaceGit_DurableDiscardWithoutTheCredentialKeepsTheOtherChecks(t *testing.T) {
+	forge := newWSForge(t)
+	for name, c := range map[string]struct {
+		tool  func(f *wsFixture)
+		fetch bool
+		want  string
+	}{
+		"no git_remote fetch":         {tool: credentialDeleted, want: "git_remote_not_allowed"},
+		"host no longer listed":       {tool: func(f *wsFixture) { credentialDeleted(f); f.tool.GitSource.Hosts = []string{"elsewhere.example"} }, fetch: true, want: "host_not_allowed"},
+		"credential no longer covers": {tool: credentialNoLongerCovers, fetch: true, want: "credential_url_not_allowed"},
+		"store fault":                 {tool: credentialFails(fmt.Errorf("%w: store unavailable", ErrGitCredentialUnresolvable)), fetch: true, want: "credential_unresolvable"},
+		"no resolver":                 {tool: func(f *wsFixture) { f.tool.GitSource.Credential = nil }, fetch: true, want: "credential_unresolvable"},
+		"app config named as cred":    {tool: credentialFails(fmt.Errorf("%w: %w", ErrGitCredentialUnresolvable, errGitCredentialIsAppConfig)), fetch: true, want: "credential_unresolvable"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := gitDurableFixture(t, forge)
+			row := parkedGit(t, f, forge)
+			c.tool(f)
+			ctx := f.gitRun(t, "alice", "a2", c.fetch)
+			if got := refusalClass(f.call(t, ctx, `{"op":"release","name":"app","discard":true}`)); got != c.want {
+				t.Fatalf("discard = %q, want %q", got, c.want)
+			}
+			stillParkedFor(t, f, ctx, row)
+		})
 	}
 }

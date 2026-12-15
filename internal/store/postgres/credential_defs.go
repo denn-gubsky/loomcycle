@@ -63,6 +63,19 @@ func (s *Store) CredentialDefList(ctx context.Context, tenantID, scope, scopeID 
 		tenantID, scope, scopeID)
 }
 
+// CredentialDefAgentScopeHas reports whether the agent scope of any agent of
+// tenantID holds a credential named name (credential.Engine.HeldByAnyAgent).
+func (s *Store) CredentialDefAgentScopeHas(ctx context.Context, tenantID, name string) (bool, error) {
+	var one int
+	err := s.pool.QueryRow(ctx,
+		`SELECT 1 FROM credential_defs WHERE tenant_id = $1 AND scope = 'agent' AND name = $2 LIMIT 1`,
+		tenantID, name).Scan(&one)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 func (s *Store) CredentialDefListAll(ctx context.Context) ([]credentialdef.Row, error) {
 	return s.credentialDefQuery(ctx,
 		`SELECT tenant_id, scope, scope_id, name, backend, definition::text, expires_at, placed_by, created_at, updated_at

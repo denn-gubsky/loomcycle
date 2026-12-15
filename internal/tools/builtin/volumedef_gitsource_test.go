@@ -775,3 +775,40 @@ func TestGitCredentialResolver_ARunWithoutTheUserScopeDoesNotTakeTheUsersCredent
 		t.Errorf("a run without the user scope: token=%q err=%v, want it unresolvable", token, err)
 	}
 }
+
+// ErrGitCredentialNotFound marks only a credential that no longer exists: not
+// one placed for another agent, hidden from this run, and not one a run
+// without the user scope could not look for (RFC ID ruling Q9, amended).
+func TestGitCredentialResolver_NotFoundOnlyWhenTheCredentialIsGone(t *testing.T) {
+	f := newGitSourceFixture(t, false)
+	target := "https://github.com/acme/app"
+	norm, err := credential.NormalizeAllowedURLs(&[]string{target})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.engine.PutInline(context.Background(), credential.Identity{TenantID: "tnt", Scope: "agent", ScopeID: "builder", Name: "builders"}, "glpat_builders", nil, norm, nil); err != nil {
+		t.Fatal(err)
+	}
+	resolve := GitCredentialResolver(f.engine, nil, nil)
+	asAlice := func(noUserScope bool) context.Context {
+		return tools.WithRunIdentity(f.ctx, tools.RunIdentityValue{AgentID: "a", RootRunID: "run-1", TenantID: "tnt", UserID: "alice", CredentialsNoUserScope: noUserScope})
+	}
+	for name, c := range map[string]struct {
+		ctx      context.Context
+		ref      string
+		notFound bool
+	}{
+		"deleted":                   {ctx: asAlice(false), ref: "$cred:deleted", notFound: true},
+		"placed for another agent":  {ctx: asAlice(false), ref: "$cred:builders"},
+		"a run without user scope":  {ctx: asAlice(true), ref: "$cred:deleted"},
+		"another tenant's agent ok": {ctx: tools.WithRunIdentity(f.ctx, tools.RunIdentityValue{AgentID: "a", RootRunID: "run-1", TenantID: "other", UserID: "alice"}), ref: "$cred:builders", notFound: true},
+	} {
+		_, token, err := resolve(c.ctx, c.ref, target)
+		if !errors.Is(err, ErrGitCredentialUnresolvable) || token != "" {
+			t.Errorf("%s: token=%q err=%v, want it unresolvable", name, token, err)
+		}
+		if got := errors.Is(err, ErrGitCredentialNotFound); got != c.notFound {
+			t.Errorf("%s: not found = %v, want %v (err %v)", name, got, c.notFound, err)
+		}
+	}
+}

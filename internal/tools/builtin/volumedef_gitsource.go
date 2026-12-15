@@ -53,6 +53,13 @@ type GitCredentialFunc func(ctx context.Context, ref, targetURL string) (usernam
 var (
 	ErrGitCredentialURLNotAllowed = errors.New("credential_url_not_allowed")
 	ErrGitCredentialUnresolvable  = errors.New("credential_unresolvable")
+	// ErrGitCredentialNotFound is wrapped with ErrGitCredentialUnresolvable,
+	// so callers see the same class, when the credential no longer exists:
+	// no row of the name in the run's agent, user or tenant scope, nor in
+	// any other agent's scope (where it would only be hidden from the run).
+	// A durable git workspace's discard goes ahead on it (RFC ID ruling Q9,
+	// amended 2026-12-14); nothing else treats it apart.
+	ErrGitCredentialNotFound = errors.New("no such credential")
 	// errGitCredentialIsAppConfig is an unresolvable credential whose fix
 	// the caller can be told: it names nothing secret.
 	errGitCredentialIsAppConfig = errors.New("the credential holds a GitHub App config; name it as $ghapp:<name>, not $cred:<name>")
@@ -150,6 +157,10 @@ func gitCredentialResolver(
 			return "", "", ErrGitCredentialURLNotAllowed
 		case err != nil:
 			return "", "", fmt.Errorf("%w: %v", ErrGitCredentialUnresolvable, err)
+		case !found && userID != "" && !engine.HeldByAnyAgent(ctx, ri.TenantID, name):
+			// Deleted, not hidden: with no user identity the user's own
+			// scope went unread, so only a run with one can tell.
+			return "", "", fmt.Errorf("%w: %w for this run", ErrGitCredentialUnresolvable, ErrGitCredentialNotFound)
 		case !found:
 			return "", "", fmt.Errorf("%w: no such credential for this run", ErrGitCredentialUnresolvable)
 		case res.AllowedURLs == nil:
