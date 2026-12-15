@@ -183,7 +183,7 @@ func checkNode(n *Node, spec typeSpec) error {
 		}
 	}
 	if n.Bind != "" {
-		if spec.value == nil || spec.custom || n.Type == "form" || n.Type == "button" || n.Type == "choice" || n.Type == ThemeSwitchType || n.Type == TypeTabs || n.Type == TypeDialog {
+		if spec.value == nil || spec.custom || n.Type == "form" || n.Type == "button" || n.Type == "choice" || n.Type == ThemeSwitchType || n.Type == TypeTabs || n.Type == TypeDialog || n.Type == TypeList || n.Type == TypeTable {
 			return invalidf("node %q: a %s cannot bind", n.ID, n.Type)
 		}
 		if !bindPattern.MatchString(n.Bind) {
