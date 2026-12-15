@@ -260,7 +260,14 @@ func (w *draftWriter) call(in docInput, id *string) string {
 			return err.Error()
 		}
 	}
-	res, err := w.d.executeInput(w.ctx, in, nil)
+	var raw json.RawMessage
+	if in.Op == "update_chunk" {
+		// update_chunk writes only the keys its raw input names (presence tells an
+		// absent field from an empty one); without them the root's fields were
+		// dropped and the call still succeeded.
+		raw, _ = json.Marshal(map[string]any{"fields": in.Fields})
+	}
+	res, err := w.d.executeInput(w.ctx, in, raw)
 	if err != nil {
 		return err.Error()
 	}
