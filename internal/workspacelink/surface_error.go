@@ -25,6 +25,10 @@ type SurfaceError struct {
 	Rev      int       `json:"rev"`
 	Message  string    `json:"message"`
 	At       time.Time `json:"at"`
+	// Subject and Role are the person whose page reported it, and their
+	// role on a shared surface (RFC IH); Role is "" on an owner-only one.
+	Subject string `json:"subject,omitempty"`
+	Role    string `json:"role,omitempty"`
 }
 
 // PublishSurfaceError publishes a notice that the core's page could not
@@ -36,7 +40,16 @@ type SurfaceError struct {
 // and to SurfaceErrorsPerMinute. Once published it is recorded as the
 // surface's last error; a record that cannot be written only leaves
 // Surface op=state a revision behind, so it is logged, not refused.
-func (h *Handler) PublishSurfaceError(ctx context.Context, row store.WorkspaceRow, exposure, channel string, body []byte, rev int, message string) Answer {
+//
+// On a shared surface (RFC IH) person is whose page reported it: held to
+// their own bound before the surface's, so one person cannot spend the
+// others' reports, and recorded with their subject and role, a member's on
+// a record of their own (SurfaceErrorRecordChannel). The notice is still
+// the runtime's, never the person's.
+func (h *Handler) PublishSurfaceError(ctx context.Context, row store.WorkspaceRow, exposure, channel string, body []byte, rev int, message string, person SurfacePerson) Answer {
+	if a, refused := h.personGate(person, row, false); refused {
+		return a
+	}
 	if ok, wait := h.Rate.Allow("surface-error/"+exposure, SurfaceErrorsPerMinute); !ok {
 		return throttled(wait, "a surface's pages report at most 5 render errors a minute")
 	}
@@ -44,12 +57,13 @@ func (h *Handler) PublishSurfaceError(ctx context.Context, row store.WorkspaceRo
 	if a.Status != http.StatusAccepted {
 		return a
 	}
-	rec, err := json.Marshal(SurfaceError{Exposure: exposure, Rev: rev, Message: message, At: h.clock().UTC()})
+	rec, err := json.Marshal(SurfaceError{Exposure: exposure, Rev: rev, Message: message, At: h.clock().UTC(),
+		Subject: person.Subject, Role: person.Role})
 	if err != nil {
 		return a
 	}
 	if _, err := h.Writer.Write(ctx, channels.WriteRequest{
-		Channel:     wsspec.StoredName(row.ID, wsspec.SurfaceErrorChannel),
+		Channel:     wsspec.StoredName(row.ID, SurfaceErrorRecordChannel(exposure, person)),
 		TenantID:    row.TenantID,
 		Scope:       store.MemoryScopeTenant,
 		Payload:     json.RawMessage(rec),
@@ -59,6 +73,16 @@ func (h *Handler) PublishSurfaceError(ctx context.Context, row store.WorkspaceRo
 		slog.WarnContext(ctx, "fluid surface: a render error was published but not recorded", "workspace_id", row.ID, "exposure_id", exposure, "err", err)
 	}
 	return a
+}
+
+// SurfaceErrorRecordChannel is the channel person's render errors of
+// surface exposure are recorded on: the surface's own (what Surface
+// op=state reports) for its owner, one of their own for a member.
+func SurfaceErrorRecordChannel(exposure string, person SurfacePerson) string {
+	if person.Role == "" || person.Role == store.WorkspaceRoleOwner {
+		return wsspec.SurfaceErrorChannel
+	}
+	return wsspec.MemberSurfaceErrorChannel(exposure, person.Subject)
 }
 
 // LastSurfaceError reads the record of exposure's last render error from

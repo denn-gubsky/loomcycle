@@ -24,25 +24,29 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 )
 
+// fluidStatePost is a state post as the page sends it, {local?, host?}: the
+// one shape both the viewer's gate and fluidStateMessage decode, with the
+// same decoder, so the gate reads what the intake will act on (keys are
+// matched without case by encoding/json: "LOCAL" is local).
+type fluidStatePost struct {
+	Local map[string]json.RawMessage `json:"local,omitempty"`
+	Host  *fluid.Host                `json:"host,omitempty"`
+}
+
 // fluidPostGate is the one gate every post to a surface passes, before
-// anything is published or written: a viewer may post only a render error
-// and its own host context (a state post with no bound input), and
-// everything else of theirs is refused 403 viewer. It answers the refusal
-// itself and reports whether the post may go on. The owner and a
-// participant pass.
+// anything is published or written: a viewer may post only its own host
+// context (a state post that decodes with no bound input), and everything
+// else of theirs, a render error included (the runtime's notice is no
+// viewer's to raise), is refused 403 viewer. It answers the refusal itself
+// and reports whether the post may go on. The owner and a participant pass.
 func fluidPostGate(w http.ResponseWriter, e store.WorkspaceExposure, rest string, raw []byte) bool {
 	if e.MemberRole != store.WorkspaceRoleViewer {
 		return true
 	}
-	switch rest {
-	case fluidErrorPath:
-		return true
-	case fluidStatePath:
-		var probe map[string]json.RawMessage
-		if json.Unmarshal(raw, &probe) == nil {
-			if _, local := probe["local"]; !local {
-				return true
-			}
+	if rest == fluidStatePath {
+		var in fluidStatePost
+		if decodeFluidStrict(raw, &in) == nil && in.Local == nil {
+			return true
 		}
 	}
 	fluidAnswer(w, http.StatusForbidden, map[string]any{"error": "viewer",

@@ -85,8 +85,24 @@ func (h *Handler) PublishMemberState(ctx context.Context, row store.WorkspaceRow
 	if err := ValidateMessage(ch, body); err != nil {
 		return refusal(http.StatusUnprocessableEntity, "invalid_message", err.Error())
 	}
+	// A viewer keeps no bound input (RFC IH §6.3), however the key is
+	// spelled: decoded as encoding/json matches it, without case. The
+	// intake refuses it first; this holds even for a path that did not.
+	if p.Role == store.WorkspaceRoleViewer {
+		var st struct {
+			Local map[string]json.RawMessage `json:"local"`
+		}
+		if json.Unmarshal(body, &st) != nil || len(st.Local) > 0 {
+			return refusal(http.StatusForbidden, "viewer", "a viewer's page keeps only its host context")
+		}
+	}
 	if a, refused := h.personGate(p, row, false); refused {
 		return a
+	}
+	// The state channel's declared rate, counted per member, so a member's
+	// posts never spend the owner's allowance or another member's (D20).
+	if ok, wait := h.Rate.Allow("member-state/"+row.ID+"/"+exposure+"/"+p.Subject, ch.MaxPerMinute); !ok {
+		return throttled(wait, fmt.Sprintf("channel %q takes %d publishes a minute from each person", "state", ch.MaxPerMinute))
 	}
 	res, err := h.Writer.Write(ctx, channels.WriteRequest{
 		Channel:     wsspec.StoredName(row.ID, wsspec.MemberStateChannel(exposure, p.Subject)),

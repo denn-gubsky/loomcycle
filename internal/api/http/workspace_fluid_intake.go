@@ -503,14 +503,14 @@ func (s *Server) fluidPost(x *exposureHandler, w http.ResponseWriter, r *http.Re
 		fluidAnswer(w, http.StatusServiceUnavailable, map[string]any{"error": "unavailable"})
 		return
 	}
-	if rest == fluidErrorPath {
-		s.fluidErrorPost(w, r, e, row, tree, raw)
-		return
-	}
 	person, err := fluidPersonOf(r.Context(), x.x, e, p)
 	if err != nil {
 		slog.WarnContext(r.Context(), "fluid surface: cannot read whether the surface is shared", "exposure_id", e.ID, "err", err)
 		fluidAnswer(w, http.StatusServiceUnavailable, map[string]any{"error": "unavailable"})
+		return
+	}
+	if rest == fluidErrorPath {
+		s.fluidErrorPost(w, r, e, row, tree, raw, person)
 		return
 	}
 	var channel string
@@ -611,7 +611,7 @@ func (s *Server) fluidPost(x *exposureHandler, w http.ResponseWriter, r *http.Re
 // The notice's text is the runtime's; the page's is kept on the record. One per
 // revision of each surface, and SurfaceErrorsPerMinute a minute, held by
 // the core whatever the page does. Nothing wakes for it.
-func (s *Server) fluidErrorPost(w http.ResponseWriter, r *http.Request, e store.WorkspaceExposure, row store.WorkspaceRow, tree fluid.Tree, raw []byte) {
+func (s *Server) fluidErrorPost(w http.ResponseWriter, r *http.Request, e store.WorkspaceExposure, row store.WorkspaceRow, tree fluid.Tree, raw []byte, person workspacelink.SurfacePerson) {
 	var in struct {
 		Rev     *int   `json:"rev"`
 		Message string `json:"message"`
@@ -629,7 +629,7 @@ func (s *Server) fluidErrorPost(w http.ResponseWriter, r *http.Request, e store.
 		return
 	}
 	ctx := r.Context()
-	if last, ok := s.fluidLastError(ctx, row, e.ID); ok && last.Rev == *in.Rev {
+	if last, ok := s.fluidLastError(ctx, row, e.ID, person); ok && last.Rev == *in.Rev {
 		// This revision's error is already reported: once is enough.
 		fluidAnswer(w, http.StatusOK, map[string]any{"reported": "already"})
 		return
@@ -644,17 +644,19 @@ func (s *Server) fluidErrorPost(w http.ResponseWriter, r *http.Request, e store.
 		fluidAnswer(w, http.StatusInternalServerError, map[string]any{"error": "internal"})
 		return
 	}
-	fluidPublishAnswer(w, s.fluidLink.PublishSurfaceError(ctx, row, e.ID, fluid.ChannelInput, notice, *in.Rev, in.Message))
+	fluidPublishAnswer(w, s.fluidLink.PublishSurfaceError(ctx, row, e.ID, fluid.ChannelInput, notice, *in.Rev, in.Message, person))
 }
 
 // fluidLastError is the surface's last recorded render error, when one is
 // recorded for exposure and can be read.
-func (s *Server) fluidLastError(ctx context.Context, row store.WorkspaceRow, exposure string) (workspacelink.SurfaceError, bool) {
+func (s *Server) fluidLastError(ctx context.Context, row store.WorkspaceRow, exposure string, person workspacelink.SurfacePerson) (workspacelink.SurfaceError, bool) {
 	p, ok := s.fluidLink.Store.(statePeeker)
 	if !ok {
 		return workspacelink.SurfaceError{}, false
 	}
-	msgs, err := p.ChannelPeek(ctx, row.TenantID, wsspec.StoredName(row.ID, wsspec.SurfaceErrorChannel), store.MemoryScopeTenant, "", "", 1)
+	// A member's reports are their own (RFC IH): one member's never stands
+	// for the owner's, nor the owner's for a member's.
+	msgs, err := p.ChannelPeek(ctx, row.TenantID, wsspec.StoredName(row.ID, workspacelink.SurfaceErrorRecordChannel(exposure, person)), store.MemoryScopeTenant, "", "", 1)
 	if err != nil {
 		return workspacelink.SurfaceError{}, false
 	}
@@ -926,10 +928,7 @@ func (s *Server) fluidStoredState(ctx context.Context, row store.WorkspaceRow, s
 // tree. Two posts at once may both read the same prev; the later write
 // wins, which loses at most the other's half until its next post.
 func fluidStateMessage(tree fluid.Tree, raw, prev []byte) (string, []byte, error) {
-	var in struct {
-		Local map[string]json.RawMessage `json:"local,omitempty"`
-		Host  *fluid.Host                `json:"host,omitempty"`
-	}
+	var in fluidStatePost
 	if err := decodeFluidStrict(raw, &in); err != nil {
 		return "", nil, err
 	}

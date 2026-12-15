@@ -38,3 +38,13 @@ func MemberStateChannel(exposure, subject string) string {
 	sum := sha256.Sum256([]byte("loomcycle/surface-member-state/v1:" + subject))
 	return memberStatePrefix + exposure + "/" + hex.EncodeToString(sum[:16])
 }
+
+// MemberSurfaceErrorChannel holds the last render error a member's page of
+// surface exposure reported (RFC IH): one message, the runtime's record,
+// apart from the owner's SurfaceErrorChannel, so one member's report never
+// stands for the owner's or another member's. Unaddressable as
+// MemberStateChannel is.
+func MemberSurfaceErrorChannel(exposure, subject string) string {
+	sum := sha256.Sum256([]byte("loomcycle/surface-member-error/v1:" + subject))
+	return SurfaceErrorChannel + "/" + exposure + "/" + hex.EncodeToString(sum[:16])
+}
