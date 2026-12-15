@@ -468,6 +468,11 @@ class LoomcycleStub:
                 request_serializer=loomcycle__pb2.SubstrateRequest.SerializeToString,
                 response_deserializer=loomcycle__pb2.SubstrateResponse.FromString,
                 _registered_method=True)
+        self.FontDef = channel.unary_unary(
+                '/loomcycle.v1.Loomcycle/FontDef',
+                request_serializer=loomcycle__pb2.SubstrateRequest.SerializeToString,
+                response_deserializer=loomcycle__pb2.SubstrateResponse.FromString,
+                _registered_method=True)
         self.OutboundWebhookDef = channel.unary_unary(
                 '/loomcycle.v1.Loomcycle/OutboundWebhookDef',
                 request_serializer=loomcycle__pb2.SubstrateRequest.SerializeToString,
@@ -1832,6 +1837,20 @@ class LoomcycleServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def FontDef(self, request, context):
+        """FontDef dispatches to RFC HM Amendment 5's tenant fonts: a tenant's own
+        WOFF2 font families, versioned like DesignSystemDef (create / fork / get /
+        list / retire / promote, plus face to read one stored face file). Mirrors
+        POST /v1/_fontdef. TENANT-CONFINED (ScopeTenant) and written by tenant
+        operators only: the tool stamps the caller's authoritative tenant and
+        reads another tenant's version or face hash as not found. A face travels
+        base64 in input_json. Same SubstrateRequest/Response body shape (is_error
+        carries tool refusals).
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def OutboundWebhookDef(self, request, context):
         """OutboundWebhookDef dispatches to the RFC HX outbound webhook definitions:
         the remote endpoints a tenant's agents may call through the Webhook tool,
@@ -2542,6 +2561,11 @@ def add_LoomcycleServicer_to_server(servicer, server):
             ),
             'DesignSystemDef': grpc.unary_unary_rpc_method_handler(
                     servicer.DesignSystemDef,
+                    request_deserializer=loomcycle__pb2.SubstrateRequest.FromString,
+                    response_serializer=loomcycle__pb2.SubstrateResponse.SerializeToString,
+            ),
+            'FontDef': grpc.unary_unary_rpc_method_handler(
+                    servicer.FontDef,
                     request_deserializer=loomcycle__pb2.SubstrateRequest.FromString,
                     response_serializer=loomcycle__pb2.SubstrateResponse.SerializeToString,
             ),
@@ -4995,6 +5019,33 @@ class Loomcycle:
             request,
             target,
             '/loomcycle.v1.Loomcycle/DesignSystemDef',
+            loomcycle__pb2.SubstrateRequest.SerializeToString,
+            loomcycle__pb2.SubstrateResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def FontDef(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/loomcycle.v1.Loomcycle/FontDef',
             loomcycle__pb2.SubstrateRequest.SerializeToString,
             loomcycle__pb2.SubstrateResponse.FromString,
             options,

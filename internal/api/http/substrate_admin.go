@@ -167,6 +167,13 @@ func (s *Server) handleSubstrateDesignSystemDef(w http.ResponseWriter, r *http.R
 	s.dispatchSubstrate(w, r, "DesignSystemDef", s.DesignSystemDef)
 }
 
+// handleSubstrateFontDef serves POST /v1/_fontdef (RFC HM Amendment 5 §A5.1):
+// a tenant's own WOFF2 fonts. Same dispatch shape (and body cap) as the other
+// substrate endpoints; faces travel base64 in the JSON body.
+func (s *Server) handleSubstrateFontDef(w http.ResponseWriter, r *http.Request) {
+	s.dispatchSubstrate(w, r, "FontDef", s.FontDef)
+}
+
 // handleSubstrateOutboundWebhookDef serves POST /v1/_outboundwebhookdef (RFC
 // HX P1): a tenant's outbound webhook definitions. Same dispatch shape as the
 // other substrate endpoints; the tool takes the tenant from the

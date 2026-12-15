@@ -124,6 +124,7 @@ const (
 	Loomcycle_VolumeDef_FullMethodName                    = "/loomcycle.v1.Loomcycle/VolumeDef"
 	Loomcycle_EgressRouteDef_FullMethodName               = "/loomcycle.v1.Loomcycle/EgressRouteDef"
 	Loomcycle_DesignSystemDef_FullMethodName              = "/loomcycle.v1.Loomcycle/DesignSystemDef"
+	Loomcycle_FontDef_FullMethodName                      = "/loomcycle.v1.Loomcycle/FontDef"
 	Loomcycle_OutboundWebhookDef_FullMethodName           = "/loomcycle.v1.Loomcycle/OutboundWebhookDef"
 	Loomcycle_TeamDef_FullMethodName                      = "/loomcycle.v1.Loomcycle/TeamDef"
 	Loomcycle_HookDef_FullMethodName                      = "/loomcycle.v1.Loomcycle/HookDef"
@@ -928,6 +929,15 @@ type LoomcycleClient interface {
 	// found. Same SubstrateRequest/Response body shape (is_error carries tool
 	// refusals).
 	DesignSystemDef(ctx context.Context, in *SubstrateRequest, opts ...grpc.CallOption) (*SubstrateResponse, error)
+	// FontDef dispatches to RFC HM Amendment 5's tenant fonts: a tenant's own
+	// WOFF2 font families, versioned like DesignSystemDef (create / fork / get /
+	// list / retire / promote, plus face to read one stored face file). Mirrors
+	// POST /v1/_fontdef. TENANT-CONFINED (ScopeTenant) and written by tenant
+	// operators only: the tool stamps the caller's authoritative tenant and
+	// reads another tenant's version or face hash as not found. A face travels
+	// base64 in input_json. Same SubstrateRequest/Response body shape (is_error
+	// carries tool refusals).
+	FontDef(ctx context.Context, in *SubstrateRequest, opts ...grpc.CallOption) (*SubstrateResponse, error)
 	// OutboundWebhookDef dispatches to the RFC HX outbound webhook definitions:
 	// the remote endpoints a tenant's agents may call through the Webhook tool,
 	// owned at tenant or user level. Mirrors POST /v1/_outboundwebhookdef.
@@ -2011,6 +2021,16 @@ func (c *loomcycleClient) DesignSystemDef(ctx context.Context, in *SubstrateRequ
 	return out, nil
 }
 
+func (c *loomcycleClient) FontDef(ctx context.Context, in *SubstrateRequest, opts ...grpc.CallOption) (*SubstrateResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SubstrateResponse)
+	err := c.cc.Invoke(ctx, Loomcycle_FontDef_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *loomcycleClient) OutboundWebhookDef(ctx context.Context, in *SubstrateRequest, opts ...grpc.CallOption) (*SubstrateResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(SubstrateResponse)
@@ -3047,6 +3067,15 @@ type LoomcycleServer interface {
 	// found. Same SubstrateRequest/Response body shape (is_error carries tool
 	// refusals).
 	DesignSystemDef(context.Context, *SubstrateRequest) (*SubstrateResponse, error)
+	// FontDef dispatches to RFC HM Amendment 5's tenant fonts: a tenant's own
+	// WOFF2 font families, versioned like DesignSystemDef (create / fork / get /
+	// list / retire / promote, plus face to read one stored face file). Mirrors
+	// POST /v1/_fontdef. TENANT-CONFINED (ScopeTenant) and written by tenant
+	// operators only: the tool stamps the caller's authoritative tenant and
+	// reads another tenant's version or face hash as not found. A face travels
+	// base64 in input_json. Same SubstrateRequest/Response body shape (is_error
+	// carries tool refusals).
+	FontDef(context.Context, *SubstrateRequest) (*SubstrateResponse, error)
 	// OutboundWebhookDef dispatches to the RFC HX outbound webhook definitions:
 	// the remote endpoints a tenant's agents may call through the Webhook tool,
 	// owned at tenant or user level. Mirrors POST /v1/_outboundwebhookdef.
@@ -3470,6 +3499,9 @@ func (UnimplementedLoomcycleServer) EgressRouteDef(context.Context, *SubstrateRe
 }
 func (UnimplementedLoomcycleServer) DesignSystemDef(context.Context, *SubstrateRequest) (*SubstrateResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method DesignSystemDef not implemented")
+}
+func (UnimplementedLoomcycleServer) FontDef(context.Context, *SubstrateRequest) (*SubstrateResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method FontDef not implemented")
 }
 func (UnimplementedLoomcycleServer) OutboundWebhookDef(context.Context, *SubstrateRequest) (*SubstrateResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method OutboundWebhookDef not implemented")
@@ -5062,6 +5094,24 @@ func _Loomcycle_DesignSystemDef_Handler(srv interface{}, ctx context.Context, de
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Loomcycle_FontDef_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SubstrateRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(LoomcycleServer).FontDef(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Loomcycle_FontDef_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(LoomcycleServer).FontDef(ctx, req.(*SubstrateRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _Loomcycle_OutboundWebhookDef_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(SubstrateRequest)
 	if err := dec(in); err != nil {
@@ -5827,6 +5877,10 @@ var Loomcycle_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "DesignSystemDef",
 			Handler:    _Loomcycle_DesignSystemDef_Handler,
+		},
+		{
+			MethodName: "FontDef",
+			Handler:    _Loomcycle_FontDef_Handler,
 		},
 		{
 			MethodName: "OutboundWebhookDef",

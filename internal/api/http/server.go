@@ -697,6 +697,12 @@ type Server struct {
 	// surfaces return "not configured". Set via SetOutboundWebhookDefTool.
 	outboundWebhookDefTool tools.Tool
 
+	// fontDefTool is the FontDef tool (RFC HM Amendment 5 §A5.1, a tenant's
+	// own WOFF2 fonts). Dedicated slot, NOT in s.tools: a font is a parser
+	// input the core takes only from a tenant operator (D25). Nil = its
+	// surfaces return "not configured". Set via SetFontDefTool.
+	fontDefTool tools.Tool
+
 	// a2aServerCardDefTool + a2aAgentDefTool are the v1.x RFC G A2A
 	// substrate tools. Same operator-admin-only posture as
 	// scheduleDefTool — NOT in s.tools, reached via Connector +
@@ -1450,6 +1456,13 @@ func (s *Server) SetEgressRouteDefTool(t tools.Tool) {
 // RPC + the MCP meta-tool all refuse with "not configured".
 func (s *Server) SetOutboundWebhookDefTool(t tools.Tool) {
 	s.outboundWebhookDefTool = t
+}
+
+// SetFontDefTool wires the FontDef tool. Without this call, Connector.FontDef
+// + POST /v1/_fontdef + the gRPC RPC + the MCP meta-tool all refuse with "not
+// configured".
+func (s *Server) SetFontDefTool(t tools.Tool) {
+	s.fontDefTool = t
 }
 
 // SetTeamDefTool wires the RFC AP TeamDef substrate tool. Without this call,
@@ -3814,6 +3827,15 @@ func (s *Server) designSystemDefRoutes(mux *http.ServeMux) *http.ServeMux {
 	return mux
 }
 
+// fontDefRoutes registers RFC HM Amendment 5 §A5.1's FontDef: a tenant's own
+// WOFF2 fonts. Tenant operators only (ScopeTenant in the route table, carved
+// out of the member path); the tool stamps the caller's tenant and refuses a
+// run and a principal without substrate:tenant itself too.
+func (s *Server) fontDefRoutes(mux *http.ServeMux) *http.ServeMux {
+	mux.Handle("POST /v1/_fontdef", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleSubstrateFontDef))))
+	return mux
+}
+
 // ontologyPlanRoutes registers RFC GQ P1's plan: what changes to the ontology would
 // do, before any is made. It writes nothing, but its counts cover every scope of the
 // tenant: gated (the route table, authz.HTTPRoute) and carved out of the member path as the subject
@@ -4559,7 +4581,7 @@ func (s *Server) routes() *http.ServeMux {
 			return recoveryMiddleware(s.authMiddleware(next))
 		})
 	}
-	return s.fileRoutes(s.sqlMemRoutes(s.exposureRoutes(s.inboxPutRoutes(s.ontologyPlanRoutes(s.tenantTelemetryRoutes(s.egressRouteDefRoutes(s.designSystemDefRoutes(mux))))))))
+	return s.fileRoutes(s.sqlMemRoutes(s.exposureRoutes(s.inboxPutRoutes(s.ontologyPlanRoutes(s.tenantTelemetryRoutes(s.egressRouteDefRoutes(s.designSystemDefRoutes(s.fontDefRoutes(mux)))))))))
 }
 
 // MuxRegistrar is the minimal mux surface the webhook receiver's Mount

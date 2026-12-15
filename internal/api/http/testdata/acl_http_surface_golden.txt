@@ -554,6 +554,7 @@ POST /v1/_designsystemdef	substrate:tenant	false	read def:design/*
 POST /v1/_egressroutedef	substrate:tenant	false	read def:egressroute/*
 POST /v1/_erasure	substrate:tenant	false	manage runtime:erasure
 POST /v1/_evaluation	runs:read	false	read evaluation:*
+POST /v1/_fontdef	substrate:tenant	false	read def:font/*
 POST /v1/_groups	substrate:tenant	false	read principal:group:*
 POST /v1/_groups/g/members	substrate:tenant	false	read principal:group:*
 POST /v1/_groups/x/members	substrate:tenant	false	read principal:group:*

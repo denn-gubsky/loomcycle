@@ -1141,6 +1141,20 @@ func (s *Server) DesignSystemDef(ctx context.Context, input json.RawMessage) (co
 	return s.dispatchBuiltin(ctx, "DesignSystemDef", input)
 }
 
+// FontDef dispatches to the RFC HM Amendment 5 §A5.1 tenant font tool. NOT in
+// the per-agent dispatcher (s.tools): no agent may upload a font (D25), so it
+// has a dedicated slot like EgressRouteDef. See SetFontDefTool for wiring.
+func (s *Server) FontDef(ctx context.Context, input json.RawMessage) (connector.ToolResult, error) {
+	if s.fontDefTool == nil {
+		return connector.ToolResult{}, fmt.Errorf("FontDef: not configured (no tool wired via SetFontDefTool)")
+	}
+	res, err := s.execBuiltin(ctx, s.fontDefTool, input)
+	if err != nil {
+		return connector.ToolResult{}, err
+	}
+	return connector.ToolResult{Text: res.Text, IsError: res.IsError, Count: res.Count, ErrorInfo: res.Error}, nil
+}
+
 // OutboundWebhookDef dispatches to the RFC HX P1 outbound webhook definition
 // tool. NOT in the per-agent dispatcher (s.tools): a definition says where a
 // stored credential is sent, so it has a dedicated slot like EgressRouteDef.

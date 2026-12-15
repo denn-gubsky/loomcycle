@@ -159,6 +159,11 @@ func (b *boot) wireSubstrateTools() {
 	b.outboundWebhookDefTool = outboundDef
 	srv.SetOutboundWebhookDefTool(outboundDef)
 
+	// RFC HM Amendment 5 §A5.1 — a tenant's own WOFF2 fonts. NOT in
+	// allTools: a font is a parser input the core takes only from a tenant
+	// operator (D25), so no agent's tools can name it.
+	srv.SetFontDefTool(&builtin.FontDef{Store: storeIface})
+
 	b.hookDefTool = hookDefTool
 }
 

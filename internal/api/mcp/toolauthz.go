@@ -163,6 +163,11 @@ var tenantConfinableTools = map[string]bool{
 	// needs substrate:tenant by name (toolScope): the tenant's brand is its
 	// operators' to write.
 	"designsystemdef": true,
+	// fontdef (RFC HM Amendment 5): the tool stamps the tenant from the run
+	// identity and reads another tenant's version or face hash as not found.
+	// It needs substrate:tenant by name (toolScope): a font is a parser input
+	// the core takes only from the tenant's operators (D25).
+	"fontdef": true,
 	// outboundwebhookdef (RFC HX P1): the tool stamps the tenant from the
 	// principal and opaque-404s another tenant's version. substrate:tenant
 	// by name (toolScope): a definition says where a credential is sent.
@@ -552,6 +557,7 @@ var mcpToolTwins = map[string]mcpToolTwin{
 	"egressroutedef":     {Method: "POST", Path: "/v1/_egressroutedef"},
 	"outboundwebhookdef": {Method: "POST", Path: "/v1/_outboundwebhookdef"},
 	"designsystemdef":    {Method: "POST", Path: "/v1/_designsystemdef"},
+	"fontdef":            {Method: "POST", Path: "/v1/_fontdef"},
 	"operatortokendef":   {Method: "POST", Path: "/v1/_operatortokendef"},
 	"credentialdef":      {Method: "POST", Path: "/v1/_credentialdef"},
 	"crypto":             {Method: "POST", Path: "/v1/_crypto"},
@@ -631,6 +637,7 @@ var mcpOpsInBody = map[string]string{
 	"egressroutedef":     defFamilyOps,
 	"outboundwebhookdef": defFamilyOps,
 	"designsystemdef":    defFamilyOps,
+	"fontdef":            defFamilyOps,
 }
 
 const defFamilyOps = "one route; the definition operation asks author, retire or read of the definition each op names"

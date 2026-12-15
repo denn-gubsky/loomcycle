@@ -907,6 +907,16 @@ service Loomcycle {
   // refusals).
   rpc DesignSystemDef(SubstrateRequest) returns (SubstrateResponse);
 
+  // FontDef dispatches to RFC HM Amendment 5's tenant fonts: a tenant's own
+  // WOFF2 font families, versioned like DesignSystemDef (create / fork / get /
+  // list / retire / promote, plus face to read one stored face file). Mirrors
+  // POST /v1/_fontdef. TENANT-CONFINED (ScopeTenant) and written by tenant
+  // operators only: the tool stamps the caller's authoritative tenant and
+  // reads another tenant's version or face hash as not found. A face travels
+  // base64 in input_json. Same SubstrateRequest/Response body shape (is_error
+  // carries tool refusals).
+  rpc FontDef(SubstrateRequest) returns (SubstrateResponse);
+
   // OutboundWebhookDef dispatches to the RFC HX outbound webhook definitions:
   // the remote endpoints a tenant's agents may call through the Webhook tool,
   // owned at tenant or user level. Mirrors POST /v1/_outboundwebhookdef.

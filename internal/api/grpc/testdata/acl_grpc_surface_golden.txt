@@ -43,6 +43,7 @@ ErasureExecute	substrate:tenant	false	manage runtime:erasure
 ErasureReport	substrate:tenant	false	read runtime:erasure
 Evaluation	runs:read	false	read evaluation:*
 ExportSnapshot	substrate:admin	false	read runtime:snapshot
+FontDef	substrate:tenant	false	read def:font/*
 GetAgent	runs:read	true	read run:*
 GetOntologyJob	substrate:tenant	false	read document:*
 GetRun	runs:read	true	read run:*
