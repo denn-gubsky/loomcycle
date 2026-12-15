@@ -264,7 +264,7 @@ func (c *CredentialDef) execCreate(ctx context.Context, tenantID, scope, scopeID
 		}
 		expires = &t
 	}
-	allowed, uerr := credential.NormalizeAllowedURLs(in.AllowedURLs)
+	allowed, uerr := c.Engine.NormalizeAllowedURLs(in.AllowedURLs)
 	if uerr != nil {
 		return errResult("create: " + uerr.Error()), nil
 	}

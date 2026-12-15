@@ -56,6 +56,8 @@ type OutboundWebhookDef struct {
 // satisfies it.
 type OutboundWebhookCredentials interface {
 	Get(ctx context.Context, id credential.Identity) (credential.Meta, error)
+	// URLAllowed is the engine's one allowed_urls rule (RFC IG).
+	URLAllowed(allowed *[]string, target string) bool
 }
 
 // OutboundWebhookDefToolName is the handler's name on the operator surfaces.
@@ -303,7 +305,7 @@ func (o *OutboundWebhookDef) credentialRefusal(ctx context.Context, key store.Ou
 			return msg
 		case meta.AllowedURLs == nil:
 			return fmt.Sprintf("credential: %q is not restricted to URLs; an outbound webhook uses only a credential whose allowed_urls cover its url", name)
-		case !credential.URLAllowed(meta.AllowedURLs, cover):
+		case !o.Credentials.URLAllowed(meta.AllowedURLs, cover):
 			return fmt.Sprintf("credential: the allowed_urls of %q do not cover %s", name, cover)
 		}
 	}
