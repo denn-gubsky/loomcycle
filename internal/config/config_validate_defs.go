@@ -112,6 +112,9 @@ func validateMCPServers(c *Config) error {
 		if err := ValidateBinaryResultsMinBytes(srv.BinaryResults, srv.BinaryResultsMinBytes); err != nil {
 			return fmt.Errorf("mcp_servers.%s: %w", name, err)
 		}
+		if err := ValidateMCPDiscovery(srv.Discovery); err != nil {
+			return fmt.Errorf("mcp_servers.%s: %w", name, err)
+		}
 	}
 	return nil
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/hooks"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
+	lcotel "github.com/denn-gubsky/loomcycle/internal/otel"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/retentionmode"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -441,8 +442,43 @@ type subRunPrompt struct {
 	promptProv runPromptProvenance
 	tools      []tools.Tool
 	aclRemoved []string
+	mcpFailed  []tools.MCPDiscoveryFailure
 	coreBlocks []config.CoreBlock
 	segs       []loop.PromptSegment
+}
+
+// startSubRunSpan opens the sub-run's own loomcycle.run span and records its
+// trace id on the run. The caller ends the span.
+//
+// The span is automatically a child of the parent's loomcycle.iteration span
+// via ctx propagation (the Agent built-in tool's Execute runs inside an
+// iteration span; spawning a sub-run passes that ctx through to runSubAgent →
+// here). Operators see the full multi-level run tree in Jaeger.
+func (s *Server) startSubRunSpan(ctx context.Context, def config.AgentDef, name, runID, agentID, sessionID string, parent tools.RunIdentityValue, noTrace bool) (context.Context, trace.Span) {
+	ctx, span := s.startRunSpan(ctx, def, lcotel.RunStartAttrs{
+		RunID:         runID,
+		AgentID:       agentID,
+		AgentName:     name,
+		UserID:        parent.UserID,
+		ParentAgentID: parent.AgentID,
+		Tenant:        parent.TenantID,
+		SessionID:     sessionID,
+		Trigger:       lcotel.TriggerSubagent, NoTrace: noTrace,
+	})
+	s.recordRunTraceID(ctx, runID)
+	return ctx, span
+}
+
+// startSubRunEmit returns the child's recording emit, having reported through
+// it the MCP servers whose tools could not be listed for the child.
+//
+// It records to the sub's transcript only — the parent's SSE stream is
+// fwd=no-op so sub events don't bleed into the parent's event stream. The
+// parent observes only the wrapping tool_call/tool_result on its own stream.
+func (s *Server) startSubRunEmit(ctx context.Context, runID string, rid tools.RunIdentityValue, sessionID string, meta runStateMeta, fwd func(providers.Event), mcpFailed []tools.MCPDiscoveryFailure) func(providers.Event) {
+	emit := s.makeRecordingEmit(ctx, runID, rid, sessionID, meta, fwd)
+	emitMCPDiscoveryFailures(mcpFailed, emit)
+	return emit
 }
 
 // buildSubRunPrompt resolves the child's skill bodies and tool set, narrows
@@ -466,7 +502,8 @@ func (s *Server) buildSubRunPrompt(ctx context.Context, def config.AgentDef, nam
 	// Resolved BEFORE applyMemoryInjection because a {{tool:...}} placeholder
 	// renders this list. Safe to hoist: applyMemoryInjection rewrites only
 	// SystemPrompt, so def.Tools is the same value it was below.
-	subTools := filterTools(s.candidateTools(ctx, tenantFromCtx(ctx), def.Tools), def.Tools, nil)
+	candidates, mcpFailed := s.candidateTools(ctx, tenantFromCtx(ctx), def.Tools)
+	subTools := filterTools(candidates, def.Tools, nil)
 	subTools = s.grantRecallTool(subTools, def.Context) // RFC CT: recall-enabled sub-agent gets Recall
 	// After the Recall grant, as a top-level run and a resume narrow: an
 	// auto-granted tool is still one the caller's rules must allow.
@@ -491,7 +528,7 @@ func (s *Server) buildSubRunPrompt(ctx context.Context, def config.AgentDef, nam
 	// text is composed: they are data, so no placeholder in them is expanded,
 	// and they sit after the prompt and whatever a start hook added to it.
 	segs := withUntrustedBlocks(composeSubRunSegments(def.SystemPrompt, systemExtra, prompt), tools.SpawnUntrusted(ctx))
-	return subRunPrompt{def: def, promptProv: promptProv, tools: subTools, aclRemoved: subACLRemoved, coreBlocks: coreBlocks, segs: segs}
+	return subRunPrompt{def: def, promptProv: promptProv, tools: subTools, aclRemoved: subACLRemoved, mcpFailed: mcpFailed, coreBlocks: coreBlocks, segs: segs}
 }
 
 // narrowSubRunHosts narrows the child's tools to the host list it inherited and

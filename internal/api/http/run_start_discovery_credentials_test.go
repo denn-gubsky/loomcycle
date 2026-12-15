@@ -96,7 +96,7 @@ func TestRunOnce_TopLevelRunDiscoversWithItsOwnCredentials(t *testing.T) {
 			}
 			prov := &toolSeeingProvider{}
 			srv := New(cfg, &stubResolver{p: prov}, []tools.Tool{}, concurrency.New(2, 2, time.Second), nil)
-			srv.SetDynamicToolEnumerator(func(ctx context.Context, tenant string, want map[string]bool) []tools.Tool {
+			srv.SetDynamicToolEnumerator(func(ctx context.Context, tenant string, want map[string]bool) ([]tools.Tool, []tools.MCPDiscoveryFailure) {
 				return loommcp.DynamicToolsForRun(ctx, pool, reg, reader, tenant, want, 5*time.Second, nil)
 			})
 

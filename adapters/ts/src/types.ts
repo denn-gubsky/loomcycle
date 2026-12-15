@@ -736,11 +736,14 @@ export interface HookDecisionInfo {
  *  why this failure was hard to act on. */
 export interface CapabilityInertInfo {
   /** The granted tool, as named in the agent's `tools` list. For gate
-   *  `removed`, the removed tool or field the definition still names. */
+   *  `removed`, the removed tool or field the definition still names. For gate
+   *  `mcp_discovery`, the server's tools, `mcp__<server>__*`. */
   tool: string;
   /** The yaml key that governs it, e.g. `agent_def_scopes`; or `removed`
    *  (v1.172.0+): a stored definition names something loomcycle removed
-   *  (`Bash`, `Bashbox`, `shell_credentials`), and the run was not given it. */
+   *  (`Bash`, `Bashbox`, `shell_credentials`), and the run was not given it;
+   *  or `mcp_discovery`: the server's tools could not be listed at run start,
+   *  and the run goes without them (`message` has the reason code). */
   gate: string;
   /** A line naming the tool, the gate, and what to set. */
   message?: string;
@@ -7651,6 +7654,20 @@ export interface MCPServerDefRowResponse {
    *  deduplicated create (the active tool surface was unchanged) and when
    *  `discover:false` was passed. */
   discovered?: number;
+  /** How listing the server's tools went, on a `create` / `fork` that stored a
+   *  version. The version is stored whether or not it worked. Absent on a
+   *  deduplicated create, on other ops and from an older loomcycle. */
+  discovery?: MCPServerDiscovery;
+}
+
+/** How listing an MCP server's tools went. `reason` is absent on `ok`. */
+export interface MCPServerDiscovery {
+  status: "ok" | "skipped" | "failed";
+  /** On `skipped`: `opted_out` (`discover: false`) or `not_promoted`. On
+   *  `failed`: `auth_rejected`, `credential_unresolved`, `unreachable`,
+   *  `timeout`, `protocol_error` or `too_large`. A later loomcycle may add
+   *  others. */
+  reason?: string;
 }
 
 /** Options for {@link LoomcycleClient.ensureMcpServer}. */
@@ -7682,6 +7699,13 @@ export interface EnsureMcpServerOptions {
    *  Refused without `binaryResults: "capture"`. Part of the registration's
    *  content. Sent as the overlay's `binary_results_min_bytes`. */
   binaryResultsMinBytes?: number;
+  /** Whose credential lists the server's tools. `"tenant"` (the default)
+   *  resolves a stored one for the tenant, never for a user or an agent.
+   *  `"anonymous"` leaves out every header that names a credential, for a
+   *  server that lists its tools without sign-in. Tool calls always use the
+   *  run's own. Part of the registration's content. Sent as the overlay's
+   *  `discovery`. */
+  discovery?: "tenant" | "anonymous";
   /** Force a `tools/list` refresh after registering. Default false.
    *
    *  You usually do NOT need this: registration auto-discovers the upstream's
@@ -7705,6 +7729,11 @@ export interface EnsureMcpServerResult {
   changed: boolean;
   /** Populated when `rediscover` ran: the number of tools discovered. */
   discoveredToolCount?: number;
+  /** How listing the tools went, when this call stored a new version. The
+   *  server is registered also on `failed`, which is not an error: read
+   *  `reason`. Absent when the create was deduplicated. A failed `rediscover`
+   *  throws instead, and a successful one reads `ok`. */
+  discovery?: MCPServerDiscovery;
 }
 
 /** Per-agent Channel tool ACL (mirrors the sidecar `channels:` agent yaml).

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"net/url"
 	"slices"
@@ -91,7 +92,9 @@ const mcpServerDefDescription = `Register, fork, promote, retire, rediscover, an
 	`stdio only where the operator set LOOMCYCLE_MCP_ALLOW_DYNAMIC_STDIO=1, and then only an admin, outside a run, may store one. URL hostname must be in the operator's HTTP host ` +
 	`allowlist. create/fork auto-discover the upstream's tools (tools/list) at ingestion ` +
 	`(best-effort; opt out with discover:false), so a separate rediscover is only needed to ` +
-	`refresh a changed tool surface. A ${NAME} reference in url, headers or a stdio command/args/env ` +
+	`refresh a changed tool surface. The answer's discovery says how that went: status ok, skipped or failed, with a reason; a failed one ` +
+	`still saves the definition. Discovery resolves a stored credential as the tenant, never as a user or an agent, or sends none with overlay discovery: anonymous; ` +
+	`tool calls use the run's own. A ${NAME} reference in url, headers or a stdio command/args/env ` +
 	`reads the server's environment when it dials, so only an admin, outside a run, may store one; anyone else uses ` +
 	`${run.credentials.<name>}, $cred:<name>, or $oauth:<name> for an OAuth-protected server. A $cred:<name> in a definition an admin did not save ` +
 	`needs a tenant credential of that name whose allowed_urls cover the url. A stored definition holding a ${NAME} that an admin did not ` +
@@ -107,19 +110,20 @@ const mcpServerDefInputSchema = `{
     "parent_def_id": {"type": "string", "description": "Fork parent (optional for fork)."},
     "overlay": {
       "type": "object",
-      "description": "Mutable subset for create/fork: transport, url, headers, description, binary_results, binary_results_min_bytes.",
+      "description": "Mutable subset for create/fork: transport, url, headers, description, binary_results, binary_results_min_bytes, discovery.",
       "properties": {
         "transport": {"type": "string", "enum": ["http","streamable-http"]},
         "url":       {"type": "string", "format": "uri"},
         "headers":   {"type": "object", "additionalProperties": {"type": "string"}},
         "description": {"type": "string"},
         "binary_results": {"type": "string", "enum": ["passthrough","capture"], "description": "passthrough (default) hands the server's text to the model as it came. capture keeps a file the server returns as base64 inside a text block (whole, or as a JSON string field) in the run's inbox and hands the model a one-line reference instead. Opt in only for a server that returns files that way: a long opaque token could otherwise look like one."},
-        "binary_results_min_bytes": {"type": "integer", "minimum": 128, "description": "Under capture: the shortest base64 string (in characters) considered a file. Default 4096. Lower it (at least 128) for a server that returns small files, such as short text notes, as base64; only with binary_results: capture. A candidate is kept only when it decodes to a recognisable file or readable text, so an opaque id is left alone."}
+        "binary_results_min_bytes": {"type": "integer", "minimum": 128, "description": "Under capture: the shortest base64 string (in characters) considered a file. Default 4096. Lower it (at least 128) for a server that returns small files, such as short text notes, as base64; only with binary_results: capture. A candidate is kept only when it decodes to a recognisable file or readable text, so an opaque id is left alone."},
+        "discovery": {"type": "string", "enum": ["tenant","anonymous"], "description": "Whose credential lists the server's tools (initialize and tools/list). tenant (default): a stored one resolves for the tenant, never for a user or an agent, because the list is shown to the whole tenant; a header with a per-run value (${run.user_bearer}, ${run.credentials.<name>}) sends that of the run that starts the discovery, and the whole tenant sees what it lists. anonymous: none, for a server that lists its tools without sign-in; headers that name a credential are left out, plain ones are sent. Tool calls always use the run's own credential."}
       }
     },
     "description":   {"type": "string"},
     "promote":       {"type": "boolean", "description": "create defaults true, fork defaults false."},
-    "discover":      {"type": "boolean", "description": "create/fork: run the tools/list handshake at ingestion so discovered_tools is populated immediately (default true). Best-effort — a peer that is unreachable at ingestion still registers and self-heals on first call. Set false to register metadata only."},
+    "discover":      {"type": "boolean", "description": "create/fork: run the tools/list handshake at ingestion so discovered_tools is populated immediately (default true). Best-effort — a peer that is unreachable at ingestion still registers and self-heals on first call; the answer's discovery {status, reason} says what happened. Set false to register metadata only."},
     "retired":       {"type": "boolean", "description": "Required for retire."},
     "content_sha256":{"type": "string", "description": "Input for op:verify."}
   },
@@ -159,6 +163,10 @@ type mcpServerOverlay struct {
 	// BinaryResultsMinBytes is the capture's per-server minimum (0 = the
 	// default). Content; mirrored on lookup.SubstrateMCPServer.
 	BinaryResultsMinBytes int `json:"binary_results_min_bytes,omitempty"`
+	// Discovery: "tenant" (default) or "anonymous" — whose credential lists
+	// the server's tools (RFC IJ). Content: part of content_sha256. Mirrored
+	// on lookup.SubstrateMCPServer.
+	Discovery string `json:"discovery,omitempty"`
 	// OperatorAuthored is server authority, set by bindOperatorEnv on every
 	// create and fork; applyOverlay never copies it, so an overlay can neither
 	// set nor clear it. Excluded from content_sha256 (signFromMCPServerOverlay
@@ -206,6 +214,9 @@ func (a *mcpServerOverlay) applyOverlay(ov mcpServerOverlay) {
 	}
 	if ov.BinaryResultsMinBytes != 0 {
 		a.BinaryResultsMinBytes = ov.BinaryResultsMinBytes
+	}
+	if ov.Discovery != "" {
+		a.Discovery = ov.Discovery
 	}
 	// DiscoveredTools is never overlaid — refreshed only via rediscover.
 }
@@ -350,8 +361,7 @@ func (m *MCPServerDef) execCreate(ctx context.Context, in mcpServerDefInput) (to
 	// create so v1 carries discovered_tools immediately (no separate
 	// rediscover). Best-effort + only when this version becomes active; an
 	// unreachable peer leaves the def metadata-only and self-heals lazily.
-	var discovered int
-	defJSON, discovered = m.discoverOnIngestion(ctx, tenantID, in.Name, in, promote, &def, defJSON)
+	defJSON, discovery := m.discoverOnIngestion(ctx, tenantID, in.Name, in, promote, &def, defJSON)
 
 	ident := tools.RunIdentity(ctx)
 	row := store.MCPServerDefRow{
@@ -374,7 +384,8 @@ func (m *MCPServerDef) execCreate(ctx context.Context, in mcpServerDefInput) (to
 		}
 	}
 	resp := mcpServerDefRowResponse(created, promote)
-	resp["discovered"] = discovered
+	resp["discovered"] = discovery.count
+	resp["discovery"] = discovery
 	return okJSON(resp)
 }
 
@@ -484,8 +495,7 @@ func (m *MCPServerDef) execFork(ctx context.Context, in mcpServerDefInput) (tool
 	// Discover only on a promoted fork: discovery dials by name, which the
 	// pool resolves to the about-to-be-active version's connection params, so
 	// a non-promoted fork (not yet active) can't be dialed meaningfully here.
-	var discovered int
-	defJSON, discovered = m.discoverOnIngestion(ctx, tenantID, in.Name, in, promote, &def, defJSON)
+	defJSON, discovery := m.discoverOnIngestion(ctx, tenantID, in.Name, in, promote, &def, defJSON)
 
 	ident := tools.RunIdentity(ctx)
 	row := store.MCPServerDefRow{
@@ -508,7 +518,8 @@ func (m *MCPServerDef) execFork(ctx context.Context, in mcpServerDefInput) (tool
 		}
 	}
 	resp := mcpServerDefRowResponse(created, promote)
-	resp["discovered"] = discovered
+	resp["discovered"] = discovery.count
+	resp["discovery"] = discovery
 	return okJSON(resp)
 }
 
@@ -720,6 +731,8 @@ func specFromOverlay(tenantID, name string, ov mcpServerOverlay) loommcp.Dynamic
 		BinaryResults:    ov.BinaryResults,
 
 		BinaryResultsMinBytes: ov.BinaryResultsMinBytes,
+
+		Discovery: ov.Discovery,
 	}
 }
 
@@ -730,6 +743,11 @@ func specFromOverlay(tenantID, name string, ov mcpServerOverlay) loommcp.Dynamic
 // budget so a non-responding peer can't park the goroutine — matches the
 // boot-time MCP-init budget shape. Shared by create/fork (best-effort) and
 // rediscover (fatal on error).
+//
+// The caller's own credentials are not the discovery's: the list goes to the
+// whole tenant, so WithMCPDiscovery resolves stored ones at tenant scope. (A
+// per-run value in a header is still the calling run's.) A
+// failure is logged here whole; callers report only its reason code.
 func (m *MCPServerDef) discoverTools(ctx context.Context, tenantID, name string) ([]toolDescriptor, error) {
 	if m.Pool == nil {
 		return nil, fmt.Errorf("pool not configured")
@@ -738,10 +756,12 @@ func (m *MCPServerDef) discoverTools(ctx context.Context, tenantID, name string)
 	// tenant from ctx (RunIdentity), which is this run's tenant == tenantID,
 	// so the handshake dials this tenant's spec.
 	m.Pool.Evict(tenantID, name)
-	hsCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	hsCtx, cancel := context.WithTimeout(tools.WithMCPDiscovery(ctx), 30*time.Second)
 	defer cancel()
 	_, descs, err := m.Pool.Get(hsCtx, name)
 	if err != nil {
+		slog.WarnContext(ctx, "mcpserverdef: discovery failed",
+			"server", name, "tenant", tenantID, "reason", loommcp.DiscoveryReason(err), "err", err)
 		return nil, err
 	}
 	out := make([]toolDescriptor, 0, len(descs))
@@ -755,40 +775,60 @@ func (m *MCPServerDef) discoverTools(ctx context.Context, tenantID, name string)
 	return out, nil
 }
 
+// discoveryOutcome is what a create or fork reports of its discovery pass.
+type discoveryOutcome struct {
+	// Status: ok, skipped or failed.
+	Status string `json:"status"`
+	// Reason: on failed, a loommcp.Discovery* code; on skipped, opted_out
+	// (discover: false) or not_promoted.
+	Reason string `json:"reason,omitempty"`
+	// count is the response's discovered: the tools this pass listed. A fork
+	// whose pass did not run or failed keeps its parent's list, which is not
+	// counted.
+	count int
+}
+
 // discoverOnIngestion is the best-effort create/fork discovery pass. When the
 // new version will become active (promote) and discovery isn't opted out, it
 // registers the spec so the pool can dial by name, runs the handshake, and —
 // if the peer is reachable AND the result still fits MaxDefinitionBytes —
 // folds discovered_tools into def and re-marshals. discovered_tools is NOT
 // part of content_sha256, so the dedup hash computed by the caller stays
-// valid. Returns the (possibly updated) defJSON + the discovered count.
-// Never errors: an unreachable peer leaves def untouched (empty tools) and
-// self-heals via lazy registration on first call.
-func (m *MCPServerDef) discoverOnIngestion(ctx context.Context, tenantID, name string, in mcpServerDefInput, promote bool, def *mcpServerOverlay, defJSON []byte) ([]byte, int) {
-	discover := promote && m.Pool != nil
-	if in.Discover != nil {
-		discover = discover && *in.Discover
+// valid. Returns the (possibly updated) defJSON + the outcome.
+// Never errors: an unreachable peer leaves def untouched and self-heals via
+// lazy registration on first call; the outcome says why.
+func (m *MCPServerDef) discoverOnIngestion(ctx context.Context, tenantID, name string, in mcpServerDefInput, promote bool, def *mcpServerOverlay, defJSON []byte) ([]byte, discoveryOutcome) {
+	failed := func(reason string) ([]byte, discoveryOutcome) {
+		return defJSON, discoveryOutcome{Status: "failed", Reason: reason}
 	}
-	if !discover {
-		return defJSON, 0
+	switch {
+	case in.Discover != nil && !*in.Discover:
+		return defJSON, discoveryOutcome{Status: "skipped", Reason: "opted_out"}
+	case !promote:
+		return defJSON, discoveryOutcome{Status: "skipped", Reason: "not_promoted"}
+	case m.Pool == nil:
+		return failed(loommcp.DiscoveryUnreachable)
 	}
 	// Register under (tenant, name) so pool.Get resolves to THIS tenant's
 	// connection params during the discovery handshake.
 	m.Registry.Set(specFromOverlay(tenantID, name, *def))
 	tools, err := m.discoverTools(ctx, tenantID, name)
 	if err != nil {
-		return defJSON, 0 // best-effort — keep metadata-only def; lazy/rediscover later.
+		return failed(loommcp.DiscoveryReason(err)) // best-effort — keep metadata-only def; lazy/rediscover later.
 	}
 	withTools := *def
 	withTools.DiscoveredTools = tools
 	b, merr := json.Marshal(withTools)
-	if merr != nil || (m.MaxDefinitionBytes > 0 && len(b) > m.MaxDefinitionBytes) {
+	if merr != nil {
+		return failed(loommcp.DiscoveryProtocolError) // a schema that is not JSON
+	}
+	if m.MaxDefinitionBytes > 0 && len(b) > m.MaxDefinitionBytes {
 		// Tools push the definition past the cap → store metadata-only; the
 		// operator can rediscover with a larger cap if they really need them.
-		return defJSON, 0
+		return failed(loommcp.DiscoveryTooLarge)
 	}
 	*def = withTools
-	return b, len(tools)
+	return b, discoveryOutcome{Status: "ok", count: len(tools)}
 }
 
 // ---- rediscover ----
@@ -816,7 +856,9 @@ func (m *MCPServerDef) execRediscover(ctx context.Context, in mcpServerDefInput)
 	}
 	newTools, err := m.discoverTools(ctx, tenantID, in.Name)
 	if err != nil {
-		return errResult(fmt.Sprintf("rediscover: pool.Get: %s", err)), nil
+		// The code, not the error: it can quote the server's URL or answer.
+		return errResult(fmt.Sprintf("rediscover: discovery failed (%s): %s. The server log has the full error",
+			loommcp.DiscoveryReason(err), loommcp.DiscoveryAdvice(err, definitionDiscovery(active.Definition) == config.MCPDiscoveryAnonymous))), nil
 	}
 	// Reshape onto a new row version (fork-from-current; preserves audit history).
 	var ov mcpServerOverlay
@@ -970,6 +1012,14 @@ func definitionOperatorAuthored(raw json.RawMessage) bool {
 	return json.Unmarshal(raw, &ov) == nil && ov.OperatorAuthored
 }
 
+// definitionDiscovery reads a stored definition's discovery; a body that does
+// not decode has none.
+func definitionDiscovery(raw json.RawMessage) string {
+	var ov mcpServerOverlay
+	_ = json.Unmarshal(raw, &ov)
+	return ov.Discovery
+}
+
 // admitAuthor holds a version to what its author may store, after
 // bindOperatorEnv has stamped OperatorAuthored and validateOverlay the shape:
 //
@@ -1047,6 +1097,9 @@ func (m *MCPServerDef) validateOverlay(ov mcpServerOverlay) error {
 		return err
 	}
 	if err := config.ValidateBinaryResultsMinBytes(ov.BinaryResults, ov.BinaryResultsMinBytes); err != nil {
+		return err
+	}
+	if err := config.ValidateMCPDiscovery(ov.Discovery); err != nil {
 		return err
 	}
 	switch ov.Transport {
@@ -1196,6 +1249,8 @@ func signFromMCPServerOverlay(name string, ov mcpServerOverlay) string {
 
 		BinaryResults:         ov.BinaryResults,
 		BinaryResultsMinBytes: ov.BinaryResultsMinBytes,
+
+		Discovery: ov.Discovery,
 	})
 }
 

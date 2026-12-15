@@ -51,7 +51,7 @@ func (a *runAdmission) narrowTools() {
 	a.callerACL = runCallerACL(a.ctx)
 	// RFC CT: context.recall auto-grants the Recall tool so enabling recall works
 	// without also listing Recall in tools:.
-	a.allowedTools, a.aclRemovedTools = s.runToolset(a.ctx, discoverCtx, a.effectiveTenantID, a.agentDef, a.in.Tools,
+	a.allowedTools, a.aclRemovedTools, a.mcpFailed = s.runToolset(a.ctx, discoverCtx, a.effectiveTenantID, a.agentDef, a.in.Tools,
 		config.MergeContext(a.agentDef.Context, a.in.Context), a.callerACL, func(in []tools.Tool) []tools.Tool {
 			if a.in.AllowedHosts == nil && !s.cfg().Env.HTTPCallerAuthoritative {
 				return in
@@ -78,26 +78,43 @@ func (a *runAdmission) narrowTools() {
 // the Recall grant, the caller's ACL removing what it may not invoke, then
 // narrowHosts — the caller's host list narrowing, never widening, the
 // operator's. discoverCtx is the MCP discovery's (a fresh run's carries its
-// credentials); the ACL is asked on ctx.
+// credentials); the ACL is asked on ctx. It returns the tools, those the ACL
+// removed, and the MCP servers whose tools could not be listed.
 func (s *Server) runToolset(ctx, discoverCtx context.Context, tenantID string, def config.AgentDef, callerTools []string,
-	recallCtx *config.Context, acl *authz.Effective, narrowHosts func([]tools.Tool) []tools.Tool) ([]tools.Tool, []string) {
+	recallCtx *config.Context, acl *authz.Effective, narrowHosts func([]tools.Tool) []tools.Tool) ([]tools.Tool, []string, []tools.MCPDiscoveryFailure) {
 	s.runPhase("tools.filter")
-	allowed := filterTools(s.candidateTools(discoverCtx, tenantID, def.Tools), def.Tools, callerTools)
+	candidates, mcpFailed := s.candidateTools(discoverCtx, tenantID, def.Tools)
+	allowed := filterTools(candidates, def.Tools, callerTools)
 	s.runPhase("tools.recall")
 	allowed = s.grantRecallTool(allowed, recallCtx)
 	s.runPhase("tools.acl")
 	allowed, removed := tools.NarrowToolsByACL(ctx, acl, allowed)
 	s.runPhase("tools.hosts")
-	return narrowHosts(allowed), removed
+	return narrowHosts(allowed), removed, mcpFailed
 }
 
 // emitRunStartWarnings says once, at a run's start, what the run holds and
 // cannot use: a tool its definition grants inertly, a tool the caller's ACL
-// withheld, an interruption setting on an agent without the tool.
-func emitRunStartWarnings(def config.AgentDef, aclRemoved []string, allowed []tools.Tool, interruption *config.AgentInterruptionACL, emit func(providers.Event)) {
+// withheld, the tools of an MCP server that could not be listed, an
+// interruption setting on an agent without the tool.
+func emitRunStartWarnings(def config.AgentDef, aclRemoved []string, mcpFailed []tools.MCPDiscoveryFailure, allowed []tools.Tool, interruption *config.AgentInterruptionACL, emit func(providers.Event)) {
 	emitInertCapabilityWarnings(def, emit)
 	emitACLRemovedTools(aclRemoved, emit)
+	emitMCPDiscoveryFailures(mcpFailed, emit)
 	emitInertInterruption(holdsInterruptionTool(allowed), interruption, emit)
+}
+
+// emitMCPDiscoveryFailures reports, once at run start, each MCP server the
+// agent names whose tools could not be listed, so the run holds none of them
+// (RFC IJ). The model is not told: its prompt is unchanged.
+func emitMCPDiscoveryFailures(failed []tools.MCPDiscoveryFailure, emit func(providers.Event)) {
+	for _, f := range failed {
+		emit(providers.Event{
+			Type:            providers.EventCapabilityInert,
+			Text:            f.Message,
+			CapabilityInert: &providers.CapabilityInertInfo{Tool: f.Tool, Gate: "mcp_discovery", Message: f.Message},
+		})
+	}
 }
 
 // buildPrompt resolves the system prompt (skill bodies, memory injection)
@@ -441,7 +458,7 @@ func (a *runAdmission) buildEmit() {
 
 	// A tool the agent holds and cannot use, said once here rather than
 	// discovered by the model being refused mid-task.
-	emitRunStartWarnings(a.agentDef, a.aclRemovedTools, a.allowedTools, a.in.Interruption, a.emit)
+	emitRunStartWarnings(a.agentDef, a.aclRemovedTools, a.mcpFailed, a.allowedTools, a.in.Interruption, a.emit)
 
 	// PR 2: operator steering queue for this run (in-flight input injection).
 	a.steerQ, a.onSteer, a.closeSteer, a.deregSteer = s.makeSteer(a.runParent, a.runID, a.agentID, a.sessionID, a.effectiveUserID, a.emit)

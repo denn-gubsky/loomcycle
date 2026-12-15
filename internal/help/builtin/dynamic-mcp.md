@@ -59,7 +59,7 @@ A row in `mcp_server_defs` carries the substrate's content fields:
 name, description, transport ("http" | "streamable-http" |
 "stdio" [opt-in]), url, headers (map<string,string>),
 command/args/env (stdio only), binary_results,
-binary_results_min_bytes, discovered_tools (cached;
+binary_results_min_bytes, discovery, discovered_tools (cached;
 refreshed via rediscover)
 ```
 
@@ -82,6 +82,20 @@ refused at `create` / `fork`. Both keys are content (part of
 `content_sha256`); `passthrough` and `4096` hash as their absence. A
 `fork` that sets `binary_results: passthrough` drops an inherited
 minimum. A yaml `mcp_servers.<name>` entry takes the same two keys.
+
+**Whose credential lists the tools.** `discovery: tenant` (the default)
+reads the tool list with the tenant's stored credential, never a user's
+or an agent's, because the list is shown to the whole tenant. A per-run
+value (`${run.user_bearer}`, `${run.credentials.<name>}`) is the
+exception: a list read at a run's start uses that run's own, and the
+whole tenant then sees what the server listed for it.
+`discovery: anonymous` leaves out every header that names a credential
+(`$cred:`, `$oauth:`, `$ghapp:`, `${run.user_bearer}`,
+`${run.credentials.<name>}`) and sends the plain ones: use it for a
+server that lists its tools without sign-in. Tool calls always use the
+run's own credential. The key is content; `tenant` hashes as its
+absence. A yaml `mcp_servers.<name>` entry takes it too, and a stdio
+server has no headers for it to act on.
 
 Plus the standard substrate metadata: `def_id`, `version`,
 `parent_def_id`, `created_at`, `created_by_*`, `retired`,
@@ -184,6 +198,21 @@ the new active row (different URL / headers). `retire` evicts the
 pool entry; in-flight calls complete, new calls get a clean
 "tool not found" error.
 
+## What create and fork say about discovery
+
+A `create` or `fork` that makes its version active reads the server's
+tool list. The version is saved whether or not that works; the answer
+says how it went, beside `discovered` (the number of tools listed):
+
+| `discovery.status` | `discovery.reason` |
+|---|---|
+| `ok` | none |
+| `skipped` | `opted_out` (`discover: false`) or `not_promoted` |
+| `failed` | `auth_rejected` (401 or 403), `credential_unresolved` (a header's credential is not stored for the tenant, or is a per-run one the discovery did not have, and the server refused without it), `unreachable`, `timeout`, `protocol_error`, or `too_large` (the list would pass the definition's size limit) |
+
+`rediscover` fails with the same codes. The server log has the full
+error.
+
 ## Advertising at run start (F33)
 
 Dispatch (above) is only half the story. For a model to *emit*
@@ -198,8 +227,9 @@ registry and advertises the matching servers' tools:
 - A **referenced** server with an **empty** cache — discovery was
   skipped (`discover:false`) or its peer was unreachable at
   registration — is handshaked once at run start (bounded; default 10s)
-  so its tools are advertised this run, and the pool entry is left warm
-  for the dispatch above.
+  so its tools are advertised this run. When that fails the run starts
+  without them, and its stream gets one `capability_inert` event with
+  gate `mcp_discovery`, the server's name and one of the reasons above.
 
 Without this, an agent whose `tools` is **only** a dynamic-MCP
 wildcard (e.g. `["mcp__telegram-dyn__*"]`) and that carries no native
@@ -288,7 +318,7 @@ tables untouched.
 | `mcp_server_def_name_collision` | A yaml `mcp_servers.<name>` already owns this name. |
 | `mcp_server_def_name_invalid` | Name fails the substrate's `[a-z0-9-]{1,64}` shape. |
 | `mcp_server_def_parent_not_found` | `fork` was passed a `parent_def_id` that doesn't exist. |
-| `mcp_server_def_rediscover_failed` | The upstream `tools/list` exchange timed out or returned a protocol error. |
+| `mcp_server_def_rediscover_failed` | The upstream `tools/list` exchange failed; the message holds the reason code (`auth_rejected`, `timeout`, …). |
 
 The errors are typed in the substrate response payload; consumers
 discriminate by code rather than parsing the message string.

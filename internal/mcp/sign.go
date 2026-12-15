@@ -12,7 +12,8 @@
 //	what the model is handed, so two defs differing in it are not the
 //	same server; "passthrough" normalises to absent, so every row stored
 //	before the field keeps its hash), binary_results_min_bytes (likewise;
-//	4096, the default, normalises to absent)
+//	4096, the default, normalises to absent), discovery (RFC IJ: it changes
+//	what the server is sent; "tenant", the default, normalises to absent)
 //
 // Explicitly excluded:
 //   - def_id, version, parent_def_id, created_at, created_by_*,
@@ -49,6 +50,7 @@ type MCPServerContent struct {
 	BinaryResults         string            `json:"binary_results,omitempty"`
 	BinaryResultsMinBytes int               `json:"binary_results_min_bytes,omitempty"`
 	Description           string            `json:"description,omitempty"`
+	Discovery             string            `json:"discovery,omitempty"`
 	Headers               map[string]string `json:"headers,omitempty"`
 	Name                  string            `json:"name,omitempty"`
 	Transport             string            `json:"transport,omitempty"`
@@ -84,6 +86,9 @@ func normalize(c *MCPServerContent) {
 	}
 	if c.BinaryResultsMinBytes == defaultBinaryResultsMinBytes {
 		c.BinaryResultsMinBytes = 0 // likewise
+	}
+	if c.Discovery == "tenant" {
+		c.Discovery = "" // likewise
 	}
 }
 

@@ -671,6 +671,7 @@ export type {
   EnsureMcpServerOptions,
   EnsureMcpServerResult,
   MCPServerDefRowResponse,
+  MCPServerDiscovery,
   MCPServerDefVerifyResult,
   // Inline code-js agent ingestion (v0.19.0, RFC J)
   AgentDefOverlay,

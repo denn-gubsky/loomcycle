@@ -1839,7 +1839,9 @@ type HookDecisionInfo struct {
 type CapabilityInertInfo struct {
 	// Tool is the granted tool, as named in the agent's `tools` list.
 	Tool string `json:"tool"`
-	// Gate is the yaml key that governs it, e.g. "agent_def_scopes".
+	// Gate is the yaml key that governs it, e.g. "agent_def_scopes"; or
+	// "mcp_discovery" when an MCP server's tools (Tool is mcp__<server>__*)
+	// could not be listed at run start.
 	Gate string `json:"gate"`
 	// Message is a human-readable line naming the tool, the gate and what to
 	// set. Optional, but always populated by the runtime.

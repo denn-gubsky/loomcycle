@@ -581,6 +581,7 @@ func TestPool_PeekTools_ReturnsNilForUnknownServer(t *testing.T) {
 
 func TestPool_PeekTools_ReturnsCachedSnapshotAfterGet(t *testing.T) {
 	pool := newPoolWithFake(t, "ok")
+	pool.SetShares(func(_, _ string) bool { return true }) // a stdio server
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if _, _, err := pool.Get(ctx, "search"); err != nil {
