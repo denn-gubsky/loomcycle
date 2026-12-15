@@ -215,3 +215,55 @@ func TestSettleChannel_ReportsTheOutcome(t *testing.T) {
 		t.Errorf("Settle calls = %v, want [true]", got)
 	}
 }
+
+// A run's Signal wakes on every message its loop will take, leaves it in the
+// queue, and looks the run up on each call, so it works before the run
+// registers and after it has gone.
+func TestSignal_ReportsInputWithoutTakingIt(t *testing.T) {
+	r := NewRegistry(4)
+	sig := r.Signal("run1")
+	if arrived, waiting := sig.InputWatch(); arrived != nil || waiting {
+		t.Fatalf("unregistered run: InputWatch = (%v, %v), want (nil, false)", arrived, waiting)
+	}
+	q, dereg := r.Register(Entry{RunID: "run1"})
+	closed := func(c <-chan struct{}) bool {
+		select {
+		case <-c:
+			return true
+		default:
+			return false
+		}
+	}
+	arrived, waiting := sig.InputWatch()
+	if waiting || closed(arrived) {
+		t.Fatal("an empty queue reads as having input")
+	}
+	// A verdict is for a run held for review, not for a tool that waits.
+	if _, err := r.Push(context.Background(), "run1", Message{Kind: KindApprove}); err != nil {
+		t.Fatal(err)
+	}
+	if closed(arrived) {
+		t.Error("a verdict woke the waiter")
+	}
+	<-q
+	if _, err := r.Push(context.Background(), "run1", Message{Text: "hi"}); err != nil {
+		t.Fatal(err)
+	}
+	if !closed(arrived) {
+		t.Error("a message did not wake the waiter")
+	}
+	if again, waiting := sig.InputWatch(); !waiting || closed(again) {
+		t.Error("with a message queued: want waiting, on a fresh channel")
+	}
+	if len(q) != 1 {
+		t.Errorf("queue holds %d, want the message untaken", len(q))
+	}
+	dereg()
+	if arrived, waiting := sig.InputWatch(); arrived != nil || waiting {
+		t.Error("an ended run still reports input")
+	}
+	var none *Registry
+	if arrived, waiting := none.Signal("run1").InputWatch(); arrived != nil || waiting {
+		t.Error("no registry: want nothing to wait for")
+	}
+}

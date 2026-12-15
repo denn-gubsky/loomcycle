@@ -164,6 +164,31 @@ type Entry struct {
 	// last time: every later push is refused as if the run had ended. Written
 	// and read only under the registry lock (see offer).
 	closed bool
+	// input tells a tool call blocked inside the run (Context op=wait) that
+	// something arrived for it, without taking it off the queue. A pointer,
+	// as parked is, so the value-copied Entry shares it.
+	input *inputSignal
+}
+
+// inputSignal wakes a waiter when input arrives for a run (RFC II). Each
+// arrival closes the current channel and installs a fresh one, so a waiter
+// that fetched the channel before an arrival sees it closed.
+type inputSignal struct {
+	mu sync.Mutex
+	ch chan struct{}
+}
+
+func (s *inputSignal) current() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.ch
+}
+
+func (s *inputSignal) wake() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	close(s.ch)
+	s.ch = make(chan struct{})
 }
 
 // Closed reports whether the run has closed its queue: it is finishing, and
@@ -183,6 +208,11 @@ func (e Entry) offer(m Message) (bool, error) {
 	}
 	select {
 	case e.ch <- m:
+		// After the send, so a waiter that misses the wake sees the message
+		// in the queue (Signal.InputWatch reads both under the lock).
+		if e.input != nil && !m.IsVerdict() {
+			e.input.wake()
+		}
 		return true, nil
 	default:
 		return false, ErrQueueFull
@@ -234,6 +264,7 @@ func (r *Registry) Register(e Entry) (<-chan Message, func()) {
 	ch := make(chan Message, r.cap)
 	e.ch = ch
 	e.parked = &atomic.Bool{}
+	e.input = &inputSignal{ch: make(chan struct{})}
 	r.mu.Lock()
 	r.entries[e.RunID] = e
 	r.mu.Unlock()
@@ -375,4 +406,43 @@ func (r *Registry) IsParked(runID string) bool {
 	e, ok := r.entries[runID]
 	r.mu.RUnlock()
 	return ok && e.parked != nil && e.parked.Load()
+}
+
+// Signal is a run's view of its own queue for a tool call that blocks inside
+// the run (Context op=wait, RFC II): it reports input the loop has not taken
+// yet and never takes it, so the loop still delivers it at its next iteration
+// boundary as usual.
+type Signal struct {
+	r     *Registry
+	runID string
+}
+
+// Signal returns runID's Signal; nil on a nil registry or an empty run id.
+// The run's entry is looked up on every InputWatch, so a Signal made before
+// the run registers, or used after it deregisters, is safe.
+func (r *Registry) Signal(runID string) *Signal {
+	if r == nil || runID == "" {
+		return nil
+	}
+	return &Signal{r: r, runID: runID}
+}
+
+// InputWatch returns a channel closed when input next arrives for the run,
+// and whether input is already waiting in its queue. A review verdict is not
+// input here: only a run parked for review reads one. With no live entry the
+// channel is nil, which never fires.
+func (s *Signal) InputWatch() (arrived <-chan struct{}, waiting bool) {
+	if s == nil {
+		return nil, false
+	}
+	s.r.mu.RLock()
+	defer s.r.mu.RUnlock()
+	e, ok := s.r.entries[s.runID]
+	if !ok || e.input == nil {
+		return nil, false
+	}
+	// The channel before the length: a push between the two either shows in
+	// the length or closes the channel fetched here.
+	arrived = e.input.current()
+	return arrived, !e.VerdictsOnly && len(e.ch) > 0
 }

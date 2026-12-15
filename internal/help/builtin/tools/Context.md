@@ -28,6 +28,8 @@ Four calls answer most questions before you make a mistake:
 - **Ask `can` before you plan a path your access rules may refuse** — running
   another agent, writing a shared scope, using a tool — rather than trying it
   and failing. `reach` lists what of one kind your rules allow at all.
+- **Use `wait`** between checks on something outside loomcycle, instead of
+  checking again and again: each check is a full model call.
 - **Do not use Context** to read past conversations. That is the `History`
   tool.
 - **Do not use Context** to create or change agents, skills or channels. That
@@ -56,6 +58,7 @@ Every operation takes `op`. Fetch one operation's article, with examples, as
 | `state` | your recorded structured state (stateful runs only) | — |
 | `can` | whether your access rules allow an action on a resource | `action` + `resource`, or `queries` |
 | `reach` | the allow and deny patterns your rules hold for one resource type | `type`, `action` |
+| `wait` | wait, in this one call, for something outside loomcycle such as a CI job | `ms` |
 
 ## What Context never shows
 

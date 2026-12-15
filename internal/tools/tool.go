@@ -1219,6 +1219,32 @@ func PauseGateFromContext(ctx context.Context) PauseGate {
 	return g
 }
 
+// SteerSignal reports input waiting for the run — an operator's turn, a
+// compaction, a delivery from a channel it listens to — that the loop takes at
+// its next iteration boundary. A tool that blocks inside the run (Context
+// op=wait, RFC II) watches it to end early; it never takes the input. The
+// concrete value is *steer.Signal, threaded in via ctx as the pause gate is.
+type SteerSignal interface {
+	// InputWatch returns a channel closed when input next arrives (nil: never)
+	// and whether input is already waiting.
+	InputWatch() (arrived <-chan struct{}, waiting bool)
+}
+
+type ctxKeySteerSignal struct{}
+
+// WithSteerSignal attaches the run's SteerSignal to ctx. A nil signal is
+// stored too: a sub-agent's ctx descends from its parent's tool call, and
+// must not see the parent's input as its own.
+func WithSteerSignal(ctx context.Context, s SteerSignal) context.Context {
+	return context.WithValue(ctx, ctxKeySteerSignal{}, s)
+}
+
+// SteerSignalFromContext returns the run's SteerSignal, or nil when unset.
+func SteerSignalFromContext(ctx context.Context) SteerSignal {
+	s, _ := ctx.Value(ctxKeySteerSignal{}).(SteerSignal)
+	return s
+}
+
 // --- Compaction (context-compaction v2) ----------------------------------
 
 type ctxKeyCompactRequest struct{}
