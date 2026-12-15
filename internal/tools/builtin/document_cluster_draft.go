@@ -51,7 +51,9 @@ const (
 
 // taxonomyDraftClustersDDL is built per tier, like lens_basis: the centroid is the
 // cluster's unit mean as float32 little-endian, BLOB on sqlite and BYTEA on
-// postgres; members is a JSON array of document ids.
+// postgres; members is a JSON array of {id, margin} (margin absent for a member
+// that was routed, or whose cluster was edited since), or, as written before
+// margins, of plain document ids: decodeDraftMembers reads both.
 func taxonomyDraftClustersDDL(binType string) string {
 	return `CREATE TABLE IF NOT EXISTS taxonomy_draft_clusters (
 		chunk_id TEXT PRIMARY KEY, document_id TEXT NOT NULL,
@@ -133,12 +135,12 @@ func (d *Document) loadCompareDrafts(ctx context.Context, key sqlmem.ScopeKey, p
 		}
 		e := clusterEarlier{path: p, labels: map[string]string{}}
 		for _, r := range res.Rows {
-			var members []string
-			if err := json.Unmarshal([]byte(asStr(r[1])), &members); err != nil {
+			members, err := decodeDraftMembers(asStr(r[1]))
+			if err != nil {
 				return nil, nil, fmt.Errorf("the clusters of %s: %w", p, err)
 			}
 			for _, m := range members {
-				e.labels[m] = asStr(r[0])
+				e.labels[m.ID] = asStr(r[0])
 			}
 		}
 		out = append(out, e)
@@ -159,7 +161,71 @@ type draftWriter struct {
 type draftClusterRow struct {
 	chunkID  string
 	centroid []float32
-	members  []string
+	members  []draftMember
+}
+
+// draftMember is one member of a draft cluster. Margin is the cosine of its
+// nearest sibling cluster's centroid less the second nearest's at the cluster's
+// level, as node_stats assign measures it (leave-one-out centroids,
+// nodestats.Ranker): kept for display, set at clustering time for a sampled member
+// only.
+type draftMember struct {
+	ID     string   `json:"id"`
+	Margin *float64 `json:"margin,omitempty"`
+}
+
+// decodeDraftMembers reads a members column: [{id, margin}] or, as written before
+// margins, [id].
+func decodeDraftMembers(s string) ([]draftMember, error) {
+	var out []draftMember
+	if err := json.Unmarshal([]byte(s), &out); err == nil {
+		return out, nil
+	}
+	var ids []string
+	if err := json.Unmarshal([]byte(s), &ids); err != nil {
+		return nil, fmt.Errorf("members: %w", err)
+	}
+	out = make([]draftMember, len(ids))
+	for i, id := range ids {
+		out[i] = draftMember{ID: id}
+	}
+	return out, nil
+}
+
+// clusterMargins is each sampled member of n's kept children with its margin (see
+// draftMember); nil when n has fewer than two kept children, where no second
+// nearest exists.
+func clusterMargins(n *nodestats.TreeNode, vecs map[string]nodestats.Vector) map[string]float64 {
+	if len(n.Children) < 2 {
+		return nil
+	}
+	nodes := make([]nodestats.Node, 0, len(n.Children))
+	for _, ch := range n.Children {
+		ms := make([]nodestats.Member, 0, len(ch.Members))
+		for _, id := range ch.Members {
+			if v, ok := vecs[id]; ok {
+				ms = append(ms, nodestats.Member{ID: id, Vec: v})
+			}
+		}
+		nodes = append(nodes, nodestats.Node{ID: ch.Key, Members: ms})
+	}
+	r, err := nodestats.NewRanker(nodes, 2)
+	if err != nil {
+		return nil // a margin is for display: none rather than a failed draft
+	}
+	out := map[string]float64{}
+	for _, ch := range n.Children {
+		for _, id := range ch.Members {
+			v, ok := vecs[id]
+			if !ok {
+				continue
+			}
+			if s, err := r.Rank(id, v); err == nil && len(s) >= 2 {
+				out[id] = s[0].Score - s[1].Score
+			}
+		}
+	}
+	return out
 }
 
 // writeClusterDraft writes ans's tree as the draft name, filling each view's
@@ -227,6 +293,7 @@ func (w *draftWriter) rootFields(key sqlmem.ScopeKey, rootID string, ans *Cluste
 // nodes writes views (the kept children of n) under parentID, each with its own
 // children, then n's (loose) chunk when loose > 0.
 func (w *draftWriter) nodes(parentID string, n *nodestats.TreeNode, views []clusterView, run *clusterRun, loose int) string {
+	margins := clusterMargins(n, run.corpus.vecs)
 	for i := range views {
 		v, ch := &views[i], &n.Children[i]
 		fields, _ := json.Marshal(map[string]any{"key": v.Key, "level": v.Level, "size": v.Size, "clustered": v.Clustered,
@@ -237,8 +304,18 @@ func (w *draftWriter) nodes(parentID string, n *nodestats.TreeNode, views []clus
 			return why
 		}
 		v.ChunkID = id
-		members := append(append([]string{}, ch.Members...), run.routed.into[ch.Key]...)
-		sort.Strings(members)
+		members := make([]draftMember, 0, len(ch.Members)+len(run.routed.into[ch.Key]))
+		for _, id := range ch.Members {
+			m := draftMember{ID: id}
+			if g, ok := margins[id]; ok {
+				m.Margin = &g
+			}
+			members = append(members, m)
+		}
+		for _, id := range run.routed.into[ch.Key] {
+			members = append(members, draftMember{ID: id})
+		}
+		sort.Slice(members, func(a, b int) bool { return members[a].ID < members[b].ID })
 		w.rows = append(w.rows, draftClusterRow{chunkID: id, centroid: float32s(ch.Centroid.Unit), members: members})
 		if why := w.nodes(id, ch, v.Children, run, v.Loose); why != "" {
 			return why

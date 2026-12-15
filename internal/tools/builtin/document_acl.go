@@ -165,6 +165,10 @@ var docACLOps = map[string]docACLRule{
 	// create_document and create_chunk, each asking what it asks of a caller's own
 	// write (document_cluster_draft.go).
 	clusterOp: {verb: "read", target: docACLListing},
+	// cluster_edit is gated as cluster; each chunk write it makes goes through
+	// create_chunk, move_chunk, delete_chunk or update_chunk, each asking what it asks
+	// of a caller's own write (document_cluster_edit.go).
+	clusterEditOp: {verb: "read", target: docACLListing},
 	// measure reads the series stored beside the documents; it asks read on the
 	// ontology document itself. The series are computed from the documents every
 	// member may read (RFC GM C8), so every such reader gets the same rows.
