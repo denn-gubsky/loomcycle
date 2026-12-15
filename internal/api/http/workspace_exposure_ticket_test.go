@@ -70,7 +70,7 @@ func newTicketFixture(t *testing.T, strict bool, recheck time.Duration) *ticketF
 		s.cfg().ResolvedAuth = strictPolicy()
 	}
 	s.SetWorkspaceExposures(testExposures{Manager: f.m, f: f}, config.WorkspaceExposeConfig{MaxConnections: 8,
-		RequestsPerSecond: 100, BytesPerSecond: 1 << 30, MaxMessageBytes: 1 << 20, IdleTimeoutS: 600, SocketLifetimeS: 3600})
+		RequestsPerSecond: 100, BytesPerSecond: 1 << 30, MaxMessageBytes: 1 << 20, IdleTimeoutS: 600, SocketLifetimeS: 3600}, 0)
 	s.exposures.socketRecheck = recheck
 	mux := http.NewServeMux()
 	mux.Handle(exposureRoutePattern, s.authMiddleware(http.HandlerFunc(s.handleWorkspaceExposure)))

@@ -162,6 +162,12 @@ type WorkspaceSurfaceSharing struct {
 	// MaxWakesPerMemberPerMinute bounds each person's waking events on a
 	// shared surface a minute. Default 6.
 	MaxWakesPerMemberPerMinute int `yaml:"max_wakes_per_member_per_minute,omitempty"`
+	// MaxConnectionsPerMember bounds the requests one member's pages have
+	// open at once to the surface's workspace, per replica: a page's stream
+	// is one for its whole life. The members together also leave one
+	// member's worth of workspace.expose.max_connections (at most half) to
+	// the owner's pages. Default 4.
+	MaxConnectionsPerMember int `yaml:"max_connections_per_member,omitempty"`
 	// AllowWithFeeds lets a surface with feeds be shared (RFC IH D11): its
 	// feeds run under the owner's credentials, so members see what the
 	// owner's grants fetch. Off by default; on, a share still has to ask
@@ -266,6 +272,8 @@ const (
 	MaxWorkspaceSurfaceSharingMaxMemberTTLS       = 90 * 86400
 	DefaultWorkspaceSurfaceSharingEventsPerMinute = 30
 	DefaultWorkspaceSurfaceSharingWakesPerMinute  = 6
+	DefaultWorkspaceSurfaceSharingMemberConns     = 4
+	MaxWorkspaceSurfaceSharingMemberConns         = 1024
 	MaxWorkspaceSurfaceSharingPerMemberPerMinute  = 6000
 	MaxWorkspaceSurfaceMaxFeedCalls               = 256
 )
@@ -652,6 +660,9 @@ func (w WorkspaceConfig) Resolved() WorkspaceConfig {
 	}
 	if w.Surface.Sharing.MaxWakesPerMemberPerMinute == 0 {
 		w.Surface.Sharing.MaxWakesPerMemberPerMinute = DefaultWorkspaceSurfaceSharingWakesPerMinute
+	}
+	if w.Surface.Sharing.MaxConnectionsPerMember == 0 {
+		w.Surface.Sharing.MaxConnectionsPerMember = DefaultWorkspaceSurfaceSharingMemberConns
 	}
 	if w.Expose.MaxConnections == 0 {
 		w.Expose.MaxConnections = DefaultWorkspaceExposeMaxConnections
@@ -1138,6 +1149,7 @@ func validateSurfaceSharing(s WorkspaceSurfaceSharing) error {
 		{"max_member_ttl_s", s.MaxMemberTTLS, DefaultWorkspaceSurfaceSharingMaxMemberTTLS, MaxWorkspaceSurfaceSharingMaxMemberTTLS},
 		{"max_events_per_member_per_minute", s.MaxEventsPerMemberPerMinute, DefaultWorkspaceSurfaceSharingEventsPerMinute, MaxWorkspaceSurfaceSharingPerMemberPerMinute},
 		{"max_wakes_per_member_per_minute", s.MaxWakesPerMemberPerMinute, DefaultWorkspaceSurfaceSharingWakesPerMinute, MaxWorkspaceSurfaceSharingPerMemberPerMinute},
+		{"max_connections_per_member", s.MaxConnectionsPerMember, DefaultWorkspaceSurfaceSharingMemberConns, MaxWorkspaceSurfaceSharingMemberConns},
 	} {
 		if b.v < 0 || b.v > b.most {
 			return fmt.Errorf("workspace.surface.sharing.%s: %d is out of range (0 for the default %d, or 1 to %d)", b.key, b.v, b.def, b.most)

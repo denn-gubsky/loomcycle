@@ -1325,9 +1325,11 @@ type workspaceReleaser interface {
 }
 
 // SetWorkspaceExposures serves the workspaces' exposed ports (RFC GW §5.3)
-// with workspace.expose's bounds (resolved). Boot wiring only.
-func (s *Server) SetWorkspaceExposures(x workspaceExposures, c config.WorkspaceExposeConfig) {
-	s.exposures = newExposureHandler(x, exposeRouteLimits{MaxConnections: c.MaxConnections,
+// with workspace.expose's bounds (resolved), and each shared surface
+// member's bound on open requests (workspace.surface.sharing.
+// max_connections_per_member; 0 is its default). Boot wiring only.
+func (s *Server) SetWorkspaceExposures(x workspaceExposures, c config.WorkspaceExposeConfig, memberConns int) {
+	s.exposures = newExposureHandler(x, exposeRouteLimits{MaxConnections: c.MaxConnections, MemberConnections: memberConns,
 		RequestsPerSecond: c.RequestsPerSecond, BytesPerSecond: c.BytesPerSecond, MaxMessageBytes: c.MaxMessageBytes,
 		SocketIdle: time.Duration(c.IdleTimeoutS) * time.Second, SocketLifetime: time.Duration(c.SocketLifetimeS) * time.Second})
 	// A page's socket re-checks its credential as the document feed does.

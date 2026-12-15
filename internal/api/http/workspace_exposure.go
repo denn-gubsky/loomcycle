@@ -53,6 +53,11 @@ type exposeRouteLimits struct {
 	// SocketIdle closes a socket no message crossed for this long;
 	// SocketLifetime closes any socket this long after it opened.
 	SocketIdle, SocketLifetime time.Duration
+	// MemberConnections bounds the requests one member of a shared surface
+	// (RFC IH) has open at once to the workspace's pages
+	// (workspace.surface.sharing.max_connections_per_member); 0 is
+	// defaultMemberConnections.
+	MemberConnections int
 }
 
 const (
@@ -228,7 +233,11 @@ func (h *exposureHandler) serve(w http.ResponseWriter, r *http.Request, p auth.P
 		return
 	}
 	// A socket counts as one open request for its whole life.
-	release, why := h.gate.admit(row.ID)
+	member := ""
+	if e.IsMember() {
+		member = p.Subject
+	}
+	release, why := h.gate.admit(row.ID, member)
 	if why != "" {
 		http.Error(w, why, http.StatusTooManyRequests)
 		return
@@ -514,21 +523,47 @@ func (exposureAddr) String() string  { return "workspace" }
 // exposureGate keeps workspace.expose's per-workspace bounds on this
 // replica: requests open at once, requests started per second, and answer
 // bytes per second.
+//
+// A shared surface's members (RFC IH) count against the same bounds, so
+// each member is bounded first on their own (open requests and a request
+// rate per member), and the members together never take the owner's
+// reserve: a share of the open requests and of the request bucket only
+// the owner's pages use. Without it one member could hold every slot (a
+// stream is a request open for its whole life) and lock everyone out.
 type exposureGate struct {
 	lim exposeRouteLimits
 	mu  sync.Mutex
 	by  map[string]*exposureCounters
+	// members holds each member's own counters, by workspace and subject.
+	members map[string]*memberCounters
 }
 
 type exposureCounters struct {
+	open int
+	// memberOpen is how many of open are members' requests.
+	memberOpen int
+	requests   bucket
+	bytes      bucket
+	seen       time.Time
+}
+
+type memberCounters struct {
 	open     int
 	requests bucket
-	bytes    bucket
 	seen     time.Time
 }
 
+// defaultMemberConnections is a member's open requests when the limits
+// name none (config.DefaultWorkspaceSurfaceSharingMemberConnections).
+const defaultMemberConnections = 4
+
+// memberRateShare is the part of the workspace's request rate one member's
+// own bucket refills at, and the part of the workspace's bucket kept for
+// the owner's pages.
+const memberRateShare = 4
+
 func newExposureGate(lim exposeRouteLimits) *exposureGate {
-	return &exposureGate{lim: lim, by: map[string]*exposureCounters{}}
+	return &exposureGate{lim: lim, by: map[string]*exposureCounters{}, members: map[string]*memberCounters{}}
 }
 
 // exposureGateForget is how long a workspace's counters are kept unused
@@ -555,8 +590,43 @@ func (g *exposureGate) counters(wsID string, now time.Time) *exposureCounters {
 	return c
 }
 
-// admit counts a request of workspace wsID in, or says why not.
-func (g *exposureGate) admit(wsID string) (release func(), why string) {
+func (g *exposureGate) memberCounters(wsID, subject string, now time.Time) *memberCounters {
+	key := wsID + "\x00" + subject
+	c := g.members[key]
+	if c == nil {
+		if len(g.members) > 4096 {
+			for k, o := range g.members {
+				if o.open == 0 && now.Sub(o.seen) > exposureGateForget {
+					delete(g.members, k)
+				}
+			}
+		}
+		rate := max(float64(g.lim.RequestsPerSecond)/memberRateShare, 1)
+		c = &memberCounters{requests: newBucket(rate, 2*rate, now)}
+		g.members[key] = c
+	}
+	c.seen = now
+	return c
+}
+
+// memberConnections is one member's bound on open requests.
+func (g *exposureGate) memberConnections() int {
+	if g.lim.MemberConnections > 0 {
+		return g.lim.MemberConnections
+	}
+	return defaultMemberConnections
+}
+
+// ownerReserve is how many of the workspace's open requests the members
+// together never take: one member's bound, at most half of them.
+func (g *exposureGate) ownerReserve() int {
+	return min(g.memberConnections(), g.lim.MaxConnections/2)
+}
+
+// admit counts a request of workspace wsID in, or says why not. member is
+// the subject of a shared surface's member, "" for the workspace's own
+// user (who is held only to the workspace's bounds, as before).
+func (g *exposureGate) admit(wsID, member string) (release func(), why string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	now := time.Now()
@@ -564,13 +634,43 @@ func (g *exposureGate) admit(wsID string) (release func(), why string) {
 	if g.lim.MaxConnections > 0 && c.open >= g.lim.MaxConnections {
 		return nil, "the workspace's pages have the most requests open they may; try again"
 	}
-	if g.lim.RequestsPerSecond > 0 && !c.requests.take(1, now) {
-		return nil, "the workspace's pages are asked too often; try again shortly"
+	if member == "" {
+		if g.lim.RequestsPerSecond > 0 && !c.requests.take(1, now) {
+			return nil, "the workspace's pages are asked too often; try again shortly"
+		}
+		c.open++
+		return func() {
+			g.mu.Lock()
+			c.open--
+			g.mu.Unlock()
+		}, ""
+	}
+	m := g.memberCounters(wsID, member, now)
+	if m.open >= g.memberConnections() {
+		return nil, "your pages of this surface have the most requests open they may; try again"
+	}
+	if g.lim.MaxConnections > 0 && c.memberOpen >= g.lim.MaxConnections-g.ownerReserve() {
+		return nil, "the surface's members have the most requests open they may; try again"
+	}
+	if g.lim.RequestsPerSecond > 0 {
+		// The member's own bucket first, so one member's flood is refused
+		// before it spends the workspace's; then the workspace's, above
+		// the owner's reserve.
+		if !m.requests.take(1, now) {
+			return nil, "your pages of this surface are asked too often; try again shortly"
+		}
+		if !c.requests.takeAbove(1, c.requests.burst/memberRateShare, now) {
+			return nil, "the workspace's pages are asked too often; try again shortly"
+		}
 	}
 	c.open++
+	c.memberOpen++
+	m.open++
 	return func() {
 		g.mu.Lock()
 		c.open--
+		c.memberOpen--
+		m.open--
 		g.mu.Unlock()
 	}, ""
 }
@@ -647,6 +747,17 @@ func (b *bucket) refill(now time.Time) {
 func (b *bucket) take(n float64, now time.Time) bool {
 	b.refill(now)
 	if b.tokens < n {
+		return false
+	}
+	b.tokens -= n
+	return true
+}
+
+// takeAbove takes n tokens only when floor tokens are left after it, the
+// share of the bucket held back for someone else.
+func (b *bucket) takeAbove(n, floor float64, now time.Time) bool {
+	b.refill(now)
+	if b.tokens-n < floor {
 		return false
 	}
 	b.tokens -= n
