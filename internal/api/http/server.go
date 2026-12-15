@@ -74,6 +74,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/tools/policy"
 	"github.com/denn-gubsky/loomcycle/internal/transcribe/vision"
 	"github.com/denn-gubsky/loomcycle/internal/turncancel"
+	"github.com/denn-gubsky/loomcycle/internal/useraddr"
 	"github.com/denn-gubsky/loomcycle/internal/webui"
 	"github.com/denn-gubsky/loomcycle/internal/workspace"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/lifecycle"
@@ -152,6 +153,11 @@ type Server struct {
 	// C); nil or disabled leaves OpenID Connect off. Wired via
 	// SetOIDCKeySealer.
 	oidcSealer *credential.Sealer
+	// deploymentLabel holds the shared tenant's label in the git commit
+	// author's fallback address (RFC IF Q3a), the holder the Git tool reads.
+	// nil (a server built without boot) labels it "". Wired via
+	// SetDeploymentLabel.
+	deploymentLabel *useraddr.DeploymentLabel
 	// queueSealer seals a queued run's per-run secrets so a restart can start
 	// it again (queued_runs.go). nil or disabled ⇒ such a run stores none and
 	// is failed at the restart. Wired at boot via SetQueueSealer.

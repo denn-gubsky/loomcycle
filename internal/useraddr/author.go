@@ -13,11 +13,19 @@ import (
 
 // Policy is the part of git.author that decides how a person is named: the
 // fallback domain, whether the tenant enters the fallback address (RFC IF),
-// and the gates whose verified address is trusted (nil: every gate).
+// the label the shared tenant "" gets there, and the gates whose verified
+// address is trusted (nil: every gate).
 type Policy struct {
 	Domain          string
 	TenantInAddress bool
-	EmailGates      []string
+	// SharedTenantLabel labels the tenant "" in the fallback address (RFC IF
+	// Q3): git.author.deployment_label, else the stored deployment id's
+	// DeploymentIDLabel. Every runtime path sets it from the label resolved
+	// at boot (boot stops when the store cannot give one). Left "", the
+	// shared tenant's address carries no tenant label:
+	// <local>@users.<domain>.
+	SharedTenantLabel string
+	EmailGates        []string
 }
 
 // The Author sources.
@@ -81,13 +89,22 @@ func (p Policy) Author(ctx context.Context, dir Directory, tenant, subject strin
 // With TenantInAddress off it is today's <local>@users.<domain>, the subject
 // mapped by SafeLocal. With it on (RFC IF) it is
 // <Local(subject)>@<TenantLabel(tenant)>.users.<domain>, unique per (tenant,
-// subject). The shared tenant "" gets the hash label like any id the
-// mapping cannot keep: <local>@e3b0c442.users.<domain> (owner's ruling).
+// subject). The shared tenant "" has no id to read a label from, and its
+// hash would be the same on every deployment, so it gets
+// p.SharedTenantLabel: <local>@<deployment-label>.users.<domain>, unique per
+// deployment (RFC IF Q3a).
 func (p Policy) Fallback(tenant, subject string) string {
 	if !p.TenantInAddress {
 		return legacyLocal(subject) + "@users." + p.Domain
 	}
-	return Local(subject) + "@" + TenantLabel(tenant) + ".users." + p.Domain
+	label := TenantLabel(tenant)
+	if tenant == "" {
+		label = p.SharedTenantLabel
+	}
+	if label == "" {
+		return Local(subject) + "@users." + p.Domain
+	}
+	return Local(subject) + "@" + label + ".users." + p.Domain
 }
 
 // The DNS label and address local-part length limits.
@@ -100,7 +117,9 @@ const (
 // leading and trailing '-' trimmed. When that changed anything, left nothing
 // or does not fit 63, '-' and the first 8 hex digits of SHA-256 of the
 // tenant id are appended, the part before cut to fit, so two tenant ids
-// never share a label (but for a 32-bit hash collision).
+// never share a label (but for a 32-bit hash collision). For "" that is the
+// hash alone, the same on every deployment, which is why Fallback labels
+// the shared tenant by Policy.SharedTenantLabel instead.
 func TenantLabel(tenant string) string {
 	l := strings.Trim(strings.ReplaceAll(strings.ToLower(tenant), "_", "-"), "-")
 	if l == tenant && l != "" && len(l) <= maxLabel {

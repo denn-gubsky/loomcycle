@@ -151,6 +151,9 @@ func capture(ctx context.Context, s store.Store, opts CaptureOptions) (*store.Sn
 	if err := captureTenantTelemetry(ctx, s, &envelope.Sections.TenantTelemetry); err != nil {
 		return nil, nil, nil, err
 	}
+	if err := captureDeployment(ctx, s, &envelope.Sections.Deployment); err != nil {
+		return nil, nil, nil, err
+	}
 	if err := captureAgentDefs(ctx, s, &envelope.Sections.AgentDefs); err != nil {
 		return nil, nil, nil, err
 	}

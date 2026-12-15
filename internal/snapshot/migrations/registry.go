@@ -36,6 +36,7 @@ const (
 	SectionACL                    = "acl"
 	SectionOAuthCredentials       = "oauth_credentials"
 	SectionTenantTelemetry        = "tenant_telemetry"
+	SectionDeployment             = "deployment"
 	SectionAgentDefs              = "agent_defs"
 	SectionAgentDefActive         = "agent_def_active"
 	SectionSkillDefs              = "skill_defs"
@@ -133,6 +134,7 @@ var registry = map[string]map[string]Migrator{
 	SectionACL:                    {"1.0": identityMigrator},
 	SectionOAuthCredentials:       {"1.0": identityMigrator},
 	SectionTenantTelemetry:        {"1.0": identityMigrator},
+	SectionDeployment:             {"1.0": identityMigrator},
 	SectionAgentDefs:              {"1.0": identityMigrator},
 	SectionAgentDefActive:         {"1.0": identityMigrator},
 	SectionSkillDefs:              {"1.0": identityMigrator},

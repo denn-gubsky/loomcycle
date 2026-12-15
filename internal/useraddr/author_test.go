@@ -28,7 +28,7 @@ func TestTenantLabel_KeepsCleanIDsAndHashesLossyOnes(t *testing.T) {
 		"a_b":    "a-b-" + h8("a_b"),
 		"-acme-": "acme-" + h8("-acme-"),
 		"_":      h8("_"),
-		"":       "e3b0c442",
+		"":       h8(""),
 		long:     strings.Repeat("a", 54) + "-" + h8(long),
 	} {
 		if got := TenantLabel(in); got != want {
@@ -96,17 +96,20 @@ func TestLocal_KeepsSafeSubjectsAndSeparatesCollidingOnes(t *testing.T) {
 
 func TestPolicyFallback_FormBySwitch(t *testing.T) {
 	off := Policy{Domain: "example.org"}
-	on := Policy{Domain: "example.org", TenantInAddress: true}
+	on := Policy{Domain: "example.org", TenantInAddress: true, SharedTenantLabel: "d1a2b3c4"}
+	unlabelled := Policy{Domain: "example.org", TenantInAddress: true}
 	for name, tc := range map[string]struct {
 		p                       Policy
 		tenant, subject, wanted string
 	}{
-		"off keeps today's form":    {off, "acme", "Anna B", "Anna-B@users.example.org"},
-		"off, empty subject":        {off, "acme", "", "agent@users.example.org"},
-		"on, clean":                 {on, "acme", "anna", "anna@acme.users.example.org"},
-		"on, shared tenant pinned":  {on, "", "anna", "anna@e3b0c442.users.example.org"},
-		"on, two tenants differ":    {on, "beta", "anna", "anna@beta.users.example.org"},
-		"on, lossy tenant and user": {on, "Acme_Co", "Anna", "anna-" + h8("Anna") + "@acme-co-" + h8("Acme_Co") + ".users.example.org"},
+		"off keeps today's form":     {off, "acme", "Anna B", "Anna-B@users.example.org"},
+		"off, empty subject":         {off, "acme", "", "agent@users.example.org"},
+		"on, clean":                  {on, "acme", "anna", "anna@acme.users.example.org"},
+		"on, shared tenant labelled": {on, "", "anna", "anna@d1a2b3c4.users.example.org"},
+		"on, shared tenant no label": {unlabelled, "", "anna", "anna@users.example.org"},
+		"on, label is only for \"\"": {on, "acme", "anna", "anna@acme.users.example.org"},
+		"on, two tenants differ":     {on, "beta", "anna", "anna@beta.users.example.org"},
+		"on, lossy tenant and user":  {on, "Acme_Co", "Anna", "anna-" + h8("Anna") + "@acme-co-" + h8("Acme_Co") + ".users.example.org"},
 	} {
 		got := tc.p.Fallback(tc.tenant, tc.subject)
 		if got != tc.wanted {

@@ -602,6 +602,11 @@ func (s *Server) postRestoreRefresh(ctx context.Context, result *snapshot.Restor
 	for _, tenant := range result.Refresh.ACLTenants {
 		s.aclChanged(ctx, tenant, "acl_restored", "snapshot")
 	}
+	// An adopted deployment id relabels the shared tenant's commit address
+	// on this replica at once (RFC IF Q3b); others relabel at their boot.
+	if id := result.Refresh.DeploymentID; id != "" && s.deploymentLabel != nil {
+		s.deploymentLabel.SetID(id)
+	}
 	// Restored tenant telemetry policies are applied now, here and on every
 	// replica, under the target operator's rules.
 	if m := s.tenantTelemetry; m != nil {

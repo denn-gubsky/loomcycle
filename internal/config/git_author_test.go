@@ -68,3 +68,22 @@ func TestGitAuthorConfig_TenantInAddressDefaultsOn(t *testing.T) {
 		}
 	}
 }
+
+// RFC IF Q3c: deployment_label pins the shared tenant's label, so it must be
+// a label a tenant label could be: lower-case [a-z0-9-], 1 to 63, no '-' at
+// either end. A good one reaches the config as written.
+func TestGitAuthorConfig_DeploymentLabelMustBeADNSLabel(t *testing.T) {
+	cfg, err := loadYAMLString(t, workspaceYAMLHead+"git:\n  author:\n    deployment_label: home-lab-2\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Git.Author.Resolved().DeploymentLabel; got != "home-lab-2" {
+		t.Errorf("deployment_label = %q, want home-lab-2", got)
+	}
+	for _, bad := range []string{"Home", "-lab", "lab-", "a_b", "a.b", strings.Repeat("a", 64)} {
+		_, err := loadYAMLString(t, workspaceYAMLHead+"git:\n  author:\n    deployment_label: "+bad+"\n")
+		if err == nil || !strings.Contains(err.Error(), "git.author.deployment_label") {
+			t.Errorf("%q: err = %v, want a git.author.deployment_label refusal", bad, err)
+		}
+	}
+}

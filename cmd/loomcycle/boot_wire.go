@@ -22,6 +22,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	toolsa2a "github.com/denn-gubsky/loomcycle/internal/tools/a2a"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
+	"github.com/denn-gubsky/loomcycle/internal/useraddr"
 	"github.com/denn-gubsky/loomcycle/internal/webhookout"
 	"github.com/denn-gubsky/loomcycle/internal/wiring"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/dispatch"
@@ -132,6 +133,13 @@ func (b *boot) wireCredentials() {
 	// and verified addresses from the store. The Workspace tool holds the
 	// same policy.
 	gitTool.Author.Directory = storeIface
+	// RFC IF Q3a: the shared tenant "" is labelled in the fallback address
+	// by the stored deployment id's hash, the same on every replica. A store
+	// that cannot give one stops the boot: a fixed label would collide with
+	// every other single-tenant deployment on a shared forge.
+	b.deploymentLabel = resolveDeploymentLabel(storeIface)
+	gitTool.Author.Deployment = b.deploymentLabel
+	b.contextTool.Deployment = b.deploymentLabel
 
 	// RFC AR — build the credential Sealer (per-tenant AES-GCM under the master
 	// KEK) + Engine now that the store exists. A malformed LOOMCYCLE_SECRET_KEY
@@ -562,4 +570,18 @@ func (b *boot) addA2ATools() {
 			slog.Info("a2a: registered outbound peer tools", "tools", len(a2aTools))
 		}
 	}
+}
+
+// resolveDeploymentLabel reads (creating on the first boot) the deployment
+// id and holds its label; fatal when the store cannot give one.
+func resolveDeploymentLabel(s store.DeploymentStore) *useraddr.DeploymentLabel {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	id, err := s.DeploymentIDGetOrCreate(ctx)
+	if err != nil {
+		fatal("store: reading the deployment id failed", "err", err)
+	}
+	d := &useraddr.DeploymentLabel{}
+	d.SetID(id)
+	return d
 }

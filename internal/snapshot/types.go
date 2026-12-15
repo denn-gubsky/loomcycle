@@ -86,10 +86,13 @@ type Sections struct {
 	// header credential but never carrying it. Present only when there is
 	// one (omitempty), like OAuthCredentials.
 	TenantTelemetry *TenantTelemetrySection `json:"tenant_telemetry,omitempty"`
-	AgentDefs       AgentDefsSection        `json:"agent_defs"`
-	AgentDefActive  AgentDefActiveSection   `json:"agent_def_active"`
-	SkillDefs       SkillDefsSection        `json:"skill_defs"`
-	SkillDefActive  SkillDefActiveSection   `json:"skill_def_active"`
+	// Deployment is the stored deployment id (RFC IF Q3b), which a restore
+	// adopts. Present only when one is stored (omitempty).
+	Deployment     *DeploymentSection    `json:"deployment,omitempty"`
+	AgentDefs      AgentDefsSection      `json:"agent_defs"`
+	AgentDefActive AgentDefActiveSection `json:"agent_def_active"`
+	SkillDefs      SkillDefsSection      `json:"skill_defs"`
+	SkillDefActive SkillDefActiveSection `json:"skill_def_active"`
 	// DesignSystemDefs are the tenants' stored FluidUI design systems (RFC
 	// HM Amendment 4 §A4.9). Present only when a tenant stored one, so a
 	// snapshot of a host without them reads as it did before.

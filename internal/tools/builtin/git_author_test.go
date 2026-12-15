@@ -13,6 +13,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
+	"github.com/denn-gubsky/loomcycle/internal/useraddr"
 )
 
 // RFC ID part A: in git.author mode user, a commit made for a person names
@@ -65,8 +66,14 @@ func userModeAuthor(dir GitAuthorDirectory, edit func(*config.GitAuthorConfig)) 
 	if edit != nil {
 		edit(&c)
 	}
-	return &GitAuthor{Config: c.Resolved(), Directory: dir}
+	d := &useraddr.DeploymentLabel{}
+	d.SetID(testDeploymentID)
+	return &GitAuthor{Config: c.Resolved(), Directory: dir, Deployment: d}
 }
+
+// testDeploymentID is the stored deployment id userModeAuthor's holder is
+// set from; the shared tenant "" is labelled by its hash (RFC IF Q3a).
+const testDeploymentID = "00112233445566778899aabbccddeeff"
 
 func gitAuthorCtx(v tools.RunIdentityValue) context.Context {
 	return tools.WithAgentName(tools.WithRunIdentity(context.Background(), v), "coder")
@@ -227,7 +234,7 @@ func TestGitAuthor_TenantInAddressSwitchChoosesTheFallbackForm(t *testing.T) {
 		"off, an address":   {"acme", "anna@example.com", &off, "anna-example.com@users.loomcycle.invalid"},
 		"unset is on":       {"acme", "alice", nil, "alice@acme.users.loomcycle.invalid"},
 		"on, plain":         {"acme", "alice", &on, "alice@acme.users.loomcycle.invalid"},
-		"on, shared tenant": {"", "alice", &on, "alice@e3b0c442.users.loomcycle.invalid"},
+		"on, shared tenant": {"", "alice", &on, "alice@" + useraddr.DeploymentIDLabel(testDeploymentID) + ".users.loomcycle.invalid"},
 		"on, lossy tenant":  {"a_b", "alice", &on, "alice@a-b-" + hash8("a_b") + ".users.loomcycle.invalid"},
 		"on, lossy subject": {"acme", "Anna", &on, "anna-" + hash8("Anna") + "@acme.users.loomcycle.invalid"},
 	} {

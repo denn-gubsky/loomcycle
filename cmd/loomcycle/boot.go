@@ -36,6 +36,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 	"github.com/denn-gubsky/loomcycle/internal/tools/mcp"
+	"github.com/denn-gubsky/loomcycle/internal/useraddr"
 	"github.com/denn-gubsky/loomcycle/internal/webhookout"
 	wsdispatch "github.com/denn-gubsky/loomcycle/internal/workspace/dispatch"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/lifecycle"
@@ -178,6 +179,11 @@ type boot struct {
 	credResolver  providers.CredentialResolver
 	credKeyable   func(ctx context.Context, tenantID, agentName, userID, name string) bool
 
+	// deploymentLabel is the shared tenant's label in the git commit
+	// author's fallback address (RFC IF Q3a), resolved from the store in
+	// wireCredentials and shared by the Git and Workspace tools, the
+	// Context tool and the HTTP server.
+	deploymentLabel *useraddr.DeploymentLabel
 	// srv is the HTTP server every transport routes through. It is nil until
 	// buildServer; closures built before then (registerSecret) read it here
 	// at call time.
