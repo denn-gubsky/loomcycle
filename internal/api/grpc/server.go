@@ -52,6 +52,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/resolve"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/useraddr"
 )
 
 // Server implements loomcyclepb.LoomcycleServer. The metadata RPCs
@@ -99,6 +100,9 @@ type Server struct {
 
 	// usageDetailSince — see Config.UsageDetailSince. Nil → zero.
 	usageDetailSince func() time.Time
+
+	// gitAuthorOf — see Config.GitAuthorOf. Nil → git_author never set.
+	gitAuthorOf func(ctx context.Context, tenant, subject string) *useraddr.Author
 
 	// authToken is the bearer token clients must present in the
 	// `authorization` gRPC metadata header. Empty means open-mode
@@ -157,7 +161,12 @@ type Config struct {
 	// buckets and detail_since. *internal/api/http.Server provides it; nil =
 	// zero (every bucket allowed).
 	UsageDetailSince func() time.Time
-	AuthToken        string
+	// GitAuthorOf is who a commit made for (tenant, subject) names as its
+	// author under git.author.mode user, nil in any other mode (RFC IF Q5).
+	// Wired to the HTTP server's, so DirectoryInspect's git_author is the one
+	// GET /v1/_users/{subject} reports. Nil: git_author is never set.
+	GitAuthorOf func(ctx context.Context, tenant, subject string) *useraddr.Author
+	AuthToken   string
 	// ACLMode is the RFC EY rollout mode the gate evaluates under (compat
 	// when unset); it mirrors the HTTP server's.
 	ACLMode authz.Mode
@@ -213,6 +222,7 @@ func New(cfg Config) *Server {
 		runner:              cfg.Runner,
 		limits:              cfg.Limits,
 		usageDetailSince:    cfg.UsageDetailSince,
+		gitAuthorOf:         cfg.GitAuthorOf,
 		liveRun:             cfg.RunLive,
 		queuePosition:       cfg.QueuePosition,
 		authToken:           cfg.AuthToken,
@@ -2696,7 +2706,8 @@ func (s *Server) DirectoryInspect(ctx context.Context, req *loomcyclepb.Director
 	if req.GetSubject() == "" {
 		return nil, status.Error(codes.InvalidArgument, "subject is required")
 	}
-	ins, err := s.connector.DirectoryInspect(ctx, erasureTenant(ctx), req.GetSubject())
+	tenant := erasureTenant(ctx)
+	ins, err := s.connector.DirectoryInspect(ctx, tenant, req.GetSubject())
 	if err != nil {
 		if errors.Is(err, directory.ErrNoSubject) {
 			return nil, status.Error(codes.InvalidArgument, err.Error())
@@ -2723,6 +2734,12 @@ func (s *Server) DirectoryInspect(ctx context.Context, req *loomcyclepb.Director
 		out.Budget = &loomcyclepb.DirectoryBudget{
 			SoftLimit: ins.Budget.SoftLimit,
 			HardLimit: ins.Budget.HardLimit,
+		}
+	}
+	// The inspected subject under the caller's own tenant, as the HTTP route.
+	if s.gitAuthorOf != nil {
+		if ga := s.gitAuthorOf(ctx, tenant, req.GetSubject()); ga != nil {
+			out.GitAuthor = &loomcyclepb.GitAuthor{Name: ga.Name, Email: ga.Email, Source: ga.Source}
 		}
 	}
 	return out, nil

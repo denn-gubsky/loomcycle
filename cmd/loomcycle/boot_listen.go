@@ -61,7 +61,10 @@ func (b *boot) startListeners() {
 			Limits: srv.LimitsTracker(),
 			// The usage report's hour buckets stop where the archive starts.
 			UsageDetailSince: srv.UsageDetailSince,
-			AuthToken:        cfg.Env.AuthToken,
+			// RFC IF Q5: DirectoryInspect's git_author, computed as the HTTP
+			// user read computes it.
+			GitAuthorOf: srv.GitAuthorOf,
+			AuthToken:   cfg.Env.AuthToken,
 			// RFC EY: the gRPC gate evaluates under the same mode as HTTP.
 			ACLMode: srv.ACLResolver().Mode(),
 			// RFC EZ P5: and a tenant's acl_modes entry, from the live config.
