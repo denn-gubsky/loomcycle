@@ -1390,11 +1390,11 @@ func mcpResultPolicy(cfg *config.Config, mcpDynView mcpLookupView) func(tenant, 
 	}
 }
 
-// mcpDiscoveryShares reports a server whose tools are listed on the connection
-// its calls use, resolved as mcpPoolBuild resolves it: a stdio child, or an
-// HTTP server none of whose headers names a credential, so every request it
+// mcpShares reports a server with one connection for every caller and for
+// listing its tools, resolved as mcpPoolBuild resolves it: a stdio child, or
+// an HTTP server none of whose headers names a credential, so every request it
 // gets carries the same identity.
-func mcpDiscoveryShares(cfg *config.Config, mcpDynView mcpLookupView) func(tenant, name string) bool {
+func mcpShares(cfg *config.Config, mcpDynView mcpLookupView) func(tenant, name string) bool {
 	return func(tenant, name string) bool {
 		if srv, ok := cfg.MCPServers[name]; ok && srv.Transport == "stdio" {
 			return true

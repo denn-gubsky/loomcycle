@@ -151,7 +151,7 @@ func TestPool_DiscoveryDoesNotShowTheTenantARunsOwnList(t *testing.T) {
 func TestPool_ASharedDiscoveryUsesTheCallsConnection(t *testing.T) {
 	up := mcptest.NewServer(t)
 	pool := jobsPool(t, up.URL, map[string]string{"X-Env": "prod"}, false)
-	pool.SetDiscoveryShares(func(tenant, name string) bool { return tenant == "acme" && name == "jobs" })
+	pool.SetShares(func(tenant, name string) bool { return tenant == "acme" && name == "jobs" })
 	if out, failed := discoverStored(context.Background(), pool, `{"transport":"http"}`, 5*time.Second, nil); len(out) != 1 {
 		t.Fatalf("discovery failed: %v", failed)
 	}

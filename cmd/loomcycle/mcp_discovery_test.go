@@ -13,7 +13,7 @@ import (
 
 // Only a server that cannot tell one caller from another lists its tools on
 // the connection calls use.
-func TestMCPDiscoveryShares_OnlyServersWithoutACredential(t *testing.T) {
+func TestMCPShares_OnlyServersWithoutACredential(t *testing.T) {
 	t.Setenv("LOOMCYCLE_TEST_TEMPLATED", "Bearer ${run.user_bearer}")
 	cfg := &config.Config{MCPServers: map[string]config.MCPServer{
 		"stdio":  {Transport: "stdio", Command: "x"},
@@ -24,7 +24,7 @@ func TestMCPDiscoveryShares_OnlyServersWithoutACredential(t *testing.T) {
 	for name, header := range map[string]string{"stored": "$cred:a", "env": "${LOOMCYCLE_TEST_TEMPLATED}"} {
 		reg.Set(mcp.DynamicMCPServerSpec{TenantID: "acme", Name: name, Transport: "http", URL: "http://a.example", Headers: map[string]string{"Authorization": header}})
 	}
-	shares := mcpDiscoveryShares(cfg, mcpLookupView{reg})
+	shares := mcpShares(cfg, mcpLookupView{reg})
 	for name, want := range map[string]bool{"stdio": true, "plain": true, "bearer": false, "stored": false, "env": false, "unknown": false} {
 		if got := shares("acme", name); got != want {
 			t.Errorf("shares(%s) = %v, want %v", name, got, want)

@@ -61,7 +61,7 @@ func (b *boot) buildMCP() {
 		},
 	)
 	mcpPool.SetResultPolicy(mcpResultPolicy(cfg, mcpDynView))
-	mcpPool.SetDiscoveryShares(mcpDiscoveryShares(cfg, mcpDynView))
+	mcpPool.SetShares(mcpShares(cfg, mcpDynView))
 	b.addCleanup(mcpPool.Close)
 
 	// v0.9.x MCPServerDef tool — operator-admin-only. NOT appended to

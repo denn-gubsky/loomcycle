@@ -470,9 +470,13 @@ func (c *Client) Notify(ctx context.Context, method string, params any) error {
 // evict + respawn on the next Get.
 func (c *Client) Healthy() bool { return !c.dead.Load() }
 
-// Close is a no-op for HTTP — there's no persistent connection to tear
-// down. Kept so the pool can call Close uniformly across transports.
-func (c *Client) Close() error { return nil }
+// Close drops the client's idle connections: its transport is its own
+// (netguard.GuardCleartext clones it) and may keep them for ever, and the pool
+// closes clients as callers come and go. A request in flight finishes.
+func (c *Client) Close() error {
+	c.http.CloseIdleConnections()
+	return nil
+}
 
 // do performs one POST with the JSON-RPC body and returns the raw http
 // response (caller closes Body) and the session it sent. Adds the operator
