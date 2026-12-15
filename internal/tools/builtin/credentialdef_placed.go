@@ -160,7 +160,7 @@ func (c *CredentialDef) execPlaceCreate(ctx context.Context, id credential.Ident
 	}
 	if in.AllowedURLs == nil {
 		return errValidation("create: allowed_urls is required on a credential placed for a user or an agent",
-			"Name the https URLs it may be sent to, e.g. the repositories it is for."), nil
+			"Name the URLs it may be sent to (https, or http on a host of LOOMCYCLE_HTTP_PRIVATE_HOST_ALLOWLIST), e.g. the repositories it is for."), nil
 	}
 	allowed, uerr := c.Engine.NormalizeAllowedURLs(in.AllowedURLs)
 	if uerr != nil {
