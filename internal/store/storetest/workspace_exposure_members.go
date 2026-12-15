@@ -252,6 +252,29 @@ func testWorkspaceExposureFeedsAndMembersNeedTheOptIn(t *testing.T, s store.Stor
 	}
 }
 
+// A read returns the origin a message was published with (RFC IH §6.6: the
+// role a shared surface's person held), so a listener's delivery can name
+// it; a message published with none reads none.
+func testWorkspaceChannelReadCarriesTheOrigin(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	for _, m := range []store.ChannelMessage{
+		{Channel: "_ws/ws1/events", TenantID: "acme", Scope: store.MemoryScopeTenant, Payload: []byte(`{"n":1}`), PublishedByUserID: "_person:bob", Origin: "surface_role:participant"},
+		{Channel: "_ws/ws1/events", TenantID: "acme", Scope: store.MemoryScopeTenant, Payload: []byte(`{"n":2}`), PublishedByUserID: "_person:alice"},
+	} {
+		if _, _, err := s.ChannelPublish(ctx, m, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	peek, err := s.ChannelPeek(ctx, "acme", "_ws/ws1/events", store.MemoryScopeTenant, "", "", 10)
+	if err != nil || len(peek) != 2 || peek[0].Origin != "surface_role:participant" || peek[1].Origin != "" {
+		t.Fatalf("peek = %+v, %v; want the origins as published", peek, err)
+	}
+	read, _, err := s.ChannelReadAs(ctx, store.ChannelCursorKey{TenantID: "acme", Channel: "_ws/ws1/events", Scope: store.MemoryScopeTenant, Subscriber: "_run:r1"}, "", 10)
+	if err != nil || len(read) != 2 || read[0].Origin != "surface_role:participant" {
+		t.Fatalf("read as = %+v, %v; want the origins as published", read, err)
+	}
+}
+
 // The opt-in follows the members it was given for: a replace without it,
 // or an additive share without it, leaves a surface that takes no feeds.
 func testWorkspaceExposureFeedsOptInFollowsItsMembers(t *testing.T, s store.Store) {

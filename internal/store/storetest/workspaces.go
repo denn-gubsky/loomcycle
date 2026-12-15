@@ -58,6 +58,7 @@ func RunWorkspaces(t *testing.T, factory Factory) {
 		"ExposureViewerLeaseIsApartFromTheLease":   testWorkspaceExposureViewerLeaseIsApartFromTheLease,
 		"ExposureFeedsAndMembersNeedTheOptIn":      testWorkspaceExposureFeedsAndMembersNeedTheOptIn,
 		"ExposureFeedsOptInFollowsItsMembers":      testWorkspaceExposureFeedsOptInFollowsItsMembers,
+		"ChannelReadCarriesTheOrigin":              testWorkspaceChannelReadCarriesTheOrigin,
 		"ExposurePurgeRecomputesTheSharedMark":     testWorkspaceExposurePurgeRecomputesTheSharedMark,
 		"DurableNameIsUniquePerUser":               testWorkspaceDurableNameIsUniquePerUser,
 		"PinAndUnpinAreCompareAndSet":              testWorkspacePinAndUnpinAreCompareAndSet,
