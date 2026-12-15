@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/wsspec"
@@ -185,5 +186,53 @@ func TestPublishPersonAs_MembersLeaveTheOwnerWakes(t *testing.T) {
 	}
 	if a := h.PublishPersonAs(ctx, row, "events", ev, surfaceOwner, nil); a.Status != http.StatusTooManyRequests {
 		t.Fatalf("past the run's wake bound: %d %s; want 429, the ceiling for all", a.Status, a.Body)
+	}
+}
+
+// The members' share of the run's wakes is counted inside the run's own
+// window, so a members' count whose window started at another time cannot
+// reset in the middle of the run's and let the members take the owner's
+// reserve (the security review of M2).
+func TestPublishPersonAs_MembersShareCountedInTheRunsWindow(t *testing.T) {
+	h, _, row := surfaceHarness(t, surfaceTree)
+	at := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return at }
+	h.Rate, h.Wakes = NewRateGate(clock), NewRateGate(clock)
+	h.WakesPerMinute = 4
+	ch := (*row.Channels)["events"]
+	ch.MaxPerMinute = 100
+	(*row.Channels)["events"] = ch
+	ev := []byte(`{"fluid":1,"kind":"event","rev":1,"node":"yes","name":"choose","value":true}`)
+	ctx := context.Background()
+	wake := func(after time.Duration, p SurfacePerson) int {
+		at = time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC).Add(after)
+		return h.PublishPersonAs(ctx, row, "events", ev, p, nil).Status
+	}
+	// The owner opens a run window at 0s; the members' first wakes come
+	// at 10s, so a members' count kept apart would open there.
+	if s := wake(0, surfaceOwner); s != http.StatusAccepted {
+		t.Fatalf("the owner's first wake: %d", s)
+	}
+	for _, s := range []string{"bob", "carol"} {
+		if st := wake(10*time.Second, participant(s)); st != http.StatusAccepted {
+			t.Fatalf("%s's wake at 10s: %d", s, st)
+		}
+	}
+	// The run's next window opens at 61s with a member's wake; at 71s a
+	// members' window opened at 10s would have closed.
+	if st := wake(61*time.Second, participant("dave")); st != http.StatusAccepted {
+		t.Fatalf("dave's wake at 61s: %d", st)
+	}
+	accepted := 0
+	for _, s := range []string{"erin", "fay", "gus"} {
+		if wake(71*time.Second, participant(s)) == http.StatusAccepted {
+			accepted++
+		}
+	}
+	if accepted != 2 {
+		t.Errorf("members woke the run %d more times at 71s; want 2, three of the window's four", accepted)
+	}
+	if st := wake(72*time.Second, surfaceOwner); st != http.StatusAccepted {
+		t.Fatalf("the owner's wake at 72s, after the members': %d; want the owner's reserve", st)
 	}
 }

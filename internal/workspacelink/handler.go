@@ -243,15 +243,10 @@ func (h *Handler) gateAndWrite(ctx context.Context, row store.WorkspaceRow, ch s
 		return throttled(wait, fmt.Sprintf("channel %q takes %d publishes a minute", c.Channel, ch.MaxPerMinute))
 	}
 	if ch.Wake {
-		// The members' wakes leave the owner a reserve; the run's bound
-		// below stays the ceiling for everyone together (RFC IH D20).
-		if person.isMember() {
-			if ok, wait := h.Wakes.Allow(row.ID+"/members", membersWakes(h.WakesPerMinute)); !ok {
-				h.throttledNotice(ctx, row, c.Channel)
-				return throttled(wait, fmt.Sprintf("a shared surface's members wake the agent at most %d times a minute together", membersWakes(h.WakesPerMinute)))
-			}
-		}
-		if ok, wait := h.Wakes.Allow(row.ID, h.WakesPerMinute); !ok {
+		// The run's bound is the ceiling for everyone together (RFC IH
+		// D20), and a shared surface's members take at most their share of
+		// it, counted in the same window, so the owner keeps a reserve.
+		if ok, wait := h.Wakes.AllowShare(row.ID, h.WakesPerMinute, membersWakes(h.WakesPerMinute), person.isMember()); !ok {
 			h.throttledNotice(ctx, row, c.Channel)
 			return throttled(wait, fmt.Sprintf("the workspace's waking channels take %d publishes a minute (channel_listen.max_wakes_per_minute)", h.WakesPerMinute))
 		}
