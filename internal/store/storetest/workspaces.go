@@ -57,6 +57,8 @@ func RunWorkspaces(t *testing.T, factory Factory) {
 		"ExposureMemberPurgeExpiredReturnsRows":    testWorkspaceExposureMemberPurgeExpiredReturnsRows,
 		"ExposureViewerLeaseIsApartFromTheLease":   testWorkspaceExposureViewerLeaseIsApartFromTheLease,
 		"ExposureFeedsAndMembersNeedTheOptIn":      testWorkspaceExposureFeedsAndMembersNeedTheOptIn,
+		"ExposureFeedsOptInFollowsItsMembers":      testWorkspaceExposureFeedsOptInFollowsItsMembers,
+		"ExposurePurgeRecomputesTheSharedMark":     testWorkspaceExposurePurgeRecomputesTheSharedMark,
 		"DurableNameIsUniquePerUser":               testWorkspaceDurableNameIsUniquePerUser,
 		"PinAndUnpinAreCompareAndSet":              testWorkspacePinAndUnpinAreCompareAndSet,
 		"ParkedRowIsReachedByNoRun":                testWorkspaceParkedRowIsReachedByNoRun,

@@ -67,12 +67,14 @@ func WorkspaceExposureMemberPutWith(ctx context.Context, tenantID, exposureID st
 		}
 	}
 	err := inTx(func(tx Querier) error {
-		// The exposure's row first (RFC IH D11): marked shared, and with
-		// feeds when this share opts in, by a write that matches only a
-		// live row with no feeds or a share that opted in. It takes the
-		// row's lock before anything else, so a feeds write racing it waits
-		// and then sees the mark (WorkspaceExposureSetFeeds).
-		n, err := tx.Exec(ctx, `UPDATE workspace_exposures SET shared = ?, shared_with_feeds = (shared_with_feeds OR ?)
+		// The exposure's row first (RFC IH D11): marked shared, by a write
+		// that matches only a live row with no feeds or a share that opted
+		// in. It takes the row's lock before anything else, so a feeds
+		// write racing it waits and then sees the mark
+		// (WorkspaceExposureSetFeeds). The opt-in is this share's, never an
+		// earlier one's: a share without it clears it, which is safe since
+		// the row then holds no feeds (the write matched only so).
+		n, err := tx.Exec(ctx, `UPDATE workspace_exposures SET shared = ?, shared_with_feeds = ?
 			WHERE tenant_id = ? AND id = ? AND `+exposureLive+` AND (fluid_feeds IS NULL OR ?)`,
 			true, withFeeds, tenantID, exposureID, withFeeds)
 		if err != nil {
@@ -219,8 +221,32 @@ func WorkspaceExposureMemberPurgeExpiredWith(ctx context.Context, at time.Time, 
 		if out, err = collectExposureMembers(tx.Dialect(), rows); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `DELETE FROM workspace_exposure_members WHERE expires_at IS NOT NULL AND expires_at <= ?`, ts)
-		return err
+		// Each surface the purge touches has its shared mark recomputed
+		// (RFC IH D11), as a delete's is: its row taken first, in the
+		// order the rows were read (tenant, then exposure), so two purges
+		// take them in one order, then its expired entries removed.
+		type surface struct{ tenant, id string }
+		var touched []surface
+		for _, m := range out {
+			if n := len(touched); n == 0 || touched[n-1] != (surface{m.TenantID, m.ExposureID}) {
+				touched = append(touched, surface{m.TenantID, m.ExposureID})
+			}
+		}
+		for _, sf := range touched {
+			if _, err := tx.Exec(ctx, `UPDATE workspace_exposures SET shared = shared WHERE tenant_id = ? AND id = ?`, sf.tenant, sf.id); err != nil {
+				return err
+			}
+		}
+		for _, sf := range touched {
+			if _, err := tx.Exec(ctx, `DELETE FROM workspace_exposure_members WHERE tenant_id = ? AND exposure_id = ? AND expires_at IS NOT NULL AND expires_at <= ?`,
+				sf.tenant, sf.id, ts); err != nil {
+				return err
+			}
+			if _, err := markShared(ctx, tx, sf.tenant, sf.id); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("workspace exposure member purge: %w", err)

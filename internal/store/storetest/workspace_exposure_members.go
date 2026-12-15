@@ -251,3 +251,73 @@ func testWorkspaceExposureFeedsAndMembersNeedTheOptIn(t *testing.T, s store.Stor
 		t.Fatalf("feeds on an opted-in share = %v, %v", ok, err)
 	}
 }
+
+// The opt-in follows the members it was given for: a replace without it,
+// or an additive share without it, leaves a surface that takes no feeds.
+func testWorkspaceExposureFeedsOptInFollowsItsMembers(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	newFedExposure(t, s, nil)
+	bob := []store.WorkspaceExposureMember{mkMember(store.WorkspaceMemberUser, "bob", store.WorkspaceRoleViewer)}
+	carol := []store.WorkspaceExposureMember{mkMember(store.WorkspaceMemberUser, "carol", store.WorkspaceRoleViewer)}
+	feeds := strp(`{"t":{"channel":"c"}}`)
+	var fs *store.ErrFeedsShared
+	for _, c := range []struct {
+		name    string
+		replace bool
+	}{{"replace", true}, {"add", false}} {
+		if err := s.WorkspaceExposureMemberPut(ctx, "acme", "ex1", bob, true, 8, true); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.WorkspaceExposureMemberPut(ctx, "acme", "ex1", carol, c.replace, 8, false); err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := s.WorkspaceExposureSetFeeds(ctx, "acme", "ex1", nil, feeds); ok || !errors.As(err, &fs) {
+			t.Fatalf("%s without the opt-in, then feeds = %v, %v; want ErrFeedsShared", c.name, ok, err)
+		}
+	}
+}
+
+// An expired entry's purge recomputes the surface's mark: an opted-in
+// share that expired leaves no opt-in for a later share without one.
+func testWorkspaceExposurePurgeRecomputesTheSharedMark(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	newFedExposure(t, s, nil)
+	now := time.Now().UTC().Truncate(time.Second)
+	past := now.Add(-time.Minute)
+	old := mkMember(store.WorkspaceMemberUser, "bob", store.WorkspaceRoleViewer)
+	old.ExpiresAt = &past
+	if err := s.WorkspaceExposureMemberPut(ctx, "acme", "ex1", []store.WorkspaceExposureMember{old}, false, 8, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.WorkspaceExposureMemberPurgeExpired(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	if e := exposureRow(t, s, "acme", "ex1"); e.Shared || e.SharedWithFeeds {
+		t.Fatalf("after the purge: shared %v, with feeds %v; want neither", e.Shared, e.SharedWithFeeds)
+	}
+	feeds := strp(`{"t":{"channel":"c"}}`)
+	if ok, err := s.WorkspaceExposureSetFeeds(ctx, "acme", "ex1", nil, feeds); err != nil || !ok {
+		t.Fatalf("feeds on a surface whose only member expired = %v, %v", ok, err)
+	}
+	var fs *store.ErrFeedsShared
+	if err := s.WorkspaceExposureMemberPut(ctx, "acme", "ex1", []store.WorkspaceExposureMember{mkMember(store.WorkspaceMemberUser, "carol", store.WorkspaceRoleViewer)}, false, 8, false); !errors.As(err, &fs) {
+		t.Fatalf("a share without the opt-in after the purge = %v; want ErrFeedsShared", err)
+	}
+	// And the other order: an opted-in share expires, feeds are set while
+	// it is purged, a later share without the opt-in is refused.
+	if ok, err := s.WorkspaceExposureSetFeeds(ctx, "acme", "ex1", feeds, nil); err != nil || !ok {
+		t.Fatalf("clearing feeds = %v, %v", ok, err)
+	}
+	if err := s.WorkspaceExposureMemberPut(ctx, "acme", "ex1", []store.WorkspaceExposureMember{old}, false, 8, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.WorkspaceExposureMemberPurgeExpired(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WorkspaceExposureMemberPut(ctx, "acme", "ex1", []store.WorkspaceExposureMember{mkMember(store.WorkspaceMemberUser, "carol", store.WorkspaceRoleViewer)}, false, 8, false); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.WorkspaceExposureSetFeeds(ctx, "acme", "ex1", nil, feeds); ok || !errors.As(err, &fs) {
+		t.Fatalf("feeds after an expired opt-in and a share without one = %v, %v; want ErrFeedsShared", ok, err)
+	}
+}
