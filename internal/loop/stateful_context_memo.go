@@ -181,7 +181,7 @@ func contextOpIsStatic(op string) (static, known bool) {
 	switch op {
 	case "help", "guide", "doc", "tools", "permissions", "capabilities":
 		return true, true
-	case "self", "agents", "lineage", "evaluations", "channels", "time", "compact", "state":
+	case "self", "agents", "lineage", "evaluations", "channels", "time", "compact", "state", "wait":
 		return false, true
 	// can / reach answer from rules that may carry a time window, and the
 	// rollout mode can change on a reload: an answer kept from an earlier
