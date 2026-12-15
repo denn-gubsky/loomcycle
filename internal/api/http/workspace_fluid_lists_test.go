@@ -2,6 +2,7 @@ package http
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -17,7 +18,9 @@ const boundListTree = `{"rev":3,"root":{"id":"s1","type":"screen","children":[
 // RFC HM Amendment 5, D31 (Q8): an event of a bound list or table names a
 // row the data model holds when the event comes, as the page drew it; a
 // key only the tree's placeholder holds, or one no longer in the model, is
-// refused and nothing is published.
+// answered 409 stale (D38: the page drew rows the data has since dropped,
+// so it drops the event quietly), a malformed key or an undeclared action
+// 422 invalid_event, and nothing is published.
 func TestFluidSurface_ABoundListsEventIsCheckedAgainstTheDataModel(t *testing.T) {
 	f := surfaceExposureOf(t, true, boundListTree, `{"from": "app", "wake": true}`)
 	data := `{"rev":4,"values":{"inbox":[{"key":"m7","title":"Invoice 7","actions":[{"name":"archive","label":"Archive"}]}],
@@ -35,8 +38,18 @@ func TestFluidSurface_ABoundListsEventIsCheckedAgainstTheDataModel(t *testing.T)
 		`{"node":"inbox","name":"act","value":{"key":"m8","action":"archive"}}`,
 		`{"node":"orders","name":"picked","value":["o3"]}`,
 	} {
-		if w := f.postAs(alice, intakeEvent, "application/json", body); w.Code != http.StatusUnprocessableEntity {
-			t.Errorf("%s: %d %s, want 422", body, w.Code, w.Body)
+		if w := f.postAs(alice, intakeEvent, "application/json", body); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"stale"`) {
+			t.Errorf("%s: %d %s, want 409 stale", body, w.Code, w.Body)
+		}
+	}
+	for _, body := range []string{
+		`{"node":"inbox","name":"act","value":{"key":"m7","action":"delete"}}`,
+		`{"node":"inbox","name":"act","value":{"key":"bad key","action":"archive"}}`,
+		`{"node":"orders","name":"picked","value":[true]}`,
+		`{"node":"orders","name":"picked","value":["o1","o1"]}`,
+	} {
+		if w := f.postAs(alice, intakeEvent, "application/json", body); w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), `"invalid_event"`) {
+			t.Errorf("%s: %d %s, want 422 invalid_event", body, w.Code, w.Body)
 		}
 	}
 	in := f.surfaceMessages(t, "input")
@@ -53,10 +66,20 @@ func TestFluidSurface_ABoundListsEventIsCheckedAgainstTheDataModel(t *testing.T)
 		}
 	}
 
-	// The model moves on: a row it no longer holds is refused.
+	// The model moves on between the draw and the click: a row it no
+	// longer holds is stale, not the person's mistake (D38).
 	next := `{"rev":5,"values":{"inbox":[],"orders":[{"id":"o1"}]}}`
 	f.setData(t, &data, &next)
-	if w := f.postAs(alice, intakeEvent, "application/json", `{"node":"orders","name":"picked","value":["o2"]}`); w.Code != http.StatusUnprocessableEntity {
-		t.Errorf("a row the model dropped: %d %s, want 422", w.Code, w.Body)
+	for _, body := range []string{
+		`{"node":"orders","name":"picked","value":["o2"]}`,
+		`{"node":"orders","name":"picked","value":["o1","o2"]}`,
+		`{"node":"inbox","name":"act","value":{"key":"m7","action":"archive"}}`,
+	} {
+		if w := f.postAs(alice, intakeEvent, "application/json", body); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"stale"`) {
+			t.Errorf("a row the model dropped, %s: %d %s, want 409 stale", body, w.Code, w.Body)
+		}
+	}
+	if in := f.surfaceMessages(t, "input"); len(in) != len(want) {
+		t.Errorf("a stale event was published: input = %+v", in)
 	}
 }

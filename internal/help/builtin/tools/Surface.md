@@ -113,7 +113,10 @@ inside the page, in its look, never as a browser prompt.
 A list's `action` and a table's `select` name a row by its key, and the
 key must be one of the rows the surface holds when the event comes: the
 tree's, or for a bound list or table (`from.items`, `from.rows`) the data
-model's, so a row your data dropped is refused. Bound items are drawn
+model's. A row your data dropped is answered stale, as a node gone from
+the tree is: the page drops the event quietly and you never hear of it. A
+malformed key, or an action the item does not declare, is refused
+`invalid_event`. Bound items are drawn
 only where they follow the item rules; the rest are left out.
 
 `format`, on `stat` and `gauge`, is `{"decimals"?: 0-10, "unit"?: "°C",
@@ -421,7 +424,8 @@ text size and scale, spacing, corners, shadows, motion, density, how each
 component is drawn) with named colour **themes**.
 
 - **See what there is.** `{"op": "designs"}` lists the built-ins and their
-  themes (no workspace needed); `{"op": "designs", "name": "paper"}`
+  themes, your tenant's stored designs, and your tenant's font names (no
+  workspace needed); `{"op": "designs", "name": "paper"}`
   returns one whole, to read before you override it.
 
   | System | For | Themes beyond light and dark |
@@ -458,7 +462,8 @@ component is drawn) with named colour **themes**.
   so a glyph the font lacks still draws. The surface keeps the version it
   found when the design was set; a newer version reaches it only when you
   set the design again. A name your tenant has no active font of is refused
-  `unknown_font`. You name a font; you never read its files.
+  `unknown_font`; `op=designs` lists the names it has. You name a font; you
+  never read its files.
 - **Readable or refused.** Each theme's colours are checked for contrast:
   text (`fg`, `muted`, `accent` on `bg`, `fg` on `surface`, `accent_fg` on
   `accent`) at least 4.5:1, a `contrast-` theme 7:1, and `focus` and the
