@@ -14,6 +14,8 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/fluid"
+	"github.com/denn-gubsky/loomcycle/internal/loop"
+	"github.com/denn-gubsky/loomcycle/internal/steer"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/lifecycle"
 	"github.com/denn-gubsky/loomcycle/internal/workspacelink"
@@ -252,6 +254,52 @@ func TestFluidIntake_ParticipantEventPublishedUnderOwnId(t *testing.T) {
 	ev := f.messages(t, "events")
 	if len(ev) != 2 || ev[0].PublishedByUserID != wsspec.PersonPublisher("bob") || ev[1].PublishedByUserID != wsspec.PersonPublisher("alice") {
 		t.Fatalf("events = %+v", ev)
+	}
+}
+
+// A custom component's event on a participant's page is published as the
+// component's on that participant's page, with their role recorded, never
+// as the owner's or as the participant's own action (RFC IH §6.6).
+func TestFluidIntake_ParticipantComponentEventAttributedToTheirPage(t *testing.T) {
+	f := newSharedFixture(t, componentTree, lifecycle.SharingLimits{})
+	w := f.postAs(bob, sharedBase+fluidComponentEventPath, "application/json", `{"node":"dial","name":"turn","value":{"to":7}}`)
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("bob's component event: %d %s", w.Code, w.Body)
+	}
+	ev := f.messages(t, "events")
+	if len(ev) != 1 {
+		t.Fatalf("events = %+v", ev)
+	}
+	if ev[0].PublishedByUserID != wsspec.ComponentPublisher("bob") {
+		t.Errorf("publisher %q; want the component on bob's page", ev[0].PublishedByUserID)
+	}
+	if ev[0].Origin != wsspec.SurfaceRoleOrigin("participant") {
+		t.Errorf("origin %q; want bob's role at publish, participant", ev[0].Origin)
+	}
+	b := &steer.ChannelBatch{Channel: "@web2/events", Stored: wsspec.StoredName("ws_2", "events"), RunUser: "alice",
+		Messages: []steer.ChannelItem{{ID: ev[0].ID, Publisher: ev[0].PublishedByUserID, Payload: string(ev[0].Payload), Role: "participant"}}}
+	if line := loop.ChannelTurnContent(b)[1].Text; !strings.Contains(line, "on the page of bob, a participant of its surface") {
+		t.Errorf("the run's line %q does not name bob as a participant", line)
+	}
+}
+
+// A recorded delivery keeps the run's user, so a replayed turn names a
+// surface's people as the live one did (L3).
+func TestChannelInputRow_ReplayKeepsTheRunsUser(t *testing.T) {
+	live := &steer.ChannelBatch{Channel: "@web2/events", Stored: "_ws/ws_2/events", RunUser: "alice",
+		Messages: []steer.ChannelItem{{ID: "m1", Publisher: wsspec.PersonPublisher("bob"), Payload: "{}"}}}
+	row := channelInputRow{Channel: live.Channel, Stored: live.Stored, RunUser: live.RunUser,
+		Messages: []channelInputRowEntry{{ID: "m1", Publisher: live.Messages[0].Publisher, Payload: "{}"}}}
+	raw, err := json.Marshal(row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back channelInputRow
+	if err := json.Unmarshal(raw, &back); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := loop.ChannelTurnContent(back.batch())[1].Text, loop.ChannelTurnContent(live)[1].Text; got != want {
+		t.Fatalf("replayed line %q; want the live one %q", got, want)
 	}
 }
 

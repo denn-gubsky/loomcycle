@@ -92,8 +92,11 @@ var ErrLimit = errors.New("channellisten: the run listens to as many channels as
 // Options configure a Pump.
 type Options struct {
 	RunID string
-	Store Store
-	Bus   Bus
+	// UserID is the run's user. Each batch carries it, so the run's turn
+	// never names another person of a shared surface as its user.
+	UserID string
+	Store  Store
+	Bus    Bus
 	// Offer puts a delivery on the run's queue and reports whether it did.
 	// A delivery it did not take is never settled.
 	Offer func(steer.Message) bool
@@ -620,7 +623,7 @@ func (p *Pump) read(ctx context.Context, l *listened, waking bool) (steer.Messag
 	if len(msgs) == 0 {
 		return steer.Message{}, false
 	}
-	batch := &steer.ChannelBatch{Channel: ch.Name, Stored: ch.Stored, Wake: ch.Wake, Messages: make([]steer.ChannelItem, 0, len(msgs))}
+	batch := &steer.ChannelBatch{Channel: ch.Name, Stored: ch.Stored, Wake: ch.Wake, RunUser: p.o.UserID, Messages: make([]steer.ChannelItem, 0, len(msgs))}
 	for _, m := range msgs {
 		batch.Messages = append(batch.Messages, steer.ChannelItem{ID: m.ID, Publisher: m.PublishedByUserID, Payload: string(m.Payload), Role: surfaceRoleOf(ch.Stored, m.Origin)})
 	}

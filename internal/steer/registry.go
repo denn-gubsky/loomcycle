@@ -91,7 +91,11 @@ type ChannelBatch struct {
 	Stored string
 	// Wake is whether the channel was listened to with wake: such a delivery
 	// may end a park.
-	Wake     bool
+	Wake bool
+	// RunUser is the user of the run the batch is for: a person of a
+	// shared surface who is not it is never named as the run's user (RFC
+	// IH §6.6). "" on a turn recorded before it.
+	RunUser  string
 	Messages []ChannelItem
 }
 

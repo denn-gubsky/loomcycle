@@ -51,8 +51,12 @@ type channelInputRow struct {
 	// Stored is the name the channel is stored under: the replayed turn
 	// names the sentinel publishers only on a workspace's own channel, as
 	// the live one did. Absent on a row from before it: named as stored.
-	Stored   string                 `json:"stored,omitempty"`
-	Wake     bool                   `json:"wake,omitempty"`
+	Stored string `json:"stored,omitempty"`
+	Wake   bool   `json:"wake,omitempty"`
+	// RunUser is the run's user when the delivery was taken, so a replayed
+	// turn names a surface's people as the live one did. Absent on a row
+	// from before it.
+	RunUser  string                 `json:"run_user,omitempty"`
 	Messages []channelInputRowEntry `json:"messages"`
 }
 
@@ -67,7 +71,7 @@ type channelInputRowEntry struct {
 }
 
 func (r channelInputRow) batch() *steer.ChannelBatch {
-	b := &steer.ChannelBatch{Channel: r.Channel, Stored: r.Stored, Wake: r.Wake, Messages: make([]steer.ChannelItem, 0, len(r.Messages))}
+	b := &steer.ChannelBatch{Channel: r.Channel, Stored: r.Stored, Wake: r.Wake, RunUser: r.RunUser, Messages: make([]steer.ChannelItem, 0, len(r.Messages))}
 	for _, m := range r.Messages {
 		b.Messages = append(b.Messages, steer.ChannelItem{ID: m.ID, Publisher: m.Publisher, Payload: m.Payload, Role: m.Role})
 	}
@@ -129,7 +133,7 @@ func (s *Server) newRunListener(runCtx context.Context, runID, tenantID, userID 
 		bus = s.channelBus
 	}
 	l.pump = channellisten.New(channellisten.Options{
-		RunID: runID, Store: s.store, Bus: bus,
+		RunID: runID, UserID: userID, Store: s.store, Bus: bus,
 		Offer: func(m steer.Message) bool {
 			delivered, found, closed := s.steerReg.PushLocal(runID, m)
 			return delivered && found && !closed
@@ -436,7 +440,7 @@ func (l *runListener) onChannel(m steer.Message) error {
 	if b == nil {
 		return errors.New("channel listen: a delivery with no batch")
 	}
-	row := channelInputRow{Channel: b.Channel, Stored: b.Stored, Wake: b.Wake, Messages: make([]channelInputRowEntry, 0, len(b.Messages))}
+	row := channelInputRow{Channel: b.Channel, Stored: b.Stored, Wake: b.Wake, RunUser: b.RunUser, Messages: make([]channelInputRowEntry, 0, len(b.Messages))}
 	for _, it := range b.Messages {
 		row.Messages = append(row.Messages, channelInputRowEntry{ID: it.ID, Publisher: it.Publisher, Payload: it.Payload, Role: it.Role})
 	}
