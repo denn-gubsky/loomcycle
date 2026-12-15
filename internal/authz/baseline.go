@@ -133,7 +133,7 @@ func Baselines() map[string]ACL {
 		BaselineTenantOperator: {Name: BaselineTenantOperator, Description: "substrate:tenant — every verb in its own tenant except the operator plane",
 			Rules: append(allowAll("agent", "volume", "tool", "skill", "mcp", "a2a", "client", "localapi",
 				"memory", "sqlmem", "document", "history", "channel", "team", "credential", "crypto", "model", "tier",
-				"gateway", "evaluation", "run", "transport", "git"),
+				"gateway", "evaluation", "run", "transport", "git", "surface"),
 				Rule{Effect: Allow, Actions: []string{"invoke"}, Resources: mcpTools(tenantMCPTools...)},
 				// Every definition family; `manage` (the firing controls)
 				// on schedules only — the webhook test and delivery views
@@ -190,6 +190,9 @@ func Baselines() map[string]ACL {
 				selfTokenRule,
 				{Effect: Allow, Actions: []string{"read"}, Resources: []string{"runtime:limits", "runtime:retention", "runtime:usage", "runtime:routing", "runtime:events"}},
 				{Effect: Allow, Actions: []string{"fetch", "push"}, Resources: []string{"git:*"}},
+				// A surface another user shares with this one (RFC IH D5); an
+				// isolated user is let in only by a rule of the operator's.
+				{Effect: Allow, Actions: []string{"view", "act"}, Resources: []string{"surface:*"}},
 			}},
 		BaselineIsolated: {Name: BaselineIsolated, Description: "substrate:user — own scope only, plus the shared catalog floor",
 			Rules: []Rule{

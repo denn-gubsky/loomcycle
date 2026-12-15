@@ -118,6 +118,11 @@ var catalog = []TypeSpec{
 	// git is RFC FB's network authority (fetch / push per remote host and
 	// path); the Git tool's local ops are `tool:Git`.
 	globType("git", "fetch", "push"),
+	// surface is a FluidUI surface shared with a member (RFC IH D5): view
+	// opens its page, act posts on it, the selector the opening agent's
+	// name. Asked of the member at the share and at each admission: a
+	// ceiling over the owner's grant, which can only narrow it.
+	globType("surface", "view", "act"),
 }
 
 var catalogByName = func() map[string]TypeSpec {
