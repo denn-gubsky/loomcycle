@@ -160,6 +160,14 @@ var catalog = map[string]typeSpec{
 	// RFC HM Amendment 5, §A5.3 (inputs.go).
 	"number_input": {gestures: gestures("change", "submit"), check: checkNumberInput, value: valueNumber},
 	"date_input":   {gestures: gestures("change"), check: checkDateInput, value: valueDate},
+	// RFC HM Amendment 5, §A5.4 (layout.go). Switching a tab and folding
+	// a section are the page's own; a tab switch is an event only where
+	// on.change is declared. A dialog's dismiss carries no value.
+	TypeTabs:    {container: true, gestures: gestures("change"), check: checkTabs, value: valueTabs},
+	TypeSection: {container: true, check: checkSection},
+	TypeDialog:  {container: true, gestures: gestures("dismiss"), check: checkDialog, value: valueNone},
+	"divider":   {check: checkSteps("spacing")},
+	"spacer":    {check: checkSteps("size")},
 	// The person's theme switch (RFC HM Amendment 4, §A4.5): its one event
 	// is the core's, so it declares no gesture.
 	ThemeSwitchType: {check: checkThemeSwitch, value: valueThemeSwitch},

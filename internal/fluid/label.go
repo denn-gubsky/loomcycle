@@ -12,7 +12,8 @@ const MaxLabel = 200
 
 // EventLabels is the text the person saw where they acted: the node's own
 // label (a text_input's placeholder when it has none) and, for choices, the
-// labels of the options they picked, joined by ", ". A client reads the
+// labels of the options they picked, joined by ", "; for tabs, the label of
+// the panel they chose. A client reads the
 // event, not the tree, so without them it can say only "choose · true"
 // where the person pressed "Yes". Each is one plain line of at most
 // MaxLabel characters, or empty when the tree gives none.
@@ -28,8 +29,11 @@ func EventLabels(t Tree, node string, value json.RawMessage) (label, valueLabel 
 	if label == "" && n.Type == "text_input" {
 		label = propText(n, "placeholder")
 	}
-	if n.Type == "choices" {
+	switch n.Type {
+	case "choices":
 		valueLabel = pickedLabels(n, value)
+	case TypeTabs:
+		valueLabel = tabLabel(n, value)
 	}
 	return label, valueLabel
 }

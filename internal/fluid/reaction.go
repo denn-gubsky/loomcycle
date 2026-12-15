@@ -207,7 +207,9 @@ func HasReaction(t Tree, node, name string) bool {
 		return false
 	}
 	h, ok := handlerFor(n, name)
-	return ok && len(h.Then) > 0
+	// A dialog's dismiss always reacts: the core closes the dialog in the
+	// stored tree when its then does not (D30).
+	return ok && (len(h.Then) > 0 || n.Type == TypeDialog)
 }
 
 // React applies the prepared reaction of node's event name to t: the tree
@@ -215,7 +217,10 @@ func HasReaction(t Tree, node, name string) bool {
 // no then answers t and false with no error. A then that no longer applies
 // (the agent changed the tree since, an id it names is gone or one it
 // inserts is taken) answers t, false and why: the event is still the
-// person's and is published; only the reaction is skipped.
+// person's and is published; only the reaction is skipped. A dialog's
+// dismiss reacts with its then and, where the then leaves the dialog open,
+// the core's own close (D30); a then that no longer applies is dropped and
+// the close still made.
 func React(t Tree, node, name string, lim Limits) (Tree, bool, error) {
 	if t.Root == nil {
 		return t, false, invalidf("the surface shows no tree")
@@ -228,10 +233,14 @@ func React(t Tree, node, name string, lim Limits) (Tree, bool, error) {
 	if !ok {
 		return t, false, invalidf("node %q declares no event %q", node, name)
 	}
-	if len(h.Then) == 0 {
+	ops := h.Then
+	if n.Type == TypeDialog {
+		ops = closeDismissedDialog(t, node, ops, lim)
+	}
+	if len(ops) == 0 {
 		return t, false, nil
 	}
-	next, err := Apply(t, Command{Fluid: Version, Kind: KindPatch, Ops: h.Then}, lim)
+	next, err := Apply(t, Command{Fluid: Version, Kind: KindPatch, Ops: ops}, lim)
 	if err != nil {
 		return t, false, err
 	}
