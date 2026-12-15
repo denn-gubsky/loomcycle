@@ -7529,12 +7529,7 @@ func (s *Server) prepareSubRunValues(ctx context.Context, name string, src nameS
 		}
 	}()
 	subRID := subRunIdentityValue(parentIdentity, def, subAgentID, subSessionID, defID, subLatch, subRetention)
-	// Sub-emit records to the sub's transcript only — the parent's SSE
-	// stream is fwd=no-op so sub events don't bleed into the parent's
-	// event stream. The parent observes only the wrapping
-	// tool_call/tool_result on its own stream.
-	subEmit := s.makeRecordingEmit(ctx, subRunID, subRID, subSessionID, subMeta, fwd)
-	emitMCPDiscoveryFailures(sp.mcpFailed, subEmit)
+	subEmit := s.startSubRunEmit(ctx, subRunID, subRID, subSessionID, subMeta, fwd, sp.mcpFailed)
 
 	// Sub-run gets ITS OWN agent tools attached to ctx — the parent's
 	// tool list does not leak to the child (and vice versa). This

@@ -446,6 +446,18 @@ type subRunPrompt struct {
 	segs       []loop.PromptSegment
 }
 
+// startSubRunEmit returns the child's recording emit, having reported through
+// it the MCP servers whose tools could not be listed for the child.
+//
+// It records to the sub's transcript only — the parent's SSE stream is
+// fwd=no-op so sub events don't bleed into the parent's event stream. The
+// parent observes only the wrapping tool_call/tool_result on its own stream.
+func (s *Server) startSubRunEmit(ctx context.Context, runID string, rid tools.RunIdentityValue, sessionID string, meta runStateMeta, fwd func(providers.Event), mcpFailed []tools.MCPDiscoveryFailure) func(providers.Event) {
+	emit := s.makeRecordingEmit(ctx, runID, rid, sessionID, meta, fwd)
+	emitMCPDiscoveryFailures(mcpFailed, emit)
+	return emit
+}
+
 // buildSubRunPrompt resolves the child's skill bodies and tool set, narrows
 // the set by the ACL, injects memory and composes its input segments.
 func (s *Server) buildSubRunPrompt(ctx context.Context, def config.AgentDef, name string, parentIdentity tools.RunIdentityValue, parentPolicy tools.RunPolicy, values, dataSlots map[string]string, systemExtra, prompt string, systemAuthored, inputAuthored bool) subRunPrompt {
