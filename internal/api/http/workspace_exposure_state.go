@@ -61,6 +61,11 @@ const (
 func (h *exposureHandler) stateOf(e store.WorkspaceExposure) exposureState {
 	out := exposureState{ExposureID: e.ID, State: exposureStateLive, Title: e.Title, Kind: e.Kind,
 		Workspace: e.WorkspaceName, RunID: e.RunID, LeaseExpiresAt: e.LeaseExpiresAt}
+	if e.IsMember() {
+		// The owner's run and workspace are the owner's (RFC IH §7): a
+		// member reads the page, not what it runs in.
+		out.Workspace, out.RunID = "", ""
+	}
 	if !e.Live() {
 		out.State, out.ClosedReason, out.ClosedAt = exposureStateClosed, e.ClosedReason, e.ClosedAt
 		return out

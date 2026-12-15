@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -475,5 +476,69 @@ func TestSharedExposureList_RoleOwnerAgentAndETag(t *testing.T) {
 	}
 	if w := list(dave, nil); !strings.Contains(w.Body.String(), `"exposures":[]`) {
 		t.Fatalf("dave's shared list: %s", w.Body)
+	}
+}
+
+// A member reads neither the owner's run id nor the workspace's name (L1
+// of the review of #3561): not in the page's state, not in the listing of
+// the surfaces shared with them. The owner still reads both.
+func TestExposureState_MemberGetsNoRunIdOrWorkspace(t *testing.T) {
+	f := newSharedFixture(t, intakeTree, lifecycle.SharingLimits{})
+	read := func(p *auth.Principal, path string, h func(http.ResponseWriter, *http.Request)) map[string]any {
+		t.Helper()
+		w := f.call(p, http.MethodGet, path, "", h, nil)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s reads %s: %d %s", p.Subject, path, w.Code, w.Body)
+		}
+		var out map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	owner := read(alice, "/", f.srv.handleExposureState)
+	if owner["run_id"] == "" || owner["workspace"] != "web2" {
+		t.Fatalf("the owner's state = %v; want the run id and the workspace", owner)
+	}
+	member := read(carol, "/", f.srv.handleExposureState)
+	if member["run_id"] != "" || member["workspace"] != "" {
+		t.Errorf("a member's state carries run_id %v, workspace %v; want both blank", member["run_id"], member["workspace"])
+	}
+	list := read(carol, "/v1/workspaces/exposures?shared=true", f.srv.handleExposureList)
+	rows, _ := list["exposures"].([]any)
+	if len(rows) != 1 {
+		t.Fatalf("carol's shared list = %v", list)
+	}
+	if row := rows[0].(map[string]any); row["run_id"] != "" || row["workspace"] != "" {
+		t.Errorf("a member's listing carries run_id %v, workspace %v; want both blank", row["run_id"], row["workspace"])
+	}
+}
+
+// A member's open stream reads the member list only on its recheck tick
+// (L2 of the review of #3561): its 500 ms poll reads the page's row
+// alone, never asking as the member.
+func TestFluidStream_MemberPollDoesNotReadTheMemberList(t *testing.T) {
+	f := newSharedFixture(t, intakeTree, lifecycle.SharingLimits{})
+	f.recheck = time.Hour
+	f.rebuild()
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	defer func() { cancel(); wg.Wait() }()
+	if n := openMemberStreams(t, ctx, f, carol, 1, &wg); n != 1 {
+		t.Fatal("carol's stream did not open")
+	}
+	f.mu.Lock()
+	f.stateAs = nil
+	f.mu.Unlock()
+	time.Sleep(3 * fluidStreamPoll)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.stateAs) == 0 {
+		t.Fatal("the stream did not poll")
+	}
+	for _, as := range f.stateAs {
+		if as == "carol" {
+			t.Fatalf("the stream's poll asked as the member (%v); want the row read as its owner's", f.stateAs)
+		}
 	}
 }

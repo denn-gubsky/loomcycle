@@ -391,7 +391,10 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 			continue
 		case <-poll.C:
 		}
-		cur, err := x.x.ExposureState(ctx, p.TenantID, p.Subject, e.ID)
+		// The poll reads the page's row only, as its owner: a member's
+		// membership is checked on the recheck tick above (OpenExposureAs),
+		// not twice a second through the member list (RFC IH §6.3).
+		cur, err := x.x.ExposureState(ctx, p.TenantID, e.UserID, e.ID)
 		if err != nil {
 			continue
 		}
