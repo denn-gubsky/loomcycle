@@ -2346,7 +2346,11 @@ var unhashedCapabilityTags = []string{
 // Both sides are compared through their JSON encoding, which is what makes the
 // nil-vs-empty case correct for free: these fields are `omitempty` slices, so
 // an absent slice and an explicit `[]` both encode to "key missing" and
-// compare equal. Comparison is order-SENSITIVE for slices,
+// compare equal. Each present value is compared as decoded JSON, not as bytes:
+// Postgres stores the definition as jsonb, which hands it back re-spaced and
+// with object keys re-ordered, so a byte comparison never matched there and
+// every idempotent create minted a new identical version. Comparison is
+// order-SENSITIVE for slices,
 // matching the hashed path (agents.TestSign_OrderPreservedInArrays pins that
 // reordering `tools` changes the hash, so reordering an authority list should
 // count as a change here too).
@@ -2367,7 +2371,7 @@ func unhashedCapabilityFieldsMatch(stored json.RawMessage, incoming mergedDef) b
 		return false
 	}
 	for _, tag := range unhashedCapabilityTags {
-		if !bytes.Equal(storedFields[tag], incomingFields[tag]) {
+		if !sameJSONValue(storedFields[tag], incomingFields[tag]) {
 			return false
 		}
 	}
@@ -2380,6 +2384,41 @@ func unhashedCapabilityFieldsMatch(stored json.RawMessage, incoming mergedDef) b
 		}
 	}
 	return true
+}
+
+// sameJSONValue reports whether two JSON values are equal regardless of
+// whitespace and object key order. A nil side is a field the object did not
+// hold: it equals only another absent field, never a present JSON null. A
+// value that will not parse equals nothing.
+func sameJSONValue(a, b json.RawMessage) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	ca, err := canonicalJSONValue(a)
+	if err != nil {
+		return false
+	}
+	cb, err := canonicalJSONValue(b)
+	if err != nil {
+		return false
+	}
+	return bytes.Equal(ca, cb)
+}
+
+// canonicalJSONValue re-encodes one JSON value with sorted object keys and no
+// insignificant whitespace. UseNumber keeps each number's literal text, so no
+// value is rounded through float64 on the way.
+func canonicalJSONValue(raw json.RawMessage) ([]byte, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return nil, err
+	}
+	if dec.More() {
+		return nil, errors.New("trailing data after JSON value")
+	}
+	return json.Marshal(v)
 }
 
 func staticToMergedDef(s config.AgentDef) mergedDef {
