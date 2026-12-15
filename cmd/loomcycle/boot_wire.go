@@ -148,7 +148,8 @@ func (b *boot) wireCredentials() {
 	if credErr != nil {
 		fatal("credential: invalid LOOMCYCLE_SECRET_KEY", "err", credErr)
 	}
-	credEngine := credential.NewEngine(storeIface, credSealer)
+	credEngine := credential.NewEngine(storeIface, credSealer,
+		credential.WithCleartextPolicy(cfg.Env.CredentialCleartextPolicy()))
 	credentialDefTool.Engine = credEngine
 	// RFC ID part B: a credential placed for a user or an agent names one
 	// that exists in the tenant, checked at the placement.

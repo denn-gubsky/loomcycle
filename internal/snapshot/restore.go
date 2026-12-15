@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/credential"
 	"github.com/denn-gubsky/loomcycle/internal/retentionmode"
 	"github.com/denn-gubsky/loomcycle/internal/snapshot/migrations"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -109,6 +110,11 @@ type RestoreOptions struct {
 	// is not enabled here, so no document can be — skips every document name
 	// with a warning; the other kinds are checked against the store.
 	DocumentExists func(ctx context.Context, tenantID, scope, scopeID, documentID string) (bool, error)
+
+	// CredentialCleartext is this host's private-host allowlist as it admits
+	// an http allowed_urls entry (RFC IG). A restored OAuth credential's http
+	// entry is held to it as a create here is. The zero value admits none.
+	CredentialCleartext credential.CleartextPolicy
 }
 
 // RestoreResult is the operator-facing summary of a Restore() call.

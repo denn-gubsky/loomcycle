@@ -44,8 +44,22 @@ var ErrNotPinnable = errors.New("credential: this credential is restricted to sp
 
 // NormalizeAllowedURLs checks a list as written and returns its stored form:
 // every entry canonical, the list sorted and without duplicates. nil stays
-// nil (no restriction); an empty list stays empty (sent nowhere).
+// nil (no restriction); an empty list stays empty (sent nowhere). Every entry
+// must be https; NormalizeAllowedURLsFor also admits the operator's private
+// hosts over http.
 func NormalizeAllowedURLs(in *[]string) (*[]string, error) {
+	return normalizeAllowedURLs(in, nil)
+}
+
+// NormalizeAllowedURLsFor is NormalizeAllowedURLs under the operator's
+// cleartext policy: an entry may also be http when its host qualifies
+// (CleartextPolicy.HostQualifies), and an http entry whose host does not is
+// refused with the host named.
+func NormalizeAllowedURLsFor(in *[]string, p CleartextPolicy) (*[]string, error) {
+	return normalizeAllowedURLs(in, &p)
+}
+
+func normalizeAllowedURLs(in *[]string, p *CleartextPolicy) (*[]string, error) {
 	if in == nil {
 		return nil, nil
 	}
@@ -55,7 +69,7 @@ func NormalizeAllowedURLs(in *[]string) (*[]string, error) {
 	seen := map[string]bool{}
 	out := make([]string, 0, len(*in))
 	for i, raw := range *in {
-		c, err := canonicalURL(raw)
+		c, err := canonicalURL(raw, p)
 		if err != nil {
 			return nil, fmt.Errorf("allowed_urls[%d]: %w", i, err)
 		}
@@ -72,10 +86,23 @@ func NormalizeAllowedURLs(in *[]string) (*[]string, error) {
 // nil list allows everything; an empty one nothing. A target that is not a
 // clean https URL is never allowed.
 func URLAllowed(allowed *[]string, target string) bool {
+	return urlAllowed(allowed, target, nil)
+}
+
+// URLAllowedFor is URLAllowed under the operator's cleartext policy as it is
+// NOW: an http target is allowed only while its host qualifies, so taking a
+// host off the allowlist stops every send to it, whatever entries were stored
+// while it was on. http and https never cover each other: the scheme is part
+// of the canonical form.
+func URLAllowedFor(allowed *[]string, target string, p CleartextPolicy) bool {
+	return urlAllowed(allowed, target, &p)
+}
+
+func urlAllowed(allowed *[]string, target string, p *CleartextPolicy) bool {
 	if allowed == nil {
 		return true
 	}
-	t, err := canonicalURL(target)
+	t, err := canonicalURL(target, p)
 	if err != nil {
 		return false
 	}
@@ -88,7 +115,8 @@ func URLAllowed(allowed *[]string, target string) bool {
 }
 
 // canonicalURL reduces a URL to the form entries and targets are compared in:
-// "https://host[:port]" followed by its path segments, with no trailing slash
+// "https://host[:port]" (or, under p, "http://host[:port]") followed by its
+// path segments, with no trailing slash
 // and no ".git" on the last one. Comparing canonical forms segment by segment
 // is what makes https://h/acme/app match https://h/acme/app.git and its
 // sub-paths, and not https://h/acme/app-fork or https://h/acme.
@@ -96,7 +124,12 @@ func URLAllowed(allowed *[]string, target string) bool {
 // It refuses anything that could make two different destinations compare
 // equal, or one destination be written two ways: another scheme, a user or
 // password, a query, a fragment, an encoded or dotted path segment.
-func canonicalURL(raw string) (string, error) {
+//
+// A nil p admits https only. A non-nil p also admits http to a host the
+// operator's private-host allowlist names (CleartextPolicy.HostQualifies).
+// The https form is the same bytes either way: entries are sealed with the
+// secret (boundURLs), so a stored list must canonicalise as it always did.
+func canonicalURL(raw string, p *CleartextPolicy) (string, error) {
 	if raw == "" {
 		return "", errors.New("empty URL")
 	}
@@ -112,7 +145,12 @@ func canonicalURL(raw string) (string, error) {
 	if err != nil {
 		return "", errors.New("not a valid URL")
 	}
-	if u.Scheme != "https" {
+	defaultPort := "443"
+	switch {
+	case u.Scheme == "https":
+	case u.Scheme == "http" && p != nil:
+		defaultPort = "80"
+	default:
 		return "", errors.New("only https URLs are allowed")
 	}
 	if u.User != nil {
@@ -125,10 +163,15 @@ func canonicalURL(raw string) (string, error) {
 	if host == "" {
 		return "", errors.New("the URL has no host")
 	}
+	if u.Scheme == "http" {
+		if err := p.check(host); err != nil {
+			return "", err
+		}
+	}
 	// JoinHostPort, and brackets on an IPv6 host without a port: written
 	// bare, the address 2001:db8::5:8080 and 2001:db8::5 on port 8080 would
 	// compare equal.
-	if port := u.Port(); port != "" && port != "443" {
+	if port := u.Port(); port != "" && port != defaultPort {
 		host = net.JoinHostPort(host, port)
 	} else if strings.Contains(host, ":") {
 		host = "[" + host + "]"
@@ -148,7 +191,7 @@ func canonicalURL(raw string) (string, error) {
 			segs[n-1] = trimmed
 		}
 	}
-	out := "https://" + host
+	out := u.Scheme + "://" + host
 	if len(segs) > 0 {
 		out += "/" + strings.Join(segs, "/")
 	}

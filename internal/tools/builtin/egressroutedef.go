@@ -48,6 +48,9 @@ type EgressRouteDef struct {
 // engine: metadata, never the secret. *credential.Engine satisfies it.
 type EgressRouteCredentials interface {
 	Get(ctx context.Context, id credential.Identity) (credential.Meta, error)
+	// URLAllowed is the engine's one allowed_urls rule, the operator's
+	// private http hosts included (RFC IG).
+	URLAllowed(allowed *[]string, target string) bool
 }
 
 // EgressRouteDefToolName is the handler's name on the operator surfaces.
@@ -245,7 +248,7 @@ func (e *EgressRouteDef) credentialRefusal(ctx context.Context, tenant string, r
 		return fmt.Sprintf("credential: %q could not be read", name)
 	case meta.AllowedURLs == nil:
 		return fmt.Sprintf("credential: %q is not restricted to URLs; a route sends only a credential whose allowed_urls cover the route's URL", name)
-	case !credential.URLAllowed(meta.AllowedURLs, route.URL):
+	case !e.Credentials.URLAllowed(meta.AllowedURLs, route.URL):
 		return fmt.Sprintf("credential: the allowed_urls of %q do not cover %s", name, route.URL)
 	}
 	return ""

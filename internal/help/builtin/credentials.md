@@ -36,7 +36,7 @@ a call made inside a run is refused.
 ### Restricting where a credential may be sent — `allowed_urls`
 
 `op=create` takes an optional `allowed_urls`: the https URLs the value may be
-sent to.
+sent to, and http URLs on the operator's private hosts.
 
 ```json
 {"op": "create", "name": "repo-acme-app", "value": "<token>",
@@ -49,6 +49,14 @@ sent to.
   `https://github.com/acme/app-fork` or `https://github.com/acme`.
 - Entries must be plain https URLs: no user or password, no query, no
   fragment. `get` and `list` show them in a canonical form.
+- An entry may be **http** only for a host on the operator's
+  `LOOMCYCLE_HTTP_PRIVATE_HOST_ALLOWLIST`: a name the list names exactly (a
+  suffix entry does not qualify), or an IP address inside a listed range
+  (only that under `cidr_only`). A refusal names the host. http and https
+  entries never cover each other, every send rechecks the list, and an http
+  send must connect to a private address, never through a proxy. Only an MCP
+  server's header is sent over http; other uses stay https-only. The value
+  travels unencrypted on that network.
 - **Left out**: no restriction, as before. **An empty list `[]`**: the value
   is sent nowhere. It can still be compared against, which is what a webhook
   signing secret needs.

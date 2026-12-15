@@ -9211,3 +9211,13 @@ func (e Env) ToolUserAgent(version string) string {
 func (e Env) NetPolicy() netguard.Policy {
 	return netguard.Policy{Mode: e.HTTPPrivateHostAllowlistMode}
 }
+
+// CredentialCleartextPolicy is the private-host allowlist as it admits a
+// restricted credential over plain http (RFC IG): the same list and mode, no
+// second one.
+func (e Env) CredentialCleartextPolicy() credential.CleartextPolicy {
+	return credential.CleartextPolicy{
+		Allowlist: e.HTTPPrivateHostAllowlist,
+		CIDROnly:  e.NetPolicy().CIDROnly(),
+	}
+}

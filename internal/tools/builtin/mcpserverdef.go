@@ -1032,7 +1032,7 @@ func (m *MCPServerDef) credentialRefusal(ctx context.Context, tenantID string, d
 			return fmt.Errorf("$cred:%s: the credential could not be read", name)
 		case meta.AllowedURLs == nil:
 			return fmt.Errorf("$cred:%s: %q is not restricted to URLs; only a credential whose allowed_urls cover the server's url may be sent to it", name, name)
-		case !credential.URLAllowed(meta.AllowedURLs, def.URL):
+		case !m.Credentials.URLAllowed(meta.AllowedURLs, def.URL):
 			return fmt.Errorf("$cred:%s: the allowed_urls of %q do not cover the server's url", name, name)
 		}
 	}

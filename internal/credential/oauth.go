@@ -45,7 +45,6 @@ import (
 	"unicode"
 
 	"github.com/denn-gubsky/loomcycle/internal/credential/credentialdef"
-	"github.com/denn-gubsky/loomcycle/internal/netguard"
 )
 
 // UsageOAuth is the definition's usage for an OAuth credential.
@@ -403,11 +402,11 @@ func (e *Engine) findOAuth(ctx context.Context, tenantID, agentName, userID, nam
 	if err != nil {
 		return oauthRow{}, true, err
 	}
-	if !URLAllowed(r.def.AllowedURLs, targetURL) {
+	if !e.URLAllowed(r.def.AllowedURLs, targetURL) {
 		return oauthRow{}, true, fmt.Errorf("%w (%q)", ErrURLNotAllowed, name)
 	}
-	if !netguard.Pin(ctx) {
-		return oauthRow{}, true, fmt.Errorf("%w (%q)", ErrNotPinnable, name)
+	if err := pinFor(ctx, name, targetURL); err != nil {
+		return oauthRow{}, true, err
 	}
 	return r, true, nil
 }

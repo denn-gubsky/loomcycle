@@ -28,6 +28,10 @@ func (f fakeRouteCreds) Get(_ context.Context, id credential.Identity) (credenti
 	return m, nil
 }
 
+func (f fakeRouteCreds) URLAllowed(allowed *[]string, target string) bool {
+	return credential.URLAllowed(allowed, target)
+}
+
 func restrictedTo(urls ...string) credential.Meta { return credential.Meta{AllowedURLs: &urls} }
 
 func egressRouteFixture(t *testing.T, eg config.WorkspaceEgressConfig, creds fakeRouteCreds) *EgressRouteDef {
