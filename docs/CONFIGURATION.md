@@ -4256,7 +4256,7 @@ mcp_servers:
 
 Config load refuses a `pass_env` name that is one of loomcycle's own secrets (`LOOMCYCLE_SECRET_KEY`, `LOOMCYCLE_AUTH_TOKEN`, the DSNs, a principal's `token_env`, any `LOOMCYCLE_` name ending in a secret suffix such as `_TOKEN` or `_KEY`), an OTLP collector-header variable, a provider or tool key (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `BRAVE_API_KEY`, …), or a variable the config itself names as a credential source (any `*_env` setting, such as a provider's `api_key_env`, and the AWS secrets while a provider signs with them). It refuses `pass_env` on an http server too. An `MCPServerDef` created at run time has no `pass_env`: it starts from `PATH` and its `env:`. Up to v1.177 a stdio server inherited the core's whole environment except `OTEL_*`; a server that relied on an inherited variable now needs it named in `pass_env`.
 
-**Whose credential lists an http server's tools.** `discovery` on an `mcp_servers.<name>` entry is `tenant` (the default: the tenant's stored credential, never a user's or an agent's) or `anonymous` (no header that names a credential is sent). Set `anonymous` for a server that lists its tools without sign-in. Tool calls always use the run's own credentials. Any other value refuses the load.
+**Whose credential lists an http server's tools.** `discovery` on an `mcp_servers.<name>` entry is `tenant` (the default: a stored credential resolves for the tenant, never for a user or an agent; a per-run `${run.*}` one is that of the run that starts the discovery) or `anonymous` (no header that names a credential is sent). Set `anonymous` for a server that lists its tools without sign-in. Tool calls always use the run's own credentials. Any other value refuses the load.
 
 ```yaml
 mcp_servers:

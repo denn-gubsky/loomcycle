@@ -180,7 +180,7 @@ for k, v := range c.headers {
 
 Three properties to notice:
 
-1. **The substitution is per-request, never against `c.headers` in-place.** `c.headers` is shared across all concurrent runs that go through this Client (the Client is per-server, not per-run). If we mutated it, run A's bearer would leak into run B's request milliseconds later. The local-copy invariant is load-bearing.
+1. **The substitution is per-request, never against `c.headers` in-place.** `c.headers` is shared across all concurrent runs that go through this Client (a server whose headers name a credential has a Client per caller, any other one for everyone; the same caller's runs share theirs either way). If we mutated it, one run's values would leak into another's request milliseconds later. The local-copy invariant is load-bearing.
 
 2. **`drop=true` means "the operator declared `${run.user_bearer}` strictly, but the run carried no bearer."** loomcycle **refuses the call** — it sends neither the literal `Bearer ${run.user_bearer}` nor a request with the header omitted.
 
@@ -198,21 +198,25 @@ Three properties to notice:
 
 #### 2.4.1 Whose credential lists a server's tools
 
-A server's tool list is shown to the whole tenant, so discovery (`initialize` and `tools/list`) does not ask for it as one person. `discovery` on a yaml `mcp_servers.<name>` entry, or in an `MCPServerDef` overlay, says as whom:
+A server's tool list is shown to the whole tenant, so discovery (`initialize` and `tools/list`) does not use one person's stored credential for it. `discovery` on a yaml `mcp_servers.<name>` entry, or in an `MCPServerDef` overlay, says as whom:
 
 | `discovery` | A header that names a stored credential (`$cred:`, `$oauth:`, `$ghapp:`) | A header that names a per-run one (`${run.user_bearer}`, `${run.credentials.<name>}`) | A plain header |
 |---|---|---|---|
 | `tenant` (default) | the **tenant's** credential of that name, never a user's or an agent's | the run's own, when a run starts the discovery; otherwise left out | sent |
 | `anonymous` | left out | left out | sent |
 
-Set `anonymous` for a server that lists its tools without sign-in but needs a credential to use them. A tool call always sends every header, with the run's own credentials (agent, then user, then tenant). It also runs on an MCP session of its own: a server may bind a session to the identity that opened it, so a call never runs on the one discovery opened. A server whose headers name no credential, and a stdio server, keep one connection for both; `discovery` changes nothing for them.
+Set `anonymous` for a server that lists its tools without sign-in but needs a credential to use them. A tool call always sends every header, with the run's own credentials (agent, then user, then tenant).
+
+**A per-run value is not the tenant's.** When a header names `${run.user_bearer}` or `${run.credentials.<name>}`, the run that happens to start the discovery lists the server's tools with its own value, and the whole tenant is shown that list. If the server lists different tools to different people, use a stored credential or `discovery: anonymous`.
+
+**Sessions.** A server may bind a session (`Mcp-Session-Id`) to the identity that opened it. So a server whose headers name a credential gets a session per caller, and one more for discovery. A caller is the combination that decides which credential a call sends: the user, the agent, and the run's bearer and named credentials. Runs of the same caller share a session. loomcycle keeps at most 64 caller sessions per server and tenant, dropping the one unused longest, and drops one unused for 30 minutes; the next call opens another. A server whose headers name no credential, and a stdio server, keep one session for everyone; `discovery` changes nothing for them.
 
 **When discovery fails**, the run starts without that server's tools and its stream and transcript get one `capability_inert` event per server, with `gate: mcp_discovery`, `tool: mcp__<server>__*` and a `message` that names the server, a reason and what to do. Only servers the agent's `tools` name are reported; the model is not told. `create` and `fork` of an `MCPServerDef` still succeed, and answer `discovery: {"status": "failed", "reason": …}`. The reasons:
 
 | Reason | Meaning |
 |---|---|
 | `auth_rejected` | The server answered 401 or 403. |
-| `credential_unresolved` | A header's credential did not resolve for discovery, and the server refused the request without it. Usually the credential is stored for a user or an agent only: store it for the tenant. |
+| `credential_unresolved` | A header's credential did not resolve for discovery, and the server refused the request without it. Either the credential is stored for a user or an agent only (store it for the tenant), or the header names a per-run value the discovery did not have (a run started with it can list the tools). |
 | `unreachable` | No connection: refused, DNS, or a network guard refused the address. |
 | `timeout` | No answer in time (10 s at run start, 30 s at create, fork and rediscover). |
 | `protocol_error` | The server answered, but `initialize` or `tools/list` failed. |
@@ -220,7 +224,9 @@ Set `anonymous` for a server that lists its tools without sign-in but needs a cr
 
 The full error, with the server's own answer, is in the operator's log only.
 
-**Upgrading.** Before this setting, a sub-agent discovered with its parent's user or agent credential, and an `MCPServerDef` with its author's. Both now use the tenant's. It matters only for a server with no stored tool list whose header names a credential stored for a user or an agent alone: store one for the tenant, or set `discovery: anonymous`.
+**Upgrading: sessions.** Before, all callers of a server in a tenant shared one session. Now each caller of a server whose headers name a credential has their own, so such a server sees more sessions and one more handshake per caller (with a bearer that changes every run, per run). State a server keeps in the session is no longer shared between users, or between a run's parent and its sub-agents when they are different agents.
+
+**Upgrading: whose credential.** Before this setting, a sub-agent discovered with its parent's user or agent credential, and an `MCPServerDef` with its author's. Both now use the tenant's. It matters only for a server with no stored tool list whose header names a credential stored for a user or an agent alone: store one for the tenant, or set `discovery: anonymous`.
 
 ### 2.5 MCP server responds
 

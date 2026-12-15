@@ -85,7 +85,10 @@ minimum. A yaml `mcp_servers.<name>` entry takes the same two keys.
 
 **Whose credential lists the tools.** `discovery: tenant` (the default)
 reads the tool list with the tenant's stored credential, never a user's
-or an agent's, because the list is shown to the whole tenant.
+or an agent's, because the list is shown to the whole tenant. A per-run
+value (`${run.user_bearer}`, `${run.credentials.<name>}`) is the
+exception: a list read at a run's start uses that run's own, and the
+whole tenant then sees what the server listed for it.
 `discovery: anonymous` leaves out every header that names a credential
 (`$cred:`, `$oauth:`, `$ghapp:`, `${run.user_bearer}`,
 `${run.credentials.<name>}`) and sends the plain ones: use it for a
@@ -205,7 +208,7 @@ says how it went, beside `discovered` (the number of tools listed):
 |---|---|
 | `ok` | none |
 | `skipped` | `opted_out` (`discover: false`) or `not_promoted` |
-| `failed` | `auth_rejected` (401 or 403), `credential_unresolved` (a header's credential is not stored for the tenant, and the server refused without it), `unreachable`, `timeout`, `protocol_error`, or `too_large` (the list would pass the definition's size limit) |
+| `failed` | `auth_rejected` (401 or 403), `credential_unresolved` (a header's credential is not stored for the tenant, or is a per-run one the discovery did not have, and the server refused without it), `unreachable`, `timeout`, `protocol_error`, or `too_large` (the list would pass the definition's size limit) |
 
 `rediscover` fails with the same codes. The server log has the full
 error.

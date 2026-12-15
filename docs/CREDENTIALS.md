@@ -233,7 +233,10 @@ scope only: never a user's or an agent's credential, whoever starts it. When the
 credential exists only for users or agents, either store one for the tenant too,
 or set `discovery: anonymous` on the server if it lists its tools without
 sign-in (the headers that name a credential are then left out). Otherwise runs
-report `credential_unresolved` and start without its tools. Details:
+report `credential_unresolved` and start without its tools. This covers stored
+credentials only: a `${run.user_bearer}` or `${run.credentials.<name>}` header
+carries the value of the run that starts the discovery, and the whole tenant
+sees the list it gets. Details:
 [`MCP_INTEGRATION.md` 2.4.1](MCP_INTEGRATION.md#241-whose-credential-lists-a-servers-tools).
 
 > **Per-user tokens require http/streamable-http MCP servers.** A stdio MCP
