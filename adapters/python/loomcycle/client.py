@@ -1442,6 +1442,51 @@ class LoomcycleClient:
         )
         return await self.document(body)
 
+    async def cluster_documents(
+        self,
+        *,
+        lens: str,
+        levels: Optional[int] = None,
+        k: Optional[Sequence[int]] = None,
+        min_size: Optional[int] = None,
+        runs: Optional[int] = None,
+        projects: Optional[Sequence[str]] = None,
+        under_path: Optional[str] = None,
+        seed: Optional[int] = None,
+        name: Optional[str] = None,
+        compare_drafts: Optional[Sequence[str]] = None,
+        dry_run: Optional[bool] = None,
+    ) -> Mapping[str, Any]:
+        """Cluster the tenant's documents in one lens into a tree, written as a
+        draft taxonomy at ``/taxonomies/.drafts/<name>`` (``document`` op
+        ``cluster``, RFC HU P5). No model call; the draft is an untyped
+        document that governs nothing. Always the tenant scope; the arguments
+        not given take the server's defaults (``levels`` 1, ``min_size`` 10,
+        ``runs`` 5, ``seed`` 1, ``name`` ``<lens>-<UTC time>``). Writes the
+        draft unless ``dry_run=True``. Without vectors (SQLite, or no embedder)
+        the answer has ``vectors`` False and a ``note``, and nothing is written.
+
+        Returns ``{lens, vectors, note?, dry_run, inputs, corpus, clustered,
+        routed, skipped, overall?, clusters: [{key, level, name, size,
+        stability, exemplars, terms, children?, ...}], loose, draft?: {path,
+        document_id, chunks}}``."""
+        body: dict[str, Any] = {"op": "cluster", "scope": "tenant", "lens": lens}
+        for key, v in (
+            ("levels", levels),
+            ("k", None if k is None else list(k)),
+            ("min_size", min_size),
+            ("runs", runs),
+            ("projects", None if projects is None else list(projects)),
+            ("under_path", under_path),
+            ("seed", seed),
+            ("name", name),
+            ("compare_drafts", None if compare_drafts is None else list(compare_drafts)),
+            ("dry_run", dry_run),
+        ):
+            if v is not None:
+                body[key] = v
+        return await self.document(body)
+
     async def restore_document(
         self,
         *,

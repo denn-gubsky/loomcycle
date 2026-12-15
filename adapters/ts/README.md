@@ -238,6 +238,12 @@ A deleted document or chunk stays restorable for the operator's window, `storage
 | `restoreDocument({scope?, id?, path?, chunk_id?}, opts?)` | `Promise<DocumentRestoreResult>` | Restore a deleted document by `id` (optionally under a new `path`) or by a `path` it had, or one chunk subtree by `chunk_id`. A taken name or key is refused, naming it. |
 | `listDeletedDocuments({scope?, under_path?, limit?}, opts?)` | `Promise<DocumentListDeletedResult>` | What is restorable and until when, with `chunk_count` and `held_bytes` per entry and in total. Refused when the caller may not read every document of the scope. |
 
+### Draft taxonomies (documents)
+
+| Method | Returns | Notes |
+|---|---|---|
+| `clusterDocuments({lens, levels?, k?, min_size?, runs?, projects?, under_path?, seed?, name?, compare_drafts?, dry_run?}, opts?)` | `Promise<DocumentClusterResult>` | Cluster the tenant's documents in one lens of the ontology into a tree (RFC HU P5, wraps `document()` op `cluster`) and write it as a draft taxonomy at `/taxonomies/.drafts/<name>`; `dry_run: true` writes nothing. Each cluster carries its size, stability, exemplars, terms and overlap with the schemes; `overall` the agreement with each scheme and with `compare_drafts`. Without vectors (SQLite, or no embedder) the answer has `vectors: false` and a `note`, and nothing is written. A lens that cannot be used is refused `lens_unavailable` (`SubstrateToolRefusedError`). |
+
 ### SQL Memory
 
 Read and write a scope's SQL Memory database off any run, as the token's own principal (RFC HN), so the audit names who changed what. The scope is `"user"` (the caller's own subject) or `"tenant"` (the token's tenant); nothing on the wire names a tenant or a scope id.

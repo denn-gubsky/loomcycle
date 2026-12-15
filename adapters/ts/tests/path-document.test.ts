@@ -332,6 +332,45 @@ describe("findDuplicates", () => {
   });
 });
 
+describe("clusterDocuments", () => {
+  it("posts op cluster in the tenant scope with the inputs verbatim, and types the answer", async () => {
+    const { client, fetchMock } = makeClient([
+      jsonResponse({
+        lens: "plain", vectors: false, note: "no vectors are kept", dry_run: true,
+        inputs: { lens: "plain", levels: 2, min_size: 3, runs: 5, seed: 7 },
+        corpus: 0, clustered: 0, routed: 0,
+        skipped: { no_annotation: 0, metadata_only: 0, no_vector: 0, unusable: 0, lens_zero: 0 },
+        clusters: [], loose: 0,
+      }),
+    ]);
+    const res = await client.clusterDocuments(
+      { lens: "plain", levels: 2, k: [4], min_size: 3, seed: 7, dry_run: true },
+      { tenant: "acme" },
+    );
+    expect(res.vectors).toBe(false);
+    expect(res.inputs.runs).toBe(5);
+    expect(res.draft).toBeUndefined();
+    const call = fetchMock.mock.calls[0]!;
+    expect(call[0]).toBe("http://test-loomcycle:8787/v1/_document?tenant=acme");
+    const body = JSON.parse((call[1] as RequestInit).body as string);
+    expect(body).toEqual({
+      op: "cluster", scope: "tenant", lens: "plain", levels: 2, k: [4], min_size: 3, seed: 7, dry_run: true,
+    });
+  });
+
+  it("a refused cluster raises SubstrateToolRefusedError", async () => {
+    const body = JSON.stringify({
+      code: "tool_refused",
+      tool: "Document",
+      error: "cluster: lens_unavailable: no lens of the Lenses section is named so",
+    });
+    const { client } = makeClient([
+      () => new Response(body, { status: 422, headers: { "Content-Type": "application/json" } }),
+    ]);
+    await expect(client.clusterDocuments({ lens: "nosuch" })).rejects.toBeInstanceOf(SubstrateToolRefusedError);
+  });
+});
+
 describe("copyDocuments / moveDocuments", () => {
   it("copyDocuments posts copy_documents with the set and target verbatim", async () => {
     const { client, fetchMock } = makeClient([
