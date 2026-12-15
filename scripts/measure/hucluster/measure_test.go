@@ -329,6 +329,11 @@ func TestRun_ComputeRunsBeforeTheClustering(t *testing.T) {
 	if first["op"] != "node_stats" || first["mode"] != "compute" || first["scheme"] != nil {
 		t.Fatalf("first request %v, want node_stats mode=compute with no scheme", first)
 	}
+	// node_stats takes no scope (it is always the tenant's): the server's
+	// argument check refuses the whole call when one is sent.
+	if _, ok := first["scope"]; ok {
+		t.Errorf("first request %v carries scope, which node_stats refuses", first)
+	}
 	if !strings.Contains(got.files["hucluster-20261215-093000.md"], "| stance | fitted | 2 |") {
 		t.Errorf("report lacks the lens basis table")
 	}
