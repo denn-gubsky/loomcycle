@@ -449,6 +449,29 @@
   padding: 5px 10px;
   pointer-events: none;
 }
+
+/* Lens maps and lasso selection (RFC HU P6): the lasso is a layer over the
+   canvas that takes the pointer while armed, under the hint (z-index 4). */
+.loomcycle-universe .lu-lens {
+  color: var(--accent, #56c596);
+  font-size: var(--lc-text-xs, 12px);
+  white-space: nowrap;
+}
+.loomcycle-universe .lu-lasso {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+  touch-action: none;
+}
+.loomcycle-universe .lu-lasso polygon {
+  fill: color-mix(in srgb, var(--accent, #56c596) 12%, transparent);
+  stroke: var(--accent, #56c596);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+}
 .loomcycle-universe .lu-dialog {
   width: min(380px, calc(100% - 16px));
   display: flex;

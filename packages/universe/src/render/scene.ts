@@ -25,6 +25,7 @@ import { chunkRgb, kindRgb, recency, type RGB } from "../lib/colors";
 import type { Layout } from "../lib/layout";
 import { computeLod, drawnLinks, starVisible, type Lod } from "../lib/lod";
 import type { ProjectionFrame } from "../lib/projection";
+import { groupColouring, type GroupColouring } from "../lib/groups";
 import type { ModelEdge, UniverseModel } from "../lib/model";
 import {
   FLAG_DEAD,
@@ -87,6 +88,14 @@ export interface SceneText {
 
 const ENGLISH_TEXT: SceneText = { query: "query", count: (n) => String(n) };
 
+/** The host's document groups the stars are coloured by (RFC HU P6). */
+export interface SceneGroups {
+  /** document id → group key. */
+  colourBy: Readonly<Record<string, string>>;
+  /** group key → #rrggbb; a group without one gets a stable colour by key. */
+  groupColours?: Readonly<Record<string, string>>;
+}
+
 interface LabelItem {
   star: number;
   text: string;
@@ -146,6 +155,8 @@ export class UniverseScene {
   private hits: number[] = [];
   private focus: Set<number> | null = null;
   private overlay: readonly ModelEdge[] = [];
+  private groups: SceneGroups | null = null;
+  private grouped: GroupColouring | null = null;
   private labels: LabelItem[] = [];
 
   private animate = true;
@@ -262,8 +273,10 @@ export class UniverseScene {
     const flags = new Float32Array(S);
     const now = Date.now();
     const rootRgb: RGB[] = [];
+    // A model grows page by page, so the groups resolve against it each build.
+    this.grouped = this.groups ? groupColouring(model, this.groups.colourBy, this.groups.groupColours) : null;
     for (let c = 0; c < n; c++) {
-      const rgb = chunkRgb(model, c);
+      const rgb = this.grouped ? this.grouped.rgb(c) : chunkRgb(model, c);
       color.set(rgb, c * 3);
       seed[c] = unit(model.chunk.id[c]);
       rec[c] = recency(model.chunk.updatedAt[c], now);
@@ -394,6 +407,37 @@ export class UniverseScene {
     this.hits = hits;
     this.applyFlags();
     this.updateLod(true);
+  }
+
+  /** setGroups colours the stars by the host's document groups instead of the
+   *  colour scheme (null = the scheme again). Only the colours and the dimming
+   *  change: the buffers are rebuilt from the data the scene already holds. */
+  setGroups(groups: SceneGroups | null): void {
+    if (!groups && !this.groups) return;
+    this.groups = groups;
+    if (this.model && this.layout) this.setData(this.model, this.layout, this.frameB);
+    this.applyFlags();
+  }
+
+  /** screenPoints is where each chunk star is drawn now, in CSS pixels from
+   *  the canvas's top left (x, y per chunk), NaN for a star not drawn: hidden
+   *  by the level of detail, unplaced in the meaning view, or behind the
+   *  camera. A lasso tests these. */
+  screenPoints(): Float32Array {
+    const m = this.model;
+    const n = m ? m.chunkCount : 0;
+    const out = new Float32Array(n * 2).fill(NaN);
+    const w = this.container.clientWidth;
+    const h = this.container.clientHeight;
+    const v = new Vector3();
+    for (let c = 0; c < n; c++) {
+      if (this.vis[c * 3 + 1] !== 1) continue;
+      v.set(this.pos[c * 3], this.pos[c * 3 + 1], this.pos[c * 3 + 2]).project(this.camera);
+      if (v.z >= 1 || v.z <= -1) continue;
+      out[c * 2] = ((v.x + 1) / 2) * w;
+      out[c * 2 + 1] = ((1 - v.y) / 2) * h;
+    }
+    return out;
   }
 
   /** setMode morphs the stars to the other view over a second, then frames it. */
@@ -557,6 +601,11 @@ export class UniverseScene {
     f.set(this.baseFlags);
     if (this.focus) {
       for (let c = 0; c < m.chunkCount; c++) if (!this.focus.has(c)) f[c] += FLAG_DIM;
+    }
+    // A document in no group draws dimmed while the map is coloured by group.
+    const g = this.grouped;
+    if (g) {
+      for (let c = 0; c < m.chunkCount; c++) if (g.muted(c) && (f[c] & FLAG_DIM) === 0) f[c] += FLAG_DIM;
     }
     for (const s of this.hits) if (s >= 0 && s < m.chunkCount && (f[s] & FLAG_HIT) === 0) f[s] += FLAG_HIT;
     for (const s of this.selected) if (s >= 0 && s < m.chunkCount && (f[s] & FLAG_SELECTED) === 0) f[s] += FLAG_SELECTED;
