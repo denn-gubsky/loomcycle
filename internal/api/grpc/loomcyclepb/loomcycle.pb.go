@@ -2045,8 +2045,13 @@ type DirectoryInspectResponse struct {
 	Usage     *DirectoryUsage  `protobuf:"bytes,8,opt,name=usage,proto3" json:"usage,omitempty"`
 	// errors names planes that could not be READ. Non-empty means every count is a
 	// lower bound.
-	Errors        []string `protobuf:"bytes,9,rep,name=errors,proto3" json:"errors,omitempty"`
-	Notes         []string `protobuf:"bytes,10,rep,name=notes,proto3" json:"notes,omitempty"`
+	Errors []string `protobuf:"bytes,9,rep,name=errors,proto3" json:"errors,omitempty"`
+	Notes  []string `protobuf:"bytes,10,rep,name=notes,proto3" json:"notes,omitempty"`
+	// git_author is who a commit made for this person names as its author
+	// (RFC IF Q5), computed by the code the commit uses. Set only under
+	// git.author.mode user; unset otherwise. Not secret: every such commit
+	// shows it. The twin of git_author on GET /v1/_users/{subject}.
+	GitAuthor     *GitAuthor `protobuf:"bytes,11,opt,name=git_author,json=gitAuthor,proto3" json:"git_author,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2151,6 +2156,76 @@ func (x *DirectoryInspectResponse) GetNotes() []string {
 	return nil
 }
 
+func (x *DirectoryInspectResponse) GetGitAuthor() *GitAuthor {
+	if x != nil {
+		return x.GitAuthor
+	}
+	return nil
+}
+
+// GitAuthor is a commit author identity (RFC IF Q5).
+type GitAuthor struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Email string                 `protobuf:"bytes,2,opt,name=email,proto3" json:"email,omitempty"`
+	// source is "verified" (a sign-in identity's verified address) or
+	// "fallback" (the git.author fallback address).
+	Source        string `protobuf:"bytes,3,opt,name=source,proto3" json:"source,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GitAuthor) Reset() {
+	*x = GitAuthor{}
+	mi := &file_loomcycle_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GitAuthor) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GitAuthor) ProtoMessage() {}
+
+func (x *GitAuthor) ProtoReflect() protoreflect.Message {
+	mi := &file_loomcycle_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GitAuthor.ProtoReflect.Descriptor instead.
+func (*GitAuthor) Descriptor() ([]byte, []int) {
+	return file_loomcycle_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *GitAuthor) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *GitAuthor) GetEmail() string {
+	if x != nil {
+		return x.Email
+	}
+	return ""
+}
+
+func (x *GitAuthor) GetSource() string {
+	if x != nil {
+		return x.Source
+	}
+	return ""
+}
+
 type DirectoryTenantsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -2159,7 +2234,7 @@ type DirectoryTenantsRequest struct {
 
 func (x *DirectoryTenantsRequest) Reset() {
 	*x = DirectoryTenantsRequest{}
-	mi := &file_loomcycle_proto_msgTypes[19]
+	mi := &file_loomcycle_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2171,7 +2246,7 @@ func (x *DirectoryTenantsRequest) String() string {
 func (*DirectoryTenantsRequest) ProtoMessage() {}
 
 func (x *DirectoryTenantsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[19]
+	mi := &file_loomcycle_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2184,7 +2259,7 @@ func (x *DirectoryTenantsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DirectoryTenantsRequest.ProtoReflect.Descriptor instead.
 func (*DirectoryTenantsRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{19}
+	return file_loomcycle_proto_rawDescGZIP(), []int{20}
 }
 
 type DirectoryTenant struct {
@@ -2198,7 +2273,7 @@ type DirectoryTenant struct {
 
 func (x *DirectoryTenant) Reset() {
 	*x = DirectoryTenant{}
-	mi := &file_loomcycle_proto_msgTypes[20]
+	mi := &file_loomcycle_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2210,7 +2285,7 @@ func (x *DirectoryTenant) String() string {
 func (*DirectoryTenant) ProtoMessage() {}
 
 func (x *DirectoryTenant) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[20]
+	mi := &file_loomcycle_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2223,7 +2298,7 @@ func (x *DirectoryTenant) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DirectoryTenant.ProtoReflect.Descriptor instead.
 func (*DirectoryTenant) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{20}
+	return file_loomcycle_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *DirectoryTenant) GetTenant() string {
@@ -2257,7 +2332,7 @@ type DirectoryTenantsResponse struct {
 
 func (x *DirectoryTenantsResponse) Reset() {
 	*x = DirectoryTenantsResponse{}
-	mi := &file_loomcycle_proto_msgTypes[21]
+	mi := &file_loomcycle_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2269,7 +2344,7 @@ func (x *DirectoryTenantsResponse) String() string {
 func (*DirectoryTenantsResponse) ProtoMessage() {}
 
 func (x *DirectoryTenantsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[21]
+	mi := &file_loomcycle_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2282,7 +2357,7 @@ func (x *DirectoryTenantsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DirectoryTenantsResponse.ProtoReflect.Descriptor instead.
 func (*DirectoryTenantsResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{21}
+	return file_loomcycle_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *DirectoryTenantsResponse) GetTenants() []*DirectoryTenant {
@@ -2315,7 +2390,7 @@ type AppSignIn struct {
 
 func (x *AppSignIn) Reset() {
 	*x = AppSignIn{}
-	mi := &file_loomcycle_proto_msgTypes[22]
+	mi := &file_loomcycle_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2327,7 +2402,7 @@ func (x *AppSignIn) String() string {
 func (*AppSignIn) ProtoMessage() {}
 
 func (x *AppSignIn) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[22]
+	mi := &file_loomcycle_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2340,7 +2415,7 @@ func (x *AppSignIn) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AppSignIn.ProtoReflect.Descriptor instead.
 func (*AppSignIn) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{22}
+	return file_loomcycle_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *AppSignIn) GetFamilyId() string {
@@ -2401,7 +2476,7 @@ type ListUserAppSignInsRequest struct {
 
 func (x *ListUserAppSignInsRequest) Reset() {
 	*x = ListUserAppSignInsRequest{}
-	mi := &file_loomcycle_proto_msgTypes[23]
+	mi := &file_loomcycle_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2413,7 +2488,7 @@ func (x *ListUserAppSignInsRequest) String() string {
 func (*ListUserAppSignInsRequest) ProtoMessage() {}
 
 func (x *ListUserAppSignInsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[23]
+	mi := &file_loomcycle_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2426,7 +2501,7 @@ func (x *ListUserAppSignInsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListUserAppSignInsRequest.ProtoReflect.Descriptor instead.
 func (*ListUserAppSignInsRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{23}
+	return file_loomcycle_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *ListUserAppSignInsRequest) GetSubject() string {
@@ -2444,7 +2519,7 @@ type ListMyAppSignInsRequest struct {
 
 func (x *ListMyAppSignInsRequest) Reset() {
 	*x = ListMyAppSignInsRequest{}
-	mi := &file_loomcycle_proto_msgTypes[24]
+	mi := &file_loomcycle_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2456,7 +2531,7 @@ func (x *ListMyAppSignInsRequest) String() string {
 func (*ListMyAppSignInsRequest) ProtoMessage() {}
 
 func (x *ListMyAppSignInsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[24]
+	mi := &file_loomcycle_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2469,7 +2544,7 @@ func (x *ListMyAppSignInsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListMyAppSignInsRequest.ProtoReflect.Descriptor instead.
 func (*ListMyAppSignInsRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{24}
+	return file_loomcycle_proto_rawDescGZIP(), []int{25}
 }
 
 type AppSignInsResponse struct {
@@ -2482,7 +2557,7 @@ type AppSignInsResponse struct {
 
 func (x *AppSignInsResponse) Reset() {
 	*x = AppSignInsResponse{}
-	mi := &file_loomcycle_proto_msgTypes[25]
+	mi := &file_loomcycle_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2494,7 +2569,7 @@ func (x *AppSignInsResponse) String() string {
 func (*AppSignInsResponse) ProtoMessage() {}
 
 func (x *AppSignInsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[25]
+	mi := &file_loomcycle_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2507,7 +2582,7 @@ func (x *AppSignInsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AppSignInsResponse.ProtoReflect.Descriptor instead.
 func (*AppSignInsResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{25}
+	return file_loomcycle_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *AppSignInsResponse) GetSubject() string {
@@ -2534,7 +2609,7 @@ type EndUserAppSignInRequest struct {
 
 func (x *EndUserAppSignInRequest) Reset() {
 	*x = EndUserAppSignInRequest{}
-	mi := &file_loomcycle_proto_msgTypes[26]
+	mi := &file_loomcycle_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2546,7 +2621,7 @@ func (x *EndUserAppSignInRequest) String() string {
 func (*EndUserAppSignInRequest) ProtoMessage() {}
 
 func (x *EndUserAppSignInRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[26]
+	mi := &file_loomcycle_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2559,7 +2634,7 @@ func (x *EndUserAppSignInRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EndUserAppSignInRequest.ProtoReflect.Descriptor instead.
 func (*EndUserAppSignInRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{26}
+	return file_loomcycle_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *EndUserAppSignInRequest) GetSubject() string {
@@ -2585,7 +2660,7 @@ type EndMyAppSignInRequest struct {
 
 func (x *EndMyAppSignInRequest) Reset() {
 	*x = EndMyAppSignInRequest{}
-	mi := &file_loomcycle_proto_msgTypes[27]
+	mi := &file_loomcycle_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2597,7 +2672,7 @@ func (x *EndMyAppSignInRequest) String() string {
 func (*EndMyAppSignInRequest) ProtoMessage() {}
 
 func (x *EndMyAppSignInRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[27]
+	mi := &file_loomcycle_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2610,7 +2685,7 @@ func (x *EndMyAppSignInRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EndMyAppSignInRequest.ProtoReflect.Descriptor instead.
 func (*EndMyAppSignInRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{27}
+	return file_loomcycle_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *EndMyAppSignInRequest) GetFamilyId() string {
@@ -2628,7 +2703,7 @@ type EndAppSignInResponse struct {
 
 func (x *EndAppSignInResponse) Reset() {
 	*x = EndAppSignInResponse{}
-	mi := &file_loomcycle_proto_msgTypes[28]
+	mi := &file_loomcycle_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2640,7 +2715,7 @@ func (x *EndAppSignInResponse) String() string {
 func (*EndAppSignInResponse) ProtoMessage() {}
 
 func (x *EndAppSignInResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[28]
+	mi := &file_loomcycle_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2653,7 +2728,7 @@ func (x *EndAppSignInResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EndAppSignInResponse.ProtoReflect.Descriptor instead.
 func (*EndAppSignInResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{28}
+	return file_loomcycle_proto_rawDescGZIP(), []int{29}
 }
 
 type ErasureReportRequest struct {
@@ -2665,7 +2740,7 @@ type ErasureReportRequest struct {
 
 func (x *ErasureReportRequest) Reset() {
 	*x = ErasureReportRequest{}
-	mi := &file_loomcycle_proto_msgTypes[29]
+	mi := &file_loomcycle_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2677,7 +2752,7 @@ func (x *ErasureReportRequest) String() string {
 func (*ErasureReportRequest) ProtoMessage() {}
 
 func (x *ErasureReportRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[29]
+	mi := &file_loomcycle_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2690,7 +2765,7 @@ func (x *ErasureReportRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ErasureReportRequest.ProtoReflect.Descriptor instead.
 func (*ErasureReportRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{29}
+	return file_loomcycle_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *ErasureReportRequest) GetSubject() string {
@@ -2713,7 +2788,7 @@ type ErasureTier struct {
 
 func (x *ErasureTier) Reset() {
 	*x = ErasureTier{}
-	mi := &file_loomcycle_proto_msgTypes[30]
+	mi := &file_loomcycle_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2725,7 +2800,7 @@ func (x *ErasureTier) String() string {
 func (*ErasureTier) ProtoMessage() {}
 
 func (x *ErasureTier) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[30]
+	mi := &file_loomcycle_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2738,7 +2813,7 @@ func (x *ErasureTier) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ErasureTier.ProtoReflect.Descriptor instead.
 func (*ErasureTier) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{30}
+	return file_loomcycle_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *ErasureTier) GetCounts() map[string]int64 {
@@ -2770,7 +2845,7 @@ type ErasureResidue struct {
 
 func (x *ErasureResidue) Reset() {
 	*x = ErasureResidue{}
-	mi := &file_loomcycle_proto_msgTypes[31]
+	mi := &file_loomcycle_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2782,7 +2857,7 @@ func (x *ErasureResidue) String() string {
 func (*ErasureResidue) ProtoMessage() {}
 
 func (x *ErasureResidue) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[31]
+	mi := &file_loomcycle_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2795,7 +2870,7 @@ func (x *ErasureResidue) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ErasureResidue.ProtoReflect.Descriptor instead.
 func (*ErasureResidue) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{31}
+	return file_loomcycle_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *ErasureResidue) GetRows() int32 {
@@ -2851,7 +2926,7 @@ type ErasureReportResponse struct {
 
 func (x *ErasureReportResponse) Reset() {
 	*x = ErasureReportResponse{}
-	mi := &file_loomcycle_proto_msgTypes[32]
+	mi := &file_loomcycle_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2863,7 +2938,7 @@ func (x *ErasureReportResponse) String() string {
 func (*ErasureReportResponse) ProtoMessage() {}
 
 func (x *ErasureReportResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[32]
+	mi := &file_loomcycle_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2876,7 +2951,7 @@ func (x *ErasureReportResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ErasureReportResponse.ProtoReflect.Descriptor instead.
 func (*ErasureReportResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{32}
+	return file_loomcycle_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *ErasureReportResponse) GetTenant() string {
@@ -2962,7 +3037,7 @@ type ErasureBoundSubject struct {
 
 func (x *ErasureBoundSubject) Reset() {
 	*x = ErasureBoundSubject{}
-	mi := &file_loomcycle_proto_msgTypes[33]
+	mi := &file_loomcycle_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2974,7 +3049,7 @@ func (x *ErasureBoundSubject) String() string {
 func (*ErasureBoundSubject) ProtoMessage() {}
 
 func (x *ErasureBoundSubject) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[33]
+	mi := &file_loomcycle_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2987,7 +3062,7 @@ func (x *ErasureBoundSubject) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ErasureBoundSubject.ProtoReflect.Descriptor instead.
 func (*ErasureBoundSubject) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{33}
+	return file_loomcycle_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *ErasureBoundSubject) GetDocumentId() string {
@@ -3023,7 +3098,7 @@ type ErasureToken struct {
 
 func (x *ErasureToken) Reset() {
 	*x = ErasureToken{}
-	mi := &file_loomcycle_proto_msgTypes[34]
+	mi := &file_loomcycle_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3035,7 +3110,7 @@ func (x *ErasureToken) String() string {
 func (*ErasureToken) ProtoMessage() {}
 
 func (x *ErasureToken) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[34]
+	mi := &file_loomcycle_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3048,7 +3123,7 @@ func (x *ErasureToken) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ErasureToken.ProtoReflect.Descriptor instead.
 func (*ErasureToken) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{34}
+	return file_loomcycle_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *ErasureToken) GetDefId() string {
@@ -3081,7 +3156,7 @@ type ErasureAccess struct {
 
 func (x *ErasureAccess) Reset() {
 	*x = ErasureAccess{}
-	mi := &file_loomcycle_proto_msgTypes[35]
+	mi := &file_loomcycle_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3093,7 +3168,7 @@ func (x *ErasureAccess) String() string {
 func (*ErasureAccess) ProtoMessage() {}
 
 func (x *ErasureAccess) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[35]
+	mi := &file_loomcycle_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3106,7 +3181,7 @@ func (x *ErasureAccess) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ErasureAccess.ProtoReflect.Descriptor instead.
 func (*ErasureAccess) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{35}
+	return file_loomcycle_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *ErasureAccess) GetGroups() []string {
@@ -3144,7 +3219,7 @@ type ErasureExecuteRequest struct {
 
 func (x *ErasureExecuteRequest) Reset() {
 	*x = ErasureExecuteRequest{}
-	mi := &file_loomcycle_proto_msgTypes[36]
+	mi := &file_loomcycle_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3156,7 +3231,7 @@ func (x *ErasureExecuteRequest) String() string {
 func (*ErasureExecuteRequest) ProtoMessage() {}
 
 func (x *ErasureExecuteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[36]
+	mi := &file_loomcycle_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3169,7 +3244,7 @@ func (x *ErasureExecuteRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ErasureExecuteRequest.ProtoReflect.Descriptor instead.
 func (*ErasureExecuteRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{36}
+	return file_loomcycle_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *ErasureExecuteRequest) GetSubject() string {
@@ -3221,7 +3296,7 @@ type ErasureExecuteResponse struct {
 
 func (x *ErasureExecuteResponse) Reset() {
 	*x = ErasureExecuteResponse{}
-	mi := &file_loomcycle_proto_msgTypes[37]
+	mi := &file_loomcycle_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3233,7 +3308,7 @@ func (x *ErasureExecuteResponse) String() string {
 func (*ErasureExecuteResponse) ProtoMessage() {}
 
 func (x *ErasureExecuteResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[37]
+	mi := &file_loomcycle_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3246,7 +3321,7 @@ func (x *ErasureExecuteResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ErasureExecuteResponse.ProtoReflect.Descriptor instead.
 func (*ErasureExecuteResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{37}
+	return file_loomcycle_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *ErasureExecuteResponse) GetTenant() string {
@@ -3343,7 +3418,7 @@ type CompactRunRequest struct {
 
 func (x *CompactRunRequest) Reset() {
 	*x = CompactRunRequest{}
-	mi := &file_loomcycle_proto_msgTypes[38]
+	mi := &file_loomcycle_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3355,7 +3430,7 @@ func (x *CompactRunRequest) String() string {
 func (*CompactRunRequest) ProtoMessage() {}
 
 func (x *CompactRunRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[38]
+	mi := &file_loomcycle_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3368,7 +3443,7 @@ func (x *CompactRunRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompactRunRequest.ProtoReflect.Descriptor instead.
 func (*CompactRunRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{38}
+	return file_loomcycle_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *CompactRunRequest) GetRunId() string {
@@ -3399,7 +3474,7 @@ type CompactRunResult struct {
 
 func (x *CompactRunResult) Reset() {
 	*x = CompactRunResult{}
-	mi := &file_loomcycle_proto_msgTypes[39]
+	mi := &file_loomcycle_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3411,7 +3486,7 @@ func (x *CompactRunResult) String() string {
 func (*CompactRunResult) ProtoMessage() {}
 
 func (x *CompactRunResult) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[39]
+	mi := &file_loomcycle_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3424,7 +3499,7 @@ func (x *CompactRunResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompactRunResult.ProtoReflect.Descriptor instead.
 func (*CompactRunResult) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{39}
+	return file_loomcycle_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *CompactRunResult) GetRunId() string {
@@ -3475,7 +3550,7 @@ type DeleteRunTreeRequest struct {
 
 func (x *DeleteRunTreeRequest) Reset() {
 	*x = DeleteRunTreeRequest{}
-	mi := &file_loomcycle_proto_msgTypes[40]
+	mi := &file_loomcycle_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3487,7 +3562,7 @@ func (x *DeleteRunTreeRequest) String() string {
 func (*DeleteRunTreeRequest) ProtoMessage() {}
 
 func (x *DeleteRunTreeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[40]
+	mi := &file_loomcycle_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3500,7 +3575,7 @@ func (x *DeleteRunTreeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteRunTreeRequest.ProtoReflect.Descriptor instead.
 func (*DeleteRunTreeRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{40}
+	return file_loomcycle_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *DeleteRunTreeRequest) GetRunId() string {
@@ -3538,7 +3613,7 @@ type DeleteRunTreeResult struct {
 
 func (x *DeleteRunTreeResult) Reset() {
 	*x = DeleteRunTreeResult{}
-	mi := &file_loomcycle_proto_msgTypes[41]
+	mi := &file_loomcycle_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3550,7 +3625,7 @@ func (x *DeleteRunTreeResult) String() string {
 func (*DeleteRunTreeResult) ProtoMessage() {}
 
 func (x *DeleteRunTreeResult) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[41]
+	mi := &file_loomcycle_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3563,7 +3638,7 @@ func (x *DeleteRunTreeResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteRunTreeResult.ProtoReflect.Descriptor instead.
 func (*DeleteRunTreeResult) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{41}
+	return file_loomcycle_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *DeleteRunTreeResult) GetRunId() string {
@@ -3623,7 +3698,7 @@ type RunTreeNotReached struct {
 
 func (x *RunTreeNotReached) Reset() {
 	*x = RunTreeNotReached{}
-	mi := &file_loomcycle_proto_msgTypes[42]
+	mi := &file_loomcycle_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3635,7 +3710,7 @@ func (x *RunTreeNotReached) String() string {
 func (*RunTreeNotReached) ProtoMessage() {}
 
 func (x *RunTreeNotReached) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[42]
+	mi := &file_loomcycle_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3648,7 +3723,7 @@ func (x *RunTreeNotReached) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunTreeNotReached.ProtoReflect.Descriptor instead.
 func (*RunTreeNotReached) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{42}
+	return file_loomcycle_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *RunTreeNotReached) GetName() string {
@@ -3695,7 +3770,7 @@ type ConfiguredRun struct {
 
 func (x *ConfiguredRun) Reset() {
 	*x = ConfiguredRun{}
-	mi := &file_loomcycle_proto_msgTypes[43]
+	mi := &file_loomcycle_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3707,7 +3782,7 @@ func (x *ConfiguredRun) String() string {
 func (*ConfiguredRun) ProtoMessage() {}
 
 func (x *ConfiguredRun) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[43]
+	mi := &file_loomcycle_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3720,7 +3795,7 @@ func (x *ConfiguredRun) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfiguredRun.ProtoReflect.Descriptor instead.
 func (*ConfiguredRun) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{43}
+	return file_loomcycle_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *ConfiguredRun) GetRunId() string {
@@ -3769,7 +3844,7 @@ type UpdateConfiguredRunRequest struct {
 
 func (x *UpdateConfiguredRunRequest) Reset() {
 	*x = UpdateConfiguredRunRequest{}
-	mi := &file_loomcycle_proto_msgTypes[44]
+	mi := &file_loomcycle_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3781,7 +3856,7 @@ func (x *UpdateConfiguredRunRequest) String() string {
 func (*UpdateConfiguredRunRequest) ProtoMessage() {}
 
 func (x *UpdateConfiguredRunRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[44]
+	mi := &file_loomcycle_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3794,7 +3869,7 @@ func (x *UpdateConfiguredRunRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateConfiguredRunRequest.ProtoReflect.Descriptor instead.
 func (*UpdateConfiguredRunRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{44}
+	return file_loomcycle_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *UpdateConfiguredRunRequest) GetRunId() string {
@@ -3824,7 +3899,7 @@ type StartConfiguredRunRequest struct {
 
 func (x *StartConfiguredRunRequest) Reset() {
 	*x = StartConfiguredRunRequest{}
-	mi := &file_loomcycle_proto_msgTypes[45]
+	mi := &file_loomcycle_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3836,7 +3911,7 @@ func (x *StartConfiguredRunRequest) String() string {
 func (*StartConfiguredRunRequest) ProtoMessage() {}
 
 func (x *StartConfiguredRunRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[45]
+	mi := &file_loomcycle_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3849,7 +3924,7 @@ func (x *StartConfiguredRunRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartConfiguredRunRequest.ProtoReflect.Descriptor instead.
 func (*StartConfiguredRunRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{45}
+	return file_loomcycle_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *StartConfiguredRunRequest) GetRunId() string {
@@ -3882,7 +3957,7 @@ type DeleteConfiguredRunRequest struct {
 
 func (x *DeleteConfiguredRunRequest) Reset() {
 	*x = DeleteConfiguredRunRequest{}
-	mi := &file_loomcycle_proto_msgTypes[46]
+	mi := &file_loomcycle_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3894,7 +3969,7 @@ func (x *DeleteConfiguredRunRequest) String() string {
 func (*DeleteConfiguredRunRequest) ProtoMessage() {}
 
 func (x *DeleteConfiguredRunRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[46]
+	mi := &file_loomcycle_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3907,7 +3982,7 @@ func (x *DeleteConfiguredRunRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteConfiguredRunRequest.ProtoReflect.Descriptor instead.
 func (*DeleteConfiguredRunRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{46}
+	return file_loomcycle_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *DeleteConfiguredRunRequest) GetRunId() string {
@@ -3926,7 +4001,7 @@ type DeleteConfiguredRunResponse struct {
 
 func (x *DeleteConfiguredRunResponse) Reset() {
 	*x = DeleteConfiguredRunResponse{}
-	mi := &file_loomcycle_proto_msgTypes[47]
+	mi := &file_loomcycle_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3938,7 +4013,7 @@ func (x *DeleteConfiguredRunResponse) String() string {
 func (*DeleteConfiguredRunResponse) ProtoMessage() {}
 
 func (x *DeleteConfiguredRunResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[47]
+	mi := &file_loomcycle_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3951,7 +4026,7 @@ func (x *DeleteConfiguredRunResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteConfiguredRunResponse.ProtoReflect.Descriptor instead.
 func (*DeleteConfiguredRunResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{47}
+	return file_loomcycle_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *DeleteConfiguredRunResponse) GetDeleted() bool {
@@ -3972,7 +4047,7 @@ type ReplaySessionRequest struct {
 
 func (x *ReplaySessionRequest) Reset() {
 	*x = ReplaySessionRequest{}
-	mi := &file_loomcycle_proto_msgTypes[48]
+	mi := &file_loomcycle_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3984,7 +4059,7 @@ func (x *ReplaySessionRequest) String() string {
 func (*ReplaySessionRequest) ProtoMessage() {}
 
 func (x *ReplaySessionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[48]
+	mi := &file_loomcycle_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3997,7 +4072,7 @@ func (x *ReplaySessionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReplaySessionRequest.ProtoReflect.Descriptor instead.
 func (*ReplaySessionRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{48}
+	return file_loomcycle_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *ReplaySessionRequest) GetSessionId() string {
@@ -4033,7 +4108,7 @@ type ReplaySessionResult struct {
 
 func (x *ReplaySessionResult) Reset() {
 	*x = ReplaySessionResult{}
-	mi := &file_loomcycle_proto_msgTypes[49]
+	mi := &file_loomcycle_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4045,7 +4120,7 @@ func (x *ReplaySessionResult) String() string {
 func (*ReplaySessionResult) ProtoMessage() {}
 
 func (x *ReplaySessionResult) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[49]
+	mi := &file_loomcycle_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4058,7 +4133,7 @@ func (x *ReplaySessionResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReplaySessionResult.ProtoReflect.Descriptor instead.
 func (*ReplaySessionResult) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{49}
+	return file_loomcycle_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *ReplaySessionResult) GetNewSessionId() string {
@@ -4148,7 +4223,7 @@ type RunInputRequest struct {
 
 func (x *RunInputRequest) Reset() {
 	*x = RunInputRequest{}
-	mi := &file_loomcycle_proto_msgTypes[50]
+	mi := &file_loomcycle_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4160,7 +4235,7 @@ func (x *RunInputRequest) String() string {
 func (*RunInputRequest) ProtoMessage() {}
 
 func (x *RunInputRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[50]
+	mi := &file_loomcycle_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4173,7 +4248,7 @@ func (x *RunInputRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunInputRequest.ProtoReflect.Descriptor instead.
 func (*RunInputRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{50}
+	return file_loomcycle_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *RunInputRequest) GetRunId() string {
@@ -4379,7 +4454,7 @@ type RetuneRunRequest struct {
 
 func (x *RetuneRunRequest) Reset() {
 	*x = RetuneRunRequest{}
-	mi := &file_loomcycle_proto_msgTypes[51]
+	mi := &file_loomcycle_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4391,7 +4466,7 @@ func (x *RetuneRunRequest) String() string {
 func (*RetuneRunRequest) ProtoMessage() {}
 
 func (x *RetuneRunRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[51]
+	mi := &file_loomcycle_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4404,7 +4479,7 @@ func (x *RetuneRunRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RetuneRunRequest.ProtoReflect.Descriptor instead.
 func (*RetuneRunRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{51}
+	return file_loomcycle_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *RetuneRunRequest) GetRunId() string {
@@ -4557,7 +4632,7 @@ type RetuneRunResponse struct {
 
 func (x *RetuneRunResponse) Reset() {
 	*x = RetuneRunResponse{}
-	mi := &file_loomcycle_proto_msgTypes[52]
+	mi := &file_loomcycle_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4569,7 +4644,7 @@ func (x *RetuneRunResponse) String() string {
 func (*RetuneRunResponse) ProtoMessage() {}
 
 func (x *RetuneRunResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[52]
+	mi := &file_loomcycle_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4582,7 +4657,7 @@ func (x *RetuneRunResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RetuneRunResponse.ProtoReflect.Descriptor instead.
 func (*RetuneRunResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{52}
+	return file_loomcycle_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *RetuneRunResponse) GetRunId() string {
@@ -4610,7 +4685,7 @@ type RunInputResponse struct {
 
 func (x *RunInputResponse) Reset() {
 	*x = RunInputResponse{}
-	mi := &file_loomcycle_proto_msgTypes[53]
+	mi := &file_loomcycle_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4622,7 +4697,7 @@ func (x *RunInputResponse) String() string {
 func (*RunInputResponse) ProtoMessage() {}
 
 func (x *RunInputResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[53]
+	mi := &file_loomcycle_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4635,7 +4710,7 @@ func (x *RunInputResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunInputResponse.ProtoReflect.Descriptor instead.
 func (*RunInputResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{53}
+	return file_loomcycle_proto_rawDescGZIP(), []int{54}
 }
 
 func (x *RunInputResponse) GetRunId() string {
@@ -4669,7 +4744,7 @@ type PutInboxFileRequest struct {
 
 func (x *PutInboxFileRequest) Reset() {
 	*x = PutInboxFileRequest{}
-	mi := &file_loomcycle_proto_msgTypes[54]
+	mi := &file_loomcycle_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4681,7 +4756,7 @@ func (x *PutInboxFileRequest) String() string {
 func (*PutInboxFileRequest) ProtoMessage() {}
 
 func (x *PutInboxFileRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[54]
+	mi := &file_loomcycle_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4694,7 +4769,7 @@ func (x *PutInboxFileRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PutInboxFileRequest.ProtoReflect.Descriptor instead.
 func (*PutInboxFileRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{54}
+	return file_loomcycle_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *PutInboxFileRequest) GetRunId() string {
@@ -4741,7 +4816,7 @@ type PutInboxFileResponse struct {
 
 func (x *PutInboxFileResponse) Reset() {
 	*x = PutInboxFileResponse{}
-	mi := &file_loomcycle_proto_msgTypes[55]
+	mi := &file_loomcycle_proto_msgTypes[56]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4753,7 +4828,7 @@ func (x *PutInboxFileResponse) String() string {
 func (*PutInboxFileResponse) ProtoMessage() {}
 
 func (x *PutInboxFileResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[55]
+	mi := &file_loomcycle_proto_msgTypes[56]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4766,7 +4841,7 @@ func (x *PutInboxFileResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PutInboxFileResponse.ProtoReflect.Descriptor instead.
 func (*PutInboxFileResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{55}
+	return file_loomcycle_proto_rawDescGZIP(), []int{56}
 }
 
 func (x *PutInboxFileResponse) GetRef() string {
@@ -4822,7 +4897,7 @@ type DownloadRunInboxFileRequest struct {
 
 func (x *DownloadRunInboxFileRequest) Reset() {
 	*x = DownloadRunInboxFileRequest{}
-	mi := &file_loomcycle_proto_msgTypes[56]
+	mi := &file_loomcycle_proto_msgTypes[57]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4834,7 +4909,7 @@ func (x *DownloadRunInboxFileRequest) String() string {
 func (*DownloadRunInboxFileRequest) ProtoMessage() {}
 
 func (x *DownloadRunInboxFileRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[56]
+	mi := &file_loomcycle_proto_msgTypes[57]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4847,7 +4922,7 @@ func (x *DownloadRunInboxFileRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DownloadRunInboxFileRequest.ProtoReflect.Descriptor instead.
 func (*DownloadRunInboxFileRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{56}
+	return file_loomcycle_proto_rawDescGZIP(), []int{57}
 }
 
 func (x *DownloadRunInboxFileRequest) GetRunId() string {
@@ -4893,7 +4968,7 @@ type DownloadVolumeFileRequest struct {
 
 func (x *DownloadVolumeFileRequest) Reset() {
 	*x = DownloadVolumeFileRequest{}
-	mi := &file_loomcycle_proto_msgTypes[57]
+	mi := &file_loomcycle_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4905,7 +4980,7 @@ func (x *DownloadVolumeFileRequest) String() string {
 func (*DownloadVolumeFileRequest) ProtoMessage() {}
 
 func (x *DownloadVolumeFileRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[57]
+	mi := &file_loomcycle_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4918,7 +4993,7 @@ func (x *DownloadVolumeFileRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DownloadVolumeFileRequest.ProtoReflect.Descriptor instead.
 func (*DownloadVolumeFileRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{57}
+	return file_loomcycle_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *DownloadVolumeFileRequest) GetVolume() string {
@@ -4961,7 +5036,7 @@ type FileDownloadChunk struct {
 
 func (x *FileDownloadChunk) Reset() {
 	*x = FileDownloadChunk{}
-	mi := &file_loomcycle_proto_msgTypes[58]
+	mi := &file_loomcycle_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4973,7 +5048,7 @@ func (x *FileDownloadChunk) String() string {
 func (*FileDownloadChunk) ProtoMessage() {}
 
 func (x *FileDownloadChunk) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[58]
+	mi := &file_loomcycle_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4986,7 +5061,7 @@ func (x *FileDownloadChunk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileDownloadChunk.ProtoReflect.Descriptor instead.
 func (*FileDownloadChunk) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{58}
+	return file_loomcycle_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *FileDownloadChunk) GetInfo() *FileDownloadInfo {
@@ -5029,7 +5104,7 @@ type FileDownloadInfo struct {
 
 func (x *FileDownloadInfo) Reset() {
 	*x = FileDownloadInfo{}
-	mi := &file_loomcycle_proto_msgTypes[59]
+	mi := &file_loomcycle_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5041,7 +5116,7 @@ func (x *FileDownloadInfo) String() string {
 func (*FileDownloadInfo) ProtoMessage() {}
 
 func (x *FileDownloadInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[59]
+	mi := &file_loomcycle_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5054,7 +5129,7 @@ func (x *FileDownloadInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileDownloadInfo.ProtoReflect.Descriptor instead.
 func (*FileDownloadInfo) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{59}
+	return file_loomcycle_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *FileDownloadInfo) GetName() string {
@@ -5124,7 +5199,7 @@ type CancelTurnRequest struct {
 
 func (x *CancelTurnRequest) Reset() {
 	*x = CancelTurnRequest{}
-	mi := &file_loomcycle_proto_msgTypes[60]
+	mi := &file_loomcycle_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5136,7 +5211,7 @@ func (x *CancelTurnRequest) String() string {
 func (*CancelTurnRequest) ProtoMessage() {}
 
 func (x *CancelTurnRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[60]
+	mi := &file_loomcycle_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5149,7 +5224,7 @@ func (x *CancelTurnRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelTurnRequest.ProtoReflect.Descriptor instead.
 func (*CancelTurnRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{60}
+	return file_loomcycle_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *CancelTurnRequest) GetRunId() string {
@@ -5178,7 +5253,7 @@ type CancelTurnResponse struct {
 
 func (x *CancelTurnResponse) Reset() {
 	*x = CancelTurnResponse{}
-	mi := &file_loomcycle_proto_msgTypes[61]
+	mi := &file_loomcycle_proto_msgTypes[62]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5190,7 +5265,7 @@ func (x *CancelTurnResponse) String() string {
 func (*CancelTurnResponse) ProtoMessage() {}
 
 func (x *CancelTurnResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[61]
+	mi := &file_loomcycle_proto_msgTypes[62]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5203,7 +5278,7 @@ func (x *CancelTurnResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelTurnResponse.ProtoReflect.Descriptor instead.
 func (*CancelTurnResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{61}
+	return file_loomcycle_proto_rawDescGZIP(), []int{62}
 }
 
 func (x *CancelTurnResponse) GetRunId() string {
@@ -5239,7 +5314,7 @@ type ReviewRunRequest struct {
 
 func (x *ReviewRunRequest) Reset() {
 	*x = ReviewRunRequest{}
-	mi := &file_loomcycle_proto_msgTypes[62]
+	mi := &file_loomcycle_proto_msgTypes[63]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5251,7 +5326,7 @@ func (x *ReviewRunRequest) String() string {
 func (*ReviewRunRequest) ProtoMessage() {}
 
 func (x *ReviewRunRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[62]
+	mi := &file_loomcycle_proto_msgTypes[63]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5264,7 +5339,7 @@ func (x *ReviewRunRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReviewRunRequest.ProtoReflect.Descriptor instead.
 func (*ReviewRunRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{62}
+	return file_loomcycle_proto_rawDescGZIP(), []int{63}
 }
 
 func (x *ReviewRunRequest) GetRunId() string {
@@ -5300,7 +5375,7 @@ type ReviewRunResponse struct {
 
 func (x *ReviewRunResponse) Reset() {
 	*x = ReviewRunResponse{}
-	mi := &file_loomcycle_proto_msgTypes[63]
+	mi := &file_loomcycle_proto_msgTypes[64]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5312,7 +5387,7 @@ func (x *ReviewRunResponse) String() string {
 func (*ReviewRunResponse) ProtoMessage() {}
 
 func (x *ReviewRunResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[63]
+	mi := &file_loomcycle_proto_msgTypes[64]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5325,7 +5400,7 @@ func (x *ReviewRunResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReviewRunResponse.ProtoReflect.Descriptor instead.
 func (*ReviewRunResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{63}
+	return file_loomcycle_proto_rawDescGZIP(), []int{64}
 }
 
 func (x *ReviewRunResponse) GetRunId() string {
@@ -5366,7 +5441,7 @@ type ResolveInterruptRequest struct {
 
 func (x *ResolveInterruptRequest) Reset() {
 	*x = ResolveInterruptRequest{}
-	mi := &file_loomcycle_proto_msgTypes[64]
+	mi := &file_loomcycle_proto_msgTypes[65]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5378,7 +5453,7 @@ func (x *ResolveInterruptRequest) String() string {
 func (*ResolveInterruptRequest) ProtoMessage() {}
 
 func (x *ResolveInterruptRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[64]
+	mi := &file_loomcycle_proto_msgTypes[65]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5391,7 +5466,7 @@ func (x *ResolveInterruptRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResolveInterruptRequest.ProtoReflect.Descriptor instead.
 func (*ResolveInterruptRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{64}
+	return file_loomcycle_proto_rawDescGZIP(), []int{65}
 }
 
 func (x *ResolveInterruptRequest) GetRunId() string {
@@ -5447,7 +5522,7 @@ type ResolveInterruptResponse struct {
 
 func (x *ResolveInterruptResponse) Reset() {
 	*x = ResolveInterruptResponse{}
-	mi := &file_loomcycle_proto_msgTypes[65]
+	mi := &file_loomcycle_proto_msgTypes[66]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5459,7 +5534,7 @@ func (x *ResolveInterruptResponse) String() string {
 func (*ResolveInterruptResponse) ProtoMessage() {}
 
 func (x *ResolveInterruptResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[65]
+	mi := &file_loomcycle_proto_msgTypes[66]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5472,7 +5547,7 @@ func (x *ResolveInterruptResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResolveInterruptResponse.ProtoReflect.Descriptor instead.
 func (*ResolveInterruptResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{65}
+	return file_loomcycle_proto_rawDescGZIP(), []int{66}
 }
 
 func (x *ResolveInterruptResponse) GetInterruptId() string {
@@ -5500,7 +5575,7 @@ type StreamRunRequest struct {
 
 func (x *StreamRunRequest) Reset() {
 	*x = StreamRunRequest{}
-	mi := &file_loomcycle_proto_msgTypes[66]
+	mi := &file_loomcycle_proto_msgTypes[67]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5512,7 +5587,7 @@ func (x *StreamRunRequest) String() string {
 func (*StreamRunRequest) ProtoMessage() {}
 
 func (x *StreamRunRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[66]
+	mi := &file_loomcycle_proto_msgTypes[67]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5525,7 +5600,7 @@ func (x *StreamRunRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StreamRunRequest.ProtoReflect.Descriptor instead.
 func (*StreamRunRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{66}
+	return file_loomcycle_proto_rawDescGZIP(), []int{67}
 }
 
 func (x *StreamRunRequest) GetRunId() string {
@@ -5553,7 +5628,7 @@ type HostAllowlist struct {
 
 func (x *HostAllowlist) Reset() {
 	*x = HostAllowlist{}
-	mi := &file_loomcycle_proto_msgTypes[67]
+	mi := &file_loomcycle_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5565,7 +5640,7 @@ func (x *HostAllowlist) String() string {
 func (*HostAllowlist) ProtoMessage() {}
 
 func (x *HostAllowlist) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[67]
+	mi := &file_loomcycle_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5578,7 +5653,7 @@ func (x *HostAllowlist) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HostAllowlist.ProtoReflect.Descriptor instead.
 func (*HostAllowlist) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{67}
+	return file_loomcycle_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *HostAllowlist) GetList() []string {
@@ -5601,7 +5676,7 @@ type PromptSegment struct {
 
 func (x *PromptSegment) Reset() {
 	*x = PromptSegment{}
-	mi := &file_loomcycle_proto_msgTypes[68]
+	mi := &file_loomcycle_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5613,7 +5688,7 @@ func (x *PromptSegment) String() string {
 func (*PromptSegment) ProtoMessage() {}
 
 func (x *PromptSegment) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[68]
+	mi := &file_loomcycle_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5626,7 +5701,7 @@ func (x *PromptSegment) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PromptSegment.ProtoReflect.Descriptor instead.
 func (*PromptSegment) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{68}
+	return file_loomcycle_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *PromptSegment) GetRole() string {
@@ -5674,7 +5749,7 @@ type PromptContentBlock struct {
 
 func (x *PromptContentBlock) Reset() {
 	*x = PromptContentBlock{}
-	mi := &file_loomcycle_proto_msgTypes[69]
+	mi := &file_loomcycle_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5686,7 +5761,7 @@ func (x *PromptContentBlock) String() string {
 func (*PromptContentBlock) ProtoMessage() {}
 
 func (x *PromptContentBlock) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[69]
+	mi := &file_loomcycle_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5699,7 +5774,7 @@ func (x *PromptContentBlock) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PromptContentBlock.ProtoReflect.Descriptor instead.
 func (*PromptContentBlock) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{69}
+	return file_loomcycle_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *PromptContentBlock) GetType() string {
@@ -5870,7 +5945,7 @@ type Event struct {
 
 func (x *Event) Reset() {
 	*x = Event{}
-	mi := &file_loomcycle_proto_msgTypes[70]
+	mi := &file_loomcycle_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5882,7 +5957,7 @@ func (x *Event) String() string {
 func (*Event) ProtoMessage() {}
 
 func (x *Event) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[70]
+	mi := &file_loomcycle_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5895,7 +5970,7 @@ func (x *Event) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Event.ProtoReflect.Descriptor instead.
 func (*Event) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{70}
+	return file_loomcycle_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *Event) GetType() string {
@@ -6114,7 +6189,7 @@ type WorkspaceStateInfo struct {
 
 func (x *WorkspaceStateInfo) Reset() {
 	*x = WorkspaceStateInfo{}
-	mi := &file_loomcycle_proto_msgTypes[71]
+	mi := &file_loomcycle_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6126,7 +6201,7 @@ func (x *WorkspaceStateInfo) String() string {
 func (*WorkspaceStateInfo) ProtoMessage() {}
 
 func (x *WorkspaceStateInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[71]
+	mi := &file_loomcycle_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6139,7 +6214,7 @@ func (x *WorkspaceStateInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkspaceStateInfo.ProtoReflect.Descriptor instead.
 func (*WorkspaceStateInfo) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{71}
+	return file_loomcycle_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *WorkspaceStateInfo) GetWorkspace() string {
@@ -6170,7 +6245,7 @@ type WorkspaceSurfaceState struct {
 
 func (x *WorkspaceSurfaceState) Reset() {
 	*x = WorkspaceSurfaceState{}
-	mi := &file_loomcycle_proto_msgTypes[72]
+	mi := &file_loomcycle_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6182,7 +6257,7 @@ func (x *WorkspaceSurfaceState) String() string {
 func (*WorkspaceSurfaceState) ProtoMessage() {}
 
 func (x *WorkspaceSurfaceState) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[72]
+	mi := &file_loomcycle_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6195,7 +6270,7 @@ func (x *WorkspaceSurfaceState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WorkspaceSurfaceState.ProtoReflect.Descriptor instead.
 func (*WorkspaceSurfaceState) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{72}
+	return file_loomcycle_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *WorkspaceSurfaceState) GetExposureId() string {
@@ -6239,7 +6314,7 @@ type ChannelEventInfo struct {
 
 func (x *ChannelEventInfo) Reset() {
 	*x = ChannelEventInfo{}
-	mi := &file_loomcycle_proto_msgTypes[73]
+	mi := &file_loomcycle_proto_msgTypes[74]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6251,7 +6326,7 @@ func (x *ChannelEventInfo) String() string {
 func (*ChannelEventInfo) ProtoMessage() {}
 
 func (x *ChannelEventInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[73]
+	mi := &file_loomcycle_proto_msgTypes[74]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6264,7 +6339,7 @@ func (x *ChannelEventInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChannelEventInfo.ProtoReflect.Descriptor instead.
 func (*ChannelEventInfo) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{73}
+	return file_loomcycle_proto_rawDescGZIP(), []int{74}
 }
 
 func (x *ChannelEventInfo) GetChannel() string {
@@ -6376,7 +6451,7 @@ type InterruptionInfo struct {
 
 func (x *InterruptionInfo) Reset() {
 	*x = InterruptionInfo{}
-	mi := &file_loomcycle_proto_msgTypes[74]
+	mi := &file_loomcycle_proto_msgTypes[75]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6388,7 +6463,7 @@ func (x *InterruptionInfo) String() string {
 func (*InterruptionInfo) ProtoMessage() {}
 
 func (x *InterruptionInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[74]
+	mi := &file_loomcycle_proto_msgTypes[75]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6401,7 +6476,7 @@ func (x *InterruptionInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InterruptionInfo.ProtoReflect.Descriptor instead.
 func (*InterruptionInfo) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{74}
+	return file_loomcycle_proto_rawDescGZIP(), []int{75}
 }
 
 func (x *InterruptionInfo) GetInterruptId() string {
@@ -6479,7 +6554,7 @@ type OverrideInfo struct {
 
 func (x *OverrideInfo) Reset() {
 	*x = OverrideInfo{}
-	mi := &file_loomcycle_proto_msgTypes[75]
+	mi := &file_loomcycle_proto_msgTypes[76]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6491,7 +6566,7 @@ func (x *OverrideInfo) String() string {
 func (*OverrideInfo) ProtoMessage() {}
 
 func (x *OverrideInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[75]
+	mi := &file_loomcycle_proto_msgTypes[76]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6504,7 +6579,7 @@ func (x *OverrideInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OverrideInfo.ProtoReflect.Descriptor instead.
 func (*OverrideInfo) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{75}
+	return file_loomcycle_proto_rawDescGZIP(), []int{76}
 }
 
 func (x *OverrideInfo) GetSource() string {
@@ -6546,7 +6621,7 @@ type AwaitingInput struct {
 
 func (x *AwaitingInput) Reset() {
 	*x = AwaitingInput{}
-	mi := &file_loomcycle_proto_msgTypes[76]
+	mi := &file_loomcycle_proto_msgTypes[77]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6558,7 +6633,7 @@ func (x *AwaitingInput) String() string {
 func (*AwaitingInput) ProtoMessage() {}
 
 func (x *AwaitingInput) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[76]
+	mi := &file_loomcycle_proto_msgTypes[77]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6571,7 +6646,7 @@ func (x *AwaitingInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AwaitingInput.ProtoReflect.Descriptor instead.
 func (*AwaitingInput) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{76}
+	return file_loomcycle_proto_rawDescGZIP(), []int{77}
 }
 
 func (x *AwaitingInput) GetSinceTurn() int32 {
@@ -6593,7 +6668,7 @@ type AwaitingChildren struct {
 
 func (x *AwaitingChildren) Reset() {
 	*x = AwaitingChildren{}
-	mi := &file_loomcycle_proto_msgTypes[77]
+	mi := &file_loomcycle_proto_msgTypes[78]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6605,7 +6680,7 @@ func (x *AwaitingChildren) String() string {
 func (*AwaitingChildren) ProtoMessage() {}
 
 func (x *AwaitingChildren) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[77]
+	mi := &file_loomcycle_proto_msgTypes[78]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6618,7 +6693,7 @@ func (x *AwaitingChildren) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AwaitingChildren.ProtoReflect.Descriptor instead.
 func (*AwaitingChildren) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{77}
+	return file_loomcycle_proto_rawDescGZIP(), []int{78}
 }
 
 func (x *AwaitingChildren) GetChildRunIds() []string {
@@ -6648,7 +6723,7 @@ type ChildrenNote struct {
 
 func (x *ChildrenNote) Reset() {
 	*x = ChildrenNote{}
-	mi := &file_loomcycle_proto_msgTypes[78]
+	mi := &file_loomcycle_proto_msgTypes[79]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6660,7 +6735,7 @@ func (x *ChildrenNote) String() string {
 func (*ChildrenNote) ProtoMessage() {}
 
 func (x *ChildrenNote) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[78]
+	mi := &file_loomcycle_proto_msgTypes[79]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6673,7 +6748,7 @@ func (x *ChildrenNote) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChildrenNote.ProtoReflect.Descriptor instead.
 func (*ChildrenNote) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{78}
+	return file_loomcycle_proto_rawDescGZIP(), []int{79}
 }
 
 func (x *ChildrenNote) GetText() string {
@@ -6712,7 +6787,7 @@ type TeamDecision struct {
 
 func (x *TeamDecision) Reset() {
 	*x = TeamDecision{}
-	mi := &file_loomcycle_proto_msgTypes[79]
+	mi := &file_loomcycle_proto_msgTypes[80]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6724,7 +6799,7 @@ func (x *TeamDecision) String() string {
 func (*TeamDecision) ProtoMessage() {}
 
 func (x *TeamDecision) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[79]
+	mi := &file_loomcycle_proto_msgTypes[80]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6737,7 +6812,7 @@ func (x *TeamDecision) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TeamDecision.ProtoReflect.Descriptor instead.
 func (*TeamDecision) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{79}
+	return file_loomcycle_proto_rawDescGZIP(), []int{80}
 }
 
 func (x *TeamDecision) GetState() string {
@@ -6791,7 +6866,7 @@ type AwaitingReview struct {
 
 func (x *AwaitingReview) Reset() {
 	*x = AwaitingReview{}
-	mi := &file_loomcycle_proto_msgTypes[80]
+	mi := &file_loomcycle_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6803,7 +6878,7 @@ func (x *AwaitingReview) String() string {
 func (*AwaitingReview) ProtoMessage() {}
 
 func (x *AwaitingReview) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[80]
+	mi := &file_loomcycle_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6816,7 +6891,7 @@ func (x *AwaitingReview) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AwaitingReview.ProtoReflect.Descriptor instead.
 func (*AwaitingReview) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{80}
+	return file_loomcycle_proto_rawDescGZIP(), []int{81}
 }
 
 func (x *AwaitingReview) GetSinceTurn() int32 {
@@ -6864,7 +6939,7 @@ type SubagentHold struct {
 
 func (x *SubagentHold) Reset() {
 	*x = SubagentHold{}
-	mi := &file_loomcycle_proto_msgTypes[81]
+	mi := &file_loomcycle_proto_msgTypes[82]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6876,7 +6951,7 @@ func (x *SubagentHold) String() string {
 func (*SubagentHold) ProtoMessage() {}
 
 func (x *SubagentHold) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[81]
+	mi := &file_loomcycle_proto_msgTypes[82]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6889,7 +6964,7 @@ func (x *SubagentHold) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubagentHold.ProtoReflect.Descriptor instead.
 func (*SubagentHold) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{81}
+	return file_loomcycle_proto_rawDescGZIP(), []int{82}
 }
 
 func (x *SubagentHold) GetSubagent() string {
@@ -6954,7 +7029,7 @@ type UserInput struct {
 
 func (x *UserInput) Reset() {
 	*x = UserInput{}
-	mi := &file_loomcycle_proto_msgTypes[82]
+	mi := &file_loomcycle_proto_msgTypes[83]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6966,7 +7041,7 @@ func (x *UserInput) String() string {
 func (*UserInput) ProtoMessage() {}
 
 func (x *UserInput) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[82]
+	mi := &file_loomcycle_proto_msgTypes[83]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6979,7 +7054,7 @@ func (x *UserInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UserInput.ProtoReflect.Descriptor instead.
 func (*UserInput) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{82}
+	return file_loomcycle_proto_rawDescGZIP(), []int{83}
 }
 
 func (x *UserInput) GetText() string {
@@ -7022,7 +7097,7 @@ type HostWidening struct {
 
 func (x *HostWidening) Reset() {
 	*x = HostWidening{}
-	mi := &file_loomcycle_proto_msgTypes[83]
+	mi := &file_loomcycle_proto_msgTypes[84]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7034,7 +7109,7 @@ func (x *HostWidening) String() string {
 func (*HostWidening) ProtoMessage() {}
 
 func (x *HostWidening) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[83]
+	mi := &file_loomcycle_proto_msgTypes[84]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7047,7 +7122,7 @@ func (x *HostWidening) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HostWidening.ProtoReflect.Descriptor instead.
 func (*HostWidening) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{83}
+	return file_loomcycle_proto_rawDescGZIP(), []int{84}
 }
 
 func (x *HostWidening) GetToolCallId() string {
@@ -7106,7 +7181,7 @@ type ToolUse struct {
 
 func (x *ToolUse) Reset() {
 	*x = ToolUse{}
-	mi := &file_loomcycle_proto_msgTypes[84]
+	mi := &file_loomcycle_proto_msgTypes[85]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7118,7 +7193,7 @@ func (x *ToolUse) String() string {
 func (*ToolUse) ProtoMessage() {}
 
 func (x *ToolUse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[84]
+	mi := &file_loomcycle_proto_msgTypes[85]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7131,7 +7206,7 @@ func (x *ToolUse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ToolUse.ProtoReflect.Descriptor instead.
 func (*ToolUse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{84}
+	return file_loomcycle_proto_rawDescGZIP(), []int{85}
 }
 
 func (x *ToolUse) GetId() string {
@@ -7170,7 +7245,7 @@ type Usage struct {
 
 func (x *Usage) Reset() {
 	*x = Usage{}
-	mi := &file_loomcycle_proto_msgTypes[85]
+	mi := &file_loomcycle_proto_msgTypes[86]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7182,7 +7257,7 @@ func (x *Usage) String() string {
 func (*Usage) ProtoMessage() {}
 
 func (x *Usage) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[85]
+	mi := &file_loomcycle_proto_msgTypes[86]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7195,7 +7270,7 @@ func (x *Usage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Usage.ProtoReflect.Descriptor instead.
 func (*Usage) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{85}
+	return file_loomcycle_proto_rawDescGZIP(), []int{86}
 }
 
 func (x *Usage) GetInputTokens() int64 {
@@ -7248,7 +7323,7 @@ type Retry struct {
 
 func (x *Retry) Reset() {
 	*x = Retry{}
-	mi := &file_loomcycle_proto_msgTypes[86]
+	mi := &file_loomcycle_proto_msgTypes[87]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7260,7 +7335,7 @@ func (x *Retry) String() string {
 func (*Retry) ProtoMessage() {}
 
 func (x *Retry) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[86]
+	mi := &file_loomcycle_proto_msgTypes[87]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7273,7 +7348,7 @@ func (x *Retry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Retry.ProtoReflect.Descriptor instead.
 func (*Retry) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{86}
+	return file_loomcycle_proto_rawDescGZIP(), []int{87}
 }
 
 func (x *Retry) GetProvider() string {
@@ -7334,7 +7409,7 @@ type HookDecision struct {
 
 func (x *HookDecision) Reset() {
 	*x = HookDecision{}
-	mi := &file_loomcycle_proto_msgTypes[87]
+	mi := &file_loomcycle_proto_msgTypes[88]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7346,7 +7421,7 @@ func (x *HookDecision) String() string {
 func (*HookDecision) ProtoMessage() {}
 
 func (x *HookDecision) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[87]
+	mi := &file_loomcycle_proto_msgTypes[88]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7359,7 +7434,7 @@ func (x *HookDecision) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HookDecision.ProtoReflect.Descriptor instead.
 func (*HookDecision) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{87}
+	return file_loomcycle_proto_rawDescGZIP(), []int{88}
 }
 
 func (x *HookDecision) GetHook() string {
@@ -7450,7 +7525,7 @@ type CapabilityInertInfo struct {
 
 func (x *CapabilityInertInfo) Reset() {
 	*x = CapabilityInertInfo{}
-	mi := &file_loomcycle_proto_msgTypes[88]
+	mi := &file_loomcycle_proto_msgTypes[89]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7462,7 +7537,7 @@ func (x *CapabilityInertInfo) String() string {
 func (*CapabilityInertInfo) ProtoMessage() {}
 
 func (x *CapabilityInertInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[88]
+	mi := &file_loomcycle_proto_msgTypes[89]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7475,7 +7550,7 @@ func (x *CapabilityInertInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CapabilityInertInfo.ProtoReflect.Descriptor instead.
 func (*CapabilityInertInfo) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{88}
+	return file_loomcycle_proto_rawDescGZIP(), []int{89}
 }
 
 func (x *CapabilityInertInfo) GetTool() string {
@@ -7514,7 +7589,7 @@ type LimitInfo struct {
 
 func (x *LimitInfo) Reset() {
 	*x = LimitInfo{}
-	mi := &file_loomcycle_proto_msgTypes[89]
+	mi := &file_loomcycle_proto_msgTypes[90]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7526,7 +7601,7 @@ func (x *LimitInfo) String() string {
 func (*LimitInfo) ProtoMessage() {}
 
 func (x *LimitInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[89]
+	mi := &file_loomcycle_proto_msgTypes[90]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7539,7 +7614,7 @@ func (x *LimitInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LimitInfo.ProtoReflect.Descriptor instead.
 func (*LimitInfo) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{89}
+	return file_loomcycle_proto_rawDescGZIP(), []int{90}
 }
 
 func (x *LimitInfo) GetScope() string {
@@ -7620,7 +7695,7 @@ type FileCapturedInfo struct {
 
 func (x *FileCapturedInfo) Reset() {
 	*x = FileCapturedInfo{}
-	mi := &file_loomcycle_proto_msgTypes[90]
+	mi := &file_loomcycle_proto_msgTypes[91]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7632,7 +7707,7 @@ func (x *FileCapturedInfo) String() string {
 func (*FileCapturedInfo) ProtoMessage() {}
 
 func (x *FileCapturedInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[90]
+	mi := &file_loomcycle_proto_msgTypes[91]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7645,7 +7720,7 @@ func (x *FileCapturedInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileCapturedInfo.ProtoReflect.Descriptor instead.
 func (*FileCapturedInfo) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{90}
+	return file_loomcycle_proto_rawDescGZIP(), []int{91}
 }
 
 func (x *FileCapturedInfo) GetRef() string {
@@ -7752,7 +7827,7 @@ type SurfaceInfo struct {
 
 func (x *SurfaceInfo) Reset() {
 	*x = SurfaceInfo{}
-	mi := &file_loomcycle_proto_msgTypes[91]
+	mi := &file_loomcycle_proto_msgTypes[92]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7764,7 +7839,7 @@ func (x *SurfaceInfo) String() string {
 func (*SurfaceInfo) ProtoMessage() {}
 
 func (x *SurfaceInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[91]
+	mi := &file_loomcycle_proto_msgTypes[92]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7777,7 +7852,7 @@ func (x *SurfaceInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SurfaceInfo.ProtoReflect.Descriptor instead.
 func (*SurfaceInfo) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{91}
+	return file_loomcycle_proto_rawDescGZIP(), []int{92}
 }
 
 func (x *SurfaceInfo) GetExposureId() string {
@@ -7862,7 +7937,7 @@ type TranscriptionInfo struct {
 
 func (x *TranscriptionInfo) Reset() {
 	*x = TranscriptionInfo{}
-	mi := &file_loomcycle_proto_msgTypes[92]
+	mi := &file_loomcycle_proto_msgTypes[93]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7874,7 +7949,7 @@ func (x *TranscriptionInfo) String() string {
 func (*TranscriptionInfo) ProtoMessage() {}
 
 func (x *TranscriptionInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[92]
+	mi := &file_loomcycle_proto_msgTypes[93]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7887,7 +7962,7 @@ func (x *TranscriptionInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TranscriptionInfo.ProtoReflect.Descriptor instead.
 func (*TranscriptionInfo) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{92}
+	return file_loomcycle_proto_rawDescGZIP(), []int{93}
 }
 
 func (x *TranscriptionInfo) GetRef() string {
@@ -8030,7 +8105,7 @@ type AdmissionInfo struct {
 
 func (x *AdmissionInfo) Reset() {
 	*x = AdmissionInfo{}
-	mi := &file_loomcycle_proto_msgTypes[93]
+	mi := &file_loomcycle_proto_msgTypes[94]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8042,7 +8117,7 @@ func (x *AdmissionInfo) String() string {
 func (*AdmissionInfo) ProtoMessage() {}
 
 func (x *AdmissionInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[93]
+	mi := &file_loomcycle_proto_msgTypes[94]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8055,7 +8130,7 @@ func (x *AdmissionInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AdmissionInfo.ProtoReflect.Descriptor instead.
 func (*AdmissionInfo) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{93}
+	return file_loomcycle_proto_rawDescGZIP(), []int{94}
 }
 
 func (x *AdmissionInfo) GetReason() string {
@@ -8127,7 +8202,7 @@ type ErrorInfo struct {
 
 func (x *ErrorInfo) Reset() {
 	*x = ErrorInfo{}
-	mi := &file_loomcycle_proto_msgTypes[94]
+	mi := &file_loomcycle_proto_msgTypes[95]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8139,7 +8214,7 @@ func (x *ErrorInfo) String() string {
 func (*ErrorInfo) ProtoMessage() {}
 
 func (x *ErrorInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[94]
+	mi := &file_loomcycle_proto_msgTypes[95]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8152,7 +8227,7 @@ func (x *ErrorInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ErrorInfo.ProtoReflect.Descriptor instead.
 func (*ErrorInfo) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{94}
+	return file_loomcycle_proto_rawDescGZIP(), []int{95}
 }
 
 func (x *ErrorInfo) GetCategory() string {
@@ -8210,7 +8285,7 @@ type CallFormat struct {
 
 func (x *CallFormat) Reset() {
 	*x = CallFormat{}
-	mi := &file_loomcycle_proto_msgTypes[95]
+	mi := &file_loomcycle_proto_msgTypes[96]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8222,7 +8297,7 @@ func (x *CallFormat) String() string {
 func (*CallFormat) ProtoMessage() {}
 
 func (x *CallFormat) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[95]
+	mi := &file_loomcycle_proto_msgTypes[96]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8235,7 +8310,7 @@ func (x *CallFormat) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CallFormat.ProtoReflect.Descriptor instead.
 func (*CallFormat) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{95}
+	return file_loomcycle_proto_rawDescGZIP(), []int{96}
 }
 
 func (x *CallFormat) GetTool() string {
@@ -8284,7 +8359,7 @@ type CallRef struct {
 
 func (x *CallRef) Reset() {
 	*x = CallRef{}
-	mi := &file_loomcycle_proto_msgTypes[96]
+	mi := &file_loomcycle_proto_msgTypes[97]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8296,7 +8371,7 @@ func (x *CallRef) String() string {
 func (*CallRef) ProtoMessage() {}
 
 func (x *CallRef) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[96]
+	mi := &file_loomcycle_proto_msgTypes[97]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8309,7 +8384,7 @@ func (x *CallRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CallRef.ProtoReflect.Descriptor instead.
 func (*CallRef) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{96}
+	return file_loomcycle_proto_rawDescGZIP(), []int{97}
 }
 
 func (x *CallRef) GetTool() string {
@@ -8335,7 +8410,7 @@ type GetTranscriptRequest struct {
 
 func (x *GetTranscriptRequest) Reset() {
 	*x = GetTranscriptRequest{}
-	mi := &file_loomcycle_proto_msgTypes[97]
+	mi := &file_loomcycle_proto_msgTypes[98]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8347,7 +8422,7 @@ func (x *GetTranscriptRequest) String() string {
 func (*GetTranscriptRequest) ProtoMessage() {}
 
 func (x *GetTranscriptRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[97]
+	mi := &file_loomcycle_proto_msgTypes[98]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8360,7 +8435,7 @@ func (x *GetTranscriptRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetTranscriptRequest.ProtoReflect.Descriptor instead.
 func (*GetTranscriptRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{97}
+	return file_loomcycle_proto_rawDescGZIP(), []int{98}
 }
 
 func (x *GetTranscriptRequest) GetSessionId() string {
@@ -8379,7 +8454,7 @@ type Transcript struct {
 
 func (x *Transcript) Reset() {
 	*x = Transcript{}
-	mi := &file_loomcycle_proto_msgTypes[98]
+	mi := &file_loomcycle_proto_msgTypes[99]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8391,7 +8466,7 @@ func (x *Transcript) String() string {
 func (*Transcript) ProtoMessage() {}
 
 func (x *Transcript) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[98]
+	mi := &file_loomcycle_proto_msgTypes[99]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8404,7 +8479,7 @@ func (x *Transcript) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Transcript.ProtoReflect.Descriptor instead.
 func (*Transcript) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{98}
+	return file_loomcycle_proto_rawDescGZIP(), []int{99}
 }
 
 func (x *Transcript) GetEvents() []*TranscriptEvent {
@@ -8431,7 +8506,7 @@ type TranscriptEvent struct {
 
 func (x *TranscriptEvent) Reset() {
 	*x = TranscriptEvent{}
-	mi := &file_loomcycle_proto_msgTypes[99]
+	mi := &file_loomcycle_proto_msgTypes[100]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8443,7 +8518,7 @@ func (x *TranscriptEvent) String() string {
 func (*TranscriptEvent) ProtoMessage() {}
 
 func (x *TranscriptEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[99]
+	mi := &file_loomcycle_proto_msgTypes[100]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8456,7 +8531,7 @@ func (x *TranscriptEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TranscriptEvent.ProtoReflect.Descriptor instead.
 func (*TranscriptEvent) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{99}
+	return file_loomcycle_proto_rawDescGZIP(), []int{100}
 }
 
 func (x *TranscriptEvent) GetSeq() int64 {
@@ -8510,7 +8585,7 @@ type GetAgentRequest struct {
 
 func (x *GetAgentRequest) Reset() {
 	*x = GetAgentRequest{}
-	mi := &file_loomcycle_proto_msgTypes[100]
+	mi := &file_loomcycle_proto_msgTypes[101]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8522,7 +8597,7 @@ func (x *GetAgentRequest) String() string {
 func (*GetAgentRequest) ProtoMessage() {}
 
 func (x *GetAgentRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[100]
+	mi := &file_loomcycle_proto_msgTypes[101]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8535,7 +8610,7 @@ func (x *GetAgentRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAgentRequest.ProtoReflect.Descriptor instead.
 func (*GetAgentRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{100}
+	return file_loomcycle_proto_rawDescGZIP(), []int{101}
 }
 
 func (x *GetAgentRequest) GetAgentId() string {
@@ -8554,7 +8629,7 @@ type GetRunRequest struct {
 
 func (x *GetRunRequest) Reset() {
 	*x = GetRunRequest{}
-	mi := &file_loomcycle_proto_msgTypes[101]
+	mi := &file_loomcycle_proto_msgTypes[102]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8566,7 +8641,7 @@ func (x *GetRunRequest) String() string {
 func (*GetRunRequest) ProtoMessage() {}
 
 func (x *GetRunRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[101]
+	mi := &file_loomcycle_proto_msgTypes[102]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8579,7 +8654,7 @@ func (x *GetRunRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetRunRequest.ProtoReflect.Descriptor instead.
 func (*GetRunRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{101}
+	return file_loomcycle_proto_rawDescGZIP(), []int{102}
 }
 
 func (x *GetRunRequest) GetRunId() string {
@@ -8678,7 +8753,7 @@ type Agent struct {
 
 func (x *Agent) Reset() {
 	*x = Agent{}
-	mi := &file_loomcycle_proto_msgTypes[102]
+	mi := &file_loomcycle_proto_msgTypes[103]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8690,7 +8765,7 @@ func (x *Agent) String() string {
 func (*Agent) ProtoMessage() {}
 
 func (x *Agent) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[102]
+	mi := &file_loomcycle_proto_msgTypes[103]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8703,7 +8778,7 @@ func (x *Agent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Agent.ProtoReflect.Descriptor instead.
 func (*Agent) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{102}
+	return file_loomcycle_proto_rawDescGZIP(), []int{103}
 }
 
 func (x *Agent) GetAgentId() string {
@@ -8912,7 +8987,7 @@ type AgentUsage struct {
 
 func (x *AgentUsage) Reset() {
 	*x = AgentUsage{}
-	mi := &file_loomcycle_proto_msgTypes[103]
+	mi := &file_loomcycle_proto_msgTypes[104]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -8924,7 +8999,7 @@ func (x *AgentUsage) String() string {
 func (*AgentUsage) ProtoMessage() {}
 
 func (x *AgentUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[103]
+	mi := &file_loomcycle_proto_msgTypes[104]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -8937,7 +9012,7 @@ func (x *AgentUsage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentUsage.ProtoReflect.Descriptor instead.
 func (*AgentUsage) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{103}
+	return file_loomcycle_proto_rawDescGZIP(), []int{104}
 }
 
 func (x *AgentUsage) GetInputTokens() int64 {
@@ -8992,7 +9067,7 @@ type CancelAgentRequest struct {
 
 func (x *CancelAgentRequest) Reset() {
 	*x = CancelAgentRequest{}
-	mi := &file_loomcycle_proto_msgTypes[104]
+	mi := &file_loomcycle_proto_msgTypes[105]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9004,7 +9079,7 @@ func (x *CancelAgentRequest) String() string {
 func (*CancelAgentRequest) ProtoMessage() {}
 
 func (x *CancelAgentRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[104]
+	mi := &file_loomcycle_proto_msgTypes[105]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9017,7 +9092,7 @@ func (x *CancelAgentRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelAgentRequest.ProtoReflect.Descriptor instead.
 func (*CancelAgentRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{104}
+	return file_loomcycle_proto_rawDescGZIP(), []int{105}
 }
 
 func (x *CancelAgentRequest) GetAgentId() string {
@@ -9045,7 +9120,7 @@ type CancelAgentResponse struct {
 
 func (x *CancelAgentResponse) Reset() {
 	*x = CancelAgentResponse{}
-	mi := &file_loomcycle_proto_msgTypes[105]
+	mi := &file_loomcycle_proto_msgTypes[106]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9057,7 +9132,7 @@ func (x *CancelAgentResponse) String() string {
 func (*CancelAgentResponse) ProtoMessage() {}
 
 func (x *CancelAgentResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[105]
+	mi := &file_loomcycle_proto_msgTypes[106]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9070,7 +9145,7 @@ func (x *CancelAgentResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelAgentResponse.ProtoReflect.Descriptor instead.
 func (*CancelAgentResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{105}
+	return file_loomcycle_proto_rawDescGZIP(), []int{106}
 }
 
 func (x *CancelAgentResponse) GetCancelledCount() int32 {
@@ -9103,7 +9178,7 @@ type ListUserAgentsRequest struct {
 
 func (x *ListUserAgentsRequest) Reset() {
 	*x = ListUserAgentsRequest{}
-	mi := &file_loomcycle_proto_msgTypes[106]
+	mi := &file_loomcycle_proto_msgTypes[107]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9115,7 +9190,7 @@ func (x *ListUserAgentsRequest) String() string {
 func (*ListUserAgentsRequest) ProtoMessage() {}
 
 func (x *ListUserAgentsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[106]
+	mi := &file_loomcycle_proto_msgTypes[107]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9128,7 +9203,7 @@ func (x *ListUserAgentsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListUserAgentsRequest.ProtoReflect.Descriptor instead.
 func (*ListUserAgentsRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{106}
+	return file_loomcycle_proto_rawDescGZIP(), []int{107}
 }
 
 func (x *ListUserAgentsRequest) GetUserId() string {
@@ -9171,7 +9246,7 @@ type ListUserAgentsResponse struct {
 
 func (x *ListUserAgentsResponse) Reset() {
 	*x = ListUserAgentsResponse{}
-	mi := &file_loomcycle_proto_msgTypes[107]
+	mi := &file_loomcycle_proto_msgTypes[108]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9183,7 +9258,7 @@ func (x *ListUserAgentsResponse) String() string {
 func (*ListUserAgentsResponse) ProtoMessage() {}
 
 func (x *ListUserAgentsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[107]
+	mi := &file_loomcycle_proto_msgTypes[108]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9196,7 +9271,7 @@ func (x *ListUserAgentsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListUserAgentsResponse.ProtoReflect.Descriptor instead.
 func (*ListUserAgentsResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{107}
+	return file_loomcycle_proto_rawDescGZIP(), []int{108}
 }
 
 func (x *ListUserAgentsResponse) GetAgents() []*Agent {
@@ -9226,7 +9301,7 @@ type ListWalkRunsRequest struct {
 
 func (x *ListWalkRunsRequest) Reset() {
 	*x = ListWalkRunsRequest{}
-	mi := &file_loomcycle_proto_msgTypes[108]
+	mi := &file_loomcycle_proto_msgTypes[109]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9238,7 +9313,7 @@ func (x *ListWalkRunsRequest) String() string {
 func (*ListWalkRunsRequest) ProtoMessage() {}
 
 func (x *ListWalkRunsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[108]
+	mi := &file_loomcycle_proto_msgTypes[109]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9251,7 +9326,7 @@ func (x *ListWalkRunsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListWalkRunsRequest.ProtoReflect.Descriptor instead.
 func (*ListWalkRunsRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{108}
+	return file_loomcycle_proto_rawDescGZIP(), []int{109}
 }
 
 func (x *ListWalkRunsRequest) GetWalkId() string {
@@ -9287,7 +9362,7 @@ type ListWalkRunsResponse struct {
 
 func (x *ListWalkRunsResponse) Reset() {
 	*x = ListWalkRunsResponse{}
-	mi := &file_loomcycle_proto_msgTypes[109]
+	mi := &file_loomcycle_proto_msgTypes[110]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9299,7 +9374,7 @@ func (x *ListWalkRunsResponse) String() string {
 func (*ListWalkRunsResponse) ProtoMessage() {}
 
 func (x *ListWalkRunsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[109]
+	mi := &file_loomcycle_proto_msgTypes[110]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9312,7 +9387,7 @@ func (x *ListWalkRunsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListWalkRunsResponse.ProtoReflect.Descriptor instead.
 func (*ListWalkRunsResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{109}
+	return file_loomcycle_proto_rawDescGZIP(), []int{110}
 }
 
 func (x *ListWalkRunsResponse) GetAgents() []*Agent {
@@ -9342,7 +9417,7 @@ type ListChildRunsRequest struct {
 
 func (x *ListChildRunsRequest) Reset() {
 	*x = ListChildRunsRequest{}
-	mi := &file_loomcycle_proto_msgTypes[110]
+	mi := &file_loomcycle_proto_msgTypes[111]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9354,7 +9429,7 @@ func (x *ListChildRunsRequest) String() string {
 func (*ListChildRunsRequest) ProtoMessage() {}
 
 func (x *ListChildRunsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[110]
+	mi := &file_loomcycle_proto_msgTypes[111]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9367,7 +9442,7 @@ func (x *ListChildRunsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListChildRunsRequest.ProtoReflect.Descriptor instead.
 func (*ListChildRunsRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{110}
+	return file_loomcycle_proto_rawDescGZIP(), []int{111}
 }
 
 func (x *ListChildRunsRequest) GetParentRunId() string {
@@ -9403,7 +9478,7 @@ type ListChildRunsResponse struct {
 
 func (x *ListChildRunsResponse) Reset() {
 	*x = ListChildRunsResponse{}
-	mi := &file_loomcycle_proto_msgTypes[111]
+	mi := &file_loomcycle_proto_msgTypes[112]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9415,7 +9490,7 @@ func (x *ListChildRunsResponse) String() string {
 func (*ListChildRunsResponse) ProtoMessage() {}
 
 func (x *ListChildRunsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[111]
+	mi := &file_loomcycle_proto_msgTypes[112]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9428,7 +9503,7 @@ func (x *ListChildRunsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListChildRunsResponse.ProtoReflect.Descriptor instead.
 func (*ListChildRunsResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{111}
+	return file_loomcycle_proto_rawDescGZIP(), []int{112}
 }
 
 func (x *ListChildRunsResponse) GetAgents() []*Agent {
@@ -9476,7 +9551,7 @@ type UsageReportRequest struct {
 
 func (x *UsageReportRequest) Reset() {
 	*x = UsageReportRequest{}
-	mi := &file_loomcycle_proto_msgTypes[112]
+	mi := &file_loomcycle_proto_msgTypes[113]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9488,7 +9563,7 @@ func (x *UsageReportRequest) String() string {
 func (*UsageReportRequest) ProtoMessage() {}
 
 func (x *UsageReportRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[112]
+	mi := &file_loomcycle_proto_msgTypes[113]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9501,7 +9576,7 @@ func (x *UsageReportRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UsageReportRequest.ProtoReflect.Descriptor instead.
 func (*UsageReportRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{112}
+	return file_loomcycle_proto_rawDescGZIP(), []int{113}
 }
 
 func (x *UsageReportRequest) GetGroupBy() []string {
@@ -9571,7 +9646,7 @@ type UsageFilter struct {
 
 func (x *UsageFilter) Reset() {
 	*x = UsageFilter{}
-	mi := &file_loomcycle_proto_msgTypes[113]
+	mi := &file_loomcycle_proto_msgTypes[114]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9583,7 +9658,7 @@ func (x *UsageFilter) String() string {
 func (*UsageFilter) ProtoMessage() {}
 
 func (x *UsageFilter) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[113]
+	mi := &file_loomcycle_proto_msgTypes[114]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9596,7 +9671,7 @@ func (x *UsageFilter) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UsageFilter.ProtoReflect.Descriptor instead.
 func (*UsageFilter) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{113}
+	return file_loomcycle_proto_rawDescGZIP(), []int{114}
 }
 
 func (x *UsageFilter) GetDimension() string {
@@ -9660,7 +9735,7 @@ type UsageAggregate struct {
 
 func (x *UsageAggregate) Reset() {
 	*x = UsageAggregate{}
-	mi := &file_loomcycle_proto_msgTypes[114]
+	mi := &file_loomcycle_proto_msgTypes[115]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9672,7 +9747,7 @@ func (x *UsageAggregate) String() string {
 func (*UsageAggregate) ProtoMessage() {}
 
 func (x *UsageAggregate) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[114]
+	mi := &file_loomcycle_proto_msgTypes[115]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9685,7 +9760,7 @@ func (x *UsageAggregate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UsageAggregate.ProtoReflect.Descriptor instead.
 func (*UsageAggregate) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{114}
+	return file_loomcycle_proto_rawDescGZIP(), []int{115}
 }
 
 func (x *UsageAggregate) GetTenantId() string {
@@ -9864,7 +9939,7 @@ type UsageReportResponse struct {
 
 func (x *UsageReportResponse) Reset() {
 	*x = UsageReportResponse{}
-	mi := &file_loomcycle_proto_msgTypes[115]
+	mi := &file_loomcycle_proto_msgTypes[116]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9876,7 +9951,7 @@ func (x *UsageReportResponse) String() string {
 func (*UsageReportResponse) ProtoMessage() {}
 
 func (x *UsageReportResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[115]
+	mi := &file_loomcycle_proto_msgTypes[116]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9889,7 +9964,7 @@ func (x *UsageReportResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UsageReportResponse.ProtoReflect.Descriptor instead.
 func (*UsageReportResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{115}
+	return file_loomcycle_proto_rawDescGZIP(), []int{116}
 }
 
 func (x *UsageReportResponse) GetGroupBy() []string {
@@ -9948,7 +10023,7 @@ type TokenLimitRequest struct {
 
 func (x *TokenLimitRequest) Reset() {
 	*x = TokenLimitRequest{}
-	mi := &file_loomcycle_proto_msgTypes[116]
+	mi := &file_loomcycle_proto_msgTypes[117]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -9960,7 +10035,7 @@ func (x *TokenLimitRequest) String() string {
 func (*TokenLimitRequest) ProtoMessage() {}
 
 func (x *TokenLimitRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[116]
+	mi := &file_loomcycle_proto_msgTypes[117]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -9973,7 +10048,7 @@ func (x *TokenLimitRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TokenLimitRequest.ProtoReflect.Descriptor instead.
 func (*TokenLimitRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{116}
+	return file_loomcycle_proto_rawDescGZIP(), []int{117}
 }
 
 func (x *TokenLimitRequest) GetOp() string {
@@ -10036,7 +10111,7 @@ type TokenLimitEntry struct {
 
 func (x *TokenLimitEntry) Reset() {
 	*x = TokenLimitEntry{}
-	mi := &file_loomcycle_proto_msgTypes[117]
+	mi := &file_loomcycle_proto_msgTypes[118]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10048,7 +10123,7 @@ func (x *TokenLimitEntry) String() string {
 func (*TokenLimitEntry) ProtoMessage() {}
 
 func (x *TokenLimitEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[117]
+	mi := &file_loomcycle_proto_msgTypes[118]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10061,7 +10136,7 @@ func (x *TokenLimitEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TokenLimitEntry.ProtoReflect.Descriptor instead.
 func (*TokenLimitEntry) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{117}
+	return file_loomcycle_proto_rawDescGZIP(), []int{118}
 }
 
 func (x *TokenLimitEntry) GetTenantId() string {
@@ -10131,7 +10206,7 @@ type TokenLimitResponse struct {
 
 func (x *TokenLimitResponse) Reset() {
 	*x = TokenLimitResponse{}
-	mi := &file_loomcycle_proto_msgTypes[118]
+	mi := &file_loomcycle_proto_msgTypes[119]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10143,7 +10218,7 @@ func (x *TokenLimitResponse) String() string {
 func (*TokenLimitResponse) ProtoMessage() {}
 
 func (x *TokenLimitResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[118]
+	mi := &file_loomcycle_proto_msgTypes[119]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10156,7 +10231,7 @@ func (x *TokenLimitResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TokenLimitResponse.ProtoReflect.Descriptor instead.
 func (*TokenLimitResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{118}
+	return file_loomcycle_proto_rawDescGZIP(), []int{119}
 }
 
 func (x *TokenLimitResponse) GetLimits() []*TokenLimitEntry {
@@ -10181,7 +10256,7 @@ type RetentionOverrideRequest struct {
 
 func (x *RetentionOverrideRequest) Reset() {
 	*x = RetentionOverrideRequest{}
-	mi := &file_loomcycle_proto_msgTypes[119]
+	mi := &file_loomcycle_proto_msgTypes[120]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10193,7 +10268,7 @@ func (x *RetentionOverrideRequest) String() string {
 func (*RetentionOverrideRequest) ProtoMessage() {}
 
 func (x *RetentionOverrideRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[119]
+	mi := &file_loomcycle_proto_msgTypes[120]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10206,7 +10281,7 @@ func (x *RetentionOverrideRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RetentionOverrideRequest.ProtoReflect.Descriptor instead.
 func (*RetentionOverrideRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{119}
+	return file_loomcycle_proto_rawDescGZIP(), []int{120}
 }
 
 func (x *RetentionOverrideRequest) GetOp() string {
@@ -10251,7 +10326,7 @@ type RetentionOverrideEntry struct {
 
 func (x *RetentionOverrideEntry) Reset() {
 	*x = RetentionOverrideEntry{}
-	mi := &file_loomcycle_proto_msgTypes[120]
+	mi := &file_loomcycle_proto_msgTypes[121]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10263,7 +10338,7 @@ func (x *RetentionOverrideEntry) String() string {
 func (*RetentionOverrideEntry) ProtoMessage() {}
 
 func (x *RetentionOverrideEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[120]
+	mi := &file_loomcycle_proto_msgTypes[121]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10276,7 +10351,7 @@ func (x *RetentionOverrideEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RetentionOverrideEntry.ProtoReflect.Descriptor instead.
 func (*RetentionOverrideEntry) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{120}
+	return file_loomcycle_proto_rawDescGZIP(), []int{121}
 }
 
 func (x *RetentionOverrideEntry) GetTenant() string {
@@ -10327,7 +10402,7 @@ type RetentionOverrideResponse struct {
 
 func (x *RetentionOverrideResponse) Reset() {
 	*x = RetentionOverrideResponse{}
-	mi := &file_loomcycle_proto_msgTypes[121]
+	mi := &file_loomcycle_proto_msgTypes[122]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10339,7 +10414,7 @@ func (x *RetentionOverrideResponse) String() string {
 func (*RetentionOverrideResponse) ProtoMessage() {}
 
 func (x *RetentionOverrideResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[121]
+	mi := &file_loomcycle_proto_msgTypes[122]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10352,7 +10427,7 @@ func (x *RetentionOverrideResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RetentionOverrideResponse.ProtoReflect.Descriptor instead.
 func (*RetentionOverrideResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{121}
+	return file_loomcycle_proto_rawDescGZIP(), []int{122}
 }
 
 func (x *RetentionOverrideResponse) GetOverrides() []*RetentionOverrideEntry {
@@ -10382,7 +10457,7 @@ type TenantTelemetryRequest struct {
 
 func (x *TenantTelemetryRequest) Reset() {
 	*x = TenantTelemetryRequest{}
-	mi := &file_loomcycle_proto_msgTypes[122]
+	mi := &file_loomcycle_proto_msgTypes[123]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10394,7 +10469,7 @@ func (x *TenantTelemetryRequest) String() string {
 func (*TenantTelemetryRequest) ProtoMessage() {}
 
 func (x *TenantTelemetryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[122]
+	mi := &file_loomcycle_proto_msgTypes[123]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10407,7 +10482,7 @@ func (x *TenantTelemetryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TenantTelemetryRequest.ProtoReflect.Descriptor instead.
 func (*TenantTelemetryRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{122}
+	return file_loomcycle_proto_rawDescGZIP(), []int{123}
 }
 
 func (x *TenantTelemetryRequest) GetOp() string {
@@ -10455,7 +10530,7 @@ type TenantTelemetryPolicyInput struct {
 
 func (x *TenantTelemetryPolicyInput) Reset() {
 	*x = TenantTelemetryPolicyInput{}
-	mi := &file_loomcycle_proto_msgTypes[123]
+	mi := &file_loomcycle_proto_msgTypes[124]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10467,7 +10542,7 @@ func (x *TenantTelemetryPolicyInput) String() string {
 func (*TenantTelemetryPolicyInput) ProtoMessage() {}
 
 func (x *TenantTelemetryPolicyInput) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[123]
+	mi := &file_loomcycle_proto_msgTypes[124]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10480,7 +10555,7 @@ func (x *TenantTelemetryPolicyInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TenantTelemetryPolicyInput.ProtoReflect.Descriptor instead.
 func (*TenantTelemetryPolicyInput) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{123}
+	return file_loomcycle_proto_rawDescGZIP(), []int{124}
 }
 
 func (x *TenantTelemetryPolicyInput) GetEndpoint() string {
@@ -10550,7 +10625,7 @@ type TenantTelemetryPolicy struct {
 
 func (x *TenantTelemetryPolicy) Reset() {
 	*x = TenantTelemetryPolicy{}
-	mi := &file_loomcycle_proto_msgTypes[124]
+	mi := &file_loomcycle_proto_msgTypes[125]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10562,7 +10637,7 @@ func (x *TenantTelemetryPolicy) String() string {
 func (*TenantTelemetryPolicy) ProtoMessage() {}
 
 func (x *TenantTelemetryPolicy) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[124]
+	mi := &file_loomcycle_proto_msgTypes[125]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10575,7 +10650,7 @@ func (x *TenantTelemetryPolicy) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TenantTelemetryPolicy.ProtoReflect.Descriptor instead.
 func (*TenantTelemetryPolicy) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{124}
+	return file_loomcycle_proto_rawDescGZIP(), []int{125}
 }
 
 func (x *TenantTelemetryPolicy) GetEndpoint() string {
@@ -10659,7 +10734,7 @@ type TenantTelemetryStatus struct {
 
 func (x *TenantTelemetryStatus) Reset() {
 	*x = TenantTelemetryStatus{}
-	mi := &file_loomcycle_proto_msgTypes[125]
+	mi := &file_loomcycle_proto_msgTypes[126]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10671,7 +10746,7 @@ func (x *TenantTelemetryStatus) String() string {
 func (*TenantTelemetryStatus) ProtoMessage() {}
 
 func (x *TenantTelemetryStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[125]
+	mi := &file_loomcycle_proto_msgTypes[126]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10684,7 +10759,7 @@ func (x *TenantTelemetryStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TenantTelemetryStatus.ProtoReflect.Descriptor instead.
 func (*TenantTelemetryStatus) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{125}
+	return file_loomcycle_proto_rawDescGZIP(), []int{126}
 }
 
 func (x *TenantTelemetryStatus) GetReplica() string {
@@ -10755,7 +10830,7 @@ type TenantTelemetryTest struct {
 
 func (x *TenantTelemetryTest) Reset() {
 	*x = TenantTelemetryTest{}
-	mi := &file_loomcycle_proto_msgTypes[126]
+	mi := &file_loomcycle_proto_msgTypes[127]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10767,7 +10842,7 @@ func (x *TenantTelemetryTest) String() string {
 func (*TenantTelemetryTest) ProtoMessage() {}
 
 func (x *TenantTelemetryTest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[126]
+	mi := &file_loomcycle_proto_msgTypes[127]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10780,7 +10855,7 @@ func (x *TenantTelemetryTest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TenantTelemetryTest.ProtoReflect.Descriptor instead.
 func (*TenantTelemetryTest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{126}
+	return file_loomcycle_proto_rawDescGZIP(), []int{127}
 }
 
 func (x *TenantTelemetryTest) GetOk() bool {
@@ -10817,7 +10892,7 @@ type TenantTelemetryResponse struct {
 
 func (x *TenantTelemetryResponse) Reset() {
 	*x = TenantTelemetryResponse{}
-	mi := &file_loomcycle_proto_msgTypes[127]
+	mi := &file_loomcycle_proto_msgTypes[128]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10829,7 +10904,7 @@ func (x *TenantTelemetryResponse) String() string {
 func (*TenantTelemetryResponse) ProtoMessage() {}
 
 func (x *TenantTelemetryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[127]
+	mi := &file_loomcycle_proto_msgTypes[128]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10842,7 +10917,7 @@ func (x *TenantTelemetryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TenantTelemetryResponse.ProtoReflect.Descriptor instead.
 func (*TenantTelemetryResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{127}
+	return file_loomcycle_proto_rawDescGZIP(), []int{128}
 }
 
 func (x *TenantTelemetryResponse) GetTenant() string {
@@ -10894,7 +10969,7 @@ type MergeSubjectsRequest struct {
 
 func (x *MergeSubjectsRequest) Reset() {
 	*x = MergeSubjectsRequest{}
-	mi := &file_loomcycle_proto_msgTypes[128]
+	mi := &file_loomcycle_proto_msgTypes[129]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10906,7 +10981,7 @@ func (x *MergeSubjectsRequest) String() string {
 func (*MergeSubjectsRequest) ProtoMessage() {}
 
 func (x *MergeSubjectsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[128]
+	mi := &file_loomcycle_proto_msgTypes[129]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10919,7 +10994,7 @@ func (x *MergeSubjectsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MergeSubjectsRequest.ProtoReflect.Descriptor instead.
 func (*MergeSubjectsRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{128}
+	return file_loomcycle_proto_rawDescGZIP(), []int{129}
 }
 
 func (x *MergeSubjectsRequest) GetDuplicate() string {
@@ -10956,7 +11031,7 @@ type SubjectRef struct {
 
 func (x *SubjectRef) Reset() {
 	*x = SubjectRef{}
-	mi := &file_loomcycle_proto_msgTypes[129]
+	mi := &file_loomcycle_proto_msgTypes[130]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -10968,7 +11043,7 @@ func (x *SubjectRef) String() string {
 func (*SubjectRef) ProtoMessage() {}
 
 func (x *SubjectRef) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[129]
+	mi := &file_loomcycle_proto_msgTypes[130]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -10981,7 +11056,7 @@ func (x *SubjectRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubjectRef.ProtoReflect.Descriptor instead.
 func (*SubjectRef) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{129}
+	return file_loomcycle_proto_rawDescGZIP(), []int{130}
 }
 
 func (x *SubjectRef) GetDocumentId() string {
@@ -11028,7 +11103,7 @@ type MergeSubjectsResponse struct {
 
 func (x *MergeSubjectsResponse) Reset() {
 	*x = MergeSubjectsResponse{}
-	mi := &file_loomcycle_proto_msgTypes[130]
+	mi := &file_loomcycle_proto_msgTypes[131]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11040,7 +11115,7 @@ func (x *MergeSubjectsResponse) String() string {
 func (*MergeSubjectsResponse) ProtoMessage() {}
 
 func (x *MergeSubjectsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[130]
+	mi := &file_loomcycle_proto_msgTypes[131]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11053,7 +11128,7 @@ func (x *MergeSubjectsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MergeSubjectsResponse.ProtoReflect.Descriptor instead.
 func (*MergeSubjectsResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{130}
+	return file_loomcycle_proto_rawDescGZIP(), []int{131}
 }
 
 func (x *MergeSubjectsResponse) GetTenant() string {
@@ -11127,7 +11202,7 @@ type BindSubjectPrincipalRequest struct {
 
 func (x *BindSubjectPrincipalRequest) Reset() {
 	*x = BindSubjectPrincipalRequest{}
-	mi := &file_loomcycle_proto_msgTypes[131]
+	mi := &file_loomcycle_proto_msgTypes[132]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11139,7 +11214,7 @@ func (x *BindSubjectPrincipalRequest) String() string {
 func (*BindSubjectPrincipalRequest) ProtoMessage() {}
 
 func (x *BindSubjectPrincipalRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[131]
+	mi := &file_loomcycle_proto_msgTypes[132]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11152,7 +11227,7 @@ func (x *BindSubjectPrincipalRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BindSubjectPrincipalRequest.ProtoReflect.Descriptor instead.
 func (*BindSubjectPrincipalRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{131}
+	return file_loomcycle_proto_rawDescGZIP(), []int{132}
 }
 
 func (x *BindSubjectPrincipalRequest) GetSubject() string {
@@ -11195,7 +11270,7 @@ type BindSubjectPrincipalResponse struct {
 
 func (x *BindSubjectPrincipalResponse) Reset() {
 	*x = BindSubjectPrincipalResponse{}
-	mi := &file_loomcycle_proto_msgTypes[132]
+	mi := &file_loomcycle_proto_msgTypes[133]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11207,7 +11282,7 @@ func (x *BindSubjectPrincipalResponse) String() string {
 func (*BindSubjectPrincipalResponse) ProtoMessage() {}
 
 func (x *BindSubjectPrincipalResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[132]
+	mi := &file_loomcycle_proto_msgTypes[133]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11220,7 +11295,7 @@ func (x *BindSubjectPrincipalResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BindSubjectPrincipalResponse.ProtoReflect.Descriptor instead.
 func (*BindSubjectPrincipalResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{132}
+	return file_loomcycle_proto_rawDescGZIP(), []int{133}
 }
 
 func (x *BindSubjectPrincipalResponse) GetTenant() string {
@@ -11317,7 +11392,7 @@ type OntologyChange struct {
 
 func (x *OntologyChange) Reset() {
 	*x = OntologyChange{}
-	mi := &file_loomcycle_proto_msgTypes[133]
+	mi := &file_loomcycle_proto_msgTypes[134]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11329,7 +11404,7 @@ func (x *OntologyChange) String() string {
 func (*OntologyChange) ProtoMessage() {}
 
 func (x *OntologyChange) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[133]
+	mi := &file_loomcycle_proto_msgTypes[134]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11342,7 +11417,7 @@ func (x *OntologyChange) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OntologyChange.ProtoReflect.Descriptor instead.
 func (*OntologyChange) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{133}
+	return file_loomcycle_proto_rawDescGZIP(), []int{134}
 }
 
 func (x *OntologyChange) GetOp() string {
@@ -11419,7 +11494,7 @@ type PlanOntologyRequest struct {
 
 func (x *PlanOntologyRequest) Reset() {
 	*x = PlanOntologyRequest{}
-	mi := &file_loomcycle_proto_msgTypes[134]
+	mi := &file_loomcycle_proto_msgTypes[135]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11431,7 +11506,7 @@ func (x *PlanOntologyRequest) String() string {
 func (*PlanOntologyRequest) ProtoMessage() {}
 
 func (x *PlanOntologyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[134]
+	mi := &file_loomcycle_proto_msgTypes[135]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11444,7 +11519,7 @@ func (x *PlanOntologyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlanOntologyRequest.ProtoReflect.Descriptor instead.
 func (*PlanOntologyRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{134}
+	return file_loomcycle_proto_rawDescGZIP(), []int{135}
 }
 
 func (x *PlanOntologyRequest) GetChanges() []*OntologyChange {
@@ -11483,7 +11558,7 @@ type OntologyPlanEntry struct {
 
 func (x *OntologyPlanEntry) Reset() {
 	*x = OntologyPlanEntry{}
-	mi := &file_loomcycle_proto_msgTypes[135]
+	mi := &file_loomcycle_proto_msgTypes[136]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11495,7 +11570,7 @@ func (x *OntologyPlanEntry) String() string {
 func (*OntologyPlanEntry) ProtoMessage() {}
 
 func (x *OntologyPlanEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[135]
+	mi := &file_loomcycle_proto_msgTypes[136]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11508,7 +11583,7 @@ func (x *OntologyPlanEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OntologyPlanEntry.ProtoReflect.Descriptor instead.
 func (*OntologyPlanEntry) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{135}
+	return file_loomcycle_proto_rawDescGZIP(), []int{136}
 }
 
 func (x *OntologyPlanEntry) GetChunkId() string {
@@ -11558,7 +11633,7 @@ type OntologyPlanCount struct {
 
 func (x *OntologyPlanCount) Reset() {
 	*x = OntologyPlanCount{}
-	mi := &file_loomcycle_proto_msgTypes[136]
+	mi := &file_loomcycle_proto_msgTypes[137]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11570,7 +11645,7 @@ func (x *OntologyPlanCount) String() string {
 func (*OntologyPlanCount) ProtoMessage() {}
 
 func (x *OntologyPlanCount) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[136]
+	mi := &file_loomcycle_proto_msgTypes[137]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11583,7 +11658,7 @@ func (x *OntologyPlanCount) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OntologyPlanCount.ProtoReflect.Descriptor instead.
 func (*OntologyPlanCount) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{136}
+	return file_loomcycle_proto_rawDescGZIP(), []int{137}
 }
 
 func (x *OntologyPlanCount) GetN() int32 {
@@ -11654,7 +11729,7 @@ type OntologyPlannedChange struct {
 
 func (x *OntologyPlannedChange) Reset() {
 	*x = OntologyPlannedChange{}
-	mi := &file_loomcycle_proto_msgTypes[137]
+	mi := &file_loomcycle_proto_msgTypes[138]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11666,7 +11741,7 @@ func (x *OntologyPlannedChange) String() string {
 func (*OntologyPlannedChange) ProtoMessage() {}
 
 func (x *OntologyPlannedChange) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[137]
+	mi := &file_loomcycle_proto_msgTypes[138]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11679,7 +11754,7 @@ func (x *OntologyPlannedChange) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OntologyPlannedChange.ProtoReflect.Descriptor instead.
 func (*OntologyPlannedChange) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{137}
+	return file_loomcycle_proto_rawDescGZIP(), []int{138}
 }
 
 func (x *OntologyPlannedChange) GetOp() string {
@@ -11763,7 +11838,7 @@ type ApplyOntologyRollbackRequest struct {
 
 func (x *ApplyOntologyRollbackRequest) Reset() {
 	*x = ApplyOntologyRollbackRequest{}
-	mi := &file_loomcycle_proto_msgTypes[138]
+	mi := &file_loomcycle_proto_msgTypes[139]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11775,7 +11850,7 @@ func (x *ApplyOntologyRollbackRequest) String() string {
 func (*ApplyOntologyRollbackRequest) ProtoMessage() {}
 
 func (x *ApplyOntologyRollbackRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[138]
+	mi := &file_loomcycle_proto_msgTypes[139]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11788,7 +11863,7 @@ func (x *ApplyOntologyRollbackRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApplyOntologyRollbackRequest.ProtoReflect.Descriptor instead.
 func (*ApplyOntologyRollbackRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{138}
+	return file_loomcycle_proto_rawDescGZIP(), []int{139}
 }
 
 func (x *ApplyOntologyRollbackRequest) GetTenant() string {
@@ -11833,7 +11908,7 @@ type OntologyRollbackStep struct {
 
 func (x *OntologyRollbackStep) Reset() {
 	*x = OntologyRollbackStep{}
-	mi := &file_loomcycle_proto_msgTypes[139]
+	mi := &file_loomcycle_proto_msgTypes[140]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11845,7 +11920,7 @@ func (x *OntologyRollbackStep) String() string {
 func (*OntologyRollbackStep) ProtoMessage() {}
 
 func (x *OntologyRollbackStep) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[139]
+	mi := &file_loomcycle_proto_msgTypes[140]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11858,7 +11933,7 @@ func (x *OntologyRollbackStep) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OntologyRollbackStep.ProtoReflect.Descriptor instead.
 func (*OntologyRollbackStep) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{139}
+	return file_loomcycle_proto_rawDescGZIP(), []int{140}
 }
 
 func (x *OntologyRollbackStep) GetOp() string {
@@ -11913,7 +11988,7 @@ type OntologyRollbackReport struct {
 
 func (x *OntologyRollbackReport) Reset() {
 	*x = OntologyRollbackReport{}
-	mi := &file_loomcycle_proto_msgTypes[140]
+	mi := &file_loomcycle_proto_msgTypes[141]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -11925,7 +12000,7 @@ func (x *OntologyRollbackReport) String() string {
 func (*OntologyRollbackReport) ProtoMessage() {}
 
 func (x *OntologyRollbackReport) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[140]
+	mi := &file_loomcycle_proto_msgTypes[141]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -11938,7 +12013,7 @@ func (x *OntologyRollbackReport) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OntologyRollbackReport.ProtoReflect.Descriptor instead.
 func (*OntologyRollbackReport) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{140}
+	return file_loomcycle_proto_rawDescGZIP(), []int{141}
 }
 
 func (x *OntologyRollbackReport) GetRelease() int64 {
@@ -12023,7 +12098,7 @@ type ApplyOntologyRollbackResponse struct {
 
 func (x *ApplyOntologyRollbackResponse) Reset() {
 	*x = ApplyOntologyRollbackResponse{}
-	mi := &file_loomcycle_proto_msgTypes[141]
+	mi := &file_loomcycle_proto_msgTypes[142]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12035,7 +12110,7 @@ func (x *ApplyOntologyRollbackResponse) String() string {
 func (*ApplyOntologyRollbackResponse) ProtoMessage() {}
 
 func (x *ApplyOntologyRollbackResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[141]
+	mi := &file_loomcycle_proto_msgTypes[142]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12048,7 +12123,7 @@ func (x *ApplyOntologyRollbackResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApplyOntologyRollbackResponse.ProtoReflect.Descriptor instead.
 func (*ApplyOntologyRollbackResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{141}
+	return file_loomcycle_proto_rawDescGZIP(), []int{142}
 }
 
 func (x *ApplyOntologyRollbackResponse) GetTenant() string {
@@ -12091,7 +12166,7 @@ type AcceptOntologyChangeRequest struct {
 
 func (x *AcceptOntologyChangeRequest) Reset() {
 	*x = AcceptOntologyChangeRequest{}
-	mi := &file_loomcycle_proto_msgTypes[142]
+	mi := &file_loomcycle_proto_msgTypes[143]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12103,7 +12178,7 @@ func (x *AcceptOntologyChangeRequest) String() string {
 func (*AcceptOntologyChangeRequest) ProtoMessage() {}
 
 func (x *AcceptOntologyChangeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[142]
+	mi := &file_loomcycle_proto_msgTypes[143]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12116,7 +12191,7 @@ func (x *AcceptOntologyChangeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AcceptOntologyChangeRequest.ProtoReflect.Descriptor instead.
 func (*AcceptOntologyChangeRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{142}
+	return file_loomcycle_proto_rawDescGZIP(), []int{143}
 }
 
 func (x *AcceptOntologyChangeRequest) GetTenant() string {
@@ -12179,7 +12254,7 @@ type OntologyChangeAccepted struct {
 
 func (x *OntologyChangeAccepted) Reset() {
 	*x = OntologyChangeAccepted{}
-	mi := &file_loomcycle_proto_msgTypes[143]
+	mi := &file_loomcycle_proto_msgTypes[144]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12191,7 +12266,7 @@ func (x *OntologyChangeAccepted) String() string {
 func (*OntologyChangeAccepted) ProtoMessage() {}
 
 func (x *OntologyChangeAccepted) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[143]
+	mi := &file_loomcycle_proto_msgTypes[144]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12204,7 +12279,7 @@ func (x *OntologyChangeAccepted) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OntologyChangeAccepted.ProtoReflect.Descriptor instead.
 func (*OntologyChangeAccepted) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{143}
+	return file_loomcycle_proto_rawDescGZIP(), []int{144}
 }
 
 func (x *OntologyChangeAccepted) GetProposal() string {
@@ -12303,7 +12378,7 @@ type AcceptOntologyChangeResponse struct {
 
 func (x *AcceptOntologyChangeResponse) Reset() {
 	*x = AcceptOntologyChangeResponse{}
-	mi := &file_loomcycle_proto_msgTypes[144]
+	mi := &file_loomcycle_proto_msgTypes[145]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12315,7 +12390,7 @@ func (x *AcceptOntologyChangeResponse) String() string {
 func (*AcceptOntologyChangeResponse) ProtoMessage() {}
 
 func (x *AcceptOntologyChangeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[144]
+	mi := &file_loomcycle_proto_msgTypes[145]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12328,7 +12403,7 @@ func (x *AcceptOntologyChangeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AcceptOntologyChangeResponse.ProtoReflect.Descriptor instead.
 func (*AcceptOntologyChangeResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{144}
+	return file_loomcycle_proto_rawDescGZIP(), []int{145}
 }
 
 func (x *AcceptOntologyChangeResponse) GetTenant() string {
@@ -12374,7 +12449,7 @@ type MoveOntologySchemeRequest struct {
 
 func (x *MoveOntologySchemeRequest) Reset() {
 	*x = MoveOntologySchemeRequest{}
-	mi := &file_loomcycle_proto_msgTypes[145]
+	mi := &file_loomcycle_proto_msgTypes[146]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12386,7 +12461,7 @@ func (x *MoveOntologySchemeRequest) String() string {
 func (*MoveOntologySchemeRequest) ProtoMessage() {}
 
 func (x *MoveOntologySchemeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[145]
+	mi := &file_loomcycle_proto_msgTypes[146]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12399,7 +12474,7 @@ func (x *MoveOntologySchemeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MoveOntologySchemeRequest.ProtoReflect.Descriptor instead.
 func (*MoveOntologySchemeRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{145}
+	return file_loomcycle_proto_rawDescGZIP(), []int{146}
 }
 
 func (x *MoveOntologySchemeRequest) GetTenant() string {
@@ -12465,7 +12540,7 @@ type OntologySchemeMoveReport struct {
 
 func (x *OntologySchemeMoveReport) Reset() {
 	*x = OntologySchemeMoveReport{}
-	mi := &file_loomcycle_proto_msgTypes[146]
+	mi := &file_loomcycle_proto_msgTypes[147]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12477,7 +12552,7 @@ func (x *OntologySchemeMoveReport) String() string {
 func (*OntologySchemeMoveReport) ProtoMessage() {}
 
 func (x *OntologySchemeMoveReport) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[146]
+	mi := &file_loomcycle_proto_msgTypes[147]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12490,7 +12565,7 @@ func (x *OntologySchemeMoveReport) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OntologySchemeMoveReport.ProtoReflect.Descriptor instead.
 func (*OntologySchemeMoveReport) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{146}
+	return file_loomcycle_proto_rawDescGZIP(), []int{147}
 }
 
 func (x *OntologySchemeMoveReport) GetScheme() *OntologyPlanEntry {
@@ -12587,7 +12662,7 @@ type MoveOntologySchemeResponse struct {
 
 func (x *MoveOntologySchemeResponse) Reset() {
 	*x = MoveOntologySchemeResponse{}
-	mi := &file_loomcycle_proto_msgTypes[147]
+	mi := &file_loomcycle_proto_msgTypes[148]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12599,7 +12674,7 @@ func (x *MoveOntologySchemeResponse) String() string {
 func (*MoveOntologySchemeResponse) ProtoMessage() {}
 
 func (x *MoveOntologySchemeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[147]
+	mi := &file_loomcycle_proto_msgTypes[148]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12612,7 +12687,7 @@ func (x *MoveOntologySchemeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MoveOntologySchemeResponse.ProtoReflect.Descriptor instead.
 func (*MoveOntologySchemeResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{147}
+	return file_loomcycle_proto_rawDescGZIP(), []int{148}
 }
 
 func (x *MoveOntologySchemeResponse) GetTenant() string {
@@ -12650,7 +12725,7 @@ type CreateOntologySchemeDocumentRequest struct {
 
 func (x *CreateOntologySchemeDocumentRequest) Reset() {
 	*x = CreateOntologySchemeDocumentRequest{}
-	mi := &file_loomcycle_proto_msgTypes[148]
+	mi := &file_loomcycle_proto_msgTypes[149]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12662,7 +12737,7 @@ func (x *CreateOntologySchemeDocumentRequest) String() string {
 func (*CreateOntologySchemeDocumentRequest) ProtoMessage() {}
 
 func (x *CreateOntologySchemeDocumentRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[148]
+	mi := &file_loomcycle_proto_msgTypes[149]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12675,7 +12750,7 @@ func (x *CreateOntologySchemeDocumentRequest) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use CreateOntologySchemeDocumentRequest.ProtoReflect.Descriptor instead.
 func (*CreateOntologySchemeDocumentRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{148}
+	return file_loomcycle_proto_rawDescGZIP(), []int{149}
 }
 
 func (x *CreateOntologySchemeDocumentRequest) GetTenant() string {
@@ -12729,7 +12804,7 @@ type CreateOntologySchemeDocumentResponse struct {
 
 func (x *CreateOntologySchemeDocumentResponse) Reset() {
 	*x = CreateOntologySchemeDocumentResponse{}
-	mi := &file_loomcycle_proto_msgTypes[149]
+	mi := &file_loomcycle_proto_msgTypes[150]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12741,7 +12816,7 @@ func (x *CreateOntologySchemeDocumentResponse) String() string {
 func (*CreateOntologySchemeDocumentResponse) ProtoMessage() {}
 
 func (x *CreateOntologySchemeDocumentResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[149]
+	mi := &file_loomcycle_proto_msgTypes[150]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12754,7 +12829,7 @@ func (x *CreateOntologySchemeDocumentResponse) ProtoReflect() protoreflect.Messa
 
 // Deprecated: Use CreateOntologySchemeDocumentResponse.ProtoReflect.Descriptor instead.
 func (*CreateOntologySchemeDocumentResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{149}
+	return file_loomcycle_proto_rawDescGZIP(), []int{150}
 }
 
 func (x *CreateOntologySchemeDocumentResponse) GetTenant() string {
@@ -12814,7 +12889,7 @@ type OntologySchemeTreeRequest struct {
 
 func (x *OntologySchemeTreeRequest) Reset() {
 	*x = OntologySchemeTreeRequest{}
-	mi := &file_loomcycle_proto_msgTypes[150]
+	mi := &file_loomcycle_proto_msgTypes[151]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12826,7 +12901,7 @@ func (x *OntologySchemeTreeRequest) String() string {
 func (*OntologySchemeTreeRequest) ProtoMessage() {}
 
 func (x *OntologySchemeTreeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[150]
+	mi := &file_loomcycle_proto_msgTypes[151]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12839,7 +12914,7 @@ func (x *OntologySchemeTreeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OntologySchemeTreeRequest.ProtoReflect.Descriptor instead.
 func (*OntologySchemeTreeRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{150}
+	return file_loomcycle_proto_rawDescGZIP(), []int{151}
 }
 
 func (x *OntologySchemeTreeRequest) GetTenant() string {
@@ -12903,7 +12978,7 @@ type OntologySchemeTreeScheme struct {
 
 func (x *OntologySchemeTreeScheme) Reset() {
 	*x = OntologySchemeTreeScheme{}
-	mi := &file_loomcycle_proto_msgTypes[151]
+	mi := &file_loomcycle_proto_msgTypes[152]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -12915,7 +12990,7 @@ func (x *OntologySchemeTreeScheme) String() string {
 func (*OntologySchemeTreeScheme) ProtoMessage() {}
 
 func (x *OntologySchemeTreeScheme) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[151]
+	mi := &file_loomcycle_proto_msgTypes[152]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -12928,7 +13003,7 @@ func (x *OntologySchemeTreeScheme) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OntologySchemeTreeScheme.ProtoReflect.Descriptor instead.
 func (*OntologySchemeTreeScheme) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{151}
+	return file_loomcycle_proto_rawDescGZIP(), []int{152}
 }
 
 func (x *OntologySchemeTreeScheme) GetName() string {
@@ -12998,7 +13073,7 @@ type OntologySchemeTreeNode struct {
 
 func (x *OntologySchemeTreeNode) Reset() {
 	*x = OntologySchemeTreeNode{}
-	mi := &file_loomcycle_proto_msgTypes[152]
+	mi := &file_loomcycle_proto_msgTypes[153]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13010,7 +13085,7 @@ func (x *OntologySchemeTreeNode) String() string {
 func (*OntologySchemeTreeNode) ProtoMessage() {}
 
 func (x *OntologySchemeTreeNode) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[152]
+	mi := &file_loomcycle_proto_msgTypes[153]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13023,7 +13098,7 @@ func (x *OntologySchemeTreeNode) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OntologySchemeTreeNode.ProtoReflect.Descriptor instead.
 func (*OntologySchemeTreeNode) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{152}
+	return file_loomcycle_proto_rawDescGZIP(), []int{153}
 }
 
 func (x *OntologySchemeTreeNode) GetChunkId() string {
@@ -13089,7 +13164,7 @@ type OntologySchemeTreePlacement struct {
 
 func (x *OntologySchemeTreePlacement) Reset() {
 	*x = OntologySchemeTreePlacement{}
-	mi := &file_loomcycle_proto_msgTypes[153]
+	mi := &file_loomcycle_proto_msgTypes[154]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13101,7 +13176,7 @@ func (x *OntologySchemeTreePlacement) String() string {
 func (*OntologySchemeTreePlacement) ProtoMessage() {}
 
 func (x *OntologySchemeTreePlacement) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[153]
+	mi := &file_loomcycle_proto_msgTypes[154]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13114,7 +13189,7 @@ func (x *OntologySchemeTreePlacement) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OntologySchemeTreePlacement.ProtoReflect.Descriptor instead.
 func (*OntologySchemeTreePlacement) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{153}
+	return file_loomcycle_proto_rawDescGZIP(), []int{154}
 }
 
 func (x *OntologySchemeTreePlacement) GetStatus() string {
@@ -13157,7 +13232,7 @@ type OntologySchemeTreeDocument struct {
 
 func (x *OntologySchemeTreeDocument) Reset() {
 	*x = OntologySchemeTreeDocument{}
-	mi := &file_loomcycle_proto_msgTypes[154]
+	mi := &file_loomcycle_proto_msgTypes[155]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13169,7 +13244,7 @@ func (x *OntologySchemeTreeDocument) String() string {
 func (*OntologySchemeTreeDocument) ProtoMessage() {}
 
 func (x *OntologySchemeTreeDocument) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[154]
+	mi := &file_loomcycle_proto_msgTypes[155]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13182,7 +13257,7 @@ func (x *OntologySchemeTreeDocument) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OntologySchemeTreeDocument.ProtoReflect.Descriptor instead.
 func (*OntologySchemeTreeDocument) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{154}
+	return file_loomcycle_proto_rawDescGZIP(), []int{155}
 }
 
 func (x *OntologySchemeTreeDocument) GetDocumentId() string {
@@ -13253,7 +13328,7 @@ type OntologySchemeTreeResponse struct {
 
 func (x *OntologySchemeTreeResponse) Reset() {
 	*x = OntologySchemeTreeResponse{}
-	mi := &file_loomcycle_proto_msgTypes[155]
+	mi := &file_loomcycle_proto_msgTypes[156]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13265,7 +13340,7 @@ func (x *OntologySchemeTreeResponse) String() string {
 func (*OntologySchemeTreeResponse) ProtoMessage() {}
 
 func (x *OntologySchemeTreeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[155]
+	mi := &file_loomcycle_proto_msgTypes[156]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13278,7 +13353,7 @@ func (x *OntologySchemeTreeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OntologySchemeTreeResponse.ProtoReflect.Descriptor instead.
 func (*OntologySchemeTreeResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{155}
+	return file_loomcycle_proto_rawDescGZIP(), []int{156}
 }
 
 func (x *OntologySchemeTreeResponse) GetTenant() string {
@@ -13336,7 +13411,7 @@ type OntologyPlacementChange struct {
 
 func (x *OntologyPlacementChange) Reset() {
 	*x = OntologyPlacementChange{}
-	mi := &file_loomcycle_proto_msgTypes[156]
+	mi := &file_loomcycle_proto_msgTypes[157]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13348,7 +13423,7 @@ func (x *OntologyPlacementChange) String() string {
 func (*OntologyPlacementChange) ProtoMessage() {}
 
 func (x *OntologyPlacementChange) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[156]
+	mi := &file_loomcycle_proto_msgTypes[157]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13361,7 +13436,7 @@ func (x *OntologyPlacementChange) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OntologyPlacementChange.ProtoReflect.Descriptor instead.
 func (*OntologyPlacementChange) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{156}
+	return file_loomcycle_proto_rawDescGZIP(), []int{157}
 }
 
 func (x *OntologyPlacementChange) GetDocumentId() string {
@@ -13402,7 +13477,7 @@ type OntologyPlacementsRequest struct {
 
 func (x *OntologyPlacementsRequest) Reset() {
 	*x = OntologyPlacementsRequest{}
-	mi := &file_loomcycle_proto_msgTypes[157]
+	mi := &file_loomcycle_proto_msgTypes[158]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13414,7 +13489,7 @@ func (x *OntologyPlacementsRequest) String() string {
 func (*OntologyPlacementsRequest) ProtoMessage() {}
 
 func (x *OntologyPlacementsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[157]
+	mi := &file_loomcycle_proto_msgTypes[158]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13427,7 +13502,7 @@ func (x *OntologyPlacementsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OntologyPlacementsRequest.ProtoReflect.Descriptor instead.
 func (*OntologyPlacementsRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{157}
+	return file_loomcycle_proto_rawDescGZIP(), []int{158}
 }
 
 func (x *OntologyPlacementsRequest) GetTenant() string {
@@ -13486,7 +13561,7 @@ type OntologyPlacementOutcome struct {
 
 func (x *OntologyPlacementOutcome) Reset() {
 	*x = OntologyPlacementOutcome{}
-	mi := &file_loomcycle_proto_msgTypes[158]
+	mi := &file_loomcycle_proto_msgTypes[159]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13498,7 +13573,7 @@ func (x *OntologyPlacementOutcome) String() string {
 func (*OntologyPlacementOutcome) ProtoMessage() {}
 
 func (x *OntologyPlacementOutcome) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[158]
+	mi := &file_loomcycle_proto_msgTypes[159]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13511,7 +13586,7 @@ func (x *OntologyPlacementOutcome) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OntologyPlacementOutcome.ProtoReflect.Descriptor instead.
 func (*OntologyPlacementOutcome) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{158}
+	return file_loomcycle_proto_rawDescGZIP(), []int{159}
 }
 
 func (x *OntologyPlacementOutcome) GetIndex() int32 {
@@ -13600,7 +13675,7 @@ type OntologyPlacementsResponse struct {
 
 func (x *OntologyPlacementsResponse) Reset() {
 	*x = OntologyPlacementsResponse{}
-	mi := &file_loomcycle_proto_msgTypes[159]
+	mi := &file_loomcycle_proto_msgTypes[160]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13612,7 +13687,7 @@ func (x *OntologyPlacementsResponse) String() string {
 func (*OntologyPlacementsResponse) ProtoMessage() {}
 
 func (x *OntologyPlacementsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[159]
+	mi := &file_loomcycle_proto_msgTypes[160]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13625,7 +13700,7 @@ func (x *OntologyPlacementsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OntologyPlacementsResponse.ProtoReflect.Descriptor instead.
 func (*OntologyPlacementsResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{159}
+	return file_loomcycle_proto_rawDescGZIP(), []int{160}
 }
 
 func (x *OntologyPlacementsResponse) GetTenant() string {
@@ -13695,7 +13770,7 @@ type OntologyQuestionsRun struct {
 
 func (x *OntologyQuestionsRun) Reset() {
 	*x = OntologyQuestionsRun{}
-	mi := &file_loomcycle_proto_msgTypes[160]
+	mi := &file_loomcycle_proto_msgTypes[161]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13707,7 +13782,7 @@ func (x *OntologyQuestionsRun) String() string {
 func (*OntologyQuestionsRun) ProtoMessage() {}
 
 func (x *OntologyQuestionsRun) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[160]
+	mi := &file_loomcycle_proto_msgTypes[161]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13720,7 +13795,7 @@ func (x *OntologyQuestionsRun) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OntologyQuestionsRun.ProtoReflect.Descriptor instead.
 func (*OntologyQuestionsRun) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{160}
+	return file_loomcycle_proto_rawDescGZIP(), []int{161}
 }
 
 func (x *OntologyQuestionsRun) GetRan() int32 {
@@ -13825,7 +13900,7 @@ type OntologyQuestionResult struct {
 
 func (x *OntologyQuestionResult) Reset() {
 	*x = OntologyQuestionResult{}
-	mi := &file_loomcycle_proto_msgTypes[161]
+	mi := &file_loomcycle_proto_msgTypes[162]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13837,7 +13912,7 @@ func (x *OntologyQuestionResult) String() string {
 func (*OntologyQuestionResult) ProtoMessage() {}
 
 func (x *OntologyQuestionResult) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[161]
+	mi := &file_loomcycle_proto_msgTypes[162]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13850,7 +13925,7 @@ func (x *OntologyQuestionResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OntologyQuestionResult.ProtoReflect.Descriptor instead.
 func (*OntologyQuestionResult) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{161}
+	return file_loomcycle_proto_rawDescGZIP(), []int{162}
 }
 
 func (x *OntologyQuestionResult) GetChunkId() string {
@@ -13921,7 +13996,7 @@ type OntologyQuestionSource struct {
 
 func (x *OntologyQuestionSource) Reset() {
 	*x = OntologyQuestionSource{}
-	mi := &file_loomcycle_proto_msgTypes[162]
+	mi := &file_loomcycle_proto_msgTypes[163]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13933,7 +14008,7 @@ func (x *OntologyQuestionSource) String() string {
 func (*OntologyQuestionSource) ProtoMessage() {}
 
 func (x *OntologyQuestionSource) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[162]
+	mi := &file_loomcycle_proto_msgTypes[163]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13946,7 +14021,7 @@ func (x *OntologyQuestionSource) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OntologyQuestionSource.ProtoReflect.Descriptor instead.
 func (*OntologyQuestionSource) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{162}
+	return file_loomcycle_proto_rawDescGZIP(), []int{163}
 }
 
 func (x *OntologyQuestionSource) GetForm() string {
@@ -14011,7 +14086,7 @@ type OntologyQuestionsCompare struct {
 
 func (x *OntologyQuestionsCompare) Reset() {
 	*x = OntologyQuestionsCompare{}
-	mi := &file_loomcycle_proto_msgTypes[163]
+	mi := &file_loomcycle_proto_msgTypes[164]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14023,7 +14098,7 @@ func (x *OntologyQuestionsCompare) String() string {
 func (*OntologyQuestionsCompare) ProtoMessage() {}
 
 func (x *OntologyQuestionsCompare) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[163]
+	mi := &file_loomcycle_proto_msgTypes[164]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14036,7 +14111,7 @@ func (x *OntologyQuestionsCompare) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OntologyQuestionsCompare.ProtoReflect.Descriptor instead.
 func (*OntologyQuestionsCompare) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{163}
+	return file_loomcycle_proto_rawDescGZIP(), []int{164}
 }
 
 func (x *OntologyQuestionsCompare) GetBefore() *OntologyQuestionsRun {
@@ -14088,7 +14163,7 @@ type OntologyQuestionChange struct {
 
 func (x *OntologyQuestionChange) Reset() {
 	*x = OntologyQuestionChange{}
-	mi := &file_loomcycle_proto_msgTypes[164]
+	mi := &file_loomcycle_proto_msgTypes[165]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14100,7 +14175,7 @@ func (x *OntologyQuestionChange) String() string {
 func (*OntologyQuestionChange) ProtoMessage() {}
 
 func (x *OntologyQuestionChange) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[164]
+	mi := &file_loomcycle_proto_msgTypes[165]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14113,7 +14188,7 @@ func (x *OntologyQuestionChange) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OntologyQuestionChange.ProtoReflect.Descriptor instead.
 func (*OntologyQuestionChange) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{164}
+	return file_loomcycle_proto_rawDescGZIP(), []int{165}
 }
 
 func (x *OntologyQuestionChange) GetChunkId() string {
@@ -14170,7 +14245,7 @@ type OntologyRenameJobPlan struct {
 
 func (x *OntologyRenameJobPlan) Reset() {
 	*x = OntologyRenameJobPlan{}
-	mi := &file_loomcycle_proto_msgTypes[165]
+	mi := &file_loomcycle_proto_msgTypes[166]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14182,7 +14257,7 @@ func (x *OntologyRenameJobPlan) String() string {
 func (*OntologyRenameJobPlan) ProtoMessage() {}
 
 func (x *OntologyRenameJobPlan) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[165]
+	mi := &file_loomcycle_proto_msgTypes[166]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14195,7 +14270,7 @@ func (x *OntologyRenameJobPlan) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OntologyRenameJobPlan.ProtoReflect.Descriptor instead.
 func (*OntologyRenameJobPlan) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{165}
+	return file_loomcycle_proto_rawDescGZIP(), []int{166}
 }
 
 func (x *OntologyRenameJobPlan) GetSteps() []*OntologyRenameJobStep {
@@ -14287,7 +14362,7 @@ type OntologyTagMove struct {
 
 func (x *OntologyTagMove) Reset() {
 	*x = OntologyTagMove{}
-	mi := &file_loomcycle_proto_msgTypes[166]
+	mi := &file_loomcycle_proto_msgTypes[167]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14299,7 +14374,7 @@ func (x *OntologyTagMove) String() string {
 func (*OntologyTagMove) ProtoMessage() {}
 
 func (x *OntologyTagMove) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[166]
+	mi := &file_loomcycle_proto_msgTypes[167]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14312,7 +14387,7 @@ func (x *OntologyTagMove) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OntologyTagMove.ProtoReflect.Descriptor instead.
 func (*OntologyTagMove) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{166}
+	return file_loomcycle_proto_rawDescGZIP(), []int{167}
 }
 
 func (x *OntologyTagMove) GetFrom() string {
@@ -14342,7 +14417,7 @@ type OntologyRenameJobStep struct {
 
 func (x *OntologyRenameJobStep) Reset() {
 	*x = OntologyRenameJobStep{}
-	mi := &file_loomcycle_proto_msgTypes[167]
+	mi := &file_loomcycle_proto_msgTypes[168]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14354,7 +14429,7 @@ func (x *OntologyRenameJobStep) String() string {
 func (*OntologyRenameJobStep) ProtoMessage() {}
 
 func (x *OntologyRenameJobStep) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[167]
+	mi := &file_loomcycle_proto_msgTypes[168]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14367,7 +14442,7 @@ func (x *OntologyRenameJobStep) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OntologyRenameJobStep.ProtoReflect.Descriptor instead.
 func (*OntologyRenameJobStep) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{167}
+	return file_loomcycle_proto_rawDescGZIP(), []int{168}
 }
 
 func (x *OntologyRenameJobStep) GetName() string {
@@ -14406,7 +14481,7 @@ type OntologyRenameCollision struct {
 
 func (x *OntologyRenameCollision) Reset() {
 	*x = OntologyRenameCollision{}
-	mi := &file_loomcycle_proto_msgTypes[168]
+	mi := &file_loomcycle_proto_msgTypes[169]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14418,7 +14493,7 @@ func (x *OntologyRenameCollision) String() string {
 func (*OntologyRenameCollision) ProtoMessage() {}
 
 func (x *OntologyRenameCollision) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[168]
+	mi := &file_loomcycle_proto_msgTypes[169]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14431,7 +14506,7 @@ func (x *OntologyRenameCollision) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OntologyRenameCollision.ProtoReflect.Descriptor instead.
 func (*OntologyRenameCollision) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{168}
+	return file_loomcycle_proto_rawDescGZIP(), []int{169}
 }
 
 func (x *OntologyRenameCollision) GetColumn() string {
@@ -14508,7 +14583,7 @@ type OntologyJobStatus struct {
 
 func (x *OntologyJobStatus) Reset() {
 	*x = OntologyJobStatus{}
-	mi := &file_loomcycle_proto_msgTypes[169]
+	mi := &file_loomcycle_proto_msgTypes[170]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14520,7 +14595,7 @@ func (x *OntologyJobStatus) String() string {
 func (*OntologyJobStatus) ProtoMessage() {}
 
 func (x *OntologyJobStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[169]
+	mi := &file_loomcycle_proto_msgTypes[170]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14533,7 +14608,7 @@ func (x *OntologyJobStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OntologyJobStatus.ProtoReflect.Descriptor instead.
 func (*OntologyJobStatus) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{169}
+	return file_loomcycle_proto_rawDescGZIP(), []int{170}
 }
 
 func (x *OntologyJobStatus) GetId() string {
@@ -14666,7 +14741,7 @@ type GetOntologyJobRequest struct {
 
 func (x *GetOntologyJobRequest) Reset() {
 	*x = GetOntologyJobRequest{}
-	mi := &file_loomcycle_proto_msgTypes[170]
+	mi := &file_loomcycle_proto_msgTypes[171]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14678,7 +14753,7 @@ func (x *GetOntologyJobRequest) String() string {
 func (*GetOntologyJobRequest) ProtoMessage() {}
 
 func (x *GetOntologyJobRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[170]
+	mi := &file_loomcycle_proto_msgTypes[171]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14691,7 +14766,7 @@ func (x *GetOntologyJobRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetOntologyJobRequest.ProtoReflect.Descriptor instead.
 func (*GetOntologyJobRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{170}
+	return file_loomcycle_proto_rawDescGZIP(), []int{171}
 }
 
 func (x *GetOntologyJobRequest) GetTenant() string {
@@ -14716,7 +14791,7 @@ type ResumeOntologyJobRequest struct {
 
 func (x *ResumeOntologyJobRequest) Reset() {
 	*x = ResumeOntologyJobRequest{}
-	mi := &file_loomcycle_proto_msgTypes[171]
+	mi := &file_loomcycle_proto_msgTypes[172]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14728,7 +14803,7 @@ func (x *ResumeOntologyJobRequest) String() string {
 func (*ResumeOntologyJobRequest) ProtoMessage() {}
 
 func (x *ResumeOntologyJobRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[171]
+	mi := &file_loomcycle_proto_msgTypes[172]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14741,7 +14816,7 @@ func (x *ResumeOntologyJobRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResumeOntologyJobRequest.ProtoReflect.Descriptor instead.
 func (*ResumeOntologyJobRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{171}
+	return file_loomcycle_proto_rawDescGZIP(), []int{172}
 }
 
 func (x *ResumeOntologyJobRequest) GetTenant() string {
@@ -14769,7 +14844,7 @@ type OntologyJobResponse struct {
 
 func (x *OntologyJobResponse) Reset() {
 	*x = OntologyJobResponse{}
-	mi := &file_loomcycle_proto_msgTypes[172]
+	mi := &file_loomcycle_proto_msgTypes[173]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14781,7 +14856,7 @@ func (x *OntologyJobResponse) String() string {
 func (*OntologyJobResponse) ProtoMessage() {}
 
 func (x *OntologyJobResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[172]
+	mi := &file_loomcycle_proto_msgTypes[173]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14794,7 +14869,7 @@ func (x *OntologyJobResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OntologyJobResponse.ProtoReflect.Descriptor instead.
 func (*OntologyJobResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{172}
+	return file_loomcycle_proto_rawDescGZIP(), []int{173}
 }
 
 func (x *OntologyJobResponse) GetTenant() string {
@@ -14840,7 +14915,7 @@ type PlanOntologyResponse struct {
 
 func (x *PlanOntologyResponse) Reset() {
 	*x = PlanOntologyResponse{}
-	mi := &file_loomcycle_proto_msgTypes[173]
+	mi := &file_loomcycle_proto_msgTypes[174]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14852,7 +14927,7 @@ func (x *PlanOntologyResponse) String() string {
 func (*PlanOntologyResponse) ProtoMessage() {}
 
 func (x *PlanOntologyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[173]
+	mi := &file_loomcycle_proto_msgTypes[174]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14865,7 +14940,7 @@ func (x *PlanOntologyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PlanOntologyResponse.ProtoReflect.Descriptor instead.
 func (*PlanOntologyResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{173}
+	return file_loomcycle_proto_rawDescGZIP(), []int{174}
 }
 
 func (x *PlanOntologyResponse) GetTenant() string {
@@ -14963,7 +15038,7 @@ type OntologyRelease struct {
 
 func (x *OntologyRelease) Reset() {
 	*x = OntologyRelease{}
-	mi := &file_loomcycle_proto_msgTypes[174]
+	mi := &file_loomcycle_proto_msgTypes[175]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14975,7 +15050,7 @@ func (x *OntologyRelease) String() string {
 func (*OntologyRelease) ProtoMessage() {}
 
 func (x *OntologyRelease) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[174]
+	mi := &file_loomcycle_proto_msgTypes[175]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14988,7 +15063,7 @@ func (x *OntologyRelease) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OntologyRelease.ProtoReflect.Descriptor instead.
 func (*OntologyRelease) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{174}
+	return file_loomcycle_proto_rawDescGZIP(), []int{175}
 }
 
 func (x *OntologyRelease) GetSeq() int64 {
@@ -15058,7 +15133,7 @@ type ListOntologyReleasesRequest struct {
 
 func (x *ListOntologyReleasesRequest) Reset() {
 	*x = ListOntologyReleasesRequest{}
-	mi := &file_loomcycle_proto_msgTypes[175]
+	mi := &file_loomcycle_proto_msgTypes[176]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15070,7 +15145,7 @@ func (x *ListOntologyReleasesRequest) String() string {
 func (*ListOntologyReleasesRequest) ProtoMessage() {}
 
 func (x *ListOntologyReleasesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[175]
+	mi := &file_loomcycle_proto_msgTypes[176]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15083,7 +15158,7 @@ func (x *ListOntologyReleasesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListOntologyReleasesRequest.ProtoReflect.Descriptor instead.
 func (*ListOntologyReleasesRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{175}
+	return file_loomcycle_proto_rawDescGZIP(), []int{176}
 }
 
 func (x *ListOntologyReleasesRequest) GetTenant() string {
@@ -15104,7 +15179,7 @@ type ListOntologyReleasesResponse struct {
 
 func (x *ListOntologyReleasesResponse) Reset() {
 	*x = ListOntologyReleasesResponse{}
-	mi := &file_loomcycle_proto_msgTypes[176]
+	mi := &file_loomcycle_proto_msgTypes[177]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15116,7 +15191,7 @@ func (x *ListOntologyReleasesResponse) String() string {
 func (*ListOntologyReleasesResponse) ProtoMessage() {}
 
 func (x *ListOntologyReleasesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[176]
+	mi := &file_loomcycle_proto_msgTypes[177]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15129,7 +15204,7 @@ func (x *ListOntologyReleasesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListOntologyReleasesResponse.ProtoReflect.Descriptor instead.
 func (*ListOntologyReleasesResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{176}
+	return file_loomcycle_proto_rawDescGZIP(), []int{177}
 }
 
 func (x *ListOntologyReleasesResponse) GetTenant() string {
@@ -15161,7 +15236,7 @@ type DiffOntologyReleasesRequest struct {
 
 func (x *DiffOntologyReleasesRequest) Reset() {
 	*x = DiffOntologyReleasesRequest{}
-	mi := &file_loomcycle_proto_msgTypes[177]
+	mi := &file_loomcycle_proto_msgTypes[178]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15173,7 +15248,7 @@ func (x *DiffOntologyReleasesRequest) String() string {
 func (*DiffOntologyReleasesRequest) ProtoMessage() {}
 
 func (x *DiffOntologyReleasesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[177]
+	mi := &file_loomcycle_proto_msgTypes[178]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15186,7 +15261,7 @@ func (x *DiffOntologyReleasesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DiffOntologyReleasesRequest.ProtoReflect.Descriptor instead.
 func (*DiffOntologyReleasesRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{177}
+	return file_loomcycle_proto_rawDescGZIP(), []int{178}
 }
 
 func (x *DiffOntologyReleasesRequest) GetTenant() string {
@@ -15225,7 +15300,7 @@ type OntologyDiffSide struct {
 
 func (x *OntologyDiffSide) Reset() {
 	*x = OntologyDiffSide{}
-	mi := &file_loomcycle_proto_msgTypes[178]
+	mi := &file_loomcycle_proto_msgTypes[179]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15237,7 +15312,7 @@ func (x *OntologyDiffSide) String() string {
 func (*OntologyDiffSide) ProtoMessage() {}
 
 func (x *OntologyDiffSide) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[178]
+	mi := &file_loomcycle_proto_msgTypes[179]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15250,7 +15325,7 @@ func (x *OntologyDiffSide) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OntologyDiffSide.ProtoReflect.Descriptor instead.
 func (*OntologyDiffSide) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{178}
+	return file_loomcycle_proto_rawDescGZIP(), []int{179}
 }
 
 func (x *OntologyDiffSide) GetSeq() int64 {
@@ -15300,7 +15375,7 @@ type OntologyEntryState struct {
 
 func (x *OntologyEntryState) Reset() {
 	*x = OntologyEntryState{}
-	mi := &file_loomcycle_proto_msgTypes[179]
+	mi := &file_loomcycle_proto_msgTypes[180]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15312,7 +15387,7 @@ func (x *OntologyEntryState) String() string {
 func (*OntologyEntryState) ProtoMessage() {}
 
 func (x *OntologyEntryState) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[179]
+	mi := &file_loomcycle_proto_msgTypes[180]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15325,7 +15400,7 @@ func (x *OntologyEntryState) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OntologyEntryState.ProtoReflect.Descriptor instead.
 func (*OntologyEntryState) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{179}
+	return file_loomcycle_proto_rawDescGZIP(), []int{180}
 }
 
 func (x *OntologyEntryState) GetName() string {
@@ -15392,7 +15467,7 @@ type OntologyEntryDiff struct {
 
 func (x *OntologyEntryDiff) Reset() {
 	*x = OntologyEntryDiff{}
-	mi := &file_loomcycle_proto_msgTypes[180]
+	mi := &file_loomcycle_proto_msgTypes[181]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15404,7 +15479,7 @@ func (x *OntologyEntryDiff) String() string {
 func (*OntologyEntryDiff) ProtoMessage() {}
 
 func (x *OntologyEntryDiff) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[180]
+	mi := &file_loomcycle_proto_msgTypes[181]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15417,7 +15492,7 @@ func (x *OntologyEntryDiff) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OntologyEntryDiff.ProtoReflect.Descriptor instead.
 func (*OntologyEntryDiff) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{180}
+	return file_loomcycle_proto_rawDescGZIP(), []int{181}
 }
 
 func (x *OntologyEntryDiff) GetChunkId() string {
@@ -15477,7 +15552,7 @@ type DiffOntologyReleasesResponse struct {
 
 func (x *DiffOntologyReleasesResponse) Reset() {
 	*x = DiffOntologyReleasesResponse{}
-	mi := &file_loomcycle_proto_msgTypes[181]
+	mi := &file_loomcycle_proto_msgTypes[182]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15489,7 +15564,7 @@ func (x *DiffOntologyReleasesResponse) String() string {
 func (*DiffOntologyReleasesResponse) ProtoMessage() {}
 
 func (x *DiffOntologyReleasesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[181]
+	mi := &file_loomcycle_proto_msgTypes[182]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15502,7 +15577,7 @@ func (x *DiffOntologyReleasesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DiffOntologyReleasesResponse.ProtoReflect.Descriptor instead.
 func (*DiffOntologyReleasesResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{181}
+	return file_loomcycle_proto_rawDescGZIP(), []int{182}
 }
 
 func (x *DiffOntologyReleasesResponse) GetTenant() string {
@@ -15588,7 +15663,7 @@ type ReviewQueueFilter struct {
 
 func (x *ReviewQueueFilter) Reset() {
 	*x = ReviewQueueFilter{}
-	mi := &file_loomcycle_proto_msgTypes[182]
+	mi := &file_loomcycle_proto_msgTypes[183]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15600,7 +15675,7 @@ func (x *ReviewQueueFilter) String() string {
 func (*ReviewQueueFilter) ProtoMessage() {}
 
 func (x *ReviewQueueFilter) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[182]
+	mi := &file_loomcycle_proto_msgTypes[183]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15613,7 +15688,7 @@ func (x *ReviewQueueFilter) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReviewQueueFilter.ProtoReflect.Descriptor instead.
 func (*ReviewQueueFilter) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{182}
+	return file_loomcycle_proto_rawDescGZIP(), []int{183}
 }
 
 func (x *ReviewQueueFilter) GetStatus() string {
@@ -15792,7 +15867,7 @@ type ListReviewQueueRequest struct {
 
 func (x *ListReviewQueueRequest) Reset() {
 	*x = ListReviewQueueRequest{}
-	mi := &file_loomcycle_proto_msgTypes[183]
+	mi := &file_loomcycle_proto_msgTypes[184]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15804,7 +15879,7 @@ func (x *ListReviewQueueRequest) String() string {
 func (*ListReviewQueueRequest) ProtoMessage() {}
 
 func (x *ListReviewQueueRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[183]
+	mi := &file_loomcycle_proto_msgTypes[184]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15817,7 +15892,7 @@ func (x *ListReviewQueueRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListReviewQueueRequest.ProtoReflect.Descriptor instead.
 func (*ListReviewQueueRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{183}
+	return file_loomcycle_proto_rawDescGZIP(), []int{184}
 }
 
 func (x *ListReviewQueueRequest) GetTenant() string {
@@ -15896,7 +15971,7 @@ type ReviewQueueGroup struct {
 
 func (x *ReviewQueueGroup) Reset() {
 	*x = ReviewQueueGroup{}
-	mi := &file_loomcycle_proto_msgTypes[184]
+	mi := &file_loomcycle_proto_msgTypes[185]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15908,7 +15983,7 @@ func (x *ReviewQueueGroup) String() string {
 func (*ReviewQueueGroup) ProtoMessage() {}
 
 func (x *ReviewQueueGroup) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[184]
+	mi := &file_loomcycle_proto_msgTypes[185]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15921,7 +15996,7 @@ func (x *ReviewQueueGroup) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReviewQueueGroup.ProtoReflect.Descriptor instead.
 func (*ReviewQueueGroup) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{184}
+	return file_loomcycle_proto_rawDescGZIP(), []int{185}
 }
 
 func (x *ReviewQueueGroup) GetKind() string {
@@ -15982,7 +16057,7 @@ type ListReviewQueueResponse struct {
 
 func (x *ListReviewQueueResponse) Reset() {
 	*x = ListReviewQueueResponse{}
-	mi := &file_loomcycle_proto_msgTypes[185]
+	mi := &file_loomcycle_proto_msgTypes[186]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15994,7 +16069,7 @@ func (x *ListReviewQueueResponse) String() string {
 func (*ListReviewQueueResponse) ProtoMessage() {}
 
 func (x *ListReviewQueueResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[185]
+	mi := &file_loomcycle_proto_msgTypes[186]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16007,7 +16082,7 @@ func (x *ListReviewQueueResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListReviewQueueResponse.ProtoReflect.Descriptor instead.
 func (*ListReviewQueueResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{185}
+	return file_loomcycle_proto_rawDescGZIP(), []int{186}
 }
 
 func (x *ListReviewQueueResponse) GetTenant() string {
@@ -16087,7 +16162,7 @@ type RuleStatementsRequest struct {
 
 func (x *RuleStatementsRequest) Reset() {
 	*x = RuleStatementsRequest{}
-	mi := &file_loomcycle_proto_msgTypes[186]
+	mi := &file_loomcycle_proto_msgTypes[187]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16099,7 +16174,7 @@ func (x *RuleStatementsRequest) String() string {
 func (*RuleStatementsRequest) ProtoMessage() {}
 
 func (x *RuleStatementsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[186]
+	mi := &file_loomcycle_proto_msgTypes[187]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16112,7 +16187,7 @@ func (x *RuleStatementsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RuleStatementsRequest.ProtoReflect.Descriptor instead.
 func (*RuleStatementsRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{186}
+	return file_loomcycle_proto_rawDescGZIP(), []int{187}
 }
 
 func (x *RuleStatementsRequest) GetTenant() string {
@@ -16203,7 +16278,7 @@ type RulingBreakdown struct {
 
 func (x *RulingBreakdown) Reset() {
 	*x = RulingBreakdown{}
-	mi := &file_loomcycle_proto_msgTypes[187]
+	mi := &file_loomcycle_proto_msgTypes[188]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16215,7 +16290,7 @@ func (x *RulingBreakdown) String() string {
 func (*RulingBreakdown) ProtoMessage() {}
 
 func (x *RulingBreakdown) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[187]
+	mi := &file_loomcycle_proto_msgTypes[188]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16228,7 +16303,7 @@ func (x *RulingBreakdown) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RulingBreakdown.ProtoReflect.Descriptor instead.
 func (*RulingBreakdown) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{187}
+	return file_loomcycle_proto_rawDescGZIP(), []int{188}
 }
 
 func (x *RulingBreakdown) GetKind() string {
@@ -16266,7 +16341,7 @@ type RulingItem struct {
 
 func (x *RulingItem) Reset() {
 	*x = RulingItem{}
-	mi := &file_loomcycle_proto_msgTypes[188]
+	mi := &file_loomcycle_proto_msgTypes[189]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16278,7 +16353,7 @@ func (x *RulingItem) String() string {
 func (*RulingItem) ProtoMessage() {}
 
 func (x *RulingItem) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[188]
+	mi := &file_loomcycle_proto_msgTypes[189]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16291,7 +16366,7 @@ func (x *RulingItem) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RulingItem.ProtoReflect.Descriptor instead.
 func (*RulingItem) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{188}
+	return file_loomcycle_proto_rawDescGZIP(), []int{189}
 }
 
 func (x *RulingItem) GetId() string {
@@ -16345,7 +16420,7 @@ type RuleStatementsResponse struct {
 
 func (x *RuleStatementsResponse) Reset() {
 	*x = RuleStatementsResponse{}
-	mi := &file_loomcycle_proto_msgTypes[189]
+	mi := &file_loomcycle_proto_msgTypes[190]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16357,7 +16432,7 @@ func (x *RuleStatementsResponse) String() string {
 func (*RuleStatementsResponse) ProtoMessage() {}
 
 func (x *RuleStatementsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[189]
+	mi := &file_loomcycle_proto_msgTypes[190]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16370,7 +16445,7 @@ func (x *RuleStatementsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RuleStatementsResponse.ProtoReflect.Descriptor instead.
 func (*RuleStatementsResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{189}
+	return file_loomcycle_proto_rawDescGZIP(), []int{190}
 }
 
 func (x *RuleStatementsResponse) GetTenant() string {
@@ -16484,7 +16559,7 @@ type RevertRulingRequest struct {
 
 func (x *RevertRulingRequest) Reset() {
 	*x = RevertRulingRequest{}
-	mi := &file_loomcycle_proto_msgTypes[190]
+	mi := &file_loomcycle_proto_msgTypes[191]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16496,7 +16571,7 @@ func (x *RevertRulingRequest) String() string {
 func (*RevertRulingRequest) ProtoMessage() {}
 
 func (x *RevertRulingRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[190]
+	mi := &file_loomcycle_proto_msgTypes[191]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16509,7 +16584,7 @@ func (x *RevertRulingRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevertRulingRequest.ProtoReflect.Descriptor instead.
 func (*RevertRulingRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{190}
+	return file_loomcycle_proto_rawDescGZIP(), []int{191}
 }
 
 func (x *RevertRulingRequest) GetTenant() string {
@@ -16558,7 +16633,7 @@ type RevertRulingResponse struct {
 
 func (x *RevertRulingResponse) Reset() {
 	*x = RevertRulingResponse{}
-	mi := &file_loomcycle_proto_msgTypes[191]
+	mi := &file_loomcycle_proto_msgTypes[192]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16570,7 +16645,7 @@ func (x *RevertRulingResponse) String() string {
 func (*RevertRulingResponse) ProtoMessage() {}
 
 func (x *RevertRulingResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[191]
+	mi := &file_loomcycle_proto_msgTypes[192]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16583,7 +16658,7 @@ func (x *RevertRulingResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevertRulingResponse.ProtoReflect.Descriptor instead.
 func (*RevertRulingResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{191}
+	return file_loomcycle_proto_rawDescGZIP(), []int{192}
 }
 
 func (x *RevertRulingResponse) GetTenant() string {
@@ -16664,7 +16739,7 @@ type ListRulingsRequest struct {
 
 func (x *ListRulingsRequest) Reset() {
 	*x = ListRulingsRequest{}
-	mi := &file_loomcycle_proto_msgTypes[192]
+	mi := &file_loomcycle_proto_msgTypes[193]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16676,7 +16751,7 @@ func (x *ListRulingsRequest) String() string {
 func (*ListRulingsRequest) ProtoMessage() {}
 
 func (x *ListRulingsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[192]
+	mi := &file_loomcycle_proto_msgTypes[193]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16689,7 +16764,7 @@ func (x *ListRulingsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRulingsRequest.ProtoReflect.Descriptor instead.
 func (*ListRulingsRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{192}
+	return file_loomcycle_proto_rawDescGZIP(), []int{193}
 }
 
 func (x *ListRulingsRequest) GetTenant() string {
@@ -16746,7 +16821,7 @@ type RulingSelector struct {
 
 func (x *RulingSelector) Reset() {
 	*x = RulingSelector{}
-	mi := &file_loomcycle_proto_msgTypes[193]
+	mi := &file_loomcycle_proto_msgTypes[194]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16758,7 +16833,7 @@ func (x *RulingSelector) String() string {
 func (*RulingSelector) ProtoMessage() {}
 
 func (x *RulingSelector) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[193]
+	mi := &file_loomcycle_proto_msgTypes[194]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16771,7 +16846,7 @@ func (x *RulingSelector) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RulingSelector.ProtoReflect.Descriptor instead.
 func (*RulingSelector) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{193}
+	return file_loomcycle_proto_rawDescGZIP(), []int{194}
 }
 
 func (x *RulingSelector) GetFilter() *ReviewQueueFilter {
@@ -16834,7 +16909,7 @@ type RulingJudge struct {
 
 func (x *RulingJudge) Reset() {
 	*x = RulingJudge{}
-	mi := &file_loomcycle_proto_msgTypes[194]
+	mi := &file_loomcycle_proto_msgTypes[195]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16846,7 +16921,7 @@ func (x *RulingJudge) String() string {
 func (*RulingJudge) ProtoMessage() {}
 
 func (x *RulingJudge) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[194]
+	mi := &file_loomcycle_proto_msgTypes[195]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16859,7 +16934,7 @@ func (x *RulingJudge) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RulingJudge.ProtoReflect.Descriptor instead.
 func (*RulingJudge) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{194}
+	return file_loomcycle_proto_rawDescGZIP(), []int{195}
 }
 
 func (x *RulingJudge) GetRunId() string {
@@ -16890,7 +16965,7 @@ type RulingPolicy struct {
 
 func (x *RulingPolicy) Reset() {
 	*x = RulingPolicy{}
-	mi := &file_loomcycle_proto_msgTypes[195]
+	mi := &file_loomcycle_proto_msgTypes[196]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16902,7 +16977,7 @@ func (x *RulingPolicy) String() string {
 func (*RulingPolicy) ProtoMessage() {}
 
 func (x *RulingPolicy) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[195]
+	mi := &file_loomcycle_proto_msgTypes[196]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16915,7 +16990,7 @@ func (x *RulingPolicy) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RulingPolicy.ProtoReflect.Descriptor instead.
 func (*RulingPolicy) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{195}
+	return file_loomcycle_proto_rawDescGZIP(), []int{196}
 }
 
 func (x *RulingPolicy) GetVersion() int32 {
@@ -16966,7 +17041,7 @@ type RulingRecord struct {
 
 func (x *RulingRecord) Reset() {
 	*x = RulingRecord{}
-	mi := &file_loomcycle_proto_msgTypes[196]
+	mi := &file_loomcycle_proto_msgTypes[197]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16978,7 +17053,7 @@ func (x *RulingRecord) String() string {
 func (*RulingRecord) ProtoMessage() {}
 
 func (x *RulingRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[196]
+	mi := &file_loomcycle_proto_msgTypes[197]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16991,7 +17066,7 @@ func (x *RulingRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RulingRecord.ProtoReflect.Descriptor instead.
 func (*RulingRecord) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{196}
+	return file_loomcycle_proto_rawDescGZIP(), []int{197}
 }
 
 func (x *RulingRecord) GetId() string {
@@ -17104,7 +17179,7 @@ type ListRulingsResponse struct {
 
 func (x *ListRulingsResponse) Reset() {
 	*x = ListRulingsResponse{}
-	mi := &file_loomcycle_proto_msgTypes[197]
+	mi := &file_loomcycle_proto_msgTypes[198]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17116,7 +17191,7 @@ func (x *ListRulingsResponse) String() string {
 func (*ListRulingsResponse) ProtoMessage() {}
 
 func (x *ListRulingsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[197]
+	mi := &file_loomcycle_proto_msgTypes[198]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17129,7 +17204,7 @@ func (x *ListRulingsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListRulingsResponse.ProtoReflect.Descriptor instead.
 func (*ListRulingsResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{197}
+	return file_loomcycle_proto_rawDescGZIP(), []int{198}
 }
 
 func (x *ListRulingsResponse) GetTenant() string {
@@ -17182,7 +17257,7 @@ type ApplyReviewPolicyRequest struct {
 
 func (x *ApplyReviewPolicyRequest) Reset() {
 	*x = ApplyReviewPolicyRequest{}
-	mi := &file_loomcycle_proto_msgTypes[198]
+	mi := &file_loomcycle_proto_msgTypes[199]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17194,7 +17269,7 @@ func (x *ApplyReviewPolicyRequest) String() string {
 func (*ApplyReviewPolicyRequest) ProtoMessage() {}
 
 func (x *ApplyReviewPolicyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[198]
+	mi := &file_loomcycle_proto_msgTypes[199]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17207,7 +17282,7 @@ func (x *ApplyReviewPolicyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApplyReviewPolicyRequest.ProtoReflect.Descriptor instead.
 func (*ApplyReviewPolicyRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{198}
+	return file_loomcycle_proto_rawDescGZIP(), []int{199}
 }
 
 func (x *ApplyReviewPolicyRequest) GetTenant() string {
@@ -17273,7 +17348,7 @@ type PolicyRuleCount struct {
 
 func (x *PolicyRuleCount) Reset() {
 	*x = PolicyRuleCount{}
-	mi := &file_loomcycle_proto_msgTypes[199]
+	mi := &file_loomcycle_proto_msgTypes[200]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17285,7 +17360,7 @@ func (x *PolicyRuleCount) String() string {
 func (*PolicyRuleCount) ProtoMessage() {}
 
 func (x *PolicyRuleCount) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[199]
+	mi := &file_loomcycle_proto_msgTypes[200]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17298,7 +17373,7 @@ func (x *PolicyRuleCount) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PolicyRuleCount.ProtoReflect.Descriptor instead.
 func (*PolicyRuleCount) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{199}
+	return file_loomcycle_proto_rawDescGZIP(), []int{200}
 }
 
 func (x *PolicyRuleCount) GetRule() int32 {
@@ -17362,7 +17437,7 @@ type ApplyReviewPolicyResponse struct {
 
 func (x *ApplyReviewPolicyResponse) Reset() {
 	*x = ApplyReviewPolicyResponse{}
-	mi := &file_loomcycle_proto_msgTypes[200]
+	mi := &file_loomcycle_proto_msgTypes[201]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17374,7 +17449,7 @@ func (x *ApplyReviewPolicyResponse) String() string {
 func (*ApplyReviewPolicyResponse) ProtoMessage() {}
 
 func (x *ApplyReviewPolicyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[200]
+	mi := &file_loomcycle_proto_msgTypes[201]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17387,7 +17462,7 @@ func (x *ApplyReviewPolicyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApplyReviewPolicyResponse.ProtoReflect.Descriptor instead.
 func (*ApplyReviewPolicyResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{200}
+	return file_loomcycle_proto_rawDescGZIP(), []int{201}
 }
 
 func (x *ApplyReviewPolicyResponse) GetTenant() string {
@@ -17538,7 +17613,7 @@ type ConfigRequest struct {
 
 func (x *ConfigRequest) Reset() {
 	*x = ConfigRequest{}
-	mi := &file_loomcycle_proto_msgTypes[201]
+	mi := &file_loomcycle_proto_msgTypes[202]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17550,7 +17625,7 @@ func (x *ConfigRequest) String() string {
 func (*ConfigRequest) ProtoMessage() {}
 
 func (x *ConfigRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[201]
+	mi := &file_loomcycle_proto_msgTypes[202]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17563,7 +17638,7 @@ func (x *ConfigRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfigRequest.ProtoReflect.Descriptor instead.
 func (*ConfigRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{201}
+	return file_loomcycle_proto_rawDescGZIP(), []int{202}
 }
 
 // ConfigResponse carries the report as raw JSON rather than a typed message.
@@ -17588,7 +17663,7 @@ type ConfigResponse struct {
 
 func (x *ConfigResponse) Reset() {
 	*x = ConfigResponse{}
-	mi := &file_loomcycle_proto_msgTypes[202]
+	mi := &file_loomcycle_proto_msgTypes[203]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17600,7 +17675,7 @@ func (x *ConfigResponse) String() string {
 func (*ConfigResponse) ProtoMessage() {}
 
 func (x *ConfigResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[202]
+	mi := &file_loomcycle_proto_msgTypes[203]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17613,7 +17688,7 @@ func (x *ConfigResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConfigResponse.ProtoReflect.Descriptor instead.
 func (*ConfigResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{202}
+	return file_loomcycle_proto_rawDescGZIP(), []int{203}
 }
 
 func (x *ConfigResponse) GetConfigJson() []byte {
@@ -17631,7 +17706,7 @@ type HealthRequest struct {
 
 func (x *HealthRequest) Reset() {
 	*x = HealthRequest{}
-	mi := &file_loomcycle_proto_msgTypes[203]
+	mi := &file_loomcycle_proto_msgTypes[204]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17643,7 +17718,7 @@ func (x *HealthRequest) String() string {
 func (*HealthRequest) ProtoMessage() {}
 
 func (x *HealthRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[203]
+	mi := &file_loomcycle_proto_msgTypes[204]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17656,7 +17731,7 @@ func (x *HealthRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HealthRequest.ProtoReflect.Descriptor instead.
 func (*HealthRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{203}
+	return file_loomcycle_proto_rawDescGZIP(), []int{204}
 }
 
 type HealthResponse struct {
@@ -17672,7 +17747,7 @@ type HealthResponse struct {
 
 func (x *HealthResponse) Reset() {
 	*x = HealthResponse{}
-	mi := &file_loomcycle_proto_msgTypes[204]
+	mi := &file_loomcycle_proto_msgTypes[205]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17684,7 +17759,7 @@ func (x *HealthResponse) String() string {
 func (*HealthResponse) ProtoMessage() {}
 
 func (x *HealthResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[204]
+	mi := &file_loomcycle_proto_msgTypes[205]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17697,7 +17772,7 @@ func (x *HealthResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HealthResponse.ProtoReflect.Descriptor instead.
 func (*HealthResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{204}
+	return file_loomcycle_proto_rawDescGZIP(), []int{205}
 }
 
 func (x *HealthResponse) GetOk() bool {
@@ -17744,7 +17819,7 @@ type PauseRuntimeRequest struct {
 
 func (x *PauseRuntimeRequest) Reset() {
 	*x = PauseRuntimeRequest{}
-	mi := &file_loomcycle_proto_msgTypes[205]
+	mi := &file_loomcycle_proto_msgTypes[206]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17756,7 +17831,7 @@ func (x *PauseRuntimeRequest) String() string {
 func (*PauseRuntimeRequest) ProtoMessage() {}
 
 func (x *PauseRuntimeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[205]
+	mi := &file_loomcycle_proto_msgTypes[206]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17769,7 +17844,7 @@ func (x *PauseRuntimeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PauseRuntimeRequest.ProtoReflect.Descriptor instead.
 func (*PauseRuntimeRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{205}
+	return file_loomcycle_proto_rawDescGZIP(), []int{206}
 }
 
 func (x *PauseRuntimeRequest) GetTimeoutMs() int64 {
@@ -17797,7 +17872,7 @@ type PauseRuntimeResponse struct {
 
 func (x *PauseRuntimeResponse) Reset() {
 	*x = PauseRuntimeResponse{}
-	mi := &file_loomcycle_proto_msgTypes[206]
+	mi := &file_loomcycle_proto_msgTypes[207]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17809,7 +17884,7 @@ func (x *PauseRuntimeResponse) String() string {
 func (*PauseRuntimeResponse) ProtoMessage() {}
 
 func (x *PauseRuntimeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[206]
+	mi := &file_loomcycle_proto_msgTypes[207]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17822,7 +17897,7 @@ func (x *PauseRuntimeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PauseRuntimeResponse.ProtoReflect.Descriptor instead.
 func (*PauseRuntimeResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{206}
+	return file_loomcycle_proto_rawDescGZIP(), []int{207}
 }
 
 func (x *PauseRuntimeResponse) GetStatus() string {
@@ -17875,7 +17950,7 @@ type ResumeRuntimeRequest struct {
 
 func (x *ResumeRuntimeRequest) Reset() {
 	*x = ResumeRuntimeRequest{}
-	mi := &file_loomcycle_proto_msgTypes[207]
+	mi := &file_loomcycle_proto_msgTypes[208]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17887,7 +17962,7 @@ func (x *ResumeRuntimeRequest) String() string {
 func (*ResumeRuntimeRequest) ProtoMessage() {}
 
 func (x *ResumeRuntimeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[207]
+	mi := &file_loomcycle_proto_msgTypes[208]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17900,7 +17975,7 @@ func (x *ResumeRuntimeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResumeRuntimeRequest.ProtoReflect.Descriptor instead.
 func (*ResumeRuntimeRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{207}
+	return file_loomcycle_proto_rawDescGZIP(), []int{208}
 }
 
 type ResumeRuntimeResponse struct {
@@ -17914,7 +17989,7 @@ type ResumeRuntimeResponse struct {
 
 func (x *ResumeRuntimeResponse) Reset() {
 	*x = ResumeRuntimeResponse{}
-	mi := &file_loomcycle_proto_msgTypes[208]
+	mi := &file_loomcycle_proto_msgTypes[209]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17926,7 +18001,7 @@ func (x *ResumeRuntimeResponse) String() string {
 func (*ResumeRuntimeResponse) ProtoMessage() {}
 
 func (x *ResumeRuntimeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[208]
+	mi := &file_loomcycle_proto_msgTypes[209]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17939,7 +18014,7 @@ func (x *ResumeRuntimeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResumeRuntimeResponse.ProtoReflect.Descriptor instead.
 func (*ResumeRuntimeResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{208}
+	return file_loomcycle_proto_rawDescGZIP(), []int{209}
 }
 
 func (x *ResumeRuntimeResponse) GetStatus() string {
@@ -17971,7 +18046,7 @@ type GetRuntimeStateRequest struct {
 
 func (x *GetRuntimeStateRequest) Reset() {
 	*x = GetRuntimeStateRequest{}
-	mi := &file_loomcycle_proto_msgTypes[209]
+	mi := &file_loomcycle_proto_msgTypes[210]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17983,7 +18058,7 @@ func (x *GetRuntimeStateRequest) String() string {
 func (*GetRuntimeStateRequest) ProtoMessage() {}
 
 func (x *GetRuntimeStateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[209]
+	mi := &file_loomcycle_proto_msgTypes[210]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17996,7 +18071,7 @@ func (x *GetRuntimeStateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetRuntimeStateRequest.ProtoReflect.Descriptor instead.
 func (*GetRuntimeStateRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{209}
+	return file_loomcycle_proto_rawDescGZIP(), []int{210}
 }
 
 type RuntimeStateResponse struct {
@@ -18011,7 +18086,7 @@ type RuntimeStateResponse struct {
 
 func (x *RuntimeStateResponse) Reset() {
 	*x = RuntimeStateResponse{}
-	mi := &file_loomcycle_proto_msgTypes[210]
+	mi := &file_loomcycle_proto_msgTypes[211]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18023,7 +18098,7 @@ func (x *RuntimeStateResponse) String() string {
 func (*RuntimeStateResponse) ProtoMessage() {}
 
 func (x *RuntimeStateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[210]
+	mi := &file_loomcycle_proto_msgTypes[211]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18036,7 +18111,7 @@ func (x *RuntimeStateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RuntimeStateResponse.ProtoReflect.Descriptor instead.
 func (*RuntimeStateResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{210}
+	return file_loomcycle_proto_rawDescGZIP(), []int{211}
 }
 
 func (x *RuntimeStateResponse) GetStatus() string {
@@ -18075,7 +18150,7 @@ type ResolveProbeRequest struct {
 
 func (x *ResolveProbeRequest) Reset() {
 	*x = ResolveProbeRequest{}
-	mi := &file_loomcycle_proto_msgTypes[211]
+	mi := &file_loomcycle_proto_msgTypes[212]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18087,7 +18162,7 @@ func (x *ResolveProbeRequest) String() string {
 func (*ResolveProbeRequest) ProtoMessage() {}
 
 func (x *ResolveProbeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[211]
+	mi := &file_loomcycle_proto_msgTypes[212]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18100,7 +18175,7 @@ func (x *ResolveProbeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResolveProbeRequest.ProtoReflect.Descriptor instead.
 func (*ResolveProbeRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{211}
+	return file_loomcycle_proto_rawDescGZIP(), []int{212}
 }
 
 // ResolverMatrixResponse mirrors the GET /v1/_resolver wire shape —
@@ -18115,7 +18190,7 @@ type ResolverMatrixResponse struct {
 
 func (x *ResolverMatrixResponse) Reset() {
 	*x = ResolverMatrixResponse{}
-	mi := &file_loomcycle_proto_msgTypes[212]
+	mi := &file_loomcycle_proto_msgTypes[213]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18127,7 +18202,7 @@ func (x *ResolverMatrixResponse) String() string {
 func (*ResolverMatrixResponse) ProtoMessage() {}
 
 func (x *ResolverMatrixResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[212]
+	mi := &file_loomcycle_proto_msgTypes[213]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18140,7 +18215,7 @@ func (x *ResolverMatrixResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResolverMatrixResponse.ProtoReflect.Descriptor instead.
 func (*ResolverMatrixResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{212}
+	return file_loomcycle_proto_rawDescGZIP(), []int{213}
 }
 
 func (x *ResolverMatrixResponse) GetGeneratedAt() *timestamppb.Timestamp {
@@ -18170,7 +18245,7 @@ type ResolverProviderAvailability struct {
 
 func (x *ResolverProviderAvailability) Reset() {
 	*x = ResolverProviderAvailability{}
-	mi := &file_loomcycle_proto_msgTypes[213]
+	mi := &file_loomcycle_proto_msgTypes[214]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18182,7 +18257,7 @@ func (x *ResolverProviderAvailability) String() string {
 func (*ResolverProviderAvailability) ProtoMessage() {}
 
 func (x *ResolverProviderAvailability) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[213]
+	mi := &file_loomcycle_proto_msgTypes[214]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18195,7 +18270,7 @@ func (x *ResolverProviderAvailability) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResolverProviderAvailability.ProtoReflect.Descriptor instead.
 func (*ResolverProviderAvailability) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{213}
+	return file_loomcycle_proto_rawDescGZIP(), []int{214}
 }
 
 func (x *ResolverProviderAvailability) GetExcluded() bool {
@@ -18243,7 +18318,7 @@ type ResolverModelStatus struct {
 
 func (x *ResolverModelStatus) Reset() {
 	*x = ResolverModelStatus{}
-	mi := &file_loomcycle_proto_msgTypes[214]
+	mi := &file_loomcycle_proto_msgTypes[215]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18255,7 +18330,7 @@ func (x *ResolverModelStatus) String() string {
 func (*ResolverModelStatus) ProtoMessage() {}
 
 func (x *ResolverModelStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[214]
+	mi := &file_loomcycle_proto_msgTypes[215]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18268,7 +18343,7 @@ func (x *ResolverModelStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResolverModelStatus.ProtoReflect.Descriptor instead.
 func (*ResolverModelStatus) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{214}
+	return file_loomcycle_proto_rawDescGZIP(), []int{215}
 }
 
 func (x *ResolverModelStatus) GetListed() bool {
@@ -18298,7 +18373,7 @@ type CreateSnapshotRequest struct {
 
 func (x *CreateSnapshotRequest) Reset() {
 	*x = CreateSnapshotRequest{}
-	mi := &file_loomcycle_proto_msgTypes[215]
+	mi := &file_loomcycle_proto_msgTypes[216]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18310,7 +18385,7 @@ func (x *CreateSnapshotRequest) String() string {
 func (*CreateSnapshotRequest) ProtoMessage() {}
 
 func (x *CreateSnapshotRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[215]
+	mi := &file_loomcycle_proto_msgTypes[216]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18323,7 +18398,7 @@ func (x *CreateSnapshotRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateSnapshotRequest.ProtoReflect.Descriptor instead.
 func (*CreateSnapshotRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{215}
+	return file_loomcycle_proto_rawDescGZIP(), []int{216}
 }
 
 func (x *CreateSnapshotRequest) GetIncludeHistory() bool {
@@ -18379,7 +18454,7 @@ type SnapshotDescriptor struct {
 
 func (x *SnapshotDescriptor) Reset() {
 	*x = SnapshotDescriptor{}
-	mi := &file_loomcycle_proto_msgTypes[216]
+	mi := &file_loomcycle_proto_msgTypes[217]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18391,7 +18466,7 @@ func (x *SnapshotDescriptor) String() string {
 func (*SnapshotDescriptor) ProtoMessage() {}
 
 func (x *SnapshotDescriptor) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[216]
+	mi := &file_loomcycle_proto_msgTypes[217]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18404,7 +18479,7 @@ func (x *SnapshotDescriptor) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SnapshotDescriptor.ProtoReflect.Descriptor instead.
 func (*SnapshotDescriptor) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{216}
+	return file_loomcycle_proto_rawDescGZIP(), []int{217}
 }
 
 func (x *SnapshotDescriptor) GetSnapshotId() string {
@@ -18471,7 +18546,7 @@ type ListSnapshotsRequest struct {
 
 func (x *ListSnapshotsRequest) Reset() {
 	*x = ListSnapshotsRequest{}
-	mi := &file_loomcycle_proto_msgTypes[217]
+	mi := &file_loomcycle_proto_msgTypes[218]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18483,7 +18558,7 @@ func (x *ListSnapshotsRequest) String() string {
 func (*ListSnapshotsRequest) ProtoMessage() {}
 
 func (x *ListSnapshotsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[217]
+	mi := &file_loomcycle_proto_msgTypes[218]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18496,7 +18571,7 @@ func (x *ListSnapshotsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSnapshotsRequest.ProtoReflect.Descriptor instead.
 func (*ListSnapshotsRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{217}
+	return file_loomcycle_proto_rawDescGZIP(), []int{218}
 }
 
 type ListSnapshotsResponse struct {
@@ -18508,7 +18583,7 @@ type ListSnapshotsResponse struct {
 
 func (x *ListSnapshotsResponse) Reset() {
 	*x = ListSnapshotsResponse{}
-	mi := &file_loomcycle_proto_msgTypes[218]
+	mi := &file_loomcycle_proto_msgTypes[219]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18520,7 +18595,7 @@ func (x *ListSnapshotsResponse) String() string {
 func (*ListSnapshotsResponse) ProtoMessage() {}
 
 func (x *ListSnapshotsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[218]
+	mi := &file_loomcycle_proto_msgTypes[219]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18533,7 +18608,7 @@ func (x *ListSnapshotsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSnapshotsResponse.ProtoReflect.Descriptor instead.
 func (*ListSnapshotsResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{218}
+	return file_loomcycle_proto_rawDescGZIP(), []int{219}
 }
 
 func (x *ListSnapshotsResponse) GetSnapshots() []*SnapshotDescriptor {
@@ -18552,7 +18627,7 @@ type GetSnapshotRequest struct {
 
 func (x *GetSnapshotRequest) Reset() {
 	*x = GetSnapshotRequest{}
-	mi := &file_loomcycle_proto_msgTypes[219]
+	mi := &file_loomcycle_proto_msgTypes[220]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18564,7 +18639,7 @@ func (x *GetSnapshotRequest) String() string {
 func (*GetSnapshotRequest) ProtoMessage() {}
 
 func (x *GetSnapshotRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[219]
+	mi := &file_loomcycle_proto_msgTypes[220]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18577,7 +18652,7 @@ func (x *GetSnapshotRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSnapshotRequest.ProtoReflect.Descriptor instead.
 func (*GetSnapshotRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{219}
+	return file_loomcycle_proto_rawDescGZIP(), []int{220}
 }
 
 func (x *GetSnapshotRequest) GetSnapshotId() string {
@@ -18605,7 +18680,7 @@ type SnapshotEnvelope struct {
 
 func (x *SnapshotEnvelope) Reset() {
 	*x = SnapshotEnvelope{}
-	mi := &file_loomcycle_proto_msgTypes[220]
+	mi := &file_loomcycle_proto_msgTypes[221]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18617,7 +18692,7 @@ func (x *SnapshotEnvelope) String() string {
 func (*SnapshotEnvelope) ProtoMessage() {}
 
 func (x *SnapshotEnvelope) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[220]
+	mi := &file_loomcycle_proto_msgTypes[221]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18630,7 +18705,7 @@ func (x *SnapshotEnvelope) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SnapshotEnvelope.ProtoReflect.Descriptor instead.
 func (*SnapshotEnvelope) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{220}
+	return file_loomcycle_proto_rawDescGZIP(), []int{221}
 }
 
 func (x *SnapshotEnvelope) GetSnapshotId() string {
@@ -18684,7 +18759,7 @@ type ExportSnapshotRequest struct {
 
 func (x *ExportSnapshotRequest) Reset() {
 	*x = ExportSnapshotRequest{}
-	mi := &file_loomcycle_proto_msgTypes[221]
+	mi := &file_loomcycle_proto_msgTypes[222]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18696,7 +18771,7 @@ func (x *ExportSnapshotRequest) String() string {
 func (*ExportSnapshotRequest) ProtoMessage() {}
 
 func (x *ExportSnapshotRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[221]
+	mi := &file_loomcycle_proto_msgTypes[222]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18709,7 +18784,7 @@ func (x *ExportSnapshotRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExportSnapshotRequest.ProtoReflect.Descriptor instead.
 func (*ExportSnapshotRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{221}
+	return file_loomcycle_proto_rawDescGZIP(), []int{222}
 }
 
 func (x *ExportSnapshotRequest) GetSnapshotId() string {
@@ -18735,7 +18810,7 @@ type ExportSnapshotResponse struct {
 
 func (x *ExportSnapshotResponse) Reset() {
 	*x = ExportSnapshotResponse{}
-	mi := &file_loomcycle_proto_msgTypes[222]
+	mi := &file_loomcycle_proto_msgTypes[223]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18747,7 +18822,7 @@ func (x *ExportSnapshotResponse) String() string {
 func (*ExportSnapshotResponse) ProtoMessage() {}
 
 func (x *ExportSnapshotResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[222]
+	mi := &file_loomcycle_proto_msgTypes[223]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18760,7 +18835,7 @@ func (x *ExportSnapshotResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExportSnapshotResponse.ProtoReflect.Descriptor instead.
 func (*ExportSnapshotResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{222}
+	return file_loomcycle_proto_rawDescGZIP(), []int{223}
 }
 
 func (x *ExportSnapshotResponse) GetSnapshotId() string {
@@ -18813,7 +18888,7 @@ type RestoreSnapshotRequest struct {
 
 func (x *RestoreSnapshotRequest) Reset() {
 	*x = RestoreSnapshotRequest{}
-	mi := &file_loomcycle_proto_msgTypes[223]
+	mi := &file_loomcycle_proto_msgTypes[224]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18825,7 +18900,7 @@ func (x *RestoreSnapshotRequest) String() string {
 func (*RestoreSnapshotRequest) ProtoMessage() {}
 
 func (x *RestoreSnapshotRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[223]
+	mi := &file_loomcycle_proto_msgTypes[224]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18838,7 +18913,7 @@ func (x *RestoreSnapshotRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RestoreSnapshotRequest.ProtoReflect.Descriptor instead.
 func (*RestoreSnapshotRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{223}
+	return file_loomcycle_proto_rawDescGZIP(), []int{224}
 }
 
 func (x *RestoreSnapshotRequest) GetSnapshotId() string {
@@ -18898,7 +18973,7 @@ type RestoreSnapshotResponse struct {
 
 func (x *RestoreSnapshotResponse) Reset() {
 	*x = RestoreSnapshotResponse{}
-	mi := &file_loomcycle_proto_msgTypes[224]
+	mi := &file_loomcycle_proto_msgTypes[225]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18910,7 +18985,7 @@ func (x *RestoreSnapshotResponse) String() string {
 func (*RestoreSnapshotResponse) ProtoMessage() {}
 
 func (x *RestoreSnapshotResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[224]
+	mi := &file_loomcycle_proto_msgTypes[225]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18923,7 +18998,7 @@ func (x *RestoreSnapshotResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RestoreSnapshotResponse.ProtoReflect.Descriptor instead.
 func (*RestoreSnapshotResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{224}
+	return file_loomcycle_proto_rawDescGZIP(), []int{225}
 }
 
 func (x *RestoreSnapshotResponse) GetAgentDefsRestored() int32 {
@@ -19033,7 +19108,7 @@ type DeleteSnapshotRequest struct {
 
 func (x *DeleteSnapshotRequest) Reset() {
 	*x = DeleteSnapshotRequest{}
-	mi := &file_loomcycle_proto_msgTypes[225]
+	mi := &file_loomcycle_proto_msgTypes[226]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19045,7 +19120,7 @@ func (x *DeleteSnapshotRequest) String() string {
 func (*DeleteSnapshotRequest) ProtoMessage() {}
 
 func (x *DeleteSnapshotRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[225]
+	mi := &file_loomcycle_proto_msgTypes[226]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19058,7 +19133,7 @@ func (x *DeleteSnapshotRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteSnapshotRequest.ProtoReflect.Descriptor instead.
 func (*DeleteSnapshotRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{225}
+	return file_loomcycle_proto_rawDescGZIP(), []int{226}
 }
 
 func (x *DeleteSnapshotRequest) GetSnapshotId() string {
@@ -19080,7 +19155,7 @@ type DeleteSnapshotResponse struct {
 
 func (x *DeleteSnapshotResponse) Reset() {
 	*x = DeleteSnapshotResponse{}
-	mi := &file_loomcycle_proto_msgTypes[226]
+	mi := &file_loomcycle_proto_msgTypes[227]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19092,7 +19167,7 @@ func (x *DeleteSnapshotResponse) String() string {
 func (*DeleteSnapshotResponse) ProtoMessage() {}
 
 func (x *DeleteSnapshotResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[226]
+	mi := &file_loomcycle_proto_msgTypes[227]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19105,7 +19180,7 @@ func (x *DeleteSnapshotResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteSnapshotResponse.ProtoReflect.Descriptor instead.
 func (*DeleteSnapshotResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{226}
+	return file_loomcycle_proto_rawDescGZIP(), []int{227}
 }
 
 func (x *DeleteSnapshotResponse) GetDeleted() bool {
@@ -19134,7 +19209,7 @@ type SubstrateRequest struct {
 
 func (x *SubstrateRequest) Reset() {
 	*x = SubstrateRequest{}
-	mi := &file_loomcycle_proto_msgTypes[227]
+	mi := &file_loomcycle_proto_msgTypes[228]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19146,7 +19221,7 @@ func (x *SubstrateRequest) String() string {
 func (*SubstrateRequest) ProtoMessage() {}
 
 func (x *SubstrateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[227]
+	mi := &file_loomcycle_proto_msgTypes[228]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19159,7 +19234,7 @@ func (x *SubstrateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubstrateRequest.ProtoReflect.Descriptor instead.
 func (*SubstrateRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{227}
+	return file_loomcycle_proto_rawDescGZIP(), []int{228}
 }
 
 func (x *SubstrateRequest) GetInputJson() []byte {
@@ -19190,7 +19265,7 @@ type SubstrateResponse struct {
 
 func (x *SubstrateResponse) Reset() {
 	*x = SubstrateResponse{}
-	mi := &file_loomcycle_proto_msgTypes[228]
+	mi := &file_loomcycle_proto_msgTypes[229]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19202,7 +19277,7 @@ func (x *SubstrateResponse) String() string {
 func (*SubstrateResponse) ProtoMessage() {}
 
 func (x *SubstrateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[228]
+	mi := &file_loomcycle_proto_msgTypes[229]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19215,7 +19290,7 @@ func (x *SubstrateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubstrateResponse.ProtoReflect.Descriptor instead.
 func (*SubstrateResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{228}
+	return file_loomcycle_proto_rawDescGZIP(), []int{229}
 }
 
 func (x *SubstrateResponse) GetOutputJson() []byte {
@@ -19249,7 +19324,7 @@ type ListChannelsRequest struct {
 
 func (x *ListChannelsRequest) Reset() {
 	*x = ListChannelsRequest{}
-	mi := &file_loomcycle_proto_msgTypes[229]
+	mi := &file_loomcycle_proto_msgTypes[230]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19261,7 +19336,7 @@ func (x *ListChannelsRequest) String() string {
 func (*ListChannelsRequest) ProtoMessage() {}
 
 func (x *ListChannelsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[229]
+	mi := &file_loomcycle_proto_msgTypes[230]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19274,7 +19349,7 @@ func (x *ListChannelsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListChannelsRequest.ProtoReflect.Descriptor instead.
 func (*ListChannelsRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{229}
+	return file_loomcycle_proto_rawDescGZIP(), []int{230}
 }
 
 type ListChannelsResponse struct {
@@ -19286,7 +19361,7 @@ type ListChannelsResponse struct {
 
 func (x *ListChannelsResponse) Reset() {
 	*x = ListChannelsResponse{}
-	mi := &file_loomcycle_proto_msgTypes[230]
+	mi := &file_loomcycle_proto_msgTypes[231]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19298,7 +19373,7 @@ func (x *ListChannelsResponse) String() string {
 func (*ListChannelsResponse) ProtoMessage() {}
 
 func (x *ListChannelsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[230]
+	mi := &file_loomcycle_proto_msgTypes[231]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19311,7 +19386,7 @@ func (x *ListChannelsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListChannelsResponse.ProtoReflect.Descriptor instead.
 func (*ListChannelsResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{230}
+	return file_loomcycle_proto_rawDescGZIP(), []int{231}
 }
 
 func (x *ListChannelsResponse) GetChannels() []*ChannelDescriptor {
@@ -19346,7 +19421,7 @@ type ChannelDescriptor struct {
 
 func (x *ChannelDescriptor) Reset() {
 	*x = ChannelDescriptor{}
-	mi := &file_loomcycle_proto_msgTypes[231]
+	mi := &file_loomcycle_proto_msgTypes[232]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19358,7 +19433,7 @@ func (x *ChannelDescriptor) String() string {
 func (*ChannelDescriptor) ProtoMessage() {}
 
 func (x *ChannelDescriptor) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[231]
+	mi := &file_loomcycle_proto_msgTypes[232]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19371,7 +19446,7 @@ func (x *ChannelDescriptor) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChannelDescriptor.ProtoReflect.Descriptor instead.
 func (*ChannelDescriptor) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{231}
+	return file_loomcycle_proto_rawDescGZIP(), []int{232}
 }
 
 func (x *ChannelDescriptor) GetName() string {
@@ -19515,7 +19590,7 @@ type StreamUserRunStatesRequest struct {
 
 func (x *StreamUserRunStatesRequest) Reset() {
 	*x = StreamUserRunStatesRequest{}
-	mi := &file_loomcycle_proto_msgTypes[232]
+	mi := &file_loomcycle_proto_msgTypes[233]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19527,7 +19602,7 @@ func (x *StreamUserRunStatesRequest) String() string {
 func (*StreamUserRunStatesRequest) ProtoMessage() {}
 
 func (x *StreamUserRunStatesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[232]
+	mi := &file_loomcycle_proto_msgTypes[233]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19540,7 +19615,7 @@ func (x *StreamUserRunStatesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StreamUserRunStatesRequest.ProtoReflect.Descriptor instead.
 func (*StreamUserRunStatesRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{232}
+	return file_loomcycle_proto_rawDescGZIP(), []int{233}
 }
 
 func (x *StreamUserRunStatesRequest) GetUserId() string {
@@ -19616,7 +19691,7 @@ type RunStateEvent struct {
 
 func (x *RunStateEvent) Reset() {
 	*x = RunStateEvent{}
-	mi := &file_loomcycle_proto_msgTypes[233]
+	mi := &file_loomcycle_proto_msgTypes[234]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19628,7 +19703,7 @@ func (x *RunStateEvent) String() string {
 func (*RunStateEvent) ProtoMessage() {}
 
 func (x *RunStateEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[233]
+	mi := &file_loomcycle_proto_msgTypes[234]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19641,7 +19716,7 @@ func (x *RunStateEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunStateEvent.ProtoReflect.Descriptor instead.
 func (*RunStateEvent) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{233}
+	return file_loomcycle_proto_rawDescGZIP(), []int{234}
 }
 
 func (x *RunStateEvent) GetRunId() string {
@@ -19785,7 +19860,7 @@ type ParentContext struct {
 
 func (x *ParentContext) Reset() {
 	*x = ParentContext{}
-	mi := &file_loomcycle_proto_msgTypes[234]
+	mi := &file_loomcycle_proto_msgTypes[235]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19797,7 +19872,7 @@ func (x *ParentContext) String() string {
 func (*ParentContext) ProtoMessage() {}
 
 func (x *ParentContext) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[234]
+	mi := &file_loomcycle_proto_msgTypes[235]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19810,7 +19885,7 @@ func (x *ParentContext) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ParentContext.ProtoReflect.Descriptor instead.
 func (*ParentContext) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{234}
+	return file_loomcycle_proto_rawDescGZIP(), []int{235}
 }
 
 func (x *ParentContext) GetRootAgentRunId() string {
@@ -19907,7 +19982,7 @@ type PublishChannelRequest struct {
 
 func (x *PublishChannelRequest) Reset() {
 	*x = PublishChannelRequest{}
-	mi := &file_loomcycle_proto_msgTypes[235]
+	mi := &file_loomcycle_proto_msgTypes[236]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19919,7 +19994,7 @@ func (x *PublishChannelRequest) String() string {
 func (*PublishChannelRequest) ProtoMessage() {}
 
 func (x *PublishChannelRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[235]
+	mi := &file_loomcycle_proto_msgTypes[236]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19932,7 +20007,7 @@ func (x *PublishChannelRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PublishChannelRequest.ProtoReflect.Descriptor instead.
 func (*PublishChannelRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{235}
+	return file_loomcycle_proto_rawDescGZIP(), []int{236}
 }
 
 func (x *PublishChannelRequest) GetChannel() string {
@@ -19985,7 +20060,7 @@ type PublishChannelResponse struct {
 
 func (x *PublishChannelResponse) Reset() {
 	*x = PublishChannelResponse{}
-	mi := &file_loomcycle_proto_msgTypes[236]
+	mi := &file_loomcycle_proto_msgTypes[237]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19997,7 +20072,7 @@ func (x *PublishChannelResponse) String() string {
 func (*PublishChannelResponse) ProtoMessage() {}
 
 func (x *PublishChannelResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[236]
+	mi := &file_loomcycle_proto_msgTypes[237]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20010,7 +20085,7 @@ func (x *PublishChannelResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PublishChannelResponse.ProtoReflect.Descriptor instead.
 func (*PublishChannelResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{236}
+	return file_loomcycle_proto_rawDescGZIP(), []int{237}
 }
 
 func (x *PublishChannelResponse) GetMsgId() string {
@@ -20076,7 +20151,7 @@ type SubscribeChannelRequest struct {
 
 func (x *SubscribeChannelRequest) Reset() {
 	*x = SubscribeChannelRequest{}
-	mi := &file_loomcycle_proto_msgTypes[237]
+	mi := &file_loomcycle_proto_msgTypes[238]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20088,7 +20163,7 @@ func (x *SubscribeChannelRequest) String() string {
 func (*SubscribeChannelRequest) ProtoMessage() {}
 
 func (x *SubscribeChannelRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[237]
+	mi := &file_loomcycle_proto_msgTypes[238]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20101,7 +20176,7 @@ func (x *SubscribeChannelRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubscribeChannelRequest.ProtoReflect.Descriptor instead.
 func (*SubscribeChannelRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{237}
+	return file_loomcycle_proto_rawDescGZIP(), []int{238}
 }
 
 func (x *SubscribeChannelRequest) GetChannel() string {
@@ -20157,7 +20232,7 @@ type SubscribeChannelResponse struct {
 
 func (x *SubscribeChannelResponse) Reset() {
 	*x = SubscribeChannelResponse{}
-	mi := &file_loomcycle_proto_msgTypes[238]
+	mi := &file_loomcycle_proto_msgTypes[239]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20169,7 +20244,7 @@ func (x *SubscribeChannelResponse) String() string {
 func (*SubscribeChannelResponse) ProtoMessage() {}
 
 func (x *SubscribeChannelResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[238]
+	mi := &file_loomcycle_proto_msgTypes[239]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20182,7 +20257,7 @@ func (x *SubscribeChannelResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubscribeChannelResponse.ProtoReflect.Descriptor instead.
 func (*SubscribeChannelResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{238}
+	return file_loomcycle_proto_rawDescGZIP(), []int{239}
 }
 
 func (x *SubscribeChannelResponse) GetChannel() string {
@@ -20219,7 +20294,7 @@ type ChannelMessage struct {
 
 func (x *ChannelMessage) Reset() {
 	*x = ChannelMessage{}
-	mi := &file_loomcycle_proto_msgTypes[239]
+	mi := &file_loomcycle_proto_msgTypes[240]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20231,7 +20306,7 @@ func (x *ChannelMessage) String() string {
 func (*ChannelMessage) ProtoMessage() {}
 
 func (x *ChannelMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[239]
+	mi := &file_loomcycle_proto_msgTypes[240]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20244,7 +20319,7 @@ func (x *ChannelMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChannelMessage.ProtoReflect.Descriptor instead.
 func (*ChannelMessage) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{239}
+	return file_loomcycle_proto_rawDescGZIP(), []int{240}
 }
 
 func (x *ChannelMessage) GetId() string {
@@ -20281,7 +20356,7 @@ type PeekChannelRequest struct {
 
 func (x *PeekChannelRequest) Reset() {
 	*x = PeekChannelRequest{}
-	mi := &file_loomcycle_proto_msgTypes[240]
+	mi := &file_loomcycle_proto_msgTypes[241]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20293,7 +20368,7 @@ func (x *PeekChannelRequest) String() string {
 func (*PeekChannelRequest) ProtoMessage() {}
 
 func (x *PeekChannelRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[240]
+	mi := &file_loomcycle_proto_msgTypes[241]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20306,7 +20381,7 @@ func (x *PeekChannelRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PeekChannelRequest.ProtoReflect.Descriptor instead.
 func (*PeekChannelRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{240}
+	return file_loomcycle_proto_rawDescGZIP(), []int{241}
 }
 
 func (x *PeekChannelRequest) GetChannel() string {
@@ -20354,7 +20429,7 @@ type PeekChannelResponse struct {
 
 func (x *PeekChannelResponse) Reset() {
 	*x = PeekChannelResponse{}
-	mi := &file_loomcycle_proto_msgTypes[241]
+	mi := &file_loomcycle_proto_msgTypes[242]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20366,7 +20441,7 @@ func (x *PeekChannelResponse) String() string {
 func (*PeekChannelResponse) ProtoMessage() {}
 
 func (x *PeekChannelResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[241]
+	mi := &file_loomcycle_proto_msgTypes[242]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20379,7 +20454,7 @@ func (x *PeekChannelResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PeekChannelResponse.ProtoReflect.Descriptor instead.
 func (*PeekChannelResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{241}
+	return file_loomcycle_proto_rawDescGZIP(), []int{242}
 }
 
 func (x *PeekChannelResponse) GetChannel() string {
@@ -20407,7 +20482,7 @@ type ListTeamChannelsRequest struct {
 
 func (x *ListTeamChannelsRequest) Reset() {
 	*x = ListTeamChannelsRequest{}
-	mi := &file_loomcycle_proto_msgTypes[242]
+	mi := &file_loomcycle_proto_msgTypes[243]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20419,7 +20494,7 @@ func (x *ListTeamChannelsRequest) String() string {
 func (*ListTeamChannelsRequest) ProtoMessage() {}
 
 func (x *ListTeamChannelsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[242]
+	mi := &file_loomcycle_proto_msgTypes[243]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20432,7 +20507,7 @@ func (x *ListTeamChannelsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListTeamChannelsRequest.ProtoReflect.Descriptor instead.
 func (*ListTeamChannelsRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{242}
+	return file_loomcycle_proto_rawDescGZIP(), []int{243}
 }
 
 func (x *ListTeamChannelsRequest) GetTeam() string {
@@ -20477,7 +20552,7 @@ type TeamChannelDescriptor struct {
 
 func (x *TeamChannelDescriptor) Reset() {
 	*x = TeamChannelDescriptor{}
-	mi := &file_loomcycle_proto_msgTypes[243]
+	mi := &file_loomcycle_proto_msgTypes[244]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20489,7 +20564,7 @@ func (x *TeamChannelDescriptor) String() string {
 func (*TeamChannelDescriptor) ProtoMessage() {}
 
 func (x *TeamChannelDescriptor) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[243]
+	mi := &file_loomcycle_proto_msgTypes[244]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20502,7 +20577,7 @@ func (x *TeamChannelDescriptor) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TeamChannelDescriptor.ProtoReflect.Descriptor instead.
 func (*TeamChannelDescriptor) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{243}
+	return file_loomcycle_proto_rawDescGZIP(), []int{244}
 }
 
 func (x *TeamChannelDescriptor) GetName() string {
@@ -20613,7 +20688,7 @@ type ListTeamChannelsResponse struct {
 
 func (x *ListTeamChannelsResponse) Reset() {
 	*x = ListTeamChannelsResponse{}
-	mi := &file_loomcycle_proto_msgTypes[244]
+	mi := &file_loomcycle_proto_msgTypes[245]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20625,7 +20700,7 @@ func (x *ListTeamChannelsResponse) String() string {
 func (*ListTeamChannelsResponse) ProtoMessage() {}
 
 func (x *ListTeamChannelsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[244]
+	mi := &file_loomcycle_proto_msgTypes[245]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20638,7 +20713,7 @@ func (x *ListTeamChannelsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListTeamChannelsResponse.ProtoReflect.Descriptor instead.
 func (*ListTeamChannelsResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{244}
+	return file_loomcycle_proto_rawDescGZIP(), []int{245}
 }
 
 func (x *ListTeamChannelsResponse) GetTeam() string {
@@ -20670,7 +20745,7 @@ type PeekTeamChannelRequest struct {
 
 func (x *PeekTeamChannelRequest) Reset() {
 	*x = PeekTeamChannelRequest{}
-	mi := &file_loomcycle_proto_msgTypes[245]
+	mi := &file_loomcycle_proto_msgTypes[246]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20682,7 +20757,7 @@ func (x *PeekTeamChannelRequest) String() string {
 func (*PeekTeamChannelRequest) ProtoMessage() {}
 
 func (x *PeekTeamChannelRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[245]
+	mi := &file_loomcycle_proto_msgTypes[246]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20695,7 +20770,7 @@ func (x *PeekTeamChannelRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PeekTeamChannelRequest.ProtoReflect.Descriptor instead.
 func (*PeekTeamChannelRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{245}
+	return file_loomcycle_proto_rawDescGZIP(), []int{246}
 }
 
 func (x *PeekTeamChannelRequest) GetTeam() string {
@@ -20753,7 +20828,7 @@ type PeekTeamChannelResponse struct {
 
 func (x *PeekTeamChannelResponse) Reset() {
 	*x = PeekTeamChannelResponse{}
-	mi := &file_loomcycle_proto_msgTypes[246]
+	mi := &file_loomcycle_proto_msgTypes[247]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20765,7 +20840,7 @@ func (x *PeekTeamChannelResponse) String() string {
 func (*PeekTeamChannelResponse) ProtoMessage() {}
 
 func (x *PeekTeamChannelResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[246]
+	mi := &file_loomcycle_proto_msgTypes[247]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20778,7 +20853,7 @@ func (x *PeekTeamChannelResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PeekTeamChannelResponse.ProtoReflect.Descriptor instead.
 func (*PeekTeamChannelResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{246}
+	return file_loomcycle_proto_rawDescGZIP(), []int{247}
 }
 
 func (x *PeekTeamChannelResponse) GetTeam() string {
@@ -20832,7 +20907,7 @@ type ReleaseTeamChannelRequest struct {
 
 func (x *ReleaseTeamChannelRequest) Reset() {
 	*x = ReleaseTeamChannelRequest{}
-	mi := &file_loomcycle_proto_msgTypes[247]
+	mi := &file_loomcycle_proto_msgTypes[248]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20844,7 +20919,7 @@ func (x *ReleaseTeamChannelRequest) String() string {
 func (*ReleaseTeamChannelRequest) ProtoMessage() {}
 
 func (x *ReleaseTeamChannelRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[247]
+	mi := &file_loomcycle_proto_msgTypes[248]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20857,7 +20932,7 @@ func (x *ReleaseTeamChannelRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReleaseTeamChannelRequest.ProtoReflect.Descriptor instead.
 func (*ReleaseTeamChannelRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{247}
+	return file_loomcycle_proto_rawDescGZIP(), []int{248}
 }
 
 func (x *ReleaseTeamChannelRequest) GetTeam() string {
@@ -20908,7 +20983,7 @@ type ReleaseTeamChannelResponse struct {
 
 func (x *ReleaseTeamChannelResponse) Reset() {
 	*x = ReleaseTeamChannelResponse{}
-	mi := &file_loomcycle_proto_msgTypes[248]
+	mi := &file_loomcycle_proto_msgTypes[249]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20920,7 +20995,7 @@ func (x *ReleaseTeamChannelResponse) String() string {
 func (*ReleaseTeamChannelResponse) ProtoMessage() {}
 
 func (x *ReleaseTeamChannelResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[248]
+	mi := &file_loomcycle_proto_msgTypes[249]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20933,7 +21008,7 @@ func (x *ReleaseTeamChannelResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReleaseTeamChannelResponse.ProtoReflect.Descriptor instead.
 func (*ReleaseTeamChannelResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{248}
+	return file_loomcycle_proto_rawDescGZIP(), []int{249}
 }
 
 func (x *ReleaseTeamChannelResponse) GetTeam() string {
@@ -20983,7 +21058,7 @@ type AckChannelRequest struct {
 
 func (x *AckChannelRequest) Reset() {
 	*x = AckChannelRequest{}
-	mi := &file_loomcycle_proto_msgTypes[249]
+	mi := &file_loomcycle_proto_msgTypes[250]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20995,7 +21070,7 @@ func (x *AckChannelRequest) String() string {
 func (*AckChannelRequest) ProtoMessage() {}
 
 func (x *AckChannelRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[249]
+	mi := &file_loomcycle_proto_msgTypes[250]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21008,7 +21083,7 @@ func (x *AckChannelRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AckChannelRequest.ProtoReflect.Descriptor instead.
 func (*AckChannelRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{249}
+	return file_loomcycle_proto_rawDescGZIP(), []int{250}
 }
 
 func (x *AckChannelRequest) GetChannel() string {
@@ -21048,7 +21123,7 @@ type AckChannelResponse struct {
 
 func (x *AckChannelResponse) Reset() {
 	*x = AckChannelResponse{}
-	mi := &file_loomcycle_proto_msgTypes[250]
+	mi := &file_loomcycle_proto_msgTypes[251]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21060,7 +21135,7 @@ func (x *AckChannelResponse) String() string {
 func (*AckChannelResponse) ProtoMessage() {}
 
 func (x *AckChannelResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[250]
+	mi := &file_loomcycle_proto_msgTypes[251]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21073,7 +21148,7 @@ func (x *AckChannelResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AckChannelResponse.ProtoReflect.Descriptor instead.
 func (*AckChannelResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{250}
+	return file_loomcycle_proto_rawDescGZIP(), []int{251}
 }
 
 func (x *AckChannelResponse) GetOk() bool {
@@ -21101,7 +21176,7 @@ type AwaitChannelsRequest struct {
 
 func (x *AwaitChannelsRequest) Reset() {
 	*x = AwaitChannelsRequest{}
-	mi := &file_loomcycle_proto_msgTypes[251]
+	mi := &file_loomcycle_proto_msgTypes[252]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21113,7 +21188,7 @@ func (x *AwaitChannelsRequest) String() string {
 func (*AwaitChannelsRequest) ProtoMessage() {}
 
 func (x *AwaitChannelsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[251]
+	mi := &file_loomcycle_proto_msgTypes[252]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21126,7 +21201,7 @@ func (x *AwaitChannelsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AwaitChannelsRequest.ProtoReflect.Descriptor instead.
 func (*AwaitChannelsRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{251}
+	return file_loomcycle_proto_rawDescGZIP(), []int{252}
 }
 
 func (x *AwaitChannelsRequest) GetChannels() []string {
@@ -21196,7 +21271,7 @@ type AwaitChannelEntry struct {
 
 func (x *AwaitChannelEntry) Reset() {
 	*x = AwaitChannelEntry{}
-	mi := &file_loomcycle_proto_msgTypes[252]
+	mi := &file_loomcycle_proto_msgTypes[253]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21208,7 +21283,7 @@ func (x *AwaitChannelEntry) String() string {
 func (*AwaitChannelEntry) ProtoMessage() {}
 
 func (x *AwaitChannelEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[252]
+	mi := &file_loomcycle_proto_msgTypes[253]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21221,7 +21296,7 @@ func (x *AwaitChannelEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AwaitChannelEntry.ProtoReflect.Descriptor instead.
 func (*AwaitChannelEntry) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{252}
+	return file_loomcycle_proto_rawDescGZIP(), []int{253}
 }
 
 func (x *AwaitChannelEntry) GetMessages() []*ChannelMessage {
@@ -21252,7 +21327,7 @@ type AwaitChannelsResponse struct {
 
 func (x *AwaitChannelsResponse) Reset() {
 	*x = AwaitChannelsResponse{}
-	mi := &file_loomcycle_proto_msgTypes[253]
+	mi := &file_loomcycle_proto_msgTypes[254]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21264,7 +21339,7 @@ func (x *AwaitChannelsResponse) String() string {
 func (*AwaitChannelsResponse) ProtoMessage() {}
 
 func (x *AwaitChannelsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[253]
+	mi := &file_loomcycle_proto_msgTypes[254]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21277,7 +21352,7 @@ func (x *AwaitChannelsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AwaitChannelsResponse.ProtoReflect.Descriptor instead.
 func (*AwaitChannelsResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{253}
+	return file_loomcycle_proto_rawDescGZIP(), []int{254}
 }
 
 func (x *AwaitChannelsResponse) GetSatisfied() bool {
@@ -21336,7 +21411,7 @@ type BroadcastChannelsRequest struct {
 
 func (x *BroadcastChannelsRequest) Reset() {
 	*x = BroadcastChannelsRequest{}
-	mi := &file_loomcycle_proto_msgTypes[254]
+	mi := &file_loomcycle_proto_msgTypes[255]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21348,7 +21423,7 @@ func (x *BroadcastChannelsRequest) String() string {
 func (*BroadcastChannelsRequest) ProtoMessage() {}
 
 func (x *BroadcastChannelsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[254]
+	mi := &file_loomcycle_proto_msgTypes[255]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21361,7 +21436,7 @@ func (x *BroadcastChannelsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BroadcastChannelsRequest.ProtoReflect.Descriptor instead.
 func (*BroadcastChannelsRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{254}
+	return file_loomcycle_proto_rawDescGZIP(), []int{255}
 }
 
 func (x *BroadcastChannelsRequest) GetChannels() []string {
@@ -21416,7 +21491,7 @@ type BroadcastChannelEntry struct {
 
 func (x *BroadcastChannelEntry) Reset() {
 	*x = BroadcastChannelEntry{}
-	mi := &file_loomcycle_proto_msgTypes[255]
+	mi := &file_loomcycle_proto_msgTypes[256]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21428,7 +21503,7 @@ func (x *BroadcastChannelEntry) String() string {
 func (*BroadcastChannelEntry) ProtoMessage() {}
 
 func (x *BroadcastChannelEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[255]
+	mi := &file_loomcycle_proto_msgTypes[256]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21441,7 +21516,7 @@ func (x *BroadcastChannelEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BroadcastChannelEntry.ProtoReflect.Descriptor instead.
 func (*BroadcastChannelEntry) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{255}
+	return file_loomcycle_proto_rawDescGZIP(), []int{256}
 }
 
 func (x *BroadcastChannelEntry) GetChannel() string {
@@ -21504,7 +21579,7 @@ type BroadcastChannelsResponse struct {
 
 func (x *BroadcastChannelsResponse) Reset() {
 	*x = BroadcastChannelsResponse{}
-	mi := &file_loomcycle_proto_msgTypes[256]
+	mi := &file_loomcycle_proto_msgTypes[257]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21516,7 +21591,7 @@ func (x *BroadcastChannelsResponse) String() string {
 func (*BroadcastChannelsResponse) ProtoMessage() {}
 
 func (x *BroadcastChannelsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[256]
+	mi := &file_loomcycle_proto_msgTypes[257]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21529,7 +21604,7 @@ func (x *BroadcastChannelsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BroadcastChannelsResponse.ProtoReflect.Descriptor instead.
 func (*BroadcastChannelsResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{256}
+	return file_loomcycle_proto_rawDescGZIP(), []int{257}
 }
 
 func (x *BroadcastChannelsResponse) GetPublished() int32 {
@@ -21566,7 +21641,7 @@ type CalcRequest struct {
 
 func (x *CalcRequest) Reset() {
 	*x = CalcRequest{}
-	mi := &file_loomcycle_proto_msgTypes[257]
+	mi := &file_loomcycle_proto_msgTypes[258]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21578,7 +21653,7 @@ func (x *CalcRequest) String() string {
 func (*CalcRequest) ProtoMessage() {}
 
 func (x *CalcRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[257]
+	mi := &file_loomcycle_proto_msgTypes[258]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21591,7 +21666,7 @@ func (x *CalcRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CalcRequest.ProtoReflect.Descriptor instead.
 func (*CalcRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{257}
+	return file_loomcycle_proto_rawDescGZIP(), []int{258}
 }
 
 func (x *CalcRequest) GetInputJson() []byte {
@@ -21612,7 +21687,7 @@ type CalcResponse struct {
 
 func (x *CalcResponse) Reset() {
 	*x = CalcResponse{}
-	mi := &file_loomcycle_proto_msgTypes[258]
+	mi := &file_loomcycle_proto_msgTypes[259]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21624,7 +21699,7 @@ func (x *CalcResponse) String() string {
 func (*CalcResponse) ProtoMessage() {}
 
 func (x *CalcResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[258]
+	mi := &file_loomcycle_proto_msgTypes[259]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21637,7 +21712,7 @@ func (x *CalcResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CalcResponse.ProtoReflect.Descriptor instead.
 func (*CalcResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{258}
+	return file_loomcycle_proto_rawDescGZIP(), []int{259}
 }
 
 func (x *CalcResponse) GetResultJson() []byte {
@@ -21665,7 +21740,7 @@ type DecideRequest struct {
 
 func (x *DecideRequest) Reset() {
 	*x = DecideRequest{}
-	mi := &file_loomcycle_proto_msgTypes[259]
+	mi := &file_loomcycle_proto_msgTypes[260]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21677,7 +21752,7 @@ func (x *DecideRequest) String() string {
 func (*DecideRequest) ProtoMessage() {}
 
 func (x *DecideRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[259]
+	mi := &file_loomcycle_proto_msgTypes[260]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21690,7 +21765,7 @@ func (x *DecideRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DecideRequest.ProtoReflect.Descriptor instead.
 func (*DecideRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{259}
+	return file_loomcycle_proto_rawDescGZIP(), []int{260}
 }
 
 func (x *DecideRequest) GetModel() string {
@@ -21731,7 +21806,7 @@ type DecisionQuestion struct {
 
 func (x *DecisionQuestion) Reset() {
 	*x = DecisionQuestion{}
-	mi := &file_loomcycle_proto_msgTypes[260]
+	mi := &file_loomcycle_proto_msgTypes[261]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21743,7 +21818,7 @@ func (x *DecisionQuestion) String() string {
 func (*DecisionQuestion) ProtoMessage() {}
 
 func (x *DecisionQuestion) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[260]
+	mi := &file_loomcycle_proto_msgTypes[261]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21756,7 +21831,7 @@ func (x *DecisionQuestion) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DecisionQuestion.ProtoReflect.Descriptor instead.
 func (*DecisionQuestion) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{260}
+	return file_loomcycle_proto_rawDescGZIP(), []int{261}
 }
 
 func (x *DecisionQuestion) GetType() string {
@@ -21800,7 +21875,7 @@ type DecideResponse struct {
 
 func (x *DecideResponse) Reset() {
 	*x = DecideResponse{}
-	mi := &file_loomcycle_proto_msgTypes[261]
+	mi := &file_loomcycle_proto_msgTypes[262]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21812,7 +21887,7 @@ func (x *DecideResponse) String() string {
 func (*DecideResponse) ProtoMessage() {}
 
 func (x *DecideResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[261]
+	mi := &file_loomcycle_proto_msgTypes[262]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21825,7 +21900,7 @@ func (x *DecideResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DecideResponse.ProtoReflect.Descriptor instead.
 func (*DecideResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{261}
+	return file_loomcycle_proto_rawDescGZIP(), []int{262}
 }
 
 func (x *DecideResponse) GetModel() string {
@@ -21873,7 +21948,7 @@ type DecisionUsage struct {
 
 func (x *DecisionUsage) Reset() {
 	*x = DecisionUsage{}
-	mi := &file_loomcycle_proto_msgTypes[262]
+	mi := &file_loomcycle_proto_msgTypes[263]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21885,7 +21960,7 @@ func (x *DecisionUsage) String() string {
 func (*DecisionUsage) ProtoMessage() {}
 
 func (x *DecisionUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[262]
+	mi := &file_loomcycle_proto_msgTypes[263]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21898,7 +21973,7 @@ func (x *DecisionUsage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DecisionUsage.ProtoReflect.Descriptor instead.
 func (*DecisionUsage) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{262}
+	return file_loomcycle_proto_rawDescGZIP(), []int{263}
 }
 
 func (x *DecisionUsage) GetInputTokens() int64 {
@@ -21923,7 +21998,7 @@ type ListDecisionModelsRequest struct {
 
 func (x *ListDecisionModelsRequest) Reset() {
 	*x = ListDecisionModelsRequest{}
-	mi := &file_loomcycle_proto_msgTypes[263]
+	mi := &file_loomcycle_proto_msgTypes[264]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21935,7 +22010,7 @@ func (x *ListDecisionModelsRequest) String() string {
 func (*ListDecisionModelsRequest) ProtoMessage() {}
 
 func (x *ListDecisionModelsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[263]
+	mi := &file_loomcycle_proto_msgTypes[264]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21948,7 +22023,7 @@ func (x *ListDecisionModelsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListDecisionModelsRequest.ProtoReflect.Descriptor instead.
 func (*ListDecisionModelsRequest) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{263}
+	return file_loomcycle_proto_rawDescGZIP(), []int{264}
 }
 
 type ListDecisionModelsResponse struct {
@@ -21962,7 +22037,7 @@ type ListDecisionModelsResponse struct {
 
 func (x *ListDecisionModelsResponse) Reset() {
 	*x = ListDecisionModelsResponse{}
-	mi := &file_loomcycle_proto_msgTypes[264]
+	mi := &file_loomcycle_proto_msgTypes[265]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21974,7 +22049,7 @@ func (x *ListDecisionModelsResponse) String() string {
 func (*ListDecisionModelsResponse) ProtoMessage() {}
 
 func (x *ListDecisionModelsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[264]
+	mi := &file_loomcycle_proto_msgTypes[265]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21987,7 +22062,7 @@ func (x *ListDecisionModelsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListDecisionModelsResponse.ProtoReflect.Descriptor instead.
 func (*ListDecisionModelsResponse) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{264}
+	return file_loomcycle_proto_rawDescGZIP(), []int{265}
 }
 
 func (x *ListDecisionModelsResponse) GetDefaultModel() string {
@@ -22018,7 +22093,7 @@ type DecisionModel struct {
 
 func (x *DecisionModel) Reset() {
 	*x = DecisionModel{}
-	mi := &file_loomcycle_proto_msgTypes[265]
+	mi := &file_loomcycle_proto_msgTypes[266]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22030,7 +22105,7 @@ func (x *DecisionModel) String() string {
 func (*DecisionModel) ProtoMessage() {}
 
 func (x *DecisionModel) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[265]
+	mi := &file_loomcycle_proto_msgTypes[266]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22043,7 +22118,7 @@ func (x *DecisionModel) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DecisionModel.ProtoReflect.Descriptor instead.
 func (*DecisionModel) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{265}
+	return file_loomcycle_proto_rawDescGZIP(), []int{266}
 }
 
 func (x *DecisionModel) GetName() string {
@@ -22086,7 +22161,7 @@ type DecisionLimits struct {
 
 func (x *DecisionLimits) Reset() {
 	*x = DecisionLimits{}
-	mi := &file_loomcycle_proto_msgTypes[266]
+	mi := &file_loomcycle_proto_msgTypes[267]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22098,7 +22173,7 @@ func (x *DecisionLimits) String() string {
 func (*DecisionLimits) ProtoMessage() {}
 
 func (x *DecisionLimits) ProtoReflect() protoreflect.Message {
-	mi := &file_loomcycle_proto_msgTypes[266]
+	mi := &file_loomcycle_proto_msgTypes[267]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22111,7 +22186,7 @@ func (x *DecisionLimits) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DecisionLimits.ProtoReflect.Descriptor instead.
 func (*DecisionLimits) Descriptor() ([]byte, []int) {
-	return file_loomcycle_proto_rawDescGZIP(), []int{266}
+	return file_loomcycle_proto_rawDescGZIP(), []int{267}
 }
 
 func (x *DecisionLimits) GetMaxQuestions() int32 {
@@ -22371,7 +22446,7 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\v_hard_limit\":\n" +
 	"\x0eDirectoryUsage\x12\x14\n" +
 	"\x05calls\x18\x01 \x01(\x03R\x05calls\x12\x12\n" +
-	"\x04cost\x18\x02 \x01(\x01R\x04cost\"\xec\x03\n" +
+	"\x04cost\x18\x02 \x01(\x01R\x04cost\"\xa4\x04\n" +
 	"\x18DirectoryInspectResponse\x12\x16\n" +
 	"\x06tenant\x18\x01 \x01(\tR\x06tenant\x12\x18\n" +
 	"\asubject\x18\x02 \x01(\tR\asubject\x127\n" +
@@ -22383,12 +22458,18 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\x05usage\x18\b \x01(\v2\x1c.loomcycle.v1.DirectoryUsageR\x05usage\x12\x16\n" +
 	"\x06errors\x18\t \x03(\tR\x06errors\x12\x14\n" +
 	"\x05notes\x18\n" +
-	" \x03(\tR\x05notes\x1a9\n" +
+	" \x03(\tR\x05notes\x126\n" +
+	"\n" +
+	"git_author\x18\v \x01(\v2\x17.loomcycle.v1.GitAuthorR\tgitAuthor\x1a9\n" +
 	"\vMemoryEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\x03R\x05value:\x028\x01B\f\n" +
 	"\n" +
-	"_documents\"\x19\n" +
+	"_documents\"M\n" +
+	"\tGitAuthor\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
+	"\x05email\x18\x02 \x01(\tR\x05email\x12\x16\n" +
+	"\x06source\x18\x03 \x01(\tR\x06source\"\x19\n" +
 	"\x17DirectoryTenantsRequest\"S\n" +
 	"\x0fDirectoryTenant\x12\x16\n" +
 	"\x06tenant\x18\x01 \x01(\tR\x06tenant\x12\x14\n" +
@@ -24308,7 +24389,7 @@ func file_loomcycle_proto_rawDescGZIP() []byte {
 	return file_loomcycle_proto_rawDescData
 }
 
-var file_loomcycle_proto_msgTypes = make([]protoimpl.MessageInfo, 287)
+var file_loomcycle_proto_msgTypes = make([]protoimpl.MessageInfo, 288)
 var file_loomcycle_proto_goTypes = []any{
 	(*RunRequest)(nil),                           // 0: loomcycle.v1.RunRequest
 	(*ContinueRequest)(nil),                      // 1: loomcycle.v1.ContinueRequest
@@ -24329,702 +24410,704 @@ var file_loomcycle_proto_goTypes = []any{
 	(*DirectoryBudget)(nil),                      // 16: loomcycle.v1.DirectoryBudget
 	(*DirectoryUsage)(nil),                       // 17: loomcycle.v1.DirectoryUsage
 	(*DirectoryInspectResponse)(nil),             // 18: loomcycle.v1.DirectoryInspectResponse
-	(*DirectoryTenantsRequest)(nil),              // 19: loomcycle.v1.DirectoryTenantsRequest
-	(*DirectoryTenant)(nil),                      // 20: loomcycle.v1.DirectoryTenant
-	(*DirectoryTenantsResponse)(nil),             // 21: loomcycle.v1.DirectoryTenantsResponse
-	(*AppSignIn)(nil),                            // 22: loomcycle.v1.AppSignIn
-	(*ListUserAppSignInsRequest)(nil),            // 23: loomcycle.v1.ListUserAppSignInsRequest
-	(*ListMyAppSignInsRequest)(nil),              // 24: loomcycle.v1.ListMyAppSignInsRequest
-	(*AppSignInsResponse)(nil),                   // 25: loomcycle.v1.AppSignInsResponse
-	(*EndUserAppSignInRequest)(nil),              // 26: loomcycle.v1.EndUserAppSignInRequest
-	(*EndMyAppSignInRequest)(nil),                // 27: loomcycle.v1.EndMyAppSignInRequest
-	(*EndAppSignInResponse)(nil),                 // 28: loomcycle.v1.EndAppSignInResponse
-	(*ErasureReportRequest)(nil),                 // 29: loomcycle.v1.ErasureReportRequest
-	(*ErasureTier)(nil),                          // 30: loomcycle.v1.ErasureTier
-	(*ErasureResidue)(nil),                       // 31: loomcycle.v1.ErasureResidue
-	(*ErasureReportResponse)(nil),                // 32: loomcycle.v1.ErasureReportResponse
-	(*ErasureBoundSubject)(nil),                  // 33: loomcycle.v1.ErasureBoundSubject
-	(*ErasureToken)(nil),                         // 34: loomcycle.v1.ErasureToken
-	(*ErasureAccess)(nil),                        // 35: loomcycle.v1.ErasureAccess
-	(*ErasureExecuteRequest)(nil),                // 36: loomcycle.v1.ErasureExecuteRequest
-	(*ErasureExecuteResponse)(nil),               // 37: loomcycle.v1.ErasureExecuteResponse
-	(*CompactRunRequest)(nil),                    // 38: loomcycle.v1.CompactRunRequest
-	(*CompactRunResult)(nil),                     // 39: loomcycle.v1.CompactRunResult
-	(*DeleteRunTreeRequest)(nil),                 // 40: loomcycle.v1.DeleteRunTreeRequest
-	(*DeleteRunTreeResult)(nil),                  // 41: loomcycle.v1.DeleteRunTreeResult
-	(*RunTreeNotReached)(nil),                    // 42: loomcycle.v1.RunTreeNotReached
-	(*ConfiguredRun)(nil),                        // 43: loomcycle.v1.ConfiguredRun
-	(*UpdateConfiguredRunRequest)(nil),           // 44: loomcycle.v1.UpdateConfiguredRunRequest
-	(*StartConfiguredRunRequest)(nil),            // 45: loomcycle.v1.StartConfiguredRunRequest
-	(*DeleteConfiguredRunRequest)(nil),           // 46: loomcycle.v1.DeleteConfiguredRunRequest
-	(*DeleteConfiguredRunResponse)(nil),          // 47: loomcycle.v1.DeleteConfiguredRunResponse
-	(*ReplaySessionRequest)(nil),                 // 48: loomcycle.v1.ReplaySessionRequest
-	(*ReplaySessionResult)(nil),                  // 49: loomcycle.v1.ReplaySessionResult
-	(*RunInputRequest)(nil),                      // 50: loomcycle.v1.RunInputRequest
-	(*RetuneRunRequest)(nil),                     // 51: loomcycle.v1.RetuneRunRequest
-	(*RetuneRunResponse)(nil),                    // 52: loomcycle.v1.RetuneRunResponse
-	(*RunInputResponse)(nil),                     // 53: loomcycle.v1.RunInputResponse
-	(*PutInboxFileRequest)(nil),                  // 54: loomcycle.v1.PutInboxFileRequest
-	(*PutInboxFileResponse)(nil),                 // 55: loomcycle.v1.PutInboxFileResponse
-	(*DownloadRunInboxFileRequest)(nil),          // 56: loomcycle.v1.DownloadRunInboxFileRequest
-	(*DownloadVolumeFileRequest)(nil),            // 57: loomcycle.v1.DownloadVolumeFileRequest
-	(*FileDownloadChunk)(nil),                    // 58: loomcycle.v1.FileDownloadChunk
-	(*FileDownloadInfo)(nil),                     // 59: loomcycle.v1.FileDownloadInfo
-	(*CancelTurnRequest)(nil),                    // 60: loomcycle.v1.CancelTurnRequest
-	(*CancelTurnResponse)(nil),                   // 61: loomcycle.v1.CancelTurnResponse
-	(*ReviewRunRequest)(nil),                     // 62: loomcycle.v1.ReviewRunRequest
-	(*ReviewRunResponse)(nil),                    // 63: loomcycle.v1.ReviewRunResponse
-	(*ResolveInterruptRequest)(nil),              // 64: loomcycle.v1.ResolveInterruptRequest
-	(*ResolveInterruptResponse)(nil),             // 65: loomcycle.v1.ResolveInterruptResponse
-	(*StreamRunRequest)(nil),                     // 66: loomcycle.v1.StreamRunRequest
-	(*HostAllowlist)(nil),                        // 67: loomcycle.v1.HostAllowlist
-	(*PromptSegment)(nil),                        // 68: loomcycle.v1.PromptSegment
-	(*PromptContentBlock)(nil),                   // 69: loomcycle.v1.PromptContentBlock
-	(*Event)(nil),                                // 70: loomcycle.v1.Event
-	(*WorkspaceStateInfo)(nil),                   // 71: loomcycle.v1.WorkspaceStateInfo
-	(*WorkspaceSurfaceState)(nil),                // 72: loomcycle.v1.WorkspaceSurfaceState
-	(*ChannelEventInfo)(nil),                     // 73: loomcycle.v1.ChannelEventInfo
-	(*InterruptionInfo)(nil),                     // 74: loomcycle.v1.InterruptionInfo
-	(*OverrideInfo)(nil),                         // 75: loomcycle.v1.OverrideInfo
-	(*AwaitingInput)(nil),                        // 76: loomcycle.v1.AwaitingInput
-	(*AwaitingChildren)(nil),                     // 77: loomcycle.v1.AwaitingChildren
-	(*ChildrenNote)(nil),                         // 78: loomcycle.v1.ChildrenNote
-	(*TeamDecision)(nil),                         // 79: loomcycle.v1.TeamDecision
-	(*AwaitingReview)(nil),                       // 80: loomcycle.v1.AwaitingReview
-	(*SubagentHold)(nil),                         // 81: loomcycle.v1.SubagentHold
-	(*UserInput)(nil),                            // 82: loomcycle.v1.UserInput
-	(*HostWidening)(nil),                         // 83: loomcycle.v1.HostWidening
-	(*ToolUse)(nil),                              // 84: loomcycle.v1.ToolUse
-	(*Usage)(nil),                                // 85: loomcycle.v1.Usage
-	(*Retry)(nil),                                // 86: loomcycle.v1.Retry
-	(*HookDecision)(nil),                         // 87: loomcycle.v1.HookDecision
-	(*CapabilityInertInfo)(nil),                  // 88: loomcycle.v1.CapabilityInertInfo
-	(*LimitInfo)(nil),                            // 89: loomcycle.v1.LimitInfo
-	(*FileCapturedInfo)(nil),                     // 90: loomcycle.v1.FileCapturedInfo
-	(*SurfaceInfo)(nil),                          // 91: loomcycle.v1.SurfaceInfo
-	(*TranscriptionInfo)(nil),                    // 92: loomcycle.v1.TranscriptionInfo
-	(*AdmissionInfo)(nil),                        // 93: loomcycle.v1.AdmissionInfo
-	(*ErrorInfo)(nil),                            // 94: loomcycle.v1.ErrorInfo
-	(*CallFormat)(nil),                           // 95: loomcycle.v1.CallFormat
-	(*CallRef)(nil),                              // 96: loomcycle.v1.CallRef
-	(*GetTranscriptRequest)(nil),                 // 97: loomcycle.v1.GetTranscriptRequest
-	(*Transcript)(nil),                           // 98: loomcycle.v1.Transcript
-	(*TranscriptEvent)(nil),                      // 99: loomcycle.v1.TranscriptEvent
-	(*GetAgentRequest)(nil),                      // 100: loomcycle.v1.GetAgentRequest
-	(*GetRunRequest)(nil),                        // 101: loomcycle.v1.GetRunRequest
-	(*Agent)(nil),                                // 102: loomcycle.v1.Agent
-	(*AgentUsage)(nil),                           // 103: loomcycle.v1.AgentUsage
-	(*CancelAgentRequest)(nil),                   // 104: loomcycle.v1.CancelAgentRequest
-	(*CancelAgentResponse)(nil),                  // 105: loomcycle.v1.CancelAgentResponse
-	(*ListUserAgentsRequest)(nil),                // 106: loomcycle.v1.ListUserAgentsRequest
-	(*ListUserAgentsResponse)(nil),               // 107: loomcycle.v1.ListUserAgentsResponse
-	(*ListWalkRunsRequest)(nil),                  // 108: loomcycle.v1.ListWalkRunsRequest
-	(*ListWalkRunsResponse)(nil),                 // 109: loomcycle.v1.ListWalkRunsResponse
-	(*ListChildRunsRequest)(nil),                 // 110: loomcycle.v1.ListChildRunsRequest
-	(*ListChildRunsResponse)(nil),                // 111: loomcycle.v1.ListChildRunsResponse
-	(*UsageReportRequest)(nil),                   // 112: loomcycle.v1.UsageReportRequest
-	(*UsageFilter)(nil),                          // 113: loomcycle.v1.UsageFilter
-	(*UsageAggregate)(nil),                       // 114: loomcycle.v1.UsageAggregate
-	(*UsageReportResponse)(nil),                  // 115: loomcycle.v1.UsageReportResponse
-	(*TokenLimitRequest)(nil),                    // 116: loomcycle.v1.TokenLimitRequest
-	(*TokenLimitEntry)(nil),                      // 117: loomcycle.v1.TokenLimitEntry
-	(*TokenLimitResponse)(nil),                   // 118: loomcycle.v1.TokenLimitResponse
-	(*RetentionOverrideRequest)(nil),             // 119: loomcycle.v1.RetentionOverrideRequest
-	(*RetentionOverrideEntry)(nil),               // 120: loomcycle.v1.RetentionOverrideEntry
-	(*RetentionOverrideResponse)(nil),            // 121: loomcycle.v1.RetentionOverrideResponse
-	(*TenantTelemetryRequest)(nil),               // 122: loomcycle.v1.TenantTelemetryRequest
-	(*TenantTelemetryPolicyInput)(nil),           // 123: loomcycle.v1.TenantTelemetryPolicyInput
-	(*TenantTelemetryPolicy)(nil),                // 124: loomcycle.v1.TenantTelemetryPolicy
-	(*TenantTelemetryStatus)(nil),                // 125: loomcycle.v1.TenantTelemetryStatus
-	(*TenantTelemetryTest)(nil),                  // 126: loomcycle.v1.TenantTelemetryTest
-	(*TenantTelemetryResponse)(nil),              // 127: loomcycle.v1.TenantTelemetryResponse
-	(*MergeSubjectsRequest)(nil),                 // 128: loomcycle.v1.MergeSubjectsRequest
-	(*SubjectRef)(nil),                           // 129: loomcycle.v1.SubjectRef
-	(*MergeSubjectsResponse)(nil),                // 130: loomcycle.v1.MergeSubjectsResponse
-	(*BindSubjectPrincipalRequest)(nil),          // 131: loomcycle.v1.BindSubjectPrincipalRequest
-	(*BindSubjectPrincipalResponse)(nil),         // 132: loomcycle.v1.BindSubjectPrincipalResponse
-	(*OntologyChange)(nil),                       // 133: loomcycle.v1.OntologyChange
-	(*PlanOntologyRequest)(nil),                  // 134: loomcycle.v1.PlanOntologyRequest
-	(*OntologyPlanEntry)(nil),                    // 135: loomcycle.v1.OntologyPlanEntry
-	(*OntologyPlanCount)(nil),                    // 136: loomcycle.v1.OntologyPlanCount
-	(*OntologyPlannedChange)(nil),                // 137: loomcycle.v1.OntologyPlannedChange
-	(*ApplyOntologyRollbackRequest)(nil),         // 138: loomcycle.v1.ApplyOntologyRollbackRequest
-	(*OntologyRollbackStep)(nil),                 // 139: loomcycle.v1.OntologyRollbackStep
-	(*OntologyRollbackReport)(nil),               // 140: loomcycle.v1.OntologyRollbackReport
-	(*ApplyOntologyRollbackResponse)(nil),        // 141: loomcycle.v1.ApplyOntologyRollbackResponse
-	(*AcceptOntologyChangeRequest)(nil),          // 142: loomcycle.v1.AcceptOntologyChangeRequest
-	(*OntologyChangeAccepted)(nil),               // 143: loomcycle.v1.OntologyChangeAccepted
-	(*AcceptOntologyChangeResponse)(nil),         // 144: loomcycle.v1.AcceptOntologyChangeResponse
-	(*MoveOntologySchemeRequest)(nil),            // 145: loomcycle.v1.MoveOntologySchemeRequest
-	(*OntologySchemeMoveReport)(nil),             // 146: loomcycle.v1.OntologySchemeMoveReport
-	(*MoveOntologySchemeResponse)(nil),           // 147: loomcycle.v1.MoveOntologySchemeResponse
-	(*CreateOntologySchemeDocumentRequest)(nil),  // 148: loomcycle.v1.CreateOntologySchemeDocumentRequest
-	(*CreateOntologySchemeDocumentResponse)(nil), // 149: loomcycle.v1.CreateOntologySchemeDocumentResponse
-	(*OntologySchemeTreeRequest)(nil),            // 150: loomcycle.v1.OntologySchemeTreeRequest
-	(*OntologySchemeTreeScheme)(nil),             // 151: loomcycle.v1.OntologySchemeTreeScheme
-	(*OntologySchemeTreeNode)(nil),               // 152: loomcycle.v1.OntologySchemeTreeNode
-	(*OntologySchemeTreePlacement)(nil),          // 153: loomcycle.v1.OntologySchemeTreePlacement
-	(*OntologySchemeTreeDocument)(nil),           // 154: loomcycle.v1.OntologySchemeTreeDocument
-	(*OntologySchemeTreeResponse)(nil),           // 155: loomcycle.v1.OntologySchemeTreeResponse
-	(*OntologyPlacementChange)(nil),              // 156: loomcycle.v1.OntologyPlacementChange
-	(*OntologyPlacementsRequest)(nil),            // 157: loomcycle.v1.OntologyPlacementsRequest
-	(*OntologyPlacementOutcome)(nil),             // 158: loomcycle.v1.OntologyPlacementOutcome
-	(*OntologyPlacementsResponse)(nil),           // 159: loomcycle.v1.OntologyPlacementsResponse
-	(*OntologyQuestionsRun)(nil),                 // 160: loomcycle.v1.OntologyQuestionsRun
-	(*OntologyQuestionResult)(nil),               // 161: loomcycle.v1.OntologyQuestionResult
-	(*OntologyQuestionSource)(nil),               // 162: loomcycle.v1.OntologyQuestionSource
-	(*OntologyQuestionsCompare)(nil),             // 163: loomcycle.v1.OntologyQuestionsCompare
-	(*OntologyQuestionChange)(nil),               // 164: loomcycle.v1.OntologyQuestionChange
-	(*OntologyRenameJobPlan)(nil),                // 165: loomcycle.v1.OntologyRenameJobPlan
-	(*OntologyTagMove)(nil),                      // 166: loomcycle.v1.OntologyTagMove
-	(*OntologyRenameJobStep)(nil),                // 167: loomcycle.v1.OntologyRenameJobStep
-	(*OntologyRenameCollision)(nil),              // 168: loomcycle.v1.OntologyRenameCollision
-	(*OntologyJobStatus)(nil),                    // 169: loomcycle.v1.OntologyJobStatus
-	(*GetOntologyJobRequest)(nil),                // 170: loomcycle.v1.GetOntologyJobRequest
-	(*ResumeOntologyJobRequest)(nil),             // 171: loomcycle.v1.ResumeOntologyJobRequest
-	(*OntologyJobResponse)(nil),                  // 172: loomcycle.v1.OntologyJobResponse
-	(*PlanOntologyResponse)(nil),                 // 173: loomcycle.v1.PlanOntologyResponse
-	(*OntologyRelease)(nil),                      // 174: loomcycle.v1.OntologyRelease
-	(*ListOntologyReleasesRequest)(nil),          // 175: loomcycle.v1.ListOntologyReleasesRequest
-	(*ListOntologyReleasesResponse)(nil),         // 176: loomcycle.v1.ListOntologyReleasesResponse
-	(*DiffOntologyReleasesRequest)(nil),          // 177: loomcycle.v1.DiffOntologyReleasesRequest
-	(*OntologyDiffSide)(nil),                     // 178: loomcycle.v1.OntologyDiffSide
-	(*OntologyEntryState)(nil),                   // 179: loomcycle.v1.OntologyEntryState
-	(*OntologyEntryDiff)(nil),                    // 180: loomcycle.v1.OntologyEntryDiff
-	(*DiffOntologyReleasesResponse)(nil),         // 181: loomcycle.v1.DiffOntologyReleasesResponse
-	(*ReviewQueueFilter)(nil),                    // 182: loomcycle.v1.ReviewQueueFilter
-	(*ListReviewQueueRequest)(nil),               // 183: loomcycle.v1.ListReviewQueueRequest
-	(*ReviewQueueGroup)(nil),                     // 184: loomcycle.v1.ReviewQueueGroup
-	(*ListReviewQueueResponse)(nil),              // 185: loomcycle.v1.ListReviewQueueResponse
-	(*RuleStatementsRequest)(nil),                // 186: loomcycle.v1.RuleStatementsRequest
-	(*RulingBreakdown)(nil),                      // 187: loomcycle.v1.RulingBreakdown
-	(*RulingItem)(nil),                           // 188: loomcycle.v1.RulingItem
-	(*RuleStatementsResponse)(nil),               // 189: loomcycle.v1.RuleStatementsResponse
-	(*RevertRulingRequest)(nil),                  // 190: loomcycle.v1.RevertRulingRequest
-	(*RevertRulingResponse)(nil),                 // 191: loomcycle.v1.RevertRulingResponse
-	(*ListRulingsRequest)(nil),                   // 192: loomcycle.v1.ListRulingsRequest
-	(*RulingSelector)(nil),                       // 193: loomcycle.v1.RulingSelector
-	(*RulingJudge)(nil),                          // 194: loomcycle.v1.RulingJudge
-	(*RulingPolicy)(nil),                         // 195: loomcycle.v1.RulingPolicy
-	(*RulingRecord)(nil),                         // 196: loomcycle.v1.RulingRecord
-	(*ListRulingsResponse)(nil),                  // 197: loomcycle.v1.ListRulingsResponse
-	(*ApplyReviewPolicyRequest)(nil),             // 198: loomcycle.v1.ApplyReviewPolicyRequest
-	(*PolicyRuleCount)(nil),                      // 199: loomcycle.v1.PolicyRuleCount
-	(*ApplyReviewPolicyResponse)(nil),            // 200: loomcycle.v1.ApplyReviewPolicyResponse
-	(*ConfigRequest)(nil),                        // 201: loomcycle.v1.ConfigRequest
-	(*ConfigResponse)(nil),                       // 202: loomcycle.v1.ConfigResponse
-	(*HealthRequest)(nil),                        // 203: loomcycle.v1.HealthRequest
-	(*HealthResponse)(nil),                       // 204: loomcycle.v1.HealthResponse
-	(*PauseRuntimeRequest)(nil),                  // 205: loomcycle.v1.PauseRuntimeRequest
-	(*PauseRuntimeResponse)(nil),                 // 206: loomcycle.v1.PauseRuntimeResponse
-	(*ResumeRuntimeRequest)(nil),                 // 207: loomcycle.v1.ResumeRuntimeRequest
-	(*ResumeRuntimeResponse)(nil),                // 208: loomcycle.v1.ResumeRuntimeResponse
-	(*GetRuntimeStateRequest)(nil),               // 209: loomcycle.v1.GetRuntimeStateRequest
-	(*RuntimeStateResponse)(nil),                 // 210: loomcycle.v1.RuntimeStateResponse
-	(*ResolveProbeRequest)(nil),                  // 211: loomcycle.v1.ResolveProbeRequest
-	(*ResolverMatrixResponse)(nil),               // 212: loomcycle.v1.ResolverMatrixResponse
-	(*ResolverProviderAvailability)(nil),         // 213: loomcycle.v1.ResolverProviderAvailability
-	(*ResolverModelStatus)(nil),                  // 214: loomcycle.v1.ResolverModelStatus
-	(*CreateSnapshotRequest)(nil),                // 215: loomcycle.v1.CreateSnapshotRequest
-	(*SnapshotDescriptor)(nil),                   // 216: loomcycle.v1.SnapshotDescriptor
-	(*ListSnapshotsRequest)(nil),                 // 217: loomcycle.v1.ListSnapshotsRequest
-	(*ListSnapshotsResponse)(nil),                // 218: loomcycle.v1.ListSnapshotsResponse
-	(*GetSnapshotRequest)(nil),                   // 219: loomcycle.v1.GetSnapshotRequest
-	(*SnapshotEnvelope)(nil),                     // 220: loomcycle.v1.SnapshotEnvelope
-	(*ExportSnapshotRequest)(nil),                // 221: loomcycle.v1.ExportSnapshotRequest
-	(*ExportSnapshotResponse)(nil),               // 222: loomcycle.v1.ExportSnapshotResponse
-	(*RestoreSnapshotRequest)(nil),               // 223: loomcycle.v1.RestoreSnapshotRequest
-	(*RestoreSnapshotResponse)(nil),              // 224: loomcycle.v1.RestoreSnapshotResponse
-	(*DeleteSnapshotRequest)(nil),                // 225: loomcycle.v1.DeleteSnapshotRequest
-	(*DeleteSnapshotResponse)(nil),               // 226: loomcycle.v1.DeleteSnapshotResponse
-	(*SubstrateRequest)(nil),                     // 227: loomcycle.v1.SubstrateRequest
-	(*SubstrateResponse)(nil),                    // 228: loomcycle.v1.SubstrateResponse
-	(*ListChannelsRequest)(nil),                  // 229: loomcycle.v1.ListChannelsRequest
-	(*ListChannelsResponse)(nil),                 // 230: loomcycle.v1.ListChannelsResponse
-	(*ChannelDescriptor)(nil),                    // 231: loomcycle.v1.ChannelDescriptor
-	(*StreamUserRunStatesRequest)(nil),           // 232: loomcycle.v1.StreamUserRunStatesRequest
-	(*RunStateEvent)(nil),                        // 233: loomcycle.v1.RunStateEvent
-	(*ParentContext)(nil),                        // 234: loomcycle.v1.ParentContext
-	(*PublishChannelRequest)(nil),                // 235: loomcycle.v1.PublishChannelRequest
-	(*PublishChannelResponse)(nil),               // 236: loomcycle.v1.PublishChannelResponse
-	(*SubscribeChannelRequest)(nil),              // 237: loomcycle.v1.SubscribeChannelRequest
-	(*SubscribeChannelResponse)(nil),             // 238: loomcycle.v1.SubscribeChannelResponse
-	(*ChannelMessage)(nil),                       // 239: loomcycle.v1.ChannelMessage
-	(*PeekChannelRequest)(nil),                   // 240: loomcycle.v1.PeekChannelRequest
-	(*PeekChannelResponse)(nil),                  // 241: loomcycle.v1.PeekChannelResponse
-	(*ListTeamChannelsRequest)(nil),              // 242: loomcycle.v1.ListTeamChannelsRequest
-	(*TeamChannelDescriptor)(nil),                // 243: loomcycle.v1.TeamChannelDescriptor
-	(*ListTeamChannelsResponse)(nil),             // 244: loomcycle.v1.ListTeamChannelsResponse
-	(*PeekTeamChannelRequest)(nil),               // 245: loomcycle.v1.PeekTeamChannelRequest
-	(*PeekTeamChannelResponse)(nil),              // 246: loomcycle.v1.PeekTeamChannelResponse
-	(*ReleaseTeamChannelRequest)(nil),            // 247: loomcycle.v1.ReleaseTeamChannelRequest
-	(*ReleaseTeamChannelResponse)(nil),           // 248: loomcycle.v1.ReleaseTeamChannelResponse
-	(*AckChannelRequest)(nil),                    // 249: loomcycle.v1.AckChannelRequest
-	(*AckChannelResponse)(nil),                   // 250: loomcycle.v1.AckChannelResponse
-	(*AwaitChannelsRequest)(nil),                 // 251: loomcycle.v1.AwaitChannelsRequest
-	(*AwaitChannelEntry)(nil),                    // 252: loomcycle.v1.AwaitChannelEntry
-	(*AwaitChannelsResponse)(nil),                // 253: loomcycle.v1.AwaitChannelsResponse
-	(*BroadcastChannelsRequest)(nil),             // 254: loomcycle.v1.BroadcastChannelsRequest
-	(*BroadcastChannelEntry)(nil),                // 255: loomcycle.v1.BroadcastChannelEntry
-	(*BroadcastChannelsResponse)(nil),            // 256: loomcycle.v1.BroadcastChannelsResponse
-	(*CalcRequest)(nil),                          // 257: loomcycle.v1.CalcRequest
-	(*CalcResponse)(nil),                         // 258: loomcycle.v1.CalcResponse
-	(*DecideRequest)(nil),                        // 259: loomcycle.v1.DecideRequest
-	(*DecisionQuestion)(nil),                     // 260: loomcycle.v1.DecisionQuestion
-	(*DecideResponse)(nil),                       // 261: loomcycle.v1.DecideResponse
-	(*DecisionUsage)(nil),                        // 262: loomcycle.v1.DecisionUsage
-	(*ListDecisionModelsRequest)(nil),            // 263: loomcycle.v1.ListDecisionModelsRequest
-	(*ListDecisionModelsResponse)(nil),           // 264: loomcycle.v1.ListDecisionModelsResponse
-	(*DecisionModel)(nil),                        // 265: loomcycle.v1.DecisionModel
-	(*DecisionLimits)(nil),                       // 266: loomcycle.v1.DecisionLimits
-	nil,                                          // 267: loomcycle.v1.RunRequest.UserCredentialsEntry
-	nil,                                          // 268: loomcycle.v1.ContinueRequest.UserCredentialsEntry
-	nil,                                          // 269: loomcycle.v1.DirectoryInspectResponse.MemoryEntry
-	nil,                                          // 270: loomcycle.v1.ErasureTier.CountsEntry
-	nil,                                          // 271: loomcycle.v1.ErasureExecuteResponse.DeletedEntry
-	nil,                                          // 272: loomcycle.v1.ErasureExecuteResponse.RetainedEntry
-	nil,                                          // 273: loomcycle.v1.DeleteRunTreeResult.CountsEntry
-	nil,                                          // 274: loomcycle.v1.DeleteRunTreeResult.KeptEntry
-	nil,                                          // 275: loomcycle.v1.StartConfiguredRunRequest.UserCredentialsEntry
-	nil,                                          // 276: loomcycle.v1.OntologyPlanCount.ByStatusEntry
-	nil,                                          // 277: loomcycle.v1.OntologyPlannedChange.CountsEntry
-	nil,                                          // 278: loomcycle.v1.OntologyChangeAccepted.CountsEntry
-	nil,                                          // 279: loomcycle.v1.OntologyPlacementsResponse.CountsEntry
-	nil,                                          // 280: loomcycle.v1.OntologyJobStatus.DoneEntry
-	nil,                                          // 281: loomcycle.v1.ResolverMatrixResponse.ProvidersEntry
-	nil,                                          // 282: loomcycle.v1.ResolverProviderAvailability.ModelsEntry
-	nil,                                          // 283: loomcycle.v1.RestoreSnapshotResponse.RestoredEntry
-	nil,                                          // 284: loomcycle.v1.AwaitChannelsResponse.ResultsEntry
-	nil,                                          // 285: loomcycle.v1.DecideRequest.QuestionsEntry
-	nil,                                          // 286: loomcycle.v1.DecideResponse.AnswersEntry
-	(*timestamppb.Timestamp)(nil),                // 287: google.protobuf.Timestamp
+	(*GitAuthor)(nil),                            // 19: loomcycle.v1.GitAuthor
+	(*DirectoryTenantsRequest)(nil),              // 20: loomcycle.v1.DirectoryTenantsRequest
+	(*DirectoryTenant)(nil),                      // 21: loomcycle.v1.DirectoryTenant
+	(*DirectoryTenantsResponse)(nil),             // 22: loomcycle.v1.DirectoryTenantsResponse
+	(*AppSignIn)(nil),                            // 23: loomcycle.v1.AppSignIn
+	(*ListUserAppSignInsRequest)(nil),            // 24: loomcycle.v1.ListUserAppSignInsRequest
+	(*ListMyAppSignInsRequest)(nil),              // 25: loomcycle.v1.ListMyAppSignInsRequest
+	(*AppSignInsResponse)(nil),                   // 26: loomcycle.v1.AppSignInsResponse
+	(*EndUserAppSignInRequest)(nil),              // 27: loomcycle.v1.EndUserAppSignInRequest
+	(*EndMyAppSignInRequest)(nil),                // 28: loomcycle.v1.EndMyAppSignInRequest
+	(*EndAppSignInResponse)(nil),                 // 29: loomcycle.v1.EndAppSignInResponse
+	(*ErasureReportRequest)(nil),                 // 30: loomcycle.v1.ErasureReportRequest
+	(*ErasureTier)(nil),                          // 31: loomcycle.v1.ErasureTier
+	(*ErasureResidue)(nil),                       // 32: loomcycle.v1.ErasureResidue
+	(*ErasureReportResponse)(nil),                // 33: loomcycle.v1.ErasureReportResponse
+	(*ErasureBoundSubject)(nil),                  // 34: loomcycle.v1.ErasureBoundSubject
+	(*ErasureToken)(nil),                         // 35: loomcycle.v1.ErasureToken
+	(*ErasureAccess)(nil),                        // 36: loomcycle.v1.ErasureAccess
+	(*ErasureExecuteRequest)(nil),                // 37: loomcycle.v1.ErasureExecuteRequest
+	(*ErasureExecuteResponse)(nil),               // 38: loomcycle.v1.ErasureExecuteResponse
+	(*CompactRunRequest)(nil),                    // 39: loomcycle.v1.CompactRunRequest
+	(*CompactRunResult)(nil),                     // 40: loomcycle.v1.CompactRunResult
+	(*DeleteRunTreeRequest)(nil),                 // 41: loomcycle.v1.DeleteRunTreeRequest
+	(*DeleteRunTreeResult)(nil),                  // 42: loomcycle.v1.DeleteRunTreeResult
+	(*RunTreeNotReached)(nil),                    // 43: loomcycle.v1.RunTreeNotReached
+	(*ConfiguredRun)(nil),                        // 44: loomcycle.v1.ConfiguredRun
+	(*UpdateConfiguredRunRequest)(nil),           // 45: loomcycle.v1.UpdateConfiguredRunRequest
+	(*StartConfiguredRunRequest)(nil),            // 46: loomcycle.v1.StartConfiguredRunRequest
+	(*DeleteConfiguredRunRequest)(nil),           // 47: loomcycle.v1.DeleteConfiguredRunRequest
+	(*DeleteConfiguredRunResponse)(nil),          // 48: loomcycle.v1.DeleteConfiguredRunResponse
+	(*ReplaySessionRequest)(nil),                 // 49: loomcycle.v1.ReplaySessionRequest
+	(*ReplaySessionResult)(nil),                  // 50: loomcycle.v1.ReplaySessionResult
+	(*RunInputRequest)(nil),                      // 51: loomcycle.v1.RunInputRequest
+	(*RetuneRunRequest)(nil),                     // 52: loomcycle.v1.RetuneRunRequest
+	(*RetuneRunResponse)(nil),                    // 53: loomcycle.v1.RetuneRunResponse
+	(*RunInputResponse)(nil),                     // 54: loomcycle.v1.RunInputResponse
+	(*PutInboxFileRequest)(nil),                  // 55: loomcycle.v1.PutInboxFileRequest
+	(*PutInboxFileResponse)(nil),                 // 56: loomcycle.v1.PutInboxFileResponse
+	(*DownloadRunInboxFileRequest)(nil),          // 57: loomcycle.v1.DownloadRunInboxFileRequest
+	(*DownloadVolumeFileRequest)(nil),            // 58: loomcycle.v1.DownloadVolumeFileRequest
+	(*FileDownloadChunk)(nil),                    // 59: loomcycle.v1.FileDownloadChunk
+	(*FileDownloadInfo)(nil),                     // 60: loomcycle.v1.FileDownloadInfo
+	(*CancelTurnRequest)(nil),                    // 61: loomcycle.v1.CancelTurnRequest
+	(*CancelTurnResponse)(nil),                   // 62: loomcycle.v1.CancelTurnResponse
+	(*ReviewRunRequest)(nil),                     // 63: loomcycle.v1.ReviewRunRequest
+	(*ReviewRunResponse)(nil),                    // 64: loomcycle.v1.ReviewRunResponse
+	(*ResolveInterruptRequest)(nil),              // 65: loomcycle.v1.ResolveInterruptRequest
+	(*ResolveInterruptResponse)(nil),             // 66: loomcycle.v1.ResolveInterruptResponse
+	(*StreamRunRequest)(nil),                     // 67: loomcycle.v1.StreamRunRequest
+	(*HostAllowlist)(nil),                        // 68: loomcycle.v1.HostAllowlist
+	(*PromptSegment)(nil),                        // 69: loomcycle.v1.PromptSegment
+	(*PromptContentBlock)(nil),                   // 70: loomcycle.v1.PromptContentBlock
+	(*Event)(nil),                                // 71: loomcycle.v1.Event
+	(*WorkspaceStateInfo)(nil),                   // 72: loomcycle.v1.WorkspaceStateInfo
+	(*WorkspaceSurfaceState)(nil),                // 73: loomcycle.v1.WorkspaceSurfaceState
+	(*ChannelEventInfo)(nil),                     // 74: loomcycle.v1.ChannelEventInfo
+	(*InterruptionInfo)(nil),                     // 75: loomcycle.v1.InterruptionInfo
+	(*OverrideInfo)(nil),                         // 76: loomcycle.v1.OverrideInfo
+	(*AwaitingInput)(nil),                        // 77: loomcycle.v1.AwaitingInput
+	(*AwaitingChildren)(nil),                     // 78: loomcycle.v1.AwaitingChildren
+	(*ChildrenNote)(nil),                         // 79: loomcycle.v1.ChildrenNote
+	(*TeamDecision)(nil),                         // 80: loomcycle.v1.TeamDecision
+	(*AwaitingReview)(nil),                       // 81: loomcycle.v1.AwaitingReview
+	(*SubagentHold)(nil),                         // 82: loomcycle.v1.SubagentHold
+	(*UserInput)(nil),                            // 83: loomcycle.v1.UserInput
+	(*HostWidening)(nil),                         // 84: loomcycle.v1.HostWidening
+	(*ToolUse)(nil),                              // 85: loomcycle.v1.ToolUse
+	(*Usage)(nil),                                // 86: loomcycle.v1.Usage
+	(*Retry)(nil),                                // 87: loomcycle.v1.Retry
+	(*HookDecision)(nil),                         // 88: loomcycle.v1.HookDecision
+	(*CapabilityInertInfo)(nil),                  // 89: loomcycle.v1.CapabilityInertInfo
+	(*LimitInfo)(nil),                            // 90: loomcycle.v1.LimitInfo
+	(*FileCapturedInfo)(nil),                     // 91: loomcycle.v1.FileCapturedInfo
+	(*SurfaceInfo)(nil),                          // 92: loomcycle.v1.SurfaceInfo
+	(*TranscriptionInfo)(nil),                    // 93: loomcycle.v1.TranscriptionInfo
+	(*AdmissionInfo)(nil),                        // 94: loomcycle.v1.AdmissionInfo
+	(*ErrorInfo)(nil),                            // 95: loomcycle.v1.ErrorInfo
+	(*CallFormat)(nil),                           // 96: loomcycle.v1.CallFormat
+	(*CallRef)(nil),                              // 97: loomcycle.v1.CallRef
+	(*GetTranscriptRequest)(nil),                 // 98: loomcycle.v1.GetTranscriptRequest
+	(*Transcript)(nil),                           // 99: loomcycle.v1.Transcript
+	(*TranscriptEvent)(nil),                      // 100: loomcycle.v1.TranscriptEvent
+	(*GetAgentRequest)(nil),                      // 101: loomcycle.v1.GetAgentRequest
+	(*GetRunRequest)(nil),                        // 102: loomcycle.v1.GetRunRequest
+	(*Agent)(nil),                                // 103: loomcycle.v1.Agent
+	(*AgentUsage)(nil),                           // 104: loomcycle.v1.AgentUsage
+	(*CancelAgentRequest)(nil),                   // 105: loomcycle.v1.CancelAgentRequest
+	(*CancelAgentResponse)(nil),                  // 106: loomcycle.v1.CancelAgentResponse
+	(*ListUserAgentsRequest)(nil),                // 107: loomcycle.v1.ListUserAgentsRequest
+	(*ListUserAgentsResponse)(nil),               // 108: loomcycle.v1.ListUserAgentsResponse
+	(*ListWalkRunsRequest)(nil),                  // 109: loomcycle.v1.ListWalkRunsRequest
+	(*ListWalkRunsResponse)(nil),                 // 110: loomcycle.v1.ListWalkRunsResponse
+	(*ListChildRunsRequest)(nil),                 // 111: loomcycle.v1.ListChildRunsRequest
+	(*ListChildRunsResponse)(nil),                // 112: loomcycle.v1.ListChildRunsResponse
+	(*UsageReportRequest)(nil),                   // 113: loomcycle.v1.UsageReportRequest
+	(*UsageFilter)(nil),                          // 114: loomcycle.v1.UsageFilter
+	(*UsageAggregate)(nil),                       // 115: loomcycle.v1.UsageAggregate
+	(*UsageReportResponse)(nil),                  // 116: loomcycle.v1.UsageReportResponse
+	(*TokenLimitRequest)(nil),                    // 117: loomcycle.v1.TokenLimitRequest
+	(*TokenLimitEntry)(nil),                      // 118: loomcycle.v1.TokenLimitEntry
+	(*TokenLimitResponse)(nil),                   // 119: loomcycle.v1.TokenLimitResponse
+	(*RetentionOverrideRequest)(nil),             // 120: loomcycle.v1.RetentionOverrideRequest
+	(*RetentionOverrideEntry)(nil),               // 121: loomcycle.v1.RetentionOverrideEntry
+	(*RetentionOverrideResponse)(nil),            // 122: loomcycle.v1.RetentionOverrideResponse
+	(*TenantTelemetryRequest)(nil),               // 123: loomcycle.v1.TenantTelemetryRequest
+	(*TenantTelemetryPolicyInput)(nil),           // 124: loomcycle.v1.TenantTelemetryPolicyInput
+	(*TenantTelemetryPolicy)(nil),                // 125: loomcycle.v1.TenantTelemetryPolicy
+	(*TenantTelemetryStatus)(nil),                // 126: loomcycle.v1.TenantTelemetryStatus
+	(*TenantTelemetryTest)(nil),                  // 127: loomcycle.v1.TenantTelemetryTest
+	(*TenantTelemetryResponse)(nil),              // 128: loomcycle.v1.TenantTelemetryResponse
+	(*MergeSubjectsRequest)(nil),                 // 129: loomcycle.v1.MergeSubjectsRequest
+	(*SubjectRef)(nil),                           // 130: loomcycle.v1.SubjectRef
+	(*MergeSubjectsResponse)(nil),                // 131: loomcycle.v1.MergeSubjectsResponse
+	(*BindSubjectPrincipalRequest)(nil),          // 132: loomcycle.v1.BindSubjectPrincipalRequest
+	(*BindSubjectPrincipalResponse)(nil),         // 133: loomcycle.v1.BindSubjectPrincipalResponse
+	(*OntologyChange)(nil),                       // 134: loomcycle.v1.OntologyChange
+	(*PlanOntologyRequest)(nil),                  // 135: loomcycle.v1.PlanOntologyRequest
+	(*OntologyPlanEntry)(nil),                    // 136: loomcycle.v1.OntologyPlanEntry
+	(*OntologyPlanCount)(nil),                    // 137: loomcycle.v1.OntologyPlanCount
+	(*OntologyPlannedChange)(nil),                // 138: loomcycle.v1.OntologyPlannedChange
+	(*ApplyOntologyRollbackRequest)(nil),         // 139: loomcycle.v1.ApplyOntologyRollbackRequest
+	(*OntologyRollbackStep)(nil),                 // 140: loomcycle.v1.OntologyRollbackStep
+	(*OntologyRollbackReport)(nil),               // 141: loomcycle.v1.OntologyRollbackReport
+	(*ApplyOntologyRollbackResponse)(nil),        // 142: loomcycle.v1.ApplyOntologyRollbackResponse
+	(*AcceptOntologyChangeRequest)(nil),          // 143: loomcycle.v1.AcceptOntologyChangeRequest
+	(*OntologyChangeAccepted)(nil),               // 144: loomcycle.v1.OntologyChangeAccepted
+	(*AcceptOntologyChangeResponse)(nil),         // 145: loomcycle.v1.AcceptOntologyChangeResponse
+	(*MoveOntologySchemeRequest)(nil),            // 146: loomcycle.v1.MoveOntologySchemeRequest
+	(*OntologySchemeMoveReport)(nil),             // 147: loomcycle.v1.OntologySchemeMoveReport
+	(*MoveOntologySchemeResponse)(nil),           // 148: loomcycle.v1.MoveOntologySchemeResponse
+	(*CreateOntologySchemeDocumentRequest)(nil),  // 149: loomcycle.v1.CreateOntologySchemeDocumentRequest
+	(*CreateOntologySchemeDocumentResponse)(nil), // 150: loomcycle.v1.CreateOntologySchemeDocumentResponse
+	(*OntologySchemeTreeRequest)(nil),            // 151: loomcycle.v1.OntologySchemeTreeRequest
+	(*OntologySchemeTreeScheme)(nil),             // 152: loomcycle.v1.OntologySchemeTreeScheme
+	(*OntologySchemeTreeNode)(nil),               // 153: loomcycle.v1.OntologySchemeTreeNode
+	(*OntologySchemeTreePlacement)(nil),          // 154: loomcycle.v1.OntologySchemeTreePlacement
+	(*OntologySchemeTreeDocument)(nil),           // 155: loomcycle.v1.OntologySchemeTreeDocument
+	(*OntologySchemeTreeResponse)(nil),           // 156: loomcycle.v1.OntologySchemeTreeResponse
+	(*OntologyPlacementChange)(nil),              // 157: loomcycle.v1.OntologyPlacementChange
+	(*OntologyPlacementsRequest)(nil),            // 158: loomcycle.v1.OntologyPlacementsRequest
+	(*OntologyPlacementOutcome)(nil),             // 159: loomcycle.v1.OntologyPlacementOutcome
+	(*OntologyPlacementsResponse)(nil),           // 160: loomcycle.v1.OntologyPlacementsResponse
+	(*OntologyQuestionsRun)(nil),                 // 161: loomcycle.v1.OntologyQuestionsRun
+	(*OntologyQuestionResult)(nil),               // 162: loomcycle.v1.OntologyQuestionResult
+	(*OntologyQuestionSource)(nil),               // 163: loomcycle.v1.OntologyQuestionSource
+	(*OntologyQuestionsCompare)(nil),             // 164: loomcycle.v1.OntologyQuestionsCompare
+	(*OntologyQuestionChange)(nil),               // 165: loomcycle.v1.OntologyQuestionChange
+	(*OntologyRenameJobPlan)(nil),                // 166: loomcycle.v1.OntologyRenameJobPlan
+	(*OntologyTagMove)(nil),                      // 167: loomcycle.v1.OntologyTagMove
+	(*OntologyRenameJobStep)(nil),                // 168: loomcycle.v1.OntologyRenameJobStep
+	(*OntologyRenameCollision)(nil),              // 169: loomcycle.v1.OntologyRenameCollision
+	(*OntologyJobStatus)(nil),                    // 170: loomcycle.v1.OntologyJobStatus
+	(*GetOntologyJobRequest)(nil),                // 171: loomcycle.v1.GetOntologyJobRequest
+	(*ResumeOntologyJobRequest)(nil),             // 172: loomcycle.v1.ResumeOntologyJobRequest
+	(*OntologyJobResponse)(nil),                  // 173: loomcycle.v1.OntologyJobResponse
+	(*PlanOntologyResponse)(nil),                 // 174: loomcycle.v1.PlanOntologyResponse
+	(*OntologyRelease)(nil),                      // 175: loomcycle.v1.OntologyRelease
+	(*ListOntologyReleasesRequest)(nil),          // 176: loomcycle.v1.ListOntologyReleasesRequest
+	(*ListOntologyReleasesResponse)(nil),         // 177: loomcycle.v1.ListOntologyReleasesResponse
+	(*DiffOntologyReleasesRequest)(nil),          // 178: loomcycle.v1.DiffOntologyReleasesRequest
+	(*OntologyDiffSide)(nil),                     // 179: loomcycle.v1.OntologyDiffSide
+	(*OntologyEntryState)(nil),                   // 180: loomcycle.v1.OntologyEntryState
+	(*OntologyEntryDiff)(nil),                    // 181: loomcycle.v1.OntologyEntryDiff
+	(*DiffOntologyReleasesResponse)(nil),         // 182: loomcycle.v1.DiffOntologyReleasesResponse
+	(*ReviewQueueFilter)(nil),                    // 183: loomcycle.v1.ReviewQueueFilter
+	(*ListReviewQueueRequest)(nil),               // 184: loomcycle.v1.ListReviewQueueRequest
+	(*ReviewQueueGroup)(nil),                     // 185: loomcycle.v1.ReviewQueueGroup
+	(*ListReviewQueueResponse)(nil),              // 186: loomcycle.v1.ListReviewQueueResponse
+	(*RuleStatementsRequest)(nil),                // 187: loomcycle.v1.RuleStatementsRequest
+	(*RulingBreakdown)(nil),                      // 188: loomcycle.v1.RulingBreakdown
+	(*RulingItem)(nil),                           // 189: loomcycle.v1.RulingItem
+	(*RuleStatementsResponse)(nil),               // 190: loomcycle.v1.RuleStatementsResponse
+	(*RevertRulingRequest)(nil),                  // 191: loomcycle.v1.RevertRulingRequest
+	(*RevertRulingResponse)(nil),                 // 192: loomcycle.v1.RevertRulingResponse
+	(*ListRulingsRequest)(nil),                   // 193: loomcycle.v1.ListRulingsRequest
+	(*RulingSelector)(nil),                       // 194: loomcycle.v1.RulingSelector
+	(*RulingJudge)(nil),                          // 195: loomcycle.v1.RulingJudge
+	(*RulingPolicy)(nil),                         // 196: loomcycle.v1.RulingPolicy
+	(*RulingRecord)(nil),                         // 197: loomcycle.v1.RulingRecord
+	(*ListRulingsResponse)(nil),                  // 198: loomcycle.v1.ListRulingsResponse
+	(*ApplyReviewPolicyRequest)(nil),             // 199: loomcycle.v1.ApplyReviewPolicyRequest
+	(*PolicyRuleCount)(nil),                      // 200: loomcycle.v1.PolicyRuleCount
+	(*ApplyReviewPolicyResponse)(nil),            // 201: loomcycle.v1.ApplyReviewPolicyResponse
+	(*ConfigRequest)(nil),                        // 202: loomcycle.v1.ConfigRequest
+	(*ConfigResponse)(nil),                       // 203: loomcycle.v1.ConfigResponse
+	(*HealthRequest)(nil),                        // 204: loomcycle.v1.HealthRequest
+	(*HealthResponse)(nil),                       // 205: loomcycle.v1.HealthResponse
+	(*PauseRuntimeRequest)(nil),                  // 206: loomcycle.v1.PauseRuntimeRequest
+	(*PauseRuntimeResponse)(nil),                 // 207: loomcycle.v1.PauseRuntimeResponse
+	(*ResumeRuntimeRequest)(nil),                 // 208: loomcycle.v1.ResumeRuntimeRequest
+	(*ResumeRuntimeResponse)(nil),                // 209: loomcycle.v1.ResumeRuntimeResponse
+	(*GetRuntimeStateRequest)(nil),               // 210: loomcycle.v1.GetRuntimeStateRequest
+	(*RuntimeStateResponse)(nil),                 // 211: loomcycle.v1.RuntimeStateResponse
+	(*ResolveProbeRequest)(nil),                  // 212: loomcycle.v1.ResolveProbeRequest
+	(*ResolverMatrixResponse)(nil),               // 213: loomcycle.v1.ResolverMatrixResponse
+	(*ResolverProviderAvailability)(nil),         // 214: loomcycle.v1.ResolverProviderAvailability
+	(*ResolverModelStatus)(nil),                  // 215: loomcycle.v1.ResolverModelStatus
+	(*CreateSnapshotRequest)(nil),                // 216: loomcycle.v1.CreateSnapshotRequest
+	(*SnapshotDescriptor)(nil),                   // 217: loomcycle.v1.SnapshotDescriptor
+	(*ListSnapshotsRequest)(nil),                 // 218: loomcycle.v1.ListSnapshotsRequest
+	(*ListSnapshotsResponse)(nil),                // 219: loomcycle.v1.ListSnapshotsResponse
+	(*GetSnapshotRequest)(nil),                   // 220: loomcycle.v1.GetSnapshotRequest
+	(*SnapshotEnvelope)(nil),                     // 221: loomcycle.v1.SnapshotEnvelope
+	(*ExportSnapshotRequest)(nil),                // 222: loomcycle.v1.ExportSnapshotRequest
+	(*ExportSnapshotResponse)(nil),               // 223: loomcycle.v1.ExportSnapshotResponse
+	(*RestoreSnapshotRequest)(nil),               // 224: loomcycle.v1.RestoreSnapshotRequest
+	(*RestoreSnapshotResponse)(nil),              // 225: loomcycle.v1.RestoreSnapshotResponse
+	(*DeleteSnapshotRequest)(nil),                // 226: loomcycle.v1.DeleteSnapshotRequest
+	(*DeleteSnapshotResponse)(nil),               // 227: loomcycle.v1.DeleteSnapshotResponse
+	(*SubstrateRequest)(nil),                     // 228: loomcycle.v1.SubstrateRequest
+	(*SubstrateResponse)(nil),                    // 229: loomcycle.v1.SubstrateResponse
+	(*ListChannelsRequest)(nil),                  // 230: loomcycle.v1.ListChannelsRequest
+	(*ListChannelsResponse)(nil),                 // 231: loomcycle.v1.ListChannelsResponse
+	(*ChannelDescriptor)(nil),                    // 232: loomcycle.v1.ChannelDescriptor
+	(*StreamUserRunStatesRequest)(nil),           // 233: loomcycle.v1.StreamUserRunStatesRequest
+	(*RunStateEvent)(nil),                        // 234: loomcycle.v1.RunStateEvent
+	(*ParentContext)(nil),                        // 235: loomcycle.v1.ParentContext
+	(*PublishChannelRequest)(nil),                // 236: loomcycle.v1.PublishChannelRequest
+	(*PublishChannelResponse)(nil),               // 237: loomcycle.v1.PublishChannelResponse
+	(*SubscribeChannelRequest)(nil),              // 238: loomcycle.v1.SubscribeChannelRequest
+	(*SubscribeChannelResponse)(nil),             // 239: loomcycle.v1.SubscribeChannelResponse
+	(*ChannelMessage)(nil),                       // 240: loomcycle.v1.ChannelMessage
+	(*PeekChannelRequest)(nil),                   // 241: loomcycle.v1.PeekChannelRequest
+	(*PeekChannelResponse)(nil),                  // 242: loomcycle.v1.PeekChannelResponse
+	(*ListTeamChannelsRequest)(nil),              // 243: loomcycle.v1.ListTeamChannelsRequest
+	(*TeamChannelDescriptor)(nil),                // 244: loomcycle.v1.TeamChannelDescriptor
+	(*ListTeamChannelsResponse)(nil),             // 245: loomcycle.v1.ListTeamChannelsResponse
+	(*PeekTeamChannelRequest)(nil),               // 246: loomcycle.v1.PeekTeamChannelRequest
+	(*PeekTeamChannelResponse)(nil),              // 247: loomcycle.v1.PeekTeamChannelResponse
+	(*ReleaseTeamChannelRequest)(nil),            // 248: loomcycle.v1.ReleaseTeamChannelRequest
+	(*ReleaseTeamChannelResponse)(nil),           // 249: loomcycle.v1.ReleaseTeamChannelResponse
+	(*AckChannelRequest)(nil),                    // 250: loomcycle.v1.AckChannelRequest
+	(*AckChannelResponse)(nil),                   // 251: loomcycle.v1.AckChannelResponse
+	(*AwaitChannelsRequest)(nil),                 // 252: loomcycle.v1.AwaitChannelsRequest
+	(*AwaitChannelEntry)(nil),                    // 253: loomcycle.v1.AwaitChannelEntry
+	(*AwaitChannelsResponse)(nil),                // 254: loomcycle.v1.AwaitChannelsResponse
+	(*BroadcastChannelsRequest)(nil),             // 255: loomcycle.v1.BroadcastChannelsRequest
+	(*BroadcastChannelEntry)(nil),                // 256: loomcycle.v1.BroadcastChannelEntry
+	(*BroadcastChannelsResponse)(nil),            // 257: loomcycle.v1.BroadcastChannelsResponse
+	(*CalcRequest)(nil),                          // 258: loomcycle.v1.CalcRequest
+	(*CalcResponse)(nil),                         // 259: loomcycle.v1.CalcResponse
+	(*DecideRequest)(nil),                        // 260: loomcycle.v1.DecideRequest
+	(*DecisionQuestion)(nil),                     // 261: loomcycle.v1.DecisionQuestion
+	(*DecideResponse)(nil),                       // 262: loomcycle.v1.DecideResponse
+	(*DecisionUsage)(nil),                        // 263: loomcycle.v1.DecisionUsage
+	(*ListDecisionModelsRequest)(nil),            // 264: loomcycle.v1.ListDecisionModelsRequest
+	(*ListDecisionModelsResponse)(nil),           // 265: loomcycle.v1.ListDecisionModelsResponse
+	(*DecisionModel)(nil),                        // 266: loomcycle.v1.DecisionModel
+	(*DecisionLimits)(nil),                       // 267: loomcycle.v1.DecisionLimits
+	nil,                                          // 268: loomcycle.v1.RunRequest.UserCredentialsEntry
+	nil,                                          // 269: loomcycle.v1.ContinueRequest.UserCredentialsEntry
+	nil,                                          // 270: loomcycle.v1.DirectoryInspectResponse.MemoryEntry
+	nil,                                          // 271: loomcycle.v1.ErasureTier.CountsEntry
+	nil,                                          // 272: loomcycle.v1.ErasureExecuteResponse.DeletedEntry
+	nil,                                          // 273: loomcycle.v1.ErasureExecuteResponse.RetainedEntry
+	nil,                                          // 274: loomcycle.v1.DeleteRunTreeResult.CountsEntry
+	nil,                                          // 275: loomcycle.v1.DeleteRunTreeResult.KeptEntry
+	nil,                                          // 276: loomcycle.v1.StartConfiguredRunRequest.UserCredentialsEntry
+	nil,                                          // 277: loomcycle.v1.OntologyPlanCount.ByStatusEntry
+	nil,                                          // 278: loomcycle.v1.OntologyPlannedChange.CountsEntry
+	nil,                                          // 279: loomcycle.v1.OntologyChangeAccepted.CountsEntry
+	nil,                                          // 280: loomcycle.v1.OntologyPlacementsResponse.CountsEntry
+	nil,                                          // 281: loomcycle.v1.OntologyJobStatus.DoneEntry
+	nil,                                          // 282: loomcycle.v1.ResolverMatrixResponse.ProvidersEntry
+	nil,                                          // 283: loomcycle.v1.ResolverProviderAvailability.ModelsEntry
+	nil,                                          // 284: loomcycle.v1.RestoreSnapshotResponse.RestoredEntry
+	nil,                                          // 285: loomcycle.v1.AwaitChannelsResponse.ResultsEntry
+	nil,                                          // 286: loomcycle.v1.DecideRequest.QuestionsEntry
+	nil,                                          // 287: loomcycle.v1.DecideResponse.AnswersEntry
+	(*timestamppb.Timestamp)(nil),                // 288: google.protobuf.Timestamp
 }
 var file_loomcycle_proto_depIdxs = []int32{
-	68,  // 0: loomcycle.v1.RunRequest.segments:type_name -> loomcycle.v1.PromptSegment
-	67,  // 1: loomcycle.v1.RunRequest.allowed_hosts:type_name -> loomcycle.v1.HostAllowlist
-	267, // 2: loomcycle.v1.RunRequest.user_credentials:type_name -> loomcycle.v1.RunRequest.UserCredentialsEntry
+	69,  // 0: loomcycle.v1.RunRequest.segments:type_name -> loomcycle.v1.PromptSegment
+	68,  // 1: loomcycle.v1.RunRequest.allowed_hosts:type_name -> loomcycle.v1.HostAllowlist
+	268, // 2: loomcycle.v1.RunRequest.user_credentials:type_name -> loomcycle.v1.RunRequest.UserCredentialsEntry
 	5,   // 3: loomcycle.v1.RunRequest.sampling:type_name -> loomcycle.v1.Sampling
 	8,   // 4: loomcycle.v1.RunRequest.compaction:type_name -> loomcycle.v1.Compaction
 	4,   // 5: loomcycle.v1.RunRequest.interruption:type_name -> loomcycle.v1.Interruption
 	3,   // 6: loomcycle.v1.RunRequest.context:type_name -> loomcycle.v1.Context
-	234, // 7: loomcycle.v1.RunRequest.parent_context:type_name -> loomcycle.v1.ParentContext
+	235, // 7: loomcycle.v1.RunRequest.parent_context:type_name -> loomcycle.v1.ParentContext
 	6,   // 8: loomcycle.v1.RunRequest.tool_choice:type_name -> loomcycle.v1.ToolChoice
 	7,   // 9: loomcycle.v1.RunRequest.output_format:type_name -> loomcycle.v1.OutputFormat
 	2,   // 10: loomcycle.v1.RunRequest.routing:type_name -> loomcycle.v1.RunRouting
-	68,  // 11: loomcycle.v1.ContinueRequest.segments:type_name -> loomcycle.v1.PromptSegment
-	67,  // 12: loomcycle.v1.ContinueRequest.allowed_hosts:type_name -> loomcycle.v1.HostAllowlist
-	268, // 13: loomcycle.v1.ContinueRequest.user_credentials:type_name -> loomcycle.v1.ContinueRequest.UserCredentialsEntry
+	69,  // 11: loomcycle.v1.ContinueRequest.segments:type_name -> loomcycle.v1.PromptSegment
+	68,  // 12: loomcycle.v1.ContinueRequest.allowed_hosts:type_name -> loomcycle.v1.HostAllowlist
+	269, // 13: loomcycle.v1.ContinueRequest.user_credentials:type_name -> loomcycle.v1.ContinueRequest.UserCredentialsEntry
 	5,   // 14: loomcycle.v1.ContinueRequest.sampling:type_name -> loomcycle.v1.Sampling
 	8,   // 15: loomcycle.v1.ContinueRequest.compaction:type_name -> loomcycle.v1.Compaction
 	4,   // 16: loomcycle.v1.ContinueRequest.interruption:type_name -> loomcycle.v1.Interruption
 	3,   // 17: loomcycle.v1.ContinueRequest.context:type_name -> loomcycle.v1.Context
-	234, // 18: loomcycle.v1.ContinueRequest.parent_context:type_name -> loomcycle.v1.ParentContext
+	235, // 18: loomcycle.v1.ContinueRequest.parent_context:type_name -> loomcycle.v1.ParentContext
 	6,   // 19: loomcycle.v1.ContinueRequest.tool_choice:type_name -> loomcycle.v1.ToolChoice
 	7,   // 20: loomcycle.v1.ContinueRequest.output_format:type_name -> loomcycle.v1.OutputFormat
 	2,   // 21: loomcycle.v1.ContinueRequest.routing:type_name -> loomcycle.v1.RunRouting
 	0,   // 22: loomcycle.v1.BatchSpawnRequest.spawns:type_name -> loomcycle.v1.RunRequest
-	85,  // 23: loomcycle.v1.SpawnResult.usage:type_name -> loomcycle.v1.Usage
+	86,  // 23: loomcycle.v1.SpawnResult.usage:type_name -> loomcycle.v1.Usage
 	10,  // 24: loomcycle.v1.BatchSpawnResult.results:type_name -> loomcycle.v1.SpawnResult
 	13,  // 25: loomcycle.v1.DirectoryUsersResponse.users:type_name -> loomcycle.v1.DirectoryUser
 	13,  // 26: loomcycle.v1.DirectoryInspectResponse.activity:type_name -> loomcycle.v1.DirectoryUser
-	269, // 27: loomcycle.v1.DirectoryInspectResponse.memory:type_name -> loomcycle.v1.DirectoryInspectResponse.MemoryEntry
+	270, // 27: loomcycle.v1.DirectoryInspectResponse.memory:type_name -> loomcycle.v1.DirectoryInspectResponse.MemoryEntry
 	16,  // 28: loomcycle.v1.DirectoryInspectResponse.budget:type_name -> loomcycle.v1.DirectoryBudget
 	17,  // 29: loomcycle.v1.DirectoryInspectResponse.usage:type_name -> loomcycle.v1.DirectoryUsage
-	20,  // 30: loomcycle.v1.DirectoryTenantsResponse.tenants:type_name -> loomcycle.v1.DirectoryTenant
-	22,  // 31: loomcycle.v1.AppSignInsResponse.app_sign_ins:type_name -> loomcycle.v1.AppSignIn
-	270, // 32: loomcycle.v1.ErasureTier.counts:type_name -> loomcycle.v1.ErasureTier.CountsEntry
-	30,  // 33: loomcycle.v1.ErasureReportResponse.tier1_covered:type_name -> loomcycle.v1.ErasureTier
-	30,  // 34: loomcycle.v1.ErasureReportResponse.tier2_uncovered:type_name -> loomcycle.v1.ErasureTier
-	31,  // 35: loomcycle.v1.ErasureReportResponse.tier3_residue:type_name -> loomcycle.v1.ErasureResidue
-	35,  // 36: loomcycle.v1.ErasureReportResponse.access:type_name -> loomcycle.v1.ErasureAccess
-	33,  // 37: loomcycle.v1.ErasureReportResponse.bound_subjects:type_name -> loomcycle.v1.ErasureBoundSubject
-	34,  // 38: loomcycle.v1.ErasureAccess.tokens:type_name -> loomcycle.v1.ErasureToken
-	271, // 39: loomcycle.v1.ErasureExecuteResponse.deleted:type_name -> loomcycle.v1.ErasureExecuteResponse.DeletedEntry
-	272, // 40: loomcycle.v1.ErasureExecuteResponse.retained:type_name -> loomcycle.v1.ErasureExecuteResponse.RetainedEntry
-	31,  // 41: loomcycle.v1.ErasureExecuteResponse.residue:type_name -> loomcycle.v1.ErasureResidue
-	35,  // 42: loomcycle.v1.ErasureExecuteResponse.access:type_name -> loomcycle.v1.ErasureAccess
-	33,  // 43: loomcycle.v1.ErasureExecuteResponse.bound_subjects:type_name -> loomcycle.v1.ErasureBoundSubject
-	273, // 44: loomcycle.v1.DeleteRunTreeResult.counts:type_name -> loomcycle.v1.DeleteRunTreeResult.CountsEntry
-	274, // 45: loomcycle.v1.DeleteRunTreeResult.kept:type_name -> loomcycle.v1.DeleteRunTreeResult.KeptEntry
-	42,  // 46: loomcycle.v1.DeleteRunTreeResult.not_reached:type_name -> loomcycle.v1.RunTreeNotReached
-	275, // 47: loomcycle.v1.StartConfiguredRunRequest.user_credentials:type_name -> loomcycle.v1.StartConfiguredRunRequest.UserCredentialsEntry
-	4,   // 48: loomcycle.v1.RunInputRequest.interruption:type_name -> loomcycle.v1.Interruption
-	6,   // 49: loomcycle.v1.RunInputRequest.tool_choice:type_name -> loomcycle.v1.ToolChoice
-	7,   // 50: loomcycle.v1.RunInputRequest.output_format:type_name -> loomcycle.v1.OutputFormat
-	2,   // 51: loomcycle.v1.RunInputRequest.routing:type_name -> loomcycle.v1.RunRouting
-	69,  // 52: loomcycle.v1.RunInputRequest.content:type_name -> loomcycle.v1.PromptContentBlock
-	4,   // 53: loomcycle.v1.RetuneRunRequest.interruption:type_name -> loomcycle.v1.Interruption
-	6,   // 54: loomcycle.v1.RetuneRunRequest.tool_choice:type_name -> loomcycle.v1.ToolChoice
-	7,   // 55: loomcycle.v1.RetuneRunRequest.output_format:type_name -> loomcycle.v1.OutputFormat
-	2,   // 56: loomcycle.v1.RetuneRunRequest.routing:type_name -> loomcycle.v1.RunRouting
-	59,  // 57: loomcycle.v1.FileDownloadChunk.info:type_name -> loomcycle.v1.FileDownloadInfo
-	69,  // 58: loomcycle.v1.PromptSegment.content:type_name -> loomcycle.v1.PromptContentBlock
-	84,  // 59: loomcycle.v1.Event.tool_use:type_name -> loomcycle.v1.ToolUse
-	85,  // 60: loomcycle.v1.Event.usage:type_name -> loomcycle.v1.Usage
-	86,  // 61: loomcycle.v1.Event.retry:type_name -> loomcycle.v1.Retry
-	83,  // 62: loomcycle.v1.Event.host_widening:type_name -> loomcycle.v1.HostWidening
-	76,  // 63: loomcycle.v1.Event.awaiting_input:type_name -> loomcycle.v1.AwaitingInput
-	82,  // 64: loomcycle.v1.Event.user_input:type_name -> loomcycle.v1.UserInput
-	89,  // 65: loomcycle.v1.Event.limit:type_name -> loomcycle.v1.LimitInfo
-	94,  // 66: loomcycle.v1.Event.error_info:type_name -> loomcycle.v1.ErrorInfo
-	75,  // 67: loomcycle.v1.Event.override:type_name -> loomcycle.v1.OverrideInfo
-	88,  // 68: loomcycle.v1.Event.capability_inert:type_name -> loomcycle.v1.CapabilityInertInfo
-	80,  // 69: loomcycle.v1.Event.awaiting_review:type_name -> loomcycle.v1.AwaitingReview
-	87,  // 70: loomcycle.v1.Event.hook_decision:type_name -> loomcycle.v1.HookDecision
-	81,  // 71: loomcycle.v1.Event.subagent_hold:type_name -> loomcycle.v1.SubagentHold
-	77,  // 72: loomcycle.v1.Event.awaiting_children:type_name -> loomcycle.v1.AwaitingChildren
-	78,  // 73: loomcycle.v1.Event.children_note:type_name -> loomcycle.v1.ChildrenNote
-	79,  // 74: loomcycle.v1.Event.team_decision:type_name -> loomcycle.v1.TeamDecision
-	93,  // 75: loomcycle.v1.Event.admission:type_name -> loomcycle.v1.AdmissionInfo
-	90,  // 76: loomcycle.v1.Event.file:type_name -> loomcycle.v1.FileCapturedInfo
-	92,  // 77: loomcycle.v1.Event.transcription:type_name -> loomcycle.v1.TranscriptionInfo
-	91,  // 78: loomcycle.v1.Event.surface:type_name -> loomcycle.v1.SurfaceInfo
-	74,  // 79: loomcycle.v1.Event.interruption:type_name -> loomcycle.v1.InterruptionInfo
-	73,  // 80: loomcycle.v1.Event.channel:type_name -> loomcycle.v1.ChannelEventInfo
-	71,  // 81: loomcycle.v1.Event.workspace_state:type_name -> loomcycle.v1.WorkspaceStateInfo
-	72,  // 82: loomcycle.v1.WorkspaceStateInfo.surfaces:type_name -> loomcycle.v1.WorkspaceSurfaceState
-	287, // 83: loomcycle.v1.InterruptionInfo.expires_at:type_name -> google.protobuf.Timestamp
-	287, // 84: loomcycle.v1.SurfaceInfo.expires_at:type_name -> google.protobuf.Timestamp
-	95,  // 85: loomcycle.v1.ErrorInfo.call_format:type_name -> loomcycle.v1.CallFormat
-	96,  // 86: loomcycle.v1.CallFormat.reference:type_name -> loomcycle.v1.CallRef
-	99,  // 87: loomcycle.v1.Transcript.events:type_name -> loomcycle.v1.TranscriptEvent
-	287, // 88: loomcycle.v1.TranscriptEvent.ts:type_name -> google.protobuf.Timestamp
-	287, // 89: loomcycle.v1.Agent.started_at:type_name -> google.protobuf.Timestamp
-	287, // 90: loomcycle.v1.Agent.completed_at:type_name -> google.protobuf.Timestamp
-	103, // 91: loomcycle.v1.Agent.usage:type_name -> loomcycle.v1.AgentUsage
-	287, // 92: loomcycle.v1.Agent.last_heartbeat_at:type_name -> google.protobuf.Timestamp
-	234, // 93: loomcycle.v1.Agent.parent_context:type_name -> loomcycle.v1.ParentContext
-	102, // 94: loomcycle.v1.ListUserAgentsResponse.agents:type_name -> loomcycle.v1.Agent
-	102, // 95: loomcycle.v1.ListWalkRunsResponse.agents:type_name -> loomcycle.v1.Agent
-	102, // 96: loomcycle.v1.ListChildRunsResponse.agents:type_name -> loomcycle.v1.Agent
-	113, // 97: loomcycle.v1.UsageReportRequest.filters:type_name -> loomcycle.v1.UsageFilter
-	114, // 98: loomcycle.v1.UsageReportResponse.rows:type_name -> loomcycle.v1.UsageAggregate
-	117, // 99: loomcycle.v1.TokenLimitResponse.limits:type_name -> loomcycle.v1.TokenLimitEntry
-	120, // 100: loomcycle.v1.RetentionOverrideResponse.overrides:type_name -> loomcycle.v1.RetentionOverrideEntry
-	123, // 101: loomcycle.v1.TenantTelemetryRequest.policy:type_name -> loomcycle.v1.TenantTelemetryPolicyInput
-	124, // 102: loomcycle.v1.TenantTelemetryResponse.policy:type_name -> loomcycle.v1.TenantTelemetryPolicy
-	125, // 103: loomcycle.v1.TenantTelemetryResponse.status:type_name -> loomcycle.v1.TenantTelemetryStatus
-	126, // 104: loomcycle.v1.TenantTelemetryResponse.test:type_name -> loomcycle.v1.TenantTelemetryTest
-	129, // 105: loomcycle.v1.MergeSubjectsResponse.duplicate:type_name -> loomcycle.v1.SubjectRef
-	129, // 106: loomcycle.v1.MergeSubjectsResponse.survivor:type_name -> loomcycle.v1.SubjectRef
-	133, // 107: loomcycle.v1.PlanOntologyRequest.changes:type_name -> loomcycle.v1.OntologyChange
-	276, // 108: loomcycle.v1.OntologyPlanCount.by_status:type_name -> loomcycle.v1.OntologyPlanCount.ByStatusEntry
-	135, // 109: loomcycle.v1.OntologyPlannedChange.entry:type_name -> loomcycle.v1.OntologyPlanEntry
-	277, // 110: loomcycle.v1.OntologyPlannedChange.counts:type_name -> loomcycle.v1.OntologyPlannedChange.CountsEntry
-	135, // 111: loomcycle.v1.OntologyPlannedChange.subtree:type_name -> loomcycle.v1.OntologyPlanEntry
-	165, // 112: loomcycle.v1.OntologyPlannedChange.job:type_name -> loomcycle.v1.OntologyRenameJobPlan
-	139, // 113: loomcycle.v1.OntologyRollbackReport.applied:type_name -> loomcycle.v1.OntologyRollbackStep
-	169, // 114: loomcycle.v1.OntologyRollbackReport.rename_jobs:type_name -> loomcycle.v1.OntologyJobStatus
-	140, // 115: loomcycle.v1.ApplyOntologyRollbackResponse.rollback:type_name -> loomcycle.v1.OntologyRollbackReport
-	163, // 116: loomcycle.v1.ApplyOntologyRollbackResponse.questions_run:type_name -> loomcycle.v1.OntologyQuestionsCompare
-	278, // 117: loomcycle.v1.OntologyChangeAccepted.counts:type_name -> loomcycle.v1.OntologyChangeAccepted.CountsEntry
-	169, // 118: loomcycle.v1.OntologyChangeAccepted.job:type_name -> loomcycle.v1.OntologyJobStatus
-	143, // 119: loomcycle.v1.AcceptOntologyChangeResponse.change_accepted:type_name -> loomcycle.v1.OntologyChangeAccepted
-	163, // 120: loomcycle.v1.AcceptOntologyChangeResponse.questions_run:type_name -> loomcycle.v1.OntologyQuestionsCompare
-	135, // 121: loomcycle.v1.OntologySchemeMoveReport.scheme:type_name -> loomcycle.v1.OntologyPlanEntry
-	146, // 122: loomcycle.v1.MoveOntologySchemeResponse.move:type_name -> loomcycle.v1.OntologySchemeMoveReport
-	153, // 123: loomcycle.v1.OntologySchemeTreeDocument.placement:type_name -> loomcycle.v1.OntologySchemeTreePlacement
-	151, // 124: loomcycle.v1.OntologySchemeTreeResponse.scheme:type_name -> loomcycle.v1.OntologySchemeTreeScheme
-	152, // 125: loomcycle.v1.OntologySchemeTreeResponse.node:type_name -> loomcycle.v1.OntologySchemeTreeNode
-	152, // 126: loomcycle.v1.OntologySchemeTreeResponse.children:type_name -> loomcycle.v1.OntologySchemeTreeNode
-	154, // 127: loomcycle.v1.OntologySchemeTreeResponse.documents:type_name -> loomcycle.v1.OntologySchemeTreeDocument
-	156, // 128: loomcycle.v1.OntologyPlacementsRequest.changes:type_name -> loomcycle.v1.OntologyPlacementChange
-	158, // 129: loomcycle.v1.OntologyPlacementsResponse.results:type_name -> loomcycle.v1.OntologyPlacementOutcome
-	279, // 130: loomcycle.v1.OntologyPlacementsResponse.counts:type_name -> loomcycle.v1.OntologyPlacementsResponse.CountsEntry
-	161, // 131: loomcycle.v1.OntologyQuestionsRun.questions:type_name -> loomcycle.v1.OntologyQuestionResult
-	162, // 132: loomcycle.v1.OntologyQuestionResult.sources:type_name -> loomcycle.v1.OntologyQuestionSource
-	160, // 133: loomcycle.v1.OntologyQuestionsCompare.before:type_name -> loomcycle.v1.OntologyQuestionsRun
-	160, // 134: loomcycle.v1.OntologyQuestionsCompare.after:type_name -> loomcycle.v1.OntologyQuestionsRun
-	164, // 135: loomcycle.v1.OntologyQuestionsCompare.stopped_passing:type_name -> loomcycle.v1.OntologyQuestionChange
-	167, // 136: loomcycle.v1.OntologyRenameJobPlan.steps:type_name -> loomcycle.v1.OntologyRenameJobStep
-	168, // 137: loomcycle.v1.OntologyRenameJobPlan.collisions:type_name -> loomcycle.v1.OntologyRenameCollision
-	169, // 138: loomcycle.v1.OntologyRenameJobPlan.running:type_name -> loomcycle.v1.OntologyJobStatus
-	166, // 139: loomcycle.v1.OntologyRenameJobPlan.tag_moves:type_name -> loomcycle.v1.OntologyTagMove
-	280, // 140: loomcycle.v1.OntologyJobStatus.done:type_name -> loomcycle.v1.OntologyJobStatus.DoneEntry
-	169, // 141: loomcycle.v1.OntologyJobResponse.job:type_name -> loomcycle.v1.OntologyJobStatus
-	137, // 142: loomcycle.v1.PlanOntologyResponse.changes:type_name -> loomcycle.v1.OntologyPlannedChange
-	160, // 143: loomcycle.v1.PlanOntologyResponse.questions:type_name -> loomcycle.v1.OntologyQuestionsRun
-	174, // 144: loomcycle.v1.ListOntologyReleasesResponse.releases:type_name -> loomcycle.v1.OntologyRelease
-	179, // 145: loomcycle.v1.OntologyEntryDiff.before:type_name -> loomcycle.v1.OntologyEntryState
-	179, // 146: loomcycle.v1.OntologyEntryDiff.after:type_name -> loomcycle.v1.OntologyEntryState
-	178, // 147: loomcycle.v1.DiffOntologyReleasesResponse.from:type_name -> loomcycle.v1.OntologyDiffSide
-	178, // 148: loomcycle.v1.DiffOntologyReleasesResponse.to:type_name -> loomcycle.v1.OntologyDiffSide
-	180, // 149: loomcycle.v1.DiffOntologyReleasesResponse.changes:type_name -> loomcycle.v1.OntologyEntryDiff
-	182, // 150: loomcycle.v1.ListReviewQueueRequest.filter:type_name -> loomcycle.v1.ReviewQueueFilter
-	182, // 151: loomcycle.v1.ReviewQueueGroup.filter:type_name -> loomcycle.v1.ReviewQueueFilter
-	184, // 152: loomcycle.v1.ListReviewQueueResponse.summary:type_name -> loomcycle.v1.ReviewQueueGroup
-	182, // 153: loomcycle.v1.RuleStatementsRequest.filter:type_name -> loomcycle.v1.ReviewQueueFilter
-	187, // 154: loomcycle.v1.RuleStatementsResponse.breakdown:type_name -> loomcycle.v1.RulingBreakdown
-	188, // 155: loomcycle.v1.RuleStatementsResponse.items:type_name -> loomcycle.v1.RulingItem
-	188, // 156: loomcycle.v1.RevertRulingResponse.items:type_name -> loomcycle.v1.RulingItem
-	182, // 157: loomcycle.v1.RulingSelector.filter:type_name -> loomcycle.v1.ReviewQueueFilter
-	195, // 158: loomcycle.v1.RulingSelector.policy:type_name -> loomcycle.v1.RulingPolicy
-	194, // 159: loomcycle.v1.RulingSelector.judge:type_name -> loomcycle.v1.RulingJudge
-	193, // 160: loomcycle.v1.RulingRecord.selector:type_name -> loomcycle.v1.RulingSelector
-	196, // 161: loomcycle.v1.ListRulingsResponse.rulings:type_name -> loomcycle.v1.RulingRecord
-	182, // 162: loomcycle.v1.ApplyReviewPolicyRequest.filter:type_name -> loomcycle.v1.ReviewQueueFilter
-	199, // 163: loomcycle.v1.ApplyReviewPolicyResponse.rules:type_name -> loomcycle.v1.PolicyRuleCount
-	188, // 164: loomcycle.v1.ApplyReviewPolicyResponse.items:type_name -> loomcycle.v1.RulingItem
-	287, // 165: loomcycle.v1.RuntimeStateResponse.paused_at:type_name -> google.protobuf.Timestamp
-	287, // 166: loomcycle.v1.ResolverMatrixResponse.generated_at:type_name -> google.protobuf.Timestamp
-	281, // 167: loomcycle.v1.ResolverMatrixResponse.providers:type_name -> loomcycle.v1.ResolverMatrixResponse.ProvidersEntry
-	282, // 168: loomcycle.v1.ResolverProviderAvailability.models:type_name -> loomcycle.v1.ResolverProviderAvailability.ModelsEntry
-	287, // 169: loomcycle.v1.ResolverProviderAvailability.last_check:type_name -> google.protobuf.Timestamp
-	287, // 170: loomcycle.v1.CreateSnapshotRequest.since_ts:type_name -> google.protobuf.Timestamp
-	287, // 171: loomcycle.v1.SnapshotDescriptor.created_at:type_name -> google.protobuf.Timestamp
-	287, // 172: loomcycle.v1.SnapshotDescriptor.since_ts:type_name -> google.protobuf.Timestamp
-	216, // 173: loomcycle.v1.ListSnapshotsResponse.snapshots:type_name -> loomcycle.v1.SnapshotDescriptor
-	287, // 174: loomcycle.v1.SnapshotEnvelope.created_at:type_name -> google.protobuf.Timestamp
-	283, // 175: loomcycle.v1.RestoreSnapshotResponse.restored:type_name -> loomcycle.v1.RestoreSnapshotResponse.RestoredEntry
-	94,  // 176: loomcycle.v1.SubstrateResponse.error_info:type_name -> loomcycle.v1.ErrorInfo
-	231, // 177: loomcycle.v1.ListChannelsResponse.channels:type_name -> loomcycle.v1.ChannelDescriptor
-	234, // 178: loomcycle.v1.RunStateEvent.parent_context:type_name -> loomcycle.v1.ParentContext
-	239, // 179: loomcycle.v1.SubscribeChannelResponse.messages:type_name -> loomcycle.v1.ChannelMessage
-	239, // 180: loomcycle.v1.PeekChannelResponse.messages:type_name -> loomcycle.v1.ChannelMessage
-	243, // 181: loomcycle.v1.ListTeamChannelsResponse.channels:type_name -> loomcycle.v1.TeamChannelDescriptor
-	239, // 182: loomcycle.v1.PeekTeamChannelResponse.messages:type_name -> loomcycle.v1.ChannelMessage
-	239, // 183: loomcycle.v1.AwaitChannelEntry.messages:type_name -> loomcycle.v1.ChannelMessage
-	284, // 184: loomcycle.v1.AwaitChannelsResponse.results:type_name -> loomcycle.v1.AwaitChannelsResponse.ResultsEntry
-	255, // 185: loomcycle.v1.BroadcastChannelsResponse.results:type_name -> loomcycle.v1.BroadcastChannelEntry
-	285, // 186: loomcycle.v1.DecideRequest.questions:type_name -> loomcycle.v1.DecideRequest.QuestionsEntry
-	286, // 187: loomcycle.v1.DecideResponse.answers:type_name -> loomcycle.v1.DecideResponse.AnswersEntry
-	262, // 188: loomcycle.v1.DecideResponse.usage:type_name -> loomcycle.v1.DecisionUsage
-	265, // 189: loomcycle.v1.ListDecisionModelsResponse.models:type_name -> loomcycle.v1.DecisionModel
-	266, // 190: loomcycle.v1.DecisionModel.limits:type_name -> loomcycle.v1.DecisionLimits
-	136, // 191: loomcycle.v1.OntologyPlannedChange.CountsEntry.value:type_name -> loomcycle.v1.OntologyPlanCount
-	213, // 192: loomcycle.v1.ResolverMatrixResponse.ProvidersEntry.value:type_name -> loomcycle.v1.ResolverProviderAvailability
-	214, // 193: loomcycle.v1.ResolverProviderAvailability.ModelsEntry.value:type_name -> loomcycle.v1.ResolverModelStatus
-	252, // 194: loomcycle.v1.AwaitChannelsResponse.ResultsEntry.value:type_name -> loomcycle.v1.AwaitChannelEntry
-	260, // 195: loomcycle.v1.DecideRequest.QuestionsEntry.value:type_name -> loomcycle.v1.DecisionQuestion
-	0,   // 196: loomcycle.v1.Loomcycle.Run:input_type -> loomcycle.v1.RunRequest
-	1,   // 197: loomcycle.v1.Loomcycle.Continue:input_type -> loomcycle.v1.ContinueRequest
-	9,   // 198: loomcycle.v1.Loomcycle.SpawnRunBatch:input_type -> loomcycle.v1.BatchSpawnRequest
-	38,  // 199: loomcycle.v1.Loomcycle.CompactRun:input_type -> loomcycle.v1.CompactRunRequest
-	40,  // 200: loomcycle.v1.Loomcycle.DeleteRunTree:input_type -> loomcycle.v1.DeleteRunTreeRequest
-	0,   // 201: loomcycle.v1.Loomcycle.CreateConfiguredRun:input_type -> loomcycle.v1.RunRequest
-	44,  // 202: loomcycle.v1.Loomcycle.UpdateConfiguredRun:input_type -> loomcycle.v1.UpdateConfiguredRunRequest
-	45,  // 203: loomcycle.v1.Loomcycle.StartConfiguredRun:input_type -> loomcycle.v1.StartConfiguredRunRequest
-	46,  // 204: loomcycle.v1.Loomcycle.DeleteConfiguredRun:input_type -> loomcycle.v1.DeleteConfiguredRunRequest
-	12,  // 205: loomcycle.v1.Loomcycle.DirectoryUsers:input_type -> loomcycle.v1.DirectoryUsersRequest
-	15,  // 206: loomcycle.v1.Loomcycle.DirectoryInspect:input_type -> loomcycle.v1.DirectoryInspectRequest
-	19,  // 207: loomcycle.v1.Loomcycle.DirectoryTenants:input_type -> loomcycle.v1.DirectoryTenantsRequest
-	29,  // 208: loomcycle.v1.Loomcycle.ErasureReport:input_type -> loomcycle.v1.ErasureReportRequest
-	23,  // 209: loomcycle.v1.Loomcycle.ListUserAppSignIns:input_type -> loomcycle.v1.ListUserAppSignInsRequest
-	26,  // 210: loomcycle.v1.Loomcycle.EndUserAppSignIn:input_type -> loomcycle.v1.EndUserAppSignInRequest
-	24,  // 211: loomcycle.v1.Loomcycle.ListMyAppSignIns:input_type -> loomcycle.v1.ListMyAppSignInsRequest
-	27,  // 212: loomcycle.v1.Loomcycle.EndMyAppSignIn:input_type -> loomcycle.v1.EndMyAppSignInRequest
-	36,  // 213: loomcycle.v1.Loomcycle.ErasureExecute:input_type -> loomcycle.v1.ErasureExecuteRequest
-	48,  // 214: loomcycle.v1.Loomcycle.ReplaySession:input_type -> loomcycle.v1.ReplaySessionRequest
-	50,  // 215: loomcycle.v1.Loomcycle.RunInput:input_type -> loomcycle.v1.RunInputRequest
-	54,  // 216: loomcycle.v1.Loomcycle.PutInboxFile:input_type -> loomcycle.v1.PutInboxFileRequest
-	56,  // 217: loomcycle.v1.Loomcycle.DownloadRunInboxFile:input_type -> loomcycle.v1.DownloadRunInboxFileRequest
-	57,  // 218: loomcycle.v1.Loomcycle.DownloadVolumeFile:input_type -> loomcycle.v1.DownloadVolumeFileRequest
-	51,  // 219: loomcycle.v1.Loomcycle.RetuneRun:input_type -> loomcycle.v1.RetuneRunRequest
-	60,  // 220: loomcycle.v1.Loomcycle.CancelTurn:input_type -> loomcycle.v1.CancelTurnRequest
-	62,  // 221: loomcycle.v1.Loomcycle.ReviewRun:input_type -> loomcycle.v1.ReviewRunRequest
-	64,  // 222: loomcycle.v1.Loomcycle.ResolveInterrupt:input_type -> loomcycle.v1.ResolveInterruptRequest
-	66,  // 223: loomcycle.v1.Loomcycle.StreamRun:input_type -> loomcycle.v1.StreamRunRequest
-	97,  // 224: loomcycle.v1.Loomcycle.GetTranscript:input_type -> loomcycle.v1.GetTranscriptRequest
-	100, // 225: loomcycle.v1.Loomcycle.GetAgent:input_type -> loomcycle.v1.GetAgentRequest
-	101, // 226: loomcycle.v1.Loomcycle.GetRun:input_type -> loomcycle.v1.GetRunRequest
-	104, // 227: loomcycle.v1.Loomcycle.CancelAgent:input_type -> loomcycle.v1.CancelAgentRequest
-	106, // 228: loomcycle.v1.Loomcycle.ListUserAgents:input_type -> loomcycle.v1.ListUserAgentsRequest
-	108, // 229: loomcycle.v1.Loomcycle.ListWalkRuns:input_type -> loomcycle.v1.ListWalkRunsRequest
-	110, // 230: loomcycle.v1.Loomcycle.ListChildRuns:input_type -> loomcycle.v1.ListChildRunsRequest
-	112, // 231: loomcycle.v1.Loomcycle.UsageReport:input_type -> loomcycle.v1.UsageReportRequest
-	116, // 232: loomcycle.v1.Loomcycle.TokenLimit:input_type -> loomcycle.v1.TokenLimitRequest
-	119, // 233: loomcycle.v1.Loomcycle.RetentionOverride:input_type -> loomcycle.v1.RetentionOverrideRequest
-	122, // 234: loomcycle.v1.Loomcycle.TenantTelemetry:input_type -> loomcycle.v1.TenantTelemetryRequest
-	128, // 235: loomcycle.v1.Loomcycle.MergeSubjects:input_type -> loomcycle.v1.MergeSubjectsRequest
-	131, // 236: loomcycle.v1.Loomcycle.BindSubjectPrincipal:input_type -> loomcycle.v1.BindSubjectPrincipalRequest
-	134, // 237: loomcycle.v1.Loomcycle.PlanOntology:input_type -> loomcycle.v1.PlanOntologyRequest
-	138, // 238: loomcycle.v1.Loomcycle.ApplyOntologyRollback:input_type -> loomcycle.v1.ApplyOntologyRollbackRequest
-	142, // 239: loomcycle.v1.Loomcycle.AcceptOntologyChange:input_type -> loomcycle.v1.AcceptOntologyChangeRequest
-	145, // 240: loomcycle.v1.Loomcycle.MoveOntologyScheme:input_type -> loomcycle.v1.MoveOntologySchemeRequest
-	148, // 241: loomcycle.v1.Loomcycle.CreateOntologySchemeDocument:input_type -> loomcycle.v1.CreateOntologySchemeDocumentRequest
-	150, // 242: loomcycle.v1.Loomcycle.OntologySchemeTree:input_type -> loomcycle.v1.OntologySchemeTreeRequest
-	157, // 243: loomcycle.v1.Loomcycle.OntologyPlacements:input_type -> loomcycle.v1.OntologyPlacementsRequest
-	175, // 244: loomcycle.v1.Loomcycle.ListOntologyReleases:input_type -> loomcycle.v1.ListOntologyReleasesRequest
-	177, // 245: loomcycle.v1.Loomcycle.DiffOntologyReleases:input_type -> loomcycle.v1.DiffOntologyReleasesRequest
-	170, // 246: loomcycle.v1.Loomcycle.GetOntologyJob:input_type -> loomcycle.v1.GetOntologyJobRequest
-	171, // 247: loomcycle.v1.Loomcycle.ResumeOntologyJob:input_type -> loomcycle.v1.ResumeOntologyJobRequest
-	183, // 248: loomcycle.v1.Loomcycle.ListReviewQueue:input_type -> loomcycle.v1.ListReviewQueueRequest
-	186, // 249: loomcycle.v1.Loomcycle.RuleStatements:input_type -> loomcycle.v1.RuleStatementsRequest
-	190, // 250: loomcycle.v1.Loomcycle.RevertRuling:input_type -> loomcycle.v1.RevertRulingRequest
-	192, // 251: loomcycle.v1.Loomcycle.ListRulings:input_type -> loomcycle.v1.ListRulingsRequest
-	198, // 252: loomcycle.v1.Loomcycle.ApplyReviewPolicy:input_type -> loomcycle.v1.ApplyReviewPolicyRequest
-	259, // 253: loomcycle.v1.Loomcycle.Decide:input_type -> loomcycle.v1.DecideRequest
-	263, // 254: loomcycle.v1.Loomcycle.ListDecisionModels:input_type -> loomcycle.v1.ListDecisionModelsRequest
-	257, // 255: loomcycle.v1.Loomcycle.Calc:input_type -> loomcycle.v1.CalcRequest
-	203, // 256: loomcycle.v1.Loomcycle.Health:input_type -> loomcycle.v1.HealthRequest
-	201, // 257: loomcycle.v1.Loomcycle.Config:input_type -> loomcycle.v1.ConfigRequest
-	205, // 258: loomcycle.v1.Loomcycle.PauseRuntime:input_type -> loomcycle.v1.PauseRuntimeRequest
-	207, // 259: loomcycle.v1.Loomcycle.ResumeRuntime:input_type -> loomcycle.v1.ResumeRuntimeRequest
-	209, // 260: loomcycle.v1.Loomcycle.GetRuntimeState:input_type -> loomcycle.v1.GetRuntimeStateRequest
-	211, // 261: loomcycle.v1.Loomcycle.ResolveProbe:input_type -> loomcycle.v1.ResolveProbeRequest
-	215, // 262: loomcycle.v1.Loomcycle.CreateSnapshot:input_type -> loomcycle.v1.CreateSnapshotRequest
-	217, // 263: loomcycle.v1.Loomcycle.ListSnapshots:input_type -> loomcycle.v1.ListSnapshotsRequest
-	219, // 264: loomcycle.v1.Loomcycle.GetSnapshot:input_type -> loomcycle.v1.GetSnapshotRequest
-	221, // 265: loomcycle.v1.Loomcycle.ExportSnapshot:input_type -> loomcycle.v1.ExportSnapshotRequest
-	223, // 266: loomcycle.v1.Loomcycle.RestoreSnapshot:input_type -> loomcycle.v1.RestoreSnapshotRequest
-	225, // 267: loomcycle.v1.Loomcycle.DeleteSnapshot:input_type -> loomcycle.v1.DeleteSnapshotRequest
-	227, // 268: loomcycle.v1.Loomcycle.AgentDef:input_type -> loomcycle.v1.SubstrateRequest
-	227, // 269: loomcycle.v1.Loomcycle.SkillDef:input_type -> loomcycle.v1.SubstrateRequest
-	227, // 270: loomcycle.v1.Loomcycle.MCPServerDef:input_type -> loomcycle.v1.SubstrateRequest
-	227, // 271: loomcycle.v1.Loomcycle.ScheduleDef:input_type -> loomcycle.v1.SubstrateRequest
-	227, // 272: loomcycle.v1.Loomcycle.A2AServerCardDef:input_type -> loomcycle.v1.SubstrateRequest
-	227, // 273: loomcycle.v1.Loomcycle.A2AAgentDef:input_type -> loomcycle.v1.SubstrateRequest
-	227, // 274: loomcycle.v1.Loomcycle.WebhookDef:input_type -> loomcycle.v1.SubstrateRequest
-	227, // 275: loomcycle.v1.Loomcycle.MemoryBackendDef:input_type -> loomcycle.v1.SubstrateRequest
-	227, // 276: loomcycle.v1.Loomcycle.DocumentSourceDef:input_type -> loomcycle.v1.SubstrateRequest
-	227, // 277: loomcycle.v1.Loomcycle.ClientDef:input_type -> loomcycle.v1.SubstrateRequest
-	227, // 278: loomcycle.v1.Loomcycle.OperatorTokenDef:input_type -> loomcycle.v1.SubstrateRequest
-	227, // 279: loomcycle.v1.Loomcycle.VolumeDef:input_type -> loomcycle.v1.SubstrateRequest
-	227, // 280: loomcycle.v1.Loomcycle.EgressRouteDef:input_type -> loomcycle.v1.SubstrateRequest
-	227, // 281: loomcycle.v1.Loomcycle.DesignSystemDef:input_type -> loomcycle.v1.SubstrateRequest
-	227, // 282: loomcycle.v1.Loomcycle.FontDef:input_type -> loomcycle.v1.SubstrateRequest
-	227, // 283: loomcycle.v1.Loomcycle.OutboundWebhookDef:input_type -> loomcycle.v1.SubstrateRequest
-	227, // 284: loomcycle.v1.Loomcycle.TeamDef:input_type -> loomcycle.v1.SubstrateRequest
-	227, // 285: loomcycle.v1.Loomcycle.HookDef:input_type -> loomcycle.v1.SubstrateRequest
-	227, // 286: loomcycle.v1.Loomcycle.Path:input_type -> loomcycle.v1.SubstrateRequest
-	227, // 287: loomcycle.v1.Loomcycle.Document:input_type -> loomcycle.v1.SubstrateRequest
-	227, // 288: loomcycle.v1.Loomcycle.CredentialDef:input_type -> loomcycle.v1.SubstrateRequest
-	227, // 289: loomcycle.v1.Loomcycle.Crypto:input_type -> loomcycle.v1.SubstrateRequest
-	227, // 290: loomcycle.v1.Loomcycle.GroupDef:input_type -> loomcycle.v1.SubstrateRequest
-	227, // 291: loomcycle.v1.Loomcycle.AclDef:input_type -> loomcycle.v1.SubstrateRequest
-	227, // 292: loomcycle.v1.Loomcycle.AclBinding:input_type -> loomcycle.v1.SubstrateRequest
-	227, // 293: loomcycle.v1.Loomcycle.Authz:input_type -> loomcycle.v1.SubstrateRequest
-	227, // 294: loomcycle.v1.Loomcycle.History:input_type -> loomcycle.v1.SubstrateRequest
-	227, // 295: loomcycle.v1.Loomcycle.Evaluation:input_type -> loomcycle.v1.SubstrateRequest
-	227, // 296: loomcycle.v1.Loomcycle.Memory:input_type -> loomcycle.v1.SubstrateRequest
-	229, // 297: loomcycle.v1.Loomcycle.ListChannels:input_type -> loomcycle.v1.ListChannelsRequest
-	232, // 298: loomcycle.v1.Loomcycle.StreamUserRunStates:input_type -> loomcycle.v1.StreamUserRunStatesRequest
-	235, // 299: loomcycle.v1.Loomcycle.PublishChannel:input_type -> loomcycle.v1.PublishChannelRequest
-	237, // 300: loomcycle.v1.Loomcycle.SubscribeChannel:input_type -> loomcycle.v1.SubscribeChannelRequest
-	240, // 301: loomcycle.v1.Loomcycle.PeekChannel:input_type -> loomcycle.v1.PeekChannelRequest
-	249, // 302: loomcycle.v1.Loomcycle.AckChannel:input_type -> loomcycle.v1.AckChannelRequest
-	242, // 303: loomcycle.v1.Loomcycle.ListTeamChannels:input_type -> loomcycle.v1.ListTeamChannelsRequest
-	245, // 304: loomcycle.v1.Loomcycle.PeekTeamChannel:input_type -> loomcycle.v1.PeekTeamChannelRequest
-	247, // 305: loomcycle.v1.Loomcycle.ReleaseTeamChannel:input_type -> loomcycle.v1.ReleaseTeamChannelRequest
-	251, // 306: loomcycle.v1.Loomcycle.AwaitChannels:input_type -> loomcycle.v1.AwaitChannelsRequest
-	254, // 307: loomcycle.v1.Loomcycle.BroadcastChannels:input_type -> loomcycle.v1.BroadcastChannelsRequest
-	70,  // 308: loomcycle.v1.Loomcycle.Run:output_type -> loomcycle.v1.Event
-	70,  // 309: loomcycle.v1.Loomcycle.Continue:output_type -> loomcycle.v1.Event
-	11,  // 310: loomcycle.v1.Loomcycle.SpawnRunBatch:output_type -> loomcycle.v1.BatchSpawnResult
-	39,  // 311: loomcycle.v1.Loomcycle.CompactRun:output_type -> loomcycle.v1.CompactRunResult
-	41,  // 312: loomcycle.v1.Loomcycle.DeleteRunTree:output_type -> loomcycle.v1.DeleteRunTreeResult
-	43,  // 313: loomcycle.v1.Loomcycle.CreateConfiguredRun:output_type -> loomcycle.v1.ConfiguredRun
-	43,  // 314: loomcycle.v1.Loomcycle.UpdateConfiguredRun:output_type -> loomcycle.v1.ConfiguredRun
-	70,  // 315: loomcycle.v1.Loomcycle.StartConfiguredRun:output_type -> loomcycle.v1.Event
-	47,  // 316: loomcycle.v1.Loomcycle.DeleteConfiguredRun:output_type -> loomcycle.v1.DeleteConfiguredRunResponse
-	14,  // 317: loomcycle.v1.Loomcycle.DirectoryUsers:output_type -> loomcycle.v1.DirectoryUsersResponse
-	18,  // 318: loomcycle.v1.Loomcycle.DirectoryInspect:output_type -> loomcycle.v1.DirectoryInspectResponse
-	21,  // 319: loomcycle.v1.Loomcycle.DirectoryTenants:output_type -> loomcycle.v1.DirectoryTenantsResponse
-	32,  // 320: loomcycle.v1.Loomcycle.ErasureReport:output_type -> loomcycle.v1.ErasureReportResponse
-	25,  // 321: loomcycle.v1.Loomcycle.ListUserAppSignIns:output_type -> loomcycle.v1.AppSignInsResponse
-	28,  // 322: loomcycle.v1.Loomcycle.EndUserAppSignIn:output_type -> loomcycle.v1.EndAppSignInResponse
-	25,  // 323: loomcycle.v1.Loomcycle.ListMyAppSignIns:output_type -> loomcycle.v1.AppSignInsResponse
-	28,  // 324: loomcycle.v1.Loomcycle.EndMyAppSignIn:output_type -> loomcycle.v1.EndAppSignInResponse
-	37,  // 325: loomcycle.v1.Loomcycle.ErasureExecute:output_type -> loomcycle.v1.ErasureExecuteResponse
-	49,  // 326: loomcycle.v1.Loomcycle.ReplaySession:output_type -> loomcycle.v1.ReplaySessionResult
-	53,  // 327: loomcycle.v1.Loomcycle.RunInput:output_type -> loomcycle.v1.RunInputResponse
-	55,  // 328: loomcycle.v1.Loomcycle.PutInboxFile:output_type -> loomcycle.v1.PutInboxFileResponse
-	58,  // 329: loomcycle.v1.Loomcycle.DownloadRunInboxFile:output_type -> loomcycle.v1.FileDownloadChunk
-	58,  // 330: loomcycle.v1.Loomcycle.DownloadVolumeFile:output_type -> loomcycle.v1.FileDownloadChunk
-	52,  // 331: loomcycle.v1.Loomcycle.RetuneRun:output_type -> loomcycle.v1.RetuneRunResponse
-	61,  // 332: loomcycle.v1.Loomcycle.CancelTurn:output_type -> loomcycle.v1.CancelTurnResponse
-	63,  // 333: loomcycle.v1.Loomcycle.ReviewRun:output_type -> loomcycle.v1.ReviewRunResponse
-	65,  // 334: loomcycle.v1.Loomcycle.ResolveInterrupt:output_type -> loomcycle.v1.ResolveInterruptResponse
-	70,  // 335: loomcycle.v1.Loomcycle.StreamRun:output_type -> loomcycle.v1.Event
-	98,  // 336: loomcycle.v1.Loomcycle.GetTranscript:output_type -> loomcycle.v1.Transcript
-	102, // 337: loomcycle.v1.Loomcycle.GetAgent:output_type -> loomcycle.v1.Agent
-	102, // 338: loomcycle.v1.Loomcycle.GetRun:output_type -> loomcycle.v1.Agent
-	105, // 339: loomcycle.v1.Loomcycle.CancelAgent:output_type -> loomcycle.v1.CancelAgentResponse
-	107, // 340: loomcycle.v1.Loomcycle.ListUserAgents:output_type -> loomcycle.v1.ListUserAgentsResponse
-	109, // 341: loomcycle.v1.Loomcycle.ListWalkRuns:output_type -> loomcycle.v1.ListWalkRunsResponse
-	111, // 342: loomcycle.v1.Loomcycle.ListChildRuns:output_type -> loomcycle.v1.ListChildRunsResponse
-	115, // 343: loomcycle.v1.Loomcycle.UsageReport:output_type -> loomcycle.v1.UsageReportResponse
-	118, // 344: loomcycle.v1.Loomcycle.TokenLimit:output_type -> loomcycle.v1.TokenLimitResponse
-	121, // 345: loomcycle.v1.Loomcycle.RetentionOverride:output_type -> loomcycle.v1.RetentionOverrideResponse
-	127, // 346: loomcycle.v1.Loomcycle.TenantTelemetry:output_type -> loomcycle.v1.TenantTelemetryResponse
-	130, // 347: loomcycle.v1.Loomcycle.MergeSubjects:output_type -> loomcycle.v1.MergeSubjectsResponse
-	132, // 348: loomcycle.v1.Loomcycle.BindSubjectPrincipal:output_type -> loomcycle.v1.BindSubjectPrincipalResponse
-	173, // 349: loomcycle.v1.Loomcycle.PlanOntology:output_type -> loomcycle.v1.PlanOntologyResponse
-	141, // 350: loomcycle.v1.Loomcycle.ApplyOntologyRollback:output_type -> loomcycle.v1.ApplyOntologyRollbackResponse
-	144, // 351: loomcycle.v1.Loomcycle.AcceptOntologyChange:output_type -> loomcycle.v1.AcceptOntologyChangeResponse
-	147, // 352: loomcycle.v1.Loomcycle.MoveOntologyScheme:output_type -> loomcycle.v1.MoveOntologySchemeResponse
-	149, // 353: loomcycle.v1.Loomcycle.CreateOntologySchemeDocument:output_type -> loomcycle.v1.CreateOntologySchemeDocumentResponse
-	155, // 354: loomcycle.v1.Loomcycle.OntologySchemeTree:output_type -> loomcycle.v1.OntologySchemeTreeResponse
-	159, // 355: loomcycle.v1.Loomcycle.OntologyPlacements:output_type -> loomcycle.v1.OntologyPlacementsResponse
-	176, // 356: loomcycle.v1.Loomcycle.ListOntologyReleases:output_type -> loomcycle.v1.ListOntologyReleasesResponse
-	181, // 357: loomcycle.v1.Loomcycle.DiffOntologyReleases:output_type -> loomcycle.v1.DiffOntologyReleasesResponse
-	172, // 358: loomcycle.v1.Loomcycle.GetOntologyJob:output_type -> loomcycle.v1.OntologyJobResponse
-	172, // 359: loomcycle.v1.Loomcycle.ResumeOntologyJob:output_type -> loomcycle.v1.OntologyJobResponse
-	185, // 360: loomcycle.v1.Loomcycle.ListReviewQueue:output_type -> loomcycle.v1.ListReviewQueueResponse
-	189, // 361: loomcycle.v1.Loomcycle.RuleStatements:output_type -> loomcycle.v1.RuleStatementsResponse
-	191, // 362: loomcycle.v1.Loomcycle.RevertRuling:output_type -> loomcycle.v1.RevertRulingResponse
-	197, // 363: loomcycle.v1.Loomcycle.ListRulings:output_type -> loomcycle.v1.ListRulingsResponse
-	200, // 364: loomcycle.v1.Loomcycle.ApplyReviewPolicy:output_type -> loomcycle.v1.ApplyReviewPolicyResponse
-	261, // 365: loomcycle.v1.Loomcycle.Decide:output_type -> loomcycle.v1.DecideResponse
-	264, // 366: loomcycle.v1.Loomcycle.ListDecisionModels:output_type -> loomcycle.v1.ListDecisionModelsResponse
-	258, // 367: loomcycle.v1.Loomcycle.Calc:output_type -> loomcycle.v1.CalcResponse
-	204, // 368: loomcycle.v1.Loomcycle.Health:output_type -> loomcycle.v1.HealthResponse
-	202, // 369: loomcycle.v1.Loomcycle.Config:output_type -> loomcycle.v1.ConfigResponse
-	206, // 370: loomcycle.v1.Loomcycle.PauseRuntime:output_type -> loomcycle.v1.PauseRuntimeResponse
-	208, // 371: loomcycle.v1.Loomcycle.ResumeRuntime:output_type -> loomcycle.v1.ResumeRuntimeResponse
-	210, // 372: loomcycle.v1.Loomcycle.GetRuntimeState:output_type -> loomcycle.v1.RuntimeStateResponse
-	212, // 373: loomcycle.v1.Loomcycle.ResolveProbe:output_type -> loomcycle.v1.ResolverMatrixResponse
-	216, // 374: loomcycle.v1.Loomcycle.CreateSnapshot:output_type -> loomcycle.v1.SnapshotDescriptor
-	218, // 375: loomcycle.v1.Loomcycle.ListSnapshots:output_type -> loomcycle.v1.ListSnapshotsResponse
-	220, // 376: loomcycle.v1.Loomcycle.GetSnapshot:output_type -> loomcycle.v1.SnapshotEnvelope
-	222, // 377: loomcycle.v1.Loomcycle.ExportSnapshot:output_type -> loomcycle.v1.ExportSnapshotResponse
-	224, // 378: loomcycle.v1.Loomcycle.RestoreSnapshot:output_type -> loomcycle.v1.RestoreSnapshotResponse
-	226, // 379: loomcycle.v1.Loomcycle.DeleteSnapshot:output_type -> loomcycle.v1.DeleteSnapshotResponse
-	228, // 380: loomcycle.v1.Loomcycle.AgentDef:output_type -> loomcycle.v1.SubstrateResponse
-	228, // 381: loomcycle.v1.Loomcycle.SkillDef:output_type -> loomcycle.v1.SubstrateResponse
-	228, // 382: loomcycle.v1.Loomcycle.MCPServerDef:output_type -> loomcycle.v1.SubstrateResponse
-	228, // 383: loomcycle.v1.Loomcycle.ScheduleDef:output_type -> loomcycle.v1.SubstrateResponse
-	228, // 384: loomcycle.v1.Loomcycle.A2AServerCardDef:output_type -> loomcycle.v1.SubstrateResponse
-	228, // 385: loomcycle.v1.Loomcycle.A2AAgentDef:output_type -> loomcycle.v1.SubstrateResponse
-	228, // 386: loomcycle.v1.Loomcycle.WebhookDef:output_type -> loomcycle.v1.SubstrateResponse
-	228, // 387: loomcycle.v1.Loomcycle.MemoryBackendDef:output_type -> loomcycle.v1.SubstrateResponse
-	228, // 388: loomcycle.v1.Loomcycle.DocumentSourceDef:output_type -> loomcycle.v1.SubstrateResponse
-	228, // 389: loomcycle.v1.Loomcycle.ClientDef:output_type -> loomcycle.v1.SubstrateResponse
-	228, // 390: loomcycle.v1.Loomcycle.OperatorTokenDef:output_type -> loomcycle.v1.SubstrateResponse
-	228, // 391: loomcycle.v1.Loomcycle.VolumeDef:output_type -> loomcycle.v1.SubstrateResponse
-	228, // 392: loomcycle.v1.Loomcycle.EgressRouteDef:output_type -> loomcycle.v1.SubstrateResponse
-	228, // 393: loomcycle.v1.Loomcycle.DesignSystemDef:output_type -> loomcycle.v1.SubstrateResponse
-	228, // 394: loomcycle.v1.Loomcycle.FontDef:output_type -> loomcycle.v1.SubstrateResponse
-	228, // 395: loomcycle.v1.Loomcycle.OutboundWebhookDef:output_type -> loomcycle.v1.SubstrateResponse
-	228, // 396: loomcycle.v1.Loomcycle.TeamDef:output_type -> loomcycle.v1.SubstrateResponse
-	228, // 397: loomcycle.v1.Loomcycle.HookDef:output_type -> loomcycle.v1.SubstrateResponse
-	228, // 398: loomcycle.v1.Loomcycle.Path:output_type -> loomcycle.v1.SubstrateResponse
-	228, // 399: loomcycle.v1.Loomcycle.Document:output_type -> loomcycle.v1.SubstrateResponse
-	228, // 400: loomcycle.v1.Loomcycle.CredentialDef:output_type -> loomcycle.v1.SubstrateResponse
-	228, // 401: loomcycle.v1.Loomcycle.Crypto:output_type -> loomcycle.v1.SubstrateResponse
-	228, // 402: loomcycle.v1.Loomcycle.GroupDef:output_type -> loomcycle.v1.SubstrateResponse
-	228, // 403: loomcycle.v1.Loomcycle.AclDef:output_type -> loomcycle.v1.SubstrateResponse
-	228, // 404: loomcycle.v1.Loomcycle.AclBinding:output_type -> loomcycle.v1.SubstrateResponse
-	228, // 405: loomcycle.v1.Loomcycle.Authz:output_type -> loomcycle.v1.SubstrateResponse
-	228, // 406: loomcycle.v1.Loomcycle.History:output_type -> loomcycle.v1.SubstrateResponse
-	228, // 407: loomcycle.v1.Loomcycle.Evaluation:output_type -> loomcycle.v1.SubstrateResponse
-	228, // 408: loomcycle.v1.Loomcycle.Memory:output_type -> loomcycle.v1.SubstrateResponse
-	230, // 409: loomcycle.v1.Loomcycle.ListChannels:output_type -> loomcycle.v1.ListChannelsResponse
-	233, // 410: loomcycle.v1.Loomcycle.StreamUserRunStates:output_type -> loomcycle.v1.RunStateEvent
-	236, // 411: loomcycle.v1.Loomcycle.PublishChannel:output_type -> loomcycle.v1.PublishChannelResponse
-	238, // 412: loomcycle.v1.Loomcycle.SubscribeChannel:output_type -> loomcycle.v1.SubscribeChannelResponse
-	241, // 413: loomcycle.v1.Loomcycle.PeekChannel:output_type -> loomcycle.v1.PeekChannelResponse
-	250, // 414: loomcycle.v1.Loomcycle.AckChannel:output_type -> loomcycle.v1.AckChannelResponse
-	244, // 415: loomcycle.v1.Loomcycle.ListTeamChannels:output_type -> loomcycle.v1.ListTeamChannelsResponse
-	246, // 416: loomcycle.v1.Loomcycle.PeekTeamChannel:output_type -> loomcycle.v1.PeekTeamChannelResponse
-	248, // 417: loomcycle.v1.Loomcycle.ReleaseTeamChannel:output_type -> loomcycle.v1.ReleaseTeamChannelResponse
-	253, // 418: loomcycle.v1.Loomcycle.AwaitChannels:output_type -> loomcycle.v1.AwaitChannelsResponse
-	256, // 419: loomcycle.v1.Loomcycle.BroadcastChannels:output_type -> loomcycle.v1.BroadcastChannelsResponse
-	308, // [308:420] is the sub-list for method output_type
-	196, // [196:308] is the sub-list for method input_type
-	196, // [196:196] is the sub-list for extension type_name
-	196, // [196:196] is the sub-list for extension extendee
-	0,   // [0:196] is the sub-list for field type_name
+	19,  // 30: loomcycle.v1.DirectoryInspectResponse.git_author:type_name -> loomcycle.v1.GitAuthor
+	21,  // 31: loomcycle.v1.DirectoryTenantsResponse.tenants:type_name -> loomcycle.v1.DirectoryTenant
+	23,  // 32: loomcycle.v1.AppSignInsResponse.app_sign_ins:type_name -> loomcycle.v1.AppSignIn
+	271, // 33: loomcycle.v1.ErasureTier.counts:type_name -> loomcycle.v1.ErasureTier.CountsEntry
+	31,  // 34: loomcycle.v1.ErasureReportResponse.tier1_covered:type_name -> loomcycle.v1.ErasureTier
+	31,  // 35: loomcycle.v1.ErasureReportResponse.tier2_uncovered:type_name -> loomcycle.v1.ErasureTier
+	32,  // 36: loomcycle.v1.ErasureReportResponse.tier3_residue:type_name -> loomcycle.v1.ErasureResidue
+	36,  // 37: loomcycle.v1.ErasureReportResponse.access:type_name -> loomcycle.v1.ErasureAccess
+	34,  // 38: loomcycle.v1.ErasureReportResponse.bound_subjects:type_name -> loomcycle.v1.ErasureBoundSubject
+	35,  // 39: loomcycle.v1.ErasureAccess.tokens:type_name -> loomcycle.v1.ErasureToken
+	272, // 40: loomcycle.v1.ErasureExecuteResponse.deleted:type_name -> loomcycle.v1.ErasureExecuteResponse.DeletedEntry
+	273, // 41: loomcycle.v1.ErasureExecuteResponse.retained:type_name -> loomcycle.v1.ErasureExecuteResponse.RetainedEntry
+	32,  // 42: loomcycle.v1.ErasureExecuteResponse.residue:type_name -> loomcycle.v1.ErasureResidue
+	36,  // 43: loomcycle.v1.ErasureExecuteResponse.access:type_name -> loomcycle.v1.ErasureAccess
+	34,  // 44: loomcycle.v1.ErasureExecuteResponse.bound_subjects:type_name -> loomcycle.v1.ErasureBoundSubject
+	274, // 45: loomcycle.v1.DeleteRunTreeResult.counts:type_name -> loomcycle.v1.DeleteRunTreeResult.CountsEntry
+	275, // 46: loomcycle.v1.DeleteRunTreeResult.kept:type_name -> loomcycle.v1.DeleteRunTreeResult.KeptEntry
+	43,  // 47: loomcycle.v1.DeleteRunTreeResult.not_reached:type_name -> loomcycle.v1.RunTreeNotReached
+	276, // 48: loomcycle.v1.StartConfiguredRunRequest.user_credentials:type_name -> loomcycle.v1.StartConfiguredRunRequest.UserCredentialsEntry
+	4,   // 49: loomcycle.v1.RunInputRequest.interruption:type_name -> loomcycle.v1.Interruption
+	6,   // 50: loomcycle.v1.RunInputRequest.tool_choice:type_name -> loomcycle.v1.ToolChoice
+	7,   // 51: loomcycle.v1.RunInputRequest.output_format:type_name -> loomcycle.v1.OutputFormat
+	2,   // 52: loomcycle.v1.RunInputRequest.routing:type_name -> loomcycle.v1.RunRouting
+	70,  // 53: loomcycle.v1.RunInputRequest.content:type_name -> loomcycle.v1.PromptContentBlock
+	4,   // 54: loomcycle.v1.RetuneRunRequest.interruption:type_name -> loomcycle.v1.Interruption
+	6,   // 55: loomcycle.v1.RetuneRunRequest.tool_choice:type_name -> loomcycle.v1.ToolChoice
+	7,   // 56: loomcycle.v1.RetuneRunRequest.output_format:type_name -> loomcycle.v1.OutputFormat
+	2,   // 57: loomcycle.v1.RetuneRunRequest.routing:type_name -> loomcycle.v1.RunRouting
+	60,  // 58: loomcycle.v1.FileDownloadChunk.info:type_name -> loomcycle.v1.FileDownloadInfo
+	70,  // 59: loomcycle.v1.PromptSegment.content:type_name -> loomcycle.v1.PromptContentBlock
+	85,  // 60: loomcycle.v1.Event.tool_use:type_name -> loomcycle.v1.ToolUse
+	86,  // 61: loomcycle.v1.Event.usage:type_name -> loomcycle.v1.Usage
+	87,  // 62: loomcycle.v1.Event.retry:type_name -> loomcycle.v1.Retry
+	84,  // 63: loomcycle.v1.Event.host_widening:type_name -> loomcycle.v1.HostWidening
+	77,  // 64: loomcycle.v1.Event.awaiting_input:type_name -> loomcycle.v1.AwaitingInput
+	83,  // 65: loomcycle.v1.Event.user_input:type_name -> loomcycle.v1.UserInput
+	90,  // 66: loomcycle.v1.Event.limit:type_name -> loomcycle.v1.LimitInfo
+	95,  // 67: loomcycle.v1.Event.error_info:type_name -> loomcycle.v1.ErrorInfo
+	76,  // 68: loomcycle.v1.Event.override:type_name -> loomcycle.v1.OverrideInfo
+	89,  // 69: loomcycle.v1.Event.capability_inert:type_name -> loomcycle.v1.CapabilityInertInfo
+	81,  // 70: loomcycle.v1.Event.awaiting_review:type_name -> loomcycle.v1.AwaitingReview
+	88,  // 71: loomcycle.v1.Event.hook_decision:type_name -> loomcycle.v1.HookDecision
+	82,  // 72: loomcycle.v1.Event.subagent_hold:type_name -> loomcycle.v1.SubagentHold
+	78,  // 73: loomcycle.v1.Event.awaiting_children:type_name -> loomcycle.v1.AwaitingChildren
+	79,  // 74: loomcycle.v1.Event.children_note:type_name -> loomcycle.v1.ChildrenNote
+	80,  // 75: loomcycle.v1.Event.team_decision:type_name -> loomcycle.v1.TeamDecision
+	94,  // 76: loomcycle.v1.Event.admission:type_name -> loomcycle.v1.AdmissionInfo
+	91,  // 77: loomcycle.v1.Event.file:type_name -> loomcycle.v1.FileCapturedInfo
+	93,  // 78: loomcycle.v1.Event.transcription:type_name -> loomcycle.v1.TranscriptionInfo
+	92,  // 79: loomcycle.v1.Event.surface:type_name -> loomcycle.v1.SurfaceInfo
+	75,  // 80: loomcycle.v1.Event.interruption:type_name -> loomcycle.v1.InterruptionInfo
+	74,  // 81: loomcycle.v1.Event.channel:type_name -> loomcycle.v1.ChannelEventInfo
+	72,  // 82: loomcycle.v1.Event.workspace_state:type_name -> loomcycle.v1.WorkspaceStateInfo
+	73,  // 83: loomcycle.v1.WorkspaceStateInfo.surfaces:type_name -> loomcycle.v1.WorkspaceSurfaceState
+	288, // 84: loomcycle.v1.InterruptionInfo.expires_at:type_name -> google.protobuf.Timestamp
+	288, // 85: loomcycle.v1.SurfaceInfo.expires_at:type_name -> google.protobuf.Timestamp
+	96,  // 86: loomcycle.v1.ErrorInfo.call_format:type_name -> loomcycle.v1.CallFormat
+	97,  // 87: loomcycle.v1.CallFormat.reference:type_name -> loomcycle.v1.CallRef
+	100, // 88: loomcycle.v1.Transcript.events:type_name -> loomcycle.v1.TranscriptEvent
+	288, // 89: loomcycle.v1.TranscriptEvent.ts:type_name -> google.protobuf.Timestamp
+	288, // 90: loomcycle.v1.Agent.started_at:type_name -> google.protobuf.Timestamp
+	288, // 91: loomcycle.v1.Agent.completed_at:type_name -> google.protobuf.Timestamp
+	104, // 92: loomcycle.v1.Agent.usage:type_name -> loomcycle.v1.AgentUsage
+	288, // 93: loomcycle.v1.Agent.last_heartbeat_at:type_name -> google.protobuf.Timestamp
+	235, // 94: loomcycle.v1.Agent.parent_context:type_name -> loomcycle.v1.ParentContext
+	103, // 95: loomcycle.v1.ListUserAgentsResponse.agents:type_name -> loomcycle.v1.Agent
+	103, // 96: loomcycle.v1.ListWalkRunsResponse.agents:type_name -> loomcycle.v1.Agent
+	103, // 97: loomcycle.v1.ListChildRunsResponse.agents:type_name -> loomcycle.v1.Agent
+	114, // 98: loomcycle.v1.UsageReportRequest.filters:type_name -> loomcycle.v1.UsageFilter
+	115, // 99: loomcycle.v1.UsageReportResponse.rows:type_name -> loomcycle.v1.UsageAggregate
+	118, // 100: loomcycle.v1.TokenLimitResponse.limits:type_name -> loomcycle.v1.TokenLimitEntry
+	121, // 101: loomcycle.v1.RetentionOverrideResponse.overrides:type_name -> loomcycle.v1.RetentionOverrideEntry
+	124, // 102: loomcycle.v1.TenantTelemetryRequest.policy:type_name -> loomcycle.v1.TenantTelemetryPolicyInput
+	125, // 103: loomcycle.v1.TenantTelemetryResponse.policy:type_name -> loomcycle.v1.TenantTelemetryPolicy
+	126, // 104: loomcycle.v1.TenantTelemetryResponse.status:type_name -> loomcycle.v1.TenantTelemetryStatus
+	127, // 105: loomcycle.v1.TenantTelemetryResponse.test:type_name -> loomcycle.v1.TenantTelemetryTest
+	130, // 106: loomcycle.v1.MergeSubjectsResponse.duplicate:type_name -> loomcycle.v1.SubjectRef
+	130, // 107: loomcycle.v1.MergeSubjectsResponse.survivor:type_name -> loomcycle.v1.SubjectRef
+	134, // 108: loomcycle.v1.PlanOntologyRequest.changes:type_name -> loomcycle.v1.OntologyChange
+	277, // 109: loomcycle.v1.OntologyPlanCount.by_status:type_name -> loomcycle.v1.OntologyPlanCount.ByStatusEntry
+	136, // 110: loomcycle.v1.OntologyPlannedChange.entry:type_name -> loomcycle.v1.OntologyPlanEntry
+	278, // 111: loomcycle.v1.OntologyPlannedChange.counts:type_name -> loomcycle.v1.OntologyPlannedChange.CountsEntry
+	136, // 112: loomcycle.v1.OntologyPlannedChange.subtree:type_name -> loomcycle.v1.OntologyPlanEntry
+	166, // 113: loomcycle.v1.OntologyPlannedChange.job:type_name -> loomcycle.v1.OntologyRenameJobPlan
+	140, // 114: loomcycle.v1.OntologyRollbackReport.applied:type_name -> loomcycle.v1.OntologyRollbackStep
+	170, // 115: loomcycle.v1.OntologyRollbackReport.rename_jobs:type_name -> loomcycle.v1.OntologyJobStatus
+	141, // 116: loomcycle.v1.ApplyOntologyRollbackResponse.rollback:type_name -> loomcycle.v1.OntologyRollbackReport
+	164, // 117: loomcycle.v1.ApplyOntologyRollbackResponse.questions_run:type_name -> loomcycle.v1.OntologyQuestionsCompare
+	279, // 118: loomcycle.v1.OntologyChangeAccepted.counts:type_name -> loomcycle.v1.OntologyChangeAccepted.CountsEntry
+	170, // 119: loomcycle.v1.OntologyChangeAccepted.job:type_name -> loomcycle.v1.OntologyJobStatus
+	144, // 120: loomcycle.v1.AcceptOntologyChangeResponse.change_accepted:type_name -> loomcycle.v1.OntologyChangeAccepted
+	164, // 121: loomcycle.v1.AcceptOntologyChangeResponse.questions_run:type_name -> loomcycle.v1.OntologyQuestionsCompare
+	136, // 122: loomcycle.v1.OntologySchemeMoveReport.scheme:type_name -> loomcycle.v1.OntologyPlanEntry
+	147, // 123: loomcycle.v1.MoveOntologySchemeResponse.move:type_name -> loomcycle.v1.OntologySchemeMoveReport
+	154, // 124: loomcycle.v1.OntologySchemeTreeDocument.placement:type_name -> loomcycle.v1.OntologySchemeTreePlacement
+	152, // 125: loomcycle.v1.OntologySchemeTreeResponse.scheme:type_name -> loomcycle.v1.OntologySchemeTreeScheme
+	153, // 126: loomcycle.v1.OntologySchemeTreeResponse.node:type_name -> loomcycle.v1.OntologySchemeTreeNode
+	153, // 127: loomcycle.v1.OntologySchemeTreeResponse.children:type_name -> loomcycle.v1.OntologySchemeTreeNode
+	155, // 128: loomcycle.v1.OntologySchemeTreeResponse.documents:type_name -> loomcycle.v1.OntologySchemeTreeDocument
+	157, // 129: loomcycle.v1.OntologyPlacementsRequest.changes:type_name -> loomcycle.v1.OntologyPlacementChange
+	159, // 130: loomcycle.v1.OntologyPlacementsResponse.results:type_name -> loomcycle.v1.OntologyPlacementOutcome
+	280, // 131: loomcycle.v1.OntologyPlacementsResponse.counts:type_name -> loomcycle.v1.OntologyPlacementsResponse.CountsEntry
+	162, // 132: loomcycle.v1.OntologyQuestionsRun.questions:type_name -> loomcycle.v1.OntologyQuestionResult
+	163, // 133: loomcycle.v1.OntologyQuestionResult.sources:type_name -> loomcycle.v1.OntologyQuestionSource
+	161, // 134: loomcycle.v1.OntologyQuestionsCompare.before:type_name -> loomcycle.v1.OntologyQuestionsRun
+	161, // 135: loomcycle.v1.OntologyQuestionsCompare.after:type_name -> loomcycle.v1.OntologyQuestionsRun
+	165, // 136: loomcycle.v1.OntologyQuestionsCompare.stopped_passing:type_name -> loomcycle.v1.OntologyQuestionChange
+	168, // 137: loomcycle.v1.OntologyRenameJobPlan.steps:type_name -> loomcycle.v1.OntologyRenameJobStep
+	169, // 138: loomcycle.v1.OntologyRenameJobPlan.collisions:type_name -> loomcycle.v1.OntologyRenameCollision
+	170, // 139: loomcycle.v1.OntologyRenameJobPlan.running:type_name -> loomcycle.v1.OntologyJobStatus
+	167, // 140: loomcycle.v1.OntologyRenameJobPlan.tag_moves:type_name -> loomcycle.v1.OntologyTagMove
+	281, // 141: loomcycle.v1.OntologyJobStatus.done:type_name -> loomcycle.v1.OntologyJobStatus.DoneEntry
+	170, // 142: loomcycle.v1.OntologyJobResponse.job:type_name -> loomcycle.v1.OntologyJobStatus
+	138, // 143: loomcycle.v1.PlanOntologyResponse.changes:type_name -> loomcycle.v1.OntologyPlannedChange
+	161, // 144: loomcycle.v1.PlanOntologyResponse.questions:type_name -> loomcycle.v1.OntologyQuestionsRun
+	175, // 145: loomcycle.v1.ListOntologyReleasesResponse.releases:type_name -> loomcycle.v1.OntologyRelease
+	180, // 146: loomcycle.v1.OntologyEntryDiff.before:type_name -> loomcycle.v1.OntologyEntryState
+	180, // 147: loomcycle.v1.OntologyEntryDiff.after:type_name -> loomcycle.v1.OntologyEntryState
+	179, // 148: loomcycle.v1.DiffOntologyReleasesResponse.from:type_name -> loomcycle.v1.OntologyDiffSide
+	179, // 149: loomcycle.v1.DiffOntologyReleasesResponse.to:type_name -> loomcycle.v1.OntologyDiffSide
+	181, // 150: loomcycle.v1.DiffOntologyReleasesResponse.changes:type_name -> loomcycle.v1.OntologyEntryDiff
+	183, // 151: loomcycle.v1.ListReviewQueueRequest.filter:type_name -> loomcycle.v1.ReviewQueueFilter
+	183, // 152: loomcycle.v1.ReviewQueueGroup.filter:type_name -> loomcycle.v1.ReviewQueueFilter
+	185, // 153: loomcycle.v1.ListReviewQueueResponse.summary:type_name -> loomcycle.v1.ReviewQueueGroup
+	183, // 154: loomcycle.v1.RuleStatementsRequest.filter:type_name -> loomcycle.v1.ReviewQueueFilter
+	188, // 155: loomcycle.v1.RuleStatementsResponse.breakdown:type_name -> loomcycle.v1.RulingBreakdown
+	189, // 156: loomcycle.v1.RuleStatementsResponse.items:type_name -> loomcycle.v1.RulingItem
+	189, // 157: loomcycle.v1.RevertRulingResponse.items:type_name -> loomcycle.v1.RulingItem
+	183, // 158: loomcycle.v1.RulingSelector.filter:type_name -> loomcycle.v1.ReviewQueueFilter
+	196, // 159: loomcycle.v1.RulingSelector.policy:type_name -> loomcycle.v1.RulingPolicy
+	195, // 160: loomcycle.v1.RulingSelector.judge:type_name -> loomcycle.v1.RulingJudge
+	194, // 161: loomcycle.v1.RulingRecord.selector:type_name -> loomcycle.v1.RulingSelector
+	197, // 162: loomcycle.v1.ListRulingsResponse.rulings:type_name -> loomcycle.v1.RulingRecord
+	183, // 163: loomcycle.v1.ApplyReviewPolicyRequest.filter:type_name -> loomcycle.v1.ReviewQueueFilter
+	200, // 164: loomcycle.v1.ApplyReviewPolicyResponse.rules:type_name -> loomcycle.v1.PolicyRuleCount
+	189, // 165: loomcycle.v1.ApplyReviewPolicyResponse.items:type_name -> loomcycle.v1.RulingItem
+	288, // 166: loomcycle.v1.RuntimeStateResponse.paused_at:type_name -> google.protobuf.Timestamp
+	288, // 167: loomcycle.v1.ResolverMatrixResponse.generated_at:type_name -> google.protobuf.Timestamp
+	282, // 168: loomcycle.v1.ResolverMatrixResponse.providers:type_name -> loomcycle.v1.ResolverMatrixResponse.ProvidersEntry
+	283, // 169: loomcycle.v1.ResolverProviderAvailability.models:type_name -> loomcycle.v1.ResolverProviderAvailability.ModelsEntry
+	288, // 170: loomcycle.v1.ResolverProviderAvailability.last_check:type_name -> google.protobuf.Timestamp
+	288, // 171: loomcycle.v1.CreateSnapshotRequest.since_ts:type_name -> google.protobuf.Timestamp
+	288, // 172: loomcycle.v1.SnapshotDescriptor.created_at:type_name -> google.protobuf.Timestamp
+	288, // 173: loomcycle.v1.SnapshotDescriptor.since_ts:type_name -> google.protobuf.Timestamp
+	217, // 174: loomcycle.v1.ListSnapshotsResponse.snapshots:type_name -> loomcycle.v1.SnapshotDescriptor
+	288, // 175: loomcycle.v1.SnapshotEnvelope.created_at:type_name -> google.protobuf.Timestamp
+	284, // 176: loomcycle.v1.RestoreSnapshotResponse.restored:type_name -> loomcycle.v1.RestoreSnapshotResponse.RestoredEntry
+	95,  // 177: loomcycle.v1.SubstrateResponse.error_info:type_name -> loomcycle.v1.ErrorInfo
+	232, // 178: loomcycle.v1.ListChannelsResponse.channels:type_name -> loomcycle.v1.ChannelDescriptor
+	235, // 179: loomcycle.v1.RunStateEvent.parent_context:type_name -> loomcycle.v1.ParentContext
+	240, // 180: loomcycle.v1.SubscribeChannelResponse.messages:type_name -> loomcycle.v1.ChannelMessage
+	240, // 181: loomcycle.v1.PeekChannelResponse.messages:type_name -> loomcycle.v1.ChannelMessage
+	244, // 182: loomcycle.v1.ListTeamChannelsResponse.channels:type_name -> loomcycle.v1.TeamChannelDescriptor
+	240, // 183: loomcycle.v1.PeekTeamChannelResponse.messages:type_name -> loomcycle.v1.ChannelMessage
+	240, // 184: loomcycle.v1.AwaitChannelEntry.messages:type_name -> loomcycle.v1.ChannelMessage
+	285, // 185: loomcycle.v1.AwaitChannelsResponse.results:type_name -> loomcycle.v1.AwaitChannelsResponse.ResultsEntry
+	256, // 186: loomcycle.v1.BroadcastChannelsResponse.results:type_name -> loomcycle.v1.BroadcastChannelEntry
+	286, // 187: loomcycle.v1.DecideRequest.questions:type_name -> loomcycle.v1.DecideRequest.QuestionsEntry
+	287, // 188: loomcycle.v1.DecideResponse.answers:type_name -> loomcycle.v1.DecideResponse.AnswersEntry
+	263, // 189: loomcycle.v1.DecideResponse.usage:type_name -> loomcycle.v1.DecisionUsage
+	266, // 190: loomcycle.v1.ListDecisionModelsResponse.models:type_name -> loomcycle.v1.DecisionModel
+	267, // 191: loomcycle.v1.DecisionModel.limits:type_name -> loomcycle.v1.DecisionLimits
+	137, // 192: loomcycle.v1.OntologyPlannedChange.CountsEntry.value:type_name -> loomcycle.v1.OntologyPlanCount
+	214, // 193: loomcycle.v1.ResolverMatrixResponse.ProvidersEntry.value:type_name -> loomcycle.v1.ResolverProviderAvailability
+	215, // 194: loomcycle.v1.ResolverProviderAvailability.ModelsEntry.value:type_name -> loomcycle.v1.ResolverModelStatus
+	253, // 195: loomcycle.v1.AwaitChannelsResponse.ResultsEntry.value:type_name -> loomcycle.v1.AwaitChannelEntry
+	261, // 196: loomcycle.v1.DecideRequest.QuestionsEntry.value:type_name -> loomcycle.v1.DecisionQuestion
+	0,   // 197: loomcycle.v1.Loomcycle.Run:input_type -> loomcycle.v1.RunRequest
+	1,   // 198: loomcycle.v1.Loomcycle.Continue:input_type -> loomcycle.v1.ContinueRequest
+	9,   // 199: loomcycle.v1.Loomcycle.SpawnRunBatch:input_type -> loomcycle.v1.BatchSpawnRequest
+	39,  // 200: loomcycle.v1.Loomcycle.CompactRun:input_type -> loomcycle.v1.CompactRunRequest
+	41,  // 201: loomcycle.v1.Loomcycle.DeleteRunTree:input_type -> loomcycle.v1.DeleteRunTreeRequest
+	0,   // 202: loomcycle.v1.Loomcycle.CreateConfiguredRun:input_type -> loomcycle.v1.RunRequest
+	45,  // 203: loomcycle.v1.Loomcycle.UpdateConfiguredRun:input_type -> loomcycle.v1.UpdateConfiguredRunRequest
+	46,  // 204: loomcycle.v1.Loomcycle.StartConfiguredRun:input_type -> loomcycle.v1.StartConfiguredRunRequest
+	47,  // 205: loomcycle.v1.Loomcycle.DeleteConfiguredRun:input_type -> loomcycle.v1.DeleteConfiguredRunRequest
+	12,  // 206: loomcycle.v1.Loomcycle.DirectoryUsers:input_type -> loomcycle.v1.DirectoryUsersRequest
+	15,  // 207: loomcycle.v1.Loomcycle.DirectoryInspect:input_type -> loomcycle.v1.DirectoryInspectRequest
+	20,  // 208: loomcycle.v1.Loomcycle.DirectoryTenants:input_type -> loomcycle.v1.DirectoryTenantsRequest
+	30,  // 209: loomcycle.v1.Loomcycle.ErasureReport:input_type -> loomcycle.v1.ErasureReportRequest
+	24,  // 210: loomcycle.v1.Loomcycle.ListUserAppSignIns:input_type -> loomcycle.v1.ListUserAppSignInsRequest
+	27,  // 211: loomcycle.v1.Loomcycle.EndUserAppSignIn:input_type -> loomcycle.v1.EndUserAppSignInRequest
+	25,  // 212: loomcycle.v1.Loomcycle.ListMyAppSignIns:input_type -> loomcycle.v1.ListMyAppSignInsRequest
+	28,  // 213: loomcycle.v1.Loomcycle.EndMyAppSignIn:input_type -> loomcycle.v1.EndMyAppSignInRequest
+	37,  // 214: loomcycle.v1.Loomcycle.ErasureExecute:input_type -> loomcycle.v1.ErasureExecuteRequest
+	49,  // 215: loomcycle.v1.Loomcycle.ReplaySession:input_type -> loomcycle.v1.ReplaySessionRequest
+	51,  // 216: loomcycle.v1.Loomcycle.RunInput:input_type -> loomcycle.v1.RunInputRequest
+	55,  // 217: loomcycle.v1.Loomcycle.PutInboxFile:input_type -> loomcycle.v1.PutInboxFileRequest
+	57,  // 218: loomcycle.v1.Loomcycle.DownloadRunInboxFile:input_type -> loomcycle.v1.DownloadRunInboxFileRequest
+	58,  // 219: loomcycle.v1.Loomcycle.DownloadVolumeFile:input_type -> loomcycle.v1.DownloadVolumeFileRequest
+	52,  // 220: loomcycle.v1.Loomcycle.RetuneRun:input_type -> loomcycle.v1.RetuneRunRequest
+	61,  // 221: loomcycle.v1.Loomcycle.CancelTurn:input_type -> loomcycle.v1.CancelTurnRequest
+	63,  // 222: loomcycle.v1.Loomcycle.ReviewRun:input_type -> loomcycle.v1.ReviewRunRequest
+	65,  // 223: loomcycle.v1.Loomcycle.ResolveInterrupt:input_type -> loomcycle.v1.ResolveInterruptRequest
+	67,  // 224: loomcycle.v1.Loomcycle.StreamRun:input_type -> loomcycle.v1.StreamRunRequest
+	98,  // 225: loomcycle.v1.Loomcycle.GetTranscript:input_type -> loomcycle.v1.GetTranscriptRequest
+	101, // 226: loomcycle.v1.Loomcycle.GetAgent:input_type -> loomcycle.v1.GetAgentRequest
+	102, // 227: loomcycle.v1.Loomcycle.GetRun:input_type -> loomcycle.v1.GetRunRequest
+	105, // 228: loomcycle.v1.Loomcycle.CancelAgent:input_type -> loomcycle.v1.CancelAgentRequest
+	107, // 229: loomcycle.v1.Loomcycle.ListUserAgents:input_type -> loomcycle.v1.ListUserAgentsRequest
+	109, // 230: loomcycle.v1.Loomcycle.ListWalkRuns:input_type -> loomcycle.v1.ListWalkRunsRequest
+	111, // 231: loomcycle.v1.Loomcycle.ListChildRuns:input_type -> loomcycle.v1.ListChildRunsRequest
+	113, // 232: loomcycle.v1.Loomcycle.UsageReport:input_type -> loomcycle.v1.UsageReportRequest
+	117, // 233: loomcycle.v1.Loomcycle.TokenLimit:input_type -> loomcycle.v1.TokenLimitRequest
+	120, // 234: loomcycle.v1.Loomcycle.RetentionOverride:input_type -> loomcycle.v1.RetentionOverrideRequest
+	123, // 235: loomcycle.v1.Loomcycle.TenantTelemetry:input_type -> loomcycle.v1.TenantTelemetryRequest
+	129, // 236: loomcycle.v1.Loomcycle.MergeSubjects:input_type -> loomcycle.v1.MergeSubjectsRequest
+	132, // 237: loomcycle.v1.Loomcycle.BindSubjectPrincipal:input_type -> loomcycle.v1.BindSubjectPrincipalRequest
+	135, // 238: loomcycle.v1.Loomcycle.PlanOntology:input_type -> loomcycle.v1.PlanOntologyRequest
+	139, // 239: loomcycle.v1.Loomcycle.ApplyOntologyRollback:input_type -> loomcycle.v1.ApplyOntologyRollbackRequest
+	143, // 240: loomcycle.v1.Loomcycle.AcceptOntologyChange:input_type -> loomcycle.v1.AcceptOntologyChangeRequest
+	146, // 241: loomcycle.v1.Loomcycle.MoveOntologyScheme:input_type -> loomcycle.v1.MoveOntologySchemeRequest
+	149, // 242: loomcycle.v1.Loomcycle.CreateOntologySchemeDocument:input_type -> loomcycle.v1.CreateOntologySchemeDocumentRequest
+	151, // 243: loomcycle.v1.Loomcycle.OntologySchemeTree:input_type -> loomcycle.v1.OntologySchemeTreeRequest
+	158, // 244: loomcycle.v1.Loomcycle.OntologyPlacements:input_type -> loomcycle.v1.OntologyPlacementsRequest
+	176, // 245: loomcycle.v1.Loomcycle.ListOntologyReleases:input_type -> loomcycle.v1.ListOntologyReleasesRequest
+	178, // 246: loomcycle.v1.Loomcycle.DiffOntologyReleases:input_type -> loomcycle.v1.DiffOntologyReleasesRequest
+	171, // 247: loomcycle.v1.Loomcycle.GetOntologyJob:input_type -> loomcycle.v1.GetOntologyJobRequest
+	172, // 248: loomcycle.v1.Loomcycle.ResumeOntologyJob:input_type -> loomcycle.v1.ResumeOntologyJobRequest
+	184, // 249: loomcycle.v1.Loomcycle.ListReviewQueue:input_type -> loomcycle.v1.ListReviewQueueRequest
+	187, // 250: loomcycle.v1.Loomcycle.RuleStatements:input_type -> loomcycle.v1.RuleStatementsRequest
+	191, // 251: loomcycle.v1.Loomcycle.RevertRuling:input_type -> loomcycle.v1.RevertRulingRequest
+	193, // 252: loomcycle.v1.Loomcycle.ListRulings:input_type -> loomcycle.v1.ListRulingsRequest
+	199, // 253: loomcycle.v1.Loomcycle.ApplyReviewPolicy:input_type -> loomcycle.v1.ApplyReviewPolicyRequest
+	260, // 254: loomcycle.v1.Loomcycle.Decide:input_type -> loomcycle.v1.DecideRequest
+	264, // 255: loomcycle.v1.Loomcycle.ListDecisionModels:input_type -> loomcycle.v1.ListDecisionModelsRequest
+	258, // 256: loomcycle.v1.Loomcycle.Calc:input_type -> loomcycle.v1.CalcRequest
+	204, // 257: loomcycle.v1.Loomcycle.Health:input_type -> loomcycle.v1.HealthRequest
+	202, // 258: loomcycle.v1.Loomcycle.Config:input_type -> loomcycle.v1.ConfigRequest
+	206, // 259: loomcycle.v1.Loomcycle.PauseRuntime:input_type -> loomcycle.v1.PauseRuntimeRequest
+	208, // 260: loomcycle.v1.Loomcycle.ResumeRuntime:input_type -> loomcycle.v1.ResumeRuntimeRequest
+	210, // 261: loomcycle.v1.Loomcycle.GetRuntimeState:input_type -> loomcycle.v1.GetRuntimeStateRequest
+	212, // 262: loomcycle.v1.Loomcycle.ResolveProbe:input_type -> loomcycle.v1.ResolveProbeRequest
+	216, // 263: loomcycle.v1.Loomcycle.CreateSnapshot:input_type -> loomcycle.v1.CreateSnapshotRequest
+	218, // 264: loomcycle.v1.Loomcycle.ListSnapshots:input_type -> loomcycle.v1.ListSnapshotsRequest
+	220, // 265: loomcycle.v1.Loomcycle.GetSnapshot:input_type -> loomcycle.v1.GetSnapshotRequest
+	222, // 266: loomcycle.v1.Loomcycle.ExportSnapshot:input_type -> loomcycle.v1.ExportSnapshotRequest
+	224, // 267: loomcycle.v1.Loomcycle.RestoreSnapshot:input_type -> loomcycle.v1.RestoreSnapshotRequest
+	226, // 268: loomcycle.v1.Loomcycle.DeleteSnapshot:input_type -> loomcycle.v1.DeleteSnapshotRequest
+	228, // 269: loomcycle.v1.Loomcycle.AgentDef:input_type -> loomcycle.v1.SubstrateRequest
+	228, // 270: loomcycle.v1.Loomcycle.SkillDef:input_type -> loomcycle.v1.SubstrateRequest
+	228, // 271: loomcycle.v1.Loomcycle.MCPServerDef:input_type -> loomcycle.v1.SubstrateRequest
+	228, // 272: loomcycle.v1.Loomcycle.ScheduleDef:input_type -> loomcycle.v1.SubstrateRequest
+	228, // 273: loomcycle.v1.Loomcycle.A2AServerCardDef:input_type -> loomcycle.v1.SubstrateRequest
+	228, // 274: loomcycle.v1.Loomcycle.A2AAgentDef:input_type -> loomcycle.v1.SubstrateRequest
+	228, // 275: loomcycle.v1.Loomcycle.WebhookDef:input_type -> loomcycle.v1.SubstrateRequest
+	228, // 276: loomcycle.v1.Loomcycle.MemoryBackendDef:input_type -> loomcycle.v1.SubstrateRequest
+	228, // 277: loomcycle.v1.Loomcycle.DocumentSourceDef:input_type -> loomcycle.v1.SubstrateRequest
+	228, // 278: loomcycle.v1.Loomcycle.ClientDef:input_type -> loomcycle.v1.SubstrateRequest
+	228, // 279: loomcycle.v1.Loomcycle.OperatorTokenDef:input_type -> loomcycle.v1.SubstrateRequest
+	228, // 280: loomcycle.v1.Loomcycle.VolumeDef:input_type -> loomcycle.v1.SubstrateRequest
+	228, // 281: loomcycle.v1.Loomcycle.EgressRouteDef:input_type -> loomcycle.v1.SubstrateRequest
+	228, // 282: loomcycle.v1.Loomcycle.DesignSystemDef:input_type -> loomcycle.v1.SubstrateRequest
+	228, // 283: loomcycle.v1.Loomcycle.FontDef:input_type -> loomcycle.v1.SubstrateRequest
+	228, // 284: loomcycle.v1.Loomcycle.OutboundWebhookDef:input_type -> loomcycle.v1.SubstrateRequest
+	228, // 285: loomcycle.v1.Loomcycle.TeamDef:input_type -> loomcycle.v1.SubstrateRequest
+	228, // 286: loomcycle.v1.Loomcycle.HookDef:input_type -> loomcycle.v1.SubstrateRequest
+	228, // 287: loomcycle.v1.Loomcycle.Path:input_type -> loomcycle.v1.SubstrateRequest
+	228, // 288: loomcycle.v1.Loomcycle.Document:input_type -> loomcycle.v1.SubstrateRequest
+	228, // 289: loomcycle.v1.Loomcycle.CredentialDef:input_type -> loomcycle.v1.SubstrateRequest
+	228, // 290: loomcycle.v1.Loomcycle.Crypto:input_type -> loomcycle.v1.SubstrateRequest
+	228, // 291: loomcycle.v1.Loomcycle.GroupDef:input_type -> loomcycle.v1.SubstrateRequest
+	228, // 292: loomcycle.v1.Loomcycle.AclDef:input_type -> loomcycle.v1.SubstrateRequest
+	228, // 293: loomcycle.v1.Loomcycle.AclBinding:input_type -> loomcycle.v1.SubstrateRequest
+	228, // 294: loomcycle.v1.Loomcycle.Authz:input_type -> loomcycle.v1.SubstrateRequest
+	228, // 295: loomcycle.v1.Loomcycle.History:input_type -> loomcycle.v1.SubstrateRequest
+	228, // 296: loomcycle.v1.Loomcycle.Evaluation:input_type -> loomcycle.v1.SubstrateRequest
+	228, // 297: loomcycle.v1.Loomcycle.Memory:input_type -> loomcycle.v1.SubstrateRequest
+	230, // 298: loomcycle.v1.Loomcycle.ListChannels:input_type -> loomcycle.v1.ListChannelsRequest
+	233, // 299: loomcycle.v1.Loomcycle.StreamUserRunStates:input_type -> loomcycle.v1.StreamUserRunStatesRequest
+	236, // 300: loomcycle.v1.Loomcycle.PublishChannel:input_type -> loomcycle.v1.PublishChannelRequest
+	238, // 301: loomcycle.v1.Loomcycle.SubscribeChannel:input_type -> loomcycle.v1.SubscribeChannelRequest
+	241, // 302: loomcycle.v1.Loomcycle.PeekChannel:input_type -> loomcycle.v1.PeekChannelRequest
+	250, // 303: loomcycle.v1.Loomcycle.AckChannel:input_type -> loomcycle.v1.AckChannelRequest
+	243, // 304: loomcycle.v1.Loomcycle.ListTeamChannels:input_type -> loomcycle.v1.ListTeamChannelsRequest
+	246, // 305: loomcycle.v1.Loomcycle.PeekTeamChannel:input_type -> loomcycle.v1.PeekTeamChannelRequest
+	248, // 306: loomcycle.v1.Loomcycle.ReleaseTeamChannel:input_type -> loomcycle.v1.ReleaseTeamChannelRequest
+	252, // 307: loomcycle.v1.Loomcycle.AwaitChannels:input_type -> loomcycle.v1.AwaitChannelsRequest
+	255, // 308: loomcycle.v1.Loomcycle.BroadcastChannels:input_type -> loomcycle.v1.BroadcastChannelsRequest
+	71,  // 309: loomcycle.v1.Loomcycle.Run:output_type -> loomcycle.v1.Event
+	71,  // 310: loomcycle.v1.Loomcycle.Continue:output_type -> loomcycle.v1.Event
+	11,  // 311: loomcycle.v1.Loomcycle.SpawnRunBatch:output_type -> loomcycle.v1.BatchSpawnResult
+	40,  // 312: loomcycle.v1.Loomcycle.CompactRun:output_type -> loomcycle.v1.CompactRunResult
+	42,  // 313: loomcycle.v1.Loomcycle.DeleteRunTree:output_type -> loomcycle.v1.DeleteRunTreeResult
+	44,  // 314: loomcycle.v1.Loomcycle.CreateConfiguredRun:output_type -> loomcycle.v1.ConfiguredRun
+	44,  // 315: loomcycle.v1.Loomcycle.UpdateConfiguredRun:output_type -> loomcycle.v1.ConfiguredRun
+	71,  // 316: loomcycle.v1.Loomcycle.StartConfiguredRun:output_type -> loomcycle.v1.Event
+	48,  // 317: loomcycle.v1.Loomcycle.DeleteConfiguredRun:output_type -> loomcycle.v1.DeleteConfiguredRunResponse
+	14,  // 318: loomcycle.v1.Loomcycle.DirectoryUsers:output_type -> loomcycle.v1.DirectoryUsersResponse
+	18,  // 319: loomcycle.v1.Loomcycle.DirectoryInspect:output_type -> loomcycle.v1.DirectoryInspectResponse
+	22,  // 320: loomcycle.v1.Loomcycle.DirectoryTenants:output_type -> loomcycle.v1.DirectoryTenantsResponse
+	33,  // 321: loomcycle.v1.Loomcycle.ErasureReport:output_type -> loomcycle.v1.ErasureReportResponse
+	26,  // 322: loomcycle.v1.Loomcycle.ListUserAppSignIns:output_type -> loomcycle.v1.AppSignInsResponse
+	29,  // 323: loomcycle.v1.Loomcycle.EndUserAppSignIn:output_type -> loomcycle.v1.EndAppSignInResponse
+	26,  // 324: loomcycle.v1.Loomcycle.ListMyAppSignIns:output_type -> loomcycle.v1.AppSignInsResponse
+	29,  // 325: loomcycle.v1.Loomcycle.EndMyAppSignIn:output_type -> loomcycle.v1.EndAppSignInResponse
+	38,  // 326: loomcycle.v1.Loomcycle.ErasureExecute:output_type -> loomcycle.v1.ErasureExecuteResponse
+	50,  // 327: loomcycle.v1.Loomcycle.ReplaySession:output_type -> loomcycle.v1.ReplaySessionResult
+	54,  // 328: loomcycle.v1.Loomcycle.RunInput:output_type -> loomcycle.v1.RunInputResponse
+	56,  // 329: loomcycle.v1.Loomcycle.PutInboxFile:output_type -> loomcycle.v1.PutInboxFileResponse
+	59,  // 330: loomcycle.v1.Loomcycle.DownloadRunInboxFile:output_type -> loomcycle.v1.FileDownloadChunk
+	59,  // 331: loomcycle.v1.Loomcycle.DownloadVolumeFile:output_type -> loomcycle.v1.FileDownloadChunk
+	53,  // 332: loomcycle.v1.Loomcycle.RetuneRun:output_type -> loomcycle.v1.RetuneRunResponse
+	62,  // 333: loomcycle.v1.Loomcycle.CancelTurn:output_type -> loomcycle.v1.CancelTurnResponse
+	64,  // 334: loomcycle.v1.Loomcycle.ReviewRun:output_type -> loomcycle.v1.ReviewRunResponse
+	66,  // 335: loomcycle.v1.Loomcycle.ResolveInterrupt:output_type -> loomcycle.v1.ResolveInterruptResponse
+	71,  // 336: loomcycle.v1.Loomcycle.StreamRun:output_type -> loomcycle.v1.Event
+	99,  // 337: loomcycle.v1.Loomcycle.GetTranscript:output_type -> loomcycle.v1.Transcript
+	103, // 338: loomcycle.v1.Loomcycle.GetAgent:output_type -> loomcycle.v1.Agent
+	103, // 339: loomcycle.v1.Loomcycle.GetRun:output_type -> loomcycle.v1.Agent
+	106, // 340: loomcycle.v1.Loomcycle.CancelAgent:output_type -> loomcycle.v1.CancelAgentResponse
+	108, // 341: loomcycle.v1.Loomcycle.ListUserAgents:output_type -> loomcycle.v1.ListUserAgentsResponse
+	110, // 342: loomcycle.v1.Loomcycle.ListWalkRuns:output_type -> loomcycle.v1.ListWalkRunsResponse
+	112, // 343: loomcycle.v1.Loomcycle.ListChildRuns:output_type -> loomcycle.v1.ListChildRunsResponse
+	116, // 344: loomcycle.v1.Loomcycle.UsageReport:output_type -> loomcycle.v1.UsageReportResponse
+	119, // 345: loomcycle.v1.Loomcycle.TokenLimit:output_type -> loomcycle.v1.TokenLimitResponse
+	122, // 346: loomcycle.v1.Loomcycle.RetentionOverride:output_type -> loomcycle.v1.RetentionOverrideResponse
+	128, // 347: loomcycle.v1.Loomcycle.TenantTelemetry:output_type -> loomcycle.v1.TenantTelemetryResponse
+	131, // 348: loomcycle.v1.Loomcycle.MergeSubjects:output_type -> loomcycle.v1.MergeSubjectsResponse
+	133, // 349: loomcycle.v1.Loomcycle.BindSubjectPrincipal:output_type -> loomcycle.v1.BindSubjectPrincipalResponse
+	174, // 350: loomcycle.v1.Loomcycle.PlanOntology:output_type -> loomcycle.v1.PlanOntologyResponse
+	142, // 351: loomcycle.v1.Loomcycle.ApplyOntologyRollback:output_type -> loomcycle.v1.ApplyOntologyRollbackResponse
+	145, // 352: loomcycle.v1.Loomcycle.AcceptOntologyChange:output_type -> loomcycle.v1.AcceptOntologyChangeResponse
+	148, // 353: loomcycle.v1.Loomcycle.MoveOntologyScheme:output_type -> loomcycle.v1.MoveOntologySchemeResponse
+	150, // 354: loomcycle.v1.Loomcycle.CreateOntologySchemeDocument:output_type -> loomcycle.v1.CreateOntologySchemeDocumentResponse
+	156, // 355: loomcycle.v1.Loomcycle.OntologySchemeTree:output_type -> loomcycle.v1.OntologySchemeTreeResponse
+	160, // 356: loomcycle.v1.Loomcycle.OntologyPlacements:output_type -> loomcycle.v1.OntologyPlacementsResponse
+	177, // 357: loomcycle.v1.Loomcycle.ListOntologyReleases:output_type -> loomcycle.v1.ListOntologyReleasesResponse
+	182, // 358: loomcycle.v1.Loomcycle.DiffOntologyReleases:output_type -> loomcycle.v1.DiffOntologyReleasesResponse
+	173, // 359: loomcycle.v1.Loomcycle.GetOntologyJob:output_type -> loomcycle.v1.OntologyJobResponse
+	173, // 360: loomcycle.v1.Loomcycle.ResumeOntologyJob:output_type -> loomcycle.v1.OntologyJobResponse
+	186, // 361: loomcycle.v1.Loomcycle.ListReviewQueue:output_type -> loomcycle.v1.ListReviewQueueResponse
+	190, // 362: loomcycle.v1.Loomcycle.RuleStatements:output_type -> loomcycle.v1.RuleStatementsResponse
+	192, // 363: loomcycle.v1.Loomcycle.RevertRuling:output_type -> loomcycle.v1.RevertRulingResponse
+	198, // 364: loomcycle.v1.Loomcycle.ListRulings:output_type -> loomcycle.v1.ListRulingsResponse
+	201, // 365: loomcycle.v1.Loomcycle.ApplyReviewPolicy:output_type -> loomcycle.v1.ApplyReviewPolicyResponse
+	262, // 366: loomcycle.v1.Loomcycle.Decide:output_type -> loomcycle.v1.DecideResponse
+	265, // 367: loomcycle.v1.Loomcycle.ListDecisionModels:output_type -> loomcycle.v1.ListDecisionModelsResponse
+	259, // 368: loomcycle.v1.Loomcycle.Calc:output_type -> loomcycle.v1.CalcResponse
+	205, // 369: loomcycle.v1.Loomcycle.Health:output_type -> loomcycle.v1.HealthResponse
+	203, // 370: loomcycle.v1.Loomcycle.Config:output_type -> loomcycle.v1.ConfigResponse
+	207, // 371: loomcycle.v1.Loomcycle.PauseRuntime:output_type -> loomcycle.v1.PauseRuntimeResponse
+	209, // 372: loomcycle.v1.Loomcycle.ResumeRuntime:output_type -> loomcycle.v1.ResumeRuntimeResponse
+	211, // 373: loomcycle.v1.Loomcycle.GetRuntimeState:output_type -> loomcycle.v1.RuntimeStateResponse
+	213, // 374: loomcycle.v1.Loomcycle.ResolveProbe:output_type -> loomcycle.v1.ResolverMatrixResponse
+	217, // 375: loomcycle.v1.Loomcycle.CreateSnapshot:output_type -> loomcycle.v1.SnapshotDescriptor
+	219, // 376: loomcycle.v1.Loomcycle.ListSnapshots:output_type -> loomcycle.v1.ListSnapshotsResponse
+	221, // 377: loomcycle.v1.Loomcycle.GetSnapshot:output_type -> loomcycle.v1.SnapshotEnvelope
+	223, // 378: loomcycle.v1.Loomcycle.ExportSnapshot:output_type -> loomcycle.v1.ExportSnapshotResponse
+	225, // 379: loomcycle.v1.Loomcycle.RestoreSnapshot:output_type -> loomcycle.v1.RestoreSnapshotResponse
+	227, // 380: loomcycle.v1.Loomcycle.DeleteSnapshot:output_type -> loomcycle.v1.DeleteSnapshotResponse
+	229, // 381: loomcycle.v1.Loomcycle.AgentDef:output_type -> loomcycle.v1.SubstrateResponse
+	229, // 382: loomcycle.v1.Loomcycle.SkillDef:output_type -> loomcycle.v1.SubstrateResponse
+	229, // 383: loomcycle.v1.Loomcycle.MCPServerDef:output_type -> loomcycle.v1.SubstrateResponse
+	229, // 384: loomcycle.v1.Loomcycle.ScheduleDef:output_type -> loomcycle.v1.SubstrateResponse
+	229, // 385: loomcycle.v1.Loomcycle.A2AServerCardDef:output_type -> loomcycle.v1.SubstrateResponse
+	229, // 386: loomcycle.v1.Loomcycle.A2AAgentDef:output_type -> loomcycle.v1.SubstrateResponse
+	229, // 387: loomcycle.v1.Loomcycle.WebhookDef:output_type -> loomcycle.v1.SubstrateResponse
+	229, // 388: loomcycle.v1.Loomcycle.MemoryBackendDef:output_type -> loomcycle.v1.SubstrateResponse
+	229, // 389: loomcycle.v1.Loomcycle.DocumentSourceDef:output_type -> loomcycle.v1.SubstrateResponse
+	229, // 390: loomcycle.v1.Loomcycle.ClientDef:output_type -> loomcycle.v1.SubstrateResponse
+	229, // 391: loomcycle.v1.Loomcycle.OperatorTokenDef:output_type -> loomcycle.v1.SubstrateResponse
+	229, // 392: loomcycle.v1.Loomcycle.VolumeDef:output_type -> loomcycle.v1.SubstrateResponse
+	229, // 393: loomcycle.v1.Loomcycle.EgressRouteDef:output_type -> loomcycle.v1.SubstrateResponse
+	229, // 394: loomcycle.v1.Loomcycle.DesignSystemDef:output_type -> loomcycle.v1.SubstrateResponse
+	229, // 395: loomcycle.v1.Loomcycle.FontDef:output_type -> loomcycle.v1.SubstrateResponse
+	229, // 396: loomcycle.v1.Loomcycle.OutboundWebhookDef:output_type -> loomcycle.v1.SubstrateResponse
+	229, // 397: loomcycle.v1.Loomcycle.TeamDef:output_type -> loomcycle.v1.SubstrateResponse
+	229, // 398: loomcycle.v1.Loomcycle.HookDef:output_type -> loomcycle.v1.SubstrateResponse
+	229, // 399: loomcycle.v1.Loomcycle.Path:output_type -> loomcycle.v1.SubstrateResponse
+	229, // 400: loomcycle.v1.Loomcycle.Document:output_type -> loomcycle.v1.SubstrateResponse
+	229, // 401: loomcycle.v1.Loomcycle.CredentialDef:output_type -> loomcycle.v1.SubstrateResponse
+	229, // 402: loomcycle.v1.Loomcycle.Crypto:output_type -> loomcycle.v1.SubstrateResponse
+	229, // 403: loomcycle.v1.Loomcycle.GroupDef:output_type -> loomcycle.v1.SubstrateResponse
+	229, // 404: loomcycle.v1.Loomcycle.AclDef:output_type -> loomcycle.v1.SubstrateResponse
+	229, // 405: loomcycle.v1.Loomcycle.AclBinding:output_type -> loomcycle.v1.SubstrateResponse
+	229, // 406: loomcycle.v1.Loomcycle.Authz:output_type -> loomcycle.v1.SubstrateResponse
+	229, // 407: loomcycle.v1.Loomcycle.History:output_type -> loomcycle.v1.SubstrateResponse
+	229, // 408: loomcycle.v1.Loomcycle.Evaluation:output_type -> loomcycle.v1.SubstrateResponse
+	229, // 409: loomcycle.v1.Loomcycle.Memory:output_type -> loomcycle.v1.SubstrateResponse
+	231, // 410: loomcycle.v1.Loomcycle.ListChannels:output_type -> loomcycle.v1.ListChannelsResponse
+	234, // 411: loomcycle.v1.Loomcycle.StreamUserRunStates:output_type -> loomcycle.v1.RunStateEvent
+	237, // 412: loomcycle.v1.Loomcycle.PublishChannel:output_type -> loomcycle.v1.PublishChannelResponse
+	239, // 413: loomcycle.v1.Loomcycle.SubscribeChannel:output_type -> loomcycle.v1.SubscribeChannelResponse
+	242, // 414: loomcycle.v1.Loomcycle.PeekChannel:output_type -> loomcycle.v1.PeekChannelResponse
+	251, // 415: loomcycle.v1.Loomcycle.AckChannel:output_type -> loomcycle.v1.AckChannelResponse
+	245, // 416: loomcycle.v1.Loomcycle.ListTeamChannels:output_type -> loomcycle.v1.ListTeamChannelsResponse
+	247, // 417: loomcycle.v1.Loomcycle.PeekTeamChannel:output_type -> loomcycle.v1.PeekTeamChannelResponse
+	249, // 418: loomcycle.v1.Loomcycle.ReleaseTeamChannel:output_type -> loomcycle.v1.ReleaseTeamChannelResponse
+	254, // 419: loomcycle.v1.Loomcycle.AwaitChannels:output_type -> loomcycle.v1.AwaitChannelsResponse
+	257, // 420: loomcycle.v1.Loomcycle.BroadcastChannels:output_type -> loomcycle.v1.BroadcastChannelsResponse
+	309, // [309:421] is the sub-list for method output_type
+	197, // [197:309] is the sub-list for method input_type
+	197, // [197:197] is the sub-list for extension type_name
+	197, // [197:197] is the sub-list for extension extendee
+	0,   // [0:197] is the sub-list for field type_name
 }
 
 func init() { file_loomcycle_proto_init() }
@@ -25039,26 +25122,26 @@ func file_loomcycle_proto_init() {
 	file_loomcycle_proto_msgTypes[8].OneofWrappers = []any{}
 	file_loomcycle_proto_msgTypes[16].OneofWrappers = []any{}
 	file_loomcycle_proto_msgTypes[18].OneofWrappers = []any{}
-	file_loomcycle_proto_msgTypes[36].OneofWrappers = []any{}
-	file_loomcycle_proto_msgTypes[42].OneofWrappers = []any{}
-	file_loomcycle_proto_msgTypes[50].OneofWrappers = []any{}
+	file_loomcycle_proto_msgTypes[37].OneofWrappers = []any{}
+	file_loomcycle_proto_msgTypes[43].OneofWrappers = []any{}
 	file_loomcycle_proto_msgTypes[51].OneofWrappers = []any{}
-	file_loomcycle_proto_msgTypes[92].OneofWrappers = []any{}
-	file_loomcycle_proto_msgTypes[94].OneofWrappers = []any{}
-	file_loomcycle_proto_msgTypes[116].OneofWrappers = []any{}
+	file_loomcycle_proto_msgTypes[52].OneofWrappers = []any{}
+	file_loomcycle_proto_msgTypes[93].OneofWrappers = []any{}
+	file_loomcycle_proto_msgTypes[95].OneofWrappers = []any{}
 	file_loomcycle_proto_msgTypes[117].OneofWrappers = []any{}
-	file_loomcycle_proto_msgTypes[123].OneofWrappers = []any{}
-	file_loomcycle_proto_msgTypes[153].OneofWrappers = []any{}
-	file_loomcycle_proto_msgTypes[182].OneofWrappers = []any{}
-	file_loomcycle_proto_msgTypes[186].OneofWrappers = []any{}
-	file_loomcycle_proto_msgTypes[198].OneofWrappers = []any{}
+	file_loomcycle_proto_msgTypes[118].OneofWrappers = []any{}
+	file_loomcycle_proto_msgTypes[124].OneofWrappers = []any{}
+	file_loomcycle_proto_msgTypes[154].OneofWrappers = []any{}
+	file_loomcycle_proto_msgTypes[183].OneofWrappers = []any{}
+	file_loomcycle_proto_msgTypes[187].OneofWrappers = []any{}
+	file_loomcycle_proto_msgTypes[199].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_loomcycle_proto_rawDesc), len(file_loomcycle_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   287,
+			NumMessages:   288,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -2102,12 +2102,16 @@ class LoomcycleClient:
         token budget and usage in a single call.
 
         Returns ``{tenant, subject, activity, chats, memory, documents,
-        budget, usage, errors, notes}``.
+        budget, usage, errors, notes, git_author}``.
 
         Two absences are meaningful and must not be read as zero:
         ``documents`` is ``None`` when SQL Memory is not configured, so
         that plane was NOT examined; and a non-empty ``errors`` means a
-        plane could not be read, making every count a LOWER BOUND."""
+        plane could not be read, making every count a LOWER BOUND.
+
+        ``git_author`` is ``{name, email, source}`` — who a commit made for
+        this person names as its author, ``source`` ``verified`` or
+        ``fallback`` — under ``git.author.mode: user``, else ``None``."""
         req = pb.DirectoryInspectRequest(subject=subject)
         try:
             resp = await self._stub.DirectoryInspect(req, metadata=self._auth_metadata())
@@ -2134,6 +2138,11 @@ class LoomcycleClient:
             }
         else:
             out["budget"] = None
+        if resp.HasField("git_author"):
+            g = resp.git_author
+            out["git_author"] = {"name": g.name, "email": g.email, "source": g.source}
+        else:
+            out["git_author"] = None
         return out
 
     async def directory_tenants(self) -> Mapping[str, Any]:

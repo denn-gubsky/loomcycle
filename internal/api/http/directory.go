@@ -119,6 +119,12 @@ func (s *Server) DirectoryInspect(ctx context.Context, tenant, subject string) (
 	return s.directoryService().Inspect(ctx, tenant, subject)
 }
 
+// GitAuthorOf is gitAuthorOf for the gRPC transport (grpc.Config.GitAuthorOf),
+// so DirectoryInspect reports the git_author this server's user read does.
+func (s *Server) GitAuthorOf(ctx context.Context, tenant, subject string) *useraddr.Author {
+	return s.gitAuthorOf(ctx, tenant, subject)
+}
+
 // DirectoryTenants implements connector.Connector. The ADMIN check lives at each
 // transport, not here — this is the raw read.
 func (s *Server) DirectoryTenants(ctx context.Context) ([]directory.TenantRow, error) {

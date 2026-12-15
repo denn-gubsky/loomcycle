@@ -128,6 +128,46 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
 .fl-choices input:checked + span { font-weight: 600; color: var(--fl-accent); }
 .fl-toggle { display: flex; gap: 8px; align-items: center; }
 
+/* Form inputs (RFC HM Amendment 5, §A5.3): the browser's own controls,
+   drawn with the design's tokens. */
+select:focus-visible { outline: 3px solid var(--fl-accent); outline-offset: 2px; }
+.fl-field input[type="number"], .fl-field input[type="date"], .fl-field input[type="time"],
+.fl-field input[type="datetime-local"], .fl-field select {
+  font: inherit; color: var(--fl-fg); background: var(--fl-bg); border: 1px solid var(--fl-border);
+  border-radius: 8px; padding: 10px 12px; width: 100%; box-sizing: border-box;
+}
+.fl-field [aria-invalid="true"] { border-color: var(--fl-bad); }
+.fl-number { display: flex; align-items: center; gap: 8px; }
+.fl-number input { flex: 1; min-width: 0; }
+.fl-unit { color: var(--fl-muted); }
+.fl-choices[data-display="dropdown"] { display: block; }
+.fl-choices[data-display="dropdown"] select:not([multiple]) { appearance: base-select; }
+.fl-choices[data-display="dropdown"] select:not([multiple])::picker(select) {
+  appearance: base-select; background: var(--fl-card); color: var(--fl-fg);
+  border: 1px solid var(--fl-border); border-radius: 8px; padding: 4px;
+}
+.fl-choices[data-display="dropdown"] option:checked { color: var(--fl-accent); font-weight: 600; }
+.fl-choices[data-display="segmented"] {
+  display: inline-flex; flex-wrap: nowrap; gap: 0; border: 1px solid var(--fl-border);
+  border-radius: var(--fl-radius); overflow: hidden; max-width: 100%;
+}
+.fl-choices[data-display="segmented"] label { border: 0; border-radius: 0; padding: 8px 16px; position: relative; }
+.fl-choices[data-display="segmented"] label + label { border-inline-start: 1px solid var(--fl-border); }
+.fl-choices[data-display="segmented"] input { position: absolute; opacity: 0; pointer-events: none; }
+.fl-choices[data-display="segmented"] label:has(input:checked) { background: var(--fl-accent); color: var(--fl-accent-fg); }
+.fl-choices[data-display="segmented"] input:checked + span { color: inherit; }
+.fl-choices[data-display="segmented"] label:has(input:focus-visible) { outline: 3px solid var(--fl-accent); outline-offset: -3px; }
+.fl-toggle[data-display="switch"] input {
+  appearance: none; margin: 0; flex: none; width: 40px; height: 24px; border-radius: 999px;
+  background: var(--fl-border); position: relative; cursor: pointer; transition: background 120ms ease;
+}
+.fl-toggle[data-display="switch"] input::before {
+  content: ""; position: absolute; top: 3px; inset-inline-start: 3px; width: 18px; height: 18px;
+  border-radius: 50%; background: var(--fl-bg); transition: inset-inline-start 120ms ease;
+}
+.fl-toggle[data-display="switch"] input:checked { background: var(--fl-accent); }
+.fl-toggle[data-display="switch"] input:checked::before { inset-inline-start: 19px; }
+
 .fl-thinking { display: none; align-items: center; gap: 10px; color: var(--fl-muted); }
 body.fl-waiting .fl-thinking { display: flex; }
 .fl-thinking-overlay { position: fixed; right: 16px; bottom: 16px; display: flex; gap: 10px; align-items: center;

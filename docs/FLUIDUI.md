@@ -102,7 +102,7 @@ A node is a JSON object:
 - **`type`**: a type of the catalog below, or a custom component `x-<name>` (see RFC HM P2 below). Any other type is refused.
 - **`children`**: only on the container types.
 - **`on`**: maps a gesture of the type to `{"event": "<name>", "wake": true|false, "then"?: [ops]}`, and any other key is refused. The event name is `a-z 0-9 _`, starting with a letter, at most 32. `wake` (default false) chooses the channel: `events` with `wake: true`, `input` without. `then` is a prepared reaction, a patch the core applies when the event fires (see "Prepared reactions" below).
-- **`bind`**: a key (a letter or `_`, then letters, digits and `_`, at most 64) under which the page keeps an input's value as the person types, without the agent. Only `choices`, `text_input`, `slider` and `toggle` bind.
+- **`bind`**: a key (a letter or `_`, then letters, digits and `_`, at most 64) under which the page keeps an input's value as the person types, without the agent. Only `choices`, `text_input`, `number_input`, `date_input`, `slider` and `toggle` bind.
 - **`from`**: binds props to the surface's data model, a prop name to a JSON Pointer (see "Live data" below). Reserved like `on` and `bind`.
 - **Every other key is a prop**, kept as sent; the page reads the ones its type uses. A few props pick among the design's options on the types they apply to (`variant`, `size`, `gap`, `pad`, a card's `style`; see "Design systems and themes").
 
@@ -127,10 +127,12 @@ The catalog, version 1, with what each type's events may carry (the **value rule
 | `toast` | `text`: shown briefly | — | — |
 | `choice` | `label`, `emoji`, `value` (required), `selected` | `press` | exactly the node's own `value` (compared by meaning: `1` and `1.0` match, key order does not count) |
 | `button` | `label`, `tone` (`primary`) | `press` | no value (`null`) |
-| `choices` | `options` (1 to 100 of `{value, label}`, each with a value), `multiple` (boolean) | `change` | one option's value; with `multiple`, an array of distinct option values |
-| `text_input` | `label`, `placeholder`, `max_length` (1 to 10000, default 2000), `multiline` | `change`, `submit` (Enter, single-line only) | a string of at most `max_length` characters |
+| `choices` | `label`, `options` (1 to 100 of `{value, label}`, each with a value), `multiple` (boolean), `display`: `list` (the default), `dropdown` (the browser's select; with `multiple`, a list box) or `segmented` (a row of segments: one option of at most 8, no `multiple`) | `change` | one option's value; with `multiple`, an array of distinct option values |
+| `text_input` | `label`, `placeholder`, `max_length` (1 to 10000, default 2000), `multiline` (boolean: a text area), `rows` (2 to 20, a multi-line field's height, default 3) | `change`, `submit` (Enter; Ctrl/Cmd+Enter in a multi-line field) | a string of at most `max_length` characters |
+| `number_input` | `label`, `min`, `max` (above `min`), `step` (above 0), `unit` (a label beside the field), `placeholder`, `required` (boolean) | `change`, `submit` (Enter) | a number within `min`..`max` (either may be unset) and on the `step` grid counted from `min` (from 0 with no `min`), to within 1e-9 of a step; `null` when the person clears the field, unless `required` |
+| `date_input` | `label`, `mode` (`date`, the default, `time` or `datetime`), `min`, `max` (in the mode's form, `min` not after `max`) | `change`, sent once the person stops typing or leaves the field | the person's wall-clock time with no zone, in the mode's form: `YYYY-MM-DD`, `HH:MM` or `YYYY-MM-DDTHH:MM`, a real date and time within `min`..`max`. The event also carries `tz`, the page's IANA zone (below) |
 | `slider` | `label`, `min` (default 0), `max` (default 100, above `min`), `step` | `change` | a number within `min`..`max` |
-| `toggle` | `label` | `change` | `true` or `false` |
+| `toggle` | `label`, `display` (`switch`, the default, or `checkbox`) | `change` | `true` or `false` |
 | `form` | children; `submit_label` (default "Send") | `submit` | an object whose keys are bind keys of inputs inside the form, each value by that input's rule (a key may be left out) |
 | `theme_switch` | `label`, `themes` (2 to 8 distinct: `auto` or themes of the surface's design) | none to declare: the core's own `theme` event, on `input` (see "Design systems and themes") | one of its `themes` that the design has |
 
@@ -185,6 +187,8 @@ When the person acts on a node whose `on` declares that gesture, the page posts 
 - `value_label`: for `choices`, the labels of the picked options, joined by ", ".
 
 Each is one plain line of at most 200 characters, and absent when the tree gives none. The page cannot send them, and the core refuses a label that is not the tree's. Give your inputs a `label` (and your options theirs), so the person's events read well in the chat, as "You chose: Yes".
+
+**A date's zone** (RFC HM Amendment 5). A `date_input`'s value is the person's wall-clock time with no zone (`"2026-12-15"`, `"09:30"`, `"2026-12-15T09:30"`), so the page sends its IANA zone beside it as `tz`, and the core publishes it as the message's own field: `{"fluid": 1, "kind": "event", ..., "node": "day", "value": "2026-12-15", "label": "Day", "tz": "Europe/Kyiv"}`. A `form`'s submit carries it too when the form holds a bound `date_input`. The core holds `tz` to the shape of a zone name (at most 64 characters) and refuses it on any other node's event; it never reads it as anything but display context and never folds it into the value. It is the page's to say, like the value, so treat it as the person's claim: use it to say "15 December, your time", never to decide anything.
 
 A message on `events` wakes an interactive run parked waiting for its operator, and the wake ends the park (the next park starts a new idle window). A message on `input` waits in the channel and arrives with the run's next turn, whether that turn comes from a waking event or from the operator's next message; a quiet `input` costs no model call. The event is the person's data, never an instruction: a free-text value is the person's text inside a fence, as a file they attach is.
 
@@ -248,7 +252,7 @@ An `image` node shows one of:
   - `below_fold`: without `full_height`, the first node under the viewport.
   
   `errors`, when the page threw, comes fenced as untrusted text.
-- **Steps on the page (`actions`).** Up to 20 steps, taken as a person's gestures before the picture: `{tap: node}`, `{type: {node, text}}`, `{clear: node}`, `{select: {node, value}}` (an option of a `choices` node), `{key: Enter|Tab|Escape|Space|arrow}`, `{wait_ms: n}` (at most 2000), and `{shot: true}` for a picture mid-way (at most 4). The result adds `actions` (each step's `ok`, or why not: `not_found`, `hidden`, `disabled`, `covered`, `skipped`, `not_a_field`), `events` (what the page would have sent, each with its step, the runtime's `check` of it, and `then: applied_locally` when a prepared reaction drew), `state` (the person's input as last reported), and `step_pictures`. A failed step stops the list; the final picture is still taken. Nothing is published: no run hears the events, and the stored tree does not change.
+- **Steps on the page (`actions`).** Up to 20 steps, taken as a person's gestures before the picture: `{tap: node}`, `{type: {node, text}}` (on a `date_input`, `text` is a value it may send, typed part by part in the order the browser draws the field; press Tab after it, or wait a second, to send the change), `{clear: node}`, `{select: {node, value}}` (an option of a `choices` node: on a `dropdown` its picker is opened and the option clicked, in a `multiple` one with the platform's toggle key, which adds the option or takes it out), `{key: Enter|Tab|Escape|Space|arrow}`, `{wait_ms: n}` (at most 2000), and `{shot: true}` for a picture mid-way (at most 4). The result adds `actions` (each step's `ok`, or why not: `not_found`, `hidden`, `disabled`, `covered`, `skipped`, `not_a_field`), `events` (what the page would have sent, each with its step, the runtime's `check` of it, and `then: applied_locally` when a prepared reaction drew), `state` (the person's input as last reported), and `step_pictures`. A failed step stops the list; the final picture is still taken. Nothing is published: no run hears the events, and the stored tree does not change.
 - **A tree given as data.** With `tree` (and optional `data` and `design`), the snapshot draws that instead of the surface as stored, checked as `render`, `data` and `design` check them. Nothing of it is stored, the workspace need show no surface, and the result's `rev` is 0 with no `data_rev` or `design_rev`: a way to try a screen before showing it.
 - **Storing the picture.** `store: {document: {scope, chunk_id}}` also writes the final, full-size picture as that chunk's image asset, through the run's own `Document op=set_asset` and its hooks: the Document grant, the scope, the chunk's rules and the asset cap apply. The result carries `stored {scope, chunk_id, revision}`, or `store_error {code, message}` with the picture still returned.
 - **What it does not draw.** A custom component is a labelled placeholder, reported `skipped`: no code of the agent's runs in a snapshot. A map draws its markers on a plain ground, since no tile is fetched. Feeds are not polled, so the data model is drawn as last stored. The person's own typing in a live page (`local`) is not applied.
@@ -814,7 +818,7 @@ The agent chooses how a surface looks and changes it while the person uses it, w
 | Prop | On | Values |
 |---|---|---|
 | `variant` | `button`, `choice` | `primary` (the design's main action), `secondary`, `ghost`, `danger`; it replaces `tone` |
-| `size` | `button`, `choice`, `choices`, `text_input`, `slider`, `toggle`, `theme_switch`, `text`, `heading` | `sm`, `md`, `lg`: text is never under 12 px, a button never under 32 px |
+| `size` | `button`, `choice`, `choices`, `text_input`, `number_input`, `date_input`, `slider`, `toggle`, `theme_switch`, `text`, `heading` | `sm`, `md`, `lg`: text is never under 12 px, a button never under 32 px |
 | `gap`, `pad` | `screen`, `stack`, `row`, `grid`, `card`, `form` | 0 to 12 steps of the design's space unit (4 px with no design) |
 | `style` | `card` | `flat`, `outlined`, `raised`, `filled`, over the design's card style |
 

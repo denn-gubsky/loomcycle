@@ -88,6 +88,15 @@ func snapshotStep(kind string, v json.RawMessage, t fluid.Tree) (workspace.Snaps
 		if utf8.RuneCountInString(in.Text) > maxSnapshotTypeText {
 			return workspace.SnapshotStep{}, snapshotAction{}, fmt.Errorf("type's text is at most %d characters", maxSnapshotTypeText)
 		}
+		// A date field takes its parts one by one, in the order the
+		// browser's locale draws them, so the driver needs the value whole
+		// and checked: it is the date_input's own form (RFC HM §A5.3).
+		if n := fluid.FindNode(t, in.Node); n != nil && n.Type == "date_input" {
+			if !fluid.ValidDateValue(t, in.Node, in.Text) {
+				return workspace.SnapshotStep{}, snapshotAction{}, fmt.Errorf("type on date_input %q takes a value it may send: YYYY-MM-DD, HH:MM or YYYY-MM-DDTHH:MM by its mode, within its min and max", in.Node)
+			}
+			return workspace.SnapshotStep{Op: "type_date", Node: in.Node, Text: in.Text}, snapshotAction{kind, in.Node}, nil
+		}
 		return workspace.SnapshotStep{Op: "type", Node: in.Node, Text: in.Text}, snapshotAction{kind, in.Node}, nil
 	case "select":
 		var in struct {
@@ -100,6 +109,12 @@ func snapshotStep(kind string, v json.RawMessage, t fluid.Tree) (workspace.Snaps
 		idx, err := choiceIndex(t, in.Node, in.Value)
 		if err != nil {
 			return workspace.SnapshotStep{}, snapshotAction{}, err
+		}
+		// A dropdown's options live in a select, not in labels: the driver
+		// opens it and picks there (with the multi-select's toggle key for
+		// a multiple one), as a person would.
+		if fluid.ChoicesDropdown(fluid.FindNode(t, in.Node)) {
+			return workspace.SnapshotStep{Op: "pick_option", Node: in.Node, Index: idx}, snapshotAction{kind, in.Node}, nil
 		}
 		return workspace.SnapshotStep{Op: "tap_option", Node: in.Node, Index: idx}, snapshotAction{kind, in.Node}, nil
 	case "key":
@@ -191,6 +206,7 @@ func snapshotEvents(t fluid.Tree, posts []workspace.SnapshotPost) ([]map[string]
 				Node  string          `json:"node"`
 				Name  string          `json:"name"`
 				Value json.RawMessage `json:"value,omitempty"`
+				TZ    string          `json:"tz,omitempty"`
 			}
 			if strictJSON(json.RawMessage(p.Body), &in) != nil {
 				continue
@@ -199,7 +215,10 @@ func snapshotEvents(t fluid.Tree, posts []workspace.SnapshotPost) ([]map[string]
 			if len(in.Value) > 0 {
 				ev["value"] = in.Value
 			}
-			if _, body, err := fluid.EventMessage(t, in.Node, in.Name, in.Value); err != nil {
+			if in.TZ != "" {
+				ev["tz"] = in.TZ
+			}
+			if _, body, err := fluid.EventMessage(t, in.Node, in.Name, in.Value, in.TZ); err != nil {
 				ev["check"] = err.Error()
 			} else {
 				ev["check"] = "ok"

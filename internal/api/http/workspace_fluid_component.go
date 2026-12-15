@@ -143,5 +143,5 @@ func fluidComponentMessage(tree fluid.Tree, raw []byte) (string, []byte, error) 
 	if !custom {
 		return "", nil, errFluidNotComponent
 	}
-	return fluid.EventMessage(tree, in.Node, in.Name, in.Value)
+	return fluid.EventMessage(tree, in.Node, in.Name, in.Value, "")
 }
