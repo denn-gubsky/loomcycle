@@ -49,9 +49,12 @@ func CarriedOAuth(row credentialdef.Row) (OAuthCarried, bool) {
 // A missing or empty carried list restores as an empty restriction (sent
 // nowhere), never as the resource default: the restore fails closed rather
 // than widen what the source allowed.
-func RestoredOAuthDefinition(c OAuthCarried) (json.RawMessage, error) {
+//
+// p is this host's cleartext policy (RFC IG): a carried http entry restores
+// only when its host qualifies here, whatever the source host allowed.
+func RestoredOAuthDefinition(c OAuthCarried, p CleartextPolicy) (json.RawMessage, error) {
 	allowed := append([]string{}, c.AllowedURLs...)
-	norm, err := NormalizeAllowedURLs(&allowed)
+	norm, err := NormalizeAllowedURLsFor(&allowed, p)
 	if err != nil {
 		return nil, err
 	}

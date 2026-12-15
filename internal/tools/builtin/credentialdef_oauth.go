@@ -97,7 +97,7 @@ func (c *CredentialDef) execCreateOAuth(ctx context.Context, tenantID, scope, sc
 	if !c.Engine.InlineEnabled() {
 		return errResult("create: inline credential storage is disabled — the operator must set LOOMCYCLE_SECRET_KEY"), nil
 	}
-	allowed, uerr := credential.NormalizeAllowedURLs(in.AllowedURLs)
+	allowed, uerr := c.Engine.NormalizeAllowedURLs(in.AllowedURLs)
 	if uerr != nil {
 		return errResult("create: " + uerr.Error()), nil
 	}

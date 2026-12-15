@@ -126,3 +126,20 @@ func mustSealer(t *testing.T) *credential.Sealer {
 	}
 	return s
 }
+
+// An OAuth credential's create takes the same rule for an explicit
+// allowed_urls: an http entry only for a qualifying host, refused naming it.
+func TestCredentialDefOAuthCreate_HTTPEntryNeedsAnExactlyListedPrivateHost(t *testing.T) {
+	body := func(name, url string) string {
+		return `{"op":"create","usage":"oauth","scope":"tenant","name":"` + name + `","oauth":{"resource":"https://forge.example/mcp"},"allowed_urls":["https://forge.example/mcp","` + url + `"]}`
+	}
+	tool, ctx := credFixture(t, "u1", testKEK())
+	tool.Engine = policyEngine(t, privateAllowlist, false)
+	if _, res := credExec(t, tool, ctx, body("listed", "http://forge-mcp/mcp")); res.IsError {
+		t.Fatalf("OAuth create for a listed host refused: %s", res.Text)
+	}
+	_, res := credExec(t, tool, ctx, body("suffix", "http://git.internal/mcp"))
+	if !res.IsError || !strings.Contains(res.Text, `"git.internal" is not on it`) {
+		t.Fatalf("OAuth create for a suffix-matched host = %s, want it refused, naming the host", res.Text)
+	}
+}

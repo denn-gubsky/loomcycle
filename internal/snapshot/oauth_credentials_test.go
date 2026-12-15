@@ -181,9 +181,37 @@ func TestSnapshotOAuth_RestoreRefusesAnInvalidEntry(t *testing.T) {
 		TenantID: "acme", Scope: "tenant", Name: "bad",
 		Config:      OAuthConfigEntry{Resource: "http://plain.example.test/mcp", Client: OAuthClientConfigEntry{Registration: "dynamic", TokenEndpointAuth: "none"}},
 		AllowedURLs: []string{"http://plain.example.test/mcp"},
-	}}}, &res)
+	}}}, credential.CleartextPolicy{}, &res)
 	if res.OAuthCredentialsRestored != 0 || !hasWarning(res, "oauth credential acme/tenant//bad", "skipped") {
 		t.Errorf("warnings:\n%s", strings.Join(res.Warnings, "\n"))
+	}
+}
+
+// A carried http allowed_urls entry restores only when this host's
+// private-host allowlist qualifies its host (RFC IG), as a create here would;
+// otherwise the entry is skipped, the warning naming the host.
+func TestSnapshotOAuth_RestoreHoldsAnHTTPEntryToThisHostsAllowlist(t *testing.T) {
+	entry := OAuthCredentialEntry{
+		TenantID: "acme", Scope: "tenant", Name: "forge",
+		Config:      OAuthConfigEntry{Resource: "https://forge.example/mcp", Client: OAuthClientConfigEntry{Registration: "dynamic", TokenEndpointAuth: "none"}},
+		AllowedURLs: []string{"https://forge.example/mcp", "http://forge-mcp/mcp"},
+	}
+	sec := &OAuthCredentialsSection{Version: SectionVersion, Entries: []OAuthCredentialEntry{entry}}
+
+	listed, closeListed := newTestStore(t)
+	defer closeListed()
+	res := RestoreResult{}
+	restoreOAuthCredentials(context.Background(), listed, sec, credential.CleartextPolicy{Allowlist: []string{"forge-mcp"}}, &res)
+	if res.OAuthCredentialsRestored != 1 {
+		t.Fatalf("restored %d on a host listing forge-mcp; warnings:\n%s", res.OAuthCredentialsRestored, strings.Join(res.Warnings, "\n"))
+	}
+
+	unlisted, closeUnlisted := newTestStore(t)
+	defer closeUnlisted()
+	res = RestoreResult{}
+	restoreOAuthCredentials(context.Background(), unlisted, sec, credential.CleartextPolicy{Allowlist: []string{"internal"}}, &res)
+	if res.OAuthCredentialsRestored != 0 || !hasWarning(res, "oauth credential acme/tenant//forge", `"forge-mcp" is not on it`) {
+		t.Errorf("restored %d on a host not listing forge-mcp; warnings:\n%s", res.OAuthCredentialsRestored, strings.Join(res.Warnings, "\n"))
 	}
 }
 

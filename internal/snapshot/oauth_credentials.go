@@ -93,7 +93,7 @@ func captureOAuthCredentials(ctx context.Context, s store.Store, out **OAuthCred
 // hold, without a grant. A credential of the same key already there — of
 // any kind — is left as it is, with a warning; an entry whose config or URL
 // restriction a create here would refuse is skipped with a warning.
-func restoreOAuthCredentials(ctx context.Context, s store.Store, sec *OAuthCredentialsSection, result *RestoreResult) {
+func restoreOAuthCredentials(ctx context.Context, s store.Store, sec *OAuthCredentialsSection, cleartext credential.CleartextPolicy, result *RestoreResult) {
 	for _, e := range sec.Entries {
 		where := fmt.Sprintf("oauth credential %s/%s/%s/%s", e.TenantID, e.Scope, e.ScopeID, e.Name)
 		switch e.Scope {
@@ -109,7 +109,7 @@ func restoreOAuthCredentials(ctx context.Context, s store.Store, sec *OAuthCrede
 			result.Warnings = append(result.Warnings, fmt.Sprintf("%s: skipped: %v", where, err))
 			continue
 		}
-		def, err := credential.RestoredOAuthDefinition(credential.OAuthCarried{Config: e.Config.config(), AllowedURLs: e.AllowedURLs, HadGrant: e.HadGrant})
+		def, err := credential.RestoredOAuthDefinition(credential.OAuthCarried{Config: e.Config.config(), AllowedURLs: e.AllowedURLs, HadGrant: e.HadGrant}, cleartext)
 		if err != nil {
 			result.Warnings = append(result.Warnings, fmt.Sprintf("%s: skipped: %v", where, err))
 			continue

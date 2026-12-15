@@ -63,7 +63,7 @@ func restoreOAuthCredentialsSection(ctx context.Context, rs *restoreRun) error {
 		if err := decodeWithMigration(migrations.SectionOAuthCredentials, rawSection, &sec); err != nil {
 			return err
 		}
-		restoreOAuthCredentials(ctx, s, &sec, result)
+		restoreOAuthCredentials(ctx, s, &sec, rs.opts.CredentialCleartext, result)
 	}
 	return nil
 }
