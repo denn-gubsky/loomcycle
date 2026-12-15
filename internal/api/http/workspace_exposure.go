@@ -618,9 +618,10 @@ func (g *exposureGate) memberConnections() int {
 }
 
 // ownerReserve is how many of the workspace's open requests the members
-// together never take: one member's bound, at most half of them.
+// together never take: one member's bound, at most half of them, and at
+// least one, so at max_connections 1 the one slot is the owner's.
 func (g *exposureGate) ownerReserve() int {
-	return min(g.memberConnections(), g.lim.MaxConnections/2)
+	return max(1, min(g.memberConnections(), g.lim.MaxConnections/2))
 }
 
 // admit counts a request of workspace wsID in, or says why not. member is
@@ -659,7 +660,10 @@ func (g *exposureGate) admit(wsID, member string) (release func(), why string) {
 		if !m.requests.take(1, now) {
 			return nil, "your pages of this surface are asked too often; try again shortly"
 		}
-		if !c.requests.takeAbove(1, c.requests.burst/memberRateShare, now) {
+		// The owner's reserve is a quarter of the burst, never less than
+		// one whole request (half a token at requests_per_second 1 would
+		// leave the owner nothing to spend).
+		if !c.requests.takeAbove(1, max(c.requests.burst/memberRateShare, 1), now) {
 			return nil, "the workspace's pages are asked too often; try again shortly"
 		}
 	}

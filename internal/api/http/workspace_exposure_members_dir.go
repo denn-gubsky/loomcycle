@@ -80,7 +80,9 @@ func (d surfaceMemberDirectory) Member(ctx context.Context, tenantID, subject, a
 // token, so such a rule would not count. Only a deny narrows: what the
 // user's rules allow stays the ceiling, and a token whose set holds no
 // surface allow is not refused for that. A set that could not be resolved
-// (ACLFault), or none where the rollout enforces, admits nothing.
+// (ACLFault) admits nothing; a credential with no compiled set at all (no
+// resolver wired) narrows nothing, and the user's own rules, which Member
+// asked, stay the ceiling.
 func (surfaceMemberDirectory) CallerCeiling(ctx context.Context, tenantID, subject, agent string) (view, act bool) {
 	p, ok := auth.PrincipalFromContext(ctx)
 	if !ok || p.TenantID != tenantID || p.Subject != subject || agent == "" {

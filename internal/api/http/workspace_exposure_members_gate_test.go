@@ -87,3 +87,39 @@ func TestExposureGate_MemberRequestFloodLeavesTheOwnerServed(t *testing.T) {
 		t.Fatalf("the owner after bob's flood: %d %s; want 200", w.Code, w.Body)
 	}
 }
+
+// At workspace.expose.max_connections 1 the one slot is the owner's: a
+// member is refused, and the owner is admitted (the re-review of M1).
+func TestExposureGate_OwnerKeepsTheOnlySlot(t *testing.T) {
+	g := newExposureGate(exposeRouteLimits{MaxConnections: 1})
+	if release, why := g.admit("ws_1", "bob"); why == "" {
+		release()
+		t.Fatal("a member took the workspace's only slot")
+	}
+	release, why := g.admit("ws_1", "")
+	if why != "" {
+		t.Fatalf("the owner at max_connections 1: %q", why)
+	}
+	release()
+}
+
+// Members never leave the owner less than one whole request token, even
+// at requests_per_second 1, where a quarter of the burst is half a token
+// (the re-review of M1).
+func TestExposureGate_MembersLeaveTheOwnerAWholeToken(t *testing.T) {
+	g := newExposureGate(exposeRouteLimits{MaxConnections: 32, RequestsPerSecond: 1})
+	now := time.Now()
+	c := g.counters("ws_1", now)
+	// One and a half tokens left; the admits below come microseconds later,
+	// so the refill adds next to nothing.
+	c.requests.tokens, c.requests.at = 1.5, time.Now()
+	if release, why := g.admit("ws_1", "carol"); why == "" {
+		release()
+		t.Fatal("a member took a token that left the owner half of one")
+	}
+	release, why := g.admit("ws_1", "")
+	if why != "" {
+		t.Fatalf("the owner after the member was refused: %q", why)
+	}
+	release()
+}
