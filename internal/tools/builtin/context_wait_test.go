@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -180,5 +181,55 @@ func TestContextWait_IsRefusedOutsideARun(t *testing.T) {
 	res, err := waitTool().Execute(context.Background(), json.RawMessage(`{"op":"wait","ms":10}`))
 	if err != nil || !res.IsError || !strings.Contains(res.Text, "inside an agent run") {
 		t.Errorf("res = %+v, err %v; want a refusal", res, err)
+	}
+}
+
+// Two waits sent in one turn run side by side; one message ends both.
+func TestContextWait_OneMessageEndsEveryWaitOfTheRun(t *testing.T) {
+	reg := steer.NewRegistry(4)
+	_, dereg := reg.Register(steer.Entry{RunID: "r1"})
+	defer dereg()
+	ctx := tools.WithSteerSignal(waitCtx(), reg.Signal("r1"))
+	input := json.RawMessage(fmt.Sprintf(`{"op":"wait","ms":%d}`, longWait))
+	var wg sync.WaitGroup
+	texts := make([]string, 2)
+	for i := range texts {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			res, _ := waitTool().Execute(ctx, input)
+			texts[i] = res.Text
+		}()
+	}
+	time.Sleep(50 * time.Millisecond)
+	if ok, err := reg.Push(context.Background(), "r1", steer.Message{Text: "hi"}); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	wg.Wait()
+	for i, text := range texts {
+		if !strings.Contains(text, `"ended_by":"steer"`) {
+			t.Errorf("wait %d answered %q, want ended_by steer", i, text)
+		}
+	}
+}
+
+// A message that lands while the wait is starting is seen, whether it comes
+// before or after the wait looks: a missed one would sit out the whole wait.
+func TestContextWait_AMessageRacingItsStartIsNotMissed(t *testing.T) {
+	for round := range 300 {
+		reg := steer.NewRegistry(4)
+		_, dereg := reg.Register(steer.Entry{RunID: "r1"})
+		ctx := tools.WithSteerSignal(waitCtx(), reg.Signal("r1"))
+		start := make(chan struct{})
+		go func() {
+			<-start
+			_, _ = reg.Push(context.Background(), "r1", steer.Message{Text: "hi"})
+		}()
+		close(start)
+		out := mustWait(t, waitTool(), ctx, `{"op":"wait","ms":5000}`)
+		dereg()
+		if out["ended_by"] != "steer" {
+			t.Fatalf("round %d: answer = %v, want ended_by steer", round, out)
+		}
 	}
 }

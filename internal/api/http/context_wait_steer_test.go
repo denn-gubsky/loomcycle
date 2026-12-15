@@ -3,6 +3,7 @@ package http
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -13,9 +14,11 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
+	"github.com/denn-gubsky/loomcycle/internal/pause"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/steer"
+	"github.com/denn-gubsky/loomcycle/internal/store"
 	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
@@ -175,5 +178,126 @@ func TestContextWait_ASubAgentDoesNotSeeItsParentsInput(t *testing.T) {
 	}
 	if len(probe.seen) != 1 || probe.seen[0] {
 		t.Errorf("the child's calls saw input waiting = %v, want one call that saw none", probe.seen)
+	}
+}
+
+// waitServer is a server whose agent "waiter" asks for one 20 s wait and then
+// ends its turn.
+func waitServer(t *testing.T) (*Server, *recordingScriptedProvider) {
+	t.Helper()
+	cfg := makeBaseConfig()
+	cfg.Agents = map[string]config.AgentDef{"waiter": {Model: "stub-model", Tools: []string{"Context"}}}
+	prov := &recordingScriptedProvider{
+		scripts: [][]providers.Event{{
+			{Type: providers.EventToolCall, ToolUse: &providers.ToolUse{ID: "tu_wait", Name: "Context", Input: json.RawMessage(`{"op":"wait","ms":20000}`)}},
+			{Type: providers.EventDone, StopReason: "tool_use", Usage: &providers.Usage{InputTokens: 1, OutputTokens: 1}},
+		}},
+		defaultS: endTurn(),
+	}
+	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "wait.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	srv := New(cfg, &stubResolver{p: prov}, []tools.Tool{&builtin.Context{WaitCapMs: 60_000}}, concurrency.New(8, 8, 5*time.Second), st)
+	return srv, prov
+}
+
+// newestToolAnswer is the newest tool result a model request carries.
+func newestToolAnswer(req providers.Request) string {
+	out := ""
+	for _, m := range req.Messages {
+		for _, c := range m.Content {
+			if c.Type == "tool_result" {
+				out = c.Text
+			}
+		}
+	}
+	return out
+}
+
+// A run re-dispatched after a restart has its own steer signal too: a message
+// ends its wait. Resume builds the loop's context apart from a fresh run's.
+func TestContextWait_AMessageEndsAResumedRunsWait(t *testing.T) {
+	srv, prov := waitServer(t)
+	reg := steer.NewRegistry(0)
+	srv.SetSteerRegistry(reg)
+	stopDetachedOnCleanup(t, srv)
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
+	sess, err := srv.store.CreateSession(ctx, "", "waiter", "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := srv.store.CreateRun(ctx, sess.ID, store.RunIdentity{AgentID: "a_wait", UserID: "alice", Model: "stub-model"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	appendResumeEvent(t, srv, run.ID, "user_input", []loop.PromptSegment{
+		{Role: "user", Content: []loop.PromptContentBlock{{Type: "trusted-text", Text: "watch the build"}}},
+	})
+	if err := srv.store.SetRunPauseState(ctx, run.ID, store.PauseStatePaused); err != nil {
+		t.Fatal(err)
+	}
+	if n, warnings := srv.ResumePausedRuns(ctx); n != 1 {
+		t.Fatalf("ResumePausedRuns re-dispatched %d, want 1 (warnings: %v)", n, warnings)
+	}
+	prov.waitForRequests(t, 1) // the first call's queue read is behind us
+	if ok, err := reg.Push(ctx, run.ID, steer.Message{Text: "stop waiting"}); !ok || err != nil {
+		t.Fatalf("push: %v %v", ok, err)
+	}
+	if got := newestToolAnswer(prov.waitForRequests(t, 2)[1]); !strings.Contains(got, `"ended_by":"steer"`) {
+		t.Errorf("the resumed run's wait answered %q, want ended_by steer", got)
+	}
+}
+
+// Pausing the runtime ends a wait, so the run parks long before the pause's
+// timeout, and the model reads ended_by pause once the runtime resumes.
+func TestContextWait_ARuntimePauseParksTheWaitingRun(t *testing.T) {
+	srv, prov := waitServer(t)
+	mgr := pause.NewManager(srv.store, 15*time.Second)
+	srv.SetPauseManager(mgr)
+	ctx, cancel := context.WithTimeout(authz.WithMode(context.Background(), authz.ModeCompat), 60*time.Second)
+	defer cancel()
+	called := make(chan struct{}, 1)
+	done := make(chan error, 1)
+	go func() {
+		done <- srv.RunOnce(ctx, runner.RunInput{
+			Agent:    "waiter",
+			Segments: []loop.PromptSegment{{Role: "user", Content: []loop.PromptContentBlock{{Type: "trusted-text", Text: "go"}}}},
+		}, runner.RunCallbacks{OnEvent: func(ev providers.Event) {
+			if ev.Type == providers.EventToolCall {
+				called <- struct{}{}
+			}
+		}})
+	}()
+	select {
+	case <-called:
+	case err := <-done:
+		t.Fatalf("the run ended before its wait: %v", err)
+	}
+	time.Sleep(100 * time.Millisecond) // let the wait block
+
+	// The wait outlasts the pause's timeout: only a wait that ended early
+	// leaves the run parked and the pause without a warning.
+	start := time.Now()
+	res, err := mgr.Pause(ctx, 15*time.Second)
+	took := time.Since(start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.PausedRunsCount != 1 || len(res.Warnings) != 0 {
+		t.Errorf("pause = %+v, want the one run parked and no warning", res)
+	}
+	if os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") == "" && took > 5*time.Second {
+		t.Errorf("the pause took %s of its 15s timeout", took)
+	}
+	if _, err := mgr.Resume(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if reqs := prov.requests(); len(reqs) != 2 || !strings.Contains(newestToolAnswer(reqs[1]), `"ended_by":"pause"`) {
+		t.Errorf("%d model calls; the wait's answer = %q, want ended_by pause", len(reqs), newestToolAnswer(reqs[len(reqs)-1]))
 	}
 }
