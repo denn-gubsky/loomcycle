@@ -1,4 +1,4 @@
--- 0170_font_defs.up.sql — RFC HM Amendment 5 §A5.1 (P4): a tenant's own
+-- 0171_font_defs.up.sql — RFC HM Amendment 5 §A5.1 (P4): a tenant's own
 -- WOFF2 font families (FontDef), versioned like design systems. Versions per
 -- (tenant_id, name), content-addressed (content_sha256 over the name and the
 -- definition, which names each face by its SHA-256), with an active pointer

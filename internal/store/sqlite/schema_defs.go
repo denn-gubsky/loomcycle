@@ -117,7 +117,7 @@ func agentDefsSection() schemaPlan {
 		)`,
 		// RFC HM Amendment 5 §A5.1 — a tenant's own WOFF2 font families
 		// (FontDef), their face files by (tenant, sha256), and the per-tenant
-		// usage row a create locks. Mirrors postgres migration 0170.
+		// usage row a create locks. Mirrors postgres migration 0171.
 		`CREATE TABLE IF NOT EXISTS font_defs (
 			def_id         TEXT    PRIMARY KEY,
 			tenant_id      TEXT    NOT NULL DEFAULT '',
