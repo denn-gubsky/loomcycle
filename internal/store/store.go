@@ -1852,6 +1852,7 @@ type Store interface {
 	AgentDefStore
 	SkillDefStore
 	DesignSystemDefStore
+	FontDefStore
 	OutboundWebhookDefStore
 	OutboundDeliveryStore
 	TeamDefStore
