@@ -84,8 +84,10 @@ type SnapshotBundle struct {
 // (an option of a dropdown's select) or type_date (a date_input's value,
 // typed part by part); and, since §A5.4, tap_part (a part of a layout node,
 // Text naming it: a tabs' tab at Index, a section's summary or a dialog's
-// close). A driver older than the core answers those "invalid", and the
-// step fails as any other would.
+// close). Since §A5.5 and §A5.6, tap_part also reaches a table's row, a
+// list item's action and a rating's star (Text row, action or star), the
+// one whose key the shell wrote as Match. A driver older than the core
+// answers those "invalid", and the step fails as any other would.
 type SnapshotStep struct {
 	Op   string `json:"op"`
 	Node string `json:"node,omitempty"`
@@ -95,6 +97,10 @@ type SnapshotStep struct {
 	Index int    `json:"index"`
 	Key   string `json:"key,omitempty"`
 	MS    int    `json:"ms,omitempty"`
+	// Match is the JSON of the key a tap_part's part carries (a row's key,
+	// [item key, action] or a star's value); the driver compares it as the
+	// page writes it.
+	Match string `json:"match,omitempty"`
 }
 
 // SnapshotFile is one file of a bundle: its response headers and body

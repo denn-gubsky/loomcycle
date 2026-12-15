@@ -232,12 +232,16 @@ PICK = """(() => {
 # for a node: the shell marks a tabs' tabs, a section's summary and a
 # dialog's close button data-fl-part, and a part belongs to the nearest node
 # around it, so a nested node's parts are not its parent's. %s is the node
-# id as JSON, %s the part's name as JSON, %d its index among the node's own.
+# id as JSON, %s the part's name as JSON, %s the key the part must carry
+# (null for any; RFC HM §A5.5, §A5.6: a table's row, a list item's action,
+# a rating's star), compared as the shell writes it (JSON.stringify), %d its
+# index among the node's own.
 PART = """(() => {
   const el = document.querySelector('[data-fl-id="' + CSS.escape(%s) + '"]');
   if (!el) return {r: "not_found"};
-  const name = %s;
-  const t = [...el.querySelectorAll("[data-fl-part]")].filter((p) => p.dataset.flPart === name && p.closest("[data-fl-id]") === el)[%d];
+  const name = %s, want = %s;
+  const t = [...el.querySelectorAll("[data-fl-part]")].filter((p) => p.dataset.flPart === name && p.closest("[data-fl-id]") === el
+    && (want === null || p.dataset.flKey === JSON.stringify(want)))[%d];
   if (!t) return {r: "not_found"};
   t.scrollIntoView({block: "center", inline: "center"});
   const b = t.getBoundingClientRect();
@@ -249,8 +253,9 @@ PART = """(() => {
   return {x, y};
 })()"""
 
-# The parts PART may name.
+# The parts PART may name, and those it finds by their key.
 LAYOUT_PARTS = ("tab", "summary", "close")
+KEYED_PARTS = ("row", "action", "star")
 
 # INPUT_OF is the node's own input element, for its parts.
 INPUT_OF = """document.querySelector('[data-fl-id="' + CSS.escape(%s) + '"] input')"""
@@ -356,9 +361,21 @@ def act(cdp, a):
         return pick_option(cdp, str(a.get("node", "")), int(a.get("index", -1)))
     if op == "tap_part":
         part, index = a.get("text"), int(a.get("index", -1))
-        if part not in LAYOUT_PARTS or index < 0:
+        want = None
+        if part in KEYED_PARTS:
+            # The key is the core's JSON; read back and written into the
+            # script as a value, never as code.
+            try:
+                want = json.loads(str(a.get("match", "")))
+            except ValueError:
+                return "invalid"
+            if want is None:
+                return "invalid"
+        elif part not in LAYOUT_PARTS:
             return "invalid"
-        found = evaluate(cdp, PART % (json.dumps(str(a.get("node", ""))), json.dumps(part), index))
+        if index < 0:
+            return "invalid"
+        found = evaluate(cdp, PART % (json.dumps(str(a.get("node", ""))), json.dumps(part), json.dumps(want), index))
         if not isinstance(found, dict):
             return "not_found"
         if "r" in found:
