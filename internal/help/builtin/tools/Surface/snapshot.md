@@ -76,8 +76,9 @@ message}` when the store was refused: the picture is still returned.
 With `actions`, also `actions` (how each step went: `{step, ok, reason?}`;
 a reason is `not_found`, `hidden`, `disabled`, `covered`, `skipped` or
 `not_a_field`), `events` (what the page would have sent, each with the
-step that caused it, `check` — `ok` or why the runtime would refuse it —
-and `then`: `applied_locally` when the node has a prepared reaction, the
+step that caused it, `check` — `ok`, `stale: …` for what the runtime
+would drop quietly (a node gone from the tree, a row gone from the data),
+or why it would refuse it — and `then`: `applied_locally` when the node has a prepared reaction, the
 one drawn), `state` (the person's input as the page last reported it),
 and `step_pictures`; the `shot` pictures come before the final one.
 Nothing is published: no run hears the events, and the stored surface

@@ -172,3 +172,52 @@ func TestSurface_StoredDesignNamingAFontResolvesItAtUse(t *testing.T) {
 		t.Fatalf("the stored design's font was not pinned: %+v", d.Resolved.Fonts)
 	}
 }
+
+// RFC HM D35: op=designs lists the run tenant's fonts with an active
+// version, by name and display family, so the agent knows which
+// font:<name> it may set. Never another tenant's, never a retired one, and
+// never a face's hash or a version's id.
+func TestSurface_DesignsListsTheRunTenantsFontNamesOnly(t *testing.T) {
+	f := newFluidFixture(t)
+	storeTenantFont(t, f.st, "acme", "brand", "fd_v1", fontFaceV1)
+	storeTenantFont(t, f.st, "acme", "gone", "fd_gone", fontFaceV2)
+	if err := f.st.FontDefSetRetired(context.Background(), "acme", "fd_gone", true); err != nil {
+		t.Fatal(err)
+	}
+	storeTenantFont(t, f.st, "other", "rival", "fd_other", fontFaceV1)
+	ctx := f.runCtx(t, "alice", "", wsSurface)
+	res := f.surfaceCall(t, ctx, `{"op":"designs"}`)
+	if res.IsError {
+		t.Fatalf("op=designs: %s", res.Text)
+	}
+	var out struct {
+		Designs []json.RawMessage `json:"designs"`
+		Fonts   []map[string]any  `json:"fonts"`
+	}
+	if err := json.Unmarshal([]byte(res.Text), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Designs) == 0 {
+		t.Errorf("the designs are gone: %s", res.Text)
+	}
+	if len(out.Fonts) != 1 || out.Fonts[0]["name"] != "brand" || out.Fonts[0]["family"] != "Brand Sans" || len(out.Fonts[0]) != 2 {
+		t.Fatalf("fonts = %v, want only acme's active brand as {name, family}", out.Fonts)
+	}
+	for _, leak := range []string{"rival", fontFaceV1, fontFaceV2, "fd_", "sha256"} {
+		if strings.Contains(res.Text, leak) {
+			t.Errorf("op=designs carries %q: %s", leak, res.Text)
+		}
+	}
+}
+
+// A tenant with no font of its own lists an empty fonts array, never null,
+// though another tenant has fonts.
+func TestSurface_DesignsListsNoFontsAsAnEmptyArray(t *testing.T) {
+	f := newFluidFixture(t)
+	storeTenantFont(t, f.st, "other", "rival", "fd_other", fontFaceV1)
+	ctx := f.runCtx(t, "alice", "", wsSurface)
+	res := f.surfaceCall(t, ctx, `{"op":"designs"}`)
+	if res.IsError || !strings.Contains(res.Text, `"fonts":[]`) {
+		t.Fatalf("op=designs with no tenant font: %s", res.Text)
+	}
+}

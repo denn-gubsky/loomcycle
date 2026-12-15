@@ -64,7 +64,7 @@ func measure(ctx context.Context, c *client, cfg *config, log io.Writer) *result
 	}
 	if cfg.compute {
 		fmt.Fprintln(log, "node_stats mode=compute…")
-		raw, err := c.document(ctx, map[string]any{"op": "node_stats", "scope": "tenant", "mode": "compute"})
+		raw, err := c.document(ctx, map[string]any{"op": "node_stats", "mode": "compute"})
 		if err != nil {
 			res.ComputeError = err.Error()
 			res.Failed = true

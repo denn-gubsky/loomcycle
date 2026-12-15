@@ -2,9 +2,12 @@ package fluid
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 // items is a list's items: n of them, each with one action "open".
@@ -105,6 +108,21 @@ const dataTree = `{"id":"s1","type":"screen","children":[
   {"id":"whole","type":"rating","on":{"change":{"event":"rate_whole"}}}
 ]}`
 
+// wantNoRow asserts err is D38's stale row: a well-formed key the core no
+// longer holds, which the intake answers 409 stale, never ErrInvalid's 422.
+func wantNoRow(t *testing.T, err error, substr string) {
+	t.Helper()
+	if !errors.Is(err, ErrNoRow) || !IsStale(err) {
+		t.Fatalf("error %v is not ErrNoRow", err)
+	}
+	if errors.Is(err, ErrInvalid) {
+		t.Fatalf("error %v also wraps ErrInvalid", err)
+	}
+	if !strings.Contains(err.Error(), substr) {
+		t.Fatalf("error %q does not contain %q", err, substr)
+	}
+}
+
 func event(tr Tree, node, name, value string) error {
 	channel := ChannelInput
 	if node == "inbox" {
@@ -124,9 +142,10 @@ func TestCheckMessage_ListActionNamesAHeldItemsDeclaredAction(t *testing.T) {
 	if err := event(tr, "inbox", "act", `{"key":"m1","action":"archive"}`); err != nil {
 		t.Errorf("refused a held item's action: %v", err)
 	}
-	wantInvalid(t, event(tr, "inbox", "act", `{"key":"m9","action":"open"}`), "no item of that key")
-	wantInvalid(t, event(tr, "inbox", "act", `{"key":"m2","action":"open"}`), "no item of that key with that action")
-	wantInvalid(t, event(tr, "inbox", "act", `{"key":"m1","action":"delete"}`), "with that action")
+	wantNoRow(t, event(tr, "inbox", "act", `{"key":"m9","action":"open"}`), "no item of that key")
+	wantInvalid(t, event(tr, "inbox", "act", `{"key":"m2","action":"open"}`), "has no action of that name")
+	wantInvalid(t, event(tr, "inbox", "act", `{"key":"m1","action":"delete"}`), "has no action of that name")
+	wantInvalid(t, event(tr, "inbox", "act", `{"key":"bad key","action":"open"}`), "an item's key is")
 	wantInvalid(t, event(tr, "inbox", "act", `{"key":"m1","action":"open","extra":1}`), "sends {key, action}")
 	wantInvalid(t, event(tr, "inbox", "act", `"m1"`), "sends {key, action}")
 	wantInvalid(t, event(tr, "inbox", "act", ``), "sends {key, action}")
@@ -150,15 +169,19 @@ func TestCheckMessage_TableSelectNamesHeldRowsKeys(t *testing.T) {
 			t.Errorf("refused: %v", ok)
 		}
 	}
-	wantInvalid(t, event(tr, "one", "pick", `"7"`), "not the key of one of the table's rows")
-	wantInvalid(t, event(tr, "one", "pick", `true`), "not the key")
-	wantInvalid(t, event(tr, "one", "pick", `["a"]`), "not the key")
-	wantInvalid(t, event(tr, "one", "pick", `null`), "not the key")
+	wantNoRow(t, event(tr, "one", "pick", `"7"`), "not the key of one of the table's rows")
+	wantInvalid(t, event(tr, "one", "pick", `true`), "not a row's key")
+	wantInvalid(t, event(tr, "one", "pick", `["a"]`), "not a row's key")
+	wantInvalid(t, event(tr, "one", "pick", `null`), "not a row's key")
 	wantInvalid(t, event(tr, "many", "picks", `"a"`), "an array of its rows' keys")
 	wantInvalid(t, event(tr, "many", "picks", `null`), "an array of its rows' keys")
 	wantInvalid(t, event(tr, "many", "picks", `["a","a"]`), "selected twice")
-	wantInvalid(t, event(tr, "many", "picks", `["a","z"]`), "value 1 is not the key")
-	wantInvalid(t, event(tr, "many", "picks", `["a","b","c","a"]`), "more rows than the table has")
+	wantInvalid(t, event(tr, "many", "picks", `["a",true]`), "value 1 is not a row's key")
+	wantInvalid(t, event(tr, "many", "picks", `["a","b","c","a"]`), "selected twice")
+	wantNoRow(t, event(tr, "many", "picks", `["a","z"]`), "value 1 is not the key")
+	// D38: a well-formed selection of rows the table no longer holds all
+	// of is stale, however many it names.
+	wantNoRow(t, event(tr, "many", "picks", `["a","b","c","d"]`), "value 3 is not the key")
 }
 
 // D31 (Q8): a bound list's or table's event names a row the data model
@@ -180,8 +203,8 @@ func TestHeldRows_ChecksABoundListAndTableAgainstTheDataModel(t *testing.T) {
 	if err := event(held, "feed", "feed_act", `{"key":"f1","action":"open"}`); err != nil {
 		t.Errorf("a bound list's item from the data model was refused: %v", err)
 	}
-	wantInvalid(t, event(held, "feed", "feed_act", `{"key":"placeholder","action":"open"}`), "no item of that key")
-	wantInvalid(t, event(held, "feed", "feed_act", `{"key":"bad key","action":"open"}`), "no item of that key")
+	wantNoRow(t, event(held, "feed", "feed_act", `{"key":"placeholder","action":"open"}`), "no item of that key")
+	wantInvalid(t, event(held, "feed", "feed_act", `{"key":"bad key","action":"open"}`), "an item's key is")
 	if _, vl := EventLabels(held, "feed", json.RawMessage(`{"key":"f1","action":"open"}`)); vl != "Open: From the feed" {
 		t.Errorf("a bound item's value_label = %q", vl)
 	}
@@ -189,7 +212,7 @@ func TestHeldRows_ChecksABoundListAndTableAgainstTheDataModel(t *testing.T) {
 	if err := event(heldTable, "live", "live_pick", `"r2"`); err != nil {
 		t.Errorf("a bound table's row was refused: %v", err)
 	}
-	wantInvalid(t, event(heldTable, "live", "live_pick", `"stored"`), "not the key")
+	wantNoRow(t, event(heldTable, "live", "live_pick", `"stored"`), "not the key")
 	// The tree passed in is left as it was.
 	if FindNode(tr, "feed").Props["items"] == nil || strings.Contains(string(FindNode(tr, "feed").Props["items"]), "f1") {
 		t.Error("HeldRows changed the tree it was given")
@@ -251,5 +274,65 @@ func TestSnapshotRowPart_NamesThePartByItsKey(t *testing.T) {
 		if _, _, err := SnapshotRowPart(tr, bad.node, json.RawMessage(bad.value)); err == nil || !strings.Contains(err.Error(), bad.want) {
 			t.Errorf("%s %s: err = %v, want %q", bad.node, bad.value, err, bad.want)
 		}
+	}
+}
+
+// rowKey is the canonical form keys compare by: 7, 7.0 and 70e-1 are one
+// key, 7 and "7" two; a number not read exactly, or beyond float64, and any
+// value but text or a number is no key.
+func TestRowKey_ComparesByMeaningAndRefusesInexactNumbers(t *testing.T) {
+	same := [][]string{{`7`, `7.0`, `70e-1`, `7.000`}, {`"7"`}, {`-0.5`, `-5e-1`}, {`0`, `-0`, `0.0`}}
+	keys := map[string]int{}
+	for i, group := range same {
+		for _, raw := range group {
+			k, ok := rowKey(json.RawMessage(raw))
+			if !ok {
+				t.Fatalf("%s is no key", raw)
+			}
+			if j, seen := keys[k]; seen && j != i {
+				t.Errorf("%s shares key %q with group %d", raw, k, j)
+			}
+			keys[k] = i
+		}
+	}
+	if len(keys) != len(same) {
+		t.Errorf("keys = %v, want one per group", keys)
+	}
+	for _, raw := range []string{`1e500`, `1` + strings.Repeat("0", 120), `true`, `null`, `[1]`, `{"a":1}`, ``} {
+		if k, ok := rowKey(json.RawMessage(raw)); ok {
+			t.Errorf("%q read as key %q", raw, k)
+		}
+	}
+}
+
+// A multi-select of MaxTableRows keys is checked in time linear in them:
+// each key is read once and looked up, never compared pairwise with the
+// others or with each held row. The outcome is asserted always; the time
+// bound only when LOOMCYCLE_TEST_SKIP_TIMING is unset.
+func TestCheckMessage_LargeMultiSelectIsCheckedLinearly(t *testing.T) {
+	rows := make([]string, MaxTableRows)
+	picked := make([]string, MaxTableRows)
+	for i := range rows {
+		rows[i] = fmt.Sprintf(`{"id":%d}`, i)
+		picked[i] = fmt.Sprintf(`%d.0`, MaxTableRows-1-i)
+	}
+	tr := rendered(t, `{"id":"s1","type":"screen","children":[{"id":"many","type":"table","columns":[{"key":"id"}],"row_key":"id","selectable":"multi",
+	  "on":{"select":{"event":"picks"}},"rows":[`+strings.Join(rows, ",")+`]}]}`)
+	list := func(last string) string {
+		return `[` + strings.Join(append(append([]string{}, picked[:MaxTableRows-1]...), last), ",") + `]`
+	}
+	start := time.Now()
+	if err := event(tr, "many", "picks", `[`+strings.Join(picked, ",")+`]`); err != nil {
+		t.Fatalf("every held row, picked once: %v", err)
+	}
+	took := time.Since(start)
+	wantInvalid(t, event(tr, "many", "picks", list(`5`)), fmt.Sprintf("value %d is selected twice", MaxTableRows-1))
+	wantNoRow(t, event(tr, "many", "picks", list(`"x"`)), fmt.Sprintf("value %d is not the key", MaxTableRows-1))
+	wantInvalid(t, event(tr, "many", "picks", list(`1e500`)), fmt.Sprintf("value %d is not a row's key", MaxTableRows-1))
+	wantInvalid(t, event(tr, "many", "picks", `[`+strings.Join(append(append([]string{}, picked...), `"x"`), ",")+`]`), "more rows than a table holds")
+	// Pairwise, 1000 keys is ~500k JSON decodes and comparisons, seconds
+	// under -race; linear is a few milliseconds.
+	if os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") == "" && took > time.Second {
+		t.Errorf("checking %d picked keys took %v", MaxTableRows, took)
 	}
 }
