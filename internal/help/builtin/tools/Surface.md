@@ -441,6 +441,14 @@ component is drawn) with named colour **themes**.
   `display` Fraunces (no Cyrillic), `readable` Atkinson Hyperlegible Next
   (no Cyrillic); `system-*` are the device's own. The page loads only the
   fonts its design draws, from the core; nothing else can be loaded.
+- **Your tenant's fonts.** A `type` token (`body`, `heading`, `numeric`,
+  `mono`) also takes `font:<name>`, a font your tenant's operators stored
+  with `FontDef`: `{"type": {"heading": "font:acme-sans"}}`. It draws in
+  that font first, then the bundled `sans` (`mono` for the `mono` token),
+  so a glyph the font lacks still draws. The surface keeps the version it
+  found when the design was set; a newer version reaches it only when you
+  set the design again. A name your tenant has no active font of is refused
+  `unknown_font`. You name a font; you never read its files.
 - **Readable or refused.** Each theme's colours are checked for contrast:
   text (`fg`, `muted`, `accent` on `bg`, `fg` on `surface`, `accent_fg` on
   `accent`) at least 4.5:1, a `contrast-` theme 7:1, and `focus` and the

@@ -14,7 +14,9 @@ design draw it from then on.
 - `design` (required) — the whole design object: `type`, `space`, `shape`,
   `motion`, `density`, `components`, `themes` (1 to 8) and `default_theme`,
   with an optional `label` and `description`. A `name` inside it must be
-  `name`. Start from a built-in: `Surface op=designs name=paper`.
+  `name`. Start from a built-in: `Surface op=designs name=paper`. A `type`
+  token may name a font of your tenant as `font:<name>` (`FontDef`); it is
+  checked by form here and looked up when a surface takes the design.
 - `description` — why this version.
 - `promote` — `false` to store it without making it active.
 
