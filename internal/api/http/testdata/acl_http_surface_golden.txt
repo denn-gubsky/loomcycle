@@ -704,7 +704,7 @@ PUT /v1/runs/r/inbox/a.pdf	runs:create	false	use gateway:inbox_put
 PUT /v1/runs/tree/breakpoints	runs:create	true	steer run:*
 PUT /v1/runs/x/breakpoints	runs:create	true	steer run:*
 PUT /v1/runs/x/inbox/x	runs:create	false	use gateway:inbox_put
-PUT /v1/workspaces/exposure-members/x	runs:read	false	read run:*
+PUT /v1/workspaces/exposure-members/x	runs:create	false	steer run:*
 PUT /v1/workspaces/exposures/x	runs:read	false	read run:*
 PUT /v1/workspaces/exposures/x/x	runs:read	false	read run:*
 PUT /v1/workspaces/exposures/x/x/x	runs:read	false	read run:*

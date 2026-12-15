@@ -246,6 +246,13 @@ func (s *Server) handleExposureMembersDelete(w http.ResponseWriter, r *http.Requ
 	id := r.PathValue("id")
 	ctx := r.Context()
 	if _, err := s.memberManagedSurface(ctx, p, id); err == nil {
+		// The route admits a read token so a member can leave; an owner's
+		// or operator's removal changes who may act on a run's page, so it
+		// takes the scope a run is steered with, as adding does.
+		if !auth.HasScope(p.Scopes, auth.ScopeRunsCreate) {
+			writeJSONError(w, http.StatusForbidden, "insufficient_scope", "removing a surface's members needs the runs:create scope")
+			return
+		}
 		var keys []store.WorkspaceExposureMemberKey
 		if !body.All {
 			if len(body.Members) == 0 {

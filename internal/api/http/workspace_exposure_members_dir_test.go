@@ -12,6 +12,16 @@ import (
 	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
 )
 
+// pendingUsers reads every user with a status the store does not write
+// today, as a later status (an invitation not yet taken) would read.
+type pendingUsers struct{ store.Store }
+
+func (p pendingUsers) UserGet(ctx context.Context, tenantID, subject string) (store.UserRow, error) {
+	row, err := p.Store.UserGet(ctx, tenantID, subject)
+	row.Status = "pending"
+	return row, err
+}
+
 // The member directory reads people in the surface's tenant only, closes
 // their groups and asks the access-control ceiling (RFC IH D4, D5): a
 // tenant-mode member may view and act, an isolated user neither unless a
@@ -22,7 +32,7 @@ func TestSurfaceShare_IsolatedUserNeedsExplicitAllow(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	ctx := context.Background()
+	ctx := authz.WithMode(context.Background(), authz.ModeEnforce)
 	for _, u := range []store.UserRow{
 		{TenantID: "acme", Subject: "bob", AccessMode: "tenant", Status: "active"},
 		{TenantID: "acme", Subject: "ivy", AccessMode: "isolated", Status: "active"},
@@ -52,6 +62,12 @@ func TestSurfaceShare_IsolatedUserNeedsExplicitAllow(t *testing.T) {
 		if f, err := d.Member(ctx, c.tenant, c.subject, "planner"); err != nil || f.Exists {
 			t.Errorf("%s/%s = %+v, %v; want no one", c.tenant, c.subject, f, err)
 		}
+	}
+	// Only an active user is one: a status the directory does not know
+	// (a pending invitation, say) admits no one.
+	pd := surfaceMemberDirectory{&Server{store: pendingUsers{st}, aclResolver: aclres.New(st, authz.ModeEnforce, 0)}}
+	if f, err := pd.Member(ctx, "acme", "bob", "planner"); err != nil || f.Exists {
+		t.Errorf("a pending bob = %+v, %v; want no one", f, err)
 	}
 	if ok, _ := d.GroupExists(ctx, "acme", "proj"); !ok {
 		t.Error("acme's group proj not found")

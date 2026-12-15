@@ -135,7 +135,12 @@ func TestFluidIntake_ViewerPostRefused(t *testing.T) {
 	for _, c := range []struct{ path, body string }{
 		{fluidEventPath, `{"node":"yes","name":"choose","value":true}`},
 		{fluidStatePath, `{"local":{"note":"hi"}}`},
+		// The decoder matches keys without case: the gate must too.
+		{fluidStatePath, `{"LOCAL":{"note":"hi"}}`},
+		{fluidStatePath, `{"Local":{"note":"hi"},"host":{"color_scheme":"dark"}}`},
 		{fluidComponentEventPath, `{"node":"x","name":"y"}`},
+		// A render error is the runtime's notice: a viewer forges none.
+		{fluidErrorPath, `{"rev":3,"message":"boom"}`},
 	} {
 		w := f.postAs(carol, sharedBase+c.path, "application/json", c.body)
 		if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), `"viewer"`) {
@@ -160,6 +165,46 @@ func TestFluidIntake_ViewerPostRefused(t *testing.T) {
 	}
 	if w := f.postAs(bob, sharedBase+fluidStatePath, "application/json", `{"local":{"note":"hi"}}`); w.Code != http.StatusAccepted {
 		t.Fatalf("a participant's state: %d %s", w.Code, w.Body)
+	}
+}
+
+// A participant's render error is held to their own record and bound: it
+// never uses up the owner's once-per-revision report.
+func TestFluidIntake_MemberErrorKeptApartFromOwners(t *testing.T) {
+	f := newSharedFixture(t, intakeTree, lifecycle.SharingLimits{})
+	report := `{"rev":3,"message":"boom"}`
+	if w := f.postAs(bob, sharedBase+fluidErrorPath, "application/json", report); w.Code != http.StatusAccepted {
+		t.Fatalf("bob's error: %d %s", w.Code, w.Body)
+	}
+	if w := f.postAs(bob, sharedBase+fluidErrorPath, "application/json", report); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"already"`) {
+		t.Fatalf("bob's second report of rev 3: %d %s; want already", w.Code, w.Body)
+	}
+	if w := f.postAs(alice, sharedBase+fluidErrorPath, "application/json", report); w.Code != http.StatusAccepted {
+		t.Fatalf("the owner's report of the same revision: %d %s; want it published", w.Code, w.Body)
+	}
+	if n := len(f.messages(t, "input")); n != 2 {
+		t.Fatalf("input holds %d notices; want bob's and the owner's", n)
+	}
+}
+
+// A removal by the owner or an operator changes who may act on a run's
+// page, so it takes runs:create; a member leaves with the token that opens
+// the page.
+func TestExposureMembers_ChangesNeedARunsCreateToken(t *testing.T) {
+	f := newSharedFixture(t, intakeTree, lifecycle.SharingLimits{})
+	aliceRead := &auth.Principal{TenantID: "acme", Subject: "alice", Scopes: []string{"runs:read"}}
+	if w := f.call(aliceRead, http.MethodDelete, "/", `{"all":true}`, f.srv.handleExposureMembersDelete, nil); w.Code != http.StatusForbidden {
+		t.Fatalf("the owner's removal with a read token: %d %s; want 403", w.Code, w.Body)
+	}
+	if _, err := roleAt(t, f, "bob"); err != nil {
+		t.Fatal("a refused removal removed bob")
+	}
+	aliceRun := &auth.Principal{TenantID: "acme", Subject: "alice", Scopes: []string{"runs:read", "runs:create"}}
+	if w := f.call(aliceRun, http.MethodDelete, "/", `{"members":[{"kind":"user","id":"bob"}]}`, f.srv.handleExposureMembersDelete, nil); w.Code != http.StatusOK {
+		t.Fatalf("the owner's removal with runs:create: %d %s", w.Code, w.Body)
+	}
+	if w := f.call(carol, http.MethodDelete, "/", ``, f.srv.handleExposureMembersDelete, nil); w.Code != http.StatusOK {
+		t.Fatalf("carol leaves with a read token: %d %s", w.Code, w.Body)
 	}
 }
 

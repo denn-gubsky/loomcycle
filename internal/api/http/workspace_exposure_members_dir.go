@@ -26,8 +26,9 @@ func (s *Server) SurfaceMemberDirectory() lifecycle.MemberDirectory { return sur
 // groups closed over nesting (stored and config-declared), and the ACL's
 // answer for view and act on surface:<agent>, asked of the subject as its
 // user row makes it (aclres.RowPrincipal), never as whoever asks. A
-// question with no agent reads the groups only. A user with no row, or a
-// disabled one, does not exist: the same answer as another tenant's.
+// question with no agent reads the groups only. A user with no row, or one
+// whose status is not active, does not exist: the same answer as another
+// tenant's.
 func (d surfaceMemberDirectory) Member(ctx context.Context, tenantID, subject, agent string) (lifecycle.MemberFacts, error) {
 	s := d.s
 	if s.store == nil || tenantID == "" || subject == "" {
@@ -41,7 +42,8 @@ func (d surfaceMemberDirectory) Member(ctx context.Context, tenantID, subject, a
 	if err != nil {
 		return lifecycle.MemberFacts{}, err
 	}
-	if row.Status == "disabled" || row.TenantID != tenantID {
+	// An allowlist: a status the directory does not know admits no one.
+	if row.Status != "active" || row.TenantID != tenantID {
 		return lifecycle.MemberFacts{}, nil
 	}
 	f := lifecycle.MemberFacts{Exists: true}
