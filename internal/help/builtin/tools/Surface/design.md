@@ -34,11 +34,13 @@ its `rev` and the data and its `data_rev` do not change.
 
 ## Limits
 
-Values are typed (numbers in ranges, items of lists, font roles, colours as
+Values are typed (numbers in ranges, items of lists, font roles or
+`font:<name>` for a font your tenant stored with `FontDef`, colours as
 `#rrggbb`, `rgb()`, `hsl()` or `oklch()`), never CSS. A theme whose text
 would be hard to read is refused `low_contrast`, naming the theme, the pair
 and its ratio (text 4.5:1, a `contrast-` theme 7:1, focus and tones 3:1).
 Other refusals: `unknown_system`, `unknown_theme`, `unknown_token`,
+`unknown_font` (no active font of that name in your tenant),
 `out_of_range`, `invalid_color`, `too_large` (overrides over 16 KiB),
 `invalid_design`. Nothing is written when the design is refused.
 

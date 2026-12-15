@@ -32,6 +32,16 @@ standard base64, or `sha256`, a file your tenant already stored.
 - `license`: required, one short line (`OFL-1.1`, `proprietary: licensed to
   <org>`). Recorded and shown, not judged.
 
+## Naming a font in a design
+
+A design's `type` token names a font as `font:<name>`, in a Surface
+override or a stored design (`{"type": {"heading": "font:acme-sans"}}`).
+The core resolves it to the font's active version when the design is set
+on a surface and keeps that version for the surface; the page loads its
+faces from the surface's own path. No tool answer carries the faces'
+bytes; a Surface snapshot sends them, with the page, to the workspace's
+browser session that draws it.
+
 ## Who may do what
 
 - A tenant operator (`substrate:tenant`) of the tenant, only. A member token

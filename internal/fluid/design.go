@@ -305,6 +305,10 @@ type ResolvedDesign struct {
 	Themes       map[string]ResolvedTheme `json:"themes"`
 	ThemeOrder   []string                 `json:"theme_order"`
 	DefaultTheme string                   `json:"default_theme"`
+	// Fonts are the tenant faces the design's font:<name> tokens pinned
+	// when it was applied (RFC HM Amendment 5 §A5.2); none for a design of
+	// bundled fonts only, which then reads and writes as it did before.
+	Fonts []ResolvedFontFace `json:"fonts,omitempty"`
 }
 
 // DesignState is a surface's design as stored on its exposure (§A4.10): what
@@ -344,8 +348,17 @@ func ParseDesignState(raw []byte) (DesignState, error) {
 }
 
 // ResolveDesign checks sel and resolves it at revision 1, set by the agent.
-// The caller sets Rev and SetBy for a write that replaces another.
+// The caller sets Rev and SetBy for a write that replaces another. A
+// font:<name> in its overrides is checked by form only and drawn by its
+// fallback; a surface resolves it with ResolveDesignWithFonts.
 func ResolveDesign(sel DesignSelection) (DesignState, error) {
+	return ResolveDesignWithFonts(sel, nil)
+}
+
+// ResolveDesignWithFonts is ResolveDesign with each font:<name> resolved
+// through fonts, the surface tenant's FontDefs, and its faces pinned in the
+// result (RFC HM Amendment 5 §A5.2).
+func ResolveDesignWithFonts(sel DesignSelection, fonts FontLookup) (DesignState, error) {
 	set := builtins()
 	if set.err != nil {
 		return DesignState{}, fmt.Errorf("built-in designs: %w", set.err)
@@ -354,17 +367,17 @@ func ResolveDesign(sel DesignSelection) (DesignState, error) {
 	if !ok {
 		return DesignState{}, designErrorf(DesignCodeUnknownSystem, "no design system %q: one of %s", sel.System, strings.Join(set.names, ", "))
 	}
-	return resolveOver(sel, base)
+	return resolveOver(sel, base, fonts)
 }
 
 // resolveOver resolves sel with base as its system: a built-in, or a
 // tenant's stored design (ResolveStoredDesign).
-func resolveOver(sel DesignSelection, base json.RawMessage) (DesignState, error) {
+func resolveOver(sel DesignSelection, base json.RawMessage, fonts FontLookup) (DesignState, error) {
 	merged, order, err := mergeDesign(base, sel.Overrides)
 	if err != nil {
 		return DesignState{}, err
 	}
-	r, err := resolve(merged, order)
+	r, err := resolve(merged, order, fonts)
 	if err != nil {
 		return DesignState{}, err
 	}
@@ -549,8 +562,9 @@ func themeKeys(raw json.RawMessage) ([]string, error) {
 	return keys, nil
 }
 
-// resolve checks a merged design and turns it into the page's tokens.
-func resolve(d map[string]any, order []string) (ResolvedDesign, error) {
+// resolve checks a merged design and turns it into the page's tokens, each
+// font:<name> through fonts (nil: by form only, see resolveTypeFonts).
+func resolve(d map[string]any, order []string, fonts FontLookup) (ResolvedDesign, error) {
 	allowed := []string{"name", "label", "description", "type", "space", "shape", "motion", "density", "components", "themes", "default_theme"}
 	for k := range d {
 		if !contains(allowed, k) {
@@ -610,8 +624,8 @@ func resolve(d map[string]any, order []string) (ResolvedDesign, error) {
 	}
 
 	ty, sp, sh, mo := vals["type"], vals["space"], vals["shape"], vals["motion"]
-	for _, role := range []string{"body", "heading", "numeric", "mono"} {
-		r.Tokens["font-"+role] = fontStacks[ty[role].(string)]
+	if err := resolveTypeFonts(&r, ty, fonts); err != nil {
+		return r, err
 	}
 	base, scale := ty["base_px"].(float64), ty["scale"].(float64)
 	r.Tokens["size-base"] = px(base)
@@ -721,8 +735,15 @@ func checkGroup(group string, got map[string]any, spec map[string]tokenSpec) (ma
 			out[k] = b
 		case tokFont:
 			str, ok := v.(string)
+			if _, tenant := tenantFontName(str); ok && tenant {
+				if err := checkTenantFontToken(where, str); err != nil {
+					return nil, err
+				}
+				out[k] = str
+				continue
+			}
 			if _, known := fontStacks[str]; !ok || !known {
-				return nil, designErrorf(DesignCodeOutOfRange, "%s must be a font role: one of %s", where, strings.Join(sortedKeys(fontStacks), ", "))
+				return nil, designErrorf(DesignCodeOutOfRange, "%s must be a font role: one of %s, or font:<name> for a font of the tenant's", where, strings.Join(sortedKeys(fontStacks), ", "))
 			}
 			out[k] = str
 		}

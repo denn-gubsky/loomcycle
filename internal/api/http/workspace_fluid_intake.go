@@ -53,6 +53,9 @@ const (
 	fluidStreamPath = "/_fluid/stream"
 	fluidFilesPath  = "/_fluid/files/"
 	fluidFontsPath  = "/_fluid/fonts/"
+	// fluidTenantFontsPath is a tenant's own font faces (RFC HM Amendment
+	// 5 §A5.2), by hash; under fluidFontsPath, so matched first.
+	fluidTenantFontsPath = "/_fluid/fonts/t/"
 )
 
 // The bounds of a surface's stream and pictures.
@@ -119,6 +122,8 @@ func (s *Server) fluidSurface(x *exposureHandler, w http.ResponseWriter, r *http
 		s.fluidMapInfo(w)
 	case strings.HasPrefix(rest, fluidTilesPath):
 		s.fluidTile(x, w, r, e, row, strings.TrimPrefix(rest, fluidTilesPath))
+	case strings.HasPrefix(rest, fluidTenantFontsPath):
+		s.fluidTenantFont(w, r, e, row, strings.TrimPrefix(rest, fluidTenantFontsPath))
 	case strings.HasPrefix(rest, fluidFontsPath):
 		fluidFont(w, r, strings.TrimPrefix(rest, fluidFontsPath))
 	default:
@@ -161,6 +166,46 @@ func fluidFont(w http.ResponseWriter, r *http.Request, name string) {
 	if r.Method == http.MethodGet {
 		// #nosec G705 -- a font or licence embedded in the binary (the name only picks among them), with its fixed content type
 		_, _ = w.Write(b)
+	}
+}
+
+// fluidTenantFont serves one of the surface tenant's font faces (RFC HM
+// Amendment 5 §A5.2): name is <sha256>.woff2, and the face is served only
+// when the surface's pinned design names that hash, read from the store in
+// the tenant of the surface's own workspace. Every other request is the
+// same 404 whether or not any tenant stores the hash, so the route is no
+// oracle of what is stored; the exposure route has already authenticated
+// the page's user, as for the bundled fonts.
+func (s *Server) fluidTenantFont(w http.ResponseWriter, r *http.Request, e store.WorkspaceExposure, row store.WorkspaceRow, name string) {
+	sha, ok := strings.CutSuffix(name, ".woff2")
+	if !ok || !fluid.IsFontSHA256(sha) || s.store == nil || e.FluidDesign == nil {
+		http.Error(w, "no such font", http.StatusNotFound)
+		return
+	}
+	d, err := fluid.ParseDesignState([]byte(*e.FluidDesign))
+	if err != nil || !d.Resolved.NamesFontFile(sha) {
+		http.Error(w, "no such font", http.StatusNotFound)
+		return
+	}
+	f, err := s.store.FontFileGet(r.Context(), row.TenantID, sha)
+	if err != nil {
+		var nf *store.ErrNotFound
+		if !errors.As(err, &nf) {
+			slog.WarnContext(r.Context(), "fluid tenant font read failed", "tenant", row.TenantID, "err", err)
+		}
+		http.Error(w, "no such font", http.StatusNotFound)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", "font/woff2")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Security-Policy", shell.Policy)
+	h.Set("Cache-Control", shell.FontCacheControl)
+	h.Set("Content-Length", strconv.Itoa(len(f.Data)))
+	w.WriteHeader(http.StatusOK)
+	if r.Method == http.MethodGet {
+		// #nosec G705 -- a font face the tenant operator stored (checked as WOFF2 at upload), served as font/woff2 with nosniff under the page's policy
+		_, _ = w.Write(f.Data)
 	}
 }
 
