@@ -138,6 +138,35 @@ type WorkspaceSurfaceConfig struct {
 	// op=snapshot, a picture of the surface drawn in the workspace's
 	// browser session.
 	Snapshot WorkspaceSurfaceSnapshot `yaml:"snapshot,omitempty"`
+	// Sharing is workspace.surface.sharing (RFC IH §8): other users and
+	// groups of the surface's tenant as its members. Off unless enabled.
+	Sharing WorkspaceSurfaceSharing `yaml:"sharing,omitempty"`
+}
+
+// WorkspaceSurfaceSharing is workspace.surface.sharing (RFC IH §6.1, §8):
+// whether a surface may have members besides its owner, how many, for how
+// long at most, and each member's own event and wake bounds.
+type WorkspaceSurfaceSharing struct {
+	// Enabled lets a surface's owner (its agent with the surface_share
+	// grant, or the person over HTTP) add members. Off by default: off, no
+	// one but the owner opens a surface, as before.
+	Enabled bool `yaml:"enabled,omitempty"`
+	// MaxMembers bounds one surface's member entries. Default 32.
+	MaxMembers int `yaml:"max_members,omitempty"`
+	// MaxMemberTTLS bounds how far ahead an entry's expires_at may be.
+	// Default 604800 (7 days).
+	MaxMemberTTLS int `yaml:"max_member_ttl_s,omitempty"`
+	// MaxEventsPerMemberPerMinute bounds each person's posts to a shared
+	// surface a minute. Default 30.
+	MaxEventsPerMemberPerMinute int `yaml:"max_events_per_member_per_minute,omitempty"`
+	// MaxWakesPerMemberPerMinute bounds each person's waking events on a
+	// shared surface a minute. Default 6.
+	MaxWakesPerMemberPerMinute int `yaml:"max_wakes_per_member_per_minute,omitempty"`
+	// AllowWithFeeds lets a surface with feeds be shared (RFC IH D11): its
+	// feeds run under the owner's credentials, so members see what the
+	// owner's grants fetch. Off by default; on, a share still has to ask
+	// for it with with_feeds.
+	AllowWithFeeds bool `yaml:"allow_with_feeds,omitempty"`
 }
 
 // WorkspaceSurfaceSnapshot is workspace.surface.snapshot (RFC IE §4.7).
@@ -230,7 +259,15 @@ const (
 	LeastWorkspaceSurfaceFeedMinIntervalS       = 2
 	MaxWorkspaceSurfaceFeedMinIntervalS         = 86400
 	DefaultWorkspaceSurfaceMaxFeedCalls         = 16
-	MaxWorkspaceSurfaceMaxFeedCalls             = 256
+	// workspace.surface.sharing's bounds (RFC IH D20).
+	DefaultWorkspaceSurfaceSharingMaxMembers      = 32
+	MaxWorkspaceSurfaceSharingMaxMembers          = 1000
+	DefaultWorkspaceSurfaceSharingMaxMemberTTLS   = 7 * 86400
+	MaxWorkspaceSurfaceSharingMaxMemberTTLS       = 90 * 86400
+	DefaultWorkspaceSurfaceSharingEventsPerMinute = 30
+	DefaultWorkspaceSurfaceSharingWakesPerMinute  = 6
+	MaxWorkspaceSurfaceSharingPerMemberPerMinute  = 6000
+	MaxWorkspaceSurfaceMaxFeedCalls               = 256
 )
 
 // WorkspaceLinkConfig is `workspace.link` (RFC HL §6, §7): whether an agent
@@ -604,6 +641,18 @@ func (w WorkspaceConfig) Resolved() WorkspaceConfig {
 	if w.Surface.Snapshot.MaxPerMinute == 0 {
 		w.Surface.Snapshot.MaxPerMinute = DefaultWorkspaceSurfaceSnapshotMaxPerMinute
 	}
+	if w.Surface.Sharing.MaxMembers == 0 {
+		w.Surface.Sharing.MaxMembers = DefaultWorkspaceSurfaceSharingMaxMembers
+	}
+	if w.Surface.Sharing.MaxMemberTTLS == 0 {
+		w.Surface.Sharing.MaxMemberTTLS = DefaultWorkspaceSurfaceSharingMaxMemberTTLS
+	}
+	if w.Surface.Sharing.MaxEventsPerMemberPerMinute == 0 {
+		w.Surface.Sharing.MaxEventsPerMemberPerMinute = DefaultWorkspaceSurfaceSharingEventsPerMinute
+	}
+	if w.Surface.Sharing.MaxWakesPerMemberPerMinute == 0 {
+		w.Surface.Sharing.MaxWakesPerMemberPerMinute = DefaultWorkspaceSurfaceSharingWakesPerMinute
+	}
 	if w.Expose.MaxConnections == 0 {
 		w.Expose.MaxConnections = DefaultWorkspaceExposeMaxConnections
 	}
@@ -970,6 +1019,9 @@ func (w *WorkspaceConfig) UnmarshalYAML(n *yaml.Node) error {
 	if err := strictKeys(valueOf(valueOf(n, "surface"), "map_tiles"), "workspace.surface.map_tiles", nil, reflect.TypeOf(WorkspaceSurfaceMapTiles{})); err != nil {
 		return err
 	}
+	if err := strictKeys(valueOf(valueOf(n, "surface"), "sharing"), "workspace.surface.sharing", nil, reflect.TypeOf(WorkspaceSurfaceSharing{})); err != nil {
+		return err
+	}
 	type plain WorkspaceConfig
 	return n.Decode((*plain)(w))
 }
@@ -1069,7 +1121,29 @@ func validateWorkspaceSurface(s WorkspaceSurfaceConfig) error {
 	if n := s.Snapshot.MaxPerMinute; n < 0 || n > MaxWorkspaceSurfaceSnapshotMaxPerMinute {
 		return fmt.Errorf("workspace.surface.snapshot.max_per_minute: %d is out of range (0 for the default %d, or 1 to %d)", n, DefaultWorkspaceSurfaceSnapshotMaxPerMinute, MaxWorkspaceSurfaceSnapshotMaxPerMinute)
 	}
+	if err := validateSurfaceSharing(s.Sharing); err != nil {
+		return err
+	}
 	return validateMapTiles(s.MapTiles)
+}
+
+// validateSurfaceSharing holds workspace.surface.sharing's numbers to their
+// bounds; 0 is each one's default.
+func validateSurfaceSharing(s WorkspaceSurfaceSharing) error {
+	for _, b := range []struct {
+		key          string
+		v, def, most int
+	}{
+		{"max_members", s.MaxMembers, DefaultWorkspaceSurfaceSharingMaxMembers, MaxWorkspaceSurfaceSharingMaxMembers},
+		{"max_member_ttl_s", s.MaxMemberTTLS, DefaultWorkspaceSurfaceSharingMaxMemberTTLS, MaxWorkspaceSurfaceSharingMaxMemberTTLS},
+		{"max_events_per_member_per_minute", s.MaxEventsPerMemberPerMinute, DefaultWorkspaceSurfaceSharingEventsPerMinute, MaxWorkspaceSurfaceSharingPerMemberPerMinute},
+		{"max_wakes_per_member_per_minute", s.MaxWakesPerMemberPerMinute, DefaultWorkspaceSurfaceSharingWakesPerMinute, MaxWorkspaceSurfaceSharingPerMemberPerMinute},
+	} {
+		if b.v < 0 || b.v > b.most {
+			return fmt.Errorf("workspace.surface.sharing.%s: %d is out of range (0 for the default %d, or 1 to %d)", b.key, b.v, b.def, b.most)
+		}
+	}
+	return nil
 }
 
 // mapTilesPathRe is a tile path: a relative path of plain characters, with

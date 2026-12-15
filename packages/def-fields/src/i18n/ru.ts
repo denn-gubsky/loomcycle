@@ -539,6 +539,9 @@ export const registry: Catalog = {
   "agentdef.workspace.surface.label": "Поверхность",
   "agentdef.workspace.surface.hint":
     "Позволяет открывать поверхность FluidUI: страницу, которую среда выполнения рисует из дерева интерфейса агента и чьи события доходят до него; требует также open, link и expose, а ещё включенного workspace.surface.",
+  "agentdef.workspace.surface_share.label": "Общий доступ к поверхностям",
+  "agentdef.workspace.surface_share.hint":
+    "Позволяет добавлять пользователей и группы своего тенанта к открытой им поверхности как зрителей или участников и удалять их; каждый открывает страницу со своим собственным входом. Требует также surface и включенного workspace.surface.sharing.",
   "agentdef.workspace.egress.label": "Маршруты исходящего трафика",
   "agentdef.workspace.egress.hint":
     "Маршруты исходящего трафика, через которые открытое им рабочее пространство может выходить в сеть, например pypi, pypi-files.",
