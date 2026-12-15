@@ -93,7 +93,7 @@ const designCheckJS = `"use strict";
   ] };
   window.__emit("snapshot", { fluid: 1, rev: 1, tree, closed: false });
   window.__emit("data", { rev: 0, values: {} });
-  await sleep(100);
+  await window.__settled("s");
 
   // No design: the page's own look, nothing set.
   check(!docEl.hasAttribute("data-fl-design"), "a page with no design is marked as having one");
