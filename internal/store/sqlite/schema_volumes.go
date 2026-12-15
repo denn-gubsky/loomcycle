@@ -204,7 +204,9 @@ func volumesSection() schemaPlan {
 			feed_lease_holder     TEXT,
 			feed_lease_expires_at INTEGER,
 			fluid_design     TEXT,
-			viewer_lease_expires_at INTEGER
+			viewer_lease_expires_at INTEGER,
+			shared                  INTEGER NOT NULL DEFAULT 0,
+			shared_with_feeds       INTEGER NOT NULL DEFAULT 0
 		)`,
 		`CREATE INDEX IF NOT EXISTS workspace_exposures_by_workspace ON workspace_exposures (tenant_id, workspace_id)`,
 		`CREATE INDEX IF NOT EXISTS workspace_exposures_by_last_used ON workspace_exposures (last_used_at)`,

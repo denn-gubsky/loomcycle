@@ -45,11 +45,11 @@ func testWorkspaceExposureMembersAreTenantScopedAndBounded(t *testing.T, s store
 	if err := s.WorkspaceExposureMemberPut(ctx, "acme", "ex1", []store.WorkspaceExposureMember{
 		mkMember(store.WorkspaceMemberUser, "bob", store.WorkspaceRoleViewer),
 		mkMember(store.WorkspaceMemberGroup, "proj", store.WorkspaceRoleParticipant),
-	}, false, 3); err != nil {
+	}, false, 3, false); err != nil {
 		t.Fatal(err)
 	}
 	var nf *store.ErrNotFound
-	if err := s.WorkspaceExposureMemberPut(ctx, "other", "ex1", []store.WorkspaceExposureMember{mkMember(store.WorkspaceMemberUser, "eve", store.WorkspaceRoleParticipant)}, false, 3); !errors.As(err, &nf) {
+	if err := s.WorkspaceExposureMemberPut(ctx, "other", "ex1", []store.WorkspaceExposureMember{mkMember(store.WorkspaceMemberUser, "eve", store.WorkspaceRoleParticipant)}, false, 3, false); !errors.As(err, &nf) {
 		t.Fatalf("another tenant's put = %v; want not found", err)
 	}
 	if got, err := s.WorkspaceExposureMemberList(ctx, "other", "ex1"); err != nil || len(got) != 0 {
@@ -59,11 +59,11 @@ func testWorkspaceExposureMembersAreTenantScopedAndBounded(t *testing.T, s store
 	if err := s.WorkspaceExposureMemberPut(ctx, "acme", "ex1", []store.WorkspaceExposureMember{
 		mkMember(store.WorkspaceMemberUser, "carol", store.WorkspaceRoleViewer),
 		mkMember(store.WorkspaceMemberUser, "dave", store.WorkspaceRoleViewer),
-	}, false, 3); !errors.As(err, &lim) {
+	}, false, 3, false); !errors.As(err, &lim) {
 		t.Fatalf("a put past max = %v; want the limit", err)
 	}
 	// The refused put wrote nothing; a role change replaces the entry.
-	if err := s.WorkspaceExposureMemberPut(ctx, "acme", "ex1", []store.WorkspaceExposureMember{mkMember(store.WorkspaceMemberUser, "bob", store.WorkspaceRoleParticipant)}, false, 3); err != nil {
+	if err := s.WorkspaceExposureMemberPut(ctx, "acme", "ex1", []store.WorkspaceExposureMember{mkMember(store.WorkspaceMemberUser, "bob", store.WorkspaceRoleParticipant)}, false, 3, false); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.WorkspaceExposureMemberList(ctx, "acme", "ex1")
@@ -73,7 +73,7 @@ func testWorkspaceExposureMembersAreTenantScopedAndBounded(t *testing.T, s store
 	if got[0].TenantID != "acme" || got[0].ExposureID != "ex1" || got[0].GrantedByKind != "run" || got[0].CreatedAt.IsZero() {
 		t.Fatalf("entry reads back as %+v", got[0])
 	}
-	if err := s.WorkspaceExposureMemberPut(ctx, "acme", "ex1", []store.WorkspaceExposureMember{mkMember(store.WorkspaceMemberUser, "carol", store.WorkspaceRoleViewer)}, true, 3); err != nil {
+	if err := s.WorkspaceExposureMemberPut(ctx, "acme", "ex1", []store.WorkspaceExposureMember{mkMember(store.WorkspaceMemberUser, "carol", store.WorkspaceRoleViewer)}, true, 3, false); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := s.WorkspaceExposureMemberList(ctx, "acme", "ex1"); !sameStrings(memberIDs(got), []string{"user:carol=viewer"}) {
@@ -96,7 +96,7 @@ func testWorkspaceExposureMembersAreTenantScopedAndBounded(t *testing.T, s store
 func testWorkspaceExposureMembersGoWithTheClose(t *testing.T, s store.Store) {
 	ctx := context.Background()
 	newFedExposure(t, s, nil)
-	if err := s.WorkspaceExposureMemberPut(ctx, "acme", "ex1", []store.WorkspaceExposureMember{mkMember(store.WorkspaceMemberUser, "bob", store.WorkspaceRoleViewer)}, false, 8); err != nil {
+	if err := s.WorkspaceExposureMemberPut(ctx, "acme", "ex1", []store.WorkspaceExposureMember{mkMember(store.WorkspaceMemberUser, "bob", store.WorkspaceRoleViewer)}, false, 8, false); err != nil {
 		t.Fatal(err)
 	}
 	if ok, err := s.WorkspaceExposureClose(ctx, "acme", "ex1", store.WorkspaceExposureClosedUnexposed, time.Now()); err != nil || !ok {
@@ -109,7 +109,7 @@ func testWorkspaceExposureMembersGoWithTheClose(t *testing.T, s store.Store) {
 		t.Fatalf("entries left after close = %v, %v; want none", memberIDs(gone), err)
 	}
 	var nf *store.ErrNotFound
-	if err := s.WorkspaceExposureMemberPut(ctx, "acme", "ex1", []store.WorkspaceExposureMember{mkMember(store.WorkspaceMemberUser, "bob", store.WorkspaceRoleViewer)}, false, 8); !errors.As(err, &nf) {
+	if err := s.WorkspaceExposureMemberPut(ctx, "acme", "ex1", []store.WorkspaceExposureMember{mkMember(store.WorkspaceMemberUser, "bob", store.WorkspaceRoleViewer)}, false, 8, false); !errors.As(err, &nf) {
 		t.Fatalf("a put on a closed surface = %v; want not found", err)
 	}
 	// A second surface on another workspace, deleted with it.
@@ -117,7 +117,7 @@ func testWorkspaceExposureMembersGoWithTheClose(t *testing.T, s store.Store) {
 	if _, err := s.WorkspaceExposureCreate(ctx, mkExposure("ex2", "acme", "ws2", 8790), 4); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.WorkspaceExposureMemberPut(ctx, "acme", "ex2", []store.WorkspaceExposureMember{mkMember(store.WorkspaceMemberUser, "bob", store.WorkspaceRoleViewer)}, false, 8); err != nil {
+	if err := s.WorkspaceExposureMemberPut(ctx, "acme", "ex2", []store.WorkspaceExposureMember{mkMember(store.WorkspaceMemberUser, "bob", store.WorkspaceRoleViewer)}, false, 8, false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.WorkspaceDelete(ctx, "acme", "ws2"); err != nil {
@@ -137,7 +137,7 @@ func testWorkspaceExposureMembershipsOfFindsUserAndGroups(t *testing.T, s store.
 		mkMember(store.WorkspaceMemberUser, "bob", store.WorkspaceRoleViewer),
 		mkMember(store.WorkspaceMemberGroup, "proj", store.WorkspaceRoleParticipant),
 		mkMember(store.WorkspaceMemberGroup, "other-group", store.WorkspaceRoleParticipant),
-	}, false, 8); err != nil {
+	}, false, 8, false); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.WorkspaceExposureMembershipsOf(ctx, "acme", "bob", []string{"proj", "x"})
@@ -161,7 +161,7 @@ func testWorkspaceExposureMemberPurgeExpiredReturnsRows(t *testing.T, s store.St
 	past, future := now.Add(-time.Minute), now.Add(time.Hour)
 	old, live := mkMember(store.WorkspaceMemberUser, "bob", store.WorkspaceRoleViewer), mkMember(store.WorkspaceMemberUser, "carol", store.WorkspaceRoleViewer)
 	old.ExpiresAt, live.ExpiresAt = &past, &future
-	if err := s.WorkspaceExposureMemberPut(ctx, "acme", "ex1", []store.WorkspaceExposureMember{old, live}, false, 8); err != nil {
+	if err := s.WorkspaceExposureMemberPut(ctx, "acme", "ex1", []store.WorkspaceExposureMember{old, live}, false, 8, false); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := s.WorkspaceExposureMemberList(ctx, "acme", "ex1")
@@ -204,5 +204,50 @@ func testWorkspaceExposureViewerLeaseIsApartFromTheLease(t *testing.T, s store.S
 	}
 	if _, err := s.WorkspaceExposureExtendViewerLease(ctx, "acme", "ex1", until.Add(time.Hour)); !errors.As(err, &nf) {
 		t.Fatalf("a closed page's viewer lease = %v; want not found", err)
+	}
+}
+
+// Feeds and members on one surface need the share's opt-in, whichever
+// comes first (RFC IH D11): feeds are refused on a shared surface whose
+// share did not opt in, members on a surface with feeds by a share that did
+// not, and a surface left with no member takes feeds again.
+func testWorkspaceExposureFeedsAndMembersNeedTheOptIn(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	newFedExposure(t, s, nil)
+	bob := []store.WorkspaceExposureMember{mkMember(store.WorkspaceMemberUser, "bob", store.WorkspaceRoleViewer)}
+	if err := s.WorkspaceExposureMemberPut(ctx, "acme", "ex1", bob, false, 8, false); err != nil {
+		t.Fatal(err)
+	}
+	if e := exposureRow(t, s, "acme", "ex1"); !e.Shared || e.SharedWithFeeds {
+		t.Fatalf("after a share: shared %v, with feeds %v", e.Shared, e.SharedWithFeeds)
+	}
+	feeds := strp(`{"t":{"channel":"c"}}`)
+	var fs *store.ErrFeedsShared
+	if ok, err := s.WorkspaceExposureSetFeeds(ctx, "acme", "ex1", nil, feeds); ok || !errors.As(err, &fs) {
+		t.Fatalf("feeds after a share without the opt-in = %v, %v; want ErrFeedsShared", ok, err)
+	}
+	if e := exposureRow(t, s, "acme", "ex1"); e.FluidFeeds != nil {
+		t.Fatalf("the refused feeds were stored: %s", *e.FluidFeeds)
+	}
+	if _, err := s.WorkspaceExposureMemberDelete(ctx, "acme", "ex1", nil); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.WorkspaceExposureSetFeeds(ctx, "acme", "ex1", nil, feeds); err != nil || !ok {
+		t.Fatalf("feeds on a surface no longer shared = %v, %v", ok, err)
+	}
+	if err := s.WorkspaceExposureMemberPut(ctx, "acme", "ex1", bob, false, 8, false); !errors.As(err, &fs) {
+		t.Fatalf("a share of a surface with feeds without the opt-in = %v; want ErrFeedsShared", err)
+	}
+	if got, _ := s.WorkspaceExposureMemberList(ctx, "acme", "ex1"); len(got) != 0 {
+		t.Fatalf("the refused share wrote %v", memberIDs(got))
+	}
+	if err := s.WorkspaceExposureMemberPut(ctx, "acme", "ex1", bob, false, 8, true); err != nil {
+		t.Fatal(err)
+	}
+	if e := exposureRow(t, s, "acme", "ex1"); !e.Shared || !e.SharedWithFeeds {
+		t.Fatalf("after an opted-in share: shared %v, with feeds %v", e.Shared, e.SharedWithFeeds)
+	}
+	if ok, err := s.WorkspaceExposureSetFeeds(ctx, "acme", "ex1", feeds, strp(`{"u":{"channel":"c"}}`)); err != nil || !ok {
+		t.Fatalf("feeds on an opted-in share = %v, %v", ok, err)
 	}
 }

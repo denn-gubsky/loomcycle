@@ -272,6 +272,38 @@ func TestSharedSurface_FeedsRefusedWithoutWithFeeds(t *testing.T) {
 	}
 }
 
+// The other order (D11 both ways): feeds declared on a surface already
+// shared without the opt-in are refused, and a member of a surface whose
+// operator has since turned allow_with_feeds off is admitted no longer.
+func TestSharedSurface_FeedsAfterShareRefused(t *testing.T) {
+	f, o, e, d, _ := sharedFixture(t)
+	share(t, f, o, e.ID, MemberEntry{Kind: "user", ID: "bob", Role: "viewer"})
+	feeds := `{"temp":{"channel":"c"}}`
+	var fs *store.ErrFeedsShared
+	if ok, err := f.st.WorkspaceExposureSetFeeds(context.Background(), "acme", e.ID, nil, &feeds); ok || !errors.As(err, &fs) {
+		t.Fatalf("feeds after the share = %v, %v; want ErrFeedsShared", ok, err)
+	}
+	if _, err := roleOf(t, f, "acme", "bob", e.ID); err != nil {
+		t.Fatalf("bob after the refused feeds: %v", err)
+	}
+	// An opted-in share, then the operator turns it off: bob is out.
+	f.m.SetSurfaceSharing(SharingLimits{Enabled: true, MaxMembers: 8, AllowWithFeeds: true}, d)
+	if _, err := f.m.ShareSurface(context.Background(), "acme", e.ID, MemberGrantor{Kind: "run", ID: o.RunID},
+		[]MemberEntry{{Kind: "user", ID: "bob", Role: "viewer"}}, false, true); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := f.st.WorkspaceExposureSetFeeds(context.Background(), "acme", e.ID, nil, &feeds); err != nil || !ok {
+		t.Fatalf("feeds on an opted-in share = %v, %v", ok, err)
+	}
+	if _, err := roleOf(t, f, "acme", "bob", e.ID); err != nil {
+		t.Fatalf("bob on an opted-in surface with feeds: %v", err)
+	}
+	f.m.SetSurfaceSharing(SharingLimits{Enabled: true, MaxMembers: 8}, d)
+	if _, err := roleOf(t, f, "acme", "bob", e.ID); !errors.Is(err, ErrExposureNotFound) {
+		t.Fatalf("bob opens a surface with feeds after allow_with_feeds went off: %v", err)
+	}
+}
+
 func TestSurfaceShare_MemberLimitRefusesWhole(t *testing.T) {
 	f, o, e, d, _ := sharedFixture(t)
 	f.m.SetSurfaceSharing(SharingLimits{Enabled: true, MaxMembers: 2}, d)

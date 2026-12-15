@@ -64,9 +64,12 @@ type WorkspaceExposureMemberStore interface {
 	// in one transaction: an entry of the same kind and id is replaced
 	// (role, grant and expiry), its created_at kept. With replace, every
 	// other entry goes first. It refuses the whole write when the exposure
-	// is not live (*ErrNotFound) or the entries would number more than max
-	// (*ErrExposureMemberLimit).
-	WorkspaceExposureMemberPut(ctx context.Context, tenantID, exposureID string, rows []WorkspaceExposureMember, replace bool, max int) error
+	// is not live (*ErrNotFound), the entries would number more than max
+	// (*ErrExposureMemberLimit), or the surface has feeds and withFeeds is
+	// false (*ErrFeedsShared). Its first write marks the exposure's row
+	// Shared (and SharedWithFeeds when withFeeds), so a feeds write racing
+	// it waits on the row and then sees the mark.
+	WorkspaceExposureMemberPut(ctx context.Context, tenantID, exposureID string, rows []WorkspaceExposureMember, replace bool, max int, withFeeds bool) error
 	// WorkspaceExposureMemberDelete removes the named entries of the
 	// tenant's exposure, every entry when keys is nil, and returns the
 	// rows it removed.
@@ -86,6 +89,17 @@ type WorkspaceExposureMemberStore interface {
 	// WorkspaceExposureExtendLease writes. *ErrNotFound when the tenant has
 	// no live exposure of this id.
 	WorkspaceExposureExtendViewerLease(ctx context.Context, tenantID, id string, until time.Time) (time.Time, error)
+}
+
+// ErrFeedsShared is a write refused because it would put feeds and members
+// on one surface without the share's opt-in (RFC IH D11): members on a
+// surface with feeds by a share that did not pass with_feeds, or feeds on a
+// shared surface whose share did not. Each side is checked in the other's
+// write, on the exposure's own row, so no race slips between them.
+type ErrFeedsShared struct{ ID string }
+
+func (e *ErrFeedsShared) Error() string {
+	return "surface " + e.ID + " would show its owner's feeds to members who were not shared it with feeds"
 }
 
 // ErrExposureMemberLimit is a member write refused because the surface

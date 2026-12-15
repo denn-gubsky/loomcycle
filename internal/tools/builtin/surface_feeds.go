@@ -3,6 +3,7 @@ package builtin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -183,6 +184,10 @@ func (s *Surface) writeFeeds(ctx context.Context, row store.WorkspaceRow, exp st
 			to = &text
 		}
 		won, err := s.Store.WorkspaceExposureSetFeeds(ctx, row.TenantID, exp.ID, exp.FluidFeeds, to)
+		var shared *store.ErrFeedsShared
+		if errors.As(err, &shared) {
+			return exp, workspaceRefusal("feeds_shared", "the surface is shared, and feeds run with your user's credentials: a share must opt in with with_feeds (and the operator allow it) before the surface takes feeds"), false
+		}
 		if err != nil {
 			return exp, workspaceError(err, row.Name), false
 		}

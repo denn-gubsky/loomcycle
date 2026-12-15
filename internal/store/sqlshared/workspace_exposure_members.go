@@ -60,20 +60,34 @@ func WorkspaceExposureMemberList(ctx context.Context, q Querier, tenantID, expos
 // WorkspaceExposureMemberPutWith writes a surface's entries in one
 // transaction of the backend's own (SQLite's must be immediate: the count is
 // read before the write, see WorkspaceExposureCreateWith).
-func WorkspaceExposureMemberPutWith(ctx context.Context, tenantID, exposureID string, rows []store.WorkspaceExposureMember, replace bool, max int, inTx func(func(Querier) error) error) error {
+func WorkspaceExposureMemberPutWith(ctx context.Context, tenantID, exposureID string, rows []store.WorkspaceExposureMember, replace bool, max int, withFeeds bool, inTx func(func(Querier) error) error) error {
 	for _, m := range rows {
 		if m.Kind == "" || m.MemberID == "" || m.Role == "" {
 			return fmt.Errorf("workspace exposure member put: kind, member_id and role are required")
 		}
 	}
 	err := inTx(func(tx Querier) error {
-		var live int
-		if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM workspace_exposures WHERE tenant_id = ? AND id = ? AND `+exposureLive,
-			tenantID, exposureID).Scan(&live); err != nil {
+		// The exposure's row first (RFC IH D11): marked shared, and with
+		// feeds when this share opts in, by a write that matches only a
+		// live row with no feeds or a share that opted in. It takes the
+		// row's lock before anything else, so a feeds write racing it waits
+		// and then sees the mark (WorkspaceExposureSetFeeds).
+		n, err := tx.Exec(ctx, `UPDATE workspace_exposures SET shared = ?, shared_with_feeds = (shared_with_feeds OR ?)
+			WHERE tenant_id = ? AND id = ? AND `+exposureLive+` AND (fluid_feeds IS NULL OR ?)`,
+			true, withFeeds, tenantID, exposureID, withFeeds)
+		if err != nil {
 			return err
 		}
-		if live == 0 {
-			return &store.ErrNotFound{Kind: "workspace_exposure", ID: exposureID}
+		if n == 0 {
+			var live int
+			if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM workspace_exposures WHERE tenant_id = ? AND id = ? AND `+exposureLive,
+				tenantID, exposureID).Scan(&live); err != nil {
+				return err
+			}
+			if live == 0 {
+				return &store.ErrNotFound{Kind: "workspace_exposure", ID: exposureID}
+			}
+			return &store.ErrFeedsShared{ID: exposureID}
 		}
 		if replace {
 			if _, err := tx.Exec(ctx, `DELETE FROM workspace_exposure_members WHERE tenant_id = ? AND exposure_id = ?`, tenantID, exposureID); err != nil {
@@ -94,12 +108,11 @@ func WorkspaceExposureMemberPutWith(ctx context.Context, tenantID, exposureID st
 				return err
 			}
 		}
-		var n int
-		if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM workspace_exposure_members WHERE tenant_id = ? AND exposure_id = ?`,
-			tenantID, exposureID).Scan(&n); err != nil {
+		count, err := markShared(ctx, tx, tenantID, exposureID)
+		if err != nil {
 			return err
 		}
-		if max > 0 && n > max {
+		if max > 0 && count > max {
 			// Returning the error rolls the writes back.
 			return &store.ErrExposureMemberLimit{Max: max}
 		}
@@ -107,10 +120,28 @@ func WorkspaceExposureMemberPutWith(ctx context.Context, tenantID, exposureID st
 	})
 	var nf *store.ErrNotFound
 	var lim *store.ErrExposureMemberLimit
-	if err == nil || errors.As(err, &nf) || errors.As(err, &lim) {
+	var fs *store.ErrFeedsShared
+	if err == nil || errors.As(err, &nf) || errors.As(err, &lim) || errors.As(err, &fs) {
 		return err
 	}
 	return fmt.Errorf("workspace exposure member put: %w", err)
+}
+
+// markShared counts the exposure's entries and sets its shared mark to
+// match: a surface left with none is no longer shared, and its share's
+// opt-in to feeds goes with the last entry. Called inside a transaction
+// that already holds the exposure's row.
+func markShared(ctx context.Context, tx Querier, tenantID, exposureID string) (int, error) {
+	var n int
+	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM workspace_exposure_members WHERE tenant_id = ? AND exposure_id = ?`,
+		tenantID, exposureID).Scan(&n); err != nil {
+		return 0, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE workspace_exposures SET shared = ?, shared_with_feeds = (shared_with_feeds AND ?) WHERE tenant_id = ? AND id = ?`,
+		n > 0, n > 0, tenantID, exposureID); err != nil {
+		return 0, err
+	}
+	return n, nil
 }
 
 // WorkspaceExposureMemberDelete removes entries and returns them, read and
@@ -131,6 +162,11 @@ func WorkspaceExposureMemberDeleteWith(ctx context.Context, tenantID, exposureID
 			}
 			cond += ` AND (` + strings.Join(parts, ` OR `) + `)`
 		}
+		// The exposure's row is taken first, as a put takes it, so the
+		// count below sees every put that committed before it.
+		if _, err := tx.Exec(ctx, `UPDATE workspace_exposures SET shared = shared WHERE tenant_id = ? AND id = ?`, tenantID, exposureID); err != nil {
+			return err
+		}
 		rows, err := tx.Query(ctx, `SELECT `+exposureMemberCols+` FROM workspace_exposure_members WHERE `+cond+` ORDER BY kind, member_id`, args...)
 		if err != nil {
 			return err
@@ -138,7 +174,10 @@ func WorkspaceExposureMemberDeleteWith(ctx context.Context, tenantID, exposureID
 		if out, err = collectExposureMembers(tx.Dialect(), rows); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `DELETE FROM workspace_exposure_members WHERE `+cond, args...)
+		if _, err = tx.Exec(ctx, `DELETE FROM workspace_exposure_members WHERE `+cond, args...); err != nil {
+			return err
+		}
+		_, err = markShared(ctx, tx, tenantID, exposureID)
 		return err
 	})
 	if err != nil {

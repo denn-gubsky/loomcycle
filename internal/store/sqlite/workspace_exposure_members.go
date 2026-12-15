@@ -24,8 +24,8 @@ func (s *Store) WorkspaceExposureMemberList(ctx context.Context, tenantID, expos
 	return sqlshared.WorkspaceExposureMemberList(ctx, s.shared(), tenantID, exposureID)
 }
 
-func (s *Store) WorkspaceExposureMemberPut(ctx context.Context, tenantID, exposureID string, rows []store.WorkspaceExposureMember, replace bool, max int) error {
-	return sqlshared.WorkspaceExposureMemberPutWith(ctx, tenantID, exposureID, rows, replace, max, s.memberTx(ctx))
+func (s *Store) WorkspaceExposureMemberPut(ctx context.Context, tenantID, exposureID string, rows []store.WorkspaceExposureMember, replace bool, max int, withFeeds bool) error {
+	return sqlshared.WorkspaceExposureMemberPutWith(ctx, tenantID, exposureID, rows, replace, max, withFeeds, s.memberTx(ctx))
 }
 
 func (s *Store) WorkspaceExposureMemberDelete(ctx context.Context, tenantID, exposureID string, keys []store.WorkspaceExposureMemberKey) ([]store.WorkspaceExposureMember, error) {

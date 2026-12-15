@@ -15,7 +15,7 @@ import (
 
 const (
 	exposureInsertCols = "id, tenant_id, user_id, workspace_id, port, title, kind, created_at, last_used_at, workspace_name, run_id, idle_timeout_s"
-	exposureCols       = exposureInsertCols + ", lease_expires_at, closed_at, closed_reason, fluid_tree, fluid_data, fluid_feeds, feed_lease_holder, feed_lease_expires_at, fluid_design, viewer_lease_expires_at"
+	exposureCols       = exposureInsertCols + ", lease_expires_at, closed_at, closed_reason, fluid_tree, fluid_data, fluid_feeds, feed_lease_holder, feed_lease_expires_at, fluid_design, viewer_lease_expires_at, shared, shared_with_feeds"
 	// exposureLive selects the rows that serve a page (RFC HI D6).
 	exposureLive = "closed_at IS NULL"
 )
@@ -28,7 +28,7 @@ func scanExposure(d Dialect, sc Row) (store.WorkspaceExposure, error) {
 	if err := sc.Scan(&e.ID, &e.TenantID, &e.UserID, &e.WorkspaceID, &e.Port, &e.Title, &e.Kind,
 		d.TimeDest(&e.CreatedAt), d.TimeDest(&e.LastUsedAt), &e.WorkspaceName, &e.RunID, &idle,
 		&nullTimeDest{&lease}, &nullTimeDest{&closed}, &e.ClosedReason, &e.FluidTree, &e.FluidData,
-		&e.FluidFeeds, &feedHolder, &nullTimeDest{&feedLease}, &e.FluidDesign, &nullTimeDest{&viewerLease}); err != nil {
+		&e.FluidFeeds, &feedHolder, &nullTimeDest{&feedLease}, &e.FluidDesign, &nullTimeDest{&viewerLease}, &e.Shared, &e.SharedWithFeeds); err != nil {
 		return store.WorkspaceExposure{}, err
 	}
 	if !viewerLease.IsZero() {
@@ -301,12 +301,26 @@ func textIs(col string, from *string, args []any) (string, []any) {
 
 // WorkspaceExposureSetFeeds is a compare-and-set on the live row's
 // fluid_feeds, as WorkspaceExposureSetData is on fluid_data, and writes no
-// other column.
+// other column. Feeds on a shared surface need its share's opt-in (RFC IH
+// D11): the condition is on the row the member write marks, in the same
+// statement, so the two writes are serialised on the row and neither side
+// can slip past the other.
 func WorkspaceExposureSetFeeds(ctx context.Context, q Querier, tenantID, id string, from, to *string) (bool, error) {
 	cond, args := textIs("fluid_feeds", from, []any{to, tenantID, id})
+	if to != nil {
+		cond += ` AND (NOT shared OR shared_with_feeds)`
+	}
 	n, err := q.Exec(ctx, `UPDATE workspace_exposures SET fluid_feeds = ? WHERE tenant_id = ? AND id = ? AND `+exposureLive+` AND `+cond, args...)
 	if err != nil {
 		return false, fmt.Errorf("workspace exposure set feeds: %w", err)
+	}
+	if n == 0 && to != nil {
+		var shared, withFeeds bool
+		err := q.QueryRow(ctx, `SELECT shared, shared_with_feeds FROM workspace_exposures WHERE tenant_id = ? AND id = ? AND `+exposureLive,
+			tenantID, id).Scan(&shared, &withFeeds)
+		if err == nil && shared && !withFeeds {
+			return false, &store.ErrFeedsShared{ID: id}
+		}
 	}
 	return n > 0, nil
 }

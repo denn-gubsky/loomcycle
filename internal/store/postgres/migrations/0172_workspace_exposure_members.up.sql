@@ -27,3 +27,10 @@ CREATE TABLE IF NOT EXISTS workspace_exposure_members (
 CREATE INDEX IF NOT EXISTS workspace_exposure_members_by_member ON workspace_exposure_members (tenant_id, kind, member_id);
 
 ALTER TABLE workspace_exposures ADD COLUMN IF NOT EXISTS viewer_lease_expires_at TIMESTAMPTZ;
+
+-- shared marks a surface with members, shared_with_feeds a share that opted
+-- in to showing the surface's feeds to them (D11). A member write and a
+-- feeds write each check the other's side on this row, in their own
+-- statement, so neither can slip past the other.
+ALTER TABLE workspace_exposures ADD COLUMN IF NOT EXISTS shared BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE workspace_exposures ADD COLUMN IF NOT EXISTS shared_with_feeds BOOLEAN NOT NULL DEFAULT FALSE;

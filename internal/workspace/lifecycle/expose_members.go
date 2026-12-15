@@ -233,7 +233,10 @@ func (m *Manager) ShareSurface(ctx context.Context, tenantID, id string, by Memb
 	if err != nil {
 		return nil, err
 	}
-	if e.FluidFeeds != nil && *e.FluidFeeds != "" && *e.FluidFeeds != "{}" && *e.FluidFeeds != "[]" && !(withFeeds && m.sharing.lim.AllowWithFeeds) {
+	// The share's opt-in counts only where the operator allows it (D11).
+	// The store checks it again in the write, against feeds declared since.
+	withFeeds = withFeeds && m.sharing.lim.AllowWithFeeds
+	if e.FluidFeeds != nil && !withFeeds {
 		return nil, ErrFeedsShared
 	}
 	now := m.now().UTC()
@@ -265,14 +268,17 @@ func (m *Manager) ShareSurface(ctx context.Context, tenantID, id string, by Memb
 	if len(rows) == 0 && !replace {
 		return out, nil
 	}
-	err = m.store.WorkspaceExposureMemberPut(ctx, tenantID, id, rows, replace, m.sharing.lim.MaxMembers)
+	err = m.store.WorkspaceExposureMemberPut(ctx, tenantID, id, rows, replace, m.sharing.lim.MaxMembers, withFeeds)
 	var nf *store.ErrNotFound
 	var lim *store.ErrExposureMemberLimit
+	var fs *store.ErrFeedsShared
 	switch {
 	case errors.As(err, &nf):
 		return nil, ErrExposureNotFound
 	case errors.As(err, &lim):
 		return nil, ErrMemberLimit
+	case errors.As(err, &fs):
+		return nil, ErrFeedsShared
 	case err != nil:
 		return nil, err
 	}
@@ -408,6 +414,13 @@ func (m *Manager) SurfaceShared(ctx context.Context, e store.WorkspaceExposure) 
 // closed).
 func (m *Manager) memberRole(ctx context.Context, e store.WorkspaceExposure, subject string) (string, error) {
 	if !m.sharingOn() || e.FluidTree == nil || subject == "" {
+		return "", nil
+	}
+	// A surface showing its owner's feeds admits a member only where the
+	// operator allows it and the share opted in (D11). The writes keep the
+	// two apart already; this holds even against a row they missed, and
+	// against an operator who turned allow_with_feeds off since.
+	if e.FluidFeeds != nil && !(m.sharing.lim.AllowWithFeeds && e.SharedWithFeeds) {
 		return "", nil
 	}
 	all, err := m.store.WorkspaceExposureMemberList(ctx, e.TenantID, e.ID)

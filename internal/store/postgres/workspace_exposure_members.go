@@ -18,12 +18,11 @@ func (s *Store) WorkspaceExposureMemberList(ctx context.Context, tenantID, expos
 	return sqlshared.WorkspaceExposureMemberList(ctx, s.shared(), tenantID, exposureID)
 }
 
-// WorkspaceExposureMemberPut counts after its writes, in the transaction:
-// two puts racing on one surface under read-committed may each see only
-// its own rows and both pass max. The bound is a resource limit, and one
-// over it for a moment is harmless, as an exposure's own count is.
-func (s *Store) WorkspaceExposureMemberPut(ctx context.Context, tenantID, exposureID string, rows []store.WorkspaceExposureMember, replace bool, max int) error {
-	return sqlshared.WorkspaceExposureMemberPutWith(ctx, tenantID, exposureID, rows, replace, max, s.memberTx(ctx))
+// WorkspaceExposureMemberPut takes the exposure's row first (its shared
+// mark), so two puts on one surface run one after the other and each
+// counts the other's rows.
+func (s *Store) WorkspaceExposureMemberPut(ctx context.Context, tenantID, exposureID string, rows []store.WorkspaceExposureMember, replace bool, max int, withFeeds bool) error {
+	return sqlshared.WorkspaceExposureMemberPutWith(ctx, tenantID, exposureID, rows, replace, max, withFeeds, s.memberTx(ctx))
 }
 
 func (s *Store) WorkspaceExposureMemberDelete(ctx context.Context, tenantID, exposureID string, keys []store.WorkspaceExposureMemberKey) ([]store.WorkspaceExposureMember, error) {

@@ -436,6 +436,11 @@ func columnsSection2() schemaPlan {
 		// A shared surface's viewers' lease (RFC IH D14); NULL, none, for
 		// every row before. Mirrors postgres 0172.
 		`ALTER TABLE workspace_exposures ADD COLUMN viewer_lease_expires_at INTEGER`,
+		// Whether a surface has members, and whether its share opted in to
+		// its feeds (RFC IH D11); 0 for every row before. Mirrors postgres
+		// 0172.
+		`ALTER TABLE workspace_exposures ADD COLUMN shared INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE workspace_exposures ADD COLUMN shared_with_feeds INTEGER NOT NULL DEFAULT 0`,
 		// Whether an app sign-in was made by a confidential client (RFC ID
 		// part C), so a client later turned public cannot refresh it with
 		// no secret. 0 for every row before. Mirrors postgres 0168.
