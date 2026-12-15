@@ -441,6 +441,7 @@ type subRunPrompt struct {
 	promptProv runPromptProvenance
 	tools      []tools.Tool
 	aclRemoved []string
+	mcpFailed  []tools.MCPDiscoveryFailure
 	coreBlocks []config.CoreBlock
 	segs       []loop.PromptSegment
 }
@@ -466,7 +467,8 @@ func (s *Server) buildSubRunPrompt(ctx context.Context, def config.AgentDef, nam
 	// Resolved BEFORE applyMemoryInjection because a {{tool:...}} placeholder
 	// renders this list. Safe to hoist: applyMemoryInjection rewrites only
 	// SystemPrompt, so def.Tools is the same value it was below.
-	subTools := filterTools(s.candidateTools(ctx, tenantFromCtx(ctx), def.Tools), def.Tools, nil)
+	candidates, mcpFailed := s.candidateTools(ctx, tenantFromCtx(ctx), def.Tools)
+	subTools := filterTools(candidates, def.Tools, nil)
 	subTools = s.grantRecallTool(subTools, def.Context) // RFC CT: recall-enabled sub-agent gets Recall
 	// After the Recall grant, as a top-level run and a resume narrow: an
 	// auto-granted tool is still one the caller's rules must allow.
@@ -491,7 +493,7 @@ func (s *Server) buildSubRunPrompt(ctx context.Context, def config.AgentDef, nam
 	// text is composed: they are data, so no placeholder in them is expanded,
 	// and they sit after the prompt and whatever a start hook added to it.
 	segs := withUntrustedBlocks(composeSubRunSegments(def.SystemPrompt, systemExtra, prompt), tools.SpawnUntrusted(ctx))
-	return subRunPrompt{def: def, promptProv: promptProv, tools: subTools, aclRemoved: subACLRemoved, coreBlocks: coreBlocks, segs: segs}
+	return subRunPrompt{def: def, promptProv: promptProv, tools: subTools, aclRemoved: subACLRemoved, mcpFailed: mcpFailed, coreBlocks: coreBlocks, segs: segs}
 }
 
 // narrowSubRunHosts narrows the child's tools to the host list it inherited and

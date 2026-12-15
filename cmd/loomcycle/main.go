@@ -1269,6 +1269,7 @@ func (v mcpLookupView) Get(tenantID, name string) (lookup.MCPServerSpec, bool) {
 		DefID:            s.DefID, Version: s.Version,
 		BinaryResults:         s.BinaryResults,
 		BinaryResultsMinBytes: s.BinaryResultsMinBytes,
+		Discovery:             s.Discovery,
 	}, true
 }
 
@@ -1389,6 +1390,31 @@ func mcpResultPolicy(cfg *config.Config, mcpDynView mcpLookupView) func(tenant, 
 	}
 }
 
+// mcpDiscoveryShares reports a server whose tools are listed on the connection
+// its calls use, resolved as mcpPoolBuild resolves it: a stdio child, or an
+// HTTP server none of whose headers names a credential, so every request it
+// gets carries the same identity.
+func mcpDiscoveryShares(cfg *config.Config, mcpDynView mcpLookupView) func(tenant, name string) bool {
+	return func(tenant, name string) bool {
+		if srv, ok := cfg.MCPServers[name]; ok && srv.Transport == "stdio" {
+			return true
+		}
+		spec, ok := lookup.MCPServer(cfg, mcpDynView, tenant, name)
+		if !ok {
+			return false
+		}
+		if spec.Transport == "stdio" {
+			return true
+		}
+		for _, v := range spec.Headers {
+			if mcphttp.NamesCredential(config.ExpandEnv(v)) {
+				return false
+			}
+		}
+		return true
+	}
+}
+
 // mcpPoolBuild returns the MCP pool's build callback: it resolves a server
 // NAME for a tenant (static stdio first, then lookup.MCPServer's tenant-dynamic
 // → static yaml → shared-dynamic order) and builds its client. credSubstitute
@@ -1480,6 +1506,7 @@ func mcpPoolBuild(cfg *config.Config, mcpDynView mcpLookupView,
 				// The run's trace context reaches the operator's own servers
 				// only, never a URL a tenant registered.
 				PropagateTraceContext: trusted,
+				AnonymousDiscovery:    spec.Discovery == config.MCPDiscoveryAnonymous,
 				MaxResponseBytes:      cfg.Env.MCPMaxFrameBytes,
 				PrivateHostAllowlist:  cfg.Env.HTTPPrivateHostAllowlist,
 				// RFC AR — resolve $cred:<name> header tokens per-request from

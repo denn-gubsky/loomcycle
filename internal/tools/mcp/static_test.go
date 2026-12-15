@@ -32,7 +32,7 @@ func staticServers(names ...string) map[string]config.MCPServer {
 func TestStaticToolsForRun_RecoversSkippedReferenced(t *testing.T) {
 	pool := newPoolWithFake(t, "ok") // exposes one tool: web_search
 
-	out := mcp.StaticToolsForRun(context.Background(), pool,
+	out, _ := mcp.StaticToolsForRun(context.Background(), pool,
 		staticServers("search"), map[string]bool{"search": true}, // skipped at boot
 		"", map[string]bool{"search": true}, // referenced by the run
 		5*time.Second, nil)
@@ -55,7 +55,7 @@ func TestStaticToolsForRun_IgnoresBootRegistered(t *testing.T) {
 	}, nil, nil)
 	t.Cleanup(pool.Close)
 
-	out := mcp.StaticToolsForRun(context.Background(), pool,
+	out, _ := mcp.StaticToolsForRun(context.Background(), pool,
 		staticServers("search"), map[string]bool{}, // empty skipped set
 		"", map[string]bool{"search": true}, time.Second, nil)
 	if len(out) != 0 || dialed {
@@ -73,7 +73,7 @@ func TestStaticToolsForRun_SkipsUnreferenced(t *testing.T) {
 	}, nil, nil)
 	t.Cleanup(pool.Close)
 
-	out := mcp.StaticToolsForRun(context.Background(), pool,
+	out, _ := mcp.StaticToolsForRun(context.Background(), pool,
 		staticServers("search"), map[string]bool{"search": true},
 		"", map[string]bool{}, time.Second, nil) // not referenced by the run
 	if len(out) != 0 || dialed {
@@ -102,9 +102,10 @@ func TestStaticToolsForRun_CacheFastPath(t *testing.T) {
 	t.Cleanup(pool.Close)
 
 	probe := func() []tools.Tool {
-		return mcp.StaticToolsForRun(context.Background(), pool,
+		out, _ := mcp.StaticToolsForRun(context.Background(), pool,
 			staticServers("search"), map[string]bool{"search": true},
 			"", map[string]bool{"search": true}, 5*time.Second, nil)
+		return out
 	}
 	if out := probe(); len(out) != 1 {
 		t.Fatalf("first run: want 1 tool, got %d", len(out))
@@ -150,7 +151,7 @@ func TestStaticToolsForRun_HandshakeFailsGracefully(t *testing.T) {
 	}, nil, nil)
 	t.Cleanup(pool.Close)
 
-	out := mcp.StaticToolsForRun(context.Background(), pool,
+	out, _ := mcp.StaticToolsForRun(context.Background(), pool,
 		staticServers("down"), map[string]bool{"down": true},
 		"", map[string]bool{"down": true}, time.Second, nil)
 	if len(out) != 0 {
@@ -166,7 +167,7 @@ func TestStaticToolsForRun_AppliesOperatorFilter(t *testing.T) {
 	servers := map[string]config.MCPServer{
 		"search": {Transport: "stdio", Tools: []string{"not_web_search"}}, // excludes web_search
 	}
-	out := mcp.StaticToolsForRun(context.Background(), pool,
+	out, _ := mcp.StaticToolsForRun(context.Background(), pool,
 		servers, map[string]bool{"search": true},
 		"", map[string]bool{"search": true}, 5*time.Second, nil)
 	if len(out) != 0 {
@@ -177,7 +178,7 @@ func TestStaticToolsForRun_AppliesOperatorFilter(t *testing.T) {
 // TestStaticToolsForRun_NoSkipsIsNoop — the common case (nothing skipped at boot)
 // short-circuits: no work, no allocation, nil result.
 func TestStaticToolsForRun_NoSkipsIsNoop(t *testing.T) {
-	if out := mcp.StaticToolsForRun(context.Background(), nil, nil, nil, "", nil, time.Second, nil); out != nil {
+	if out, _ := mcp.StaticToolsForRun(context.Background(), nil, nil, nil, "", nil, time.Second, nil); out != nil {
 		t.Errorf("empty skipped set + nil pool must be a no-op; got %v", out)
 	}
 }

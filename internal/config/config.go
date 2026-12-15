@@ -4380,6 +4380,29 @@ type MCPServer struct {
 	// server that returns small files as base64 lowers it. Meaningful only
 	// with BinaryResults capture. See ValidateBinaryResultsMinBytes.
 	BinaryResultsMinBytes int `yaml:"binary_results_min_bytes"`
+	// Discovery is whose credential lists the server's tools (initialize and
+	// tools/list, at boot and at run start): "tenant" (the default, also "")
+	// the tenant's stored one, "anonymous" none — no header that names a
+	// credential is sent. A tool call always uses the run's own. No effect on
+	// a stdio server, which has no headers. See ValidateMCPDiscovery.
+	Discovery string `yaml:"discovery"`
+}
+
+// The values of an MCP server's discovery.
+const (
+	MCPDiscoveryTenant    = "tenant"
+	MCPDiscoveryAnonymous = "anonymous"
+)
+
+// ValidateMCPDiscovery refuses a discovery value that is neither tenant nor
+// anonymous. "" is tenant. Shared by the yaml loader and the MCPServerDef
+// substrate.
+func ValidateMCPDiscovery(v string) error {
+	switch v {
+	case "", MCPDiscoveryTenant, MCPDiscoveryAnonymous:
+		return nil
+	}
+	return fmt.Errorf("discovery %q is not one of %q, %q", v, MCPDiscoveryTenant, MCPDiscoveryAnonymous)
 }
 
 // The values of an MCP server's binary_results.

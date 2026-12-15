@@ -49,13 +49,24 @@ type Pool struct {
 	// nil renders every server's text as it came. Set at boot with
 	// SetResultPolicy, read under mu.
 	resultPolicy func(tenant, name string) ResultPolicy
+	// discoveryShares reports a server whose discovery may use the
+	// connection tool calls use (SetDiscoveryShares); nil is none.
+	discoveryShares func(tenant, name string) bool
 }
 
 // poolKey is the RFC N composite cache key: a server name within a
 // tenant. The shared/legacy tenant is the "" tenant key.
+//
+// discovery is the server's second connection, made to list its tools. An MCP
+// server may bind the identity that opened a session to every request on it,
+// and a discovery's identity (the tenant's credential, or none) is not a tool
+// call's, so a call never runs on a session discovery opened, nor discovery on
+// one a run opened — which also keeps one person's tool list out of what the
+// tenant is shown.
 type poolKey struct {
-	tenant string
-	name   string
+	tenant    string
+	name      string
+	discovery bool
 }
 
 // entry is one server slot. Once created it lives in p.servers until Pool.Close
@@ -97,6 +108,30 @@ func (p *Pool) SetResultPolicy(fn func(tenant, name string) ResultPolicy) {
 	p.mu.Unlock()
 }
 
+// SetDiscoveryShares installs which servers discover on the connection tool
+// calls use: those that cannot tell one caller from another (a stdio child, or
+// an HTTP server whose headers name no credential), where a second connection
+// would only cost another handshake or process. Without it every server gets
+// two. Call it at boot, before the pool serves calls.
+func (p *Pool) SetDiscoveryShares(fn func(tenant, name string) bool) {
+	p.mu.Lock()
+	p.discoveryShares = fn
+	p.mu.Unlock()
+}
+
+// keyFor is the connection a request on ctx uses.
+func (p *Pool) keyFor(ctx context.Context, name string) poolKey {
+	key := poolKey{tenant: p.tenantFor(ctx), name: name}
+	if !tools.IsMCPDiscovery(ctx) {
+		return key
+	}
+	p.mu.Lock()
+	shares := p.discoveryShares
+	p.mu.Unlock()
+	key.discovery = shares == nil || !shares(key.tenant, name)
+	return key
+}
+
 // policyFor is the result policy for a server in the run ctx's tenant.
 func (p *Pool) policyFor(ctx context.Context, name string) ResultPolicy {
 	p.mu.Lock()
@@ -124,8 +159,11 @@ func (p *Pool) tenantFor(ctx context.Context) string {
 // If a cached entry's Caller is no longer Healthy (e.g. the stdio child
 // crashed), Get evicts it and re-initialises a fresh entry inline. The
 // caller never sees a "permanently dead" slot.
+//
+// A discovery (tools.WithMCPDiscovery) gets a connection of its own; see
+// poolKey.
 func (p *Pool) Get(ctx context.Context, name string) (Caller, []ToolDescriptor, error) {
-	key := poolKey{p.tenantFor(ctx), name}
+	key := p.keyFor(ctx, name)
 	// Phase 1 (fast path): check the map under the lock. If the entry
 	// exists, ready, and healthy, return immediately. If it exists but is
 	// still initialising, wait on its ready channel without holding p.mu.
@@ -146,6 +184,10 @@ func (p *Pool) Get(ctx context.Context, name string) (Caller, []ToolDescriptor, 
 				p.teardown(e.caller)
 			}
 			delete(p.servers, key)
+			// A replaced connection is when a list fetched at run start is
+			// refreshed: the server may have restarted with other tools. A
+			// call's dead session retires the discovery's list too.
+			p.dropDiscoveryLocked(key)
 			exists = false
 		default:
 			// Still initialising — fall through to wait.
@@ -198,12 +240,33 @@ func (p *Pool) Get(ctx context.Context, name string) (Caller, []ToolDescriptor, 
 	return caller, descs, nil
 }
 
+// dropDiscoveryLocked forgets the discovery connection beside call, unless it
+// is still being made. p.mu is held.
+func (p *Pool) dropDiscoveryLocked(call poolKey) {
+	if call.discovery {
+		return
+	}
+	key := poolKey{tenant: call.tenant, name: call.name, discovery: true}
+	e, ok := p.servers[key]
+	if !ok {
+		return
+	}
+	select {
+	case <-e.ready:
+		delete(p.servers, key)
+		if e.err == nil && e.caller != nil && p.teardown != nil {
+			p.teardown(e.caller)
+		}
+	default:
+	}
+}
+
 // initEntry runs build → Initialize → ListTools without any pool locks held.
 // On failure the caller (Get) removes the half-built entry from the map.
 func (p *Pool) initEntry(ctx context.Context, tenant, name string) (Caller, []ToolDescriptor, error) {
 	caller, err := p.build(tenant, name)
 	if err != nil {
-		return nil, nil, fmt.Errorf("mcp pool: build %q: %w", name, err)
+		return nil, nil, connectError{fmt.Errorf("mcp pool: build %q: %w", name, err)}
 	}
 	if caller == nil {
 		return nil, nil, fmt.Errorf("mcp pool: build %q returned nil caller without error", name)
@@ -300,10 +363,15 @@ func (p *Pool) GetWithRetry(ctx context.Context, name string, logger *slog.Logge
 // Read-only — never triggers handshake or eviction. Used by the
 // Library introspection endpoint to enumerate static MCP servers'
 // tool lists without forcing wire round-trips. RFC N: keyed by
-// (tenant, name); pass "" for static yaml servers (the shared tenant).
+// (tenant, name); pass "" for static yaml servers (the shared tenant). The
+// discovery's list is returned when there is one, else the one a call's
+// connection fetched.
 func (p *Pool) PeekTools(tenant, name string) []ToolDescriptor {
 	p.mu.Lock()
-	e, ok := p.servers[poolKey{tenant, name}]
+	e, ok := p.servers[poolKey{tenant: tenant, name: name, discovery: true}]
+	if !ok {
+		e, ok = p.servers[poolKey{tenant: tenant, name: name}]
+	}
 	p.mu.Unlock()
 	if !ok {
 		return nil
@@ -363,10 +431,16 @@ func (p *Pool) Close() {
 // substrate tool passes the def's own tenant (derived from RunIdentity)
 // so eviction stays tenant-correct.
 //
+// Both of the server's connections go, the discovery's too.
+//
 // Returns true if an entry was evicted (existed in the map).
 func (p *Pool) Evict(tenant, name string) bool {
+	discovery := p.evict(poolKey{tenant: tenant, name: name, discovery: true})
+	return p.evict(poolKey{tenant: tenant, name: name}) || discovery
+}
+
+func (p *Pool) evict(key poolKey) bool {
 	p.mu.Lock()
-	key := poolKey{tenant, name}
 	e, exists := p.servers[key]
 	if exists {
 		delete(p.servers, key)

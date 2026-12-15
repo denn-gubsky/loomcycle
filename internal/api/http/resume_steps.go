@@ -63,6 +63,7 @@ type resumeAttempt struct {
 
 	allowedTools    []tools.Tool
 	aclRemovedTools []string
+	mcpFailed       []tools.MCPDiscoveryFailure
 	dispatcher      *tools.Dispatcher
 	promptProv      runPromptProvenance
 	coreBlocks      []config.CoreBlock
@@ -332,7 +333,7 @@ func (r *resumeAttempt) buildToolset() {
 	s.runPhase("resume.tools")
 	hostPolicy := runCfg.hostPolicy()
 	callerAuthoritative := s.cfg().Env.HTTPCallerAuthoritative
-	allowedTools, aclRemovedTools := s.runToolset(ctx, ctx, run.TenantID, agentDef, runCfg.callerTools(), runCfg.Context, acl, func(in []tools.Tool) []tools.Tool {
+	allowedTools, aclRemovedTools, mcpFailed := s.runToolset(ctx, ctx, run.TenantID, agentDef, runCfg.callerTools(), runCfg.Context, acl, func(in []tools.Tool) []tools.Tool {
 		if !hostPolicy.HasList && !callerAuthoritative {
 			return in
 		}
@@ -343,7 +344,7 @@ func (r *resumeAttempt) buildToolset() {
 	// The modes the run held live: a sub-run's include its parent's read
 	// modes from the spawn record (resumedToolModes), as its policy does.
 	dispatcher := s.newDispatcher(allowedTools, resumedToolModes(run, runCfg.Spawn, agentDef))
-	r.allowedTools, r.aclRemovedTools, r.dispatcher = allowedTools, aclRemovedTools, dispatcher
+	r.allowedTools, r.aclRemovedTools, r.mcpFailed, r.dispatcher = allowedTools, aclRemovedTools, mcpFailed, dispatcher
 }
 
 // buildPrompt re-derives the system prompt and the memory injection.
@@ -739,7 +740,7 @@ func (r *resumeAttempt) recordingEmit() {
 	closeSteer = s.sessionRuns.finishingWhenClosed(run.SessionID, run.ID, closeSteer)
 	// What its start said once about a tool it holds and cannot use, said
 	// again: the ACL is compiled anew and may withhold other tools now.
-	emitRunStartWarnings(agentDef, aclRemovedTools, allowedTools, runCfg.Interruption, emit)
+	emitRunStartWarnings(agentDef, aclRemovedTools, r.mcpFailed, allowedTools, runCfg.Interruption, emit)
 	r.rc, r.emit = rc, emit
 	r.steerQ, r.onSteer, r.closeSteer, r.deregSteer = steerQ, onSteer, closeSteer, deregSteer
 }

@@ -19,11 +19,10 @@ import (
 // would dial the wrong (shared) server. Preserves any other identity fields
 // already present.
 //
-// It also marks the handshake as discovery. The stamped identity holds no
-// credential, and for a tenant other than "" it made the HTTP client refuse a
-// header naming the per-run bearer — so a server that came up after loomcycle
-// was never advertised again under a named tenant. Discovery goes without it,
-// as the boot handshake does; the tool call itself still needs it.
+// It also marks the handshake as discovery: a stored credential resolves at
+// tenant scope only, whether ctx is a new run's or a sub-agent's parent's, and
+// one that does not resolve is left out rather than refused, as at boot. The
+// tool call itself still needs it, as the run.
 //
 // A run being created hands its own credentials over
 // (tools.WithMCPDiscoveryCredentials): a top-level run discovers before its
@@ -85,8 +84,9 @@ type ActiveDefReader interface {
 //
 // Best-effort throughout: a store miss, an unmarshal error, or a failed
 // handshake drops that one server and continues; the run still gets every other
-// server's tools. logger may be nil (silent); pass slog.Default() for
-// production.
+// server's tools. A failed handshake is also returned, for the run to report;
+// the error itself goes to logger only. logger may be nil (silent); pass
+// slog.Default() for production.
 func DynamicToolsForRun(
 	ctx context.Context,
 	pool *Pool,
@@ -96,14 +96,15 @@ func DynamicToolsForRun(
 	wantServers map[string]bool,
 	handshakeTimeout time.Duration,
 	logger *slog.Logger,
-) []tools.Tool {
+) ([]tools.Tool, []tools.MCPDiscoveryFailure) {
 	if pool == nil || reg == nil || reader == nil {
-		return nil
+		return nil, nil
 	}
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
 	var out []tools.Tool
+	var failed []tools.MCPDiscoveryFailure
 	for _, name := range reg.NamesForTenant(tenant) {
 		// Resolve the active def with the same precedence as lookup.MCPServer:
 		// the run's tenant first, then the shared "" base.
@@ -138,7 +139,8 @@ func DynamicToolsForRun(
 		cancel()
 		if err != nil {
 			logger.Warn("mcp: run-start discovery failed — agent references it but no tools advertised this run (lazy first-call fallback still applies)",
-				"server", name, "tenant", tenant, "err", err)
+				"server", name, "tenant", tenant, "reason", DiscoveryReason(err), "err", err)
+			failed = append(failed, discoveryFailure(name, err, def.Discovery == config.MCPDiscoveryAnonymous, true))
 			continue
 		}
 		for _, d := range descs {
@@ -147,7 +149,7 @@ func DynamicToolsForRun(
 		logger.Info("mcp: run-start discovery advertised tools (F33: referenced server had no cached tools)",
 			"server", name, "tenant", tenant, "tools", len(descs))
 	}
-	return out
+	return out, failed
 }
 
 // StaticToolsForRun recovers the tools of STATIC (yaml `mcp_servers:`) servers that
@@ -172,11 +174,11 @@ func DynamicToolsForRun(
 //
 // Per skipped server THIS run references (wantServers, from the agent's declared
 // tools):
-//   - cached tools/list in the pool (a prior run already re-probed) → advertise
-//     from cache, no handshake — the fast path once the peer is up.
-//   - else → one bounded handshake under the run's tenant; on success advertise +
-//     leave the entry warm; on failure drop it and continue (the lazy resolver
-//     still backstops the actual call).
+//   - one bounded discovery handshake under the run's tenant, which the pool
+//     answers from its discovery connection when a prior run already re-probed.
+//     On success advertise + leave the entry warm; on failure drop it, return it
+//     for the run to report, and continue (the lazy resolver still backstops the
+//     actual call).
 //
 // A server the run does NOT reference is never handshaked, so a single down peer
 // can't slow every run. The operator's per-server tools filter (srv.Tools) is
@@ -191,14 +193,15 @@ func StaticToolsForRun(
 	wantServers map[string]bool,
 	handshakeTimeout time.Duration,
 	logger *slog.Logger,
-) []tools.Tool {
+) ([]tools.Tool, []tools.MCPDiscoveryFailure) {
 	if pool == nil || len(skipped) == 0 {
-		return nil
+		return nil, nil
 	}
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
 	var out []tools.Tool
+	var failed []tools.MCPDiscoveryFailure
 	for name := range skipped {
 		// Only pay for a server this run actually uses (mirror the F33 gate).
 		if !wantServers[sanitiseServerName(name)] {
@@ -208,22 +211,16 @@ func StaticToolsForRun(
 		if !ok {
 			continue // config no longer declares it (defensive)
 		}
-		// Fast path: a prior run already re-probed this peer → advertise from the
-		// pool's cache without a wire round-trip.
-		if cached := pool.PeekTools(tenant, name); len(cached) > 0 {
-			for _, d := range ApplyToolsFilter(cached, srv.Tools) {
-				out = append(out, NewStaticTool(pool, name, d))
-			}
-			continue
-		}
-		// Empty cache → one bounded handshake under the run's tenant (so pool.Get
-		// dials the tenant's spec, mirroring DynamicToolsForRun).
+		// Under the run's tenant, so pool.Get dials the tenant's spec, mirroring
+		// DynamicToolsForRun. Not pool.PeekTools first: it may hold the list of a
+		// run's own connection, which is that person's, not the tenant's.
 		hsCtx, cancel := context.WithTimeout(discoveryCtx(ctx, tenant), handshakeTimeout)
 		_, descs, err := pool.Get(hsCtx, name)
 		cancel()
 		if err != nil {
 			logger.Warn("mcp: run-start re-probe failed (skipped at boot) — lazy first-call fallback still applies",
-				"server", name, "tenant", tenant, "err", err)
+				"server", name, "tenant", tenant, "reason", DiscoveryReason(err), "err", err)
+			failed = append(failed, discoveryFailure(name, err, srv.Discovery == config.MCPDiscoveryAnonymous, false))
 			continue
 		}
 		for _, d := range ApplyToolsFilter(descs, srv.Tools) {
@@ -232,5 +229,5 @@ func StaticToolsForRun(
 		logger.Info("mcp: run-start re-probe advertised tools (recovered a server skipped at boot)",
 			"server", name, "tenant", tenant, "tools", len(descs))
 	}
-	return out
+	return out, failed
 }

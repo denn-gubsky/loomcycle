@@ -18,6 +18,7 @@ import (
 	"math"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -527,7 +528,8 @@ type Server struct {
 	// F33: wantServers is the set of dynamic MCP servers the run references
 	// (from its tools). The enumerator advertises cached tools for all
 	// servers, but only handshakes a referenced server whose cache is empty.
-	dynamicTools func(ctx context.Context, tenantID string, wantServers map[string]bool) []tools.Tool
+	// It returns the servers whose handshake failed beside the tools (RFC IJ).
+	dynamicTools DynamicToolEnumerator
 
 	// systemPublisher backs the v0.8.6 POST /v1/_channels/_system/...
 	// admin endpoint. Nil = endpoint refuses every request with a
@@ -1058,6 +1060,10 @@ func (s *Server) SetMCPRegistryRefresh(fn func(ctx context.Context) (int, error)
 	s.mcpRegistryRefresh = fn
 }
 
+// DynamicToolEnumerator lists a tenant's post-boot tools for a run that names
+// wantServers, and the MCP servers of those whose tools it could not list.
+type DynamicToolEnumerator func(ctx context.Context, tenantID string, wantServers map[string]bool) ([]tools.Tool, []tools.MCPDiscoveryFailure)
+
 // SetDynamicToolEnumerator installs the optional post-boot tool advertiser.
 // fn returns the substrate-registered tools (dynamic MCP + A2A) currently
 // available for the passed tenant; the run-creation path folds them into the
@@ -1073,7 +1079,7 @@ func (s *Server) SetMCPRegistryRefresh(fn func(ctx context.Context) (int, error)
 // CACHED tools regardless, but only HANDSHAKES a referenced server whose cache
 // is empty, so a dynamic-MCP-only agent sees its tools at run start (not just on
 // a first call that, with nothing advertised, the model never makes).
-func (s *Server) SetDynamicToolEnumerator(fn func(ctx context.Context, tenantID string, wantServers map[string]bool) []tools.Tool) {
+func (s *Server) SetDynamicToolEnumerator(fn DynamicToolEnumerator) {
 	s.dynamicTools = fn
 }
 
@@ -1091,11 +1097,13 @@ func (s *Server) SetDynamicToolEnumerator(fn func(ctx context.Context, tenantID 
 // F33: agentAllowed is the agent's declared tools. We derive the set of
 // dynamic MCP servers it references (referencedDynamicMCPServers) and hand it to
 // the enumerator so a referenced server with no cached tools is handshaked and
-// advertised at run start.
-func (s *Server) candidateTools(ctx context.Context, tenantID string, agentAllowed []string) []tools.Tool {
+// advertised at run start. A referenced server whose handshake failed is
+// returned for the run to report (emitMCPDiscoveryFailures).
+func (s *Server) candidateTools(ctx context.Context, tenantID string, agentAllowed []string) ([]tools.Tool, []tools.MCPDiscoveryFailure) {
 	var dyn []tools.Tool
+	var failed []tools.MCPDiscoveryFailure
 	if s.dynamicTools != nil {
-		dyn = s.dynamicTools(ctx, tenantID, referencedDynamicMCPServers(agentAllowed))
+		dyn, failed = s.dynamicTools(ctx, tenantID, referencedDynamicMCPServers(agentAllowed))
 	}
 	// RFC BC: advertise the connected principal's client-tools so the model sees
 	// them (filterTools then narrows to the agent's `client:*` grant). Delegating
@@ -1103,12 +1111,28 @@ func (s *Server) candidateTools(ctx context.Context, tenantID string, agentAllow
 	// to the live WebSocket. Empty when nothing is connected.
 	ct := clienttools.Candidates(s.clientTools, s.clientToolKey(ctx, tenantID), clientToolTimeout)
 	if len(dyn) == 0 && len(ct) == 0 {
-		return s.tools
+		return s.tools, unlistedServers(failed, nil)
 	}
 	out := make([]tools.Tool, 0, len(s.tools)+len(dyn)+len(ct))
 	out = append(out, s.tools...)
 	out = append(out, dyn...)
 	out = append(out, ct...)
+	return out, unlistedServers(failed, dyn)
+}
+
+// unlistedServers drops a failure whose server's tools are in listed all the
+// same: a tenant's own server that shadows a yaml one is looked at once under
+// each, and either look that lists it is enough. One server is reported once.
+func unlistedServers(failed []tools.MCPDiscoveryFailure, listed []tools.Tool) []tools.MCPDiscoveryFailure {
+	var out []tools.MCPDiscoveryFailure
+	for _, f := range failed {
+		prefix := strings.TrimSuffix(f.Tool, "*")
+		if slices.ContainsFunc(listed, func(t tools.Tool) bool { return strings.HasPrefix(t.Name(), prefix) }) ||
+			slices.ContainsFunc(out, func(o tools.MCPDiscoveryFailure) bool { return o.Tool == f.Tool }) {
+			continue
+		}
+		out = append(out, f)
+	}
 	return out
 }
 
@@ -7510,6 +7534,7 @@ func (s *Server) prepareSubRunValues(ctx context.Context, name string, src nameS
 	// event stream. The parent observes only the wrapping
 	// tool_call/tool_result on its own stream.
 	subEmit := s.makeRecordingEmit(ctx, subRunID, subRID, subSessionID, subMeta, fwd)
+	emitMCPDiscoveryFailures(sp.mcpFailed, subEmit)
 
 	// Sub-run gets ITS OWN agent tools attached to ctx — the parent's
 	// tool list does not leak to the child (and vice versa). This

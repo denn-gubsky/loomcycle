@@ -460,16 +460,17 @@ func (b *boot) wireServerCatalog() {
 	// would advertise the wrong tenant's MCP tools. The tenant remains
 	// authoritative (the server derived it from the principal / session /
 	// parent RunIdentity), never from the wire.
-	srv.SetDynamicToolEnumerator(func(ctx context.Context, tenant string, wantServers map[string]bool) []tools.Tool {
+	srv.SetDynamicToolEnumerator(func(ctx context.Context, tenant string, wantServers map[string]bool) ([]tools.Tool, []tools.MCPDiscoveryFailure) {
 		// F33: dynamic MCP enumeration (cached tools for every server; a
 		// bounded run-start handshake for a REFERENCED server whose cache is
 		// empty) lives in the testable mcp.DynamicToolsForRun helper.
-		out := mcp.DynamicToolsForRun(ctx, mcpPool, dynamicMCPRegistry, mcpActiveDefReader{storeIface}, tenant, wantServers, runStartMCPDiscoveryTimeout, slog.Default())
+		out, failed := mcp.DynamicToolsForRun(ctx, mcpPool, dynamicMCPRegistry, mcpActiveDefReader{storeIface}, tenant, wantServers, runStartMCPDiscoveryTimeout, slog.Default())
 		// Recover STATIC (yaml) MCP servers skipped at boot without a restart —
 		// the static sibling of the F33 dynamic re-probe above. Scoped to the
 		// servers this run references (wantServers) and to those that actually
 		// failed boot (skippedStaticMCP), so a healthy server is never re-dialed.
-		out = append(out, mcp.StaticToolsForRun(ctx, mcpPool, cfg.MCPServers, skippedStaticMCP, tenant, wantServers, runStartMCPDiscoveryTimeout, slog.Default())...)
+		static, staticFailed := mcp.StaticToolsForRun(ctx, mcpPool, cfg.MCPServers, skippedStaticMCP, tenant, wantServers, runStartMCPDiscoveryTimeout, slog.Default())
+		out, failed = append(out, static...), append(failed, staticFailed...)
 		if cfg.Env.A2AServerEnabled {
 			resolve := func(ctx context.Context, name string) (config.A2AAgent, bool) {
 				// RFC N: the enumerator's `tenant` is authoritative (server
@@ -479,7 +480,7 @@ func (b *boot) wireServerCatalog() {
 			}
 			out = append(out, toolsa2a.RegisterTools(ctx, cfg, storeIface, resolve, nil, slog.Default(), toolsa2a.WithCredentialResolver(lateCredSubstitute(&b.credSubstitute)))...)
 		}
-		return out
+		return out, failed
 	})
 	// v0.8.22: hand the static skills.Set to the server so the
 	// per-run SkillDef resolver can fall back to static bodies when

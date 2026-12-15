@@ -651,14 +651,20 @@ func HasRunIdentity(ctx context.Context) bool {
 type ctxKeyMCPDiscovery struct{}
 
 // WithMCPDiscovery marks ctx as an MCP discovery handshake — initialize and
-// tools/list made at run start to advertise a server's tools. It carries the
-// run's tenant, so the pool dials the tenant's server, but it is not a request
-// the run makes and holds none of the run's credentials: like the boot-time
-// handshake, it goes without a per-run credential its headers name, instead
-// of being refused for it. A tool call is never made under this marker.
+// tools/list made at boot, at run start, or by an MCP server definition's
+// create, fork and rediscover, to learn a server's tools. It carries the
+// tenant, so the pool dials the tenant's server, but it is not a request a run
+// makes: it goes without a credential that does not resolve, instead of being
+// refused for it. A tool call is never made under this marker.
 //
-// The one exception is a run being created: its own credentials, handed over
-// with WithMCPDiscoveryCredentials, are used when its identity holds none yet.
+// The list it fetches is shown to the whole tenant, so a stored credential
+// ($cred:, $oauth:, $ghapp:) resolves for it at tenant scope only, whoever is
+// on ctx (RFC IJ): a user's or an agent's own would show their list to
+// everyone.
+//
+// A per-run credential is sent only by a run whose identity holds it, or a run
+// being created: its own credentials, handed over with
+// WithMCPDiscoveryCredentials, are used when its identity holds none yet.
 func WithMCPDiscovery(ctx context.Context) context.Context {
 	return context.WithValue(ctx, ctxKeyMCPDiscovery{}, true)
 }
@@ -702,6 +708,18 @@ func WithMCPDiscoveryCredentials(ctx context.Context, bearer string, creds map[s
 func MCPDiscoveryCredentialsFrom(ctx context.Context) (MCPDiscoveryCredentials, bool) {
 	v, ok := ctx.Value(ctxKeyMCPDiscoveryCredentials{}).(MCPDiscoveryCredentials)
 	return v, ok
+}
+
+// MCPDiscoveryFailure is an MCP server the run's agent names whose tools could
+// not be listed at run start, so the run goes without them. It is shown to
+// whoever can read the run: it holds the server's name and a fixed reason
+// code with its advice, never a URL, a header, a credential or the server's
+// own words.
+type MCPDiscoveryFailure struct {
+	// Tool is the server's tools as an agent names them, mcp__<server>__*.
+	Tool string
+	// Message names the server, the reason code and what to do.
+	Message string
 }
 
 // ConfineIsolatedScope enforces the RFC BX P2b data-scope confinement for an

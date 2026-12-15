@@ -44,7 +44,7 @@ var calcToolLists = []struct {
 
 func toolsetOf(t *testing.T, h *reviewHarness, def config.AgentDef) []string {
 	t.Helper()
-	got, _ := h.srv.runToolset(authz.WithMode(context.Background(), authz.ModeCompat), authz.WithMode(context.Background(), authz.ModeCompat), "", def, nil, nil, nil, func(in []tools.Tool) []tools.Tool { return in })
+	got, _, _ := h.srv.runToolset(authz.WithMode(context.Background(), authz.ModeCompat), authz.WithMode(context.Background(), authz.ModeCompat), "", def, nil, nil, nil, func(in []tools.Tool) []tools.Tool { return in })
 	return toolNames(got)
 }
 

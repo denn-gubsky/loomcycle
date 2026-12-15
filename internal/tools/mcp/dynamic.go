@@ -76,6 +76,9 @@ type DynamicMCPServerSpec struct {
 	// BinaryResultsMinBytes is the def's binary_results_min_bytes (0 =
 	// the default), read with BinaryResults.
 	BinaryResultsMinBytes int
+	// Discovery is the def's discovery ("", tenant or anonymous), read when
+	// the pool builds the server's client.
+	Discovery string
 }
 
 // DynamicRegistry holds runtime-registered MCP server specs. One

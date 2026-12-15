@@ -77,6 +77,10 @@ type Config struct {
 	// does not vouch for, and trace ids stay out of hosts a model or a tenant
 	// chose.
 	PropagateTraceContext bool
+	// AnonymousDiscovery (the server's discovery: anonymous) leaves out, on a
+	// discovery handshake (tools.IsMCPDiscovery), every header that names a
+	// credential. A tool call sends them all.
+	AnonymousDiscovery bool
 	// MaxResponseBytes caps one response body (the operator's
 	// LOOMCYCLE_MCP_MAX_FRAME_BYTES, which caps a stdio line too). Zero
 	// takes DefaultMaxResponseBytes.
@@ -115,7 +119,8 @@ type Client struct {
 	// credSubstitute resolves $cred:<name> header tokens per-request (RFC AR).
 	credSubstitute func(ctx context.Context, s, targetURL string) (string, []string, error)
 
-	propagateTrace bool
+	propagateTrace     bool
+	anonymousDiscovery bool
 }
 
 // New constructs a Client. URL must be absolute.
@@ -151,7 +156,41 @@ func New(cfg Config) (*Client, error) {
 		maxBody:        maxBody,
 		usesOAuth:      headersUseOAuth(cfg.Headers),
 		propagateTrace: cfg.PropagateTraceContext,
+
+		anonymousDiscovery: cfg.AnonymousDiscovery,
 	}, nil
+}
+
+// NamesCredential reports whether a header value names a credential resolved
+// per request: $cred:, $oauth:, $ghapp:, ${run.user_bearer} or
+// ${run.credentials.<name>}, with or without a fallback.
+func NamesCredential(headerValue string) bool {
+	return credential.HasAnyRef(headerValue) || runBearerRe.MatchString(headerValue) || runCredRe.MatchString(headerValue)
+}
+
+type droppedHeaderKey struct{}
+
+// watchDroppedHeader returns a ctx on which do notes a header it left out
+// because its credential did not resolve, and the note itself (markDropped).
+func watchDroppedHeader(ctx context.Context) (context.Context, *atomic.Bool) {
+	dropped := &atomic.Bool{}
+	return context.WithValue(ctx, droppedHeaderKey{}, dropped), dropped
+}
+
+func noteDroppedHeader(ctx context.Context) {
+	if d, ok := ctx.Value(droppedHeaderKey{}).(*atomic.Bool); ok {
+		d.Store(true)
+	}
+}
+
+// markDropped records on err, when it is the server's refusal, that the
+// request went out without a header its credential did not resolve for.
+func markDropped(err error, dropped *atomic.Bool) error {
+	var se *mcp.HTTPStatusError
+	if dropped.Load() && errors.As(err, &se) {
+		se.CredentialDropped = true
+	}
+	return err
 }
 
 func headersUseOAuth(h map[string]string) bool {
@@ -186,6 +225,7 @@ func (c *Client) Call(ctx context.Context, method string, params any) (json.RawM
 		attempt = credential.NewOAuthAttempt()
 		ctx = credential.WithOAuthAttempt(ctx, attempt)
 	}
+	ctx, dropped := watchDroppedHeader(ctx)
 	id, body, err := encodeRequest(c.ids.Next(), method, params)
 	if err != nil {
 		return nil, err
@@ -199,7 +239,8 @@ func (c *Client) Call(ctx context.Context, method string, params any) (json.RawM
 			return nil, err
 		}
 	}
-	return c.decode(id, resp, respBody)
+	out, err := c.decode(id, resp, respBody)
+	return out, markDropped(err, dropped)
 }
 
 // refreshAndRetry answers a request refused as invalid_token: the server
@@ -276,10 +317,15 @@ func oauthRefusedErr(err error) error {
 		err = credential.ErrOAuthReauthRequired
 	}
 	if !errors.Is(err, credential.ErrOAuthReauthRequired) {
-		return fmt.Errorf("the server refused the OAuth access token, which could not be refreshed: %w", tools.ErrRunCredentialUnavailable)
+		return statusErrorf(http.StatusUnauthorized, "the server refused the OAuth access token, which could not be refreshed: %w", tools.ErrRunCredentialUnavailable)
 	}
-	return fmt.Errorf("the server refused the OAuth access token after a refresh; it needs an OAuth connection its owner must connect (again) with oauth_connect_start: %w (%w)",
+	return statusErrorf(http.StatusUnauthorized, "the server refused the OAuth access token after a refresh; it needs an OAuth connection its owner must connect (again) with oauth_connect_start: %w (%w)",
 		tools.ErrRunCredentialUnavailable, credential.ErrOAuthReauthRequired)
+}
+
+// statusErrorf is an error from a server's answer, carrying its HTTP status.
+func statusErrorf(status int, format string, a ...any) error {
+	return &mcp.HTTPStatusError{Status: status, Err: fmt.Errorf(format, a...)}
 }
 
 // invalidTokenRe finds error="invalid_token" in a challenge (RFC 6750 §3).
@@ -347,9 +393,9 @@ func (c *Client) decode(id int64, resp *http.Response, respBody []byte) (json.Ra
 		// Session was invalidated server-side. Mark dead so the pool
 		// evicts and respawns on next Get.
 		c.dead.Store(true)
-		return nil, fmt.Errorf("mcp http: session invalidated (404): %s", strings.TrimSpace(string(respBody)))
+		return nil, statusErrorf(resp.StatusCode, "mcp http: session invalidated (404): %s", strings.TrimSpace(string(respBody)))
 	default:
-		return nil, fmt.Errorf("mcp http: %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
+		return nil, statusErrorf(resp.StatusCode, "mcp http: %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
 	}
 
 	if len(bytes.TrimSpace(respBody)) == 0 {
@@ -406,6 +452,7 @@ func (c *Client) Notify(ctx context.Context, method string, params any) error {
 	if err != nil {
 		return err
 	}
+	ctx, dropped := watchDroppedHeader(ctx)
 	resp, _, err := c.do(ctx, body, true)
 	if err != nil {
 		return err
@@ -413,7 +460,7 @@ func (c *Client) Notify(ctx context.Context, method string, params any) error {
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, resp.Body)
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusAccepted {
-		return fmt.Errorf("mcp http notify: %d", resp.StatusCode)
+		return markDropped(statusErrorf(resp.StatusCode, "mcp http notify: %d", resp.StatusCode), dropped)
 	}
 	return nil
 }
@@ -482,16 +529,29 @@ func (c *Client) do(ctx context.Context, body []byte, withSession bool) (*http.R
 	// whose headers use a per-run credential before any run exists. Those keep
 	// the old drop-and-warn: nothing is authenticated yet, and the per-call
 	// refusal below is what actually protects the request that carries data.
-	// The run-start discovery handshake (tools.WithMCPDiscovery) is the same
-	// kind of request: it carries the run's tenant to pick the server, but no
-	// credential of the run's, and it fetches only the tool list.
+	// A discovery handshake (tools.WithMCPDiscovery) is the same kind of
+	// request: it fetches only the tool list. What it lists is shown to the
+	// whole tenant, so its stored credentials resolve at tenant scope whoever
+	// is on ctx, and with discovery: anonymous it names none at all.
 	runIdent := tools.RunIdentity(ctx)
-	refuseUnresolved := tools.HasRunIdentity(ctx) && !tools.IsMCPDiscovery(ctx)
-	bearer, runCreds, err := c.runBearer(ctx, runIdent)
-	if err != nil {
-		return nil, "", err
+	discovery := tools.IsMCPDiscovery(ctx)
+	anonymous := discovery && c.anonymousDiscovery
+	refuseUnresolved := tools.HasRunIdentity(ctx) && !discovery
+	var bearer string
+	var runCreds map[string]string
+	if !anonymous {
+		if bearer, runCreds, err = c.runBearer(ctx, runIdent); err != nil {
+			return nil, "", err
+		}
+	}
+	credCtx := ctx
+	if discovery {
+		credCtx = tenantScope(ctx, runIdent)
 	}
 	for k, v := range c.headers {
+		if anonymous && NamesCredential(v) {
+			continue
+		}
 		// Two-pass substitution: legacy ${run.user_bearer} first
 		// (v0.8.x single-bearer form), then RFC F ${run.credentials.<n>}.
 		// Both are no-ops when their token isn't present; ordering
@@ -506,6 +566,7 @@ func (c *Client) do(ctx context.Context, body []byte, withSession bool) (*http.R
 			if refuseUnresolved {
 				return nil, "", fmt.Errorf("header %q needs ${run.user_bearer}, which this run does not carry: %w", k, tools.ErrRunCredentialUnavailable)
 			}
+			noteDroppedHeader(ctx)
 			continue
 		}
 		subV, credDrop, missingCreds := substituteCredentialRefs(subV, runCreds)
@@ -515,6 +576,7 @@ func (c *Client) do(ctx context.Context, body []byte, withSession bool) (*http.R
 			if refuseUnresolved {
 				return nil, "", fmt.Errorf("header %q needs credential(s) %v, which this run does not carry: %w", k, missingCreds, tools.ErrRunCredentialUnavailable)
 			}
+			noteDroppedHeader(ctx)
 			continue
 		}
 		// RFC AR $cred:<name> — durable tenant/user credential store, resolved
@@ -523,7 +585,7 @@ func (c *Client) do(ctx context.Context, body []byte, withSession bool) (*http.R
 		// rather than sending a literal "$cred:foo" downstream — or sending
 		// nothing at all.
 		if c.credSubstitute != nil {
-			resolvedV, unresolved, cerr := c.credSubstitute(ctx, subV, c.url)
+			resolvedV, unresolved, cerr := c.credSubstitute(credCtx, subV, c.url)
 			if cerr != nil {
 				slog.WarnContext(ctx, "mcp http: $cred resolve failed for header; "+unresolvedAction(ctx),
 					"header", k, "url", c.url, "agent_id", runIdent.AgentID, "err", cerr)
@@ -538,6 +600,7 @@ func (c *Client) do(ctx context.Context, body []byte, withSession bool) (*http.R
 					// resolve.
 					return nil, "", fmt.Errorf("header %q needs a stored credential that could not be resolved: %w", k, tools.ErrRunCredentialUnavailable)
 				}
+				noteDroppedHeader(ctx)
 				continue
 			}
 			if len(unresolved) > 0 {
@@ -546,6 +609,7 @@ func (c *Client) do(ctx context.Context, body []byte, withSession bool) (*http.R
 				if refuseUnresolved {
 					return nil, "", fmt.Errorf("header %q needs stored credential(s) %v, which are not available to this run: %w", k, unresolved, tools.ErrRunCredentialUnavailable)
 				}
+				noteDroppedHeader(ctx)
 				continue
 			}
 			subV = resolvedV
@@ -600,10 +664,7 @@ func (c *Client) runBearer(ctx context.Context, ident tools.RunIdentityValue) (s
 		slog.WarnContext(ctx, "mcp http: the run's bearer is a stored credential and this server resolves none; refusing", "url", c.url, "agent_id", ident.AgentID)
 		return "", nil, fmt.Errorf("this run's bearer is a stored credential, which this server cannot resolve: %w", tools.ErrRunCredentialUnavailable)
 	}
-	tenantOnly := ident
-	tenantOnly.UserID = ""
-	tctx := tools.WithAgentName(tools.WithRunIdentity(ctx, tenantOnly), "")
-	v, unresolved, err := c.credSubstitute(tctx, bearer, c.url)
+	v, unresolved, err := c.credSubstitute(tenantScope(ctx, ident), bearer, c.url)
 	if err != nil || len(unresolved) > 0 {
 		slog.WarnContext(ctx, "mcp http: the run's stored bearer did not resolve", "url", c.url, "agent_id", ident.AgentID, "err", err, "unresolved", unresolved)
 		return "", nil, fmt.Errorf("this run's bearer is a stored credential that could not be resolved: %w", tools.ErrRunCredentialUnavailable)
@@ -622,6 +683,13 @@ func (c *Client) runBearer(ctx context.Context, ident tools.RunIdentityValue) (s
 		creds = out
 	}
 	return v, creds, nil
+}
+
+// tenantScope is ctx with ident's user and agent removed, so a stored
+// credential resolves at tenant scope only.
+func tenantScope(ctx context.Context, ident tools.RunIdentityValue) context.Context {
+	ident.UserID = ""
+	return tools.WithAgentName(tools.WithRunIdentity(ctx, ident), "")
 }
 
 // headersUseBearer reports whether a header of this server sends the run's
@@ -691,7 +759,7 @@ func extractSSEData(body []byte) ([]byte, bool) {
 func unresolvedAction(ctx context.Context) string {
 	switch {
 	case tools.IsMCPDiscovery(ctx):
-		return "dropping header (run-start discovery handshake)"
+		return "dropping header (discovery handshake)"
 	case tools.HasRunIdentity(ctx):
 		return "refusing the call"
 	}

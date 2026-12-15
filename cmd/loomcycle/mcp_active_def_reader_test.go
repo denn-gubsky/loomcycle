@@ -44,7 +44,8 @@ func TestMCPActiveDefReader_RetiredTenantVersionAdvertisesSharedTools(t *testing
 
 	advertised := func() []string {
 		var names []string
-		for _, tl := range mcp.DynamicToolsForRun(context.Background(), pool, reg, mcpActiveDefReader{st}, "acme", nil, time.Second, nil) {
+		out, _ := mcp.DynamicToolsForRun(context.Background(), pool, reg, mcpActiveDefReader{st}, "acme", nil, time.Second, nil)
+		for _, tl := range out {
 			names = append(names, tl.Name())
 		}
 		sort.Strings(names)
