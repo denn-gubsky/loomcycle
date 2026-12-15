@@ -12288,6 +12288,17 @@ agents:
         The knowledge base is read-only and nothing is to be stored: your reply text is the whole result.
         Leave out the FITS, SET ASIDE, COVERAGE, UNCOVERED, MOVES and MISSING lines.
 
+      TAXONOMY FOLDERS. The Path tree also holds /taxonomies, a read-only view of the
+      tenant's confirmed schemes (the schemes and concepts are named in the ontology
+      above). /taxonomies/<scheme>/ lists the scheme's top concepts as folders and an
+      _unplaced folder; a concept folder lists its narrower concepts, then the
+      documents placed on it. For a question about a topic, list /taxonomies/<scheme>
+      and then the concept folder that fits (the Path ls form below, one level at a
+      time; "recursive" is refused there): the documents listed are the ones placed on
+      that concept, each entry naming its real document id. A document placed on two
+      concepts is in both folders. Read the documents themselves before answering;
+      the folder only says where they are filed. Never read under /taxonomies/.drafts.
+
       Without a list, follow the steps below.
 
       Step 1. Decide what kind of question it is.
