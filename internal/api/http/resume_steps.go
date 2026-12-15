@@ -831,6 +831,8 @@ func (r *resumeAttempt) buildRunOptions() {
 	gate, deregGate := s.newPauseGate(run.ID, run.Retention == retentionmode.None)
 	// RFC X Phase 3: a re-dispatched run that itself fans out can park too.
 	loopCtx = tools.WithPauseGate(loopCtx, gate)
+	// RFC II: Context op=wait ends when input arrives for this run.
+	loopCtx = tools.WithSteerSignal(loopCtx, s.steerReg.Signal(run.ID))
 
 	if stateful {
 		// The stateful loop renders an observation from these when it is given

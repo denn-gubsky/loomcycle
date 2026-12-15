@@ -43,7 +43,8 @@ type statefulSeed struct {
 //  1. no C: nothing to restore (HasState=false). The observation is the task —
 //     the user_input so far plus fresh — for a caller that runs anyway.
 //  2. C named an action and its tool_result follows (paused between steps):
-//     the observation is that result, marked as an error when it was one.
+//     the observation is that result, marked as an error when it was one,
+//     then any message the run took after it and before its next step.
 //  3. C named an action and no result exists (the process stopped during the
 //     call): the observation says so. The action is NEVER re-run on the
 //     model's behalf — it may not be idempotent, and whether it took effect is
@@ -123,7 +124,11 @@ func statefulSeedFromEvents(events []store.Event, fresh []loop.PromptSegment, in
 		}
 	default:
 		result, answered := "", false
+		var said []string
 		for _, ev := range rest {
+			if t := userInputText(ev); t != "" && answered {
+				said = append(said, personSays(t, interactive))
+			}
 			if ev.Type != string(providers.EventToolResult) {
 				continue
 			}
@@ -131,20 +136,19 @@ func statefulSeedFromEvents(events []store.Event, fresh []loop.PromptSegment, in
 			if err := json.Unmarshal(ev.Payload, &pe); err != nil {
 				continue
 			}
-			if callID != "" && (pe.ToolUse == nil || pe.ToolUse.ID != callID) {
+			if answered || callID != "" && (pe.ToolUse == nil || pe.ToolUse.ID != callID) {
 				continue
 			}
 			result, answered = pe.Text, true
 			if pe.IsError && !strings.HasPrefix(result, "ERROR: ") {
 				result = "ERROR: " + result
 			}
-			break
 		}
 		if !answered {
 			result = "ERROR: the action `" + lastAction + "` was interrupted by a restart before it " +
 				"returned, so it may or may not have taken effect. Check before re-issuing it."
 		}
-		parts = append(parts, result)
+		parts = append(append(parts, result), said...)
 	}
 	if freshText != "" {
 		parts = append(parts, personSays(freshText, interactive))

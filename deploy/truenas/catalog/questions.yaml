@@ -659,6 +659,12 @@ questions:
             schema:
               type: string
               default: ""
+          - variable: LOOMCYCLE_CONTEXT_WAIT_CAP_MS
+            label: LOOMCYCLE_CONTEXT_WAIT_CAP_MS
+            description: 'The longest one Context op=wait blocks, in ms; at most 600000, and 0 turns the op off. A waiting run keeps its concurrency slot. (example: 60000)'
+            schema:
+              type: string
+              default: ""
           - variable: LOOMCYCLE_REPLICA_ID
             label: LOOMCYCLE_REPLICA_ID
             description: 'Cross-replica cancel + pause + session locks, carried over the Postgres store (LOOMCYCLE_PG_DSN); there is no separate bus to configure. Setting LOOMCYCLE_REPLICA_ID is what turns cluster mode on. (example: replica-a)'

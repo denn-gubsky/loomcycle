@@ -663,6 +663,8 @@ func (b *boot) buildToolsIntrospection() {
 		// Already resolved at main() entry (ldflags → runtime/debug → "unknown"),
 		// so `op=self` reports exactly what `--version` does.
 		Build: builtin.BuildInfo{Version: buildVersion, Commit: buildCommit, Time: buildTime},
+		// RFC II: op=wait's cap; 0 turns the op off.
+		WaitCapMs: cfg.Env.ContextWaitCapMS,
 	}
 	b.allTools = append(b.allTools, contextTool)
 

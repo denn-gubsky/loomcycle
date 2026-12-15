@@ -21,6 +21,10 @@ func TestLoadLayers_RuntimeEnvBadValueFailsTheLoadNamingTheVariable(t *testing.T
 		{name: "LOOMCYCLE_OPERATOR_TOKEN_ROTATION_GRACE_SECONDS", value: "-77"},
 		{name: "LOOMCYCLE_AUTH_CACHE_TTL_SECONDS", value: "zz-off"},
 		{name: "LOOMCYCLE_AUTH_CACHE_TTL_SECONDS", value: "-77"},
+		// RFC II: refused above its ceiling, not cut down to it.
+		{name: "LOOMCYCLE_CONTEXT_WAIT_CAP_MS", value: "700077"},
+		{name: "LOOMCYCLE_CONTEXT_WAIT_CAP_MS", value: "-77"},
+		{name: "LOOMCYCLE_CONTEXT_WAIT_CAP_MS", value: "zz-1m"},
 		// Stopped the boot before, after the store was open.
 		{name: "LOOMCYCLE_USER_TOKEN_MAX_TTL_SECONDS", value: "0"},
 		{name: "LOOMCYCLE_USER_TOKEN_MAX_TTL_SECONDS", value: "zz-day"},
@@ -127,5 +131,19 @@ func TestLoadLayers_RuntimeEnvReadsEachSetting(t *testing.T) {
 	t.Setenv("LOOMCYCLE_MOCK_ENABLED", "true")
 	if e = load(t); e.MockEnabled {
 		t.Error("LOOMCYCLE_MOCK_ENABLED=true turned the mock providers on; only 1 does")
+	}
+}
+
+// Context op=wait's cap: 60 s unset, off at 0, and its ceiling is allowed.
+func TestLoadLayers_ContextWaitCap(t *testing.T) {
+	for value, want := range map[string]int{"": 60_000, "0": 0, "5000": 5000, "600000": 600_000} {
+		t.Setenv("LOOMCYCLE_CONTEXT_WAIT_CAP_MS", value)
+		cfg, err := LoadLayers(Layer{Name: "t.yaml", Data: []byte("defaults: {provider: mock}\n")})
+		if err != nil {
+			t.Fatalf("%q: %v", value, err)
+		}
+		if got := cfg.Env.ContextWaitCapMS; got != want {
+			t.Errorf("%q: cap = %d, want %d", value, got, want)
+		}
 	}
 }
