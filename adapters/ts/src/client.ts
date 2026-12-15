@@ -3850,6 +3850,7 @@ export class LoomcycleClient {
     if (opts.headers) overlay.headers = opts.headers;
     if (opts.binaryResults) overlay.binary_results = opts.binaryResults;
     if (opts.binaryResultsMinBytes !== undefined) overlay.binary_results_min_bytes = opts.binaryResultsMinBytes;
+    if (opts.discovery) overlay.discovery = opts.discovery;
     const createInput: SubstrateToolInput = { op: "create", name: opts.name, overlay };
     if (opts.description) createInput.description = opts.description;
 
@@ -3858,6 +3859,7 @@ export class LoomcycleClient {
     let changed = created.deduplicated !== true;
     // create auto-discovers at ingestion → the count is on the create response.
     let discoveredToolCount = created.discovered;
+    let discovery = created.discovery;
 
     if (opts.rediscover) {
       const red = (await this.mcpServerDef(
@@ -3867,6 +3869,7 @@ export class LoomcycleClient {
       row = red;
       if (red.deduplicated !== true) changed = true;
       if (red.discovered !== undefined) discoveredToolCount = red.discovered;
+      discovery = { status: "ok" }; // it throws when it cannot list them
     }
 
     const result: EnsureMcpServerResult = {
@@ -3876,6 +3879,7 @@ export class LoomcycleClient {
       changed,
     };
     if (discoveredToolCount !== undefined) result.discoveredToolCount = discoveredToolCount;
+    if (discovery !== undefined) result.discovery = discovery;
     return result;
   }
 

@@ -610,6 +610,26 @@ describe("ensureMcpServer / mcpServerDefVerify (v0.18.0)", () => {
     expect(fetchMock.mock.calls.length).toBe(1);
   });
 
+  it("discovery: sent as the overlay's discovery, and a failed listing is returned, not dropped", async () => {
+    const { client, fetchMock } = makeClient([
+      jsonResponse({
+        def_id: "mdf_1",
+        name: "jobs",
+        version: 1,
+        retired: false,
+        bootstrapped_from_static: false,
+        created_at: "2026-12-15T00:00:00Z",
+        promoted: true,
+        discovered: 0,
+        discovery: { status: "failed", reason: "auth_rejected" },
+      }),
+    ]);
+    const r = await client.ensureMcpServer({ name: "jobs", url: "http://localhost:3000/api/mcp", discovery: "anonymous" });
+    const body = JSON.parse((fetchMock.mock.calls[0]![1] as RequestInit).body as string);
+    expect(body.overlay.discovery).toBe("anonymous");
+    expect(r.discovery).toEqual({ status: "failed", reason: "auth_rejected" });
+  });
+
   it("dedup path: changed=false when create reports deduplicated", async () => {
     const { client } = makeClient([
       jsonResponse({
