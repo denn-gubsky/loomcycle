@@ -11,6 +11,7 @@ import uk from "./locales/uk";
 import { useCountdown, useDuration } from "./agents";
 import SchedulesView from "../pages/SchedulesView";
 import TeamsView from "../pages/TeamsView";
+import FontsPanel from "../pages/designs/FontsPanel";
 import AgentDetailPane from "../components/AgentDetailPane";
 import { MemoryTab, InterruptsTab, ChannelsTab } from "../components/AgentDetailTabs";
 import { TeamWalkView, type TeamWalkViewProps } from "../components/TeamWalkPane";
@@ -440,6 +441,35 @@ describe("no untranslated text in the agents area", () => {
     );
     expect(el.querySelector("textarea")).not.toBeNull();
     expect(allowed(el, ["formal"])).toEqual([]);
+  });
+
+  // RFC HM Amendment 5: the fonts panel with a stored font selected, its
+  // versions and a face listed.
+  it("TestFontsPanel_PseudoLocaleLeavesNoEnglish", async () => {
+    const version = {
+      def_id: "fnt_1", name: "acme-sans", version: 1, content_sha256: "x", created_at: "", retired: false,
+      definition: { family: "Acme Sans", license: "OFL-1.1", faces: [{ weight: 400, style: "normal", sha256: "a".repeat(64), size: 4 }] },
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        const answer =
+          body.op === "list" && !body.name
+            ? { names: [{ name: "acme-sans", version_count: 1, live_version_count: 1, latest_version: 1, active_def_id: "fnt_1", active_version: 1, last_updated: "" }], used_bytes: 1 << 20, limit_bytes: 32 << 20 }
+            : body.op === "list"
+              ? { name: body.name, versions: [version] }
+              : { sha256: body.sha256, size: 4, data: "d09GMg==" };
+        return new Response(JSON.stringify(answer), { status: 200 });
+      }),
+    );
+    const el = await render(pseudo(<FontsPanel />));
+    const item = [...el.querySelectorAll("button")].find((b) => b.textContent?.includes("acme-sans"))!;
+    await act(async () => item.click());
+    await settle();
+    expect(el.querySelector(".fonts-face")).not.toBeNull();
+    // The font's name, family, license and hash prefix are the operator's data.
+    expect(allowed(el, ["acme-sans", "Acme Sans", "OFL-1.1", "aaaaaaaaaaaa", "U+0000-00FF", /^\d+$/])).toEqual([]);
   });
 
   it("TestAgentDetailPane_PseudoLocaleLeavesNoEnglish", async () => {

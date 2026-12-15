@@ -2835,6 +2835,97 @@ export function retireDesign(defID: string, retired: boolean): Promise<{ def_id:
   return designSystemDef({ op: "retire", def_id: defID, retired });
 }
 
+// ---- RFC HM Amendment 5 tenant fonts (FontDef) ----
+//
+// A tenant's own WOFF2 font families on the op-discriminated POST
+// /v1/_fontdef, written by tenant operators only. A face travels as base64
+// (data) or names a file the tenant already stored (sha256); the server
+// checks each file and keeps the tenant's font bytes within its bound.
+
+export interface FontFaceRecord {
+  weight: number;
+  style: "normal" | "italic";
+  unicode_range?: string;
+  sha256: string;
+  size: number;
+}
+
+export interface FontDefinition {
+  family: string;
+  license: string;
+  faces: FontFaceRecord[];
+}
+
+export interface FontNameSummary {
+  name: string;
+  version_count: number;
+  live_version_count: number;
+  latest_version: number;
+  active_def_id?: string;
+  active_version?: number;
+  last_updated: string;
+}
+
+export interface FontVersion {
+  def_id: string;
+  name: string;
+  version: number;
+  parent_def_id?: string;
+  description?: string;
+  content_sha256: string;
+  created_at: string;
+  created_by?: string;
+  retired: boolean;
+  definition: FontDefinition;
+  promoted?: boolean;
+}
+
+// FontFaceUpload is one face of a create or fork: a new file as base64, or a
+// stored one by its hash.
+export interface FontFaceUpload {
+  weight: number;
+  style: "normal" | "italic";
+  unicode_range?: string;
+  data?: string;
+  sha256?: string;
+}
+
+function fontDef<T>(body: Record<string, unknown>): Promise<T> {
+  return substratePost<T>("/v1/_fontdef", body);
+}
+
+export async function listFonts(): Promise<{ names: FontNameSummary[]; used_bytes: number; limit_bytes: number }> {
+  const res = await fontDef<{ names: FontNameSummary[] | null; used_bytes: number; limit_bytes: number }>({ op: "list" });
+  return { names: res.names ?? [], used_bytes: res.used_bytes, limit_bytes: res.limit_bytes };
+}
+
+export async function listFontVersions(name: string): Promise<FontVersion[]> {
+  const res = await fontDef<{ versions: FontVersion[] | null }>({ op: "list", name });
+  return res.versions ?? [];
+}
+
+// saveFont stores a new version: create for a name with no version yet, fork
+// over its active version otherwise (faces then replace the parent's).
+export function saveFont(
+  op: "create" | "fork",
+  font: { name: string; family: string; license: string; faces: FontFaceUpload[]; description?: string; promote: boolean },
+): Promise<FontVersion> {
+  const { description, ...rest } = font;
+  return fontDef({ op, ...rest, ...(description ? { description } : {}) });
+}
+
+export function promoteFont(defID: string): Promise<{ def_id: string; promoted: boolean }> {
+  return fontDef({ op: "promote", def_id: defID });
+}
+
+export function retireFont(defID: string, retired: boolean): Promise<{ def_id: string; retired: boolean }> {
+  return fontDef({ op: "retire", def_id: defID, retired });
+}
+
+export function getFontFace(sha256: string): Promise<{ sha256: string; size: number; data: string }> {
+  return fontDef({ op: "face", sha256 });
+}
+
 // ---- RFC AH Phase 4 Volumes (Web UI volume management) ----
 //
 // Reads come from two ADDITIVE, tenant-scoped endpoints; CRUD reuses the
