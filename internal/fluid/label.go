@@ -34,6 +34,8 @@ func EventLabels(t Tree, node string, value json.RawMessage) (label, valueLabel 
 		valueLabel = pickedLabels(n, value)
 	case TypeTabs:
 		valueLabel = tabLabel(n, value)
+	case TypeList:
+		valueLabel = actionLabel(n, value)
 	}
 	return label, valueLabel
 }

@@ -565,3 +565,53 @@ body.fl-waiting .fl-thinking { display: flex; }
   :root:not([data-motion="full"]) .fl-dialog-panel { animation: none; }
 }
 :root[data-motion="reduce"] .fl-dialog-panel { animation: none; }
+
+/* Data, lists and feedback (RFC HM Amendment 5, §A5.5, §A5.6). */
+.fl-list { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.fl-list-label { margin: 0; color: var(--fl-muted); font-size: .9em; }
+.fl-list-label[hidden] { display: none; }
+.fl-list > ul { list-style: none; margin: 0; padding: 0; }
+.fl-list-item { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--fl-border); }
+.fl-list-text { display: flex; flex-direction: column; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.fl-list-title { font-weight: 600; }
+.fl-list-subtitle { color: var(--fl-muted); font-size: .9em; }
+.fl-list-subtitle[hidden], .fl-list-item .fl-badge[hidden], .fl-list-actions[hidden] { display: none; }
+.fl-list-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+.fl-list-actions .fl-button { padding: 6px 14px; min-height: 36px; }
+:root .fl-list-actions .fl-button[data-variant="secondary"] { background: var(--fl-card); color: var(--fl-fg); border-color: var(--fl-border); text-decoration: none; }
+:root .fl-list-actions .fl-button[data-variant="ghost"] { background: transparent; color: var(--fl-fg); border-color: transparent; text-decoration: underline; text-underline-offset: 3px; }
+:root .fl-list-actions .fl-button[data-variant="danger"] { background: transparent; color: var(--fl-fg); border: 2px solid var(--fl-bad); font-weight: 600; text-decoration: none; }
+.fl-table .fl-select-col, .fl-table .fl-select-cell { width: 1%; padding-inline-end: 0; }
+.fl-table .fl-select-cell input { width: 18px; height: 18px; margin: 0; accent-color: var(--fl-accent); cursor: pointer; }
+.fl-table th:not(:has(button)) { font-weight: 600; color: var(--fl-muted); }
+.fl-rating { display: flex; flex-direction: column; gap: 4px; }
+.fl-rating-label { color: var(--fl-muted); font-size: .9em; }
+.fl-rating-label[hidden] { display: none; }
+.fl-stars { display: flex; gap: 4px; }
+.fl-star { position: relative; width: 32px; height: 32px; flex: none; }
+.fl-rating[data-size="sm"] .fl-star { width: 24px; height: 24px; }
+.fl-rating[data-size="lg"] .fl-star { width: 44px; height: 44px; }
+.fl-star svg { display: block; width: 100%; height: 100%; }
+.fl-star-back path { fill: none; stroke: var(--fl-muted); stroke-width: 1.5; stroke-linejoin: round; }
+.fl-star-front { position: absolute; top: 0; inset-inline-start: 0; height: 100%; width: 0; overflow: hidden; pointer-events: none; }
+.fl-star-front svg { width: 32px; height: 100%; }
+.fl-rating[data-size="sm"] .fl-star-front svg { width: 24px; }
+.fl-rating[data-size="lg"] .fl-star-front svg { width: 44px; }
+.fl-star-front path { fill: var(--fl-accent); stroke: var(--fl-accent); stroke-width: 1.5; stroke-linejoin: round; }
+.fl-star[data-fill="half"] .fl-star-front { width: 50%; }
+.fl-star[data-fill="full"] .fl-star-front { width: 100%; }
+.fl-star-pick { position: absolute; top: 0; inset-inline-start: 0; width: 100%; height: 100%; margin: 0; padding: 0; border: 0; background: none; cursor: pointer; border-radius: 4px; }
+.fl-star-pick[data-half="start"] { width: 50%; }
+.fl-star-pick[data-half="end"] { inset-inline-start: 50%; width: 50%; }
+.fl-stepper { display: flex; flex-direction: column; gap: 6px; }
+.fl-stepper-status { margin: 0; color: var(--fl-muted); font-size: .9em; }
+.fl-stepper > ol { display: flex; flex-wrap: wrap; gap: 8px 16px; list-style: none; margin: 0; padding: 0; }
+.fl-step { display: flex; align-items: center; gap: 8px; color: var(--fl-muted); }
+.fl-step-mark {
+  display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; flex: none;
+  border-radius: 50%; border: 2px solid var(--fl-border); font-size: .85em; font-weight: 600; font-variant-numeric: tabular-nums;
+}
+.fl-step[data-state="done"] { color: var(--fl-fg); }
+.fl-step[data-state="done"] .fl-step-mark { border-color: var(--fl-accent); color: var(--fl-accent); }
+.fl-step[data-state="current"] { color: var(--fl-fg); font-weight: 600; }
+.fl-step[data-state="current"] .fl-step-mark { background: var(--fl-accent); border-color: var(--fl-accent); color: var(--fl-accent-fg); }

@@ -3,6 +3,7 @@ package builtin
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"unicode/utf8"
@@ -29,8 +30,11 @@ type snapshotAction struct {
 // parseSnapshotActions reads the call's actions: each an object with
 // exactly one of tap, type, clear, select, key, wait_ms or shot. A select
 // names an option by its value; it is found among the options of the
-// choices node in the surface's tree, and the driver taps that option.
-func parseSnapshotActions(raw json.RawMessage, t fluid.Tree) ([]workspace.SnapshotStep, []snapshotAction, error) {
+// choices node in the surface's tree, and the driver taps that option. A
+// select on a selectable table, and a tap on a list's action or a rating's
+// value, name a row by its key among the rows the core holds for the node,
+// read from the data model d where the node binds them (RFC HM D31).
+func parseSnapshotActions(raw json.RawMessage, t fluid.Tree, d fluid.Data) ([]workspace.SnapshotStep, []snapshotAction, error) {
 	if len(raw) == 0 || string(raw) == "null" {
 		return nil, nil, nil
 	}
@@ -49,7 +53,7 @@ func parseSnapshotActions(raw json.RawMessage, t fluid.Tree) ([]workspace.Snapsh
 			return nil, nil, fmt.Errorf("action %d has %d keys; each is one of tap, type, clear, select, key, wait_ms or shot", i, len(m))
 		}
 		for k, v := range m {
-			step, act, err := snapshotStep(k, v, t)
+			step, act, err := snapshotStep(k, v, t, d)
 			if err != nil {
 				return nil, nil, fmt.Errorf("action %d: %v", i, err)
 			}
@@ -65,7 +69,10 @@ func parseSnapshotActions(raw json.RawMessage, t fluid.Tree) ([]workspace.Snapsh
 	return steps, echo, nil
 }
 
-func snapshotStep(kind string, v json.RawMessage, t fluid.Tree) (workspace.SnapshotStep, snapshotAction, error) {
+func snapshotStep(kind string, v json.RawMessage, t fluid.Tree, d fluid.Data) (workspace.SnapshotStep, snapshotAction, error) {
+	if kind == "tap" && bytes.HasPrefix(bytes.TrimSpace(v), []byte("{")) {
+		return snapshotTapValue(v, t, d)
+	}
 	nodeName := func() (string, error) {
 		var id string
 		if json.Unmarshal(v, &id) != nil || id == "" || len(id) > 256 {
@@ -115,6 +122,12 @@ func snapshotStep(kind string, v json.RawMessage, t fluid.Tree) (workspace.Snaps
 		if err := strictJSON(v, &in); err != nil || in.Node == "" || len(in.Value) == 0 {
 			return workspace.SnapshotStep{}, snapshotAction{}, fmt.Errorf("select takes {node, value}")
 		}
+		// A selectable table's row is picked by its key (RFC HM §A5.5): the
+		// driver clicks the row's own select control, wherever the page's
+		// sort has put it.
+		if n := fluid.FindNode(t, in.Node); n != nil && n.Type == fluid.TypeTable {
+			return snapshotPartStep(t, d, in.Node, in.Value, kind)
+		}
 		idx, err := choiceIndex(t, in.Node, in.Value)
 		if err != nil {
 			return workspace.SnapshotStep{}, snapshotAction{}, err
@@ -146,6 +159,46 @@ func snapshotStep(kind string, v json.RawMessage, t fluid.Tree) (workspace.Snaps
 		return workspace.SnapshotStep{Op: "shot"}, snapshotAction{kind, ""}, nil
 	}
 	return workspace.SnapshotStep{}, snapshotAction{}, fmt.Errorf("%q is not a step: one of tap, type, clear, select, key, wait_ms or shot", kind)
+}
+
+// snapshotTapValue is a tap that names what it taps by value (RFC HM §A5.5,
+// §A5.6): {node, key, action} for an action of a list's item, {node,
+// value} for a rating's star.
+func snapshotTapValue(v json.RawMessage, t fluid.Tree, d fluid.Data) (workspace.SnapshotStep, snapshotAction, error) {
+	var in struct {
+		Node   string          `json:"node"`
+		Key    string          `json:"key"`
+		Action string          `json:"action"`
+		Value  json.RawMessage `json:"value"`
+	}
+	const shape = "tap takes a node id, {node, key, action} for a list item's action or {node, value} for a rating's star"
+	if err := strictJSON(v, &in); err != nil || in.Node == "" {
+		return workspace.SnapshotStep{}, snapshotAction{}, errors.New(shape)
+	}
+	value := in.Value
+	switch {
+	case in.Key != "" && in.Action != "" && len(value) == 0:
+		value, _ = json.Marshal(map[string]string{"key": in.Key, "action": in.Action})
+	case in.Key == "" && in.Action == "" && len(value) > 0:
+	default:
+		return workspace.SnapshotStep{}, snapshotAction{}, errors.New(shape)
+	}
+	// A table's row is a select's, not a tap's.
+	if n := fluid.FindNode(t, in.Node); n == nil || (n.Type != fluid.TypeList && n.Type != fluid.TypeRating) {
+		return workspace.SnapshotStep{}, snapshotAction{}, fmt.Errorf("tap {node, ...} names a list or a rating; %q is not one (select picks a table's row)", in.Node)
+	}
+	return snapshotPartStep(t, d, in.Node, value, "tap")
+}
+
+// snapshotPartStep is the driver's tap on the part of node that value
+// names: a table's row, a list item's action or a rating's star, found by
+// the key the shell marks it with.
+func snapshotPartStep(t fluid.Tree, d fluid.Data, node string, value json.RawMessage, kind string) (workspace.SnapshotStep, snapshotAction, error) {
+	part, match, err := fluid.SnapshotRowPart(fluid.HeldRows(t, d, node), node, value)
+	if err != nil {
+		return workspace.SnapshotStep{}, snapshotAction{}, err
+	}
+	return workspace.SnapshotStep{Op: "tap_part", Node: node, Text: part, Match: match}, snapshotAction{kind, node}, nil
 }
 
 // choiceIndex is the place of value among the options of the choices node
@@ -205,7 +258,7 @@ func snapshotActionsOut(echo []snapshotAction, done []workspace.SnapshotStepResu
 // posted, checked as the core's intake checks it (fluid.EventMessage), and
 // the person's bound input as the last state post carried it. Nothing of
 // it was published.
-func snapshotEvents(t fluid.Tree, posts []workspace.SnapshotPost) ([]map[string]any, map[string]any) {
+func snapshotEvents(t fluid.Tree, d fluid.Data, posts []workspace.SnapshotPost) ([]map[string]any, map[string]any) {
 	events := []map[string]any{}
 	var state map[string]any
 	for _, p := range posts {
@@ -227,7 +280,7 @@ func snapshotEvents(t fluid.Tree, posts []workspace.SnapshotPost) ([]map[string]
 			if in.TZ != "" {
 				ev["tz"] = in.TZ
 			}
-			if _, body, err := fluid.EventMessage(t, in.Node, in.Name, in.Value, in.TZ); err != nil {
+			if _, body, err := fluid.EventMessage(fluid.HeldRows(t, d, in.Node), in.Node, in.Name, in.Value, in.TZ); err != nil {
 				ev["check"] = err.Error()
 			} else {
 				ev["check"] = "ok"

@@ -504,7 +504,7 @@ func (s *Server) fluidPost(w http.ResponseWriter, r *http.Request, e store.Works
 	var body []byte
 	switch rest {
 	case fluidEventPath:
-		channel, body, err = fluidEventMessage(tree, raw)
+		channel, body, err = fluidEventMessage(tree, e.FluidData, raw)
 	case fluidComponentEventPath:
 		channel, body, err = fluidComponentMessage(tree, raw)
 	default:
@@ -819,7 +819,10 @@ func (re *fluidReaction) answer(body []byte) []byte {
 // {node, name, value?, tz?}, placed on events or input by the node's wake
 // and checked against the tree. tz, the page's zone beside a date_input's
 // value, travels as the message's own field and never becomes the value.
-func fluidEventMessage(tree fluid.Tree, raw []byte) (string, []byte, error) {
+// A bound list's or table's event names a row of the stored data model
+// (RFC HM D31), so the node is checked with its rows read from storedData,
+// as the page drew them; an unreadable model leaves the tree's own rows.
+func fluidEventMessage(tree fluid.Tree, storedData *string, raw []byte) (string, []byte, error) {
 	var in struct {
 		Node  string          `json:"node"`
 		Name  string          `json:"name"`
@@ -838,6 +841,11 @@ func fluidEventMessage(tree fluid.Tree, raw []byte) (string, []byte, error) {
 		// ./_fluid/component-event: one here is not the page's, and would
 		// be published as the person's.
 		return "", nil, errFluidComponentEvent
+	}
+	if storedData != nil {
+		if d, err := fluid.ParseData([]byte(*storedData)); err == nil {
+			tree = fluid.HeldRows(tree, d, in.Node)
+		}
 	}
 	return fluid.EventMessage(tree, in.Node, in.Name, in.Value, in.TZ)
 }

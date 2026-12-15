@@ -839,6 +839,35 @@
       create: () => { const el = document.createElement("div"); el.className = "fl-spacer"; el.setAttribute("aria-hidden", "true"); return el; },
       update: (el, node) => { el.style.setProperty("--fl-spacer", layoutStep(Number.isInteger(node.size) ? node.size : 4) || "0px"); },
     },
+    // RFC HM Amendment 5, §A5.5 and §A5.6: data, lists and feedback.
+    list: {
+      create: () => {
+        const el = document.createElement("div"); el.className = "fl-list";
+        const label = document.createElement("p"); label.className = "fl-list-label";
+        el.append(label, document.createElement("ul"));
+        return el;
+      },
+      update: (el, node) => drawList(el, node),
+    },
+    rating: {
+      create: () => {
+        const el = document.createElement("div"); el.className = "fl-rating";
+        const label = document.createElement("span"); label.className = "fl-rating-label";
+        const stars = document.createElement("div"); stars.className = "fl-stars"; stars.setAttribute("role", "radiogroup");
+        el.append(label, stars);
+        return el;
+      },
+      update: (el, node) => drawRating(el, node),
+    },
+    stepper: {
+      create: () => {
+        const el = document.createElement("div"); el.className = "fl-stepper";
+        const status = document.createElement("p"); status.className = "fl-stepper-status";
+        el.append(status, document.createElement("ol"));
+        return el;
+      },
+      update: (el, node) => drawStepper(el, node),
+    },
   };
 
   // --- layout (RFC HM Amendment 5, §A5.4) ---------------------------------
@@ -849,11 +878,14 @@
   // not as it is drawn: two revisions drawn as one (a view transition takes
   // the newest tree) still count as two, so a dialog the core closed and
   // the agent opened again is drawn open.
-  const OWN_PROPS = { tabs: "selected", section: "open", dialog: "open" };
+  // A rating's value is the page's own the same way (§A5.6), once the
+  // person has picked one.
+  const OWN_PROPS = { tabs: "selected", section: "open", dialog: "open", rating: "value" };
   const owned = new Map(); // "type:id" -> {stored, value}
 
   function ownInitial(n) {
     if (n.type === "tabs") return Number.isInteger(n.selected) ? n.selected : 0;
+    if (n.type === "rating") return ratingValue(n, n.value) ? n.value : 0;
     return n.open === true;
   }
 
@@ -1080,20 +1112,297 @@
   // --- the shell's own words (RFC HM Amendment 5, §A5.7) -----------------
   // The few strings the page adds itself, in the page's locale (the
   // client's, else the browser's): en, uk and ru; any other reads en.
+  // %1 and %2 stand for the values a string names (sayShell's args).
   const SHELL_TEXT = {
-    en: { close: "Close" },
-    uk: { close: "Закрити" },
-    ru: { close: "Закрыть" },
+    en: { close: "Close", sort: "Sort by %1", select_row: "Select", rating_of: "%1 of %2", step_of: "Step %1 of %2" },
+    uk: { close: "Закрити", sort: "Сортувати за %1", select_row: "Вибрати", rating_of: "%1 з %2", step_of: "Крок %1 з %2" },
+    ru: { close: "Закрыть", sort: "Сортировать по %1", select_row: "Выбрать", rating_of: "%1 из %2", step_of: "Шаг %1 из %2" },
   };
-  function shellText(key) {
+  function shellText(key, args) {
     const lang = String(pageLocale()).toLowerCase().split("-")[0];
     const t = Object.prototype.hasOwnProperty.call(SHELL_TEXT, lang) ? SHELL_TEXT[lang] : SHELL_TEXT.en;
-    return t[key] || SHELL_TEXT.en[key];
+    const s = t[key] || SHELL_TEXT.en[key];
+    return (Array.isArray(args) ? args : []).reduce((out, a, i) => out.split("%" + (i + 1)).join(str(a)), s);
+  }
+
+  // sayShell gives el one of the shell's strings, as its label (aria) or
+  // its text, and notes which, so relabel can say it again in a new
+  // locale. args are plain values (the tree's text, numbers).
+  function sayShell(el, how, key, args) {
+    el.dataset.flText = key;
+    if (how === "text") el.dataset.flSay = "text"; else delete el.dataset.flSay;
+    if (args && args.length) el.dataset.flArgs = JSON.stringify(args); else delete el.dataset.flArgs;
+    const s = shellText(key, args);
+    if (how === "text") el.textContent = s; else el.setAttribute("aria-label", s);
   }
 
   // relabel sets each of the shell's own labels again, for a new locale.
   function relabel() {
-    for (const el of root.querySelectorAll("[data-fl-text]")) el.setAttribute("aria-label", shellText(el.dataset.flText));
+    for (const el of root.querySelectorAll("[data-fl-text]")) {
+      let args = [];
+      try { args = el.dataset.flArgs ? JSON.parse(el.dataset.flArgs) : []; } catch (_) { /* none */ }
+      const s = shellText(el.dataset.flText, args);
+      if (el.dataset.flSay === "text") el.textContent = s; else el.setAttribute("aria-label", s);
+    }
+  }
+
+  // --- data, lists and feedback (RFC HM Amendment 5, §A5.5, §A5.6) -------
+  // A list's items and a table's rows may come from the data model, so a
+  // third party's: each is drawn as text, and held to the core's reading
+  // (lists.go) so the page offers only what the core would take: an item
+  // whose key, title or actions break the rules is left out, as is a
+  // second item of a key. An action, a row's select and a rating's star
+  // each carry their key (data-fl-key, the JSON the event sends) for the
+  // snapshot's driver.
+
+  const LIST_ITEMS = 500, ITEM_ACTIONS = 4;
+  const ITEM_KEY = /^[A-Za-z0-9_.:-]{1,64}$/, ACTION_NAME = /^[a-z][a-z0-9_]{0,31}$/;
+
+  function runes(s) { return [...s].length; }
+  function shortText(v, min) { return typeof v === "string" && runes(v) >= min && runes(v) <= 200; }
+
+  // listItems are the items a list draws, as the core reads them.
+  function listItems(items) {
+    if (!Array.isArray(items)) return [];
+    const out = [], seen = new Set();
+    for (const it of items) {
+      if (out.length === LIST_ITEMS) break;
+      if (!it || typeof it !== "object" || Array.isArray(it)) continue;
+      if (typeof it.key !== "string" || !ITEM_KEY.test(it.key) || seen.has(it.key)) continue;
+      if (!shortText(it.title, 1)) continue;
+      if (![it.subtitle, it.badge].every((v) => v === undefined || v === null || shortText(v, 0))) continue;
+      const actions = itemActions(it.actions);
+      if (!actions) continue;
+      seen.add(it.key);
+      out.push({ key: it.key, title: it.title, subtitle: str(it.subtitle), badge: str(it.badge), actions });
+    }
+    return out;
+  }
+
+  // itemActions are an item's actions, or null when one breaks the rules.
+  function itemActions(acts) {
+    if (acts === undefined || acts === null) return [];
+    if (!Array.isArray(acts) || acts.length > ITEM_ACTIONS) return null;
+    const out = [];
+    for (const a of acts) {
+      if (!a || typeof a !== "object" || Array.isArray(a)) return null;
+      if (Object.keys(a).some((k) => k !== "name" && k !== "label" && k !== "variant")) return null;
+      if (typeof a.name !== "string" || !ACTION_NAME.test(a.name) || out.some((b) => b.name === a.name)) return null;
+      if (!shortText(a.label, 1)) return null;
+      if (own(a, "variant") && !NODE_VARIANTS.includes(a.variant)) return null;
+      out.push({ name: a.name, label: a.label, variant: own(a, "variant") ? a.variant : "" });
+    }
+    return out;
+  }
+
+  // drawList keeps each item's element by its key, so an item whose text
+  // changed stays where it is and a new one slides in (not on the first
+  // draw, nor under reduced motion). An action sends {key, action}.
+  function drawList(el, node) {
+    const st = drawn(el);
+    st.node = node;
+    const [label, ul] = el.children;
+    label.textContent = str(node.label);
+    label.hidden = !node.label;
+    if (node.label) ul.setAttribute("aria-label", str(node.label)); else ul.removeAttribute("aria-label");
+    if (!st.items) { st.items = new Map(); st.first = true; }
+    const animate = !st.first && !reducedMotion();
+    const next = new Map();
+    const lis = listItems(node.items).map((it) => {
+      let li = st.items.get(it.key);
+      if (!li) {
+        li = document.createElement("li"); li.className = "fl-list-item";
+        const text = document.createElement("div"); text.className = "fl-list-text";
+        const title = document.createElement("span"); title.className = "fl-list-title";
+        const sub = document.createElement("span"); sub.className = "fl-list-subtitle";
+        text.append(title, sub);
+        const badge = document.createElement("span"); badge.className = "fl-badge";
+        const acts = document.createElement("div"); acts.className = "fl-list-actions";
+        li.append(text, badge, acts);
+        if (animate) replay(li, "fl-tr-enter");
+      }
+      const [text, badge, acts] = li.children;
+      text.firstChild.textContent = it.title;
+      text.lastChild.textContent = it.subtitle;
+      text.lastChild.hidden = !it.subtitle;
+      badge.textContent = it.badge;
+      badge.hidden = !it.badge;
+      const h = handler(node, "action");
+      setChildren(acts, it.actions.map((a, i) => {
+        const b = acts.children[i] || document.createElement("button");
+        b.type = "button"; b.className = "fl-button";
+        b.dataset.flPart = "action";
+        b.dataset.flKey = JSON.stringify([it.key, a.name]);
+        b.textContent = a.label;
+        if (a.variant === "primary") b.dataset.tone = "primary"; else delete b.dataset.tone;
+        if (a.variant && a.variant !== "primary") b.dataset.variant = a.variant; else delete b.dataset.variant;
+        b.disabled = !h;
+        b.onclick = (e) => {
+          if (!e.isTrusted) return;
+          const hh = handler(st.node, "action");
+          if (hh) send(st.node, hh, { key: it.key, action: a.name });
+        };
+        return b;
+      }));
+      acts.hidden = it.actions.length === 0;
+      next.set(it.key, li);
+      return li;
+    });
+    st.items = next;
+    st.first = false;
+    setChildren(ul, lis);
+  }
+
+  // A table's row key (row_key): text or a finite number, as the core's.
+  function rowKeyOf(node, r) {
+    const k = typeof node.row_key === "string" && own(r, node.row_key) ? r[node.row_key] : undefined;
+    return typeof k === "string" || (typeof k === "number" && Number.isFinite(k)) ? k : undefined;
+  }
+
+  // tableSelect is the person's pick of a selectable table's row: the page
+  // holds the selection (st.selected, by the key's JSON) and sends select
+  // with one key, or every selected key in the rows' order.
+  function tableSelect(el, k, on) {
+    const st = drawn(el);
+    const node = st.node;
+    const kj = JSON.stringify(k);
+    const multi = node.selectable === "multi";
+    if (multi) { if (on) st.selected.add(kj); else st.selected.delete(kj); }
+    else st.selected = new Set([kj]);
+    const h = handler(node, "select");
+    if (!h) return;
+    if (!multi) { send(node, h, k); return; }
+    const keys = [], seen = new Set();
+    for (const r of Array.isArray(node.rows) ? node.rows.slice(0, TABLE_MAX_ROWS) : []) {
+      if (!r || typeof r !== "object" || Array.isArray(r)) continue;
+      const rk = rowKeyOf(node, r);
+      const j = JSON.stringify(rk);
+      if (rk !== undefined && st.selected.has(j) && !seen.has(j)) { seen.add(j); keys.push(rk); }
+    }
+    send(node, h, keys);
+  }
+
+  // ratingValue reports whether v is a value of the rating: 0 to its max
+  // in steps of 1, or of 0.5 with allow_half (the core's rule).
+  function ratingMax(node) { return Number.isInteger(node.max) && node.max >= 3 && node.max <= 10 ? node.max : 5; }
+  function ratingValue(node, v) {
+    if (typeof v !== "number" || !Number.isFinite(v) || v < 0 || v > ratingMax(node)) return false;
+    return Number.isInteger(node.allow_half === true ? v * 2 : v);
+  }
+
+  const STAR = "M12 2.6l2.9 6.1 6.6.8-4.9 4.6 1.3 6.6L12 17.4l-5.9 3.3 1.3-6.6-4.9-4.6 6.6-.8z";
+
+  // drawRating draws max stars, each one button (two halves with
+  // allow_half), a radio group the arrow keys move along. Picking the
+  // value the rating holds again clears it to 0.
+  function drawRating(el, node) {
+    const st = drawn(el);
+    st.node = node;
+    const [label, stars] = el.children;
+    label.textContent = str(node.label);
+    label.hidden = !node.label;
+    if (node.label) stars.setAttribute("aria-label", str(node.label)); else stars.removeAttribute("aria-label");
+    const max = ratingMax(node), half = node.allow_half === true, step = half ? 0.5 : 1;
+    const own = pageOwn(node);
+    if (node.bind && node.bind in local && ratingValue(node, local[node.bind])) own.value = local[node.bind];
+    if (!ratingValue(node, own.value)) own.value = 0;
+    const sig = max + ":" + half;
+    if (st.sig !== sig) {
+      st.sig = sig;
+      const kids = [];
+      for (let i = 1; i <= max; i++) {
+        const s = document.createElement("span"); s.className = "fl-star";
+        // The back star, and over it the front star in a box as wide as
+        // the star is filled (the start half for a half).
+        const back = svg("svg", { viewBox: "0 0 24 24", "aria-hidden": "true", class: "fl-star-back" });
+        back.appendChild(svg("path", { d: STAR }));
+        const front = document.createElement("span"); front.className = "fl-star-front";
+        const fill = svg("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" });
+        fill.appendChild(svg("path", { d: STAR }));
+        front.appendChild(fill);
+        s.append(back, front);
+        for (const v of half ? [i - 0.5, i] : [i]) {
+          const b = document.createElement("button");
+          b.type = "button"; b.className = "fl-star-pick"; b.setAttribute("role", "radio");
+          b.dataset.flPart = "star"; b.dataset.flKey = JSON.stringify(v); b.dataset.value = String(v);
+          if (half) b.dataset.half = v % 1 ? "start" : "end";
+          s.appendChild(b);
+        }
+        kids.push(s);
+      }
+      stars.replaceChildren(...kids);
+    }
+    const picks = [...stars.querySelectorAll(".fl-star-pick")];
+    const pick = (v, focus) => {
+      v = Math.min(Math.max(Math.round(v / step) * step, 0), max);
+      if (v === own.value) return;
+      own.value = v;
+      mark();
+      if (focus) { const b = picks.find((p) => Number(p.dataset.value) === v) || picks[0]; b.focus(); }
+      bindValue(node, v);
+      const h = handler(st.node, "change");
+      if (h) send(st.node, h, v);
+    };
+    const mark = () => {
+      const v = own.value;
+      [...stars.children].forEach((s, i) => {
+        const fill = Math.min(Math.max(v - i, 0), 1);
+        s.dataset.fill = fill >= 1 ? "full" : fill > 0 ? "half" : "none";
+      });
+      picks.forEach((b) => {
+        const bv = Number(b.dataset.value);
+        b.setAttribute("aria-checked", bv === v ? "true" : "false");
+        b.tabIndex = bv === v || (v === 0 && b === picks[0]) ? 0 : -1;
+        sayShell(b, "aria", "rating_of", [bv, max]);
+      });
+    };
+    for (const b of picks) {
+      b.onclick = (e) => {
+        if (!e.isTrusted) return;
+        const v = Number(b.dataset.value);
+        pick(v === own.value ? 0 : v, false);
+      };
+    }
+    stars.onkeydown = (e) => {
+      if (!e.isTrusted) return;
+      const up = isRTL() ? "ArrowLeft" : "ArrowRight", down = isRTL() ? "ArrowRight" : "ArrowLeft";
+      let to;
+      if (e.key === up || e.key === "ArrowUp") to = own.value + step;
+      else if (e.key === down || e.key === "ArrowDown") to = own.value - step;
+      else if (e.key === "Home") to = 0;
+      else if (e.key === "End") to = max;
+      else return;
+      e.preventDefault();
+      pick(to, true);
+    };
+    mark();
+  }
+
+  // drawStepper shows where a flow is: each step done, current or to come,
+  // and "Step n of m" in the page's locale. current may be bound; a value
+  // that is no step's index is drawn as the nearest one.
+  function drawStepper(el, node) {
+    const [status, ol] = el.children;
+    const steps = (Array.isArray(node.steps) ? node.steps : []).slice(0, 12).map(str);
+    const n = steps.length;
+    let cur = typeof node.current === "number" && Number.isFinite(node.current) ? Math.round(node.current) : 0;
+    cur = Math.min(Math.max(cur, 0), Math.max(n - 1, 0));
+    if (node.label) ol.setAttribute("aria-label", str(node.label)); else ol.removeAttribute("aria-label");
+    sayShell(status, "text", "step_of", [cur + 1, n]);
+    setChildren(ol, steps.map((s, i) => {
+      const li = ol.children[i] || document.createElement("li");
+      if (!li.firstChild) {
+        const m = document.createElement("span"); m.className = "fl-step-mark"; m.setAttribute("aria-hidden", "true");
+        const t = document.createElement("span"); t.className = "fl-step-label";
+        li.append(m, t);
+      }
+      li.className = "fl-step";
+      li.dataset.state = i < cur ? "done" : i === cur ? "current" : "todo";
+      if (i === cur) li.setAttribute("aria-current", "step"); else li.removeAttribute("aria-current");
+      li.firstChild.textContent = i < cur ? "✓" : String(i + 1);
+      li.lastChild.textContent = s;
+      return li;
+    }));
   }
 
   // --- form inputs (RFC HM Amendment 5, §A5.3) ----------------------------
@@ -1398,6 +1707,8 @@
     clock: { at: "time" },
     table: { rows: "series" },
     map: { markers: "series", center: "latlon" },
+    list: { items: "series" },
+    stepper: { current: "number" },
   };
   // DISPLAY are the types drawn in the page's locale.
   const DISPLAY = new Set(["stat", "gauge", "clock", "chart", "table", "map"]);
@@ -2130,7 +2441,9 @@
   // A table's rows are objects, drawn by its columns as text. Rows keep
   // their element by row_key, so a row whose shown values changed flashes
   // once and a new row slides in (neither under reduced motion, nor on the
-  // first draw). A header sorts the rows on the page only (no event).
+  // first draw). A header sorts the rows on the page only (no event), unless
+  // sortable is false. A selectable table's rows each carry a select
+  // control (RFC HM §A5.5): the selection is the page's, sent as select.
 
   const TABLE_ROWS = 50, TABLE_MAX_ROWS = 1000;
 
@@ -2141,21 +2454,35 @@
     caption.textContent = str(node.label);
     caption.hidden = !node.label;
     const cols = (Array.isArray(node.columns) ? node.columns : []).filter((c) => c && typeof c.key === "string").slice(0, 24);
-    const csig = JSON.stringify(cols);
+    // RFC HM §A5.5: sortable false keeps the headers as text; selectable
+    // single or multi (with row_key) adds a select control to each row.
+    const sortable = node.sortable !== false;
+    const sel = (node.selectable === "single" || node.selectable === "multi") && typeof node.row_key === "string" ? node.selectable : "";
+    const csig = JSON.stringify([cols, sortable, sel, sel ? node.row_key : ""]);
     if (st.cols !== csig) {
       st.cols = csig;
       st.sort = null;
       st.rows = new Map();
+      st.selected = new Set();
       st.first = true;
       tbody.replaceChildren();
       const tr = document.createElement("tr");
-      for (const c of cols) {
+      if (sel) { const th = document.createElement("th"); th.className = "fl-select-col"; tr.appendChild(th); }
+      cols.forEach((c, i) => {
         const th = document.createElement("th");
         th.scope = "col";
+        th.dataset.col = String(i);
         if (c.align) th.dataset.align = c.align;
+        const name = str(c.label !== undefined && c.label !== null ? c.label : c.key);
+        if (!sortable) {
+          th.textContent = name;
+          tr.appendChild(th);
+          return;
+        }
         const b = document.createElement("button");
         b.type = "button";
-        b.textContent = str(c.label !== undefined && c.label !== null ? c.label : c.key);
+        b.textContent = name;
+        sayShell(b, "aria", "sort", [name]);
         // Sorting is the page's own view: it sends nothing, so any click,
         // the person's or not, may sort.
         b.onclick = () => {
@@ -2165,14 +2492,24 @@
         };
         th.appendChild(b);
         tr.appendChild(th);
-      }
+      });
       thead.replaceChildren(tr);
     }
     const sort = st.sort || defaultSort(node);
-    [...thead.querySelectorAll("th")].forEach((th, i) => {
+    [...thead.querySelectorAll("th[data-col]")].forEach((th, i) => {
       const on = sort && cols[i] && sort.key === cols[i].key;
       th.setAttribute("aria-sort", on ? (sort.dir === "desc" ? "descending" : "ascending") : "none");
     });
+    // The keys the core holds (its first TABLE_MAX_ROWS rows, lists.go): a
+    // selected row that is gone leaves the selection, with no event.
+    const held = new Set();
+    if (sel) {
+      for (const r of Array.isArray(node.rows) ? node.rows.slice(0, TABLE_MAX_ROWS) : []) {
+        if (r && typeof r === "object" && !Array.isArray(r) && rowKeyOf(node, r) !== undefined) held.add(JSON.stringify(rowKeyOf(node, r)));
+      }
+      for (const k of [...st.selected]) if (!held.has(k)) st.selected.delete(k);
+    }
+    const off = sel ? 1 : 0, picked = new Set();
     let rows = (Array.isArray(node.rows) ? node.rows : []).filter((r) => r && typeof r === "object" && !Array.isArray(r));
     if (sort) {
       const dir = sort.dir === "desc" ? -1 : 1;
@@ -2194,15 +2531,17 @@
       let row = st.rows.get(key);
       if (!row) {
         const tr = document.createElement("tr");
-        for (let j = 0; j < cols.length; j++) tr.appendChild(document.createElement("td"));
+        for (let j = 0; j < cols.length + off; j++) tr.appendChild(document.createElement("td"));
+        if (off) tr.firstChild.className = "fl-select-cell";
         row = { tr, sig: null };
         if (animate) replay(tr, "fl-tr-enter");
       } else if (row.sig !== sig && animate) {
         replay(row.tr, "fl-tr-flash");
       }
+      if (off) drawRowSelect(el, row.tr.firstChild, node, rowKeyOf(node, r), held, picked);
       if (row.sig !== sig) {
         texts.forEach((t, j) => {
-          const td = row.tr.children[j];
+          const td = row.tr.children[j + off];
           td.textContent = t;
           const align = cols[j].align || (toNumber(cells[j]) !== undefined && typeof cells[j] !== "boolean" ? "end" : "");
           if (align) td.dataset.align = align; else delete td.dataset.align;
@@ -2215,6 +2554,28 @@
     st.rows = next;
     st.first = false;
     setChildren(tbody, trs);
+  }
+
+  // drawRowSelect puts a row's select control in its first cell: a radio
+  // (single) or a checkbox (multi), only for the first row of a key the
+  // core holds (picked notes the keys given one).
+  function drawRowSelect(el, td, node, k, held, picked) {
+    const kj = k === undefined ? "" : JSON.stringify(k);
+    if (k === undefined || !held.has(kj) || picked.has(kj)) { td.replaceChildren(); return; }
+    picked.add(kj);
+    const type = node.selectable === "multi" ? "checkbox" : "radio";
+    let input = td.firstChild;
+    if (!input || input.type !== type) {
+      input = document.createElement("input");
+      input.type = type;
+      input.dataset.flPart = "row";
+      td.replaceChildren(input);
+    }
+    input.name = "fl-select-" + node.id;
+    input.dataset.flKey = kj;
+    input.checked = drawn(el).selected.has(kj);
+    sayShell(input, "aria", "select_row");
+    input.onchange = (e) => { if (e.isTrusted) tableSelect(el, k, input.checked); };
   }
 
   function defaultSort(node) {

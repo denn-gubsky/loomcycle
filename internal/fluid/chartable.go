@@ -8,9 +8,10 @@ import (
 )
 
 // The chart and table of RFC HR §5's first wave. Both show values, usually
-// from the data model, and send no events: the person's hover over a chart
-// and sort of a table stay on the page. The shell draws them (D12); the
-// core checks only that their props say what the shell can read.
+// from the data model. A chart sends no events and a table only a selectable
+// one's select (lists.go): a hover over a chart and the sort of a table stay on
+// the page. The shell draws them (D12); the core checks only that their props
+// say what the shell can read.
 //
 // A chart's series name their points by JSON Pointer in the series itself
 // (§5), not by "from": a series is a pointer into the data model, such as
@@ -263,7 +264,7 @@ func checkTable(n *Node) error {
 			return invalidf("node %q: max_rows must be a whole number from 1 to %d", n.ID, MaxTableRows)
 		}
 	}
-	return nil
+	return checkTableSelect(n)
 }
 
 // checkColumnFormat reads a column's format: a number's {decimals, unit,

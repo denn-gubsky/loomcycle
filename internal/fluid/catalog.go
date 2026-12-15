@@ -143,7 +143,9 @@ var catalog = map[string]typeSpec{
 	"clock": {check: checkClock, bindable: props("at")},
 	// A chart's series name their points by pointer themselves (§5).
 	"chart": {check: checkChart},
-	"table": {check: checkTable, bindable: props("rows")},
+	// A table sorts on the page (no event) and, selectable, sends select
+	// (RFC HM Amendment 5, §A5.5; lists.go).
+	TypeTable: {gestures: gestures("select"), check: checkTable, value: valueTable, bindable: props("rows")},
 	// A map's trail names its points by pointer itself, as a series does
 	// (RFC HR §6).
 	"map": {check: checkMap, bindable: props("markers", "center")},
@@ -168,6 +170,12 @@ var catalog = map[string]typeSpec{
 	TypeDialog:  {container: true, gestures: gestures("dismiss"), check: checkDialog, value: valueNone},
 	"divider":   {check: checkSteps("spacing")},
 	"spacer":    {check: checkSteps("size")},
+	// RFC HM Amendment 5, §A5.5 and §A5.6 (lists.go). A list's items and
+	// a table's rows bind; an event names a row by its key, checked against
+	// the rows the core holds for the node (D31). A stepper only shows.
+	TypeList:    {gestures: gestures("action"), check: checkList, value: valueList, bindable: props("items")},
+	TypeRating:  {gestures: gestures("change"), check: checkRating, value: valueRating},
+	TypeStepper: {check: checkStepper, bindable: props("current")},
 	// The person's theme switch (RFC HM Amendment 4, §A4.5): its one event
 	// is the core's, so it declares no gesture.
 	ThemeSwitchType: {check: checkThemeSwitch, value: valueThemeSwitch},

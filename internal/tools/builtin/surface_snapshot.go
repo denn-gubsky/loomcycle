@@ -137,7 +137,7 @@ func (s *Surface) snapshot(ctx context.Context, owner lifecycle.Owner, row store
 		d.Theme = in.Theme
 		design = &d
 	}
-	steps, echo, err := parseSnapshotActions(in.Actions, cur)
+	steps, echo, err := parseSnapshotActions(in.Actions, cur, data)
 	if err != nil {
 		return workspaceRefusal("invalid_argument", err.Error())
 	}
@@ -199,7 +199,7 @@ func (s *Surface) snapshot(ctx context.Context, owner lifecycle.Owner, row store
 		out["errors"] = errs
 	}
 	if len(steps) > 0 {
-		events, state := snapshotEvents(cur, res.Report.Posts)
+		events, state := snapshotEvents(cur, data, res.Report.Posts)
 		out["actions"] = snapshotActionsOut(echo, res.Report.Actions)
 		out["events"] = events
 		if state != nil {
