@@ -229,6 +229,9 @@ func (m *httpMockConnector) VolumeDef(context.Context, json.RawMessage) (connect
 func (m *httpMockConnector) DesignSystemDef(context.Context, json.RawMessage) (connector.ToolResult, error) {
 	return connector.ToolResult{}, nil
 }
+func (m *httpMockConnector) FontDef(context.Context, json.RawMessage) (connector.ToolResult, error) {
+	return connector.ToolResult{}, nil
+}
 
 func (m *httpMockConnector) EgressRouteDef(context.Context, json.RawMessage) (connector.ToolResult, error) {
 	return connector.ToolResult{}, errors.New("not implemented")

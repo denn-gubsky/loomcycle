@@ -1035,6 +1035,9 @@ func (m *mockConnector) VolumeDef(context.Context, json.RawMessage) (connector.T
 func (m *mockConnector) DesignSystemDef(context.Context, json.RawMessage) (connector.ToolResult, error) {
 	return connector.ToolResult{}, nil
 }
+func (m *mockConnector) FontDef(context.Context, json.RawMessage) (connector.ToolResult, error) {
+	return connector.ToolResult{}, nil
+}
 
 func (m *mockConnector) EgressRouteDef(context.Context, json.RawMessage) (connector.ToolResult, error) {
 	return connector.ToolResult{}, nil

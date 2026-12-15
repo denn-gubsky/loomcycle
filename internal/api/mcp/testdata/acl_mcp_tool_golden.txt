@@ -27,6 +27,7 @@ erasure	substrate:tenant	false
 evaluation	runs:read	false
 export_snapshot	-	false
 file	runs:read	false
+fontdef	substrate:tenant	false
 get_run	runs:read	true
 get_runtime_state	-	false
 get_snapshot	-	false

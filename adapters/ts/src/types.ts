@@ -11363,6 +11363,88 @@ export interface DesignSystemDefNameSummary {
   last_updated: string;
 }
 
+/** One face of a FontDef create or fork (RFC HM Amendment 5): a new WOFF2
+ *  file as standard base64 (`data`), or a file the tenant already stored by
+ *  its `sha256` — never both. */
+export interface FontDefFaceInput {
+  /** 100 to 900. */
+  weight: number;
+  style: "normal" | "italic";
+  /** A CSS unicode-range, e.g. `U+0000-00FF, U+0131`. */
+  unicode_range?: string;
+  /** The WOFF2 file as standard base64, at most 1 MiB decoded. */
+  data?: string;
+  /** A stored face file of the tenant, 64 lower-case hex digits. */
+  sha256?: string;
+}
+
+/** The body of `POST /v1/_fontdef` (RFC HM Amendment 5): a tenant's own
+ *  WOFF2 fonts, written by its operators only. */
+export interface FontDefInput {
+  op: "create" | "fork" | "get" | "list" | "retire" | "promote" | "face";
+  /** create/fork, list (one font's versions), get (the active version):
+   *  lower-case letters, digits and `-`, 1 to 40, never a bundled font
+   *  role's or family's. */
+  name?: string;
+  /** get/retire/promote: the version. */
+  def_id?: string;
+  /** fork: the version to fork (default: the name's active one). */
+  parent_def_id?: string;
+  /** create (required), fork (default the parent's): the display name. */
+  family?: string;
+  /** create (required), fork (default the parent's): one short line, e.g.
+   *  `OFL-1.1`. Recorded, not judged. */
+  license?: string;
+  /** create (required), fork (default the parent's): 1 to 8 faces. */
+  faces?: FontDefFaceInput[];
+  /** create/fork: why this version. */
+  description?: string;
+  /** create defaults true, fork false. */
+  promote?: boolean;
+  /** retire: true to retire, false to un-retire. */
+  retired?: boolean;
+  /** face: the stored face file to return. */
+  sha256?: string;
+}
+
+/** One stored face of a font version, named by its file's hash. */
+export interface FontDefFace {
+  weight: number;
+  style: "normal" | "italic";
+  unicode_range?: string;
+  sha256: string;
+  size: number;
+}
+
+/** One stored font version as create/fork/get/list report it. */
+export interface FontDefRecord {
+  def_id: string;
+  name: string;
+  version: number;
+  parent_def_id?: string;
+  description?: string;
+  content_sha256: string;
+  created_at: string;
+  /** The subject of the tenant operator who wrote it. */
+  created_by?: string;
+  retired: boolean;
+  definition: { family: string; license: string; faces: FontDefFace[] };
+  /** create/fork: whether this version was made active. */
+  promoted?: boolean;
+}
+
+/** One font name of the tenant, as `list` with no name reports it (beside
+ *  `used_bytes` and `limit_bytes`). */
+export interface FontDefNameSummary {
+  name: string;
+  version_count: number;
+  live_version_count: number;
+  latest_version: number;
+  active_def_id?: string;
+  active_version?: number;
+  last_updated: string;
+}
+
 /** The body of `POST /v1/_clientdef`. */
 export interface ClientDefInput {
   op: "create" | "update" | "get" | "list" | "retire" | "verify" | "rotate_secret";

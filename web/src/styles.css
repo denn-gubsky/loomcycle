@@ -10476,3 +10476,43 @@ button.danger:disabled {
     grid-template-columns: 1fr;
   }
 }
+
+/* Fonts panel on the Design systems page (RFC HM Amendment 5): the tenant's own WOFF2 fonts, each face previewed. */
+.fonts-panel {
+  border-top: 1px solid var(--border);
+  margin-top: 8px;
+}
+.fonts-layout {
+  display: grid;
+  grid-template-columns: minmax(180px, 220px) minmax(320px, 1fr);
+  gap: 16px;
+  padding: 0 16px 16px;
+  align-items: start;
+}
+.fonts-faces {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.fonts-face {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px;
+  margin-bottom: 8px;
+}
+.fonts-face-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.fonts-sample {
+  font-size: 20px;
+  margin: 8px 0 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 1100px) {
+  .fonts-layout {
+    grid-template-columns: 1fr;
+  }
+}

@@ -5209,6 +5209,8 @@ workspace:
 - **The agent's `workspace.feed_tools`.** A list of at most 64 MCP tool names, each exactly `mcp__<server>__<tool>` (no `*` or `?`), that the agent's surfaces may poll as MCP feeds. It grants nothing alone: each tool must also be in the agent's `tools`. Authority, not content (not part of `content_sha256`), not per-run overridable; a sub-agent keeps only the tools both it and its parent list, and an `AgentDef` author may list only feed tools it holds.
 - **Channels and limits.** A surface declares three channels on its workspace (`events`, `input`, `state`), counted toward `workspace.link.max_channels`, and its page is one of `workspace.expose.max_per_workspace`. Its page closes idle as any page does (`workspace.expose.idle_timeout_s` and `max_idle_timeout_s`, and leases by `max_lease_s`). The person's events are bounded by each channel's `max_per_minute` and `channel_listen.max_wakes_per_minute`.
 
+- **Tenant fonts (RFC HM Amendment 5).** A tenant operator uploads the tenant's own WOFF2 fonts with `FontDef` (`POST /v1/_fontdef`, the gRPC `FontDef` RPC, the MCP tool `fontdef`, the Web UI's Design systems page). There is nothing to configure and no agent grant: no agent writes a font. The bounds are fixed: 1 MiB a face, 8 faces a font, 32 MiB of font files a tenant. See [FLUIDUI.md](FLUIDUI.md#a-tenants-own-fonts).
+
 Policy and tuning, so yaml only; unknown keys are refused. With `enabled` off every `Surface` call is refused `surface_off`. The FluidUI guide ([FLUIDUI.md](FLUIDUI.md)) is the full reference.
 
 ## 9o. Teams in the configuration (`teams:`)

@@ -33,6 +33,9 @@ function stubServer(answer: (body: Record<string, unknown>) => Response): Call[]
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      // The fonts panel below the editor lists the tenant's fonts; it has its
+      // own test (designs/FontsPanel.test.tsx).
+      if (String(input) === "/v1/_fontdef") return ok({ names: [], used_bytes: 0, limit_bytes: 33554432 });
       expect(String(input)).toBe("/v1/_designsystemdef");
       const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
       calls.push({ op: String(body.op), body });

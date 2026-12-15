@@ -430,6 +430,14 @@ func (s *Server) DesignSystemDef(ctx context.Context, req *loomcyclepb.Substrate
 	return s.dispatchSubstrateRPC(ctx, "DesignSystemDef", req, s.connector.DesignSystemDef)
 }
 
+// FontDef serves the RFC HM Amendment 5 §A5.1 FontDef gRPC RPC — a tenant's
+// own WOFF2 fonts. Same shape as the other substrate RPCs; tenant-confined
+// (ScopeTenant) with tenant authority enforced in the tool. A face travels
+// base64 in input_json, within the server's 4 MiB message bound.
+func (s *Server) FontDef(ctx context.Context, req *loomcyclepb.SubstrateRequest) (*loomcyclepb.SubstrateResponse, error) {
+	return s.dispatchSubstrateRPC(ctx, "FontDef", req, s.connector.FontDef)
+}
+
 // OutboundWebhookDef serves the RFC HX P1 OutboundWebhookDef gRPC RPC: a
 // tenant's outbound webhook definitions. Same shape as the other substrate
 // RPCs; tenant-confined (ScopeTenant) with tenant authority enforced in the

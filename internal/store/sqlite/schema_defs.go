@@ -292,6 +292,50 @@ func agentDefsSection() schemaPlan {
 	}}
 }
 
+// fontDefsSection: a tenant's own fonts (FontDef), their face files and the
+// per-tenant usage row.
+func fontDefsSection() schemaPlan {
+	return schemaPlan{tables: []string{
+		// RFC HM Amendment 5 §A5.1 — a tenant's own WOFF2 font families
+		// (FontDef), their face files by (tenant, sha256), and the per-tenant
+		// usage row a create locks. Mirrors postgres migration 0171.
+		`CREATE TABLE IF NOT EXISTS font_defs (
+			def_id         TEXT    PRIMARY KEY,
+			tenant_id      TEXT    NOT NULL DEFAULT '',
+			name           TEXT    NOT NULL,
+			version        INTEGER NOT NULL,
+			parent_def_id  TEXT    NOT NULL DEFAULT '',
+			definition     TEXT    NOT NULL,
+			description    TEXT    NOT NULL DEFAULT '',
+			content_sha256 TEXT    NOT NULL,
+			created_at     INTEGER NOT NULL,
+			created_by     TEXT    NOT NULL DEFAULT '',
+			retired        INTEGER NOT NULL DEFAULT 0,
+			UNIQUE(tenant_id, name, version)
+		)`,
+		`CREATE TABLE IF NOT EXISTS font_def_active (
+			tenant_id   TEXT    NOT NULL DEFAULT '',
+			name        TEXT    NOT NULL,
+			def_id      TEXT    NOT NULL,
+			promoted_at INTEGER NOT NULL,
+			promoted_by TEXT    NOT NULL DEFAULT '',
+			PRIMARY KEY(tenant_id, name)
+		)`,
+		`CREATE TABLE IF NOT EXISTS font_files (
+			tenant_id  TEXT    NOT NULL DEFAULT '',
+			sha256     TEXT    NOT NULL,
+			size       INTEGER NOT NULL,
+			data       BLOB    NOT NULL,
+			created_at INTEGER NOT NULL,
+			PRIMARY KEY(tenant_id, sha256)
+		)`,
+		`CREATE TABLE IF NOT EXISTS font_file_usage (
+			tenant_id TEXT    PRIMARY KEY,
+			bytes     INTEGER NOT NULL DEFAULT 0
+		)`,
+	}}
+}
+
 // serviceDefsSection: MCP server, schedule and A2A definitions with their
 // active pointers, and the scheduler run state.
 func serviceDefsSection() schemaPlan {

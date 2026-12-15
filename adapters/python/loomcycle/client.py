@@ -1310,6 +1310,24 @@ class LoomcycleClient:
         contract."""
         return await self._dispatch_substrate("DesignSystemDef", input)
 
+    async def font_def(self, input: Mapping[str, Any]) -> Mapping[str, Any]:
+        """Invoke the FontDef tool — this tenant's own WOFF2 fonts (RFC HM
+        Amendment 5), for a FluidUI design to name beside the bundled
+        families. Versioned like :meth:`design_system_def`: ``create``
+        (``name``, ``family``, ``license``, ``faces`` — each ``weight``,
+        ``style``, optional ``unicode_range`` and ``data``, the WOFF2 file as
+        standard base64, or ``sha256`` of a stored file), ``fork`` (``name``,
+        optional ``parent_def_id`` / ``family`` / ``license`` / ``faces``),
+        ``get`` (``def_id`` or ``name``), ``list`` (optional ``name``),
+        ``retire`` (``def_id``, ``retired``), ``promote`` (``def_id``) and
+        ``face`` (``sha256``: one stored face file as base64). WOFF2 only, at
+        most 1 MiB a face, 8 faces a font, 32 MiB of font files a tenant; a
+        gRPC message is bounded at 4 MiB, so a larger family is stored with
+        ``fork``, naming the stored faces by ``sha256``. Tenant operators only
+        (``substrate:tenant``); no agent can call it. Same error contract as
+        :meth:`agent_def`."""
+        return await self._dispatch_substrate("FontDef", input)
+
     async def team_def(self, input: Mapping[str, Any]) -> Mapping[str, Any]:
         """Invoke the TeamDef substrate tool — agent-team workflow graphs
         (RFC AP). Op-discriminated: create / fork / get / list / retire /

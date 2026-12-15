@@ -682,6 +682,16 @@ type Connector interface {
 	// `designsystemdef` and the adapters.
 	DesignSystemDef(ctx context.Context, input json.RawMessage) (ToolResult, error)
 
+	// FontDef — RFC HM Amendment 5 §A5.1: a tenant's own WOFF2 font families,
+	// versioned like DesignSystemDef (create / fork / get / list / retire /
+	// promote, plus face to read one stored face file). TENANT-CONFINED
+	// (ScopeTenant) and NOT an in-run tool: no agent may upload a font (D25).
+	// The tool stamps the caller's authoritative tenant and reads another
+	// tenant's version or face hash as not found. Reachable via POST
+	// /v1/_fontdef, the gRPC FontDef RPC, the MCP meta-tool `fontdef` and the
+	// TS adapter.
+	FontDef(ctx context.Context, input json.RawMessage) (ToolResult, error)
+
 	// EgressRouteDef — RFC GW P4: the egress routes a tenant writes for its
 	// workspaces. Op-discriminated (create / get / list / delete), flat like
 	// VolumeDef. TENANT-CONFINED (ScopeTenant) and NOT an in-run tool: no agent

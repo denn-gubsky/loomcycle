@@ -40,6 +40,7 @@ var mcpWrapperSchemas = map[string]string{
 	"egressroutedef":     egressRouteDefInputSchema,
 	"outboundwebhookdef": outboundWebhookDefInputSchema,
 	"designsystemdef":    designSystemDefInputSchema,
+	"fontdef":            fontDefInputSchema,
 	"credentialdef":      credentialDefInputSchema,
 	"evaluation":         evaluationInputSchema,
 	"context":            contextInputSchema,

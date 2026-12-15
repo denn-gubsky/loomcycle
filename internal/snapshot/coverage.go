@@ -242,6 +242,19 @@ var tableCoverageMap = map[string]tableCoverage{
 	// RFC FL P0b: a runtime app client names where people's sign-in codes
 	// go. Its redirect URIs and origins are THIS deployment's apps, and its
 	// sign-ins (above) never travel; a target registers its own clients.
+	// RFC HM Amendment 5 §A5.1 (P4): a tenant's uploaded fonts. Not carried
+	// yet: the face files are binary, up to 32 MiB a tenant, and the JSON
+	// envelope is the wrong vehicle for them; whether a snapshot carries them
+	// is decided with P5, where a design first names one. A restored host
+	// has the tenant upload them again.
+	"font_defs": {Kind: coverOmitted, Backends: onBoth,
+		Reason: "tenant font families name binary face files (font_files) that are not carried yet; re-uploaded on the target"},
+	"font_def_active": {Kind: coverOmitted, Backends: onBoth,
+		Reason: "active pointers of font_defs, which are not carried"},
+	"font_files": {Kind: coverOmitted, Backends: onBoth,
+		Reason: "binary WOFF2 face files, up to 32 MiB a tenant, outside the JSON envelope's size; re-uploaded on the target"},
+	"font_file_usage": {Kind: coverOmitted, Backends: onBoth,
+		Reason: "derived: the sum of font_files' sizes per tenant, and the row a font create locks"},
 	"client_defs": {Kind: coverOmitted, Backends: onBoth,
 		Reason: "runtime app clients registered on THIS deployment; a restored one would send this deployment's sign-in codes to the source's apps"},
 	// RFC ID part C: hashes of confidential clients' secrets. Like a

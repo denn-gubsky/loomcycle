@@ -122,6 +122,10 @@ func CarvedOut(method, path string) bool {
 	// never a member's.
 	case path == "/v1/_designsystemdef":
 		return true
+	// RFC HM Amendment 5 §A5.1 (D25): a font is a parser input the core
+	// takes only from the tenant's operators, never a member.
+	case path == "/v1/_fontdef":
+		return true
 	// RFC HX D3: an outbound webhook says where a stored credential is
 	// sent — the operator's call, never a member's.
 	case path == "/v1/_outboundwebhookdef":

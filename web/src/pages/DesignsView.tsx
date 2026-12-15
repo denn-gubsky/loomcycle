@@ -15,6 +15,7 @@ import {
 import ErrorNotice from "../components/ErrorNotice";
 import { useAgentsT } from "../i18n/agents";
 import DesignPreview from "./designs/DesignPreview";
+import FontsPanel from "./designs/FontsPanel";
 
 // DesignsView (/designs, RFC HM Amendment 4 §A4.9) — the tenant's own FluidUI
 // design systems. The list on the left is the tenant's designs (server-side
@@ -325,6 +326,7 @@ export default function DesignsView() {
           {check.state === "ok" && <DesignPreview design={check.resolved} />}
         </section>
       </div>
+      <FontsPanel />
     </div>
   );
 }
