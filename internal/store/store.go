@@ -1879,6 +1879,7 @@ type Store interface {
 	DeviceAuthStore
 	TenantAuthPolicyStore
 	TenantTelemetryPolicyStore
+	DeploymentStore
 	OAuthStore
 	ClientDefStore
 	EvaluationStore

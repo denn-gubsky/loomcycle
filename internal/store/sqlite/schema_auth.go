@@ -360,6 +360,13 @@ func oauthSection() schemaPlan {
 			active_at      INTEGER NOT NULL,
 			generation     INTEGER NOT NULL UNIQUE
 		)`,
+		// RFC IF Q3a deployment id, one row. Mirrors postgres migration
+		// 0170 (see 0170_deployment_identity.up.sql for the design).
+		`CREATE TABLE IF NOT EXISTS deployment_identity (
+			singleton     INTEGER PRIMARY KEY CHECK (singleton = 1),
+			deployment_id TEXT    NOT NULL,
+			created_at    INTEGER NOT NULL
+		)`,
 		// RFC FA P6 passkeys, WebAuthn ceremonies and SCIM resources.
 		// Mirrors postgres migration 0126 (see 0126_passkeys_scim.up.sql
 		// for the design).
