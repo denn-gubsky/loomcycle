@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/url"
 	"sync"
 	"time"
 
@@ -60,6 +61,19 @@ type Engine struct {
 	// rotation is not lost to a concurrent one and a create-only check holds.
 	// The store has no create-only write, so two replicas can still race.
 	cryptoMu sync.Mutex
+	// cleartext is the operator's private-host allowlist as it admits an
+	// http allowed_urls entry (RFC IG). The zero value admits none.
+	cleartext CleartextPolicy
+}
+
+// EngineOption configures an Engine at construction.
+type EngineOption func(*Engine)
+
+// WithCleartextPolicy lets restricted credentials be stored for, and sent
+// to, http URLs on the operator's private hosts (RFC IG). Without it every
+// allowed_urls entry and every restricted send is https only.
+func WithCleartextPolicy(p CleartextPolicy) EngineOption {
+	return func(e *Engine) { e.cleartext = p }
 }
 
 // ErrUnopenable is returned when the credential a name resolves to is stored
@@ -84,8 +98,40 @@ var (
 
 // NewEngine builds an Engine over a store and a Sealer (the Sealer may be
 // disabled — no KEK — in which case PutInline fails and inline resolves error).
-func NewEngine(st Store, sealer *Sealer) *Engine {
-	return &Engine{store: st, sealer: sealer, inline: inlineBackend{sealer: sealer}, now: time.Now}
+func NewEngine(st Store, sealer *Sealer, opts ...EngineOption) *Engine {
+	e := &Engine{store: st, sealer: sealer, inline: inlineBackend{sealer: sealer}, now: time.Now}
+	for _, o := range opts {
+		o(e)
+	}
+	return e
+}
+
+// NormalizeAllowedURLs is the package NormalizeAllowedURLs under the engine's
+// cleartext policy: what a credential's allowed_urls are checked with when it
+// is created or placed.
+func (e *Engine) NormalizeAllowedURLs(in *[]string) (*[]string, error) {
+	return NormalizeAllowedURLsFor(in, e.cleartext)
+}
+
+// URLAllowed is the package URLAllowed under the engine's cleartext policy:
+// the one rule every send and every authoring check that names a
+// destination asks, so an http entry is honoured, or refused, the same way
+// everywhere.
+func (e *Engine) URLAllowed(allowed *[]string, target string) bool {
+	return URLAllowedFor(allowed, target, e.cleartext)
+}
+
+// pinFor pins the request a restricted credential is about to be sent with
+// (netguard.Pin). A target on plain http is pinned as cleartext too
+// (netguard.PinCleartext): its connection must then reach a private,
+// loopback or link-local address, judged on the address actually connected
+// to, so a listed name whose DNS answers a public address carries nothing
+// across the internet in the clear.
+func pinFor(ctx context.Context, target string) bool {
+	if u, err := url.Parse(target); err == nil && u.Scheme == "http" {
+		return netguard.PinCleartext(ctx)
+	}
+	return netguard.Pin(ctx)
 }
 
 // InlineEnabled reports whether inline (encrypted) credentials can be stored.
@@ -480,10 +526,10 @@ func (e *Engine) resolve(ctx context.Context, tenantID, agentName, userID, name 
 		if target == nil {
 			return Resolved{}, false, fmt.Errorf("%w (%q)", ErrRestricted, name)
 		}
-		if !URLAllowed(allowed, *target) {
+		if !e.URLAllowed(allowed, *target) {
 			return Resolved{}, false, fmt.Errorf("%w (%q)", ErrURLNotAllowed, name)
 		}
-		if !netguard.Pin(ctx) {
+		if !pinFor(ctx, *target) {
 			return Resolved{}, false, fmt.Errorf("%w (%q)", ErrNotPinnable, name)
 		}
 	}
@@ -763,7 +809,7 @@ func (e *Engine) HasKeyFor(ctx context.Context, tenantID, agentName, userID, nam
 		return true, false, err
 	}
 	allowed := restrictionOf(row.Definition)
-	return true, allowed == nil || URLAllowed(allowed, targetURL), nil
+	return true, allowed == nil || e.URLAllowed(allowed, targetURL), nil
 }
 
 func (e *Engine) backendFor(name string) (Backend, error) {
