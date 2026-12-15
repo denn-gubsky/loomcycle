@@ -401,6 +401,72 @@ func (m *Manager) GetDurable(ctx context.Context, o Owner, name string) (store.W
 	return r, nil
 }
 
+// MaxParkedListed bounds ListParked: what one list answers, so a user with
+// many durable workspaces (max_per_user 0 is unbounded) costs one answer
+// of known size and at most this many run reads.
+const MaxParkedListed = 100
+
+// ParkedWorkspace is one of the user's durable workspaces the calling run
+// does not hold: parked, or held by another run of the user.
+type ParkedWorkspace struct {
+	Row store.WorkspaceRow
+	// HeldBy is the agent id of the other live run of the user that holds
+	// it, as the held refusal of open names it; "" when no live run does.
+	HeldBy string
+	Held   bool
+}
+
+// ListParked returns the user's durable workspaces the run o does not hold,
+// ordered by name, at most MaxParkedListed (truncated reports more were
+// left out), so a new run sees what it may open again by name. One being
+// removed (releasing) is left out. None when durable workspaces are off,
+// the owner is the MCP server's principal or has no user: no open could
+// reach them, and nil, not an empty list. It grants nothing: the open
+// asks everything again.
+func (m *Manager) ListParked(ctx context.Context, o Owner) (out []ParkedWorkspace, truncated bool, err error) {
+	if !m.durable.Enabled || o.IsPrincipal() || o.UserID == "" {
+		return nil, false, nil
+	}
+	rows, err := m.store.WorkspaceListDurableByUser(ctx, o.TenantID, o.UserID)
+	if err != nil {
+		return nil, false, err
+	}
+	out = []ParkedWorkspace{} // none to show is an empty list, not nil
+	for _, r := range rows {
+		// The query asks for these already; a store that ever answered
+		// wider must not show one user another's workspaces.
+		if r.TenantID != o.TenantID || r.UserID != o.UserID || r.Lifetime != store.WorkspaceLifetimeDurable {
+			continue
+		}
+		if r.State == store.WorkspaceReleasing {
+			continue
+		}
+		if r.OwnerKind == store.WorkspaceOwnerRun && r.OwnerRunID == o.RunID {
+			continue // the run's own: list's workspaces names it
+		}
+		if r.OwnerKind != store.WorkspaceOwnerRun && r.OwnerKind != store.WorkspaceOwnerParked {
+			continue
+		}
+		if len(out) == MaxParkedListed {
+			return out, true, nil
+		}
+		p := ParkedWorkspace{Row: r}
+		if r.OwnerKind == store.WorkspaceOwnerRun {
+			// A run that ended (the sweeper has not parked it yet) holds
+			// nothing: the next open takes it, as openDurable does.
+			ended, err := m.ownerEnded(ctx, r.OwnerRunID)
+			if err != nil {
+				return nil, false, err
+			}
+			if !ended {
+				p.Held, p.HeldBy = true, r.OwnerAgentID
+			}
+		}
+		out = append(out, p)
+	}
+	return out, false, nil
+}
+
 // EraseDurable removes every durable workspace of user in tenant, pinned or
 // parked, as a discard does (RFC GW P12 ruling Q2: a user's erasure), and
 // returns how many it removed. A worker away removes the directory at its

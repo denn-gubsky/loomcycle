@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"slices"
 	"sort"
 	"strings"
@@ -72,7 +73,7 @@ func (w *Workspace) Name() string { return "Workspace" }
 
 func (w *Workspace) Description() string {
 	return "Open a workspace — a directory on a workspace worker, away from the runtime — and run shell commands and file operations in it. " +
-		"Pick the operation with `op`: open (`name`, optional `toolchain` or `toolchains`: what the worker must carry, default python and node; optional `egress`: the routes it may reach the network through, default all your grant names (one that is no route is refused no_route when named, and left out and named in `warnings` when not); with `repo`, an https repository URL, a git workspace: the repository checked out on its own branch, optional `branch` (default loom/<name>-<id>), `base` (a full ref or commit to start at, default the forge's default branch) and `credential` ($cred:<name>), which needs your git_remote fetch), list, status, release; toolchains lists the toolchains a workspace you open may ask for, each with the engines it is on; exec (`command`, optional `cwd`, `timeout_s`); " +
+		"Pick the operation with `op`: open (`name`, optional `toolchain` or `toolchains`: what the worker must carry, default python and node; optional `egress`: the routes it may reach the network through, default all your grant names (one that is no route is refused no_route when named, and left out and named in `warnings` when not); with `repo`, an https repository URL, a git workspace: the repository checked out on its own branch, optional `branch` (default loom/<name>-<id>), `base` (a full ref or commit to start at, default the forge's default branch) and `credential` ($cred:<name>), which needs your git_remote fetch), list (your run's workspaces, and with workspace.durable also `parked`: your user's durable workspaces this run does not hold, to open again by name; `held` when another run of yours has one), status, release; toolchains lists the toolchains a workspace you open may ask for, each with the engines it is on; exec (`command`, optional `cwd`, `timeout_s`); " +
 		"read, write, edit, glob, grep with the same arguments as the Read, Write, Edit, Glob and Grep tools (no `volume`); " +
 		"run_cell (`code`, optional `kernel` python|node, `timeout_s`) runs code in an interpreter that keeps its variables between cells, reset_kernel starts it clean. " +
 		"view (`path`) shows you a PNG, JPEG, GIF or WebP from the workspace as a picture, e.g. a chart you drew. " +
@@ -97,7 +98,7 @@ func (w *Workspace) InputSchema() json.RawMessage {
 			"name":             {"type": "string", "description": "The workspace's name, your label for it within this run: 1-64 letters, digits, '.', '-', '_'. Every op but list takes it. A workspace shared with you: <name>@<owner agent id> (read, write, edit, glob, grep only)."},
 			"with":             {"type": "string", "description": "share/unshare: the agent id of the run to share with: your parent, a child, a sibling or another run of your user."},
 			"access":           {"type": "string", "enum": ["read","read_write"], "description": "share: read (read, glob, grep and copying files out) or read_write (also writing files in). Never commands."},
-			"lifetime":         {"type": "string", "enum": ["ephemeral","durable"], "description": "open: ephemeral (default, gone when your run ends) or durable (kept under your user and this name for your next run; needs workspace.durable). With repo, a durable git workspace: a later run reopens it only if its git_remote covers the repository and the recorded credential resolves, and the forge lets it in again."},
+			"lifetime":         {"type": "string", "enum": ["ephemeral","durable"], "description": "open: ephemeral (default, gone when your run ends) or durable (kept under your user and this name for your next run; needs workspace.durable; list's parked names your user's). With repo, a durable git workspace: a later run reopens it only if its git_remote covers the repository and the recorded credential resolves, and the forge lets it in again."},
 			"root":             {"type": "string", "description": "open: a folder of your user's own machine, by the name their personal worker offers it under; the workspace IS that folder, the user's real files (needs workspace.roots; not with template, toolchain or lifetime durable). Checkpoints, fork, templates and shares are refused on it, and release leaves the folder."},
 			"channels":         {"type": "object", "description": "open, channels: the workspace's declared channels, the messaging between you and the programs you run in it: channel name (1-32 of a-z 0-9 _ -) to {from: app|agent, wake?, listen?, max_messages?, ttl_s?, max_per_minute?, max_bytes?, schema?}. Replaces the declaration; {} declares none. Needs workspace.link."},
 			"discard":          {"type": "boolean", "description": "release: delete a durable workspace, files and all, instead of keeping it (default false)."},
@@ -539,7 +540,7 @@ func (w *Workspace) execute(ctx context.Context, in workspaceInput) (tools.Resul
 	case "open":
 		return w.open(ctx, owner, pol, in), nil
 	case "list":
-		return w.list(ctx, owner), nil
+		return w.list(ctx, owner, pol.Durable), nil
 	case "toolchains":
 		return w.toolchains(owner, pol), nil
 	case "templates":
@@ -1097,7 +1098,7 @@ func withEgress(out map[string]any, routes []string) {
 	}
 }
 
-func (w *Workspace) list(ctx context.Context, o lifecycle.Owner) tools.Result {
+func (w *Workspace) list(ctx context.Context, o lifecycle.Owner, durable bool) tools.Result {
 	rows, err := w.Manager.List(ctx, o)
 	if err != nil {
 		return workspaceError(err, "")
@@ -1141,9 +1142,60 @@ func (w *Workspace) list(ctx context.Context, o lifecycle.Owner) tools.Result {
 		}
 		body["shared_with_me"] = sw
 	}
+	// The user's durable workspaces this run does not hold, so a new run
+	// sees what it may open again by name (RFC GW §5). Only with the grant
+	// such an open needs; without it the key is absent, not an error.
+	if durable {
+		parked, truncated, err := w.Manager.ListParked(ctx, o)
+		if err != nil {
+			return workspaceError(err, "")
+		}
+		if parked != nil {
+			body["parked"] = parkedEntries(parked)
+		}
+		if truncated {
+			body["parked_truncated"] = true
+		}
+	}
 	res := workspaceOK(body)
 	res.Count = &n
 	return res
+}
+
+// parkedEntries is list's parked: each workspace's name, state and times,
+// a git workspace's repository (its URL without any user part, though the
+// store keeps none), branch and base, and the other run of the user that
+// holds it, by agent id as open's held refusal names it. Never the
+// credential reference: open's answer does not carry it either.
+func parkedEntries(parked []lifecycle.ParkedWorkspace) []map[string]any {
+	out := make([]map[string]any, 0, len(parked))
+	for _, p := range parked {
+		r := p.Row
+		e := map[string]any{"name": r.Name, "state": string(r.State), "engine": r.Engine,
+			"created_at": r.CreatedAt.Format(time.RFC3339), "updated_at": r.UpdatedAt.Format(time.RFC3339)}
+		if r.Git != nil {
+			e["repo"], e["branch"], e["base"] = stripURLUser(r.Git.URL), r.Git.Branch, r.Git.Base
+		}
+		if p.Held {
+			e["held"] = true
+			if p.HeldBy != "" {
+				e["held_by"] = p.HeldBy
+			}
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+// stripURLUser drops a URL's user part; a URL that does not parse is left
+// out whole rather than shown as it is.
+func stripURLUser(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	u.User = nil
+	return u.String()
 }
 
 // timeout is a command's or a cell's timeout: timeout_s within the

@@ -258,7 +258,7 @@ One tool, `Workspace`, with an `op`:
 |---|---|---|
 | `open` | open (or return) a workspace of this run | `name`, `toolchain` or `toolchains` (see Toolchains; omit both for a worker with `python` and `node`), `lifetime` (`durable`: see Durable workspaces) |
 | `toolchains` | the toolchains on offer to this agent, each with its engines (see Toolchains) | — |
-| `list` | this run's workspaces | — |
+| `list` | this run's workspaces (`workspaces`), those shared with it (`shared_with_me`), and with `durable: true` the user's durable workspaces it does not hold (`parked`; see Durable workspaces) | — |
 | `status` | its state, and whether its directory is on the worker | `name` |
 | `release` | delete it now; a durable one is kept for the user's next run unless `discard` | `name`, `discard` |
 | `exec` | run a shell command in it (`/bin/sh -c`) | `name`, `command`, `cwd`, `timeout_s` |
@@ -748,6 +748,7 @@ agents:
 ```
 
 - **Who reaches it.** Only runs of the user who opened it, in its tenant, by its name and `lifetime: "durable"`. An `open` without `lifetime` never reaches it: it makes an ephemeral workspace of its own. Another user of the tenant who opens the same name gets a workspace of their own.
+- **Finding it again.** With the `durable` grant, `list` adds `parked`: the user's durable workspaces the calling run does not hold, by name, so a new run need not remember them. Each entry has `name`, `state` (`ready`, or `lost` while its worker is away), `engine`, `created_at` and `updated_at`; a git workspace adds `repo` (its URL, no user part), `branch` and `base`, never its credential; one another live run of the user holds adds `held: true` and `held_by` (that run's agent id, as the `held` refusal names it). Only the caller's own user's, in its tenant; one being discarded is left out. At most 100 entries, with `parked_truncated: true` when there are more. Without the grant, with `workspace.durable.enabled` off, or over the MCP server, `parked` is absent; with them and nothing to show it is `[]`.
 - **One run at a time.** A run that opens it holds it (its pin). A second live run of the user is refused `held`, naming the holder's agent id. The pin is taken by a compare-and-set on the workspace's row, so two runs on two replicas never both hold it. A run that holds it and is paused keeps it.
 - **When its run ends, or releases it,** it is parked: its files stay; what runs in it ends (servers, interpreters, the session); its shares end, its pages close, and a Documents checkout in it is forgotten, so commit before you release. A parked workspace is reached by no run, takes no place in its worker's capacity, and sends nothing out through egress.
 - **Opening it again** pins it to the new run on its worker. The worker must be attached to the replica the run is on (else `worker_lost`; try again), and the run's grant must cover the engine and the egress routes it was opened with (else `not_granted`). Its routes stay the ones it was opened with; a template is for a new one only.
