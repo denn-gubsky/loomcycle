@@ -15,7 +15,7 @@ import (
 
 const (
 	exposureInsertCols = "id, tenant_id, user_id, workspace_id, port, title, kind, created_at, last_used_at, workspace_name, run_id, idle_timeout_s"
-	exposureCols       = exposureInsertCols + ", lease_expires_at, closed_at, closed_reason, fluid_tree, fluid_data, fluid_feeds, feed_lease_holder, feed_lease_expires_at, fluid_design, viewer_lease_expires_at, shared, shared_with_feeds"
+	exposureCols       = exposureInsertCols + ", lease_expires_at, closed_at, closed_reason, fluid_tree, fluid_data, fluid_feeds, feed_lease_holder, feed_lease_expires_at, fluid_design, viewer_lease_expires_at, shared, shared_with_feeds, persist, owner_state, parked_at"
 	// exposureLive selects the rows that serve a page (RFC HI D6).
 	exposureLive = "closed_at IS NULL"
 )
@@ -23,17 +23,22 @@ const (
 func scanExposure(d Dialect, sc Row) (store.WorkspaceExposure, error) {
 	var e store.WorkspaceExposure
 	var idle sql.NullInt64
-	var lease, closed, feedLease, viewerLease time.Time
+	var lease, closed, feedLease, viewerLease, parked time.Time
 	var feedHolder sql.NullString
 	if err := sc.Scan(&e.ID, &e.TenantID, &e.UserID, &e.WorkspaceID, &e.Port, &e.Title, &e.Kind,
 		d.TimeDest(&e.CreatedAt), d.TimeDest(&e.LastUsedAt), &e.WorkspaceName, &e.RunID, &idle,
 		&nullTimeDest{&lease}, &nullTimeDest{&closed}, &e.ClosedReason, &e.FluidTree, &e.FluidData,
-		&e.FluidFeeds, &feedHolder, &nullTimeDest{&feedLease}, &e.FluidDesign, &nullTimeDest{&viewerLease}, &e.Shared, &e.SharedWithFeeds); err != nil {
+		&e.FluidFeeds, &feedHolder, &nullTimeDest{&feedLease}, &e.FluidDesign, &nullTimeDest{&viewerLease}, &e.Shared, &e.SharedWithFeeds,
+		&e.Persist, &e.OwnerState, &nullTimeDest{&parked}); err != nil {
 		return store.WorkspaceExposure{}, err
 	}
 	if !viewerLease.IsZero() {
 		v := viewerLease.UTC()
 		e.ViewerLeaseExpiresAt = &v
+	}
+	if !parked.IsZero() {
+		v := parked.UTC()
+		e.ParkedAt = &v
 	}
 	e.CreatedAt, e.LastUsedAt = e.CreatedAt.UTC(), e.LastUsedAt.UTC()
 	if idle.Valid {
@@ -155,7 +160,8 @@ func WorkspaceExposureListByUser(ctx context.Context, q Querier, tenantID, userI
 // (RFC HR, Privacy), its feeds and its feed lease in the same write. Only a
 // live row matches, so a second close keeps the first reason and reports
 // false. Its member entries go in the same transaction (RFC IH D1): a
-// closed surface lets no member in, and keeps no list of who was one.
+// closed surface lets no member in, and keeps no list of who was one; so do
+// the assets a persistent surface copied at its park (RFC IH §6.13.5).
 func WorkspaceExposureClose(ctx context.Context, db DB, tenantID, id, reason string, at time.Time) (bool, error) {
 	var n int64
 	err := db.InTx(ctx, func(tx Querier) error {
@@ -165,8 +171,10 @@ func WorkspaceExposureClose(ctx context.Context, db DB, tenantID, id, reason str
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `DELETE FROM workspace_exposure_members WHERE tenant_id = ? AND exposure_id = ?`, tenantID, id)
-		return err
+		if _, err = tx.Exec(ctx, `DELETE FROM workspace_exposure_members WHERE tenant_id = ? AND exposure_id = ?`, tenantID, id); err != nil {
+			return err
+		}
+		return deleteExposureAssets(ctx, tx, tenantID, id)
 	})
 	if err != nil {
 		return false, fmt.Errorf("workspace exposure close: %w", err)
@@ -213,6 +221,10 @@ func WorkspaceExposurePurgeClosed(ctx context.Context, q Querier, before time.Ti
 	// A closed page's entries went with its close; any a store kept go with
 	// the row.
 	if _, err := q.Exec(ctx, `DELETE FROM workspace_exposure_members WHERE exposure_id IN (SELECT id FROM workspace_exposures WHERE closed_at < ?)`,
+		q.Dialect().TimeArg(before.UTC())); err != nil {
+		return 0, fmt.Errorf("workspace exposure purge: %w", err)
+	}
+	if _, err := q.Exec(ctx, `DELETE FROM workspace_exposure_assets WHERE exposure_id IN (SELECT id FROM workspace_exposures WHERE closed_at < ?)`,
 		q.Dialect().TimeArg(before.UTC())); err != nil {
 		return 0, fmt.Errorf("workspace exposure purge: %w", err)
 	}
@@ -339,7 +351,8 @@ func WorkspaceExposureSetFeedWrite(ctx context.Context, q Querier, tenantID, id 
 }
 
 // WorkspaceExposureClaimFeeds takes or renews the feed lease in one
-// conditional update: the row matches when it is live, has feeds, and its
+// conditional update: the row matches when it is live, held by a run (a
+// parked surface's feeds never run, RFC IH D30), has feeds, and its
 // lease is free or already holder's, so two replicas racing for a free
 // lease cannot both match (the second sees the first's unexpired holder).
 // A renewal that writes an unchanged value still counts as a matched row
@@ -350,10 +363,10 @@ func WorkspaceExposureClaimFeeds(ctx context.Context, q Querier, tenantID, id, h
 	}
 	d := q.Dialect()
 	n, err := q.Exec(ctx, `UPDATE workspace_exposures SET feed_lease_holder = ?, feed_lease_expires_at = ?
-		WHERE tenant_id = ? AND id = ? AND `+exposureLive+` AND fluid_feeds IS NOT NULL
+		WHERE tenant_id = ? AND id = ? AND `+exposureLive+` AND fluid_feeds IS NOT NULL AND owner_state = ?
 		AND (feed_lease_holder IS NULL OR feed_lease_holder = '' OR feed_lease_expires_at IS NULL
 			OR feed_lease_expires_at <= ? OR feed_lease_holder = ?)`,
-		holder, d.TimeArg(until.UTC()), tenantID, id, d.TimeArg(now.UTC()), holder)
+		holder, d.TimeArg(until.UTC()), tenantID, id, store.WorkspaceExposureOwnerRun, d.TimeArg(now.UTC()), holder)
 	if err != nil {
 		return false, fmt.Errorf("workspace exposure claim feeds: %w", err)
 	}
@@ -374,9 +387,11 @@ func WorkspaceExposureReleaseFeeds(ctx context.Context, q Querier, tenantID, id,
 }
 
 // WorkspaceExposureListFed reads every tenant's live rows with feeds, by
-// id (the workspace_exposures_fed partial index).
+// id (the workspace_exposures_fed partial index). A parked surface's are
+// left out: no run stands behind them (RFC IH D30).
 func WorkspaceExposureListFed(ctx context.Context, q Querier) ([]store.WorkspaceExposure, error) {
-	rows, err := q.Query(ctx, `SELECT `+exposureCols+` FROM workspace_exposures WHERE `+exposureLive+` AND fluid_feeds IS NOT NULL ORDER BY id`)
+	rows, err := q.Query(ctx, `SELECT `+exposureCols+` FROM workspace_exposures WHERE `+exposureLive+` AND fluid_feeds IS NOT NULL AND owner_state = ? ORDER BY id`,
+		store.WorkspaceExposureOwnerRun)
 	if err != nil {
 		return nil, fmt.Errorf("workspace exposure list fed: %w", err)
 	}

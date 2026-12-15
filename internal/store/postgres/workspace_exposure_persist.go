@@ -1,0 +1,39 @@
+package postgres
+
+import (
+	"context"
+	"time"
+
+	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/store/sqlshared"
+)
+
+// The RFC IH P4a persistent-surface queries live in internal/store/sqlshared.
+
+func (s *Store) WorkspaceExposureSetPersist(ctx context.Context, tenantID, id string, from, to *string, maxPerUser int) (bool, error) {
+	return sqlshared.WorkspaceExposureSetPersistWith(ctx, tenantID, id, from, to, maxPerUser, s.memberTx(ctx))
+}
+
+func (s *Store) WorkspaceExposurePark(ctx context.Context, tenantID, id, runID, persist string, at time.Time) (bool, error) {
+	return sqlshared.WorkspaceExposurePark(ctx, s.shared(), tenantID, id, runID, persist, at)
+}
+
+func (s *Store) WorkspaceExposureAdopt(ctx context.Context, tenantID, id, runID string, at time.Time) (bool, error) {
+	return sqlshared.WorkspaceExposureAdopt(ctx, s.shared(), tenantID, id, runID, at)
+}
+
+func (s *Store) WorkspaceExposureListParked(ctx context.Context) ([]store.WorkspaceExposure, error) {
+	return sqlshared.WorkspaceExposureListParked(ctx, s.shared())
+}
+
+func (s *Store) WorkspaceExposureAssetsPut(ctx context.Context, tenantID, id string, assets []store.WorkspaceExposureAsset) error {
+	return sqlshared.WorkspaceExposureAssetsPutWith(ctx, tenantID, id, assets, s.memberTx(ctx))
+}
+
+func (s *Store) WorkspaceExposureAssetGet(ctx context.Context, tenantID, id, path string) (store.WorkspaceExposureAsset, error) {
+	return sqlshared.WorkspaceExposureAssetGet(ctx, s.shared(), tenantID, id, path)
+}
+
+func (s *Store) ChannelDropWorkspaceChannels(ctx context.Context, tenantID, prefix string, names []string, keep bool) (int, error) {
+	return sqlshared.ChannelDropWorkspaceChannels(ctx, s.shared(), tenantID, prefix, names, keep)
+}

@@ -3927,6 +3927,16 @@ type ChannelStore interface {
 	// exactly. Idempotent; returns the number of messages deleted.
 	ChannelDropWorkspaceChannel(ctx context.Context, tenantID, name string) (int, error)
 
+	// ChannelDropWorkspaceChannels is ChannelDropPrefix for a selection of
+	// one workspace's channels (RFC IH P4a): under prefix (refused unless
+	// wsspec.IsWorkspaceChannelPrefix), the channels names matches, or with
+	// keep every channel it does not. Each name is relative to the prefix,
+	// matched exactly, or as a prefix of its own when it ends in "/". A
+	// persistent surface's park keeps its channels and drops the rest of
+	// its workspace's; its close drops its own. Idempotent; returns the
+	// number of messages deleted.
+	ChannelDropWorkspaceChannels(ctx context.Context, tenantID, prefix string, names []string, keep bool) (int, error)
+
 	// ChannelOrphanWorkspacePrefixes returns up to limit workspace channel
 	// prefixes (_ws/<id>/) that still hold a message or a cursor while the
 	// tenant they are stored under has no workspace row of that id: what a

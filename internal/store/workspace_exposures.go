@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
 )
@@ -80,6 +81,16 @@ type WorkspaceExposure struct {
 	// and not SharedWithFeeds, WorkspaceExposureSetFeeds stores no feeds
 	// (*ErrFeedsShared): each side of the rule is checked on this row.
 	Shared, SharedWithFeeds bool
+	// Persist is the persistence record of a surface that outlives its run
+	// (RFC IH §6.13): JSON text of a WorkspaceSurfacePersist; nil is a
+	// surface that closes with its run, as before.
+	Persist *string
+	// OwnerState is WorkspaceExposureOwnerRun while a run holds the page
+	// (every row before P4a), WorkspaceExposureOwnerParked once a
+	// persistent surface's run ended and the page was kept; ParkedAt is
+	// when it parked, nil while a run holds it.
+	OwnerState string
+	ParkedAt   *time.Time
 
 	// MemberRole is not stored. It is how the caller a read opened the page
 	// for reaches it (RFC IH §6.3): "" for the page's own user, else the
@@ -94,6 +105,78 @@ func (e WorkspaceExposure) Live() bool { return e.ClosedAt == nil }
 // IsMember reports whether the read that returned e opened it for a member
 // of the surface rather than its own user.
 func (e WorkspaceExposure) IsMember() bool { return e.MemberRole != "" }
+
+// IsPersistent reports whether the page is a surface that outlives its run.
+func (e WorkspaceExposure) IsPersistent() bool { return e.Persist != nil }
+
+// Parked reports whether the page is a persistent surface no run holds:
+// served as last drawn, written by no agent.
+func (e WorkspaceExposure) Parked() bool { return e.OwnerState == WorkspaceExposureOwnerParked }
+
+// The owner states of an exposure (RFC IH §6.13.2).
+const (
+	WorkspaceExposureOwnerRun    = "run"
+	WorkspaceExposureOwnerParked = "parked"
+)
+
+// The on_event modes of a persistent surface (RFC IH §6.13.4).
+const (
+	SurfaceOnEventQueue = "queue"
+	SurfaceOnEventStart = "start"
+)
+
+// WorkspaceSurfacePersist is a persistent surface's record (RFC IH
+// §6.13.1), as WorkspaceExposure.Persist holds it.
+type WorkspaceSurfacePersist struct {
+	// Agent is the name of the agent whose run made it persistent: only a
+	// later run of that agent and the same user adopts it (D25).
+	Agent string `json:"agent"`
+	// OnEvent is SurfaceOnEventQueue or SurfaceOnEventStart.
+	OnEvent     string    `json:"on_event"`
+	PersistedAt time.Time `json:"persisted_at"`
+	// PersistedBy is who made it persistent: "run <run id>".
+	PersistedBy string `json:"persisted_by"`
+	// Cursors are where the run that held it had read each listened
+	// channel of the surface to, recorded at its park, by the channel's
+	// name: an adopting run goes on from there, so it receives what was
+	// queued while parked and nothing its predecessor already took.
+	Cursors map[string]string `json:"cursors,omitempty"`
+}
+
+// ParsePersist reads a persistence record; ok is false for nil or text
+// that is not one.
+func ParsePersist(raw *string) (WorkspaceSurfacePersist, bool) {
+	if raw == nil {
+		return WorkspaceSurfacePersist{}, false
+	}
+	var p WorkspaceSurfacePersist
+	if err := json.Unmarshal([]byte(*raw), &p); err != nil || p.Agent == "" {
+		return WorkspaceSurfacePersist{}, false
+	}
+	return p, true
+}
+
+// WorkspaceExposureAsset is one picture or component script of a
+// persistent surface, copied into the store at its park (RFC IH D24).
+type WorkspaceExposureAsset struct {
+	TenantID, ExposureID string
+	// Path is the file's path in the workspace, as the tree names it.
+	Path      string
+	SHA256    string
+	MediaType string
+	Size      int64
+	Bytes     []byte
+}
+
+// ErrPersistLimit is a surface made persistent while its user holds the
+// most persistent surfaces they may (RFC IH D21, D32).
+type ErrPersistLimit struct {
+	Max int
+}
+
+func (e *ErrPersistLimit) Error() string {
+	return fmt.Sprintf("the user keeps %d persistent surfaces already, the most they may", e.Max)
+}
 
 // LatestLease is the later of the page's lease and its viewers' lease (RFC
 // IH D14): what keeps the page from going idle, and a frame valid past its
@@ -120,6 +203,13 @@ const (
 	WorkspaceExposureClosedReleased  = "released"
 	WorkspaceExposureClosedIdle      = "idle"
 	WorkspaceExposureClosedLost      = "lost"
+	// The reasons a persistent surface closes (RFC IH §6.13.5).
+	WorkspaceExposureClosedClosed     = "closed"
+	WorkspaceExposureClosedDiscarded  = "discarded"
+	WorkspaceExposureClosedErased     = "erased"
+	WorkspaceExposureClosedOwnerGone  = "owner_gone"
+	WorkspaceExposureClosedExpired    = "expired"
+	WorkspaceExposureClosedPersistOff = "persist_off"
 )
 
 // WorkspaceExposureStore persists exposures. Every read takes the tenant and
@@ -223,6 +313,36 @@ type WorkspaceExposureStore interface {
 	// WorkspaceExposureListIdle it reads across tenants, for the core's
 	// own background pass only; each row carries its tenant.
 	WorkspaceExposureListFed(ctx context.Context) ([]WorkspaceExposure, error)
+
+	// RFC IH P4a: a surface that outlives its run.
+
+	// WorkspaceExposureSetPersist replaces the live surface's persistence
+	// record with to, only while it still holds from (nil is none). A
+	// non-nil to on a row that had none is refused with *ErrPersistLimit
+	// when the row's user already holds maxPerUser live persistent rows in
+	// the tenant (0 is no bound): the count and the write are one
+	// transaction. A nil to never touches owner_state: a parked surface
+	// whose record is taken back is closed by its caller.
+	WorkspaceExposureSetPersist(ctx context.Context, tenantID, id string, from, to *string, maxPerUser int) (bool, error)
+	// WorkspaceExposurePark parks the live persistent surface runID holds:
+	// owner_state parked, no run, parked_at and last_used_at at, its
+	// record replaced by persist, its feed lease ended. It matches only a
+	// live row with a record, held by runID; it reports whether it wrote.
+	WorkspaceExposurePark(ctx context.Context, tenantID, id, runID, persist string, at time.Time) (bool, error)
+	// WorkspaceExposureAdopt gives the live parked surface to runID:
+	// owner_state run, run_id runID, no parked_at, last_used_at at. It
+	// matches only a live parked row; it reports whether it wrote.
+	WorkspaceExposureAdopt(ctx context.Context, tenantID, id, runID string, at time.Time) (bool, error)
+	// WorkspaceExposureListParked returns every tenant's live parked
+	// surfaces, oldest first: the sweep's (each row carries its tenant).
+	WorkspaceExposureListParked(ctx context.Context) ([]WorkspaceExposure, error)
+	// WorkspaceExposureAssetsPut replaces the live exposure's copied
+	// assets with assets, in one transaction; *ErrNotFound when the
+	// tenant has no live exposure of this id.
+	WorkspaceExposureAssetsPut(ctx context.Context, tenantID, id string, assets []WorkspaceExposureAsset) error
+	// WorkspaceExposureAssetGet returns one copied asset of the tenant's
+	// live exposure by its path; *ErrNotFound when there is none.
+	WorkspaceExposureAssetGet(ctx context.Context, tenantID, id, path string) (WorkspaceExposureAsset, error)
 }
 
 // ErrExposureLimit is an exposure refused because its workspace holds the

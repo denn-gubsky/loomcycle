@@ -206,7 +206,10 @@ func volumesSection() schemaPlan {
 			fluid_design     TEXT,
 			viewer_lease_expires_at INTEGER,
 			shared                  INTEGER NOT NULL DEFAULT 0,
-			shared_with_feeds       INTEGER NOT NULL DEFAULT 0
+			shared_with_feeds       INTEGER NOT NULL DEFAULT 0,
+			persist                 TEXT,
+			owner_state             TEXT NOT NULL DEFAULT 'run',
+			parked_at               INTEGER
 		)`,
 		`CREATE INDEX IF NOT EXISTS workspace_exposures_by_workspace ON workspace_exposures (tenant_id, workspace_id)`,
 		`CREATE INDEX IF NOT EXISTS workspace_exposures_by_last_used ON workspace_exposures (last_used_at)`,
@@ -226,6 +229,20 @@ func volumesSection() schemaPlan {
 			PRIMARY KEY (tenant_id, exposure_id, kind, member_id)
 		)`,
 		`CREATE INDEX IF NOT EXISTS workspace_exposure_members_by_member ON workspace_exposure_members (tenant_id, kind, member_id)`,
+		// RFC IH P4a: the pictures and component scripts a persistent
+		// surface's tree named, copied at its park so a parked page reads no
+		// workspace (D24). Deleted with the surface's close and its
+		// workspace's row. Mirrors postgres migration 0173.
+		`CREATE TABLE IF NOT EXISTS workspace_exposure_assets (
+			tenant_id   TEXT    NOT NULL DEFAULT '',
+			exposure_id TEXT    NOT NULL,
+			path        TEXT    NOT NULL,
+			sha256      TEXT    NOT NULL,
+			media_type  TEXT    NOT NULL,
+			size        INTEGER NOT NULL,
+			bytes       BLOB    NOT NULL,
+			PRIMARY KEY (tenant_id, exposure_id, path)
+		)`,
 		// RFC L OSS multi-tenant authorization — bearer tokens bound to
 		// an authoritative principal (tenant_id + subject + allowed_scopes).
 		// NOT versioned/forkable: no version, no active pointer, no parent.
