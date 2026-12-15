@@ -113,7 +113,10 @@ inside the page, in its look, never as a browser prompt.
 A list's `action` and a table's `select` name a row by its key, and the
 key must be one of the rows the surface holds when the event comes: the
 tree's, or for a bound list or table (`from.items`, `from.rows`) the data
-model's, so a row your data dropped is refused. Bound items are drawn
+model's. A row your data dropped is answered stale, as a node gone from
+the tree is: the page drops the event quietly and you never hear of it. A
+malformed key, or an action the item does not declare, is refused
+`invalid_event`. Bound items are drawn
 only where they follow the item rules; the rest are left out.
 
 `format`, on `stat` and `gauge`, is `{"decimals"?: 0-10, "unit"?: "°C",
