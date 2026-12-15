@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -45,8 +46,10 @@ func (d memberDirectory) GroupExists(_ context.Context, tenant, group string) (b
 	return tenant == "acme" && group == "proj", nil
 }
 func (memberDirectory) FloorGroup(string) bool { return false }
-func (memberDirectory) CallerCeiling(context.Context, string, string, string) (bool, bool) {
-	return true, true
+
+// CallerCeiling is the server's own: it reads only the request's credential.
+func (memberDirectory) CallerCeiling(ctx context.Context, tenant, subject, agent string) (bool, bool) {
+	return surfaceMemberDirectory{}.CallerCeiling(ctx, tenant, subject, agent)
 }
 
 // sharedFixture is a surface opened by alice's run of agent planner on
@@ -415,6 +418,51 @@ func TestFluidBounds_OneMemberOverBoundOthersUnaffected(t *testing.T) {
 	}
 	if w := f.postAs(alice, sharedBase+fluidEventPath, "application/json", ev); w.Code != http.StatusAccepted {
 		t.Fatalf("alice after bob's bound: %d %s", w.Code, w.Body)
+	}
+}
+
+// A deny bound to the member's token after their stream opened ends it at
+// the next recheck (the security review of L6): the recheck admits the
+// member again under the credential it has just resolved, not the one the
+// stream opened with.
+func TestFluidStream_TokenDenyAddedLaterEndsMemberStream(t *testing.T) {
+	f := newSharedFixture(t, intakeTree, lifecycle.SharingLimits{})
+	var mu sync.Mutex
+	denied := false
+	f.reauth = func(*http.Request) (auth.Principal, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		p := *carol
+		if denied {
+			p.Effective = memberBaselineSet(t, "acme", "carol",
+				authz.Rule{Effect: authz.Deny, Actions: []string{"view"}, Resources: []string{"surface:planner"}})
+		}
+		return p, nil
+	}
+	f.rebuild()
+	bound := 5 * time.Second
+	if os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") == "1" {
+		bound = 2 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), bound+5*time.Second)
+	defer cancel()
+	r := httptest.NewRequest(http.MethodGet, sharedBase+fluidStreamPath, nil).WithContext(auth.WithPrincipal(ctx, *carol))
+	r.Host = "board.example"
+	r.Header.Set("Authorization", "Bearer lc_test")
+	w := &syncRecorder{ResponseRecorder: httptest.NewRecorder()}
+	done := make(chan struct{})
+	go func() { defer close(done); f.mux.ServeHTTP(w, r) }()
+	w.waitFor(t, `"rev":3`)
+	mu.Lock()
+	denied = true
+	mu.Unlock()
+	select {
+	case <-done:
+	case <-time.After(bound):
+		t.Fatalf("the member's stream stayed open past %s after a deny on their token", bound)
+	}
+	if !strings.Contains(w.body(), `"closed":true`) {
+		t.Errorf("the stream did not say the page closed:\n%s", w.body())
 	}
 }
 

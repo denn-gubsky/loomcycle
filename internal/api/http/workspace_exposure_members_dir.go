@@ -89,10 +89,17 @@ func (surfaceMemberDirectory) CallerCeiling(ctx context.Context, tenantID, subje
 	if p.ACLFault {
 		return false, false
 	}
+	if p.Effective == nil {
+		// No set compiled for the credential (no resolver wired): the
+		// user's own rules, which Member asked, stay the ceiling.
+		return true, true
+	}
+	// The set's own decision, whatever the rollout mode: only a deny
+	// narrows here, and a deny holds in every mode.
 	res := authz.Resource{Type: "surface", Name: agent, TenantID: tenantID}
 	allows := func(action string) bool {
-		g := authz.Evaluate(ctx, p.Effective, action, res, true)
-		return !g.Unavailable && !(g.Evaluated && g.Decision.Outcome == authz.Denied)
+		d := p.Effective.Decide(authz.Request{Subject: p.Effective.Subject, Action: action, Resource: res, Context: authz.ContextFrom(ctx)})
+		return d.Outcome != authz.Denied
 	}
 	return allows("view"), allows("act")
 }

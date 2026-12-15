@@ -104,7 +104,7 @@ func TestSurfaceMemberDirectory_CallerCredentialDenyNarrows(t *testing.T) {
 		{"the member's, act denied", as(bob(deny("act"))), true, false},
 		{"another person's, view denied", as(auth.Principal{TenantID: "acme", Subject: "carol", Effective: memberBaselineSet(t, "acme", "carol", deny("view"))}), true, true},
 		{"the member's, unreadable set", as(auth.Principal{TenantID: "acme", Subject: "bob", ACLFault: true}), false, false},
-		{"the member's, no set where enforced", authz.WithMode(auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "acme", Subject: "bob"}), authz.ModeEnforce), false, false},
+		{"the member's, no set compiled", as(auth.Principal{TenantID: "acme", Subject: "bob"}), true, true},
 	} {
 		view, act := d.CallerCeiling(c.ctx, "acme", "bob", "planner")
 		if view != c.view || act != c.act {

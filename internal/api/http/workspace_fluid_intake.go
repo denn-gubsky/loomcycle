@@ -377,10 +377,15 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 		case <-credentialEnd:
 			return
 		case <-recheck.C:
-			if cur, err := x.reauth(r); err != nil || cur.TenantID != p.TenantID || cur.Subject != p.Subject {
+			cur, err := x.reauth(r)
+			if err != nil || cur.TenantID != p.TenantID || cur.Subject != p.Subject {
 				return
 			}
-			open, _, err := x.x.OpenExposureAs(ctx, p.TenantID, p.Subject, e.ID)
+			// Opened again under the credential just resolved, not the one
+			// the stream opened with: a member's admission asks the
+			// request's own credential's rules (CallerCeiling), so a deny
+			// added since ends the stream (as reopenDocumentFeed does).
+			open, _, err := x.x.OpenExposureAs(auth.WithPrincipal(ctx, cur), p.TenantID, p.Subject, e.ID)
 			if err != nil {
 				send(last, true)
 				return
