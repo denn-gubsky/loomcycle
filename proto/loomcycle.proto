@@ -1560,6 +1560,20 @@ message DirectoryInspectResponse {
   // lower bound.
   repeated string errors = 9;
   repeated string notes = 10;
+  // git_author is who a commit made for this person names as its author
+  // (RFC IF Q5), computed by the code the commit uses. Set only under
+  // git.author.mode user; unset otherwise. Not secret: every such commit
+  // shows it. The twin of git_author on GET /v1/_users/{subject}.
+  GitAuthor git_author = 11;
+}
+
+// GitAuthor is a commit author identity (RFC IF Q5).
+message GitAuthor {
+  string name = 1;
+  string email = 2;
+  // source is "verified" (a sign-in identity's verified address) or
+  // "fallback" (the git.author fallback address).
+  string source = 3;
 }
 
 message DirectoryTenantsRequest {}
