@@ -42,10 +42,15 @@ The operator turns it on with `workspace.surface.snapshot.enabled`.
   would: up to 20, each an object with exactly one key:
   - `{"tap": "<node>"}` — click the node.
   - `{"type": {"node": "<node>", "text": "..."}}` — click the field and
-    type the text (at most 2000 characters).
+    type the text (at most 2000 characters). On a `date_input` the text is
+    a value it may send (`2026-12-15`, `09:30`, `2026-12-15T09:30` by its
+    mode), typed part by part; add `{"key": "Tab"}` (or `{"wait_ms": 1000}`)
+    to send its change.
   - `{"clear": "<node>"}` — click the field and empty it.
   - `{"select": {"node": "<node>", "value": ...}}` — pick the option of
-    that value of a `choices` node.
+    that value of a `choices` node. On a `dropdown` the picker is opened
+    and the option clicked; in a `multiple` one the click adds the option
+    or takes it out.
   - `{"key": "Enter"}` — press Enter, Tab, Escape, Space or an arrow key.
   - `{"wait_ms": 500}` — let the page run, at most 2000 ms.
   - `{"shot": true}` — take a picture at this point too (at most 4).
