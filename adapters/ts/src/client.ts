@@ -353,6 +353,7 @@ import type {
   ClientDefInput,
   EgressRouteDefInput,
   DesignSystemDefInput,
+  FontDefInput,
   ClientDefListResponse,
   ClientDefNamesResponse,
   ClientDefRecord,
@@ -4267,6 +4268,35 @@ export class LoomcycleClient {
     opts?: { signal?: AbortSignal },
   ): Promise<SubstrateToolResponse> {
     return postJSON<SubstrateToolResponse>(this.ctx, "/v1/_designsystemdef", input, opts);
+  }
+
+  // ---- Tenant fonts (RFC HM Amendment 5) ----
+
+  /** Invoke the FontDef tool over HTTP: this tenant's own WOFF2 fonts, for a
+   *  FluidUI design to name beside the bundled families. Tenant operators
+   *  only (`substrate:tenant`); no agent can call it. The runtime stamps the
+   *  caller's tenant and reads another tenant's version or face hash as not
+   *  found.
+   *
+   *  - `create` — `{op, name, family, license, faces, description?,
+   *    promote?}`; each face `{weight, style, unicode_range?, data | sha256}`,
+   *    `data` the WOFF2 file as standard base64. Promoted by default.
+   *  - `fork` — `{op, name, parent_def_id?, family?, license?, faces?,
+   *    promote?}`; defaults to the parent's, not promoted by default.
+   *  - `get` — `{op, def_id}` or `{op, name}` (the active version), a
+   *    {@link FontDefRecord}.
+   *  - `list` — `{op, name?}`: a font's versions, or every font name as
+   *    {@link FontDefNameSummary} with `used_bytes` and `limit_bytes`.
+   *  - `retire` / `promote` — `{op, def_id, retired?}`.
+   *  - `face` — `{op, sha256}`: one stored face file as base64.
+   *
+   *  WOFF2 only, at most 1 MiB a face, 8 faces a font and 32 MiB of font
+   *  files a tenant; one request is bounded (8 MiB over HTTP), so a larger
+   *  family is stored with fork, naming the stored faces by sha256. Raises
+   *  {@link SubstrateToolRefusedError} on a refusal (not WOFF2, a malformed
+   *  container, a bundled name, the tenant's quota). */
+  async fontDef(input: FontDefInput, opts?: { signal?: AbortSignal }): Promise<SubstrateToolResponse> {
+    return postJSON<SubstrateToolResponse>(this.ctx, "/v1/_fontdef", input, opts);
   }
 
   // ---- App clients (RFC FL ClientDef) ----

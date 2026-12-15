@@ -142,6 +142,8 @@
  *
  *     // Stored FluidUI design systems (RFC HM Amendment 4; tenant operators only)
  *     designSystemDef(input): Promise<SubstrateToolResponse>      // create/fork/get/list/retire/promote/check
+ *     // Tenant WOFF2 fonts (RFC HM Amendment 5; tenant operators only)
+ *     fontDef(input): Promise<SubstrateToolResponse>              // create/fork/get/list/retire/promote/face
  *
  *     // App clients (RFC FL ClientDef; tenant operator or admin)
  *     clientDef(input): Promise<unknown>                          // POST /v1/_clientdef
@@ -952,6 +954,11 @@ export type {
   DesignSystemDefInput,
   DesignSystemDefRecord,
   DesignSystemDefNameSummary,
+  FontDefInput,
+  FontDefFaceInput,
+  FontDefFace,
+  FontDefRecord,
+  FontDefNameSummary,
   ConfigAppClient,
   AppClientEntry,
   ClientDefListResponse,

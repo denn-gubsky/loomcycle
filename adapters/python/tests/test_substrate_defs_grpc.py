@@ -55,6 +55,8 @@ _CASES = [
     ("egress_route_def", "EgressRouteDef"),
     # RFC HM Amendment 4 — a tenant's stored design systems.
     ("design_system_def", "DesignSystemDef"),
+    # RFC HM Amendment 5 — a tenant's own WOFF2 fonts.
+    ("font_def", "FontDef"),
     ("team_def", "TeamDef"),
     ("hook_def", "HookDef"),
     # RFC BE History — not a versioned def, but shares the op-discriminated
