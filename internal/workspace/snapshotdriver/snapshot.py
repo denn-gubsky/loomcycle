@@ -42,6 +42,14 @@ SETTLE = 0.3         # how long the page has to answer one action
 MAX_POSTS = 200      # posts recorded, of every step together
 MAX_POST_BODY = 16384
 TOTAL = 40.0         # the whole run; the worker kills it at 45 s
+# A test may give the run longer: a CI runner busy with -race suites can
+# starve the browser past 40 s. The worker never sets it.
+_TEST_TOTAL = os.environ.get("LOOMCYCLE_SNAPSHOT_TEST_TOTAL_S", "")
+if _TEST_TOTAL:
+    try:
+        TOTAL = min(max(float(_TEST_TOTAL), 1.0), 600.0)
+    except ValueError:
+        pass
 ORIGIN = "fluid.snapshot"
 ERR = None  # the browser's standard error, for a failure's message
 

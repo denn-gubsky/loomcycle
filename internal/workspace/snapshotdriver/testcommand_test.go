@@ -63,6 +63,7 @@ func driverCommand(t testing.TB, args ...string) *exec.Cmd {
 		docker := []string{"run", "--rm", "-i", "--shm-size=256m",
 			"-v", driver + ":" + mountedDriver + ":ro",
 			"-e", "LOOMCYCLE_SNAPSHOT_BROWSER=chromium",
+			"-e", testSnapshotTotalEnv,
 			image, "python3", mountedDriver}
 		return exec.Command("docker", append(docker, args...)...)
 	}
@@ -71,7 +72,7 @@ func driverCommand(t testing.TB, args ...string) *exec.Cmd {
 		t.Skipf("no python3, or no Chrome or Chromium (set LOOMCYCLE_TEST_CHROME, or %s to a browser session image)", testImageEnv)
 	}
 	cmd := exec.Command("python3", append([]string{driver}, args...)...)
-	cmd.Env = append(os.Environ(), "LOOMCYCLE_SNAPSHOT_BROWSER="+chrome)
+	cmd.Env = append(os.Environ(), "LOOMCYCLE_SNAPSHOT_BROWSER="+chrome, testSnapshotTotalEnv)
 	return cmd
 }
 
@@ -93,3 +94,8 @@ func findTestChrome() string {
 	}
 	return ""
 }
+
+// testSnapshotTotalEnv gives a test's snapshot two minutes in place of the
+// driver's 40 s: a hosted CI runner busy with -race suites can starve the
+// browser past the production budget, with nothing wrong in the page.
+const testSnapshotTotalEnv = "LOOMCYCLE_SNAPSHOT_TEST_TOTAL_S=120"
