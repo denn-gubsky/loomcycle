@@ -366,6 +366,25 @@ window.__emit = (type, obj) => {
   window.__stepFrames = (now) => { const q = held || []; if (held) held = []; for (const f of q) f(now); };
   window.__releaseFrames = () => { const q = held || []; held = null; for (const f of q) real(f); };
 })();
+// __settled resolves once every node id named is drawn and the page is
+// still: no view transition (data-fl-motion) and no finite animation
+// running. Outside reduced motion the shell draws a revision inside a view
+// transition, whose update callback the browser runs on a later frame, so a
+// harness that sleeps a guessed time after a snapshot reads an empty page
+// on a busy machine. It rejects, naming what never came, after 10 s.
+window.__settled = (...ids) => new Promise((resolve, reject) => {
+  const end = Date.now() + 10000;
+  const missing = () => ids.filter((id) => !document.querySelector('[data-fl-id="' + id + '"]'));
+  const moving = () => !!document.documentElement.dataset.flMotion || document.getAnimations().some((a) =>
+    a.playState === "running" && a.effect && a.effect.getTiming().iterations !== Infinity);
+  const poll = () => {
+    if (!missing().length && !moving()) return resolve();
+    if (Date.now() > end) return reject(new Error("the page never settled: missing [" + missing() + "], motion " +
+      (document.documentElement.dataset.flMotion || "-")));
+    setTimeout(poll, 10);
+  };
+  poll();
+});
 `
 
 // frameJS is the harness's client: it frames the page and relays a host
@@ -435,7 +454,7 @@ const checkJS = `"use strict";
   const values = { w: { temp: 21.5, change: -1.5, series: [1, 3, 2, { v: 5 }] }, evil, obj: { a: 1 },
     "a/b": { "c~d": "escaped" }, g: 25, g2: "7", kick, pnum: "abc" };
   window.__emit("data", { rev: 1, values });
-  await sleep(100);
+  await window.__settled("s");
 
   const text = (id) => (q(id) || {}).textContent;
   check(text("t") === "21.5", "a bound text shows the value, got " + text("t"));

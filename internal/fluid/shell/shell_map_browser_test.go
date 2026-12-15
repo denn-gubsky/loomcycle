@@ -70,7 +70,10 @@ const mapCheckJS = `"use strict";
   ];
   const track = [0, 1, 2].map((i) => ({ t: at(i), v: { lat: 50.40 + i * 0.02, lon: 30.50 + i * 0.02 } }));
   window.__emit("data", { rev: 1, values: { buses, track } });
-  await sleep(400);
+  await window.__settled("s");
+  // The tiles come by fetch (./_fluid/map, then the pictures): wait for one.
+  const tileIn = () => [...q("m").querySelectorAll(".fl-map-tile")].some((i) => i.complete && i.naturalWidth === 1);
+  for (const end = Date.now() + 5000; !tileIn() && Date.now() < end;) await sleep(20);
 
   // Markers: one per placeable id, a label as text, a tone only from the list.
   check(q("m").querySelectorAll(".fl-map-marker").length === 2, "the map draws its two placeable markers, got " + q("m").querySelectorAll(".fl-map-marker").length);
