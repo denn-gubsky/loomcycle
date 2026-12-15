@@ -28,9 +28,9 @@ Your run keeps its concurrency slot while it waits.
 form `time` gives as `now_rfc3339`. `ended_by` is:
 
 - `time` — the wait ran its length. Check the thing you are waiting for.
-- `steer` — input arrived for this run: a message from the operator, or a
-  delivery from a channel it listens to. You get it at your next step; read it
-  before you wait again.
+- `steer` — input arrived for this run: a message from the operator, a
+  delivery from a channel it listens to, or a request to compact its context.
+  It takes effect at your next step; read what it brought before you wait again.
 - `pause` — the runtime is being paused. Your run stops at its next step and
   goes on when the runtime resumes; wait again then if you still need to.
 
@@ -39,6 +39,9 @@ form `time` gives as `now_rfc3339`. `ended_by` is:
 - `wait_disabled` — the operator turned this operation off.
 - `ms` missing or not more than 0, or `reason` too long.
 - Outside an agent run (over MCP) the operation is refused.
+- If the server stops while you wait, the call gets the error any interrupted
+  call gets, not an `ended_by`. Nothing was lost: check, and wait again if you
+  still need to.
 
 ## Examples
 
