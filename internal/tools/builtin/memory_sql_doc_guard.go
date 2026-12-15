@@ -39,10 +39,10 @@ import (
 
 // documentTableExtras are names Document creates outside docSchemaDDL:
 // chunk_assets, chunk_projection_basis, node_stats, node_definitions, lens_basis,
-// document_release_assets and taxonomy_draft_clusters, whose DDL is built per tier
-// (BLOB or BYTEA) in ensureSchema, and the table migrateEdgeStatements builds and
-// renames into chunk_edges.
-var documentTableExtras = []string{"chunk_assets", "chunk_projection_basis", "node_stats", "node_definitions", "lens_basis", "document_release_assets", "taxonomy_draft_clusters", "chunk_edges_statements"}
+// lens_projection_basis, document_release_assets and taxonomy_draft_clusters, whose
+// DDL is built per tier (BLOB or BYTEA) in ensureSchema, and the table
+// migrateEdgeStatements builds and renames into chunk_edges.
+var documentTableExtras = []string{"chunk_assets", "chunk_projection_basis", "node_stats", "node_definitions", "lens_basis", "lens_projection_basis", "document_release_assets", "taxonomy_draft_clusters", "chunk_edges_statements"}
 
 // documentIndexExtras are the indexes Document's migrations create outside
 // docSchemaDDL. Dropping one would let duplicates in or slow every document op.

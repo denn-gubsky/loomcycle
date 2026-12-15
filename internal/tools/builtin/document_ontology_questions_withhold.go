@@ -291,6 +291,9 @@ var questionShadowOpen = map[string]bool{
 	"measure_point_terms": true, "node_definitions": true, "node_stats": true,
 	// A lens's basis (RFC HU P4): its name, hashes and vectors, no chunk id or text.
 	"lens_basis": true,
+	// A lens's document map (RFC HU P6): a basis of numbers, and per document of the
+	// map's corpus, which never holds the ontology document, a place; no chunk id or text.
+	"lens_projection": true, "lens_projection_basis": true,
 	// Document releases (RFC IB): take_release refuses the tenant ontology and its
 	// scheme documents, so their rows, bodies and assets hold no chunk of it. Their
 	// statements are filtered (document_release_edges above).

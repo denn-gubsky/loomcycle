@@ -21,8 +21,12 @@ import (
 // Otherwise no goroutine starts and no
 // lock is taken. The pass makes no model call — it reads stored vectors — so it is
 // bounded by its own place limit, not by provider lanes.
+//
+// It also keeps each tenant's lens maps (RFC HU P6), whose corpus is the documents
+// every member may read: audience is the access-control resolver that decides it, as
+// the node statistics sweeper's. nil reads no rules.
 func startProjectionSweeper(ctx context.Context, cfg *config.Config, st store.Store, mgr *sqlmem.Manager,
-	emb providers.Embedder, lock *coord.AdvisoryLock) bool {
+	emb providers.Embedder, audience builtin.MemberAudience, lock *coord.AdvisoryLock) bool {
 	s := cfg.DocumentProjection()
 	switch {
 	case !s.Enabled:
@@ -40,7 +44,7 @@ func startProjectionSweeper(ctx context.Context, cfg *config.Config, st store.St
 		slog.Warn("document projection: sweeper disabled (the store has no vector index)")
 		return false
 	}
-	doc := &builtin.Document{Store: st, SqlMem: mgr, Embedder: emb, Cfg: cfg}
+	doc := &builtin.Document{Store: st, SqlMem: mgr, Embedder: emb, Cfg: cfg, Audience: audience}
 	goAdvisoryGatedSweeper(ctx, s.Interval, lock, coord.LockKeyProjectionSweeper, "projection",
 		func(ctx context.Context) { projectionSweep(ctx, doc, mgr) })
 	slog.Info("document projection: sweeper enabled", "interval", s.Interval)
@@ -61,6 +65,8 @@ func projectionSweep(ctx context.Context, doc *builtin.Document, mgr *sqlmem.Man
 		if !ok {
 			continue
 		}
+		// First, so a chunk map's failure never holds the scope's lens maps back.
+		lensMapSweep(ctx, doc, sk)
 		rep, err := doc.ProjectScopeKey(ctx, sk, ms, builtin.ProjectionOptions{})
 		if err != nil {
 			// Per scope: one unreadable scope must not stop the sweep.
@@ -72,6 +78,26 @@ func projectionSweep(ctx context.Context, doc *builtin.Document, mgr *sqlmem.Man
 			slog.InfoContext(ctx, "document projection: placed chunks", "tenant", sk.Tenant, "scope", sk.Scope,
 				"scope_id", sk.ScopeID, "model", rep.Model, "basis_version", rep.BasisVersion,
 				"placed", rep.Placed, "refitted", rep.Refitted, "raced", rep.Raced, "more", rep.More)
+		}
+	}
+}
+
+// lensMapSweep keeps the lens maps of a tenant's own scope; any other scope, or one
+// with no confirmed ontology, is passed over (LensMapsScopeKey).
+func lensMapSweep(ctx context.Context, doc *builtin.Document, sk sqlmem.ScopeKey) {
+	rep, ran, err := doc.LensMapsScopeKey(ctx, sk)
+	if err != nil {
+		slog.ErrorContext(ctx, "document projection: lens map pass failed", "tenant", sk.Tenant, "err", err)
+		return
+	}
+	if !ran {
+		return
+	}
+	for _, l := range rep.Lenses {
+		if l.Placed > 0 || l.Removed > 0 || l.Status == "fitted" || l.Status == "raced" {
+			slog.InfoContext(ctx, "document projection: lens map", "tenant", sk.Tenant, "lens", l.Lens,
+				"status", l.Status, "reason", l.Reason, "version", l.Version, "lens_version", l.LensVersion,
+				"placed", l.Placed, "removed", l.Removed, "more", l.More)
 		}
 	}
 }

@@ -346,7 +346,7 @@ const documentInputSchema = `{
 		"signals": {"type": "array", "items": {"type": "string", "enum": ["recurring_subjects","undeclared_fields","near_duplicates","unused_entries"]}, "description": "ontology_signals: opt-in lists added to the answer, ids, counts and names only (never a field value). recurring_subjects: tenant-scope subjects of a class that already has an instance, not paired with an instance or bound to a user, that live statements from at least 3 other documents point at (at most 20). unused_entries: classes, relations and instances at least 90 days old, not locked, seed, adopted or retired and with no child in force, on which a plan of their retirement counts no dependent in any scope (at most 20; none when the count is incomplete). undeclared_fields: per tenant class in force, up to 50 classes, the newest 200 tenant-scope chunks scanned for field names neither declared, inherited nor kept by the runtime, each with an inferred type (number, date or text), listed when at least 5 chunks in 2 documents and 20% of the sample carry it. near_duplicates: leaf classes in force whose names normalise to one word or one is the other's @alt, both with tenant-scope rows and a field-set overlap of at least 0.5 or a shared identity value, each as a retire merged into the survivor (more dependents, then older), with the identity collisions counted; relation and instance pairs by name, listed only (at most 20 each). Omit it and the answer is unchanged."},
 		"scheme": {"type": "string", "description": "node_stats / measure: only the concepts of this scheme (by name; measure unplaced: only this scheme); omit for every concept and document class. import_scheme: which skos:ConceptScheme of a SKOS file holding several (its IRI or label). describe_ontology: page this scheme's concepts instead of describing the whole ontology — answers {scheme, document_id, content_version, total, concepts, next?}, up to limit (1-500, default 500) concepts after the concept named by after; in the full answer a scheme over 500 concepts carries its first 500 with concepts_total and concepts_next, the after to start from."},
 		"measure": {"type": "string", "description": "measure: which series — a built-in one: count (members dated in the period), share (of the things the scheme projects dated in it), shift (1 - cos of the period's centroid against all earlier members'; only where vectors are kept), unplaced (per scheme: projected things under none of its concepts); or a measure the confirmed ontology declares, by name (describe_ontology lists them), readable only by members of its @acl group."},
-		"lens": {"type": "string", "description": "cluster (required): the lens of the tenant ontology's Lenses section the documents are compared in — a raw lens compares the vectors as they are, a subspace lens within its fitted basis. A lens that cannot be used (unknown, out of force, retired, or no basis fitted yet) is refused lens_unavailable and nothing is clustered."},
+		"lens": {"type": "string", "description": "cluster (required): the lens of the tenant ontology's Lenses section the documents are compared in — a raw lens compares the vectors as they are, a subspace lens within its fitted basis. A lens that cannot be used (unknown, out of force, retired, or no basis fitted yet) is refused lens_unavailable and nothing is clustered. graph_snapshot (tenant scope, with include projection): the projection block is that lens's map of the DOCUMENTS instead of the chunk map — each document's x, y, z at its root chunk, every other chunk missing, plus lens and lens_version; raw is the built-in raw lens unless the section declares one of that name. An unusable lens is refused lens_unavailable, never answered with the raw map; a lens never fitted yet answers an empty map with a note."},
 		"levels": {"type": "integer", "description": "cluster: how deep the tree goes, 1 to 3 (default 1)."},
 		"k": {"type": "array", "items": {"type": "integer"}, "description": "cluster: the number of clusters per level (k[0] for level 1); 0 or a missing entry chooses it by silhouette (level 1 tries 2..20, deeper 2..8)."},
 		"min_size": {"type": "integer", "description": "cluster: the smallest cluster kept (default 10, at least 3); smaller or unstable ones go to their parent's (loose) bucket."},
@@ -1105,6 +1105,10 @@ var docSchemaDDL = []string{
 	// placed among (RFC FQ §11); same file.
 	chunkProjectionAnchorDDL,
 	chunkProjectionAnchorIndexDDL,
+	// lens_projection: a document's place on a lens's 3D map (RFC HU P6,
+	// document_lens_map.go). Its basis table, lens_projection_basis, is built per
+	// tier in provisionTables.
+	lensProjectionDDL,
 	// document_leases: a named lease on this scope (document_lease.go).
 	documentLeasesDDL,
 	// document_moves: the documents a move into this scope has not finished
@@ -1881,6 +1885,10 @@ func (d *Document) provisionTables(ctx context.Context, key sqlmem.ScopeKey) err
 	}
 	// lens_basis (RFC HU P4) keeps each lens's fitted basis: per tier.
 	if _, err := d.docSQL().Exec(ctx, key, lensBasisDDL(binType), nil, 0); err != nil {
+		return err
+	}
+	// lens_projection_basis (RFC HU P6) keeps each lens map's PCA basis: per tier.
+	if _, err := d.docSQL().Exec(ctx, key, lensProjectionBasisDDL(binType), nil, 0); err != nil {
 		return err
 	}
 	// taxonomy_draft_clusters (RFC HU P5) keeps each draft cluster's centroid: per tier.
