@@ -4040,6 +4040,22 @@ type AgentDefStore interface {
 	// Returns the def_ids it retired (empty when there were none).
 	AgentDefSetActiveRetireOthers(ctx context.Context, tenantID, name, defID, promotedByAgentID string, promoter DefPromoter, refuseOperatorAuthored bool) ([]string, error)
 
+	// AgentDefRetireAllByName retires every live version of (tenantID, name)
+	// and clears the name's active pointer in that tenant, in one
+	// transaction, so the name is free for a fresh create and no reader sees
+	// some versions retired with others still live. Only rows of tenantID are
+	// touched: another tenant's versions of the name, and the shared ""
+	// tenant's when tenantID is not "", stay as they are.
+	//
+	// refuseOperatorAuthored: when true and one of the live versions is
+	// operator-authored, nothing is written and the call fails — the same
+	// in-transaction backstop as AgentDefSetActiveRetireOthers.
+	//
+	// Returns the def_ids it retired, in version order. When the name has no
+	// live version in tenantID, nothing is written and *ErrNotFound is
+	// returned.
+	AgentDefRetireAllByName(ctx context.Context, tenantID, name string, refuseOperatorAuthored bool) ([]string, error)
+
 	// BackfillAgentDefContentSHA256 walks every agent_defs row with a
 	// NULL or empty content_sha256, calls signFn with the row's
 	// (name, definition) JSON to compute the canonical hash, and

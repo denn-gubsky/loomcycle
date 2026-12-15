@@ -7509,6 +7509,58 @@ func (s *Store) AgentDefSetActiveRetireOthers(ctx context.Context, tenantID, nam
 	return others, nil
 }
 
+// AgentDefRetireAllByName retires every live version of (tenantID, name) and
+// clears the name's active pointer in one transaction. See the store
+// interface doc.
+func (s *Store) AgentDefRetireAllByName(ctx context.Context, tenantID, name string, refuseOperatorAuthored bool) ([]string, error) {
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("agent_def retire by name begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	rows, err := tx.Query(ctx,
+		`SELECT def_id, operator_authored FROM agent_defs
+		  WHERE tenant_id = $1 AND name = $2 AND NOT retired
+		  ORDER BY version`,
+		tenantID, name)
+	if err != nil {
+		return nil, fmt.Errorf("agent_def retire by name list: %w", err)
+	}
+	var live []string
+	for rows.Next() {
+		var id string
+		var opAuthored bool
+		if err := rows.Scan(&id, &opAuthored); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("agent_def retire by name scan: %w", err)
+		}
+		if opAuthored && refuseOperatorAuthored {
+			rows.Close()
+			return nil, fmt.Errorf("agent_def: version %q of %q is an operator's; an operator retires it", id, name)
+		}
+		live = append(live, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("agent_def retire by name list: %w", err)
+	}
+	if len(live) == 0 {
+		return nil, &store.ErrNotFound{Kind: "agent_def", ID: name}
+	}
+	if _, err := tx.Exec(ctx, `UPDATE agent_defs SET retired = TRUE WHERE def_id = ANY($1)`, live); err != nil {
+		return nil, fmt.Errorf("agent_def retire by name: %w", err)
+	}
+	if _, err := tx.Exec(ctx,
+		`DELETE FROM agent_def_active WHERE tenant_id = $1 AND name = $2`, tenantID, name); err != nil {
+		return nil, fmt.Errorf("agent_def retire by name clear active: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("agent_def retire by name commit: %w", err)
+	}
+	return live, nil
+}
+
 const agentDefSelect = `SELECT
 	def_id, name, version,
 	COALESCE(parent_def_id, ''),
