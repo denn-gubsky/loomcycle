@@ -492,7 +492,7 @@ func lookupData(values map[string]any, ptr string) any {
 func withProp(n *Node, id, prop string, raw json.RawMessage) *Node {
 	if n.ID == id {
 		c := *n
-		c.Props = make(map[string]json.RawMessage, len(n.Props)+1)
+		c.Props = make(map[string]json.RawMessage, len(n.Props))
 		for k, v := range n.Props {
 			c.Props[k] = v
 		}
