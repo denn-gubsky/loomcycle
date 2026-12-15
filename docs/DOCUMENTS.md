@@ -2387,6 +2387,86 @@ Any issue takes the lens out of force: a missing or unknown kind, anchors on a r
 
 **Why it matters.** Two concepts that differ only by form (memos and letters on the same subjects) are nearly the same in the raw space; in a lens anchored on form they are far apart, so misfits, assign and split can tell them apart. Different lenses over the same vectors give different neighbourhoods, which is what the clustering of RFC HU P5 builds alternative taxonomies from.
 
+### Clustering a lens into a draft taxonomy (RFC HU P5)
+
+`op=cluster` groups the tenant's documents into clusters, as one lens of the
+ontology compares them, and writes the result as a **draft taxonomy**. It
+makes no model call: the clusters come from the documents' annotation vectors.
+Use it to see how the corpus divides from one point of view before you decide
+whether a scheme should follow that division.
+
+**A draft is inert.** The draft is an ordinary, untyped document at
+`/taxonomies/.drafts/<name>`, tagged `taxonomy-draft` and `lens/<lens>`. It is
+part of no ontology and governs nothing. Rename, merge, split or annotate its
+clusters with the ordinary Document ops; the taxonomy changes only when a
+scheme is proposed and accepted. A draft is never overwritten: a name already
+taken is refused `draft_exists`.
+
+**The lens is required.** Name a lens in force in the ontology's Lenses
+section. A `raw` lens compares the vectors as they are; a `subspace` lens
+compares them in its fitted basis, so run a full `node_stats mode=compute`
+(no `scheme`) first. A lens that cannot be used is refused `lens_unavailable`
+and nothing is clustered; the call never falls back to raw space under the
+lens's name.
+
+**Who and which documents.** The call takes `scope: "tenant"` and is an
+operator's, or a code agent's with granted `statement_methods`. The caller must
+be able to read every document of the tenant scope. It clusters the documents
+every member may read, narrowed by `projects` (classes and their subclasses)
+and `under_path` when given. The ontology document and other drafts are never
+clustered. Documents without a usable document-level annotation vector are
+counted in `skipped`, by reason.
+
+**How it builds the tree.** Level 1 picks k by silhouette (2 to 20) unless you
+pass `k`; with `levels` 2 or 3, a cluster with at least twice `min_size`
+members (default 10) is clustered again. A cluster is kept only when it
+recurs in each of `runs` re-clusterings of 80% subsamples (default 5) and has
+at least `min_size` members; the rest of its members go to a `(loose)` bucket.
+`seed` (default 1) fixes every random draw, so the same seed on the same corpus
+gives the same tree.
+
+**Bounds.** At most 20,000 documents are clustered; above that a sample is
+drawn and the rest are routed down the finished tree to the nearest cluster.
+Clustering has a two-minute budget: if it ends before level 1 is done, the
+answer says `truncated` and nothing is written; a deeper level it cuts is left
+out. A draft holds at most 500 cluster chunks.
+
+**Reading the answer.**
+
+- `clusters` — the kept level-1 clusters, largest first, each with a
+  suggested `name`, `size`, `stability`, five exemplars, distinctive `terms`
+  and its overlap with each scheme compared.
+- `overall.silhouette` — about 0.5 even on vectors with no structure. Do not
+  read it alone: read it with each cluster's `stability` and with
+  `overall.coverage`, the share of documents in a kept level-1 cluster.
+- `overall.found` and `overall.kept` per level — how many clusters were found
+  and how many survived the stability check.
+- `overall.agreement` — the adjusted Rand index of the level-1 clusters
+  against each scheme in force. Near 0 means the lens divides the corpus
+  differently from that scheme; near 1 means it rebuilds it.
+- `corpus`, `clustered`, `routed`, `skipped`, `loose`, and `draft` (its path,
+  document id and chunk count) when one was written.
+
+**Comparing drafts.** `compare_drafts` takes up to ten earlier draft paths;
+`overall.compare` gives the adjusted Rand index of this call's level-1
+clusters against each. Use
+it to see whether two lenses divide the corpus in different ways.
+
+**Writing is the default.** `dry_run` defaults to `false`: the call writes the
+draft. Pass `dry_run: true` to see the clusters without writing anything.
+
+**Where it cannot run.** Without vectors (SQLite, or no embedder) the call
+succeeds with `vectors: false` and a `note`, and nothing is clustered or
+written.
+
+**Measuring a lens.** `scripts/measure/hucluster` runs the clusterings of RFC HU §11 against a deployment (two subspace lenses, one `@excluding` lens, two seeds each) and records each exit criterion as found; its README gives the setup.
+
+```json
+{"op": "cluster", "scope": "tenant", "lens": "stance", "dry_run": true}
+{"op": "cluster", "scope": "tenant", "lens": "stance", "levels": 2, "name": "stance-reports", "projects": ["Report"]}
+{"op": "cluster", "scope": "tenant", "lens": "plain", "compare_drafts": ["/taxonomies/.drafts/stance-reports"]}
+```
+
 ### Proposing a taxonomy from the corpus — `kb/taxonomist`
 
 A tenant with no topic scheme can have one proposed from its own documents. The knowledge-base bundle's `kb/taxonomist` (code-js) reads the **document briefs** (`list_annotations` level `document`, with each document's title and type from `documents_summary`), never a document's text, so it needs the annotations `kb/annotator` writes. Its one model is `kb/taxonomy-writer` (your `middle` tier, `effort: low`, `max_tokens: 32768`, no tools). It is the only agent of the bundle that proposes concepts, and what it files is one whole-scheme proposal through `propose_entity`: inert until an operator accepts or rejects it on the Ontology page.
