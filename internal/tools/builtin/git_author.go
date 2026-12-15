@@ -24,6 +24,10 @@ type GitAuthor struct {
 	// Directory is late-bound with the store; nil reads no row, and the
 	// person is named by the fallbacks alone.
 	Directory GitAuthorDirectory
+	// Deployment holds the shared tenant's label (RFC IF Q3a), set at boot
+	// from the stored deployment id; shared with Context op=self and the
+	// HTTP server so all of them name the address a commit uses.
+	Deployment *useraddr.DeploymentLabel
 }
 
 // identity is who a commit is by. committer is today's signature
@@ -56,13 +60,18 @@ func commitsAsUser(c config.GitAuthorConfig, ri tools.RunIdentityValue) bool {
 // Author under this git.author policy, the same answer the user read, /v1/_me
 // and Context op=self report (RFC IF).
 func (a *GitAuthor) person(ctx context.Context, tenant, subject string) (name, email string) {
-	au := GitAuthorPolicy(a.Config).Author(ctx, a.Directory, tenant, subject)
+	au := GitAuthorPolicy(a.Config, a.Deployment).Author(ctx, a.Directory, tenant, subject)
 	return au.Name, au.Email
 }
 
-// GitAuthorPolicy is the naming part of a resolved git.author block.
-func GitAuthorPolicy(c config.GitAuthorConfig) useraddr.Policy {
-	return useraddr.Policy{Domain: c.Domain, TenantInAddress: c.TenantInAddressOn(), EmailGates: c.EmailGates}
+// GitAuthorPolicy is the naming part of a resolved git.author block, with
+// the shared tenant's label: git.author.deployment_label when pinned, else
+// the one d holds (RFC IF Q3).
+func GitAuthorPolicy(c config.GitAuthorConfig, d *useraddr.DeploymentLabel) useraddr.Policy {
+	return useraddr.Policy{
+		Domain: c.Domain, TenantInAddress: c.TenantInAddressOn(), EmailGates: c.EmailGates,
+		SharedTenantLabel: d.Resolve(c.DeploymentLabel),
+	}
 }
 
 // gitHeaderSafe is s with the characters a commit header cannot carry (<, >,

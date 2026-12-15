@@ -35,6 +35,11 @@ type GitAuthorConfig struct {
 	// forge the tenants share. A pointer because the default is true: only
 	// an explicit false keeps the address without the tenant.
 	TenantInAddress *bool `yaml:"tenant_in_address,omitempty"`
+	// DeploymentLabel pins the label the shared tenant "" gets in that
+	// address (RFC IF Q3c), in place of the one derived from the stored
+	// deployment id. A DNS label: lower-case letters, digits and '-', 1 to
+	// 63, no leading or trailing '-'. Unset: the stored id's label.
+	DeploymentLabel string `yaml:"deployment_label,omitempty"`
 	// EmailGates are the sign-in gates whose verified address may enter a
 	// commit. Unset: every gate. Each gate decides what "verified" means, so
 	// an operator lists only the gates it trusts for this.
@@ -107,6 +112,9 @@ func validateGitAuthor(c *Config) error {
 	if a.Domain != "" && !validBareHost(a.Domain) {
 		return fmt.Errorf("git.author.domain: %q is not a bare domain name (lowercase, no scheme, port or path)", a.Domain)
 	}
+	if a.DeploymentLabel != "" && !validDNSLabel(a.DeploymentLabel) {
+		return fmt.Errorf("git.author.deployment_label: %q is not a DNS label (lower-case letters, digits and -, 1 to 63, no leading or trailing -)", a.DeploymentLabel)
+	}
 	if a.EmailGates == nil {
 		return nil
 	}
@@ -125,4 +133,19 @@ func validateGitAuthor(c *Config) error {
 		}
 	}
 	return nil
+}
+
+// validDNSLabel reports whether s is a label as a tenant label is built:
+// lower-case [a-z0-9-], 1 to 63, no leading or trailing '-'.
+func validDNSLabel(s string) bool {
+	if len(s) == 0 || len(s) > 63 || s[0] == '-' || s[len(s)-1] == '-' {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' {
+			return false
+		}
+	}
+	return true
 }

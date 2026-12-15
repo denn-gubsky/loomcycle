@@ -76,6 +76,11 @@ type Context struct {
 	// tools / doc / permissions) still work.
 	Store store.Store
 
+	// Deployment holds the shared tenant's label in the git commit
+	// author's fallback address (RFC IF Q3a), the holder the Git tool
+	// reads, so git_author names the address a commit uses.
+	Deployment *useraddr.DeploymentLabel
+
 	// Help is the loaded topic registry — bundled defaults overlaid
 	// with operator-supplied topics from LOOMCYCLE_HELP_ROOT. nil =
 	// the `help` op refuses with "not configured" (e.g. a test
@@ -1556,7 +1561,7 @@ func (c *Context) gitAuthorReport(ctx context.Context, ident tools.RunIdentityVa
 	if c.Store != nil {
 		dir = c.Store
 	}
-	a := GitAuthorPolicy(conf).Author(ctx, dir, ident.TenantID, ident.UserID)
+	a := GitAuthorPolicy(conf, c.Deployment).Author(ctx, dir, ident.TenantID, ident.UserID)
 	return &a
 }
 

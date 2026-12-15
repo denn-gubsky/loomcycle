@@ -225,6 +225,9 @@ func (b *boot) buildServer() {
 	// RFC ID part C: the OpenID Connect signing keys are sealed with it too.
 	// No key ⇒ OpenID Connect stays off.
 	srv.SetOIDCKeySealer(credSealer)
+	// RFC IF Q3a: the user read, /v1/_me and the OIDC fallback email label
+	// the shared tenant as the Git tool does.
+	srv.SetDeploymentLabel(b.deploymentLabel)
 	// RFC AX: the keyability probe backs credential-aware routing for a
 	// restricted run (resolves only to providers the tenant can key itself).
 	srv.SetCredKeyable(credKeyable)
