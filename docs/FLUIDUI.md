@@ -843,6 +843,20 @@ An organisation defines its brand once and every agent of the tenant uses it. Th
 - **Confined to the tenant:** the tenant is the caller's, never the input's. Another tenant's design never lists, resolves or reads, even by its `def_id`.
 - **Pinned at use:** a surface stores the design it resolved. A new version reaches the surfaces opened, or given `op=design`, after it; a surface already showing keeps its look until the agent sets the design again.
 
+### A tenant's own fonts
+
+An organisation uploads its own brand fonts once, as WOFF2 files, and keeps them for its designs beside the six bundled families. The `FontDef` tool stores them. Naming a tenant font in a design (`font:<name>` for a font role) and serving its files on the surface's own path come in the next phase (RFC HM Amendment 5, P5); until then a stored font is kept, listed and previewed, and no surface draws it.
+
+- **Where it is written:** HTTP `POST /v1/_fontdef`, the gRPC `FontDef` RPC, the MCP tool `fontdef`, the TS adapter's `fontDef()`, the Python adapter's `font_def()`, and the **Fonts** panel of the Web UI's Design systems page, which takes `.woff2` files, a weight, style and optional unicode-range per face and the license, and draws sample text in each face before it is saved.
+- **Who writes it:** a tenant operator, only. No agent can call it, whatever its grants: it is not in the agent tool catalog, it refuses a call made inside a run, and the route, the RPC and the MCP tool are a tenant operator's, kept from members. A font is a parser input the core takes only from a person.
+- **What it stores:** a `name` (lower-case letters, digits and `-`, 1 to 40, never a bundled font role's or family's), a `family` display name, a `license` (required, one short line such as `OFL-1.1`; recorded and shown, not judged) and 1 to 8 `faces`, each a `weight` (100 to 900), a `style` (`normal` or `italic`), an optional CSS `unicode_range`, and its file: `data`, the WOFF2 file as standard base64, or `sha256`, a file the tenant already stored.
+- **What the core checks:** WOFF2 only; each file at most 1 MiB, with the `wOF2` signature, a single font (a collection is refused), the header's length equal to the file's, 1 to 64 tables in a directory that parses inside the file with no table twice, and decoded sizes within 16 MiB. The core never decodes or runs the font: the browser's own font sanitiser checks it again before any glyph is drawn.
+- **Files by hash:** a face file is stored once per tenant under its SHA-256, and a version's definition names each face by that hash, so the bytes never travel in the definition and its `content_sha256` covers them. The tenant's stored font files are bounded at 32 MiB, counted once per file and checked in the same transaction as the write, so two uploads at once cannot both pass it.
+- **Versions, as a design system has them:** `create` (promoted by default), `fork` (family, license and faces default to the parent's; not promoted by default), `get` (by `def_id`, or by `name` the active version), `list` (a font's versions, or every font of the tenant with `used_bytes` and `limit_bytes`), `retire`, `promote`, and `face`, which returns one stored file as base64. Retiring a version stops new designs naming it; its files stay stored.
+- **Large families:** one request is bounded (8 MiB over HTTP, 4 MiB over gRPC and MCP, base64 included). Store a family larger than that in steps: `create` with some faces, then `fork` with all of them, naming the stored ones by `sha256`.
+- **Confined to the tenant:** the tenant is the caller's, never the input's. Another tenant's font, version or face hash never lists, resolves or reads, and naming another tenant's hash reads as not found, so a hash tells nothing about other tenants.
+- **Not in a snapshot yet:** the runtime snapshot does not carry font files; a tenant uploads them again on a restored host.
+
 ## See also
 
 - Help topics `Surface`, `Surface/open`, `Surface/render`, `Surface/patch`, `Surface/data`, `Surface/feeds`, `Surface/state`, `Surface/close` and `workspace-channels` (`Context op=help topic=…`).

@@ -551,6 +551,14 @@ A tenant's own FluidUI design systems, which every agent of the tenant names as 
 |---|---|---|
 | `designSystemDef(input)` | `Promise<SubstrateToolResponse>` | Op-discriminated, versioned like SkillDef: `create` / `fork` / `get` / `list` / `retire` / `promote`, plus `check` (validate and resolve a design, storing nothing). A body is a whole design object, held to the checks a built-in is (contrast included). Mirrors `POST /v1/_designsystemdef`. |
 
+#### Tenant fonts (RFC HM Amendment 5)
+
+A tenant's own WOFF2 fonts, for a FluidUI design to name beside the bundled families. Tenant operators only (`ScopeTenant`); no agent can call it.
+
+| Method | Returns | Notes |
+|---|---|---|
+| `fontDef(input)` | `Promise<SubstrateToolResponse>` | Op-discriminated, versioned like `designSystemDef`: `create` / `fork` / `get` / `list` / `retire` / `promote`, plus `face` (one stored face file as base64). A font is a `family`, a required `license` and 1 to 8 `faces`, each `{weight, style, unicode_range?, data \| sha256}` with `data` the WOFF2 file as base64. WOFF2 only, at most 1 MiB a face and 32 MiB of font files a tenant. Mirrors `POST /v1/_fontdef`. |
+
 A Volume is **flat** — a pointer to mutable on-disk state, not a versioned definition — so the op set is `create` / `get` / `list` / `delete` / `purge` (no retire/promote/fork). The runtime DERIVES the path inside an operator-blessed `dynamic_root` (`<root>/<tenant>/<name>`), so you pass `{name, mode}` and never a host path:
 
 ```ts
