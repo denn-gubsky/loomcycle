@@ -76,6 +76,7 @@
       local = {};
       data = {};
       els.clear();
+      owned.clear();
       frames.clear();
       const p = document.createElement("p");
       p.className = "fl-closed";
@@ -100,6 +101,7 @@
 
   function show(t, hint) {
     tree = t;
+    noteOwn(t);
     transition(hint, () => {
       const keep = new Set();
       try {
@@ -108,6 +110,7 @@
         drawFailed(err);
       }
       for (const id of [...els.keys()]) if (!keep.has(id)) { els.delete(id); dropComponent(id); }
+      for (const k of [...owned.keys()]) if (!keep.has(k.slice(k.indexOf(":") + 1))) owned.delete(k);
       markStale();
     });
   }
@@ -802,7 +805,296 @@
       create: () => buildMap(),
       update: (el, node) => drawMap(el, node),
     },
+    // RFC HM Amendment 5, §A5.4: layout.
+    tabs: {
+      create: () => {
+        const el = document.createElement("div"); el.className = "fl-tabs";
+        const list = document.createElement("div"); list.className = "fl-tablist"; list.setAttribute("role", "tablist");
+        el.appendChild(list);
+        return el;
+      },
+      update: (el, node, keep) => drawTabs(el, node, keep),
+    },
+    section: {
+      create: () => {
+        const el = document.createElement("details"); el.className = "fl-section";
+        const summary = document.createElement("summary"); summary.dataset.flPart = "summary";
+        el.appendChild(summary);
+        return el;
+      },
+      update: (el, node, keep) => drawSection(el, node, keep),
+    },
+    dialog: {
+      create: () => buildDialog(),
+      update: (el, node, keep) => drawDialog(el, node, keep),
+    },
+    divider: {
+      create: () => { const el = document.createElement("hr"); el.className = "fl-divider"; return el; },
+      update: (el, node) => {
+        const s = layoutStep(node.spacing);
+        if (s) el.style.marginBlock = s; else el.style.removeProperty("margin-block");
+      },
+    },
+    spacer: {
+      create: () => { const el = document.createElement("div"); el.className = "fl-spacer"; el.setAttribute("aria-hidden", "true"); return el; },
+      update: (el, node) => { el.style.setProperty("--fl-spacer", layoutStep(Number.isInteger(node.size) ? node.size : 4) || "0px"); },
+    },
   };
+
+  // --- layout (RFC HM Amendment 5, §A5.4) ---------------------------------
+  // Switching a tab, folding a section and closing a dialog are the page's
+  // own, at once. What the person did stays across redraws for as long as
+  // the stored prop it began from is unchanged; a new value is drawn, the
+  // agent's word. Each tree the page is given is noted as it comes (show),
+  // not as it is drawn: two revisions drawn as one (a view transition takes
+  // the newest tree) still count as two, so a dialog the core closed and
+  // the agent opened again is drawn open.
+  const OWN_PROPS = { tabs: "selected", section: "open", dialog: "open" };
+  const owned = new Map(); // "type:id" -> {stored, value}
+
+  function ownInitial(n) {
+    if (n.type === "tabs") return Number.isInteger(n.selected) ? n.selected : 0;
+    return n.open === true;
+  }
+
+  function noteOwn(t) {
+    (function walk(n) {
+      if (!n || typeof n !== "object") return;
+      const prop = OWN_PROPS[n.type];
+      if (prop) {
+        const key = n.type + ":" + n.id;
+        const e = owned.get(key);
+        if (!e || !same(e.stored, n[prop])) owned.set(key, { stored: n[prop], value: ownInitial(n) });
+      }
+      (Array.isArray(n.children) ? n.children : []).forEach(walk);
+    })(t);
+  }
+
+  // pageOwn is the page's own value of a layout node's prop.
+  function pageOwn(node) {
+    const key = node.type + ":" + node.id;
+    if (!owned.has(key)) owned.set(key, { stored: node[OWN_PROPS[node.type]], value: ownInitial(node) });
+    return owned.get(key);
+  }
+
+  // layoutStep is a divider's spacing or a spacer's size, steps of the
+  // design's space unit as gap and pad are; "" when it is no step.
+  function layoutStep(v) {
+    return Number.isInteger(v) && v >= 0 && v <= 12 ? `calc(var(--fl-space-unit, 4px) * ${v})` : "";
+  }
+
+  // drawTabs draws the ARIA tabs pattern: a tab per panel, the selected
+  // one in the tab order, arrow keys (mirrored right to left), Home and
+  // End moving the pick with the focus. Each panel is a wrapper the tabs
+  // own around the child's element, so a child moved out of the tabs
+  // carries no role or hidden of theirs.
+  function drawTabs(el, node, keep) {
+    const kids = Array.isArray(node.children) ? node.children.slice(0, 12) : [];
+    const own = pageOwn(node);
+    if (!(own.value >= 0 && own.value < kids.length)) own.value = 0;
+    const st = drawn(el);
+    if (!st.panels) st.panels = new Map();
+    const list = el.firstChild;
+    if (node.label) list.setAttribute("aria-label", str(node.label)); else list.removeAttribute("aria-label");
+    const tabs = kids.map((c, i) => {
+      const b = list.children[i] || document.createElement("button");
+      b.type = "button"; b.className = "fl-tab"; b.dataset.flPart = "tab"; b.setAttribute("role", "tab");
+      b.id = "fl-tab-" + node.id + "-" + i;
+      b.textContent = str(c.label);
+      b.onclick = (e) => { if (e.isTrusted) choose(i, false); };
+      return b;
+    });
+    setChildren(list, tabs);
+    const panels = kids.map((c, i) => {
+      let p = st.panels.get(c.id);
+      if (!p) { p = document.createElement("div"); p.className = "fl-tabpanel"; p.setAttribute("role", "tabpanel"); st.panels.set(c.id, p); }
+      p.id = "fl-tabpanel-" + node.id + "-" + c.id;
+      tabs[i].setAttribute("aria-controls", p.id);
+      p.setAttribute("aria-labelledby", tabs[i].id);
+      setChildren(p, [build(c, keep)]);
+      return p;
+    });
+    for (const id of [...st.panels.keys()]) if (!kids.some((c) => c.id === id)) st.panels.delete(id);
+    setChildren(el, [list, ...panels]);
+    const mark = () => {
+      tabs.forEach((b, i) => {
+        const on = i === own.value;
+        b.setAttribute("aria-selected", on ? "true" : "false");
+        b.tabIndex = on ? 0 : -1;
+        panels[i].hidden = !on;
+      });
+    };
+    const choose = (i, focus) => {
+      if (focus) tabs[i].focus();
+      if (i === own.value) return;
+      own.value = i;
+      mark();
+      const h = handler(node, "change");
+      if (h) send(node, h, i);
+    };
+    list.onkeydown = (e) => {
+      if (!e.isTrusted || !tabs.length) return;
+      const at = tabs.indexOf(document.activeElement);
+      if (at < 0) return;
+      const fwd = isRTL() ? "ArrowLeft" : "ArrowRight", back = isRTL() ? "ArrowRight" : "ArrowLeft";
+      let to = -1;
+      if (e.key === fwd) to = (at + 1) % tabs.length;
+      else if (e.key === back) to = (at - 1 + tabs.length) % tabs.length;
+      else if (e.key === "Home") to = 0;
+      else if (e.key === "End") to = tabs.length - 1;
+      if (to < 0) return;
+      e.preventDefault();
+      choose(to, true);
+    };
+    mark();
+  }
+
+  // drawSection draws a native details: its summary folds it, by mouse and
+  // by keyboard, with no event.
+  function drawSection(el, node, keep) {
+    const summary = el.firstChild;
+    summary.textContent = str(node.title);
+    const own = pageOwn(node);
+    if (el.open !== own.value) el.open = own.value;
+    el.ontoggle = () => { own.value = el.open; };
+    setChildren(el, [summary, ...(node.children || []).map((c) => build(c, keep))]);
+  }
+
+  // A dialog is part of the page: drawn inside it, over it, in the page's
+  // look, never the browser's (no window.alert, confirm or prompt, no
+  // native dialog's top layer). It sits within the page and the surface's
+  // frame around it, with a margin on every side and a backdrop the page
+  // shows through, so it cannot pass for a browser or system prompt. While
+  // open it holds the focus; Escape or its close button closes it at once,
+  // sends dismiss, and gives the focus back.
+  function buildDialog() {
+    const el = document.createElement("div"); el.className = "fl-dialog"; el.hidden = true;
+    const panel = document.createElement("div"); panel.className = "fl-dialog-panel";
+    panel.setAttribute("role", "dialog"); panel.setAttribute("aria-modal", "true"); panel.tabIndex = -1;
+    const head = document.createElement("div"); head.className = "fl-dialog-head";
+    const title = document.createElement("p"); title.className = "fl-dialog-title";
+    const close = document.createElement("button"); close.type = "button"; close.className = "fl-dialog-close";
+    close.dataset.flPart = "close"; close.dataset.flText = "close";
+    const mark = document.createElement("span"); mark.setAttribute("aria-hidden", "true"); mark.textContent = "×";
+    close.appendChild(mark);
+    head.append(title, close);
+    const body = document.createElement("div"); body.className = "fl-dialog-body";
+    panel.append(head, body);
+    el.appendChild(panel);
+    return el;
+  }
+
+  function drawDialog(el, node, keep) {
+    const st = drawn(el);
+    st.node = node;
+    const panel = el.firstChild;
+    const [head, body] = panel.children;
+    const [title, close] = head.children;
+    title.textContent = str(node.title);
+    title.hidden = !node.title;
+    title.id = "fl-dialog-title-" + node.id;
+    if (node.title) panel.setAttribute("aria-labelledby", title.id); else panel.removeAttribute("aria-labelledby");
+    close.setAttribute("aria-label", shellText("close"));
+    close.onclick = (e) => { if (e.isTrusted) dismissDialog(el); };
+    setChildren(body, (node.children || []).map((c) => build(c, keep)));
+    setDialogOpen(el, pageOwn(node).value);
+  }
+
+  function setDialogOpen(el, open) {
+    if (el.hidden === !open) return;
+    const st = drawn(el);
+    if (open) {
+      const a = document.activeElement;
+      st.returnTo = a && a !== document.body && !el.contains(a) ? a : null;
+      el.hidden = false;
+      // The element may not be in the page yet (build places it after its
+      // update): the focus moves in once it is.
+      setTimeout(() => { if (!el.hidden && el.isConnected) focusInto(el, false); }, 0);
+      return;
+    }
+    const had = el.contains(document.activeElement);
+    el.hidden = true;
+    const back = st.returnTo;
+    st.returnTo = null;
+    if (had && back && back.isConnected) { try { back.focus({ preventScroll: true }); } catch (_) { /* gone */ } }
+  }
+
+  // dismissDialog is the person's close: the page closes the dialog at
+  // once and sends dismiss when the node declares it; the core then closes
+  // it in the stored tree (D30), so a redraw or a reload does not open it
+  // again.
+  function dismissDialog(el) {
+    const st = drawn(el);
+    const node = st.node;
+    const own = node && owned.get("dialog:" + node.id);
+    if (!node || !own || !own.value) return;
+    own.value = false;
+    setDialogOpen(el, false);
+    const h = handler(node, "dismiss");
+    if (h) send(node, h, null);
+  }
+
+  // topDialog is the open dialog the person sees on top: the last drawn.
+  function topDialog() {
+    const open = [...root.querySelectorAll(".fl-dialog:not([hidden])")].filter((d) => d.getClientRects().length > 0);
+    return open.length ? open[open.length - 1] : null;
+  }
+
+  const FOCUSABLE = "button, [href], input, select, textarea, summary, [tabindex]:not([tabindex='-1'])";
+  function focusables(d) {
+    return [...d.firstChild.querySelectorAll(FOCUSABLE)].filter((f) => !f.disabled && f.getClientRects().length > 0);
+  }
+
+  // focusInto puts the focus in a dialog: its first control in the body,
+  // else its close button; last, the end of the cycle (Shift+Tab).
+  function focusInto(d, last) {
+    const fs = focusables(d);
+    const close = d.querySelector(".fl-dialog-close");
+    const inBody = fs.filter((f) => f !== close);
+    const to = last ? fs[fs.length - 1] : (inBody[0] || close);
+    try { (to || d.firstChild).focus({ preventScroll: true }); } catch (_) { /* not focusable */ }
+  }
+
+  function watchDialogs() {
+    document.addEventListener("keydown", (e) => {
+      if (!e.isTrusted || e.defaultPrevented || e.isComposing) return;
+      const d = topDialog();
+      if (!d) return;
+      if (e.key === "Escape") { e.preventDefault(); dismissDialog(d); return; }
+      if (e.key !== "Tab") return;
+      // The focus cycles within the dialog while it is open.
+      const fs = focusables(d);
+      const at = fs.indexOf(document.activeElement);
+      if (!fs.length) { e.preventDefault(); return; }
+      if (e.shiftKey && at <= 0) { e.preventDefault(); fs[fs.length - 1].focus(); }
+      else if (!e.shiftKey && (at < 0 || at === fs.length - 1)) { e.preventDefault(); fs[0].focus(); }
+    });
+    // Focus that leaves an open dialog (a click on nothing, a script of
+    // the browser's) is taken back.
+    document.addEventListener("focusin", (e) => {
+      const d = topDialog();
+      if (d && e.target instanceof Node && !d.contains(e.target)) focusInto(d, false);
+    });
+  }
+
+  // --- the shell's own words (RFC HM Amendment 5, §A5.7) -----------------
+  // The few strings the page adds itself, in the page's locale (the
+  // client's, else the browser's): en, uk and ru; any other reads en.
+  const SHELL_TEXT = {
+    en: { close: "Close" },
+    uk: { close: "Закрити" },
+    ru: { close: "Закрыть" },
+  };
+  function shellText(key) {
+    const lang = String(pageLocale()).toLowerCase().split("-")[0];
+    const t = Object.prototype.hasOwnProperty.call(SHELL_TEXT, lang) ? SHELL_TEXT[lang] : SHELL_TEXT.en;
+    return t[key] || SHELL_TEXT.en[key];
+  }
+
+  // relabel sets each of the shell's own labels again, for a new locale.
+  function relabel() {
+    for (const el of root.querySelectorAll("[data-fl-text]")) el.setAttribute("aria-label", shellText(el.dataset.flText));
+  }
 
   // --- form inputs (RFC HM Amendment 5, §A5.3) ----------------------------
   // Each is the browser's own control, so it is labelled, reached by the
@@ -2822,7 +3114,7 @@
     scheduleState();
     hostSendTitle();
     if (!tree) return;
-    if (changed.includes("locale")) redraw(tree, (n) => DISPLAY.has(n.type));
+    if (changed.includes("locale")) { redraw(tree, (n) => DISPLAY.has(n.type)); relabel(); }
     const named = hostNames(tree, new Set());
     if (changed.some((k) => named.has(k))) {
       const keep = new Set();
@@ -3191,6 +3483,7 @@
     return out;
   }
 
+  watchDialogs();
   if (snapshotMode) {
     startSnapshot();
   } else {
