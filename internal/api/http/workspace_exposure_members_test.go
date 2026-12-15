@@ -485,6 +485,41 @@ func TestFluidStream_TokenDenyAddedLaterEndsMemberStream(t *testing.T) {
 	}
 }
 
+// A member's open stream rechecks its membership every
+// memberStreamRecheck, whatever the owner's streams' recheck is (the
+// re-review of L2): an unshare ends it within that bound. Here the owner's
+// recheck is an hour, so only the member's own bound can end it.
+func TestFluidStream_RevokeEndsMemberStreamWithinFiveSeconds(t *testing.T) {
+	f := newSharedFixture(t, intakeTree, lifecycle.SharingLimits{})
+	f.recheck = time.Hour
+	f.rebuild()
+	bound := memberStreamRecheck + 2*time.Second
+	if os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") == "1" {
+		bound = 3 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), bound+5*time.Second)
+	defer cancel()
+	r := httptest.NewRequest(http.MethodGet, sharedBase+fluidStreamPath, nil).WithContext(auth.WithPrincipal(ctx, *carol))
+	r.Host = "board.example"
+	r.Header.Set("Authorization", "Bearer lc_test")
+	w := &syncRecorder{ResponseRecorder: httptest.NewRecorder()}
+	done := make(chan struct{})
+	go func() { defer close(done); f.mux.ServeHTTP(w, r) }()
+	w.waitFor(t, `"rev":3`)
+	if _, err := f.m.UnshareSurface(context.Background(), "acme", sharedID, lifecycle.MemberGrantor{Kind: "person", ID: "alice"},
+		[]store.WorkspaceExposureMemberKey{{Kind: "user", MemberID: "carol"}}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(bound):
+		t.Fatalf("a revoked member's stream stayed open past %s", bound)
+	}
+	if !strings.Contains(w.body(), `"closed":true`) {
+		t.Errorf("the revoked stream did not say the page closed:\n%s", w.body())
+	}
+}
+
 func TestExposure_RevokeEndsMemberStreamWithin30s(t *testing.T) {
 	f := newSharedFixture(t, intakeTree, lifecycle.SharingLimits{})
 	// The bound is wall-clock: LOOMCYCLE_TEST_SKIP_TIMING=1 (CI on a pull

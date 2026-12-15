@@ -62,6 +62,10 @@ const (
 const (
 	// fluidStreamPoll is how often an open stream reads the stored tree.
 	fluidStreamPoll = 500 * time.Millisecond
+	// memberStreamRecheck bounds how often a shared surface's member's open
+	// stream asks again whether they are still a member (RFC IH): an
+	// unshare ends it within this, whatever the owner's streams' recheck.
+	memberStreamRecheck = 5 * time.Second
 	// fluidStreamKeepAlive is how long a quiet stream waits before a
 	// comment keeps it open.
 	fluidStreamKeepAlive = 15 * time.Second
@@ -366,7 +370,13 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 		defer t.Stop()
 		credentialEnd = t.C
 	}
-	recheck := time.NewTicker(x.recheckEvery())
+	every := x.recheckEvery()
+	if e.IsMember() && every > memberStreamRecheck {
+		// The poll no longer reads the member list, so this is how soon an
+		// unshare reaches an open member stream: a bound of its own.
+		every = memberStreamRecheck
+	}
+	recheck := time.NewTicker(every)
 	defer recheck.Stop()
 	poll, quiet := time.NewTicker(fluidStreamPoll), time.Now()
 	defer poll.Stop()
