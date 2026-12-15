@@ -51,6 +51,12 @@ changes its role or expiry.
 - **Groups** are followed as they change: a person who leaves the group
   loses the page within 30 seconds.
 
+## Examples
+
+```json
+{"op": "share", "workspace": "plan", "members": [{"kind": "group", "id": "proj-123", "role": "participant"}, {"kind": "user", "id": "bob", "role": "viewer", "expires_at": "2026-12-16T18:00:00Z"}]}
+```
+
 ## Refusals
 
 `not_granted` (no `workspace.surface_share`), `sharing_off`,

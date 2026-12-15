@@ -20,3 +20,13 @@ It needs the `workspace.surface_share` grant.
 
 `{workspace, exposure_id, removed: [{kind, id, role}]}`: the entries that
 were there and are gone.
+
+## Examples
+
+```json
+{"op": "unshare", "workspace": "plan", "members": [{"kind": "user", "id": "bob"}]}
+```
+
+```json
+{"op": "unshare", "workspace": "plan", "all": true}
+```
