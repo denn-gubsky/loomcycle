@@ -5416,6 +5416,9 @@ export type DocumentProposedConcept = {
   notation?: string;
   alt?: string[];
   exact_match?: string;
+  /** The chunk id of the cluster of the header's `draft` this concept was
+   *  drawn from (RFC HU P6); each cluster at most once. */
+  cluster?: string;
   /** Narrower concepts, of the same shape. */
   children?: DocumentProposedConcept[];
 };
@@ -5430,6 +5433,13 @@ export type DocumentSchemeHeader = {
   /** An adopted scheme's publisher or URL, and its edition. */
   source?: string;
   version?: string;
+  /** A lens in force, written as the scheme's `@lens` on accept; with
+   *  `draft`, the lens the draft was clustered in. */
+  lens?: string;
+  /** The op=cluster draft the scheme was drawn from, its path under
+   *  `/taxonomies/.drafts` (RFC HU P6). Needs `origin: "generated"` and
+   *  concepts naming its clusters. */
+  draft?: string;
 };
 
 export type DocumentToolInput = {

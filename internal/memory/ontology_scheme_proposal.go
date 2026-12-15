@@ -39,23 +39,34 @@ const (
 )
 
 // SchemeHeader is a proposed scheme's header (RFC GM D14).
+//
+// Lens and Draft (RFC HU P6) link a generated scheme back to the op=cluster draft it
+// was drawn from: Lens is written as the scheme's @lens on accept; Draft (a path under
+// /taxonomies/.drafts) is no directive, and accepting keeps it in the scheme entry's
+// fields for the placement job. Whether the draft and its clusters exist is the
+// store's to check (the Document tool), not Check's.
 type SchemeHeader struct {
 	Domain   string   `json:"domain,omitempty"`
 	Projects []string `json:"projects,omitempty"`
 	Origin   string   `json:"origin,omitempty"`
 	Source   string   `json:"source,omitempty"`
 	Version  string   `json:"version,omitempty"`
+	Lens     string   `json:"lens,omitempty"`
+	Draft    string   `json:"draft,omitempty"`
 }
 
 // ProposedConcept is one concept of a proposed scheme, with the narrower concepts
 // beneath it.
 type ProposedConcept struct {
-	Name       string            `json:"name"`
-	Meaning    string            `json:"meaning,omitempty"`
-	Notation   string            `json:"notation,omitempty"`
-	Alt        []string          `json:"alt,omitempty"`
-	ExactMatch string            `json:"exact_match,omitempty"`
-	Children   []ProposedConcept `json:"children,omitempty"`
+	Name       string   `json:"name"`
+	Meaning    string   `json:"meaning,omitempty"`
+	Notation   string   `json:"notation,omitempty"`
+	Alt        []string `json:"alt,omitempty"`
+	ExactMatch string   `json:"exact_match,omitempty"`
+	// Cluster is the chunk id of the cluster of the header's Draft this concept was
+	// drawn from (RFC HU P6); data, never a directive.
+	Cluster  string            `json:"cluster,omitempty"`
+	Children []ProposedConcept `json:"children,omitempty"`
 }
 
 // SchemeProposal is a whole scheme: its name, its meaning, its header and its concepts.
@@ -126,6 +137,7 @@ func (p *SchemeProposal) CheckWithin(max int) (warnings []string, err error) {
 			ErrSchemeTooLarge, n, max)
 	}
 	seen := map[string]bool{}
+	clusters := map[string]string{}
 	var walk func(cs []ProposedConcept, path []string) error
 	walk = func(cs []ProposedConcept, path []string) error {
 		for i := range cs {
@@ -139,6 +151,13 @@ func (p *SchemeProposal) CheckWithin(max int) (warnings []string, err error) {
 				return fmt.Errorf("two concepts would share the tag %s; rename one", tag)
 			}
 			seen[tag] = true
+			if c.Cluster != "" {
+				if other, ok := clusters[c.Cluster]; ok {
+					return fmt.Errorf("the concepts %s and %s both name the cluster %s; a cluster is drawn into one concept",
+						strconv.Quote(other), strconv.Quote(c.Name), c.Cluster)
+				}
+				clusters[c.Cluster] = c.Name
+			}
 			if err := walk(c.Children, full); err != nil {
 				return err
 			}
@@ -148,13 +167,42 @@ func (p *SchemeProposal) CheckWithin(max int) (warnings []string, err error) {
 	if err := walk(p.Concepts, nil); err != nil {
 		return nil, err
 	}
+	if err := p.Header.checkDraftLink(len(clusters)); err != nil {
+		return nil, err
+	}
 	return warnings, nil
+}
+
+// checkDraftLink holds the draft link's shape: a cluster needs the draft it is a
+// cluster of, a draft needs at least one concept drawn from it, and only a generated
+// scheme is drawn from a draft.
+func (h *SchemeHeader) checkDraftLink(clusters int) error {
+	switch {
+	case clusters > 0 && h.Draft == "":
+		return fmt.Errorf("a concept names a cluster but the header names no draft; pass header.draft, the draft " +
+			"(under /taxonomies/.drafts) the clusters are from, or drop each concept's cluster")
+	case h.Draft != "" && clusters == 0:
+		return fmt.Errorf("the header names the draft %s but no concept names a cluster of it; give each concept "+
+			"drawn from the draft its cluster (the cluster's chunk id), or drop header.draft", strconv.Quote(h.Draft))
+	case h.Draft != "" && h.Origin != SchemeOriginGenerated:
+		return fmt.Errorf("a scheme drawn from a draft is @origin %s, not %s; pass header.origin %s",
+			SchemeOriginGenerated, strconv.Quote(h.Origin), SchemeOriginGenerated)
+	}
+	return nil
 }
 
 func (h *SchemeHeader) check(warnings *[]string) error {
 	h.Domain = clip(oneLine(h.Domain), schemeValueMax, "@domain", warnings)
 	h.Source = clip(oneLine(h.Source), schemeValueMax, "@source", warnings)
 	h.Version = clip(oneLine(h.Version), schemeNotationMax, "@version", warnings)
+	h.Lens = oneLine(h.Lens)
+	if strings.Contains(h.Lens, " ") {
+		return fmt.Errorf("@lens takes one lens name, not %s", strconv.Quote(h.Lens))
+	}
+	h.Draft = oneLine(h.Draft)
+	if utf8.RuneCountInString(h.Draft) > schemeValueMax {
+		return fmt.Errorf("header.draft is over %d characters; it is a draft's path under /taxonomies/.drafts", schemeValueMax)
+	}
 	h.Origin = strings.ToLower(oneLine(h.Origin))
 	switch h.Origin {
 	case "", SchemeOriginAdopted, SchemeOriginDeclared, SchemeOriginGenerated:
@@ -186,6 +234,10 @@ func (c *ProposedConcept) check(warnings *[]string) error {
 	c.Meaning = clip(oneLine(c.Meaning), schemeMeaningMax, c.Name+": meaning", warnings)
 	c.Notation = singleToken(oneLine(c.Notation), schemeNotationMax, c.Name+": notation", warnings)
 	c.ExactMatch = singleToken(oneLine(c.ExactMatch), schemeValueMax, c.Name+": exact match", warnings)
+	c.Cluster = oneLine(c.Cluster)
+	if strings.Contains(c.Cluster, " ") || utf8.RuneCountInString(c.Cluster) > schemeNotationMax {
+		return fmt.Errorf("%s: cluster %s is not a chunk id", c.Name, strconv.Quote(c.Cluster))
+	}
 	var alt []string
 	seen := map[string]bool{strings.ToLower(c.Name): true}
 	for _, a := range c.Alt {
@@ -206,7 +258,8 @@ func (c *ProposedConcept) check(warnings *[]string) error {
 }
 
 // Directives are the header lines accepting writes into the scheme's body, in a fixed
-// order. Only these five: what a proposal can put in force is exactly this list.
+// order. Only these six: what a proposal can put in force is exactly this list. The
+// draft is not one: accepting keeps it in the entry's fields.
 func (h SchemeHeader) Directives() []string {
 	var out []string
 	add := func(name, v string) {
@@ -221,6 +274,7 @@ func (h SchemeHeader) Directives() []string {
 	add("origin", h.Origin)
 	add("source", h.Source)
 	add("version", h.Version)
+	add("lens", h.Lens)
 	return out
 }
 
