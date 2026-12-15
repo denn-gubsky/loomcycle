@@ -228,6 +228,30 @@ PICK = """(() => {
   return {x, y, opening, multiple: s.multiple, mac: /^Mac/.test(navigator.platform)};
 })()"""
 
+# PART reads where a part of a layout node is (RFC HM §A5.4), as FIND does
+# for a node: the shell marks a tabs' tabs, a section's summary and a
+# dialog's close button data-fl-part, and a part belongs to the nearest node
+# around it, so a nested node's parts are not its parent's. %s is the node
+# id as JSON, %s the part's name as JSON, %d its index among the node's own.
+PART = """(() => {
+  const el = document.querySelector('[data-fl-id="' + CSS.escape(%s) + '"]');
+  if (!el) return {r: "not_found"};
+  const name = %s;
+  const t = [...el.querySelectorAll("[data-fl-part]")].filter((p) => p.dataset.flPart === name && p.closest("[data-fl-id]") === el)[%d];
+  if (!t) return {r: "not_found"};
+  t.scrollIntoView({block: "center", inline: "center"});
+  const b = t.getBoundingClientRect();
+  if (b.width === 0 || b.height === 0 || getComputedStyle(t).visibility === "hidden") return {r: "hidden"};
+  if (t.disabled || t.getAttribute("aria-disabled") === "true") return {r: "disabled"};
+  const x = b.left + b.width / 2, y = b.top + b.height / 2;
+  const at = document.elementFromPoint(x, y);
+  if (!at || !(t === at || t.contains(at))) return {r: "covered"};
+  return {x, y};
+})()"""
+
+# The parts PART may name.
+LAYOUT_PARTS = ("tab", "summary", "close")
+
 # INPUT_OF is the node's own input element, for its parts.
 INPUT_OF = """document.querySelector('[data-fl-id="' + CSS.escape(%s) + '"] input')"""
 
@@ -330,6 +354,17 @@ def act(cdp, a):
         return None
     if op == "pick_option":
         return pick_option(cdp, str(a.get("node", "")), int(a.get("index", -1)))
+    if op == "tap_part":
+        part, index = a.get("text"), int(a.get("index", -1))
+        if part not in LAYOUT_PARTS or index < 0:
+            return "invalid"
+        found = evaluate(cdp, PART % (json.dumps(str(a.get("node", ""))), json.dumps(part), index))
+        if not isinstance(found, dict):
+            return "not_found"
+        if "r" in found:
+            return found["r"]
+        click(cdp, found["x"], found["y"])
+        return None
     if op not in ("tap", "type", "clear", "tap_option", "type_date"):
         return "invalid"
     opt = int(a.get("index", -1)) if op == "tap_option" else -1
