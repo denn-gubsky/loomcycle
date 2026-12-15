@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -106,5 +107,38 @@ func TestAgentDefTool_RetireByName_MemberCannotRetireOperatorVersion(t *testing.
 	}
 	if active, _ := tool.Store.AgentDefGetActive(context.Background(), "", "opheld"); active.DefID != op["def_id"] {
 		t.Errorf("active = %q, want the operator's %v", active.DefID, op["def_id"])
+	}
+}
+
+// The store-side refusal, reached past the active-version guard: a member's
+// off-run call holds the active version of its own name, so the guard admits
+// it, but an operator's non-active version of the name is still live. Retire
+// by name must refuse the whole call in the store's transaction, retiring
+// nothing and leaving the pointer on the member's version.
+func TestAgentDefTool_RetireByName_MemberRefusedOverOperatorsInactiveVersion(t *testing.T) {
+	tool, _, cleanup := agentDefFixture(t)
+	defer cleanup()
+	base := localAuthorCtx("acme", []string{"any"}, []string{"*"})
+	dev := signIn(base, tools.TierMember, "dev", []string{auth.ScopeRunsCreate})
+	ops := signIn(base, tools.TierOperatorPlane, "ops", []string{auth.ScopeTenant})
+
+	mine := createDef(t, tool, dev, `{"op":"create","name":"shared-name","overlay":{"system_prompt":"mine","tools":["Read"]}}`)
+	opv := createDef(t, tool, ops, `{"op":"create","name":"shared-name","promote":false,"overlay":{"system_prompt":"op","tools":["Read"]}}`)
+	if row, _ := tool.Store.AgentDefGet(context.Background(), opv["def_id"].(string)); !row.OperatorAuthored {
+		t.Fatalf("fixture: the operator's version is not operator-authored")
+	}
+	if active, _ := tool.Store.AgentDefGetActive(context.Background(), "acme", "shared-name"); active.DefID != mine["def_id"] {
+		t.Fatalf("fixture: active = %q, want the member's %v", active.DefID, mine["def_id"])
+	}
+
+	res, _ := tool.Execute(dev, json.RawMessage(`{"op":"retire","name":"shared-name"}`))
+	if !res.IsError || !strings.Contains(res.Text, "an operator retires it") {
+		t.Fatalf("member retire by name over an operator's live version: want the operator refusal, got %s", res.Text)
+	}
+	if live := liveVersions(t, tool, "acme", "shared-name"); len(live) != 2 {
+		t.Errorf("after refusal live = %v, want both versions (nothing retired)", live)
+	}
+	if active, _ := tool.Store.AgentDefGetActive(context.Background(), "acme", "shared-name"); active.DefID != mine["def_id"] {
+		t.Errorf("after refusal active = %q, want the member's %v (pointer unchanged)", active.DefID, mine["def_id"])
 	}
 }
