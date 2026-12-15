@@ -583,6 +583,8 @@ func (a *runAdmission) buildLoopCtx() {
 	// RFC X Phase 3: expose the gate to the Agent tool so a parallel_spawn
 	// fan-out parent can park mid-tool-call.
 	a.loopCtx = tools.WithPauseGate(a.loopCtx, a.gate)
+	// RFC II: Context op=wait ends when input arrives for this run.
+	a.loopCtx = tools.WithSteerSignal(a.loopCtx, s.steerReg.Signal(a.runID))
 }
 
 // buildOptions builds the loop's options.

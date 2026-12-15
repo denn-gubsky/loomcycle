@@ -15,6 +15,15 @@ import (
 // when LOOMCYCLE_AUTH_CACHE_TTL_SECONDS is unset.
 const AuthCacheTTLSecondsDefault = 30
 
+// ContextWaitCapMSDefault is Context op=wait's cap when
+// LOOMCYCLE_CONTEXT_WAIT_CAP_MS is unset, and ContextWaitCapMSCeiling the
+// largest value it may be set to (RFC II): a run blocked in one tool call
+// holds its admission slot the whole time.
+const (
+	ContextWaitCapMSDefault = 60_000
+	ContextWaitCapMSCeiling = 600_000
+)
+
 // applyEnvRuntime reads the settings the boot code used to read for itself,
 // each with its own answer to a bad value: some stopped the boot, some fell
 // back to the default without a word. They are read once, here, under one
@@ -49,6 +58,15 @@ func applyEnvRuntime(cfg *Config, offlineTool bool) error {
 	// The spawn_run transport timeout of the MCP surfaces. 0 or unset: none,
 	// the run's own budget decides.
 	e.MCPSpawnRunTimeoutMS, _ = whole("LOOMCYCLE_MCP_SPAWN_RUN_TIMEOUT_MS", 0, 0)
+	// Context op=wait's cap. 0 turns the op off; above the ceiling is
+	// refused rather than cut down to it, so a value written as an hour is not
+	// read as ten minutes.
+	if n, ok := whole("LOOMCYCLE_CONTEXT_WAIT_CAP_MS", ContextWaitCapMSDefault, 0); ok && n > ContextWaitCapMSCeiling {
+		bad(fmt.Errorf("LOOMCYCLE_CONTEXT_WAIT_CAP_MS: must be %d or less", ContextWaitCapMSCeiling))
+		e.ContextWaitCapMS = ContextWaitCapMSDefault
+	} else {
+		e.ContextWaitCapMS = n
+	}
 	// How long a rotated operator token keeps working. 0 or unset: the 24h
 	// default (OperatorTokenDef.grace); there is no setting for none.
 	e.OperatorTokenRotationGraceSeconds, _ = whole("LOOMCYCLE_OPERATOR_TOKEN_ROTATION_GRACE_SECONDS", 0, 0)

@@ -646,6 +646,9 @@ func (s *Server) stampChildRunCtx(subCtx context.Context, childGrant tools.Child
 	// parent id; it is replaced by the child's on the next line.
 	subCtx = tools.WithParentRunID(subCtx, tools.RunID(subCtx))
 	subCtx = tools.WithRunID(subCtx, subRunID)
+	// RFC II: the child's own queue, never its parent's (which its ctx
+	// would otherwise carry).
+	subCtx = tools.WithSteerSignal(subCtx, s.steerReg.Signal(subRunID))
 	subCtx = s.withRunHooks(subCtx, subRunID, name, def, hooks.Additions{})
 	subCtx = tools.WithDispatcher(subCtx, subDispatcher)
 	return subCtx, childPolicy

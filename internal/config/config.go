@@ -5101,6 +5101,11 @@ type Env struct {
 	// MCPSpawnRunTimeoutMS (LOOMCYCLE_MCP_SPAWN_RUN_TIMEOUT_MS) bounds one
 	// spawn_run over the MCP surfaces. 0 = none: the run's own budget decides.
 	MCPSpawnRunTimeoutMS int
+	// ContextWaitCapMS (LOOMCYCLE_CONTEXT_WAIT_CAP_MS) is the longest one
+	// Context op=wait blocks (RFC II); a longer ms is clamped to it. 0 turns
+	// the op off. Default ContextWaitCapMSDefault, at most
+	// ContextWaitCapMSCeiling.
+	ContextWaitCapMS int
 	// OperatorTokenRotationGraceSeconds
 	// (LOOMCYCLE_OPERATOR_TOKEN_ROTATION_GRACE_SECONDS) is how long a
 	// rotated operator token keeps working. 0 = unset, which is 24h.

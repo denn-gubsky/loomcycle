@@ -44,6 +44,8 @@ import (
 //	doc         — detailed schema/docstring for one tool by name
 //	permissions — gates that apply to the caller (tool ACL, host policy, scopes)
 //	agents / lineage / evaluations / channels / help / time
+//	wait        — block this call for up to ms (RFC II, context_wait.go); the
+//	              one op that takes time rather than reading
 //	can / reach — "may I?" and "what may I?" against the run's own access
 //	              rules (context_identity.go); self's `identity` block reports
 //	              the user row, groups and applied lists behind them
@@ -111,6 +113,11 @@ type Context struct {
 	// `self` for the model this run is on. Late-bound in main.go once the
 	// server exists; nil (timeout scaling off, or a fixture) = `self` omits it.
 	Throughput *throughput.Estimator
+
+	// WaitCapMs is the longest one op=wait blocks, from
+	// LOOMCYCLE_CONTEXT_WAIT_CAP_MS (RFC II); a longer ms is clamped to it.
+	// 0 turns op=wait off, so a fixture that does not set it has no wait.
+	WaitCapMs int
 }
 
 // BuildInfo is the non-secret identity of the running loomcycle binary.
@@ -130,12 +137,14 @@ const contextDescription = `Runtime and self introspection, with call instructio
 	`Do NOT use it to browse or read past chats — that is History. ` +
 	`Also answers "what tools do I have? what other agents exist? what's my def's lineage and evaluation history? ` +
 	`what runtime concepts and recipes does loomcycle document? what time is it / how long have I been running?". ` +
-	`Operations: self, tools, guide, doc, permissions, agents, lineage, evaluations, channels, help, time, compact, state, capabilities, can, reach. ` +
+	`Operations: self, tools, guide, doc, permissions, agents, lineage, evaluations, channels, help, time, compact, state, capabilities, can, reach, wait. ` +
 	`op=can answers "may I do this?" (an action on a resource) from your access rules before you try it, and op=reach lists what of one type your rules allow and deny. ` +
 	`op=guide is a compact "how to call your tools" digest — per tool the op enum + required args + a usage hint — the fast way to avoid tool-call mistakes. ` +
 	`Use op=capabilities to find out what this deployment actually supports (vector/full-text memory, SQL memory, ` +
 	`documents, bash, sandbox, scheduler, webhooks, search providers, consolidation) BEFORE calling something that ` +
 	`would only refuse. ` +
+	`op=wait {ms, reason?} blocks this one call for up to ms (capped by the operator) when you are waiting on something outside loomcycle, such as CI, instead of checking again and again; ` +
+	`it ends early on a runtime pause or when input for this run arrives, answers {waited_ms, ended_by: time|pause|steer, now}, and your run keeps its concurrency slot while it waits. ` +
 	`Every op except compact (which distils this run's own context) is read-only: no storage writes, no network calls. ` +
 	`Useful for self-evolving agents that build their own task plans and want to inspect ` +
 	`their environment before deciding what to do. ` +
@@ -146,7 +155,7 @@ const contextDescription = `Runtime and self introspection, with call instructio
 const contextInputSchema = `{
   "type": "object",
   "properties": {
-    "op":              {"type": "string", "enum": ["self","tools","guide","doc","permissions","agents","lineage","evaluations","channels","help","time","compact","state","capabilities","can","reach"], "description": "Which introspection op to run."},
+    "op":              {"type": "string", "enum": ["self","tools","guide","doc","permissions","agents","lineage","evaluations","channels","help","time","compact","state","capabilities","can","reach","wait"], "description": "Which introspection op to run."},
     "name":            {"type": "string", "description": "doc only: the tool name to fetch detailed docs for."},
     "prefix":          {"type": "string", "description": "agents / channels: optional name prefix filter."},
     "def_id":          {"type": "string", "description": "lineage / evaluations: the agent_defs row id to inspect. Use Context.agents to discover def_ids first."},
@@ -157,7 +166,9 @@ const contextInputSchema = `{
     "action":          {"type": "string", "description": "can / reach: the action to ask about, a verb of the resource type (run, read, write, invoke, use, ...)."},
     "resource":        {"type": "object", "description": "can only: the resource to ask about. type is a resource type (agent, tool, volume, memory, document, ...); id is its name in that type's shape (agent chat/support, memory tenant, document tenant:/kb/x). Omit id to ask about the type as a whole.", "properties": {"type": {"type": "string"}, "id": {"type": "string"}}, "required": ["type"], "additionalProperties": false},
     "queries":         {"type": "array", "maxItems": 32, "description": "can only: up to 32 questions at once, each {action, resource}, instead of action + resource.", "items": {"type": "object", "properties": {"action": {"type": "string"}, "resource": {"type": "object", "properties": {"type": {"type": "string"}, "id": {"type": "string"}}, "required": ["type"], "additionalProperties": false}}, "required": ["action", "resource"], "additionalProperties": false}},
-    "type":            {"type": "string", "description": "reach only: the resource type to list your allow and deny patterns for (agent, tool, volume, ...)."}
+    "type":            {"type": "string", "description": "reach only: the resource type to list your allow and deny patterns for (agent, tool, volume, ...)."},
+    "ms":              {"type": "integer", "minimum": 1, "description": "wait only (required): milliseconds to wait. Above the operator's cap it is clamped to the cap, reported as clamped_to_ms."},
+    "reason":          {"type": "string", "maxLength": 200, "description": "wait only: what you are waiting for, kept in the result."}
   },
   "required": ["op"],
   "additionalProperties": false
@@ -178,6 +189,9 @@ type contextInput struct {
 	Resource *canResource `json:"resource,omitempty"`
 	Queries  []canQuery   `json:"queries,omitempty"`
 	Type     string       `json:"type,omitempty"`
+	// wait. A pointer, so a missing ms is told from ms=0.
+	MS     *int64 `json:"ms,omitempty"`
+	Reason string `json:"reason,omitempty"`
 }
 
 // Name implements tools.Tool.
@@ -229,10 +243,12 @@ func (c *Context) Execute(ctx context.Context, raw json.RawMessage) (tools.Resul
 		return c.execCan(ctx, in)
 	case "reach":
 		return c.execReach(ctx, in)
+	case "wait":
+		return c.execWait(ctx, in)
 	case "":
 		return errValidation("missing required field: op", "Pass `op`: for example op=self, op=tools or op=help."), nil
 	default:
-		return errValidation(fmt.Sprintf("unknown op %q (must be one of: self, tools, guide, doc, permissions, agents, lineage, evaluations, channels, help, time, compact, state, capabilities, can, reach)", in.Op), ""), nil
+		return errValidation(fmt.Sprintf("unknown op %q (must be one of: self, tools, guide, doc, permissions, agents, lineage, evaluations, channels, help, time, compact, state, capabilities, can, reach, wait)", in.Op), ""), nil
 	}
 }
 
