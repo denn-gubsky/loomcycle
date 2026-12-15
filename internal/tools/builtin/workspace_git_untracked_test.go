@@ -38,6 +38,10 @@ func TestWorkspaceGitLocal_CommitUntrackedStagesNewFilesButNotIgnoredOnes(t *tes
 	forge := newWSForge(t)
 	f, ctx := gitLocalRun(t, forge)
 	f.mustOK(t, ctx, `{"op":"write","name":"app","path":".gitignore","content":"*.log\n"}`)
+	// write makes no folder; a new folder is what git add -A must pick up too.
+	if err := os.MkdirAll(filepath.Join(gitWSDir(t, f, ctx, "app"), "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	f.mustOK(t, ctx, `{"op":"write","name":"app","path":"src/new.go","content":"package src\n"}`)
 	f.mustOK(t, ctx, `{"op":"write","name":"app","path":"run.log","content":"noise\n"}`)
 	f.mustOK(t, ctx, `{"op":"git_commit","name":"app","message":"new files","all":true,"untracked":true}`)
