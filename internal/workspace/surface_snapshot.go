@@ -82,8 +82,10 @@ type SnapshotBundle struct {
 // SnapshotStep is one step for the driver: op is tap, type, clear,
 // tap_option, key, wait or shot; or, since RFC HM Amendment 5, pick_option
 // (an option of a dropdown's select) or type_date (a date_input's value,
-// typed part by part). A driver older than the core answers those two
-// "invalid", and the step fails as any other would.
+// typed part by part); and, since §A5.4, tap_part (a part of a layout node,
+// Text naming it: a tabs' tab at Index, a section's summary or a dialog's
+// close). A driver older than the core answers those "invalid", and the
+// step fails as any other would.
 type SnapshotStep struct {
 	Op   string `json:"op"`
 	Node string `json:"node,omitempty"`

@@ -515,3 +515,53 @@ body.fl-waiting .fl-thinking { display: flex; }
 
 /* A custom component in a snapshot (RFC IE §4.4): its box, labelled. */
 .fl-component-placeholder{display:flex;align-items:center;justify-content:center;min-height:4rem;padding:.75rem;border:1px dashed currentColor;border-radius:.5rem;opacity:.6;font-size:.875rem}
+
+/* Layout (RFC HM Amendment 5, §A5.4). A dialog is drawn inside the page in
+   its own look, never the browser's: a panel with a margin on every side
+   over a backdrop the page shows through, so it never reaches the edge of
+   the surface's frame and cannot pass for a browser or system prompt. The
+   toast and the thinking line stay above it. */
+.fl-tabs { display: flex; flex-direction: column; gap: var(--fl-gap); min-width: 0; }
+.fl-tablist { display: flex; gap: 4px; border-bottom: 1px solid var(--fl-border); overflow-x: auto; }
+.fl-tab {
+  font: inherit; color: var(--fl-muted); background: none; border: 0; border-bottom: 2px solid transparent;
+  margin-bottom: -1px; padding: 10px 14px; min-height: 44px; cursor: pointer; white-space: nowrap;
+}
+.fl-tab:hover { color: var(--fl-fg); }
+.fl-tab[aria-selected="true"] { color: var(--fl-fg); border-bottom-color: var(--fl-accent); font-weight: 600; }
+.fl-tab:focus-visible { outline: 3px solid var(--fl-accent); outline-offset: -3px; }
+.fl-tabpanel { display: flex; flex-direction: column; gap: var(--fl-gap); }
+.fl-tabpanel[hidden] { display: none; }
+.fl-section { border: 1px solid var(--fl-border); border-radius: var(--fl-radius); padding: 0 16px; }
+.fl-section > summary { cursor: pointer; font-weight: 600; padding: 12px 0; min-height: 44px; font-family: var(--fl-font-heading); }
+.fl-section > summary:focus-visible { outline: 3px solid var(--fl-accent); outline-offset: 2px; border-radius: 4px; }
+.fl-section[open] { padding-bottom: 16px; }
+.fl-section > :not(summary) + :not(summary) { margin-top: var(--fl-gap); }
+.fl-divider { border: 0; border-top: 1px solid var(--fl-border); margin: 0; width: 100%; align-self: stretch; }
+.fl-spacer { flex: none; width: var(--fl-spacer, 16px); height: var(--fl-spacer, 16px); }
+.fl-dialog {
+  position: fixed; inset: 0; z-index: 40; display: flex; align-items: center; justify-content: center;
+  padding: 16px; background: rgb(0 0 0 / .35);
+}
+.fl-dialog[hidden] { display: none; }
+.fl-dialog-panel {
+  background: var(--fl-bg); color: var(--fl-fg); border: 1px solid var(--fl-border); border-radius: var(--fl-radius);
+  width: min(560px, 100%); max-height: 100%; overflow: auto; padding: 16px;
+  display: flex; flex-direction: column; gap: var(--fl-gap); box-shadow: 0 10px 30px rgb(0 0 0 / .25);
+  animation: fl-dialog-in var(--fl-duration) cubic-bezier(.2,.8,.2,1);
+}
+.fl-dialog-panel:focus { outline: none; }
+.fl-dialog-head { display: flex; align-items: flex-start; gap: 8px; }
+.fl-dialog-title { margin: 0; flex: 1; font-weight: 600; font-size: 1.1em; font-family: var(--fl-font-heading); align-self: center; }
+.fl-dialog-close {
+  margin-inline-start: auto; font: inherit; font-size: 1.4em; line-height: 1; width: 44px; height: 44px; flex: none;
+  border-radius: 8px; border: 1px solid transparent; background: none; color: var(--fl-muted); cursor: pointer;
+}
+.fl-dialog-close:hover { border-color: var(--fl-border); color: var(--fl-fg); }
+.fl-dialog-body { display: flex; flex-direction: column; gap: var(--fl-gap); }
+.fl-toast, .fl-thinking-overlay { z-index: 50; }
+@keyframes fl-dialog-in { from { opacity: 0; transform: translateY(8px) scale(.98); } }
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="full"]) .fl-dialog-panel { animation: none; }
+}
+:root[data-motion="reduce"] .fl-dialog-panel { animation: none; }

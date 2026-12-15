@@ -40,7 +40,8 @@ The operator turns it on with `workspace.surface.snapshot.enabled`.
   size cap and any hook apply.
 - `actions` — steps to take on the page before the picture, as a person
   would: up to 20, each an object with exactly one key:
-  - `{"tap": "<node>"}` — click the node.
+  - `{"tap": "<node>"}` — click the node. A `tabs`' panel is clicked on its
+    tab, a `section` on its title row, a `dialog` on its close button.
   - `{"type": {"node": "<node>", "text": "..."}}` — click the field and
     type the text (at most 2000 characters). On a `date_input` the text is
     a value it may send (`2026-12-15`, `09:30`, `2026-12-15T09:30` by its

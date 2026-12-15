@@ -76,7 +76,16 @@ func snapshotStep(kind string, v json.RawMessage, t fluid.Tree) (workspace.Snaps
 	switch kind {
 	case "tap", "clear":
 		id, err := nodeName()
-		return workspace.SnapshotStep{Op: kind, Node: id}, snapshotAction{kind, id}, err
+		if err != nil {
+			return workspace.SnapshotStep{}, snapshotAction{}, err
+		}
+		// A layout node is tapped where a person taps it (RFC HM §A5.4): a
+		// tabs' panel by its tab, a section by its title row, a dialog by
+		// its close button.
+		if node, part, index, ok := fluid.SnapshotTapPart(t, id); ok && kind == "tap" {
+			return workspace.SnapshotStep{Op: "tap_part", Node: node, Text: part, Index: index}, snapshotAction{kind, id}, nil
+		}
+		return workspace.SnapshotStep{Op: kind, Node: id}, snapshotAction{kind, id}, nil
 	case "type":
 		var in struct {
 			Node string `json:"node"`

@@ -347,6 +347,11 @@ func updateProps(n *Node, props map[string]json.RawMessage) error {
 	}
 	fields["id"], _ = json.Marshal(n.ID)
 	fields["type"], _ = json.Marshal(n.Type)
+	// The children are read with the node: a check may hold a prop to
+	// them (a tabs' selected to its panels, RFC HM §A5.4).
+	if len(n.Children) > 0 {
+		fields["children"], _ = json.Marshal(n.Children)
+	}
 	raw, err := json.Marshal(fields)
 	if err != nil {
 		return invalidf("props do not encode: %v", err)
