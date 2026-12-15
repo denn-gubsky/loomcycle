@@ -322,3 +322,47 @@ func TestAgentDefTool_CreateWithCapabilityFields_RoundTrips(t *testing.T) {
 		t.Error("MemoryConsolidation grant did not round-trip through create+promote+resolve")
 	}
 }
+
+// TestUnhashedCapabilityFieldsMatch_IgnoresJSONBSpacingAndKeyOrder is the
+// regression for the Postgres dedup miss: jsonb hands a stored definition back
+// re-spaced and with object keys re-ordered, and the probe compared the
+// capability fields byte for byte, so an unchanged re-create never matched the
+// active row and minted a new identical version on every call.
+func TestUnhashedCapabilityFieldsMatch_IgnoresJSONBSpacingAndKeyOrder(t *testing.T) {
+	spawn := config.SpawnList{"reader", "writer"}
+	incoming := mergedDef{
+		GitRemote:         []string{"origin"},
+		Workspace:         &config.AgentWorkspace{Ops: []string{"read", "write"}, Open: true, Share: true},
+		Spawn:             &spawn,
+		RunTimeoutSeconds: 30,
+	}
+	// As Postgres returns it: ", " and ": " separators, the workspace keys in
+	// another order than the struct writes them.
+	const asJSONB = `{"spawn": ["reader", "writer"], "workspace": {"share": true, "open": true, "ops": ["read", "write"]}, "git_remote": ["origin"], "run_timeout_seconds": 30}`
+	if !unhashedCapabilityFieldsMatch(json.RawMessage(asJSONB), incoming) {
+		t.Fatal("a stored definition equal to the incoming one but re-spaced and key-reordered (as jsonb returns it) did not match — every idempotent create on Postgres mints a new version")
+	}
+
+	differs := map[string]string{
+		"a spawn list naming another agent":  `{"spawn": ["reader", "admin"], "workspace": {"share": true, "open": true, "ops": ["read", "write"]}, "git_remote": ["origin"], "run_timeout_seconds": 30}`,
+		"a workspace without share":          `{"spawn": ["reader", "writer"], "workspace": {"open": true, "ops": ["read", "write"]}, "git_remote": ["origin"], "run_timeout_seconds": 30}`,
+		"another run timeout":                `{"spawn": ["reader", "writer"], "workspace": {"share": true, "open": true, "ops": ["read", "write"]}, "git_remote": ["origin"], "run_timeout_seconds": 30.5}`,
+		"a reordered authority list":         `{"spawn": ["writer", "reader"], "workspace": {"share": true, "open": true, "ops": ["read", "write"]}, "git_remote": ["origin"], "run_timeout_seconds": 30}`,
+		"no git_remote grant":                `{"spawn": ["reader", "writer"], "workspace": {"share": true, "open": true, "ops": ["read", "write"]}, "run_timeout_seconds": 30}`,
+		"a JSON null where the field is set": `{"spawn": null, "workspace": {"share": true, "open": true, "ops": ["read", "write"]}, "git_remote": ["origin"], "run_timeout_seconds": 30}`,
+	}
+	for name, stored := range differs {
+		if unhashedCapabilityFieldsMatch(json.RawMessage(stored), incoming) {
+			t.Errorf("stored definition with %s matched the incoming one", name)
+		}
+	}
+
+	// Absent still equals absent, and a present JSON null is not absent: the
+	// equivalence the byte comparison had.
+	if !unhashedCapabilityFieldsMatch(json.RawMessage(`{}`), mergedDef{}) {
+		t.Error("a definition holding no capability field did not match an empty incoming one")
+	}
+	if unhashedCapabilityFieldsMatch(json.RawMessage(`{"volumes": null}`), mergedDef{}) {
+		t.Error("a stored JSON null matched an absent incoming field")
+	}
+}
