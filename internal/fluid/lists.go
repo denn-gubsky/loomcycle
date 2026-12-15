@@ -3,6 +3,7 @@ package fluid
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"math"
 	"regexp"
 	"unicode/utf8"
@@ -218,15 +219,28 @@ func itemAndAction(n *Node, v json.RawMessage) (listItem, itemAction, bool) {
 }
 
 // valueList is a list's action: {key, action}, the key one of its items
-// and the action declared on that item.
+// and the action declared on that item. A well-formed key no held item has
+// is ErrNoRow (D38); a held item without that action stays ErrInvalid.
 func valueList(n *Node, v json.RawMessage) error {
-	if _, ok := readListAction(v); !ok {
+	a, ok := readListAction(v)
+	if !ok {
 		return invalidf("node %q: a list sends {key, action}", n.ID)
 	}
-	if _, _, ok := itemAndAction(n, v); !ok {
-		return invalidf("node %q: the list holds no item of that key with that action", n.ID)
+	if !itemKeyPattern.MatchString(a.Key) {
+		return invalidf("node %q: an item's key is letters, digits, _ . : -, at most 64", n.ID)
 	}
-	return nil
+	for _, it := range heldItems(n) {
+		if it.Key != a.Key {
+			continue
+		}
+		for _, act := range it.Actions {
+			if act.Name == a.Action {
+				return nil
+			}
+		}
+		return invalidf("node %q: the list's item of that key has no action of that name", n.ID)
+	}
+	return fmt.Errorf("%w: node %q: the list holds no item of that key", ErrNoRow, n.ID)
 }
 
 // actionLabel is "<action>: <title>" for a list's event, "" when the value
@@ -318,12 +332,17 @@ func isRowKey(keys []json.RawMessage, v json.RawMessage) bool {
 }
 
 // valueTable is a table's select: one row's key (single), or an array of
-// distinct rows' keys (multi), each a key of a row the core holds.
+// distinct rows' keys (multi), each a key of a row the core holds. The form
+// is checked first (ErrInvalid), then whether the rows are held: a
+// well-formed key of no held row is ErrNoRow (D38).
 func valueTable(n *Node, v json.RawMessage) error {
 	keys := rowKeys(n)
 	if tableSelection(n) != "multi" {
+		if !validRowKey(v) {
+			return invalidf("node %q: the value is not a row's key, text or a finite number", n.ID)
+		}
 		if !isRowKey(keys, v) {
-			return invalidf("node %q: the value is not the key of one of the table's rows", n.ID)
+			return fmt.Errorf("%w: node %q: the value is not the key of one of the table's rows", ErrNoRow, n.ID)
 		}
 		return nil
 	}
@@ -331,17 +350,24 @@ func valueTable(n *Node, v json.RawMessage) error {
 	if json.Unmarshal(v, &picked) != nil || picked == nil {
 		return invalidf("node %q: a multi-select table sends an array of its rows' keys", n.ID)
 	}
-	if len(picked) > len(keys) {
-		return invalidf("node %q: the value names more rows than the table has", n.ID)
+	// A table holds at most MaxTableRows rows, so no selection names more;
+	// the bound also keeps the pairwise duplicate check small.
+	if len(picked) > MaxTableRows {
+		return invalidf("node %q: the value names more rows than a table holds (%d)", n.ID, MaxTableRows)
 	}
 	for i, p := range picked {
-		if !isRowKey(keys, p) {
-			return invalidf("node %q: value %d is not the key of one of the table's rows", n.ID, i)
+		if !validRowKey(p) {
+			return invalidf("node %q: value %d is not a row's key, text or a finite number", n.ID, i)
 		}
 		for _, q := range picked[:i] {
 			if sameJSON(p, q) {
 				return invalidf("node %q: value %d is selected twice", n.ID, i)
 			}
+		}
+	}
+	for i, p := range picked {
+		if !isRowKey(keys, p) {
+			return fmt.Errorf("%w: node %q: value %d is not the key of one of the table's rows", ErrNoRow, n.ID, i)
 		}
 	}
 	return nil

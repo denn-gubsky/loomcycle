@@ -2,6 +2,7 @@ package fluid
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -105,6 +106,21 @@ const dataTree = `{"id":"s1","type":"screen","children":[
   {"id":"whole","type":"rating","on":{"change":{"event":"rate_whole"}}}
 ]}`
 
+// wantNoRow asserts err is D38's stale row: a well-formed key the core no
+// longer holds, which the intake answers 409 stale, never ErrInvalid's 422.
+func wantNoRow(t *testing.T, err error, substr string) {
+	t.Helper()
+	if !errors.Is(err, ErrNoRow) || !IsStale(err) {
+		t.Fatalf("error %v is not ErrNoRow", err)
+	}
+	if errors.Is(err, ErrInvalid) {
+		t.Fatalf("error %v also wraps ErrInvalid", err)
+	}
+	if !strings.Contains(err.Error(), substr) {
+		t.Fatalf("error %q does not contain %q", err, substr)
+	}
+}
+
 func event(tr Tree, node, name, value string) error {
 	channel := ChannelInput
 	if node == "inbox" {
@@ -124,9 +140,10 @@ func TestCheckMessage_ListActionNamesAHeldItemsDeclaredAction(t *testing.T) {
 	if err := event(tr, "inbox", "act", `{"key":"m1","action":"archive"}`); err != nil {
 		t.Errorf("refused a held item's action: %v", err)
 	}
-	wantInvalid(t, event(tr, "inbox", "act", `{"key":"m9","action":"open"}`), "no item of that key")
-	wantInvalid(t, event(tr, "inbox", "act", `{"key":"m2","action":"open"}`), "no item of that key with that action")
-	wantInvalid(t, event(tr, "inbox", "act", `{"key":"m1","action":"delete"}`), "with that action")
+	wantNoRow(t, event(tr, "inbox", "act", `{"key":"m9","action":"open"}`), "no item of that key")
+	wantInvalid(t, event(tr, "inbox", "act", `{"key":"m2","action":"open"}`), "has no action of that name")
+	wantInvalid(t, event(tr, "inbox", "act", `{"key":"m1","action":"delete"}`), "has no action of that name")
+	wantInvalid(t, event(tr, "inbox", "act", `{"key":"bad key","action":"open"}`), "an item's key is")
 	wantInvalid(t, event(tr, "inbox", "act", `{"key":"m1","action":"open","extra":1}`), "sends {key, action}")
 	wantInvalid(t, event(tr, "inbox", "act", `"m1"`), "sends {key, action}")
 	wantInvalid(t, event(tr, "inbox", "act", ``), "sends {key, action}")
@@ -150,15 +167,19 @@ func TestCheckMessage_TableSelectNamesHeldRowsKeys(t *testing.T) {
 			t.Errorf("refused: %v", ok)
 		}
 	}
-	wantInvalid(t, event(tr, "one", "pick", `"7"`), "not the key of one of the table's rows")
-	wantInvalid(t, event(tr, "one", "pick", `true`), "not the key")
-	wantInvalid(t, event(tr, "one", "pick", `["a"]`), "not the key")
-	wantInvalid(t, event(tr, "one", "pick", `null`), "not the key")
+	wantNoRow(t, event(tr, "one", "pick", `"7"`), "not the key of one of the table's rows")
+	wantInvalid(t, event(tr, "one", "pick", `true`), "not a row's key")
+	wantInvalid(t, event(tr, "one", "pick", `["a"]`), "not a row's key")
+	wantInvalid(t, event(tr, "one", "pick", `null`), "not a row's key")
 	wantInvalid(t, event(tr, "many", "picks", `"a"`), "an array of its rows' keys")
 	wantInvalid(t, event(tr, "many", "picks", `null`), "an array of its rows' keys")
 	wantInvalid(t, event(tr, "many", "picks", `["a","a"]`), "selected twice")
-	wantInvalid(t, event(tr, "many", "picks", `["a","z"]`), "value 1 is not the key")
-	wantInvalid(t, event(tr, "many", "picks", `["a","b","c","a"]`), "more rows than the table has")
+	wantInvalid(t, event(tr, "many", "picks", `["a",true]`), "value 1 is not a row's key")
+	wantInvalid(t, event(tr, "many", "picks", `["a","b","c","a"]`), "selected twice")
+	wantNoRow(t, event(tr, "many", "picks", `["a","z"]`), "value 1 is not the key")
+	// D38: a well-formed selection of rows the table no longer holds all
+	// of is stale, however many it names.
+	wantNoRow(t, event(tr, "many", "picks", `["a","b","c","d"]`), "value 3 is not the key")
 }
 
 // D31 (Q8): a bound list's or table's event names a row the data model
@@ -180,8 +201,8 @@ func TestHeldRows_ChecksABoundListAndTableAgainstTheDataModel(t *testing.T) {
 	if err := event(held, "feed", "feed_act", `{"key":"f1","action":"open"}`); err != nil {
 		t.Errorf("a bound list's item from the data model was refused: %v", err)
 	}
-	wantInvalid(t, event(held, "feed", "feed_act", `{"key":"placeholder","action":"open"}`), "no item of that key")
-	wantInvalid(t, event(held, "feed", "feed_act", `{"key":"bad key","action":"open"}`), "no item of that key")
+	wantNoRow(t, event(held, "feed", "feed_act", `{"key":"placeholder","action":"open"}`), "no item of that key")
+	wantInvalid(t, event(held, "feed", "feed_act", `{"key":"bad key","action":"open"}`), "an item's key is")
 	if _, vl := EventLabels(held, "feed", json.RawMessage(`{"key":"f1","action":"open"}`)); vl != "Open: From the feed" {
 		t.Errorf("a bound item's value_label = %q", vl)
 	}
@@ -189,7 +210,7 @@ func TestHeldRows_ChecksABoundListAndTableAgainstTheDataModel(t *testing.T) {
 	if err := event(heldTable, "live", "live_pick", `"r2"`); err != nil {
 		t.Errorf("a bound table's row was refused: %v", err)
 	}
-	wantInvalid(t, event(heldTable, "live", "live_pick", `"stored"`), "not the key")
+	wantNoRow(t, event(heldTable, "live", "live_pick", `"stored"`), "not the key")
 	// The tree passed in is left as it was.
 	if FindNode(tr, "feed").Props["items"] == nil || strings.Contains(string(FindNode(tr, "feed").Props["items"]), "f1") {
 		t.Error("HeldRows changed the tree it was given")
