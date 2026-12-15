@@ -1,0 +1,208 @@
+package storetest
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/denn-gubsky/loomcycle/internal/store"
+)
+
+// RFC IH P1 contract: a FluidUI surface's member entries.
+
+func mkMember(kind, id, role string) store.WorkspaceExposureMember {
+	return store.WorkspaceExposureMember{Kind: kind, MemberID: id, Role: role, GrantedByKind: "run", GrantedBy: "run1"}
+}
+
+func memberIDs(ms []store.WorkspaceExposureMember) []string {
+	out := []string{}
+	for _, m := range ms {
+		out = append(out, m.Kind+":"+m.MemberID+"="+m.Role)
+	}
+	return out
+}
+
+func sameStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// Entries are written and read in the surface's tenant only: another tenant
+// neither reads nor writes them, a write past max is refused whole, a put
+// replaces an entry of the same kind and id, replace drops the others, and
+// delete returns what it removed.
+func testWorkspaceExposureMembersAreTenantScopedAndBounded(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	newFedExposure(t, s, nil)
+	if err := s.WorkspaceExposureMemberPut(ctx, "acme", "ex1", []store.WorkspaceExposureMember{
+		mkMember(store.WorkspaceMemberUser, "bob", store.WorkspaceRoleViewer),
+		mkMember(store.WorkspaceMemberGroup, "proj", store.WorkspaceRoleParticipant),
+	}, false, 3); err != nil {
+		t.Fatal(err)
+	}
+	var nf *store.ErrNotFound
+	if err := s.WorkspaceExposureMemberPut(ctx, "other", "ex1", []store.WorkspaceExposureMember{mkMember(store.WorkspaceMemberUser, "eve", store.WorkspaceRoleParticipant)}, false, 3); !errors.As(err, &nf) {
+		t.Fatalf("another tenant's put = %v; want not found", err)
+	}
+	if got, err := s.WorkspaceExposureMemberList(ctx, "other", "ex1"); err != nil || len(got) != 0 {
+		t.Fatalf("another tenant's list = %v, %v; want none", memberIDs(got), err)
+	}
+	var lim *store.ErrExposureMemberLimit
+	if err := s.WorkspaceExposureMemberPut(ctx, "acme", "ex1", []store.WorkspaceExposureMember{
+		mkMember(store.WorkspaceMemberUser, "carol", store.WorkspaceRoleViewer),
+		mkMember(store.WorkspaceMemberUser, "dave", store.WorkspaceRoleViewer),
+	}, false, 3); !errors.As(err, &lim) {
+		t.Fatalf("a put past max = %v; want the limit", err)
+	}
+	// The refused put wrote nothing; a role change replaces the entry.
+	if err := s.WorkspaceExposureMemberPut(ctx, "acme", "ex1", []store.WorkspaceExposureMember{mkMember(store.WorkspaceMemberUser, "bob", store.WorkspaceRoleParticipant)}, false, 3); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.WorkspaceExposureMemberList(ctx, "acme", "ex1")
+	if want := []string{"group:proj=participant", "user:bob=participant"}; err != nil || !sameStrings(memberIDs(got), want) {
+		t.Fatalf("list = %v, %v; want %v", memberIDs(got), err, want)
+	}
+	if got[0].TenantID != "acme" || got[0].ExposureID != "ex1" || got[0].GrantedByKind != "run" || got[0].CreatedAt.IsZero() {
+		t.Fatalf("entry reads back as %+v", got[0])
+	}
+	if err := s.WorkspaceExposureMemberPut(ctx, "acme", "ex1", []store.WorkspaceExposureMember{mkMember(store.WorkspaceMemberUser, "carol", store.WorkspaceRoleViewer)}, true, 3); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.WorkspaceExposureMemberList(ctx, "acme", "ex1"); !sameStrings(memberIDs(got), []string{"user:carol=viewer"}) {
+		t.Fatalf("after replace = %v", memberIDs(got))
+	}
+	if gone, err := s.WorkspaceExposureMemberDelete(ctx, "other", "ex1", nil); err != nil || len(gone) != 0 {
+		t.Fatalf("another tenant's delete = %v, %v; want none", memberIDs(gone), err)
+	}
+	gone, err := s.WorkspaceExposureMemberDelete(ctx, "acme", "ex1", []store.WorkspaceExposureMemberKey{{Kind: store.WorkspaceMemberUser, MemberID: "carol"}})
+	if err != nil || !sameStrings(memberIDs(gone), []string{"user:carol=viewer"}) {
+		t.Fatalf("delete = %v, %v", memberIDs(gone), err)
+	}
+	if got, _ := s.WorkspaceExposureMemberList(ctx, "acme", "ex1"); len(got) != 0 {
+		t.Fatalf("after delete = %v", memberIDs(got))
+	}
+}
+
+// A closed surface has no entries, none can be written to it, and its
+// workspace's delete takes them too.
+func testWorkspaceExposureMembersGoWithTheClose(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	newFedExposure(t, s, nil)
+	if err := s.WorkspaceExposureMemberPut(ctx, "acme", "ex1", []store.WorkspaceExposureMember{mkMember(store.WorkspaceMemberUser, "bob", store.WorkspaceRoleViewer)}, false, 8); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.WorkspaceExposureClose(ctx, "acme", "ex1", store.WorkspaceExposureClosedUnexposed, time.Now()); err != nil || !ok {
+		t.Fatalf("close = %v, %v", ok, err)
+	}
+	if got, err := s.WorkspaceExposureMembershipsOf(ctx, "acme", "bob", nil); err != nil || len(got) != 0 {
+		t.Fatalf("memberships after close = %v, %v; want none", memberIDs(got), err)
+	}
+	if gone, err := s.WorkspaceExposureMemberDelete(ctx, "acme", "ex1", nil); err != nil || len(gone) != 0 {
+		t.Fatalf("entries left after close = %v, %v; want none", memberIDs(gone), err)
+	}
+	var nf *store.ErrNotFound
+	if err := s.WorkspaceExposureMemberPut(ctx, "acme", "ex1", []store.WorkspaceExposureMember{mkMember(store.WorkspaceMemberUser, "bob", store.WorkspaceRoleViewer)}, false, 8); !errors.As(err, &nf) {
+		t.Fatalf("a put on a closed surface = %v; want not found", err)
+	}
+	// A second surface on another workspace, deleted with it.
+	createWorkspace(t, s, mkWorkspace("ws2", "acme", "run2", "w2", "wk1"))
+	if _, err := s.WorkspaceExposureCreate(ctx, mkExposure("ex2", "acme", "ws2", 8790), 4); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WorkspaceExposureMemberPut(ctx, "acme", "ex2", []store.WorkspaceExposureMember{mkMember(store.WorkspaceMemberUser, "bob", store.WorkspaceRoleViewer)}, false, 8); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.WorkspaceDelete(ctx, "acme", "ws2"); err != nil {
+		t.Fatal(err)
+	}
+	if gone, err := s.WorkspaceExposureMemberDelete(ctx, "acme", "ex2", nil); err != nil || len(gone) != 0 {
+		t.Fatalf("entries left after the workspace's delete = %v, %v; want none", memberIDs(gone), err)
+	}
+}
+
+// The listing's lookup finds the entries naming the user directly or one
+// of the groups given, in the tenant asked, on live surfaces only.
+func testWorkspaceExposureMembershipsOfFindsUserAndGroups(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	newFedExposure(t, s, nil)
+	if err := s.WorkspaceExposureMemberPut(ctx, "acme", "ex1", []store.WorkspaceExposureMember{
+		mkMember(store.WorkspaceMemberUser, "bob", store.WorkspaceRoleViewer),
+		mkMember(store.WorkspaceMemberGroup, "proj", store.WorkspaceRoleParticipant),
+		mkMember(store.WorkspaceMemberGroup, "other-group", store.WorkspaceRoleParticipant),
+	}, false, 8); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.WorkspaceExposureMembershipsOf(ctx, "acme", "bob", []string{"proj", "x"})
+	if want := []string{"group:proj=participant", "user:bob=viewer"}; err != nil || !sameStrings(memberIDs(got), want) {
+		t.Fatalf("memberships = %v, %v; want %v", memberIDs(got), err, want)
+	}
+	if got, err := s.WorkspaceExposureMembershipsOf(ctx, "other", "bob", []string{"proj"}); err != nil || len(got) != 0 {
+		t.Fatalf("another tenant's memberships = %v, %v; want none", memberIDs(got), err)
+	}
+	if got, err := s.WorkspaceExposureMembershipsOf(ctx, "acme", "carol", nil); err != nil || len(got) != 0 {
+		t.Fatalf("a non-member's memberships = %v, %v; want none", memberIDs(got), err)
+	}
+}
+
+// The sweep's purge removes and returns the entries expired at its time,
+// every tenant's, and leaves the others.
+func testWorkspaceExposureMemberPurgeExpiredReturnsRows(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	newFedExposure(t, s, nil)
+	now := time.Now().UTC().Truncate(time.Second)
+	past, future := now.Add(-time.Minute), now.Add(time.Hour)
+	old, live := mkMember(store.WorkspaceMemberUser, "bob", store.WorkspaceRoleViewer), mkMember(store.WorkspaceMemberUser, "carol", store.WorkspaceRoleViewer)
+	old.ExpiresAt, live.ExpiresAt = &past, &future
+	if err := s.WorkspaceExposureMemberPut(ctx, "acme", "ex1", []store.WorkspaceExposureMember{old, live}, false, 8); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.WorkspaceExposureMemberList(ctx, "acme", "ex1")
+	if len(got) != 2 || got[0].ExpiresAt == nil || !got[0].ExpiresAt.Equal(past) || got[0].Active(now) || !got[1].Active(now) {
+		t.Fatalf("expiries read back as %+v", got)
+	}
+	gone, err := s.WorkspaceExposureMemberPurgeExpired(ctx, now)
+	if err != nil || !sameStrings(memberIDs(gone), []string{"user:bob=viewer"}) || gone[0].TenantID != "acme" || gone[0].ExposureID != "ex1" {
+		t.Fatalf("purge = %+v, %v", gone, err)
+	}
+	if got, _ := s.WorkspaceExposureMemberList(ctx, "acme", "ex1"); !sameStrings(memberIDs(got), []string{"user:carol=viewer"}) {
+		t.Fatalf("after purge = %v", memberIDs(got))
+	}
+}
+
+// A viewer's lease has a column of its own: the latest wins, it leaves the
+// page's lease (the one that holds a parked run) alone, and a closed page
+// takes none.
+func testWorkspaceExposureViewerLeaseIsApartFromTheLease(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	newFedExposure(t, s, nil)
+	until := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
+	end, err := s.WorkspaceExposureExtendViewerLease(ctx, "acme", "ex1", until)
+	if err != nil || !end.Equal(until) {
+		t.Fatalf("viewer lease = %v, %v", end, err)
+	}
+	if end, _ := s.WorkspaceExposureExtendViewerLease(ctx, "acme", "ex1", until.Add(-time.Minute)); !end.Equal(until) {
+		t.Fatalf("an earlier viewer lease moved the end to %v", end)
+	}
+	e := exposureRow(t, s, "acme", "ex1")
+	if e.LeaseExpiresAt != nil || e.ViewerLeaseExpiresAt == nil || !e.ViewerLeaseExpiresAt.Equal(until) || !e.LatestLease().Equal(until) {
+		t.Fatalf("row leases = %v, %v", e.LeaseExpiresAt, e.ViewerLeaseExpiresAt)
+	}
+	var nf *store.ErrNotFound
+	if _, err := s.WorkspaceExposureExtendViewerLease(ctx, "other", "ex1", until); !errors.As(err, &nf) {
+		t.Fatalf("another tenant's viewer lease = %v; want not found", err)
+	}
+	if _, err := s.WorkspaceExposureClose(ctx, "acme", "ex1", store.WorkspaceExposureClosedIdle, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.WorkspaceExposureExtendViewerLease(ctx, "acme", "ex1", until.Add(time.Hour)); !errors.As(err, &nf) {
+		t.Fatalf("a closed page's viewer lease = %v; want not found", err)
+	}
+}

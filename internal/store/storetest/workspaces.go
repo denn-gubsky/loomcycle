@@ -50,6 +50,12 @@ func RunWorkspaces(t *testing.T, factory Factory) {
 		"ExposureFeedLeaseNeedsFeedsAndALiveRow":   testWorkspaceExposureFeedLeaseNeedsFeedsAndALiveRow,
 		"ExposureListFedTakesEveryTenantLiveOnly":  testWorkspaceExposureListFedTakesEveryTenantLiveOnly,
 		"ExposureCloseDropsFeedsAndLease":          testWorkspaceExposureCloseDropsFeedsAndLease,
+		// RFC IH P1: a surface's members.
+		"ExposureMembersAreTenantScopedAndBounded": testWorkspaceExposureMembersAreTenantScopedAndBounded,
+		"ExposureMembersGoWithTheClose":            testWorkspaceExposureMembersGoWithTheClose,
+		"ExposureMembershipsOfFindsUserAndGroups":  testWorkspaceExposureMembershipsOfFindsUserAndGroups,
+		"ExposureMemberPurgeExpiredReturnsRows":    testWorkspaceExposureMemberPurgeExpiredReturnsRows,
+		"ExposureViewerLeaseIsApartFromTheLease":   testWorkspaceExposureViewerLeaseIsApartFromTheLease,
 		"DurableNameIsUniquePerUser":               testWorkspaceDurableNameIsUniquePerUser,
 		"PinAndUnpinAreCompareAndSet":              testWorkspacePinAndUnpinAreCompareAndSet,
 		"ParkedRowIsReachedByNoRun":                testWorkspaceParkedRowIsReachedByNoRun,

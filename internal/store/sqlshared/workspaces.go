@@ -216,6 +216,9 @@ func WorkspaceDelete(ctx context.Context, db DB, tenantID, id string) (bool, err
 			tx.Dialect().TimeArg(time.Now().UTC()), store.WorkspaceExposureClosedReleased, tenantID, id); err != nil {
 			return err
 		}
+		if err := deleteExposureMembersOf(ctx, tx, tenantID, id); err != nil {
+			return err
+		}
 		var err error
 		n, err = tx.Exec(ctx, `DELETE FROM workspaces WHERE tenant_id = ? AND id = ?`, tenantID, id)
 		return err

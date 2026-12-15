@@ -36,6 +36,7 @@ type Store interface {
 	store.WorkspaceStore
 	store.WorkspaceTemplateStore
 	store.WorkspaceExposureStore
+	store.WorkspaceExposureMemberStore
 	GetRun(ctx context.Context, runID string) (store.Run, error)
 	// GetRunByAgentID resolves the run a share names (RFC GW P8).
 	GetRunByAgentID(ctx context.Context, agentID string) (store.Run, error)
