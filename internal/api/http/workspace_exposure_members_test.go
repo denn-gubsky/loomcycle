@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -358,8 +359,26 @@ func TestFluidIntake_MemberStateKeptApartFromOwners(t *testing.T) {
 func TestFluidPicture_MemberGetsOnlyTreesPictures(t *testing.T) {
 	tree := `{"rev":1,"root":{"id":"s1","type":"screen","children":[{"id":"img","type":"image","file":"shown.png","alt":"x"}]}}`
 	f := newSharedFixture(t, tree, lifecycle.SharingLimits{})
+	// Both pictures exist, so a 404 is the route's refusal, not a miss.
+	png := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+	f.files = map[string][]byte{"shown.png": png, "secret.png": png}
+	if w := f.as(alice, http.MethodGet, sharedBase+fluidFilesPath+"secret.png", nil); w.Code != http.StatusOK {
+		t.Fatalf("the owner's picture the tree does not name: %d; want 200, the file exists", w.Code)
+	}
+	if w := f.as(carol, http.MethodGet, sharedBase+fluidFilesPath+"shown.png", nil); w.Code != http.StatusOK {
+		t.Fatalf("a member's picture the tree names: %d; want 200", w.Code)
+	}
+	f.mu.Lock()
+	f.fileReads = nil
+	f.mu.Unlock()
 	if w := f.as(carol, http.MethodGet, sharedBase+fluidFilesPath+"secret.png", nil); w.Code != http.StatusNotFound {
 		t.Fatalf("a member's picture the tree does not name: %d", w.Code)
+	}
+	f.mu.Lock()
+	reads := slices.Clone(f.fileReads)
+	f.mu.Unlock()
+	if len(reads) != 0 {
+		t.Fatalf("a member's refused picture was read from the workspace: %v", reads)
 	}
 	e, err := f.st.WorkspaceExposureGet(context.Background(), "acme", sharedID)
 	if err != nil {
@@ -468,7 +487,15 @@ func TestFluidStream_TokenDenyAddedLaterEndsMemberStream(t *testing.T) {
 
 func TestExposure_RevokeEndsMemberStreamWithin30s(t *testing.T) {
 	f := newSharedFixture(t, intakeTree, lifecycle.SharingLimits{})
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	// The bound is wall-clock: LOOMCYCLE_TEST_SKIP_TIMING=1 (CI on a pull
+	// request, a loaded runner) waits far longer, so only a stream that
+	// never ends fails there. The closed frame is checked either way: a
+	// stream ended by the test's own deadline sends none.
+	bound := 15 * time.Second
+	if os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") == "1" {
+		bound = 3 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), bound+5*time.Second)
 	defer cancel()
 	r := httptest.NewRequest(http.MethodGet, sharedBase+fluidStreamPath, nil).WithContext(auth.WithPrincipal(ctx, *carol))
 	r.Host = "board.example"
@@ -483,8 +510,8 @@ func TestExposure_RevokeEndsMemberStreamWithin30s(t *testing.T) {
 	}
 	select {
 	case <-done:
-	case <-time.After(15 * time.Second):
-		t.Fatal("a revoked member's stream stayed open")
+	case <-time.After(bound):
+		t.Fatalf("a revoked member's stream stayed open past %s", bound)
 	}
 	if !strings.Contains(w.body(), `"closed":true`) {
 		t.Errorf("the revoked stream did not say the page closed:\n%s", w.body())
