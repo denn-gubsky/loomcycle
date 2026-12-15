@@ -6620,6 +6620,62 @@ func (s *Store) AgentDefSetActiveRetireOthers(ctx context.Context, tenantID, nam
 	return others, nil
 }
 
+// AgentDefRetireAllByName retires every live version of (tenantID, name) and
+// clears the name's active pointer in one transaction. See the store
+// interface doc.
+func (s *Store) AgentDefRetireAllByName(ctx context.Context, tenantID, name string, refuseOperatorAuthored bool) ([]string, error) {
+	tx, err := s.beginWrite(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	rows, err := tx.QueryContext(ctx,
+		`SELECT def_id, operator_authored FROM agent_defs
+		  WHERE tenant_id = ? AND name = ? AND retired = 0
+		  ORDER BY version`,
+		tenantID, name)
+	if err != nil {
+		return nil, err
+	}
+	var live []string
+	for rows.Next() {
+		var id string
+		var opAuthored int
+		if err := rows.Scan(&id, &opAuthored); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		if opAuthored != 0 && refuseOperatorAuthored {
+			_ = rows.Close()
+			return nil, fmt.Errorf("agent_def: version %q of %q is an operator's; an operator retires it", id, name)
+		}
+		live = append(live, id)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(live) == 0 {
+		return nil, &store.ErrNotFound{Kind: "agent_def", ID: name}
+	}
+	for _, id := range live {
+		if _, err := tx.ExecContext(ctx, `UPDATE agent_defs SET retired = 1 WHERE def_id = ?`, id); err != nil {
+			return nil, err
+		}
+	}
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM agent_def_active WHERE tenant_id = ? AND name = ?`, tenantID, name); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return live, nil
+}
+
 // agentDefSelect is the column list shared by every read. Kept in
 // one place so column additions need only a single touch-point.
 const agentDefSelect = `SELECT
