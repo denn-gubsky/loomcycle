@@ -359,7 +359,10 @@ class CapabilityInertInfo:
     act on. Mirrors ``providers.CapabilityInertInfo`` on the Go side."""
 
     tool: str  # the granted tool, as named in the agent's `tools`
-    gate: str  # the yaml key that governs it, e.g. "agent_def_scopes"
+    # The yaml key that governs it, e.g. "agent_def_scopes"; or "mcp_discovery":
+    # the tools of an MCP server (tool is "mcp__<server>__*") could not be
+    # listed at run start, and message has the reason code.
+    gate: str
     message: str = ""  # names the tool, the gate, and what to set
 
 

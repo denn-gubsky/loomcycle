@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { HookDecisionEventInfo, TranscriptEvent } from "../api";
+import { aclRemovedTools } from "../lib/aclAccess";
 import { formatLine } from "./TerminalTranscript";
 
 const row = (hd: HookDecisionEventInfo): TranscriptEvent => ({
@@ -155,6 +156,15 @@ describe("capability_inert rows", () => {
     expect(l.payload).toBe("Bash withheld by your access rules");
     expect(l.cls).toBe("tl-meta");
     expect(l.payload).not.toContain("{");
+  });
+
+  // Not an access-control removal, and nothing else on the page says it.
+  it("shows why an MCP server's tools could not be listed", () => {
+    const ev = inert("mcp__jobs__*", "mcp_discovery", "the tools of MCP server jobs could not be listed at run start (timeout)");
+    const l = formatLine(ev);
+    expect(l.payload).toBe("the tools of MCP server jobs could not be listed at run start (timeout)");
+    expect(l.cls).toBe("tl-meta");
+    expect(aclRemovedTools([ev])).toEqual([]);
   });
 
   it("keeps the raw line for every other gate", () => {

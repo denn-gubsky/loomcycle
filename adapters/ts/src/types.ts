@@ -736,11 +736,14 @@ export interface HookDecisionInfo {
  *  why this failure was hard to act on. */
 export interface CapabilityInertInfo {
   /** The granted tool, as named in the agent's `tools` list. For gate
-   *  `removed`, the removed tool or field the definition still names. */
+   *  `removed`, the removed tool or field the definition still names. For gate
+   *  `mcp_discovery`, the server's tools, `mcp__<server>__*`. */
   tool: string;
   /** The yaml key that governs it, e.g. `agent_def_scopes`; or `removed`
    *  (v1.172.0+): a stored definition names something loomcycle removed
-   *  (`Bash`, `Bashbox`, `shell_credentials`), and the run was not given it. */
+   *  (`Bash`, `Bashbox`, `shell_credentials`), and the run was not given it;
+   *  or `mcp_discovery`: the server's tools could not be listed at run start,
+   *  and the run goes without them (`message` has the reason code). */
   gate: string;
   /** A line naming the tool, the gate, and what to set. */
   message?: string;

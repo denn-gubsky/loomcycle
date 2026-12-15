@@ -428,6 +428,11 @@ export function formatLine(row: TranscriptEvent, t: RunsT = englishRunsT): Forma
       if (ci?.gate === "acl" && ci.tool) {
         return { key, ts, kind, cls: "tl-meta", payload: t("runs.terminal.aclWithheld", { tool: ci.tool }) };
       }
+      // An MCP server whose tools could not be listed: the message says which,
+      // why and what to do.
+      if (ci?.gate === "mcp_discovery" && ci.message) {
+        return { key, ts, kind, cls: "tl-meta", payload: oneLine(ci.message) };
+      }
       return { key, ts, kind, cls: "tl-other", payload: oneLine(JSON.stringify(ev)) };
     }
     default:
