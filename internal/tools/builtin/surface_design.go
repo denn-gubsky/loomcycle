@@ -42,8 +42,9 @@ type storedDesignSummary struct {
 }
 
 // designs is op=designs: the built-in systems and the run tenant's stored
-// ones with their themes, or one system whole when name is set, so the agent
-// can read it before overriding. The tenant is the run's, never the input's.
+// ones with their themes, and the tenant's font names (RFC HM D35), or one
+// system whole when name is set, so the agent can read it before
+// overriding. The tenant is the run's, never the input's.
 func (s *Surface) designs(ctx context.Context, name string) tools.Result {
 	tenant := tools.RunIdentity(ctx).TenantID
 	if name != "" {
@@ -80,7 +81,11 @@ func (s *Surface) designs(ctx context.Context, name string) tools.Result {
 			list = append(list, storedDesignSummary{DesignSummary: sum, Stored: true, Version: row.Version})
 		}
 	}
-	return workspaceOK(map[string]any{"designs": list})
+	fonts, err := s.tenantFonts(ctx, tenant)
+	if err != nil {
+		return workspaceRefusal("internal", "the tenant's fonts are unreadable: "+err.Error())
+	}
+	return workspaceOK(map[string]any{"designs": list, "fonts": fonts})
 }
 
 // activeStoredDesign is tenant's active version of name.
@@ -164,30 +169,48 @@ type SurfaceFontStore interface {
 	FontDefGetActive(ctx context.Context, tenantID, name string) (store.FontDefRow, error)
 }
 
+// SurfaceFontLister lists the run tenant's font names for op=designs (RFC
+// HM D35). Kept apart from SurfaceFontStore so a store that resolves fonts
+// but cannot list them still resolves them.
+type SurfaceFontLister interface {
+	FontDefListNames(ctx context.Context, tenantID string) ([]store.FontDefNameSummary, error)
+}
+
+// activeFont is tenant's active FontDef version called name. found is false
+// when there is none (never stored, or retired); err is a store fault. The
+// tenant is the caller's, from the run's identity: nothing the model sends
+// names it, so another tenant's font never resolves or lists.
+func activeFont(ctx context.Context, fs SurfaceFontStore, tenant, name string) (store.FontDefRow, fontDefBody, bool, error) {
+	row, err := fs.FontDefGetActive(ctx, tenant, name)
+	if err != nil {
+		var nf *store.ErrNotFound
+		if errors.As(err, &nf) {
+			return store.FontDefRow{}, fontDefBody{}, false, nil
+		}
+		return store.FontDefRow{}, fontDefBody{}, false, err
+	}
+	if row.Retired || row.TenantID != tenant {
+		return store.FontDefRow{}, fontDefBody{}, false, nil
+	}
+	var body fontDefBody
+	if err := json.Unmarshal(row.Definition, &body); err != nil {
+		return store.FontDefRow{}, fontDefBody{}, false, fmt.Errorf("font %q's definition does not read: %w", name, err)
+	}
+	return row, body, true, nil
+}
+
 // fontLookup resolves a design's font:<name> to tenant's active FontDef of
-// that name (§A5.2). The tenant is the run's, fixed here: nothing of the
-// design names it, so another tenant's font never resolves. A retired
-// version is never active, so it is unknown too.
+// that name (§A5.2), through activeFont. A retired version is never
+// active, so it is unknown too.
 func (s *Surface) fontLookup(ctx context.Context, tenant string) fluid.FontLookup {
 	fs, _ := s.Store.(SurfaceFontStore)
 	return func(name string) (fluid.TenantFont, bool, error) {
 		if fs == nil {
 			return fluid.TenantFont{}, false, nil
 		}
-		row, err := fs.FontDefGetActive(ctx, tenant, name)
-		if err != nil {
-			var nf *store.ErrNotFound
-			if errors.As(err, &nf) {
-				return fluid.TenantFont{}, false, nil
-			}
+		row, body, found, err := activeFont(ctx, fs, tenant, name)
+		if err != nil || !found {
 			return fluid.TenantFont{}, false, err
-		}
-		if row.Retired || row.TenantID != tenant {
-			return fluid.TenantFont{}, false, nil
-		}
-		var body fontDefBody
-		if err := json.Unmarshal(row.Definition, &body); err != nil {
-			return fluid.TenantFont{}, false, fmt.Errorf("font %q's definition does not read: %w", name, err)
 		}
 		f := fluid.TenantFont{Name: row.Name, Version: row.Version}
 		for _, fc := range body.Faces {
@@ -195,6 +218,46 @@ func (s *Surface) fontLookup(ctx context.Context, tenant string) fluid.FontLooku
 		}
 		return f, true, nil
 	}
+}
+
+// tenantFontSummary is a font as op=designs lists it (RFC HM D35): the name
+// a design takes as font:<name> and the display family. Never a version, a
+// face or a hash: the agent names a font, it never reads one.
+type tenantFontSummary struct {
+	Name   string `json:"name"`
+	Family string `json:"family,omitempty"`
+}
+
+// tenantFonts is tenant's fonts with an active version, by name, each read
+// through activeFont as a design resolves it. An empty list, never nil,
+// when the store keeps no fonts.
+func (s *Surface) tenantFonts(ctx context.Context, tenant string) ([]tenantFontSummary, error) {
+	out := []tenantFontSummary{}
+	fl, _ := s.Store.(SurfaceFontLister)
+	fs, _ := s.Store.(SurfaceFontStore)
+	if fl == nil || fs == nil {
+		return out, nil
+	}
+	names, err := fl.FontDefListNames(ctx, tenant)
+	if err != nil {
+		return nil, err
+	}
+	// One read per name: a tenant's fonts are written by its operators
+	// alone, so they are few, and reading each as a design resolves it
+	// keeps a single tenant check for both.
+	for _, n := range names {
+		if n.ActiveDefID == "" {
+			continue
+		}
+		row, body, found, err := activeFont(ctx, fs, tenant, n.Name)
+		if err != nil {
+			return nil, err
+		}
+		if found {
+			out = append(out, tenantFontSummary{Name: row.Name, Family: body.Family})
+		}
+	}
+	return out, nil
 }
 
 // readDesign is the exposure's design; nil when none is stored.

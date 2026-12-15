@@ -330,6 +330,19 @@ func checkState(t Tree, raw []byte) error {
 // it shows an older tree.
 var ErrNoNode = errors.New("fluid: no such node")
 
+// ErrNoRow is an event of a list's item or a table's row, named by a
+// well-formed key, that the core no longer holds for the node: the page drew
+// rows the data has since dropped (RFC HM D38). Like ErrNoNode it is the
+// page being behind, not the person's mistake.
+var ErrNoRow = errors.New("fluid: no such row")
+
+// IsStale reports whether err refuses an event only because the page shows
+// an older tree or older rows than the core holds (ErrNoNode, ErrNoRow): the
+// intake answers it 409 stale and the page drops the event quietly.
+func IsStale(err error) bool {
+	return errors.Is(err, ErrNoNode) || errors.Is(err, ErrNoRow)
+}
+
 // EventChannel is the channel an event of node goes on: events when the
 // node's on entry for name wakes the agent, input when not. It refuses a
 // node the tree lacks (wrapping ErrNoNode) and an event the node does not

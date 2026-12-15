@@ -533,9 +533,10 @@ func (s *Server) fluidPost(x *exposureHandler, w http.ResponseWriter, r *http.Re
 		return
 	}
 	switch {
-	case errors.Is(err, fluid.ErrNoNode):
-		// The page shows an older tree than the one stored: not the
-		// person's mistake, so not an error they are shown.
+	case fluid.IsStale(err):
+		// The page shows an older tree, or rows the data has since
+		// dropped (RFC HM D38), than the core holds: not the person's
+		// mistake, so not an error they are shown.
 		fluidAnswer(w, http.StatusConflict, map[string]any{"error": "stale", "detail": err.Error()})
 		return
 	case err != nil:

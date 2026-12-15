@@ -3,9 +3,12 @@ package builtin
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
+	"github.com/denn-gubsky/loomcycle/internal/fluid"
+	"github.com/denn-gubsky/loomcycle/internal/workspace"
 )
 
 // listsActionTree holds a bound list, a selectable table and a rating a
@@ -113,5 +116,40 @@ func TestSurfaceSnapshot_ListActionsRefused(t *testing.T) {
 	}
 	if d.calls != 0 {
 		t.Errorf("a refused action list reached the browser %d times", d.calls)
+	}
+}
+
+// RFC HM D38: the snapshot's check of an event reports what the intake
+// answers. A select or action naming a well-formed key of a row the data
+// model no longer holds is stale, as a node gone from the tree is; a
+// malformed value stays a refusal of its form.
+func TestSnapshotEvents_ARowTheDataDroppedChecksStale(t *testing.T) {
+	tr, err := fluid.ParseTree([]byte(`{"rev":2,"root":` + listsActionTree + `}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := fluid.NewData(json.RawMessage(`{"inbox":`+listsActionData+`}`), fluid.DataOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	post := func(step int, body string) workspace.SnapshotPost {
+		return workspace.SnapshotPost{Step: step, Path: "/s/_fluid/event", Body: body}
+	}
+	events, _ := snapshotEvents(tr, d, []workspace.SnapshotPost{
+		post(0, `{"node":"inbox","name":"act","value":{"key":"loading","action":"open"}}`),
+		post(1, `{"node":"orders","name":"picked","value":["o1","o9"]}`),
+		post(2, `{"node":"gone","name":"act"}`),
+		post(3, `{"node":"orders","name":"picked","value":["o1","o1"]}`),
+		post(4, `{"node":"inbox","name":"act","value":{"key":"m7","action":"archive"}}`),
+	})
+	want := []string{"stale: ", "stale: ", "stale: ", "fluid: invalid", "ok"}
+	if len(events) != len(want) {
+		t.Fatalf("events = %v", events)
+	}
+	for i, prefix := range want {
+		check, _ := events[i]["check"].(string)
+		if !strings.HasPrefix(check, prefix) {
+			t.Errorf("event %d check = %q, want prefix %q", i, check, prefix)
+		}
 	}
 }

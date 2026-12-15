@@ -280,7 +280,12 @@ func snapshotEvents(t fluid.Tree, d fluid.Data, posts []workspace.SnapshotPost) 
 			if in.TZ != "" {
 				ev["tz"] = in.TZ
 			}
-			if _, body, err := fluid.EventMessage(fluid.HeldRows(t, d, in.Node), in.Node, in.Name, in.Value, in.TZ); err != nil {
+			if _, body, err := fluid.EventMessage(fluid.HeldRows(t, d, in.Node), in.Node, in.Name, in.Value, in.TZ); fluid.IsStale(err) {
+				// What the intake answers 409 stale and the page drops
+				// quietly: a node gone from the tree or a row gone from the
+				// data (RFC HM D38), not a refusal of the event's form.
+				ev["check"] = "stale: " + err.Error()
+			} else if err != nil {
 				ev["check"] = err.Error()
 			} else {
 				ev["check"] = "ok"
