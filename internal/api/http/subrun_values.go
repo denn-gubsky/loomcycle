@@ -14,6 +14,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/hooks"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
+	lcotel "github.com/denn-gubsky/loomcycle/internal/otel"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/retentionmode"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -444,6 +445,28 @@ type subRunPrompt struct {
 	mcpFailed  []tools.MCPDiscoveryFailure
 	coreBlocks []config.CoreBlock
 	segs       []loop.PromptSegment
+}
+
+// startSubRunSpan opens the sub-run's own loomcycle.run span and records its
+// trace id on the run. The caller ends the span.
+//
+// The span is automatically a child of the parent's loomcycle.iteration span
+// via ctx propagation (the Agent built-in tool's Execute runs inside an
+// iteration span; spawning a sub-run passes that ctx through to runSubAgent →
+// here). Operators see the full multi-level run tree in Jaeger.
+func (s *Server) startSubRunSpan(ctx context.Context, def config.AgentDef, name, runID, agentID, sessionID string, parent tools.RunIdentityValue, noTrace bool) (context.Context, trace.Span) {
+	ctx, span := s.startRunSpan(ctx, def, lcotel.RunStartAttrs{
+		RunID:         runID,
+		AgentID:       agentID,
+		AgentName:     name,
+		UserID:        parent.UserID,
+		ParentAgentID: parent.AgentID,
+		Tenant:        parent.TenantID,
+		SessionID:     sessionID,
+		Trigger:       lcotel.TriggerSubagent, NoTrace: noTrace,
+	})
+	s.recordRunTraceID(ctx, runID)
+	return ctx, span
 }
 
 // startSubRunEmit returns the child's recording emit, having reported through

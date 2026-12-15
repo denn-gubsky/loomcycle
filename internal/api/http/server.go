@@ -7489,23 +7489,7 @@ func (s *Server) prepareSubRunValues(ctx context.Context, name string, src nameS
 			s.cancelReg.Deregister(subAgentID)
 		}
 	}()
-	// v0.10.0 OTEL: sub-runs open their own loomcycle.run span. The
-	// span is automatically a child of the parent's
-	// loomcycle.iteration span via ctx propagation (the Agent built-in
-	// tool's Execute runs inside an iteration span; spawning a sub-run
-	// passes that ctx through to runSubAgent → here). Operators see
-	// the full multi-level run tree in Jaeger.
-	subRunCtx, subRunSpan := s.startRunSpan(subRunCtx, def, lcotel.RunStartAttrs{
-		RunID:         subRunID,
-		AgentID:       subAgentID,
-		AgentName:     name,
-		UserID:        parentIdentity.UserID,
-		ParentAgentID: parentIdentity.AgentID,
-		Tenant:        parentIdentity.TenantID,
-		SessionID:     subSessionID,
-		Trigger:       lcotel.TriggerSubagent, NoTrace: subIdentity.Retention == retentionmode.None,
-	})
-	s.recordRunTraceID(subRunCtx, subRunID)
+	subRunCtx, subRunSpan := s.startSubRunSpan(subRunCtx, def, name, subRunID, subAgentID, subSessionID, parentIdentity, subIdentity.Retention == retentionmode.None)
 	defer func() {
 		if !prepOK {
 			subRunSpan.End()
