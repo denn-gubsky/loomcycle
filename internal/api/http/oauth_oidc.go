@@ -359,7 +359,9 @@ func (s *Server) oidcVerifyAccess(ctx context.Context, tok string, now time.Time
 
 // oidcUserClaims are the claims about the person of a sign-in, shared by the
 // id_token and userinfo: sub and the tenant always; name with profile;
-// email with email, only a verified address from a gate the client trusts;
+// email with email, a verified address from a gate the client trusts, else
+// for an oidc_fallback_email client the git.author fallback address marked
+// unverified;
 // groups only for a client marked for them.
 func (s *Server) oidcUserClaims(ctx context.Context, client config.AppClient, fam store.OAuthFamilyRow, user store.UserRow) map[string]any {
 	c := map[string]any{"sub": oidcSubject(fam.TenantID, fam.Subject), "loomcycle_tenant": fam.TenantID}
@@ -372,6 +374,13 @@ func (s *Server) oidcUserClaims(ctx context.Context, client config.AppClient, fa
 			slog.WarnContext(ctx, "oidc: reading the sign-in identities failed", "err", err)
 		} else if email, ok := useraddr.Verified(ids, client.OIDCEmailGates); ok {
 			c["email"], c["email_verified"] = email, true
+		} else if client.OIDCFallbackEmail {
+			// RFC IF Q6: the address commits name the person by, computed
+			// from git.author's domain and tenant switch whatever its mode,
+			// and never claimed verified. Not on a read fault: a fault
+			// would then hand an app a different address than a good read.
+			_, p := s.gitAuthorPolicy()
+			c["email"], c["email_verified"] = p.Fallback(fam.TenantID, fam.Subject), false
 		}
 	}
 	if client.OIDCGroups && s.aclResolver != nil {

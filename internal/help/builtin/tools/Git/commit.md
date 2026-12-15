@@ -13,7 +13,9 @@ reviewer can trace the commit to the run that made it.
 When the operator sets `git.author.mode: user` and your run acts for a
 person (and may use that person's scope), the author is that person: their
 display name, and the most recently used address a sign-in gate verified, or
-`<user>@users.<domain>` when there is none. The committer stays the
+a fallback address naming the person and their tenant
+(`<user>@<tenant>.users.<domain>`) when there is none; `Context op=self`
+shows it as `git_author`. The committer stays the
 configured identity, and the message also gets a `Loomcycle-Agent: <agent>`
 trailer. An amend whose message already carries the trailers does not repeat
 them.

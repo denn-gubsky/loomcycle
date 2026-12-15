@@ -49,3 +49,22 @@ func TestGitAuthorConfig_RefusesBadValuesAndUnknownKeys(t *testing.T) {
 		}
 	}
 }
+
+// RFC IF: tenant_in_address is on unless written false (ruling Q2), so an
+// absent key and an explicit true read the same and only false turns it off.
+func TestGitAuthorConfig_TenantInAddressDefaultsOn(t *testing.T) {
+	for yaml, want := range map[string]bool{
+		"":                                  true,
+		"git:\n  author:\n    mode: user\n": true,
+		"git:\n  author:\n    tenant_in_address: true\n":  true,
+		"git:\n  author:\n    tenant_in_address: false\n": false,
+	} {
+		cfg, err := loadYAMLString(t, workspaceYAMLHead+yaml)
+		if err != nil {
+			t.Fatalf("%q: %v", yaml, err)
+		}
+		if got := cfg.Git.Author.Resolved().TenantInAddressOn(); got != want {
+			t.Errorf("%q: tenant_in_address on = %v, want %v", yaml, got, want)
+		}
+	}
+}

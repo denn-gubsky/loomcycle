@@ -41,6 +41,7 @@ import (
 //	      oidc: true                                      # OpenID Connect: an id_token, no API bearer
 //	      oidc_groups: true                               # the groups claim (absent: none)
 //	      oidc_email_gates: [entra]                       # gates whose verified address fills email
+//	      oidc_fallback_email: true                       # else the git.author fallback, email_verified false
 //
 // A client is also authored at runtime as a ClientDef, with the same fields;
 // ResolveAppClient validates both, so a runtime client can never be looser
@@ -127,6 +128,11 @@ type AuthClientConfig struct {
 	// OIDCEmailGates names the gates whose verified address may fill the
 	// email claim; absent (nil) trusts every gate.
 	OIDCEmailGates []string `yaml:"oidc_email_gates,omitempty" json:"oidc_email_gates,omitempty"`
+	// OIDCFallbackEmail fills the email claim, when no trusted gate has a
+	// verified address, with the address commits name the person by under
+	// git.author (RFC IF Q6), marked email_verified false, so the account a
+	// forge creates holds the address its commits are made under.
+	OIDCFallbackEmail bool `yaml:"oidc_fallback_email,omitempty" json:"oidc_fallback_email,omitempty"`
 }
 
 // AuthClientRefresh is a client's refresh-token lifetimes: Go durations or
@@ -165,11 +171,12 @@ type AppClient struct {
 	// hex SHA-256 (the current one first). A ClientDef's secrets are in the
 	// store, never here; the secret itself is never kept.
 	SecretSHA256 []string
-	// OIDC, OIDCGroups and OIDCEmailGates are AuthClientConfig's; a nil
-	// OIDCEmailGates trusts every gate.
-	OIDC           bool
-	OIDCGroups     bool
-	OIDCEmailGates []string
+	// OIDC, OIDCGroups, OIDCEmailGates and OIDCFallbackEmail are
+	// AuthClientConfig's; a nil OIDCEmailGates trusts every gate.
+	OIDC              bool
+	OIDCGroups        bool
+	OIDCEmailGates    []string
+	OIDCFallbackEmail bool
 }
 
 // FromConfig reports whether the client is declared in config (and so may
@@ -386,10 +393,12 @@ func resolveAppClientOIDC(where string, cc AuthClientConfig, c *AppClient) error
 			return fmt.Errorf("%s.oidc_groups: needs oidc: true", where)
 		case cc.OIDCEmailGates != nil:
 			return fmt.Errorf("%s.oidc_email_gates: needs oidc: true", where)
+		case cc.OIDCFallbackEmail:
+			return fmt.Errorf("%s.oidc_fallback_email: needs oidc: true", where)
 		}
 		return nil
 	}
-	c.OIDC, c.OIDCGroups = true, cc.OIDCGroups
+	c.OIDC, c.OIDCGroups, c.OIDCFallbackEmail = true, cc.OIDCGroups, cc.OIDCFallbackEmail
 	if cc.OIDCEmailGates == nil {
 		return nil
 	}

@@ -292,6 +292,7 @@ export type {
   RunTreeNotReached,
   DirectoryBudget,
   DirectoryInspection,
+  GitAuthor,
   DirectoryTenant,
   DirectoryUser,
   ErasureAccess,

@@ -21,6 +21,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/directory"
+	"github.com/denn-gubsky/loomcycle/internal/useraddr"
 )
 
 func (s *Server) directoryService() *directory.Service {
@@ -58,7 +59,15 @@ func (s *Server) handleInspectUser(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, "inspect_failed", err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, ins)
+	writeJSON(w, http.StatusOK, inspectUserView{Inspection: ins, GitAuthor: s.gitAuthorOf(r.Context(), tenant, subject)})
+}
+
+// inspectUserView is the inspection plus, under git.author mode user, the
+// identity the person's commits name (RFC IF Q5). Not secret: it is what
+// every such commit shows.
+type inspectUserView struct {
+	directory.Inspection
+	GitAuthor *useraddr.Author `json:"git_author,omitempty"`
 }
 
 // handleListTenants serves GET /v1/_tenants.
