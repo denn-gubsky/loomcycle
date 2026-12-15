@@ -130,3 +130,60 @@ func TestPublishSurfaceError_HeldToThePersonsBoundAndRecordsThem(t *testing.T) {
 		t.Fatalf("the owner after bob's bound: %d %s", a.Status, a.Body)
 	}
 }
+
+func participant(s string) SurfacePerson {
+	return SurfacePerson{Subject: s, Role: store.WorkspaceRoleParticipant, EventsPerMinute: 100, WakesPerMinute: 100}
+}
+
+var surfaceOwner = SurfacePerson{Subject: "alice", Role: store.WorkspaceRoleOwner, EventsPerMinute: 100, WakesPerMinute: 100}
+
+// Members' events spend a channel bucket of the members' own, apart from
+// the owner's (M2 of the review of #3561): members together cannot use up
+// the owner's channel rate.
+func TestPublishPersonAs_MembersCannotSpendTheOwnersChannelRate(t *testing.T) {
+	h, _, row := surfaceHarness(t, surfaceTree)
+	h.WakesPerMinute = 100
+	ch := (*row.Channels)["events"]
+	ch.MaxPerMinute = 2
+	(*row.Channels)["events"] = ch
+	ev := []byte(`{"fluid":1,"kind":"event","rev":1,"node":"yes","name":"choose","value":true}`)
+	ctx := context.Background()
+	for _, s := range []string{"bob", "carol"} {
+		if a := h.PublishPersonAs(ctx, row, "events", ev, participant(s), nil); a.Status != http.StatusAccepted {
+			t.Fatalf("%s's event: %d %s", s, a.Status, a.Body)
+		}
+	}
+	if a := h.PublishPersonAs(ctx, row, "events", ev, participant("dave"), nil); a.Status != http.StatusTooManyRequests {
+		t.Fatalf("a member past the members' channel rate: %d %s; want 429", a.Status, a.Body)
+	}
+	if a := h.PublishPersonAs(ctx, row, "events", ev, surfaceOwner, nil); a.Status != http.StatusAccepted {
+		t.Fatalf("the owner after the members spent theirs: %d %s", a.Status, a.Body)
+	}
+}
+
+// Members' waking events leave the owner a reserve of the run's wake
+// bound, which stays the ceiling for everyone together (RFC IH D20).
+func TestPublishPersonAs_MembersLeaveTheOwnerWakes(t *testing.T) {
+	h, _, row := surfaceHarness(t, surfaceTree)
+	h.WakesPerMinute = 4
+	ch := (*row.Channels)["events"]
+	ch.MaxPerMinute = 100
+	(*row.Channels)["events"] = ch
+	ev := []byte(`{"fluid":1,"kind":"event","rev":1,"node":"yes","name":"choose","value":true}`)
+	ctx := context.Background()
+	accepted := 0
+	for _, s := range []string{"bob", "carol", "dave", "erin"} {
+		if a := h.PublishPersonAs(ctx, row, "events", ev, participant(s), nil); a.Status == http.StatusAccepted {
+			accepted++
+		}
+	}
+	if accepted != 3 {
+		t.Fatalf("members woke the run %d times of 4; want 3, one kept for the owner", accepted)
+	}
+	if a := h.PublishPersonAs(ctx, row, "events", ev, surfaceOwner, nil); a.Status != http.StatusAccepted {
+		t.Fatalf("the owner's wake after the members': %d %s", a.Status, a.Body)
+	}
+	if a := h.PublishPersonAs(ctx, row, "events", ev, surfaceOwner, nil); a.Status != http.StatusTooManyRequests {
+		t.Fatalf("past the run's wake bound: %d %s; want 429, the ceiling for all", a.Status, a.Body)
+	}
+}

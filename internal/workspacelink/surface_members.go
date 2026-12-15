@@ -32,6 +32,19 @@ func (p SurfacePerson) origin() string {
 	return wsspec.SurfaceRoleOrigin(p.Role)
 }
 
+// isMember is whether p is a member of a shared surface, not its owner.
+func (p SurfacePerson) isMember() bool {
+	return p.Role != "" && p.Role != store.WorkspaceRoleOwner
+}
+
+// membersWakes is how many of the run's wakes a minute (wakes, the run's
+// channel_listen.max_wakes_per_minute) a shared surface's members may use
+// together: all but a quarter (rounded up) kept for the owner, and at
+// least one, so a bound of 1 still lets a member wake the run.
+func membersWakes(wakes int) int {
+	return max(wakes-(wakes+3)/4, 1)
+}
+
 // personGate holds a person of a shared surface to their own event bound
 // and, for a waking message, their own wake bound; it refuses nothing for
 // an owner-only surface. Counted per replica, as the channel's rate is.
