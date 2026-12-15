@@ -346,6 +346,7 @@ export type {
   OntologyPlacementOutcome,
   OntologyPlacementsResult,
   OntologyChangeAccepted,
+  OntologySchemeAccepted,
   AcceptOntologyChangeResult,
   OntologyDeclaredQuestionSource,
   OntologyDeclaredQuestion,

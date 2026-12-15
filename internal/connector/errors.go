@@ -673,9 +673,10 @@ const (
 	AcceptNotAProposal = "not_a_proposal"
 	// AcceptNotPending — the proposal is no longer open (rejected).
 	AcceptNotPending = "not_pending"
-	// AcceptNotAChange — an open proposal that is not a change or retire
-	// proposal (an add, a subject, a scheme): accepted only through POST
-	// /v1/_ontology/proposals, whose answer is the ontology's whole state.
+	// AcceptNotAChange — an open proposal that is neither a change or retire
+	// proposal nor a scheme proposal (an add, a subject): accepted only
+	// through POST /v1/_ontology/proposals, whose answer is the ontology's
+	// whole state.
 	AcceptNotAChange = "not_a_change_proposal"
 	// AcceptPlanRequired / AcceptPlanStale — no fingerprint, or not the
 	// ontology's current one; the refusal carries the current one.

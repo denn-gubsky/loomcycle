@@ -59,7 +59,7 @@ func TestAcceptOntologyChangeRPC_DelegatesToTheConnector(t *testing.T) {
 		Questions: []connector.OntologyQuestionResult{{ChunkID: "q1", Question: "Who approves leave?", Result: "pass",
 			Sources: []connector.OntologyQuestionSource{{Form: "path", Value: "/kb/leave", DocumentID: "d1", Rank: 2}}}}}
 	cmp := connector.OntologyQuestionsCompare{Before: before, Unavailable: "the run after failed"}
-	mc := &mockConnector{acceptRes: connector.AcceptOntologyChangeResult{Tenant: "acme", ChangeAccepted: rep, QuestionsRun: &cmp}}
+	mc := &mockConnector{acceptRes: connector.AcceptOntologyChangeResult{Tenant: "acme", ChangeAccepted: &rep, QuestionsRun: &cmp}}
 	client, cleanup := startTestServerWithConnector(t, mc)
 	defer cleanup()
 

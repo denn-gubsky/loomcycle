@@ -1384,8 +1384,10 @@ export class LoomcycleClient {
    * of `{op: "proposal", id: chunkId}` ({@link planOntology}), when that plan
    * classes the change `destroys` or `stales`. Mirrors POST
    * /v1/_ontology/proposals with action `accept`, and the gRPC
-   * AcceptOntologyChange RPC; unlike the RPC, the route also accepts a
-   * proposal of another kind (the result then has no `change_accepted`).
+   * AcceptOntologyChange RPC. A scheme proposal is accepted with its
+   * concepts and answers `scheme_accepted` in place of `change_accepted`;
+   * unlike the RPC, the route also accepts an add or a subject proposal (the
+   * result then has neither).
    *
    * For an admin or a tenant operator only. A refusal throws with the
    * server's code: `not_a_proposal` (404), `not_pending`, `plan_required` /

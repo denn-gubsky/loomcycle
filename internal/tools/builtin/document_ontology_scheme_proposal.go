@@ -32,6 +32,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/denn-gubsky/loomcycle/internal/connector"
 	memrank "github.com/denn-gubsky/loomcycle/internal/memory"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -257,12 +258,33 @@ func (w *schemeWalker) rootProposal(c ontologyChunk) bool {
 	return true
 }
 
-// SchemeAcceptReport says what accepting a scheme proposal put in force.
-type SchemeAcceptReport struct {
-	Scheme         string   `json:"scheme,omitempty"`
-	Concepts       int      `json:"concepts"`
-	SectionCreated bool     `json:"section_created,omitempty"`
-	Warnings       []string `json:"warnings,omitempty"`
+// SchemeAcceptReport says what accepting a scheme proposal put in force. One type with
+// the connector's, so every transport answers the same report (RFC HU P6).
+type SchemeAcceptReport = connector.OntologySchemeAcceptReport
+
+// SchemeProposalMarked reports whether the chunk's stored fields carry a mark
+// AcceptSchemeProposal accepts: a whole scheme, a concept with structured directives, or
+// an import. Asked before an accept (and before any competency questions run for it),
+// as ChangeProposalMarked is, by the transports that accept only some kinds.
+func (d *Document) SchemeProposalMarked(ctx context.Context, scope, chunkID string) (bool, error) {
+	key, mscope, err := d.resolveScope(ctx, scope)
+	if err != nil {
+		return false, err
+	}
+	b, err := d.readBody(ctx, mscope, key, chunkID)
+	if err != nil {
+		return false, err
+	}
+	var m map[string]json.RawMessage
+	if len(b.Fields) == 0 || json.Unmarshal(b.Fields, &m) != nil {
+		return false, nil
+	}
+	for _, k := range []string{schemeProposalField, conceptProposalField, schemeImportField} {
+		if _, ok := m[k]; ok {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // ErrSchemeProposalInvalid wraps a stored proposal that no longer passes its checks;

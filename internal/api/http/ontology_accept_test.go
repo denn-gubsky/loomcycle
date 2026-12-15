@@ -135,3 +135,30 @@ func TestAcceptOntologyChange_CallerAndRequestAreChecked(t *testing.T) {
 		t.Error("a refused accept removed the proposal")
 	}
 }
+
+// TestAcceptOntologyChange_AcceptsSchemeProposalAsTheRouteDoes: a whole-scheme proposal
+// accepted through the connector (RFC HU P6) is put in force with its concepts, as the
+// route's scheme branch does, answering scheme_accepted and, asked, the questions run.
+func TestAcceptOntologyChange_AcceptsSchemeProposalAsTheRouteDoes(t *testing.T) {
+	s, mi, exec := changeProposalFixture(t)
+	addTestQuestions(t, s, mi)
+	p := exec(map[string]any{"op": "propose_entity", "section": "schemes", "name": "Stances", "body": "How texts stand.",
+		"header":   map[string]any{"origin": "generated"},
+		"concepts": []map[string]any{{"name": "For"}, {"name": "Against"}}})["chunk_id"].(string)
+
+	res, err := s.AcceptOntologyChange(tenantOperatorCtx(mi.Tenant), connector.AcceptOntologyChangeRequest{ChunkID: p, RunQuestions: true})
+	if err != nil {
+		t.Fatalf("accept: %v", err)
+	}
+	if res.ChangeAccepted != nil || res.SchemeAccepted == nil || res.SchemeAccepted.Scheme != "Stances" || res.SchemeAccepted.Concepts != 2 {
+		t.Fatalf("accept = %+v, want scheme_accepted for Stances with 2 concepts", res)
+	}
+	if res.QuestionsRun == nil || res.QuestionsRun.After == nil {
+		t.Errorf("questions_run = %+v, want a run before and after", res.QuestionsRun)
+	}
+	for _, pr := range s.ontologyStateOrFail(t, mi.Tenant).Proposals {
+		if pr.ChunkID == p {
+			t.Errorf("the accepted scheme is still a proposal: %+v", pr)
+		}
+	}
+}

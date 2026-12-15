@@ -9,9 +9,10 @@ package http
 // and answers with the ontology's whole state. Its change-proposal branch and this
 // method make the same write through applyChangeAccept and name its refusals through
 // changeAcceptRefusal, so no transport can differ from another in what an accept
-// writes, records, refuses or runs. The other transports take change and retire
-// proposals only: an add, a subject or a scheme proposal accepts differently, and its
-// answer is the ontology's state, which only HTTP returns.
+// writes, records, refuses or runs. The other transports take change, retire and
+// scheme proposals (a scheme through AcceptSchemeProposal, as the route's scheme branch,
+// RFC HU P6): an add or a subject proposal accepts differently, and its answer is the
+// ontology's state, which only HTTP returns.
 
 import (
 	"context"
@@ -123,9 +124,16 @@ func (s *Server) AcceptOntologyChange(ctx context.Context, req connector.AcceptO
 		slog.ErrorContext(ctx, "ontology accept: the proposal could not be read", "tenant", tenant, "proposal", chunkID, "err", err)
 		return out, err
 	}
+	scheme := false
 	if !marked && target.Change == nil {
-		return out, &connector.OntologyAcceptRefusal{Code: connector.AcceptNotAChange,
-			Message: "that proposal is not a change or retire proposal; accept it with POST /v1/_ontology/proposals"}
+		// Asked before the questions run, so a refused kind runs none.
+		if scheme, err = doc.SchemeProposalMarked(dctx, "tenant", chunkID); err != nil {
+			slog.ErrorContext(ctx, "ontology accept: the proposal could not be read", "tenant", tenant, "proposal", chunkID, "err", err)
+			return out, err
+		}
+		if !scheme {
+			return out, notAChangeRefusal()
+		}
 	}
 	// run_questions (RFC GQ P7.4b): the run before is taken outside the accept, so its
 	// searches never count against the accept's plan budget nor hold its lock.
@@ -133,10 +141,31 @@ func (s *Server) AcceptOntologyChange(ctx context.Context, req connector.AcceptO
 	if err != nil {
 		return out, err
 	}
+	if scheme {
+		// The route's scheme branch (ontology_proposals.go), the same write and refusals.
+		handled, rep, err := doc.AcceptSchemeProposal(dctx, "tenant", chunkID)
+		switch {
+		case handled && errors.Is(err, builtin.ErrSchemeProposalInvalid):
+			return out, &connector.OntologyAcceptRefusal{Code: connector.AcceptInvalid, Message: err.Error()}
+		case err != nil:
+			// The error itself is not logged, for the reason changeAcceptRefusal gives.
+			slog.ErrorContext(ctx, "ontology scheme accept failed", "tenant", tenant, "proposal", chunkID)
+			return out, err
+		case !handled:
+			return out, notAChangeRefusal()
+		}
+		out.SchemeAccepted, out.QuestionsRun = &rep, q.after(dctx, doc)
+		return out, nil
+	}
 	rep, questions, err := s.applyChangeAccept(ctx, doc, dctx, tenant, chunkID, req.PlanFingerprint, q)
 	if err != nil {
 		return out, err
 	}
-	out.ChangeAccepted, out.QuestionsRun = rep, questions
+	out.ChangeAccepted, out.QuestionsRun = &rep, questions
 	return out, nil
+}
+
+func notAChangeRefusal() error {
+	return &connector.OntologyAcceptRefusal{Code: connector.AcceptNotAChange,
+		Message: "that proposal is not a change, retire or scheme proposal; accept it with POST /v1/_ontology/proposals"}
 }
