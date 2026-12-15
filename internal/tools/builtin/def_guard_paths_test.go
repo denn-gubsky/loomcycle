@@ -73,6 +73,9 @@ func guardPathFamilies(t *testing.T) []guardPathFamily {
 		}, base: localAuthorCtx("acme", []string{"any"}, []string{"*"}), exec: run(agent),
 			overlay: `{"system_prompt":"p","tools":["Read"]}`, other: `{"system_prompt":"q","tools":["Read"]}`,
 			extra: []func(string, string) string{
+				// Retiring by name frees the name too. First, as on the
+				// member's own name it leaves nothing live for the others.
+				func(_, n string) string { return `{"op":"retire","name":"` + n + `"}` },
 				// A create whose content is the active version's takes the
 				// dedup path, which with retire_others re-sets the pointer.
 				func(_, n string) string {

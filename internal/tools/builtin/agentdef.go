@@ -150,15 +150,17 @@ const agentDefDescription = `Author, fork, promote, retire, and inspect agent de
 	`A run resolves an agent name by its ACTIVE POINTER, not by the newest version: create promotes by default (fork does not), ` +
 	`creating content identical to the active version returns that version's def_id instead of a new one, and every earlier ` +
 	`version stays live (readable by def_id, forkable, promotable) until retired. Pass retire_others: true on create or promote ` +
-	`to retire every other live version of the name in your tenant in the same step. create and fork also answer "warnings" when workspace.egress names a route that does not exist (the definition is stored anyway). ` +
+	`to retire every other live version of the name in your tenant in the same step. retire with name (instead of def_id) retires ` +
+	`every live version of the name in your tenant in one step and clears its active pointer, so the name is free for a new create; ` +
+	`it answers {name, retired: [def_ids], count} and is refused for a static agent. create and fork also answer "warnings" when workspace.egress names a route that does not exist (the definition is stored anyway). ` +
 	`Operations: create, fork, get, list, retire, promote.`
 
 const agentDefInputSchema = `{
   "type": "object",
   "properties": {
     "op":            {"type": "string", "enum": ["create","fork","get","list","retire","promote"], "description": "Operation to perform."},
-    "name":          {"type": "string", "description": "Agent name (required for create/fork/list)."},
-    "def_id":        {"type": "string", "description": "Existing def_id (required for get/retire/promote)."},
+    "name":          {"type": "string", "description": "Agent name (required for create/fork/list). retire: pass name INSTEAD of def_id to retire every live version of the name in your tenant at once and free the name."},
+    "def_id":        {"type": "string", "description": "Existing def_id (required for get/promote; retire takes def_id or name, exactly one)."},
     "parent_def_id": {"type": "string", "description": "Fork parent (optional for fork — when absent, forks the active def of the name)."},
     "overlay": {
       "type": "object",
@@ -168,7 +170,7 @@ const agentDefInputSchema = `{
     "description":   {"type": "string", "description": "Free-text rationale for create/fork."},
     "promote":       {"type": "boolean", "description": "create defaults true, fork defaults false. When true, sets the active pointer for the name to the new def."},
     "retire_others": {"type": "boolean", "description": "create / promote: after setting the active pointer, retire every other live version of the name in your tenant, in the same transaction, so the name keeps exactly one live version. Refused with promote: false. The response lists the retired def_ids as retired_others."},
-    "retired":       {"type": "boolean", "description": "Required for retire — set true to retire, false to un-retire."}
+    "retired":       {"type": "boolean", "description": "retire with def_id: required — true to retire, false to un-retire. retire with name: optional, true only (un-retire is per def_id)."}
   },
   "required": ["op"]
 }`
@@ -1004,8 +1006,11 @@ func (a *AgentDef) execList(ctx context.Context, policy tools.AgentDefPolicyValu
 // ---- retire / promote ----
 
 func (a *AgentDef) execRetire(ctx context.Context, policy tools.AgentDefPolicyValue, in agentDefInput) (tools.Result, error) {
-	if in.DefID == "" {
-		return errResult("retire: missing required field: def_id"), nil
+	if (in.DefID == "") == (in.Name == "") {
+		return errResult("retire: pass exactly one of def_id (one version) or name (every live version of the name)"), nil
+	}
+	if in.Name != "" {
+		return a.execRetireByName(ctx, policy, in)
 	}
 	if in.Retired == nil {
 		return errResult("retire: missing required field: retired (true|false)"), nil
@@ -1049,6 +1054,48 @@ func (a *AgentDef) execRetire(ctx context.Context, policy tools.AgentDefPolicyVa
 		return errResult(fmt.Sprintf("retire: %s", err)), nil
 	}
 	return okJSON(map[string]any{"def_id": in.DefID, "retired": *in.Retired})
+}
+
+// execRetireByName retires every live version of in.Name in the caller's
+// tenant and clears the name's active pointer, in one store transaction, so
+// the name is free for a fresh create. It is held to what retiring each
+// version by def_id is held to: the scope gate, the tenant (the run
+// identity's, never input — an admin retires in the tenant it acts in), the
+// member promote guard on the active version, and the rule that a member's
+// off-run call may not retire an operator's version (asked inside the store's
+// transaction, so a refusal writes nothing).
+//
+// A static agent (the operator's config) is refused: it is not in the store,
+// it keeps resolving whatever is retired here, and create stays refused over
+// its name, so retiring "the agent" would neither stop it nor free the name.
+// Its derived versions can still be retired one by one by def_id.
+func (a *AgentDef) execRetireByName(ctx context.Context, policy tools.AgentDefPolicyValue, in agentDefInput) (tools.Result, error) {
+	if in.Retired != nil && !*in.Retired {
+		return errResult("retire: retired: false is taken only with def_id — un-retire one version at a time"), nil
+	}
+	if err := a.checkScopeForName(policy, in.Name, ""); err != nil {
+		return errResult(err.Error()), nil
+	}
+	if a.staticAgent(in.Name) {
+		return errResult(fmt.Sprintf("retire: %q is a static agent from the operator's config and cannot be retired; retire a derived version by def_id", in.Name)), nil
+	}
+	tenantID := tools.RunIdentity(ctx).TenantID
+	if active, err := a.Store.AgentDefGetActive(ctx, tenantID, in.Name); err == nil {
+		if err := a.guardRetireOfActive(ctx, active); err != nil {
+			return errResult(err.Error()), nil
+		}
+	} else if !isNotFound(err) {
+		return errResult(fmt.Sprintf("retire: %s", err)), nil
+	}
+	refuseOperatorAuthored := !tools.IsOperatorPlane(ctx) && tools.IsOffRunPlane(ctx)
+	retired, err := a.Store.AgentDefRetireAllByName(ctx, tenantID, in.Name, refuseOperatorAuthored)
+	if err != nil {
+		if isNotFound(err) {
+			return errResult(fmt.Sprintf("retire: agent %q has no live version in your tenant", in.Name)), nil
+		}
+		return errResult(fmt.Sprintf("retire: %s", err)), nil
+	}
+	return okJSON(map[string]any{"name": in.Name, "retired": retired, "count": len(retired)})
 }
 
 func (a *AgentDef) execPromote(ctx context.Context, policy tools.AgentDefPolicyValue, in agentDefInput) (tools.Result, error) {
