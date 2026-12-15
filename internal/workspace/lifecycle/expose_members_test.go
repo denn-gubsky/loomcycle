@@ -276,6 +276,31 @@ func TestSharedSurface_FeedsRefusedWithoutWithFeeds(t *testing.T) {
 	}
 }
 
+// A replace that leaves no members shares nothing, so a surface with feeds
+// is not refused feeds_shared for it (L5 of the review of #3561): the
+// owner can always take every member away, even once the operator turned
+// allow_with_feeds off.
+func TestSharedSurface_ReplaceWithNoMembersClearsASurfaceWithFeeds(t *testing.T) {
+	f, o, e, d, _ := sharedFixture(t)
+	feeds := `{"temp":{"channel":"c"}}`
+	if ok, err := f.st.WorkspaceExposureSetFeeds(context.Background(), "acme", e.ID, nil, &feeds); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	by := MemberGrantor{Kind: "run", ID: o.RunID}
+	f.m.SetSurfaceSharing(SharingLimits{Enabled: true, MaxMembers: 8, AllowWithFeeds: true}, d)
+	if _, err := f.m.ShareSurface(context.Background(), "acme", e.ID, by, []MemberEntry{{Kind: "user", ID: "bob", Role: "viewer"}}, false, true); err != nil {
+		t.Fatalf("share with_feeds: %v", err)
+	}
+	f.m.SetSurfaceSharing(SharingLimits{Enabled: true, MaxMembers: 8}, d)
+	if _, err := f.m.ShareSurface(context.Background(), "acme", e.ID, by, nil, true, false); err != nil {
+		t.Fatalf("replace with no members = %v; want it to clear them", err)
+	}
+	ms, err := f.st.WorkspaceExposureMemberList(context.Background(), "acme", e.ID)
+	if err != nil || len(ms) != 0 {
+		t.Fatalf("members after the clear = %+v, %v; want none", ms, err)
+	}
+}
+
 // The other order (D11 both ways): feeds declared on a surface already
 // shared without the opt-in are refused, and a member of a surface whose
 // operator has since turned allow_with_feeds off is admitted no longer.

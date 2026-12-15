@@ -233,6 +233,15 @@ func (m *Manager) ShareSurface(ctx context.Context, tenantID, id string, by Memb
 	if err != nil {
 		return nil, err
 	}
+	if replace && len(entries) == 0 {
+		// A replace that leaves no members shares nothing: it is the
+		// removal of every entry, so the feeds check (D11) does not refuse
+		// it, and the owner can always take everyone away.
+		if _, err := m.UnshareSurface(ctx, tenantID, id, by, nil); err != nil {
+			return nil, err
+		}
+		return []MemberOutcome{}, nil
+	}
 	// The share's opt-in counts only where the operator allows it (D11).
 	// The store checks it again in the write, against feeds declared since.
 	withFeeds = withFeeds && m.sharing.lim.AllowWithFeeds
