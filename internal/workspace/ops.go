@@ -955,6 +955,10 @@ type GitLocalArgs struct {
 	Message string   `json:"message,omitempty"`
 	Paths   []string `json:"paths,omitempty"`
 	All     bool     `json:"all,omitempty"`
+	// Untracked, with All, also stages new files that are not ignored. A
+	// worker before UntrackedProtocolVersion drops it, so the core sends
+	// it only to a worker of that protocol or later.
+	Untracked bool `json:"untracked,omitempty"`
 	// AuthorName, AuthorEmail and When sign a commit.
 	AuthorName  string `json:"author_name,omitempty"`
 	AuthorEmail string `json:"author_email,omitempty"`
