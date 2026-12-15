@@ -250,6 +250,7 @@ func (g *Git) InputSchema() json.RawMessage {
 			"mode":        {"type": "string", "enum": ["soft","mixed","hard"], "description": "reset mode (default mixed)."},
 			"message":     {"type": "string", "description": "commit message."},
 			"all":         {"type": "boolean", "description": "commit: stage tracked changes first; log: every branch."},
+			"untracked":   {"type": "boolean", "description": "commit, with all: also stage new files, leaving out what .gitignore or .git/info/exclude ignores."},
 			"allow_empty": {"type": "boolean"},
 			"amend":       {"type": "boolean"},
 			"max":         {"type": "integer", "description": "log: how many commits (default 20, at most 200)."},
@@ -299,6 +300,7 @@ type gitInput struct {
 	Mode           string   `json:"mode"`
 	Message        string   `json:"message"`
 	All            bool     `json:"all"`
+	Untracked      bool     `json:"untracked"`
 	AllowEmpty     bool     `json:"allow_empty"`
 	Amend          bool     `json:"amend"`
 	Max            int      `json:"max"`
@@ -695,6 +697,10 @@ func (g *Git) local(ctx context.Context, r *gitrepo.Repo, in gitInput) tools.Res
 			return gitLocalRefusal(err)
 		}
 	case "commit":
+		// Refused here too, before a sign_key is looked up.
+		if in.Untracked && !in.All {
+			return gitRefusal("invalid_argument", "untracked stages new files on top of all; pass all too")
+		}
 		author, committer, person := g.Author.identity(ctx, g.AuthorName, g.AuthorEmail)
 		signer, res, ok := g.signer(ctx, in)
 		if !ok {
@@ -707,7 +713,7 @@ func (g *Git) local(ctx context.Context, r *gitrepo.Repo, in gitInput) tools.Res
 		o := gitrepo.CommitOptions{
 			Message: msg,
 			Author:  author, Committer: committer,
-			All: in.All, AllowEmpty: in.AllowEmpty, Amend: in.Amend,
+			All: in.All, Untracked: in.Untracked, AllowEmpty: in.AllowEmpty, Amend: in.Amend,
 		}
 		if signer != nil {
 			o.Signer = signer
