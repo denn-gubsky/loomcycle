@@ -231,14 +231,11 @@ func (h *Handler) gateAndWrite(ctx context.Context, row store.WorkspaceRow, ch s
 	// A call refused by the wake bound has already been counted against
 	// the channel's rate: the cheaper check first, at the price of a
 	// refused call costing one of the channel's publishes that minute.
-	// A shared surface's members spend a channel bucket of their own, apart
-	// from the owner's, so the members together never use up the owner's
-	// rate (as errorBuckets keeps render errors apart).
-	rateKey := row.ID + "/" + c.Channel
-	if person.isMember() {
-		rateKey += "/members"
-	}
-	if ok, wait := h.Rate.Allow(rateKey, ch.MaxPerMinute); !ok {
+	// The channel's declared rate bounds everyone together, and a shared
+	// surface's members take at most their share of it, counted in the
+	// same window, so the owner keeps a reserve and the total never passes
+	// max_per_minute.
+	if ok, wait := h.Rate.AllowShare(row.ID+"/"+c.Channel, ch.MaxPerMinute, membersShare(ch.MaxPerMinute), person.isMember()); !ok {
 		h.throttledNotice(ctx, row, c.Channel)
 		return throttled(wait, fmt.Sprintf("channel %q takes %d publishes a minute", c.Channel, ch.MaxPerMinute))
 	}
@@ -246,7 +243,7 @@ func (h *Handler) gateAndWrite(ctx context.Context, row store.WorkspaceRow, ch s
 		// The run's bound is the ceiling for everyone together (RFC IH
 		// D20), and a shared surface's members take at most their share of
 		// it, counted in the same window, so the owner keeps a reserve.
-		if ok, wait := h.Wakes.AllowShare(row.ID, h.WakesPerMinute, membersWakes(h.WakesPerMinute), person.isMember()); !ok {
+		if ok, wait := h.Wakes.AllowShare(row.ID, h.WakesPerMinute, membersShare(h.WakesPerMinute), person.isMember()); !ok {
 			h.throttledNotice(ctx, row, c.Channel)
 			return throttled(wait, fmt.Sprintf("the workspace's waking channels take %d publishes a minute (channel_listen.max_wakes_per_minute)", h.WakesPerMinute))
 		}

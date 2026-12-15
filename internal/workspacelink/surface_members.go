@@ -37,12 +37,13 @@ func (p SurfacePerson) isMember() bool {
 	return p.Role != "" && p.Role != store.WorkspaceRoleOwner
 }
 
-// membersWakes is how many of the run's wakes a minute (wakes, the run's
-// channel_listen.max_wakes_per_minute) a shared surface's members may use
-// together: all but a quarter (rounded up) kept for the owner, and at
-// least one, so a bound of 1 still lets a member wake the run.
-func membersWakes(wakes int) int {
-	return max(wakes-(wakes+3)/4, 1)
+// membersShare is how much of a bound a minute a shared surface's members
+// may use together: of a channel's max_per_minute, or of the run's
+// channel_listen.max_wakes_per_minute. All but a quarter (rounded up) is
+// theirs, the rest kept for the owner, and at least one, so a bound of 1
+// still lets a member through.
+func membersShare(limit int) int {
+	return max(limit-(limit+3)/4, 1)
 }
 
 // personGate holds a person of a shared surface to their own event bound

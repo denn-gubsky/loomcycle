@@ -138,27 +138,32 @@ func participant(s string) SurfacePerson {
 
 var surfaceOwner = SurfacePerson{Subject: "alice", Role: store.WorkspaceRoleOwner, EventsPerMinute: 100, WakesPerMinute: 100}
 
-// Members' events spend a channel bucket of the members' own, apart from
-// the owner's (M2 of the review of #3561): members together cannot use up
-// the owner's channel rate.
+// Members' events take a share of the channel's declared rate, counted in
+// the channel's own window (M2 of the review of #3561, and its re-review):
+// members together cannot use up the owner's rate, and owner and members
+// together never pass max_per_minute.
 func TestPublishPersonAs_MembersCannotSpendTheOwnersChannelRate(t *testing.T) {
 	h, _, row := surfaceHarness(t, surfaceTree)
 	h.WakesPerMinute = 100
 	ch := (*row.Channels)["events"]
-	ch.MaxPerMinute = 2
+	ch.MaxPerMinute = 4
 	(*row.Channels)["events"] = ch
 	ev := []byte(`{"fluid":1,"kind":"event","rev":1,"node":"yes","name":"choose","value":true}`)
 	ctx := context.Background()
-	for _, s := range []string{"bob", "carol"} {
-		if a := h.PublishPersonAs(ctx, row, "events", ev, participant(s), nil); a.Status != http.StatusAccepted {
-			t.Fatalf("%s's event: %d %s", s, a.Status, a.Body)
+	accepted := 0
+	for _, s := range []string{"bob", "carol", "dave", "erin"} {
+		if a := h.PublishPersonAs(ctx, row, "events", ev, participant(s), nil); a.Status == http.StatusAccepted {
+			accepted++
 		}
 	}
-	if a := h.PublishPersonAs(ctx, row, "events", ev, participant("dave"), nil); a.Status != http.StatusTooManyRequests {
-		t.Fatalf("a member past the members' channel rate: %d %s; want 429", a.Status, a.Body)
+	if accepted != 3 {
+		t.Fatalf("members published %d of the channel's 4 a minute; want 3, one kept for the owner", accepted)
 	}
 	if a := h.PublishPersonAs(ctx, row, "events", ev, surfaceOwner, nil); a.Status != http.StatusAccepted {
 		t.Fatalf("the owner after the members spent theirs: %d %s", a.Status, a.Body)
+	}
+	if a := h.PublishPersonAs(ctx, row, "events", ev, surfaceOwner, nil); a.Status != http.StatusTooManyRequests {
+		t.Fatalf("past the channel's max_per_minute: %d %s; want 429, the bound for everyone", a.Status, a.Body)
 	}
 }
 
