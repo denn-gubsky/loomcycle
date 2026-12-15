@@ -85,6 +85,11 @@ var tableCoverageMap = map[string]tableCoverage{
 	// `channels` envelope section is messages + cursors + the yaml config.
 	"channels": {Kind: coverSection, Section: "channel_defs", Backends: onBoth,
 		Secrets: "reported: a literal header value in the channel's hooks (capture_findings)"},
+	// RFC IF Q3b: the deployment id, adopted by a restore so a moved
+	// deployment keeps its commit addresses. The id is not secret: its hash
+	// is in every shared-tenant commit address.
+	"deployment_identity": {Kind: coverSection, Section: "deployment", Secrets: "none", Backends: onBoth,
+		Cache: "useraddr.DeploymentLabel (relabelled from RestoreRefresh.DeploymentID)"},
 	// A Path name is a pointer (a document id, a memory key, a volume name),
 	// never content. Restored last, and only when what it names is here; the
 	// Path tool reads the store per call, so nothing is cached.
