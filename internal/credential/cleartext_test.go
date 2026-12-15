@@ -180,7 +180,7 @@ func TestEngine_ResolveForHTTPFollowsTheAllowlistAsItIsNow(t *testing.T) {
 	if _, err := e.PutInline(ctx, Identity{TenantID: "t", Scope: "tenant", Name: "forge"}, "tok", nil, list, nil); err != nil {
 		t.Fatal(err)
 	}
-	pctx := netguard.WithPinnable(ctx)
+	pctx := netguard.WithCleartextPinnable(ctx)
 	res, found, err := e.ResolveFor(pctx, "t", "", "", "forge", "http://forge-mcp/mcp")
 	if err != nil || !found || res.Value != "tok" {
 		t.Fatalf("ResolveFor while listed = %v %v %v", res.Value, found, err)
@@ -193,11 +193,37 @@ func TestEngine_ResolveForHTTPFollowsTheAllowlistAsItIsNow(t *testing.T) {
 	}
 
 	later := NewEngine(st, e.sealer, WithCleartextPolicy(CleartextPolicy{Allowlist: []string{"10.0.0.0/8"}}))
-	_, _, err = later.ResolveFor(netguard.WithPinnable(ctx), "t", "", "", "forge", "http://forge-mcp/mcp")
+	_, _, err = later.ResolveFor(netguard.WithCleartextPinnable(ctx), "t", "", "", "forge", "http://forge-mcp/mcp")
 	if !errors.Is(err, ErrURLNotAllowed) {
 		t.Errorf("ResolveFor after the host was taken off = %v, want ErrURLNotAllowed", err)
 	}
 	if _, usable, _ := later.HasKeyFor(ctx, "t", "", "", "forge", "http://forge-mcp/mcp"); usable {
 		t.Error("HasKeyFor after the host was taken off reported it usable")
+	}
+}
+
+// A caller whose context is only pinnable (the tenant telemetry exporter,
+// which resolves with a throwaway context and exports with its own; every
+// sender but the MCP HTTP client) is refused an http credential: nothing
+// would check where its send connects.
+func TestEngine_ResolveForHTTPNeedsACleartextPinnableContext(t *testing.T) {
+	e, _ := newPolicyEngine(t, privateHosts)
+	ctx := context.Background()
+	list, err := e.NormalizeAllowedURLs(urls("http://forge-mcp/mcp", "https://forge.example/x"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.PutInline(ctx, Identity{TenantID: "t", Scope: "tenant", Name: "forge"}, "tok", nil, list, nil); err != nil {
+		t.Fatal(err)
+	}
+	pctx := netguard.WithPinnable(ctx)
+	if _, _, err := e.ResolveFor(pctx, "t", "", "", "forge", "http://forge-mcp/mcp"); !errors.Is(err, ErrCleartextNotHere) {
+		t.Fatalf("ResolveFor http on a plain pinnable context = %v, want ErrCleartextNotHere", err)
+	}
+	if netguard.Pinned(pctx) {
+		t.Error("the refused resolve pinned the context")
+	}
+	if _, found, err := e.ResolveFor(pctx, "t", "", "", "forge", "https://forge.example/x"); err != nil || !found {
+		t.Errorf("ResolveFor https on the same context = %v %v, want it resolved", found, err)
 	}
 }

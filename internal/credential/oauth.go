@@ -405,8 +405,8 @@ func (e *Engine) findOAuth(ctx context.Context, tenantID, agentName, userID, nam
 	if !e.URLAllowed(r.def.AllowedURLs, targetURL) {
 		return oauthRow{}, true, fmt.Errorf("%w (%q)", ErrURLNotAllowed, name)
 	}
-	if !pinFor(ctx, targetURL) {
-		return oauthRow{}, true, fmt.Errorf("%w (%q)", ErrNotPinnable, name)
+	if err := pinFor(ctx, name, targetURL); err != nil {
+		return oauthRow{}, true, err
 	}
 	return r, true, nil
 }

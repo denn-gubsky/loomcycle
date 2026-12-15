@@ -143,7 +143,10 @@ func New(cfg Config) (*Client, error) {
 		headers: cfg.Headers,
 		// A request carrying a credential restricted to this URL is pinned
 		// (do) and follows no redirect, whichever client was chosen.
-		http:           netguard.HonorPins(hc),
+		// GuardCleartext: a credential restricted to an http URL on the
+		// operator's private hosts (RFC IG) is never sent through a proxy,
+		// and do's WithCleartextPinnable lets it resolve here.
+		http:           netguard.GuardCleartext(netguard.HonorPins(hc)),
 		credSubstitute: cfg.CredSubstitute,
 		maxBody:        maxBody,
 		usesOAuth:      headersUseOAuth(cfg.Headers),
@@ -430,8 +433,12 @@ func (c *Client) Close() error { return nil }
 func (c *Client) do(ctx context.Context, body []byte, withSession bool) (*http.Response, string, error) {
 	// Pinnable before the headers resolve: a credential restricted by
 	// allowed_urls resolves for c.url and pins this request, so the client
-	// will not follow a redirect that would carry it elsewhere.
-	ctx = netguard.WithPinnable(ctx)
+	// will not follow a redirect that would carry it elsewhere. Cleartext-
+	// pinnable (RFC IG): the request is sent with this ctx through a
+	// GuardCleartext client, so one restricted to an http URL on the
+	// operator's private hosts may resolve, and its connection must reach a
+	// private address.
+	ctx = netguard.WithCleartextPinnable(ctx)
 	req, err := http.NewRequestWithContext(ctx, "POST", c.url, bytes.NewReader(body))
 	if err != nil {
 		return nil, "", err

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/url"
 	"testing"
 )
 
@@ -21,7 +22,7 @@ func (publicPeerConn) RemoteAddr() net.Addr {
 // at addr, the connection wrapped by wrap.
 func clientDialingAs(addr string, wrap func(net.Conn) net.Conn) *http.Client {
 	var d net.Dialer
-	return &http.Client{
+	return GuardCleartext(&http.Client{
 		CheckRedirect: RedirectPolicy(5),
 		Transport: &http.Transport{DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
 			c, err := d.DialContext(ctx, network, addr)
@@ -30,7 +31,7 @@ func clientDialingAs(addr string, wrap func(net.Conn) net.Conn) *http.Client {
 			}
 			return wrap(c), nil
 		}},
-	}
+	})
 }
 
 func get(t *testing.T, c *http.Client, ctx context.Context, url string) error {
@@ -56,7 +57,7 @@ func TestPinCleartext_NoRequestReachesAPublicPeer(t *testing.T) {
 	t.Run("a listed name that resolved to a public address", func(t *testing.T) {
 		before := hits.Load()
 		c := clientDialingAs(addr, func(c net.Conn) net.Conn { return publicPeerConn{c} })
-		ctx := WithPinnable(context.Background())
+		ctx := WithCleartextPinnable(context.Background())
 		if !PinCleartext(ctx) {
 			t.Fatal("PinCleartext on a pinnable context reported false")
 		}
@@ -74,7 +75,7 @@ func TestPinCleartext_NoRequestReachesAPublicPeer(t *testing.T) {
 		if err := get(t, c, context.Background(), "http://forge-mcp/warm"); err != nil {
 			t.Fatalf("the unpinned request that warms the pool: %v", err)
 		}
-		ctx := WithPinnable(context.Background())
+		ctx := WithCleartextPinnable(context.Background())
 		PinCleartext(ctx)
 		if err := get(t, c, ctx, "http://forge-mcp/mcp"); err == nil {
 			t.Fatal("the cleartext request on a pooled public connection succeeded")
@@ -87,7 +88,7 @@ func TestPinCleartext_NoRequestReachesAPublicPeer(t *testing.T) {
 	t.Run("a private peer is reached", func(t *testing.T) {
 		before := hits.Load()
 		c := clientDialingAs(addr, func(c net.Conn) net.Conn { return c })
-		ctx := WithPinnable(context.Background())
+		ctx := WithCleartextPinnable(context.Background())
 		PinCleartext(ctx)
 		if err := get(t, c, ctx, "http://forge-mcp/mcp"); err != nil {
 			t.Fatalf("the request to a loopback peer: %v", err)
@@ -111,13 +112,72 @@ func TestPinCleartext_NoRequestReachesAPublicPeer(t *testing.T) {
 func TestPinCleartext_FollowsNoRedirect(t *testing.T) {
 	target, hits := counter(t)
 	from, _ := redirector(t, target.URL)
-	ctx := WithPinnable(context.Background())
+	ctx := WithCleartextPinnable(context.Background())
 	PinCleartext(ctx)
-	err := get(t, &http.Client{CheckRedirect: RedirectPolicy(5)}, ctx, from.URL)
+	err := get(t, GuardCleartext(&http.Client{CheckRedirect: RedirectPolicy(5)}), ctx, from.URL)
 	if !errors.Is(err, ErrPinnedRedirect) {
 		t.Fatalf("err = %v, want ErrPinnedRedirect", err)
 	}
 	if hits.Load() != 0 {
 		t.Fatal("the redirect target was reached")
+	}
+}
+
+// A sender that only made its context pinnable has not promised to send with
+// it (the tenant telemetry exporter resolves with one context and exports
+// with another), so nothing can be pinned as cleartext on it.
+func TestPinCleartext_RefusedOnAPlainPinnableContext(t *testing.T) {
+	ctx := WithPinnable(context.Background())
+	if PinCleartext(ctx) {
+		t.Fatal("PinCleartext succeeded on a WithPinnable context")
+	}
+	if Pinned(ctx) {
+		t.Fatal("a refused PinCleartext still pinned the context")
+	}
+	if PinCleartext(context.Background()) {
+		t.Fatal("PinCleartext succeeded on a context that is not pinnable")
+	}
+}
+
+// With a proxy the connection's peer is the proxy, so the peer check would
+// judge the wrong address: a cleartext-pinned request is never proxied. Other
+// requests still are.
+func TestGuardCleartext_NeverSendsACleartextRequestThroughAProxy(t *testing.T) {
+	proxy, hits := counter(t)
+	pu, _ := url.Parse(proxy.URL)
+	c := GuardCleartext(&http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(pu)}})
+
+	ctx := WithCleartextPinnable(context.Background())
+	PinCleartext(ctx)
+	if err := get(t, c, ctx, "http://forge-mcp/mcp"); !errors.Is(err, ErrCleartextViaProxy) {
+		t.Fatalf("err = %v, want ErrCleartextViaProxy", err)
+	}
+	if hits.Load() != 0 {
+		t.Fatal("the cleartext request reached the proxy")
+	}
+	if err := get(t, c, context.Background(), "http://forge-mcp/mcp"); err != nil || hits.Load() != 1 {
+		t.Fatalf("an unpinned request through the proxy: err=%v hits=%d", err, hits.Load())
+	}
+}
+
+type countingRT struct{ n int }
+
+func (r *countingRT) RoundTrip(*http.Request) (*http.Response, error) {
+	r.n++
+	return nil, errors.New("not sent")
+}
+
+// A transport GuardCleartext cannot inspect (it may proxy, it may never call
+// the connection hook) gets no cleartext-pinned request at all.
+func TestGuardCleartext_RefusesACleartextRequestOnAForeignTransport(t *testing.T) {
+	rt := &countingRT{}
+	c := GuardCleartext(&http.Client{Transport: rt})
+	ctx := WithCleartextPinnable(context.Background())
+	PinCleartext(ctx)
+	if err := get(t, c, ctx, "http://forge-mcp/mcp"); !errors.Is(err, ErrCleartextTransport) {
+		t.Fatalf("err = %v, want ErrCleartextTransport", err)
+	}
+	if rt.n != 0 {
+		t.Fatal("the foreign transport was handed the request")
 	}
 }

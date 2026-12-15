@@ -121,17 +121,30 @@ func (e *Engine) URLAllowed(allowed *[]string, target string) bool {
 	return URLAllowedFor(allowed, target, e.cleartext)
 }
 
+// ErrCleartextNotHere refuses a restricted credential for an http URL to a
+// caller that cannot keep the send to it on a private address: one that did
+// not make its context with netguard.WithCleartextPinnable (it may resolve
+// with one context and send with another, or send over gRPC or a proxy).
+var ErrCleartextNotHere = errors.New("credential: this credential is restricted to an http URL, and this caller sends a restricted credential only over https")
+
 // pinFor pins the request a restricted credential is about to be sent with
-// (netguard.Pin). A target on plain http is pinned as cleartext too
+// (netguard.Pin). A target on plain http is pinned as cleartext
 // (netguard.PinCleartext): its connection must then reach a private,
 // loopback or link-local address, judged on the address actually connected
 // to, so a listed name whose DNS answers a public address carries nothing
-// across the internet in the clear.
-func pinFor(ctx context.Context, target string) bool {
+// across the internet in the clear. A context that cannot carry that pin is
+// refused, never pinned without it.
+func pinFor(ctx context.Context, name, target string) error {
 	if u, err := url.Parse(target); err == nil && u.Scheme == "http" {
-		return netguard.PinCleartext(ctx)
+		if !netguard.PinCleartext(ctx) {
+			return fmt.Errorf("%w (%q)", ErrCleartextNotHere, name)
+		}
+		return nil
 	}
-	return netguard.Pin(ctx)
+	if !netguard.Pin(ctx) {
+		return fmt.Errorf("%w (%q)", ErrNotPinnable, name)
+	}
+	return nil
 }
 
 // InlineEnabled reports whether inline (encrypted) credentials can be stored.
@@ -529,8 +542,8 @@ func (e *Engine) resolve(ctx context.Context, tenantID, agentName, userID, name 
 		if !e.URLAllowed(allowed, *target) {
 			return Resolved{}, false, fmt.Errorf("%w (%q)", ErrURLNotAllowed, name)
 		}
-		if !pinFor(ctx, *target) {
-			return Resolved{}, false, fmt.Errorf("%w (%q)", ErrNotPinnable, name)
+		if err := pinFor(ctx, name, *target); err != nil {
+			return Resolved{}, false, err
 		}
 	}
 	// Opening proves the list just checked is the one the secret was stored
