@@ -190,11 +190,37 @@ Three properties to notice:
 
    **Only when a run made the call.** The same code path serves two handshakes that are not a run's call, and both fetch only `initialize` and `tools/list`:
    - **Boot-time enumeration** has no run on its context at all.
-   - **The run-start discovery handshake** (`tools.WithMCPDiscovery`) re-probes a server skipped at boot, or a dynamic server with no stored tool list. It carries the run's tenant, so it dials that tenant's server, but none of the run's credentials.
+   - **The discovery handshake** (`tools.WithMCPDiscovery`) reads a server's tool list: at boot, when an `MCPServerDef` is created, forked or rediscovered, and at run start for a server skipped at boot or a dynamic server with no stored tool list. It carries the tenant, so it dials that tenant's server. See [2.4.1](#241-whose-credential-lists-a-servers-tools).
 
-   For both, "this run does not carry the credential" describes nothing, so the header is dropped and a WARN is logged. Otherwise every server using a per-run credential would fail to enumerate: at startup, before any run exists, and at run start under any tenant but the shared one. The second case meant a server that came up after loomcycle was never advertised again until a restart. A tool call is never discovery, so it still refuses. The operator log distinguishes all three: `refusing the call`, `dropping header (no run on this request)` at boot, and `dropping header (run-start discovery handshake)` at run start.
+   For both, "this run does not carry the credential" describes nothing, so the header is dropped and a WARN is logged. Otherwise every server using a per-run credential would fail to enumerate: at startup, before any run exists, and at run start under any tenant but the shared one. The second case meant a server that came up after loomcycle was never advertised again until a restart. A tool call is never discovery, so it still refuses. The operator log distinguishes all three: `refusing the call`, `dropping header (discovery handshake)` for a discovery, and `dropping header (no run on this request)` for any other request no run makes.
 
 3. **The log line uses `tokenPrefix()`** (in `internal/tools/mcp/http/substitute.go`) — only the first 4 chars + ellipsis. **Full tokens are never logged**, even on the WARN path. This is the only place a bearer touches logs.
+
+#### 2.4.1 Whose credential lists a server's tools
+
+A server's tool list is shown to the whole tenant, so discovery (`initialize` and `tools/list`) does not ask for it as one person. `discovery` on a yaml `mcp_servers.<name>` entry, or in an `MCPServerDef` overlay, says as whom:
+
+| `discovery` | A header that names a stored credential (`$cred:`, `$oauth:`, `$ghapp:`) | A header that names a per-run one (`${run.user_bearer}`, `${run.credentials.<name>}`) | A plain header |
+|---|---|---|---|
+| `tenant` (default) | the **tenant's** credential of that name, never a user's or an agent's | the run's own, when a run starts the discovery; otherwise left out | sent |
+| `anonymous` | left out | left out | sent |
+
+Set `anonymous` for a server that lists its tools without sign-in but needs a credential to use them. A tool call always sends every header, with the run's own credentials (agent, then user, then tenant). It also runs on an MCP session of its own: a server may bind a session to the identity that opened it, so a call never runs on the one discovery opened. A server whose headers name no credential, and a stdio server, keep one connection for both; `discovery` changes nothing for them.
+
+**When discovery fails**, the run starts without that server's tools and its stream and transcript get one `capability_inert` event per server, with `gate: mcp_discovery`, `tool: mcp__<server>__*` and a `message` that names the server, a reason and what to do. Only servers the agent's `tools` name are reported; the model is not told. `create` and `fork` of an `MCPServerDef` still succeed, and answer `discovery: {"status": "failed", "reason": …}`. The reasons:
+
+| Reason | Meaning |
+|---|---|
+| `auth_rejected` | The server answered 401 or 403. |
+| `credential_unresolved` | A header's credential did not resolve for discovery, and the server refused the request without it. Usually the credential is stored for a user or an agent only: store it for the tenant. |
+| `unreachable` | No connection: refused, DNS, or a network guard refused the address. |
+| `timeout` | No answer in time (10 s at run start, 30 s at create, fork and rediscover). |
+| `protocol_error` | The server answered, but `initialize` or `tools/list` failed. |
+| `too_large` | Create and fork only: the list would put the definition over its size limit. |
+
+The full error, with the server's own answer, is in the operator's log only.
+
+**Upgrading.** Before this setting, a sub-agent discovered with its parent's user or agent credential, and an `MCPServerDef` with its author's. Both now use the tenant's. It matters only for a server with no stored tool list whose header names a credential stored for a user or an agent alone: store one for the tenant, or set `discovery: anonymous`.
 
 ### 2.5 MCP server responds
 
@@ -498,7 +524,7 @@ POST /v1/runs
 | Symptom | Cause | What to do |
 |---|---|---|
 | Model sees tool error "authentication failed" or HTTP 401 | bearer is stale/invalid | refresh on the caller side; pass a fresh `user_bearer` |
-| Loomcycle log: `mcp http: ${run.user_bearer} unresolved for header...` | the header uses the strict form and no bearer was available. A line whose message ends `refusing the call` is a run that carried no `user_bearer`: nothing was sent, and the model saw a `business` / not-retryable tool error. A line whose message ends `dropping header (no run on this request)` is the boot-time enumeration handshake, which has no run and sends its request without that header. A line whose message ends `dropping header (run-start discovery handshake)` is the run-start re-probe that fetches a server's tool list, which sends without it too | for a refused call, either pass the bearer or switch yaml to the `:-FALLBACK` form; the dropped-header lines are expected at boot and at run start for a server whose headers use a per-run credential |
+| Loomcycle log: `mcp http: ${run.user_bearer} unresolved for header...` | the header uses the strict form and no bearer was available. A line whose message ends `refusing the call` is a run that carried no `user_bearer`: nothing was sent, and the model saw a `business` / not-retryable tool error. A line whose message ends `dropping header (discovery handshake)` is a handshake that only fetches the server's tool list, at boot, at run start or for an `MCPServerDef`: it sends its request without that header | for a refused call, either pass the bearer or switch yaml to the `:-FALLBACK` form; the dropped-header lines are expected at boot and at run start for a server whose headers use a per-run credential |
 | MCP server tool not in registry at boot | server unreachable at startup; loomcycle logged "skipped" | each run that names the server's tools (`mcp__<server>__…` in its `tools`) re-probes it at run start and advertises its tools once it answers (`StaticToolsForRun` in `internal/tools/mcp/enumerate.go`); the lazy retry (`(*LazyResolver).Resolve` in `internal/tools/mcp/lazy.go`) backs up a call to a tool the model already knows. A peer that starts after loomcycle needs no loomcycle restart |
 | All MCP calls error mid-session with 404 | server invalidated the session; loomcycle marks the client dead | next call triggers a fresh handshake automatically — no action needed |
 | Operator yaml `tools` filter excludes a tool | name mismatch | tool names are case-sensitive; check the server's `tools/list` output |

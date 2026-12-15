@@ -966,6 +966,10 @@ mcp_servers: {}
   #   url: http://localhost:3000/api/mcp
   #   headers:
   #     Authorization: "Bearer ${LOOMCYCLE_JOBS_SEARCH_API_TOKEN}"
+  #   # Whose credential lists the server's tools: tenant (default), the
+  #   # tenant's stored one, or anonymous, none: headers naming a $cred: or
+  #   # ${run.*} credential are left out. Calls always use the run's own.
+  #   # discovery: anonymous
 
   # ─ n8n workflow as an MCP tool (Pattern 2 of the n8n integration) ────
   # Optional. Documented so operators wiring loomcycle agents to call

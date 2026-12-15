@@ -227,6 +227,15 @@ neither is an unauthenticated request. The tool result is classified `business`
 and not retryable, so an agent stops instead of retrying a call that cannot
 succeed.
 
+**Listing the server's tools is not a call.** The tool list is shown to the whole
+tenant, so discovery resolves `$cred:`, `$oauth:` and `$ghapp:` at **tenant**
+scope only: never a user's or an agent's credential, whoever starts it. When the
+credential exists only for users or agents, either store one for the tenant too,
+or set `discovery: anonymous` on the server if it lists its tools without
+sign-in (the headers that name a credential are then left out). Otherwise runs
+report `credential_unresolved` and start without its tools. Details:
+[`MCP_INTEGRATION.md` 2.4.1](MCP_INTEGRATION.md#241-whose-credential-lists-a-servers-tools).
+
 > **Per-user tokens require http/streamable-http MCP servers.** A stdio MCP
 > server is a pooled, long-lived process whose env is set once at spawn, so it
 > can't carry per-user tokens. Use an http MCP server (token as a per-request
