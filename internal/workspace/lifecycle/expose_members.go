@@ -63,6 +63,13 @@ type MemberDirectory interface {
 	// FloorGroup reports whether every new user joins group (D4): such a
 	// share is allowed and audited apart.
 	FloorGroup(group string) bool
+	// CallerCeiling narrows Member's view and act by the credential the
+	// request carries in ctx, when it is subject's: an access rule bound
+	// to that token (not to the user) may deny what the user's own rules
+	// allow. It only narrows, is asked on every admission and never
+	// cached (the cache is per subject, the credential per request), and
+	// answers true, true when ctx carries no credential of subject's.
+	CallerCeiling(ctx context.Context, tenantID, subject, agent string) (view, act bool)
 }
 
 // memberRecheck bounds how long a member's groups and ACL answer are
@@ -464,6 +471,10 @@ func (m *Manager) memberRole(ctx context.Context, e store.WorkspaceExposure, sub
 	if !f.Exists {
 		return "", nil
 	}
+	// The request's own credential, asked on every admission and never
+	// cached: f is a copy of the cached answer, narrowed here only.
+	view, act := m.sharing.dir.CallerCeiling(ctx, e.TenantID, subject, agent)
+	f.View, f.Act = f.View && view, f.Act && act
 	role := ""
 	for _, r := range direct {
 		role = higherRole(role, r.Role)

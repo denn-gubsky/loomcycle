@@ -10,6 +10,7 @@ import (
 	"slices"
 
 	"github.com/denn-gubsky/loomcycle/internal/aclres"
+	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/lifecycle"
@@ -71,6 +72,29 @@ func (d surfaceMemberDirectory) Member(ctx context.Context, tenantID, subject, a
 		f.Act = authz.Evaluate(ctx, p.Effective, "act", res, legacy).Allowed
 	}
 	return f, nil
+}
+
+// CallerCeiling narrows a member's view and act by the request's own
+// credential (L6 of the review of #3561): an access rule may be bound to a
+// token, and Member asks as the user's row (RowPrincipal), which carries no
+// token, so such a rule would not count. Only a deny narrows: what the
+// user's rules allow stays the ceiling, and a token whose set holds no
+// surface allow is not refused for that. A set that could not be resolved
+// (ACLFault), or none where the rollout enforces, admits nothing.
+func (surfaceMemberDirectory) CallerCeiling(ctx context.Context, tenantID, subject, agent string) (view, act bool) {
+	p, ok := auth.PrincipalFromContext(ctx)
+	if !ok || p.TenantID != tenantID || p.Subject != subject || agent == "" {
+		return true, true
+	}
+	if p.ACLFault {
+		return false, false
+	}
+	res := authz.Resource{Type: "surface", Name: agent, TenantID: tenantID}
+	allows := func(action string) bool {
+		g := authz.Evaluate(ctx, p.Effective, action, res, true)
+		return !g.Unavailable && !(g.Evaluated && g.Decision.Outcome == authz.Denied)
+	}
+	return allows("view"), allows("act")
 }
 
 // closedGroups is subject's groups in tenantID, stored and declared, closed

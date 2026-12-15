@@ -19,10 +19,13 @@ type fakeDirectory struct {
 	users  map[string]MemberFacts
 	groups map[string]bool
 	floor  map[string]bool
+	// caller is the request credential's view and act, by tenant and
+	// subject: absent, it narrows nothing.
+	caller map[string][2]bool
 }
 
 func newFakeDirectory() *fakeDirectory {
-	return &fakeDirectory{users: map[string]MemberFacts{}, groups: map[string]bool{}, floor: map[string]bool{}}
+	return &fakeDirectory{users: map[string]MemberFacts{}, groups: map[string]bool{}, floor: map[string]bool{}, caller: map[string][2]bool{}}
 }
 
 func (d *fakeDirectory) setUser(tenant, subject string, f MemberFacts) {
@@ -45,6 +48,16 @@ func (d *fakeDirectory) GroupExists(_ context.Context, tenant, group string) (bo
 }
 
 func (d *fakeDirectory) FloorGroup(group string) bool { return d.floor[group] }
+
+func (d *fakeDirectory) CallerCeiling(_ context.Context, tenant, subject, _ string) (bool, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	c, ok := d.caller[tenant+"/"+subject]
+	if !ok {
+		return true, true
+	}
+	return c[0], c[1]
+}
 
 type memAudit struct {
 	mu sync.Mutex
@@ -104,6 +117,42 @@ func roleOf(t *testing.T, f *fixture, tenant, subject, id string) (string, error
 	t.Helper()
 	e, _, err := f.m.OpenExposureAs(context.Background(), tenant, subject, id)
 	return e.MemberRole, err
+}
+
+// The request's own credential narrows a member's role at every admission
+// (L6 of the review of #3561): a rule bound to the token may deny what the
+// user's rules allow. It is never cached: the next request, with another
+// credential, gets the user's role again.
+func TestExposure_CallerCredentialNarrowsTheMembersRole(t *testing.T) {
+	f, o, e, d, _ := sharedFixture(t)
+	share(t, f, o, e.ID, MemberEntry{Kind: "user", ID: "bob", Role: "participant"})
+	if role, err := roleOf(t, f, "acme", "bob", e.ID); err != nil || role != store.WorkspaceRoleParticipant {
+		t.Fatalf("bob = %q, %v; want participant", role, err)
+	}
+	set := func(c [2]bool, ok bool) {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if ok {
+			d.caller["acme/bob"] = c
+		} else {
+			delete(d.caller, "acme/bob")
+		}
+	}
+	set([2]bool{true, false}, true)
+	if role, err := roleOf(t, f, "acme", "bob", e.ID); err != nil || role != store.WorkspaceRoleViewer {
+		t.Fatalf("bob with a credential denied act = %q, %v; want viewer", role, err)
+	}
+	set([2]bool{false, false}, true)
+	if _, err := roleOf(t, f, "acme", "bob", e.ID); !errors.Is(err, ErrExposureNotFound) {
+		t.Fatalf("bob with a credential denied view = %v; want not found", err)
+	}
+	if _, err := f.m.ExposureState(context.Background(), "acme", "bob", e.ID); !errors.Is(err, ErrExposureNotFound) {
+		t.Fatalf("bob's state with a credential denied view = %v; want not found", err)
+	}
+	set([2]bool{}, false)
+	if role, err := roleOf(t, f, "acme", "bob", e.ID); err != nil || role != store.WorkspaceRoleParticipant {
+		t.Fatalf("bob with another credential = %q, %v; want participant again", role, err)
+	}
 }
 
 func TestExposure_MemberOpensSharedSurface(t *testing.T) {

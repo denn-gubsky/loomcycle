@@ -45,6 +45,9 @@ func (d memberDirectory) GroupExists(_ context.Context, tenant, group string) (b
 	return tenant == "acme" && group == "proj", nil
 }
 func (memberDirectory) FloorGroup(string) bool { return false }
+func (memberDirectory) CallerCeiling(context.Context, string, string, string) (bool, bool) {
+	return true, true
+}
 
 // sharedFixture is a surface opened by alice's run of agent planner on
 // workspace web2, shared with bob (participant) and carol (viewer), with
