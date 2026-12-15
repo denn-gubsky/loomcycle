@@ -40,7 +40,7 @@ repository needs a read-write volume.
 | `mv` | rename a tracked file | `from`, `to` |
 | `restore` | discard worktree changes, or unstage with `staged` | `paths` |
 | `reset` | move the branch | `mode` soft, mixed (default) or hard; `rev`; `paths` (mixed only) |
-| `commit` | record the staged changes | `message`; `all` stages tracked changes first; `amend`, `allow_empty` |
+| `commit` | record the staged changes | `message`; `all` stages tracked changes first, `untracked` with it new files too (ignored ones left out); `amend`, `allow_empty` |
 | `checkout` | switch branch, or detach at a revision | `branch`, or `rev`; `create` makes `branch` at `rev`; `force` discards local changes; `sparse` checks out only those directories |
 | `branch_create`, `branch_delete` | | `branch`, `rev`; `force` deletes an unmerged branch |
 | `tag_create`, `tag_delete` | a lightweight tag, or an annotated one with `message` | `tag`, `rev`, `message`, `force`, `sign_key` |
