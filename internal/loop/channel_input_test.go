@@ -179,6 +179,23 @@ func TestChannelTurnContent_NamesTheSentinelPublishers(t *testing.T) {
 	}
 }
 
+// RFC IH §6.6: a participant of a shared surface is named as one, never as
+// the person the run serves; the owner keeps today's line, and a role on a
+// channel that is not a workspace's names no one.
+func TestChannelTurnContent_NamesAParticipantAsOne(t *testing.T) {
+	for _, c := range []struct{ stored, role, want string }{
+		{"_ws/ws_1/events", "participant", "published by bob, a participant of its surface (another person of your user's tenant, not your user):"},
+		{"_ws/ws_1/events", "owner", "published by the person using its surface, bob:"},
+		{"_ws/ws_1/events", "", "published by the person using its surface, bob:"},
+		{"app/events", "participant", "published by " + wsspec.PersonPublisher("bob") + ":"},
+	} {
+		b := &steer.ChannelBatch{Channel: "@web/events", Stored: c.stored, Messages: []steer.ChannelItem{{ID: "m1", Publisher: wsspec.PersonPublisher("bob"), Payload: "{}", Role: c.role}}}
+		if line := channelTurnContent(b)[1].Text; !strings.HasSuffix(line, c.want) {
+			t.Errorf("%s/%s: line %q, want it to end %q", c.stored, c.role, line, c.want)
+		}
+	}
+}
+
 // Elsewhere the application's sentinel is named as stored: only the link
 // writes it, and only on a workspace's own channel. The operator's and the
 // runtime's sentinels are named for what they are on every channel (H-N2),

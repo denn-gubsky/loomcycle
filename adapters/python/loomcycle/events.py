@@ -291,6 +291,9 @@ class ChannelEventInfo:
     # elsewhere; component is a FluidUI custom component, never the person).
     publisher: str = ""
     publisher_kind: str = ""
+    # A listener's delivery from a shared FluidUI surface (RFC IH): the
+    # person's role when the runtime published it (owner | participant).
+    publisher_role: str = ""
     # A listener's delivery: the message's whole JSON text when it is at most
     # 16 KiB. The publisher's content, untrusted.
     payload: str = ""
@@ -714,6 +717,7 @@ class AgentEvent:
                 wake=c.wake,
                 publisher=c.publisher,
                 publisher_kind=c.publisher_kind,
+                publisher_role=c.publisher_role,
                 payload=c.payload,
             )
         tr: Optional[TranscriptionInfo] = None

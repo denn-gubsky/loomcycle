@@ -102,6 +102,10 @@ type ChannelItem struct {
 	ID        string
 	Publisher string
 	Payload   string
+	// Role is the role the person held on a shared surface when the core
+	// published the message (RFC IH §6.6): the runtime's record, from the
+	// stored message's origin, never the payload. "" elsewhere.
+	Role string
 }
 
 // Message is one operator-injected steering instruction (Kind == "") or a

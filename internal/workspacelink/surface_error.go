@@ -40,7 +40,7 @@ func (h *Handler) PublishSurfaceError(ctx context.Context, row store.WorkspaceRo
 	if ok, wait := h.Rate.Allow("surface-error/"+exposure, SurfaceErrorsPerMinute); !ok {
 		return throttled(wait, "a surface's pages report at most 5 render errors a minute")
 	}
-	a := h.publishForSurface(ctx, row, channel, body, wsspec.PublisherRuntime, nil)
+	a := h.publishForSurface(ctx, row, channel, body, wsspec.PublisherRuntime, SurfacePerson{}, nil)
 	if a.Status != http.StatusAccepted {
 		return a
 	}

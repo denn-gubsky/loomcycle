@@ -1,0 +1,105 @@
+package workspacelink
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+
+	"github.com/denn-gubsky/loomcycle/internal/channels"
+	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/wsspec"
+)
+
+// SurfacePerson is who a post to a surface is made for (RFC IH §6.6, §6.9):
+// their subject and, on a shared surface, the role they hold and their own
+// bounds. The zero Role is an owner-only surface: no role is recorded and no
+// bound of a person's is kept, exactly as before sharing.
+type SurfacePerson struct {
+	Subject string
+	// Role is store.WorkspaceRoleOwner, WorkspaceRoleParticipant or
+	// WorkspaceRoleViewer on a shared surface, "" on an owner-only one.
+	Role string
+	// EventsPerMinute and WakesPerMinute are the person's own bounds
+	// (workspace.surface.sharing); below 1 refuses, as every bound here.
+	EventsPerMinute, WakesPerMinute int
+}
+
+func (p SurfacePerson) origin() string {
+	if p.Role == "" {
+		return ""
+	}
+	return wsspec.SurfaceRoleOrigin(p.Role)
+}
+
+// personGate holds a person of a shared surface to their own event bound
+// and, for a waking message, their own wake bound; it refuses nothing for
+// an owner-only surface. Counted per replica, as the channel's rate is.
+func (h *Handler) personGate(p SurfacePerson, row store.WorkspaceRow, wake bool) (Answer, bool) {
+	if p.Role == "" {
+		return Answer{}, false
+	}
+	key := row.ID + "/" + p.Subject
+	if ok, wait := h.Rate.Allow("person/"+key, p.EventsPerMinute); !ok {
+		return throttled(wait, fmt.Sprintf("you may post %d times a minute on a shared surface (workspace.surface.sharing.max_events_per_member_per_minute)", p.EventsPerMinute)), true
+	}
+	if wake {
+		if ok, wait := h.Wakes.Allow("person/"+key, p.WakesPerMinute); !ok {
+			return throttled(wait, fmt.Sprintf("you may wake the agent %d times a minute on a shared surface (workspace.surface.sharing.max_wakes_per_member_per_minute)", p.WakesPerMinute)), true
+		}
+	}
+	return Answer{}, false
+}
+
+// PublishPersonAs is PublishPersonAfter for a person of a possibly shared
+// surface: held to their own bounds first, and published with their role
+// recorded (RFC IH §6.6). With p.Role "" it is PublishPersonAfter.
+func (h *Handler) PublishPersonAs(ctx context.Context, row store.WorkspaceRow, channel string, body []byte, p SurfacePerson, beforeWrite func(context.Context)) Answer {
+	return h.publishForSurface(ctx, row, channel, body, wsspec.PersonPublisher(p.Subject), p, beforeWrite)
+}
+
+// PublishComponentAs is PublishComponent on the page of person p, held to
+// their bounds on a shared surface: a component's events are the agent's
+// code's, never the person's, but they cost the person's page its share.
+func (h *Handler) PublishComponentAs(ctx context.Context, row store.WorkspaceRow, channel string, body []byte, p SurfacePerson) Answer {
+	return h.publishForSurface(ctx, row, channel, body, wsspec.ComponentPublisher(p.Subject), p, nil)
+}
+
+// PublishMemberState keeps a member's own bound input and host context of
+// surface exposure (RFC IH §6.5): on wsspec.MemberStateChannel, one message,
+// published as the member, never on the surface's declared state channel,
+// so no member's post replaces the owner's or another member's. It is
+// checked by the intake as the owner's state is, and held to the member's
+// bound and the state channel's declared rate.
+func (h *Handler) PublishMemberState(ctx context.Context, row store.WorkspaceRow, exposure string, body []byte, p SurfacePerson) Answer {
+	if p.Role == "" || p.Role == store.WorkspaceRoleOwner {
+		return refusal(http.StatusInternalServerError, "internal", "a member's state needs a member")
+	}
+	if row.Channels == nil {
+		return refusal(http.StatusForbidden, "not_linked", "the workspace declares no channels")
+	}
+	ch, refused := declared(*row.Channels, "state", store.WorkspaceChannelFromApp)
+	if refused != nil {
+		return *refused
+	}
+	if err := ValidateMessage(ch, body); err != nil {
+		return refusal(http.StatusUnprocessableEntity, "invalid_message", err.Error())
+	}
+	if a, refused := h.personGate(p, row, false); refused {
+		return a
+	}
+	res, err := h.Writer.Write(ctx, channels.WriteRequest{
+		Channel:     wsspec.StoredName(row.ID, wsspec.MemberStateChannel(exposure, p.Subject)),
+		TenantID:    row.TenantID,
+		Scope:       store.MemoryScopeTenant,
+		Payload:     json.RawMessage(body),
+		ExpiresAt:   expiry(h.clock(), ch.TTLSeconds),
+		PublishedBy: wsspec.PersonPublisher(p.Subject),
+		MaxMessages: 1,
+		Origin:      p.origin(),
+	})
+	if err != nil {
+		return refusal(http.StatusServiceUnavailable, "unavailable", "the runtime could not keep the state; try again")
+	}
+	return jsonAnswer(http.StatusAccepted, map[string]any{"id": res.Message.ID})
+}

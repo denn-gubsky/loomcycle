@@ -50,6 +50,12 @@ func ChannelTurnContent(b *steer.ChannelBatch) []providers.ContentBlock { return
 // output, which is the application's text even though the runtime publishes
 // it.
 func messagePublisher(stored string, m steer.ChannelItem) string {
+	// A participant of a shared surface is named as one, never as the
+	// person the run serves (RFC IH §6.6): the role is the runtime's
+	// record, and the owner keeps today's line.
+	if person, ok := wsspec.PersonOf(m.Publisher); ok && m.Role == "participant" && strings.HasPrefix(stored, wsspec.ChannelPrefix) {
+		return person + ", a participant of its surface (another person of your user's tenant, not your user)"
+	}
 	name := publisherName(stored, m.Publisher)
 	if m.Publisher == wsspec.PublisherRuntime && strings.HasPrefix(stored, wsspec.ChannelPrefix) && carriesOutputTail(m.Payload) {
 		return name + ", reporting your application's output (its output_tail is the application's own text)"

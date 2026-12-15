@@ -2276,6 +2276,10 @@ message ChannelEventInfo {
   string publisher = 11;
   string publisher_kind = 12;
   string payload = 13;
+  // publisher_role is a person's role on a shared FluidUI surface when the
+  // core published their message (RFC IH §6.6): owner or participant.
+  // Empty on an owner-only surface's messages and anywhere else.
+  string publisher_role = 14;
 }
 
 // InterruptionInfo is the type=interruption_pending payload. Mirrors

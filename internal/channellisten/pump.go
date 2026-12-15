@@ -622,7 +622,7 @@ func (p *Pump) read(ctx context.Context, l *listened, waking bool) (steer.Messag
 	}
 	batch := &steer.ChannelBatch{Channel: ch.Name, Stored: ch.Stored, Wake: ch.Wake, Messages: make([]steer.ChannelItem, 0, len(msgs))}
 	for _, m := range msgs {
-		batch.Messages = append(batch.Messages, steer.ChannelItem{ID: m.ID, Publisher: m.PublishedByUserID, Payload: string(m.Payload)})
+		batch.Messages = append(batch.Messages, steer.ChannelItem{ID: m.ID, Publisher: m.PublishedByUserID, Payload: string(m.Payload), Role: surfaceRoleOf(ch.Stored, m.Origin)})
 	}
 	var once sync.Once
 	settle := func(recorded bool) {
@@ -654,4 +654,15 @@ func (p *Pump) settle(l *listened, ch Channel, key store.ChannelCursorKey, next 
 		p.holdBack(l, p.o.Now().Add(p.o.Retry))
 	}
 	p.Kick()
+}
+
+// surfaceRoleOf is the role a stored message's origin records for a person
+// of a shared surface (RFC IH §6.6), read only on a workspace's own channel,
+// where only the core's intake writes it.
+func surfaceRoleOf(stored, origin string) string {
+	if !strings.HasPrefix(stored, wsspec.ChannelPrefix) {
+		return ""
+	}
+	role, _ := wsspec.SurfaceRoleOf(origin)
+	return role
 }

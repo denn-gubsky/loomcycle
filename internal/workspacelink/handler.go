@@ -163,7 +163,7 @@ func (h *Handler) publish(ctx context.Context, row store.WorkspaceRow, decl stor
 			return refusal(http.StatusUnprocessableEntity, "invalid_event", err.Error())
 		}
 	}
-	return h.gateAndWrite(ctx, row, ch, c.Channel, c.Body, wsspec.PublisherApp, nil)
+	return h.gateAndWrite(ctx, row, ch, c.Channel, c.Body, wsspec.PublisherApp, SurfacePerson{}, nil)
 }
 
 // PublishPerson publishes the person's own event or bound input on a
@@ -185,7 +185,7 @@ func (h *Handler) PublishPerson(ctx context.Context, row store.WorkspaceRow, cha
 // throttled event never moves the surface's tree. A nil beforeWrite is
 // PublishPerson.
 func (h *Handler) PublishPersonAfter(ctx context.Context, row store.WorkspaceRow, channel string, body []byte, subject string, beforeWrite func(context.Context)) Answer {
-	return h.publishForSurface(ctx, row, channel, body, wsspec.PersonPublisher(subject), beforeWrite)
+	return h.publishForSurface(ctx, row, channel, body, wsspec.PersonPublisher(subject), SurfacePerson{}, beforeWrite)
 }
 
 // PublishComponent publishes an event a custom component of the surface
@@ -195,12 +195,12 @@ func (h *Handler) PublishPersonAfter(ctx context.Context, row store.WorkspaceRow
 // may emit with no gesture of the person's, so a listener's delivery says
 // component, never person.
 func (h *Handler) PublishComponent(ctx context.Context, row store.WorkspaceRow, channel string, body []byte, subject string) Answer {
-	return h.publishForSurface(ctx, row, channel, body, wsspec.ComponentPublisher(subject), nil)
+	return h.publishForSurface(ctx, row, channel, body, wsspec.ComponentPublisher(subject), SurfacePerson{}, nil)
 }
 
 // publishForSurface is the core's own publish on a surface's channel, under
 // one of its reserved publishers.
-func (h *Handler) publishForSurface(ctx context.Context, row store.WorkspaceRow, channel string, body []byte, publisher string, beforeWrite func(context.Context)) Answer {
+func (h *Handler) publishForSurface(ctx context.Context, row store.WorkspaceRow, channel string, body []byte, publisher string, person SurfacePerson, beforeWrite func(context.Context)) Answer {
 	if row.Channels == nil || len(*row.Channels) == 0 {
 		return refusal(http.StatusForbidden, "not_linked", "the workspace declares no channels")
 	}
@@ -214,14 +214,20 @@ func (h *Handler) publishForSurface(ctx context.Context, row store.WorkspaceRow,
 		}
 		return refusal(http.StatusUnprocessableEntity, "invalid_message", err.Error())
 	}
-	return h.gateAndWrite(ctx, row, ch, channel, body, publisher, beforeWrite)
+	return h.gateAndWrite(ctx, row, ch, channel, body, publisher, person, beforeWrite)
 }
 
 // gateAndWrite applies the channel's rate and the workspace's wake bound to
 // a checked message, runs beforeWrite (if any) once both let it through,
 // then writes it under publisher.
-func (h *Handler) gateAndWrite(ctx context.Context, row store.WorkspaceRow, ch store.WorkspaceChannel, channel string, body []byte, publisher string, beforeWrite func(context.Context)) Answer {
+func (h *Handler) gateAndWrite(ctx context.Context, row store.WorkspaceRow, ch store.WorkspaceChannel, channel string, body []byte, publisher string, person SurfacePerson, beforeWrite func(context.Context)) Answer {
 	c := Call{Channel: channel, Body: body}
+	// A person of a shared surface is held to their own bounds first (RFC
+	// IH §6.9), so one person over theirs spends none of the surface's or
+	// the run's, and the others are not refused for it.
+	if a, refused := h.personGate(person, row, ch.Wake); refused {
+		return a
+	}
 	// A call refused by the wake bound has already been counted against
 	// the channel's rate: the cheaper check first, at the price of a
 	// refused call costing one of the channel's publishes that minute.
@@ -248,6 +254,7 @@ func (h *Handler) gateAndWrite(ctx context.Context, row store.WorkspaceRow, ch s
 		ExpiresAt:   expiry(h.clock(), ch.TTLSeconds),
 		PublishedBy: publisher,
 		MaxMessages: ch.MaxMessages,
+		Origin:      person.origin(),
 	})
 	if err != nil {
 		return refusal(http.StatusServiceUnavailable, "unavailable", "the runtime could not publish the message; try again")
