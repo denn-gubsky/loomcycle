@@ -156,7 +156,10 @@ var catalog = map[string]typeSpec{
 	"button":     {gestures: gestures("press"), value: valueNone},
 	"text_input": {gestures: gestures("change", "submit"), check: checkTextInput, value: valueText},
 	"slider":     {gestures: gestures("change"), check: checkSlider, value: valueSlider},
-	"toggle":     {gestures: gestures("change"), value: valueToggle},
+	"toggle":     {gestures: gestures("change"), check: checkToggle, value: valueToggle},
+	// RFC HM Amendment 5, §A5.3 (inputs.go).
+	"number_input": {gestures: gestures("change", "submit"), check: checkNumberInput, value: valueNumber},
+	"date_input":   {gestures: gestures("change"), check: checkDateInput, value: valueDate},
 	// The person's theme switch (RFC HM Amendment 4, §A4.5): its one event
 	// is the core's, so it declares no gesture.
 	ThemeSwitchType: {check: checkThemeSwitch, value: valueThemeSwitch},
@@ -216,7 +219,7 @@ func checkChoices(n *Node) error {
 			return invalidf("node %q: multiple must be a boolean", n.ID)
 		}
 	}
-	return nil
+	return checkChoicesDisplay(n, len(opts))
 }
 
 func isOption(opts []option, v json.RawMessage) bool {
@@ -275,7 +278,7 @@ func checkTextInput(n *Node) error {
 			return invalidf("node %q: max_length must be 1 to %d", n.ID, MaxMaxLength)
 		}
 	}
-	return nil
+	return checkMultiline(n)
 }
 
 func valueText(n *Node, v json.RawMessage) error {

@@ -17,7 +17,7 @@
 # The bundle may carry "actions" (RFC IE §4.9): steps the driver takes
 # once the page has drawn, through the browser's input layer, so the page
 # takes them as a person's (trusted events): tap, type, clear, tap_option,
-# key, wait, shot. Every post the page makes is answered as the intake
+# key, wait, shot, and pick_option and type_date (RFC HM Amendment 5). Every post the page makes is answered as the intake
 # would (an event: 202 with its reaction applied) and recorded with the
 # step that caused it; nothing leaves the browser.
 #
@@ -203,14 +203,106 @@ FIND = """(() => {
 })()"""
 
 
+# PICK reads where an option of a dropdown (a choices' select) is, as FIND
+# does for a node. A single select is opened first: the shell draws its
+# picker in the page (appearance: base-select), where a click lands as on
+# any element; a browser without that draws a native popup no input event
+# reaches, and the step fails "hidden". %s is the node id as JSON; %d the
+# option's index among the node's options.
+PICK = """(() => {
+  const el = document.querySelector('[data-fl-id="' + CSS.escape(%s) + '"]');
+  if (!el) return {r: "not_found"};
+  const s = el.querySelector("select");
+  if (!s) return {r: "not_a_field"};
+  if (s.disabled) return {r: "disabled"};
+  const o = s.querySelector('option[value="%d"]');
+  if (!o) return {r: "not_found"};
+  const opening = !s.multiple && !s.matches(":open");
+  const t = opening ? s : o;
+  t.scrollIntoView({block: "nearest", inline: "nearest"});
+  const b = t.getBoundingClientRect();
+  if (b.width === 0 || b.height === 0) return {r: "hidden"};
+  const x = b.left + b.width / 2, y = b.top + b.height / 2;
+  const at = document.elementFromPoint(x, y);
+  if (!at || !(t === at || t.contains(at))) return {r: "covered"};
+  return {x, y, opening, multiple: s.multiple, mac: /^Mac/.test(navigator.platform)};
+})()"""
+
+# INPUT_OF is the node's own input element, for its parts.
+INPUT_OF = """document.querySelector('[data-fl-id="' + CSS.escape(%s) + '"] input')"""
+
+# The parts of a date or time field as Chrome draws them in its user-agent
+# shadow tree, by the pseudo it names each with.
+DATE_PART = "-webkit-datetime-edit-"
+DATE_PARTS = ("year", "month", "day", "hour", "minute", "ampm")
+
+
+def date_parts(cdp, node):
+    """The parts of the node's date field, in the order drawn, or None."""
+    oid = cdp.call("Runtime.evaluate", {"expression": INPUT_OF % json.dumps(node)}).get("result", {}).get("objectId")
+    if not oid:
+        return None
+    tree = cdp.call("DOM.describeNode", {"objectId": oid, "depth": -1, "pierce": True}).get("node", {})
+    parts, stack = [], [tree]
+    while stack:
+        n = stack.pop()
+        attrs = n.get("attributes") or []
+        for k, v in zip(attrs[::2], attrs[1::2]):
+            if k == "pseudo" and v.startswith(DATE_PART) and v.endswith("-field"):
+                part = v[len(DATE_PART):-len("-field")]
+                if part in DATE_PARTS:
+                    parts.append(part)
+        stack.extend(reversed((n.get("shadowRoots") or []) + (n.get("children") or [])))
+    return parts
+
+
+def type_chars(cdp, text):
+    for ch in text:
+        cdp.call("Input.dispatchKeyEvent", {"type": "keyDown", "key": ch, "text": ch})
+        cdp.call("Input.dispatchKeyEvent", {"type": "keyUp", "key": ch})
+
+
+def type_date(cdp, node, value):
+    """Types a date_input's value (YYYY-MM-DD, HH:MM or YYYY-MM-DDTHH:MM,
+    the core checked it) part by part, in the order the field draws them:
+    the browser's locale decides it, and a field takes no pasted text."""
+    parts = date_parts(cdp, node)
+    if not parts:
+        return "not_a_field"
+    date, _, clock = value.partition("T") if "-" in value else ("", "", value)
+    v = {}
+    if date:
+        v["year"], v["month"], v["day"] = date.split("-")
+    if clock:
+        h, v["minute"] = clock.split(":")
+        hour = int(h)
+        v["hour"] = "%02d" % ((hour % 12 or 12) if "ampm" in parts else hour)
+        v["ampm"] = "A" if hour < 12 else "P"
+    if any(p not in v for p in parts):
+        return "not_a_field"
+    # Each part from the first one: a click may have landed on any part,
+    # and whether a full part moves on by itself depends on its bounds (a
+    # year moves on after four digits only when its max has four).
+    for i, p in enumerate(parts):
+        for _ in parts:
+            press(cdp, "ArrowLeft")
+        for _ in range(i):
+            press(cdp, "ArrowRight")
+        type_chars(cdp, v[p])
+    return None
+
+
 def evaluate(cdp, expr):
     r = cdp.call("Runtime.evaluate", {"expression": expr, "returnByValue": True})
     return r.get("result", {}).get("value")
 
 
-def click(cdp, x, y):
-    for t in ("mouseMoved", "mousePressed", "mouseReleased"):
-        cdp.call("Input.dispatchMouseEvent", {"type": t, "x": x, "y": y, "button": "left", "buttons": 1 if t == "mousePressed" else 0, "clickCount": 1})
+def click(cdp, x, y, modifiers=0, move=True):
+    # move=False for an option of a list box: there a move after an earlier
+    # click extends the pick to a range, as a drag would.
+    for t in (("mouseMoved",) if move else ()) + ("mousePressed", "mouseReleased"):
+        cdp.call("Input.dispatchMouseEvent", {"type": t, "x": x, "y": y, "button": "left", "buttons": 1 if t == "mousePressed" else 0,
+                                              "clickCount": 1, "modifiers": modifiers})
 
 
 def press(cdp, name, commands=None, modifiers=0):
@@ -236,7 +328,9 @@ def act(cdp, a):
             return "invalid"
         press(cdp, a["key"])
         return None
-    if op not in ("tap", "type", "clear", "tap_option"):
+    if op == "pick_option":
+        return pick_option(cdp, str(a.get("node", "")), int(a.get("index", -1)))
+    if op not in ("tap", "type", "clear", "tap_option", "type_date"):
         return "invalid"
     opt = int(a.get("index", -1)) if op == "tap_option" else -1
     if op == "tap_option" and opt < 0:
@@ -247,6 +341,9 @@ def act(cdp, a):
     if "r" in found:
         return found["r"]
     click(cdp, found["x"], found["y"])
+    if op == "type_date":
+        focused = evaluate(cdp, "(() => { const e = document.activeElement; return !!e && e.tagName === 'INPUT' && !!e.closest('[data-fl-id]'); })()")
+        return type_date(cdp, str(a.get("node", "")), str(a.get("text", ""))) if focused else "not_a_field"
     if op in ("type", "clear"):
         focused = evaluate(cdp, "(() => { const e = document.activeElement; return !!e && (e.tagName === 'INPUT' || e.tagName === 'TEXTAREA' || e.isContentEditable); })()")
         if not focused:
@@ -257,6 +354,31 @@ def act(cdp, a):
             cdp.call("Input.dispatchKeyEvent", {"type": "keyUp", "key": "Backspace", "code": "Backspace", "windowsVirtualKeyCode": 8})
         else:
             cdp.call("Input.insertText", {"text": str(a.get("text", ""))[:2000]})
+    return None
+
+
+def pick_option(cdp, node, index):
+    """Picks the option of a dropdown, as a person would: opens a single
+    select's picker and clicks the option; on a multiple one (a list box)
+    clicks it with the platform's toggle key (Cmd on macOS, Ctrl
+    elsewhere), which adds it to the pick or takes it out."""
+    if index < 0:
+        return "not_found"
+    found = evaluate(cdp, PICK % (json.dumps(node), index))
+    if isinstance(found, dict) and found.get("opening"):
+        click(cdp, found["x"], found["y"])
+        cdp.pump(0.15)
+        found = evaluate(cdp, PICK % (json.dumps(node), index))
+        if isinstance(found, dict) and found.get("opening"):
+            return "hidden"  # the picker never opened in the page
+    if not isinstance(found, dict):
+        return "not_found"
+    if "r" in found:
+        return found["r"]
+    if found.get("multiple"):
+        click(cdp, found["x"], found["y"], 4 if found.get("mac") else 2, move=False)
+    else:
+        click(cdp, found["x"], found["y"])
     return None
 
 

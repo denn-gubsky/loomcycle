@@ -51,6 +51,12 @@ type Message struct {
 	// check refusing labels that are not the tree's is a second guard.
 	Label      string `json:"label,omitempty"`
 	ValueLabel string `json:"value_label,omitempty"`
+	// TZ is the page's IANA zone beside a date_input's value (RFC HM
+	// Amendment 5, D29): the value is the person's wall-clock time with no
+	// zone, and the zone says where that clock hangs. It is the page's to
+	// say, so it is display context only: the core checks its shape and
+	// never reads it as anything else, and it never becomes the value.
+	TZ string `json:"tz,omitempty"`
 }
 
 // CheckMessage checks a message the shell published on a surface channel
@@ -92,7 +98,7 @@ func checkEvent(t Tree, channel string, raw []byte) error {
 	}
 	switch m.Kind {
 	case KindError:
-		if channel != ChannelInput || m.Node != "" || m.Name != "" || len(m.Value) > 0 || m.Label != "" || m.ValueLabel != "" {
+		if channel != ChannelInput || m.Node != "" || m.Name != "" || len(m.Value) > 0 || m.Label != "" || m.ValueLabel != "" || m.TZ != "" {
 			return invalidf("error goes on input and carries only rev and message")
 		}
 		if m.Message == "" || utf8.RuneCountInString(m.Message) > MaxErrorMessage {
@@ -138,6 +144,14 @@ func checkEvent(t Tree, channel string, raw []byte) error {
 	spec, _ := specOf(n.Type)
 	if err := spec.value(n, m.Value); err != nil {
 		return err
+	}
+	if m.TZ != "" {
+		if spec.custom || !takesTimeZone(n) {
+			return invalidf("node %q: only a date_input's event, or a form's holding one, carries tz", n.ID)
+		}
+		if !ValidTimeZone(m.TZ) {
+			return invalidf("node %q: tz is an IANA zone name of at most %d characters", n.ID, MaxTimeZone)
+		}
 	}
 	// Labels are the core's to set; one that is there must be the tree's.
 	if m.Label != "" || m.ValueLabel != "" {
@@ -343,14 +357,15 @@ func EventChannel(t Tree, node, name string) (string, error) {
 // intake publishes it: placed on events or input by the node's wake,
 // checked against the tree (CheckMessage), and labelled from the tree
 // (EventLabels). A snapshot's actions (RFC IE §4.9) are checked by it too,
-// so what they return is what the intake would have published.
-func EventMessage(t Tree, node, name string, value json.RawMessage) (string, []byte, error) {
+// so what they return is what the intake would have published. tz is the
+// page's zone, sent beside a date_input's value ("" for none).
+func EventMessage(t Tree, node, name string, value json.RawMessage, tz string) (string, []byte, error) {
 	channel, err := EventChannel(t, node, name)
 	if err != nil {
 		return "", nil, err
 	}
 	rev := t.Rev
-	m := Message{Fluid: Version, Kind: KindEvent, Rev: &rev, Node: node, Name: name, Value: value}
+	m := Message{Fluid: Version, Kind: KindEvent, Rev: &rev, Node: node, Name: name, Value: value, TZ: tz}
 	body, err := json.Marshal(m)
 	if err != nil {
 		return "", nil, err

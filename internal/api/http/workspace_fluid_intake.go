@@ -771,13 +771,15 @@ func (re *fluidReaction) answer(body []byte) []byte {
 }
 
 // fluidEventMessage builds the message of an event the page posted,
-// {node, name, value?}, placed on events or input by the node's wake and
-// checked against the tree.
+// {node, name, value?, tz?}, placed on events or input by the node's wake
+// and checked against the tree. tz, the page's zone beside a date_input's
+// value, travels as the message's own field and never becomes the value.
 func fluidEventMessage(tree fluid.Tree, raw []byte) (string, []byte, error) {
 	var in struct {
 		Node  string          `json:"node"`
 		Name  string          `json:"name"`
 		Value json.RawMessage `json:"value,omitempty"`
+		TZ    string          `json:"tz,omitempty"`
 	}
 	if err := decodeFluidStrict(raw, &in); err != nil {
 		return "", nil, err
@@ -792,7 +794,7 @@ func fluidEventMessage(tree fluid.Tree, raw []byte) (string, []byte, error) {
 		// be published as the person's.
 		return "", nil, errFluidComponentEvent
 	}
-	return fluid.EventMessage(tree, in.Node, in.Name, in.Value)
+	return fluid.EventMessage(tree, in.Node, in.Name, in.Value, in.TZ)
 }
 
 // Refusals of an event posted on the other kind's path.

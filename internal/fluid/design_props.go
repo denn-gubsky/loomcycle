@@ -26,7 +26,7 @@ const MaxNodeSteps = 12
 var (
 	nodeVariants = []string{"primary", "secondary", "ghost", "danger"}
 	nodeSizes    = []string{"sm", "md", "lg"}
-	nodeSized    = typeSet("button", "choice", "choices", "text_input", "slider", "toggle", ThemeSwitchType, "text", "heading")
+	nodeSized    = typeSet("button", "choice", "choices", "text_input", "number_input", "date_input", "slider", "toggle", ThemeSwitchType, "text", "heading")
 	nodeSpaced   = typeSet("screen", "stack", "row", "grid", "card", "form")
 )
 
