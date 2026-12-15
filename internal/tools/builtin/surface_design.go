@@ -133,11 +133,12 @@ func (s *Surface) newDesign(ctx context.Context, raw json.RawMessage) (fluid.Des
 	if err != nil {
 		return fluid.DesignState{}, designRefusal(err), false
 	}
+	tenant := tools.RunIdentity(ctx).TenantID
+	fonts := s.fontLookup(ctx, tenant)
 	var d fluid.DesignState
 	if fluid.IsBuiltinDesign(sel.System) {
-		d, err = fluid.ResolveDesign(sel)
+		d, err = fluid.ResolveDesignWithFonts(sel, fonts)
 	} else {
-		tenant := tools.RunIdentity(ctx).TenantID
 		row, found, refusal := s.activeStoredDesign(ctx, tenant, sel.System)
 		if refusal != nil {
 			return fluid.DesignState{}, *refusal, false
@@ -145,12 +146,55 @@ func (s *Surface) newDesign(ctx context.Context, raw json.RawMessage) (fluid.Des
 		if !found {
 			return fluid.DesignState{}, s.unknownSystem(ctx, tenant, sel.System), false
 		}
-		d, err = fluid.ResolveStoredDesign(sel, row.Definition)
+		d, err = fluid.ResolveStoredDesignWithFonts(sel, row.Definition, fonts)
+	}
+	if fluid.IsFontLookupFault(err) {
+		return fluid.DesignState{}, workspaceRefusal("internal", err.Error()), false
 	}
 	if err != nil {
 		return fluid.DesignState{}, designRefusal(err), false
 	}
 	return d, tools.Result{}, true
+}
+
+// SurfaceFontStore reads the run tenant's fonts (RFC HM Amendment 5,
+// FontDef) for a design's font:<name>. The Surface tool's store provides it
+// in production; with a store that does not, every font:<name> is unknown.
+type SurfaceFontStore interface {
+	FontDefGetActive(ctx context.Context, tenantID, name string) (store.FontDefRow, error)
+}
+
+// fontLookup resolves a design's font:<name> to tenant's active FontDef of
+// that name (§A5.2). The tenant is the run's, fixed here: nothing of the
+// design names it, so another tenant's font never resolves. A retired
+// version is never active, so it is unknown too.
+func (s *Surface) fontLookup(ctx context.Context, tenant string) fluid.FontLookup {
+	fs, _ := s.Store.(SurfaceFontStore)
+	return func(name string) (fluid.TenantFont, bool, error) {
+		if fs == nil {
+			return fluid.TenantFont{}, false, nil
+		}
+		row, err := fs.FontDefGetActive(ctx, tenant, name)
+		if err != nil {
+			var nf *store.ErrNotFound
+			if errors.As(err, &nf) {
+				return fluid.TenantFont{}, false, nil
+			}
+			return fluid.TenantFont{}, false, err
+		}
+		if row.Retired || row.TenantID != tenant {
+			return fluid.TenantFont{}, false, nil
+		}
+		var body fontDefBody
+		if err := json.Unmarshal(row.Definition, &body); err != nil {
+			return fluid.TenantFont{}, false, fmt.Errorf("font %q's definition does not read: %w", name, err)
+		}
+		f := fluid.TenantFont{Name: row.Name, Version: row.Version}
+		for _, fc := range body.Faces {
+			f.Faces = append(f.Faces, fluid.TenantFontFace{Weight: fc.Weight, Style: fc.Style, UnicodeRange: fc.UnicodeRange, SHA256: fc.SHA256})
+		}
+		return f, true, nil
+	}
 }
 
 // readDesign is the exposure's design; nil when none is stored.

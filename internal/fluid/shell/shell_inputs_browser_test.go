@@ -247,6 +247,11 @@ func openInputsPage(t *testing.T, treeJS string) *inputsPage {
 func (p *inputsPage) click(what, sel string, modifiers int) {
 	p.t.Helper()
 	q := strconv.Quote(sel)
+	// While a view transition runs its overlay takes the click, and while
+	// an entrance animates the target moves under the pointer: on a slow
+	// runner either swallows the click, so wait for the page to be still.
+	waitFor(p.ctx, p.t, p.c, `!document.documentElement.dataset.flMotion && document.getAnimations().every(a =>
+		a.playState !== "running" || a.effect.getTiming().iterations === Infinity)`)
 	waitFor(p.ctx, p.t, p.c, `(() => { const e = document.querySelector(`+q+`); if (!e) return false;
 		e.scrollIntoView({block: "nearest"}); const r = e.getBoundingClientRect();
 		const at = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return !!at && (at === e || e.contains(at)); })()`)
@@ -364,7 +369,13 @@ func (p *inputsPage) expect(what string, want map[string]any) {
 			p.t.Errorf("%s: the core got %v, want %v", what, got, want)
 		}
 	case <-time.After(5 * time.Second):
-		p.t.Fatalf("%s: no event reached the core", what)
+		// What the page shows, so a miss on a CI runner can be read.
+		var page string
+		p.c.evalInto(p.ctx, p.t, `(() => { const a = document.activeElement;
+			return "motion=" + (document.documentElement.dataset.flMotion || "-") +
+			" focus=" + (a ? a.tagName + "/" + (a.dataset.flPart || (a.closest("[data-fl-id]") || {dataset: {}}).dataset.flId || "") : "-") +
+			" open-dialogs=" + [...document.querySelectorAll(".fl-dialog:not([hidden])")].map(d => d.dataset.flId).join(","); })()`, &page)
+		p.t.Fatalf("%s: no event reached the core (page: %s)", what, page)
 	}
 }
 

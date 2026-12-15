@@ -269,6 +269,7 @@ func (s *Surface) snapshotLocale(ctx context.Context, row store.WorkspaceRow, as
 
 // snapshotBundle is the page the worker draws (RFC IE §4.2): the shell's
 // files with the surface's state as data in its page, the bundled fonts,
+// the tenant faces its design pins (RFC HM Amendment 5 §A5.2, as fit),
 // the pictures the tree shows (read by the ./_fluid/files/ rules, as many
 // as fit), a map that has no tiles, and the intake's paths, which answer
 // 204 and do nothing.
@@ -322,6 +323,9 @@ func (s *Surface) snapshotBundle(ctx context.Context, row store.WorkspaceRow, cu
 	for _, f := range b.Files {
 		room -= int64(len(f.Body))
 	}
+	if design != nil {
+		room = s.bundleTenantFonts(ctx, row, design.Resolved, b, room)
+	}
 	for _, rel := range fluid.PictureFiles(cur) {
 		if !fluid.PicturePath(rel) || room <= 0 {
 			continue
@@ -350,6 +354,34 @@ func (s *Surface) snapshotBundle(ctx context.Context, row store.WorkspaceRow, cu
 		return nil, fmt.Errorf("the surface's page is over the %d MiB a snapshot may send", workspace.MaxSnapshotBundle>>20)
 	}
 	return out, nil
+}
+
+// snapshotFontStore reads a tenant's font face files for a snapshot's
+// bundle (RFC HM Amendment 5 §A5.2).
+type snapshotFontStore interface {
+	FontFileGet(ctx context.Context, tenantID, sha256 string) (store.FontFile, error)
+}
+
+// bundleTenantFonts adds the tenant faces the design pins to b, at the paths
+// the page loads them from, as many as fit in room, and returns the room
+// left. Before the pictures, since a face draws every line of text. The
+// files are read in the workspace's own tenant; a face that is not there or
+// does not fit is left out, and the page draws that text by its fallback,
+// as the live page would.
+func (s *Surface) bundleTenantFonts(ctx context.Context, row store.WorkspaceRow, d fluid.ResolvedDesign, b workspace.SnapshotBundle, room int64) int64 {
+	fs, ok := s.Store.(snapshotFontStore)
+	if !ok {
+		return room
+	}
+	for _, sha := range d.FontFiles() {
+		f, err := fs.FontFileGet(ctx, row.TenantID, sha)
+		if err != nil || int64(len(f.Data)) > room {
+			continue
+		}
+		room -= int64(len(f.Data))
+		b.Files[snapshotEntry+"_fluid/fonts/t/"+sha+".woff2"] = workspace.SnapshotFile{Headers: map[string]string{"Content-Type": "font/woff2", "X-Content-Type-Options": "nosniff"}, Body: f.Data}
+	}
+	return room
 }
 
 // snapshotNotices keeps of what the page reported only notices of a known

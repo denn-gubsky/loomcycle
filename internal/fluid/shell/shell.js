@@ -3603,6 +3603,40 @@
     return { colours: out, rejected };
   }
 
+  // Tenant fonts (RFC HM Amendment 5 §A5.2): the faces the design pins,
+  // loaded by hash from the surface's own path under font-src 'self'. Each
+  // is a FontFace with checked descriptors, never stylesheet text, and its
+  // family is the core's own name (fl-t-<name>-v<n>), which the design's
+  // font tokens list first. The set is replaced only when it changes, so a
+  // theme switch loads nothing again.
+  let tenantFaces = [];
+  let tenantFacesKey = "[]";
+  const FONT_SHA = /^[0-9a-f]{64}$/;
+  const FONT_FAMILY = /^fl-t-[a-z0-9-]{1,40}-v[0-9]{1,9}$/;
+  const FONT_RANGE = /^U\+[0-9A-Fa-f?]{1,6}(-[0-9A-Fa-f]{1,6})?( *, *U\+[0-9A-Fa-f?]{1,6}(-[0-9A-Fa-f]{1,6})?)*$/i;
+
+  function loadTenantFonts(list) {
+    const faces = (Array.isArray(list) ? list : []).filter((f) => f && typeof f === "object" &&
+      FONT_FAMILY.test(f.family) && FONT_SHA.test(f.sha256) && Number.isInteger(f.weight) && f.weight >= 100 && f.weight <= 900 &&
+      (f.style === "normal" || f.style === "italic") &&
+      (!f.unicode_range || (typeof f.unicode_range === "string" && f.unicode_range.length <= 1024 && FONT_RANGE.test(f.unicode_range))));
+    const key = JSON.stringify(faces.map((f) => [f.family, f.weight, f.style, f.unicode_range || "", f.sha256]));
+    if (key === tenantFacesKey) return;
+    tenantFacesKey = key;
+    if (document.fonts) for (const ff of tenantFaces) document.fonts.delete(ff);
+    tenantFaces = [];
+    if (typeof FontFace !== "function" || !document.fonts) return;
+    for (const f of faces) {
+      const desc = { weight: String(f.weight), style: f.style, display: "swap" };
+      if (f.unicode_range) desc.unicodeRange = f.unicode_range;
+      try {
+        const ff = new FontFace(f.family, 'url("./_fluid/fonts/t/' + f.sha256 + '.woff2") format("woff2")', desc);
+        document.fonts.add(ff);
+        tenantFaces.push(ff);
+      } catch (_) { /* a face the browser refuses: that text draws by its fallback */ }
+    }
+  }
+
   function applyDesign() {
     const docEl = document.documentElement;
     const style = docEl.style;
@@ -3614,9 +3648,11 @@
       delete docEl.dataset.flDesign;
       drawnTheme = "";
       blendRejected = [];
+      loadTenantFonts(null);
       return;
     }
     const r = design.resolved;
+    loadTenantFonts(r.fonts);
     const theme = pickTheme(r);
     const t = (r.themes || {})[theme];
     if (!t || typeof t !== "object") return;
