@@ -629,3 +629,32 @@ func TestClassify_AnOperationalDocumentIsSkippedWithAReason(t *testing.T) {
 		t.Errorf("a normal document beside them was not classified: %+v", a)
 	}
 }
+
+// TestClassify_ATaxonomyDraftIsSkippedWithAReason: a clustering draft under
+// /taxonomies/.drafts is a working copy of a taxonomy the operator has not
+// adopted (RFC HU D3). Classifying it would place a draft under the very
+// concepts it may replace, so classify reports it skipped and writes nothing,
+// without asking the model, while a document beside it is still classified.
+func TestClassify_ATaxonomyDraftIsSkippedWithAReason(t *testing.T) {
+	f := newClassifyFixture(t, memrank.OntologyConfirmedStatus, false)
+	stub := &stubClassifier{verdict: memrank.ClassifyVerdict{Method: memrank.ClassifyMethodChat, Class: "Order", Concepts: []string{"Risk Management"}}}
+	f.d.Classifier = stub
+	docID, rootID := f.doc("tenant", "Закон України № 9-I", "/taxonomies/.drafts/purpose-1", "",
+		[2]string{"Стаття 1", "управління ризиками"})
+	before := f.root("tenant", rootID)
+	a := f.classify(f.ctx, "tenant", docID, nil)
+	if a.Result != "skipped" || a.Reason == "" || a.Class != "" || a.Live || len(a.Statements) != 0 || len(a.Concepts) != 0 {
+		t.Errorf("answer = %+v", a)
+	}
+	after := f.root("tenant", rootID)
+	if after["revision"] != before["revision"] || pendingOf(t, after).By != "" {
+		t.Errorf("the root was written: before %v after %v", before, after)
+	}
+	if len(stub.asked) != 0 {
+		t.Fatalf("the model was asked about a draft: %+v", stub.asked)
+	}
+	normal, _ := f.doc("tenant", "Закон України № 10-I", "/kb/n/10", "", [2]string{"Стаття 1", "управління ризиками"})
+	if a := f.classify(f.ctx, "tenant", normal, nil); a.Result != "classified" || !a.Live || a.Class != "Law" {
+		t.Errorf("a normal document beside it was not classified: %+v", a)
+	}
+}

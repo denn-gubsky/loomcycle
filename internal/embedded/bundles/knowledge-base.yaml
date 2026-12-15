@@ -4991,7 +4991,7 @@ agents:
         // estimate (its length, rounded up).
         system_prompt_chars: 2400,
         // Parts of a Path tree that hold entities and memory, not documents to annotate.
-        skip_path_prefixes: ["/facts/", "/memory/"]
+        skip_path_prefixes: ["/facts/", "/memory/", "/taxonomies/.drafts/"]
       };
 
       var DEFAULTS = {
