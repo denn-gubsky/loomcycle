@@ -17,6 +17,11 @@ import (
 // too, but it runs in the person's browser and can be driven by hand.
 const SurfaceErrorsPerMinute = 5
 
+// MemberErrorsPerMinute bounds the render errors one member's page of a
+// shared surface reports each minute (RFC IH), on each replica: smaller
+// than the surface's, so one member cannot spend the members' share.
+const MemberErrorsPerMinute = 2
+
 // SurfaceError is the record of a surface's last render error, kept on
 // wsspec.SurfaceErrorChannel. Exposure names the surface's exposure, so a
 // later surface of the same workspace never reports an earlier one's.
@@ -50,8 +55,8 @@ func (h *Handler) PublishSurfaceError(ctx context.Context, row store.WorkspaceRo
 	if a, refused := h.personGate(person, row, false); refused {
 		return a
 	}
-	if ok, wait := h.Rate.Allow("surface-error/"+exposure, SurfaceErrorsPerMinute); !ok {
-		return throttled(wait, "a surface's pages report at most 5 render errors a minute")
+	if a, refused := h.errorBuckets(person, exposure); refused {
+		return a
 	}
 	a := h.publishForSurface(ctx, row, channel, body, wsspec.PublisherRuntime, SurfacePerson{}, nil)
 	if a.Status != http.StatusAccepted {
@@ -73,6 +78,27 @@ func (h *Handler) PublishSurfaceError(ctx context.Context, row store.WorkspaceRo
 		slog.WarnContext(ctx, "fluid surface: a render error was published but not recorded", "workspace_id", row.ID, "exposure_id", exposure, "err", err)
 	}
 	return a
+}
+
+// errorBuckets counts one render error against the buckets of whoever's
+// page reported it: the owner's (an owner-only surface's, as before) apart
+// from the members', and a member's against both a bucket of their own and
+// the one the members share, so no member spends the owner's reports and
+// no one member spends all the others'.
+func (h *Handler) errorBuckets(person SurfacePerson, exposure string) (Answer, bool) {
+	if person.Role == "" || person.Role == store.WorkspaceRoleOwner {
+		if ok, wait := h.Rate.Allow("surface-error/"+exposure, SurfaceErrorsPerMinute); !ok {
+			return throttled(wait, "a surface's pages report at most 5 render errors a minute"), true
+		}
+		return Answer{}, false
+	}
+	if ok, wait := h.Rate.Allow("surface-error/"+exposure+"/member/"+person.Subject, MemberErrorsPerMinute); !ok {
+		return throttled(wait, "a member's page reports at most 2 render errors a minute"), true
+	}
+	if ok, wait := h.Rate.Allow("surface-error/"+exposure+"/members", SurfaceErrorsPerMinute); !ok {
+		return throttled(wait, "a surface's members' pages report at most 5 render errors a minute"), true
+	}
+	return Answer{}, false
 }
 
 // SurfaceErrorRecordChannel is the channel person's render errors of

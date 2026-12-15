@@ -71,6 +71,44 @@ func TestPublishMemberState_HeldToTheChannelsRatePerMember(t *testing.T) {
 	}
 }
 
+// Each member's render errors spend a bucket of their own, smaller than the
+// surface's, within one the members share; the owner's is apart, so no
+// member can spend the owner's reports.
+func TestPublishSurfaceError_EachMemberHasABucketOfTheirOwn(t *testing.T) {
+	h, _, row := surfaceHarness(t, `{"rev":1,"root":{"id":"s","type":"screen"}}`)
+	notice := []byte(`{"fluid":1,"kind":"error","rev":1,"message":"the page could not draw revision 1"}`)
+	member := func(s string) SurfacePerson {
+		return SurfacePerson{Subject: s, Role: store.WorkspaceRoleParticipant, EventsPerMinute: 100, WakesPerMinute: 100}
+	}
+	ctx := context.Background()
+	for i := 0; i < MemberErrorsPerMinute; i++ {
+		if a := h.PublishSurfaceError(ctx, row, "ex1", "input", notice, i+1, "boom", member("bob")); a.Status != http.StatusAccepted {
+			t.Fatalf("bob's error %d: %d %s", i, a.Status, a.Body)
+		}
+	}
+	if a := h.PublishSurfaceError(ctx, row, "ex1", "input", notice, 9, "boom", member("bob")); a.Status != http.StatusTooManyRequests {
+		t.Fatalf("bob past his own bucket: %d; want 429", a.Status)
+	}
+	// The members' shared bucket: carol, dave and erin spend the rest.
+	n := MemberErrorsPerMinute
+	for _, s := range []string{"carol", "dave", "erin", "fay"} {
+		for j := 0; j < MemberErrorsPerMinute && n < SurfaceErrorsPerMinute; j++ {
+			if a := h.PublishSurfaceError(ctx, row, "ex1", "input", notice, 10+n, "boom", member(s)); a.Status != http.StatusAccepted {
+				t.Fatalf("%s's error: %d %s", s, a.Status, a.Body)
+			}
+			n++
+		}
+	}
+	if a := h.PublishSurfaceError(ctx, row, "ex1", "input", notice, 99, "boom", member("gus")); a.Status != http.StatusTooManyRequests {
+		t.Fatalf("a member past the members' bucket: %d; want 429", a.Status)
+	}
+	for _, owner := range []SurfacePerson{{Subject: "alice"}, {Subject: "alice", Role: store.WorkspaceRoleOwner, EventsPerMinute: 100, WakesPerMinute: 100}} {
+		if a := h.PublishSurfaceError(ctx, row, "ex1", "input", notice, 100, "boom", owner); a.Status != http.StatusAccepted {
+			t.Fatalf("the owner (role %q) after the members spent theirs: %d %s", owner.Role, a.Status, a.Body)
+		}
+	}
+}
+
 // A render error a member's page reports is held to that member's own
 // bound before the surface's, published as the runtime's, and records who
 // reported it.

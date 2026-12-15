@@ -629,8 +629,9 @@ func (s *Server) fluidErrorPost(w http.ResponseWriter, r *http.Request, e store.
 		return
 	}
 	ctx := r.Context()
-	if last, ok := s.fluidLastError(ctx, row, e.ID, person); ok && last.Rev == *in.Rev {
-		// This revision's error is already reported: once is enough.
+	if last, ok := s.fluidLastError(ctx, row, e.ID, person); ok && last.Rev >= *in.Rev {
+		// This revision's error is already reported, or a later one is:
+		// once is enough, and an older revision is not cycled again.
 		fluidAnswer(w, http.StatusOK, map[string]any{"reported": "already"})
 		return
 	}

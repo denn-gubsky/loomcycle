@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/lifecycle"
 )
@@ -251,6 +252,12 @@ func (s *Server) handleExposureMembersDelete(w http.ResponseWriter, r *http.Requ
 		// takes the scope a run is steered with, as adding does.
 		if !auth.HasScope(p.Scopes, auth.ScopeRunsCreate) {
 			writeJSONError(w, http.StatusForbidden, "insufficient_scope", "removing a surface's members needs the runs:create scope")
+			return
+		}
+		// And the access-control question the PUT route asks, steer run:*,
+		// in the caller's own tenant: a deny refuses the removal too.
+		if res := authz.EvaluateSurface(ctx, p.Effective, authz.Surface{Action: "steer", Type: "run", Name: authz.AnyInstance}, true); !res.Allowed || res.Unavailable {
+			writeJSONError(w, http.StatusForbidden, "acl_denied", "an access rule does not let you steer runs, which removing a surface's members needs")
 			return
 		}
 		var keys []store.WorkspaceExposureMemberKey

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/fluid"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -124,7 +125,8 @@ func (f *sharedFixture) call(p *auth.Principal, method, path, body string, h fun
 		r.Header.Set(k, v)
 	}
 	r.SetPathValue("id", sharedID)
-	r = r.WithContext(auth.WithPrincipal(r.Context(), *p))
+	// The middleware stamps the rollout mode on every request.
+	r = r.WithContext(authz.WithMode(auth.WithPrincipal(r.Context(), *p), authz.ModeCompat))
 	w := httptest.NewRecorder()
 	h(w, r)
 	return w
@@ -179,6 +181,10 @@ func TestFluidIntake_MemberErrorKeptApartFromOwners(t *testing.T) {
 	if w := f.postAs(bob, sharedBase+fluidErrorPath, "application/json", report); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"already"`) {
 		t.Fatalf("bob's second report of rev 3: %d %s; want already", w.Code, w.Body)
 	}
+	// An older revision is no new report: it cannot be cycled.
+	if w := f.postAs(bob, sharedBase+fluidErrorPath, "application/json", `{"rev":2,"message":"boom"}`); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"already"`) {
+		t.Fatalf("bob's report of an older revision: %d %s; want already", w.Code, w.Body)
+	}
 	if w := f.postAs(alice, sharedBase+fluidErrorPath, "application/json", report); w.Code != http.StatusAccepted {
 		t.Fatalf("the owner's report of the same revision: %d %s; want it published", w.Code, w.Body)
 	}
@@ -205,6 +211,32 @@ func TestExposureMembers_ChangesNeedARunsCreateToken(t *testing.T) {
 	}
 	if w := f.call(carol, http.MethodDelete, "/", ``, f.srv.handleExposureMembersDelete, nil); w.Code != http.StatusOK {
 		t.Fatalf("carol leaves with a read token: %d %s", w.Code, w.Body)
+	}
+}
+
+// An owner's removal asks the access-control question the PUT route asks,
+// steer run:*: a deny refuses it, whatever the token's scopes.
+func TestExposureMembers_RemovalAsksTheSteerRule(t *testing.T) {
+	f := newSharedFixture(t, intakeTree, lifecycle.SharingLimits{})
+	deny := authz.Rule{Effect: authz.Deny, Actions: []string{"steer"}, Resources: []string{"run:*"}}
+	denied := &auth.Principal{TenantID: "acme", Subject: "alice", Scopes: []string{"runs:read", "runs:create"},
+		Effective: memberBaselineSet(t, "acme", "alice", deny)}
+	w := f.call(denied, http.MethodDelete, "/", `{"all":true}`, func(w http.ResponseWriter, r *http.Request) {
+		f.srv.handleExposureMembersDelete(w, r.WithContext(authz.WithMode(r.Context(), authz.ModeEnforce)))
+	}, nil)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("the owner's removal under a steer deny: %d %s; want 403", w.Code, w.Body)
+	}
+	if _, err := roleAt(t, f, "bob"); err != nil {
+		t.Fatal("a denied removal removed bob")
+	}
+	allowed := &auth.Principal{TenantID: "acme", Subject: "alice", Scopes: []string{"runs:read", "runs:create"},
+		Effective: memberBaselineSet(t, "acme", "alice")}
+	w = f.call(allowed, http.MethodDelete, "/", `{"members":[{"kind":"user","id":"bob"}]}`, func(w http.ResponseWriter, r *http.Request) {
+		f.srv.handleExposureMembersDelete(w, r.WithContext(authz.WithMode(r.Context(), authz.ModeEnforce)))
+	}, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("the owner's removal under the member baseline: %d %s", w.Code, w.Body)
 	}
 }
 
