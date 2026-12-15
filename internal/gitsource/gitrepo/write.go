@@ -29,8 +29,12 @@ type CommitOptions struct {
 	Message           string // required, non-empty after trimming
 	Author, Committer Signature
 	All               bool // stage modified and deleted tracked files first
-	AllowEmpty        bool
-	Amend             bool
+	// Untracked, with All, also stages new files, as git add -A does; what
+	// a .gitignore (at any depth) or .git/info/exclude ignores stays out.
+	// Without All it is refused.
+	Untracked  bool
+	AllowEmpty bool
+	Amend      bool
 	// Signer signs the commit; nil leaves it unsigned. It is handed the
 	// commit's encoding without a signature and returns the signature
 	// stored in its gpgsig header.
@@ -547,6 +551,9 @@ func (r *Repo) Commit(o CommitOptions) (string, error) {
 	if strings.TrimSpace(o.Message) == "" {
 		return "", fmt.Errorf("%w: a commit message is required", ErrInvalidArgument)
 	}
+	if o.Untracked && !o.All {
+		return "", fmt.Errorf("%w: untracked stages new files on top of all; pass all too", ErrInvalidArgument)
+	}
 	author, err := signature(o.Author, "author")
 	if err != nil {
 		return "", err
@@ -581,6 +588,11 @@ func (r *Repo) Commit(o CommitOptions) (string, error) {
 			}
 			if _, err := w.Add(p); err != nil {
 				return "", fmt.Errorf("stage %s: %w", p, err)
+			}
+		}
+		if o.Untracked {
+			if err := r.stageUntracked(w); err != nil {
+				return "", err
 			}
 		}
 	}

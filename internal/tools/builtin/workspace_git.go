@@ -356,9 +356,12 @@ func (w *Workspace) gitLocal(ctx context.Context, row store.WorkspaceRow, in wor
 	case "git_log":
 		a.Rev, a.Max = in.Rev, gitLogMax(in.Max)
 	case "git_commit":
+		if in.Untracked && !in.All {
+			return workspaceRefusal("invalid_argument", "untracked stages new files on top of all; pass all too")
+		}
 		var author, committer gitrepo.Signature
 		author, committer, person = w.GitAuthor.identity(ctx, w.GitAuthorName, w.GitAuthorEmail)
-		a.Message, a.Paths, a.All = withRunTrailer(in.Message, tools.RunID(ctx)), in.Paths, in.All
+		a.Message, a.Paths, a.All, a.Untracked = withRunTrailer(in.Message, tools.RunID(ctx)), in.Paths, in.All, in.Untracked
 		a.AuthorName, a.AuthorEmail, a.When = author.Name, author.Email, author.When.Unix()
 		if person {
 			// An older worker drops the committer and would write the
@@ -366,6 +369,11 @@ func (w *Workspace) gitLocal(ctx context.Context, row store.WorkspaceRow, in wor
 			a.Message = withAgentTrailer(a.Message, commitAgent(ctx))
 			a.CommitterName, a.CommitterEmail = committer.Name, committer.Email
 			req.MinProtocol = workspace.CommitterProtocolVersion
+		}
+		if a.Untracked {
+			// An older worker drops the flag and commits without the new
+			// files: the dispatcher refuses it before sending.
+			req.MinProtocol = max(req.MinProtocol, workspace.UntrackedProtocolVersion)
 		}
 	case "git_branch":
 		a.Create, a.From = in.Create, in.From
@@ -386,6 +394,10 @@ func (w *Workspace) gitLocal(ctx context.Context, row store.WorkspaceRow, in wor
 	res, err := w.Manager.Do(ctx, row, req)
 	if err != nil {
 		var oe *dispatch.OpError
+		if errors.As(err, &oe) && oe.Class == workspace.ClassProtocolTooOld && a.Untracked {
+			return workspaceRefusal(oe.Class, fmt.Sprintf("untracked stages new files, and the worker holding %q is too old to stage them (%s); "+
+				"nothing was committed: upgrade the worker to this release, or stage the new files with paths", row.Name, oe.Detail))
+		}
 		if person && errors.As(err, &oe) && oe.Class == workspace.ClassProtocolTooOld {
 			return workspaceRefusal(oe.Class, fmt.Sprintf("git.author mode user records the person as author and the operator as committer, "+
 				"and the worker holding %q is too old to keep them apart (%s); nothing was committed: upgrade the worker to this release", row.Name, oe.Detail))

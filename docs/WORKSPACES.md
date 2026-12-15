@@ -805,7 +805,7 @@ A git workspace is a repository checked out on its own branch (RFC GW P11). `Wor
 | `git_status` | `read` | the branch and the changed files |
 | `git_diff {path?, staged?, rev?}` | `read` | a patch, cut at 1 MiB |
 | `git_log {rev?, max?}` | `read` | commits, 50 by default, at most 200 |
-| `git_commit {message, paths?, all?}` | `write` | a commit by the operator's author (`LOOMCYCLE_GIT_AUTHOR_NAME`/`_EMAIL`) or the agent's name, with a `Loomcycle-Run:` line. Under `git.author.mode: user`, by the person the run acts for, committed by that identity, with a `Loomcycle-Agent:` line; refused `worker_protocol_too_old` on a worker before protocol 5 |
+| `git_commit {message, paths?, all?, untracked?}` | `write` | a commit by the operator's author (`LOOMCYCLE_GIT_AUTHOR_NAME`/`_EMAIL`) or the agent's name, with a `Loomcycle-Run:` line. `all` stages modified and deleted tracked files, as `git commit -a`; `untracked: true` (only with `all`, else `invalid_argument`) also stages new files, as `git add -A`, leaving out what a `.gitignore` at any depth or `.git/info/exclude` ignores; a symlink is committed as a link, and the repository's file and byte limits bound the new files; refused `worker_protocol_too_old` on a worker before protocol 6. Under `git.author.mode: user`, by the person the run acts for, committed by that identity, with a `Loomcycle-Agent:` line; refused `worker_protocol_too_old` on a worker before protocol 5 |
 | `git_branch {create?, from?}` | `read`; `write` to create | local branches |
 | `git_checkout {branch \| rev}` | `write` | switch branch, or a commit detached |
 | `git_fetch` | `write`, `git_remote` fetch | the forge's branches as `origin/*` |

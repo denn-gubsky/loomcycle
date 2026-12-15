@@ -79,7 +79,7 @@ func (w *Workspace) Description() string {
 		"view (`path`) shows you a PNG, JPEG, GIF or WebP from the workspace as a picture, e.g. a chart you drew. " +
 		"start (`command`, optional `cwd`, `port`) runs a command that keeps running after the call, a server, and returns its id; stop (`server`) ends it; logs (`server`) reads its latest output, or without server lists the servers; request (`port`, `method`, `path`, optional `headers`, `body`) sends one HTTP request to a port a running server of the workspace declared and returns its status, headers and body (cut at 1 MiB); screenshot (`port`, optional `path`, `width`, `height`) loads that port's page (default /) in a headless browser in the workspace and shows you the picture, on a worker whose sessions carry the browser; expose (`port`, optional `title`, `kind` page|panel, `idle_timeout_s`) publishes that port to your user as a page in their chat and returns its base_path, unexpose (`port`) withdraws it; await (optional `timeout_s`) returns the next update your application posted to the address its servers find in LOOMCYCLE_UPDATE_URL (what the person did in the page), or timed_out. " +
 		"With your workspace.link grant, open's `channels` declares the workspace's channels, the messaging between you and its programs (name to {from: app|agent, wake?, listen?, bounds, schema?}); channels (`name`, `channels`) replaces that declaration, dropping the channels it no longer names with their messages; status shows it. " +
-		"git_status, git_diff (optional `path`, `staged`, `rev`), git_log (optional `rev`, `max`) read a git workspace's repository; git_commit (`message`, optional `paths`, `all`), git_branch (optional `create`, `from`; without create lists them) and git_checkout (`branch`, or `rev` detached) change it; or use git in exec. " +
+		"git_status, git_diff (optional `path`, `staged`, `rev`), git_log (optional `rev`, `max`) read a git workspace's repository; git_commit (`message`, optional `paths`, `all`, `untracked` with all for new files), git_branch (optional `create`, `from`; without create lists them) and git_checkout (`branch`, or `rev` detached) change it; or use git in exec. " +
 		"git_fetch (`name`) brings a git workspace's forge branches in as origin/*; git_pull also fast-forwards the current branch to its origin/ twin (when it has diverged, merge or rebase with exec); git_push (optional `force`) pushes your own branch, and only it, to the forge (needs your git_remote push). " +
 		"share (`name`, `with`: another run of your user by its agent id, `access`: read or read_write, optional `connect`: also its exposed pages) and unshare (`name`, `with`). " +
 		"checkpoint (`name`, optional `label`) records the workspace's files and answers an id; checkpoints lists them; restore (`name`, `checkpoint`) puts the files back and stops its interpreters and commands; delete_checkpoint frees one; fork (`name`, `as`, optional `checkpoint`) opens a second workspace of yours as a copy. Checkpoints count against the workspace's disk quota. " +
@@ -145,6 +145,7 @@ func (w *Workspace) InputSchema() json.RawMessage {
 			"message":          {"type": "string", "description": "git_commit: the commit message. A line naming your run is added."},
 			"paths":            {"type": "array", "items": {"type": "string"}, "description": "git_commit: files to stage before committing, relative to the workspace."},
 			"all":              {"type": "boolean", "description": "git_commit: stage every modified and deleted tracked file first."},
+			"untracked":        {"type": "boolean", "description": "git_commit, with all: also stage new files, leaving out what .gitignore or .git/info/exclude ignores."},
 			"create":           {"type": "string", "description": "git_branch: a branch to create (needs write); omit to list them."},
 			"from":             {"type": "string", "description": "git_branch with create: where the new branch starts (default HEAD)."},
 			"offset":           {"type": "integer", "minimum": 1, "description": "read: first line, from 1. Turns on line mode."},
@@ -218,7 +219,7 @@ var workspaceOpArgs = map[string][]string{
 	"git_status":   {"name"},
 	"git_diff":     {"name", "path", "staged", "rev"},
 	"git_log":      {"name", "rev", "max"},
-	"git_commit":   {"name", "message", "paths", "all"},
+	"git_commit":   {"name", "message", "paths", "all", "untracked"},
 	"git_branch":   {"name", "create", "from"},
 	"git_checkout": {"name", "branch", "rev"},
 	// RFC HH §3: the toolchains a workspace the run opens may ask for.
@@ -360,6 +361,7 @@ type workspaceInput struct {
 	Message    string            `json:"message"`
 	Paths      []string          `json:"paths"`
 	All        bool              `json:"all"`
+	Untracked  bool              `json:"untracked"`
 	Create     string            `json:"create"`
 	From       string            `json:"from"`
 	AllUsers   bool              `json:"all_users"`

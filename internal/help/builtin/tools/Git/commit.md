@@ -30,7 +30,10 @@ of the run.
 - `volume`, `repo` — which repository (defaults: your default volume, its root).
 - `message` (required) — the commit message.
 - `all` — stage changes to files already tracked (edits and deletions) first.
-  New files still need `add`.
+  New files still need `add`, or `untracked`.
+- `untracked` — with `all`, also stage every new file, as `git add -A` does,
+  leaving out what a `.gitignore` (at any depth) or `.git/info/exclude`
+  ignores. A symlink is committed as a link, never as what it points at.
 - `amend` — replace the last commit with one holding what is staged now and
   this `message`. With nothing staged it only rewords the message.
 - `allow_empty` — make the commit even though nothing is staged.
@@ -49,7 +52,10 @@ verify the commit.
 
 - `nothing_to_commit` — nothing is staged. Stage with `add`, or pass `all`.
 - `invalid_argument` — `message` is empty, `amend` in a repository with no
-  commit yet, or `sign_key_scope` without `sign_key`.
+  commit yet, `untracked` without `all`, or `sign_key_scope` without
+  `sign_key`.
+- `source_too_large` — `untracked` found more new files, or more bytes of
+  them, than the repository's limits allow; nothing was staged.
 - `sign_key_refused` — the key is not one your crypto_scopes reach, is not an
   `ed25519` key the runtime holds, or the run's Crypto budget is spent; the
   detail says which.
