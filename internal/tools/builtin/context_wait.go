@@ -86,9 +86,11 @@ func blockForWait(ctx context.Context, d time.Duration) (string, error) {
 	if gate := tools.PauseGateFromContext(ctx); gate != nil {
 		paused = gate.PauseCh()
 	}
-	if sig := tools.SteerSignalFromContext(ctx); sig != nil {
+	sig := tools.SteerSignalFromContext(ctx)
+	if sig != nil {
 		var waiting bool
 		if arrived, waiting = sig.InputWatch(); waiting {
+			sig.NoteWaitEnded()
 			return waitEndedBySteer, nil
 		}
 	}
@@ -100,6 +102,7 @@ func blockForWait(ctx context.Context, d time.Duration) (string, error) {
 	case <-paused:
 		return waitEndedByPause, nil
 	case <-arrived:
+		sig.NoteWaitEnded()
 		return waitEndedBySteer, nil
 	case <-ctx.Done():
 		return "", ctx.Err()

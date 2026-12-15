@@ -1228,6 +1228,12 @@ type SteerSignal interface {
 	// InputWatch returns a channel closed when input next arrives (nil: never)
 	// and whether input is already waiting.
 	InputWatch() (arrived <-chan struct{}, waiting bool)
+	// NoteWaitEnded is called by a tool that stopped waiting for that input.
+	// TakeWaitEnded reports whether one did since it was last asked: the
+	// stateful loop holds an interactive run's input for its park, and must
+	// hand it over at once when a wait was ended for it.
+	NoteWaitEnded()
+	TakeWaitEnded() bool
 }
 
 type ctxKeySteerSignal struct{}

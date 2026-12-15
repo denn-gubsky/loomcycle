@@ -119,7 +119,7 @@ func runStateful(ctx context.Context, opts RunOptions, system []providers.Conten
 //  8. endTurn — done (or no action) ends the turn: park, answer a late
 //     message, or end the run.
 //  9. action — otherwise the named action runs and its output is the next
-//     observation.
+//     observation. A message that ended a wait joins the task here.
 //
 // There is no per-turn cancel (the append loop's armTurn): turn cancel is a
 // feature this mode does not have yet (see stateful.go's header).
@@ -325,17 +325,38 @@ func (r *statefulLoop) takeSteer(ctx context.Context) {
 	// loop read it only while parked, so a message sent to an autonomous
 	// stateful run was acknowledged and never seen. An interactive run is
 	// left alone: its message waits for the park, which hands it over as
-	// the operator's turn.
+	// the operator's turn — unless it ended a wait (takeWaitSteer).
 	if r.opts.SteerQueue != nil && !r.opts.interactiveAtBoundary(ctx) {
-		for _, text := range takeStatefulSteer(&r.opts, true, r.emit) {
-			first := r.obs == r.task // nothing has run yet: the observation IS the task
-			if r.task != "" {
-				r.task += "\n\n"
-			}
-			r.task += statefulTaskAddendum + text
-			if first {
-				r.obs = r.task
-			}
+		r.steerIntoTask(true)
+	}
+}
+
+// takeWaitSteer hands over the message that just ended this run's Context
+// op=wait (RFC II), interactive or not. Held for an interactive run's park it
+// would stay queued: the model would be told of a message it is not shown, and
+// every further wait in the turn would end at once on it, a model call each.
+//
+// Straight after the action rather than at the next step's takeSteer, so it is
+// recorded beside the wait's result: a pause at that step's gates then finds
+// it in the transcript, and a resume reads it from there.
+func (r *statefulLoop) takeWaitSteer(ctx context.Context, canAnswer bool) {
+	sig := tools.SteerSignalFromContext(ctx)
+	if sig != nil && sig.TakeWaitEnded() && r.opts.SteerQueue != nil {
+		r.steerIntoTask(canAnswer)
+	}
+}
+
+// steerIntoTask takes the queued messages and adds them to the task.
+// canAnswer false (no step left) names them as unanswered instead.
+func (r *statefulLoop) steerIntoTask(canAnswer bool) {
+	for _, text := range takeStatefulSteer(&r.opts, canAnswer, r.emit) {
+		first := r.obs == r.task // nothing has run yet: the observation IS the task
+		if r.task != "" {
+			r.task += "\n\n"
+		}
+		r.task += statefulTaskAddendum + text
+		if first {
+			r.obs = r.task
 		}
 	}
 }
@@ -951,5 +972,6 @@ func (r *statefulLoop) dispatchAction(ctx context.Context, iter int, tid string,
 	if err := repeatedFailureStop(&r.opts, r.emit); err != nil {
 		return exitReturn(RunResult{StopReason: StopReasonRepeatedFailedCall, Iterations: iter + 1, Usage: r.total, State: r.sigma}, err)
 	}
+	r.takeWaitSteer(ctx, iter+1 < r.maxIter)
 	return loopExit{ctl: loopNext}
 }

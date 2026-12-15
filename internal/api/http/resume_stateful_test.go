@@ -101,6 +101,21 @@ func TestStatefulSeed_PausedAfterAnOperatorTurnResumesOnTheMessage(t *testing.T)
 	}
 }
 
+// A message the run took between an action's result and its next step (one that
+// ended a Context op=wait) is pending too: both are what the step would see.
+func TestStatefulSeed_AMessageTakenAfterAnActionIsKeptWithItsResult(t *testing.T) {
+	events := []store.Event{
+		userInputEv(t, "watch the build"),
+		markerEv(t, map[string]any{"n": 1}, "Context"),
+		callEv(t, "es-1", "Context"),
+		resultEv(t, "es-1", "Context", `{"ended_by":"steer"}`, false),
+		userInputEv(t, "hurry up"),
+	}
+	if seed := statefulSeedFromEvents(events, nil, true); seed.Observation != "{\"ended_by\":\"steer\"}\n\noperator: hurry up" {
+		t.Errorf("observation = %q, want the result and then the message", seed.Observation)
+	}
+}
+
 // Paused while waiting for the operator: nothing is pending, so an interactive
 // run parks — and nothing about the conversation is fed back.
 func TestStatefulSeed_AnIdleInteractiveRunParks(t *testing.T) {

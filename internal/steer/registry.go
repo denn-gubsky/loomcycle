@@ -412,10 +412,26 @@ func (r *Registry) IsParked(runID string) bool {
 // the run (Context op=wait, RFC II): it reports input the loop has not taken
 // yet and never takes it, so the loop still delivers it at its next iteration
 // boundary as usual.
+//
+// One Signal belongs to one run: it also carries whether a wait of that run
+// ended on input, which the stateful loop asks (TakeWaitEnded).
 type Signal struct {
-	r     *Registry
-	runID string
+	r         *Registry
+	runID     string
+	waitEnded atomic.Bool
 }
+
+// NoteWaitEnded records that a tool call of the run stopped waiting because of
+// input in its queue.
+func (s *Signal) NoteWaitEnded() {
+	if s != nil {
+		s.waitEnded.Store(true)
+	}
+}
+
+// TakeWaitEnded reports whether a wait ended on input since it was last asked,
+// and clears that.
+func (s *Signal) TakeWaitEnded() bool { return s != nil && s.waitEnded.Swap(false) }
 
 // Signal returns runID's Signal; nil on a nil registry or an empty run id.
 // The run's entry is looked up on every InputWatch, so a Signal made before
