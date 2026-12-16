@@ -5863,6 +5863,13 @@ export type DocumentToolInput = {
    *  `chunks` needs `documents`; `edges`, `facts` and `projection` need
    *  `chunks`. */
   include?: Array<"documents" | "chunks" | "edges" | "dirents" | "facts" | "projection">;
+  /** graph_snapshot (tenant scope, with `projection` in `include`): the
+   *  `projection` block is this lens's map of the DOCUMENTS instead of the
+   *  chunk map — see {@link GraphSnapshot}'s `projection`. `raw` is the
+   *  built-in raw lens unless the ontology declares one of that name; an
+   *  unusable lens is refused `lens_unavailable`. cluster: the lens the
+   *  documents are compared in (see the cluster input). */
+  lens?: string;
   /** graph_snapshot: documents per page (default 200, at most 1000 — a larger
    *  value is lowered, never refused). A page always holds whole documents. */
   page_documents?: number;
@@ -6773,13 +6780,21 @@ export type GraphSnapshot = {
    *  the embedder ("<provider>/<model>"); `basis_version` 0 means no map yet,
    *  with `xyz` empty and every chunk missing. Otherwise `xyz` is one x, y, z
    *  triple per chunk in `chunks.ids` order (4 decimals), and a chunk with no
-   *  place on the current map is 0, 0, 0 with its position in `missing`. */
+   *  place on the current map is 0, 0, 0 with its position in `missing`.
+   *  With `lens` the block is that lens's map of the documents: `lens` and
+   *  `lens_version` (the lens basis the map was fitted in, 0 for a raw lens)
+   *  are set, each document's triple sits at its root chunk's position and
+   *  every other chunk is in `missing`; before the map's first fit `xyz` is
+   *  empty, every chunk is missing and `note` says why. */
   projection?: {
     model: string;
     basis_version: number;
     method?: "pca" | "umap";
     xyz: number[];
     missing: number[];
+    lens?: string;
+    lens_version?: number;
+    note?: string;
   };
 };
 

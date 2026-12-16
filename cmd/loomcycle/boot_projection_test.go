@@ -66,9 +66,9 @@ func TestProjectionSweeper_OffByDefault(t *testing.T) {
 		var emb projEmbedder
 		var got bool
 		if tc.emb {
-			got = startProjectionSweeper(ctx, tc.cfg, tc.st, mgr, emb, nil)
+			got = startProjectionSweeper(ctx, tc.cfg, tc.st, mgr, emb, nil, nil)
 		} else {
-			got = startProjectionSweeper(ctx, tc.cfg, tc.st, mgr, nil, nil)
+			got = startProjectionSweeper(ctx, tc.cfg, tc.st, mgr, nil, nil, nil)
 		}
 		if got != tc.want {
 			t.Errorf("%s: started = %v, want %v", tc.name, got, tc.want)

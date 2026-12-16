@@ -67,6 +67,9 @@ type snapshotRequest struct {
 	// default). A reader that draws links asks, so it can show them dashed and
 	// rule on them.
 	includeProposed bool
+	// lens asks for the projection block as the lens's document map (RFC HU P6,
+	// document_lens_map.go) instead of the chunk map; "" is the chunk map.
+	lens string
 }
 
 type snapshotCursor struct {
@@ -156,6 +159,9 @@ func parseSnapshotRequest(op string, in docInput) (snapshotRequest, *tools.Resul
 	req.tag = strings.TrimSpace(in.Tag)
 	req.tagPrefix = strings.TrimSpace(in.TagPrefix)
 	req.includeProposed = in.IncludeProposed != nil && *in.IncludeProposed
+	if req.lens = strings.TrimSpace(in.Lens); req.lens != "" && !req.include["projection"] {
+		return fail("lens places the projection block's documents; it needs projection in include", `Add "projection" to include, or omit lens.`)
+	}
 	if in.AsOf != nil {
 		if *in.AsOf <= 0 {
 			return fail("as_of must be a positive instant in unix nanoseconds", "Pass as_of as unix nanoseconds, e.g. 1747180800000000000, or omit it.")
@@ -215,6 +221,10 @@ func (d *Document) graphSnapshot(ctx context.Context, key sqlmem.ScopeKey, mscop
 	req, refused := parseSnapshotRequest(op, in)
 	if refused != nil {
 		return *refused, nil
+	}
+	if req.lens != "" && key.Scope != "tenant" {
+		return errValidation(op+": lens maps are kept for the tenant scope only, where the lenses' documents are",
+			`Pass scope: "tenant" with lens, or omit lens for this scope's chunk map.`), nil
 	}
 	acl := d.newDocACL(ctx, key)
 	// A page is a small part of a possibly large scope: ask names per document
@@ -336,7 +346,15 @@ func (d *Document) graphSnapshot(ctx context.Context, key sqlmem.ScopeKey, mscop
 		// In the chunks section's order (reading order), not the order rows were read.
 		cs, _ := out["chunks"].(map[string]any)
 		ids, _ := cs["ids"].([]string)
-		sec, err := d.snapshotProjection(ctx, key, ids)
+		var sec map[string]any
+		if req.lens == "" {
+			sec, err = d.snapshotProjection(ctx, key, ids)
+		} else {
+			var refusal *tools.Result
+			if sec, refusal, err = d.snapshotLensProjection(ctx, key, op, req.lens, docs, ids); refusal != nil {
+				return *refusal, nil
+			}
+		}
 		if err != nil {
 			return errFrom(op+": "+err.Error(), err), nil
 		}

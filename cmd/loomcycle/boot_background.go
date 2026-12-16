@@ -1039,7 +1039,7 @@ func (b *boot) startDocumentProjectionSweeper() {
 	advisoryLock := b.advisoryLock
 
 	// The document projection (RFC FQ P2): off unless memory.projection asks.
-	startProjectionSweeper(bgCtx, cfg, storeIface, sqlMemMgr, b.embedder, advisoryLock)
+	startProjectionSweeper(bgCtx, cfg, storeIface, sqlMemMgr, b.embedder, b.memberAudience(), advisoryLock)
 	// The taxonomy's node statistics (RFC GM P2.1): off unless memory.node_stats asks.
 	startNodeStatsSweeper(bgCtx, cfg, storeIface, sqlMemMgr, b.embedder, b.memberAudience(), advisoryLock)
 }
