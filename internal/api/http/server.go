@@ -56,6 +56,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/redact"
 	"github.com/denn-gubsky/loomcycle/internal/resolve"
 	"github.com/denn-gubsky/loomcycle/internal/retentionmode"
+	"github.com/denn-gubsky/loomcycle/internal/runident"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/runstate"
 	"github.com/denn-gubsky/loomcycle/internal/search"
@@ -8903,11 +8904,15 @@ func (s *Server) RecapSession(ctx context.Context, sessionID string) (string, er
 	restricted := false
 	noUserScope := false
 	userTier := ""
+	// RFC IK: what the latest run was lent, so a lent name resolves for the
+	// recap as for that run (as resume and compaction carry it).
+	var credLend *runident.CredentialLend
 	userID := sess.UserID
 	if runs, rerr := s.store.RunsForSession(ctx, sessionID); rerr == nil && len(runs) > 0 {
 		last := runs[len(runs)-1]
 		restricted = last.OperatorKeyRestricted
 		noUserScope = last.CredentialsNoUserScope
+		credLend = last.CredentialLend
 		userTier = last.UserTier
 		if userID == "" {
 			userID = last.UserID
@@ -8947,7 +8952,8 @@ func (s *Server) RecapSession(ctx context.Context, sessionID string) (string, er
 	summCtx = providers.WithOperatorKeyAllowed(summCtx, !restricted)
 	summCtx = tools.WithRunIdentity(summCtx, tools.RunIdentityValue{TenantID: sess.TenantID, UserID: userID,
 		CredentialsNoUserScope: noUserScope || actingForAnother(ctx, sess.TenantID, sess.UserID),
-		Retention:              summaryRetention(ctx, sess.Retention)})
+		Retention:              summaryRetention(ctx, sess.Retention),
+		CredentialLend:         credLend})
 	summCtx = tools.WithAgentName(summCtx, sess.Agent)
 	summCtx = providers.WithCallObserver(summCtx, s.callObserver(""))
 	summary, err := loop.Recap(summCtx, provider, summaryModel, msgs)
