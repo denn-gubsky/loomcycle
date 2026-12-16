@@ -32,6 +32,7 @@ import (
 	"context"
 	"encoding/json"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -174,6 +175,17 @@ func (d *Document) classify(ctx context.Context, key sqlmem.ScopeKey, mscope sto
 	if memrank.IsOperationalDocumentType(cd.rootType) {
 		out.Result = "skipped"
 		out.Reason = "the document's type " + cd.rootType + " records an item or a run, not knowledge; classify leaves it as it is"
+		return jsonResult(out)
+	}
+	// A clustering draft (RFC HU D3) is a working copy of a taxonomy nobody has
+	// adopted; placing it under the concepts it may replace would count it twice.
+	drafts, err := d.documentsUnderPath(ctx, key, clusterDraftsPath)
+	if err != nil {
+		return errFrom("classify: "+err.Error(), err), nil
+	}
+	if slices.Contains(drafts, docID) {
+		out.Result = "skipped"
+		out.Reason = "the document is a taxonomy draft under " + clusterDraftsPath + ", not knowledge; classify leaves it as it is"
 		return jsonResult(out)
 	}
 	read, ok := d.tenantOntologyRead(ctx)
