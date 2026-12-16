@@ -40,7 +40,17 @@ type fluidStatePost struct {
 // viewer's to raise), is refused 403 viewer. It answers the refusal itself
 // and reports whether the post may go on. The owner and a participant pass.
 func fluidPostGate(w http.ResponseWriter, e store.WorkspaceExposure, rest string, raw []byte) bool {
-	if e.MemberRole != store.WorkspaceRoleViewer {
+	if fluidMayPost(e.MemberRole, rest, raw) {
+		return true
+	}
+	fluidPublishAnswer(w, fluidViewerRefusal())
+	return false
+}
+
+// fluidMayPost is the gate's rule, for a page's post and an agent member's
+// act alike (RFC IH §6.10): a viewer posts only its own host context.
+func fluidMayPost(role, rest string, raw []byte) bool {
+	if role != store.WorkspaceRoleViewer {
 		return true
 	}
 	if rest == fluidStatePath {
@@ -49,9 +59,11 @@ func fluidPostGate(w http.ResponseWriter, e store.WorkspaceExposure, rest string
 			return true
 		}
 	}
-	fluidAnswer(w, http.StatusForbidden, map[string]any{"error": "viewer",
-		"detail": "you view this surface: its owner shared it with you to see, not to act on"})
 	return false
+}
+
+func fluidViewerRefusal() workspacelink.Answer {
+	return workspacelink.Refusal(http.StatusForbidden, "viewer", "you view this surface: its owner shared it with you to see, not to act on")
 }
 
 // fluidPersonOf is who a post to surface e is made for: the caller, with
