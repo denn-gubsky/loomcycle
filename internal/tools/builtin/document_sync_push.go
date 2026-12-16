@@ -39,6 +39,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
 // DocumentSyncPushCursor is the change-subscription cursor the pusher keeps. A
@@ -66,12 +67,17 @@ type DocumentSyncPusher struct {
 	now    func() time.Time
 
 	mu sync.Mutex
-	// after is the hash of a document's text right after this pusher synced it.
-	after map[syncPushDoc]string
+	// after is, for a binding in both directions, the hash of a document's
+	// text right after this pusher synced it, with the binding's local_hash
+	// that sync recorded.
+	after map[syncPushDoc]syncPushAfter
 	// deferred is when this pusher first left a document for still being
 	// edited; maxDelay counts from it, since each tick only sees the changes
 	// that turned quiet since the last.
 	deferred map[syncPushDoc]time.Time
+	// synced, when set, runs right after a sync succeeds and before the pusher
+	// takes its post-sync hash: a test's window for an edit made mid-sync.
+	synced func()
 }
 
 // NewDocumentSyncPusher builds a pusher over d. logger may be nil.
@@ -79,13 +85,21 @@ func NewDocumentSyncPusher(d *Document, logger *slog.Logger) *DocumentSyncPusher
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &DocumentSyncPusher{d: d, logger: logger, now: time.Now, after: map[syncPushDoc]string{}, deferred: map[syncPushDoc]time.Time{}}
+	return &DocumentSyncPusher{d: d, logger: logger, now: time.Now, after: map[syncPushDoc]syncPushAfter{}, deferred: map[syncPushDoc]time.Time{}}
 }
 
 // syncPushDoc names a document across scopes: the feed's tenant, scope and
 // Memory scope id ("" for the tenant scope, the user for a user scope).
 type syncPushDoc struct {
 	tenant, scope, scopeID, doc string
+}
+
+// syncPushAfter is the text a both-ways sync of this pusher left, valid only
+// while the binding still holds the local_hash that sync recorded: a later sync
+// by hand or by another replica moves it on, and a revert to this text is then
+// a change again.
+type syncPushAfter struct {
+	hash, bindingHash string
 }
 
 type syncPushScope struct {
@@ -130,6 +144,7 @@ func (p *DocumentSyncPusher) collect(ctx context.Context) ([]syncPushCandidate, 
 	cands := map[syncPushDoc]*syncPushCandidate{}
 	var order []syncPushDoc
 	young := map[syncPushDoc]bool{}
+	overflow := 0 // scopes past maxScopes whose changes were consumed unsynced
 	stopped, capped := false, false
 	after := cursor
 	for range syncPushMaxBatches {
@@ -151,7 +166,7 @@ func (p *DocumentSyncPusher) collect(ctx context.Context) ([]syncPushCandidate, 
 			}
 			if relevant {
 				if _, seen := cands[k]; !seen {
-					if !p.isAutoPush(ctx, bound, k) {
+					if !p.isAutoPush(ctx, bound, k, &overflow) {
 						consumed = ch.Seq
 						continue
 					}
@@ -169,6 +184,11 @@ func (p *DocumentSyncPusher) collect(ctx context.Context) ([]syncPushCandidate, 
 			break
 		}
 	}
+	if overflow > 0 {
+		// Work left: those changes are consumed without a sync.
+		p.logger.InfoContext(ctx, "document sync push: scope limit for one tick reached, changes left to a manual or scheduled sync",
+			"scopes_skipped", overflow, "max_scopes", syncPushMaxScopes)
+	}
 	if consumed != cursor {
 		if err := p.d.Store.SetChangeSubscriptionCursor(ctx, DocumentSyncPushCursor, consumed); err != nil {
 			return nil, fmt.Errorf("save cursor: %w", err)
@@ -185,6 +205,7 @@ func (p *DocumentSyncPusher) collect(ctx context.Context) ([]syncPushCandidate, 
 		}
 		if young[k] && now.Sub(since) < syncPushMaxDelay {
 			p.deferred[k] = since // still being edited: its young change brings it back
+			p.logger.DebugContext(ctx, "document sync push: deferred, still being edited", "tenant", k.tenant, "scope", k.scope, "document_id", k.doc)
 			continue
 		}
 		delete(p.deferred, k)
@@ -215,11 +236,13 @@ func syncPushKey(ch store.MemoryChange) (syncPushDoc, bool) {
 // reading each scope's list once per tick. A scope past maxScopes, or one that
 // cannot be read, counts as holding none: its changes are consumed, and its
 // documents wait for a manual or scheduled sync.
-func (p *DocumentSyncPusher) isAutoPush(ctx context.Context, cache map[syncPushScope]map[string]bool, k syncPushDoc) bool {
+func (p *DocumentSyncPusher) isAutoPush(ctx context.Context, cache map[syncPushScope]map[string]bool, k syncPushDoc, overflow *int) bool {
 	sk := syncPushScope{tenant: k.tenant, scope: k.scope, scopeID: k.scopeID}
 	docs, ok := cache[sk]
 	if !ok {
 		if len(cache) >= syncPushMaxScopes {
+			cache[sk] = nil // counted once; the cap is already passed
+			*overflow++
 			return false
 		}
 		docs = p.autoPushDocuments(ctx, sk)
@@ -254,21 +277,36 @@ func (p *DocumentSyncPusher) autoPushDocuments(ctx context.Context, sk syncPushS
 func (p *DocumentSyncPusher) syncOne(ctx context.Context, c syncPushCandidate) {
 	ctx, cancel := context.WithTimeout(ctx, syncPushSyncTimeout)
 	defer cancel()
+	skip := func(reason string) {
+		p.logger.DebugContext(ctx, "document sync push: skipped", "tenant", c.tenant, "scope", c.scope, "document_id", c.doc, "reason", reason)
+	}
 	key, ok := docScopeKeyFor(c.tenant, store.MemoryScope(c.scope), c.scopeID)
 	if !ok {
+		skip("scope cannot be keyed")
 		return
 	}
 	mscope := store.MemoryScope(c.scope)
 	b, bound, err := p.d.triggerBinding(ctx, key, SyncTarget{DocumentID: c.doc})
-	if err != nil || !bound || !b.Auto || b.Direction == syncDirectionPull {
-		return // unbound, or no longer auto, since collect read it
+	if err != nil {
+		p.logger.WarnContext(ctx, "document sync push: reading the binding failed (the next manual or scheduled sync carries the change)",
+			"tenant", c.tenant, "scope", c.scope, "document_id", c.doc, "err", err)
+		return
+	}
+	if !bound || !b.Auto || b.Direction == syncDirectionPull {
+		skip("unbound, or no longer auto push, since the feed was read")
+		return
 	}
 	// A peer push writes only the peer, so it cannot loop; a git or Skybits
 	// binding keeps a hash of what it last saw here.
 	gitKind := b.Kind == config.DocumentSourceKindGit || b.Kind == config.DocumentSourceKindSkybits
 	if gitKind {
-		h, ok := p.localHash(ctx, key, mscope, c.doc)
-		if ok && (h == b.LocalHash || h == p.lastAfter(c.syncPushDoc)) {
+		h, ok := p.localHash(ctx, c.tenant, key, mscope, c.doc)
+		switch {
+		case ok && h == b.LocalHash:
+			skip("text unchanged since the binding's last sync")
+			return
+		case ok && h == p.lastAfter(c.syncPushDoc, b.LocalHash):
+			skip("text unchanged since this pusher's last sync")
 			return
 		}
 	}
@@ -284,25 +322,57 @@ func (p *DocumentSyncPusher) syncOne(ctx context.Context, c syncPushCandidate) {
 		return
 	}
 	p.logger.InfoContext(ctx, "document sync push: synced", "tenant", c.tenant, "scope", c.scope, "document_id", c.doc, "direction", b.Direction)
-	if gitKind {
-		if h, ok := p.localHash(ctx, key, mscope, c.doc); ok {
-			p.mu.Lock()
-			p.after[c.syncPushDoc] = h
-			p.mu.Unlock()
-		}
+	if p.synced != nil {
+		p.synced()
 	}
+	// Only a sync that also pulls writes here, so only it needs the text it
+	// left remembered. A push writes nothing here, and the local_hash it records
+	// is the text it read: remembering a hash taken now would cover an edit
+	// made since that read, and that edit would never be pushed. (A both-ways
+	// sync keeps that window; its pull's own writes must not loop.)
+	if !gitKind || b.Direction != syncDirectionBoth {
+		return
+	}
+	h, ok := p.localHash(ctx, c.tenant, key, mscope, c.doc)
+	nb, bound, err := p.d.triggerBinding(ctx, key, SyncTarget{DocumentID: c.doc})
+	if !ok || err != nil || !bound {
+		return
+	}
+	p.mu.Lock()
+	p.after[c.syncPushDoc] = syncPushAfter{hash: h, bindingHash: nb.LocalHash}
+	p.mu.Unlock()
 }
 
-func (p *DocumentSyncPusher) lastAfter(k syncPushDoc) string {
+// lastAfter is the text this pusher's last sync of k left, while the binding
+// still holds the local_hash that sync recorded; "" otherwise.
+func (p *DocumentSyncPusher) lastAfter(k syncPushDoc, bindingHash string) string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.after[k]
+	a, ok := p.after[k]
+	if !ok || a.bindingHash != bindingHash {
+		return ""
+	}
+	return a.hash
 }
 
 // localHash is the hash a git sync records for the document's text.
-func (p *DocumentSyncPusher) localHash(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, docID string) (string, bool) {
-	local, err := p.d.gitLocalSnapshot(noWrites(ctx), key, mscope, docID)
+//
+// Chunk bodies are keyed on the run identity's tenant (readBody), and the
+// pusher ticks on the server's background ctx, which has none: without the
+// feed's tenant stamped here every body read as empty, so every edit hashed
+// the same as the text this pusher saw after its first sync, and was skipped
+// until a restart cleared that memory.
+//
+// The hash is taken with no access-control set, so every embed expands, while
+// a sync hashes under its subject's set. For a document embedding text its
+// subject cannot read the two differ, and each change to it costs one sync that
+// writes nothing: harmless, so they are not aligned.
+func (p *DocumentSyncPusher) localHash(ctx context.Context, tenant string, key sqlmem.ScopeKey, mscope store.MemoryScope, docID string) (string, bool) {
+	ctx = tools.WithRunIdentity(noWrites(ctx), tools.RunIdentityValue{TenantID: tenant})
+	local, err := p.d.gitLocalSnapshot(ctx, key, mscope, docID)
 	if err != nil {
+		p.logger.DebugContext(ctx, "document sync push: hashing the document failed",
+			"tenant", tenant, "scope", string(mscope), "document_id", docID, "err", err)
 		return "", false
 	}
 	return sha256Hex(local.text), true
