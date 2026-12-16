@@ -100,8 +100,8 @@ func validateDocumentSources(c *Config) error {
 			}
 			continue
 		}
-		if ds.Kind == DocumentSourceKindSkybits {
-			if err := ValidateSkybitsDocumentSource(ds); err != nil {
+		if IsMCPDocumentSourceKind(ds.Kind) {
+			if err := ValidateMCPDocumentSource(ds); err != nil {
 				return fmt.Errorf("document_sources.%s: %w", dname, err)
 			}
 			continue
@@ -110,7 +110,7 @@ func validateDocumentSources(c *Config) error {
 			return fmt.Errorf("document_sources.%s: config.allow_default_branch is for a git source", dname)
 		}
 		if ds.Config.MCPServer != "" {
-			return fmt.Errorf("document_sources.%s: config.mcp_server is for a skybits source", dname)
+			return fmt.Errorf("document_sources.%s: config.mcp_server is for a skybits or google_docs source", dname)
 		}
 		if ds.Config.BaseURL == "" {
 			return fmt.Errorf("document_sources.%s: config.base_url is required", dname)

@@ -10,11 +10,10 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
-// RFC IC 3.1: a document source declares its kind. A peer loomcycle, a git
-// repository and a Skybits doc are built; google_docs, reserved for a later
-// phase, is refused when the source is authored, so a tenant never holds a
-// source no sync can serve.
-func TestDocumentSourceDef_KindNotBuiltYetIsRefused(t *testing.T) {
+// RFC IC 3.1: a document source declares its kind: a peer loomcycle, a git
+// repository, a Skybits doc or a Google Doc. Any other kind is refused when the
+// source is authored, so a tenant never holds a source no sync can serve.
+func TestDocumentSourceDef_UnknownKindIsRefused(t *testing.T) {
 	tool, run, cleanup := documentSourceDefFixture(t)
 	defer cleanup()
 	exec := func(body string) (bool, string) {
@@ -25,13 +24,11 @@ func TestDocumentSourceDef_KindNotBuiltYetIsRefused(t *testing.T) {
 		}
 		return !res.IsError, res.Text
 	}
-	for _, kind := range []string{"google_docs"} {
-		ok, text := exec(`{"op":"create","name":"src-` + kind + `","overlay":{"kind":"` + kind + `","config":{"base_url":"https://local.example.com"}}}`)
-		if ok || !strings.Contains(text, "not built yet") {
-			t.Errorf("kind %s was accepted or refused without saying it is not built: ok=%v %s", kind, ok, text)
-		}
+	ok, text := exec(`{"op":"create","name":"src-ftp","overlay":{"kind":"ftp","config":{"base_url":"https://local.example.com"}}}`)
+	if ok || !strings.Contains(text, "must be loomcycle") {
+		t.Errorf("kind ftp was accepted or refused without naming the kinds: ok=%v %s", ok, text)
 	}
-	ok, text := exec(`{"op":"create","name":"peer","overlay":{"kind":"loomcycle","config":{"base_url":"https://local.example.com"}}}`)
+	ok, text = exec(`{"op":"create","name":"peer","overlay":{"kind":"loomcycle","config":{"base_url":"https://local.example.com"}}}`)
 	if !ok {
 		t.Fatalf("kind loomcycle was refused: %s", text)
 	}
@@ -113,6 +110,15 @@ func TestDocumentSource_AllowDefaultBranchSurvivesEveryMirror(t *testing.T) {
 // It dials nothing and sends nothing itself, so a base_url or a credential on
 // it is refused, and mcp_server is refused on any other kind.
 func TestDocumentSourceDef_SkybitsKindNamesAnMCPServerOnly(t *testing.T) {
+	testMCPKindNamesAnMCPServerOnly(t, "skybits")
+}
+
+// RFC IC P5: a google_docs source is the same shape as a skybits one.
+func TestDocumentSourceDef_GoogleDocsKindNamesAnMCPServerOnly(t *testing.T) {
+	testMCPKindNamesAnMCPServerOnly(t, "google_docs")
+}
+
+func testMCPKindNamesAnMCPServerOnly(t *testing.T, kind string) {
 	tool, run, cleanup := documentSourceDefFixture(t)
 	defer cleanup()
 	exec := func(body string) (bool, string) {
@@ -123,20 +129,20 @@ func TestDocumentSourceDef_SkybitsKindNamesAnMCPServerOnly(t *testing.T) {
 		}
 		return !res.IsError, res.Text
 	}
-	ok, text := exec(`{"op":"create","name":"sb","overlay":{"kind":"skybits","config":{"mcp_server":"skybits"}}}`)
+	ok, text := exec(`{"op":"create","name":"src","overlay":{"kind":"` + kind + `","config":{"mcp_server":"remote"}}}`)
 	if !ok {
-		t.Fatalf("a skybits source was refused: %s", text)
+		t.Fatalf("a %s source was refused: %s", kind, text)
 	}
 	def, _ := json.Marshal(decodeResult(t, text)["definition"])
-	if !strings.Contains(string(def), `"mcp_server":"skybits"`) {
+	if !strings.Contains(string(def), `"mcp_server":"remote"`) {
 		t.Fatalf("definition = %s, want mcp_server kept", def)
 	}
 	for name, overlay := range map[string]string{
-		"no server":   `{"kind":"skybits"}`,
-		"a base_url":  `{"kind":"skybits","config":{"mcp_server":"skybits","base_url":"https://local.example.com"}}`,
-		"credential":  `{"kind":"skybits","config":{"mcp_server":"skybits","api_key_env":"$cred:sb"}}`,
-		"on a peer":   `{"kind":"loomcycle","config":{"base_url":"https://local.example.com","mcp_server":"skybits"}}`,
-		"server name": `{"kind":"skybits","config":{"mcp_server":"a__b"}}`,
+		"no server":   `{"kind":"` + kind + `"}`,
+		"a base_url":  `{"kind":"` + kind + `","config":{"mcp_server":"remote","base_url":"https://local.example.com"}}`,
+		"credential":  `{"kind":"` + kind + `","config":{"mcp_server":"remote","api_key_env":"$cred:sb"}}`,
+		"on a peer":   `{"kind":"loomcycle","config":{"base_url":"https://local.example.com","mcp_server":"remote"}}`,
+		"server name": `{"kind":"` + kind + `","config":{"mcp_server":"a__b"}}`,
 	} {
 		if ok, text := exec(`{"op":"create","name":"bad-sb","overlay":` + overlay + `}`); ok {
 			t.Errorf("%s: accepted: %s", name, text)
