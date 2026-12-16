@@ -58,7 +58,7 @@ func TestFluidErrorIntake_PublishedAsSystemNeverAsPerson(t *testing.T) {
 	// A revision the surface never had is answered as a published one (RFC
 	// IH §6.4: no answer may probe how far the stored tree has moved), and
 	// dropped: the page never drew it.
-	if w := f.postAs(alice, intakeError, "application/json", `{"rev":4,"message":"x"}`); w.Code != http.StatusAccepted || w.Body.String() != `{"reported":true}` {
+	if w := f.postAs(alice, intakeError, "application/json", `{"rev":4,"message":"x"}`); w.Code != http.StatusAccepted || strings.TrimSpace(w.Body.String()) != `{"reported":true}` {
 		t.Errorf("a revision past the stored one: %d %s; want 202 reported", w.Code, w.Body)
 	}
 	if in := f.surfaceMessages(t, "input"); len(in) != 1 {

@@ -104,6 +104,10 @@ func TestFluidStream_FirstOrLastVisibleToSendsNothing(t *testing.T) {
 			t.Fatalf("carol was sent %s, a change only of what is hidden from her:\n%s", rev, w.body())
 		}
 	}
+	// The agent sending the same tree again changes no node: it is
+	// everyone's, so carol's page catches up with the revision.
+	f.setSharedTree(t, strings.Replace(strings.Replace(base, `"rev":3`, `"rev":7`, 1), "For everyone", "Everyone, moved", 1))
+	w.waitFor(t, `"rev":7`)
 }
 
 // A render error's answer does not depend on whether it was a repeat, so a

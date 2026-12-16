@@ -174,7 +174,7 @@ func TestFluidIntake_ATooHighRevisionAnswersAsTheStoredOne(t *testing.T) {
 	// A render error of a too-high revision is answered as a published one,
 	// and dropped: the page never drew that revision.
 	errHigh := f.postAs(bob, sharedBase+fluidErrorPath, "application/json", `{"rev":999999,"message":"boom"}`)
-	if errHigh.Code != http.StatusAccepted || errHigh.Body.String() != `{"reported":true}` {
+	if errHigh.Code != http.StatusAccepted || strings.TrimSpace(errHigh.Body.String()) != `{"reported":true}` {
 		t.Fatalf("a render error of a too-high revision: %d %s", errHigh.Code, errHigh.Body)
 	}
 	if in := f.messages(t, "input"); len(in) != 0 {

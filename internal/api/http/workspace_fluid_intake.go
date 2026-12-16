@@ -361,13 +361,15 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 		return fluidViewerOf(ctx, x, who, p, t)
 	}
 	view := viewer(r.Context(), *e.FluidTree)
-	sentKey := ""
+	// sentKey is the view of the last snapshot sent; lastKey that of the
+	// last stored tree read, sent or not.
+	var sentKey, lastKey fluidViewKey
 	snapshot := func(stored string, closed bool) bool {
 		personal, key, ok := fluidPersonalView(stored, view)
 		if !ok {
 			return false
 		}
-		sentKey = key
+		sentKey, lastKey = key, key
 		snap, err := snapshotOf(personal, closed, away)
 		if err != nil {
 			return false
@@ -452,7 +454,7 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 			// otherwise is sent at once.
 			who.MemberRole = open.MemberRole
 			view = viewer(ctx, last)
-			if _, key, ok := fluidPersonalView(last, view); ok && key != sentKey {
+			if _, key, ok := fluidPersonalView(last, view); ok && key.view != sentKey.view {
 				if !snapshot(last, false) || rc.Flush() != nil {
 					return
 				}
@@ -480,8 +482,8 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 		if treeMoved && !awayMoved {
 			// A change only of what is hidden from this person is not
 			// sent: their page would see a revision move with nothing in it.
-			if _, key, ok := fluidPersonalView(*cur.FluidTree, view); ok && key == sentKey {
-				last, treeMoved = *cur.FluidTree, false
+			if _, key, ok := fluidPersonalView(*cur.FluidTree, view); ok && hiddenOnlyChange(sentKey, lastKey, key) {
+				last, lastKey, treeMoved = *cur.FluidTree, key, false
 			}
 		}
 		if treeMoved || dataMoved || designMoved || awayMoved {

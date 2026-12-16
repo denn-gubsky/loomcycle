@@ -75,40 +75,57 @@ func fluidPersonalText(stored string, v fluid.Viewer) (string, bool) {
 	return string(b), true
 }
 
-// fluidPersonalView is fluidPersonalText and the view's key: what the
-// person sees, without the revision. Two stored trees whose change was
-// hidden from the person have the same key, so their stream sends nothing
-// for it (a revision and a transition with no visible change would say
-// that something they cannot see moved).
+// fluidViewKey tells what a stored tree shows one person apart from what
+// it shows anyone: view is the JSON of the root as the person sees it,
+// whole the JSON of the stored root. Neither holds the revision.
+type fluidViewKey struct{ view, whole string }
+
+// hiddenOnlyChange reports whether stored tree now moved, since the tree
+// read before it (last), only what is hidden from the person: they see
+// what they were last sent (sent), and the stored root is not the one read
+// before. Comparing the root with the last one read, not the last one
+// sent, keeps a hidden change taken back (the last hidden node removed)
+// as hidden as the change was. A revision that changed no node at all (the
+// agent sending the same tree again) is everyone's, so it is sent, as
+// before visible_to existed.
+func hiddenOnlyChange(sent, last, now fluidViewKey) bool {
+	return now.view == sent.view && now.whole != last.whole
+}
+
+// fluidPersonalView is fluidPersonalText and the view's key. Two stored
+// trees whose change was hidden from the person have the same view, so
+// their stream sends nothing for it (a revision and a transition with no
+// visible change would say that something they cannot see moved).
 //
-// The key is the JSON of the visible root in both forms of the tree: for a
-// tree with no visible_to that is its whole root (no filter is run). Keying
-// that form by its stored text instead, revision included, made adding a
-// tree's first visible_to, or removing its last, a change the person could
-// see: their exclusive gesture was refused and their stream sent a snapshot
-// the moment the agent added the first node hidden from them.
-func fluidPersonalView(stored string, v fluid.Viewer) (text, key string, ok bool) {
+// Both forms of a tree are keyed the same way, by the JSON of the root the
+// person sees: for a tree with no visible_to that is its whole root (no
+// filter is run). Keying that form by its stored text instead, revision
+// included, made adding a tree's first visible_to, or removing its last, a
+// change the person could see: their exclusive gesture was refused and
+// their stream sent a snapshot the moment the agent added the first node
+// hidden from them.
+func fluidPersonalView(stored string, v fluid.Viewer) (text string, key fluidViewKey, ok bool) {
 	t, err := fluid.ParseTree([]byte(stored))
 	if err != nil {
-		return "", "", false
+		return "", fluidViewKey{}, false
+	}
+	whole, err := json.Marshal(t.Root)
+	if err != nil {
+		return "", fluidViewKey{}, false
 	}
 	if !strings.Contains(stored, fluid.PropVisibleTo) {
-		k, err := json.Marshal(t.Root)
-		if err != nil {
-			return "", "", false
-		}
-		return stored, string(k), true
+		return stored, fluidViewKey{view: string(whole), whole: string(whole)}, true
 	}
 	view := fluid.VisibleTree(t, v)
 	b, err := json.Marshal(view)
 	if err != nil {
-		return "", "", false
+		return "", fluidViewKey{}, false
 	}
 	k, err := json.Marshal(view.Root)
 	if err != nil {
-		return "", "", false
+		return "", fluidViewKey{}, false
 	}
-	return string(b), string(k), true
+	return string(b), fluidViewKey{view: string(k), whole: string(whole)}, true
 }
 
 // fluidPersonalExposure is e with its tree as the request's person sees it:
@@ -312,7 +329,7 @@ func (c *fluidCommit) sameView(cur string) bool {
 	}
 	_, now, ok1 := fluidPersonalView(cur, c.viewer)
 	_, then, ok2 := fluidPersonalView(c.from, c.viewer)
-	return ok1 && ok2 && now == then
+	return ok1 && ok2 && now.view == then.view
 }
 
 // check holds the gesture to stored tree t: the node and its event still
