@@ -114,7 +114,10 @@ func Claim(t Tree, node, subject string, at time.Time, lim Limits) (Tree, error)
 		return t, ErrClaimed
 	}
 	n.Props[PropClaimedBy], _ = json.Marshal(subject)
-	n.Props[PropClaimedAt], _ = json.Marshal(at.UTC().Format(time.RFC3339))
+	// Nanoseconds, not seconds: claimed_at is what tells one claim from the
+	// same person's next, and a release must not free a claim made again
+	// within the same second.
+	n.Props[PropClaimedAt], _ = json.Marshal(at.UTC().Format(time.RFC3339Nano))
 	if err := Validate(root, lim); err != nil {
 		return t, err
 	}

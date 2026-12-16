@@ -13,6 +13,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/fluid"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/lifecycle"
+	"github.com/denn-gubsky/loomcycle/internal/workspacelink"
 )
 
 // RFC IH P2, the independent review of #3579: a tree's first or last
@@ -237,7 +238,14 @@ func TestFluidCommit_ReleaseLeavesAnotherClaimAlone(t *testing.T) {
 	others := strings.Replace(wrote, `"claimed_at":"`, `"claimed_at":"2030-`, 1)
 	others = strings.Replace(others, `"claimed_by":"bob"`, `"claimed_by":"dave"`, 1)
 	reclaimed := strings.Replace(wrote, `"claimed_at":"`, `"claimed_at":"2031-`, 1)
-	for name, now := range map[string]string{"dave's claim": others, "bob's later claim": reclaimed, "the agent's change": moveOther(t, claimTree)} {
+	// The same person's claim again within the same second (released by
+	// another path, claimed again): claimed_at must still tell it apart.
+	sameSecond, err := fluid.Claim(mustParseTree(t, claimTree), "task", "bob", time.Unix(1_800_000_000, 0).Add(time.Millisecond), fluid.Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, now := range map[string]string{"dave's claim": others, "bob's later claim": reclaimed,
+		"bob's claim again in the same second": mustTreeText(t, sameSecond), "the agent's change": moveOther(t, claimTree)} {
 		t.Run(name, func(t *testing.T) {
 			s := &casTrees{cur: wrote, before: func(string) string { return now }}
 			commit := &fluidCommit{trees: s, rows: s, e: store.WorkspaceExposure{ID: sharedID, TenantID: "acme", UserID: "alice"},
@@ -299,4 +307,87 @@ func TestFluidCommit_AnAgentsClaimIsReleasedAfterTheTreeMoved(t *testing.T) {
 	if by := fluid.ClaimedBy(mustParseTree(t, s.cur), "task"); by != "" || commit.claimed {
 		t.Fatalf("an agent's claim stays, by %q, after %d writes: %s", by, s.writes, s.cur)
 	}
+}
+
+// committedThenFailing commits a write and then answers an error, as a
+// store whose commit acknowledgement was lost would.
+type committedThenFailing struct{ casTrees }
+
+func (c *committedThenFailing) WorkspaceExposureSetTree(ctx context.Context, tenant, id string, from, to *string) (bool, error) {
+	c.mu.Lock()
+	first := c.writes == 0
+	c.mu.Unlock()
+	ok, err := c.casTrees.WorkspaceExposureSetTree(ctx, tenant, id, from, to)
+	if first && ok && err == nil {
+		return false, errors.New("the commit's answer was lost")
+	}
+	return ok, err
+}
+
+// A claim whose write answered an error although the store kept it is
+// still taken back: the commit remembers what it tried to write, and the
+// release reads the stored tree to decide.
+func TestFluidCommit_AClaimWhoseWriteErredButCommittedIsReleased(t *testing.T) {
+	s := &committedThenFailing{casTrees{cur: claimTree}}
+	seen := 2
+	c := &fluidCommit{trees: s, rows: s, e: store.WorkspaceExposure{ID: sharedID, TenantID: "acme", UserID: "alice"},
+		viewer: fluid.Viewer{Subject: "bob", Role: fluid.RoleParticipant},
+		msg:    fluid.Message{Node: "task", Name: "take", SeenRev: &seen}, guards: fluid.Guards{Claim: true}, by: "bob", now: time.Now, from: claimTree}
+	if _, refused := c.apply(context.Background()); !refused {
+		t.Fatal("a write that answered an error was not refused")
+	}
+	if fluid.ClaimedBy(mustParseTree(t, s.cur), "task") != "bob" {
+		t.Fatalf("the fixture did not commit the claim: %s", s.cur)
+	}
+	c.release(context.Background())
+	if by := fluid.ClaimedBy(mustParseTree(t, s.cur), "task"); by != "" {
+		t.Fatalf("the claim of a write that erred but committed stays, by %q: %s", by, s.cur)
+	}
+}
+
+// A render error the input channel's own rate refuses is still answered
+// 202 reported: whether a report was published never changes the answer.
+func TestFluidIntake_ARenderErrorTheChannelRateRefusesIsAnsweredAlike(t *testing.T) {
+	f := newSharedFixture(t, rolesTree, lifecycle.SharingLimits{})
+	row, err := f.st.WorkspaceGet(context.Background(), "acme", "ws_2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	decl, err := workspacelink.ParseDeclaration(json.RawMessage(`{
+		"events": {"from": "app", "wake": true}, "input": {"from": "app", "max_per_minute": 1},
+		"state": {"from": "app", "max_messages": 1, "listen": false}}`), 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := f.st.WorkspaceSetChannels(context.Background(), "acme", "ws_2", row.Channels, &decl); err != nil || !ok {
+		t.Fatalf("declare: %v, %v", ok, err)
+	}
+	first := f.postAs(alice, sharedBase+fluidErrorPath, "application/json", `{"rev":2,"message":"boom"}`)
+	second := f.postAs(alice, sharedBase+fluidErrorPath, "application/json", `{"rev":3,"message":"boom"}`)
+	if first.Code != http.StatusAccepted || second.Code != first.Code || second.Body.String() != first.Body.String() {
+		t.Fatalf("published: %d %s; refused by the channel's rate: %d %s", first.Code, first.Body, second.Code, second.Body)
+	}
+	if n := len(f.messages(t, "input")); n != 1 {
+		t.Fatalf("input holds %d notices; want the first only", n)
+	}
+}
+
+// A person in a group sees the agent's first node for that group on the
+// stream's next poll, not only at its next recheck: the stream's viewer
+// is built with the person's groups once the tree names one.
+func TestFluidStream_AGroupsFirstNodeReachesItsMemberAtOnce(t *testing.T) {
+	base := `{"rev":3,"root":{"id":"s1","type":"screen","children":[{"id":"all","type":"text","text":"For everyone"}]}}`
+	f := newSharedFixture(t, base, lifecycle.SharingLimits{})
+	f.recheck = time.Hour
+	f.rebuild()
+	f.personGroups = func(subject string) []string {
+		if subject == "alice" {
+			return []string{"proj"}
+		}
+		return nil
+	}
+	w := f.streamAs(t, alice, sharedBase)
+	w.waitFor(t, `"rev":3`)
+	f.setSharedTree(t, strings.Replace(strings.Replace(rolesTree, `"rev":3`, `"rev":4`, 1), "Only participants", "x", 1))
+	w.waitFor(t, "Team note")
 }

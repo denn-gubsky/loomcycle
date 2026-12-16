@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"math/rand/v2"
 	"net/http"
 	"strings"
 	"time"
@@ -73,6 +74,16 @@ func fluidPersonalText(stored string, v fluid.Viewer) (string, bool) {
 		return "", false
 	}
 	return string(b), true
+}
+
+// fluidNamesGroups reports whether stored tree text names a group in a
+// visible_to: whether a viewer of it needs the person's groups read.
+func fluidNamesGroups(stored string) bool {
+	if !strings.Contains(stored, "group:") {
+		return false
+	}
+	t, err := fluid.ParseTree([]byte(stored))
+	return err == nil && fluid.NamesGroups(t)
 }
 
 // fluidViewKey tells what a stored tree shows one person apart from what
@@ -306,16 +317,20 @@ func (c *fluidCommit) apply(ctx context.Context) (workspacelink.Answer, bool) {
 			return workspacelink.Refusal(http.StatusInternalServerError, "internal", "the surface's tree could not be encoded"), true
 		}
 		text := string(b)
+		// Kept before the write: a write that answers an error may still
+		// have committed, and then the claim's release (which reads the
+		// stored tree again to decide) is what takes it back.
+		c.wrote = text
 		ok, err := c.trees.WorkspaceExposureSetTree(ctx, c.e.TenantID, c.e.ID, cur.FluidTree, &text)
 		if err != nil {
 			slog.WarnContext(ctx, "fluid surface: a guarded gesture's write failed; refused", "exposure_id", c.e.ID, "err", err)
 			return workspacelink.Refusal(http.StatusServiceUnavailable, "unavailable", "the runtime could not keep this gesture; try again"), true
 		}
 		if ok {
-			c.reacted, c.wrote = reacted, text
+			c.reacted = reacted
 			return workspacelink.Answer{}, false
 		}
-		c.claimed = false
+		c.claimed, c.wrote = false, ""
 	}
 	return fluidStale(), true
 }
@@ -386,6 +401,13 @@ func (c *fluidCommit) release(ctx context.Context) {
 			if c.rows == nil {
 				break
 			}
+			// A short random pause, so two releases racing the same
+			// writer do not retry in lockstep.
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Duration(rand.Int64N(int64(fluidReleaseJitter)))):
+			}
 			cur, err := c.rows.ExposureState(ctx, c.e.TenantID, c.e.UserID, c.e.ID)
 			if err != nil {
 				var nf *store.ErrNotFound
@@ -433,6 +455,9 @@ func (c *fluidCommit) release(ctx context.Context) {
 	}
 	slog.WarnContext(ctx, "fluid surface: a claim whose event was not published could not be released; it stays until the agent changes the node", "exposure_id", c.e.ID, "node", c.msg.Node, "tries", fluidCommitTries, "err", lastErr)
 }
+
+// fluidReleaseJitter bounds the random pause between a release's tries.
+const fluidReleaseJitter = 20 * time.Millisecond
 
 // claimedAtOf is node's claimed_at in t, as stored: what tells this
 // commit's claim from a later one by the same person. "" when t lacks node.

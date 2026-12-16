@@ -362,6 +362,10 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 		return fluidViewerOf(ctx, x, who, p, t)
 	}
 	view := viewer(r.Context(), *e.FluidTree)
+	// viewGroups is whether view was built from a tree naming a group, so
+	// with the person's groups read: one built without them is built again
+	// as soon as the tree names one, not only at the next recheck.
+	viewGroups := fluidNamesGroups(*e.FluidTree)
 	// sentKey is the view of the last snapshot sent; lastKey that of the
 	// last stored tree read, sent or not.
 	var sentKey, lastKey fluidViewKey
@@ -459,7 +463,7 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 			// The person's role and groups as of now: a tree they now see
 			// otherwise is sent at once.
 			who.MemberRole, who.PresenceEvents = open.MemberRole, open.PresenceEvents
-			view = viewer(ctx, last)
+			view, viewGroups = viewer(ctx, last), fluidNamesGroups(last)
 			if _, key, ok := fluidPersonalView(last, view); ok && key.view != sentKey.view {
 				if !snapshot(last, false) || rc.Flush() != nil {
 					return
@@ -491,6 +495,13 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 		if time.Since(seenAt) >= workspacelink.PresenceEvery {
 			presence(ctx, who, false)
 			seenAt = time.Now()
+		}
+		if treeMoved && !viewGroups {
+			// The agent's first node for a group: read the person's groups
+			// now, so a member of it is sent the node on this poll.
+			if fluidNamesGroups(*cur.FluidTree) {
+				view, viewGroups = viewer(ctx, *cur.FluidTree), true
+			}
 		}
 		if treeMoved && !awayMoved {
 			// A change only of what is hidden from this person is not
@@ -728,11 +739,14 @@ func (s *Server) fluidErrorPost(w http.ResponseWriter, r *http.Request, e store.
 		return
 	}
 	reported := func() { fluidAnswer(w, http.StatusAccepted, map[string]any{"reported": true}) }
+	// The record is read whether or not the report can be published, so a
+	// dropped report takes about as long to answer as one published.
+	last, seen := s.fluidLastError(ctx, row, e.ID, person)
 	if !drawn {
 		reported()
 		return
 	}
-	if last, ok := s.fluidLastError(ctx, row, e.ID, person); ok && last.Rev >= *in.Rev {
+	if seen && last.Rev >= *in.Rev {
 		// This revision's error is already reported, or a later one is:
 		// once is enough, and an older revision is not cycled again.
 		reported()
@@ -749,11 +763,18 @@ func (s *Server) fluidErrorPost(w http.ResponseWriter, r *http.Request, e store.
 		return
 	}
 	a := s.fluidLink.PublishAdmittedSurfaceError(ctx, row, e.ID, fluid.ChannelInput, notice, *in.Rev, in.Message, person)
-	if a.Status == http.StatusAccepted {
+	switch {
+	case a.Status == http.StatusAccepted:
 		reported()
-		return
+	case a.Status == http.StatusTooManyRequests:
+		// The input channel's own rate refused the runtime's notice. The
+		// page ignores the answer, and answering 429 here, where a dropped
+		// report gets 202, would tell it which reports were published.
+		slog.WarnContext(ctx, "fluid surface: a render error's notice was refused by the input channel's rate; not published", "exposure_id", e.ID)
+		reported()
+	default:
+		fluidPublishAnswer(w, a)
 	}
-	fluidPublishAnswer(w, a)
 }
 
 // fluidLastError is the surface's last recorded render error, when one is

@@ -230,7 +230,11 @@ func prune(n *Node, v Viewer, hidden map[string]bool) *Node {
 // thenLeaks reports whether a then names a hidden node's id anywhere in its
 // text, or carries a visible_to: read as text, so an id inside a nested on
 // or a node's prop counts too. A label that happens to equal a hidden id
-// only costs the page its reaction ahead of the stream.
+// costs the page its reaction ahead of the stream, and is also a small
+// leak: the then drops out of the person's view when a node of that id is
+// hidden from them, so their view changes (and their stream sends it)
+// though nothing they can see did. It tells them that some hidden node's id
+// equals a string in a then they hold, never what the node holds.
 func thenLeaks(then []PatchOp, hidden map[string]bool) bool {
 	b, err := json.Marshal(then)
 	if err != nil {
