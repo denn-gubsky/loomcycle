@@ -44,7 +44,6 @@ func TestFluidErrorIntake_PublishedAsSystemNeverAsPerson(t *testing.T) {
 	}
 	for _, c := range []struct{ name, body string }{
 		{"a node", `{"rev":3,"node":"yes","message":"x"}`},
-		{"a revision the surface never had", `{"rev":4,"message":"x"}`},
 		{"no revision", `{"message":"x"}`},
 		{"no message", `{"rev":3,"message":""}`},
 		{"a message too long", `{"rev":3,"message":"` + strings.Repeat("x", 1001) + `"}`},
@@ -55,6 +54,12 @@ func TestFluidErrorIntake_PublishedAsSystemNeverAsPerson(t *testing.T) {
 	}
 	if in := f.surfaceMessages(t, "input"); len(in) != 1 {
 		t.Errorf("a refused error was published: input holds %d", len(in))
+	}
+	// A revision the surface never had is taken as the stored one (RFC IH
+	// §6.4: no answer may probe how far the stored tree has moved), here
+	// already reported.
+	if w := f.postAs(alice, intakeError, "application/json", `{"rev":4,"message":"x"}`); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "already") {
+		t.Errorf("a revision past the stored one: %d %s; want it taken as revision 3, already reported", w.Code, w.Body)
 	}
 }
 

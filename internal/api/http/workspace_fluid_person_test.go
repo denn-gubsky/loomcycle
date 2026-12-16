@@ -200,9 +200,6 @@ func TestFluidExclusive_StaleSeenRevRefused(t *testing.T) {
 	if n := len(f.messages(t, "events")); n != 0 {
 		t.Fatalf("refused exclusive gestures published %d", n)
 	}
-	if w := f.postAs(bob, sharedBase+fluidEventPath, "application/json", `{"node":"approve","name":"approve","seen_rev":9}`); w.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("a seen_rev past the stored revision: %d %s; want 422", w.Code, w.Body)
-	}
 	if w := f.postAs(bob, sharedBase+fluidEventPath, "application/json", `{"node":"approve","name":"approve","seen_rev":4}`); w.Code != http.StatusAccepted {
 		t.Fatalf("a gesture on what the node still is: %d %s", w.Code, w.Body)
 	}
