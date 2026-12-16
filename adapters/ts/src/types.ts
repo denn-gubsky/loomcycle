@@ -5710,6 +5710,12 @@ export type DocumentToolInput = {
   /** set_remote: the binding syncs on its own when a trigger fires (default
    *  false). */
   auto?: boolean;
+  /** set_remote, git sources only (a document or a folder): how an image
+   *  part is written to the file. inline (default) writes its bytes as a data
+   *  URI; omit writes `![caption](loom-image:<chunk id>)`, so a redraw alone
+   *  changes nothing in the file (RFC IC Amendment 1). A peer or Skybits
+   *  binding refuses it. */
+  images?: "inline" | "omit";
   /** resolve_conflict: the conflict record to settle, as list_conflicts
    *  returns it (RFC IC P3). */
   conflict_id?: string;
