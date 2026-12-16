@@ -3229,6 +3229,14 @@
         if (h.wake && res.status === 202 && rev === sentRev && !away) setWaiting(true);
       }
     }
+    if (away && res.status === 202) {
+      // A parked surface whose owner chose on_event start says whether
+      // the event started the agent (RFC IH P4b); the action is kept either way.
+      let start = "";
+      try { start = (await res.clone().json()).start || ""; } catch (_) { /* not JSON */ }
+      if (start === "unavailable") toast("The agent is unavailable now. Your action is kept for it.");
+      else if (start === "started" || start === "starting") toast("The agent is starting. Your action is kept for it.");
+    }
     if (res.status === 429) {
       setWaiting(false);
       let full = false;

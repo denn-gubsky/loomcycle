@@ -178,12 +178,19 @@ func TestSurfaceClose_OwnerHTTPRoutes(t *testing.T) {
 			t.Fatalf("%s/%s's patch: %d %s; want 404", p.TenantID, p.Subject, w.Code, w.Body)
 		}
 	}
-	w = f.call(aliceRun, http.MethodPatch, "/", `{"on_event":"start"}`, func(w http.ResponseWriter, r *http.Request) {
+	w = f.call(aliceRun, http.MethodPatch, "/", `{"on_event":"wake"}`, func(w http.ResponseWriter, r *http.Request) {
 		r.SetPathValue("id", parkedID)
 		f.srv.handleExposurePatch(w, r)
 	}, nil)
 	if w.Code != http.StatusBadRequest {
-		t.Fatalf("on_event start before P4b: %d %s; want 400", w.Code, w.Body)
+		t.Fatalf("on_event wake: %d %s; want 400", w.Code, w.Body)
+	}
+	w = f.call(aliceRun, http.MethodPatch, "/", `{"on_event":"start"}`, func(w http.ResponseWriter, r *http.Request) {
+		r.SetPathValue("id", parkedID)
+		f.srv.handleExposurePatch(w, r)
+	}, nil)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"on_event":"start"`) {
+		t.Fatalf("on_event start: %d %s; want 200", w.Code, w.Body)
 	}
 	w = f.call(aliceRun, http.MethodDelete, "/", "", func(w http.ResponseWriter, r *http.Request) {
 		r.SetPathValue("id", parkedID)

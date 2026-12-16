@@ -80,6 +80,9 @@ const (
 	TriggerA2A      = "a2a"
 	TriggerSubagent = "subagent"
 	TriggerResume   = "resume"
+	// TriggerSurface: a member's event on a parked persistent surface
+	// started the run (RFC IH §6.13.4).
+	TriggerSurface = "surface"
 )
 
 // RunStatusUnknown is the status of a run whose span ended with no terminal

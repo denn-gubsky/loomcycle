@@ -653,7 +653,29 @@ func (s *Server) fluidPost(x *exposureHandler, w http.ResponseWriter, r *http.Re
 	if sw != nil {
 		a.Body = sw.answer(a.Body)
 	}
+	if e.Parked() && channel == fluid.ChannelEvents && a.Status == http.StatusAccepted {
+		// The event is queued: with on_event start it may also start the
+		// owner's run (RFC IH §6.13.4). Whatever happens to the start, the
+		// event stays queued for the run that adopts the surface.
+		if v := s.startSurfaceRun(r.Context(), x, e, p, person); v != "" {
+			a.Body = withAnswerField(a.Body, "start", v)
+		}
+	}
 	fluidPublishAnswer(w, a)
+}
+
+// withAnswerField adds key: value to a publish's JSON answer.
+func withAnswerField(body []byte, key, value string) []byte {
+	var out map[string]any
+	if json.Unmarshal(body, &out) != nil || out == nil {
+		out = map[string]any{}
+	}
+	out[key] = value
+	b, err := json.Marshal(out)
+	if err != nil {
+		return body
+	}
+	return b
 }
 
 // fluidErrorPost takes an error the page hit while drawing a revision of the
