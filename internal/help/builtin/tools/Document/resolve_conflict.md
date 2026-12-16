@@ -33,8 +33,13 @@ writes one `document_sync` audit line.
 ## Returns
 
 `{conflict_id, document_id, resolved: true, take, written_local,
-written_remote, commit?}`. A side that already held the chosen text is not
-written.
+written_remote, commit?, image_not_taken?}`. A side that already held the
+chosen text is not written.
+
+On a git binding with `images: omit`, `take: remote` on an image part whose
+file holds the image's bytes (a data URI put over the link) takes the image
+too, as a pull does. One the image store refuses (its type or size) is named
+in `image_not_taken`, and the stored image stays.
 
 ## Errors
 

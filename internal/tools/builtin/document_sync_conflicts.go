@@ -399,11 +399,23 @@ func (d *Document) resolveConflict(ctx context.Context, key sqlmem.ScopeKey, msc
 		}
 	}
 	wroteLocal, wroteRemote, commit := false, false, ""
+	imageRefused := ""
 	if !sameHead(chosen.title, chosen.body, local.title, local.body) {
 		if err := d.writeGitPart(ctx, key, mscope, localID, w.local.revision[localID], chosen.title, chosen.body); err != nil {
 			return errFrom(op+": "+err.Error(), err), nil
 		}
 		wroteLocal = true
+		// Taking the file's version of an image part under omit takes its image
+		// too, as a pull does (RFC IC Amendment 1); else the next push writes
+		// the link over it. The person chose the file's side here, so a redraw
+		// since the last sync does not stop it.
+		if !isHead && in.Take == conflictTakeRemote && w.b.omitImages() && w.remoteOff[ri].c.assetData != "" {
+			why, err := d.pullGitImage(ctx, key, mscope, localID, w.remoteOff[ri])
+			if err != nil {
+				return errFrom(op+": image: "+err.Error(), err), nil
+			}
+			imageRefused = why
+		}
 		if w.local, err = d.gitLocalSnapshot(ctx, key, mscope, docID, w.b.omitImages()); err != nil {
 			return errFrom(op+": "+err.Error(), err), nil
 		}
@@ -457,6 +469,9 @@ func (d *Document) resolveConflict(ctx context.Context, key sqlmem.ScopeKey, msc
 		"written_local": wroteLocal, "written_remote": wroteRemote}
 	if commit != "" {
 		out["commit"] = commit
+	}
+	if imageRefused != "" {
+		out["image_not_taken"] = imageRefused
 	}
 	return okJSON(out)
 }

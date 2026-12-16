@@ -413,3 +413,38 @@ func TestDocumentSyncGitImages_RedrawHereAndImageInGitIsAConflict(t *testing.T) 
 		})
 	}
 }
+
+// resolve_conflict take=remote on an image part pulls the file's image, as a
+// pull does; the next push then writes the link, and the image stays.
+func TestDocumentSyncGitImages_ResolveTakeRemotePullsTheImage(t *testing.T) {
+	e := newGitSyncEnv(t)
+	docID, imgID := e.imageDoc(t, "Guide", "/kb/guide")
+	e.do(t, e.ctx, fmt.Sprintf(`{"op":"set_remote","scope":"user","id":%q,"source":"repo","remote_ref":"docs:docs/pic.md","direction":"both","conflict_rule":"hold","images":"omit"}`, docID))
+	e.syncOp(t, docID, "sync", "push")
+
+	// The caption changes on both sides, so the part conflicts by its text.
+	e.do(t, e.ctx, fmt.Sprintf(`{"op":"update_chunk","scope":"user","id":%q,"body":"a chart, here","revision":%d}`, imgID, chunkRevision(t, e.d, e.ctx, imgID)))
+	remoteCommit(t, e.f, "docs", map[string]string{"docs/pic.md": "# Guide\n\n## Intro\n\nhello\n\n## Figure\n\n![a chart, there](" + dataURI(gitImgC) + ")\n"})
+	e.syncOp(t, docID, "sync", "pull")
+	recs := e.conflicts(t, docID, "open")
+	if len(recs) != 1 {
+		t.Fatalf("open conflicts = %v, want one", recs)
+	}
+	res := e.do(t, e.ctx, fmt.Sprintf(`{"op":"resolve_conflict","scope":"user","id":%q,"conflict_id":%q,"take":"remote"}`, docID, recs[0].(map[string]any)["id"]))
+	if res["resolved"] != true || res["image_not_taken"] != nil {
+		t.Fatalf("resolve take remote = %v", res)
+	}
+	if got := e.asset(t, imgID); !bytes.Equal(got, gitImgC) {
+		t.Fatalf("take=remote left the image %q, want the file's", got)
+	}
+	push := e.syncOp(t, docID, "sync", "push")
+	if push["state"] != syncStateInSync || len(push["conflicts"].([]any)) != 0 {
+		t.Fatalf("push after resolving = %v", push)
+	}
+	if file := remoteFile(t, e.f, "docs", "docs/pic.md"); !strings.Contains(file, "![a chart, there](loom-image:"+imgID+")") {
+		t.Errorf("the file after the push is %q", file)
+	}
+	if got := e.asset(t, imgID); !bytes.Equal(got, gitImgC) {
+		t.Errorf("the push left the image %q", got)
+	}
+}
