@@ -68,7 +68,7 @@ func (h *Handler) personGate(p SurfacePerson, row store.WorkspaceRow, wake bool)
 // PublishPersonAs is PublishPersonAfter for a person of a possibly shared
 // surface: held to their own bounds first, and published with their role
 // recorded (RFC IH §6.6). With p.Role "" it is PublishPersonAfter.
-func (h *Handler) PublishPersonAs(ctx context.Context, row store.WorkspaceRow, channel string, body []byte, p SurfacePerson, beforeWrite func(context.Context)) Answer {
+func (h *Handler) PublishPersonAs(ctx context.Context, row store.WorkspaceRow, channel string, body []byte, p SurfacePerson, beforeWrite BeforeWrite) Answer {
 	return h.publishForSurface(ctx, row, channel, body, wsspec.PersonPublisher(p.Subject), p, beforeWrite)
 }
 

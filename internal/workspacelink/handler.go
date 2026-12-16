@@ -178,13 +178,18 @@ func (h *Handler) PublishPerson(ctx context.Context, row store.WorkspaceRow, cha
 	return h.PublishPersonAfter(ctx, row, channel, body, subject, nil)
 }
 
-// PublishPersonAfter is PublishPerson with beforeWrite run once the message
-// has passed every check and gate (declaration, size, schema, the channel's
-// rate, the wake bound) and just before it is written: the intake applies
-// the event's prepared reaction there (RFC HM Amendment 3), so a refused or
-// throttled event never moves the surface's tree. A nil beforeWrite is
-// PublishPerson.
-func (h *Handler) PublishPersonAfter(ctx context.Context, row store.WorkspaceRow, channel string, body []byte, subject string, beforeWrite func(context.Context)) Answer {
+// BeforeWrite runs once a surface's message has passed every check and gate
+// (declaration, size, schema, the person's bounds, the channel's rate, the
+// wake bound) and just before it is written: the intake applies the event's
+// prepared reaction there (RFC HM Amendment 3), so a refused or throttled
+// event never moves the surface's tree, and checks an exclusive or claimed
+// gesture against the stored tree by compare-and-set (RFC IH §6.7). When it
+// reports refused, its answer is the publish's and nothing is written.
+type BeforeWrite func(context.Context) (refusal Answer, refused bool)
+
+// PublishPersonAfter is PublishPerson with beforeWrite (BeforeWrite). A nil
+// beforeWrite is PublishPerson.
+func (h *Handler) PublishPersonAfter(ctx context.Context, row store.WorkspaceRow, channel string, body []byte, subject string, beforeWrite BeforeWrite) Answer {
 	return h.publishForSurface(ctx, row, channel, body, wsspec.PersonPublisher(subject), SurfacePerson{}, beforeWrite)
 }
 
@@ -200,7 +205,7 @@ func (h *Handler) PublishComponent(ctx context.Context, row store.WorkspaceRow, 
 
 // publishForSurface is the core's own publish on a surface's channel, under
 // one of its reserved publishers.
-func (h *Handler) publishForSurface(ctx context.Context, row store.WorkspaceRow, channel string, body []byte, publisher string, person SurfacePerson, beforeWrite func(context.Context)) Answer {
+func (h *Handler) publishForSurface(ctx context.Context, row store.WorkspaceRow, channel string, body []byte, publisher string, person SurfacePerson, beforeWrite BeforeWrite) Answer {
 	if row.Channels == nil || len(*row.Channels) == 0 {
 		return refusal(http.StatusForbidden, "not_linked", "the workspace declares no channels")
 	}
@@ -220,7 +225,7 @@ func (h *Handler) publishForSurface(ctx context.Context, row store.WorkspaceRow,
 // gateAndWrite applies the channel's rate and the workspace's wake bound to
 // a checked message, runs beforeWrite (if any) once both let it through,
 // then writes it under publisher.
-func (h *Handler) gateAndWrite(ctx context.Context, row store.WorkspaceRow, ch store.WorkspaceChannel, channel string, body []byte, publisher string, person SurfacePerson, beforeWrite func(context.Context)) Answer {
+func (h *Handler) gateAndWrite(ctx context.Context, row store.WorkspaceRow, ch store.WorkspaceChannel, channel string, body []byte, publisher string, person SurfacePerson, beforeWrite BeforeWrite) Answer {
 	c := Call{Channel: channel, Body: body}
 	// A person of a shared surface is held to their own bounds first (RFC
 	// IH §6.9), so one person over theirs spends none of the surface's or
@@ -249,7 +254,9 @@ func (h *Handler) gateAndWrite(ctx context.Context, row store.WorkspaceRow, ch s
 		}
 	}
 	if beforeWrite != nil {
-		beforeWrite(ctx)
+		if a, refused := beforeWrite(ctx); refused {
+			return a
+		}
 	}
 	res, err := h.Writer.Write(ctx, channels.WriteRequest{
 		Channel:  wsspec.StoredName(row.ID, c.Channel),
@@ -436,6 +443,10 @@ func throttled(wait time.Duration, detail string) Answer {
 	a.RetryAfter = RetryAfterSeconds(wait)
 	return a
 }
+
+// Refusal is the link's own refusal answer, {error, detail}: a BeforeWrite
+// answers with it.
+func Refusal(status int, class, detail string) Answer { return refusal(status, class, detail) }
 
 func refusal(status int, class, detail string) Answer {
 	return jsonAnswer(status, map[string]string{"error": class, "detail": detail})

@@ -414,6 +414,24 @@ func (m *Manager) TenantSurface(ctx context.Context, tenantID, id string) (store
 	return m.liveSurfaceRow(ctx, tenantID, id)
 }
 
+// SurfacePersonGroups is subject's groups in surface e's tenant, closed
+// over nesting, read through the directory's cache (at most memberRecheck
+// old, D4): what a node's visible_to group:<id> is matched against (RFC IH
+// §6.4). The owner's are read the same way. None while sharing is off, or
+// for a subject the directory does not know; a fault is returned, and the
+// caller then matches no group.
+func (m *Manager) SurfacePersonGroups(ctx context.Context, e store.WorkspaceExposure, subject string) ([]string, error) {
+	if !m.sharingOn() || subject == "" {
+		return nil, nil
+	}
+	// No agent: the directory reads the groups only.
+	f, err := m.memberFacts(ctx, e.TenantID, subject, "")
+	if err != nil || !f.Exists {
+		return nil, err
+	}
+	return slices.Clone(f.Groups), nil
+}
+
 // SurfaceShared reports whether surface e has an active entry now: whether
 // its people's posts carry their role and their own bounds.
 func (m *Manager) SurfaceShared(ctx context.Context, e store.WorkspaceExposure) (bool, error) {

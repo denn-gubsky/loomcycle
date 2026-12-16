@@ -440,7 +440,20 @@
     }
     typeOf(node).update(el, bound(withHost(node)), keep);
     if (!componentType(node.type)) nodeDesign(el, node);
+    claimMark(el, node);
     return el;
+  }
+
+  // claimMark shows a node someone claimed (RFC IH §6.7): the runtime wrote
+  // claimed_by on it, and its claim gestures are taken. The page cannot act
+  // on them (inert); the core refuses them anyway (409 claimed).
+  function claimMark(el, node) {
+    const by = typeof node.claimed_by === "string" ? node.claimed_by : "";
+    const locked = !!by && Object.values(node.on || {}).some((h) => h && h.claim);
+    if (by) { el.dataset.flClaimed = ""; el.title = "Taken by " + by; }
+    else if ("flClaimed" in el.dataset) { delete el.dataset.flClaimed; el.removeAttribute("title"); }
+    if (locked) el.dataset.flClaimLocked = ""; else delete el.dataset.flClaimLocked;
+    el.inert = locked;
   }
 
   // nodeDesign sets a node's own design choices (RFC HM Amendment 4,
@@ -1670,8 +1683,10 @@
     applyDesign();
     let applied = false;
     try {
-      const res = await post("./_fluid/event", { node: node.id, name: "theme", value: t });
-      if (res.status === 202) applied = (await res.json()).theme === "applied";
+      const res = await post("./_fluid/event", { node: node.id, name: "theme", value: t, seen_rev: rev });
+      // A member's pick is theirs (RFC IH D6): kept on their page, never
+      // stored on the design everyone sees.
+      if (res.status === 202) { const t = (await res.json()).theme; applied = t === "applied" || t === "personal"; }
       else if (res.status === 429) toast("Too many changes. Try again in a moment.");
     } catch (_) { /* not stored: go back */ }
     if (!applied && storedDesign === sent && sent) {
@@ -3205,7 +3220,9 @@
     const ahead = Array.isArray(h.then) && react(h.then);
     // A parked surface has no agent to wait for: its event is kept.
     if (h.wake && !ahead && !away) setWaiting(true);
-    const body = { node: node.id, name: h.event };
+    // seen_rev is the revision this page drew (RFC IH §6.7): the runtime
+    // holds an exclusive gesture to it.
+    const body = { node: node.id, name: h.event, seen_rev: sentRev };
     if (value !== null && value !== undefined) body.value = value;
     if (tz) body.tz = tz;
     // Back to the runtime's tree when it did not apply the reaction and has
@@ -3242,7 +3259,17 @@
       let full = false;
       try { full = (await res.clone().json()).error === "queue_full"; } catch (_) { /* not JSON */ }
       toast(full ? "The agent is away and its queue of your actions is full." : "The agent is busy. Try again in a moment.");
-    } else if (res.status >= 400 && res.status !== 409) {
+    } else if (res.status === 409) {
+      // The page is behind the runtime: the stream brings the tree it
+      // holds. A claim someone else made first, or an exclusive gesture on
+      // a node that changed, is said (RFC IH §6.7); a plain stale one stays
+      // quiet, as before.
+      setWaiting(false);
+      let error = "";
+      try { error = (await res.clone().json()).error || ""; } catch (_) { /* not JSON */ }
+      if (error === "claimed") toast("Someone else has taken this.");
+      else if (h.exclusive) toast("This changed while you were looking. Look again.");
+    } else if (res.status >= 400) {
       setWaiting(false);
       toast("That did not reach the agent.");
     }

@@ -27,19 +27,21 @@ func parseHandlers(raw json.RawMessage, id string, depth int) (map[string]Handle
 	out := make(map[string]Handler, len(entries))
 	for _, g := range sortedKeys(entries) {
 		var h struct {
-			Event string            `json:"event"`
-			Wake  bool              `json:"wake"`
-			Then  []json.RawMessage `json:"then"`
+			Event     string            `json:"event"`
+			Wake      bool              `json:"wake"`
+			Then      []json.RawMessage `json:"then"`
+			Exclusive bool              `json:"exclusive"`
+			Claim     bool              `json:"claim"`
 		}
 		dec := json.NewDecoder(bytes.NewReader(entries[g]))
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&h); err != nil {
-			return nil, invalidf("node %q: on %q must be {event, wake?, then?}: %v", id, g, err)
+			return nil, invalidf("node %q: on %q must be {event, wake?, then?, exclusive?, claim?}: %v", id, g, err)
 		}
 		if !namePattern.MatchString(h.Event) {
 			return nil, invalidf("node %q: event name %q: a-z, 0-9 and _, starting with a letter, at most 32", id, h.Event)
 		}
-		handler := Handler{Event: h.Event, Wake: h.Wake}
+		handler := Handler{Event: h.Event, Wake: h.Wake, Exclusive: h.Exclusive, Claim: h.Claim}
 		if h.Then != nil {
 			if len(h.Then) == 0 || len(h.Then) > MaxPatchOps {
 				return nil, invalidf("node %q: on %q: then is 1 to %d patch ops", id, g, MaxPatchOps)
@@ -222,6 +224,14 @@ func HasReaction(t Tree, node, name string) bool {
 // the core's own close (D30); a then that no longer applies is dropped and
 // the close still made.
 func React(t Tree, node, name string, lim Limits) (Tree, bool, error) {
+	return ReactAs(t, node, name, lim, true)
+}
+
+// ReactAs is React with the core's own close of a dismissed dialog (D30)
+// made only when closeDialog: a dialog several people of a shared surface
+// see is closed on the page of the person who closed it, never in the tree
+// everyone shares (RFC IH D7). Its then, if any, still applies.
+func ReactAs(t Tree, node, name string, lim Limits, closeDialog bool) (Tree, bool, error) {
 	if t.Root == nil {
 		return t, false, invalidf("the surface shows no tree")
 	}
@@ -234,7 +244,7 @@ func React(t Tree, node, name string, lim Limits) (Tree, bool, error) {
 		return t, false, invalidf("node %q declares no event %q", node, name)
 	}
 	ops := h.Then
-	if n.Type == TypeDialog {
+	if n.Type == TypeDialog && closeDialog {
 		ops = closeDismissedDialog(t, node, ops, lim)
 	}
 	if len(ops) == 0 {

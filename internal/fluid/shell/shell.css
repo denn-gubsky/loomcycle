@@ -350,6 +350,7 @@ body.fl-waiting .fl-thinking { display: flex; }
 .fl-map-attr { position: absolute; bottom: 0; inset-inline-end: 0; padding: 1px 6px; font-size: .7em; color: var(--fl-muted); background: color-mix(in srgb, var(--fl-bg) 80%, transparent); border-start-start-radius: 6px; }
 
 /* A value bound under a feed whose last success is too old (RFC HR §3.2). */
+[data-fl-claim-locked] { opacity: .6; }
 [data-fl-stale] { opacity: .55; filter: grayscale(.6); transition: opacity var(--fl-duration) ease, filter var(--fl-duration) ease; }
 
 

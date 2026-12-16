@@ -51,9 +51,13 @@ A node is `{"id", "type", ...props, "children"?, "on"?, "bind"?, "from"?}`.
 - `id`: 1-64 of `A-Z a-z 0-9 _ -`, unique in the tree. Keep a node's id when
   you change it: the page morphs it to its new place and content. A new id
   enters, a missing one leaves.
-- `on`: a gesture to `{"event": "<name>", "wake": true|false, "then"?: [...]}`.
-  Name events `a-z0-9_`, starting with a letter. `then` is a prepared
-  reaction (below).
+- `on`: a gesture to `{"event": "<name>", "wake": true|false, "then"?: [...],
+  "exclusive"?: true, "claim"?: true}`. Name events `a-z0-9_`, starting
+  with a letter. `then` is a prepared reaction (below); `exclusive` and
+  `claim` hold a gesture against other people's (Several people at once,
+  below).
+- `visible_to`: on a shared surface, who sees the node (Several people at
+  once, below).
 - `bind`: keeps an input's value on the page as the person types (read it
   with `state`, or have a `form` send it).
 - `from`: binds props to the data model, `{"<prop>": "<JSON Pointer>"}`
@@ -66,7 +70,7 @@ The types:
 | `screen`, `stack`, `row`, `card`, `grid` | children; `card`: `title`; `grid`: `columns` (1-6) | — |
 | `tabs` | children: the panels (at most 12), each with a `label` for its tab; `label`, `selected` (the starting index) | `change`, only if you declare it: the panel's index |
 | `section` | children; `title` (required), `open` (false): folds on the page | — |
-| `dialog` | children; `title`, `open` (false): drawn over the page while `open` | `dismiss` (the person closed it): none; the core stores `open: false` |
+| `dialog` | children; `title`, `open` (false): drawn over the page while `open` | `dismiss` (the person closed it): none; the core stores `open: false` (on a shared surface, only for a dialog one person sees: see below) |
 | `divider` | `spacing` (0-12 space steps) | — |
 | `spacer` | `size` (0-12 space steps, default 4) | — |
 | `heading` | `text`, `level` (1-3) | — |
@@ -372,6 +376,49 @@ answer in one call, and the person does not wait for you.
 - A `then` counts toward the tree's size.
 - A reaction always morphs: it has no `transition` of its own, and the
   page has already drawn it when the runtime's tree catches up.
+
+## Several people at once (`visible_to`, `exclusive`, `claim`)
+
+A surface you share (`op=share`) is one tree, yours, shown to each member.
+Three tools let you draw it for several people:
+
+- **`visible_to`** on a node: a list of `owner` (your user), `participants`,
+  `viewers`, `user:<id>` and `group:<id>` (1 to 32). The node, with
+  everything under it, is shown only to the people it names; to anyone
+  else it does not exist: it is not sent to their page, and an event they
+  post on it is refused as one on a node the tree lacks. Use it for a hand
+  of cards, a reviewer's own checklist, your user's own controls. It hides
+  a node from a page, not from the data model: a value bound with `from`
+  is in every page's data, so a hidden node should bind only data meant
+  for everyone, or carry its values itself. A tabs' panel takes no
+  `visible_to` (put it inside the panel). A `group:` entry names no one
+  while the operator's sharing is off.
+- **`exclusive: true`** on an `on` entry: the gesture is accepted only
+  when the node (its props, its `on` and everything under it) has not
+  changed since the revision the person's page drew. Use it where acting
+  on an outdated label or value would be wrong ("approve this version").
+  The node may hold no `visible_to` below it (refused): a change to what
+  some cannot see would refuse their gesture, and so tell them of it.
+- **`claim: true`** on an `on` entry: the first person's gesture claims the
+  node, and the runtime writes `claimed_by` (their id) and `claimed_at` on
+  it, which the page shows to everyone who sees the node; anyone else's is
+  refused until you change the node or render again. Any `then` (anyone's)
+  that updates or replaces the claimed node releases the claim too. Use it
+  for "take this task" or "buzz in". You cannot write `claimed_by`
+  yourself: a render or a patch that carries it has it dropped.
+
+Every event carries `seen_rev`, the revision the person's page drew, beside
+`rev`, the revision the runtime checked it against: "acted on revision 6
+while the tree was at 7". It is the page's word, so information only,
+except under `exclusive`.
+
+What stays shared: a `then` one person triggers moves the tree everyone
+sees, and with `exclusive` a later person's gesture on a tree another
+reaction has moved is refused instead of skipping its reaction. A dialog
+several people see closes only on the page of the person who closed it
+(you still get their `dismiss`); a dialog one person sees closes in the
+tree, as on a surface nobody shares. A member's theme pick is theirs: drawn
+on their page and kept in their `host.theme`, never the design.
 
 ## The person's device (`host`)
 

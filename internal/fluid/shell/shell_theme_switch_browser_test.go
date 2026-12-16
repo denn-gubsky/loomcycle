@@ -76,7 +76,7 @@ func TestShell_ThemeSwitchAndNodeChoicesDrawAndPost(t *testing.T) {
 			body = []byte(setup)
 		case "/_fluid/event":
 			b, _ := io.ReadAll(io.LimitReader(r.Body, 1<<16))
-			events <- string(b)
+			events <- seenRevStripped(b)
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusAccepted)
 			_, _ = w.Write([]byte(`{"id":"m1","theme":"` + answer.Load().(string) + `"}`))

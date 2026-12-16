@@ -66,10 +66,17 @@ var (
 // §4, Amendment 3): a patch the core applies to the stored tree when the
 // person triggers the event, before the event is published, so the next
 // screen shows at once.
+//
+// Exclusive and Claim are RFC IH §6.7's guards against several people
+// acting at once (concurrency.go): an exclusive gesture is refused when its
+// node changed after the revision the person saw, and a claim gesture
+// claims its node for the first person.
 type Handler struct {
-	Event string    `json:"event"`
-	Wake  bool      `json:"wake,omitempty"`
-	Then  []PatchOp `json:"then,omitempty"`
+	Event     string    `json:"event"`
+	Wake      bool      `json:"wake,omitempty"`
+	Then      []PatchOp `json:"then,omitempty"`
+	Exclusive bool      `json:"exclusive,omitempty"`
+	Claim     bool      `json:"claim,omitempty"`
 }
 
 // Node is one node of the tree. Props holds every other key as the agent
@@ -175,6 +182,11 @@ func checkNode(n *Node, spec typeSpec) error {
 			if len(h.Then) > 0 {
 				return invalidf("node %q: a custom component's events carry no then", n.ID)
 			}
+			// Nor are they the person's to hold to what they saw or to claim
+			// with (RFC IH §6.7).
+			if h.Exclusive || h.Claim {
+				return invalidf("node %q: a custom component's events take no exclusive or claim", n.ID)
+			}
 		case !spec.gestures[gesture]:
 			return invalidf("node %q: a %s has no gesture %q", n.ID, n.Type, gesture)
 		}
@@ -191,6 +203,9 @@ func checkNode(n *Node, spec typeSpec) error {
 		}
 	}
 	if err := checkFrom(n, spec); err != nil {
+		return err
+	}
+	if err := checkVisibleTo(n); err != nil {
 		return err
 	}
 	if !spec.custom {

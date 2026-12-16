@@ -184,7 +184,7 @@ func openInputsPage(t *testing.T, treeJS string) *inputsPage {
 			body = []byte(treeJS)
 		case "/_fluid/event":
 			b, _ := io.ReadAll(io.LimitReader(r.Body, 1<<16))
-			p.events <- string(b)
+			p.events <- seenRevStripped(b)
 			w.WriteHeader(http.StatusAccepted)
 			return
 		case "/_fluid/state":
@@ -355,6 +355,26 @@ func (p *inputsPage) typeDate(sel, value string) {
 			p.c.call(p.ctx, p.t, "Input.dispatchKeyEvent", map[string]any{"type": "keyUp", "key": ch})
 		}
 	}
+}
+
+// seenRevStripped is an event the page posted without its seen_rev, which
+// every event carries (RFC IH §6.7): the revision the page drew, a whole
+// number. One without it reads as a body no test expects.
+func seenRevStripped(b []byte) string {
+	var m map[string]any
+	if json.Unmarshal(b, &m) != nil {
+		return string(b)
+	}
+	rev, ok := m["seen_rev"].(float64)
+	if !ok || rev < 0 || rev != float64(int(rev)) {
+		return "no seen_rev: " + string(b)
+	}
+	delete(m, "seen_rev")
+	out, err := json.Marshal(m)
+	if err != nil {
+		return string(b)
+	}
+	return string(out)
 }
 
 func (p *inputsPage) expect(what string, want map[string]any) {
