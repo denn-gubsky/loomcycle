@@ -69,8 +69,9 @@ const documentSourceDefDescription = `Author, fork, retire, and inspect named do
 	`and only for a repository its allowed_urls cover, and its host must be in the operator's git host lists ` +
 	`(LOOMCYCLE_GIT_SOURCE_HOSTS, LOOMCYCLE_GIT_PUSH_HOSTS to push) rather than the HTTP allowlist; config.allow_default_branch ` +
 	`lets its bindings push to the repository's default branch, and only an operator outside a run may set it. ` +
-	`kind skybits is a Skybits doc reached through a mounted MCP server: config.mcp_server names it, and nothing else is set ` +
-	`(the server carries its own credential, resolved at each sync for the binding's subject).`
+	`kind skybits is a Skybits doc and kind google_docs a Google Doc, each reached through a mounted MCP server: ` +
+	`config.mcp_server names it, and nothing else is set (the server carries its own credential, resolved at each sync ` +
+	`for the binding's subject).`
 
 const documentSourceDefInputSchema = `{
   "type": "object",
@@ -541,7 +542,7 @@ func (s *DocumentSourceDef) checkAuthorCredential(ctx context.Context, def merge
 	// each sync for the binding's subject (user over tenant), only for a
 	// repository its allowed_urls cover, and only to a host the operator lists
 	// for git (RFC IC 3.5).
-	if def.Kind == config.DocumentSourceKindGit || def.Kind == config.DocumentSourceKindSkybits {
+	if def.Kind == config.DocumentSourceKindGit || config.IsMCPDocumentSourceKind(def.Kind) {
 		return nil
 	}
 	peer := remotePeerCredential{
@@ -626,17 +627,18 @@ func validateDocumentSourceDef(cfg *config.Config, def mergedDocumentSourceDef, 
 		}
 		return requirePublicIPLiteral("config.base_url", def.Config.BaseURL)
 	}
-	// A skybits source (RFC IC 3.6) names a mounted MCP server; the server is
-	// the tenant's or the operator's, under the MCP access rules, and carries
-	// its own credential, so the source dials nothing and sends nothing itself.
-	if def.Kind == config.DocumentSourceKindSkybits {
-		return config.ValidateSkybitsDocumentSource(def.toConfig())
+	// A skybits or google_docs source (RFC IC 3.6) names a mounted MCP server;
+	// the server is the tenant's or the operator's, under the MCP access rules,
+	// and carries its own credential, so the source dials nothing and sends
+	// nothing itself.
+	if config.IsMCPDocumentSourceKind(def.Kind) {
+		return config.ValidateMCPDocumentSource(def.toConfig())
 	}
 	if def.Config.AllowDefaultBranch {
 		return fmt.Errorf("config.allow_default_branch is for a git source")
 	}
 	if def.Config.MCPServer != "" {
-		return fmt.Errorf("config.mcp_server is for a skybits source")
+		return fmt.Errorf("config.mcp_server is for a skybits or google_docs source")
 	}
 	// base_url is required and dialed. Unlike MemoryBackend's optional
 	// inprocess base_url, a document source has no meaning without a peer.

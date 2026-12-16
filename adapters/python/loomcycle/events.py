@@ -292,8 +292,13 @@ class ChannelEventInfo:
     publisher: str = ""
     publisher_kind: str = ""
     # A listener's delivery from a shared FluidUI surface (RFC IH): the
-    # person's role when the runtime published it (owner | participant).
+    # person's role when the runtime published it (owner | participant), or
+    # agent for an agent member's act.
     publisher_role: str = ""
+    # A listener's delivery of an agent member's act on a shared FluidUI
+    # surface (RFC IH §6.10): the user it acted for. publisher_kind is then
+    # agent, never person.
+    acting_for: str = ""
     # A listener's delivery: the message's whole JSON text when it is at most
     # 16 KiB. The publisher's content, untrusted.
     payload: str = ""
@@ -721,6 +726,7 @@ class AgentEvent:
                 publisher=c.publisher,
                 publisher_kind=c.publisher_kind,
                 publisher_role=c.publisher_role,
+                acting_for=c.acting_for,
                 payload=c.payload,
             )
         tr: Optional[TranscriptionInfo] = None

@@ -26,7 +26,22 @@ const (
 	// gesture of the person's, so it is never the person's. Reserved as the
 	// person's marker is.
 	ComponentPublisherPrefix = "_component:"
+	// AgentPublisherPrefix marks a message the core published for an agent
+	// member of a shared FluidUI surface (RFC IH §6.10, D13):
+	// AgentPublisher(run id). An agent's act is never a person's, never its
+	// user's and never the owner's. Reserved as the person's marker is.
+	AgentPublisherPrefix = "_agent:"
 )
+
+// AgentPublisher is the publisher id of a message the core published for
+// the agent member whose run is runID.
+func AgentPublisher(runID string) string { return AgentPublisherPrefix + runID }
+
+// AgentOf is the run an AgentPublisher id names, and whether p is one.
+func AgentOf(p string) (string, bool) {
+	s, ok := strings.CutPrefix(p, AgentPublisherPrefix)
+	return s, ok && s != ""
+}
 
 // ComponentPublisher is the publisher id of a message the core published
 // for a custom component on the page of the person subject.
@@ -63,6 +78,10 @@ const (
 	// surface: a message the core published for it (ComponentPublisher).
 	// The agent's code, never shown as the person's action.
 	PublisherKindComponent = "component"
+	// PublisherKindAgent is an agent member of a workspace's shared FluidUI
+	// surface: a message the core published for it (AgentPublisher). Never
+	// shown as a person's (RFC IH D13).
+	PublisherKindAgent = "agent"
 	// PublisherKindSubject is anyone else: a person, a token, or an agent's
 	// run, which publishes as its user, so the two are not told apart.
 	PublisherKindSubject = "subject"
@@ -92,17 +111,22 @@ func PublisherKind(stored, p string) string {
 		if _, ok := ComponentOf(p); ok {
 			return PublisherKindComponent
 		}
+		if _, ok := AgentOf(p); ok {
+			return PublisherKindAgent
+		}
 	}
 	return PublisherKindSubject
 }
 
 // IsReservedSubject reports whether s may not be a user's or a token's
 // subject: PublisherApp, so no principal can publish as the workspace's
-// application, and any PersonPublisher or ComponentPublisher id, so none
-// can publish as the person using a surface or as one of its components.
+// application, and any PersonPublisher, ComponentPublisher or AgentPublisher
+// id, so none can publish as the person using a surface, one of its
+// components or one of its agent members (RFC IH §7).
 // PublisherRuntime is not reserved: runs started on the runtime's behalf
 // (team walks, channel hooks) carry it as their user id, and the loop names
 // it "the runtime" only on a workspace's own channel.
 func IsReservedSubject(s string) bool {
-	return s == PublisherApp || strings.HasPrefix(s, PersonPublisherPrefix) || strings.HasPrefix(s, ComponentPublisherPrefix)
+	return s == PublisherApp || strings.HasPrefix(s, PersonPublisherPrefix) || strings.HasPrefix(s, ComponentPublisherPrefix) ||
+		strings.HasPrefix(s, AgentPublisherPrefix)
 }

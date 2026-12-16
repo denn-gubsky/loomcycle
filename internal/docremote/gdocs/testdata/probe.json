@@ -1,0 +1,924 @@
+{
+ "content": {
+  "commentsViewMode": "COMMENTS_VIEW_MODE_OMITTED",
+  "documentId": "fake-doc-id-0000000001",
+  "revisionId": "fake-revision-0001",
+  "suggestionsViewMode": "SUGGESTIONS_INLINE",
+  "tabs": [
+   {
+    "documentTab": {
+     "body": {
+      "content": [
+       {
+        "endIndex": 1,
+        "sectionBreak": {
+         "sectionStyle": {
+          "columnSeparatorStyle": "NONE",
+          "contentDirection": "LEFT_TO_RIGHT",
+          "sectionType": "CONTINUOUS"
+         }
+        }
+       },
+       {
+        "startIndex": 1,
+        "endIndex": 19,
+        "paragraph": {
+         "elements": [
+          {
+           "startIndex": 1,
+           "endIndex": 7,
+           "textRun": {
+            "content": "Shift ",
+            "textStyle": {},
+            "suggestedInsertionIds": [
+             "suggest.fake0001"
+            ]
+           }
+          },
+          {
+           "startIndex": 7,
+           "endIndex": 19,
+           "textRun": {
+            "content": "Probe title\n",
+            "textStyle": {}
+           }
+          }
+         ],
+         "paragraphStyle": {
+          "direction": "LEFT_TO_RIGHT",
+          "headingId": "h.fakeh1aaaaa",
+          "namedStyleType": "HEADING_1"
+         }
+        }
+       },
+       {
+        "startIndex": 19,
+        "endIndex": 104,
+        "paragraph": {
+         "elements": [
+          {
+           "startIndex": 19,
+           "endIndex": 66,
+           "textRun": {
+            "content": "Intro paragraph before the first section, with ",
+            "textStyle": {}
+           }
+          },
+          {
+           "startIndex": 66,
+           "endIndex": 70,
+           "textRun": {
+            "content": "bold",
+            "textStyle": {
+             "bold": true
+            }
+           }
+          },
+          {
+           "startIndex": 70,
+           "endIndex": 72,
+           "textRun": {
+            "content": ", ",
+            "textStyle": {}
+           }
+          },
+          {
+           "startIndex": 72,
+           "endIndex": 78,
+           "textRun": {
+            "content": "italic",
+            "textStyle": {
+             "italic": true
+            }
+           }
+          },
+          {
+           "startIndex": 78,
+           "endIndex": 80,
+           "textRun": {
+            "content": ", ",
+            "textStyle": {}
+           }
+          },
+          {
+           "startIndex": 80,
+           "endIndex": 91,
+           "textRun": {
+            "content": "inline code",
+            "textStyle": {
+             "foregroundColor": {
+              "color": {
+               "rgbColor": {
+                "blue": 0.21960784,
+                "green": 0.5019608,
+                "red": 0.09411765
+               }
+              }
+             },
+             "weightedFontFamily": {
+              "fontFamily": "Roboto Mono",
+              "weight": 400
+             }
+            }
+           }
+          },
+          {
+           "startIndex": 91,
+           "endIndex": 98,
+           "textRun": {
+            "content": " and a ",
+            "textStyle": {}
+           }
+          },
+          {
+           "startIndex": 98,
+           "endIndex": 102,
+           "textRun": {
+            "content": "link",
+            "textStyle": {
+             "link": {
+              "url": "https://example.com"
+             },
+             "underline": true
+            }
+           }
+          },
+          {
+           "startIndex": 102,
+           "endIndex": 104,
+           "textRun": {
+            "content": ".\n",
+            "textStyle": {}
+           }
+          }
+         ],
+         "paragraphStyle": {
+          "direction": "LEFT_TO_RIGHT",
+          "namedStyleType": "NORMAL_TEXT"
+         }
+        }
+       },
+       {
+        "startIndex": 104,
+        "endIndex": 122,
+        "paragraph": {
+         "elements": [
+          {
+           "startIndex": 104,
+           "endIndex": 122,
+           "textRun": {
+            "content": "Section A renamed\n",
+            "textStyle": {}
+           }
+          }
+         ],
+         "paragraphStyle": {
+          "direction": "LEFT_TO_RIGHT",
+          "headingId": "h.fakeh2aaaaa",
+          "namedStyleType": "HEADING_2"
+         }
+        }
+       },
+       {
+        "startIndex": 122,
+        "endIndex": 162,
+        "paragraph": {
+         "elements": [
+          {
+           "startIndex": 122,
+           "endIndex": 162,
+           "textRun": {
+            "content": "Body of section A, edited by the probe.\n",
+            "textStyle": {}
+           }
+          }
+         ],
+         "paragraphStyle": {
+          "direction": "LEFT_TO_RIGHT",
+          "namedStyleType": "NORMAL_TEXT"
+         }
+        }
+       },
+       {
+        "startIndex": 162,
+        "endIndex": 163,
+        "paragraph": {
+         "elements": [
+          {
+           "startIndex": 162,
+           "endIndex": 163,
+           "textRun": {
+            "content": "\n",
+            "textStyle": {}
+           }
+          }
+         ],
+         "paragraphStyle": {
+          "direction": "LEFT_TO_RIGHT",
+          "indentFirstLine": {
+           "unit": "PT"
+          },
+          "indentStart": {
+           "unit": "PT"
+          },
+          "namedStyleType": "NORMAL_TEXT",
+          "spaceAbove": {
+           "unit": "PT"
+          },
+          "spaceBelow": {
+           "unit": "PT"
+          }
+         }
+        }
+       },
+       {
+        "startIndex": 163,
+        "endIndex": 174,
+        "paragraph": {
+         "elements": [
+          {
+           "startIndex": 163,
+           "endIndex": 174,
+           "textRun": {
+            "content": "bullet one\n",
+            "textStyle": {}
+           }
+          }
+         ],
+         "paragraphStyle": {
+          "direction": "LEFT_TO_RIGHT",
+          "indentFirstLine": {
+           "magnitude": 18,
+           "unit": "PT"
+          },
+          "indentStart": {
+           "magnitude": 36,
+           "unit": "PT"
+          },
+          "namedStyleType": "NORMAL_TEXT",
+          "spacingMode": "COLLAPSE_LISTS"
+         },
+         "bullet": {
+          "listId": "kix.fakelist01",
+          "textStyle": {}
+         }
+        }
+       },
+       {
+        "startIndex": 174,
+        "endIndex": 185,
+        "paragraph": {
+         "elements": [
+          {
+           "startIndex": 174,
+           "endIndex": 185,
+           "textRun": {
+            "content": "bullet two\n",
+            "textStyle": {}
+           }
+          }
+         ],
+         "paragraphStyle": {
+          "direction": "LEFT_TO_RIGHT",
+          "indentFirstLine": {
+           "magnitude": 18,
+           "unit": "PT"
+          },
+          "indentStart": {
+           "magnitude": 36,
+           "unit": "PT"
+          },
+          "namedStyleType": "NORMAL_TEXT",
+          "spacingMode": "COLLAPSE_LISTS"
+         },
+         "bullet": {
+          "listId": "kix.fakelist01",
+          "textStyle": {}
+         }
+        }
+       },
+       {
+        "startIndex": 185,
+        "endIndex": 199,
+        "paragraph": {
+         "elements": [
+          {
+           "startIndex": 185,
+           "endIndex": 199,
+           "textRun": {
+            "content": "nested bullet\n",
+            "textStyle": {}
+           }
+          }
+         ],
+         "paragraphStyle": {
+          "direction": "LEFT_TO_RIGHT",
+          "indentFirstLine": {
+           "magnitude": 54,
+           "unit": "PT"
+          },
+          "indentStart": {
+           "magnitude": 72,
+           "unit": "PT"
+          },
+          "namedStyleType": "NORMAL_TEXT",
+          "spacingMode": "COLLAPSE_LISTS"
+         },
+         "bullet": {
+          "listId": "kix.fakelist01",
+          "nestingLevel": 1,
+          "textStyle": {}
+         }
+        }
+       },
+       {
+        "startIndex": 199,
+        "endIndex": 205,
+        "paragraph": {
+         "elements": [
+          {
+           "startIndex": 199,
+           "endIndex": 205,
+           "textRun": {
+            "content": "first\n",
+            "textStyle": {}
+           }
+          }
+         ],
+         "paragraphStyle": {
+          "direction": "LEFT_TO_RIGHT",
+          "indentFirstLine": {
+           "magnitude": 18,
+           "unit": "PT"
+          },
+          "indentStart": {
+           "magnitude": 36,
+           "unit": "PT"
+          },
+          "namedStyleType": "NORMAL_TEXT",
+          "spacingMode": "COLLAPSE_LISTS"
+         },
+         "bullet": {
+          "listId": "kix.fakelist02",
+          "textStyle": {}
+         }
+        }
+       },
+       {
+        "startIndex": 205,
+        "endIndex": 212,
+        "paragraph": {
+         "elements": [
+          {
+           "startIndex": 205,
+           "endIndex": 212,
+           "textRun": {
+            "content": "second\n",
+            "textStyle": {}
+           }
+          }
+         ],
+         "paragraphStyle": {
+          "direction": "LEFT_TO_RIGHT",
+          "indentFirstLine": {
+           "magnitude": 18,
+           "unit": "PT"
+          },
+          "indentStart": {
+           "magnitude": 36,
+           "unit": "PT"
+          },
+          "namedStyleType": "NORMAL_TEXT",
+          "spacingMode": "COLLAPSE_LISTS"
+         },
+         "bullet": {
+          "listId": "kix.fakelist02",
+          "textStyle": {}
+         }
+        }
+       },
+       {
+        "startIndex": 212,
+        "endIndex": 227,
+        "paragraph": {
+         "elements": [
+          {
+           "startIndex": 212,
+           "endIndex": 227,
+           "textRun": {
+            "content": "Subsection A.1\n",
+            "textStyle": {}
+           }
+          }
+         ],
+         "paragraphStyle": {
+          "direction": "LEFT_TO_RIGHT",
+          "headingId": "h.fakeh3aaaaa",
+          "namedStyleType": "HEADING_3"
+         }
+        }
+       },
+       {
+        "startIndex": 227,
+        "endIndex": 240,
+        "paragraph": {
+         "elements": [
+          {
+           "startIndex": 227,
+           "endIndex": 240,
+           "textRun": {
+            "content": "Text in A.1.\n",
+            "textStyle": {}
+           }
+          }
+         ],
+         "paragraphStyle": {
+          "direction": "LEFT_TO_RIGHT",
+          "namedStyleType": "NORMAL_TEXT"
+         }
+        }
+       },
+       {
+        "startIndex": 240,
+        "endIndex": 250,
+        "paragraph": {
+         "elements": [
+          {
+           "startIndex": 240,
+           "endIndex": 250,
+           "textRun": {
+            "content": "Section B\n",
+            "textStyle": {}
+           }
+          }
+         ],
+         "paragraphStyle": {
+          "direction": "LEFT_TO_RIGHT",
+          "headingId": "h.fakeh2bbbbb",
+          "namedStyleType": "HEADING_2"
+         }
+        }
+       },
+       {
+        "startIndex": 250,
+        "endIndex": 274,
+        "table": {
+         "columns": 2,
+         "rows": 2,
+         "tableRows": [
+          {
+           "startIndex": 251,
+           "endIndex": 266,
+           "tableCells": [
+            {
+             "startIndex": 252,
+             "endIndex": 259,
+             "content": [
+              {
+               "startIndex": 253,
+               "endIndex": 259,
+               "paragraph": {
+                "elements": [
+                 {
+                  "startIndex": 253,
+                  "endIndex": 259,
+                  "textRun": {
+                   "content": "Col 1\n",
+                   "textStyle": {
+                    "bold": true
+                   }
+                  }
+                 }
+                ],
+                "paragraphStyle": {
+                 "alignment": "START",
+                 "direction": "LEFT_TO_RIGHT",
+                 "namedStyleType": "NORMAL_TEXT"
+                }
+               }
+              }
+             ]
+            },
+            {
+             "startIndex": 259,
+             "endIndex": 266,
+             "content": [
+              {
+               "startIndex": 260,
+               "endIndex": 266,
+               "paragraph": {
+                "elements": [
+                 {
+                  "startIndex": 260,
+                  "endIndex": 266,
+                  "textRun": {
+                   "content": "Col 2\n",
+                   "textStyle": {
+                    "bold": true
+                   }
+                  }
+                 }
+                ],
+                "paragraphStyle": {
+                 "alignment": "START",
+                 "direction": "LEFT_TO_RIGHT",
+                 "namedStyleType": "NORMAL_TEXT"
+                }
+               }
+              }
+             ]
+            }
+           ],
+           "tableRowStyle": {
+            "tableHeader": true
+           }
+          },
+          {
+           "startIndex": 266,
+           "endIndex": 273,
+           "tableCells": [
+            {
+             "startIndex": 267,
+             "endIndex": 270,
+             "content": [
+              {
+               "startIndex": 268,
+               "endIndex": 270,
+               "paragraph": {
+                "elements": [
+                 {
+                  "startIndex": 268,
+                  "endIndex": 270,
+                  "textRun": {
+                   "content": "a\n",
+                   "textStyle": {}
+                  }
+                 }
+                ],
+                "paragraphStyle": {
+                 "alignment": "START",
+                 "direction": "LEFT_TO_RIGHT",
+                 "namedStyleType": "NORMAL_TEXT"
+                }
+               }
+              }
+             ]
+            },
+            {
+             "startIndex": 270,
+             "endIndex": 273,
+             "content": [
+              {
+               "startIndex": 271,
+               "endIndex": 273,
+               "paragraph": {
+                "elements": [
+                 {
+                  "startIndex": 271,
+                  "endIndex": 273,
+                  "textRun": {
+                   "content": "b\n",
+                   "textStyle": {}
+                  }
+                 }
+                ],
+                "paragraphStyle": {
+                 "alignment": "START",
+                 "direction": "LEFT_TO_RIGHT",
+                 "namedStyleType": "NORMAL_TEXT"
+                }
+               }
+              }
+             ]
+            }
+           ]
+          }
+         ]
+        }
+       },
+       {
+        "startIndex": 274,
+        "endIndex": 275,
+        "paragraph": {
+         "elements": [
+          {
+           "startIndex": 274,
+           "endIndex": 275,
+           "textRun": {
+            "content": "\n",
+            "textStyle": {}
+           }
+          }
+         ],
+         "paragraphStyle": {
+          "direction": "LEFT_TO_RIGHT",
+          "indentFirstLine": {
+           "unit": "PT"
+          },
+          "indentStart": {
+           "unit": "PT"
+          },
+          "namedStyleType": "NORMAL_TEXT",
+          "spaceAbove": {
+           "unit": "PT"
+          },
+          "spaceBelow": {
+           "unit": "PT"
+          }
+         }
+        }
+       },
+       {
+        "startIndex": 275,
+        "endIndex": 289,
+        "paragraph": {
+         "elements": [
+          {
+           "startIndex": 275,
+           "endIndex": 289,
+           "textRun": {
+            "content": "A blockquote.\n",
+            "textStyle": {}
+           }
+          }
+         ],
+         "paragraphStyle": {
+          "direction": "LEFT_TO_RIGHT",
+          "indentEnd": {
+           "magnitude": 30,
+           "unit": "PT"
+          },
+          "indentFirstLine": {
+           "magnitude": 30,
+           "unit": "PT"
+          },
+          "indentStart": {
+           "magnitude": 30,
+           "unit": "PT"
+          },
+          "namedStyleType": "NORMAL_TEXT"
+         }
+        }
+       },
+       {
+        "startIndex": 289,
+        "endIndex": 290,
+        "paragraph": {
+         "elements": [
+          {
+           "startIndex": 289,
+           "endIndex": 290,
+           "textRun": {
+            "content": "\n",
+            "textStyle": {}
+           }
+          }
+         ],
+         "paragraphStyle": {
+          "direction": "LEFT_TO_RIGHT",
+          "indentFirstLine": {
+           "unit": "PT"
+          },
+          "indentStart": {
+           "unit": "PT"
+          },
+          "namedStyleType": "NORMAL_TEXT",
+          "spaceAbove": {
+           "unit": "PT"
+          },
+          "spaceBelow": {
+           "unit": "PT"
+          }
+         }
+        }
+       },
+       {
+        "startIndex": 290,
+        "endIndex": 306,
+        "paragraph": {
+         "elements": [
+          {
+           "startIndex": 290,
+           "endIndex": 291,
+           "textRun": {
+            "content": "",
+            "textStyle": {
+             "foregroundColor": {
+              "color": {
+               "rgbColor": {
+                "blue": 0.3,
+                "green": 0.27,
+                "red": 0.21
+               }
+              }
+             }
+            }
+           }
+          },
+          {
+           "startIndex": 291,
+           "endIndex": 296,
+           "textRun": {
+            "content": "func ",
+            "textStyle": {
+             "fontSize": {
+              "magnitude": 9,
+              "unit": "PT"
+             },
+             "weightedFontFamily": {
+              "fontFamily": "Roboto Mono",
+              "weight": 400
+             }
+            }
+           }
+          },
+          {
+           "startIndex": 296,
+           "endIndex": 306,
+           "textRun": {
+            "content": "main() {}\n",
+            "textStyle": {
+             "fontSize": {
+              "magnitude": 9,
+              "unit": "PT"
+             },
+             "weightedFontFamily": {
+              "fontFamily": "Roboto Mono",
+              "weight": 400
+             }
+            }
+           }
+          }
+         ],
+         "paragraphStyle": {
+          "direction": "LEFT_TO_RIGHT",
+          "namedStyleType": "NORMAL_TEXT",
+          "spaceAbove": {
+           "unit": "PT"
+          },
+          "spaceBelow": {
+           "unit": "PT"
+          }
+         }
+        }
+       },
+       {
+        "startIndex": 306,
+        "endIndex": 317,
+        "paragraph": {
+         "elements": [
+          {
+           "startIndex": 306,
+           "endIndex": 307,
+           "textRun": {
+            "content": "",
+            "textStyle": {
+             "foregroundColor": {
+              "color": {
+               "rgbColor": {
+                "blue": 0.3,
+                "green": 0.27,
+                "red": 0.21
+               }
+              }
+             }
+            }
+           }
+          },
+          {
+           "startIndex": 307,
+           "endIndex": 317,
+           "textRun": {
+            "content": "Section C\n",
+            "textStyle": {}
+           }
+          }
+         ],
+         "paragraphStyle": {
+          "direction": "LEFT_TO_RIGHT",
+          "headingId": "h.fakeh2ccccc",
+          "namedStyleType": "HEADING_2"
+         }
+        }
+       },
+       {
+        "startIndex": 317,
+        "endIndex": 348,
+        "paragraph": {
+         "elements": [
+          {
+           "startIndex": 317,
+           "endIndex": 335,
+           "textRun": {
+            "content": "Last section with ",
+            "textStyle": {}
+           }
+          },
+          {
+           "startIndex": 335,
+           "endIndex": 341,
+           "textRun": {
+            "content": "strike",
+            "textStyle": {
+             "strikethrough": true
+            }
+           }
+          },
+          {
+           "startIndex": 341,
+           "endIndex": 348,
+           "textRun": {
+            "content": " text.\n",
+            "textStyle": {}
+           }
+          }
+         ],
+         "paragraphStyle": {
+          "direction": "LEFT_TO_RIGHT",
+          "namedStyleType": "NORMAL_TEXT"
+         }
+        }
+       }
+      ]
+     },
+     "lists": {
+      "kix.fakelist01": {
+       "listProperties": {
+        "nestingLevels": [
+         {
+          "bulletAlignment": "START",
+          "glyphFormat": "%0",
+          "indentFirstLine": {
+           "magnitude": 18,
+           "unit": "PT"
+          },
+          "indentStart": {
+           "magnitude": 36,
+           "unit": "PT"
+          },
+          "startNumber": 1,
+          "glyphSymbol": "-"
+         },
+         {
+          "bulletAlignment": "START",
+          "glyphFormat": "%0",
+          "indentFirstLine": {
+           "magnitude": 18,
+           "unit": "PT"
+          },
+          "indentStart": {
+           "magnitude": 36,
+           "unit": "PT"
+          },
+          "startNumber": 1,
+          "glyphSymbol": "-"
+         }
+        ]
+       }
+      },
+      "kix.fakelist02": {
+       "listProperties": {
+        "nestingLevels": [
+         {
+          "bulletAlignment": "START",
+          "glyphFormat": "%0.",
+          "indentFirstLine": {
+           "magnitude": 18,
+           "unit": "PT"
+          },
+          "indentStart": {
+           "magnitude": 36,
+           "unit": "PT"
+          },
+          "startNumber": 1,
+          "glyphType": "DECIMAL"
+         },
+         {
+          "bulletAlignment": "START",
+          "glyphFormat": "%0",
+          "indentFirstLine": {
+           "magnitude": 18,
+           "unit": "PT"
+          },
+          "indentStart": {
+           "magnitude": 36,
+           "unit": "PT"
+          },
+          "startNumber": 1,
+          "glyphSymbol": "-"
+         }
+        ]
+       }
+      }
+     }
+    },
+    "tabProperties": {
+     "index": 0,
+     "tabId": "t.0",
+     "title": "Tab 1"
+    }
+   }
+  ],
+  "title": "Round-trip probe (fixture)"
+ }
+}

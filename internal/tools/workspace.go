@@ -44,6 +44,10 @@ type WorkspacePolicyValue struct {
 	// SurfacePersist lets the run keep a surface past its end on a durable
 	// workspace, and adopt the one its agent left parked (RFC IH §6.13).
 	SurfacePersist bool
+	// SurfaceJoin lets the run act as an agent member of a surface another
+	// run opened (RFC IH §6.10). It needs no workspace, so it is kept even
+	// on a policy that Grants nothing else.
+	SurfaceJoin bool
 	// Egress names the routes a workspace the run opens may reach the
 	// network through (RFC GW §6.3). It bounds what open records; alone it
 	// grants nothing, so Grants does not count it. Never aliased with a
@@ -83,9 +87,10 @@ func workspaceEngineRank(engine string) int {
 // config.ValidateAgentWorkspace refuses them wherever a definition is written.
 func WorkspaceFor(w *config.AgentWorkspace) WorkspacePolicyValue {
 	if !w.Grants() {
-		return WorkspacePolicyValue{}
+		// surface_join alone needs no workspace (RFC IH §6.10).
+		return WorkspacePolicyValue{SurfaceJoin: w != nil && w.SurfaceJoin}
 	}
-	v := WorkspacePolicyValue{Open: w.Open, Share: w.Share, Expose: w.Expose, Connect: w.Connect, Durable: w.Durable, Templates: w.Templates, Roots: w.Roots, Link: w.Link, Surface: w.Surface, SurfaceShare: w.SurfaceShare, SurfacePersist: w.SurfacePersist, Engine: w.Engine, Egress: slices.Clone(w.Egress), Toolchains: slices.Clone(w.Toolchains), FeedTools: slices.Clone(w.FeedTools)}
+	v := WorkspacePolicyValue{Open: w.Open, Share: w.Share, Expose: w.Expose, Connect: w.Connect, Durable: w.Durable, Templates: w.Templates, Roots: w.Roots, Link: w.Link, Surface: w.Surface, SurfaceShare: w.SurfaceShare, SurfacePersist: w.SurfacePersist, SurfaceJoin: w.SurfaceJoin, Engine: w.Engine, Egress: slices.Clone(w.Egress), Toolchains: slices.Clone(w.Toolchains), FeedTools: slices.Clone(w.FeedTools)}
 	for _, op := range w.Ops {
 		switch op {
 		case config.WorkspaceOpRead:
@@ -170,9 +175,12 @@ func NarrowWorkspace(parent, own WorkspacePolicyValue) WorkspacePolicyValue {
 		// SurfacePersist: only when both may, so no child keeps a page past
 		// its run on a grant only its parent holds (RFC IH §6.13.7).
 		SurfacePersist: parent.SurfacePersist && own.SurfacePersist,
+		// SurfaceJoin: only when both may, so no child acts on another's
+		// surface on a grant only its parent holds (RFC IH §7).
+		SurfaceJoin: parent.SurfaceJoin && own.SurfaceJoin,
 	}
 	if !out.Grants() {
-		return WorkspacePolicyValue{}
+		return WorkspacePolicyValue{SurfaceJoin: out.SurfaceJoin}
 	}
 	for _, r := range own.Egress {
 		if slices.Contains(parent.Egress, r) {
@@ -219,16 +227,19 @@ func (v WorkspacePolicyValue) Ops() []string {
 // a record written before the field read the same.
 func (v WorkspacePolicyValue) Grant() *config.AgentWorkspace {
 	if !v.Grants() {
+		if v.SurfaceJoin {
+			return &config.AgentWorkspace{SurfaceJoin: true}
+		}
 		return nil
 	}
-	return &config.AgentWorkspace{Ops: v.Ops(), Open: v.Open, Share: v.Share, Expose: v.Expose, Connect: v.Connect, Durable: v.Durable, Templates: v.Templates, Roots: v.Roots, Link: v.Link, Surface: v.Surface, SurfaceShare: v.SurfaceShare, SurfacePersist: v.SurfacePersist, Egress: slices.Clone(v.Egress), Engine: v.Engine, Toolchains: slices.Clone(v.Toolchains), FeedTools: slices.Clone(v.FeedTools)}
+	return &config.AgentWorkspace{Ops: v.Ops(), Open: v.Open, Share: v.Share, Expose: v.Expose, Connect: v.Connect, Durable: v.Durable, Templates: v.Templates, Roots: v.Roots, Link: v.Link, Surface: v.Surface, SurfaceShare: v.SurfaceShare, SurfacePersist: v.SurfacePersist, SurfaceJoin: v.SurfaceJoin, Egress: slices.Clone(v.Egress), Engine: v.Engine, Toolchains: slices.Clone(v.Toolchains), FeedTools: slices.Clone(v.FeedTools)}
 }
 
 // Report is the policy for Context op=self. Always present: ops [] and open
 // false is the answer "no workspace access", and egress [] no routes.
 func (v WorkspacePolicyValue) Report() map[string]any {
 	egress := append([]string{}, v.Egress...)
-	return map[string]any{"ops": v.Ops(), "open": v.Open, "share": v.Share, "expose": v.Expose, "connect": v.Connect, "durable": v.Durable, "templates": v.Templates, "roots": v.Roots, "link": v.Link, "surface": v.Surface, "surface_share": v.SurfaceShare, "surface_persist": v.SurfacePersist, "egress": egress, "engine": v.Engine,
+	return map[string]any{"ops": v.Ops(), "open": v.Open, "share": v.Share, "expose": v.Expose, "connect": v.Connect, "durable": v.Durable, "templates": v.Templates, "roots": v.Roots, "link": v.Link, "surface": v.Surface, "surface_share": v.SurfaceShare, "surface_persist": v.SurfacePersist, "surface_join": v.SurfaceJoin, "egress": egress, "engine": v.Engine,
 		"toolchains": append([]string{}, v.Toolchains...), "feed_tools": append([]string{}, v.FeedTools...)}
 }
 

@@ -568,6 +568,13 @@ func ceilWorkspace(ctx context.Context, def mergedDef, base *mergedDef, held str
 	if err := subsetCeiling("workspace.feed_tools", def.Workspace.FeedTools, false, held, ceiling.FeedTools); err != nil {
 		return err
 	}
+	// surface_join grants something with no workspace of its own (RFC IH
+	// §6.10), so it is held to the author's before the block's other keys,
+	// which a block granting no workspace leaves inert.
+	if def.Workspace != nil && def.Workspace.SurfaceJoin && !ceiling.SurfaceJoin {
+		return fmt.Errorf("workspace.surface_join: true is not within %s workspace grant, which may not act on FluidUI surfaces other runs opened. "+
+			"A new agent can only be granted authority its author holds: remove it, or ask an operator to author this agent", held)
+	}
 	if !def.Workspace.Grants() {
 		return nil
 	}
@@ -635,13 +642,17 @@ func ceilWorkspace(ctx context.Context, def mergedDef, base *mergedDef, held str
 func unionWorkspace(a, b tools.WorkspacePolicyValue) tools.WorkspacePolicyValue {
 	switch {
 	case !a.Grants():
+		// surface_join needs no workspace (RFC IH §6.10): a side granting
+		// nothing else may still hold it.
+		b.SurfaceJoin = b.SurfaceJoin || a.SurfaceJoin
 		return b
 	case !b.Grants():
+		a.SurfaceJoin = a.SurfaceJoin || b.SurfaceJoin
 		return a
 	}
 	out := tools.WorkspacePolicyValue{
 		Read: a.Read || b.Read, Write: a.Write || b.Write, Exec: a.Exec || b.Exec,
-		Open: a.Open || b.Open, Share: a.Share || b.Share, Expose: a.Expose || b.Expose, Connect: a.Connect || b.Connect, Durable: a.Durable || b.Durable, Templates: a.Templates || b.Templates, Roots: a.Roots || b.Roots, Link: a.Link || b.Link, Surface: a.Surface || b.Surface, SurfaceShare: a.SurfaceShare || b.SurfaceShare, SurfacePersist: a.SurfacePersist || b.SurfacePersist, Engine: b.Engine,
+		Open: a.Open || b.Open, Share: a.Share || b.Share, Expose: a.Expose || b.Expose, Connect: a.Connect || b.Connect, Durable: a.Durable || b.Durable, Templates: a.Templates || b.Templates, Roots: a.Roots || b.Roots, Link: a.Link || b.Link, Surface: a.Surface || b.Surface, SurfaceShare: a.SurfaceShare || b.SurfaceShare, SurfacePersist: a.SurfacePersist || b.SurfacePersist, SurfaceJoin: a.SurfaceJoin || b.SurfaceJoin, Engine: b.Engine,
 		Egress: slices.Clone(a.Egress),
 	}
 	for _, r := range b.Egress {

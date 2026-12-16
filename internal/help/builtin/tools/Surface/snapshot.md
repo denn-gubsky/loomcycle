@@ -34,6 +34,14 @@ The operator turns it on with `workspace.surface.snapshot.enabled`.
   taken only with `tree`).
 - `design` — the design for the `tree`, `{system, overrides}`, checked as
   `design` checks it (optional; taken only with `tree`).
+- `as` — on a shared surface, draw what one person sees: `{"role":
+  "owner"|"participant"|"viewer"}` (anyone in that role: your user for
+  `owner`, no one in particular for a member role, so a node shown to one
+  `user:` or `group:` is left out) or `{"member": "<user id>"}` (a user
+  who holds a role on the surface now, with their groups). Every node
+  whose `visible_to` leaves them out is left out of the picture and of
+  what `actions` may reach; the answer's `as` names the role drawn. A
+  viewer acts on nothing, so a viewer's snapshot takes no `actions`.
 - `store` — `{document: {scope, chunk_id}}`: also write the final picture,
   full size, as that chunk's image, as `Document op=set_asset` from your
   run would. The Document tool, the scope, the chunk's rules, the image

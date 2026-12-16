@@ -645,7 +645,7 @@ func (p *Pump) read(ctx context.Context, l *listened, waking bool) (steer.Messag
 	}
 	batch := &steer.ChannelBatch{Channel: ch.Name, Stored: ch.Stored, Wake: ch.Wake, RunUser: p.o.UserID, Messages: make([]steer.ChannelItem, 0, len(msgs))}
 	for _, m := range msgs {
-		batch.Messages = append(batch.Messages, steer.ChannelItem{ID: m.ID, Publisher: m.PublishedByUserID, Payload: string(m.Payload), Role: surfaceRoleOf(ch.Stored, m.Origin)})
+		batch.Messages = append(batch.Messages, steer.ChannelItem{ID: m.ID, Publisher: m.PublishedByUserID, Payload: string(m.Payload), Role: surfaceRoleOf(ch.Stored, m.Origin), ActingFor: surfaceActingFor(ch.Stored, m.Origin)})
 	}
 	var once sync.Once
 	settle := func(recorded bool) {
@@ -688,4 +688,15 @@ func surfaceRoleOf(stored, origin string) string {
 	}
 	role, _ := wsspec.SurfaceRoleOf(origin)
 	return role
+}
+
+// surfaceActingFor is the user a stored message's origin records an agent
+// member of a shared surface acted for (RFC IH §6.10), read only on a
+// workspace's own channel, where only the core's intake writes it.
+func surfaceActingFor(stored, origin string) string {
+	if !strings.HasPrefix(stored, wsspec.ChannelPrefix) {
+		return ""
+	}
+	u, _ := wsspec.SurfaceActingFor(origin)
+	return u
 }

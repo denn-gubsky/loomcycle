@@ -131,7 +131,7 @@ func (s *Server) fluidSurface(x *exposureHandler, w http.ResponseWriter, r *http
 	case rest == fluidStreamPath:
 		fluidStream(x, w, r, stored, p, frame, func(ctx context.Context, d *string) *string {
 			return s.fluidMemberDesign(ctx, row, stored, p.Subject, d)
-		})
+		}, s.fluidPresence(x, row, p))
 	case strings.HasPrefix(rest, fluidFilesPath) && e.Parked():
 		// A parked surface's files are the copies its park made (RFC IH
 		// D24): its workspace is never read.
@@ -334,7 +334,8 @@ func storedText(s *string) string {
 // and a member's design carries their own theme (memberDesign, D6). Their
 // groups are read again on every recheck, so a node shown to a group they
 // joined or left is sent or taken back then.
-func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e store.WorkspaceExposure, p auth.Principal, frame *frameAdmission, memberDesign func(context.Context, *string) *string) {
+func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e store.WorkspaceExposure, p auth.Principal, frame *frameAdmission,
+	memberDesign func(context.Context, *string) *string, presence func(context.Context, store.WorkspaceExposure, bool)) {
 	if x.reauth == nil || x.expiry == nil {
 		http.Error(w, "the page's stream cannot be checked on this server", http.StatusServiceUnavailable)
 		return
@@ -411,6 +412,11 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 	if !snapshot(last, false) || !data(e.FluidData) || !design(e.FluidDesign) || rc.Flush() != nil {
 		return
 	}
+	// Presence (RFC IH §6.8): the person is on the page from its first frame
+	// until the stream ends, recorded at most every PresenceEvery.
+	presence(ctx, who, false)
+	seenAt := time.Now()
+	defer func() { presence(r.Context(), who, true) }()
 	var credentialEnd <-chan time.Time
 	if until := x.expiry(r); !until.IsZero() {
 		t := time.NewTimer(time.Until(until))
@@ -452,7 +458,7 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 			}
 			// The person's role and groups as of now: a tree they now see
 			// otherwise is sent at once.
-			who.MemberRole = open.MemberRole
+			who.MemberRole, who.PresenceEvents = open.MemberRole, open.PresenceEvents
 			view = viewer(ctx, last)
 			if _, key, ok := fluidPersonalView(last, view); ok && key.view != sentKey.view {
 				if !snapshot(last, false) || rc.Flush() != nil {
@@ -479,6 +485,13 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 		// §6.13.3), whether or not the tree moved.
 		awayMoved := cur.Parked() != away
 		away = cur.Parked()
+		// Presence goes on the channels of the surface as it is now: a park
+		// or an adoption moves them (RFC IH §6.13.2).
+		who.OwnerState, who.PresenceEvents = cur.OwnerState, cur.PresenceEvents
+		if time.Since(seenAt) >= workspacelink.PresenceEvery {
+			presence(ctx, who, false)
+			seenAt = time.Now()
+		}
 		if treeMoved && !awayMoved {
 			// A change only of what is hidden from this person is not
 			// sent: their page would see a revision move with nothing in it.
@@ -613,11 +626,14 @@ func (s *Server) fluidPost(x *exposureHandler, w http.ResponseWriter, r *http.Re
 		s.fluidErrorPost(w, r, e, row, tree, raw, person)
 		return
 	}
+	if rest == fluidEventPath {
+		fluidPublishAnswer(w, s.fluidEvent(r.Context(), fluidEventIn{x: x, e: e, row: row, stored: stored, tree: tree, viewer: viewer,
+			person: person, claimer: p.Subject, raw: raw, starter: &p}))
+		return
+	}
 	var channel string
 	var body []byte
 	switch rest {
-	case fluidEventPath:
-		channel, body, err = fluidEventMessage(tree, e.FluidData, raw)
 	case fluidComponentEventPath:
 		channel, body, err = fluidComponentMessage(tree, raw)
 	case fluidStatePath:
@@ -632,132 +648,25 @@ func (s *Server) fluidPost(x *exposureHandler, w http.ResponseWriter, r *http.Re
 		fluidAnswer(w, http.StatusNotFound, map[string]any{"error": "not_found"})
 		return
 	}
-	switch {
-	case fluid.IsStale(err):
-		// The page shows an older tree, or rows the data has since
-		// dropped (RFC HM D38), than the core holds: not the person's
-		// mistake, so not an error they are shown.
-		fluidAnswer(w, http.StatusConflict, map[string]any{"error": "stale", "detail": err.Error()})
-		return
-	case err != nil:
-		fluidAnswer(w, http.StatusUnprocessableEntity, map[string]any{"error": "invalid_event", "detail": err.Error()})
+	if a, refused := fluidMessageRefusal(err); refused {
+		fluidPublishAnswer(w, a)
 		return
 	}
 	ctx := r.Context()
 	if e.Parked() && channel == fluid.ChannelEvents && parkedQueueFull(ctx, x, e) {
-		// D27: the queue is at its bound; the page says the agent is away
-		// and its queue full. Nothing is applied or published.
-		fluidAnswer(w, http.StatusTooManyRequests, map[string]any{"error": "queue_full",
-			"detail": "the agent is away and its queue of your actions is full; try again once it is back"})
+		fluidPublishAnswer(w, fluidQueueFull())
 		return
 	}
-	if rest == fluidComponentEventPath {
+	switch {
+	case rest == fluidComponentEventPath:
 		// A component's event: published as the component's, never the
 		// person's, and it prepares no reaction (RFC HM Amendment 3).
 		fluidPublishAnswer(w, h.PublishComponentAs(ctx, row, channel, body, person))
-		return
-	}
-	if rest == fluidStatePath && e.IsMember() {
+	case e.IsMember():
 		fluidPublishAnswer(w, h.PublishMemberState(ctx, row, e.ID, body, person))
-		return
+	default:
+		fluidPublishAnswer(w, h.PublishPersonAs(ctx, row, channel, body, person, nil))
 	}
-	var re *fluidReaction
-	var sw *fluidThemePick
-	var commit *fluidCommit
-	if rest == fluidEventPath {
-		var m fluid.Message
-		if err := json.Unmarshal(body, &m); err != nil {
-			fluidAnswer(w, http.StatusInternalServerError, map[string]any{"error": "internal"})
-			return
-		}
-		if sw, err = s.fluidThemePickOf(e, row, tree, body); err != nil {
-			fluidAnswer(w, http.StatusUnprocessableEntity, map[string]any{"error": "invalid_event", "detail": err.Error()})
-			return
-		}
-		if sw == nil {
-			closeDlg := fluidDialogClosesStored(e, person, stored, m.Node)
-			re = s.fluidReactionOf(e, row, stored, body, closeDlg)
-			// A reaction the person's view does not hold (its then named
-			// what they cannot see) is applied, but the answer says nothing
-			// of it: that it applied would tell them there was one.
-			quiet := re != nil && !fluid.HasReaction(tree, m.Node, m.Name)
-			if re != nil {
-				re.quiet = quiet
-			}
-			if g := fluid.EventGuards(tree, m.Node, m.Name); g.Exclusive || g.Claim {
-				if a, refused := fluidGuardPrecheck(stored, m, g); refused {
-					fluidPublishAnswer(w, a)
-					return
-				}
-				commit = &fluidCommit{trees: s.fluidTrees, rows: x.x, limits: s.fluidLimits, e: e, viewer: viewer, msg: m,
-					guards: g, by: p.Subject, now: time.Now, from: *e.FluidTree, react: re != nil, closeDlg: closeDlg, quiet: quiet}
-				re = nil
-			}
-		}
-	}
-	var beforeWrite workspacelink.BeforeWrite
-	if sw != nil && e.IsMember() {
-		// A member's theme pick never changes the design everyone sees
-		// (RFC IH D6): it is theirs, drawn on their page, kept in their own
-		// state (host.theme) and sent back to them on their stream, and
-		// published as their event.
-		sw.designs, sw.personal = nil, true
-	}
-	if sw != nil {
-		// As a reaction's: the theme and the event's write go together.
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), fluidReactionTimeout)
-		defer cancel()
-		beforeWrite = sw.apply
-	}
-	if commit != nil {
-		// As a reaction's: the check, the write and the event's publish go
-		// together, past the gates, bounded.
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), fluidReactionTimeout)
-		defer cancel()
-		beforeWrite = commit.apply
-	}
-	if re != nil {
-		// Past the gates the reaction and the event's write go together: a
-		// client that hangs up between them must not leave the tree moved
-		// and the event unwritten. Bounded, so a hung store cannot hold the
-		// request for ever.
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), fluidReactionTimeout)
-		defer cancel()
-		beforeWrite = re.apply
-	}
-	a := h.PublishPersonAs(ctx, row, channel, body, person, beforeWrite)
-	if re != nil {
-		if re.applied && a.Status != http.StatusAccepted {
-			// The tree moved and the event was not written (the store
-			// failed). The tree is not put back: that would reuse a
-			// revision a page or the agent may have seen.
-			slog.WarnContext(ctx, "fluid surface: a prepared reaction was applied but its event was not published", "exposure_id", e.ID, "status", a.Status)
-		}
-		a.Body = re.answer(a.Body)
-	}
-	if sw != nil {
-		a.Body = sw.answer(a.Body)
-	}
-	if commit != nil && a.Status == http.StatusAccepted {
-		a.Body = commit.answer(a.Body)
-	} else if commit != nil {
-		// The claim was stored and its event not published: take it back,
-		// so nobody (the person included) is locked out by a gesture that
-		// never reached the agent.
-		commit.release(ctx)
-	}
-	if e.Parked() && channel == fluid.ChannelEvents && a.Status == http.StatusAccepted {
-		// The event is queued: with on_event start it may also start the
-		// owner's run (RFC IH §6.13.4). Whatever happens to the start, the
-		// event stays queued for the run that adopts the surface.
-		if v := s.startSurfaceRun(r.Context(), x, e, p, person); v != "" {
-			a.Body = withAnswerField(a.Body, "start", v)
-		}
-	}
-	fluidPublishAnswer(w, a)
 }
 
 // withAnswerField adds key: value to a publish's JSON answer.

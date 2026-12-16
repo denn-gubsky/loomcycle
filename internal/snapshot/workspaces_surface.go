@@ -42,11 +42,14 @@ type WorkspaceSurfaceEntry struct {
 	// CreatedAt is when the page was first made: with the record's
 	// persisted_at, the surface's origin, which a deletion of its owner on
 	// the target is compared with (RFC IH §6.13.5).
-	CreatedAt time.Time                     `json:"created_at"`
-	Shared    bool                          `json:"shared,omitempty"`
-	WithFeeds bool                          `json:"shared_with_feeds,omitempty"`
-	Members   []WorkspaceSurfaceMemberEntry `json:"members"`
-	Assets    []WorkspaceSurfaceAssetEntry  `json:"assets"`
+	CreatedAt time.Time `json:"created_at"`
+	Shared    bool      `json:"shared,omitempty"`
+	WithFeeds bool      `json:"shared_with_feeds,omitempty"`
+	// PresenceEvents is the owning agent's opt-in to presence notices
+	// (RFC IH §6.8), restored with the members it is about.
+	PresenceEvents bool                          `json:"presence_events,omitempty"`
+	Members        []WorkspaceSurfaceMemberEntry `json:"members"`
+	Assets         []WorkspaceSurfaceAssetEntry  `json:"assets"`
 }
 
 // WorkspaceSurfaceMemberEntry is one member entry as it travels.
@@ -107,7 +110,7 @@ func captureParkedSurface(ctx context.Context, s store.Store, r store.WorkspaceR
 		}
 		out := &WorkspaceSurfaceEntry{ExposureID: e.ID, Title: e.Title, Kind: e.Kind, Port: e.Port, IdleTimeoutS: e.IdleTimeoutS,
 			Tree: *e.FluidTree, Data: e.FluidData, Design: e.FluidDesign, Feeds: e.FluidFeeds, Persist: *e.Persist,
-			Shared: e.Shared, WithFeeds: e.SharedWithFeeds, Members: []WorkspaceSurfaceMemberEntry{}, Assets: []WorkspaceSurfaceAssetEntry{}}
+			Shared: e.Shared, WithFeeds: e.SharedWithFeeds, PresenceEvents: e.PresenceEvents, Members: []WorkspaceSurfaceMemberEntry{}, Assets: []WorkspaceSurfaceAssetEntry{}}
 		out.CreatedAt = e.CreatedAt.UTC()
 		if e.ParkedAt != nil {
 			out.ParkedAt = e.ParkedAt.UTC()
@@ -392,6 +395,10 @@ func restoreParkedSurface(ctx context.Context, s store.Store, row store.Workspac
 		withFeeds := sec.WithFeeds && opts.SurfaceMembers.AllowWithFeeds
 		if err := s.WorkspaceExposureMemberPut(ctx, row.TenantID, e.ID, rows, true, opts.SurfaceMembers.MaxMembers, withFeeds); err != nil {
 			note("its members are not restored: " + err.Error())
+		} else if sec.PresenceEvents {
+			if _, err := s.WorkspaceExposureSetPresenceEvents(ctx, row.TenantID, e.ID, true); err != nil {
+				note("its presence notices are not restored: " + err.Error())
+			}
 		}
 	}
 	if assets := restoredAssets(sec, note); len(assets) > 0 {

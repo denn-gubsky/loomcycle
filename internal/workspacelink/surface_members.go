@@ -23,9 +23,18 @@ type SurfacePerson struct {
 	// EventsPerMinute and WakesPerMinute are the person's own bounds
 	// (workspace.surface.sharing); below 1 refuses, as every bound here.
 	EventsPerMinute, WakesPerMinute int
+	// Agent is the run of an agent member acting for Subject (RFC IH
+	// §6.10), "" for a person. Its messages are published as
+	// wsspec.AgentPublisher(Agent), recording Subject as the user it acts
+	// for, and are held to Subject's own bounds: an agent spends its
+	// user's share, never more.
+	Agent string
 }
 
 func (p SurfacePerson) origin() string {
+	if p.Agent != "" {
+		return wsspec.SurfaceAgentOrigin(p.Subject)
+	}
 	if p.Role == "" {
 		return ""
 	}
@@ -70,6 +79,18 @@ func (h *Handler) personGate(p SurfacePerson, row store.WorkspaceRow, wake bool)
 // recorded (RFC IH §6.6). With p.Role "" it is PublishPersonAfter.
 func (h *Handler) PublishPersonAs(ctx context.Context, row store.WorkspaceRow, channel string, body []byte, p SurfacePerson, beforeWrite BeforeWrite) Answer {
 	return h.publishForSurface(ctx, row, channel, body, wsspec.PersonPublisher(p.Subject), p, beforeWrite)
+}
+
+// PublishAgentAs publishes an agent member's act (RFC IH §6.10): checked by
+// the intake as a person's gesture is, held to its user's bounds and the
+// members' share of the channel's and the run's, and published as
+// wsspec.AgentPublisher(p.Agent), never as a person. A p with no agent, or
+// with no member's role, is refused: an agent never acts as the owner.
+func (h *Handler) PublishAgentAs(ctx context.Context, row store.WorkspaceRow, channel string, body []byte, p SurfacePerson, beforeWrite BeforeWrite) Answer {
+	if p.Agent == "" || p.Subject == "" || !p.isMember() {
+		return refusal(http.StatusInternalServerError, "internal", "an agent member's act needs its run, its user and a member's role")
+	}
+	return h.publishForSurface(ctx, row, channel, body, wsspec.AgentPublisher(p.Agent), p, beforeWrite)
 }
 
 // PublishComponentAs is PublishComponent on the page of person p, held to

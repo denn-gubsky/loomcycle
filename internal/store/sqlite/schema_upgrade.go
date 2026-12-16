@@ -472,6 +472,10 @@ func columnsSection3() schemaPlan {
 		// Whether the run tree was started by a trigger with no person behind
 		// it (RFC IK); 0 for every row before. Mirrors postgres 0175.
 		`ALTER TABLE runs ADD COLUMN lend_eligible INTEGER NOT NULL DEFAULT 0`,
+		// Whether a shared surface's owning agent is told when a member comes
+		// or goes (RFC IH §6.8); 0 for every row before. Mirrors postgres
+		// 0176.
+		`ALTER TABLE workspace_exposures ADD COLUMN presence_events INTEGER NOT NULL DEFAULT 0`,
 	}}
 }
 

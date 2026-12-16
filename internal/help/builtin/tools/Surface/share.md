@@ -14,20 +14,33 @@ It needs the `workspace.surface_share` grant and the operator's
 ## Arguments
 
 - `workspace` (required) — the workspace that shows the surface.
-- `members` (required) — a list of `{kind, id, role, expires_at?}`:
-  - `kind`: `user` or `group`;
+- `members` (required, unless you pass only `presence_events`) — a list
+  of `{kind, id, role, expires_at?}`:
+  - `kind`: `user`, `group` or `run`;
   - `id`: the user's id or the group's name, in your user's tenant (look
-    people up with the Identity tool);
+    people up with the Identity tool); for a `run`, a live run of your
+    tenant by its run id, or, for a sub-agent your run spawned, its
+    `agent_id` (what the Agent tool returns; a handle two live children
+    share is refused, name the run id then): it
+    joins as an **agent member** that reads, waits and acts through
+    `Surface op=state`, `op=await` and `op=act` with `surface` (help topic
+    Surface/act), never opens the page, and ends with either run (a coordinator
+    bringing a helper in; its agent needs `workspace.surface_join`);
   - `role`: `viewer` or `participant`;
   - `expires_at`: optional, an RFC 3339 time when the entry ends, at most
     the operator's `max_member_ttl_s` ahead (7 days by default).
 - `with_feeds` — share a surface that has feeds anyway. Its feeds run with
   your user's credentials, so every member would see what they fetch. Only
   where the operator allows it (`allow_with_feeds`); otherwise refused.
-
+- `presence_events` — `true` also tells you, on `<workspace>/input` with no
+  wake, when a member comes (opens the page) or goes (`{kind: "presence",
+  member, present}`, at most once a minute each); `false` stops it. It may
+  be the only argument. `op=state` with `with_members` says who is here
+  either way.
 ## Returns
 
-`{workspace, exposure_id, members: [{kind, id, role, status, error?}]}`.
+`{workspace, exposure_id, members: [{kind, id, role, status, error?, run_id?}], presence_events?}`;
+a `run` entry is kept by its run id (`run_id` when you named its agent_id).
 `status` is `added` or `refused`; a refused entry's `error` is
 `member_not_found` (no such user or group in the tenant; another tenant's
 reads the same) or `acl_denied` (an access rule keeps the person from the

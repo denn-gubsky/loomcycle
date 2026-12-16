@@ -69,8 +69,9 @@ func TestTeamDefRun_ATenantsOwnVersionShadowsTheSharedOne(t *testing.T) {
 	}
 
 	// Retiring its own version takes the name out of service for acme; it does
-	// not fall through to the shared version.
-	if res, _ := tool.Execute(acme, json.RawMessage(`{"op":"retire","def_id":"`+ownID+`","retired":true}`)); res.IsError {
+	// not fall through to the shared version. The operator retires it: the
+	// active version is the operator's, which a run may not retire.
+	if res, _ := tool.Execute(tools.WithCallerTier(acme, tools.TierOperatorPlane), json.RawMessage(`{"op":"retire","def_id":"`+ownID+`","retired":true}`)); res.IsError {
 		t.Fatalf("retire: %s", res.Text)
 	}
 	res, _ := tool.Execute(acme, json.RawMessage(`{"op":"run","name":"shared-team","input":"x"}`))

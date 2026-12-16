@@ -181,9 +181,9 @@ func TestWorkspaceFromDiscovered_CarriesEveryKey(t *testing.T) {
 	if mirror.NumField() != own.NumField() {
 		t.Fatalf("agents.AgentWorkspace has %d fields, config.AgentWorkspace %d: add the new key to both and to workspaceFromDiscovered", mirror.NumField(), own.NumField())
 	}
-	in := &agents.AgentWorkspace{Ops: []string{"read", "write"}, Open: true, Share: true, Expose: true, Connect: true, Durable: true, Templates: true, Roots: true, Link: true, Surface: true, SurfaceShare: true, SurfacePersist: true, Egress: []string{"pypi"}, Engine: "container", Toolchains: []string{"cpp"}, FeedTools: []string{"mcp__flights__status"}}
+	in := &agents.AgentWorkspace{Ops: []string{"read", "write"}, Open: true, Share: true, Expose: true, Connect: true, Durable: true, Templates: true, Roots: true, Link: true, Surface: true, SurfaceShare: true, SurfacePersist: true, SurfaceJoin: true, Egress: []string{"pypi"}, Engine: "container", Toolchains: []string{"cpp"}, FeedTools: []string{"mcp__flights__status"}}
 	got := workspaceFromDiscovered(in)
-	want := &AgentWorkspace{Ops: []string{"read", "write"}, Open: true, Share: true, Expose: true, Connect: true, Durable: true, Templates: true, Roots: true, Link: true, Surface: true, SurfaceShare: true, SurfacePersist: true, Egress: []string{"pypi"}, Engine: "container", Toolchains: []string{"cpp"}, FeedTools: []string{"mcp__flights__status"}}
+	want := &AgentWorkspace{Ops: []string{"read", "write"}, Open: true, Share: true, Expose: true, Connect: true, Durable: true, Templates: true, Roots: true, Link: true, Surface: true, SurfaceShare: true, SurfacePersist: true, SurfaceJoin: true, Egress: []string{"pypi"}, Engine: "container", Toolchains: []string{"cpp"}, FeedTools: []string{"mcp__flights__status"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("workspaceFromDiscovered = %+v, want %+v", got, want)
 	}
@@ -299,6 +299,10 @@ func TestWorkspaceSurfaceWarnings_AdviseAGrantThatCanOpenNoSurface(t *testing.T)
 		{"persist without durable", on + agent(full+", surface_persist: true"), []string{"surface_persist is granted without workspace.surface and workspace.durable"}},
 		{"persist, persist off", on + agent(full+", durable: true, surface_persist: true"), []string{"workspace.surface.persist.enabled is off"}},
 		{"persist, persist on", "workspace:\n  surface:\n    enabled: true\n    persist: {enabled: true}\n" + agent(full+", durable: true, surface_persist: true"), nil},
+		// RFC IH P3: surface_join needs sharing on and the Surface tool, and
+		// no workspace of its own.
+		{"join, sharing off, no Surface tool", agent("surface_join: true"), []string{"surface_join is granted but workspace.surface.sharing.enabled is off", "surface_join is granted but Surface is not in tools"}},
+		{"join, sharing on", "workspace:\n  surface:\n    enabled: true\n    sharing: {enabled: true}\n" + "agents:\n  app:\n    model: claude-sonnet-4-6\n    tools: [Surface]\n    workspace: {surface_join: true}\n", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg, err := loadConversion(t, tc.block)

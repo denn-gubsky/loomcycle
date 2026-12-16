@@ -915,6 +915,12 @@ func (t *TeamDef) execRetire(ctx context.Context, in teamDefInput) (tools.Result
 			return errResult(fmt.Sprintf("retire: %s", err)), nil
 		}
 	}
+	// The active version, either way, on every plane, runs included (RFC HP
+	// §1). The check below still adds an off-run member's retire of an
+	// operator's version that is NOT the active one.
+	if err := guardRetireOfActiveDef(ctx, t.Store, defFamilyTeam, nil, row.DefID, row.TenantID, row.Name); err != nil {
+		return errResult(err.Error()), nil
+	}
 	if row.OperatorAuthored && !tools.IsOperatorPlane(ctx) && tools.IsOffRunPlane(ctx) {
 		return errResult(fmt.Sprintf("retire: version %q of %q is an operator's; an operator retires it", row.DefID, row.Name)), nil
 	}
