@@ -243,6 +243,7 @@ A deleted document or chunk stays restorable for the operator's window, `storage
 | Method | Returns | Notes |
 |---|---|---|
 | `clusterDocuments({lens, levels?, k?, min_size?, runs?, projects?, under_path?, seed?, name?, compare_drafts?, dry_run?}, opts?)` | `Promise<DocumentClusterResult>` | Cluster the tenant's documents in one lens of the ontology into a tree (RFC HU P5, wraps `document()` op `cluster`) and write it as a draft taxonomy at `/taxonomies/.drafts/<name>`; `dry_run: true` writes nothing. Each cluster carries its size, stability, exemplars, terms and overlap with the schemes; `overall` the agreement with each scheme and with `compare_drafts`. Without vectors (SQLite, or no embedder) the answer has `vectors: false` and a `note`, and nothing is written. A lens that cannot be used is refused `lens_unavailable` (`SubstrateToolRefusedError`). |
+| `clusterEdit({draft, action, ...}, opts?)` | `Promise<DocumentClusterEditResult>` | Edit a draft's clusters (RFC HU P6, wraps `document()` op `cluster_edit`): `merge` (`from_ids` into `into_id`), `move` (`id` under `new_parent_id`, or the root when empty), `split` (`id` by `groups` of document ids or `k: [n]`) or `rename` (`id` to `name`, with `meaning`). Members and centroids stay consistent with the chunks; a failure leaves the draft as it was. A plain `delete_chunk` or `move_chunk` of a draft cluster is refused `use_cluster_edit`. |
 
 ### SQL Memory
 

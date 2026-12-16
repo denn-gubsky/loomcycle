@@ -291,6 +291,8 @@ import type {
   DocumentCopyInput,
   DocumentClusterInput,
   DocumentClusterResult,
+  DocumentClusterEditInput,
+  DocumentClusterEditResult,
   DocumentRestoreInput,
   DocumentRestoreResult,
   DocumentListDeletedInput,
@@ -5185,6 +5187,21 @@ export class LoomcycleClient {
       { op: "cluster", scope: "tenant", ...input } as DocumentToolInput,
       opts,
     )) as DocumentClusterResult;
+  }
+
+  /** Merge, move, split or rename the clusters of a draft
+   *  {@link LoomcycleClient.clusterDocuments} wrote (the Document tool's
+   *  `cluster_edit`, RFC HU P6), keeping each cluster's members and centroid
+   *  consistent with its chunk. A failure leaves the draft as it was. Always
+   *  the tenant scope; `opts` as on {@link LoomcycleClient.document}. */
+  async clusterEdit(
+    input: DocumentClusterEditInput,
+    opts?: { signal?: AbortSignal; scopeId?: string; tenant?: string },
+  ): Promise<DocumentClusterEditResult> {
+    return (await this.document(
+      { op: "cluster_edit", scope: "tenant", ...input } as DocumentToolInput,
+      opts,
+    )) as DocumentClusterEditResult;
   }
 
   /** Restore a deleted document, or one deleted chunk subtree (the Document

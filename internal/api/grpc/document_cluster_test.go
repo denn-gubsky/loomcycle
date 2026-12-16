@@ -86,3 +86,30 @@ func TestGrpcDocument_ClusterWithoutVectorsAnswersVectorsFalseAndWritesNothing(t
 		t.Errorf("a cluster call without vectors wrote under /taxonomies: %s", ls)
 	}
 }
+
+// RFC HU P6: op=cluster_edit reaches gRPC through the Document RPC, its refusal
+// passed through as the tool's own: a draft that does not exist is named so.
+func TestGrpcDocument_ClusterEditOfAMissingDraftIsRefusedAsTheToolRefusesIt(t *testing.T) {
+	st, err := storesqlite.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	mgr, err := sqlmem.New(sqlmem.Config{Root: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = mgr.Close() })
+	doc := &builtin.Document{Store: st, SqlMem: mgr}
+	mc := &toolConnector{path: &builtin.Path{Store: st, Documents: doc}, doc: doc}
+	client, cleanup := startTestServerWithConnector(t, mc)
+	defer cleanup()
+	in := `{"op":"cluster_edit","scope":"tenant","draft":"/taxonomies/.drafts/none","action":"rename","id":"c1","name":"x"}`
+	resp, err := client.Document(context.Background(), &loomcyclepb.SubstrateRequest{InputJson: []byte(in)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !resp.GetIsError() || !strings.Contains(string(resp.GetOutputJson()), "cluster_edit: no draft") {
+		t.Errorf("cluster_edit of a missing draft = %v %s; want the tool's refusal", resp.GetIsError(), resp.GetOutputJson())
+	}
+}

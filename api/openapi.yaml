@@ -482,7 +482,7 @@ paths:
             schema: { $ref: "#/components/schemas/DocumentToolInput" }
       responses:
         "200":
-          description: "The tool's JSON result (op-dependent). op=cluster answers a DocumentClusterResult."
+          description: "The tool's JSON result (op-dependent). op=cluster answers a DocumentClusterResult, op=cluster_edit a DocumentClusterEditResult."
           content:
             application/json:
               schema: { type: object, additionalProperties: true }
@@ -4383,6 +4383,7 @@ components:
             - ontology_signals
             - node_stats
             - cluster
+            - cluster_edit
             - measure
             - effective_policy
             - memberships
@@ -4438,7 +4439,7 @@ components:
         header: { $ref: "#/components/schemas/DocumentSchemeHeader" }
         change: { type: string, enum: [edit, retire], description: "propose_entity: propose a change to an entry in force (edit: a new name, parent, meaning or directives; retire) instead of a new entry. Inert until an operator accepts it; accepting one comes with RFC GQ P4.2." }
         entry: { type: string, description: "propose_entity with change: the in-force entry to change or retire, by chunk id (or name, or a concept's tag)." }
-        meaning: { type: string, description: "propose_entity change=edit: the entry's new meaning; any @ line stays quoted text." }
+        meaning: { type: string, description: "propose_entity change=edit: the entry's new meaning; any @ line stays quoted text. cluster_edit rename: a meaning kept in the cluster's fields." }
         directives: { type: object, additionalProperties: true, description: "propose_entity change=edit: the entry's complete new directive set, name to value (a string, true for a flag, or a list for a repeated directive); {} clears them. Never locked. Carried as data." }
         add_fields: { type: array, items: { type: object, required: [name, type], properties: { name: { type: string }, type: { type: string, enum: [text, number, date] } } }, description: "propose_entity change=edit on a class (RFC GQ P7.9): fields to append to the class's own. A field it has (own or inherited) or one the runtime keeps is refused." }
         merge_into: { type: string, description: "propose_entity change=retire on a class (RFC GQ P7.9): the class to merge the retired one into, by chunk id or name. Both in force, not retired, with no subclasses, and different. Accepting one is refused until the merge job exists." }
@@ -4476,13 +4477,19 @@ components:
         compare: { type: object, properties: { from: { type: integer, format: int64 }, to: { type: integer, format: int64 } }, description: "measure share: the baseline range; returns the concepts ordered by the capped log-ratio of their share against it." }
         lens: { type: string, description: "cluster (required): the lens of the tenant ontology's Lenses section the documents are compared in. A lens that cannot be used is refused lens_unavailable and nothing is clustered." }
         levels: { type: integer, minimum: 1, maximum: 3, description: "cluster: how deep the tree goes (default 1)." }
-        k: { type: array, items: { type: integer }, description: "cluster: the number of clusters per level (k[0] for level 1); 0 or a missing entry chooses it by silhouette." }
+        k: { type: array, items: { type: integer }, description: "cluster: the number of clusters per level (k[0] for level 1); 0 or a missing entry chooses it by silhouette. cluster_edit split: one entry, [n], the clusters k-means carves out of the loose members." }
         min_size: { type: integer, description: "cluster: the smallest cluster kept (default 10, at least 3); smaller or unstable ones go to their parent's loose bucket." }
         runs: { type: integer, minimum: 3, maximum: 10, description: "cluster: the clusterings that judge a cluster's stability (default 5)." }
         projects: { type: array, items: { type: string }, description: "cluster: only documents of these classes (and their subclasses); also chooses the schemes the clusters are compared with." }
         compare_drafts: { type: array, items: { type: string }, maxItems: 10, description: "cluster: earlier drafts (their paths under /taxonomies/.drafts) whose level-1 clusters this clustering is compared with by the adjusted Rand index." }
         seed: { type: integer, format: int64, minimum: 0, description: "cluster: seeds every random draw (default 1); the same seed on the same corpus gives the same tree." }
-        name: { type: string, description: "Op-dependent (the Document tool's schema lists each use). cluster: the draft's name, a Path segment not starting with a dot (default <lens>-<UTC yyyymmdd-hhmmss>); a name taken is refused draft_exists." }
+        name: { type: string, description: "Op-dependent (the Document tool's schema lists each use). cluster: the draft's name, a Path segment not starting with a dot (default <lens>-<UTC yyyymmdd-hhmmss>); a name taken is refused draft_exists. cluster_edit rename: the cluster's new title." }
+        draft: { type: string, description: "cluster_edit (required): the draft to edit, by its path under /taxonomies/.drafts or its document id." }
+        action: { type: string, description: "cluster_edit: merge (from_ids into into_id), move (id under new_parent_id), split (id by groups or k) or rename (id to name). maintain_statement: its own actions (the Document tool's schema lists them)." }
+        from_ids: { type: array, items: { type: string }, description: "cluster_edit merge: the clusters (chunk ids) merged into into_id, all at its level." }
+        into_id: { type: string, description: "cluster_edit merge: the cluster (chunk id) that takes from_ids' members and child clusters." }
+        new_parent_id: { type: string, description: "move_chunk: the new parent (empty: the document's root). cluster_edit move: the cluster to put id under; empty puts it under the draft's root." }
+        groups: { type: array, items: { type: array, items: { type: string } }, description: "cluster_edit split: the new child clusters, each a list of document ids from the cluster's loose members; what no group takes stays loose." }
     # DocumentClusterResult is Document op=cluster's answer (RFC HU P5), the
     # JSON of builtin.ClusterReport (internal/tools/builtin/document_cluster.go).
     DocumentClusterResult:
@@ -4608,6 +4615,30 @@ components:
         truncated: { type: boolean }
         children: { type: array, items: { $ref: "#/components/schemas/DocumentClusterView" } }
         chunk_id: { type: string, description: "The cluster's chunk in the draft, once written." }
+    # DocumentClusterEditResult is Document op=cluster_edit's answer (RFC HU P6), the
+    # JSON of builtin.ClusterEditReport (internal/tools/builtin/document_cluster_edit.go).
+    DocumentClusterEditResult:
+      type: object
+      required: [draft, document_id, action, clusters]
+      properties:
+        draft: { type: string, description: "The draft's path." }
+        document_id: { type: string }
+        action: { type: string, enum: [merge, move, split, rename] }
+        clusters:
+          type: array
+          description: "Each cluster the call wrote, created or changed."
+          items:
+            type: object
+            required: [chunk_id, key, title, level, size, loose]
+            properties:
+              chunk_id: { type: string }
+              key: { type: string }
+              title: { type: string }
+              level: { type: integer }
+              size: { type: integer }
+              loose: { type: integer, description: "Members in none of its child clusters." }
+              created: { type: boolean }
+        removed: { type: array, items: { type: string }, description: "The cluster chunks a merge deleted." }
     PathToolInput:
       type: object
       additionalProperties: true

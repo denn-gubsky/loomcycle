@@ -371,6 +371,53 @@ describe("clusterDocuments", () => {
   });
 });
 
+describe("clusterEdit", () => {
+  it("posts op cluster_edit in the tenant scope with the edit verbatim, and types the answer", async () => {
+    const { client, fetchMock } = makeClient([
+      jsonResponse({
+        draft: "/taxonomies/.drafts/plain", document_id: "d1", action: "merge",
+        clusters: [{ chunk_id: "c1", key: "1", title: "One", level: 1, size: 8, loose: 0 }],
+        removed: ["c2"],
+      }),
+    ]);
+    const res = await client.clusterEdit(
+      { draft: "/taxonomies/.drafts/plain", action: "merge", from_ids: ["c2"], into_id: "c1" },
+      { tenant: "acme" },
+    );
+    expect(res.clusters[0]!.size).toBe(8);
+    expect(res.removed).toEqual(["c2"]);
+    const call = fetchMock.mock.calls[0]!;
+    expect(call[0]).toBe("http://test-loomcycle:8787/v1/_document?tenant=acme");
+    const body = JSON.parse((call[1] as RequestInit).body as string);
+    expect(body).toEqual({
+      op: "cluster_edit", scope: "tenant", draft: "/taxonomies/.drafts/plain", action: "merge", from_ids: ["c2"], into_id: "c1",
+    });
+  });
+
+  it("sends a split by k as one-entry k", async () => {
+    const { client, fetchMock } = makeClient([
+      jsonResponse({ draft: "/taxonomies/.drafts/plain", document_id: "d1", action: "split", clusters: [] }),
+    ]);
+    await client.clusterEdit({ draft: "d1", action: "split", id: "c1", k: [2], seed: 3 });
+    const body = JSON.parse((fetchMock.mock.calls[0]![1] as RequestInit).body as string);
+    expect(body).toEqual({ op: "cluster_edit", scope: "tenant", draft: "d1", action: "split", id: "c1", k: [2], seed: 3 });
+  });
+
+  it("a refused cluster_edit raises SubstrateToolRefusedError", async () => {
+    const body = JSON.stringify({
+      code: "tool_refused",
+      tool: "Document",
+      error: "cluster_edit: lens_unavailable: plain (its basis was refitted since the draft); nothing was changed",
+    });
+    const { client } = makeClient([
+      () => new Response(body, { status: 422, headers: { "Content-Type": "application/json" } }),
+    ]);
+    await expect(
+      client.clusterEdit({ draft: "d1", action: "merge", from_ids: ["c2"], into_id: "c1" }),
+    ).rejects.toBeInstanceOf(SubstrateToolRefusedError);
+  });
+});
+
 describe("copyDocuments / moveDocuments", () => {
   it("copyDocuments posts copy_documents with the set and target verbatim", async () => {
     const { client, fetchMock } = makeClient([

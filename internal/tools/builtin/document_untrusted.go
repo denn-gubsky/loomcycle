@@ -90,6 +90,7 @@ var documentUntrustedOps = map[string]untrustedOp{
 	"ontology_signals":      docStored,
 	"node_stats":            docStored,
 	clusterOp:               docStored,
+	clusterEditOp:           docStored,
 	"measure":               docStored,
 	"effective_policy":      docStored,
 	"memberships":           docStored,

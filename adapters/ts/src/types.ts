@@ -5499,6 +5499,8 @@ export type DocumentToolInput = {
     | "node_stats"
     // A lens clustered into a draft taxonomy (RFC HU P5).
     | "cluster"
+    // A draft's clusters merged, moved, split or renamed (RFC HU P6).
+    | "cluster_edit"
     // The taxonomy's built-in series (RFC GM P2.2).
     | "measure"
     | "effective_policy"
@@ -6362,6 +6364,63 @@ export interface DocumentClusterResult {
   loose: number;
   /** The draft written; absent with `dry_run` or when nothing was written. */
   draft?: { path: string; document_id: string; chunks: number };
+}
+
+/** The inputs of {@link LoomcycleClient.clusterEdit} — the Document tool's
+ *  `cluster_edit` (RFC HU P6), in its wire shape: one edit of a draft
+ *  {@link LoomcycleClient.clusterDocuments} wrote. Always the tenant scope. */
+export type DocumentClusterEditInput = {
+  /** The draft's path under `/taxonomies/.drafts`, or its document id. */
+  draft: string;
+} & (
+  | {
+      /** The members of `from_ids` join `into_id` (all of one level); their
+       *  chunks go, their child clusters move under `into_id`. */
+      action: "merge";
+      from_ids: string[];
+      into_id: string;
+    }
+  | {
+      /** `id` goes under `new_parent_id` (a cluster of the draft), or under
+       *  the draft's root when it is empty; levels are renumbered. */
+      action: "move";
+      id: string;
+      new_parent_id?: string;
+    }
+  | {
+      /** New child clusters of `id`, carved out of its loose members: `groups`
+       *  of document ids, or `k: [n]` by k-means in the draft's lens. */
+      action: "split";
+      id: string;
+      groups?: string[][];
+      k?: [number];
+      /** Seeds the k-means (default 1). */
+      seed?: number;
+    }
+  | {
+      action: "rename";
+      id: string;
+      name: string;
+      meaning?: string;
+    }
+);
+
+/** What {@link LoomcycleClient.clusterEdit} answers: each cluster it wrote,
+ *  and the cluster chunks a merge deleted. */
+export interface DocumentClusterEditResult {
+  draft: string;
+  document_id: string;
+  action: "merge" | "move" | "split" | "rename";
+  clusters: {
+    chunk_id: string;
+    key: string;
+    title: string;
+    level: number;
+    size: number;
+    loose: number;
+    created?: boolean;
+  }[];
+  removed?: string[];
 }
 
 /** The set and options of {@link LoomcycleClient.findDuplicates} — the
