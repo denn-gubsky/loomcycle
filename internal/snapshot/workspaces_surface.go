@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path"
@@ -309,6 +310,13 @@ func restoreParkedSurface(ctx context.Context, s store.Store, row store.Workspac
 		warn("the target holds a page of that id")
 		return
 	}
+	note := func(why string) {
+		result.Warnings = append(result.Warnings, fmt.Sprintf("%s: its parked surface %s: %s", where, sec.ExposureID, why))
+	}
+	// A snapshot file is input nobody has checked: its times are held to
+	// the restore's now (a parked_at ahead would hold off the idle close),
+	// and its data, design and feeds pass the checks a write of them does.
+	sec = sanitizedSurface(ctx, s, row.TenantID, sec, time.Now().UTC(), note)
 	// An owner deleted here after the surface came to be is gone (RFC IH
 	// §6.13.5): a snapshot taken before the delete never brings it back.
 	if gone, err := ownerDeletedSince(ctx, s, row, sec); err != nil {
@@ -365,9 +373,6 @@ func restoreParkedSurface(ctx context.Context, s store.Store, row store.Workspac
 		fail("it could not be parked")
 		return
 	}
-	note := func(why string) {
-		result.Warnings = append(result.Warnings, fmt.Sprintf("%s: its parked surface %s: %s", where, sec.ExposureID, why))
-	}
 	if rows := restoredMembers(ctx, opts.SurfaceMembers, row, sec, note); len(rows) > 0 {
 		// The feeds opt-in stands only where this host allows it (D11).
 		withFeeds := sec.WithFeeds && opts.SurfaceMembers.AllowWithFeeds
@@ -379,5 +384,122 @@ func restoreParkedSurface(ctx context.Context, s store.Store, row store.Workspac
 		if err := s.WorkspaceExposureAssetsPut(ctx, row.TenantID, e.ID, assets); err != nil {
 			note("its pictures and scripts could not be written; they draw missing")
 		}
+	}
+}
+
+// sanitizedSurface is a copy of sec as a restore may write it (RFC IH D31):
+// created_at, parked_at and the record's persisted_at held to now, an
+// on_event other than queue taken as queue, and its data, design and feeds
+// kept only when they pass the checks a write of them passes
+// (fluid.ParseData within the largest data bound, the design resolved again
+// from its own selection on this host, fluid.ParseStoredFeeds). What fails
+// is dropped with a note: the page draws without it, and an adopting run
+// writes it again.
+func sanitizedSurface(ctx context.Context, s store.Store, tenantID string, sec *WorkspaceSurfaceEntry, now time.Time, note func(string)) *WorkspaceSurfaceEntry {
+	out := *sec
+	capAt := func(t time.Time) time.Time {
+		if t.After(now) {
+			return now
+		}
+		return t
+	}
+	out.CreatedAt = capAt(out.CreatedAt)
+	out.ParkedAt = capAt(out.ParkedAt)
+	rec := out.Persist
+	if p, ok := store.ParsePersist(&rec); ok {
+		p.PersistedAt = capAt(p.PersistedAt)
+		if p.OnEvent != store.SurfaceOnEventQueue {
+			note(fmt.Sprintf("its on_event %q is not taken here; restored as queue", p.OnEvent))
+			p.OnEvent = store.SurfaceOnEventQueue
+		}
+		if b, err := json.Marshal(p); err == nil {
+			out.Persist = string(b)
+		}
+	}
+	if out.Data != nil {
+		if _, err := fluid.ParseData([]byte(*out.Data)); err != nil || len(*out.Data) > fluid.MaxMaxDataBytes {
+			note("its data does not read or is over its bound; dropped")
+			out.Data = nil
+		}
+	}
+	if out.Design != nil {
+		d, why := restoredDesign(ctx, s, tenantID, *out.Design)
+		if why != "" {
+			note("its design " + why + "; dropped")
+			out.Design = nil
+		} else {
+			out.Design = &d
+		}
+	}
+	if out.Feeds != nil {
+		if _, err := fluid.ParseStoredFeeds([]byte(*out.Feeds)); err != nil {
+			note("its feeds do not read; dropped")
+			out.Feeds = nil
+		}
+	}
+	return &out
+}
+
+// restoredDesign is the stored design raw resolved again on this host from
+// its own selection (system, overrides, theme, blend_host), as Surface
+// op=design resolves one: a built-in, or the tenant's DesignSystemDef of
+// that name, each font:<name> through the tenant's FontDefs. Its revision
+// and who set its theme are kept. why is non-empty when it is refused: the
+// resolved form a snapshot carries is never written as it is.
+func restoredDesign(ctx context.Context, s store.Store, tenantID, raw string) (design, why string) {
+	st, err := fluid.ParseDesignState([]byte(raw))
+	if err != nil {
+		return "", "does not read"
+	}
+	sel := fluid.DesignSelection{System: st.System, Overrides: st.Overrides, Theme: st.Theme, BlendHost: st.BlendHost}
+	fonts := restoreFontLookup(ctx, s, tenantID)
+	var d fluid.DesignState
+	if fluid.IsBuiltinDesign(sel.System) {
+		d, err = fluid.ResolveDesignWithFonts(sel, fonts)
+	} else {
+		def, gerr := s.DesignSystemDefGetActive(ctx, tenantID, sel.System)
+		if gerr != nil || def.Retired || def.TenantID != tenantID {
+			return "", fmt.Sprintf("names design system %q, which this tenant does not have here", sel.System)
+		}
+		d, err = fluid.ResolveStoredDesignWithFonts(sel, def.Definition, fonts)
+	}
+	if err != nil {
+		return "", "does not resolve here: " + err.Error()
+	}
+	if st.Rev > 0 {
+		d.Rev = st.Rev
+	}
+	if st.SetBy == fluid.SetByPerson {
+		d.SetBy = fluid.SetByPerson
+	}
+	b, err := json.Marshal(d)
+	if err != nil {
+		return "", "does not encode"
+	}
+	return string(b), ""
+}
+
+// restoreFontLookup resolves a design's font:<name> through tenantID's
+// active FontDefs on this host, as the Surface tool does.
+func restoreFontLookup(ctx context.Context, s store.Store, tenantID string) fluid.FontLookup {
+	return func(name string) (fluid.TenantFont, bool, error) {
+		row, err := s.FontDefGetActive(ctx, tenantID, name)
+		var nf *store.ErrNotFound
+		if errors.As(err, &nf) {
+			return fluid.TenantFont{}, false, nil
+		}
+		if err != nil {
+			return fluid.TenantFont{}, false, err
+		}
+		if row.Retired || row.TenantID != tenantID {
+			return fluid.TenantFont{}, false, nil
+		}
+		var body struct {
+			Faces []fluid.TenantFontFace `json:"faces"`
+		}
+		if err := json.Unmarshal(row.Definition, &body); err != nil {
+			return fluid.TenantFont{}, false, fmt.Errorf("font %q's definition does not read: %w", name, err)
+		}
+		return fluid.TenantFont{Name: row.Name, Version: row.Version, Faces: body.Faces}, true, nil
 	}
 }
