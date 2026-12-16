@@ -123,11 +123,20 @@ func testWorkspaceExposurePresenceForgottenAndErased(t *testing.T, s store.Store
 	}
 	note("carol", "p3", t0.Add(25*time.Hour))
 	note("dave", "p4", t0.Add(25*time.Hour))
+	// carol in another tenant too: neither counted nor deleted from acme.
+	createWorkspace(t, s, mkWorkspace("ws2", "other", "run2", "w", "wk2"))
+	if _, err := s.WorkspaceExposureCreate(ctx, mkExposure("ex2", "other", "ws2", 8791), 4); err != nil {
+		t.Fatal(err)
+	}
+	at := t0.Add(25 * time.Hour)
+	if err := s.WorkspaceExposurePresenceNote(ctx, "other", "ex2", "carol", "q1", "participant", at, at.Add(-time.Minute), at.Add(-24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
 	if n, err := s.WorkspaceExposurePresenceCountSubject(ctx, "acme", "carol"); err != nil || n != 2 {
 		t.Fatalf("carol's rows counted %d, %v; want 2", n, err)
 	}
-	if n, err := s.WorkspaceExposurePresenceCountSubject(ctx, "other", "carol"); err != nil || n != 0 {
-		t.Fatalf("another tenant counted %d, %v; want 0", n, err)
+	if n, err := s.WorkspaceExposurePresenceCountSubject(ctx, "other", "carol"); err != nil || n != 1 {
+		t.Fatalf("carol's row in another tenant counted %d, %v; want its own 1", n, err)
 	}
 	if n, err := s.WorkspaceExposurePresenceDeleteSubject(ctx, "acme", "carol"); err != nil || n != 2 {
 		t.Fatalf("carol's rows deleted %d, %v; want 2", n, err)
@@ -135,5 +144,15 @@ func testWorkspaceExposurePresenceForgottenAndErased(t *testing.T, s store.Store
 	ps, err = s.WorkspaceExposurePresenceList(ctx, "acme", "ex1", time.Time{})
 	if err != nil || len(ps) != 1 || ps[0].Subject != "dave" {
 		t.Fatalf("after carol's erasure: %+v, %v; want dave's row only", ps, err)
+	}
+	if n, err := s.WorkspaceExposurePresenceCountSubject(ctx, "other", "carol"); err != nil || n != 1 {
+		t.Fatalf("acme's erasure of carol left %d of her rows in another tenant, %v; want 1", n, err)
+	}
+	// A refused page's drop removes its row and records no last_seen.
+	if err := s.WorkspaceExposurePresenceDrop(ctx, "other", "ex2", "carol", "q1"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.WorkspaceExposurePresenceCountSubject(ctx, "other", "carol"); err != nil || n != 0 {
+		t.Fatalf("after the drop: %d of carol's rows, %v; want none, no last_seen", n, err)
 	}
 }
