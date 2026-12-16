@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -380,5 +381,22 @@ func TestLend_KeyMaterialForARecordedLentNameIsRefusedNotTakenFromTheTenant(t *t
 	}
 	if _, _, err := e.ResolveKeyMaterial(childCtx("forge"), "t", lendChild, "", "forge", Scopes{Agent: true}); err != nil {
 		t.Errorf("the child's own key material: %v", err)
+	}
+}
+
+// RFC IK Q3: the lend is used only in a run with no person behind it. A
+// person's run whose user scope was withheld later resolves as today, even
+// carrying a record.
+func TestLend_APersonsRunWithTheWithheldLatchResolvesAsToday(t *testing.T) {
+	e, _ := lendEngine(t)
+	latch := &atomic.Bool{}
+	latch.Store(true)
+	ctx := netguard.WithPinnable(runident.With(context.Background(), runident.Identity{
+		TenantID: "t", UserID: "ana", UserScopeWithheld: latch,
+		CredentialLend: &runident.CredentialLend{Parent: lendParent, Child: lendChild, Names: []string{"forge"}},
+	}))
+	res, _, err := e.ResolveFor(ctx, "t", lendChild, "", "forge", lendTarget)
+	if err != nil || res.Value != "tenant-token" {
+		t.Errorf("ResolveFor = %q err=%v, want the tenant's as today", res.Value, err)
 	}
 }

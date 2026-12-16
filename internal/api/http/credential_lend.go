@@ -18,8 +18,9 @@ func (s *Server) SetCredentialLends(fn func(ctx context.Context, tenantID, paren
 }
 
 // childCredentialLend decides what a child is lent at its start (RFC IK):
-// nil unless the parent's run has no user scope (a webhook's or a
-// schedule's), the parent's own `spawn:` list allows the child (a parent
+// nil unless the parent's run was started with no user scope by its
+// trigger (a webhook's or a schedule's: CredentialsNoUserScope; a person's
+// run whose user scope was only withheld later lends nothing), the parent's own `spawn:` list allows the child (a parent
 // with no list lends to no one), and some credential of the parent's names
 // it. A team walk's member is started by its team definition, not by the
 // parent's Agent tool, and is lent nothing.
@@ -31,7 +32,7 @@ func (s *Server) SetCredentialLends(fn func(ctx context.Context, tenantID, paren
 // A store fault fails the spawn: recording nothing would send a lent name
 // to the tenant's credential, under another identity.
 func (s *Server) childCredentialLend(ctx context.Context, parent tools.RunIdentityValue, parentPolicy tools.RunPolicy, src nameSource, child string) (*runident.CredentialLend, error) {
-	if s.credLends == nil || src == nameFromDefinition || !parent.NoUserScope() {
+	if s.credLends == nil || src == nameFromDefinition || !parent.CredentialsNoUserScope {
 		return nil, nil
 	}
 	parentName := tools.AgentName(ctx)

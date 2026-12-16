@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -265,5 +266,23 @@ func TestResumePausedRuns_AResumedRunKeepsItsCredentialLend(t *testing.T) {
 		if !reflect.DeepEqual(ri.CredentialLend, lend) {
 			t.Errorf("the resumed run called its model with lend %+v, want %+v", ri.CredentialLend, lend)
 		}
+	}
+}
+
+// RFC IK Q3: only a run with no person behind it lends. A person's run whose
+// user scope was withheld later (another user sent it a turn) is still a
+// person's run and records nothing.
+func TestSubAgentLend_APersonsRunWithTheWithheldLatchRecordsNothing(t *testing.T) {
+	s := &Server{credLends: func(context.Context, string, string, string) ([]string, error) { return []string{"forge"}, nil }}
+	ctx := tools.WithAgentName(context.Background(), "x/orchestrator")
+	latch := &atomic.Bool{}
+	latch.Store(true)
+	parent := tools.RunIdentityValue{TenantID: "acme", UserID: "ana", UserScopeWithheld: latch}
+	if !parent.NoUserScope() {
+		t.Fatal("fixture: the latch should withhold the user scope")
+	}
+	lend, err := s.childCredentialLend(ctx, parent, tools.RunPolicy{Spawn: &config.SpawnList{"x/reviewer"}}, nameFromAgentTool, "x/reviewer")
+	if err != nil || lend != nil {
+		t.Errorf("lend = %+v err=%v, want none for a person's run", lend, err)
 	}
 }

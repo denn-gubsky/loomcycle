@@ -136,8 +136,9 @@ func (e *Engine) LentTo(ctx context.Context, tenantID, parent, child string) ([]
 }
 
 // lendFor returns the run's lend when a lookup of name for agentName must go
-// through it: the run on ctx resolves with no user scope (the caller passed
-// no user), and its record lends name to exactly this agent. A lookup for
+// through it: the run on ctx was started with no user scope by its trigger
+// (CredentialsNoUserScope, not a person's run whose scope was withheld
+// later), the caller passed no user, and its record lends name to exactly this agent. A lookup for
 // another agent name, or for no agent at all (a tenant-scope lookup), never
 // uses it.
 func lendFor(ctx context.Context, agentName, userID, name string) *runident.CredentialLend {
@@ -145,7 +146,7 @@ func lendFor(ctx context.Context, agentName, userID, name string) *runident.Cred
 		return nil
 	}
 	ident := runident.From(ctx)
-	if !ident.NoUserScope() || !ident.CredentialLend.Lends(agentName, name) {
+	if !ident.CredentialsNoUserScope || !ident.CredentialLend.Lends(agentName, name) {
 		return nil
 	}
 	return ident.CredentialLend
