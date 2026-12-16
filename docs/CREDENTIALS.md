@@ -203,6 +203,78 @@ naming the target.
   sealed under this deployment's key), so a placed credential does not travel
   either, and is placed again on the target.
 
+## Lending an agent's credential to the children it starts — `lend_to` (RFC IK)
+
+A run with no person behind it (a webhook's or a schedule's) resolves a
+credential for its agent and the tenant only, and a sub-agent inherits that.
+So a child never reaches its parent's agent-scope credential: one shared
+reviewer started by many per-project orchestrators would fall to the tenant's
+identity. `lend_to` lets the parent lend one named credential to the children
+it starts.
+
+```json
+{"op":"create","scope":"agent","scope_id":"x/orchestrator-alpha","name":"forge_token",
+ "value":"…","allowed_urls":["https://git.example.com/"],"lend_to":["x/reviewer"]}
+```
+
+- **The grant is on the credential row**, in the parent's agent scope: the
+  child agents, by name or `/`-glob (matched as a `spawn:` list is; a leading
+  `-` denies). Only an agent-scope secret takes it: `lend_to` on a tenant or
+  user credential, a crypto key or an OAuth credential is refused. Each parent's
+  credential is its own row, so every per-project orchestrator lends its own
+  token, under the same name, to the one shared reviewer.
+- **Bounded by the parent's `spawn:` list.** When the child starts, in a run
+  with no user scope, and the parent's own `spawn:` list allows it, the child
+  records the parent's agent name and the names of the parent's credentials
+  whose `lend_to` names it (names only, never values) on its run. A parent with
+  no `spawn:` list lends to no one, and a team walk's member, started by its
+  team definition, is lent nothing.
+- **Resolution.** For a recorded name the child resolves its own agent scope,
+  then the user scope (empty in such runs), then **the parent's agent scope**,
+  never the tenant's. Every other name, and every run lent nothing, resolves
+  exactly as before. The lookup is in the credential engine, so it holds for
+  `$cred:` in MCP headers and hook webhooks, the Git tool, a VolumeDef git
+  source, `$ghapp:` App configs and provider-key overrides.
+- **A recorded lend that can no longer be used is refused**, not resolved from
+  the tenant: the parent's credential deleted, expired, no longer naming the
+  child in `lend_to`, or with `allowed_urls` that do not cover the target. The
+  credential's own `allowed_urls` apply unchanged.
+- **Read at each use.** Removing the child from `lend_to`, deleting the
+  credential or letting it expire refuses the child's next use; rotating it
+  gives the child the new value. A lend added after the child started does not
+  reach it; its next sibling gets it.
+- **One level.** A grandchild records its own parent's lends, never its
+  grandparent's.
+- **Persons are unaffected.** A run with a user scope never records or uses a
+  lend.
+- **Resume and restore** keep the record: it is stored on the child's run
+  (`runs.credential_lend`) and in snapshots.
+- **Who may set it.** Whoever may write the row: the agent for a credential it
+  wrote itself (even from inside a run), the placer for one an operator placed
+  for the agent (outside a run). `set_lend_to` changes it without the value:
+
+  ```json
+  {"op":"set_lend_to","scope":"agent","scope_id":"x/orchestrator-alpha","name":"forge_token","lend_to":[]}
+  ```
+
+  An agent's `set_lend_to` on a credential placed for it is refused; its own
+  `create` of the same name replaces the placed value and drops the placer's
+  lend. A rotation that leaves `lend_to` out keeps it. `get` and `list`,
+  including the placer's list of placements, return `lend_to`.
+- **`Context op=self`** in the child shows `credentials_lent`: the parent and
+  the names, never a value.
+- **Audit.** Each use through a lend, or its refusal, is recorded as
+  `credential_lent_use` with `credential_agent` (the parent, whose credential
+  it is), `delegated_to` (the child) and `credential_run_id`; each change of
+  `lend_to` as `credential_lend_set`.
+- **Not covered.** Paths that resolve at tenant scope by design (MCP tool
+  discovery, document peers, outbound webhooks, tenant telemetry) never use a
+  lend. A workspace's egress route resolves for the grant fixed when the
+  workspace session opened, outside the run, and does not use one either.
+- **The risk.** The child holds the parent's token. Only the child's own tool
+  list keeps it from using the parent's full authority; lend only to children
+  whose tools you would trust with it.
+
 ## Using a credential — `$cred:<name>`
 
 Reference a credential by name as `$cred:<name>` in an **http / streamable-http**
