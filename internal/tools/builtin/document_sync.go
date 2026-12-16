@@ -164,7 +164,7 @@ func (d *Document) setRemote(ctx context.Context, key sqlmem.ScopeKey, mscope st
 	b := syncBinding{DocumentID: docID, Source: in.Source, RemoteRef: in.RemoteRef, Kind: kind, Direction: direction,
 		ConflictRule: rule, Auto: in.Auto != nil && *in.Auto, Images: images, State: syncStateNeverSynced, CreatedAt: now, UpdatedAt: now}
 	b.TenantID, b.Subject, b.SubjectClass, b.SubjectToken, b.Agent = bindingIdentity(ctx)
-	if bound && imagesSwitched(old, b) {
+	if bound && imagesSwitched(old, b) && d.documentHasImage(ctx, key, docID) {
 		b.State = syncStateLocalAhead
 	}
 	if err := d.saveBinding(ctx, key, b); err != nil {

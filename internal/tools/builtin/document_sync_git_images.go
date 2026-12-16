@@ -23,6 +23,7 @@ package builtin
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"strings"
 
@@ -105,7 +106,11 @@ func (d *Document) migrateSyncImages(ctx context.Context, key sqlmem.ScopeKey) e
 // fault, reads inline: what such a binding renders.
 func (d *Document) bindingImagesNoProvision(ctx context.Context, key sqlmem.ScopeKey, docID string) bool {
 	res, err := d.sqlRead(noWrites(ctx), key, `SELECT COALESCE(images, '') FROM document_sync_bindings WHERE document_id = ?`, []any{docID})
-	if err != nil || len(res.Rows) == 0 {
+	if err != nil {
+		slog.DebugContext(ctx, "document sync: reading a binding's images setting failed; reading inline", "document_id", docID, "err", err)
+		return false
+	}
+	if len(res.Rows) == 0 {
 		return false
 	}
 	return asStr(res.Rows[0][0]) == syncImagesOmit
@@ -135,6 +140,15 @@ func keptImages(in docInput, images string, old syncBinding, bound bool) string 
 		return images
 	}
 	return old.Images
+}
+
+// documentHasImage reports whether the document holds an image part with its
+// bytes, the only part a switch of images renders differently. A read fault
+// answers true: local_ahead costs one push that writes nothing.
+func (d *Document) documentHasImage(ctx context.Context, key sqlmem.ScopeKey, docID string) bool {
+	res, err := d.query(ctx, key, `SELECT 1 FROM chunk_assets a JOIN chunks c ON c.deleted_at IS NULL AND c.id = a.chunk_id
+		WHERE c.document_id = ? LIMIT 1`, docID)
+	return err != nil || len(res.Rows) > 0
 }
 
 // imagesSwitched reports a binding made again to the same file with only its

@@ -524,3 +524,17 @@ func TestDocumentSyncGitImages_ForeignOrForgedLinkStaysText(t *testing.T) {
 		t.Errorf("a link attached an image: %q", md)
 	}
 }
+
+// Switching images on a document with no image changes nothing in its file,
+// so the binding does not read local_ahead.
+func TestDocumentSyncGitImages_SwitchOnADocumentWithoutImagesIsNotLocalAhead(t *testing.T) {
+	e := newGitSyncEnv(t)
+	docID := syncNewDoc(t, e.d, e.ctx, "Plain", "/kb/plain")
+	e.do(t, e.ctx, fmt.Sprintf(`{"op":"create_chunk","scope":"user","document_id":%q,"title":"Intro","body":"hello"}`, docID))
+	e.do(t, e.ctx, fmt.Sprintf(`{"op":"set_remote","scope":"user","id":%q,"source":"repo","remote_ref":"docs:docs/plain.md","direction":"push"}`, docID))
+	e.syncOp(t, docID, "sync", "push")
+	e.do(t, e.ctx, fmt.Sprintf(`{"op":"set_remote","scope":"user","id":%q,"source":"repo","remote_ref":"docs:docs/plain.md","direction":"push","images":"omit"}`, docID))
+	if b := e.binding(t, docID); b["state"] == syncStateLocalAhead || b["images"] != syncImagesOmit {
+		t.Errorf("binding after switching a document without images = %v", b)
+	}
+}
