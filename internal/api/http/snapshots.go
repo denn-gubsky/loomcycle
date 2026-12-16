@@ -16,6 +16,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
+	"github.com/denn-gubsky/loomcycle/internal/fluid"
 	"github.com/denn-gubsky/loomcycle/internal/hooks"
 	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"github.com/denn-gubsky/loomcycle/internal/snapshot"
@@ -451,6 +452,12 @@ func (s *Server) snapshotRestoreOptions(ctx context.Context, includeHistory bool
 		// route is the operator's, never the snapshot's.
 		for name := range cfg.Workspace.Egress.Routes {
 			opts.WorkspaceEgressRoutes = append(opts.WorkspaceEgressRoutes, name)
+		}
+		// A restored parked surface's idle timeout and feeds are held to
+		// this host's bounds, as an expose and a feeds write here are.
+		opts.SurfacePages = &snapshot.SurfacePageBounds{
+			MinIdleTimeoutS: lifecycle.MinPageIdleTimeoutS, MaxIdleTimeoutS: cfg.Workspace.Expose.MaxIdleTimeoutS,
+			Feeds: fluid.FeedOptions{MaxFeeds: cfg.Workspace.Surface.MaxFeeds, MinIntervalS: cfg.Workspace.Surface.FeedMinIntervalS},
 		}
 	}
 	// A restored parked surface's members are held to a share here (RFC IH

@@ -316,7 +316,7 @@ func restoreParkedSurface(ctx context.Context, s store.Store, row store.Workspac
 	// A snapshot file is input nobody has checked: its times are held to
 	// the restore's now (a parked_at ahead would hold off the idle close),
 	// and its data, design and feeds pass the checks a write of them does.
-	sec = sanitizedSurface(ctx, s, row.TenantID, sec, time.Now().UTC(), note)
+	sec = sanitizedSurface(ctx, s, row.TenantID, sec, opts.SurfacePages, time.Now().UTC(), note)
 	// An owner deleted here after the surface came to be is gone (RFC IH
 	// §6.13.5): a snapshot taken before the delete never brings it back.
 	if gone, err := ownerDeletedSince(ctx, s, row, sec); err != nil {
@@ -356,14 +356,6 @@ func restoreParkedSurface(ctx context.Context, s store.Store, row store.Workspac
 			return
 		}
 	}
-	// Feeds before members: a member write marks the row shared, and feeds
-	// on a shared row need its share's opt-in (RFC IH D11), carried below.
-	if sec.Feeds != nil {
-		if ok, err := s.WorkspaceExposureSetFeeds(ctx, row.TenantID, e.ID, nil, sec.Feeds); err != nil || !ok {
-			fail("its feeds could not be written")
-			return
-		}
-	}
 	persist := sec.Persist
 	if ok, err := s.WorkspaceExposureSetPersist(ctx, row.TenantID, e.ID, nil, &persist, 0); err != nil || !ok {
 		fail("its persistence record could not be written")
@@ -372,6 +364,16 @@ func restoreParkedSurface(ctx context.Context, s store.Store, row store.Workspac
 	if ok, err := s.WorkspaceExposurePark(ctx, row.TenantID, e.ID, surfaceRestoreRun, persist, sec.ParkedAt); err != nil || !ok {
 		fail("it could not be parked")
 		return
+	}
+	// Feeds only once the row is parked: before, a live row a run id holds
+	// with feeds on it is one a feed runner could take up. And before
+	// members: a member write marks the row shared, and feeds on a shared
+	// row need its share's opt-in (RFC IH D11), carried below.
+	if sec.Feeds != nil {
+		if ok, err := s.WorkspaceExposureSetFeeds(ctx, row.TenantID, e.ID, nil, sec.Feeds); err != nil || !ok {
+			fail("its feeds could not be written")
+			return
+		}
 	}
 	if rows := restoredMembers(ctx, opts.SurfaceMembers, row, sec, note); len(rows) > 0 {
 		// The feeds opt-in stands only where this host allows it (D11).
@@ -395,8 +397,19 @@ func restoreParkedSurface(ctx context.Context, s store.Store, row store.Workspac
 // from its own selection on this host, fluid.ParseStoredFeeds). What fails
 // is dropped with a note: the page draws without it, and an adopting run
 // writes it again.
-func sanitizedSurface(ctx context.Context, s store.Store, tenantID string, sec *WorkspaceSurfaceEntry, now time.Time, note func(string)) *WorkspaceSurfaceEntry {
+func sanitizedSurface(ctx context.Context, s store.Store, tenantID string, sec *WorkspaceSurfaceEntry, pages *SurfacePageBounds, now time.Time, note func(string)) *WorkspaceSurfaceEntry {
 	out := *sec
+	if out.IdleTimeoutS != nil {
+		v := *out.IdleTimeoutS
+		if pages == nil || v < pages.MinIdleTimeoutS || v > pages.MaxIdleTimeoutS {
+			note(fmt.Sprintf("its idle_timeout_s %d is outside this host's bound (workspace.expose.max_idle_timeout_s); restored with the operator's default", v))
+			out.IdleTimeoutS = nil
+		}
+	}
+	var feedOpts fluid.FeedOptions
+	if pages != nil {
+		feedOpts = pages.Feeds
+	}
 	capAt := func(t time.Time) time.Time {
 		if t.After(now) {
 			return now
@@ -432,12 +445,60 @@ func sanitizedSurface(ctx context.Context, s store.Store, tenantID string, sec *
 		}
 	}
 	if out.Feeds != nil {
-		if _, err := fluid.ParseStoredFeeds([]byte(*out.Feeds)); err != nil {
-			note("its feeds do not read; dropped")
+		if feeds, why := restoredFeeds(*out.Feeds, feedOpts); why != "" {
+			note("its feeds " + why + "; dropped")
 			out.Feeds = nil
+		} else {
+			out.Feeds = feeds
 		}
 	}
 	return &out
+}
+
+// restoredFeeds is stored feeds raw rebuilt from their declarations alone,
+// each checked by fluid.ParseFeeds with this host's bounds: what the core
+// resolved for them (source), where they read to (cursor, started) and
+// their failure count are the snapshot's word, never kept. An adopting run
+// resolves each source again for itself (D30). nil with no feed left.
+func restoredFeeds(raw string, opt fluid.FeedOptions) (*string, string) {
+	stored, err := fluid.ParseStoredFeeds([]byte(raw))
+	if err != nil {
+		return nil, "do not read"
+	}
+	if len(stored.Feeds) == 0 {
+		return nil, ""
+	}
+	decl := make(map[string]fluid.Feed, len(stored.Feeds))
+	for name, f := range stored.Feeds {
+		decl[name] = f.Feed
+	}
+	b, err := json.Marshal(decl)
+	if err != nil {
+		return nil, "do not encode"
+	}
+	parsed, err := fluid.ParseFeeds(b, opt)
+	if err != nil {
+		return nil, "are not feeds a surface here may declare: " + err.Error()
+	}
+	next := fluid.StoredFeeds{Rev: stored.Rev, Feeds: make(map[string]fluid.StoredFeed, len(parsed))}
+	for name, f := range parsed {
+		next.Feeds[name] = fluid.StoredFeed{Feed: f}
+	}
+	out, err := json.Marshal(next)
+	if err != nil {
+		return nil, "do not encode"
+	}
+	text := string(out)
+	return &text, ""
+}
+
+// SurfacePageBounds are this host's bounds a restored parked surface's page
+// settings are held to: workspace.expose's idle timeout range and
+// workspace.surface's feed bounds. nil restores no page idle timeout (the
+// operator's default applies) and checks feeds with fluid's defaults.
+type SurfacePageBounds struct {
+	MinIdleTimeoutS, MaxIdleTimeoutS int
+	Feeds                            fluid.FeedOptions
 }
 
 // restoredDesign is the stored design raw resolved again on this host from

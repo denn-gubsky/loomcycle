@@ -51,6 +51,10 @@ const (
 	closedExposureKeep = 24 * time.Hour
 )
 
+// MinPageIdleTimeoutS is minPageIdleTimeout in seconds: the low end of the
+// idle_timeout_s range a page may carry, a restored one's included.
+const MinPageIdleTimeoutS = int(minPageIdleTimeout / time.Second)
+
 var (
 	// ErrExposeOff is an expose while workspace.expose is off.
 	ErrExposeOff = errors.New("this runtime serves no workspace pages (workspace.expose is off)")
