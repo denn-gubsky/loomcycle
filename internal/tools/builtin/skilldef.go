@@ -546,6 +546,9 @@ func (s *SkillDef) execRetire(ctx context.Context, policy tools.SkillPolicyValue
 	if err := s.checkScopeForName(policy, row.Name, row.DefID); err != nil {
 		return errResult(err.Error()), nil
 	}
+	if err := guardRetireOfActiveDef(ctx, s.Store, defFamilySkill, s.staticSkill, row.DefID, row.TenantID, row.Name); err != nil {
+		return errResult(err.Error()), nil
+	}
 	if err := s.Store.SkillDefSetRetired(ctx, in.DefID, *in.Retired); err != nil {
 		return errResult(fmt.Sprintf("retire: %s", err)), nil
 	}

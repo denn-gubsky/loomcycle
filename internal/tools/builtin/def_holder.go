@@ -237,3 +237,63 @@ func classifyHolder(p store.DefPromoter, caller *authz.SubjectRef) nameHolder {
 	}
 	return holderUnknown
 }
+
+// guardRetireOfActiveDef holds retiring, or restoring, the tenant's ACTIVE
+// version of name to the promote guard, for the families whose retire keeps
+// the pointer (skill, hook, MCP server, team). The pointer stays on a retired
+// version, so retiring it disables the name for every run in the tenant, and
+// restoring it brings that version back: both change what the name resolves
+// to, as a promote does, so a member may do neither over a name another holds
+// (RFC HP §1). A version that is not the active one moves nothing and is not
+// narrowed. AgentDef clears the pointer on retire and has its own
+// guardRetireOfActive.
+//
+// The read and the write are not one transaction: a promote between them
+// moves the pointer, as for guardRetireOfActive, and the guard then judges the
+// version that was active when it was asked.
+func guardRetireOfActiveDef(ctx context.Context, st store.Store, fam defFamily, static func(string) bool, defID, tenantID, name string) error {
+	activeID, found, err := activeDefID(ctx, st, fam, tenantID, name)
+	switch {
+	case err != nil:
+		return fmt.Errorf("retire: %w", err)
+	case !found || activeID != defID:
+		return nil
+	}
+	return memberPromoteGuard(ctx, st, fam, static, "retire", tenantID, name)
+}
+
+// activeDefID reads the def id the family's active pointer for (tenantID,
+// name) names; found is false when there is no pointer.
+func activeDefID(ctx context.Context, st store.Store, fam defFamily, tenantID, name string) (string, bool, error) {
+	var (
+		id  string
+		err error
+	)
+	switch fam {
+	case defFamilySkill:
+		var r store.SkillDefRow
+		r, err = st.SkillDefGetActive(ctx, tenantID, name)
+		id = r.DefID
+	case defFamilyHook:
+		var r store.HookDefRow
+		r, err = st.HookDefGetActive(ctx, tenantID, name)
+		id = r.DefID
+	case defFamilyMCPServer:
+		var r store.MCPServerDefRow
+		r, err = st.MCPServerDefGetActive(ctx, tenantID, name)
+		id = r.DefID
+	case defFamilyTeam:
+		var r store.TeamDefRow
+		r, err = st.TeamDefGetActive(ctx, tenantID, name)
+		id = r.DefID
+	default:
+		return "", false, fmt.Errorf("no active read for family %q", fam)
+	}
+	switch {
+	case isNotFound(err):
+		return "", false, nil
+	case err != nil:
+		return "", false, err
+	}
+	return id, true, nil
+}

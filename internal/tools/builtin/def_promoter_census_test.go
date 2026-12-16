@@ -183,13 +183,21 @@ func callsFunc(body ast.Node, name string) bool {
 }
 
 // nameFreeingOps are the ops that free a held name without writing a pointer
-// (the next create then takes it), and the call each must make to ask the
+// (the next create then takes it), or that disable or restore the version the
+// pointer names for the whole tenant, and the call each must make to ask the
 // member promote guard (RFC HP §1).
 var nameFreeingOps = []struct{ file, fn, guard string }{
 	{"agentdef.go", "execRetire", "guardRetireOfActive"}, // retiring the active version clears the pointer
 	{"agentdef_activation.go", "guardRetireOfActive", "memberPromoteGuard"},
 	{"hookdef.go", "execDelete", "memberPromoteGuard"},
 	{"teamdef.go", "execDelete", "memberPromoteGuard"},
+	// These families keep the pointer on a retired version: retiring it
+	// disables the name tenant-wide and restoring it brings it back.
+	{"skilldef.go", "execRetire", "guardRetireOfActiveDef"},
+	{"hookdef.go", "execRetire", "guardRetireOfActiveDef"},
+	{"mcpserverdef.go", "execRetire", "guardRetireOfActiveDef"},
+	{"teamdef.go", "execRetire", "guardRetireOfActiveDef"},
+	{"def_holder.go", "guardRetireOfActiveDef", "memberPromoteGuard"},
 }
 
 // TestDefPromoterCensus_EveryNameFreeingOpAsksTheGuard: a delete, or a retire
