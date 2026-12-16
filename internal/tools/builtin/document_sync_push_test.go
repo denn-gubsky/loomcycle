@@ -285,3 +285,52 @@ func TestDocumentSyncPush_EverySuccessiveEditUnderAFolderBindingReachesTheFile(t
 		}
 	}
 }
+
+// An edit made while the pusher's sync runs, after the sync read the text, is
+// pushed by a later tick: the pusher's memory of its own sync must not cover
+// text that sync never read.
+func TestDocumentSyncPush_AnEditMadeDuringASyncIsPushedByTheNextTick(t *testing.T) {
+	e, p := newSyncPushEnv(t)
+	docID := e.bindPushed(t, "midsync", "push", true)
+	bg := context.Background()
+	p.RunOnce(bg)
+	e.setBody(t, docID, "Two", "edit one")
+	p.synced = func() {
+		p.synced = nil
+		e.setBody(t, docID, "Two", "edit made mid-sync")
+	}
+	p.RunOnce(bg)
+	if got := remoteFile(t, e.f, "docs", "notes/midsync.md"); !strings.Contains(got, "edit one") {
+		t.Fatalf("the first edit was not pushed: %q", got)
+	}
+	p.RunOnce(bg)
+	if got := remoteFile(t, e.f, "docs", "notes/midsync.md"); !strings.Contains(got, "edit made mid-sync") {
+		t.Fatalf("an edit made during a sync was never pushed: the file is %q", got)
+	}
+}
+
+// After another sync (by hand, or another replica's) moved the binding on, a
+// revert to the text this pusher last synced is still pushed: the pusher's
+// memory holds only while the binding is where that sync left it.
+func TestDocumentSyncPush_ARevertAfterAnotherSyncIsPushed(t *testing.T) {
+	e, p := newSyncPushEnv(t)
+	docID := e.bindPushed(t, "revert", "both", true)
+	bg := context.Background()
+	p.RunOnce(bg)
+	e.setBody(t, docID, "Two", "version one")
+	p.RunOnce(bg) // the pusher syncs version one
+	if got := remoteFile(t, e.f, "docs", "notes/revert.md"); !strings.Contains(got, "version one") {
+		t.Fatalf("version one was not pushed: %q", got)
+	}
+	e.setBody(t, docID, "Two", "version two")
+	e.do(t, e.ctx, fmt.Sprintf(`{"op":"sync","scope":"user","id":%q}`, docID)) // a sync by hand
+	p.RunOnce(bg)
+	if got := remoteFile(t, e.f, "docs", "notes/revert.md"); !strings.Contains(got, "version two") {
+		t.Fatalf("the sync by hand did not push version two: %q", got)
+	}
+	e.setBody(t, docID, "Two", "version one")
+	p.RunOnce(bg)
+	if got := remoteFile(t, e.f, "docs", "notes/revert.md"); !strings.Contains(got, "version one") {
+		t.Fatalf("a revert to the text the pusher last synced was not pushed: the file is %q", got)
+	}
+}
