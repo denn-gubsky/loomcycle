@@ -215,9 +215,11 @@ class FileCapturedInfo:
 
 @dataclass(frozen=True)
 class SurfaceInfo:
-    """Structured payload on ``surface`` and ``surface_closed`` events: a page
-    the run exposed from its workspace (RFC GW D24). Never a bearer, a ticket
-    or a host path. Mirrors ``providers.SurfaceInfo`` on the Go side."""
+    """Structured payload on ``surface``, ``surface_closed`` and
+    ``surface_parked`` events: a page the run exposed from its workspace (RFC
+    GW D24). ``surface_parked`` is a persistent surface that outlived its run
+    (RFC IH §6.13): it stays open, served as last drawn. Never a bearer, a
+    ticket or a host path. Mirrors ``providers.SurfaceInfo`` on the Go side."""
 
     exposure_id: str
     workspace: str = ""  # surface: the workspace's name in its run
