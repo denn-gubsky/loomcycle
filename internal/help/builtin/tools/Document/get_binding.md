@@ -16,8 +16,11 @@ nothing and contacts nobody.
 An unbound document: `{document_id, bound: false}`.
 
 A bound one: `{document_id, bound: true, source, remote_ref, kind, direction,
-conflict_rule, auto, tenant_id, subject, agent?, state, last_sync_at?,
+conflict_rule, auto, images?, tenant_id, subject, agent?, state, last_sync_at?,
 last_outcome?, remote_revision?, local_hash?, created_at?, legacy}`.
+
+- `images` — a git binding only: `inline` (image bytes in the file) or
+  `omit` (a link to the image's chunk); see `set_remote`.
 
 - `kind` — what the source is: `loomcycle` (a peer loomcycle), `git` (a file
   in a repository) or `skybits` (a Skybits doc).

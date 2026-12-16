@@ -60,6 +60,33 @@ grant.
 - `auto` — `true` lets a `push` or `both` binding sync on its own when its
   document changes here (needs the change feed; see `sync`, "Syncs no one
   calls"); default `false`.
+- `images` — git sources only (a document or a folder): `inline` (default)
+  or `omit`. See "Images in a git file" below. A peer or Skybits binding
+  refuses it.
+
+## Images in a git file
+
+By default (`inline`) an image part is written to the file with its bytes, as
+`export_md` writes it: `![caption](data:image/png;base64,...)`. With
+`images: "omit"` the part keeps its heading and caption, and the bytes are
+replaced by a link to the image's chunk:
+`![caption](loom-image:<chunk id>)`.
+
+- Redrawing an image alone (`set_asset`) changes nothing in the file: no
+  commit, `diff_remote` shows nothing outgoing, and the binding stays
+  `in_sync`.
+- A pull keeps the stored image. An untouched link counts as unchanged, and a
+  deleted one is a part removed in the file, which deletes nothing here. A
+  caption edited in the link sets the caption. A link replaced in the file by
+  a real image (a data URI) is pulled as the chunk's new image.
+- A folder's documents follow the folder's `images`, whatever their own
+  bindings say; a change to the folder reaches them at its next sync.
+- Changing `images` on an existing binding (binding again to the same file)
+  changes only what loomcycle writes: the binding reads `local_ahead`, and the
+  next push rewrites the file once, with no conflict and nothing pulled.
+  Binding again without `images` sets it back to `inline`.
+
+`export_md` is not affected: it always writes the bytes.
 
 ## A folder and a git directory
 
@@ -94,6 +121,9 @@ to the binding and remove the field.
   reference names a branch and a file (or, for a folder, a directory).
 - `set_remote: remote_ref "..." is not a Skybits document id or URL` — pass
   the doc's id or its `https://<host>/documents/<id>` URL.
+- `set_remote: images is a git binding's setting; a peer or Skybits binding
+  takes none` — leave `images` out.
+- `set_remote: images must be "inline" (default) or "omit"`.
 
 ## Examples
 
@@ -117,6 +147,12 @@ Bind a document to a Skybits doc, syncing both ways:
 
 ```json
 {"op": "set_remote", "path": "/docs/runbook", "source": "skybits", "remote_ref": "https://skybits.ai/documents/f948b718-337f-4768-97e9-0454ca80fbdd", "direction": "both"}
+```
+
+Bind a document to a git file, writing its images as links to their chunks:
+
+```json
+{"op": "set_remote", "path": "/docs/runbook", "source": "handbook-repo", "remote_ref": "docs:runbook.md", "direction": "push", "images": "omit"}
 ```
 
 Bind a folder to a repository directory:
