@@ -2,9 +2,11 @@ package snapshot
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"path"
 	"strings"
 	"time"
 
@@ -59,6 +61,23 @@ type WorkspaceSurfaceAssetEntry struct {
 	SHA256    string `json:"sha256"`
 	MediaType string `json:"media_type"`
 	Bytes     []byte `json:"bytes"`
+}
+
+// SurfaceMemberCheck is this host's sharing, as a restored surface's
+// members are held to it: workspace.surface.sharing's switch and bounds,
+// and its directory, in the entry's own tenant.
+type SurfaceMemberCheck struct {
+	Enabled        bool
+	MaxMembers     int
+	MaxTTL         time.Duration
+	AllowWithFeeds bool
+	// ValidID is the share's own check of an entry's id (no reserved
+	// subject, no wildcard, no tenant-wide entry).
+	ValidID func(id string) bool
+	// UserActive reports an active user of the tenant; GroupExists a
+	// group of it.
+	UserActive  func(ctx context.Context, tenantID, subject string) (bool, error)
+	GroupExists func(ctx context.Context, tenantID, group string) (bool, error)
 }
 
 // surfaceRestoreRun is the run id a restored surface is written under for
@@ -130,13 +149,18 @@ func surfaceFiles(t fluid.Tree) []string {
 	return out
 }
 
-// maxRestoredAssets bounds what one restored surface's copies may hold:
-// the largest workspace.surface.persist.max_asset_mb allows.
-const maxRestoredAssets = 256 << 20
+// The bounds a park holds its copies to (RFC IH D24), which a restored
+// surface's are held to again: a snapshot file is input nobody has checked.
+const (
+	maxRestoredAssets    = 16 << 20
+	maxRestoredComponent = 512 << 10
+	componentMediaType   = "text/javascript; charset=utf-8"
+)
 
 // CheckWorkspaceSurfaceEntry refuses a surface entry no park could have
-// written: an id that is not an exposure id, a tree or record that does not
-// read, a member or asset of a shape the surface never holds.
+// written: an id that is not an exposure id, a kind a page does not have, a
+// tree or record that does not read. Its copies and members are checked
+// one by one at the restore, each dropped with a warning when refused.
 func CheckWorkspaceSurfaceEntry(s *WorkspaceSurfaceEntry) error {
 	if s == nil {
 		return nil
@@ -150,42 +174,104 @@ func CheckWorkspaceSurfaceEntry(s *WorkspaceSurfaceEntry) error {
 	if s.Kind != store.WorkspaceExposurePage && s.Kind != store.WorkspaceExposurePanel {
 		return fmt.Errorf("surface: unknown kind %q", s.Kind)
 	}
-	tree, err := fluid.ParseTree([]byte(s.Tree))
-	if err != nil {
+	if _, err := fluid.ParseTree([]byte(s.Tree)); err != nil {
 		return fmt.Errorf("surface: its tree does not read: %v", err)
 	}
 	rec := s.Persist
 	if _, ok := store.ParsePersist(&rec); !ok {
 		return errors.New("surface: its persistence record does not read")
 	}
-	for _, m := range s.Members {
-		if (m.Kind != store.WorkspaceMemberUser && m.Kind != store.WorkspaceMemberGroup) ||
-			(m.Role != store.WorkspaceRoleViewer && m.Role != store.WorkspaceRoleParticipant) || m.MemberID == "" {
-			return fmt.Errorf("surface: member %s:%s as %q is not an entry a surface holds", m.Kind, m.MemberID, m.Role)
-		}
+	return nil
+}
+
+// restoredAssets are the copies of sec a park could have written, as a
+// park writes them: only files its tree names, each once, its media type
+// from its path, its hash from its bytes (an entry whose stated hash
+// differs is dropped), each within its own bound and all within the
+// surface's. Every copy dropped is a warning.
+func restoredAssets(sec *WorkspaceSurfaceEntry, warn func(string)) []store.WorkspaceExposureAsset {
+	tree, err := fluid.ParseTree([]byte(sec.Tree))
+	if err != nil {
+		return nil
 	}
 	named := map[string]bool{}
 	for _, p := range surfaceFiles(tree) {
 		named[p] = true
 	}
-	total := 0
-	for _, a := range s.Assets {
-		if !named[a.Path] {
-			return fmt.Errorf("surface: asset %q is not a file its tree names", a.Path)
+	seen := map[string]bool{}
+	left := int64(maxRestoredAssets)
+	var out []store.WorkspaceExposureAsset
+	for _, a := range sec.Assets {
+		media, most := componentMediaType, int64(maxRestoredComponent)
+		if !strings.HasPrefix(a.Path, "components/") {
+			media, most = fluid.PictureTypes[strings.ToLower(path.Ext(a.Path))], fluid.MaxPicture
 		}
-		total += len(a.Bytes)
+		sum := sha256.Sum256(a.Bytes)
+		digest := hex.EncodeToString(sum[:])
+		switch {
+		case !named[a.Path] || media == "":
+			warn(fmt.Sprintf("its copy %q is not a file its tree names; dropped", a.Path))
+		case seen[a.Path]:
+			warn(fmt.Sprintf("its copy %q is named twice; the second is dropped", a.Path))
+		case a.SHA256 != digest:
+			warn(fmt.Sprintf("its copy %q does not hash to what it says; dropped", a.Path))
+		case int64(len(a.Bytes)) > most || int64(len(a.Bytes)) > left:
+			warn(fmt.Sprintf("its copy %q is over its bound; dropped", a.Path))
+		default:
+			seen[a.Path] = true
+			left -= int64(len(a.Bytes))
+			out = append(out, store.WorkspaceExposureAsset{Path: a.Path, SHA256: digest, MediaType: media, Bytes: a.Bytes})
+		}
 	}
-	if total > maxRestoredAssets {
-		return fmt.Errorf("surface: its assets hold %d bytes, over %d", total, maxRestoredAssets)
+	return out
+}
+
+// restoredMembers are the entries of sec a share on this host would take
+// (RFC IH §6.2): with sharing on, a well-formed id that is not the owner's,
+// an active user or a group of the tenant, an expiry still ahead and
+// within the TTL bound. Every entry dropped is a warning.
+func restoredMembers(ctx context.Context, chk *SurfaceMemberCheck, row store.WorkspaceRow, sec *WorkspaceSurfaceEntry, warn func(string)) []store.WorkspaceExposureMember {
+	if len(sec.Members) == 0 {
+		return nil
 	}
-	return nil
+	if chk == nil || !chk.Enabled || chk.ValidID == nil || chk.UserActive == nil || chk.GroupExists == nil {
+		warn("sharing is off here; its members are not restored")
+		return nil
+	}
+	now := time.Now()
+	var out []store.WorkspaceExposureMember
+	for _, m := range sec.Members {
+		who := m.Kind + ":" + m.MemberID
+		exists, err := false, error(nil)
+		switch {
+		case m.Kind != store.WorkspaceMemberUser && m.Kind != store.WorkspaceMemberGroup,
+			m.Role != store.WorkspaceRoleViewer && m.Role != store.WorkspaceRoleParticipant,
+			!chk.ValidID(m.MemberID), m.Kind == store.WorkspaceMemberUser && m.MemberID == row.UserID:
+			warn(fmt.Sprintf("its member %s is not an entry a share takes; dropped", who))
+			continue
+		case m.ExpiresAt != nil && (!m.ExpiresAt.After(now) || (chk.MaxTTL > 0 && m.ExpiresAt.After(now.Add(chk.MaxTTL)))):
+			warn(fmt.Sprintf("its member %s has expired or ends past the bound; dropped", who))
+			continue
+		case m.Kind == store.WorkspaceMemberUser:
+			exists, err = chk.UserActive(ctx, row.TenantID, m.MemberID)
+		default:
+			exists, err = chk.GroupExists(ctx, row.TenantID, m.MemberID)
+		}
+		if err != nil || !exists {
+			warn(fmt.Sprintf("its member %s is no user or group of the tenant here; dropped", who))
+			continue
+		}
+		out = append(out, store.WorkspaceExposureMember{Kind: m.Kind, MemberID: m.MemberID, Role: m.Role,
+			GrantedByKind: m.GrantedByKind, GrantedBy: m.GrantedBy, CreatedAt: m.CreatedAt, ExpiresAt: m.ExpiresAt})
+	}
+	return out
 }
 
 // restoreParkedSurface writes entry e's parked surface on its restored row:
 // created, its tree, data, design, feeds and record set, parked, its
 // members and assets put. Anything refused is a warning, and the surface
 // that could not be written whole is closed, never left half restored.
-func restoreParkedSurface(ctx context.Context, s store.Store, row store.WorkspaceRow, sec *WorkspaceSurfaceEntry, where string, result *RestoreResult) {
+func restoreParkedSurface(ctx context.Context, s store.Store, row store.WorkspaceRow, sec *WorkspaceSurfaceEntry, opts RestoreOptions, where string, result *RestoreResult) {
 	if sec == nil {
 		return
 	}
@@ -247,24 +333,19 @@ func restoreParkedSurface(ctx context.Context, s store.Store, row store.Workspac
 		fail("it could not be parked")
 		return
 	}
-	if len(sec.Members) > 0 {
-		rows := make([]store.WorkspaceExposureMember, 0, len(sec.Members))
-		for _, m := range sec.Members {
-			rows = append(rows, store.WorkspaceExposureMember{Kind: m.Kind, MemberID: m.MemberID, Role: m.Role,
-				GrantedByKind: m.GrantedByKind, GrantedBy: m.GrantedBy, CreatedAt: m.CreatedAt, ExpiresAt: m.ExpiresAt})
-		}
-		if err := s.WorkspaceExposureMemberPut(ctx, row.TenantID, e.ID, rows, true, 0, sec.WithFeeds); err != nil {
-			fail("its members could not be written: " + err.Error())
-			return
+	note := func(why string) {
+		result.Warnings = append(result.Warnings, fmt.Sprintf("%s: its parked surface %s: %s", where, sec.ExposureID, why))
+	}
+	if rows := restoredMembers(ctx, opts.SurfaceMembers, row, sec, note); len(rows) > 0 {
+		// The feeds opt-in stands only where this host allows it (D11).
+		withFeeds := sec.WithFeeds && opts.SurfaceMembers.AllowWithFeeds
+		if err := s.WorkspaceExposureMemberPut(ctx, row.TenantID, e.ID, rows, true, opts.SurfaceMembers.MaxMembers, withFeeds); err != nil {
+			note("its members are not restored: " + err.Error())
 		}
 	}
-	if len(sec.Assets) > 0 {
-		assets := make([]store.WorkspaceExposureAsset, 0, len(sec.Assets))
-		for _, a := range sec.Assets {
-			assets = append(assets, store.WorkspaceExposureAsset{Path: a.Path, SHA256: a.SHA256, MediaType: a.MediaType, Bytes: a.Bytes})
-		}
+	if assets := restoredAssets(sec, note); len(assets) > 0 {
 		if err := s.WorkspaceExposureAssetsPut(ctx, row.TenantID, e.ID, assets); err != nil {
-			warn("its pictures and scripts could not be written; they draw missing")
+			note("its pictures and scripts could not be written; they draw missing")
 		}
 	}
 }

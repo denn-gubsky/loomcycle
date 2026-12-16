@@ -226,7 +226,7 @@ func restoreWorkspaces(ctx context.Context, s store.Store, sec *WorkspacesSectio
 		}
 		result.WorkspacesRestored++
 		if created.Lifetime == store.WorkspaceLifetimeDurable {
-			restoreParkedSurface(ctx, s, created, e.Surface, where, result)
+			restoreParkedSurface(ctx, s, created, e.Surface, opts, where, result)
 		}
 	}
 	if result.WorkspacesRestored > 0 {

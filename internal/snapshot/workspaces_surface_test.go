@@ -37,12 +37,14 @@ func TestSnapshotWorkspaces_AParkedSurfaceTravelsWithItsDurableRow(t *testing.T)
 		t.Fatal(err)
 	}
 	if err := w.st.WorkspaceExposureAssetsPut(ctx, "acme", id, []store.WorkspaceExposureAsset{
-		{Path: "pics/a.png", SHA256: "aa", MediaType: "image/png", Bytes: []byte("PNG")}}); err != nil {
+		{Path: "pics/a.png", SHA256: sum([]byte("PNG")), MediaType: "image/png", Bytes: []byte("PNG")}}); err != nil {
 		t.Fatal(err)
 	}
 	dst, closeDst := newTestStore(t)
 	defer closeDst()
-	res, _ := restoreInto(t, w.st, dst, workspaceRestoreOptions())
+	opts := workspaceRestoreOptions()
+	opts.SurfaceMembers = sharingOn(false)
+	res, _ := restoreInto(t, w.st, dst, opts)
 	e, err := dst.WorkspaceExposureGet(ctx, "acme", id)
 	if err != nil {
 		t.Fatalf("the parked surface was not restored: %v (warnings %v)", err, res.Warnings)
@@ -58,13 +60,15 @@ func TestSnapshotWorkspaces_AParkedSurfaceTravelsWithItsDurableRow(t *testing.T)
 	}
 }
 
-// An entry naming a copy its tree does not name is refused whole.
-func TestSnapshotWorkspaces_ASurfaceEntryOutsideItsTreeIsRefused(t *testing.T) {
-	s := &WorkspaceSurfaceEntry{ExposureID: "0123456789abcdef01234567", Kind: store.WorkspaceExposurePage,
-		Tree:    `{"rev":1,"root":{"id":"s","type":"stack"}}`,
-		Persist: `{"agent":"planner","on_event":"queue"}`,
-		Assets:  []WorkspaceSurfaceAssetEntry{{Path: "secrets/key.png", Bytes: []byte("x")}}}
-	if err := CheckWorkspaceSurfaceEntry(s); err == nil {
-		t.Fatal("an asset the tree does not name was taken")
+// An entry with a tree or record that does not read is refused whole.
+func TestSnapshotWorkspaces_ASurfaceEntryThatDoesNotReadIsRefused(t *testing.T) {
+	for _, s := range []*WorkspaceSurfaceEntry{
+		{ExposureID: "0123456789abcdef01234567", Kind: store.WorkspaceExposurePage, Tree: `{"rev":1}`, Persist: `{}`},
+		{ExposureID: "../../x", Kind: store.WorkspaceExposurePage, Tree: `{"rev":1,"root":{"id":"s","type":"stack"}}`, Persist: `{"agent":"p"}`},
+		{ExposureID: "0123456789abcdef01234567", Kind: store.WorkspaceExposurePage, Tree: `not json`, Persist: `{"agent":"p"}`},
+	} {
+		if err := CheckWorkspaceSurfaceEntry(s); err == nil {
+			t.Errorf("entry %+v was taken", s)
+		}
 	}
 }

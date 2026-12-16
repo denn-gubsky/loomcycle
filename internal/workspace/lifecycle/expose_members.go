@@ -191,6 +191,10 @@ func (m *Manager) checkEntries(owner string, entries []MemberEntry, now time.Tim
 	return nil
 }
 
+// ValidMemberID is validMemberID, for a snapshot restore to hold a
+// restored member entry to the share's own check.
+func ValidMemberID(id string) bool { return validMemberID(id) }
+
 // validMemberID: a plain name, never a reserved subject (a person's,
 // component's or the application's marker), a tenant-wide entry or a
 // wildcard.

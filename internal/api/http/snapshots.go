@@ -453,6 +453,19 @@ func (s *Server) snapshotRestoreOptions(ctx context.Context, includeHistory bool
 			opts.WorkspaceEgressRoutes = append(opts.WorkspaceEgressRoutes, name)
 		}
 	}
+	// A restored parked surface's members are held to a share here (RFC IH
+	// D31): this host's sharing switch and bounds, and its directory.
+	if s.exposures != nil {
+		if lim := s.exposures.x.SharingLimits(); lim.Enabled {
+			dir := surfaceMemberDirectory{s}
+			opts.SurfaceMembers = &snapshot.SurfaceMemberCheck{Enabled: true, MaxMembers: lim.MaxMembers, MaxTTL: lim.MaxMemberTTL,
+				AllowWithFeeds: lim.AllowWithFeeds, ValidID: lifecycle.ValidMemberID, GroupExists: dir.GroupExists,
+				UserActive: func(ctx context.Context, tenantID, subject string) (bool, error) {
+					f, err := dir.Member(ctx, tenantID, subject, "")
+					return f.Exists, err
+				}}
+		}
+	}
 	if s.resolver != nil {
 		opts.ForceProbe = s.resolver.ForceProbe
 	}
