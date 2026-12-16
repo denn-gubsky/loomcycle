@@ -6,9 +6,9 @@ description: "Document op=cluster — cluster the tenant's documents in one lens
 lens of the tenant ontology compares them, into a tree of up to three levels.
 It makes no model call. The tree is written as a **draft**: an ordinary,
 untyped document at `/taxonomies/.drafts/<name>` that is part of no ontology
-and governs nothing. Rename, merge, split or annotate it with the ordinary
-Document ops; nothing changes in the taxonomy until a scheme is proposed and
-accepted.
+and governs nothing. Merge, move, split or rename its clusters with
+`cluster_edit`, which keeps their members and centroids right; nothing changes
+in the taxonomy until a scheme is proposed and accepted.
 
 **Who.** As `node_stats`: the call takes `scope: "tenant"`, needs the tenant
 scope granted, and is an operator's, or a code agent's granted

@@ -151,6 +151,9 @@ var enforcedPairs = map[pairKey][]Site{
 	{"tier", "use"}:  {Proof("TestResolveAgentDef_AsksTheCallersUseOfTheTierAndTheModel")},
 	{"git", "fetch"}: {Proof("TestGit_ACLDenyOnTheRemoteRefusesBeforeAnyRequest")},
 	{"git", "push"}:  {Proof("TestGit_ACLDenyOnTheRemoteRefusesBeforeAnyRequest")},
+	// RFC IH D5: asked of a member at the share and at each admission.
+	{"surface", "view"}: {Proof("TestSurfaceShare_ACLDenyRemovesMember")},
+	{"surface", "act"}:  {Proof("TestSurfaceShare_ACLDenyRemovesMember")},
 }
 
 // typeLevelOnlyPairs: enforced pairs every site asks only at the type level

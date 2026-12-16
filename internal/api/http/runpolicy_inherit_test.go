@@ -232,7 +232,8 @@ func TestResume_SubRunPolicyMatchesItsLiveSpawn(t *testing.T) {
 	}
 	src := h.srv.resumedPolicySource(resumeCtx, run, runCfg, resolved)
 	// Resume re-derives these from the definition, as the spawn did.
-	resumedTools := filterTools(h.srv.candidateTools(resumeCtx, run.TenantID, resolved.Tools), resolved.Tools, nil)
+	candidates, _ := h.srv.candidateTools(resumeCtx, run.TenantID, resolved.Tools)
+	resumedTools := filterTools(candidates, resolved.Tools, nil)
 	resumedTools = h.srv.grantRecallTool(resumedTools, runCfg.Context)
 	src.Tools, src.ACLRemovedTools = tools.NarrowToolsByACL(resumeCtx, acl, resumedTools)
 	src.ACL = acl

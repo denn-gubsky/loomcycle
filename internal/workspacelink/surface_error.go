@@ -17,6 +17,11 @@ import (
 // too, but it runs in the person's browser and can be driven by hand.
 const SurfaceErrorsPerMinute = 5
 
+// MemberErrorsPerMinute bounds the render errors one member's page of a
+// shared surface reports each minute (RFC IH), on each replica: smaller
+// than the surface's, so one member cannot spend the members' share.
+const MemberErrorsPerMinute = 2
+
 // SurfaceError is the record of a surface's last render error, kept on
 // wsspec.SurfaceErrorChannel. Exposure names the surface's exposure, so a
 // later surface of the same workspace never reports an earlier one's.
@@ -25,6 +30,10 @@ type SurfaceError struct {
 	Rev      int       `json:"rev"`
 	Message  string    `json:"message"`
 	At       time.Time `json:"at"`
+	// Subject and Role are the person whose page reported it, and their
+	// role on a shared surface (RFC IH); Role is "" on an owner-only one.
+	Subject string `json:"subject,omitempty"`
+	Role    string `json:"role,omitempty"`
 }
 
 // PublishSurfaceError publishes a notice that the core's page could not
@@ -36,20 +45,30 @@ type SurfaceError struct {
 // and to SurfaceErrorsPerMinute. Once published it is recorded as the
 // surface's last error; a record that cannot be written only leaves
 // Surface op=state a revision behind, so it is logged, not refused.
-func (h *Handler) PublishSurfaceError(ctx context.Context, row store.WorkspaceRow, exposure, channel string, body []byte, rev int, message string) Answer {
-	if ok, wait := h.Rate.Allow("surface-error/"+exposure, SurfaceErrorsPerMinute); !ok {
-		return throttled(wait, "a surface's pages report at most 5 render errors a minute")
+//
+// On a shared surface (RFC IH) person is whose page reported it: held to
+// their own bound before the surface's, so one person cannot spend the
+// others' reports, and recorded with their subject and role, a member's on
+// a record of their own (SurfaceErrorRecordChannel). The notice is still
+// the runtime's, never the person's.
+func (h *Handler) PublishSurfaceError(ctx context.Context, row store.WorkspaceRow, exposure, channel string, body []byte, rev int, message string, person SurfacePerson) Answer {
+	if a, refused := h.personGate(person, row, false); refused {
+		return a
 	}
-	a := h.publishForSurface(ctx, row, channel, body, wsspec.PublisherRuntime, nil)
+	if a, refused := h.errorBuckets(person, exposure); refused {
+		return a
+	}
+	a := h.publishForSurface(ctx, row, channel, body, wsspec.PublisherRuntime, SurfacePerson{}, nil)
 	if a.Status != http.StatusAccepted {
 		return a
 	}
-	rec, err := json.Marshal(SurfaceError{Exposure: exposure, Rev: rev, Message: message, At: h.clock().UTC()})
+	rec, err := json.Marshal(SurfaceError{Exposure: exposure, Rev: rev, Message: message, At: h.clock().UTC(),
+		Subject: person.Subject, Role: person.Role})
 	if err != nil {
 		return a
 	}
 	if _, err := h.Writer.Write(ctx, channels.WriteRequest{
-		Channel:     wsspec.StoredName(row.ID, wsspec.SurfaceErrorChannel),
+		Channel:     wsspec.StoredName(row.ID, SurfaceErrorRecordChannel(exposure, person)),
 		TenantID:    row.TenantID,
 		Scope:       store.MemoryScopeTenant,
 		Payload:     json.RawMessage(rec),
@@ -59,6 +78,37 @@ func (h *Handler) PublishSurfaceError(ctx context.Context, row store.WorkspaceRo
 		slog.WarnContext(ctx, "fluid surface: a render error was published but not recorded", "workspace_id", row.ID, "exposure_id", exposure, "err", err)
 	}
 	return a
+}
+
+// errorBuckets counts one render error against the buckets of whoever's
+// page reported it: the owner's (an owner-only surface's, as before) apart
+// from the members', and a member's against both a bucket of their own and
+// the one the members share, so no member spends the owner's reports and
+// no one member spends all the others'.
+func (h *Handler) errorBuckets(person SurfacePerson, exposure string) (Answer, bool) {
+	if person.Role == "" || person.Role == store.WorkspaceRoleOwner {
+		if ok, wait := h.Rate.Allow("surface-error/"+exposure, SurfaceErrorsPerMinute); !ok {
+			return throttled(wait, "a surface's pages report at most 5 render errors a minute"), true
+		}
+		return Answer{}, false
+	}
+	if ok, wait := h.Rate.Allow("surface-error/"+exposure+"/member/"+person.Subject, MemberErrorsPerMinute); !ok {
+		return throttled(wait, "a member's page reports at most 2 render errors a minute"), true
+	}
+	if ok, wait := h.Rate.Allow("surface-error/"+exposure+"/members", SurfaceErrorsPerMinute); !ok {
+		return throttled(wait, "a surface's members' pages report at most 5 render errors a minute"), true
+	}
+	return Answer{}, false
+}
+
+// SurfaceErrorRecordChannel is the channel person's render errors of
+// surface exposure are recorded on: the surface's own (what Surface
+// op=state reports) for its owner, one of their own for a member.
+func SurfaceErrorRecordChannel(exposure string, person SurfacePerson) string {
+	if person.Role == "" || person.Role == store.WorkspaceRoleOwner {
+		return wsspec.SurfaceErrorChannel
+	}
+	return wsspec.MemberSurfaceErrorChannel(exposure, person.Subject)
 }
 
 // LastSurfaceError reads the record of exposure's last render error from

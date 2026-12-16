@@ -291,6 +291,8 @@ import type {
   DocumentCopyInput,
   DocumentClusterInput,
   DocumentClusterResult,
+  DocumentClusterEditInput,
+  DocumentClusterEditResult,
   DocumentRestoreInput,
   DocumentRestoreResult,
   DocumentListDeletedInput,
@@ -3852,6 +3854,7 @@ export class LoomcycleClient {
     if (opts.headers) overlay.headers = opts.headers;
     if (opts.binaryResults) overlay.binary_results = opts.binaryResults;
     if (opts.binaryResultsMinBytes !== undefined) overlay.binary_results_min_bytes = opts.binaryResultsMinBytes;
+    if (opts.discovery) overlay.discovery = opts.discovery;
     const createInput: SubstrateToolInput = { op: "create", name: opts.name, overlay };
     if (opts.description) createInput.description = opts.description;
 
@@ -3860,6 +3863,7 @@ export class LoomcycleClient {
     let changed = created.deduplicated !== true;
     // create auto-discovers at ingestion → the count is on the create response.
     let discoveredToolCount = created.discovered;
+    let discovery = created.discovery;
 
     if (opts.rediscover) {
       const red = (await this.mcpServerDef(
@@ -3869,6 +3873,7 @@ export class LoomcycleClient {
       row = red;
       if (red.deduplicated !== true) changed = true;
       if (red.discovered !== undefined) discoveredToolCount = red.discovered;
+      discovery = { status: "ok" }; // it throws when it cannot list them
     }
 
     const result: EnsureMcpServerResult = {
@@ -3878,6 +3883,7 @@ export class LoomcycleClient {
       changed,
     };
     if (discoveredToolCount !== undefined) result.discoveredToolCount = discoveredToolCount;
+    if (discovery !== undefined) result.discovery = discovery;
     return result;
   }
 
@@ -5183,6 +5189,21 @@ export class LoomcycleClient {
       { op: "cluster", scope: "tenant", ...input } as DocumentToolInput,
       opts,
     )) as DocumentClusterResult;
+  }
+
+  /** Merge, move, split or rename the clusters of a draft
+   *  {@link LoomcycleClient.clusterDocuments} wrote (the Document tool's
+   *  `cluster_edit`, RFC HU P6), keeping each cluster's members and centroid
+   *  consistent with its chunk. A failure leaves the draft as it was. Always
+   *  the tenant scope; `opts` as on {@link LoomcycleClient.document}. */
+  async clusterEdit(
+    input: DocumentClusterEditInput,
+    opts?: { signal?: AbortSignal; scopeId?: string; tenant?: string },
+  ): Promise<DocumentClusterEditResult> {
+    return (await this.document(
+      { op: "cluster_edit", scope: "tenant", ...input } as DocumentToolInput,
+      opts,
+    )) as DocumentClusterEditResult;
   }
 
   /** Restore a deleted document, or one deleted chunk subtree (the Document

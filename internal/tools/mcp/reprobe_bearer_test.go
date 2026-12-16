@@ -37,7 +37,7 @@ func TestStaticToolsForRun_APerRunBearerServerRecoversUnderANamedTenant(t *testi
 	up := mcptest.NewServer(t)
 	servers := map[string]config.MCPServer{"ccq": {Transport: "http", URL: up.URL, Headers: perRunBearerHeaders}}
 
-	out := mcp.StaticToolsForRun(context.Background(), tenantPool(t, up.URL), servers,
+	out, _ := mcp.StaticToolsForRun(context.Background(), tenantPool(t, up.URL), servers,
 		map[string]bool{"ccq": true}, // skipped at boot
 		"default", map[string]bool{"ccq": true}, 5*time.Second, nil)
 	if len(out) != 1 {
@@ -55,7 +55,7 @@ func TestDynamicToolsForRun_APerRunBearerServerRecoversUnderANamedTenant(t *test
 		"default/ccq": json.RawMessage(`{"transport":"http"}`), // no discovered_tools
 	}}
 
-	out := mcp.DynamicToolsForRun(context.Background(), tenantPool(t, up.URL), reg, reader,
+	out, _ := mcp.DynamicToolsForRun(context.Background(), tenantPool(t, up.URL), reg, reader,
 		"default", map[string]bool{"ccq": true}, 5*time.Second, nil)
 	if len(out) != 1 {
 		t.Fatalf("a referenced server with no stored tools advertised %d tool(s) under tenant default, want 1", len(out))
@@ -67,7 +67,7 @@ func TestDynamicToolsForRun_APerRunBearerServerRecoversUnderANamedTenant(t *test
 func TestStaticToolsForRun_ARecoveredToolsCallStillNeedsTheRunsBearer(t *testing.T) {
 	up := mcptest.NewServer(t)
 	servers := map[string]config.MCPServer{"ccq": {Transport: "http", URL: up.URL, Headers: perRunBearerHeaders}}
-	out := mcp.StaticToolsForRun(context.Background(), tenantPool(t, up.URL), servers,
+	out, _ := mcp.StaticToolsForRun(context.Background(), tenantPool(t, up.URL), servers,
 		map[string]bool{"ccq": true}, "default", map[string]bool{"ccq": true}, 5*time.Second, nil)
 	if len(out) != 1 {
 		t.Fatalf("advertised %d tool(s), want 1", len(out))

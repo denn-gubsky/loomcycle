@@ -180,6 +180,7 @@ const fontCheckJS = `"use strict";
   ] };
   window.__emit("snapshot", { fluid: 1, rev: 1, tree, closed: false });
   window.__emit("data", { rev: 0, values: {} });
+  await window.__settled("s");
   await settle();
   check(loaded().size === 0, "a page with no design loaded fonts: " + Array.from(loaded()));
 

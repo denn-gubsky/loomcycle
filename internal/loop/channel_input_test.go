@@ -179,6 +179,62 @@ func TestChannelTurnContent_NamesTheSentinelPublishers(t *testing.T) {
 	}
 }
 
+// RFC IH §6.6: a participant of a shared surface is named as one, never as
+// the person the run serves; the owner keeps today's line, and a role on a
+// channel that is not a workspace's names no one.
+func TestChannelTurnContent_NamesAParticipantAsOne(t *testing.T) {
+	for _, c := range []struct{ stored, role, want string }{
+		{"_ws/ws_1/events", "participant", "published by bob, a participant of its surface (another person of your user's tenant, not your user):"},
+		{"_ws/ws_1/events", "owner", "published by the person using its surface, bob:"},
+		{"_ws/ws_1/events", "", "published by the person using its surface, bob:"},
+		{"app/events", "participant", "published by " + wsspec.PersonPublisher("bob") + ":"},
+	} {
+		b := &steer.ChannelBatch{Channel: "@web/events", Stored: c.stored, Messages: []steer.ChannelItem{{ID: "m1", Publisher: wsspec.PersonPublisher("bob"), Payload: "{}", Role: c.role}}}
+		if line := channelTurnContent(b)[1].Text; !strings.HasSuffix(line, c.want) {
+			t.Errorf("%s/%s: line %q, want it to end %q", c.stored, c.role, line, c.want)
+		}
+	}
+}
+
+// A person who is not the run's user is never named in the owner's words,
+// whatever role was recorded (L3 of the review of #3561): a role the line
+// does not know, or none, on a message by someone else still names them as
+// another person.
+func TestChannelTurnContent_NeverNamesAnotherPersonAsTheRunsUser(t *testing.T) {
+	const owner = "published by the person using its surface, "
+	for _, c := range []struct{ runUser, person, role, want string }{
+		{"alice", "bob", "", "published by bob, a person of its surface who is not your user (another person of your user's tenant):"},
+		{"alice", "bob", "owner", "published by bob, a person of its surface who is not your user (another person of your user's tenant):"},
+		{"", "carol", "viewer", "published by carol, a viewer of its surface (another person of your user's tenant, not your user):"},
+		{"", "carol", "agent", "published by carol, a person of its surface who is not your user (another person of your user's tenant):"},
+		{"alice", "alice", "owner", owner + "alice:"},
+		{"alice", "alice", "", owner + "alice:"},
+	} {
+		b := &steer.ChannelBatch{Channel: "@web/events", Stored: "_ws/ws_1/events", RunUser: c.runUser,
+			Messages: []steer.ChannelItem{{ID: "m1", Publisher: wsspec.PersonPublisher(c.person), Payload: "{}", Role: c.role}}}
+		if line := channelTurnContent(b)[1].Text; !strings.HasSuffix(line, c.want) {
+			t.Errorf("run user %q, %s as %q: line %q, want it to end %q", c.runUser, c.person, c.role, line, c.want)
+		}
+	}
+}
+
+// A custom component's event on a member's page names the member as one
+// (L3): the component is the agent's code, the page another person's.
+func TestChannelTurnContent_ComponentOnAMembersPageNamesTheMember(t *testing.T) {
+	const comp = "published by a custom component of its surface (code you wrote, not the person's action), on the page of "
+	for _, c := range []struct{ runUser, person, role, want string }{
+		{"alice", "bob", "participant", comp + "bob, a participant of its surface (another person of your user's tenant, not your user):"},
+		{"alice", "bob", "", comp + "bob, a person of its surface who is not your user (another person of your user's tenant):"},
+		{"alice", "alice", "owner", comp + "alice:"},
+	} {
+		b := &steer.ChannelBatch{Channel: "@web/events", Stored: "_ws/ws_1/events", RunUser: c.runUser,
+			Messages: []steer.ChannelItem{{ID: "m1", Publisher: wsspec.ComponentPublisher(c.person), Payload: "{}", Role: c.role}}}
+		if line := channelTurnContent(b)[1].Text; !strings.HasSuffix(line, c.want) {
+			t.Errorf("component on %s's page as %q: line %q, want it to end %q", c.person, c.role, line, c.want)
+		}
+	}
+}
+
 // Elsewhere the application's sentinel is named as stored: only the link
 // writes it, and only on a workspace's own channel. The operator's and the
 // runtime's sentinels are named for what they are on every channel (H-N2),

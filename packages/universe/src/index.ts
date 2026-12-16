@@ -16,6 +16,9 @@ export type { LinkReview, LinkWrite, StatementResult, UniverseDataLayer } from "
 export { parseUniverseView, viewFields, UNIVERSE_LAYOUT_KIND } from "./lib/views";
 export type { SavedUniverseView, UniverseViewState } from "./lib/views";
 export type { CameraPose } from "./render/scene";
+// The colour a group gets when the host names none (UniverseNavigator's
+// colourBy), so a host's legend matches the map.
+export { groupHex } from "./lib/groups";
 
 export type {
   BrowseScope,

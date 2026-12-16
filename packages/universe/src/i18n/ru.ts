@@ -31,6 +31,11 @@ export const messages = {
   "toolbar.animateTitle": "Мерцание, лучи и движение по связям (останавливаются, когда система просит меньше движения)",
   "toolbar.showDocument": "Показать документ",
   "toolbar.maximize": "Развернуть карту",
+  "toolbar.lens": "линза: {lens}",
+  "toolbar.lensTitle": "Каждый документ там, куда его помещает эта линза онтологии",
+  "toolbar.lasso": "лассо",
+  "toolbar.lassoTitle": "Обведите звезды, чтобы выбрать их документы",
+  "toolbar.lassoCancelTitle": "Отменить лассо (Esc)",
   "status.failed": "ошибка загрузки",
   "status.documents": {
     one: "{count} документ",
@@ -63,6 +68,10 @@ export const messages = {
   "notice.savedViewFailed": "сохраненное представление: {error}",
   "notice.empty": "В этой области нет документов для показа.",
   "notice.pickTarget": "Выберите звезду, с которой связать (на карте или в результатах поиска) · Esc отменяет",
+  "notice.lassoDraw": "Обведите звезды, которые нужно выбрать · Esc отменяет",
+  "notice.lensUnavailable": "У этой линзы нет карты для показа: {detail}",
+  "notice.lensEmpty": "Карты линзы {lens} еще нет: {note}",
+  "notice.lensNoMap": "Карты линзы {lens} еще нет.",
   "legend.show": "Показать связи {kind}",
   "legend.hide": "Скрыть связи {kind}",
   "tooltip.formation": {

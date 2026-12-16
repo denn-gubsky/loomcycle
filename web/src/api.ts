@@ -509,7 +509,8 @@ export interface EventPayload {
     expires_at?: string;
   };
   // "capability_inert" sidecar — a tool the agent holds but cannot use this
-  // run. gate "acl" = the caller's access-control rules withheld it (RFC EY).
+  // run. gate "acl" = the caller's access-control rules withheld it (RFC EY);
+  // "mcp_discovery" = an MCP server's tools could not be listed (RFC IJ).
   capability_inert?: { tool: string; gate: string; message?: string };
   // "steer" sidecar — an operator-injected steering message drained mid-turn.
   user_input?: { text: string; source?: string; seen_at?: string };

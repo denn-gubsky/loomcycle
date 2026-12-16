@@ -34,7 +34,7 @@ func channelTurnContent(b *steer.ChannelBatch) []providers.ContentBlock {
 	out = append(out, providers.ContentBlock{Type: "text", Text: head.String()})
 	for i, m := range b.Messages {
 		out = append(out, providers.ContentBlock{Type: "text",
-			Text: fmt.Sprintf("Message %d of %d, id %s, published by %s:", i+1, n, m.ID, messagePublisher(b.Stored, m))})
+			Text: fmt.Sprintf("Message %d of %d, id %s, published by %s:", i+1, n, m.ID, messagePublisher(b, m))})
 		out = append(out, flattenContent(PromptContentBlock{Type: "untrusted-block", Kind: ChannelMessageKind, Text: m.Payload}))
 	}
 	return out
@@ -49,12 +49,44 @@ func ChannelTurnContent(b *steer.ChannelBatch) []providers.ContentBlock { return
 // exited notice named apart (H-N3): it carries the application's last
 // output, which is the application's text even though the runtime publishes
 // it.
-func messagePublisher(stored string, m steer.ChannelItem) string {
+func messagePublisher(b *steer.ChannelBatch, m steer.ChannelItem) string {
+	stored := b.Stored
+	// A member of a shared surface is named as one, never as the person the
+	// run serves (RFC IH §6.6): the role is the runtime's record, and the
+	// owner keeps today's line. A person who is not the run's user is never
+	// named as it, whatever role was recorded.
+	if strings.HasPrefix(stored, wsspec.ChannelPrefix) {
+		if person, ok := wsspec.PersonOf(m.Publisher); ok && notTheRunsUser(b.RunUser, person, m.Role) {
+			return person + memberWords(m.Role)
+		}
+		if person, ok := wsspec.ComponentOf(m.Publisher); ok && notTheRunsUser(b.RunUser, person, m.Role) {
+			return "a custom component of its surface (code you wrote, not the person's action), on the page of " + person + memberWords(m.Role)
+		}
+	}
 	name := publisherName(stored, m.Publisher)
 	if m.Publisher == wsspec.PublisherRuntime && strings.HasPrefix(stored, wsspec.ChannelPrefix) && carriesOutputTail(m.Payload) {
 		return name + ", reporting your application's output (its output_tail is the application's own text)"
 	}
 	return name
+}
+
+// notTheRunsUser reports whether person, publishing with recorded role, is
+// someone other than the run's user: a role other than the owner's, or a
+// person who is not runUser when it is known.
+func notTheRunsUser(runUser, person, role string) bool {
+	return (role != "" && role != "owner") || (runUser != "" && person != runUser)
+}
+
+// memberWords names a person of a shared surface who is not the run's user,
+// by the role recorded at publish.
+func memberWords(role string) string {
+	switch role {
+	case "participant":
+		return ", a participant of its surface (another person of your user's tenant, not your user)"
+	case "viewer":
+		return ", a viewer of its surface (another person of your user's tenant, not your user)"
+	}
+	return ", a person of its surface who is not your user (another person of your user's tenant)"
 }
 
 // carriesOutputTail reports whether a notice's payload holds a non-empty

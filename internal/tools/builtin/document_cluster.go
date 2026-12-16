@@ -278,28 +278,34 @@ func clusterInputsOf(in docInput) (clusterInputs, string, *tools.Result) {
 // scope granted, an operator or a code agent granted statement_methods, and a
 // caller whose rules hide no document of the scope.
 func (d *Document) clusterGate(ctx context.Context) (sqlmem.ScopeKey, store.MemoryScope, *tools.Result) {
+	return d.clusterGateFor(ctx, clusterOp)
+}
+
+// clusterGateFor is clusterGate with op's name on its refusals (cluster_edit
+// shares the gate).
+func (d *Document) clusterGateFor(ctx context.Context, op string) (sqlmem.ScopeKey, store.MemoryScope, *tools.Result) {
 	key, mscope, err := d.ontologyTenantKey(ctx)
 	if err != nil {
-		r := docFail(clusterOp, err)
+		r := docFail(op, err)
 		return key, mscope, &r
 	}
 	if _, _, err := d.resolveScope(ctx, "tenant"); err != nil {
-		r := errPermission(clusterOp+": permission: the documents clustered and the draft are kept in the tenant scope, which this caller is not granted",
+		r := errPermission(op+": permission: the documents clustered and the draft are kept in the tenant scope, which this caller is not granted",
 			"Ask an operator to grant the tenant scope in memory_scopes and sql_scopes.")
 		return key, mscope, &r
 	}
 	if !callerDecidesIn(ctx, key) && !HasStatementMethodGrant(ctx) {
-		r := errPermission(clusterOp+": permission: only an operator, or a code agent granted statement_methods, clusters the tenant's documents",
+		r := errPermission(op+": permission: only an operator, or a code agent granted statement_methods, clusters the tenant's documents",
 			"Ask an operator to run it, or to grant this agent statement_methods.")
 		return key, mscope, &r
 	}
 	list, err := d.readableDocList(ctx, d.newDocACL(ctx, key))
 	if err != nil {
-		r := errFrom(clusterOp+": "+err.Error(), err)
+		r := errFrom(op+": "+err.Error(), err)
 		return key, mscope, &r
 	}
 	if !readsEverything(list) {
-		r := errPermission(clusterOp+": permission: the clustering reads every document of the tenant scope, and this caller's access-control rules hide some",
+		r := errPermission(op+": permission: the clustering reads every document of the tenant scope, and this caller's access-control rules hide some",
 			"Run it as an operator, or from an agent whose rules let it read the whole tenant scope.")
 		return key, mscope, &r
 	}

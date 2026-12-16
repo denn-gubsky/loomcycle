@@ -35,6 +35,8 @@ type RateGate struct {
 type rateCount struct {
 	start time.Time
 	n     int
+	// sub is how many of n were a share's (AllowShare), in the same window.
+	sub int
 }
 
 // NewRateGate returns a gate reading now, or the wall clock when now is nil.
@@ -65,6 +67,34 @@ func (g *RateGate) Allow(key string, limit int) (bool, time.Duration) {
 		return false, w.start.Add(rateWindow).Sub(now)
 	}
 	w.n++
+	g.windows[key] = w
+	return true, 0
+}
+
+// AllowShare is Allow for a key some callers share a part of: a call with
+// inShare set counts against both limit and share, others against limit
+// only, all in key's one window. So the share is a part of the window the
+// limit counts, never a window of its own that could close in the middle of
+// limit's and let the share's callers take more than share of it.
+func (g *RateGate) AllowShare(key string, limit, share int, inShare bool) (bool, time.Duration) {
+	now := g.now()
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	w, ok := g.windows[key]
+	if !ok || !now.Before(w.start.Add(rateWindow)) {
+		if len(g.windows) >= pruneAbove {
+			g.prune(now)
+		}
+		w = rateCount{start: now}
+	}
+	if limit < 1 || w.n >= limit || (inShare && (share < 1 || w.sub >= share)) {
+		g.windows[key] = w
+		return false, w.start.Add(rateWindow).Sub(now)
+	}
+	w.n++
+	if inShare {
+		w.sub++
+	}
 	g.windows[key] = w
 	return true, 0
 }

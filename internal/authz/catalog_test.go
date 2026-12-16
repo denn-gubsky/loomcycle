@@ -9,7 +9,7 @@ import (
 // shows up here, so the change is reviewed with the surfaces that enforce
 // it (RFC EY §4).
 func TestCatalog_Shape(t *testing.T) {
-	want := []string{"a2a", "agent", "channel", "client", "credential", "crypto", "def", "document", "evaluation", "gateway", "git", "history", "interruption", "localapi", "mcp", "mcp-tool", "memory", "model", "principal", "run", "runtime", "search", "skill", "sqlmem", "team", "tier", "tool", "transport", "volume"}
+	want := []string{"a2a", "agent", "channel", "client", "credential", "crypto", "def", "document", "evaluation", "gateway", "git", "history", "interruption", "localapi", "mcp", "mcp-tool", "memory", "model", "principal", "run", "runtime", "search", "skill", "sqlmem", "surface", "team", "tier", "tool", "transport", "volume"}
 	if got := Types(); !reflect.DeepEqual(got, want) {
 		t.Errorf("Types() = %v\nwant %v", got, want)
 	}

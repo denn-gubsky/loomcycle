@@ -6308,6 +6308,10 @@ type ChannelEventInfo struct {
 	Publisher     string `protobuf:"bytes,11,opt,name=publisher,proto3" json:"publisher,omitempty"`
 	PublisherKind string `protobuf:"bytes,12,opt,name=publisher_kind,json=publisherKind,proto3" json:"publisher_kind,omitempty"`
 	Payload       string `protobuf:"bytes,13,opt,name=payload,proto3" json:"payload,omitempty"`
+	// publisher_role is a person's role on a shared FluidUI surface when the
+	// core published their message (RFC IH §6.6): owner or participant.
+	// Empty on an owner-only surface's messages and anywhere else.
+	PublisherRole string `protobuf:"bytes,14,opt,name=publisher_role,json=publisherRole,proto3" json:"publisher_role,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6429,6 +6433,13 @@ func (x *ChannelEventInfo) GetPublisherKind() string {
 func (x *ChannelEventInfo) GetPayload() string {
 	if x != nil {
 		return x.Payload
+	}
+	return ""
+}
+
+func (x *ChannelEventInfo) GetPublisherRole() string {
+	if x != nil {
+		return x.PublisherRole
 	}
 	return ""
 }
@@ -22911,7 +22922,7 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\x15WorkspaceSurfaceState\x12\x1f\n" +
 	"\vexposure_id\x18\x01 \x01(\tR\n" +
 	"exposureId\x12\x1b\n" +
-	"\tpage_kept\x18\x02 \x01(\bR\bpageKept\"\x98\x03\n" +
+	"\tpage_kept\x18\x02 \x01(\bR\bpageKept\"\xbf\x03\n" +
 	"\x10ChannelEventInfo\x12\x18\n" +
 	"\achannel\x18\x01 \x01(\tR\achannel\x12\x1d\n" +
 	"\n" +
@@ -22927,7 +22938,8 @@ const file_loomcycle_proto_rawDesc = "" +
 	" \x01(\bR\x04wake\x12\x1c\n" +
 	"\tpublisher\x18\v \x01(\tR\tpublisher\x12%\n" +
 	"\x0epublisher_kind\x18\f \x01(\tR\rpublisherKind\x12\x18\n" +
-	"\apayload\x18\r \x01(\tR\apayload\"\x91\x02\n" +
+	"\apayload\x18\r \x01(\tR\apayload\x12%\n" +
+	"\x0epublisher_role\x18\x0e \x01(\tR\rpublisherRole\"\x91\x02\n" +
 	"\x10InterruptionInfo\x12!\n" +
 	"\finterrupt_id\x18\x01 \x01(\tR\vinterruptId\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x1a\n" +

@@ -302,7 +302,8 @@ func (s *Server) effectiveFields(ctx context.Context, run store.Run, def, eff co
 // run has not reached an operator turn or a resume since) is reported as what
 // it will adopt there.
 func (s *Server) effectiveInterruption(ctx context.Context, run store.Run, eff config.AgentDef, rec runConfigRecord) effectiveValue {
-	holds := holdsInterruptionTool(filterTools(s.candidateTools(ctx, run.TenantID, eff.Tools), eff.Tools, rec.callerTools()))
+	candidates, _ := s.candidateTools(ctx, run.TenantID, eff.Tools)
+	holds := holdsInterruptionTool(filterTools(candidates, eff.Tools, rec.callerTools()))
 	p := s.interruptionPolicyForRun(eff, rec.Interruption)
 	v := config.AgentInterruptionACL{Enabled: p.Enabled, Kinds: p.Kinds, MaxPending: p.MaxPending}
 	defSet := eff.Interruption.Enabled || len(eff.Interruption.Kinds) > 0 || eff.Interruption.MaxPending != 0

@@ -92,7 +92,7 @@ func (s *Surface) InputSchema() json.RawMessage {
 	return json.RawMessage(`{
 		"type": "object",
 		"properties": {
-			"op":             {"type": "string", "enum": ["open","render","patch","data","feeds","state","close","design","theme","designs","snapshot"]},
+			"op":             {"type": "string", "enum": ["open","render","patch","data","feeds","state","close","design","theme","designs","snapshot","share","unshare"]},
 			"workspace":      {"type": "string", "description": "The workspace (open it first with Workspace op=open). Every op but designs needs it."},
 			"title":          {"type": "string", "description": "open: the page's title, one line."},
 			"kind":           {"type": "string", "enum": ["page","panel"], "description": "open: a page (the default) or a panel beside the chat."},
@@ -116,7 +116,11 @@ func (s *Surface) InputSchema() json.RawMessage {
 			"store":          {"type": "object", "description": "snapshot: {document: {scope, chunk_id}} also writes the final picture, full size, as that chunk's image asset, as Document op=set_asset from this run would (the Document grant, scope, rules, size cap and hooks apply). A refused store fails the store, not the picture: the result carries store_error."},
 			"actions":        {"type": "array", "items": {"type": "object"}, "description": "snapshot: up to 20 steps taken on the page before the picture, as a person would: {tap: node}, {type: {node, text}}, {clear: node}, {select: {node, value}} (an option of a choices node), {key: Enter|Tab|Escape|ArrowUp|ArrowDown|ArrowLeft|ArrowRight|Space}, {wait_ms: n} (at most 2000), {shot: true} (a picture now too, at most 4). Nothing is published: the result returns the events the page would have sent, checked as the runtime checks them."},
 			"base_design_rev": {"type": "integer", "description": "design, theme: the design's revision the change was made against. Refused when it has moved on."},
-			"name":           {"type": "string", "description": "designs: one built-in system to return whole, to read before overriding it."}
+			"name":           {"type": "string", "description": "designs: one built-in system to return whole, to read before overriding it."},
+			"members":        {"type": "array", "items": {"type": "object"}, "description": "share: users and groups of your user's tenant to add, each {kind: user|group, id, role: viewer|participant, expires_at?}; a viewer sees the page, a participant also acts on it, and each opens it with their own sign-in. unshare: the entries to remove, each {kind, id}. Needs workspace.surface_share."},
+			"with_feeds":     {"type": "boolean", "description": "share: share a surface that has feeds anyway; its members then see what the feeds fetch with your user's credentials. Refused unless the operator allows it."},
+			"all":            {"type": "boolean", "description": "unshare: remove every member."},
+			"with_members":   {"type": "boolean", "description": "state: also return the surface's members, and each named user's own input and device, fenced as untrusted."}
 		},
 		"required": ["op"]
 	}`)
@@ -154,6 +158,12 @@ type surfaceInput struct {
 	// Store names the Document chunk a snapshot's picture is written to
 	// (RFC IE §4.5).
 	Store json.RawMessage `json:"store"`
+	// Members, WithFeeds, All and WithMembers are RFC IH's: share and
+	// unshare a surface, and read its members with op=state.
+	Members     json.RawMessage `json:"members"`
+	WithFeeds   bool            `json:"with_feeds"`
+	All         bool            `json:"all"`
+	WithMembers bool            `json:"with_members"`
 }
 
 // surfaceOpArgs lists the arguments each op takes beside op and workspace.
@@ -163,8 +173,11 @@ var surfaceOpArgs = map[string][]string{
 	"patch":  {"ops", "base_rev", "transition"},
 	"data":   {"ops", "base_rev"},
 	"feeds":  {"feeds"},
-	"state":  {"with_data"},
+	"state":  {"with_data", "with_members"},
 	"close":  nil,
+	// RFC IH: other people of the user's tenant as the surface's members.
+	"share":   {"members", "with_feeds"},
+	"unshare": {"members", "all"},
 	// RFC HM Amendment 4: a design and its theme, and the built-ins.
 	"design":  {"design", "base_design_rev"},
 	"theme":   {"theme", "base_design_rev"},
@@ -183,7 +196,7 @@ func decodeSurfaceInput(raw json.RawMessage) (surfaceInput, error) {
 	}
 	takes, ok := surfaceOpArgs[in.Op]
 	if !ok {
-		return in, fmt.Errorf("op must be open, render, patch, data, feeds, state, close, design, theme, designs or snapshot")
+		return in, fmt.Errorf("op must be open, render, patch, data, feeds, state, close, design, theme, designs, snapshot, share or unshare")
 	}
 	var fields map[string]json.RawMessage
 	_ = json.Unmarshal(raw, &fields)
@@ -264,7 +277,15 @@ func (s *Surface) Execute(ctx context.Context, raw json.RawMessage) (tools.Resul
 	case "feeds":
 		return s.feeds(ctx, row, exp, in.Feeds), nil
 	case "state":
-		return s.state(ctx, row, exp, cur, in.WithData), nil
+		out := s.state(ctx, row, exp, cur, in.WithData)
+		if in.WithMembers && !out.IsError {
+			return s.withMembers(ctx, row, exp, out), nil
+		}
+		return out, nil
+	case "share":
+		return s.share(ctx, owner, row, exp, in), nil
+	case "unshare":
+		return s.unshare(ctx, owner, row, exp, in), nil
 	case "design":
 		return s.design(ctx, row, exp, in), nil
 	case "theme":

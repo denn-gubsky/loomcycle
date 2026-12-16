@@ -713,3 +713,20 @@ func TestKBAnnotator_AFinishedDocumentsRequestOpensWithItsState(t *testing.T) {
 		t.Errorf("kb/annotate's prompt does not say what the NOW line means")
 	}
 }
+
+// A clustering draft under /taxonomies/.drafts is a working copy the operator
+// has not adopted (RFC HU D3): the annotator skips it in every mode, so no
+// model call is spent on it and no annotation makes it rank in a search.
+func TestKBAnnotator_SkipsTaxonomyDrafts(t *testing.T) {
+	d, author, driver := annRealDocument(t)
+	a := seedAnnDoc(t, d, author, "Purpose draft", "/taxonomies/.drafts/purpose-1")
+	f := &annFake{reply: annReplyFromTitle}
+	rep := runAnnotator(t, d, driver, f, fmt.Sprintf(`{"mode":"document","document_id":%q,"write":"annotate"}`, a.doc))
+	if annCount(rep, "writes") != 0 || len(f.prompts) != 0 {
+		t.Fatalf("a draft was annotated: %d calls, report %v", len(f.prompts), rep)
+	}
+	rep = runAnnotator(t, d, driver, f, `{"mode":"path","path":"/taxonomies/.drafts","recursive":true,"write":"annotate"}`)
+	if annCount(rep, "writes") != 0 || len(f.prompts) != 0 {
+		t.Fatalf("a path pass over the drafts annotated: %d calls, report %v", len(f.prompts), rep)
+	}
+}

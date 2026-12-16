@@ -61,7 +61,7 @@ const chartCheckJS = `"use strict";
   ];
   const values = { s: { kyiv: pts(3, (i) => 20 + i), lviv: pts(3, (i) => 15 - i).concat([{ t: at(3), v: evil }]) }, spark: [1, 4, 2, 8], rows: rows1 };
   window.__emit("data", { rev: 1, values });
-  await sleep(100);
+  await window.__settled("s");
 
   // The line chart: one path per series, each through its points; a value
   // that is not a number is no point.
@@ -142,7 +142,8 @@ const chartCheckJS = `"use strict";
   plot.dispatchEvent(new PointerEvent("pointerleave", { pointerType: "mouse" }));
   check(ro.hidden, "leaving the plot hides the readout");
 
-  // A header sorts on the page.
+  // A header sorts on the page, once nothing moves under the click.
+  await window.__settled();
   q("tb").querySelector("th button").click();
   got = cells();
   // In the page's collation punctuation sorts before letters, so the

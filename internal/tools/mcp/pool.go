@@ -3,10 +3,14 @@ package mcp
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -17,8 +21,9 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
-// Pool manages MCP server connections — at most one Caller per server name
-// at a time. Connections are spawned lazily on first use and re-spawned on
+// Pool manages MCP server connections — one Caller per server name, or, for a
+// server that can tell callers apart, one per caller (see poolKey).
+// Connections are spawned lazily on first use and re-spawned on
 // the next call after a crash. Concurrent in-flight calls multiplex over
 // the shared connection (the underlying transport handles the JSON-RPC ID
 // demuxing).
@@ -49,25 +54,99 @@ type Pool struct {
 	// nil renders every server's text as it came. Set at boot with
 	// SetResultPolicy, read under mu.
 	resultPolicy func(tenant, name string) ResultPolicy
+	// shares reports a server with one connection for everything
+	// (SetShares); nil is none.
+	shares func(tenant, name string) bool
+	// listed is the tool list last fetched for a tenant to see, by a
+	// discovery or on a shared connection; PeekTools answers from it. It
+	// outlives the connection, until Evict.
+	listed map[serverKey][]ToolDescriptor
+	closed bool
 }
 
-// poolKey is the RFC N composite cache key: a server name within a
-// tenant. The shared/legacy tenant is the "" tenant key.
+// serverKey is a server name within a tenant ("" is the shared tenant).
+type serverKey struct{ tenant, name string }
+
+// poolKey is the cache key of one connection: an MCP session with whatever
+// identity opened it.
+//
+// A server may bind that identity to every request on the session, whatever
+// credential a request carries. So a server whose headers name a credential
+// gets a connection per caller, and one more to list its tools: no call runs
+// on a session another person, or a discovery, opened. Both are zero for a
+// server that cannot tell callers apart (Pool.SetShares).
+//
+// A discovery asks with the tenant's stored credential, so no person's list is
+// shown to the tenant on account of one. A per-run credential
+// (${run.user_bearer}, ${run.credentials.<name>}) is the exception: a
+// discovery made at a run's start sends that run's, and the tenant sees what
+// it lists.
 type poolKey struct {
-	tenant string
-	name   string
+	serverKey
+	discovery bool
+	caller    callerDigest
 }
 
-// entry is one server slot. Once created it lives in p.servers until Pool.Close
-// or until init failure removes it. The ready channel is closed exactly once,
-// when init has finished (success or failure). Concurrent Get callers block
-// on ready (with ctx) instead of holding p.mu across the network round-trip.
+// callerDigest stands for everything that decides which credential a call
+// resolves to. It is a digest because that includes secrets, and it is never
+// logged. A credential's resolved value is not part of it: a refreshed OAuth
+// token is the same caller.
+type callerDigest [sha256.Size]byte
+
+func callerOf(ctx context.Context) callerDigest {
+	ident := tools.RunIdentity(ctx)
+	user := ident.UserID
+	if ident.NoUserScope() {
+		user = ""
+	}
+	parts := []string{strconv.FormatBool(tools.HasRunIdentity(ctx)), user, tools.AgentName(ctx), ident.UserBearer}
+	for _, name := range slices.Sorted(maps.Keys(ident.UserCredentials)) {
+		parts = append(parts, name, ident.UserCredentials[name])
+	}
+	h := sha256.New()
+	for _, p := range parts {
+		fmt.Fprintf(h, "%d:%s", len(p), p) // the length keeps ("a","bc") and ("ab","c") apart
+	}
+	return callerDigest(h.Sum(nil))
+}
+
+const (
+	// maxCallerConns bounds a server's per-caller connections; past it the
+	// one unused longest goes. Per server, so a busy one cannot push out
+	// another's. A caller pushed out only makes another handshake.
+	maxCallerConns = 64
+	// callerConnIdle is how long an unused per-caller connection is kept.
+	// Expired ones go when the pool next opens a connection.
+	callerConnIdle = 30 * time.Minute
+)
+
+// entry is one connection's slot, in p.servers from the start of its
+// handshake. The ready channel is closed exactly once, when init has finished
+// (success or failure). Concurrent Get callers block on ready (with ctx)
+// instead of holding p.mu across the network round-trip.
 type entry struct {
-	ready  chan struct{} // closed when caller/tools/initErr are final
+	ready  chan struct{} // closed when every field but used is final
 	caller Caller
 	tools  []ToolDescriptor
 	err    error // non-nil means init failed and the entry is unusable
+	// retry: the outcome says nothing about the server, so a caller with time
+	// left tries again. The slot was evicted during the handshake, or err is
+	// the initiator's own cancellation or deadline.
+	retry bool
+	used  time.Time // last Get; under Pool.mu
 }
+
+// isReady reports whether init has finished.
+func (e *entry) isReady() bool {
+	select {
+	case <-e.ready:
+		return true
+	default:
+		return false
+	}
+}
+
+var errPoolClosed = errors.New("mcp pool: closed")
 
 // NewPool creates a pool. build is called the first time a (tenant,
 // server) is needed; it should resolve the tenant's spec, spawn the
@@ -79,6 +158,7 @@ type entry struct {
 func NewPool(build func(tenant, name string) (Caller, error), teardown func(c Caller), tenantOf func(ctx context.Context) string) *Pool {
 	return &Pool{
 		servers:  make(map[poolKey]*entry),
+		listed:   make(map[serverKey][]ToolDescriptor),
 		build:    build,
 		teardown: teardown,
 		tenantOf: tenantOf,
@@ -95,6 +175,33 @@ func (p *Pool) SetResultPolicy(fn func(tenant, name string) ResultPolicy) {
 	p.mu.Lock()
 	p.resultPolicy = fn
 	p.mu.Unlock()
+}
+
+// SetShares installs which servers have one connection for every caller and
+// for discovery: those that cannot tell one caller from another (a stdio
+// child, or an HTTP server whose headers name no credential), where more would
+// only cost handshakes or processes. Without it no server shares. Call it at
+// boot, before the pool serves calls.
+func (p *Pool) SetShares(fn func(tenant, name string) bool) {
+	p.mu.Lock()
+	p.shares = fn
+	p.mu.Unlock()
+}
+
+// keyFor is the connection a request on ctx uses.
+func (p *Pool) keyFor(ctx context.Context, name string) poolKey {
+	key := poolKey{serverKey: serverKey{p.tenantFor(ctx), name}}
+	p.mu.Lock()
+	shares := p.shares
+	p.mu.Unlock()
+	switch {
+	case shares != nil && shares(key.tenant, name):
+	case tools.IsMCPDiscovery(ctx):
+		key.discovery = true
+	default:
+		key.caller = callerOf(ctx)
+	}
+	return key
 }
 
 // policyFor is the result policy for a server in the run ctx's tenant.
@@ -118,84 +225,154 @@ func (p *Pool) tenantFor(ctx context.Context) string {
 
 // Get returns the Caller for a named server, spawning the connection on
 // first use and performing the MCP handshake + tools/list. Concurrent Get
-// callers for the same name share one in-flight init; concurrent Get
-// callers for different names don't block each other.
+// callers for the same connection share one in-flight init; callers for
+// different ones don't block each other.
 //
 // If a cached entry's Caller is no longer Healthy (e.g. the stdio child
 // crashed), Get evicts it and re-initialises a fresh entry inline. The
 // caller never sees a "permanently dead" slot.
+//
+// Which connection ctx uses: see poolKey.
 func (p *Pool) Get(ctx context.Context, name string) (Caller, []ToolDescriptor, error) {
-	key := poolKey{p.tenantFor(ctx), name}
-	// Phase 1 (fast path): check the map under the lock. If the entry
-	// exists, ready, and healthy, return immediately. If it exists but is
-	// still initialising, wait on its ready channel without holding p.mu.
-	// If it's ready but unhealthy, evict and fall through to a fresh init.
-	p.mu.Lock()
-	e, exists := p.servers[key]
-	if exists {
-		select {
-		case <-e.ready:
-			// Init finished. Check the result.
-			if e.err == nil && e.caller != nil && e.caller.Healthy() {
-				p.mu.Unlock()
-				return e.caller, e.tools, nil
-			}
-			// Either init failed earlier or the caller is now unhealthy.
-			// Evict so the rest of this function creates a fresh entry.
-			if e.err == nil && e.caller != nil && p.teardown != nil {
-				p.teardown(e.caller)
-			}
-			delete(p.servers, key)
-			exists = false
-		default:
-			// Still initialising — fall through to wait.
+	for {
+		key := p.keyFor(ctx, name)
+		e, mine, err := p.claim(key)
+		if err != nil {
+			return nil, nil, err
 		}
-	}
-	if !exists {
-		e = &entry{ready: make(chan struct{})}
-		p.servers[key] = e
-	}
-	p.mu.Unlock()
-
-	if exists {
-		// Wait for the in-progress init.
+		if mine {
+			// No lock is held during build/initialize/list; other callers wait
+			// on e.ready.
+			e.caller, e.tools, e.err = p.initEntry(ctx, key.tenant, name)
+			p.finish(ctx, key, e)
+		}
 		select {
 		case <-e.ready:
-			if e.err == nil && e.caller != nil && e.caller.Healthy() {
-				return e.caller, e.tools, nil
-			}
-			if e.err != nil {
-				return nil, nil, e.err
-			}
-			// Won the race in the most awkward way: it became unhealthy
-			// between ready and our re-check. One retry resolves it.
-			return p.Get(ctx, name)
 		case <-ctx.Done():
 			return nil, nil, ctx.Err()
 		}
-	}
-
-	// Phase 2: we created the entry; we're responsible for initialising it.
-	// Drop the lock during build/initialize/list; other goroutines wait on
-	// e.ready. On failure, remove the entry from the map so a retry can
-	// re-attempt rather than seeing a permanently-dead slot.
-	caller, descs, err := p.initEntry(ctx, key.tenant, name)
-	if err != nil {
-		p.mu.Lock()
-		// Only remove if it's still our entry (paranoid against a Close
-		// having already cleared the map).
-		if cur, ok := p.servers[key]; ok && cur == e {
-			delete(p.servers, key)
+		switch {
+		case e.retry && ctx.Err() == nil:
+		case e.err != nil:
+			return nil, nil, e.err
+		case e.retry:
+			return nil, nil, ctx.Err()
+		case mine || e.caller.Healthy():
+			return e.caller, e.tools, nil
 		}
-		p.mu.Unlock()
-		e.err = err
-		close(e.ready)
-		return nil, nil, err
+		// Retry, or it became unhealthy between ready and our check.
 	}
-	e.caller = caller
-	e.tools = descs
+}
+
+// claim returns key's entry, or a new one the caller must initialise (mine).
+func (p *Pool) claim(key poolKey) (e *entry, mine bool, err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return nil, false, errPoolClosed
+	}
+	e, ok := p.servers[key]
+	if ok && e.isReady() && !e.caller.Healthy() {
+		p.teardownEntry(p.dropLocked(key))
+		// A replaced connection is when a list fetched at run start is
+		// refreshed: the server may have restarted with other tools. A
+		// call's dead session retires the discovery's too, which no call
+		// waits on.
+		if d, ok := p.servers[poolKey{serverKey: key.serverKey, discovery: true}]; ok && d.isReady() {
+			p.teardownEntry(p.dropLocked(poolKey{serverKey: key.serverKey, discovery: true}))
+		}
+		ok = false
+	}
+	if !ok {
+		e, mine = &entry{ready: make(chan struct{})}, true
+		p.servers[key] = e
+	}
+	e.used = time.Now()
+	return e, mine, nil
+}
+
+// finish publishes e's outcome. A failed entry leaves the map, so the next Get
+// tries again. One evicted during its handshake, or opened while the server's
+// definition changed how it is keyed, is torn down and retried instead.
+func (p *Pool) finish(ctx context.Context, key poolKey, e *entry) {
+	moved := p.keyFor(ctx, key.name) != key
+	p.mu.Lock()
+	current := p.servers[key] == e
+	e.retry = moved || !current || (e.err != nil && ctx.Err() != nil)
+	unusable := e.err != nil || e.retry
+	switch {
+	case unusable && current:
+		delete(p.servers, key)
+	case unusable:
+	case key.caller == (callerDigest{}):
+		p.listed[key.serverKey] = append([]ToolDescriptor{}, e.tools...) // never nil: the server was asked
+	default:
+		p.trimLocked(key, time.Now())
+	}
 	close(e.ready)
-	return caller, descs, nil
+	p.mu.Unlock()
+	if unusable {
+		p.teardownEntry(e)
+	}
+}
+
+// trimLocked drops the per-caller connections unused for callerConnIdle, and
+// kept's server's least recently used ones past maxCallerConns. One still
+// being opened is neither counted nor dropped. p.mu is held.
+func (p *Pool) trimLocked(kept poolKey, now time.Time) {
+	var same []poolKey
+	for key, e := range p.servers {
+		switch {
+		case key == kept || key.caller == (callerDigest{}) || !e.isReady():
+		case now.Sub(e.used) > callerConnIdle:
+			p.teardownEntry(p.dropLocked(key))
+		case key.serverKey == kept.serverKey:
+			same = append(same, key)
+		}
+	}
+	if over := len(same) + 1 - maxCallerConns; over > 0 {
+		slices.SortFunc(same, func(a, b poolKey) int { return p.servers[a].used.Compare(p.servers[b].used) })
+		for _, key := range same[:over] {
+			p.teardownEntry(p.dropLocked(key))
+		}
+	}
+}
+
+// dropLocked forgets key's connection and returns it to tear down. One still
+// being opened is nil: finish tears it down when it finds itself gone. p.mu is
+// held.
+func (p *Pool) dropLocked(key poolKey) *entry {
+	e := p.servers[key]
+	delete(p.servers, key)
+	if !e.isReady() {
+		return nil
+	}
+	return e
+}
+
+func (p *Pool) teardownEntry(e *entry) {
+	if e != nil && e.caller != nil && p.teardown != nil {
+		p.teardown(e.caller)
+	}
+}
+
+// dropAll drops the connections and tool lists of every server match picks,
+// and reports whether there was a connection. Teardown runs without the lock:
+// stopping a stdio child can take a while.
+func (p *Pool) dropAll(match func(serverKey) bool) bool {
+	var dropped []*entry
+	p.mu.Lock()
+	for key := range p.servers {
+		if match(key.serverKey) {
+			dropped = append(dropped, p.dropLocked(key))
+		}
+	}
+	maps.DeleteFunc(p.listed, func(s serverKey, _ []ToolDescriptor) bool { return match(s) })
+	p.mu.Unlock()
+	for _, e := range dropped {
+		p.teardownEntry(e)
+	}
+	return len(dropped) > 0
 }
 
 // initEntry runs build → Initialize → ListTools without any pool locks held.
@@ -203,7 +380,7 @@ func (p *Pool) Get(ctx context.Context, name string) (Caller, []ToolDescriptor, 
 func (p *Pool) initEntry(ctx context.Context, tenant, name string) (Caller, []ToolDescriptor, error) {
 	caller, err := p.build(tenant, name)
 	if err != nil {
-		return nil, nil, fmt.Errorf("mcp pool: build %q: %w", name, err)
+		return nil, nil, connectError{fmt.Errorf("mcp pool: build %q: %w", name, err)}
 	}
 	if caller == nil {
 		return nil, nil, fmt.Errorf("mcp pool: build %q returned nil caller without error", name)
@@ -291,103 +468,56 @@ func (p *Pool) GetWithRetry(ctx context.Context, name string, logger *slog.Logge
 // through the tenant-aware enumerate.go DynamicToolsForRun + lazy.go, both
 // of which wrap via NewTool; nothing called Pool.Tools outside tests.)
 
-// PeekTools returns a snapshot of the cached tools/list result for
-// name. Returns nil when the entry is absent, still initialising, or
-// init failed — none of those mean "no tools", they mean "no cached
-// answer to surface." Callers should treat nil as "ask again later"
-// rather than "this server has zero tools".
+// PeekTools returns the tool list last fetched for the tenant to see: by a
+// discovery, or on a connection every caller shares. A list fetched on one
+// caller's own connection is that caller's and is never returned. nil does not
+// mean "no tools", it means "no list yet": ask again later.
+//
+// It answers also after the connection that fetched the list is gone, so a
+// server listed at boot stays listed, until the next discovery replaces the
+// list or Evict drops it.
 //
 // Read-only — never triggers handshake or eviction. Used by the
 // Library introspection endpoint to enumerate static MCP servers'
-// tool lists without forcing wire round-trips. RFC N: keyed by
-// (tenant, name); pass "" for static yaml servers (the shared tenant).
+// tool lists without forcing wire round-trips. Pass "" for static yaml
+// servers (the shared tenant).
 func (p *Pool) PeekTools(tenant, name string) []ToolDescriptor {
 	p.mu.Lock()
-	e, ok := p.servers[poolKey{tenant, name}]
-	p.mu.Unlock()
-	if !ok {
-		return nil
-	}
-	select {
-	case <-e.ready:
-		if e.err != nil {
-			return nil
-		}
-		// Defensive snapshot — descriptors are immutable post-init,
-		// but returning the slice header directly would let a caller
-		// mutate p's state by appending past cap.
-		out := make([]ToolDescriptor, len(e.tools))
-		copy(out, e.tools)
-		return out
-	default:
-		return nil
-	}
+	defer p.mu.Unlock()
+	// A copy: an append by the caller must not reach the pool's slice.
+	return slices.Clone(p.listed[serverKey{tenant, name}])
 }
 
-// Close tears down all live connections. Idempotent. Skips entries that
-// are still initialising or that failed init (no caller to tear down).
+// Close tears down all live connections, and one still being opened when its
+// handshake ends. Idempotent; a Get after it fails.
 func (p *Pool) Close() {
 	p.mu.Lock()
-	entries := p.servers
-	p.servers = map[poolKey]*entry{}
+	p.closed = true
 	p.mu.Unlock()
-
-	for _, e := range entries {
-		select {
-		case <-e.ready:
-			if e.err == nil && p.teardown != nil {
-				p.teardown(e.caller)
-			}
-		default:
-			// Still initialising — leave it alone; the goroutine that
-			// is initing it will close ready and observe the empty map
-			// on next Tools() / Get(). Its caller (if any) will be torn
-			// down when GC sees no remaining references.
-		}
-	}
+	p.dropAll(func(serverKey) bool { return true })
 }
 
-// Evict tears down the named entry if one exists. Used by the v0.9.x
-// MCPServerDef substrate when a server is retired or replaced (a new
-// version promoted) — the cached client must not keep serving against
-// the old URL / bearer / transport metadata.
+// Evict tears down the named server's connections — every caller's and the
+// discovery's — and forgets its tool list. Used by the v0.9.x MCPServerDef
+// substrate when a server is retired or replaced (a new version promoted) —
+// a cached client must not keep serving against the old URL / bearer /
+// transport metadata. One still being opened is torn down when its handshake
+// ends, and whoever waits for it opens another.
 //
-// In-flight tool calls against the evicted entry continue to use the
+// In-flight tool calls against an evicted entry continue to use the
 // caller object they already hold; the underlying transport closes
-// gracefully when those calls finish. A subsequent Get(name) finds the
-// map empty and triggers a fresh build() — which consults the dynamic
-// registry for the up-to-date spec.
+// gracefully when those calls finish. A subsequent Get(name) triggers a
+// fresh build() — which consults the dynamic registry for the up-to-date
+// spec.
 //
 // RFC N: keyed by (tenant, name) — evicting tenant A's cached client for
 // a name leaves tenant B's (same name, different URL) untouched. The
 // substrate tool passes the def's own tenant (derived from RunIdentity)
 // so eviction stays tenant-correct.
 //
-// Returns true if an entry was evicted (existed in the map).
+// Returns true if a connection was evicted.
 func (p *Pool) Evict(tenant, name string) bool {
-	p.mu.Lock()
-	key := poolKey{tenant, name}
-	e, exists := p.servers[key]
-	if exists {
-		delete(p.servers, key)
-	}
-	p.mu.Unlock()
-	if !exists {
-		return false
-	}
-	// Only tear down if init completed successfully — half-built entries
-	// have their teardown handled by the initEntry failure path.
-	select {
-	case <-e.ready:
-		if e.err == nil && e.caller != nil && p.teardown != nil {
-			p.teardown(e.caller)
-		}
-	default:
-		// Still initialising — leave it alone; the in-progress
-		// initEntry will close ready and the next Get(name) finds the
-		// map empty.
-	}
-	return true
+	return p.dropAll(func(s serverKey) bool { return s == serverKey{tenant, name} })
 }
 
 // mcpTool wraps an MCP server-side tool descriptor as a loomcycle tools.Tool

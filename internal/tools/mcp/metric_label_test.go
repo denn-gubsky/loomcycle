@@ -56,7 +56,7 @@ func TestDispatcherCall_LabelsOnlyOperatorStaticMCPServersByName(t *testing.T) {
 // A static server recovered at run start is still the operator's own.
 func TestStaticToolsForRun_ToolsKeepTheServerLabel(t *testing.T) {
 	pool := newPoolWithFake(t, "ok")
-	out := mcp.StaticToolsForRun(context.Background(), pool,
+	out, _ := mcp.StaticToolsForRun(context.Background(), pool,
 		staticServers("search"), map[string]bool{"search": true},
 		"", map[string]bool{"search": true}, 5*time.Second, nil)
 	if len(out) == 0 {

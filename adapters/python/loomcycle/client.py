@@ -1505,6 +1505,49 @@ class LoomcycleClient:
                 body[key] = v
         return await self.document(body)
 
+    async def cluster_edit(
+        self,
+        *,
+        draft: str,
+        action: str,
+        id: Optional[str] = None,
+        from_ids: Optional[Sequence[str]] = None,
+        into_id: Optional[str] = None,
+        new_parent_id: Optional[str] = None,
+        groups: Optional[Sequence[Sequence[str]]] = None,
+        k: Optional[int] = None,
+        seed: Optional[int] = None,
+        name: Optional[str] = None,
+        meaning: Optional[str] = None,
+    ) -> Mapping[str, Any]:
+        """Edit the clusters of a draft ``cluster_documents`` wrote
+        (``document`` op ``cluster_edit``, RFC HU P6), keeping each cluster's
+        members and centroid consistent with its chunk. ``action`` is
+        ``merge`` (``from_ids`` into ``into_id``), ``move`` (``id`` under
+        ``new_parent_id``, the draft's root when it is ``""``), ``split``
+        (``id`` by ``groups`` of document ids, or ``k`` clusters by k-means,
+        seeded by ``seed``) or ``rename`` (``id`` to ``name``, with an optional
+        ``meaning``). ``draft`` is the draft's path or document id. Always the
+        tenant scope. A failure leaves the draft as it was.
+
+        Returns ``{draft, document_id, action, clusters: [{chunk_id, key,
+        title, level, size, loose, created?}], removed?}``."""
+        body: dict[str, Any] = {"op": "cluster_edit", "scope": "tenant", "draft": draft, "action": action}
+        for key, v in (
+            ("id", id),
+            ("from_ids", None if from_ids is None else list(from_ids)),
+            ("into_id", into_id),
+            ("new_parent_id", new_parent_id),
+            ("groups", None if groups is None else [list(g) for g in groups]),
+            ("k", None if k is None else [k]),
+            ("seed", seed),
+            ("name", name),
+            ("meaning", meaning),
+        ):
+            if v is not None:
+                body[key] = v
+        return await self.document(body)
+
     async def restore_document(
         self,
         *,

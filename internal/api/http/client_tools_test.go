@@ -103,7 +103,7 @@ func TestCandidateTools_AdvertisesAndGatesClientTools(t *testing.T) {
 	ctx := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "t1", Subject: "u1"})
 
 	// candidateTools advertises the principal's client-tools (client__ prefixed).
-	cands := srv.candidateTools(ctx, "t1", []string{"client__browser_*"})
+	cands, _ := srv.candidateTools(ctx, "t1", []string{"client__browser_*"})
 	names := map[string]bool{}
 	for _, tl := range cands {
 		names[tl.Name()] = true
@@ -127,7 +127,8 @@ func TestCandidateTools_AdvertisesAndGatesClientTools(t *testing.T) {
 
 	// A different principal sees no client-tools.
 	other := auth.WithPrincipal(context.Background(), auth.Principal{TenantID: "t1", Subject: "someone-else"})
-	for _, tl := range srv.candidateTools(other, "t1", []string{"client__browser_*"}) {
+	others, _ := srv.candidateTools(other, "t1", []string{"client__browser_*"})
+	for _, tl := range others {
 		if len(tl.Name()) >= len(clienttools.ToolPrefix) && tl.Name()[:len(clienttools.ToolPrefix)] == clienttools.ToolPrefix {
 			t.Errorf("a different principal must not see client-tools; saw %q", tl.Name())
 		}

@@ -35,6 +35,12 @@ export const en = {
   "toolbar.animateTitle": "Twinkle, rays and link flow (frozen when the system asks for reduced motion)",
   "toolbar.showDocument": "Show the document",
   "toolbar.maximize": "Maximize the map",
+  // {lens} is the name of a lens of the tenant ontology, shown as is.
+  "toolbar.lens": "lens: {lens}",
+  "toolbar.lensTitle": "Each document sits where this lens of the ontology places it",
+  "toolbar.lasso": "lasso",
+  "toolbar.lassoTitle": "Draw around stars to pick their documents",
+  "toolbar.lassoCancelTitle": "Cancel the lasso (Esc)",
 
   // ---- the status line: segments joined by " · "
   "status.failed": "load failed",
@@ -51,6 +57,12 @@ export const en = {
   "notice.savedViewFailed": "saved view: {error}",
   "notice.empty": "No documents to show in this scope.",
   "notice.pickTarget": "Pick the star to link to (on the map or in the search results) · Esc cancels",
+  "notice.lassoDraw": "Draw around the stars to pick · Esc cancels",
+  // {detail} is the runtime's reason, e.g. "topics (no basis fitted yet)".
+  "notice.lensUnavailable": "This lens has no map to show: {detail}",
+  // {note} is the runtime's own words on why the map is empty.
+  "notice.lensEmpty": "No map of the lens {lens} yet: {note}",
+  "notice.lensNoMap": "No map of the lens {lens} yet.",
 
   // ---- the legend of link kinds ({kind} is a link kind, e.g. related)
   "legend.show": "Show {kind} links",

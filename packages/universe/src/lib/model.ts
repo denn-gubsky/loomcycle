@@ -62,7 +62,16 @@ export interface UniverseModel {
   edges: ModelEdge[];
   /** The embedding projection the pages carried: the embedder model and basis
    *  version (0 = none built yet), and how many chunks have coordinates. */
-  projection: { model: string; basisVersion: number; placed: number; mixedBasis: boolean };
+  projection: {
+    model: string;
+    basisVersion: number;
+    placed: number;
+    mixedBasis: boolean;
+    /** The lens whose document map this is (RFC HU P6); unset for the chunk map. */
+    lens?: string;
+    /** The runtime's word on an empty lens map (never fitted yet, the map off). */
+    note?: string;
+  };
   /** Directory paths the snapshot named (so empty-but-real folders exist). */
   dirs: Set<string>;
   edgesTruncated: boolean;
@@ -216,6 +225,11 @@ export function addPage(m: UniverseModel, page: GraphSnapshot): UniverseModel {
   // The projection block holds one triple per chunk of the page, in page order;
   // `missing` names the chunks without one (not placed yet, or another model).
   const pp = page.projection;
+  // A lens map places each document at its root chunk and lists every other
+  // chunk as missing, so it folds as the chunk map does; an unplaced chunk then
+  // sits beside its root (projection.ts). An empty one carries a note.
+  if (pp?.lens) m.projection.lens = pp.lens;
+  if (pp?.note) m.projection.note = pp.note;
   if (pp && pc && pp.basis_version > 0) {
     if (m.projection.basisVersion === 0) {
       m.projection.model = pp.model;
@@ -456,8 +470,10 @@ export function modelToPage(m: UniverseModel, keep: (doc: number) => boolean): G
     edges,
     dirents: { paths: [...m.dirs], kinds: [...m.dirs].map(() => "directory"), document_idx: [...m.dirs].map(() => -1) },
   };
-  if (m.projection.basisVersion > 0)
+  if (m.projection.basisVersion > 0) {
     page.projection = { model: m.projection.model, basis_version: m.projection.basisVersion, xyz, missing };
+    if (m.projection.lens) page.projection.lens = m.projection.lens;
+  }
   return page;
 }
 
