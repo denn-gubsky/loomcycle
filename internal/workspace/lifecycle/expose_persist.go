@@ -355,7 +355,11 @@ func (m *Manager) CloseExposureAs(ctx context.Context, tenantID, userID, id stri
 	if err == nil && e.IsMember() {
 		err = ErrExposureNotFound
 	}
+	// The audit names who closed it: the owner, or a tenant operator
+	// closing another user's page.
+	by := "person " + userID
 	if errors.Is(err, ErrExposureNotFound) && operator {
+		by = "operator " + userID
 		e, err = m.tenantLiveExposure(ctx, tenantID, id)
 		if err == nil {
 			r, err = m.store.WorkspaceGet(ctx, tenantID, e.WorkspaceID)
@@ -368,7 +372,7 @@ func (m *Manager) CloseExposureAs(ctx context.Context, tenantID, userID, id stri
 		}
 		return err
 	}
-	ok, err := m.closeExposure(ctx, tenantID, e, SurfaceClosedReason, m.now())
+	ok, err := m.closeExposureBy(ctx, tenantID, e, SurfaceClosedReason, m.now(), by, userID)
 	if err != nil {
 		return err
 	}

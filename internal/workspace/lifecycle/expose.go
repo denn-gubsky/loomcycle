@@ -601,6 +601,13 @@ func (m *Manager) dropExposuresKeeping(ctx context.Context, r store.WorkspaceRow
 // kept through the park: they go once it closed. A persistent surface's
 // close is audited, with its reason (RFC IH §6.13.7).
 func (m *Manager) closeExposure(ctx context.Context, tenantID string, e store.WorkspaceExposure, reason string, at time.Time) (bool, error) {
+	return m.closeExposureBy(ctx, tenantID, e, reason, at, "", "")
+}
+
+// closeExposureBy is closeExposure for a named closer: by ("person <id>",
+// "operator <id>") and subject are the audit's actor, and a page that is
+// not persistent is audited too.
+func (m *Manager) closeExposureBy(ctx context.Context, tenantID string, e store.WorkspaceExposure, reason string, at time.Time, by, subject string) (bool, error) {
 	if e.FluidTree != nil {
 		if err := m.dropSurfaceChannels(ctx, tenantID, e); err != nil {
 			return false, err
@@ -613,8 +620,8 @@ func (m *Manager) closeExposure(ctx context.Context, tenantID string, e store.Wo
 	if e.Parked() {
 		m.dropParkedChannels(ctx, e)
 	}
-	if e.IsPersistent() {
-		m.recordPersist(e, "surface_closed", "", "", reason)
+	if e.IsPersistent() || by != "" {
+		m.recordPersist(e, "surface_closed", by, subject, reason)
 	}
 	return ok, nil
 }

@@ -478,6 +478,37 @@ func TestSurfaceClose_OperatorClosesParked(t *testing.T) {
 	}
 }
 
+// A close over DELETE /v1/workspaces/exposures/{id} names who closed it:
+// the operator's close is attributed to the operator, and a page that is
+// not persistent is audited too.
+func TestSurfaceClose_HTTPCloseAuditsItsActor(t *testing.T) {
+	closedBy := func(a *memAudit, id string) (string, bool) {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		for _, e := range a.ev {
+			if e.Action == "surface_closed" && e.TargetName == "exposure:"+id {
+				return e.ActorSubject + "|" + e.WorkspaceOp, true
+			}
+		}
+		return "", false
+	}
+	p := newPersistFixture(t)
+	p.endRun(t, p.o)
+	if err := p.m.CloseExposureAs(context.Background(), "acme", "ops", p.e.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := closedBy(p.audit, p.e.ID); !ok || got != "ops|operator ops" {
+		t.Errorf("the operator's close audited as %q (%v); want actor ops, by operator ops", got, ok)
+	}
+	q := newPersistFixtureWith(t, false, false)
+	if err := q.m.CloseExposureAs(context.Background(), "acme", "alice", q.e.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := closedBy(q.audit, q.e.ID); !ok || got != "alice|person alice" {
+		t.Errorf("the owner's close of a page that is not persistent audited as %q (%v); want actor alice", got, ok)
+	}
+}
+
 // Nobody used it for idle_close_s: the sweep closes it, expired.
 func TestSurfaceClose_IdleExpiry(t *testing.T) {
 	p := newPersistFixture(t)
