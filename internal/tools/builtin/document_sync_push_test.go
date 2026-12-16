@@ -244,3 +244,44 @@ func TestDocumentSyncPush_ADocumentEditedWithoutPauseIsStillSyncedAfterTheMaximu
 		t.Error("a document deferred past the maximum delay was not synced")
 	}
 }
+
+// Every edit to an auto push binding reaches the file, not only the first one
+// after the process started. The pusher ticks on the server's background ctx,
+// which carries no run identity (cmd/loomcycle startDocumentSyncPush): the
+// hash it takes of a document must read that document's text all the same.
+func TestDocumentSyncPush_EverySuccessiveLocalEditReachesTheFile(t *testing.T) {
+	e, p := newSyncPushEnv(t)
+	docID := e.bindPushed(t, "successive", "push", true)
+	bg := context.Background() // as the server ticks it
+	p.RunOnce(bg)
+	for i, body := range []string{"edit one", "edit two", "edit three"} {
+		head := e.docsHead(t)
+		e.setBody(t, docID, "Two", body)
+		p.RunOnce(bg)
+		if got := remoteFile(t, e.f, "docs", "notes/successive.md"); !strings.Contains(got, body) {
+			t.Fatalf("edit %d: after the pusher the file is %q, want %q", i+1, got, body)
+		}
+		if e.docsHead(t) == head {
+			t.Fatalf("edit %d: the pusher made no commit", i+1)
+		}
+	}
+}
+
+// A document under a folder bound with auto push is synced by its own binding
+// the same way: each edit reaches its file.
+func TestDocumentSyncPush_EverySuccessiveEditUnderAFolderBindingReachesTheFile(t *testing.T) {
+	e, p := newSyncPushEnv(t)
+	out := e.do(t, e.ctx, `{"op":"import_md","scope":"user","path":"/kb/folder/a","markdown":"# A\n\n## Part\n\nalpha\n"}`)
+	docID := asStr(out["document_id"])
+	e.do(t, e.ctx, `{"op":"set_remote","scope":"user","under_path":"/kb/folder","source":"repo","remote_ref":"docs:folder","direction":"push","auto":true}`)
+	e.do(t, e.ctx, `{"op":"sync","scope":"user","under_path":"/kb/folder","direction":"push"}`)
+	bg := context.Background()
+	p.RunOnce(bg)
+	for i, body := range []string{"edit one", "edit two", "edit three"} {
+		e.setBody(t, docID, "Part", body)
+		p.RunOnce(bg)
+		if got := remoteFile(t, e.f, "docs", "folder/a.md"); !strings.Contains(got, body) {
+			t.Fatalf("edit %d: after the pusher the file is %q, want %q", i+1, got, body)
+		}
+	}
+}
