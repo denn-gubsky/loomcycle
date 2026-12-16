@@ -20,6 +20,10 @@ type Tree struct {
 	// the runtime, so a fade or slide replayed when the stream catches up
 	// would show the same change twice.
 	Transition json.RawMessage `json:"transition,omitempty"`
+	// NodeRev is the revision at which each node with an exclusive entry
+	// last changed (RFC IH §6.7, nodeRevs): the core's, kept by Apply and
+	// read by the intake; never sent to a page.
+	NodeRev map[string]int `json:"node_rev,omitempty"`
 }
 
 // ParseTree reads a stored tree.
@@ -61,6 +65,9 @@ func Validate(root *Node, lim Limits) error {
 	}
 	if len(b) > lim.treeBytes() {
 		return invalidf("the tree is %d bytes, over %d", len(b), lim.treeBytes())
+	}
+	if err := checkPanelsUnfiltered(root); err != nil {
+		return err
 	}
 	// A patch puts nodes, and the reactions they carry, under a parent the
 	// node was not parsed beneath, so its depth is known only here. A tree
@@ -227,6 +234,9 @@ func Apply(t Tree, c Command, lim Limits) (Tree, error) {
 	switch c.Kind {
 	case KindRender:
 		root = c.Tree.clone()
+		// A render releases every claim (RFC IH §6.7): what the agent sends
+		// never carries one.
+		dropClaims(root)
 	case KindPatch:
 		if t.Root == nil {
 			return Tree{}, invalidf("there is no tree to patch: render first")
@@ -249,7 +259,7 @@ func Apply(t Tree, c Command, lim Limits) (Tree, error) {
 	if err := Validate(root, lim); err != nil {
 		return Tree{}, err
 	}
-	return Tree{Rev: t.Rev + 1, Root: root, Transition: c.Transition}, nil
+	return Tree{Rev: t.Rev + 1, Root: root, Transition: c.Transition, NodeRev: nodeRevs(t, root, t.Rev+1)}, nil
 }
 
 func applyOp(root *Node, op PatchOp) (*Node, error) {
@@ -262,10 +272,12 @@ func applyOp(root *Node, op PatchOp) (*Node, error) {
 		if n == nil {
 			return nil, invalidf("no node %q", op.ID)
 		}
+		repl := op.Node.clone()
+		dropClaims(repl)
 		if parent == nil {
-			return op.Node.clone(), nil
+			return repl, nil
 		}
-		parent.Children[indexOf(parent, n)] = op.Node.clone()
+		parent.Children[indexOf(parent, n)] = repl
 	case PatchUpdate:
 		n, _ := find(root, op.ID)
 		if n == nil {
@@ -292,8 +304,10 @@ func applyOp(root *Node, op PatchOp) (*Node, error) {
 			}
 			at = *op.Index
 		}
+		ins := op.Node.clone()
+		dropClaims(ins)
 		kids := append([]*Node{}, parent.Children[:at]...)
-		kids = append(kids, op.Node.clone())
+		kids = append(kids, ins)
 		parent.Children = append(kids, parent.Children[at:]...)
 	case PatchRemove:
 		n, parent := find(root, op.ID)
@@ -334,10 +348,16 @@ func updateProps(n *Node, props map[string]json.RawMessage) error {
 		b, _ := json.Marshal(n.From)
 		fields["from"] = b
 	}
+	// An update changes the node, which releases its claim (RFC IH §6.7);
+	// and the claim's props are the core's, never the update's to set.
+	delete(fields, PropClaimedBy)
+	delete(fields, PropClaimedAt)
 	for k, v := range props {
 		switch k {
 		case "id", "type", "children":
 			return invalidf("update cannot change %s: replace the node", k)
+		case PropClaimedBy, PropClaimedAt:
+			continue
 		}
 		if isNull(v) {
 			delete(fields, k)

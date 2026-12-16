@@ -57,6 +57,11 @@ type Message struct {
 	// say, so it is display context only: the core checks its shape and
 	// never reads it as anything else, and it never becomes the value.
 	TZ string `json:"tz,omitempty"`
+	// SeenRev is the revision of the tree the page drew when the person
+	// acted (RFC IH §6.7): the page's claim, held to 0..rev, beside rev, the
+	// stored revision the core checked the event against. Information,
+	// except under an exclusive entry, which the core holds to it.
+	SeenRev *int `json:"seen_rev,omitempty"`
 }
 
 // CheckMessage checks a message the shell published on a surface channel
@@ -96,9 +101,12 @@ func checkEvent(t Tree, channel string, raw []byte) error {
 	if m.Rev == nil || *m.Rev < 0 || *m.Rev > t.Rev {
 		return invalidf("rev must be a revision the surface has had (0..%d)", t.Rev)
 	}
+	if m.SeenRev != nil && (*m.SeenRev < 0 || *m.SeenRev > *m.Rev) {
+		return invalidf("seen_rev must be a revision the surface has had (0..%d)", *m.Rev)
+	}
 	switch m.Kind {
 	case KindError:
-		if channel != ChannelInput || m.Node != "" || m.Name != "" || len(m.Value) > 0 || m.Label != "" || m.ValueLabel != "" || m.TZ != "" {
+		if channel != ChannelInput || m.Node != "" || m.Name != "" || len(m.Value) > 0 || m.Label != "" || m.ValueLabel != "" || m.TZ != "" || m.SeenRev != nil {
 			return invalidf("error goes on input and carries only rev and message")
 		}
 		if m.Message == "" || utf8.RuneCountInString(m.Message) > MaxErrorMessage {
@@ -373,12 +381,18 @@ func EventChannel(t Tree, node, name string) (string, error) {
 // so what they return is what the intake would have published. tz is the
 // page's zone, sent beside a date_input's value ("" for none).
 func EventMessage(t Tree, node, name string, value json.RawMessage, tz string) (string, []byte, error) {
+	return EventMessageSeen(t, node, name, value, tz, nil)
+}
+
+// EventMessageSeen is EventMessage with the revision the page drew when the
+// person acted (RFC IH §6.7), nil when the page sent none.
+func EventMessageSeen(t Tree, node, name string, value json.RawMessage, tz string, seenRev *int) (string, []byte, error) {
 	channel, err := EventChannel(t, node, name)
 	if err != nil {
 		return "", nil, err
 	}
 	rev := t.Rev
-	m := Message{Fluid: Version, Kind: KindEvent, Rev: &rev, Node: node, Name: name, Value: value, TZ: tz}
+	m := Message{Fluid: Version, Kind: KindEvent, Rev: &rev, Node: node, Name: name, Value: value, TZ: tz, SeenRev: seenRev}
 	body, err := json.Marshal(m)
 	if err != nil {
 		return "", nil, err
