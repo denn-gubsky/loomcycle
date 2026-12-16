@@ -141,6 +141,10 @@ func (m *Manager) PersistSurface(ctx context.Context, o Owner, r store.Workspace
 	if o.IsPrincipal() {
 		return store.WorkspaceExposure{}, ErrDurableOverMCP
 	}
+	// The one gate of a run's owner (ownerAlive), before anything else.
+	if err := m.ownerAlive(ctx, o); err != nil {
+		return store.WorkspaceExposure{}, err
+	}
 	if r.TenantID != o.TenantID || r.UserID != o.UserID || r.OwnerKind != store.WorkspaceOwnerRun || r.OwnerRunID != o.RunID ||
 		e.WorkspaceID != r.ID || e.TenantID != r.TenantID || e.UserID != r.UserID || !e.Live() || e.FluidTree == nil {
 		return store.WorkspaceExposure{}, ErrExposureNotFound
@@ -157,13 +161,7 @@ func (m *Manager) PersistSurface(ctx context.Context, o Owner, r store.Workspace
 	}
 	if !off {
 		// The owner must still have the account the page was opened
-		// under, and the run must not have outlived it; a fault reading
-		// either refuses the persist.
-		if outlived, err := m.runOutlivedUser(ctx, o); err != nil {
-			return store.WorkspaceExposure{}, err
-		} else if outlived {
-			return store.WorkspaceExposure{}, ErrOwnerGone
-		}
+		// under; a fault reading it refuses the persist.
 		if gone, err := m.ownerGone(ctx, e); err != nil {
 			return store.WorkspaceExposure{}, err
 		} else if gone {
@@ -180,22 +178,6 @@ func (m *Manager) PersistSurface(ctx context.Context, o Owner, r store.Workspace
 		cur.OnEvent = mode
 		return &cur, nil
 	}, "run "+o.RunID, o.UserID)
-}
-
-// runOutlivedUser reports whether run o started before its user's last
-// deletion (RFC IH §6.13.5): such a run opens and keeps no page, whatever
-// user is made again under the subject later. A run with no user, or the
-// MCP server's principal (whose workspace never persists), has no user to
-// outlive. A fault is returned, never read as either.
-func (m *Manager) runOutlivedUser(ctx context.Context, o Owner) (bool, error) {
-	if o.UserID == "" || o.IsPrincipal() || o.RunID == "" {
-		return false, nil
-	}
-	root := o.RootRunID
-	if root == "" {
-		root = o.RunID
-	}
-	return m.deletedFor(ctx, o.TenantID, o.UserID, time.Time{}, root)
 }
 
 // deletedFor reports whether, by the subject's last deletion mark, what
@@ -526,6 +508,16 @@ func (m *Manager) parkSurface(ctx context.Context, r store.WorkspaceRow, e store
 		m.log.Warn("cannot read a parking surface's owner; it closes with its run", "exposure_id", e.ID, "err", err)
 		return false
 	}
+	if !gone {
+		// The run that held it must not have outlived its user either.
+		if aerr := m.ownerAlive(ctx, Owner{TenantID: r.TenantID, UserID: r.UserID, RunID: r.OwnerRunID, RootRunID: r.RootRunID}); aerr != nil {
+			if !errors.Is(aerr, ErrOwnerGone) {
+				m.log.Warn("cannot read whether a parking surface's run outlived its user; it closes with its run", "exposure_id", e.ID, "err", aerr)
+				return false
+			}
+			gone = true
+		}
+	}
 	if gone {
 		if _, err := m.closeExposure(ctx, e.TenantID, e, SurfaceOwnerGone, now); err != nil {
 			m.log.Warn("cannot close a surface whose owner is gone", "exposure_id", e.ID, "err", err)
@@ -739,10 +731,8 @@ func (m *Manager) AdoptSurface(ctx context.Context, o Owner, r store.WorkspaceRo
 	}
 	// A run that outlived its user adopts nothing, before any cursor or
 	// row is touched (§6.13.5).
-	if outlived, err := m.runOutlivedUser(ctx, o); err != nil {
+	if err := m.ownerAlive(ctx, o); err != nil {
 		return Adopted{}, err
-	} else if outlived {
-		return Adopted{}, ErrOwnerGone
 	}
 	if o.IsPrincipal() {
 		return Adopted{}, ErrDurableOverMCP

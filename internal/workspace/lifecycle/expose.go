@@ -136,10 +136,8 @@ func (m *Manager) Expose(ctx context.Context, o Owner, name string, port int, ti
 	}
 	// A run that outlived its user's deletion shows no page (RFC IH
 	// §6.13.5). A fault reading it refuses the page.
-	if outlived, err := m.runOutlivedUser(ctx, o); err != nil {
+	if err := m.ownerAlive(ctx, o); err != nil {
 		return store.WorkspaceExposure{}, err
-	} else if outlived {
-		return store.WorkspaceExposure{}, ErrOwnerGone
 	}
 	e, err := m.store.WorkspaceExposureCreate(ctx, store.WorkspaceExposure{ID: id, TenantID: r.TenantID, UserID: r.UserID,
 		WorkspaceID: r.ID, Port: port, Title: title, Kind: kind, WorkspaceName: r.Name, RunID: r.OwnerRunID, IdleTimeoutS: idle},
@@ -151,14 +149,11 @@ func (m *Manager) Expose(ctx context.Context, o Owner, name string, port int, ti
 		// page too rather than leave it live.
 		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), exposeRecheckTimeout)
 		defer cancel()
-		if outlived, oerr := m.runOutlivedUser(dctx, o); oerr != nil || outlived {
+		if oerr := m.ownerAlive(dctx, o); oerr != nil {
 			if _, cerr := m.closeExposure(dctx, e.TenantID, e, SurfaceOwnerGone, m.now()); cerr != nil {
 				m.log.Warn("cannot close a page whose owner was deleted as it opened", "exposure_id", e.ID, "err", cerr)
 			}
-			if oerr != nil {
-				return store.WorkspaceExposure{}, oerr
-			}
-			return store.WorkspaceExposure{}, ErrOwnerGone
+			return store.WorkspaceExposure{}, oerr
 		}
 	}
 	var lim *store.ErrExposureLimit

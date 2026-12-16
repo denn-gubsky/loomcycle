@@ -72,10 +72,8 @@ func (m *Manager) openDurable(ctx context.Context, o Owner, req OpenRequest) (st
 	}
 	// A run that outlived its user takes no durable workspace of the
 	// subject, a user's made again under it included (RFC IH §6.13.5).
-	if outlived, err := m.runOutlivedUser(ctx, o); err != nil {
+	if err := m.ownerAlive(ctx, o); err != nil {
 		return store.WorkspaceRow{}, err
-	} else if outlived {
-		return store.WorkspaceRow{}, ErrOwnerGone
 	}
 	// A few rounds: each loses only to another call that moved the row.
 	for range 4 {
@@ -369,6 +367,9 @@ func (m *Manager) DiscardParked(ctx context.Context, o Owner, name, engine strin
 	if o.IsPrincipal() || o.UserID == "" || !ValidName(name) {
 		return ErrNotFound
 	}
+	if err := m.ownerAlive(ctx, o); err != nil {
+		return err
+	}
 	r, err := m.store.WorkspaceGetDurable(ctx, o.TenantID, o.UserID, name)
 	var nf *store.ErrNotFound
 	if errors.As(err, &nf) {
@@ -404,6 +405,9 @@ func (m *Manager) DiscardParked(ctx context.Context, o Owner, name, engine strin
 func (m *Manager) GetDurable(ctx context.Context, o Owner, name string) (store.WorkspaceRow, error) {
 	if o.IsPrincipal() || o.UserID == "" || !ValidName(name) {
 		return store.WorkspaceRow{}, ErrNotFound
+	}
+	if err := m.ownerAlive(ctx, o); err != nil {
+		return store.WorkspaceRow{}, err
 	}
 	r, err := m.store.WorkspaceGetDurable(ctx, o.TenantID, o.UserID, name)
 	var nf *store.ErrNotFound
@@ -444,6 +448,9 @@ type ParkedWorkspace struct {
 func (m *Manager) ListParked(ctx context.Context, o Owner) (out []ParkedWorkspace, truncated bool, err error) {
 	if !m.durable.Enabled || o.IsPrincipal() || o.UserID == "" {
 		return nil, false, nil
+	}
+	if err := m.ownerAlive(ctx, o); err != nil {
+		return nil, false, err
 	}
 	rows, err := m.store.WorkspaceListDurableByUser(ctx, o.TenantID, o.UserID)
 	if err != nil {

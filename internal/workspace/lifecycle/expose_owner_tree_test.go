@@ -21,8 +21,8 @@ func TestSurfaceOwnerTree_SubAgentUnderAnOldRootOutlivedItsUser(t *testing.T) {
 	recreateAlice(t, p)
 	child := p.run(t, "alice")
 	child.RootRunID = p.o.RunID
-	if outlived, err := p.m.runOutlivedUser(context.Background(), child); err != nil || !outlived {
-		t.Fatalf("a sub-agent under a root older than the delete = %v, %v; want outlived", outlived, err)
+	if err := p.m.ownerAlive(context.Background(), child); !errors.Is(err, ErrOwnerGone) {
+		t.Fatalf("a sub-agent under a root older than the delete = %v; want ErrOwnerGone", err)
 	}
 }
 
@@ -32,8 +32,8 @@ func TestSurfaceOwnerTree_MarkWithNoNewerRowRefusesAnyRun(t *testing.T) {
 	p := newPersistFixtureWith(t, true, false)
 	deleteAlice(t, p)
 	late := p.run(t, "alice")
-	if outlived, err := p.m.runOutlivedUser(context.Background(), late); err != nil || !outlived {
-		t.Fatalf("a run of a deleted, never re-made user = %v, %v; want refused", outlived, err)
+	if err := p.m.ownerAlive(context.Background(), late); !errors.Is(err, ErrOwnerGone) {
+		t.Fatalf("a run of a deleted, never re-made user = %v; want ErrOwnerGone", err)
 	}
 }
 
