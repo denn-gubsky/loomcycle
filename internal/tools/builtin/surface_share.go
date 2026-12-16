@@ -60,7 +60,7 @@ func (s *Surface) shareGate(ctx context.Context) (tools.Result, bool) {
 
 // share adds members to the surface the run's workspace shows. The tenant
 // is the run's, never the input's: an entry names an id only.
-func (s *Surface) share(ctx context.Context, owner lifecycle.Owner, row store.WorkspaceRow, exp store.WorkspaceExposure, in surfaceInput) tools.Result {
+func (s *Surface) share(ctx context.Context, owner lifecycle.Owner, pol tools.WorkspacePolicyValue, row store.WorkspaceRow, exp store.WorkspaceExposure, in surfaceInput) tools.Result {
 	if r, ok := s.shareGate(ctx); !ok {
 		return r
 	}
@@ -92,6 +92,11 @@ func (s *Surface) share(ctx context.Context, owner lifecycle.Owner, row store.Wo
 		e := map[string]any{"kind": o.Kind, "id": o.ID, "role": o.Role, "status": "added"}
 		if o.RunID != "" && o.RunID != o.ID {
 			e["run_id"] = o.RunID
+		}
+		if o.Kind == store.WorkspaceMemberRun && o.Refused == "" && !pol.SurfaceJoin {
+			// A sub-agent holds surface_join only when its parent does: a
+			// child of this run cannot act yet. A run of another tree may.
+			e["note"] = "added, but this agent does not hold workspace.surface_join, so its own sub-agents cannot act on the surface; a run must hold surface_join to act"
 		}
 		if o.Refused != "" {
 			e["status"], e["error"] = "refused", o.Refused
@@ -178,8 +183,8 @@ func (s *Surface) withMembers(ctx context.Context, row store.WorkspaceRow, exp s
 	// Who has the page open (RFC IH §6.8): the core's records, read from
 	// the store, so every replica's pages count. A fault leaves presence
 	// out of the answer, never the members.
-	seen, perr := workspacelink.ReadPresence(ctx, s.Store, row.TenantID, row.ID, exp.ID)
 	now := time.Now()
+	seen, perr := workspacelink.ReadPresence(ctx, s.Store, row.TenantID, exp.ID, now)
 	list := make([]map[string]any, 0, len(ms))
 	for _, m := range ms {
 		e := map[string]any{"kind": m.Kind, "id": m.MemberID, "role": m.Role}

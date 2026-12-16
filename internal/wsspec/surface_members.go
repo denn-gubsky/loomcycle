@@ -47,16 +47,6 @@ func SurfaceActingFor(origin string) (string, bool) {
 	return u, ok && u != ""
 }
 
-// presencePrefix starts the stored name of a surface's presence records
-// (RFC IH §6.8): unaddressable, as memberStatePrefix is.
-const presencePrefix = "_presence/"
-
-// PresenceChannel is where the core keeps who has surface exposure open:
-// one record per open page every PresenceEvery at most, each naming its
-// person, so presence lives in the store and holds across replicas. Only
-// the core writes it, and only the owning agent reads it (D12).
-func PresenceChannel(exposure string) string { return presencePrefix + exposure }
-
 // memberStatePrefix starts the stored name of a member's own page state.
 // It starts with '_', so no declaration may name it, and it holds '/', so
 // neither Split nor ParseRef reads it: no agent or application addresses it,

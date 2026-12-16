@@ -13,8 +13,9 @@ package builtin
 //   - op=act {surface, node, name, value?, seen_rev?}: a gesture, checked
 //     and published by the core's own intake as a person's is, as the agent
 //     (_agent:<run>) for its user, within its user's bounds;
-//   - op=await {surface, after_rev?, timeout_s?}: wait until the surface as
-//     it sees it changes, re-admitted as it waits.
+//   - op=await {surface, after_view?, timeout_s?}: wait until the surface
+//     as it sees it changes, re-admitted as it waits, at most
+//     surfaceAwaitPerRun at once for one run.
 //
 // It never gets the page, the frame, the workspace's files or channels, the
 // members or who is present, and it never renders: only the owning agent
@@ -22,11 +23,14 @@ package builtin
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/fence"
@@ -53,6 +57,9 @@ const (
 	// surfaceAwaitRecheck is how often a wait is admitted again, as a
 	// member's stream is: a revoke or a demotion ends it within this.
 	surfaceAwaitRecheck = 5 * time.Second
+	// surfaceAwaitPerRun bounds one run's concurrent waits on this replica:
+	// each holds a poll loop and its reads.
+	surfaceAwaitPerRun = 4
 )
 
 // agentMemberOp reports whether in is an agent member's op: act and await
@@ -80,6 +87,10 @@ func checkSurfaceTarget(in surfaceInput) error {
 // agentOp is every agent member's op: the grant, the switches, the run, and
 // the one gate, then the op.
 func (s *Surface) agentOp(ctx context.Context, pol tools.WorkspacePolicyValue, in surfaceInput) tools.Result {
+	if in.WithMembers {
+		// The members and who is present are the owning agent's alone (D12).
+		return workspaceRefusal("invalid_argument", "with_members is the owning agent's: an agent member never reads the members or who is present")
+	}
 	if !pol.SurfaceJoin {
 		return workspaceRefusal("not_granted", "this agent's workspace grant does not allow acting on surfaces other runs opened (workspace.surface_join)")
 	}
@@ -143,7 +154,7 @@ func (s *Surface) agentState(m lifecycle.AgentMember, withData, changed bool) to
 		return workspaceRefusal("internal", "the surface's stored tree is unreadable")
 	}
 	out := map[string]any{"surface": e.ID, "rev": view.Rev, "role": m.Role, "acting_for": m.ActingFor, "via": m.Via,
-		"tree": fencedJSON(view.Root), "away": e.Parked()}
+		"tree": fencedJSON(view.Root), "away": e.Parked(), "view": agentViewToken(view, e)}
 	if changed {
 		out["changed"] = true
 	}
@@ -178,6 +189,9 @@ func (s *Surface) agentAct(ctx context.Context, m lifecycle.AgentMember, in surf
 	if err != nil {
 		return workspaceRefusal("invalid_argument", err.Error())
 	}
+	if len(raw) > fluid.MaxCommandBytes {
+		return workspaceRefusal("invalid_argument", fmt.Sprintf("the act is over %d bytes", fluid.MaxCommandBytes))
+	}
 	a := s.Actor.SurfaceAgentAct(ctx, m, raw)
 	s.Workspace.Manager.RecordAgentAct(m, in.Node, in.Name, a.Status)
 	var ans map[string]any
@@ -207,11 +221,14 @@ func (s *Surface) agentAct(ctx context.Context, m lifecycle.AgentMember, in surf
 	return workspaceOK(out)
 }
 
-// agentAwait is op=await: wait until the surface as the agent sees it has
-// changed since after_rev (default: now), it closes, or timeout_s passes.
+// agentAwait is op=await: wait until the surface as the agent sees it
+// differs from after_view (a view op=state or op=await with surface
+// answered; default: what it sees now), it closes, or timeout_s passes.
 // It reads the surface as a member's stream does and is admitted again as
 // often, so a revoke or a demotion ends the wait (not_found) or narrows
-// what it sees. A change only to what the agent cannot see never ends it.
+// what it sees. A change only to what the agent cannot see never ends it:
+// the view is of what it sees, never the stored revision, which counts
+// hidden changes too.
 func (s *Surface) agentAwait(ctx context.Context, pol tools.WorkspacePolicyValue, m lifecycle.AgentMember, in surfaceInput) tools.Result {
 	timeout := surfaceAwaitDefault
 	if in.TimeoutS != nil {
@@ -220,15 +237,24 @@ func (s *Surface) agentAwait(ctx context.Context, pol tools.WorkspacePolicyValue
 			return workspaceRefusal("invalid_argument", fmt.Sprintf("timeout_s is 0 to %d seconds", int(surfaceAwaitMax/time.Second)))
 		}
 	}
+	run := tools.RunID(ctx)
+	if !s.awaits.take(run, surfaceAwaitPerRun) {
+		return workspaceRefusal("too_many_waits", fmt.Sprintf("this run already waits on surfaces %d times at once: let one end first", surfaceAwaitPerRun))
+	}
+	defer s.awaits.give(run)
 	view, err := agentView(m, m.Exposure)
 	if err != nil {
 		return workspaceRefusal("internal", "the surface's stored tree is unreadable")
 	}
-	if in.AfterRev != nil && *in.AfterRev < view.Rev {
-		// The agent read an older revision: what it sees may have moved.
+	key := agentViewToken(view, m.Exposure)
+	// The stored root last read, and its revision: as a person's stream
+	// (hiddenOnlyChange), a revision that changed no node at all is
+	// everyone's, while one that changed only what is hidden is absorbed.
+	lastWhole, lastRev := storedRootJSON(m.Exposure), view.Rev
+	if in.AfterView != "" && in.AfterView != key {
+		// What the agent sees now is not what it last read.
 		return s.agentState(m, in.WithData, true)
 	}
-	key := agentViewKey(view, m.Exposure)
 	poll, recheck := s.awaitPoll, s.awaitRecheck
 	if poll <= 0 {
 		poll = surfaceAwaitPoll
@@ -241,13 +267,23 @@ func (s *Surface) agentAwait(ctx context.Context, pol tools.WorkspacePolicyValue
 	tick := time.NewTicker(poll)
 	defer tick.Stop()
 	admitted := time.Now()
+	closed := workspaceOK(map[string]any{"surface": m.Exposure.ID, "closed": true})
 	for {
 		select {
 		case <-ctx.Done():
 			return workspaceRefusal("cancelled", "the wait ended with the run's call")
 		case <-deadline.C:
-			return workspaceOK(map[string]any{"surface": m.Exposure.ID, "rev": view.Rev, "timed_out": true})
+			return workspaceOK(map[string]any{"surface": m.Exposure.ID, "rev": view.Rev, "view": key, "timed_out": true})
 		case <-tick.C:
+		}
+		cur, err := s.Workspace.Manager.ExposureState(ctx, m.Exposure.TenantID, m.Exposure.UserID, m.Exposure.ID)
+		if err != nil && !errors.Is(err, lifecycle.ErrExposureNotFound) {
+			return workspaceRefusal("unavailable", "the surface could not be read: try again")
+		}
+		// A surface that closed is answered closed, whatever the recheck
+		// below would say of it.
+		if err != nil || !cur.Live() || cur.FluidTree == nil {
+			return closed
 		}
 		if time.Since(admitted) >= recheck {
 			next, refusal, ok := s.admitAgent(ctx, pol, m.Exposure.ID)
@@ -256,31 +292,77 @@ func (s *Surface) agentAwait(ctx context.Context, pol tools.WorkspacePolicyValue
 			}
 			m, admitted = next, time.Now()
 		} else {
-			cur, err := s.Workspace.Manager.ExposureState(ctx, m.Exposure.TenantID, m.Exposure.UserID, m.Exposure.ID)
-			if err != nil && !errors.Is(err, lifecycle.ErrExposureNotFound) {
-				return workspaceRefusal("unavailable", "the surface could not be read: try again")
-			}
-			if err != nil || !cur.Live() || cur.FluidTree == nil {
-				return workspaceOK(map[string]any{"surface": m.Exposure.ID, "closed": true})
-			}
 			cur.MemberRole = m.Role
 			m.Exposure = cur
 		}
 		if view, err = agentView(m, m.Exposure); err != nil {
 			return workspaceRefusal("internal", "the surface's stored tree is unreadable")
 		}
-		if agentViewKey(view, m.Exposure) != key {
+		if agentViewToken(view, m.Exposure) != key {
 			return s.agentState(m, in.WithData, true)
 		}
+		whole := storedRootJSON(m.Exposure)
+		if whole == lastWhole && view.Rev != lastRev {
+			// The same tree sent again: a revision of everyone's.
+			return s.agentState(m, in.WithData, true)
+		}
+		lastWhole, lastRev = whole, view.Rev
 	}
 }
 
-// agentViewKey is what an agent member sees of the surface, without the
-// revision: its view of the tree and whether it is parked. A change hidden
-// from it keeps the key.
-func agentViewKey(view fluid.Tree, e store.WorkspaceExposure) string {
+// agentViewToken names what an agent member sees of the surface, without
+// the revision: a hash of its view of the tree and whether it is parked. A
+// change hidden from it keeps the token, so the token tells it nothing of
+// what it cannot see.
+func agentViewToken(view fluid.Tree, e store.WorkspaceExposure) string {
 	b, _ := json.Marshal(view.Root)
-	return fmt.Sprintf("%t\x00%s", e.Parked(), b)
+	sum := sha256.Sum256(fmt.Appendf(nil, "%t\x00%s", e.Parked(), b))
+	return hex.EncodeToString(sum[:12])
+}
+
+// storedRootJSON is the JSON of e's stored root, the whole tree with no
+// view applied and no revision; "" when it does not read.
+func storedRootJSON(e store.WorkspaceExposure) string {
+	if e.FluidTree == nil {
+		return ""
+	}
+	t, err := fluid.ParseTree([]byte(*e.FluidTree))
+	if err != nil {
+		return ""
+	}
+	b, _ := json.Marshal(t.Root)
+	return string(b)
+}
+
+// awaitSlots bounds each run's concurrent op=await on this replica.
+type awaitSlots struct {
+	mu   sync.Mutex
+	runs map[string]int
+}
+
+// take holds one of run's waits, false when it holds max already.
+func (a *awaitSlots) take(run string, max int) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.runs == nil {
+		a.runs = map[string]int{}
+	}
+	if a.runs[run] >= max {
+		return false
+	}
+	a.runs[run]++
+	return true
+}
+
+// give returns one of run's waits.
+func (a *awaitSlots) give(run string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.runs[run] <= 1 {
+		delete(a.runs, run)
+		return
+	}
+	a.runs[run]--
 }
 
 // fencedJSON is v as one block fenced as untrusted (fencedData's shape).

@@ -66,11 +66,15 @@ type Surface struct {
 	posts postRate
 	// shots bounds each run's snapshots (RFC IE §4.7), on this replica.
 	shots shotRate
+	// awaits bounds each run's concurrent op=await (RFC IH §6.10), on this
+	// replica.
+	awaits awaitSlots
 }
 
 // SurfaceStore is what the Surface tool reads and writes in the store.
 type SurfaceStore interface {
 	WorkspaceExposureListByWorkspace(ctx context.Context, tenantID, workspaceID string) ([]store.WorkspaceExposure, error)
+	WorkspaceExposurePresenceList(ctx context.Context, tenantID, id string, since time.Time) ([]store.WorkspaceExposurePresence, error)
 	WorkspaceExposureSetTree(ctx context.Context, tenantID, id string, from, to *string) (bool, error)
 	WorkspaceExposureSetData(ctx context.Context, tenantID, id string, from, to *string) (bool, error)
 	WorkspaceExposureSetFeeds(ctx context.Context, tenantID, id string, from, to *string) (bool, error)
@@ -107,7 +111,7 @@ func (s *Surface) InputSchema() json.RawMessage {
 			"node":           {"type": "string", "description": "act: the node you act on, by id, as op=state with surface shows it."},
 			"value":          {"description": "act: the value the gesture sends, as a person's would (a choice's value, an input's text)."},
 			"seen_rev":       {"type": "integer", "description": "act: the revision you read the node at (op=state's rev); a node marked exclusive changed since is refused."},
-			"after_rev":      {"type": "integer", "description": "await: return once the surface as you see it has changed since this revision (default: the revision now)."},
+			"after_view":     {"type": "string", "description": "await: the view op=state or op=await with surface last answered; return once what you see differs from it (default: what you see now). A change hidden from you never differs."},
 			"timeout_s":      {"type": "integer", "description": "await: how long to wait, at most 600 seconds (default 60)."},
 			"as":             {"type": "object", "description": "snapshot: draw what one person sees on a shared surface: {role: owner|participant|viewer} or {member: <user id>} (a user who holds a role on it); nodes whose visible_to leaves them out are not drawn."},
 			"presence_events": {"type": "boolean", "description": "open, share: also tell you on <workspace>/input, with no wake, when a member comes or goes (at most once a minute each); false stops it. op=state with_members says who is here either way."},
@@ -189,14 +193,14 @@ type surfaceInput struct {
 	Persist bool   `json:"persist"`
 	OnEvent string `json:"on_event"`
 	Off     bool   `json:"off"`
-	// Surface, Node, Value, SeenRev, AfterRev and TimeoutS are an agent
+	// Surface, Node, Value, SeenRev, AfterView and TimeoutS are an agent
 	// member's (RFC IH §6.10): the surface it joins, and its act and wait.
-	Surface  string          `json:"surface"`
-	Node     string          `json:"node"`
-	Value    json.RawMessage `json:"value"`
-	SeenRev  *int            `json:"seen_rev"`
-	AfterRev *int            `json:"after_rev"`
-	TimeoutS *int            `json:"timeout_s"`
+	Surface   string          `json:"surface"`
+	Node      string          `json:"node"`
+	Value     json.RawMessage `json:"value"`
+	SeenRev   *int            `json:"seen_rev"`
+	AfterView string          `json:"after_view"`
+	TimeoutS  *int            `json:"timeout_s"`
 	// As is a snapshot's person (RFC IH D18); PresenceEvents open's and
 	// share's opt-in to presence notices (§6.8).
 	As             json.RawMessage `json:"as"`
@@ -220,7 +224,7 @@ var surfaceOpArgs = map[string][]string{
 	"adopt":   nil,
 	// RFC IH §6.10: an agent member of a surface another run opened.
 	"act":   {"surface", "node", "name", "value", "seen_rev"},
-	"await": {"surface", "after_rev", "timeout_s", "with_data"},
+	"await": {"surface", "after_view", "timeout_s", "with_data"},
 	// RFC HM Amendment 4: a design and its theme, and the built-ins.
 	"design":  {"design", "base_design_rev"},
 	"theme":   {"theme", "base_design_rev"},
@@ -334,7 +338,7 @@ func (s *Surface) Execute(ctx context.Context, raw json.RawMessage) (tools.Resul
 		}
 		return out, nil
 	case "share":
-		return s.share(ctx, owner, row, exp, in), nil
+		return s.share(ctx, owner, pol, row, exp, in), nil
 	case "unshare":
 		return s.unshare(ctx, owner, row, exp, in), nil
 	case "persist":

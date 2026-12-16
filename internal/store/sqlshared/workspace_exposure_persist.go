@@ -164,14 +164,23 @@ func WorkspaceExposureAssetGet(ctx context.Context, q Querier, tenantID, id, pat
 	return a, nil
 }
 
-// deleteExposureAssets removes the assets of exposure id.
+// deleteExposureAssets removes the assets and the presence rows (RFC IH
+// §6.8) of exposure id.
 func deleteExposureAssets(ctx context.Context, q Querier, tenantID, id string) error {
+	if _, err := q.Exec(ctx, `DELETE FROM workspace_exposure_presence WHERE tenant_id = ? AND exposure_id = ?`, tenantID, id); err != nil {
+		return err
+	}
 	_, err := q.Exec(ctx, `DELETE FROM workspace_exposure_assets WHERE tenant_id = ? AND exposure_id = ?`, tenantID, id)
 	return err
 }
 
-// deleteExposureAssetsOf removes the assets of every exposure of a workspace.
+// deleteExposureAssetsOf removes the assets and the presence rows of every
+// exposure of a workspace.
 func deleteExposureAssetsOf(ctx context.Context, q Querier, tenantID, workspaceID string) error {
+	if _, err := q.Exec(ctx, `DELETE FROM workspace_exposure_presence WHERE tenant_id = ? AND exposure_id IN
+		(SELECT id FROM workspace_exposures WHERE tenant_id = ? AND workspace_id = ?)`, tenantID, tenantID, workspaceID); err != nil {
+		return err
+	}
 	_, err := q.Exec(ctx, `DELETE FROM workspace_exposure_assets WHERE tenant_id = ? AND exposure_id IN
 		(SELECT id FROM workspace_exposures WHERE tenant_id = ? AND workspace_id = ?)`, tenantID, tenantID, workspaceID)
 	return err

@@ -3,6 +3,7 @@ package builtin
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
+	"github.com/denn-gubsky/loomcycle/internal/fluid"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/lifecycle"
@@ -236,9 +238,9 @@ func TestSurfaceAgentAwait_VisibleChangeOnlyAndRevokeEnds(t *testing.T) {
 	if out["changed"] != true || !strings.Contains(out["tree"].(string), "bob's new card") {
 		t.Fatalf("a change bob sees: %v", out)
 	}
-	// An agent behind the surface is answered at once.
-	if out := f.surfaceOK(t, bob, `{"op":"await","surface":"`+id+`","after_rev":0,"timeout_s":5}`); out["changed"] != true {
-		t.Fatalf("after_rev behind: %v", out)
+	// A view the agent no longer sees is answered at once.
+	if out := f.surfaceOK(t, bob, `{"op":"await","surface":"`+id+`","after_view":"stale","timeout_s":5}`); out["changed"] != true {
+		t.Fatalf("after_view behind: %v", out)
 	}
 	go func() {
 		time.Sleep(100 * time.Millisecond)
@@ -311,4 +313,97 @@ func TestSurfaceSnapshot_AsMemberDrawsTheirView(t *testing.T) {
 	refusedWith(t, f.surfaceCall(t, owner, `{"op":"snapshot","workspace":"board","as":{"role":"viewer","member":"bob"}}`), "invalid_argument")
 	// An agent member has no snapshot: it is the owning run's op.
 	refusedWith(t, f.surfaceCall(t, f.runCtx(t, "bob", "", wsJoin), `{"op":"snapshot","surface":"x","as":{"role":"viewer"}}`), "invalid_argument")
+}
+
+// after_view names what the agent saw: a change hidden from it since keeps
+// the view, so the wait goes on; a visible one answers at once.
+func TestSurfaceAgentAwait_AfterViewIgnoresHiddenChanges(t *testing.T) {
+	f, owner, id, _ := agentSurfaceFixture(t)
+	bob := f.runCtx(t, "bob", "", wsJoin)
+	view, _ := f.surfaceOK(t, bob, `{"op":"state","surface":"`+id+`"}`)["view"].(string)
+	if view == "" {
+		t.Fatal("op=state with surface answered no view")
+	}
+	f.surfaceOK(t, owner, `{"op":"patch","workspace":"board","ops":[{"op":"update","id":"secret","props":{"text":"hidden from bob"}}]}`)
+	out := f.surfaceOK(t, bob, `{"op":"await","surface":"`+id+`","after_view":"`+view+`","timeout_s":1}`)
+	if out["timed_out"] != true || out["view"] != view {
+		t.Fatalf("a change hidden from bob since his read: %v; want the wait to go on", out)
+	}
+	f.surfaceOK(t, owner, `{"op":"patch","workspace":"board","ops":[{"op":"update","id":"forbob","props":{"text":"bob sees this"}}]}`)
+	if out := f.surfaceOK(t, bob, `{"op":"await","surface":"`+id+`","after_view":"`+view+`","timeout_s":5}`); out["changed"] != true {
+		t.Fatalf("a change bob sees since his read: %v; want at once", out)
+	}
+}
+
+// A run holds at most surfaceAwaitPerRun waits at once; past that it is
+// refused, and a wait that ends gives its place back.
+func TestSurfaceAgentAwait_BoundedPerRun(t *testing.T) {
+	f, _, id, _ := agentSurfaceFixture(t)
+	bob := f.runCtx(t, "bob", "", wsJoin)
+	run := tools.RunID(bob)
+	for range surfaceAwaitPerRun {
+		if !f.surface.awaits.take(run, surfaceAwaitPerRun) {
+			t.Fatal("a wait under the bound was refused")
+		}
+	}
+	refusedWith(t, f.surfaceCall(t, bob, `{"op":"await","surface":"`+id+`","timeout_s":0}`), "too_many_waits")
+	f.surface.awaits.give(run)
+	if out := f.surfaceOK(t, bob, `{"op":"await","surface":"`+id+`","timeout_s":0}`); out["timed_out"] != true {
+		t.Fatalf("a wait after one ended: %v", out)
+	}
+}
+
+// A surface that closes while an agent waits is answered closed, never
+// not_found, however the wait's recheck falls.
+func TestSurfaceAgentAwait_CloseAnswersClosed(t *testing.T) {
+	f, owner, id, _ := agentSurfaceFixture(t)
+	bob := f.runCtx(t, "bob", "", wsJoin)
+	f.surface.awaitRecheck = time.Nanosecond
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		f.surfaceOK(t, owner, `{"op":"close","workspace":"board"}`)
+	}()
+	if out := f.surfaceOK(t, bob, `{"op":"await","surface":"`+id+`","timeout_s":5}`); out["closed"] != true {
+		t.Fatalf("a close mid-wait: %v; want closed", out)
+	}
+}
+
+// An agent member never reads the members or who is present, and an act
+// is held to a command's size.
+func TestSurfaceAgentOps_RefuseWithMembersAndAnOversizedAct(t *testing.T) {
+	f, _, id, actor := agentSurfaceFixture(t)
+	bob := f.runCtx(t, "bob", "", wsJoin)
+	refusedWith(t, f.surfaceCall(t, bob, `{"op":"state","surface":"`+id+`","with_members":true}`), "invalid_argument")
+	big := `"` + strings.Repeat("x", fluid.MaxCommandBytes) + `"`
+	refusedWith(t, f.surfaceCall(t, bob, `{"op":"act","surface":"`+id+`","node":"pick","name":"take","value":`+big+`}`), "invalid_argument")
+	if actor.count() != 0 {
+		t.Fatalf("an oversized act reached the intake %d times", actor.count())
+	}
+}
+
+// A run entry added by an agent that does not hold surface_join says that
+// its own sub-agents cannot act yet.
+func TestSurfaceShare_RunEntryNotesTheOwnersMissingJoin(t *testing.T) {
+	f, owner, _, _ := agentSurfaceFixture(t)
+	f.childRunCtx(t, owner, "dave", wsJoin)
+	out := f.surfaceOK(t, owner, `{"op":"share","workspace":"board","members":[{"kind":"run","id":"a_dave","role":"viewer"}]}`)
+	ms, _ := out["members"].([]any)
+	if len(ms) != 1 || !strings.Contains(fmt.Sprint(ms[0].(map[string]any)["note"]), "surface_join") {
+		t.Fatalf("share a run by an agent without surface_join: %v", out)
+	}
+}
+
+// As a person's stream does, a revision that changed no node at all (the
+// owning agent sending the same tree again) is everyone's: it ends the
+// wait, while one that changed only what is hidden does not.
+func TestSurfaceAgentAwait_SameTreeAgainIsEveryones(t *testing.T) {
+	f, owner, id, _ := agentSurfaceFixture(t)
+	bob := f.runCtx(t, "bob", "", wsJoin)
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		f.surfaceOK(t, owner, `{"op":"render","workspace":"board","tree":`+sharedBoardTree+`}`)
+	}()
+	if out := f.surfaceOK(t, bob, `{"op":"await","surface":"`+id+`","timeout_s":5}`); out["changed"] != true {
+		t.Fatalf("the same tree sent again: %v; want the wait to end", out)
+	}
 }

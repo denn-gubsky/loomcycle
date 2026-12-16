@@ -169,6 +169,12 @@ func (m *Manager) runMemberRole(ctx context.Context, e store.WorkspaceExposure, 
 	if role == "" {
 		return "", nil
 	}
+	// The run that granted it must still hold the surface live: a durable
+	// pin can keep a surface unparked after its owning run ended without
+	// its exposures dropped, and the run that added the member is gone.
+	if live, err := m.owningRunLive(ctx, e); err != nil || !live {
+		return "", err
+	}
 	agent, err := m.surfaceAgent(ctx, e)
 	if err != nil {
 		return "", err
@@ -248,6 +254,23 @@ func (m *Manager) surfaceRun(ctx context.Context, e store.WorkspaceExposure, id 
 
 func liveRun(r store.Run) bool { return r.Status == store.RunRunning || r.Status == store.RunQueued }
 
+// owningRunLive reports whether surface e's owning run (e.RunID) is a live
+// run of e's tenant. A store fault is an error, so the caller fails closed.
+func (m *Manager) owningRunLive(ctx context.Context, e store.WorkspaceExposure) (bool, error) {
+	if e.RunID == "" {
+		return false, nil
+	}
+	run, err := m.store.GetRun(ctx, e.RunID)
+	var nf *store.ErrNotFound
+	switch {
+	case errors.As(err, &nf):
+		return false, nil
+	case err != nil:
+		return false, err
+	}
+	return run.TenantID == e.TenantID && liveRun(run), nil
+}
+
 // refuseRunEntry resolves an entry naming a run (by agent_id or run id,
 // surfaceRun) to the run id its row keeps, and says why it is refused, ""
 // for none: a live run of the surface's tenant, with a user, that is not
@@ -304,18 +327,21 @@ func (m *Manager) runMemberKeys(ctx context.Context, e store.WorkspaceExposure, 
 	return out, nil
 }
 
-// dropRunMembers removes surface e's {kind: run} entries at its park (D29):
-// the agent that added them is gone. Best effort: a parked surface admits
-// no run member whatever is left (runMemberRole).
-func (m *Manager) dropRunMembers(ctx context.Context, e store.WorkspaceExposure) {
+// dropRunMembers removes surface e's {kind: run} entries that no run holding
+// it now granted: all of them at its park (D29, keep ""), and an earlier
+// owning run's at an adoption or a share (keep, the run holding it now),
+// so they stop counting toward max_members (owner ruling 2026-12-16). why
+// names the change in the audit. Best effort: runMemberRole admits no
+// entry that run did not grant, whatever is left.
+func (m *Manager) dropRunMembers(ctx context.Context, e store.WorkspaceExposure, keep, why string) {
 	all, err := m.store.WorkspaceExposureMemberList(ctx, e.TenantID, e.ID)
 	if err != nil {
-		m.log.Warn("cannot read a parked surface's run members; none is admitted while it is parked", "exposure_id", e.ID, "err", err)
+		m.log.Warn("cannot read a surface's run members to remove those of a run gone; none of them is admitted", "exposure_id", e.ID, "why", why, "err", err)
 		return
 	}
 	var keys []store.WorkspaceExposureMemberKey
 	for _, r := range all {
-		if r.Kind == store.WorkspaceMemberRun {
+		if r.Kind == store.WorkspaceMemberRun && (keep == "" || r.GrantedByKind != "run" || r.GrantedBy != keep) {
 			keys = append(keys, store.WorkspaceExposureMemberKey{Kind: r.Kind, MemberID: r.MemberID})
 		}
 	}
@@ -324,11 +350,11 @@ func (m *Manager) dropRunMembers(ctx context.Context, e store.WorkspaceExposure)
 	}
 	gone, err := m.store.WorkspaceExposureMemberDelete(ctx, e.TenantID, e.ID, keys)
 	if err != nil {
-		m.log.Warn("cannot remove a parked surface's run members; none is admitted while it is parked", "exposure_id", e.ID, "err", err)
+		m.log.Warn("cannot remove the run members of a run gone; none of them is admitted", "exposure_id", e.ID, "why", why, "err", err)
 		return
 	}
 	for _, r := range gone {
-		m.recordMember(e, "surface_member_removed", MemberGrantor{Kind: "park"}, r.Kind, r.MemberID, r.Role)
+		m.recordMember(e, "surface_member_removed", MemberGrantor{Kind: why}, r.Kind, r.MemberID, r.Role)
 	}
 }
 

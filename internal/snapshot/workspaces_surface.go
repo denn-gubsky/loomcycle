@@ -120,6 +120,11 @@ func captureParkedSurface(ctx context.Context, s store.Store, r store.WorkspaceR
 			return nil, err
 		}
 		for _, m := range ms {
+			if m.Kind == store.WorkspaceMemberRun {
+				// A run member ends with the run that added it (D29): a
+				// parked surface keeps none, and a restore restarts no run.
+				continue
+			}
 			out.Members = append(out.Members, WorkspaceSurfaceMemberEntry{Kind: m.Kind, MemberID: m.MemberID, Role: m.Role,
 				GrantedByKind: m.GrantedByKind, GrantedBy: m.GrantedBy, CreatedAt: m.CreatedAt.UTC(), ExpiresAt: m.ExpiresAt})
 		}

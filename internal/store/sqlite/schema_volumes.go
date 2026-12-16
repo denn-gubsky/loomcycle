@@ -230,6 +230,18 @@ func volumesSection() schemaPlan {
 			PRIMARY KEY (tenant_id, exposure_id, kind, member_id)
 		)`,
 		`CREATE INDEX IF NOT EXISTS workspace_exposure_members_by_member ON workspace_exposure_members (tenant_id, kind, member_id)`,
+		// RFC IH P3: who has a shared surface's page open, one row per open
+		// stream and one (stream '') per person's last_seen. Deleted with
+		// the surface's close. Mirrors postgres migration 0177.
+		`CREATE TABLE IF NOT EXISTS workspace_exposure_presence (
+			tenant_id   TEXT    NOT NULL DEFAULT '',
+			exposure_id TEXT    NOT NULL,
+			subject     TEXT    NOT NULL,
+			stream      TEXT    NOT NULL DEFAULT '',
+			role        TEXT    NOT NULL DEFAULT '',
+			seen_at     INTEGER NOT NULL,
+			PRIMARY KEY (tenant_id, exposure_id, subject, stream)
+		)`,
 		// RFC IH P4a: the pictures and component scripts a persistent
 		// surface's tree named, copied at its park so a parked page reads no
 		// workspace (D24). Deleted with the surface's close and its
