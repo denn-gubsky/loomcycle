@@ -787,11 +787,15 @@ func (s *Server) fluidErrorPost(w http.ResponseWriter, r *http.Request, e store.
 		fluidAnswer(w, http.StatusUnprocessableEntity, map[string]any{"error": "invalid_event", "detail": err.Error()})
 		return
 	}
+	// A revision above the stored one is one the page never drew. It is
+	// checked as the stored revision, never refused (a refusal would let a
+	// page probe how far the stored tree has moved, RFC IH §6.4), and then
+	// dropped: published, it would be recorded as a revision reported and
+	// swallow a real error of a revision the person's page did draw.
+	drawn := true
 	if in.Rev != nil && *in.Rev > tree.Rev {
-		// Taken as the stored revision, never refused: a refusal would let
-		// a page probe how far the stored tree has moved (RFC IH §6.4).
 		rev := tree.Rev
-		in.Rev = &rev
+		in.Rev, drawn = &rev, false
 	}
 	body, err := json.Marshal(fluid.Message{Fluid: fluid.Version, Kind: fluid.KindError, Rev: in.Rev, Message: in.Message})
 	if err == nil {
@@ -802,10 +806,25 @@ func (s *Server) fluidErrorPost(w http.ResponseWriter, r *http.Request, e store.
 		return
 	}
 	ctx := r.Context()
+	// The answer the page sees depends on neither whether the report is
+	// published nor why not: the gates and buckets are spent first, and a
+	// report dropped (a revision never drawn, or one already reported) is
+	// answered as one published. Otherwise a repeated too-high rev, answered
+	// "already" until a change hidden from the person moved the stored
+	// revision, would tell them the moment it landed.
+	if a, refused := s.fluidLink.AdmitSurfaceError(person, row, e.ID); refused {
+		fluidPublishAnswer(w, a)
+		return
+	}
+	reported := func() { fluidAnswer(w, http.StatusAccepted, map[string]any{"reported": true}) }
+	if !drawn {
+		reported()
+		return
+	}
 	if last, ok := s.fluidLastError(ctx, row, e.ID, person); ok && last.Rev >= *in.Rev {
 		// This revision's error is already reported, or a later one is:
 		// once is enough, and an older revision is not cycled again.
-		fluidAnswer(w, http.StatusOK, map[string]any{"reported": "already"})
+		reported()
 		return
 	}
 	// What goes out under the runtime's name is the runtime's own words: the
@@ -818,7 +837,12 @@ func (s *Server) fluidErrorPost(w http.ResponseWriter, r *http.Request, e store.
 		fluidAnswer(w, http.StatusInternalServerError, map[string]any{"error": "internal"})
 		return
 	}
-	fluidPublishAnswer(w, s.fluidLink.PublishSurfaceError(ctx, row, e.ID, fluid.ChannelInput, notice, *in.Rev, in.Message, person))
+	a := s.fluidLink.PublishAdmittedSurfaceError(ctx, row, e.ID, fluid.ChannelInput, notice, *in.Rev, in.Message, person)
+	if a.Status == http.StatusAccepted {
+		reported()
+		return
+	}
+	fluidPublishAnswer(w, a)
 }
 
 // fluidLastError is the surface's last recorded render error, when one is
