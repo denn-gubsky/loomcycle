@@ -13,8 +13,9 @@ import (
 // §6.13.5). It refuses ErrOwnerGone when the owner's subject has a
 // deletion mark and:
 //
-//   - no user row was made after the mark (the user is deleted, or made
-//     again only before it), or
+//   - no user row is there now (the delete removes the row in the mark's
+//     own transaction, so a row there now came after the mark, a restored
+//     one with an older CreatedAt included), or
 //   - the mark is at or after the start of the calling run, or of any run
 //     above it in its spawn tree up to its root (o.RootRunID included): the
 //     run outlived its user, whatever user is made again under the subject
@@ -53,7 +54,11 @@ func (m *Manager) ownerAlive(ctx context.Context, o Owner) error {
 	if err != nil || !marked {
 		return err
 	}
-	if noRow || row.TenantID != o.TenantID || !row.CreatedAt.After(at) {
+	// The user delete removes the row in the same transaction as it writes
+	// the mark, so a row there now was made after the last mark, whatever
+	// CreatedAt it carries (a snapshot restore keeps the old one). Only the
+	// run's own tree is compared with the mark below.
+	if noRow || row.TenantID != o.TenantID {
 		return ErrOwnerGone
 	}
 	seen := map[string]bool{}

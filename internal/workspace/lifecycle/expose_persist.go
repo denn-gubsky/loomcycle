@@ -183,9 +183,9 @@ func (m *Manager) PersistSurface(ctx context.Context, o Owner, r store.Workspace
 // deletedFor reports whether, by the subject's last deletion mark, what
 // came to be at since (zero: no such time) under the spawn tree of runID
 // ("" none) belongs to a deleted user: the mark is at or after since, no
-// user row was made after the mark, or the mark is at or after the start
-// of runID's root run (a run that outlived its user, its sub-agents
-// included). No mark is never deleted. A fault is returned.
+// user row is there now (or only an erasure's tombstone), or the mark is
+// at or after the start of runID's root run (a run that outlived its user,
+// its sub-agents included). No mark is never deleted. A fault is returned.
 func (m *Manager) deletedFor(ctx context.Context, tenantID, user string, since time.Time, runID string) (bool, error) {
 	at, marked, err := m.store.UserLastDeletedAt(ctx, tenantID, user)
 	if err != nil || !marked {
@@ -202,7 +202,11 @@ func (m *Manager) deletedFor(ctx context.Context, tenantID, user string, since t
 	if err != nil {
 		return false, err
 	}
-	if row.TenantID != tenantID || !row.CreatedAt.After(at) {
+	// A row there now was made after the last mark (the delete removes the
+	// row in the mark's own transaction), whatever CreatedAt it carries: a
+	// snapshot restore keeps the old one. An erasure's tombstone is the
+	// exception, kept with its mark: gone.
+	if row.TenantID != tenantID || !row.ErasedAt.IsZero() {
 		return true, nil
 	}
 	if runID == "" {
