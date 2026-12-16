@@ -52,12 +52,26 @@ type SurfaceError struct {
 // a record of their own (SurfaceErrorRecordChannel). The notice is still
 // the runtime's, never the person's.
 func (h *Handler) PublishSurfaceError(ctx context.Context, row store.WorkspaceRow, exposure, channel string, body []byte, rev int, message string, person SurfacePerson) Answer {
+	if a, refused := h.AdmitSurfaceError(person, row, exposure); refused {
+		return a
+	}
+	return h.PublishAdmittedSurfaceError(ctx, row, exposure, channel, body, rev, message, person)
+}
+
+// AdmitSurfaceError holds one render error report to person's gate and
+// spends it from their buckets, before anything decides whether it is
+// published: a caller that drops a report it need not publish (one already
+// reported) answers it as one it published only when both spent the same.
+func (h *Handler) AdmitSurfaceError(person SurfacePerson, row store.WorkspaceRow, exposure string) (Answer, bool) {
 	if a, refused := h.personGate(person, row, false); refused {
-		return a
+		return a, true
 	}
-	if a, refused := h.errorBuckets(person, exposure); refused {
-		return a
-	}
+	return h.errorBuckets(person, exposure)
+}
+
+// PublishAdmittedSurfaceError is PublishSurfaceError for a report
+// AdmitSurfaceError has admitted.
+func (h *Handler) PublishAdmittedSurfaceError(ctx context.Context, row store.WorkspaceRow, exposure, channel string, body []byte, rev int, message string, person SurfacePerson) Answer {
 	a := h.publishForSurface(ctx, row, channel, body, wsspec.PublisherRuntime, SurfacePerson{}, nil)
 	if a.Status != http.StatusAccepted {
 		return a

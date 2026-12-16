@@ -3261,13 +3261,14 @@
       toast(full ? "The agent is away and its queue of your actions is full." : "The agent is busy. Try again in a moment.");
     } else if (res.status === 409) {
       // The page is behind the runtime: the stream brings the tree it
-      // holds. A claim someone else made first, or an exclusive gesture on
+      // holds. A node already claimed (by anyone, the person included: a
+      // second tap of their own is refused too), or an exclusive gesture on
       // a node that changed, is said (RFC IH §6.7); a plain stale one stays
       // quiet, as before.
       setWaiting(false);
       let error = "";
       try { error = (await res.clone().json()).error || ""; } catch (_) { /* not JSON */ }
-      if (error === "claimed") toast("Someone else has taken this.");
+      if (error === "claimed") toast("This has already been taken.");
       else if (h.exclusive) toast("This changed while you were looking. Look again.");
     } else if (res.status >= 400) {
       setWaiting(false);

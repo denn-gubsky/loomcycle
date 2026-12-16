@@ -55,11 +55,14 @@ func TestFluidErrorIntake_PublishedAsSystemNeverAsPerson(t *testing.T) {
 	if in := f.surfaceMessages(t, "input"); len(in) != 1 {
 		t.Errorf("a refused error was published: input holds %d", len(in))
 	}
-	// A revision the surface never had is taken as the stored one (RFC IH
-	// §6.4: no answer may probe how far the stored tree has moved), here
-	// already reported.
-	if w := f.postAs(alice, intakeError, "application/json", `{"rev":4,"message":"x"}`); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "already") {
-		t.Errorf("a revision past the stored one: %d %s; want it taken as revision 3, already reported", w.Code, w.Body)
+	// A revision the surface never had is answered as a published one (RFC
+	// IH §6.4: no answer may probe how far the stored tree has moved), and
+	// dropped: the page never drew it.
+	if w := f.postAs(alice, intakeError, "application/json", `{"rev":4,"message":"x"}`); w.Code != http.StatusAccepted || strings.TrimSpace(w.Body.String()) != `{"reported":true}` {
+		t.Errorf("a revision past the stored one: %d %s; want 202 reported", w.Code, w.Body)
+	}
+	if in := f.surfaceMessages(t, "input"); len(in) != 1 {
+		t.Errorf("a revision the page never drew was published: input holds %d", len(in))
 	}
 }
 
@@ -74,18 +77,21 @@ func TestFluidErrorIntake_CoreBoundsPerRevisionAndPerMinute(t *testing.T) {
 	if c := post("1"); c != http.StatusAccepted {
 		t.Fatalf("the first: %d", c)
 	}
-	if c := post("1"); c != http.StatusOK {
-		t.Errorf("the same revision again: %d, want 200 (already reported)", c)
+	// The same revision again is answered as the first was (the answer
+	// never says whether a report was a repeat) and spends the bucket as
+	// the first did, but is not published again.
+	if c := post("1"); c != http.StatusAccepted {
+		t.Errorf("the same revision again: %d, want 202 as the first", c)
 	}
-	for _, rev := range []string{"2", "3", "4", "5"} {
+	for _, rev := range []string{"2", "3", "4"} {
 		if c := post(rev); c != http.StatusAccepted {
 			t.Fatalf("revision %s: %d", rev, c)
 		}
 	}
-	if c := post("6"); c != http.StatusTooManyRequests {
+	if c := post("5"); c != http.StatusTooManyRequests {
 		t.Errorf("the sixth in a minute: %d, want 429", c)
 	}
-	if in := f.surfaceMessages(t, "input"); len(in) != 5 {
-		t.Errorf("input holds %d errors, want 5", len(in))
+	if in := f.surfaceMessages(t, "input"); len(in) != 4 {
+		t.Errorf("input holds %d errors, want 4 (revisions 1 to 4, once each)", len(in))
 	}
 }
