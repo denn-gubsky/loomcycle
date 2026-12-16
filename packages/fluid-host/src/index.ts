@@ -4,6 +4,7 @@ export type {
   SurfaceFrameErrorStage,
   SurfaceFrameLease,
   SurfaceFrameProps,
+  SurfaceRole,
 } from "./SurfaceFrame";
 export {
   FLUID_HOST_VERSION,

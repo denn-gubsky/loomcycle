@@ -21,11 +21,18 @@ import {
 } from "./protocol";
 
 /** The part of a `@loomcycle/client` connection the frame uses. A
- *  `LoomcycleClient` fits as it is. */
+ *  `LoomcycleClient` fits as it is. `getExposure` is optional: with it, and
+ *  no `role` prop, the frame reads the person's role on the page. */
 export type SurfaceFrameClient = Pick<
   LoomcycleClient,
   "exposureFrame" | "leaseExposure" | "releaseExposureLease"
->;
+> &
+  Partial<Pick<LoomcycleClient, "getExposure">>;
+
+/** The person's role on a surface (RFC IH §6.1): its `owner` (the run's
+ *  user), or a member it was shared with, a `participant` (sees and acts) or
+ *  a `viewer` (sees only; the page draws its controls off). */
+export type SurfaceRole = "owner" | "participant" | "viewer";
 
 /** Where a failure happened: taking or renewing the lease, or minting the
  *  frame path. */
@@ -51,6 +58,13 @@ export interface SurfaceFrameProps {
   exposureId?: string;
   /** The `surface` event's payload (`SurfaceInfo`); only `exposure_id` is read. */
   surface?: { exposure_id: string };
+
+  /** The person's role on the page, when the host knows it (from
+   *  `listExposures({ shared: true })`, say). Without it, and with a client
+   *  that has `getExposure`, the frame reads it. It is the host's to show
+   *  ("Shared by A, viewer"): the page learns its own role from the server,
+   *  and the server, not this prop, decides what a person may do. */
+  role?: SurfaceRole;
 
   /** The page's theme. Default: the browser's `prefers-color-scheme`, live. */
   colorScheme?: ColorScheme;
@@ -93,6 +107,10 @@ export interface SurfaceFrameProps {
   onAttention?: () => void;
   /** The height the page wants, already clamped to the bounds. */
   onSize?: (height: number) => void;
+  /** The person's role on the page, once known: the `role` prop, or what
+   *  the frame read. A read that failed reports nothing (the frame's own
+   *  mint reports a page that cannot be reached). */
+  onRole?: (role: SurfaceRole) => void;
   onError?: (err: unknown, stage: SurfaceFrameErrorStage) => void;
 }
 
@@ -166,6 +184,7 @@ export function SurfaceFrame(props: SurfaceFrameProps) {
     onTitle: props.onTitle,
     onAttention: props.onAttention,
     onSize: props.onSize,
+    onRole: props.onRole,
     onError: props.onError,
   });
   const bounds = useLatest({ minHeight, maxHeight });
@@ -204,6 +223,30 @@ export function SurfaceFrame(props: SurfaceFrameProps) {
     return () => ac.abort();
   }, [client, baseUrl, exposureId, callbacks]);
   const src = frame && frame.id === exposureId ? frame.src : null;
+
+  // The person's role: the prop, else read once per page. A member's read
+  // names their role; the owner's names none, so it is the owner.
+  const roleProp = props.role;
+  const [readRole, setReadRole] = useState<{ id: string; role: SurfaceRole } | null>(null);
+  const canRead = typeof client.getExposure === "function";
+  useEffect(() => {
+    if (!exposureId || roleProp || !canRead) return;
+    const ac = new AbortController();
+    client.getExposure!(exposureId, { signal: ac.signal }).then(
+      (st) => {
+        if (ac.signal.aborted) return;
+        const r = (st as { role?: unknown }).role;
+        setReadRole({ id: exposureId, role: r === "participant" || r === "viewer" ? r : "owner" });
+      },
+      () => {},
+    );
+    return () => ac.abort();
+  }, [client, exposureId, roleProp, canRead]);
+  const role: SurfaceRole | undefined =
+    roleProp ?? (readRole && readRole.id === exposureId ? readRole.role : undefined);
+  useEffect(() => {
+    if (role) callbacks.current.onRole?.(role);
+  }, [role, callbacks]);
 
   // What the context is made of.
   const prefersDark = useMedia("(prefers-color-scheme: dark)");
@@ -343,6 +386,7 @@ export function SurfaceFrame(props: SurfaceFrameProps) {
       style={style}
       data-fluid-host=""
       data-state={src ? "live" : "pending"}
+      data-role={role}
       data-hidden={hidden ? "" : undefined}
     >
       {src ? (

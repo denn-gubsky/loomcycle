@@ -2,7 +2,7 @@
 
 Embed a [loomcycle](https://github.com/denn-gubsky/loomcycle) FluidUI surface in your own React app.
 
-A surface is a page an agent draws for one person. loomcycle serves it; a client shows it in a frame and tells it a few things about where it is shown. `SurfaceFrame` is that client half:
+A surface is a page an agent draws for a person, and, when shared, for other people of the same tenant. loomcycle serves it; a client shows it in a frame and tells it a few things about where it is shown. `SurfaceFrame` is that client half:
 
 - it mints the frame path for the page and holds the page's lease while mounted;
 - it draws the page in `<iframe sandbox="allow-scripts">`, never with `allow-same-origin`;
@@ -55,9 +55,10 @@ The client must send the page's own user's bearer in the `Authorization` header:
 
 | Prop | Default | |
 |---|---|---|
-| `client` | required | A `LoomcycleClient`, or anything with its `exposureFrame`, `leaseExposure` and `releaseExposureLease`. |
+| `client` | required | A `LoomcycleClient`, or anything with its `exposureFrame`, `leaseExposure` and `releaseExposureLease` (and, optionally, `getExposure`, to read the person's role). |
 | `baseUrl` | required | The server's base URL, the one the client was made with. |
 | `exposureId` / `surface` | one required | The page: its id, or the `surface` event's payload. |
+| `role` | read | The person's role on a shared surface: `owner`, `participant` or `viewer`. Without it the frame reads it with `getExposure` when the client has it. Set on the wrapper as `data-role`. |
 | `colorScheme` | the browser's | `light` or `dark`. |
 | `locale` | the browser's | A BCP 47 tag. |
 | `reducedMotion` | the browser's | |
@@ -73,6 +74,7 @@ The client must send the page's own user's bearer in the `Authorization` header:
 | `onTitle(title)` | | The page's title: plain text, at most 200 characters. |
 | `onAttention()` | | The page changed while hidden. Once per hidden period. |
 | `onSize(height)` | | The height the page wants, clamped to the bounds. Called in every height mode. |
+| `onRole(role)` | | The person's role, once known: the prop, or what the frame read. A read that failed reports nothing. |
 | `onError(err, stage)` | | `stage` is `"frame"` (the mint failed; nothing is shown) or `"lease"` (the lease was refused; the page still shows). |
 
 ## Tokens
@@ -99,6 +101,27 @@ A host that pans and zooms many frames (a node canvas) usually wants this:
 - The `width` and `height` sent to the page are the frame's layout size, before any CSS `transform`. A zoomed canvas does not change them.
 - The frame reports off screen by itself when it leaves the viewport or the tab is hidden. `hidden` is for what only the host knows.
 - Changing `hidden` never reloads the page. Changing `exposureId`, `baseUrl` or `client` mints a new frame path and loads it again.
+
+## A shared surface
+
+An agent, or the page's owner with `setExposureMembers`, can share a surface with other users of the same tenant, each a `participant` (sees and acts) or a `viewer` (sees only). A member shows it with `SurfaceFrame` exactly as the owner does, with a client that sends **the member's own** bearer: the frame path and the lease are minted for them. The owner's bearer and frame path never reach the member's browser.
+
+```tsx
+// Bob's app: the surfaces shared with Bob, each labelled.
+const shared = await bobClient.listExposures({ shared: true });
+
+{shared.map((s) => (
+  <figure key={s.exposure_id}>
+    <figcaption>{s.title}: shared by {s.owner}, {s.role}</figcaption>
+    <SurfaceFrame client={bobClient} baseUrl={baseUrl} exposureId={s.exposure_id} role={s.role} />
+  </figure>
+))}
+```
+
+- The page learns the person's role from the server and draws a viewer's controls off itself; the server refuses a viewer's gesture whatever the page does. The `role` prop and `data-role` are for your labels and styles, never a permission.
+- A member's lease keeps the page from closing idle; a participant's also keeps the owner's parked run, a viewer's does not. A member's release ends nothing: the lease lapses.
+- A member removed, or their group membership ended, loses the page within seconds: the frame's next request answers 404 and the page shows it closed.
+- A persistent surface (one that outlives its run) shows a band, drawn by the page itself, while no agent serves it: what a person does then is kept for the agent's next run.
 
 ## The lease
 
