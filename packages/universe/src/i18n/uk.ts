@@ -31,6 +31,11 @@ export const messages = {
   "toolbar.animateTitle": "Мерехтіння, промені й рух по зв’язках (зупиняються, коли система просить менше руху)",
   "toolbar.showDocument": "Показати документ",
   "toolbar.maximize": "Розгорнути карту",
+  "toolbar.lens": "лінза: {lens}",
+  "toolbar.lensTitle": "Кожен документ там, де його розміщує ця лінза онтології",
+  "toolbar.lasso": "ласо",
+  "toolbar.lassoTitle": "Обведіть зорі, щоб вибрати їхні документи",
+  "toolbar.lassoCancelTitle": "Скасувати ласо (Esc)",
   "status.failed": "помилка завантаження",
   "status.documents": {
     one: "{count} документ",
@@ -63,6 +68,10 @@ export const messages = {
   "notice.savedViewFailed": "збережене подання: {error}",
   "notice.empty": "У цій області немає документів для показу.",
   "notice.pickTarget": "Виберіть зорю, з якою пов’язати (на карті або в результатах пошуку) · Esc скасовує",
+  "notice.lassoDraw": "Обведіть зорі, які треба вибрати · Esc скасовує",
+  "notice.lensUnavailable": "Ця лінза не має карти для показу: {detail}",
+  "notice.lensEmpty": "Карти лінзи {lens} ще немає: {note}",
+  "notice.lensNoMap": "Карти лінзи {lens} ще немає.",
   "legend.show": "Показати зв’язки {kind}",
   "legend.hide": "Сховати зв’язки {kind}",
   "tooltip.formation": {
