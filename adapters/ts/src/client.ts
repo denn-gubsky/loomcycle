@@ -371,6 +371,15 @@ import type {
   ExposureList,
   ExposureLease,
   ExposureFrame,
+  ExposureMembers,
+  ExposureMemberInput,
+  ExposureMemberKey,
+  ExposureMembersSet,
+  ExposureMembersRemoved,
+  ExposureLeft,
+  ExposureClosed,
+  ExposurePersistUpdate,
+  ExposurePersistResult,
   LoomcycleSql,
   SqlBatchResult,
   SqlQueryResult,
@@ -6862,10 +6871,129 @@ export class LoomcycleClient {
     );
   }
 
-  /** The caller's live pages. Mirrors `GET /v1/workspaces/exposures`. */
-  async listExposures(opts?: { signal?: AbortSignal }): Promise<ExposureState[]> {
-    const resp = await jsonFetch<ExposureList>(this.ctx, "/v1/workspaces/exposures", opts);
+  /** The caller's live pages. Mirrors `GET /v1/workspaces/exposures`.
+   *
+   *  With `shared: true`, instead the live surfaces other people shared with
+   *  the caller (RFC IH §6.3), each with the caller's `role`, the `owner`'s
+   *  subject and the opening `agent`. With `persistent: true`, the caller's
+   *  own persistent surfaces, live or parked (RFC IH §6.13), each with
+   *  `owner_state`, `on_event`, `parked_since` and `queued_events`. The two
+   *  are separate listings: pass at most one. */
+  async listExposures(opts?: {
+    shared?: boolean;
+    persistent?: boolean;
+    signal?: AbortSignal;
+  }): Promise<ExposureState[]> {
+    if (opts?.shared && opts?.persistent) {
+      throw new TypeError("listExposures: pass shared or persistent, not both");
+    }
+    let path = "/v1/workspaces/exposures";
+    if (opts?.shared) path += "?shared=true";
+    else if (opts?.persistent) path += "?persistent=true";
+    const resp = await jsonFetch<ExposureList>(this.ctx, path, signalOpts(opts));
     return resp.exposures ?? [];
+  }
+
+  // ── Shared and persistent surfaces (RFC IH) ──────────────────────────────
+  //
+  // A FluidUI surface's owner (the run's user) shares it with users and
+  // groups of their tenant, each a `participant` (sees and acts) or a
+  // `viewer` (sees only). Sharing is off unless the operator turns on
+  // `workspace.surface.sharing.enabled` (else a 403 `sharing_off`). Every
+  // refusal of who may answers as an unknown id: a 404.
+
+  /** A surface's member entries: to its owner, or a tenant operator of its
+   *  tenant. Mirrors `GET /v1/workspaces/exposure-members/{id}`. */
+  async exposureMembers(id: string, opts?: { signal?: AbortSignal }): Promise<ExposureMembers> {
+    return jsonFetch<ExposureMembers>(
+      this.ctx,
+      `/v1/workspaces/exposure-members/${encodeURIComponent(id)}`,
+      opts,
+    );
+  }
+
+  /** Add entries to a surface (`mode: "add"`, the default) or replace them
+   *  all (`"replace"`): its owner alone, with the `runs:create` scope. Each
+   *  entry is answered `added` or `refused` with why (`member_not_found` for
+   *  an unknown user or group, or another tenant's; `acl_denied`); a refused
+   *  one leaves the others kept. A surface with feeds is refused 409
+   *  `feeds_shared` unless `withFeeds` and the operator's
+   *  `sharing.allow_with_feeds`; past `max_members`, 409 `member_limit`.
+   *  Mirrors `PUT /v1/workspaces/exposure-members/{id}`. */
+  async setExposureMembers(
+    id: string,
+    members: ExposureMemberInput[],
+    opts?: { mode?: "add" | "replace"; withFeeds?: boolean; signal?: AbortSignal },
+  ): Promise<ExposureMembersSet> {
+    const body: Record<string, unknown> = { members };
+    if (opts?.mode) body.mode = opts.mode;
+    if (opts?.withFeeds) body.with_feeds = true;
+    return putJSON<ExposureMembersSet>(
+      this.ctx,
+      `/v1/workspaces/exposure-members/${encodeURIComponent(id)}`,
+      body,
+      signalOpts(opts),
+    );
+  }
+
+  /** Remove entries from a surface, or every entry with `"all"`: its owner
+   *  or a tenant operator, with the `runs:create` scope. A member's page
+   *  stops within the member stream's recheck. Mirrors
+   *  `DELETE /v1/workspaces/exposure-members/{id}`. To leave a surface
+   *  shared with you, use {@link leaveExposure}. */
+  async removeExposureMembers(
+    id: string,
+    members: ExposureMemberKey[] | "all",
+    opts?: { signal?: AbortSignal },
+  ): Promise<ExposureMembersRemoved> {
+    if (Array.isArray(members) && members.length === 0) {
+      throw new TypeError('removeExposureMembers: name the entries to remove, or pass "all"');
+    }
+    return deleteJSON<ExposureMembersRemoved>(
+      this.ctx,
+      `/v1/workspaces/exposure-members/${encodeURIComponent(id)}`,
+      { signal: opts?.signal, body: members === "all" ? { all: true } : { members } },
+    );
+  }
+
+  /** Leave a surface shared with you: your own direct entry goes (an entry
+   *  through a group stays the group's). Mirrors
+   *  `DELETE /v1/workspaces/exposure-members/{id}` with an empty body. */
+  async leaveExposure(id: string, opts?: { signal?: AbortSignal }): Promise<ExposureLeft> {
+    return deleteJSON<ExposureLeft>(
+      this.ctx,
+      `/v1/workspaces/exposure-members/${encodeURIComponent(id)}`,
+      opts,
+    );
+  }
+
+  /** Close a page for good, live or parked (reason `closed`): its owner, or
+   *  a tenant operator of its tenant. Mirrors
+   *  `DELETE /v1/workspaces/exposures/{id}`. */
+  async closeExposure(id: string, opts?: { signal?: AbortSignal }): Promise<ExposureClosed> {
+    return deleteJSON<ExposureClosed>(
+      this.ctx,
+      `/v1/workspaces/exposures/${encodeURIComponent(id)}`,
+      opts,
+    );
+  }
+
+  /** Change a persistent surface without a run (RFC IH §6.13.7), its owner
+   *  alone: `{on_event: "queue" | "start"}`, or `{persist: false}` to take
+   *  persistence back (a parked surface then closes). A page that is not
+   *  persistent is a 409 `not_persistent`. Mirrors
+   *  `PATCH /v1/workspaces/exposures/{id}`. */
+  async updateExposurePersist(
+    id: string,
+    update: ExposurePersistUpdate,
+    opts?: { signal?: AbortSignal },
+  ): Promise<ExposurePersistResult> {
+    return patchJSON<ExposurePersistResult>(
+      this.ctx,
+      `/v1/workspaces/exposures/${encodeURIComponent(id)}`,
+      update,
+      opts,
+    );
   }
 
   /** Lease a page for `ttlS` seconds, 1 to the operator's

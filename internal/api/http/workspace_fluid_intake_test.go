@@ -693,7 +693,7 @@ func TestFluidSurface_AnOlderStoredHintIsServedNormalised(t *testing.T) {
 		`"fade"`:                    `"transition":"fade"`,
 		`"twirl"`:                   ``,
 	} {
-		snap, err := snapshotOf(`{"rev":2,"root":{"id":"a","type":"text"},"transition":`+stored+`}`, false, false)
+		snap, err := snapshotOf(`{"rev":2,"root":{"id":"a","type":"text"},"transition":`+stored+`}`, false, false, "")
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -20,9 +20,13 @@ generated protobuf types in your application code.
 - **Full parity with the gRPC service surface** (42 RPCs).
 - The TypeScript adapter (`adapters/ts/`) additionally exposes
   **HTTP-only** operations that have no gRPC RPC — memory-entry admin,
-  interruptions, library enumeration, the LLM gateway, and
-  whoami / list-users. Those are not reachable over gRPC and so are not
-  in this client; use the HTTP+SSE surface for them.
+  interruptions, library enumeration, the LLM gateway, whoami /
+  list-users, and workspace pages (leases, frames, and a shared or
+  persistent FluidUI surface's members, close and persistence, RFC HI and
+  RFC IH). Those are not reachable over gRPC and so are not in this
+  client; use the HTTP+SSE surface for them. What a run's stream carries
+  of them does reach this client: a shared surface's `channel_delivery`
+  with `publisher_role` and `acting_for`, and `surface_parked`.
 - Production tag: `1.1.1` (42-RPC parity, version-aligned with the
   loomcycle v1.1.x line; ships on the `python-v1.1.1` tag).
 

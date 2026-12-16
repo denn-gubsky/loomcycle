@@ -156,6 +156,16 @@ def test_surface_events_unwrap_the_page():
     assert AgentEvent._from_proto(pb.Event(type="text", text="hi")).surface is None
 
 
+def test_surface_parked_event_carries_the_surface():
+    # A persistent surface whose run ended parks rather than closes (RFC IH
+    # §6.13): the frame is surface_parked, with the page's SurfaceInfo.
+    parked = AgentEvent._from_proto(
+        pb.Event(type="surface_parked", surface=pb.SurfaceInfo(exposure_id="x1", title="Board", fluid=1))
+    )
+    assert parked.type == "surface_parked"
+    assert parked.surface == SurfaceInfo(exposure_id="x1", title="Board", fluid=1)
+
+
 def test_workspace_state_events_unwrap_the_workspace():
     # A workspace the run owns was lost, then is ready again; a page whose
     # surface channels could not be dropped stayed live (page_kept).

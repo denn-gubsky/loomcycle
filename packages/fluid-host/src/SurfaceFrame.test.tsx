@@ -452,3 +452,69 @@ describe("SurfaceFrame: the lease", () => {
     expect(client.releaseExposureLease).not.toHaveBeenCalled();
   });
 });
+
+describe("SurfaceFrame: the person's role (RFC IH)", () => {
+  function wrapper(): HTMLElement {
+    const el = host!.querySelector("[data-fluid-host]");
+    if (!el) throw new Error("no wrapper");
+    return el as HTMLElement;
+  }
+
+  it("takes the role prop as given and reads nothing", async () => {
+    const client = Object.assign(fakeClient(), { getExposure: vi.fn() });
+    const onRole = vi.fn();
+    await render(<SurfaceFrame {...props(client, { role: "viewer", onRole })} />);
+    expect(wrapper().getAttribute("data-role")).toBe("viewer");
+    expect(onRole).toHaveBeenCalledWith("viewer");
+    expect(client.getExposure).not.toHaveBeenCalled();
+  });
+
+  it("reads a member's role through getExposure", async () => {
+    const client = Object.assign(fakeClient(), {
+      getExposure: vi.fn(async () => ({ exposure_id: "exp_1", role: "participant", owner: "alice" })),
+    });
+    const onRole = vi.fn();
+    await render(<SurfaceFrame {...props(client as unknown as SurfaceFrameClient, { onRole })} />);
+    expect(client.getExposure).toHaveBeenCalledWith("exp_1", expect.anything());
+    expect(wrapper().getAttribute("data-role")).toBe("participant");
+    expect(onRole).toHaveBeenCalledWith("participant");
+  });
+
+  it("reads a page with no role but its run and workspace as its owner's", async () => {
+    const client = Object.assign(fakeClient(), {
+      getExposure: vi.fn(async () => ({ exposure_id: "exp_1", state: "live", run_id: "r1", workspace: "plan" })),
+    });
+    await render(<SurfaceFrame {...props(client as unknown as SurfaceFrameClient)} />);
+    expect(wrapper().getAttribute("data-role")).toBe("owner");
+  });
+
+  it("names no role when the answer has none and no run or workspace (an older server's, to a member)", async () => {
+    const client = Object.assign(fakeClient(), {
+      getExposure: vi.fn(async () => ({ exposure_id: "exp_1", state: "live", run_id: "", workspace: "" })),
+    });
+    const onRole = vi.fn();
+    await render(<SurfaceFrame {...props(client as unknown as SurfaceFrameClient, { onRole })} />);
+    expect(client.getExposure).toHaveBeenCalled();
+    expect(wrapper().hasAttribute("data-role")).toBe(false);
+    expect(onRole).not.toHaveBeenCalled();
+  });
+
+  it("names no role when it cannot read one, and still shows the page", async () => {
+    const failing = Object.assign(fakeClient(), {
+      getExposure: vi.fn(async () => {
+        throw Object.assign(new Error("not_found"), { status: 404 });
+      }),
+    });
+    const onRole = vi.fn();
+    await render(<SurfaceFrame {...props(failing as unknown as SurfaceFrameClient, { onRole })} />);
+    expect(wrapper().hasAttribute("data-role")).toBe(false);
+    expect(onRole).not.toHaveBeenCalled();
+    expect(iframe()).toBeTruthy();
+
+    const plain = fakeClient();
+    act(() => root!.unmount());
+    root = undefined;
+    await render(<SurfaceFrame {...props(plain)} />);
+    expect(wrapper().hasAttribute("data-role")).toBe(false);
+  });
+});

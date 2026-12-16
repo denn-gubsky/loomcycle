@@ -54,7 +54,7 @@ func TestPage_HostChannelTakesOnlyItsParentsContext(t *testing.T) {
 		// A host-only state post carries no local (the core keeps the
 		// stored one); a new tree prunes stale bind keys; a context
 		// rebuilds the tree only for a $host key its text names.
-		"if (localBound) body.local = local", "pruneLocal(tree)", "changed.some((k) => named.has(k))",
+		"if (localBound && !viewer) body.local = local", "pruneLocal(tree)", "changed.some((k) => named.has(k))",
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("shell.js lacks %s", want)

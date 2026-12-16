@@ -183,6 +183,8 @@ body.fl-waiting .fl-thinking { display: flex; }
 .fl-away { position: sticky; top: 0; z-index: 2147483647; background: var(--fl-card); color: var(--fl-fg);
   border-bottom: 1px solid var(--fl-border); padding: 8px 16px; text-align: center; }
 .fl-away[hidden] { display: none; }
+/* RFC IH §8: a viewer's controls, drawn off (shell.js viewerMark). */
+[data-fl-viewer-off] { opacity: .55; }
 
 /* Motion (shell.js transition). morph: a node that keeps its id is a
    group that moves and resizes; a node only the new tree has enters, one

@@ -23,6 +23,11 @@
   // it or claim a live agent.
   const awayEl = document.getElementById("fluid-away");
   let away = false;
+  // A viewer of a shared surface (RFC IH §6.1, §8): the snapshot says so,
+  // and the page draws its controls off and posts no gesture. The core
+  // refuses a viewer's gesture whatever the page does (403 viewer); this
+  // only spares the person a tap that cannot work.
+  let viewer = false;
   const els = new Map(); // node id -> element
   // A snapshot (RFC IE §4.2, §4.3): the core's snapshot bundle carries the
   // surface as data in the page, which draws it once, still, and reports
@@ -74,6 +79,8 @@
     rev = snap.rev;
     away = !!snap.away && !snap.closed;
     if (awayEl) awayEl.hidden = !away;
+    viewer = snap.role === "viewer";
+    document.body.classList.toggle("fl-viewer", viewer);
     if (away) setWaiting(false);
     for (const [k, v] of Object.entries(snap.local || {})) if (!(k in local)) local[k] = v;
     if (changed) setWaiting(false);
@@ -140,6 +147,8 @@
   let reportedRev = -1;
   const reportedAt = [];
   function reportError(err) {
+    // A viewer raises no render error: the core refuses it (403 viewer).
+    if (viewer) return;
     const now = Date.now();
     while (reportedAt.length && now - reportedAt[0] > 60000) reportedAt.shift();
     if (rev === reportedRev || reportedAt.length >= 5) return;
@@ -441,7 +450,38 @@
     typeOf(node).update(el, bound(withHost(node)), keep);
     if (!componentType(node.type)) nodeDesign(el, node);
     claimMark(el, node);
+    viewerMark(el, node);
     return el;
+  }
+
+  // viewerMark draws a viewer's controls off: the node types that post a
+  // gesture or bound input. Tabs, sections, sorting, dialogs and the map
+  // stay the person's own (RFC IH §6.5), so they are left as they are. A
+  // form's own submit button goes off, not the form, so tabs and sections
+  // inside it stay the viewer's to open. Run after claimMark, which sets
+  // inert from the claim alone.
+  const VIEWER_OFF = new Set(["choice", "button", "choices", "text_input", "number_input",
+    "date_input", "slider", "toggle", "rating"]);
+  function viewerMark(el, node) {
+    if (node.type === "form") {
+      // The form draws a new submit button on every update.
+      const submit = el.querySelector(":scope > .fl-form-submit");
+      if (submit && viewer) {
+        submit.dataset.flViewerOff = "";
+        submit.setAttribute("aria-disabled", "true");
+        submit.inert = true;
+      }
+      return;
+    }
+    const off = viewer && VIEWER_OFF.has(node.type);
+    if (off) {
+      el.dataset.flViewerOff = "";
+      el.setAttribute("aria-disabled", "true");
+      el.inert = true;
+    } else if ("flViewerOff" in el.dataset) {
+      delete el.dataset.flViewerOff;
+      el.removeAttribute("aria-disabled");
+    }
   }
 
   // claimMark shows a node someone claimed (RFC IH §6.7): the runtime wrote
@@ -1681,6 +1721,8 @@
     const sent = storedDesign;
     design = Object.assign({}, design, { theme: t, set_by: "person" });
     applyDesign();
+    // A viewer's pick stays on their page: they post no event (RFC IH §8).
+    if (viewer) return;
     let applied = false;
     try {
       const res = await post("./_fluid/event", { node: node.id, name: "theme", value: t, seen_rev: rev });
@@ -3160,7 +3202,7 @@
     }
     if (!c.verified) return; // nothing is taken from a frame before it answers
     if (m.type === "size" && Number.isFinite(m.height)) c.frame.style.height = Math.min(Math.max(m.height, 16), 2000) + "px";
-    else if (m.type === "emit" && typeof m.name === "string" && takeEmit()) {
+    else if (m.type === "emit" && typeof m.name === "string" && !viewer && takeEmit()) {
       // The node is the frame's own, whatever the message says.
       const body = { node: id, name: m.name };
       if (m.value !== null && m.value !== undefined) body.value = m.value;
@@ -3200,7 +3242,8 @@
     clearTimeout(stateTimer);
     stateTimer = setTimeout(() => {
       const body = {};
-      if (localBound) body.local = local;
+      // A viewer posts their host context alone (RFC IH §6.3).
+      if (localBound && !viewer) body.local = local;
       const h = hostForState();
       if (h) body.host = h;
       if (!body.local && !body.host) return;
@@ -3215,6 +3258,12 @@
   // tz, when given, is the page's zone beside a date's value (RFC HM
   // Amendment 5): display context the core passes on, never the value.
   async function send(node, h, value, tz) {
+    if (viewer) {
+      // A tab switched or a dialog closed is the viewer's own page's: it
+      // happened, so say nothing. Any other gesture did not.
+      if (node.type !== "tabs" && node.type !== "dialog") toast("You can view this page, not act on it.");
+      return;
+    }
     const sentRev = rev;
     // A prepared reaction is the next screen already: no waiting line.
     const ahead = Array.isArray(h.then) && react(h.then);

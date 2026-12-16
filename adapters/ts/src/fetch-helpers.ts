@@ -237,15 +237,24 @@ export async function deleteRequest(
 }
 
 /** deleteJSON is deleteRequest for the DELETE endpoints that DO return a
- *  body (e.g. a revoke that echoes {def_id, retired_at}). 204 → null. */
+ *  body (e.g. a revoke that echoes {def_id, retired_at}). 204 → null.
+ *  `opts.body`, when given, is sent JSON-encoded (a route that names what to
+ *  remove in its body, as the exposure-members one does). */
 export async function deleteJSON<T>(
   ctx: _FetchContext,
   path: string,
-  opts?: { signal?: AbortSignal },
+  opts?: { signal?: AbortSignal; body?: unknown },
 ): Promise<T> {
+  const headers = authHeaders(ctx);
+  let bodyStr: string | undefined;
+  if (opts?.body !== undefined) {
+    headers["Content-Type"] = "application/json";
+    bodyStr = JSON.stringify(opts.body);
+  }
   const resp = await ctx.fetchImpl(ctx.baseUrl + path, {
     method: "DELETE",
-    headers: authHeaders(ctx),
+    headers,
+    body: bodyStr,
     signal: opts?.signal,
   });
   if (!resp.ok) {

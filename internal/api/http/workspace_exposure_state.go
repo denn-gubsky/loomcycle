@@ -47,7 +47,8 @@ type exposureState struct {
 	ClosedAt       *time.Time `json:"closed_at,omitempty"`
 	// Role, Owner and Agent are a shared surface's, in the listing of the
 	// surfaces shared with the caller (RFC IH §6.3): the caller's role,
-	// the owner's subject and the opening agent's name. Absent elsewhere.
+	// the owner's subject and the opening agent's name. A member's read of
+	// one page carries Role and Owner too. Absent for the owner.
 	Role  string `json:"role,omitempty"`
 	Owner string `json:"owner,omitempty"`
 	Agent string `json:"agent,omitempty"`
@@ -63,8 +64,11 @@ func (h *exposureHandler) stateOf(e store.WorkspaceExposure) exposureState {
 		Workspace: e.WorkspaceName, RunID: e.RunID, LeaseExpiresAt: e.LeaseExpiresAt}
 	if e.IsMember() {
 		// The owner's run and workspace are the owner's (RFC IH §7): a
-		// member reads the page, not what it runs in.
+		// member reads the page, not what it runs in. Their role and the
+		// owner are theirs to read, as the shared listing gives them, so a
+		// host can label one page it holds by id (RFC IH §6.12, P5).
 		out.Workspace, out.RunID = "", ""
+		out.Role, out.Owner = e.MemberRole, e.UserID
 	}
 	if !e.Live() {
 		out.State, out.ClosedReason, out.ClosedAt = exposureStateClosed, e.ClosedReason, e.ClosedAt

@@ -187,6 +187,13 @@ func openInputsPage(t *testing.T, treeJS string) *inputsPage {
 			p.events <- seenRevStripped(b)
 			w.WriteHeader(http.StatusAccepted)
 			return
+		case "/_fluid/error":
+			// A render error, told apart from an event (expect reads JSON;
+			// none reports anything that comes).
+			b, _ := io.ReadAll(io.LimitReader(r.Body, 1<<16))
+			p.events <- "error: " + string(b)
+			w.WriteHeader(http.StatusAccepted)
+			return
 		case "/_fluid/state":
 			var st struct {
 				Local map[string]any `json:"local"`
