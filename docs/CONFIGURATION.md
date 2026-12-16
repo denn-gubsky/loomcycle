@@ -1286,7 +1286,19 @@ document_sources:
 
 - `mcp_server` is required; `base_url`, `api_key_env`, `api_version`, `allow_default_branch`, `tenancy_strategy` and `trust` are refused. The server carries its own credential (an `$oauth:` or `$cred:` header), resolved at each sync for the binding's subject.
 - The server must be mounted for the binding's tenant (static `mcp_servers`, or the tenant's own) and its tools filter must show `read_document`, `document_history` and `edit_document`; a sync calls no other tool. The binding's subject needs `invoke` on `mcp:<server>/<tool>` where access-control rules are in force.
-- `kind: google_docs` is still refused at config load.
+
+**`document_sources.<name>.kind: google_docs` — a Google Doc as a sync source (RFC IC P5).** A document bound to it syncs with one Google Doc, by section, through a mounted Google Docs MCP server (see [DOCUMENTS.md](DOCUMENTS.md#sync-with-a-google-doc)):
+
+```yaml
+document_sources:
+  gdocs:
+    kind: google_docs
+    config:
+      mcp_server: gdocs        # the mcp_servers entry (or a tenant's MCPServerDef) to sync through
+```
+
+- `mcp_server` is required; `base_url`, `api_key_env`, `api_version`, `allow_default_branch`, `tenancy_strategy` and `trust` are refused, as for a skybits source. The server carries its own credential, resolved at each sync for the binding's subject.
+- The server's tools filter must show `read_doc` and `update_doc`; a sync calls no other tool and needs no Drive tool. The binding's subject needs `invoke` on `mcp:<server>/<tool>` where access-control rules are in force.
 
 **Unset scope gates.** `memory_scopes` and `evaluation_scopes` used to deny everything when empty. They now resolve, at run time, to what the caller already owns: `memory_scopes` to `user` (plus `tenant` for a non-isolated tenant member) and `evaluation_scopes` to `[submit_self]`. Two yaml-only gates follow the same rule: unset `sql_scopes` resolves to `[user]` and unset `history_scope` to `[user]`. The three `user` defaults need a `user_id` on the run; a run without one gets nothing. `agent_def_scopes` and `volume_def_scopes` are unchanged: empty still denies.
 
