@@ -755,6 +755,8 @@ func validRestoredWorkspace(body json.RawMessage) error {
 		return fmt.Errorf("unknown kind %q", e.Kind)
 	case e.Engine != "" && e.Engine != workspace.EngineHost && e.Engine != workspace.EngineContainer:
 		return fmt.Errorf("unknown engine %q", e.Engine)
+	case e.Surface != nil && e.Lifetime != store.WorkspaceLifetimeDurable:
+		return errors.New("a parked surface travels only with a durable workspace")
 	}
-	return nil
+	return snapshot.CheckWorkspaceSurfaceEntry(e.Surface)
 }

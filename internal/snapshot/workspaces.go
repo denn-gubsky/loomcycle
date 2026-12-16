@@ -71,6 +71,10 @@ type WorkspaceEntry struct {
 	// none) restores as none.
 	Channels  map[string]WorkspaceChannelEntry `json:"channels,omitempty"`
 	CreatedAt time.Time                        `json:"created_at"`
+	// Surface is the parked persistent surface a durable workspace keeps
+	// (RFC IH D31), restored parked with it. Absent (every snapshot
+	// before, and a workspace that keeps none) restores none.
+	Surface *WorkspaceSurfaceEntry `json:"surface,omitempty"`
 }
 
 // WorkspaceChannelEntry is one declared channel as it travels: names and
@@ -169,12 +173,16 @@ func captureWorkspaces(ctx context.Context, s store.Store, out *WorkspacesSectio
 		if r.State != store.WorkspaceReady && r.State != store.WorkspaceLost {
 			continue
 		}
+		surface, err := captureParkedSurface(ctx, s, r)
+		if err != nil {
+			return fmt.Errorf("snapshot workspaces: the parked surface of %s: %w", r.ID, err)
+		}
 		out.Entries = append(out.Entries, WorkspaceEntry{
 			ID: r.ID, TenantID: r.TenantID, UserID: r.UserID, Name: r.Name, WorkerID: r.WorkerID,
 			Kind: r.Kind, Lifetime: r.Lifetime, Engine: r.Engine, OwnerKind: r.OwnerKind,
 			OwnerRunID: r.OwnerRunID, OwnerAgentID: r.OwnerAgentID, RootRunID: r.RootRunID,
 			State: string(r.State), Root: r.Root, Egress: r.Egress, Shares: sharesOut(r.Shares), Git: gitOut(r.Git),
-			Toolchains: r.Toolchains, Channels: channelsOut(r.Channels), CreatedAt: r.CreatedAt.UTC(),
+			Toolchains: r.Toolchains, Channels: channelsOut(r.Channels), CreatedAt: r.CreatedAt.UTC(), Surface: surface,
 		})
 	}
 	return nil
@@ -205,7 +213,8 @@ func restoreWorkspaces(ctx context.Context, s store.Store, sec *WorkspacesSectio
 			}
 			continue
 		}
-		if _, err := s.WorkspaceCreate(ctx, row); err != nil {
+		created, err := s.WorkspaceCreate(ctx, row)
+		if err != nil {
 			result.WorkspacesSkipped++
 			var conflict *store.ErrConflict
 			if errors.As(err, &conflict) {
@@ -216,6 +225,9 @@ func restoreWorkspaces(ctx context.Context, s store.Store, sec *WorkspacesSectio
 			continue
 		}
 		result.WorkspacesRestored++
+		if created.Lifetime == store.WorkspaceLifetimeDurable {
+			restoreParkedSurface(ctx, s, created, e.Surface, where, result)
+		}
 	}
 	if result.WorkspacesRestored > 0 {
 		result.Warnings = append(result.Warnings, fmt.Sprintf(
