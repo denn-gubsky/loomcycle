@@ -125,6 +125,18 @@ func (d *Document) pullGitImage(ctx context.Context, key sqlmem.ScopeKey, mscope
 	return "", nil
 }
 
+// keptImages is the images setting a set_remote stores: the one passed, else,
+// when the same file (or directory) is bound again, the one the binding holds.
+// The setting is kept on the binding, so a re-bind that changes only the
+// direction, the rule or auto leaves it, and a folder's documents with it.
+func keptImages(in docInput, images string, old syncBinding, bound bool) string {
+	if in.Images != "" || !bound || old.Kind != config.DocumentSourceKindGit ||
+		old.Source != in.Source || old.RemoteRef != in.RemoteRef {
+		return images
+	}
+	return old.Images
+}
+
 // imagesSwitched reports a binding made again to the same file with only its
 // images setting changed, after a sync. The base still holds what both sides
 // agreed on, and now differs from this side's render only in its image parts,

@@ -448,3 +448,45 @@ func TestDocumentSyncGitImages_ResolveTakeRemotePullsTheImage(t *testing.T) {
 		t.Errorf("the push left the image %q", got)
 	}
 }
+
+// images is kept on the binding: binding the same file again without it (to
+// change the direction, the rule or auto) keeps the stored value, for a
+// document and for a folder, whose documents then stay as they were. Only an
+// explicit images:inline switches back.
+func TestDocumentSyncGitImages_RebindWithoutImagesKeepsTheSetting(t *testing.T) {
+	e := newGitSyncEnv(t)
+	docID, _ := e.imageDoc(t, "Guide", "/kb/guide")
+	e.do(t, e.ctx, fmt.Sprintf(`{"op":"set_remote","scope":"user","id":%q,"source":"repo","remote_ref":"docs:docs/pic.md","direction":"push","images":"omit"}`, docID))
+	e.do(t, e.ctx, fmt.Sprintf(`{"op":"set_remote","scope":"user","id":%q,"source":"repo","remote_ref":"docs:docs/pic.md","direction":"both","conflict_rule":"hold"}`, docID))
+	if b := e.binding(t, docID); b["images"] != syncImagesOmit || b["direction"] != "both" {
+		t.Errorf("binding after a re-bind without images = %v, want omit kept", b)
+	}
+	e.do(t, e.ctx, fmt.Sprintf(`{"op":"set_remote","scope":"user","id":%q,"source":"repo","remote_ref":"docs:docs/other.md","direction":"push"}`, docID))
+	if b := e.binding(t, docID); b["images"] != syncImagesInline {
+		t.Errorf("binding to another file without images = %v, want inline", b)
+	}
+	e.do(t, e.ctx, fmt.Sprintf(`{"op":"set_remote","scope":"user","id":%q,"source":"repo","remote_ref":"docs:docs/other.md","direction":"push","images":"omit"}`, docID))
+	e.do(t, e.ctx, fmt.Sprintf(`{"op":"set_remote","scope":"user","id":%q,"source":"repo","remote_ref":"docs:docs/other.md","direction":"push","images":"inline"}`, docID))
+	if b := e.binding(t, docID); b["images"] != syncImagesInline {
+		t.Errorf("binding after images:inline = %v, want inline", b)
+	}
+
+	aID, imgID := e.imageDoc(t, "A", "/kb/handbook/a")
+	e.do(t, e.ctx, `{"op":"set_remote","scope":"user","under_path":"/kb/handbook","source":"repo","remote_ref":"docs:handbook","direction":"push","images":"omit"}`)
+	e.do(t, e.ctx, `{"op":"sync","scope":"user","under_path":"/kb/handbook"}`)
+	e.do(t, e.ctx, `{"op":"set_remote","scope":"user","under_path":"/kb/handbook","source":"repo","remote_ref":"docs:handbook","direction":"both","auto":true}`)
+	if f := e.do(t, e.ctx, `{"op":"get_binding","scope":"user","under_path":"/kb/handbook"}`); f["images"] != syncImagesOmit {
+		t.Errorf("folder after a re-bind without images = %v, want omit kept", f)
+	}
+	commits := e.commits(t, "docs")
+	e.do(t, e.ctx, `{"op":"sync","scope":"user","under_path":"/kb/handbook"}`)
+	if n := e.commits(t, "docs"); n != commits {
+		t.Errorf("the folder's sync after the re-bind made %d commits", n-commits)
+	}
+	if b := e.binding(t, aID); b["images"] != syncImagesOmit {
+		t.Errorf("a's binding after the folder re-bind = %v, want omit", b)
+	}
+	if file := remoteFile(t, e.f, "docs", "handbook/a.md"); !strings.Contains(file, "](loom-image:"+imgID+")") || strings.Contains(file, "data:") {
+		t.Errorf("a.md after the folder re-bind is %q", file)
+	}
+}

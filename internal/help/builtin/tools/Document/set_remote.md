@@ -79,13 +79,18 @@ replaced by a link to the image's chunk:
 - A pull keeps the stored image. An untouched link counts as unchanged, and a
   deleted one is a part removed in the file, which deletes nothing here. A
   caption edited in the link sets the caption. A link replaced in the file by
-  a real image (a data URI) is pulled as the chunk's new image.
+  a real image (a data URI) is pulled as the chunk's new image, unless the
+  image here was redrawn since the last sync: then the part changed on both
+  sides, `conflict_rule` decides and a conflict is recorded (the file's image
+  never silently replaces the redraw).
 - A folder's documents follow the folder's `images`, whatever their own
   bindings say; a change to the folder reaches them at its next sync.
 - Changing `images` on an existing binding (binding again to the same file)
   changes only what loomcycle writes: the binding reads `local_ahead`, and the
   next push rewrites the file once, with no conflict and nothing pulled.
-  Binding again without `images` sets it back to `inline`.
+  Binding the same file again without `images` (to change the direction, the
+  rule or `auto`) keeps the stored value; pass `images: "inline"` to switch
+  back. Binding another file without it starts at `inline`.
 
 `export_md` is not affected: it always writes the bytes.
 

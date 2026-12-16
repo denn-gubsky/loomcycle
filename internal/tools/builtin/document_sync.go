@@ -159,6 +159,7 @@ func (d *Document) setRemote(ctx context.Context, key sqlmem.ScopeKey, mscope st
 	if kind == "" {
 		kind = config.DocumentSourceKindLoomcycle
 	}
+	images = keptImages(in, images, old, bound)
 	now := time.Now().UnixNano()
 	b := syncBinding{DocumentID: docID, Source: in.Source, RemoteRef: in.RemoteRef, Kind: kind, Direction: direction,
 		ConflictRule: rule, Auto: in.Auto != nil && *in.Auto, Images: images, State: syncStateNeverSynced, CreatedAt: now, UpdatedAt: now}

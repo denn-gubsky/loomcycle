@@ -185,6 +185,7 @@ func (d *Document) setRemoteFolder(ctx context.Context, key sqlmem.ScopeKey, fol
 			return *r, nil
 		}
 	}
+	images = keptImages(in, images, old.syncBinding, bound)
 	now := time.Now().UnixNano()
 	f := syncFolder{Path: folder, syncBinding: syncBinding{Source: in.Source, RemoteRef: in.RemoteRef, Kind: config.DocumentSourceKindGit,
 		Direction: direction, ConflictRule: rule, Auto: in.Auto != nil && *in.Auto, Images: images, State: syncStateNeverSynced, CreatedAt: now, UpdatedAt: now}}
