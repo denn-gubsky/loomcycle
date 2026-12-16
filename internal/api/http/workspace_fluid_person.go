@@ -306,8 +306,8 @@ func (c *fluidCommit) sameView(cur string) bool {
 // check holds the gesture to stored tree t: the node and its event still
 // ones the person sees (else the same 409 stale as a node the tree lacks),
 // with the entry's guards as stored now (the agent may have changed them),
-// unchanged since what the page drew when exclusive, free (or the
-// person's own) when a claim.
+// unchanged since what the page drew when exclusive, unclaimed (by anyone,
+// the person included) when a claim.
 func (c *fluidCommit) check(t fluid.Tree) (workspacelink.Answer, bool) {
 	view := fluid.VisibleTree(t, c.viewer)
 	if _, err := fluid.EventChannel(view, c.msg.Node, c.msg.Name); err != nil {
