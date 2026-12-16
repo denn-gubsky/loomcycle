@@ -356,3 +356,29 @@ func normAllowed(t *testing.T, e *Engine) []string {
 	}
 	return *out
 }
+
+// Key material is never lent (lend_to is refused on keys), and a recorded
+// lent name used as key material is refused rather than taken from the
+// tenant's credential of that name. The child's own still resolves.
+func TestLend_KeyMaterialForARecordedLentNameIsRefusedNotTakenFromTheTenant(t *testing.T) {
+	e, _ := lendEngine(t)
+	all := Scopes{Agent: true, User: true, Tenant: true}
+	res, found, err := e.ResolveKeyMaterial(childCtx("forge"), "t", lendChild, "", "forge", all)
+	if !errors.Is(err, ErrLendUnavailable) || res.Value != "" {
+		t.Errorf("ResolveKeyMaterial = %q found=%v err=%v, want ErrLendUnavailable", res.Value, found, err)
+	}
+	if !HeldButUnusable(err) {
+		t.Errorf("HeldButUnusable(%v) = false", err)
+	}
+	// A run lent nothing resolves the tenant's as before.
+	if res, _, err := e.ResolveKeyMaterial(childCtx(), "t", lendChild, "", "forge", all); err != nil || res.Value != "tenant-token" {
+		t.Errorf("unlent ResolveKeyMaterial = %q err=%v, want the tenant's", res.Value, err)
+	}
+	// The child's own credential of the name still wins.
+	if _, err := e.PutInline(context.Background(), Identity{TenantID: "t", Scope: "agent", ScopeID: lendChild, Name: "forge"}, "child-token", nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.ResolveKeyMaterial(childCtx("forge"), "t", lendChild, "", "forge", Scopes{Agent: true}); err != nil {
+		t.Errorf("the child's own key material: %v", err)
+	}
+}

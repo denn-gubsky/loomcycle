@@ -617,6 +617,20 @@ func (e *Engine) findOne(ctx context.Context, tenantID, agentName, userID, name 
 		}
 		hits = append(hits, r)
 	}
+	// A name the run's parent lent it (RFC IK) is never taken from another
+	// scope as key material: a key is never lent (lend_to is refused on one),
+	// and the tenant's of that name would act under another identity. Only
+	// the run's own agent-scope row of the name still resolves.
+	if lend := lendFor(ctx, agentName, userID, name); lend != nil {
+		own := false
+		for _, h := range hits {
+			own = own || (h.Scope == "agent" && h.ScopeID == agentName)
+		}
+		if !own {
+			return credentialdef.Row{TenantID: tenantID, Scope: "agent", ScopeID: lend.Parent, Name: name}, true, sawOther,
+				fmt.Errorf("%w (%q from agent %q: a lent credential is never used as key material)", ErrLendUnavailable, name, lend.Parent)
+		}
+	}
 	switch len(hits) {
 	case 0:
 		return credentialdef.Row{}, false, sawOther, nil
