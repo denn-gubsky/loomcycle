@@ -128,6 +128,18 @@ func testCredentialDefSetLendToTouchesOnlyLendTo(t *testing.T, s store.Store) {
 	if got, _ = s.CredentialDefGet(ctx, "t", "agent", "x/orchestrator", "forge"); got.LendTo != nil {
 		t.Errorf("lend_to after clearing = %v, want none", got.LendTo)
 	}
+
+	// A row the agent wrote itself (no placer) takes it only with no placer
+	// named: a placer's name does not match it.
+	if _, err := s.CredentialDefPut(ctx, mkCredentialDef("t", "agent", "x/orchestrator", "own", "sealed-own")); err != nil {
+		t.Fatalf("put own: %v", err)
+	}
+	if ok, err := s.CredentialDefSetLendTo(ctx, "t", "agent", "x/orchestrator", "own", []string{"x/reviewer"}, "ops"); err != nil || ok {
+		t.Errorf("a placer on the agent's own row: ok=%v err=%v, want refused", ok, err)
+	}
+	if ok, err := s.CredentialDefSetLendTo(ctx, "t", "agent", "x/orchestrator", "own", []string{"x/reviewer"}, ""); err != nil || !ok {
+		t.Errorf("the owner on its own row: ok=%v err=%v", ok, err)
+	}
 }
 
 // credentialLendTests are the RFC IK cases, appended to Run's table.
