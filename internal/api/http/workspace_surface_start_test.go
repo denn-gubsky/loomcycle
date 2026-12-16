@@ -4,14 +4,22 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/aclres"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
+	"github.com/denn-gubsky/loomcycle/internal/concurrency"
+	"github.com/denn-gubsky/loomcycle/internal/config"
+	"github.com/denn-gubsky/loomcycle/internal/fluid"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
 // RFC IH P4b at the route: a member's event on a parked surface with
@@ -53,10 +61,25 @@ func (r *fakeSurfaceRunner) called() []startCall {
 	return append([]startCall(nil), r.calls...)
 }
 
-// newStartFixture is newParkedFixture with on_event start, its record
-// holding alice's identity as whom started runs run as, and the runner a
-// fake whose registered run is a running row of alice's.
-func newStartFixture(t *testing.T) (*sharedFixture, *fakeSurfaceRunner) {
+// plannerDef is the surface's agent as its run needs it: every grant to
+// reopen the durable workspace and adopt the surface.
+func plannerDef() config.AgentDef {
+	return config.AgentDef{Model: "stub-model", SystemPrompt: "plan", Tools: []string{"Workspace", "Surface"},
+		Workspace: &config.AgentWorkspace{Open: true, Durable: true, Link: true, Expose: true, Surface: true, SurfacePersist: true}}
+}
+
+// startHarness is the parked fixture served by a real server (New), so the
+// start reads the owner's standing and the agent's definition, and RunOnce
+// is the real one unless a test sets a fake runner.
+type startHarness struct {
+	*sharedFixture
+	cfg  *config.Config
+	prov *numberedProvider
+}
+
+// newStartHarness is newParkedFixture with on_event start, its record
+// holding starter as whom started runs run as, served by a real server.
+func newStartHarness(t *testing.T, starter store.WorkspaceSurfaceStarter) *startHarness {
 	t.Helper()
 	f := newParkedFixture(t)
 	ctx := context.Background()
@@ -66,23 +89,55 @@ func newStartFixture(t *testing.T) (*sharedFixture, *fakeSurfaceRunner) {
 	}
 	rec, _ := store.ParsePersist(e.Persist)
 	rec.OnEvent = store.SurfaceOnEventStart
-	rec.Starter = &store.WorkspaceSurfaceStarter{Isolated: true, ACLTenantID: "acme", ACLSubject: "alice", ACLClass: "member"}
+	rec.Starter = &starter
 	b, _ := json.Marshal(rec)
 	next := string(b)
 	if ok, err := f.st.WorkspaceExposureSetPersist(ctx, "acme", parkedID, e.Persist, &next, 0); err != nil || !ok {
 		t.Fatal(ok, err)
 	}
-	sess, err := f.st.CreateSession(ctx, "acme", "planner", "alice")
+	cfg := makeBaseConfig()
+	cfg.Agents = map[string]config.AgentDef{"planner": plannerDef()}
+	prov := &numberedProvider{answer: "done"}
+	srv := New(cfg, &stubResolver{p: prov}, []tools.Tool{}, concurrency.New(4, 4, 100*time.Millisecond), f.st)
+	srv.SetFluidIntake(f.srv.fluidLink, f.st, fluid.Limits{})
+	srv.exposures = f.srv.exposures
+	f.srv = srv
+	f.fluid = srv.fluidSurface
+	f.rebuild()
+	return &startHarness{sharedFixture: f, cfg: cfg, prov: prov}
+}
+
+// aliceStarter is the starter alice's own run records.
+var aliceStarter = store.WorkspaceSurfaceStarter{Isolated: true, ACLTenantID: "acme", ACLSubject: "alice", ACLClass: "member"}
+
+// newStartFixture is newStartHarness with alice's own starter and a fake
+// runner whose registered run is a running row of alice's.
+func newStartFixture(t *testing.T) (*startHarness, *fakeSurfaceRunner) {
+	t.Helper()
+	h := newStartHarness(t, aliceStarter)
+	ctx := context.Background()
+	sess, err := h.st.CreateSession(ctx, "acme", "planner", "alice")
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, err := f.st.CreateRun(ctx, sess.ID, store.RunIdentity{AgentID: "a_started", UserID: "alice", TenantID: "acme"})
+	run, err := h.st.CreateRun(ctx, sess.ID, store.RunIdentity{AgentID: "a_started", UserID: "alice", TenantID: "acme"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	fr := &fakeSurfaceRunner{runID: run.ID}
-	f.srv.surfaceRunner = fr.run
-	return f, fr
+	h.srv.surfaceRunner = fr.run
+	return h, fr
+}
+
+// claimReleased reports the parked surface's record holds no start.
+func (h *startHarness) claimReleased(t *testing.T) bool {
+	t.Helper()
+	e, err := h.st.WorkspaceExposureGet(context.Background(), "acme", parkedID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, _ := store.ParsePersist(e.Persist)
+	return rec.Starting == nil
 }
 
 const startEvent = `{"node":"yes","name":"choose","value":true}`
@@ -123,8 +178,8 @@ func TestSurfaceStart_RunsAsOwnerChargedToOwner(t *testing.T) {
 	if c.in.ACLOwner == nil || c.in.ACLOwner.Subject != "alice" || c.in.ACLOwner.TenantID != "acme" {
 		t.Errorf("acl owner = %+v; want alice's", c.in.ACLOwner)
 	}
-	if c.transport == "" {
-		t.Error("the run's context names no transport")
+	if c.transport != authz.TransportSurface {
+		t.Errorf("the run's transport = %q; want the runtime's own %q", c.transport, authz.TransportSurface)
 	}
 	if n := len(f.parkedMessages(t, "events")); n != 1 {
 		t.Errorf("events queued = %d; want the tap kept for the run", n)
@@ -264,5 +319,148 @@ func TestSurfaceStart_AnswerIsBounded(t *testing.T) {
 	w := f.postAs(bob, parkedBase+fluidEventPath, "application/json", startEvent)
 	if answerStart(t, w.Body.String()) != surfaceStartStarting {
 		t.Fatalf("a run that never registered: %s; want start starting", w.Body)
+	}
+}
+
+// The run's transport is the runtime's own, whatever the member's event
+// arrived on: a member never chooses how the owner's rules read it.
+func TestSurfaceStart_MemberCannotChooseTheTransport(t *testing.T) {
+	f, fr := newStartFixture(t)
+	r := httptest.NewRequest(http.MethodPost, parkedBase+fluidEventPath, strings.NewReader(startEvent))
+	r.Host = "board.example"
+	r.Header.Set("Authorization", "Bearer lc_test")
+	r.Header.Set("Content-Type", "application/json")
+	r = r.WithContext(authz.WithTransport(auth.WithPrincipal(r.Context(), *bob), "webui"))
+	w := httptest.NewRecorder()
+	f.mux.ServeHTTP(w, r)
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("tap: %d %s", w.Code, w.Body)
+	}
+	calls := fr.called()
+	if len(calls) != 1 || calls[0].transport != authz.TransportSurface {
+		t.Fatalf("calls = %+v; want one run on transport %q", calls, authz.TransportSurface)
+	}
+	if !authz.IsTransportStamped(authz.TransportSurface) || !slices.Contains(authz.Transports, authz.TransportSurface) {
+		t.Fatal("surface is not a transport a rule may name")
+	}
+}
+
+// A recorded token that no longer authenticates (retired) starts nothing,
+// before any admission: the claim is let go and the event stays queued.
+func TestSurfaceStart_RetiredOwnerTokenRefuses(t *testing.T) {
+	starter := aliceStarter
+	starter.ACLTokenDefID = "tok_alice"
+	h := newStartHarness(t, starter)
+	ctx := context.Background()
+	if _, err := h.st.OperatorTokenDefCreate(ctx, store.OperatorTokenDefRow{DefID: "tok_alice", Name: "u-alice", TenantID: "acme", Subject: "alice",
+		TokenHash: "hash-alice", AllowedScopes: []string{auth.ScopeRunsCreate, auth.ScopeRunsRead}}); err != nil {
+		t.Fatal(err)
+	}
+	fr := &fakeSurfaceRunner{runID: "run_x"}
+	h.srv.surfaceRunner = fr.run
+	if err := h.st.OperatorTokenDefSetRetiredAt(ctx, "tok_alice", time.Now().Add(-48*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	w := h.postAs(bob, parkedBase+fluidEventPath, "application/json", startEvent)
+	if w.Code != http.StatusAccepted || answerStart(t, w.Body.String()) != surfaceStartUnavailable {
+		t.Fatalf("a tap with the owner's token retired: %d %s", w.Code, w.Body)
+	}
+	if n := len(fr.called()); n != 0 {
+		t.Fatalf("%d runs started on a retired token", n)
+	}
+	if !h.claimReleased(t) {
+		t.Fatal("the refused start kept its claim")
+	}
+	if n := len(h.parkedMessages(t, "events")); n != 1 {
+		t.Fatalf("events queued = %d; want the tap kept", n)
+	}
+}
+
+// A live token's current standing is taken: an isolated token makes the
+// run isolated even when the record says otherwise.
+func TestSurfaceStart_LiveTokenStandingNeverWidens(t *testing.T) {
+	starter := aliceStarter
+	starter.Isolated = false
+	starter.ACLTokenDefID = "tok_alice"
+	h := newStartHarness(t, starter)
+	ctx := context.Background()
+	if _, err := h.st.OperatorTokenDefCreate(ctx, store.OperatorTokenDefRow{DefID: "tok_alice", Name: "u-alice", TenantID: "acme", Subject: "alice",
+		TokenHash: "hash-alice", AllowedScopes: []string{auth.ScopeRunsCreate, auth.ScopeUser}}); err != nil {
+		t.Fatal(err)
+	}
+	fr := &fakeSurfaceRunner{runID: "run_x"}
+	h.srv.surfaceRunner = fr.run
+	h.postAs(bob, parkedBase+fluidEventPath, "application/json", startEvent)
+	calls := fr.called()
+	if len(calls) != 1 || !calls[0].in.Isolated {
+		t.Fatalf("calls = %+v; want one isolated run", calls)
+	}
+}
+
+// An agent definition that no longer holds what adopting needs starts no
+// run: nothing is admitted or charged for a run that could not adopt.
+func TestSurfaceStart_AgentWithoutGrantsRefused(t *testing.T) {
+	f, fr := newStartFixture(t)
+	def := plannerDef()
+	def.Workspace.SurfacePersist = false
+	f.cfg.Agents["planner"] = def
+	w := f.postAs(bob, parkedBase+fluidEventPath, "application/json", startEvent)
+	if answerStart(t, w.Body.String()) != surfaceStartUnavailable {
+		t.Fatalf("a tap for an agent without surface_persist: %d %s", w.Code, w.Body)
+	}
+	if n := len(fr.called()); n != 0 {
+		t.Fatalf("%d runs started for an agent that cannot adopt", n)
+	}
+	if !f.claimReleased(t) {
+		t.Fatal("the refused start kept its claim")
+	}
+}
+
+// The real RunOnce: an owner over their hard budget gets no run and no model
+// call; the claim is let go and the event stays queued.
+func TestSurfaceStart_RealRunOnceOwnerHardBudgetRefuses(t *testing.T) {
+	h := newStartHarness(t, aliceStarter)
+	one := int64(1)
+	h.srv.limits.PutLimit(store.TokenLimitRow{TenantID: "acme", Scope: "user", ScopeID: "alice", HardLimit: &one})
+	h.srv.limits.Add("acme", "alice", 5)
+	w := h.postAs(bob, parkedBase+fluidEventPath, "application/json", startEvent)
+	if w.Code != http.StatusAccepted || answerStart(t, w.Body.String()) != surfaceStartUnavailable {
+		t.Fatalf("a tap over the owner's budget: %d %s; want start unavailable", w.Code, w.Body)
+	}
+	if n := len(h.prov.seen()); n != 0 {
+		t.Fatalf("the model was called %d times over the owner's budget", n)
+	}
+	if !h.claimReleased(t) {
+		t.Fatal("the refused start kept its claim")
+	}
+	if n := len(h.parkedMessages(t, "events")); n != 1 {
+		t.Fatalf("events queued = %d; want the tap kept", n)
+	}
+}
+
+// The real RunOnce: the owner's access-control rules deny `run agent:` for
+// the surface's agent; the start is refused, the claim let go, and the
+// event stays queued.
+func TestSurfaceStart_RealRunOnceOwnerACLDenyRefuses(t *testing.T) {
+	h := newStartHarness(t, aliceStarter)
+	h.cfg.ACLs = map[string]config.ACLDefConfig{"no-planner": {Description: "d",
+		Rules: []map[string]any{{"effect": "deny", "actions": []any{"run"}, "resources": []any{"agent:planner"}}}}}
+	h.cfg.ACLBindings = []config.ACLBindingConfig{{Tenant: "acme", ACL: "no-planner", User: "alice"}}
+	if err := config.ResolveACLConfig(h.cfg); err != nil {
+		t.Fatal(err)
+	}
+	h.srv.SetACLResolver(aclres.New(h.st, authz.ModeCompat, 0))
+	w := h.postAs(bob, parkedBase+fluidEventPath, "application/json", startEvent)
+	if w.Code != http.StatusAccepted || answerStart(t, w.Body.String()) != surfaceStartUnavailable {
+		t.Fatalf("a tap the owner's rules deny: %d %s; want start unavailable", w.Code, w.Body)
+	}
+	if n := len(h.prov.seen()); n != 0 {
+		t.Fatalf("the model was called %d times on a denied start", n)
+	}
+	if !h.claimReleased(t) {
+		t.Fatal("the refused start kept its claim")
+	}
+	if n := len(h.parkedMessages(t, "events")); n != 1 {
+		t.Fatalf("events queued = %d; want the tap kept", n)
 	}
 }

@@ -246,7 +246,7 @@ var unenforcedConditions = map[string]string{
 // WithTransport callers): a `transport` condition naming any other value —
 // `bridge`, `bridge:<name>` — can never match, so it is refused at write.
 var stampedTransports = map[string]bool{
-	"http": true, "webui": true, "mcp": true, "grpc": true, "a2a": true, "webhook": true, "schedule": true,
+	"http": true, "webui": true, "mcp": true, "grpc": true, "a2a": true, "webhook": true, "schedule": true, TransportSurface: true,
 }
 
 // IsTransportStamped reports whether some surface stamps transport value t.

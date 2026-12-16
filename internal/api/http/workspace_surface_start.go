@@ -25,13 +25,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
+	"slices"
 	"sync"
 	"time"
 	"unicode/utf8"
 
+	"github.com/denn-gubsky/loomcycle/internal/aclres"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
+	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	lcotel "github.com/denn-gubsky/loomcycle/internal/otel"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
@@ -109,8 +111,16 @@ func (s *Server) startSurfaceRun(ctx context.Context, x *exposureHandler, e stor
 	if !ok {
 		return ""
 	}
+	// The owner's standing now, before any admission or charge: the claim
+	// read only what the record says.
+	starter, why := s.surfaceOwnerStanding(cctx, claim)
+	if why != "" {
+		st.SurfaceStartRefused(cctx, claim, why)
+		return surfaceStartUnavailable
+	}
+	claim.Starter = starter
 	in := surfaceStartInput(claim)
-	runCtx := surfaceRunCtx(authz.TransportFrom(ctx))
+	runCtx := surfaceRunCtx()
 	result := make(chan string, 1)
 	answer := func(v string) {
 		select {
@@ -128,9 +138,7 @@ func (s *Server) startSurfaceRun(ctx context.Context, x *exposureHandler, e stor
 			started := registered
 			mu.Unlock()
 			if started {
-				if runErr != nil {
-					slog.Debug("surface: a started run ended with an error", "exposure_id", claim.ExposureID, "err", runErr)
-				}
+				// The run's own end is recorded on its row.
 				return
 			}
 			rctx, rcancel := context.WithTimeout(context.Background(), surfaceClaimTimeout)
@@ -158,6 +166,94 @@ func (s *Server) startSurfaceRun(ctx context.Context, x *exposureHandler, e stor
 	case <-t.C:
 		return surfaceStartStarting
 	}
+}
+
+// The reasons the owner's standing refuses a claimed start.
+const (
+	surfaceRefusedNoStarter     = "no_starter"
+	surfaceRefusedTokenGone     = "owner_token_gone"
+	surfaceRefusedOwnerInactive = "owner_inactive"
+	surfaceRefusedNotAllowed    = "not_allowed"
+	surfaceRefusedUnknownAgent  = "unknown_agent"
+	surfaceRefusedUnavailable   = "unavailable"
+)
+
+// surfaceOwnerStanding is the identity claim's run starts with, re-derived
+// from the owner's standing now, or why there is none (RFC IH P4b):
+//   - the recorded access-control owner must be the surface's owner;
+//   - a recorded token must still authenticate, read as a sign-in with it
+//     would read it now (retired, expired, its gate or user gone: refused),
+//     and its current class, isolation and operator-key restriction are
+//     taken, ORed with the recorded bits so a start never widens;
+//   - the owner's user row, where one is kept, must be active, and an
+//     isolated user's run is isolated;
+//   - the surface's agent must still exist and hold every grant its run
+//     needs to reopen the workspace and adopt the surface.
+//
+// Any fault refuses.
+func (s *Server) surfaceOwnerStanding(ctx context.Context, claim lifecycle.SurfaceStart) (store.WorkspaceSurfaceStarter, string) {
+	st := claim.Starter
+	if st.ACLTenantID != claim.TenantID || st.ACLSubject != claim.UserID || st.NoUserScope || s.store == nil {
+		return st, surfaceRefusedNoStarter
+	}
+	gate := false
+	if c := s.cfg(); c != nil {
+		gate = c.Env.OperatorKeyRestriction
+	}
+	if st.ACLTokenDefID != "" {
+		row, err := s.store.OperatorTokenDefGet(ctx, st.ACLTokenDefID)
+		if isNotFound(err) {
+			return st, surfaceRefusedTokenGone
+		}
+		if err != nil {
+			return st, surfaceRefusedUnavailable
+		}
+		p, ok, _ := tokenRowPrincipal(row, time.Now())
+		if ok {
+			p, ok = s.liveTokenPrincipal(ctx, p)
+		}
+		if !ok {
+			return st, surfaceRefusedTokenGone
+		}
+		if p.TenantID != claim.TenantID || p.Subject != claim.UserID {
+			return st, surfaceRefusedNoStarter
+		}
+		st.Isolated = st.Isolated || auth.IsIsolated(p, true)
+		st.OperatorKeyRestricted = st.OperatorKeyRestricted || auth.OperatorKeyRestricted(p, true, gate)
+		if ref := aclres.RefOf(p); ref != nil {
+			st.ACLClass = ref.Class
+		}
+	}
+	u, err := s.store.UserGet(ctx, claim.TenantID, claim.UserID)
+	switch {
+	case isNotFound(err):
+		// A deployment that keeps no user rows has owners all the same.
+	case err != nil:
+		return st, surfaceRefusedUnavailable
+	case u.Status != "active":
+		return st, surfaceRefusedOwnerInactive
+	case u.AccessMode == "isolated":
+		st.Isolated = true
+	}
+	def, ok := s.lookupAgent(ctx, claim.TenantID, claim.Agent)
+	if !ok {
+		return st, surfaceRefusedUnknownAgent
+	}
+	if !surfaceAgentMayAdopt(def) {
+		return st, surfaceRefusedNotAllowed
+	}
+	return st, ""
+}
+
+// surfaceAgentMayAdopt reports whether def's run could open the durable
+// workspace and adopt its surface: a run that could not is never started,
+// so a member's tap never spends the owner's budget on one.
+func surfaceAgentMayAdopt(def config.AgentDef) bool {
+	w := def.Workspace
+	if w == nil || !w.Open || !w.Durable || !w.Link || !w.Expose || !w.Surface || !w.SurfacePersist {
+		return false
+	}
+	return slices.Contains(def.Tools, "Workspace") && slices.Contains(def.Tools, "Surface")
 }
 
 // surfaceRun is how a surface's start runs: RunOnce, unless a test stands in.
@@ -216,15 +312,14 @@ func truncateRunes(s string, n int) string {
 
 // surfaceRunCtx is the context a surface's run starts on: a fresh one, so
 // no principal or value of the member's request reaches it, stamped as a
-// trigger's run is. The transport is the one the member's event arrived on;
-// the run has no client of its own, so a source_cidr condition of the
-// owner's rules holds for neither a deny nor an allow.
-func surfaceRunCtx(transport string) context.Context {
-	if transport == "" {
-		transport = "http"
-	}
+// trigger's run is. Its transport is the runtime's own, surface, whatever
+// the member's event arrived on, so the owner's rules can name such runs
+// and no member chooses how they read. The run has no client of its own,
+// so a source_cidr condition of the owner's rules holds for neither a deny
+// nor an allow.
+func surfaceRunCtx() context.Context {
 	ctx := lcotel.WithRunTrigger(context.Background(), lcotel.TriggerSurface)
-	ctx = authz.WithTransport(ctx, transport)
+	ctx = authz.WithTransport(ctx, authz.TransportSurface)
 	ctx = authz.WithNoClient(ctx)
 	// No principal: compat, as every trigger stamps its runs; the owner's
 	// set, when recorded, stamps its tenant's mode over this.

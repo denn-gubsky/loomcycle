@@ -120,6 +120,8 @@ type Manager struct {
 	// audit records shares and uses through them (SetAudit); nil records
 	// nothing.
 	audit audit.Sink
+	// startAudits limits a surface's start-refusal audit rows (RFC IH P4b).
+	startAudits refusalAudits
 	// expose is workspace.expose (SetExpose): off until set.
 	expose ExposeLimits
 	// durable is workspace.durable (SetDurable): off until set.

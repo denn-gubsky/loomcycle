@@ -278,7 +278,7 @@ func TestSurfaceStart_AdoptionRecordsAdopterAndEndsStart(t *testing.T) {
 		t.Fatal(ok, err)
 	}
 	o2 := p.run(t, "alice")
-	o2.Starter = &store.WorkspaceSurfaceStarter{NoUserScope: true, ACLTenantID: "acme", ACLSubject: "alice"}
+	o2.Starter = &store.WorkspaceSurfaceStarter{OperatorKeyRestricted: true, ACLTenantID: "acme", ACLSubject: "alice", ACLTokenDefID: "tok_2"}
 	r2 := p.openBoard(t, o2)
 	if _, err := p.m.AdoptSurface(ctx, o2, r2, persistAgent); err != nil {
 		t.Fatalf("adopt: %v", err)
@@ -304,5 +304,108 @@ func TestSurfacePersist_OwnerPatchToStartRecordsOwnersIdentity(t *testing.T) {
 	}
 	if _, ok, err := p.m.ClaimSurfaceStart(context.Background(), "acme", p.e.ID, "bob"); err != nil || !ok {
 		t.Fatalf("a claim after the owner chose start = %v, %v", ok, err)
+	}
+}
+
+// Whom a start runs as is recorded only when it is the owner's own
+// standing: a run an operator, the legacy token or a trigger's author
+// started for alice carries the caller's access-control set and bits, and
+// a run whose user credentials were withheld could not reopen the
+// workspace. Each records none, so no start runs as anyone but alice.
+func TestSurfaceStart_StarterRecordedOnlyFromTheOwner(t *testing.T) {
+	for name, s := range map[string]*store.WorkspaceSurfaceStarter{
+		"an operator's run":       {ACLTenantID: "acme", ACLSubject: "ops", ACLClass: "tenant-operator"},
+		"the legacy token's run":  {},
+		"another tenant's caller": {ACLTenantID: "other", ACLSubject: "alice", ACLClass: "member"},
+		"credentials withheld":    {ACLTenantID: "acme", ACLSubject: "alice", ACLClass: "member", NoUserScope: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newPersistFixture(t)
+			o := p.o
+			o.Starter = s
+			e, err := p.m.PersistSurface(context.Background(), o, p.r, p.e, persistAgent, store.SurfaceOnEventStart, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.e = e
+			if rec := p.record(t); rec.Starter != nil {
+				t.Fatalf("recorded starter %+v; want none", *rec.Starter)
+			}
+			p.endRun(t, p.o)
+			_, _, err = p.m.ClaimSurfaceStart(context.Background(), "acme", p.e.ID, "bob")
+			refusedFor(t, err, StartRefusedNoStarter)
+		})
+	}
+}
+
+// The same holds for an adopting run and for the owner's PATCH.
+func TestSurfaceStart_AdopterAndPatchRecordOnlyTheOwner(t *testing.T) {
+	p := newStartFixture(t)
+	ctx := context.Background()
+	o2 := p.run(t, "alice")
+	o2.Starter = &store.WorkspaceSurfaceStarter{ACLTenantID: "acme", ACLSubject: "ops", ACLClass: "tenant-operator"}
+	r2 := p.openBoard(t, o2)
+	if _, err := p.m.AdoptSurface(ctx, o2, r2, persistAgent); err != nil {
+		t.Fatalf("adopt: %v", err)
+	}
+	if rec := p.record(t); rec.Starter != nil {
+		t.Fatalf("an operator's adopting run recorded %+v", *rec.Starter)
+	}
+	q := newPersistFixture(t)
+	q.endRun(t, q.o)
+	start := store.SurfaceOnEventStart
+	if _, err := q.m.UpdatePersistAs(ctx, "acme", "alice", q.e.ID, &start, false, &store.WorkspaceSurfaceStarter{ACLTenantID: "acme", ACLSubject: "ops"}); err != nil {
+		t.Fatal(err)
+	}
+	if rec := q.record(t); rec.Starter != nil {
+		t.Fatalf("a PATCH carrying another subject recorded %+v", *rec.Starter)
+	}
+}
+
+// A record whose starter is not the owner's (written before this check, or
+// by hand) starts nothing.
+func TestSurfaceStart_ForeignStarterOnRecordStartsNothing(t *testing.T) {
+	p := newStartFixture(t)
+	ctx := context.Background()
+	e := p.row(t)
+	rec := p.record(t)
+	rec.Starter = &store.WorkspaceSurfaceStarter{ACLTenantID: "acme", ACLSubject: "ops"}
+	if ok, err := p.m.casPersist(ctx, e, rec); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	_, _, err := p.m.ClaimSurfaceStart(ctx, "acme", p.e.ID, "bob")
+	refusedFor(t, err, StartRefusedNoStarter)
+}
+
+// A refusal is audited at most once a minute per surface and reason.
+func TestSurfaceStart_RefusalAuditIsRateLimited(t *testing.T) {
+	p := newStartFixture(t)
+	ctx := context.Background()
+	now := time.Now()
+	p.m.now = func() time.Time { return now }
+	if _, ok, err := p.m.ClaimSurfaceStart(ctx, "acme", p.e.ID, "bob"); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	count := func() int {
+		n := 0
+		for _, ev := range p.audit.ev {
+			if ev.Action == "surface_start_refused" && ev.WorkspaceAccess == StartRefusedBusy {
+				n++
+			}
+		}
+		return n
+	}
+	for range 5 {
+		_, _, err := p.m.ClaimSurfaceStart(ctx, "acme", p.e.ID, "bob")
+		refusedFor(t, err, StartRefusedBusy)
+	}
+	if n := count(); n != 1 {
+		t.Fatalf("%d busy refusals audited in a minute; want 1", n)
+	}
+	now = now.Add(time.Minute + time.Second)
+	_, _, err := p.m.ClaimSurfaceStart(ctx, "acme", p.e.ID, "bob")
+	refusedFor(t, err, StartRefusedBusy)
+	if n := count(); n != 2 {
+		t.Fatalf("%d busy refusals audited across two minutes; want 2", n)
 	}
 }

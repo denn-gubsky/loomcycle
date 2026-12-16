@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/audit"
@@ -32,6 +33,42 @@ const startClaimTTL = 5 * time.Minute
 
 // startWindow is the window max_starts_per_hour counts in.
 const startWindow = time.Hour
+
+// refusalAuditEvery is how often one surface's refusals for one reason
+// are audited, on each replica: every tap of a busy surface is refused,
+// and one row a minute says as much as thirty.
+const refusalAuditEvery = time.Minute
+
+// maxRefusalAuditKeys bounds what the refusal limiter remembers.
+const maxRefusalAuditKeys = 4096
+
+// refusalAudits remembers when each (surface, reason) refusal was last
+// audited on this replica.
+type refusalAudits struct {
+	mu   sync.Mutex
+	last map[string]time.Time
+}
+
+// allow reports whether key's refusal is audited at now, and notes it.
+func (a *refusalAudits) allow(key string, now time.Time) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if t, ok := a.last[key]; ok && now.Sub(t) < refusalAuditEvery {
+		return false
+	}
+	if a.last == nil || len(a.last) >= maxRefusalAuditKeys {
+		// Whatever is older than the window would be audited again anyway.
+		next := map[string]time.Time{}
+		for k, t := range a.last {
+			if now.Sub(t) < refusalAuditEvery {
+				next[k] = t
+			}
+		}
+		a.last = next
+	}
+	a.last[key] = now
+	return true
+}
 
 // The reasons a start is refused (audited as surface_start_refused).
 const (
@@ -130,7 +167,9 @@ func (m *Manager) startable(ctx context.Context, e store.WorkspaceExposure, rec 
 	} else if gone {
 		return SurfaceStart{}, StartRefusedOwnerGone, nil
 	}
-	if rec.Starter == nil {
+	// A starter that is not the owner's own (a record written before this
+	// check, or edited) is no starter.
+	if ownerStarter(rec.Starter, e.TenantID, e.UserID) == nil {
 		return SurfaceStart{}, StartRefusedNoStarter, nil
 	}
 	r, err := m.store.WorkspaceGet(ctx, e.TenantID, e.WorkspaceID)
@@ -255,7 +294,7 @@ func (m *Manager) recordAdopter(ctx context.Context, e store.WorkspaceExposure, 
 		if !had {
 			return nil, nil
 		}
-		cur.Starter = cloneStarter(o.Starter)
+		cur.Starter = ownerStarter(o.Starter, e.TenantID, e.UserID)
 		cur.Starting = nil
 		return &cur, nil
 	}, "run "+o.RunID, o.UserID)
@@ -271,9 +310,15 @@ func (m *Manager) casPersist(ctx context.Context, e store.WorkspaceExposure, rec
 	return m.store.WorkspaceExposureSetPersist(ctx, e.TenantID, e.ID, e.Persist, &text, 0)
 }
 
-// cloneStarter copies s, so a record never shares one with its writer.
-func cloneStarter(s *store.WorkspaceSurfaceStarter) *store.WorkspaceSurfaceStarter {
-	if s == nil {
+// ownerStarter is s as a record may keep it for the surface of user in
+// tenantID: a copy when it is that user's own standing — its access-control
+// set is the owner's, and the user's own credentials were not withheld (a
+// run without them could not reopen the durable workspace) — else nil. A
+// run an operator, the legacy token or a trigger's author started for the
+// user carries the caller's set and bits, which a member's tap must never
+// run under; nor does a capture that names no subject at all.
+func ownerStarter(s *store.WorkspaceSurfaceStarter, tenantID, user string) *store.WorkspaceSurfaceStarter {
+	if s == nil || s.NoUserScope || user == "" || s.ACLSubject != user || s.ACLTenantID != tenantID {
 		return nil
 	}
 	c := *s
@@ -295,6 +340,9 @@ func (m *Manager) refuseStart(e store.WorkspaceExposure, by, reason string, err 
 // and the refusal's reason when there are.
 func (m *Manager) recordStart(st SurfaceStart, action, runID, reason string) {
 	if m.audit == nil {
+		return
+	}
+	if action == "surface_start_refused" && !m.startAudits.allow(st.ExposureID+"\x00"+reason, m.now()) {
 		return
 	}
 	_ = m.audit.Record(audit.Event{

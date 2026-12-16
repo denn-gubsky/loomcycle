@@ -184,7 +184,7 @@ func (m *Manager) PersistSurface(ctx context.Context, o Owner, r store.Workspace
 		cur.OnEvent = mode
 		// Whom a member's event starts runs as is this run's identity now
 		// (P4b): a run with none recorded leaves none, so no run starts.
-		cur.Starter = cloneStarter(o.Starter)
+		cur.Starter = ownerStarter(o.Starter, e.TenantID, e.UserID)
 		return &cur, nil
 	}, "run "+o.RunID, o.UserID)
 }
@@ -316,7 +316,7 @@ func (m *Manager) UpdatePersistAs(ctx context.Context, tenantID, userID, id stri
 			cur.OnEvent = mode
 		}
 		if mode == store.SurfaceOnEventStart {
-			cur.Starter = cloneStarter(starter)
+			cur.Starter = ownerStarter(starter, tenantID, userID)
 		}
 		return &cur, nil
 	}, "person "+userID, userID)
