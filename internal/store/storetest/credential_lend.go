@@ -1,0 +1,105 @@
+package storetest
+
+import (
+	"context"
+	"reflect"
+	"testing"
+
+	"github.com/denn-gubsky/loomcycle/internal/runident"
+	"github.com/denn-gubsky/loomcycle/internal/store"
+)
+
+// An agent-scope credential's lend_to (RFC IK) comes back from every read
+// path, a conditional write keeps it, and a put without it clears it.
+func testCredentialDefLendToRoundTripsOnEveryRead(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	row := mkCredentialDef("t", "agent", "x/orchestrator", "forge", "sealed-1")
+	row.LendTo = []string{"x/reviewer", "x/review/**"}
+	if _, err := s.CredentialDefPut(ctx, row); err != nil {
+		t.Fatalf("put: %v", err)
+	}
+	want := []string{"x/reviewer", "x/review/**"}
+	got, err := s.CredentialDefGet(ctx, "t", "agent", "x/orchestrator", "forge")
+	if err != nil || !reflect.DeepEqual(got.LendTo, want) {
+		t.Fatalf("get: lend_to=%v err=%v, want %v", got.LendTo, err, want)
+	}
+	list, err := s.CredentialDefList(ctx, "t", "agent", "x/orchestrator")
+	if err != nil || len(list) != 1 || !reflect.DeepEqual(list[0].LendTo, want) {
+		t.Fatalf("list = %+v err=%v, want one row lending to %v", list, err, want)
+	}
+	all, err := s.CredentialDefListAll(ctx)
+	if err != nil || len(all) != 1 || !reflect.DeepEqual(all[0].LendTo, want) {
+		t.Fatalf("list all = %+v err=%v, want one row lending to %v", all, err, want)
+	}
+
+	next := got
+	next.Definition = mkCredentialDef("", "", "", "", "sealed-2").Definition
+	if ok, err := s.CredentialDefPutIf(ctx, next, got.Definition); err != nil || !ok {
+		t.Fatalf("PutIf: ok=%v err=%v", ok, err)
+	}
+	if got, _ = s.CredentialDefGet(ctx, "t", "agent", "x/orchestrator", "forge"); !reflect.DeepEqual(got.LendTo, want) {
+		t.Errorf("lend_to after a PutIf = %v, want it kept", got.LendTo)
+	}
+
+	if _, err := s.CredentialDefPut(ctx, mkCredentialDef("t", "agent", "x/orchestrator", "forge", "sealed-3")); err != nil {
+		t.Fatalf("put without lend_to: %v", err)
+	}
+	if got, _ = s.CredentialDefGet(ctx, "t", "agent", "x/orchestrator", "forge"); got.LendTo != nil {
+		t.Errorf("lend_to after a put without it = %v, want none", got.LendTo)
+	}
+}
+
+// A sub-run's credential lend (RFC IK) is stored with the run and comes back
+// from every read, and from a snapshot restore, so resume keeps it.
+func testCreateRunCredentialLendRoundTrips(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	sess, _ := s.CreateSession(ctx, "t", "x/reviewer", "")
+	lend := &runident.CredentialLend{Parent: "x/orchestrator", Child: "x/reviewer", Names: []string{"forge"}}
+
+	plain, err := s.CreateRun(ctx, sess.ID, store.RunIdentity{AgentID: "a_lend_none"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.GetRun(ctx, plain.ID); plain.CredentialLend != nil || got.CredentialLend != nil {
+		t.Errorf("a run lent nothing reads back %+v / %+v, want nil", plain.CredentialLend, got.CredentialLend)
+	}
+
+	run, err := s.CreateRun(ctx, sess.ID, store.RunIdentity{AgentID: "a_lend_set", CredentialLend: lend})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(run.CredentialLend, lend) {
+		t.Errorf("CreateRun returned %+v, want %+v", run.CredentialLend, lend)
+	}
+	got, err := s.GetRun(ctx, run.ID)
+	if err != nil || !reflect.DeepEqual(got.CredentialLend, lend) {
+		t.Fatalf("GetRun: %+v err=%v, want %+v", got.CredentialLend, err, lend)
+	}
+	if byAgent, _ := s.GetRunByAgentID(ctx, "a_lend_set"); !reflect.DeepEqual(byAgent.CredentialLend, lend) {
+		t.Errorf("GetRunByAgentID: %+v, want %+v", byAgent.CredentialLend, lend)
+	}
+
+	restored := got
+	restored.ID = "run_lend_restored"
+	restored.AgentID = "a_lend_restored"
+	if ok, err := s.SnapshotRestoreRun(ctx, restored); err != nil || !ok {
+		t.Fatalf("SnapshotRestoreRun: ok=%v err=%v", ok, err)
+	}
+	if back, _ := s.GetRun(ctx, "run_lend_restored"); !reflect.DeepEqual(back.CredentialLend, lend) {
+		t.Errorf("a restored run reads back %+v, want %+v", back.CredentialLend, lend)
+	}
+}
+
+// credentialLendTests are the RFC IK cases, appended to Run's table.
+func credentialLendTests() []struct {
+	name string
+	fn   func(*testing.T, store.Store)
+} {
+	return []struct {
+		name string
+		fn   func(*testing.T, store.Store)
+	}{
+		{"CredentialDefLendToRoundTripsOnEveryRead", testCredentialDefLendToRoundTripsOnEveryRead},
+		{"CreateRunCredentialLendRoundTrips", testCreateRunCredentialLendRoundTrips},
+	}
+}

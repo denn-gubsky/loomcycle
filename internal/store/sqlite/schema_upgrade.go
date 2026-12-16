@@ -457,6 +457,12 @@ func columnsSection2() schemaPlan {
 		`ALTER TABLE workspace_exposures ADD COLUMN persist TEXT`,
 		`ALTER TABLE workspace_exposures ADD COLUMN owner_state TEXT NOT NULL DEFAULT 'run'`,
 		`ALTER TABLE workspace_exposures ADD COLUMN parked_at INTEGER`,
+		// The child agents an agent-scope credential is lent to (RFC IK), a
+		// JSON array; '' for every row before. Mirrors postgres 0174.
+		`ALTER TABLE credential_defs ADD COLUMN lend_to TEXT NOT NULL DEFAULT ''`,
+		// What a sub-run was lent by its parent at its start (RFC IK), a JSON
+		// object; '' for every row before. Mirrors postgres 0175.
+		`ALTER TABLE runs ADD COLUMN credential_lend TEXT NOT NULL DEFAULT ''`,
 	}}
 }
 

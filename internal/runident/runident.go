@@ -153,6 +153,12 @@ type Identity struct {
 	// NoUserScope, never this field or CredentialsNoUserScope alone.
 	UserScopeWithheld *atomic.Bool
 
+	// CredentialLend is what this run's parent lent it when it started (RFC
+	// IK): nil for none. It is decided once, at the child's start, and never
+	// inherited: a grandchild's is computed from its own parent, so a lend
+	// reaches one level only.
+	CredentialLend *CredentialLend
+
 	// Isolated is the RFC BX P2b confinement bit: true = this run belongs to an
 	// ISOLATED MEMBER (a substrate:user principal — see auth.IsIsolated) and the
 	// data tools must refuse the tenant-shared / cross-tenant-global keyspace,
@@ -264,4 +270,47 @@ func WithRunID(ctx context.Context, runID string) context.Context {
 func RunID(ctx context.Context) string {
 	v, _ := ctx.Value(ctxKeyRunID{}).(string)
 	return v
+}
+
+// CredentialLend records which of a parent agent's own credentials named a
+// child in their lend_to when the child started (RFC IK). Names only, never a
+// value. Only a sub-run whose run had no user scope, and whose parent's
+// spawn: list allowed it, carries one.
+//
+// A name in Names resolves, after the child's own agent scope, from Parent's
+// agent scope, and is refused rather than taken from the tenant when that
+// credential is gone, expired, or no longer lends to Child. A name not in
+// Names resolves as it always did.
+type CredentialLend struct {
+	// Parent is the lending agent's name: the agent scope the names are read
+	// from.
+	Parent string `json:"parent"`
+	// Child is the name of the agent the lend was made to. A lookup for any
+	// other agent name never uses it.
+	Child string `json:"child"`
+	// Names are the credential names lent, sorted.
+	Names []string `json:"names,omitempty"`
+}
+
+// Lends reports whether name is lent to agentName by this record.
+func (l *CredentialLend) Lends(agentName, name string) bool {
+	if l == nil || l.Parent == "" || agentName == "" || agentName != l.Child {
+		return false
+	}
+	for _, n := range l.Names {
+		if n == name {
+			return true
+		}
+	}
+	return false
+}
+
+// Clone returns a copy that shares no backing array with l.
+func (l *CredentialLend) Clone() *CredentialLend {
+	if l == nil {
+		return nil
+	}
+	out := *l
+	out.Names = append([]string(nil), l.Names...)
+	return &out
 }

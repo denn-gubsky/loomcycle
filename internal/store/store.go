@@ -630,6 +630,12 @@ type Run struct {
 	// trigger to re-derive it from. false on legacy rows.
 	CredentialsNoUserScope bool `json:"credentials_no_user_scope,omitempty"`
 
+	// CredentialLend is what this sub-run was lent by its parent at its start
+	// (RFC IK): the parent agent, the child agent and the credential names.
+	// Persisted to runs.credential_lend and restored on resume and snapshot
+	// restore. nil for none, as on every legacy row.
+	CredentialLend *runident.CredentialLend `json:"credential_lend,omitempty"`
+
 	// Retention is the run's retention mode: "" (everything is stored) or
 	// retentionmode.None (content is delivered and stored nowhere). Persisted to
 	// runs.retention at creation and never changed.
@@ -1259,6 +1265,8 @@ type RunIdentity struct {
 	// CredentialsNoUserScope is Run.CredentialsNoUserScope, captured at
 	// creation from the run identity that starts it.
 	CredentialsNoUserScope bool
+	// CredentialLend is Run.CredentialLend, captured at creation (RFC IK).
+	CredentialLend *runident.CredentialLend
 	// Retention is the run's retention mode, persisted to runs.retention: ""
 	// or retentionmode.None. Decided before the row is written; nothing sets it
 	// afterwards. A run with a mode stamps it on its session in the same
