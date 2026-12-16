@@ -22,7 +22,7 @@
 
 ---
 
-> 🌳 **Stable and in production.** loomcycle is past v1.0 (currently v1.186) — feature-complete, hardened, and distribution-ready (Homebrew, multi-arch Docker, a Claude Code plugin, TS + Python adapters, a TrueNAS app). **Validated by two months of continuous production operation at JobEmber.ai** under real user load, with multi-replica HA on Postgres. Development since v1.0 has been new primitives plus hardening — see [`REVISIONS.md`](REVISIONS.md) for recent releases and [the releases page](https://github.com/denn-gubsky/loomcycle/releases) for the full history. Apache-2.0. We welcome bug reports, security disclosures, feature contributions, downstream consumers, and forks. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
+> 🌳 **Stable and in production.** loomcycle is past v1.0 (currently v1.187) — feature-complete, hardened, and distribution-ready (Homebrew, multi-arch Docker, a Claude Code plugin, TS + Python adapters, a TrueNAS app). **Validated by two months of continuous production operation at JobEmber.ai** under real user load, with multi-replica HA on Postgres. Development since v1.0 has been new primitives plus hardening — see [`REVISIONS.md`](REVISIONS.md) for recent releases and [the releases page](https://github.com/denn-gubsky/loomcycle/releases) for the full history. Apache-2.0. We welcome bug reports, security disclosures, feature contributions, downstream consumers, and forks. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ---
 
@@ -214,16 +214,21 @@ been primitives plus hardening: memory, documents, teams, sandboxing, retention
 and erasure. The agentic-memory subsystem and the document surfaces built on it
 remain the main direction.
 
-The most recent line (v1.186.0) lets several people share one FluidUI
-surface, each a viewer or a participant opening it with their own credentials,
-and lets a surface on a durable workspace outlive its run: it parks, stays
-served as last drawn, and a later run of the same user and agent adopts it
-(both off by default). `Context op=wait` waits in one call for outside work, a
-run is told which MCP servers it could not list, and a taxonomy draft's
-clusters can be merged, moved, split and renamed. Every user delete now leaves
-a deletion mark. Read the upgrade notes in [`REVISIONS.md`](REVISIONS.md).
+The most recent line (v1.187.0) carries several people in one FluidUI
+surface further: each person sees only the nodes meant for them, concurrent gestures
+are settled by the core (`exclusive`, `claim`), agents can join as members,
+the owning agent learns who is present, and a member's tap can start the
+owner's run on a parked surface (all still off by default). A parent agent
+can lend one of its credentials to the children it starts, a document can
+sync with a Google Doc, a git binding can leave image bytes out of the file,
+and an accepted draft scheme files its placements as a job, with a Taxonomy
+studio page in the Web UI. A volume filled from git now asks the caller's
+`git:` rule, and a member can no longer retire an operator's active team,
+skill, hook or MCP server. Read the upgrade notes in [`REVISIONS.md`](REVISIONS.md).
 
-Before it, v1.185.0 gives FluidUI surfaces more controls and tenant fonts,
+Before it, v1.186.0 lets several people share one FluidUI surface and lets a
+surface on a durable workspace outlive its run, adds `Context op=wait`, and
+reports the MCP servers a run could not list; v1.185.0 gives FluidUI surfaces more controls and tenant fonts,
 syncs a document with a Skybits doc and clusters a lens into a draft taxonomy;
 v1.184.0 lets a document bound to a git repository sync both ways
 with conflict records, and a binding marked `auto` push on its own; v1.183.0 records a set of documents as a named, immutable release,
