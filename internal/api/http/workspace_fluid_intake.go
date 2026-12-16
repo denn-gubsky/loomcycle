@@ -127,7 +127,7 @@ func (s *Server) fluidSurface(x *exposureHandler, w http.ResponseWriter, r *http
 		w.Header().Set("Allow", "GET, HEAD")
 		fluidAnswer(w, http.StatusMethodNotAllowed, map[string]any{"error": "method_not_allowed"})
 	case rest == fluidTreePath:
-		fluidTreeAnswer(w, *e.FluidTree, false, e.Parked())
+		fluidTreeAnswer(w, *e.FluidTree, false, e.Parked(), e.MemberRole)
 	case rest == fluidStreamPath:
 		fluidStream(x, w, r, stored, p, frame, func(ctx context.Context, d *string) *string {
 			return s.fluidMemberDesign(ctx, row, stored, p.Subject, d)
@@ -244,23 +244,29 @@ type fluidSnapshot struct {
 	// serving it, and what the person does is kept for a later run. The
 	// page's shell, not the tree, draws it, so no content can hide it.
 	Away bool `json:"away,omitempty"`
+	// Role is a member's role on a shared surface, participant or viewer
+	// (RFC IH §8, P5): a viewer's page draws its controls disabled and
+	// posts no gesture. The intake refuses a viewer's gesture whatever the
+	// page does; this only spares the person a tap that cannot work. Absent
+	// for the owner, so an owner's snapshot is as before.
+	Role string `json:"role,omitempty"`
 	// Transition is the hint of the command that made Rev, for the page
 	// to animate it by; absent, the page morphs.
 	Transition json.RawMessage `json:"transition,omitempty"`
 }
 
-func snapshotOf(stored string, closed, away bool) (fluidSnapshot, error) {
+func snapshotOf(stored string, closed, away bool, role string) (fluidSnapshot, error) {
 	t, err := fluid.ParseTree([]byte(stored))
 	if err != nil {
 		return fluidSnapshot{}, err
 	}
 	// Normalised again on the way out: a tree stored before the core
 	// normalised hints may hold one the page does not read.
-	return fluidSnapshot{Fluid: fluid.Version, Rev: t.Rev, Tree: t.Root, Closed: closed, Away: away && !closed, Transition: fluid.NormalizeTransition(t.Transition)}, nil
+	return fluidSnapshot{Fluid: fluid.Version, Rev: t.Rev, Tree: t.Root, Closed: closed, Away: away && !closed, Role: role, Transition: fluid.NormalizeTransition(t.Transition)}, nil
 }
 
-func fluidTreeAnswer(w http.ResponseWriter, stored string, closed, away bool) {
-	snap, err := snapshotOf(stored, closed, away)
+func fluidTreeAnswer(w http.ResponseWriter, stored string, closed, away bool, role string) {
+	snap, err := snapshotOf(stored, closed, away, role)
 	if err != nil {
 		fluidAnswer(w, http.StatusServiceUnavailable, map[string]any{"error": "unavailable"})
 		return
@@ -369,13 +375,17 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 	// sentKey is the view of the last snapshot sent; lastKey that of the
 	// last stored tree read, sent or not.
 	var sentKey, lastKey fluidViewKey
+	// sentRole is the member's role the last snapshot carried: a role
+	// changed at a recheck is sent at once, so a viewer made a participant
+	// (or the other way) has their controls drawn as they now are.
+	var sentRole string
 	snapshot := func(stored string, closed bool) bool {
 		personal, key, ok := fluidPersonalView(stored, view)
 		if !ok {
 			return false
 		}
-		sentKey, lastKey = key, key
-		snap, err := snapshotOf(personal, closed, away)
+		sentKey, lastKey, sentRole = key, key, who.MemberRole
+		snap, err := snapshotOf(personal, closed, away, who.MemberRole)
 		if err != nil {
 			return false
 		}
@@ -470,7 +480,7 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 			// otherwise is sent at once.
 			who.MemberRole, who.PresenceEvents = open.MemberRole, open.PresenceEvents
 			view, viewGroups = viewer(ctx, last), fluidNamesGroups(last)
-			if _, key, ok := fluidPersonalView(last, view); ok && key.view != sentKey.view {
+			if _, key, ok := fluidPersonalView(last, view); ok && (key.view != sentKey.view || who.MemberRole != sentRole) {
 				if !snapshot(last, false) || rc.Flush() != nil {
 					return
 				}
