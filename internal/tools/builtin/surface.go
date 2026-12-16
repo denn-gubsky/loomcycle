@@ -92,7 +92,7 @@ func (s *Surface) InputSchema() json.RawMessage {
 	return json.RawMessage(`{
 		"type": "object",
 		"properties": {
-			"op":             {"type": "string", "enum": ["open","render","patch","data","feeds","state","close","design","theme","designs","snapshot","share","unshare"]},
+			"op":             {"type": "string", "enum": ["open","render","patch","data","feeds","state","close","design","theme","designs","snapshot","share","unshare","persist","adopt"]},
 			"workspace":      {"type": "string", "description": "The workspace (open it first with Workspace op=open). Every op but designs needs it."},
 			"title":          {"type": "string", "description": "open: the page's title, one line."},
 			"kind":           {"type": "string", "enum": ["page","panel"], "description": "open: a page (the default) or a panel beside the chat."},
@@ -120,7 +120,10 @@ func (s *Surface) InputSchema() json.RawMessage {
 			"members":        {"type": "array", "items": {"type": "object"}, "description": "share: users and groups of your user's tenant to add, each {kind: user|group, id, role: viewer|participant, expires_at?}; a viewer sees the page, a participant also acts on it, and each opens it with their own sign-in. unshare: the entries to remove, each {kind, id}. Needs workspace.surface_share."},
 			"with_feeds":     {"type": "boolean", "description": "share: share a surface that has feeds anyway; its members then see what the feeds fetch with your user's credentials. Refused unless the operator allows it."},
 			"all":            {"type": "boolean", "description": "unshare: remove every member."},
-			"with_members":   {"type": "boolean", "description": "state: also return the surface's members, and each named user's own input and device, fenced as untrusted."}
+			"with_members":   {"type": "boolean", "description": "state: also return the surface's members, and each named user's own input and device, fenced as untrusted."},
+			"persist":        {"type": "boolean", "description": "open: keep the surface past this run, on a durable workspace: at the run's end it parks, served to its people as last drawn, until a later run of this agent and user opens the workspace and adopts it. Needs workspace.surface_persist and durable."},
+			"on_event":       {"type": "string", "enum": ["queue"], "description": "open with persist, persist: what a person's event does while the surface is parked; queue (the default) keeps it for the run that adopts it."},
+			"off":            {"type": "boolean", "description": "persist: take persistence back; the surface then closes with this run."}
 		},
 		"required": ["op"]
 	}`)
@@ -164,11 +167,16 @@ type surfaceInput struct {
 	WithFeeds   bool            `json:"with_feeds"`
 	All         bool            `json:"all"`
 	WithMembers bool            `json:"with_members"`
+	// Persist, OnEvent and Off are RFC IH §6.13's: a surface that outlives
+	// its run.
+	Persist bool   `json:"persist"`
+	OnEvent string `json:"on_event"`
+	Off     bool   `json:"off"`
 }
 
 // surfaceOpArgs lists the arguments each op takes beside op and workspace.
 var surfaceOpArgs = map[string][]string{
-	"open":   {"title", "kind", "idle_timeout_s", "tree", "transition", "data", "feeds", "design"},
+	"open":   {"title", "kind", "idle_timeout_s", "tree", "transition", "data", "feeds", "design", "persist", "on_event"},
 	"render": {"tree", "transition", "data", "design"},
 	"patch":  {"ops", "base_rev", "transition"},
 	"data":   {"ops", "base_rev"},
@@ -178,6 +186,9 @@ var surfaceOpArgs = map[string][]string{
 	// RFC IH: other people of the user's tenant as the surface's members.
 	"share":   {"members", "with_feeds"},
 	"unshare": {"members", "all"},
+	// RFC IH §6.13: a surface that outlives its run, and its adoption.
+	"persist": {"on_event", "off"},
+	"adopt":   nil,
 	// RFC HM Amendment 4: a design and its theme, and the built-ins.
 	"design":  {"design", "base_design_rev"},
 	"theme":   {"theme", "base_design_rev"},
@@ -196,7 +207,7 @@ func decodeSurfaceInput(raw json.RawMessage) (surfaceInput, error) {
 	}
 	takes, ok := surfaceOpArgs[in.Op]
 	if !ok {
-		return in, fmt.Errorf("op must be open, render, patch, data, feeds, state, close, design, theme, designs, snapshot, share or unshare")
+		return in, fmt.Errorf("op must be open, render, patch, data, feeds, state, close, design, theme, designs, snapshot, share, unshare, persist or adopt")
 	}
 	var fields map[string]json.RawMessage
 	_ = json.Unmarshal(raw, &fields)
@@ -253,6 +264,9 @@ func (s *Surface) Execute(ctx context.Context, raw json.RawMessage) (tools.Resul
 	if in.Op == "open" {
 		return s.open(ctx, owner, pol, row, in), nil
 	}
+	if in.Op == "adopt" {
+		return s.adopt(ctx, owner, pol, row), nil
+	}
 	if in.Op == "snapshot" && len(in.Tree) > 0 {
 		// A tree given as data (RFC IE §4.10): the workspace need show no
 		// surface, and its own is not read.
@@ -286,6 +300,8 @@ func (s *Surface) Execute(ctx context.Context, raw json.RawMessage) (tools.Resul
 		return s.share(ctx, owner, row, exp, in), nil
 	case "unshare":
 		return s.unshare(ctx, owner, row, exp, in), nil
+	case "persist":
+		return s.persist(ctx, owner, pol, row, exp, in), nil
 	case "design":
 		return s.design(ctx, row, exp, in), nil
 	case "theme":
@@ -312,14 +328,7 @@ const surfacePort = 8790
 
 // surfaceChannels is the declaration a surface adds to its workspace's: the
 // channels the core publishes the person's events and input on.
-func surfaceChannels() map[string]store.WorkspaceChannel {
-	no := false
-	return map[string]store.WorkspaceChannel{
-		fluid.ChannelEvents: {From: store.WorkspaceChannelFromApp, Wake: true},
-		fluid.ChannelInput:  {From: store.WorkspaceChannelFromApp},
-		fluid.ChannelState:  {From: store.WorkspaceChannelFromApp, MaxMessages: 1, Listen: &no},
-	}
-}
+func surfaceChannels() map[string]store.WorkspaceChannel { return workspacelink.SurfaceChannels() }
 
 // liveSurface is the workspace's live exposure that shows a surface.
 func (s *Surface) liveSurface(ctx context.Context, row store.WorkspaceRow) (store.WorkspaceExposure, bool, error) {
@@ -343,6 +352,12 @@ func (s *Surface) current(ctx context.Context, row store.WorkspaceRow) (fluid.Tr
 	}
 	if !ok {
 		return fluid.Tree{}, exp, workspaceRefusal("not_found", fmt.Sprintf("workspace %q shows no surface: open one first", row.Name)), false
+	}
+	if exp.Parked() {
+		// A run of the user that opened the durable workspace, but has not
+		// adopted its parked surface (or may not: another agent's), neither
+		// changes nor closes it (RFC IH §6.13.3).
+		return fluid.Tree{}, exp, persistRefusal(lifecycle.ErrSurfaceParked, row.Name), false
 	}
 	tree, err := fluid.ParseTree([]byte(*exp.FluidTree))
 	if err != nil {
@@ -371,10 +386,15 @@ func (s *Surface) open(ctx context.Context, owner lifecycle.Owner, pol tools.Wor
 		return workspaceRefusal("expose_off", "a surface is a page shown to your user, and workspace.expose.enabled is off")
 	}
 	port := surfacePort
-	if _, ok, err := s.liveSurface(ctx, row); err != nil {
+	if cur, ok, err := s.liveSurface(ctx, row); err != nil {
 		return workspaceError(err, row.Name)
+	} else if ok && cur.Parked() {
+		return workspaceRefusal("exists", fmt.Sprintf("workspace %q keeps a parked surface: adopt it with op=adopt (a run of the agent that kept it), or let its owner close it", row.Name))
 	} else if ok {
 		return workspaceRefusal("exists", fmt.Sprintf("workspace %q shows a surface already: render or patch it, or close it first", row.Name))
+	}
+	if refusal, ok := s.checkPersistOpen(owner, pol, row, in); !ok {
+		return refusal
 	}
 	// The first tree is checked before anything starts.
 	first := fluid.Tree{}
@@ -462,6 +482,17 @@ func (s *Surface) open(ctx context.Context, owner lifecycle.Owner, pol tools.Wor
 		s.withdraw(ctx, owner, row, e.ID, &text)
 		return refusal
 	}
+	onEvent := ""
+	if in.Persist {
+		e.FluidTree = &text
+		kept, err := s.Workspace.Manager.PersistSurface(ctx, owner, row, e, tools.AgentName(ctx), in.OnEvent, false)
+		if err != nil {
+			s.withdraw(ctx, owner, row, e.ID, &text)
+			return persistRefusal(err, row.Name)
+		}
+		rec, _ := store.ParsePersist(kept.Persist)
+		onEvent = rec.OnEvent
+	}
 	ev := surfaceOpened(row.Name, e.ID, e.Title, e.Kind, s.Workspace.Manager.ExposureIdleTimeout(e))
 	ev.Surface.Fluid = fluid.Version
 	tools.EventEmitter(ctx)(ev)
@@ -472,6 +503,9 @@ func (s *Surface) open(ctx context.Context, owner lifecycle.Owner, pol tools.Wor
 	if len(feeds) > 0 {
 		out["feeds"] = feedNames(feeds)
 		s.wakeFeeds(e.ID)
+	}
+	if in.Persist {
+		out["persist"], out["on_event"] = true, onEvent
 	}
 	s.Workspace.declared(ctx, row, out)
 	return workspaceOK(out)
@@ -870,8 +904,18 @@ func (s *Surface) lastError(ctx context.Context, row store.WorkspaceRow, exp sto
 // close ends the surface: its page closed (the stream tells an open page),
 // its channels dropped from the workspace's declaration. The unexpose drops
 // them, as every path that ends a surface's page does.
+//
+// A persistent surface closes for good (reason closed, RFC IH §6.13.5): it
+// does not park.
 func (s *Surface) close(ctx context.Context, owner lifecycle.Owner, row store.WorkspaceRow, exp store.WorkspaceExposure) tools.Result {
-	if _, err := s.Workspace.Manager.Unexpose(ctx, owner, row.Name, exp.Port); err != nil {
+	closeIt := func() error {
+		_, err := s.Workspace.Manager.Unexpose(ctx, owner, row.Name, exp.Port)
+		return err
+	}
+	if exp.IsPersistent() {
+		closeIt = func() error { return s.Workspace.Manager.CloseOwnSurface(ctx, owner, row.Name, exp.ID) }
+	}
+	if err := closeIt(); err != nil {
 		return workspaceError(err, row.Name)
 	}
 	out := map[string]any{"workspace": row.Name, "closed": true}
