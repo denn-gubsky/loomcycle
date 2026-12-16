@@ -804,11 +804,15 @@ type Adopted struct {
 
 // CloseUserSurfaces closes every live page of subject in tenantID,
 // persistent or not, owner_gone (§6.13.5): the user delete calls it before
-// the row goes, so no page outlives the account it belongs to.
+// the row goes, so no page outlives the account it belongs to, and again
+// once the row and its deletion mark are written. Each call drops the
+// cached owner checks, so no admission here serves a page on a positive
+// read before the mark.
 func (m *Manager) CloseUserSurfaces(ctx context.Context, tenantID, subject string) error {
 	if subject == "" {
 		return nil
 	}
+	m.forgetOwners()
 	list, err := m.store.WorkspaceExposureListByUser(ctx, tenantID, subject)
 	if err != nil {
 		return err
@@ -866,20 +870,33 @@ func (m *Manager) sweepParked(ctx context.Context) {
 			}
 		}
 	}
-	// Every live page whose owner is gone, run-held or parked: the list of
-	// pages last used before now is every live one.
-	live, err := m.store.WorkspaceExposureListIdle(ctx, m.now().Add(time.Second))
+	// Every live page whose owner is gone, run-held or parked. The listing
+	// leaves out each page's tree, data, feeds and design, which the owner
+	// check never reads; a page found gone is read whole to close it (its
+	// tree decides which channels go).
+	live, err := m.store.WorkspaceExposureListLiveBrief(ctx)
 	if err != nil {
 		m.log.Warn("cannot list live pages for their owners", "err", err)
 		return
 	}
-	for _, e := range live {
-		gone, err := m.ownerGone(ctx, e)
+	for _, brief := range live {
+		gone, err := m.ownerGone(ctx, brief)
 		if err != nil {
-			m.log.Warn("cannot read a page's owner", "exposure_id", e.ID, "err", err)
+			m.log.Warn("cannot read a page's owner", "exposure_id", brief.ID, "err", err)
 			continue
 		}
 		if !gone {
+			continue
+		}
+		e, err := m.store.WorkspaceExposureGet(ctx, brief.TenantID, brief.ID)
+		if err != nil {
+			var nf *store.ErrNotFound
+			if !errors.As(err, &nf) {
+				m.log.Warn("cannot read a page whose owner is gone", "exposure_id", brief.ID, "err", err)
+			}
+			continue
+		}
+		if !e.Live() {
 			continue
 		}
 		if _, err := m.closeSurfaceNow(ctx, e, SurfaceOwnerGone); err != nil {

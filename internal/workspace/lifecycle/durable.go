@@ -501,6 +501,9 @@ func (m *Manager) EraseDurable(ctx context.Context, tenantID, userID string) (in
 	if tenantID == "" && userID == "" {
 		return 0, nil
 	}
+	// The erasure writes a deletion mark: no admission here may serve a
+	// page on an owner check read before it (owner_cache.go).
+	m.forgetOwners()
 	rows, err := m.store.WorkspaceListDurableByUser(ctx, tenantID, userID)
 	if err != nil {
 		return 0, err

@@ -290,8 +290,9 @@ func (m *Manager) liveExposure(ctx context.Context, tenantID, userID, id string)
 		return none()
 	}
 	// Every live page, parked or not, closes once its owner is gone (RFC
-	// IH §6.13.5): deleted after the page was made, or disabled.
-	if gone, err := m.ownerGone(ctx, e); err != nil {
+	// IH §6.13.5): deleted after the page was made, or disabled. A page in
+	// use reads its owner at most every ownerRecheck (owner_cache.go).
+	if gone, err := m.ownerGoneCached(ctx, e); err != nil {
 		return store.WorkspaceExposure{}, store.WorkspaceRow{}, err
 	} else if gone {
 		if _, err := m.closeSurfaceNow(ctx, e, SurfaceOwnerGone); err != nil {

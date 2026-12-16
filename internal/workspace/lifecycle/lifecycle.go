@@ -130,6 +130,8 @@ type Manager struct {
 	// persist is workspace.surface.persist (SetSurfacePersist, RFC IH
 	// §6.13): off until set.
 	persist PersistLimits
+	// owners keeps a page admission's owner checks (owner_cache.go).
+	owners ownerCache
 	// surfaceClosed tells a run one of its pages went (SetSurfaceNotifier);
 	// nil tells no one.
 	surfaceClosed SurfaceNotifier
