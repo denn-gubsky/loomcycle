@@ -56,27 +56,45 @@ func (s *Server) SurfaceAgentAct(ctx context.Context, m lifecycle.AgentMember, r
 		viewer: viewer, person: person, claimer: agentClaimer(m.RunID), raw: raw})
 }
 
+// presenceMark is what a page's stream tells its presence hook: the page
+// is here (at its start and each refresh), it went, or it was refused (the
+// person's admission or credential failed at a recheck).
+type presenceMark int
+
+const (
+	presenceHere presenceMark = iota
+	presenceGone
+	presenceRefused
+)
+
 // fluidPresenceTimeout bounds a presence record or notice, which may be
 // written as the stream ends, past its request.
 const fluidPresenceTimeout = 5 * time.Second
 
 // fluidPresence is the stream's presence hook (RFC IH §6.8): it records
 // that p has this page of e open (a page row of its own, by a random
-// stream id), or with leaving that it went, and when e's presence_events
+// stream id), that it went, or that it was refused, and when e's presence_events
 // is on, tells the owning agent that a member came (no other page of
 // theirs was open) or went (none is left). Nothing for a surface with no
 // members, or while sharing is off, so an owner-only surface writes
-// nothing more than before.
-func (s *Server) fluidPresence(x *exposureHandler, row store.WorkspaceRow, p auth.Principal) func(context.Context, store.WorkspaceExposure, bool) {
+// nothing more than before. A refused page removes its own row and writes
+// nothing else, no last_seen and no notice: the person may have just been
+// erased, and their rows with them.
+func (s *Server) fluidPresence(x *exposureHandler, row store.WorkspaceRow, p auth.Principal) func(context.Context, store.WorkspaceExposure, presenceMark) {
 	var b [12]byte
 	_, _ = rand.Read(b[:]) // crypto/rand.Read never fails (Go 1.24+).
 	stream := hex.EncodeToString(b[:])
-	return func(ctx context.Context, e store.WorkspaceExposure, leaving bool) {
+	return func(ctx context.Context, e store.WorkspaceExposure, mark presenceMark) {
 		if s.fluidLink == nil || !x.x.SharingLimits().Enabled || (!e.Shared && !e.IsMember()) {
 			return
 		}
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), fluidPresenceTimeout)
 		defer cancel()
+		if mark == presenceRefused {
+			s.fluidLink.DropPresence(ctx, e.TenantID, e.ID, stream, p.Subject)
+			return
+		}
+		leaving := mark == presenceGone
 		role := e.MemberRole
 		if role == "" {
 			role = store.WorkspaceRoleOwner

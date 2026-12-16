@@ -92,7 +92,7 @@ func (h *Handler) PublishPersonAs(ctx context.Context, row store.WorkspaceRow, c
 // wsspec.AgentPublisher(p.Agent), never as a person. A p with no agent, or
 // with no member's role, is refused: an agent never acts as the owner.
 func (h *Handler) PublishAgentAs(ctx context.Context, row store.WorkspaceRow, channel string, body []byte, p SurfacePerson, beforeWrite BeforeWrite) Answer {
-	if p.Agent == "" || p.Subject == "" || !p.isMember() {
+	if p.Agent == "" || p.Subject == "" || p.Role == "" || !p.isMember() {
 		return refusal(http.StatusInternalServerError, "internal", "an agent member's act needs its run, its user and a member's role")
 	}
 	return h.publishForSurface(ctx, row, channel, body, wsspec.AgentPublisher(p.Agent), p, beforeWrite)

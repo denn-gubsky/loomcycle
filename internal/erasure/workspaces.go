@@ -3,6 +3,8 @@ package erasure
 import (
 	"context"
 	"fmt"
+
+	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
 // Durable workspaces (RFC GW P12, ruling Q2): kept past their run under the
@@ -36,4 +38,89 @@ func (s *Service) eraseDurableWorkspaces(ctx context.Context, tenant, subject st
 		fail(durablePlane, err)
 	}
 	res.Deleted[durablePlane] = removed
+}
+
+// A person's traces on other people's shared surfaces (RFC IH): the rows
+// saying when their pages were open (presence), and the member entries
+// naming them. Both are the subject's own data, gone with the erasure. A
+// removed entry ends a member's live page at its next recheck: admission
+// reads the entries fresh on every request.
+const (
+	surfacePresencePlane = "workspace_surface_presence"
+	surfaceMembersPlane  = "workspace_surface_members"
+)
+
+// surfaceMemberships is the subject's own member entries (kind user) on
+// the tenant's live surfaces.
+func (s *Service) surfaceMemberships(ctx context.Context, tenant, subject string) ([]store.WorkspaceExposureMember, error) {
+	all, err := s.Store.WorkspaceExposureMembershipsOf(ctx, tenant, subject, nil)
+	if err != nil {
+		return nil, err
+	}
+	out := all[:0]
+	for _, m := range all {
+		if m.TenantID == tenant && m.Kind == store.WorkspaceMemberUser && m.MemberID == subject {
+			out = append(out, m)
+		}
+	}
+	return out, nil
+}
+
+// countSurfaceTraces is the report's count of both planes.
+func (s *Service) countSurfaceTraces(ctx context.Context, tenant, subject string, set func(string, int64), fail func(string, error)) {
+	if n, err := s.Store.WorkspaceExposurePresenceCountSubject(ctx, tenant, subject); err != nil {
+		fail(surfacePresencePlane, err)
+	} else {
+		set(surfacePresencePlane, int64(n))
+	}
+	if ms, err := s.surfaceMemberships(ctx, tenant, subject); err != nil {
+		fail(surfaceMembersPlane, err)
+	} else {
+		set(surfaceMembersPlane, int64(len(ms)))
+	}
+}
+
+// What still names the subject on other people's surfaces after an erasure:
+// the owners' content and the audit trail, which an erasure does not edit.
+// Named in Retained so the response stays the whole record.
+const (
+	retainedSurfaceClaims = "a surface's stored tree may still name the subject in a claim " +
+		"(claimed_by _person:<subject>): the tree is its owner's, written by their agent; the claim " +
+		"goes when it is released or the agent sends a new tree."
+	retainedSurfaceMessages = "the subject's events and the runtime's presence notices about them " +
+		"(_person:<subject>, member) stay on the surface owners' workspace channels: the channels are " +
+		"the owners', and their messages go only by the channel's own bounds (max_messages, ttl)."
+	retainedSurfaceMemberAudit = "the surface_member_added and surface_member_removed audit records " +
+		"naming the subject stay in the audit trail (see audit_chain)."
+)
+
+// eraseSurfaceTraces counts both planes on a dry run, and otherwise removes
+// them. Execute's step.
+func (s *Service) eraseSurfaceTraces(ctx context.Context, tenant, subject string, dryRun bool, res *Result, fail func(string, error)) {
+	res.Retained["workspace_surface_claims"] = retainedSurfaceClaims
+	res.Retained["workspace_surface_messages"] = retainedSurfaceMessages
+	res.Retained["workspace_surface_member_audit"] = retainedSurfaceMemberAudit
+	if dryRun {
+		s.countSurfaceTraces(ctx, tenant, subject, func(p string, n int64) { res.Deleted[p] = int(n) }, fail)
+		return
+	}
+	if n, err := s.Store.WorkspaceExposurePresenceDeleteSubject(ctx, tenant, subject); err != nil {
+		fail(surfacePresencePlane, err)
+	} else {
+		res.Deleted[surfacePresencePlane] = n
+	}
+	ms, err := s.surfaceMemberships(ctx, tenant, subject)
+	if err != nil {
+		fail(surfaceMembersPlane, err)
+		return
+	}
+	key := []store.WorkspaceExposureMemberKey{{Kind: store.WorkspaceMemberUser, MemberID: subject}}
+	for _, m := range ms {
+		removed, err := s.Store.WorkspaceExposureMemberDelete(ctx, tenant, m.ExposureID, key)
+		if err != nil {
+			fail(surfaceMembersPlane, err)
+			continue
+		}
+		res.Deleted[surfaceMembersPlane] += len(removed)
+	}
 }

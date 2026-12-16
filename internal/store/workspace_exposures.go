@@ -407,15 +407,24 @@ type WorkspaceExposureStore interface {
 	WorkspaceExposureSetPresenceEvents(ctx context.Context, tenantID, id string, on bool) (bool, error)
 	// WorkspaceExposurePresenceNote records that subject has page stream of
 	// the tenant's live exposure open at at (an upsert), and removes the
-	// exposure's page rows last refreshed before staleBefore. A closed or
+	// exposure's page rows last refreshed before staleBefore and its
+	// last_seen rows (stream "") from before forgetBefore. A closed or
 	// unknown exposure writes nothing.
-	WorkspaceExposurePresenceNote(ctx context.Context, tenantID, id, subject, stream, role string, at, staleBefore time.Time) error
+	WorkspaceExposurePresenceNote(ctx context.Context, tenantID, id, subject, stream, role string, at, staleBefore, forgetBefore time.Time) error
 	// WorkspaceExposurePresenceLeave removes page stream of subject and
 	// records at as the person's last_seen (their row with stream "").
 	WorkspaceExposurePresenceLeave(ctx context.Context, tenantID, id, subject, stream, role string, at time.Time) error
+	// WorkspaceExposurePresenceDrop removes page stream of subject and
+	// records no last_seen: the page of a person who was refused.
+	WorkspaceExposurePresenceDrop(ctx context.Context, tenantID, id, subject, stream string) error
 	// WorkspaceExposurePresenceList returns the exposure's rows seen at or
 	// after since, ordered by subject then stream.
 	WorkspaceExposurePresenceList(ctx context.Context, tenantID, id string, since time.Time) ([]WorkspaceExposurePresence, error)
+	// WorkspaceExposurePresenceCountSubject and ...DeleteSubject count and
+	// remove subject's presence rows on every surface of the tenant (an
+	// erasure's).
+	WorkspaceExposurePresenceCountSubject(ctx context.Context, tenantID, subject string) (int, error)
+	WorkspaceExposurePresenceDeleteSubject(ctx context.Context, tenantID, subject string) (int, error)
 }
 
 // ErrExposureLimit is an exposure refused because its workspace holds the

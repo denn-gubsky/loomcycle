@@ -335,7 +335,7 @@ func storedText(s *string) string {
 // groups are read again on every recheck, so a node shown to a group they
 // joined or left is sent or taken back then.
 func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e store.WorkspaceExposure, p auth.Principal, frame *frameAdmission,
-	memberDesign func(context.Context, *string) *string, presence func(context.Context, store.WorkspaceExposure, bool)) {
+	memberDesign func(context.Context, *string) *string, presence func(context.Context, store.WorkspaceExposure, presenceMark)) {
 	if x.reauth == nil || x.expiry == nil {
 		http.Error(w, "the page's stream cannot be checked on this server", http.StatusServiceUnavailable)
 		return
@@ -418,9 +418,12 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 	}
 	// Presence (RFC IH §6.8): the person is on the page from its first frame
 	// until the stream ends, recorded at most every PresenceEvery.
-	presence(ctx, who, false)
+	presence(ctx, who, presenceHere)
 	seenAt := time.Now()
-	defer func() { presence(r.Context(), who, true) }()
+	// A stream ended because the person was refused at a recheck leaves
+	// no last_seen (presenceRefused): an erasure may have just removed it.
+	gone := presenceGone
+	defer func() { presence(r.Context(), who, gone) }()
 	var credentialEnd <-chan time.Time
 	if until := x.expiry(r); !until.IsZero() {
 		t := time.NewTimer(time.Until(until))
@@ -446,6 +449,7 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 		case <-recheck.C:
 			cur, err := x.reauth(r)
 			if err != nil || cur.TenantID != p.TenantID || cur.Subject != p.Subject {
+				gone = presenceRefused
 				return
 			}
 			// Opened again under the credential just resolved, not the one
@@ -454,10 +458,12 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 			// added since ends the stream (as reopenDocumentFeed does).
 			open, _, err := x.x.OpenExposureAs(auth.WithPrincipal(ctx, cur), p.TenantID, p.Subject, e.ID)
 			if err != nil {
+				gone = presenceRefused
 				send(last, true)
 				return
 			}
 			if frame != nil && !frame.validFor(open, time.Now()) {
+				gone = presenceRefused
 				return
 			}
 			// The person's role and groups as of now: a tree they now see
@@ -493,7 +499,7 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 		// or an adoption moves them (RFC IH §6.13.2).
 		who.OwnerState, who.PresenceEvents = cur.OwnerState, cur.PresenceEvents
 		if time.Since(seenAt) >= workspacelink.PresenceEvery {
-			presence(ctx, who, false)
+			presence(ctx, who, presenceHere)
 			seenAt = time.Now()
 		}
 		if treeMoved && !viewGroups {

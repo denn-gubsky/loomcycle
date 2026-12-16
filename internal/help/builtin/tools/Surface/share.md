@@ -35,11 +35,11 @@ It needs the `workspace.surface_share` grant and the operator's
   your user's credentials, so every member would see what they fetch. Only
   where the operator allows it (`allow_with_feeds`); otherwise refused.
 - `presence_events` — `true` also tells you, on `<workspace>/input` with no
-  wake, when a member comes (opens the page with none of theirs open) or
-  goes (closes their last open page) (`{kind: "presence", member,
-  present}`, at most one coming and one going a minute each); `false` stops it. It may
-  be the only argument. `op=state` with `with_members` says who is here
-  either way.
+  wake, when a member comes (their first page opens; a refresh or a second
+  page is no coming) or goes (closes their last open page)
+  (`{kind: "presence", member, present}`, at most one coming and one
+  going a minute each); `false` stops it. It may be the only argument.
+  `op=state` with `with_members` says who is here either way.
 ## Returns
 
 `{workspace, exposure_id, members: [{kind, id, role, status, error?, run_id?, note?}], presence_events?}`;

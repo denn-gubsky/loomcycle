@@ -262,3 +262,14 @@ func TestPublishSurfaceError_MemberNoticesLeaveTheOwnersReserve(t *testing.T) {
 		t.Fatalf("the owner's report after the members spent theirs: %d %s", a.Status, a.Body)
 	}
 }
+
+// An agent's act needs a member's own role: a person marked only to count
+// in the members' share (a runtime notice's) is refused, never published.
+func TestPublishAgentAs_RefusesAMembersShareMarkWithNoRole(t *testing.T) {
+	h, _, row := surfaceHarness(t, surfaceTree)
+	ev := []byte(`{"fluid":1,"kind":"event","rev":1,"node":"yes","name":"choose","value":true}`)
+	p := SurfacePerson{Subject: "bob", Agent: "run_helper", EventsPerMinute: 100, WakesPerMinute: 100, memberShare: true}
+	if a := h.PublishAgentAs(context.Background(), row, "events", ev, p, nil); a.Status != http.StatusInternalServerError {
+		t.Fatalf("an agent act with no role: %d %s; want refused", a.Status, a.Body)
+	}
+}

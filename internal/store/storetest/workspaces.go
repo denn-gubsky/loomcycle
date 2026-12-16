@@ -63,6 +63,7 @@ func RunWorkspaces(t *testing.T, factory Factory) {
 		// RFC IH P3: presence notices.
 		"ExposurePresenceEventsOnTheLiveRow": testWorkspaceExposurePresenceEventsOnTheLiveRow,
 		"ExposurePresenceOneRowEach":         testWorkspaceExposurePresenceOneRowEach,
+		"ExposurePresenceForgottenAndErased": testWorkspaceExposurePresenceForgottenAndErased,
 		// RFC IH P4a: a surface that outlives its run.
 		"ExposurePersistIsBoundedPerUser":    testWorkspaceExposurePersistIsBoundedPerUser,
 		"ExposureParkAndAdoptMoveTheOwner":   testWorkspaceExposureParkAndAdoptMoveTheOwner,

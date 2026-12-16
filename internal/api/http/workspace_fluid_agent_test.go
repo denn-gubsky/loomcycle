@@ -219,17 +219,17 @@ func TestSurfacePresence_AcrossReplicasAndPages(t *testing.T) {
 	b.SetFluidIntake(workspacelink.NewHandler(f.st, &channels.StorePublisher{Store: f.st, Bus: bus}, bus, 60), f.st, fluid.Limits{})
 	b.exposures = newExposureHandler(testExposures{Manager: f.m, f: f.exposureFixture}, f.lim)
 	pageB := b.fluidPresence(b.exposures, row, *bob)
-	pageA(ctx, e, false)
-	pageB(ctx, e, false)
+	pageA(ctx, e, presenceHere)
+	pageB(ctx, e, presenceHere)
 	seen, err := workspacelink.ReadPresence(ctx, f.st, "acme", sharedID, time.Now())
 	if err != nil || !seen["bob"].Present(time.Now()) || seen["bob"].Role != "participant" {
 		t.Fatalf("presence read on another replica: %+v, %v", seen, err)
 	}
-	pageA(ctx, e, true)
+	pageA(ctx, e, presenceGone)
 	if told := presenceTold(t, f); len(told) != 1 || told[0]["member"] != "bob" || told[0]["present"] != true {
 		t.Fatalf("after page A went, page B open: %v; want only bob came", told)
 	}
-	pageB(ctx, e, true)
+	pageB(ctx, e, presenceGone)
 	if told := presenceTold(t, f); len(told) != 2 || told[1]["present"] != false {
 		t.Fatalf("after both went: %v; want bob came, then went", told)
 	}
@@ -247,8 +247,8 @@ func TestSurfacePresence_QuickComeAndGoStillTellsWent(t *testing.T) {
 	f, row, e := presenceFixture(t, "bob")
 	ctx := context.Background()
 	page := f.srv.fluidPresence(f.srv.exposures, row, *bob)
-	page(ctx, e, false)
-	page(ctx, e, true)
+	page(ctx, e, presenceHere)
+	page(ctx, e, presenceGone)
 	if told := presenceTold(t, f); len(told) != 2 || told[0]["present"] != true || told[1]["present"] != false {
 		t.Fatalf("a quick come-and-go: %v; want came, then went", told)
 	}
@@ -259,7 +259,7 @@ func TestSurfacePresence_QuickComeAndGoStillTellsWent(t *testing.T) {
 func TestSurfacePresence_OwnerRecordedNeverToldUnsharedNotRecorded(t *testing.T) {
 	f, row, e := presenceFixture(t, "alice")
 	ctx := context.Background()
-	f.srv.fluidPresence(f.srv.exposures, row, *alice)(ctx, e, false)
+	f.srv.fluidPresence(f.srv.exposures, row, *alice)(ctx, e, presenceHere)
 	if seen, err := workspacelink.ReadPresence(ctx, f.st, "acme", sharedID, time.Now()); err != nil || seen["alice"].Role != "owner" {
 		t.Fatalf("the owner's presence: %+v, %v", seen, err)
 	}
@@ -268,7 +268,7 @@ func TestSurfacePresence_OwnerRecordedNeverToldUnsharedNotRecorded(t *testing.T)
 	}
 	unshared := e
 	unshared.Shared = false
-	f.srv.fluidPresence(f.srv.exposures, row, auth.Principal{TenantID: "acme", Subject: "carol"})(ctx, unshared, false)
+	f.srv.fluidPresence(f.srv.exposures, row, auth.Principal{TenantID: "acme", Subject: "carol"})(ctx, unshared, presenceHere)
 	if seen, _ := workspacelink.ReadPresence(ctx, f.st, "acme", sharedID, time.Now()); seen["carol"].Subject != "" {
 		t.Fatalf("a page of a surface with no members was recorded: %+v", seen["carol"])
 	}
@@ -330,5 +330,28 @@ func TestSurfaceAct_AgentDismissLeavesStoredDialogOpen(t *testing.T) {
 	}
 	if n := fluid.FindNode(f.storedTree(t), "bobs"); n == nil || string(n.Props["open"]) != "true" {
 		t.Fatalf("an agent's dismiss closed the stored dialog: %+v", n)
+	}
+}
+
+// A person comes when their first page opens: a page's own refresh, or a
+// second page while one is open, is no coming, and a page closing while
+// another lives is no going.
+func TestSurfacePresence_RefreshIsNoComing(t *testing.T) {
+	f, _, _ := presenceFixture(t, "bob")
+	ctx := context.Background()
+	h := f.srv.fluidLink
+	person := workspacelink.SurfacePerson{Subject: "bob", Role: store.WorkspaceRoleParticipant}
+	got := []bool{
+		h.NotePresence(ctx, "acme", sharedID, "pageA", person),
+		h.NotePresence(ctx, "acme", sharedID, "pageA", person),
+		h.NotePresence(ctx, "acme", sharedID, "pageB", person),
+		h.LeavePresence(ctx, "acme", sharedID, "pageB", person),
+		h.LeavePresence(ctx, "acme", sharedID, "pageA", person),
+	}
+	want := []bool{true, false, false, false, true}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("came/went per step: %v; want %v (A, A refresh, B, B closes, A closes)", got, want)
+		}
 	}
 }

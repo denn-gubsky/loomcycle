@@ -16,14 +16,17 @@ import (
 // WorkspaceExposurePresenceNote records that subject has page stream of the
 // tenant's live exposure open at at, and removes this surface's page rows
 // last refreshed before staleBefore (a replica that died with the page
-// open never removed its own). A closed or unknown exposure writes nothing.
-func WorkspaceExposurePresenceNote(ctx context.Context, q Querier, tenantID, exposureID, subject, stream, role string, at, staleBefore time.Time) error {
+// open never removed its own) and its people's last_seen rows (stream "")
+// older than forgetBefore, so last_seen is kept for no longer than it is
+// shown. A closed or unknown exposure writes nothing.
+func WorkspaceExposurePresenceNote(ctx context.Context, q Querier, tenantID, exposureID, subject, stream, role string, at, staleBefore, forgetBefore time.Time) error {
 	if subject == "" || stream == "" {
 		return fmt.Errorf("workspace exposure presence note: subject and stream are required")
 	}
 	d := q.Dialect()
-	if _, err := q.Exec(ctx, `DELETE FROM workspace_exposure_presence WHERE tenant_id = ? AND exposure_id = ? AND stream <> '' AND seen_at < ?`,
-		tenantID, exposureID, d.TimeArg(staleBefore.UTC())); err != nil {
+	if _, err := q.Exec(ctx, `DELETE FROM workspace_exposure_presence WHERE tenant_id = ? AND exposure_id = ?
+		AND ((stream <> '' AND seen_at < ?) OR (stream = '' AND seen_at < ?))`,
+		tenantID, exposureID, d.TimeArg(staleBefore.UTC()), d.TimeArg(forgetBefore.UTC())); err != nil {
 		return fmt.Errorf("workspace exposure presence note: %w", err)
 	}
 	return upsertPresence(ctx, q, tenantID, exposureID, subject, stream, role, at)
@@ -40,6 +43,17 @@ func WorkspaceExposurePresenceLeave(ctx context.Context, q Querier, tenantID, ex
 		return fmt.Errorf("workspace exposure presence leave: %w", err)
 	}
 	return upsertPresence(ctx, q, tenantID, exposureID, subject, "", role, at)
+}
+
+// WorkspaceExposurePresenceDrop removes page stream of subject and writes
+// nothing else: a page that ended because the person was refused (their
+// membership or account gone, perhaps erased) leaves no last_seen behind.
+func WorkspaceExposurePresenceDrop(ctx context.Context, q Querier, tenantID, exposureID, subject, stream string) error {
+	if _, err := q.Exec(ctx, `DELETE FROM workspace_exposure_presence WHERE tenant_id = ? AND exposure_id = ? AND subject = ? AND stream = ?`,
+		tenantID, exposureID, subject, stream); err != nil {
+		return fmt.Errorf("workspace exposure presence drop: %w", err)
+	}
+	return nil
 }
 
 // upsertPresence writes one row, only while the exposure is live.
@@ -78,4 +92,24 @@ func WorkspaceExposurePresenceList(ctx context.Context, q Querier, tenantID, exp
 		return nil, fmt.Errorf("workspace exposure presence list: %w", err)
 	}
 	return out, nil
+}
+
+// WorkspaceExposurePresenceCountSubject counts subject's presence rows on
+// every surface of the tenant: an erasure's preview.
+func WorkspaceExposurePresenceCountSubject(ctx context.Context, q Querier, tenantID, subject string) (int, error) {
+	var n int
+	if err := q.QueryRow(ctx, `SELECT COUNT(*) FROM workspace_exposure_presence WHERE tenant_id = ? AND subject = ?`, tenantID, subject).Scan(&n); err != nil {
+		return 0, fmt.Errorf("workspace exposure presence count: %w", err)
+	}
+	return n, nil
+}
+
+// WorkspaceExposurePresenceDeleteSubject removes subject's presence rows on
+// every surface of the tenant and returns how many: an erasure's.
+func WorkspaceExposurePresenceDeleteSubject(ctx context.Context, q Querier, tenantID, subject string) (int, error) {
+	n, err := q.Exec(ctx, `DELETE FROM workspace_exposure_presence WHERE tenant_id = ? AND subject = ?`, tenantID, subject)
+	if err != nil {
+		return 0, fmt.Errorf("workspace exposure presence delete: %w", err)
+	}
+	return int(n), nil
 }

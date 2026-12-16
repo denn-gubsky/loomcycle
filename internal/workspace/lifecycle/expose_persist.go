@@ -816,6 +816,10 @@ func (m *Manager) CloseUserSurfacesWith(ctx context.Context, tenantID, subject, 
 		return nil
 	}
 	m.forgetMarks()
+	// And their cached standing as a member of others' surfaces, so a page
+	// of theirs there is refused at its next recheck, not up to
+	// memberRecheck later.
+	m.forgetMemberFacts(tenantID, subject)
 	list, err := m.store.WorkspaceExposureListByUser(ctx, tenantID, subject)
 	if err != nil {
 		return err

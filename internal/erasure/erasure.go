@@ -817,6 +817,7 @@ func (s *Service) Report(ctx context.Context, tenant, subject string) (Report, e
 	} else {
 		rep.Tier1.set(durablePlane, int64(n))
 	}
+	s.countSurfaceTraces(ctx, tenant, subject, rep.Tier1.set, fail)
 	if n, err := s.Store.FileProvenanceCountSubject(ctx, tenant, subject); err != nil {
 		fail(fileProvenancePlane, err)
 	} else {
@@ -1024,7 +1025,7 @@ func (s *Service) Execute(ctx context.Context, req ExecuteRequest) (Result, erro
 	for _, plane := range append([]string{
 		"chats", "memory_rows", "path_entries", templatesPlane, fileProvenancePlane,
 		"acl_memberships", "acl_bindings", "acl_token_bindings",
-		"credentials", "token_limits", "usage_carry", "interrupts", outboundDeliveryPlane,
+		"credentials", "token_limits", "usage_carry", "interrupts", outboundDeliveryPlane, surfacePresencePlane, surfaceMembersPlane,
 	}, store.AuthSubjectFamilies()...) {
 		res.Deleted[plane] = 0
 	}
@@ -1242,6 +1243,7 @@ func (s *Service) Execute(ctx context.Context, req ExecuteRequest) (Result, erro
 	s.eraseTemplates(ctx, tenant, subject, req.DryRun, &res, fail)
 	s.eraseFileProvenance(ctx, tenant, subject, req.DryRun, &res, fail)
 	s.eraseDurableWorkspaces(ctx, tenant, subject, req.DryRun, &res, fail)
+	s.eraseSurfaceTraces(ctx, tenant, subject, req.DryRun, &res, fail)
 
 	// ---- chats LAST ----
 	if req.DryRun {

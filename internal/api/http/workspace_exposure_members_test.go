@@ -705,3 +705,45 @@ func TestFluidStream_MemberPollDoesNotReadTheMemberList(t *testing.T) {
 		}
 	}
 }
+
+// A member's page still open when they are erased writes no presence back:
+// the erasure removes their rows and their entry, the stream ends at its
+// recheck, and its end removes its own page row and records no last_seen
+// (the review of #3591).
+func TestFluidStream_ErasedMembersEndingWritesNoPresence(t *testing.T) {
+	f := newSharedFixture(t, intakeTree, lifecycle.SharingLimits{})
+	f.recheck = time.Hour
+	f.rebuild()
+	bound := memberStreamRecheck + 2*time.Second
+	if os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") == "1" {
+		bound = 3 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), bound+5*time.Second)
+	defer cancel()
+	r := httptest.NewRequest(http.MethodGet, sharedBase+fluidStreamPath, nil).WithContext(auth.WithPrincipal(ctx, *carol))
+	r.Host = "board.example"
+	r.Header.Set("Authorization", "Bearer lc_test")
+	w := &syncRecorder{ResponseRecorder: httptest.NewRecorder()}
+	done := make(chan struct{})
+	go func() { defer close(done); f.mux.ServeHTTP(w, r) }()
+	w.waitFor(t, `"rev":3`)
+	bg := context.Background()
+	if n, err := f.st.WorkspaceExposurePresenceCountSubject(bg, "acme", "carol"); err != nil || n == 0 {
+		t.Fatalf("carol's open page recorded %d rows, %v; want her page row", n, err)
+	}
+	// The erasure's two steps on this surface: her rows, then her entry.
+	if _, err := f.st.WorkspaceExposurePresenceDeleteSubject(bg, "acme", "carol"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.st.WorkspaceExposureMemberDelete(bg, "acme", sharedID, []store.WorkspaceExposureMemberKey{{Kind: "user", MemberID: "carol"}}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(bound):
+		t.Fatalf("the erased member's stream stayed open past %s", bound)
+	}
+	if n, err := f.st.WorkspaceExposurePresenceCountSubject(bg, "acme", "carol"); err != nil || n != 0 {
+		t.Fatalf("after the erased member's stream ended: %d presence rows, %v; want none", n, err)
+	}
+}
