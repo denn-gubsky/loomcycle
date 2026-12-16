@@ -275,5 +275,11 @@ func volumesSection() schemaPlan {
 		)`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_operator_token_hash ON operator_token_defs(token_hash)`,
 		`CREATE INDEX IF NOT EXISTS operator_token_defs_by_name ON operator_token_defs(name, created_at DESC)`,
+	}, fixups: []string{
+		// RFC IH P4a: a user erased before user_deletions existed has a
+		// tombstone and no mark; each gets one at its erasure's time.
+		// Idempotent, so it replays every open. Mirrors postgres 0173.
+		`INSERT OR IGNORE INTO user_deletions (tenant_id, subject, deleted_at)
+			SELECT tenant_id, subject, erased_at FROM users WHERE erased_at IS NOT NULL`,
 	}}
 }

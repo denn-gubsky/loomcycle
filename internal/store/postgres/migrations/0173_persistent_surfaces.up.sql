@@ -44,3 +44,9 @@ CREATE TABLE IF NOT EXISTS user_deletions (
     deleted_at TIMESTAMPTZ NOT NULL,
     PRIMARY KEY (tenant_id, subject, deleted_at)
 );
+
+-- A user erased before this migration has a tombstone and no mark: each
+-- gets one at its erasure's time.
+INSERT INTO user_deletions (tenant_id, subject, deleted_at)
+    SELECT tenant_id, subject, erased_at FROM users WHERE erased_at IS NOT NULL
+    ON CONFLICT DO NOTHING;

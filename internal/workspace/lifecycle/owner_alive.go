@@ -20,7 +20,9 @@ import (
 //     run outlived its user, whatever user is made again under the subject
 //     later, or
 //   - a run of that tree cannot be found: with a mark, a missing run is
-//     never read as alive.
+//     never read as alive;
+//
+// and whenever the user's row is an erasure's tombstone, mark or none.
 //
 // A fault is returned, never read as alive. No mark is alive. A run with no
 // user, or the MCP server's principal, has no user to outlive.
@@ -36,18 +38,22 @@ func (m *Manager) ownerAlive(ctx context.Context, o Owner) error {
 	if o.UserID == "" || o.IsPrincipal() || o.RunID == "" {
 		return nil
 	}
+	row, rowErr := m.store.UserGet(ctx, o.TenantID, o.UserID)
+	var nf *store.ErrNotFound
+	noRow := errors.As(rowErr, &nf)
+	switch {
+	case rowErr != nil && !noRow:
+		return rowErr
+	case !noRow && !row.ErasedAt.IsZero():
+		// An erasure's tombstone is gone, mark or none (one erased before
+		// marks existed has none).
+		return ErrOwnerGone
+	}
 	at, marked, err := m.store.UserLastDeletedAt(ctx, o.TenantID, o.UserID)
 	if err != nil || !marked {
 		return err
 	}
-	row, err := m.store.UserGet(ctx, o.TenantID, o.UserID)
-	var nf *store.ErrNotFound
-	switch {
-	case errors.As(err, &nf):
-		return ErrOwnerGone
-	case err != nil:
-		return err
-	case row.TenantID != o.TenantID || !row.CreatedAt.After(at):
+	if noRow || row.TenantID != o.TenantID || !row.CreatedAt.After(at) {
 		return ErrOwnerGone
 	}
 	seen := map[string]bool{}
