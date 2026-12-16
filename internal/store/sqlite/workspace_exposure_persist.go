@@ -75,3 +75,7 @@ func (s *Store) WorkspaceExposurePresenceCountSubject(ctx context.Context, tenan
 func (s *Store) WorkspaceExposurePresenceDeleteSubject(ctx context.Context, tenantID, subject string) (int, error) {
 	return sqlshared.WorkspaceExposurePresenceDeleteSubject(ctx, s.shared(), tenantID, subject)
 }
+
+func (s *Store) WorkspaceExposurePresenceDrop(ctx context.Context, tenantID, id, subject, stream string) error {
+	return sqlshared.WorkspaceExposurePresenceDrop(ctx, s.shared(), tenantID, id, subject, stream)
+}

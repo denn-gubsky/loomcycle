@@ -61,6 +61,7 @@ type PresenceLister interface {
 type PresenceStore interface {
 	WorkspaceExposurePresenceNote(ctx context.Context, tenantID, id, subject, stream, role string, at, staleBefore, forgetBefore time.Time) error
 	WorkspaceExposurePresenceLeave(ctx context.Context, tenantID, id, subject, stream, role string, at time.Time) error
+	WorkspaceExposurePresenceDrop(ctx context.Context, tenantID, id, subject, stream string) error
 	PresenceLister
 }
 
@@ -177,4 +178,18 @@ func (h *Handler) PublishPresence(ctx context.Context, row store.WorkspaceRow, e
 		return refusal(http.StatusInternalServerError, "internal", "the presence notice could not be encoded")
 	}
 	return h.publishForSurface(ctx, row, fluid.ChannelInput, body, wsspec.PublisherRuntime, SurfacePerson{}, nil)
+}
+
+// DropPresence removes page stream of subject and records nothing else: no
+// last_seen and no notice. The stream's end when the person was refused
+// (unshared, disabled, deleted or erased), so an erasure that removed
+// their rows is not undone by their open page's leaving.
+func (h *Handler) DropPresence(ctx context.Context, tenantID, exposure, stream, subject string) {
+	st := h.presenceStore()
+	if st == nil {
+		return
+	}
+	if err := st.WorkspaceExposurePresenceDrop(ctx, tenantID, exposure, subject, stream); err != nil {
+		slog.WarnContext(ctx, "fluid surface: a refused page's presence could not be removed", "exposure_id", exposure, "err", err)
+	}
 }

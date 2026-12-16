@@ -45,6 +45,17 @@ func WorkspaceExposurePresenceLeave(ctx context.Context, q Querier, tenantID, ex
 	return upsertPresence(ctx, q, tenantID, exposureID, subject, "", role, at)
 }
 
+// WorkspaceExposurePresenceDrop removes page stream of subject and writes
+// nothing else: a page that ended because the person was refused (their
+// membership or account gone, perhaps erased) leaves no last_seen behind.
+func WorkspaceExposurePresenceDrop(ctx context.Context, q Querier, tenantID, exposureID, subject, stream string) error {
+	if _, err := q.Exec(ctx, `DELETE FROM workspace_exposure_presence WHERE tenant_id = ? AND exposure_id = ? AND subject = ? AND stream = ?`,
+		tenantID, exposureID, subject, stream); err != nil {
+		return fmt.Errorf("workspace exposure presence drop: %w", err)
+	}
+	return nil
+}
+
 // upsertPresence writes one row, only while the exposure is live.
 func upsertPresence(ctx context.Context, q Querier, tenantID, exposureID, subject, stream, role string, at time.Time) error {
 	d := q.Dialect()

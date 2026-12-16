@@ -414,6 +414,9 @@ type WorkspaceExposureStore interface {
 	// WorkspaceExposurePresenceLeave removes page stream of subject and
 	// records at as the person's last_seen (their row with stream "").
 	WorkspaceExposurePresenceLeave(ctx context.Context, tenantID, id, subject, stream, role string, at time.Time) error
+	// WorkspaceExposurePresenceDrop removes page stream of subject and
+	// records no last_seen: the page of a person who was refused.
+	WorkspaceExposurePresenceDrop(ctx context.Context, tenantID, id, subject, stream string) error
 	// WorkspaceExposurePresenceList returns the exposure's rows seen at or
 	// after since, ordered by subject then stream.
 	WorkspaceExposurePresenceList(ctx context.Context, tenantID, id string, since time.Time) ([]WorkspaceExposurePresence, error)
