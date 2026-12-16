@@ -212,3 +212,28 @@ func TestSurfaceFeeds_StoppedAtParkRecheckedAtAdopt(t *testing.T) {
 		t.Errorf("the adoption kept the park's stale marks: %s", storedText(e.FluidData))
 	}
 }
+
+// A persistent open refused after its channels were declared (here by the
+// per-user bound) closes its page with the tree still set, so the
+// surface's channels go with it: none stays declared without the tree
+// whose presence keeps a program from speaking as the person on them.
+func TestSurfacePersist_RefusedOpenLeavesNoSurfaceChannelsDeclared(t *testing.T) {
+	f := newPersistToolFixture(t)
+	f.tool.Manager.SetSurfacePersist(lifecycle.PersistLimits{Enabled: true, MaxPerUser: 1})
+	ctx := f.agentRun(t, "alice", "planner", wsPersist)
+	f.mustOK(t, ctx, `{"op":"open","name":"board","lifetime":"durable"}`)
+	f.surfaceOK(t, ctx, `{"op":"open","workspace":"board","persist":true,"tree":`+boardTree+`}`)
+	f.mustOK(t, ctx, `{"op":"open","name":"notes","lifetime":"durable"}`)
+	refusedWith(t, f.surfaceCall(t, ctx, `{"op":"open","workspace":"notes","persist":true,"tree":`+boardTree+`}`), "limit")
+	r := f.row(t, ctx, "notes")
+	if r.Channels != nil {
+		for _, ch := range fluid.Channels {
+			if _, ok := (*r.Channels)[ch]; ok {
+				t.Errorf("a refused persistent open left %q declared", ch)
+			}
+		}
+	}
+	if live, _ := f.st.WorkspaceExposureListByWorkspace(context.Background(), "acme", r.ID); len(live) != 0 {
+		t.Fatalf("a refused persistent open left %d pages", len(live))
+	}
+}

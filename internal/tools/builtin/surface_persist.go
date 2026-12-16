@@ -77,6 +77,9 @@ func (s *Surface) checkPersistOpen(owner lifecycle.Owner, pol tools.WorkspacePol
 	if row.Lifetime != store.WorkspaceLifetimeDurable {
 		return persistRefusal(lifecycle.ErrPersistNotDurable, row.Name), false
 	}
+	if err := lifecycle.CheckOnEvent(in.OnEvent); err != nil {
+		return persistRefusal(err, row.Name), false
+	}
 	return tools.Result{}, true
 }
 

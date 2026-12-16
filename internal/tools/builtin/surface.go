@@ -487,7 +487,13 @@ func (s *Surface) open(ctx context.Context, owner lifecycle.Owner, pol tools.Wor
 		e.FluidTree = &text
 		kept, err := s.Workspace.Manager.PersistSurface(ctx, owner, row, e, tools.AgentName(ctx), in.OnEvent, false)
 		if err != nil {
-			s.withdraw(ctx, owner, row, e.ID, &text)
+			// The channels are declared by now: the page closes with its
+			// tree still set, so its close drops them first, never leaving
+			// them declared with no tree behind them (withdraw clears the
+			// tree first, for a refusal before the declaration).
+			if _, uerr := s.Workspace.Manager.Unexpose(ctx, owner, row.Name, port); uerr != nil {
+				slog.WarnContext(ctx, "surface: cannot close a refused persistent surface's page", "exposure_id", e.ID, "err", uerr)
+			}
 			return persistRefusal(err, row.Name)
 		}
 		rec, _ := store.ParsePersist(kept.Persist)

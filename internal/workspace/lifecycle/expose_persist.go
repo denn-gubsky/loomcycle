@@ -108,6 +108,13 @@ func persistOnEvent(v string) (string, error) {
 	return "", fmt.Errorf("%w: on_event %q: want queue", ErrPersistArgument, v)
 }
 
+// CheckOnEvent refuses an on_event a surface does not take, before
+// anything opens.
+func CheckOnEvent(v string) error {
+	_, err := persistOnEvent(v)
+	return err
+}
+
 // surfaceKeptChannels are the channels of surface id its park keeps,
 // relative to its workspace's prefix: its own three and every member's
 // state (§6.13.2). Everything else of the workspace goes, as at any park.
