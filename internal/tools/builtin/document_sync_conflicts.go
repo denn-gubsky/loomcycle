@@ -401,7 +401,7 @@ func (d *Document) resolveConflict(ctx context.Context, key sqlmem.ScopeKey, msc
 			return errFrom(op+": "+err.Error(), err), nil
 		}
 		wroteLocal = true
-		if w.local, err = d.gitLocalSnapshot(ctx, key, mscope, docID); err != nil {
+		if w.local, err = d.gitLocalSnapshot(ctx, key, mscope, docID, w.b.omitImages()); err != nil {
 			return errFrom(op+": "+err.Error(), err), nil
 		}
 		if !isHead {

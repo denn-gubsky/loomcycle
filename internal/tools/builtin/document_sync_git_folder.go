@@ -51,6 +51,10 @@ const syncFolderCols = `path, source, remote_ref, kind, direction, conflict_rule
 	COALESCE(subject_class, ''), COALESCE(subject_token, ''), COALESCE(agent, ''), last_sync_at,
 	COALESCE(last_outcome, ''), state, created_at, updated_at`
 
+// syncFolderColsImages is syncFolderCols with the images setting, for the reads
+// that provision the scope first (see syncBindingColsImages).
+const syncFolderColsImages = syncFolderCols + `, COALESCE(images, '')`
+
 // syncFolder is a folder binding: the fields of a document's binding, keyed by
 // the folder's path (Path), with no revision or hash of its own.
 type syncFolder struct {
@@ -70,6 +74,9 @@ func scanSyncFolder(r []any) syncFolder {
 	}
 	f.CreatedAt, _ = asInt64(r[15])
 	f.UpdatedAt, _ = asInt64(r[16])
+	if len(r) > 17 {
+		f.Images = asStr(r[17])
+	}
 	return f
 }
 
@@ -83,7 +90,7 @@ func (f syncFolder) view() map[string]any {
 }
 
 func (d *Document) folderRow(ctx context.Context, key sqlmem.ScopeKey, p string) (syncFolder, bool, error) {
-	res, err := d.query(ctx, key, `SELECT `+syncFolderCols+` FROM document_sync_folders WHERE path = ?`, p)
+	res, err := d.query(ctx, key, `SELECT `+syncFolderColsImages+` FROM document_sync_folders WHERE path = ?`, p)
 	if err != nil || len(res.Rows) == 0 {
 		return syncFolder{}, false, err
 	}
@@ -91,7 +98,7 @@ func (d *Document) folderRow(ctx context.Context, key sqlmem.ScopeKey, p string)
 }
 
 func (d *Document) folderRows(ctx context.Context, key sqlmem.ScopeKey) ([]syncFolder, error) {
-	res, err := d.query(ctx, key, `SELECT `+syncFolderCols+` FROM document_sync_folders ORDER BY path`)
+	res, err := d.query(ctx, key, `SELECT `+syncFolderColsImages+` FROM document_sync_folders ORDER BY path`)
 	if err != nil {
 		return nil, err
 	}
@@ -117,10 +124,10 @@ func (d *Document) saveFolder(ctx context.Context, key sqlmem.ScopeKey, f syncFo
 		}
 		return d.execTxn(ctx, txnID, `INSERT INTO document_sync_folders (path, source, remote_ref, kind, direction,
 			conflict_rule, auto, tenant_id, subject, subject_class, subject_token, agent, last_sync_at, last_outcome,
-			state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			state, created_at, updated_at, images) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			f.Path, f.Source, f.RemoteRef, f.Kind, f.Direction, f.ConflictRule, auto, f.TenantID, f.Subject,
 			nullIfEmpty(f.SubjectClass), nullIfEmpty(f.SubjectToken), nullIfEmpty(f.Agent), lastSync,
-			nullIfEmpty(f.LastOutcome), f.State, f.CreatedAt, f.UpdatedAt)
+			nullIfEmpty(f.LastOutcome), f.State, f.CreatedAt, f.UpdatedAt, nullIfEmpty(f.Images))
 	})
 }
 
@@ -157,7 +164,7 @@ func (d *Document) folderCallerCheck(ctx context.Context, key sqlmem.ScopeKey, o
 }
 
 // setRemoteFolder binds a folder to a repository directory (git sources only).
-func (d *Document) setRemoteFolder(ctx context.Context, key sqlmem.ScopeKey, folder string, in docInput, ds config.DocumentSource, direction, rule string) (tools.Result, error) {
+func (d *Document) setRemoteFolder(ctx context.Context, key sqlmem.ScopeKey, folder string, in docInput, ds config.DocumentSource, direction, rule, images string) (tools.Result, error) {
 	if ds.Kind != config.DocumentSourceKindGit {
 		return errValidation("set_remote: a folder (under_path) is bound to a git source only (RFC IC Q7)", "Bind each document with op=set_remote id=<document>, or name a git source."), nil
 	}
@@ -169,21 +176,22 @@ func (d *Document) setRemoteFolder(ctx context.Context, key sqlmem.ScopeKey, fol
 	}
 	// Binding the folder again ends its old binding: a run must hold the old
 	// direction too, as unbind asks (RFC IC Q8).
-	if !tools.IsOffRunPlane(ctx) {
-		old, bound, err := d.folderRow(ctx, key, folder)
-		if err != nil {
-			return errFrom("set_remote: "+err.Error(), err), nil
-		}
-		if bound {
-			if r := syncGrantRefusal(ctx, "set_remote", old.Direction); r != nil {
-				return *r, nil
-			}
+	old, bound, err := d.folderRow(ctx, key, folder)
+	if err != nil {
+		return errFrom("set_remote: "+err.Error(), err), nil
+	}
+	if bound && !tools.IsOffRunPlane(ctx) {
+		if r := syncGrantRefusal(ctx, "set_remote", old.Direction); r != nil {
+			return *r, nil
 		}
 	}
 	now := time.Now().UnixNano()
 	f := syncFolder{Path: folder, syncBinding: syncBinding{Source: in.Source, RemoteRef: in.RemoteRef, Kind: config.DocumentSourceKindGit,
-		Direction: direction, ConflictRule: rule, Auto: in.Auto != nil && *in.Auto, State: syncStateNeverSynced, CreatedAt: now, UpdatedAt: now}}
+		Direction: direction, ConflictRule: rule, Auto: in.Auto != nil && *in.Auto, Images: images, State: syncStateNeverSynced, CreatedAt: now, UpdatedAt: now}}
 	f.TenantID, f.Subject, f.SubjectClass, f.SubjectToken, f.Agent = bindingIdentity(ctx)
+	if bound && imagesSwitched(old.syncBinding, f.syncBinding) {
+		f.State = syncStateLocalAhead
+	}
 	if err := d.saveFolder(ctx, key, f); err != nil {
 		return errFrom("set_remote: "+err.Error(), err), nil
 	}
@@ -280,9 +288,20 @@ func (d *Document) syncGitFolder(ctx context.Context, key sqlmem.ScopeKey, mscop
 		if !bound {
 			now := time.Now().UnixNano()
 			b = syncBinding{DocumentID: m.docID, Source: f.Source, RemoteRef: want, Kind: config.DocumentSourceKindGit,
-				Direction: f.Direction, ConflictRule: f.ConflictRule, Auto: f.Auto, TenantID: f.TenantID, Subject: f.Subject,
+				Direction: f.Direction, ConflictRule: f.ConflictRule, Auto: f.Auto, Images: f.Images, TenantID: f.TenantID, Subject: f.Subject,
 				SubjectClass: f.SubjectClass, SubjectToken: f.SubjectToken, Agent: f.Agent, State: syncStateNeverSynced,
 				CreatedAt: now, UpdatedAt: now}
+			if !dryRun {
+				if err := d.saveBinding(ctx, key, b); err != nil {
+					return errFrom(op+": "+err.Error(), err), nil
+				}
+			}
+		} else if b.Images != f.Images {
+			// The folder's images setting wins over its documents' (RFC IC
+			// Amendment 1): a change to the folder reaches each document here,
+			// at the folder's next sync, and stays on its row for the
+			// document's own syncs.
+			b.Images = f.Images
 			if !dryRun {
 				if err := d.saveBinding(ctx, key, b); err != nil {
 					return errFrom(op+": "+err.Error(), err), nil
@@ -485,12 +504,12 @@ func (d *Document) createFromGitFile(ctx context.Context, key sqlmem.ScopeKey, m
 	docID := resultField(res, "document_id")
 	now := time.Now().UnixNano()
 	b := syncBinding{DocumentID: docID, Source: f.Source, RemoteRef: ref.Branch + ":" + file, Kind: config.DocumentSourceKindGit,
-		Direction: f.Direction, ConflictRule: f.ConflictRule, Auto: f.Auto, TenantID: f.TenantID, Subject: f.Subject,
+		Direction: f.Direction, ConflictRule: f.ConflictRule, Auto: f.Auto, Images: f.Images, TenantID: f.TenantID, Subject: f.Subject,
 		SubjectClass: f.SubjectClass, SubjectToken: f.SubjectToken, Agent: f.Agent, State: syncStateNeverSynced, CreatedAt: now, UpdatedAt: now}
 	if err := d.saveBinding(ctx, key, b); err != nil {
 		return docID, err
 	}
-	local, err := d.gitLocalSnapshot(ctx, key, mscope, docID)
+	local, err := d.gitLocalSnapshot(ctx, key, mscope, docID, b.omitImages())
 	if err != nil {
 		return docID, err
 	}

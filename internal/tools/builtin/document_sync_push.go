@@ -301,7 +301,7 @@ func (p *DocumentSyncPusher) lastAfter(k syncPushDoc) string {
 
 // localHash is the hash a git sync records for the document's text.
 func (p *DocumentSyncPusher) localHash(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, docID string) (string, bool) {
-	local, err := p.d.gitLocalSnapshot(noWrites(ctx), key, mscope, docID)
+	local, err := p.d.gitLocalSnapshot(noWrites(ctx), key, mscope, docID, p.d.bindingImagesNoProvision(ctx, key, docID))
 	if err != nil {
 		return "", false
 	}

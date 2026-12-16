@@ -77,8 +77,10 @@ var errGitSyncNoRoundTrip = errors.New("the document's Markdown does not read ba
 // gitLocalSnapshot renders the document's parts in force as clean Markdown and
 // keys them. The render is export_md's (embeds expanded, no metadata, no
 // provenance line); the parts are that text read back, each paired with the
-// chunk it was rendered from.
-func (d *Document) gitLocalSnapshot(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, docID string) (gitLocalDoc, error) {
+// chunk it was rendered from. With omitImages an image's asset is rendered as
+// a link to its chunk (RFC IC Amendment 1), so the text, its parts and its hash
+// do not move when only the image does.
+func (d *Document) gitLocalSnapshot(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, docID string, omitImages bool) (gitLocalDoc, error) {
 	roots, byParent, err := d.loadChunkTree(ctx, key, docID)
 	if err != nil {
 		return gitLocalDoc{}, err
@@ -88,7 +90,7 @@ func (d *Document) gitLocalSnapshot(ctx context.Context, key sqlmem.ScopeKey, ms
 		return gitLocalDoc{}, fmt.Errorf("document %s has no root", docID)
 	}
 	var b strings.Builder
-	if err := d.renderChunkTree(ctx, key, mscope, &b, roots[:1], byParent, 0, false); err != nil {
+	if err := renderChunkTreeImages(d.liveTreeSource(ctx, key, mscope), &b, roots[:1], byParent, 0, false, omitImages); err != nil {
 		return gitLocalDoc{}, err
 	}
 	type walked struct{ id, parent, title string }
@@ -263,6 +265,14 @@ func gitAgreedBase(after gitLocalDoc, remote []incomingPart, remoteLocal map[int
 			out = append(out, editionPart{id: id, parentID: after.parentID[i], anchor: p.anchor, stableID: p.anchor, body: p.c.body})
 			continue
 		}
+		// An image this side holds as a link and the file holds as its bytes,
+		// with the same caption, was taken in from the file (a pull, or a
+		// document made from the file): the base is the file's text, so the next
+		// pull finds the file unchanged and the next push writes the link.
+		if ri, ok := byID[id]; ok && gitImageTakenIn(p, remote[ri]) {
+			out = append(out, editionPart{id: id, parentID: after.parentID[i], anchor: p.anchor, stableID: p.anchor, body: remote[ri].c.body})
+			continue
+		}
 		if h, ok := oldByID[id]; ok {
 			h.parentID = after.parentID[i]
 			out = append(out, h)
@@ -317,7 +327,7 @@ type gitDocWork struct {
 
 // snapshotFor reads the document again for w, in the form w compares in.
 func (d *Document) snapshotFor(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, w *gitDocWork) (gitLocalDoc, error) {
-	l, err := d.gitLocalSnapshot(ctx, key, mscope, w.b.DocumentID)
+	l, err := d.gitLocalSnapshot(ctx, key, mscope, w.b.DocumentID, w.b.omitImages())
 	if err != nil || w.canon == nil {
 		return l, err
 	}
@@ -367,7 +377,7 @@ func gitRemoteRevision(commit, blob string) string {
 func (d *Document) prepareGitDoc(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, s *gitSyncSession, b syncBinding, ref gitSyncRef) (*gitDocWork, error) {
 	w := &gitDocWork{b: b, ref: ref}
 	var err error
-	if w.local, err = d.gitLocalSnapshot(ctx, key, mscope, b.DocumentID); err != nil {
+	if w.local, err = d.gitLocalSnapshot(ctx, key, mscope, b.DocumentID, b.omitImages()); err != nil {
 		return nil, err
 	}
 	if w.remote, w.blob, w.exists, err = s.read(ref.Path); err != nil {

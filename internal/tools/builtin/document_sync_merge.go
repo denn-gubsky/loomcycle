@@ -495,6 +495,18 @@ func (d *Document) mergeGitDoc(ctx context.Context, key sqlmem.ScopeKey, mscope 
 			return res, fmt.Errorf("update part %q: %w", lp.anchor, err)
 		}
 		rep.Written = true
+		// An image put in git over its link is pulled as the chunk's asset
+		// (RFC IC Amendment 1). One the asset store refuses is reported, and
+		// the stored image stays.
+		if w.b.omitImages() && rp.c.assetData != "" {
+			why, err := d.pullGitImage(ctx, key, mscope, lp.c.oldID, rp)
+			if err != nil {
+				return res, fmt.Errorf("update part %q: image: %w", lp.anchor, err)
+			}
+			if why != "" {
+				rep.Conflicts = append(rep.Conflicts, notePart(rp, "the image in the file was not taken: "+why))
+			}
+		}
 	}
 	if headTake == conflictKeptRemote {
 		if err := d.writeGitPart(ctx, key, mscope, w.local.rootID, w.local.revision[w.local.rootID], w.remoteHead.title, w.remoteHead.body); err != nil {
@@ -623,6 +635,9 @@ func keepRemovedBase(next, old []editionPart, after gitLocalDoc, remoteHas map[s
 // writeGitPart sets a part's (or the root's) title and text, through
 // update_chunk so history keeps what it replaced.
 func (d *Document) writeGitPart(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, id string, rev int, title, body string) error {
+	// A part that is this chunk's image link writes only its caption: the
+	// chunk keeps its asset (RFC IC Amendment 1).
+	body = unwrapGitImagePlaceholder(body, id)
 	raw, _ := json.Marshal(map[string]any{"id": id, "revision": rev, "title": title, "body": body})
 	res, err := d.updateChunk(ctx, key, mscope, docInput{ID: id, Revision: &rev, Title: title, Body: body}, raw)
 	if err != nil {
