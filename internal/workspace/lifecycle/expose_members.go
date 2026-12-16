@@ -191,6 +191,10 @@ func (m *Manager) checkEntries(owner string, entries []MemberEntry, now time.Tim
 	return nil
 }
 
+// ValidMemberID is validMemberID, for a snapshot restore to hold a
+// restored member entry to the share's own check.
+func ValidMemberID(id string) bool { return validMemberID(id) }
+
 // validMemberID: a plain name, never a reserved subject (a person's,
 // component's or the application's marker), a tenant-wide entry or a
 // wildcard.
@@ -539,6 +543,11 @@ func (m *Manager) surfaceAgent(ctx context.Context, e store.WorkspaceExposure) (
 	s.mu.Unlock()
 	if ok {
 		return name, nil
+	}
+	// A persistent surface names its agent on its record: a parked one has
+	// no run, and an adopting run is of the same agent (RFC IH D25).
+	if rec, ok := store.ParsePersist(e.Persist); ok {
+		return rec.Agent, nil
 	}
 	if e.RunID == "" {
 		return "", fmt.Errorf("surface %s names no run", e.ID)

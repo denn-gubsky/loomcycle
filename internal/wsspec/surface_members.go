@@ -29,6 +29,11 @@ func SurfaceRoleOf(origin string) (string, bool) {
 // and the workspace's release drops it with the rest of its prefix.
 const memberStatePrefix = "_state/"
 
+// MemberStatePrefix is the start of every member's own page state of
+// surface exposure, relative to its workspace's prefix: what a persistent
+// surface's park keeps with the surface's own channels (RFC IH §6.13.2).
+func MemberStatePrefix(exposure string) string { return memberStatePrefix + exposure + "/" }
+
 // MemberStateChannel is the channel a member's own bound input and host
 // context of surface exposure are kept on (RFC IH §6.5): one message, the
 // member's, written by the core alone, apart from the owner's state and

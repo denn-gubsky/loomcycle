@@ -124,6 +124,10 @@ func (s *Server) handleExposureList(w http.ResponseWriter, r *http.Request) {
 		s.handleSharedExposureList(w, r, p)
 		return
 	}
+	if r.URL.Query().Get("persistent") == "true" {
+		s.handlePersistentExposureList(w, r, p)
+		return
+	}
 	list, err := s.exposures.x.UserExposures(r.Context(), p.TenantID, p.Subject)
 	if err != nil {
 		slog.WarnContext(r.Context(), "workspace exposure: cannot list the caller's pages", "err", err)

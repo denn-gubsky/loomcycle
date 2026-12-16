@@ -3835,6 +3835,11 @@ func (s *Server) exposureRoutes(mux *http.ServeMux) *http.ServeMux {
 	mux.Handle("GET /v1/workspaces/exposure-members/{id}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleExposureMembers))))
 	mux.Handle("PUT /v1/workspaces/exposure-members/{id}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleExposureMembersPut))))
 	mux.Handle("DELETE /v1/workspaces/exposure-members/{id}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleExposureMembersDelete))))
+	// A page's close, and a persistent surface's on_event or persistence,
+	// by its owner without a run (RFC IH §6.13.5, §6.13.7). The id with no
+	// slash after it, as the state read: the page is under {id}/.
+	mux.Handle("DELETE /v1/workspaces/exposures/{id}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleExposureClose))))
+	mux.Handle("PATCH /v1/workspaces/exposures/{id}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleExposurePatch))))
 	// RFC HM Amendment 3: a FluidUI custom component's host document. The
 	// same static page for every surface, holding nothing of any of them,
 	// and served without a credential on purpose: a component's frame must

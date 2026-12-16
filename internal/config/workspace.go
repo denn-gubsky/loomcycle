@@ -141,6 +141,31 @@ type WorkspaceSurfaceConfig struct {
 	// Sharing is workspace.surface.sharing (RFC IH §8): other users and
 	// groups of the surface's tenant as its members. Off unless enabled.
 	Sharing WorkspaceSurfaceSharing `yaml:"sharing,omitempty"`
+	// Persist is workspace.surface.persist (RFC IH §6.13): a surface on a
+	// durable workspace that outlives its run. Off unless enabled.
+	Persist WorkspaceSurfacePersist `yaml:"persist,omitempty"`
+}
+
+// WorkspaceSurfacePersist is workspace.surface.persist (RFC IH §6.13, D21,
+// D32): whether an agent with the surface_persist grant may keep a surface
+// past its run, how many each user keeps, how long a parked one lives
+// unused, and how much of its workspace's pictures and scripts its park
+// copies into the core.
+type WorkspaceSurfacePersist struct {
+	// Enabled lets a surface on a durable workspace be made persistent.
+	// Off by default: off, every surface closes with its run, as before,
+	// and the next sweep closes every parked one (persist_off).
+	Enabled bool `yaml:"enabled,omitempty"`
+	// MaxPerUser bounds a user's persistent surfaces, live or parked.
+	// Default 4.
+	MaxPerUser int `yaml:"max_per_user,omitempty"`
+	// IdleCloseS closes a persistent surface nobody opened, no run held
+	// and no event reached for this long. Default 604800 (7 days), at most
+	// 7776000 (90 days).
+	IdleCloseS int `yaml:"idle_close_s,omitempty"`
+	// MaxAssetMB bounds the pictures and component scripts a surface's park
+	// copies into the core, together. Default 16.
+	MaxAssetMB int `yaml:"max_asset_mb,omitempty"`
 }
 
 // WorkspaceSurfaceSharing is workspace.surface.sharing (RFC IH §6.1, §8):
@@ -276,6 +301,13 @@ const (
 	MaxWorkspaceSurfaceSharingMemberConns         = 1024
 	MaxWorkspaceSurfaceSharingPerMemberPerMinute  = 6000
 	MaxWorkspaceSurfaceMaxFeedCalls               = 256
+	// workspace.surface.persist's bounds (RFC IH D32).
+	DefaultWorkspaceSurfacePersistMaxPerUser = 4
+	MaxWorkspaceSurfacePersistMaxPerUser     = 1000
+	DefaultWorkspaceSurfacePersistIdleCloseS = 7 * 86400
+	MaxWorkspaceSurfacePersistIdleCloseS     = 90 * 86400
+	DefaultWorkspaceSurfacePersistMaxAssetMB = 16
+	MaxWorkspaceSurfacePersistMaxAssetMB     = 256
 )
 
 // WorkspaceLinkConfig is `workspace.link` (RFC HL §6, §7): whether an agent
@@ -664,6 +696,15 @@ func (w WorkspaceConfig) Resolved() WorkspaceConfig {
 	if w.Surface.Sharing.MaxConnectionsPerMember == 0 {
 		w.Surface.Sharing.MaxConnectionsPerMember = DefaultWorkspaceSurfaceSharingMemberConns
 	}
+	if w.Surface.Persist.MaxPerUser == 0 {
+		w.Surface.Persist.MaxPerUser = DefaultWorkspaceSurfacePersistMaxPerUser
+	}
+	if w.Surface.Persist.IdleCloseS == 0 {
+		w.Surface.Persist.IdleCloseS = DefaultWorkspaceSurfacePersistIdleCloseS
+	}
+	if w.Surface.Persist.MaxAssetMB == 0 {
+		w.Surface.Persist.MaxAssetMB = DefaultWorkspaceSurfacePersistMaxAssetMB
+	}
 	if w.Expose.MaxConnections == 0 {
 		w.Expose.MaxConnections = DefaultWorkspaceExposeMaxConnections
 	}
@@ -1033,6 +1074,9 @@ func (w *WorkspaceConfig) UnmarshalYAML(n *yaml.Node) error {
 	if err := strictKeys(valueOf(valueOf(n, "surface"), "sharing"), "workspace.surface.sharing", nil, reflect.TypeOf(WorkspaceSurfaceSharing{})); err != nil {
 		return err
 	}
+	if err := strictKeys(valueOf(valueOf(n, "surface"), "persist"), "workspace.surface.persist", nil, reflect.TypeOf(WorkspaceSurfacePersist{})); err != nil {
+		return err
+	}
 	type plain WorkspaceConfig
 	return n.Decode((*plain)(w))
 }
@@ -1135,7 +1179,28 @@ func validateWorkspaceSurface(s WorkspaceSurfaceConfig) error {
 	if err := validateSurfaceSharing(s.Sharing); err != nil {
 		return err
 	}
+	if err := validateSurfacePersist(s.Persist); err != nil {
+		return err
+	}
 	return validateMapTiles(s.MapTiles)
+}
+
+// validateSurfacePersist holds workspace.surface.persist's numbers to their
+// bounds; 0 is each one's default.
+func validateSurfacePersist(p WorkspaceSurfacePersist) error {
+	for _, b := range []struct {
+		key          string
+		v, def, most int
+	}{
+		{"max_per_user", p.MaxPerUser, DefaultWorkspaceSurfacePersistMaxPerUser, MaxWorkspaceSurfacePersistMaxPerUser},
+		{"idle_close_s", p.IdleCloseS, DefaultWorkspaceSurfacePersistIdleCloseS, MaxWorkspaceSurfacePersistIdleCloseS},
+		{"max_asset_mb", p.MaxAssetMB, DefaultWorkspaceSurfacePersistMaxAssetMB, MaxWorkspaceSurfacePersistMaxAssetMB},
+	} {
+		if b.v < 0 || b.v > b.most {
+			return fmt.Errorf("workspace.surface.persist.%s: %d is out of range (0 for the default %d, or 1 to %d)", b.key, b.v, b.def, b.most)
+		}
+	}
+	return nil
 }
 
 // validateSurfaceSharing holds workspace.surface.sharing's numbers to their

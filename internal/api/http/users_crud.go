@@ -13,6 +13,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -572,6 +573,23 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, "user_delete_failed", err.Error())
 		return
 	}
+	// Its pages close before the row goes (RFC IH §6.13.5, owner_gone): a
+	// page must not stay reachable on an account that is no more. A close
+	// that fails stops the delete, for the operator to retry. Only for a row
+	// that is there: a delete that will answer 404 closes nothing, since a
+	// deployment that keeps no user rows has page owners all the same.
+	var nf *store.ErrNotFound
+	if _, err := s.store.UserGet(r.Context(), tenant, subject); errors.As(err, &nf) {
+		writeJSONError(w, http.StatusNotFound, "user_not_found", "no such user in this tenant")
+		return
+	} else if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "user_delete_failed", err.Error())
+		return
+	}
+	if err := s.closeUserSurfaces(r.Context(), tenant, subject); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "user_delete_failed", "the user's pages could not be closed: "+err.Error())
+		return
+	}
 	removed, err := s.store.UserDelete(r.Context(), tenant, subject)
 	if errors.Is(err, store.ErrUserErased) {
 		writeUserErased(w)
@@ -585,6 +603,17 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusNotFound, "user_not_found", "no such user in this tenant")
 		return
 	}
+	// And again once the row and its deletion mark are written: a page a
+	// still-live run of the user opened in between closes too (the mark
+	// refuses any later one). A failure here is logged: the row is gone,
+	// and the sweep closes what is left owner_gone.
+	// The row is gone whatever the client does now: the close runs past a
+	// request that hangs up, within a bound of its own.
+	closeCtx, cancelClose := context.WithTimeout(context.WithoutCancel(r.Context()), userPagesCloseTimeout)
+	if err := s.closeUserSurfaces(closeCtx, tenant, subject); err != nil {
+		slog.WarnContext(r.Context(), "users: cannot close a deleted user's pages; the sweep closes them", "tenant", tenant, "err", err)
+	}
+	cancelClose()
 	// The store retired the user's bindings and dropped its memberships with
 	// the row: refresh the cached sets everywhere, and audit it.
 	deleted = true

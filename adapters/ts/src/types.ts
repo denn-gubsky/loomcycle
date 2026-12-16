@@ -73,6 +73,10 @@ export type EventType =
   // rides `AgentEvent.surface`.
   | "surface"
   | "surface_closed"
+  // A persistent surface the run held parked at the run's end instead of
+  // closing (RFC IH §6.13): it stays served until a later run of the same
+  // agent and user adopts it. The payload rides `AgentEvent.surface`.
+  | "surface_parked"
   // A workspace the run owns was lost (its worker went away) or is ready
   // again, whether or not it showed a page. The payload rides
   // `AgentEvent.workspace_state`.

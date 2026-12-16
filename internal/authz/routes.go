@@ -688,4 +688,10 @@ var httpRoutes = []Route{
 	row("GET /v1/workspaces/exposure-members/{id}", ScopeRunsRead, false, q("read", "run", "*")),
 	row("PUT /v1/workspaces/exposure-members/{id}", ScopeRunsCreate, false, q("steer", "run", "*")),
 	row("DELETE /v1/workspaces/exposure-members/{id}", ScopeRunsRead, false, q("read", "run", "*")),
+	// A page's close and a persistent surface's patch (RFC IH §6.13.5):
+	// each changes what a run left behind, so each takes the scope a run
+	// is steered with. The handler admits the page's owner and, for the
+	// close only, an operator of its tenant (D28).
+	row("DELETE /v1/workspaces/exposures/{id}", ScopeRunsCreate, false, q("steer", "run", "*")),
+	row("PATCH /v1/workspaces/exposures/{id}", ScopeRunsCreate, false, q("steer", "run", "*")),
 }

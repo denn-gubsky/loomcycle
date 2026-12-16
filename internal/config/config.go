@@ -9183,12 +9183,18 @@ func workspaceSurfaceWarnings(name string, a AgentDef, ws WorkspaceConfig) []str
 	if w != nil && w.SurfaceShare && !w.Surface {
 		return []string{fmt.Sprintf("agent %q: workspace.surface_share is granted without workspace.surface, so it has no surface to share; grant surface too, or drop surface_share", name)}
 	}
+	if w != nil && w.SurfacePersist && (!w.Surface || !w.Durable) {
+		return []string{fmt.Sprintf("agent %q: workspace.surface_persist is granted without workspace.surface and workspace.durable, so it has no surface to keep; grant both, or drop surface_persist", name)}
+	}
 	if w == nil || !w.Surface {
 		return nil
 	}
 	var out []string
 	if w.SurfaceShare && !ws.Surface.Sharing.Enabled {
 		out = append(out, fmt.Sprintf("agent %q: workspace.surface_share is granted but workspace.surface.sharing.enabled is off, so every share it makes is refused; set workspace.surface.sharing.enabled to let its surfaces have members", name))
+	}
+	if w.SurfacePersist && !ws.Surface.Persist.Enabled {
+		out = append(out, fmt.Sprintf("agent %q: workspace.surface_persist is granted but workspace.surface.persist.enabled is off, so every surface it keeps is refused; set workspace.surface.persist.enabled to let its surfaces outlive its runs", name))
 	}
 	if !ws.Surface.Enabled {
 		out = append(out, fmt.Sprintf("agent %q: workspace.surface is granted but workspace.surface.enabled is off, so every surface it opens is refused; set workspace.surface.enabled (with workspace.link and workspace.expose) to let it open FluidUI surfaces", name))
@@ -9215,7 +9221,7 @@ func workspaceFromDiscovered(w *agents.AgentWorkspace) *AgentWorkspace {
 		return nil
 	}
 	return &AgentWorkspace{Ops: append([]string(nil), w.Ops...), Open: w.Open, Share: w.Share, Expose: w.Expose, Connect: w.Connect, Durable: w.Durable, Templates: w.Templates,
-		Roots: w.Roots, Link: w.Link, Surface: w.Surface, SurfaceShare: w.SurfaceShare, Egress: append([]string(nil), w.Egress...), Engine: w.Engine, Toolchains: append([]string(nil), w.Toolchains...),
+		Roots: w.Roots, Link: w.Link, Surface: w.Surface, SurfaceShare: w.SurfaceShare, SurfacePersist: w.SurfacePersist, Egress: append([]string(nil), w.Egress...), Engine: w.Engine, Toolchains: append([]string(nil), w.Toolchains...),
 		FeedTools: append([]string(nil), w.FeedTools...)}
 }
 

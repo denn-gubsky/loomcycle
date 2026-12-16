@@ -488,6 +488,12 @@ func UserDeleteUnbind(ctx context.Context, db DB, tenantID, subject string) (boo
 			return err
 		}
 		removed = true
+		// The deletion's mark (RFC IH §6.13.5): what tells a deleted owner
+		// of a persistent surface apart from one with no row ever.
+		if _, err := tx.Exec(ctx, `INSERT INTO user_deletions (tenant_id, subject, deleted_at) VALUES (?, ?, ?)`,
+			tenantID, subject, tx.Dialect().TimeArg(time.Now().UTC())); err != nil {
+			return err
+		}
 		b, err := tx.Exec(ctx, `UPDATE acl_bindings SET retired_at = ?
 			WHERE tenant_id = ? AND subject_kind = 'user' AND subject_id = ? AND retired_at IS NULL`,
 			tx.Dialect().TimeArg(time.Now().UTC()), tenantID, subject)

@@ -2684,6 +2684,16 @@ type UserStore interface {
 	// erasure's tombstone is never deleted: ErrUserErased.
 	UserDelete(ctx context.Context, tenantID, subject string) (bool, error)
 
+	// UserLastDeletedAt is when (tenantID, subject)'s user row was last
+	// deleted, and whether it ever was: UserDelete marks each deletion in
+	// its own transaction (RFC IH §6.13.5), and the mark is never removed,
+	// so a missing row of a deleted user is told apart from a deployment
+	// that keeps no user rows.
+	UserLastDeletedAt(ctx context.Context, tenantID, subject string) (time.Time, bool, error)
+	// UserDeletionMarks counts (tenantID, subject)'s deletion marks: what
+	// an erasure reports as retained.
+	UserDeletionMarks(ctx context.Context, tenantID, subject string) (int, error)
+
 	// ListTenants enumerates tenants that have RUN something, with derived
 	// per-tenant counts. A GROUP BY over runs.tenant_id, mirroring ListUsers —
 	// there is no tenants table, and this deliberately does not create one.
@@ -3926,6 +3936,16 @@ type ChannelStore interface {
 	// refuses any name wsspec.Split does not take, and matches the name
 	// exactly. Idempotent; returns the number of messages deleted.
 	ChannelDropWorkspaceChannel(ctx context.Context, tenantID, name string) (int, error)
+
+	// ChannelDropWorkspaceChannels is ChannelDropPrefix for a selection of
+	// one workspace's channels (RFC IH P4a): under prefix (refused unless
+	// wsspec.IsWorkspaceChannelPrefix), the channels names matches, or with
+	// keep every channel it does not. Each name is relative to the prefix,
+	// matched exactly, or as a prefix of its own when it ends in "/". A
+	// persistent surface's park keeps its channels and drops the rest of
+	// its workspace's; its close drops its own. Idempotent; returns the
+	// number of messages deleted.
+	ChannelDropWorkspaceChannels(ctx context.Context, tenantID, prefix string, names []string, keep bool) (int, error)
 
 	// ChannelOrphanWorkspacePrefixes returns up to limit workspace channel
 	// prefixes (_ws/<id>/) that still hold a message or a cursor while the

@@ -103,6 +103,16 @@ type RestoreOptions struct {
 	// snapshot's. nil keeps none.
 	WorkspaceEgressRoutes []string
 
+	// SurfaceMembers holds a restored parked surface's members to the
+	// checks a share makes on this host (RFC IH D31): nil, or sharing off,
+	// restores no member.
+	SurfaceMembers *SurfaceMemberCheck
+
+	// SurfacePages holds a restored parked surface's idle timeout and feeds
+	// to this host's bounds (RFC IH D31). nil restores no idle timeout of
+	// the snapshot's and checks feeds with the defaults.
+	SurfacePages *SurfacePageBounds
+
 	// DocumentExists reports whether a document a restored Path name points
 	// at is on this host. It takes the dirent's own coordinates (tenant,
 	// scope, scope_id — the dirent plane's, which SQL Memory keys

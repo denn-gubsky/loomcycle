@@ -206,7 +206,10 @@ func volumesSection() schemaPlan {
 			fluid_design     TEXT,
 			viewer_lease_expires_at INTEGER,
 			shared                  INTEGER NOT NULL DEFAULT 0,
-			shared_with_feeds       INTEGER NOT NULL DEFAULT 0
+			shared_with_feeds       INTEGER NOT NULL DEFAULT 0,
+			persist                 TEXT,
+			owner_state             TEXT NOT NULL DEFAULT 'run',
+			parked_at               INTEGER
 		)`,
 		`CREATE INDEX IF NOT EXISTS workspace_exposures_by_workspace ON workspace_exposures (tenant_id, workspace_id)`,
 		`CREATE INDEX IF NOT EXISTS workspace_exposures_by_last_used ON workspace_exposures (last_used_at)`,
@@ -226,6 +229,29 @@ func volumesSection() schemaPlan {
 			PRIMARY KEY (tenant_id, exposure_id, kind, member_id)
 		)`,
 		`CREATE INDEX IF NOT EXISTS workspace_exposure_members_by_member ON workspace_exposure_members (tenant_id, kind, member_id)`,
+		// RFC IH P4a: the pictures and component scripts a persistent
+		// surface's tree named, copied at its park so a parked page reads no
+		// workspace (D24). Deleted with the surface's close and its
+		// workspace's row. Mirrors postgres migration 0173.
+		`CREATE TABLE IF NOT EXISTS workspace_exposure_assets (
+			tenant_id   TEXT    NOT NULL DEFAULT '',
+			exposure_id TEXT    NOT NULL,
+			path        TEXT    NOT NULL,
+			sha256      TEXT    NOT NULL,
+			media_type  TEXT    NOT NULL,
+			size        INTEGER NOT NULL,
+			bytes       BLOB    NOT NULL,
+			PRIMARY KEY (tenant_id, exposure_id, path)
+		)`,
+		// RFC IH P4a: each deletion of a user row, so a persistent surface
+		// whose owner was deleted closes (owner_gone). Mirrors postgres
+		// migration 0173.
+		`CREATE TABLE IF NOT EXISTS user_deletions (
+			tenant_id  TEXT    NOT NULL DEFAULT '',
+			subject    TEXT    NOT NULL,
+			deleted_at INTEGER NOT NULL,
+			PRIMARY KEY (tenant_id, subject, deleted_at)
+		)`,
 		// RFC L OSS multi-tenant authorization — bearer tokens bound to
 		// an authoritative principal (tenant_id + subject + allowed_scopes).
 		// NOT versioned/forkable: no version, no active pointer, no parent.
@@ -249,5 +275,11 @@ func volumesSection() schemaPlan {
 		)`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS idx_operator_token_hash ON operator_token_defs(token_hash)`,
 		`CREATE INDEX IF NOT EXISTS operator_token_defs_by_name ON operator_token_defs(name, created_at DESC)`,
+	}, fixups: []string{
+		// RFC IH P4a: a user erased before user_deletions existed has a
+		// tombstone and no mark; each gets one at its erasure's time.
+		// Idempotent, so it replays every open. Mirrors postgres 0173.
+		`INSERT OR IGNORE INTO user_deletions (tenant_id, subject, deleted_at)
+			SELECT tenant_id, subject, erased_at FROM users WHERE erased_at IS NOT NULL`,
 	}}
 }

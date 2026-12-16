@@ -689,6 +689,10 @@ func workspaceError(err error, name string) tools.Result {
 		return workspaceRefusal("invalid_argument", err.Error())
 	case errors.Is(err, lifecycle.ErrDurableOverMCP), errors.Is(err, lifecycle.ErrRootOverMCP), errors.Is(err, lifecycle.ErrLinkOverMCP):
 		return workspaceRefusal("not_over_mcp", err.Error())
+	case errors.Is(err, lifecycle.ErrOwnerGone):
+		return workspaceRefusal("owner_gone", err.Error())
+	case errors.Is(err, lifecycle.ErrSurfaceChannelsParked):
+		return workspaceRefusal("conflict", err.Error())
 	case errors.Is(err, lifecycle.ErrNoLink):
 		return workspaceRefusal("no_link", err.Error())
 	case errors.Is(err, lifecycle.ErrRootRefused):
@@ -943,7 +947,39 @@ func (w *Workspace) finishOpen(ctx context.Context, o lifecycle.Owner, req lifec
 	if req.Channels != nil {
 		w.declared(ctx, row, out)
 	}
+	w.withParkedSurface(ctx, row, out)
 	return workspaceOK(out)
+}
+
+// withParkedSurface adds to a durable open's answer the parked surface the
+// workspace keeps (RFC IH §6.13.3), so the run knows there is one to adopt
+// or, for another agent of the user, that it stays parked and served.
+func (w *Workspace) withParkedSurface(ctx context.Context, row store.WorkspaceRow, out map[string]any) {
+	if row.Lifetime != store.WorkspaceLifetimeDurable {
+		return
+	}
+	ps, ok, err := w.Manager.ParkedSurfaceOf(ctx, row)
+	if err != nil || !ok {
+		return
+	}
+	out["surface"] = parkedSurfaceEntry(ctx, ps)
+}
+
+// parkedSurfaceEntry is a parked surface as the Workspace tool shows it:
+// never its tree or data, never who its members are. adoptable says
+// whether this run's agent is the one that kept it (D25); it grants
+// nothing, since op=adopt checks every grant again.
+func parkedSurfaceEntry(ctx context.Context, ps lifecycle.ParkedSurface) map[string]any {
+	s := map[string]any{"exposure_id": ps.Exposure.ID, "title": ps.Exposure.Title, "members": ps.Members, "queued_events": ps.QueuedEvents}
+	if ps.Exposure.ParkedAt != nil {
+		s["parked_since"] = ps.Exposure.ParkedAt.Format(time.RFC3339)
+	}
+	adoptable := ps.Record.Agent == tools.AgentName(ctx)
+	s["adoptable"] = adoptable
+	if !adoptable {
+		s["note"] = "another agent of your user kept this surface: only a run of that agent adopts it; it stays parked and served"
+	}
+	return s
 }
 
 // parseChannels reads a declaration (RFC HL §2) under workspace.link's
@@ -1153,7 +1189,9 @@ func (w *Workspace) list(ctx context.Context, o lifecycle.Owner, durable bool) t
 			return workspaceError(err, "")
 		}
 		if parked != nil {
-			body["parked"] = parkedEntries(parked)
+			entries := parkedEntries(parked)
+			w.withParkedSurfaces(ctx, parked, entries)
+			body["parked"] = entries
 		}
 		if truncated {
 			body["parked_truncated"] = true
@@ -1187,6 +1225,17 @@ func parkedEntries(parked []lifecycle.ParkedWorkspace) []map[string]any {
 		out = append(out, e)
 	}
 	return out
+}
+
+// withParkedSurfaces names, on each parked entry, the parked surface its
+// workspace keeps (RFC IH §6.13.8), so a new run knows there is one to
+// adopt. entries is parkedEntries(parked), in its order.
+func (w *Workspace) withParkedSurfaces(ctx context.Context, parked []lifecycle.ParkedWorkspace, entries []map[string]any) {
+	for i, p := range parked {
+		if ps, ok, err := w.Manager.ParkedSurfaceOf(ctx, p.Row); err == nil && ok {
+			entries[i]["surface"] = parkedSurfaceEntry(ctx, ps)
+		}
+	}
 }
 
 // stripURLUser drops a URL's user part; a URL that does not parse is left

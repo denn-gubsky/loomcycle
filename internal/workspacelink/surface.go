@@ -2,8 +2,10 @@ package workspacelink
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/fluid"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -50,4 +52,38 @@ func SurfaceCheck(st ExposureLister) func(ctx context.Context, row store.Workspa
 		}
 		return nil
 	}
+}
+
+// SurfaceChannels is the declaration a FluidUI surface adds to its
+// workspace's (RFC HM §3): the channels the core publishes the person's
+// events and input on, and their state.
+func SurfaceChannels() map[string]store.WorkspaceChannel {
+	no := false
+	return map[string]store.WorkspaceChannel{
+		fluid.ChannelEvents: {From: store.WorkspaceChannelFromApp, Wake: true},
+		fluid.ChannelInput:  {From: store.WorkspaceChannelFromApp},
+		fluid.ChannelState:  {From: store.WorkspaceChannelFromApp, MaxMessages: 1, Listen: &no},
+	}
+}
+
+// ParkedSurfaceChannels is the declaration a parked persistent surface's
+// intake publishes against (RFC IH §6.13.4): its workspace declares nothing
+// while parked, so the surface's own channels are held to SurfaceChannels'
+// bounds, resolved as any declaration is, with events kept as long as the
+// page lives unused (D27: a queued event does not expire before the page
+// itself would).
+func ParkedSurfaceChannels(eventsTTL time.Duration) (store.WorkspaceChannels, error) {
+	raw, err := json.Marshal(SurfaceChannels())
+	if err != nil {
+		return nil, err
+	}
+	decl, err := ParseDeclaration(raw, len(fluid.Channels))
+	if err != nil {
+		return nil, err
+	}
+	if ev, ok := decl[fluid.ChannelEvents]; ok && eventsTTL > 0 {
+		ev.TTLSeconds = int(eventsTTL / time.Second)
+		decl[fluid.ChannelEvents] = ev
+	}
+	return decl, nil
 }

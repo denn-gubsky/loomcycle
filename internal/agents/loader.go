@@ -236,9 +236,11 @@ type AgentWorkspace struct {
 	Link      bool     `yaml:"link"`
 	Surface   bool     `yaml:"surface"`
 	// SurfaceShare: RFC IH §6.2.
-	SurfaceShare bool     `yaml:"surface_share"`
-	Egress       []string `yaml:"egress"`
-	Engine       string   `yaml:"engine"`
+	SurfaceShare bool `yaml:"surface_share"`
+	// SurfacePersist: RFC IH §6.13.
+	SurfacePersist bool     `yaml:"surface_persist"`
+	Egress         []string `yaml:"egress"`
+	Engine         string   `yaml:"engine"`
 	// Toolchains: RFC HH §4; checked by config.ValidateAgentWorkspace.
 	Toolchains []string `yaml:"toolchains"`
 	// FeedTools: RFC HR §3.5; checked by config.ValidateAgentWorkspace.
@@ -249,9 +251,9 @@ func (w *AgentWorkspace) UnmarshalYAML(n *yaml.Node) error {
 	if n.Kind == yaml.MappingNode {
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			switch k := n.Content[i].Value; k {
-			case "ops", "open", "share", "expose", "connect", "durable", "templates", "roots", "link", "surface", "surface_share", "egress", "engine", "toolchains", "feed_tools":
+			case "ops", "open", "share", "expose", "connect", "durable", "templates", "roots", "link", "surface", "surface_share", "surface_persist", "egress", "engine", "toolchains", "feed_tools":
 			default:
-				return fmt.Errorf("workspace: unknown key %q (the block takes: connect, durable, egress, engine, expose, feed_tools, link, open, ops, roots, share, surface, surface_share, templates, toolchains)", k)
+				return fmt.Errorf("workspace: unknown key %q (the block takes: connect, durable, egress, engine, expose, feed_tools, link, open, ops, roots, share, surface, surface_persist, surface_share, templates, toolchains)", k)
 			}
 		}
 	}

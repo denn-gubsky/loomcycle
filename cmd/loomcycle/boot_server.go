@@ -424,6 +424,11 @@ func (b *boot) wireServerCatalog() {
 			b.workspaces.SetSurfaceSharing(lifecycle.SharingLimits{Enabled: sh.Enabled, MaxMembers: sh.MaxMembers,
 				MaxMemberTTL: time.Duration(sh.MaxMemberTTLS) * time.Second, EventsPerMember: sh.MaxEventsPerMemberPerMinute,
 				WakesPerMember: sh.MaxWakesPerMemberPerMinute, AllowWithFeeds: sh.AllowWithFeeds}, srv.SurfaceMemberDirectory())
+			// RFC IH §6.13: a surface that outlives its run; off unless the
+			// operator turns it on.
+			ps := b.cfg.Workspace.Resolved().Surface.Persist
+			b.workspaces.SetSurfacePersist(lifecycle.PersistLimits{Enabled: ps.Enabled, MaxPerUser: ps.MaxPerUser,
+				IdleClose: time.Duration(ps.IdleCloseS) * time.Second, MaxAssetBytes: int64(ps.MaxAssetMB) << 20})
 		}
 	}
 	srv.SetMCPPoolInspector(func(name string) json.RawMessage {
