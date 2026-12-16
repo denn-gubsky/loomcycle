@@ -490,3 +490,37 @@ func TestDocumentSyncGitImages_RebindWithoutImagesKeepsTheSetting(t *testing.T) 
 		t.Errorf("a.md after the folder re-bind is %q", file)
 	}
 }
+
+// A link names its own chunk only: one edited in git to name another chunk,
+// or a new part holding a link, stays literal text and attaches no image.
+func TestDocumentSyncGitImages_ForeignOrForgedLinkStaysText(t *testing.T) {
+	e := newGitSyncEnv(t)
+	docID, imgID := e.imageDoc(t, "Guide", "/kb/guide")
+	_, otherImg := e.imageDoc(t, "Other", "/kb/other")
+	e.setImage(t, otherImg, gitImgB)
+	e.do(t, e.ctx, fmt.Sprintf(`{"op":"set_remote","scope":"user","id":%q,"source":"repo","remote_ref":"docs:docs/pic.md","direction":"both","images":"omit"}`, docID))
+	e.syncOp(t, docID, "sync", "push")
+
+	foreign := "![a chart](loom-image:" + otherImg + ")"
+	forged := "![stolen](loom-image:" + imgID + ")"
+	remoteCommit(t, e.f, "docs", map[string]string{"docs/pic.md": "# Guide\n\n## Intro\n\nhello\n\n## Figure\n\n" + foreign + "\n\n## Extra\n\n" + forged + "\n"})
+	out := e.syncOp(t, docID, "sync", "pull")
+	if out["updated"] != float64(1) || out["created"] != float64(1) {
+		t.Fatalf("pull = %v", out)
+	}
+	if got := e.do(t, e.ctx, fmt.Sprintf(`{"op":"get_chunk","scope":"user","id":%q}`, imgID)); strings.TrimSpace(asStr(got["body"])) != foreign {
+		t.Errorf("Figure's body = %q, want the foreign link as text", got["body"])
+	}
+	if !bytes.Equal(e.asset(t, imgID), gitImgA) || !bytes.Equal(e.asset(t, otherImg), gitImgB) {
+		t.Error("a foreign link moved an image")
+	}
+	md := e.exportClean(t, docID)
+	if !strings.Contains(md, forged) {
+		t.Errorf("the new part is not the forged link as text: %q", md)
+	}
+	// Figure keeps its own image (its caption is now the link's text); no
+	// other part gains one, and the other chunk's image is attached nowhere.
+	if strings.Count(md, "data:image/") != 1 || !strings.Contains(md, dataURI(gitImgA)) || strings.Contains(md, dataURI(gitImgB)) {
+		t.Errorf("a link attached an image: %q", md)
+	}
+}
