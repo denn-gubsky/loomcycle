@@ -610,6 +610,11 @@ func (m *MCPServerDef) execRetire(ctx context.Context, in mcpServerDefInput) (to
 	if !defCallerIsAdmin(ctx) && row.TenantID != tools.RunIdentity(ctx).TenantID {
 		return errResult(fmt.Sprintf("retire: def_id %q not found", in.DefID)), nil
 	}
+	// Retiring the active version drops the server's tools from every agent in
+	// the tenant: only the name's holder may (RFC HP §1).
+	if err := guardRetireOfActiveDef(ctx, m.Store, defFamilyMCPServer, m.staticServer, row.DefID, row.TenantID, row.Name); err != nil {
+		return errResult(err.Error()), nil
+	}
 	// The store write and the registry change are one step under the
 	// registry's write lock: a rehydrate that read this def as live before
 	// the flag landed would otherwise Set it back after the Remove below.
