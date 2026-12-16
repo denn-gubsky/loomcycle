@@ -5417,6 +5417,12 @@ export interface CredentialMeta {
   allowed_urls?: string[];
   // The user name sent with the value (basic auth for a git source).
   username?: string;
+  // Who placed it for its user or agent (RFC ID part B); absent for one its
+  // owner wrote.
+  placed_by?: string;
+  // The child agents an agent-scope secret is lent to (RFC IK); absent when
+  // none. Names and /-globs only, never a value.
+  lend_to?: string[];
   // Present (true/false) only when expires_at is set: an expired credential is
   // kept for rotation but resolves nowhere.
   expired?: boolean;
@@ -5474,6 +5480,30 @@ export function createCredential(input: {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ op: "create", ...input }),
+  });
+}
+
+// listAgentPlacements lists the credentials an operator placed for an agent
+// (RFC ID part B), each with its lend_to (RFC IK). Metadata only.
+export function listAgentPlacements(agent: string): Promise<CredentialListResponse> {
+  return jsonFetch<CredentialListResponse>("/v1/_credentialdef", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ op: "list", scope: "agent", scope_id: agent }),
+  });
+}
+
+// setAgentCredentialLendTo changes which child agents a credential placed for
+// an agent is lent to (RFC IK), without its value. Only its placer may.
+export function setAgentCredentialLendTo(input: {
+  agent: string;
+  name: string;
+  lend_to: string[];
+}): Promise<CredentialMeta> {
+  return jsonFetch<CredentialMeta>("/v1/_credentialdef", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ op: "set_lend_to", scope: "agent", scope_id: input.agent, name: input.name, lend_to: input.lend_to }),
   });
 }
 
