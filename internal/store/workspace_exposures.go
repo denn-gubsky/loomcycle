@@ -405,6 +405,17 @@ type WorkspaceExposureStore interface {
 	// exposure publishes its members' coming and going; it reports
 	// whether a live row was written.
 	WorkspaceExposureSetPresenceEvents(ctx context.Context, tenantID, id string, on bool) (bool, error)
+	// WorkspaceExposurePresenceNote records that subject has page stream of
+	// the tenant's live exposure open at at (an upsert), and removes the
+	// exposure's page rows last refreshed before staleBefore. A closed or
+	// unknown exposure writes nothing.
+	WorkspaceExposurePresenceNote(ctx context.Context, tenantID, id, subject, stream, role string, at, staleBefore time.Time) error
+	// WorkspaceExposurePresenceLeave removes page stream of subject and
+	// records at as the person's last_seen (their row with stream "").
+	WorkspaceExposurePresenceLeave(ctx context.Context, tenantID, id, subject, stream, role string, at time.Time) error
+	// WorkspaceExposurePresenceList returns the exposure's rows seen at or
+	// after since, ordered by subject then stream.
+	WorkspaceExposurePresenceList(ctx context.Context, tenantID, id string, since time.Time) ([]WorkspaceExposurePresence, error)
 }
 
 // ErrExposureLimit is an exposure refused because its workspace holds the
@@ -415,4 +426,14 @@ type ErrExposureLimit struct {
 
 func (e *ErrExposureLimit) Error() string {
 	return fmt.Sprintf("the workspace exposes %d ports already, the most it may", e.Max)
+}
+
+// WorkspaceExposurePresence is one presence row of a shared surface (RFC
+// IH §6.8): Stream names one open page, refreshed while it is open; ""
+// is the person's last_seen, written when a page of theirs went.
+type WorkspaceExposurePresence struct {
+	Subject string
+	Stream  string
+	Role    string
+	SeenAt  time.Time
 }

@@ -41,3 +41,60 @@ func testWorkspaceExposurePresenceEventsOnTheLiveRow(t *testing.T, s store.Store
 		t.Fatalf("a closed row's write = %v, %v; want none", ok, err)
 	}
 }
+
+// RFC IH P3 (§6.8): one row per open page and one per person, upserted:
+// a page's refresh rewrites its row, a page's leave removes it and keeps
+// the person's last_seen, a stale page row goes at the next note, another
+// tenant writes and reads nothing, and the close removes every row.
+func testWorkspaceExposurePresenceOneRowEach(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	newFedExposure(t, s, nil)
+	t0 := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	list := func(tenant string) []store.WorkspaceExposurePresence {
+		t.Helper()
+		ps, err := s.WorkspaceExposurePresenceList(ctx, tenant, "ex1", t0.Add(-time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ps
+	}
+	note := func(subject, stream string, at time.Time) {
+		t.Helper()
+		if err := s.WorkspaceExposurePresenceNote(ctx, "acme", "ex1", subject, stream, "participant", at, at.Add(-time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	note("bob", "p1", t0)
+	note("bob", "p1", t0.Add(15*time.Second))
+	note("bob", "p2", t0.Add(20*time.Second))
+	if ps := list("acme"); len(ps) != 2 || !ps[0].SeenAt.Equal(t0.Add(15*time.Second)) || ps[1].Stream != "p2" {
+		t.Fatalf("after refreshes: %+v; want one row per page", ps)
+	}
+	if err := s.WorkspaceExposurePresenceLeave(ctx, "acme", "ex1", "bob", "p1", "participant", t0.Add(30*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if ps := list("acme"); len(ps) != 2 || ps[0].Stream != "" || !ps[0].SeenAt.Equal(t0.Add(30*time.Second)) || ps[1].Stream != "p2" {
+		t.Fatalf("after p1 left: %+v; want bob's last_seen and p2", ps)
+	}
+	// p2's replica died with it open: the next note, past a minute, drops it.
+	note("carol", "p3", t0.Add(2*time.Minute))
+	if ps := list("acme"); len(ps) != 2 || ps[0].Stream != "" || ps[1].Subject != "carol" {
+		t.Fatalf("after carol's note: %+v; want bob's last_seen and carol's page", ps)
+	}
+	if err := s.WorkspaceExposurePresenceNote(ctx, "other", "ex1", "mallory", "p9", "owner", t0, t0); err != nil {
+		t.Fatal(err)
+	}
+	if ps := list("other"); len(ps) != 0 {
+		t.Fatalf("another tenant's note wrote %+v", ps)
+	}
+	if _, err := s.WorkspaceExposureClose(ctx, "acme", "ex1", "closed", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if ps := list("acme"); len(ps) != 0 {
+		t.Fatalf("the close left %+v", ps)
+	}
+	note("bob", "p4", t0)
+	if ps := list("acme"); len(ps) != 0 {
+		t.Fatalf("a closed surface took a note: %+v", ps)
+	}
+}

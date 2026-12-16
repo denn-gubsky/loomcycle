@@ -228,6 +228,10 @@ func WorkspaceExposurePurgeClosed(ctx context.Context, q Querier, before time.Ti
 		q.Dialect().TimeArg(before.UTC())); err != nil {
 		return 0, fmt.Errorf("workspace exposure purge: %w", err)
 	}
+	if _, err := q.Exec(ctx, `DELETE FROM workspace_exposure_presence WHERE exposure_id IN (SELECT id FROM workspace_exposures WHERE closed_at < ?)`,
+		q.Dialect().TimeArg(before.UTC())); err != nil {
+		return 0, fmt.Errorf("workspace exposure purge: %w", err)
+	}
 	n, err := q.Exec(ctx, `DELETE FROM workspace_exposures WHERE closed_at < ?`, q.Dialect().TimeArg(before.UTC()))
 	if err != nil {
 		return 0, fmt.Errorf("workspace exposure purge: %w", err)

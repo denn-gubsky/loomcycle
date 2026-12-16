@@ -62,6 +62,7 @@ func RunWorkspaces(t *testing.T, factory Factory) {
 		"ExposurePurgeRecomputesTheSharedMark":     testWorkspaceExposurePurgeRecomputesTheSharedMark,
 		// RFC IH P3: presence notices.
 		"ExposurePresenceEventsOnTheLiveRow": testWorkspaceExposurePresenceEventsOnTheLiveRow,
+		"ExposurePresenceOneRowEach":         testWorkspaceExposurePresenceOneRowEach,
 		// RFC IH P4a: a surface that outlives its run.
 		"ExposurePersistIsBoundedPerUser":    testWorkspaceExposurePersistIsBoundedPerUser,
 		"ExposureParkAndAdoptMoveTheOwner":   testWorkspaceExposureParkAndAdoptMoveTheOwner,

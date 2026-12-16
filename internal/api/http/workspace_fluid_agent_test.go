@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/fluid"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
@@ -167,10 +168,10 @@ func TestSurfaceAct_CountsInItsUsersBounds(t *testing.T) {
 	}
 }
 
-// Presence lives in the store: one replica records a member's page, another
-// reads it; with presence_events on, the owning agent is told on input
-// when the member comes and goes, as the runtime, with no wake.
-func TestSurfacePresence_AcrossReplicas(t *testing.T) {
+// presenceFixture is the shared fixture with presence_events on, its
+// workspace row, and person's admission to the surface.
+func presenceFixture(t *testing.T, person string) (*sharedFixture, store.WorkspaceRow, store.WorkspaceExposure) {
+	t.Helper()
 	f := newSharedFixture(t, agentTree, lifecycle.SharingLimits{})
 	ctx := context.Background()
 	if err := f.m.SetSurfacePresenceEvents(ctx, "acme", sharedID, true); err != nil {
@@ -180,22 +181,17 @@ func TestSurfacePresence_AcrossReplicas(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e, _, err := f.m.OpenExposureAs(ctx, "acme", "bob", sharedID)
-	if err != nil || e.MemberRole != "participant" || !e.PresenceEvents {
-		t.Fatalf("bob's admission: %+v, %v", e, err)
+	e, _, err := f.m.OpenExposureAs(ctx, "acme", person, sharedID)
+	if err != nil || !e.PresenceEvents {
+		t.Fatalf("%s's admission: %+v, %v", person, e, err)
 	}
-	// Replica A holds bob's stream.
-	f.srv.fluidPresence(f.srv.exposures, row, *bob)(ctx, e, false)
-	// Replica B: its own link handler and route, the same store.
-	b := &Server{}
-	bus := channels.NewBus()
-	b.SetFluidIntake(workspacelink.NewHandler(f.st, &channels.StorePublisher{Store: f.st, Bus: bus}, bus, 60), f.st, fluid.Limits{})
-	b.exposures = newExposureHandler(testExposures{Manager: f.m, f: f.exposureFixture}, f.lim)
-	seen, err := workspacelink.ReadPresence(ctx, f.st, "acme", "ws_2", sharedID)
-	if err != nil || !seen["bob"].Present(time.Now()) || seen["bob"].Role != "participant" {
-		t.Fatalf("presence read on another replica: %+v, %v", seen, err)
-	}
-	b.fluidPresence(b.exposures, row, *bob)(ctx, e, true)
+	return f, row, e
+}
+
+// presenceTold is the presence notices on the surface's input, in order;
+// any published by other than the runtime fails the test.
+func presenceTold(t *testing.T, f *sharedFixture) []map[string]any {
+	t.Helper()
 	var told []map[string]any
 	for _, msg := range f.messages(t, "input") {
 		if msg.PublishedByUserID != wsspec.PublisherRuntime {
@@ -206,36 +202,75 @@ func TestSurfacePresence_AcrossReplicas(t *testing.T) {
 			told = append(told, p)
 		}
 	}
-	if len(told) != 2 || told[0]["member"] != "bob" || told[0]["present"] != true || told[1]["present"] != false {
-		t.Fatalf("presence notices = %v; want bob came, then went", told)
+	return told
+}
+
+// Presence lives in the store and a person is present while any page of
+// theirs is open, on any replica: bob's second page (replica B) is no
+// coming, his first page's leaving is no going while the second is open,
+// and the second's is. The owning agent is told on input, as the runtime,
+// with no wake.
+func TestSurfacePresence_AcrossReplicasAndPages(t *testing.T) {
+	f, row, e := presenceFixture(t, "bob")
+	ctx := context.Background()
+	pageA := f.srv.fluidPresence(f.srv.exposures, row, *bob)
+	b := &Server{}
+	bus := channels.NewBus()
+	b.SetFluidIntake(workspacelink.NewHandler(f.st, &channels.StorePublisher{Store: f.st, Bus: bus}, bus, 60), f.st, fluid.Limits{})
+	b.exposures = newExposureHandler(testExposures{Manager: f.m, f: f.exposureFixture}, f.lim)
+	pageB := b.fluidPresence(b.exposures, row, *bob)
+	pageA(ctx, e, false)
+	pageB(ctx, e, false)
+	seen, err := workspacelink.ReadPresence(ctx, f.st, "acme", sharedID, time.Now())
+	if err != nil || !seen["bob"].Present(time.Now()) || seen["bob"].Role != "participant" {
+		t.Fatalf("presence read on another replica: %+v, %v", seen, err)
+	}
+	pageA(ctx, e, true)
+	if told := presenceTold(t, f); len(told) != 1 || told[0]["member"] != "bob" || told[0]["present"] != true {
+		t.Fatalf("after page A went, page B open: %v; want only bob came", told)
+	}
+	pageB(ctx, e, true)
+	if told := presenceTold(t, f); len(told) != 2 || told[1]["present"] != false {
+		t.Fatalf("after both went: %v; want bob came, then went", told)
+	}
+	if seen, _ := workspacelink.ReadPresence(ctx, f.st, "acme", sharedID, time.Now()); seen["bob"].Present(time.Now()) || seen["bob"].At.IsZero() {
+		t.Fatalf("after both went: %+v; want bob not present, with a last_seen", seen["bob"])
 	}
 	if ev := f.messages(t, "events"); len(ev) != 0 {
 		t.Fatalf("a presence notice woke the run: %+v", ev)
 	}
 }
 
-// The owner's page is recorded too, but never told as a coming: the owner
-// is the run's own user (D12).
-func TestSurfacePresence_OwnerRecordedNeverTold(t *testing.T) {
-	f := newSharedFixture(t, agentTree, lifecycle.SharingLimits{})
+// A quick come-and-go on one replica still tells the going: a coming and a
+// going are each counted on their own.
+func TestSurfacePresence_QuickComeAndGoStillTellsWent(t *testing.T) {
+	f, row, e := presenceFixture(t, "bob")
 	ctx := context.Background()
-	if err := f.m.SetSurfacePresenceEvents(ctx, "acme", sharedID, true); err != nil {
-		t.Fatal(err)
+	page := f.srv.fluidPresence(f.srv.exposures, row, *bob)
+	page(ctx, e, false)
+	page(ctx, e, true)
+	if told := presenceTold(t, f); len(told) != 2 || told[0]["present"] != true || told[1]["present"] != false {
+		t.Fatalf("a quick come-and-go: %v; want came, then went", told)
 	}
-	row, err := f.st.WorkspaceGet(ctx, "acme", "ws_2")
-	if err != nil {
-		t.Fatal(err)
-	}
-	e, _, err := f.m.OpenExposureAs(ctx, "acme", "alice", sharedID)
-	if err != nil {
-		t.Fatal(err)
-	}
+}
+
+// The owner's page is recorded too, but never told as a coming: the owner
+// is the run's own user (D12). A surface with no members records nothing.
+func TestSurfacePresence_OwnerRecordedNeverToldUnsharedNotRecorded(t *testing.T) {
+	f, row, e := presenceFixture(t, "alice")
+	ctx := context.Background()
 	f.srv.fluidPresence(f.srv.exposures, row, *alice)(ctx, e, false)
-	if seen, err := workspacelink.ReadPresence(ctx, f.st, "acme", "ws_2", sharedID); err != nil || seen["alice"].Role != "owner" {
+	if seen, err := workspacelink.ReadPresence(ctx, f.st, "acme", sharedID, time.Now()); err != nil || seen["alice"].Role != "owner" {
 		t.Fatalf("the owner's presence: %+v, %v", seen, err)
 	}
 	if in := f.messages(t, "input"); len(in) != 0 {
 		t.Fatalf("the owner's coming was told: %+v", in)
+	}
+	unshared := e
+	unshared.Shared = false
+	f.srv.fluidPresence(f.srv.exposures, row, auth.Principal{TenantID: "acme", Subject: "carol"})(ctx, unshared, false)
+	if seen, _ := workspacelink.ReadPresence(ctx, f.st, "acme", sharedID, time.Now()); seen["carol"].Subject != "" {
+		t.Fatalf("a page of a surface with no members was recorded: %+v", seen["carol"])
 	}
 }
 

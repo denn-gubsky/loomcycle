@@ -381,6 +381,9 @@ var tableCoverageMap = map[string]tableCoverage{
 	// RFC IH P4a: the pictures and scripts a parked surface's park copied.
 	"workspace_exposure_assets": {Kind: coverOmitted, Backends: onBoth,
 		Reason: "RFC IH D31: a parked persistent surface's copies travel inside its durable workspace's entry; a live surface keeps none"},
+	// RFC IH P3: who has a shared surface's page open.
+	"workspace_exposure_presence": {Kind: coverOmitted, Backends: onBoth,
+		Reason: "RFC IH §6.8: presence is who has a page open on this deployment now, and last_seen a day's hint; a restored deployment has no page open"},
 	// interrupts: a pending ask blocks inside tool dispatch, and a pause parks a
 	// run only at an iteration boundary, so a paused run cannot be waiting on
 	// one; everything else in the table is audit. Capture checks the

@@ -3,14 +3,15 @@ package workspacelink
 // surface_presence.go — who is looking at a shared surface now (RFC IH
 // §6.8, D12, D20).
 //
-// Each open stream of a surface's page is a person on it. The core records
-// them on the surface's presence channel (wsspec.PresenceChannel), written
-// only by the core, at most every PresenceEvery for each stream, so presence
-// lives in the store and holds across replicas. A person is present while
-// their latest record is at most PresentWithin old. Only the owning agent
-// reads it (Surface op=state with_members); with the surface's
-// presence_events on, it is also told on input when a member comes or goes,
-// with no wake. Nothing of it reaches any page.
+// Each open stream of a surface's page is a person on it. The core keeps
+// one store row per open page, refreshed at most every PresenceEvery and
+// removed when the page goes, and one row per person holding when a page
+// of theirs last went (last_seen), so presence holds across replicas and
+// last_seen holds for a day however many people come and go. A person is
+// present while a page row of theirs is at most PresentWithin old. Only the
+// owning agent reads it (Surface op=state with_members); with the surface's
+// presence_events on, it is also told on input when a member comes or
+// goes, with no wake. Nothing of it reaches any page.
 
 import (
 	"context"
@@ -19,7 +20,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/fluid"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/wsspec"
@@ -29,87 +29,123 @@ const (
 	// PresenceEvery bounds how often one open page records its person
 	// (D20).
 	PresenceEvery = 15 * time.Second
-	// PresentWithin is how recent a record makes its person present (§6.8).
+	// PresentWithin is how recent a page row makes its person present
+	// (§6.8). A page row older than that is a page whose replica died with
+	// it open; the next note removes it.
 	PresentWithin = 45 * time.Second
-	// presenceKeep is how many records the presence channel keeps: with a
-	// page's connections bounded per workspace and replica, enough to hold
-	// every open page's last record well past PresentWithin.
-	presenceKeep = 256
-	// presenceTTL bounds a record's life: last_seen is reported for a day.
-	presenceTTL = 24 * time.Hour
+	// PresenceDay is how long last_seen is reported.
+	PresenceDay = 24 * time.Hour
 )
 
-// Presence is one person's latest record on a surface: who, the role they
-// held when it was written, and when.
+// Presence is one person on a surface: who, the role of their latest row,
+// when they were last seen (At), and when a page of theirs was last
+// refreshed (Live, zero for none open).
 type Presence struct {
-	Subject string    `json:"subject"`
-	Role    string    `json:"role,omitempty"`
-	At      time.Time `json:"at"`
+	Subject string
+	Role    string
+	At      time.Time
+	Live    time.Time
 }
 
-// Present reports whether the record makes its person present at now.
+// Present reports whether a page of the person's is open at now.
 func (p Presence) Present(now time.Time) bool {
-	return !p.At.IsZero() && now.Sub(p.At) <= PresentWithin
+	return !p.Live.IsZero() && now.Sub(p.Live) <= PresentWithin
 }
 
-// PresencePeeker reads a surface's presence records.
-type PresencePeeker interface {
-	ChannelPeek(ctx context.Context, tenantID, channel string, scope store.MemoryScope, scopeID, fromCursor string, limit int) ([]store.ChannelMessage, error)
+// PresenceLister reads a surface's presence rows.
+type PresenceLister interface {
+	WorkspaceExposurePresenceList(ctx context.Context, tenantID, id string, since time.Time) ([]store.WorkspaceExposurePresence, error)
 }
 
-// ReadPresence is every person's latest record on surface exposure of
-// workspace workspaceID, by subject. A record the core did not write for
-// the subject it names (its publisher is not that person's) is skipped.
-func ReadPresence(ctx context.Context, st PresencePeeker, tenantID, workspaceID, exposure string) (map[string]Presence, error) {
-	msgs, err := st.ChannelPeek(ctx, tenantID, wsspec.StoredName(workspaceID, wsspec.PresenceChannel(exposure)), store.MemoryScopeTenant, "", "", presenceKeep)
+// PresenceStore keeps a surface's presence rows.
+type PresenceStore interface {
+	WorkspaceExposurePresenceNote(ctx context.Context, tenantID, id, subject, stream, role string, at, staleBefore time.Time) error
+	WorkspaceExposurePresenceLeave(ctx context.Context, tenantID, id, subject, stream, role string, at time.Time) error
+	PresenceLister
+}
+
+// ReadPresence is everyone seen on surface exposure in the last day at now,
+// by subject.
+func ReadPresence(ctx context.Context, st PresenceLister, tenantID, exposure string, now time.Time) (map[string]Presence, error) {
+	rows, err := st.WorkspaceExposurePresenceList(ctx, tenantID, exposure, now.Add(-PresenceDay))
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]Presence{}
-	for _, m := range msgs {
-		var p Presence
-		if json.Unmarshal(m.Payload, &p) != nil || p.Subject == "" || m.PublishedByUserID != wsspec.PersonPublisher(p.Subject) {
-			continue
-		}
-		if cur, ok := out[p.Subject]; !ok || p.At.After(cur.At) {
-			out[p.Subject] = p
-		}
-	}
-	return out, nil
+	return foldPresence(rows, ""), nil
 }
 
-// NotePresence records that person p has surface exposure open now, and
-// reports whether they came: no record of theirs made them present before
-// this one. A record that cannot be read or written is logged and not
-// counted as a coming: presence is a hint, never a gate.
-func (h *Handler) NotePresence(ctx context.Context, row store.WorkspaceRow, exposure string, p SurfacePerson) bool {
-	now := h.clock().UTC()
-	came := false
-	if st, ok := h.Store.(PresencePeeker); ok {
-		seen, err := ReadPresence(ctx, st, row.TenantID, row.ID, exposure)
-		if err != nil {
-			slog.WarnContext(ctx, "fluid surface: presence is unreadable", "exposure_id", exposure, "err", err)
-		} else {
-			came = !seen[p.Subject].Present(now)
+// foldPresence folds rows into one Presence a subject, leaving out page
+// row skip (the page asking).
+func foldPresence(rows []store.WorkspaceExposurePresence, skip string) map[string]Presence {
+	out := map[string]Presence{}
+	for _, r := range rows {
+		if r.Stream != "" && r.Stream == skip {
+			continue
 		}
+		p := out[r.Subject]
+		p.Subject = r.Subject
+		if r.SeenAt.After(p.At) {
+			p.At, p.Role = r.SeenAt, r.Role
+		}
+		if r.Stream != "" && r.SeenAt.After(p.Live) {
+			p.Live = r.SeenAt
+		}
+		out[r.Subject] = p
 	}
-	body, err := json.Marshal(Presence{Subject: p.Subject, Role: p.Role, At: now})
+	return out
+}
+
+// presentElsewhere reports whether subject has a page other than stream
+// open at now. A fault reads as present: a missed "came" or "went" is a
+// hint lost, a wrong one is a false notice.
+func presentElsewhere(ctx context.Context, st PresenceStore, tenantID, exposure, subject, stream string, now time.Time) bool {
+	rows, err := st.WorkspaceExposurePresenceList(ctx, tenantID, exposure, now.Add(-PresentWithin))
 	if err != nil {
+		slog.WarnContext(ctx, "fluid surface: presence is unreadable", "exposure_id", exposure, "err", err)
+		return true
+	}
+	return foldPresence(rows, stream)[subject].Present(now)
+}
+
+// presenceStore is the handler's store as a PresenceStore, nil if it is
+// not one.
+func (h *Handler) presenceStore() PresenceStore {
+	st, _ := h.Store.(PresenceStore)
+	return st
+}
+
+// NotePresence records that person p has page stream of surface exposure
+// open now, and reports whether they came: no other page of theirs was
+// open. A row that cannot be read or written is logged and not counted as
+// a coming: presence is a hint, never a gate.
+func (h *Handler) NotePresence(ctx context.Context, tenantID, exposure, stream string, p SurfacePerson) bool {
+	st := h.presenceStore()
+	if st == nil {
 		return false
 	}
-	if _, err := h.Writer.Write(ctx, channels.WriteRequest{
-		Channel:     wsspec.StoredName(row.ID, wsspec.PresenceChannel(exposure)),
-		TenantID:    row.TenantID,
-		Scope:       store.MemoryScopeTenant,
-		Payload:     json.RawMessage(body),
-		ExpiresAt:   now.Add(presenceTTL),
-		PublishedBy: wsspec.PersonPublisher(p.Subject),
-		MaxMessages: presenceKeep,
-	}); err != nil {
+	now := h.clock().UTC()
+	came := !presentElsewhere(ctx, st, tenantID, exposure, p.Subject, stream, now)
+	if err := st.WorkspaceExposurePresenceNote(ctx, tenantID, exposure, p.Subject, stream, p.Role, now, now.Add(-PresentWithin)); err != nil {
 		slog.WarnContext(ctx, "fluid surface: presence could not be recorded", "exposure_id", exposure, "err", err)
 		return false
 	}
 	return came
+}
+
+// LeavePresence records that page stream of person p went now, and reports
+// whether they went: no other page of theirs is open (several tabs, or
+// pages on several replicas, keep them present).
+func (h *Handler) LeavePresence(ctx context.Context, tenantID, exposure, stream string, p SurfacePerson) bool {
+	st := h.presenceStore()
+	if st == nil {
+		return false
+	}
+	now := h.clock().UTC()
+	if err := st.WorkspaceExposurePresenceLeave(ctx, tenantID, exposure, p.Subject, stream, p.Role, now); err != nil {
+		slog.WarnContext(ctx, "fluid surface: a page's leaving could not be recorded", "exposure_id", exposure, "err", err)
+		return false
+	}
+	return !presentElsewhere(ctx, st, tenantID, exposure, p.Subject, stream, now)
 }
 
 // presenceMessage is the runtime's notice of a member's coming or going.
@@ -122,11 +158,17 @@ type presenceMessage struct {
 
 // PublishPresence tells the owning agent, on the surface's input channel
 // (no wake), that member came (present) or went: the runtime's notice,
-// never the member's. At most one per member a minute on this replica;
-// over that it is dropped, and Surface op=state still says.
+// never the member's. At most one coming and one going per member a minute
+// on this replica, each on its own count, so a quick come-and-go still
+// tells the going; over that it is dropped, and Surface op=state still
+// says.
 func (h *Handler) PublishPresence(ctx context.Context, row store.WorkspaceRow, exposure, member string, present bool) Answer {
-	if ok, wait := h.Rate.Allow("presence/"+row.ID+"/"+exposure+"/"+member, 1); !ok {
-		return throttled(wait, "a member's presence is told at most once a minute")
+	dir := "went"
+	if present {
+		dir = "came"
+	}
+	if ok, wait := h.Rate.Allow("presence/"+row.ID+"/"+exposure+"/"+member+"/"+dir, 1); !ok {
+		return throttled(wait, "a member's coming or going is told at most once a minute")
 	}
 	body, err := json.Marshal(presenceMessage{Fluid: fluid.Version, Kind: fluid.KindPresence, Member: member, Present: present})
 	if err != nil {

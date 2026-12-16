@@ -5,6 +5,8 @@ package http
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"log/slog"
 	"net/http"
 	"time"
@@ -59,35 +61,44 @@ func (s *Server) SurfaceAgentAct(ctx context.Context, m lifecycle.AgentMember, r
 const fluidPresenceTimeout = 5 * time.Second
 
 // fluidPresence is the stream's presence hook (RFC IH §6.8): it records
-// that p has page e open, and when e's presence_events is on, tells the
-// owning agent that a member came or, with leaving, went. Nothing while
-// sharing is off, so an owner-only runtime writes nothing more than before.
+// that p has this page of e open (a page row of its own, by a random
+// stream id), or with leaving that it went, and when e's presence_events
+// is on, tells the owning agent that a member came (no other page of
+// theirs was open) or went (none is left). Nothing for a surface with no
+// members, or while sharing is off, so an owner-only surface writes
+// nothing more than before.
 func (s *Server) fluidPresence(x *exposureHandler, row store.WorkspaceRow, p auth.Principal) func(context.Context, store.WorkspaceExposure, bool) {
+	var b [12]byte
+	_, _ = rand.Read(b[:]) // crypto/rand.Read never fails (Go 1.24+).
+	stream := hex.EncodeToString(b[:])
 	return func(ctx context.Context, e store.WorkspaceExposure, leaving bool) {
-		if s.fluidLink == nil || !x.x.SharingLimits().Enabled {
+		if s.fluidLink == nil || !x.x.SharingLimits().Enabled || (!e.Shared && !e.IsMember()) {
 			return
 		}
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), fluidPresenceTimeout)
 		defer cancel()
+		role := e.MemberRole
+		if role == "" {
+			role = store.WorkspaceRoleOwner
+		}
+		person := workspacelink.SurfacePerson{Subject: p.Subject, Role: role}
+		var told bool
+		if leaving {
+			told = s.fluidLink.LeavePresence(ctx, e.TenantID, e.ID, stream, person)
+		} else {
+			told = s.fluidLink.NotePresence(ctx, e.TenantID, e.ID, stream, person)
+		}
+		// Only a member's coming and going is told: the owner is the run's
+		// own user.
+		if !e.PresenceEvents || !e.IsMember() || !told {
+			return
+		}
 		r := row
 		if e.Parked() {
 			var ok bool
 			if r, ok = parkedRow(x, row); !ok {
 				return
 			}
-		}
-		role := e.MemberRole
-		if role == "" {
-			role = store.WorkspaceRoleOwner
-		}
-		came := false
-		if !leaving {
-			came = s.fluidLink.NotePresence(ctx, r, e.ID, workspacelink.SurfacePerson{Subject: p.Subject, Role: role})
-		}
-		// Only a member's coming and going is told: the owner is the run's
-		// own user.
-		if !e.PresenceEvents || !e.IsMember() || (!came && !leaving) {
-			return
 		}
 		if a := s.fluidLink.PublishPresence(ctx, r, e.ID, p.Subject, !leaving); a.Status != http.StatusAccepted && a.Status != http.StatusTooManyRequests {
 			slog.WarnContext(ctx, "fluid surface: a member's presence could not be told", "exposure_id", e.ID, "status", a.Status)

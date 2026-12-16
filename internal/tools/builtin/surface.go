@@ -71,6 +71,7 @@ type Surface struct {
 // SurfaceStore is what the Surface tool reads and writes in the store.
 type SurfaceStore interface {
 	WorkspaceExposureListByWorkspace(ctx context.Context, tenantID, workspaceID string) ([]store.WorkspaceExposure, error)
+	WorkspaceExposurePresenceList(ctx context.Context, tenantID, id string, since time.Time) ([]store.WorkspaceExposurePresence, error)
 	WorkspaceExposureSetTree(ctx context.Context, tenantID, id string, from, to *string) (bool, error)
 	WorkspaceExposureSetData(ctx context.Context, tenantID, id string, from, to *string) (bool, error)
 	WorkspaceExposureSetFeeds(ctx context.Context, tenantID, id string, from, to *string) (bool, error)

@@ -55,3 +55,15 @@ func (s *Store) UserDeletionMarks(ctx context.Context, tenantID, subject string)
 func (s *Store) WorkspaceExposureSetPresenceEvents(ctx context.Context, tenantID, id string, on bool) (bool, error) {
 	return sqlshared.WorkspaceExposureSetPresenceEvents(ctx, s.shared(), tenantID, id, on)
 }
+
+func (s *Store) WorkspaceExposurePresenceNote(ctx context.Context, tenantID, id, subject, stream, role string, at, staleBefore time.Time) error {
+	return sqlshared.WorkspaceExposurePresenceNote(ctx, s.shared(), tenantID, id, subject, stream, role, at, staleBefore)
+}
+
+func (s *Store) WorkspaceExposurePresenceLeave(ctx context.Context, tenantID, id, subject, stream, role string, at time.Time) error {
+	return sqlshared.WorkspaceExposurePresenceLeave(ctx, s.shared(), tenantID, id, subject, stream, role, at)
+}
+
+func (s *Store) WorkspaceExposurePresenceList(ctx context.Context, tenantID, id string, since time.Time) ([]store.WorkspaceExposurePresence, error) {
+	return sqlshared.WorkspaceExposurePresenceList(ctx, s.shared(), tenantID, id, since)
+}

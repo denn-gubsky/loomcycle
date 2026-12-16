@@ -125,11 +125,10 @@ func CheckOnEvent(v string) error {
 }
 
 // surfaceKeptChannels are the channels of surface id its park keeps,
-// relative to its workspace's prefix: its own three, every member's
-// state (§6.13.2) and who has it open (§6.8). Everything else of the
-// workspace goes, as at any park.
+// relative to its workspace's prefix: its own three and every member's
+// state (§6.13.2). Everything else of the workspace goes, as at any park.
 func surfaceKeptChannels(id string) []string {
-	return append(slices.Clone(fluid.Channels), wsspec.MemberStatePrefix(id), wsspec.PresenceChannel(id))
+	return append(slices.Clone(fluid.Channels), wsspec.MemberStatePrefix(id))
 }
 
 // surfaceListened are the surface's channels a run listens to: where a park

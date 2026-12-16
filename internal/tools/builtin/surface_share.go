@@ -178,8 +178,8 @@ func (s *Surface) withMembers(ctx context.Context, row store.WorkspaceRow, exp s
 	// Who has the page open (RFC IH §6.8): the core's records, read from
 	// the store, so every replica's pages count. A fault leaves presence
 	// out of the answer, never the members.
-	seen, perr := workspacelink.ReadPresence(ctx, s.Store, row.TenantID, row.ID, exp.ID)
 	now := time.Now()
+	seen, perr := workspacelink.ReadPresence(ctx, s.Store, row.TenantID, exp.ID, now)
 	list := make([]map[string]any, 0, len(ms))
 	for _, m := range ms {
 		e := map[string]any{"kind": m.Kind, "id": m.MemberID, "role": m.Role}
