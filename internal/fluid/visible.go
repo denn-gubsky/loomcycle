@@ -172,13 +172,24 @@ func VisibleTree(t Tree, v Viewer) Tree {
 	if t.Root == nil || !HasVisibleTo(t) {
 		return t
 	}
-	out := Tree{Rev: t.Rev, Transition: t.Transition, NodeRev: t.NodeRev}
+	out := Tree{Rev: t.Rev, Transition: t.Transition}
 	if !v.sees(t.Root) {
 		return out
 	}
 	hidden := map[string]bool{}
 	hiddenUnder(t.Root, v, false, hidden)
 	out.Root = prune(t.Root, v, hidden)
+	// node_rev is keyed by node id: the view keeps only the ids it shows,
+	// so not even the core's own bookkeeping names a hidden node.
+	for id, r := range t.NodeRev {
+		if hidden[id] {
+			continue
+		}
+		if out.NodeRev == nil {
+			out.NodeRev = map[string]int{}
+		}
+		out.NodeRev[id] = r
+	}
 	return out
 }
 

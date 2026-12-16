@@ -71,6 +71,25 @@ func TestVisibleTree_FiltersPerPerson(t *testing.T) {
 	}
 }
 
+// A person's view carries no id of a node hidden from them anywhere, the
+// per-node revisions included.
+func TestVisibleTree_NodeRevNamesNoHiddenNode(t *testing.T) {
+	tr := mustTree(t, `{"rev":3,"node_rev":{"pub":2,"secret":3},"root":{"id":"s","type":"screen","children":[
+	  {"id":"pub","type":"button","label":"a","on":{"press":{"event":"a","exclusive":true}}},
+	  {"id":"secret","type":"button","label":"b","visible_to":["owner"],"on":{"press":{"event":"b","exclusive":true}}}]}}`)
+	v := VisibleTree(tr, Viewer{Subject: "bob", Role: RoleParticipant})
+	b := string(mustJSON(t, v))
+	if strings.Contains(b, "secret") {
+		t.Fatalf("bob's view names the hidden node: %s", b)
+	}
+	if v.NodeRev["pub"] != 2 {
+		t.Fatalf("bob's view lost a node he sees from node_rev: %v", v.NodeRev)
+	}
+	if tr.NodeRev["secret"] != 3 {
+		t.Fatal("VisibleTree changed the stored node_rev")
+	}
+}
+
 func TestOnePerson_SingleSubjectOnly(t *testing.T) {
 	tr := mustTree(t, `{"rev":1,"root":{"id":"s","type":"screen","children":[
 	  {"id":"d1","type":"dialog","open":true,"visible_to":["user:bob"]},

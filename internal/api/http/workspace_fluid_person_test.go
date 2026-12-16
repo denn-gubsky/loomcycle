@@ -26,8 +26,9 @@ var erin = &auth.Principal{TenantID: "acme", Subject: "erin", Scopes: []string{"
 
 // visibleTree has a node for everyone, a card for bob alone (with a
 // button and a picture), a button for the owner alone, a note for group
-// proj, and a public button whose then names the owner's button.
-const visibleTree = `{"rev":3,"root":{"id":"s1","type":"screen","children":[
+// proj, and a public button whose then names the owner's button. Its
+// node_rev names hidden nodes too: no view may carry those ids.
+const visibleTree = `{"rev":3,"node_rev":{"open":1,"bobbtn":3,"mine":3},"root":{"id":"s1","type":"screen","children":[
   {"id":"open","type":"button","label":"Everyone","on":{"press":{"event":"go","wake":true}}},
   {"id":"hand","type":"card","title":"Bob only card","visible_to":["user:bob"],"children":[
     {"id":"bobbtn","type":"button","label":"Play card","on":{"press":{"event":"play","wake":true}}},
@@ -123,13 +124,13 @@ func TestFluidVisibleTo_HiddenNodeNeverServed(t *testing.T) {
 		return w.Body.String()
 	}
 	carolTree := tree(carol)
-	mustNotContain(t, "carol", carolTree, slices.Concat(bobsOwn, ownersOwn, teamOwn, []string{`"then"`}))
+	mustNotContain(t, "carol", carolTree, slices.Concat(bobsOwn, ownersOwn, teamOwn, []string{`"then"`, "node_rev"}))
 	mustContain(t, "carol", carolTree, []string{`"open"`, `"leak"`})
 	bobTree := tree(bob)
 	mustNotContain(t, "bob", bobTree, slices.Concat(ownersOwn, teamOwn, []string{`"then"`}))
 	mustContain(t, "bob", bobTree, bobsOwn[:4])
 	aliceTree := tree(alice)
-	mustNotContain(t, "alice", aliceTree, slices.Concat(bobsOwn, teamOwn))
+	mustNotContain(t, "alice", aliceTree, slices.Concat(bobsOwn, teamOwn, []string{"node_rev"}))
 	mustContain(t, "alice", aliceTree, []string{`"mine"`, `"then"`})
 	erinTree := tree(erin)
 	mustContain(t, "erin (group proj)", erinTree, teamOwn)
