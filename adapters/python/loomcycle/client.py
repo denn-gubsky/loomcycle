@@ -1421,6 +1421,11 @@ class LoomcycleClient:
         each chunk on the scope's 3D map by meaning (``xyz``, one triple per
         chunk, ``missing`` for chunks not yet placed; ``basis_version`` 0 =
         no map; ``method`` ``"pca"`` or ``"umap"``, how the map was fitted).
+        With ``lens`` too (tenant scope), the block is that lens's map of the
+        DOCUMENTS: ``lens`` and ``lens_version`` are added, each document's
+        triple sits at its root chunk's position and every other chunk is in
+        ``missing``; before the first fit ``xyz`` is empty and ``note`` says
+        why. An unusable lens is refused ``lens_unavailable``.
         ``op="search"`` with ``with_projection=True`` adds the query's own
         ``query_xyz`` on that map.
 

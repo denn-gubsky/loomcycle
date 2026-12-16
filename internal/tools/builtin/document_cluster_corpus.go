@@ -330,6 +330,14 @@ func (r *clusterRouted) add(t *nodestats.Tree, id string, path []int, loose bool
 // tenant scope, by its root chunk, a store page at a time (loadNodeStatsVectors'
 // walk, without holding the vectors). ctx is checked between pages.
 func (d *Document) eachDocumentVector(ctx context.Context, key sqlmem.ScopeKey, model string, fn func(root string, v nodestats.Vector) error) error {
+	return d.eachDocumentVectorRow(ctx, key, model, func(root string, r store.MemoryEmbedRow) error {
+		return fn(root, nodestats.Vector(r.Vector))
+	})
+}
+
+// eachDocumentVectorRow is eachDocumentVector with the whole store row, for a caller
+// that needs when a vector was written (the lens map's placement rule).
+func (d *Document) eachDocumentVectorRow(ctx context.Context, key sqlmem.ScopeKey, model string, fn func(root string, r store.MemoryEmbedRow) error) error {
 	mscope := store.MemoryScopeTenant
 	scopeID := annotationMemScopeID(mscope, key)
 	suffix := ":" + annotationLevelDocument
@@ -347,7 +355,7 @@ func (d *Document) eachDocumentVector(ctx context.Context, key sqlmem.ScopeKey, 
 			if !ok || rowModel(r) != model {
 				continue
 			}
-			if err := fn(root, nodestats.Vector(r.Vector)); err != nil {
+			if err := fn(root, r); err != nil {
 				return err
 			}
 		}

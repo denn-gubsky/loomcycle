@@ -286,6 +286,9 @@ func (s *Server) handleRestoreSnapshot(w http.ResponseWriter, r *http.Request) {
 	// Resolve the envelope bytes — either the supplied JSON or
 	// fetch by id.
 	var rawBytes []byte
+	// When the snapshot was captured, as this host recorded it: only a
+	// restore by id has one (an inline envelope states its own time).
+	var capturedAt time.Time
 	if len(req.JSON) > 0 {
 		rawBytes = req.JSON
 	} else {
@@ -300,6 +303,7 @@ func (s *Server) handleRestoreSnapshot(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		rawBytes = row.JSONContent
+		capturedAt = row.CreatedAt
 	}
 
 	// Restore — passes ForceProbe so the resolver matrix is
@@ -313,7 +317,9 @@ func (s *Server) handleRestoreSnapshot(w http.ResponseWriter, r *http.Request) {
 		writeAuditUnavailable(w)
 		return
 	}
-	result, err := snapshot.Restore(r.Context(), s.store, rawBytes, s.snapshotRestoreOptions(r.Context(), req.IncludeHistory))
+	opts := s.snapshotRestoreOptions(r.Context(), req.IncludeHistory)
+	opts.CapturedAt = capturedAt
+	result, err := snapshot.Restore(r.Context(), s.store, rawBytes, opts)
 	if err != nil {
 		s.recordStopped(r.Context(), intent, result.Counts())
 		err = s.restoreFailed(r.Context(), &result, err)
@@ -454,10 +460,13 @@ func (s *Server) snapshotRestoreOptions(ctx context.Context, includeHistory bool
 			opts.WorkspaceEgressRoutes = append(opts.WorkspaceEgressRoutes, name)
 		}
 		// A restored parked surface's idle timeout and feeds are held to
-		// this host's bounds, as an expose and a feeds write here are.
+		// this host's bounds, as an expose and a feeds write here are:
+		// resolved, so a bound left unset is its default, never 0.
+		ws := cfg.Workspace.Resolved()
 		opts.SurfacePages = &snapshot.SurfacePageBounds{
-			MinIdleTimeoutS: lifecycle.MinPageIdleTimeoutS, MaxIdleTimeoutS: cfg.Workspace.Expose.MaxIdleTimeoutS,
-			Feeds: fluid.FeedOptions{MaxFeeds: cfg.Workspace.Surface.MaxFeeds, MinIntervalS: cfg.Workspace.Surface.FeedMinIntervalS},
+			MinIdleTimeoutS: lifecycle.MinPageIdleTimeoutS, MaxIdleTimeoutS: ws.Expose.MaxIdleTimeoutS,
+			MaxDataBytes: ws.Surface.MaxDataBytes,
+			Feeds:        fluid.FeedOptions{MaxFeeds: ws.Surface.MaxFeeds, MinIntervalS: ws.Surface.FeedMinIntervalS},
 		}
 	}
 	// A restored parked surface's members are held to a share here (RFC IH
