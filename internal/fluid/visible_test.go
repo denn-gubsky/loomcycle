@@ -3,6 +3,7 @@ package fluid
 import (
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -205,14 +206,20 @@ func TestGuards_RefusedOnACustomComponent(t *testing.T) {
 	}
 }
 
-// seen_rev is held to the revisions the surface has had.
+// seen_rev is held to the revisions the surface has had: one above the
+// stored revision is taken as it, never refused, and no refusal names it.
 func TestCheckMessage_SeenRevBounded(t *testing.T) {
 	tr := mustTree(t, guardedTree)
 	tr.Rev = 4
-	for seen, ok := range map[int]bool{0: true, 4: true, 5: false, -1: false} {
-		_, _, err := EventMessageSeen(tr, "go", "go", nil, "", &seen)
-		if (err == nil) != ok {
-			t.Errorf("seen_rev %d: %v", seen, err)
+	for seen, want := range map[int]int{0: 0, 4: 4, 5: 4, 999: 4, -1: -1} {
+		_, body, err := EventMessageSeen(tr, "go", "go", nil, "", &seen)
+		switch {
+		case want < 0:
+			if err == nil || strings.Contains(err.Error(), "4") {
+				t.Errorf("seen_rev %d: %v; want a refusal naming no revision", seen, err)
+			}
+		case err != nil || !strings.Contains(string(body), `"seen_rev":`+strconv.Itoa(want)):
+			t.Errorf("seen_rev %d: %s, %v; want seen_rev %d", seen, body, err, want)
 		}
 	}
 }

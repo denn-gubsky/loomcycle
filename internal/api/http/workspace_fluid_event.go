@@ -109,7 +109,7 @@ func (s *Server) fluidEvent(ctx context.Context, in fluidEventIn) workspacelink.
 			re.quiet = quiet
 		}
 		if g := fluid.EventGuards(in.tree, m.Node, m.Name); g.Exclusive || g.Claim {
-			if a, refused := fluidGuardPrecheck(in.stored, m, g, in.claimer); refused {
+			if a, refused := fluidGuardPrecheck(in.stored, m, g); refused {
 				return a
 			}
 			commit = &fluidCommit{trees: s.fluidTrees, rows: in.x.x, limits: s.fluidLimits, e: in.e, viewer: in.viewer, msg: m,

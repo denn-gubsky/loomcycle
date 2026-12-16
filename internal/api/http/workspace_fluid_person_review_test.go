@@ -135,25 +135,48 @@ func TestFluidClaim_ReleasedWhenItsEventIsNotPublished(t *testing.T) {
 	}
 }
 
-// The claimer's own gesture again is published (a retry), and still no one
-// else's.
-func TestFluidClaim_TheClaimersRetryIsPublished(t *testing.T) {
+// RFC §6.7: a later event on a claimed node is 409 claimed for everyone,
+// the claimer included, until the agent changes the node: a double-click
+// publishes once.
+func TestFluidClaim_TheClaimersDoubleClickPublishesOnce(t *testing.T) {
 	f := newSharedFixture(t, claimTree, lifecycle.SharingLimits{})
-	f.share(t, lifecycle.MemberEntry{Kind: "user", ID: "dave", Role: "participant"})
 	if w := f.postAs(bob, sharedBase+fluidEventPath, "application/json", `{"node":"task","name":"take","seen_rev":2}`); w.Code != http.StatusAccepted {
 		t.Fatalf("bob's claim: %d %s", w.Code, w.Body)
 	}
-	if w := f.postAs(bob, sharedBase+fluidEventPath, "application/json", `{"node":"task","name":"take","seen_rev":3}`); w.Code != http.StatusAccepted || !strings.Contains(w.Body.String(), `"claim":"yours"`) {
-		t.Fatalf("bob's retry: %d %s", w.Code, w.Body)
+	if w := f.postAs(bob, sharedBase+fluidEventPath, "application/json", `{"node":"task","name":"take","seen_rev":3}`); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"claimed"`) {
+		t.Fatalf("bob's second tap: %d %s; want 409 claimed", w.Code, w.Body)
 	}
-	if w := f.postAs(dave, sharedBase+fluidEventPath, "application/json", `{"node":"task","name":"take","seen_rev":3}`); w.Code != http.StatusConflict {
-		t.Fatalf("dave's claim of bob's node: %d %s", w.Code, w.Body)
+	if n := len(f.messages(t, "events")); n != 1 {
+		t.Fatalf("published %d events; want bob's one", n)
 	}
-	if n := len(f.messages(t, "events")); n != 2 {
-		t.Fatalf("published %d events; want bob's two", n)
+}
+
+// A seen_rev above the stored revision is taken as the stored revision: the
+// answer is the same as for the exact one, so a post cannot probe how far
+// the stored tree has moved (hidden changes included). The same holds for
+// a render error's rev.
+func TestFluidIntake_ATooHighRevisionAnswersAsTheStoredOne(t *testing.T) {
+	f := newSharedFixture(t, visibleTree, lifecycle.SharingLimits{})
+	exact := f.postAs(bob, sharedBase+fluidEventPath, "application/json", `{"node":"open","name":"go","seen_rev":3}`)
+	high := f.postAs(bob, sharedBase+fluidEventPath, "application/json", `{"node":"open","name":"go","seen_rev":999999}`)
+	if exact.Code != http.StatusAccepted || high.Code != exact.Code {
+		t.Fatalf("exact seen_rev %d %s; too high %d %s", exact.Code, exact.Body, high.Code, high.Body)
 	}
-	if got := f.storedTree(t); got.Rev != 3 || fluid.ClaimedBy(got, "task") != "bob" {
-		t.Fatalf("the retry rewrote the tree: rev %d by %q", got.Rev, fluid.ClaimedBy(got, "task"))
+	ev := f.messages(t, "events")
+	if len(ev) != 2 || !strings.Contains(string(ev[1].Payload), `"seen_rev":3`) {
+		t.Fatalf("the too-high seen_rev was not taken as the stored revision: %+v", ev)
+	}
+	for _, body := range []string{`{"node":"open","name":"go","seen_rev":-1}`} {
+		if w := f.postAs(bob, sharedBase+fluidEventPath, "application/json", body); strings.Contains(w.Body.String(), "3") {
+			t.Errorf("%s: the answer names the stored revision: %s", body, w.Body)
+		}
+	}
+	errHigh := f.postAs(bob, sharedBase+fluidErrorPath, "application/json", `{"rev":999999,"message":"boom"}`)
+	if errHigh.Code != http.StatusAccepted || strings.Contains(errHigh.Body.String(), "(0..") {
+		t.Fatalf("a render error of a too-high revision: %d %s", errHigh.Code, errHigh.Body)
+	}
+	if w := f.postAs(bob, sharedBase+fluidErrorPath, "application/json", `{"rev":3,"message":"boom"}`); !strings.Contains(w.Body.String(), "already") {
+		t.Fatalf("the too-high error was not recorded as the stored revision's: %d %s", w.Code, w.Body)
 	}
 }
 

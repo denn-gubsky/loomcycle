@@ -296,6 +296,20 @@ func (v *VolumeDef) execCreateFromGit(ctx context.Context, in volumeDefInput, mo
 	if !hostListed(cfg.Hosts, u.Host) {
 		return gitSourceRefusal("host_not_allowed", ""), nil
 	}
+	// The caller's access-control rules on the remote (RFC FY Part E), the
+	// question the Git tool and a git workspace ask: fetch of
+	// git:<host>/<path>. Without it a caller the rules deny a repository
+	// could read it through a volume. The URL is validated first, as the Git
+	// tool does, so a dot segment cannot spell the repository another way
+	// and miss a rule on its canonical path. Asked before any credential is
+	// resolved or request made; no rules on the caller ask nothing.
+	host, err := gitsource.ValidateURL(g.URL)
+	if err != nil {
+		return gitSourceRefusal("invalid_request", strings.TrimPrefix(err.Error(), gitsource.ErrInvalidRequest.Error()+": ")), nil
+	}
+	if res := gitACLResource(host, g.URL); !tools.ACLAllowsInstance(ctx, tools.CallerACL(ctx), "fetch", res) {
+		return gitSourceRefusal("acl_denied", fmt.Sprintf("the access-control rules of the user who started this run do not allow fetch of %s", res.Name)), nil
+	}
 	diffRel, numstatRel := gitSourceMetaDir+"/diff.patch", gitSourceMetaDir+"/numstat.json"
 	if g.Outputs != nil {
 		if g.DiffBase == "" {

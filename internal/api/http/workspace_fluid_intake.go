@@ -696,6 +696,12 @@ func (s *Server) fluidErrorPost(w http.ResponseWriter, r *http.Request, e store.
 		fluidAnswer(w, http.StatusUnprocessableEntity, map[string]any{"error": "invalid_event", "detail": err.Error()})
 		return
 	}
+	if in.Rev != nil && *in.Rev > tree.Rev {
+		// Taken as the stored revision, never refused: a refusal would let
+		// a page probe how far the stored tree has moved (RFC IH §6.4).
+		rev := tree.Rev
+		in.Rev = &rev
+	}
 	body, err := json.Marshal(fluid.Message{Fluid: fluid.Version, Kind: fluid.KindError, Rev: in.Rev, Message: in.Message})
 	if err == nil {
 		err = fluid.CheckMessage(tree, fluid.ChannelInput, body)

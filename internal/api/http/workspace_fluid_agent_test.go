@@ -123,6 +123,26 @@ func TestSurfaceAct_AgentClaimIsTheAgentsOwn(t *testing.T) {
 	if w := f.postAs(bob, sharedBase+fluidEventPath, "application/json", `{"node":"task","name":"take","value":true,"seen_rev":4}`); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "claimed") {
 		t.Fatalf("bob's own gesture on his agent's claim: %d %s; want 409 claimed", w.Code, w.Body)
 	}
+	// A claim's repeat is refused for everyone, the claimer included
+	// (RFC IH §6.7): the agent's own again is 409 claimed too.
+	if a := act(f, m, `{"node":"task","name":"take","value":true,"seen_rev":4}`); a.Status != http.StatusConflict || !strings.Contains(string(a.Body), "claimed") {
+		t.Fatalf("the agent's own claim again: %d %s; want 409 claimed", a.Status, a.Body)
+	}
+}
+
+// An agent's seen_rev past the stored revision is taken as the stored one,
+// never refused and never named (RFC IH §6.4), as a page's is.
+func TestSurfaceAct_AgentSeenRevAboveStoredIsClamped(t *testing.T) {
+	f := newSharedFixture(t, agentTree, lifecycle.SharingLimits{})
+	m := agentOf(t, f, "bob")
+	if a := act(f, m, `{"node":"yes","name":"choose","value":true,"seen_rev":999}`); a.Status != http.StatusAccepted {
+		t.Fatalf("an act with seen_rev past the stored one: %d %s; want accepted", a.Status, a.Body)
+	}
+	ev := f.messages(t, "events")
+	var msg fluid.Message
+	if len(ev) != 1 || json.Unmarshal(ev[0].Payload, &msg) != nil || msg.SeenRev == nil || msg.Rev == nil || *msg.SeenRev != *msg.Rev {
+		t.Fatalf("the act's message: %+v; want seen_rev taken as the stored rev", ev)
+	}
 }
 
 // An agent's acts spend its user's own bound: with one event a minute,

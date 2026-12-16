@@ -102,11 +102,13 @@ func checkEvent(t Tree, channel string, raw []byte) error {
 	if m.Fluid != Version {
 		return invalidf("fluid must be %d", Version)
 	}
+	// The refusals name no revision: the stored one counts changes a
+	// person of a shared surface may not see (RFC IH §6.4).
 	if m.Rev == nil || *m.Rev < 0 || *m.Rev > t.Rev {
-		return invalidf("rev must be a revision the surface has had (0..%d)", t.Rev)
+		return invalidf("rev must be a revision the surface has had")
 	}
 	if m.SeenRev != nil && (*m.SeenRev < 0 || *m.SeenRev > *m.Rev) {
-		return invalidf("seen_rev must be a revision the surface has had (0..%d)", *m.Rev)
+		return invalidf("seen_rev must be a revision the surface has had")
 	}
 	switch m.Kind {
 	case KindError:
@@ -309,7 +311,7 @@ func checkState(t Tree, raw []byte) error {
 		return invalidf("fluid must be %d", Version)
 	}
 	if s.Rev == nil || *s.Rev < 0 || *s.Rev > t.Rev {
-		return invalidf("rev must be a revision the surface has had (0..%d)", t.Rev)
+		return invalidf("rev must be a revision the surface has had")
 	}
 	if len(s.Local) > 0 {
 		if t.Root == nil {
@@ -396,6 +398,12 @@ func EventMessageSeen(t Tree, node, name string, value json.RawMessage, tz strin
 		return "", nil, err
 	}
 	rev := t.Rev
+	if seenRev != nil && *seenRev > rev {
+		// A page cannot have drawn a revision past the stored one: taken as
+		// the stored one, never refused, so the answer is no probe of how
+		// far the stored tree has moved (RFC IH §6.4).
+		seenRev = &rev
+	}
 	m := Message{Fluid: Version, Kind: KindEvent, Rev: &rev, Node: node, Name: name, Value: value, TZ: tz, SeenRev: seenRev}
 	body, err := json.Marshal(m)
 	if err != nil {

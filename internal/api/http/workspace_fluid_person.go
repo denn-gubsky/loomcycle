@@ -149,14 +149,14 @@ func fluidDialogClosesStored(e store.WorkspaceExposure, person workspacelink.Sur
 // fluidGuardPrecheck refuses an exclusive or claim gesture the stored tree
 // already refuses, before the link's gates spend anything on it: an
 // exclusive one whose node changed after the revision the page drew (or
-// that names none), a claim on a node someone else holds. The claimer's own
-// gesture again is theirs to make (a retry after a publish that failed).
+// that names none), a claim on a node someone holds: anyone's, the
+// claimer's own included (RFC IH §6.7), until the agent changes the node.
 // fluidCommit checks again by compare-and-set; this only answers early.
-func fluidGuardPrecheck(stored fluid.Tree, m fluid.Message, g fluid.Guards, subject string) (workspacelink.Answer, bool) {
+func fluidGuardPrecheck(stored fluid.Tree, m fluid.Message, g fluid.Guards) (workspacelink.Answer, bool) {
 	if g.Exclusive && (m.SeenRev == nil || fluid.NodeChangedSince(stored, m.Node, *m.SeenRev)) {
 		return fluidStale(), true
 	}
-	if by := fluid.ClaimedBy(stored, m.Node); g.Claim && by != "" && by != subject {
+	if g.Claim && fluid.ClaimedBy(stored, m.Node) != "" {
 		return fluidClaimed(), true
 	}
 	return workspacelink.Answer{}, false
@@ -205,7 +205,7 @@ type fluidCommit struct {
 	// what they cannot see): the answer says nothing of it.
 	quiet bool
 
-	reacted, claimed, held bool
+	reacted, claimed bool
 	// wrote is the tree the commit stored, for release.
 	wrote string
 }
@@ -236,10 +236,12 @@ func (c *fluidCommit) apply(ctx context.Context) (workspacelink.Answer, bool) {
 		}
 		next, reacted := t, false
 		if c.react {
-			if *cur.FluidTree != c.from {
-				// Another write moved the tree since the event was checked:
-				// its reaction is skipped (Amendment 3), and an exclusive
-				// gesture is refused instead (§6.7).
+			if !c.sameView(*cur.FluidTree) {
+				// Another write moved what the person sees since the event
+				// was checked: its reaction is skipped (Amendment 3), and an
+				// exclusive gesture is refused instead (§6.7). A write only
+				// of what is hidden from them moves nothing of theirs, and
+				// the reaction applies to the tree as it is now.
 				if c.guards.Exclusive {
 					return fluidStale(), true
 				}
@@ -247,8 +249,7 @@ func (c *fluidCommit) apply(ctx context.Context) (workspacelink.Answer, bool) {
 				next, reacted = r, true
 			}
 		}
-		c.held = c.guards.Claim && fluid.ClaimedBy(next, c.msg.Node) == c.by
-		if c.guards.Claim && !c.held {
+		if c.guards.Claim {
 			cl, err := fluid.Claim(next, c.msg.Node, c.by, c.now(), c.limits)
 			switch {
 			case errors.Is(err, fluid.ErrNoNode):
@@ -290,6 +291,18 @@ func (c *fluidCommit) apply(ctx context.Context) (workspacelink.Answer, bool) {
 	return fluidStale(), true
 }
 
+// sameView reports whether stored tree cur shows the person what the tree
+// the event was checked against did: the same view key (fluidPersonalView,
+// as the stream compares it), whatever moved in what is hidden from them.
+func (c *fluidCommit) sameView(cur string) bool {
+	if cur == c.from {
+		return true
+	}
+	_, now, ok1 := fluidPersonalView(cur, c.viewer)
+	_, then, ok2 := fluidPersonalView(c.from, c.viewer)
+	return ok1 && ok2 && now == then
+}
+
 // check holds the gesture to stored tree t: the node and its event still
 // ones the person sees (else the same 409 stale as a node the tree lacks),
 // with the entry's guards as stored now (the agent may have changed them),
@@ -301,7 +314,7 @@ func (c *fluidCommit) check(t fluid.Tree) (workspacelink.Answer, bool) {
 		return fluidStale(), true
 	}
 	c.guards = fluid.EventGuards(view, c.msg.Node, c.msg.Name)
-	return fluidGuardPrecheck(t, c.msg, c.guards, c.by)
+	return fluidGuardPrecheck(t, c.msg, c.guards)
 }
 
 // release takes back the claim this commit stored when its event could not
@@ -311,10 +324,18 @@ func (c *fluidCommit) check(t fluid.Tree) (workspacelink.Answer, bool) {
 // tree that moved since is left as it is, and either way it is logged. A
 // reaction written with the claim stays, as a reaction whose event failed
 // always has: putting it back would reuse a revision pages have drawn.
+//
+// It runs under a context of its own: the publish's may be what ran out.
+// One edge is accepted: a Writer.Write that answered an error after the
+// store committed the event would have the claim released though its
+// event did reach the agent. That is rare, and the node is then only
+// claimable again, never claimed by someone else.
 func (c *fluidCommit) release(ctx context.Context) {
 	if !c.claimed || c.wrote == "" {
 		return
 	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), fluidReactionTimeout)
+	defer cancel()
 	t, err := fluid.ParseTree([]byte(c.wrote))
 	if err == nil {
 		t, err = fluid.Unclaim(t, c.msg.Node, c.by)
@@ -351,11 +372,8 @@ func (c *fluidCommit) answer(body []byte) []byte {
 		}
 		body = withAnswerField(body, "reaction", v)
 	}
-	switch {
-	case c.claimed:
+	if c.claimed {
 		body = withAnswerField(body, "claim", "applied")
-	case c.held:
-		body = withAnswerField(body, "claim", "yours")
 	}
 	return body
 }
