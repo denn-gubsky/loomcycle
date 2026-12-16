@@ -175,6 +175,14 @@ func TestAgentDefCreate_WorkspaceCeiling(t *testing.T) {
 	if res := agentDefOp(t, tool, surfaceSharer, "create", "sdlc/s4", `{"history_scope":["user"],"workspace":{"ops":["read"],"surface":true,"surface_share":true,"engine":"container"}}`); res.IsError {
 		t.Fatalf("surface_share within the author's own grant refused: %s", res.Text)
 	}
+	// RFC IH §6.13.7: surface_persist is held to the author's own, so no
+	// agent keeps a page past its run on a grant its author lacks.
+	wantRefused(t, agentDefOp(t, tool, surfacer, "create", "sdlc/s5", `{"history_scope":["user"],"workspace":{"ops":["read"],"surface":true,"surface_persist":true,"engine":"container"}}`),
+		"surface_persist by an author that may not keep surfaces", "workspace.surface_persist")
+	surfaceKeeper := tools.UpdateRunPolicy(surfacer, func(rp *tools.RunPolicy) { rp.Workspace.SurfacePersist = true })
+	if res := agentDefOp(t, tool, surfaceKeeper, "create", "sdlc/s6", `{"history_scope":["user"],"workspace":{"ops":["read"],"surface":true,"surface_persist":true,"engine":"container"}}`); res.IsError {
+		t.Fatalf("surface_persist within the author's own grant refused: %s", res.Text)
+	}
 	// RFC GW P9: connect is held to the author's own, as share is.
 	wantRefused(t, agentDefOp(t, tool, reader, "create", "sdlc/c1", `{"history_scope":["user"],"workspace":{"ops":["read"],"connect":true,"engine":"container"}}`),
 		"connect by an author that may not connect", "workspace.connect")

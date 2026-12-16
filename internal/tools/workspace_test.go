@@ -49,6 +49,10 @@ func TestRunPolicy_WorkspaceNarrowsForAChild(t *testing.T) {
 		// RFC IH §7: a sub-agent holds surface_share only if its parent does.
 		{"a child cannot share a surface past its parent", WorkspacePolicyValue{Open: true, Surface: true}, WorkspacePolicyValue{Open: true, Surface: true, SurfaceShare: true}, WorkspacePolicyValue{Open: true, Surface: true}},
 		{"a child keeps surface_share when both hold it", WorkspacePolicyValue{Open: true, Surface: true, SurfaceShare: true}, WorkspacePolicyValue{Open: true, Surface: true, SurfaceShare: true}, WorkspacePolicyValue{Open: true, Surface: true, SurfaceShare: true}},
+		// RFC IH §6.13.7: a sub-agent holds surface_persist only if its
+		// parent does.
+		{"a child cannot keep a surface past its parent", WorkspacePolicyValue{Open: true, Surface: true}, WorkspacePolicyValue{Open: true, Surface: true, SurfacePersist: true}, WorkspacePolicyValue{Open: true, Surface: true}},
+		{"a child keeps surface_persist when both hold it", WorkspacePolicyValue{Open: true, Surface: true, SurfacePersist: true}, WorkspacePolicyValue{Open: true, Surface: true, SurfacePersist: true}, WorkspacePolicyValue{Open: true, Surface: true, SurfacePersist: true}},
 		{"a child keeps templates when both hold it", WorkspacePolicyValue{Read: true, Templates: true}, WorkspacePolicyValue{Read: true, Templates: true}, WorkspacePolicyValue{Read: true, Templates: true}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
