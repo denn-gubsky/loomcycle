@@ -227,8 +227,12 @@ it starts.
   with no user scope, and the parent's own `spawn:` list allows it, the child
   records the parent's agent name and the names of the parent's credentials
   whose `lend_to` names it (names only, never values) on its run. A parent with
-  no `spawn:` list lends to no one, and a team walk's member, started by its
-  team definition, is lent nothing.
+  no `spawn:` list lends to no one. Only a run tree a webhook or a schedule
+  started with no user scope lends (the run carries `lend_eligible`, set at the
+  trigger and copied to its sub-agents): a person's run, and everything it
+  starts, never does, even once its user scope is withheld because another
+  user sent it a turn. A team walk, and every member it starts, is lent
+  nothing.
 - **Resolution.** For a recorded name the child resolves its own agent scope,
   then the user scope (empty in such runs), then **the parent's agent scope**,
   never the tenant's. Every other name, and every run lent nothing, resolves
@@ -247,8 +251,15 @@ it starts.
   grandparent's.
 - **Persons are unaffected.** A run with a user scope never records or uses a
   lend.
-- **Resume and restore** keep the record: it is stored on the child's run
-  (`runs.credential_lend`) and in snapshots.
+- **A continuation** of a child's chat starts a new run with no record, so it
+  resolves every name as before.
+- **Key material** (a `$cred:` used as a KMS credential or a Crypto key name)
+  is never lent: a recorded lent name used that way is refused, not taken from
+  the tenant. A store fault reading the parent's credential is a refusal too.
+- **Resume, restore, compaction and a chat recap** keep the record: it is
+  stored on the child's run (`runs.credential_lend`, `runs.lend_eligible`) and
+  in snapshots. Pooled MCP sessions are keyed by it, so two children lent the
+  same name by different parents never share a session.
 - **Who may set it.** Whoever may write the row: the agent for a credential it
   wrote itself (even from inside a run), the placer for one an operator placed
   for the agent (outside a run). `set_lend_to` changes it without the value:

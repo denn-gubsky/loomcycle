@@ -1235,6 +1235,9 @@ type PausedRunEntry struct {
 	// value. Read by resume from the row. Omitted when none, and none for
 	// older snapshots.
 	CredentialLend *runident.CredentialLend `json:"credential_lend,omitempty"`
+	// LendEligible: the run tree was started by a trigger with no person
+	// behind it (RFC IK). Omitted when false.
+	LendEligible bool `json:"lend_eligible,omitempty"`
 	// ParentContext is the run's opaque caller-tracking lineage (v0.12.x),
 	// carried through the snapshot so a paused run's parent_context
 	// survives pause→snapshot→restore. Omitted when the run had none.
@@ -1299,6 +1302,7 @@ type QueuedRunEntry struct {
 	OperatorKeyRestricted  bool                 `json:"operator_key_restricted,omitempty"`
 	Isolated               bool                 `json:"isolated,omitempty"`
 	CredentialsNoUserScope bool                 `json:"credentials_no_user_scope,omitempty"`
+	LendEligible           bool                 `json:"lend_eligible,omitempty"`
 	Retention              string               `json:"retention,omitempty"`
 	ParentContext          *store.ParentContext `json:"parent_context,omitempty"`
 	IdempotencyKey         string               `json:"idempotency_key,omitempty"`

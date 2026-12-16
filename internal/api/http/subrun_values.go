@@ -605,6 +605,9 @@ func subRunIdentityValue(parentIdentity tools.RunIdentityValue, def config.Agent
 		// A child resolves $cred: no more widely than its parent.
 		CredentialsNoUserScope: parentIdentity.NoUserScope(),
 		UserScopeWithheld:      subLatch,
+		// RFC IK: copied from the parent's own flag, never from NoUserScope():
+		// a person's run whose scope was withheld stays a person's tree.
+		LendEligible: parentIdentity.LendEligible,
 		// RFC BX P2b: inherit the parent's isolation confinement (a child cannot
 		// escape by spawning). Read from ctx RunIdentity by the data tools.
 		Isolated:  parentIdentity.Isolated,

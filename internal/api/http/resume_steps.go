@@ -703,6 +703,7 @@ func (r *resumeAttempt) runIdentity() {
 		// RFC IK: what its parent lent it at its start; the row is the only
 		// record once the parent's run is gone.
 		CredentialLend: run.CredentialLend,
+		LendEligible:   run.LendEligible,
 		// Never "none" in practice — a no-trace run is not paused, so there is
 		// none to resume — but the row is the authority, as for the two above.
 		Retention: run.Retention,

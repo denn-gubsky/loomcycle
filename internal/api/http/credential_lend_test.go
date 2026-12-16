@@ -151,7 +151,7 @@ func runLendTree(t *testing.T, parentSpawn *config.SpawnList, lendTo []string, n
 	stopDetachedOnCleanup(t, srv)
 	srv.SetCredentialLends(engine.LentTo)
 	err = srv.RunOnce(authz.WithMode(ctx, authz.ModeCompat), runner.RunInput{
-		Agent: "x/orchestrator", TenantID: "acme", UserID: "webhook-user", CredentialsNoUserScope: noUserScope,
+		Agent: "x/orchestrator", TenantID: "acme", UserID: "webhook-user", CredentialsNoUserScope: noUserScope, LendEligible: noUserScope,
 		Segments: []loop.PromptSegment{{Role: "user", Content: []loop.PromptContentBlock{{Type: "trusted-text", Text: "start"}}}},
 	}, runner.RunCallbacks{})
 	if err != nil {
@@ -210,7 +210,7 @@ func TestSubAgentLend_UnlentChildrenResolveAsToday(t *testing.T) {
 				// The child cannot start at all: assert the lend step itself.
 				s := &Server{credLends: func(context.Context, string, string, string) ([]string, error) { return []string{"forge"}, nil }}
 				ctx := tools.WithAgentName(context.Background(), "x/orchestrator")
-				parent := tools.RunIdentityValue{TenantID: "acme", CredentialsNoUserScope: true}
+				parent := tools.RunIdentityValue{TenantID: "acme", CredentialsNoUserScope: true, LendEligible: true}
 				lend, err := s.childCredentialLend(ctx, parent, tools.RunPolicy{Spawn: tc.spawn}, nameFromAgentTool, "x/reviewer")
 				if err != nil || lend != nil {
 					t.Errorf("lend = %+v err=%v, want none", lend, err)
@@ -235,7 +235,7 @@ func TestSubAgentLend_UnlentChildrenResolveAsToday(t *testing.T) {
 func TestSubAgentLend_AStoreFaultFailsTheLendStep(t *testing.T) {
 	s := &Server{credLends: func(context.Context, string, string, string) ([]string, error) { return nil, errors.New("db down") }}
 	ctx := tools.WithAgentName(context.Background(), "x/orchestrator")
-	parent := tools.RunIdentityValue{TenantID: "acme", CredentialsNoUserScope: true}
+	parent := tools.RunIdentityValue{TenantID: "acme", CredentialsNoUserScope: true, LendEligible: true}
 	if _, err := s.childCredentialLend(ctx, parent, tools.RunPolicy{Spawn: &config.SpawnList{"x/reviewer"}}, nameFromAgentTool, "x/reviewer"); err == nil {
 		t.Error("a store fault was swallowed")
 	}
@@ -252,7 +252,7 @@ func TestResumePausedRuns_AResumedRunKeepsItsCredentialLend(t *testing.T) {
 	prov := &identityRecorder{Provider: answeringProvider()}
 	srv, _ := makeServer(t, prov, resumeTreeConfig("scripted", "", ""))
 	lend := &runident.CredentialLend{Parent: "x/orchestrator", Child: "resumer", Names: []string{"forge"}}
-	run := createTreeRun(t, srv, store.RunIdentity{AgentID: "a_lent", CredentialsNoUserScope: true, CredentialLend: lend})
+	run := createTreeRun(t, srv, store.RunIdentity{AgentID: "a_lent", CredentialsNoUserScope: true, CredentialLend: lend, LendEligible: true})
 	pauseMidTurn(t, srv, run)
 
 	resumeOne(t, srv)
@@ -266,23 +266,50 @@ func TestResumePausedRuns_AResumedRunKeepsItsCredentialLend(t *testing.T) {
 		if !reflect.DeepEqual(ri.CredentialLend, lend) {
 			t.Errorf("the resumed run called its model with lend %+v, want %+v", ri.CredentialLend, lend)
 		}
+		if !ri.LendEligible {
+			t.Error("the resumed run lost LendEligible")
+		}
 	}
 }
 
-// RFC IK Q3: only a run with no person behind it lends. A person's run whose
-// user scope was withheld later (another user sent it a turn) is still a
-// person's run and records nothing.
-func TestSubAgentLend_APersonsRunWithTheWithheldLatchRecordsNothing(t *testing.T) {
+// RFC IK Q3: only a run tree a trigger started with no person behind it
+// lends. A person's run whose user scope was withheld later (another user
+// sent it a turn) is still a person's tree: neither it, nor its child (whose
+// CredentialsNoUserScope is set from the withheld scope), nor that child's
+// child records a lend.
+func TestSubAgentLend_APersonsRunWithTheWithheldLatchAndItsTreeRecordNothing(t *testing.T) {
 	s := &Server{credLends: func(context.Context, string, string, string) ([]string, error) { return []string{"forge"}, nil }}
-	ctx := tools.WithAgentName(context.Background(), "x/orchestrator")
+	policy := tools.RunPolicy{Spawn: &config.SpawnList{"x/*"}}
 	latch := &atomic.Bool{}
 	latch.Store(true)
-	parent := tools.RunIdentityValue{TenantID: "acme", UserID: "ana", UserScopeWithheld: latch}
-	if !parent.NoUserScope() {
+	person := tools.RunIdentityValue{TenantID: "acme", UserID: "ana", UserScopeWithheld: latch}
+	if !person.NoUserScope() {
 		t.Fatal("fixture: the latch should withhold the user scope")
 	}
-	lend, err := s.childCredentialLend(ctx, parent, tools.RunPolicy{Spawn: &config.SpawnList{"x/reviewer"}}, nameFromAgentTool, "x/reviewer")
-	if err != nil || lend != nil {
-		t.Errorf("lend = %+v err=%v, want none for a person's run", lend, err)
+	child := subRunIdentityValue(person, config.AgentDef{}, "a_child", "s_child", "", &atomic.Bool{}, "")
+	grandchild := subRunIdentityValue(child, config.AgentDef{}, "a_grand", "s_grand", "", &atomic.Bool{}, "")
+	for _, tc := range []struct {
+		name   string
+		parent tools.RunIdentityValue
+		agent  string
+	}{
+		{"the person's run", person, "x/orchestrator"},
+		{"its child", child, "x/reviewer"},
+		{"its grandchild", grandchild, "x/grandchild"},
+	} {
+		ctx := tools.WithAgentName(context.Background(), tc.agent)
+		lend, err := s.childCredentialLend(ctx, tc.parent, policy, nameFromAgentTool, "x/next")
+		if err != nil || lend != nil {
+			t.Errorf("%s: lend = %+v err=%v, want none in a person's tree", tc.name, lend, err)
+		}
+	}
+	// A webhook run's tree lends, down to the grandchild's parent.
+	hook := tools.RunIdentityValue{TenantID: "acme", UserID: "hook-user", CredentialsNoUserScope: true, LendEligible: true}
+	hookChild := subRunIdentityValue(hook, config.AgentDef{}, "a_hc", "s_hc", "", &atomic.Bool{}, "")
+	for name, parent := range map[string]tools.RunIdentityValue{"a webhook run": hook, "its child": hookChild} {
+		ctx := tools.WithAgentName(context.Background(), "x/orchestrator")
+		if lend, err := s.childCredentialLend(ctx, parent, policy, nameFromAgentTool, "x/next"); err != nil || lend == nil {
+			t.Errorf("%s: lend = %+v err=%v, want one", name, lend, err)
+		}
 	}
 }

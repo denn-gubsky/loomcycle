@@ -66,7 +66,7 @@ func parentForge() Identity {
 // childCtx is the ctx of a child run with no user scope (a webhook's) whose
 // parent lent it names.
 func childCtx(names ...string) context.Context {
-	ident := runident.Identity{TenantID: "t", UserID: "webhook-user", CredentialsNoUserScope: true}
+	ident := runident.Identity{TenantID: "t", UserID: "webhook-user", CredentialsNoUserScope: true, LendEligible: true}
 	if names != nil {
 		ident.CredentialLend = &runident.CredentialLend{Parent: lendParent, Child: lendChild, Names: names}
 	}
@@ -425,5 +425,20 @@ func TestLend_AStoreFaultOnALentNameIsHeldButUnusable(t *testing.T) {
 	}
 	if _, herr := faulty.HasKey(childCtx("forge"), "t", lendChild, "", "forge"); !HeldButUnusable(herr) {
 		t.Errorf("HasKey err = %v, want held but unusable", herr)
+	}
+}
+
+// The child of a person's run whose scope was withheld has
+// CredentialsNoUserScope set but is no trigger's tree (LendEligible false):
+// even carrying a record, it resolves as today.
+func TestLend_ARunWithNoUserScopeButNotATriggersTreeResolvesAsToday(t *testing.T) {
+	e, _ := lendEngine(t)
+	ctx := netguard.WithPinnable(runident.With(context.Background(), runident.Identity{
+		TenantID: "t", UserID: "ana", CredentialsNoUserScope: true,
+		CredentialLend: &runident.CredentialLend{Parent: lendParent, Child: lendChild, Names: []string{"forge"}},
+	}))
+	res, _, err := e.ResolveFor(ctx, "t", lendChild, "", "forge", lendTarget)
+	if err != nil || res.Value != "tenant-token" {
+		t.Errorf("ResolveFor = %q err=%v, want the tenant's as today", res.Value, err)
 	}
 }

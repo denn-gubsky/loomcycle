@@ -32,7 +32,7 @@ func (s *Server) SetCredentialLends(fn func(ctx context.Context, tenantID, paren
 // A store fault fails the spawn: recording nothing would send a lent name
 // to the tenant's credential, under another identity.
 func (s *Server) childCredentialLend(ctx context.Context, parent tools.RunIdentityValue, parentPolicy tools.RunPolicy, src nameSource, child string) (*runident.CredentialLend, error) {
-	if s.credLends == nil || src == nameFromDefinition || !parent.CredentialsNoUserScope {
+	if s.credLends == nil || src == nameFromDefinition || !parent.LendEligible || !parent.CredentialsNoUserScope {
 		return nil, nil
 	}
 	parentName := tools.AgentName(ctx)

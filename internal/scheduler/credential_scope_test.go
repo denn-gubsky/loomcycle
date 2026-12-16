@@ -32,6 +32,10 @@ func TestScheduler_UserScopeOnlyWhenTheAuthorCouldActAsTheUser(t *testing.T) {
 		if calls[0].CredentialsNoUserScope != tc.wantNoUser {
 			t.Errorf("user_scope_credentials=%t: CredentialsNoUserScope = %t", tc.userScope, calls[0].CredentialsNoUserScope)
 		}
+		// RFC IK: only a run with no user scope from its trigger may lend.
+		if calls[0].LendEligible != tc.wantNoUser {
+			t.Errorf("user_scope_credentials=%t: LendEligible = %t", tc.userScope, calls[0].LendEligible)
+		}
 		if warned := logs.contains("was not written by an operator or by that user"); warned != tc.wantNoUser {
 			t.Errorf("user_scope_credentials=%t: warned %t", tc.userScope, warned)
 		}

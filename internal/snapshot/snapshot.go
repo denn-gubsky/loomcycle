@@ -870,6 +870,7 @@ func capturePausedRuns(ctx context.Context, s store.Store, out *PausedRunsSectio
 			Isolated:               r.Isolated,
 			CredentialsNoUserScope: r.CredentialsNoUserScope,
 			CredentialLend:         r.CredentialLend.Clone(),
+			LendEligible:           r.LendEligible,
 		}
 		// Read the session transcript and filter by run_id. Cost:
 		// O(events-in-session). For long-running sessions this is
@@ -923,6 +924,7 @@ func captureQueuedRuns(ctx context.Context, s store.Store, out *QueuedRunsSectio
 			Agent: r.Agent, SessionID: r.SessionID, StartedAt: r.StartedAt, TenantID: r.TenantID,
 			Interactive: r.Interactive, OperatorKeyRestricted: r.OperatorKeyRestricted, Isolated: r.Isolated,
 			CredentialsNoUserScope: r.CredentialsNoUserScope,
+			LendEligible:           r.LendEligible,
 			Retention:              r.Retention, ParentContext: r.ParentContext.Clone(),
 			IdempotencyKey: r.IdempotencyKey, DeliveryAltKey: r.DeliveryAltKey,
 			QueuedInput: input, SecretsDropped: dropped,

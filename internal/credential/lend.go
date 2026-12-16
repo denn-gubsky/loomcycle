@@ -146,7 +146,7 @@ func lendFor(ctx context.Context, agentName, userID, name string) *runident.Cred
 		return nil
 	}
 	ident := runident.From(ctx)
-	if !ident.CredentialsNoUserScope || !ident.CredentialLend.Lends(agentName, name) {
+	if !ident.LendEligible || !ident.CredentialsNoUserScope || !ident.CredentialLend.Lends(agentName, name) {
 		return nil
 	}
 	return ident.CredentialLend

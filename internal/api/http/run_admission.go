@@ -626,7 +626,7 @@ func (a *runAdmission) takeSlot() error {
 	clusterReleased := false // createRow let the cluster session lock go
 	// RunConfig is nil on purpose: the run's configuration is resolved after it
 	// waits, and StartQueuedRun writes it from the identity built at start.
-	queuedIdentity := store.RunIdentity{AgentID: a.agentID, UserID: a.effectiveUserID, TenantID: a.effectiveTenantID, UserTier: a.in.UserTier, Model: a.model, ReplicaID: s.replicaID, ParentContext: a.in.ParentContext, IdempotencyKey: a.in.IdempotencyKey, DeliveryAltKey: a.in.DeliveryAltKey, Interactive: a.in.Interactive, OperatorKeyRestricted: a.operatorKeyRestricted, Isolated: a.isolated, CredentialsNoUserScope: a.in.CredentialsNoUserScope, Retention: a.retention, RunConfig: nil}
+	queuedIdentity := store.RunIdentity{AgentID: a.agentID, UserID: a.effectiveUserID, TenantID: a.effectiveTenantID, UserTier: a.in.UserTier, Model: a.model, ReplicaID: s.replicaID, ParentContext: a.in.ParentContext, IdempotencyKey: a.in.IdempotencyKey, DeliveryAltKey: a.in.DeliveryAltKey, Interactive: a.in.Interactive, OperatorKeyRestricted: a.operatorKeyRestricted, Isolated: a.isolated, CredentialsNoUserScope: a.in.CredentialsNoUserScope, LendEligible: a.in.LendEligible && a.in.CredentialsNoUserScope, Retention: a.retention, RunConfig: nil}
 	acquireStart := time.Now()
 	a.runSlot = &concurrency.RunSlot{}
 	var err error

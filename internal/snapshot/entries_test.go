@@ -321,7 +321,7 @@ var pinnedEntryKeys = map[string][]string{
 
 	"PausedRunEntry": {"run_id", "agent_id", "parent_agent_id", "user_id", "user_tier", "agent", "agent_def_id",
 		"session_id", "started_at", "model", "pause_state", "tenant_id", "parent_run_id", "interactive",
-		"operator_key_restricted", "isolated", "credentials_no_user_scope", "credential_lend", "parent_context", "run_config", "idempotency_key",
+		"operator_key_restricted", "isolated", "credentials_no_user_scope", "credential_lend", "lend_eligible", "parent_context", "run_config", "idempotency_key",
 		"delivery_alt_key", "transcript_events", "transcript_error"},
 	// A sub-run's credential lend (RFC IK): agent names and credential
 	// names, never a value.
@@ -331,7 +331,7 @@ var pinnedEntryKeys = map[string][]string{
 	// not: user_bearer / user_credentials are blanked when it is stored, and
 	// the sealed copy is removed at capture (StripQueuedSecrets).
 	"QueuedRunEntry": {"run_id", "agent_id", "user_id", "user_tier", "agent", "session_id", "started_at",
-		"tenant_id", "interactive", "operator_key_restricted", "isolated", "credentials_no_user_scope", "retention", "parent_context",
+		"tenant_id", "interactive", "operator_key_restricted", "isolated", "credentials_no_user_scope", "lend_eligible", "retention", "parent_context",
 		"idempotency_key", "delivery_alt_key", "queued_input", "secrets_dropped", "transcript_events"},
 	"TranscriptEvent": {"seq", "ts_ns", "type", "payload"},
 	"runident.ParentContext": {"root_agent_run_id", "function_key", "tier_at_run", "board_scope", "board_chunk_id",
