@@ -122,19 +122,22 @@ func TestVolumeDefGitSource_NoRulesOnTheCallerAskNothing(t *testing.T) {
 	}
 }
 
-// Off-run (the HTTP, gRPC and MCP volumedef surfaces) a git source has no
-// run to fill a volume in: a caller the rules deny is refused there too,
-// and nothing reaches the server.
-func TestVolumeDefGitSource_OffRunCallerDeniedTheRepositoryIsRefused(t *testing.T) {
+// Off-run (the HTTP, gRPC and MCP volumedef surfaces) a git source cannot
+// reach the access-control rule at all: those surfaces stamp
+// volume_def_scopes ["any"], which does not include source:git, and carry no
+// run to fill a volume in. This pins that posture: the scope gate refuses
+// the create before any credential or request, whatever the caller's rules.
+// The rule itself is proved in a run by the tests above.
+func TestVolumeDefGitSource_OffRunCreateIsRefusedByTheScopeGateBeforeAnyFetch(t *testing.T) {
 	f := newGitSourceFixture(t, false)
-	u, _ := url.Parse(f.repo.URL)
-	deny := gitSourceRules(t, fetchDeny("git:"+strings.ToLower(u.Host)+"/acme/*"))
-	// The off-run surfaces' ctx: the principal and its tenant, no run.
+	// The off-run surfaces' ctx: the tenant, no run, and the "any" scope
+	// every off-run VolumeDef surface stamps.
 	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{TenantID: "tnt"})
-	ctx = auth.WithPrincipal(ctx, auth.Principal{TenantID: "tnt", Subject: "u", Effective: deny})
+	ctx = tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) { rp.VolumeDef = tools.VolumeDefPolicyValue{Scopes: []string{"any"}} })
 	before := f.repo.Requests.Load()
-	if _, res := f.create(t, ctx, "repo", map[string]any{"url": f.repo.URL, "commit": f.repo.Head}, nil); !res.IsError {
-		t.Errorf("off-run create from a denied repository: %s", res.Text)
+	_, res := f.create(t, ctx, "repo", map[string]any{"url": f.repo.URL, "commit": f.repo.Head}, nil)
+	if !res.IsError || !strings.Contains(res.Text, GitSourceScope) {
+		t.Errorf("off-run create from a git source: %q, want the %s scope refusal", res.Text, GitSourceScope)
 	}
 	if n := f.repo.Requests.Load() - before; n != 0 {
 		t.Errorf("%d request(s) reached the server", n)
