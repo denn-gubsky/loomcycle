@@ -144,6 +144,9 @@ type MemberOutcome struct {
 	// Refused is "" for an entry written, else why it was not:
 	// member_not_found or acl_denied.
 	Refused string
+	// RunID is the run id a {kind: run} entry was resolved to and kept
+	// by; "" for any other kind, and for a run not found.
+	RunID string
 }
 
 // The reasons an entry is refused one by one.
@@ -162,8 +165,8 @@ func (m *Manager) checkEntries(owner string, entries []MemberEntry, now time.Tim
 	seen := map[string]bool{}
 	for i, e := range entries {
 		where := fmt.Sprintf("members[%d]", i)
-		if e.Kind != store.WorkspaceMemberUser && e.Kind != store.WorkspaceMemberGroup {
-			return fmt.Errorf("%w: %s.kind %q: want user or group", ErrShareArgument, where, e.Kind)
+		if e.Kind != store.WorkspaceMemberUser && e.Kind != store.WorkspaceMemberGroup && e.Kind != store.WorkspaceMemberRun {
+			return fmt.Errorf("%w: %s.kind %q: want user, group or run", ErrShareArgument, where, e.Kind)
 		}
 		if e.Role != store.WorkspaceRoleViewer && e.Role != store.WorkspaceRoleParticipant {
 			return fmt.Errorf("%w: %s.role %q: want viewer or participant", ErrShareArgument, where, e.Role)
@@ -263,6 +266,9 @@ func (m *Manager) ShareSurface(ctx context.Context, tenantID, id string, by Memb
 	if err := m.checkEntries(e.UserID, entries, now); err != nil {
 		return nil, err
 	}
+	if err := checkRunEntries(e, by, entries); err != nil {
+		return nil, err
+	}
 	if n := m.sharing.lim.MaxMembers; n > 0 && len(entries) > n {
 		return nil, ErrMemberLimit
 	}
@@ -274,7 +280,14 @@ func (m *Manager) ShareSurface(ctx context.Context, tenantID, id string, by Memb
 	rows := make([]store.WorkspaceExposureMember, 0, len(entries))
 	for _, en := range entries {
 		o := MemberOutcome{Kind: en.Kind, ID: en.ID, Role: en.Role}
-		refused, err := m.refuseEntry(ctx, tenantID, agent, en)
+		var refused string
+		if en.Kind == store.WorkspaceMemberRun {
+			// Kept by run id, whatever handle the share named it by.
+			en.ID, refused, err = m.refuseRunEntry(ctx, e, agent, en)
+			o.RunID = en.ID
+		} else {
+			refused, err = m.refuseEntry(ctx, tenantID, agent, en)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -345,6 +358,9 @@ func (m *Manager) refuseEntry(ctx context.Context, tenantID, agent string, en Me
 func (m *Manager) UnshareSurface(ctx context.Context, tenantID, id string, by MemberGrantor, keys []store.WorkspaceExposureMemberKey) ([]store.WorkspaceExposureMember, error) {
 	e, err := m.liveSurfaceRow(ctx, tenantID, id)
 	if err != nil {
+		return nil, err
+	}
+	if keys, err = m.runMemberKeys(ctx, tenantID, keys); err != nil {
 		return nil, err
 	}
 	gone, err := m.store.WorkspaceExposureMemberDelete(ctx, tenantID, id, keys)
