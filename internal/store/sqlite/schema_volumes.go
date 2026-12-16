@@ -209,7 +209,8 @@ func volumesSection() schemaPlan {
 			shared_with_feeds       INTEGER NOT NULL DEFAULT 0,
 			persist                 TEXT,
 			owner_state             TEXT NOT NULL DEFAULT 'run',
-			parked_at               INTEGER
+			parked_at               INTEGER,
+			owner_row               INTEGER NOT NULL DEFAULT 0
 		)`,
 		`CREATE INDEX IF NOT EXISTS workspace_exposures_by_workspace ON workspace_exposures (tenant_id, workspace_id)`,
 		`CREATE INDEX IF NOT EXISTS workspace_exposures_by_last_used ON workspace_exposures (last_used_at)`,

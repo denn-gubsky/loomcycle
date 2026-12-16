@@ -15,7 +15,7 @@ import (
 
 const (
 	exposureInsertCols = "id, tenant_id, user_id, workspace_id, port, title, kind, created_at, last_used_at, workspace_name, run_id, idle_timeout_s"
-	exposureCols       = exposureInsertCols + ", lease_expires_at, closed_at, closed_reason, fluid_tree, fluid_data, fluid_feeds, feed_lease_holder, feed_lease_expires_at, fluid_design, viewer_lease_expires_at, shared, shared_with_feeds, persist, owner_state, parked_at"
+	exposureCols       = exposureInsertCols + ", lease_expires_at, closed_at, closed_reason, fluid_tree, fluid_data, fluid_feeds, feed_lease_holder, feed_lease_expires_at, fluid_design, viewer_lease_expires_at, shared, shared_with_feeds, persist, owner_state, parked_at, owner_row"
 	// exposureLive selects the rows that serve a page (RFC HI D6).
 	exposureLive = "closed_at IS NULL"
 )
@@ -29,7 +29,7 @@ func scanExposure(d Dialect, sc Row) (store.WorkspaceExposure, error) {
 		d.TimeDest(&e.CreatedAt), d.TimeDest(&e.LastUsedAt), &e.WorkspaceName, &e.RunID, &idle,
 		&nullTimeDest{&lease}, &nullTimeDest{&closed}, &e.ClosedReason, &e.FluidTree, &e.FluidData,
 		&e.FluidFeeds, &feedHolder, &nullTimeDest{&feedLease}, &e.FluidDesign, &nullTimeDest{&viewerLease}, &e.Shared, &e.SharedWithFeeds,
-		&e.Persist, &e.OwnerState, &nullTimeDest{&parked}); err != nil {
+		&e.Persist, &e.OwnerState, &nullTimeDest{&parked}, &e.OwnerRow); err != nil {
 		return store.WorkspaceExposure{}, err
 	}
 	if !viewerLease.IsZero() {
@@ -110,9 +110,9 @@ func WorkspaceExposureCreateWith(ctx context.Context, q Querier, e store.Workspa
 		if e.IdleTimeoutS != nil {
 			idle = *e.IdleTimeoutS
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO workspace_exposures (`+exposureInsertCols+`) VALUES (`+Placeholders(12)+`)`,
+		_, err := tx.Exec(ctx, `INSERT INTO workspace_exposures (`+exposureInsertCols+`, owner_row) VALUES (`+Placeholders(13)+`)`,
 			e.ID, e.TenantID, e.UserID, e.WorkspaceID, e.Port, e.Title, e.Kind, d.TimeArg(now), d.TimeArg(now),
-			e.WorkspaceName, e.RunID, idle)
+			e.WorkspaceName, e.RunID, idle, e.OwnerRow)
 		if IsUniqueViolation(err) {
 			return &store.ErrConflict{Kind: "workspace_exposure", ID: fmt.Sprint(e.Port)}
 		}

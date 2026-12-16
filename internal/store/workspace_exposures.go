@@ -91,6 +91,10 @@ type WorkspaceExposure struct {
 	// when it parked, nil while a run holds it.
 	OwnerState string
 	ParkedAt   *time.Time
+	// OwnerRow records that the page's user had a user row when it was
+	// exposed: the deployment keeps rows for its users, so a row missing
+	// later was deleted (RFC IH §6.13.5, owner_gone).
+	OwnerRow bool
 
 	// MemberRole is not stored. It is how the caller a read opened the page
 	// for reaches it (RFC IH §6.3): "" for the page's own user, else the

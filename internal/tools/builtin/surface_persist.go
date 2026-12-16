@@ -47,6 +47,8 @@ func persistRefusal(err error, name string) tools.Result {
 		return workspaceRefusal("parked", err.Error())
 	case errors.Is(err, lifecycle.ErrNoParkedSurface):
 		return workspaceRefusal("not_found", fmt.Sprintf("workspace %q keeps no parked surface: %v", name, err))
+	case errors.Is(err, lifecycle.ErrOwnerGone):
+		return workspaceRefusal("owner_gone", err.Error())
 	case errors.Is(err, lifecycle.ErrAdoptAgent):
 		return workspaceRefusal("not_granted", err.Error())
 	case errors.Is(err, lifecycle.ErrExposureNotFound):

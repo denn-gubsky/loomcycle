@@ -39,6 +39,14 @@ type persistFixture struct {
 
 func newPersistFixture(t *testing.T) *persistFixture {
 	t.Helper()
+	return newPersistFixtureWith(t, false, true)
+}
+
+// newPersistFixtureWith is newPersistFixture where alice has a user row
+// from before the page opened (userRow), and the surface is made
+// persistent only with persist.
+func newPersistFixtureWith(t *testing.T, userRow, persist bool) *persistFixture {
+	t.Helper()
 	ctx := context.Background()
 	f := newFixture(t, Limits{MaxPerRun: 4}, worker.Options{})
 	f.m.SetDurable(DurableLimits{Enabled: true, MaxPerUser: 8})
@@ -51,6 +59,11 @@ func newPersistFixture(t *testing.T) *persistFixture {
 		p.dir.setUser("acme", u, MemberFacts{View: true, Act: true})
 	}
 	f.m.SetSurfaceSharing(SharingLimits{Enabled: true, MaxMembers: 8, MaxMemberTTL: 7 * 24 * time.Hour}, p.dir)
+	if userRow {
+		if err := f.st.UserCreate(ctx, store.UserRow{TenantID: "acme", Subject: "alice", AccessMode: "tenant", Status: "active", CreatedAt: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	p.o = f.run(t, "alice")
 	p.r = p.openBoard(t, p.o)
 	f.put(t, p.o, "board", "pics/a.png", "\x89PNG small")
@@ -69,6 +82,10 @@ func newPersistFixture(t *testing.T) *persistFixture {
 		t.Fatalf("declare: %v", err)
 	}
 	p.r = r
+	if !persist {
+		p.e, _ = f.st.WorkspaceExposureGet(ctx, "acme", e.ID)
+		return p
+	}
 	if p.e, err = f.m.PersistSurface(ctx, p.o, p.r, e, persistAgent, "", false); err != nil {
 		t.Fatalf("persist: %v", err)
 	}

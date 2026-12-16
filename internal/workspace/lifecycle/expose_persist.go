@@ -91,6 +91,9 @@ var (
 	// ErrSurfaceChannelsParked: a declaration names a parked surface's
 	// channel while no run has adopted it.
 	ErrSurfaceChannelsParked = errors.New("the workspace keeps a parked surface whose channels are events, input and state: adopt it (Surface op=adopt) before declaring them")
+	// ErrOwnerGone: the surface's owner no longer has the account the page
+	// was opened under.
+	ErrOwnerGone = errors.New("the surface's owner no longer has an account here")
 	// ErrNotPersistent: the page is not a persistent surface.
 	ErrNotPersistent = errors.New("the page is not a persistent surface")
 )
@@ -152,7 +155,17 @@ func (m *Manager) PersistSurface(ctx context.Context, o Owner, r store.Workspace
 	if err != nil && !off {
 		return store.WorkspaceExposure{}, err
 	}
-	ownerRow := !off && m.hasUserRow(ctx, o.TenantID, o.UserID)
+	ownerRow := false
+	if !off {
+		// The owner must still have the account the page was opened
+		// under; a fault reading it refuses the persist.
+		if ownerRow, err = m.hasUserRow(ctx, o.TenantID, o.UserID); err != nil {
+			return store.WorkspaceExposure{}, err
+		}
+		if e.OwnerRow && !ownerRow {
+			return store.WorkspaceExposure{}, ErrOwnerGone
+		}
+	}
 	return m.writePersist(ctx, e, func(cur store.WorkspaceSurfacePersist, had bool) (*store.WorkspaceSurfacePersist, error) {
 		if off {
 			return nil, nil
@@ -161,17 +174,27 @@ func (m *Manager) PersistSurface(ctx context.Context, o Owner, r store.Workspace
 			cur = store.WorkspaceSurfacePersist{Agent: agent, PersistedAt: m.now().UTC(), PersistedBy: "run " + o.RunID}
 		}
 		cur.OnEvent = mode
-		cur.OwnerRow = cur.OwnerRow || ownerRow
+		cur.OwnerRow = cur.OwnerRow || ownerRow || e.OwnerRow
 		return &cur, nil
 	}, "run "+o.RunID, o.UserID)
 }
 
-// hasUserRow reports whether user has a row in tenantID: what a persistent
-// surface's record notes, so a row deleted later reads as gone. A fault
-// reads as no row; the next park asks again.
-func (m *Manager) hasUserRow(ctx context.Context, tenantID, user string) bool {
+// hasUserRow reports whether user has a row in tenantID (any status): what
+// a page records at its exposure, so a row missing later reads as deleted.
+// A fault is returned, never read as no row.
+func (m *Manager) hasUserRow(ctx context.Context, tenantID, user string) (bool, error) {
+	if user == "" {
+		return false, nil
+	}
 	row, err := m.store.UserGet(ctx, tenantID, user)
-	return err == nil && row.TenantID == tenantID
+	var nf *store.ErrNotFound
+	if errors.As(err, &nf) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return row.TenantID == tenantID, nil
 }
 
 // writePersist writes what next makes of e's record by compare-and-set,
@@ -424,8 +447,22 @@ func (m *Manager) parkSurface(ctx context.Context, r store.WorkspaceRow, e store
 		return false
 	}
 	now := m.now().UTC()
+	// The owner must still have the account the page was opened under: a
+	// park that cannot tell, or finds it gone, closes the surface instead
+	// of keeping it (§6.13.5).
+	has, err := m.hasUserRow(ctx, r.TenantID, r.UserID)
+	if err != nil {
+		m.log.Warn("cannot read a parking surface's owner; it closes with its run", "exposure_id", e.ID, "err", err)
+		return false
+	}
+	if (e.OwnerRow || rec.OwnerRow) && !has {
+		if _, err := m.closeExposure(ctx, e.TenantID, e, SurfaceOwnerGone, now); err != nil {
+			m.log.Warn("cannot close a surface whose owner is gone", "exposure_id", e.ID, "err", err)
+		}
+		return false
+	}
+	rec.OwnerRow = rec.OwnerRow || has
 	rec.Cursors = m.runCursors(ctx, r)
-	rec.OwnerRow = rec.OwnerRow || m.hasUserRow(ctx, r.TenantID, r.UserID)
 	b, err := json.Marshal(rec)
 	if err != nil {
 		return false
@@ -690,9 +727,9 @@ type Adopted struct {
 	Feeds    *string
 }
 
-// CloseUserSurfaces closes every live persistent surface of subject in
-// tenantID, owner_gone (§6.13.5): the user delete calls it before the row
-// goes, so no page outlives the account it belongs to.
+// CloseUserSurfaces closes every live page of subject in tenantID,
+// persistent or not, owner_gone (§6.13.5): the user delete calls it before
+// the row goes, so no page outlives the account it belongs to.
 func (m *Manager) CloseUserSurfaces(ctx context.Context, tenantID, subject string) error {
 	if subject == "" {
 		return nil
@@ -703,7 +740,7 @@ func (m *Manager) CloseUserSurfaces(ctx context.Context, tenantID, subject strin
 	}
 	var errs []error
 	for _, e := range list {
-		if !e.IsPersistent() || e.TenantID != tenantID || e.UserID != subject {
+		if e.TenantID != tenantID || e.UserID != subject {
 			continue
 		}
 		if _, err := m.closeSurfaceNow(ctx, e, SurfaceOwnerGone); err != nil {
@@ -723,7 +760,7 @@ func (m *Manager) ownerGone(ctx context.Context, e store.WorkspaceExposure) (boo
 	var nf *store.ErrNotFound
 	if errors.As(err, &nf) {
 		rec, _ := store.ParsePersist(e.Persist)
-		return rec.OwnerRow, nil
+		return rec.OwnerRow || e.OwnerRow, nil
 	}
 	if err != nil {
 		return false, err
