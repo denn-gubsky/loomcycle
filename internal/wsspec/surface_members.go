@@ -17,11 +17,45 @@ const SurfaceRoleOriginPrefix = "surface_role:"
 // person of role.
 func SurfaceRoleOrigin(role string) string { return SurfaceRoleOriginPrefix + role }
 
-// SurfaceRoleOf is the role an origin records, and whether it records one.
+// SurfaceAgentOriginPrefix marks a message the core published for an agent
+// member of a shared surface (RFC IH §6.10): the user it acts for follows,
+// recorded at publish as a person's role is. Its role is RoleAgent.
+const SurfaceAgentOriginPrefix = "surface_agent:"
+
+// RoleAgent is the publisher role a listener's delivery names for an agent
+// member's act (RFC IH §6.10): never owner, participant or viewer.
+const RoleAgent = "agent"
+
+// SurfaceAgentOrigin is the origin an agent member's message carries: the
+// user it acts for.
+func SurfaceAgentOrigin(actingFor string) string { return SurfaceAgentOriginPrefix + actingFor }
+
+// SurfaceRoleOf is the role an origin records, and whether it records one:
+// a person's role, or RoleAgent for an agent member's act.
 func SurfaceRoleOf(origin string) (string, bool) {
+	if _, ok := SurfaceActingFor(origin); ok {
+		return RoleAgent, true
+	}
 	r, ok := strings.CutPrefix(origin, SurfaceRoleOriginPrefix)
 	return r, ok && r != ""
 }
+
+// SurfaceActingFor is the user an agent member's message was published for,
+// and whether origin records one.
+func SurfaceActingFor(origin string) (string, bool) {
+	u, ok := strings.CutPrefix(origin, SurfaceAgentOriginPrefix)
+	return u, ok && u != ""
+}
+
+// presencePrefix starts the stored name of a surface's presence records
+// (RFC IH §6.8): unaddressable, as memberStatePrefix is.
+const presencePrefix = "_presence/"
+
+// PresenceChannel is where the core keeps who has surface exposure open:
+// one record per open page every PresenceEvery at most, each naming its
+// person, so presence lives in the store and holds across replicas. Only
+// the core writes it, and only the owning agent reads it (D12).
+func PresenceChannel(exposure string) string { return presencePrefix + exposure }
 
 // memberStatePrefix starts the stored name of a member's own page state.
 // It starts with '_', so no declaration may name it, and it holds '/', so

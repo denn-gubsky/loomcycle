@@ -40,6 +40,9 @@ type Store interface {
 	GetRun(ctx context.Context, runID string) (store.Run, error)
 	// GetRunByAgentID resolves the run a share names (RFC GW P8).
 	GetRunByAgentID(ctx context.Context, agentID string) (store.Run, error)
+	// ListRunsByParentRunID finds the child a surface's run member names by
+	// its handle (RFC IH §6.10): only among the owning run's own children.
+	ListRunsByParentRunID(ctx context.Context, parentRunID string) ([]store.Run, error)
 	// A workspace's declared channels go at its release, and one at a time
 	// when its declaration stops naming them (RFC HL P2, B15).
 	ChannelDropPrefix(ctx context.Context, tenantID, prefix string) (int, error)

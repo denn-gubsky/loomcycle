@@ -62,6 +62,11 @@ func messagePublisher(b *steer.ChannelBatch, m steer.ChannelItem) string {
 		if person, ok := wsspec.ComponentOf(m.Publisher); ok && notTheRunsUser(b.RunUser, person, m.Role) {
 			return "a custom component of its surface (code you wrote, not the person's action), on the page of " + person + memberWords(m.Role)
 		}
+		// An agent member's act (RFC IH §6.10): never a person's, never
+		// its user's own, and never the run's user, whoever it acts for.
+		if run, ok := wsspec.AgentOf(m.Publisher); ok {
+			return agentMemberWords(run, m.ActingFor)
+		}
 	}
 	name := publisherName(stored, m.Publisher)
 	if m.Publisher == wsspec.PublisherRuntime && strings.HasPrefix(stored, wsspec.ChannelPrefix) && carriesOutputTail(m.Payload) {
@@ -87,6 +92,15 @@ func memberWords(role string) string {
 		return ", a viewer of its surface (another person of your user's tenant, not your user)"
 	}
 	return ", a person of its surface who is not your user (another person of your user's tenant)"
+}
+
+// agentMemberWords names an agent member of a shared surface: the run that
+// acted and the user it acted for, each the runtime's record.
+func agentMemberWords(run, actingFor string) string {
+	if actingFor == "" {
+		return "an agent member of its surface (run " + run + "; an agent, not a person and not your user)"
+	}
+	return "an agent acting for " + actingFor + " as a member of its surface (run " + run + "; an agent, not " + actingFor + " themself and not your user)"
 }
 
 // carriesOutputTail reports whether a notice's payload holds a non-empty
@@ -128,6 +142,9 @@ func publisherName(stored, p string) string {
 		// the person's action, though it ran on their page.
 		if person, ok := wsspec.ComponentOf(p); ok {
 			return "a custom component of its surface (code you wrote, not the person's action), on the page of " + person
+		}
+		if run, ok := wsspec.AgentOf(p); ok {
+			return agentMemberWords(run, "")
 		}
 	}
 	switch p {

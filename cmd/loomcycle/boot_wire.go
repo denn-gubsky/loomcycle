@@ -484,6 +484,11 @@ func (b *boot) wireWorkspaceLink() {
 	if b.srv != nil {
 		surface := b.cfg.Workspace.Surface
 		b.srv.SetFluidIntake(h, b.storeIface, fluid.Limits{MaxNodes: surface.MaxNodes, MaxTreeBytes: surface.MaxTreeBytes})
+		// An agent member's act takes the same intake as a person's
+		// gesture (RFC IH §6.10).
+		if b.surfaceTool != nil {
+			b.surfaceTool.Actor = b.srv
+		}
 		// A map's tiles come through the operator's tile route, served from
 		// the page's own origin (RFC HR §6); unset, no tile is served.
 		if surface.Enabled {

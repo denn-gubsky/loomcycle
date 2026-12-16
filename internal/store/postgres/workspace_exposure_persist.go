@@ -49,3 +49,7 @@ func (s *Store) UserLastDeletedAt(ctx context.Context, tenantID, subject string)
 func (s *Store) UserDeletionMarks(ctx context.Context, tenantID, subject string) (int, error) {
 	return sqlshared.UserDeletionMarks(ctx, s.shared(), tenantID, subject)
 }
+
+func (s *Store) WorkspaceExposureSetPresenceEvents(ctx context.Context, tenantID, id string, on bool) (bool, error) {
+	return sqlshared.WorkspaceExposureSetPresenceEvents(ctx, s.shared(), tenantID, id, on)
+}

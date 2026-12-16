@@ -28,7 +28,7 @@ import (
 // Only the keys built so far exist (P1's, P8's share, P4's egress, P9's
 // expose, P6's templates, P12's durable, P13's roots, RFC HH's toolchains,
 // RFC HL's link, RFC HM's surface, RFC HR's feed_tools and RFC IH's
-// surface_share and surface_persist). A key a later phase adds is refused as unknown, in yaml and
+// surface_share, surface_persist and surface_join). A key a later phase adds is refused as unknown, in yaml and
 // in JSON, so no stored grant can name something that does nothing yet.
 type AgentWorkspace struct {
 	// Ops is a subset of read, write and exec.
@@ -83,6 +83,16 @@ type AgentWorkspace struct {
 	// too, and workspace.surface.persist on. A sub-agent holds it only when
 	// its parent does. Authority, not content.
 	SurfacePersist bool `json:"surface_persist,omitempty" yaml:"surface_persist,omitempty"`
+	// SurfaceJoin lets the agent act as an agent member of a surface
+	// another run opened (RFC IH §6.10, D13): one its user is a member of,
+	// at no more than its user's role, or one whose owning agent added this
+	// run. It reads with Surface op=state, waits with op=await and acts with
+	// op=act, always as the agent (_agent:<run>), never as its user. It
+	// needs no workspace of its own, so unlike every other key it grants
+	// something without ops or open. It needs workspace.surface.sharing on.
+	// A sub-agent holds it only when its parent does. Authority, not
+	// content.
+	SurfaceJoin bool `json:"surface_join,omitempty" yaml:"surface_join,omitempty"`
 	// Egress names the routes (workspace.egress.routes, or a tenant's) a
 	// workspace this agent opens may reach the network through (RFC GW
 	// §6.3). A sub-agent holds only the names both it and its parent list.

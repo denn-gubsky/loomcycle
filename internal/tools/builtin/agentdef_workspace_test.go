@@ -183,6 +183,17 @@ func TestAgentDefCreate_WorkspaceCeiling(t *testing.T) {
 	if res := agentDefOp(t, tool, surfaceKeeper, "create", "sdlc/s6", `{"history_scope":["user"],"workspace":{"ops":["read"],"surface":true,"surface_persist":true,"engine":"container"}}`); res.IsError {
 		t.Fatalf("surface_persist within the author's own grant refused: %s", res.Text)
 	}
+	// RFC IH §7: surface_join is held to the author's own even on a block
+	// granting no workspace, the one key that needs none: no agent acts on
+	// another's surface on a grant its author lacks.
+	wantRefused(t, agentDefOp(t, tool, surfacer, "create", "sdlc/j1", `{"history_scope":["user"],"workspace":{"surface_join":true}}`),
+		"surface_join alone by an author that may not join surfaces", "workspace.surface_join")
+	wantRefused(t, agentDefOp(t, tool, surfacer, "create", "sdlc/j2", `{"history_scope":["user"],"workspace":{"ops":["read"],"surface_join":true,"engine":"container"}}`),
+		"surface_join by an author that may not join surfaces", "workspace.surface_join")
+	joiner := tools.UpdateRunPolicy(reader, func(rp *tools.RunPolicy) { rp.Workspace.SurfaceJoin = true })
+	if res := agentDefOp(t, tool, joiner, "create", "sdlc/j3", `{"history_scope":["user"],"workspace":{"surface_join":true}}`); res.IsError {
+		t.Fatalf("surface_join within the author's own grant refused: %s", res.Text)
+	}
 	// RFC GW P9: connect is held to the author's own, as share is.
 	wantRefused(t, agentDefOp(t, tool, reader, "create", "sdlc/c1", `{"history_scope":["user"],"workspace":{"ops":["read"],"connect":true,"engine":"container"}}`),
 		"connect by an author that may not connect", "workspace.connect")

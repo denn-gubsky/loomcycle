@@ -68,12 +68,15 @@ type channelInputRowEntry struct {
 	// published the message (RFC IH §6.6), so a replayed turn names them
 	// as the live one did. Absent elsewhere.
 	Role string `json:"role,omitempty"`
+	// ActingFor is the user an agent member of a shared surface acted for
+	// (RFC IH §6.10), recorded as the live turn named it. Absent elsewhere.
+	ActingFor string `json:"acting_for,omitempty"`
 }
 
 func (r channelInputRow) batch() *steer.ChannelBatch {
 	b := &steer.ChannelBatch{Channel: r.Channel, Stored: r.Stored, Wake: r.Wake, RunUser: r.RunUser, Messages: make([]steer.ChannelItem, 0, len(r.Messages))}
 	for _, m := range r.Messages {
-		b.Messages = append(b.Messages, steer.ChannelItem{ID: m.ID, Publisher: m.Publisher, Payload: m.Payload, Role: m.Role})
+		b.Messages = append(b.Messages, steer.ChannelItem{ID: m.ID, Publisher: m.Publisher, Payload: m.Payload, Role: m.Role, ActingFor: m.ActingFor})
 	}
 	return b
 }
@@ -442,7 +445,7 @@ func (l *runListener) onChannel(m steer.Message) error {
 	}
 	row := channelInputRow{Channel: b.Channel, Stored: b.Stored, Wake: b.Wake, RunUser: b.RunUser, Messages: make([]channelInputRowEntry, 0, len(b.Messages))}
 	for _, it := range b.Messages {
-		row.Messages = append(row.Messages, channelInputRowEntry{ID: it.ID, Publisher: it.Publisher, Payload: it.Payload, Role: it.Role})
+		row.Messages = append(row.Messages, channelInputRowEntry{ID: it.ID, Publisher: it.Publisher, Payload: it.Payload, Role: it.Role, ActingFor: it.ActingFor})
 	}
 	if err := l.appendRow(l.runCtx, rowChannelInput, row); err != nil {
 		return err
@@ -455,7 +458,7 @@ func (l *runListener) onChannel(m steer.Message) error {
 			Channel: b.Channel, MessageID: it.ID, Scope: ch.Scope, ScopeID: ch.ScopeID,
 			PayloadBytes: len(it.Payload), PayloadPreview: previewOf(it.Payload), Cursor: it.ID,
 			Listener: true, Wake: b.Wake,
-			Publisher: deliveryPublisher(it.Publisher), PublisherKind: wsspec.PublisherKind(b.Stored, it.Publisher), PublisherRole: it.Role,
+			Publisher: deliveryPublisher(it.Publisher), PublisherKind: wsspec.PublisherKind(b.Stored, it.Publisher), PublisherRole: it.Role, ActingFor: it.ActingFor,
 			Payload: deliveryPayload(it.Payload),
 		}})
 	}
