@@ -766,10 +766,23 @@ type Adopted struct {
 // CloseUserSurfaces closes every live page of subject in tenantID,
 // persistent or not, owner_gone (§6.13.5): the user delete calls it before
 // the row goes, so no page outlives the account it belongs to, and again
-// once the row and its deletion mark are written. Each call drops the
-// cached owner checks, so no admission here serves a page on a positive
-// read before the mark.
+// once the row and its deletion mark are written.
 func (m *Manager) CloseUserSurfaces(ctx context.Context, tenantID, subject string) error {
+	return m.CloseUserSurfacesWith(ctx, tenantID, subject, SurfaceOwnerGone)
+}
+
+// CloseErasedUserSurfaces closes every live page of subject in tenantID
+// with reason erased (D28): the erasure's account step calls it once the
+// tombstone and its deletion mark are written, before the durable
+// workspaces go, so the pages carry the erasure's reason, not owner_gone.
+func (m *Manager) CloseErasedUserSurfaces(ctx context.Context, tenantID, subject string) error {
+	return m.CloseUserSurfacesWith(ctx, tenantID, subject, SurfaceErased)
+}
+
+// CloseUserSurfacesWith closes every live page of subject in tenantID for
+// reason. Each call drops the cached deletion mark lookups, so no admission
+// here serves a page on a lookup from before the mark.
+func (m *Manager) CloseUserSurfacesWith(ctx context.Context, tenantID, subject, reason string) error {
 	if subject == "" {
 		return nil
 	}
@@ -783,7 +796,7 @@ func (m *Manager) CloseUserSurfaces(ctx context.Context, tenantID, subject strin
 		if e.TenantID != tenantID || e.UserID != subject {
 			continue
 		}
-		if _, err := m.closeSurfaceNow(ctx, e, SurfaceOwnerGone); err != nil {
+		if _, err := m.closeSurfaceNow(ctx, e, reason); err != nil {
 			errs = append(errs, err)
 		}
 	}

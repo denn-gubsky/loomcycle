@@ -272,6 +272,12 @@ type userSurfaceCloser interface {
 	CloseUserSurfaces(ctx context.Context, tenantID, subject string) error
 }
 
+// erasedSurfaceCloser is the erasure's close of a user's pages, with reason
+// erased (lifecycle.Manager.CloseErasedUserSurfaces).
+type erasedSurfaceCloser interface {
+	CloseErasedUserSurfaces(ctx context.Context, tenantID, subject string) error
+}
+
 // closeUserSurfaces closes subject's persistent surfaces, as the user
 // delete does before the row goes; none on a server that serves no pages.
 func (s *Server) closeUserSurfaces(ctx context.Context, tenantID, subject string) error {
