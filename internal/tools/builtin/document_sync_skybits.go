@@ -277,19 +277,26 @@ func (d *Document) prepareSkybitsDoc(ctx context.Context, key sqlmem.ScopeKey, m
 	return w, nil
 }
 
-// skybitsLevel is the heading level a part new on Skybits gets: a sibling's
-// there, else one below its parent's there, else its depth here.
+// skybitsLevel is the heading level a part new on Skybits gets.
 func skybitsLevel(w *skybitsWork, after gitLocalDoc, i int, localToRemote map[string]int) int {
+	return newRemotePartLevel(after, i, localToRemote, func(ri int) int { return w.read.doc.Sections[ri].Level })
+}
+
+// newRemotePartLevel is the heading level a part new on a remote whose
+// sections have levels (a Skybits doc, a Google Doc) gets: a sibling's there,
+// else one below its parent's there, else its depth here. levelOf is the
+// level of the remote section at an index.
+func newRemotePartLevel(after gitLocalDoc, i int, localToRemote map[string]int, levelOf func(int) int) int {
 	parent := after.parentID[i]
 	for j, p := range after.parts {
 		if after.parentID[j] == parent {
 			if ri, ok := localToRemote[p.c.oldID]; ok {
-				return w.read.doc.Sections[ri].Level
+				return levelOf(ri)
 			}
 		}
 	}
 	if ri, ok := localToRemote[parent]; ok {
-		return min(w.read.doc.Sections[ri].Level+1, 6)
+		return min(levelOf(ri)+1, 6)
 	}
 	depth := 1
 	byID := map[string]int{}

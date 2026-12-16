@@ -296,9 +296,9 @@ func (p *DocumentSyncPusher) syncOne(ctx context.Context, c syncPushCandidate) {
 		skip("unbound, or no longer auto push, since the feed was read")
 		return
 	}
-	// A peer push writes only the peer, so it cannot loop; a git or Skybits
-	// binding keeps a hash of what it last saw here.
-	gitKind := b.Kind == config.DocumentSourceKindGit || b.Kind == config.DocumentSourceKindSkybits
+	// A peer push writes only the peer, so it cannot loop; a git, Skybits or
+	// Google Docs binding keeps a hash of what it last saw here.
+	gitKind := b.Kind == config.DocumentSourceKindGit || config.IsMCPDocumentSourceKind(b.Kind)
 	if gitKind {
 		h, ok := p.localHash(ctx, c.tenant, key, mscope, c.doc)
 		switch {
