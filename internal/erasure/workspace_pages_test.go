@@ -99,4 +99,10 @@ func TestService_ErasesTheSubjectsPresenceAndMemberEntries(t *testing.T) {
 	if len(ps) != 1 || ps[0].Subject != "carol" {
 		t.Fatalf("presence after the erasure: %+v; want carol's only", ps)
 	}
+	// What still names alice on bob's surface is named, not left out.
+	for _, plane := range []string{"workspace_surface_claims", "workspace_surface_messages", "workspace_surface_member_audit"} {
+		if res.Retained[plane] == "" {
+			t.Errorf("retained has no %s; want it named with its reason", plane)
+		}
+	}
 }

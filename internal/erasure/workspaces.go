@@ -80,9 +80,26 @@ func (s *Service) countSurfaceTraces(ctx context.Context, tenant, subject string
 	}
 }
 
+// What still names the subject on other people's surfaces after an erasure:
+// the owners' content and the audit trail, which an erasure does not edit.
+// Named in Retained so the response stays the whole record.
+const (
+	retainedSurfaceClaims = "a surface's stored tree may still name the subject in a claim " +
+		"(claimed_by _person:<subject>): the tree is its owner's, written by their agent; the claim " +
+		"goes when it is released or the agent sends a new tree."
+	retainedSurfaceMessages = "the subject's events and the runtime's presence notices about them " +
+		"(_person:<subject>, member) stay on the surface owners' workspace channels: the channels are " +
+		"the owners', and their messages go only by the channel's own bounds (max_messages, ttl)."
+	retainedSurfaceMemberAudit = "the surface_member_added and surface_member_removed audit records " +
+		"naming the subject stay in the audit trail (see audit_chain)."
+)
+
 // eraseSurfaceTraces counts both planes on a dry run, and otherwise removes
 // them. Execute's step.
 func (s *Service) eraseSurfaceTraces(ctx context.Context, tenant, subject string, dryRun bool, res *Result, fail func(string, error)) {
+	res.Retained["workspace_surface_claims"] = retainedSurfaceClaims
+	res.Retained["workspace_surface_messages"] = retainedSurfaceMessages
+	res.Retained["workspace_surface_member_audit"] = retainedSurfaceMemberAudit
 	if dryRun {
 		s.countSurfaceTraces(ctx, tenant, subject, func(p string, n int64) { res.Deleted[p] = int(n) }, fail)
 		return
