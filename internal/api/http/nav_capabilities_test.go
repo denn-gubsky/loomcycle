@@ -175,6 +175,7 @@ func TestWhoamiEffective_PinsTheClassDifferences(t *testing.T) {
 		"run": true, "runs": true, "my-credentials": true, "channels": true, "library": true,
 		"snapshots": false, "activity": false, "users": false, "credentials": false, "tokens": false,
 		"groups": false, "policies": false, "bindings": false, "simulator": false, "review": false,
+		"taxonomy-studio": false,
 	} {
 		if member[id] != want {
 			t.Errorf("member without an ACL: %s = %v, want %v", id, member[id], want)
@@ -192,7 +193,7 @@ func TestWhoamiEffective_PinsTheClassDifferences(t *testing.T) {
 	}
 
 	op := navSurfacesOf(t, url, "tok-nav-op")
-	if !op["policies"] || !op["groups"] || !op["bindings"] || !op["simulator"] || !op["users"] || !op["credentials"] || !op["review"] || op["tokens"] || op["snapshots"] {
+	if !op["policies"] || !op["groups"] || !op["bindings"] || !op["simulator"] || !op["users"] || !op["credentials"] || !op["review"] || !op["taxonomy-studio"] || op["tokens"] || op["snapshots"] {
 		t.Errorf("tenant operator: %v", op)
 	}
 	bind(t, st, "no-acl-reads", "user", "op2")

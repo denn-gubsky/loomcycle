@@ -6530,3 +6530,129 @@ export function syncResolveConflict(
 ): Promise<Record<string, unknown>> {
   return substratePost("/v1/_document", { op: "resolve_conflict", scope, document_id: documentId, conflict_id: conflictId, take }, browse);
 }
+
+// ───────────────────────────────────────────────────────────────────────────
+// RFC HU P6 — the taxonomy studio. op=cluster and op=cluster_edit are an
+// operator's (or a granted code agent's), so the page runs them off-run through
+// POST /v1/_document as the signed-in operator, always at the tenant scope.
+
+/** Where op=cluster writes its drafts. */
+export const TAXONOMY_DRAFTS_PATH = "/taxonomies/.drafts";
+
+/** The drafts under /taxonomies/.drafts, by path (first page of the listing). */
+export async function listTaxonomyDrafts(): Promise<string[]> {
+  const res = await pathLs(TAXONOMY_DRAFTS_PATH, "tenant");
+  return (res.entries ?? []).filter((e) => e.kind === "document").map((e) => e.full_path);
+}
+
+/** One scheme's share of a cluster's members (op=cluster's overlap). */
+export interface ClusterOverlap {
+  scheme: string;
+  concepts: { node_id?: string; name: string; tag?: string; share: number }[];
+  unplaced: number;
+}
+
+/** op=cluster's figures of the whole tree. */
+export interface ClusterOverall {
+  k?: number;
+  silhouette?: number;
+  coverage?: number;
+  found?: number[];
+  kept?: number[];
+  truncated?: boolean;
+  levels_cut?: number;
+}
+
+/** op=cluster's answer, the parts the studio shows. */
+export interface ClusterRunResult {
+  lens: string;
+  vectors: boolean;
+  note?: string;
+  corpus?: number;
+  clustered?: number;
+  loose?: number;
+  truncated?: boolean;
+  overall?: ClusterOverall;
+  draft?: { path: string; document_id: string; chunks?: number };
+}
+
+/** Run op=cluster in one lens; it writes a draft unless the answer says otherwise. */
+export function runTaxonomyCluster(req: { lens: string; levels?: number; name?: string }): Promise<ClusterRunResult> {
+  const body: Record<string, unknown> = { op: "cluster", scope: "tenant", lens: req.lens };
+  if (req.levels && req.levels > 1) body.levels = req.levels;
+  if (req.name) body.name = req.name;
+  return substratePost("/v1/_document", body);
+}
+
+/** An op=cluster_edit request, less op/scope/draft. */
+export type ClusterEditAction =
+  | { action: "merge"; from_ids: string[]; into_id: string }
+  | { action: "move"; id: string; new_parent_id: string }
+  | { action: "split"; id: string; k: number[] }
+  | { action: "rename"; id: string; name: string; meaning?: string };
+
+/** Edit a draft's clusters (merge, move, split, rename). */
+export function taxonomyClusterEdit(draft: string, edit: ClusterEditAction): Promise<Record<string, unknown>> {
+  return substratePost("/v1/_document", { op: "cluster_edit", scope: "tenant", draft, ...edit });
+}
+
+/** The raw parts of a draft the studio reads: its Markdown export with each
+ *  chunk's fields, its structure, and each cluster's members (by chunk id). */
+export interface TaxonomyDraftParts {
+  documentId: string;
+  markdown: string;
+  chunks: ChunkRow[];
+  members: Record<string, unknown>;
+  /** Why the member lists could not be read; the tree still shows. */
+  membersError?: string;
+}
+
+// A document id goes into a raw SELECT (query_chunks takes no bound arguments
+// off-run), so only an id of the runtime's own shape is ever sent.
+const DRAFT_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+
+/** Read a draft: export_md (fields ride its metadata comments), query_chunks
+ *  (the hierarchy) and the side table's member lists. */
+export async function loadTaxonomyDraftParts(path: string): Promise<TaxonomyDraftParts> {
+  const exp = await substratePost<{ markdown: string; document_id: string }>("/v1/_document", {
+    op: "export_md",
+    path,
+    scope: "tenant",
+    include_metadata: true,
+  });
+  const documentId = exp.document_id;
+  const [structure, members] = await Promise.all([
+    documentQueryChunks(documentId, "tenant"),
+    readDraftMembers(documentId),
+  ]);
+  return { documentId, markdown: exp.markdown, chunks: structure.chunks ?? [], ...members };
+}
+
+async function readDraftMembers(documentId: string): Promise<{ members: Record<string, unknown>; membersError?: string }> {
+  if (!DRAFT_ID_RE.test(documentId)) return { members: {}, membersError: "unexpected document id" };
+  try {
+    const res = await substratePost<{ rows?: unknown[][] }>("/v1/_document", {
+      op: "query_chunks",
+      scope: "tenant",
+      sql: `SELECT chunk_id, members FROM taxonomy_draft_clusters WHERE document_id = '${documentId}'`,
+    });
+    const out: Record<string, unknown> = {};
+    for (const row of res.rows ?? []) {
+      if (typeof row[0] === "string") out[row[0]] = row[1];
+    }
+    return { members: out };
+  } catch (e) {
+    return { members: {}, membersError: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+/** The titles of some documents of the tenant scope (documents_summary). */
+export async function taxonomyDocumentTitles(ids: string[]): Promise<Record<string, string>> {
+  if (ids.length === 0) return {};
+  const res = await substratePost<{ documents?: { document_id: string; title: string }[] }>("/v1/_document", {
+    op: "documents_summary",
+    scope: "tenant",
+    document_ids: ids,
+  });
+  return Object.fromEntries((res.documents ?? []).map((d) => [d.document_id, d.title]));
+}

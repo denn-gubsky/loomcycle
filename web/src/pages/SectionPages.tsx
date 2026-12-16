@@ -5,6 +5,7 @@ import { usePrincipal } from "../components/Layout";
 import { CredentialsPanel } from "../components/CredentialsPanel";
 import LanesView from "./LanesView";
 import OntologySection from "./OntologyPage";
+import TaxonomyStudio from "./TaxonomyStudio";
 import LimitsView from "./LimitsView";
 import RoutingView from "./RoutingView";
 import TelemetryView from "./TelemetryView";
@@ -32,6 +33,7 @@ export const SECTION_IDS = [
   "limits",
   "routing",
   "ontology",
+  "taxonomy-studio",
   "telemetry",
   "retention",
   "erasure",
@@ -44,7 +46,7 @@ export const SECTION_IDS = [
 
 export type SectionId = (typeof SECTION_IDS)[number];
 
-const FILL_SECTIONS: ReadonlySet<SectionId> = new Set<SectionId>(["ontology", "limits", "routing", "credentials", "erasure", "telemetry", "retention", "runtime", "lanes", "presets", "maintenance", "health"]);
+const FILL_SECTIONS: ReadonlySet<SectionId> = new Set<SectionId>(["ontology", "taxonomy-studio", "limits", "routing", "credentials", "erasure", "telemetry", "retention", "runtime", "lanes", "presets", "maintenance", "health"]);
 
 // SettingsRedirect keeps the hub's old addresses working: /settings/<section> is
 // now /<section>. A bare /settings, or a section that no longer exists there,
@@ -93,6 +95,7 @@ export default function SectionPage({ id }: { id: SectionId }) {
         {id === "limits" && <LimitsView />}
         {id === "routing" && <RoutingView />}
         {id === "ontology" && <OntologySection />}
+        {id === "taxonomy-studio" && <TaxonomyStudio />}
         {id === "telemetry" && <TelemetryView />}
         {id === "retention" && <RetentionView />}
         {id === "erasure" && <ErasureView />}
