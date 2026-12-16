@@ -332,3 +332,26 @@ func TestSurfaceAct_AgentDismissLeavesStoredDialogOpen(t *testing.T) {
 		t.Fatalf("an agent's dismiss closed the stored dialog: %+v", n)
 	}
 }
+
+// A person comes when their first page opens: a page's own refresh, or a
+// second page while one is open, is no coming, and a page closing while
+// another lives is no going.
+func TestSurfacePresence_RefreshIsNoComing(t *testing.T) {
+	f, _, _ := presenceFixture(t, "bob")
+	ctx := context.Background()
+	h := f.srv.fluidLink
+	person := workspacelink.SurfacePerson{Subject: "bob", Role: store.WorkspaceRoleParticipant}
+	got := []bool{
+		h.NotePresence(ctx, "acme", sharedID, "pageA", person),
+		h.NotePresence(ctx, "acme", sharedID, "pageA", person),
+		h.NotePresence(ctx, "acme", sharedID, "pageB", person),
+		h.LeavePresence(ctx, "acme", sharedID, "pageB", person),
+		h.LeavePresence(ctx, "acme", sharedID, "pageA", person),
+	}
+	want := []bool{true, false, false, false, true}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("came/went per step: %v; want %v (A, A refresh, B, B closes, A closes)", got, want)
+		}
+	}
+}

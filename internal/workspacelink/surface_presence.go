@@ -115,8 +115,8 @@ func (h *Handler) presenceStore() PresenceStore {
 }
 
 // NotePresence records that person p has page stream of surface exposure
-// open now, and reports whether they came: no other page of theirs was
-// open. A row that cannot be read or written is logged and not counted as
+// open now, and reports whether they came: no page of theirs was open,
+// this one included (its own refresh is no coming). A row that cannot be read or written is logged and not counted as
 // a coming: presence is a hint, never a gate.
 func (h *Handler) NotePresence(ctx context.Context, tenantID, exposure, stream string, p SurfacePerson) bool {
 	st := h.presenceStore()
@@ -124,7 +124,9 @@ func (h *Handler) NotePresence(ctx context.Context, tenantID, exposure, stream s
 		return false
 	}
 	now := h.clock().UTC()
-	came := !presentElsewhere(ctx, st, tenantID, exposure, p.Subject, stream, now)
+	// "" leaves out no page: the page's own live row, read before the
+	// upsert, makes its 15 s refresh no new coming.
+	came := !presentElsewhere(ctx, st, tenantID, exposure, p.Subject, "", now)
 	if err := st.WorkspaceExposurePresenceNote(ctx, tenantID, exposure, p.Subject, stream, p.Role, now, now.Add(-PresentWithin)); err != nil {
 		slog.WarnContext(ctx, "fluid surface: presence could not be recorded", "exposure_id", exposure, "err", err)
 		return false
