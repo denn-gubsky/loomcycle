@@ -1,9 +1,9 @@
 ---
 name: Document/set_remote
-description: "Document op=set_remote — bind a local document to a document on a peer loomcycle, to a file in a git repository or to a Skybits doc, or a folder to a repository directory, through a document source the operator configured."
+description: "Document op=set_remote — bind a local document to a document on a peer loomcycle, to a file in a git repository, to a Skybits doc or to a Google Doc, or a folder to a repository directory, through a document source the operator configured."
 ---
 `set_remote` connects one of your documents to a document on another loomcycle
-server, to a file in a git repository, or to a Skybits doc, so that `diff_remote` and `sync` can
+server, to a file in a git repository, to a Skybits doc or to a Google Doc, so that `diff_remote` and `sync` can
 compare and copy between them. A folder can be bound to a directory of a git
 repository (below).
 **It only works with a document source the operator has configured** — you
@@ -29,8 +29,8 @@ grant.
 
 - `source` (required) — the configured document source's name, e.g.
   `hq-docs`. Its `kind` decides what `remote_ref` names: `loomcycle` (a peer),
-  `git` (a repository) or `skybits` (a Skybits doc, reached through the MCP
-  server the source names).
+  `git` (a repository), `skybits` (a Skybits doc) or `google_docs` (a Google
+  Doc), the last two reached through the MCP server the source names.
 - `remote_ref` (required) — for a peer, the document's Path-tree path ON THE
   PEER, e.g. `/docs/runbook`; it must start with `/`, and a document id is not
   resolved on the peer. For a git source, `<branch>:<path>` of a file in the
@@ -38,8 +38,9 @@ grant.
   `<repository>#<branch>:<path>` is taken when the repository is the
   source's own). The path is relative, with no `.`, `..` or `.git` segment.
   For a skybits source, the Skybits doc's id or its
-  `https://<host>/documents/<id>` URL; the doc must exist (a sync never
-  creates one).
+  `https://<host>/documents/<id>` URL; for a google_docs source, the Google
+  Doc's id or its `https://docs.google.com/document/d/<id>/...` URL. The doc
+  must exist (a sync never creates one), and a Google Doc must have one tab.
 - `document_id` (or `id`), or `path` — one is required: the LOCAL document, by
   its id or its path. Passing both `id` and `document_id` with different values
   is refused.
@@ -49,7 +50,7 @@ grant.
   document in this same scope.
 - `direction` — `pull` (default), `push` or `both`: what a `sync` called
   without a direction does; `push` and `both` are set explicitly. `both` is
-  built for git and skybits sources; a `sync` of a peer binding in both
+  built for git, skybits and google_docs sources; a `sync` of a peer binding in both
   directions is refused.
 - `conflict_rule` — `local` (default), `remote` or `hold`: what a sync does
   with a part both sides changed. `local` keeps this document's (and, in both
@@ -121,6 +122,8 @@ to the binding and remove the field.
   reference names a branch and a file (or, for a folder, a directory).
 - `set_remote: remote_ref "..." is not a Skybits document id or URL` — pass
   the doc's id or its `https://<host>/documents/<id>` URL.
+- `set_remote: remote_ref "..." is not a Google Doc id or URL` — pass the
+  doc's id or its `https://docs.google.com/document/d/<id>/...` URL.
 - `set_remote: images is a git binding's setting; a peer or Skybits binding
   takes none` — leave `images` out.
 - `set_remote: images must be "inline" (default) or "omit"`.
@@ -147,6 +150,13 @@ Bind a document to a Skybits doc, syncing both ways:
 
 ```json
 {"op": "set_remote", "path": "/docs/runbook", "source": "skybits", "remote_ref": "https://skybits.ai/documents/f948b718-337f-4768-97e9-0454ca80fbdd", "direction": "both"}
+```
+
+Bind a document to a Google Doc, syncing both ways and holding a part both
+sides changed for a person:
+
+```json
+{"op": "set_remote", "path": "/docs/runbook", "source": "gdocs", "remote_ref": "https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789/edit", "direction": "both", "conflict_rule": "hold"}
 ```
 
 Bind a document to a git file, writing its images as links to their chunks:

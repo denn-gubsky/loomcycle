@@ -237,9 +237,11 @@ var pinnedEntryKeys = map[string][]string{
 	// RFC IH D31: a parked surface, as last drawn. No credential: a feed
 	// names its source (a channel, a route, an MCP tool), never a secret, and
 	// an adoption checks it again; members are ids; the copies are the
-	// pictures and scripts the tree named, which every member was shown.
+	// pictures and scripts the tree named, which every member was shown;
+	// presence_events is the owning agent's boolean opt-in (RFC IH §6.8),
+	// naming no one.
 	"WorkspaceSurfaceEntry": {"exposure_id", "title", "kind", "port", "idle_timeout_s", "tree", "data", "design", "feeds",
-		"persist", "parked_at", "created_at", "shared", "shared_with_feeds", "members", "assets"},
+		"persist", "parked_at", "created_at", "shared", "shared_with_feeds", "presence_events", "members", "assets"},
 	"WorkspaceSurfaceMemberEntry": {"kind", "member_id", "role", "granted_by_kind", "granted_by", "created_at", "expires_at"},
 	"WorkspaceSurfaceAssetEntry":  {"path", "sha256", "media_type", "bytes"},
 	"WorkspaceShareEntry":         {"run_id", "agent_id", "access", "connect", "created_at"},

@@ -1,13 +1,13 @@
 ---
 name: Document/sync
-description: "Document op=sync — reconcile a bound document with its peer copy, git file or Skybits doc, pulling the other side's changes in (default), pushing yours, or both."
+description: "Document op=sync — reconcile a bound document with its peer copy, git file, Skybits doc or Google Doc, pulling the other side's changes in (default), pushing yours, or both."
 ---
 `sync` copies changes between a local document and the peer document it was
 bound to with `set_remote`. It only works when the operator has configured
 that peer as a document source. Run `diff_remote` first to see what it will
 change. A document bound to a file in a git repository syncs by part instead:
-see "A git binding" below; one bound to a Skybits doc syncs by section: see "A
-Skybits binding".
+see "A git binding" below; one bound to a Skybits doc or a Google Doc syncs by
+section: see "A Skybits binding" and "A Google Docs binding".
 
 **Only keyed chunks travel** — chunks that carry a `natural_key` (written with
 `upsert_chunk`). Chunks are matched across the two servers by that key, never
@@ -82,8 +82,8 @@ state, and a link a judge refuted or an operator rejected stays where it is.
 - `document_id` (or `id`), or `path` — one is required: the LOCAL document, as
   bound with `set_remote`.
 - `direction` — `pull` (default): the peer's chunks are written into your
-  document. `push`: your chunks are written to the peer. `both` (a git or
-  Skybits binding only): each side's changes go to the other in one call.
+  document. `push`: your chunks are written to the peer. `both` (a git,
+  Skybits or Google Docs binding only): each side's changes go to the other in one call.
   Omitted, the binding's own direction.
 - `allow_mass_change` — a git sync the mass-change guard stopped runs anyway
   (see "A git binding").
@@ -301,6 +301,49 @@ line. `remote_revision` is the doc's Skybits revision.
 ```json
 {"op": "sync", "path": "/docs/runbook", "direction": "both"}
 ```
+
+## A Google Docs binding
+
+A document bound to a Google Doc (a source of `kind: google_docs`) syncs
+through the Google Docs MCP server the source names, by section, as a Skybits
+binding does: each heading of the doc is a part, a level below the document's
+title, and `pull`, `push`, `both`, the conflict rules, conflict records, the
+mass-change guard and `diff_remote` behave as for git. What differs:
+
+- **The text.** The doc is read as Markdown: headings, paragraphs, bulleted
+  and numbered lists, quotes (an indented paragraph), code (Roboto Mono, a
+  block at 9pt), bold, italic, strikethrough and links. Both sides are
+  compared in the form a text has after a trip to the doc and back, so a
+  spelling the doc does not keep is never an edit.
+- **A suggestion is not text.** A suggested insertion is not read; a
+  suggestion alone changes nothing a sync sees. A section holding a pending
+  suggestion is not written over, so a person's suggestion is never lost.
+- **What a push writes.** Only the sections whose text differs, each body
+  replaced inside its own paragraphs (a heading keeps its style and its id),
+  all in one `update_doc` batch under the revision read. A doc anyone changed
+  since the read refuses the whole batch and nothing is written; `both` then
+  starts again from a fresh read, at most three times, and `push` stops at
+  `remote_ahead`. A part new here is inserted before the section it precedes,
+  at its siblings' level. A sync never removes or moves a section there, and
+  never creates or removes a doc.
+- **What a push refuses.** A part holding what a Google Doc would lose — a
+  table, an image, raw HTML, a horizontal rule, a relative link, a list that
+  nests bulleted and numbered items — and a section of the doc holding a
+  table, an embedded object or a pending suggestion, refuse the whole write,
+  naming each part; nothing is written there, the binding records
+  `last_outcome: failed`, and a pull still reads such a section (a table as a
+  Markdown table).
+- **The title** is read and comes here like any change there, but is never
+  written there (neither tool can). A title changed here stays here. The text
+  before the doc's first heading crosses both ways as the document's opening
+  text.
+- **One tab.** A doc with several tabs is refused.
+- **Every sync reads the doc whole**: there is no change cursor.
+
+Every call to the server acts as the binding's subject, as for Skybits; only
+`read_doc` and `update_doc` are called, each asked of the subject's
+access-control rules as `invoke` on `mcp:<server>/<tool>` and audited on a
+`document_sync_mcp` line. `remote_revision` is the doc's `revisionId`.
 
 ## Syncs no one calls
 

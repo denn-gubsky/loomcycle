@@ -11,6 +11,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
 // RFC IC Amendment 1: a git binding with images:omit writes an image part as a
@@ -87,14 +88,14 @@ func TestDocumentSyncGitImages_RedrawUnderOmitMakesNoCommitAndStaysInSync(t *tes
 		t.Fatal(err)
 	}
 	pusher := NewDocumentSyncPusher(e.d, slog.Default())
-	if h, ok := pusher.localHash(e.ctx, key, store.MemoryScopeUser, docID); !ok || h != before["local_hash"] {
+	if h, ok := pusher.localHash(e.ctx, tools.RunIdentity(e.ctx).TenantID, key, store.MemoryScopeUser, docID); !ok || h != before["local_hash"] {
 		t.Fatalf("the auto-push hash = %q, the binding's = %v", h, before["local_hash"])
 	}
 	commits := e.commits(t, "docs")
 
 	e.setImage(t, imgID, gitImgB)
 
-	if h, _ := pusher.localHash(e.ctx, key, store.MemoryScopeUser, docID); h != before["local_hash"] {
+	if h, _ := pusher.localHash(e.ctx, tools.RunIdentity(e.ctx).TenantID, key, store.MemoryScopeUser, docID); h != before["local_hash"] {
 		t.Errorf("a redraw moved the auto-push hash: %q, was %v", h, before["local_hash"])
 	}
 	if diff := e.syncOp(t, docID, "diff_remote", "push"); diff["outgoing"] != nil && diff["outgoing"] != float64(0) {

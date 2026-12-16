@@ -13,6 +13,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/docremote"
+	"github.com/denn-gubsky/loomcycle/internal/docremote/gdocs"
 	"github.com/denn-gubsky/loomcycle/internal/docremote/skybits"
 	"github.com/denn-gubsky/loomcycle/internal/lookup"
 	"github.com/denn-gubsky/loomcycle/internal/netguard"
@@ -130,6 +131,12 @@ func (d *Document) setRemote(ctx context.Context, key sqlmem.ScopeKey, mscope st
 			return errValidation("set_remote: "+serr.Error(), "Pass remote_ref as the Skybits doc's id or its https://<host>/documents/<id> URL."), nil
 		}
 	}
+	// A Google Docs binding names an existing doc by its id or URL (RFC IC P5).
+	if ds.Kind == config.DocumentSourceKindGoogleDocs {
+		if _, gerr := gdocs.DocID(in.RemoteRef); gerr != nil {
+			return errValidation("set_remote: "+gerr.Error(), "Pass remote_ref as the Google Doc's id or its https://docs.google.com/document/d/<id> URL."), nil
+		}
+	}
 	docID, err := d.docIDFromInput(ctx, key, in)
 	if err != nil {
 		return errNotFound("set_remote: "+err.Error(), "Pass the local document's id or path; find it with op=query_documents."), nil
@@ -192,6 +199,10 @@ func (d *Document) syncDocument(ctx context.Context, key sqlmem.ScopeKey, mscope
 	}
 	// A Skybits binding (RFC IC P5, document_sync_skybits.go).
 	if res, handled := d.syncOrDiffSkybits(ctx, key, mscope, "sync", in, false); handled {
+		return res, nil
+	}
+	// A Google Docs binding (RFC IC P5, document_sync_gdocs.go).
+	if res, handled := d.syncOrDiffGDocs(ctx, key, mscope, "sync", in, false); handled {
 		return res, nil
 	}
 	// Who the sync acts as is asked before the remote is reached (Q11).
@@ -1581,6 +1592,9 @@ func (d *Document) diffRemote(ctx context.Context, key sqlmem.ScopeKey, mscope s
 		return res, nil
 	}
 	if res, handled := d.syncOrDiffSkybits(ctx, key, mscope, "diff_remote", in, true); handled {
+		return res, nil
+	}
+	if res, handled := d.syncOrDiffGDocs(ctx, key, mscope, "diff_remote", in, true); handled {
 		return res, nil
 	}
 	b, errRes := d.resolveRemoteBinding(ctx, key, mscope, in, "diff_remote", nil)

@@ -24,7 +24,11 @@ fork     — make a new version from an existing parent. Bootstraps
            an active pointer exists yet.
 get      — fetch one row by def_id.
 list     — list versions for a name, version DESC.
-retire   — flip the retired flag. Row stays visible.
+retire   — flip the retired flag. Row stays visible. Retiring
+           or un-retiring the ACTIVE version is held to the
+           same rule as promote: only the name's holder or an
+           operator, and inside a run only a skill a run
+           promoted.
 promote  — set the active pointer for a name to a specific def_id.
 ```
 

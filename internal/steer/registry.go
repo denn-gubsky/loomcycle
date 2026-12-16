@@ -110,6 +110,10 @@ type ChannelItem struct {
 	// published the message (RFC IH §6.6): the runtime's record, from the
 	// stored message's origin, never the payload. "" elsewhere.
 	Role string
+	// ActingFor is the user an agent member of a shared surface acted for
+	// (RFC IH §6.10), from the stored origin as Role is; its Role is then
+	// "agent". "" elsewhere.
+	ActingFor string
 }
 
 // Message is one operator-injected steering instruction (Kind == "") or a

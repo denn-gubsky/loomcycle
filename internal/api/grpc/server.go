@@ -2391,6 +2391,7 @@ func channelEventToProto(in *providers.ChannelEventInfo) *loomcyclepb.ChannelEve
 		Publisher:      in.Publisher,
 		PublisherKind:  in.PublisherKind,
 		PublisherRole:  in.PublisherRole,
+		ActingFor:      in.ActingFor,
 		Payload:        string(in.Payload),
 	}
 }

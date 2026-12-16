@@ -165,7 +165,7 @@ The `MCPServerDef` tool dispatches eight ops:
 | `get` | Fetch one row by `def_id` (or by `name` to get the active row). |
 | `list` | Per-name summary (`version_count`, `latest_version`, `active_def_id`, `last_updated`). |
 | `promote` | Swap the `mcp_server_def_active` overlay to a specific `def_id`. Evicts the old client from the MCP pool so the next call picks up the new URL / headers. |
-| `retire` | Mark the active row retired, drop the active-overlay pointer, evict the pool entry. Reversible — `fork` from the retired def + `promote` brings it back. |
+| `retire` | Mark a row retired (`retired: true`) and evict its pool entry. The active pointer stays on a retired active row, so the name does not fall back to a yaml server. Reversible: `retired: false` restores it. Retiring or un-retiring the active version is held to the same rule as `promote`: only the name's holder or an operator, and inside a run only a server a run promoted. |
 | `rediscover` | Re-runs `tools/list` against the upstream and refreshes the row's `discovered_tools` cache. Subject to a 30-second deadline. |
 | `verify` | Caller-supplied `content_sha256` → `matches` / `current_sha256` / `deployed`. Mirrors AgentDef/SkillDef `verify`. |
 

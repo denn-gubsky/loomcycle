@@ -14,8 +14,9 @@ import (
 type WorkspaceExposureMember struct {
 	TenantID   string
 	ExposureID string
-	// Kind is WorkspaceMemberUser or WorkspaceMemberGroup; MemberID the
-	// user's subject or the group's name.
+	// Kind is WorkspaceMemberUser, WorkspaceMemberGroup or
+	// WorkspaceMemberRun; MemberID the user's subject, the group's name or
+	// the run's id.
 	Kind     string
 	MemberID string
 	// Role is WorkspaceRoleViewer or WorkspaceRoleParticipant.
@@ -39,8 +40,12 @@ func (m WorkspaceExposureMember) Active(now time.Time) bool {
 // The kinds of a member entry, and the roles a surface's people hold (RFC
 // IH §6.1). The owner's role is never stored: it is the exposure's user.
 const (
-	WorkspaceMemberUser      = "user"
-	WorkspaceMemberGroup     = "group"
+	WorkspaceMemberUser  = "user"
+	WorkspaceMemberGroup = "group"
+	// WorkspaceMemberRun is a live run the owning agent added as an agent
+	// member (RFC IH §6.10), MemberID its run id: it acts through the
+	// Surface tool, never opens the page, and ends at the park (D29).
+	WorkspaceMemberRun       = "run"
 	WorkspaceRoleOwner       = "owner"
 	WorkspaceRoleParticipant = "participant"
 	WorkspaceRoleViewer      = "viewer"

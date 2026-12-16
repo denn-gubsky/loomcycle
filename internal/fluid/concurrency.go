@@ -31,7 +31,8 @@ const (
 	PropClaimedAt = "claimed_at"
 )
 
-// ErrClaimed is a claim gesture on a node another person has claimed.
+// ErrClaimed is a claim gesture on a node someone has claimed, the claimer
+// included: a claimed node takes no claim until the agent changes it.
 var ErrClaimed = fmt.Errorf("%w: the node is claimed", ErrInvalid)
 
 // Guards are the flags of a node's on entry for an event.

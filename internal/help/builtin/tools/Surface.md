@@ -401,8 +401,9 @@ Three tools let you draw it for several people:
   some cannot see would refuse their gesture, and so tell them of it.
 - **`claim: true`** on an `on` entry: the first person's gesture claims the
   node, and the runtime writes `claimed_by` (their id) and `claimed_at` on
-  it, which the page shows to everyone who sees the node; anyone else's is
-  refused until you change the node or render again. Any `then` (anyone's)
+  it, which the page shows to everyone who sees the node; any later gesture
+  on it, the claimer's own included (a double tap counts once), is refused
+  (`409 claimed`) until you change the node or render again. Any `then` (anyone's)
   that updates or replaces the claimed node releases the claim too. Use it
   for "take this task" or "buzz in". You cannot write `claimed_by`
   yourself: a render or a patch that carries it has it dropped.
@@ -410,15 +411,31 @@ Three tools let you draw it for several people:
 Every event carries `seen_rev`, the revision the person's page drew, beside
 `rev`, the revision the runtime checked it against: "acted on revision 6
 while the tree was at 7". It is the page's word, so information only,
-except under `exclusive`.
+except under `exclusive`; one past the stored revision is taken as the
+stored revision.
 
 What stays shared: a `then` one person triggers moves the tree everyone
 sees, and with `exclusive` a later person's gesture on a tree another
-reaction has moved is refused instead of skipping its reaction. A dialog
+reaction has moved, in what that person sees, is refused instead of
+skipping its reaction. A dialog
 several people see closes only on the page of the person who closed it
 (you still get their `dismiss`); a dialog one person sees closes in the
 tree, as on a surface nobody shares. A member's theme pick is theirs: drawn
 on their page and kept in their `host.theme`, never the design.
+
+Who is here: `op=state` with `with_members` returns `people`, everyone the
+runtime has seen on the page with `present` (open within 45 seconds) and
+`last_seen`; `presence_events: true` on `op=open` or `op=share` also tells
+you on `<workspace>/input`, with no wake, when a member comes or goes.
+Nothing of it reaches the page: draw who is here if the page should say.
+
+Agents as members: an agent of a member's own (with `workspace.surface_join`),
+or a run you add with `op=share {members: [{kind: "run", id: <agent_id>,
+role}]}`, acts on your surface as an agent, never as a person (help topic
+Surface/act): its events reach you with `publisher_kind: "agent"` and
+`acting_for`, checked as a person's are, and it sees only what its user
+sees. Only you render. `op=snapshot` with `as: {member: <id>}` or `as:
+{role: viewer}` draws what that person sees.
 
 ## The person's device (`host`)
 

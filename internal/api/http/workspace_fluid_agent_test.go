@@ -1,0 +1,234 @@
+package http
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/denn-gubsky/loomcycle/internal/channels"
+	"github.com/denn-gubsky/loomcycle/internal/fluid"
+	"github.com/denn-gubsky/loomcycle/internal/loop"
+	"github.com/denn-gubsky/loomcycle/internal/steer"
+	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/workspace/lifecycle"
+	"github.com/denn-gubsky/loomcycle/internal/workspacelink"
+	"github.com/denn-gubsky/loomcycle/internal/wsspec"
+)
+
+// RFC IH P3 at the core's intake: an agent member's act takes a person's
+// path with the agent's identity (§6.10), and every page's stream records
+// who is here (§6.8).
+
+const agentTree = `{"rev":3,"root":{"id":"s1","type":"screen","children":[
+  {"id":"yes","type":"choice","label":"Yes","value":true,"on":{"press":{"event":"choose","wake":true}}},
+  {"id":"task","type":"choice","label":"Take the task","value":true,"on":{"press":{"event":"take","wake":true,"claim":true}}},
+  {"id":"own","type":"choice","label":"Owner only","value":true,"visible_to":["owner"],"on":{"press":{"event":"secret","wake":true}}}
+]}}`
+
+// agentOf admits user's run of the shared fixture's surface as an agent
+// member that holds surface_join.
+func agentOf(t *testing.T, f *sharedFixture, user string) lifecycle.AgentMember {
+	t.Helper()
+	ctx := context.Background()
+	sess, err := f.st.CreateSession(ctx, "acme", "assistant", user)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := f.st.CreateRun(ctx, sess.ID, store.RunIdentity{AgentID: "a_" + user + "_assistant", UserID: user, TenantID: "acme"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := f.m.AdmitAgent(ctx, lifecycle.AgentCaller{TenantID: "acme", UserID: user, RunID: run.ID, Join: true}, sharedID)
+	if err != nil {
+		t.Fatalf("admit %s's agent: %v", user, err)
+	}
+	return m
+}
+
+func act(f *sharedFixture, m lifecycle.AgentMember, body string) workspacelink.Answer {
+	return f.srv.SurfaceAgentAct(context.Background(), m, []byte(body))
+}
+
+// D13: an agent member's act is published as _agent:<run>, kind agent, for
+// its user, never as a person: not its user, not the owner.
+func TestSurfaceAct_AgentMemberPublishedAsAgentNeverPerson(t *testing.T) {
+	f := newSharedFixture(t, agentTree, lifecycle.SharingLimits{})
+	m := agentOf(t, f, "bob")
+	if a := act(f, m, `{"node":"yes","name":"choose","value":true,"seen_rev":3}`); a.Status != http.StatusAccepted {
+		t.Fatalf("bob's agent's act: %d %s", a.Status, a.Body)
+	}
+	ev := f.messages(t, "events")
+	if len(ev) != 1 {
+		t.Fatalf("events = %+v", ev)
+	}
+	stored := wsspec.StoredName("ws_2", "events")
+	if ev[0].PublishedByUserID != wsspec.AgentPublisher(m.RunID) || wsspec.PublisherKind(stored, ev[0].PublishedByUserID) != wsspec.PublisherKindAgent {
+		t.Fatalf("publisher %q; want the agent's own", ev[0].PublishedByUserID)
+	}
+	if role, _ := wsspec.SurfaceRoleOf(ev[0].Origin); role != wsspec.RoleAgent {
+		t.Errorf("recorded role %q; want agent", role)
+	}
+	if u, _ := wsspec.SurfaceActingFor(ev[0].Origin); u != "bob" {
+		t.Errorf("acting for %q; want bob", u)
+	}
+	var msg fluid.Message
+	if err := json.Unmarshal(ev[0].Payload, &msg); err != nil || msg.Node != "yes" || msg.SeenRev == nil || *msg.SeenRev != 3 {
+		t.Fatalf("the act's message: %s", ev[0].Payload)
+	}
+	b := &steer.ChannelBatch{Channel: "@web2/events", Stored: stored, RunUser: "alice",
+		Messages: []steer.ChannelItem{{ID: ev[0].ID, Publisher: ev[0].PublishedByUserID, Payload: string(ev[0].Payload), Role: wsspec.RoleAgent, ActingFor: "bob"}}}
+	line := loop.ChannelTurnContent(b)[1].Text
+	if !strings.Contains(line, "an agent acting for bob") || strings.Contains(line, "the person using its surface") {
+		t.Errorf("the run's line %q does not name an agent acting for bob", line)
+	}
+}
+
+// A viewer's agent acts on nothing, as a viewer posts nothing; a node
+// hidden from the agent's user answers stale, as a node the tree lacks.
+func TestSurfaceAct_ViewerRefusedAndHiddenNodeStale(t *testing.T) {
+	f := newSharedFixture(t, agentTree, lifecycle.SharingLimits{})
+	if a := act(f, agentOf(t, f, "carol"), `{"node":"yes","name":"choose","value":true}`); a.Status != http.StatusForbidden || !strings.Contains(string(a.Body), "viewer") {
+		t.Fatalf("carol's (viewer) agent: %d %s; want 403 viewer", a.Status, a.Body)
+	}
+	if a := act(f, agentOf(t, f, "bob"), `{"node":"own","name":"secret","value":true}`); a.Status != http.StatusConflict || !strings.Contains(string(a.Body), "stale") {
+		t.Fatalf("an act on a node only the owner sees: %d %s; want 409 stale", a.Status, a.Body)
+	}
+	if ev := f.messages(t, "events"); len(ev) != 0 {
+		t.Fatalf("a refused act was published: %+v", ev)
+	}
+}
+
+// A claim an agent makes is the agent's, never its user's: its user's own
+// gesture on the node is then refused claimed.
+func TestSurfaceAct_AgentClaimIsTheAgentsOwn(t *testing.T) {
+	f := newSharedFixture(t, agentTree, lifecycle.SharingLimits{})
+	m := agentOf(t, f, "bob")
+	if a := act(f, m, `{"node":"task","name":"take","value":true,"seen_rev":3}`); a.Status != http.StatusAccepted || !strings.Contains(string(a.Body), `"claim":"applied"`) {
+		t.Fatalf("the agent's claim: %d %s", a.Status, a.Body)
+	}
+	e, err := f.st.WorkspaceExposureGet(context.Background(), "acme", sharedID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr, err := fluid.ParseTree([]byte(*e.FluidTree))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if by := fluid.ClaimedBy(tr, "task"); by != wsspec.AgentPublisher(m.RunID) {
+		t.Fatalf("claimed by %q; want the agent", by)
+	}
+	if w := f.postAs(bob, sharedBase+fluidEventPath, "application/json", `{"node":"task","name":"take","value":true,"seen_rev":4}`); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "claimed") {
+		t.Fatalf("bob's own gesture on his agent's claim: %d %s; want 409 claimed", w.Code, w.Body)
+	}
+	// A claim's repeat is refused for everyone, the claimer included
+	// (RFC IH §6.7): the agent's own again is 409 claimed too.
+	if a := act(f, m, `{"node":"task","name":"take","value":true,"seen_rev":4}`); a.Status != http.StatusConflict || !strings.Contains(string(a.Body), "claimed") {
+		t.Fatalf("the agent's own claim again: %d %s; want 409 claimed", a.Status, a.Body)
+	}
+}
+
+// An agent's seen_rev past the stored revision is taken as the stored one,
+// never refused and never named (RFC IH §6.4), as a page's is.
+func TestSurfaceAct_AgentSeenRevAboveStoredIsClamped(t *testing.T) {
+	f := newSharedFixture(t, agentTree, lifecycle.SharingLimits{})
+	m := agentOf(t, f, "bob")
+	if a := act(f, m, `{"node":"yes","name":"choose","value":true,"seen_rev":999}`); a.Status != http.StatusAccepted {
+		t.Fatalf("an act with seen_rev past the stored one: %d %s; want accepted", a.Status, a.Body)
+	}
+	ev := f.messages(t, "events")
+	var msg fluid.Message
+	if len(ev) != 1 || json.Unmarshal(ev[0].Payload, &msg) != nil || msg.SeenRev == nil || msg.Rev == nil || *msg.SeenRev != *msg.Rev {
+		t.Fatalf("the act's message: %+v; want seen_rev taken as the stored rev", ev)
+	}
+}
+
+// An agent's acts spend its user's own bound: with one event a minute,
+// bob's page and bob's agent share it, and alice's is untouched.
+func TestSurfaceAct_CountsInItsUsersBounds(t *testing.T) {
+	f := newSharedFixture(t, agentTree, lifecycle.SharingLimits{EventsPerMember: 1, WakesPerMember: 1})
+	ev := `{"node":"yes","name":"choose","value":true}`
+	if w := f.postAs(bob, sharedBase+fluidEventPath, "application/json", ev); w.Code != http.StatusAccepted {
+		t.Fatalf("bob's event: %d %s", w.Code, w.Body)
+	}
+	if a := act(f, agentOf(t, f, "bob"), ev); a.Status != http.StatusTooManyRequests {
+		t.Fatalf("bob's agent past bob's bound: %d %s; want 429", a.Status, a.Body)
+	}
+	if w := f.postAs(alice, sharedBase+fluidEventPath, "application/json", ev); w.Code != http.StatusAccepted {
+		t.Fatalf("alice: %d %s", w.Code, w.Body)
+	}
+}
+
+// Presence lives in the store: one replica records a member's page, another
+// reads it; with presence_events on, the owning agent is told on input
+// when the member comes and goes, as the runtime, with no wake.
+func TestSurfacePresence_AcrossReplicas(t *testing.T) {
+	f := newSharedFixture(t, agentTree, lifecycle.SharingLimits{})
+	ctx := context.Background()
+	if err := f.m.SetSurfacePresenceEvents(ctx, "acme", sharedID, true); err != nil {
+		t.Fatal(err)
+	}
+	row, err := f.st.WorkspaceGet(ctx, "acme", "ws_2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, _, err := f.m.OpenExposureAs(ctx, "acme", "bob", sharedID)
+	if err != nil || e.MemberRole != "participant" || !e.PresenceEvents {
+		t.Fatalf("bob's admission: %+v, %v", e, err)
+	}
+	// Replica A holds bob's stream.
+	f.srv.fluidPresence(f.srv.exposures, row, *bob)(ctx, e, false)
+	// Replica B: its own link handler and route, the same store.
+	b := &Server{}
+	bus := channels.NewBus()
+	b.SetFluidIntake(workspacelink.NewHandler(f.st, &channels.StorePublisher{Store: f.st, Bus: bus}, bus, 60), f.st, fluid.Limits{})
+	b.exposures = newExposureHandler(testExposures{Manager: f.m, f: f.exposureFixture}, f.lim)
+	seen, err := workspacelink.ReadPresence(ctx, f.st, "acme", "ws_2", sharedID)
+	if err != nil || !seen["bob"].Present(time.Now()) || seen["bob"].Role != "participant" {
+		t.Fatalf("presence read on another replica: %+v, %v", seen, err)
+	}
+	b.fluidPresence(b.exposures, row, *bob)(ctx, e, true)
+	var told []map[string]any
+	for _, msg := range f.messages(t, "input") {
+		if msg.PublishedByUserID != wsspec.PublisherRuntime {
+			t.Errorf("a presence notice published by %q; want the runtime", msg.PublishedByUserID)
+		}
+		var p map[string]any
+		if json.Unmarshal(msg.Payload, &p) == nil && p["kind"] == fluid.KindPresence {
+			told = append(told, p)
+		}
+	}
+	if len(told) != 2 || told[0]["member"] != "bob" || told[0]["present"] != true || told[1]["present"] != false {
+		t.Fatalf("presence notices = %v; want bob came, then went", told)
+	}
+	if ev := f.messages(t, "events"); len(ev) != 0 {
+		t.Fatalf("a presence notice woke the run: %+v", ev)
+	}
+}
+
+// The owner's page is recorded too, but never told as a coming: the owner
+// is the run's own user (D12).
+func TestSurfacePresence_OwnerRecordedNeverTold(t *testing.T) {
+	f := newSharedFixture(t, agentTree, lifecycle.SharingLimits{})
+	ctx := context.Background()
+	if err := f.m.SetSurfacePresenceEvents(ctx, "acme", sharedID, true); err != nil {
+		t.Fatal(err)
+	}
+	row, err := f.st.WorkspaceGet(ctx, "acme", "ws_2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, _, err := f.m.OpenExposureAs(ctx, "acme", "alice", sharedID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.srv.fluidPresence(f.srv.exposures, row, *alice)(ctx, e, false)
+	if seen, err := workspacelink.ReadPresence(ctx, f.st, "acme", "ws_2", sharedID); err != nil || seen["alice"].Role != "owner" {
+		t.Fatalf("the owner's presence: %+v, %v", seen, err)
+	}
+	if in := f.messages(t, "input"); len(in) != 0 {
+		t.Fatalf("the owner's coming was told: %+v", in)
+	}
+}

@@ -468,6 +468,9 @@ func (h *HookDef) execRetire(ctx context.Context, in hookDefInput) (tools.Result
 	if err := h.admitNoTraceHookDefChange(ctx, "retire", row.TenantID, row.Name); err != nil {
 		return errResult(err.Error()), nil
 	}
+	if err := guardRetireOfActiveDef(ctx, h.Store, defFamilyHook, nil, row.DefID, row.TenantID, row.Name); err != nil {
+		return errResult(err.Error()), nil
+	}
 	if err := h.Store.HookDefSetRetired(ctx, in.DefID, *in.Retired); err != nil {
 		return errResult(fmt.Sprintf("retire: %s", err)), nil
 	}

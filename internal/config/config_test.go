@@ -217,7 +217,10 @@ func TestDocumentSourcesValidation(t *testing.T) {
 		{"kind skybits with a credential", "document_sources:\n  sb: { kind: skybits, config: { mcp_server: skybits, api_key_env: \"$cred:sb\" } }", true},
 		{"kind skybits with a server name holding __", "document_sources:\n  sb: { kind: skybits, config: { mcp_server: a__b } }", true},
 		{"mcp_server on a peer", "document_sources:\n  peerA: { config: { base_url: \"https://peer.example.com\", mcp_server: skybits } }", true},
-		{"kind google_docs not built", "document_sources:\n  peerA: { kind: google_docs, config: { base_url: \"https://peer.example.com\" } }", true},
+		{"kind google_docs", "document_sources:\n  gd: { kind: google_docs, config: { mcp_server: gdocs } }", false},
+		{"kind google_docs with no server", "document_sources:\n  gd: { kind: google_docs }", true},
+		{"kind google_docs with a base_url", "document_sources:\n  gd: { kind: google_docs, config: { mcp_server: gdocs, base_url: \"https://peer.example.com\" } }", true},
+		{"kind google_docs with a credential", "document_sources:\n  gd: { kind: google_docs, config: { mcp_server: gdocs, api_key_env: \"$cred:gd\" } }", true},
 		{"unknown kind", "document_sources:\n  peerA: { kind: ftp, config: { base_url: \"https://peer.example.com\" } }", true},
 	}
 	for _, c := range cases {

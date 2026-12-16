@@ -184,7 +184,8 @@ func TestRehydrate_ConcurrentRetireIsNotUndone(t *testing.T) {
 	g := newGatedMCPDefStore(s, false)
 	reg := loommcp.NewDynamicRegistry()
 	tool := &MCPServerDef{Store: g, Cfg: &config.Config{}, Registry: reg}
-	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_admin"})
+	// The operator's retire: a run may not retire a version it did not promote.
+	ctx := tools.WithCallerTier(tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_admin"}), tools.TierOperatorPlane)
 
 	g.arm()
 	rehydrated := make(chan error, 1)

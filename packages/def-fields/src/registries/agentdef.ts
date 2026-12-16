@@ -366,6 +366,8 @@ export const agentDefRegistry: DefRegistry = {
           hint: "Lets it add users and groups of its tenant to a surface it opened, as viewers or participants, and remove them; each opens the page with their own sign-in. Needs surface too, and workspace.surface.sharing on." },
         { key: "surface_persist", label: "Keep surfaces", group: "capabilities", type: "bool",
           hint: "Lets it keep a surface on a durable workspace past its run, served as last drawn, and adopt the one a run of the same agent and user left parked. Needs surface and durable too, and workspace.surface.persist on." },
+        { key: "surface_join", label: "Join surfaces", group: "capabilities", type: "bool",
+          hint: "Lets it act on a surface another run opened, as an agent and never as a person: one its user is a member of, at no more than its user's role, or one whose agent added it. Needs no workspace of its own; needs workspace.surface.sharing on." },
         { key: "egress", label: "Egress routes", group: "capabilities", type: "string-list", placeholder: "pypi",
           hint: "The egress routes a workspace it opens may reach the network through, e.g. pypi, pypi-files." },
         { key: "engine", label: "Engine", group: "capabilities", type: "enum", options: ["host", "container"],

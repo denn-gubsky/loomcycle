@@ -1093,12 +1093,17 @@ export interface ChannelEventInfo {
    *  for them from a FluidUI surface's page; a component's, one a custom
    *  component of that page emitted, the agent's own code and never the
    *  person's action), `subject` anywhere else (an agent's publish carries
-   *  its user's id). */
-  publisher_kind?: "app" | "runtime" | "person" | "component" | "subject";
+   *  its user's id); `agent` for an agent member of a shared surface (RFC IH
+   *  §6.10), never a person. */
+  publisher_kind?: "app" | "runtime" | "person" | "component" | "agent" | "subject";
   /** A listener's delivery from a shared FluidUI surface (RFC IH): the
-   *  person's role when the runtime published their message. Absent on an
-   *  owner-only surface's messages and anywhere else. */
-  publisher_role?: "owner" | "participant";
+   *  person's role when the runtime published their message, or `agent` for
+   *  an agent member's act. Absent on an owner-only surface's messages and
+   *  anywhere else. */
+  publisher_role?: "owner" | "participant" | "agent";
+  /** A listener's delivery of an agent member's act on a shared FluidUI
+   *  surface (RFC IH §6.10): the user it acted for. */
+  acting_for?: string;
   /** A listener's delivery: the message's whole JSON when it is at most
    *  16 KiB. The publisher's content, untrusted: render it as text. */
   payload?: unknown;
