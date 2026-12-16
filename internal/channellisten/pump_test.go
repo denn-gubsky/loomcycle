@@ -640,3 +640,36 @@ func TestPump_AnEmptyChannelHoldsNoWakePlace(t *testing.T) {
 		t.Errorf("after one delivered wake: taken %d reserved %d, want 1 and 0", taken, reserved)
 	}
 }
+
+// RFC IH D10, D20: what a surface's people do while the run is busy comes in
+// one turn, up to 20 events, not one turn each; any other channel keeps its
+// own batch.
+func TestChannelListen_SharedSurfaceWakesCoalesced(t *testing.T) {
+	h := newHarness(t)
+	p := h.pump("r1", nil)
+	events := Channel{Name: "@board/events", Stored: "_ws/ws_1/events", TenantID: "t1", Scope: store.MemoryScopeTenant, Wake: true}
+	if err := p.Listen(context.Background(), events, FromNow); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Listen(context.Background(), appEvents, FromNow); err != nil {
+		t.Fatal(err)
+	}
+	h.publish(events, `{"n":0}`)
+	first := h.mustOffer() // the run is busy with it
+	for i := 1; i <= 25; i++ {
+		h.publish(events, `{"n":1}`)
+	}
+	first.SettleChannel(true)
+	if got := len(h.mustOffer().Channel.Messages); got != SurfaceEventsBatch {
+		t.Fatalf("the surface's next turn carries %d events, want %d", got, SurfaceEventsBatch)
+	}
+	h.publish(appEvents, `{"n":0}`)
+	busy := h.mustOffer()
+	for i := 1; i <= 20; i++ {
+		h.publish(appEvents, `{"n":1}`)
+	}
+	busy.SettleChannel(true)
+	if got := len(h.mustOffer().Channel.Messages); got != 16 {
+		t.Fatalf("another channel's batch carries %d, want its own 16", got)
+	}
+}

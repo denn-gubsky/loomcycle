@@ -86,6 +86,25 @@ const (
 	FromStored = "stored"
 )
 
+// SurfaceEventsBatch is the most waking events of a FluidUI surface one
+// turn takes together (RFC IH D10, D20): what several people did while the
+// run was busy, or since the first of them woke it, comes in one turn, not
+// one each. It applies to a workspace's events channel, where a surface's
+// people's waking events are published.
+const SurfaceEventsBatch = 20
+
+// surfaceEventsChannel is the name a surface publishes its waking events
+// under (fluid.ChannelEvents).
+const surfaceEventsChannel = "events"
+
+// batchLimit is how many messages one delivery of ch carries.
+func (p *Pump) batchLimit(ch Channel) int {
+	if _, name, ok := wsspec.Split(ch.Stored); ok && name == surfaceEventsChannel {
+		return max(p.o.BatchLimit, SurfaceEventsBatch)
+	}
+	return p.o.BatchLimit
+}
+
 // ErrLimit refuses a listen past Options.MaxPerRun.
 var ErrLimit = errors.New("channellisten: the run listens to as many channels as it may")
 
@@ -128,7 +147,8 @@ type Options struct {
 	// OnWake is told of each wake: the channel and how many messages it
 	// brought. Nil = not told.
 	OnWake func(ch Channel, messages int)
-	// BatchLimit is the most messages one delivery carries. Default 16.
+	// BatchLimit is the most messages one delivery carries. Default 16; a
+	// workspace's events channel takes at least SurfaceEventsBatch.
 	BatchLimit int
 	// Retry is how long a refused or untaken delivery waits before it is
 	// offered again, unless something wakes the pump first. Default 2s.
@@ -615,7 +635,7 @@ func (p *Pump) read(ctx context.Context, l *listened, waking bool) (steer.Messag
 		slog.Warn("channellisten: read the cursor", "run_id", p.o.RunID, "channel", ch.Name, "err", err)
 		return steer.Message{}, false
 	}
-	msgs, next, err := p.o.Store.ChannelReadAs(ctx, key, from, p.o.BatchLimit)
+	msgs, next, err := p.o.Store.ChannelReadAs(ctx, key, from, p.batchLimit(ch))
 	if err != nil {
 		slog.Warn("channellisten: read the channel", "run_id", p.o.RunID, "channel", ch.Name, "err", err)
 		return steer.Message{}, false
