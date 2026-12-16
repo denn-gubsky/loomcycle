@@ -2397,10 +2397,12 @@ whether a scheme should follow that division.
 
 **A draft is inert.** The draft is an ordinary, untyped document at
 `/taxonomies/.drafts/<name>`, tagged `taxonomy-draft` and `lens/<lens>`. It is
-part of no ontology and governs nothing. Rename, merge, split or annotate its
-clusters with the ordinary Document ops; the taxonomy changes only when a
-scheme is proposed and accepted. A draft is never overwritten: a name already
-taken is refused `draft_exists`.
+part of no ontology and governs nothing; classify and the annotator skip it.
+Rename, merge, move or split its clusters with `op=cluster_edit` (next
+section), which keeps each cluster's members and centroid right; a plain
+`delete_chunk` or `move_chunk` of a cluster chunk is refused. The taxonomy
+changes only when a scheme is proposed and accepted. A draft is never
+overwritten: a name already taken is refused `draft_exists`.
 
 **The lens is required.** Name a lens in force in the ontology's Lenses
 section. A `raw` lens compares the vectors as they are; a `subspace` lens
@@ -2465,6 +2467,75 @@ written.
 {"op": "cluster", "scope": "tenant", "lens": "stance", "dry_run": true}
 {"op": "cluster", "scope": "tenant", "lens": "stance", "levels": 2, "name": "stance-reports", "projects": ["Report"]}
 {"op": "cluster", "scope": "tenant", "lens": "plain", "compare_drafts": ["/taxonomies/.drafts/stance-reports"]}
+```
+
+### From a draft to a scheme — the taxonomy studio (RFC HU P6)
+
+A draft becomes a taxonomy in three steps. First you shape its clusters. Then you file it as one scheme proposal. When an operator accepts the proposal, every cluster member gets a placement proposal for the reviewers. The **Knowledge › Taxonomy studio** page and its assistant do all three. Each step is also an ordinary op you can call yourself.
+
+**Editing a draft: `op=cluster_edit`.** It takes `scope: "tenant"`, `draft` (the draft's path or document id) and `action`. It is gated like `op=cluster`.
+
+- `merge` `{from_ids, into_id}`: the members of `from_ids` join `into_id`, whose centroid is recomputed in the draft's lens. The child clusters of `from_ids` move under `into_id`, and the merged chunks are removed. All the clusters must be at one level.
+- `move` `{id, new_parent_id}`: re-parents a cluster within the draft, renumbers its subtree's levels (at most 3) and moves the members between the ancestors. A cycle is refused.
+- `split` `{id, groups}` or `{id, k}`: makes child clusters from the cluster's loose members, either by the given groups of document ids or by k-means in the lens (`seed` fixes it).
+- `rename` `{id, name, meaning?}`.
+
+The chunk writes go through the ordinary ops, so every gate applies. The cluster rows are written last in one transaction, and a failure undoes the chunk writes and fails `cluster_edit_failed`. A lens that was refitted, or whose embed model changed since the draft, is refused `lens_unavailable` before anything is written. Each cluster's members are kept with their margin (the nearest sibling centroid's cosine less the second nearest's), for display.
+
+**Filing a draft as a scheme.** File a scheme proposal with `propose_entity section=schemes` and a draft link:
+
+- the header carries `origin: "generated"`, `lens` (the draft's lens) and `draft` (its path);
+- each concept drawn from the draft carries `cluster`, the cluster chunk id it came from.
+
+The link is checked when the proposal is filed and again on accept:
+
+- the draft must be named directly under `/taxonomies/.drafts`;
+- every cluster must be a cluster of that draft, named by at most one concept;
+- the header's lens must be the draft's lens, and a lens in force.
+
+A draft deleted or a lens retired since filing refuses the accept, with nothing written. On accept, the lens is written as the scheme's `@lens`. The link is kept in the accepted entries' fields (`draft_link` on the scheme, `draft_cluster` on each concept). Every transport accepts a whole scheme: the HTTP route, gRPC `AcceptOntologyChange` and MCP `ontology op=accept` all return `scheme_accepted`.
+
+**Placements after accept.** Accepting a draft-linked scheme starts a background **placements** job, and `scheme_accepted.job` gives its id. The job never asserts. It works through the members of every cluster whose concept is in force:
+
+1. It takes the member's lens vector and the centroids of its concept and that concept's siblings drawn from the draft. If the lens was refitted since clustering, it recomputes each centroid from its members' current vectors.
+2. It measures the margin: the nearest centroid's cosine less the second's.
+3. Where the nearest is the member's own concept and the margin clears the level's threshold, it files a `subject` proposal with method `rule:cluster` and confidence equal to the margin. The review policy routes it like any rule proposal, and `kb-review` rules on them in bulk.
+
+A member nearer another concept is left unplaced, never filed there. A member that is already placed, already proposed or was rejected there is counted `blocked`, so a second run files nothing new. Only a member's deepest eligible level is filed, because a placement rolls up to the broader concept.
+
+The thresholds are the accept's `margins` per level, given on every transport. The default is level 1 at 0 and level 2 at 0.03: every member nearest its own top concept is proposed, and a level-2 placement needs a lead of 0.03. A negative or null margin turns a level off. Note that node_stats assign's own defaults differ: it leaves level 1 off.
+
+The job's progress shows on the Ontology page with these counts: `filed`, `below_margin`, `not_nearest`, `blocked`, `skipped_no_vector`, `level_off`, `narrower` and `refused`. It saves its place after each page and resumes after a restart. An unusable lens, a changed embed model or missing vectors fails it (`failed`) with nothing filed. One ontology job runs at a time per tenant: a rename or concept move waits for an unfinished placements job.
+
+**The lens's own map.** `graph_snapshot include=projection lens=<name>` (tenant scope) serves the documents' map in that lens. Each document's point sits at its root chunk, and the other chunks are listed as `missing`. The projection sweeper fits a map for every lens in force and for `raw`. A lens whose map is not fitted yet gives an empty map with a `note`; a subspace lens with no fitted basis is refused `lens_unavailable`. Without `lens`, the answer is unchanged.
+
+**The studio page.** Knowledge › Taxonomy studio is for an operator. It has:
+
+- a lens picker, a draft picker and a **Cluster** button, which runs `op=cluster` and opens the new draft;
+- a map of the draft's lens, coloured by cluster at a chosen level, with a lasso to select documents;
+- the draft tree, with each cluster's size, stability, overlap and terms. Rename, merge, move (drag, or the "Move to…" menu) and split each call `cluster_edit`;
+- an assistant, `kb/taxonomy-studio`.
+
+The page has no accept button: accepting stays on the Ontology page.
+
+**The assistant.** `kb/taxonomy-studio` is a conversational agent. On each turn it is given the draft, its lens, an outline of the clusters and the operator's selection, as data. It:
+
+- turns a goal ("arrange these by X") into a lens: a declared one, or anchors it suggests for a new lens, which only an operator adds;
+- runs the clustering and names the clusters from their exemplars and terms;
+- merges, splits and moves clusters, saying why each time;
+- says honestly whether the draft really differs from the schemes in force;
+- when the operator agrees, files the draft as one scheme proposal.
+
+It holds no Document tool, no scopes and no `statement_methods`. Everything it reads or writes goes through its helper, `kb/taxonomy-studio-ops`, a code-js agent granted `rule`. The helper:
+
+- calls only nine Document ops: describe_ontology, documents_summary, get_document, query_chunks, export_md, get_chunk, cluster, cluster_edit and propose_entity;
+- accepts a draft path only directly under `/taxonomies/.drafts/`;
+- never accepts, applies or asserts.
+
+```json
+{"op": "cluster_edit", "scope": "tenant", "draft": "/taxonomies/.drafts/stance-reports", "action": "merge", "from_ids": ["<cluster id>"], "into_id": "<cluster id>"}
+{"op": "cluster_edit", "scope": "tenant", "draft": "/taxonomies/.drafts/stance-reports", "action": "split", "id": "<cluster id>", "k": [2]}
+{"op": "propose_entity", "scope": "tenant", "section": "schemes", "name": "stances", "header": {"origin": "generated", "lens": "stance", "draft": "/taxonomies/.drafts/stance-reports", "projects": ["Report"]}, "concepts": [{"name": "Support", "cluster": "<cluster id>"}, {"name": "Opposition", "cluster": "<cluster id>"}]}
 ```
 
 ### Proposing a taxonomy from the corpus — `kb/taxonomist`
