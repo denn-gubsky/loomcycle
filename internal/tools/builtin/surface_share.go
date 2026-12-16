@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/lifecycle"
+	"github.com/denn-gubsky/loomcycle/internal/workspacelink"
 	"github.com/denn-gubsky/loomcycle/internal/wsspec"
 )
 
@@ -66,6 +68,13 @@ func (s *Surface) share(ctx context.Context, owner lifecycle.Owner, row store.Wo
 	if err != nil {
 		return workspaceRefusal("invalid_argument", err.Error())
 	}
+	if len(ms) == 0 && in.PresenceEvents != nil {
+		// Only the presence notices change (RFC IH §6.8).
+		if r, ok := s.setPresenceEvents(ctx, row, exp, *in.PresenceEvents); !ok {
+			return r
+		}
+		return workspaceOK(map[string]any{"workspace": row.Name, "exposure_id": exp.ID, "presence_events": *in.PresenceEvents})
+	}
 	if len(ms) == 0 {
 		return workspaceRefusal("invalid_argument", "share needs members")
 	}
@@ -81,13 +90,32 @@ func (s *Surface) share(ctx context.Context, owner lifecycle.Owner, row store.Wo
 	res := make([]map[string]any, 0, len(out))
 	for _, o := range out {
 		e := map[string]any{"kind": o.Kind, "id": o.ID, "role": o.Role, "status": "added"}
+		if o.RunID != "" && o.RunID != o.ID {
+			e["run_id"] = o.RunID
+		}
 		if o.Refused != "" {
 			e["status"], e["error"] = "refused", o.Refused
 		}
 		res = append(res, e)
 	}
-	return workspaceOK(map[string]any{"workspace": row.Name, "exposure_id": exp.ID, "members": res,
-		"note": "each member opens the page with their own sign-in; their gestures reach you as theirs, and what the page shows may reach every member"})
+	answer := map[string]any{"workspace": row.Name, "exposure_id": exp.ID, "members": res,
+		"note": "each member opens the page with their own sign-in; their gestures reach you as theirs, and what the page shows may reach every member"}
+	if in.PresenceEvents != nil {
+		if r, ok := s.setPresenceEvents(ctx, row, exp, *in.PresenceEvents); !ok {
+			return r
+		}
+		answer["presence_events"] = *in.PresenceEvents
+	}
+	return workspaceOK(answer)
+}
+
+// setPresenceEvents sets whether the surface tells the run, on input, when
+// a member comes or goes (RFC IH §6.8).
+func (s *Surface) setPresenceEvents(ctx context.Context, row store.WorkspaceRow, exp store.WorkspaceExposure, on bool) (tools.Result, bool) {
+	if err := s.Workspace.Manager.SetSurfacePresenceEvents(ctx, row.TenantID, exp.ID, on); err != nil {
+		return shareRefusal(err, row.Name), false
+	}
+	return tools.Result{}, true
 }
 
 // unshare removes the named members, or every one with all.
@@ -136,9 +164,8 @@ func shareRefusal(err error, name string) tools.Result {
 
 // withMembers adds op=state's with_members (RFC IH §6.5): the surface's
 // entries, and each user entry's own bound input and host context, fenced
-// as untrusted: another person's input. A member reached through a group
-// is listed by the group; their own state is the page's alone until P3's
-// presence names them.
+// as untrusted: another person's input; and (RFC IH §6.8) who has the page
+// open, by subject, a group's people included, each with their own state.
 func (s *Surface) withMembers(ctx context.Context, row store.WorkspaceRow, exp store.WorkspaceExposure, res tools.Result) tools.Result {
 	var out map[string]any
 	if err := json.Unmarshal([]byte(res.Text), &out); err != nil {
@@ -148,6 +175,11 @@ func (s *Surface) withMembers(ctx context.Context, row store.WorkspaceRow, exp s
 	if err != nil && !errors.Is(err, lifecycle.ErrExposureNotFound) {
 		return workspaceError(err, row.Name)
 	}
+	// Who has the page open (RFC IH §6.8): the core's records, read from
+	// the store, so every replica's pages count. A fault leaves presence
+	// out of the answer, never the members.
+	seen, perr := workspacelink.ReadPresence(ctx, s.Store, row.TenantID, row.ID, exp.ID)
+	now := time.Now()
 	list := make([]map[string]any, 0, len(ms))
 	for _, m := range ms {
 		e := map[string]any{"kind": m.Kind, "id": m.MemberID, "role": m.Role}
@@ -155,19 +187,54 @@ func (s *Surface) withMembers(ctx context.Context, row store.WorkspaceRow, exp s
 			e["expires_at"] = m.ExpiresAt.UTC().Format(time.RFC3339)
 		}
 		if m.Kind == store.WorkspaceMemberUser {
-			msgs, err := s.Store.ChannelPeek(ctx, row.TenantID, wsspec.StoredName(row.ID, wsspec.MemberStateChannel(exp.ID, m.MemberID)), store.MemoryScopeTenant, "", "", 1)
-			if err == nil && len(msgs) > 0 && msgs[len(msgs)-1].PublishedByUserID == wsspec.PersonPublisher(m.MemberID) {
-				var st fluid.State
-				if json.Unmarshal(msgs[len(msgs)-1].Payload, &st) == nil {
-					e["shown_rev"] = st.Rev
-					e["state"] = fencedMemberState(st)
-				}
+			s.addMemberState(ctx, row, exp, m.MemberID, e)
+			if p, ok := seen[m.MemberID]; ok {
+				e["present"], e["last_seen"] = p.Present(now), p.At.UTC().Format(time.RFC3339)
 			}
 		}
 		list = append(list, e)
 	}
 	out["members"] = list
+	if perr == nil {
+		out["people"] = s.presentPeople(ctx, row, exp, seen, now)
+	}
 	return workspaceOK(out)
+}
+
+// addMemberState adds member subject's own bound input and device to e,
+// fenced as untrusted, when the core keeps any.
+func (s *Surface) addMemberState(ctx context.Context, row store.WorkspaceRow, exp store.WorkspaceExposure, subject string, e map[string]any) {
+	msgs, err := s.Store.ChannelPeek(ctx, row.TenantID, wsspec.StoredName(row.ID, wsspec.MemberStateChannel(exp.ID, subject)), store.MemoryScopeTenant, "", "", 1)
+	if err != nil || len(msgs) == 0 || msgs[len(msgs)-1].PublishedByUserID != wsspec.PersonPublisher(subject) {
+		return
+	}
+	var st fluid.State
+	if json.Unmarshal(msgs[len(msgs)-1].Payload, &st) == nil {
+		e["shown_rev"] = st.Rev
+		e["state"] = fencedMemberState(st)
+	}
+}
+
+// presentPeople is everyone the presence records name, by subject: the
+// owner and each member, a group's people included, with the role they
+// held when last seen, whether they are present now, and a member's own
+// input and device (the owner's is op=state's own local and host).
+func (s *Surface) presentPeople(ctx context.Context, row store.WorkspaceRow, exp store.WorkspaceExposure, seen map[string]workspacelink.Presence, now time.Time) []map[string]any {
+	subjects := make([]string, 0, len(seen))
+	for subj := range seen {
+		subjects = append(subjects, subj)
+	}
+	slices.Sort(subjects)
+	people := make([]map[string]any, 0, len(subjects))
+	for _, subj := range subjects {
+		p := seen[subj]
+		e := map[string]any{"subject": subj, "role": p.Role, "present": p.Present(now), "last_seen": p.At.UTC().Format(time.RFC3339)}
+		if subj != exp.UserID {
+			s.addMemberState(ctx, row, exp, subj, e)
+		}
+		people = append(people, e)
+	}
+	return people
 }
 
 func fencedMemberState(st fluid.State) string {

@@ -126,6 +126,17 @@ func (s *Surface) snapshot(ctx context.Context, owner lifecycle.Owner, row store
 		return refusal
 	}
 	cur, data, design := src.tree, src.data, src.design
+	var as map[string]any
+	if len(in.As) > 0 {
+		// What one person sees (RFC IH D18): the tree filtered as the
+		// route filters it for them (P2's visible_to), drawn, and its
+		// actions held to that view.
+		v, echo, refusal, ok := s.snapshotViewer(ctx, row, in)
+		if !ok {
+			return refusal
+		}
+		cur, as = fluid.VisibleTree(cur, v), echo
+	}
 	if in.Theme != "" {
 		if design == nil {
 			return workspaceRefusal("unknown_theme", "the surface has no design to draw a theme of")
@@ -174,6 +185,9 @@ func (s *Surface) snapshot(ctx context.Context, owner lifecycle.Owner, row store
 		"width": res.Report.Width, "height": res.Report.Height, "scale": args.Scale,
 		"bytes": len(res.PNG), "sha256": hex.EncodeToString(sum[:]), "media_type": "image/png",
 		"notices": notices, "notices_truncated": truncated,
+	}
+	if as != nil {
+		out["as"] = as
 	}
 	if src.given {
 		// Nothing was stored: the tree has no revision of the surface's,
@@ -464,4 +478,57 @@ func (r *shotRate) take(run string, now time.Time, limit int) bool {
 	}
 	r.runs[run] = append(keep, now)
 	return true
+}
+
+// snapshotViewer is the person a snapshot with as draws for (RFC IH D18):
+// {role: owner|participant|viewer}, anyone in that role (the owner as the
+// surface's user; a member role as no one in particular, so a node shown to
+// one user or group is not drawn), or {member: <user id>}, a user who holds
+// a role on the run's live surface now, with their groups. A viewer acts on
+// nothing, so a viewer's snapshot takes no actions. echo is what the answer
+// reports as as.
+func (s *Surface) snapshotViewer(ctx context.Context, row store.WorkspaceRow, in surfaceInput) (fluid.Viewer, map[string]any, tools.Result, bool) {
+	var as struct {
+		Role   string `json:"role"`
+		Member string `json:"member"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(in.As))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&as); err != nil || (as.Role == "") == (as.Member == "") {
+		return fluid.Viewer{}, nil, workspaceRefusal("invalid_argument", "as is {role: owner|participant|viewer} or {member: <user id>}"), false
+	}
+	v := fluid.Viewer{Role: as.Role}
+	echo := map[string]any{"role": as.Role}
+	switch {
+	case as.Member != "":
+		exp, ok, err := s.liveSurface(ctx, row)
+		if err != nil {
+			return v, nil, workspaceError(err, row.Name), false
+		}
+		if !ok {
+			return v, nil, workspaceRefusal("not_found", fmt.Sprintf("workspace %q shows no surface whose member to draw for", row.Name)), false
+		}
+		role, err := s.Workspace.Manager.SurfacePersonRole(ctx, exp, as.Member)
+		if err != nil {
+			return v, nil, workspaceError(err, row.Name), false
+		}
+		if role == "" {
+			return v, nil, workspaceRefusal("not_a_member", fmt.Sprintf("%q holds no role on the surface now", as.Member)), false
+		}
+		groups, err := s.Workspace.Manager.SurfacePersonGroups(ctx, exp, as.Member)
+		if err != nil {
+			// Closed, as the route is: a group-only node is not drawn.
+			groups = nil
+		}
+		v = fluid.Viewer{Subject: as.Member, Role: role, Groups: groups}
+		echo = map[string]any{"member": as.Member, "role": role}
+	case as.Role == fluid.RoleOwner:
+		v.Subject = row.UserID
+	case as.Role != fluid.RoleParticipant && as.Role != fluid.RoleViewer:
+		return v, nil, workspaceRefusal("invalid_argument", "as.role is owner, participant or viewer"), false
+	}
+	if v.Role == fluid.RoleViewer && len(in.Actions) > 0 {
+		return v, nil, workspaceRefusal("invalid_argument", "a viewer acts on nothing: take a viewer's snapshot without actions"), false
+	}
+	return v, echo, tools.Result{}, true
 }

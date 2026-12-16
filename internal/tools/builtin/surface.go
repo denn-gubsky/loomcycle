@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/fence"
@@ -52,6 +53,14 @@ type Surface struct {
 	// manager. Tests stand in for it.
 	Snapshotter SurfaceSnapshotter
 
+	// Actor checks and publishes an agent member's act through the core's
+	// intake (RFC IH §6.10): the HTTP server. nil refuses op=act.
+	Actor SurfaceAgentActor
+
+	// awaitPoll and awaitRecheck are op=await's read and admission
+	// intervals; zero is the defaults. Tests shorten them.
+	awaitPoll, awaitRecheck time.Duration
+
 	// posts bounds each surface's posts from its workspace's programs
 	// (RFC HR §3.6), on this replica.
 	posts postRate
@@ -92,8 +101,16 @@ func (s *Surface) InputSchema() json.RawMessage {
 	return json.RawMessage(`{
 		"type": "object",
 		"properties": {
-			"op":             {"type": "string", "enum": ["open","render","patch","data","feeds","state","close","design","theme","designs","snapshot","share","unshare","persist","adopt"]},
-			"workspace":      {"type": "string", "description": "The workspace (open it first with Workspace op=open). Every op but designs needs it."},
+			"op":             {"type": "string", "enum": ["open","render","patch","data","feeds","state","close","design","theme","designs","snapshot","share","unshare","persist","adopt","act","await"]},
+			"workspace":      {"type": "string", "description": "The workspace (open it first with Workspace op=open). Every op but designs, act and await needs it, and state without surface."},
+			"surface":        {"type": "string", "description": "state, act, await: the exposure id of a surface another run opened, which you join as an agent member (workspace.surface_join): one your user is a member of, or one whose agent added your run. You act as an agent for your user, never as them, at no more than their role."},
+			"node":           {"type": "string", "description": "act: the node you act on, by id, as op=state with surface shows it."},
+			"value":          {"description": "act: the value the gesture sends, as a person's would (a choice's value, an input's text)."},
+			"seen_rev":       {"type": "integer", "description": "act: the revision you read the node at (op=state's rev); a node marked exclusive changed since is refused."},
+			"after_rev":      {"type": "integer", "description": "await: return once the surface as you see it has changed since this revision (default: the revision now)."},
+			"timeout_s":      {"type": "integer", "description": "await: how long to wait, at most 600 seconds (default 60)."},
+			"as":             {"type": "object", "description": "snapshot: draw what one person sees on a shared surface: {role: owner|participant|viewer} or {member: <user id>} (a user who holds a role on it); nodes whose visible_to leaves them out are not drawn."},
+			"presence_events": {"type": "boolean", "description": "open, share: also tell you on <workspace>/input, with no wake, when a member comes or goes (at most once a minute each); false stops it. op=state with_members says who is here either way."},
 			"title":          {"type": "string", "description": "open: the page's title, one line."},
 			"kind":           {"type": "string", "enum": ["page","panel"], "description": "open: a page (the default) or a panel beside the chat."},
 			"idle_timeout_s": {"type": "integer", "description": "open: the page's own idle timeout."},
@@ -101,7 +118,7 @@ func (s *Surface) InputSchema() json.RawMessage {
 			"ops":            {"type": "array", "items": {"type": "object"}, "description": "patch: [{op: replace|update|insert|remove, id, node?, props?, parent?, index?}]. data: [{op: set|append|remove, path, value?, max?}], path a JSON Pointer such as /weather/kyiv/temp; append adds to an array and keeps its newest max (at most 1000); all apply or none."},
 			"base_rev":       {"type": "integer", "description": "patch: the tree's revision the patch was written against; data: the data model's revision. Refused when it has moved on."},
 			"data":           {"type": "object", "description": "open, render: the data model's values, which nodes bind to with from. A render without data keeps the data as it is. snapshot, with tree: the values the given tree draws with."},
-			"with_data":      {"type": "boolean", "description": "state: also return the data model, fenced as untrusted."},
+			"with_data":      {"type": "boolean", "description": "state, await: also return the data model, fenced as untrusted."},
 			"feeds":          {"type": "object", "description": "open, feeds: names to feeds the core runs, replacing the set ({} removes them). A feed is {channel, pick, into, append?, stale_after_s?, replay?}: each message on the channel (one you may read) has pick (a pointer, or names to pointers) read from it and written at into; append {from, into, max} adds {t, v} to an array. Or {route, path, every_s, pick, into, append?, stale_after_s?}: a GET of path under a route the workspace holds, JSON only, every every_s seconds (at least 10) while the page is open. Or {mcp: {server, tool, args?}, every_s, pick, into, ...}: a tool your definition lists in workspace.feed_tools, called with args every every_s seconds while the page is open; its structured content (or its text as JSON) is what pick reads. The status of each is at /_feeds/<name>."},
 			"transition":     {"description": "render, patch: morph (default), fade, slide or none, or {kind, ms}."},
 			"design":         {"type": "object", "description": "open, render, design: {system, overrides?, theme?, blend_host?}. system is a built-in (op=designs lists them); overrides is a partial design merged over it (type, space, shape, motion, density, components, themes; a new theme needs a scheme); theme is one of its themes or auto (the default follows the person's light or dark); blend_host keeps the client's own colours and fonts. A render without design keeps the design. snapshot, with tree: the design the given tree draws in."},
@@ -116,11 +133,11 @@ func (s *Surface) InputSchema() json.RawMessage {
 			"store":          {"type": "object", "description": "snapshot: {document: {scope, chunk_id}} also writes the final picture, full size, as that chunk's image asset, as Document op=set_asset from this run would (the Document grant, scope, rules, size cap and hooks apply). A refused store fails the store, not the picture: the result carries store_error."},
 			"actions":        {"type": "array", "items": {"type": "object"}, "description": "snapshot: up to 20 steps taken on the page before the picture, as a person would: {tap: node}, {type: {node, text}}, {clear: node}, {select: {node, value}} (an option of a choices node), {key: Enter|Tab|Escape|ArrowUp|ArrowDown|ArrowLeft|ArrowRight|Space}, {wait_ms: n} (at most 2000), {shot: true} (a picture now too, at most 4). Nothing is published: the result returns the events the page would have sent, checked as the runtime checks them."},
 			"base_design_rev": {"type": "integer", "description": "design, theme: the design's revision the change was made against. Refused when it has moved on."},
-			"name":           {"type": "string", "description": "designs: one built-in system to return whole, to read before overriding it."},
-			"members":        {"type": "array", "items": {"type": "object"}, "description": "share: users and groups of your user's tenant to add, each {kind: user|group, id, role: viewer|participant, expires_at?}; a viewer sees the page, a participant also acts on it, and each opens it with their own sign-in. unshare: the entries to remove, each {kind, id}. Needs workspace.surface_share."},
+			"name":           {"type": "string", "description": "designs: one built-in system to return whole, to read before overriding it. act: the event the node's on entry names, as its gesture sends it."},
+			"members":        {"type": "array", "items": {"type": "object"}, "description": "share: users and groups of your user's tenant to add, each {kind: user|group|run, id, role: viewer|participant, expires_at?}; a viewer sees the page, a participant also acts on it, and each opens it with their own sign-in; a run (its agent_id, a live run of your tenant) joins as an agent member that acts through Surface op=act and ends with either run. unshare: the entries to remove, each {kind, id}. Needs workspace.surface_share."},
 			"with_feeds":     {"type": "boolean", "description": "share: share a surface that has feeds anyway; its members then see what the feeds fetch with your user's credentials. Refused unless the operator allows it."},
 			"all":            {"type": "boolean", "description": "unshare: remove every member."},
-			"with_members":   {"type": "boolean", "description": "state: also return the surface's members, and each named user's own input and device, fenced as untrusted."},
+			"with_members":   {"type": "boolean", "description": "state: also return the surface's members, and each named user's own input and device, fenced as untrusted; and people: who has the page open now or had it lately (present, last_seen), by subject."},
 			"persist":        {"type": "boolean", "description": "open: keep the surface past this run, on a durable workspace: at the run's end it parks, served to its people as last drawn, until a later run of this agent and user opens the workspace and adopts it. Needs workspace.surface_persist and durable."},
 			"on_event":       {"type": "string", "enum": ["queue", "start"], "description": "open with persist, persist: what a person's event does while the surface is parked; queue (the default) keeps it for the run that adopts it; start also starts one run of this agent as your user, with a fixed prompt to open the workspace and adopt it (one at a time, a few an hour, within your user's budget; a viewer never starts one)."},
 			"off":            {"type": "boolean", "description": "persist: take persistence back; the surface then closes with this run."}
@@ -172,30 +189,45 @@ type surfaceInput struct {
 	Persist bool   `json:"persist"`
 	OnEvent string `json:"on_event"`
 	Off     bool   `json:"off"`
+	// Surface, Node, Value, SeenRev, AfterRev and TimeoutS are an agent
+	// member's (RFC IH §6.10): the surface it joins, and its act and wait.
+	Surface  string          `json:"surface"`
+	Node     string          `json:"node"`
+	Value    json.RawMessage `json:"value"`
+	SeenRev  *int            `json:"seen_rev"`
+	AfterRev *int            `json:"after_rev"`
+	TimeoutS *int            `json:"timeout_s"`
+	// As is a snapshot's person (RFC IH D18); PresenceEvents open's and
+	// share's opt-in to presence notices (§6.8).
+	As             json.RawMessage `json:"as"`
+	PresenceEvents *bool           `json:"presence_events"`
 }
 
 // surfaceOpArgs lists the arguments each op takes beside op and workspace.
 var surfaceOpArgs = map[string][]string{
-	"open":   {"title", "kind", "idle_timeout_s", "tree", "transition", "data", "feeds", "design", "persist", "on_event"},
+	"open":   {"title", "kind", "idle_timeout_s", "tree", "transition", "data", "feeds", "design", "persist", "on_event", "presence_events"},
 	"render": {"tree", "transition", "data", "design"},
 	"patch":  {"ops", "base_rev", "transition"},
 	"data":   {"ops", "base_rev"},
 	"feeds":  {"feeds"},
-	"state":  {"with_data", "with_members"},
+	"state":  {"with_data", "with_members", "surface"},
 	"close":  nil,
 	// RFC IH: other people of the user's tenant as the surface's members.
-	"share":   {"members", "with_feeds"},
+	"share":   {"members", "with_feeds", "presence_events"},
 	"unshare": {"members", "all"},
 	// RFC IH §6.13: a surface that outlives its run, and its adoption.
 	"persist": {"on_event", "off"},
 	"adopt":   nil,
+	// RFC IH §6.10: an agent member of a surface another run opened.
+	"act":   {"surface", "node", "name", "value", "seen_rev"},
+	"await": {"surface", "after_rev", "timeout_s", "with_data"},
 	// RFC HM Amendment 4: a design and its theme, and the built-ins.
 	"design":  {"design", "base_design_rev"},
 	"theme":   {"theme", "base_design_rev"},
 	"designs": {"name"},
 	// RFC IE: a picture of the surface, drawn in the workspace's browser.
 	// tree, data and design draw a tree the call gives (§4.10).
-	"snapshot": {"width", "height", "scale", "full_height", "theme", "color_scheme", "locale", "to_model", "actions", "store", "tree", "data", "design"},
+	"snapshot": {"width", "height", "scale", "full_height", "theme", "color_scheme", "locale", "to_model", "actions", "store", "tree", "data", "design", "as"},
 }
 
 func decodeSurfaceInput(raw json.RawMessage) (surfaceInput, error) {
@@ -207,7 +239,7 @@ func decodeSurfaceInput(raw json.RawMessage) (surfaceInput, error) {
 	}
 	takes, ok := surfaceOpArgs[in.Op]
 	if !ok {
-		return in, fmt.Errorf("op must be open, render, patch, data, feeds, state, close, design, theme, designs, snapshot, share, unshare, persist or adopt")
+		return in, fmt.Errorf("op must be open, render, patch, data, feeds, state, close, design, theme, designs, snapshot, share, unshare, persist, adopt, act or await")
 	}
 	var fields map[string]json.RawMessage
 	_ = json.Unmarshal(raw, &fields)
@@ -223,10 +255,7 @@ func decodeSurfaceInput(raw json.RawMessage) (surfaceInput, error) {
 			return in, fmt.Errorf("%s does not take %s", in.Op, k)
 		}
 	}
-	if strings.TrimSpace(in.Workspace) == "" && in.Op != "designs" {
-		return in, fmt.Errorf("%s needs workspace", in.Op)
-	}
-	return in, nil
+	return in, checkSurfaceTarget(in)
 }
 
 func (s *Surface) Execute(ctx context.Context, raw json.RawMessage) (tools.Result, error) {
@@ -235,6 +264,11 @@ func (s *Surface) Execute(ctx context.Context, raw json.RawMessage) (tools.Resul
 		return workspaceRefusal("invalid_argument", err.Error()), nil
 	}
 	pol := tools.PolicyOf(ctx).Workspace
+	if agentMemberOp(in) {
+		// An agent member of a surface another run opened (RFC IH §6.10):
+		// its own grant, workspace.surface_join, and one gate.
+		return s.agentOp(ctx, pol, in), nil
+	}
 	if !pol.Surface {
 		return workspaceRefusal("not_granted", "this agent's workspace grant does not allow surfaces (workspace.surface)"), nil
 	}
@@ -399,6 +433,9 @@ func (s *Surface) open(ctx context.Context, owner lifecycle.Owner, pol tools.Wor
 	if refusal, ok := s.checkPersistOpen(owner, pol, row, in); !ok {
 		return refusal
 	}
+	if in.PresenceEvents != nil && *in.PresenceEvents && !s.Workspace.Manager.SharingLimits().Enabled {
+		return workspaceRefusal("sharing_off", lifecycle.ErrSharingOff.Error())
+	}
 	// The first tree is checked before anything starts.
 	first := fluid.Tree{}
 	if len(in.Tree) > 0 {
@@ -515,6 +552,12 @@ func (s *Surface) open(ctx context.Context, owner lifecycle.Owner, pol tools.Wor
 	}
 	if in.Persist {
 		out["persist"], out["on_event"] = true, onEvent
+	}
+	if in.PresenceEvents != nil && *in.PresenceEvents {
+		// The page is open by now: a flag that could not be kept is said,
+		// not a reason to close it (RFC IH §6.8: presence is a hint).
+		_, ok := s.setPresenceEvents(ctx, row, e, true)
+		out["presence_events"] = ok
 	}
 	s.Workspace.declared(ctx, row, out)
 	return workspaceOK(out)
