@@ -67,7 +67,7 @@ func TestShell_FormSubmitReachesTheCoreUnderTheSandbox(t *testing.T) {
 			body = []byte(formTreeJS)
 		case "/_fluid/event":
 			b, _ := io.ReadAll(io.LimitReader(r.Body, 1<<16))
-			events <- string(b)
+			events <- seenRevStripped(b)
 			w.WriteHeader(http.StatusAccepted)
 			return
 		case "/_fluid/state":
