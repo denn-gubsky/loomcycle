@@ -108,16 +108,30 @@ func (s *Server) fluidSurface(x *exposureHandler, w http.ResponseWriter, r *http
 	if e.FluidTree == nil {
 		return false
 	}
-	switch {
-	case rest == fluidEventPath || rest == fluidStatePath || rest == fluidComponentEventPath || rest == fluidErrorPath:
+	if rest == fluidEventPath || rest == fluidStatePath || rest == fluidComponentEventPath || rest == fluidErrorPath {
 		s.fluidPost(x, w, r, e, row, p, rest)
+		return true
+	}
+	// Every read below is answered from the tree as this person sees it
+	// (RFC IH §6.4): a node hidden from them, its pictures and its
+	// component's script are no more theirs than a node the tree lacks.
+	// The stream filters each revision itself.
+	stored := e
+	e, ok := fluidPersonalExposure(r.Context(), x, e, p)
+	if !ok {
+		fluidAnswer(w, http.StatusServiceUnavailable, map[string]any{"error": "unavailable"})
+		return true
+	}
+	switch {
 	case r.Method != http.MethodGet && r.Method != http.MethodHead:
 		w.Header().Set("Allow", "GET, HEAD")
 		fluidAnswer(w, http.StatusMethodNotAllowed, map[string]any{"error": "method_not_allowed"})
 	case rest == fluidTreePath:
 		fluidTreeAnswer(w, *e.FluidTree, false, e.Parked())
 	case rest == fluidStreamPath:
-		fluidStream(x, w, r, e, p, frame)
+		fluidStream(x, w, r, stored, p, frame, func(ctx context.Context, d *string) *string {
+			return s.fluidMemberDesign(ctx, row, stored, p.Subject, d)
+		})
 	case strings.HasPrefix(rest, fluidFilesPath) && e.Parked():
 		// A parked surface's files are the copies its park made (RFC IH
 		// D24): its workspace is never read.
@@ -315,7 +329,12 @@ func storedText(s *string) string {
 // again (a token revoked, retired or expired, or a user disabled, ends it),
 // opens the page again (closed, it ends) and, through a frame, checks the
 // frame's life. Without those checks it is not opened.
-func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e store.WorkspaceExposure, p auth.Principal, frame *frameAdmission) {
+//
+// Each revision is filtered for the person (RFC IH §6.4) before it is sent,
+// and a member's design carries their own theme (memberDesign, D6). Their
+// groups are read again on every recheck, so a node shown to a group they
+// joined or left is sent or taken back then.
+func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e store.WorkspaceExposure, p auth.Principal, frame *frameAdmission, memberDesign func(context.Context, *string) *string) {
 	if x.reauth == nil || x.expiry == nil {
 		http.Error(w, "the page's stream cannot be checked on this server", http.StatusServiceUnavailable)
 		return
@@ -333,8 +352,19 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 		return err == nil
 	}
 	away := e.Parked()
+	viewer := func(ctx context.Context, stored string) fluid.Viewer {
+		t, _ := fluid.ParseTree([]byte(stored))
+		return fluidViewerOf(ctx, x, e, p, t)
+	}
+	view := viewer(r.Context(), *e.FluidTree)
+	sent := ""
 	snapshot := func(stored string, closed bool) bool {
-		snap, err := snapshotOf(stored, closed, away)
+		personal, ok := fluidPersonalText(stored, view)
+		if !ok {
+			return false
+		}
+		sent = personal
+		snap, err := snapshotOf(personal, closed, away)
 		if err != nil {
 			return false
 		}
@@ -353,7 +383,7 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 	}
 	// design writes the design's frame, when one is stored and readable.
 	design := func(stored *string) bool {
-		b, ok := fluidDesignFrame(stored)
+		b, ok := fluidDesignFrame(memberDesign(r.Context(), stored))
 		if !ok {
 			if stored != nil {
 				slog.WarnContext(r.Context(), "fluid surface: the stored design is unreadable; not sent", "exposure_id", e.ID)
@@ -413,6 +443,14 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 			}
 			if frame != nil && !frame.validFor(open, time.Now()) {
 				return
+			}
+			// The person's groups as of now: a revision they now see
+			// otherwise is sent at once.
+			view = viewer(ctx, last)
+			if personal, ok := fluidPersonalText(last, view); ok && personal != sent {
+				if !snapshot(last, false) || rc.Flush() != nil {
+					return
+				}
 			}
 			continue
 		case <-poll.C:
@@ -530,7 +568,7 @@ func (s *Server) fluidPost(x *exposureHandler, w http.ResponseWriter, r *http.Re
 	if !fluidPostGate(w, e, rest, raw) {
 		return
 	}
-	tree, err := fluid.ParseTree([]byte(*e.FluidTree))
+	stored, err := fluid.ParseTree([]byte(*e.FluidTree))
 	if err != nil {
 		slog.WarnContext(r.Context(), "fluid surface: the stored tree is unreadable", "exposure_id", e.ID, "err", err)
 		fluidAnswer(w, http.StatusServiceUnavailable, map[string]any{"error": "unavailable"})
@@ -542,6 +580,11 @@ func (s *Server) fluidPost(x *exposureHandler, w http.ResponseWriter, r *http.Re
 		fluidAnswer(w, http.StatusServiceUnavailable, map[string]any{"error": "unavailable"})
 		return
 	}
+	// Every post is checked against the tree as this person sees it (RFC
+	// IH §6.4): an event on a node hidden from them is the 409 stale of a
+	// node the tree does not have, its labels and bound input the same.
+	viewer := fluidViewerOf(r.Context(), x, e, p, stored)
+	tree := fluid.VisibleTree(stored, viewer)
 	if e.Parked() {
 		// A parked surface's workspace declares nothing: its posts are
 		// published on its own kept channels, queued for the run that
@@ -606,22 +649,38 @@ func (s *Server) fluidPost(x *exposureHandler, w http.ResponseWriter, r *http.Re
 	}
 	var re *fluidReaction
 	var sw *fluidThemePick
+	var commit *fluidCommit
 	if rest == fluidEventPath {
+		var m fluid.Message
+		if err := json.Unmarshal(body, &m); err != nil {
+			fluidAnswer(w, http.StatusInternalServerError, map[string]any{"error": "internal"})
+			return
+		}
 		if sw, err = s.fluidThemePickOf(e, row, tree, body); err != nil {
 			fluidAnswer(w, http.StatusUnprocessableEntity, map[string]any{"error": "invalid_event", "detail": err.Error()})
 			return
 		}
 		if sw == nil {
-			re = s.fluidReactionOf(e, row, tree, body)
+			closeDlg := fluidDialogClosesStored(e, person, stored, m.Node)
+			re = s.fluidReactionOf(e, row, stored, body, closeDlg)
+			if g := fluid.EventGuards(tree, m.Node, m.Name); g.Exclusive || g.Claim {
+				if a, refused := fluidGuardPrecheck(stored, m, g); refused {
+					fluidPublishAnswer(w, a)
+					return
+				}
+				commit = &fluidCommit{trees: s.fluidTrees, rows: x.x, limits: s.fluidLimits, e: e, viewer: viewer, msg: m,
+					guards: g, by: p.Subject, now: time.Now, from: *e.FluidTree, react: re != nil, closeDlg: closeDlg}
+				re = nil
+			}
 		}
 	}
-	var beforeWrite func(context.Context)
+	var beforeWrite workspacelink.BeforeWrite
 	if sw != nil && e.IsMember() {
 		// A member's theme pick never changes the design everyone sees
-		// (RFC IH D6). P1 stores none of it: the event is published as
-		// theirs and the answer says skipped, so their page goes back to
-		// the stored design; their own pick is P2's.
-		sw.designs = nil
+		// (RFC IH D6): it is theirs, drawn on their page, kept in their own
+		// state (host.theme) and sent back to them on their stream, and
+		// published as their event.
+		sw.designs, sw.personal = nil, true
 	}
 	if sw != nil {
 		// As a reaction's: the theme and the event's write go together.
@@ -629,6 +688,14 @@ func (s *Server) fluidPost(x *exposureHandler, w http.ResponseWriter, r *http.Re
 		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), fluidReactionTimeout)
 		defer cancel()
 		beforeWrite = sw.apply
+	}
+	if commit != nil {
+		// As a reaction's: the check, the write and the event's publish go
+		// together, past the gates, bounded.
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), fluidReactionTimeout)
+		defer cancel()
+		beforeWrite = commit.apply
 	}
 	if re != nil {
 		// Past the gates the reaction and the event's write go together: a
@@ -652,6 +719,9 @@ func (s *Server) fluidPost(x *exposureHandler, w http.ResponseWriter, r *http.Re
 	}
 	if sw != nil {
 		a.Body = sw.answer(a.Body)
+	}
+	if commit != nil && a.Status == http.StatusAccepted {
+		a.Body = commit.answer(a.Body)
 	}
 	if e.Parked() && channel == fluid.ChannelEvents && a.Status == http.StatusAccepted {
 		// The event is queued: with on_event start it may also start the
@@ -753,6 +823,8 @@ type fluidThemePick struct {
 	exposure string
 	from, to *string
 	applied  bool
+	// personal is a member's pick: theirs alone, never stored (RFC IH D6).
+	personal bool
 }
 
 // fluidThemePickOf is the theme pick of the event in body when its node is
@@ -795,7 +867,12 @@ func (s *Server) fluidThemePickOf(e store.WorkspaceExposure, row store.Workspace
 // that loses the compare-and-set to the agent's own change of the design is
 // skipped: the agent's later write wins, and the event is still the
 // person's and is written.
-func (p *fluidThemePick) apply(ctx context.Context) {
+func (p *fluidThemePick) apply(ctx context.Context) (workspacelink.Answer, bool) {
+	p.store(ctx)
+	return workspacelink.Answer{}, false
+}
+
+func (p *fluidThemePick) store(ctx context.Context) {
 	if p.designs == nil {
 		slog.DebugContext(ctx, "fluid surface: no design writer; the theme pick is skipped", "exposure_id", p.exposure)
 		return
@@ -819,7 +896,10 @@ func (p *fluidThemePick) answer(body []byte) []byte {
 		out = map[string]any{}
 	}
 	out["theme"] = "skipped"
-	if p.applied {
+	switch {
+	case p.personal:
+		out["theme"] = "personal"
+	case p.applied:
 		out["theme"] = "applied"
 	}
 	b, err := json.Marshal(out)
@@ -852,10 +932,13 @@ type fluidReaction struct {
 	exposure  string
 	node, evt string
 	// from is the stored tree the event was checked against, as stored;
-	// tree is the same, as read.
+	// tree is the same, as read (the whole of it, not one person's view).
 	from    *string
 	tree    fluid.Tree
 	applied bool
+	// closeDialog is whether a dialog's dismiss closes it in the stored
+	// tree (D30), or only on the person's page (RFC IH D7).
+	closeDialog bool
 }
 
 // fluidReactionOf is the prepared reaction of the event in body, when its
@@ -863,13 +946,23 @@ type fluidReaction struct {
 // stored only once the event has passed the link's every check and gate
 // (apply, run by PublishPersonAfter): a refused or throttled event never
 // moves the tree, costs no patch, and nothing has to be put back.
-func (s *Server) fluidReactionOf(e store.WorkspaceExposure, row store.WorkspaceRow, tree fluid.Tree, body []byte) *fluidReaction {
+//
+// The event was checked against the person's view, so its node is one they
+// see; the reaction is read from, and applied to, the stored tree, which is
+// everyone's: the view may hold the node without a then that would show
+// them a hidden node (fluid.VisibleTree).
+func (s *Server) fluidReactionOf(e store.WorkspaceExposure, row store.WorkspaceRow, stored fluid.Tree, body []byte, closeDialog bool) *fluidReaction {
 	var m fluid.Message
-	if err := json.Unmarshal(body, &m); err != nil || !fluid.HasReaction(tree, m.Node, m.Name) {
+	if err := json.Unmarshal(body, &m); err != nil || !fluid.HasReaction(stored, m.Node, m.Name) {
+		return nil
+	}
+	if !closeDialog && !fluid.HasThen(stored, m.Node, m.Name) {
+		// A dialog's dismiss with no then, closed on the person's page
+		// only: nothing to apply.
 		return nil
 	}
 	return &fluidReaction{trees: s.fluidTrees, limits: s.fluidLimits, tenantID: row.TenantID, exposure: e.ID,
-		node: m.Node, evt: m.Name, from: e.FluidTree, tree: tree}
+		node: m.Node, evt: m.Name, from: e.FluidTree, tree: stored, closeDialog: closeDialog}
 }
 
 // apply stores the reacted tree by compare-and-set, just before the event
@@ -878,12 +971,17 @@ func (s *Server) fluidReactionOf(e store.WorkspaceExposure, row store.WorkspaceR
 // longer applies, or loses the compare-and-set to the agent's own change,
 // is skipped; the event is still the person's and is written. One event
 // applies its reaction once.
-func (re *fluidReaction) apply(ctx context.Context) {
+func (re *fluidReaction) apply(ctx context.Context) (workspacelink.Answer, bool) {
+	re.store(ctx)
+	return workspacelink.Answer{}, false
+}
+
+func (re *fluidReaction) store(ctx context.Context) {
 	if re.trees == nil {
 		slog.DebugContext(ctx, "fluid surface: no tree writer; the prepared reaction is skipped", "exposure_id", re.exposure)
 		return
 	}
-	next, reacted, err := fluid.React(re.tree, re.node, re.evt, re.limits)
+	next, reacted, err := fluid.ReactAs(re.tree, re.node, re.evt, re.limits, re.closeDialog)
 	if err != nil || !reacted {
 		slog.DebugContext(ctx, "fluid surface: a prepared reaction no longer applies; skipped", "exposure_id", re.exposure, "node", re.node, "event", re.evt, "err", err)
 		return
@@ -937,6 +1035,8 @@ func fluidEventMessage(tree fluid.Tree, storedData *string, raw []byte) (string,
 		Name  string          `json:"name"`
 		Value json.RawMessage `json:"value,omitempty"`
 		TZ    string          `json:"tz,omitempty"`
+		// SeenRev is the revision the page drew (RFC IH §6.7).
+		SeenRev *int `json:"seen_rev,omitempty"`
 	}
 	if err := decodeFluidStrict(raw, &in); err != nil {
 		return "", nil, err
@@ -956,7 +1056,7 @@ func fluidEventMessage(tree fluid.Tree, storedData *string, raw []byte) (string,
 			tree = fluid.HeldRows(tree, d, in.Node)
 		}
 	}
-	return fluid.EventMessage(tree, in.Node, in.Name, in.Value, in.TZ)
+	return fluid.EventMessageSeen(tree, in.Node, in.Name, in.Value, in.TZ, in.SeenRev)
 }
 
 // Refusals of an event posted on the other kind's path.
