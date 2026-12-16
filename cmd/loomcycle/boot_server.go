@@ -428,7 +428,8 @@ func (b *boot) wireServerCatalog() {
 			// operator turns it on.
 			ps := b.cfg.Workspace.Resolved().Surface.Persist
 			b.workspaces.SetSurfacePersist(lifecycle.PersistLimits{Enabled: ps.Enabled, MaxPerUser: ps.MaxPerUser,
-				IdleClose: time.Duration(ps.IdleCloseS) * time.Second, MaxAssetBytes: int64(ps.MaxAssetMB) << 20})
+				IdleClose: time.Duration(ps.IdleCloseS) * time.Second, MaxAssetBytes: int64(ps.MaxAssetMB) << 20,
+				MaxStartsPerHour: ps.MaxStartsPerHour})
 		}
 	}
 	srv.SetMCPPoolInspector(func(name string) json.RawMessage {

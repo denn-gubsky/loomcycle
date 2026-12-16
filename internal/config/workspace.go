@@ -166,6 +166,10 @@ type WorkspaceSurfacePersist struct {
 	// MaxAssetMB bounds the pictures and component scripts a surface's park
 	// copies into the core, together. Default 16.
 	MaxAssetMB int `yaml:"max_asset_mb,omitempty"`
+	// MaxStartsPerHour bounds the runs a parked surface's events may start
+	// when its owner chose on_event start, per surface, across every
+	// replica. Default 6, at most 60.
+	MaxStartsPerHour int `yaml:"max_starts_per_hour,omitempty"`
 }
 
 // WorkspaceSurfaceSharing is workspace.surface.sharing (RFC IH §6.1, §8):
@@ -308,6 +312,8 @@ const (
 	MaxWorkspaceSurfacePersistIdleCloseS     = 90 * 86400
 	DefaultWorkspaceSurfacePersistMaxAssetMB = 16
 	MaxWorkspaceSurfacePersistMaxAssetMB     = 256
+	DefaultWorkspaceSurfacePersistStartsHour = 6
+	MaxWorkspaceSurfacePersistStartsHour     = 60
 )
 
 // WorkspaceLinkConfig is `workspace.link` (RFC HL §6, §7): whether an agent
@@ -704,6 +710,9 @@ func (w WorkspaceConfig) Resolved() WorkspaceConfig {
 	}
 	if w.Surface.Persist.MaxAssetMB == 0 {
 		w.Surface.Persist.MaxAssetMB = DefaultWorkspaceSurfacePersistMaxAssetMB
+	}
+	if w.Surface.Persist.MaxStartsPerHour == 0 {
+		w.Surface.Persist.MaxStartsPerHour = DefaultWorkspaceSurfacePersistStartsHour
 	}
 	if w.Expose.MaxConnections == 0 {
 		w.Expose.MaxConnections = DefaultWorkspaceExposeMaxConnections
@@ -1195,6 +1204,7 @@ func validateSurfacePersist(p WorkspaceSurfacePersist) error {
 		{"max_per_user", p.MaxPerUser, DefaultWorkspaceSurfacePersistMaxPerUser, MaxWorkspaceSurfacePersistMaxPerUser},
 		{"idle_close_s", p.IdleCloseS, DefaultWorkspaceSurfacePersistIdleCloseS, MaxWorkspaceSurfacePersistIdleCloseS},
 		{"max_asset_mb", p.MaxAssetMB, DefaultWorkspaceSurfacePersistMaxAssetMB, MaxWorkspaceSurfacePersistMaxAssetMB},
+		{"max_starts_per_hour", p.MaxStartsPerHour, DefaultWorkspaceSurfacePersistStartsHour, MaxWorkspaceSurfacePersistStartsHour},
 	} {
 		if b.v < 0 || b.v > b.most {
 			return fmt.Errorf("workspace.surface.persist.%s: %d is out of range (0 for the default %d, or 1 to %d)", b.key, b.v, b.def, b.most)

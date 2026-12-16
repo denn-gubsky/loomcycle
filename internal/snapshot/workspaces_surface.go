@@ -438,6 +438,11 @@ func sanitizedSurface(ctx context.Context, s store.Store, tenantID string, sec *
 			note(fmt.Sprintf("its on_event %q is not taken here; restored as queue", p.OnEvent))
 			p.OnEvent = store.SurfaceOnEventQueue
 		}
+		// Whom a member's event starts runs as is never taken from a
+		// file: a run or the owner records it again here (RFC IH P4b).
+		// Nor is a start in flight, or the hour's count, of another host.
+		p.Starter, p.Starting, p.Starts = nil, nil, nil
+
 		if b, err := json.Marshal(p); err == nil {
 			out.Persist = string(b)
 		}

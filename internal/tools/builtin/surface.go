@@ -122,7 +122,7 @@ func (s *Surface) InputSchema() json.RawMessage {
 			"all":            {"type": "boolean", "description": "unshare: remove every member."},
 			"with_members":   {"type": "boolean", "description": "state: also return the surface's members, and each named user's own input and device, fenced as untrusted."},
 			"persist":        {"type": "boolean", "description": "open: keep the surface past this run, on a durable workspace: at the run's end it parks, served to its people as last drawn, until a later run of this agent and user opens the workspace and adopts it. Needs workspace.surface_persist and durable."},
-			"on_event":       {"type": "string", "enum": ["queue"], "description": "open with persist, persist: what a person's event does while the surface is parked; queue (the default) keeps it for the run that adopts it."},
+			"on_event":       {"type": "string", "enum": ["queue", "start"], "description": "open with persist, persist: what a person's event does while the surface is parked; queue (the default) keeps it for the run that adopts it; start also starts one run of this agent as your user, with a fixed prompt to open the workspace and adopt it (one at a time, a few an hour, within your user's budget; a viewer never starts one)."},
 			"off":            {"type": "boolean", "description": "persist: take persistence back; the surface then closes with this run."}
 		},
 		"required": ["op"]
@@ -253,7 +253,10 @@ func (s *Surface) Execute(ctx context.Context, raw json.RawMessage) (tools.Resul
 		return workspaceRefusal("no_run", "a surface belongs to a run, and this call has none"), nil
 	}
 	ident := tools.RunIdentity(ctx)
-	owner := lifecycle.Owner{TenantID: ident.TenantID, UserID: ident.UserID, RunID: tools.RunID(ctx), AgentID: ident.AgentID, RootRunID: ident.RootRunID}
+	owner := lifecycle.Owner{TenantID: ident.TenantID, UserID: ident.UserID, RunID: tools.RunID(ctx), AgentID: ident.AgentID, RootRunID: ident.RootRunID,
+		// In a run, its own operator-key bit was computed under the gate at
+		// its start; the gate here governs only a principal's side.
+		Starter: tools.SurfaceStarter(ctx, false)}
 	if _, _, shared := lifecycle.SplitShared(in.Workspace); shared {
 		return workspaceRefusal("not_granted", "a surface opens on a workspace of your own run, not a shared one"), nil
 	}

@@ -79,3 +79,28 @@ func TestSnapshotSurface_RestoredDesignIsResolvedAgain(t *testing.T) {
 		t.Fatalf("restored design = %+v, %v; want its revision and setter kept", st, err)
 	}
 }
+
+// Whom a member's event starts runs as, a start in flight and the hour's
+// starts are never taken from a file (RFC IH P4b): a forged unconfined
+// identity would start the owner's runs unconfined on the target.
+func TestSnapshotSurface_RestoreDropsStarterAndStarts(t *testing.T) {
+	ctx := context.Background()
+	dst, row := forgedTarget(t)
+	sec := forgedEntry()
+	now := time.Now().UTC()
+	rec, _ := json.Marshal(store.WorkspaceSurfacePersist{Agent: "planner", OnEvent: store.SurfaceOnEventQueue, PersistedAt: now,
+		Starter:  &store.WorkspaceSurfaceStarter{ACLTenantID: "acme", ACLSubject: "root", ACLClass: "admin"},
+		Starting: &store.WorkspaceSurfaceStarting{At: now, By: "bob", RunID: "run_x"},
+		Starts:   []time.Time{now, now}})
+	sec.Persist = string(rec)
+	var res RestoreResult
+	restoreParkedSurface(ctx, dst, row, sec, RestoreOptions{}, "ws", &res)
+	e, err := dst.WorkspaceExposureGet(ctx, "acme", forgedID)
+	if err != nil {
+		t.Fatalf("the surface was not restored: %v (warnings %v)", err, res.Warnings)
+	}
+	got, ok := store.ParsePersist(e.Persist)
+	if !ok || got.Starter != nil || got.Starting != nil || len(got.Starts) != 0 {
+		t.Fatalf("restored record = %+v; want no starter, no start in flight, no starts", got)
+	}
+}

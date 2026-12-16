@@ -187,10 +187,16 @@ func TestSurfacePersist_PerUserBoundRefuses(t *testing.T) {
 	}
 }
 
-func TestSurfacePersist_RefusesOnEventStartUntilBuilt(t *testing.T) {
+// on_event is queue or start (RFC IH P4b); anything else is refused.
+func TestSurfacePersist_RefusesAnUnknownOnEvent(t *testing.T) {
 	p := newPersistFixture(t)
-	if _, err := p.m.PersistSurface(context.Background(), p.o, p.r, p.e, persistAgent, store.SurfaceOnEventStart, false); !errors.Is(err, ErrPersistArgument) {
-		t.Fatalf("on_event start = %v; want ErrPersistArgument", err)
+	if _, err := p.m.PersistSurface(context.Background(), p.o, p.r, p.e, persistAgent, "wake", false); !errors.Is(err, ErrPersistArgument) {
+		t.Fatalf("on_event wake = %v; want ErrPersistArgument", err)
+	}
+	if e, err := p.m.PersistSurface(context.Background(), p.o, p.r, p.e, persistAgent, store.SurfaceOnEventStart, false); err != nil {
+		t.Fatalf("on_event start = %v", err)
+	} else if rec, _ := store.ParsePersist(e.Persist); rec.OnEvent != store.SurfaceOnEventStart {
+		t.Fatalf("on_event = %q; want start", rec.OnEvent)
 	}
 }
 
@@ -610,13 +616,13 @@ func TestSurfacePersist_OwnerPatchWhileParked(t *testing.T) {
 	ctx := context.Background()
 	p.endRun(t, p.o)
 	q := store.SurfaceOnEventQueue
-	if _, err := p.m.UpdatePersistAs(ctx, "acme", "bob", p.e.ID, &q, false); !errors.Is(err, ErrExposureNotFound) {
+	if _, err := p.m.UpdatePersistAs(ctx, "acme", "bob", p.e.ID, &q, false, nil); !errors.Is(err, ErrExposureNotFound) {
 		t.Fatalf("another user's patch = %v; want not found", err)
 	}
-	if e, err := p.m.UpdatePersistAs(ctx, "acme", "alice", p.e.ID, &q, false); err != nil || !e.Parked() {
+	if e, err := p.m.UpdatePersistAs(ctx, "acme", "alice", p.e.ID, &q, false, nil); err != nil || !e.Parked() {
 		t.Fatalf("on_event queue = %+v, %v", e, err)
 	}
-	if _, err := p.m.UpdatePersistAs(ctx, "acme", "alice", p.e.ID, nil, true); err != nil {
+	if _, err := p.m.UpdatePersistAs(ctx, "acme", "alice", p.e.ID, nil, true, nil); err != nil {
 		t.Fatalf("persist false: %v", err)
 	}
 	if e := p.row(t); e.Live() || e.ClosedReason != SurfaceReleased {

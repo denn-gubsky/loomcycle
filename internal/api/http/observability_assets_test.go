@@ -213,7 +213,7 @@ func labelValues() map[string]map[string]map[string]bool {
 		"loomcycle_runs_total": {
 			"status": set(string(store.RunCompleted), string(store.RunFailed), string(store.RunCancelled), string(store.RunRejected), lcotel.RunStatusUnknown),
 			"trigger": set(lcotel.TriggerHTTP, lcotel.TriggerGRPC, lcotel.TriggerMCP, lcotel.TriggerSchedule,
-				lcotel.TriggerWebhook, lcotel.TriggerA2A, lcotel.TriggerSubagent, lcotel.TriggerResume),
+				lcotel.TriggerWebhook, lcotel.TriggerA2A, lcotel.TriggerSubagent, lcotel.TriggerResume, lcotel.TriggerSurface),
 		},
 		"loomcycle_provider_requests_total": {
 			"outcome": set(lcotel.ProviderOutcomeOK, lcotel.ErrorTypeRateLimited, lcotel.ErrorTypeOverloaded, lcotel.ErrorTypeTimeout,

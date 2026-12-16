@@ -10,7 +10,12 @@ import (
 
 // Transports a condition may name. The surface sets Context.Transport from
 // where the request arrived, never from its body.
-var Transports = []string{"http", "grpc", "mcp", "webui", "a2a", "webhook", "schedule", "bridge"}
+var Transports = []string{"http", "grpc", "mcp", "webui", "a2a", "webhook", "schedule", "surface", "bridge"}
+
+// TransportSurface is the transport of a run a member's event on a parked
+// persistent surface starts (RFC IH P4b): stamped by the runtime, never
+// taken from the member's request.
+const TransportSurface = "surface"
 
 // Condition is the closed `when:` set of RFC EY §3.5 (owner decision D5: no
 // expression language in v1). Every field narrows; an absent field is

@@ -32,6 +32,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/fluid"
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/lifecycle"
 	"github.com/denn-gubsky/loomcycle/internal/workspacelink"
 )
@@ -43,7 +44,7 @@ type surfacePersistence interface {
 	QueuedEvents(ctx context.Context, e store.WorkspaceExposure) (int, error)
 	SurfaceAsset(ctx context.Context, e store.WorkspaceExposure, rel string) (store.WorkspaceExposureAsset, error)
 	CloseExposureAs(ctx context.Context, tenantID, userID, id string, operator bool) error
-	UpdatePersistAs(ctx context.Context, tenantID, userID, id string, onEvent *string, off bool) (store.WorkspaceExposure, error)
+	UpdatePersistAs(ctx context.Context, tenantID, userID, id string, onEvent *string, off bool, starter *store.WorkspaceSurfaceStarter) (store.WorkspaceExposure, error)
 }
 
 // persistenceOf is the bookkeeping's persistence, or nil on a server whose
@@ -217,7 +218,7 @@ func (s *Server) handleExposurePatch(w http.ResponseWriter, r *http.Request) {
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&body); err != nil || (body.OnEvent == nil && body.Persist == nil) || (body.Persist != nil && *body.Persist) ||
 		(body.OnEvent != nil && body.Persist != nil) {
-		writeJSONError(w, http.StatusBadRequest, "invalid_argument", `the body must be {"on_event": "queue"} or {"persist": false}`)
+		writeJSONError(w, http.StatusBadRequest, "invalid_argument", `the body must be {"on_event": "queue"}, {"on_event": "start"} or {"persist": false}`)
 		return
 	}
 	pers := s.exposures.persistenceOf()
@@ -225,7 +226,14 @@ func (s *Server) handleExposurePatch(w http.ResponseWriter, r *http.Request) {
 		exposureStateNotFound(w)
 		return
 	}
-	e, err := pers.UpdatePersistAs(r.Context(), p.TenantID, p.Subject, r.PathValue("id"), body.OnEvent, body.Persist != nil)
+	// on_event start records the owner's own identity, as their credential
+	// carries it, as whom the runs their members' events start run as.
+	gate := false
+	if c := s.cfg(); c != nil {
+		gate = c.Env.OperatorKeyRestriction
+	}
+	starter := tools.SurfaceStarter(r.Context(), gate)
+	e, err := pers.UpdatePersistAs(r.Context(), p.TenantID, p.Subject, r.PathValue("id"), body.OnEvent, body.Persist != nil, starter)
 	if err != nil {
 		writePersistError(w, r, err)
 		return

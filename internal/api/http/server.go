@@ -99,6 +99,9 @@ type Server struct {
 	// bearerBlocks caches the sources the failed-bearer throttle blocked
 	// (bearer_throttle.go).
 	bearerBlocks bearerBlocks
+	// surfaceRunner starts a run a parked surface's event asks for (RFC IH
+	// P4b); nil is RunOnce. Tests stand in for it.
+	surfaceRunner func(context.Context, runner.RunInput, runner.RunCallbacks) error
 	// cfgHolder holds the current *Config behind an atomic pointer (RFC CK): every
 	// read goes through the s.cfg() accessor, so a runtime reload (POST
 	// /v1/_config/reload) can swap the whole config in one atomic Store and every

@@ -22,7 +22,14 @@ a tap, feeds stop (their values show as stale), and only prepared reactions
 
 - `workspace` (required) — the workspace that shows the surface.
 - `on_event` — what a person's event does while parked: `queue` (the
-  default) keeps it for the run that adopts the surface.
+  default) keeps it for the run that adopts the surface; `start` keeps it
+  and also starts one run of this agent as your user, whose prompt tells it
+  to open the workspace and adopt the surface. One such run at a time, a
+  few an hour (`max_starts_per_hour`), within your user's budget; a
+  viewer's posts never start one. The run uses your user's own standing,
+  read again at each start; a run your user did not start itself (an
+  operator's, a schedule's) records none, so nothing starts until your
+  user's own run persists or adopts the surface.
 - `off` — take persistence back: the surface then closes with this run.
 
 ## Returns
@@ -34,8 +41,8 @@ a tap, feeds stop (their values show as stale), and only prepared reactions
 - `not_durable` on a workspace that is not durable; `persist_off` when the
   operator has persistence off; `limit` past `max_per_user`; `not_granted`
   without the grants.
-- `on_event: start` (a run started by a person's event) is not available
-  yet.
+- With `start`, a run the budget or admission refuses is not started;
+  the event stays queued for the next run.
 
 ## Examples
 

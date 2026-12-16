@@ -120,6 +120,8 @@ type Manager struct {
 	// audit records shares and uses through them (SetAudit); nil records
 	// nothing.
 	audit audit.Sink
+	// startAudits limits a surface's start-refusal audit rows (RFC IH P4b).
+	startAudits refusalAudits
 	// expose is workspace.expose (SetExpose): off until set.
 	expose ExposeLimits
 	// durable is workspace.durable (SetDurable): off until set.
@@ -228,6 +230,10 @@ type Owner struct {
 	// TokenDefID is the token definition a principal signed in with: the
 	// workspaces it opens are released when that token ends.
 	TokenDefID string
+	// Starter is the run's identity as a run started for its surface by a
+	// member's event would carry it (RFC IH P4b): set by the Surface tool,
+	// recorded when the run makes a surface persistent or adopts one.
+	Starter *store.WorkspaceSurfaceStarter
 }
 
 // IsPrincipal reports whether the owner is an MCP session's principal.
