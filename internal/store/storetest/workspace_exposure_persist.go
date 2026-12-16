@@ -136,6 +136,25 @@ func testWorkspaceExposureParkAndAdoptMoveTheOwner(t *testing.T, s store.Store) 
 	if got, err := s.WorkspaceExposureListParked(ctx); err != nil || len(got) != 1 || got[0].ID != "ex1" || got[0].TenantID != "acme" {
 		t.Fatalf("parked = %v, %v; want ex1 of acme", got, err)
 	}
+	// The owner sweep's brief listing: every live row, none of its large
+	// columns.
+	brief, err := s.WorkspaceExposureListLiveBrief(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found bool
+	for _, b := range brief {
+		if b.ID != "ex1" {
+			continue
+		}
+		found = true
+		if b.TenantID != "acme" || !b.Parked() || b.Persist == nil || b.FluidTree != nil || b.FluidData != nil || b.FluidFeeds != nil || b.FluidDesign != nil {
+			t.Fatalf("brief row = %+v; want its owner and record, no tree, data, feeds or design", b)
+		}
+	}
+	if !found {
+		t.Fatalf("brief listing = %v; want ex1", brief)
+	}
 	feeds := strp(`{"rev":1,"feeds":{}}`)
 	if ok, err := s.WorkspaceExposureAdopt(ctx, "other", "ex1", "run2", feeds, now); err != nil || ok {
 		t.Fatalf("another tenant's adopt = %v, %v; want false", ok, err)

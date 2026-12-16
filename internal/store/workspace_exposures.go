@@ -339,6 +339,11 @@ type WorkspaceExposureStore interface {
 	// WorkspaceExposureListParked returns every tenant's live parked
 	// surfaces, oldest first: the sweep's (each row carries its tenant).
 	WorkspaceExposureListParked(ctx context.Context) ([]WorkspaceExposure, error)
+	// WorkspaceExposureListLiveBrief returns every tenant's live
+	// exposures without their tree, data, feeds or design (each nil): the
+	// owner sweep's, which reads only who owns each page and when it came
+	// to be, and reads a row whole only to close it.
+	WorkspaceExposureListLiveBrief(ctx context.Context) ([]WorkspaceExposure, error)
 	// WorkspaceExposureAssetsPut replaces the live exposure's copied
 	// assets with assets, in one transaction; *ErrNotFound when the
 	// tenant has no live exposure of this id.

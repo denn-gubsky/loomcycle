@@ -28,6 +28,10 @@ func (s *Store) WorkspaceExposureListParked(ctx context.Context) ([]store.Worksp
 	return sqlshared.WorkspaceExposureListParked(ctx, s.shared())
 }
 
+func (s *Store) WorkspaceExposureListLiveBrief(ctx context.Context) ([]store.WorkspaceExposure, error) {
+	return sqlshared.WorkspaceExposureListLiveBrief(ctx, s.shared())
+}
+
 func (s *Store) WorkspaceExposureAssetsPut(ctx context.Context, tenantID, id string, assets []store.WorkspaceExposureAsset) error {
 	return sqlshared.WorkspaceExposureAssetsPutWith(ctx, tenantID, id, assets, s.memberTx(ctx))
 }

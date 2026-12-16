@@ -102,6 +102,22 @@ func WorkspaceExposureListParked(ctx context.Context, q Querier) ([]store.Worksp
 	return collectExposures(q.Dialect(), rows)
 }
 
+// exposureBriefCols is exposureCols with the large columns (tree, data,
+// feeds, design) read as NULL, in the same order, so scanExposure reads it.
+var exposureBriefCols = strings.NewReplacer(
+	"fluid_tree", "CAST(NULL AS TEXT)", "fluid_data", "CAST(NULL AS TEXT)",
+	"fluid_feeds", "CAST(NULL AS TEXT)", "fluid_design", "CAST(NULL AS TEXT)").Replace(exposureCols)
+
+// WorkspaceExposureListLiveBrief reads every tenant's live rows without
+// their large columns.
+func WorkspaceExposureListLiveBrief(ctx context.Context, q Querier) ([]store.WorkspaceExposure, error) {
+	rows, err := q.Query(ctx, `SELECT `+exposureBriefCols+` FROM workspace_exposures WHERE `+exposureLive+` ORDER BY created_at, id`)
+	if err != nil {
+		return nil, fmt.Errorf("workspace exposure list live: %w", err)
+	}
+	return collectExposures(q.Dialect(), rows)
+}
+
 // WorkspaceExposureAssetsPutWith replaces a live row's assets in one
 // transaction.
 func WorkspaceExposureAssetsPutWith(ctx context.Context, tenantID, id string, assets []store.WorkspaceExposureAsset, inTx func(func(Querier) error) error) error {
