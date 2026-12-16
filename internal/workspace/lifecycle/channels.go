@@ -76,7 +76,15 @@ func (m *Manager) dropUndeclared(ctx context.Context, r store.WorkspaceRow, to *
 		return
 	}
 	if to == nil {
-		m.dropChannels(ctx, r.TenantID, r.ID)
+		// A parked surface keeps its own channels through another run's
+		// declarations (RFC IH §6.13.2). When whether there is one cannot
+		// be read, nothing is dropped now: the next release drops it all.
+		kept, err := m.parkedSurfaceIDs(ctx, r)
+		if err != nil {
+			m.log.Warn("cannot read whether a workspace keeps a parked surface; its channels are left to its release", "workspace_id", r.ID, "err", err)
+			return
+		}
+		m.dropChannelsKeeping(ctx, r, kept)
 		return
 	}
 	for name := range *r.Channels {
@@ -176,6 +184,25 @@ func (m *Manager) dropChannels(ctx context.Context, tenantID, id string) {
 	if _, err := m.store.ChannelDropPrefix(ctx, tenantID, wsspec.WorkspaceChannelPrefix(id)); err != nil {
 		m.log.Warn("cannot drop a workspace's channels; the channel sweeper drops them once its row is gone", "workspace_id", id, "err", err)
 	}
+}
+
+// parkedSurfaceIDs are the parked persistent surfaces of durable workspace
+// r: the pages whose channels every drop of r's but its removal keeps.
+func (m *Manager) parkedSurfaceIDs(ctx context.Context, r store.WorkspaceRow) (map[string]bool, error) {
+	if r.Lifetime != store.WorkspaceLifetimeDurable {
+		return nil, nil
+	}
+	list, err := m.store.WorkspaceExposureListByWorkspace(ctx, r.TenantID, r.ID)
+	if err != nil {
+		return nil, err
+	}
+	kept := map[string]bool{}
+	for _, e := range list {
+		if e.Parked() && e.IsPersistent() {
+			kept[e.ID] = true
+		}
+	}
+	return kept, nil
 }
 
 // dropChannelsKeeping is dropChannels for a parking workspace: the channels

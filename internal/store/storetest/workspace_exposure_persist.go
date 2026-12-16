@@ -136,20 +136,23 @@ func testWorkspaceExposureParkAndAdoptMoveTheOwner(t *testing.T, s store.Store) 
 	if got, err := s.WorkspaceExposureListParked(ctx); err != nil || len(got) != 1 || got[0].ID != "ex1" || got[0].TenantID != "acme" {
 		t.Fatalf("parked = %v, %v; want ex1 of acme", got, err)
 	}
-	if ok, err := s.WorkspaceExposureAdopt(ctx, "other", "ex1", "run2", now); err != nil || ok {
+	feeds := strp(`{"rev":1,"feeds":{}}`)
+	if ok, err := s.WorkspaceExposureAdopt(ctx, "other", "ex1", "run2", feeds, now); err != nil || ok {
 		t.Fatalf("another tenant's adopt = %v, %v; want false", ok, err)
 	}
-	if ok, err := s.WorkspaceExposureAdopt(ctx, "acme", "ex1", "run2", now); err != nil || !ok {
+	if ok, err := s.WorkspaceExposureAdopt(ctx, "acme", "ex1", "run2", nil, now); err != nil || ok {
+		t.Fatalf("an adopt against feeds that moved = %v, %v; want false", ok, err)
+	}
+	if ok, err := s.WorkspaceExposureAdopt(ctx, "acme", "ex1", "run2", feeds, now); err != nil || !ok {
 		t.Fatalf("adopt = %v, %v; want true", ok, err)
 	}
-	if e := exposureRow(t, s, "acme", "ex1"); e.Parked() || e.RunID != "run2" || e.ParkedAt != nil {
+	// The adopt clears the feeds in its own write (RFC IH D30): none
+	// runs until the adopter stores back what it may run.
+	if e := exposureRow(t, s, "acme", "ex1"); e.Parked() || e.RunID != "run2" || e.ParkedAt != nil || e.FluidFeeds != nil {
 		t.Fatalf("adopted row = %+v", e)
 	}
-	if ok, err := s.WorkspaceExposureAdopt(ctx, "acme", "ex1", "run3", now); err != nil || ok {
+	if ok, err := s.WorkspaceExposureAdopt(ctx, "acme", "ex1", "run3", nil, now); err != nil || ok {
 		t.Fatalf("an adopt of a held row = %v, %v; want false", ok, err)
-	}
-	if fed, err := s.WorkspaceExposureListFed(ctx); err != nil || len(fed) != 1 {
-		t.Fatalf("fed after the adopt = %d rows, %v; want 1", len(fed), err)
 	}
 }
 

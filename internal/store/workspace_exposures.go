@@ -136,6 +136,10 @@ type WorkspaceSurfacePersist struct {
 	PersistedAt time.Time `json:"persisted_at"`
 	// PersistedBy is who made it persistent: "run <run id>".
 	PersistedBy string `json:"persisted_by"`
+	// OwnerRow records that the owner had a user row when the surface was
+	// made persistent or parked: a row missing later was deleted, and the
+	// owner is gone. A deployment that keeps no user rows never sets it.
+	OwnerRow bool `json:"owner_row,omitempty"`
 	// Cursors are where the run that held it had read each listened
 	// channel of the surface to, recorded at its park, by the channel's
 	// name: an adopting run goes on from there, so it receives what was
@@ -330,9 +334,12 @@ type WorkspaceExposureStore interface {
 	// live row with a record, held by runID; it reports whether it wrote.
 	WorkspaceExposurePark(ctx context.Context, tenantID, id, runID, persist string, at time.Time) (bool, error)
 	// WorkspaceExposureAdopt gives the live parked surface to runID:
-	// owner_state run, run_id runID, no parked_at, last_used_at at. It
-	// matches only a live parked row; it reports whether it wrote.
-	WorkspaceExposureAdopt(ctx context.Context, tenantID, id, runID string, at time.Time) (bool, error)
+	// owner_state run, run_id runID, no parked_at, last_used_at at, and no
+	// feeds (RFC IH D30: the adopter stores back only those it may run, so
+	// none runs unchecked whatever happens after). It matches only a live
+	// parked row whose feeds are still feedsFrom (nil is none), so the
+	// caller holds the definitions it cleared; it reports whether it wrote.
+	WorkspaceExposureAdopt(ctx context.Context, tenantID, id, runID string, feedsFrom *string, at time.Time) (bool, error)
 	// WorkspaceExposureListParked returns every tenant's live parked
 	// surfaces, oldest first: the sweep's (each row carries its tenant).
 	WorkspaceExposureListParked(ctx context.Context) ([]WorkspaceExposure, error)

@@ -297,10 +297,11 @@ func TestSurfaceAdopt_SameUserSameAgentAdopts(t *testing.T) {
 	}
 	o2 := p.run(t, "alice")
 	r2 := p.openBoard(t, o2)
-	e, err := p.m.AdoptSurface(ctx, o2, r2, persistAgent)
+	a, err := p.m.AdoptSurface(ctx, o2, r2, persistAgent)
 	if err != nil {
 		t.Fatalf("adopt: %v", err)
 	}
+	e := a.Exposure
 	if e.Parked() || e.RunID != o2.RunID || e.ParkedAt != nil {
 		t.Fatalf("adopted = %+v", e)
 	}

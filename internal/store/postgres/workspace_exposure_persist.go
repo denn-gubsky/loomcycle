@@ -18,8 +18,8 @@ func (s *Store) WorkspaceExposurePark(ctx context.Context, tenantID, id, runID, 
 	return sqlshared.WorkspaceExposurePark(ctx, s.shared(), tenantID, id, runID, persist, at)
 }
 
-func (s *Store) WorkspaceExposureAdopt(ctx context.Context, tenantID, id, runID string, at time.Time) (bool, error) {
-	return sqlshared.WorkspaceExposureAdopt(ctx, s.shared(), tenantID, id, runID, at)
+func (s *Store) WorkspaceExposureAdopt(ctx context.Context, tenantID, id, runID string, feedsFrom *string, at time.Time) (bool, error) {
+	return sqlshared.WorkspaceExposureAdopt(ctx, s.shared(), tenantID, id, runID, feedsFrom, at)
 }
 
 func (s *Store) WorkspaceExposureListParked(ctx context.Context) ([]store.WorkspaceExposure, error) {

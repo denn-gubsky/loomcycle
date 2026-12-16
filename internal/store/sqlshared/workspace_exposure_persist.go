@@ -75,15 +75,17 @@ func WorkspaceExposurePark(ctx context.Context, q Querier, tenantID, id, runID, 
 	return n > 0, nil
 }
 
-// WorkspaceExposureAdopt gives a live parked row to runID.
-func WorkspaceExposureAdopt(ctx context.Context, q Querier, tenantID, id, runID string, at time.Time) (bool, error) {
+// WorkspaceExposureAdopt gives a live parked row to runID and clears its
+// feeds in the same statement, matching only while they are feedsFrom.
+func WorkspaceExposureAdopt(ctx context.Context, q Querier, tenantID, id, runID string, feedsFrom *string, at time.Time) (bool, error) {
 	if runID == "" {
 		return false, fmt.Errorf("workspace exposure adopt: the run is required")
 	}
-	n, err := q.Exec(ctx, `UPDATE workspace_exposures SET owner_state = ?, run_id = ?, parked_at = NULL, last_used_at = ?
-		WHERE tenant_id = ? AND id = ? AND `+exposureLive+` AND persist IS NOT NULL AND owner_state = ?`,
-		store.WorkspaceExposureOwnerRun, runID, q.Dialect().TimeArg(at.UTC()),
-		tenantID, id, store.WorkspaceExposureOwnerParked)
+	cond, args := textIs("fluid_feeds", feedsFrom, []any{store.WorkspaceExposureOwnerRun, runID, q.Dialect().TimeArg(at.UTC()),
+		tenantID, id, store.WorkspaceExposureOwnerParked})
+	n, err := q.Exec(ctx, `UPDATE workspace_exposures SET owner_state = ?, run_id = ?, parked_at = NULL, last_used_at = ?,
+		fluid_feeds = NULL, feed_lease_holder = NULL, feed_lease_expires_at = NULL
+		WHERE tenant_id = ? AND id = ? AND `+exposureLive+` AND persist IS NOT NULL AND owner_state = ? AND `+cond, args...)
 	if err != nil {
 		return false, fmt.Errorf("workspace exposure adopt: %w", err)
 	}

@@ -145,6 +145,7 @@ func (m *Manager) PersistSurface(ctx context.Context, o Owner, r store.Workspace
 	if err != nil && !off {
 		return store.WorkspaceExposure{}, err
 	}
+	ownerRow := !off && m.hasUserRow(ctx, o.TenantID, o.UserID)
 	return m.writePersist(ctx, e, func(cur store.WorkspaceSurfacePersist, had bool) (*store.WorkspaceSurfacePersist, error) {
 		if off {
 			return nil, nil
@@ -153,8 +154,17 @@ func (m *Manager) PersistSurface(ctx context.Context, o Owner, r store.Workspace
 			cur = store.WorkspaceSurfacePersist{Agent: agent, PersistedAt: m.now().UTC(), PersistedBy: "run " + o.RunID}
 		}
 		cur.OnEvent = mode
+		cur.OwnerRow = cur.OwnerRow || ownerRow
 		return &cur, nil
 	}, "run "+o.RunID, o.UserID)
+}
+
+// hasUserRow reports whether user has a row in tenantID: what a persistent
+// surface's record notes, so a row deleted later reads as gone. A fault
+// reads as no row; the next park asks again.
+func (m *Manager) hasUserRow(ctx context.Context, tenantID, user string) bool {
+	row, err := m.store.UserGet(ctx, tenantID, user)
+	return err == nil && row.TenantID == tenantID
 }
 
 // writePersist writes what next makes of e's record by compare-and-set,
@@ -408,6 +418,7 @@ func (m *Manager) parkSurface(ctx context.Context, r store.WorkspaceRow, e store
 	}
 	now := m.now().UTC()
 	rec.Cursors = m.runCursors(ctx, r)
+	rec.OwnerRow = rec.OwnerRow || m.hasUserRow(ctx, r.TenantID, r.UserID)
 	b, err := json.Marshal(rec)
 	if err != nil {
 		return false
@@ -603,38 +614,43 @@ func (m *Manager) QueuedEvents(ctx context.Context, e store.WorkspaceExposure) (
 // checked the run's grants as its definition holds them now. o's cursors on
 // the surface's channels start where the last run read them, so o receives
 // what was queued while parked, once. Returns the adopted row.
-func (m *Manager) AdoptSurface(ctx context.Context, o Owner, r store.WorkspaceRow, agent string) (store.WorkspaceExposure, error) {
+//
+// The adoption clears the surface's feeds in its own write and hands their
+// definitions back (Adopted.Feeds): the caller stores back only those the
+// adopting run may run (D30), so a recheck that fails, or a write after it
+// that fails, leaves none running.
+func (m *Manager) AdoptSurface(ctx context.Context, o Owner, r store.WorkspaceRow, agent string) (Adopted, error) {
 	if !m.persist.Enabled {
-		return store.WorkspaceExposure{}, ErrPersistOff
+		return Adopted{}, ErrPersistOff
 	}
 	if o.IsPrincipal() {
-		return store.WorkspaceExposure{}, ErrDurableOverMCP
+		return Adopted{}, ErrDurableOverMCP
 	}
 	if r.TenantID != o.TenantID || r.UserID != o.UserID || o.UserID == "" || r.OwnerKind != store.WorkspaceOwnerRun || r.OwnerRunID != o.RunID ||
 		r.Lifetime != store.WorkspaceLifetimeDurable || r.State != store.WorkspaceReady {
-		return store.WorkspaceExposure{}, ErrNoParkedSurface
+		return Adopted{}, ErrNoParkedSurface
 	}
 	ps, ok, err := m.ParkedSurfaceOf(ctx, r)
 	if err != nil {
-		return store.WorkspaceExposure{}, err
+		return Adopted{}, err
 	}
 	if !ok {
-		return store.WorkspaceExposure{}, ErrNoParkedSurface
+		return Adopted{}, ErrNoParkedSurface
 	}
 	e := ps.Exposure
 	if e.TenantID != o.TenantID || e.UserID != o.UserID {
-		return store.WorkspaceExposure{}, ErrNoParkedSurface
+		return Adopted{}, ErrNoParkedSurface
 	}
 	if ps.Record.Agent == "" || ps.Record.Agent != agent {
-		return store.WorkspaceExposure{}, ErrAdoptAgent
+		return Adopted{}, ErrAdoptAgent
 	}
 	if gone, err := m.ownerGone(ctx, e); err != nil {
-		return store.WorkspaceExposure{}, err
+		return Adopted{}, err
 	} else if gone {
 		if _, err := m.closeSurfaceNow(ctx, e, SurfaceOwnerGone); err != nil {
 			m.log.Warn("cannot close a surface whose owner is gone", "exposure_id", e.ID, "err", err)
 		}
-		return store.WorkspaceExposure{}, ErrNoParkedSurface
+		return Adopted{}, ErrNoParkedSurface
 	}
 	for _, name := range surfaceListened {
 		c := ps.Record.Cursors[name]
@@ -642,30 +658,65 @@ func (m *Manager) AdoptSurface(ctx context.Context, o Owner, r store.WorkspaceRo
 			continue
 		}
 		if err := m.store.ChannelAckAs(ctx, surfaceCursorKey(r, name, o.RunID), c); err != nil && !errors.Is(err, store.ErrChannelCursorRegression) {
-			return store.WorkspaceExposure{}, err
+			return Adopted{}, err
 		}
 	}
-	won, err := m.store.WorkspaceExposureAdopt(ctx, e.TenantID, e.ID, o.RunID, m.now().UTC())
+	won, err := m.store.WorkspaceExposureAdopt(ctx, e.TenantID, e.ID, o.RunID, e.FluidFeeds, m.now().UTC())
 	if err != nil {
-		return store.WorkspaceExposure{}, err
+		return Adopted{}, err
 	}
 	if !won {
-		return store.WorkspaceExposure{}, fmt.Errorf("%w: another run adopted it, or it closed, meanwhile", ErrNoParkedSurface)
+		return Adopted{}, fmt.Errorf("%w: another run adopted it, or it closed, meanwhile", ErrNoParkedSurface)
 	}
 	m.recordPersist(e, "surface_adopted", "run "+o.RunID, o.UserID, ps.Record.OnEvent)
-	return m.store.WorkspaceExposureGet(ctx, e.TenantID, e.ID)
+	adopted, err := m.store.WorkspaceExposureGet(ctx, e.TenantID, e.ID)
+	if err != nil {
+		return Adopted{}, err
+	}
+	return Adopted{Exposure: adopted, Feeds: e.FluidFeeds}, nil
+}
+
+// Adopted is an adoption's outcome: the row, adopted and with no feeds,
+// and the feed definitions it had while parked.
+type Adopted struct {
+	Exposure store.WorkspaceExposure
+	Feeds    *string
+}
+
+// CloseUserSurfaces closes every live persistent surface of subject in
+// tenantID, owner_gone (§6.13.5): the user delete calls it before the row
+// goes, so no page outlives the account it belongs to.
+func (m *Manager) CloseUserSurfaces(ctx context.Context, tenantID, subject string) error {
+	if subject == "" {
+		return nil
+	}
+	list, err := m.store.WorkspaceExposureListByUser(ctx, tenantID, subject)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, e := range list {
+		if !e.IsPersistent() || e.TenantID != tenantID || e.UserID != subject {
+			continue
+		}
+		if _, err := m.closeSurfaceNow(ctx, e, SurfaceOwnerGone); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // ownerGone reports whether parked surface e's owner can no longer sign in
-// (§6.13.5): their user row is there and not active. No row is not gone: a
-// deployment that keeps no user rows has owners all the same, and an
-// erased user's durable workspaces, the surface's with them, went with the
-// erasure (erased).
+// (§6.13.5): their user row is there and not active, or it is missing
+// while the record notes the owner had one (deleted). No row and no such
+// note is not gone: a deployment that keeps no user rows has owners all
+// the same.
 func (m *Manager) ownerGone(ctx context.Context, e store.WorkspaceExposure) (bool, error) {
 	row, err := m.store.UserGet(ctx, e.TenantID, e.UserID)
 	var nf *store.ErrNotFound
 	if errors.As(err, &nf) {
-		return false, nil
+		rec, _ := store.ParsePersist(e.Persist)
+		return rec.OwnerRow, nil
 	}
 	if err != nil {
 		return false, err
