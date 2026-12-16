@@ -98,7 +98,9 @@ the create fails instead of following it out of the dynamic root.
   listed in `_meta/omitted.json` in the volume; there is no `.git`.
 
   It needs `source:git` in `volume_def_scopes` besides the grant for the
-  name. A failure is one word (`auth_failed`, `not_found`,
+  name, and the access-control rules of the user who started the run must
+  allow `fetch` of `git:<host>/<path>`, as for the Git tool. A failure is
+  one word (`auth_failed`, `not_found`, `acl_denied`,
   `commit_not_found`, `merge_base_not_found`, `source_too_large`, `timeout`, `host_not_allowed`,
   `credential_url_not_allowed`, `credential_unresolvable`,
   `git_source_disabled`, `fetch_failed`) and leaves nothing behind: the name
