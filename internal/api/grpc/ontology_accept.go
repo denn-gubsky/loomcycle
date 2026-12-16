@@ -17,7 +17,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 )
 
-// AcceptOntologyChange accepts an open change or retire proposal of the tenant
+// AcceptOntologyChange accepts an open change, retire or scheme proposal of the tenant
 // ontology.
 func (s *Server) AcceptOntologyChange(ctx context.Context, req *loomcyclepb.AcceptOntologyChangeRequest) (*loomcyclepb.AcceptOntologyChangeResponse, error) {
 	if s.connector == nil {
@@ -31,10 +31,21 @@ func (s *Server) AcceptOntologyChange(ctx context.Context, req *loomcyclepb.Acce
 		return nil, ontologyAcceptErrToStatus(err)
 	}
 	return &loomcyclepb.AcceptOntologyChangeResponse{Tenant: res.Tenant, ChangeAccepted: changeAcceptedToProto(res.ChangeAccepted),
-		QuestionsRun: questionsCompareToProto(res.QuestionsRun)}, nil
+		SchemeAccepted: schemeAcceptedToProto(res.SchemeAccepted), QuestionsRun: questionsCompareToProto(res.QuestionsRun)}, nil
 }
 
-func changeAcceptedToProto(r connector.OntologyChangeAcceptReport) *loomcyclepb.OntologyChangeAccepted {
+func schemeAcceptedToProto(r *connector.OntologySchemeAcceptReport) *loomcyclepb.OntologySchemeAccepted {
+	if r == nil {
+		return nil
+	}
+	return &loomcyclepb.OntologySchemeAccepted{Scheme: r.Scheme, Concepts: int32(r.Concepts), SectionCreated: r.SectionCreated,
+		Warnings: r.Warnings}
+}
+
+func changeAcceptedToProto(r *connector.OntologyChangeAcceptReport) *loomcyclepb.OntologyChangeAccepted {
+	if r == nil {
+		return nil
+	}
 	out := &loomcyclepb.OntologyChangeAccepted{
 		Proposal: r.Proposal, Target: r.Target, TargetName: r.TargetName, Kind: r.Kind, Op: r.Op, Applied: r.Applied,
 		Risk: r.Risk, Complete: r.Complete, Superseded: r.Superseded, Warnings: r.Warnings, Job: ontologyJobToProto(r.Job),

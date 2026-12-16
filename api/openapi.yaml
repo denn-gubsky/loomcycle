@@ -4301,6 +4301,7 @@ components:
         notation: { type: string }
         alt: { type: array, items: { type: string } }
         exact_match: { type: string }
+        cluster: { type: string, description: "The chunk id of the cluster of the header's draft this concept was drawn from (RFC HU P6); each cluster at most once. Needs header.draft." }
         children: { type: array, items: { $ref: "#/components/schemas/DocumentProposedConcept" }, description: "Narrower concepts." }
       required: [name]
     DocumentSchemeHeader:
@@ -4312,6 +4313,8 @@ components:
         origin: { type: string, enum: [adopted, declared, generated] }
         source: { type: string, description: "An adopted scheme's publisher or URL." }
         version: { type: string, description: "An adopted scheme's edition." }
+        lens: { type: string, description: "A lens in force of the Lenses section, written as the scheme's @lens on accept (RFC HU P6). With draft, the lens the draft was clustered in." }
+        draft: { type: string, description: "The op=cluster draft the scheme was drawn from: its path under /taxonomies/.drafts (RFC HU P6). Needs origin generated and at least one concept naming a cluster of it; checked when filed and again on accept, and kept on the accepted scheme entry's fields as draft_link." }
     # DocumentToolInput / PathToolInput mirror the Document / Path tool
     # InputSchema()s. The `op` enums here are drift-tested against the live
     # tool schemas (internal/api/http/openapi_test.go); additionalProperties is

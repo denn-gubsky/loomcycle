@@ -320,8 +320,11 @@ type Connector interface {
 	// tenant ontology (RFC GQ P4.2, its transports in P7.5): the change is
 	// applied to the entry it names through the ontology's own guards,
 	// refused unless the request carries a current plan's fingerprint when
-	// the plan classes it destroys or stales. Operator-only on every
-	// transport. A proposal of another kind is refused (AcceptNotAChange).
+	// the plan classes it destroys or stales. A scheme proposal (a whole
+	// scheme, a concept carrying structured directives, an import) is
+	// accepted with its concepts as HTTP's accept does (RFC HU P6), answering
+	// SchemeAccepted. Operator-only on every transport. A proposal of another
+	// kind (an add, a subject) is refused (AcceptNotAChange).
 	// An accept that did not complete is an *OntologyAcceptRefusal; the
 	// plan's own refusals wrap the ErrOntologyPlan* sentinels. Reachable via
 	// POST /v1/_ontology/proposals (action accept).

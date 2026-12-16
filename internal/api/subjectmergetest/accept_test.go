@@ -61,18 +61,24 @@ func (e *env) acceptGRPC(bearer, chunkID, fp string) acceptOutcome {
 		}
 		return o
 	}
-	c := resp.GetChangeAccepted()
-	rep := connector.OntologyChangeAcceptReport{Proposal: c.GetProposal(), Target: c.GetTarget(), TargetName: c.GetTargetName(),
-		Kind: c.GetKind(), Op: c.GetOp(), Applied: c.GetApplied(), Risk: c.GetRisk(), Complete: c.GetComplete(),
-		Superseded: c.GetSuperseded(), Warnings: c.GetWarnings(), Job: jobFromProto(c.GetJob())}
-	for k, n := range c.GetCounts() {
-		if rep.Counts == nil {
-			rep.Counts = map[string]int{}
+	res := connector.AcceptOntologyChangeResult{Tenant: resp.GetTenant()}
+	if c := resp.GetChangeAccepted(); c != nil {
+		rep := connector.OntologyChangeAcceptReport{Proposal: c.GetProposal(), Target: c.GetTarget(), TargetName: c.GetTargetName(),
+			Kind: c.GetKind(), Op: c.GetOp(), Applied: c.GetApplied(), Risk: c.GetRisk(), Complete: c.GetComplete(),
+			Superseded: c.GetSuperseded(), Warnings: c.GetWarnings(), Job: jobFromProto(c.GetJob())}
+		for k, n := range c.GetCounts() {
+			if rep.Counts == nil {
+				rep.Counts = map[string]int{}
+			}
+			rep.Counts[k] = int(n)
 		}
-		rep.Counts[k] = int(n)
+		res.ChangeAccepted = &rep
 	}
-	return acceptOutcome{outcome: outcome{ok: true, raw: resp.String()},
-		res: connector.AcceptOntologyChangeResult{Tenant: resp.GetTenant(), ChangeAccepted: rep}}
+	if s := resp.GetSchemeAccepted(); s != nil {
+		res.SchemeAccepted = &connector.OntologySchemeAcceptReport{Scheme: s.GetScheme(), Concepts: int(s.GetConcepts()),
+			SectionCreated: s.GetSectionCreated(), Warnings: s.GetWarnings()}
+	}
+	return acceptOutcome{outcome: outcome{ok: true, raw: resp.String()}, res: res}
 }
 
 func (e *env) acceptMCP(bearer, chunkID, fp string) acceptOutcome {
@@ -135,7 +141,10 @@ func TestAcceptOntologyChange_SameAnswerOnEveryTransport(t *testing.T) {
 		if !o.ok {
 			t.Fatalf("%s: accept refused: %s %s", s.name, o.code, o.raw)
 		}
-		rep := o.res.ChangeAccepted
+		if o.res.ChangeAccepted == nil {
+			t.Fatalf("%s: accept answered no change_accepted: %s", s.name, o.raw)
+		}
+		rep := *o.res.ChangeAccepted
 		if o.res.Tenant != tenant || rep.Proposal != proposal || rep.Target != f.cites || !reflect.DeepEqual(rep.Applied, []string{"retire"}) {
 			t.Errorf("%s: accept = %+v, want the retire of cites applied", s.name, o.res)
 		}

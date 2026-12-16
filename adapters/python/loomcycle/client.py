@@ -2557,8 +2557,12 @@ class LoomcycleClient:
         plan of ``{"op": "proposal", "id": chunk_id}`` (:meth:`plan_ontology`),
         when that plan classes the change ``destroys`` or ``stales``. Mirrors
         ``POST /v1/_ontology/proposals`` (action ``accept``) over the
-        ``AcceptOntologyChange`` RPC; a proposal of another kind (an add, a
-        subject, a scheme) is refused ``not_a_change_proposal``.
+        ``AcceptOntologyChange`` RPC. A scheme proposal (a whole scheme, a
+        concept carrying structured directives, an import) is accepted with
+        its concepts and answers ``scheme_accepted`` ``{scheme, concepts,
+        section_created, warnings}`` in place of ``change_accepted``; a
+        proposal of another kind (an add, a subject) is refused
+        ``not_a_change_proposal``.
 
         Returns ``{tenant, change_accepted}``, ``change_accepted``
         ``{proposal, target, target_name, kind, op, applied, risk, counts,
@@ -2597,10 +2601,10 @@ class LoomcycleClient:
                 le.fingerprint = meta.get("fingerprint", "")  # type: ignore[attr-defined]
                 le.applied = json.loads(meta["applied"]) if meta.get("applied") else []  # type: ignore[attr-defined]
                 raise
-        c = resp.change_accepted
-        out: dict[str, Any] = {
-            "tenant": resp.tenant,
-            "change_accepted": {
+        out: dict[str, Any] = {"tenant": resp.tenant}
+        if resp.HasField("change_accepted"):
+            c = resp.change_accepted
+            out["change_accepted"] = {
                 "proposal": c.proposal,
                 "target": c.target,
                 "target_name": c.target_name,
@@ -2613,8 +2617,15 @@ class LoomcycleClient:
                 "superseded": list(c.superseded),
                 "warnings": list(c.warnings),
                 "job": _ontology_job(c.job) if c.HasField("job") else None,
-            },
-        }
+            }
+        if resp.HasField("scheme_accepted"):
+            sa = resp.scheme_accepted
+            out["scheme_accepted"] = {
+                "scheme": sa.scheme,
+                "concepts": sa.concepts,
+                "section_created": sa.section_created,
+                "warnings": list(sa.warnings),
+            }
         if resp.HasField("questions_run"):
             out["questions_run"] = _ontology_questions_compare(resp.questions_run)
         return out

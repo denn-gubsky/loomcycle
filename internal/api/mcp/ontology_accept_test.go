@@ -43,7 +43,7 @@ func TestOntologyTool_AcceptMatchesTheConnector(t *testing.T) {
 	before := connector.OntologyQuestionsRun{Ran: 1, Pass: 1, Complete: true, TopDocuments: 10, Backend: "in_process", Issues: []string{},
 		Questions: []connector.OntologyQuestionResult{{ChunkID: "q1", Question: "Who approves leave?", Result: "pass",
 			Sources: []connector.OntologyQuestionSource{{Form: "path", Value: "/kb/leave", DocumentID: "d1", Rank: 2}}}}}
-	res := connector.AcceptOntologyChangeResult{Tenant: "acme", ChangeAccepted: connector.OntologyChangeAcceptReport{Proposal: "p1",
+	res := connector.AcceptOntologyChangeResult{Tenant: "acme", ChangeAccepted: &connector.OntologyChangeAcceptReport{Proposal: "p1",
 		Target: "c1", TargetName: "Memo", Kind: "class", Op: "retire", Applied: []string{"retire"}, Risk: "none", Complete: true},
 		QuestionsRun: &connector.OntologyQuestionsCompare{Before: before, StoppedPassing: []connector.OntologyQuestionChange{},
 			Unavailable: "the run after failed"}}

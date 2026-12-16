@@ -32,6 +32,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/denn-gubsky/loomcycle/internal/connector"
 	memrank "github.com/denn-gubsky/loomcycle/internal/memory"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -54,6 +55,9 @@ type conceptProposalMark struct {
 	// Import is the import proposal a concept filed by import_scheme into belongs to
 	// (document_import_scheme_into.go): accepting that proposal accepts this concept too.
 	Import string `json:"import,omitempty"`
+	// Cluster is the draft cluster the concept was drawn from (RFC HU P6,
+	// document_scheme_draft_link.go).
+	Cluster string `json:"cluster,omitempty"`
 }
 
 // proposalMark decodes one marker key of a chunk's fields; ok is false when the key is
@@ -113,6 +117,11 @@ func (d *Document) fileSchemeProposal(ctx context.Context, key sqlmem.ScopeKey, 
 		return errValidation(op+": "+err.Error(), next), nil
 	}
 	warnings = append(warnings, more...)
+	if _, ref, err := d.checkSchemeDraftLink(ctx, key, read, p); err != nil {
+		return errFrom(op+": "+err.Error(), err), nil
+	} else if ref != nil {
+		return errValidation(op+": "+ref.msg, ref.fix), nil
+	}
 	seg := memrank.MirrorSegment(p.Name)
 	if r := retiredProjectsRefusal(read, p.Header.Projects); r != nil {
 		return *r, nil
@@ -146,7 +155,7 @@ func (d *Document) fileSchemeProposal(ctx context.Context, key sqlmem.ScopeKey, 
 	file = func(parentID string, cs []memrank.ProposedConcept) error {
 		for _, c := range cs {
 			mark, _ := json.Marshal(map[string]any{conceptProposalField: conceptProposalMark{
-				Notation: c.Notation, Alt: c.Alt, ExactMatch: c.ExactMatch}})
+				Notation: c.Notation, Alt: c.Alt, ExactMatch: c.ExactMatch, Cluster: c.Cluster}})
 			id, err := d.createProposalChunk(ctx, key, mscope, read.DocumentID, parentID, c.Name, c.Meaning, mark)
 			if err != nil {
 				return err
@@ -249,12 +258,33 @@ func (w *schemeWalker) rootProposal(c ontologyChunk) bool {
 	return true
 }
 
-// SchemeAcceptReport says what accepting a scheme proposal put in force.
-type SchemeAcceptReport struct {
-	Scheme         string   `json:"scheme,omitempty"`
-	Concepts       int      `json:"concepts"`
-	SectionCreated bool     `json:"section_created,omitempty"`
-	Warnings       []string `json:"warnings,omitempty"`
+// SchemeAcceptReport says what accepting a scheme proposal put in force. One type with
+// the connector's, so every transport answers the same report (RFC HU P6).
+type SchemeAcceptReport = connector.OntologySchemeAcceptReport
+
+// SchemeProposalMarked reports whether the chunk's stored fields carry a mark
+// AcceptSchemeProposal accepts: a whole scheme, a concept with structured directives, or
+// an import. Asked before an accept (and before any competency questions run for it),
+// as ChangeProposalMarked is, by the transports that accept only some kinds.
+func (d *Document) SchemeProposalMarked(ctx context.Context, scope, chunkID string) (bool, error) {
+	key, mscope, err := d.resolveScope(ctx, scope)
+	if err != nil {
+		return false, err
+	}
+	b, err := d.readBody(ctx, mscope, key, chunkID)
+	if err != nil {
+		return false, err
+	}
+	var m map[string]json.RawMessage
+	if len(b.Fields) == 0 || json.Unmarshal(b.Fields, &m) != nil {
+		return false, nil
+	}
+	for _, k := range []string{schemeProposalField, conceptProposalField, schemeImportField} {
+		if _, ok := m[k]; ok {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // ErrSchemeProposalInvalid wraps a stored proposal that no longer passes its checks;
@@ -352,7 +382,8 @@ func (d *Document) AcceptSchemeProposal(ctx context.Context, scope, chunkID stri
 			}
 			k.body = b
 			nodes = append(nodes, k)
-			c := memrank.ProposedConcept{Name: titles[k.id], Notation: m.Notation, Alt: m.Alt, ExactMatch: m.ExactMatch}
+			c := memrank.ProposedConcept{Name: titles[k.id], Notation: m.Notation, Alt: m.Alt, ExactMatch: m.ExactMatch,
+				Cluster: m.Cluster}
 			if c.Children, err = gather(k.id); err != nil {
 				return nil, err
 			}
@@ -384,6 +415,28 @@ func (d *Document) AcceptSchemeProposal(ctx context.Context, scope, chunkID stri
 	flat := flattenProposed(p.Concepts)
 	if len(flat) != len(nodes) {
 		return true, rep, fmt.Errorf("%w: its concepts changed while it was read; try again", ErrSchemeProposalInvalid)
+	}
+	// The draft link and the lens, checked again (document_scheme_draft_link.go): the
+	// draft may have been deleted, or the lens retired, since the proposal was filed.
+	// Checked before the first write, so a refusal writes nothing. A lone concept carries
+	// no header, so its cluster (checked with its scheme) is kept as stored.
+	if isScheme {
+		link, ref, err := d.checkSchemeDraftLink(ctx, key, read, p)
+		if err != nil {
+			return true, rep, err
+		}
+		if ref != nil {
+			return true, rep, fmt.Errorf("%w: %s", ErrSchemeProposalInvalid, ref.msg)
+		}
+		if link != nil {
+			self.body.Fields = withField(self.body.Fields, schemeDraftLinkField, link)
+		}
+	}
+	for i := range nodes {
+		var m conceptProposalMark
+		if proposalMark(nodes[i].body.Fields, conceptProposalField, &m) && m.Cluster != "" {
+			nodes[i].body.Fields = withField(nodes[i].body.Fields, conceptDraftClusterField, m.Cluster)
+		}
 	}
 	if isScheme {
 		rep.Scheme = p.Name
