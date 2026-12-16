@@ -458,7 +458,7 @@ func (s *Server) snapshotRestoreOptions(ctx context.Context, includeHistory bool
 		opts.SurfacePages = &snapshot.SurfacePageBounds{
 			MinIdleTimeoutS: lifecycle.MinPageIdleTimeoutS, MaxIdleTimeoutS: cfg.Workspace.Expose.MaxIdleTimeoutS,
 			MaxDataBytes: cfg.Workspace.Surface.MaxDataBytes,
-			Feeds: fluid.FeedOptions{MaxFeeds: cfg.Workspace.Surface.MaxFeeds, MinIntervalS: cfg.Workspace.Surface.FeedMinIntervalS},
+			Feeds:        fluid.FeedOptions{MaxFeeds: cfg.Workspace.Surface.MaxFeeds, MinIntervalS: cfg.Workspace.Surface.FeedMinIntervalS},
 		}
 	}
 	// A restored parked surface's members are held to a share here (RFC IH

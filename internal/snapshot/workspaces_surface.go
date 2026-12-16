@@ -508,7 +508,7 @@ type SurfacePageBounds struct {
 	// model past it is dropped, as a write of it here is refused. 0 holds
 	// it to fluid.MaxMaxDataBytes only.
 	MaxDataBytes int
-	Feeds                            fluid.FeedOptions
+	Feeds        fluid.FeedOptions
 }
 
 // restoredDesign is the stored design raw resolved again on this host from
