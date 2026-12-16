@@ -93,3 +93,18 @@ func TestSurfaceAdopt_ClearsFeedsInTheAdoptWrite(t *testing.T) {
 		t.Fatalf("the adoption handed back feeds %v; want the parked definitions", a.Feeds)
 	}
 }
+
+// The guard on a parked surface's channels holds with the expose switch
+// off: no other run declares events or input and reads what members queued
+// for the surface's own agent.
+func TestSurfaceParked_ChannelGuardHoldsWithExposeOff(t *testing.T) {
+	p := newPersistFixture(t)
+	ctx := context.Background()
+	p.endRun(t, p.o)
+	p.m.SetExpose(ExposeLimits{})
+	o2 := p.run(t, "alice")
+	r2 := p.openBoard(t, o2)
+	if _, err := p.m.SetChannels(ctx, r2, surfaceDecl(t)); !errors.Is(err, ErrSurfaceChannelsParked) {
+		t.Fatalf("declaring a parked surface's channels with expose off = %v; want ErrSurfaceChannelsParked", err)
+	}
+}

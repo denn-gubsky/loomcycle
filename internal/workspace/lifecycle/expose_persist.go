@@ -887,7 +887,9 @@ func (m *Manager) sweepParked(ctx context.Context) {
 // guardParkedChannels refuses a declaration of r that names a surface
 // channel while r keeps a parked surface: only its adopter declares those
 // again, so no other run of the user reads what members posted for the
-// surface's own agent.
+// surface's own agent. It reads the parked pages as the drops keeping their
+// channels do (parkedSurfaceIDs), never through a switch: with expose off
+// the queued events are still there to read.
 func (m *Manager) guardParkedChannels(ctx context.Context, r store.WorkspaceRow, decl store.WorkspaceChannels) error {
 	if r.Lifetime != store.WorkspaceLifetimeDurable {
 		return nil
@@ -901,9 +903,9 @@ func (m *Manager) guardParkedChannels(ctx context.Context, r store.WorkspaceRow,
 	if !names {
 		return nil
 	}
-	if _, parked, err := m.ParkedSurfaceOf(ctx, r); err != nil {
+	if parked, err := m.parkedSurfaceIDs(ctx, r); err != nil {
 		return err
-	} else if parked {
+	} else if len(parked) > 0 {
 		return ErrSurfaceChannelsParked
 	}
 	return nil
