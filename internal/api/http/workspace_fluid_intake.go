@@ -352,18 +352,22 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 		return err == nil
 	}
 	away := e.Parked()
+	// who is the person as the latest admission saw them: a member's role
+	// is taken again at every recheck, so a demotion narrows what the
+	// stream sends at once.
+	who := e
 	viewer := func(ctx context.Context, stored string) fluid.Viewer {
 		t, _ := fluid.ParseTree([]byte(stored))
-		return fluidViewerOf(ctx, x, e, p, t)
+		return fluidViewerOf(ctx, x, who, p, t)
 	}
 	view := viewer(r.Context(), *e.FluidTree)
-	sent := ""
+	sentKey := ""
 	snapshot := func(stored string, closed bool) bool {
-		personal, ok := fluidPersonalText(stored, view)
+		personal, key, ok := fluidPersonalView(stored, view)
 		if !ok {
 			return false
 		}
-		sent = personal
+		sentKey = key
 		snap, err := snapshotOf(personal, closed, away)
 		if err != nil {
 			return false
@@ -444,10 +448,11 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 			if frame != nil && !frame.validFor(open, time.Now()) {
 				return
 			}
-			// The person's groups as of now: a revision they now see
+			// The person's role and groups as of now: a tree they now see
 			// otherwise is sent at once.
+			who.MemberRole = open.MemberRole
 			view = viewer(ctx, last)
-			if personal, ok := fluidPersonalText(last, view); ok && personal != sent {
+			if _, key, ok := fluidPersonalView(last, view); ok && key != sentKey {
 				if !snapshot(last, false) || rc.Flush() != nil {
 					return
 				}
@@ -472,6 +477,13 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 		// §6.13.3), whether or not the tree moved.
 		awayMoved := cur.Parked() != away
 		away = cur.Parked()
+		if treeMoved && !awayMoved {
+			// A change only of what is hidden from this person is not
+			// sent: their page would see a revision move with nothing in it.
+			if _, key, ok := fluidPersonalView(*cur.FluidTree, view); ok && key == sentKey {
+				last, treeMoved = *cur.FluidTree, false
+			}
+		}
 		if treeMoved || dataMoved || designMoved || awayMoved {
 			if treeMoved || awayMoved {
 				last = *cur.FluidTree
@@ -663,13 +675,20 @@ func (s *Server) fluidPost(x *exposureHandler, w http.ResponseWriter, r *http.Re
 		if sw == nil {
 			closeDlg := fluidDialogClosesStored(e, person, stored, m.Node)
 			re = s.fluidReactionOf(e, row, stored, body, closeDlg)
+			// A reaction the person's view does not hold (its then named
+			// what they cannot see) is applied, but the answer says nothing
+			// of it: that it applied would tell them there was one.
+			quiet := re != nil && !fluid.HasReaction(tree, m.Node, m.Name)
+			if re != nil {
+				re.quiet = quiet
+			}
 			if g := fluid.EventGuards(tree, m.Node, m.Name); g.Exclusive || g.Claim {
-				if a, refused := fluidGuardPrecheck(stored, m, g); refused {
+				if a, refused := fluidGuardPrecheck(stored, m, g, p.Subject); refused {
 					fluidPublishAnswer(w, a)
 					return
 				}
 				commit = &fluidCommit{trees: s.fluidTrees, rows: x.x, limits: s.fluidLimits, e: e, viewer: viewer, msg: m,
-					guards: g, by: p.Subject, now: time.Now, from: *e.FluidTree, react: re != nil, closeDlg: closeDlg}
+					guards: g, by: p.Subject, now: time.Now, from: *e.FluidTree, react: re != nil, closeDlg: closeDlg, quiet: quiet}
 				re = nil
 			}
 		}
@@ -722,6 +741,11 @@ func (s *Server) fluidPost(x *exposureHandler, w http.ResponseWriter, r *http.Re
 	}
 	if commit != nil && a.Status == http.StatusAccepted {
 		a.Body = commit.answer(a.Body)
+	} else if commit != nil {
+		// The claim was stored and its event not published: take it back,
+		// so nobody (the person included) is locked out by a gesture that
+		// never reached the agent.
+		commit.release(ctx)
 	}
 	if e.Parked() && channel == fluid.ChannelEvents && a.Status == http.StatusAccepted {
 		// The event is queued: with on_event start it may also start the
@@ -939,6 +963,9 @@ type fluidReaction struct {
 	// closeDialog is whether a dialog's dismiss closes it in the stored
 	// tree (D30), or only on the person's page (RFC IH D7).
 	closeDialog bool
+	// quiet is a reaction the person's view does not hold: the answer
+	// says nothing of it (fluidCommit.quiet).
+	quiet bool
 }
 
 // fluidReactionOf is the prepared reaction of the event in body, when its
@@ -1007,6 +1034,9 @@ func (re *fluidReaction) store(ctx context.Context) {
 // a page that showed it ahead of the stream knows to go back when it was
 // not.
 func (re *fluidReaction) answer(body []byte) []byte {
+	if re.quiet {
+		return body
+	}
 	var out map[string]any
 	if json.Unmarshal(body, &out) != nil || out == nil {
 		out = map[string]any{}

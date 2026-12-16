@@ -64,6 +64,9 @@ type exposureFixture struct {
 	// tileFetch, when set, fetches a map's tiles in place of the tile
 	// route (RFC HR P7).
 	tileFetch func(tenantID, workspaceID, route, path string) ([]byte, string, error)
+	// personGroups, when set, is a person's groups for a surface's
+	// visible_to in place of the directory's 30-second cache (RFC IH P2).
+	personGroups func(subject string) []string
 }
 
 // GetFileRow reads the fixture's files in place of the worker.
