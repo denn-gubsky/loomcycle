@@ -29,6 +29,11 @@ type SurfacePerson struct {
 	// for, and are held to Subject's own bounds: an agent spends its
 	// user's share, never more.
 	Agent string
+	// memberShare counts a runtime notice a member's page caused in the
+	// members' share of a channel's rate (and of the run's wakes), with no
+	// person of its own: no person gate, no origin. Without it such a
+	// notice spent the owner's reserve.
+	memberShare bool
 }
 
 func (p SurfacePerson) origin() string {
@@ -43,7 +48,7 @@ func (p SurfacePerson) origin() string {
 
 // isMember is whether p is a member of a shared surface, not its owner.
 func (p SurfacePerson) isMember() bool {
-	return p.Role != "" && p.Role != store.WorkspaceRoleOwner
+	return p.memberShare || (p.Role != "" && p.Role != store.WorkspaceRoleOwner)
 }
 
 // membersShare is how much of a bound a minute a shared surface's members

@@ -72,7 +72,10 @@ func (h *Handler) AdmitSurfaceError(person SurfacePerson, row store.WorkspaceRow
 // PublishAdmittedSurfaceError is PublishSurfaceError for a report
 // AdmitSurfaceError has admitted.
 func (h *Handler) PublishAdmittedSurfaceError(ctx context.Context, row store.WorkspaceRow, exposure, channel string, body []byte, rev int, message string, person SurfacePerson) Answer {
-	a := h.publishForSurface(ctx, row, channel, body, wsspec.PublisherRuntime, SurfacePerson{}, nil)
+	// The notice is the runtime's, but a member's page caused it: it counts
+	// in the members' share of the channel's rate, so members' reports
+	// never spend the owner's reserve (RFC IH §6.9).
+	a := h.publishForSurface(ctx, row, channel, body, wsspec.PublisherRuntime, SurfacePerson{memberShare: person.isMember()}, nil)
 	if a.Status != http.StatusAccepted {
 		return a
 	}

@@ -241,3 +241,24 @@ func TestPublishPersonAs_MembersShareCountedInTheRunsWindow(t *testing.T) {
 		t.Fatalf("the owner's wake at 72s, after the members': %d; want the owner's reserve", st)
 	}
 }
+
+// A render error notice a member's page caused is the runtime's, but it
+// counts in the members' share of the channel's rate: members' reports
+// cannot spend the owner's reserve on a small max_per_minute.
+func TestPublishSurfaceError_MemberNoticesLeaveTheOwnersReserve(t *testing.T) {
+	h, _, row := surfaceHarness(t, `{"rev":1,"root":{"id":"s","type":"screen"}}`)
+	ch := (*row.Channels)["input"]
+	ch.MaxPerMinute = 2
+	(*row.Channels)["input"] = ch
+	notice := []byte(`{"fluid":1,"kind":"error","rev":1,"message":"the page could not draw revision 1"}`)
+	ctx := context.Background()
+	if a := h.PublishSurfaceError(ctx, row, "ex1", "input", notice, 1, "boom", participant("bob")); a.Status != http.StatusAccepted {
+		t.Fatalf("bob's error: %d %s", a.Status, a.Body)
+	}
+	if a := h.PublishSurfaceError(ctx, row, "ex1", "input", notice, 2, "boom", participant("carol")); a.Status != http.StatusTooManyRequests {
+		t.Fatalf("carol's error past the members' share: %d %s; want 429", a.Status, a.Body)
+	}
+	if a := h.PublishSurfaceError(ctx, row, "ex1", "input", notice, 3, "boom", surfaceOwner); a.Status != http.StatusAccepted {
+		t.Fatalf("the owner's report after the members spent theirs: %d %s", a.Status, a.Body)
+	}
+}
