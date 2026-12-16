@@ -82,13 +82,13 @@ func (c *CredentialDef) Description() string {
 		"oauth_connect_status reports the state, oauth_disconnect revokes it; other config names it as $oauth:<name> and the " +
 		"runtime sends a fresh access token. OAuth credentials are managed outside a run. Outside a run, an operator may place " +
 		"a secret for a named user or agent of its tenant (create, delete and list with scope_id; allowed_urls required): " +
-		"it records placed_by, never overwrites a credential its owner wrote, and is refused inside a run."
+		"it records placed_by, never overwrites a credential its owner wrote, and is refused inside a run. lend_to (RFC IK) lends an agent-scope secret to the child agents it starts in a run with no person behind it; set_lend_to changes it without the value, with the authority that writes the credential (the agent for its own, the placer for a placed one, outside a run). See Context op=help topic=credentials."
 }
 
 const credentialDefInputSchema = `{
   "type": "object",
   "properties": {
-    "op":         {"type": "string", "enum": ["create","get","list","delete","generate","rotate","set_min_version","delete_version","export_key","import_key","oauth_connect_start","oauth_connect_status","oauth_disconnect"], "description": "The operation. generate, rotate, set_min_version, delete_version, export_key and import_key are for crypto keys (usage crypto), used by the Crypto tool. oauth_connect_start, oauth_connect_status and oauth_disconnect are for OAuth credentials (usage oauth), outside a run."},
+    "op":         {"type": "string", "enum": ["create","get","list","delete","set_lend_to","generate","rotate","set_min_version","delete_version","export_key","import_key","oauth_connect_start","oauth_connect_status","oauth_disconnect"], "description": "The operation. generate, rotate, set_min_version, delete_version, export_key and import_key are for crypto keys (usage crypto), used by the Crypto tool. oauth_connect_start, oauth_connect_status and oauth_disconnect are for OAuth credentials (usage oauth), outside a run."},
     "usage":      {"type": "string", "enum": ["secret","crypto","oauth"], "description": "create only: secret (default) stores a value other config sends as $cred:<name>; crypto stores a key for the Crypto tool, never sent anywhere. A crypto key needs key_type. oauth stores the config of a connection to an OAuth authorization server (with oauth), named as $oauth:<name> once connected."},
     "oauth":      {"type": "object", "description": "create with usage oauth: resource is the https URL of the protected resource (an MCP server) the access token is for; issuer the authorization server, needed only when the resource lists more than one; client.registration is dynamic (the default; the runtime registers itself); client.token_endpoint_auth is none (default), client_secret_basic or client_secret_post; scopes are the scopes to ask for. allowed_urls defaults to [resource]. Create-only: to change it, delete it and create it again.", "properties": {"resource": {"type": "string"}, "issuer": {"type": "string"}, "client": {"type": "object", "properties": {"registration": {"type": "string", "enum": ["dynamic"]}, "token_endpoint_auth": {"type": "string", "enum": ["none","client_secret_basic","client_secret_post"]}}, "additionalProperties": false}, "scopes": {"type": "array", "items": {"type": "string"}}}, "additionalProperties": false},
     "key_type":   {"type": "string", "enum": ["aes-256-gcm","xchacha20-poly1305","hmac-sha256","hmac-sha512","ed25519","ecdsa-p256","totp","x25519","rsa-oaep-2048","rsa-oaep-3072","rsa-oaep-4096","rsa-pss-2048","rsa-pss-3072","rsa-pss-4096"], "description": "create (usage crypto) and generate: what kind of key. Fixed for the key's life. An rsa-oaep key encrypts and an rsa-pss key signs, never both."},
@@ -99,14 +99,15 @@ const credentialDefInputSchema = `{
     "blob":       {"type": "string", "description": "import_key: what export_key returned on the deployment the key comes from."},
     "name":       {"type": "string", "description": "Credential name (charset ^[A-Za-z0-9_-]{1,128}$). Referenced elsewhere as $cred:<name>. Required for create/get/delete."},
     "scope":      {"type": "string", "enum": ["tenant","user","agent"], "description": "Which bucket (default tenant). user = the calling principal's own subject (per-user tokens); agent = the calling agent. scope_id is derived from your identity unless an operator names one (below)."},
-    "scope_id":   {"type": "string", "description": "An operator's placement, outside a run only: the user (scope user) or agent (scope agent) to create, delete or list a credential for, in the operator's own tenant. allowed_urls is then required; the row records placed_by, its user or agent resolves it as its own, and a name it wrote itself is never overwritten (conflict). Refused inside a run; a target you may not name reads as not found."},
+    "scope_id":   {"type": "string", "description": "An operator's placement, outside a run only: the user (scope user) or agent (scope agent) to create, delete or list a credential for (or set_lend_to on one placed for an agent), in the operator's own tenant. allowed_urls is then required; the row records placed_by, its user or agent resolves it as its own, and a name it wrote itself is never overwritten (conflict). Refused inside a run; a target you may not name reads as not found."},
     "tenant":     {"type": "string", "description": "With scope_id, ADMIN ONLY: the tenant the user or agent is in. Leave it out otherwise."},
     "value":      {"type": "string", "description": "create only: the plaintext secret to encrypt (inline backend). Masked from the persisted transcript; never returned."},
     "backend":    {"type": "string", "enum": ["inline","vault","aws_kms","gcp_kms"], "description": "create only: where it is held. inline (default) stores it here, encrypted. vault, aws_kms and gcp_kms are for a crypto key held in that external KMS (usage crypto, with external): only a reference is stored, every Crypto op is a call to the KMS, and the key is rotated and retired there. Such a key is added outside a run."},
     "external":   {"type": "object", "description": "create with backend vault, aws_kms or gcp_kms: the key in the KMS. vault: address (https URL; its host must be on the operator's host allowlist), mount (default transit), key (the Transit key name), namespace (optional), token. aws_kms: region, key_id (key id, ARN or alias/<name>), access_key_id, secret_access_key, session_token (optional). gcp_kms: key (projects/<p>/locations/<l>/keyRings/<r>/cryptoKeys/<k>, optionally /cryptoKeyVersions/<n>), service_account (a service-account key JSON). Each credential field (token, access_key_id, secret_access_key, session_token, service_account) is $cred:<name>, an ordinary credential in the same scope as the key.", "properties": {"address": {"type": "string"}, "mount": {"type": "string"}, "key": {"type": "string"}, "namespace": {"type": "string"}, "token": {"type": "string"}, "region": {"type": "string"}, "key_id": {"type": "string"}, "access_key_id": {"type": "string"}, "secret_access_key": {"type": "string"}, "session_token": {"type": "string"}, "service_account": {"type": "string"}}, "additionalProperties": false},
     "expires_at": {"type": "string", "description": "create only: optional RFC3339 time, in the future, when the value stops being sent. From then on it is refused wherever it is referenced, and nothing stands in for it (not the operator's provider key, not a host env var); get and list still show it, with expired: true. Rotate by creating it again with the same name (a create without expires_at clears it)."},
     "allowed_urls": {"type": "array", "items": {"type": "string"}, "description": "create only: the https URLs this value may be sent to, e.g. [\"https://github.com/acme/app\"]; an http URL only for a host the operator's LOOMCYCLE_HTTP_PRIVATE_HOST_ALLOWLIST names exactly (or an IP in a listed range). An entry covers that URL and everything under it, by whole path segments. Omit for no restriction; pass [] for a value that is never sent anywhere. Omitting it when the credential already exists keeps the list it has, so rotating a value does not lift its restriction; to lift one, delete the credential and create it again. A restricted credential is used only where the destination is known and covered: an MCP server's header, a hook's webhook header, a remote memory or document peer's key, a git source. It is never a provider key or a Bash environment variable, and nothing stands in for it there: the provider call fails, and the variable is left unset."},
-    "username":   {"type": "string", "description": "create only: optional user name sent with the value where the destination takes one: HTTP basic auth for a git source (default by host: oauth2 for GitLab, x-access-token otherwise). No ':' and no control characters. Omitting it when the credential already exists keeps the one it has; pass \"\" to remove it."}
+    "username":   {"type": "string", "description": "create only: optional user name sent with the value where the destination takes one: HTTP basic auth for a git source (default by host: oauth2 for GitLab, x-access-token otherwise). No ':' and no control characters. Omitting it when the credential already exists keeps the one it has; pass \"\" to remove it."},
+    "lend_to":    {"type": "array", "items": {"type": "string"}, "description": "create and set_lend_to, an agent-scope secret only: the child agents (names or /-globs, a leading - denies, matched as a spawn: list) this agent lends it to. In a run with no person behind it (a webhook's or a schedule's), a child this agent starts, that its spawn: list allows and that lend_to names, resolves the credential from this agent's scope after its own; the child records the names at its start, so a lend added later reaches only later children, and a removed one is refused at the child's next use, never taken from the tenant. allowed_urls still applies. Omitted on a rotation keeps the list; [] lends it to no one. A credential an operator placed for the agent takes it only from its placer, outside a run."}
   },
   "required": ["op"]
 }`
@@ -133,6 +134,9 @@ type credentialDefInput struct {
 	// A pointer, so an absent user name (keep the stored one) and an empty
 	// one (remove it) stay different.
 	Username *string `json:"username"`
+	// LendTo is the child agents an agent-scope credential is lent to (RFC
+	// IK). A pointer: absent keeps the stored list on a rotation, [] clears it.
+	LendTo *[]string `json:"lend_to"`
 
 	// Crypto keys (RFC EP).
 	Usage       string `json:"usage"`
@@ -180,6 +184,9 @@ func (c *CredentialDef) Execute(ctx context.Context, raw json.RawMessage) (tools
 	}
 	switch in.Op {
 	case "create":
+		if in.LendTo != nil && in.Usage != "" && in.Usage != "secret" {
+			return errValidation("create: lend_to applies only to a secret, not a crypto key or an OAuth credential", "Drop lend_to."), nil
+		}
 		if in.Usage == credential.UsageCrypto {
 			return c.execCreateKey(ctx, tenantID, scope, scopeID, in)
 		}
@@ -199,6 +206,8 @@ func (c *CredentialDef) Execute(ctx context.Context, raw json.RawMessage) (tools
 		return c.execList(ctx, tenantID, scope, scopeID, acl)
 	case "delete":
 		return c.execDelete(ctx, tenantID, scope, scopeID, in)
+	case "set_lend_to":
+		return c.execSetLendTo(ctx, credential.Identity{TenantID: tenantID, Scope: scope, ScopeID: scopeID, Name: in.Name}, in, "")
 	case "generate", "rotate", "set_min_version", "delete_version", "export_key", "import_key":
 		return c.execKeyOp(ctx, tenantID, scope, scopeID, in)
 	case "oauth_connect_start", "oauth_connect_status", "oauth_disconnect":
@@ -206,7 +215,7 @@ func (c *CredentialDef) Execute(ctx context.Context, raw json.RawMessage) (tools
 	case "":
 		return errResult("missing required field: op"), nil
 	default:
-		return errResult(fmt.Sprintf("unknown op %q (must be one of: create, get, list, delete, generate, rotate, set_min_version, delete_version, export_key, import_key, oauth_connect_start, oauth_connect_status, oauth_disconnect)", in.Op)), nil
+		return errResult(fmt.Sprintf("unknown op %q (must be one of: create, get, list, delete, set_lend_to, generate, rotate, set_min_version, delete_version, export_key, import_key, oauth_connect_start, oauth_connect_status, oauth_disconnect)", in.Op)), nil
 	}
 }
 
@@ -268,13 +277,17 @@ func (c *CredentialDef) execCreate(ctx context.Context, tenantID, scope, scopeID
 	if uerr != nil {
 		return errResult("create: " + uerr.Error()), nil
 	}
+	lendTo, lerr := credential.NormalizeLendTo(scope, in.LendTo)
+	if lerr != nil {
+		return errResult("create: " + lerr.Error()), nil
+	}
 	if in.Username != nil {
 		if err := credential.ValidUsername(*in.Username); err != nil {
 			return errResult("create: " + err.Error()), nil
 		}
 	}
 	id := credential.Identity{TenantID: tenantID, Scope: scope, ScopeID: scopeID, Name: in.Name}
-	row, err := c.Engine.PutInline(ctx, id, in.Value, expires, allowed, in.Username)
+	row, err := c.Engine.PutInlineLendTo(ctx, id, in.Value, expires, allowed, in.Username, lendTo)
 	if err != nil {
 		return errResult("create: " + err.Error()), nil
 	}
@@ -394,6 +407,11 @@ func credentialMeta(row credential.Meta, note string) map[string]any {
 	// owner wrote.
 	if row.PlacedBy != "" {
 		m["placed_by"] = row.PlacedBy
+	}
+	// The child agents it is lent to (RFC IK); absent when it is lent to no
+	// one. Names and patterns only, never a value.
+	if len(row.LendTo) > 0 {
+		m["lend_to"] = row.LendTo
 	}
 	// A crypto key (RFC EP): its type and versions, never its material.
 	if row.Usage == credential.UsageCrypto {
