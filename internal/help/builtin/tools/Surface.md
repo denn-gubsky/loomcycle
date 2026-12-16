@@ -397,12 +397,15 @@ Three tools let you draw it for several people:
   when the node (its props, its `on` and everything under it) has not
   changed since the revision the person's page drew. Use it where acting
   on an outdated label or value would be wrong ("approve this version").
+  The node may hold no `visible_to` below it (refused): a change to what
+  some cannot see would refuse their gesture, and so tell them of it.
 - **`claim: true`** on an `on` entry: the first person's gesture claims the
   node, and the runtime writes `claimed_by` (their id) and `claimed_at` on
-  it, which the page shows; anyone else's is refused until you change the
-  node or render again. Use it for "take this task" or "buzz in". You
-  cannot write `claimed_by` yourself: a render or a patch that carries it
-  has it dropped.
+  it, which the page shows to everyone who sees the node; anyone else's is
+  refused until you change the node or render again. Any `then` (anyone's)
+  that updates or replaces the claimed node releases the claim too. Use it
+  for "take this task" or "buzz in". You cannot write `claimed_by`
+  yourself: a render or a patch that carries it has it dropped.
 
 Every event carries `seen_rev`, the revision the person's page drew, beside
 `rev`, the revision the runtime checked it against: "acted on revision 6
