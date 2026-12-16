@@ -9186,10 +9186,16 @@ func workspaceSurfaceWarnings(name string, a AgentDef, ws WorkspaceConfig) []str
 	if w != nil && w.SurfacePersist && (!w.Surface || !w.Durable) {
 		return []string{fmt.Sprintf("agent %q: workspace.surface_persist is granted without workspace.surface and workspace.durable, so it has no surface to keep; grant both, or drop surface_persist", name)}
 	}
-	if w == nil || !w.Surface {
-		return nil
-	}
 	var out []string
+	if w != nil && w.SurfaceJoin && !ws.Surface.Sharing.Enabled {
+		out = append(out, fmt.Sprintf("agent %q: workspace.surface_join is granted but workspace.surface.sharing.enabled is off, so it can join no surface; set workspace.surface.sharing.enabled to let it act on surfaces shared with its user", name))
+	}
+	if w != nil && w.SurfaceJoin && !slices.Contains(a.Tools, "Surface") {
+		out = append(out, fmt.Sprintf("agent %q: workspace.surface_join is granted but Surface is not in tools, so it can join no surface; add Surface to its tools, or drop surface_join", name))
+	}
+	if w == nil || !w.Surface {
+		return out
+	}
 	if w.SurfaceShare && !ws.Surface.Sharing.Enabled {
 		out = append(out, fmt.Sprintf("agent %q: workspace.surface_share is granted but workspace.surface.sharing.enabled is off, so every share it makes is refused; set workspace.surface.sharing.enabled to let its surfaces have members", name))
 	}
@@ -9221,7 +9227,7 @@ func workspaceFromDiscovered(w *agents.AgentWorkspace) *AgentWorkspace {
 		return nil
 	}
 	return &AgentWorkspace{Ops: append([]string(nil), w.Ops...), Open: w.Open, Share: w.Share, Expose: w.Expose, Connect: w.Connect, Durable: w.Durable, Templates: w.Templates,
-		Roots: w.Roots, Link: w.Link, Surface: w.Surface, SurfaceShare: w.SurfaceShare, SurfacePersist: w.SurfacePersist, Egress: append([]string(nil), w.Egress...), Engine: w.Engine, Toolchains: append([]string(nil), w.Toolchains...),
+		Roots: w.Roots, Link: w.Link, Surface: w.Surface, SurfaceShare: w.SurfaceShare, SurfacePersist: w.SurfacePersist, SurfaceJoin: w.SurfaceJoin, Egress: append([]string(nil), w.Egress...), Engine: w.Engine, Toolchains: append([]string(nil), w.Toolchains...),
 		FeedTools: append([]string(nil), w.FeedTools...)}
 }
 

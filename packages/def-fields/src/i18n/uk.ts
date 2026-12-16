@@ -540,6 +540,9 @@ export const registry: Catalog = {
   "agentdef.workspace.surface_persist.label": "Збереження поверхонь",
   "agentdef.workspace.surface_persist.hint":
     "Дозволяє зберігати поверхню на довготривалому робочому просторі після завершення запуску, показуючи її такою, якою її намалювали востаннє, і приймати поверхню, залишену запуском того самого агента й користувача. Потребує також surface та durable, а ще ввімкненого workspace.surface.persist.",
+  "agentdef.workspace.surface_join.label": "Участь у поверхнях",
+  "agentdef.workspace.surface_join.hint":
+    "Дозволяє діяти на поверхні, яку відкрив інший запуск, як агент і ніколи як людина: на тій, учасником якої є його користувач, не вище ролі користувача, або на тій, куди його додав її агент. Не потребує власного робочого простору; потребує ввімкненого workspace.surface.sharing.",
   "agentdef.workspace.egress.label": "Маршрути вихідного трафіку",
   "agentdef.workspace.egress.hint":
     "Маршрути вихідного трафіку, через які відкритий ним робочий простір може виходити в мережу, наприклад pypi, pypi-files.",

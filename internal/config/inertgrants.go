@@ -124,6 +124,9 @@ func InertToolGrants(a AgentDef) []InertToolGrant {
 	// it opens surfaces only on workspaces the Workspace tool opened.
 	if has("Surface") {
 		switch {
+		case a.Workspace != nil && a.Workspace.SurfaceJoin && !a.Workspace.Surface:
+			// An agent member only (RFC IH §6.10): it acts on surfaces other
+			// runs opened, with no workspace of its own.
 		case a.Workspace == nil || !a.Workspace.Surface:
 			out = append(out, InertToolGrant{
 				Tool: "Surface", Gate: "workspace.surface",
