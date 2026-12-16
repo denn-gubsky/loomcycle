@@ -31,6 +31,9 @@ export interface GraphSnapshotInput {
   edge_budget?: number;
   /** Also return relations proposed for review (default false). */
   include_proposed?: boolean;
+  /** With "projection" in include (tenant scope): the projection block is
+   *  this lens's map of the DOCUMENTS (RFC HU P6) instead of the chunk map. */
+  lens?: string;
 }
 
 export interface SnapshotExternal {
@@ -94,7 +97,19 @@ export interface GraphSnapshot {
   };
   /** First page only; `document_ids` names a document on any page. */
   dirents?: { paths: string[]; kinds: string[]; document_idx: number[]; document_ids?: string[] };
-  projection?: { model: string; basis_version: number; xyz: number[]; missing: number[] };
+  projection?: {
+    model: string;
+    basis_version: number;
+    xyz: number[];
+    missing: number[];
+    method?: string;
+    /** Set when the snapshot asked for a lens map: each document's triple is
+     *  at its root chunk, every other chunk is missing. */
+    lens?: string;
+    lens_version?: number;
+    /** Why a lens map is empty (never fitted yet, the map off). */
+    note?: string;
+  };
 }
 
 /** One hit of the semantic (Document `search`) mode. */

@@ -28,6 +28,7 @@ package mcptest
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -74,6 +75,23 @@ type Server struct {
 	// seenAuth records the Authorization header of each JSON-RPC request
 	// with an id, keyed by method (the last one seen per method).
 	seenAuth map[string]string
+
+	// requestLog is every JSON-RPC request with an id, in order.
+	requestLog []RequestRecord
+	// boundSessions: see WithIdentityBoundSessions.
+	boundSessions bool
+	// openers maps a bound session's id to the Authorization that opened it.
+	openers map[string]string
+}
+
+// RequestRecord is one JSON-RPC request the server received, a refused one
+// included.
+type RequestRecord struct {
+	Method string
+	Header http.Header
+	// SessionOpener is the Authorization of the initialize that opened the
+	// request's session (WithIdentityBoundSessions only).
+	SessionOpener string
 }
 
 // CallRecord is one entry in the server's per-call log.
@@ -97,6 +115,26 @@ func WithToolName(name string) Option {
 // need exactly this Authorization header; any other gets a 401 and no answer.
 func WithRequiredAuthorization(header string) Option {
 	return func(s *Server) { s.requiredAuth = header }
+}
+
+// WithIdentityBoundSessions makes each initialize open its own session, bound
+// to the Authorization it came with, as a server that authenticates the
+// session does. A request on another identity's session gets a 403.
+func WithIdentityBoundSessions() Option {
+	return func(s *Server) { s.boundSessions, s.openers = true, map[string]string{} }
+}
+
+// Requests returns the requests of method received so far, oldest first.
+func (s *Server) Requests(method string) []RequestRecord {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []RequestRecord
+	for _, r := range s.requestLog {
+		if r.Method == method {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // AuthorizationSeen returns the Authorization header the last request of
@@ -162,6 +200,9 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 			s.seenAuth = make(map[string]string)
 		}
 		s.seenAuth[probe.Method] = r.Header.Get("Authorization")
+		s.requestLog = append(s.requestLog, RequestRecord{
+			Method: probe.Method, Header: r.Header.Clone(), SessionOpener: s.openers[r.Header.Get("Mcp-Session-Id")],
+		})
 		s.mu.Unlock()
 	}
 	if s.requiredAuth != "" && r.Header.Get("Authorization") != s.requiredAuth {
@@ -169,7 +210,22 @@ func (s *Server) handle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if probe.Method == "initialize" {
+	switch {
+	case s.boundSessions && probe.Method == "initialize":
+		s.mu.Lock()
+		sid := fmt.Sprintf("s_%d", len(s.openers)+1)
+		s.openers[sid] = r.Header.Get("Authorization")
+		s.mu.Unlock()
+		w.Header().Set("Mcp-Session-Id", sid)
+	case s.boundSessions:
+		s.mu.Lock()
+		opener, ok := s.openers[r.Header.Get("Mcp-Session-Id")]
+		s.mu.Unlock()
+		if !ok || opener != r.Header.Get("Authorization") {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+	case probe.Method == "initialize":
 		// Set a per-server session id so the client's session-id
 		// tracking exercise gets a non-empty value.
 		w.Header().Set("Mcp-Session-Id", "s_mcptest")

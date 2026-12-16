@@ -4256,6 +4256,20 @@ mcp_servers:
 
 Config load refuses a `pass_env` name that is one of loomcycle's own secrets (`LOOMCYCLE_SECRET_KEY`, `LOOMCYCLE_AUTH_TOKEN`, the DSNs, a principal's `token_env`, any `LOOMCYCLE_` name ending in a secret suffix such as `_TOKEN` or `_KEY`), an OTLP collector-header variable, a provider or tool key (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `BRAVE_API_KEY`, …), or a variable the config itself names as a credential source (any `*_env` setting, such as a provider's `api_key_env`, and the AWS secrets while a provider signs with them). It refuses `pass_env` on an http server too. An `MCPServerDef` created at run time has no `pass_env`: it starts from `PATH` and its `env:`. Up to v1.177 a stdio server inherited the core's whole environment except `OTEL_*`; a server that relied on an inherited variable now needs it named in `pass_env`.
 
+**Whose credential lists an http server's tools.** `discovery` on an `mcp_servers.<name>` entry is `tenant` (the default: a stored credential resolves for the tenant, never for a user or an agent; a per-run `${run.*}` one is that of the run that starts the discovery) or `anonymous` (no header that names a credential is sent). Set `anonymous` for a server that lists its tools without sign-in. Tool calls always use the run's own credentials. Any other value refuses the load.
+
+```yaml
+mcp_servers:
+  tracker:
+    transport: http
+    url: https://tracker.example.com/mcp
+    headers:
+      Authorization: "Bearer $cred:tracker_token"   # each user stores their own
+    discovery: anonymous
+```
+
+An `MCPServerDef` takes the same key in its overlay. What a run is told when a server's tools cannot be listed: [`MCP_INTEGRATION.md` 2.4.1](MCP_INTEGRATION.md#241-whose-credential-lists-a-servers-tools).
+
 ### Triggers and background work
 
 | Variable | Default | Effect |
@@ -5198,6 +5212,14 @@ workspace:
       enabled: true        # default false: op=snapshot is refused snapshot_off
       max_height_px: 4000  # full_height's whole page, in CSS pixels; default 4000; 0 for the default, or 200 to 16000
       max_per_minute: 12   # one run's snapshots a minute; default 12; 0 for the default, or 1 to 600
+    sharing:               # several people in one surface (RFC IH)
+      enabled: true        # default false: no surface has members, op=share is refused sharing_off
+      max_members: 32      # member entries a surface holds; default 32; 0 for the default, or 1 to 1000
+      max_member_ttl_s: 604800 # an entry's expires_at at most this far ahead; default 604800 (7 days); at most 7776000
+      max_events_per_member_per_minute: 30 # each person's posts to a shared surface; default 30; at most 6000
+      max_wakes_per_member_per_minute: 6   # each person's waking events; default 6; at most 6000
+      max_connections_per_member: 4 # requests one member's pages hold open at once (a stream is one), per replica; default 4; at most 1024
+      allow_with_feeds: false # may a surface with feeds be shared (its feeds run with the owner's credentials); default false
 ```
 
 - **What else it needs.** A surface is an exposed page with declared channels, so `workspace.expose.enabled` and `workspace.link.enabled` must be on too (else `Surface op=open` is refused `expose_off` or `link_off`), and a workspace worker that reports the label `link`. For the person's events to arrive as turns and to wake a parked interactive run, `channel_listen.enabled` (§9q); without it the agent reads them with `Channel op=await` or `subscribe`.
@@ -5212,6 +5234,7 @@ workspace:
 - **The agent's `workspace.feed_tools`.** A list of at most 64 MCP tool names, each exactly `mcp__<server>__<tool>` (no `*` or `?`), that the agent's surfaces may poll as MCP feeds. It grants nothing alone: each tool must also be in the agent's `tools`. Authority, not content (not part of `content_sha256`), not per-run overridable; a sub-agent keeps only the tools both it and its parent list, and an `AgentDef` author may list only feed tools it holds.
 - **Channels and limits.** A surface declares three channels on its workspace (`events`, `input`, `state`), counted toward `workspace.link.max_channels`, and its page is one of `workspace.expose.max_per_workspace`. Its page closes idle as any page does (`workspace.expose.idle_timeout_s` and `max_idle_timeout_s`, and leases by `max_lease_s`). The person's events are bounded by each channel's `max_per_minute` and `channel_listen.max_wakes_per_minute`.
 
+- **Sharing (RFC IH).** With `sharing.enabled`, a surface's owner may add members: users and groups of the surface's own tenant, each a viewer or a participant, who open the page with their own credentials. The owning agent shares with `Surface op=share` when its definition grants `workspace: {surface_share: true}` (beside `surface: true`; authority, not content, not per-run overridable; a sub-agent holds it only when both it and its parent do, and an `AgentDef` author may grant it only when it holds it); the owner person shares over `PUT /v1/workspaces/exposure-members/{id}`; a tenant operator lists and removes. Every wake a member causes is a turn of the owner's run, charged to the owner's budget. `max_members` defaults to the same 32 as `workspace.expose.max_connections`, which every open member page counts against: raise both together. One member holds at most `max_connections_per_member` of those connections (default 4), and the members together leave the owner one member's worth (at most half of `max_connections`, at least one, so at `max_connections: 1` the one connection is the owner's); a member's requests are also held to a quarter of `workspace.expose.requests_per_second`, and the members together leave the owner a quarter of the workspace's burst, at least one request. On the link, the members together take at most three quarters (rounded down, at least one) of a channel's `max_per_minute` and of `channel_listen.max_wakes_per_minute`, each counted in that bound's own window: owner and members together never pass either. An open member stream ends within 5 seconds of a revoke. A surface with feeds is shared only when the share passes `with_feeds` and `allow_with_feeds` is on. The access-control type `surface` (`view`, `act`, selector the opening agent's name) narrows who may be a member: the member baseline allows it, the isolated baseline does not. See [FLUIDUI.md](FLUIDUI.md#several-people-in-one-surface-rfc-ih-p1).
 - **Tenant fonts (RFC HM Amendment 5).** A tenant operator uploads the tenant's own WOFF2 fonts with `FontDef` (`POST /v1/_fontdef`, the gRPC `FontDef` RPC, the MCP tool `fontdef`, the Web UI's Design systems page). There is nothing to configure and no agent grant: no agent writes a font. The bounds are fixed: 1 MiB a face, 8 faces a font, 32 MiB of font files a tenant. Any agent of the tenant names a stored font in a design as `font:<name>`; the surface serves its faces on its own path under `workspace.surface.enabled`, with nothing more to set. See [FLUIDUI.md](FLUIDUI.md#a-tenants-own-fonts).
 
 Policy and tuning, so yaml only; unknown keys are refused. With `enabled` off every `Surface` call is refused `surface_off`. The FluidUI guide ([FLUIDUI.md](FLUIDUI.md)) is the full reference.

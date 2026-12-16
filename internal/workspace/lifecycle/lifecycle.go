@@ -36,6 +36,7 @@ type Store interface {
 	store.WorkspaceStore
 	store.WorkspaceTemplateStore
 	store.WorkspaceExposureStore
+	store.WorkspaceExposureMemberStore
 	GetRun(ctx context.Context, runID string) (store.Run, error)
 	// GetRunByAgentID resolves the run a share names (RFC GW P8).
 	GetRunByAgentID(ctx context.Context, agentID string) (store.Run, error)
@@ -114,6 +115,9 @@ type Manager struct {
 	expose ExposeLimits
 	// durable is workspace.durable (SetDurable): off until set.
 	durable DurableLimits
+	// sharing is workspace.surface.sharing and the directory its members
+	// are read in (SetSurfaceSharing, RFC IH): off until set.
+	sharing surfaceSharing
 	// surfaceClosed tells a run one of its pages went (SetSurfaceNotifier);
 	// nil tells no one.
 	surfaceClosed SurfaceNotifier

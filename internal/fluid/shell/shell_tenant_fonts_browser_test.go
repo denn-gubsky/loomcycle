@@ -198,6 +198,7 @@ const tenantFontCheckJS = `"use strict";
   window.__emit("snapshot", { fluid: 1, rev: 1, tree, closed: false });
   window.__emit("data", { rev: 0, values: {} });
   window.__emit("design", F.pinned);
+  await window.__settled("s");
   await settle();
   check(families("loaded").has("fl-t-brand-v2"), "the pinned face did not load: " + Array.from(families()));
   const body = getComputedStyle(document.querySelector("[data-id=t]") || document.body).fontFamily;

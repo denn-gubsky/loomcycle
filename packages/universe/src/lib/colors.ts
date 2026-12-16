@@ -83,7 +83,7 @@ export function kindHex(kind: string): string {
   return `#${to(r)}${to(g)}${to(b)}`;
 }
 
-function hslToRgb(h: number, s: number, l: number): RGB {
+export function hslToRgb(h: number, s: number, l: number): RGB {
   const f = (n: number) => {
     const k = (n + h * 12) % 12;
     const a = s * Math.min(l, 1 - l);

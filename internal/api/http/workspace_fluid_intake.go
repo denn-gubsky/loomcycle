@@ -62,6 +62,10 @@ const (
 const (
 	// fluidStreamPoll is how often an open stream reads the stored tree.
 	fluidStreamPoll = 500 * time.Millisecond
+	// memberStreamRecheck bounds how often a shared surface's member's open
+	// stream asks again whether they are still a member (RFC IH): an
+	// unshare ends it within this, whatever the owner's streams' recheck.
+	memberStreamRecheck = 5 * time.Second
 	// fluidStreamKeepAlive is how long a quiet stream waits before a
 	// comment keeps it open.
 	fluidStreamKeepAlive = 15 * time.Second
@@ -106,7 +110,7 @@ func (s *Server) fluidSurface(x *exposureHandler, w http.ResponseWriter, r *http
 	}
 	switch {
 	case rest == fluidEventPath || rest == fluidStatePath || rest == fluidComponentEventPath || rest == fluidErrorPath:
-		s.fluidPost(w, r, e, row, p, rest)
+		s.fluidPost(x, w, r, e, row, p, rest)
 	case r.Method != http.MethodGet && r.Method != http.MethodHead:
 		w.Header().Set("Allow", "GET, HEAD")
 		fluidAnswer(w, http.StatusMethodNotAllowed, map[string]any{"error": "method_not_allowed"})
@@ -115,7 +119,7 @@ func (s *Server) fluidSurface(x *exposureHandler, w http.ResponseWriter, r *http
 	case rest == fluidStreamPath:
 		fluidStream(x, w, r, e, p, frame)
 	case strings.HasPrefix(rest, fluidFilesPath):
-		fluidPicture(x, w, r, row, strings.TrimPrefix(rest, fluidFilesPath))
+		fluidPicture(x, w, r, e, row, strings.TrimPrefix(rest, fluidFilesPath))
 	case strings.HasPrefix(rest, fluidComponentPath):
 		fluidComponentScript(x, w, r, e, row, strings.TrimPrefix(rest, fluidComponentPath))
 	case rest == fluidMapPath:
@@ -366,7 +370,13 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 		defer t.Stop()
 		credentialEnd = t.C
 	}
-	recheck := time.NewTicker(x.recheckEvery())
+	every := x.recheckEvery()
+	if e.IsMember() && every > memberStreamRecheck {
+		// The poll no longer reads the member list, so this is how soon an
+		// unshare reaches an open member stream: a bound of its own.
+		every = memberStreamRecheck
+	}
+	recheck := time.NewTicker(every)
 	defer recheck.Stop()
 	poll, quiet := time.NewTicker(fluidStreamPoll), time.Now()
 	defer poll.Stop()
@@ -377,10 +387,15 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 		case <-credentialEnd:
 			return
 		case <-recheck.C:
-			if cur, err := x.reauth(r); err != nil || cur.TenantID != p.TenantID || cur.Subject != p.Subject {
+			cur, err := x.reauth(r)
+			if err != nil || cur.TenantID != p.TenantID || cur.Subject != p.Subject {
 				return
 			}
-			open, _, err := x.x.OpenExposure(ctx, p.TenantID, p.Subject, e.ID)
+			// Opened again under the credential just resolved, not the one
+			// the stream opened with: a member's admission asks the
+			// request's own credential's rules (CallerCeiling), so a deny
+			// added since ends the stream (as reopenDocumentFeed does).
+			open, _, err := x.x.OpenExposureAs(auth.WithPrincipal(ctx, cur), p.TenantID, p.Subject, e.ID)
 			if err != nil {
 				send(last, true)
 				return
@@ -391,7 +406,10 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 			continue
 		case <-poll.C:
 		}
-		cur, err := x.x.ExposureState(ctx, p.TenantID, p.Subject, e.ID)
+		// The poll reads the page's row only, as its owner: a member's
+		// membership is checked on the recheck tick above (OpenExposureAs),
+		// not twice a second through the member list (RFC IH §6.3).
+		cur, err := x.x.ExposureState(ctx, p.TenantID, e.UserID, e.ID)
 		if err != nil {
 			continue
 		}
@@ -440,9 +458,11 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 // through the workspace's worker (which confines the path to the
 // workspace). It is served as the picture it is, never as a document that
 // could run a script.
-func fluidPicture(x *exposureHandler, w http.ResponseWriter, r *http.Request, row store.WorkspaceRow, escaped string) {
+func fluidPicture(x *exposureHandler, w http.ResponseWriter, r *http.Request, e store.WorkspaceExposure, row store.WorkspaceRow, escaped string) {
 	rel, err := url.PathUnescape(escaped)
-	if err != nil || !fluid.PicturePath(rel) {
+	// A member loads only a picture the tree names (RFC IH D15): the
+	// workspace is the owner's, not a member's to browse.
+	if err != nil || !fluid.PicturePath(rel) || !fluidMemberMayShow(e, rel) {
 		http.Error(w, "no such picture", http.StatusNotFound)
 		return
 	}
@@ -469,7 +489,7 @@ func fluidPicture(x *exposureHandler, w http.ResponseWriter, r *http.Request, ro
 
 // fluidPost takes the person's event or bound input from the surface's
 // page, checks it against the tree, and publishes it as theirs.
-func (s *Server) fluidPost(w http.ResponseWriter, r *http.Request, e store.WorkspaceExposure, row store.WorkspaceRow, p auth.Principal, rest string) {
+func (s *Server) fluidPost(x *exposureHandler, w http.ResponseWriter, r *http.Request, e store.WorkspaceExposure, row store.WorkspaceRow, p auth.Principal, rest string) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
 		fluidAnswer(w, http.StatusMethodNotAllowed, map[string]any{"error": "method_not_allowed"})
@@ -490,14 +510,25 @@ func (s *Server) fluidPost(w http.ResponseWriter, r *http.Request, e store.Works
 		fluidAnswer(w, http.StatusRequestEntityTooLarge, map[string]any{"error": "too_large"})
 		return
 	}
+	// RFC IH §6.3: the one gate a viewer's post is refused at, before
+	// anything below reads the tree, publishes or writes.
+	if !fluidPostGate(w, e, rest, raw) {
+		return
+	}
 	tree, err := fluid.ParseTree([]byte(*e.FluidTree))
 	if err != nil {
 		slog.WarnContext(r.Context(), "fluid surface: the stored tree is unreadable", "exposure_id", e.ID, "err", err)
 		fluidAnswer(w, http.StatusServiceUnavailable, map[string]any{"error": "unavailable"})
 		return
 	}
+	person, err := fluidPersonOf(r.Context(), x.x, e, p)
+	if err != nil {
+		slog.WarnContext(r.Context(), "fluid surface: cannot read whether the surface is shared", "exposure_id", e.ID, "err", err)
+		fluidAnswer(w, http.StatusServiceUnavailable, map[string]any{"error": "unavailable"})
+		return
+	}
 	if rest == fluidErrorPath {
-		s.fluidErrorPost(w, r, e, row, tree, raw)
+		s.fluidErrorPost(w, r, e, row, tree, raw, person)
 		return
 	}
 	var channel string
@@ -507,8 +538,17 @@ func (s *Server) fluidPost(w http.ResponseWriter, r *http.Request, e store.Works
 		channel, body, err = fluidEventMessage(tree, e.FluidData, raw)
 	case fluidComponentEventPath:
 		channel, body, err = fluidComponentMessage(tree, raw)
-	default:
+	case fluidStatePath:
+		if e.IsMember() {
+			// A member's state is their own (RFC IH §6.5): merged into
+			// and kept on their own channel, never the owner's.
+			channel, body, err = fluidStateMessage(tree, raw, s.fluidMemberStoredState(r.Context(), row, e.ID, p.Subject))
+			break
+		}
 		channel, body, err = fluidStateMessage(tree, raw, s.fluidStoredState(r.Context(), row, p.Subject))
+	default:
+		fluidAnswer(w, http.StatusNotFound, map[string]any{"error": "not_found"})
+		return
 	}
 	switch {
 	case fluid.IsStale(err):
@@ -525,7 +565,11 @@ func (s *Server) fluidPost(w http.ResponseWriter, r *http.Request, e store.Works
 	if rest == fluidComponentEventPath {
 		// A component's event: published as the component's, never the
 		// person's, and it prepares no reaction (RFC HM Amendment 3).
-		fluidPublishAnswer(w, h.PublishComponent(ctx, row, channel, body, p.Subject))
+		fluidPublishAnswer(w, h.PublishComponentAs(ctx, row, channel, body, person))
+		return
+	}
+	if rest == fluidStatePath && e.IsMember() {
+		fluidPublishAnswer(w, h.PublishMemberState(ctx, row, e.ID, body, person))
 		return
 	}
 	var re *fluidReaction
@@ -540,6 +584,13 @@ func (s *Server) fluidPost(w http.ResponseWriter, r *http.Request, e store.Works
 		}
 	}
 	var beforeWrite func(context.Context)
+	if sw != nil && e.IsMember() {
+		// A member's theme pick never changes the design everyone sees
+		// (RFC IH D6). P1 stores none of it: the event is published as
+		// theirs and the answer says skipped, so their page goes back to
+		// the stored design; their own pick is P2's.
+		sw.designs = nil
+	}
 	if sw != nil {
 		// As a reaction's: the theme and the event's write go together.
 		var cancel context.CancelFunc
@@ -557,7 +608,7 @@ func (s *Server) fluidPost(w http.ResponseWriter, r *http.Request, e store.Works
 		defer cancel()
 		beforeWrite = re.apply
 	}
-	a := h.PublishPersonAfter(ctx, row, channel, body, p.Subject, beforeWrite)
+	a := h.PublishPersonAs(ctx, row, channel, body, person, beforeWrite)
 	if re != nil {
 		if re.applied && a.Status != http.StatusAccepted {
 			// The tree moved and the event was not written (the store
@@ -579,7 +630,7 @@ func (s *Server) fluidPost(w http.ResponseWriter, r *http.Request, e store.Works
 // The notice's text is the runtime's; the page's is kept on the record. One per
 // revision of each surface, and SurfaceErrorsPerMinute a minute, held by
 // the core whatever the page does. Nothing wakes for it.
-func (s *Server) fluidErrorPost(w http.ResponseWriter, r *http.Request, e store.WorkspaceExposure, row store.WorkspaceRow, tree fluid.Tree, raw []byte) {
+func (s *Server) fluidErrorPost(w http.ResponseWriter, r *http.Request, e store.WorkspaceExposure, row store.WorkspaceRow, tree fluid.Tree, raw []byte, person workspacelink.SurfacePerson) {
 	var in struct {
 		Rev     *int   `json:"rev"`
 		Message string `json:"message"`
@@ -597,8 +648,9 @@ func (s *Server) fluidErrorPost(w http.ResponseWriter, r *http.Request, e store.
 		return
 	}
 	ctx := r.Context()
-	if last, ok := s.fluidLastError(ctx, row, e.ID); ok && last.Rev == *in.Rev {
-		// This revision's error is already reported: once is enough.
+	if last, ok := s.fluidLastError(ctx, row, e.ID, person); ok && last.Rev >= *in.Rev {
+		// This revision's error is already reported, or a later one is:
+		// once is enough, and an older revision is not cycled again.
 		fluidAnswer(w, http.StatusOK, map[string]any{"reported": "already"})
 		return
 	}
@@ -612,17 +664,19 @@ func (s *Server) fluidErrorPost(w http.ResponseWriter, r *http.Request, e store.
 		fluidAnswer(w, http.StatusInternalServerError, map[string]any{"error": "internal"})
 		return
 	}
-	fluidPublishAnswer(w, s.fluidLink.PublishSurfaceError(ctx, row, e.ID, fluid.ChannelInput, notice, *in.Rev, in.Message))
+	fluidPublishAnswer(w, s.fluidLink.PublishSurfaceError(ctx, row, e.ID, fluid.ChannelInput, notice, *in.Rev, in.Message, person))
 }
 
 // fluidLastError is the surface's last recorded render error, when one is
 // recorded for exposure and can be read.
-func (s *Server) fluidLastError(ctx context.Context, row store.WorkspaceRow, exposure string) (workspacelink.SurfaceError, bool) {
+func (s *Server) fluidLastError(ctx context.Context, row store.WorkspaceRow, exposure string, person workspacelink.SurfacePerson) (workspacelink.SurfaceError, bool) {
 	p, ok := s.fluidLink.Store.(statePeeker)
 	if !ok {
 		return workspacelink.SurfaceError{}, false
 	}
-	msgs, err := p.ChannelPeek(ctx, row.TenantID, wsspec.StoredName(row.ID, wsspec.SurfaceErrorChannel), store.MemoryScopeTenant, "", "", 1)
+	// A member's reports are their own (RFC IH): one member's never stands
+	// for the owner's, nor the owner's for a member's.
+	msgs, err := p.ChannelPeek(ctx, row.TenantID, wsspec.StoredName(row.ID, workspacelink.SurfaceErrorRecordChannel(exposure, person)), store.MemoryScopeTenant, "", "", 1)
 	if err != nil {
 		return workspacelink.SurfaceError{}, false
 	}
@@ -894,10 +948,7 @@ func (s *Server) fluidStoredState(ctx context.Context, row store.WorkspaceRow, s
 // tree. Two posts at once may both read the same prev; the later write
 // wins, which loses at most the other's half until its next post.
 func fluidStateMessage(tree fluid.Tree, raw, prev []byte) (string, []byte, error) {
-	var in struct {
-		Local map[string]json.RawMessage `json:"local,omitempty"`
-		Host  *fluid.Host                `json:"host,omitempty"`
-	}
+	var in fluidStatePost
 	if err := decodeFluidStrict(raw, &in); err != nil {
 		return "", nil, err
 	}

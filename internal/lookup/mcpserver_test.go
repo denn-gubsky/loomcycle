@@ -150,6 +150,7 @@ func TestMCPServer_DriftDetection(t *testing.T) {
 		"operator_authored": true, // server-stamped authority, not content
 
 		"binary_results_min_bytes": true, // capture's per-server minimum
+		"discovery":                true, // whose credential lists the tools
 	}
 	have := jsonTagsOf(reflect.TypeOf(lookup.SubstrateMCPServer{}))
 	for tag := range want {

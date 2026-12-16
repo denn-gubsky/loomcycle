@@ -6735,7 +6735,7 @@ func (s *Store) channelRead(ctx context.Context, key store.ChannelCursorKey, fro
 	)
 	if fromOldest {
 		rows, done, err = s.queryChannelStreamsLocked(ctx, []string{own, shared}, channel, scope, scopeID,
-			`SELECT id, payload::text, published_at, expires_at, visible_at, published_by_user_id, tenant_id
+			`SELECT id, payload::text, published_at, expires_at, visible_at, published_by_user_id, tenant_id, COALESCE(origin, '')
 			 FROM channel_messages
 			 WHERE tenant_id IN ($5, $6) AND channel = $1 AND scope = $2 AND scope_id = $3
 			   AND visible_at <= NOW()
@@ -6751,7 +6751,7 @@ func (s *Store) channelRead(ctx context.Context, key store.ChannelCursorKey, fro
 			after = `(tenant_id = $7 OR ` + after + `)`
 		}
 		rows, done, err = s.queryChannelStreamsLocked(ctx, []string{own, shared}, channel, scope, scopeID,
-			`SELECT id, payload::text, published_at, expires_at, visible_at, published_by_user_id, tenant_id
+			`SELECT id, payload::text, published_at, expires_at, visible_at, published_by_user_id, tenant_id, COALESCE(origin, '')
 			 FROM channel_messages
 			 WHERE tenant_id IN ($7, $8) AND channel = $1 AND scope = $2 AND scope_id = $3
 			   AND visible_at <= NOW()
@@ -6780,14 +6780,16 @@ func (s *Store) channelRead(ctx context.Context, key store.ChannelCursorKey, fro
 			visibleAt         time.Time
 			publishedByUserID *string
 			msgTenant         string
+			msgOrigin         string
 		)
-		if err := rows.Scan(&id, &payloadText, &publishedAt, &expiresAt, &visibleAt, &publishedByUserID, &msgTenant); err != nil {
+		if err := rows.Scan(&id, &payloadText, &publishedAt, &expiresAt, &visibleAt, &publishedByUserID, &msgTenant, &msgOrigin); err != nil {
 			return nil, "", fmt.Errorf("channel read scan: %w", err)
 		}
 		msg := store.ChannelMessage{
 			ID:          id,
 			Channel:     channel,
 			TenantID:    msgTenant,
+			Origin:      msgOrigin,
 			Scope:       scope,
 			ScopeID:     scopeID,
 			Payload:     json.RawMessage(payloadText),

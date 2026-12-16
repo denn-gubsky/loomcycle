@@ -61,6 +61,7 @@ func (b *boot) buildMCP() {
 		},
 	)
 	mcpPool.SetResultPolicy(mcpResultPolicy(cfg, mcpDynView))
+	mcpPool.SetShares(mcpShares(cfg, mcpDynView))
 	b.addCleanup(mcpPool.Close)
 
 	// v0.9.x MCPServerDef tool — operator-admin-only. NOT appended to
@@ -121,7 +122,7 @@ func (b *boot) buildMCP() {
 			skippedStaticMCP[name] = true
 		}
 	} else {
-		mcpInitCtx, mcpInitCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		mcpInitCtx, mcpInitCancel := context.WithTimeout(tools.WithMCPDiscovery(context.Background()), 30*time.Second)
 		for name, srv := range cfg.MCPServers {
 			_, descs, err := mcpPool.GetWithRetry(mcpInitCtx, name, slog.Default())
 			if err != nil {

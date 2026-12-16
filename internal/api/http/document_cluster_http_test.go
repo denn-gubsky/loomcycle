@@ -91,3 +91,16 @@ func TestDocumentClusterHTTP_UnknownLensIsRefusedAsTheToolRefusesIt(t *testing.T
 		t.Fatalf("cluster with an unknown lens: %d %s; want 422 naming lens_unavailable", rec.Code, rec.Body.String())
 	}
 }
+
+// RFC HU P6: op=cluster_edit reaches the route as every Document op does, its
+// refusals as the tool's own: a draft that does not exist is named so.
+func TestDocumentClusterHTTP_ClusterEditOfAMissingDraftIsRefusedAsTheToolRefusesIt(t *testing.T) {
+	f := newBrowseFixture(t)
+	installClusterOntology(t, f, clusterLensOntologyMD)
+	operator := auth.Principal{TenantID: "tnt", Subject: "ops", Scopes: []string{auth.ScopeTenant}}
+	rec := f.call(t, operator, "POST", "/v1/_document",
+		`{"op":"cluster_edit","scope":"tenant","draft":"/taxonomies/.drafts/none","action":"rename","id":"c1","name":"x"}`)
+	if rec.Code == 200 || !strings.Contains(rec.Body.String(), "cluster_edit: no draft") {
+		t.Fatalf("cluster_edit of a missing draft: %d %s; want the tool's refusal", rec.Code, rec.Body.String())
+	}
+}

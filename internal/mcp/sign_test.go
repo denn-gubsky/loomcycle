@@ -19,6 +19,25 @@ func TestSign_PrefixedHex(t *testing.T) {
 	}
 }
 
+// The discovery setting is content: it changes what the server is sent. Its
+// default, spelled out or left out, hashes as a definition from before the
+// field did (the pinned value was computed without it).
+func TestSign_DiscoveryMovesTheHashOnlyWhenItIsNotTheDefault(t *testing.T) {
+	c := MCPServerContent{Name: "x", Transport: "http", URL: "https://a.example/mcp", Description: "d", Headers: map[string]string{"Authorization": "Bearer $cred:a"}}
+	const before = "sha256:90b0eea73e8145aa0eb1da55d59f8004e858591a92194573db14bc7ce853a0fb"
+	if got := Sign(c); got != before {
+		t.Errorf("unset: %s, want the hash from before the field, %s", got, before)
+	}
+	c.Discovery = "tenant"
+	if got := Sign(c); got != before {
+		t.Errorf("tenant: %s, want %s", got, before)
+	}
+	c.Discovery = "anonymous"
+	if Sign(c) == before {
+		t.Error("anonymous did not move the hash")
+	}
+}
+
 func TestSign_Deterministic(t *testing.T) {
 	c := MCPServerContent{
 		Name:      "n8n-mailgun",

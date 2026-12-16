@@ -736,11 +736,14 @@ export interface HookDecisionInfo {
  *  why this failure was hard to act on. */
 export interface CapabilityInertInfo {
   /** The granted tool, as named in the agent's `tools` list. For gate
-   *  `removed`, the removed tool or field the definition still names. */
+   *  `removed`, the removed tool or field the definition still names. For gate
+   *  `mcp_discovery`, the server's tools, `mcp__<server>__*`. */
   tool: string;
   /** The yaml key that governs it, e.g. `agent_def_scopes`; or `removed`
    *  (v1.172.0+): a stored definition names something loomcycle removed
-   *  (`Bash`, `Bashbox`, `shell_credentials`), and the run was not given it. */
+   *  (`Bash`, `Bashbox`, `shell_credentials`), and the run was not given it;
+   *  or `mcp_discovery`: the server's tools could not be listed at run start,
+   *  and the run goes without them (`message` has the reason code). */
   gate: string;
   /** A line naming the tool, the gate, and what to set. */
   message?: string;
@@ -1088,6 +1091,10 @@ export interface ChannelEventInfo {
    *  person's action), `subject` anywhere else (an agent's publish carries
    *  its user's id). */
   publisher_kind?: "app" | "runtime" | "person" | "component" | "subject";
+  /** A listener's delivery from a shared FluidUI surface (RFC IH): the
+   *  person's role when the runtime published their message. Absent on an
+   *  owner-only surface's messages and anywhere else. */
+  publisher_role?: "owner" | "participant";
   /** A listener's delivery: the message's whole JSON when it is at most
    *  16 KiB. The publisher's content, untrusted: render it as text. */
   payload?: unknown;
@@ -5492,6 +5499,8 @@ export type DocumentToolInput = {
     | "node_stats"
     // A lens clustered into a draft taxonomy (RFC HU P5).
     | "cluster"
+    // A draft's clusters merged, moved, split or renamed (RFC HU P6).
+    | "cluster_edit"
     // The taxonomy's built-in series (RFC GM P2.2).
     | "measure"
     | "effective_policy"
@@ -6362,6 +6371,63 @@ export interface DocumentClusterResult {
   loose: number;
   /** The draft written; absent with `dry_run` or when nothing was written. */
   draft?: { path: string; document_id: string; chunks: number };
+}
+
+/** The inputs of {@link LoomcycleClient.clusterEdit} — the Document tool's
+ *  `cluster_edit` (RFC HU P6), in its wire shape: one edit of a draft
+ *  {@link LoomcycleClient.clusterDocuments} wrote. Always the tenant scope. */
+export type DocumentClusterEditInput = {
+  /** The draft's path under `/taxonomies/.drafts`, or its document id. */
+  draft: string;
+} & (
+  | {
+      /** The members of `from_ids` join `into_id` (all of one level); their
+       *  chunks go, their child clusters move under `into_id`. */
+      action: "merge";
+      from_ids: string[];
+      into_id: string;
+    }
+  | {
+      /** `id` goes under `new_parent_id` (a cluster of the draft), or under
+       *  the draft's root when it is empty; levels are renumbered. */
+      action: "move";
+      id: string;
+      new_parent_id?: string;
+    }
+  | {
+      /** New child clusters of `id`, carved out of its loose members: `groups`
+       *  of document ids, or `k: [n]` by k-means in the draft's lens. */
+      action: "split";
+      id: string;
+      groups?: string[][];
+      k?: [number];
+      /** Seeds the k-means (default 1). */
+      seed?: number;
+    }
+  | {
+      action: "rename";
+      id: string;
+      name: string;
+      meaning?: string;
+    }
+);
+
+/** What {@link LoomcycleClient.clusterEdit} answers: each cluster it wrote,
+ *  and the cluster chunks a merge deleted. */
+export interface DocumentClusterEditResult {
+  draft: string;
+  document_id: string;
+  action: "merge" | "move" | "split" | "rename";
+  clusters: {
+    chunk_id: string;
+    key: string;
+    title: string;
+    level: number;
+    size: number;
+    loose: number;
+    created?: boolean;
+  }[];
+  removed?: string[];
 }
 
 /** The set and options of {@link LoomcycleClient.findDuplicates} — the
@@ -7666,6 +7732,20 @@ export interface MCPServerDefRowResponse {
    *  deduplicated create (the active tool surface was unchanged) and when
    *  `discover:false` was passed. */
   discovered?: number;
+  /** How listing the server's tools went, on a `create` / `fork` that stored a
+   *  version. The version is stored whether or not it worked. Absent on a
+   *  deduplicated create, on other ops and from an older loomcycle. */
+  discovery?: MCPServerDiscovery;
+}
+
+/** How listing an MCP server's tools went. `reason` is absent on `ok`. */
+export interface MCPServerDiscovery {
+  status: "ok" | "skipped" | "failed";
+  /** On `skipped`: `opted_out` (`discover: false`) or `not_promoted`. On
+   *  `failed`: `auth_rejected`, `credential_unresolved`, `unreachable`,
+   *  `timeout`, `protocol_error` or `too_large`. A later loomcycle may add
+   *  others. */
+  reason?: string;
 }
 
 /** Options for {@link LoomcycleClient.ensureMcpServer}. */
@@ -7697,6 +7777,13 @@ export interface EnsureMcpServerOptions {
    *  Refused without `binaryResults: "capture"`. Part of the registration's
    *  content. Sent as the overlay's `binary_results_min_bytes`. */
   binaryResultsMinBytes?: number;
+  /** Whose credential lists the server's tools. `"tenant"` (the default)
+   *  resolves a stored one for the tenant, never for a user or an agent.
+   *  `"anonymous"` leaves out every header that names a credential, for a
+   *  server that lists its tools without sign-in. Tool calls always use the
+   *  run's own. Part of the registration's content. Sent as the overlay's
+   *  `discovery`. */
+  discovery?: "tenant" | "anonymous";
   /** Force a `tools/list` refresh after registering. Default false.
    *
    *  You usually do NOT need this: registration auto-discovers the upstream's
@@ -7720,6 +7807,11 @@ export interface EnsureMcpServerResult {
   changed: boolean;
   /** Populated when `rediscover` ran: the number of tools discovered. */
   discoveredToolCount?: number;
+  /** How listing the tools went, when this call stored a new version. The
+   *  server is registered also on `failed`, which is not an error: read
+   *  `reason`. Absent when the create was deduplicated. A failed `rediscover`
+   *  throws instead, and a successful one reads `ok`. */
+  discovery?: MCPServerDiscovery;
 }
 
 /** Per-agent Channel tool ACL (mirrors the sidecar `channels:` agent yaml).

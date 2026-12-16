@@ -80,7 +80,7 @@ func TestRunToolset_StoredVersionWithContextRemovedDoesNotHoldContext(t *testing
 		if !ok {
 			t.Fatalf("definition %s did not decode", definition)
 		}
-		got, _ := h.srv.runToolset(authz.WithMode(context.Background(), authz.ModeCompat), authz.WithMode(context.Background(), authz.ModeCompat), "", def, nil, nil, nil, func(in []tools.Tool) []tools.Tool { return in })
+		got, _, _ := h.srv.runToolset(authz.WithMode(context.Background(), authz.ModeCompat), authz.WithMode(context.Background(), authz.ModeCompat), "", def, nil, nil, nil, func(in []tools.Tool) []tools.Tool { return in })
 		return toolNames(got)
 	}
 	if got := toolset(`{"tools":["Read"]}`); !slices.Contains(got, "Context") {

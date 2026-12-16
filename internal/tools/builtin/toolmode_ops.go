@@ -115,6 +115,7 @@ var documentOpModes = map[string]opRead{
 	"ontology_signals":      readOp,
 	"node_stats":            {read: true, writes: func(in docInput) bool { return in.Mode == "compute" || in.Propose }},
 	clusterOp:               {read: true, writes: func(in docInput) bool { return in.DryRun == nil || !*in.DryRun }},
+	clusterEditOp:           writeOp,
 	"measure":               readOp,
 	"effective_policy":      readOp,
 	"memberships":           readOp,

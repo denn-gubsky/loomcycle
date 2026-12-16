@@ -85,6 +85,7 @@ type runAdmission struct {
 	allowedTools    []tools.Tool
 	callerACL       *authz.Effective
 	aclRemovedTools []string
+	mcpFailed       []tools.MCPDiscoveryFailure
 	hostPolicy      tools.HostPolicyValue
 	dispatcher      *tools.Dispatcher
 

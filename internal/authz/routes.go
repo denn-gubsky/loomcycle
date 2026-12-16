@@ -680,4 +680,12 @@ var httpRoutes = []Route{
 	// A page's frame capability (RFC HI §1): gated as the page and its
 	// ticket; the handler admits the page's own user alone, by header.
 	row("POST /v1/workspaces/exposure-frames/{id}", ScopeRunsRead, false, q("read", "run", "*")),
+	// A surface's members (RFC IH §6.2, §8). Listing is gated as the lease
+	// route is; adding changes who may act on a run's page, so it takes
+	// the scope a run is steered with. A removal is gated at read so a
+	// member can leave with the token that opens the page; the handler
+	// asks runs:create of an owner's or operator's removal.
+	row("GET /v1/workspaces/exposure-members/{id}", ScopeRunsRead, false, q("read", "run", "*")),
+	row("PUT /v1/workspaces/exposure-members/{id}", ScopeRunsCreate, false, q("steer", "run", "*")),
+	row("DELETE /v1/workspaces/exposure-members/{id}", ScopeRunsRead, false, q("read", "run", "*")),
 }

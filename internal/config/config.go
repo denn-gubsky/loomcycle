@@ -4380,6 +4380,29 @@ type MCPServer struct {
 	// server that returns small files as base64 lowers it. Meaningful only
 	// with BinaryResults capture. See ValidateBinaryResultsMinBytes.
 	BinaryResultsMinBytes int `yaml:"binary_results_min_bytes"`
+	// Discovery is whose credential lists the server's tools (initialize and
+	// tools/list, at boot and at run start): "tenant" (the default, also "")
+	// the tenant's stored one, "anonymous" none — no header that names a
+	// credential is sent. A tool call always uses the run's own. No effect on
+	// a stdio server, which has no headers. See ValidateMCPDiscovery.
+	Discovery string `yaml:"discovery"`
+}
+
+// The values of an MCP server's discovery.
+const (
+	MCPDiscoveryTenant    = "tenant"
+	MCPDiscoveryAnonymous = "anonymous"
+)
+
+// ValidateMCPDiscovery refuses a discovery value that is neither tenant nor
+// anonymous. "" is tenant. Shared by the yaml loader and the MCPServerDef
+// substrate.
+func ValidateMCPDiscovery(v string) error {
+	switch v {
+	case "", MCPDiscoveryTenant, MCPDiscoveryAnonymous:
+		return nil
+	}
+	return fmt.Errorf("discovery %q is not one of %q, %q", v, MCPDiscoveryTenant, MCPDiscoveryAnonymous)
 }
 
 // The values of an MCP server's binary_results.
@@ -9157,10 +9180,16 @@ func workspaceLinkWarnings(name string, a AgentDef, link WorkspaceLinkConfig) []
 // operator may complete either later.
 func workspaceSurfaceWarnings(name string, a AgentDef, ws WorkspaceConfig) []string {
 	w := a.Workspace
+	if w != nil && w.SurfaceShare && !w.Surface {
+		return []string{fmt.Sprintf("agent %q: workspace.surface_share is granted without workspace.surface, so it has no surface to share; grant surface too, or drop surface_share", name)}
+	}
 	if w == nil || !w.Surface {
 		return nil
 	}
 	var out []string
+	if w.SurfaceShare && !ws.Surface.Sharing.Enabled {
+		out = append(out, fmt.Sprintf("agent %q: workspace.surface_share is granted but workspace.surface.sharing.enabled is off, so every share it makes is refused; set workspace.surface.sharing.enabled to let its surfaces have members", name))
+	}
 	if !ws.Surface.Enabled {
 		out = append(out, fmt.Sprintf("agent %q: workspace.surface is granted but workspace.surface.enabled is off, so every surface it opens is refused; set workspace.surface.enabled (with workspace.link and workspace.expose) to let it open FluidUI surfaces", name))
 	}
@@ -9186,7 +9215,7 @@ func workspaceFromDiscovered(w *agents.AgentWorkspace) *AgentWorkspace {
 		return nil
 	}
 	return &AgentWorkspace{Ops: append([]string(nil), w.Ops...), Open: w.Open, Share: w.Share, Expose: w.Expose, Connect: w.Connect, Durable: w.Durable, Templates: w.Templates,
-		Roots: w.Roots, Link: w.Link, Surface: w.Surface, Egress: append([]string(nil), w.Egress...), Engine: w.Engine, Toolchains: append([]string(nil), w.Toolchains...),
+		Roots: w.Roots, Link: w.Link, Surface: w.Surface, SurfaceShare: w.SurfaceShare, Egress: append([]string(nil), w.Egress...), Engine: w.Engine, Toolchains: append([]string(nil), w.Toolchains...),
 		FeedTools: append([]string(nil), w.FeedTools...)}
 }
 

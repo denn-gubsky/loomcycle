@@ -177,6 +177,7 @@
  *     copyDocuments(input) / moveDocuments(input): Promise<DocumentTransferResult> // RFC FT, dry run by default
  *     findDuplicates(input): Promise<DocumentFindDuplicatesResult> // RFC GB, a report unless propose: true
  *     clusterDocuments(input): Promise<DocumentClusterResult>   // RFC HU P5, a lens's clusters as a draft taxonomy
+ *     clusterEdit(input): Promise<DocumentClusterEditResult>    // RFC HU P6, merge/move/split/rename a draft's clusters
  *     getAnnotation / listAnnotations / annotate                  // a brief + abstract per section, document, folder
  *     exportDocument(documentId, format, opts?): Promise<DocumentExport> // RFC GR: pdf/docx/odt/epub/html/md file
  *
@@ -556,6 +557,8 @@ export type {
   DocumentClusterInput,
   DocumentClusterView,
   DocumentClusterResult,
+  DocumentClusterEditInput,
+  DocumentClusterEditResult,
   DocumentFindDuplicatesInput,
   DocumentDuplicatePair,
   DocumentFindDuplicatesResult,
@@ -671,6 +674,7 @@ export type {
   EnsureMcpServerOptions,
   EnsureMcpServerResult,
   MCPServerDefRowResponse,
+  MCPServerDiscovery,
   MCPServerDefVerifyResult,
   // Inline code-js agent ingestion (v0.19.0, RFC J)
   AgentDefOverlay,

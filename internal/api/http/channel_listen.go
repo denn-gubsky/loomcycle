@@ -51,8 +51,12 @@ type channelInputRow struct {
 	// Stored is the name the channel is stored under: the replayed turn
 	// names the sentinel publishers only on a workspace's own channel, as
 	// the live one did. Absent on a row from before it: named as stored.
-	Stored   string                 `json:"stored,omitempty"`
-	Wake     bool                   `json:"wake,omitempty"`
+	Stored string `json:"stored,omitempty"`
+	Wake   bool   `json:"wake,omitempty"`
+	// RunUser is the run's user when the delivery was taken, so a replayed
+	// turn names a surface's people as the live one did. Absent on a row
+	// from before it.
+	RunUser  string                 `json:"run_user,omitempty"`
 	Messages []channelInputRowEntry `json:"messages"`
 }
 
@@ -60,12 +64,16 @@ type channelInputRowEntry struct {
 	ID        string `json:"id"`
 	Publisher string `json:"publisher,omitempty"`
 	Payload   string `json:"payload"`
+	// Role is the role a person of a shared surface held when the core
+	// published the message (RFC IH §6.6), so a replayed turn names them
+	// as the live one did. Absent elsewhere.
+	Role string `json:"role,omitempty"`
 }
 
 func (r channelInputRow) batch() *steer.ChannelBatch {
-	b := &steer.ChannelBatch{Channel: r.Channel, Stored: r.Stored, Wake: r.Wake, Messages: make([]steer.ChannelItem, 0, len(r.Messages))}
+	b := &steer.ChannelBatch{Channel: r.Channel, Stored: r.Stored, Wake: r.Wake, RunUser: r.RunUser, Messages: make([]steer.ChannelItem, 0, len(r.Messages))}
 	for _, m := range r.Messages {
-		b.Messages = append(b.Messages, steer.ChannelItem{ID: m.ID, Publisher: m.Publisher, Payload: m.Payload})
+		b.Messages = append(b.Messages, steer.ChannelItem{ID: m.ID, Publisher: m.Publisher, Payload: m.Payload, Role: m.Role})
 	}
 	return b
 }
@@ -125,7 +133,7 @@ func (s *Server) newRunListener(runCtx context.Context, runID, tenantID, userID 
 		bus = s.channelBus
 	}
 	l.pump = channellisten.New(channellisten.Options{
-		RunID: runID, Store: s.store, Bus: bus,
+		RunID: runID, UserID: userID, Store: s.store, Bus: bus,
 		Offer: func(m steer.Message) bool {
 			delivered, found, closed := s.steerReg.PushLocal(runID, m)
 			return delivered && found && !closed
@@ -432,9 +440,9 @@ func (l *runListener) onChannel(m steer.Message) error {
 	if b == nil {
 		return errors.New("channel listen: a delivery with no batch")
 	}
-	row := channelInputRow{Channel: b.Channel, Stored: b.Stored, Wake: b.Wake, Messages: make([]channelInputRowEntry, 0, len(b.Messages))}
+	row := channelInputRow{Channel: b.Channel, Stored: b.Stored, Wake: b.Wake, RunUser: b.RunUser, Messages: make([]channelInputRowEntry, 0, len(b.Messages))}
 	for _, it := range b.Messages {
-		row.Messages = append(row.Messages, channelInputRowEntry{ID: it.ID, Publisher: it.Publisher, Payload: it.Payload})
+		row.Messages = append(row.Messages, channelInputRowEntry{ID: it.ID, Publisher: it.Publisher, Payload: it.Payload, Role: it.Role})
 	}
 	if err := l.appendRow(l.runCtx, rowChannelInput, row); err != nil {
 		return err
@@ -447,7 +455,7 @@ func (l *runListener) onChannel(m steer.Message) error {
 			Channel: b.Channel, MessageID: it.ID, Scope: ch.Scope, ScopeID: ch.ScopeID,
 			PayloadBytes: len(it.Payload), PayloadPreview: previewOf(it.Payload), Cursor: it.ID,
 			Listener: true, Wake: b.Wake,
-			Publisher: deliveryPublisher(it.Publisher), PublisherKind: wsspec.PublisherKind(b.Stored, it.Publisher),
+			Publisher: deliveryPublisher(it.Publisher), PublisherKind: wsspec.PublisherKind(b.Stored, it.Publisher), PublisherRole: it.Role,
 			Payload: deliveryPayload(it.Payload),
 		}})
 	}

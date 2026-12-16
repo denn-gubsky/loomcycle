@@ -344,7 +344,7 @@ func socketThroughServer(t *testing.T, f *exposureFixture, expires time.Time, re
 		t.Fatal(err)
 	}
 	s.SetWorkspaceExposures(testExposures{Manager: f.m, f: f}, config.WorkspaceExposeConfig{MaxConnections: 8,
-		RequestsPerSecond: 100, BytesPerSecond: 1 << 30, MaxMessageBytes: 1 << 20, IdleTimeoutS: 600, SocketLifetimeS: 3600})
+		RequestsPerSecond: 100, BytesPerSecond: 1 << 30, MaxMessageBytes: 1 << 20, IdleTimeoutS: 600, SocketLifetimeS: 3600}, 0)
 	s.exposures.socketRecheck = recheck
 	mux := http.NewServeMux()
 	mux.Handle(exposureRoutePattern, s.authMiddleware(http.HandlerFunc(s.handleWorkspaceExposure)))

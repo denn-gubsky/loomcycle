@@ -44,7 +44,7 @@ func TestDynamicToolsForRun_CacheAdvertisedWithoutHandshake(t *testing.T) {
 	}}
 
 	// wantServers nil: cache path does not depend on the reference set.
-	out := mcp.DynamicToolsForRun(context.Background(), pool, reg, reader, "", nil, time.Second, nil)
+	out, _ := mcp.DynamicToolsForRun(context.Background(), pool, reg, reader, "", nil, time.Second, nil)
 	if len(out) != 1 {
 		t.Fatalf("want 1 advertised tool, got %d", len(out))
 	}
@@ -69,7 +69,7 @@ func TestDynamicToolsForRun_HandshakesReferencedEmptyCache(t *testing.T) {
 	}}
 
 	want := map[string]bool{"search": true} // agent's tools referenced mcp__search__*
-	out := mcp.DynamicToolsForRun(context.Background(), pool, reg, reader, "", want, 5*time.Second, nil)
+	out, _ := mcp.DynamicToolsForRun(context.Background(), pool, reg, reader, "", want, 5*time.Second, nil)
 	if len(out) != 1 {
 		t.Fatalf("want 1 handshaked+advertised tool, got %d", len(out))
 	}
@@ -95,7 +95,7 @@ func TestDynamicToolsForRun_SkipsUnreferencedEmptyCache(t *testing.T) {
 	}}
 
 	// wantServers empty → server is not referenced by the run.
-	out := mcp.DynamicToolsForRun(context.Background(), pool, reg, reader, "", nil, time.Second, nil)
+	out, _ := mcp.DynamicToolsForRun(context.Background(), pool, reg, reader, "", nil, time.Second, nil)
 	if len(out) != 0 {
 		t.Fatalf("want 0 tools for an unreferenced empty-cache server, got %d", len(out))
 	}
@@ -147,7 +147,7 @@ func TestDynamicToolsForRun_ReferencedHandshakeFailsGracefully(t *testing.T) {
 		"/down": json.RawMessage(`{"transport":"stdio"}`),
 	}}
 
-	out := mcp.DynamicToolsForRun(context.Background(), pool, reg, reader, "", map[string]bool{"down": true}, time.Second, nil)
+	out, _ := mcp.DynamicToolsForRun(context.Background(), pool, reg, reader, "", map[string]bool{"down": true}, time.Second, nil)
 	if len(out) != 0 {
 		t.Fatalf("want 0 tools when the referenced peer is down, got %d", len(out))
 	}

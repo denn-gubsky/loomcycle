@@ -368,6 +368,11 @@ var tableCoverageMap = map[string]tableCoverage{
 	// user's own bearer), so omitted, not never; idle ones expire.
 	"workspace_exposures": {Kind: coverOmitted, Backends: onBoth,
 		Reason: "RFC GW P9: an exposure is a live page of a server on a worker; it goes with its workspace row (not carried before P12) and expires when idle"},
+	// A surface's members go with its exposure, which is not carried. RFC IH
+	// D31 carries a persistent (parked) surface's with its durable
+	// workspace row, in P4.
+	"workspace_exposure_members": {Kind: coverOmitted, Backends: onBoth,
+		Reason: "RFC IH P1: a live surface's members go with its exposure, which is not carried; a persistent surface's travel with its durable workspace in P4"},
 	// interrupts: a pending ask blocks inside tool dispatch, and a pause parks a
 	// run only at an iteration boundary, so a paused run cannot be waiting on
 	// one; everything else in the table is audit. Capture checks the

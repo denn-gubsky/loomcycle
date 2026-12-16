@@ -1869,6 +1869,7 @@ type Store interface {
 	WorkspaceStore
 	WorkspaceTemplateStore
 	WorkspaceExposureStore
+	WorkspaceExposureMemberStore
 	ScheduleDefStore
 	ScheduleRunStateStore
 	A2ADefStore

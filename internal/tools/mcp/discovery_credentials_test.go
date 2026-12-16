@@ -28,7 +28,8 @@ func discoverJobs(t *testing.T, ctx context.Context, up *mcptest.Server) []tools
 	reader := fakeDefReader{defs: map[string]json.RawMessage{
 		"acme/jobs": json.RawMessage(`{"transport":"http"}`), // no discovered_tools
 	}}
-	return mcp.DynamicToolsForRun(ctx, pool, reg, reader, "acme", map[string]bool{"jobs": true}, 5*time.Second, nil)
+	out, _ := mcp.DynamicToolsForRun(ctx, pool, reg, reader, "acme", map[string]bool{"jobs": true}, 5*time.Second, nil)
+	return out
 }
 
 // A top-level run discovers before its identity is stamped. Its own

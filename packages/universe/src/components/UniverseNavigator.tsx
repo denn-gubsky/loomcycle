@@ -8,6 +8,8 @@ import { computeLayout, type Layout } from "../lib/layout";
 import { projectionFrame, toFrame } from "../lib/projection";
 import { adjacencyOf, neighbourhood } from "../lib/lod";
 import { chunkRgb, kindHex, rgbHex } from "../lib/colors";
+import { groupColouring, type GroupColouring } from "../lib/groups";
+import { lassoDocuments, starsInLasso, type LassoPoint } from "../lib/lasso";
 import { UniverseScene, type UniverseMode } from "../render/scene";
 import SearchPanel, { type ResultRow } from "./SearchPanel";
 import { LinkDialog, LinksPanel } from "./Links";
@@ -62,6 +64,19 @@ export interface UniverseNavigatorProps extends UniverseDataSource, UniverseLoca
   /** Open on this saved universe view (its document id): mode, filters,
    *  camera and selection. Applied once per id, after the sky has loaded. */
   initialView?: string;
+  /** Map the documents by this lens of the tenant ontology (RFC HU P6): the
+   *  meaning view places each document where the lens puts it. Tenant scope
+   *  only; changing it reloads the map. */
+  lens?: string;
+  /** Colour the stars by group instead of the colour scheme: document id →
+   *  group key. A document in no group is dimmed. Changing it only recolours. */
+  colourBy?: Record<string, string>;
+  /** A colour (#rrggbb) per group key; a group without one gets a stable
+   *  colour by its key. Used only with `colourBy`. */
+  groupColours?: Record<string, string>;
+  /** Offer a lasso: the reader draws around stars and this receives their
+   *  documents' ids, each once. Without it the map shows no lasso. */
+  onLasso?: (documentIds: string[]) => void;
 }
 
 const PAGE_DOCUMENTS = 500;
@@ -113,8 +128,23 @@ export default function UniverseNavigator({ locale, catalogs, overrides, ...prop
 function NavigatorBody(props: Omit<UniverseNavigatorProps, keyof UniverseLocale> & { lang?: string }) {
   const t = useUniverseT();
   const fmt = useFormat();
-  const { lang, scope, browse, underPath, selection, onSelect, reloadToken, maximized, onToggleMaximize, subject, initialView } =
-    props;
+  const {
+    lang,
+    scope,
+    browse,
+    underPath,
+    selection,
+    onSelect,
+    reloadToken,
+    maximized,
+    onToggleMaximize,
+    subject,
+    initialView,
+    lens,
+    colourBy,
+    groupColours,
+    onLasso,
+  } = props;
   const data = useUniverseDataLayer(props);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<UniverseScene | null>(null);
@@ -135,7 +165,21 @@ function NavigatorBody(props: Omit<UniverseNavigatorProps, keyof UniverseLocale>
   const [hiddenKinds, setHiddenKinds] = useState<ReadonlySet<string>>(() => new Set());
   const [hover, setHover] = useState<Hover | null>(null);
   // The view: stars at their place in the Path tree, or in the embedding space.
-  const [viewMode, setViewMode] = useState<UniverseMode>("structure");
+  // A lens map is a meaning view, so a lens opens there.
+  const [viewMode, setViewMode] = useState<UniverseMode>(lens ? "meaning" : "structure");
+  useEffect(() => {
+    if (lens) setViewMode("meaning");
+  }, [lens]);
+  // Lasso: armed by the toolbar button, the next drag draws the shape.
+  const [lassoOn, setLassoOn] = useState(false);
+  // The shape being drawn lives in a ref (moves can arrive faster than renders);
+  // the state copy only draws it. endLasso drops both.
+  const lassoRef = useRef<LassoPoint[] | null>(null);
+  const [lassoPath, setLassoPath] = useState<LassoPoint[] | null>(null);
+  const endLasso = useCallback(() => {
+    lassoRef.current = null;
+    setLassoPath(null);
+  }, []);
   const [planar, setPlanar] = useState(false);
   const [queryXyz, setQueryXyz] = useState<[number, number, number] | null>(null);
   // Bumped once when a projection refit lands between two pages of a load.
@@ -168,6 +212,14 @@ function NavigatorBody(props: Omit<UniverseNavigatorProps, keyof UniverseLocale>
   const loadDone = useRef(false);
 
   const browseKey = `${browse?.scopeId ?? ""}|${browse?.tenant ?? ""}`;
+  // Only with a lens does the request name one: without, it stays as it was.
+  const lensInput = lens ? { lens } : {};
+  // The groups by value, so a host passing a fresh object each render does
+  // not recolour each render.
+  const groupsKey = useMemo(
+    () => (colourBy ? JSON.stringify([colourBy, groupColours ?? null]) : ""),
+    [colourBy, groupColours],
+  );
 
   // ---- the scene ----
   const onSelectRef = useRef(onSelect);
@@ -273,6 +325,7 @@ function NavigatorBody(props: Omit<UniverseNavigatorProps, keyof UniverseLocale>
             types: typeFilter ? [typeFilter] : undefined,
             statuses: statusFilter ? [statusFilter] : undefined,
             after: cursor,
+            ...lensInput,
           },
           browse,
           ac.signal,
@@ -313,7 +366,7 @@ function NavigatorBody(props: Omit<UniverseNavigatorProps, keyof UniverseLocale>
     return () => ac.abort();
     // browse by its primitives (browseKey) so an inline object does not reload.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, scope, browseKey, underPath, reloadToken, typeFilter, statusFilter, refitReload, resync]);
+  }, [data, scope, browseKey, underPath, reloadToken, typeFilter, statusFilter, refitReload, resync, lens]);
 
   const layout = useMemo<Layout>(() => computeLayout(modelRef.current), [version]);
   const adjacency = useMemo(() => adjacencyOf(modelRef.current), [version]);
@@ -328,6 +381,23 @@ function NavigatorBody(props: Omit<UniverseNavigatorProps, keyof UniverseLocale>
   useEffect(() => {
     sceneRef.current?.setData(modelRef.current, layout, frame);
   }, [layout, frame]);
+
+  // Colour by group: the scene re-colours what it holds, nothing is re-read.
+  // A host that never colours by group never reaches the scene's colouring.
+  const groupsUsed = useRef(false);
+  useEffect(() => {
+    if (!colourBy && !groupsUsed.current) return;
+    groupsUsed.current = true;
+    sceneRef.current?.setGroups(colourBy ? { colourBy, groupColours } : null);
+    // colourBy / groupColours by value (groupsKey).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [groupsKey]);
+  const grouping = useMemo(
+    () => (colourBy ? groupColouring(modelRef.current, colourBy, groupColours) : null),
+    // version: the model mutates in place between pages; the groups by value.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [version, groupsKey],
+  );
 
   // No projection (not built, or a runtime without one): the meaning view has
   // nowhere to put the stars, so the map stays in structure.
@@ -443,14 +513,55 @@ function NavigatorBody(props: Omit<UniverseNavigatorProps, keyof UniverseLocale>
       if (e.key !== "Escape") return;
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
-      if (linkFrom !== null) {
+      if (lassoOn) {
+        setLassoOn(false);
+        endLasso();
+      } else if (linkFrom !== null) {
         setLinkFrom(null);
         setLinkTo(null);
       } else if (hasSelection) clearSelection();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [linkFrom, hasSelection, clearSelection]);
+  }, [lassoOn, endLasso, linkFrom, hasSelection, clearSelection]);
+
+  // ---- lasso ----
+  const onLassoRef = useRef(onLasso);
+  onLassoRef.current = onLasso;
+  const lassoPoint = (e: React.PointerEvent<SVGSVGElement>): LassoPoint => {
+    const r = e.currentTarget.getBoundingClientRect();
+    return [e.clientX - r.left, e.clientY - r.top];
+  };
+  const lassoDown = (e: React.PointerEvent<SVGSVGElement>) => {
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // no capture (an old engine): the drag still works inside the stage
+    }
+    lassoRef.current = [lassoPoint(e)];
+    setLassoPath(lassoRef.current);
+  };
+  const lassoMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    const path = lassoRef.current;
+    if (!path) return;
+    const p = lassoPoint(e);
+    const last = path[path.length - 1];
+    // A vertex every few pixels is plenty for the shape and keeps the test cheap.
+    if (Math.hypot(p[0] - last[0], p[1] - last[1]) < 3) return;
+    lassoRef.current = [...path, p];
+    setLassoPath(lassoRef.current);
+  };
+  const lassoUp = () => {
+    const poly = lassoRef.current;
+    endLasso();
+    setLassoOn(false);
+    const s = sceneRef.current;
+    if (!poly || poly.length < 3 || !s) return;
+    const stars = starsInLasso(s.screenPoints(), poly);
+    setSelected(stars);
+    setChecked(new Set());
+    onLassoRef.current?.(lassoDocuments(modelRef.current, stars));
+  };
 
   // After a write, re-read the links of the documents it touched (one snapshot
   // page of exactly those documents holds every link into and out of them).
@@ -526,6 +637,7 @@ function NavigatorBody(props: Omit<UniverseNavigatorProps, keyof UniverseLocale>
             types: typeFilter ? [typeFilter] : undefined,
             statuses: statusFilter ? [statusFilter] : undefined,
             page_documents: batch.length,
+            ...lensInput,
           },
           browse,
           ac.signal,
@@ -575,7 +687,7 @@ function NavigatorBody(props: Omit<UniverseNavigatorProps, keyof UniverseLocale>
     };
     // The feed restarts with every load (the same keys as the load effect).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, scope, browseKey, underPath, reloadToken, typeFilter, statusFilter, refitReload, resync]);
+  }, [data, scope, browseKey, underPath, reloadToken, typeFilter, statusFilter, refitReload, resync, lens]);
 
   // Without live updates, a reader coming back to the tab after a while gets a
   // fresh sky rather than a stale one.
@@ -709,6 +821,10 @@ function NavigatorBody(props: Omit<UniverseNavigatorProps, keyof UniverseLocale>
     return [...counts.entries()].sort((a, b) => b[1] - a[1]);
   }, [focusStars.edges]);
 
+  // An unusable lens is refused "lens_unavailable: <name> (<why>)" inside the
+  // load error: show the reason on its own, not as a failed load.
+  const lensRefusal = loading.error ? /lens_unavailable:\s*([^"\n]*)/.exec(loading.error)?.[1]?.trim() : undefined;
+
   return (
     <div className="loomcycle-universe" {...(lang ? { lang } : {})}>
       <div className="lu-toolbar">
@@ -743,6 +859,11 @@ function NavigatorBody(props: Omit<UniverseNavigatorProps, keyof UniverseLocale>
             {t("toolbar.planar")}
           </label>
         )}
+        {lens && (
+          <span className="lu-lens" title={t("toolbar.lensTitle")}>
+            {t("toolbar.lens", { lens })}
+          </span>
+        )}
         <button type="button" onClick={() => sceneRef.current?.home()} title={t("toolbar.homeTitle")}>
           ⌂
         </button>
@@ -756,6 +877,8 @@ function NavigatorBody(props: Omit<UniverseNavigatorProps, keyof UniverseLocale>
             className={linkFrom !== null ? "active" : undefined}
             disabled={linkFrom === null && selected.length !== 1}
             onClick={() => {
+              setLassoOn(false);
+              endLasso();
               if (linkFrom !== null) {
                 setLinkFrom(null);
                 setLinkTo(null);
@@ -770,6 +893,22 @@ function NavigatorBody(props: Omit<UniverseNavigatorProps, keyof UniverseLocale>
             }
           >
             {t("toolbar.link")}
+          </button>
+        )}
+        {onLasso && (
+          <button
+            type="button"
+            className={lassoOn ? "lu-lasso-toggle active" : "lu-lasso-toggle"}
+            aria-pressed={lassoOn}
+            onClick={() => {
+              endLasso();
+              setLassoOn(!lassoOn);
+              setLinkFrom(null);
+              setLinkTo(null);
+            }}
+            title={lassoOn ? t("toolbar.lassoCancelTitle") : t("toolbar.lassoTitle")}
+          >
+            {t("toolbar.lasso")}
           </button>
         )}
         <button
@@ -845,9 +984,35 @@ function NavigatorBody(props: Omit<UniverseNavigatorProps, keyof UniverseLocale>
             {t("notice.noWebgl", { error: glError })}
           </div>
         )}
-        {loading.error && <div className="lu-notice lu-notice--error">{t("notice.loadFailed", { error: loading.error })}</div>}
+        {loading.error && lensRefusal === undefined && (
+          <div className="lu-notice lu-notice--error">{t("notice.loadFailed", { error: loading.error })}</div>
+        )}
+        {lensRefusal !== undefined && (
+          <div className="lu-notice lu-notice--error">{t("notice.lensUnavailable", { detail: lensRefusal })}</div>
+        )}
         {!loading.error && loading.done && m.docCount === 0 && (
           <div className="lu-notice">{t("notice.empty")}</div>
+        )}
+        {lens && !loading.error && loading.done && m.docCount > 0 && !projected && (
+          <div className="lu-notice lu-notice--lens">
+            {m.projection.note
+              ? t("notice.lensEmpty", { lens, note: m.projection.note })
+              : t("notice.lensNoMap", { lens })}
+          </div>
+        )}
+        {lassoOn && (
+          <>
+            <svg
+              className="lu-lasso"
+              onPointerDown={lassoDown}
+              onPointerMove={lassoMove}
+              onPointerUp={lassoUp}
+              onPointerCancel={endLasso}
+            >
+              {lassoPath && <polygon points={lassoPath.map((p) => p.join(",")).join(" ")} />}
+            </svg>
+            {!lassoPath && <div className="lu-hint">{t("notice.lassoDraw")}</div>}
+          </>
         )}
         {linkKinds.length > 0 && (
           <div className="lu-legend">
@@ -901,7 +1066,7 @@ function NavigatorBody(props: Omit<UniverseNavigatorProps, keyof UniverseLocale>
             onReview={reviewLink}
           />
         )}
-        {hover && <Tooltip model={m} layout={layout} hover={hover} t={t} />}
+        {hover && <Tooltip model={m} layout={layout} hover={hover} t={t} grouping={grouping} />}
       </div>
       <SearchPanel
         model={m}
@@ -916,7 +1081,8 @@ function NavigatorBody(props: Omit<UniverseNavigatorProps, keyof UniverseLocale>
         onChecked={setChecked}
         onPick={pickResult}
         onFrame={(stars) => sceneRef.current?.frame(stars)}
-        withProjection={projected}
+        // A query's point is in the chunk map's frame, not a lens map's.
+        withProjection={projected && !lens}
         onQueryPoint={setQueryXyz}
         memoryScopeId={scope === "agent" ? undefined : scope === "tenant" ? "" : (browse?.scopeId ?? subject)}
       />
@@ -934,7 +1100,19 @@ function statusLine(t: UniverseT, m: UniverseModel, live: boolean, meaning: bool
   return parts.join(" · ");
 }
 
-function Tooltip({ model: m, layout: l, hover, t }: { model: UniverseModel; layout: Layout; hover: Hover; t: UniverseT }) {
+function Tooltip({
+  model: m,
+  layout: l,
+  hover,
+  t,
+  grouping,
+}: {
+  model: UniverseModel;
+  layout: Layout;
+  hover: Hover;
+  t: UniverseT;
+  grouping: GroupColouring | null;
+}) {
   const s = hover.star;
   let body: React.ReactNode;
   if (s >= m.chunkCount) {
@@ -949,7 +1127,7 @@ function Tooltip({ model: m, layout: l, hover, t }: { model: UniverseModel; layo
   } else {
     const di = m.chunk.doc[s];
     const isRoot = m.doc.root[di] === s;
-    const color = rgbHex(chunkRgb(m, s));
+    const color = rgbHex(grouping ? grouping.rgb(s) : chunkRgb(m, s));
     const type = isRoot ? m.doc.type[di] : m.chunk.type[s];
     const status = isRoot ? m.doc.status[di] : m.chunk.status[s];
     body = (

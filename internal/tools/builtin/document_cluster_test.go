@@ -217,6 +217,19 @@ func TestCluster_DraftIsWrittenUnderTaxonomiesDrafts(t *testing.T) {
 	}
 }
 
+// TestCluster_DraftRootRecordsTheRun: the draft's root carries the lens, its basis
+// version, the embed model and the inputs in its fields.
+func TestCluster_DraftRootRecordsTheRun(t *testing.T) {
+	d, k := newClusterCorpus(t, true)
+	rep := clusterCall(t, d, k.f.operator, `"lens":"shape","name":"root"`)
+	out, _ := docExec(t, d, k.f.operator, fmt.Sprintf(`{"op":"get_document","scope":"tenant","id":%q}`, rep.Draft.DocumentID))
+	root, res := docExec(t, d, k.f.operator, fmt.Sprintf(`{"op":"get_chunk","scope":"tenant","id":%q}`, out["root_chunk_id"]))
+	f, _ := root["fields"].(map[string]any)
+	if res.IsError || f["lens"] != "shape" || f["lens_version"] != float64(1) || f["embed_model"] == nil || f["inputs"] == nil {
+		t.Errorf("root fields = %v (%s), want the lens, its version, the embed model and the inputs", f, res.Text)
+	}
+}
+
 // TestCluster_DraftsAreNeverClustered: a draft, even one carrying an annotation
 // vector, is no document of the corpus.
 func TestCluster_DraftsAreNeverClustered(t *testing.T) {
