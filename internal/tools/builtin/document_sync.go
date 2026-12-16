@@ -96,14 +96,14 @@ func (d *Document) setRemote(ctx context.Context, key sqlmem.ScopeKey, mscope st
 	if rule != syncConflictLocal && rule != syncConflictRemote && rule != syncConflictHold {
 		return errValidation(fmt.Sprintf("set_remote: conflict_rule must be \"local\" (default), \"remote\" or \"hold\", got %q", rule), ""), nil
 	}
-	// images (RFC IC Amendment 1) is a git binding's: a peer or Skybits copy is
-	// not a file a sync renders.
+	// images (RFC IC Amendment 1) is a git binding's: a peer, Skybits or Google
+	// Docs copy is not a file a sync renders.
 	images, ierr := normalizeSyncImages(in.Images)
 	if ierr != nil {
 		return errValidation("set_remote: "+ierr.Error(), ""), nil
 	}
 	if in.Images != "" && ds.Kind != config.DocumentSourceKindGit {
-		return errValidation("set_remote: images is a git binding's setting; a peer or Skybits binding takes none",
+		return errValidation("set_remote: images is a git binding's setting; a peer, Skybits or Google Docs binding takes none",
 			"Leave images out, or bind the document to a git source."), nil
 	}
 	// The run's sync grant (Q8), before a document or a folder is bound.

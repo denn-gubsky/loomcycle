@@ -62,8 +62,8 @@ grant.
   document changes here (needs the change feed; see `sync`, "Syncs no one
   calls"); default `false`.
 - `images` — git sources only (a document or a folder): `inline` (default)
-  or `omit`. See "Images in a git file" below. A peer or Skybits binding
-  refuses it.
+  or `omit`. See "Images in a git file" below. A peer, Skybits or Google Docs
+  binding refuses it.
 
 ## Images in a git file
 
@@ -124,8 +124,8 @@ to the binding and remove the field.
   the doc's id or its `https://<host>/documents/<id>` URL.
 - `set_remote: remote_ref "..." is not a Google Doc id or URL` — pass the
   doc's id or its `https://docs.google.com/document/d/<id>/...` URL.
-- `set_remote: images is a git binding's setting; a peer or Skybits binding
-  takes none` — leave `images` out.
+- `set_remote: images is a git binding's setting; a peer, Skybits or Google Docs
+  binding takes none` — leave `images` out.
 - `set_remote: images must be "inline" (default) or "omit"`.
 
 ## Examples

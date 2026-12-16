@@ -98,7 +98,8 @@ func TestDocumentSyncGitImages_RedrawUnderOmitMakesNoCommitAndStaysInSync(t *tes
 	if h, _ := pusher.localHash(e.ctx, tools.RunIdentity(e.ctx).TenantID, key, store.MemoryScopeUser, docID); h != before["local_hash"] {
 		t.Errorf("a redraw moved the auto-push hash: %q, was %v", h, before["local_hash"])
 	}
-	if diff := e.syncOp(t, docID, "diff_remote", "push"); diff["outgoing"] != nil && diff["outgoing"] != float64(0) {
+	// outgoing is omitempty: a report with no outgoing part carries no key.
+	if diff := e.syncOp(t, docID, "diff_remote", "push"); diff["dry_run"] != true || diff["outgoing"] != nil {
 		t.Errorf("diff_remote after a redraw = %v, want nothing outgoing", diff)
 	}
 	out := e.syncOp(t, docID, "sync", "push")
@@ -275,9 +276,9 @@ func TestDocumentSyncGitImages_FolderDocumentsFollowTheFolder(t *testing.T) {
 	}
 }
 
-// images is a git binding's setting: a peer binding and a Skybits binding
-// refuse it, and a git binding refuses any value but inline or omit.
-func TestDocumentSyncGitImages_PeerAndSkybitsBindingsRefuseTheSetting(t *testing.T) {
+// images is a git binding's setting: a peer, a Skybits and a Google Docs
+// binding refuse it, and a git binding refuses any value but inline or omit.
+func TestDocumentSyncGitImages_PeerSkybitsAndGoogleDocsBindingsRefuseTheSetting(t *testing.T) {
 	d, ctx, _ := documentFixture(t)
 	d.Cfg = &config.Config{DocumentSources: map[string]config.DocumentSource{"peerA": {Config: config.DocumentSourceConfig{BaseURL: "https://peer"}}}}
 	docID := syncNewDoc(t, d, ctx, "Local", "/kb/local")
@@ -291,6 +292,13 @@ func TestDocumentSyncGitImages_PeerAndSkybitsBindingsRefuseTheSetting(t *testing
 	_, res = docExec(t, sb.d, sb.ctx, fmt.Sprintf(`{"op":"set_remote","scope":"user","id":%q,"source":"sb","remote_ref":"abc","images":"inline"}`, sbDoc))
 	if !res.IsError || !strings.Contains(res.Text, "git binding's setting") {
 		t.Errorf("a Skybits binding with images = %s", res.Text)
+	}
+
+	gd := newGDocsEnv(t)
+	gdDoc := syncNewDoc(t, gd.d, gd.ctx, "Guide", "/kb/guide")
+	_, res = docExec(t, gd.d, gd.ctx, fmt.Sprintf(`{"op":"set_remote","scope":"user","id":%q,"source":"gd","remote_ref":%q,"images":"omit"}`, gdDoc, gdocsTestDoc))
+	if !res.IsError || !strings.Contains(res.Text, "git binding's setting") {
+		t.Errorf("a Google Docs binding with images = %s", res.Text)
 	}
 
 	e := newGitSyncEnv(t)
