@@ -180,45 +180,6 @@ func (m *Manager) PersistSurface(ctx context.Context, o Owner, r store.Workspace
 	}, "run "+o.RunID, o.UserID)
 }
 
-// deletedFor reports whether, by the subject's last deletion mark, what
-// came to be at since (zero: no such time) under the spawn tree of runID
-// ("" none) belongs to a deleted user: the mark is at or after since, no
-// user row is there now (or only an erasure's tombstone), or the mark is
-// at or after the start of runID's root run (a run that outlived its user,
-// its sub-agents included). No mark is never deleted. A fault is returned.
-func (m *Manager) deletedFor(ctx context.Context, tenantID, user string, since time.Time, runID string) (bool, error) {
-	at, marked, err := m.store.UserLastDeletedAt(ctx, tenantID, user)
-	if err != nil || !marked {
-		return false, err
-	}
-	if !since.IsZero() && !at.Before(since) {
-		return true, nil
-	}
-	row, err := m.store.UserGet(ctx, tenantID, user)
-	var nf *store.ErrNotFound
-	if errors.As(err, &nf) {
-		return true, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	// A row there now was made after the last mark (the delete removes the
-	// row in the mark's own transaction), whatever CreatedAt it carries: a
-	// snapshot restore keeps the old one. An erasure's tombstone is the
-	// exception, kept with its mark: gone.
-	if row.TenantID != tenantID || !row.ErasedAt.IsZero() {
-		return true, nil
-	}
-	if runID == "" {
-		return false, nil
-	}
-	start, ok, err := m.rootStart(ctx, runID)
-	if err != nil || !ok {
-		return false, err
-	}
-	return !at.Before(start), nil
-}
-
 // maxSpawnDepth bounds the walk to a spawn tree's root.
 const maxSpawnDepth = 64
 
@@ -812,7 +773,7 @@ func (m *Manager) CloseUserSurfaces(ctx context.Context, tenantID, subject strin
 	if subject == "" {
 		return nil
 	}
-	m.forgetOwners()
+	m.forgetMarks()
 	list, err := m.store.WorkspaceExposureListByUser(ctx, tenantID, subject)
 	if err != nil {
 		return err
@@ -830,28 +791,55 @@ func (m *Manager) CloseUserSurfaces(ctx context.Context, tenantID, subject strin
 }
 
 // ownerGone reports whether surface e's owner can no longer sign in under
-// the account the page was opened with (§6.13.5): a deletion mark of the
-// subject at or after the page's origin (surfaceOrigin; whatever user row
-// exists now, so a user made again under the subject never revives an old
-// page, nor a page a run that outlived its user left behind: its run's
-// root started before the mark), or their row there and disabled. A missing row with no mark is not
-// gone: a deployment that keeps no user rows has owners all the same. A
-// fault is returned, never read as either.
+// the account the page was opened with (§6.13.5): their row there and
+// disabled, or an erasure's tombstone; or a deletion mark of the subject
+// at or after the page's origin (surfaceOrigin; whatever user row exists
+// now, so a user made again under the subject never revives an old page),
+// or with a mark, no row there now, or a mark at or after the start of the
+// root of the page's run (a page a run that outlived its user left
+// behind). A row there now was made after the last mark, whatever
+// CreatedAt it carries (the delete removes the row in the mark's own
+// transaction; a snapshot restore keeps the old CreatedAt). A missing row
+// with no mark is not gone: a deployment that keeps no user rows has
+// owners all the same. A fault is returned, never read as either.
 func (m *Manager) ownerGone(ctx context.Context, e store.WorkspaceExposure) (bool, error) {
-	if gone, err := m.deletedFor(ctx, e.TenantID, e.UserID, surfaceOrigin(e), e.RunID); err != nil || gone {
-		return gone, err
-	}
+	return m.ownerGoneWith(ctx, e, m.store.UserLastDeletedAt)
+}
+
+// markReader reads a subject's last deletion mark.
+type markReader func(ctx context.Context, tenantID, subject string) (time.Time, bool, error)
+
+// ownerGoneWith is ownerGone with the deletion mark read through marks: the
+// user row (status, tombstone) is always read fresh.
+func (m *Manager) ownerGoneWith(ctx context.Context, e store.WorkspaceExposure, marks markReader) (bool, error) {
 	row, err := m.store.UserGet(ctx, e.TenantID, e.UserID)
 	var nf *store.ErrNotFound
-	if errors.As(err, &nf) {
-		return false, nil
-	}
-	if err != nil {
+	noRow := errors.As(err, &nf)
+	if err != nil && !noRow {
 		return false, err
 	}
-	// D28 names a disabled owner: a pending one (awaiting approval) keeps
-	// their pages.
-	return row.TenantID == e.TenantID && row.Status == "disabled", nil
+	if !noRow && row.TenantID == e.TenantID {
+		// D28 names a disabled owner: a pending one (awaiting approval)
+		// keeps their pages. An erasure's tombstone is gone, mark or none.
+		if row.Status == "disabled" || !row.ErasedAt.IsZero() {
+			return true, nil
+		}
+	}
+	at, marked, err := marks(ctx, e.TenantID, e.UserID)
+	if err != nil || !marked {
+		return false, err
+	}
+	if !at.Before(surfaceOrigin(e)) || noRow || row.TenantID != e.TenantID {
+		return true, nil
+	}
+	if e.RunID == "" {
+		return false, nil
+	}
+	start, ok, err := m.rootStart(ctx, e.RunID)
+	if err != nil || !ok {
+		return false, err
+	}
+	return !at.Before(start), nil
 }
 
 // sweepParked closes the parked surfaces the operator's switch or their

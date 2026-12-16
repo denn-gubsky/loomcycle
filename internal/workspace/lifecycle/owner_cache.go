@@ -8,64 +8,72 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
-// ownerRecheck is how long a page's admission trusts an owner check that
-// found the owner there, as a member's facts are trusted (memberRecheck).
-const ownerRecheck = memberRecheck
+// markRecheck is how long a page's admission trusts a subject's deletion
+// mark lookup, as a member's facts are trusted (memberRecheck).
+const markRecheck = memberRecheck
 
-// ownerCacheMax bounds the entries one replica keeps.
-const ownerCacheMax = 4096
+// markCacheMax bounds the entries one replica keeps.
+const markCacheMax = 4096
 
-// ownerCache keeps, per page, when its owner was last found there. Only a
-// positive answer is kept: a gone owner closes the page at once. Every
-// deletion this replica takes part in (a user delete closing the user's
-// pages, an erasure) bumps the epoch, which drops every entry and keeps a
-// check that began before it from storing what it read: a positive is never
-// served past a deletion mark this replica can see. A mark written by
-// another replica is seen within ownerRecheck.
-type ownerCache struct {
+// markCache keeps each subject's last deletion mark as an admission read
+// it: only that lookup. The user row (disabled, an erasure's tombstone) is
+// read fresh on every admission. Every deletion this replica takes part in
+// (a user delete closing the user's pages, an erasure's account step) bumps
+// the epoch, which drops every entry and keeps a lookup begun before it from
+// storing what it read: no admission here serves a page on a mark lookup
+// from before a deletion this replica can see. A mark written by another
+// replica is seen within markRecheck.
+type markCache struct {
 	mu    sync.Mutex
 	epoch uint64
-	at    map[string]time.Time
+	marks map[string]cachedMark
 }
 
-func ownerCacheKey(e store.WorkspaceExposure) string {
-	return e.TenantID + "\x00" + e.UserID + "\x00" + e.ID + "\x00" + e.RunID
+type cachedMark struct {
+	at     time.Time
+	marked bool
+	readAt time.Time
 }
 
-// ownerGoneCached is ownerGone for a page's admission (liveExposure),
-// reusing a positive answer for up to ownerRecheck.
+// ownerGoneCached is ownerGone for a page's admission (liveExposure): the
+// deletion mark read through the cache, the user row read fresh.
 func (m *Manager) ownerGoneCached(ctx context.Context, e store.WorkspaceExposure) (bool, error) {
-	key := ownerCacheKey(e)
+	return m.ownerGoneWith(ctx, e, m.cachedMark)
+}
+
+// cachedMark is UserLastDeletedAt, reused for up to markRecheck.
+func (m *Manager) cachedMark(ctx context.Context, tenantID, subject string) (time.Time, bool, error) {
+	key := tenantID + "\x00" + subject
 	now := m.now()
-	c := &m.owners
+	c := &m.marks
 	c.mu.Lock()
-	at, ok := c.at[key]
+	hit, ok := c.marks[key]
 	epoch := c.epoch
 	c.mu.Unlock()
-	if ok && now.Sub(at) < ownerRecheck && !now.Before(at) {
-		return false, nil
+	if ok && now.Sub(hit.readAt) < markRecheck && !now.Before(hit.readAt) {
+		return hit.at, hit.marked, nil
 	}
-	gone, err := m.ownerGone(ctx, e)
-	if err != nil || gone {
-		return gone, err
+	at, marked, err := m.store.UserLastDeletedAt(ctx, tenantID, subject)
+	if err != nil {
+		return time.Time{}, false, err
 	}
 	c.mu.Lock()
 	if c.epoch == epoch {
-		if c.at == nil || len(c.at) >= ownerCacheMax {
-			c.at = map[string]time.Time{}
+		if c.marks == nil || len(c.marks) >= markCacheMax {
+			c.marks = map[string]cachedMark{}
 		}
-		c.at[key] = now
+		c.marks[key] = cachedMark{at: at, marked: marked, readAt: now}
 	}
 	c.mu.Unlock()
-	return false, nil
+	return at, marked, nil
 }
 
-// forgetOwners drops every cached owner check: a user of this replica's
+// forgetMarks drops every cached mark lookup: a user of this replica's
 // tenants is being deleted or erased now.
-func (m *Manager) forgetOwners() {
-	c := &m.owners
+func (m *Manager) forgetMarks() {
+	c := &m.marks
 	c.mu.Lock()
 	c.epoch++
-	c.at = nil
+	c.marks = nil
 	c.mu.Unlock()
 }

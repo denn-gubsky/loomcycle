@@ -123,6 +123,13 @@ type Service struct {
 	// it: the worker removes each directory, at once or at its next attach.
 	// nil: they are counted and named as retained.
 	EraseDurableWorkspaces func(ctx context.Context, tenant, subject string) (int, error)
+	// CloseUserPages closes every live workspace page of the subject in the
+	// tenant (RFC IH §6.13.5, owner_gone), called once the account's
+	// tombstone and deletion mark are written, whatever else the subject
+	// holds: no page outlives the account, and the workspace layer drops
+	// what it cached about the subject's marks. nil: the pages close at
+	// their next admission or sweep.
+	CloseUserPages func(ctx context.Context, tenant, subject string) error
 }
 
 // BoundSubject is one tenant subject bound to the erased principal. An erasure
@@ -1341,6 +1348,11 @@ func (s *Service) endAccount(ctx context.Context, tenant, subject string, dryRun
 			}
 		}
 		counts, err = s.Store.UserErase(ctx, tenant, subject, time.Now().UTC())
+		if err == nil && s.CloseUserPages != nil {
+			if cerr := s.CloseUserPages(ctx, tenant, subject); cerr != nil {
+				fail("workspace_pages", cerr)
+			}
+		}
 	}
 	if err != nil {
 		fail("sign_in", err)
