@@ -7,7 +7,7 @@ import (
 
 // resolvedPersist is workspace.surface.persist absent, resolved: off, at
 // the RFC IH D32 defaults.
-var resolvedPersist = WorkspaceSurfacePersist{MaxPerUser: 4, IdleCloseS: 7 * 86400, MaxAssetMB: 16}
+var resolvedPersist = WorkspaceSurfacePersist{MaxPerUser: 4, IdleCloseS: 7 * 86400, MaxAssetMB: 16, MaxStartsPerHour: 6}
 
 // Written, the persist block keeps what it says and its unset keys take the
 // defaults; resolving never writes into the loaded config.
@@ -17,7 +17,7 @@ func TestWorkspaceSurfacePersist_KeepsWhatIsWrittenAndDefaultsTheRest(t *testing
 		t.Fatal(err)
 	}
 	got := cfg.Workspace.Resolved().Surface.Persist
-	want := WorkspaceSurfacePersist{Enabled: true, MaxPerUser: 2, IdleCloseS: 7 * 86400, MaxAssetMB: 16}
+	want := WorkspaceSurfacePersist{Enabled: true, MaxPerUser: 2, IdleCloseS: 7 * 86400, MaxAssetMB: 16, MaxStartsPerHour: 6}
 	if got != want {
 		t.Fatalf("resolved = %+v, want %+v", got, want)
 	}
@@ -31,6 +31,7 @@ func TestWorkspaceSurfacePersist_RefusesOutOfRangeAndUnknownKeys(t *testing.T) {
 		{"      max_per_user: -1\n", "workspace.surface.persist.max_per_user: -1 is out of range"},
 		{"      idle_close_s: 7776001\n", "workspace.surface.persist.idle_close_s: 7776001 is out of range"},
 		{"      max_asset_mb: 257\n", "workspace.surface.persist.max_asset_mb: 257 is out of range"},
+		{"      max_starts_per_hour: 61\n", "workspace.surface.persist.max_starts_per_hour: 61 is out of range"},
 		{"      forever: true\n", `workspace.surface.persist: unknown key "forever"`},
 	} {
 		_, err := loadConversion(t, "workspace:\n  surface:\n    enabled: true\n    persist:\n      enabled: true\n"+c.block)

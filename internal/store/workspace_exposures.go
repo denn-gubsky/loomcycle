@@ -141,6 +141,49 @@ type WorkspaceSurfacePersist struct {
 	// name: an adopting run goes on from there, so it receives what was
 	// queued while parked and nothing its predecessor already took.
 	Cursors map[string]string `json:"cursors,omitempty"`
+	// Starter is whom a run a member's event starts runs as (RFC IH
+	// §6.13.4, P4b): captured from the run that made the surface
+	// persistent or adopted it, or from its owner's own credential when
+	// they chose start over HTTP. Never from a member, and never from a
+	// snapshot (a restore drops it). nil: no run starts until one is
+	// captured.
+	Starter *WorkspaceSurfaceStarter `json:"starter,omitempty"`
+	// Starting is the start in flight: claimed by a member's event, the
+	// run not yet ended. A second event meanwhile starts nothing.
+	Starting *WorkspaceSurfaceStarting `json:"starting,omitempty"`
+	// Starts are when each start of the last hour was claimed: at most
+	// workspace.surface.persist.max_starts_per_hour of them, counted under
+	// the same compare-and-set as Starting, so every replica shares them.
+	Starts []time.Time `json:"starts,omitempty"`
+}
+
+// WorkspaceSurfaceStarter is the identity a run started by a member's
+// event on a parked surface runs with: the owner's, as the run that held
+// the surface (or the owner themselves) had it. The bits only confine; the
+// ACL owner names whose access-control set narrows the run, compiled again
+// at each start.
+type WorkspaceSurfaceStarter struct {
+	Isolated              bool `json:"isolated,omitempty"`
+	OperatorKeyRestricted bool `json:"operator_key_restricted,omitempty"`
+	// NoUserScope withholds the user's own credentials from the run, as
+	// it was withheld from the run it was captured from.
+	NoUserScope bool `json:"no_user_scope,omitempty"`
+	// The access-control set's owner (authz.SubjectRef's fields; the
+	// store imports no internal package). Empty Subject: none binds.
+	ACLTenantID   string `json:"acl_tenant_id,omitempty"`
+	ACLSubject    string `json:"acl_subject,omitempty"`
+	ACLTokenDefID string `json:"acl_token_def_id,omitempty"`
+	ACLClass      string `json:"acl_class,omitempty"`
+}
+
+// WorkspaceSurfaceStarting is a start in flight on a parked surface.
+type WorkspaceSurfaceStarting struct {
+	// At is when the start was claimed; it names the claim.
+	At time.Time `json:"at"`
+	// By is the subject whose event caused it (triggered_by).
+	By string `json:"by"`
+	// RunID is the started run, once it has one.
+	RunID string `json:"run_id,omitempty"`
 }
 
 // ParsePersist reads a persistence record; ok is false for nil or text
