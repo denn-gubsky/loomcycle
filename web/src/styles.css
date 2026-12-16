@@ -5470,6 +5470,159 @@ h6.doc-chunk-title {
   cursor: not-allowed;
 }
 
+/* ───────────────────────────────────────────────────────────────────────────
+ * RFC HU P6 — the taxonomy studio: a header, then three panes (map, draft
+ * tree, assistant) side by side, stacked on a narrow screen.
+ * ─────────────────────────────────────────────────────────────────────────── */
+.taxonomy-studio {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  flex: 1;
+}
+.taxonomy-studio-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  align-items: center;
+}
+.taxonomy-studio-note,
+.taxonomy-studio-figures-line,
+.taxonomy-studio-selection {
+  margin: 4px 0;
+  font-size: var(--lc-text-sm, 13px);
+}
+.taxonomy-studio-error {
+  margin: 4px 0;
+  color: var(--danger);
+  font-size: var(--lc-text-sm, 13px);
+  white-space: pre-wrap;
+}
+.taxonomy-studio-muted {
+  color: var(--fg-soft);
+  font-size: var(--lc-text-sm, 13px);
+}
+.taxonomy-studio-panes {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  flex: 1;
+  min-height: 480px;
+}
+@media (max-width: 1100px) {
+  .taxonomy-studio-panes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.taxonomy-studio-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 8px 10px;
+}
+.taxonomy-studio-pane h3 {
+  margin: 0 0 6px;
+  font-size: var(--lc-text-sm, 13px);
+}
+.taxonomy-studio-assistant .doc-assistant {
+  max-height: none;
+  flex: 1;
+}
+.taxonomy-studio-map {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 360px;
+}
+.taxonomy-studio-map-canvas {
+  position: relative;
+  flex: 1;
+  min-height: 320px;
+}
+.taxonomy-studio-legend {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  font-size: var(--lc-text-xs, 12px);
+}
+.taxonomy-studio-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  margin-right: 4px;
+  vertical-align: middle;
+}
+.taxonomy-studio-tree ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.taxonomy-studio-children {
+  padding-left: 18px !important;
+}
+.taxonomy-studio-node {
+  margin: 4px 0;
+}
+.taxonomy-studio-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px;
+  border-radius: 4px;
+}
+.taxonomy-studio-row.selected {
+  background: var(--bg-soft);
+}
+.taxonomy-studio-toggle {
+  border: none;
+  background: none;
+  cursor: pointer;
+  padding: 0 2px;
+  color: inherit;
+}
+.taxonomy-studio-name {
+  font-weight: 600;
+}
+.taxonomy-studio-figures,
+.taxonomy-studio-terms {
+  color: var(--fg-soft);
+  font-size: var(--lc-text-xs, 12px);
+}
+.taxonomy-studio-terms {
+  padding-left: 40px;
+}
+.taxonomy-studio-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-left: 40px;
+  margin-top: 2px;
+}
+.taxonomy-studio-actions input[type="number"] {
+  width: 4em;
+}
+.taxonomy-studio-members {
+  padding-left: 40px;
+  margin-top: 4px;
+  font-size: var(--lc-text-sm, 13px);
+}
+.taxonomy-studio-merge {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
 /* ======================================================
  * The top bar's account menu button (AccountMenu), and the
  * settings-panel styles the configuration pages share.
