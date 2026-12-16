@@ -105,3 +105,22 @@ func AuthorDefPromoter(ctx context.Context) store.DefPromoter {
 	}
 	return store.DefPromoter{Subject: subject, Class: class}
 }
+
+// SurfaceStarter is whom a run started for a parked surface by a member's
+// event runs as (RFC IH §6.13.4, P4b), captured from the author on ctx: the
+// run that makes a surface persistent or adopts it, or the owner's own
+// credential over HTTP. Each bit is the author's, by the rule above; the
+// user's own credentials are withheld when ctx's run had them withheld; the
+// ACL owner is whose set narrows the run, compiled again at each start.
+// gateOn is the deployment's operator-key gate.
+func SurfaceStarter(ctx context.Context, gateOn bool) *store.WorkspaceSurfaceStarter {
+	st := &store.WorkspaceSurfaceStarter{
+		Isolated:              AuthorIsolated(ctx),
+		OperatorKeyRestricted: AuthorOperatorKeyRestricted(ctx, gateOn),
+		NoUserScope:           RunIdentity(ctx).NoUserScope(),
+	}
+	if ref := AuthorACLOwner(ctx); ref != nil {
+		st.ACLTenantID, st.ACLSubject, st.ACLTokenDefID, st.ACLClass = ref.TenantID, ref.Subject, ref.TokenDefID, ref.Class
+	}
+	return st
+}

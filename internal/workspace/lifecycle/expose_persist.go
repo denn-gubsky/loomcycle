@@ -42,12 +42,16 @@ type PersistLimits struct {
 	IdleClose time.Duration
 	// MaxAssetBytes bounds what one park copies; 0 is 16 MiB.
 	MaxAssetBytes int64
+	// MaxStartsPerHour bounds the runs a parked surface's events start
+	// (on_event start), per surface; 0 is 6.
+	MaxStartsPerHour int
 }
 
 // The defaults of a PersistLimits that names none (RFC IH D32).
 const (
 	defaultPersistIdleClose = 7 * 24 * time.Hour
 	defaultPersistAssets    = 16 << 20
+	defaultPersistStarts    = 6
 	// SurfaceQueueMax is how many events wait on a parked surface's events
 	// channel for a run to adopt it (D27): the channel's own bound, after
 	// which the page is answered queue_full rather than the oldest dropped.
@@ -64,6 +68,9 @@ func (m *Manager) SetSurfacePersist(l PersistLimits) {
 	}
 	if l.MaxAssetBytes <= 0 {
 		l.MaxAssetBytes = defaultPersistAssets
+	}
+	if l.MaxStartsPerHour <= 0 {
+		l.MaxStartsPerHour = defaultPersistStarts
 	}
 	m.persist = l
 }
@@ -99,16 +106,15 @@ var (
 )
 
 // persistOnEvent checks an on_event an agent or the owner asks for: queue
-// (the default, ""), or start, which is RFC IH P4b's and refused until it
-// is built.
+// (the default, ""), or start (RFC IH P4b).
 func persistOnEvent(v string) (string, error) {
 	switch v {
 	case "", store.SurfaceOnEventQueue:
 		return store.SurfaceOnEventQueue, nil
 	case store.SurfaceOnEventStart:
-		return "", fmt.Errorf("%w: on_event start (a run started by a member's event) is not available yet; use queue", ErrPersistArgument)
+		return store.SurfaceOnEventStart, nil
 	}
-	return "", fmt.Errorf("%w: on_event %q: want queue", ErrPersistArgument, v)
+	return "", fmt.Errorf("%w: on_event %q: want queue or start", ErrPersistArgument, v)
 }
 
 // CheckOnEvent refuses an on_event a surface does not take, before
@@ -176,6 +182,9 @@ func (m *Manager) PersistSurface(ctx context.Context, o Owner, r store.Workspace
 			cur = store.WorkspaceSurfacePersist{Agent: agent, PersistedAt: m.now().UTC(), PersistedBy: "run " + o.RunID}
 		}
 		cur.OnEvent = mode
+		// Whom a member's event starts runs as is this run's identity now
+		// (P4b): a run with none recorded leaves none, so no run starts.
+		cur.Starter = cloneStarter(o.Starter)
 		return &cur, nil
 	}, "run "+o.RunID, o.UserID)
 }
@@ -275,7 +284,10 @@ func (m *Manager) writePersist(ctx context.Context, e store.WorkspaceExposure, n
 // closes now (released). Only the surface's own user, by their own
 // credential: every other caller, and a page that is not persistent, is
 // ErrExposureNotFound or ErrNotPersistent.
-func (m *Manager) UpdatePersistAs(ctx context.Context, tenantID, userID, id string, onEvent *string, off bool) (store.WorkspaceExposure, error) {
+//
+// starter is the owner's own identity as their credential carries it: a
+// change to on_event start records it as whom the started runs run as.
+func (m *Manager) UpdatePersistAs(ctx context.Context, tenantID, userID, id string, onEvent *string, off bool, starter *store.WorkspaceSurfaceStarter) (store.WorkspaceExposure, error) {
 	e, err := m.OwnedSurface(ctx, tenantID, userID, id)
 	if err != nil {
 		return store.WorkspaceExposure{}, err
@@ -302,6 +314,9 @@ func (m *Manager) UpdatePersistAs(ctx context.Context, tenantID, userID, id stri
 		}
 		if mode != "" {
 			cur.OnEvent = mode
+		}
+		if mode == store.SurfaceOnEventStart {
+			cur.Starter = cloneStarter(starter)
 		}
 		return &cur, nil
 	}, "person "+userID, userID)
@@ -494,6 +509,8 @@ func (m *Manager) parkSurface(ctx context.Context, r store.WorkspaceRow, e store
 		return false
 	}
 	rec.Cursors = m.runCursors(ctx, r)
+	// The run that held it ends here: no start is in flight past it.
+	rec.Starting = nil
 	b, err := json.Marshal(rec)
 	if err != nil {
 		return false
@@ -752,6 +769,13 @@ func (m *Manager) AdoptSurface(ctx context.Context, o Owner, r store.WorkspaceRo
 	adopted, err := m.store.WorkspaceExposureGet(ctx, e.TenantID, e.ID)
 	if err != nil {
 		return Adopted{}, err
+	}
+	if next, err := m.recordAdopter(ctx, adopted, o); err != nil {
+		// The surface is this run's: only whom a later start runs as is
+		// left as the run before had it, that same user and agent's.
+		m.log.Warn("cannot record whom a member's event starts runs as on an adopted surface", "exposure_id", e.ID, "err", err)
+	} else {
+		adopted = next
 	}
 	return Adopted{Exposure: adopted, Feeds: e.FluidFeeds}, nil
 }

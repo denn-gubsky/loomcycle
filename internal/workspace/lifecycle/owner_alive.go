@@ -43,7 +43,9 @@ import (
 //     FindTemplate, GetTemplate, Templates, DeleteTemplate.
 //
 // Not covered: what reads a page for a person rather than a run (a page's
-// admission, the owner's HTTP routes, the sweep), which hold the page to
+// admission, the owner's HTTP routes, the sweep, the claim of a run a
+// member's event starts — ClaimSurfaceStart, whose run then passes this
+// gate itself when it opens the workspace and adopts), which hold the page to
 // its owner through ownerGone instead. A new entry point that acts for a
 // run's owner calls it too, and joins the parity test
 // TestOwnerAlive_EveryEntryPointRefusesARunThatOutlivedItsUser.
