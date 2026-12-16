@@ -162,6 +162,10 @@ tools it matches, its body, its fail mode and timeout.
 - A shared HookDef — one written with no tenant, which every tenant's
   definitions fall back to — may only be created, forked, promoted, retired
   or deleted by an operator.
+- Retiring or un-retiring the ACTIVE version changes what every reference to
+  the name in the tenant gets, so it is held to the same rule as `promote`:
+  only the name's holder or an operator, and inside a run only a hook a run
+  promoted. Another version is retired freely.
 
 Surfaces: `POST /v1/_hookdef` (and `GET /v1/_hookdef/names`), the MCP tool
 `hookdef`, the gRPC `HookDef` RPC, and the TS / Python adapters (`hookDef` /
