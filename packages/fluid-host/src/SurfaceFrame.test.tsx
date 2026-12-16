@@ -480,12 +480,23 @@ describe("SurfaceFrame: the person's role (RFC IH)", () => {
     expect(onRole).toHaveBeenCalledWith("participant");
   });
 
-  it("reads a page with no role as its owner's", async () => {
+  it("reads a page with no role but its run and workspace as its owner's", async () => {
     const client = Object.assign(fakeClient(), {
-      getExposure: vi.fn(async () => ({ exposure_id: "exp_1", state: "live" })),
+      getExposure: vi.fn(async () => ({ exposure_id: "exp_1", state: "live", run_id: "r1", workspace: "plan" })),
     });
     await render(<SurfaceFrame {...props(client as unknown as SurfaceFrameClient)} />);
     expect(wrapper().getAttribute("data-role")).toBe("owner");
+  });
+
+  it("names no role when the answer has none and no run or workspace (an older server's, to a member)", async () => {
+    const client = Object.assign(fakeClient(), {
+      getExposure: vi.fn(async () => ({ exposure_id: "exp_1", state: "live", run_id: "", workspace: "" })),
+    });
+    const onRole = vi.fn();
+    await render(<SurfaceFrame {...props(client as unknown as SurfaceFrameClient, { onRole })} />);
+    expect(client.getExposure).toHaveBeenCalled();
+    expect(wrapper().hasAttribute("data-role")).toBe(false);
+    expect(onRole).not.toHaveBeenCalled();
   });
 
   it("names no role when it cannot read one, and still shows the page", async () => {

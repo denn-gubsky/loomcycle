@@ -147,6 +147,8 @@
   let reportedRev = -1;
   const reportedAt = [];
   function reportError(err) {
+    // A viewer raises no render error: the core refuses it (403 viewer).
+    if (viewer) return;
     const now = Date.now();
     while (reportedAt.length && now - reportedAt[0] > 60000) reportedAt.shift();
     if (rev === reportedRev || reportedAt.length >= 5) return;
@@ -454,11 +456,23 @@
 
   // viewerMark draws a viewer's controls off: the node types that post a
   // gesture or bound input. Tabs, sections, sorting, dialogs and the map
-  // stay the person's own (RFC IH §6.5), so they are left as they are.
-  // Run after claimMark, which sets inert from the claim alone.
-  const VIEWER_OFF = new Set(["form", "choice", "button", "choices", "text_input", "number_input",
+  // stay the person's own (RFC IH §6.5), so they are left as they are. A
+  // form's own submit button goes off, not the form, so tabs and sections
+  // inside it stay the viewer's to open. Run after claimMark, which sets
+  // inert from the claim alone.
+  const VIEWER_OFF = new Set(["choice", "button", "choices", "text_input", "number_input",
     "date_input", "slider", "toggle", "rating"]);
   function viewerMark(el, node) {
+    if (node.type === "form") {
+      // The form draws a new submit button on every update.
+      const submit = el.querySelector(":scope > .fl-form-submit");
+      if (submit && viewer) {
+        submit.dataset.flViewerOff = "";
+        submit.setAttribute("aria-disabled", "true");
+        submit.inert = true;
+      }
+      return;
+    }
     const off = viewer && VIEWER_OFF.has(node.type);
     if (off) {
       el.dataset.flViewerOff = "";
@@ -3245,7 +3259,9 @@
   // Amendment 5): display context the core passes on, never the value.
   async function send(node, h, value, tz) {
     if (viewer) {
-      toast("You can view this page, not act on it.");
+      // A tab switched or a dialog closed is the viewer's own page's: it
+      // happened, so say nothing. Any other gesture did not.
+      if (node.type !== "tabs" && node.type !== "dialog") toast("You can view this page, not act on it.");
       return;
     }
     const sentRev = rev;

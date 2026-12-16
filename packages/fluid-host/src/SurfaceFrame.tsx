@@ -225,7 +225,10 @@ export function SurfaceFrame(props: SurfaceFrameProps) {
   const src = frame && frame.id === exposureId ? frame.src : null;
 
   // The person's role: the prop, else read once per page. A member's read
-  // names their role; the owner's names none, so it is the owner.
+  // names their role. The owner's names none, but so does an older
+  // server's answer to a member: the owner is told apart by what only the
+  // owner reads, the run and the workspace, which the server blanks for a
+  // member. An answer that shows neither leaves the role unknown.
   const roleProp = props.role;
   const [readRole, setReadRole] = useState<{ id: string; role: SurfaceRole } | null>(null);
   const canRead = typeof client.getExposure === "function";
@@ -235,8 +238,15 @@ export function SurfaceFrame(props: SurfaceFrameProps) {
     client.getExposure!(exposureId, { signal: ac.signal }).then(
       (st) => {
         if (ac.signal.aborted) return;
-        const r = (st as { role?: unknown }).role;
-        setReadRole({ id: exposureId, role: r === "participant" || r === "viewer" ? r : "owner" });
+        const { role: r, run_id: run, workspace: ws } = st as {
+          role?: unknown;
+          run_id?: unknown;
+          workspace?: unknown;
+        };
+        let role: SurfaceRole | null = null;
+        if (r === "participant" || r === "viewer") role = r;
+        else if (r === undefined && ((typeof run === "string" && run) || (typeof ws === "string" && ws))) role = "owner";
+        if (role) setReadRole({ id: exposureId, role });
       },
       () => {},
     );

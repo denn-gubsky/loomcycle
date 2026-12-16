@@ -118,6 +118,7 @@ const shared = await bobClient.listExposures({ shared: true });
 ))}
 ```
 
+- The frame reads the role once per mount (when you pass no `role`). A role changed while the page is open shows in the page at once, but not in `data-role` or `onRole` until the frame mounts again. An answer that names no role and shows no run or workspace (an older server, read by a member) leaves the role unknown: no `data-role`, no `onRole`.
 - The page learns the person's role from the server and draws a viewer's controls off itself; the server refuses a viewer's gesture whatever the page does. The `role` prop and `data-role` are for your labels and styles, never a permission.
 - A member's lease keeps the page from closing idle; a participant's also keeps the owner's parked run, a viewer's does not. A member's release ends nothing: the lease lapses.
 - A member removed, or their group membership ended, loses the page within seconds: the frame's next request answers 404 and the page shows it closed.
