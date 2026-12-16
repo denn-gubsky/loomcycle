@@ -373,6 +373,11 @@ var tableCoverageMap = map[string]tableCoverage{
 	// workspace row, in P4.
 	"workspace_exposure_members": {Kind: coverOmitted, Backends: onBoth,
 		Reason: "RFC IH P1: a live surface's members go with its exposure, which is not carried; a parked persistent surface's travel inside its durable workspace's entry (RFC IH D31)"},
+	// RFC IH P4a: each deletion of a user row, so a deleted owner's
+	// persistent surfaces close. A snapshot carries the users it was taken
+	// with; a deletion after it is the target's own, made there.
+	"user_deletions": {Kind: coverOmitted, Backends: onBoth,
+		Reason: "RFC IH §6.13.5: a deletion mark is the deployment's own record of a delete made on it; a snapshot carries the users as they were when it was taken"},
 	// RFC IH P4a: the pictures and scripts a parked surface's park copied.
 	"workspace_exposure_assets": {Kind: coverOmitted, Backends: onBoth,
 		Reason: "RFC IH D31: a parked persistent surface's copies travel inside its durable workspace's entry; a live surface keeps none"},

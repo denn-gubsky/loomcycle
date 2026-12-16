@@ -13,6 +13,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -572,11 +573,11 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, "user_delete_failed", err.Error())
 		return
 	}
-	// Its persistent surfaces close before the row goes (RFC IH §6.13.5,
-	// owner_gone): a page must not stay reachable on an account that is no
-	// more. A close that fails stops the delete, for the operator to retry.
+	// Its pages close before the row goes (RFC IH §6.13.5, owner_gone): a
+	// page must not stay reachable on an account that is no more. A close
+	// that fails stops the delete, for the operator to retry.
 	if err := s.closeUserSurfaces(r.Context(), tenant, subject); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "user_delete_failed", "the user's persistent surfaces could not be closed: "+err.Error())
+		writeJSONError(w, http.StatusInternalServerError, "user_delete_failed", "the user's pages could not be closed: "+err.Error())
 		return
 	}
 	removed, err := s.store.UserDelete(r.Context(), tenant, subject)
@@ -591,6 +592,13 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 	if !removed {
 		writeJSONError(w, http.StatusNotFound, "user_not_found", "no such user in this tenant")
 		return
+	}
+	// And again once the row and its deletion mark are written: a page a
+	// still-live run of the user opened in between closes too (the mark
+	// refuses any later one). A failure here is logged: the row is gone,
+	// and the sweep closes what is left owner_gone.
+	if err := s.closeUserSurfaces(r.Context(), tenant, subject); err != nil {
+		slog.WarnContext(r.Context(), "users: cannot close a deleted user's pages; the sweep closes them", "tenant", tenant, "err", err)
 	}
 	// The store retired the user's bindings and dropped its memberships with
 	// the row: refresh the cached sets everywhere, and audit it.

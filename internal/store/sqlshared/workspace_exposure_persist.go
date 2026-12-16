@@ -215,3 +215,17 @@ func ChannelDropWorkspaceChannels(ctx context.Context, db DB, tenantID, prefix s
 	}
 	return int(dropped), nil
 }
+
+// UserLastDeletedAt reads the latest deletion mark of a user.
+func UserLastDeletedAt(ctx context.Context, q Querier, tenantID, subject string) (time.Time, bool, error) {
+	var at time.Time
+	err := q.QueryRow(ctx, `SELECT deleted_at FROM user_deletions WHERE tenant_id = ? AND subject = ? ORDER BY deleted_at DESC LIMIT 1`,
+		tenantID, subject).Scan(q.Dialect().TimeDest(&at))
+	if IsNoRows(err) {
+		return time.Time{}, false, nil
+	}
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("user last deleted at: %w", err)
+	}
+	return at.UTC(), true, nil
+}

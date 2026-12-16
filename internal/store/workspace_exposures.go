@@ -91,10 +91,6 @@ type WorkspaceExposure struct {
 	// when it parked, nil while a run holds it.
 	OwnerState string
 	ParkedAt   *time.Time
-	// OwnerRow records that the page's user had a user row when it was
-	// exposed: the deployment keeps rows for its users, so a row missing
-	// later was deleted (RFC IH §6.13.5, owner_gone).
-	OwnerRow bool
 
 	// MemberRole is not stored. It is how the caller a read opened the page
 	// for reaches it (RFC IH §6.3): "" for the page's own user, else the
@@ -140,10 +136,6 @@ type WorkspaceSurfacePersist struct {
 	PersistedAt time.Time `json:"persisted_at"`
 	// PersistedBy is who made it persistent: "run <run id>".
 	PersistedBy string `json:"persisted_by"`
-	// OwnerRow records that the owner had a user row when the surface was
-	// made persistent or parked: a row missing later was deleted, and the
-	// owner is gone. A deployment that keeps no user rows never sets it.
-	OwnerRow bool `json:"owner_row,omitempty"`
 	// Cursors are where the run that held it had read each listened
 	// channel of the surface to, recorded at its park, by the channel's
 	// name: an adopting run goes on from there, so it receives what was

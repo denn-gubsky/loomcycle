@@ -209,8 +209,7 @@ func volumesSection() schemaPlan {
 			shared_with_feeds       INTEGER NOT NULL DEFAULT 0,
 			persist                 TEXT,
 			owner_state             TEXT NOT NULL DEFAULT 'run',
-			parked_at               INTEGER,
-			owner_row               INTEGER NOT NULL DEFAULT 0
+			parked_at               INTEGER
 		)`,
 		`CREATE INDEX IF NOT EXISTS workspace_exposures_by_workspace ON workspace_exposures (tenant_id, workspace_id)`,
 		`CREATE INDEX IF NOT EXISTS workspace_exposures_by_last_used ON workspace_exposures (last_used_at)`,
@@ -243,6 +242,15 @@ func volumesSection() schemaPlan {
 			size        INTEGER NOT NULL,
 			bytes       BLOB    NOT NULL,
 			PRIMARY KEY (tenant_id, exposure_id, path)
+		)`,
+		// RFC IH P4a: each deletion of a user row, so a persistent surface
+		// whose owner was deleted closes (owner_gone). Mirrors postgres
+		// migration 0173.
+		`CREATE TABLE IF NOT EXISTS user_deletions (
+			tenant_id  TEXT    NOT NULL DEFAULT '',
+			subject    TEXT    NOT NULL,
+			deleted_at INTEGER NOT NULL,
+			PRIMARY KEY (tenant_id, subject, deleted_at)
 		)`,
 		// RFC L OSS multi-tenant authorization — bearer tokens bound to
 		// an authoritative principal (tenant_id + subject + allowed_scopes).

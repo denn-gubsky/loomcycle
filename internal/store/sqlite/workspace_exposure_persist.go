@@ -39,3 +39,7 @@ func (s *Store) WorkspaceExposureAssetGet(ctx context.Context, tenantID, id, pat
 func (s *Store) ChannelDropWorkspaceChannels(ctx context.Context, tenantID, prefix string, names []string, keep bool) (int, error) {
 	return sqlshared.ChannelDropWorkspaceChannels(ctx, s.shared(), tenantID, prefix, names, keep)
 }
+
+func (s *Store) UserLastDeletedAt(ctx context.Context, tenantID, subject string) (time.Time, bool, error) {
+	return sqlshared.UserLastDeletedAt(ctx, s.shared(), tenantID, subject)
+}

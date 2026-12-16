@@ -131,16 +131,16 @@ func (m *Manager) Expose(ctx context.Context, o Owner, name string, port int, ti
 	if err != nil {
 		return store.WorkspaceExposure{}, err
 	}
-	// Whether the deployment keeps a row for this user, recorded on the
-	// page: a persistent surface's owner whose row is missing later was
-	// deleted (RFC IH §6.13.5). A fault reading it refuses the page.
-	ownerRow, err := m.hasUserRow(ctx, r.TenantID, r.UserID)
-	if err != nil {
+	// A run still live after its user was deleted shows no new page (RFC
+	// IH §6.13.5): its user is gone. A fault reading it refuses the page.
+	if deleted, err := m.userDeleted(ctx, r.TenantID, r.UserID); err != nil {
 		return store.WorkspaceExposure{}, err
+	} else if deleted {
+		return store.WorkspaceExposure{}, ErrOwnerGone
 	}
 	e, err := m.store.WorkspaceExposureCreate(ctx, store.WorkspaceExposure{ID: id, TenantID: r.TenantID, UserID: r.UserID,
-		WorkspaceID: r.ID, Port: port, Title: title, Kind: kind, WorkspaceName: r.Name, RunID: r.OwnerRunID, IdleTimeoutS: idle,
-		OwnerRow: ownerRow}, m.expose.MaxPerWorkspace)
+		WorkspaceID: r.ID, Port: port, Title: title, Kind: kind, WorkspaceName: r.Name, RunID: r.OwnerRunID, IdleTimeoutS: idle},
+		m.expose.MaxPerWorkspace)
 	var lim *store.ErrExposureLimit
 	var conflict *store.ErrConflict
 	switch {

@@ -457,9 +457,6 @@ func columnsSection2() schemaPlan {
 		`ALTER TABLE workspace_exposures ADD COLUMN persist TEXT`,
 		`ALTER TABLE workspace_exposures ADD COLUMN owner_state TEXT NOT NULL DEFAULT 'run'`,
 		`ALTER TABLE workspace_exposures ADD COLUMN parked_at INTEGER`,
-		// Whether the page's user had a user row when it was exposed (RFC
-		// IH §6.13.5); 0 for every row before. Mirrors postgres 0173.
-		`ALTER TABLE workspace_exposures ADD COLUMN owner_row INTEGER NOT NULL DEFAULT 0`,
 	}}
 }
 

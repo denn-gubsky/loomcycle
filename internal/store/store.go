@@ -2684,6 +2684,13 @@ type UserStore interface {
 	// erasure's tombstone is never deleted: ErrUserErased.
 	UserDelete(ctx context.Context, tenantID, subject string) (bool, error)
 
+	// UserLastDeletedAt is when (tenantID, subject)'s user row was last
+	// deleted, and whether it ever was: UserDelete marks each deletion in
+	// its own transaction (RFC IH §6.13.5), and the mark is never removed,
+	// so a missing row of a deleted user is told apart from a deployment
+	// that keeps no user rows.
+	UserLastDeletedAt(ctx context.Context, tenantID, subject string) (time.Time, bool, error)
+
 	// ListTenants enumerates tenants that have RUN something, with derived
 	// per-tenant counts. A GROUP BY over runs.tenant_id, mirroring ListUsers —
 	// there is no tenants table, and this deliberately does not create one.

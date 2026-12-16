@@ -65,6 +65,7 @@ func RunWorkspaces(t *testing.T, factory Factory) {
 		"ExposureParkAndAdoptMoveTheOwner":   testWorkspaceExposureParkAndAdoptMoveTheOwner,
 		"ExposureAssetsGoWithTheirSurface":   testWorkspaceExposureAssetsGoWithTheirSurface,
 		"ChannelDropSelectionKeepsTheRest":   testWorkspaceChannelDropSelectionKeepsTheRest,
+		"UserDeleteLeavesAMark":              testWorkspaceUserDeleteLeavesAMark,
 		"DurableNameIsUniquePerUser":         testWorkspaceDurableNameIsUniquePerUser,
 		"PinAndUnpinAreCompareAndSet":        testWorkspacePinAndUnpinAreCompareAndSet,
 		"ParkedRowIsReachedByNoRun":          testWorkspaceParkedRowIsReachedByNoRun,

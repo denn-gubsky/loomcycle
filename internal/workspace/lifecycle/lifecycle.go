@@ -52,6 +52,7 @@ type Store interface {
 	ChannelAckAs(ctx context.Context, key store.ChannelCursorKey, cursor string) error
 	ChannelPeek(ctx context.Context, tenantID, channel string, scope store.MemoryScope, scopeID, fromCursor string, limit int) ([]store.ChannelMessage, error)
 	UserGet(ctx context.Context, tenantID, subject string) (store.UserRow, error)
+	UserLastDeletedAt(ctx context.Context, tenantID, subject string) (time.Time, bool, error)
 }
 
 // Limits are the operator's workspace bounds (config workspace:, resolved).

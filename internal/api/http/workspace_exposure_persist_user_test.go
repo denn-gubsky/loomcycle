@@ -50,7 +50,8 @@ func TestDeleteUser_ClosesPersistentSurfacesFirst(t *testing.T) {
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("delete: %d %s", rec.Code, rec.Body.String())
 	}
-	if len(c.closed) != 1 || c.closed[0] != "acme/alice" {
-		t.Fatalf("closed = %v; want acme/alice's surfaces", c.closed)
+	// Before the row goes, and again after it, for a page opened between.
+	if len(c.closed) != 2 || c.closed[0] != "acme/alice" || c.closed[1] != "acme/alice" {
+		t.Fatalf("closed = %v; want acme/alice's pages before and after the delete", c.closed)
 	}
 }

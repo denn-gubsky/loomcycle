@@ -251,3 +251,33 @@ func testWorkspaceChannelDropSelectionKeepsTheRest(t *testing.T, s store.Store) 
 		t.Error("a drop of every workspace's channels was taken; want refused")
 	}
 }
+
+// A user's delete marks itself in its own transaction, in its tenant only,
+// and the mark outlives a user made again under the subject (RFC IH
+// §6.13.5): what tells a deleted owner from one with no row ever.
+func testWorkspaceUserDeleteLeavesAMark(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	if _, marked, err := s.UserLastDeletedAt(ctx, "acme", "alice"); err != nil || marked {
+		t.Fatalf("a user never deleted reads marked %v, %v", marked, err)
+	}
+	if err := s.UserCreate(ctx, store.UserRow{TenantID: "acme", Subject: "alice", AccessMode: "tenant", Status: "active", CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	before := time.Now().Add(-time.Second)
+	if ok, err := s.UserDelete(ctx, "acme", "alice"); err != nil || !ok {
+		t.Fatalf("delete = %v, %v", ok, err)
+	}
+	at, marked, err := s.UserLastDeletedAt(ctx, "acme", "alice")
+	if err != nil || !marked || at.Before(before) {
+		t.Fatalf("after the delete = %v, %v, %v; want marked now", at, marked, err)
+	}
+	if _, marked, _ := s.UserLastDeletedAt(ctx, "other", "alice"); marked {
+		t.Fatal("another tenant's alice reads deleted")
+	}
+	if err := s.UserCreate(ctx, store.UserRow{TenantID: "acme", Subject: "alice", AccessMode: "tenant", Status: "active", CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if _, marked, _ := s.UserLastDeletedAt(ctx, "acme", "alice"); !marked {
+		t.Fatal("a user made again cleared the old one's mark")
+	}
+}

@@ -4,15 +4,17 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
-// The second review of RFC IH P4a's owner check: a read fault, or a row
-// deleted before the surface was made persistent, must not read as "this
-// deployment keeps no user rows". Each test failed before the fix.
+// The owner check of a persistent surface, as the security review of RFC
+// IH P4a tightened it: a read fault is never taken for "no row", and a
+// deleted user is told by the deletion's mark, never inferred from a
+// missing row. Each test failed before its fix.
 
-// faultyUsers fails every user read, as a store fault would.
+// faultyUsers fails every user row read, as a store fault would.
 type faultyUsers struct {
 	Store
 }
@@ -41,31 +43,69 @@ func TestSurfacePark_OwnerReadFaultClosesInsteadOfParking(t *testing.T) {
 	}
 }
 
-// The owner had a row when the page opened and it is gone before the
-// persist: the persist is refused.
-func TestSurfacePersist_OwnerRowDeletedBeforePersistRefused(t *testing.T) {
-	p := newPersistFixtureWith(t, true, false)
-	if !p.e.OwnerRow {
-		t.Fatal("the exposure did not record its owner's row at creation")
-	}
-	if _, err := p.st.UserDelete(context.Background(), "acme", "alice"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := p.m.PersistSurface(context.Background(), p.o, p.r, p.e, persistAgent, "", false); !errors.Is(err, ErrOwnerGone) {
-		t.Fatalf("persist after the owner's row went = %v; want ErrOwnerGone", err)
+func deleteAlice(t *testing.T, p *persistFixture) {
+	t.Helper()
+	if ok, err := p.st.UserDelete(context.Background(), "acme", "alice"); err != nil || !ok {
+		t.Fatalf("delete alice = %v, %v", ok, err)
 	}
 }
 
-// The owner's row is gone before the park: the surface closes owner_gone
-// instead of parking.
-func TestSurfacePark_OwnerRowDeletedBeforeParkCloses(t *testing.T) {
-	p := newPersistFixtureWith(t, true, true)
-	if _, err := p.st.UserDelete(context.Background(), "acme", "alice"); err != nil {
-		t.Fatal(err)
+// A run still live after its user was deleted shows no new page and keeps
+// none past itself: the expose and the persist are refused.
+func TestSurfaceOwnerDeleted_LiveRunExposesAndPersistsNothing(t *testing.T) {
+	p := newPersistFixtureWith(t, true, false)
+	deleteAlice(t, p)
+	if _, err := p.m.Expose(context.Background(), p.o, "board", 8000, "More", "", 0); !errors.Is(err, ErrOwnerGone) {
+		t.Fatalf("expose by a deleted user's live run = %v; want ErrOwnerGone", err)
 	}
+	if _, err := p.m.PersistSurface(context.Background(), p.o, p.r, p.e, persistAgent, "", false); !errors.Is(err, ErrOwnerGone) {
+		t.Fatalf("persist by a deleted user's live run = %v; want ErrOwnerGone", err)
+	}
+}
+
+// A persistent surface whose user was deleted while its run was live
+// closes owner_gone at the run's end instead of parking.
+func TestSurfaceOwnerDeleted_ParkClosesOwnerGone(t *testing.T) {
+	p := newPersistFixtureWith(t, true, true)
+	deleteAlice(t, p)
 	p.endRun(t, p.o)
 	if e := p.row(t); e.Live() || e.ClosedReason != SurfaceOwnerGone {
-		t.Fatalf("after a park with the owner's row gone = %+v; want closed owner_gone", e)
+		t.Fatalf("after the run of a deleted user = %+v; want closed owner_gone", e)
+	}
+}
+
+// A parked surface whose user was deleted is never adopted, and closes.
+func TestSurfaceOwnerDeleted_AdoptRefusedAndCloses(t *testing.T) {
+	p := newPersistFixtureWith(t, true, true)
+	p.endRun(t, p.o)
+	o2 := p.run(t, "alice")
+	r2 := p.openBoard(t, o2)
+	deleteAlice(t, p)
+	if _, err := p.m.AdoptSurface(context.Background(), o2, r2, persistAgent); !errors.Is(err, ErrNoParkedSurface) {
+		t.Fatalf("adopt after the owner's delete = %v; want ErrNoParkedSurface", err)
+	}
+	if e := p.row(t); e.Live() || e.ClosedReason != SurfaceOwnerGone {
+		t.Fatalf("after the refused adoption = %+v; want closed owner_gone", e)
+	}
+}
+
+// A user made again under the same subject does not bring the old one's
+// parked surfaces back; a page they open afresh is theirs.
+func TestSurfaceOwnerDeleted_RecreatedUserDoesNotRevive(t *testing.T) {
+	p := newPersistFixtureWith(t, true, true)
+	p.endRun(t, p.o)
+	deleteAlice(t, p)
+	if err := p.st.UserCreate(context.Background(), store.UserRow{TenantID: "acme", Subject: "alice", AccessMode: "tenant",
+		Status: "active", CreatedAt: time.Now().Add(time.Second)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := p.m.OpenExposure(context.Background(), "acme", "alice", p.e.ID); !errors.Is(err, ErrExposureNotFound) {
+		t.Fatalf("the old surface after the user was made again = %v; want not found", err)
+	}
+	o2 := p.run(t, "alice")
+	p.openBoard(t, o2)
+	if _, err := p.m.Expose(context.Background(), o2, "board", 8000, "New", "", 0); err != nil {
+		t.Fatalf("a page of the user made again: %v", err)
 	}
 }
 

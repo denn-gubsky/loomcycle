@@ -155,14 +155,12 @@ func (m *Manager) PersistSurface(ctx context.Context, o Owner, r store.Workspace
 	if err != nil && !off {
 		return store.WorkspaceExposure{}, err
 	}
-	ownerRow := false
 	if !off {
 		// The owner must still have the account the page was opened
 		// under; a fault reading it refuses the persist.
-		if ownerRow, err = m.hasUserRow(ctx, o.TenantID, o.UserID); err != nil {
+		if gone, err := m.ownerGone(ctx, e); err != nil {
 			return store.WorkspaceExposure{}, err
-		}
-		if e.OwnerRow && !ownerRow {
+		} else if gone {
 			return store.WorkspaceExposure{}, ErrOwnerGone
 		}
 	}
@@ -174,27 +172,32 @@ func (m *Manager) PersistSurface(ctx context.Context, o Owner, r store.Workspace
 			cur = store.WorkspaceSurfacePersist{Agent: agent, PersistedAt: m.now().UTC(), PersistedBy: "run " + o.RunID}
 		}
 		cur.OnEvent = mode
-		cur.OwnerRow = cur.OwnerRow || ownerRow || e.OwnerRow
 		return &cur, nil
 	}, "run "+o.RunID, o.UserID)
 }
 
-// hasUserRow reports whether user has a row in tenantID (any status): what
-// a page records at its exposure, so a row missing later reads as deleted.
-// A fault is returned, never read as no row.
-func (m *Manager) hasUserRow(ctx context.Context, tenantID, user string) (bool, error) {
+// userDeleted reports whether user of tenantID was deleted and not made
+// again since (RFC IH §6.13.5): a deletion mark, and no user row created
+// after it. A missing row alone is never read as deleted, nor as there: a
+// deployment that keeps no user rows has users all the same, and the mark
+// is what tells the two apart. A fault is returned, never read as either.
+func (m *Manager) userDeleted(ctx context.Context, tenantID, user string) (bool, error) {
 	if user == "" {
 		return false, nil
+	}
+	at, marked, err := m.store.UserLastDeletedAt(ctx, tenantID, user)
+	if err != nil || !marked {
+		return false, err
 	}
 	row, err := m.store.UserGet(ctx, tenantID, user)
 	var nf *store.ErrNotFound
 	if errors.As(err, &nf) {
-		return false, nil
+		return true, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	return row.TenantID == tenantID, nil
+	return !row.CreatedAt.After(at), nil
 }
 
 // writePersist writes what next makes of e's record by compare-and-set,
@@ -450,18 +453,17 @@ func (m *Manager) parkSurface(ctx context.Context, r store.WorkspaceRow, e store
 	// The owner must still have the account the page was opened under: a
 	// park that cannot tell, or finds it gone, closes the surface instead
 	// of keeping it (§6.13.5).
-	has, err := m.hasUserRow(ctx, r.TenantID, r.UserID)
+	gone, err := m.ownerGone(ctx, e)
 	if err != nil {
 		m.log.Warn("cannot read a parking surface's owner; it closes with its run", "exposure_id", e.ID, "err", err)
 		return false
 	}
-	if (e.OwnerRow || rec.OwnerRow) && !has {
+	if gone {
 		if _, err := m.closeExposure(ctx, e.TenantID, e, SurfaceOwnerGone, now); err != nil {
 			m.log.Warn("cannot close a surface whose owner is gone", "exposure_id", e.ID, "err", err)
 		}
 		return false
 	}
-	rec.OwnerRow = rec.OwnerRow || has
 	rec.Cursors = m.runCursors(ctx, r)
 	b, err := json.Marshal(rec)
 	if err != nil {
@@ -750,17 +752,25 @@ func (m *Manager) CloseUserSurfaces(ctx context.Context, tenantID, subject strin
 	return errors.Join(errs...)
 }
 
-// ownerGone reports whether parked surface e's owner can no longer sign in
-// (§6.13.5): their user row is there and not active, or it is missing
-// while the record notes the owner had one (deleted). No row and no such
-// note is not gone: a deployment that keeps no user rows has owners all
-// the same.
+// ownerGone reports whether surface e's owner can no longer sign in under
+// the account the page was opened with (§6.13.5): the user was deleted
+// after the page was created (a deletion mark newer than it; a user made
+// again under the same subject does not bring the old one's pages back),
+// or their row is there and not active. A missing row with no mark is not
+// gone: a deployment that keeps no user rows has owners all the same. A
+// fault is returned, never read as either.
 func (m *Manager) ownerGone(ctx context.Context, e store.WorkspaceExposure) (bool, error) {
+	at, marked, err := m.store.UserLastDeletedAt(ctx, e.TenantID, e.UserID)
+	if err != nil {
+		return false, err
+	}
+	if marked && !at.Before(e.CreatedAt) {
+		return true, nil
+	}
 	row, err := m.store.UserGet(ctx, e.TenantID, e.UserID)
 	var nf *store.ErrNotFound
 	if errors.As(err, &nf) {
-		rec, _ := store.ParsePersist(e.Persist)
-		return rec.OwnerRow || e.OwnerRow, nil
+		return false, nil
 	}
 	if err != nil {
 		return false, err
