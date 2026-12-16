@@ -47,11 +47,11 @@ func (e *gitSyncEnv) docsHead(t *testing.T) string {
 func TestDocumentSyncPush_ALocalEditToAnAutoPushBindingReachesTheFileOnce(t *testing.T) {
 	e, p := newSyncPushEnv(t)
 	docID := e.bindPushed(t, "auto", "push", true)
-	p.RunOnce(e.ctx) // consumes the import and the first sync's changes
+	p.RunOnce(context.Background()) // consumes the import and the first sync's changes
 	head := e.docsHead(t)
 
 	e.setBody(t, docID, "Two", "second, edited here")
-	p.RunOnce(e.ctx)
+	p.RunOnce(context.Background())
 	if got := remoteFile(t, e.f, "docs", "notes/auto.md"); !strings.Contains(got, "second, edited here") {
 		t.Fatalf("after the pusher the file is %q, want the local edit", got)
 	}
@@ -59,7 +59,7 @@ func TestDocumentSyncPush_ALocalEditToAnAutoPushBindingReachesTheFileOnce(t *tes
 		t.Fatal("the pusher made no commit")
 	}
 	head = e.docsHead(t)
-	p.RunOnce(e.ctx)
+	p.RunOnce(context.Background())
 	if e.docsHead(t) != head {
 		t.Error("a tick with no new change committed again")
 	}
@@ -69,12 +69,12 @@ func TestDocumentSyncPush_OnlyAutoBindingsThatPushAreSynced(t *testing.T) {
 	e, p := newSyncPushEnv(t)
 	manual := e.bindPushed(t, "manual", "push", false)
 	pullOnly := e.bindPushed(t, "pull", "pull", true)
-	p.RunOnce(e.ctx)
+	p.RunOnce(context.Background())
 	head := e.docsHead(t)
 
 	e.setBody(t, manual, "Two", "manual edit")
 	e.setBody(t, pullOnly, "Two", "pull edit")
-	p.RunOnce(e.ctx)
+	p.RunOnce(context.Background())
 	if e.docsHead(t) != head {
 		t.Errorf("the pusher synced a binding without auto or one that only pulls: %s", gitRun(t, e.f.bare, "log", "-1", "--format=%B", "docs"))
 	}
@@ -85,17 +85,17 @@ func TestDocumentSyncPush_OnlyAutoBindingsThatPushAreSynced(t *testing.T) {
 func TestDocumentSyncPush_AChangeIsSyncedOnlyOnceQuiet(t *testing.T) {
 	e, p := newSyncPushEnv(t)
 	docID := e.bindPushed(t, "quiet", "push", true)
-	p.RunOnce(e.ctx)
+	p.RunOnce(context.Background())
 	head := e.docsHead(t)
 
 	e.setBody(t, docID, "Two", "still typing")
 	p.now = time.Now // the edit is a moment old
-	p.RunOnce(e.ctx)
+	p.RunOnce(context.Background())
 	if e.docsHead(t) != head {
 		t.Fatal("a change inside the quiet period was synced")
 	}
 	p.now = func() time.Time { return time.Now().Add(time.Minute) }
-	p.RunOnce(e.ctx)
+	p.RunOnce(context.Background())
 	if !strings.Contains(remoteFile(t, e.f, "docs", "notes/quiet.md"), "still typing") {
 		t.Error("the change was not synced once it was quiet")
 	}
@@ -106,13 +106,13 @@ func TestDocumentSyncPush_AChangeIsSyncedOnlyOnceQuiet(t *testing.T) {
 func TestDocumentSyncPush_ItsOwnPullWritesDoNotLoop(t *testing.T) {
 	e, p := newSyncPushEnv(t)
 	docID := e.bindPushed(t, "both", "both", true)
-	p.RunOnce(e.ctx)
+	p.RunOnce(context.Background())
 
 	// The file and this side each change a different part; the pusher's sync
 	// merges both, writing the file's part here.
 	remoteCommit(t, e.f, "docs", map[string]string{"notes/both.md": "# Notes\n\n## One\n\nfirst, edited there\n\n## Two\n\nsecond\n"})
 	e.setBody(t, docID, "Two", "second, edited here")
-	p.RunOnce(e.ctx)
+	p.RunOnce(context.Background())
 	got := remoteFile(t, e.f, "docs", "notes/both.md")
 	if !strings.Contains(got, "first, edited there") || !strings.Contains(got, "second, edited here") {
 		t.Fatalf("after the pusher the file is %q, want both edits", got)
@@ -123,7 +123,7 @@ func TestDocumentSyncPush_ItsOwnPullWritesDoNotLoop(t *testing.T) {
 	syncs := e.syncAuditLines()
 	head := e.docsHead(t)
 	for range 3 {
-		p.RunOnce(e.ctx)
+		p.RunOnce(context.Background())
 	}
 	if e.docsHead(t) != head || e.syncAuditLines() != syncs {
 		t.Errorf("the pusher's own writes started another sync (%d audit lines, was %d)", e.syncAuditLines(), syncs)
@@ -218,14 +218,14 @@ func lastChangeAt(t *testing.T, e *gitSyncEnv) time.Time {
 func TestDocumentSyncPush_ADocumentEditedWithoutPauseIsStillSyncedAfterTheMaximumDelay(t *testing.T) {
 	e, p := newSyncPushEnv(t)
 	docID := e.bindPushed(t, "busy", "push", true)
-	p.RunOnce(e.ctx)
+	p.RunOnce(context.Background())
 	head := e.docsHead(t)
 
 	e.setBody(t, docID, "One", "edit one")
 	e.setBody(t, docID, "Two", "edit two")
 	young := lastChangeAt(t, e)
 	p.now = func() time.Time { return young.Add(syncPushQuiet - time.Nanosecond) }
-	p.RunOnce(e.ctx)
+	p.RunOnce(context.Background())
 	if e.docsHead(t) != head {
 		t.Fatal("a document with a young change was synced before the maximum delay")
 	}
@@ -239,7 +239,7 @@ func TestDocumentSyncPush_ADocumentEditedWithoutPauseIsStillSyncedAfterTheMaximu
 	e.setBody(t, docID, "One", "edit three")
 	young = lastChangeAt(t, e)
 	p.now = func() time.Time { return young.Add(syncPushQuiet - time.Nanosecond) }
-	p.RunOnce(e.ctx)
+	p.RunOnce(context.Background())
 	if !strings.Contains(remoteFile(t, e.f, "docs", "notes/busy.md"), "edit two") {
 		t.Error("a document deferred past the maximum delay was not synced")
 	}
