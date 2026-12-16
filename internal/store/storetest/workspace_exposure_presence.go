@@ -60,7 +60,7 @@ func testWorkspaceExposurePresenceOneRowEach(t *testing.T, s store.Store) {
 	}
 	note := func(subject, stream string, at time.Time) {
 		t.Helper()
-		if err := s.WorkspaceExposurePresenceNote(ctx, "acme", "ex1", subject, stream, "participant", at, at.Add(-time.Minute)); err != nil {
+		if err := s.WorkspaceExposurePresenceNote(ctx, "acme", "ex1", subject, stream, "participant", at, at.Add(-time.Minute), at.Add(-24*time.Hour)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -81,7 +81,7 @@ func testWorkspaceExposurePresenceOneRowEach(t *testing.T, s store.Store) {
 	if ps := list("acme"); len(ps) != 2 || ps[0].Stream != "" || ps[1].Subject != "carol" {
 		t.Fatalf("after carol's note: %+v; want bob's last_seen and carol's page", ps)
 	}
-	if err := s.WorkspaceExposurePresenceNote(ctx, "other", "ex1", "mallory", "p9", "owner", t0, t0); err != nil {
+	if err := s.WorkspaceExposurePresenceNote(ctx, "other", "ex1", "mallory", "p9", "owner", t0, t0, t0); err != nil {
 		t.Fatal(err)
 	}
 	if ps := list("other"); len(ps) != 0 {
@@ -96,5 +96,44 @@ func testWorkspaceExposurePresenceOneRowEach(t *testing.T, s store.Store) {
 	note("bob", "p4", t0)
 	if ps := list("acme"); len(ps) != 0 {
 		t.Fatalf("a closed surface took a note: %+v", ps)
+	}
+}
+
+// RFC IH P3: a person's last_seen is kept a day, and an erasure counts and
+// removes a subject's rows on every surface of the tenant, no other
+// subject's and no other tenant's.
+func testWorkspaceExposurePresenceForgottenAndErased(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	newFedExposure(t, s, nil)
+	t0 := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	note := func(subject, stream string, at time.Time) {
+		t.Helper()
+		if err := s.WorkspaceExposurePresenceNote(ctx, "acme", "ex1", subject, stream, "participant", at, at.Add(-time.Minute), at.Add(-24*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	note("bob", "p1", t0)
+	if err := s.WorkspaceExposurePresenceLeave(ctx, "acme", "ex1", "bob", "p1", "participant", t0); err != nil {
+		t.Fatal(err)
+	}
+	note("carol", "p2", t0.Add(25*time.Hour))
+	ps, err := s.WorkspaceExposurePresenceList(ctx, "acme", "ex1", time.Time{})
+	if err != nil || len(ps) != 1 || ps[0].Subject != "carol" {
+		t.Fatalf("a day after bob left: %+v, %v; want only carol's page, bob's last_seen forgotten", ps, err)
+	}
+	note("carol", "p3", t0.Add(25*time.Hour))
+	note("dave", "p4", t0.Add(25*time.Hour))
+	if n, err := s.WorkspaceExposurePresenceCountSubject(ctx, "acme", "carol"); err != nil || n != 2 {
+		t.Fatalf("carol's rows counted %d, %v; want 2", n, err)
+	}
+	if n, err := s.WorkspaceExposurePresenceCountSubject(ctx, "other", "carol"); err != nil || n != 0 {
+		t.Fatalf("another tenant counted %d, %v; want 0", n, err)
+	}
+	if n, err := s.WorkspaceExposurePresenceDeleteSubject(ctx, "acme", "carol"); err != nil || n != 2 {
+		t.Fatalf("carol's rows deleted %d, %v; want 2", n, err)
+	}
+	ps, err = s.WorkspaceExposurePresenceList(ctx, "acme", "ex1", time.Time{})
+	if err != nil || len(ps) != 1 || ps[0].Subject != "dave" {
+		t.Fatalf("after carol's erasure: %+v, %v; want dave's row only", ps, err)
 	}
 }

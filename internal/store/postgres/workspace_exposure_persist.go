@@ -54,8 +54,8 @@ func (s *Store) WorkspaceExposureSetPresenceEvents(ctx context.Context, tenantID
 	return sqlshared.WorkspaceExposureSetPresenceEvents(ctx, s.shared(), tenantID, id, on)
 }
 
-func (s *Store) WorkspaceExposurePresenceNote(ctx context.Context, tenantID, id, subject, stream, role string, at, staleBefore time.Time) error {
-	return sqlshared.WorkspaceExposurePresenceNote(ctx, s.shared(), tenantID, id, subject, stream, role, at, staleBefore)
+func (s *Store) WorkspaceExposurePresenceNote(ctx context.Context, tenantID, id, subject, stream, role string, at, staleBefore, forgetBefore time.Time) error {
+	return sqlshared.WorkspaceExposurePresenceNote(ctx, s.shared(), tenantID, id, subject, stream, role, at, staleBefore, forgetBefore)
 }
 
 func (s *Store) WorkspaceExposurePresenceLeave(ctx context.Context, tenantID, id, subject, stream, role string, at time.Time) error {
@@ -64,4 +64,12 @@ func (s *Store) WorkspaceExposurePresenceLeave(ctx context.Context, tenantID, id
 
 func (s *Store) WorkspaceExposurePresenceList(ctx context.Context, tenantID, id string, since time.Time) ([]store.WorkspaceExposurePresence, error) {
 	return sqlshared.WorkspaceExposurePresenceList(ctx, s.shared(), tenantID, id, since)
+}
+
+func (s *Store) WorkspaceExposurePresenceCountSubject(ctx context.Context, tenantID, subject string) (int, error) {
+	return sqlshared.WorkspaceExposurePresenceCountSubject(ctx, s.shared(), tenantID, subject)
+}
+
+func (s *Store) WorkspaceExposurePresenceDeleteSubject(ctx context.Context, tenantID, subject string) (int, error) {
+	return sqlshared.WorkspaceExposurePresenceDeleteSubject(ctx, s.shared(), tenantID, subject)
 }

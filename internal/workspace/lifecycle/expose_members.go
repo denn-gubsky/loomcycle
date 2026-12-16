@@ -698,3 +698,17 @@ func (m *Manager) recordMember(e store.WorkspaceExposure, action string, by Memb
 		WorkspaceID: e.WorkspaceID, WorkspaceOwnerRunID: e.RunID, WorkspaceAccess: role, WorkspaceOp: op,
 	}) // best effort: an audit sink that fails does not refuse the change
 }
+
+// forgetMemberFacts drops subject's cached member facts in tenantID, for
+// every agent, so their next admission reads them again.
+func (m *Manager) forgetMemberFacts(tenantID, subject string) {
+	prefix := tenantID + "\x00" + subject + "\x00"
+	s := &m.sharing
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k := range s.facts {
+		if strings.HasPrefix(k, prefix) {
+			delete(s.facts, k)
+		}
+	}
+}

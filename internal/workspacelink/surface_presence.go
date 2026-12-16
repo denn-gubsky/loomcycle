@@ -59,7 +59,7 @@ type PresenceLister interface {
 
 // PresenceStore keeps a surface's presence rows.
 type PresenceStore interface {
-	WorkspaceExposurePresenceNote(ctx context.Context, tenantID, id, subject, stream, role string, at, staleBefore time.Time) error
+	WorkspaceExposurePresenceNote(ctx context.Context, tenantID, id, subject, stream, role string, at, staleBefore, forgetBefore time.Time) error
 	WorkspaceExposurePresenceLeave(ctx context.Context, tenantID, id, subject, stream, role string, at time.Time) error
 	PresenceLister
 }
@@ -127,7 +127,7 @@ func (h *Handler) NotePresence(ctx context.Context, tenantID, exposure, stream s
 	// "" leaves out no page: the page's own live row, read before the
 	// upsert, makes its 15 s refresh no new coming.
 	came := !presentElsewhere(ctx, st, tenantID, exposure, p.Subject, "", now)
-	if err := st.WorkspaceExposurePresenceNote(ctx, tenantID, exposure, p.Subject, stream, p.Role, now, now.Add(-PresentWithin)); err != nil {
+	if err := st.WorkspaceExposurePresenceNote(ctx, tenantID, exposure, p.Subject, stream, p.Role, now, now.Add(-PresentWithin), now.Add(-PresenceDay)); err != nil {
 		slog.WarnContext(ctx, "fluid surface: presence could not be recorded", "exposure_id", exposure, "err", err)
 		return false
 	}

@@ -486,3 +486,20 @@ func TestSurfaceShare_FloorGroupIsAudited(t *testing.T) {
 		t.Fatalf("audit = %v", got)
 	}
 }
+
+// A member's user deleted or erased (CloseUserSurfaces) is refused at
+// their next admission, not up to memberRecheck later on a cached answer.
+func TestExposure_ClosingAUsersSurfacesForgetsTheirMemberStanding(t *testing.T) {
+	f, o, e, d, _ := sharedFixture(t)
+	share(t, f, o, e.ID, MemberEntry{Kind: "group", ID: "proj", Role: "participant"})
+	if role, err := roleOf(t, f, "acme", "erin", e.ID); err != nil || role != store.WorkspaceRoleParticipant {
+		t.Fatalf("erin = %q, %v; want participant through proj", role, err)
+	}
+	d.setUser("acme", "erin", MemberFacts{})
+	if err := f.m.CloseErasedUserSurfaces(context.Background(), "acme", "erin"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := roleOf(t, f, "acme", "erin", e.ID); !errors.Is(err, ErrExposureNotFound) {
+		t.Fatalf("erin, erased, still opens the page: %v", err)
+	}
+}
