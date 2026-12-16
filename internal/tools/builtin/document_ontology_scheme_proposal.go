@@ -360,7 +360,7 @@ func (d *Document) AcceptSchemeProposal(ctx context.Context, scope, chunkID stri
 	for k, m := range margins {
 		in[k] = &m
 	}
-	levelMargins, why := assignMargins(in)
+	levelMargins, why := resolveMargins(placementsDefaultMargins, in)
 	if why != "" {
 		return true, rep, fmt.Errorf("%w: %s", ErrSchemeProposalInvalid, why)
 	}

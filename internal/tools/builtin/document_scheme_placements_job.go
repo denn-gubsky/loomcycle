@@ -18,7 +18,11 @@ package builtin
 // assign's, so the tenant's review policy routes it the same way (a rule: method).
 //
 // THRESHOLDS are assign's (R2): the margins given on the accept, else assign's
-// defaults (level 2: 0.03, level 1 off). They are resolved once, at the accept, and
+// level-2 default of 0.03 with level 1 on at 0: a member nearest its own top
+// concept is proposed there however small its lead, and the reviewer rules on it.
+// Assign leaves level 1 off because it guesses where nothing is placed yet; here
+// the clustering already placed every member, so an accepted draft with one level
+// would otherwise file nothing (owner, 2026-12-16). They are resolved once, at the accept, and
 // stored on the job, so a resumed job uses what the operator accepted with. A level
 // with no threshold files nothing, as assign's; placement rolls up, so a member filed
 // under a level-2 concept is placed under its level-1 concept as well. Of a member's
@@ -64,6 +68,9 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
+
+// placementsDefaultMargins is the threshold per level when the accept gives none.
+var placementsDefaultMargins = map[int]float64{1: 0, 2: 0.03}
 
 const (
 	// ontologyJobKindPlacements files the placement proposals of a scheme accepted from

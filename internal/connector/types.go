@@ -1976,7 +1976,7 @@ type AcceptOntologyChangeRequest struct {
 	// Margins is, for a generated scheme drawn from a draft (RFC HU P6), the margin
 	// its placements job needs per level, keyed by the level ("1", "2", ...) as
 	// node_stats assign takes it: at most 1, a negative one turns the level off.
-	// Absent means assign's defaults (level 2: 0.03, level 1 off). Ignored for any
+	// Absent means level 1 at 0 and level 2 at 0.03. Ignored for any
 	// other proposal.
 	Margins map[string]float64 `json:"margins,omitempty"`
 }

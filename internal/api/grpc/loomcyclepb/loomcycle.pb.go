@@ -12174,7 +12174,7 @@ type AcceptOntologyChangeRequest struct {
 	// A generated scheme drawn from a draft (RFC HU P6): the margin its
 	// placements job needs per level, keyed by the level ("1", "2", ...) as
 	// node_stats assign takes it; at most 1, a negative one turns the level off.
-	// Empty means assign's defaults (level 2: 0.03, level 1 off).
+	// Empty means level 1 at 0 and level 2 at 0.03.
 	Margins       map[string]float64 `protobuf:"bytes,5,rep,name=margins,proto3" json:"margins,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"fixed64,2,opt,name=value"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

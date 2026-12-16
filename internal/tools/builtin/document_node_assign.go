@@ -206,8 +206,13 @@ type NodeAssignReport struct {
 // margin from 0 to 1 sets it, with a negative one (or null) turns it off. Keys are
 // levels 1..SchemeMaxDepth.
 func assignMargins(in map[string]*float64) (map[int]float64, string) {
+	return resolveMargins(assignDefaultMargins, in)
+}
+
+// resolveMargins is assignMargins over the given defaults.
+func resolveMargins(defaults map[int]float64, in map[string]*float64) (map[int]float64, string) {
 	out := map[int]float64{}
-	for l, m := range assignDefaultMargins {
+	for l, m := range defaults {
 		out[l] = m
 	}
 	for k, v := range in {

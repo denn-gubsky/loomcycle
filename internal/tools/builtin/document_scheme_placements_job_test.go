@@ -526,3 +526,28 @@ func TestSchemePlacementsJob_FilesOnBothTiers(t *testing.T) {
 		}
 	})
 }
+
+// TestSchemePlacementsJob_OneLevelSchemeFilesItsMembersByDefault: a draft accepted as
+// a one-level scheme (its clusters as top concepts, the shape a levels:1 clustering
+// gives) files its members with no margins on the accept. Assign leaves level 1 off,
+// but here every member was already placed by the clustering; off, the accept of a
+// one-level draft would file nothing (owner, 2026-12-16).
+func TestSchemePlacementsJob_OneLevelSchemeFilesItsMembersByDefault(t *testing.T) {
+	d, k := newClusterCorpus(t, false)
+	rep := clusterCall(t, d, k.f.operator, `"lens":"plain","name":"plain"`)
+	if rep.Draft == nil || len(rep.Clusters) != 2 {
+		t.Fatalf("draft %+v with %d clusters; want two", rep.Draft, len(rep.Clusters))
+	}
+	f := &placementsFixture{d: d, k: k, op: k.f.operator, cl: []string{rep.Clusters[0].ChunkID, rep.Clusters[1].ChunkID}}
+	d.runBackground = func(_ context.Context, _ string, fn func()) { fn() }
+	concepts := []map[string]any{{"name": "East", "cluster": f.cl[0]}, {"name": "West", "cluster": f.cl[1]}}
+	out, r := docExec(t, d, f.op, draftLinkedProposal("plain", clusterEditDraft, nil, concepts))
+	if r.IsError {
+		t.Fatalf("propose: %s", refusalText(r))
+	}
+	f.scheme = out["chunk_id"].(string)
+	done := f.job(t, f.accept(t, nil))
+	if done[placementsLevelOff] != 0 || done[placementsFiled] == 0 {
+		t.Fatalf("counts = %v, want level 1 on by default and members filed", done)
+	}
+}
