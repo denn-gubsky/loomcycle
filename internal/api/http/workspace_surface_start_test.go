@@ -173,8 +173,8 @@ func TestSurfaceStart_SingleFlight(t *testing.T) {
 		t.Fatalf("first tap: %d %s", w.Code, w.Body)
 	}
 	w := f.postAs(alice, parkedBase+fluidEventPath, "application/json", startEvent)
-	if w.Code != http.StatusAccepted || answerStart(t, w.Body.String()) != surfaceStartUnavailable {
-		t.Fatalf("second tap: %d %s; want 202 with start unavailable", w.Code, w.Body)
+	if w.Code != http.StatusAccepted || answerStart(t, w.Body.String()) != surfaceStartStarting {
+		t.Fatalf("second tap: %d %s; want 202 with start starting", w.Code, w.Body)
 	}
 	if n := len(fr.called()); n != 1 {
 		t.Fatalf("%d runs started; want 1", n)

@@ -98,6 +98,12 @@ func (s *Server) startSurfaceRun(ctx context.Context, x *exposureHandler, e stor
 	// subject the caller's own: nothing else of the request reaches it.
 	claim, ok, err := st.ClaimSurfaceStart(cctx, p.TenantID, e.ID, p.Subject)
 	if err != nil {
+		// A start already in flight, or its run live: the agent is on its
+		// way, and this event reaches it with the rest once it adopts.
+		var refusal *lifecycle.StartRefusal
+		if errors.As(err, &refusal) && refusal.Reason == lifecycle.StartRefusedBusy {
+			return surfaceStartStarting
+		}
 		return surfaceStartUnavailable
 	}
 	if !ok {
