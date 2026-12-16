@@ -28,12 +28,24 @@ import (
 // A fault is returned, never read as alive. No mark is alive. A run with no
 // user, or the MCP server's principal, has no user to outlive.
 //
-// The entry points: every Open (ephemeral, root and durable), DiscardParked,
-// GetDurable, ListParked, Expose, PersistSurface, AdoptSurface and the
-// template ops (SaveTemplate, FindTemplate, GetTemplate, Templates,
-// DeleteTemplate); a park (parkSurface) closes the surface instead of
-// keeping it. A new entry point
-// that acts for a run's owner calls it too, and joins the parity test
+// The methods that call it, and nothing else:
+//
+//   - Open, through open (every workspace: ephemeral, root and durable),
+//     and openDurable again for a durable one;
+//   - DiscardParked, GetDurable, ListParked;
+//   - Expose, at its top and again after its insert (on its own bounded
+//     context, closing the page it made when refused);
+//   - PersistSurface, AdoptSurface;
+//   - parkSurface, for the run that held the surface: refused, it closes
+//     the surface owner_gone instead of parking it;
+//   - the template ops of a run with a user: SaveTemplate (at its top and
+//     again once its row is written, removing it when refused),
+//     FindTemplate, GetTemplate, Templates, DeleteTemplate.
+//
+// Not covered: what reads a page for a person rather than a run (a page's
+// admission, the owner's HTTP routes, the sweep), which hold the page to
+// its owner through ownerGone instead. A new entry point that acts for a
+// run's owner calls it too, and joins the parity test
 // TestOwnerAlive_EveryEntryPointRefusesARunThatOutlivedItsUser.
 func (m *Manager) ownerAlive(ctx context.Context, o Owner) error {
 	if o.UserID == "" || o.IsPrincipal() || o.RunID == "" {
