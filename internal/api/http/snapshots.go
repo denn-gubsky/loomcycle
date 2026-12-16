@@ -460,11 +460,13 @@ func (s *Server) snapshotRestoreOptions(ctx context.Context, includeHistory bool
 			opts.WorkspaceEgressRoutes = append(opts.WorkspaceEgressRoutes, name)
 		}
 		// A restored parked surface's idle timeout and feeds are held to
-		// this host's bounds, as an expose and a feeds write here are.
+		// this host's bounds, as an expose and a feeds write here are:
+		// resolved, so a bound left unset is its default, never 0.
+		ws := cfg.Workspace.Resolved()
 		opts.SurfacePages = &snapshot.SurfacePageBounds{
-			MinIdleTimeoutS: lifecycle.MinPageIdleTimeoutS, MaxIdleTimeoutS: cfg.Workspace.Expose.MaxIdleTimeoutS,
-			MaxDataBytes: cfg.Workspace.Surface.MaxDataBytes,
-			Feeds:        fluid.FeedOptions{MaxFeeds: cfg.Workspace.Surface.MaxFeeds, MinIntervalS: cfg.Workspace.Surface.FeedMinIntervalS},
+			MinIdleTimeoutS: lifecycle.MinPageIdleTimeoutS, MaxIdleTimeoutS: ws.Expose.MaxIdleTimeoutS,
+			MaxDataBytes: ws.Surface.MaxDataBytes,
+			Feeds:        fluid.FeedOptions{MaxFeeds: ws.Surface.MaxFeeds, MinIntervalS: ws.Surface.FeedMinIntervalS},
 		}
 	}
 	// A restored parked surface's members are held to a share here (RFC IH
