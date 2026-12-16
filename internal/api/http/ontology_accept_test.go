@@ -162,3 +162,17 @@ func TestAcceptOntologyChange_AcceptsSchemeProposalAsTheRouteDoes(t *testing.T) 
 		}
 	}
 }
+
+// TestAcceptMargins_NullTurnsALevelOff: the route's margins reach the accept with a null
+// margin read as a negative one, which turns its level off (RFC HU P6), and no margins
+// as none, so the defaults apply.
+func TestAcceptMargins_NullTurnsALevelOff(t *testing.T) {
+	half := 0.05
+	got := acceptMargins(map[string]*float64{"1": nil, "2": &half})
+	if len(got) != 2 || got["1"] != -1 || got["2"] != 0.05 {
+		t.Errorf("margins = %v, want 1 off and 2 at 0.05", got)
+	}
+	if acceptMargins(nil) != nil {
+		t.Error("no margins became some: the defaults would not apply")
+	}
+}

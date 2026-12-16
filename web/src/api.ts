@@ -5192,7 +5192,7 @@ export function diffOntologyReleases(from: number, to: number | "current"): Prom
  *  of the tenant scope and every user and agent scope. */
 export interface OntologyJobStatus {
   id: string;
-  kind: "class_rename" | "concept_retag" | string;
+  kind: "class_rename" | "concept_retag" | "placements" | string;
   entry: string;
   /** The old names (a class rename) or the old tags (a re-tag). */
   from: string[];

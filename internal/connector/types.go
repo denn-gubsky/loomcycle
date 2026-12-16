@@ -1973,6 +1973,12 @@ type AcceptOntologyChangeRequest struct {
 	// (AcceptOntologyChangeResult.QuestionsRun, RFC GQ P7.4b). A refused accept
 	// answers no run.
 	RunQuestions bool `json:"run_questions,omitempty"`
+	// Margins is, for a generated scheme drawn from a draft (RFC HU P6), the margin
+	// its placements job needs per level, keyed by the level ("1", "2", ...) as
+	// node_stats assign takes it: at most 1, a negative one turns the level off.
+	// Absent means level 1 at 0 and level 2 at 0.03. Ignored for any
+	// other proposal.
+	Margins map[string]float64 `json:"margins,omitempty"`
 }
 
 // OntologyChangeAcceptReport says what accepting a change or retire proposal did.
@@ -2004,6 +2010,10 @@ type OntologySchemeAcceptReport struct {
 	Concepts       int      `json:"concepts"`
 	SectionCreated bool     `json:"section_created,omitempty"`
 	Warnings       []string `json:"warnings,omitempty"`
+	// Job is the placements job a generated scheme drawn from a draft started (RFC
+	// HU P6): it files the draft's placement proposals in the background, and the
+	// ontology job status reads it. Empty when no job was started.
+	Job string `json:"job,omitempty"`
 }
 
 // AcceptOntologyChangeResult is an applied accept. ChangeAccepted (a change or retire

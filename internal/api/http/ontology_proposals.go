@@ -51,6 +51,9 @@ func (s *Server) handleOntologyProposal(w http.ResponseWriter, r *http.Request) 
 		// RunQuestions runs the competency questions immediately before the accept
 		// writes and again after it, and answers both in questions_run (RFC GQ P7.4b).
 		RunQuestions bool `json:"run_questions"`
+		// Margins is the threshold per level of the placements job a generated scheme
+		// drawn from a draft starts (RFC HU P6); null or negative turns a level off.
+		Margins map[string]*float64 `json:"margins"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&body); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "invalid_body",
@@ -169,7 +172,7 @@ func (s *Server) handleOntologyProposal(w http.ResponseWriter, r *http.Request) 
 	// written from the structured data the proposal carries, checked again here; a
 	// concept carrying such data accepts the same way. Rejecting needs nothing special.
 	if action == "accept" {
-		handled, rep, aerr := doc.AcceptSchemeProposal(dctx, "tenant", chunkID)
+		handled, rep, aerr := doc.AcceptSchemeProposal(dctx, "tenant", chunkID, acceptMargins(body.Margins))
 		switch {
 		case handled && errors.Is(aerr, builtin.ErrSchemeProposalInvalid):
 			writeJSONError(w, http.StatusUnprocessableEntity, "invalid_proposal", aerr.Error())

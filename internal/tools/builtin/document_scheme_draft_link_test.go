@@ -86,6 +86,9 @@ func twoClusterConcepts(dr testDraft) []map[string]any {
 // link on the scheme entry and each concept's cluster on the concept, as fields.
 func TestProposeScheme_DraftLinkAcceptWritesLensAndKeepsLink(t *testing.T) {
 	d, opCtx, agentCtx := schemeProposalFixture(t, draftLinkOntologyMD)
+	// The accept starts the placements job (document_scheme_placements_job_test.go);
+	// its worker is not run here, so it cannot outlive the test.
+	d.runBackground = func(context.Context, string, func()) {}
 	dr := writeTestDraft(t, d, opCtx, "plain-1", "plain", 2)
 	out, r := docExec(t, d, agentCtx, draftLinkedProposal("plain", dr.path, nil, twoClusterConcepts(dr)))
 	if r.IsError {
@@ -97,7 +100,7 @@ func TestProposeScheme_DraftLinkAcceptWritesLensAndKeepsLink(t *testing.T) {
 		t.Fatalf("the reviewer's view lacks the link: %#v", p)
 	}
 	ids := proposalChunkIDs(t, d, opCtx, schemeID)
-	handled, rep, err := d.AcceptSchemeProposal(opCtx, "tenant", schemeID)
+	handled, rep, err := d.AcceptSchemeProposal(opCtx, "tenant", schemeID, nil)
 	if !handled || err != nil || rep.Concepts != 3 {
 		t.Fatalf("accept = %v %#v %v", handled, rep, err)
 	}
@@ -210,7 +213,7 @@ func TestAcceptSchemeProposal_DraftDeletedSinceFilingRefusesWritingNothing(t *te
 	if _, r := docExec(t, d, opCtx, `{"op":"delete_document","scope":"tenant","id":"`+dr.docID+`"}`); r.IsError {
 		t.Fatalf("delete the draft: %s", refusalText(r))
 	}
-	handled, _, err := d.AcceptSchemeProposal(opCtx, "tenant", schemeID)
+	handled, _, err := d.AcceptSchemeProposal(opCtx, "tenant", schemeID, nil)
 	if !handled || !errors.Is(err, ErrSchemeProposalInvalid) || !strings.Contains(err.Error(), "no draft at") {
 		t.Fatalf("accept = %v, %v; want a refusal naming the missing draft", handled, err)
 	}
@@ -247,7 +250,7 @@ func TestAcceptSchemeProposal_LensRetiredSinceFilingRefuses(t *testing.T) {
 		wide, int(g["revision"].(float64)))); r.IsError {
 		t.Fatalf("take the lens out of force: %s", refusalText(r))
 	}
-	handled, _, err := d.AcceptSchemeProposal(opCtx, "tenant", out["chunk_id"].(string))
+	handled, _, err := d.AcceptSchemeProposal(opCtx, "tenant", out["chunk_id"].(string), nil)
 	if !handled || !errors.Is(err, ErrSchemeProposalInvalid) || !strings.Contains(err.Error(), "not in force") {
 		t.Fatalf("accept = %v, %v; want a refusal", handled, err)
 	}

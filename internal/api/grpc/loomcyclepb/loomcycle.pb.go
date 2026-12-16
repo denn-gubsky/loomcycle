@@ -12170,7 +12170,12 @@ type AcceptOntologyChangeRequest struct {
 	PlanFingerprint string `protobuf:"bytes,3,opt,name=plan_fingerprint,json=planFingerprint,proto3" json:"plan_fingerprint,omitempty"`
 	// Run the competency questions before and after the accept, and answer
 	// both in AcceptOntologyChangeResponse.questions_run (RFC GQ P7.4b).
-	RunQuestions  bool `protobuf:"varint,4,opt,name=run_questions,json=runQuestions,proto3" json:"run_questions,omitempty"`
+	RunQuestions bool `protobuf:"varint,4,opt,name=run_questions,json=runQuestions,proto3" json:"run_questions,omitempty"`
+	// A generated scheme drawn from a draft (RFC HU P6): the margin its
+	// placements job needs per level, keyed by the level ("1", "2", ...) as
+	// node_stats assign takes it; at most 1, a negative one turns the level off.
+	// Empty means level 1 at 0 and level 2 at 0.03.
+	Margins       map[string]float64 `protobuf:"bytes,5,rep,name=margins,proto3" json:"margins,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"fixed64,2,opt,name=value"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -12231,6 +12236,13 @@ func (x *AcceptOntologyChangeRequest) GetRunQuestions() bool {
 		return x.RunQuestions
 	}
 	return false
+}
+
+func (x *AcceptOntologyChangeRequest) GetMargins() map[string]float64 {
+	if x != nil {
+		return x.Margins
+	}
+	return nil
 }
 
 // OntologyChangeAccepted says what accepting a change or retire proposal
@@ -12389,8 +12401,12 @@ type OntologySchemeAccepted struct {
 	// The accept added the Schemes section the proposal carried.
 	SectionCreated bool     `protobuf:"varint,3,opt,name=section_created,json=sectionCreated,proto3" json:"section_created,omitempty"`
 	Warnings       []string `protobuf:"bytes,4,rep,name=warnings,proto3" json:"warnings,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// The placements job a generated scheme drawn from a draft started: it
+	// files the draft's placement proposals in the background, and
+	// GetOntologyJob reads it. Empty when none was started.
+	Job           string `protobuf:"bytes,5,opt,name=job,proto3" json:"job,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *OntologySchemeAccepted) Reset() {
@@ -12449,6 +12465,13 @@ func (x *OntologySchemeAccepted) GetWarnings() []string {
 		return x.Warnings
 	}
 	return nil
+}
+
+func (x *OntologySchemeAccepted) GetJob() string {
+	if x != nil {
+		return x.Job
+	}
+	return ""
 }
 
 type AcceptOntologyChangeResponse struct {
@@ -23444,12 +23467,16 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\x1dApplyOntologyRollbackResponse\x12\x16\n" +
 	"\x06tenant\x18\x01 \x01(\tR\x06tenant\x12@\n" +
 	"\brollback\x18\x02 \x01(\v2$.loomcycle.v1.OntologyRollbackReportR\brollback\x12K\n" +
-	"\rquestions_run\x18\x03 \x01(\v2&.loomcycle.v1.OntologyQuestionsCompareR\fquestionsRun\"\xa0\x01\n" +
+	"\rquestions_run\x18\x03 \x01(\v2&.loomcycle.v1.OntologyQuestionsCompareR\fquestionsRun\"\xae\x02\n" +
 	"\x1bAcceptOntologyChangeRequest\x12\x16\n" +
 	"\x06tenant\x18\x01 \x01(\tR\x06tenant\x12\x19\n" +
 	"\bchunk_id\x18\x02 \x01(\tR\achunkId\x12)\n" +
 	"\x10plan_fingerprint\x18\x03 \x01(\tR\x0fplanFingerprint\x12#\n" +
-	"\rrun_questions\x18\x04 \x01(\bR\frunQuestions\"\xcf\x03\n" +
+	"\rrun_questions\x18\x04 \x01(\bR\frunQuestions\x12P\n" +
+	"\amargins\x18\x05 \x03(\v26.loomcycle.v1.AcceptOntologyChangeRequest.MarginsEntryR\amargins\x1a:\n" +
+	"\fMarginsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\x01R\x05value:\x028\x01\"\xcf\x03\n" +
 	"\x16OntologyChangeAccepted\x12\x1a\n" +
 	"\bproposal\x18\x01 \x01(\tR\bproposal\x12\x16\n" +
 	"\x06target\x18\x02 \x01(\tR\x06target\x12\x1f\n" +
@@ -23469,12 +23496,13 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\x03job\x18\f \x01(\v2\x1f.loomcycle.v1.OntologyJobStatusR\x03job\x1a9\n" +
 	"\vCountsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\x05R\x05value:\x028\x01\"\x91\x01\n" +
+	"\x05value\x18\x02 \x01(\x05R\x05value:\x028\x01\"\xa3\x01\n" +
 	"\x16OntologySchemeAccepted\x12\x16\n" +
 	"\x06scheme\x18\x01 \x01(\tR\x06scheme\x12\x1a\n" +
 	"\bconcepts\x18\x02 \x01(\x05R\bconcepts\x12'\n" +
 	"\x0fsection_created\x18\x03 \x01(\bR\x0esectionCreated\x12\x1a\n" +
-	"\bwarnings\x18\x04 \x03(\tR\bwarnings\"\xa1\x02\n" +
+	"\bwarnings\x18\x04 \x03(\tR\bwarnings\x12\x10\n" +
+	"\x03job\x18\x05 \x01(\tR\x03job\"\xa1\x02\n" +
 	"\x1cAcceptOntologyChangeResponse\x12\x16\n" +
 	"\x06tenant\x18\x01 \x01(\tR\x06tenant\x12M\n" +
 	"\x0fchange_accepted\x18\x02 \x01(\v2$.loomcycle.v1.OntologyChangeAcceptedR\x0echangeAccepted\x12K\n" +
@@ -24491,7 +24519,7 @@ func file_loomcycle_proto_rawDescGZIP() []byte {
 	return file_loomcycle_proto_rawDescData
 }
 
-var file_loomcycle_proto_msgTypes = make([]protoimpl.MessageInfo, 289)
+var file_loomcycle_proto_msgTypes = make([]protoimpl.MessageInfo, 290)
 var file_loomcycle_proto_goTypes = []any{
 	(*RunRequest)(nil),                           // 0: loomcycle.v1.RunRequest
 	(*ContinueRequest)(nil),                      // 1: loomcycle.v1.ContinueRequest
@@ -24773,16 +24801,17 @@ var file_loomcycle_proto_goTypes = []any{
 	nil,                                          // 277: loomcycle.v1.StartConfiguredRunRequest.UserCredentialsEntry
 	nil,                                          // 278: loomcycle.v1.OntologyPlanCount.ByStatusEntry
 	nil,                                          // 279: loomcycle.v1.OntologyPlannedChange.CountsEntry
-	nil,                                          // 280: loomcycle.v1.OntologyChangeAccepted.CountsEntry
-	nil,                                          // 281: loomcycle.v1.OntologyPlacementsResponse.CountsEntry
-	nil,                                          // 282: loomcycle.v1.OntologyJobStatus.DoneEntry
-	nil,                                          // 283: loomcycle.v1.ResolverMatrixResponse.ProvidersEntry
-	nil,                                          // 284: loomcycle.v1.ResolverProviderAvailability.ModelsEntry
-	nil,                                          // 285: loomcycle.v1.RestoreSnapshotResponse.RestoredEntry
-	nil,                                          // 286: loomcycle.v1.AwaitChannelsResponse.ResultsEntry
-	nil,                                          // 287: loomcycle.v1.DecideRequest.QuestionsEntry
-	nil,                                          // 288: loomcycle.v1.DecideResponse.AnswersEntry
-	(*timestamppb.Timestamp)(nil),                // 289: google.protobuf.Timestamp
+	nil,                                          // 280: loomcycle.v1.AcceptOntologyChangeRequest.MarginsEntry
+	nil,                                          // 281: loomcycle.v1.OntologyChangeAccepted.CountsEntry
+	nil,                                          // 282: loomcycle.v1.OntologyPlacementsResponse.CountsEntry
+	nil,                                          // 283: loomcycle.v1.OntologyJobStatus.DoneEntry
+	nil,                                          // 284: loomcycle.v1.ResolverMatrixResponse.ProvidersEntry
+	nil,                                          // 285: loomcycle.v1.ResolverProviderAvailability.ModelsEntry
+	nil,                                          // 286: loomcycle.v1.RestoreSnapshotResponse.RestoredEntry
+	nil,                                          // 287: loomcycle.v1.AwaitChannelsResponse.ResultsEntry
+	nil,                                          // 288: loomcycle.v1.DecideRequest.QuestionsEntry
+	nil,                                          // 289: loomcycle.v1.DecideResponse.AnswersEntry
+	(*timestamppb.Timestamp)(nil),                // 290: google.protobuf.Timestamp
 }
 var file_loomcycle_proto_depIdxs = []int32{
 	69,  // 0: loomcycle.v1.RunRequest.segments:type_name -> loomcycle.v1.PromptSegment
@@ -24869,16 +24898,16 @@ var file_loomcycle_proto_depIdxs = []int32{
 	74,  // 81: loomcycle.v1.Event.channel:type_name -> loomcycle.v1.ChannelEventInfo
 	72,  // 82: loomcycle.v1.Event.workspace_state:type_name -> loomcycle.v1.WorkspaceStateInfo
 	73,  // 83: loomcycle.v1.WorkspaceStateInfo.surfaces:type_name -> loomcycle.v1.WorkspaceSurfaceState
-	289, // 84: loomcycle.v1.InterruptionInfo.expires_at:type_name -> google.protobuf.Timestamp
-	289, // 85: loomcycle.v1.SurfaceInfo.expires_at:type_name -> google.protobuf.Timestamp
+	290, // 84: loomcycle.v1.InterruptionInfo.expires_at:type_name -> google.protobuf.Timestamp
+	290, // 85: loomcycle.v1.SurfaceInfo.expires_at:type_name -> google.protobuf.Timestamp
 	96,  // 86: loomcycle.v1.ErrorInfo.call_format:type_name -> loomcycle.v1.CallFormat
 	97,  // 87: loomcycle.v1.CallFormat.reference:type_name -> loomcycle.v1.CallRef
 	100, // 88: loomcycle.v1.Transcript.events:type_name -> loomcycle.v1.TranscriptEvent
-	289, // 89: loomcycle.v1.TranscriptEvent.ts:type_name -> google.protobuf.Timestamp
-	289, // 90: loomcycle.v1.Agent.started_at:type_name -> google.protobuf.Timestamp
-	289, // 91: loomcycle.v1.Agent.completed_at:type_name -> google.protobuf.Timestamp
+	290, // 89: loomcycle.v1.TranscriptEvent.ts:type_name -> google.protobuf.Timestamp
+	290, // 90: loomcycle.v1.Agent.started_at:type_name -> google.protobuf.Timestamp
+	290, // 91: loomcycle.v1.Agent.completed_at:type_name -> google.protobuf.Timestamp
 	104, // 92: loomcycle.v1.Agent.usage:type_name -> loomcycle.v1.AgentUsage
-	289, // 93: loomcycle.v1.Agent.last_heartbeat_at:type_name -> google.protobuf.Timestamp
+	290, // 93: loomcycle.v1.Agent.last_heartbeat_at:type_name -> google.protobuf.Timestamp
 	236, // 94: loomcycle.v1.Agent.parent_context:type_name -> loomcycle.v1.ParentContext
 	103, // 95: loomcycle.v1.ListUserAgentsResponse.agents:type_name -> loomcycle.v1.Agent
 	103, // 96: loomcycle.v1.ListWalkRunsResponse.agents:type_name -> loomcycle.v1.Agent
@@ -24903,315 +24932,316 @@ var file_loomcycle_proto_depIdxs = []int32{
 	171, // 115: loomcycle.v1.OntologyRollbackReport.rename_jobs:type_name -> loomcycle.v1.OntologyJobStatus
 	141, // 116: loomcycle.v1.ApplyOntologyRollbackResponse.rollback:type_name -> loomcycle.v1.OntologyRollbackReport
 	165, // 117: loomcycle.v1.ApplyOntologyRollbackResponse.questions_run:type_name -> loomcycle.v1.OntologyQuestionsCompare
-	280, // 118: loomcycle.v1.OntologyChangeAccepted.counts:type_name -> loomcycle.v1.OntologyChangeAccepted.CountsEntry
-	171, // 119: loomcycle.v1.OntologyChangeAccepted.job:type_name -> loomcycle.v1.OntologyJobStatus
-	144, // 120: loomcycle.v1.AcceptOntologyChangeResponse.change_accepted:type_name -> loomcycle.v1.OntologyChangeAccepted
-	165, // 121: loomcycle.v1.AcceptOntologyChangeResponse.questions_run:type_name -> loomcycle.v1.OntologyQuestionsCompare
-	145, // 122: loomcycle.v1.AcceptOntologyChangeResponse.scheme_accepted:type_name -> loomcycle.v1.OntologySchemeAccepted
-	136, // 123: loomcycle.v1.OntologySchemeMoveReport.scheme:type_name -> loomcycle.v1.OntologyPlanEntry
-	148, // 124: loomcycle.v1.MoveOntologySchemeResponse.move:type_name -> loomcycle.v1.OntologySchemeMoveReport
-	155, // 125: loomcycle.v1.OntologySchemeTreeDocument.placement:type_name -> loomcycle.v1.OntologySchemeTreePlacement
-	153, // 126: loomcycle.v1.OntologySchemeTreeResponse.scheme:type_name -> loomcycle.v1.OntologySchemeTreeScheme
-	154, // 127: loomcycle.v1.OntologySchemeTreeResponse.node:type_name -> loomcycle.v1.OntologySchemeTreeNode
-	154, // 128: loomcycle.v1.OntologySchemeTreeResponse.children:type_name -> loomcycle.v1.OntologySchemeTreeNode
-	156, // 129: loomcycle.v1.OntologySchemeTreeResponse.documents:type_name -> loomcycle.v1.OntologySchemeTreeDocument
-	158, // 130: loomcycle.v1.OntologyPlacementsRequest.changes:type_name -> loomcycle.v1.OntologyPlacementChange
-	160, // 131: loomcycle.v1.OntologyPlacementsResponse.results:type_name -> loomcycle.v1.OntologyPlacementOutcome
-	281, // 132: loomcycle.v1.OntologyPlacementsResponse.counts:type_name -> loomcycle.v1.OntologyPlacementsResponse.CountsEntry
-	163, // 133: loomcycle.v1.OntologyQuestionsRun.questions:type_name -> loomcycle.v1.OntologyQuestionResult
-	164, // 134: loomcycle.v1.OntologyQuestionResult.sources:type_name -> loomcycle.v1.OntologyQuestionSource
-	162, // 135: loomcycle.v1.OntologyQuestionsCompare.before:type_name -> loomcycle.v1.OntologyQuestionsRun
-	162, // 136: loomcycle.v1.OntologyQuestionsCompare.after:type_name -> loomcycle.v1.OntologyQuestionsRun
-	166, // 137: loomcycle.v1.OntologyQuestionsCompare.stopped_passing:type_name -> loomcycle.v1.OntologyQuestionChange
-	169, // 138: loomcycle.v1.OntologyRenameJobPlan.steps:type_name -> loomcycle.v1.OntologyRenameJobStep
-	170, // 139: loomcycle.v1.OntologyRenameJobPlan.collisions:type_name -> loomcycle.v1.OntologyRenameCollision
-	171, // 140: loomcycle.v1.OntologyRenameJobPlan.running:type_name -> loomcycle.v1.OntologyJobStatus
-	168, // 141: loomcycle.v1.OntologyRenameJobPlan.tag_moves:type_name -> loomcycle.v1.OntologyTagMove
-	282, // 142: loomcycle.v1.OntologyJobStatus.done:type_name -> loomcycle.v1.OntologyJobStatus.DoneEntry
-	171, // 143: loomcycle.v1.OntologyJobResponse.job:type_name -> loomcycle.v1.OntologyJobStatus
-	138, // 144: loomcycle.v1.PlanOntologyResponse.changes:type_name -> loomcycle.v1.OntologyPlannedChange
-	162, // 145: loomcycle.v1.PlanOntologyResponse.questions:type_name -> loomcycle.v1.OntologyQuestionsRun
-	176, // 146: loomcycle.v1.ListOntologyReleasesResponse.releases:type_name -> loomcycle.v1.OntologyRelease
-	181, // 147: loomcycle.v1.OntologyEntryDiff.before:type_name -> loomcycle.v1.OntologyEntryState
-	181, // 148: loomcycle.v1.OntologyEntryDiff.after:type_name -> loomcycle.v1.OntologyEntryState
-	180, // 149: loomcycle.v1.DiffOntologyReleasesResponse.from:type_name -> loomcycle.v1.OntologyDiffSide
-	180, // 150: loomcycle.v1.DiffOntologyReleasesResponse.to:type_name -> loomcycle.v1.OntologyDiffSide
-	182, // 151: loomcycle.v1.DiffOntologyReleasesResponse.changes:type_name -> loomcycle.v1.OntologyEntryDiff
-	184, // 152: loomcycle.v1.ListReviewQueueRequest.filter:type_name -> loomcycle.v1.ReviewQueueFilter
-	184, // 153: loomcycle.v1.ReviewQueueGroup.filter:type_name -> loomcycle.v1.ReviewQueueFilter
-	186, // 154: loomcycle.v1.ListReviewQueueResponse.summary:type_name -> loomcycle.v1.ReviewQueueGroup
-	184, // 155: loomcycle.v1.RuleStatementsRequest.filter:type_name -> loomcycle.v1.ReviewQueueFilter
-	189, // 156: loomcycle.v1.RuleStatementsResponse.breakdown:type_name -> loomcycle.v1.RulingBreakdown
-	190, // 157: loomcycle.v1.RuleStatementsResponse.items:type_name -> loomcycle.v1.RulingItem
-	190, // 158: loomcycle.v1.RevertRulingResponse.items:type_name -> loomcycle.v1.RulingItem
-	184, // 159: loomcycle.v1.RulingSelector.filter:type_name -> loomcycle.v1.ReviewQueueFilter
-	197, // 160: loomcycle.v1.RulingSelector.policy:type_name -> loomcycle.v1.RulingPolicy
-	196, // 161: loomcycle.v1.RulingSelector.judge:type_name -> loomcycle.v1.RulingJudge
-	195, // 162: loomcycle.v1.RulingRecord.selector:type_name -> loomcycle.v1.RulingSelector
-	198, // 163: loomcycle.v1.ListRulingsResponse.rulings:type_name -> loomcycle.v1.RulingRecord
-	184, // 164: loomcycle.v1.ApplyReviewPolicyRequest.filter:type_name -> loomcycle.v1.ReviewQueueFilter
-	201, // 165: loomcycle.v1.ApplyReviewPolicyResponse.rules:type_name -> loomcycle.v1.PolicyRuleCount
-	190, // 166: loomcycle.v1.ApplyReviewPolicyResponse.items:type_name -> loomcycle.v1.RulingItem
-	289, // 167: loomcycle.v1.RuntimeStateResponse.paused_at:type_name -> google.protobuf.Timestamp
-	289, // 168: loomcycle.v1.ResolverMatrixResponse.generated_at:type_name -> google.protobuf.Timestamp
-	283, // 169: loomcycle.v1.ResolverMatrixResponse.providers:type_name -> loomcycle.v1.ResolverMatrixResponse.ProvidersEntry
-	284, // 170: loomcycle.v1.ResolverProviderAvailability.models:type_name -> loomcycle.v1.ResolverProviderAvailability.ModelsEntry
-	289, // 171: loomcycle.v1.ResolverProviderAvailability.last_check:type_name -> google.protobuf.Timestamp
-	289, // 172: loomcycle.v1.CreateSnapshotRequest.since_ts:type_name -> google.protobuf.Timestamp
-	289, // 173: loomcycle.v1.SnapshotDescriptor.created_at:type_name -> google.protobuf.Timestamp
-	289, // 174: loomcycle.v1.SnapshotDescriptor.since_ts:type_name -> google.protobuf.Timestamp
-	218, // 175: loomcycle.v1.ListSnapshotsResponse.snapshots:type_name -> loomcycle.v1.SnapshotDescriptor
-	289, // 176: loomcycle.v1.SnapshotEnvelope.created_at:type_name -> google.protobuf.Timestamp
-	285, // 177: loomcycle.v1.RestoreSnapshotResponse.restored:type_name -> loomcycle.v1.RestoreSnapshotResponse.RestoredEntry
-	95,  // 178: loomcycle.v1.SubstrateResponse.error_info:type_name -> loomcycle.v1.ErrorInfo
-	233, // 179: loomcycle.v1.ListChannelsResponse.channels:type_name -> loomcycle.v1.ChannelDescriptor
-	236, // 180: loomcycle.v1.RunStateEvent.parent_context:type_name -> loomcycle.v1.ParentContext
-	241, // 181: loomcycle.v1.SubscribeChannelResponse.messages:type_name -> loomcycle.v1.ChannelMessage
-	241, // 182: loomcycle.v1.PeekChannelResponse.messages:type_name -> loomcycle.v1.ChannelMessage
-	245, // 183: loomcycle.v1.ListTeamChannelsResponse.channels:type_name -> loomcycle.v1.TeamChannelDescriptor
-	241, // 184: loomcycle.v1.PeekTeamChannelResponse.messages:type_name -> loomcycle.v1.ChannelMessage
-	241, // 185: loomcycle.v1.AwaitChannelEntry.messages:type_name -> loomcycle.v1.ChannelMessage
-	286, // 186: loomcycle.v1.AwaitChannelsResponse.results:type_name -> loomcycle.v1.AwaitChannelsResponse.ResultsEntry
-	257, // 187: loomcycle.v1.BroadcastChannelsResponse.results:type_name -> loomcycle.v1.BroadcastChannelEntry
-	287, // 188: loomcycle.v1.DecideRequest.questions:type_name -> loomcycle.v1.DecideRequest.QuestionsEntry
-	288, // 189: loomcycle.v1.DecideResponse.answers:type_name -> loomcycle.v1.DecideResponse.AnswersEntry
-	264, // 190: loomcycle.v1.DecideResponse.usage:type_name -> loomcycle.v1.DecisionUsage
-	267, // 191: loomcycle.v1.ListDecisionModelsResponse.models:type_name -> loomcycle.v1.DecisionModel
-	268, // 192: loomcycle.v1.DecisionModel.limits:type_name -> loomcycle.v1.DecisionLimits
-	137, // 193: loomcycle.v1.OntologyPlannedChange.CountsEntry.value:type_name -> loomcycle.v1.OntologyPlanCount
-	215, // 194: loomcycle.v1.ResolverMatrixResponse.ProvidersEntry.value:type_name -> loomcycle.v1.ResolverProviderAvailability
-	216, // 195: loomcycle.v1.ResolverProviderAvailability.ModelsEntry.value:type_name -> loomcycle.v1.ResolverModelStatus
-	254, // 196: loomcycle.v1.AwaitChannelsResponse.ResultsEntry.value:type_name -> loomcycle.v1.AwaitChannelEntry
-	262, // 197: loomcycle.v1.DecideRequest.QuestionsEntry.value:type_name -> loomcycle.v1.DecisionQuestion
-	0,   // 198: loomcycle.v1.Loomcycle.Run:input_type -> loomcycle.v1.RunRequest
-	1,   // 199: loomcycle.v1.Loomcycle.Continue:input_type -> loomcycle.v1.ContinueRequest
-	9,   // 200: loomcycle.v1.Loomcycle.SpawnRunBatch:input_type -> loomcycle.v1.BatchSpawnRequest
-	39,  // 201: loomcycle.v1.Loomcycle.CompactRun:input_type -> loomcycle.v1.CompactRunRequest
-	41,  // 202: loomcycle.v1.Loomcycle.DeleteRunTree:input_type -> loomcycle.v1.DeleteRunTreeRequest
-	0,   // 203: loomcycle.v1.Loomcycle.CreateConfiguredRun:input_type -> loomcycle.v1.RunRequest
-	45,  // 204: loomcycle.v1.Loomcycle.UpdateConfiguredRun:input_type -> loomcycle.v1.UpdateConfiguredRunRequest
-	46,  // 205: loomcycle.v1.Loomcycle.StartConfiguredRun:input_type -> loomcycle.v1.StartConfiguredRunRequest
-	47,  // 206: loomcycle.v1.Loomcycle.DeleteConfiguredRun:input_type -> loomcycle.v1.DeleteConfiguredRunRequest
-	12,  // 207: loomcycle.v1.Loomcycle.DirectoryUsers:input_type -> loomcycle.v1.DirectoryUsersRequest
-	15,  // 208: loomcycle.v1.Loomcycle.DirectoryInspect:input_type -> loomcycle.v1.DirectoryInspectRequest
-	20,  // 209: loomcycle.v1.Loomcycle.DirectoryTenants:input_type -> loomcycle.v1.DirectoryTenantsRequest
-	30,  // 210: loomcycle.v1.Loomcycle.ErasureReport:input_type -> loomcycle.v1.ErasureReportRequest
-	24,  // 211: loomcycle.v1.Loomcycle.ListUserAppSignIns:input_type -> loomcycle.v1.ListUserAppSignInsRequest
-	27,  // 212: loomcycle.v1.Loomcycle.EndUserAppSignIn:input_type -> loomcycle.v1.EndUserAppSignInRequest
-	25,  // 213: loomcycle.v1.Loomcycle.ListMyAppSignIns:input_type -> loomcycle.v1.ListMyAppSignInsRequest
-	28,  // 214: loomcycle.v1.Loomcycle.EndMyAppSignIn:input_type -> loomcycle.v1.EndMyAppSignInRequest
-	37,  // 215: loomcycle.v1.Loomcycle.ErasureExecute:input_type -> loomcycle.v1.ErasureExecuteRequest
-	49,  // 216: loomcycle.v1.Loomcycle.ReplaySession:input_type -> loomcycle.v1.ReplaySessionRequest
-	51,  // 217: loomcycle.v1.Loomcycle.RunInput:input_type -> loomcycle.v1.RunInputRequest
-	55,  // 218: loomcycle.v1.Loomcycle.PutInboxFile:input_type -> loomcycle.v1.PutInboxFileRequest
-	57,  // 219: loomcycle.v1.Loomcycle.DownloadRunInboxFile:input_type -> loomcycle.v1.DownloadRunInboxFileRequest
-	58,  // 220: loomcycle.v1.Loomcycle.DownloadVolumeFile:input_type -> loomcycle.v1.DownloadVolumeFileRequest
-	52,  // 221: loomcycle.v1.Loomcycle.RetuneRun:input_type -> loomcycle.v1.RetuneRunRequest
-	61,  // 222: loomcycle.v1.Loomcycle.CancelTurn:input_type -> loomcycle.v1.CancelTurnRequest
-	63,  // 223: loomcycle.v1.Loomcycle.ReviewRun:input_type -> loomcycle.v1.ReviewRunRequest
-	65,  // 224: loomcycle.v1.Loomcycle.ResolveInterrupt:input_type -> loomcycle.v1.ResolveInterruptRequest
-	67,  // 225: loomcycle.v1.Loomcycle.StreamRun:input_type -> loomcycle.v1.StreamRunRequest
-	98,  // 226: loomcycle.v1.Loomcycle.GetTranscript:input_type -> loomcycle.v1.GetTranscriptRequest
-	101, // 227: loomcycle.v1.Loomcycle.GetAgent:input_type -> loomcycle.v1.GetAgentRequest
-	102, // 228: loomcycle.v1.Loomcycle.GetRun:input_type -> loomcycle.v1.GetRunRequest
-	105, // 229: loomcycle.v1.Loomcycle.CancelAgent:input_type -> loomcycle.v1.CancelAgentRequest
-	107, // 230: loomcycle.v1.Loomcycle.ListUserAgents:input_type -> loomcycle.v1.ListUserAgentsRequest
-	109, // 231: loomcycle.v1.Loomcycle.ListWalkRuns:input_type -> loomcycle.v1.ListWalkRunsRequest
-	111, // 232: loomcycle.v1.Loomcycle.ListChildRuns:input_type -> loomcycle.v1.ListChildRunsRequest
-	113, // 233: loomcycle.v1.Loomcycle.UsageReport:input_type -> loomcycle.v1.UsageReportRequest
-	117, // 234: loomcycle.v1.Loomcycle.TokenLimit:input_type -> loomcycle.v1.TokenLimitRequest
-	120, // 235: loomcycle.v1.Loomcycle.RetentionOverride:input_type -> loomcycle.v1.RetentionOverrideRequest
-	123, // 236: loomcycle.v1.Loomcycle.TenantTelemetry:input_type -> loomcycle.v1.TenantTelemetryRequest
-	129, // 237: loomcycle.v1.Loomcycle.MergeSubjects:input_type -> loomcycle.v1.MergeSubjectsRequest
-	132, // 238: loomcycle.v1.Loomcycle.BindSubjectPrincipal:input_type -> loomcycle.v1.BindSubjectPrincipalRequest
-	135, // 239: loomcycle.v1.Loomcycle.PlanOntology:input_type -> loomcycle.v1.PlanOntologyRequest
-	139, // 240: loomcycle.v1.Loomcycle.ApplyOntologyRollback:input_type -> loomcycle.v1.ApplyOntologyRollbackRequest
-	143, // 241: loomcycle.v1.Loomcycle.AcceptOntologyChange:input_type -> loomcycle.v1.AcceptOntologyChangeRequest
-	147, // 242: loomcycle.v1.Loomcycle.MoveOntologyScheme:input_type -> loomcycle.v1.MoveOntologySchemeRequest
-	150, // 243: loomcycle.v1.Loomcycle.CreateOntologySchemeDocument:input_type -> loomcycle.v1.CreateOntologySchemeDocumentRequest
-	152, // 244: loomcycle.v1.Loomcycle.OntologySchemeTree:input_type -> loomcycle.v1.OntologySchemeTreeRequest
-	159, // 245: loomcycle.v1.Loomcycle.OntologyPlacements:input_type -> loomcycle.v1.OntologyPlacementsRequest
-	177, // 246: loomcycle.v1.Loomcycle.ListOntologyReleases:input_type -> loomcycle.v1.ListOntologyReleasesRequest
-	179, // 247: loomcycle.v1.Loomcycle.DiffOntologyReleases:input_type -> loomcycle.v1.DiffOntologyReleasesRequest
-	172, // 248: loomcycle.v1.Loomcycle.GetOntologyJob:input_type -> loomcycle.v1.GetOntologyJobRequest
-	173, // 249: loomcycle.v1.Loomcycle.ResumeOntologyJob:input_type -> loomcycle.v1.ResumeOntologyJobRequest
-	185, // 250: loomcycle.v1.Loomcycle.ListReviewQueue:input_type -> loomcycle.v1.ListReviewQueueRequest
-	188, // 251: loomcycle.v1.Loomcycle.RuleStatements:input_type -> loomcycle.v1.RuleStatementsRequest
-	192, // 252: loomcycle.v1.Loomcycle.RevertRuling:input_type -> loomcycle.v1.RevertRulingRequest
-	194, // 253: loomcycle.v1.Loomcycle.ListRulings:input_type -> loomcycle.v1.ListRulingsRequest
-	200, // 254: loomcycle.v1.Loomcycle.ApplyReviewPolicy:input_type -> loomcycle.v1.ApplyReviewPolicyRequest
-	261, // 255: loomcycle.v1.Loomcycle.Decide:input_type -> loomcycle.v1.DecideRequest
-	265, // 256: loomcycle.v1.Loomcycle.ListDecisionModels:input_type -> loomcycle.v1.ListDecisionModelsRequest
-	259, // 257: loomcycle.v1.Loomcycle.Calc:input_type -> loomcycle.v1.CalcRequest
-	205, // 258: loomcycle.v1.Loomcycle.Health:input_type -> loomcycle.v1.HealthRequest
-	203, // 259: loomcycle.v1.Loomcycle.Config:input_type -> loomcycle.v1.ConfigRequest
-	207, // 260: loomcycle.v1.Loomcycle.PauseRuntime:input_type -> loomcycle.v1.PauseRuntimeRequest
-	209, // 261: loomcycle.v1.Loomcycle.ResumeRuntime:input_type -> loomcycle.v1.ResumeRuntimeRequest
-	211, // 262: loomcycle.v1.Loomcycle.GetRuntimeState:input_type -> loomcycle.v1.GetRuntimeStateRequest
-	213, // 263: loomcycle.v1.Loomcycle.ResolveProbe:input_type -> loomcycle.v1.ResolveProbeRequest
-	217, // 264: loomcycle.v1.Loomcycle.CreateSnapshot:input_type -> loomcycle.v1.CreateSnapshotRequest
-	219, // 265: loomcycle.v1.Loomcycle.ListSnapshots:input_type -> loomcycle.v1.ListSnapshotsRequest
-	221, // 266: loomcycle.v1.Loomcycle.GetSnapshot:input_type -> loomcycle.v1.GetSnapshotRequest
-	223, // 267: loomcycle.v1.Loomcycle.ExportSnapshot:input_type -> loomcycle.v1.ExportSnapshotRequest
-	225, // 268: loomcycle.v1.Loomcycle.RestoreSnapshot:input_type -> loomcycle.v1.RestoreSnapshotRequest
-	227, // 269: loomcycle.v1.Loomcycle.DeleteSnapshot:input_type -> loomcycle.v1.DeleteSnapshotRequest
-	229, // 270: loomcycle.v1.Loomcycle.AgentDef:input_type -> loomcycle.v1.SubstrateRequest
-	229, // 271: loomcycle.v1.Loomcycle.SkillDef:input_type -> loomcycle.v1.SubstrateRequest
-	229, // 272: loomcycle.v1.Loomcycle.MCPServerDef:input_type -> loomcycle.v1.SubstrateRequest
-	229, // 273: loomcycle.v1.Loomcycle.ScheduleDef:input_type -> loomcycle.v1.SubstrateRequest
-	229, // 274: loomcycle.v1.Loomcycle.A2AServerCardDef:input_type -> loomcycle.v1.SubstrateRequest
-	229, // 275: loomcycle.v1.Loomcycle.A2AAgentDef:input_type -> loomcycle.v1.SubstrateRequest
-	229, // 276: loomcycle.v1.Loomcycle.WebhookDef:input_type -> loomcycle.v1.SubstrateRequest
-	229, // 277: loomcycle.v1.Loomcycle.MemoryBackendDef:input_type -> loomcycle.v1.SubstrateRequest
-	229, // 278: loomcycle.v1.Loomcycle.DocumentSourceDef:input_type -> loomcycle.v1.SubstrateRequest
-	229, // 279: loomcycle.v1.Loomcycle.ClientDef:input_type -> loomcycle.v1.SubstrateRequest
-	229, // 280: loomcycle.v1.Loomcycle.OperatorTokenDef:input_type -> loomcycle.v1.SubstrateRequest
-	229, // 281: loomcycle.v1.Loomcycle.VolumeDef:input_type -> loomcycle.v1.SubstrateRequest
-	229, // 282: loomcycle.v1.Loomcycle.EgressRouteDef:input_type -> loomcycle.v1.SubstrateRequest
-	229, // 283: loomcycle.v1.Loomcycle.DesignSystemDef:input_type -> loomcycle.v1.SubstrateRequest
-	229, // 284: loomcycle.v1.Loomcycle.FontDef:input_type -> loomcycle.v1.SubstrateRequest
-	229, // 285: loomcycle.v1.Loomcycle.OutboundWebhookDef:input_type -> loomcycle.v1.SubstrateRequest
-	229, // 286: loomcycle.v1.Loomcycle.TeamDef:input_type -> loomcycle.v1.SubstrateRequest
-	229, // 287: loomcycle.v1.Loomcycle.HookDef:input_type -> loomcycle.v1.SubstrateRequest
-	229, // 288: loomcycle.v1.Loomcycle.Path:input_type -> loomcycle.v1.SubstrateRequest
-	229, // 289: loomcycle.v1.Loomcycle.Document:input_type -> loomcycle.v1.SubstrateRequest
-	229, // 290: loomcycle.v1.Loomcycle.CredentialDef:input_type -> loomcycle.v1.SubstrateRequest
-	229, // 291: loomcycle.v1.Loomcycle.Crypto:input_type -> loomcycle.v1.SubstrateRequest
-	229, // 292: loomcycle.v1.Loomcycle.GroupDef:input_type -> loomcycle.v1.SubstrateRequest
-	229, // 293: loomcycle.v1.Loomcycle.AclDef:input_type -> loomcycle.v1.SubstrateRequest
-	229, // 294: loomcycle.v1.Loomcycle.AclBinding:input_type -> loomcycle.v1.SubstrateRequest
-	229, // 295: loomcycle.v1.Loomcycle.Authz:input_type -> loomcycle.v1.SubstrateRequest
-	229, // 296: loomcycle.v1.Loomcycle.History:input_type -> loomcycle.v1.SubstrateRequest
-	229, // 297: loomcycle.v1.Loomcycle.Evaluation:input_type -> loomcycle.v1.SubstrateRequest
-	229, // 298: loomcycle.v1.Loomcycle.Memory:input_type -> loomcycle.v1.SubstrateRequest
-	231, // 299: loomcycle.v1.Loomcycle.ListChannels:input_type -> loomcycle.v1.ListChannelsRequest
-	234, // 300: loomcycle.v1.Loomcycle.StreamUserRunStates:input_type -> loomcycle.v1.StreamUserRunStatesRequest
-	237, // 301: loomcycle.v1.Loomcycle.PublishChannel:input_type -> loomcycle.v1.PublishChannelRequest
-	239, // 302: loomcycle.v1.Loomcycle.SubscribeChannel:input_type -> loomcycle.v1.SubscribeChannelRequest
-	242, // 303: loomcycle.v1.Loomcycle.PeekChannel:input_type -> loomcycle.v1.PeekChannelRequest
-	251, // 304: loomcycle.v1.Loomcycle.AckChannel:input_type -> loomcycle.v1.AckChannelRequest
-	244, // 305: loomcycle.v1.Loomcycle.ListTeamChannels:input_type -> loomcycle.v1.ListTeamChannelsRequest
-	247, // 306: loomcycle.v1.Loomcycle.PeekTeamChannel:input_type -> loomcycle.v1.PeekTeamChannelRequest
-	249, // 307: loomcycle.v1.Loomcycle.ReleaseTeamChannel:input_type -> loomcycle.v1.ReleaseTeamChannelRequest
-	253, // 308: loomcycle.v1.Loomcycle.AwaitChannels:input_type -> loomcycle.v1.AwaitChannelsRequest
-	256, // 309: loomcycle.v1.Loomcycle.BroadcastChannels:input_type -> loomcycle.v1.BroadcastChannelsRequest
-	71,  // 310: loomcycle.v1.Loomcycle.Run:output_type -> loomcycle.v1.Event
-	71,  // 311: loomcycle.v1.Loomcycle.Continue:output_type -> loomcycle.v1.Event
-	11,  // 312: loomcycle.v1.Loomcycle.SpawnRunBatch:output_type -> loomcycle.v1.BatchSpawnResult
-	40,  // 313: loomcycle.v1.Loomcycle.CompactRun:output_type -> loomcycle.v1.CompactRunResult
-	42,  // 314: loomcycle.v1.Loomcycle.DeleteRunTree:output_type -> loomcycle.v1.DeleteRunTreeResult
-	44,  // 315: loomcycle.v1.Loomcycle.CreateConfiguredRun:output_type -> loomcycle.v1.ConfiguredRun
-	44,  // 316: loomcycle.v1.Loomcycle.UpdateConfiguredRun:output_type -> loomcycle.v1.ConfiguredRun
-	71,  // 317: loomcycle.v1.Loomcycle.StartConfiguredRun:output_type -> loomcycle.v1.Event
-	48,  // 318: loomcycle.v1.Loomcycle.DeleteConfiguredRun:output_type -> loomcycle.v1.DeleteConfiguredRunResponse
-	14,  // 319: loomcycle.v1.Loomcycle.DirectoryUsers:output_type -> loomcycle.v1.DirectoryUsersResponse
-	18,  // 320: loomcycle.v1.Loomcycle.DirectoryInspect:output_type -> loomcycle.v1.DirectoryInspectResponse
-	22,  // 321: loomcycle.v1.Loomcycle.DirectoryTenants:output_type -> loomcycle.v1.DirectoryTenantsResponse
-	33,  // 322: loomcycle.v1.Loomcycle.ErasureReport:output_type -> loomcycle.v1.ErasureReportResponse
-	26,  // 323: loomcycle.v1.Loomcycle.ListUserAppSignIns:output_type -> loomcycle.v1.AppSignInsResponse
-	29,  // 324: loomcycle.v1.Loomcycle.EndUserAppSignIn:output_type -> loomcycle.v1.EndAppSignInResponse
-	26,  // 325: loomcycle.v1.Loomcycle.ListMyAppSignIns:output_type -> loomcycle.v1.AppSignInsResponse
-	29,  // 326: loomcycle.v1.Loomcycle.EndMyAppSignIn:output_type -> loomcycle.v1.EndAppSignInResponse
-	38,  // 327: loomcycle.v1.Loomcycle.ErasureExecute:output_type -> loomcycle.v1.ErasureExecuteResponse
-	50,  // 328: loomcycle.v1.Loomcycle.ReplaySession:output_type -> loomcycle.v1.ReplaySessionResult
-	54,  // 329: loomcycle.v1.Loomcycle.RunInput:output_type -> loomcycle.v1.RunInputResponse
-	56,  // 330: loomcycle.v1.Loomcycle.PutInboxFile:output_type -> loomcycle.v1.PutInboxFileResponse
-	59,  // 331: loomcycle.v1.Loomcycle.DownloadRunInboxFile:output_type -> loomcycle.v1.FileDownloadChunk
-	59,  // 332: loomcycle.v1.Loomcycle.DownloadVolumeFile:output_type -> loomcycle.v1.FileDownloadChunk
-	53,  // 333: loomcycle.v1.Loomcycle.RetuneRun:output_type -> loomcycle.v1.RetuneRunResponse
-	62,  // 334: loomcycle.v1.Loomcycle.CancelTurn:output_type -> loomcycle.v1.CancelTurnResponse
-	64,  // 335: loomcycle.v1.Loomcycle.ReviewRun:output_type -> loomcycle.v1.ReviewRunResponse
-	66,  // 336: loomcycle.v1.Loomcycle.ResolveInterrupt:output_type -> loomcycle.v1.ResolveInterruptResponse
-	71,  // 337: loomcycle.v1.Loomcycle.StreamRun:output_type -> loomcycle.v1.Event
-	99,  // 338: loomcycle.v1.Loomcycle.GetTranscript:output_type -> loomcycle.v1.Transcript
-	103, // 339: loomcycle.v1.Loomcycle.GetAgent:output_type -> loomcycle.v1.Agent
-	103, // 340: loomcycle.v1.Loomcycle.GetRun:output_type -> loomcycle.v1.Agent
-	106, // 341: loomcycle.v1.Loomcycle.CancelAgent:output_type -> loomcycle.v1.CancelAgentResponse
-	108, // 342: loomcycle.v1.Loomcycle.ListUserAgents:output_type -> loomcycle.v1.ListUserAgentsResponse
-	110, // 343: loomcycle.v1.Loomcycle.ListWalkRuns:output_type -> loomcycle.v1.ListWalkRunsResponse
-	112, // 344: loomcycle.v1.Loomcycle.ListChildRuns:output_type -> loomcycle.v1.ListChildRunsResponse
-	116, // 345: loomcycle.v1.Loomcycle.UsageReport:output_type -> loomcycle.v1.UsageReportResponse
-	119, // 346: loomcycle.v1.Loomcycle.TokenLimit:output_type -> loomcycle.v1.TokenLimitResponse
-	122, // 347: loomcycle.v1.Loomcycle.RetentionOverride:output_type -> loomcycle.v1.RetentionOverrideResponse
-	128, // 348: loomcycle.v1.Loomcycle.TenantTelemetry:output_type -> loomcycle.v1.TenantTelemetryResponse
-	131, // 349: loomcycle.v1.Loomcycle.MergeSubjects:output_type -> loomcycle.v1.MergeSubjectsResponse
-	133, // 350: loomcycle.v1.Loomcycle.BindSubjectPrincipal:output_type -> loomcycle.v1.BindSubjectPrincipalResponse
-	175, // 351: loomcycle.v1.Loomcycle.PlanOntology:output_type -> loomcycle.v1.PlanOntologyResponse
-	142, // 352: loomcycle.v1.Loomcycle.ApplyOntologyRollback:output_type -> loomcycle.v1.ApplyOntologyRollbackResponse
-	146, // 353: loomcycle.v1.Loomcycle.AcceptOntologyChange:output_type -> loomcycle.v1.AcceptOntologyChangeResponse
-	149, // 354: loomcycle.v1.Loomcycle.MoveOntologyScheme:output_type -> loomcycle.v1.MoveOntologySchemeResponse
-	151, // 355: loomcycle.v1.Loomcycle.CreateOntologySchemeDocument:output_type -> loomcycle.v1.CreateOntologySchemeDocumentResponse
-	157, // 356: loomcycle.v1.Loomcycle.OntologySchemeTree:output_type -> loomcycle.v1.OntologySchemeTreeResponse
-	161, // 357: loomcycle.v1.Loomcycle.OntologyPlacements:output_type -> loomcycle.v1.OntologyPlacementsResponse
-	178, // 358: loomcycle.v1.Loomcycle.ListOntologyReleases:output_type -> loomcycle.v1.ListOntologyReleasesResponse
-	183, // 359: loomcycle.v1.Loomcycle.DiffOntologyReleases:output_type -> loomcycle.v1.DiffOntologyReleasesResponse
-	174, // 360: loomcycle.v1.Loomcycle.GetOntologyJob:output_type -> loomcycle.v1.OntologyJobResponse
-	174, // 361: loomcycle.v1.Loomcycle.ResumeOntologyJob:output_type -> loomcycle.v1.OntologyJobResponse
-	187, // 362: loomcycle.v1.Loomcycle.ListReviewQueue:output_type -> loomcycle.v1.ListReviewQueueResponse
-	191, // 363: loomcycle.v1.Loomcycle.RuleStatements:output_type -> loomcycle.v1.RuleStatementsResponse
-	193, // 364: loomcycle.v1.Loomcycle.RevertRuling:output_type -> loomcycle.v1.RevertRulingResponse
-	199, // 365: loomcycle.v1.Loomcycle.ListRulings:output_type -> loomcycle.v1.ListRulingsResponse
-	202, // 366: loomcycle.v1.Loomcycle.ApplyReviewPolicy:output_type -> loomcycle.v1.ApplyReviewPolicyResponse
-	263, // 367: loomcycle.v1.Loomcycle.Decide:output_type -> loomcycle.v1.DecideResponse
-	266, // 368: loomcycle.v1.Loomcycle.ListDecisionModels:output_type -> loomcycle.v1.ListDecisionModelsResponse
-	260, // 369: loomcycle.v1.Loomcycle.Calc:output_type -> loomcycle.v1.CalcResponse
-	206, // 370: loomcycle.v1.Loomcycle.Health:output_type -> loomcycle.v1.HealthResponse
-	204, // 371: loomcycle.v1.Loomcycle.Config:output_type -> loomcycle.v1.ConfigResponse
-	208, // 372: loomcycle.v1.Loomcycle.PauseRuntime:output_type -> loomcycle.v1.PauseRuntimeResponse
-	210, // 373: loomcycle.v1.Loomcycle.ResumeRuntime:output_type -> loomcycle.v1.ResumeRuntimeResponse
-	212, // 374: loomcycle.v1.Loomcycle.GetRuntimeState:output_type -> loomcycle.v1.RuntimeStateResponse
-	214, // 375: loomcycle.v1.Loomcycle.ResolveProbe:output_type -> loomcycle.v1.ResolverMatrixResponse
-	218, // 376: loomcycle.v1.Loomcycle.CreateSnapshot:output_type -> loomcycle.v1.SnapshotDescriptor
-	220, // 377: loomcycle.v1.Loomcycle.ListSnapshots:output_type -> loomcycle.v1.ListSnapshotsResponse
-	222, // 378: loomcycle.v1.Loomcycle.GetSnapshot:output_type -> loomcycle.v1.SnapshotEnvelope
-	224, // 379: loomcycle.v1.Loomcycle.ExportSnapshot:output_type -> loomcycle.v1.ExportSnapshotResponse
-	226, // 380: loomcycle.v1.Loomcycle.RestoreSnapshot:output_type -> loomcycle.v1.RestoreSnapshotResponse
-	228, // 381: loomcycle.v1.Loomcycle.DeleteSnapshot:output_type -> loomcycle.v1.DeleteSnapshotResponse
-	230, // 382: loomcycle.v1.Loomcycle.AgentDef:output_type -> loomcycle.v1.SubstrateResponse
-	230, // 383: loomcycle.v1.Loomcycle.SkillDef:output_type -> loomcycle.v1.SubstrateResponse
-	230, // 384: loomcycle.v1.Loomcycle.MCPServerDef:output_type -> loomcycle.v1.SubstrateResponse
-	230, // 385: loomcycle.v1.Loomcycle.ScheduleDef:output_type -> loomcycle.v1.SubstrateResponse
-	230, // 386: loomcycle.v1.Loomcycle.A2AServerCardDef:output_type -> loomcycle.v1.SubstrateResponse
-	230, // 387: loomcycle.v1.Loomcycle.A2AAgentDef:output_type -> loomcycle.v1.SubstrateResponse
-	230, // 388: loomcycle.v1.Loomcycle.WebhookDef:output_type -> loomcycle.v1.SubstrateResponse
-	230, // 389: loomcycle.v1.Loomcycle.MemoryBackendDef:output_type -> loomcycle.v1.SubstrateResponse
-	230, // 390: loomcycle.v1.Loomcycle.DocumentSourceDef:output_type -> loomcycle.v1.SubstrateResponse
-	230, // 391: loomcycle.v1.Loomcycle.ClientDef:output_type -> loomcycle.v1.SubstrateResponse
-	230, // 392: loomcycle.v1.Loomcycle.OperatorTokenDef:output_type -> loomcycle.v1.SubstrateResponse
-	230, // 393: loomcycle.v1.Loomcycle.VolumeDef:output_type -> loomcycle.v1.SubstrateResponse
-	230, // 394: loomcycle.v1.Loomcycle.EgressRouteDef:output_type -> loomcycle.v1.SubstrateResponse
-	230, // 395: loomcycle.v1.Loomcycle.DesignSystemDef:output_type -> loomcycle.v1.SubstrateResponse
-	230, // 396: loomcycle.v1.Loomcycle.FontDef:output_type -> loomcycle.v1.SubstrateResponse
-	230, // 397: loomcycle.v1.Loomcycle.OutboundWebhookDef:output_type -> loomcycle.v1.SubstrateResponse
-	230, // 398: loomcycle.v1.Loomcycle.TeamDef:output_type -> loomcycle.v1.SubstrateResponse
-	230, // 399: loomcycle.v1.Loomcycle.HookDef:output_type -> loomcycle.v1.SubstrateResponse
-	230, // 400: loomcycle.v1.Loomcycle.Path:output_type -> loomcycle.v1.SubstrateResponse
-	230, // 401: loomcycle.v1.Loomcycle.Document:output_type -> loomcycle.v1.SubstrateResponse
-	230, // 402: loomcycle.v1.Loomcycle.CredentialDef:output_type -> loomcycle.v1.SubstrateResponse
-	230, // 403: loomcycle.v1.Loomcycle.Crypto:output_type -> loomcycle.v1.SubstrateResponse
-	230, // 404: loomcycle.v1.Loomcycle.GroupDef:output_type -> loomcycle.v1.SubstrateResponse
-	230, // 405: loomcycle.v1.Loomcycle.AclDef:output_type -> loomcycle.v1.SubstrateResponse
-	230, // 406: loomcycle.v1.Loomcycle.AclBinding:output_type -> loomcycle.v1.SubstrateResponse
-	230, // 407: loomcycle.v1.Loomcycle.Authz:output_type -> loomcycle.v1.SubstrateResponse
-	230, // 408: loomcycle.v1.Loomcycle.History:output_type -> loomcycle.v1.SubstrateResponse
-	230, // 409: loomcycle.v1.Loomcycle.Evaluation:output_type -> loomcycle.v1.SubstrateResponse
-	230, // 410: loomcycle.v1.Loomcycle.Memory:output_type -> loomcycle.v1.SubstrateResponse
-	232, // 411: loomcycle.v1.Loomcycle.ListChannels:output_type -> loomcycle.v1.ListChannelsResponse
-	235, // 412: loomcycle.v1.Loomcycle.StreamUserRunStates:output_type -> loomcycle.v1.RunStateEvent
-	238, // 413: loomcycle.v1.Loomcycle.PublishChannel:output_type -> loomcycle.v1.PublishChannelResponse
-	240, // 414: loomcycle.v1.Loomcycle.SubscribeChannel:output_type -> loomcycle.v1.SubscribeChannelResponse
-	243, // 415: loomcycle.v1.Loomcycle.PeekChannel:output_type -> loomcycle.v1.PeekChannelResponse
-	252, // 416: loomcycle.v1.Loomcycle.AckChannel:output_type -> loomcycle.v1.AckChannelResponse
-	246, // 417: loomcycle.v1.Loomcycle.ListTeamChannels:output_type -> loomcycle.v1.ListTeamChannelsResponse
-	248, // 418: loomcycle.v1.Loomcycle.PeekTeamChannel:output_type -> loomcycle.v1.PeekTeamChannelResponse
-	250, // 419: loomcycle.v1.Loomcycle.ReleaseTeamChannel:output_type -> loomcycle.v1.ReleaseTeamChannelResponse
-	255, // 420: loomcycle.v1.Loomcycle.AwaitChannels:output_type -> loomcycle.v1.AwaitChannelsResponse
-	258, // 421: loomcycle.v1.Loomcycle.BroadcastChannels:output_type -> loomcycle.v1.BroadcastChannelsResponse
-	310, // [310:422] is the sub-list for method output_type
-	198, // [198:310] is the sub-list for method input_type
-	198, // [198:198] is the sub-list for extension type_name
-	198, // [198:198] is the sub-list for extension extendee
-	0,   // [0:198] is the sub-list for field type_name
+	280, // 118: loomcycle.v1.AcceptOntologyChangeRequest.margins:type_name -> loomcycle.v1.AcceptOntologyChangeRequest.MarginsEntry
+	281, // 119: loomcycle.v1.OntologyChangeAccepted.counts:type_name -> loomcycle.v1.OntologyChangeAccepted.CountsEntry
+	171, // 120: loomcycle.v1.OntologyChangeAccepted.job:type_name -> loomcycle.v1.OntologyJobStatus
+	144, // 121: loomcycle.v1.AcceptOntologyChangeResponse.change_accepted:type_name -> loomcycle.v1.OntologyChangeAccepted
+	165, // 122: loomcycle.v1.AcceptOntologyChangeResponse.questions_run:type_name -> loomcycle.v1.OntologyQuestionsCompare
+	145, // 123: loomcycle.v1.AcceptOntologyChangeResponse.scheme_accepted:type_name -> loomcycle.v1.OntologySchemeAccepted
+	136, // 124: loomcycle.v1.OntologySchemeMoveReport.scheme:type_name -> loomcycle.v1.OntologyPlanEntry
+	148, // 125: loomcycle.v1.MoveOntologySchemeResponse.move:type_name -> loomcycle.v1.OntologySchemeMoveReport
+	155, // 126: loomcycle.v1.OntologySchemeTreeDocument.placement:type_name -> loomcycle.v1.OntologySchemeTreePlacement
+	153, // 127: loomcycle.v1.OntologySchemeTreeResponse.scheme:type_name -> loomcycle.v1.OntologySchemeTreeScheme
+	154, // 128: loomcycle.v1.OntologySchemeTreeResponse.node:type_name -> loomcycle.v1.OntologySchemeTreeNode
+	154, // 129: loomcycle.v1.OntologySchemeTreeResponse.children:type_name -> loomcycle.v1.OntologySchemeTreeNode
+	156, // 130: loomcycle.v1.OntologySchemeTreeResponse.documents:type_name -> loomcycle.v1.OntologySchemeTreeDocument
+	158, // 131: loomcycle.v1.OntologyPlacementsRequest.changes:type_name -> loomcycle.v1.OntologyPlacementChange
+	160, // 132: loomcycle.v1.OntologyPlacementsResponse.results:type_name -> loomcycle.v1.OntologyPlacementOutcome
+	282, // 133: loomcycle.v1.OntologyPlacementsResponse.counts:type_name -> loomcycle.v1.OntologyPlacementsResponse.CountsEntry
+	163, // 134: loomcycle.v1.OntologyQuestionsRun.questions:type_name -> loomcycle.v1.OntologyQuestionResult
+	164, // 135: loomcycle.v1.OntologyQuestionResult.sources:type_name -> loomcycle.v1.OntologyQuestionSource
+	162, // 136: loomcycle.v1.OntologyQuestionsCompare.before:type_name -> loomcycle.v1.OntologyQuestionsRun
+	162, // 137: loomcycle.v1.OntologyQuestionsCompare.after:type_name -> loomcycle.v1.OntologyQuestionsRun
+	166, // 138: loomcycle.v1.OntologyQuestionsCompare.stopped_passing:type_name -> loomcycle.v1.OntologyQuestionChange
+	169, // 139: loomcycle.v1.OntologyRenameJobPlan.steps:type_name -> loomcycle.v1.OntologyRenameJobStep
+	170, // 140: loomcycle.v1.OntologyRenameJobPlan.collisions:type_name -> loomcycle.v1.OntologyRenameCollision
+	171, // 141: loomcycle.v1.OntologyRenameJobPlan.running:type_name -> loomcycle.v1.OntologyJobStatus
+	168, // 142: loomcycle.v1.OntologyRenameJobPlan.tag_moves:type_name -> loomcycle.v1.OntologyTagMove
+	283, // 143: loomcycle.v1.OntologyJobStatus.done:type_name -> loomcycle.v1.OntologyJobStatus.DoneEntry
+	171, // 144: loomcycle.v1.OntologyJobResponse.job:type_name -> loomcycle.v1.OntologyJobStatus
+	138, // 145: loomcycle.v1.PlanOntologyResponse.changes:type_name -> loomcycle.v1.OntologyPlannedChange
+	162, // 146: loomcycle.v1.PlanOntologyResponse.questions:type_name -> loomcycle.v1.OntologyQuestionsRun
+	176, // 147: loomcycle.v1.ListOntologyReleasesResponse.releases:type_name -> loomcycle.v1.OntologyRelease
+	181, // 148: loomcycle.v1.OntologyEntryDiff.before:type_name -> loomcycle.v1.OntologyEntryState
+	181, // 149: loomcycle.v1.OntologyEntryDiff.after:type_name -> loomcycle.v1.OntologyEntryState
+	180, // 150: loomcycle.v1.DiffOntologyReleasesResponse.from:type_name -> loomcycle.v1.OntologyDiffSide
+	180, // 151: loomcycle.v1.DiffOntologyReleasesResponse.to:type_name -> loomcycle.v1.OntologyDiffSide
+	182, // 152: loomcycle.v1.DiffOntologyReleasesResponse.changes:type_name -> loomcycle.v1.OntologyEntryDiff
+	184, // 153: loomcycle.v1.ListReviewQueueRequest.filter:type_name -> loomcycle.v1.ReviewQueueFilter
+	184, // 154: loomcycle.v1.ReviewQueueGroup.filter:type_name -> loomcycle.v1.ReviewQueueFilter
+	186, // 155: loomcycle.v1.ListReviewQueueResponse.summary:type_name -> loomcycle.v1.ReviewQueueGroup
+	184, // 156: loomcycle.v1.RuleStatementsRequest.filter:type_name -> loomcycle.v1.ReviewQueueFilter
+	189, // 157: loomcycle.v1.RuleStatementsResponse.breakdown:type_name -> loomcycle.v1.RulingBreakdown
+	190, // 158: loomcycle.v1.RuleStatementsResponse.items:type_name -> loomcycle.v1.RulingItem
+	190, // 159: loomcycle.v1.RevertRulingResponse.items:type_name -> loomcycle.v1.RulingItem
+	184, // 160: loomcycle.v1.RulingSelector.filter:type_name -> loomcycle.v1.ReviewQueueFilter
+	197, // 161: loomcycle.v1.RulingSelector.policy:type_name -> loomcycle.v1.RulingPolicy
+	196, // 162: loomcycle.v1.RulingSelector.judge:type_name -> loomcycle.v1.RulingJudge
+	195, // 163: loomcycle.v1.RulingRecord.selector:type_name -> loomcycle.v1.RulingSelector
+	198, // 164: loomcycle.v1.ListRulingsResponse.rulings:type_name -> loomcycle.v1.RulingRecord
+	184, // 165: loomcycle.v1.ApplyReviewPolicyRequest.filter:type_name -> loomcycle.v1.ReviewQueueFilter
+	201, // 166: loomcycle.v1.ApplyReviewPolicyResponse.rules:type_name -> loomcycle.v1.PolicyRuleCount
+	190, // 167: loomcycle.v1.ApplyReviewPolicyResponse.items:type_name -> loomcycle.v1.RulingItem
+	290, // 168: loomcycle.v1.RuntimeStateResponse.paused_at:type_name -> google.protobuf.Timestamp
+	290, // 169: loomcycle.v1.ResolverMatrixResponse.generated_at:type_name -> google.protobuf.Timestamp
+	284, // 170: loomcycle.v1.ResolverMatrixResponse.providers:type_name -> loomcycle.v1.ResolverMatrixResponse.ProvidersEntry
+	285, // 171: loomcycle.v1.ResolverProviderAvailability.models:type_name -> loomcycle.v1.ResolverProviderAvailability.ModelsEntry
+	290, // 172: loomcycle.v1.ResolverProviderAvailability.last_check:type_name -> google.protobuf.Timestamp
+	290, // 173: loomcycle.v1.CreateSnapshotRequest.since_ts:type_name -> google.protobuf.Timestamp
+	290, // 174: loomcycle.v1.SnapshotDescriptor.created_at:type_name -> google.protobuf.Timestamp
+	290, // 175: loomcycle.v1.SnapshotDescriptor.since_ts:type_name -> google.protobuf.Timestamp
+	218, // 176: loomcycle.v1.ListSnapshotsResponse.snapshots:type_name -> loomcycle.v1.SnapshotDescriptor
+	290, // 177: loomcycle.v1.SnapshotEnvelope.created_at:type_name -> google.protobuf.Timestamp
+	286, // 178: loomcycle.v1.RestoreSnapshotResponse.restored:type_name -> loomcycle.v1.RestoreSnapshotResponse.RestoredEntry
+	95,  // 179: loomcycle.v1.SubstrateResponse.error_info:type_name -> loomcycle.v1.ErrorInfo
+	233, // 180: loomcycle.v1.ListChannelsResponse.channels:type_name -> loomcycle.v1.ChannelDescriptor
+	236, // 181: loomcycle.v1.RunStateEvent.parent_context:type_name -> loomcycle.v1.ParentContext
+	241, // 182: loomcycle.v1.SubscribeChannelResponse.messages:type_name -> loomcycle.v1.ChannelMessage
+	241, // 183: loomcycle.v1.PeekChannelResponse.messages:type_name -> loomcycle.v1.ChannelMessage
+	245, // 184: loomcycle.v1.ListTeamChannelsResponse.channels:type_name -> loomcycle.v1.TeamChannelDescriptor
+	241, // 185: loomcycle.v1.PeekTeamChannelResponse.messages:type_name -> loomcycle.v1.ChannelMessage
+	241, // 186: loomcycle.v1.AwaitChannelEntry.messages:type_name -> loomcycle.v1.ChannelMessage
+	287, // 187: loomcycle.v1.AwaitChannelsResponse.results:type_name -> loomcycle.v1.AwaitChannelsResponse.ResultsEntry
+	257, // 188: loomcycle.v1.BroadcastChannelsResponse.results:type_name -> loomcycle.v1.BroadcastChannelEntry
+	288, // 189: loomcycle.v1.DecideRequest.questions:type_name -> loomcycle.v1.DecideRequest.QuestionsEntry
+	289, // 190: loomcycle.v1.DecideResponse.answers:type_name -> loomcycle.v1.DecideResponse.AnswersEntry
+	264, // 191: loomcycle.v1.DecideResponse.usage:type_name -> loomcycle.v1.DecisionUsage
+	267, // 192: loomcycle.v1.ListDecisionModelsResponse.models:type_name -> loomcycle.v1.DecisionModel
+	268, // 193: loomcycle.v1.DecisionModel.limits:type_name -> loomcycle.v1.DecisionLimits
+	137, // 194: loomcycle.v1.OntologyPlannedChange.CountsEntry.value:type_name -> loomcycle.v1.OntologyPlanCount
+	215, // 195: loomcycle.v1.ResolverMatrixResponse.ProvidersEntry.value:type_name -> loomcycle.v1.ResolverProviderAvailability
+	216, // 196: loomcycle.v1.ResolverProviderAvailability.ModelsEntry.value:type_name -> loomcycle.v1.ResolverModelStatus
+	254, // 197: loomcycle.v1.AwaitChannelsResponse.ResultsEntry.value:type_name -> loomcycle.v1.AwaitChannelEntry
+	262, // 198: loomcycle.v1.DecideRequest.QuestionsEntry.value:type_name -> loomcycle.v1.DecisionQuestion
+	0,   // 199: loomcycle.v1.Loomcycle.Run:input_type -> loomcycle.v1.RunRequest
+	1,   // 200: loomcycle.v1.Loomcycle.Continue:input_type -> loomcycle.v1.ContinueRequest
+	9,   // 201: loomcycle.v1.Loomcycle.SpawnRunBatch:input_type -> loomcycle.v1.BatchSpawnRequest
+	39,  // 202: loomcycle.v1.Loomcycle.CompactRun:input_type -> loomcycle.v1.CompactRunRequest
+	41,  // 203: loomcycle.v1.Loomcycle.DeleteRunTree:input_type -> loomcycle.v1.DeleteRunTreeRequest
+	0,   // 204: loomcycle.v1.Loomcycle.CreateConfiguredRun:input_type -> loomcycle.v1.RunRequest
+	45,  // 205: loomcycle.v1.Loomcycle.UpdateConfiguredRun:input_type -> loomcycle.v1.UpdateConfiguredRunRequest
+	46,  // 206: loomcycle.v1.Loomcycle.StartConfiguredRun:input_type -> loomcycle.v1.StartConfiguredRunRequest
+	47,  // 207: loomcycle.v1.Loomcycle.DeleteConfiguredRun:input_type -> loomcycle.v1.DeleteConfiguredRunRequest
+	12,  // 208: loomcycle.v1.Loomcycle.DirectoryUsers:input_type -> loomcycle.v1.DirectoryUsersRequest
+	15,  // 209: loomcycle.v1.Loomcycle.DirectoryInspect:input_type -> loomcycle.v1.DirectoryInspectRequest
+	20,  // 210: loomcycle.v1.Loomcycle.DirectoryTenants:input_type -> loomcycle.v1.DirectoryTenantsRequest
+	30,  // 211: loomcycle.v1.Loomcycle.ErasureReport:input_type -> loomcycle.v1.ErasureReportRequest
+	24,  // 212: loomcycle.v1.Loomcycle.ListUserAppSignIns:input_type -> loomcycle.v1.ListUserAppSignInsRequest
+	27,  // 213: loomcycle.v1.Loomcycle.EndUserAppSignIn:input_type -> loomcycle.v1.EndUserAppSignInRequest
+	25,  // 214: loomcycle.v1.Loomcycle.ListMyAppSignIns:input_type -> loomcycle.v1.ListMyAppSignInsRequest
+	28,  // 215: loomcycle.v1.Loomcycle.EndMyAppSignIn:input_type -> loomcycle.v1.EndMyAppSignInRequest
+	37,  // 216: loomcycle.v1.Loomcycle.ErasureExecute:input_type -> loomcycle.v1.ErasureExecuteRequest
+	49,  // 217: loomcycle.v1.Loomcycle.ReplaySession:input_type -> loomcycle.v1.ReplaySessionRequest
+	51,  // 218: loomcycle.v1.Loomcycle.RunInput:input_type -> loomcycle.v1.RunInputRequest
+	55,  // 219: loomcycle.v1.Loomcycle.PutInboxFile:input_type -> loomcycle.v1.PutInboxFileRequest
+	57,  // 220: loomcycle.v1.Loomcycle.DownloadRunInboxFile:input_type -> loomcycle.v1.DownloadRunInboxFileRequest
+	58,  // 221: loomcycle.v1.Loomcycle.DownloadVolumeFile:input_type -> loomcycle.v1.DownloadVolumeFileRequest
+	52,  // 222: loomcycle.v1.Loomcycle.RetuneRun:input_type -> loomcycle.v1.RetuneRunRequest
+	61,  // 223: loomcycle.v1.Loomcycle.CancelTurn:input_type -> loomcycle.v1.CancelTurnRequest
+	63,  // 224: loomcycle.v1.Loomcycle.ReviewRun:input_type -> loomcycle.v1.ReviewRunRequest
+	65,  // 225: loomcycle.v1.Loomcycle.ResolveInterrupt:input_type -> loomcycle.v1.ResolveInterruptRequest
+	67,  // 226: loomcycle.v1.Loomcycle.StreamRun:input_type -> loomcycle.v1.StreamRunRequest
+	98,  // 227: loomcycle.v1.Loomcycle.GetTranscript:input_type -> loomcycle.v1.GetTranscriptRequest
+	101, // 228: loomcycle.v1.Loomcycle.GetAgent:input_type -> loomcycle.v1.GetAgentRequest
+	102, // 229: loomcycle.v1.Loomcycle.GetRun:input_type -> loomcycle.v1.GetRunRequest
+	105, // 230: loomcycle.v1.Loomcycle.CancelAgent:input_type -> loomcycle.v1.CancelAgentRequest
+	107, // 231: loomcycle.v1.Loomcycle.ListUserAgents:input_type -> loomcycle.v1.ListUserAgentsRequest
+	109, // 232: loomcycle.v1.Loomcycle.ListWalkRuns:input_type -> loomcycle.v1.ListWalkRunsRequest
+	111, // 233: loomcycle.v1.Loomcycle.ListChildRuns:input_type -> loomcycle.v1.ListChildRunsRequest
+	113, // 234: loomcycle.v1.Loomcycle.UsageReport:input_type -> loomcycle.v1.UsageReportRequest
+	117, // 235: loomcycle.v1.Loomcycle.TokenLimit:input_type -> loomcycle.v1.TokenLimitRequest
+	120, // 236: loomcycle.v1.Loomcycle.RetentionOverride:input_type -> loomcycle.v1.RetentionOverrideRequest
+	123, // 237: loomcycle.v1.Loomcycle.TenantTelemetry:input_type -> loomcycle.v1.TenantTelemetryRequest
+	129, // 238: loomcycle.v1.Loomcycle.MergeSubjects:input_type -> loomcycle.v1.MergeSubjectsRequest
+	132, // 239: loomcycle.v1.Loomcycle.BindSubjectPrincipal:input_type -> loomcycle.v1.BindSubjectPrincipalRequest
+	135, // 240: loomcycle.v1.Loomcycle.PlanOntology:input_type -> loomcycle.v1.PlanOntologyRequest
+	139, // 241: loomcycle.v1.Loomcycle.ApplyOntologyRollback:input_type -> loomcycle.v1.ApplyOntologyRollbackRequest
+	143, // 242: loomcycle.v1.Loomcycle.AcceptOntologyChange:input_type -> loomcycle.v1.AcceptOntologyChangeRequest
+	147, // 243: loomcycle.v1.Loomcycle.MoveOntologyScheme:input_type -> loomcycle.v1.MoveOntologySchemeRequest
+	150, // 244: loomcycle.v1.Loomcycle.CreateOntologySchemeDocument:input_type -> loomcycle.v1.CreateOntologySchemeDocumentRequest
+	152, // 245: loomcycle.v1.Loomcycle.OntologySchemeTree:input_type -> loomcycle.v1.OntologySchemeTreeRequest
+	159, // 246: loomcycle.v1.Loomcycle.OntologyPlacements:input_type -> loomcycle.v1.OntologyPlacementsRequest
+	177, // 247: loomcycle.v1.Loomcycle.ListOntologyReleases:input_type -> loomcycle.v1.ListOntologyReleasesRequest
+	179, // 248: loomcycle.v1.Loomcycle.DiffOntologyReleases:input_type -> loomcycle.v1.DiffOntologyReleasesRequest
+	172, // 249: loomcycle.v1.Loomcycle.GetOntologyJob:input_type -> loomcycle.v1.GetOntologyJobRequest
+	173, // 250: loomcycle.v1.Loomcycle.ResumeOntologyJob:input_type -> loomcycle.v1.ResumeOntologyJobRequest
+	185, // 251: loomcycle.v1.Loomcycle.ListReviewQueue:input_type -> loomcycle.v1.ListReviewQueueRequest
+	188, // 252: loomcycle.v1.Loomcycle.RuleStatements:input_type -> loomcycle.v1.RuleStatementsRequest
+	192, // 253: loomcycle.v1.Loomcycle.RevertRuling:input_type -> loomcycle.v1.RevertRulingRequest
+	194, // 254: loomcycle.v1.Loomcycle.ListRulings:input_type -> loomcycle.v1.ListRulingsRequest
+	200, // 255: loomcycle.v1.Loomcycle.ApplyReviewPolicy:input_type -> loomcycle.v1.ApplyReviewPolicyRequest
+	261, // 256: loomcycle.v1.Loomcycle.Decide:input_type -> loomcycle.v1.DecideRequest
+	265, // 257: loomcycle.v1.Loomcycle.ListDecisionModels:input_type -> loomcycle.v1.ListDecisionModelsRequest
+	259, // 258: loomcycle.v1.Loomcycle.Calc:input_type -> loomcycle.v1.CalcRequest
+	205, // 259: loomcycle.v1.Loomcycle.Health:input_type -> loomcycle.v1.HealthRequest
+	203, // 260: loomcycle.v1.Loomcycle.Config:input_type -> loomcycle.v1.ConfigRequest
+	207, // 261: loomcycle.v1.Loomcycle.PauseRuntime:input_type -> loomcycle.v1.PauseRuntimeRequest
+	209, // 262: loomcycle.v1.Loomcycle.ResumeRuntime:input_type -> loomcycle.v1.ResumeRuntimeRequest
+	211, // 263: loomcycle.v1.Loomcycle.GetRuntimeState:input_type -> loomcycle.v1.GetRuntimeStateRequest
+	213, // 264: loomcycle.v1.Loomcycle.ResolveProbe:input_type -> loomcycle.v1.ResolveProbeRequest
+	217, // 265: loomcycle.v1.Loomcycle.CreateSnapshot:input_type -> loomcycle.v1.CreateSnapshotRequest
+	219, // 266: loomcycle.v1.Loomcycle.ListSnapshots:input_type -> loomcycle.v1.ListSnapshotsRequest
+	221, // 267: loomcycle.v1.Loomcycle.GetSnapshot:input_type -> loomcycle.v1.GetSnapshotRequest
+	223, // 268: loomcycle.v1.Loomcycle.ExportSnapshot:input_type -> loomcycle.v1.ExportSnapshotRequest
+	225, // 269: loomcycle.v1.Loomcycle.RestoreSnapshot:input_type -> loomcycle.v1.RestoreSnapshotRequest
+	227, // 270: loomcycle.v1.Loomcycle.DeleteSnapshot:input_type -> loomcycle.v1.DeleteSnapshotRequest
+	229, // 271: loomcycle.v1.Loomcycle.AgentDef:input_type -> loomcycle.v1.SubstrateRequest
+	229, // 272: loomcycle.v1.Loomcycle.SkillDef:input_type -> loomcycle.v1.SubstrateRequest
+	229, // 273: loomcycle.v1.Loomcycle.MCPServerDef:input_type -> loomcycle.v1.SubstrateRequest
+	229, // 274: loomcycle.v1.Loomcycle.ScheduleDef:input_type -> loomcycle.v1.SubstrateRequest
+	229, // 275: loomcycle.v1.Loomcycle.A2AServerCardDef:input_type -> loomcycle.v1.SubstrateRequest
+	229, // 276: loomcycle.v1.Loomcycle.A2AAgentDef:input_type -> loomcycle.v1.SubstrateRequest
+	229, // 277: loomcycle.v1.Loomcycle.WebhookDef:input_type -> loomcycle.v1.SubstrateRequest
+	229, // 278: loomcycle.v1.Loomcycle.MemoryBackendDef:input_type -> loomcycle.v1.SubstrateRequest
+	229, // 279: loomcycle.v1.Loomcycle.DocumentSourceDef:input_type -> loomcycle.v1.SubstrateRequest
+	229, // 280: loomcycle.v1.Loomcycle.ClientDef:input_type -> loomcycle.v1.SubstrateRequest
+	229, // 281: loomcycle.v1.Loomcycle.OperatorTokenDef:input_type -> loomcycle.v1.SubstrateRequest
+	229, // 282: loomcycle.v1.Loomcycle.VolumeDef:input_type -> loomcycle.v1.SubstrateRequest
+	229, // 283: loomcycle.v1.Loomcycle.EgressRouteDef:input_type -> loomcycle.v1.SubstrateRequest
+	229, // 284: loomcycle.v1.Loomcycle.DesignSystemDef:input_type -> loomcycle.v1.SubstrateRequest
+	229, // 285: loomcycle.v1.Loomcycle.FontDef:input_type -> loomcycle.v1.SubstrateRequest
+	229, // 286: loomcycle.v1.Loomcycle.OutboundWebhookDef:input_type -> loomcycle.v1.SubstrateRequest
+	229, // 287: loomcycle.v1.Loomcycle.TeamDef:input_type -> loomcycle.v1.SubstrateRequest
+	229, // 288: loomcycle.v1.Loomcycle.HookDef:input_type -> loomcycle.v1.SubstrateRequest
+	229, // 289: loomcycle.v1.Loomcycle.Path:input_type -> loomcycle.v1.SubstrateRequest
+	229, // 290: loomcycle.v1.Loomcycle.Document:input_type -> loomcycle.v1.SubstrateRequest
+	229, // 291: loomcycle.v1.Loomcycle.CredentialDef:input_type -> loomcycle.v1.SubstrateRequest
+	229, // 292: loomcycle.v1.Loomcycle.Crypto:input_type -> loomcycle.v1.SubstrateRequest
+	229, // 293: loomcycle.v1.Loomcycle.GroupDef:input_type -> loomcycle.v1.SubstrateRequest
+	229, // 294: loomcycle.v1.Loomcycle.AclDef:input_type -> loomcycle.v1.SubstrateRequest
+	229, // 295: loomcycle.v1.Loomcycle.AclBinding:input_type -> loomcycle.v1.SubstrateRequest
+	229, // 296: loomcycle.v1.Loomcycle.Authz:input_type -> loomcycle.v1.SubstrateRequest
+	229, // 297: loomcycle.v1.Loomcycle.History:input_type -> loomcycle.v1.SubstrateRequest
+	229, // 298: loomcycle.v1.Loomcycle.Evaluation:input_type -> loomcycle.v1.SubstrateRequest
+	229, // 299: loomcycle.v1.Loomcycle.Memory:input_type -> loomcycle.v1.SubstrateRequest
+	231, // 300: loomcycle.v1.Loomcycle.ListChannels:input_type -> loomcycle.v1.ListChannelsRequest
+	234, // 301: loomcycle.v1.Loomcycle.StreamUserRunStates:input_type -> loomcycle.v1.StreamUserRunStatesRequest
+	237, // 302: loomcycle.v1.Loomcycle.PublishChannel:input_type -> loomcycle.v1.PublishChannelRequest
+	239, // 303: loomcycle.v1.Loomcycle.SubscribeChannel:input_type -> loomcycle.v1.SubscribeChannelRequest
+	242, // 304: loomcycle.v1.Loomcycle.PeekChannel:input_type -> loomcycle.v1.PeekChannelRequest
+	251, // 305: loomcycle.v1.Loomcycle.AckChannel:input_type -> loomcycle.v1.AckChannelRequest
+	244, // 306: loomcycle.v1.Loomcycle.ListTeamChannels:input_type -> loomcycle.v1.ListTeamChannelsRequest
+	247, // 307: loomcycle.v1.Loomcycle.PeekTeamChannel:input_type -> loomcycle.v1.PeekTeamChannelRequest
+	249, // 308: loomcycle.v1.Loomcycle.ReleaseTeamChannel:input_type -> loomcycle.v1.ReleaseTeamChannelRequest
+	253, // 309: loomcycle.v1.Loomcycle.AwaitChannels:input_type -> loomcycle.v1.AwaitChannelsRequest
+	256, // 310: loomcycle.v1.Loomcycle.BroadcastChannels:input_type -> loomcycle.v1.BroadcastChannelsRequest
+	71,  // 311: loomcycle.v1.Loomcycle.Run:output_type -> loomcycle.v1.Event
+	71,  // 312: loomcycle.v1.Loomcycle.Continue:output_type -> loomcycle.v1.Event
+	11,  // 313: loomcycle.v1.Loomcycle.SpawnRunBatch:output_type -> loomcycle.v1.BatchSpawnResult
+	40,  // 314: loomcycle.v1.Loomcycle.CompactRun:output_type -> loomcycle.v1.CompactRunResult
+	42,  // 315: loomcycle.v1.Loomcycle.DeleteRunTree:output_type -> loomcycle.v1.DeleteRunTreeResult
+	44,  // 316: loomcycle.v1.Loomcycle.CreateConfiguredRun:output_type -> loomcycle.v1.ConfiguredRun
+	44,  // 317: loomcycle.v1.Loomcycle.UpdateConfiguredRun:output_type -> loomcycle.v1.ConfiguredRun
+	71,  // 318: loomcycle.v1.Loomcycle.StartConfiguredRun:output_type -> loomcycle.v1.Event
+	48,  // 319: loomcycle.v1.Loomcycle.DeleteConfiguredRun:output_type -> loomcycle.v1.DeleteConfiguredRunResponse
+	14,  // 320: loomcycle.v1.Loomcycle.DirectoryUsers:output_type -> loomcycle.v1.DirectoryUsersResponse
+	18,  // 321: loomcycle.v1.Loomcycle.DirectoryInspect:output_type -> loomcycle.v1.DirectoryInspectResponse
+	22,  // 322: loomcycle.v1.Loomcycle.DirectoryTenants:output_type -> loomcycle.v1.DirectoryTenantsResponse
+	33,  // 323: loomcycle.v1.Loomcycle.ErasureReport:output_type -> loomcycle.v1.ErasureReportResponse
+	26,  // 324: loomcycle.v1.Loomcycle.ListUserAppSignIns:output_type -> loomcycle.v1.AppSignInsResponse
+	29,  // 325: loomcycle.v1.Loomcycle.EndUserAppSignIn:output_type -> loomcycle.v1.EndAppSignInResponse
+	26,  // 326: loomcycle.v1.Loomcycle.ListMyAppSignIns:output_type -> loomcycle.v1.AppSignInsResponse
+	29,  // 327: loomcycle.v1.Loomcycle.EndMyAppSignIn:output_type -> loomcycle.v1.EndAppSignInResponse
+	38,  // 328: loomcycle.v1.Loomcycle.ErasureExecute:output_type -> loomcycle.v1.ErasureExecuteResponse
+	50,  // 329: loomcycle.v1.Loomcycle.ReplaySession:output_type -> loomcycle.v1.ReplaySessionResult
+	54,  // 330: loomcycle.v1.Loomcycle.RunInput:output_type -> loomcycle.v1.RunInputResponse
+	56,  // 331: loomcycle.v1.Loomcycle.PutInboxFile:output_type -> loomcycle.v1.PutInboxFileResponse
+	59,  // 332: loomcycle.v1.Loomcycle.DownloadRunInboxFile:output_type -> loomcycle.v1.FileDownloadChunk
+	59,  // 333: loomcycle.v1.Loomcycle.DownloadVolumeFile:output_type -> loomcycle.v1.FileDownloadChunk
+	53,  // 334: loomcycle.v1.Loomcycle.RetuneRun:output_type -> loomcycle.v1.RetuneRunResponse
+	62,  // 335: loomcycle.v1.Loomcycle.CancelTurn:output_type -> loomcycle.v1.CancelTurnResponse
+	64,  // 336: loomcycle.v1.Loomcycle.ReviewRun:output_type -> loomcycle.v1.ReviewRunResponse
+	66,  // 337: loomcycle.v1.Loomcycle.ResolveInterrupt:output_type -> loomcycle.v1.ResolveInterruptResponse
+	71,  // 338: loomcycle.v1.Loomcycle.StreamRun:output_type -> loomcycle.v1.Event
+	99,  // 339: loomcycle.v1.Loomcycle.GetTranscript:output_type -> loomcycle.v1.Transcript
+	103, // 340: loomcycle.v1.Loomcycle.GetAgent:output_type -> loomcycle.v1.Agent
+	103, // 341: loomcycle.v1.Loomcycle.GetRun:output_type -> loomcycle.v1.Agent
+	106, // 342: loomcycle.v1.Loomcycle.CancelAgent:output_type -> loomcycle.v1.CancelAgentResponse
+	108, // 343: loomcycle.v1.Loomcycle.ListUserAgents:output_type -> loomcycle.v1.ListUserAgentsResponse
+	110, // 344: loomcycle.v1.Loomcycle.ListWalkRuns:output_type -> loomcycle.v1.ListWalkRunsResponse
+	112, // 345: loomcycle.v1.Loomcycle.ListChildRuns:output_type -> loomcycle.v1.ListChildRunsResponse
+	116, // 346: loomcycle.v1.Loomcycle.UsageReport:output_type -> loomcycle.v1.UsageReportResponse
+	119, // 347: loomcycle.v1.Loomcycle.TokenLimit:output_type -> loomcycle.v1.TokenLimitResponse
+	122, // 348: loomcycle.v1.Loomcycle.RetentionOverride:output_type -> loomcycle.v1.RetentionOverrideResponse
+	128, // 349: loomcycle.v1.Loomcycle.TenantTelemetry:output_type -> loomcycle.v1.TenantTelemetryResponse
+	131, // 350: loomcycle.v1.Loomcycle.MergeSubjects:output_type -> loomcycle.v1.MergeSubjectsResponse
+	133, // 351: loomcycle.v1.Loomcycle.BindSubjectPrincipal:output_type -> loomcycle.v1.BindSubjectPrincipalResponse
+	175, // 352: loomcycle.v1.Loomcycle.PlanOntology:output_type -> loomcycle.v1.PlanOntologyResponse
+	142, // 353: loomcycle.v1.Loomcycle.ApplyOntologyRollback:output_type -> loomcycle.v1.ApplyOntologyRollbackResponse
+	146, // 354: loomcycle.v1.Loomcycle.AcceptOntologyChange:output_type -> loomcycle.v1.AcceptOntologyChangeResponse
+	149, // 355: loomcycle.v1.Loomcycle.MoveOntologyScheme:output_type -> loomcycle.v1.MoveOntologySchemeResponse
+	151, // 356: loomcycle.v1.Loomcycle.CreateOntologySchemeDocument:output_type -> loomcycle.v1.CreateOntologySchemeDocumentResponse
+	157, // 357: loomcycle.v1.Loomcycle.OntologySchemeTree:output_type -> loomcycle.v1.OntologySchemeTreeResponse
+	161, // 358: loomcycle.v1.Loomcycle.OntologyPlacements:output_type -> loomcycle.v1.OntologyPlacementsResponse
+	178, // 359: loomcycle.v1.Loomcycle.ListOntologyReleases:output_type -> loomcycle.v1.ListOntologyReleasesResponse
+	183, // 360: loomcycle.v1.Loomcycle.DiffOntologyReleases:output_type -> loomcycle.v1.DiffOntologyReleasesResponse
+	174, // 361: loomcycle.v1.Loomcycle.GetOntologyJob:output_type -> loomcycle.v1.OntologyJobResponse
+	174, // 362: loomcycle.v1.Loomcycle.ResumeOntologyJob:output_type -> loomcycle.v1.OntologyJobResponse
+	187, // 363: loomcycle.v1.Loomcycle.ListReviewQueue:output_type -> loomcycle.v1.ListReviewQueueResponse
+	191, // 364: loomcycle.v1.Loomcycle.RuleStatements:output_type -> loomcycle.v1.RuleStatementsResponse
+	193, // 365: loomcycle.v1.Loomcycle.RevertRuling:output_type -> loomcycle.v1.RevertRulingResponse
+	199, // 366: loomcycle.v1.Loomcycle.ListRulings:output_type -> loomcycle.v1.ListRulingsResponse
+	202, // 367: loomcycle.v1.Loomcycle.ApplyReviewPolicy:output_type -> loomcycle.v1.ApplyReviewPolicyResponse
+	263, // 368: loomcycle.v1.Loomcycle.Decide:output_type -> loomcycle.v1.DecideResponse
+	266, // 369: loomcycle.v1.Loomcycle.ListDecisionModels:output_type -> loomcycle.v1.ListDecisionModelsResponse
+	260, // 370: loomcycle.v1.Loomcycle.Calc:output_type -> loomcycle.v1.CalcResponse
+	206, // 371: loomcycle.v1.Loomcycle.Health:output_type -> loomcycle.v1.HealthResponse
+	204, // 372: loomcycle.v1.Loomcycle.Config:output_type -> loomcycle.v1.ConfigResponse
+	208, // 373: loomcycle.v1.Loomcycle.PauseRuntime:output_type -> loomcycle.v1.PauseRuntimeResponse
+	210, // 374: loomcycle.v1.Loomcycle.ResumeRuntime:output_type -> loomcycle.v1.ResumeRuntimeResponse
+	212, // 375: loomcycle.v1.Loomcycle.GetRuntimeState:output_type -> loomcycle.v1.RuntimeStateResponse
+	214, // 376: loomcycle.v1.Loomcycle.ResolveProbe:output_type -> loomcycle.v1.ResolverMatrixResponse
+	218, // 377: loomcycle.v1.Loomcycle.CreateSnapshot:output_type -> loomcycle.v1.SnapshotDescriptor
+	220, // 378: loomcycle.v1.Loomcycle.ListSnapshots:output_type -> loomcycle.v1.ListSnapshotsResponse
+	222, // 379: loomcycle.v1.Loomcycle.GetSnapshot:output_type -> loomcycle.v1.SnapshotEnvelope
+	224, // 380: loomcycle.v1.Loomcycle.ExportSnapshot:output_type -> loomcycle.v1.ExportSnapshotResponse
+	226, // 381: loomcycle.v1.Loomcycle.RestoreSnapshot:output_type -> loomcycle.v1.RestoreSnapshotResponse
+	228, // 382: loomcycle.v1.Loomcycle.DeleteSnapshot:output_type -> loomcycle.v1.DeleteSnapshotResponse
+	230, // 383: loomcycle.v1.Loomcycle.AgentDef:output_type -> loomcycle.v1.SubstrateResponse
+	230, // 384: loomcycle.v1.Loomcycle.SkillDef:output_type -> loomcycle.v1.SubstrateResponse
+	230, // 385: loomcycle.v1.Loomcycle.MCPServerDef:output_type -> loomcycle.v1.SubstrateResponse
+	230, // 386: loomcycle.v1.Loomcycle.ScheduleDef:output_type -> loomcycle.v1.SubstrateResponse
+	230, // 387: loomcycle.v1.Loomcycle.A2AServerCardDef:output_type -> loomcycle.v1.SubstrateResponse
+	230, // 388: loomcycle.v1.Loomcycle.A2AAgentDef:output_type -> loomcycle.v1.SubstrateResponse
+	230, // 389: loomcycle.v1.Loomcycle.WebhookDef:output_type -> loomcycle.v1.SubstrateResponse
+	230, // 390: loomcycle.v1.Loomcycle.MemoryBackendDef:output_type -> loomcycle.v1.SubstrateResponse
+	230, // 391: loomcycle.v1.Loomcycle.DocumentSourceDef:output_type -> loomcycle.v1.SubstrateResponse
+	230, // 392: loomcycle.v1.Loomcycle.ClientDef:output_type -> loomcycle.v1.SubstrateResponse
+	230, // 393: loomcycle.v1.Loomcycle.OperatorTokenDef:output_type -> loomcycle.v1.SubstrateResponse
+	230, // 394: loomcycle.v1.Loomcycle.VolumeDef:output_type -> loomcycle.v1.SubstrateResponse
+	230, // 395: loomcycle.v1.Loomcycle.EgressRouteDef:output_type -> loomcycle.v1.SubstrateResponse
+	230, // 396: loomcycle.v1.Loomcycle.DesignSystemDef:output_type -> loomcycle.v1.SubstrateResponse
+	230, // 397: loomcycle.v1.Loomcycle.FontDef:output_type -> loomcycle.v1.SubstrateResponse
+	230, // 398: loomcycle.v1.Loomcycle.OutboundWebhookDef:output_type -> loomcycle.v1.SubstrateResponse
+	230, // 399: loomcycle.v1.Loomcycle.TeamDef:output_type -> loomcycle.v1.SubstrateResponse
+	230, // 400: loomcycle.v1.Loomcycle.HookDef:output_type -> loomcycle.v1.SubstrateResponse
+	230, // 401: loomcycle.v1.Loomcycle.Path:output_type -> loomcycle.v1.SubstrateResponse
+	230, // 402: loomcycle.v1.Loomcycle.Document:output_type -> loomcycle.v1.SubstrateResponse
+	230, // 403: loomcycle.v1.Loomcycle.CredentialDef:output_type -> loomcycle.v1.SubstrateResponse
+	230, // 404: loomcycle.v1.Loomcycle.Crypto:output_type -> loomcycle.v1.SubstrateResponse
+	230, // 405: loomcycle.v1.Loomcycle.GroupDef:output_type -> loomcycle.v1.SubstrateResponse
+	230, // 406: loomcycle.v1.Loomcycle.AclDef:output_type -> loomcycle.v1.SubstrateResponse
+	230, // 407: loomcycle.v1.Loomcycle.AclBinding:output_type -> loomcycle.v1.SubstrateResponse
+	230, // 408: loomcycle.v1.Loomcycle.Authz:output_type -> loomcycle.v1.SubstrateResponse
+	230, // 409: loomcycle.v1.Loomcycle.History:output_type -> loomcycle.v1.SubstrateResponse
+	230, // 410: loomcycle.v1.Loomcycle.Evaluation:output_type -> loomcycle.v1.SubstrateResponse
+	230, // 411: loomcycle.v1.Loomcycle.Memory:output_type -> loomcycle.v1.SubstrateResponse
+	232, // 412: loomcycle.v1.Loomcycle.ListChannels:output_type -> loomcycle.v1.ListChannelsResponse
+	235, // 413: loomcycle.v1.Loomcycle.StreamUserRunStates:output_type -> loomcycle.v1.RunStateEvent
+	238, // 414: loomcycle.v1.Loomcycle.PublishChannel:output_type -> loomcycle.v1.PublishChannelResponse
+	240, // 415: loomcycle.v1.Loomcycle.SubscribeChannel:output_type -> loomcycle.v1.SubscribeChannelResponse
+	243, // 416: loomcycle.v1.Loomcycle.PeekChannel:output_type -> loomcycle.v1.PeekChannelResponse
+	252, // 417: loomcycle.v1.Loomcycle.AckChannel:output_type -> loomcycle.v1.AckChannelResponse
+	246, // 418: loomcycle.v1.Loomcycle.ListTeamChannels:output_type -> loomcycle.v1.ListTeamChannelsResponse
+	248, // 419: loomcycle.v1.Loomcycle.PeekTeamChannel:output_type -> loomcycle.v1.PeekTeamChannelResponse
+	250, // 420: loomcycle.v1.Loomcycle.ReleaseTeamChannel:output_type -> loomcycle.v1.ReleaseTeamChannelResponse
+	255, // 421: loomcycle.v1.Loomcycle.AwaitChannels:output_type -> loomcycle.v1.AwaitChannelsResponse
+	258, // 422: loomcycle.v1.Loomcycle.BroadcastChannels:output_type -> loomcycle.v1.BroadcastChannelsResponse
+	311, // [311:423] is the sub-list for method output_type
+	199, // [199:311] is the sub-list for method input_type
+	199, // [199:199] is the sub-list for extension type_name
+	199, // [199:199] is the sub-list for extension extendee
+	0,   // [0:199] is the sub-list for field type_name
 }
 
 func init() { file_loomcycle_proto_init() }
@@ -25245,7 +25275,7 @@ func file_loomcycle_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_loomcycle_proto_rawDesc), len(file_loomcycle_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   289,
+			NumMessages:   290,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

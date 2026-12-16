@@ -782,19 +782,28 @@ async def test_accept_ontology_change_sends_the_request_and_returns_the_report()
 
 
 class _SchemeAcceptStub:
+    req = None
+
     async def AcceptOntologyChange(self, req, metadata=None):
+        self.req = req
         return pb.AcceptOntologyChangeResponse(
             tenant="acme",
-            scheme_accepted=pb.OntologySchemeAccepted(scheme="Stances", concepts=3, section_created=True, warnings=["w"]),
+            scheme_accepted=pb.OntologySchemeAccepted(
+                scheme="Stances", concepts=3, section_created=True, warnings=["w"], job="j1"
+            ),
         )
 
 
 @pytest.mark.asyncio
 async def test_accept_ontology_change_reads_a_scheme_accept_without_change_accepted():
-    got = await _client(_SchemeAcceptStub()).accept_ontology_change("p1")
+    stub = _SchemeAcceptStub()
+    got = await _client(stub).accept_ontology_change("p1", margins={"2": 0.05, "1": -1})
+    assert dict(stub.req.margins) == {"2": 0.05, "1": -1}
     assert got == {
         "tenant": "acme",
-        "scheme_accepted": {"scheme": "Stances", "concepts": 3, "section_created": True, "warnings": ["w"]},
+        "scheme_accepted": {
+            "scheme": "Stances", "concepts": 3, "section_created": True, "warnings": ["w"], "job": "j1",
+        },
     }
 
 

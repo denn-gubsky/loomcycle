@@ -290,7 +290,7 @@ func TestImportSchemeInto_PastTheCeilingFilesNothing(t *testing.T) {
 func TestAcceptSchemeImport_RefusedInsideARun(t *testing.T) {
 	e := newImportEnv(t)
 	container := e.mustImport(t, "subjects", importOutline, true)["import_chunk_id"].(string)
-	handled, _, err := e.d.AcceptSchemeProposal(e.agentCtx, "tenant", container)
+	handled, _, err := e.d.AcceptSchemeProposal(e.agentCtx, "tenant", container, nil)
 	if !handled || !errors.Is(err, ErrSchemeProposalInvalid) || !strings.Contains(err.Error(), "operator") {
 		t.Fatalf("an accept from a run = handled %v, %v; want refused as an operator's action", handled, err)
 	}
@@ -391,7 +391,7 @@ func TestImportSchemeInto_LargeImportIsFiledInBatchesPastTheRowCap(t *testing.T)
 		t.Fatalf("the second call answered filed=%v complete=%v already_proposed=%v import=%v", second["filed"],
 			second["complete"], second["already_proposed"], second["import_chunk_id"])
 	}
-	handled, rep, err := d.AcceptSchemeProposal(opCtx, "tenant", first["import_chunk_id"].(string))
+	handled, rep, err := d.AcceptSchemeProposal(opCtx, "tenant", first["import_chunk_id"].(string), nil)
 	if !handled || err != nil || rep.Concepts != 2500 {
 		t.Fatalf("accept: handled=%v %+v %v", handled, rep, err)
 	}

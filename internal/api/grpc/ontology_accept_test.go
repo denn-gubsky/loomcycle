@@ -64,11 +64,12 @@ func TestAcceptOntologyChangeRPC_DelegatesToTheConnector(t *testing.T) {
 	defer cleanup()
 
 	res, err := client.AcceptOntologyChange(context.Background(), &loomcyclepb.AcceptOntologyChangeRequest{Tenant: "globex", ChunkId: "p1",
-		PlanFingerprint: "fp", RunQuestions: true})
+		PlanFingerprint: "fp", RunQuestions: true, Margins: map[string]float64{"2": 0.05}})
 	if err != nil {
 		t.Fatalf("AcceptOntologyChange: %v", err)
 	}
-	if mc.acceptReq != (connector.AcceptOntologyChangeRequest{Tenant: "globex", ChunkID: "p1", PlanFingerprint: "fp", RunQuestions: true}) {
+	if !reflect.DeepEqual(mc.acceptReq, connector.AcceptOntologyChangeRequest{Tenant: "globex", ChunkID: "p1", PlanFingerprint: "fp",
+		RunQuestions: true, Margins: map[string]float64{"2": 0.05}}) {
 		t.Errorf("asked the connector %+v", mc.acceptReq)
 	}
 	c := res.GetChangeAccepted()
@@ -91,6 +92,14 @@ func TestAcceptOntologyChangeRPC_DelegatesToTheConnector(t *testing.T) {
 	res, err = client.AcceptOntologyChange(context.Background(), &loomcyclepb.AcceptOntologyChangeRequest{ChunkId: "p1"})
 	if err != nil || res.QuestionsRun != nil || mc.acceptReq.RunQuestions {
 		t.Errorf("without run_questions: %v %v, asked %+v", err, res.GetQuestionsRun(), mc.acceptReq)
+	}
+
+	// A scheme accept's placements job (RFC HU P6) is carried as its id.
+	mc.acceptRes = connector.AcceptOntologyChangeResult{Tenant: "acme", SchemeAccepted: &connector.OntologySchemeAcceptReport{
+		Scheme: "Stances", Concepts: 2, Warnings: []string{"w"}, Job: "j9"}}
+	res, err = client.AcceptOntologyChange(context.Background(), &loomcyclepb.AcceptOntologyChangeRequest{ChunkId: "p1"})
+	if sa := res.GetSchemeAccepted(); err != nil || sa.GetJob() != "j9" || sa.GetScheme() != "Stances" || sa.GetConcepts() != 2 {
+		t.Errorf("scheme_accepted = %+v, %v; want Stances, 2 concepts, job j9", sa, err)
 	}
 
 	applied, _ := json.Marshal([]string{"edit"})

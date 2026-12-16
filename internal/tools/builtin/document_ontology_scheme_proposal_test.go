@@ -165,7 +165,7 @@ func TestProposeScheme_AcceptPutsHeaderAndConceptsInForce(t *testing.T) {
 				t.Fatalf("proposals before accepting = %#v", pending)
 			}
 			filed := proposalChunkIDs(t, d, opCtx, schemeID)
-			handled, rep, err := d.AcceptSchemeProposal(opCtx, "tenant", schemeID)
+			handled, rep, err := d.AcceptSchemeProposal(opCtx, "tenant", schemeID, nil)
 			if !handled || err != nil || rep.Concepts != 3 {
 				t.Fatalf("accept = %v %#v %v", handled, rep, err)
 			}
@@ -240,7 +240,7 @@ func TestProposeScheme_HeaderDirectivesAreNotInTheBody(t *testing.T) {
 			t.Errorf("no structured data in the fields: %s", b.Fields)
 		}
 	}
-	if _, _, err := d.AcceptSchemeProposal(opCtx, "tenant", schemeID); err != nil {
+	if _, _, err := d.AcceptSchemeProposal(opCtx, "tenant", schemeID, nil); err != nil {
 		t.Fatal(err)
 	}
 	s := schemeNamed(readOntologyNow(t, d, opCtx), "Records")

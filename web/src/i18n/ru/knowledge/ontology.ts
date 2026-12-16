@@ -541,6 +541,20 @@ export const knowledgeOntology: Translations<typeof en> = {
   "knowledge.ontology.job.state.blocked": "заблокировано",
   "knowledge.ontology.job.state.done": "завершено",
   "knowledge.ontology.job.state.abandoned": "заброшено (его изменение так и не дошло до онтологии)",
+  "knowledge.ontology.job.state.failed": "не выполнено",
+  "knowledge.ontology.job.placements": "Предложения размещения для принятой схемы (линза {lens})",
+  "knowledge.ontology.job.filed": {
+    one: "подано {count} предложение",
+    few: "подано {count} предложения",
+    many: "подано {count} предложений",
+    other: "подано {count} предложения",
+  },
+  "knowledge.ontology.job.unplaced": {
+    one: "{count} элемент оставлен без размещения",
+    few: "{count} элемента оставлены без размещения",
+    many: "{count} элементов оставлены без размещения",
+    other: "{count} элемента оставлены без размещения",
+  },
   "knowledge.ontology.job.state.unknown": "неизвестно",
   "knowledge.ontology.job.walked": {
     one: "пройдена {count} область",

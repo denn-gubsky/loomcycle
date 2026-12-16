@@ -30,6 +30,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/denn-gubsky/loomcycle/internal/connector"
@@ -301,7 +302,13 @@ type proposalNode struct {
 // AcceptSchemeProposal accepts a whole-scheme proposal, or one concept proposal that
 // carries structured directives (a concept left over from a scheme accepted part-way).
 // handled is false for any other chunk, which the caller accepts as before.
-func (d *Document) AcceptSchemeProposal(ctx context.Context, scope, chunkID string) (handled bool, rep SchemeAcceptReport, err error) {
+//
+// A generated scheme drawn from a draft (RFC HU P6) also starts the placements job,
+// whose id rep.Job carries (document_scheme_placements_job.go). margins is its threshold
+// per level, keyed by the level as node_stats assign takes it (a negative margin turns
+// a level off); nil means assign's defaults. It is checked for any scheme proposal and
+// used only by that job.
+func (d *Document) AcceptSchemeProposal(ctx context.Context, scope, chunkID string, margins map[string]float64) (handled bool, rep SchemeAcceptReport, err error) {
 	key, mscope, err := d.resolveScope(ctx, scope)
 	if err != nil {
 		return false, rep, err
@@ -348,6 +355,14 @@ func (d *Document) AcceptSchemeProposal(ctx context.Context, scope, chunkID stri
 	if isScheme && t.inSchemeDoc {
 		return true, rep, fmt.Errorf("%w: a whole-scheme proposal is filed in the Schemes section, not in a scheme document",
 			ErrSchemeProposalInvalid)
+	}
+	in := make(map[string]*float64, len(margins))
+	for k, m := range margins {
+		in[k] = &m
+	}
+	levelMargins, why := resolveMargins(placementsDefaultMargins, in)
+	if why != "" {
+		return true, rep, fmt.Errorf("%w: %s", ErrSchemeProposalInvalid, why)
 	}
 	// A scheme document's root stands for its scheme: a concept under it is checked as
 	// one under the scheme entry.
@@ -420,8 +435,10 @@ func (d *Document) AcceptSchemeProposal(ctx context.Context, scope, chunkID stri
 	// draft may have been deleted, or the lens retired, since the proposal was filed.
 	// Checked before the first write, so a refusal writes nothing. A lone concept carries
 	// no header, so its cluster (checked with its scheme) is kept as stored.
+	var link *schemeDraftLink
 	if isScheme {
-		link, ref, err := d.checkSchemeDraftLink(ctx, key, read, p)
+		var ref *draftLinkRefusal
+		link, ref, err = d.checkSchemeDraftLink(ctx, key, read, p)
 		if err != nil {
 			return true, rep, err
 		}
@@ -467,6 +484,19 @@ func (d *Document) AcceptSchemeProposal(ctx context.Context, scope, chunkID stri
 				"can be accepted one by one", rep.Concepts, len(nodes), err)
 		}
 		rep.Concepts++
+	}
+	if isScheme && link != nil && p.Header.Origin == memrank.SchemeOriginGenerated {
+		// Everything is in force: the job files the draft's placements in the background
+		// and the accept answers at once. A job that could not be recorded leaves the
+		// scheme accepted and says so; the placements can still be filed by assign.
+		id, jerr := d.startPlacementsJob(ctx, key, mscope, placementsStart{scheme: chunkID, draftDoc: link.DocumentID,
+			lens: p.Header.Lens, margins: levelMargins})
+		if jerr != nil {
+			slog.WarnContext(ctx, "scheme accept: the placements job could not be recorded", "tenant", key.Tenant, "scheme", chunkID)
+			rep.Warnings = append(rep.Warnings, "the scheme is accepted, but its placements job could not be recorded; "+
+				"file its placements with node_stats mode assign")
+		}
+		rep.Job = id
 	}
 	return true, rep, nil
 }

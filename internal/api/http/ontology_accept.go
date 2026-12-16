@@ -143,7 +143,7 @@ func (s *Server) AcceptOntologyChange(ctx context.Context, req connector.AcceptO
 	}
 	if scheme {
 		// The route's scheme branch (ontology_proposals.go), the same write and refusals.
-		handled, rep, err := doc.AcceptSchemeProposal(dctx, "tenant", chunkID)
+		handled, rep, err := doc.AcceptSchemeProposal(dctx, "tenant", chunkID, req.Margins)
 		switch {
 		case handled && errors.Is(err, builtin.ErrSchemeProposalInvalid):
 			return out, &connector.OntologyAcceptRefusal{Code: connector.AcceptInvalid, Message: err.Error()}
@@ -163,6 +163,23 @@ func (s *Server) AcceptOntologyChange(ctx context.Context, req connector.AcceptO
 	}
 	out.ChangeAccepted, out.QuestionsRun = &rep, questions
 	return out, nil
+}
+
+// acceptMargins is the route's margins as the accept takes them: a null margin turns
+// its level off, as a negative one does (node_stats assign's rule).
+func acceptMargins(in map[string]*float64) map[string]float64 {
+	if in == nil {
+		return nil
+	}
+	out := make(map[string]float64, len(in))
+	for k, m := range in {
+		if m == nil {
+			out[k] = -1
+		} else {
+			out[k] = *m
+		}
+	}
+	return out
 }
 
 func notAChangeRefusal() error {

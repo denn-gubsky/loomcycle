@@ -38,7 +38,7 @@ func TestAcceptSchemeImport_RefusesAMarkImportSchemeDidNotRecord(t *testing.T) {
 	member, _ := json.Marshal(map[string]any{conceptProposalField: conceptProposalMark{Notation: "X", Import: forged}})
 	e.mustDo(t, e.opCtx, `{"op":"create_chunk","scope":"tenant","document_id":"`+e.subjectsDoc+`","parent_id":"`+forged+
 		`","title":"Smuggled","status":"proposed","fields":`+string(member)+`}`)
-	handled, _, err := e.d.AcceptSchemeProposal(e.opCtx, "tenant", forged)
+	handled, _, err := e.d.AcceptSchemeProposal(e.opCtx, "tenant", forged, nil)
 	if !handled || !errors.Is(err, ErrSchemeProposalInvalid) || !strings.Contains(err.Error(), "import_scheme") {
 		t.Fatalf("accepting a forged import = handled %v, %v; want refused as not made by import_scheme", handled, err)
 	}

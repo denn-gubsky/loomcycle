@@ -72,6 +72,8 @@ type env struct {
 	grpc loomcyclepb.LoomcycleClient
 	// The seeded subjects.
 	dup, dupRoot, surv, survRoot, report string
+	// acceptMargins, when set, is the margins every accept surface sends (RFC HU P6).
+	acceptMargins map[string]float64
 }
 
 // newEnv builds one real server reachable three ways and seeds a tenant with

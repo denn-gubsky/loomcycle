@@ -71,4 +71,18 @@ describe("jobProgress", () => {
       "3 scopes walked · 1 row rewritten",
     );
   });
+
+  it("gives a placements job its proposals filed and the members it left unplaced", () => {
+    const placements = job({
+      kind: "placements",
+      from: ["draft1"],
+      to: "plain",
+      state: "done",
+      done: { filed: 6, below_margin: 1, not_nearest: 1, blocked: 2, level_off: 0 },
+    });
+    expect(jobTitle(placements)).toBe("Placement proposals of an accepted scheme (lens plain)");
+    expect(jobProgress(placements)).toBe("6 proposals filed · 2 members left unplaced");
+    expect(jobStateLabel("failed")).toBe("failed");
+    expect(jobUnfinished(job({ kind: "placements", state: "failed" }))).toBe(false);
+  });
 });

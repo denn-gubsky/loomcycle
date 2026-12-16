@@ -66,7 +66,7 @@ func describedConcepts(t *testing.T, d *Document, ctx context.Context, scheme st
 
 func acceptOrFail(t *testing.T, d *Document, ctx context.Context, id string) SchemeAcceptReport {
 	t.Helper()
-	handled, rep, err := d.AcceptSchemeProposal(ctx, "tenant", id)
+	handled, rep, err := d.AcceptSchemeProposal(ctx, "tenant", id, nil)
 	if !handled || err != nil {
 		t.Fatalf("accept: %v %v", handled, err)
 	}

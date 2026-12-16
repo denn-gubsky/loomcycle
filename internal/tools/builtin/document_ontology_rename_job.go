@@ -190,6 +190,9 @@ type ontologyJob struct {
 	Into string
 	// Merge is the concept_merge job a concept unmerge undoes. Stored in scope_cursor.
 	Merge string
+	// Margins is a placements job's threshold per level, keyed by the level (RFC HU
+	// P6). Stored in scope_cursor; Doc is then the last member the job finished.
+	Margins map[string]float64
 	// Scope is the kind of scope the job is at (tenant, user, agent); not stored.
 	Scope string
 	// Remain is the rows of the scope the job is at still under an old name when the
@@ -330,6 +333,9 @@ func (d *Document) beginOntologyJob(ctx context.Context, key sqlmem.ScopeKey, ms
 			start.release(ctx, d, key)
 			why := "the rename of " + strings.Join(quoteAll(job.From), ", ") + " to " + strconv.Quote(job.To) +
 				" is still being carried through stored rows (job " + job.ID + ", " + job.State + " at " + job.Step + ")"
+			if job.Kind == ontologyJobKindPlacements {
+				why = "the placement proposals of an accepted scheme are still being filed (job " + job.ID + ", " + job.State + ")"
+			}
 			if job.Error != "" {
 				why += ": " + job.Error
 			}
