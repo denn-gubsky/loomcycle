@@ -149,7 +149,7 @@ var enforcedPairs = map[pairKey][]Site{
 
 	{"model", "use"}: {Proof("TestResolveAgentDef_AsksTheCallersUseOfTheTierAndTheModel"), Proof("TestModelUse_EveryInferencePathAsks")},
 	{"tier", "use"}:  {Proof("TestResolveAgentDef_AsksTheCallersUseOfTheTierAndTheModel")},
-	{"git", "fetch"}: {Proof("TestGit_ACLDenyOnTheRemoteRefusesBeforeAnyRequest")},
+	{"git", "fetch"}: {Proof("TestGit_ACLDenyOnTheRemoteRefusesBeforeAnyRequest"), Proof("TestVolumeDefGitSource_ACallerDeniedTheRepositoryCannotCreateIt")},
 	{"git", "push"}:  {Proof("TestGit_ACLDenyOnTheRemoteRefusesBeforeAnyRequest")},
 	// RFC IH D5: asked of a member at the share and at each admission.
 	{"surface", "view"}: {Proof("TestSurfaceShare_ACLDenyRemovesMember")},
