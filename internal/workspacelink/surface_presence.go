@@ -117,8 +117,9 @@ func (h *Handler) presenceStore() PresenceStore {
 
 // NotePresence records that person p has page stream of surface exposure
 // open now, and reports whether they came: no page of theirs was open,
-// this one included (its own refresh is no coming). A row that cannot be read or written is logged and not counted as
-// a coming: presence is a hint, never a gate.
+// this one included (its own refresh is no coming). A row that cannot be
+// read or written is logged and not counted as a coming: presence is a
+// hint, never a gate.
 func (h *Handler) NotePresence(ctx context.Context, tenantID, exposure, stream string, p SurfacePerson) bool {
 	st := h.presenceStore()
 	if st == nil {

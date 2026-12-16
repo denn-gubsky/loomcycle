@@ -19,8 +19,8 @@ It needs the `workspace.surface_join` grant.
 
 ## Returns
 
-What `op=state` returns, with `changed: true`; or `{surface, rev,
-view, timed_out: true}`; or `{surface, closed: true}` when the surface closed
+What `op=state` returns, with `changed: true`; or `{surface, rev, view,
+timed_out: true}`; or `{surface, closed: true}` when the surface closed
 (also when it closes while you wait).
 
 ## What to know
@@ -28,8 +28,9 @@ view, timed_out: true}`; or `{surface, closed: true}` when the surface closed
 - A change only to what you cannot see (a node whose `visible_to` leaves
   your user out) never ends the wait and never changes `view`: the wait
   ends on `view`, what you see. `rev` is still returned (for `seen_rev`)
-  and counts hidden changes too, as a person's page does. The same tree sent again (a revision that changed no node)
-  is everyone's and ends the wait.
+  and counts hidden changes too, as a person's page does. The same tree
+  sent again (a revision that changed no node) is everyone's and ends
+  the wait.
 - One run waits at most 4 times at once; a fifth wait is refused
   `too_many_waits`.
 - A park or an adoption ends it (`away` moves).
