@@ -43,7 +43,7 @@ func TestAcceptSchemeProposal_RefusesSchemeDeclaredSinceFiling(t *testing.T) {
 	createOntologyChunk(t, d, opCtx, read.DocumentID, map[string]any{
 		"parent_id": read.SectionChunks[memrank.SectionSchemes], "title": "Aircraft Systems",
 		"body": "Declared by hand.\n\n"})
-	handled, _, err := d.AcceptSchemeProposal(opCtx, "tenant", schemeID)
+	handled, _, err := d.AcceptSchemeProposal(opCtx, "tenant", schemeID, nil)
 	if !handled || !errors.Is(err, ErrSchemeProposalInvalid) {
 		t.Fatalf("accept = %v, %v; want a refusal", handled, err)
 	}
@@ -87,12 +87,12 @@ func TestAcceptSchemeProposal_RefusesLeftoverConceptWhoseTagIsInForce(t *testing
 	fresh := createOntologyChunk(t, d, opCtx, read.DocumentID, map[string]any{"parent_id": rm,
 		"title": "Vendor risk", "status": memrank.OntologyStatusProposed, "fields": mark, "body": "New."})
 	for name, id := range map[string]string{"top level": dup, "nested": nested} {
-		handled, _, err := d.AcceptSchemeProposal(opCtx, "tenant", id)
+		handled, _, err := d.AcceptSchemeProposal(opCtx, "tenant", id, nil)
 		if !handled || !errors.Is(err, ErrSchemeProposalInvalid) {
 			t.Errorf("%s: accept = %v, %v; want a refusal", name, handled, err)
 		}
 	}
-	if handled, rep, err := d.AcceptSchemeProposal(opCtx, "tenant", fresh); !handled || err != nil || rep.Concepts != 1 {
+	if handled, rep, err := d.AcceptSchemeProposal(opCtx, "tenant", fresh, nil); !handled || err != nil || rep.Concepts != 1 {
 		t.Fatalf("a fresh concept: accept = %v %#v %v", handled, rep, err)
 	}
 	seen := map[string]int{}
@@ -156,7 +156,7 @@ func TestAcceptSchemeProposal_ConcurrentAcceptsAddOneSchemesSection(t *testing.T
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, _, errs[i] = d.AcceptSchemeProposal(opCtx, "tenant", id)
+			_, _, errs[i] = d.AcceptSchemeProposal(opCtx, "tenant", id, nil)
 		}()
 	}
 	wg.Wait()
@@ -203,7 +203,7 @@ func TestProposeScheme_ViewIsWhatAcceptWrites(t *testing.T) {
 	if a := by["Avionics"]; a.ExactMatch != "http://example.org/avionics" {
 		t.Errorf("avionics = %#v", a)
 	}
-	handled, rep, err := d.AcceptSchemeProposal(opCtx, "tenant", schemeID)
+	handled, rep, err := d.AcceptSchemeProposal(opCtx, "tenant", schemeID, nil)
 	if !handled || err != nil || rep.Concepts != v.Concepts {
 		t.Fatalf("accept = %v %#v %v; view said %d concepts", handled, rep, err, v.Concepts)
 	}

@@ -57,12 +57,15 @@ func TestOntologyTool_AcceptMatchesTheConnector(t *testing.T) {
 		return out.IsError, out.Content[0].Text
 	}
 
-	isErr, text := call(`{"op":"accept","tenant":"globex","chunk_id":"p1","plan_fingerprint":"fp","run_questions":true}`)
+	isErr, text := call(`{"op":"accept","tenant":"globex","chunk_id":"p1","plan_fingerprint":"fp","run_questions":true,
+		"margins":{"2":0.05,"1":null}}`)
 	var got connector.AcceptOntologyChangeResult
 	if isErr || json.Unmarshal([]byte(text), &got) != nil || !reflect.DeepEqual(got, res) {
 		t.Errorf("accept = %s, want the connector's", text)
 	}
-	if mc.acceptReq != (connector.AcceptOntologyChangeRequest{Tenant: "globex", ChunkID: "p1", PlanFingerprint: "fp", RunQuestions: true}) {
+	// A null margin turns its level off, as a negative one does (RFC HU P6).
+	if !reflect.DeepEqual(mc.acceptReq, connector.AcceptOntologyChangeRequest{Tenant: "globex", ChunkID: "p1", PlanFingerprint: "fp",
+		RunQuestions: true, Margins: map[string]float64{"2": 0.05, "1": -1}}) {
 		t.Errorf("asked the connector %+v", mc.acceptReq)
 	}
 

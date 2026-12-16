@@ -41,7 +41,7 @@ const ontologyToolDescription = "Operator actions on the tenant ontology. " +
 	"a question passes when one of its expected sources is among the first top_documents documents a search for it returns; out_of_force marks a source resting on what the planned retires and deletes take out of force, and would_fail a passing question every source of which in the top documents is out of force. It has its own time budget (questions not reached are not_run, as are all with no embedder) and stores nothing. " +
 	"op=accept accepts an open change or retire proposal (chunk_id: its chunk id): the change it carries is applied to the entry it names through the ontology's own guards, as the Ontology page's accept applies it. Pass plan_fingerprint, the fingerprint of a plan of {op: proposal, id} (op=plan), when that plan classes the change destroys or stales. " +
 	"Returns {tenant, change_accepted: {proposal, target, target_name, kind, op, applied, risk, counts, complete, superseded, warnings, job}}: applied lists what was written to the entry (retire, rename, move, edit), superseded the other open proposals of the same entry and op, now rejected, and job the class_merge job a retire with merge_into started. " +
-	"A scheme proposal (a whole scheme filed with propose_entity section=schemes and concepts, a concept carrying structured directives, or an import) is accepted with its concepts as the Ontology page accepts it, its directives (the header's @lens included) written from the data it carries, checked again, and its draft link kept; it returns {tenant, scheme_accepted: {scheme, concepts, section_created, warnings}} instead. " +
+	"A scheme proposal (a whole scheme filed with propose_entity section=schemes and concepts, a concept carrying structured directives, or an import) is accepted with its concepts as the Ontology page accepts it, its directives (the header's @lens included) written from the data it carries, checked again, and its draft link kept; it returns {tenant, scheme_accepted: {scheme, concepts, section_created, warnings, job}} instead: job is the placements job a generated scheme drawn from a draft starts, which files a subject proposal (rule:cluster) for each draft member clearly nearest its own concept, in the background (op=job reads it); margins sets its threshold per level. " +
 	"With run_questions: true the competency questions are run immediately before the accept writes and again once it applied, and the answer adds questions_run, shaped as op=rollback's. A refused accept answers no run; nothing is stored. An add or subject proposal is not accepted here (not_a_change_proposal): accept it on the Ontology page (POST /v1/_ontology/proposals). " +
 	"op=releases lists the ontology's releases, newest first: the copies taken when it was confirmed (reason confirm), when an accepted change was applied (apply) or rolled back (rollback), and before either when it had moved without one (catch_up); the newest 50 are kept. " +
 	"Returns {tenant, releases: [{seq, content_version, fingerprint, reason, actor, created_at, entries, redacted}]}; redacted is true once a subject erasure changed the release, whose content_version stays as recorded. " +
@@ -124,7 +124,8 @@ const ontologyToolSchema = `{
 		"chunk_id":  {"type": "string", "description": "accept (required): the open change, retire or scheme proposal's chunk id."},
 		"plan_fingerprint": {"type": "string", "description": "rollback (required): the fingerprint of the plan of {op: release, seq} (op=plan). move_scheme: the fingerprint of the plan of {op: move_scheme, entry, parent?}. accept: the fingerprint of a plan of {op: proposal, id}, needed when that plan classes the change destroys or stales."},
 		"run_questions": {"type": "boolean", "description": "plan: run the competency questions and answer in questions. accept and rollback: run them before and after the write and answer both in questions_run."},
-		"id":        {"type": "string", "description": "resume_job (required): the job's id from op=job; the resume is refused unless that job is still the unfinished one."},
+		"margins":   {"type": "object", "additionalProperties": {"type": ["number", "null"]}, "description": "accept, a generated scheme drawn from a draft: the margin (nearest less second, at most 1) its placements job needs per level, keyed by the level as a string, e.g. {\"1\": 0.05}; a negative or null margin turns a level off. Default node_stats assign's: {\"2\": 0.03}, level 1 off."},
+		"id":       {"type": "string", "description": "resume_job (required): the job's id from op=job; the resume is refused unless that job is still the unfinished one."},
 		"tenant":    {"type": "string", "description": "Admin only: whose ontology. Ignored for a tenant operator, which always acts on its own tenant."}
 	}
 }`
@@ -162,6 +163,8 @@ func handleOntology(ctx context.Context, env *handlerEnv, args json.RawMessage) 
 		// accept: the change or retire proposal's chunk id (plan_fingerprint and
 		// run_questions as rollback's).
 		ChunkID string `json:"chunk_id"`
+		// accept: the placements job's threshold per level; null turns a level off.
+		Margins map[string]*float64 `json:"margins"`
 	}
 	if len(args) > 0 {
 		if err := json.Unmarshal(args, &p); err != nil {
@@ -252,8 +255,19 @@ func handleOntology(ctx context.Context, env *handlerEnv, args json.RawMessage) 
 		}
 		return toolResultJSON(res), nil
 	case "accept":
+		var margins map[string]float64
+		if p.Margins != nil {
+			margins = make(map[string]float64, len(p.Margins))
+			for k, m := range p.Margins {
+				margins[k] = -1 // null turns the level off, as a negative margin does
+				if m != nil {
+					margins[k] = *m
+				}
+			}
+		}
 		res, err := env.connector.AcceptOntologyChange(ctx, connector.AcceptOntologyChangeRequest{
 			Tenant: p.Tenant, ChunkID: p.ChunkID, PlanFingerprint: p.PlanFingerprint, RunQuestions: p.RunQuestions,
+			Margins: margins,
 		})
 		if err != nil {
 			return ontologyAcceptRefusal(err), nil

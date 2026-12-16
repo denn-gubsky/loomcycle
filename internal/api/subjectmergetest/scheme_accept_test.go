@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/connector"
@@ -117,5 +118,43 @@ func TestAcceptOntologyChange_SchemeProposalSameRefusalOnEveryTransport(t *testi
 	}
 	if len(after.Schemes) != 0 {
 		t.Errorf("a refused accept put schemes in force: %+v", after.Schemes)
+	}
+}
+
+// TestAcceptOntologyChange_SchemeMarginsReachTheAcceptOnEveryTransport: the margins a
+// placements job takes (RFC HU P6) reach the accept on each transport: a margin over 1
+// is invalid_proposal on all three, writing nothing, and valid margins accept the
+// scheme with the same report. The scheme names no draft, so no job is started and
+// each report's job is empty (the job itself: document_scheme_placements_job_test.go).
+func TestAcceptOntologyChange_SchemeMarginsReachTheAcceptOnEveryTransport(t *testing.T) {
+	var first *connector.OntologySchemeAcceptReport
+	for _, s := range acceptSurfaces {
+		e := newEnv(t)
+		proposal := e.seedSchemeProposal()
+		e.acceptMargins = map[string]float64{"2": 1.5}
+		if o := s.accept(e, operator, proposal, ""); o.ok || o.code != "invalid_proposal" || !strings.Contains(o.raw, "margins") {
+			t.Errorf("%s: margin 1.5: ok=%v code %q (%.300s), want invalid_proposal naming margins", s.name, o.ok, o.code, o.raw)
+		}
+		read, err := e.doc.OntologyTermsFromTree(e.docCtx(), "tenant", meminject.OntologyPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(read.Schemes) != 0 {
+			t.Errorf("%s: a refused accept put schemes in force", s.name)
+		}
+		e.acceptMargins = map[string]float64{"1": -1, "2": 0.05}
+		o := s.accept(e, operator, proposal, "")
+		if !o.ok || o.res.SchemeAccepted == nil {
+			t.Fatalf("%s: accept with margins refused: %s %s", s.name, o.code, o.raw)
+		}
+		rep := o.res.SchemeAccepted
+		if rep.Job != "" {
+			t.Errorf("%s: a scheme with no draft started job %q", s.name, rep.Job)
+		}
+		if first == nil {
+			first = rep
+		} else if !reflect.DeepEqual(rep, first) {
+			t.Errorf("%s report = %+v, http = %+v", s.name, rep, first)
+		}
 	}
 }

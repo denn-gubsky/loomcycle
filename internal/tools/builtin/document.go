@@ -157,6 +157,12 @@ type Document struct {
 	// interruption would. A test sets both; nil in production.
 	renameJobBudget time.Duration
 	renameJobStop   func(scope, step string) bool
+	// placementsJobStop, when set, is asked after each member a placements job finishes
+	// and stops the slice when it answers true, as a restart would. runBackground, when
+	// set, starts the placements job's worker in place of safego.Go, so a test can run
+	// it inline or hold it back. A test sets them; nil in production.
+	placementsJobStop func(member string) bool
+	runBackground     func(ctx context.Context, name string, fn func())
 	// unmergeStartHook, when set, runs as a rollback starts a concept unmerge, before it
 	// takes the ontology job lease. A test sets it; nil in production.
 	unmergeStartHook func()

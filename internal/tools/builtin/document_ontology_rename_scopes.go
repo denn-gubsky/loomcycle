@@ -55,10 +55,13 @@ type renameCursor struct {
 	Alias      string `json:"alias,omitempty"`
 	Into       string `json:"into,omitempty"`
 	Merge      string `json:"merge,omitempty"`
+	// Margins is a placements job's threshold per level, resolved at the accept.
+	Margins map[string]float64 `json:"margins,omitempty"`
 }
 
 func (j *ontologyJob) cursor() string {
-	b, _ := json.Marshal(renameCursor{Done: j.Done, ScopesDone: j.ScopesDone, Doc: j.Doc, Alias: j.Alias, Into: j.Into, Merge: j.Merge})
+	b, _ := json.Marshal(renameCursor{Done: j.Done, ScopesDone: j.ScopesDone, Doc: j.Doc, Alias: j.Alias, Into: j.Into, Merge: j.Merge,
+		Margins: j.Margins})
 	return string(b)
 }
 
@@ -66,6 +69,7 @@ func (j *ontologyJob) readCursor(raw string) {
 	var c renameCursor
 	if json.Unmarshal([]byte(raw), &c) == nil {
 		j.Done, j.ScopesDone, j.Doc, j.Alias, j.Into, j.Merge = c.Done, c.ScopesDone, c.Doc, c.Alias, c.Into, c.Merge
+		j.Margins = c.Margins
 	}
 }
 
@@ -160,6 +164,11 @@ func (d *Document) startRenameJob(ctx context.Context, key sqlmem.ScopeKey, msco
 // continueOntologyJob gives an unfinished job one slice. A pending job whose rename
 // never reached the ontology is abandoned; one whose rename did is resumed.
 func (d *Document) continueOntologyJob(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, j *ontologyJob) *ontologyJob {
+	if j.Kind == ontologyJobKindPlacements {
+		// Recorded after its accept wrote, so never pending; it walks no scopes
+		// (document_scheme_placements_job.go).
+		return d.runPlacementsJob(ctx, key, mscope, j)
+	}
 	if j.State == jobStatePending {
 		read, err := d.ontologyForKey(noWrites(ctx), key, mscope, memrank.OntologyPath, nil)
 		if err != nil {

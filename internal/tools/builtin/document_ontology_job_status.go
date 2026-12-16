@@ -109,6 +109,9 @@ func (d *Document) ontologyJobProgress(ctx context.Context, key sqlmem.ScopeKey,
 		len(res.Rows) == 1 && len(res.Rows[0]) == 2 {
 		j.CreatedAt, j.UpdatedAt = asInt64Val(res.Rows[0][0]), asInt64Val(res.Rows[0][1])
 	}
+	if j.Kind == ontologyJobKindPlacements {
+		return // it walks no scopes: its counts are its progress
+	}
 	names, byName, err := d.renameScopeNames(ctx, key)
 	if err != nil {
 		return

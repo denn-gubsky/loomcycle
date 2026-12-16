@@ -29,7 +29,11 @@ type acceptOutcome struct {
 }
 
 func (e *env) acceptHTTP(bearer, chunkID, fp string) acceptOutcome {
-	body, _ := json.Marshal(map[string]any{"chunk_id": chunkID, "action": "accept", "plan_fingerprint": fp})
+	req := map[string]any{"chunk_id": chunkID, "action": "accept", "plan_fingerprint": fp}
+	if e.acceptMargins != nil {
+		req["margins"] = e.acceptMargins
+	}
+	body, _ := json.Marshal(req)
 	resp, raw := e.do(http.MethodPost, "/v1/_ontology/proposals", bearer, string(body), nil)
 	o := acceptOutcome{outcome: outcome{ok: resp.StatusCode == http.StatusOK, raw: string(raw)}}
 	if o.ok {
@@ -51,7 +55,8 @@ func (e *env) acceptHTTP(bearer, chunkID, fp string) acceptOutcome {
 
 func (e *env) acceptGRPC(bearer, chunkID, fp string) acceptOutcome {
 	ctx := metadata.AppendToOutgoingContext(context.Background(), "authorization", "Bearer "+bearer)
-	resp, err := e.grpc.AcceptOntologyChange(ctx, &loomcyclepb.AcceptOntologyChangeRequest{ChunkId: chunkID, PlanFingerprint: fp})
+	resp, err := e.grpc.AcceptOntologyChange(ctx, &loomcyclepb.AcceptOntologyChangeRequest{ChunkId: chunkID, PlanFingerprint: fp,
+		Margins: e.acceptMargins})
 	if err != nil {
 		o := acceptOutcome{outcome: grpcOutcome(err)}
 		for _, d := range status.Convert(err).Details() {
@@ -76,13 +81,17 @@ func (e *env) acceptGRPC(bearer, chunkID, fp string) acceptOutcome {
 	}
 	if s := resp.GetSchemeAccepted(); s != nil {
 		res.SchemeAccepted = &connector.OntologySchemeAcceptReport{Scheme: s.GetScheme(), Concepts: int(s.GetConcepts()),
-			SectionCreated: s.GetSectionCreated(), Warnings: s.GetWarnings()}
+			SectionCreated: s.GetSectionCreated(), Warnings: s.GetWarnings(), Job: s.GetJob()}
 	}
 	return acceptOutcome{outcome: outcome{ok: true, raw: resp.String()}, res: res}
 }
 
 func (e *env) acceptMCP(bearer, chunkID, fp string) acceptOutcome {
-	o := acceptOutcome{outcome: e.toolMCP(bearer, "ontology", map[string]any{"op": "accept", "chunk_id": chunkID, "plan_fingerprint": fp})}
+	args := map[string]any{"op": "accept", "chunk_id": chunkID, "plan_fingerprint": fp}
+	if e.acceptMargins != nil {
+		args["margins"] = e.acceptMargins
+	}
+	o := acceptOutcome{outcome: e.toolMCP(bearer, "ontology", args)}
 	if o.ok {
 		_ = json.Unmarshal([]byte(o.raw), &o.res)
 		return o

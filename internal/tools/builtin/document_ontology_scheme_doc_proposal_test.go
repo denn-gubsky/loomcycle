@@ -57,7 +57,7 @@ func (e schemeDocEnv) acceptAsRoute(t *testing.T, id string, accept bool) error 
 		if problem != "" {
 			return errors.New("entry_retired: " + problem)
 		}
-		if handled, _, err := e.d.AcceptSchemeProposal(e.opCtx, "tenant", id); handled || err != nil {
+		if handled, _, err := e.d.AcceptSchemeProposal(e.opCtx, "tenant", id, nil); handled || err != nil {
 			return err
 		}
 		if handled, err := e.d.AcceptEntryProposal(e.opCtx, "tenant", id); handled || err != nil {
@@ -201,7 +201,7 @@ func TestAcceptSchemeProposal_SchemeDocumentMarkedConceptIsChecked(t *testing.T)
 		return e.mustDo(t, e.opCtx, string(v))["id"].(string)
 	}
 	id := mark("Finance")
-	handled, _, err := e.d.AcceptSchemeProposal(e.opCtx, "tenant", id)
+	handled, _, err := e.d.AcceptSchemeProposal(e.opCtx, "tenant", id, nil)
 	if !handled || err != nil {
 		t.Fatalf("a marked concept in the scheme document: handled %v, %v", handled, err)
 	}
@@ -210,7 +210,7 @@ func TestAcceptSchemeProposal_SchemeDocumentMarkedConceptIsChecked(t *testing.T)
 		t.Errorf("the accepted concept reads as %+v; want notation F, locked (an adopted scheme)", c)
 	}
 	dup := mark("compliance")
-	handled, _, err = e.d.AcceptSchemeProposal(e.opCtx, "tenant", dup)
+	handled, _, err = e.d.AcceptSchemeProposal(e.opCtx, "tenant", dup, nil)
 	if !handled || !errors.Is(err, ErrSchemeProposalInvalid) {
 		t.Errorf("a marked concept whose tag is in force: handled %v, %v; want invalid", handled, err)
 	}

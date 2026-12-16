@@ -25,7 +25,7 @@ func (s *Server) AcceptOntologyChange(ctx context.Context, req *loomcyclepb.Acce
 	}
 	res, err := s.connector.AcceptOntologyChange(ctx, connector.AcceptOntologyChangeRequest{
 		Tenant: req.GetTenant(), ChunkID: req.GetChunkId(), PlanFingerprint: req.GetPlanFingerprint(),
-		RunQuestions: req.GetRunQuestions(),
+		RunQuestions: req.GetRunQuestions(), Margins: req.GetMargins(),
 	})
 	if err != nil {
 		return nil, ontologyAcceptErrToStatus(err)
@@ -38,7 +38,7 @@ func schemeAcceptedToProto(r *connector.OntologySchemeAcceptReport) *loomcyclepb
 	if r == nil {
 		return nil
 	}
-	return &loomcyclepb.OntologySchemeAccepted{Scheme: r.Scheme, Concepts: int32(r.Concepts), SectionCreated: r.SectionCreated,
+	return &loomcyclepb.OntologySchemeAccepted{Scheme: r.Scheme, Concepts: int32(r.Concepts), SectionCreated: r.SectionCreated, Job: r.Job,
 		Warnings: r.Warnings}
 }
 
