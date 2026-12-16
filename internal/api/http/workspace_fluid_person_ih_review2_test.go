@@ -281,3 +281,22 @@ func TestFluidClaim_TheClaimedAnswerIsTrueForTheClaimer(t *testing.T) {
 		t.Fatalf("the claimer is told someone else took their node: %s", w.Body)
 	}
 }
+
+// An agent member's claim (claimed_by _agent:<run>, RFC IH P3) is taken
+// back the same way when its event was not published, a lost
+// compare-and-set retried from the tree as stored now.
+func TestFluidCommit_AnAgentsClaimIsReleasedAfterTheTreeMoved(t *testing.T) {
+	const agent = "_agent:run_7"
+	tr, err := fluid.Claim(mustParseTree(t, claimTree), "task", agent, time.Unix(1_800_000_000, 0), fluid.Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrote := mustTreeText(t, tr)
+	s := &casTrees{cur: wrote, before: func(cur string) string { return moveOther(t, cur) }}
+	commit := &fluidCommit{trees: s, rows: s, e: store.WorkspaceExposure{ID: sharedID, TenantID: "acme", UserID: "alice"},
+		msg: fluid.Message{Node: "task", Name: "take"}, by: agent, claimed: true, wrote: wrote}
+	commit.release(context.Background())
+	if by := fluid.ClaimedBy(mustParseTree(t, s.cur), "task"); by != "" || commit.claimed {
+		t.Fatalf("an agent's claim stays, by %q, after %d writes: %s", by, s.writes, s.cur)
+	}
+}
