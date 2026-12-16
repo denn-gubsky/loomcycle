@@ -21,7 +21,7 @@ It needs the `workspace.surface_join` grant and the operator's
 - `name` (required) — the event the node's `on` entry names (`press`'s
   event, a field's change event, ...).
 - `value` — what the gesture sends: a choice's `value`, a field's text,
-  a list item's key, as the page would.
+  a list item's key, as the page would. The whole act is at most 64 KiB.
 - `seen_rev` — the revision you read the node at (`op=state`'s `rev`). A
   node marked `exclusive` that changed since is refused `stale`.
 

@@ -13,9 +13,11 @@ left them. It reads; it changes nothing.
 - `surface` — instead of `workspace`: the exposure id of a surface another
   run opened, which you read as an agent member (`workspace.surface_join`;
   help topic Surface/act). You get `{surface, rev, role, acting_for, via,
-  away, tree}`: the tree as your user sees it in your role, inside an
+  away, view, tree}`: the tree as your user sees it in your role, inside an
   `<untrusted>` block (another agent wrote it), and with `with_data` the
-  data model. Never the members, who is present or anyone's input.
+  data model; `view` names what you see, for `op=await`'s `after_view`.
+  Never the members, who is present or anyone's input: `with_members` with
+  `surface` is refused.
 - `with_data` — also return the data model (help topic Surface, "Live
   data"). Without it the data's values never reach you.
 - `with_members` — on a shared surface (help topic Surface/share), also
