@@ -4470,7 +4470,7 @@ bounded by a 1 s timeout).
 
 | Series | Labels | What it counts |
 |---|---|---|
-| `loomcycle_runs_total` | `tenant`, `status`, `trigger` | Runs that ended. `status` is the stored one: `completed`, `failed`, `cancelled`, `rejected` (`unknown` for a run whose end an internal error path never recorded). `trigger`: `http`, `grpc`, `mcp`, `schedule`, `webhook`, `a2a`, `subagent`, `resume` (a paused run resumed, or a queued run restarted after a reboot). |
+| `loomcycle_runs_total` | `tenant`, `status`, `trigger` | Runs that ended. `status` is the stored one: `completed`, `failed`, `cancelled`, `rejected` (`unknown` for a run whose end an internal error path never recorded). `trigger`: `http`, `grpc`, `mcp`, `schedule`, `webhook`, `a2a`, `subagent`, `resume` (a paused run resumed, or a queued run restarted after a reboot), `surface` (a member's event on a parked persistent surface, RFC IH P4b). |
 | `loomcycle_run_duration_seconds` | `tenant`, `status` | Histogram of a run's wall time. |
 | `loomcycle_runs_active` | `tenant` | Runs started and not yet ended on this replica. |
 | `loomcycle_tokens_total` | `tenant`, `provider`, `model`, `type`, `key` | Tokens written to the usage ledger, counted at the ledger write (a row the store refused is in neither). `type`: `input`, `output`, `cache_read`, `cache_write`; `key` is who paid, as the ledger records it: `operator`, `tenant` or `user`. |
@@ -5225,6 +5225,7 @@ workspace:
       max_per_user: 4      # persistent surfaces a user keeps, live or parked; default 4; 0 for the default, or 1 to 1000; a soft bound under concurrency
       idle_close_s: 604800 # a persistent surface nobody used this long closes (expired); default 604800 (7 days); at most 7776000 (90 days)
       max_asset_mb: 16     # pictures and component scripts a park copies into the core, together; default 16; at most 256
+      max_starts_per_hour: 6 # runs a parked surface's members' events may start (on_event start), per surface, across every replica; default 6; at most 60
 ```
 
 - **What else it needs.** A surface is an exposed page with declared channels, so `workspace.expose.enabled` and `workspace.link.enabled` must be on too (else `Surface op=open` is refused `expose_off` or `link_off`), and a workspace worker that reports the label `link`. For the person's events to arrive as turns and to wake a parked interactive run, `channel_listen.enabled` (§9q); without it the agent reads them with `Channel op=await` or `subscribe`.

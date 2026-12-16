@@ -21,7 +21,8 @@ runs in the workspace.
   Surface/feeds). A feed refused refuses the open: nothing starts.
 - `persist` — keep the surface past this run (help topic Surface/persist).
   Only on a durable workspace, with the `workspace.surface_persist` grant.
-- `on_event` — with `persist`: `queue` (the default).
+- `on_event` — with `persist`: `queue` (the default) or `start` (help
+  topic Surface/persist).
 
 ## Returns
 
