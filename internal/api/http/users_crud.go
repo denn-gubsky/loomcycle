@@ -597,9 +597,13 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 	// still-live run of the user opened in between closes too (the mark
 	// refuses any later one). A failure here is logged: the row is gone,
 	// and the sweep closes what is left owner_gone.
-	if err := s.closeUserSurfaces(r.Context(), tenant, subject); err != nil {
+	// The row is gone whatever the client does now: the close runs past a
+	// request that hangs up, within a bound of its own.
+	closeCtx, cancelClose := context.WithTimeout(context.WithoutCancel(r.Context()), userPagesCloseTimeout)
+	if err := s.closeUserSurfaces(closeCtx, tenant, subject); err != nil {
 		slog.WarnContext(r.Context(), "users: cannot close a deleted user's pages; the sweep closes them", "tenant", tenant, "err", err)
 	}
+	cancelClose()
 	// The store retired the user's bindings and dropped its memberships with
 	// the row: refresh the cached sets everywhere, and audit it.
 	deleted = true

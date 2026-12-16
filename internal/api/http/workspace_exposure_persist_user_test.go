@@ -17,9 +17,14 @@ type fakeUserSurfaces struct {
 	workspaceExposures
 	closed []string
 	fail   error
+	// bounded records, per call, whether its context had a deadline of
+	// its own: the close after the delete must not ride the request's.
+	bounded []bool
 }
 
-func (c *fakeUserSurfaces) CloseUserSurfaces(_ context.Context, tenantID, subject string) error {
+func (c *fakeUserSurfaces) CloseUserSurfaces(ctx context.Context, tenantID, subject string) error {
+	_, ok := ctx.Deadline()
+	c.bounded = append(c.bounded, ok)
 	if c.fail != nil {
 		return c.fail
 	}
@@ -53,5 +58,8 @@ func TestDeleteUser_ClosesPersistentSurfacesFirst(t *testing.T) {
 	// Before the row goes, and again after it, for a page opened between.
 	if len(c.closed) != 2 || c.closed[0] != "acme/alice" || c.closed[1] != "acme/alice" {
 		t.Fatalf("closed = %v; want acme/alice's pages before and after the delete", c.closed)
+	}
+	if last := c.bounded[len(c.bounded)-1]; !last {
+		t.Error("the close after the delete ran on the request's context, which a client hanging up cancels")
 	}
 }

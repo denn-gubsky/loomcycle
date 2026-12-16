@@ -131,16 +131,29 @@ func (m *Manager) Expose(ctx context.Context, o Owner, name string, port int, ti
 	if err != nil {
 		return store.WorkspaceExposure{}, err
 	}
-	// A run still live after its user was deleted shows no new page (RFC
-	// IH §6.13.5): its user is gone. A fault reading it refuses the page.
-	if deleted, err := m.userDeleted(ctx, r.TenantID, r.UserID); err != nil {
+	// A run that outlived its user's deletion shows no page (RFC IH
+	// §6.13.5). A fault reading it refuses the page.
+	if outlived, err := m.runOutlivedUser(ctx, o); err != nil {
 		return store.WorkspaceExposure{}, err
-	} else if deleted {
+	} else if outlived {
 		return store.WorkspaceExposure{}, ErrOwnerGone
 	}
 	e, err := m.store.WorkspaceExposureCreate(ctx, store.WorkspaceExposure{ID: id, TenantID: r.TenantID, UserID: r.UserID,
 		WorkspaceID: r.ID, Port: port, Title: title, Kind: kind, WorkspaceName: r.Name, RunID: r.OwnerRunID, IdleTimeoutS: idle},
 		m.expose.MaxPerWorkspace)
+	if err == nil {
+		// A delete that landed between the check and the insert: the page
+		// closes at once, as its owner is gone.
+		if outlived, oerr := m.runOutlivedUser(ctx, o); oerr != nil || outlived {
+			if _, cerr := m.closeExposure(ctx, e.TenantID, e, SurfaceOwnerGone, m.now()); cerr != nil {
+				m.log.Warn("cannot close a page whose owner was deleted as it opened", "exposure_id", e.ID, "err", cerr)
+			}
+			if oerr != nil {
+				return store.WorkspaceExposure{}, oerr
+			}
+			return store.WorkspaceExposure{}, ErrOwnerGone
+		}
+	}
 	var lim *store.ErrExposureLimit
 	var conflict *store.ErrConflict
 	switch {
@@ -270,6 +283,16 @@ func (m *Manager) liveExposure(ctx context.Context, tenantID, userID, id string)
 	} else if r.OwnerKind != store.WorkspaceOwnerRun || r.State != store.WorkspaceReady {
 		return none()
 	}
+	// Every live page, parked or not, closes once its owner is gone (RFC
+	// IH §6.13.5): deleted after the page was made, or disabled.
+	if gone, err := m.ownerGone(ctx, e); err != nil {
+		return store.WorkspaceExposure{}, store.WorkspaceRow{}, err
+	} else if gone {
+		if _, err := m.closeSurfaceNow(ctx, e, SurfaceOwnerGone); err != nil {
+			m.log.Warn("cannot close a page whose owner is gone", "exposure_id", e.ID, "err", err)
+		}
+		return none()
+	}
 	if e.UserID != userID {
 		// Not the page's own user: a member of a shared surface (RFC IH
 		// §6.3), or no one. Every other check above holds for a member as
@@ -298,23 +321,13 @@ func (m *Manager) liveExposure(ctx context.Context, tenantID, userID, id string)
 }
 
 // servesParked reports whether parked surface e of workspace r is served:
-// persistence still on, its workspace still its user's durable one (lost
-// included: a parked page needs no worker, §6.13.5), and its owner able to
-// sign in. An owner who no longer can closes it (owner_gone).
-func (m *Manager) servesParked(ctx context.Context, e store.WorkspaceExposure, r store.WorkspaceRow) (bool, error) {
+// persistence still on, and its workspace still its user's durable one
+// (lost included: a parked page needs no worker, §6.13.5). Its owner is
+// checked by liveExposure, as every page's is.
+func (m *Manager) servesParked(_ context.Context, _ store.WorkspaceExposure, r store.WorkspaceRow) (bool, error) {
 	if !m.persist.Enabled || r.Lifetime != store.WorkspaceLifetimeDurable ||
 		(r.OwnerKind != store.WorkspaceOwnerRun && r.OwnerKind != store.WorkspaceOwnerParked) ||
 		(r.State != store.WorkspaceReady && r.State != store.WorkspaceLost) {
-		return false, nil
-	}
-	gone, err := m.ownerGone(ctx, e)
-	if err != nil {
-		return false, err
-	}
-	if gone {
-		if _, err := m.closeSurfaceNow(ctx, e, SurfaceOwnerGone); err != nil {
-			m.log.Warn("cannot close a surface whose owner is gone", "exposure_id", e.ID, "err", err)
-		}
 		return false, nil
 	}
 	return true, nil

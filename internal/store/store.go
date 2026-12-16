@@ -2690,6 +2690,9 @@ type UserStore interface {
 	// so a missing row of a deleted user is told apart from a deployment
 	// that keeps no user rows.
 	UserLastDeletedAt(ctx context.Context, tenantID, subject string) (time.Time, bool, error)
+	// UserDeletionMarks counts (tenantID, subject)'s deletion marks: what
+	// an erasure reports as retained.
+	UserDeletionMarks(ctx context.Context, tenantID, subject string) (int, error)
 
 	// ListTenants enumerates tenants that have RUN something, with derived
 	// per-tenant counts. A GROUP BY over runs.tenant_id, mirroring ListUsers —

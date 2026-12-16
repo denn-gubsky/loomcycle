@@ -280,4 +280,10 @@ func testWorkspaceUserDeleteLeavesAMark(t *testing.T, s store.Store) {
 	if _, marked, _ := s.UserLastDeletedAt(ctx, "acme", "alice"); !marked {
 		t.Fatal("a user made again cleared the old one's mark")
 	}
+	if n, err := s.UserDeletionMarks(ctx, "acme", "alice"); err != nil || n != 1 {
+		t.Fatalf("marks = %d, %v; want 1", n, err)
+	}
+	if n, _ := s.UserDeletionMarks(ctx, "other", "alice"); n != 0 {
+		t.Fatalf("another tenant's alice has %d marks", n)
+	}
 }

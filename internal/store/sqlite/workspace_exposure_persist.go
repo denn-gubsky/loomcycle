@@ -43,3 +43,7 @@ func (s *Store) ChannelDropWorkspaceChannels(ctx context.Context, tenantID, pref
 func (s *Store) UserLastDeletedAt(ctx context.Context, tenantID, subject string) (time.Time, bool, error) {
 	return sqlshared.UserLastDeletedAt(ctx, s.shared(), tenantID, subject)
 }
+
+func (s *Store) UserDeletionMarks(ctx context.Context, tenantID, subject string) (int, error) {
+	return sqlshared.UserDeletionMarks(ctx, s.shared(), tenantID, subject)
+}

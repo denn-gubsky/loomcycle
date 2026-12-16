@@ -284,3 +284,7 @@ func (s *Server) closeUserSurfaces(ctx context.Context, tenantID, subject string
 	}
 	return c.CloseUserSurfaces(ctx, tenantID, subject)
 }
+
+// userPagesCloseTimeout bounds the close of a deleted user's pages that
+// follows the delete, which runs past the request's own end.
+const userPagesCloseTimeout = 30 * time.Second

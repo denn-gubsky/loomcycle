@@ -27,21 +27,25 @@ import (
 // credential (a feed names its source; an MCP feed's tool runs as the
 // adopting run).
 type WorkspaceSurfaceEntry struct {
-	ExposureID   string                        `json:"exposure_id"`
-	Title        string                        `json:"title"`
-	Kind         string                        `json:"kind"`
-	Port         int                           `json:"port"`
-	IdleTimeoutS *int                          `json:"idle_timeout_s,omitempty"`
-	Tree         string                        `json:"tree"`
-	Data         *string                       `json:"data,omitempty"`
-	Design       *string                       `json:"design,omitempty"`
-	Feeds        *string                       `json:"feeds,omitempty"`
-	Persist      string                        `json:"persist"`
-	ParkedAt     time.Time                     `json:"parked_at"`
-	Shared       bool                          `json:"shared,omitempty"`
-	WithFeeds    bool                          `json:"shared_with_feeds,omitempty"`
-	Members      []WorkspaceSurfaceMemberEntry `json:"members"`
-	Assets       []WorkspaceSurfaceAssetEntry  `json:"assets"`
+	ExposureID   string    `json:"exposure_id"`
+	Title        string    `json:"title"`
+	Kind         string    `json:"kind"`
+	Port         int       `json:"port"`
+	IdleTimeoutS *int      `json:"idle_timeout_s,omitempty"`
+	Tree         string    `json:"tree"`
+	Data         *string   `json:"data,omitempty"`
+	Design       *string   `json:"design,omitempty"`
+	Feeds        *string   `json:"feeds,omitempty"`
+	Persist      string    `json:"persist"`
+	ParkedAt     time.Time `json:"parked_at"`
+	// CreatedAt is when the page was first made: with the record's
+	// persisted_at, the surface's origin, which a deletion of its owner on
+	// the target is compared with (RFC IH §6.13.5).
+	CreatedAt time.Time                     `json:"created_at"`
+	Shared    bool                          `json:"shared,omitempty"`
+	WithFeeds bool                          `json:"shared_with_feeds,omitempty"`
+	Members   []WorkspaceSurfaceMemberEntry `json:"members"`
+	Assets    []WorkspaceSurfaceAssetEntry  `json:"assets"`
 }
 
 // WorkspaceSurfaceMemberEntry is one member entry as it travels.
@@ -103,6 +107,7 @@ func captureParkedSurface(ctx context.Context, s store.Store, r store.WorkspaceR
 		out := &WorkspaceSurfaceEntry{ExposureID: e.ID, Title: e.Title, Kind: e.Kind, Port: e.Port, IdleTimeoutS: e.IdleTimeoutS,
 			Tree: *e.FluidTree, Data: e.FluidData, Design: e.FluidDesign, Feeds: e.FluidFeeds, Persist: *e.Persist,
 			Shared: e.Shared, WithFeeds: e.SharedWithFeeds, Members: []WorkspaceSurfaceMemberEntry{}, Assets: []WorkspaceSurfaceAssetEntry{}}
+		out.CreatedAt = e.CreatedAt.UTC()
 		if e.ParkedAt != nil {
 			out.ParkedAt = e.ParkedAt.UTC()
 		}
@@ -182,6 +187,24 @@ func CheckWorkspaceSurfaceEntry(s *WorkspaceSurfaceEntry) error {
 		return errors.New("surface: its persistence record does not read")
 	}
 	return nil
+}
+
+// ownerDeletedSince reports whether row's user was deleted on the target at
+// or after surface sec's origin: the earlier of its record's persisted_at
+// and its created_at, as the lifecycle's owner check reads it.
+func ownerDeletedSince(ctx context.Context, s store.Store, row store.WorkspaceRow, sec *WorkspaceSurfaceEntry) (bool, error) {
+	at, marked, err := s.UserLastDeletedAt(ctx, row.TenantID, row.UserID)
+	if err != nil || !marked {
+		return false, err
+	}
+	origin := sec.CreatedAt
+	rec := sec.Persist
+	if p, ok := store.ParsePersist(&rec); ok && !p.PersistedAt.IsZero() && (origin.IsZero() || p.PersistedAt.Before(origin)) {
+		origin = p.PersistedAt
+	}
+	// An entry that names no origin at all is taken as the oldest: any
+	// deletion is after it.
+	return origin.IsZero() || !at.Before(origin), nil
 }
 
 // restoredAssets are the copies of sec a park could have written, as a
@@ -284,6 +307,15 @@ func restoreParkedSurface(ctx context.Context, s store.Store, row store.Workspac
 	}
 	if _, err := s.WorkspaceExposureGet(ctx, row.TenantID, sec.ExposureID); err == nil {
 		warn("the target holds a page of that id")
+		return
+	}
+	// An owner deleted here after the surface came to be is gone (RFC IH
+	// §6.13.5): a snapshot taken before the delete never brings it back.
+	if gone, err := ownerDeletedSince(ctx, s, row, sec); err != nil {
+		warn("its owner could not be checked: " + err.Error())
+		return
+	} else if gone {
+		warn("its owner was deleted here after it was made")
 		return
 	}
 	e, err := s.WorkspaceExposureCreate(ctx, store.WorkspaceExposure{ID: sec.ExposureID, TenantID: row.TenantID, UserID: row.UserID,

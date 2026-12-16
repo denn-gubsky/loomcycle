@@ -138,3 +138,25 @@ func TestSnapshotSurface_ForgedMembersAreHeldToAShare(t *testing.T) {
 		t.Fatal("the feeds opt-in was restored where the target does not allow it")
 	}
 }
+
+// A surface whose owner was deleted on the target after the surface came
+// to be (its persisted_at, or its created_at) is not restored: a snapshot
+// taken before a delete never brings the deleted owner's page back.
+func TestSnapshotSurface_OwnerDeletedOnTheTargetIsNotRestored(t *testing.T) {
+	ctx := context.Background()
+	dst, row := forgedTarget(t)
+	if err := dst.UserCreate(ctx, store.UserRow{TenantID: "acme", Subject: "alice", AccessMode: "tenant", Status: "active", CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := dst.UserDelete(ctx, "acme", "alice"); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	sec := forgedEntry()
+	sec.CreatedAt = time.Now().Add(-48 * time.Hour)
+	sec.Persist = `{"agent":"planner","on_event":"queue","persisted_at":"` + time.Now().Add(-24*time.Hour).UTC().Format(time.RFC3339) + `"}`
+	var res RestoreResult
+	restoreParkedSurface(ctx, dst, row, sec, RestoreOptions{SurfaceMembers: sharingOn(false)}, "ws", &res)
+	if e, err := dst.WorkspaceExposureGet(ctx, "acme", forgedID); err == nil && e.Live() {
+		t.Fatalf("a deleted owner's surface was restored: %+v", e)
+	}
+}

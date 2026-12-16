@@ -229,3 +229,12 @@ func UserLastDeletedAt(ctx context.Context, q Querier, tenantID, subject string)
 	}
 	return at.UTC(), true, nil
 }
+
+// UserDeletionMarks counts a user's deletion marks.
+func UserDeletionMarks(ctx context.Context, q Querier, tenantID, subject string) (int, error) {
+	var n int
+	if err := q.QueryRow(ctx, `SELECT COUNT(*) FROM user_deletions WHERE tenant_id = ? AND subject = ?`, tenantID, subject).Scan(&n); err != nil {
+		return 0, fmt.Errorf("user deletion marks: %w", err)
+	}
+	return n, nil
+}
