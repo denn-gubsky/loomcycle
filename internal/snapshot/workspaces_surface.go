@@ -192,11 +192,16 @@ func CheckWorkspaceSurfaceEntry(s *WorkspaceSurfaceEntry) error {
 
 // ownerDeletedSince reports whether row's user was deleted on the target at
 // or after surface sec's origin: the earlier of its record's persisted_at
-// and its created_at, as the lifecycle's owner check reads it.
-func ownerDeletedSince(ctx context.Context, s store.Store, row store.WorkspaceRow, sec *WorkspaceSurfaceEntry) (bool, error) {
+// and its created_at, as the lifecycle's owner check reads it. With
+// originKnown false (the snapshot's capture time is unknown, so the times
+// the file states bound nothing) any deletion mark is a deletion since.
+func ownerDeletedSince(ctx context.Context, s store.Store, row store.WorkspaceRow, sec *WorkspaceSurfaceEntry, originKnown bool) (bool, error) {
 	at, marked, err := s.UserLastDeletedAt(ctx, row.TenantID, row.UserID)
 	if err != nil || !marked {
 		return false, err
+	}
+	if !originKnown {
+		return true, nil
 	}
 	origin := sec.CreatedAt
 	rec := sec.Persist
@@ -314,13 +319,20 @@ func restoreParkedSurface(ctx context.Context, s store.Store, row store.Workspac
 		result.Warnings = append(result.Warnings, fmt.Sprintf("%s: its parked surface %s: %s", where, sec.ExposureID, why))
 	}
 	// A snapshot file is input nobody has checked: its times are held to
-	// the restore's now (a parked_at ahead would hold off the idle close),
-	// and its data, design and feeds pass the checks a write of them does.
-	sec = sanitizedSurface(ctx, s, row.TenantID, sec, opts.SurfacePages, time.Now().UTC(), note)
+	// the capture time the target recorded for it, else the restore's now
+	// (a parked_at ahead would hold off the idle close), and its data,
+	// design and feeds pass the checks a write of them does.
+	limit, known := restoreTimeLimit(opts.CapturedAt, time.Now().UTC())
+	sec = sanitizedSurface(ctx, s, row.TenantID, sec, opts.SurfacePages, limit, note)
 	// An owner deleted here after the surface came to be is gone (RFC IH
 	// §6.13.5): a snapshot taken before the delete never brings it back.
-	if gone, err := ownerDeletedSince(ctx, s, row, sec); err != nil {
+	// With no capture time the target recorded, the file's own times bound
+	// nothing, so any deletion mark of the owner refuses it.
+	if gone, err := ownerDeletedSince(ctx, s, row, sec, known); err != nil {
 		warn("its owner could not be checked: " + err.Error())
+		return
+	} else if gone && !known {
+		warn("its owner has a deletion mark here and the snapshot's capture time is not one this host recorded (an inline snapshot), so when it was made cannot be told")
 		return
 	} else if gone {
 		warn("its owner was deleted here after it was made")
@@ -410,6 +422,7 @@ func sanitizedSurface(ctx context.Context, s store.Store, tenantID string, sec *
 	if pages != nil {
 		feedOpts = pages.Feeds
 	}
+	// now is the latest a time of the surface may be (restoreTimeLimit).
 	capAt := func(t time.Time) time.Time {
 		if t.After(now) {
 			return now
@@ -430,7 +443,11 @@ func sanitizedSurface(ctx context.Context, s store.Store, tenantID string, sec *
 		}
 	}
 	if out.Data != nil {
-		if _, err := fluid.ParseData([]byte(*out.Data)); err != nil || len(*out.Data) > fluid.MaxMaxDataBytes {
+		limit := fluid.MaxMaxDataBytes
+		if pages != nil && pages.MaxDataBytes > 0 && pages.MaxDataBytes < limit {
+			limit = pages.MaxDataBytes
+		}
+		if _, err := fluid.ParseData([]byte(*out.Data)); err != nil || len(*out.Data) > limit {
 			note("its data does not read or is over its bound; dropped")
 			out.Data = nil
 		}
@@ -498,7 +515,11 @@ func restoredFeeds(raw string, opt fluid.FeedOptions) (*string, string) {
 // operator's default applies) and checks feeds with fluid's defaults.
 type SurfacePageBounds struct {
 	MinIdleTimeoutS, MaxIdleTimeoutS int
-	Feeds                            fluid.FeedOptions
+	// MaxDataBytes is workspace.surface.max_data_bytes: a restored data
+	// model past it is dropped, as a write of it here is refused. 0 holds
+	// it to fluid.MaxMaxDataBytes only.
+	MaxDataBytes int
+	Feeds        fluid.FeedOptions
 }
 
 // restoredDesign is the stored design raw resolved again on this host from
@@ -563,4 +584,17 @@ func restoreFontLookup(ctx context.Context, s store.Store, tenantID string) flui
 		}
 		return fluid.TenantFont{Name: row.Name, Version: row.Version, Faces: body.Faces}, true, nil
 	}
+}
+
+// restoreTimeLimit is the latest a restored surface's times may be, and
+// whether it is a capture time the target recorded: the snapshot row's
+// capture time when set and not ahead of now (a surface cannot have come to
+// be after the snapshot that holds it, so a forged time never lands between
+// a deletion mark written after the capture and the restore), else now, and
+// known false.
+func restoreTimeLimit(captured, now time.Time) (time.Time, bool) {
+	if captured.IsZero() || captured.After(now) {
+		return now, false
+	}
+	return captured.UTC(), true
 }

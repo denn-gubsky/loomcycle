@@ -124,7 +124,7 @@ type Service struct {
 	// nil: they are counted and named as retained.
 	EraseDurableWorkspaces func(ctx context.Context, tenant, subject string) (int, error)
 	// CloseUserPages closes every live workspace page of the subject in the
-	// tenant (RFC IH §6.13.5, owner_gone), called once the account's
+	// tenant with reason erased (RFC IH D28), called once the account's
 	// tombstone and deletion mark are written, whatever else the subject
 	// holds: no page outlives the account, and the workspace layer drops
 	// what it cached about the subject's marks. nil: the pages close at

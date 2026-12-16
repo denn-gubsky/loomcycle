@@ -34,6 +34,11 @@ holds whole documents; page on with `after` until `page.next_cursor` is absent.
 - `include_proposed` — also return relations proposed for review and not yet
   accepted (default false: only live ones). Their `status_code` says
   `proposed`.
+- `lens` — tenant scope, with `projection` in `include`: the projection block
+  is the map of the DOCUMENTS in this lens of the tenant ontology's Lenses
+  section instead of the chunk map (see Returns). `raw` is the built-in raw
+  lens (the document vectors as they are) unless the section declares a lens
+  of that name.
 
 Filters combine with AND. Documents come in id order.
 
@@ -75,6 +80,15 @@ and a `*_code` column a position in a `codes` list (`-1` = none).
   the background only where the operator enabled it; elsewhere the block is
   always the empty one, never an error.
 
+  With `lens` the block is `{model, lens, lens_version, basis_version, method,
+  xyz, missing}`: each document's place on the lens's map (fitted over the
+  document annotation vectors of the documents every member may read, in the
+  lens) at its root chunk's position, every other chunk in `missing`, as is
+  the root of a document with no place yet. `lens_version` is the lens basis
+  the map was fitted in (0 for a raw lens). Before the map is first fitted,
+  or where the server keeps no map, `xyz` is empty, every chunk is missing and
+  a `note` says why.
+
 Timestamps are unix nanoseconds. A document the caller may not read is absent,
 with its chunks, the relations into it and its Path names: the page and its
 cursor are what they would be if it did not exist.
@@ -83,6 +97,12 @@ cursor are what they would be if it did not exist.
 
 - `graph_snapshot: unknown include ...` / `include "edges" needs "chunks"` —
   fix `include`.
+- `graph_snapshot: lens places the projection block's documents; it needs
+  projection in include` / `lens maps are kept for the tenant scope only` —
+  add `projection` to `include`, pass `scope: "tenant"`, or drop `lens`.
+- `graph_snapshot: lens_unavailable: <name> (<why>)` — the lens is unknown,
+  out of force, retired, the ontology is not confirmed, or a subspace lens has
+  no basis yet (a `node_stats` compute without `scheme` fits it).
 - `graph_snapshot: after is not a cursor this op returned` — pass
   `page.next_cursor` unchanged as `after`, or drop `after` to start over.
 - `graph_snapshot: document ... has more chunks than one SQL Memory query may

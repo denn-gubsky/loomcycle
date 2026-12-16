@@ -1718,6 +1718,9 @@ func (s *Server) RestoreSnapshot(ctx context.Context, req connector.RestoreSnaps
 		return connector.RestoreSnapshotResult{}, fmt.Errorf("restore_snapshot: store not configured")
 	}
 	var rawBytes []byte
+	// When the snapshot was captured, as this host recorded it: only a
+	// restore by id has one (an inline envelope states its own time).
+	var capturedAt time.Time
 	switch {
 	case len(req.RawJSON) > 0:
 		rawBytes = req.RawJSON
@@ -1731,6 +1734,7 @@ func (s *Server) RestoreSnapshot(ctx context.Context, req connector.RestoreSnaps
 			return connector.RestoreSnapshotResult{}, fmt.Errorf("restore_snapshot lookup: %w", err)
 		}
 		rawBytes = row.JSONContent
+		capturedAt = row.CreatedAt
 	case req.FilePath != "":
 		// File-on-disk restore is intentionally not supported via
 		// the Connector — it would require the loomcycle process
@@ -1748,7 +1752,9 @@ func (s *Server) RestoreSnapshot(ctx context.Context, req connector.RestoreSnaps
 	if aerr != nil {
 		return connector.RestoreSnapshotResult{}, fmt.Errorf("restore_snapshot: %w", aerr)
 	}
-	result, err := snapshot.Restore(ctx, s.store, rawBytes, s.snapshotRestoreOptions(ctx, req.IncludeHistory))
+	opts := s.snapshotRestoreOptions(ctx, req.IncludeHistory)
+	opts.CapturedAt = capturedAt
+	result, err := snapshot.Restore(ctx, s.store, rawBytes, opts)
 	if err != nil {
 		s.recordStopped(ctx, intent, result.Counts())
 		err = s.restoreFailed(ctx, &result, err)

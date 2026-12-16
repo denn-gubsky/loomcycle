@@ -113,6 +113,14 @@ type RestoreOptions struct {
 	// the snapshot's and checks feeds with the defaults.
 	SurfacePages *SurfacePageBounds
 
+	// CapturedAt is when the snapshot was captured, as the TARGET's own
+	// stored snapshot row says (a restore by id); never the envelope's
+	// created_at, which the file states. A restored parked surface's times
+	// are held to it. Zero (an inline envelope) or ahead of now is unknown:
+	// a parked surface is then not restored when its owner has any deletion
+	// mark on the target (RFC IH §6.13.5, fail closed).
+	CapturedAt time.Time
+
 	// DocumentExists reports whether a document a restored Path name points
 	// at is on this host. It takes the dirent's own coordinates (tenant,
 	// scope, scope_id — the dirent plane's, which SQL Memory keys
