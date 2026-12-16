@@ -17,6 +17,12 @@
   const root = document.getElementById("fluid-root");
   const overlay = document.getElementById("fluid-thinking");
   const toastEl = document.getElementById("fluid-toast");
+  // A parked surface's band (RFC IH §6.13.3): no agent serves the page,
+  // and what the person does is kept for a later run. The shell draws it
+  // from the snapshot's away, never from the tree, so content cannot hide
+  // it or claim a live agent.
+  const awayEl = document.getElementById("fluid-away");
+  let away = false;
   const els = new Map(); // node id -> element
   // A snapshot (RFC IE §4.2, §4.3): the core's snapshot bundle carries the
   // surface as data in the page, which draws it once, still, and reports
@@ -66,6 +72,9 @@
     const changed = snap.rev !== rev;
     const first = rev === 0;
     rev = snap.rev;
+    away = !!snap.away && !snap.closed;
+    if (awayEl) awayEl.hidden = !away;
+    if (away) setWaiting(false);
     for (const [k, v] of Object.entries(snap.local || {})) if (!(k in local)) local[k] = v;
     if (changed) setWaiting(false);
     if (snap.closed || !snap.tree) {
@@ -1751,6 +1760,12 @@
     for (const name of Object.keys(feeds)) {
       const s = feeds[name];
       if (!s || typeof s !== "object" || !Array.isArray(s.into)) continue;
+      // A feed stopped at its surface's park (RFC IH D30): stale whatever
+      // the value's age, until a run adopts the surface.
+      if (typeof s.stale_since === "string") {
+        for (const p of s.into) if (typeof p === "string" && p[0] === "/") out.push(p);
+        continue;
+      }
       const after = Number(s.stale_after_s);
       if (!Number.isFinite(after) || after <= 0) continue;
       const last = typeof s.last_ok === "string" ? Date.parse(s.last_ok) : NaN;
@@ -3188,7 +3203,8 @@
     const sentRev = rev;
     // A prepared reaction is the next screen already: no waiting line.
     const ahead = Array.isArray(h.then) && react(h.then);
-    if (h.wake && !ahead) setWaiting(true);
+    // A parked surface has no agent to wait for: its event is kept.
+    if (h.wake && !ahead && !away) setWaiting(true);
     const body = { node: node.id, name: h.event };
     if (value !== null && value !== undefined) body.value = value;
     if (tz) body.tz = tz;
@@ -3210,12 +3226,14 @@
       if (!answer || answer.reaction !== "applied") {
         back();
         // The event still woke the agent: show that it is working.
-        if (h.wake && res.status === 202 && rev === sentRev) setWaiting(true);
+        if (h.wake && res.status === 202 && rev === sentRev && !away) setWaiting(true);
       }
     }
     if (res.status === 429) {
       setWaiting(false);
-      toast("The agent is busy. Try again in a moment.");
+      let full = false;
+      try { full = (await res.clone().json()).error === "queue_full"; } catch (_) { /* not JSON */ }
+      toast(full ? "The agent is away and its queue of your actions is full." : "The agent is busy. Try again in a moment.");
     } else if (res.status >= 400 && res.status !== 409) {
       setWaiting(false);
       toast("That did not reach the agent.");

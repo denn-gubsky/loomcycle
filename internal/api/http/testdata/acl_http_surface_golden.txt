@@ -47,7 +47,7 @@ DELETE /v1/sessions/tree	runs:delete	false	delete run:*
 DELETE /v1/sessions/x	runs:delete	false	delete run:*
 DELETE /v1/workspaces/exposure-leases/x	runs:read	false	read run:*
 DELETE /v1/workspaces/exposure-members/x	runs:read	false	read run:*
-DELETE /v1/workspaces/exposures/x	runs:read	false	read run:*
+DELETE /v1/workspaces/exposures/x	runs:create	false	steer run:*
 DELETE /v1/workspaces/exposures/x/x	runs:read	false	read run:*
 DELETE /v1/workspaces/exposures/x/x/x	runs:read	false	read run:*
 DELETE /v1/workspaces/exposures/x/x/x/y	runs:read	false	read run:*
@@ -457,7 +457,7 @@ PATCH /v1/_users/x	substrate:tenant	false	manage principal:user:x
 PATCH /v1/runs/r	runs:create	true	run agent:*
 PATCH /v1/runs/tree	runs:create	true	run agent:*
 PATCH /v1/runs/x	runs:create	true	run agent:*
-PATCH /v1/workspaces/exposures/x	runs:read	false	read run:*
+PATCH /v1/workspaces/exposures/x	runs:create	false	steer run:*
 PATCH /v1/workspaces/exposures/x/x	runs:read	false	read run:*
 PATCH /v1/workspaces/exposures/x/x/x	runs:read	false	read run:*
 PATCH /v1/workspaces/exposures/x/x/x/y	runs:read	false	read run:*

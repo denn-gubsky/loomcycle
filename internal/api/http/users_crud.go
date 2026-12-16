@@ -572,6 +572,13 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, "user_delete_failed", err.Error())
 		return
 	}
+	// Its persistent surfaces close before the row goes (RFC IH §6.13.5,
+	// owner_gone): a page must not stay reachable on an account that is no
+	// more. A close that fails stops the delete, for the operator to retry.
+	if err := s.closeUserSurfaces(r.Context(), tenant, subject); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "user_delete_failed", "the user's persistent surfaces could not be closed: "+err.Error())
+		return
+	}
 	removed, err := s.store.UserDelete(r.Context(), tenant, subject)
 	if errors.Is(err, store.ErrUserErased) {
 		writeUserErased(w)

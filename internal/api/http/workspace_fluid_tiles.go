@@ -112,6 +112,12 @@ func (s *Server) fluidTile(x *exposureHandler, w http.ResponseWriter, r *http.Re
 	}
 	key := tileCacheKey(row, z, tx, ty)
 	b, ct, hit := t.cache.get(key)
+	if !hit && e.Parked() {
+		// A parked surface fetches nothing through its workspace's routes
+		// (RFC IH §6.13.7): a tile the cache does not hold is missing.
+		http.Error(w, "no such tile", http.StatusNotFound)
+		return
+	}
 	if !hit {
 		wait, cancel := context.WithTimeout(r.Context(), fluidTileWait)
 		select {

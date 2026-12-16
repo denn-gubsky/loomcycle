@@ -115,11 +115,17 @@ func (s *Server) fluidSurface(x *exposureHandler, w http.ResponseWriter, r *http
 		w.Header().Set("Allow", "GET, HEAD")
 		fluidAnswer(w, http.StatusMethodNotAllowed, map[string]any{"error": "method_not_allowed"})
 	case rest == fluidTreePath:
-		fluidTreeAnswer(w, *e.FluidTree, false)
+		fluidTreeAnswer(w, *e.FluidTree, false, e.Parked())
 	case rest == fluidStreamPath:
 		fluidStream(x, w, r, e, p, frame)
+	case strings.HasPrefix(rest, fluidFilesPath) && e.Parked():
+		// A parked surface's files are the copies its park made (RFC IH
+		// D24): its workspace is never read.
+		fluidParkedPicture(x, w, r, e, strings.TrimPrefix(rest, fluidFilesPath))
 	case strings.HasPrefix(rest, fluidFilesPath):
 		fluidPicture(x, w, r, e, row, strings.TrimPrefix(rest, fluidFilesPath))
+	case strings.HasPrefix(rest, fluidComponentPath) && e.Parked():
+		fluidParkedComponent(x, w, r, e, strings.TrimPrefix(rest, fluidComponentPath))
 	case strings.HasPrefix(rest, fluidComponentPath):
 		fluidComponentScript(x, w, r, e, row, strings.TrimPrefix(rest, fluidComponentPath))
 	case rest == fluidMapPath:
@@ -220,23 +226,27 @@ type fluidSnapshot struct {
 	Rev    int         `json:"rev"`
 	Tree   *fluid.Node `json:"tree"`
 	Closed bool        `json:"closed"`
+	// Away says the surface is parked (RFC IH §6.13.3): no agent is
+	// serving it, and what the person does is kept for a later run. The
+	// page's shell, not the tree, draws it, so no content can hide it.
+	Away bool `json:"away,omitempty"`
 	// Transition is the hint of the command that made Rev, for the page
 	// to animate it by; absent, the page morphs.
 	Transition json.RawMessage `json:"transition,omitempty"`
 }
 
-func snapshotOf(stored string, closed bool) (fluidSnapshot, error) {
+func snapshotOf(stored string, closed, away bool) (fluidSnapshot, error) {
 	t, err := fluid.ParseTree([]byte(stored))
 	if err != nil {
 		return fluidSnapshot{}, err
 	}
 	// Normalised again on the way out: a tree stored before the core
 	// normalised hints may hold one the page does not read.
-	return fluidSnapshot{Fluid: fluid.Version, Rev: t.Rev, Tree: t.Root, Closed: closed, Transition: fluid.NormalizeTransition(t.Transition)}, nil
+	return fluidSnapshot{Fluid: fluid.Version, Rev: t.Rev, Tree: t.Root, Closed: closed, Away: away && !closed, Transition: fluid.NormalizeTransition(t.Transition)}, nil
 }
 
-func fluidTreeAnswer(w http.ResponseWriter, stored string, closed bool) {
-	snap, err := snapshotOf(stored, closed)
+func fluidTreeAnswer(w http.ResponseWriter, stored string, closed, away bool) {
+	snap, err := snapshotOf(stored, closed, away)
 	if err != nil {
 		fluidAnswer(w, http.StatusServiceUnavailable, map[string]any{"error": "unavailable"})
 		return
@@ -322,8 +332,9 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 		_, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, b)
 		return err == nil
 	}
+	away := e.Parked()
 	snapshot := func(stored string, closed bool) bool {
-		snap, err := snapshotOf(stored, closed)
+		snap, err := snapshotOf(stored, closed, away)
 		if err != nil {
 			return false
 		}
@@ -419,8 +430,12 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 		}
 		treeMoved, dataMoved := *cur.FluidTree != last, storedText(cur.FluidData) != lastData
 		designMoved := storedText(cur.FluidDesign) != lastDesign
-		if treeMoved || dataMoved || designMoved {
-			if treeMoved {
+		// A park or an adoption redraws the shell's away band (RFC IH
+		// §6.13.3), whether or not the tree moved.
+		awayMoved := cur.Parked() != away
+		away = cur.Parked()
+		if treeMoved || dataMoved || designMoved || awayMoved {
+			if treeMoved || awayMoved {
 				last = *cur.FluidTree
 				if !snapshot(last, false) {
 					return
@@ -527,6 +542,16 @@ func (s *Server) fluidPost(x *exposureHandler, w http.ResponseWriter, r *http.Re
 		fluidAnswer(w, http.StatusServiceUnavailable, map[string]any{"error": "unavailable"})
 		return
 	}
+	if e.Parked() {
+		// A parked surface's workspace declares nothing: its posts are
+		// published on its own kept channels, queued for the run that
+		// adopts it (RFC IH §6.13.4).
+		var ok bool
+		if row, ok = parkedRow(x, row); !ok {
+			fluidAnswer(w, http.StatusServiceUnavailable, map[string]any{"error": "unavailable"})
+			return
+		}
+	}
 	if rest == fluidErrorPath {
 		s.fluidErrorPost(w, r, e, row, tree, raw, person)
 		return
@@ -562,6 +587,13 @@ func (s *Server) fluidPost(x *exposureHandler, w http.ResponseWriter, r *http.Re
 		return
 	}
 	ctx := r.Context()
+	if e.Parked() && channel == fluid.ChannelEvents && parkedQueueFull(ctx, x, e) {
+		// D27: the queue is at its bound; the page says the agent is away
+		// and its queue full. Nothing is applied or published.
+		fluidAnswer(w, http.StatusTooManyRequests, map[string]any{"error": "queue_full",
+			"detail": "the agent is away and its queue of your actions is full; try again once it is back"})
+		return
+	}
 	if rest == fluidComponentEventPath {
 		// A component's event: published as the component's, never the
 		// person's, and it prepares no reaction (RFC HM Amendment 3).
