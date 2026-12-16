@@ -542,6 +542,9 @@ export const registry: Catalog = {
   "agentdef.workspace.surface_share.label": "Общий доступ к поверхностям",
   "agentdef.workspace.surface_share.hint":
     "Позволяет добавлять пользователей и группы своего тенанта к открытой им поверхности как зрителей или участников и удалять их; каждый открывает страницу со своим собственным входом. Требует также surface и включенного workspace.surface.sharing.",
+  "agentdef.workspace.surface_persist.label": "Сохранение поверхностей",
+  "agentdef.workspace.surface_persist.hint":
+    "Позволяет сохранять поверхность на долговременном рабочем пространстве после окончания запуска, показывая её такой, какой её нарисовали в последний раз, и принимать поверхность, оставленную запуском того же агента и пользователя. Требует также surface и durable, а ещё включенного workspace.surface.persist.",
   "agentdef.workspace.egress.label": "Маршруты исходящего трафика",
   "agentdef.workspace.egress.hint":
     "Маршруты исходящего трафика, через которые открытое им рабочее пространство может выходить в сеть, например pypi, pypi-files.",

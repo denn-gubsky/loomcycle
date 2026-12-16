@@ -19,6 +19,9 @@ runs in the workspace.
   bindings show (help topic Surface, "Live data").
 - `feeds` — the surface's first feeds, as for `op=feeds` (help topic
   Surface/feeds). A feed refused refuses the open: nothing starts.
+- `persist` — keep the surface past this run (help topic Surface/persist).
+  Only on a durable workspace, with the `workspace.surface_persist` grant.
+- `on_event` — with `persist`: `queue` (the default).
 
 ## Returns
 
