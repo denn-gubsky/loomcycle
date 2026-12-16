@@ -31,6 +31,10 @@ var Channels = []string{ChannelEvents, ChannelInput, ChannelState}
 const (
 	KindEvent = "event"
 	KindError = "error"
+	// KindPresence is the runtime's notice on input that a member of a
+	// shared surface came or went (RFC IH §6.8): never the page's, so
+	// CheckMessage refuses it from one.
+	KindPresence = "presence"
 )
 
 // MaxErrorMessage bounds the text of an error notice.

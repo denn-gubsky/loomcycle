@@ -1373,10 +1373,15 @@ type ChannelEventInfo struct {
 	Publisher     string `json:"publisher,omitempty"`
 	PublisherKind string `json:"publisher_kind,omitempty"`
 	// PublisherRole is a person's role on a shared FluidUI surface when the
-	// core published their message (RFC IH §6.6): owner or participant.
+	// core published their message (RFC IH §6.6): owner or participant, or
+	// agent for an agent member's act (§6.10).
 	// Absent on an owner-only surface's messages, as before, and anywhere
 	// else.
 	PublisherRole string `json:"publisher_role,omitempty"`
+	// ActingFor is the user an agent member of a shared FluidUI surface
+	// acted for (RFC IH §6.10), its PublisherKind "agent" and its
+	// PublisherRole "agent". Absent on every other message.
+	ActingFor string `json:"acting_for,omitempty"`
 	// Payload is the message's whole JSON when it is at most
 	// MaxDeliveryPayloadBytes (RFC HL Amendment 1, G41), on a listener's
 	// delivery only; PayloadPreview stays on every event. The content is

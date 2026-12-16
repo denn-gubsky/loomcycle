@@ -6309,9 +6309,14 @@ type ChannelEventInfo struct {
 	PublisherKind string `protobuf:"bytes,12,opt,name=publisher_kind,json=publisherKind,proto3" json:"publisher_kind,omitempty"`
 	Payload       string `protobuf:"bytes,13,opt,name=payload,proto3" json:"payload,omitempty"`
 	// publisher_role is a person's role on a shared FluidUI surface when the
-	// core published their message (RFC IH §6.6): owner or participant.
+	// core published their message (RFC IH §6.6): owner or participant, or
+	// agent for an agent member's act (§6.10).
 	// Empty on an owner-only surface's messages and anywhere else.
 	PublisherRole string `protobuf:"bytes,14,opt,name=publisher_role,json=publisherRole,proto3" json:"publisher_role,omitempty"`
+	// acting_for is the user an agent member of a shared FluidUI surface
+	// acted for (RFC IH §6.10): publisher_kind is then agent, never person.
+	// Empty on every other message.
+	ActingFor     string `protobuf:"bytes,15,opt,name=acting_for,json=actingFor,proto3" json:"acting_for,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6440,6 +6445,13 @@ func (x *ChannelEventInfo) GetPayload() string {
 func (x *ChannelEventInfo) GetPublisherRole() string {
 	if x != nil {
 		return x.PublisherRole
+	}
+	return ""
+}
+
+func (x *ChannelEventInfo) GetActingFor() string {
+	if x != nil {
+		return x.ActingFor
 	}
 	return ""
 }
@@ -22945,7 +22957,7 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\x15WorkspaceSurfaceState\x12\x1f\n" +
 	"\vexposure_id\x18\x01 \x01(\tR\n" +
 	"exposureId\x12\x1b\n" +
-	"\tpage_kept\x18\x02 \x01(\bR\bpageKept\"\xbf\x03\n" +
+	"\tpage_kept\x18\x02 \x01(\bR\bpageKept\"\xde\x03\n" +
 	"\x10ChannelEventInfo\x12\x18\n" +
 	"\achannel\x18\x01 \x01(\tR\achannel\x12\x1d\n" +
 	"\n" +
@@ -22962,7 +22974,9 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\tpublisher\x18\v \x01(\tR\tpublisher\x12%\n" +
 	"\x0epublisher_kind\x18\f \x01(\tR\rpublisherKind\x12\x18\n" +
 	"\apayload\x18\r \x01(\tR\apayload\x12%\n" +
-	"\x0epublisher_role\x18\x0e \x01(\tR\rpublisherRole\"\x91\x02\n" +
+	"\x0epublisher_role\x18\x0e \x01(\tR\rpublisherRole\x12\x1d\n" +
+	"\n" +
+	"acting_for\x18\x0f \x01(\tR\tactingFor\"\x91\x02\n" +
 	"\x10InterruptionInfo\x12!\n" +
 	"\finterrupt_id\x18\x01 \x01(\tR\vinterruptId\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x1a\n" +
