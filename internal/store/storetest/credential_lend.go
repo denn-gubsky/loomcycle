@@ -90,6 +90,46 @@ func testCreateRunCredentialLendRoundTrips(t *testing.T, s store.Store) {
 	}
 }
 
+// CredentialDefSetLendTo changes lend_to on a row only while it is placed by
+// whoever the caller names, and changes nothing else.
+func testCredentialDefSetLendToTouchesOnlyLendTo(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	row := mkCredentialDef("t", "agent", "x/orchestrator", "forge", "sealed-1")
+	row.PlacedBy = "ops"
+	before, err := s.CredentialDefPut(ctx, row)
+	if err != nil {
+		t.Fatalf("put: %v", err)
+	}
+	if ok, err := s.CredentialDefSetLendTo(ctx, "t", "agent", "x/orchestrator", "forge", []string{"x/reviewer"}, ""); err != nil || ok {
+		t.Fatalf("set by the owner of a placed row: ok=%v err=%v, want refused", ok, err)
+	}
+	if ok, err := s.CredentialDefSetLendTo(ctx, "t", "agent", "x/orchestrator", "forge", []string{"x/reviewer"}, "someone-else"); err != nil || ok {
+		t.Fatalf("set by another placer: ok=%v err=%v, want refused", ok, err)
+	}
+	if ok, err := s.CredentialDefSetLendTo(ctx, "t", "agent", "x/orchestrator", "missing", []string{"x/reviewer"}, "ops"); err != nil || ok {
+		t.Fatalf("set on a missing row: ok=%v err=%v, want false", ok, err)
+	}
+	if ok, err := s.CredentialDefSetLendTo(ctx, "t", "agent", "x/orchestrator", "forge", []string{"x/reviewer"}, "ops"); err != nil || !ok {
+		t.Fatalf("set by its placer: ok=%v err=%v", ok, err)
+	}
+	got, err := s.CredentialDefGet(ctx, "t", "agent", "x/orchestrator", "forge")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.LendTo, []string{"x/reviewer"}) {
+		t.Errorf("lend_to = %v, want [x/reviewer]", got.LendTo)
+	}
+	if string(got.Definition) != string(before.Definition) || got.PlacedBy != "ops" || got.Backend != before.Backend || (got.ExpiresAt == nil) != (before.ExpiresAt == nil) {
+		t.Errorf("SetLendTo changed more than lend_to: %+v, was %+v", got, before)
+	}
+	if ok, err := s.CredentialDefSetLendTo(ctx, "t", "agent", "x/orchestrator", "forge", nil, "ops"); err != nil || !ok {
+		t.Fatalf("clear: ok=%v err=%v", ok, err)
+	}
+	if got, _ = s.CredentialDefGet(ctx, "t", "agent", "x/orchestrator", "forge"); got.LendTo != nil {
+		t.Errorf("lend_to after clearing = %v, want none", got.LendTo)
+	}
+}
+
 // credentialLendTests are the RFC IK cases, appended to Run's table.
 func credentialLendTests() []struct {
 	name string
@@ -101,5 +141,6 @@ func credentialLendTests() []struct {
 	}{
 		{"CredentialDefLendToRoundTripsOnEveryRead", testCredentialDefLendToRoundTripsOnEveryRead},
 		{"CreateRunCredentialLendRoundTrips", testCreateRunCredentialLendRoundTrips},
+		{"CredentialDefSetLendToTouchesOnlyLendTo", testCredentialDefSetLendToTouchesOnlyLendTo},
 	}
 }

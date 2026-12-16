@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/credential/credentialdef"
 	"github.com/denn-gubsky/loomcycle/internal/netguard"
 )
@@ -64,6 +65,10 @@ type Engine struct {
 	// cleartext is the operator's private-host allowlist as it admits an
 	// http allowed_urls entry (RFC IG). The zero value admits none.
 	cleartext CleartextPolicy
+	// audit records each use of a lent credential (RFC IK); nil records
+	// nothing. Set once at boot (SetAudit).
+	auditMu sync.Mutex
+	audit   audit.Sink
 }
 
 // EngineOption configures an Engine at construction.
@@ -218,6 +223,15 @@ type Meta struct {
 // expiresAt (nil for none) must be in the future and before 2262, which every
 // store can hold. A new write replaces it, so a rotation without one clears it.
 func (e *Engine) PutInline(ctx context.Context, id Identity, plaintext string, expiresAt *time.Time, allowedURLs *[]string, username *string) (Meta, error) {
+	return e.PutInlineLendTo(ctx, id, plaintext, expiresAt, allowedURLs, username, nil)
+}
+
+// PutInlineLendTo is PutInline with the credential's lend_to (RFC IK),
+// already checked (NormalizeLendTo). nil keeps the lend_to the credential
+// has when the same writer wrote it (the owner, or the same placer), so a
+// rotation keeps it; a write that takes over a placed credential drops the
+// placer's lend. A pointer to an empty list lends to no one.
+func (e *Engine) PutInlineLendTo(ctx context.Context, id Identity, plaintext string, expiresAt *time.Time, allowedURLs *[]string, username *string, lendTo *[]string) (Meta, error) {
 	if !e.sealer.Enabled() {
 		return Meta{}, ErrNoKey
 	}
@@ -233,7 +247,7 @@ func (e *Engine) PutInline(ctx context.Context, id Identity, plaintext string, e
 	if row, err := e.store.CredentialDefGet(ctx, id.TenantID, id.Scope, id.ScopeID, id.Name); err == nil {
 		replaced = row.PlacedBy
 	}
-	m, err := e.putInlineLocked(ctx, id, plaintext, expiresAt, allowedURLs, username, "")
+	m, err := e.putInlineLocked(ctx, id, plaintext, expiresAt, allowedURLs, username, "", lendTo)
 	if err != nil {
 		return Meta{}, err
 	}
@@ -258,6 +272,12 @@ var ErrPlacementNeedsURLs = errors.New("credential: a placed credential needs al
 // another placer placed, is refused with ErrPlacementConflict, checked under
 // the same lock as the write. allowedURLs is required (ErrPlacementNeedsURLs).
 func (e *Engine) PlaceInline(ctx context.Context, id Identity, plaintext string, expiresAt *time.Time, allowedURLs *[]string, username *string, placedBy string) (Meta, error) {
+	return e.PlaceInlineLendTo(ctx, id, plaintext, expiresAt, allowedURLs, username, placedBy, nil)
+}
+
+// PlaceInlineLendTo is PlaceInline with the credential's lend_to (RFC IK),
+// as PutInlineLendTo takes it.
+func (e *Engine) PlaceInlineLendTo(ctx context.Context, id Identity, plaintext string, expiresAt *time.Time, allowedURLs *[]string, username *string, placedBy string, lendTo *[]string) (Meta, error) {
 	if placedBy == "" {
 		return Meta{}, errors.New("credential: a placement needs the placer's name")
 	}
@@ -279,7 +299,7 @@ func (e *Engine) PlaceInline(ctx context.Context, id Identity, plaintext string,
 	case err != nil && !isNotFound(err):
 		return Meta{}, err
 	}
-	return e.putInlineLocked(ctx, id, plaintext, expiresAt, allowedURLs, username, placedBy)
+	return e.putInlineLocked(ctx, id, plaintext, expiresAt, allowedURLs, username, placedBy, lendTo)
 }
 
 // DeletePlaced deletes a credential a placer placed (RFC ID part B) and
@@ -304,7 +324,7 @@ func (e *Engine) DeletePlaced(ctx context.Context, id Identity) (found bool, pla
 
 // putInlineLocked is the shared body of PutInline and PlaceInline; the caller
 // holds cryptoMu.
-func (e *Engine) putInlineLocked(ctx context.Context, id Identity, plaintext string, expiresAt *time.Time, allowedURLs *[]string, username *string, placedBy string) (Meta, error) {
+func (e *Engine) putInlineLocked(ctx context.Context, id Identity, plaintext string, expiresAt *time.Time, allowedURLs *[]string, username *string, placedBy string, lendTo *[]string) (Meta, error) {
 	// The upsert would replace a crypto key's every version with one secret,
 	// destroying material that may still protect data; or an OAuth
 	// credential's grant with a value nothing refreshes.
@@ -315,6 +335,17 @@ func (e *Engine) putInlineLocked(ctx context.Context, id Identity, plaintext str
 		case kindOAuth:
 			return Meta{}, fmt.Errorf("%w (%q in %s scope is an OAuth credential; delete it first)", ErrKeyExists, id.Name, id.Scope)
 		}
+	}
+	if lendTo != nil && len(*lendTo) > 0 && id.Scope != "agent" {
+		return Meta{}, ErrLendToScope
+	}
+	var lend []string
+	if lendTo != nil {
+		lend = *lendTo
+	} else if prev, err := e.store.CredentialDefGet(ctx, id.TenantID, id.Scope, id.ScopeID, id.Name); err == nil && prev.PlacedBy == placedBy {
+		lend = prev.LendTo
+	} else if err != nil && !isNotFound(err) {
+		return Meta{}, err
 	}
 	if allowedURLs == nil {
 		kept, err := e.existingRestriction(ctx, id)
@@ -339,7 +370,7 @@ func (e *Engine) putInlineLocked(ctx context.Context, id Identity, plaintext str
 	}
 	row, err := e.store.CredentialDefPut(ctx, credentialdef.Row{
 		TenantID: id.TenantID, Scope: id.Scope, ScopeID: id.ScopeID, Name: id.Name,
-		Backend: BackendInline, Definition: def, ExpiresAt: expiresAt, PlacedBy: placedBy,
+		Backend: BackendInline, Definition: def, ExpiresAt: expiresAt, PlacedBy: placedBy, LendTo: lend,
 	})
 	if err != nil {
 		return Meta{}, err
@@ -518,6 +549,18 @@ func (e *Engine) HeldByAnyAgent(ctx context.Context, tenantID, name string) bool
 
 func (e *Engine) resolve(ctx context.Context, tenantID, agentName, userID, name string, target *string) (Resolved, bool, error) {
 	row, found, err := e.find(ctx, tenantID, agentName, userID, name)
+	if found && lent(row, agentName) {
+		// A use of another agent's credential through a lend (RFC IK) is
+		// audited, used or refused, naming both agents.
+		res, ok, rerr := e.resolveRow(ctx, tenantID, row, found, err, name, target)
+		e.recordLendUse(ctx, tenantID, row, agentName, name, rerr)
+		return res, ok, rerr
+	}
+	return e.resolveRow(ctx, tenantID, row, found, err, name, target)
+}
+
+// resolveRow is resolve once the row a name resolves to has been found.
+func (e *Engine) resolveRow(ctx context.Context, tenantID string, row credentialdef.Row, found bool, err error, name string, target *string) (Resolved, bool, error) {
 	// A crypto key or an OAuth credential is never handed out as a secret,
 	// and the refusal does not fall through to a same-named credential
 	// further down.
@@ -584,28 +627,41 @@ func (e *Engine) findScopes(ctx context.Context, tenantID, agentName, userID, na
 	buckets := []struct{ scope, id string }{
 		{"agent", agentName},
 		{"user", userID},
-		{"tenant", ""},
 	}
 	for _, b := range buckets {
-		if b.scope != "tenant" && b.id == "" {
+		if b.id == "" {
 			continue // no identity for this scope on the run
 		}
-		if b.scope == "tenant" && !withTenant {
-			continue
+		row, found, err := e.findIn(ctx, tenantID, b.scope, b.id, name)
+		if err != nil || found {
+			return row, found, err
 		}
-		row, err := e.store.CredentialDefGet(ctx, tenantID, b.scope, b.id, name)
-		if err != nil {
-			if isNotFound(err) {
-				continue // not in this scope — try the next
-			}
-			return credentialdef.Row{}, false, err
-		}
-		if err := e.expiredErr(row, name); err != nil {
-			return row, true, err
-		}
-		return row, true, nil
 	}
-	return credentialdef.Row{}, false, nil
+	// A name the run's parent lent this agent at its start (RFC IK) comes
+	// from the parent's agent scope, or is refused: never the tenant's.
+	if lend := lendFor(ctx, agentName, userID, name); lend != nil {
+		return e.findLent(ctx, tenantID, lend, name)
+	}
+	if !withTenant {
+		return credentialdef.Row{}, false, nil
+	}
+	return e.findIn(ctx, tenantID, "tenant", "", name)
+}
+
+// findIn is one scope's step of findScopes: (row, false, nil) when the name
+// is not there, an expired row found and refused.
+func (e *Engine) findIn(ctx context.Context, tenantID, scope, scopeID, name string) (credentialdef.Row, bool, error) {
+	row, err := e.store.CredentialDefGet(ctx, tenantID, scope, scopeID, name)
+	if err != nil {
+		if isNotFound(err) {
+			return credentialdef.Row{}, false, nil // not in this scope — try the next
+		}
+		return credentialdef.Row{}, false, err
+	}
+	if err := e.expiredErr(row, name); err != nil {
+		return row, true, err
+	}
+	return row, true, nil
 }
 
 // expired reports whether row has reached its expires_at. A credential is
@@ -797,7 +853,7 @@ func HeldButUnusable(err error) bool {
 		errors.Is(err, ErrNotCryptoKey) || errors.Is(err, ErrUseKeyName) ||
 		errors.Is(err, ErrAmbiguousKey) || errors.Is(err, ErrOAuthCredential) ||
 		errors.Is(err, ErrNotOAuth) || errors.Is(err, ErrOAuthNotConnected) ||
-		errors.Is(err, ErrOAuthReauthRequired)
+		errors.Is(err, ErrOAuthReauthRequired) || errors.Is(err, ErrLendUnavailable)
 }
 
 // HasKeyFor is HasKey for a credential about to be sent to targetURL: it
