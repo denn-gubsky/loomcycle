@@ -188,18 +188,20 @@ func TestFluidIntake_MemberErrorKeptApartFromOwners(t *testing.T) {
 	if w := f.postAs(bob, sharedBase+fluidErrorPath, "application/json", report); w.Code != http.StatusAccepted {
 		t.Fatalf("bob's error: %d %s", w.Code, w.Body)
 	}
-	if w := f.postAs(bob, sharedBase+fluidErrorPath, "application/json", report); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"already"`) {
-		t.Fatalf("bob's second report of rev 3: %d %s; want already", w.Code, w.Body)
-	}
-	// An older revision is no new report: it cannot be cycled.
-	if w := f.postAs(bob, sharedBase+fluidErrorPath, "application/json", `{"rev":2,"message":"boom"}`); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"already"`) {
-		t.Fatalf("bob's report of an older revision: %d %s; want already", w.Code, w.Body)
+	// A repeat is answered as the first (the answer never says whether it
+	// was one) and not published again.
+	if w := f.postAs(bob, sharedBase+fluidErrorPath, "application/json", report); w.Code != http.StatusAccepted {
+		t.Fatalf("bob's second report of rev 3: %d %s; want 202 as the first", w.Code, w.Body)
 	}
 	if w := f.postAs(alice, sharedBase+fluidErrorPath, "application/json", report); w.Code != http.StatusAccepted {
 		t.Fatalf("the owner's report of the same revision: %d %s; want it published", w.Code, w.Body)
 	}
+	// An older revision is no new report: it cannot be cycled.
+	if w := f.postAs(alice, sharedBase+fluidErrorPath, "application/json", `{"rev":2,"message":"boom"}`); w.Code != http.StatusAccepted {
+		t.Fatalf("the owner's report of an older revision: %d %s; want 202", w.Code, w.Body)
+	}
 	if n := len(f.messages(t, "input")); n != 2 {
-		t.Fatalf("input holds %d notices; want bob's and the owner's", n)
+		t.Fatalf("input holds %d notices; want bob's and the owner's, once each", n)
 	}
 }
 
