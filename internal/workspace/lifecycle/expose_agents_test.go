@@ -80,7 +80,7 @@ func TestAdmitAgent_OwnerRunsJoinOnlyWhenAdded(t *testing.T) {
 	if _, err := admit(f, joiner(o), e.ID); !errors.Is(err, ErrExposureNotFound) {
 		t.Fatalf("the owning run joined its own surface: %v", err)
 	}
-	helper := f.runAs(t, "alice", "a_helper")
+	helper := f.childOf(t, o, "alice", "a_helper")
 	if _, err := admit(f, joiner(helper), e.ID); !errors.Is(err, ErrExposureNotFound) {
 		t.Fatalf("another run of the owner joined with no entry: %v", err)
 	}
@@ -117,13 +117,13 @@ func TestAdmitAgent_OtherTenantRunSameNotFound(t *testing.T) {
 // another tenant's run and an ended run are never added.
 func TestSurfaceShare_RunEntryKeptByRunID(t *testing.T) {
 	f, o, e, _, _ := sharedFixture(t)
-	helper := f.runAs(t, "bob", "a_shared_handle")
+	helper := f.childOf(t, o, "bob", "a_shared_handle")
 	out := share(t, f, o, e.ID, MemberEntry{Kind: "run", ID: "a_shared_handle", Role: "participant"})
 	if out[0].RunID != helper.RunID {
 		t.Fatalf("outcome %+v; want it kept by run id %s", out[0], helper.RunID)
 	}
 	f.finish(t, helper.RunID, store.RunCompleted)
-	later := f.runAs(t, "bob", "a_shared_handle")
+	later := f.childOf(t, o, "bob", "a_shared_handle")
 	if _, err := admit(f, AgentCaller{TenantID: "acme", UserID: "bob", RunID: later.RunID, Join: true}, e.ID); !errors.Is(err, ErrExposureNotFound) {
 		t.Fatalf("a later run with the same handle was admitted: %v", err)
 	}
@@ -136,7 +136,7 @@ func TestSurfaceShare_RunEntryKeptByRunID(t *testing.T) {
 		t.Fatalf("the owner over HTTP added a run: %v", err)
 	}
 	if _, err := f.m.ShareSurface(context.Background(), "acme", e.ID, MemberGrantor{Kind: "run", ID: o.RunID},
-		[]MemberEntry{{Kind: "run", ID: o.AgentID, Role: "viewer"}}, false, false); !errors.Is(err, ErrShareArgument) {
+		[]MemberEntry{{Kind: "run", ID: o.RunID, Role: "viewer"}}, false, false); !errors.Is(err, ErrShareArgument) {
 		t.Fatalf("the owning run added itself: %v", err)
 	}
 }
@@ -145,7 +145,7 @@ func TestSurfaceShare_RunEntryKeptByRunID(t *testing.T) {
 // may still read and act (queued) while the surface is parked.
 func TestSurfacePark_RunMembersEndJoinAgentsStay(t *testing.T) {
 	f, o, e, _, a := sharedFixture(t)
-	helper := f.runAs(t, "bob", "a_helper")
+	helper := f.childOf(t, o, "bob", "a_helper")
 	share(t, f, o, e.ID, MemberEntry{Kind: "run", ID: "a_helper", Role: "participant"}, MemberEntry{Kind: "user", ID: "carol", Role: "participant"})
 	f.m.dropRunMembers(context.Background(), e)
 	rows, err := f.st.WorkspaceExposureMemberList(context.Background(), "acme", e.ID)
@@ -170,7 +170,7 @@ func TestSurfacePark_RunMembersEndJoinAgentsStay(t *testing.T) {
 // (a park whose removal failed).
 func TestAdmitAgent_ParkedSurfaceAdmitsNoRunMember(t *testing.T) {
 	f, o, e, _, _ := sharedFixture(t)
-	helper := f.runAs(t, "bob", "a_helper")
+	helper := f.childOf(t, o, "bob", "a_helper")
 	share(t, f, o, e.ID, MemberEntry{Kind: "run", ID: "a_helper", Role: "participant"})
 	e.OwnerState = store.WorkspaceExposureOwnerParked
 	role, err := f.m.runMemberRole(context.Background(), e, AgentCaller{TenantID: "acme", UserID: "bob", RunID: helper.RunID, Join: true})

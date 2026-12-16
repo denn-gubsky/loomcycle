@@ -89,6 +89,21 @@ func agentSurfaceFixture(t *testing.T) (*fluidFixture, context.Context, string, 
 	return f, owner, out["exposure_id"].(string), actor
 }
 
+// childRunCtx is a sub-run of parent's run, of user, carrying agent id
+// a_<user>, with pol: a helper its owning agent spawned.
+func (f *fluidFixture) childRunCtx(t *testing.T, parent context.Context, user string, pol tools.WorkspacePolicyValue) context.Context {
+	t.Helper()
+	pid := tools.RunIdentity(parent)
+	r, err := f.st.CreateRun(context.Background(), f.sess, store.RunIdentity{AgentID: "a_" + user, UserID: user, TenantID: "acme",
+		ParentAgentID: pid.AgentID, ParentRunID: tools.RunID(parent)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{UserID: user, AgentID: "a_" + user, TenantID: "acme", RootRunID: pid.RootRunID})
+	ctx = tools.WithRunID(ctx, r.ID)
+	return tools.WithRunPolicy(ctx, tools.RunPolicy{Workspace: pol})
+}
+
 // otherTenantRun is a run of tenant other with pol.
 func (f *fluidFixture) otherTenantRun(t *testing.T, user string, pol tools.WorkspacePolicyValue) context.Context {
 	t.Helper()
@@ -236,7 +251,7 @@ func TestSurfaceAgentAwait_VisibleChangeOnlyAndRevokeEnds(t *testing.T) {
 // is kept by run id, and the run joins without its user being a member.
 func TestSurfaceShare_RunMemberJoinsByItsAgentID(t *testing.T) {
 	f, owner, id, actor := agentSurfaceFixture(t)
-	helper := f.runCtx(t, "dave", "", wsJoin)
+	helper := f.childRunCtx(t, owner, "dave", wsJoin)
 	out := f.surfaceOK(t, owner, `{"op":"share","workspace":"board","members":[{"kind":"run","id":"a_dave","role":"participant"}]}`)
 	ms, _ := out["members"].([]any)
 	if len(ms) != 1 || ms[0].(map[string]any)["status"] != "added" || ms[0].(map[string]any)["run_id"] != tools.RunID(helper) {

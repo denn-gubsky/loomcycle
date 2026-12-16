@@ -360,7 +360,7 @@ func (m *Manager) UnshareSurface(ctx context.Context, tenantID, id string, by Me
 	if err != nil {
 		return nil, err
 	}
-	if keys, err = m.runMemberKeys(ctx, tenantID, keys); err != nil {
+	if keys, err = m.runMemberKeys(ctx, e, keys); err != nil {
 		return nil, err
 	}
 	gone, err := m.store.WorkspaceExposureMemberDelete(ctx, tenantID, id, keys)

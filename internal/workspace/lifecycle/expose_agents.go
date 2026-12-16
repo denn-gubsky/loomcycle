@@ -158,7 +158,11 @@ func (m *Manager) runMemberRole(ctx context.Context, e store.WorkspaceExposure, 
 	now := m.now()
 	role := ""
 	for _, r := range all {
-		if r.Active(now) && r.TenantID == e.TenantID && r.Kind == store.WorkspaceMemberRun && r.MemberID == c.RunID {
+		// Only the grant of the run that holds the surface now: an entry an
+		// earlier owning run wrote (a park whose removal failed, then an
+		// adoption) admits no one, whether or not it was removed.
+		if r.Active(now) && r.TenantID == e.TenantID && r.Kind == store.WorkspaceMemberRun && r.MemberID == c.RunID &&
+			r.GrantedByKind == "run" && e.RunID != "" && r.GrantedBy == e.RunID {
 			role = higherRole(role, r.Role)
 		}
 	}
@@ -202,42 +206,62 @@ func checkRunEntries(e store.WorkspaceExposure, by MemberGrantor, entries []Memb
 	return nil
 }
 
-// tenantRun is the tenant's run that id names: its agent_id (the handle the
-// Agent tool and the run routes give), else its run id. ok is false for no
-// such run of the tenant, whichever tenant holds the id.
-func (m *Manager) tenantRun(ctx context.Context, tenantID, id string) (store.Run, bool, error) {
+// surfaceRun is the run an entry's id names for surface e: a child of e's
+// owning run carrying that agent_id (the handle the Agent tool gives), else
+// the run whose run id it is, in e's tenant. A handle is looked up only
+// among the owning run's own children, never across the tenant: another
+// user's run that carries the same caller-chosen handle is not found by it.
+// A handle two of those children hold live is refused as ambiguous. A run
+// id is server-made and names one run; the owner names it on purpose (a
+// helper of any user, RFC IH §6.10), and it is held to e's tenant. ok is
+// false for none.
+func (m *Manager) surfaceRun(ctx context.Context, e store.WorkspaceExposure, id string) (store.Run, bool, error) {
+	if e.RunID != "" {
+		kids, err := m.store.ListRunsByParentRunID(ctx, e.RunID)
+		if err != nil {
+			return store.Run{}, false, err
+		}
+		var found []store.Run
+		for _, k := range kids {
+			if k.AgentID == id && k.TenantID == e.TenantID && liveRun(k) {
+				found = append(found, k)
+			}
+		}
+		switch len(found) {
+		case 1:
+			return found[0], true, nil
+		case 0:
+		default:
+			return store.Run{}, false, fmt.Errorf("%w: %d live runs carry the handle %q: name the run by its run id", ErrShareArgument, len(found), id)
+		}
+	}
+	run, err := m.store.GetRun(ctx, id)
 	var nf *store.ErrNotFound
-	run, err := m.store.GetRunByAgentID(ctx, id)
-	if err == nil && run.TenantID == tenantID {
-		return run, true, nil
-	}
-	if err != nil && !errors.As(err, &nf) {
-		return store.Run{}, false, err
-	}
-	run, err = m.store.GetRun(ctx, id)
 	switch {
 	case errors.As(err, &nf):
 		return store.Run{}, false, nil
 	case err != nil:
 		return store.Run{}, false, err
 	}
-	return run, run.TenantID == tenantID, nil
+	return run, run.TenantID == e.TenantID, nil
 }
 
-// refuseRunEntry resolves an entry naming a run (by agent_id or run id) to
-// the run id its row keeps, and says why it is refused, "" for none: a live
-// run of the surface's tenant, with a user, that is not the surface's own,
-// whose user passes the ACL ceiling for the role. One answer,
-// member_not_found, for no such run, another tenant's and an ended one, so a
-// share is no oracle of runs. The entry is keyed by run id, never by the
-// agent_id a caller may choose: a later run reusing that handle gains
-// nothing.
+func liveRun(r store.Run) bool { return r.Status == store.RunRunning || r.Status == store.RunQueued }
+
+// refuseRunEntry resolves an entry naming a run (by agent_id or run id,
+// surfaceRun) to the run id its row keeps, and says why it is refused, ""
+// for none: a live run of the surface's tenant, with a user, that is not
+// the surface's own, whose user passes the ACL ceiling for the role. One
+// answer, member_not_found, for no such run, another tenant's and an ended
+// one, so a share is no oracle of runs. The entry is keyed by run id, never
+// by the agent_id a caller may choose: a later run reusing that handle
+// gains nothing.
 func (m *Manager) refuseRunEntry(ctx context.Context, e store.WorkspaceExposure, agent string, en MemberEntry) (string, string, error) {
-	run, ok, err := m.tenantRun(ctx, e.TenantID, en.ID)
+	run, ok, err := m.surfaceRun(ctx, e, en.ID)
 	if err != nil {
 		return "", "", err
 	}
-	if !ok || run.UserID == "" || (run.Status != store.RunRunning && run.Status != store.RunQueued) {
+	if !ok || run.UserID == "" || !liveRun(run) {
 		return "", MemberNotFound, nil
 	}
 	if run.ID == e.RunID {
@@ -257,15 +281,19 @@ func (m *Manager) refuseRunEntry(ctx context.Context, e store.WorkspaceExposure,
 }
 
 // runMemberKeys adds, for each {kind: run} key, the run id its id resolves
-// to in the tenant: an unshare names a run as a share does, by agent_id or
-// run id, and the row is keyed by run id.
-func (m *Manager) runMemberKeys(ctx context.Context, tenantID string, keys []store.WorkspaceExposureMemberKey) ([]store.WorkspaceExposureMemberKey, error) {
+// to (surfaceRun): an unshare names a run as a share does, and the row is
+// keyed by run id. A handle that resolves to none, or to several, removes
+// only an entry of that exact id.
+func (m *Manager) runMemberKeys(ctx context.Context, e store.WorkspaceExposure, keys []store.WorkspaceExposureMemberKey) ([]store.WorkspaceExposureMemberKey, error) {
 	out := slices.Clone(keys)
 	for _, k := range keys {
 		if k.Kind != store.WorkspaceMemberRun {
 			continue
 		}
-		run, ok, err := m.tenantRun(ctx, tenantID, k.MemberID)
+		run, ok, err := m.surfaceRun(ctx, e, k.MemberID)
+		if errors.Is(err, ErrShareArgument) {
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}

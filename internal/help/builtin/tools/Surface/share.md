@@ -19,7 +19,9 @@ It needs the `workspace.surface_share` grant and the operator's
   - `kind`: `user`, `group` or `run`;
   - `id`: the user's id or the group's name, in your user's tenant (look
     people up with the Identity tool); for a `run`, a live run of your
-    tenant by its `agent_id` (what the Agent tool returns) or run id: it
+    tenant by its run id, or, for a sub-agent your run spawned, its
+    `agent_id` (what the Agent tool returns; a handle two live children
+    share is refused, name the run id then): it
     joins as an **agent member** that reads, waits and acts through
     `Surface op=state`, `op=await` and `op=act` with `surface` (help topic
     Surface/act), never opens the page, and ends with either run (a coordinator
