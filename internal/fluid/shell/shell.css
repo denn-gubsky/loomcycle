@@ -178,6 +178,11 @@ body.fl-waiting .fl-thinking { display: flex; }
 .fl-toast { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); background: var(--fl-fg); color: var(--fl-bg); padding: 10px 18px; border-radius: 999px; }
 .fl-toast[hidden] { display: none; }
 .fl-closed { color: var(--fl-muted); text-align: center; padding: 48px 0; }
+/* RFC IH §6.13.3: a parked surface's band, the shell's own, above
+   everything the tree draws. */
+.fl-away { position: sticky; top: 0; z-index: 2147483647; background: var(--fl-card); color: var(--fl-fg);
+  border-bottom: 1px solid var(--fl-border); padding: 8px 16px; text-align: center; }
+.fl-away[hidden] { display: none; }
 
 /* Motion (shell.js transition). morph: a node that keeps its id is a
    group that moves and resizes; a node only the new tree has enters, one

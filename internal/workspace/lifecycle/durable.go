@@ -70,6 +70,11 @@ func (m *Manager) openDurable(ctx context.Context, o Owner, req OpenRequest) (st
 	case o.UserID == "":
 		return store.WorkspaceRow{}, ErrDurableNoUser
 	}
+	// A run that outlived its user takes no durable workspace of the
+	// subject, a user's made again under it included (RFC IH §6.13.5).
+	if err := m.ownerAlive(ctx, o); err != nil {
+		return store.WorkspaceRow{}, err
+	}
 	// A few rounds: each loses only to another call that moved the row.
 	for range 4 {
 		r, err := m.store.WorkspaceGetDurable(ctx, o.TenantID, o.UserID, req.Name)
@@ -288,13 +293,23 @@ func engineAccepted(required, engine string) bool {
 // moved is left to it), and then what runs in it on the worker ends. The
 // worker's park is best effort: a worker away, or one that fails it, is
 // parked again by the next pin.
+//
+// A persistent surface the run holds parks instead of closing (RFC IH
+// §6.13.2), before anything else, while the worker can still be read for
+// the pictures it copies; it and any surface parked before keep their own
+// channels through the park.
 func (m *Manager) unpin(ctx context.Context, r store.WorkspaceRow) error {
 	if r.OwnerKind != store.WorkspaceOwnerRun {
 		return nil
 	}
+	kept := m.parkSurfaces(ctx, r)
 	// Ruling Q4: a checkout does not survive the pin.
 	m.checkouts.forget(r.ID)
-	m.dropExposures(ctx, r)
+	persistReason := ""
+	if !m.persist.Enabled {
+		persistReason = SurfacePersistOff
+	}
+	m.dropExposures(ctx, r, kept, persistReason)
 	m.forgetEgress(r.ID)
 	ok, err := m.store.WorkspaceUnpin(ctx, r.TenantID, r.ID, r.OwnerRunID)
 	if err != nil {
@@ -318,8 +333,8 @@ func (m *Manager) unpin(ctx context.Context, r store.WorkspaceRow) error {
 	// its channels: they go now, and the next run declares again (RFC HL
 	// P2, ruling 2). Whatever r says of its declaration: another call of
 	// the run may have declared after r was read, and the park cleared that
-	// one too.
-	m.dropChannels(ctx, r.TenantID, r.ID)
+	// one too. A parked surface's own channels stay (RFC IH §6.13.2).
+	m.dropChannelsKeeping(ctx, r, kept)
 	if m.disp.Attached(r.WorkerID, r.TenantID, r.UserID) {
 		if err := m.park(ctx, r); err != nil {
 			m.log.Warn("cannot end what runs in a parked workspace; its next pin ends it", "workspace_id", r.ID, "err", err)
@@ -335,9 +350,10 @@ func (m *Manager) park(ctx context.Context, r store.WorkspaceRow) error {
 }
 
 // ReleaseDiscard removes a workspace, durable or not, as an ephemeral one is
-// released (RFC GW §5: release {discard: true}).
+// released (RFC GW §5: release {discard: true}). A persistent surface on it
+// closes with it (discarded, RFC IH §6.13.5).
 func (m *Manager) ReleaseDiscard(ctx context.Context, r store.WorkspaceRow) error {
-	return m.remove(ctx, r)
+	return m.removeWith(ctx, r, SurfaceDiscarded)
 }
 
 // DiscardParked removes the user's durable workspace of name that no live
@@ -350,6 +366,9 @@ func (m *Manager) ReleaseDiscard(ctx context.Context, r store.WorkspaceRow) erro
 func (m *Manager) DiscardParked(ctx context.Context, o Owner, name, engine string, egress []string, git *GitTakeover) error {
 	if o.IsPrincipal() || o.UserID == "" || !ValidName(name) {
 		return ErrNotFound
+	}
+	if err := m.ownerAlive(ctx, o); err != nil {
+		return err
 	}
 	r, err := m.store.WorkspaceGetDurable(ctx, o.TenantID, o.UserID, name)
 	var nf *store.ErrNotFound
@@ -376,7 +395,7 @@ func (m *Manager) DiscardParked(ctx context.Context, o Owner, name, engine strin
 	if err := grantCovers(engine, egress, r, git); err != nil {
 		return err
 	}
-	return m.remove(ctx, r)
+	return m.removeWith(ctx, r, SurfaceDiscarded)
 }
 
 // GetDurable returns the user's durable workspace of name, held or parked,
@@ -386,6 +405,9 @@ func (m *Manager) DiscardParked(ctx context.Context, o Owner, name, engine strin
 func (m *Manager) GetDurable(ctx context.Context, o Owner, name string) (store.WorkspaceRow, error) {
 	if o.IsPrincipal() || o.UserID == "" || !ValidName(name) {
 		return store.WorkspaceRow{}, ErrNotFound
+	}
+	if err := m.ownerAlive(ctx, o); err != nil {
+		return store.WorkspaceRow{}, err
 	}
 	r, err := m.store.WorkspaceGetDurable(ctx, o.TenantID, o.UserID, name)
 	var nf *store.ErrNotFound
@@ -426,6 +448,9 @@ type ParkedWorkspace struct {
 func (m *Manager) ListParked(ctx context.Context, o Owner) (out []ParkedWorkspace, truncated bool, err error) {
 	if !m.durable.Enabled || o.IsPrincipal() || o.UserID == "" {
 		return nil, false, nil
+	}
+	if err := m.ownerAlive(ctx, o); err != nil {
+		return nil, false, err
 	}
 	rows, err := m.store.WorkspaceListDurableByUser(ctx, o.TenantID, o.UserID)
 	if err != nil {
@@ -476,6 +501,9 @@ func (m *Manager) EraseDurable(ctx context.Context, tenantID, userID string) (in
 	if tenantID == "" && userID == "" {
 		return 0, nil
 	}
+	// The erasure writes a deletion mark: no admission here may serve a
+	// page on an owner check read before it (owner_cache.go).
+	m.forgetMarks()
 	rows, err := m.store.WorkspaceListDurableByUser(ctx, tenantID, userID)
 	if err != nil {
 		return 0, err
@@ -488,7 +516,7 @@ func (m *Manager) EraseDurable(ctx context.Context, tenantID, userID string) (in
 		if r.TenantID != tenantID || r.UserID != userID || r.Lifetime != store.WorkspaceLifetimeDurable {
 			continue
 		}
-		if err := m.remove(ctx, r); err != nil {
+		if err := m.removeWith(ctx, r, SurfaceErased); err != nil {
 			errs = append(errs, err)
 			continue
 		}

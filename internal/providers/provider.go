@@ -896,6 +896,12 @@ const (
 	// On the run's own stream when the run closed it; otherwise appended to
 	// the run's transcript, which a re-attached stream reads.
 	EventSurfaceClosed EventType = "surface_closed"
+	// EventSurfaceParked reports that a persistent surface the run held did
+	// not close at the run's end or release but parked (RFC IH §6.13.2): it
+	// stays served to its owner and members as last drawn, until a later
+	// run of the same agent and user adopts it. Surface carries its id.
+	// Delivered as EventSurfaceClosed is.
+	EventSurfaceParked EventType = "surface_parked"
 	// EventWorkspaceLost reports that a workspace the run owns was lost: its
 	// worker went away, and its commands and pages fail until it is ready
 	// again. WorkspaceState carries its name and the pages it showed, each

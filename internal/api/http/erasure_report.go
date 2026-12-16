@@ -74,6 +74,13 @@ func (s *Server) erasureService() *erasure.Service {
 	if s.workspaces != nil {
 		svc.EraseDurableWorkspaces = s.workspaces.EraseDurable
 	}
+	// The subject's pages close once the account's tombstone and deletion
+	// mark are written (RFC IH §6.13.5), whatever durable workspaces it has.
+	if s.exposures != nil {
+		if c, ok := s.exposures.x.(userSurfaceCloser); ok {
+			svc.CloseUserPages = c.CloseUserSurfaces
+		}
+	}
 	s.wireErasureSubjects(svc)
 	return svc
 }

@@ -40,6 +40,9 @@ const (
 	// exposureTouchEvery spaces the writes of an exposure's last use: a page
 	// of 30 assets is one write, not thirty.
 	exposureTouchEvery = 30 * time.Second
+	// exposeRecheckTimeout bounds the owner's re-check after a page's
+	// insert, and its close, which run past the request.
+	exposeRecheckTimeout = 30 * time.Second
 	// minPageIdleTimeout is the shortest idle timeout an agent may ask for:
 	// twice the touch spacing, so a page in use never reads as idle.
 	minPageIdleTimeout = 2 * exposureTouchEvery
@@ -47,6 +50,10 @@ const (
 	// client to ask why it went (RFC HI D6).
 	closedExposureKeep = 24 * time.Hour
 )
+
+// MinPageIdleTimeoutS is minPageIdleTimeout in seconds: the low end of the
+// idle_timeout_s range a page may carry, a restored one's included.
+const MinPageIdleTimeoutS = int(minPageIdleTimeout / time.Second)
 
 var (
 	// ErrExposeOff is an expose while workspace.expose is off.
@@ -131,9 +138,28 @@ func (m *Manager) Expose(ctx context.Context, o Owner, name string, port int, ti
 	if err != nil {
 		return store.WorkspaceExposure{}, err
 	}
+	// A run that outlived its user's deletion shows no page (RFC IH
+	// §6.13.5). A fault reading it refuses the page.
+	if err := m.ownerAlive(ctx, o); err != nil {
+		return store.WorkspaceExposure{}, err
+	}
 	e, err := m.store.WorkspaceExposureCreate(ctx, store.WorkspaceExposure{ID: id, TenantID: r.TenantID, UserID: r.UserID,
 		WorkspaceID: r.ID, Port: port, Title: title, Kind: kind, WorkspaceName: r.Name, RunID: r.OwnerRunID, IdleTimeoutS: idle},
 		m.expose.MaxPerWorkspace)
+	if err == nil {
+		// A delete that landed between the check and the insert: the page
+		// closes at once, as its owner is gone. The check and the close
+		// run past a request that hung up meanwhile, so a fault closes the
+		// page too rather than leave it live.
+		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), exposeRecheckTimeout)
+		defer cancel()
+		if oerr := m.ownerAlive(dctx, o); oerr != nil {
+			if _, cerr := m.closeExposure(dctx, e.TenantID, e, SurfaceOwnerGone, m.now()); cerr != nil {
+				m.log.Warn("cannot close a page whose owner was deleted as it opened", "exposure_id", e.ID, "err", cerr)
+			}
+			return store.WorkspaceExposure{}, oerr
+		}
+	}
 	var lim *store.ErrExposureLimit
 	var conflict *store.ErrConflict
 	switch {
@@ -158,7 +184,9 @@ func (m *Manager) Unexpose(ctx context.Context, o Owner, name string, port int) 
 	}
 	found := false
 	for _, e := range list {
-		if e.Port != port {
+		// A parked surface is no run's to close: its owner closes it, or a
+		// run of its agent adopts it first (RFC IH §6.13.5).
+		if e.Port != port || e.Parked() {
 			continue
 		}
 		ok, err := m.closeExposure(ctx, r.TenantID, e, SurfaceUnexposed, m.now())
@@ -244,8 +272,33 @@ func (m *Manager) liveExposure(ctx context.Context, tenantID, userID, id string)
 	// The queries ask for the tenant already; this keeps a store that ever
 	// got it wrong from widening who may open a page.
 	// A closed row is kept (RFC HI D6) and answers as a missing one.
-	if !e.Live() || e.TenantID != tenantID || r.TenantID != tenantID || r.UserID != e.UserID ||
-		r.OwnerKind != store.WorkspaceOwnerRun || r.State != store.WorkspaceReady {
+	if !e.Live() || e.TenantID != tenantID || r.TenantID != tenantID || r.UserID != e.UserID {
+		return none()
+	}
+	if e.Parked() {
+		// A parked persistent surface (RFC IH §6.13.3) is served from the
+		// core with no run and no session: its durable workspace may be
+		// parked, held by another run of its user, or lost.
+		ok, err := m.servesParked(ctx, e, r)
+		if err != nil {
+			return store.WorkspaceExposure{}, store.WorkspaceRow{}, err
+		}
+		if !ok {
+			return none()
+		}
+	} else if r.OwnerKind != store.WorkspaceOwnerRun || r.State != store.WorkspaceReady {
+		return none()
+	}
+	// Every live page, parked or not, closes once its owner is gone (RFC
+	// IH §6.13.5): deleted after the page was made, or disabled. The row is
+	// read every time; the deletion mark lookup at most every markRecheck
+	// (owner_cache.go).
+	if gone, err := m.ownerGoneCached(ctx, e); err != nil {
+		return store.WorkspaceExposure{}, store.WorkspaceRow{}, err
+	} else if gone {
+		if _, err := m.closeSurfaceNow(ctx, e, SurfaceOwnerGone); err != nil {
+			m.log.Warn("cannot close a page whose owner is gone", "exposure_id", e.ID, "err", err)
+		}
 		return none()
 	}
 	if e.UserID != userID {
@@ -263,16 +316,38 @@ func (m *Manager) liveExposure(ctx context.Context, tenantID, userID, id string)
 	}
 	now := m.now().UTC()
 	if now.After(m.ExposureDeadline(e)) {
-		ok, err := m.closeExposure(ctx, tenantID, e, SurfaceIdle, now)
+		ok, err := m.closeExposure(ctx, tenantID, e, idleReason(e), now)
 		if err != nil {
 			m.log.Warn("cannot close an idle exposure", "exposure_id", id, "err", err)
 		}
 		if ok {
-			m.tellClosed(ctx, r, e, SurfaceIdle)
+			m.tellClosed(ctx, r, e, idleReason(e))
 		}
 		return none()
 	}
 	return e, r, nil
+}
+
+// servesParked reports whether parked surface e of workspace r is served:
+// persistence still on, and its workspace still its user's durable one
+// (lost included: a parked page needs no worker, §6.13.5). Its owner is
+// checked by liveExposure, as every page's is.
+func (m *Manager) servesParked(_ context.Context, _ store.WorkspaceExposure, r store.WorkspaceRow) (bool, error) {
+	if !m.persist.Enabled || r.Lifetime != store.WorkspaceLifetimeDurable ||
+		(r.OwnerKind != store.WorkspaceOwnerRun && r.OwnerKind != store.WorkspaceOwnerParked) ||
+		(r.State != store.WorkspaceReady && r.State != store.WorkspaceLost) {
+		return false, nil
+	}
+	return true, nil
+}
+
+// idleReason is why page e closes past its idle deadline: a persistent
+// surface expires (RFC IH §6.13.5), any other page goes idle.
+func idleReason(e store.WorkspaceExposure) string {
+	if e.IsPersistent() {
+		return SurfaceExpired
+	}
+	return SurfaceIdle
 }
 
 // SweepExposures closes the exposures idle past their timeout, every
@@ -291,7 +366,7 @@ func (m *Manager) SweepExposures(ctx context.Context) (int, error) {
 		if !now.After(m.ExposureDeadline(e)) {
 			continue
 		}
-		ok, err := m.closeExposure(ctx, e.TenantID, e, SurfaceIdle, now)
+		ok, err := m.closeExposure(ctx, e.TenantID, e, idleReason(e), now)
 		if err != nil {
 			m.log.Warn("cannot close an idle exposure", "exposure_id", e.ID, "err", err)
 			continue
@@ -303,9 +378,10 @@ func (m *Manager) SweepExposures(ctx context.Context) (int, error) {
 		// The owning run is told; a workspace already gone has no run to
 		// tell (its release told it).
 		if r, err := m.store.WorkspaceGet(ctx, e.TenantID, e.WorkspaceID); err == nil {
-			m.tellClosed(ctx, r, e, SurfaceIdle)
+			m.tellClosed(ctx, r, e, idleReason(e))
 		}
 	}
+	m.sweepParked(ctx)
 	if _, err := m.store.WorkspaceExposurePurgeClosed(ctx, now.Add(-closedExposureKeep)); err != nil {
 		m.log.Warn("cannot purge closed exposures", "err", err)
 	}
@@ -325,8 +401,16 @@ func (m *Manager) ExposureIdleTimeout(e store.WorkspaceExposure) time.Duration {
 // ExposureDeadline is when live page e closes idle: its last use plus its
 // idle timeout, or its lease's end when that is later (RFC HI §4): its
 // viewers' lease counts too (RFC IH D14).
+//
+// A persistent surface's idle bound is workspace.surface.persist's
+// idle_close_s instead (RFC IH §6.13.5): nobody opened it, no run held it
+// and no event reached it for that long.
 func (m *Manager) ExposureDeadline(e store.WorkspaceExposure) time.Time {
-	at := e.LastUsedAt.Add(m.ExposureIdleTimeout(e))
+	idle := m.ExposureIdleTimeout(e)
+	if e.IsPersistent() {
+		idle = max(idle, m.persist.IdleClose)
+	}
+	at := e.LastUsedAt.Add(idle)
 	if l := e.LatestLease(); l != nil && l.After(at) {
 		at = *l
 	}
@@ -380,7 +464,7 @@ func (m *Manager) ExposureState(ctx context.Context, tenantID, userID, id string
 func (m *Manager) exposureStateOf(ctx context.Context, tenantID, id string, e store.WorkspaceExposure) (store.WorkspaceExposure, error) {
 	now := m.now().UTC()
 	if e.Live() && now.After(m.ExposureDeadline(e)) {
-		ok, err := m.closeExposure(ctx, tenantID, e, SurfaceIdle, now)
+		ok, err := m.closeExposure(ctx, tenantID, e, idleReason(e), now)
 		if errors.Is(err, errSurfaceChannelsKept) {
 			// A surface whose channels cannot drop stays live until a
 			// later close manages it; its state reads as it is.
@@ -392,7 +476,7 @@ func (m *Manager) exposureStateOf(ctx context.Context, tenantID, id string, e st
 		}
 		if ok {
 			if r, err := m.store.WorkspaceGet(ctx, tenantID, e.WorkspaceID); err == nil {
-				m.tellClosed(ctx, r, e, SurfaceIdle)
+				m.tellClosed(ctx, r, e, idleReason(e))
 			}
 		}
 		if e, err = m.store.WorkspaceExposureGet(ctx, tenantID, id); err != nil {
@@ -437,8 +521,11 @@ func (m *Manager) withOwner(ctx context.Context, e store.WorkspaceExposure) stor
 
 // dropExposures closes a workspace's exposures; a failure is logged, since
 // the route refuses a workspace that is not ready whatever its rows say.
-func (m *Manager) dropExposures(ctx context.Context, r store.WorkspaceRow) {
-	m.dropExposuresAs(ctx, r, SurfaceReleased)
+// keep names the persistent surfaces a park keeps (RFC IH §6.13.2), and
+// persistReason is why any other persistent surface closes ("" for
+// released).
+func (m *Manager) dropExposures(ctx context.Context, r store.WorkspaceRow, keep map[string]bool, persistReason string) {
+	m.dropExposuresKeeping(ctx, r, SurfaceReleased, persistReason, keep)
 }
 
 // closeLostPages closes the pages of a workspace whose worker went away,
@@ -447,12 +534,15 @@ func (m *Manager) dropExposures(ctx context.Context, r store.WorkspaceRow) {
 // and closes the rows. It returns each page the workspace showed and
 // whether it stayed live, for the run's workspace_lost.
 func (m *Manager) closeLostPages(ctx context.Context, r store.WorkspaceRow) []SurfaceState {
-	return m.dropExposuresAs(ctx, r, SurfaceLost)
+	return m.dropExposuresKeeping(ctx, r, SurfaceLost, "", nil)
 }
 
-// dropExposuresAs closes r's exposures, telling its run why. It returns
-// each exposure it found and whether that page is still live after it.
-func (m *Manager) dropExposuresAs(ctx context.Context, r store.WorkspaceRow, reason string) []SurfaceState {
+// dropExposuresKeeping closes r's exposures, telling its run why, but those
+// keep names. A parked surface outlives a lost worker (RFC IH §6.13.5): it
+// is kept too. persistReason, when set, is why a persistent surface closes
+// instead of reason. It returns each exposure it found and whether that
+// page is still live after it.
+func (m *Manager) dropExposuresKeeping(ctx context.Context, r store.WorkspaceRow, reason, persistReason string, keep map[string]bool) []SurfaceState {
 	list, err := m.store.WorkspaceExposureListByWorkspace(ctx, r.TenantID, r.ID)
 	if err != nil {
 		m.log.Warn("cannot list a released workspace's exposures", "workspace_id", r.ID, "err", err)
@@ -460,6 +550,14 @@ func (m *Manager) dropExposuresAs(ctx context.Context, r store.WorkspaceRow, rea
 	}
 	pages := make([]SurfaceState, 0, len(list))
 	for _, e := range list {
+		if keep[e.ID] || (reason == SurfaceLost && e.Parked()) {
+			pages = append(pages, SurfaceState{ExposureID: e.ID, Kept: true})
+			continue
+		}
+		reason := reason
+		if e.IsPersistent() && persistReason != "" {
+			reason = persistReason
+		}
 		ok, err := m.closeExposure(ctx, r.TenantID, e, reason, m.now())
 		if errors.Is(err, errSurfaceChannelsKept) && reason == SurfaceLost {
 			// A lost workspace keeps its row and its declaration, and is
@@ -500,13 +598,34 @@ func (m *Manager) dropExposuresAs(ctx context.Context, r store.WorkspaceRow, rea
 // it; when they cannot, the page is left live and the error returned
 // (errSurfaceChannelsKept), so the link's refusal on them still stands.
 // Reports whether this call closed it, as WorkspaceExposureClose.
+//
+// A parked surface's workspace declares none of its channels, which it
+// kept through the park: they go once it closed. A persistent surface's
+// close is audited, with its reason (RFC IH §6.13.7).
 func (m *Manager) closeExposure(ctx context.Context, tenantID string, e store.WorkspaceExposure, reason string, at time.Time) (bool, error) {
+	return m.closeExposureBy(ctx, tenantID, e, reason, at, "", "")
+}
+
+// closeExposureBy is closeExposure for a named closer: by ("person <id>",
+// "operator <id>") and subject are the audit's actor, and a page that is
+// not persistent is audited too.
+func (m *Manager) closeExposureBy(ctx context.Context, tenantID string, e store.WorkspaceExposure, reason string, at time.Time, by, subject string) (bool, error) {
 	if e.FluidTree != nil {
 		if err := m.dropSurfaceChannels(ctx, tenantID, e); err != nil {
 			return false, err
 		}
 	}
-	return m.store.WorkspaceExposureClose(ctx, tenantID, e.ID, reason, at)
+	ok, err := m.store.WorkspaceExposureClose(ctx, tenantID, e.ID, reason, at)
+	if err != nil || !ok {
+		return ok, err
+	}
+	if e.Parked() {
+		m.dropParkedChannels(ctx, e)
+	}
+	if e.IsPersistent() || by != "" {
+		m.recordPersist(e, "surface_closed", by, subject, reason)
+	}
+	return ok, nil
 }
 
 // newExposureID mints an exposure id: 24 hex digits (P9 plan §3.3).
@@ -565,6 +684,11 @@ const (
 	SurfaceIdle     = store.WorkspaceExposureClosedIdle
 )
 
+// SurfaceParkedNotice is the reason a SurfaceClosed carries when the page
+// did not close but parked, outliving its run (RFC IH §6.13.2): the run is
+// told surface_parked, not surface_closed.
+const SurfaceParkedNotice = "parked"
+
 // SurfaceNotifier tells the run ownerRunID that one of its pages went; ctx
 // is the closer's (the run's own tool call, or a sweep's).
 type SurfaceNotifier func(ctx context.Context, ownerRunID string, c SurfaceClosed)
@@ -573,8 +697,12 @@ type SurfaceNotifier func(ctx context.Context, ownerRunID string, c SurfaceClose
 func (m *Manager) SetSurfaceNotifier(fn SurfaceNotifier) { m.surfaceClosed = fn }
 
 // tellClosed tells the owning run of workspace r that page e went.
+//
+// A parked surface has no run to tell; nor is a run of another agent that
+// holds its durable workspace now told of a page it never showed.
 func (m *Manager) tellClosed(ctx context.Context, r store.WorkspaceRow, e store.WorkspaceExposure, reason string) {
-	if m.surfaceClosed == nil || r.OwnerKind != store.WorkspaceOwnerRun || r.OwnerRunID == "" {
+	if m.surfaceClosed == nil || r.OwnerKind != store.WorkspaceOwnerRun || r.OwnerRunID == "" || e.Parked() ||
+		(e.RunID != "" && e.RunID != r.OwnerRunID) {
 		return
 	}
 	m.surfaceClosed(ctx, r.OwnerRunID, SurfaceClosed{ExposureID: e.ID, Reason: reason})

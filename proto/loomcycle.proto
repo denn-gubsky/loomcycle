@@ -3252,11 +3252,27 @@ message OntologyChangeAccepted {
   OntologyJobStatus job = 12;
 }
 
+// OntologySchemeAccepted says what accepting a scheme proposal put in force
+// (HTTP's `scheme_accepted`, RFC HU P6): a whole scheme with its concepts, a
+// lone concept, or an import.
+message OntologySchemeAccepted {
+  // The scheme put in force; empty for a lone concept or an import.
+  string scheme = 1;
+  // The concepts put in force.
+  int32 concepts = 2;
+  // The accept added the Schemes section the proposal carried.
+  bool section_created = 3;
+  repeated string warnings = 4;
+}
+
 message AcceptOntologyChangeResponse {
   string tenant = 1;
+  // Set on an accepted change or retire proposal.
   OntologyChangeAccepted change_accepted = 2;
   // Present only when the request asked for run_questions.
   OntologyQuestionsCompare questions_run = 3;
+  // Set on an accepted scheme proposal, in place of change_accepted.
+  OntologySchemeAccepted scheme_accepted = 4;
 }
 
 message MoveOntologySchemeRequest {

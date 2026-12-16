@@ -123,6 +123,13 @@ type Service struct {
 	// it: the worker removes each directory, at once or at its next attach.
 	// nil: they are counted and named as retained.
 	EraseDurableWorkspaces func(ctx context.Context, tenant, subject string) (int, error)
+	// CloseUserPages closes every live workspace page of the subject in the
+	// tenant (RFC IH §6.13.5, owner_gone), called once the account's
+	// tombstone and deletion mark are written, whatever else the subject
+	// holds: no page outlives the account, and the workspace layer drops
+	// what it cached about the subject's marks. nil: the pages close at
+	// their next admission or sweep.
+	CloseUserPages func(ctx context.Context, tenant, subject string) error
 }
 
 // BoundSubject is one tenant subject bound to the erased principal. An erasure
@@ -1295,6 +1302,10 @@ const retainedAccountTombstone = "the user record is kept as a tombstone: its su
 	"deleted, and the subject id cannot be registered again (a principal declared in config with this " +
 	"subject is not a sign-in of the account; see config_principal). Audit records keep it as their referent."
 
+// retainedDeletionMarks: kept on purpose (RFC IH §6.13.5).
+const retainedDeletionMarks = "%d mark(s) that a user of this subject id was deleted, and when, stay: they name the " +
+	"subject id only, and keep a user made again under it from reaching the deleted one's pages."
+
 const retainedRemovalRecord = "the removal policy's record of this user (its gate, reason and stage " +
 	"times) stays: it names the subject id only, and the removal sweeper reads it."
 
@@ -1337,6 +1348,11 @@ func (s *Service) endAccount(ctx context.Context, tenant, subject string, dryRun
 			}
 		}
 		counts, err = s.Store.UserErase(ctx, tenant, subject, time.Now().UTC())
+		if err == nil && s.CloseUserPages != nil {
+			if cerr := s.CloseUserPages(ctx, tenant, subject); cerr != nil {
+				fail("workspace_pages", cerr)
+			}
+		}
 	}
 	if err != nil {
 		fail("sign_in", err)
@@ -1362,6 +1378,12 @@ func (s *Service) endAccount(ctx context.Context, tenant, subject string, dryRun
 		res.Retained["auth_removal_record"] = retainedRemovalRecord
 	case !isNotFound(err):
 		fail("auth_removal_record", err)
+	}
+	switch n, err := s.Store.UserDeletionMarks(ctx, tenant, subject); {
+	case err != nil:
+		fail("user_deletions", err)
+	case n > 0:
+		res.Retained["user_deletions"] = fmt.Sprintf(retainedDeletionMarks, n)
 	}
 	return appEnded
 }

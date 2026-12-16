@@ -16,6 +16,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
+	"github.com/denn-gubsky/loomcycle/internal/fluid"
 	"github.com/denn-gubsky/loomcycle/internal/hooks"
 	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"github.com/denn-gubsky/loomcycle/internal/snapshot"
@@ -452,6 +453,25 @@ func (s *Server) snapshotRestoreOptions(ctx context.Context, includeHistory bool
 		for name := range cfg.Workspace.Egress.Routes {
 			opts.WorkspaceEgressRoutes = append(opts.WorkspaceEgressRoutes, name)
 		}
+		// A restored parked surface's idle timeout and feeds are held to
+		// this host's bounds, as an expose and a feeds write here are.
+		opts.SurfacePages = &snapshot.SurfacePageBounds{
+			MinIdleTimeoutS: lifecycle.MinPageIdleTimeoutS, MaxIdleTimeoutS: cfg.Workspace.Expose.MaxIdleTimeoutS,
+			Feeds: fluid.FeedOptions{MaxFeeds: cfg.Workspace.Surface.MaxFeeds, MinIntervalS: cfg.Workspace.Surface.FeedMinIntervalS},
+		}
+	}
+	// A restored parked surface's members are held to a share here (RFC IH
+	// D31): this host's sharing switch and bounds, and its directory.
+	if s.exposures != nil {
+		if lim := s.exposures.x.SharingLimits(); lim.Enabled {
+			dir := surfaceMemberDirectory{s}
+			opts.SurfaceMembers = &snapshot.SurfaceMemberCheck{Enabled: true, MaxMembers: lim.MaxMembers, MaxTTL: lim.MaxMemberTTL,
+				AllowWithFeeds: lim.AllowWithFeeds, ValidID: lifecycle.ValidMemberID, GroupExists: dir.GroupExists,
+				UserActive: func(ctx context.Context, tenantID, subject string) (bool, error) {
+					f, err := dir.Member(ctx, tenantID, subject, "")
+					return f.Exists, err
+				}}
+		}
 	}
 	if s.resolver != nil {
 		opts.ForceProbe = s.resolver.ForceProbe
@@ -755,6 +775,8 @@ func validRestoredWorkspace(body json.RawMessage) error {
 		return fmt.Errorf("unknown kind %q", e.Kind)
 	case e.Engine != "" && e.Engine != workspace.EngineHost && e.Engine != workspace.EngineContainer:
 		return fmt.Errorf("unknown engine %q", e.Engine)
+	case e.Surface != nil && e.Lifetime != store.WorkspaceLifetimeDurable:
+		return errors.New("a parked surface travels only with a durable workspace")
 	}
-	return nil
+	return snapshot.CheckWorkspaceSurfaceEntry(e.Surface)
 }

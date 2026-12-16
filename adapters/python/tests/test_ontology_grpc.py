@@ -781,6 +781,23 @@ async def test_accept_ontology_change_sends_the_request_and_returns_the_report()
     }
 
 
+class _SchemeAcceptStub:
+    async def AcceptOntologyChange(self, req, metadata=None):
+        return pb.AcceptOntologyChangeResponse(
+            tenant="acme",
+            scheme_accepted=pb.OntologySchemeAccepted(scheme="Stances", concepts=3, section_created=True, warnings=["w"]),
+        )
+
+
+@pytest.mark.asyncio
+async def test_accept_ontology_change_reads_a_scheme_accept_without_change_accepted():
+    got = await _client(_SchemeAcceptStub()).accept_ontology_change("p1")
+    assert got == {
+        "tenant": "acme",
+        "scheme_accepted": {"scheme": "Stances", "concepts": 3, "section_created": True, "warnings": ["w"]},
+    }
+
+
 @pytest.mark.asyncio
 async def test_accept_ontology_change_run_questions_sends_the_flag_and_reads_questions_run():
     stub = _AcceptStub(questions=True)

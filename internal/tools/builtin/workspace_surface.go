@@ -32,6 +32,13 @@ func surfaceOpened(name string, id, title, kind string, idle time.Duration) prov
 // run's: a sub-agent's stream is its own (RFC GW D24, the run's stream).
 func SurfaceNotifier(st store.Store) lifecycle.SurfaceNotifier {
 	return func(ctx context.Context, ownerRunID string, c lifecycle.SurfaceClosed) {
+		if c.Reason == lifecycle.SurfaceParkedNotice {
+			// A persistent surface parked: it outlives the run (RFC IH
+			// §6.13.2), so it is not told closed.
+			tellRun(ctx, st, ownerRunID, providers.Event{Type: providers.EventSurfaceParked,
+				Surface: &providers.SurfaceInfo{ExposureID: c.ExposureID}})
+			return
+		}
 		tellRun(ctx, st, ownerRunID, providers.Event{Type: providers.EventSurfaceClosed,
 			Surface: &providers.SurfaceInfo{ExposureID: c.ExposureID, Reason: c.Reason}})
 	}

@@ -73,6 +73,10 @@ export type EventType =
   // rides `AgentEvent.surface`.
   | "surface"
   | "surface_closed"
+  // A persistent surface the run held parked at the run's end instead of
+  // closing (RFC IH §6.13): it stays served until a later run of the same
+  // agent and user adopts it. The payload rides `AgentEvent.surface`.
+  | "surface_parked"
   // A workspace the run owns was lost (its worker went away) or is ready
   // again, whether or not it showed a page. The payload rides
   // `AgentEvent.workspace_state`.
@@ -2917,6 +2921,19 @@ export interface OntologyChangeAccepted {
   job?: OntologyJobStatus;
 }
 
+/** What accepting a scheme proposal put in force (the accept's
+ *  `scheme_accepted`, RFC HU P6): a whole scheme with its concepts, a lone
+ *  concept, or an import. */
+export interface OntologySchemeAccepted {
+  /** The scheme put in force; absent for a lone concept or an import. */
+  scheme?: string;
+  /** The concepts put in force. */
+  concepts: number;
+  /** The accept added the Schemes section the proposal carried. */
+  section_created?: boolean;
+  warnings?: string[];
+}
+
 /** Result of {@link LoomcycleClient.acceptOntologyChange}: the ontology's
  *  state after the accept (as GET /v1/_ontology answers it, untyped here),
  *  with what the accept applied. */
@@ -2925,6 +2942,9 @@ export interface AcceptOntologyChangeResult {
   /** What accepting a change or retire proposal applied; absent when the
    *  chunk was a proposal of another kind, which the route accepts too. */
   change_accepted?: OntologyChangeAccepted;
+  /** What accepting a scheme proposal put in force; set in place of
+   *  `change_accepted`. */
+  scheme_accepted?: OntologySchemeAccepted;
   /** Present only with `runQuestions`: the competency questions run before
    *  and after the accept (RFC GQ P7.4b). */
   questions_run?: OntologyQuestionsCompare;
@@ -5423,6 +5443,9 @@ export type DocumentProposedConcept = {
   notation?: string;
   alt?: string[];
   exact_match?: string;
+  /** The chunk id of the cluster of the header's `draft` this concept was
+   *  drawn from (RFC HU P6); each cluster at most once. */
+  cluster?: string;
   /** Narrower concepts, of the same shape. */
   children?: DocumentProposedConcept[];
 };
@@ -5437,6 +5460,13 @@ export type DocumentSchemeHeader = {
   /** An adopted scheme's publisher or URL, and its edition. */
   source?: string;
   version?: string;
+  /** A lens in force, written as the scheme's `@lens` on accept; with
+   *  `draft`, the lens the draft was clustered in. */
+  lens?: string;
+  /** The op=cluster draft the scheme was drawn from, its path under
+   *  `/taxonomies/.drafts` (RFC HU P6). Needs `origin: "generated"` and
+   *  concepts naming its clusters. */
+  draft?: string;
 };
 
 export type DocumentToolInput = {

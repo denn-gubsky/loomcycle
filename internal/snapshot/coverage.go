@@ -367,12 +367,20 @@ var tableCoverageMap = map[string]tableCoverage{
 	// at nothing. No secret is in them (the id opens nothing without the
 	// user's own bearer), so omitted, not never; idle ones expire.
 	"workspace_exposures": {Kind: coverOmitted, Backends: onBoth,
-		Reason: "RFC GW P9: an exposure is a live page of a server on a worker; it goes with its workspace row (not carried before P12) and expires when idle"},
+		Reason: "RFC GW P9: an exposure is a live page of a server on a worker; it goes with its workspace row (not carried before P12) and expires when idle; a parked persistent surface travels inside its durable workspace's entry (RFC IH D31)"},
 	// A surface's members go with its exposure, which is not carried. RFC IH
 	// D31 carries a persistent (parked) surface's with its durable
 	// workspace row, in P4.
 	"workspace_exposure_members": {Kind: coverOmitted, Backends: onBoth,
-		Reason: "RFC IH P1: a live surface's members go with its exposure, which is not carried; a persistent surface's travel with its durable workspace in P4"},
+		Reason: "RFC IH P1: a live surface's members go with its exposure, which is not carried; a parked persistent surface's travel inside its durable workspace's entry (RFC IH D31)"},
+	// RFC IH P4a: each deletion of a user row, so a deleted owner's
+	// persistent surfaces close. A snapshot carries the users it was taken
+	// with; a deletion after it is the target's own, made there.
+	"user_deletions": {Kind: coverOmitted, Backends: onBoth,
+		Reason: "RFC IH §6.13.5: a deletion mark is the deployment's own record of a delete made on it; a snapshot carries the users as they were when it was taken"},
+	// RFC IH P4a: the pictures and scripts a parked surface's park copied.
+	"workspace_exposure_assets": {Kind: coverOmitted, Backends: onBoth,
+		Reason: "RFC IH D31: a parked persistent surface's copies travel inside its durable workspace's entry; a live surface keeps none"},
 	// interrupts: a pending ask blocks inside tool dispatch, and a pause parks a
 	// run only at an iteration boundary, so a paused run cannot be waiting on
 	// one; everything else in the table is audit. Capture checks the

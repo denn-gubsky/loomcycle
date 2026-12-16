@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -147,7 +148,16 @@ func templateScopeID(o Owner, scope string) (string, error) {
 // checks the source is the caller's, the scope, the name and the bounds.
 // A name already held in that scope is ErrTemplateExists: a template is never
 // overwritten.
+// templateRecheckTimeout bounds the owner's re-check after a template's
+// row is written.
+const templateRecheckTimeout = 30 * time.Second
+
 func (m *Manager) SaveTemplate(ctx context.Context, o Owner, src store.WorkspaceRow, checkpoint, as, scope string) (store.WorkspaceTemplateRow, error) {
+	if o.UserID != "" {
+		if err := m.ownerAlive(ctx, o); err != nil {
+			return store.WorkspaceTemplateRow{}, err
+		}
+	}
 	if o.RunID == "" || src.OwnerRunID != o.RunID || src.TenantID != o.TenantID || src.OwnerKind != o.kind() {
 		return store.WorkspaceTemplateRow{}, ErrNotFound
 	}
@@ -229,6 +239,18 @@ func (m *Manager) SaveTemplate(ctx context.Context, o Owner, src store.Workspace
 			return store.WorkspaceTemplateRow{}, err
 		}
 		return store.WorkspaceTemplateRow{}, fmt.Errorf("%w: the tenant holds %d templates (workspace.template.max_per_tenant); delete one first", ErrTemplateLimit, n-1)
+	}
+	// The author may have been deleted while the archive was packed: the
+	// gate is asked again, past a request that hung up, and a refusal or a
+	// fault removes the template (RFC IH §6.13.5).
+	if o.UserID != "" {
+		gctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), templateRecheckTimeout)
+		err := m.ownerAlive(gctx, o)
+		cancel()
+		if err != nil {
+			m.removeTemplate(out)
+			return store.WorkspaceTemplateRow{}, err
+		}
 	}
 	m.recordTemplate(o, out, "workspace_template_save", src.ID)
 	return out, nil
@@ -326,6 +348,11 @@ func (m *Manager) workerToolchains(workerID string) []string {
 // another user's. A principal (a session of the MCP server) is its token's
 // tenant and subject, the subject in the user's place (ruled 2026-11-25).
 func (m *Manager) FindTemplate(ctx context.Context, o Owner, name string) (store.WorkspaceTemplateRow, error) {
+	if o.UserID != "" {
+		if err := m.ownerAlive(ctx, o); err != nil {
+			return store.WorkspaceTemplateRow{}, err
+		}
+	}
 	if o.RunID == "" || !ValidName(name) {
 		return store.WorkspaceTemplateRow{}, ErrTemplateNotFound
 	}
@@ -348,6 +375,11 @@ func (m *Manager) FindTemplate(ctx context.Context, o Owner, name string) (store
 // GetTemplate is the template of that scope and name the caller may
 // delete: a user template only its own user's.
 func (m *Manager) GetTemplate(ctx context.Context, o Owner, scope, name string) (store.WorkspaceTemplateRow, error) {
+	if o.UserID != "" {
+		if err := m.ownerAlive(ctx, o); err != nil {
+			return store.WorkspaceTemplateRow{}, err
+		}
+	}
 	if o.RunID == "" {
 		return store.WorkspaceTemplateRow{}, ErrTemplateNotFound
 	}
@@ -365,6 +397,11 @@ func (m *Manager) GetTemplate(ctx context.Context, o Owner, scope, name string) 
 // Templates lists the templates the caller may open: its user's, then its
 // tenant's.
 func (m *Manager) Templates(ctx context.Context, o Owner) ([]store.WorkspaceTemplateRow, error) {
+	if o.UserID != "" {
+		if err := m.ownerAlive(ctx, o); err != nil {
+			return nil, err
+		}
+	}
 	out := []store.WorkspaceTemplateRow{}
 	if o.RunID == "" {
 		return out, nil
@@ -415,6 +452,11 @@ func (m *Manager) UserTemplateOf(ctx context.Context, o Owner, owner, name strin
 // row, then its archive. A worker that cached it keeps the tree until it is
 // evicted; nothing can name it any more (D-P6-30).
 func (m *Manager) DeleteTemplate(ctx context.Context, o Owner, r store.WorkspaceTemplateRow) error {
+	if o.UserID != "" {
+		if err := m.ownerAlive(ctx, o); err != nil {
+			return err
+		}
+	}
 	if r.TenantID != o.TenantID {
 		return ErrTemplateNotFound
 	}

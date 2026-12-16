@@ -1961,7 +1961,7 @@ type ApplyOntologyRollbackResult struct {
 
 // AcceptOntologyChangeRequest accepts an open change or retire proposal of the
 // tenant ontology (RFC GQ P4.2): the change it carries is applied to the entry it
-// names. PlanFingerprint is the fingerprint of a plan of the proposal, needed when
+// names. A scheme proposal is accepted with its concepts (RFC HU P6). PlanFingerprint is the fingerprint of a plan of the proposal, needed when
 // that plan classes the change destroys or stales. Tenant: only an admin may name
 // one.
 type AcceptOntologyChangeRequest struct {
@@ -1997,11 +1997,22 @@ type OntologyChangeAcceptReport struct {
 	Job *OntologyJobStatus `json:"job,omitempty"`
 }
 
-// AcceptOntologyChangeResult is an applied change accept. ChangeAccepted is the
-// field HTTP's accept answers beside the ontology's state.
+// OntologySchemeAcceptReport says what accepting a scheme proposal put in force: a
+// whole scheme (Scheme set) with its concepts, a lone concept, or an import.
+type OntologySchemeAcceptReport struct {
+	Scheme         string   `json:"scheme,omitempty"`
+	Concepts       int      `json:"concepts"`
+	SectionCreated bool     `json:"section_created,omitempty"`
+	Warnings       []string `json:"warnings,omitempty"`
+}
+
+// AcceptOntologyChangeResult is an applied accept. ChangeAccepted (a change or retire
+// proposal) and SchemeAccepted (a scheme proposal, RFC HU P6) are the fields HTTP's
+// accept answers beside the ontology's state; exactly one is set.
 type AcceptOntologyChangeResult struct {
-	Tenant         string                     `json:"tenant"`
-	ChangeAccepted OntologyChangeAcceptReport `json:"change_accepted"`
+	Tenant         string                      `json:"tenant"`
+	ChangeAccepted *OntologyChangeAcceptReport `json:"change_accepted,omitempty"`
+	SchemeAccepted *OntologySchemeAcceptReport `json:"scheme_accepted,omitempty"`
 	// QuestionsRun is present only when the request asked for it.
 	QuestionsRun *OntologyQuestionsCompare `json:"questions_run,omitempty"`
 }

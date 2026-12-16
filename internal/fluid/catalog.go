@@ -105,6 +105,25 @@ func UsesComponent(t Tree, name string) bool {
 	return used
 }
 
+// ComponentNames are the custom components t draws, each once, in the order
+// the tree first names them: the files a persistent surface's park copies
+// (RFC IH D24).
+func ComponentNames(t Tree) []string {
+	var out []string
+	if t.Root == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	walk(t.Root, nil, func(n, _ *Node) bool {
+		if name, ok := ComponentName(n.Type); ok && !seen[name] {
+			seen[name] = true
+			out = append(out, name)
+		}
+		return true
+	})
+	return out
+}
+
 // valueComponent takes any JSON value up to the bound: what a component
 // emits is its own.
 func valueComponent(n *Node, v json.RawMessage) error {

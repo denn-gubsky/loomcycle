@@ -28,7 +28,7 @@ func TestWorkspaceConfig_AbsentIsOffAtTheDefaults(t *testing.T) {
 		Durable: WorkspaceDurableConfig{MaxPerUser: 8},
 		Link:    WorkspaceLinkConfig{MaxHoldS: intPtr(86400), MaxChannels: 8},
 		Surface: WorkspaceSurfaceConfig{MaxTreeBytes: 256 << 10, MaxNodes: 2000, MaxDataBytes: 64 << 10, MaxFeeds: 8, FeedMinIntervalS: 10, MaxFeedCalls: 16,
-			Snapshot: WorkspaceSurfaceSnapshot{MaxHeightPx: 4000, MaxPerMinute: 12}, Sharing: resolvedSharing}}
+			Snapshot: WorkspaceSurfaceSnapshot{MaxHeightPx: 4000, MaxPerMinute: 12}, Sharing: resolvedSharing, Persist: resolvedPersist}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("resolved = %+v, want %+v", got, want)
 	}
@@ -64,7 +64,7 @@ func TestWorkspaceConfig_RemoteKeepsWhatIsWritten(t *testing.T) {
 		Durable: WorkspaceDurableConfig{Enabled: true, MaxPerUser: 3},
 		Link:    WorkspaceLinkConfig{Enabled: true, MaxHoldS: intPtr(0), MaxChannels: 32},
 		Surface: WorkspaceSurfaceConfig{Enabled: true, MaxTreeBytes: 1 << 20, MaxNodes: 50, MaxDataBytes: 2048, MaxFeeds: 3, FeedMinIntervalS: 2, MaxFeedCalls: 4,
-			Snapshot: WorkspaceSurfaceSnapshot{Enabled: true, MaxHeightPx: 2000, MaxPerMinute: 6}, Sharing: resolvedSharing}}
+			Snapshot: WorkspaceSurfaceSnapshot{Enabled: true, MaxHeightPx: 2000, MaxPerMinute: 6}, Sharing: resolvedSharing, Persist: resolvedPersist}}
 	if got := cfg.Workspace.Resolved(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("resolved = %+v, want %+v", got, want)
 	}

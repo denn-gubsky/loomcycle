@@ -117,6 +117,14 @@ func UserErase(ctx context.Context, db DB, tenantID, subject string, at time.Tim
 		if err != nil {
 			return fmt.Errorf("users: %w", err)
 		}
+		// A tombstone is a deletion as a persistent page's owner check
+		// reads it (RFC IH §6.13.5): it leaves the mark a delete leaves.
+		if n > 0 {
+			if _, err := tx.Exec(ctx, `INSERT INTO user_deletions (tenant_id, subject, deleted_at) VALUES (?, ?, ?)`,
+				tenantID, subject, tx.Dialect().TimeArg(at.UTC())); err != nil {
+				return fmt.Errorf("user deletion mark: %w", err)
+			}
+		}
 		if out, err = deleteSubjectFamilies(ctx, tx, tenantID, subject); err != nil {
 			return err
 		}

@@ -450,6 +450,13 @@ func columnsSection2() schemaPlan {
 		`ALTER TABLE oauth_codes ADD COLUMN oidc_scope TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE oauth_codes ADD COLUMN nonce TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE oauth_refresh_families ADD COLUMN oidc_scope TEXT NOT NULL DEFAULT ''`,
+		// A persistent surface's record, whether a run holds it or it is
+		// parked, and when it parked (RFC IH P4a); NULL, run and NULL for
+		// every row before. Mirrors postgres 0173; the index is in
+		// indexesSection.
+		`ALTER TABLE workspace_exposures ADD COLUMN persist TEXT`,
+		`ALTER TABLE workspace_exposures ADD COLUMN owner_state TEXT NOT NULL DEFAULT 'run'`,
+		`ALTER TABLE workspace_exposures ADD COLUMN parked_at INTEGER`,
 	}}
 }
 
@@ -684,5 +691,8 @@ func indexesSection() schemaPlan {
 		// RFC FL: an app sign-in's access tokens, by family and by client.
 		`CREATE INDEX IF NOT EXISTS operator_token_defs_by_oauth_family ON operator_token_defs(oauth_family) WHERE oauth_family <> ''`,
 		`CREATE INDEX IF NOT EXISTS operator_token_defs_by_oauth_client ON operator_token_defs(oauth_client) WHERE oauth_client <> ''`,
+		// RFC IH P4a: a user's persistent surfaces, listed and counted.
+		// Mirrors postgres 0173.
+		`CREATE INDEX IF NOT EXISTS workspace_exposures_by_user_owner_state ON workspace_exposures (tenant_id, user_id, owner_state)`,
 	}}
 }

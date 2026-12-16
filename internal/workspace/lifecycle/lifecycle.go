@@ -44,6 +44,15 @@ type Store interface {
 	// when its declaration stops naming them (RFC HL P2, B15).
 	ChannelDropPrefix(ctx context.Context, tenantID, prefix string) (int, error)
 	ChannelDropWorkspaceChannel(ctx context.Context, tenantID, name string) (int, error)
+	// A persistent surface (RFC IH §6.13): its park keeps its channels and
+	// records where its run had read them to, its adopter goes on from
+	// there, its queue is counted, and its owner's account is checked.
+	ChannelDropWorkspaceChannels(ctx context.Context, tenantID, prefix string, names []string, keep bool) (int, error)
+	ChannelCommittedCursorAs(ctx context.Context, key store.ChannelCursorKey) (string, error)
+	ChannelAckAs(ctx context.Context, key store.ChannelCursorKey, cursor string) error
+	ChannelPeek(ctx context.Context, tenantID, channel string, scope store.MemoryScope, scopeID, fromCursor string, limit int) ([]store.ChannelMessage, error)
+	UserGet(ctx context.Context, tenantID, subject string) (store.UserRow, error)
+	UserLastDeletedAt(ctx context.Context, tenantID, subject string) (time.Time, bool, error)
 }
 
 // Limits are the operator's workspace bounds (config workspace:, resolved).
@@ -118,6 +127,11 @@ type Manager struct {
 	// sharing is workspace.surface.sharing and the directory its members
 	// are read in (SetSurfaceSharing, RFC IH): off until set.
 	sharing surfaceSharing
+	// persist is workspace.surface.persist (SetSurfacePersist, RFC IH
+	// §6.13): off until set.
+	persist PersistLimits
+	// marks keeps a page admission's deletion mark lookups (owner_cache.go).
+	marks markCache
 	// surfaceClosed tells a run one of its pages went (SetSurfaceNotifier);
 	// nil tells no one.
 	surfaceClosed SurfaceNotifier
@@ -382,6 +396,10 @@ func (m *Manager) open(ctx context.Context, o Owner, req OpenRequest) (store.Wor
 		return store.WorkspaceRow{}, fmt.Errorf("%w: 1 to %d letters, digits, '.', '-' or '_', starting with a letter or digit", ErrInvalidName, MaxNameLen)
 	}
 	if err := checkRootOpen(o, req); err != nil {
+		return store.WorkspaceRow{}, err
+	}
+	// Every open, of any lifetime, passes the owner's gate (ownerAlive).
+	if err := m.ownerAlive(ctx, o); err != nil {
 		return store.WorkspaceRow{}, err
 	}
 	switch req.Lifetime {
@@ -717,6 +735,12 @@ func (m *Manager) Release(ctx context.Context, r store.WorkspaceRow) error {
 // the row releasing, and the worker's next attach removes the directory and
 // the row (dispatch's reconciliation).
 func (m *Manager) remove(ctx context.Context, r store.WorkspaceRow) error {
+	return m.removeWith(ctx, r, "")
+}
+
+// removeWith is remove with persistReason as why a persistent surface on r
+// closes (RFC IH §6.13.5: discarded, erased); "" is released.
+func (m *Manager) removeWith(ctx context.Context, r store.WorkspaceRow, persistReason string) error {
 	// Its checkouts go with it, whatever the release's outcome: no commit
 	// can be asked of a workspace being released.
 	m.checkouts.forget(r.ID)
@@ -724,7 +748,7 @@ func (m *Manager) remove(ctx context.Context, r store.WorkspaceRow) error {
 	// is not ready, and the rows go with the workspace's in one transaction
 	// at the end; dropping them now closes them on every replica at once,
 	// even when the worker is away and the row stays releasing.
-	m.dropExposures(ctx, r)
+	m.dropExposures(ctx, r, nil, persistReason)
 	// So are the proxy's counts for it: an id is never reused.
 	m.forgetEgress(r.ID)
 	if r.State != store.WorkspaceReleasing {
@@ -750,8 +774,10 @@ func (m *Manager) remove(ctx context.Context, r store.WorkspaceRow) error {
 	}
 	// Its channels go now that it is releasing, which the link refuses, and
 	// whether or not its worker is here (RFC HL P2, B15). Only a workspace
-	// that declared any has some: the rest skip the drop's scan.
-	if r.Channels != nil {
+	// that declared any has some, or a durable one, whose parked surface
+	// kept its own with no declaration (RFC IH §6.13.2): the rest skip the
+	// drop's scan.
+	if r.Channels != nil || r.Lifetime == store.WorkspaceLifetimeDurable {
 		m.dropChannels(ctx, r.TenantID, r.ID)
 	}
 	if !m.disp.Attached(r.WorkerID, r.TenantID, r.UserID) {
