@@ -192,11 +192,16 @@ func CheckWorkspaceSurfaceEntry(s *WorkspaceSurfaceEntry) error {
 
 // ownerDeletedSince reports whether row's user was deleted on the target at
 // or after surface sec's origin: the earlier of its record's persisted_at
-// and its created_at, as the lifecycle's owner check reads it.
-func ownerDeletedSince(ctx context.Context, s store.Store, row store.WorkspaceRow, sec *WorkspaceSurfaceEntry) (bool, error) {
+// and its created_at, as the lifecycle's owner check reads it. With
+// originKnown false (the snapshot's capture time is unknown, so the times
+// the file states bound nothing) any deletion mark is a deletion since.
+func ownerDeletedSince(ctx context.Context, s store.Store, row store.WorkspaceRow, sec *WorkspaceSurfaceEntry, originKnown bool) (bool, error) {
 	at, marked, err := s.UserLastDeletedAt(ctx, row.TenantID, row.UserID)
 	if err != nil || !marked {
 		return false, err
+	}
+	if !originKnown {
+		return true, nil
 	}
 	origin := sec.CreatedAt
 	rec := sec.Persist
@@ -314,13 +319,20 @@ func restoreParkedSurface(ctx context.Context, s store.Store, row store.Workspac
 		result.Warnings = append(result.Warnings, fmt.Sprintf("%s: its parked surface %s: %s", where, sec.ExposureID, why))
 	}
 	// A snapshot file is input nobody has checked: its times are held to
-	// the restore's now (a parked_at ahead would hold off the idle close),
-	// and its data, design and feeds pass the checks a write of them does.
-	sec = sanitizedSurface(ctx, s, row.TenantID, sec, opts.SurfacePages, restoreTimeCap(opts.capturedAt, time.Now().UTC()), note)
+	// the capture time the target recorded for it, else the restore's now
+	// (a parked_at ahead would hold off the idle close), and its data,
+	// design and feeds pass the checks a write of them does.
+	limit, known := restoreTimeLimit(opts.CapturedAt, time.Now().UTC())
+	sec = sanitizedSurface(ctx, s, row.TenantID, sec, opts.SurfacePages, limit, note)
 	// An owner deleted here after the surface came to be is gone (RFC IH
 	// §6.13.5): a snapshot taken before the delete never brings it back.
-	if gone, err := ownerDeletedSince(ctx, s, row, sec); err != nil {
+	// With no capture time the target recorded, the file's own times bound
+	// nothing, so any deletion mark of the owner refuses it.
+	if gone, err := ownerDeletedSince(ctx, s, row, sec, known); err != nil {
 		warn("its owner could not be checked: " + err.Error())
+		return
+	} else if gone && !known {
+		warn("its owner has a deletion mark here and the snapshot's capture time is not one this host recorded (an inline snapshot), so when it was made cannot be told")
 		return
 	} else if gone {
 		warn("its owner was deleted here after it was made")
@@ -410,8 +422,7 @@ func sanitizedSurface(ctx context.Context, s store.Store, tenantID string, sec *
 	if pages != nil {
 		feedOpts = pages.Feeds
 	}
-	// now is the latest a time of the surface may be: the restore's now,
-	// or the snapshot's own capture time when earlier (restoreTimeCap).
+	// now is the latest a time of the surface may be (restoreTimeLimit).
 	capAt := func(t time.Time) time.Time {
 		if t.After(now) {
 			return now
@@ -575,14 +586,15 @@ func restoreFontLookup(ctx context.Context, s store.Store, tenantID string) flui
 	}
 }
 
-// restoreTimeCap is the latest a restored surface's times may be: the
-// restore's now, or the snapshot's own capture time when it is set and
-// earlier. A surface cannot have come to be after the snapshot that holds
-// it, so a forged time never lands between a deletion mark the target wrote
-// after the capture and the restore (ownerDeletedSince).
-func restoreTimeCap(captured, now time.Time) time.Time {
-	if !captured.IsZero() && captured.Before(now) {
-		return captured.UTC()
+// restoreTimeLimit is the latest a restored surface's times may be, and
+// whether it is a capture time the target recorded: the snapshot row's
+// capture time when set and not ahead of now (a surface cannot have come to
+// be after the snapshot that holds it, so a forged time never lands between
+// a deletion mark written after the capture and the restore), else now, and
+// known false.
+func restoreTimeLimit(captured, now time.Time) (time.Time, bool) {
+	if captured.IsZero() || captured.After(now) {
+		return now, false
 	}
-	return now
+	return captured.UTC(), true
 }

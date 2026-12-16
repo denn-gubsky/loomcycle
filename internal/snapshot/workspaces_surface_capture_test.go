@@ -30,7 +30,7 @@ func TestSnapshotSurface_TimesHeldToTheCaptureTime(t *testing.T) {
 	rec, _ := json.Marshal(store.WorkspaceSurfacePersist{Agent: "planner", OnEvent: store.SurfaceOnEventQueue, PersistedAt: forged})
 	sec.Persist = string(rec)
 	var res RestoreResult
-	restoreParkedSurface(ctx, dst, row, sec, RestoreOptions{capturedAt: captured}, "ws", &res)
+	restoreParkedSurface(ctx, dst, row, sec, RestoreOptions{CapturedAt: captured}, "ws", &res)
 	if _, err := dst.WorkspaceExposureGet(ctx, "acme", forgedID); err == nil {
 		t.Fatalf("a surface dated after its own snapshot was restored over its owner's later delete (warnings %v)", res.Warnings)
 	}
