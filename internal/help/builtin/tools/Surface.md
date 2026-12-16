@@ -420,6 +420,20 @@ several people see closes only on the page of the person who closed it
 tree, as on a surface nobody shares. A member's theme pick is theirs: drawn
 on their page and kept in their `host.theme`, never the design.
 
+Who is here: `op=state` with `with_members` returns `people`, everyone the
+runtime has seen on the page with `present` (open within 45 seconds) and
+`last_seen`; `presence_events: true` on `op=open` or `op=share` also tells
+you on `<workspace>/input`, with no wake, when a member comes or goes.
+Nothing of it reaches the page: draw who is here if the page should say.
+
+Agents as members: an agent of a member's own (with `workspace.surface_join`),
+or a run you add with `op=share {members: [{kind: "run", id: <agent_id>,
+role}]}`, acts on your surface as an agent, never as a person (help topic
+Surface/act): its events reach you with `publisher_kind: "agent"` and
+`acting_for`, checked as a person's are, and it sees only what its user
+sees. Only you render. `op=snapshot` with `as: {member: <id>}` or `as:
+{role: viewer}` draws what that person sees.
+
 ## The person's device (`host`)
 
 The client that shows the page (loomboard) tells it about the person's
