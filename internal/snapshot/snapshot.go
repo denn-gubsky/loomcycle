@@ -869,6 +869,7 @@ func capturePausedRuns(ctx context.Context, s store.Store, out *PausedRunsSectio
 			OperatorKeyRestricted:  r.OperatorKeyRestricted,
 			Isolated:               r.Isolated,
 			CredentialsNoUserScope: r.CredentialsNoUserScope,
+			CredentialLend:         r.CredentialLend.Clone(),
 		}
 		// Read the session transcript and filter by run_id. Cost:
 		// O(events-in-session). For long-running sessions this is

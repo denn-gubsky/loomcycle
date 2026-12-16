@@ -700,6 +700,9 @@ func (r *resumeAttempt) runIdentity() {
 		// is gone, so the row is the only authority, as for the two above.
 		CredentialsNoUserScope: run.CredentialsNoUserScope,
 		UserScopeWithheld:      s.userScopeLatch(run.ID), // set if another user sends it a turn
+		// RFC IK: what its parent lent it at its start; the row is the only
+		// record once the parent's run is gone.
+		CredentialLend: run.CredentialLend,
 		// Never "none" in practice — a no-trace run is not paused, so there is
 		// none to resume — but the row is the authority, as for the two above.
 		Retention: run.Retention,

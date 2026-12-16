@@ -123,6 +123,7 @@ func restorePausedRunsSection(ctx context.Context, rs *restoreRun) error {
 				OperatorKeyRestricted:  e.OperatorKeyRestricted,
 				Isolated:               e.Isolated,
 				CredentialsNoUserScope: e.CredentialsNoUserScope,
+				CredentialLend:         e.CredentialLend.Clone(),
 
 				IdempotencyKey: e.IdempotencyKey,
 				DeliveryAltKey: e.DeliveryAltKey,

@@ -709,6 +709,9 @@ func (c *Client) runBearer(ctx context.Context, ident tools.RunIdentityValue) (s
 // credential resolves at tenant scope only.
 func tenantScope(ctx context.Context, ident tools.RunIdentityValue) context.Context {
 	ident.UserID = ""
+	// A tenant-scope lookup never resolves through a lend (RFC IK); the
+	// engine already skips one with no agent, and this keeps it so.
+	ident.CredentialLend = nil
 	return tools.WithAgentName(tools.WithRunIdentity(ctx, ident), "")
 }
 

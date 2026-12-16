@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/authz"
+	"github.com/denn-gubsky/loomcycle/internal/runident"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
@@ -1229,6 +1230,11 @@ type PausedRunEntry struct {
 	// tenant only (a trigger's run). Read by resume from the row like the two
 	// bits above. Omitted when false, and false for older snapshots.
 	CredentialsNoUserScope bool `json:"credentials_no_user_scope,omitempty"`
+	// CredentialLend is what a sub-run's parent lent it at its start (RFC IK):
+	// the parent and child agent names and the credential names, never a
+	// value. Read by resume from the row. Omitted when none, and none for
+	// older snapshots.
+	CredentialLend *runident.CredentialLend `json:"credential_lend,omitempty"`
 	// ParentContext is the run's opaque caller-tracking lineage (v0.12.x),
 	// carried through the snapshot so a paused run's parent_context
 	// survives pause→snapshot→restore. Omitted when the run had none.

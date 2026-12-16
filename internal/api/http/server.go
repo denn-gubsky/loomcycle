@@ -420,6 +420,9 @@ type Server struct {
 	// stored verification secret, which is only compared. Metadata only.
 	// Wired via SetCredToCompare; nil leaves those references unchecked.
 	credToCompare func(ctx context.Context, tenantID, name string) bool
+	// credLends: the names of the credentials a parent agent lends a child
+	// at its start (RFC IK). Nil ⇒ nothing is lent.
+	credLends func(ctx context.Context, tenantID, parent, child string) ([]string, error)
 	// oauthCredState: the state of the OAuth credential an $oauth: reference
 	// resolves to (snapshot restore scan). nil: not checked.
 	oauthCredState func(ctx context.Context, tenantID, agentName, userID, name string) (string, bool)
@@ -7433,6 +7436,12 @@ func (s *Server) prepareSubRunValues(ctx context.Context, name string, src nameS
 	if err != nil {
 		return nil, err
 	}
+	// RFC IK: what the parent lends the child, decided now from the parent's
+	// own spawn: list and credentials, and fixed for the child's life.
+	credLend, err := s.childCredentialLend(ctx, parentIdentity, parentPolicy, src, name)
+	if err != nil {
+		return nil, err
+	}
 	s.runPhase("subrun.identity")
 
 	// Sub-run gets its OWN session, under the PARENT's tenant (RFC L). The
@@ -7467,6 +7476,8 @@ func (s *Server) prepareSubRunValues(ctx context.Context, name string, src nameS
 		Isolated: parentIdentity.Isolated,
 		// Inherited (subRID below); persisted so a resumed sub-run keeps it.
 		CredentialsNoUserScope: parentIdentity.NoUserScope(),
+		// RFC IK: persisted so resume and snapshot restore keep it.
+		CredentialLend: credLend,
 		// A child of a no-trace run is no-trace, whatever its own agent says:
 		// the parent's content reaches it as its prompt.
 		Retention: subRetention,
@@ -7525,6 +7536,7 @@ func (s *Server) prepareSubRunValues(ctx context.Context, name string, src nameS
 		}
 	}()
 	subRID := subRunIdentityValue(parentIdentity, def, subAgentID, subSessionID, defID, subLatch, subRetention)
+	subRID.CredentialLend = credLend
 	subEmit := s.startSubRunEmit(ctx, subRunID, subRID, subSessionID, subMeta, fwd, sp.mcpFailed)
 
 	// Sub-run gets ITS OWN agent tools attached to ctx — the parent's
@@ -8739,6 +8751,8 @@ func (s *Server) compactRunWithSource(ctx context.Context, runID, source string)
 	summCtx = tools.WithRunIdentity(summCtx, tools.RunIdentityValue{TenantID: run.TenantID, UserID: run.UserID,
 		CredentialsNoUserScope: run.CredentialsNoUserScope || actingForAnother(ctx, run.TenantID, run.UserID),
 		Retention:              summaryRetention(ctx, run.Retention),
+		// RFC IK: a key lent to the run is the one its summary uses too.
+		CredentialLend: run.CredentialLend,
 		// The summary is charged to the run, so its ledger row carries the
 		// run's function key like the run's own turns (RFC HZ).
 		ParentContext: run.ParentContext})
@@ -9798,6 +9812,8 @@ func (s *Server) withHookRun(ctx context.Context, ident hooks.Identity) context.
 		if s.store != nil {
 			if run, err := s.store.GetRun(ctx, ident.RunID); err == nil {
 				rid.CredentialsNoUserScope = run.CredentialsNoUserScope
+				// RFC IK: a lent name resolves for the hook as for the run.
+				rid.CredentialLend = run.CredentialLend
 			}
 		}
 	}

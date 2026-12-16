@@ -614,6 +614,12 @@ func (c *Context) execSelf(ctx context.Context) (tools.Result, error) {
 	if sm := tools.PolicyOf(ctx).StatementMethods; len(sm) > 0 {
 		out["statement_methods"] = sm
 	}
+	// credentials_lent: what this run's parent agent lent it at its start (RFC
+	// IK), so a child can tell which names resolve from its parent's scope.
+	// Names only, never a value; absent when nothing was lent.
+	if l := ident.CredentialLend; l != nil {
+		out["credentials_lent"] = map[string]any{"by_agent": l.Parent, "names": nonNilStrings(l.Names)}
+	}
 	// principal: the resolved auth identity (RFC L) — WHO this run acts as and
 	// what its credential may do. Non-secret: subject + tenant + scopes + the
 	// token DEF id and the 6-char log-correlation suffix; NEVER the bearer

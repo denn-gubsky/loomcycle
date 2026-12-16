@@ -232,6 +232,8 @@ func (b *boot) buildServer() {
 	// RFC AX: the keyability probe backs credential-aware routing for a
 	// restricted run (resolves only to providers the tenant can key itself).
 	srv.SetCredKeyable(credKeyable)
+	// RFC IK: what a parent agent lends a child at its start (names only).
+	srv.SetCredentialLends(credEngine.LentTo)
 	// The snapshot scan's check for a webhook's stored verification secret.
 	srv.SetCredToCompare(func(ctx context.Context, tenantID, name string) bool {
 		ok, err := credEngine.HasToCompare(ctx, tenantID, name)
