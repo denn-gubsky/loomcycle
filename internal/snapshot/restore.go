@@ -113,6 +113,10 @@ type RestoreOptions struct {
 	// the snapshot's and checks feeds with the defaults.
 	SurfacePages *SurfacePageBounds
 
+	// capturedAt is the envelope's created_at, set by Restore: a restored
+	// parked surface's times are held to it (restoreTimeCap).
+	capturedAt time.Time
+
 	// DocumentExists reports whether a document a restored Path name points
 	// at is on this host. It takes the dirent's own coordinates (tenant,
 	// scope, scope_id — the dirent plane's, which SQL Memory keys
@@ -391,6 +395,7 @@ func Restore(ctx context.Context, s store.Store, raw []byte, opts RestoreOptions
 	// restoreSectionOrder (restore_sections.go). Order matters for FK and
 	// naming reasons; each entry there says what it must come after, and
 	// TestRestoreSectionOrder_SatisfiesDependencies pins it.
+	opts.capturedAt = outer.CreatedAt
 	rs := &restoreRun{s: s, opts: opts, sections: sections, result: &result, scan: &credScan{}}
 	for _, sec := range restoreSectionOrder() {
 		if err := sec.restore(ctx, rs); err != nil {

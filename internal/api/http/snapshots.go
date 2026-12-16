@@ -457,6 +457,7 @@ func (s *Server) snapshotRestoreOptions(ctx context.Context, includeHistory bool
 		// this host's bounds, as an expose and a feeds write here are.
 		opts.SurfacePages = &snapshot.SurfacePageBounds{
 			MinIdleTimeoutS: lifecycle.MinPageIdleTimeoutS, MaxIdleTimeoutS: cfg.Workspace.Expose.MaxIdleTimeoutS,
+			MaxDataBytes: cfg.Workspace.Surface.MaxDataBytes,
 			Feeds: fluid.FeedOptions{MaxFeeds: cfg.Workspace.Surface.MaxFeeds, MinIntervalS: cfg.Workspace.Surface.FeedMinIntervalS},
 		}
 	}

@@ -316,7 +316,7 @@ func restoreParkedSurface(ctx context.Context, s store.Store, row store.Workspac
 	// A snapshot file is input nobody has checked: its times are held to
 	// the restore's now (a parked_at ahead would hold off the idle close),
 	// and its data, design and feeds pass the checks a write of them does.
-	sec = sanitizedSurface(ctx, s, row.TenantID, sec, opts.SurfacePages, time.Now().UTC(), note)
+	sec = sanitizedSurface(ctx, s, row.TenantID, sec, opts.SurfacePages, restoreTimeCap(opts.capturedAt, time.Now().UTC()), note)
 	// An owner deleted here after the surface came to be is gone (RFC IH
 	// §6.13.5): a snapshot taken before the delete never brings it back.
 	if gone, err := ownerDeletedSince(ctx, s, row, sec); err != nil {
@@ -410,6 +410,8 @@ func sanitizedSurface(ctx context.Context, s store.Store, tenantID string, sec *
 	if pages != nil {
 		feedOpts = pages.Feeds
 	}
+	// now is the latest a time of the surface may be: the restore's now,
+	// or the snapshot's own capture time when earlier (restoreTimeCap).
 	capAt := func(t time.Time) time.Time {
 		if t.After(now) {
 			return now
@@ -430,7 +432,11 @@ func sanitizedSurface(ctx context.Context, s store.Store, tenantID string, sec *
 		}
 	}
 	if out.Data != nil {
-		if _, err := fluid.ParseData([]byte(*out.Data)); err != nil || len(*out.Data) > fluid.MaxMaxDataBytes {
+		limit := fluid.MaxMaxDataBytes
+		if pages != nil && pages.MaxDataBytes > 0 && pages.MaxDataBytes < limit {
+			limit = pages.MaxDataBytes
+		}
+		if _, err := fluid.ParseData([]byte(*out.Data)); err != nil || len(*out.Data) > limit {
 			note("its data does not read or is over its bound; dropped")
 			out.Data = nil
 		}
@@ -498,6 +504,10 @@ func restoredFeeds(raw string, opt fluid.FeedOptions) (*string, string) {
 // operator's default applies) and checks feeds with fluid's defaults.
 type SurfacePageBounds struct {
 	MinIdleTimeoutS, MaxIdleTimeoutS int
+	// MaxDataBytes is workspace.surface.max_data_bytes: a restored data
+	// model past it is dropped, as a write of it here is refused. 0 holds
+	// it to fluid.MaxMaxDataBytes only.
+	MaxDataBytes int
 	Feeds                            fluid.FeedOptions
 }
 
@@ -563,4 +573,16 @@ func restoreFontLookup(ctx context.Context, s store.Store, tenantID string) flui
 		}
 		return fluid.TenantFont{Name: row.Name, Version: row.Version, Faces: body.Faces}, true, nil
 	}
+}
+
+// restoreTimeCap is the latest a restored surface's times may be: the
+// restore's now, or the snapshot's own capture time when it is set and
+// earlier. A surface cannot have come to be after the snapshot that holds
+// it, so a forged time never lands between a deletion mark the target wrote
+// after the capture and the restore (ownerDeletedSince).
+func restoreTimeCap(captured, now time.Time) time.Time {
+	if !captured.IsZero() && captured.Before(now) {
+		return captured.UTC()
+	}
+	return now
 }
