@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/audit"
+	"github.com/denn-gubsky/loomcycle/internal/credential/credentialdef"
 	"github.com/denn-gubsky/loomcycle/internal/netguard"
 	"github.com/denn-gubsky/loomcycle/internal/runident"
 )
@@ -398,5 +399,31 @@ func TestLend_APersonsRunWithTheWithheldLatchResolvesAsToday(t *testing.T) {
 	res, _, err := e.ResolveFor(ctx, "t", lendChild, "", "forge", lendTarget)
 	if err != nil || res.Value != "tenant-token" {
 		t.Errorf("ResolveFor = %q err=%v, want the tenant's as today", res.Value, err)
+	}
+}
+
+// parentFaultStore fails every read of the lending parent's agent scope, as a
+// store that cannot be read would.
+type parentFaultStore struct{ Store }
+
+func (s parentFaultStore) CredentialDefGet(ctx context.Context, tenantID, scope, scopeID, name string) (credentialdef.Row, error) {
+	if scope == "agent" && scopeID == lendParent {
+		return credentialdef.Row{}, errors.New("injected store fault")
+	}
+	return s.Store.CredentialDefGet(ctx, tenantID, scope, scopeID, name)
+}
+
+// A store fault while reading a recorded lent name is a refusal the run
+// holds (HeldButUnusable), never a miss: a miss lets the provider-key
+// binding fall back to the operator's key.
+func TestLend_AStoreFaultOnALentNameIsHeldButUnusable(t *testing.T) {
+	e, _ := lendEngine(t)
+	faulty := NewEngine(parentFaultStore{e.store}, e.sealer)
+	_, found, err := faulty.Resolve(childCtx("forge"), "t", lendChild, "", "forge")
+	if err == nil || !HeldButUnusable(err) || !errors.Is(err, ErrLendUnavailable) {
+		t.Errorf("Resolve err = %v (found=%v), want a held-but-unusable refusal", err, found)
+	}
+	if _, herr := faulty.HasKey(childCtx("forge"), "t", lendChild, "", "forge"); !HeldButUnusable(herr) {
+		t.Errorf("HasKey err = %v, want held but unusable", herr)
 	}
 }

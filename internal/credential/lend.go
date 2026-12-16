@@ -162,7 +162,11 @@ func (e *Engine) findLent(ctx context.Context, tenantID string, lend *runident.C
 			return credentialdef.Row{TenantID: tenantID, Scope: "agent", ScopeID: lend.Parent, Name: name}, true,
 				fmt.Errorf("%w (%q from agent %q: it no longer exists)", ErrLendUnavailable, name, lend.Parent)
 		}
-		return credentialdef.Row{}, false, err
+		// A fault is not a miss: a caller that falls back on a miss (the
+		// provider-key binding, to the operator's key) must not for a lent
+		// name. The cause is a store error, which carries no stored value.
+		return credentialdef.Row{TenantID: tenantID, Scope: "agent", ScopeID: lend.Parent, Name: name}, true,
+			fmt.Errorf("%w (%q from agent %q: it could not be read: %v)", ErrLendUnavailable, name, lend.Parent, err)
 	}
 	// Read at each use: removing the child from lend_to takes effect at its
 	// next lookup. A crypto key or an OAuth credential is never lent.
