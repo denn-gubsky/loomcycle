@@ -575,7 +575,17 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 	}
 	// Its pages close before the row goes (RFC IH §6.13.5, owner_gone): a
 	// page must not stay reachable on an account that is no more. A close
-	// that fails stops the delete, for the operator to retry.
+	// that fails stops the delete, for the operator to retry. Only for a row
+	// that is there: a delete that will answer 404 closes nothing, since a
+	// deployment that keeps no user rows has page owners all the same.
+	var nf *store.ErrNotFound
+	if _, err := s.store.UserGet(r.Context(), tenant, subject); errors.As(err, &nf) {
+		writeJSONError(w, http.StatusNotFound, "user_not_found", "no such user in this tenant")
+		return
+	} else if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "user_delete_failed", err.Error())
+		return
+	}
 	if err := s.closeUserSurfaces(r.Context(), tenant, subject); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "user_delete_failed", "the user's pages could not be closed: "+err.Error())
 		return

@@ -63,3 +63,20 @@ func TestDeleteUser_ClosesPersistentSurfacesFirst(t *testing.T) {
 		t.Error("the close after the delete ran on the request's context, which a client hanging up cancels")
 	}
 }
+
+// A DELETE of a subject with no user row answers 404 and closes nothing:
+// a deployment that keeps no user rows has page owners all the same.
+func TestDeleteUser_NotFoundClosesNoPages(t *testing.T) {
+	s, _ := tokenAuthServer(t, "legacy")
+	c := &fakeUserSurfaces{}
+	s.SetWorkspaceExposures(c, config.WorkspaceExposeConfig{}, 0)
+	acme := auth.Principal{TenantID: "acme", Subject: "ops", Scopes: []string{auth.ScopeTenant}}
+	rec := httptest.NewRecorder()
+	s.handleDeleteUser(rec, bodyReq("DELETE", "/v1/_users/ghost", "", acme, "subject", "ghost"))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("delete of no user: %d %s; want 404", rec.Code, rec.Body.String())
+	}
+	if len(c.closed) != 0 {
+		t.Fatalf("closed = %v; want no page closed by a delete that found no user", c.closed)
+	}
+}
