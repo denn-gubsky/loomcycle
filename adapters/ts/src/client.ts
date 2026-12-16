@@ -6479,7 +6479,13 @@ export class LoomcycleClient {
    *  `scope_id` places the credential for a named user (scope `user`) or
    *  agent (scope `agent`) — an operator's call outside a run (RFC ID part
    *  B); `allowed_urls` is then required, and `tenant` names another tenant
-   *  (admin only). The result carries `placed_by`. */
+   *  (admin only). The result carries `placed_by`.
+   *
+   *  `lend_to` (scope `agent` only, RFC IK) names the child agents (names or
+   *  `/`-globs) the agent lends this secret to: in a run with no person
+   *  behind it, a child the agent starts and its `spawn:` list allows
+   *  resolves it from the agent's scope. Leave it out to keep the stored
+   *  list; `[]` lends it to no one. */
   async createCredential(
     input: {
       scope: CredentialScope;
@@ -6489,6 +6495,7 @@ export class LoomcycleClient {
       value: string;
       allowed_urls?: string[];
       username?: string;
+      lend_to?: string[];
       expires_at?: string;
       backend?: "inline";
     },
@@ -6515,6 +6522,24 @@ export class LoomcycleClient {
       this.ctx,
       "/v1/_credentialdef",
       { op: "get", ...input },
+      opts,
+    );
+  }
+
+  /** Change which child agents an agent-scope credential is lent to (RFC
+   *  IK), without sending its value. `[]` lends it to no one. The agent
+   *  changes its own credential's; one an operator placed for the agent is
+   *  changed only by its placer, outside a run, naming the agent with
+   *  `scope_id`. Returns the credential's metadata. Mirrors
+   *  `POST /v1/_credentialdef {op:set_lend_to}`. */
+  async setCredentialLendTo(
+    input: { name: string; lend_to: string[]; scope_id?: string; tenant?: string },
+    opts?: { signal?: AbortSignal },
+  ): Promise<CredentialMeta> {
+    return postJSON<CredentialMeta>(
+      this.ctx,
+      "/v1/_credentialdef",
+      { op: "set_lend_to", scope: "agent", ...input },
       opts,
     );
   }
