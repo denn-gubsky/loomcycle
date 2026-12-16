@@ -860,32 +860,157 @@ export interface WorkspaceSurfaceState {
 }
 
 /** A workspace page's state, as `GET /v1/workspaces/exposures/{id}` answers
- *  it (RFC HI §4). Only the page's own user reads it. A closed page is kept
- *  for 24 hours, so a client can learn why it went. Never a bearer, a
- *  ticket, a frame capability or a host path. */
+ *  it (RFC HI §4). The page's own user reads it, and a member reads a live
+ *  shared surface's (RFC IH §6.3). A closed page is kept for 24 hours, so
+ *  its owner can learn why it went. Never a bearer, a ticket, a frame
+ *  capability or a host path. */
 export interface ExposureState {
   exposure_id: string;
   state: "live" | "closed";
   title: string;
   /** `page` or `panel`. */
   kind: string;
-  /** The workspace's name in its run. */
+  /** The workspace's name in its run. Blank for a member: the run and the
+   *  workspace are the owner's (RFC IH §7). */
   workspace: string;
+  /** The owner's run. Blank for a member. */
   run_id: string;
   /** A live page: when it closes idle (RFC 3339): its last use plus its idle
    *  timeout, or its lease's end when later. Absent once closed. */
   expires_at?: string;
   /** The page's lease end, while a client holds one (RFC 3339). */
   lease_expires_at?: string;
-  /** A closed page: `unexposed`, `released`, `idle` or `lost`. */
+  /** A closed page: `unexposed`, `released`, `idle`, `lost`, or for a
+   *  persistent surface (RFC IH §6.13.5) `closed`, `discarded`, `erased`,
+   *  `owner_gone`, `expired` or `persist_off`. */
   closed_reason?: string;
   /** A closed page: when it closed (RFC 3339). */
   closed_at?: string;
+  /** A shared surface read by a member (RFC IH §6.3): their role on it.
+   *  Absent for the owner. */
+  role?: ExposureMemberRole;
+  /** A shared surface read by a member: the owner's subject. Absent for the
+   *  owner. */
+  owner?: string;
+  /** In the `shared` listing: the name of the agent that opened the
+   *  surface. */
+  agent?: string;
+  /** In the `persistent` listing (RFC IH §6.13): `run` while a run holds
+   *  the surface, `parked` while none does. */
+  owner_state?: "run" | "parked";
+  /** In the `persistent` listing: what a member's event does while the
+   *  surface is parked, `queue` or `start`. */
+  on_event?: ExposurePersistOnEvent;
+  /** In the `persistent` listing: when the surface parked (RFC 3339);
+   *  absent while a run holds it. */
+  parked_since?: string;
+  /** In the `persistent` listing, a parked surface: how many events wait
+   *  for the run that adopts it. Absent when it could not be counted. */
+  queued_events?: number;
 }
 
-/** `GET /v1/workspaces/exposures`: the caller's live pages. */
+/** `GET /v1/workspaces/exposures`: the caller's live pages (or, with
+ *  `shared` / `persistent`, the surfaces shared with them / their own
+ *  persistent surfaces). */
 export interface ExposureList {
   exposures: ExposureState[];
+}
+
+/** A person's role on a shared surface (RFC IH §6.1). `owner` is never an
+ *  entry: it is the surface's user. */
+export type ExposureMemberRole = "participant" | "viewer";
+
+/** What a member's event does while a persistent surface is parked (RFC IH
+ *  §6.13.4): kept for the next run (`queue`), or starts the owner's agent
+ *  (`start`). */
+export type ExposurePersistOnEvent = "queue" | "start";
+
+/** One member entry of a shared surface (RFC IH §6.1): a user or a group of
+ *  the surface's tenant, as the member routes read and answer it. A run
+ *  added by the owning agent (`kind: "run"`) is listed too. */
+export interface ExposureMemberEntry {
+  kind: "user" | "group" | "run";
+  id: string;
+  role?: ExposureMemberRole;
+  /** When the entry lapses (RFC 3339), at most
+   *  `workspace.surface.sharing.max_member_ttl_s` ahead. */
+  expires_at?: string;
+}
+
+/** An entry to add with {@link LoomcycleClient.setExposureMembers}: a user
+ *  or a group of the caller's tenant. */
+export interface ExposureMemberInput {
+  kind: "user" | "group";
+  id: string;
+  role: ExposureMemberRole;
+  /** RFC 3339; omit for an entry that lasts as long as the surface. */
+  expires_at?: string;
+}
+
+/** An entry to remove with {@link LoomcycleClient.removeExposureMembers}. */
+export interface ExposureMemberKey {
+  kind: "user" | "group" | "run";
+  id: string;
+}
+
+/** `GET /v1/workspaces/exposure-members/{id}`: a surface's entries. */
+export interface ExposureMembers {
+  exposure_id: string;
+  members: ExposureMemberEntry[];
+}
+
+/** One entry of a share's answer: written, or refused with why
+ *  (`member_not_found`, `acl_denied`, …). A refused entry leaves the others
+ *  kept. */
+export interface ExposureMemberOutcome {
+  kind: string;
+  id: string;
+  role: string;
+  status: "added" | "refused";
+  error?: string;
+}
+
+/** `PUT /v1/workspaces/exposure-members/{id}`. */
+export interface ExposureMembersSet {
+  exposure_id: string;
+  members: ExposureMemberOutcome[];
+}
+
+/** `DELETE /v1/workspaces/exposure-members/{id}` by the owner or a tenant
+ *  operator: the entries removed. */
+export interface ExposureMembersRemoved {
+  exposure_id: string;
+  removed: ExposureMemberEntry[];
+}
+
+/** `DELETE /v1/workspaces/exposure-members/{id}` by a member: they left. */
+export interface ExposureLeft {
+  exposure_id: string;
+  left: true;
+}
+
+/** `DELETE /v1/workspaces/exposures/{id}`: the page closed for good. */
+export interface ExposureClosed {
+  exposure_id: string;
+  closed: true;
+}
+
+/** `PATCH /v1/workspaces/exposures/{id}`'s body: a persistent surface's
+ *  `on_event`, or `persist: false` to take persistence back. One of them. */
+export type ExposurePersistUpdate =
+  | { on_event: ExposurePersistOnEvent }
+  | { persist: false };
+
+/** `PATCH /v1/workspaces/exposures/{id}`: the surface as it now is. Taking
+ *  persistence back from a parked surface closes it, having no run to close
+ *  with (`state: "closed"`, `closed_reason: "released"`); from a live one,
+ *  the surface closes with its run as any other. */
+export interface ExposurePersistResult {
+  exposure_id: string;
+  persist: boolean;
+  state: "live" | "closed";
+  closed_reason?: string;
+  on_event?: ExposurePersistOnEvent;
 }
 
 /** `POST /v1/workspaces/exposure-leases/{id}`: the page's lease end, the

@@ -1132,6 +1132,33 @@ const st = await client.getExposure(surface.exposure_id);
 if (st.state === "closed") console.log(st.closed_reason);
 ```
 
+### Shared and persistent surfaces (RFC IH)
+
+A FluidUI surface's owner (the run's user) can share it with users and groups of the same tenant, each a `participant` (sees and acts, under their own id) or a `viewer` (sees only: the page draws its controls off and the server refuses a viewer's gesture with 403 `viewer`). A member opens the page with **their own** bearer through the same `exposureFrame` / `leaseExposure` calls; the owner's bearer and frame path never reach them. Sharing is off unless the operator turns on `workspace.surface.sharing.enabled` (else a 403 `sharing_off`). Every refusal of who may answers as an unknown id: the same 404.
+
+| Method | Returns | Notes |
+|---|---|---|
+| `listExposures({ shared: true })` | `Promise<ExposureState[]>` | The live surfaces shared with the caller, each with their `role`, the `owner`'s subject and the opening `agent`; `workspace` and `run_id` are blank (they are the owner's). Answers with a weak `ETag`. `GET /v1/workspaces/exposures?shared=true`. |
+| `listExposures({ persistent: true })` | `Promise<ExposureState[]>` | The caller's own persistent surfaces, live or parked, with `owner_state` (`run` or `parked`), `on_event`, `parked_since` and, for a parked one, `queued_events`. `GET /v1/workspaces/exposures?persistent=true`. Pass `shared` or `persistent`, not both. |
+| `getExposure(id)` | `Promise<ExposureState>` | Read by a member: a live shared surface's state, with their `role` and the `owner`; a closed one is a 404 for them. |
+| `exposureMembers(id)` | `Promise<ExposureMembers>` | The surface's entries (`user`, `group`, or a `run` the owning agent added), to its owner or a tenant operator. `GET /v1/workspaces/exposure-members/{id}`. |
+| `setExposureMembers(id, members, { mode?, withFeeds? })` | `Promise<ExposureMembersSet>` | Add entries (`mode: "add"`, the default) or replace them all (`"replace"`): the owner alone, with `runs:create`. Each entry is answered `added` or `refused` with an `error` (`member_not_found` for an unknown user or group or another tenant's, `acl_denied`); the others are kept. `expires_at` is at most `sharing.max_member_ttl_s` ahead. A surface with feeds is a 409 `feeds_shared` unless `withFeeds` and the operator's `sharing.allow_with_feeds`; past `max_members`, 409 `member_limit`. `PUT /v1/workspaces/exposure-members/{id}`. |
+| `removeExposureMembers(id, members \| "all")` | `Promise<ExposureMembersRemoved>` | Remove the named entries, or all: the owner or a tenant operator, with `runs:create`. A removed member's open page stops at its stream's next recheck (seconds). `DELETE /v1/workspaces/exposure-members/{id}`. |
+| `leaveExposure(id)` | `Promise<ExposureLeft>` | A member leaves: their own direct entry goes; an entry through a group stays the group's. The same route with an empty body. |
+| `closeExposure(id)` | `Promise<ExposureClosed>` | Close a page for good, live or parked (reason `closed`): its owner, or a tenant operator. `DELETE /v1/workspaces/exposures/{id}`. |
+| `updateExposurePersist(id, { on_event } \| { persist: false })` | `Promise<ExposurePersistResult>` | A persistent surface's owner, without a run: `on_event` `queue` (a member's event while parked waits for the next run) or `start` (it starts the owner's agent as the owner, charged to the owner); `persist: false` takes persistence back, and a parked surface then closes (`closed_reason: "released"`). Not persistent: 409 `not_persistent`. `PATCH /v1/workspaces/exposures/{id}`. |
+
+A member's lease keeps the page from going idle; a participant's also holds the owner's parked run, a viewer's does not. A member's `releaseExposureLease` ends nothing (the lease is everyone's latest end, so it lapses instead). On the run's stream, a member's event reaches the agent as a `channel_delivery` with `publisher_role` (`owner`, `participant`, or `agent` with `acting_for`), and a persistent surface whose run ends emits `surface_parked` instead of `surface_closed`.
+
+```ts
+// The owner shares a board with a group, read-only.
+await client.setExposureMembers(id, [{ kind: "group", id: "proj-123", role: "viewer" }]);
+
+// Bob, with his own bearer, finds what is shared with him and opens it.
+const shared = await bobClient.listExposures({ shared: true });
+for (const s of shared) console.log(s.title, "shared by", s.owner, "as", s.role);
+```
+
 ### Channels + run-state stream (v0.9.x n8n Phase 0)
 
 Two substrate-side surfaces added in the n8n integration's Phase 0 wire-API work. Useful for any orchestrator (not just n8n) that needs to see channel state or subscribe to run-state transitions.
