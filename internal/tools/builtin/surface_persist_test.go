@@ -33,6 +33,23 @@ func (f *fluidFixture) agentRun(t *testing.T, user, agent string, pol tools.Work
 	return tools.WithAgentName(f.runCtx(t, user, "", pol), agent)
 }
 
+// listedParkedSurface is the surface Workspace op=list names on its first
+// parked entry, nil with none.
+func listedParkedSurface(t *testing.T, f *fluidFixture, ctx context.Context) map[string]any {
+	t.Helper()
+	var listed struct {
+		Parked []map[string]any `json:"parked"`
+	}
+	if err := json.Unmarshal([]byte(f.mustOK(t, ctx, `{"op":"list"}`).Text), &listed); err != nil {
+		t.Fatal(err)
+	}
+	if len(listed.Parked) == 0 {
+		return nil
+	}
+	s, _ := listed.Parked[0]["surface"].(map[string]any)
+	return s
+}
+
 // endToolRun ends the run of ctx, as its end's release does.
 func (f *fluidFixture) endToolRun(t *testing.T, ctx context.Context) {
 	t.Helper()
@@ -93,6 +110,9 @@ func TestSurfaceAdopt_SameUserSameAgentAdoptsThroughTheTool(t *testing.T) {
 	f := newPersistToolFixture(t)
 	id := f.openKeptBoard(t)
 	ctx := f.agentRun(t, "alice", "planner", wsPersist)
+	if s := listedParkedSurface(t, f, ctx); s == nil || s["exposure_id"] != id || s["adoptable"] != true {
+		t.Fatalf("list's parked entry names surface %v; want the parked one, adoptable", s)
+	}
 	var opened map[string]any
 	if err := json.Unmarshal([]byte(f.mustOK(t, ctx, `{"op":"open","name":"board","lifetime":"durable"}`).Text), &opened); err != nil {
 		t.Fatal(err)
@@ -125,6 +145,9 @@ func TestSurfaceAdopt_OtherAgentOfUserRefusedThroughTheTool(t *testing.T) {
 	f := newPersistToolFixture(t)
 	id := f.openKeptBoard(t)
 	ctx := f.agentRun(t, "alice", "helper", wsPersist)
+	if s := listedParkedSurface(t, f, ctx); s == nil || s["adoptable"] != false {
+		t.Fatalf("list's parked entry names surface %v; want not adoptable", s)
+	}
 	var opened map[string]any
 	if err := json.Unmarshal([]byte(f.mustOK(t, ctx, `{"op":"open","name":"board","lifetime":"durable"}`).Text), &opened); err != nil {
 		t.Fatal(err)

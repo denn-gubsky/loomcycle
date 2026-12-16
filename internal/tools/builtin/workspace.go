@@ -962,21 +962,22 @@ func (w *Workspace) withParkedSurface(ctx context.Context, row store.WorkspaceRo
 	if err != nil || !ok {
 		return
 	}
-	s := parkedSurfaceEntry(ps)
+	out["surface"] = parkedSurfaceEntry(ctx, ps)
+}
+
+// parkedSurfaceEntry is a parked surface as the Workspace tool shows it:
+// never its tree or data, never who its members are. adoptable says
+// whether this run's agent is the one that kept it (D25); it grants
+// nothing, since op=adopt checks every grant again.
+func parkedSurfaceEntry(ctx context.Context, ps lifecycle.ParkedSurface) map[string]any {
+	s := map[string]any{"exposure_id": ps.Exposure.ID, "title": ps.Exposure.Title, "members": ps.Members, "queued_events": ps.QueuedEvents}
+	if ps.Exposure.ParkedAt != nil {
+		s["parked_since"] = ps.Exposure.ParkedAt.Format(time.RFC3339)
+	}
 	adoptable := ps.Record.Agent == tools.AgentName(ctx)
 	s["adoptable"] = adoptable
 	if !adoptable {
 		s["note"] = "another agent of your user kept this surface: only a run of that agent adopts it; it stays parked and served"
-	}
-	out["surface"] = s
-}
-
-// parkedSurfaceEntry is a parked surface as the Workspace tool shows it:
-// never its tree or data, never who its members are.
-func parkedSurfaceEntry(ps lifecycle.ParkedSurface) map[string]any {
-	s := map[string]any{"exposure_id": ps.Exposure.ID, "title": ps.Exposure.Title, "members": ps.Members, "queued_events": ps.QueuedEvents}
-	if ps.Exposure.ParkedAt != nil {
-		s["parked_since"] = ps.Exposure.ParkedAt.Format(time.RFC3339)
 	}
 	return s
 }
@@ -1232,7 +1233,7 @@ func parkedEntries(parked []lifecycle.ParkedWorkspace) []map[string]any {
 func (w *Workspace) withParkedSurfaces(ctx context.Context, parked []lifecycle.ParkedWorkspace, entries []map[string]any) {
 	for i, p := range parked {
 		if ps, ok, err := w.Manager.ParkedSurfaceOf(ctx, p.Row); err == nil && ok {
-			entries[i]["surface"] = parkedSurfaceEntry(ps)
+			entries[i]["surface"] = parkedSurfaceEntry(ctx, ps)
 		}
 	}
 }
