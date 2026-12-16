@@ -371,3 +371,45 @@ func TestDocumentSyncGitImages_ColumnMigratesOnAnOldScopeOnBothTiers(t *testing.
 		}
 	})
 }
+
+// An image redrawn here since the last sync and an image put in git over its
+// link are a part changed on both sides: the binding's conflict_rule decides
+// and a conflict is recorded. A pull never takes the file's image over the
+// redraw.
+func TestDocumentSyncGitImages_RedrawHereAndImageInGitIsAConflict(t *testing.T) {
+	cases := []struct {
+		name, direction, rule string
+		wantAsset             []byte
+		wantKept              string
+	}{
+		{"both, local rule", "both", "local", gitImgB, conflictKeptLocal},
+		{"pull, local rule", "pull", "local", gitImgB, conflictKeptNeither},
+		{"pull, hold", "pull", "hold", gitImgB, conflictKeptNeither},
+		{"pull, remote rule", "pull", "remote", gitImgC, conflictKeptRemote},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newGitSyncEnv(t)
+			docID, imgID := e.imageDoc(t, "Guide", "/kb/guide")
+			e.do(t, e.ctx, fmt.Sprintf(`{"op":"set_remote","scope":"user","id":%q,"source":"repo","remote_ref":"docs:docs/pic.md","direction":%q,"conflict_rule":%q,"images":"omit"}`, docID, tc.direction, tc.rule))
+			e.syncOp(t, docID, "sync", "push")
+
+			e.setImage(t, imgID, gitImgB)
+			remoteCommit(t, e.f, "docs", map[string]string{"docs/pic.md": "# Guide\n\n## Intro\n\nhello\n\n## Figure\n\n![a chart](" + dataURI(gitImgC) + ")\n"})
+			out := e.syncOp(t, docID, "sync", tc.direction)
+			if cs, _ := out["conflicts"].([]any); len(cs) != 1 {
+				t.Errorf("sync = %v, want one conflict", out)
+			}
+			if got := e.asset(t, imgID); !bytes.Equal(got, tc.wantAsset) {
+				t.Errorf("the image after the sync is %q, want %q", got, tc.wantAsset)
+			}
+			recs := e.conflicts(t, docID, "all")
+			if len(recs) != 1 {
+				t.Fatalf("conflict records = %v, want one", recs)
+			}
+			if rec := recs[0].(map[string]any); rec["kept"] != tc.wantKept || rec["rule"] != tc.rule {
+				t.Errorf("record = %v, want kept %s under %s", rec, tc.wantKept, tc.rule)
+			}
+		})
+	}
+}

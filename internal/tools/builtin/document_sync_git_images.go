@@ -146,3 +146,41 @@ func gitImageTakenIn(local, remote incomingPart) bool {
 	caption := unwrapGitImagePlaceholder(local.c.body, local.c.oldID)
 	return caption != local.c.body && strings.TrimSpace(caption) == strings.TrimSpace(remote.c.body)
 }
+
+// markRedrawnImages marks, under omit, each local image part whose asset was
+// set after the binding's last sync. Its text (the link) does not show the
+// redraw, so without the mark a sync would see the part unchanged here and
+// take an image put in git over the link, losing the redraw for good
+// (set_asset replaces the row). Marked, the part is changed on both sides and
+// the binding's conflict_rule decides, with a record.
+//
+// The marker is chunk_assets.created_at against last_sync_at, both this
+// runtime's clock; a binding with no last sync (made again since) counts every
+// image redrawn, which can only turn a pull into a recorded conflict.
+func (d *Document) markRedrawnImages(ctx context.Context, key sqlmem.ScopeKey, l *gitLocalDoc, b syncBinding) error {
+	if !b.omitImages() {
+		return nil
+	}
+	idx := map[string]int{}
+	var ids []any
+	for i, p := range l.parts {
+		if unwrapGitImagePlaceholder(p.c.body, p.c.oldID) != p.c.body {
+			idx[p.c.oldID] = i
+			ids = append(ids, p.c.oldID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	res, err := d.query(ctx, key, `SELECT chunk_id, created_at FROM chunk_assets WHERE chunk_id IN (`+placeholders(len(ids))+`)`, ids...)
+	if err != nil {
+		return fmt.Errorf("read the images' times: %w", err)
+	}
+	for _, row := range res.Rows {
+		at, _ := asInt64(row[1])
+		if b.LastSyncAt == nil || at > *b.LastSyncAt {
+			l.parts[idx[asStr(row[0])]].redrawn = true
+		}
+	}
+	return nil
+}

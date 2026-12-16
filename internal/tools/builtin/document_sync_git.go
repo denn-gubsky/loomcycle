@@ -195,7 +195,11 @@ func matchGitSides(base []editionPart, local, remote []incomingPart) gitSidesMat
 			m.localNew = append(m.localNew, i)
 			continue
 		}
-		m.local[s.held.id], m.localAct[s.held.id] = i, s.act
+		act := s.act
+		if act == actUnchanged && local[i].redrawn {
+			act = actSupersede
+		}
+		m.local[s.held.id], m.localAct[s.held.id] = i, act
 	}
 	rs, _ := matchEdition(remote, base)
 	for i, s := range rs {
@@ -378,6 +382,9 @@ func (d *Document) prepareGitDoc(ctx context.Context, key sqlmem.ScopeKey, mscop
 	w := &gitDocWork{b: b, ref: ref}
 	var err error
 	if w.local, err = d.gitLocalSnapshot(ctx, key, mscope, b.DocumentID, b.omitImages()); err != nil {
+		return nil, err
+	}
+	if err = d.markRedrawnImages(ctx, key, &w.local, b); err != nil {
 		return nil, err
 	}
 	if w.remote, w.blob, w.exists, err = s.read(ref.Path); err != nil {
