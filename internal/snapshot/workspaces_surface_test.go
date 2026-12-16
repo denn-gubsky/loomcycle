@@ -2,6 +2,7 @@ package snapshot
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -36,6 +37,11 @@ func TestSnapshotWorkspaces_AParkedSurfaceTravelsWithItsDurableRow(t *testing.T)
 		MemberID: "bob", Role: store.WorkspaceRoleParticipant, GrantedByKind: "person", GrantedBy: "alice"}}, false, 8, false); err != nil {
 		t.Fatal(err)
 	}
+	// A run entry a park could not remove is left out at capture (D29).
+	if err := w.st.WorkspaceExposureMemberPut(ctx, "acme", id, []store.WorkspaceExposureMember{{Kind: store.WorkspaceMemberRun,
+		MemberID: "run_helper", Role: store.WorkspaceRoleParticipant, GrantedByKind: "run", GrantedBy: w.ended}}, false, 8, false); err != nil {
+		t.Fatal(err)
+	}
 	if err := w.st.WorkspaceExposureAssetsPut(ctx, "acme", id, []store.WorkspaceExposureAsset{
 		{Path: "pics/a.png", SHA256: sum([]byte("PNG")), MediaType: "image/png", Bytes: []byte("PNG")}}); err != nil {
 		t.Fatal(err)
@@ -54,6 +60,11 @@ func TestSnapshotWorkspaces_AParkedSurfaceTravelsWithItsDurableRow(t *testing.T)
 	}
 	if ms, err := dst.WorkspaceExposureMemberList(ctx, "acme", id); err != nil || len(ms) != 1 || ms[0].MemberID != "bob" {
 		t.Fatalf("restored members = %+v, %v", ms, err)
+	}
+	for _, w := range res.Warnings {
+		if strings.Contains(w, "run_helper") {
+			t.Fatalf("a run member was captured: %q", w)
+		}
 	}
 	if a, err := dst.WorkspaceExposureAssetGet(ctx, "acme", id, "pics/a.png"); err != nil || string(a.Bytes) != "PNG" {
 		t.Fatalf("restored copy = %+v, %v", a, err)
