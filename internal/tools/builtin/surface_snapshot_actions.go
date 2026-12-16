@@ -269,6 +269,10 @@ func snapshotEvents(t fluid.Tree, d fluid.Data, posts []workspace.SnapshotPost) 
 				Name  string          `json:"name"`
 				Value json.RawMessage `json:"value,omitempty"`
 				TZ    string          `json:"tz,omitempty"`
+				// SeenRev is the revision the page drew (RFC IH §6.7): every
+				// event carries it. A snapshot draws the stored tree, so it
+				// says nothing more here.
+				SeenRev *int `json:"seen_rev,omitempty"`
 			}
 			if strictJSON(json.RawMessage(p.Body), &in) != nil {
 				continue
