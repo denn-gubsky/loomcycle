@@ -683,7 +683,7 @@ func (s *Server) fluidPost(x *exposureHandler, w http.ResponseWriter, r *http.Re
 				re.quiet = quiet
 			}
 			if g := fluid.EventGuards(tree, m.Node, m.Name); g.Exclusive || g.Claim {
-				if a, refused := fluidGuardPrecheck(stored, m, g, p.Subject); refused {
+				if a, refused := fluidGuardPrecheck(stored, m, g); refused {
 					fluidPublishAnswer(w, a)
 					return
 				}
@@ -786,6 +786,12 @@ func (s *Server) fluidErrorPost(w http.ResponseWriter, r *http.Request, e store.
 	if err := decodeFluidStrict(raw, &in); err != nil {
 		fluidAnswer(w, http.StatusUnprocessableEntity, map[string]any{"error": "invalid_event", "detail": err.Error()})
 		return
+	}
+	if in.Rev != nil && *in.Rev > tree.Rev {
+		// Taken as the stored revision, never refused: a refusal would let
+		// a page probe how far the stored tree has moved (RFC IH §6.4).
+		rev := tree.Rev
+		in.Rev = &rev
 	}
 	body, err := json.Marshal(fluid.Message{Fluid: fluid.Version, Kind: fluid.KindError, Rev: in.Rev, Message: in.Message})
 	if err == nil {
