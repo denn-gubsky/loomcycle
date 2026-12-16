@@ -600,6 +600,20 @@ describe("ontology rollback", () => {
     expect(plain.questions_run).toBeUndefined();
   });
 
+  it("acceptOntologyChange sends margins and reads a scheme accept's placements job", async () => {
+    const { client, fetchMock } = makeClient([
+      jsonResponse({
+        tenant: "acme", confirmed: true,
+        scheme_accepted: { scheme: "Stances", concepts: 2, warnings: [], job: "j1" },
+      }),
+    ]);
+    const res = await client.acceptOntologyChange("p1", { margins: { "2": 0.05, "1": null } });
+    expect(JSON.parse(fetchMock.mock.calls[0]![1]!.body as string)).toEqual({
+      chunk_id: "p1", action: "accept", margins: { "2": 0.05, "1": null },
+    });
+    expect(res.scheme_accepted!.job).toBe("j1");
+  });
+
   it("acceptOntologyChange throws plan_required with the server's code", async () => {
     const { client } = makeClient([
       jsonResponse({ code: "plan_required", error: "accept: plan_required: …", fingerprint: "e".repeat(64) }, 409),

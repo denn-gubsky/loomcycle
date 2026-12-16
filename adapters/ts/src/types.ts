@@ -2932,6 +2932,11 @@ export interface OntologySchemeAccepted {
   /** The accept added the Schemes section the proposal carried. */
   section_created?: boolean;
   warnings?: string[];
+  /** The placements job a generated scheme drawn from a draft started: it
+   *  files the draft's placement proposals in the background, and
+   *  {@link LoomcycleClient.getOntologyJob} reads it. Absent when none was
+   *  started. */
+  job?: string;
 }
 
 /** Result of {@link LoomcycleClient.acceptOntologyChange}: the ontology's

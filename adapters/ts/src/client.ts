@@ -1402,10 +1402,21 @@ export class LoomcycleClient {
    * accept writes and again once it applied, and the result carries
    * `questions_run` ({@link OntologyQuestionsCompare}). A refused accept
    * answers no run; nothing is stored.
+   *
+   * A generated scheme drawn from a draft starts a placements job (RFC HU
+   * P6), whose id `scheme_accepted.job` carries; `margins` sets its threshold
+   * per level, keyed by the level (`{"2": 0.05}`; a negative or null margin
+   * turns a level off), node_stats assign's defaults when absent.
    */
   async acceptOntologyChange(
     chunkId: string,
-    opts?: { tenant?: string; planFingerprint?: string; runQuestions?: boolean; signal?: AbortSignal },
+    opts?: {
+      tenant?: string;
+      planFingerprint?: string;
+      runQuestions?: boolean;
+      margins?: Record<string, number | null>;
+      signal?: AbortSignal;
+    },
   ): Promise<AcceptOntologyChangeResult> {
     const q = opts?.tenant !== undefined
       ? `?tenant=${encodeURIComponent(opts.tenant)}`
@@ -1413,6 +1424,7 @@ export class LoomcycleClient {
     const body: Record<string, unknown> = { chunk_id: chunkId, action: "accept" };
     if (opts?.planFingerprint) body.plan_fingerprint = opts.planFingerprint;
     if (opts?.runQuestions) body.run_questions = true;
+    if (opts?.margins) body.margins = opts.margins;
     return postJSON<AcceptOntologyChangeResult>(
       this.ctx,
       `/v1/_ontology/proposals${q}`,

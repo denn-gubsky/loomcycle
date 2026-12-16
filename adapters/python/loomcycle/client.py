@@ -2549,7 +2549,13 @@ class LoomcycleClient:
         return out
 
     async def accept_ontology_change(
-        self, chunk_id: str, *, plan_fingerprint: str = "", tenant: str = "", run_questions: bool = False
+        self,
+        chunk_id: str,
+        *,
+        plan_fingerprint: str = "",
+        tenant: str = "",
+        run_questions: bool = False,
+        margins: Optional[Mapping[str, float]] = None,
     ) -> Mapping[str, Any]:
         """Accept an open change or retire proposal of the tenant ontology:
         the change it carries is applied to the entry it names through the
@@ -2559,7 +2565,7 @@ class LoomcycleClient:
         ``POST /v1/_ontology/proposals`` (action ``accept``) over the
         ``AcceptOntologyChange`` RPC. A scheme proposal (a whole scheme, a
         concept carrying structured directives, an import) is accepted with
-        its concepts and answers ``scheme_accepted`` ``{scheme, concepts,
+        its concepts and answers ``scheme_accepted`` ``{scheme, concepts, job,
         section_created, warnings}`` in place of ``change_accepted``; a
         proposal of another kind (an add, a subject) is refused
         ``not_a_change_proposal``.
@@ -2584,9 +2590,18 @@ class LoomcycleClient:
         ``partially_applied`` (``.applied`` lists the writes made),
         ``invalid_proposal``, ``entry_locked``, ``rename_job_pending``,
         ``target_changed``, ``invalid_request``, ``forbidden``,
-        ``unavailable``."""
+        ``unavailable``.
+
+        A generated scheme drawn from a draft starts a placements job (RFC HU
+        P6), whose id ``scheme_accepted["job"]`` carries; *margins* sets its
+        threshold per level, keyed by the level (``{"2": 0.05}``; a negative
+        margin turns a level off), node_stats assign's defaults when omitted."""
         req = pb.AcceptOntologyChangeRequest(
-            tenant=tenant, chunk_id=chunk_id, plan_fingerprint=plan_fingerprint, run_questions=run_questions
+            tenant=tenant,
+            chunk_id=chunk_id,
+            plan_fingerprint=plan_fingerprint,
+            run_questions=run_questions,
+            margins=dict(margins or {}),
         )
         try:
             resp = await self._stub.AcceptOntologyChange(req, metadata=self._auth_metadata())
@@ -2625,6 +2640,7 @@ class LoomcycleClient:
                 "concepts": sa.concepts,
                 "section_created": sa.section_created,
                 "warnings": list(sa.warnings),
+                "job": sa.job,
             }
         if resp.HasField("questions_run"):
             out["questions_run"] = _ontology_questions_compare(resp.questions_run)
