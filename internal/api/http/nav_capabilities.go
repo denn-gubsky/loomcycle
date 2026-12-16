@@ -83,6 +83,10 @@ var navSurfaces = []navSurface{
 	{ID: "limits", Method: "GET", Path: "/v1/_limits"},
 	{ID: "routing", Method: "GET", Path: "/v1/_routing"},
 	{ID: "ontology", Method: "GET", Path: "/v1/_ontology"},
+	// The taxonomy studio clusters and edits drafts through POST /v1/_document,
+	// which admits a member too, but op=cluster and op=cluster_edit are an
+	// operator's. Anchored on the ontology read the page loads first.
+	{ID: "taxonomy-studio", Method: "GET", Path: "/v1/_ontology", Operator: true},
 	// The statement review queue. Its route admits a member too, but only an
 	// operator or a member granted review somewhere sees the page.
 	{ID: "review", Method: "GET", Path: "/v1/_statements/review", Reviewer: true},

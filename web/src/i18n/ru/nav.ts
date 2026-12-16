@@ -13,6 +13,7 @@ export const nav: Record<string, string> = {
   "nav.item.memory": "память",
   "nav.item.volumes": "тома",
   "nav.item.ontology": "онтология",
+  "nav.item.taxonomy-studio": "студия таксономий",
   "nav.item.review": "проверка",
   "nav.item.integrations": "интеграции",
   "nav.item.channels": "каналы",

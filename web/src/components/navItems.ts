@@ -30,6 +30,7 @@ import {
   Radio,
   ScrollText,
   Server,
+  Shapes,
   ShieldCheck,
   Split,
   Telescope,
@@ -105,6 +106,10 @@ export const NAV_ITEMS: NavItem[] = [
   // (isTenantConfinedDefPath), /v1/_limits, /v1/_routing, /v1/_retention and
   // /v1/_erasure.
   { id: "ontology", to: "/ontology", label: "ontology", Icon: Network, vis: "tenant" },
+  // The taxonomy studio (RFC HU P6): cluster the tenant's documents in one lens
+  // and edit the draft with the studio agent. Operator only: the server's row
+  // (nav_capabilities.go) answers no to a member.
+  { id: "taxonomy-studio", to: "/taxonomy-studio", label: "taxonomy studio", Icon: Shapes, vis: "tenant" },
   // The statement review queue (RFC FS). The server's answer decides: it shows
   // the page to an operator, or to a member an access-control list grants review.
   { id: "review", to: "/review", label: "review", Icon: ListChecks, vis: "tenant" },
@@ -183,7 +188,7 @@ export const NAV_GROUPS: NavGroup[] = [
     label: "knowledge",
     Icon: BookOpen,
     zone: "workspace",
-    items: ["paths", "memory", "volumes", "ontology", "review"],
+    items: ["paths", "memory", "volumes", "ontology", "taxonomy-studio", "review"],
   },
   {
     key: "g-connections",
