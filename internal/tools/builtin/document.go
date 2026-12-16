@@ -497,6 +497,7 @@ const documentInputSchema = `{
 		"source":      {"type": "string", "description": "set_remote: the document_sources name to bind this document (or, with under_path, a folder) to: a peer loomcycle, or a git repository (kind git)."},
 		"remote_ref":  {"type": "string", "description": "set_remote: on a peer, the remote document's path (or id) there, whose keyed chunks sync reconciles with this one; on a git source, <branch>:<path> of a file in its repository (with under_path, <branch>:<directory>)."},
 		"conflict_rule": {"type": "string", "enum": ["local","remote","hold"], "description": "set_remote: what a sync in both directions does with a part both sides changed: local (default) keeps this document's, remote takes the remote's, hold writes neither until a person resolves it. Kept on the binding."},
+		"images":      {"type": "string", "enum": ["inline","omit"], "description": "set_remote, git only (a document or a folder): how an image part is written to the file. inline (default) writes its bytes as a data URI; omit writes the link ![caption](loom-image:<chunk id>), so redrawing an image alone changes nothing in the file and makes no commit, and a pull keeps the stored image (one put in git as a data URI over the link is pulled). A folder's documents follow the folder's value. Kept on the binding. A peer, Skybits or Google Docs binding refuses it."},
 		"conflict_id": {"type": "string", "description": "resolve_conflict: the conflict record to settle (an id list_conflicts returns)."},
 		"take":        {"type": "string", "enum": ["local","remote","text"], "description": "resolve_conflict: the version both sides get: local (this document's part), remote (the file's), or text (body, and title if given)."},
 		"allow_mass_change": {"type": "boolean", "description": "sync: run a sync the mass-change guard would stop (one that would change more than storage.sync_max_change_percent of the document's parts, default 30%, or of a folder's documents). diff_remote shows the guard's reading first."},
@@ -962,6 +963,8 @@ type docInput struct {
 	// both sides changed, and whether it syncs on its own.
 	ConflictRule string `json:"conflict_rule,omitempty"`
 	Auto         *bool  `json:"auto,omitempty"`
+	// Images (set_remote, git only; RFC IC Amendment 1): inline | omit.
+	Images string `json:"images,omitempty"`
 	// ConflictID / Take (resolve_conflict) and AllowMassChange (sync), RFC IC P3.
 	ConflictID      string `json:"conflict_id,omitempty"`
 	Take            string `json:"take,omitempty"`
@@ -2002,6 +2005,9 @@ func (d *Document) provisionTables(ctx context.Context, key sqlmem.ScopeKey) err
 		return err
 	}
 	if err := d.migrateReleaseRedacted(ctx, key); err != nil {
+		return err
+	}
+	if err := d.migrateSyncImages(ctx, key); err != nil {
 		return err
 	}
 	// Last: chunk_edges is rebuilt by migrateEdgeStatements on an old scope, which
@@ -6891,6 +6897,14 @@ func (d *Document) renderChunkTree(ctx context.Context, key sqlmem.ScopeKey, msc
 
 // renderChunkTreeFrom is renderChunkTree over any source.
 func renderChunkTreeFrom(src chunkTreeSource, b *strings.Builder, rows []chunkRow, byParent map[string][]chunkRow, depth int, includeMeta bool) error {
+	return renderChunkTreeImages(src, b, rows, byParent, depth, includeMeta, false)
+}
+
+// renderChunkTreeImages is renderChunkTreeFrom that, with omitImages, writes an
+// image chunk's asset as a link to the chunk (gitImagePlaceholder) instead of
+// its bytes: a git binding's images:omit (RFC IC Amendment 1). export_md never
+// omits.
+func renderChunkTreeImages(src chunkTreeSource, b *strings.Builder, rows []chunkRow, byParent map[string][]chunkRow, depth int, includeMeta, omitImages bool) error {
 	// RFC BS Phase 2b — expand `![[…]]` embeds ONLY in clean mode. In
 	// metadata/round-trip mode the body stays verbatim, or an
 	// export(include_metadata=true)→import_md would bake the expanded copy in
@@ -6928,7 +6942,9 @@ func renderChunkTreeFrom(src chunkTreeSource, b *strings.Builder, rows []chunkRo
 		case row.Type == "mermaid" && cb.Body != "":
 			b.WriteString("\n```mermaid\n" + cb.Body + "\n```\n")
 		case row.Type == "image":
-			if c.hasAsset {
+			if c.hasAsset && omitImages {
+				b.WriteString("\n" + gitImagePlaceholder(cb.Body, row.ID) + "\n")
+			} else if c.hasAsset {
 				b.WriteString("\n![" + imgAltForExport(cb.Body) + "](data:" + c.assetMT + ";base64," + base64.StdEncoding.EncodeToString(c.asset) + ")\n")
 			} else if cb.Body != "" {
 				b.WriteString("\n" + cb.Body + "\n")

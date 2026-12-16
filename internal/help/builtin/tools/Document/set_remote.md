@@ -61,6 +61,38 @@ grant.
 - `auto` — `true` lets a `push` or `both` binding sync on its own when its
   document changes here (needs the change feed; see `sync`, "Syncs no one
   calls"); default `false`.
+- `images` — git sources only (a document or a folder): `inline` (default)
+  or `omit`. See "Images in a git file" below. A peer, Skybits or Google Docs
+  binding refuses it.
+
+## Images in a git file
+
+By default (`inline`) an image part is written to the file with its bytes, as
+`export_md` writes it: `![caption](data:image/png;base64,...)`. With
+`images: "omit"` the part keeps its heading and caption, and the bytes are
+replaced by a link to the image's chunk:
+`![caption](loom-image:<chunk id>)`.
+
+- Redrawing an image alone (`set_asset`) changes nothing in the file: no
+  commit, `diff_remote` shows nothing outgoing, and the binding stays
+  `in_sync`.
+- A pull keeps the stored image. An untouched link counts as unchanged, and a
+  deleted one is a part removed in the file, which deletes nothing here. A
+  caption edited in the link sets the caption. A link replaced in the file by
+  a real image (a data URI) is pulled as the chunk's new image, unless the
+  image here was redrawn since the last sync: then the part changed on both
+  sides, `conflict_rule` decides and a conflict is recorded (the file's image
+  never silently replaces the redraw).
+- A folder's documents follow the folder's `images`, whatever their own
+  bindings say; a change to the folder reaches them at its next sync.
+- Changing `images` on an existing binding (binding again to the same file)
+  changes only what loomcycle writes: the binding reads `local_ahead`, and the
+  next push rewrites the file once, with no conflict and nothing pulled.
+  Binding the same file again without `images` (to change the direction, the
+  rule or `auto`) keeps the stored value; pass `images: "inline"` to switch
+  back. Binding another file without it starts at `inline`.
+
+`export_md` is not affected: it always writes the bytes.
 
 ## A folder and a git directory
 
@@ -97,6 +129,9 @@ to the binding and remove the field.
   the doc's id or its `https://<host>/documents/<id>` URL.
 - `set_remote: remote_ref "..." is not a Google Doc id or URL` — pass the
   doc's id or its `https://docs.google.com/document/d/<id>/...` URL.
+- `set_remote: images is a git binding's setting; a peer, Skybits or Google Docs
+  binding takes none` — leave `images` out.
+- `set_remote: images must be "inline" (default) or "omit"`.
 
 ## Examples
 
@@ -127,6 +162,12 @@ sides changed for a person:
 
 ```json
 {"op": "set_remote", "path": "/docs/runbook", "source": "gdocs", "remote_ref": "https://docs.google.com/document/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789/edit", "direction": "both", "conflict_rule": "hold"}
+```
+
+Bind a document to a git file, writing its images as links to their chunks:
+
+```json
+{"op": "set_remote", "path": "/docs/runbook", "source": "handbook-repo", "remote_ref": "docs:runbook.md", "direction": "push", "images": "omit"}
 ```
 
 Bind a folder to a repository directory:

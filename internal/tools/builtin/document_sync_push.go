@@ -369,7 +369,7 @@ func (p *DocumentSyncPusher) lastAfter(k syncPushDoc, bindingHash string) string
 // writes nothing: harmless, so they are not aligned.
 func (p *DocumentSyncPusher) localHash(ctx context.Context, tenant string, key sqlmem.ScopeKey, mscope store.MemoryScope, docID string) (string, bool) {
 	ctx = tools.WithRunIdentity(noWrites(ctx), tools.RunIdentityValue{TenantID: tenant})
-	local, err := p.d.gitLocalSnapshot(ctx, key, mscope, docID)
+	local, err := p.d.gitLocalSnapshot(ctx, key, mscope, docID, p.d.bindingImagesNoProvision(ctx, key, docID))
 	if err != nil {
 		p.logger.DebugContext(ctx, "document sync push: hashing the document failed",
 			"tenant", tenant, "scope", string(mscope), "document_id", docID, "err", err)

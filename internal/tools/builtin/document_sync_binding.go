@@ -84,6 +84,9 @@ type syncBinding struct {
 	Direction    string
 	ConflictRule string
 	Auto         bool
+	// Images: "" (inline) or "omit", a git binding's image render (RFC IC
+	// Amendment 1).
+	Images string
 	// The identity a sync acts as (Q11): the tenant, the subject that bound the
 	// document and its token class and token def (what the resolver compiles a
 	// subject's rules from), and the agent when it was bound from a run.
@@ -117,6 +120,9 @@ func (b syncBinding) view() map[string]any {
 	if b.Agent != "" {
 		m["agent"] = b.Agent
 	}
+	if b.Kind == config.DocumentSourceKindGit {
+		m["images"] = b.imagesView()
+	}
 	if b.RemoteRevision != "" {
 		m["remote_revision"] = b.RemoteRevision
 	}
@@ -139,6 +145,12 @@ const syncBindingCols = `document_id, source, remote_ref, kind, direction, confl
 	COALESCE(subject_class, ''), COALESCE(subject_token, ''), COALESCE(agent, ''), COALESCE(remote_revision, ''),
 	COALESCE(local_hash, ''), last_sync_at, COALESCE(last_outcome, ''), state, created_at, updated_at`
 
+// syncBindingColsImages is syncBindingCols with the images setting (RFC IC
+// Amendment 1), for the reads that provision the scope first. The trigger's
+// no-provision read keeps syncBindingCols: a scope whose table predates the
+// column would otherwise read as having no binding at all.
+const syncBindingColsImages = syncBindingCols + `, COALESCE(images, '')`
+
 func scanSyncBinding(r []any) syncBinding {
 	auto, _ := asInt64(r[6])
 	b := syncBinding{
@@ -152,12 +164,15 @@ func scanSyncBinding(r []any) syncBinding {
 	}
 	b.CreatedAt, _ = asInt64(r[17])
 	b.UpdatedAt, _ = asInt64(r[18])
+	if len(r) > 19 {
+		b.Images = asStr(r[19])
+	}
 	return b
 }
 
 // bindingRow reads a document's binding row.
 func (d *Document) bindingRow(ctx context.Context, key sqlmem.ScopeKey, docID string) (syncBinding, bool, error) {
-	res, err := d.query(ctx, key, `SELECT `+syncBindingCols+` FROM document_sync_bindings WHERE document_id = ?`, docID)
+	res, err := d.query(ctx, key, `SELECT `+syncBindingColsImages+` FROM document_sync_bindings WHERE document_id = ?`, docID)
 	if err != nil {
 		return syncBinding{}, false, err
 	}
@@ -284,11 +299,11 @@ func (d *Document) saveBinding(ctx context.Context, key sqlmem.ScopeKey, b syncB
 		}
 		return d.execTxn(ctx, txnID, `INSERT INTO document_sync_bindings (document_id, source, remote_ref, kind, direction,
 			conflict_rule, auto, tenant_id, subject, subject_class, subject_token, agent, remote_revision, local_hash,
-			last_sync_at, last_outcome, state, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			last_sync_at, last_outcome, state, created_at, updated_at, images)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			b.DocumentID, b.Source, b.RemoteRef, b.Kind, b.Direction, b.ConflictRule, auto, b.TenantID, b.Subject,
 			nullIfEmpty(b.SubjectClass), nullIfEmpty(b.SubjectToken), nullIfEmpty(b.Agent), nullIfEmpty(b.RemoteRevision),
-			nullIfEmpty(b.LocalHash), lastSync, nullIfEmpty(b.LastOutcome), b.State, b.CreatedAt, b.UpdatedAt)
+			nullIfEmpty(b.LocalHash), lastSync, nullIfEmpty(b.LastOutcome), b.State, b.CreatedAt, b.UpdatedAt, nullIfEmpty(b.Images))
 	})
 }
 
@@ -568,7 +583,7 @@ func (d *Document) listBindings(ctx context.Context, key sqlmem.ScopeKey, in doc
 		}
 		under = p
 	}
-	res, err := d.query(ctx, key, `SELECT `+syncBindingCols+` FROM document_sync_bindings b
+	res, err := d.query(ctx, key, `SELECT `+syncBindingColsImages+` FROM document_sync_bindings b
 		WHERE document_id IN (SELECT id FROM documents WHERE documents.deleted_at IS NULL) ORDER BY document_id`)
 	if err != nil {
 		return errFrom("list_bindings: "+err.Error(), err), nil

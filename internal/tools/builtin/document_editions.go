@@ -509,6 +509,10 @@ type incomingPart struct {
 	c        mdChunk
 	anchor   string
 	parentAn string // "" = under the root
+	// redrawn: a local part whose image changed since the binding's last sync
+	// while its text did not (a git binding under images:omit, RFC IC
+	// Amendment 1). A sync's match counts it changed here.
+	redrawn bool
 }
 
 // incomingEditionParts keys an edition's parts (its chunks below the title, in

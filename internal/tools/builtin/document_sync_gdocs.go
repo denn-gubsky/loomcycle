@@ -205,7 +205,7 @@ func gdocsGone(text string) bool {
 // yet), it is the remote's title and the merge pulls it like any change there.
 func (d *Document) prepareGDocsDoc(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, b syncBinding, docID string, r gdocsRead) (*gdocsWork, error) {
 	w := &gdocsWork{gitDocWork: &gitDocWork{b: b, ref: gitSyncRef{Path: docID}, canon: canonicalGDocs}, docID: docID, read: r}
-	local, err := d.gitLocalSnapshot(ctx, key, mscope, b.DocumentID)
+	local, err := d.gitLocalSnapshot(ctx, key, mscope, b.DocumentID, false)
 	if err != nil {
 		return nil, err
 	}

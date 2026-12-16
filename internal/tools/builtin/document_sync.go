@@ -96,6 +96,16 @@ func (d *Document) setRemote(ctx context.Context, key sqlmem.ScopeKey, mscope st
 	if rule != syncConflictLocal && rule != syncConflictRemote && rule != syncConflictHold {
 		return errValidation(fmt.Sprintf("set_remote: conflict_rule must be \"local\" (default), \"remote\" or \"hold\", got %q", rule), ""), nil
 	}
+	// images (RFC IC Amendment 1) is a git binding's: a peer, Skybits or Google
+	// Docs copy is not a file a sync renders.
+	images, ierr := normalizeSyncImages(in.Images)
+	if ierr != nil {
+		return errValidation("set_remote: "+ierr.Error(), ""), nil
+	}
+	if in.Images != "" && ds.Kind != config.DocumentSourceKindGit {
+		return errValidation("set_remote: images is a git binding's setting; a peer, Skybits or Google Docs binding takes none",
+			"Leave images out, or bind the document to a git source."), nil
+	}
 	// The run's sync grant (Q8), before a document or a folder is bound.
 	if r := syncGrantRefusal(ctx, "set_remote", direction); r != nil {
 		return *r, nil
@@ -106,7 +116,7 @@ func (d *Document) setRemote(ctx context.Context, key sqlmem.ScopeKey, mscope st
 		if ferr != nil {
 			return errValidation("set_remote: under_path: "+ferr.Error(), ""), nil
 		}
-		return d.setRemoteFolder(ctx, key, folder, in, ds, direction, rule)
+		return d.setRemoteFolder(ctx, key, folder, in, ds, direction, rule, images)
 	}
 	// A git binding names a file on a branch of the source's repository; the
 	// reference is checked now, the remote is not reached.
@@ -136,25 +146,27 @@ func (d *Document) setRemote(ctx context.Context, key sqlmem.ScopeKey, mscope st
 	}
 	// Binding again replaces the binding, which ends the old one: a run must
 	// hold the old direction too, as unbind asks.
-	if !tools.IsOffRunPlane(ctx) {
-		old, bound, err := d.readBinding(ctx, key, mscope, docID)
-		if err != nil {
-			return errFrom("set_remote: "+err.Error(), err), nil
-		}
-		if bound {
-			if r := syncGrantRefusal(ctx, "set_remote", old.Direction); r != nil {
-				return *r, nil
-			}
+	old, bound, err := d.readBinding(ctx, key, mscope, docID)
+	if err != nil {
+		return errFrom("set_remote: "+err.Error(), err), nil
+	}
+	if bound && !tools.IsOffRunPlane(ctx) {
+		if r := syncGrantRefusal(ctx, "set_remote", old.Direction); r != nil {
+			return *r, nil
 		}
 	}
 	kind := ds.Kind
 	if kind == "" {
 		kind = config.DocumentSourceKindLoomcycle
 	}
+	images = keptImages(in, images, old, bound)
 	now := time.Now().UnixNano()
 	b := syncBinding{DocumentID: docID, Source: in.Source, RemoteRef: in.RemoteRef, Kind: kind, Direction: direction,
-		ConflictRule: rule, Auto: in.Auto != nil && *in.Auto, State: syncStateNeverSynced, CreatedAt: now, UpdatedAt: now}
+		ConflictRule: rule, Auto: in.Auto != nil && *in.Auto, Images: images, State: syncStateNeverSynced, CreatedAt: now, UpdatedAt: now}
 	b.TenantID, b.Subject, b.SubjectClass, b.SubjectToken, b.Agent = bindingIdentity(ctx)
+	if bound && imagesSwitched(old, b) && d.documentHasImage(ctx, key, docID) {
+		b.State = syncStateLocalAhead
+	}
 	if err := d.saveBinding(ctx, key, b); err != nil {
 		return errFrom("set_remote: "+err.Error(), err), nil
 	}

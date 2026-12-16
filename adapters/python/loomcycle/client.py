@@ -1371,6 +1371,12 @@ class LoomcycleClient:
         agent/user (tenant deferred). Requires SQL Memory enabled on the
         sidecar. Mirror of :meth:`agent_def`.
 
+        ``op="set_remote"`` on a git source takes ``images``: ``"inline"``
+        (default, an image's bytes written into the file as a data URI) or
+        ``"omit"`` (a link to the image's chunk, ``![caption](loom-image:<id>)``,
+        so redrawing an image alone makes no commit). A peer, Skybits or Google
+        Docs binding refuses it (RFC IC Amendment 1).
+
         ``op="search"`` and ``op="related"`` accept structural filters, applied
         inside every retrieval leg before its limit so the best matches come
         from the wanted corpus: ``under_path`` / ``under_paths``,

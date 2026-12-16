@@ -250,7 +250,7 @@ func skybitsGone(text string) bool {
 // prepareSkybitsDoc reads both sides of one bound document.
 func (d *Document) prepareSkybitsDoc(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, b syncBinding, docID string, r skybitsRead) (*skybitsWork, error) {
 	w := &skybitsWork{gitDocWork: &gitDocWork{b: b, ref: gitSyncRef{Path: docID}, canon: canonicalSkybits}, docID: docID, read: r}
-	local, err := d.gitLocalSnapshot(ctx, key, mscope, b.DocumentID)
+	local, err := d.gitLocalSnapshot(ctx, key, mscope, b.DocumentID, false)
 	if err != nil {
 		return nil, err
 	}
@@ -563,7 +563,7 @@ func (d *Document) syncSkybitsOnce(ctx context.Context, key sqlmem.ScopeKey, msc
 		// A history the server will not give is no answer either way: the full
 		// read below tells a gone doc from a refused call.
 		if rev, err := c.skybitsLatestRevision(ctx, docID); err == nil && rev == b.RemoteRevision {
-			local, err := d.gitLocalSnapshot(ctx, key, mscope, b.DocumentID)
+			local, err := d.gitLocalSnapshot(ctx, key, mscope, b.DocumentID, false)
 			if err == nil && sha256Hex(local.text) == b.LocalHash {
 				rep := gitDocReport{DocumentID: b.DocumentID, RemoteRef: b.RemoteRef, Direction: direction, State: syncStateInSync,
 					RemoteRevision: rev, Unchanged: len(local.parts), Conflicts: []gitPartNote{}}
