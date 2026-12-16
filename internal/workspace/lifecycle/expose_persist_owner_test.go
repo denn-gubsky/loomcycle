@@ -124,3 +124,25 @@ func TestSurfaceClose_UserDeleteClosesEveryLivePage(t *testing.T) {
 		t.Fatalf("a page after its user's delete = %+v; want closed owner_gone", e)
 	}
 }
+
+// D28 closes a page whose owner is disabled; a pending owner (awaiting an
+// operator's approval) is not disabled, so their pages stay open, through
+// an admission and a sweep alike.
+func TestSurfaceClose_PendingOwnerKeepsPages(t *testing.T) {
+	p := newPersistFixture(t)
+	ctx := context.Background()
+	share(t, p.fixture, p.o, p.e.ID, MemberEntry{Kind: store.WorkspaceMemberUser, ID: "bob", Role: store.WorkspaceRoleViewer})
+	p.endRun(t, p.o)
+	if err := p.st.UserCreate(ctx, store.UserRow{TenantID: "acme", Subject: "alice", AccessMode: "tenant", Status: store.UserStatusPending, CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := p.m.OpenExposureAs(ctx, "acme", "bob", p.e.ID); err != nil {
+		t.Fatalf("a member's admission with the owner pending = %v; want admitted", err)
+	}
+	if _, err := p.m.SweepExposures(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if e := p.row(t); !e.Live() {
+		t.Fatalf("after the sweep = %+v; want a pending owner's page kept", e)
+	}
+}

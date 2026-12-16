@@ -826,7 +826,7 @@ func (m *Manager) CloseUserSurfaces(ctx context.Context, tenantID, subject strin
 // subject at or after the page's origin (surfaceOrigin; whatever user row
 // exists now, so a user made again under the subject never revives an old
 // page, nor a page a run that outlived its user left behind: its run's
-// root started before the mark), or their row there and not active. A missing row with no mark is not
+// root started before the mark), or their row there and disabled. A missing row with no mark is not
 // gone: a deployment that keeps no user rows has owners all the same. A
 // fault is returned, never read as either.
 func (m *Manager) ownerGone(ctx context.Context, e store.WorkspaceExposure) (bool, error) {
@@ -841,7 +841,9 @@ func (m *Manager) ownerGone(ctx context.Context, e store.WorkspaceExposure) (boo
 	if err != nil {
 		return false, err
 	}
-	return row.TenantID == e.TenantID && row.Status != "" && row.Status != "active", nil
+	// D28 names a disabled owner: a pending one (awaiting approval) keeps
+	// their pages.
+	return row.TenantID == e.TenantID && row.Status == "disabled", nil
 }
 
 // sweepParked closes the parked surfaces the operator's switch or their
