@@ -26,8 +26,10 @@ a tap, feeds stop (their values show as stale), and only prepared reactions
   and also starts one run of this agent as your user, whose prompt tells it
   to open the workspace and adopt the surface. One such run at a time, a
   few an hour (`max_starts_per_hour`), within your user's budget; a
-  viewer's posts never start one. The run uses your identity as this run
-  has it now.
+  viewer's posts never start one. The run uses your user's own standing,
+  read again at each start; a run your user did not start itself (an
+  operator's, a schedule's) records none, so nothing starts until your
+  user's own run persists or adopts the surface.
 - `off` — take persistence back: the surface then closes with this run.
 
 ## Returns
