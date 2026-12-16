@@ -91,6 +91,10 @@ type WorkspaceExposure struct {
 	// when it parked, nil while a run holds it.
 	OwnerState string
 	ParkedAt   *time.Time
+	// PresenceEvents is the owning agent's opt-in to be told on the
+	// surface's input channel when a member comes or goes (RFC IH §6.8).
+	// false, as for every row before, keeps presence to Surface op=state.
+	PresenceEvents bool
 
 	// MemberRole is not stored. It is how the caller a read opened the page
 	// for reaches it (RFC IH §6.3): "" for the page's own user, else the
@@ -394,6 +398,13 @@ type WorkspaceExposureStore interface {
 	// WorkspaceExposureAssetGet returns one copied asset of the tenant's
 	// live exposure by its path; *ErrNotFound when there is none.
 	WorkspaceExposureAssetGet(ctx context.Context, tenantID, id, path string) (WorkspaceExposureAsset, error)
+
+	// RFC IH P3: presence on a shared surface.
+
+	// WorkspaceExposureSetPresenceEvents sets whether the tenant's live
+	// exposure publishes its members' coming and going; it reports
+	// whether a live row was written.
+	WorkspaceExposureSetPresenceEvents(ctx context.Context, tenantID, id string, on bool) (bool, error)
 }
 
 // ErrExposureLimit is an exposure refused because its workspace holds the

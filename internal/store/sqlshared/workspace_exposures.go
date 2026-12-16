@@ -15,7 +15,7 @@ import (
 
 const (
 	exposureInsertCols = "id, tenant_id, user_id, workspace_id, port, title, kind, created_at, last_used_at, workspace_name, run_id, idle_timeout_s"
-	exposureCols       = exposureInsertCols + ", lease_expires_at, closed_at, closed_reason, fluid_tree, fluid_data, fluid_feeds, feed_lease_holder, feed_lease_expires_at, fluid_design, viewer_lease_expires_at, shared, shared_with_feeds, persist, owner_state, parked_at"
+	exposureCols       = exposureInsertCols + ", lease_expires_at, closed_at, closed_reason, fluid_tree, fluid_data, fluid_feeds, feed_lease_holder, feed_lease_expires_at, fluid_design, viewer_lease_expires_at, shared, shared_with_feeds, persist, owner_state, parked_at, presence_events"
 	// exposureLive selects the rows that serve a page (RFC HI D6).
 	exposureLive = "closed_at IS NULL"
 )
@@ -29,7 +29,7 @@ func scanExposure(d Dialect, sc Row) (store.WorkspaceExposure, error) {
 		d.TimeDest(&e.CreatedAt), d.TimeDest(&e.LastUsedAt), &e.WorkspaceName, &e.RunID, &idle,
 		&nullTimeDest{&lease}, &nullTimeDest{&closed}, &e.ClosedReason, &e.FluidTree, &e.FluidData,
 		&e.FluidFeeds, &feedHolder, &nullTimeDest{&feedLease}, &e.FluidDesign, &nullTimeDest{&viewerLease}, &e.Shared, &e.SharedWithFeeds,
-		&e.Persist, &e.OwnerState, &nullTimeDest{&parked}); err != nil {
+		&e.Persist, &e.OwnerState, &nullTimeDest{&parked}, &e.PresenceEvents); err != nil {
 		return store.WorkspaceExposure{}, err
 	}
 	if !viewerLease.IsZero() {
@@ -396,4 +396,14 @@ func WorkspaceExposureListFed(ctx context.Context, q Querier) ([]store.Workspace
 		return nil, fmt.Errorf("workspace exposure list fed: %w", err)
 	}
 	return collectExposures(q.Dialect(), rows)
+}
+
+// WorkspaceExposureSetPresenceEvents sets the live row's presence_events
+// (RFC IH §6.8).
+func WorkspaceExposureSetPresenceEvents(ctx context.Context, q Querier, tenantID, id string, on bool) (bool, error) {
+	n, err := q.Exec(ctx, `UPDATE workspace_exposures SET presence_events = ? WHERE tenant_id = ? AND id = ? AND `+exposureLive, on, tenantID, id)
+	if err != nil {
+		return false, fmt.Errorf("workspace exposure set presence events: %w", err)
+	}
+	return n > 0, nil
 }
