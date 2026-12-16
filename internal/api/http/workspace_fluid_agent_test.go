@@ -32,6 +32,12 @@ const agentTree = `{"rev":3,"root":{"id":"s1","type":"screen","children":[
 // member that holds surface_join.
 func agentOf(t *testing.T, f *sharedFixture, user string) lifecycle.AgentMember {
 	t.Helper()
+	return agentOfOn(t, f, user, sharedID)
+}
+
+// agentOfOn is agentOf on surface id.
+func agentOfOn(t *testing.T, f *sharedFixture, user, id string) lifecycle.AgentMember {
+	t.Helper()
 	ctx := context.Background()
 	sess, err := f.st.CreateSession(ctx, "acme", "assistant", user)
 	if err != nil {
@@ -41,7 +47,7 @@ func agentOf(t *testing.T, f *sharedFixture, user string) lifecycle.AgentMember 
 	if err != nil {
 		t.Fatal(err)
 	}
-	m, err := f.m.AdmitAgent(ctx, lifecycle.AgentCaller{TenantID: "acme", UserID: user, RunID: run.ID, Join: true}, sharedID)
+	m, err := f.m.AdmitAgent(ctx, lifecycle.AgentCaller{TenantID: "acme", UserID: user, RunID: run.ID, Join: true}, id)
 	if err != nil {
 		t.Fatalf("admit %s's agent: %v", user, err)
 	}
@@ -230,5 +236,64 @@ func TestSurfacePresence_OwnerRecordedNeverTold(t *testing.T) {
 	}
 	if in := f.messages(t, "input"); len(in) != 0 {
 		t.Fatalf("the owner's coming was told: %+v", in)
+	}
+}
+
+// D29: an agent's act on a parked on_event start surface is queued and
+// starts no run; a person's tap there does (TestSurfaceStart_*).
+func TestSurfaceAct_AgentOnParkedStartSurfaceQueuesAndStartsNothing(t *testing.T) {
+	f, fr := newStartFixture(t)
+	m := agentOfOn(t, f.sharedFixture, "bob", parkedID)
+	a := act(f.sharedFixture, m, startEvent)
+	if a.Status != http.StatusAccepted || answerStart(t, string(a.Body)) != "" {
+		t.Fatalf("bob's agent's act on a parked start surface: %d %s; want accepted, no start", a.Status, a.Body)
+	}
+	if n := len(fr.called()); n != 0 {
+		t.Fatalf("an agent's act started %d runs", n)
+	}
+	if !f.claimReleased(t) {
+		t.Fatal("an agent's act left a start claimed")
+	}
+}
+
+// An agent has no page: its act on a theme switch is refused 422 and the
+// stored design is unchanged.
+func TestSurfaceAct_AgentThemePickRefusedDesignUnchanged(t *testing.T) {
+	f := newSharedFixture(t, memberSwitchTree, lifecycle.SharingLimits{})
+	d, err := fluid.ResolveDesign(fluid.DesignSelection{System: "paper", Theme: "light"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(d)
+	design := string(b)
+	if ok, err := f.st.WorkspaceExposureSetDesign(context.Background(), "acme", sharedID, nil, &design); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	a := act(f, agentOf(t, f, "bob"), `{"node":"look","name":"theme","value":"sepia","seen_rev":2}`)
+	if a.Status != http.StatusUnprocessableEntity || !strings.Contains(string(a.Body), errAgentThemePick) {
+		t.Fatalf("an agent's theme pick: %d %s; want 422", a.Status, a.Body)
+	}
+	e, err := f.st.WorkspaceExposureGet(context.Background(), "acme", sharedID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if *e.FluidDesign != design {
+		t.Fatalf("an agent's theme pick changed the design: %s", *e.FluidDesign)
+	}
+	if in := f.messages(t, fluid.ChannelInput); len(in) != 0 {
+		t.Fatalf("a refused theme pick was published: %+v", in)
+	}
+}
+
+// An agent's dismiss of a dialog only its user sees is published, but the
+// dialog stays open in the stored tree: closing it would close its user's
+// page (D7).
+func TestSurfaceAct_AgentDismissLeavesStoredDialogOpen(t *testing.T) {
+	f := newSharedFixture(t, dialogsTree, lifecycle.SharingLimits{})
+	if a := act(f, agentOf(t, f, "bob"), `{"node":"bobs","name":"closed_bobs","seen_rev":2}`); a.Status != http.StatusAccepted {
+		t.Fatalf("bob's agent dismisses bob's dialog: %d %s", a.Status, a.Body)
+	}
+	if n := fluid.FindNode(f.storedTree(t), "bobs"); n == nil || string(n.Props["open"]) != "true" {
+		t.Fatalf("an agent's dismiss closed the stored dialog: %+v", n)
 	}
 }
