@@ -254,3 +254,16 @@ func TestShellSnapshot_ModeOnlyFromTheBundlePage(t *testing.T) {
 		t.Error("no bundled fonts to send with a snapshot")
 	}
 }
+
+// A claimed node is told the same to everyone, the claimer included (RFC IH
+// §6.7: their own second tap is 409 claimed too): the toast says it is
+// taken, never by "someone else", which is false for the claimer.
+func TestPage_ClaimedToastIsTrueForTheClaimerToo(t *testing.T) {
+	js, _, _ := Asset("/shell.js")
+	if strings.Contains(string(js), "Someone else has taken this") {
+		t.Errorf("shell.js tells the claimer someone else took their node")
+	}
+	if !strings.Contains(string(js), `toast("This has already been taken.")`) {
+		t.Errorf("shell.js lacks the neutral claimed toast")
+	}
+}
