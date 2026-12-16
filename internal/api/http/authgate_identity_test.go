@@ -310,6 +310,9 @@ func TestSignInKinds_CoverEveryPerUserStoreFamily(t *testing.T) {
 	notSignIn := map[string]string{
 		"TOTP":         "a second factor: it never signs in alone",
 		"RecoveryCode": "the TOTP factor's backup codes",
+		// RFC IH §6.13.5: the marks of a user's deletions, never a sign-in.
+		"Deletion":      "a mark that a user row was deleted, read to close the deleted owner's pages",
+		"LastDeletedAt": "the latest deletion mark of a user",
 	}
 	// The user row itself, not a credential. Erase turns the row into its
 	// tombstone, which no one signs in with.
