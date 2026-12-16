@@ -158,6 +158,13 @@ type Identity struct {
 	// inherited: a grandchild's is computed from its own parent, so a lend
 	// reaches one level only.
 	CredentialLend *CredentialLend
+	// LendEligible marks a run tree a trigger started with no person behind it
+	// (a webhook's or a schedule's, with CredentialsNoUserScope set at its
+	// start): only in such a tree does a parent lend a child its credentials
+	// (RFC IK Q3). Set at those trigger entry points only, copied to
+	// sub-agents from the parent's own flag, never derived from NoUserScope()
+	// (a person's run whose scope was withheld later is still a person's).
+	LendEligible bool
 
 	// Isolated is the RFC BX P2b confinement bit: true = this run belongs to an
 	// ISOLATED MEMBER (a substrate:user principal — see auth.IsIsolated) and the

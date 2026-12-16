@@ -469,6 +469,9 @@ func columnsSection3() schemaPlan {
 		// What a sub-run was lent by its parent at its start (RFC IK), a JSON
 		// object; '' for every row before. Mirrors postgres 0175.
 		`ALTER TABLE runs ADD COLUMN credential_lend TEXT NOT NULL DEFAULT ''`,
+		// Whether the run tree was started by a trigger with no person behind
+		// it (RFC IK); 0 for every row before. Mirrors postgres 0175.
+		`ALTER TABLE runs ADD COLUMN lend_eligible INTEGER NOT NULL DEFAULT 0`,
 	}}
 }
 

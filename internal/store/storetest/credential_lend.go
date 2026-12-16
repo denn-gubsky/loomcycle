@@ -64,16 +64,25 @@ func testCreateRunCredentialLendRoundTrips(t *testing.T, s store.Store) {
 		t.Errorf("a run lent nothing reads back %+v / %+v, want nil", plain.CredentialLend, got.CredentialLend)
 	}
 
-	run, err := s.CreateRun(ctx, sess.ID, store.RunIdentity{AgentID: "a_lend_set", CredentialLend: lend})
+	run, err := s.CreateRun(ctx, sess.ID, store.RunIdentity{AgentID: "a_lend_set", CredentialLend: lend, LendEligible: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(run.CredentialLend, lend) {
 		t.Errorf("CreateRun returned %+v, want %+v", run.CredentialLend, lend)
 	}
+	if !run.LendEligible {
+		t.Error("CreateRun returned LendEligible=false")
+	}
 	got, err := s.GetRun(ctx, run.ID)
 	if err != nil || !reflect.DeepEqual(got.CredentialLend, lend) {
 		t.Fatalf("GetRun: %+v err=%v, want %+v", got.CredentialLend, err, lend)
+	}
+	if !got.LendEligible {
+		t.Error("GetRun: LendEligible=false on read-back")
+	}
+	if p, _ := s.GetRun(ctx, plain.ID); p.LendEligible {
+		t.Error("a run created without it reads back LendEligible=true")
 	}
 	if byAgent, _ := s.GetRunByAgentID(ctx, "a_lend_set"); !reflect.DeepEqual(byAgent.CredentialLend, lend) {
 		t.Errorf("GetRunByAgentID: %+v, want %+v", byAgent.CredentialLend, lend)
@@ -84,6 +93,9 @@ func testCreateRunCredentialLendRoundTrips(t *testing.T, s store.Store) {
 	restored.AgentID = "a_lend_restored"
 	if ok, err := s.SnapshotRestoreRun(ctx, restored); err != nil || !ok {
 		t.Fatalf("SnapshotRestoreRun: ok=%v err=%v", ok, err)
+	}
+	if back, _ := s.GetRun(ctx, "run_lend_restored"); !back.LendEligible {
+		t.Error("a restored run reads back LendEligible=false")
 	}
 	if back, _ := s.GetRun(ctx, "run_lend_restored"); !reflect.DeepEqual(back.CredentialLend, lend) {
 		t.Errorf("a restored run reads back %+v, want %+v", back.CredentialLend, lend)
