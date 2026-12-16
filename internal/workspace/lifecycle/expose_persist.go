@@ -529,7 +529,7 @@ func (m *Manager) parkSurface(ctx context.Context, r store.WorkspaceRow, e store
 	}
 	m.recordPersist(e, "surface_parked", "run "+r.OwnerRunID, r.UserID, rec.OnEvent)
 	// Agent members the owning agent added end with its run (D29).
-	m.dropRunMembers(ctx, e)
+	m.dropRunMembers(ctx, e, "", "park")
 	if m.surfaceClosed != nil {
 		m.surfaceClosed(ctx, r.OwnerRunID, SurfaceClosed{ExposureID: e.ID, Reason: SurfaceParkedNotice})
 	}
@@ -780,6 +780,9 @@ func (m *Manager) AdoptSurface(ctx context.Context, o Owner, r store.WorkspaceRo
 	} else {
 		adopted = next
 	}
+	// The run entries the run before added end with it (owner ruling
+	// 2026-12-16): the park removed them; this catches a park that could not.
+	m.dropRunMembers(ctx, adopted, o.RunID, "adopt")
 	return Adopted{Exposure: adopted, Feeds: e.FluidFeeds}, nil
 }
 

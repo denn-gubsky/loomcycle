@@ -147,7 +147,7 @@ func TestSurfacePark_RunMembersEndJoinAgentsStay(t *testing.T) {
 	f, o, e, _, a := sharedFixture(t)
 	helper := f.childOf(t, o, "bob", "a_helper")
 	share(t, f, o, e.ID, MemberEntry{Kind: "run", ID: "a_helper", Role: "participant"}, MemberEntry{Kind: "user", ID: "carol", Role: "participant"})
-	f.m.dropRunMembers(context.Background(), e)
+	f.m.dropRunMembers(context.Background(), e, "", "park")
 	rows, err := f.st.WorkspaceExposureMemberList(context.Background(), "acme", e.ID)
 	if err != nil {
 		t.Fatal(err)

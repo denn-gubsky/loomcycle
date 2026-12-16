@@ -301,6 +301,13 @@ func (m *Manager) ShareSurface(ctx context.Context, tenantID, id string, by Memb
 	if len(rows) == 0 && !replace {
 		return out, nil
 	}
+	// An earlier owning run's run entries (a handover whose removal failed)
+	// never count toward max_members here.
+	keep := e.RunID
+	if e.Parked() {
+		keep = ""
+	}
+	m.dropRunMembers(ctx, e, keep, "handover")
 	err = m.store.WorkspaceExposureMemberPut(ctx, tenantID, id, rows, replace, m.sharing.lim.MaxMembers, withFeeds)
 	var nf *store.ErrNotFound
 	var lim *store.ErrExposureMemberLimit
