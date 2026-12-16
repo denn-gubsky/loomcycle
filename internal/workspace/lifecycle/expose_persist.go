@@ -191,15 +191,70 @@ func (m *Manager) runOutlivedUser(ctx context.Context, o Owner) (bool, error) {
 	if o.UserID == "" || o.IsPrincipal() || o.RunID == "" {
 		return false, nil
 	}
-	at, marked, err := m.store.UserLastDeletedAt(ctx, o.TenantID, o.UserID)
+	root := o.RootRunID
+	if root == "" {
+		root = o.RunID
+	}
+	return m.deletedFor(ctx, o.TenantID, o.UserID, time.Time{}, root)
+}
+
+// deletedFor reports whether, by the subject's last deletion mark, what
+// came to be at since (zero: no such time) under the spawn tree of runID
+// ("" none) belongs to a deleted user: the mark is at or after since, no
+// user row was made after the mark, or the mark is at or after the start
+// of runID's root run (a run that outlived its user, its sub-agents
+// included). No mark is never deleted. A fault is returned.
+func (m *Manager) deletedFor(ctx context.Context, tenantID, user string, since time.Time, runID string) (bool, error) {
+	at, marked, err := m.store.UserLastDeletedAt(ctx, tenantID, user)
 	if err != nil || !marked {
 		return false, err
 	}
-	run, err := m.store.GetRun(ctx, o.RunID)
+	if !since.IsZero() && !at.Before(since) {
+		return true, nil
+	}
+	row, err := m.store.UserGet(ctx, tenantID, user)
+	var nf *store.ErrNotFound
+	if errors.As(err, &nf) {
+		return true, nil
+	}
 	if err != nil {
 		return false, err
 	}
-	return !at.Before(run.StartedAt), nil
+	if row.TenantID != tenantID || !row.CreatedAt.After(at) {
+		return true, nil
+	}
+	if runID == "" {
+		return false, nil
+	}
+	start, ok, err := m.rootStart(ctx, runID)
+	if err != nil || !ok {
+		return false, err
+	}
+	return !at.Before(start), nil
+}
+
+// maxSpawnDepth bounds the walk to a spawn tree's root.
+const maxSpawnDepth = 64
+
+// rootStart is when the root of runID's spawn tree started; ok is false
+// when the run is not in the store (a page restored with no run, a run
+// purged since).
+func (m *Manager) rootStart(ctx context.Context, runID string) (time.Time, bool, error) {
+	var nf *store.ErrNotFound
+	for range maxSpawnDepth {
+		run, err := m.store.GetRun(ctx, runID)
+		if errors.As(err, &nf) {
+			return time.Time{}, false, nil
+		}
+		if err != nil {
+			return time.Time{}, false, err
+		}
+		if run.ParentRunID == "" || run.ParentRunID == runID {
+			return run.StartedAt, true, nil
+		}
+		runID = run.ParentRunID
+	}
+	return time.Time{}, false, fmt.Errorf("run %s: its spawn tree is deeper than %d", runID, maxSpawnDepth)
 }
 
 // surfaceOrigin is when surface e came to be (RFC IH §6.13.5): the earlier
@@ -682,6 +737,13 @@ func (m *Manager) AdoptSurface(ctx context.Context, o Owner, r store.WorkspaceRo
 	if !m.persist.Enabled {
 		return Adopted{}, ErrPersistOff
 	}
+	// A run that outlived its user adopts nothing, before any cursor or
+	// row is touched (§6.13.5).
+	if outlived, err := m.runOutlivedUser(ctx, o); err != nil {
+		return Adopted{}, err
+	} else if outlived {
+		return Adopted{}, ErrOwnerGone
+	}
 	if o.IsPrincipal() {
 		return Adopted{}, ErrDurableOverMCP
 	}
@@ -769,16 +831,13 @@ func (m *Manager) CloseUserSurfaces(ctx context.Context, tenantID, subject strin
 // the account the page was opened with (§6.13.5): a deletion mark of the
 // subject at or after the page's origin (surfaceOrigin; whatever user row
 // exists now, so a user made again under the subject never revives an old
-// page), or their row there and not active. A missing row with no mark is not
+// page, nor a page a run that outlived its user left behind: its run's
+// root started before the mark), or their row there and not active. A missing row with no mark is not
 // gone: a deployment that keeps no user rows has owners all the same. A
 // fault is returned, never read as either.
 func (m *Manager) ownerGone(ctx context.Context, e store.WorkspaceExposure) (bool, error) {
-	at, marked, err := m.store.UserLastDeletedAt(ctx, e.TenantID, e.UserID)
-	if err != nil {
-		return false, err
-	}
-	if marked && !at.Before(surfaceOrigin(e)) {
-		return true, nil
+	if gone, err := m.deletedFor(ctx, e.TenantID, e.UserID, surfaceOrigin(e), e.RunID); err != nil || gone {
+		return gone, err
 	}
 	row, err := m.store.UserGet(ctx, e.TenantID, e.UserID)
 	var nf *store.ErrNotFound

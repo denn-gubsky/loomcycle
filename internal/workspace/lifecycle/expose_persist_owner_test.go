@@ -81,8 +81,12 @@ func TestSurfaceOwnerDeleted_AdoptRefusedAndCloses(t *testing.T) {
 	o2 := p.run(t, "alice")
 	r2 := p.openBoard(t, o2)
 	deleteAlice(t, p)
-	if _, err := p.m.AdoptSurface(context.Background(), o2, r2, persistAgent); !errors.Is(err, ErrNoParkedSurface) {
-		t.Fatalf("adopt after the owner's delete = %v; want ErrNoParkedSurface", err)
+	if _, err := p.m.AdoptSurface(context.Background(), o2, r2, persistAgent); !errors.Is(err, ErrOwnerGone) {
+		t.Fatalf("adopt after the owner's delete = %v; want ErrOwnerGone", err)
+	}
+	// Refused before it touched the row; the next admission closes it.
+	if _, _, err := p.m.OpenExposure(context.Background(), "acme", "alice", p.e.ID); !errors.Is(err, ErrExposureNotFound) {
+		t.Fatalf("the surface after its owner's delete = %v; want not found", err)
 	}
 	if e := p.row(t); e.Live() || e.ClosedReason != SurfaceOwnerGone {
 		t.Fatalf("after the refused adoption = %+v; want closed owner_gone", e)

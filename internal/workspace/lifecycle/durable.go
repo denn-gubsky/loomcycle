@@ -70,6 +70,13 @@ func (m *Manager) openDurable(ctx context.Context, o Owner, req OpenRequest) (st
 	case o.UserID == "":
 		return store.WorkspaceRow{}, ErrDurableNoUser
 	}
+	// A run that outlived its user takes no durable workspace of the
+	// subject, a user's made again under it included (RFC IH §6.13.5).
+	if outlived, err := m.runOutlivedUser(ctx, o); err != nil {
+		return store.WorkspaceRow{}, err
+	} else if outlived {
+		return store.WorkspaceRow{}, ErrOwnerGone
+	}
 	// A few rounds: each loses only to another call that moved the row.
 	for range 4 {
 		r, err := m.store.WorkspaceGetDurable(ctx, o.TenantID, o.UserID, req.Name)

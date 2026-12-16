@@ -40,6 +40,9 @@ const (
 	// exposureTouchEvery spaces the writes of an exposure's last use: a page
 	// of 30 assets is one write, not thirty.
 	exposureTouchEvery = 30 * time.Second
+	// exposeRecheckTimeout bounds the owner's re-check after a page's
+	// insert, and its close, which run past the request.
+	exposeRecheckTimeout = 30 * time.Second
 	// minPageIdleTimeout is the shortest idle timeout an agent may ask for:
 	// twice the touch spacing, so a page in use never reads as idle.
 	minPageIdleTimeout = 2 * exposureTouchEvery
@@ -143,9 +146,13 @@ func (m *Manager) Expose(ctx context.Context, o Owner, name string, port int, ti
 		m.expose.MaxPerWorkspace)
 	if err == nil {
 		// A delete that landed between the check and the insert: the page
-		// closes at once, as its owner is gone.
-		if outlived, oerr := m.runOutlivedUser(ctx, o); oerr != nil || outlived {
-			if _, cerr := m.closeExposure(ctx, e.TenantID, e, SurfaceOwnerGone, m.now()); cerr != nil {
+		// closes at once, as its owner is gone. The check and the close
+		// run past a request that hung up meanwhile, so a fault closes the
+		// page too rather than leave it live.
+		dctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), exposeRecheckTimeout)
+		defer cancel()
+		if outlived, oerr := m.runOutlivedUser(dctx, o); oerr != nil || outlived {
+			if _, cerr := m.closeExposure(dctx, e.TenantID, e, SurfaceOwnerGone, m.now()); cerr != nil {
 				m.log.Warn("cannot close a page whose owner was deleted as it opened", "exposure_id", e.ID, "err", cerr)
 			}
 			if oerr != nil {
