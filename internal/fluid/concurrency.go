@@ -120,6 +120,21 @@ func Claim(t Tree, node, subject string, at time.Time, lim Limits) (Tree, error)
 	return Tree{Rev: t.Rev + 1, Root: root, NodeRev: t.NodeRev}, nil
 }
 
+// Unclaim is t with subject's claim of node taken back, one revision up
+// (never back to the revision before the claim, which a page may have drawn
+// with the claim): what the intake does when the claimed event could not be
+// published. It refuses a node t lacks or one subject does not hold.
+func Unclaim(t Tree, node, subject string) (Tree, error) {
+	if ClaimedBy(t, node) != subject || subject == "" {
+		return t, fmt.Errorf("%w: %q is not claimed by the subject", ErrInvalid, node)
+	}
+	root := t.Root.clone()
+	n, _ := find(root, node)
+	delete(n.Props, PropClaimedBy)
+	delete(n.Props, PropClaimedAt)
+	return Tree{Rev: t.Rev + 1, Root: root, NodeRev: t.NodeRev}, nil
+}
+
 // dropClaims takes the core's claim props off every node of n's subtree:
 // what a command or a reaction brings in never carries a claim.
 func dropClaims(n *Node) {

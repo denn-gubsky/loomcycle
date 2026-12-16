@@ -292,6 +292,35 @@ func OnePerson(t Tree, node string) (who []string, ok bool) {
 	return nil, false
 }
 
+// checkExclusiveSeesAll refuses an exclusive entry on a node with a
+// descendant that carries visible_to. An exclusive gesture is refused when
+// the node or anything under it changed (node_rev), so over a subtree that
+// hides part of itself from some people it would tell them, by a 409, that a
+// part they cannot see moved. Put the exclusive gesture beside the hidden
+// part, not above it.
+func checkExclusiveSeesAll(root *Node) error {
+	var err error
+	walk(root, nil, func(n, _ *Node) bool {
+		if !hasExclusive(n) {
+			return true
+		}
+		for _, c := range n.Children {
+			walk(c, nil, func(d, _ *Node) bool {
+				if _, ok := d.Props[PropVisibleTo]; ok {
+					err = invalidf("node %q: an exclusive gesture's node holds no visible_to below it (node %q): a change to what some cannot see would refuse their gesture", n.ID, d.ID)
+					return false
+				}
+				return true
+			})
+			if err != nil {
+				return false
+			}
+		}
+		return true
+	})
+	return err
+}
+
 // checkPanelsUnfiltered refuses visible_to on a tabs' panel: a person's tabs
 // would then count other panels than the agent's, and the index an event
 // sends, or selected, would name another panel. Put visible_to inside the
