@@ -259,6 +259,8 @@ func buildRunInput(def scheduleDef, envAllowlist map[string]bool, logger *slog.L
 		UserBearer: def.UserBearer,
 		// Only a def whose author could act as user_id resolves in its scope.
 		CredentialsNoUserScope: !(def.UserScopeCredentials || def.staticRow),
+		// RFC IK: such a run has no person behind it; it may lend.
+		LendEligible: !(def.UserScopeCredentials || def.staticRow),
 		// Non-secret, operator-authored → TRUSTED. The scheduler has no
 		// external inbound body, so there is no PayloadMetadata here.
 		Metadata: def.Metadata,

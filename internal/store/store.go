@@ -630,6 +630,16 @@ type Run struct {
 	// trigger to re-derive it from. false on legacy rows.
 	CredentialsNoUserScope bool `json:"credentials_no_user_scope,omitempty"`
 
+	// CredentialLend is what this sub-run was lent by its parent at its start
+	// (RFC IK): the parent agent, the child agent and the credential names.
+	// Persisted to runs.credential_lend and restored on resume and snapshot
+	// restore. nil for none, as on every legacy row.
+	CredentialLend *runident.CredentialLend `json:"credential_lend,omitempty"`
+	// LendEligible: the run tree was started by a trigger with no person behind
+	// it (RFC IK; runident.Identity.LendEligible). Persisted to
+	// runs.lend_eligible; false on legacy rows.
+	LendEligible bool `json:"lend_eligible,omitempty"`
+
 	// Retention is the run's retention mode: "" (everything is stored) or
 	// retentionmode.None (content is delivered and stored nowhere). Persisted to
 	// runs.retention at creation and never changed.
@@ -1259,6 +1269,10 @@ type RunIdentity struct {
 	// CredentialsNoUserScope is Run.CredentialsNoUserScope, captured at
 	// creation from the run identity that starts it.
 	CredentialsNoUserScope bool
+	// CredentialLend is Run.CredentialLend, captured at creation (RFC IK).
+	CredentialLend *runident.CredentialLend
+	// LendEligible is Run.LendEligible, captured at creation (RFC IK).
+	LendEligible bool
 	// Retention is the run's retention mode, persisted to runs.retention: ""
 	// or retentionmode.None. Decided before the row is written; nothing sets it
 	// afterwards. A run with a mode stamps it on its session in the same
@@ -4454,6 +4468,11 @@ type CredentialDefStore interface {
 	// row holds something else; *ErrNotFound when there is no row. It never
 	// creates one.
 	CredentialDefPutIf(ctx context.Context, row credentialdef.Row, prev json.RawMessage) (bool, error)
+	// CredentialDefSetLendTo sets lend_to (RFC IK) on the (tenant_id, scope,
+	// scope_id, name) row ONLY while its placed_by equals placedBy, and
+	// touches nothing else: never the definition, expiry or placed_by.
+	// (false, nil) when no row matches (gone, or placed by someone else).
+	CredentialDefSetLendTo(ctx context.Context, tenantID, scope, scopeID, name string, lendTo []string, placedBy string) (bool, error)
 	// CredentialDefListAll returns every row of every tenant and scope,
 	// ordered by (tenant_id, scope, scope_id, name). For the snapshot
 	// capture only, which keeps an OAuth credential's config and drops

@@ -101,7 +101,11 @@ func classify(action string) eventClass {
 		"workspace_egress",
 		// One per attempt at an outbound webhook (RFC HX): per request too,
 		// and never held against the answer going back to the run.
-		"webhook_out":
+		"webhook_out",
+		// One per use of a credential a parent agent lent (RFC IK): per MCP
+		// request or model call, so queued like a fetch. A change of lend_to
+		// (credential_lend_set) stays synchronous.
+		"credential_lent_use":
 		return classObserved
 	}
 	return classSync

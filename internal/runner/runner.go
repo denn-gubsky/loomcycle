@@ -468,6 +468,11 @@ type RunInput struct {
 	// written for someone else. Stored with a queued run's request, so a
 	// restart keeps it; inherited by sub-agents.
 	CredentialsNoUserScope bool
+	// LendEligible: this run is a trigger's with no person behind it (a
+	// webhook, or a schedule whose author could not act as its user), so a
+	// parent in its tree may lend a child its credentials (RFC IK). Set only
+	// where the trigger sets CredentialsNoUserScope for that reason.
+	LendEligible bool
 
 	// Isolated is the RFC BX P2b confinement bit for the NON-principal trigger
 	// paths (scheduler / webhook / A2A). Those paths capture the creating

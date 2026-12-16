@@ -29,4 +29,8 @@ func TestBuildRunInput_AWebhookRunHasNoUserScope(t *testing.T) {
 	if !in.CredentialsNoUserScope || in.UserID != "bob" {
 		t.Errorf("CredentialsNoUserScope = %t user %q, want true for bob", in.CredentialsNoUserScope, in.UserID)
 	}
+	// RFC IK: a run with no person behind it, so its tree may lend.
+	if !in.LendEligible {
+		t.Error("a webhook run is not LendEligible")
+	}
 }

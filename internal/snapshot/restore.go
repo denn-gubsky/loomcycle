@@ -593,6 +593,7 @@ func restoreQueuedRun(ctx context.Context, s store.Store, e QueuedRunEntry, repl
 		StartedAt: e.StartedAt, AgentID: e.AgentID, UserID: e.UserID, UserTier: e.UserTier,
 		Interactive: e.Interactive, OperatorKeyRestricted: e.OperatorKeyRestricted, Isolated: e.Isolated,
 		CredentialsNoUserScope: e.CredentialsNoUserScope,
+		LendEligible:           e.LendEligible,
 		Retention:              e.Retention, ParentContext: e.ParentContext,
 		IdempotencyKey: e.IdempotencyKey, DeliveryAltKey: e.DeliveryAltKey,
 		ReplicaID: replicaID,

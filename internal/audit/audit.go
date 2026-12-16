@@ -199,10 +199,19 @@ type Event struct {
 	CredentialScope    string `json:"credential_scope,omitempty"` // user | agent
 	CredentialAgent    string `json:"credential_agent,omitempty"`
 	CredentialPlacedBy string `json:"credential_placed_by,omitempty"`
-	// CredentialReason is placed | rotated for credential_placed, and
+	// CredentialReason is placed | rotated for credential_placed,
 	// deleted_by_placer | deleted_by_user | replaced_by_user for
-	// credential_place_deleted.
+	// credential_place_deleted, and used | refused for credential_lent_use.
 	CredentialReason string `json:"credential_reason,omitempty"`
+
+	// --- A use of a credential one agent lent to another (RFC IK; Action =
+	// "credential_lent_use") ---
+	//
+	// CredentialAgent is the lending parent, whose credential it is;
+	// CredentialDelegatedTo is the child that used it, in the run
+	// CredentialRunID. The name travels in TargetName. Never the value.
+	CredentialDelegatedTo string `json:"delegated_to,omitempty"`
+	CredentialRunID       string `json:"credential_run_id,omitempty"`
 
 	// --- Git network operation (Action = "git_clone" | "git_fetch" |
 	// "git_pull" | "git_push" | "git_ls_remote") ---

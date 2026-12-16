@@ -28,7 +28,7 @@ import (
 // caller may not name gets the same not-found as one that does not exist.
 
 // placementOps are the ops that take a scope_id.
-var placementOps = map[string]bool{"create": true, "delete": true, "list": true}
+var placementOps = map[string]bool{"create": true, "delete": true, "list": true, "set_lend_to": true}
 
 // isPlacement reports whether a call names someone else's scope.
 func (in credentialDefInput) isPlacement() bool {
@@ -46,7 +46,7 @@ func (c *CredentialDef) execPlacement(ctx context.Context, in credentialDefInput
 			"Drop scope_id to act on your own scope."), nil
 	}
 	if !placementOps[op] {
-		return errValidation(fmt.Sprintf("%s: scope_id is taken by create, delete and list only", op),
+		return errValidation(fmt.Sprintf("%s: scope_id is taken by create, delete, list and set_lend_to only", op),
 			"Place a secret with create; rotate it by creating it again."), nil
 	}
 	if op == "create" && in.Usage != "" && in.Usage != "secret" {
@@ -71,6 +71,8 @@ func (c *CredentialDef) execPlacement(ctx context.Context, in credentialDefInput
 		return c.execPlaceCreate(ctx, id, in)
 	case "delete":
 		return c.execPlaceDelete(ctx, id)
+	case "set_lend_to":
+		return c.execSetLendTo(ctx, id, in, placerOf(ctx))
 	default:
 		rows, err := c.Engine.List(ctx, tenantID, in.Scope, scopeID)
 		if err != nil {
@@ -171,6 +173,10 @@ func (c *CredentialDef) execPlaceCreate(ctx context.Context, id credential.Ident
 			return errValidation("create: "+err.Error(), ""), nil
 		}
 	}
+	lendTo, lerr := credential.NormalizeLendTo(id.Scope, in.LendTo)
+	if lerr != nil {
+		return errValidation("create: "+lerr.Error(), "lend_to is taken only by a credential placed for an agent."), nil
+	}
 	var expires *time.Time
 	if in.ExpiresAt != "" {
 		t, perr := time.Parse(time.RFC3339, in.ExpiresAt)
@@ -187,7 +193,7 @@ func (c *CredentialDef) execPlaceCreate(ctx context.Context, id credential.Ident
 	if prev, err := c.Engine.Get(ctx, id); err == nil && prev.PlacedBy == placer {
 		reason = "rotated"
 	}
-	row, err := c.Engine.PlaceInline(ctx, id, in.Value, expires, allowed, in.Username, placer)
+	row, err := c.Engine.PlaceInlineLendTo(ctx, id, in.Value, expires, allowed, in.Username, placer, lendTo)
 	switch {
 	case errors.Is(err, credential.ErrPlacementConflict):
 		return errBusiness(fmt.Sprintf("create: conflict: %q in that %s scope was not placed by you", in.Name, id.Scope),

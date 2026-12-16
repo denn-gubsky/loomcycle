@@ -117,4 +117,32 @@ describe("credentials", () => {
     const body = JSON.parse((fetchMock.mock.calls[0]![1] as RequestInit).body as string);
     expect(body).toEqual({ op: "delete", scope: "user", name: "slack" });
   });
+
+  it("createCredential sends lend_to and the metadata carries it (RFC IK)", async () => {
+    const { client, fetchMock } = makeClient([
+      jsonResponse({ name: "forge", scope: "agent", status: "stored", lend_to: ["x/reviewer"] }),
+    ]);
+    const meta = await client.createCredential({
+      scope: "agent",
+      scope_id: "x/orchestrator",
+      name: "forge",
+      value: "tok",
+      allowed_urls: ["https://git.example.com/"],
+      lend_to: ["x/reviewer"],
+    });
+    expect(meta.lend_to).toEqual(["x/reviewer"]);
+    const body = JSON.parse((fetchMock.mock.calls[0]![1] as RequestInit).body as string);
+    expect(body.lend_to).toEqual(["x/reviewer"]);
+  });
+
+  it("setCredentialLendTo posts op=set_lend_to in agent scope without a value", async () => {
+    const { client, fetchMock } = makeClient([
+      jsonResponse({ name: "forge", scope: "agent", status: "lend_to_set", lend_to: [] }),
+    ]);
+    const meta = await client.setCredentialLendTo({ name: "forge", scope_id: "x/orchestrator", lend_to: [] });
+    expect(meta.lend_to).toEqual([]);
+    const body = JSON.parse((fetchMock.mock.calls[0]![1] as RequestInit).body as string);
+    expect(body).toEqual({ op: "set_lend_to", scope: "agent", name: "forge", scope_id: "x/orchestrator", lend_to: [] });
+    expect(body.value).toBeUndefined();
+  });
 });

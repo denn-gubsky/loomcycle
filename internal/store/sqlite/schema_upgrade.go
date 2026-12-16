@@ -6,7 +6,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
-// columnsSection1 and columnsSection2 hold the column-add pass, in the order
+// columnsSection1, columnsSection2 and columnsSection3 hold the column-add pass, in the order
 // the columns were added. That order is the upgrade history and runs across
 // areas, so it stays one list here rather than moving to each area's section
 // (which would change the order the ALTERs run in).
@@ -457,6 +457,21 @@ func columnsSection2() schemaPlan {
 		`ALTER TABLE workspace_exposures ADD COLUMN persist TEXT`,
 		`ALTER TABLE workspace_exposures ADD COLUMN owner_state TEXT NOT NULL DEFAULT 'run'`,
 		`ALTER TABLE workspace_exposures ADD COLUMN parked_at INTEGER`,
+	}}
+}
+
+// columnsSection3 continues columnsSection2.
+func columnsSection3() schemaPlan {
+	return schemaPlan{columns: []string{
+		// The child agents an agent-scope credential is lent to (RFC IK), a
+		// JSON array; '' for every row before. Mirrors postgres 0174.
+		`ALTER TABLE credential_defs ADD COLUMN lend_to TEXT NOT NULL DEFAULT ''`,
+		// What a sub-run was lent by its parent at its start (RFC IK), a JSON
+		// object; '' for every row before. Mirrors postgres 0175.
+		`ALTER TABLE runs ADD COLUMN credential_lend TEXT NOT NULL DEFAULT ''`,
+		// Whether the run tree was started by a trigger with no person behind
+		// it (RFC IK); 0 for every row before. Mirrors postgres 0175.
+		`ALTER TABLE runs ADD COLUMN lend_eligible INTEGER NOT NULL DEFAULT 0`,
 	}}
 }
 

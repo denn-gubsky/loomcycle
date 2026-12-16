@@ -6,6 +6,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/runident"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/mcp"
 	"github.com/denn-gubsky/loomcycle/internal/tools/mcp/mcptest"
@@ -84,12 +85,15 @@ func TestPool_ASessionIsKeyedByWhatDecidesTheCredential(t *testing.T) {
 		other    context.Context
 		sessions int
 	}{
-		"another run of the same":    {run("drafter", func(id *tools.RunIdentityValue) { id.AgentID, id.RootRunID = "a_2", "r_2" }), 1},
-		"another agent":              {run("critic", nil), 2},
-		"another bearer":             {run("drafter", func(id *tools.RunIdentityValue) { id.UserBearer = "b2" }), 2},
-		"another credential value":   {run("drafter", func(id *tools.RunIdentityValue) { id.UserCredentials = map[string]string{"x": "1", "y": "3"} }), 2},
-		"values swapped":             {run("drafter", func(id *tools.RunIdentityValue) { id.UserCredentials = map[string]string{"x": "2", "y": "1"} }), 2},
-		"the user's scope withheld":  {run("drafter", func(id *tools.RunIdentityValue) { id.CredentialsNoUserScope = true }), 2},
+		"another run of the same":   {run("drafter", func(id *tools.RunIdentityValue) { id.AgentID, id.RootRunID = "a_2", "r_2" }), 1},
+		"another agent":             {run("critic", nil), 2},
+		"another bearer":            {run("drafter", func(id *tools.RunIdentityValue) { id.UserBearer = "b2" }), 2},
+		"another credential value":  {run("drafter", func(id *tools.RunIdentityValue) { id.UserCredentials = map[string]string{"x": "1", "y": "3"} }), 2},
+		"values swapped":            {run("drafter", func(id *tools.RunIdentityValue) { id.UserCredentials = map[string]string{"x": "2", "y": "1"} }), 2},
+		"the user's scope withheld": {run("drafter", func(id *tools.RunIdentityValue) { id.CredentialsNoUserScope = true }), 2},
+		"a credential lend": {run("drafter", func(id *tools.RunIdentityValue) {
+			id.CredentialLend = &runident.CredentialLend{Parent: "p", Child: "drafter", Names: []string{"x"}}
+		}), 2},
 		"a user named like an agent": {tools.WithAgentName(asUser("drafter"), "alice"), 2},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -3,18 +3,23 @@ package http
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/hooks"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
+	"github.com/denn-gubsky/loomcycle/internal/runident"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
 // seedHookedConversation files a finished run that may not use its user's own
 // scope (a webhook's), with a transcript worth summarising.
+// hookedLend is what the seeded run's parent lent it (RFC IK).
+var hookedLend = &runident.CredentialLend{Parent: "orchestrator", Child: "compactor", Names: []string{"forge"}}
+
 func seedHookedConversation(t *testing.T, srv *Server) (sessID, runID string) {
 	t.Helper()
 	ctx := context.Background()
@@ -24,6 +29,8 @@ func seedHookedConversation(t *testing.T, srv *Server) (sessID, runID string) {
 	}
 	run, err := srv.store.CreateRun(ctx, sess.ID, store.RunIdentity{
 		AgentID: "a_hooked", UserID: "alice", Model: "stub-model", CredentialsNoUserScope: true,
+		// RFC IK: a sub-run's lend, which a summary of it must carry too.
+		CredentialLend: hookedLend,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -91,6 +98,9 @@ func TestCompactAndRecap_ASummaryOfAHookedRunKeepsItsNoUserScope(t *testing.T) {
 		for _, ri := range seen {
 			if !ri.CredentialsNoUserScope {
 				t.Errorf("%s: the summary called its model as user %q with CredentialsNoUserScope=false, want the run's bit", name, ri.UserID)
+			}
+			if !reflect.DeepEqual(ri.CredentialLend, hookedLend) {
+				t.Errorf("%s: the summary called its model with lend %+v, want the run's %+v", name, ri.CredentialLend, hookedLend)
 			}
 		}
 	}

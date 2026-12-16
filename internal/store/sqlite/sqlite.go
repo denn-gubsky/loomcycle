@@ -323,8 +323,8 @@ func (s *Store) createRun(ctx context.Context, sessionID string, identity store.
 		pcVal = pcJSON
 	}
 	err := s.insertRunMarkingSession(ctx, sessionID, identity.Retention,
-		`INSERT INTO runs(id, session_id, status, started_at, agent_id, parent_agent_id, parent_run_id, user_id, tenant_id, user_tier, agent_def_id, model, parent_context, idempotency_key, interactive, operator_key_restricted, isolated, run_config, draft, walk_id, delivery_alt_key, retention, credentials_no_user_scope, user_slot)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO runs(id, session_id, status, started_at, agent_id, parent_agent_id, parent_run_id, user_id, tenant_id, user_tier, agent_def_id, model, parent_context, idempotency_key, interactive, operator_key_restricted, isolated, run_config, draft, walk_id, delivery_alt_key, retention, credentials_no_user_scope, credential_lend, lend_eligible, user_slot)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		id, sessionID, string(status), now.UnixNano(),
 		nilIfEmpty(identity.AgentID),
 		nilIfEmpty(identity.ParentAgentID),
@@ -345,6 +345,8 @@ func (s *Store) createRun(ctx context.Context, sessionID string, identity store.
 		nilIfEmpty(identity.DeliveryAltKey),
 		identity.Retention,
 		boolToInt(identity.CredentialsNoUserScope),
+		store.EncodeCredentialLend(identity.CredentialLend),
+		boolToInt(identity.LendEligible),
 		boolToInt(identity.UserSlot),
 	)
 	if err != nil {
@@ -387,6 +389,8 @@ func (s *Store) createRun(ctx context.Context, sessionID string, identity store.
 		Isolated:               identity.Isolated,
 		CredentialsNoUserScope: identity.CredentialsNoUserScope,
 		Retention:              identity.Retention,
+		CredentialLend:         identity.CredentialLend.Clone(),
+		LendEligible:           identity.LendEligible,
 		RunConfig:              identity.RunConfig,
 	}, nil
 }
@@ -1799,6 +1803,8 @@ func scanRun(scanner interface{ Scan(...any) error }) (store.Run, error) {
 	var operatorKeyRestricted sql.NullInt64
 	var isolated sql.NullInt64
 	var noUserScope sql.NullInt64
+	var credentialLend sql.NullString
+	var lendEligible sql.NullInt64
 	var cost sql.NullFloat64
 	var costCurrency, credentialSource, credentialScopeID sql.NullString
 	var runConfig sql.NullString
@@ -1813,7 +1819,7 @@ func scanRun(scanner interface{ Scan(...any) error }) (store.Run, error) {
 		&agentID, &parentAgentID, &parentRunID, &userID, &lastHbNs,
 		&userTier,
 		&agentDefID, &pauseState, &parentContext, &idempotencyKey, &deliveryAltKey, &tenantID,
-		&interactive, &operatorKeyRestricted, &isolated, &noUserScope, &r.Retention,
+		&interactive, &operatorKeyRestricted, &isolated, &noUserScope, &credentialLend, &lendEligible, &r.Retention,
 		&cost, &costCurrency, &credentialSource, &credentialScopeID,
 		&r.TraceID,
 		&runConfig,
@@ -1885,6 +1891,8 @@ func scanRun(scanner interface{ Scan(...any) error }) (store.Run, error) {
 	r.OperatorKeyRestricted = operatorKeyRestricted.Valid && operatorKeyRestricted.Int64 != 0
 	r.Isolated = isolated.Valid && isolated.Int64 != 0
 	r.CredentialsNoUserScope = noUserScope.Valid && noUserScope.Int64 != 0
+	r.CredentialLend = store.DecodeCredentialLend(credentialLend.String)
+	r.LendEligible = lendEligible.Valid && lendEligible.Int64 != 0
 	if cost.Valid {
 		v := cost.Float64
 		r.Cost = &v
@@ -1927,7 +1935,7 @@ const runColumns = `r.id, r.session_id, r.status, r.started_at, r.completed_at,
 		r.agent_id, r.parent_agent_id, r.parent_run_id, r.user_id, r.last_heartbeat_at,
 		r.user_tier,
 		r.agent_def_id, r.pause_state, r.parent_context, r.idempotency_key, r.delivery_alt_key, r.tenant_id,
-		r.interactive, r.operator_key_restricted, r.isolated, r.credentials_no_user_scope, r.retention,
+		r.interactive, r.operator_key_restricted, r.isolated, r.credentials_no_user_scope, r.credential_lend, r.lend_eligible, r.retention,
 		r.cost, r.cost_currency, r.credential_source, r.credential_scope_id,
 		r.trace_id,
 		r.run_config,
@@ -3446,8 +3454,8 @@ func (s *Store) SnapshotRestoreRun(ctx context.Context, r store.Run) (bool, erro
 			model, provider, error,
 			agent_id, parent_agent_id, parent_run_id, user_id, last_heartbeat_at,
 			user_tier, agent_def_id, pause_state, parent_context, interactive, operator_key_restricted, isolated,
-			run_config, walk_id, tenant_id, idempotency_key, delivery_alt_key, retention, credentials_no_user_scope
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			run_config, walk_id, tenant_id, idempotency_key, delivery_alt_key, retention, credentials_no_user_scope, credential_lend, lend_eligible
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		r.ID, r.SessionID, status, startedNs, completedNs, nilIfEmpty(r.StopReason),
 		r.InputTokens, r.OutputTokens, r.CacheCreationTokens, r.CacheReadTokens,
 		nilIfEmpty(r.Model), nilIfEmpty(r.Provider), nilIfEmpty(r.ErrorMsg),
@@ -3458,6 +3466,8 @@ func (s *Store) SnapshotRestoreRun(ctx context.Context, r store.Run) (bool, erro
 		nilIfEmptyRaw(r.RunConfig), nilIfEmpty(store.RunWalkID(r.ParentContext)),
 		nilIfEmpty(r.TenantID), nilIfEmpty(r.IdempotencyKey), nilIfEmpty(r.DeliveryAltKey), r.Retention,
 		boolToInt(r.CredentialsNoUserScope),
+		store.EncodeCredentialLend(r.CredentialLend),
+		boolToInt(r.LendEligible),
 	)
 	if err != nil {
 		return false, fmt.Errorf("snapshot restore run: %w", err)

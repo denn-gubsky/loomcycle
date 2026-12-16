@@ -40,7 +40,40 @@ type Row struct {
 	// PlacedBy names the operator who placed this user-scope credential for
 	// the user (RFC ID part B); "" for one the user wrote themselves. A plain
 	// put writes it as given, so the user's own create clears it.
-	PlacedBy  string    `json:"placed_by,omitempty"`
+	PlacedBy string `json:"placed_by,omitempty"`
+	// LendTo names the child agents (names or `/`-globs, matched as a
+	// `spawn:` list is) that may use this agent-scope credential when the
+	// agent it belongs to starts them in a run with no user scope (RFC IK).
+	// nil for none; only an agent-scope row carries it. Metadata, never a
+	// secret.
+	LendTo    []string  `json:"lend_to,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// EncodeLendTo is how both stores keep LendTo in their lend_to column: a JSON
+// array, or "" for none. One function for both, so they cannot drift.
+func EncodeLendTo(lendTo []string) string {
+	if len(lendTo) == 0 {
+		return ""
+	}
+	b, err := json.Marshal(lendTo)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+// DecodeLendTo reads a lend_to column back. A value that does not parse
+// lends to no one: a lend is a grant, and a grant that cannot be read is
+// not one.
+func DecodeLendTo(s string) []string {
+	if s == "" {
+		return nil
+	}
+	var out []string
+	if err := json.Unmarshal([]byte(s), &out); err != nil || len(out) == 0 {
+		return nil
+	}
+	return out
 }

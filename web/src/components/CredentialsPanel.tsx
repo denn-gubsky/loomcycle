@@ -28,6 +28,7 @@ import {
 } from "../lib/cryptoKeys";
 import { isOAuthCredential } from "../lib/oauthConnect";
 import { useAccessT, type AccessT } from "../i18n/access";
+import { AgentCredentialLends } from "./AgentCredentialLends";
 import { OAuthConnect } from "./OAuthConnect";
 import { CREDENTIALS_CHANGED } from "./OAuthReauthBanner";
 import Splitter from "./Splitter";
@@ -374,6 +375,7 @@ export function CredentialsPanel({ userOnly = false }: { userOnly?: boolean }) {
         />
         <div className="console-detail-body">
           <About userOnly={userOnly} section={sec?.id} />
+          {!userOnly && !sec && <AgentCredentialLends />}
         </div>
       </div>
     );
@@ -604,6 +606,7 @@ function CredentialDetail({
                   : null,
             ],
             [t("access.credentials.meta.username"), r.username ?? null],
+            [t("access.credentials.meta.lendTo"), r.lend_to && r.lend_to.length > 0 ? r.lend_to.join(", ") : null],
             [
               r.expired ? t("access.credentials.meta.expired") : t("access.credentials.meta.expires"),
               r.expires_at ? fmt.dateTime(r.expires_at) : null,

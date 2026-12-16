@@ -23,16 +23,17 @@ func (s *Store) CredentialDefPut(ctx context.Context, row credentialdef.Row) (cr
 		expires = sql.NullInt64{Int64: row.ExpiresAt.UnixNano(), Valid: true}
 	}
 	if _, err := s.db.ExecContext(ctx,
-		`INSERT INTO credential_defs (tenant_id, scope, scope_id, name, backend, definition, expires_at, placed_by, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`INSERT INTO credential_defs (tenant_id, scope, scope_id, name, backend, definition, expires_at, placed_by, lend_to, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(tenant_id, scope, scope_id, name) DO UPDATE SET
 		     backend    = excluded.backend,
 		     definition = excluded.definition,
 		     expires_at = excluded.expires_at,
 		     placed_by  = excluded.placed_by,
+		     lend_to    = excluded.lend_to,
 		     updated_at = excluded.updated_at`,
 		row.TenantID, row.Scope, row.ScopeID, row.Name, row.Backend, string(row.Definition),
-		expires, row.PlacedBy, now.UnixNano(), now.UnixNano(),
+		expires, row.PlacedBy, credentialdef.EncodeLendTo(row.LendTo), now.UnixNano(), now.UnixNano(),
 	); err != nil {
 		return credentialdef.Row{}, err
 	}
@@ -44,15 +45,16 @@ func (s *Store) CredentialDefGet(ctx context.Context, tenantID, scope, scopeID, 
 	var (
 		out        credentialdef.Row
 		definition string
+		lendTo     string
 		expires    sql.NullInt64
 		createdAt  int64
 		updatedAt  int64
 	)
 	err := s.db.QueryRowContext(ctx,
-		`SELECT tenant_id, scope, scope_id, name, backend, definition, expires_at, placed_by, created_at, updated_at
+		`SELECT tenant_id, scope, scope_id, name, backend, definition, expires_at, placed_by, lend_to, created_at, updated_at
 		 FROM credential_defs WHERE tenant_id = ? AND scope = ? AND scope_id = ? AND name = ?`,
 		tenantID, scope, scopeID, name,
-	).Scan(&out.TenantID, &out.Scope, &out.ScopeID, &out.Name, &out.Backend, &definition, &expires, &out.PlacedBy, &createdAt, &updatedAt)
+	).Scan(&out.TenantID, &out.Scope, &out.ScopeID, &out.Name, &out.Backend, &definition, &expires, &out.PlacedBy, &lendTo, &createdAt, &updatedAt)
 	if err == sql.ErrNoRows {
 		return credentialdef.Row{}, &store.ErrNotFound{Kind: "credential_def", ID: name}
 	}
@@ -60,6 +62,7 @@ func (s *Store) CredentialDefGet(ctx context.Context, tenantID, scope, scopeID, 
 		return credentialdef.Row{}, err
 	}
 	out.Definition = json.RawMessage(definition)
+	out.LendTo = credentialdef.DecodeLendTo(lendTo)
 	if expires.Valid {
 		t := time.Unix(0, expires.Int64)
 		out.ExpiresAt = &t
@@ -71,7 +74,7 @@ func (s *Store) CredentialDefGet(ctx context.Context, tenantID, scope, scopeID, 
 
 func (s *Store) CredentialDefList(ctx context.Context, tenantID, scope, scopeID string) ([]credentialdef.Row, error) {
 	return s.credentialDefQuery(ctx,
-		`SELECT tenant_id, scope, scope_id, name, backend, definition, expires_at, placed_by, created_at, updated_at
+		`SELECT tenant_id, scope, scope_id, name, backend, definition, expires_at, placed_by, lend_to, created_at, updated_at
 		 FROM credential_defs WHERE tenant_id = ? AND scope = ? AND scope_id = ? ORDER BY name`,
 		tenantID, scope, scopeID)
 }
@@ -91,7 +94,7 @@ func (s *Store) CredentialDefAgentScopeHas(ctx context.Context, tenantID, name s
 
 func (s *Store) CredentialDefListAll(ctx context.Context) ([]credentialdef.Row, error) {
 	return s.credentialDefQuery(ctx,
-		`SELECT tenant_id, scope, scope_id, name, backend, definition, expires_at, placed_by, created_at, updated_at
+		`SELECT tenant_id, scope, scope_id, name, backend, definition, expires_at, placed_by, lend_to, created_at, updated_at
 		 FROM credential_defs ORDER BY tenant_id, scope, scope_id, name`)
 }
 
@@ -107,14 +110,16 @@ func (s *Store) credentialDefQuery(ctx context.Context, query string, args ...an
 		var (
 			r          credentialdef.Row
 			definition string
+			lendTo     string
 			expires    sql.NullInt64
 			createdAt  int64
 			updatedAt  int64
 		)
-		if err := rows.Scan(&r.TenantID, &r.Scope, &r.ScopeID, &r.Name, &r.Backend, &definition, &expires, &r.PlacedBy, &createdAt, &updatedAt); err != nil {
+		if err := rows.Scan(&r.TenantID, &r.Scope, &r.ScopeID, &r.Name, &r.Backend, &definition, &expires, &r.PlacedBy, &lendTo, &createdAt, &updatedAt); err != nil {
 			return nil, err
 		}
 		r.Definition = json.RawMessage(definition)
+		r.LendTo = credentialdef.DecodeLendTo(lendTo)
 		if expires.Valid {
 			t := time.Unix(0, expires.Int64)
 			r.ExpiresAt = &t
@@ -165,4 +170,20 @@ func (s *Store) CredentialDefPutIf(ctx context.Context, row credentialdef.Row, p
 		return false, err
 	}
 	return false, nil
+}
+
+func (s *Store) CredentialDefSetLendTo(ctx context.Context, tenantID, scope, scopeID, name string, lendTo []string, placedBy string) (bool, error) {
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE credential_defs SET lend_to = ?, updated_at = ?
+		 WHERE tenant_id = ? AND scope = ? AND scope_id = ? AND name = ? AND placed_by = ?`,
+		credentialdef.EncodeLendTo(lendTo), time.Now().UnixNano(),
+		tenantID, scope, scopeID, name, placedBy)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
 }

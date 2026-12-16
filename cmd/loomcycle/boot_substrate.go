@@ -193,6 +193,8 @@ func (b *boot) wireAuth() {
 		cryptoTool.Audit = auditSink
 		credentialDefTool.Audit = auditSink
 		b.oauthMgr.SetAudit(auditSink)
+		// RFC IK: every use of a credential one agent lent another.
+		b.credEngine.SetAudit(auditSink)
 		// RFC FB: every Git network operation.
 		b.gitTool.Audit = auditSink
 		recordWebhookOut := func(l webhookout.Line) {

@@ -100,8 +100,21 @@ func callerOf(ctx context.Context) callerDigest {
 		user = ""
 	}
 	parts := []string{strconv.FormatBool(tools.HasRunIdentity(ctx)), user, tools.AgentName(ctx), ident.UserBearer}
+	// Each variable-length section is preceded by its count, so no section
+	// can spell another: a credentials map holding {"lend": p, c: n} is not a
+	// lend from p to c (RFC IK review).
+	parts = append(parts, strconv.Itoa(len(ident.UserCredentials)))
 	for _, name := range slices.Sorted(maps.Keys(ident.UserCredentials)) {
 		parts = append(parts, name, ident.UserCredentials[name])
+	}
+	// A lend (RFC IK) decides whose credential a lent name resolves to: two
+	// children of one agent lent by different parents are different callers,
+	// and so is a child lent nothing.
+	if l := ident.CredentialLend; l != nil {
+		parts = append(parts, "1", l.Parent, l.Child, strconv.Itoa(len(l.Names)))
+		parts = append(parts, slices.Sorted(slices.Values(l.Names))...)
+	} else {
+		parts = append(parts, "0")
 	}
 	h := sha256.New()
 	for _, p := range parts {

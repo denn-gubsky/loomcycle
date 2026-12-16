@@ -231,7 +231,7 @@ func (a *runAdmission) createRows() error {
 	s := a.s
 	s.runPhase("rows")
 	// ---- Session+run creation ----
-	identity := store.RunIdentity{AgentID: a.agentID, UserID: a.effectiveUserID, TenantID: a.effectiveTenantID, UserTier: a.in.UserTier, Model: a.model, ReplicaID: s.replicaID, ParentContext: a.in.ParentContext, IdempotencyKey: a.in.IdempotencyKey, DeliveryAltKey: a.in.DeliveryAltKey, Interactive: a.in.Interactive, OperatorKeyRestricted: a.operatorKeyRestricted, Isolated: a.isolated, CredentialsNoUserScope: a.in.CredentialsNoUserScope, Retention: a.retention, RunConfig: a.runCfg.marshal(),
+	identity := store.RunIdentity{AgentID: a.agentID, UserID: a.effectiveUserID, TenantID: a.effectiveTenantID, UserTier: a.in.UserTier, Model: a.model, ReplicaID: s.replicaID, ParentContext: a.in.ParentContext, IdempotencyKey: a.in.IdempotencyKey, DeliveryAltKey: a.in.DeliveryAltKey, Interactive: a.in.Interactive, OperatorKeyRestricted: a.operatorKeyRestricted, Isolated: a.isolated, CredentialsNoUserScope: a.in.CredentialsNoUserScope, LendEligible: a.in.LendEligible && a.in.CredentialsNoUserScope, Retention: a.retention, RunConfig: a.runCfg.marshal(),
 		// What the admission counted, for the resume of a run whose replica
 		// stops (RFC ES C4). Known only now: a queued row is written before it.
 		UserSlot: a.runSlot.SharedUserCount()}
@@ -435,6 +435,8 @@ func (a *runAdmission) buildEmit() {
 		// A trigger's: $cred: resolves without the user's own scope.
 		CredentialsNoUserScope: a.in.CredentialsNoUserScope,
 		UserScopeWithheld:      s.userScopeLatch(a.runID), // set if another user sends it a turn
+		// RFC IK: a trigger's run with no person behind it.
+		LendEligible: a.in.LendEligible && a.in.CredentialsNoUserScope,
 	}
 	fwd := func(ev providers.Event) {
 		if a.cb.OnEvent != nil {

@@ -1767,7 +1767,13 @@ class LoomcycleClient:
         ``agent`` on ``create`` / ``list`` / ``delete`` to place a credential for
         that user or agent (RFC ID part B; ``allowed_urls`` required, ``tenant``
         for an admin naming another tenant); the metadata then carries
-        ``placed_by``. Mirror of :meth:`document`."""
+        ``placed_by``. An agent-scope secret takes ``lend_to`` on ``create``
+        (RFC IK): the child agents (names or ``/``-globs) it is lent to in a
+        run with no person behind it, bounded by the agent's ``spawn:`` list;
+        ``get`` / ``list`` return it, and ``set_lend_to`` (``scope="agent"``,
+        ``name``, ``lend_to``, an operator's ``scope_id``) changes it without
+        the value, with the authority that writes the credential. Mirror of
+        :meth:`document`."""
         return await self._dispatch_substrate("CredentialDef", input)
 
     # OAuth credentials: a credential with usage "oauth" holds a connection to

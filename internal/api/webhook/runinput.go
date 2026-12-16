@@ -231,6 +231,9 @@ func buildRunInput(w config.Webhook, proj projectResult, envAllowlist map[string
 		// The run's user can come from the delivery, so a $cred: it resolves
 		// is never looked up in that user's own scope.
 		CredentialsNoUserScope: true,
+		// RFC IK: a run with no person behind it, so a parent in its tree may
+		// lend a child its credentials.
+		LendEligible: true,
 		// Metadata is the static, operator-authored def blob → TRUSTED.
 		// PayloadMetadata is projected from the inbound body → UNTRUSTED.
 		Metadata:        w.Metadata,

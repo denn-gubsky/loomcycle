@@ -9457,8 +9457,10 @@ export interface MemoryPurgeResponse {
 /** CredentialScope buckets a stored secret. `tenant` = shared across the tenant
  *  (operator authority); `user` = the calling principal's own subject (per-user
  *  tokens). RFC CN: a user token may only address `user`; `tenant`/`agent`
- *  require substrate:tenant. scope_id is derived server-side, never sent. */
-export type CredentialScope = "tenant" | "user";
+ *  require substrate:tenant. scope_id is derived server-side, never sent,
+ *  except by an operator placing a credential for a user or an agent.
+ *  `agent` is also the scope of a credential lent with `lend_to` (RFC IK). */
+export type CredentialScope = "tenant" | "user" | "agent";
 
 /** CredentialMeta is one credential's METADATA — never the secret value (the API
  *  returns none for list/get). */
@@ -9479,6 +9481,11 @@ export interface CredentialMeta {
   /** Who placed this credential for its user or agent (RFC ID part B);
    *  absent for one its owner wrote. */
   placed_by?: string;
+  /** The child agents (names or `/`-globs) this agent-scope credential is
+   *  lent to (RFC IK): in a run with no person behind it, a child the
+   *  agent starts, that its `spawn:` list allows, resolves it from the
+   *  agent's scope. Absent when it is lent to no one. Never a value. */
+  lend_to?: string[];
   /** Present with `expires_at`: true once that time has passed. An expired
    *  credential is kept so it can be seen and rotated, but resolves nowhere. */
   expired?: boolean;

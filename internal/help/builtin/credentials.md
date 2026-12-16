@@ -33,6 +33,23 @@ for that user's or agent's runs as their own. A user may delete it, and its own
 `create` of the same name replaces it. A run can never place one: `scope_id` in
 a call made inside a run is refused.
 
+### Lending your credential to the agents you start — `lend_to`
+
+An agent-scope secret can name the child agents it is lent to: `lend_to` on
+`op=create` (names or `/`-globs; a leading `-` denies), or `op=set_lend_to`
+(`scope: "agent"`, `name`, `lend_to`) to change it without the value. In a run
+with no person behind it (a webhook's or a schedule's), a child you start that
+your `spawn:` list allows records, at its start, which of your credentials name
+it. For those names it resolves its own agent scope first, then yours, never
+the tenant's: if your credential is gone, expired, no longer names it, or its
+`allowed_urls` do not cover where it is going, the child's use is refused. A
+lend added after the child started does not reach it; a grandchild never
+resolves through you. `Context op=self` in the child lists `credentials_lent`
+(your name and the names, never values). Only whoever may write the credential
+sets `lend_to`: you, for one you wrote; for one an operator placed for you,
+only that operator, from outside a run. `lend_to` on a tenant or user
+credential, a crypto key or an OAuth credential is refused.
+
 ### Restricting where a credential may be sent — `allowed_urls`
 
 `op=create` takes an optional `allowed_urls`: the https URLs the value may be
