@@ -45,6 +45,33 @@ func TestOwnerAlive_EveryEntryPointRefusesARunThatOutlivedItsUser(t *testing.T) 
 			_, err := p.m.AdoptSurface(ctx, o2, r2, persistAgent)
 			return err
 		},
+		"open ephemeral": func() error {
+			_, err := p.m.Open(ctx, o2, OpenRequest{Name: "scratch", Toolchains: []string{"python", "node"}})
+			return err
+		},
+		"open root": func() error {
+			_, err := p.m.Open(ctx, o2, OpenRequest{Name: "home", Root: "projects"})
+			return err
+		},
+		"save template": func() error {
+			_, err := p.m.SaveTemplate(ctx, o2, r2, "", "tpl", store.WorkspaceTemplateUser)
+			return err
+		},
+		"find template": func() error {
+			_, err := p.m.FindTemplate(ctx, o2, "tpl")
+			return err
+		},
+		"get template": func() error {
+			_, err := p.m.GetTemplate(ctx, o2, store.WorkspaceTemplateUser, "tpl")
+			return err
+		},
+		"list templates": func() error {
+			_, err := p.m.Templates(ctx, o2)
+			return err
+		},
+		"delete template": func() error {
+			return p.m.DeleteTemplate(ctx, o2, store.WorkspaceTemplateRow{TenantID: "acme", Scope: store.WorkspaceTemplateUser, ScopeID: "alice", Name: "tpl"})
+		},
 	} {
 		if err := call(); !errors.Is(err, ErrOwnerGone) {
 			t.Errorf("%s by a run that outlived its user = %v; want ErrOwnerGone", name, err)

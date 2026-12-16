@@ -396,6 +396,10 @@ func (m *Manager) open(ctx context.Context, o Owner, req OpenRequest) (store.Wor
 	if err := checkRootOpen(o, req); err != nil {
 		return store.WorkspaceRow{}, err
 	}
+	// Every open, of any lifetime, passes the owner's gate (ownerAlive).
+	if err := m.ownerAlive(ctx, o); err != nil {
+		return store.WorkspaceRow{}, err
+	}
 	switch req.Lifetime {
 	case "", store.WorkspaceLifetimeEphemeral:
 	case store.WorkspaceLifetimeDurable:

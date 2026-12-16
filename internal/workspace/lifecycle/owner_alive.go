@@ -25,9 +25,11 @@ import (
 // A fault is returned, never read as alive. No mark is alive. A run with no
 // user, or the MCP server's principal, has no user to outlive.
 //
-// The entry points: Open of a durable workspace (openDurable), DiscardParked,
-// GetDurable, ListParked, Expose, PersistSurface and AdoptSurface; a park
-// (parkSurface) closes the surface instead of keeping it. A new entry point
+// The entry points: every Open (ephemeral, root and durable), DiscardParked,
+// GetDurable, ListParked, Expose, PersistSurface, AdoptSurface and the
+// template ops (SaveTemplate, FindTemplate, GetTemplate, Templates,
+// DeleteTemplate); a park (parkSurface) closes the surface instead of
+// keeping it. A new entry point
 // that acts for a run's owner calls it too, and joins the parity test
 // TestOwnerAlive_EveryEntryPointRefusesARunThatOutlivedItsUser.
 func (m *Manager) ownerAlive(ctx context.Context, o Owner) error {
