@@ -103,6 +103,14 @@ func callerOf(ctx context.Context) callerDigest {
 	for _, name := range slices.Sorted(maps.Keys(ident.UserCredentials)) {
 		parts = append(parts, name, ident.UserCredentials[name])
 	}
+	// A lend (RFC IK) decides whose credential a lent name resolves to: two
+	// children of one agent lent by different parents are different callers,
+	// and so is a child lent nothing. Appended only when present, so a run
+	// lent nothing keeps the key it had.
+	if l := ident.CredentialLend; l != nil {
+		parts = append(parts, "lend", l.Parent, l.Child)
+		parts = append(parts, slices.Sorted(slices.Values(l.Names))...)
+	}
 	h := sha256.New()
 	for _, p := range parts {
 		fmt.Fprintf(h, "%d:%s", len(p), p) // the length keeps ("a","bc") and ("ab","c") apart
