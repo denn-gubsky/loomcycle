@@ -528,6 +528,11 @@ type FeedStatus struct {
 	Error       string   `json:"error,omitempty"`
 	Into        []string `json:"into"`
 	StaleAfterS int      `json:"stale_after_s,omitempty"`
+	// StaleSince is when the feed stopped because its surface parked (RFC
+	// IH D30): its values are kept as they were, and the page marks them
+	// stale whatever their age. The feed's next write, once a run adopts
+	// the surface, leaves it out.
+	StaleSince string `json:"stale_since,omitempty"`
 }
 
 // FeedTime is how a feed writes an instant: RFC 3339 in UTC, to the
@@ -625,6 +630,59 @@ func PruneFeedStatus(cur Data, keep map[string]bool, opt DataOptions) (Data, boo
 	}
 	if len(ops) == len(feeds) {
 		ops = []DataOp{{Op: DataRemove, Path: "/" + FeedsKey}}
+	}
+	opt.Core, opt.BaseRev = true, nil
+	next, err := ApplyDataOps(cur, ops, opt)
+	return next, err == nil, err
+}
+
+// MarkFeedsStale writes stale_since at into each feed's status (RFC IH
+// D30): a status the model does not hold yet is written with the feed's
+// pointers, so the page can still tell which values went stale. It reports
+// whether it changed anything.
+func MarkFeedsStale(cur Data, feeds StoredFeeds, at time.Time, opt DataOptions) (Data, bool, error) {
+	var ops []DataOp
+	for _, name := range feeds.Names() {
+		st, ok := lastStatus(cur, name)
+		if !ok {
+			f := feeds.Feeds[name].Feed
+			st = FeedStatus{At: FeedTime(at), Into: f.Pointers(), StaleAfterS: f.staleAfter()}
+		}
+		st.StaleSince = FeedTime(at)
+		b, err := json.Marshal(st)
+		if err != nil {
+			return cur, false, err
+		}
+		ops = append(ops, DataOp{Op: DataSet, Path: pointerOf([]string{FeedsKey, name}), Value: b})
+	}
+	if len(ops) == 0 {
+		return cur, false, nil
+	}
+	opt.Core, opt.BaseRev = true, nil
+	next, err := ApplyDataOps(cur, ops, opt)
+	return next, err == nil, err
+}
+
+// ClearFeedsStale removes stale_since from every feed's status: a run
+// adopted the surface and its feeds run again (RFC IH D30). It reports
+// whether it changed anything.
+func ClearFeedsStale(cur Data, opt DataOptions) (Data, bool, error) {
+	feeds, _ := cur.Values[FeedsKey].(map[string]any)
+	var ops []DataOp
+	for _, name := range sortedKeys(feeds) {
+		st, ok := lastStatus(cur, name)
+		if !ok || st.StaleSince == "" {
+			continue
+		}
+		st.StaleSince = ""
+		b, err := json.Marshal(st)
+		if err != nil {
+			return cur, false, err
+		}
+		ops = append(ops, DataOp{Op: DataSet, Path: pointerOf([]string{FeedsKey, name}), Value: b})
+	}
+	if len(ops) == 0 {
+		return cur, false, nil
 	}
 	opt.Core, opt.BaseRev = true, nil
 	next, err := ApplyDataOps(cur, ops, opt)

@@ -50,6 +50,9 @@ func (m *Manager) SetChannels(ctx context.Context, r store.WorkspaceRow, decl st
 	if len(decl) > 0 && m.disp.Lacks(r.WorkerID, workspace.LinkLabel) {
 		return store.WorkspaceRow{}, ErrNoLink
 	}
+	if err := m.guardParkedChannels(ctx, r, decl); err != nil {
+		return store.WorkspaceRow{}, err
+	}
 	var to *store.WorkspaceChannels
 	if len(decl) > 0 {
 		to = &decl
@@ -172,6 +175,22 @@ func (m *Manager) dropSurfaceChannels(ctx context.Context, tenantID string, e st
 func (m *Manager) dropChannels(ctx context.Context, tenantID, id string) {
 	if _, err := m.store.ChannelDropPrefix(ctx, tenantID, wsspec.WorkspaceChannelPrefix(id)); err != nil {
 		m.log.Warn("cannot drop a workspace's channels; the channel sweeper drops them once its row is gone", "workspace_id", id, "err", err)
+	}
+}
+
+// dropChannelsKeeping is dropChannels for a parking workspace: the channels
+// of each surface in kept stay, everything else of the workspace goes.
+func (m *Manager) dropChannelsKeeping(ctx context.Context, r store.WorkspaceRow, kept map[string]bool) {
+	if len(kept) == 0 {
+		m.dropChannels(ctx, r.TenantID, r.ID)
+		return
+	}
+	var names []string
+	for id := range kept {
+		names = append(names, surfaceKeptChannels(id)...)
+	}
+	if _, err := m.store.ChannelDropWorkspaceChannels(ctx, r.TenantID, wsspec.WorkspaceChannelPrefix(r.ID), names, true); err != nil {
+		m.log.Warn("cannot drop a parked workspace's channels; its next release drops them", "workspace_id", r.ID, "err", err)
 	}
 }
 

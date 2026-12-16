@@ -540,6 +540,11 @@ func (m *Manager) surfaceAgent(ctx context.Context, e store.WorkspaceExposure) (
 	if ok {
 		return name, nil
 	}
+	// A persistent surface names its agent on its record: a parked one has
+	// no run, and an adopting run is of the same agent (RFC IH D25).
+	if rec, ok := store.ParsePersist(e.Persist); ok {
+		return rec.Agent, nil
+	}
 	if e.RunID == "" {
 		return "", fmt.Errorf("surface %s names no run", e.ID)
 	}

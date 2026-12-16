@@ -289,7 +289,10 @@ func (r *Runner) surface(ctx context.Context, tenantID, id string) {
 	polled := map[string]time.Time{}
 	for {
 		exp, err := r.Store.WorkspaceExposureGet(ctx, tenantID, id)
-		if err != nil || !exp.Live() || exp.FluidFeeds == nil {
+		// A parked surface's feeds stop (RFC IH D30): no run stands behind
+		// them, so no credential is used for them. Its lease went with the
+		// park; a run that adopts it starts them again.
+		if err != nil || !exp.Live() || exp.FluidFeeds == nil || exp.Parked() {
 			var nf *store.ErrNotFound
 			if err != nil && !errors.As(err, &nf) && ctx.Err() == nil {
 				r.log().WarnContext(ctx, "fluid feeds: cannot read a surface; its feeds stop here", "exposure_id", id, "err", err)
