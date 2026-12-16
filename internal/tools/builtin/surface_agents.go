@@ -247,6 +247,10 @@ func (s *Surface) agentAwait(ctx context.Context, pol tools.WorkspacePolicyValue
 		return workspaceRefusal("internal", "the surface's stored tree is unreadable")
 	}
 	key := agentViewToken(view, m.Exposure)
+	// The stored root last read, and its revision: as a person's stream
+	// (hiddenOnlyChange), a revision that changed no node at all is
+	// everyone's, while one that changed only what is hidden is absorbed.
+	lastWhole, lastRev := storedRootJSON(m.Exposure), view.Rev
 	if in.AfterView != "" && in.AfterView != key {
 		// What the agent sees now is not what it last read.
 		return s.agentState(m, in.WithData, true)
@@ -297,6 +301,12 @@ func (s *Surface) agentAwait(ctx context.Context, pol tools.WorkspacePolicyValue
 		if agentViewToken(view, m.Exposure) != key {
 			return s.agentState(m, in.WithData, true)
 		}
+		whole := storedRootJSON(m.Exposure)
+		if whole == lastWhole && view.Rev != lastRev {
+			// The same tree sent again: a revision of everyone's.
+			return s.agentState(m, in.WithData, true)
+		}
+		lastWhole, lastRev = whole, view.Rev
 	}
 }
 
@@ -308,6 +318,20 @@ func agentViewToken(view fluid.Tree, e store.WorkspaceExposure) string {
 	b, _ := json.Marshal(view.Root)
 	sum := sha256.Sum256(fmt.Appendf(nil, "%t\x00%s", e.Parked(), b))
 	return hex.EncodeToString(sum[:12])
+}
+
+// storedRootJSON is the JSON of e's stored root, the whole tree with no
+// view applied and no revision; "" when it does not read.
+func storedRootJSON(e store.WorkspaceExposure) string {
+	if e.FluidTree == nil {
+		return ""
+	}
+	t, err := fluid.ParseTree([]byte(*e.FluidTree))
+	if err != nil {
+		return ""
+	}
+	b, _ := json.Marshal(t.Root)
+	return string(b)
 }
 
 // awaitSlots bounds each run's concurrent op=await on this replica.

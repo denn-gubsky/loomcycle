@@ -392,3 +392,18 @@ func TestSurfaceShare_RunEntryNotesTheOwnersMissingJoin(t *testing.T) {
 		t.Fatalf("share a run by an agent without surface_join: %v", out)
 	}
 }
+
+// As a person's stream does, a revision that changed no node at all (the
+// owning agent sending the same tree again) is everyone's: it ends the
+// wait, while one that changed only what is hidden does not.
+func TestSurfaceAgentAwait_SameTreeAgainIsEveryones(t *testing.T) {
+	f, owner, id, _ := agentSurfaceFixture(t)
+	bob := f.runCtx(t, "bob", "", wsJoin)
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		f.surfaceOK(t, owner, `{"op":"render","workspace":"board","tree":`+sharedBoardTree+`}`)
+	}()
+	if out := f.surfaceOK(t, bob, `{"op":"await","surface":"`+id+`","timeout_s":5}`); out["changed"] != true {
+		t.Fatalf("the same tree sent again: %v; want the wait to end", out)
+	}
+}
