@@ -130,6 +130,15 @@ type Service struct {
 	// what it cached about the subject's marks. nil: the pages close at
 	// their next admission or sweep.
 	CloseUserPages func(ctx context.Context, tenant, subject string) error
+	// CancelRuns ends every live run of the subject in the tenant (running,
+	// queued, parked for input or paused), cancelled with reason owner
+	// removed, called once the account's tombstone and deletion mark are
+	// written, and returns how many it ended, with an error when it could not
+	// end them all (the count is still reported); with dryRun it only counts
+	// them. The transport owns it: the cancel registry and the cluster's
+	// cancel coordinator are its. nil: not examined (Result.RunsCancelled
+	// absent).
+	CancelRuns func(ctx context.Context, tenant, subject string, dryRun bool) (int, error)
 }
 
 // BoundSubject is one tenant subject bound to the erased principal. An erasure
@@ -681,9 +690,12 @@ type Result struct {
 	BoundSubjectsWithheld int            `json:"bound_subjects_withheld,omitempty"`
 	// NotAnnounced says why `erased` was not published for the unbound
 	// subjects; empty when it was, or when there was nothing to announce.
-	NotAnnounced string   `json:"not_announced,omitempty"`
-	Errors       []string `json:"errors,omitempty"`
-	Notes        []string `json:"notes"`
+	NotAnnounced string `json:"not_announced,omitempty"`
+	// RunsCancelled is how many of the subject's live runs the erasure ended
+	// (a dry run: would end). Absent when the runs were not examined.
+	RunsCancelled *int     `json:"runs_cancelled,omitempty"`
+	Errors        []string `json:"errors,omitempty"`
+	Notes         []string `json:"notes"`
 }
 
 const retainedTokenRows = "a revoked token is RETIRED, not deleted: its row (def id, name, " +
@@ -1355,6 +1367,17 @@ func (s *Service) endAccount(ctx context.Context, tenant, subject string, dryRun
 				fail("workspace_pages", cerr)
 			}
 		}
+	}
+	// The subject's live runs end once the tombstone is written: a run must
+	// not go on acting as an erased account (a run admitted meanwhile finds
+	// the tombstone at its own owner check). Only after a tombstone that
+	// was written; a dry run counts them.
+	if s.CancelRuns != nil && (dryRun || err == nil) {
+		n, cerr := s.CancelRuns(ctx, tenant, subject, dryRun)
+		if cerr != nil {
+			fail("runs", cerr)
+		}
+		res.RunsCancelled = &n
 	}
 	if err != nil {
 		fail("sign_in", err)

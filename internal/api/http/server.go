@@ -478,6 +478,11 @@ type Server struct {
 	// orphanEnds holds the id of each run cancelOrphanedRun is ending, so two
 	// cancellers of one row do not both report its end.
 	orphanEnds sync.Map
+	// ownerRemovedCancels holds the id of each run this process cancelled
+	// because its owner was removed (run id → when), so a removal that finds
+	// such a run still running while its loop unwinds does not count it as a
+	// run it could not end. Pruned as removals read it (ownerRemovedCancelTTL).
+	ownerRemovedCancels sync.Map
 	// codeHooks runs code-js hook bodies; nil unless code hooks are enabled,
 	// in which case registering one is refused.
 	codeHooks hooks.CodeRunner
@@ -1679,6 +1684,12 @@ func (s *Server) admitTeamRun(ctx context.Context) (context.Context, error) {
 	id := tools.RunIdentity(ctx)
 	if dec := s.limits.Check(id.TenantID, id.UserID); !dec.Allowed {
 		return nil, fmt.Errorf("%w: %s", runner.ErrTokenLimitExceeded, dec.Refusal.Message)
+	}
+	// A walk acts as its user, and its members start through the sub-run
+	// path, which never meets a run's start: a deleted, disabled or erased
+	// user starts no walk.
+	if err := s.refuseRemovedOwner(ctx, id.TenantID, id.UserID); err != nil {
+		return nil, err
 	}
 	// The more restrictive of the caller's principal and the run it walks from
 	// (op=run is also an agent tool): a run's bits outlive a looser principal on
@@ -7382,6 +7393,11 @@ func (s *Server) prepareSubRunValues(ctx context.Context, name string, src nameS
 	// no more sub-agents. The parent gets it as the spawn's error and decides
 	// what to do; before anything is resolved or written for the child.
 	if err := s.strictBudgetCheck(parentIdentity.TenantID, parentIdentity.UserID); err != nil {
+		return nil, fmt.Errorf("sub-agent %q: %w", name, err)
+	}
+	// No child for a deleted, disabled or erased user (registerSubRunCancel
+	// checks again once it is registered).
+	if err := s.refuseRemovedOwner(ctx, parentIdentity.TenantID, parentIdentity.UserID); err != nil {
 		return nil, fmt.Errorf("sub-agent %q: %w", name, err)
 	}
 

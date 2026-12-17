@@ -407,6 +407,13 @@ func (s *Server) registerSubRunCancel(subAgentID, subRunID, subSessionID string,
 		slog.Warn("cancel registry: sub-agent register failed", "agent_id", subAgentID, "err", regErr)
 	} else {
 		registered = true
+		// Checked again now it is registered (cancelIfOwnerRemoved): a
+		// removal of the user between the spawn's first check and here
+		// either lists this child or is seen now, and the child ends at
+		// once, cancelled. Whatever still holds the tree (a walk on another
+		// replica, a resident child's own context) gets no child for a user
+		// who is gone.
+		s.cancelIfOwnerRemoved(context.Background(), parentIdentity.TenantID, parentIdentity.UserID, subAgentID, subRunID, time.Now())
 	}
 	return registered
 }

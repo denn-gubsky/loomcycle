@@ -44,6 +44,15 @@ func (s *Server) StartTeamWalk(ctx context.Context, in runner.TeamWalkInput) (st
 	if err := s.teamWalkStartable(ctx, in); err != nil {
 		return "", err
 	}
+	// A trigger acting for a deleted, disabled or erased user starts no walk
+	// (admitTeamRun asks again for every walk start).
+	if err := s.refuseRemovedOwner(ctx, in.TenantID, in.UserID); err != nil {
+		var refusal *ownerRemovedRefusal
+		if errors.As(err, &refusal) && refusal.reason == reasonOwnerUnchecked {
+			return "", fmt.Errorf("%w: %v", runner.ErrInternal, err) // a fault: a later delivery may start
+		}
+		return "", fmt.Errorf("%w: %v", runner.ErrTeamNotStartable, err)
+	}
 	// After the team is known to exist, as an agent run asks `run agent:`
 	// once its agent is resolved: the owner's set narrows the walk's members.
 	ctx, err := s.triggerWalkOwnerCtx(ctx, in.ACLOwner, in.Team)

@@ -55,6 +55,10 @@ type wireUserRecord struct {
 	// ErasedAt marks an erasure's tombstone: it cannot be re-enabled, changed
 	// or deleted (409 user_erased). Absent for every other user.
 	ErasedAt *time.Time `json:"erased_at,omitempty"`
+	// RunsCancelled is how many of the user's live runs a disable ended
+	// (owner removed: user disabled). Only on the answer to a PATCH that
+	// disables the user.
+	RunsCancelled *int `json:"runs_cancelled,omitempty"`
 }
 
 // wireErasedAt is UserRow.ErasedAt on the wire: nil (omitted) for a live user.
@@ -373,6 +377,7 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 			s.recordFailed(r.Context(), ev)
 		}
 	}()
+	var runsCancelled *int // set by a disable
 	// RFC FA §3.7c: re-enabling a user the removal policy disabled re-enters
 	// it at the new-user defaults, never at its old groups; the rest of the
 	// patch then applies as asked.
@@ -416,6 +421,10 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		// no state in which the user is disabled here while its identity
 		// provider could still re-enable it.
 		_, disableErr := s.store.OperatorDisableUser(ctx, tenant, subject)
+		// A pending user's rejection runs as a removal, which ends the user's
+		// runs itself: rejected says so, pendingRuns is how many it ended.
+		rejected, pendingRuns := false, 0
+		var pendingRunsErr error
 		if isNotFound(disableErr) {
 			writeJSONError(w, http.StatusNotFound, "user_not_found", "no such user in this tenant")
 			return
@@ -436,7 +445,13 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 				writeACLReply(w, *refusal)
 				return
 			}
-			disableErr = s.startRemoval(ctx, tenant, subject, "", store.RemovalReasonOperator, by)
+			rejected = true
+			pendingRuns, disableErr = s.startRemovalWith(ctx, s.removalPolicy(), tenant, subject, "", store.RemovalReasonOperator, by)
+			if errors.Is(disableErr, errRunsNotEnded) {
+				// The removal and its revocation happened; only some runs
+				// did not end. Reported below as a run-cancel failure.
+				pendingRunsErr, disableErr = disableErr, nil
+			}
 		}
 		// Revocation always runs, the disable's failure included: the
 		// operator asked for the user's access to end, and an error is
@@ -462,6 +477,21 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusInternalServerError, "app_sign_in_revoke_failed", endErr.Error())
 			return
 		}
+		// Its live runs end too, now the disable is written: a run must not
+		// go on acting as a user who can no longer sign in. A rejection's
+		// removal ended them already: a second pass would find its runs still
+		// unwinding, and report nothing new.
+		n, cancelErr := pendingRuns, pendingRunsErr
+		if !rejected {
+			n, cancelErr = s.cancelRemovedOwnerRuns(ctx, tenant, subject, reasonOwnerDisabled)
+		}
+		if cancelErr != nil {
+			s.recordStopped(ctx, ev, map[string]int{"disabled": 1})
+			updateDone = true
+			writeJSONError(w, http.StatusInternalServerError, "run_cancel_failed", cancelErr.Error())
+			return
+		}
+		runsCancelled = &n
 		req.Status = nil
 	}
 	patch := store.UserPatch{
@@ -490,7 +520,9 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, "user_reread_failed", err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, toWireUserRecord(updated))
+	out := toWireUserRecord(updated)
+	out.RunsCancelled = runsCancelled
+	writeJSON(w, http.StatusOK, out)
 }
 
 // patchOnlyDisables reports whether a user patch only takes access away: it
@@ -580,6 +612,10 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 	// deployment that keeps no user rows has page owners all the same.
 	var nf *store.ErrNotFound
 	if _, err := s.store.UserGet(r.Context(), tenant, subject); errors.As(err, &nf) {
+		if err := s.endDeletedOwnerRuns(r.Context(), tenant, subject); err != nil {
+			writeJSONError(w, http.StatusInternalServerError, "run_cancel_failed", err.Error())
+			return
+		}
 		writeJSONError(w, http.StatusNotFound, "user_not_found", "no such user in this tenant")
 		return
 	} else if err != nil {
@@ -614,12 +650,40 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 		slog.WarnContext(r.Context(), "users: cannot close a deleted user's pages; the sweep closes them", "tenant", tenant, "err", err)
 	}
 	cancelClose()
+	// Its live runs end once the row and its deletion mark are written: a
+	// run admitted before the delete either is listed here or finds the
+	// mark at its own owner check. Past the request's end too, as the
+	// close above. A failure is logged: the row is gone, and a run left
+	// standing is ended at its next resume's owner check.
+	runsCtx, cancelRuns := context.WithTimeout(context.WithoutCancel(r.Context()), userPagesCloseTimeout)
+	_, runsErr := s.cancelRemovedOwnerRuns(runsCtx, tenant, subject, reasonOwnerDeleted)
+	cancelRuns()
 	// The store retired the user's bindings and dropped its memberships with
 	// the row: refresh the cached sets everywhere, and audit it.
 	deleted = true
 	s.recordDone(r.Context(), ev)
 	s.aclChanged(r.Context(), tenant, "user_unbound", subject)
+	if runsErr != nil {
+		// The user is deleted; its runs could not be listed, or some did not
+		// end. A retried DELETE finds no row and ends them then
+		// (endDeletedOwnerRuns), and answers 404.
+		writeJSONError(w, http.StatusInternalServerError, "run_cancel_failed",
+			"the user is deleted, but not every one of its live runs could be ended; retry the delete (it answers 404 once they are): "+runsErr.Error())
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// endDeletedOwnerRuns ends the live runs of a subject that has no user row
+// but a deletion mark: a retried delete whose first try could not end them.
+// A subject that was never deleted is left alone.
+func (s *Server) endDeletedOwnerRuns(ctx context.Context, tenant, subject string) error {
+	reason, err := s.ownerRemovedReason(ctx, tenant, subject, time.Now())
+	if err != nil || reason != reasonOwnerDeleted {
+		return err
+	}
+	_, err = s.cancelRemovedOwnerRuns(ctx, tenant, subject, reasonOwnerDeleted)
+	return err
 }
 
 // refuseErasedUser answers 409 user_erased, and reports true, when (tenant,

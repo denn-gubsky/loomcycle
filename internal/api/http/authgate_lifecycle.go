@@ -77,31 +77,35 @@ func (s *Server) recordLifecycleEvent(action, tenant, subject, gate, reason, by 
 // every call, so a retried call finishes what a failed one began.
 // *store.ErrNotFound when the user does not exist.
 func (s *Server) startRemoval(ctx context.Context, tenant, subject, gate, reason, by string) error {
-	return s.startRemovalWith(ctx, s.removalPolicy(), tenant, subject, gate, reason, by)
+	_, err := s.startRemovalWith(ctx, s.removalPolicy(), tenant, subject, gate, reason, by)
+	return err
 }
 
 // startRemovalWith is startRemoval on a given removal timing (a gate's own
 // on_removed).
-func (s *Server) startRemovalWith(ctx context.Context, policy lifecycle.Policy, tenant, subject, gate, reason, by string) error {
+// It returns how many of the user's live runs it ended.
+func (s *Server) startRemovalWith(ctx context.Context, policy lifecycle.Policy, tenant, subject, gate, reason, by string) (int, error) {
 	u, err := s.store.UserGet(ctx, tenant, subject)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	now := time.Now().UTC()
 	started, err := s.store.AuthRemovalStart(ctx, removalRow(policy.Start(now), tenant, subject, gate, reason, by))
 	if err != nil {
 		if isNotFound(err) {
-			return err
+			return 0, err
 		}
-		return fmt.Errorf("record removal: %w", err)
+		return 0, fmt.Errorf("record removal: %w", err)
 	}
 	if _, err := s.endSubjectCredentials(ctx, tenant, subject, teardownDisable); err != nil {
-		return err
+		return 0, err
 	}
 	if started || u.Status != "disabled" {
 		s.recordLifecycleEvent("auth_user_disabled", tenant, subject, gate, reason, by)
 	}
-	return nil
+	// The user's live runs end with its sign-ins, on every call too, so a
+	// retried call ends what a failed one left.
+	return s.cancelRemovedOwnerRuns(ctx, tenant, subject, reasonOwnerDisabled)
 }
 
 // unbindSubject removes the user's memberships in gate-managed groups and

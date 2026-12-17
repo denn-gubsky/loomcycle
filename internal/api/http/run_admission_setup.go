@@ -363,6 +363,10 @@ func (a *runAdmission) wireRun() error {
 			}
 		})
 	}
+	// The owner is checked now it is registered: a removal of the user that
+	// commits after this read lists the run and cancels it, and one before
+	// is seen here, so the run ends at once, cancelled owner removed.
+	s.cancelIfOwnerRemoved(context.WithoutCancel(a.ctx), a.effectiveTenantID, a.effectiveUserID, a.agentID, a.runID, time.Now())
 	// Known to this replica as one of its session's runs until it has ended
 	// and let the session go: a continuation that finds the session busy
 	// waits out its end only while it is being cancelled or finishing with

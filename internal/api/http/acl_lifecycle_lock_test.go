@@ -269,7 +269,7 @@ func TestUserLifecycle_TheEraseStageDefersASubjectWithALockedList(t *testing.T) 
 	for _, u := range []struct{ subject, list string }{{"victim", "guard"}, {"other", "plain"}} {
 		admin("POST", "/v1/_users", `{"subject":"`+u.subject+`"}`)
 		admin("POST", "/v1/_aclbinding", `{"acl":"`+u.list+`","subject_kind":"user","subject_id":"`+u.subject+`"}`)
-		if err := srv.startRemovalWith(ctx, lifecycle.Policy{UnbindAfter: time.Millisecond, EraseAfter: time.Millisecond},
+		if _, err := srv.startRemovalWith(ctx, lifecycle.Policy{UnbindAfter: time.Millisecond, EraseAfter: time.Millisecond},
 			"acme", u.subject, "", store.RemovalReasonOperator, "delegate"); err != nil {
 			t.Fatal(err)
 		}
@@ -339,7 +339,7 @@ func TestUserLifecycle_LockedSubjectsDoNotStarveTheRemovalQueue(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if err := srv.startRemovalWith(ctx, policy, "acme", subject, "", store.RemovalReasonOperator, "delegate"); err != nil {
+		if _, err := srv.startRemovalWith(ctx, policy, "acme", subject, "", store.RemovalReasonOperator, "delegate"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -388,7 +388,7 @@ func TestUserLifecycle_TheUnbindKeepsWhatTheSubjectIsLockedInto(t *testing.T) {
 	if _, err := st.GroupPut(ctx, store.GroupRow{TenantID: "acme", Name: "bound", ExternalID: "okta:bound"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := srv.startRemovalWith(ctx, lifecycle.Policy{UnbindAfter: time.Millisecond},
+	if _, err := srv.startRemovalWith(ctx, lifecycle.Policy{UnbindAfter: time.Millisecond},
 		"acme", "delegate", "", store.RemovalReasonDormant, lifecycleActor); err != nil {
 		t.Fatal(err)
 	}
@@ -429,7 +429,7 @@ func TestUserLifecycle_TheEraseStageDefersASubjectLockedIntoItsOwnList(t *testin
 	sink := &lockedSink{}
 	srv.SetTokenAudit(sink)
 	ctx := context.Background()
-	if err := srv.startRemovalWith(ctx, lifecycle.Policy{UnbindAfter: time.Millisecond, EraseAfter: time.Millisecond},
+	if _, err := srv.startRemovalWith(ctx, lifecycle.Policy{UnbindAfter: time.Millisecond, EraseAfter: time.Millisecond},
 		"acme", "delegate", "", store.RemovalReasonDormant, lifecycleActor); err != nil {
 		t.Fatal(err)
 	}
@@ -631,7 +631,7 @@ func TestUserLifecycle_AnOperatorPatternLockKeepsAListThroughRemoval(t *testing.
 	admin("POST", "/v1/_aclbinding", `{"acl":"corp-lock","subject_kind":"tenant"}`)
 	admin("POST", "/v1/_users", `{"subject":"victim"}`)
 	admin("POST", "/v1/_aclbinding", `{"acl":"corp-deny","subject_kind":"user","subject_id":"victim"}`)
-	if err := srv.startRemovalWith(ctx, lifecycle.Policy{UnbindAfter: time.Millisecond},
+	if _, err := srv.startRemovalWith(ctx, lifecycle.Policy{UnbindAfter: time.Millisecond},
 		"acme", "victim", "", store.RemovalReasonDormant, lifecycleActor); err != nil {
 		t.Fatal(err)
 	}

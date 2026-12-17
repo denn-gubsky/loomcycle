@@ -105,7 +105,7 @@ func TestUsers_APendingUserNeverBecomesActiveWithoutApproval(t *testing.T) {
 	if err := f.st.UserCreate(ctx, store.UserRow{TenantID: "acme", Subject: "bob", AccessMode: "isolated", Status: store.UserStatusPending}); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.srv.startRemovalWith(ctx, lifecycle.Policy{UnbindAfter: time.Hour}, "acme", "bob", "corp", store.RemovalReasonRevoked, "gate:corp"); err != nil {
+	if _, err := f.srv.startRemovalWith(ctx, lifecycle.Policy{UnbindAfter: time.Hour}, "acme", "bob", "corp", store.RemovalReasonRevoked, "gate:corp"); err != nil {
 		t.Fatal(err)
 	}
 	if code, out := f.call(t, bAcmeOp, "PATCH", "/v1/_users/bob", `{"status":"active"}`); code != http.StatusOK {
@@ -152,7 +152,7 @@ func TestAuthGate_ARevokeRacingASCIMReEnableLeavesTheUserDisabled(t *testing.T) 
 	h.onTokenList[sub] = func() {
 		_, finished, _ = f.st.SCIMReactivate(ctx, "okta", "acme", sub)
 	}
-	if err := f.srv.startRemovalWith(ctx, lifecycle.Policy{UnbindAfter: time.Hour}, "acme", sub, "corp", store.RemovalReasonRevoked, "gate:corp"); err != nil {
+	if _, err := f.srv.startRemovalWith(ctx, lifecycle.Policy{UnbindAfter: time.Hour}, "acme", sub, "corp", store.RemovalReasonRevoked, "gate:corp"); err != nil {
 		t.Fatal(err)
 	}
 	if st := f.status(t, "acme", sub); st != "disabled" {
@@ -251,7 +251,7 @@ func TestUsers_AReEnableNeverOverwritesADisableThatLandedMeanwhile(t *testing.T)
 	}
 	h := hook(f)
 	h.onGroupsOfSubject[sub] = func() { // inside the operator's floor reset
-		if err := f.srv.startRemovalWith(ctx, lifecycle.Policy{UnbindAfter: time.Hour}, "acme", sub, "corp", store.RemovalReasonRevoked, "gate:corp"); err != nil {
+		if _, err := f.srv.startRemovalWith(ctx, lifecycle.Policy{UnbindAfter: time.Hour}, "acme", sub, "corp", store.RemovalReasonRevoked, "gate:corp"); err != nil {
 			t.Errorf("revoke: %v", err)
 		}
 	}
