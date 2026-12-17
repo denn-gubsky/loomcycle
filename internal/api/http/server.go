@@ -7395,9 +7395,8 @@ func (s *Server) prepareSubRunValues(ctx context.Context, name string, src nameS
 	if err := s.strictBudgetCheck(parentIdentity.TenantID, parentIdentity.UserID); err != nil {
 		return nil, fmt.Errorf("sub-agent %q: %w", name, err)
 	}
-	// A child acts as the tree's user: a deleted, disabled or erased user
-	// gets none, whatever still holds the tree (a walk on another replica,
-	// a resident child's own context).
+	// No child for a deleted, disabled or erased user (registerSubRunCancel
+	// checks again once it is registered).
 	if err := s.refuseRemovedOwner(ctx, parentIdentity.TenantID, parentIdentity.UserID); err != nil {
 		return nil, fmt.Errorf("sub-agent %q: %w", name, err)
 	}
@@ -7536,12 +7535,6 @@ func (s *Server) prepareSubRunValues(ctx context.Context, name string, src nameS
 			s.cancelReg.Deregister(subAgentID)
 		}
 	}()
-	// Checked again now it is registered (cancelIfOwnerRemoved): a removal
-	// of the user between the check above and here either lists this child
-	// or is seen now, and the child ends at once, cancelled.
-	if registered {
-		s.cancelIfOwnerRemoved(context.WithoutCancel(ctx), parentIdentity.TenantID, parentIdentity.UserID, subAgentID, subRunID, time.Now())
-	}
 	subRunCtx, subRunSpan := s.startSubRunSpan(subRunCtx, def, name, subRunID, subAgentID, subSessionID, parentIdentity, subIdentity.Retention == retentionmode.None)
 	defer func() {
 		if !prepOK {
