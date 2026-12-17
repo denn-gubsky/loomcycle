@@ -285,11 +285,8 @@ func llmResponseToOpenAI(r *llmChatResponse) openaiChatResponse {
 			Message:      msg,
 			FinishReason: stopReasonToFinishReason(r.StopReason),
 		}},
-		Usage: openaiUsage{
-			PromptTokens:     r.Usage.InputTokens,
-			CompletionTokens: r.Usage.OutputTokens,
-			TotalTokens:      r.Usage.InputTokens + r.Usage.OutputTokens,
-		},
+		Usage: newOpenAIUsage(r.Usage.InputTokens, r.Usage.CacheReadInputTokens,
+			r.Usage.CacheCreationInputTokens, r.Usage.OutputTokens),
 	}
 }
 
@@ -389,11 +386,8 @@ func (s *Server) serveOpenAICompatStream(
 		case providers.EventUsage, providers.EventDone:
 			// Usage rides on Done for every real driver (gatewayUsageOf).
 			if ev.Usage != nil {
-				usage = openaiUsage{
-					PromptTokens:     ev.Usage.InputTokens,
-					CompletionTokens: ev.Usage.OutputTokens,
-					TotalTokens:      ev.Usage.InputTokens + ev.Usage.OutputTokens,
-				}
+				usage = newOpenAIUsage(ev.Usage.InputTokens, ev.Usage.CacheReadTokens,
+					ev.Usage.CacheCreationTokens, ev.Usage.OutputTokens)
 			}
 			if ev.StopReason != "" {
 				stopReason = ev.StopReason

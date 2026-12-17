@@ -43,7 +43,7 @@ func TestStream_ReportsChunkUsageAsPartial(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("partial reports = %d, want one per chunk that carried usage (2)", len(got))
 	}
-	if u := got[0]; u.InputTokens != 900 || u.OutputTokens != 2 || u.CacheReadTokens != 100 {
-		t.Errorf("first partial = %+v, want the first chunk's counts", u)
+	if u := got[0]; u.InputTokens != 800 || u.OutputTokens != 2 || u.CacheReadTokens != 100 {
+		t.Errorf("first partial = %+v, want the first chunk's counts (input without the cached 100)", u)
 	}
 }

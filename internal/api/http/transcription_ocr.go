@@ -73,7 +73,7 @@ func (l transcriptionLedger) price(c transcribe.Charge) transcribe.Price {
 	var cost float64
 	var cur string
 	var ok bool
-	cost, cur, ok = pricing.Cost(c.Provider, c.Model, c.InputTokens, c.OutputTokens, 0, 0)
+	cost, cur, ok = pricing.Cost(c.Provider, c.Model, config.TokenCounts{Input: c.InputTokens, Output: c.OutputTokens})
 	if ok && c.AudioSeconds > 0 {
 		// A speech model is priced by the minute, or by its tokens
 		// (gpt-4o-transcribe): a pair lists the one it is billed by, the
@@ -104,7 +104,7 @@ func (l transcriptionLedger) Charge(ctx context.Context, c transcribe.Charge) (t
 }
 
 func (l transcriptionLedger) Estimate(provider, model string, in, out int) transcribe.Price {
-	cost, cur, ok := l.s.cfg().Pricing.Cost(provider, model, in, out, 0, 0)
+	cost, cur, ok := l.s.cfg().Pricing.Cost(provider, model, config.TokenCounts{Input: in, Output: out})
 	return transcribe.Price{Cost: cost, Currency: cur, Priced: ok}
 }
 

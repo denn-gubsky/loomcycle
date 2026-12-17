@@ -793,8 +793,12 @@ func storeRunToConnector(r store.Run) connector.Run {
 		OutputTokens:        r.OutputTokens,
 		CacheCreationTokens: r.CacheCreationTokens,
 		CacheReadTokens:     r.CacheReadTokens,
+		CacheCreationLong:   r.CacheWriteLongTokens,
 		Model:               r.Model,
 	}
+	// The run row keeps only the total and the long part; the rest is 5m,
+	// so the split still sums to CacheCreationTokens.
+	usage.CacheCreation5m = max(usage.CacheCreationTokens-usage.CacheCreationLong, 0)
 	if usage.InputTokens == 0 && usage.OutputTokens == 0 && usage.Model == "" {
 		usage = nil
 	}

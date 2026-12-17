@@ -85,7 +85,10 @@ func runsSection() schemaPlan {
 			user_tier             TEXT NOT NULL DEFAULT '',
 			-- The caller's parent_context.function_key on the run the call
 			-- was charged to (RFC HZ); '' for none. Mirrors postgres 0163.
-			function_key          TEXT NOT NULL DEFAULT ''
+			function_key          TEXT NOT NULL DEFAULT '',
+			-- The long-TTL part of cache_creation_tokens (RFC IL). Mirrors
+			-- postgres 0178.
+			cache_write_long_tokens INTEGER NOT NULL DEFAULT 0
 		)`,
 		`CREATE INDEX IF NOT EXISTS token_usage_by_run ON token_usage(run_id)`,
 		`CREATE INDEX IF NOT EXISTS token_usage_tenant_ts ON token_usage(tenant_id, ts)`,
@@ -128,6 +131,9 @@ func runsSection() schemaPlan {
 			-- report by it reaches past the detail window. Mirrors postgres
 			-- 0163.
 			function_key          TEXT NOT NULL DEFAULT '',
+			-- Summed like the other cache buckets; the key is unchanged
+			-- (RFC IL). Mirrors postgres 0178.
+			cache_write_long_tokens INTEGER NOT NULL DEFAULT 0,
 			PRIMARY KEY (period_start, tenant_id, user_id, provider, model, credential_source, purpose, tier, user_tier, function_key)
 		)`,
 		`CREATE INDEX IF NOT EXISTS usage_archive_tenant_period ON usage_archive(tenant_id, period_start)`,

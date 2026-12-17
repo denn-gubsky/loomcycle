@@ -696,6 +696,9 @@ func addUsage(dst *providers.Usage, u *providers.Usage) {
 	dst.OutputTokens += u.OutputTokens
 	dst.CacheCreationTokens += u.CacheCreationTokens
 	dst.CacheReadTokens += u.CacheReadTokens
+	dst.CacheCreation5m += u.CacheCreation5m
+	dst.CacheCreationLong += u.CacheCreationLong
+	dst.CacheUnknown = dst.CacheUnknown || u.CacheUnknown
 	if u.Model != "" {
 		dst.Model = u.Model
 	}

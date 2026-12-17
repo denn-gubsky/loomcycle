@@ -855,6 +855,10 @@ type chunk struct {
 	// Usage fields (only present on the final "done":true frame).
 	PromptEvalCount int `json:"prompt_eval_count"`
 	EvalCount       int `json:"eval_count"`
+	// PromptEvalCachedCount is the part of prompt_eval_count reused from the
+	// KV cache (RFC IL P0). A pointer: an Ollama that does not report it
+	// leaves the cache split unknown, which is not the same as 0 cached.
+	PromptEvalCachedCount *int `json:"prompt_eval_cached_count"`
 
 	// Phase durations, in nanoseconds, on the same done frame: the whole
 	// request, loading the model (≈0 when it was already resident), evaluating
@@ -1040,6 +1044,14 @@ func streamEvents(ctx context.Context, body io.ReadCloser, out chan<- providers.
 					OutputTokens: c.EvalCount,
 					Model:        model,
 					Timing:       c.timing(),
+				}
+				// prompt_eval_count is the whole prompt; InputTokens is the
+				// uncached remainder (RFC IL §3.1).
+				if cached := c.PromptEvalCachedCount; cached != nil {
+					usage.CacheReadTokens = *cached
+					usage.InputTokens = max(c.PromptEvalCount-*cached, 0)
+				} else {
+					usage.CacheUnknown = true
 				}
 				usage.MaxContextTokens = maxCtx
 			}

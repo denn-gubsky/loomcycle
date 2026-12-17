@@ -160,6 +160,8 @@ func TestModelCallSpan_CoversTheStreamWithUsageAndParentsTheAttempts(t *testing.
 		t.Errorf("a completed call's span is an error: %q", m.Status.Description)
 	}
 	got := spanAttrs(m)
+	// gen_ai.usage.input_tokens includes the cached part, as the semconv
+	// asks: 11 + 3 read + 2 written (RFC IL).
 	for k, want := range map[string]string{
 		lcotel.AttrTenant:                          "acme",
 		lcotel.AttrProvider:                        "anthropic",
@@ -172,7 +174,7 @@ func TestModelCallSpan_CoversTheStreamWithUsageAndParentsTheAttempts(t *testing.
 		"gen_ai.request.max_tokens":                "512",
 		"gen_ai.response.model":                    "claude-x-0613",
 		"gen_ai.response.finish_reasons":           `["end_turn"]`,
-		"gen_ai.usage.input_tokens":                "11",
+		"gen_ai.usage.input_tokens":                "16",
 		"gen_ai.usage.output_tokens":               "7",
 		lcotel.AttrCacheReadTokens:                 "3",
 		lcotel.AttrCacheWriteTokens:                "2",

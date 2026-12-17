@@ -7253,8 +7253,9 @@ func (x *ToolUse) GetInput() []byte {
 	return nil
 }
 
-// Usage is the per-call token accounting. CacheCreation/Read tokens
-// surface on Anthropic provider responses; zero on others.
+// Usage is the per-call token accounting. The buckets are disjoint (RFC
+// IL): input_tokens is the uncached remainder of the prompt, so the prompt is
+// input + cache_creation + cache_read, for every provider.
 type Usage struct {
 	state               protoimpl.MessageState `protogen:"open.v1"`
 	InputTokens         int64                  `protobuf:"varint,1,opt,name=input_tokens,json=inputTokens,proto3" json:"input_tokens,omitempty"`
@@ -7262,8 +7263,15 @@ type Usage struct {
 	CacheCreationTokens int64                  `protobuf:"varint,3,opt,name=cache_creation_tokens,json=cacheCreationTokens,proto3" json:"cache_creation_tokens,omitempty"`
 	CacheReadTokens     int64                  `protobuf:"varint,4,opt,name=cache_read_tokens,json=cacheReadTokens,proto3" json:"cache_read_tokens,omitempty"`
 	Model               string                 `protobuf:"bytes,5,opt,name=model,proto3" json:"model,omitempty"`
-	unknownFields       protoimpl.UnknownFields
-	sizeCache           protoimpl.SizeCache
+	// The long-TTL part of cache_creation_tokens (Anthropic's 1h writes),
+	// priced at cache_write_long.
+	CacheWriteLongTokens int64 `protobuf:"varint,6,opt,name=cache_write_long_tokens,json=cacheWriteLongTokens,proto3" json:"cache_write_long_tokens,omitempty"`
+	// The provider did not say how much of the prompt came from cache (an
+	// Ollama without prompt_eval_cached_count): the cache fields read 0 for
+	// "not reported", and the whole prompt is in input_tokens.
+	CacheUnknown  bool `protobuf:"varint,7,opt,name=cache_unknown,json=cacheUnknown,proto3" json:"cache_unknown,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Usage) Reset() {
@@ -7329,6 +7337,20 @@ func (x *Usage) GetModel() string {
 		return x.Model
 	}
 	return ""
+}
+
+func (x *Usage) GetCacheWriteLongTokens() int64 {
+	if x != nil {
+		return x.CacheWriteLongTokens
+	}
+	return 0
+}
+
+func (x *Usage) GetCacheUnknown() bool {
+	if x != nil {
+		return x.CacheUnknown
+	}
+	return false
 }
 
 // Retry mirrors providers.RetryInfo. Fired when a provider 429 is
@@ -9003,9 +9025,11 @@ type AgentUsage struct {
 	Model               string                 `protobuf:"bytes,5,opt,name=model,proto3" json:"model,omitempty"`
 	// provider is the provider that served the run's final successful
 	// iteration — distinct from model, so a fallback-routed run is visible.
-	Provider      string `protobuf:"bytes,6,opt,name=provider,proto3" json:"provider,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Provider string `protobuf:"bytes,6,opt,name=provider,proto3" json:"provider,omitempty"`
+	// The long-TTL part of cache_creation_tokens (RFC IL).
+	CacheWriteLongTokens int64 `protobuf:"varint,7,opt,name=cache_write_long_tokens,json=cacheWriteLongTokens,proto3" json:"cache_write_long_tokens,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *AgentUsage) Reset() {
@@ -9078,6 +9102,13 @@ func (x *AgentUsage) GetProvider() string {
 		return x.Provider
 	}
 	return ""
+}
+
+func (x *AgentUsage) GetCacheWriteLongTokens() int64 {
+	if x != nil {
+		return x.CacheWriteLongTokens
+	}
+	return 0
 }
 
 type CancelAgentRequest struct {
@@ -9751,9 +9782,11 @@ type UsageAggregate struct {
 	// The caller's parent_context.function_key on the runs the calls were
 	// charged to (RFC HZ); set only when grouped by it, and empty on the row of
 	// calls with no key.
-	FunctionKey   string `protobuf:"bytes,23,opt,name=function_key,json=functionKey,proto3" json:"function_key,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	FunctionKey string `protobuf:"bytes,23,opt,name=function_key,json=functionKey,proto3" json:"function_key,omitempty"`
+	// The long-TTL part of cache_creation_tokens (RFC IL).
+	CacheWriteLongTokens int64 `protobuf:"varint,24,opt,name=cache_write_long_tokens,json=cacheWriteLongTokens,proto3" json:"cache_write_long_tokens,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *UsageAggregate) Reset() {
@@ -9945,6 +9978,13 @@ func (x *UsageAggregate) GetFunctionKey() string {
 		return x.FunctionKey
 	}
 	return ""
+}
+
+func (x *UsageAggregate) GetCacheWriteLongTokens() int64 {
+	if x != nil {
+		return x.CacheWriteLongTokens
+	}
+	return 0
 }
 
 type UsageReportResponse struct {
@@ -23233,13 +23273,15 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\aToolUse\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +
-	"\x05input\x18\x03 \x01(\fR\x05input\"\xc5\x01\n" +
+	"\x05input\x18\x03 \x01(\fR\x05input\"\xa1\x02\n" +
 	"\x05Usage\x12!\n" +
 	"\finput_tokens\x18\x01 \x01(\x03R\vinputTokens\x12#\n" +
 	"\routput_tokens\x18\x02 \x01(\x03R\foutputTokens\x122\n" +
 	"\x15cache_creation_tokens\x18\x03 \x01(\x03R\x13cacheCreationTokens\x12*\n" +
 	"\x11cache_read_tokens\x18\x04 \x01(\x03R\x0fcacheReadTokens\x12\x14\n" +
-	"\x05model\x18\x05 \x01(\tR\x05model\"n\n" +
+	"\x05model\x18\x05 \x01(\tR\x05model\x125\n" +
+	"\x17cache_write_long_tokens\x18\x06 \x01(\x03R\x14cacheWriteLongTokens\x12#\n" +
+	"\rcache_unknown\x18\a \x01(\bR\fcacheUnknown\"n\n" +
 	"\x05Retry\x12\x1a\n" +
 	"\bprovider\x18\x01 \x01(\tR\bprovider\x12\x18\n" +
 	"\aattempt\x18\x02 \x01(\x05R\aattempt\x12\x17\n" +
@@ -23395,7 +23437,7 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\tretention\x18\x18 \x01(\tR\tretention\x12%\n" +
 	"\x0equeue_position\x18\x19 \x01(\x05R\rqueuePosition\x12!\n" +
 	"\fqueue_reason\x18\x1a \x01(\tR\vqueueReason\x12\x19\n" +
-	"\btrace_id\x18\x1b \x01(\tR\atraceId\"\xe6\x01\n" +
+	"\btrace_id\x18\x1b \x01(\tR\atraceId\"\x9d\x02\n" +
 	"\n" +
 	"AgentUsage\x12!\n" +
 	"\finput_tokens\x18\x01 \x01(\x03R\vinputTokens\x12#\n" +
@@ -23403,7 +23445,8 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\x15cache_creation_tokens\x18\x03 \x01(\x03R\x13cacheCreationTokens\x12*\n" +
 	"\x11cache_read_tokens\x18\x04 \x01(\x03R\x0fcacheReadTokens\x12\x14\n" +
 	"\x05model\x18\x05 \x01(\tR\x05model\x12\x1a\n" +
-	"\bprovider\x18\x06 \x01(\tR\bprovider\"G\n" +
+	"\bprovider\x18\x06 \x01(\tR\bprovider\x125\n" +
+	"\x17cache_write_long_tokens\x18\a \x01(\x03R\x14cacheWriteLongTokens\"G\n" +
 	"\x12CancelAgentRequest\x12\x19\n" +
 	"\bagent_id\x18\x01 \x01(\tR\aagentId\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\">\n" +
@@ -23444,7 +23487,7 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\afilters\x18\b \x03(\v2\x19.loomcycle.v1.UsageFilterR\afilters\"C\n" +
 	"\vUsageFilter\x12\x1c\n" +
 	"\tdimension\x18\x01 \x01(\tR\tdimension\x12\x16\n" +
-	"\x06values\x18\x02 \x03(\tR\x06values\"\xd1\x05\n" +
+	"\x06values\x18\x02 \x03(\tR\x06values\"\x88\x06\n" +
 	"\x0eUsageAggregate\x12\x1b\n" +
 	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x17\n" +
 	"\auser_id\x18\x02 \x01(\tR\x06userId\x12\x1a\n" +
@@ -23471,7 +23514,8 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\x05other\x18\x15 \x01(\bR\x05other\x12\x1f\n" +
 	"\vinput_chars\x18\x16 \x01(\x03R\n" +
 	"inputChars\x12!\n" +
-	"\ffunction_key\x18\x17 \x01(\tR\vfunctionKey\"\x9d\x01\n" +
+	"\ffunction_key\x18\x17 \x01(\tR\vfunctionKey\x125\n" +
+	"\x17cache_write_long_tokens\x18\x18 \x01(\x03R\x14cacheWriteLongTokens\"\x9d\x01\n" +
 	"\x13UsageReportResponse\x12\x19\n" +
 	"\bgroup_by\x18\x01 \x03(\tR\agroupBy\x120\n" +
 	"\x04rows\x18\x02 \x03(\v2\x1c.loomcycle.v1.UsageAggregateR\x04rows\x12!\n" +

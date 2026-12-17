@@ -34,6 +34,11 @@ class Usage:
     cache_creation_tokens: int
     cache_read_tokens: int
     model: str = ""
+    # The long-TTL part of cache_creation_tokens (RFC IL).
+    cache_write_long_tokens: int = 0
+    # True when the provider did not say how much of the prompt came from
+    # cache: the cache fields then read 0 for "not reported".
+    cache_unknown: bool = False
 
 
 @dataclass(frozen=True)
@@ -559,6 +564,8 @@ class AgentEvent:
                 cache_creation_tokens=ev.usage.cache_creation_tokens,
                 cache_read_tokens=ev.usage.cache_read_tokens,
                 model=ev.usage.model,
+                cache_write_long_tokens=ev.usage.cache_write_long_tokens,
+                cache_unknown=ev.usage.cache_unknown,
             )
         r: Optional[Retry] = None
         if ev.HasField("retry"):

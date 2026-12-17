@@ -5156,6 +5156,9 @@ func (s *runState) recordTurn(t turnOutput, callTimer *providers.CallTimer) {
 		s.totalUsage.OutputTokens += t.iterUsage.OutputTokens
 		s.totalUsage.CacheCreationTokens += t.iterUsage.CacheCreationTokens
 		s.totalUsage.CacheReadTokens += t.iterUsage.CacheReadTokens
+		s.totalUsage.CacheCreation5m += t.iterUsage.CacheCreation5m
+		s.totalUsage.CacheCreationLong += t.iterUsage.CacheCreationLong
+		s.totalUsage.CacheUnknown = s.totalUsage.CacheUnknown || t.iterUsage.CacheUnknown
 		s.totalUsage.Model = t.iterUsage.Model
 		// Capture the ACTUAL provider that served this iteration.
 		// opts.Provider is mutated in place by tryProviderFallback

@@ -6496,6 +6496,9 @@ func (s *Server) recordCallUsage(ctx context.Context, runID string, rid tools.Ru
 		Purpose:             purpose,
 		UserTier:            rid.UserTier,
 		FunctionKey:         usageFunctionKey(runID, rid),
+
+		// RFC IL: the long-TTL part of the cache writes, priced higher.
+		CacheWriteLongTokens: u.CacheCreationLong,
 	}
 	switch purpose {
 	case store.UsagePurposeChat, store.UsagePurposeConsolidation, store.UsagePurposeGateway:
@@ -6621,7 +6624,11 @@ func (s *Server) priceCall(provider, model string, u *providers.Usage) (float64,
 	if s.cfg() == nil {
 		return 0, "" // unpriced (no config — e.g. a minimal test server)
 	}
-	cost, currency, ok := s.cfg().Pricing.Cost(provider, model, u.InputTokens, u.OutputTokens, u.CacheCreationTokens, u.CacheReadTokens)
+	cost, currency, ok := s.cfg().Pricing.Cost(provider, model, config.TokenCounts{
+		Input: u.InputTokens, Output: u.OutputTokens,
+		CacheWrite: u.CacheCreationTokens, CacheWriteLong: u.CacheCreationLong,
+		CacheRead: u.CacheReadTokens,
+	})
 	if !ok {
 		return 0, "" // unpriced → NULL cost
 	}
@@ -7776,6 +7783,10 @@ type agentResponseUsage struct {
 	// when a 429 / 5xx triggers a switch). Empty for pre-migration
 	// rows and for runs that never reached a provider call.
 	Provider string `json:"provider,omitempty"`
+
+	// CacheWriteLongTokens is the long-TTL part of CacheCreationTokens
+	// (RFC IL): Anthropic's 1h writes, priced at cache_write_long.
+	CacheWriteLongTokens int `json:"cache_write_long_tokens,omitempty"`
 }
 
 // runToAgentResponse converts a store.Run into the API response shape.
@@ -7806,6 +7817,8 @@ func runToAgentResponse(r store.Run, live bool) agentResponse {
 			CacheReadTokens:     r.CacheReadTokens,
 			Model:               r.Model,
 			Provider:            r.Provider,
+
+			CacheWriteLongTokens: r.CacheWriteLongTokens,
 		},
 		Live:          live,
 		Interactive:   r.Interactive,
@@ -9467,6 +9480,10 @@ func (s *Server) finishRunCancelled(_ context.Context, runID string, res loop.Ru
 		CacheReadTokens:     res.Usage.CacheReadTokens,
 		Model:               res.Usage.Model,
 		Provider:            res.Usage.Provider,
+
+		// RFC IL: the long-TTL part of the cache writes, priced higher.
+		CacheWriteLongTokens: res.Usage.CacheCreationLong,
+
 		// RFC AV: carry the credential-source summary on cancel too, so a
 		// partially-completed cancelled run still attributes its spend. Cost is set
 		// below from the ledger (the calls that completed before cancel).
@@ -9779,6 +9796,10 @@ func (s *Server) finishRun(_ context.Context, runID string, res loop.RunResult, 
 		CacheReadTokens:     res.Usage.CacheReadTokens,
 		Model:               res.Usage.Model,
 		Provider:            res.Usage.Provider,
+
+		// RFC IL: the long-TTL part of the cache writes, priced higher.
+		CacheWriteLongTokens: res.Usage.CacheCreationLong,
+
 		// RFC AV: per-run credential-source summary is the last iteration's key;
 		// the exact per-call split lives in token_usage. Cost is set below from the
 		// ledger (not priced here) so runs.cost == Σ(ledger).

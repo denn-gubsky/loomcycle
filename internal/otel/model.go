@@ -181,12 +181,16 @@ func SetModelCallResult(span trace.Span, r ModelCallResult) {
 			genai.GenAIResponseFinishReasonsKey.StringSlice([]string{r.FinishReason}))
 	}
 	if u := r.Usage; u != nil {
+		// loomcycle's buckets are disjoint (RFC IL: input is the uncached
+		// remainder); the GenAI semconv's input_tokens SHOULD include the
+		// cache read and creation tokens, so it gets the whole prompt.
+		prompt := u.InputTokens + u.CacheReadTokens + u.CacheWriteTokens
 		kvs = append(kvs,
 			attribute.Int(AttrInputTokens, u.InputTokens),
 			attribute.Int(AttrOutputTokens, u.OutputTokens),
 			attribute.Int(AttrCacheReadTokens, u.CacheReadTokens),
 			attribute.Int(AttrCacheWriteTokens, u.CacheWriteTokens),
-			genai.GenAIUsageInputTokensKey.Int(u.InputTokens),
+			genai.GenAIUsageInputTokensKey.Int(prompt),
 			genai.GenAIUsageOutputTokensKey.Int(u.OutputTokens),
 			genai.GenAIUsageCacheReadInputTokensKey.Int(u.CacheReadTokens),
 			genai.GenAIUsageCacheCreationInputTokensKey.Int(u.CacheWriteTokens),

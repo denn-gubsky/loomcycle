@@ -109,6 +109,28 @@ type openaiUsage struct {
 	PromptTokens     int `json:"prompt_tokens"`
 	CompletionTokens int `json:"completion_tokens"`
 	TotalTokens      int `json:"total_tokens"`
+
+	PromptTokensDetails *openaiPromptTokensDetails `json:"prompt_tokens_details,omitempty"`
+}
+
+type openaiPromptTokensDetails struct {
+	CachedTokens int `json:"cached_tokens"`
+}
+
+// newOpenAIUsage maps loomcycle's disjoint buckets (RFC IL: input is the
+// uncached remainder) onto OpenAI's contract, where prompt_tokens is the
+// whole prompt and the cached part is a detail of it.
+func newOpenAIUsage(input, cacheRead, cacheWrite, output int) openaiUsage {
+	prompt := input + cacheRead + cacheWrite
+	u := openaiUsage{
+		PromptTokens:     prompt,
+		CompletionTokens: output,
+		TotalTokens:      prompt + output,
+	}
+	if cacheRead > 0 {
+		u.PromptTokensDetails = &openaiPromptTokensDetails{CachedTokens: cacheRead}
+	}
+	return u
 }
 
 // openaiChunkResponse is the streaming chunk shape — one per SSE

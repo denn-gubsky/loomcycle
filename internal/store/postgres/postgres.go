@@ -569,6 +569,7 @@ func (s *Store) FinishRun(ctx context.Context, runID string, status store.RunSta
 			credential_source = $14,
 			credential_scope_id = $15,
 			result = $17::jsonb,
+			cache_write_long_tokens = $19,
 			draft = NULL, queued_input = NULL,
 			pause_state = 'running'
 		 WHERE id = $1 AND status IN ($16, $18)`,
@@ -581,6 +582,7 @@ func (s *Store) FinishRun(ctx context.Context, runID string, status store.RunSta
 		string(store.RunRunning),
 		nullableJSONArg(usage.Result),
 		string(store.RunQueued),
+		usage.CacheWriteLongTokens,
 	)
 	if err != nil {
 		return fmt.Errorf("finish run: %w", err)
@@ -610,8 +612,9 @@ func (s *Store) RecordCallUsage(ctx context.Context, row store.TokenUsageRow) er
 			input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens,
 			cost, cost_currency, ts,
 			duration_ms, ttft_ms, load_ms, prefill_ms, decode_ms, queue_ms,
-			purpose, audio_seconds, input_chars, tier, user_tier, function_key
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30)`,
+			purpose, audio_seconds, input_chars, tier, user_tier, function_key,
+			cache_write_long_tokens
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31)`,
 		row.RunID, nullableText(row.SessionID), row.TenantID, nullableText(row.UserID),
 		nullableText(row.AgentID), nullableText(row.ParentRunID),
 		row.Iteration, row.Provider, row.Model, row.CredentialSource, row.CredentialScopeID,
@@ -620,6 +623,7 @@ func (s *Store) RecordCallUsage(ctx context.Context, row store.TokenUsageRow) er
 		nullableMs(row.DurationMs), nullableMs(row.TTFTMs), nullableMs(row.LoadMs),
 		nullableMs(row.PrefillMs), nullableMs(row.DecodeMs), nullableMs(row.QueueMs),
 		purpose, audioSeconds, row.InputChars, row.Tier, row.UserTier, row.FunctionKey,
+		row.CacheWriteLongTokens,
 	)
 	if err != nil {
 		return fmt.Errorf("record call usage: %w", err)
@@ -683,7 +687,8 @@ func (s *Store) TokenUsageForRun(ctx context.Context, runID string) ([]store.Tok
 			input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens,
 			cost, cost_currency, ts,
 			duration_ms, ttft_ms, load_ms, prefill_ms, decode_ms, queue_ms,
-			purpose, audio_seconds, input_chars, tier, user_tier, function_key
+			purpose, audio_seconds, input_chars, tier, user_tier, function_key,
+			cache_write_long_tokens
 		 FROM token_usage WHERE run_id = $1 ORDER BY iteration ASC, id ASC`, runID)
 	if err != nil {
 		return nil, fmt.Errorf("token usage for run: %w", err)
@@ -702,6 +707,7 @@ func (s *Store) TokenUsageForRun(ctx context.Context, runID string) ([]store.Tok
 			&cost, &costCurrency, &r.TS,
 			&dur, &ttft, &load, &prefill, &decode, &queue,
 			&r.Purpose, &r.AudioSeconds, &r.InputChars, &r.Tier, &r.UserTier, &r.FunctionKey,
+			&r.CacheWriteLongTokens,
 		); err != nil {
 			return nil, fmt.Errorf("scan token usage: %w", err)
 		}
@@ -1046,7 +1052,7 @@ func (s *Store) UsageReport(ctx context.Context, q store.UsageQuery) ([]store.Us
 		if err := rows.Scan(
 			&a.TenantID, &a.UserID, &a.Provider, &a.Model, &a.CredentialSource, &a.Purpose,
 			&a.Tier, &a.UserTier, &a.AgentID, &a.Class, &a.FunctionKey,
-			&a.InputTokens, &a.OutputTokens, &a.CacheCreationTokens, &a.CacheReadTokens,
+			&a.InputTokens, &a.OutputTokens, &a.CacheCreationTokens, &a.CacheReadTokens, &a.CacheWriteLongTokens,
 			&a.Cost, &a.CallCount, &a.UnpricedCalls, &a.AudioSeconds, &a.InputChars, &a.Currency, &period,
 		); err != nil {
 			return nil, fmt.Errorf("scan usage aggregate: %w", err)
@@ -1113,10 +1119,10 @@ func (s *Store) RollupAndPruneUsage(ctx context.Context, olderThan time.Time) (i
 
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO usage_archive (period_start, tenant_id, user_id, provider, model, credential_source, purpose, tier, user_tier, function_key,
-			input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens,
+			input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, cache_write_long_tokens,
 			cost, cost_currency, call_count, unpriced_calls, audio_seconds, input_chars)
 		SELECT date_trunc('day', ts AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AS period_start, tenant_id, COALESCE(user_id,''), provider, model, credential_source, purpose, tier, user_tier, function_key,
-			SUM(input_tokens), SUM(output_tokens), SUM(cache_creation_tokens), SUM(cache_read_tokens),
+			SUM(input_tokens), SUM(output_tokens), SUM(cache_creation_tokens), SUM(cache_read_tokens), SUM(cache_write_long_tokens),
 			SUM(COALESCE(cost,0)), COALESCE(MAX(cost_currency),''),
 			COUNT(*), SUM(CASE WHEN cost IS NULL THEN 1 ELSE 0 END), SUM(audio_seconds), SUM(input_chars)
 		FROM token_usage WHERE ts < $1
@@ -1126,6 +1132,7 @@ func (s *Store) RollupAndPruneUsage(ctx context.Context, olderThan time.Time) (i
 			output_tokens         = usage_archive.output_tokens + excluded.output_tokens,
 			cache_creation_tokens = usage_archive.cache_creation_tokens + excluded.cache_creation_tokens,
 			cache_read_tokens     = usage_archive.cache_read_tokens + excluded.cache_read_tokens,
+			cache_write_long_tokens = usage_archive.cache_write_long_tokens + excluded.cache_write_long_tokens,
 			cost                  = usage_archive.cost + excluded.cost,
 			cost_currency         = CASE WHEN usage_archive.cost_currency = '' THEN excluded.cost_currency ELSE usage_archive.cost_currency END,
 			call_count            = usage_archive.call_count + excluded.call_count,
@@ -1428,7 +1435,7 @@ func (s *Store) SessionHasLiveRun(ctx context.Context, sessionID, excludeRunID s
 func (s *Store) RunsForSession(ctx context.Context, sessionID string) ([]store.Run, error) {
 	rows, err := s.pool.Query(ctx,
 		`SELECT r.id, r.session_id, r.status, r.started_at, r.completed_at, r.stop_reason,
-		        r.input_tokens, r.output_tokens, r.cache_creation_tokens, r.cache_read_tokens,
+		        r.input_tokens, r.output_tokens, r.cache_creation_tokens, r.cache_read_tokens, r.cache_write_long_tokens,
 		        r.model, r.provider, r.error,
 		        r.agent_id, r.parent_agent_id, r.parent_run_id, r.user_id, r.last_heartbeat_at, r.user_tier,
 		        r.agent_def_id, r.pause_state, r.replica_id, r.parent_context, r.idempotency_key, r.delivery_alt_key, r.tenant_id, r.interactive, r.operator_key_restricted, r.isolated, r.credentials_no_user_scope, r.credential_lend, r.lend_eligible, r.retention,
@@ -1945,7 +1952,7 @@ func (s *Store) GetRunByAgentID(ctx context.Context, agentID string) (store.Run,
 	}
 	row := s.pool.QueryRow(ctx,
 		`SELECT r.id, r.session_id, r.status, r.started_at, r.completed_at, r.stop_reason,
-		        r.input_tokens, r.output_tokens, r.cache_creation_tokens, r.cache_read_tokens,
+		        r.input_tokens, r.output_tokens, r.cache_creation_tokens, r.cache_read_tokens, r.cache_write_long_tokens,
 		        r.model, r.provider, r.error,
 		        r.agent_id, r.parent_agent_id, r.parent_run_id, r.user_id, r.last_heartbeat_at, r.user_tier,
 		        r.agent_def_id, r.pause_state, r.replica_id, r.parent_context, r.idempotency_key, r.delivery_alt_key, r.tenant_id, r.interactive, r.operator_key_restricted, r.isolated, r.credentials_no_user_scope, r.credential_lend, r.lend_eligible, r.retention,
@@ -1976,7 +1983,7 @@ func (s *Store) RunByIdempotencyKey(ctx context.Context, key string) (store.Run,
 	}
 	row := s.pool.QueryRow(ctx,
 		`SELECT r.id, r.session_id, r.status, r.started_at, r.completed_at, r.stop_reason,
-		        r.input_tokens, r.output_tokens, r.cache_creation_tokens, r.cache_read_tokens,
+		        r.input_tokens, r.output_tokens, r.cache_creation_tokens, r.cache_read_tokens, r.cache_write_long_tokens,
 		        r.model, r.provider, r.error,
 		        r.agent_id, r.parent_agent_id, r.parent_run_id, r.user_id, r.last_heartbeat_at, r.user_tier,
 		        r.agent_def_id, r.pause_state, r.replica_id, r.parent_context, r.idempotency_key, r.delivery_alt_key, r.tenant_id, r.interactive, r.operator_key_restricted, r.isolated, r.credentials_no_user_scope, r.credential_lend, r.lend_eligible, r.retention,
@@ -2011,7 +2018,7 @@ func (s *Store) RunByDeliveryKeys(ctx context.Context, keys []string) (store.Run
 	}
 	row := s.pool.QueryRow(ctx,
 		`SELECT r.id, r.session_id, r.status, r.started_at, r.completed_at, r.stop_reason,
-		        r.input_tokens, r.output_tokens, r.cache_creation_tokens, r.cache_read_tokens,
+		        r.input_tokens, r.output_tokens, r.cache_creation_tokens, r.cache_read_tokens, r.cache_write_long_tokens,
 		        r.model, r.provider, r.error,
 		        r.agent_id, r.parent_agent_id, r.parent_run_id, r.user_id, r.last_heartbeat_at, r.user_tier,
 		        r.agent_def_id, r.pause_state, r.replica_id, r.parent_context, r.idempotency_key, r.delivery_alt_key, r.tenant_id, r.interactive, r.operator_key_restricted, r.isolated, r.credentials_no_user_scope, r.credential_lend, r.lend_eligible, r.retention,
@@ -2039,7 +2046,7 @@ func (s *Store) GetRun(ctx context.Context, runID string) (store.Run, error) {
 	}
 	row := s.pool.QueryRow(ctx,
 		`SELECT r.id, r.session_id, r.status, r.started_at, r.completed_at, r.stop_reason,
-		        r.input_tokens, r.output_tokens, r.cache_creation_tokens, r.cache_read_tokens,
+		        r.input_tokens, r.output_tokens, r.cache_creation_tokens, r.cache_read_tokens, r.cache_write_long_tokens,
 		        r.model, r.provider, r.error,
 		        r.agent_id, r.parent_agent_id, r.parent_run_id, r.user_id, r.last_heartbeat_at, r.user_tier,
 		        r.agent_def_id, r.pause_state, r.replica_id, r.parent_context, r.idempotency_key, r.delivery_alt_key, r.tenant_id, r.interactive, r.operator_key_restricted, r.isolated, r.credentials_no_user_scope, r.credential_lend, r.lend_eligible, r.retention,
@@ -2139,7 +2146,7 @@ func (s *Store) ListRunsByUser(ctx context.Context, tenantID, userID string, sta
 	args = append(args, limit+1)
 	rows, err := s.pool.Query(ctx,
 		`SELECT r.id, r.session_id, r.status, r.started_at, r.completed_at, r.stop_reason,
-		        r.input_tokens, r.output_tokens, r.cache_creation_tokens, r.cache_read_tokens,
+		        r.input_tokens, r.output_tokens, r.cache_creation_tokens, r.cache_read_tokens, r.cache_write_long_tokens,
 		        r.model, r.provider, r.error,
 		        r.agent_id, r.parent_agent_id, r.parent_run_id, r.user_id, r.last_heartbeat_at, r.user_tier,
 		        r.agent_def_id, r.pause_state, r.replica_id, r.parent_context, r.idempotency_key, r.delivery_alt_key, r.tenant_id, r.interactive, r.operator_key_restricted, r.isolated, r.credentials_no_user_scope, r.credential_lend, r.lend_eligible, r.retention,
@@ -2198,7 +2205,7 @@ func (s *Store) ListRunsByWalk(ctx context.Context, tenantID, walkID string, lim
 	args = append(args, limit+1)
 	rows, err := s.pool.Query(ctx,
 		`SELECT r.id, r.session_id, r.status, r.started_at, r.completed_at, r.stop_reason,
-		        r.input_tokens, r.output_tokens, r.cache_creation_tokens, r.cache_read_tokens,
+		        r.input_tokens, r.output_tokens, r.cache_creation_tokens, r.cache_read_tokens, r.cache_write_long_tokens,
 		        r.model, r.provider, r.error,
 		        r.agent_id, r.parent_agent_id, r.parent_run_id, r.user_id, r.last_heartbeat_at, r.user_tier,
 		        r.agent_def_id, r.pause_state, r.replica_id, r.parent_context, r.idempotency_key, r.delivery_alt_key, r.tenant_id, r.interactive, r.operator_key_restricted, r.isolated, r.credentials_no_user_scope, r.credential_lend, r.lend_eligible, r.retention,
@@ -2255,7 +2262,7 @@ func (s *Store) ListChildRuns(ctx context.Context, tenantID, parentRunID string,
 	args = append(args, limit+1)
 	rows, err := s.pool.Query(ctx,
 		`SELECT r.id, r.session_id, r.status, r.started_at, r.completed_at, r.stop_reason,
-		        r.input_tokens, r.output_tokens, r.cache_creation_tokens, r.cache_read_tokens,
+		        r.input_tokens, r.output_tokens, r.cache_creation_tokens, r.cache_read_tokens, r.cache_write_long_tokens,
 		        r.model, r.provider, r.error,
 		        r.agent_id, r.parent_agent_id, r.parent_run_id, r.user_id, r.last_heartbeat_at, r.user_tier,
 		        r.agent_def_id, r.pause_state, r.replica_id, r.parent_context, r.idempotency_key, r.delivery_alt_key, r.tenant_id, r.interactive, r.operator_key_restricted, r.isolated, r.credentials_no_user_scope, r.credential_lend, r.lend_eligible, r.retention,
@@ -2291,7 +2298,7 @@ func (s *Store) ListRunsByParentAgentID(ctx context.Context, parentAgentID strin
 	}
 	rows, err := s.pool.Query(ctx,
 		`SELECT r.id, r.session_id, r.status, r.started_at, r.completed_at, r.stop_reason,
-		        r.input_tokens, r.output_tokens, r.cache_creation_tokens, r.cache_read_tokens,
+		        r.input_tokens, r.output_tokens, r.cache_creation_tokens, r.cache_read_tokens, r.cache_write_long_tokens,
 		        r.model, r.provider, r.error,
 		        r.agent_id, r.parent_agent_id, r.parent_run_id, r.user_id, r.last_heartbeat_at, r.user_tier,
 		        r.agent_def_id, r.pause_state, r.replica_id, r.parent_context, r.idempotency_key, r.delivery_alt_key, r.tenant_id, r.interactive, r.operator_key_restricted, r.isolated, r.credentials_no_user_scope, r.credential_lend, r.lend_eligible, r.retention,
@@ -2318,7 +2325,7 @@ func (s *Store) ListRunsByParentRunID(ctx context.Context, parentRunID string) (
 	}
 	rows, err := s.pool.Query(ctx,
 		`SELECT r.id, r.session_id, r.status, r.started_at, r.completed_at, r.stop_reason,
-		        r.input_tokens, r.output_tokens, r.cache_creation_tokens, r.cache_read_tokens,
+		        r.input_tokens, r.output_tokens, r.cache_creation_tokens, r.cache_read_tokens, r.cache_write_long_tokens,
 		        r.model, r.provider, r.error,
 		        r.agent_id, r.parent_agent_id, r.parent_run_id, r.user_id, r.last_heartbeat_at, r.user_tier,
 		        r.agent_def_id, r.pause_state, r.replica_id, r.parent_context, r.idempotency_key, r.delivery_alt_key, r.tenant_id, r.interactive, r.operator_key_restricted, r.isolated, r.credentials_no_user_scope, r.credential_lend, r.lend_eligible, r.retention,
@@ -2579,7 +2586,7 @@ func (s *Store) SetRunReplica(ctx context.Context, runID, replicaID string) erro
 func (s *Store) ListPausedRuns(ctx context.Context) ([]store.Run, error) {
 	rows, err := s.pool.Query(ctx,
 		`SELECT r.id, r.session_id, r.status, r.started_at, r.completed_at, r.stop_reason,
-		        r.input_tokens, r.output_tokens, r.cache_creation_tokens, r.cache_read_tokens,
+		        r.input_tokens, r.output_tokens, r.cache_creation_tokens, r.cache_read_tokens, r.cache_write_long_tokens,
 		        r.model, r.provider, r.error,
 		        r.agent_id, r.parent_agent_id, r.parent_run_id, r.user_id, r.last_heartbeat_at, r.user_tier,
 		        r.agent_def_id, r.pause_state, r.replica_id, r.parent_context, r.idempotency_key, r.delivery_alt_key, r.tenant_id, r.interactive, r.operator_key_restricted, r.isolated, r.credentials_no_user_scope, r.credential_lend, r.lend_eligible, r.retention,
@@ -3398,8 +3405,9 @@ func (s *Store) SnapshotRestoreRun(ctx context.Context, r store.Run) (bool, erro
 			model, provider, error,
 			agent_id, parent_agent_id, parent_run_id, user_id, last_heartbeat_at,
 			user_tier, agent_def_id, pause_state, parent_context, interactive, operator_key_restricted, isolated, run_config, walk_id, tenant_id,
-			idempotency_key, delivery_alt_key, retention, replica_id, credentials_no_user_scope, credential_lend, lend_eligible
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26::jsonb, $27, $28, $29, $30, $31, $32, $33, $34, $35)
+			idempotency_key, delivery_alt_key, retention, replica_id, credentials_no_user_scope, credential_lend, lend_eligible,
+			cache_write_long_tokens
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26::jsonb, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36)
 		 ON CONFLICT (id) DO NOTHING`,
 		r.ID, r.SessionID, status, startedAt, completedAt, nullIfEmpty(r.StopReason),
 		r.InputTokens, r.OutputTokens, r.CacheCreationTokens, r.CacheReadTokens,
@@ -3416,6 +3424,7 @@ func (s *Store) SnapshotRestoreRun(ctx context.Context, r store.Run) (bool, erro
 		r.CredentialsNoUserScope,
 		store.EncodeCredentialLend(r.CredentialLend),
 		r.LendEligible,
+		r.CacheWriteLongTokens,
 	)
 	if err != nil {
 		return false, fmt.Errorf("snapshot restore run: %w", err)
@@ -11291,7 +11300,7 @@ func scanRun(r rowScanner) (store.Run, error) {
 	)
 	if err := r.Scan(
 		&out.ID, &out.SessionID, &statusStr, &started, &completed, &stopReason,
-		&out.InputTokens, &out.OutputTokens, &out.CacheCreationTokens, &out.CacheReadTokens,
+		&out.InputTokens, &out.OutputTokens, &out.CacheCreationTokens, &out.CacheReadTokens, &out.CacheWriteLongTokens,
 		&model, &provider, &errMsg,
 		&agentID, &parentAgentID, &parentRunID, &userID, &lastHeartbeatAt,
 		&userTier,

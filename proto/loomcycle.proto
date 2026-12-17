@@ -2415,14 +2415,22 @@ message ToolUse {
   bytes input = 3;
 }
 
-// Usage is the per-call token accounting. CacheCreation/Read tokens
-// surface on Anthropic provider responses; zero on others.
+// Usage is the per-call token accounting. The buckets are disjoint (RFC
+// IL): input_tokens is the uncached remainder of the prompt, so the prompt is
+// input + cache_creation + cache_read, for every provider.
 message Usage {
   int64 input_tokens = 1;
   int64 output_tokens = 2;
   int64 cache_creation_tokens = 3;
   int64 cache_read_tokens = 4;
   string model = 5;
+  // The long-TTL part of cache_creation_tokens (Anthropic's 1h writes),
+  // priced at cache_write_long.
+  int64 cache_write_long_tokens = 6;
+  // The provider did not say how much of the prompt came from cache (an
+  // Ollama without prompt_eval_cached_count): the cache fields read 0 for
+  // "not reported", and the whole prompt is in input_tokens.
+  bool cache_unknown = 7;
 }
 
 // Retry mirrors providers.RetryInfo. Fired when a provider 429 is
@@ -2746,6 +2754,8 @@ message AgentUsage {
   // provider is the provider that served the run's final successful
   // iteration — distinct from model, so a fallback-routed run is visible.
   string provider = 6;
+  // The long-TTL part of cache_creation_tokens (RFC IL).
+  int64 cache_write_long_tokens = 7;
 }
 
 message CancelAgentRequest {
@@ -2886,6 +2896,8 @@ message UsageAggregate {
   // charged to (RFC HZ); set only when grouped by it, and empty on the row of
   // calls with no key.
   string function_key = 23;
+  // The long-TTL part of cache_creation_tokens (RFC IL).
+  int64 cache_write_long_tokens = 24;
 }
 
 message UsageReportResponse {

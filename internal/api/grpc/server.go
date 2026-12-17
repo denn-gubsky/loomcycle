@@ -783,6 +783,8 @@ func (s *Server) UsageReport(ctx context.Context, req *loomcyclepb.UsageReportRe
 			Other:               r.Other,
 			InputChars:          r.InputChars,
 			FunctionKey:         r.FunctionKey,
+
+			CacheWriteLongTokens: r.CacheWriteLongTokens,
 		}
 		if !r.Period.IsZero() {
 			a.Period = r.Period.UTC().Format(time.RFC3339)
@@ -875,6 +877,8 @@ func runToProto(r store.Run, live bool) *loomcyclepb.Agent {
 			CacheReadTokens:     int64(r.CacheReadTokens),
 			Model:               r.Model,
 			Provider:            r.Provider,
+
+			CacheWriteLongTokens: int64(r.CacheWriteLongTokens),
 		},
 		Live:          live,
 		Interactive:   r.Interactive,
@@ -1793,6 +1797,9 @@ func usageToProto(u *providers.Usage) *loomcyclepb.Usage {
 		CacheCreationTokens: int64(u.CacheCreationTokens),
 		CacheReadTokens:     int64(u.CacheReadTokens),
 		Model:               u.Model,
+
+		CacheWriteLongTokens: int64(u.CacheCreationLong),
+		CacheUnknown:         u.CacheUnknown,
 	}
 }
 
@@ -2205,6 +2212,9 @@ func eventToProto(ev providers.Event) *loomcyclepb.Event {
 			CacheCreationTokens: int64(ev.Usage.CacheCreationTokens),
 			CacheReadTokens:     int64(ev.Usage.CacheReadTokens),
 			Model:               ev.Usage.Model,
+
+			CacheWriteLongTokens: int64(ev.Usage.CacheCreationLong),
+			CacheUnknown:         ev.Usage.CacheUnknown,
 		}
 	}
 	if ev.Retry != nil {

@@ -26,6 +26,9 @@ func (u *RunUsage) Observe(ev providers.Event) {
 		u.sum.OutputTokens += c.OutputTokens
 		u.sum.CacheCreationTokens += c.CacheCreationTokens
 		u.sum.CacheReadTokens += c.CacheReadTokens
+		u.sum.CacheCreation5m += c.CacheCreation5m
+		u.sum.CacheCreationLong += c.CacheCreationLong
+		u.sum.CacheUnknown = u.sum.CacheUnknown || c.CacheUnknown
 		// As the loop's total does: the last call's model, provider and paying key.
 		u.sum.Model, u.sum.Provider = c.Model, c.Provider
 		u.sum.CredentialSource, u.sum.CredentialScopeID = c.CredentialSource, c.CredentialScopeID

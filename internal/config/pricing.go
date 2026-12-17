@@ -10,7 +10,7 @@ package config
 
 // PricingConfig is the `pricing:` config block: a default currency + a map of
 // "provider/model" → unit prices. Chat, decision and embedder models are priced
-// per 1M tokens (input / output / cache_write / cache_read); speech-to-text
+// per 1M tokens (input / output / cache_write / cache_write_long / cache_read); speech-to-text
 // models are priced per minute of audio (per_minute), billed by the second;
 // text-to-speech models are priced per minute of audio produced (per_minute)
 // or per 1M characters of input (per_million_chars). One model may carry
@@ -20,7 +20,7 @@ package config
 //	pricing:
 //	  currency: USD
 //	  models:
-//	    "anthropic/claude-sonnet-4-6": { input: 3, output: 15, cache_write: 3.75, cache_read: 0.3 }
+//	    "anthropic/claude-sonnet-4-6": { input: 3, output: 15, cache_write: 3.75, cache_write_long: 6, cache_read: 0.3 }
 //	    "openai/whisper-1":            { per_minute: 0.006 }
 //	    "openai/tts-1":                { per_million_chars: 15 }
 type PricingConfig struct {
@@ -39,9 +39,13 @@ type PricingConfig struct {
 type ModelPrice struct {
 	Input      float64 `yaml:"input"`       // $ per 1M input tokens
 	Output     float64 `yaml:"output"`      // $ per 1M output tokens
-	CacheWrite float64 `yaml:"cache_write"` // $ per 1M cache-creation tokens
-	CacheRead  float64 `yaml:"cache_read"`  // $ per 1M cache-read tokens
-	PerMinute  float64 `yaml:"per_minute"`  // $ per minute of audio (speech-to-text, text-to-speech)
+	CacheWrite float64 `yaml:"cache_write"` // $ per 1M cache-creation tokens (the 5-minute TTL)
+	// CacheWriteLong is $ per 1M cache-creation tokens written with the long
+	// TTL (Anthropic's 1h, OpenAI's 12h), which costs more than the 5-minute
+	// write.
+	CacheWriteLong float64 `yaml:"cache_write_long"`
+	CacheRead      float64 `yaml:"cache_read"` // $ per 1M cache-read tokens
+	PerMinute      float64 `yaml:"per_minute"` // $ per minute of audio (speech-to-text, text-to-speech)
 	// PerMillionChars is $ per 1M characters of input text (text-to-speech).
 	PerMillionChars float64 `yaml:"per_million_chars"`
 	Currency        string  `yaml:"currency,omitempty"`
@@ -53,16 +57,46 @@ type ModelPrice struct {
 // records a NULL cost + a pricing_missing signal, never a guess. A found pair
 // with all-zero prices (or zero tokens) is a genuine zero cost and returns
 // (0, currency, true) — distinct from unpriced.
-func (p PricingConfig) Cost(provider, model string, in, out, cacheCreation, cacheRead int) (float64, string, bool) {
+func (p PricingConfig) Cost(provider, model string, t TokenCounts) (float64, string, bool) {
 	mp, currency, ok := p.lookup(provider, model)
 	if !ok {
 		return 0, "", false
 	}
-	cost := (float64(in)*mp.Input +
-		float64(out)*mp.Output +
-		float64(cacheCreation)*mp.CacheWrite +
-		float64(cacheRead)*mp.CacheRead) / 1e6
+	// A cache price the table leaves out (0) falls back rather than making
+	// the bucket free: a read or a write at the input price, a long write at
+	// the 5-minute write price. Before RFC IL the cached tokens were also
+	// inside the input count, so this keeps an unlisted cache price billing
+	// what it billed then, once instead of twice.
+	readPrice := orElse(mp.CacheRead, mp.Input)
+	writePrice := orElse(mp.CacheWrite, mp.Input)
+	longPrice := orElse(mp.CacheWriteLong, writePrice)
+	long := min(max(t.CacheWriteLong, 0), t.CacheWrite)
+	cost := (float64(t.Input)*mp.Input +
+		float64(t.Output)*mp.Output +
+		float64(t.CacheWrite-long)*writePrice +
+		float64(long)*longPrice +
+		float64(t.CacheRead)*readPrice) / 1e6
 	return cost, currency, true
+}
+
+// orElse is price, or fallback when the table leaves price out (0). A cache
+// price cannot be set to a deliberate 0 this way; no provider prices cache
+// hits at nothing while charging for input.
+func orElse(price, fallback float64) float64 {
+	if price == 0 {
+		return fallback
+	}
+	return price
+}
+
+// TokenCounts is one call's tokens by bucket, as providers.Usage reports
+// them. The buckets are disjoint (RFC IL §3.1): Input is the uncached
+// remainder of the prompt, so Input + CacheRead + CacheWrite is the prompt.
+// CacheWriteLong is the part of CacheWrite written with the long TTL.
+type TokenCounts struct {
+	Input, Output              int
+	CacheWrite, CacheWriteLong int
+	CacheRead                  int
 }
 
 // CostSeconds returns the money cost of seconds of audio under this table:

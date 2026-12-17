@@ -70,7 +70,10 @@ provider fallback. GenAI names: `gen_ai.operation.name=chat`,
 `gen_ai.response.model`, `gen_ai.response.finish_reasons`,
 `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`,
 `gen_ai.usage.cache_read.input_tokens`,
-`gen_ai.usage.cache_creation.input_tokens`.
+`gen_ai.usage.cache_creation.input_tokens`. `loomcycle.input_tokens` is the
+uncached part of the prompt; `gen_ai.usage.input_tokens` (and the input point
+of `gen_ai.client.token.usage`) is the whole prompt, cache read and creation
+included, as the GenAI convention asks.
 
 **Provider attempt span** (`loomcycle.provider.call`): one HTTP request.
 It ends when the response headers arrive, so its duration is time to
