@@ -692,6 +692,7 @@ export type {
   AgentSpeech,
   AgentTelemetry,
   AgentHistoryPreload,
+  AgentPromptCache,
   AgentContext,
   TierCandidate,
   CoreBlock,
