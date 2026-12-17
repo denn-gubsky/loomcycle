@@ -629,7 +629,6 @@ func Run(t *testing.T, factory Factory) {
 		{"UISessionRevokeCredentialEndsOnlyThatCredentialsSessions", testUISessionRevokeCredentialEndsOnlyThatCredentialsSessions},
 		// RFC AL Path primitive — the dirent (path tree) substrate.
 		{"DirentCreateAndGet", testDirentCreateAndGet},
-		{"DirentCreateIfAbsentClaimsOnce", testDirentCreateIfAbsentClaimsOnce},
 		{"DirentListOneLevel", testDirentListOneLevel},
 		{"DirentListUnderRecursive", testDirentListUnderRecursive},
 		{"DirentListByDocumentsIsTheReverseLookup", testDirentListByDocumentsIsTheReverseLookup},
@@ -15567,6 +15566,8 @@ func testDirentCreateAndGet(t *testing.T, s store.Store) {
 	if !jsonEqual(got2.ResourceRef, `{}`) {
 		t.Errorf("empty ref = %s, want {}", got2.ResourceRef)
 	}
+	// A subtest, not a Run table entry: Run is held at its length (scripts/ci/funclen).
+	t.Run("IfAbsentClaimsOnce", func(t *testing.T) { testDirentCreateIfAbsentClaimsOnce(t, s) })
 }
 
 // testDirentCreateIfAbsentClaimsOnce: a taken coordinate is never re-pointed, and
