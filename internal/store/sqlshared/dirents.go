@@ -51,6 +51,29 @@ func DirentCreate(ctx context.Context, q Querier, row store.DirentRow) (store.Di
 	return DirentGet(ctx, q, row.TenantID, row.Scope, row.ScopeID, row.ParentPath, row.Name)
 }
 
+// DirentCreateIfAbsent inserts the entry only when its coordinate is free;
+// created reports whether this call wrote it. The returned row is whatever holds
+// the coordinate afterwards. ON CONFLICT DO NOTHING plus the affected-row count
+// makes the claim atomic on both stores.
+func DirentCreateIfAbsent(ctx context.Context, q Querier, row store.DirentRow) (store.DirentRow, bool, error) {
+	d := q.Dialect()
+	now := time.Now().UTC()
+	if len(row.ResourceRef) == 0 {
+		row.ResourceRef = json.RawMessage("{}") // DirentCreate's default
+	}
+	n, err := q.Exec(ctx,
+		direntInsert+` `+direntValues(d)+`
+		 ON CONFLICT (tenant_id, scope, scope_id, parent_path, name) DO NOTHING`,
+		row.TenantID, row.Scope, row.ScopeID, row.ParentPath, row.Name,
+		row.Kind, string(row.ResourceRef), d.TimeArg(now), d.TimeArg(now),
+	)
+	if err != nil {
+		return store.DirentRow{}, false, err
+	}
+	got, err := DirentGet(ctx, q, row.TenantID, row.Scope, row.ScopeID, row.ParentPath, row.Name)
+	return got, n > 0, err
+}
+
 func scanDirent(d Dialect, sc Row) (store.DirentRow, error) {
 	var (
 		r   store.DirentRow

@@ -13,7 +13,11 @@ package builtin
 // (pathtool_taxonomies.go).
 //
 // NEVER OVERWRITTEN. A taken name is refused draft_exists before anything is
-// clustered; Path's DirentCreate would otherwise re-point the name silently.
+// clustered; Path's DirentCreate would otherwise re-point the name silently. That
+// check is only the early answer: two calls with one name can both pass it, so the
+// draft's document claims its name (create_document's claimPath, an insert only
+// when free). The call that loses the claim removes the document it made and fails
+// draft_exists too, before any chunk or side row is written.
 //
 // WRITTEN THROUGH THE OPS. create_document, update_chunk and create_chunk run on the
 // caller's context through executeInput, so every gate of those ops (read modes, the
@@ -233,8 +237,11 @@ func clusterMargins(n *nodestats.TreeNode, vecs map[string]nodestats.Vector) map
 // op's; any later failure removes what was written and fails draft_incomplete.
 func (d *Document) writeClusterDraft(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, name string, ans *ClusterReport, run *clusterRun) (*clusterDraftRef, *tools.Result, error) {
 	path := clusterDraftsPath + "/" + name
+	if d.beforeClusterDraftCreate != nil {
+		d.beforeClusterDraftCreate()
+	}
 	res, err := d.executeInput(ctx, docInput{Op: "create_document", Scope: "tenant", Title: name, Path: path,
-		Tags: []string{clusterDraftTag, "lens/" + ans.Lens}}, nil)
+		Tags: []string{clusterDraftTag, "lens/" + ans.Lens}, claimPath: true}, nil)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -247,6 +254,7 @@ func (d *Document) writeClusterDraft(ctx context.Context, key sqlmem.ScopeKey, m
 		RootChunkID string `json:"root_chunk_id"`
 		Path        string `json:"path"`
 		PathWarning string `json:"path_warning"`
+		PathTaken   bool   `json:"path_taken"`
 	}
 	if err := json.Unmarshal([]byte(res.Text), &made); err != nil || made.DocumentID == "" {
 		return nil, nil, fmt.Errorf("create_document answered %q", res.Text)
@@ -260,6 +268,18 @@ func (d *Document) writeClusterDraft(ctx context.Context, key sqlmem.ScopeKey, m
 		}
 		_ = d.exec(ctx, key, `DELETE FROM taxonomy_draft_clusters WHERE document_id = ?`, made.DocumentID)
 		r := errBusiness(fmt.Sprintf("%s: draft_incomplete: %s; nothing of the draft was kept", clusterOp, why), "Retry the call.")
+		return nil, &r, nil
+	}
+	if made.PathTaken {
+		// Another call claimed the name between this call's check and its create.
+		// The document made here has no name; it goes, and the name stays the
+		// other call's.
+		if _, rerr := d.removeDocument(ctx, key, mscope, made.DocumentID); rerr != nil {
+			return nil, nil, fmt.Errorf("%s: %s was taken meanwhile, and removing this call's document %s failed: %w",
+				clusterOp, path, made.DocumentID, rerr)
+		}
+		r := errBusiness(fmt.Sprintf("%s: draft_exists: %s was taken by another call meanwhile; a draft is never overwritten", clusterOp, path),
+			"Pass another name, or omit name for <lens>-<UTC time>.")
 		return nil, &r, nil
 	}
 	if made.PathWarning != "" {

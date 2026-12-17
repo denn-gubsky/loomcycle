@@ -4506,6 +4506,12 @@ type DirentStore interface {
 	// parent_path in one transaction (recursive rename); no-clobber is the
 	// tool's job (DirentGet the destination first).
 	DirentCreate(ctx context.Context, row DirentRow) (DirentRow, error)
+	// DirentCreateIfAbsent is DirentCreate as a claim: it inserts the entry only
+	// when the coordinate is free, and an entry already there is left alone and
+	// `created` is false (the returned row is then the holder's). Two callers
+	// racing for one name get exactly one true; a check-then-DirentCreate cannot
+	// promise that, because the upsert re-points the name for the second caller.
+	DirentCreateIfAbsent(ctx context.Context, row DirentRow) (got DirentRow, created bool, err error)
 	DirentGet(ctx context.Context, tenantID, scope, scopeID, parentPath, name string) (DirentRow, error)
 	DirentList(ctx context.Context, tenantID, scope, scopeID, parentPath string) ([]DirentRow, error)
 	DirentListUnder(ctx context.Context, tenantID, scope, scopeID, prefix string) ([]DirentRow, error)

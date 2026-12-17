@@ -219,6 +219,11 @@ type Document struct {
 	// error fails that write. A test fails one to prove a partial draft is removed.
 	// Nil in production.
 	beforeClusterDraftChunk func(written int) error
+	// beforeClusterDraftCreate, when set, runs once op=cluster has found its draft
+	// name free and before it creates the draft. A test runs a second call with
+	// the same name there, to prove the name is claimed, not re-pointed. Nil in
+	// production.
+	beforeClusterDraftCreate func()
 
 	// beforeClusterEditWrite, when set, runs before op=cluster_edit's each chunk
 	// write, with how many it has made; beforeClusterEditRows runs inside the side
@@ -795,6 +800,11 @@ type docInput struct {
 	// a caller must not be able to claim one — an exported field would be settable
 	// from the tool's JSON input and the column would stop being trustworthy.
 	bodyOrigin string
+	// claimPath makes create_document's Path name a claim: a name already taken is
+	// never re-pointed, and the answer says path_taken (op=cluster's drafts, RFC HU).
+	// UNEXPORTED so the tool's JSON input cannot ask for it: an ordinary
+	// create_document keeps its upsert.
+	claimPath bool
 	// FromPending attributes this write to a pending-queue row the caller drained,
 	// so the SERVER stamps the origin and source ids from that row. The id is the
 	// only thing a caller may pass — the fields themselves stay unsettable, which
@@ -3033,8 +3043,11 @@ func (d *Document) createDocument(ctx context.Context, key sqlmem.ScopeKey, msco
 	// documents in ONE scope would share that slot; the default segment falls back
 	// to the (unique) doc id when the title slugifies to empty, and a caller that
 	// needs collision-proof naming should pass an explicit `path`.
-	if p, perr := d.registerDocDirent(ctx, key, docID, docPath); perr != nil {
+	if p, perr := d.registerDocDirentAs(ctx, key, docID, docPath, in.claimPath); perr != nil {
 		resp["path_warning"] = "document created but path registration failed: " + perr.Error()
+		if errors.Is(perr, errDirentTaken) {
+			resp["path_taken"] = true
+		}
 	} else {
 		resp["path"] = p
 		if w := d.parentIsDocument(ctx, key, p); len(w) > 0 {
@@ -3189,6 +3202,12 @@ func docMemScopeID(mscope store.MemoryScope, key sqlmem.ScopeKey) string {
 
 // registerDocDirent names a document in the Path tree (a `document` dirent).
 func (d *Document) registerDocDirent(ctx context.Context, key sqlmem.ScopeKey, docID, rawPath string) (string, error) {
+	return d.registerDocDirentAs(ctx, key, docID, rawPath, false)
+}
+
+// registerDocDirentAs is registerDocDirent; with claim, a name already taken is
+// left to its holder and the error wraps errDirentTaken.
+func (d *Document) registerDocDirentAs(ctx context.Context, key sqlmem.ScopeKey, docID, rawPath string, claim bool) (string, error) {
 	canonical, err := normalizePath(rawPath)
 	if err != nil {
 		return "", docClassify(err, errValidation, docPathFix)
@@ -3198,10 +3217,16 @@ func (d *Document) registerDocDirent(ctx context.Context, key sqlmem.ScopeKey, d
 		return "", docClassify(fmt.Errorf("path may not be the root"), errValidation, docPathFix)
 	}
 	ref, _ := json.Marshal(map[string]any{"document_id": docID})
-	if _, err := createDirent(ctx, d.Store, store.DirentRow{
+	row := store.DirentRow{
 		TenantID: direntTenant(ctx), Scope: key.Scope, ScopeID: direntScopeID(key),
 		ParentPath: parent, Name: name, Kind: "document", ResourceRef: ref,
-	}); err != nil {
+	}
+	if claim {
+		err = claimDirent(ctx, d.Store, row)
+	} else {
+		_, err = createDirent(ctx, d.Store, row)
+	}
+	if err != nil {
 		var rn *reservedNameError
 		if errors.As(err, &rn) {
 			return "", docClassify(err, errPermission, "Use another path.")

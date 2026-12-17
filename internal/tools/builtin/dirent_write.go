@@ -17,6 +17,8 @@ package builtin
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -58,16 +60,41 @@ func reservedDirentErr(ctx context.Context, scope string, canonical ...string) e
 // name, so only that exact name is judged: creating /memory takes nothing the runtime
 // finds a document by, where removing or moving /memory would.
 func createDirent(ctx context.Context, st store.Store, row store.DirentRow) (store.DirentRow, error) {
-	if row.Scope == "tenant" && reservedNameRefusal(ctx, "", row.Scope, row.ParentPath+row.Name) != nil {
-		return store.DirentRow{}, &reservedNameError{name: row.ParentPath + row.Name}
-	}
-	if err := annotationNameErr(ctx, row.Scope, row.ParentPath+row.Name); err != nil {
-		return store.DirentRow{}, err
-	}
-	if err := taxonomyMountWriteErr(row.Scope, row.ParentPath+row.Name); err != nil {
+	if err := createDirentErr(ctx, row); err != nil {
 		return store.DirentRow{}, err
 	}
 	return st.DirentCreate(ctx, row)
+}
+
+// errDirentTaken is a claim on a name another entry already holds.
+var errDirentTaken = errors.New("the name is taken")
+
+// claimDirent is createDirent as a claim: the name is written only when free, and a
+// name already held is left to its holder with an error wrapping errDirentTaken. Of
+// concurrent claims on one name exactly one succeeds.
+func claimDirent(ctx context.Context, st store.Store, row store.DirentRow) error {
+	if err := createDirentErr(ctx, row); err != nil {
+		return err
+	}
+	_, created, err := st.DirentCreateIfAbsent(ctx, row)
+	if err != nil {
+		return err
+	}
+	if !created {
+		return fmt.Errorf("%s%s: %w", row.ParentPath, row.Name, errDirentTaken)
+	}
+	return nil
+}
+
+// createDirentErr is the chokepoint's question for a create of row's own name.
+func createDirentErr(ctx context.Context, row store.DirentRow) error {
+	if row.Scope == "tenant" && reservedNameRefusal(ctx, "", row.Scope, row.ParentPath+row.Name) != nil {
+		return &reservedNameError{name: row.ParentPath + row.Name}
+	}
+	if err := annotationNameErr(ctx, row.Scope, row.ParentPath+row.Name); err != nil {
+		return err
+	}
+	return taxonomyMountWriteErr(row.Scope, row.ParentPath+row.Name)
 }
 
 // deleteDirent removes one name.

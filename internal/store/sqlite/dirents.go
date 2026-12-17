@@ -14,6 +14,10 @@ func (s *Store) DirentCreate(ctx context.Context, row store.DirentRow) (store.Di
 	return sqlshared.DirentCreate(ctx, s.shared(), row)
 }
 
+func (s *Store) DirentCreateIfAbsent(ctx context.Context, row store.DirentRow) (store.DirentRow, bool, error) {
+	return sqlshared.DirentCreateIfAbsent(ctx, s.shared(), row)
+}
+
 func (s *Store) DirentGet(ctx context.Context, tenantID, scope, scopeID, parentPath, name string) (store.DirentRow, error) {
 	return sqlshared.DirentGet(ctx, s.shared(), tenantID, scope, scopeID, parentPath, name)
 }

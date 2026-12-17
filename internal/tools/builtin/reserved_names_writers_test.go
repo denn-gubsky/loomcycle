@@ -96,7 +96,7 @@ func TestReservedName_NoRecordWindowCannotUnseatTheOntology(t *testing.T) {
 // as an agent. A new writer calling the store directly would reopen the hole a Memory
 // set was found to have.
 func TestDirentWrites_GoThroughTheReservedNameChokepoint(t *testing.T) {
-	writes := map[string]bool{"DirentCreate": true, "DirentDelete": true, "DirentDeleteUnder": true,
+	writes := map[string]bool{"DirentCreate": true, "DirentCreateIfAbsent": true, "DirentDelete": true, "DirentDeleteUnder": true,
 		"DirentMove": true, "SnapshotRestoreDirent": true}
 	allowed := map[string]string{
 		"internal/tools/builtin/dirent_write.go": "the chokepoint itself",
