@@ -178,7 +178,9 @@ func messagePositions(msgs []wireMessage) positions {
 //
 // No state is kept between calls; it is read off the messages. The previous
 // call ended with the message the latest assistant turn answered, so its
-// breakpoint was on the last block of the message before that turn.
+// breakpoint was on the last block of the message before that turn. If that
+// block could not carry one, the real breakpoint sat a position earlier: the
+// count here is one short, which the 15-of-20 margin absorbs.
 func (ps positions) previousBreakpoint() int {
 	for i := len(ps.msgs) - 2; i >= 1; i-- {
 		if ps.msgs[i].Role != "assistant" {

@@ -447,9 +447,12 @@ type Message struct {
 //   - "tool_use"    : assistant requests a tool call. ToolUseID, ToolName, ToolInput set.
 //   - "tool_result" : user-side result of a previous tool_use. ToolUseID, Text or ToolResult set.
 //
-// Cacheable is an Anthropic-specific hint: when true and the provider's
-// Capabilities().NativePromptCache is true, the driver places a cache_control
-// breakpoint at the end of this block.
+// Cacheable is an Anthropic-specific hint: the driver places a cache_control
+// breakpoint at the end of this block when one of its four slots is free (a
+// message block only while Request.PromptCache.Conversation is set; see
+// anthropic/cache.go). The driver does not consult its own
+// Capabilities().NativePromptCache, which a provider config may switch off,
+// before honouring the hint: a known gap, not a guarantee.
 type ContentBlock struct {
 	Type      string          `json:"type"`
 	Text      string          `json:"text,omitempty"`
