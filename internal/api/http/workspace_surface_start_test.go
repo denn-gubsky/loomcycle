@@ -464,3 +464,138 @@ func TestSurfaceStart_RealRunOnceOwnerACLDenyRefuses(t *testing.T) {
 		t.Fatalf("events queued = %d; want the tap kept", n)
 	}
 }
+
+// declaredAlice is alice signing in with a config-declared principal
+// (RFC AO), whose runs record the principal's "cfg:" id as their token.
+func declaredAlice(secret string) auth.DeclaredPrincipal {
+	return auth.DeclaredPrincipal{Secret: secret, Principal: auth.Principal{TenantID: "acme", Subject: "alice",
+		Scopes: []string{auth.ScopeRunsCreate, auth.ScopeRunsRead}, TokenDefID: "cfg:alice"}}
+}
+
+// newDeclaredStartHarness is a start harness whose record holds alice's
+// declared principal as the starter, with a fake runner.
+func newDeclaredStartHarness(t *testing.T, declared ...auth.DeclaredPrincipal) (*startHarness, *fakeSurfaceRunner) {
+	t.Helper()
+	starter := aliceStarter
+	starter.ACLTokenDefID = "cfg:alice"
+	h := newStartHarness(t, starter)
+	h.cfg.ResolvedPrincipals = declared
+	fr := &fakeSurfaceRunner{runID: "run_x"}
+	h.srv.surfaceRunner = fr.run
+	return h, fr
+}
+
+// A surface recorded from a declared principal's run starts while the
+// principal is still declared: its "cfg:" id is the config's, not a minted
+// token's, so it is read from the config as it is now.
+func TestSurfaceStart_DeclaredPrincipalOwnerStarts(t *testing.T) {
+	h, fr := newDeclaredStartHarness(t, declaredAlice("alice-declared-secret-0123456789"))
+	w := h.postAs(bob, parkedBase+fluidEventPath, "application/json", startEvent)
+	if got := answerStart(t, w.Body.String()); got == surfaceStartUnavailable {
+		t.Fatalf("a tap on a surface of a declared principal: %d %s", w.Code, w.Body)
+	}
+	if n := len(fr.called()); n != 1 {
+		t.Fatalf("%d runs started; want one", n)
+	}
+}
+
+// A declared principal taken out of the config (or left with no secret)
+// starts nothing: the starter is re-read at each start, as a minted token
+// is.
+func TestSurfaceStart_RemovedDeclaredPrincipalRefuses(t *testing.T) {
+	inert := declaredAlice("")
+	for name, declared := range map[string][]auth.DeclaredPrincipal{"removed": nil, "inert": {inert}} {
+		t.Run(name, func(t *testing.T) {
+			h, fr := newDeclaredStartHarness(t, declared...)
+			w := h.postAs(bob, parkedBase+fluidEventPath, "application/json", startEvent)
+			if answerStart(t, w.Body.String()) != surfaceStartUnavailable {
+				t.Fatalf("a tap with the owner's principal gone: %d %s", w.Code, w.Body)
+			}
+			if n := len(fr.called()); n != 0 {
+				t.Fatalf("%d runs started on a principal no longer declared", n)
+			}
+			if !h.claimReleased(t) {
+				t.Fatal("the refused start kept its claim")
+			}
+		})
+	}
+}
+
+// ownerStarterView is the starter fields of the owner's listing and state
+// read of the parked surface.
+type ownerStarterView struct {
+	StarterState  string `json:"starter_state"`
+	StarterReason string `json:"starter_reason"`
+	StarterFix    string `json:"starter_fix"`
+}
+
+// ownerStarterViews reads the parked surface's starter fields from the
+// owner's persistent listing and from the owner's state read.
+func (h *startHarness) ownerStarterViews(t *testing.T) (listed, read ownerStarterView) {
+	t.Helper()
+	aliceRun := &auth.Principal{TenantID: "acme", Subject: "alice", Scopes: []string{"runs:read", "runs:create"}}
+	w := h.call(aliceRun, http.MethodGet, "/v1/workspaces/exposures?persistent=true", "", h.srv.handleExposureList, nil)
+	var list struct {
+		Exposures []ownerStarterView `json:"exposures"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &list); w.Code != http.StatusOK || err != nil || len(list.Exposures) != 1 {
+		t.Fatalf("persistent list: %d %s", w.Code, w.Body)
+	}
+	w = h.call(aliceRun, http.MethodGet, "/", "", func(w http.ResponseWriter, r *http.Request) {
+		r.SetPathValue("id", parkedID)
+		h.srv.handleExposureState(w, r)
+	}, nil)
+	if err := json.Unmarshal(w.Body.Bytes(), &read); w.Code != http.StatusOK || err != nil {
+		t.Fatalf("state read: %d %s", w.Code, w.Body)
+	}
+	return list.Exposures[0], read
+}
+
+// The owner sees, without a tap, that their surface's starts would be
+// refused for a token retired since it was recorded, and what fixes it;
+// and sees ok while the recorded identity stands.
+func TestSurfaceStart_OwnerSeesStaleStarter(t *testing.T) {
+	starter := aliceStarter
+	starter.ACLTokenDefID = "tok_alice"
+	h := newStartHarness(t, starter)
+	ctx := context.Background()
+	if _, err := h.st.OperatorTokenDefCreate(ctx, store.OperatorTokenDefRow{DefID: "tok_alice", Name: "u-alice", TenantID: "acme", Subject: "alice",
+		TokenHash: "hash-alice", AllowedScopes: []string{auth.ScopeRunsCreate, auth.ScopeRunsRead}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range h.ownerStarterViewsSlice(t) {
+		if v.StarterState != "ok" || v.StarterReason != "" || v.StarterFix != "" {
+			t.Fatalf("a standing starter reads %+v; want ok", v)
+		}
+	}
+	if err := h.st.OperatorTokenDefSetRetiredAt(ctx, "tok_alice", time.Now().Add(-48*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range h.ownerStarterViewsSlice(t) {
+		if v.StarterState != "stale" || v.StarterReason != surfaceRefusedTokenGone || v.StarterFix == "" {
+			t.Fatalf("a retired token's starter reads %+v; want stale, owner_token_gone, a fix", v)
+		}
+	}
+}
+
+// A surface with no starter recorded reads stale (no_starter); one on
+// on_event queue says nothing of a starter.
+func TestSurfaceStart_OwnerSeesMissingStarter(t *testing.T) {
+	h := newStartHarness(t, store.WorkspaceSurfaceStarter{})
+	for _, v := range h.ownerStarterViewsSlice(t) {
+		if v.StarterState != "stale" || v.StarterReason != surfaceRefusedNoStarter || v.StarterFix == "" {
+			t.Fatalf("no starter reads %+v; want stale, no_starter, a fix", v)
+		}
+	}
+	q := newParkedFixture(t)
+	aliceRun := &auth.Principal{TenantID: "acme", Subject: "alice", Scopes: []string{"runs:read", "runs:create"}}
+	w := q.call(aliceRun, http.MethodGet, "/v1/workspaces/exposures?persistent=true", "", q.srv.handleExposureList, nil)
+	if strings.Contains(w.Body.String(), "starter_state") {
+		t.Fatalf("a queue surface's listing names a starter: %s", w.Body)
+	}
+}
+
+func (h *startHarness) ownerStarterViewsSlice(t *testing.T) []ownerStarterView {
+	l, r := h.ownerStarterViews(t)
+	return []ownerStarterView{l, r}
+}

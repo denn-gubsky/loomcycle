@@ -121,19 +121,91 @@ type persistentState struct {
 	OnEvent      string     `json:"on_event,omitempty"`
 	ParkedSince  *time.Time `json:"parked_since,omitempty"`
 	QueuedEvents *int       `json:"queued_events,omitempty"`
+	// StarterState says, for an on_event start surface, whether a member's
+	// event would start a run as the owner now (ok), or not (stale: the
+	// identity recorded for starts no longer stands, or the agent could not
+	// adopt; unknown: it could not be read). StarterReason is the refusal
+	// reason a start would be audited with, StarterFix what the owner does
+	// about it. Absent for a queue surface.
+	StarterState  string `json:"starter_state,omitempty"`
+	StarterReason string `json:"starter_reason,omitempty"`
+	StarterFix    string `json:"starter_fix,omitempty"`
+}
+
+// What a persistent surface's starter_state says.
+const (
+	starterStateOK      = "ok"
+	starterStateStale   = "stale"
+	starterStateUnknown = "unknown"
+)
+
+// starterFixes says what the owner does about a starter refused for a reason.
+var starterFixes = map[string]string{
+	surfaceRefusedNoStarter: `No identity to start runs as is recorded: PATCH the surface with {"on_event":"start"} ` +
+		`using your own credential, or let a run of yours adopt it (Surface op=adopt) or persist it again.`,
+	surfaceRefusedTokenGone: `The credential recorded for starts no longer signs in (rotated, retired, expired or removed): ` +
+		`PATCH the surface with {"on_event":"start"} using your current credential, or let a run of yours adopt it.`,
+	surfaceRefusedOwnerInactive: "Your account is not active; an operator must reactivate it.",
+	surfaceRefusedUnknownAgent:  "The surface's agent no longer exists: restore its definition.",
+	surfaceRefusedNotAllowed: "The surface's agent can no longer adopt it: its definition needs the workspace grants " +
+		"open, durable, link, expose, surface and surface_persist, and the Workspace and Surface tools.",
+	surfaceRefusedUnavailable: "The owner's standing could not be read; try again.",
+}
+
+// starterState fills ps's starter fields for e, an on_event start surface
+// of the caller's own, from the standing a start would read now
+// (surfaceOwnerStanding): what an owner needs to see why their members'
+// events start nothing, before any of them taps.
+func (s *Server) starterState(ctx context.Context, e store.WorkspaceExposure, ps *persistentState) {
+	rec, ok := store.ParsePersist(e.Persist)
+	if !ok || !e.Live() || rec.OnEvent != store.SurfaceOnEventStart {
+		return
+	}
+	why := surfaceRefusedNoStarter
+	if rec.Starter != nil {
+		_, why = s.surfaceOwnerStanding(ctx, lifecycle.SurfaceStart{TenantID: e.TenantID, UserID: e.UserID,
+			Agent: rec.Agent, Starter: *rec.Starter})
+	}
+	switch why {
+	case "":
+		ps.StarterState = starterStateOK
+		return
+	case surfaceRefusedUnavailable:
+		ps.StarterState = starterStateUnknown
+	default:
+		ps.StarterState = starterStateStale
+	}
+	ps.StarterReason, ps.StarterFix = why, starterFixes[why]
+}
+
+// ownerPersistentState is what a persistent surface adds to its owner's
+// read of it, nil for any other page or caller.
+func (s *Server) ownerPersistentState(ctx context.Context, e store.WorkspaceExposure) *persistentState {
+	pers := s.exposures.persistenceOf()
+	if pers == nil || !e.IsPersistent() || e.IsMember() {
+		return nil
+	}
+	ps := persistentStateOf(e)
+	if e.Parked() {
+		if n, err := pers.QueuedEvents(ctx, e); err == nil {
+			ps.QueuedEvents = &n
+		}
+	}
+	s.starterState(ctx, e, &ps)
+	return &ps
 }
 
 // handlePersistentExposureList serves GET
 // /v1/workspaces/exposures?persistent=true: the caller's own persistent
 // surfaces, live or parked, each with its owner state, its on_event, when it
-// parked and how many events wait for a run.
+// parked, how many events wait for a run and, for on_event start, whether a
+// member's event would start one now (starter_state).
 func (s *Server) handlePersistentExposureList(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 	type row struct {
 		exposureState
 		persistentState
 	}
 	out := []row{}
-	pers := s.exposures.persistenceOf()
 	list, err := s.exposures.x.UserExposures(r.Context(), p.TenantID, p.Subject)
 	if err != nil {
 		slog.WarnContext(r.Context(), "workspace exposure: cannot list the caller's persistent surfaces", "err", err)
@@ -141,16 +213,9 @@ func (s *Server) handlePersistentExposureList(w http.ResponseWriter, r *http.Req
 		return
 	}
 	for _, e := range list {
-		if !e.IsPersistent() || pers == nil {
-			continue
+		if ps := s.ownerPersistentState(r.Context(), e); ps != nil {
+			out = append(out, row{s.exposures.stateOf(e), *ps})
 		}
-		ps := persistentStateOf(e)
-		if e.Parked() {
-			if n, err := pers.QueuedEvents(r.Context(), e); err == nil {
-				ps.QueuedEvents = &n
-			}
-		}
-		out = append(out, row{s.exposures.stateOf(e), ps})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"exposures": out})
 }

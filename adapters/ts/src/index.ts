@@ -771,6 +771,7 @@ export type {
   ExposureFrame,
   ExposureMemberRole,
   ExposurePersistOnEvent,
+  ExposureStarterState,
   ExposureMemberEntry,
   ExposureMemberInput,
   ExposureMemberKey,
