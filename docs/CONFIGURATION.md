@@ -832,6 +832,32 @@ This is the load-bearing security property: the resolver enforces "the agent can
 
 It's what real production deployments look like. The library is the backstop; user_tiers carve out specific cost/privacy/capability boundaries; per-agent overrides handle the exceptions. Most agents stay tier-driven and inherit from this matrix.
 
+### Prompt caching usage and `pricing:`
+
+Every call's usage splits the prompt into disjoint buckets, the same way for every provider (RFC IL):
+
+| Field (SSE usage event / ledger) | Meaning |
+|---|---|
+| `input_tokens` | The uncached remainder of the prompt. OpenAI, DeepSeek, vLLM, Gemini and Ollama report a prompt total that includes the cached part; loomcycle subtracts it. |
+| `cache_read_input_tokens` / `cache_read_tokens` | Tokens read from the provider's cache. |
+| `cache_creation_input_tokens` / `cache_creation_tokens` | Tokens written to the cache, all TTLs. |
+| `cache_write_5m_tokens`, `cache_write_long_tokens` | The writes split by TTL: 5 minutes, and the long TTL (Anthropic's 1h). A write whose TTL the provider does not report counts as 5m. |
+| `cache_unknown` | The provider did not say how much of the prompt came from cache (an Ollama without `prompt_eval_cached_count`): the whole prompt is in `input_tokens`, and the cache fields read 0 for "not reported", not for "no hit". |
+
+The prompt is `input + cache read + cache write`; this is what the token budgets and the loop's context footprint count. `GET /v1/runs/{id}`, the gRPC `Usage` and `AgentUsage` messages and `GET /v1/_usage` carry `cache_write_long_tokens` beside the other buckets.
+
+`pricing:` bills each bucket once, per 1M tokens:
+
+```yaml
+pricing:
+  currency: USD
+  models:
+    "anthropic/claude-sonnet-4-6": { input: 3, output: 15, cache_write: 3.75, cache_write_long: 6, cache_read: 0.3 }
+    "ollama-local/qwen3":          { input: 0, output: 0 }   # self-hosted: a genuine zero
+```
+
+`cache_write` prices the 5-minute writes and `cache_write_long` the long-TTL ones. A cache price left out (or 0) falls back rather than making the bucket free: `cache_read` and `cache_write` to `input`, `cache_write_long` to `cache_write`.
+
 ---
 
 ## 6b. Local models (Ollama) — configuring + slow-model advice
@@ -3384,7 +3410,7 @@ level *before* typed unmarshal, so a key's presence is explicit:
 | `agents`, `models`, `mcp_servers`, `channels`, `volumes`, `user_tiers`, `webhooks`, `a2a_*`, `memory_backends`, `scheduled_runs`, `principals` | **by key** — a new entry is added; a same-named entry **field-merges** (last wins per field, matching the `LOOMCYCLE_AGENTS_ROOT` / `mergeAgentDef` precedent) |
 | `tiers` | per-tier **by key**; each tier's candidate list **replaces** wholesale (or composes when the overlay tags it `!prepend` / `!append` — see below) |
 | `provider_priority`, `context_plugins` | **replaced** wholesale by default; an overlay can **compose** instead by tagging the sequence `!prepend` / `!append` (RFC AQ — see below) |
-| `defaults`, `concurrency`, `cache`, `storage`, `interruption`, `hooks`, `memory` | **field-by-field** (a layer may override one field) |
+| `defaults`, `concurrency`, `storage`, `interruption`, `hooks`, `memory` | **field-by-field** (a layer may override one field) |
 | top-level scalars | last layer wins |
 
 **Composing sequences — `!prepend` / `!append` (RFC AQ).** An overlay sequence
