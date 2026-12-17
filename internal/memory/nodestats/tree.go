@@ -396,7 +396,7 @@ func clusterTreeNode(ctx context.Context, p treePoints, node *TreeNode, idx []in
 	var centers [][]float64
 	for k := kMin; k <= kMax && k <= len(us); k++ {
 		rng := rand.New(rand.NewPCG(o.Seed, treeKStream+ord<<8+uint64(k)))
-		l, c, err := kmeans(ctx, us, k, rng, o.MaxIterations)
+		l, c, err := treeKmeans(ctx, us, k, rng, o.MaxIterations)
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
@@ -503,7 +503,7 @@ func treeStability(ctx context.Context, us [][]float64, ref []int, k int, ord ui
 		for i, q := range pick {
 			sub[i] = us[q]
 		}
-		labels, _, err := kmeans(ctx, sub, k, rng, o.MaxIterations)
+		labels, _, err := treeKmeans(ctx, sub, k, rng, o.MaxIterations)
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
@@ -601,4 +601,75 @@ func splitTolerantJaccard(cont [][]int, refSize, subSize []int) []float64 {
 		}
 	}
 	return out
+}
+
+// treeKmeans is spherical k-means seeded by greedy k-means++: each centre after
+// the first is the best of 2+ln(k) candidates drawn by D² weight, the one that
+// lowers the seeding potential most. It fails with ErrDegenerate when the
+// points hold fewer than k distinct directions.
+//
+// Plain k-means++ (kmeans) draws one candidate per centre. Over a dozen
+// well-separated groups it put two seeds in one group often enough that a run
+// at the right k ended in a local optimum with two groups merged: the
+// silhouette then chose a wrong k, and a re-clustering that merged two groups
+// cost both their clusters (planted groups, 2026-12-17).
+func treeKmeans(ctx context.Context, us [][]float64, k int, rng *rand.Rand, maxIter int) ([]int, [][]float64, error) {
+	n := len(us)
+	if n < k {
+		return nil, nil, ErrTooFewMembers
+	}
+	trials := 2 + int(math.Log(float64(k)))
+	centers := make([][]float64, 0, k)
+	first := us[rng.IntN(n)]
+	centers = append(centers, append([]float64(nil), first...))
+	// best[i] is member i's highest cosine with a chosen centre; w[i] its D².
+	best, w := make([]float64, n), make([]float64, n)
+	var total float64
+	for i, u := range us {
+		best[i] = dot(u, first)
+		d := math.Max(0, 1-best[i])
+		w[i] = d * d
+		total += w[i]
+	}
+	cand := make([]float64, n)
+	for len(centers) < k {
+		if total <= 1e-18 {
+			return nil, nil, ErrDegenerate
+		}
+		pick, pickPot := -1, math.Inf(1)
+		var pickSims []float64
+		for t := 0; t < trials; t++ {
+			r := rng.Float64() * total
+			c := -1
+			for i, x := range w {
+				if x == 0 {
+					continue
+				}
+				c = i
+				r -= x
+				if r < 0 {
+					break
+				}
+			}
+			var pot float64
+			for i, u := range us {
+				cand[i] = dot(u, us[c])
+				d := math.Max(0, 1-math.Max(best[i], cand[i]))
+				pot += d * d
+			}
+			if pot < pickPot {
+				pick, pickPot = c, pot
+				pickSims = append(pickSims[:0], cand...)
+			}
+		}
+		centers = append(centers, append([]float64(nil), us[pick]...))
+		total = 0
+		for i := range us {
+			best[i] = math.Max(best[i], pickSims[i])
+			d := math.Max(0, 1-best[i])
+			w[i] = d * d
+			total += w[i]
+		}
+	}
+	return lloyd(ctx, us, centers, maxIter)
 }
