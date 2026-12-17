@@ -2649,6 +2649,9 @@ export interface ErasureResult {
   /** Why `erased` was not announced for the unbound subjects; absent when it
    *  was, or when there were none. */
   not_announced?: string;
+  /** How many of the subject's live runs the erasure ended (a dry run: would
+   *  end). Absent when the runs were not examined. */
+  runs_cancelled?: number;
   errors?: string[];
   notes: string[];
 }
@@ -3837,6 +3840,9 @@ export interface UserRecord {
   created_by: string;
   /** Set when a subject erasure made the user a tombstone (RFC3339). */
   erased_at?: string;
+  /** How many of the user's live runs a disable ended (`owner removed: user
+   *  disabled`). Only on the answer to an update that disables the user. */
+  runs_cancelled?: number;
 }
 
 export interface CreateUserBody {
