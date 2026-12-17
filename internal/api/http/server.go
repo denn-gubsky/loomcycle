@@ -1680,6 +1680,12 @@ func (s *Server) admitTeamRun(ctx context.Context) (context.Context, error) {
 	if dec := s.limits.Check(id.TenantID, id.UserID); !dec.Allowed {
 		return nil, fmt.Errorf("%w: %s", runner.ErrTokenLimitExceeded, dec.Refusal.Message)
 	}
+	// A walk acts as its user, and its members start through the sub-run
+	// path, which never meets a run's start: a deleted, disabled or erased
+	// user starts no walk.
+	if err := s.refuseRemovedOwner(ctx, id.TenantID, id.UserID); err != nil {
+		return nil, err
+	}
 	// The more restrictive of the caller's principal and the run it walks from
 	// (op=run is also an agent tool): a run's bits outlive a looser principal on
 	// its ctx — a draft started by another user keeps its creator's — so the
@@ -7383,6 +7389,12 @@ func (s *Server) prepareSubRunValues(ctx context.Context, name string, src nameS
 	if err := s.strictBudgetCheck(parentIdentity.TenantID, parentIdentity.UserID); err != nil {
 		return nil, fmt.Errorf("sub-agent %q: %w", name, err)
 	}
+	// A child acts as the tree's user: a deleted, disabled or erased user
+	// gets none, whatever still holds the tree (a walk on another replica,
+	// a resident child's own context).
+	if err := s.refuseRemovedOwner(ctx, parentIdentity.TenantID, parentIdentity.UserID); err != nil {
+		return nil, fmt.Errorf("sub-agent %q: %w", name, err)
+	}
 
 	// A sub-agent takes no provider slot here. Every model call it makes takes
 	// one in its provider's call lane, like its parent's: a fan-out parent and
@@ -7518,6 +7530,12 @@ func (s *Server) prepareSubRunValues(ctx context.Context, name string, src nameS
 			s.cancelReg.Deregister(subAgentID)
 		}
 	}()
+	// Checked again now it is registered (cancelIfOwnerRemoved): a removal
+	// of the user between the check above and here either lists this child
+	// or is seen now, and the child ends at once, cancelled.
+	if registered {
+		s.cancelIfOwnerRemoved(context.WithoutCancel(ctx), parentIdentity.TenantID, parentIdentity.UserID, subAgentID, subRunID, time.Now())
+	}
 	subRunCtx, subRunSpan := s.startSubRunSpan(subRunCtx, def, name, subRunID, subAgentID, subSessionID, parentIdentity, subIdentity.Retention == retentionmode.None)
 	defer func() {
 		if !prepOK {

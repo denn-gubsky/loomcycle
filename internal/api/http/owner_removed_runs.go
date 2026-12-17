@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -42,10 +43,10 @@ const (
 	reasonOwnerDeleted  = "owner removed: user deleted"
 	reasonOwnerDisabled = "owner removed: user disabled"
 	reasonOwnerErased   = "owner removed: user erased"
-	// reasonOwnerUnread ends a run whose owner's account could not be read
-	// at its start or resume: an owner that cannot be confirmed is not run
-	// for (fail closed).
-	reasonOwnerUnread = "owner removed: the owner's account could not be read"
+	// reasonOwnerUnchecked ends a run whose owner's account could not be
+	// read at its start: an owner that cannot be confirmed is not run for
+	// (fail closed). Not "owner removed": nothing says the owner was.
+	reasonOwnerUnchecked = "the owner's account could not be checked"
 )
 
 // auditUserRunsCancelled is the audit action of a removal that ended runs.
@@ -54,18 +55,47 @@ const auditUserRunsCancelled = "user_runs_cancelled"
 // ownerRemovedRunsPage bounds one read of a removed user's live runs.
 const ownerRemovedRunsPage = 1000
 
+// ownerReadTimeout bounds one read of a run's owner, and ownerReadTries is
+// how many reads a check makes before it reports a fault.
+const (
+	ownerReadTimeout = 2 * time.Second
+	ownerReadTries   = 2
+)
+
+// errRunsNotEnded is a removal that ended some of the user's runs but not
+// every one (a replica that did not answer, a row it could not end).
+var errRunsNotEnded = errors.New("some of the user's live runs could not be ended now")
+
 // ownerRemovedReason reports why (tenant, subject) can no longer own a run
 // that started at since, or "" when it can: its row in the tenant is an
 // erasure's tombstone or disabled, or it has a deletion mark and no row, or
 // a mark at or after since (the run outlived its user; a user made again
 // under the subject later does not revive it). A pending user keeps its
 // runs. No subject (the admin and legacy identities), no store, or no row
-// and no mark (a deployment that keeps no user rows) is never removed. A
-// read fault is returned.
+// and no mark (a deployment that keeps no user rows) is never removed. Each
+// read is bounded and a faulted check is tried once more; a fault that
+// stays is returned, never read as either answer.
 func (s *Server) ownerRemovedReason(ctx context.Context, tenant, subject string, since time.Time) (string, error) {
 	if s.store == nil || subject == "" {
 		return "", nil
 	}
+	var err error
+	for try := 0; try < ownerReadTries; try++ {
+		readCtx, stop := context.WithTimeout(ctx, ownerReadTimeout)
+		var reason string
+		reason, err = s.ownerRemovedReasonOnce(readCtx, tenant, subject, since)
+		stop()
+		if err == nil {
+			return reason, nil
+		}
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	return "", err
+}
+
+func (s *Server) ownerRemovedReasonOnce(ctx context.Context, tenant, subject string, since time.Time) (string, error) {
 	row, err := s.store.UserGet(ctx, tenant, subject)
 	noRow := isNotFound(err)
 	if err != nil && !noRow {
@@ -91,6 +121,27 @@ func (s *Server) ownerRemovedReason(ctx context.Context, tenant, subject string,
 	return "", nil
 }
 
+// ownerRemovedRefusal is a start refused because its owner is removed, or
+// could not be checked.
+type ownerRemovedRefusal struct{ reason string }
+
+func (e *ownerRemovedRefusal) Error() string { return "run refused: " + e.reason }
+
+// refuseRemovedOwner is the owner check of a start that has written nothing
+// yet (a team walk, a sub-run): an error when the owner is removed or could
+// not be checked, nil otherwise.
+func (s *Server) refuseRemovedOwner(ctx context.Context, tenant, subject string) error {
+	reason, err := s.ownerRemovedReason(ctx, tenant, subject, time.Now())
+	if err != nil {
+		slog.WarnContext(ctx, "run: cannot read the run's owner; the start is refused", "tenant", tenant, "err", err)
+		reason = reasonOwnerUnchecked
+	}
+	if reason == "" {
+		return nil
+	}
+	return &ownerRemovedRefusal{reason: reason}
+}
+
 // cancelIfOwnerRemoved ends run runID (registered under agentID) when its
 // owner is removed. It is called once the run is in the cancel registry, so
 // a removal that commits after this read lists the run and ends it, and one
@@ -100,7 +151,7 @@ func (s *Server) cancelIfOwnerRemoved(ctx context.Context, tenant, subject, agen
 	reason, err := s.ownerRemovedReason(ctx, tenant, subject, since)
 	if err != nil {
 		slog.WarnContext(ctx, "run: cannot read the run's owner; the run is cancelled", "run_id", runID, "tenant", tenant, "err", err)
-		reason = reasonOwnerUnread
+		reason = reasonOwnerUnchecked
 	}
 	if reason == "" {
 		return false
@@ -136,6 +187,7 @@ func (s *Server) cancelRemovedOwnerRuns(ctx context.Context, tenant, subject, re
 	slices.SortStableFunc(runs, func(a, b store.Run) int { return a.StartedAt.Compare(b.StartedAt) })
 	cascaded := map[string]bool{}
 	var ended []string
+	notEnded := 0
 	for _, run := range runs {
 		if cascaded[run.AgentID] {
 			ended = append(ended, run.ID)
@@ -148,12 +200,16 @@ func (s *Server) cancelRemovedOwnerRuns(ctx context.Context, tenant, subject, re
 		if ok {
 			ended = append(ended, run.ID)
 		} else {
+			notEnded++
 			slog.WarnContext(ctx, "users: a removed user's run could not be ended now", "run_id", run.ID, "tenant", tenant)
 		}
 	}
 	if len(ended) > 0 {
 		slog.InfoContext(ctx, "users: ended a removed user's runs", "tenant", tenant, "runs", len(ended), "reason", reason)
 		s.recordOwnerRemovedRuns(ctx, tenant, subject, reason, ended)
+	}
+	if notEnded > 0 {
+		return len(ended), fmt.Errorf("%w (%d of %d)", errRunsNotEnded, notEnded, len(runs))
 	}
 	return len(ended), nil
 }
@@ -206,18 +262,31 @@ func (s *Server) endRemovedOwnerRun(ctx context.Context, run store.Run, reason s
 		return true, res.Cascaded
 	}
 	// Live on another replica: the cluster cancel names the agent id, so it
-	// is sent only while that id still names this run.
-	if cur, err := s.store.GetRunByAgentID(ctx, run.AgentID); err == nil && cur.ID == run.ID {
-		if res, ok := s.cancelReg.Cancel(run.AgentID, reason); ok && res.Cancelled {
-			return true, res.Cascaded
+	// is sent only to a run another replica owns, while this process holds
+	// no run under that id (the registry's own lookup would otherwise hit
+	// it first) and the id still names this run. Single-replica, or a row
+	// of this replica the registry does not hold, has no loop to reach.
+	if s.ownedByAnotherReplica(run) {
+		if _, heldHere := s.cancelReg.Get(run.AgentID); !heldHere {
+			if cur, err := s.store.GetRunByAgentID(ctx, run.AgentID); err == nil && cur.ID == run.ID {
+				if res, ok := s.cancelReg.Cancel(run.AgentID, reason); ok && res.Cancelled {
+					return true, res.Cascaded
+				}
+			} else if err != nil && !isNotFound(err) {
+				slog.WarnContext(ctx, "users: read a removed user's run failed", "run_id", run.ID, "err", err)
+			}
 		}
-	} else if err != nil && !isNotFound(err) {
-		slog.WarnContext(ctx, "users: read a removed user's run failed", "run_id", run.ID, "err", err)
 	}
 	// No live loop holds it: a paused or restored run, or one whose replica
 	// is gone. Its row is ended, and the runs below it with it, so no resume
 	// starts it again.
 	return s.FinishRunOwnerGone(ctx, run, reason)
+}
+
+// ownedByAnotherReplica reports whether run's row names a replica other
+// than this one, in a cluster.
+func (s *Server) ownedByAnotherReplica(run store.Run) bool {
+	return s.replicaStore != nil && run.ReplicaID != "" && run.ReplicaID != s.replicaID
 }
 
 // recordOwnerRemovedRuns writes the audit record of the runs a removal

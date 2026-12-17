@@ -421,6 +421,7 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		// no state in which the user is disabled here while its identity
 		// provider could still re-enable it.
 		_, disableErr := s.store.OperatorDisableUser(ctx, tenant, subject)
+		pendingRuns := 0 // the runs a pending user's removal ended
 		if isNotFound(disableErr) {
 			writeJSONError(w, http.StatusNotFound, "user_not_found", "no such user in this tenant")
 			return
@@ -441,7 +442,7 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 				writeACLReply(w, *refusal)
 				return
 			}
-			disableErr = s.startRemoval(ctx, tenant, subject, "", store.RemovalReasonOperator, by)
+			pendingRuns, disableErr = s.startRemovalCounting(ctx, s.removalPolicy(), tenant, subject, "", store.RemovalReasonOperator, by)
 		}
 		// Revocation always runs, the disable's failure included: the
 		// operator asked for the user's access to end, and an error is
@@ -476,6 +477,7 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusInternalServerError, "run_cancel_failed", cancelErr.Error())
 			return
 		}
+		n += pendingRuns
 		runsCancelled = &n
 		req.Status = nil
 	}
@@ -649,10 +651,11 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 	s.recordDone(r.Context(), ev)
 	s.aclChanged(r.Context(), tenant, "user_unbound", subject)
 	if runsErr != nil {
-		// The user is deleted; its runs did not all end. A retried DELETE
-		// finds no row and ends them then (endDeletedOwnerRuns).
+		// The user is deleted; its runs could not be listed, or some did not
+		// end. A retried DELETE finds no row and ends them then
+		// (endDeletedOwnerRuns), and answers 404.
 		writeJSONError(w, http.StatusInternalServerError, "run_cancel_failed",
-			"the user is deleted, but its live runs could not all be ended; retry the delete: "+runsErr.Error())
+			"the user is deleted, but not every one of its live runs could be ended; retry the delete (it answers 404 once they are): "+runsErr.Error())
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

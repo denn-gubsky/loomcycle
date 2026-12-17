@@ -133,7 +133,8 @@ type Service struct {
 	// CancelRuns ends every live run of the subject in the tenant (running,
 	// queued, parked for input or paused), cancelled with reason owner
 	// removed, called once the account's tombstone and deletion mark are
-	// written, and returns how many it ended; with dryRun it only counts
+	// written, and returns how many it ended, with an error when it could not
+	// end them all (the count is still reported); with dryRun it only counts
 	// them. The transport owns it: the cancel registry and the cluster's
 	// cancel coordinator are its. nil: not examined (Result.RunsCancelled
 	// absent).
@@ -1372,11 +1373,11 @@ func (s *Service) endAccount(ctx context.Context, tenant, subject string, dryRun
 	// the tombstone at its own owner check). Only after a tombstone that
 	// was written; a dry run counts them.
 	if s.CancelRuns != nil && (dryRun || err == nil) {
-		if n, cerr := s.CancelRuns(ctx, tenant, subject, dryRun); cerr != nil {
+		n, cerr := s.CancelRuns(ctx, tenant, subject, dryRun)
+		if cerr != nil {
 			fail("runs", cerr)
-		} else {
-			res.RunsCancelled = &n
 		}
+		res.RunsCancelled = &n
 	}
 	if err != nil {
 		fail("sign_in", err)

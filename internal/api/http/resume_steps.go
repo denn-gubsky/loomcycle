@@ -662,8 +662,21 @@ func (r *resumeAttempt) registerCancel() error {
 		return fmt.Errorf("cancel registry: %w", regErr)
 	}
 	// Checked again now it is registered: a removal of its user that came
-	// after the check above either lists it now or is seen here.
-	s.cancelIfOwnerRemoved(r.ctx, run.TenantID, run.UserID, run.AgentID, run.ID, run.StartedAt)
+	// after the check in endIfOrphaned either lists it now or is seen here.
+	// As there, a fault reading the owner leaves the run paused for the next
+	// pass, and a removed owner's run is ended, not resumed.
+	reason, err := s.ownerRemovedReason(r.ctx, run.TenantID, run.UserID, run.StartedAt)
+	if err != nil || reason != "" {
+		s.cancelReg.Deregister(run.AgentID)
+		runSpan.End()
+		cancelFn(nil)
+		if err != nil {
+			return fmt.Errorf("not resumed: read the run's owner: %w", err)
+		}
+		r.settled = true
+		s.cancelOrphanedRun(run, reason)
+		return fmt.Errorf("not resumed: %s", reason)
+	}
 	return nil
 }
 

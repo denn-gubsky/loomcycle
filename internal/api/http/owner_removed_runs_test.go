@@ -3,6 +3,7 @@ package http
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,9 +11,15 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/cancel"
+	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/erasure"
+	"github.com/denn-gubsky/loomcycle/internal/loop"
+	"github.com/denn-gubsky/loomcycle/internal/providers"
+	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
 // liveRun is a run row of (tenant, user) held by a "loop" in this process:
@@ -255,5 +262,92 @@ func TestCancelIfOwnerRemoved_CancelsARunOfADisabledUser(t *testing.T) {
 	}
 	if _, ok := stranger.cancelledWith(); ok {
 		t.Fatal("a run of a user with no row and no deletion mark was cancelled")
+	}
+}
+
+// A run started for a removed user — disabled, or deleted with no row left —
+// ends cancelled with the owner-removed reason at its own owner check, before
+// any model call. Removing the check after the run's cancel registration
+// (runAdmission.wireRun) fails this.
+func TestRunOnce_ARemovedUsersRunEndsCancelledWithNoModelCall(t *testing.T) {
+	for _, c := range []struct {
+		name, reason string
+		remove       func(t *testing.T, st store.Store)
+	}{
+		{"disabled", reasonOwnerDisabled, func(t *testing.T, st store.Store) {
+			seedUser(t, st, "acme", "alice", "tenant", "disabled")
+		}},
+		{"deleted, no row", reasonOwnerDeleted, func(t *testing.T, st store.Store) {
+			seedUser(t, st, "acme", "alice", "tenant", "active")
+			if _, err := st.UserDelete(context.Background(), "acme", "alice"); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			prov := &scriptedProvider{defaultS: []providers.Event{{Type: providers.EventText, Text: "answer"}, spend("end_turn", 2)}}
+			srv, _ := makeServer(t, prov, noTraceConfig())
+			c.remove(t, srv.store)
+			segs := []loop.PromptSegment{{Role: "user", Content: []loop.PromptContentBlock{{Type: "trusted-text", Text: "hi"}}}}
+			_ = srv.RunOnce(authz.WithMode(context.Background(), authz.ModeCompat),
+				runner.RunInput{Agent: "child", AgentID: "a_removed", UserID: "alice", TenantID: "acme", Segments: segs}, runner.RunCallbacks{})
+			run := runOfAgent(t, srv, "a_removed")
+			if run.Status != store.RunCancelled || run.StopReason != c.reason {
+				t.Fatalf("run = %s / %q; want cancelled / %q", run.Status, run.StopReason, c.reason)
+			}
+			if n := prov.calls.Load(); n != 0 {
+				t.Fatalf("the provider was called %d times for a removed user's run", n)
+			}
+		})
+	}
+}
+
+// A walk for a removed user starts nothing: the walk admission every start
+// passes (admitTeamRun) refuses it.
+func TestAdmitTeamRun_RefusesARemovedUser(t *testing.T) {
+	s, st := tokenAuthServer(t, "legacy")
+	s.cfgHolder = config.NewHolder(&config.Config{})
+	seedUser(t, st, "acme", "alice", "tenant", "disabled")
+	seedUser(t, st, "acme", "bob", "tenant", "active")
+	ctx := authz.WithMode(context.Background(), authz.ModeCompat)
+	if _, err := s.admitTeamRun(tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a_x", TenantID: "acme", UserID: "alice"})); err == nil || !strings.Contains(err.Error(), reasonOwnerDisabled) {
+		t.Fatalf("a walk for disabled alice: err = %v; want refused %q", err, reasonOwnerDisabled)
+	}
+	if _, err := s.admitTeamRun(tools.WithRunIdentity(ctx, tools.RunIdentityValue{AgentID: "a_y", TenantID: "acme", UserID: "bob"})); err != nil {
+		t.Fatalf("a walk for active bob: %v", err)
+	}
+}
+
+// A schedule's or webhook's team delivery for a disabled user starts no walk.
+func TestStartTeamWalk_RefusesADisabledUser(t *testing.T) {
+	h := newTriggerWalkHarness(t)
+	seedTenantTeam(t, h.st, "acme", "pr-review", varsTeam)
+	seedUser(t, h.st, "acme", "u-1", "tenant", "disabled")
+	_, err := h.srv.StartTeamWalk(authz.WithMode(context.Background(), authz.ModeCompat), runner.TeamWalkInput{Team: "pr-review", TenantID: "acme", UserID: "u-1"})
+	if !errors.Is(err, runner.ErrTeamNotStartable) || !strings.Contains(err.Error(), reasonOwnerDisabled) {
+		t.Fatalf("err = %v; want ErrTeamNotStartable, %q", err, reasonOwnerDisabled)
+	}
+	if h.walkStarted("pr-review") {
+		t.Error("a disabled user's delivery opened a walk run")
+	}
+}
+
+// A sub-run spawn for a removed owner is refused before anything is written:
+// a walk live elsewhere, or a resident child's own context, gets no new child
+// for a user who is gone.
+func TestPrepareSubRun_RefusesARemovedOwner(t *testing.T) {
+	prov := &scriptedProvider{defaultS: []providers.Event{{Type: providers.EventText, Text: "answer"}, spend("end_turn", 2)}}
+	srv, _ := makeServer(t, prov, noTraceConfig())
+	seedUser(t, srv.store, "acme", "alice", "tenant", "active")
+	if _, err := srv.store.UserDelete(context.Background(), "acme", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	inside := tools.WithRunIdentity(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunIdentityValue{AgentID: "a_parent", TenantID: "acme", UserID: "alice"})
+	_, err := srv.prepareSubRun(inside, "child", "", "hi", "", true, func(providers.Event) {})
+	if err == nil || !strings.Contains(err.Error(), reasonOwnerDeleted) {
+		t.Fatalf("err = %v; want refused %q", err, reasonOwnerDeleted)
+	}
+	if runs, _, _ := srv.store.ListRunsByUser(context.Background(), "acme", "alice", nil, 10, ""); len(runs) != 0 {
+		t.Fatalf("a refused spawn wrote %d run rows", len(runs))
 	}
 }
