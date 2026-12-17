@@ -44,7 +44,38 @@ func callbackServer(t *testing.T, cb oauthCredentialCallbacker) *Server {
 func postCallback(form url.Values) *http.Request {
 	r := newLocalRequest("POST", credential.OAuthCallbackPath, strings.NewReader(form.Encode()))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.Header.Set("Sec-Fetch-Site", "same-origin")
 	return r
+}
+
+// A cross-site form POST carrying the starter's session (a browser that
+// sends a Strict cookie on one, or a lax-cookie deployment) is refused
+// before the manager: nothing stored, the state not spent.
+func TestOAuthCredentialCallback_CrossOriginPostIsRefusedBeforeTheManager(t *testing.T) {
+	f := newAppFixture(t, "tenant")
+	cb := &fakeCallbacker{res: credential.OAuthCallbackResult{Scope: "tenant"}}
+	f.s.SetOAuthCredentialCallback(cb)
+	for name, hdr := range map[string][2]string{
+		"cross-site fetch": {"Sec-Fetch-Site", "cross-site"},
+		"same-site fetch":  {"Sec-Fetch-Site", "same-site"},
+		"other origin":     {"Origin", "https://evil.example"},
+		"no origin at all": {"", ""},
+		"opaque origin":    {"Origin", "null"},
+	} {
+		r := newLocalRequest("POST", credential.OAuthCallbackPath, strings.NewReader(url.Values{"state": {"st-1"}, "code": {"c"}}.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if hdr[0] != "" {
+			r.Header.Set(hdr[0], hdr[1])
+		}
+		r.Header.Set("User-Agent", testUA)
+		r.AddCookie(f.cookie)
+		rec := httptest.NewRecorder()
+		f.s.Mux().ServeHTTP(rec, r)
+		if rec.Code != 403 || cb.calls != 0 {
+			t.Errorf("%s: status %d, manager called %d times; want 403 and none", name, rec.Code, cb.calls)
+		}
+		assertCallbackHeaders(t, rec)
+	}
 }
 
 // The authorization server's redirect is a cross-site navigation, which

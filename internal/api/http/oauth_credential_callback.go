@@ -87,6 +87,16 @@ func (s *Server) handleOAuthCredentialCallbackPost(w http.ResponseWriter, r *htt
 		oauthErrorPage(w, r, http.StatusNotFound, "oauthcred.failed.title", "oauthcred.off.body")
 		return
 	}
+	// Only the confirmation page's own submission: a cross-site form POST
+	// must not ride the browser's session, whatever its cookie's SameSite.
+	// Refused before the manager, so the state is not spent and the
+	// starter can still confirm. (A per-page token bound to the session
+	// cannot be minted here: the GET that renders the form arrives by a
+	// cross-site redirect, which carries no Strict session cookie.)
+	if !sameOrigin(r) {
+		oauthErrorPage(w, r, http.StatusForbidden, "oauthcred.failed.title", "oauthcred.unknown.body")
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxOAuthCallbackForm)
 	if err := r.ParseForm(); err != nil {
 		oauthErrorPage(w, r, http.StatusBadRequest, "oauthcred.failed.title", "oauthcred.unknown.body")
