@@ -4485,6 +4485,10 @@ class LoomcycleClient:
         # the agent's. queue_aware on a pinned agent or run is refused.
         routing: Optional[Mapping[str, Any]] = None,
         compaction: Optional[Mapping[str, Any]] = None,
+        # The run's own prompt-cache choice ({"conversation": "auto"|"off",
+        # "ttl": "5m"|"1h"}), merged per field over the agent's; None = the
+        # agent's. Sub-agents the run starts inherit it.
+        prompt_cache: Optional[Mapping[str, Any]] = None,
         max_context_tokens: int = 0,
         interactive: bool = False,
         # RFC IA: with interactive, a parked run takes a turn when a
@@ -4579,6 +4583,7 @@ class LoomcycleClient:
             output_format=output_format,
             routing=routing,
             compaction=compaction,
+            prompt_cache=prompt_cache,
             max_context_tokens=max_context_tokens,
             interactive=interactive,
             wake_on_child_end=wake_on_child_end,
@@ -4627,6 +4632,10 @@ class LoomcycleClient:
         # The continuation's own routing block — see run_streaming.
         routing: Optional[Mapping[str, Any]] = None,
         compaction: Optional[Mapping[str, Any]] = None,
+        # The run's own prompt-cache choice ({"conversation": "auto"|"off",
+        # "ttl": "5m"|"1h"}), merged per field over the agent's; None = the
+        # agent's. Sub-agents the run starts inherit it.
+        prompt_cache: Optional[Mapping[str, Any]] = None,
         max_context_tokens: int = 0,
         interactive: bool = False,
         # RFC IA: with interactive, a parked run takes a turn when a
@@ -4716,6 +4725,8 @@ class LoomcycleClient:
             req.routing.CopyFrom(_build_routing(routing))
         if compaction is not None:
             req.compaction.CopyFrom(_build_compaction(compaction))
+        if prompt_cache is not None:
+            req.prompt_cache.CopyFrom(_build_prompt_cache(prompt_cache))
         if context is not None:
             req.context.CopyFrom(_build_context(context))
         if parent_context is not None:
@@ -5318,6 +5329,12 @@ def _build_compaction(d: Mapping[str, Any]) -> "pb.Compaction":
     return c
 
 
+def _build_prompt_cache(d: Mapping[str, Any]) -> "pb.PromptCache":
+    """Map a prompt_cache dict → pb.PromptCache. An absent key stays empty,
+    which the server reads as unset (inherit the agent's)."""
+    return pb.PromptCache(conversation=d.get("conversation") or "", ttl=d.get("ttl") or "")
+
+
 def _build_run_request(
     *,
     agent: str = "",
@@ -5346,6 +5363,7 @@ def _build_run_request(
     # int}); None leaves the agent's, {} turns queue-aware routing off.
     routing: Optional[Mapping[str, Any]] = None,
     compaction: Optional[Mapping[str, Any]] = None,
+    prompt_cache: Optional[Mapping[str, Any]] = None,
     max_context_tokens: int = 0,
     interactive: bool = False,
     wake_on_child_end: bool = False,
@@ -5448,6 +5466,8 @@ def _build_run_request(
         req.routing.CopyFrom(_build_routing(routing))
     if compaction is not None:
         req.compaction.CopyFrom(_build_compaction(compaction))
+    if prompt_cache is not None:
+        req.prompt_cache.CopyFrom(_build_prompt_cache(prompt_cache))
     return req
 
 
@@ -5478,6 +5498,7 @@ def _run_request_from_dict(spawn: Mapping[str, Any]) -> "pb.RunRequest":
         output_format=spawn.get("output_format"),
         routing=spawn.get("routing"),
         compaction=spawn.get("compaction"),
+        prompt_cache=spawn.get("prompt_cache"),
         max_context_tokens=spawn.get("max_context_tokens", 0),
         model=spawn.get("model", ""),
         provider=spawn.get("provider", ""),

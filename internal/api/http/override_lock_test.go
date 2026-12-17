@@ -29,6 +29,7 @@ var overrideSamples = map[string]string{
 	"interruption": `{"enabled":false}`, "hooks": `{"run_end":["some-hook"]}`,
 	"tool_hooks":      `{"Bash":{"pre":["some-hook"]}}`,
 	"history_preload": `"off"`,
+	"prompt_cache":    `{"ttl":"1h"}`,
 }
 
 func runBodyWith(agent, field, value string) string {

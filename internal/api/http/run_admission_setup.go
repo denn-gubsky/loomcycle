@@ -201,8 +201,9 @@ func (a *runAdmission) mergeRunConfig() {
 		EphemeralReadOnly: a.agentDef.EphemeralVolumes == config.EphemeralVolumesReadOnly,
 		ToolChoice:        config.MergeToolChoice(a.agentDef.ToolChoice, a.in.ToolChoice), // per-run replaces whole
 		OutputFormat:      config.MergeOutputFormat(a.agentDef.OutputFormat, a.in.OutputFormat),
-		Compaction:        config.MergeCompaction(a.agentDef.Compaction, a.in.Compaction), // per-run wins per field
-		Context:           config.MergeContext(a.agentDef.Context, a.in.Context),          // per-run wins per field
+		Compaction:        config.MergeCompaction(a.agentDef.Compaction, a.in.Compaction),    // per-run wins per field
+		PromptCache:       config.MergePromptCache(a.agentDef.PromptCache, a.in.PromptCache), // per-run wins per field (RFC IL)
+		Context:           config.MergeContext(a.agentDef.Context, a.in.Context),             // per-run wins per field
 		MaxContextTokens:  config.MergeMaxContextTokens(a.agentDef.MaxContextTokens, a.in.MaxContextTokens),
 		RunTimeoutSeconds: pickRunTimeout(a.in.RunTimeoutSeconds, a.agentDef.RunTimeoutSeconds),
 		MaxWallSeconds:    a.in.MaxWallSeconds,
@@ -517,8 +518,9 @@ func (a *runAdmission) buildLoopCtx() {
 		// tree: a sub-agent inherits the parent's effective policy (its def
 		// fills any gaps the parent left unset), compaction overridable
 		// per-spawn by the Agent tool.
-		Compaction: a.runCfg.Compaction,
-		Context:    a.mergedContext,
+		Compaction:  a.runCfg.Compaction,
+		PromptCache: a.runCfg.PromptCache, // RFC IL: flows down like compaction
+		Context:     a.mergedContext,
 		// RFC DC P2: the run's own fan-out width. It is otherwise resolved from
 		// the calling agent's NAME at spawn time, which a per-run value cannot
 		// reach.
@@ -657,9 +659,9 @@ func (a *runAdmission) buildOptions() {
 		Sampling:            a.runCfg.Sampling,   // merged once, above
 		ToolChoice:          a.runCfg.ToolChoice, // merged once, above
 		OutputFormat:        a.runCfg.OutputFormat,
-		Compaction:          a.runCfg.Compaction,    // merged once, above
-		PromptCache:         a.agentDef.PromptCache, // RFC IL: per agent; no run sets it yet
-		Context:             a.mergedContext,        // merged once, above (RFC CR)
+		Compaction:          a.runCfg.Compaction,  // merged once, above
+		PromptCache:         a.runCfg.PromptCache, // merged once, above (RFC IL)
+		Context:             a.mergedContext,      // merged once, above (RFC CR)
 		// Recall-augmented distillation: nil unless the agent set context.recall AND
 		// an embedder is configured, so an unopted run is byte-identical (RFC CT).
 		RecallIndex: s.recallIndexForRun(a.mergedContext),

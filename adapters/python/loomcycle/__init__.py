@@ -50,7 +50,7 @@ subscribe_channel / peek_channel / ack_channel / await_channels /
 broadcast_channels), the RFC AI interactive session (run_input + stream_run +
 an ``interactive=True`` flag on run_streaming / continue_session),
 pause/resume/state, and the snapshot lifecycle. run_streaming / continue_session /
-spawn_run_batch accept per-run ``sampling`` + ``compaction`` overrides. The
+spawn_run_batch accept per-run ``sampling`` + ``compaction`` + ``prompt_cache`` overrides. The
 HTTP-only surface (memory-entry admin, interruptions, library enumeration, the
 LLM gateway, whoami/list-users) has no gRPC RPC and is not exposed here.
 

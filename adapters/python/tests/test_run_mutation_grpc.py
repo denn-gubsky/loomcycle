@@ -16,6 +16,7 @@ import pytest
 
 from loomcycle import LoomcycleClient
 from loomcycle._generated import loomcycle_pb2 as pb
+from loomcycle.client import _run_request_from_dict
 
 
 def _make_client() -> LoomcycleClient:
@@ -270,6 +271,35 @@ async def test_run_streaming_omits_sampling_when_not_supplied():
         pass
     assert not stub.last_run_req.HasField("sampling")
     assert not stub.last_run_req.HasField("compaction")
+
+
+@pytest.mark.asyncio
+async def test_run_continue_and_batch_child_thread_prompt_cache():
+    """RFC IL: a run's own prompt_cache reaches the request on each path; an
+    absent key stays empty (inherit), an absent block stays unset."""
+    stub = _CaptureRunStub()
+    stub.Continue = stub.Run  # type: ignore[attr-defined]
+    client = _make_client()
+    client._stub = stub  # type: ignore[assignment]
+
+    async for _ in client.run_streaming(
+        agent="default", segments=[], prompt_cache={"conversation": "off", "ttl": "1h"}
+    ):
+        pass
+    assert stub.last_run_req.prompt_cache.conversation == "off"
+    assert stub.last_run_req.prompt_cache.ttl == "1h"
+
+    async for _ in client.continue_session(session_id="s1", segments=[], prompt_cache={"ttl": "5m"}):
+        pass
+    assert stub.last_run_req.prompt_cache.conversation == ""
+    assert stub.last_run_req.prompt_cache.ttl == "5m"
+
+    async for _ in client.run_streaming(agent="default", segments=[]):
+        pass
+    assert not stub.last_run_req.HasField("prompt_cache")
+
+    child = _run_request_from_dict({"agent": "a", "prompt_cache": {"ttl": "1h"}})
+    assert child.prompt_cache.ttl == "1h"
 
 
 @pytest.mark.asyncio

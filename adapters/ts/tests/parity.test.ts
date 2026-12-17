@@ -261,6 +261,27 @@ describe("per-run sampling + compaction on the run body", () => {
     }
     expect(JSON.parse(fetchMock.mock.calls[0]![1]!.body as string).max_context_tokens).toBe(8192);
   });
+
+  it("a run, a continuation and a batch child carry promptCache; omitted when unset", async () => {
+    const done = () => sseResponse(['event: done\ndata: {"type":"done","stop_reason":"end_turn"}\n\n']);
+    const { client, fetchMock } = makeClient([done(), done(), done(), jsonResponse({ results: [] })]);
+    const segments = [{ role: "user" as const, content: [{ type: "trusted-text" as const, text: "hi" }] }];
+    for await (const _ of client.runStreaming({ agent: "qa", segments, promptCache: { conversation: "off", ttl: "1h" } })) {
+      void _;
+    }
+    for await (const _ of client.continueSession({ sessionId: "s1", segments, promptCache: { ttl: "5m" } })) {
+      void _;
+    }
+    for await (const _ of client.runStreaming({ agent: "qa", segments })) {
+      void _;
+    }
+    await client.spawnRunBatch({ spawns: [{ agent: "qa", segments, promptCache: { ttl: "1h" } }] });
+    const body = (i: number) => JSON.parse(fetchMock.mock.calls[i]![1]!.body as string);
+    expect(body(0).prompt_cache).toEqual({ conversation: "off", ttl: "1h" });
+    expect(body(1).prompt_cache).toEqual({ ttl: "5m" });
+    expect("prompt_cache" in body(2)).toBe(false);
+    expect(body(3).spawns[0].prompt_cache).toEqual({ ttl: "1h" });
+  });
 });
 
 describe("per-run tool_choice on the run body (RFC DI)", () => {

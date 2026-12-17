@@ -266,6 +266,7 @@ export type {
   RunOverrideOptions,
   SamplingOptions,
   CompactionOptions,
+  PromptCacheOptions,
   ContextOptions,
   ToolUse,
   Usage,

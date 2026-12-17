@@ -169,6 +169,9 @@ func (a *runAdmission) validate() error {
 	if err := a.in.OutputFormat.Validate(); err != nil {
 		return fmt.Errorf("%w: %v", runner.ErrInvalidArgument, err)
 	}
+	if err := a.in.PromptCache.Validate(); err != nil {
+		return fmt.Errorf("%w: %v", runner.ErrInvalidArgument, err)
+	}
 	if _, err := retentionmode.Parse(a.in.Retention); err != nil {
 		return fmt.Errorf("%w: %v", runner.ErrInvalidArgument, err)
 	}

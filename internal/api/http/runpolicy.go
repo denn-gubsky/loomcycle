@@ -53,6 +53,8 @@ type runPolicySource struct {
 	// layered-context settings.
 	Compaction *config.Compaction
 	Context    *config.Context
+	// PromptCache is the run's resolved prompt_cache block (RFC IL).
+	PromptCache *config.PromptCache
 	// FanoutCap is the run's own parallel_spawn width (0 = its definition's,
 	// by name, at spawn time).
 	FanoutCap int
@@ -156,8 +158,9 @@ func (s *Server) agentRunPolicy(ctx context.Context, def config.AgentDef, name s
 		// A setting with no field set is no setting: nil, as the per-value
 		// setters left it, so what a child inherits and what op=self reports
 		// do not depend on whether a caller sent an empty object.
-		Compaction: nilIfZeroCompaction(src.Compaction),
-		Context:    nilIfZeroContext(src.Context),
+		Compaction:  nilIfZeroCompaction(src.Compaction),
+		Context:     nilIfZeroContext(src.Context),
+		PromptCache: nilIfZeroPromptCache(src.PromptCache),
 	}, live
 }
 
@@ -199,6 +202,13 @@ func nilIfZeroCompaction(c *config.Compaction) *config.Compaction {
 		return nil
 	}
 	return c
+}
+
+func nilIfZeroPromptCache(p *config.PromptCache) *config.PromptCache {
+	if p.IsZero() {
+		return nil
+	}
+	return p
 }
 
 func nilIfZeroContext(c *config.Context) *config.Context {

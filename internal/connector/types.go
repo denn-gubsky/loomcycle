@@ -182,6 +182,12 @@ type SpawnRunRequest struct {
 	// verbatim to runner.RunInput.
 	MaxContextTokens int `json:"max_context_tokens,omitempty"`
 
+	// PromptCache is an optional per-RUN prompt-cache choice (RFC IL) —
+	// merged PER FIELD over the agent's own `prompt_cache:` block (this wins;
+	// an empty field inherits). Mirrors the HTTP /v1/runs `prompt_cache` field;
+	// carried verbatim to runner.RunInput, which validates it.
+	PromptCache *config.PromptCache `json:"prompt_cache,omitempty"`
+
 	// RFC DC per-run OVERRIDES — the shared shape for gRPC SpawnRun and the MCP
 	// spawn_run / spawn_runs tools, so both reach the same validation the HTTP
 	// endpoint uses and are refused for the same reasons.

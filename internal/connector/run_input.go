@@ -35,6 +35,7 @@ func SpawnRequestToRunInput(req SpawnRunRequest) runner.RunInput {
 		Compaction:           req.Compaction,       // per-run context-compaction override
 		Context:              req.Context,          // per-run layered-context override (RFC CR)
 		MaxContextTokens:     req.MaxContextTokens, // RFC CJ per-run context-window override
+		PromptCache:          req.PromptCache,      // RFC IL per-run prompt-cache choice
 		// RFC DC P6: the spawn surfaces reach the SAME validation the HTTP
 		// endpoint uses, because they hand RunOnce the same RunInput.
 		Model:                 req.Model,

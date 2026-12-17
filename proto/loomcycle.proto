@@ -1303,6 +1303,11 @@ message RunRequest {
   // Ignored on a run that is not interactive. Mirrors POST /v1/runs
   // `wake_on_child_end`.
   bool wake_on_child_end = 43;
+
+  // prompt_cache (RFC IL) is the run's own prompt-cache choice, merged per
+  // field over the agent's `prompt_cache:` block (an empty field inherits).
+  // Absent = inherit entirely. Mirrors POST /v1/runs `prompt_cache`.
+  PromptCache prompt_cache = 44;
 }
 
 message ContinueRequest {
@@ -1396,6 +1401,8 @@ message ContinueRequest {
   RunRouting routing = 35;
   // wake_on_child_end — as on RunRequest (RFC IA).
   bool wake_on_child_end = 36;
+  // prompt_cache — as on RunRequest (RFC IL).
+  PromptCache prompt_cache = 37;
 }
 
 // RunRouting mirrors config.AgentRouting — a run's own `routing:` block.
@@ -1486,6 +1493,15 @@ message Compaction {
   optional bool keep_first = 4;
   optional int32 autocompact_at_pct = 5;
   optional string model = 6;
+}
+
+// PromptCache mirrors config.PromptCache (RFC IL): what the provider is asked
+// to cache. An empty string is unset (inherit the agent's), so neither field
+// needs `optional`. conversation: auto | off; ttl: 5m | 1h. Any other value is
+// refused with InvalidArgument.
+message PromptCache {
+  string conversation = 1;
+  string ttl = 2;
 }
 
 // ========================

@@ -148,6 +148,11 @@ type RunPolicy struct {
 	// layered-context settings, which flow down the spawn tree.
 	Compaction *config.Compaction
 	Context    *config.Context
+	// PromptCache is the run's resolved prompt_cache block (RFC IL), which
+	// flows down the spawn tree as Compaction does: a caller that chose a
+	// cache TTL, or no conversation cache, for a run chose it for the work
+	// the run starts too.
+	PromptCache *config.PromptCache
 
 	// The per-spawn inputs the Agent tool hands the ONE sub-run it is about to
 	// start. They are this spawn's, never the child's own: Inherit clears them.
@@ -287,6 +292,7 @@ var inheritRules = map[string]inheritRule{
 	"Overrides":          ruleInherit, // only a child of the same definition takes them
 	"Compaction":         ruleMerge,   // parent wins per field, then this spawn's override
 	"Context":            ruleMerge,   // parent wins per field
+	"PromptCache":        ruleMerge,   // parent wins per field (RFC IL)
 	"CompactionOverride": ruleClear,   // consumed by this spawn (into Compaction)
 	"SpawnIndex":         ruleClear,   // this spawn's ledger index
 	"SpawnTimeoutMs":     ruleClear,   // this spawn's ledger bound
@@ -306,9 +312,9 @@ func InheritRule(field string) string {
 // spawn path builds c and stamps the result.
 func (p RunPolicy) Inherit(c ChildGrant) RunPolicy {
 	own := c.Own
-	parentCompaction, parentContext := p.Compaction, p.Context
+	parentCompaction, parentContext, parentPromptCache := p.Compaction, p.Context, p.PromptCache
 	if c.LocksOverrides {
-		parentCompaction, parentContext = nil, nil
+		parentCompaction, parentContext, parentPromptCache = nil, nil, nil
 	}
 	hosts := p.Hosts
 	if hosts.HasList && c.HostsNarrowOnly {
@@ -353,8 +359,9 @@ func (p RunPolicy) Inherit(c ChildGrant) RunPolicy {
 		// A child's own settings fill what its parent left unset; a per-spawn
 		// override wins over both. A child that runs on its definition only
 		// is refused an override before it gets here (admitAgentOverrides).
-		Compaction: config.MergeCompaction(config.MergeCompaction(own.Compaction, parentCompaction), p.CompactionOverride),
-		Context:    config.MergeContext(own.Context, parentContext),
+		Compaction:  config.MergeCompaction(config.MergeCompaction(own.Compaction, parentCompaction), p.CompactionOverride),
+		Context:     config.MergeContext(own.Context, parentContext),
+		PromptCache: config.MergePromptCache(own.PromptCache, parentPromptCache),
 		// CompactionOverride, SpawnIndex, SpawnTimeoutMs: zero. They were the
 		// spawn's request, and a child that spawns without them must not pass
 		// them on.

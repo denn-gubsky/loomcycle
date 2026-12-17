@@ -209,6 +209,7 @@ func (s *Server) decideSubRunPolicy(ctx context.Context, name string, def config
 		DocumentSync: documentSyncPolicyForAgent(def),
 		Compaction:   def.Compaction,
 		Context:      def.Context,
+		PromptCache:  def.PromptCache,
 		FanoutCap:    def.MaxConcurrentChildren,
 		Interruption: subRunCfg.Interruption,
 		ACL:          parentPolicy.ACL,
@@ -231,6 +232,7 @@ func recordInheritedPolicy(ctx context.Context, subRunCfg *runConfigRecord, pare
 	// a resume compiles that caller's set again.
 	subRunCfg.ACLOrigin = aclOriginOf(ctx, parentPolicy.ACL)
 	subRunCfg.Compaction = childPolicy.Compaction
+	subRunCfg.PromptCache = childPolicy.PromptCache
 	subRunCfg.Context = childPolicy.Context
 	subRunCfg.EphemeralReadOnly = !childPolicy.EphemeralWritable
 	// The parent's volume confinement and key scopes are the ceilings the

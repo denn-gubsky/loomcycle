@@ -313,6 +313,13 @@ func (r *resumeAttempt) defaultRunConfig() {
 			RunTimeoutSeconds: agentDef.RunTimeoutSeconds,
 		}
 	}
+	// A record written before a run could carry prompt_cache (RFC IL) has
+	// none, and neither has a run with no record: such a run started on its
+	// definition's block, so it resumes on it. A record written since holds
+	// the merged block, which is nil only when the definition had none then.
+	if runCfg.PromptCache == nil {
+		runCfg.PromptCache = agentDef.PromptCache
+	}
 	// A sub-run's host narrowing was its PARENT's, and only its own record
 	// holds it. A sub-run with no record (written before records existed, or
 	// unreadable) was narrowed by a list nobody can now name, so it resumes on
@@ -930,9 +937,9 @@ func (r *resumeAttempt) buildRunOptions() {
 		Sampling:            runCfg.Sampling,    // restored from the run, not re-derived
 		ToolChoice:          resumedToolChoice,  // restored, minus what the run already spent
 		OutputFormat:        runCfg.OutputFormat,
-		Compaction:          runCfg.Compaction,    // restored from the run, not re-derived
-		PromptCache:         agentDef.PromptCache, // RFC IL: per agent, so read from the definition
-		Context:             runCfg.Context,       // restored from the run, not re-derived (RFC CR)
+		Compaction:          runCfg.Compaction,  // restored from the run, not re-derived
+		PromptCache:         runCfg.PromptCache, // restored from the run, not re-derived (RFC IL)
+		Context:             runCfg.Context,     // restored from the run, not re-derived (RFC CR)
 		// BankCompactedSpan is deliberately ABSENT (RFC BL P3). A resumed run
 		// replays a compaction that already happened, and its span was banked when
 		// it first ran — wiring it here would re-bank the same conversation on

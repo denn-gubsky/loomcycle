@@ -856,7 +856,9 @@ agents:
 - **`conversation: off`** asks for the system prompt alone, as before RFC IL, and drops caller flags on message blocks.
 - **`ttl: 1h`** makes every breakpoint 1h. It suits an interactive agent people answer slowly: a run parked longer than the TTL starts its next turn cold. A 1h write costs 2× input instead of 1.25×; price it with `cache_write_long`.
 - **What it costs.** Each call writes only the last turn, at 1.25× input, and reads the rest at the model's cache-read price. A run of a single call pays the write premium on its user message and reads nothing back.
-- The block is not part of the definition's `content_sha256`: two agents that differ only here hash alike. It is set in yaml or through AgentDef create/fork; no run request sets it yet.
+- The block is not part of the definition's `content_sha256`: two agents that differ only here hash alike. It is set in yaml, through AgentDef create/fork, or per run (below).
+- **Per run.** `prompt_cache` is also a per-run field: on `POST /v1/runs`, `POST /v1/runs:batch` (each child) and `POST /v1/sessions/{id}/messages`, on the gRPC `RunRequest`/`ContinueRequest`, on the MCP `spawn_run`/`spawn_runs`, and on the `@loomcycle/client` (`promptCache`) and Python (`prompt_cache`) adapters. It merges per field, run over agent over default, so `{"prompt_cache": {"ttl": "1h"}}` keeps the agent's `conversation`. Any other value is refused (400 / `INVALID_ARGUMENT`); in a batch, only the child that sent it fails, in its own slot, and the batch still answers 200. It is set when the run starts, not by a retune, and a resumed run keeps it. A token or agent locked to its definition refuses it ([token](#locking-a-tokens-per-run-settings) and [agent](#locking-an-agents-per-run-settings) locks).
+- **Sub-agents inherit it**, as they do `compaction`: a field the parent run resolved (from its request or its agent's block) wins, and the child's own block fills what the parent left unset. A child whose definition sets `allow_overrides: false` keeps its own block.
 - Not yet applied: OpenAI's `prompt_cache_key` and explicit breakpoints, Ollama's `keep_alive` (later phases of RFC IL). The stateful loop (`context.mode: stateful`) rebuilds its conversation on every call, so it caches the system prompt alone.
 
 ### Prompt caching usage and `pricing:`
@@ -1380,7 +1382,7 @@ To grant none, set the gate to `["-*"]` in a definition overlay (AgentDef create
 **Not frontmatter keys.** The loader reads only the fields of the `frontmatter` struct and silently ignores any other key. `sampling`, `compaction`, `context`, `tool_choice`, `output_format`, `prompt_cache`, `volumes`, `sql_scopes` and `history_scope` are not in that struct, so in a `.md` file they do nothing. Set them on the agent's entry in the operator yaml `agents:` map (below) or in a definition overlay.
 
 - `sampling` — `temperature` / `top_p` / `top_k` / `frequency_penalty` / `presence_penalty` / `seed` / `stop`. Each driver applies what its provider supports, drops the rest. `temperature: 0.0` is deterministic (≠ unset). Overridable per-run on `/v1/runs` (`sampling`), merged per field (per-run wins). See `Context op=help topic=sampling`. Anthropic drops temperature/top_p when `effort` engages thinking, and drops temperature/top_p/top_k outright on the models that reject non-default sampling (Opus 4.7 and later, Sonnet 5.x, Haiku 5.x, Fable, Mythos — direct or on Bedrock).
-- `prompt_cache` — `conversation` (`auto` / `off`) and `ttl` (`5m` / `1h`): what the provider is asked to cache. Unset = the conversation is cached, for 5 minutes. Merged per field. Not part of `content_sha256` (it changes cost, not output) and not per-run overridable yet. See [Prompt caching](#prompt-caching-the-conversation).
+- `prompt_cache` — `conversation` (`auto` / `off`) and `ttl` (`5m` / `1h`): what the provider is asked to cache. Unset = the conversation is cached, for 5 minutes. Merged per field. Not part of `content_sha256` (it changes cost, not output). Overridable per-run on `/v1/runs` (`prompt_cache`), and inherited by sub-agents. See [Prompt caching](#prompt-caching-the-conversation).
 - `volumes` — names of top-level `volumes:` entries the agent's file/exec tools may use. Empty = implicitly bound to `[default]`. Confines the agent to exactly the named volumes (does NOT also grant `default`). See §9d.
 
 ### Worked examples (real agents from jobs-search-agent)
@@ -2166,7 +2168,7 @@ Rules worth knowing:
 |---|---|
 | Which model answers | `model`, `provider`, `tier`, `effort`, `user_tier` |
 | How much it may spend | `max_tokens`, `max_iterations`, `unbounded_iterations`, `max_concurrent_children`, `run_timeout_seconds` |
-| How it is asked | `sampling`, `compaction`, `context`, `max_context_tokens`, `tool_choice`, `output_format`, `web_search_filter`, `retry_attempts`, `memory_inject_max_tokens`, `memory_index_max_bytes`, `inject_tool_guide` |
+| How it is asked | `sampling`, `compaction`, `context`, `max_context_tokens`, `tool_choice`, `output_format`, `web_search_filter`, `retry_attempts`, `memory_inject_max_tokens`, `memory_index_max_bytes`, `inject_tool_guide`, `prompt_cache` |
 | How the run is driven | `interactive`, `review`, `review_ttl_seconds`, `interruption`, `hooks`, `tool_hooks` |
 | What a new chat starts with | `history_preload` |
 

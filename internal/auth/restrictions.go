@@ -181,6 +181,7 @@ var LockableOverrides = []string{
 	"sampling", "compaction", "context", "max_context_tokens",
 	"tool_choice", "output_format", "web_search_filter",
 	"retry_attempts", "memory_inject_max_tokens", "memory_index_max_bytes", "inject_tool_guide",
+	"prompt_cache",
 	// behaviour: how the run is driven and what watches it
 	"interactive", "review", "review_ttl_seconds", "interruption", "hooks", "tool_hooks",
 	"wake_on_child_end",

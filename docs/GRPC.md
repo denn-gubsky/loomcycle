@@ -115,6 +115,13 @@ per-run overrides merged per-field over the agent's own (mirroring the HTTP
 `BatchSpawnRequest.spawns` reuses `RunRequest`, so a fan-out child sets these
 the same way.
 
+**Per-run `prompt_cache`.** `RunRequest.prompt_cache` and
+`ContinueRequest.prompt_cache` (a `PromptCache` message: `conversation`
+`auto` | `off`, `ttl` `5m` | `1h`) choose what the provider is asked to cache
+for this run, merged per field over the agent's block. An empty string is unset
+(inherit); any other value is `INVALID_ARGUMENT`. In a batch, only the child
+that sent it fails, in its own result.
+
 **Per-run `routing`.** `RunRequest.routing` and `ContinueRequest.routing` (a
 `RunRouting` message: `queue_aware`, `switch_after_ms`) are the run's own
 `routing:` block — how the agent's tier candidates are walked when the run
