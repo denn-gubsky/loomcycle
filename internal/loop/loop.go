@@ -464,6 +464,11 @@ type RunOptions struct {
 	// applied at use-time (see config.CompactionDefault*).
 	Compaction *config.Compaction
 
+	// PromptCache is the agent's `prompt_cache:` block (RFC IL §3.5). nil is
+	// the default: the conversation is cached, for 5m. Each request of the
+	// append loop carries it; see promptCacheFor.
+	PromptCache *config.PromptCache
+
 	// Context carries the resolved per-agent layered-context / retention settings
 	// (already merged: per-run > parent-inherited > child def; RFC CR). When
 	// Mode=="recap" and the provider reports a context window, the loop distils the
@@ -4413,7 +4418,8 @@ func (s *runState) buildRequest(reqSystem []providers.ContentBlock, reqMessages 
 		// EventRetry during a 429 sleep) directly to the same caller
 		// hook the loop uses for response events. Without this hop
 		// the retry would be invisible to SSE consumers.
-		OnEvent: s.emit,
+		OnEvent:     s.emit,
+		PromptCache: promptCacheFor(s.opts.PromptCache),
 	}
 	// Map the resolved per-agent sampling params onto the flat Request
 	// fields (each driver applies the subset its provider supports).

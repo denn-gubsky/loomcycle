@@ -930,8 +930,9 @@ func (r *resumeAttempt) buildRunOptions() {
 		Sampling:            runCfg.Sampling,    // restored from the run, not re-derived
 		ToolChoice:          resumedToolChoice,  // restored, minus what the run already spent
 		OutputFormat:        runCfg.OutputFormat,
-		Compaction:          runCfg.Compaction, // restored from the run, not re-derived
-		Context:             runCfg.Context,    // restored from the run, not re-derived (RFC CR)
+		Compaction:          runCfg.Compaction,    // restored from the run, not re-derived
+		PromptCache:         agentDef.PromptCache, // RFC IL: per agent, so read from the definition
+		Context:             runCfg.Context,       // restored from the run, not re-derived (RFC CR)
 		// BankCompactedSpan is deliberately ABSENT (RFC BL P3). A resumed run
 		// replays a compaction that already happened, and its span was banked when
 		// it first ran — wiring it here would re-bank the same conversation on

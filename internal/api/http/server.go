@@ -7640,6 +7640,7 @@ func (s *Server) prepareSubRunValues(ctx context.Context, name string, src nameS
 		ToolChoice:             def.ToolChoice,
 		OutputFormat:           def.OutputFormat,
 		Compaction:             childPolicy.Compaction,
+		PromptCache:            def.PromptCache,     // the child's own, like sampling (RFC IL)
 		Context:                childPolicy.Context, // RFC CR: inherited layered-context policy
 		ContextPlugins:         s.contextPlugins,    // RFC Z runtime-wide chain (sub-agents included; code-js exempt in the loop)
 		UserTier:               parentTier,
