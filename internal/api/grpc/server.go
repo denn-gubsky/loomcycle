@@ -1405,6 +1405,7 @@ func (s *Server) Run(req *loomcyclepb.RunRequest, stream loomcyclepb.Loomcycle_R
 		OutputFormat:     outputFormatFromProto(req.GetOutputFormat()),
 		Routing:          routingFromProto(req.GetRouting()),
 		Compaction:       compactionFromProto(req.GetCompaction()),
+		PromptCache:      promptCacheFromProto(req.GetPromptCache()),
 		Interactive:      req.GetInteractive(), // RFC AI
 		Review:           req.GetReview(),      // RFC DJ — hold for an operator's verdict
 		ReviewTTLSeconds: int(req.GetReviewTtlSeconds()),
@@ -1473,6 +1474,7 @@ func (s *Server) Continue(req *loomcyclepb.ContinueRequest, stream loomcyclepb.L
 		OutputFormat:     outputFormatFromProto(req.GetOutputFormat()),
 		Routing:          routingFromProto(req.GetRouting()),
 		Compaction:       compactionFromProto(req.GetCompaction()),
+		PromptCache:      promptCacheFromProto(req.GetPromptCache()),
 		Interactive:      req.GetInteractive(), // RFC AI
 		Review:           req.GetReview(),      // RFC DJ — hold for an operator's verdict
 		ReviewTTLSeconds: int(req.GetReviewTtlSeconds()),
@@ -1726,6 +1728,7 @@ func spawnRequestFromProto(req *loomcyclepb.RunRequest) connector.SpawnRunReques
 		OutputFormat:     outputFormatFromProto(req.GetOutputFormat()),
 		Routing:          routingFromProto(req.GetRouting()),
 		Compaction:       compactionFromProto(req.GetCompaction()),
+		PromptCache:      promptCacheFromProto(req.GetPromptCache()),
 		MaxContextTokens: int(req.GetMaxContextTokens()), // RFC CJ per-run context-window override
 		IdempotencyKey:   req.GetIdempotencyKey(),
 		MaxWallSeconds:   int(req.GetMaxWallSeconds()),
@@ -1959,6 +1962,7 @@ type runInputProtoArgs struct {
 	OutputFormat     *config.OutputFormat         // RFC DI per-run answer schema
 	Routing          *config.AgentRouting         // the run's own routing: block (queue-aware start)
 	Compaction       *config.Compaction           // v0.32.0 per-run compaction override
+	PromptCache      *config.PromptCache          // RFC IL per-run prompt-cache choice
 	Interactive      bool                         // RFC AI — park at end_turn for steering
 	WakeOnChildEnd   bool                         // RFC IA — a parked run wakes when a notify child ends
 	Review           bool                         // RFC DJ — hold for an operator's verdict when done
@@ -2024,6 +2028,7 @@ func runInputFromProto(a runInputProtoArgs) runner.RunInput {
 		OutputFormat:          a.OutputFormat,    // RFC DI per-run answer schema
 		Routing:               a.Routing,         // the run's own routing: block
 		Compaction:            a.Compaction,      // v0.32.0 per-run compaction override
+		PromptCache:           a.PromptCache,     // RFC IL per-run prompt-cache choice
 		Interactive:           a.Interactive,     // RFC AI — park at end_turn for steering
 		WakeOnChildEnd:        a.WakeOnChildEnd,  // RFC IA
 		Review:                a.Review,          // RFC DJ — hold for an operator's verdict when done
@@ -2060,6 +2065,16 @@ func toolChoiceFromProto(p *loomcyclepb.ToolChoice) *config.ToolChoice {
 		return nil
 	}
 	return &config.ToolChoice{Mode: p.GetMode(), Name: p.GetName(), Until: p.GetUntil()}
+}
+
+// promptCacheFromProto maps the wire message to config.PromptCache; nil stays
+// nil (inherit the agent's). Validation happens in RunOnce, like the HTTP path,
+// so a value outside the enum is InvalidArgument rather than ignored.
+func promptCacheFromProto(p *loomcyclepb.PromptCache) *config.PromptCache {
+	if p == nil {
+		return nil
+	}
+	return &config.PromptCache{Conversation: p.GetConversation(), TTL: p.GetTtl()}
 }
 
 // routingFromProto maps the wire message to config.AgentRouting. nil stays nil

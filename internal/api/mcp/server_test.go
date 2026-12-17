@@ -991,6 +991,32 @@ func TestServer_SpawnRun_CarriesCompaction(t *testing.T) {
 	}
 }
 
+// TestServer_SpawnRuns_CarryPromptCache: a per-run prompt_cache (RFC IL)
+// decodes into SpawnRunRequest.PromptCache on spawn_run and on each spawn_runs
+// child; the connector carries it on to runner.RunInput.
+func TestServer_SpawnRuns_CarryPromptCache(t *testing.T) {
+	mc := &mockConnector{spawnResult: connector.SpawnRunResult{AgentID: "a", RunID: "r", Status: "completed"}}
+	srv := New(Config{Connector: mc, Logger: discardLogger()})
+	seg := `"segments":[{"role":"user","content":[{"type":"trusted-text","text":"hi"}]}]`
+	in := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"spawn_run","arguments":{"agent":"qa",` + seg + `,"prompt_cache":{"conversation":"off","ttl":"1h"}}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"spawn_runs","arguments":{"spawns":[{"agent":"qa",` + seg + `,"prompt_cache":{"ttl":"5m"}}]}}}`,
+	}, "\n") + "\n"
+	driveServer(t, srv, in)
+	stored, _ := mc.spawnReq.Load().(connector.SpawnRunRequest)
+	if got := stored.PromptCache; got == nil || got.Conversation != "off" || got.TTL != "1h" {
+		t.Errorf("spawn_run: SpawnRunRequest.PromptCache = %+v, want {off 1h}", got)
+	}
+	batch, _ := mc.batchReq.Load().(connector.BatchSpawnRequest)
+	if len(batch.Spawns) != 1 {
+		t.Fatalf("connector saw %d spawns, want 1", len(batch.Spawns))
+	}
+	if got := batch.Spawns[0].PromptCache; got == nil || got.Conversation != "" || got.TTL != "5m" {
+		t.Errorf("spawn_runs child: PromptCache = %+v, want only ttl 5m", got)
+	}
+}
+
 // TestServer_CompactRun_ResolvesAgentIDThenCompacts verifies the compact_run
 // tool resolves agent_id→run_id via GetRun, calls CompactRun with that run_id,
 // and returns the compaction envelope.

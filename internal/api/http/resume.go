@@ -2359,10 +2359,11 @@ func (s *Server) resumedPolicySource(ctx context.Context, run store.Run, runCfg 
 		// context policy too: every non-resume run path stamps it, so without
 		// it a resumed run's children inherited a different retention mode
 		// from the original's children.
-		Compaction: runCfg.Compaction,
-		Context:    runCfg.Context,
-		FanoutCap:  fanoutCap,
-		Overrides:  offer,
+		Compaction:  runCfg.Compaction,
+		PromptCache: runCfg.PromptCache,
+		Context:     runCfg.Context,
+		FanoutCap:   fanoutCap,
+		Overrides:   offer,
 		// From the run's record, which a retune may have changed since it
 		// started — an autonomous run that never parked adopts a retune here.
 		Interruption: runCfg.Interruption,

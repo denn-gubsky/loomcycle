@@ -5132,6 +5132,11 @@ type runRequest struct {
 	// max_tokens (the output cap). Primarily for local (Ollama) inference.
 	MaxContextTokens int `json:"max_context_tokens,omitempty"`
 
+	// PromptCache is an optional per-RUN prompt-cache choice (RFC IL) — merged
+	// PER FIELD over the agent's own `prompt_cache:` block (this wins; an empty
+	// field inherits). nil = inherit the agent's entirely. Validated at intake.
+	PromptCache *config.PromptCache `json:"prompt_cache,omitempty"`
+
 	// Model / Provider / Tier / Effort are the per-run ROUTING override (RFC DC
 	// P1): this run's own answer to which model serves it, instead of the
 	// definition's. Flat like the sibling per-run overrides above rather than
@@ -5347,6 +5352,9 @@ func (s *Server) runsShapeError(req runRequest, own string) (string, bool) {
 	if err := req.OutputFormat.Validate(); err != nil {
 		return err.Error(), false
 	}
+	if err := req.PromptCache.Validate(); err != nil {
+		return err.Error(), false
+	}
 	if req.Agent == "" {
 		return `agent is required`, false
 	}
@@ -5489,6 +5497,10 @@ type messagesRequest struct {
 	// turn (RFC CJ). Same semantics as runRequest.MaxContextTokens.
 	MaxContextTokens int `json:"max_context_tokens,omitempty"`
 
+	// PromptCache: per-RUN prompt-cache choice for this continuation, merged
+	// per field over the agent's. Same semantics as runRequest.PromptCache.
+	PromptCache *config.PromptCache `json:"prompt_cache,omitempty"`
+
 	// Model / Provider / Tier / Effort are the per-run ROUTING override (RFC DC
 	// P1): this run's own answer to which model serves it, instead of the
 	// definition's. Flat like the sibling per-run overrides above rather than
@@ -5616,6 +5628,9 @@ func (s *Server) messagesShapeError(body messagesRequest) (string, bool) {
 		return err.Error(), false
 	}
 	if err := body.OutputFormat.Validate(); err != nil {
+		return err.Error(), false
+	}
+	if err := body.PromptCache.Validate(); err != nil {
 		return err.Error(), false
 	}
 	if err := loop.ValidateSegmentTypes(body.Segments); err != nil {
@@ -7701,9 +7716,9 @@ func (s *Server) prepareSubRunValues(ctx context.Context, name string, src nameS
 		ToolChoice:             def.ToolChoice,
 		OutputFormat:           def.OutputFormat,
 		Compaction:             childPolicy.Compaction,
-		PromptCache:            def.PromptCache,     // the child's own, like sampling (RFC IL)
-		Context:                childPolicy.Context, // RFC CR: inherited layered-context policy
-		ContextPlugins:         s.contextPlugins,    // RFC Z runtime-wide chain (sub-agents included; code-js exempt in the loop)
+		PromptCache:            childPolicy.PromptCache, // RFC IL: inherited like compaction
+		Context:                childPolicy.Context,     // RFC CR: inherited layered-context policy
+		ContextPlugins:         s.contextPlugins,        // RFC Z runtime-wide chain (sub-agents included; code-js exempt in the loop)
 		UserTier:               parentTier,
 		FallbackPolicy:         fbPolicy,
 		ReResolve:              fbReResolve,

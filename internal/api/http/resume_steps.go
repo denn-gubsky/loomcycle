@@ -320,6 +320,13 @@ func (r *resumeAttempt) defaultRunConfig() {
 	// intersect mode and leaves only the operator's static list in
 	// caller-authoritative mode. Its definition's reach is not a safe guess —
 	// the parent's may have been far narrower.
+	// A record written before a run could carry prompt_cache (RFC IL) has
+	// none, and neither has a run with no record: such a run started on its
+	// definition's block, so it resumes on it. A record written since holds
+	// the merged block, which is nil only when the definition had none then.
+	if runCfg.PromptCache == nil {
+		runCfg.PromptCache = agentDef.PromptCache
+	}
 	if !haveRunCfg && isSubRun(run) {
 		slog.Warn("resume: sub-run has no configuration record; its parent's host narrowing is unknown, so it resumes allowed no caller hosts", "run_id", run.ID)
 		runCfg.Hosts = &runHostRecord{HasList: true}
@@ -930,9 +937,9 @@ func (r *resumeAttempt) buildRunOptions() {
 		Sampling:            runCfg.Sampling,    // restored from the run, not re-derived
 		ToolChoice:          resumedToolChoice,  // restored, minus what the run already spent
 		OutputFormat:        runCfg.OutputFormat,
-		Compaction:          runCfg.Compaction,    // restored from the run, not re-derived
-		PromptCache:         agentDef.PromptCache, // RFC IL: per agent, so read from the definition
-		Context:             runCfg.Context,       // restored from the run, not re-derived (RFC CR)
+		Compaction:          runCfg.Compaction,  // restored from the run, not re-derived
+		PromptCache:         runCfg.PromptCache, // restored from the run, not re-derived (RFC IL)
+		Context:             runCfg.Context,     // restored from the run, not re-derived (RFC CR)
 		// BankCompactedSpan is deliberately ABSENT (RFC BL P3). A resumed run
 		// replays a compaction that already happened, and its span was banked when
 		// it first ran — wiring it here would re-bank the same conversation on

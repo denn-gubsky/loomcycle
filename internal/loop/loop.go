@@ -464,7 +464,8 @@ type RunOptions struct {
 	// applied at use-time (see config.CompactionDefault*).
 	Compaction *config.Compaction
 
-	// PromptCache is the agent's `prompt_cache:` block (RFC IL §3.5). nil is
+	// PromptCache is the run's resolved `prompt_cache:` block (RFC IL §3.5):
+	// the agent's, with the run's own merged over it per field. nil is
 	// the default: the conversation is cached, for 5m. Each request of the
 	// append loop carries it; see promptCacheFor.
 	PromptCache *config.PromptCache

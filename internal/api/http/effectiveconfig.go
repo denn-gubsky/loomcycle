@@ -116,6 +116,9 @@ var runFieldReaders = map[string]func(runConfigRecord) (any, bool){
 		return pick(r.Compaction != nil, func() any { return r.Compaction })
 	},
 	"Context": func(r runConfigRecord) (any, bool) { return pick(r.Context != nil, func() any { return r.Context }) },
+	"PromptCache": func(r runConfigRecord) (any, bool) {
+		return pick(r.PromptCache != nil, func() any { return r.PromptCache })
+	},
 	"MaxContextTokens": func(r runConfigRecord) (any, bool) {
 		return pick(r.MaxContextTokens != 0, func() any { return r.MaxContextTokens })
 	},

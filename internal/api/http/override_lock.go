@@ -32,6 +32,7 @@ var lockableOverrideFields = map[string]string{
 	"interactive":       "Interactive", "review": "Review", "review_ttl_seconds": "ReviewTTLSeconds",
 	"interruption": "Interruption", "hooks": "Hooks", "tool_hooks": "ToolHooks",
 	"history_preload": "HistoryPreload", "wake_on_child_end": "WakeOnChildEnd",
+	"prompt_cache": "PromptCache",
 }
 
 // overridesSetIn returns the lockable overrides a request sets, by wire name,

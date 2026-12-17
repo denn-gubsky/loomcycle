@@ -73,6 +73,10 @@ var agentDefOverridability = map[string]overridability{
 	"MemoryInjectMaxTokens": runMayChoose,
 	"MemoryIndexMaxBytes":   runMayChoose,
 	"InjectToolGuide":       runMayChoose,
+	// What the provider is asked to cache (RFC IL §3.5): it changes what a run
+	// costs, never what it may reach or what the model answers. Merged per
+	// field like Sampling; it flows down the spawn tree like Compaction.
+	"PromptCache": runMayChoose,
 	// MOVED OUT OF "reach". It sat beside MemoryScopes and Volumes under "what
 	// data and hosts the agent can touch", and it touches neither: an
 	// interruption blocks and waits for a PERSON. The exposure is liveness — a
@@ -196,12 +200,6 @@ var agentDefOverridability = map[string]overridability{
 	// field for it on every transport in the first phase; when one lands it is
 	// runMayNarrow.
 	"Speech": notOverridable,
-
-	// What the provider is asked to cache (RFC IL §3.5): cost, never reach, so
-	// a run may choose it once a run-request field carries it on every
-	// transport; then it is runMayChoose. The first phase (P2) ships the
-	// agent's block only, so no run may set it yet.
-	"PromptCache": notOverridable,
 
 	// Whether the agent's runs may capture content for its tenant's own
 	// telemetry destination (RFC GG P3): its one value, never, only takes

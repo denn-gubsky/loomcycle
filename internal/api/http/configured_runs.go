@@ -405,6 +405,9 @@ func (s *Server) validateDraft(ctx context.Context, tenant string, d runDraft) (
 	if err := d.OutputFormat.Validate(); err != nil {
 		return err.Error(), false
 	}
+	if err := d.PromptCache.Validate(); err != nil {
+		return err.Error(), false
+	}
 	if d.UserTier != "" && len(s.cfg().UserTiers) > 0 {
 		if _, ok := s.cfg().UserTiers[d.UserTier]; !ok {
 			return fmt.Sprintf("unknown user_tier %q", d.UserTier), false
