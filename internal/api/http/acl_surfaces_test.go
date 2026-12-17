@@ -63,6 +63,10 @@ var aclUngovernedRoutes = map[string]bool{
 	"POST /v1/_oauth/revoke": true, "OPTIONS /v1/_oauth/revoke": true, "GET /.well-known/oauth-authorization-server": true,
 	// A config client's logo: public bytes from the operator's config.
 	"GET /v1/_oauth/clients/{id}/logo": true,
+	// RFC IM: an OAuth credential's code flow callback, bound by its
+	// one-time state and (POST) the starter's Web UI session; a browser
+	// redirect carries no bearer.
+	"GET /v1/_oauth/credential/callback": true, "POST /v1/_oauth/credential/callback": true,
 	// RFC ID part C: OpenID Connect discovery and keys are public; userinfo
 	// is authenticated by the OIDC access token the handler verifies.
 	"GET /.well-known/openid-configuration": true, "GET /v1/_oauth/jwks": true, "GET /v1/_oauth/userinfo": true,

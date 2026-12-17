@@ -477,6 +477,10 @@ var httpRoutes = []Route{
 	// refresh token, not a bearer; never behind the HTTP gates.
 	rowOpen("GET /v1/_oauth/authorize", ScopeAdmin, false),
 	rowOpen("GET /v1/_oauth/clients/{id}/logo", ScopeAdmin, false),
+	// RFC IM: an OAuth credential's code flow callback, bound by its
+	// one-time state and (POST) the starter's Web UI session, not a bearer.
+	rowOpen("GET /v1/_oauth/credential/callback", ScopeAdmin, false),
+	rowOpen("POST /v1/_oauth/credential/callback", ScopeAdmin, false),
 	// RFC ID part C: the public signing keys, and userinfo, authenticated
 	// by an OIDC access token the handler verifies, not a bearer.
 	rowOpen("GET /v1/_oauth/jwks", ScopeAdmin, false),

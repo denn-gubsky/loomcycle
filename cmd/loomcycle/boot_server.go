@@ -245,6 +245,10 @@ func (b *boot) buildServer() {
 		state, found, err := credEngine.HasOAuth(ctx, tenantID, agentName, userID, name)
 		return state, found && err == nil
 	})
+	// RFC IM: an OAuth credential's code flow completes at the callback.
+	if b.oauthMgr != nil { // a nil *OAuthManager must not become a non-nil interface
+		srv.SetOAuthCredentialCallback(b.oauthMgr)
+	}
 	// RFC BE: the History tool's op=recap summarizer. Store was late-bound above
 	// (before srv existed); Recap needs server-side provider/model resolution, so
 	// it's the off-loop twin of the compaction summarizer (Server.RecapSession).

@@ -45,22 +45,32 @@ type OAuthConfigEntry struct {
 	Issuer   string                 `json:"issuer,omitempty"`
 	Client   OAuthClientConfigEntry `json:"client"`
 	Scopes   []string               `json:"scopes,omitempty"`
+	// AuthorizeParams (RFC IM): non-secret parameters of the code flow's
+	// authorization URL.
+	AuthorizeParams map[string]string `json:"authorize_params,omitempty"`
 }
 
-// OAuthClientConfigEntry mirrors credential.OAuthClientConfig.
+// OAuthClientConfigEntry mirrors credential.OAuthClientConfig. A static
+// client's id is carried (it is not secret); its secret is sealed and is
+// not, so a restored confidential static client is refused at connect
+// until its owner creates it again.
 type OAuthClientConfigEntry struct {
 	Registration      string `json:"registration"`
 	TokenEndpointAuth string `json:"token_endpoint_auth"`
+	ClientID          string `json:"client_id,omitempty"`
+	Flow              string `json:"flow,omitempty"`
 }
 
 func oauthConfigEntry(c credential.OAuthConfig) OAuthConfigEntry {
-	return OAuthConfigEntry{Resource: c.Resource, Issuer: c.Issuer, Scopes: c.Scopes,
-		Client: OAuthClientConfigEntry{Registration: c.Client.Registration, TokenEndpointAuth: c.Client.TokenEndpointAuth}}
+	return OAuthConfigEntry{Resource: c.Resource, Issuer: c.Issuer, Scopes: c.Scopes, AuthorizeParams: c.AuthorizeParams,
+		Client: OAuthClientConfigEntry{Registration: c.Client.Registration, TokenEndpointAuth: c.Client.TokenEndpointAuth,
+			ClientID: c.Client.ClientID, Flow: c.Client.Flow}}
 }
 
 func (c OAuthConfigEntry) config() credential.OAuthConfig {
-	return credential.OAuthConfig{Resource: c.Resource, Issuer: c.Issuer, Scopes: c.Scopes,
-		Client: credential.OAuthClientConfig{Registration: c.Client.Registration, TokenEndpointAuth: c.Client.TokenEndpointAuth}}
+	return credential.OAuthConfig{Resource: c.Resource, Issuer: c.Issuer, Scopes: c.Scopes, AuthorizeParams: c.AuthorizeParams,
+		Client: credential.OAuthClientConfig{Registration: c.Client.Registration, TokenEndpointAuth: c.Client.TokenEndpointAuth,
+			ClientID: c.Client.ClientID, Flow: c.Client.Flow}}
 }
 
 // captureOAuthCredentials reads every credential row and keeps the OAuth

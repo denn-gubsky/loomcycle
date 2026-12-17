@@ -15,7 +15,8 @@ import (
 
 // OAuth credentials (RFC GB) are credentials with usage "oauth": the config
 // of a connection to an OAuth authorization server, which its owner connects
-// through the device grant and other config names as $oauth:<name>.
+// through the device grant or (a static client, RFC IM) the authorization
+// code grant, and other config names as $oauth:<name>.
 //
 // Who may do what:
 //   - Creating, connecting, checking and disconnecting one happen outside a
@@ -33,8 +34,14 @@ type oauthInput struct {
 	Client   struct {
 		Registration      string `json:"registration"`
 		TokenEndpointAuth string `json:"token_endpoint_auth"`
+		ClientID          string `json:"client_id"`
+		// ClientSecret is a static client's secret (RFC IM): write-only,
+		// sealed at create, never returned.
+		ClientSecret string `json:"client_secret"`
+		Flow         string `json:"flow"`
 	} `json:"client"`
-	Scopes []string `json:"scopes"`
+	Scopes          []string          `json:"scopes"`
+	AuthorizeParams map[string]string `json:"authorize_params"`
 }
 
 // oauthScopeAllowed refuses an OAuth credential op the caller may not make
@@ -86,13 +93,20 @@ func (c *CredentialDef) execCreateOAuth(ctx context.Context, tenantID, scope, sc
 	if err := json.Unmarshal(in.OAuth, &oi); err != nil {
 		return errValidation("create: oauth is not a valid object", "See the oauth property's description."), nil
 	}
-	cfg := credential.OAuthConfig{Resource: oi.Resource, Issuer: oi.Issuer, Scopes: oi.Scopes,
-		Client: credential.OAuthClientConfig{Registration: oi.Client.Registration, TokenEndpointAuth: oi.Client.TokenEndpointAuth}}
+	cfg := credential.OAuthConfig{Resource: oi.Resource, Issuer: oi.Issuer, Scopes: oi.Scopes, AuthorizeParams: oi.AuthorizeParams,
+		Client: credential.OAuthClientConfig{Registration: oi.Client.Registration, TokenEndpointAuth: oi.Client.TokenEndpointAuth,
+			ClientID: oi.Client.ClientID, Flow: oi.Client.Flow}}
 	if cfg.Client.Registration == "" {
 		cfg.Client.Registration = credential.OAuthRegistrationDynamic
 	}
 	if cfg.Client.TokenEndpointAuth == "" {
 		cfg.Client.TokenEndpointAuth = credential.OAuthAuthNone
+		// A static client given a secret is a confidential one: post the
+		// secret in the token request body, which every server takes
+		// (Google's own default).
+		if cfg.Client.Registration == credential.OAuthRegistrationStatic && oi.Client.ClientSecret != "" {
+			cfg.Client.TokenEndpointAuth = credential.OAuthAuthClientSecretPost
+		}
 	}
 	if !c.Engine.InlineEnabled() {
 		return errResult("create: inline credential storage is disabled — the operator must set LOOMCYCLE_SECRET_KEY"), nil
@@ -102,12 +116,14 @@ func (c *CredentialDef) execCreateOAuth(ctx context.Context, tenantID, scope, sc
 		return errResult("create: " + uerr.Error()), nil
 	}
 	id := credential.Identity{TenantID: tenantID, Scope: scope, ScopeID: scopeID, Name: in.Name}
-	meta, err := c.Engine.PutOAuth(ctx, id, cfg, allowed)
-	c.recordOAuth(ctx, "oauth_create", id, cfg.Issuer, err)
+	meta, err := c.Engine.PutOAuth(ctx, id, cfg, allowed, oi.Client.ClientSecret)
+	c.recordOAuth(ctx, "oauth_create", id, cfg.Issuer, "", err)
 	if err != nil {
 		return errResult("create: " + err.Error()), nil
 	}
-	return jsonResult(credentialMeta(meta, "stored"))
+	out := credentialMeta(meta, "stored")
+	c.addRedirectURI(out, meta)
+	return jsonResult(out)
 }
 
 func (c *CredentialDef) execOAuthOp(ctx context.Context, tenantID, scope, scopeID string, in credentialDefInput) (tools.Result, error) {
@@ -123,12 +139,20 @@ func (c *CredentialDef) execOAuthOp(ctx context.Context, tenantID, scope, scopeI
 	id := credential.Identity{TenantID: tenantID, Scope: scope, ScopeID: scopeID, Name: in.Name}
 	switch in.Op {
 	case "oauth_connect_start":
-		start, err := c.OAuth.ConnectStart(ctx, id)
-		c.recordOAuth(ctx, "oauth_connect_start", id, "", err)
+		start, err := c.OAuth.ConnectStart(ctx, id, connectRequest(ctx, in.Flow))
+		c.recordOAuth(ctx, "oauth_connect_start", id, "", start.Flow, err)
 		if err != nil {
 			return oauthOpErr(in.Op, in.Name, scope, err), nil
 		}
-		out := map[string]any{
+		if start.Flow == credential.OAuthFlowCode {
+			return jsonResult(map[string]any{
+				"name": in.Name, "scope": scope, "status": credential.OAuthPendingConnect, "flow": start.Flow,
+				"authorization_url": start.AuthorizationURL, "expires_in": start.ExpiresIn,
+				"redirect_uri": c.OAuth.RedirectURI(),
+				"next":         "Open authorization_url in a browser signed in to the loomcycle Web UI as you, and approve; on the page loomcycle then shows, confirm. Then check with oauth_connect_status.",
+			})
+		}
+		out := map[string]any{"flow": start.Flow,
 			"name": in.Name, "scope": scope, "status": credential.OAuthPendingConnect,
 			"user_code": start.UserCode, "verification_uri": start.VerificationURI,
 			"expires_in": start.ExpiresIn, "interval": start.Interval,
@@ -143,10 +167,12 @@ func (c *CredentialDef) execOAuthOp(ctx context.Context, tenantID, scope, scopeI
 		if err != nil {
 			return oauthOpErr(in.Op, in.Name, scope, err), nil
 		}
-		return jsonResult(credentialMeta(meta, ""))
+		out := credentialMeta(meta, "")
+		c.addRedirectURI(out, meta)
+		return jsonResult(out)
 	default: // oauth_disconnect
 		meta, err := c.OAuth.Disconnect(ctx, id)
-		c.recordOAuth(ctx, "oauth_disconnect", id, "", err)
+		c.recordOAuth(ctx, "oauth_disconnect", id, "", "", err)
 		if err != nil {
 			return oauthOpErr(in.Op, in.Name, scope, err), nil
 		}
@@ -168,8 +194,38 @@ func oauthOpErr(op, name, scope string, err error) tools.Result {
 	return errResult(op + ": " + err.Error())
 }
 
+// connectRequest asks for a connect by flow, naming the authenticated
+// principal who makes this call. Only the principal (never the run's
+// caller-supplied user id): a code flow's callback is accepted only from
+// that principal's Web UI session, so the starter must be one a session can
+// be. Without one a code flow is refused (ErrOAuthCodeNoStarter).
+func connectRequest(ctx context.Context, flow string) credential.OAuthConnectRequest {
+	req := credential.OAuthConnectRequest{Flow: flow}
+	if p, ok := auth.PrincipalFromContext(ctx); ok {
+		req.StartedTenant, req.StartedBy = p.TenantID, p.Subject
+	}
+	return req
+}
+
+// addRedirectURI adds the code flow's redirect URI to a static OAuth
+// credential's oauth block, for its owner to register with the
+// authorization server (RFC IM §3.3). Nothing when the deployment names no
+// public URL.
+func (c *CredentialDef) addRedirectURI(m map[string]any, meta credential.Meta) {
+	if c.OAuth == nil || meta.OAuth == nil || meta.OAuth.Config.Client.Registration != credential.OAuthRegistrationStatic {
+		return
+	}
+	oa, ok := m["oauth"].(map[string]any)
+	if !ok {
+		return
+	}
+	if u := c.OAuth.RedirectURI(); u != "" {
+		oa["redirect_uri"] = u
+	}
+}
+
 // recordOAuth records an OAuth credential op by the caller.
-func (c *CredentialDef) recordOAuth(ctx context.Context, action string, id credential.Identity, issuer string, err error) {
+func (c *CredentialDef) recordOAuth(ctx context.Context, action string, id credential.Identity, issuer, flow string, err error) {
 	if c.Audit == nil {
 		return
 	}
@@ -177,7 +233,7 @@ func (c *CredentialDef) recordOAuth(ctx context.Context, action string, id crede
 	ev := audit.Event{
 		Action: action, ActorTenant: ident.TenantID, ActorSubject: ident.UserID,
 		TargetTenant: id.TenantID, TargetName: id.Name,
-		OAuthScope: id.Scope, OAuthIssuer: issuer, OAuthOutcome: "ok",
+		OAuthScope: id.Scope, OAuthIssuer: issuer, OAuthOutcome: "ok", OAuthFlow: flow,
 	}
 	if id.Scope == "user" {
 		ev.TargetSubject = id.ScopeID
@@ -192,7 +248,8 @@ func (c *CredentialDef) recordOAuth(ctx context.Context, action string, id crede
 }
 
 // oauthMetaFields renders an OAuth credential's config and status — never
-// a token, a device code or a client secret (the meta holds none).
+// a token, a device code or a client secret (the meta holds none: a static
+// client's secret is sealed, and only its id is in the config).
 func oauthMetaFields(m map[string]any, o *credential.OAuthMeta) {
 	oa := map[string]any{
 		"resource":     o.Config.Resource,
@@ -207,6 +264,15 @@ func oauthMetaFields(m map[string]any, o *credential.OAuthMeta) {
 	}
 	if o.Config.Client.TokenEndpointAuth != "" {
 		oa["token_endpoint_auth"] = o.Config.Client.TokenEndpointAuth
+	}
+	if o.Config.Client.ClientID != "" {
+		oa["client_id"] = o.Config.Client.ClientID
+	}
+	if o.Config.Client.Flow != "" {
+		oa["flow"] = o.Config.Client.Flow
+	}
+	if len(o.Config.AuthorizeParams) > 0 {
+		oa["authorize_params"] = o.Config.AuthorizeParams
 	}
 	if o.Status.ConnectedAs != "" {
 		oa["connected_as"] = o.Status.ConnectedAs

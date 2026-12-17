@@ -114,15 +114,18 @@ func sameHost(a, b string) bool {
 
 // checkEndpoint refuses an advertised endpoint that is not https or not on
 // the issuer's or the resource's host: an authorization server's metadata
-// cannot send the runtime's tokens to a third host.
-func checkEndpoint(field, endpoint, issuer, resource string) error {
+// cannot send the runtime's tokens to a third host. anyHost lifts the host
+// rule (never the https one) for a static client's pinned issuer (RFC IM
+// §3.2): the secret it would send belongs to that issuer, so the endpoints
+// the issuer itself publishes are as trusted as the issuer.
+func checkEndpoint(field, endpoint, issuer, resource string, anyHost bool) error {
 	// An endpoint may carry a query (RFC 8414 allows it); never user info
 	// or a fragment.
 	u, err := url.Parse(endpoint)
 	if err != nil || len(endpoint) > maxOAuthURLLen || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Fragment != "" {
 		return fmt.Errorf("authorization server metadata: %s is not an https URL", field)
 	}
-	if !sameHost(endpoint, issuer) && !sameHost(endpoint, resource) {
+	if !anyHost && !sameHost(endpoint, issuer) && !sameHost(endpoint, resource) {
 		return fmt.Errorf("authorization server metadata: %s is not on the issuer's or the resource's host", field)
 	}
 	return nil
@@ -150,6 +153,10 @@ func sameResource(a, b string) bool {
 // be listed, or the only one); then the issuer's metadata (RFC 8414), whose
 // issuer must match and whose endpoints must be https on the issuer's or
 // the resource's host.
+//
+// A static client (RFC IM §3.2) has its issuer pinned by validOAuthConfig:
+// its endpoints may be on any https host, and it needs no registration or
+// device endpoint (the flow it connects with checks for its own).
 func (c *oauthClient) discover(ctx context.Context, cfg OAuthConfig) (oauthEndpoints, error) {
 	var prm struct {
 		Resource             string   `json:"resource"`
@@ -173,12 +180,19 @@ func (c *oauthClient) discover(ctx context.Context, cfg OAuthConfig) (oauthEndpo
 	if !sameResource(prm.Resource, cfg.Resource) {
 		return oauthEndpoints{}, errors.New("protected resource metadata names a different resource than the one configured")
 	}
+	static := cfg.Client.static()
+	// A static client's pinned issuer is matched ignoring one trailing
+	// slash: Google's resource metadata lists "https://accounts.google.com/"
+	// while its authorization server metadata names
+	// "https://accounts.google.com" (measured 2026-12-17). A dynamic client
+	// keeps the exact match.
+	sameIssuer := func(a, b string) bool { return a == b || static && sameResource(a, b) }
 	issuer := cfg.Issuer
 	switch {
 	case issuer != "":
 		listed := false
 		for _, as := range prm.AuthorizationServers {
-			if as == issuer {
+			if sameIssuer(as, issuer) {
 				listed = true
 			}
 		}
@@ -197,6 +211,7 @@ func (c *oauthClient) discover(ctx context.Context, cfg OAuthConfig) (oauthEndpo
 	}
 	var meta struct {
 		Issuer                      string `json:"issuer"`
+		AuthorizationEndpoint       string `json:"authorization_endpoint"`
 		TokenEndpoint               string `json:"token_endpoint"`
 		DeviceAuthorizationEndpoint string `json:"device_authorization_endpoint"`
 		RegistrationEndpoint        string `json:"registration_endpoint"`
@@ -215,18 +230,25 @@ func (c *oauthClient) discover(ctx context.Context, cfg OAuthConfig) (oauthEndpo
 	if status != http.StatusOK {
 		return oauthEndpoints{}, fmt.Errorf("authorization server metadata: HTTP %d", status)
 	}
-	if meta.Issuer != issuer {
+	if !sameIssuer(meta.Issuer, issuer) {
 		return oauthEndpoints{}, errors.New("authorization server metadata names a different issuer")
 	}
 	ep := oauthEndpoints{Issuer: issuer, Token: meta.TokenEndpoint, DeviceAuthorization: meta.DeviceAuthorizationEndpoint,
 		Registration: meta.RegistrationEndpoint, Revocation: meta.RevocationEndpoint, Userinfo: meta.UserinfoEndpoint}
+	if static {
+		// Never registers, so its registration endpoint is not kept; the
+		// code flow's authorization endpoint is (a dynamic client never
+		// uses one, so its is not even read).
+		ep.Registration, ep.Authorization = "", meta.AuthorizationEndpoint
+	}
 	for _, f := range []struct {
 		name, value string
 		required    bool
 	}{
 		{"token_endpoint", ep.Token, true},
-		{"device_authorization_endpoint", ep.DeviceAuthorization, true},
-		{"registration_endpoint", ep.Registration, true},
+		{"authorization_endpoint", ep.Authorization, false},
+		{"device_authorization_endpoint", ep.DeviceAuthorization, !static},
+		{"registration_endpoint", ep.Registration, !static},
 		{"revocation_endpoint", ep.Revocation, false},
 		{"userinfo_endpoint", ep.Userinfo, false},
 	} {
@@ -236,7 +258,7 @@ func (c *oauthClient) discover(ctx context.Context, cfg OAuthConfig) (oauthEndpo
 			}
 			continue
 		}
-		if err := checkEndpoint(f.name, f.value, issuer, cfg.Resource); err != nil {
+		if err := checkEndpoint(f.name, f.value, issuer, cfg.Resource, static); err != nil {
 			return oauthEndpoints{}, err
 		}
 	}
@@ -244,7 +266,7 @@ func (c *oauthClient) discover(ctx context.Context, cfg OAuthConfig) (oauthEndpo
 	// endpoint rule refuses is dropped rather than failing the connect, and
 	// its id_tokens then go unverified and unused.
 	if meta.JWKSURI != "" {
-		if err := checkEndpoint("jwks_uri", meta.JWKSURI, issuer, cfg.Resource); err != nil {
+		if err := checkEndpoint("jwks_uri", meta.JWKSURI, issuer, cfg.Resource, static); err != nil {
 			slog.DebugContext(ctx, "oauth: jwks_uri refused; id_tokens will not name the account", "issuer", issuer, "err", err)
 		} else {
 			ep.JWKS = meta.JWKSURI
@@ -363,6 +385,49 @@ func (c *oauthClient) tokenRefresh(ctx context.Context, cfg OAuthConfig, sec oau
 	form := url.Values{"grant_type": {grantRefreshToken}, "refresh_token": {sec.RefreshToken}, "resource": {cfg.Resource}}
 	var out tokenResponse
 	if err := c.postForm(ctx, sec.Endpoints.Token, form, cfg, sec, &out, []string{sec.RefreshToken, sec.AccessToken}); err != nil {
+		return tokenResponse{}, err
+	}
+	return out, checkTokenResponse(out)
+}
+
+// authorizationURL builds the code flow's authorization URL (RFC 6749
+// §4.1.1, RFC 7636 §4.3, RFC 8707): the issuer's authorization endpoint
+// (keeping any query it carries) with the runtime's own parameters, then the
+// config's authorize_params, which may never override one of them.
+func authorizationURL(cfg OAuthConfig, sec oauthSecret, challenge string) (string, error) {
+	u, err := url.Parse(sec.Endpoints.Authorization)
+	if err != nil || sec.Endpoints.Authorization == "" {
+		return "", errors.New("the authorization server names no authorization_endpoint, which the code flow needs")
+	}
+	q := u.Query()
+	for k, v := range cfg.AuthorizeParams {
+		if oauthAuthorizeParams[k] { // validOAuthConfig refused any other at create
+			q.Set(k, v)
+		}
+	}
+	q.Set("response_type", "code")
+	q.Set("client_id", sec.ClientID)
+	q.Set("redirect_uri", sec.CodeRedirect)
+	q.Set("state", sec.CodeState)
+	q.Set("code_challenge", challenge)
+	q.Set("code_challenge_method", "S256")
+	q.Set("resource", cfg.Resource)
+	if len(cfg.Scopes) > 0 {
+		q.Set("scope", strings.Join(cfg.Scopes, " "))
+	} else {
+		q.Del("scope")
+	}
+	u.RawQuery = q.Encode()
+	return u.String(), nil
+}
+
+// tokenCode exchanges an authorization code (RFC 6749 §4.1.3) with its PKCE
+// verifier (RFC 7636 §4.5), naming the resource (RFC 8707).
+func (c *oauthClient) tokenCode(ctx context.Context, cfg OAuthConfig, sec oauthSecret, code string) (tokenResponse, error) {
+	form := url.Values{"grant_type": {grantAuthCode}, "code": {code}, "redirect_uri": {sec.CodeRedirect},
+		"code_verifier": {sec.CodeVerifier}, "resource": {cfg.Resource}}
+	var out tokenResponse
+	if err := c.postForm(ctx, sec.Endpoints.Token, form, cfg, sec, &out, []string{code, sec.CodeVerifier}); err != nil {
 		return tokenResponse{}, err
 	}
 	return out, checkTokenResponse(out)

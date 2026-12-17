@@ -66,10 +66,10 @@ func TestA2AOpenStoredBearer_ResolvesOAuthRef(t *testing.T) {
 	mgr := credential.NewOAuthManager(engine, f.Client(), "replica-test", nil)
 	id := credential.Identity{TenantID: "t", Scope: "tenant", Name: "peer"}
 	if _, err := engine.PutOAuth(context.Background(), id, credential.OAuthConfig{Resource: f.Resource(),
-		Client: credential.OAuthClientConfig{Registration: credential.OAuthRegistrationDynamic, TokenEndpointAuth: credential.OAuthAuthNone}}, nil); err != nil {
+		Client: credential.OAuthClientConfig{Registration: credential.OAuthRegistrationDynamic, TokenEndpointAuth: credential.OAuthAuthNone}}, nil, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := mgr.ConnectStart(context.Background(), id); err != nil {
+	if _, err := mgr.ConnectStart(context.Background(), id, credential.OAuthConnectRequest{}); err != nil {
 		t.Fatal(err)
 	}
 	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(50 * time.Millisecond) {

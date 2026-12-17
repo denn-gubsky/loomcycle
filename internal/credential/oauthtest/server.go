@@ -1,9 +1,10 @@
 // Package oauthtest is an invented OAuth authorization server and protected
 // resource for tests of OAuth credentials (RFC GB): protected resource
 // metadata, authorization server metadata, dynamic registration that refuses
-// a device-only client, the device grant, a token endpoint that rotates the
-// refresh token on every refresh, revocation and userinfo. It names no real
-// service. Tests only.
+// a device-only client, the device grant, the authorization code grant with
+// PKCE for a client registered by hand (RFC IM), a token endpoint that
+// rotates the refresh token on every refresh, revocation and userinfo. It
+// names no real service. Tests only.
 package oauthtest
 
 import (
@@ -15,8 +16,10 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -94,6 +97,8 @@ type Server struct {
 	IDTokenKid string
 	// Now is the clock the claims are stamped from (nil: time.Now).
 	Now func() time.Time
+	// PRMOverride edits the protected resource metadata before it is sent.
+	PRMOverride func(map[string]any)
 
 	// state
 	clients       map[string]bool
@@ -111,6 +116,16 @@ type Server struct {
 	// IssuedClientSecrets: with IssueClientSecret, one per registration.
 	IssuedClientSecrets []string
 	IssuedIDTokens      []string
+	// static clients registered by hand (AddStaticClient): id → secret
+	// ("" for a public client).
+	staticSecrets map[string]string
+	codes         map[string]*fakeCode
+	IssuedCodes   []string
+	// AuthorizeQueries are the authorization URLs' queries Approve saw.
+	AuthorizeQueries []map[string][]string
+	// Alt is a second server on another host (its own port) sharing every
+	// route, for endpoints on another host than the issuer's.
+	Alt *httptest.Server
 
 	signKey, wrongKey *ecdsa.PrivateKey
 	calls             map[string]*atomic.Int64
@@ -121,11 +136,16 @@ type fakeDevice struct {
 	polls    int
 }
 
+type fakeCode struct {
+	clientID, redirect, challenge string
+}
+
 // New starts a Server, closed when t ends.
 func New(t *testing.T) *Server {
 	t.Helper()
 	f := &Server{t: t, AccessTTL: 300, RequireResource: true, Interval: 5,
 		clients: map[string]bool{}, devices: map[string]*fakeDevice{}, refresh: map[string]bool{}, access: map[string]bool{},
+		staticSecrets: map[string]string{}, codes: map[string]*fakeCode{},
 		calls: map[string]*atomic.Int64{}}
 	var err error
 	if f.signKey, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader); err != nil {
@@ -158,7 +178,67 @@ func New(t *testing.T) *Server {
 	})
 	f.Srv = httptest.NewTLSServer(mux)
 	t.Cleanup(f.Srv.Close)
+	// Every httptest TLS server presents the same test certificate, so the
+	// client that trusts Srv trusts Alt.
+	f.Alt = httptest.NewTLSServer(mux)
+	t.Cleanup(f.Alt.Close)
 	return f
+}
+
+// AddStaticClient registers a client by hand, as an owner does in a
+// provider's console: id, and secret ("" for a public client), which the
+// token endpoint then checks.
+func (f *Server) AddStaticClient(id, secret string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.clients[id] = true
+	f.staticSecrets[id] = secret
+}
+
+// Approve is the owner approving the authorization URL in a browser: it
+// checks the code flow's parameters and returns the code the server would
+// redirect back with.
+func (f *Server) Approve(authURL string) (string, error) {
+	u, err := url.Parse(authURL)
+	if err != nil {
+		return "", err
+	}
+	q := u.Query()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.AuthorizeQueries = append(f.AuthorizeQueries, q)
+	switch {
+	case q.Get("response_type") != "code":
+		return "", errors.New("response_type is not code")
+	case !f.clients[q.Get("client_id")]:
+		return "", errors.New("unknown client_id")
+	case q.Get("code_challenge_method") != "S256" || q.Get("code_challenge") == "":
+		return "", errors.New("no S256 code_challenge")
+	case q.Get("redirect_uri") == "" || q.Get("state") == "":
+		return "", errors.New("no redirect_uri or state")
+	}
+	code := randTok("code-")
+	f.codes[code] = &fakeCode{clientID: q.Get("client_id"), redirect: q.Get("redirect_uri"), challenge: q.Get("code_challenge")}
+	f.IssuedCodes = append(f.IssuedCodes, code)
+	return code, nil
+}
+
+// clientAuthenticated checks a hand-registered confidential client's secret,
+// sent by client_secret_post or client_secret_basic. Called under f.mu.
+func (f *Server) clientAuthenticated(r *http.Request, id string) bool {
+	want, static := f.staticSecrets[id]
+	if !static || want == "" {
+		return true
+	}
+	got := r.Form.Get("client_secret")
+	if u, p, ok := r.BasicAuth(); ok {
+		uid, _ := url.QueryUnescape(u)
+		if uid != id {
+			return false
+		}
+		got, _ = url.QueryUnescape(p)
+	}
+	return hmac.Equal([]byte(got), []byte(want))
 }
 
 // Resource is the protected resource's URL.
@@ -191,13 +271,20 @@ func WriteJSON(w http.ResponseWriter, status int, v any) {
 
 func (f *Server) prm(w http.ResponseWriter, r *http.Request) {
 	f.calls["prm"].Add(1)
-	WriteJSON(w, 200, map[string]any{"resource": f.Resource(), "authorization_servers": []string{f.Srv.URL}})
+	m := map[string]any{"resource": f.Resource(), "authorization_servers": []string{f.Srv.URL}}
+	f.mu.Lock()
+	if f.PRMOverride != nil {
+		f.PRMOverride(m)
+	}
+	f.mu.Unlock()
+	WriteJSON(w, 200, m)
 }
 
 func (f *Server) meta(w http.ResponseWriter, r *http.Request) {
 	f.calls["meta"].Add(1)
 	m := map[string]any{
 		"issuer":                        f.Srv.URL,
+		"authorization_endpoint":        f.Srv.URL + "/authorize",
 		"token_endpoint":                f.Srv.URL + "/token",
 		"device_authorization_endpoint": f.Srv.URL + "/device",
 		"registration_endpoint":         f.Srv.URL + "/register",
@@ -247,7 +334,11 @@ func (f *Server) device(w http.ResponseWriter, r *http.Request) {
 	_ = r.ParseForm()
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.InvalidClient > 0 || !f.clients[r.Form.Get("client_id")] {
+	clientID := r.Form.Get("client_id")
+	if u, _, ok := r.BasicAuth(); ok {
+		clientID, _ = url.QueryUnescape(u)
+	}
+	if f.InvalidClient > 0 || !f.clients[clientID] || !f.clientAuthenticated(r, clientID) {
 		if f.InvalidClient > 0 {
 			f.InvalidClient--
 		}
@@ -255,7 +346,7 @@ func (f *Server) device(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	code := randTok("devcode-")
-	f.devices[code] = &fakeDevice{clientID: r.Form.Get("client_id")}
+	f.devices[code] = &fakeDevice{clientID: clientID}
 	f.IssuedDevice = append(f.IssuedDevice, code)
 	WriteJSON(w, 200, map[string]any{"device_code": code, "user_code": "ABCD-EFGH",
 		"verification_uri": f.Srv.URL + "/verify", "verification_uri_complete": f.Srv.URL + "/verify?code=ABCD-EFGH",
@@ -351,7 +442,11 @@ func (f *Server) token(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.TokenForms = append(f.TokenForms, r.Form)
-	if !f.clients[r.Form.Get("client_id")] {
+	clientID := r.Form.Get("client_id")
+	if u, _, ok := r.BasicAuth(); ok {
+		clientID, _ = url.QueryUnescape(u)
+	}
+	if !f.clients[clientID] || !f.clientAuthenticated(r, clientID) {
 		WriteJSON(w, 401, map[string]any{"error": "invalid_client"})
 		return
 	}
@@ -360,6 +455,16 @@ func (f *Server) token(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.Form.Get("grant_type") {
+	case grantAuthCode:
+		c := f.codes[r.Form.Get("code")]
+		delete(f.codes, r.Form.Get("code")) // a code is spent by any attempt
+		sum := sha256.Sum256([]byte(r.Form.Get("code_verifier")))
+		if c == nil || c.clientID != clientID || c.redirect != r.Form.Get("redirect_uri") ||
+			base64.RawURLEncoding.EncodeToString(sum[:]) != c.challenge {
+			WriteJSON(w, 400, map[string]any{"error": "invalid_grant"})
+			return
+		}
+		f.issue(w, clientID)
 	case grantDeviceCode:
 		d := f.devices[r.Form.Get("device_code")]
 		if d == nil {
@@ -377,7 +482,7 @@ func (f *Server) token(w http.ResponseWriter, r *http.Request) {
 			WriteJSON(w, 400, map[string]any{"error": "access_denied"})
 		default:
 			delete(f.devices, r.Form.Get("device_code"))
-			f.issue(w, r.Form.Get("client_id"))
+			f.issue(w, clientID)
 		}
 	case grantRefreshToken:
 		rt := r.Form.Get("refresh_token")
@@ -395,7 +500,7 @@ func (f *Server) token(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		delete(f.refresh, rt) // every refresh rotates the refresh token
-		f.issue(w, r.Form.Get("client_id"))
+		f.issue(w, clientID)
 	default:
 		WriteJSON(w, 400, map[string]any{"error": "unsupported_grant_type"})
 	}
@@ -437,6 +542,12 @@ func (f *Server) Secrets() []string {
 	out = append(out, f.IssuedRefresh...)
 	out = append(out, f.IssuedDevice...)
 	out = append(out, f.IssuedIDTokens...)
+	out = append(out, f.IssuedCodes...)
+	for _, s := range f.staticSecrets {
+		if s != "" {
+			out = append(out, s)
+		}
+	}
 	return append(out, f.IssuedClientSecrets...)
 }
 

@@ -311,8 +311,12 @@ func (m *OAuthManager) refreshUnderLease(ctx context.Context, r oauthRow, sec oa
 		return "", fmt.Errorf("%w (%q)", ErrOAuthUnavailable, r.row.Name)
 	case isOAuthCode(err, "invalid_client"):
 		// The registration is gone at the server: drop it with the grant,
-		// so the next connect registers again.
-		sec.ClientID, sec.ClientSecret, sec.RegistrationIssuer = "", "", ""
+		// so the next connect registers again. A static client is the
+		// owner's and is never dropped (RFC IM §3.1): its secret is held
+		// nowhere else.
+		if !r.def.Config.Client.static() {
+			sec.ClientID, sec.ClientSecret, sec.RegistrationIssuer = "", "", ""
+		}
 		return "", m.reauth(ctx, r, sec, "invalid_client")
 	default:
 		// invalid_grant (the refresh token was revoked, or spent elsewhere)

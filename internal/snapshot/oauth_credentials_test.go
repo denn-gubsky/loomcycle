@@ -37,16 +37,16 @@ func connectedOAuth(t *testing.T, s store.Store) (*oauthtest.Server, *credential
 	cfg := credential.OAuthConfig{Resource: f.Resource(), Scopes: []string{"mcp"},
 		Client: credential.OAuthClientConfig{Registration: credential.OAuthRegistrationDynamic, TokenEndpointAuth: credential.OAuthAuthClientSecretPost}}
 	id := credential.Identity{TenantID: "acme", Scope: "user", ScopeID: "alice", Name: "docs"}
-	if _, err := e.PutOAuth(ctx, id, cfg, nil); err != nil {
+	if _, err := e.PutOAuth(ctx, id, cfg, nil, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.PutOAuth(ctx, credential.Identity{TenantID: "acme", Scope: "tenant", Name: "later"}, cfg, nil); err != nil {
+	if _, err := e.PutOAuth(ctx, credential.Identity{TenantID: "acme", Scope: "tenant", Name: "later"}, cfg, nil, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.PutInline(ctx, credential.Identity{TenantID: "acme", Scope: "tenant", Name: "plain-secret-name"}, "plain-secret-value", nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.ConnectStart(ctx, id); err != nil {
+	if _, err := m.ConnectStart(ctx, id, credential.OAuthConnectRequest{}); err != nil {
 		t.Fatal(err)
 	}
 	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(50 * time.Millisecond) {
@@ -140,7 +140,7 @@ func TestSnapshotOAuth_RestoreNeedsReconnect(t *testing.T) {
 	// It connects again on the target, against the same server.
 	m := credential.NewOAuthManager(e, f.Client(), "replica-dst", nil)
 	id := credential.Identity{TenantID: "acme", Scope: "user", ScopeID: "alice", Name: "docs"}
-	if _, err := m.ConnectStart(ctx, id); err != nil {
+	if _, err := m.ConnectStart(ctx, id, credential.OAuthConnectRequest{}); err != nil {
 		t.Fatalf("reconnect: %v", err)
 	}
 	// A second restore leaves what is there and says so.
@@ -288,7 +288,7 @@ func TestSnapshotOAuth_RestoreKeepsEachTenantsRows(t *testing.T) {
 	}
 	se := credential.NewEngine(src, sealer)
 	for _, p := range []struct{ tenant, host string }{{"acme", "acme.example.test"}, {"globex", "globex.example.test"}} {
-		if _, err := se.PutOAuth(ctx, credential.Identity{TenantID: p.tenant, Scope: "tenant", Name: "docs"}, cfg(p.host), nil); err != nil {
+		if _, err := se.PutOAuth(ctx, credential.Identity{TenantID: p.tenant, Scope: "tenant", Name: "docs"}, cfg(p.host), nil, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -334,7 +334,7 @@ func TestSnapshotOAuth_ScanFindsTheRestoredCredentialNotConnected(t *testing.T) 
 	ctx := context.Background()
 	if _, err := credential.NewEngine(src, sealer).PutOAuth(ctx, credential.Identity{TenantID: "acme", Scope: "tenant", Name: "docs-server"},
 		credential.OAuthConfig{Resource: "https://docs.example.test/mcp",
-			Client: credential.OAuthClientConfig{Registration: credential.OAuthRegistrationDynamic, TokenEndpointAuth: credential.OAuthAuthNone}}, nil); err != nil {
+			Client: credential.OAuthClientConfig{Registration: credential.OAuthRegistrationDynamic, TokenEndpointAuth: credential.OAuthAuthNone}}, nil, ""); err != nil {
 		t.Fatal(err)
 	}
 	plantOAuthWebhook(t, src)

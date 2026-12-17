@@ -74,6 +74,25 @@ const (
 	OAuthAuthClientSecretPost  = "client_secret_post"
 )
 
+// The connect flows (RFC IM): the device authorization grant (RFC 8628),
+// and the authorization code grant with PKCE (RFC 6749 §4.1, RFC 7636)
+// through the callback route under LOOMCYCLE_PUBLIC_URL.
+const (
+	OAuthFlowDevice = "device"
+	OAuthFlowCode   = "code"
+)
+
+// oauthAuthorizeParams are the only keys oauth.authorize_params may carry
+// (RFC IM Q5): what Google and similar servers need to hand out a refresh
+// token or pick an account, and nothing that could change the grant's shape
+// (response_type, redirect_uri, scope …) the runtime sets itself.
+var oauthAuthorizeParams = map[string]bool{
+	"access_type": true, "prompt": true, "include_granted_scopes": true, "login_hint": true, "hd": true,
+}
+
+// maxOAuthParamLen bounds an authorize_params value and a static client id.
+const maxOAuthParamLen = 256
+
 // maxOAuthScopes and maxOAuthScopeLen bound the scopes a config may ask for.
 const (
 	maxOAuthScopes   = 32
@@ -123,12 +142,42 @@ type OAuthConfig struct {
 	Issuer string            `json:"issuer,omitempty"`
 	Client OAuthClientConfig `json:"client"`
 	Scopes []string          `json:"scopes,omitempty"`
+	// AuthorizeParams are added to the authorization URL of the code flow,
+	// from oauthAuthorizeParams only (RFC IM §3.4).
+	//
+	// Every field added after the RFC GB shape is omitempty: the config is
+	// hashed into the seal (oauthBound), and a config that leaves them unset
+	// must marshal to the bytes it always did, or every existing credential
+	// stops opening.
+	AuthorizeParams map[string]string `json:"authorize_params,omitempty"`
 }
 
 // OAuthClientConfig is how the runtime is registered as a client.
 type OAuthClientConfig struct {
 	Registration      string `json:"registration"`
 	TokenEndpointAuth string `json:"token_endpoint_auth"`
+	// ClientID is a static client's id (RFC IM §3.1): not secret, shown by
+	// get and list, and part of the hash the secret is sealed with. Its
+	// client_secret is sealed in oauthSecret, never here.
+	ClientID string `json:"client_id,omitempty"`
+	// Flow fixes the connect flow; "" takes the default (code for a static
+	// client, device for a dynamic one).
+	Flow string `json:"flow,omitempty"`
+}
+
+// static reports whether c is a client the owner registered by hand.
+func (c OAuthClientConfig) static() bool { return c.Registration == OAuthRegistrationStatic }
+
+// defaultFlow is the flow a connect takes when neither it nor the config
+// names one (RFC IM Q6).
+func (c OAuthClientConfig) defaultFlow() string {
+	if c.Flow != "" {
+		return c.Flow
+	}
+	if c.static() {
+		return OAuthFlowCode
+	}
+	return OAuthFlowDevice
 }
 
 // OAuthStatus is the clear status of an OAuth credential. None of it is
@@ -177,6 +226,7 @@ type oauthDefinition struct {
 type oauthEndpoints struct {
 	Issuer              string `json:"issuer"`
 	Token               string `json:"token"`
+	Authorization       string `json:"authorization,omitempty"`
 	DeviceAuthorization string `json:"device_authorization"`
 	Registration        string `json:"registration"`
 	Revocation          string `json:"revocation,omitempty"`
@@ -197,7 +247,19 @@ type oauthSecret struct {
 	DeviceCode         string         `json:"device_code,omitempty"`
 	DeviceExpiresAt    time.Time      `json:"device_expires_at"`
 	Interval           int            `json:"interval,omitempty"`
-	StateVersion       int64          `json:"state_version"`
+	// The code flow under way (RFC IM §3.3): the state the authorization
+	// URL carries, the PKCE verifier, the redirect URI it was sent with,
+	// when it lapses, and who started it. Cleared the moment a callback
+	// takes it, so a state is spent once.
+	CodeState     string    `json:"code_state,omitempty"`
+	CodeVerifier  string    `json:"code_verifier,omitempty"`
+	CodeRedirect  string    `json:"code_redirect,omitempty"`
+	CodeExpiresAt time.Time `json:"code_expires_at,omitzero"`
+	CodeStartedBy string    `json:"code_started_by,omitempty"`
+	// CodeStartedTenant is the starter's principal tenant: with
+	// CodeStartedBy, the signed-in person the callback must come from.
+	CodeStartedTenant string `json:"code_started_tenant,omitempty"`
+	StateVersion      int64  `json:"state_version"`
 }
 
 // registered reports whether the secret holds a client registration that
@@ -206,12 +268,19 @@ func (s *oauthSecret) registered(issuer string) bool {
 	return s.ClientID != "" && s.RegistrationIssuer == issuer
 }
 
-// clearGrant drops the tokens and any device code, keeping the
-// registration and endpoints.
+// clearGrant drops the tokens, any device code and any code flow under
+// way, keeping the registration (or the static client) and endpoints.
 func (s *oauthSecret) clearGrant() {
 	s.RefreshToken, s.AccessToken = "", ""
 	s.ExpiresAt, s.IssuedAt = time.Time{}, time.Time{}
 	s.DeviceCode, s.DeviceExpiresAt, s.Interval = "", time.Time{}, 0
+	s.clearCode()
+}
+
+// clearCode drops the code flow under way: its state is then spent.
+func (s *oauthSecret) clearCode() {
+	s.CodeState, s.CodeVerifier, s.CodeRedirect, s.CodeStartedBy, s.CodeStartedTenant = "", "", "", "", ""
+	s.CodeExpiresAt = time.Time{}
 }
 
 // oauthBound is what an OAuth credential's secret is sealed together with:
@@ -244,8 +313,9 @@ func parseOAuthDef(def json.RawMessage) (oauthDefinition, error) {
 	return d, nil
 }
 
-// validOAuthConfig checks a config before it is stored. Only https; only
-// dynamic registration in this version.
+// validOAuthConfig checks a config before it is stored. Only https;
+// dynamic or static registration (a client id metadata document is not
+// supported).
 func validOAuthConfig(cfg OAuthConfig) error {
 	if err := validHTTPSURL("oauth.resource", cfg.Resource); err != nil {
 		return err
@@ -257,10 +327,35 @@ func validOAuthConfig(cfg OAuthConfig) error {
 	}
 	switch cfg.Client.Registration {
 	case OAuthRegistrationDynamic:
-	case OAuthRegistrationMetadataDocument, OAuthRegistrationStatic:
-		return fmt.Errorf("oauth.client.registration %q is not supported yet; use dynamic", cfg.Client.Registration)
+		if cfg.Client.ClientID != "" {
+			return errors.New("oauth.client.client_id applies only to registration static; a dynamic client registers its own")
+		}
+		// The code flow needs the callback as a registered redirect URI;
+		// a dynamic registration names a loopback one (loopbackRedirect).
+		if cfg.Client.Flow == OAuthFlowCode {
+			return errors.New("oauth.client.flow code needs registration static in this version")
+		}
+	case OAuthRegistrationStatic:
+		// RFC IM §3.2: a static client's endpoints are trusted because the
+		// issuer the owner named publishes them, so the issuer is pinned.
+		if cfg.Issuer == "" {
+			return errors.New("oauth.issuer is required with registration static")
+		}
+		if err := validClientID(cfg.Client.ClientID); err != nil {
+			return err
+		}
+	case OAuthRegistrationMetadataDocument:
+		return fmt.Errorf("oauth.client.registration %q is not supported yet; use dynamic or static", cfg.Client.Registration)
 	default:
-		return fmt.Errorf("oauth.client.registration must be dynamic (got %q)", cfg.Client.Registration)
+		return fmt.Errorf("oauth.client.registration must be dynamic or static (got %q)", cfg.Client.Registration)
+	}
+	switch cfg.Client.Flow {
+	case "", OAuthFlowDevice, OAuthFlowCode:
+	default:
+		return fmt.Errorf("oauth.client.flow must be code or device (got %q)", cfg.Client.Flow)
+	}
+	if err := validAuthorizeParams(cfg.AuthorizeParams); err != nil {
+		return err
 	}
 	switch cfg.Client.TokenEndpointAuth {
 	case OAuthAuthNone, OAuthAuthClientSecretBasic, OAuthAuthClientSecretPost:
@@ -276,6 +371,32 @@ func validOAuthConfig(cfg OAuthConfig) error {
 			return r <= 0x20 || r >= 0x7f || r == '"' || r == '\\'
 		}) >= 0 {
 			return fmt.Errorf("oauth.scopes: %q is not a valid scope", s)
+		}
+	}
+	return nil
+}
+
+// validClientID checks a static client's id: required, bounded, printable
+// ASCII (RFC 6749 §A.1 VSCHAR).
+func validClientID(id string) error {
+	if id == "" {
+		return errors.New("oauth.client.client_id is required with registration static")
+	}
+	if len(id) > maxOAuthParamLen || strings.IndexFunc(id, func(r rune) bool { return r < 0x20 || r > 0x7e }) >= 0 {
+		return fmt.Errorf("oauth.client.client_id: at most %d printable ASCII characters", maxOAuthParamLen)
+	}
+	return nil
+}
+
+// validAuthorizeParams keeps authorize_params to the fixed list of keys,
+// each with a short printable value.
+func validAuthorizeParams(p map[string]string) error {
+	for k, v := range p {
+		if !oauthAuthorizeParams[k] {
+			return fmt.Errorf("oauth.authorize_params: %q is not allowed (only access_type, prompt, include_granted_scopes, login_hint and hd)", k)
+		}
+		if v == "" || len(v) > maxOAuthParamLen || strings.IndexFunc(v, func(r rune) bool { return r < 0x20 || r > 0x7e }) >= 0 {
+			return fmt.Errorf("oauth.authorize_params.%s: 1 to %d printable ASCII characters", k, maxOAuthParamLen)
 		}
 	}
 	return nil
@@ -325,14 +446,25 @@ func (e *Engine) oauthRowOf(row credentialdef.Row) (oauthRow, error) {
 // PutOAuth creates an OAuth credential, pending connect. Create-only: a
 // credential of the name in this bucket is ErrKeyExists (change the config
 // by deleting and creating it again). allowedURLs, already normalised, nil
-// for the default: the resource alone.
-func (e *Engine) PutOAuth(ctx context.Context, id Identity, cfg OAuthConfig, allowedURLs *[]string) (Meta, error) {
+// for the default: the resource alone. clientSecret is a static client's
+// secret (RFC IM §3.1): sealed at once with the rest of the secret state and
+// never returned; required for a static client unless its
+// token_endpoint_auth is none, refused for any other.
+func (e *Engine) PutOAuth(ctx context.Context, id Identity, cfg OAuthConfig, allowedURLs *[]string, clientSecret string) (Meta, error) {
 	if !e.sealer.Enabled() {
 		return Meta{}, ErrNoKey
+	}
+	if err := validClientSecret(cfg.Client, clientSecret); err != nil {
+		return Meta{}, err
 	}
 	raw, err := newOAuthDefinition(cfg, allowedURLs, OAuthStatus{State: OAuthPendingConnect})
 	if err != nil {
 		return Meta{}, err
+	}
+	if cfg.Client.static() {
+		if raw, err = e.sealStaticClient(id, raw, clientSecret); err != nil {
+			return Meta{}, err
+		}
 	}
 	e.cryptoMu.Lock()
 	defer e.cryptoMu.Unlock()
@@ -347,6 +479,51 @@ func (e *Engine) PutOAuth(ctx context.Context, id Identity, cfg OAuthConfig, all
 		return Meta{}, err
 	}
 	return e.metaOf(row), nil
+}
+
+// validClientSecret checks the client secret given at create against the
+// client config: a static confidential client needs one, nothing else takes
+// one.
+func validClientSecret(c OAuthClientConfig, secret string) error {
+	switch {
+	case !c.static():
+		if secret != "" {
+			return errors.New("oauth.client.client_secret applies only to registration static")
+		}
+	case c.TokenEndpointAuth == OAuthAuthNone:
+		if secret != "" {
+			return errors.New("oauth.client.client_secret is not used with token_endpoint_auth none (a public client)")
+		}
+	case secret == "":
+		return fmt.Errorf("oauth.client.client_secret is required with registration static and token_endpoint_auth %s", c.TokenEndpointAuth)
+	case len(secret) > maxOAuthURLLen:
+		return fmt.Errorf("oauth.client.client_secret is longer than %d bytes", maxOAuthURLLen)
+	}
+	return nil
+}
+
+// sealStaticClient seals a static client's id and secret into the stored
+// definition raw (as newOAuthDefinition built it), at its state_version.
+// The id is also in the clear config; the copy in the secret is what the
+// token requests send, so both are bound to the same hash.
+func (e *Engine) sealStaticClient(id Identity, raw json.RawMessage, clientSecret string) (json.RawMessage, error) {
+	d, err := parseOAuthDef(raw)
+	if err != nil {
+		return nil, err
+	}
+	sec := oauthSecret{ClientID: d.Config.Client.ClientID, ClientSecret: clientSecret,
+		RegistrationIssuer: d.Config.Issuer, StateVersion: d.StateVersion}
+	pt, err := json.Marshal(sec)
+	if err != nil {
+		return nil, err
+	}
+	id.Bound = oauthBound(d.Config, d.AllowedURLs)
+	sealed, err := e.sealer.Seal(pt, id)
+	if err != nil {
+		return nil, err
+	}
+	d.Secret = &sealed
+	return json.Marshal(d)
 }
 
 // newOAuthDefinition builds the stored definition of an OAuth credential that

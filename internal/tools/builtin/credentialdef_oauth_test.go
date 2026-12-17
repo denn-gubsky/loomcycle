@@ -166,3 +166,57 @@ func TestCredentialDefOAuth_GetListShowStatusNotSecrets(t *testing.T) {
 		t.Errorf("revoked %d tokens on delete, want 1", len(revoked))
 	}
 }
+
+// RFC IM: a static client created through the tool shows its client id and
+// the redirect URI to register, never its secret; its connect answers an
+// authorization URL.
+func TestCredentialDefOAuth_StaticClientShowsIDAndRedirectNeverSecret(t *testing.T) {
+	c, ctx, f := oauthToolFixture(t)
+	const secret = "csecret-tool-static-42"
+	f.AddStaticClient("cid-tool", secret)
+	f.Set(func(f *oauthtest.Server) {
+		alt := f.Alt.URL
+		f.MetaOverride = func(m map[string]any) { m["token_endpoint"] = alt + "/token" }
+	})
+	c.OAuth.SetPublicURL("https://loom.example.test")
+	body := `{"op":"create","usage":"oauth","scope":"tenant","name":"gdocs","oauth":{"resource":"` + f.Resource() + `","issuer":"` + f.Srv.URL +
+		`","client":{"registration":"static","client_id":"cid-tool","client_secret":"` + secret + `"},"scopes":["docs"],"authorize_params":{"access_type":"offline","prompt":"consent"}}}`
+	created, res := credExec(t, c, ctx, body)
+	if res.IsError {
+		t.Fatalf("create: %s", res.Text)
+	}
+	texts := []string{res.Text}
+	oa, _ := created["oauth"].(map[string]any)
+	if oa["client_id"] != "cid-tool" || oa["registration"] != "static" || oa["token_endpoint_auth"] != "client_secret_post" ||
+		oa["redirect_uri"] != "https://loom.example.test"+credential.OAuthCallbackPath {
+		t.Errorf("create oauth = %v", oa)
+	}
+	// A code flow is bound to the principal who starts it: a call that
+	// carries none (only a run identity's user id) is refused.
+	if _, res := credExec(t, c, ctx, `{"op":"oauth_connect_start","scope":"tenant","name":"gdocs"}`); !res.IsError || !strings.Contains(res.Text, "signed-in principal") {
+		t.Errorf("connect without a principal = %s, want refused", res.Text)
+	}
+	ctx = auth.WithPrincipal(ctx, auth.Principal{TenantID: "tnt", Subject: "alice", Scopes: []string{auth.ScopeTenant}})
+	start, res := credExec(t, c, ctx, `{"op":"oauth_connect_start","scope":"tenant","name":"gdocs"}`)
+	if res.IsError {
+		t.Fatalf("connect: %s", res.Text)
+	}
+	texts = append(texts, res.Text)
+	authURL, _ := start["authorization_url"].(string)
+	if start["flow"] != "code" || !strings.Contains(authURL, "access_type=offline") {
+		t.Errorf("connect = %v", start)
+	}
+	for _, op := range []string{`{"op":"get","scope":"tenant","name":"gdocs"}`, `{"op":"list","scope":"tenant"}`,
+		`{"op":"oauth_connect_status","scope":"tenant","name":"gdocs"}`} {
+		_, res := credExec(t, c, ctx, op)
+		texts = append(texts, res.Text)
+		if !strings.Contains(res.Text, `"redirect_uri":"https://loom.example.test`+credential.OAuthCallbackPath+`"`) {
+			t.Errorf("%s does not show the redirect URI: %s", op, res.Text)
+		}
+	}
+	for _, text := range texts {
+		if strings.Contains(text, secret) {
+			t.Fatalf("a tool result carries the client secret: %s", text)
+		}
+	}
+}

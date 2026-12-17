@@ -75,7 +75,7 @@ func newOAuthRig(t *testing.T) *oauthRig {
 	t.Cleanup(cancel)
 	rig.mgr.SetBackground(bg)
 	if _, err := rig.engine.PutOAuth(context.Background(), rig.id, credential.OAuthConfig{Resource: rig.f.Resource(),
-		Client: credential.OAuthClientConfig{Registration: credential.OAuthRegistrationDynamic, TokenEndpointAuth: credential.OAuthAuthNone}}, nil); err != nil {
+		Client: credential.OAuthClientConfig{Registration: credential.OAuthRegistrationDynamic, TokenEndpointAuth: credential.OAuthAuthNone}}, nil, ""); err != nil {
 		t.Fatal(err)
 	}
 	rig.connect(t)
@@ -85,7 +85,7 @@ func newOAuthRig(t *testing.T) *oauthRig {
 // connect connects (again) the credential and waits for the grant.
 func (rig *oauthRig) connect(t *testing.T) {
 	t.Helper()
-	if _, err := rig.mgr.ConnectStart(context.Background(), rig.id); err != nil {
+	if _, err := rig.mgr.ConnectStart(context.Background(), rig.id, credential.OAuthConnectRequest{}); err != nil {
 		t.Fatal(err)
 	}
 	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(50 * time.Millisecond) {
