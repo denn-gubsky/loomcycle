@@ -257,7 +257,7 @@ describe("the credentials pages leave no English in the pseudo-locale", () => {
     const el = await render(pseudo(<OAuthConnect meta={meta} scope="user" onChanged={() => {}} deps={deps} />));
     await click(el.querySelector(".oauth-connect-actions button"));
     expect(el.querySelector(".oauth-code a")).not.toBeNull();
-    expect(findUntranslatedText(el, { allow: [...ALLOW, "cid-1", meta.oauth!.redirect_uri!] })).toEqual([]);
+    expect(findUntranslatedText(el, { allow: ALLOW })).toEqual([]);
   });
 });
 
