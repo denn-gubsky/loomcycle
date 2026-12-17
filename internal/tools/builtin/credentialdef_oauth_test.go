@@ -191,6 +191,12 @@ func TestCredentialDefOAuth_StaticClientShowsIDAndRedirectNeverSecret(t *testing
 		oa["redirect_uri"] != "https://loom.example.test"+credential.OAuthCallbackPath {
 		t.Errorf("create oauth = %v", oa)
 	}
+	// A code flow is bound to the principal who starts it: a call that
+	// carries none (only a run identity's user id) is refused.
+	if _, res := credExec(t, c, ctx, `{"op":"oauth_connect_start","scope":"tenant","name":"gdocs"}`); !res.IsError || !strings.Contains(res.Text, "signed-in principal") {
+		t.Errorf("connect without a principal = %s, want refused", res.Text)
+	}
+	ctx = auth.WithPrincipal(ctx, auth.Principal{TenantID: "tnt", Subject: "alice", Scopes: []string{auth.ScopeTenant}})
 	start, res := credExec(t, c, ctx, `{"op":"oauth_connect_start","scope":"tenant","name":"gdocs"}`)
 	if res.IsError {
 		t.Fatalf("connect: %s", res.Text)

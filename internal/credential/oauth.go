@@ -256,7 +256,10 @@ type oauthSecret struct {
 	CodeRedirect  string    `json:"code_redirect,omitempty"`
 	CodeExpiresAt time.Time `json:"code_expires_at,omitzero"`
 	CodeStartedBy string    `json:"code_started_by,omitempty"`
-	StateVersion  int64     `json:"state_version"`
+	// CodeStartedTenant is the starter's principal tenant: with
+	// CodeStartedBy, the signed-in person the callback must come from.
+	CodeStartedTenant string `json:"code_started_tenant,omitempty"`
+	StateVersion      int64  `json:"state_version"`
 }
 
 // registered reports whether the secret holds a client registration that
@@ -276,7 +279,7 @@ func (s *oauthSecret) clearGrant() {
 
 // clearCode drops the code flow under way: its state is then spent.
 func (s *oauthSecret) clearCode() {
-	s.CodeState, s.CodeVerifier, s.CodeRedirect, s.CodeStartedBy = "", "", "", ""
+	s.CodeState, s.CodeVerifier, s.CodeRedirect, s.CodeStartedBy, s.CodeStartedTenant = "", "", "", "", ""
 	s.CodeExpiresAt = time.Time{}
 }
 

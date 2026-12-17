@@ -41,6 +41,9 @@ const (
 	OAuthRefusedStateExpired  = "state_expired"
 	OAuthRefusedExchange      = "exchange_failed"
 	OAuthRefusedAuthorization = "authorization_refused"
+	// OAuthRefusedSession: the callback came from no Web UI session, or from
+	// one of another principal than the one who started the connect.
+	OAuthRefusedSession = "session_mismatch"
 )
 
 // OAuthCallbackError is a refused callback. Reason is one of the
@@ -142,11 +145,14 @@ func newPKCE() (verifier, challenge string, err error) {
 // ConnectCallback completes a code flow: the authorization server sent the
 // owner's browser back with code and state, or with an error code
 // (asError). It writes nothing for a state it does not know; it spends a
-// known one before the exchange, so a replayed callback finds nothing. The
-// grant is stored on the credential the state was made for, whoever's
-// browser completes it, and recorded as the connect of the subject who
-// started it.
-func (m *OAuthManager) ConnectCallback(ctx context.Context, state, code, asError string) (OAuthCallbackResult, error) {
+// known one before the exchange, so a replayed callback finds nothing.
+// by is the signed-in Web UI principal the callback comes from: it must be
+// the one who started the connect, or the state is spent and nothing is
+// stored. Else an attacker could start a connect and have a victim's
+// browser approve it (the victim's account lands in the attacker's
+// credential), or the reverse. The grant is recorded as the starter's
+// connect.
+func (m *OAuthManager) ConnectCallback(ctx context.Context, state, code, asError string, by OAuthCallbackPerson) (OAuthCallbackResult, error) {
 	id, err := m.engine.codeStateOwner(state)
 	if err != nil {
 		return OAuthCallbackResult{}, m.refuseCallback(nil, "", OAuthRefusedStateUnknown)
@@ -161,6 +167,12 @@ func (m *OAuthManager) ConnectCallback(ctx context.Context, state, code, asError
 		return OAuthCallbackResult{}, m.refuseCallback(&r, "", OAuthRefusedStateUnknown)
 	}
 	issuer := sec.Endpoints.Issuer
+	if !sameStarter(sec, by) {
+		// Spend the state: the approval may be the wrong person's, and a
+		// browser that holds this link once must not get a second try.
+		m.loseGrant(ctx, r, "the connect was completed from another session than the one that started it; start again", "oauth_connect_failed")
+		return OAuthCallbackResult{}, m.refuseCallback(&r, issuer, OAuthRefusedSession)
+	}
 	if !m.now().Before(sec.CodeExpiresAt) {
 		m.loseGrant(ctx, r, "authorization expired; start again", "oauth_connect_failed")
 		return OAuthCallbackResult{}, m.refuseCallback(&r, issuer, OAuthRefusedStateExpired)
@@ -198,6 +210,20 @@ func (m *OAuthManager) ConnectCallback(ctx context.Context, state, code, asError
 		return OAuthCallbackResult{}, m.refuseCallback(&r, issuer, OAuthRefusedStateUnknown)
 	}
 	return OAuthCallbackResult{Scope: r.row.Scope, ConnectedAs: name}, nil
+}
+
+// sameStarter reports whether by is the principal who started the code
+// flow sec holds, compared in constant time. A start always records one
+// (ConnectStart refuses without), so an empty one matches nothing.
+func sameStarter(sec oauthSecret, by OAuthCallbackPerson) bool {
+	if sec.CodeStartedTenant == "" || sec.CodeStartedBy == "" || by.Tenant == "" || by.Subject == "" {
+		return false
+	}
+	// Both compared whole, without a short cut, so the time says nothing
+	// about which part differed.
+	tenant := subtle.ConstantTimeCompare([]byte(sec.CodeStartedTenant), []byte(by.Tenant))
+	subject := subtle.ConstantTimeCompare([]byte(sec.CodeStartedBy), []byte(by.Subject))
+	return tenant&subject == 1
 }
 
 // refuseCallback records a refused callback (oauth_refused, with the

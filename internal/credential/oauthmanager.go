@@ -54,12 +54,22 @@ type OAuthConnectStart struct {
 
 // OAuthConnectRequest is how a connect is asked for. Flow is "" for the
 // credential's default (its client.flow, else code for a static client and
-// device for a dynamic one). StartedBy names the subject who started it: a
-// code flow's callback carries no bearer, so the grant it stores is
-// recorded as that subject's connect.
+// device for a dynamic one). StartedTenant and StartedBy are the
+// authenticated principal who started it (never a caller-supplied user id):
+// a code flow's callback carries no bearer, so it is completed only from a
+// Web UI session of that same principal, and the grant is recorded as their
+// connect. A code flow refuses to start without them.
 type OAuthConnectRequest struct {
-	Flow      string
-	StartedBy string
+	Flow          string
+	StartedTenant string
+	StartedBy     string
+}
+
+// OAuthCallbackPerson is the signed-in Web UI principal a code flow's
+// callback comes from; zero when the browser has no session.
+type OAuthCallbackPerson struct {
+	Tenant  string
+	Subject string
 }
 
 // OAuthCallbackPath is the code flow's redirect route under
@@ -68,6 +78,11 @@ const OAuthCallbackPath = "/v1/_oauth/credential/callback"
 
 // oauthCodeTTL is how long a code flow's state is good for (RFC IM Q3).
 const oauthCodeTTL = 10 * time.Minute
+
+// ErrOAuthCodeNoStarter: a code flow was asked for by a call that carries
+// no authenticated principal (open mode, or a run with none), so there is
+// no person its callback could be bound to.
+var ErrOAuthCodeNoStarter = errors.New("credential: the OAuth code flow must be started by a signed-in principal, whose Web UI session then completes it")
 
 // ErrOAuthNoPublicURL: a code flow was asked for on a deployment without
 // LOOMCYCLE_PUBLIC_URL, which its redirect URI is built from.
@@ -238,6 +253,9 @@ func (m *OAuthManager) ConnectStart(ctx context.Context, id Identity, req OAuthC
 	if flow == OAuthFlowCode && redirect == "" {
 		return OAuthConnectStart{}, ErrOAuthNoPublicURL
 	}
+	if flow == OAuthFlowCode && (req.StartedTenant == "" || req.StartedBy == "") {
+		return OAuthConnectStart{}, ErrOAuthCodeNoStarter
+	}
 	sec, err := m.engine.openOAuthSecret(r)
 	if err != nil {
 		return OAuthConnectStart{}, err
@@ -257,7 +275,7 @@ func (m *OAuthManager) ConnectStart(ctx context.Context, id Identity, req OAuthC
 		return OAuthConnectStart{}, errors.New("credential: the OAuth credential changed while the connect started; try again")
 	}
 	if flow == OAuthFlowCode {
-		return m.startCode(ctx, r, sec, redirect, req.StartedBy)
+		return m.startCode(ctx, r, sec, redirect, req)
 	}
 	dev, sec, err := m.authorizeDevice(ctx, r, sec)
 	if err != nil {
@@ -321,7 +339,7 @@ func staticClientHeld(r oauthRow, sec oauthSecret) error {
 // startCode starts a code flow over r, whose connect lease is held:
 // discovers, then seals a fresh PKCE verifier and state with the redirect
 // URI and who started it, and answers the authorization URL.
-func (m *OAuthManager) startCode(ctx context.Context, r oauthRow, sec oauthSecret, redirect, startedBy string) (OAuthConnectStart, error) {
+func (m *OAuthManager) startCode(ctx context.Context, r oauthRow, sec oauthSecret, redirect string, req OAuthConnectRequest) (OAuthConnectStart, error) {
 	// A device poller of an earlier start must not store a grant over this
 	// one; its writes would lose to the one below anyway.
 	m.stopPoller(r.key())
@@ -349,7 +367,8 @@ func (m *OAuthManager) startCode(ctx context.Context, r oauthRow, sec oauthSecre
 	sec.Endpoints = ep
 	sec.ClientID, sec.RegistrationIssuer = cfg.Client.ClientID, ep.Issuer
 	sec.CodeState, sec.CodeVerifier, sec.CodeRedirect = state, verifier, redirect
-	sec.CodeExpiresAt, sec.CodeStartedBy = now.Add(oauthCodeTTL), startedBy
+	sec.CodeExpiresAt = now.Add(oauthCodeTTL)
+	sec.CodeStartedTenant, sec.CodeStartedBy = req.StartedTenant, req.StartedBy
 	authURL, err := authorizationURL(cfg, sec, challenge)
 	if err != nil {
 		return OAuthConnectStart{}, err

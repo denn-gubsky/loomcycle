@@ -139,7 +139,7 @@ func (c *CredentialDef) execOAuthOp(ctx context.Context, tenantID, scope, scopeI
 	id := credential.Identity{TenantID: tenantID, Scope: scope, ScopeID: scopeID, Name: in.Name}
 	switch in.Op {
 	case "oauth_connect_start":
-		start, err := c.OAuth.ConnectStart(ctx, id, credential.OAuthConnectRequest{Flow: in.Flow, StartedBy: callerSubject(ctx)})
+		start, err := c.OAuth.ConnectStart(ctx, id, connectRequest(ctx, in.Flow))
 		c.recordOAuth(ctx, "oauth_connect_start", id, "", start.Flow, err)
 		if err != nil {
 			return oauthOpErr(in.Op, in.Name, scope, err), nil
@@ -149,7 +149,7 @@ func (c *CredentialDef) execOAuthOp(ctx context.Context, tenantID, scope, scopeI
 				"name": in.Name, "scope": scope, "status": credential.OAuthPendingConnect, "flow": start.Flow,
 				"authorization_url": start.AuthorizationURL, "expires_in": start.ExpiresIn,
 				"redirect_uri": c.OAuth.RedirectURI(),
-				"next":         "Open authorization_url in a browser and approve; you are sent back to loomcycle. Then check with oauth_connect_status.",
+				"next":         "Open authorization_url in a browser signed in to the loomcycle Web UI as you, and approve; on the page loomcycle then shows, confirm. Then check with oauth_connect_status.",
 			})
 		}
 		out := map[string]any{"flow": start.Flow,
@@ -194,14 +194,17 @@ func oauthOpErr(op, name, scope string, err error) tools.Result {
 	return errResult(op + ": " + err.Error())
 }
 
-// callerSubject is who makes this call: the principal's subject, else the
-// run identity's user. Recorded as who started a code flow, whose callback
-// carries no bearer.
-func callerSubject(ctx context.Context) string {
-	if p, ok := auth.PrincipalFromContext(ctx); ok && p.Subject != "" {
-		return p.Subject
+// connectRequest asks for a connect by flow, naming the authenticated
+// principal who makes this call. Only the principal (never the run's
+// caller-supplied user id): a code flow's callback is accepted only from
+// that principal's Web UI session, so the starter must be one a session can
+// be. Without one a code flow is refused (ErrOAuthCodeNoStarter).
+func connectRequest(ctx context.Context, flow string) credential.OAuthConnectRequest {
+	req := credential.OAuthConnectRequest{Flow: flow}
+	if p, ok := auth.PrincipalFromContext(ctx); ok {
+		req.StartedTenant, req.StartedBy = p.TenantID, p.Subject
 	}
-	return tools.RunIdentity(ctx).UserID
+	return req
 }
 
 // addRedirectURI adds the code flow's redirect URI to a static OAuth

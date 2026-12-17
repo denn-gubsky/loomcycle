@@ -3,12 +3,12 @@ package http
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/credential"
 )
 
@@ -18,28 +18,91 @@ type fakeCallbacker struct {
 	err   error
 	calls int
 	got   [3]string
+	by    credential.OAuthCallbackPerson
 }
 
-func (f *fakeCallbacker) ConnectCallback(_ context.Context, state, code, asError string) (credential.OAuthCallbackResult, error) {
+func (f *fakeCallbacker) ConnectCallback(_ context.Context, state, code, asError string, by credential.OAuthCallbackPerson) (credential.OAuthCallbackResult, error) {
 	f.calls++
 	f.got = [3]string{state, code, asError}
+	f.by = by
 	return f.res, f.err
 }
 
+// callbackServer is a server with sign-in configured: an open-mode server
+// refuses every form POST (openmode_guard.go), and a code flow cannot start
+// there anyway (no principal to bind it to).
 func callbackServer(t *testing.T, cb oauthCredentialCallbacker) *Server {
 	t.Helper()
-	srv := New(makeBaseConfig(), &stubResolver{}, nil, concurrency.New(8, 8, 5*time.Second), nil)
+	srv := newAppFixture(t, "tenant").s
 	if cb != nil {
 		srv.SetOAuthCredentialCallback(cb)
 	}
 	return srv
 }
 
+// postCallback is the confirmation page's form submission.
+func postCallback(form url.Values) *http.Request {
+	r := newLocalRequest("POST", credential.OAuthCallbackPath, strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	return r
+}
+
+// The authorization server's redirect is a cross-site navigation, which
+// carries no SameSite=Strict session cookie: the GET only shows a
+// confirmation page whose same-site POST does carry it. The GET itself
+// never reaches the manager, so it can store no grant.
+func TestOAuthCredentialCallback_RedirectOnlyShowsAConfirmationForm(t *testing.T) {
+	cb := &fakeCallbacker{res: credential.OAuthCallbackResult{Scope: "tenant"}}
+	rec := httptest.NewRecorder()
+	callbackServer(t, cb).Mux().ServeHTTP(rec, newLocalRequest("GET", credential.OAuthCallbackPath+"?code=c%22%3E1&state=st-1", nil))
+	if cb.calls != 0 {
+		t.Fatalf("the redirect reached the manager %d times", cb.calls)
+	}
+	body := rec.Body.String()
+	if rec.Code != 200 || !strings.Contains(body, `method="post"`) || !strings.Contains(body, `action="`+credential.OAuthCallbackPath+`"`) {
+		t.Errorf("status %d, body %s; want a POST form to the callback", rec.Code, body)
+	}
+	if !strings.Contains(body, `value="st-1"`) || !strings.Contains(body, `value="c&#34;&gt;1"`) {
+		t.Errorf("the form does not carry the escaped state and code: %s", body)
+	}
+	assertCallbackHeaders(t, rec)
+}
+
+// The POST completes the connect as the browser's signed-in Web UI session:
+// the manager is told who that is, and checks it is who started it.
+func TestOAuthCredentialCallback_PostPassesTheSessionsPrincipal(t *testing.T) {
+	f := newAppFixture(t, "tenant")
+	cb := &fakeCallbacker{res: credential.OAuthCallbackResult{Scope: "user"}}
+	f.s.SetOAuthCredentialCallback(cb)
+	form := url.Values{"state": {"st-1"}, "code": {"code-1"}}
+	r := postCallback(form)
+	r.Header.Set("User-Agent", testUA)
+	r.AddCookie(f.cookie)
+	rec := httptest.NewRecorder()
+	f.s.Mux().ServeHTTP(rec, r)
+	if rec.Code != 303 || rec.Header().Get("Location") != "/ui/my-credentials" {
+		t.Errorf("%d → %q, want 303 → /ui/my-credentials (%s)", rec.Code, rec.Header().Get("Location"), rec.Body.String())
+	}
+	if cb.got != [3]string{"st-1", "code-1", ""} || cb.by != (credential.OAuthCallbackPerson{Tenant: "acme", Subject: "google:100"}) {
+		t.Errorf("manager got %v as %+v", cb.got, cb.by)
+	}
+	assertCallbackHeaders(t, rec)
+
+	// No session cookie: the manager is told there is no one (and refuses).
+	cb2 := &fakeCallbacker{err: &credential.OAuthCallbackError{Reason: credential.OAuthRefusedSession}}
+	f.s.SetOAuthCredentialCallback(cb2)
+	rec = httptest.NewRecorder()
+	f.s.Mux().ServeHTTP(rec, postCallback(form))
+	if cb2.calls != 1 || cb2.by != (credential.OAuthCallbackPerson{}) || rec.Code != 403 {
+		t.Errorf("without a session: calls %d as %+v, status %d; want one call as nobody, 403", cb2.calls, cb2.by, rec.Code)
+	}
+}
+
 func TestOAuthCredentialCallback_SuccessSendsTheBrowserToItsCredentialsPage(t *testing.T) {
 	for scope, page := range map[string]string{"user": "/ui/my-credentials", "tenant": "/ui/credentials"} {
 		cb := &fakeCallbacker{res: credential.OAuthCallbackResult{Scope: scope}}
 		rec := httptest.NewRecorder()
-		callbackServer(t, cb).Mux().ServeHTTP(rec, newLocalRequest("GET", credential.OAuthCallbackPath+"?code=code-1&state=st-1", nil))
+		callbackServer(t, cb).Mux().ServeHTTP(rec, postCallback(url.Values{"code": {"code-1"}, "state": {"st-1"}}))
 		if rec.Code != 303 || rec.Header().Get("Location") != page {
 			t.Errorf("%s: %d → %q, want 303 → %s", scope, rec.Code, rec.Header().Get("Location"), page)
 		}
@@ -55,11 +118,12 @@ func TestOAuthCredentialCallback_RefusalShowsAPageWithoutTheCodeOrState(t *testi
 		credential.OAuthRefusedStateUnknown:  400,
 		credential.OAuthRefusedStateExpired:  400,
 		credential.OAuthRefusedAuthorization: 400,
+		credential.OAuthRefusedSession:       403,
 		credential.OAuthRefusedExchange:      502,
 	} {
 		cb := &fakeCallbacker{err: &credential.OAuthCallbackError{Reason: reason}}
 		rec := httptest.NewRecorder()
-		callbackServer(t, cb).Mux().ServeHTTP(rec, newLocalRequest("GET", credential.OAuthCallbackPath+"?code=code-SECRET&state=state-SECRET", nil))
+		callbackServer(t, cb).Mux().ServeHTTP(rec, postCallback(url.Values{"code": {"code-SECRET"}, "state": {"state-SECRET"}}))
 		if rec.Code != status {
 			t.Errorf("%s: status %d, want %d", reason, rec.Code, status)
 		}
@@ -72,20 +136,31 @@ func TestOAuthCredentialCallback_RefusalShowsAPageWithoutTheCodeOrState(t *testi
 
 func TestOAuthCredentialCallback_RepeatedParameterIsRefusedBeforeTheManager(t *testing.T) {
 	cb := &fakeCallbacker{}
+	srv := callbackServer(t, cb)
 	rec := httptest.NewRecorder()
-	callbackServer(t, cb).Mux().ServeHTTP(rec, newLocalRequest("GET", credential.OAuthCallbackPath+"?code=a&state=s1&state=s2", nil))
+	srv.Mux().ServeHTTP(rec, newLocalRequest("GET", credential.OAuthCallbackPath+"?code=a&state=s1&state=s2", nil))
+	if rec.Code != 400 {
+		t.Errorf("GET status %d, want 400", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	srv.Mux().ServeHTTP(rec, postCallback(url.Values{"code": {"a"}, "state": {"s1", "s2"}}))
 	if rec.Code != 400 || cb.calls != 0 {
-		t.Errorf("status %d, manager called %d times; want 400 and none", rec.Code, cb.calls)
+		t.Errorf("POST status %d, manager called %d times; want 400 and none", rec.Code, cb.calls)
 	}
 }
 
 func TestOAuthCredentialCallback_WithoutAManagerAnswersNotFound(t *testing.T) {
-	rec := httptest.NewRecorder()
-	callbackServer(t, nil).Mux().ServeHTTP(rec, newLocalRequest("GET", credential.OAuthCallbackPath+"?code=a&state=s", nil))
-	if rec.Code != 404 {
-		t.Errorf("status %d, want 404", rec.Code)
+	for _, r := range []*http.Request{
+		newLocalRequest("GET", credential.OAuthCallbackPath+"?code=a&state=s", nil),
+		postCallback(url.Values{"code": {"a"}, "state": {"s"}}),
+	} {
+		rec := httptest.NewRecorder()
+		callbackServer(t, nil).Mux().ServeHTTP(rec, r)
+		if rec.Code != 404 {
+			t.Errorf("%s: status %d, want 404", r.Method, rec.Code)
+		}
+		assertCallbackHeaders(t, rec)
 	}
-	assertCallbackHeaders(t, rec)
 }
 
 func assertCallbackHeaders(t *testing.T, rec *httptest.ResponseRecorder) {

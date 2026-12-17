@@ -55,6 +55,13 @@ func (h *oauthHarness) createStatic(t *testing.T, id Identity) {
 	}
 }
 
+// starterReq starts a connect as alice of tenant acme; alice is her Web UI
+// session at the callback.
+var (
+	starterReq = OAuthConnectRequest{StartedTenant: "acme", StartedBy: "alice"}
+	alice      = OAuthCallbackPerson{Tenant: "acme", Subject: "alice"}
+)
+
 // startCode creates (when absent) and starts a code flow for id, returning
 // the authorization URL and the state in it.
 func (h *oauthHarness) startCode(t *testing.T, id Identity) (string, string) {
@@ -62,7 +69,7 @@ func (h *oauthHarness) startCode(t *testing.T, id Identity) (string, string) {
 	if _, err := h.e.Get(context.Background(), id); err != nil {
 		h.createStatic(t, id)
 	}
-	start, err := h.m.ConnectStart(context.Background(), id, OAuthConnectRequest{StartedBy: "alice"})
+	start, err := h.m.ConnectStart(context.Background(), id, starterReq)
 	if err != nil {
 		t.Fatalf("ConnectStart: %v", err)
 	}
@@ -262,7 +269,7 @@ func TestOAuthCodeFlow_ConnectsAndRecordsTheStarter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := h.m.ConnectCallback(context.Background(), state, code, "")
+	res, err := h.m.ConnectCallback(context.Background(), state, code, "", alice)
 	if err != nil {
 		t.Fatalf("callback: %v", err)
 	}
@@ -302,12 +309,12 @@ func TestOAuthCodeFlow_ReplayedStateIsRefusedAndWritesNothing(t *testing.T) {
 	id := oauthID("gdocs")
 	authURL, state := h.startCode(t, id)
 	code, _ := h.f.Approve(authURL)
-	if _, err := h.m.ConnectCallback(context.Background(), state, code, ""); err != nil {
+	if _, err := h.m.ConnectCallback(context.Background(), state, code, "", alice); err != nil {
 		t.Fatal(err)
 	}
 	before, _ := h.st.CredentialDefGet(context.Background(), "t", "tenant", "", "gdocs")
 	tokens := h.f.Count("token")
-	_, err := h.m.ConnectCallback(context.Background(), state, code, "")
+	_, err := h.m.ConnectCallback(context.Background(), state, code, "", alice)
 	if got := callbackReason(err); got != OAuthRefusedStateUnknown {
 		t.Errorf("replay: reason %q (%v), want state_unknown", got, err)
 	}
@@ -337,17 +344,17 @@ func TestOAuthCodeFlow_UnknownMismatchedOrSupersededStateIsRefused(t *testing.T)
 		"oversized":             strings.Repeat("a", maxCodeStateLen+1),
 		"envelope only, sealed": "." + env,
 	} {
-		_, err := h.m.ConnectCallback(context.Background(), s, "code-x", "")
+		_, err := h.m.ConnectCallback(context.Background(), s, "code-x", "", alice)
 		if got := callbackReason(err); got != OAuthRefusedStateUnknown {
 			t.Errorf("%s: reason %q, want state_unknown", name, got)
 		}
 	}
 	// A second start supersedes the first: the first state is spent.
-	if _, err := h.m.ConnectStart(context.Background(), id, OAuthConnectRequest{}); err != nil {
+	if _, err := h.m.ConnectStart(context.Background(), id, starterReq); err != nil {
 		t.Fatal(err)
 	}
 	code, _ := h.f.Approve(authURL)
-	if _, err := h.m.ConnectCallback(context.Background(), state, code, ""); callbackReason(err) != OAuthRefusedStateUnknown {
+	if _, err := h.m.ConnectCallback(context.Background(), state, code, "", alice); callbackReason(err) != OAuthRefusedStateUnknown {
 		t.Errorf("superseded state: %v, want state_unknown", err)
 	}
 	if n := h.f.Count("token"); n != 0 {
@@ -364,7 +371,7 @@ func TestOAuthCodeFlow_ExpiredStateIsRefused(t *testing.T) {
 	authURL, state := h.startCode(t, id)
 	code, _ := h.f.Approve(authURL)
 	h.clock.advance(oauthCodeTTL + time.Second)
-	_, err := h.m.ConnectCallback(context.Background(), state, code, "")
+	_, err := h.m.ConnectCallback(context.Background(), state, code, "", alice)
 	if got := callbackReason(err); got != OAuthRefusedStateExpired {
 		t.Errorf("reason %q, want state_expired", got)
 	}
@@ -395,7 +402,7 @@ func TestOAuthCodeFlow_FailedExchangeAndDeniedApprovalLoseTheConnect(t *testing.
 	h := newStaticHarness(t)
 	id := oauthID("gdocs")
 	_, state := h.startCode(t, id)
-	_, err := h.m.ConnectCallback(context.Background(), state, "code-never-issued", "")
+	_, err := h.m.ConnectCallback(context.Background(), state, "code-never-issued", "", alice)
 	if got := callbackReason(err); got != OAuthRefusedExchange {
 		t.Errorf("wrong code: reason %q, want exchange_failed", got)
 	}
@@ -403,7 +410,7 @@ func TestOAuthCodeFlow_FailedExchangeAndDeniedApprovalLoseTheConnect(t *testing.
 		t.Errorf("after a failed exchange: %q (%s)", r.def.Status.State, r.def.Status.LastError)
 	}
 	_, state = h.startCode(t, id)
-	_, err = h.m.ConnectCallback(context.Background(), state, "", "access_denied")
+	_, err = h.m.ConnectCallback(context.Background(), state, "", "access_denied", alice)
 	if got := callbackReason(err); got != OAuthRefusedAuthorization {
 		t.Errorf("denied: reason %q, want authorization_refused", got)
 	}
@@ -447,7 +454,7 @@ func TestOAuthRefresh_StaticClientSendsItsSecretAndKeepsItOnInvalidClient(t *tes
 	id := oauthID("gdocs")
 	authURL, state := h.startCode(t, id)
 	code, _ := h.f.Approve(authURL)
-	if _, err := h.m.ConnectCallback(context.Background(), state, code, ""); err != nil {
+	if _, err := h.m.ConnectCallback(context.Background(), state, code, "", alice); err != nil {
 		t.Fatal(err)
 	}
 	h.clock.advance(time.Hour)
@@ -520,7 +527,7 @@ func TestOAuthConnectStart_RestoredStaticClientWithoutItsSecretIsRefused(t *test
 	if _, err := h.st.CredentialDefPut(context.Background(), rowWith(oauthID("restored"), def)); err != nil {
 		t.Fatal(err)
 	}
-	_, err = h.m.ConnectStart(context.Background(), oauthID("restored"), OAuthConnectRequest{})
+	_, err = h.m.ConnectStart(context.Background(), oauthID("restored"), starterReq)
 	if err == nil || !strings.Contains(err.Error(), "create it again") {
 		t.Errorf("err = %v, want refused naming the fix", err)
 	}
@@ -543,7 +550,7 @@ func TestOAuthCodeFlow_ConcurrentCallbacksExchangeOnce(t *testing.T) {
 	h.f.Set(func(f *oauthtest.Server) { f.TokenDelay = 300 * time.Millisecond })
 	done := make(chan error, 1)
 	go func() {
-		_, err := h.m.ConnectCallback(context.Background(), state, code, "")
+		_, err := h.m.ConnectCallback(context.Background(), state, code, "", alice)
 		done <- err
 	}()
 	deadline := time.Now().Add(5 * time.Second)
@@ -553,7 +560,7 @@ func TestOAuthCodeFlow_ConcurrentCallbacksExchangeOnce(t *testing.T) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	if _, err := h.m.ConnectCallback(context.Background(), state, code, ""); callbackReason(err) != OAuthRefusedStateUnknown {
+	if _, err := h.m.ConnectCallback(context.Background(), state, code, "", alice); callbackReason(err) != OAuthRefusedStateUnknown {
 		t.Errorf("second callback: %v, want state_unknown", err)
 	}
 	if err := <-done; err != nil {
@@ -561,5 +568,57 @@ func TestOAuthCodeFlow_ConcurrentCallbacksExchangeOnce(t *testing.T) {
 	}
 	if n := h.f.Count("token"); n != 1 {
 		t.Errorf("the code was exchanged %d times, want once", n)
+	}
+}
+
+// The callback is bound to the person who started the connect: from no
+// session, another subject, or alice's name in another tenant, it stores
+// nothing, never exchanges the code, and spends the state, so alice's own
+// browser cannot then complete an attacker-steered approval either.
+func TestOAuthCodeFlow_CallbackFromAnotherPersonIsRefusedAndSpendsTheState(t *testing.T) {
+	for name, by := range map[string]OAuthCallbackPerson{
+		"no session":     {},
+		"other subject":  {Tenant: "acme", Subject: "mallory"},
+		"other tenant":   {Tenant: "evil", Subject: "alice"},
+		"subject prefix": {Tenant: "acme", Subject: "alic"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newStaticHarness(t)
+			id := oauthID("gdocs")
+			authURL, state := h.startCode(t, id)
+			code, err := h.f.Approve(authURL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := h.m.ConnectCallback(context.Background(), state, code, "", by); callbackReason(err) != OAuthRefusedSession {
+				t.Fatalf("err = %v, want %s", err, OAuthRefusedSession)
+			}
+			if n := h.f.Count("token"); n != 0 {
+				t.Errorf("the code was exchanged %d times", n)
+			}
+			r, sec := h.secretOf(t, id)
+			if r.def.Status.State == OAuthConnected || sec.RefreshToken != "" || sec.CodeState != "" {
+				t.Errorf("state %q, refresh held %t, state left %t", r.def.Status.State, sec.RefreshToken != "", sec.CodeState != "")
+			}
+			if _, err := h.m.ConnectCallback(context.Background(), state, code, "", alice); callbackReason(err) != OAuthRefusedStateUnknown {
+				t.Errorf("after the refusal the starter's callback = %v, want %s", err, OAuthRefusedStateUnknown)
+			}
+		})
+	}
+}
+
+// A code flow is bound to an authenticated principal: a start without one
+// (open mode, a run with no principal) is refused before anything is written.
+func TestOAuthConnectStart_CodeFlowWithoutAStarterIsRefused(t *testing.T) {
+	h := newStaticHarness(t)
+	id := oauthID("gdocs")
+	h.createStatic(t, id)
+	for _, req := range []OAuthConnectRequest{{}, {StartedBy: "alice"}, {StartedTenant: "acme"}} {
+		if _, err := h.m.ConnectStart(context.Background(), id, req); !errors.Is(err, ErrOAuthCodeNoStarter) {
+			t.Errorf("%+v: err = %v, want ErrOAuthCodeNoStarter", req, err)
+		}
+	}
+	if _, sec := h.secretOf(t, id); sec.CodeState != "" {
+		t.Error("a refused start left a state")
 	}
 }

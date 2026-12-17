@@ -587,6 +587,7 @@ POST /v1/_memory/sql/x/query	any	false	read sqlmem:x
 GET /v1/_memory/sql/x/schema	any	false	read sqlmem:x
 HEAD /v1/_memory/sql/x/schema	any	false	read sqlmem:x
 POST /v1/_memorybackenddef	substrate:tenant	false	read def:memorybackend/*
+POST /v1/_oauth/credential/callback	substrate:admin	false	-
 POST /v1/_oauth/revoke	substrate:admin	false	-
 POST /v1/_oauth/token	substrate:admin	false	-
 POST /v1/_ontology	substrate:tenant	false	read document:*
