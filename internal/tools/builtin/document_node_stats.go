@@ -759,7 +759,7 @@ func (d *Document) NodeStatsPass(ctx context.Context, key sqlmem.ScopeKey, tenan
 		if err != nil {
 			return ans, err
 		}
-		if len(lenses.Lenses) > 0 {
+		if len(lenses.Lenses) > 0 || len(lenses.Pruned) > 0 {
 			ans.Lenses = lenses
 			// The plan resolved its lenses before the stage fitted any: read them
 			// again, so a basis fitted now is the one this pass computes in.

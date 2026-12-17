@@ -353,3 +353,39 @@ func TestNodeStatsLens_PlanCountsTheLensSchemesNodeStats(t *testing.T) {
 		}
 	}
 }
+
+// TestNodeStatsLens_PlanCountsTheLensSchemesShiftPoints: a lens's schemes' shift
+// points are computed in it, so a change of the lens stales them as it does their
+// node statistics; their count and share points read no vector and are not counted.
+func TestNodeStatsLens_PlanCountsTheLensSchemesShiftPoints(t *testing.T) {
+	d, k := newLensStatsCorpus(t, lensStatsOntologyMD, false)
+	nodeStatsRun(t, d, k.f.operator, computeAll)
+	key, _, err := d.ontologyTenantKey(k.f.operator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Two shift points of memo and one of letter, as the series stage writes them
+	// once a period and an earlier one each have enough members.
+	for i, node := range []string{k.memo, k.memo, k.letter} {
+		if err := d.exec(k.f.operator, key, `INSERT INTO measure_points (measure, node_id, subject_id, period_start, period,
+			value_sum, members, groups, sources, basis, fallback_share, inputs_sha256, members_sha256, computed_at)
+			VALUES (?, ?, '', ?, 'month', 0.5, 3, 0, 0, 0, 0, 'in', 'mem', ?)`, measureShift, node, int64(i+1), int64(i+1)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, err := d.planCount(k.f.operator, key, `SELECT count(*) FROM measure_points WHERE measure <> ? AND node_id IN (?, ?)`,
+		measureShift, k.memo, k.letter); err != nil || n == 0 {
+		t.Fatalf("precondition: %d count/share points of memo and letter (%v); the test needs some not to count", n, err)
+	}
+	lens := k.lensChunk(t, "shape")
+	for _, op := range []string{connector.OntologyPlanRetire, connector.OntologyPlanDelete} {
+		res, err := d.PlanOntology(k.f.operator, []connector.OntologyChange{{Op: op, Entry: lens}})
+		if err != nil || len(res.Changes) != 1 {
+			t.Fatalf("%s: %v %+v", op, err, res)
+		}
+		got := planCount(t, res.Changes[0], "measure_points")
+		if got.N != 3 || got.Effect != connector.OntologyEffectStale || len(got.Sample) != 2 {
+			t.Errorf("%s shape: measure_points = %+v, want 3 shift points of memo and letter, stale", op, got)
+		}
+	}
+}

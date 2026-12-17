@@ -237,3 +237,31 @@ func TestLensBasisRefit_CorpusDriftNeedsBothFloors(t *testing.T) {
 		t.Errorf("a changed exclusion does not refit")
 	}
 }
+
+// TestLensBasis_UndeclaredLensIsPruned: a lens deleted from the ontology loses its
+// stored bases at the next full compute; a lens still declared (in force, or retired)
+// keeps them.
+func TestLensBasis_UndeclaredLensIsPruned(t *testing.T) {
+	d, k := newLensBasisCorpus(t)
+	nodeStatsRun(t, d, k.f.operator, computeAll)
+	for _, name := range []string{"stance", "old"} {
+		if got := lensVersions(t, d, k.f.operator, name); len(got) != 1 {
+			t.Fatalf("precondition: %s versions = %v, want [1]", name, got)
+		}
+	}
+	k.f.c.exec(map[string]any{"op": "delete_chunk", "scope": "tenant", "id": k.lensChunk(t, "old")})
+	read, _ := d.tenantOntologyRead(k.f.operator)
+	if lensDeclared(read, "old") {
+		t.Fatal("precondition: old is still declared after its chunk was deleted")
+	}
+	rep := nodeStatsRun(t, d, k.f.operator, computeAll)
+	if got := lensVersions(t, d, k.f.operator, "old"); len(got) != 0 {
+		t.Errorf("undeclared old keeps versions %v, want none", got)
+	}
+	if got := lensVersions(t, d, k.f.operator, "stance"); len(got) != 1 {
+		t.Errorf("declared stance versions = %v, want [1] kept", got)
+	}
+	if rep.Lenses == nil || len(rep.Lenses.Pruned) != 1 || rep.Lenses.Pruned[0] != "old" {
+		t.Errorf("report pruned = %+v, want [old]", rep.Lenses)
+	}
+}
