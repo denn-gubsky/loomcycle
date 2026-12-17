@@ -393,12 +393,14 @@ Since #2051 (RFC FB Phase 1).
 
 Some MCP servers take no API key: they are protected by OAuth, and every
 access token they accept is short-lived. An **OAuth credential** holds such a
-connection. Its owner connects it once, by approving a code in a browser
-(the OAuth device grant, RFC 8628); from then on loomcycle refreshes the
+connection. Its owner connects it once in a browser: by approving a code
+(the OAuth device grant, RFC 8628), or, for a client registered by hand, by
+signing in through the authorization code flow ([below](#a-client-you-registered-yourself--registration-static-and-the-code-flow-rfc-im));
+from then on loomcycle refreshes the
 access token itself and substitutes it wherever the credential is named as
 `$oauth:<name>`, exactly where a `$cred:` value would go. Nobody — the
-model, the owner, the operator — sees the access token, the refresh token or
-the device code.
+model, the owner, the operator — sees the access token, the refresh token,
+the device code or the authorization code.
 
 Why this and not a `$cred:` holding a token you copied: the server's access
 tokens expire in minutes, and every refresh rotates the refresh token. A
@@ -416,7 +418,8 @@ credentialdef  op=create  scope=user  name=docs-server  usage=oauth
                oauth={"resource": "https://docs.example.com/mcp"}
 // optional: "issuer" (when the resource lists more than one authorization
 // server), "scopes": [...], "client": {"token_endpoint_auth": "none" |
-// "client_secret_basic" | "client_secret_post"}
+// "client_secret_basic" | "client_secret_post"}; a client registered by hand
+// takes "client": {"registration": "static", "client_id": …} (below)
 ```
 
 - `allowed_urls` defaults to `[resource]`: the access token is sent only to
@@ -426,16 +429,18 @@ credentialdef  op=create  scope=user  name=docs-server  usage=oauth
 - loomcycle discovers the authorization server from the resource's protected
   resource metadata (RFC 9728) and the server's own metadata (RFC 8414). Every
   endpoint must be https on the issuer's or the resource's host. It registers
-  itself as a client (RFC 7591, dynamic registration; a static client is not
-  supported yet) as a native client with a loopback redirect it never uses,
+  itself as a client (RFC 7591, dynamic registration, the default) as a native
+  client with a loopback redirect it never uses,
   because some servers refuse to register a client that asks for the device
-  grant alone.
+  grant alone. A server that does not let a client register itself takes a
+  static client instead (below).
 
-**Connect** it (outside a run — a person has to approve it):
+**Connect** it (outside a run — a person has to approve it). A dynamic
+client connects by the device flow:
 
 ```jsonc
 credentialdef  op=oauth_connect_start  scope=user  name=docs-server
-// → {"user_code":"ABCD-EFGH","verification_uri":"https://…","expires_in":299,"interval":5,…}
+// → {"flow":"device","user_code":"ABCD-EFGH","verification_uri":"https://…","expires_in":299,"interval":5,…}
 ```
 
 Open `verification_uri`, enter `user_code` and approve. The replica that
@@ -523,13 +528,154 @@ signing secret, the Git tool's `credential`) does not take `$oauth:`. A
 `user_bearer` that names one is refused when the run sends it.
 
 **Snapshots** carry an OAuth credential's settings (resource, issuer,
-client registration mode and token endpoint auth, scopes, `allowed_urls`) and
-its key, never a secret: no token, device code or client registration (client
-id and secret). It restores as `needs_reauth` (`pending_connect` if it was
+client registration mode and token endpoint auth, a static client's
+`client_id` and `flow`, scopes, `authorize_params`, `allowed_urls`) and
+its key, never a secret: no token, device code, code-flow state, dynamic
+client registration (client id and secret) or static client secret. It
+restores as `needs_reauth` (`pending_connect` if it was
 never connected), so its owner only connects it again with
-`oauth_connect_start`; a credential of the same name already on the target is
+`oauth_connect_start`; a static client with a secret has none on the target,
+so its connect is refused until its owner deletes it and creates it again
+with the secret. A credential of the same name already on the target is
 left alone, with a warning. The restore's missing-credential scan names each
 `$oauth:` reference that is missing or not connected on the target.
+
+### A client you registered yourself — `registration: static` and the code flow (RFC IM)
+
+Some authorization servers do not let a client register itself: Google,
+Microsoft Entra ID and GitHub issue a client only by hand, in their own
+console. For them, create the credential with a **static client**: the
+client id (and, for a confidential client, the secret) the console gave you.
+
+```jsonc
+credentialdef  op=create  scope=user  name=gdocs  usage=oauth
+  oauth={"resource": "https://docsmcp.googleapis.com/mcp/v1",
+         "issuer": "https://accounts.google.com",
+         "client": {"registration": "static",
+                    "client_id": "<id>.apps.googleusercontent.com",
+                    "client_secret": "<secret>"},
+         "scopes": ["https://www.googleapis.com/auth/documents"],
+         "authorize_params": {"access_type": "offline", "prompt": "consent"}}
+```
+
+- **`client.client_id`** is required and is not secret: `get` and `list`
+  show it, and it is sealed with the rest of the config.
+- **`client.client_secret`** is write-only: given at `create`, sealed with the
+  per-tenant key, masked in the stored transcript (under any spelling of the
+  key), and never returned by `get`, `list`, the audit log or a snapshot. It
+  is required unless `client.token_endpoint_auth` is `none` (a public
+  client). A static client given a secret and no `token_endpoint_auth` uses
+  `client_secret_post` (the secret in the token request body, which every
+  server takes); set `client_secret_basic` for a server that wants it in the
+  header. `client_id` and `client_secret` are refused on a dynamic client.
+- **`oauth.issuer` is required** and pins the authorization server. It must
+  still be one the resource's protected-resource metadata lists; one trailing
+  `/` on either side does not matter (Google lists
+  `https://accounts.google.com/`). The endpoints that issuer's own metadata
+  names are then taken on any https host (Google's token endpoint is on
+  `oauth2.googleapis.com`), each still through the deployment's outbound
+  network guard, and sealed in the credential, so editing the database cannot
+  move them. A dynamic client keeps the rule that every endpoint is on the
+  issuer's or the resource's host.
+- **Never registered.** A static client never calls a registration endpoint
+  and never registers again. A token endpoint that answers `invalid_client`
+  moves the credential to `needs_reauth` with the reason `invalid_client`:
+  the client was deleted, or its secret changed, in the console. Delete the
+  credential and create it again with the new one.
+- **`client.flow`** fixes how it connects, `code` or `device`. The default is
+  `code` for a static client and `device` for a dynamic one. In this version
+  only a static client takes the code flow. `oauth_connect_start` also takes
+  `flow`, for one connect.
+- **`oauth.authorize_params`** adds parameters to the code flow's
+  authorization URL, from a fixed list only: `access_type`, `prompt`,
+  `include_granted_scopes`, `login_hint` and `hd`, each 1 to 256 printable
+  ASCII characters. Any other key is refused at create. Google returns a
+  refresh token only for `{"access_type": "offline", "prompt": "consent"}`:
+  without them the credential connects, then needs connecting again when the
+  first access token expires, an hour later.
+
+**The redirect URI.** The code flow returns the browser to
+`<LOOMCYCLE_PUBLIC_URL>/v1/_oauth/credential/callback`. Register that exact
+URL with the client in the provider's console (for Google: an OAuth client
+of type *Web application*, under *Authorized redirect URIs*). `create`,
+`get`, `list` and `oauth_connect_status` show it on a static credential as
+`oauth.redirect_uri`. A deployment without `LOOMCYCLE_PUBLIC_URL` shows none,
+and refuses a code-flow connect, naming the setting.
+
+**Connect** it (outside a run, as every connect):
+
+```jsonc
+credentialdef  op=oauth_connect_start  scope=user  name=gdocs
+// → {"flow":"code","status":"pending_connect","authorization_url":"https://accounts.google.com/…",
+//    "expires_in":600,"redirect_uri":"https://loomcycle.example.com/v1/_oauth/credential/callback",…}
+```
+
+1. Open `authorization_url` in a browser **signed in to the loomcycle Web UI
+   as the person who called `oauth_connect_start`** (the same tenant and
+   subject).
+2. Sign in to the provider and approve. For an app Google has not verified,
+   Google first shows an "unverified app" warning (*Advanced*, then
+   continue).
+3. The provider sends the browser back to loomcycle, which shows a short
+   confirmation page. Confirm. loomcycle exchanges the code, stores the grant
+   and sends the browser to the Web UI's credentials page (*tenant
+   credentials* for a tenant credential, *My credentials* for your own).
+
+`oauth_connect_status` then reports `connected`. The link works once and for
+10 minutes, and a new `oauth_connect_start` replaces it.
+
+**Why the confirmation step.** The return from the provider is a cross-site
+redirect, which carries no Web UI session (its cookie is `SameSite=Strict`).
+The confirmation page's POST is same-origin, so it carries the session, and
+loomcycle stores the grant only when that session's principal is the one
+who started the connect. So nobody else can complete your connect with their
+account, and you cannot complete theirs (OAuth login CSRF). It follows that:
+
+- A code-flow connect must be started by an authenticated principal, one a
+  Web UI session can be: from the Web UI, or with the token you sign in to
+  it with. In open mode (no authentication) it is refused at the start. Only
+  the principal counts, never a run's `user_id`.
+- A POST from another origin is refused before anything is read; the link
+  still works.
+- A POST with no session, a session still waiting for approval, or another
+  person's session is refused: the link is spent, nothing is stored, and the
+  credential moves to `needs_reauth` with the reason. Start again.
+
+**What is never shown.** Every code flow uses PKCE (S256), even with a
+client secret. The verifier and the one-time `state` are sealed in the
+credential. Neither callback page shows the code, the state or a token, and
+both answer with `Cache-Control: no-store` and `Referrer-Policy: no-referrer`.
+
+**Refusals.** A callback that stores nothing shows an error page and writes
+an `oauth_refused` audit line with one reason, never a code, a state or a
+token. Every reason but `state_unknown` also moves the credential to
+`needs_reauth`, with the reason as its last error (`oauth_connect_failed`).
+
+| reason | meaning |
+|---|---|
+| `state_unknown` | the link is not one loomcycle issued, or was already used or replaced |
+| `state_expired` | more than 10 minutes passed since the start |
+| `authorization_refused` | the provider sent an error back: you declined, or it refused the request |
+| `session_mismatch` | the confirmation came with no Web UI session, a pending one, or another person's |
+| `exchange_failed` | the provider's token endpoint refused the code |
+
+`oauth_connect_start` audit lines record the flow (`oauth_flow`).
+
+For Google Docs end to end (the Cloud project, the consent screen, the
+client, this credential and the MCP server's two headers), see
+[DOCUMENTS.md, "Sync with a Google Doc"](DOCUMENTS.md#sync-with-a-google-doc).
+
+#### A static client in the Web UI
+
+The credentials pages (*tenant credentials*, *My credentials*) create a
+static client too: the create form takes the client id, the client secret
+(write-only: the page never shows it again), the flow and the authorization
+parameters. A static credential shows the redirect URI to copy into the
+provider's console. For a code-flow credential, **Connect account** (or
+**Reconnect**) opens the provider's sign-in page in a new tab and the page
+reads the credential's status until it connects or the connect fails;
+confirm on the loomcycle page the provider sends you back to, in that same
+browser.
 
 ## Overriding a provider / tool API key by its env-var name
 
