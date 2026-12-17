@@ -95,7 +95,10 @@ const (
 )
 
 // eraseSurfaceTraces counts both planes on a dry run, and otherwise removes
-// them. Execute's step.
+// them. Execute's step. The member entries go before the presence rows: a
+// presence write needs the subject's entry (or ownership) in the same
+// statement, so a page of theirs that ends between the two steps writes
+// nothing the second step would miss.
 func (s *Service) eraseSurfaceTraces(ctx context.Context, tenant, subject string, dryRun bool, res *Result, fail func(string, error)) {
 	res.Retained["workspace_surface_claims"] = retainedSurfaceClaims
 	res.Retained["workspace_surface_messages"] = retainedSurfaceMessages
@@ -104,23 +107,22 @@ func (s *Service) eraseSurfaceTraces(ctx context.Context, tenant, subject string
 		s.countSurfaceTraces(ctx, tenant, subject, func(p string, n int64) { res.Deleted[p] = int(n) }, fail)
 		return
 	}
+	if ms, err := s.surfaceMemberships(ctx, tenant, subject); err != nil {
+		fail(surfaceMembersPlane, err)
+	} else {
+		key := []store.WorkspaceExposureMemberKey{{Kind: store.WorkspaceMemberUser, MemberID: subject}}
+		for _, m := range ms {
+			removed, err := s.Store.WorkspaceExposureMemberDelete(ctx, tenant, m.ExposureID, key)
+			if err != nil {
+				fail(surfaceMembersPlane, err)
+				continue
+			}
+			res.Deleted[surfaceMembersPlane] += len(removed)
+		}
+	}
 	if n, err := s.Store.WorkspaceExposurePresenceDeleteSubject(ctx, tenant, subject); err != nil {
 		fail(surfacePresencePlane, err)
 	} else {
 		res.Deleted[surfacePresencePlane] = n
-	}
-	ms, err := s.surfaceMemberships(ctx, tenant, subject)
-	if err != nil {
-		fail(surfaceMembersPlane, err)
-		return
-	}
-	key := []store.WorkspaceExposureMemberKey{{Kind: store.WorkspaceMemberUser, MemberID: subject}}
-	for _, m := range ms {
-		removed, err := s.Store.WorkspaceExposureMemberDelete(ctx, tenant, m.ExposureID, key)
-		if err != nil {
-			fail(surfaceMembersPlane, err)
-			continue
-		}
-		res.Deleted[surfaceMembersPlane] += len(removed)
 	}
 }

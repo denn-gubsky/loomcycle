@@ -61,9 +61,10 @@ func RunWorkspaces(t *testing.T, factory Factory) {
 		"ChannelReadCarriesTheOrigin":              testWorkspaceChannelReadCarriesTheOrigin,
 		"ExposurePurgeRecomputesTheSharedMark":     testWorkspaceExposurePurgeRecomputesTheSharedMark,
 		// RFC IH P3: presence notices.
-		"ExposurePresenceEventsOnTheLiveRow": testWorkspaceExposurePresenceEventsOnTheLiveRow,
-		"ExposurePresenceOneRowEach":         testWorkspaceExposurePresenceOneRowEach,
-		"ExposurePresenceForgottenAndErased": testWorkspaceExposurePresenceForgottenAndErased,
+		"ExposurePresenceEventsOnTheLiveRow":  testWorkspaceExposurePresenceEventsOnTheLiveRow,
+		"ExposurePresenceOneRowEach":          testWorkspaceExposurePresenceOneRowEach,
+		"ExposurePresenceForgottenAndErased":  testWorkspaceExposurePresenceForgottenAndErased,
+		"ExposurePresenceOnlyForWhoMayBeOnIt": testWorkspaceExposurePresenceOnlyForWhoMayBeOnIt,
 		// RFC IH P4a: a surface that outlives its run.
 		"ExposurePersistIsBoundedPerUser":    testWorkspaceExposurePersistIsBoundedPerUser,
 		"ExposureParkAndAdoptMoveTheOwner":   testWorkspaceExposureParkAndAdoptMoveTheOwner,

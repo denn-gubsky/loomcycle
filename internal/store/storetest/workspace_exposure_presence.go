@@ -42,6 +42,19 @@ func testWorkspaceExposurePresenceEventsOnTheLiveRow(t *testing.T, s store.Store
 	}
 }
 
+// presenceMembers gives subjects a viewer entry on the tenant's exposure:
+// a presence write needs one, or the owner's subject.
+func presenceMembers(t *testing.T, s store.Store, tenant, exposure string, subjects ...string) {
+	t.Helper()
+	var ms []store.WorkspaceExposureMember
+	for _, sub := range subjects {
+		ms = append(ms, mkMember(store.WorkspaceMemberUser, sub, store.WorkspaceRoleViewer))
+	}
+	if err := s.WorkspaceExposureMemberPut(context.Background(), tenant, exposure, ms, false, 8, false); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // RFC IH P3 (§6.8): one row per open page and one per person, upserted:
 // a page's refresh rewrites its row, a page's leave removes it and keeps
 // the person's last_seen, a stale page row goes at the next note, another
@@ -49,6 +62,7 @@ func testWorkspaceExposurePresenceEventsOnTheLiveRow(t *testing.T, s store.Store
 func testWorkspaceExposurePresenceOneRowEach(t *testing.T, s store.Store) {
 	ctx := context.Background()
 	newFedExposure(t, s, nil)
+	presenceMembers(t, s, "acme", "ex1", "bob", "carol")
 	t0 := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
 	list := func(tenant string) []store.WorkspaceExposurePresence {
 		t.Helper()
@@ -105,6 +119,7 @@ func testWorkspaceExposurePresenceOneRowEach(t *testing.T, s store.Store) {
 func testWorkspaceExposurePresenceForgottenAndErased(t *testing.T, s store.Store) {
 	ctx := context.Background()
 	newFedExposure(t, s, nil)
+	presenceMembers(t, s, "acme", "ex1", "bob", "carol", "dave")
 	t0 := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
 	note := func(subject, stream string, at time.Time) {
 		t.Helper()
@@ -128,6 +143,7 @@ func testWorkspaceExposurePresenceForgottenAndErased(t *testing.T, s store.Store
 	if _, err := s.WorkspaceExposureCreate(ctx, mkExposure("ex2", "other", "ws2", 8791), 4); err != nil {
 		t.Fatal(err)
 	}
+	presenceMembers(t, s, "other", "ex2", "carol")
 	at := t0.Add(25 * time.Hour)
 	if err := s.WorkspaceExposurePresenceNote(ctx, "other", "ex2", "carol", "q1", "participant", at, at.Add(-time.Minute), at.Add(-24*time.Hour)); err != nil {
 		t.Fatal(err)
@@ -154,5 +170,119 @@ func testWorkspaceExposurePresenceForgottenAndErased(t *testing.T, s store.Store
 	}
 	if n, err := s.WorkspaceExposurePresenceCountSubject(ctx, "other", "carol"); err != nil || n != 0 {
 		t.Fatalf("after the drop: %d of carol's rows, %v; want none, no last_seen", n, err)
+	}
+}
+
+// A presence row is written only for a subject who may still be on the
+// surface: its owner, or one an unexpired entry names (their user entry, or
+// any group entry, whose membership the caller's admission decides), whose
+// account is not erased, disabled or deleted. A page that ends after an
+// erasure removed the subject's entry and presence writes nothing back.
+func testWorkspaceExposurePresenceOnlyForWhoMayBeOnIt(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	newFedExposure(t, s, nil)
+	t0 := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	note := func(subject, stream string) {
+		t.Helper()
+		if err := s.WorkspaceExposurePresenceNote(ctx, "acme", "ex1", subject, stream, "viewer", t0, t0.Add(-time.Minute), t0.Add(-24*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	leave := func(subject, stream string) {
+		t.Helper()
+		if err := s.WorkspaceExposurePresenceLeave(ctx, "acme", "ex1", subject, stream, "viewer", t0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	count := func(subject string) int {
+		t.Helper()
+		n, err := s.WorkspaceExposurePresenceCountSubject(ctx, "acme", subject)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	// No entry: neither a page row nor a last_seen.
+	note("zed", "p1")
+	leave("zed", "p1")
+	if n := count("zed"); n != 0 {
+		t.Fatalf("a subject with no entry wrote %d presence rows; want none", n)
+	}
+	// The owner has no entry and is recorded.
+	note("alice", "p2")
+	leave("alice", "p2")
+	if n := count("alice"); n != 1 {
+		t.Fatalf("the owner's page and leave left %d rows; want her last_seen", n)
+	}
+	// A member is recorded; once their entry is gone (an unshare, or an
+	// erasure's first step) a leave writes no last_seen back.
+	presenceMembers(t, s, "acme", "ex1", "bob")
+	note("bob", "p3")
+	if n := count("bob"); n != 1 {
+		t.Fatalf("a member's page wrote %d rows; want 1", n)
+	}
+	if _, err := s.WorkspaceExposureMemberDelete(ctx, "acme", "ex1", []store.WorkspaceExposureMemberKey{{Kind: store.WorkspaceMemberUser, MemberID: "bob"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.WorkspaceExposurePresenceDeleteSubject(ctx, "acme", "bob"); err != nil {
+		t.Fatal(err)
+	}
+	leave("bob", "p3")
+	note("bob", "p4")
+	if n := count("bob"); n != 0 {
+		t.Fatalf("after bob's entry and rows went, his page wrote %d rows; want none", n)
+	}
+	// An expired entry admits no one.
+	past := t0.Add(-time.Minute)
+	gone := mkMember(store.WorkspaceMemberUser, "cara", store.WorkspaceRoleViewer)
+	gone.ExpiresAt = &past
+	if err := s.WorkspaceExposureMemberPut(ctx, "acme", "ex1", []store.WorkspaceExposureMember{gone}, false, 8, false); err != nil {
+		t.Fatal(err)
+	}
+	note("cara", "p5")
+	if n := count("cara"); n != 0 {
+		t.Fatalf("an expired entry wrote %d rows; want none", n)
+	}
+	// A group entry: the store cannot read groups, the caller's admission
+	// decided, so a subject with no user entry is recorded.
+	if err := s.WorkspaceExposureMemberPut(ctx, "acme", "ex1", []store.WorkspaceExposureMember{mkMember(store.WorkspaceMemberGroup, "proj", store.WorkspaceRoleViewer)}, false, 8, false); err != nil {
+		t.Fatal(err)
+	}
+	note("gus", "p6")
+	if n := count("gus"); n != 1 {
+		t.Fatalf("a group member's page wrote %d rows; want 1", n)
+	}
+	// Even with a group entry: an erased, disabled or deleted account writes
+	// nothing; a user made again after a deletion does.
+	now := time.Now().UTC()
+	for _, sub := range []string{"erin", "dina", "dell"} {
+		if err := s.UserCreate(ctx, store.UserRow{TenantID: "acme", Subject: sub, AccessMode: "tenant", Status: "active", CreatedAt: now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.UserErase(ctx, "acme", "erin", now); err != nil {
+		t.Fatal(err)
+	}
+	disabled := "disabled"
+	if err := s.UserUpdate(ctx, "acme", "dina", store.UserPatch{Status: &disabled}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UserDelete(ctx, "acme", "dell"); err != nil {
+		t.Fatal(err)
+	}
+	for _, sub := range []string{"erin", "dina", "dell"} {
+		note(sub, "q-"+sub)
+		leave(sub, "q-"+sub)
+		if n := count(sub); n != 0 {
+			t.Fatalf("%s's ended account wrote %d presence rows; want none", sub, n)
+		}
+	}
+	if err := s.UserCreate(ctx, store.UserRow{TenantID: "acme", Subject: "dell", AccessMode: "tenant", Status: "active", CreatedAt: now.Add(time.Second)}); err != nil {
+		t.Fatal(err)
+	}
+	note("dell", "q-dell")
+	if n := count("dell"); n != 1 {
+		t.Fatalf("a user made again after a deletion wrote %d rows; want 1", n)
 	}
 }
