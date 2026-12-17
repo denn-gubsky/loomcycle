@@ -473,6 +473,7 @@ function runBody(opts: RunOptions): Record<string, unknown> {
   if (opts.compaction !== undefined) body.compaction = compactionToWire(opts.compaction);
   if (opts.context !== undefined) body.context = contextToWire(opts.context);
   if (opts.maxContextTokens !== undefined) body.max_context_tokens = opts.maxContextTokens;
+  if (opts.promptCache !== undefined) body.prompt_cache = opts.promptCache;
   if (opts.interactive !== undefined) body.interactive = opts.interactive;
   applyOverridesToWire(body, opts);
   return body;
@@ -717,6 +718,7 @@ export class LoomcycleClient {
     if (opts.compaction !== undefined) body.compaction = compactionToWire(opts.compaction);
     if (opts.context !== undefined) body.context = contextToWire(opts.context);
     if (opts.maxContextTokens !== undefined) body.max_context_tokens = opts.maxContextTokens;
+    if (opts.promptCache !== undefined) body.prompt_cache = opts.promptCache;
     if (opts.interactive !== undefined) body.interactive = opts.interactive;
     applyOverridesToWire(body, opts);
     yield* this.streamSSE(

@@ -198,7 +198,9 @@ All methods are coroutine methods on `LoomcycleClient`.
 
 `run_streaming` / `continue_session` / each `spawn_run_batch` child also accept
 per-run `sampling` and `compaction` dict overrides (v0.8.0); an explicit
-`temperature: 0.0` is preserved as deterministic.
+`temperature: 0.0` is preserved as deterministic. They accept `prompt_cache`
+too (`{"conversation": "auto" | "off", "ttl": "5m" | "1h"}`), merged per field
+over the agent's own block.
 
 ## Decision models
 

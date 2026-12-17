@@ -269,6 +269,7 @@ export interface RunConfigRecord {
   sampling?: Record<string, unknown>;
   compaction?: Record<string, unknown>;
   context?: Record<string, unknown>;
+  prompt_cache?: AgentPromptCache;
   max_context_tokens?: number;
   run_timeout_seconds?: number;
   review_ttl_seconds?: number;
@@ -1744,6 +1745,11 @@ export interface RunOptions extends RunOverrideOptions {
    *  defers to the provider/driver default). Distinct from a model's output
    *  cap; primarily for local inference (Ollama num_ctx). */
   maxContextTokens?: number;
+  /** Per-run prompt-cache choice (RFC IL), merged PER FIELD over the agent's
+   *  own `prompt_cache` block (this wins; unset fields inherit). Sub-agents
+   *  the run starts inherit it. It changes what the run costs, not what the
+   *  model answers. Omitted = inherit entirely. Set at start only. */
+  promptCache?: PromptCacheOptions;
 
   /** RFC AI — start a PERSISTENT interactive run that parks at end_turn
    *  awaiting operator steering instead of terminating. The stream emits an
@@ -1832,6 +1838,10 @@ export interface CompactionOptions {
    *  provider. Omitted = the run's model. */
   model?: string;
 }
+
+/** Per-run prompt-cache choice (RFC IL): the same two fields as an agent's
+ *  `prompt_cache` block. A value outside them is refused with a 400. */
+export type PromptCacheOptions = AgentPromptCache;
 
 /** Per-run context-distillation override. Mirrors the server's `context`
  *  block — every field optional; an unset field inherits the agent's value,
@@ -2034,6 +2044,8 @@ export interface ContinueOptions extends RunOverrideOptions {
   /** Per-continuation context-WINDOW override in tokens — see
    *  {@link RunOptions.maxContextTokens}. */
   maxContextTokens?: number;
+  /** Per-continuation prompt-cache choice — see {@link RunOptions.promptCache}. */
+  promptCache?: PromptCacheOptions;
   /** RFC AI — park this continuation at end_turn for operator steering. See
    *  {@link RunOptions.interactive}. */
   interactive?: boolean;
@@ -2207,6 +2219,7 @@ export interface RunSpec {
   output_format?: OutputFormatOptions;
   compaction?: Record<string, unknown>;
   context?: Record<string, unknown>;
+  prompt_cache?: AgentPromptCache;
   max_context_tokens?: number;
   run_timeout_seconds?: number;
   /** RFC IA: the run wakes from its park when a notify child ends. */
