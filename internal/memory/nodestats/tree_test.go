@@ -7,6 +7,7 @@ import (
 	"math/rand/v2"
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 )
 
@@ -39,7 +40,7 @@ func axis(d, dim int) []float32 {
 }
 
 // groupOf is the planted group of an id from planted.
-func groupOf(id string) string { return id[:1] }
+func groupOf(id string) string { g, _, _ := strings.Cut(id, "-"); return g }
 
 // sameGroup reports whether every id has the same planted group, and which.
 func sameGroup(ids []string) (string, bool) {
@@ -142,6 +143,40 @@ func TestClusterTree_ClustersWholeInEveryRunAreKeptWhenKIsTooLarge(t *testing.T)
 				t.Errorf("seed %d: kept cluster %s is not a whole group (%d members)", seed, c.Key, len(c.Members))
 			}
 		}
+	}
+}
+
+// TestClusterTree_TwelveGroupsAreEachKeptWhole — twelve well-separated planted
+// groups, ten seeds: the silhouette should choose k=12 and keep every group as a
+// cluster of its own. REPRODUCTION (RFC HU follow-up "ClusterTree k-too-few"),
+// failing on main at the time of writing: plain k-means++ (one candidate per
+// centre) often ends a k=12 run with two groups merged and one cut, so the
+// silhouette chooses k=11 (seeds 0, 1, 2, 3, 9) and keeps 3 or 4 groups, the
+// merged pair among the lost; at k=12 a re-clustering that merges two groups
+// costs both (seeds 5–8 keep 6 to 10).
+func TestClusterTree_TwelveGroupsAreEachKeptWhole(t *testing.T) {
+	dim := 32
+	var centres [][]float32
+	for g := 0; g < 12; g++ {
+		centres = append(centres, axis(g, dim))
+	}
+	ms := planted(centres, 60, dim, 0.1, 1)
+	for seed := uint64(0); seed < 10; seed++ {
+		tr, err := ClusterTree(context.Background(), ms, DefaultTreeOptions(seed))
+		if err != nil {
+			t.Fatal(err)
+		}
+		whole := map[string]bool{}
+		for _, c := range tr.Root.Children {
+			if g, ok := sameGroup(c.Members); ok && len(c.Members) == 60 {
+				whole[g] = true
+			}
+		}
+		if tr.Root.K != 12 || len(whole) != 12 || len(tr.Root.Children) != 12 {
+			t.Errorf("seed %d: k %d, kept %d, whole groups %d (loose %d); want k=12 and all 12 groups kept whole",
+				seed, tr.Root.K, len(tr.Root.Children), len(whole), len(tr.Root.Loose))
+		}
+		checkPartition(t, tr, len(ms))
 	}
 }
 
