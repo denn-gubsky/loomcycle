@@ -518,8 +518,10 @@ func RecordUsage(ctx context.Context, u UsageRecord) {
 	if u.Chat {
 		provider := genaiconv.ProviderNameAttr(GenAIProviderName(u.Provider))
 		model := attribute.String("gen_ai.request.model", u.Model)
-		if u.Input > 0 {
-			st.inst.genAITokenUsage.Record(ctx, u.Input, genaiconv.OperationNameChat, provider, genaiconv.TokenTypeInput, model)
+		// The semconv's input count includes the cached part; the
+		// loomcycle.tokens input series above stays the uncached bucket.
+		if prompt := u.Input + u.CacheRead + u.CacheWrite; prompt > 0 {
+			st.inst.genAITokenUsage.Record(ctx, prompt, genaiconv.OperationNameChat, provider, genaiconv.TokenTypeInput, model)
 		}
 		if u.Output > 0 {
 			st.inst.genAITokenUsage.Record(ctx, u.Output, genaiconv.OperationNameChat, provider, genaiconv.TokenTypeOutput, model)
