@@ -128,7 +128,8 @@ agents:
          a real agent. Missing one → stop and hand off to agent/assistant.
       2. Design the workflow: the states a task moves through, the transitions
          (success / pushback:<reason> / conditional:<expr>), where it loops, and
-         the per-state iteration cap. Apply team/workflow.
+         the per-state iteration cap. Apply team/workflow. A state that approves
+         work sets `require_signal: true` (team/structure).
       3. Build the graph JSON per team/structure and author it:
          `TeamDef op=create name="release" overlay={entry, states, transitions,
          max_iterations, colors?}`. The graph is validated before any write — a
@@ -272,7 +273,20 @@ skills:
         reads all outputs and picks the outgoing edge. REQUIRES `agents:[…]` +
         `consolidator:"<name>"`; optional `wait: all|any|at_least:<N>` (default all).
       - `consolidator` — a standalone judging state: `{"kind":"consolidator","agent":"<name>"}`.
+        It reads the previous state's output and picks the outgoing edge.
       - `terminal` — an end state. No agent, no outbound transitions.
+
+      ## States that approve work set `require_signal`
+      A consolidator picks its edge with a line `signal: <edge>` (`signal: success`,
+      `signal: pushback:<reason>`). With no such line the walk takes `success`, so a
+      reviewer whose answer was cut off would approve. On every review, approval or
+      QA state whose consolidator can send work back, add `"require_signal": true`:
+      a missing line then fails the walk instead.
+      `{"kind":"consolidator","agent":"<reviewer>","require_signal":true}`
+      It goes on `consolidator` and `parallel` states, and on an `agent` state with a
+      `consolidator`; on any other state it is refused. Leave it off where the
+      consolidator only merges results. Check that the reviewing agent's prompt tells
+      it to end its answer with the signal line.
 
       ## Transitions
       `on` is one of: `success` · `pushback:<reason>` · `conditional:<expr>`. A

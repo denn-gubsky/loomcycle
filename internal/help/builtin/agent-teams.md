@@ -15,7 +15,8 @@ research, …).
   - `agent` — one agent runs the step;
   - `parallel` — several agents fan out, then a `consolidator` agent reads their
     outputs and picks the outgoing edge;
-  - `consolidator` — a standalone judging step;
+  - `consolidator` — a standalone judging step (set `require_signal` on a state
+    that approves work; see below);
   - `terminal` — an end state (no agent, no outgoing edges);
   - `starter` — dispatches a wave of runs from a channel or a document (see
     Starters below);
@@ -78,6 +79,20 @@ research, …).
   `conditional:<expr>`. A consolidator picks its edge by signalling the label; a
   `decision` state takes `conditional:<answer>`. A state's outbound labels are unique, and every cycle is
   bounded by a per-state `max_iterations` cap so a workflow always terminates.
+- **`require_signal`** on a handler (default `false`) makes the consolidator name
+  its edge. Without it, an answer with no `signal:` line advances on `success` —
+  so a reviewer whose answer was cut off, or who forgot the line, approves the
+  work. With `require_signal: true` such an answer, or one whose `signal:` is
+  empty, fails the state and ends the walk:
+  `state "<id>": consolidator "<agent>" answered without a signal line, and the state requires one (run <run_id>)`.
+  Nothing is captured from it; read it by that run id. **Set it on every state
+  that approves work**; leave it off where the consolidator only merges results.
+  It is accepted on `consolidator` and `parallel` states and on an `agent` state
+  with a `consolidator`, and refused on any other.
+
+  ```json
+  {"state": "review", "handler": {"kind": "consolidator", "agent": "critic", "require_signal": true}}
+  ```
 
 ## Starters — a wave of runs from a channel or a document
 
@@ -744,7 +759,8 @@ by moving `status` from one state to the next per the transitions. (See the
   route just as they render. A consolidator selects its edge by emitting a line
   `signal: <edge>` (e.g. `signal: success` or `signal: pushback:redo`): the
   `<edge>` must match one of the state's outbound transition labels, the last such
-  line wins, and no signal defaults to `success`. Every cycle is bounded by the
+  line wins, and no signal defaults to `success` unless the state sets
+  `require_signal`, which fails the walk instead. Every cycle is bounded by the
   per-state `max_iterations` cap. The walk is a run: its result holds
   `final_text` (the last state's output) and `terminal`, the end state the walk
   reached — absent when it failed or was cancelled.

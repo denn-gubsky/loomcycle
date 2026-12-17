@@ -501,7 +501,7 @@ func (r *agentRunner) runHandler(ctx context.Context, st teamgraph.State, task *
 		if err != nil {
 			return Outcome{}, err
 		}
-		oc, answer, err := r.runConsolidator(ctx, st.Handler.Consolidator, envelope)
+		oc, answer, err := r.runConsolidator(ctx, st, envelope)
 		if err != nil {
 			return Outcome{}, err
 		}
@@ -518,7 +518,7 @@ func (r *agentRunner) runHandler(ctx context.Context, st teamgraph.State, task *
 		if err != nil {
 			return Outcome{}, err
 		}
-		oc, answer, err := r.runConsolidator(ctx, st.Handler.Consolidator, envelope)
+		oc, answer, err := r.runConsolidator(ctx, st, envelope)
 		if err != nil {
 			return Outcome{}, err
 		}
@@ -534,7 +534,11 @@ func (r *agentRunner) runHandler(ctx context.Context, st teamgraph.State, task *
 		if err != nil {
 			return Outcome{}, err
 		}
-		return r.capturedFrom(st, task, parseConsolidatorOutcome(sp.Output), parseConsolidatorOutcome(bareAnswer(sp)).Output)
+		oc, answer, err := consolidatorOutcome(st, st.Handler.Agent, sp)
+		if err != nil {
+			return Outcome{}, err
+		}
+		return r.capturedFrom(st, task, oc, answer)
 
 	default:
 		// terminal is handled by the walk; anything else is a validation gap.
@@ -808,7 +812,7 @@ func (r *agentRunner) runParallel(ctx context.Context, st teamgraph.State, input
 	return results, nil
 }
 
-// runConsolidator runs the consolidator agent on the results envelope and maps
+// runConsolidator runs the state's consolidator on the results envelope and maps
 // its output to an Outcome via the signal convention.
 // The consolidator is a DIFFERENT agent from the state's own, so the node's
 // system prompt (which describes that agent's role) is deliberately not applied
@@ -816,11 +820,11 @@ func (r *agentRunner) runParallel(ctx context.Context, st teamgraph.State, input
 //
 // answer is what the state's `capture` reads: the consolidator's bare answer,
 // less its signal line, where the Outcome carries what the walk threads.
-func (r *agentRunner) runConsolidator(ctx context.Context, consolidator, envelope string) (oc Outcome, answer string, err error) {
+func (r *agentRunner) runConsolidator(ctx context.Context, st teamgraph.State, envelope string) (oc Outcome, answer string, err error) {
 	// The envelope is built from the agents' OWN OUTPUTS — the most obviously
 	// model-written text in a walk, and the one a consolidator is definitionally
 	// handed. It rides a data slot for the same reason threaded output does.
-	sp, err := r.spawnWork(withoutReview(ctx), consolidator, Prompt{
+	sp, err := r.spawnWork(withoutReview(ctx), st.Handler.Consolidator, Prompt{
 		Input:          ThreadedOutputSlot,
 		DataSlots:      map[string]string{ThreadedOutputSlot: envelope},
 		SystemAuthored: r.operatorAuthored,
@@ -828,7 +832,25 @@ func (r *agentRunner) runConsolidator(ctx context.Context, consolidator, envelop
 	if err != nil {
 		return Outcome{}, "", err
 	}
-	return parseConsolidatorOutcome(sp.Output), parseConsolidatorOutcome(bareAnswer(sp)).Output, nil
+	return consolidatorOutcome(st, st.Handler.Consolidator, sp)
+}
+
+// consolidatorOutcome reads what agent answered as the state's consolidator:
+// the Outcome the walk routes on, and the text the state's `capture` reads. A
+// state with `require_signal` is refused an answer that names no edge, so
+// callers must check err before they capture. The error gives the run id and
+// not the answer: the answer is model-written, and the run is where to read it.
+func consolidatorOutcome(st teamgraph.State, agent string, sp SpawnResult) (oc Outcome, answer string, err error) {
+	oc = parseConsolidatorOutcome(sp.Output)
+	if st.Handler.RequireSignal && oc.Edge == "" {
+		run := ""
+		if sp.RunID != "" {
+			run = " (run " + sp.RunID + ")"
+		}
+		return Outcome{}, "", fmt.Errorf("state %q: consolidator %q answered without a signal line, and the state requires one%s",
+			st.ID, agent, run)
+	}
+	return oc, parseConsolidatorOutcome(bareAnswer(sp)).Output, nil
 }
 
 // parseConsolidatorOutcome extracts the selected edge from a consolidator's
@@ -837,7 +859,8 @@ func (r *agentRunner) runConsolidator(ctx context.Context, consolidator, envelop
 // reason first and commit last. Signal lines are stripped from the output that
 // threads to the next state (the pushback reason/feedback in the surrounding
 // prose is kept). An absent signal leaves Edge empty, which the Walk engine
-// defaults to success — a consolidator that says nothing means "advance".
+// defaults to success — a consolidator that says nothing means "advance",
+// unless its state sets require_signal (see consolidatorOutcome).
 func parseConsolidatorOutcome(out string) Outcome {
 	var kept []string
 	edge := ""

@@ -195,6 +195,19 @@ func agentFieldSet(h Handler) string {
 	return ""
 }
 
+// picksEdgeBySignal reports whether a consolidator's `signal:` line chooses the
+// state's transition. A parallel state always has one: without it, it is
+// refused for that.
+func picksEdgeBySignal(h Handler) bool {
+	switch h.Kind {
+	case HandlerConsolidator, HandlerParallel:
+		return true
+	case HandlerAgent:
+		return h.Consolidator != ""
+	}
+	return false
+}
+
 func validateHandler(out *issues, at stateAt, h Handler) {
 	stateID := at.id
 	setsAgents := h.Agent != "" || len(h.Agents) != 0 || h.Consolidator != ""
@@ -299,6 +312,10 @@ func validateHandler(out *issues, at stateAt, h Handler) {
 	}
 	if f := decisionFieldSet(h); f != "" && h.Kind != HandlerDecision {
 		out.in(at, f, "team definition: state %q sets `%s` but is kind %q (decision only)", stateID, f, h.Kind)
+	}
+	if h.RequireSignal && !picksEdgeBySignal(h) {
+		out.in(at, "require_signal", "team definition: state %q sets `require_signal` but no consolidator picks its edge "+
+			"(a consolidator or parallel state, or an agent state with a `consolidator`)", stateID)
 	}
 	validatePublishing(out, at, h)
 	captureIssues(out, at, "capture", h.Capture)

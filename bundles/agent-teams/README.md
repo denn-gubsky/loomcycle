@@ -69,4 +69,5 @@ the content hash) and drive the generated Mermaid diagram.
 `at_least:<N>`), and a `consolidator` that reads the results and selects the
 outgoing edge, so `pushback` rework loops route exactly as they render. A
 consolidator names its edge on a `signal: <edge>` line (last one wins; no signal
-defaults to `success`).
+defaults to `success`, unless the state sets `require_signal: true`, which fails
+the walk instead — set it on states that approve work).
