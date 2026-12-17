@@ -895,19 +895,42 @@ export interface ExposureState {
   /** In the `shared` listing: the name of the agent that opened the
    *  surface. */
   agent?: string;
-  /** In the `persistent` listing (RFC IH §6.13): `run` while a run holds
-   *  the surface, `parked` while none does. */
+  /** In the `persistent` listing and the owner's read of a persistent
+   *  surface (RFC IH §6.13): `run` while a run holds the surface, `parked`
+   *  while none does. */
   owner_state?: "run" | "parked";
-  /** In the `persistent` listing: what a member's event does while the
-   *  surface is parked, `queue` or `start`. */
+  /** In the `persistent` listing and the owner's read: what a member's
+   *  event does while the surface is parked, `queue` or `start`. */
   on_event?: ExposurePersistOnEvent;
-  /** In the `persistent` listing: when the surface parked (RFC 3339);
-   *  absent while a run holds it. */
+  /** In the `persistent` listing and the owner's read: when the surface
+   *  parked (RFC 3339); absent while a run holds it. */
   parked_since?: string;
-  /** In the `persistent` listing, a parked surface: how many events wait
-   *  for the run that adopts it. Absent when it could not be counted. */
+  /** In the `persistent` listing and the owner's read, a parked surface:
+   *  how many events wait for the run that adopts it. Absent when it could
+   *  not be counted. */
   queued_events?: number;
+  /** With `on_event: start`, in the `persistent` listing and the owner's
+   *  read (RFC IH P4b): whether a member's event would start a run as the
+   *  owner now. `stale` when it would be refused (the credential recorded
+   *  for starts was rotated or retired, none is recorded, the account is
+   *  inactive, or the agent can no longer adopt); `unknown` when the
+   *  owner's standing could not be read. Absent for `queue`. */
+  starter_state?: ExposureStarterState;
+  /** With `starter_state` `stale` or `unknown`: the reason a start would
+   *  be refused, as `surface_start_refused` audits it (`no_starter`,
+   *  `owner_token_gone`, `owner_inactive`, `unknown_agent`, `not_allowed`,
+   *  `unavailable`). */
+  starter_reason?: string;
+  /** With `starter_state` `stale` or `unknown`: what the owner does about
+   *  it, in words; e.g. PATCH `{on_event: "start"}` with their current
+   *  credential (`updateExposurePersist`), or let a run of theirs adopt the
+   *  surface. */
+  starter_fix?: string;
 }
+
+/** Whether a persistent surface's member events would start a run now
+ *  (RFC IH P4b). */
+export type ExposureStarterState = "ok" | "stale" | "unknown";
 
 /** `GET /v1/workspaces/exposures`: the caller's live pages (or, with
  *  `shared` / `persistent`, the surfaces shared with them / their own

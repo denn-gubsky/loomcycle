@@ -6862,7 +6862,9 @@ export class LoomcycleClient {
 
   /** A page's state, live or closed (a closed page is kept 24 hours, with
    *  its `closed_reason`). Reading it is not a use of the page: it moves no
-   *  idle deadline. Mirrors `GET /v1/workspaces/exposures/{id}`. */
+   *  idle deadline. The owner of a persistent surface also reads the
+   *  `persistent` listing's fields, `starter_state` included. Mirrors
+   *  `GET /v1/workspaces/exposures/{id}`. */
   async getExposure(id: string, opts?: { signal?: AbortSignal }): Promise<ExposureState> {
     return jsonFetch<ExposureState>(
       this.ctx,
@@ -6877,8 +6879,10 @@ export class LoomcycleClient {
    *  the caller (RFC IH §6.3), each with the caller's `role`, the `owner`'s
    *  subject and the opening `agent`. With `persistent: true`, the caller's
    *  own persistent surfaces, live or parked (RFC IH §6.13), each with
-   *  `owner_state`, `on_event`, `parked_since` and `queued_events`. The two
-   *  are separate listings: pass at most one. */
+   *  `owner_state`, `on_event`, `parked_since`, `queued_events` and, for
+   *  `on_event: start`, `starter_state` (with `starter_reason` and
+   *  `starter_fix` when a member's event would start nothing). The two are
+   *  separate listings: pass at most one. */
   async listExposures(opts?: {
     shared?: boolean;
     persistent?: boolean;
