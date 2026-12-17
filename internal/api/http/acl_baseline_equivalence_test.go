@@ -150,6 +150,7 @@ var baselineWiderThanGateRoutes = map[string]string{
 	"member-full|POST /v1/_ontology/schemes/move":       memberOperatorRoute,
 	"member-full|POST /v1/_ontology/placements":         memberOperatorRoute,
 	"member-full|POST /v1/_ontology/job/resume":         memberOperatorRoute,
+	"member-full|POST /v1/_ontology/lenses/refit":       memberOperatorRoute,
 	"member-full|POST /v1/_ontology/subjects/merge":     memberOperatorRoute,
 	"member-full|POST /v1/_ontology/subjects/principal": memberOperatorRoute,
 	// The document maintenance routes (RFC FY P6 decides their member reach).

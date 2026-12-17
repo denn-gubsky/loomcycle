@@ -857,6 +857,10 @@ func (m *httpMockConnector) ResumeOntologyJob(context.Context, connector.ResumeO
 	return connector.OntologyJobResult{}, nil
 }
 
+func (m *httpMockConnector) RefitLensMap(context.Context, connector.RefitLensMapRequest) (connector.RefitLensMapResult, error) {
+	return connector.RefitLensMapResult{}, nil
+}
+
 func (m *httpMockConnector) ApplyOntologyRollback(context.Context, connector.ApplyOntologyRollbackRequest) (connector.ApplyOntologyRollbackResult, error) {
 	return connector.ApplyOntologyRollbackResult{}, nil
 }

@@ -506,6 +506,8 @@ var httpRoutes = []Route{
 	// RFC GQ P5.6: the ontology job's status and its resume, the operator's as the rename is.
 	row("GET /v1/_ontology/job", ScopeTenant, false, q("read", "document", "*")),
 	row("POST /v1/_ontology/job/resume", ScopeTenant, false, q("write", "document", "*")),
+	// RFC HU P6: refit a lens's map of the documents now, the operator's as the job is.
+	row("POST /v1/_ontology/lenses/refit", ScopeTenant, false, q("write", "document", "*")),
 	row("POST /v1/_ontology/subjects/merge", ScopeTenant, false, q("write", "document", "*")),
 	row("POST /v1/_ontology/subjects/principal", ScopeTenant, false, q("write", "document", "*")),
 	// Token minting: a tenant operator only for its own tenant's scrape

@@ -608,6 +608,10 @@ func (m *parityMock) ResumeOntologyJob(context.Context, connector.ResumeOntology
 	return connector.OntologyJobResult{}, nil
 }
 
+func (m *parityMock) RefitLensMap(context.Context, connector.RefitLensMapRequest) (connector.RefitLensMapResult, error) {
+	return connector.RefitLensMapResult{}, nil
+}
+
 func (m *parityMock) ApplyOntologyRollback(context.Context, connector.ApplyOntologyRollbackRequest) (connector.ApplyOntologyRollbackResult, error) {
 	return connector.ApplyOntologyRollbackResult{}, nil
 }

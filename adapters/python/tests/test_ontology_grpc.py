@@ -590,6 +590,51 @@ async def test_ontology_job_refusal_carries_the_code_as_reason(rpc, code, status
     assert ei.value.reason == reason
 
 
+class _LensRefitStub:
+    def __init__(self):
+        self.req = None
+
+    async def RefitLensMap(self, req, metadata=None):
+        self.req = req
+        return pb.RefitLensMapResponse(
+            tenant="acme", lens="shape", status="fitted", model="fake/m1",
+            version=2, lens_version=1, documents=16, placed=16, removed=0,
+        )
+
+
+@pytest.mark.asyncio
+async def test_refit_lens_map_sends_the_lens_and_returns_every_field():
+    stub = _LensRefitStub()
+    got = await _client(stub).refit_lens_map(lens="shape", tenant="globex")
+    assert (stub.req.lens, stub.req.tenant) == ("shape", "globex")
+    assert got == {
+        "tenant": "acme", "lens": "shape", "status": "fitted", "note": "", "model": "fake/m1",
+        "version": 2, "lens_version": 1, "documents": 16, "placed": 16, "removed": 0, "more": False,
+    }
+
+
+@pytest.mark.asyncio
+async def test_refit_lens_map_refusal_carries_the_code_as_reason():
+    trailing = grpc.aio.Metadata()
+    trailing.add("grpc-status-details-bin", _status_details(9, "refused", "lens_unavailable"))
+    err = grpc.aio.AioRpcError(
+        code=grpc.StatusCode.FAILED_PRECONDITION,
+        initial_metadata=grpc.aio.Metadata(),
+        trailing_metadata=trailing,
+        details="refused",
+        debug_error_string="",
+    )
+
+    async def _raise(req, metadata=None):
+        raise err
+
+    stub = type("_Refusing", (), {})()
+    setattr(stub, "RefitLensMap", _raise)
+    with pytest.raises(LoomcycleError) as ei:
+        await _client(stub).refit_lens_map(lens="shape")
+    assert ei.value.reason == "lens_unavailable"
+
+
 class _RollbackStub:
     def __init__(self):
         self.req = None

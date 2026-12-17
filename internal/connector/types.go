@@ -1831,6 +1831,39 @@ type OntologyJobResult struct {
 	Job    *OntologyJobStatus `json:"job"`
 }
 
+// RefitLensMapRequest refits one lens's map of the tenant's documents now (RFC HU
+// P6), rather than waiting for the projection sweeper. Lens is required: a lens of
+// the ontology's Lenses section in force, or the built-in raw lens "raw". Tenant:
+// only an admin may name one; for anyone else it is the caller's own tenant.
+type RefitLensMapRequest struct {
+	Tenant string `json:"tenant,omitempty"`
+	Lens   string `json:"lens"`
+}
+
+// RefitLensMapResult is what a refit did to the lens's map. Status is fitted (a new
+// map version was saved and the documents placed on it), raced (another pass saved
+// that version first; nothing was placed) or skipped (nothing was fitted: Note says
+// why — the 3D map is off, no embedder or vector store, too few documents with a
+// vector in the lens). Version is the map's version and LensVersion the lens basis
+// it was fitted in (0 for a raw lens). Documents is the corpus the map places: the
+// tenant's documents every member may read, with a document-level annotation.
+// Placed and Removed count the places written and the places of documents that left
+// the corpus. More: the call's place limit stopped it with documents still to place;
+// the sweeper places them.
+type RefitLensMapResult struct {
+	Tenant      string `json:"tenant"`
+	Lens        string `json:"lens"`
+	Status      string `json:"status"`
+	Note        string `json:"note,omitempty"`
+	Model       string `json:"model,omitempty"`
+	Version     int    `json:"version,omitempty"`
+	LensVersion int    `json:"lens_version,omitempty"`
+	Documents   int    `json:"documents"`
+	Placed      int    `json:"placed"`
+	Removed     int    `json:"removed"`
+	More        bool   `json:"more,omitempty"`
+}
+
 // ApplyOntologyRollbackRequest applies the plan of rolling the tenant ontology back
 // to release Seq (RFC GQ P5.7): PlanFingerprint is the fingerprint of the plan of
 // {op: release, seq}, which the rollback computes again and refuses unless it is

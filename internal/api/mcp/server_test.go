@@ -78,6 +78,10 @@ type mockConnector struct {
 	jobRes       connector.OntologyJobResult
 	jobErr       error
 
+	lensRefitReq connector.RefitLensMapRequest
+	lensRefitRes connector.RefitLensMapResult
+	lensRefitErr error
+
 	rollbackReq connector.ApplyOntologyRollbackRequest
 	rollbackRes connector.ApplyOntologyRollbackResult
 	rollbackErr error
@@ -2203,6 +2207,12 @@ func (m *mockConnector) GetOntologyJob(_ context.Context, req connector.GetOntol
 func (m *mockConnector) ResumeOntologyJob(_ context.Context, req connector.ResumeOntologyJobRequest) (connector.OntologyJobResult, error) {
 	m.jobResumeReq = req
 	return m.jobRes, m.jobErr
+}
+
+// RefitLensMap records the request and answers with the configured result.
+func (m *mockConnector) RefitLensMap(_ context.Context, req connector.RefitLensMapRequest) (connector.RefitLensMapResult, error) {
+	m.lensRefitReq = req
+	return m.lensRefitRes, m.lensRefitErr
 }
 
 // ApplyOntologyRollback records the request and answers with the configured result.

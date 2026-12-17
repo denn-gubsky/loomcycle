@@ -83,6 +83,7 @@ PeekTeamChannel	substrate:tenant	false	subscribe channel:*
 PlanOntology	substrate:tenant	false	read document:*
 PublishChannel	channel:publish	false	publish channel:*
 PutInboxFile	runs:create	false	use gateway:inbox_put
+RefitLensMap	substrate:tenant	false	write document:*
 ReleaseTeamChannel	substrate:tenant	false	manage channel:*
 ReplaySession	runs:create	true	run agent:*
 ResolveInterrupt	runs:create	true	steer run:*

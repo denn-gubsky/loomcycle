@@ -250,11 +250,14 @@ var grpcRPCs = map[string]RPC{
 	// Releases keep the ontology's text after an edit or an erasure removed
 	// it: operator-only, read documents, as GET /v1/_ontology/releases*. The
 	// rename and re-tag job's status and resume (RFC GQ P5.6) are operator-only
-	// too, as GET and POST /v1/_ontology/job*: the resume writes.
+	// too, as GET and POST /v1/_ontology/job*: the resume writes. A lens map
+	// refit (RFC HU P6) writes the tenant's map, as POST
+	// /v1/_ontology/lenses/refit.
 	"ListOntologyReleases": rpc(ScopeTenant, false, typeLevel("read", "document")),
 	"DiffOntologyReleases": rpc(ScopeTenant, false, typeLevel("read", "document")),
 	"GetOntologyJob":       rpc(ScopeTenant, false, typeLevel("read", "document")),
 	"ResumeOntologyJob":    rpc(ScopeTenant, false, typeLevel("write", "document")),
+	"RefitLensMap":         rpc(ScopeTenant, false, typeLevel("write", "document")),
 	"ListReviewQueue":      rpc(ScopeTenant, false, typeLevel("read", "document")),
 	"RuleStatements":       rpc(ScopeTenant, false, typeLevel("read", "document")),
 	"RevertRuling":         rpc(ScopeTenant, false, typeLevel("read", "document")),

@@ -2526,6 +2526,8 @@ The job's progress shows on the Ontology page with these counts: `filed`, `below
 
 **The lens's own map.** `graph_snapshot include=projection lens=<name>` (tenant scope) serves the documents' map in that lens. Each document's point sits at its root chunk, and the other chunks are listed as `missing`. The projection sweeper fits a map for every lens in force and for `raw`. It deletes the maps and bases of a lens the confirmed ontology no longer declares. A lens whose map is not fitted yet gives an empty map with a `note`; a subspace lens with no fitted basis is refused `lens_unavailable`. Without `lens`, the answer is unchanged.
 
+**Refitting a lens map now.** To refit one lens's map without waiting for the sweeper, an operator calls `POST /v1/_ontology/lenses/refit` with `{"lens": "<name>"}` (MCP `ontology op=refit_lens_map`, gRPC `RefitLensMap`, TS `refitLensMap({lens})`, Python `refit_lens_map(lens=)`). It fits a new map version even when the current one is fresh, and places the documents on it. The answer gives `status` (`fitted`, `raced` or `skipped`), `version`, `lens_version`, `documents`, `placed` and `removed`. With the 3D map off, no embedder or no vector store, the answer is `skipped` with a `note` and nothing is written. A lens that is not in force, or a subspace lens with no basis yet, is refused `lens_unavailable` (HTTP 409). It is for tenant operators and admins only.
+
 **The studio page.** Knowledge › Taxonomy studio is for an operator. It has:
 
 - a lens picker, a draft picker and a **Cluster** button, which runs `op=cluster` and opens the new draft;

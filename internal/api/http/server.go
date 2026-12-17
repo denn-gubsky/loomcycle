@@ -3905,6 +3905,7 @@ func (s *Server) ontologyPlanRoutes(mux *http.ServeMux) *http.ServeMux {
 	// connector checks again.
 	mux.Handle("GET /v1/_ontology/job", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleOntologyJob))))
 	mux.Handle("POST /v1/_ontology/job/resume", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleOntologyJobResume))))
+	mux.Handle("POST /v1/_ontology/lenses/refit", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleOntologyLensRefit))))
 	// RFC GM P1.5: one page of a scheme's concepts, past the cut GET /v1/_ontology makes
 	// at 500. A read of what GET /v1/_ontology reads, gated with it and, unlike the
 	// routes above, open to the member path as it is.

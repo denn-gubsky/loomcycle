@@ -3313,6 +3313,33 @@ export interface OntologyJobResult {
   job: OntologyJobStatus | null;
 }
 
+/** Result of {@link LoomcycleClient.refitLensMap} (RFC HU P6): what the refit
+ *  did to the lens's map of the tenant's documents. */
+export interface RefitLensMapResult {
+  tenant: string;
+  lens: string;
+  /** `fitted`: a new map version was saved and the documents placed on it.
+   *  `raced`: another pass saved that version first; nothing was placed.
+   *  `skipped`: nothing was fitted; `note` says why. */
+  status: "fitted" | "raced" | "skipped";
+  note?: string;
+  /** The embed model (`<provider>/<model>`) whose vectors the map places. */
+  model?: string;
+  /** The map's version. */
+  version?: number;
+  /** The lens basis the map was fitted in; absent for a raw lens. */
+  lens_version?: number;
+  /** The corpus the map places: the tenant's documents every member may read,
+   *  with a document-level annotation. */
+  documents: number;
+  placed: number;
+  /** Places removed of documents that left the corpus. */
+  removed: number;
+  /** The call's place limit stopped it with documents still to place; the
+   *  sweeper places them. */
+  more?: boolean;
+}
+
 /** Result of {@link LoomcycleClient.planOntology}. It wrote nothing. */
 export interface PlanOntologyResult {
   tenant: string;
