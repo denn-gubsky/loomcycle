@@ -8,6 +8,62 @@ Each entry is the release's tag annotation, so the tag and this file cannot disa
 
 For the **public roadmap**, see [`docs/PLAN.md`](docs/PLAN.md).
 
+## What's in v1.188.0
+
+*Anthropic runs now cache the whole conversation, not only the system prompt: on a measured 12-turn tool loop the input cost fell 71% (RFC IL P2). An agent's `prompt_cache` block, or a run's own, sets how. Usage numbers are corrected for OpenAI, DeepSeek, vLLM, Gemini and Ollama: input is now the uncached part of the prompt, so cached tokens are no longer counted and billed twice (RFC IL P1). An OAuth credential can use a client you registered by hand and connect by the authorization code flow, which is what Google needs (RFC IM). Deleting, disabling or erasing a user now ends their live runs. Host apps get client calls for shared and persistent FluidUI surfaces (RFC IH P5). A taxonomy draft's clustering no longer loses well-separated groups, and a lens's document map can be refitted on demand (RFC HU). A team state can refuse a consolidator's answer that carries no signal (RFC IN).*
+
+The v1.188 line: #3591 to #3609, and #3611.
+- `@loomcycle/client` moves to 1.188.0 with `listExposures({ shared, persistent })`, `exposureMembers`, `setExposureMembers`, `removeExposureMembers`, `leaveExposure`, `closeExposure` and `updateExposurePersist` (#3592); `starter_state`, `starter_reason` and `starter_fix` on an exposure (#3599); `refitLensMap()` (#3598); `runs_cancelled` on `UserRecord` and `ErasureResult` (#3595); `cache_write_long_tokens`, `cache_write_5m_tokens` and `cache_unknown` on usage (#3605); `prompt_cache` on the AgentDef overlay (#3606) and on a run (#3611). The Python adapter moves to 1.188.0 (`python-v1.188.0`) with `refit_lens_map()` (#3598), the new usage fields (#3605) and `prompt_cache` on a run (#3611).
+- Migration 0178: `cache_write_long_tokens` on `token_usage`, `usage_archive` and `runs` (#3605). SQLite is mirrored.
+- Proto: `cache_write_long_tokens` on `Usage` (6), `AgentUsage` (7) and `UsageAggregate` (24), and `Usage.cache_unknown = 7` (#3605); a new `RefitLensMap` RPC (#3598); `prompt_cache` on `RunRequest` (44) and `ContinueRequest` (37) (#3611). Code-js ABI unchanged (1.5.0). The workspace worker protocol is unchanged (6).
+- New routes: `POST /v1/_ontology/lenses/refit` (#3598) and the OAuth callback `/v1/_oauth/credential/callback` (#3607).
+
+### Upgrade notes
+
+- **Usage numbers change for OpenAI, DeepSeek, vLLM, Gemini and Ollama (RFC IL P1, #3605).** `input_tokens` is now the uncached remainder of the prompt for every provider, as it already was for Anthropic: the prompt is `input + cache_read + cache_write`. These providers report a prompt total that includes the cached part, and loomcycle put that total in `input_tokens` while also counting the cached part as a cache read. Cached tokens were counted twice in the usage ledger's cost, the token budgets, the context footprint that triggers compaction, and `GET /v1/runs/{id}`. Expect lower reported input and cost on cache-heavy runs, budgets that fill more slowly, and auto-compaction that fires later. Rows already in the ledger are not rewritten. The OpenAI-compatible `/v1/chat/completions` `prompt_tokens` and the OpenTelemetry `gen_ai.*` input figures stay the whole prompt.
+- **List `cache_read` and `cache_write` in `pricing:` for Anthropic models (#3605).** A cache price that is not listed now bills at the model's `input` price instead of 0. With no `cache_read` price, the cheap cached reads are billed as full input. The new `cache_write_long` prices 1-hour cache writes and falls back to `cache_write`.
+- **Anthropic conversation caching is on for every agent (RFC IL P2, #3606).** A run that makes a single model call now pays Anthropic's 1.25× write price on its message and reads nothing back. Set `prompt_cache: {conversation: off}` on such an agent to keep the old request.
+- **Removing a user ends their live runs (#3595).** A delete, a disable (by an operator, a gate, SCIM or the removal policy) and an erasure cancel every running, queued, parked or paused run of that user in that tenant, sub-agents included, with the stop reason `owner removed: user deleted` (`disabled`, `erased`). A removed user's new runs are refused, whoever starts them, and re-enabling the user restarts nothing. `DELETE /v1/_users/{subject}` answers `500 run_cancel_failed` if a run could not be ended; the user is deleted all the same, and repeating the call ends the rest. If the owner's account cannot be read at a run's start, the run is refused.
+- **Upgrade every replica before a team sets `require_signal` (RFC IN, #3609).** An older server refuses the key in yaml, but reads a stored definition that has it and ignores it: there a missing signal still counts as `success`.
+- **An erasure removes more and reports more (#3591, #3594).** It also removes the person's presence rows and the entries naming them on other people's shared surfaces, and lists the claims, messages and audit rows it keeps there.
+
+### Prompt caching and usage (RFC IL)
+
+- **Breakpoints (P2, #3606).** Each request marks the end of the system prompt and the end of the conversation, and one point in between when a turn added more blocks than Anthropic looks back over. On Claude Sonnet 5.5, a 12-turn tool loop's input cost went from $0.287 to $0.084. No state is kept between calls, so a compaction or a fallback only gets fresh breakpoints. Runs with `context.mode: stateful`, summaries, decisions and the LLM gateway still cache the system prompt only.
+- **`prompt_cache: {conversation: auto|off, ttl: 5m|1h}`.** On an agent, in yaml or an `AgentDef` overlay, merged per field and outside the content hash (#3606).
+- **A run may choose its own `prompt_cache` (#3611)** over HTTP, gRPC, MCP `spawn_run` and `spawn_runs`, and both adapters. The run's value wins over the agent's, per field; a bad value is a 400. Sub-agents inherit the parent's resolved block as they inherit compaction, so `ttl: 1h` on a parent reaches its children. A resumed run keeps its value. An agent with `allow_overrides: false` refuses it, and so does a token whose `overrides` policy does not list `prompt_cache` (403 `override_not_allowed`).
+- **Long cache writes (P1, #3605).** Anthropic's 1-hour writes are split out as `cache_write_long_tokens` in the ledger, run usage, SSE, gRPC and the adapters. Ollama's `prompt_eval_cached_count` is read; when an Ollama does not send it, usage carries `cache_unknown: true`.
+
+### Credentials
+
+- **A client you registered yourself, and the code flow (RFC IM P1, #3607, #3608).** `oauth.client.registration: static` takes a `client_id` and a write-only `client_secret`, and needs a pinned `issuer`. `oauth_connect_start` answers an `authorization_url` (PKCE, a one-time state that lasts 10 minutes). The redirect shows a confirmation page, and the code is exchanged only when the person who started the connect confirms it from their own Web UI session. It needs `LOOMCYCLE_PUBLIC_URL` and an authenticated caller. Dynamic clients keep the device flow. It is set up over HTTP or MCP in this release. A durable Google Docs setup is in [`docs/DOCUMENTS.md`](docs/DOCUMENTS.md), and the rest in [`docs/CREDENTIALS.md`](docs/CREDENTIALS.md).
+- **The transcript mask matches key names in any case (#3607).** A credential or Crypto call that spelled a secret's key with other capitals, such as `"Value"`, kept the secret in the stored transcript.
+
+### FluidUI shared surfaces (RFC IH)
+
+- **Clients (P5, #3592).** A member's snapshot carries their `role`, and a viewer's page draws its gesture controls off; the `403 viewer` gate is still what enforces it. `@loomcycle/fluid-host` gains a `role` prop and `onRole` in the source; that package releases on its own tag.
+- **Presence (#3591, #3594).** A member's page refresh no longer counts as a new arrival, and an erased member who closes their tab leaves no presence row.
+- **Why starts stopped (#3599).** A parked surface with `on_event: start` tells its owner whether a start would be refused, why, and what to do.
+- **A config-declared principal's surface can start runs (#3599).** Every such start was refused `owner_token_gone`. The principal is now checked against the config as it stands at each start.
+- **The refusal-audit limiter stays bounded under a flood (#3599, #3603).**
+
+### Taxonomy and lenses (RFC HU)
+
+- **Clustering keeps planted groups (#3601).** `Document op=cluster` seeds its k-means greedily. On a 20k-document benchmark it now keeps 8 of 8 groups instead of 6. High-dimensional, noisy corpora can still lose some.
+- **Two clusterings cannot take one draft name (#3596).** The second call now fails `draft_exists` instead of leaving the first draft unnamed.
+- **`POST /v1/_ontology/lenses/refit` (#3598)** refits one lens's document map now (MCP `ontology op=refit_lens_map`, gRPC `RefitLensMap`).
+- **A deleted lens's stored rows are pruned, and a lens plan counts its `shift` points (#3597).**
+- **`@kind aspect` with a `@question` can be declared (P7 PR1, #3600).** Nothing computes one yet: every use answers `lens_unavailable`.
+- **The taxonomy studio's assistant quotes figures only for the draft they belong to (#3602).**
+
+### Teams
+
+- **`require_signal` on a state's handler (RFC IN, #3609).** With it, a consolidator's answer with no `signal:` line fails the state instead of advancing on `success`, so an answer that was cut off no longer counts as an approval. It is accepted on `consolidator` and `parallel` states and on an `agent` state with a `consolidator`. The default is unchanged.
+
+### CI and tests
+
+- Browser tests fail instead of skipping when CI has no Chrome (#3593). The bench configs name `deepseek-flash` (#3604).
+
 ## What's in v1.187.0
 
 *A shared FluidUI surface (RFC IH) gains per-person views, agent members and run starts: each person sees only the nodes meant for them, and the core settles gestures made at once with `exclusive` and `claim` (P2); agents can join a shared surface as members, the owning agent learns who is present, and `Surface op=snapshot` draws the page as one member sees it (P3); a member's tap on a parked surface with `on_event: start` starts the owner's run (P4b). All of it stays behind `workspace.surface.sharing` and `workspace.surface.persist`, both off by default. A parent agent can lend one of its agent-scope credentials to the children it starts in a run with no person behind it (RFC IK). A document can sync with a Google Doc (RFC IC P5), and a git binding can leave image bytes out of the file (RFC IC Amendment 1). Accepting a scheme filed from a clustering draft files its placements as a background job, and the Web UI gains a Knowledge › Taxonomy studio page (RFC HU P6). Two security fixes: a volume filled from a git source now asks the caller's `git:` rule, and retiring or un-retiring the active version of a team, skill, hook or MCP server now asks the holder guard. Change-driven auto push no longer stops after one push per process.*
