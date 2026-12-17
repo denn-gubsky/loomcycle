@@ -112,10 +112,7 @@ func serveHarnessWith(t *testing.T, check string, reduce, framed bool, o browser
 	if testing.Short() {
 		t.Skip("starts a browser")
 	}
-	chrome := findChrome()
-	if chrome == "" {
-		t.Skip("no Chrome or Chromium (set LOOMCYCLE_TEST_CHROME)")
-	}
+	chrome := chromeOrSkip(t)
 	// The page's policy without its sandbox: a sandboxed page is an opaque
 	// origin, and the harness reports to its own server with a plain fetch.
 	const sandbox = "sandbox allow-scripts; "
@@ -350,6 +347,30 @@ func findChrome() string {
 	return ""
 }
 
+// requireChromeEnv, set to "1", turns a missing browser from a skip into a
+// failure. CI sets it on every runner: a runner without Chrome (the
+// self-hosted image, say) would otherwise pass with these tests never run.
+// A local run without it keeps skipping.
+const requireChromeEnv = "LOOMCYCLE_TEST_REQUIRE_CHROME"
+
+// chromeOrSkip is findChrome's browser, or ends the test without one: a skip,
+// or a failure when requireChromeEnv is "1".
+func chromeOrSkip(t testing.TB) string {
+	t.Helper()
+	chrome := findChrome()
+	if chrome == "" {
+		if missingChromeFails(os.Getenv(requireChromeEnv)) {
+			t.Fatalf("no Chrome or Chromium and %s=1 (set LOOMCYCLE_TEST_CHROME)", requireChromeEnv)
+		}
+		t.Skip("no Chrome or Chromium (set LOOMCYCLE_TEST_CHROME)")
+	}
+	return chrome
+}
+
+// missingChromeFails reports whether requireChromeEnv's value makes a missing
+// browser a failure.
+func missingChromeFails(require string) bool { return require == "1" }
+
 // fakeStreamJS stands in for the page's EventSource: the harness hands the
 // page its frames through window.__emit.
 const fakeStreamJS = `"use strict";
@@ -571,3 +592,14 @@ const checkJS = `"use strict";
   await fetch("./result", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ failures, checks }) });
 })().catch((e) => fetch("./result", { method: "POST", body: JSON.stringify({ failures: ["the harness threw: " + e], checks: 1 }) }));
 `
+
+func TestMissingChromeFails_OnlyWhenCIRequiresIt(t *testing.T) {
+	for _, c := range []struct {
+		require string
+		want    bool
+	}{{"", false}, {"0", false}, {"true", false}, {"1", true}} {
+		if got := missingChromeFails(c.require); got != c.want {
+			t.Errorf("missingChromeFails(%q) = %v, want %v", c.require, got, c.want)
+		}
+	}
+}

@@ -31,10 +31,7 @@ func TestShell_FormSubmitReachesTheCoreUnderTheSandbox(t *testing.T) {
 	if testing.Short() {
 		t.Skip("starts a browser")
 	}
-	chrome := findChrome()
-	if chrome == "" {
-		t.Skip("no Chrome or Chromium (set LOOMCYCLE_TEST_CHROME)")
-	}
+	chrome := chromeOrSkip(t)
 	if !strings.HasPrefix(Policy, "sandbox allow-scripts; ") {
 		t.Fatalf("the page's policy no longer starts with its sandbox: %q", Policy)
 	}

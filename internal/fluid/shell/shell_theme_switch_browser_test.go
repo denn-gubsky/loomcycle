@@ -38,10 +38,7 @@ func TestShell_ThemeSwitchAndNodeChoicesDrawAndPost(t *testing.T) {
 	if testing.Short() {
 		t.Skip("starts a browser")
 	}
-	chrome := findChrome()
-	if chrome == "" {
-		t.Skip("no Chrome or Chromium (set LOOMCYCLE_TEST_CHROME)")
-	}
+	chrome := chromeOrSkip(t)
 	frames, _ := json.Marshal(map[string]json.RawMessage{
 		"light": json.RawMessage(designFrame(t, fluid.DesignSelection{System: "paper", Theme: "light"}, 1)),
 		"sepia": json.RawMessage(designFrame(t, fluid.DesignSelection{System: "paper", Theme: "sepia"}, 2)),
