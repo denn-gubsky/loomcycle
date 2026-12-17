@@ -388,3 +388,51 @@ func TestLensMap_RoundTripsOnBothTiers(t *testing.T) {
 		}
 	})
 }
+
+// lensMapRowCounts is how many lens_projection and lens_projection_basis rows lens
+// has.
+func lensMapRowCounts(t *testing.T, d *Document, ctx context.Context, lens string) (places, maps int) {
+	t.Helper()
+	key, _, err := d.ontologyTenantKey(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, table := range []string{"lens_projection", "lens_projection_basis"} {
+		res, err := d.query(ctx, key, `SELECT count(*) FROM `+table+` WHERE lens = ?`, lens)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			places = asInt(res.Rows[0][0])
+		} else {
+			maps = asInt(res.Rows[0][0])
+		}
+	}
+	return places, maps
+}
+
+// TestLensMap_UndeclaredLensMapIsPruned: a lens deleted from the ontology loses its
+// map and its places at the next sweeper pass; the lenses still declared and the
+// built-in raw lens keep theirs.
+func TestLensMap_UndeclaredLensMapIsPruned(t *testing.T) {
+	d, k := newLensMapCorpus(t, true, nil)
+	runLensMaps(t, d, k.f.operator)
+	for _, name := range []string{"shape", "plain", lensMapRaw} {
+		if p, m := lensMapRowCounts(t, d, k.f.operator, name); p == 0 || m == 0 {
+			t.Fatalf("precondition: %s has %d places and %d maps", name, p, m)
+		}
+	}
+	k.f.c.exec(map[string]any{"op": "delete_chunk", "scope": "tenant", "id": k.lensChunk(t, "plain")})
+	rep := runLensMaps(t, d, k.f.operator)
+	if p, m := lensMapRowCounts(t, d, k.f.operator, "plain"); p != 0 || m != 0 {
+		t.Errorf("undeclared plain keeps %d places and %d maps, want none", p, m)
+	}
+	for _, name := range []string{"shape", lensMapRaw} {
+		if p, m := lensMapRowCounts(t, d, k.f.operator, name); p == 0 || m == 0 {
+			t.Errorf("%s lost its map: %d places, %d maps", name, p, m)
+		}
+	}
+	if len(rep.Pruned) != 1 || rep.Pruned[0] != "plain" {
+		t.Errorf("report pruned = %v, want [plain]", rep.Pruned)
+	}
+}

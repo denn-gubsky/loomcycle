@@ -100,4 +100,7 @@ func lensMapSweep(ctx context.Context, doc *builtin.Document, sk sqlmem.ScopeKey
 				"placed", l.Placed, "removed", l.Removed, "more", l.More)
 		}
 	}
+	if len(rep.Pruned) > 0 {
+		slog.InfoContext(ctx, "document projection: undeclared lenses pruned", "tenant", sk.Tenant, "lenses", rep.Pruned)
+	}
 }

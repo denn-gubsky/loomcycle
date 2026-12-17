@@ -35,6 +35,7 @@ package builtin
 // each lens of its Lenses section in force, raw or subspace, plus the built-in raw
 // lens "raw" when the section declares no lens of that name. A subspace lens with no
 // basis yet is skipped: a full node_stats compute fits it. No model call is made.
+// The maps and bases of a lens the ontology no longer declares are deleted.
 //
 // Only coordinates leave the runtime: never a vector, the map's basis or the lens's.
 
@@ -99,6 +100,9 @@ type LensMapReport struct {
 	Model  string          `json:"model"`
 	Corpus int             `json:"corpus"`
 	Lenses []LensMapStatus `json:"lenses"`
+	// Pruned names the lenses whose maps and bases the pass deleted: lenses the
+	// confirmed ontology no longer declares (pruneUndeclaredLenses).
+	Pruned []string `json:"pruned,omitempty"`
 }
 
 // storedLensMap is a lens_projection_basis row; pca is set for a PCA map.
@@ -222,6 +226,11 @@ func (d *Document) lensMapPass(ctx context.Context, key sqlmem.ScopeKey, read On
 		}
 		rep.Lenses = append(rep.Lenses, st)
 	}
+	pruned, err := d.pruneUndeclaredLenses(ctx, key, read, "lens_projection", "lens_projection_basis", "lens_basis")
+	if err != nil {
+		return rep, err
+	}
+	rep.Pruned = pruned
 	return rep, nil
 }
 

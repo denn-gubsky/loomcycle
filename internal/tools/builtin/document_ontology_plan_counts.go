@@ -469,7 +469,7 @@ func (d *Document) countPlanTenant(ctx context.Context, key sqlmem.ScopeKey, bef
 	}
 	if p.entry.Kind == planKindLens {
 		if err := d.countLensNodeStats(ctx, key, before, p); err != nil {
-			return fmt.Errorf("node_stats: %w", err)
+			return err
 		}
 	}
 	if p.in.Op == connector.OntologyPlanMerge && p.entry.Kind == planKindConcept {
@@ -702,7 +702,9 @@ func (d *Document) countSubtreeRows(ctx context.Context, key sqlmem.ScopeKey, p 
 }
 
 // countLensNodeStats counts the node statistics a lens's schemes' concepts keep
-// (RFC HU P4): computed in the lens, they rest on it as on their own scheme.
+// (RFC HU P4), and their shift series points (measure_points of measure shift): both
+// are computed in the lens, so they rest on it as on their own scheme. A concept's
+// other series (count, share) never read a vector and are not the lens's.
 func (d *Document) countLensNodeStats(ctx context.Context, key sqlmem.ScopeKey, before OntologyRead, p *plannedChange) error {
 	var concepts []string
 	for _, s := range before.Schemes {
@@ -715,25 +717,34 @@ func (d *Document) countLensNodeStats(ctx context.Context, key sqlmem.ScopeKey, 
 			}
 		}
 	}
-	n := 0
-	var sample []string
-	for start := 0; start < len(concepts); start += ontologyCountConceptBatch {
-		ph, ids := inPlaceholders(concepts[start:min(start+ontologyCountConceptBatch, len(concepts))])
-		where := `kind = 'concept' AND node_id IN (` + ph + `)`
-		k, err := d.planCount(ctx, key, `SELECT count(*) FROM node_stats WHERE `+where, ids...)
-		if err != nil {
-			return err
-		}
-		n += k
-		if k > 0 && len(sample) < ontologyPlanSample {
-			got, err := d.planIDs(ctx, key, `SELECT node_id FROM node_stats WHERE `+where+` ORDER BY node_id`, ids...)
+	for _, t := range []struct {
+		table, where string
+		args         []any
+	}{
+		{"node_stats", `kind = 'concept'`, nil},
+		{"measure_points", `measure = ?`, []any{measureShift}},
+	} {
+		n := 0
+		var sample []string
+		for start := 0; start < len(concepts); start += ontologyCountConceptBatch {
+			ph, ids := inPlaceholders(concepts[start:min(start+ontologyCountConceptBatch, len(concepts))])
+			where := t.where + ` AND node_id IN (` + ph + `)`
+			args := append(append([]any{}, t.args...), ids...)
+			k, err := d.planCount(ctx, key, `SELECT count(*) FROM `+t.table+` WHERE `+where, args...)
 			if err != nil {
-				return err
+				return fmt.Errorf("%s: %w", t.table, err)
 			}
-			sample = append(sample, got...)
+			n += k
+			if k > 0 && len(sample) < ontologyPlanSample {
+				got, err := d.planIDs(ctx, key, `SELECT DISTINCT node_id FROM `+t.table+` WHERE `+where+` ORDER BY node_id`, args...)
+				if err != nil {
+					return fmt.Errorf("%s: %w", t.table, err)
+				}
+				sample = append(sample, got...)
+			}
 		}
+		p.add(t.table, true, n, nil, sample)
 	}
-	p.add("node_stats", true, n, nil, sample)
 	return nil
 }
 
