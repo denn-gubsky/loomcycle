@@ -46,6 +46,9 @@
 // reaches, it does not change what the agent was written to do, and keeping
 // it out leaves every existing definition's hash byte-stable.
 //
+// prompt_cache (RFC IL Q7) is excluded too: it decides what the provider is
+// asked to cache, which changes what a run costs and never what it answers.
+//
 // These are operator-yaml-only declarations resolved at boot; the in-DB
 // agent_defs row never stores them, so hashing them would make a
 // YAML-loaded agent and the same agent pushed via the substrate diverge.

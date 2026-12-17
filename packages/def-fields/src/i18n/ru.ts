@@ -248,6 +248,16 @@ export const registry: Catalog = {
   "agentdef.retry_attempts.hint":
     "Число повторов у того же провайдера для этого агента; заменяет значение уровня пользователя.",
   "agentdef.retry_attempts.unsetMeans": "значение уровня пользователя",
+  "agentdef.prompt_cache.label": "Кеш запроса",
+  "agentdef.prompt_cache.hint":
+    "Что провайдер должен кешировать. Меняет стоимость запуска, а не ответ.",
+  "agentdef.prompt_cache.unsetMeans": "разговор кешируется на 5 минут",
+  "agentdef.prompt_cache.conversation.label": "Кешировать разговор",
+  "agentdef.prompt_cache.conversation.hint":
+    "auto кеширует разговор вместе с системным запросом, так что каждый ход читает предыдущие из кеша. off кеширует только системный запрос.",
+  "agentdef.prompt_cache.ttl.label": "Время жизни кеша",
+  "agentdef.prompt_cache.ttl.hint":
+    "Сколько живёт закешированный префикс (Anthropic). 1h подходит агентам, которым люди отвечают медленно; его записи дороже.",
   "agentdef.sampling.label": "Параметры генерации",
   "agentdef.sampling.hint":
     "Параметры декодирования. Значение 0 — это настоящая настройка, и она отличается от незаданного значения.",

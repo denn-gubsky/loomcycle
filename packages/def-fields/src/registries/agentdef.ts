@@ -165,6 +165,13 @@ export const agentDefRegistry: DefRegistry = {
     { key: "retry_attempts", label: "Retry attempts", group: "limits", type: "int", min: 0,
       hint: "Same-provider retry budget for this agent, overriding the user tier's.",
       unsetMeans: "the user tier's budget", advanced: true },
+    { key: "prompt_cache", label: "Prompt cache", group: "limits", type: "object",
+      hint: "What the provider is asked to cache. Changes what a run costs, not what it answers.",
+      unsetMeans: "the conversation is cached, for 5 minutes", advanced: true,
+      fields: [
+        { key: "conversation", label: "Cache the conversation", group: "limits", type: "enum", options: ["auto", "off"], hint: "auto caches the conversation as well as the system prompt, so each turn reads the earlier ones from cache. off caches the system prompt alone." },
+        { key: "ttl", label: "Cache lifetime", group: "limits", type: "enum", options: ["5m", "1h"], hint: "How long a cached prefix lives (Anthropic). 1h suits agents people answer slowly; its writes cost more." },
+      ] },
 
     // ---- Sampling ----
     { key: "sampling", label: "Sampling", group: "sampling", type: "object",

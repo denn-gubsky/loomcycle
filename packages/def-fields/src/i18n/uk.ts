@@ -246,6 +246,16 @@ export const registry: Catalog = {
   "agentdef.retry_attempts.hint":
     "Бюджет повторів у того самого провайдера для цього агента; перевизначає бюджет рівня користувача.",
   "agentdef.retry_attempts.unsetMeans": "бюджет рівня користувача",
+  "agentdef.prompt_cache.label": "Кеш запиту",
+  "agentdef.prompt_cache.hint":
+    "Що провайдер має кешувати. Змінює вартість запуску, а не відповідь.",
+  "agentdef.prompt_cache.unsetMeans": "розмова кешується на 5 хвилин",
+  "agentdef.prompt_cache.conversation.label": "Кешувати розмову",
+  "agentdef.prompt_cache.conversation.hint":
+    "auto кешує розмову разом із системним запитом, тож кожен хід читає попередні з кешу. off кешує лише системний запит.",
+  "agentdef.prompt_cache.ttl.label": "Час життя кешу",
+  "agentdef.prompt_cache.ttl.hint":
+    "Скільки живе закешований префікс (Anthropic). 1h підходить агентам, яким люди відповідають повільно; його записи дорожчі.",
   "agentdef.sampling.label": "Параметри генерації",
   "agentdef.sampling.hint":
     "Параметри декодування. Значення 0 — це справжнє налаштування, і воно відрізняється від незаданого.",

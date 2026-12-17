@@ -197,6 +197,12 @@ var agentDefOverridability = map[string]overridability{
 	// runMayNarrow.
 	"Speech": notOverridable,
 
+	// What the provider is asked to cache (RFC IL §3.5): cost, never reach, so
+	// a run may choose it once a run-request field carries it on every
+	// transport; then it is runMayChoose. The first phase (P2) ships the
+	// agent's block only, so no run may set it yet.
+	"PromptCache": notOverridable,
+
 	// Whether the agent's runs may capture content for its tenant's own
 	// telemetry destination (RFC GG P3): its one value, never, only takes
 	// capture away. RFC GG D12 lets a run narrow it and never widen it, but no

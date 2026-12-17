@@ -330,6 +330,7 @@ func TestAgent_DriftDetection(t *testing.T) {
 		"crypto_scopes":            true, // Crypto tool key-scope gate (authority, not hashed)
 		"restore_scopes":           true, // RFC HW restore grant (authority, not hashed)
 		"release_scopes":           true, // RFC IB document release grant (authority, not hashed)
+		"prompt_cache":             true, // RFC IL prompt-cache block (cost, not hashed)
 		"tool_modes":               true, // read-only tool grant, RFC GL (authority, not hashed)
 		"git_remote":               true, // RFC FB Git tool network grant (authority, not hashed)
 		"document_sync":            true, // RFC IC Document sync grant (authority, not hashed)
