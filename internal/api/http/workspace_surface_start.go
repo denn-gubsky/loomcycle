@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -181,8 +182,10 @@ const (
 // surfaceOwnerStanding is the identity claim's run starts with, re-derived
 // from the owner's standing now, or why there is none (RFC IH P4b):
 //   - the recorded access-control owner must be the surface's owner;
-//   - a recorded token must still authenticate, read as a sign-in with it
-//     would read it now (retired, expired, its gate or user gone: refused),
+//   - a recorded token (a minted one, or a config-declared principal's
+//     "cfg:" id) must still authenticate, read as a sign-in with it would
+//     read it now (retired, expired, its gate or user gone, or the
+//     principal no longer declared: refused),
 //     and its current class, isolation and operator-key restriction are
 //     taken, ORed with the recorded bits so a start never widens;
 //   - the owner's user row, where one is kept, must be active, and an
@@ -201,19 +204,9 @@ func (s *Server) surfaceOwnerStanding(ctx context.Context, claim lifecycle.Surfa
 		gate = c.Env.OperatorKeyRestriction
 	}
 	if st.ACLTokenDefID != "" {
-		row, err := s.store.OperatorTokenDefGet(ctx, st.ACLTokenDefID)
-		if isNotFound(err) {
-			return st, surfaceRefusedTokenGone
-		}
-		if err != nil {
-			return st, surfaceRefusedUnavailable
-		}
-		p, ok, _ := tokenRowPrincipal(row, time.Now())
-		if ok {
-			p, ok = s.liveTokenPrincipal(ctx, p)
-		}
-		if !ok {
-			return st, surfaceRefusedTokenGone
+		p, why := s.starterTokenPrincipal(ctx, st.ACLTokenDefID)
+		if why != "" {
+			return st, why
 		}
 		if p.TenantID != claim.TenantID || p.Subject != claim.UserID {
 			return st, surfaceRefusedNoStarter
@@ -243,6 +236,46 @@ func (s *Server) surfaceOwnerStanding(ctx context.Context, claim lifecycle.Surfa
 		return st, surfaceRefusedNotAllowed
 	}
 	return st, ""
+}
+
+// starterTokenPrincipal is the principal recorded token id authenticates as
+// now, or why it does not. A minted token (OperatorTokenDef) is read from its
+// row; a config-declared principal ("cfg:<name>", RFC AO) from the config as
+// it stands now, through the full bearer path, so a principal taken out of
+// the config, left with no secret, or shadowed by a minted token starts
+// nothing (as its Web UI session ends, ui_session.go).
+func (s *Server) starterTokenPrincipal(ctx context.Context, id string) (auth.Principal, string) {
+	if strings.HasPrefix(id, "cfg:") {
+		c := s.cfg()
+		if c == nil {
+			return auth.Principal{}, surfaceRefusedTokenGone
+		}
+		for _, d := range c.ResolvedPrincipals {
+			if d.Principal.TokenDefID != id || d.Secret == "" {
+				continue
+			}
+			if p, ok := s.resolvePrincipal(ctx, d.Secret); ok && p.TokenDefID == id {
+				return p, ""
+			}
+			break
+		}
+		return auth.Principal{}, surfaceRefusedTokenGone
+	}
+	row, err := s.store.OperatorTokenDefGet(ctx, id)
+	if isNotFound(err) {
+		return auth.Principal{}, surfaceRefusedTokenGone
+	}
+	if err != nil {
+		return auth.Principal{}, surfaceRefusedUnavailable
+	}
+	p, ok, _ := tokenRowPrincipal(row, time.Now())
+	if ok {
+		p, ok = s.liveTokenPrincipal(ctx, p)
+	}
+	if !ok {
+		return auth.Principal{}, surfaceRefusedTokenGone
+	}
+	return p, ""
 }
 
 // surfaceAgentMayAdopt reports whether def's run could open the durable

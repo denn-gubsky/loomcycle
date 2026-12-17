@@ -464,3 +464,59 @@ func TestSurfaceStart_RealRunOnceOwnerACLDenyRefuses(t *testing.T) {
 		t.Fatalf("events queued = %d; want the tap kept", n)
 	}
 }
+
+// declaredAlice is alice signing in with a config-declared principal
+// (RFC AO), whose runs record the principal's "cfg:" id as their token.
+func declaredAlice(secret string) auth.DeclaredPrincipal {
+	return auth.DeclaredPrincipal{Secret: secret, Principal: auth.Principal{TenantID: "acme", Subject: "alice",
+		Scopes: []string{auth.ScopeRunsCreate, auth.ScopeRunsRead}, TokenDefID: "cfg:alice"}}
+}
+
+// newDeclaredStartHarness is a start harness whose record holds alice's
+// declared principal as the starter, with a fake runner.
+func newDeclaredStartHarness(t *testing.T, declared ...auth.DeclaredPrincipal) (*startHarness, *fakeSurfaceRunner) {
+	t.Helper()
+	starter := aliceStarter
+	starter.ACLTokenDefID = "cfg:alice"
+	h := newStartHarness(t, starter)
+	h.cfg.ResolvedPrincipals = declared
+	fr := &fakeSurfaceRunner{runID: "run_x"}
+	h.srv.surfaceRunner = fr.run
+	return h, fr
+}
+
+// A surface recorded from a declared principal's run starts while the
+// principal is still declared: its "cfg:" id is the config's, not a minted
+// token's, so it is read from the config as it is now.
+func TestSurfaceStart_DeclaredPrincipalOwnerStarts(t *testing.T) {
+	h, fr := newDeclaredStartHarness(t, declaredAlice("alice-declared-secret-0123456789"))
+	w := h.postAs(bob, parkedBase+fluidEventPath, "application/json", startEvent)
+	if got := answerStart(t, w.Body.String()); got == surfaceStartUnavailable {
+		t.Fatalf("a tap on a surface of a declared principal: %d %s", w.Code, w.Body)
+	}
+	if n := len(fr.called()); n != 1 {
+		t.Fatalf("%d runs started; want one", n)
+	}
+}
+
+// A declared principal taken out of the config (or left with no secret)
+// starts nothing: the starter is re-read at each start, as a minted token
+// is.
+func TestSurfaceStart_RemovedDeclaredPrincipalRefuses(t *testing.T) {
+	inert := declaredAlice("")
+	for name, declared := range map[string][]auth.DeclaredPrincipal{"removed": nil, "inert": {inert}} {
+		t.Run(name, func(t *testing.T) {
+			h, fr := newDeclaredStartHarness(t, declared...)
+			w := h.postAs(bob, parkedBase+fluidEventPath, "application/json", startEvent)
+			if answerStart(t, w.Body.String()) != surfaceStartUnavailable {
+				t.Fatalf("a tap with the owner's principal gone: %d %s", w.Code, w.Body)
+			}
+			if n := len(fr.called()); n != 0 {
+				t.Fatalf("%d runs started on a principal no longer declared", n)
+			}
+			if !h.claimReleased(t) {
+				t.Fatal("the refused start kept its claim")
+			}
+		})
+	}
+}
