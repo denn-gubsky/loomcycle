@@ -599,3 +599,51 @@ func (h *startHarness) ownerStarterViewsSlice(t *testing.T) []ownerStarterView {
 	l, r := h.ownerStarterViews(t)
 	return []ownerStarterView{l, r}
 }
+
+// A declared principal re-pointed at another subject or tenant since the
+// start was recorded is not the owner: no starter.
+func TestSurfaceStart_RepointedDeclaredPrincipalRefuses(t *testing.T) {
+	for name, edit := range map[string]func(*auth.Principal){
+		"subject": func(p *auth.Principal) { p.Subject = "carol" },
+		"tenant":  func(p *auth.Principal) { p.TenantID = "other" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := declaredAlice("alice-declared-secret-0123456789")
+			edit(&d.Principal)
+			h, fr := newDeclaredStartHarness(t, d)
+			for _, v := range h.ownerStarterViewsSlice(t) {
+				if v.StarterState != "stale" || v.StarterReason != surfaceRefusedNoStarter {
+					t.Fatalf("a re-pointed principal reads %+v; want stale, no_starter", v)
+				}
+			}
+			w := h.postAs(bob, parkedBase+fluidEventPath, "application/json", startEvent)
+			if answerStart(t, w.Body.String()) != surfaceStartUnavailable || len(fr.called()) != 0 {
+				t.Fatalf("a tap with the principal re-pointed: %d %s, %d runs", w.Code, w.Body, len(fr.called()))
+			}
+		})
+	}
+}
+
+// A declared principal whose secret a minted token now shadows (the bearer
+// path resolves the minted token first) is no longer the recorded identity.
+func TestSurfaceStart_ShadowedDeclaredPrincipalRefuses(t *testing.T) {
+	const secret = "alice-declared-secret-0123456789"
+	h, fr := newDeclaredStartHarness(t, declaredAlice(secret))
+	hasher, err := h.srv.hasher()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.st.OperatorTokenDefCreate(context.Background(), store.OperatorTokenDefRow{DefID: "tok_shadow", Name: "shadow",
+		TenantID: "acme", Subject: "alice", TokenHash: hasher.Hash(secret), AllowedScopes: []string{auth.ScopeRunsCreate}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range h.ownerStarterViewsSlice(t) {
+		if v.StarterState != "stale" || v.StarterReason != surfaceRefusedTokenGone {
+			t.Fatalf("a shadowed principal reads %+v; want stale, owner_token_gone", v)
+		}
+	}
+	w := h.postAs(bob, parkedBase+fluidEventPath, "application/json", startEvent)
+	if answerStart(t, w.Body.String()) != surfaceStartUnavailable || len(fr.called()) != 0 {
+		t.Fatalf("a tap with the principal shadowed: %d %s, %d runs", w.Code, w.Body, len(fr.called()))
+	}
+}
