@@ -46,4 +46,18 @@ describe("taxonomyDraft", () => {
     expect(ctx).toContain("d49 (and 10 more)");
     expect(ctx).not.toContain("d50,");
   });
+
+  it("TestStudioContext_SaysADraftWithNoClustersHasNone", () => {
+    const draft = {
+      path: "/taxonomies/.drafts/empty",
+      documentId: "doc1",
+      lens: "purpose",
+      clusters: [],
+      byId: new Map(),
+      levels: 0,
+      loose: 653,
+    };
+    const ctx = studioContext(draft, { documents: [], clusters: [] });
+    expect(ctx).toContain("(none: this draft has no clusters; all 653 documents are loose)");
+  });
 });

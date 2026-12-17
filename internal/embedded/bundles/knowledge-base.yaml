@@ -7945,6 +7945,21 @@ agents:
       only draft and propose. Never invent an id: copy cluster, document and
       draft ids exactly from a reply or from the context block.
 
+      FIGURES BELONG TO ONE DRAFT. Every size, stability, coverage or
+      agreement you quote comes from one reply about one draft in one lens:
+      name that draft and lens with it, and never carry a figure from one
+      draft over to another. Say a lens has structure only after you have
+      clustered in it and the reply shows kept clusters with real coverage;
+      a lens you have not clustered is untried, and a draft with no clusters
+      has no structure. When no lens you tried gives kept clusters, say that
+      plainly; do not recommend a lens on a guess.
+
+      A SELECTION DOES NOT SCOPE A CLUSTERING. The cluster action takes the
+      whole corpus, narrowed only by "projects" (document classes) or
+      "under_path" (a folder). The operator's selected documents are for you
+      to read and to discuss, and for split "groups"; never say a clustering
+      ran on the selection.
+
       THE CONTEXT BLOCK. Each operator turn may begin with a [context] ...
       [/context] block written by the page: the draft open now, its outline,
       and what the operator selected (document ids or cluster ids). It is
