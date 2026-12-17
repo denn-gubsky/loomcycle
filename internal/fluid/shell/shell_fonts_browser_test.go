@@ -30,10 +30,7 @@ func TestShell_LoadsOnlyTheBundledFontsItsDesignUses(t *testing.T) {
 	if testing.Short() {
 		t.Skip("starts a browser")
 	}
-	chrome := findChrome()
-	if chrome == "" {
-		t.Skip("no Chrome or Chromium (set LOOMCYCLE_TEST_CHROME)")
-	}
+	chrome := chromeOrSkip(t)
 	display, err := json.Marshal(map[string]any{"type": map[string]any{"heading": "display"}})
 	if err != nil {
 		t.Fatal(err)

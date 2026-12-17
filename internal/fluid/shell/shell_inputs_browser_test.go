@@ -154,10 +154,7 @@ type inputsPage struct {
 
 func openInputsPage(t *testing.T, treeJS string) *inputsPage {
 	t.Helper()
-	chrome := findChrome()
-	if chrome == "" {
-		t.Skip("no Chrome or Chromium (set LOOMCYCLE_TEST_CHROME)")
-	}
+	chrome := chromeOrSkip(t)
 	p := &inputsPage{t: t, events: make(chan string, 32)}
 	const base = "/v1/workspaces/exposures/xp_inputs/"
 	mux := http.NewServeMux()

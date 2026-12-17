@@ -35,10 +35,7 @@ func TestFluidComponent_ACustomComponentRunsInAFrameOfItsOwn(t *testing.T) {
 	if testing.Short() {
 		t.Skip("starts a browser")
 	}
-	chrome := findChrome()
-	if chrome == "" {
-		t.Skip("no Chrome or Chromium (set LOOMCYCLE_TEST_CHROME)")
-	}
+	chrome := chromeOrSkip(t)
 	tf := newTicketFixture(t, false, time.Hour)
 	tf.f.m.SetExpose(lifecycle.ExposeLimits{Enabled: true, MaxLease: 8 * time.Hour})
 	ctx := context.Background()
