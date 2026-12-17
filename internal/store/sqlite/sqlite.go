@@ -433,6 +433,7 @@ func (s *Store) FinishRun(ctx context.Context, runID string, status store.RunSta
 			output_tokens         = ?,
 			cache_creation_tokens = ?,
 			cache_read_tokens     = ?,
+			cache_write_long_tokens = ?,
 			model                 = ?,
 			provider              = ?,
 			error                 = ?,
@@ -446,7 +447,7 @@ func (s *Store) FinishRun(ctx context.Context, runID string, status store.RunSta
 		WHERE id = ? AND status IN (?, ?)`,
 		string(status), now, stopReason,
 		usage.InputTokens, usage.OutputTokens,
-		usage.CacheCreationTokens, usage.CacheReadTokens,
+		usage.CacheCreationTokens, usage.CacheReadTokens, usage.CacheWriteLongTokens,
 		usage.Model, nilIfEmpty(usage.Provider), errMsg,
 		costArg, nilIfEmpty(usage.CostCurrency),
 		nilIfEmpty(usage.CredentialSource), nilIfEmpty(usage.CredentialScopeID),
@@ -478,8 +479,9 @@ func (s *Store) RecordCallUsage(ctx context.Context, row store.TokenUsageRow) er
 			input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens,
 			cost, cost_currency, ts,
 			duration_ms, ttft_ms, load_ms, prefill_ms, decode_ms, queue_ms,
-			purpose, audio_seconds, input_chars, tier, user_tier, function_key
-		) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			purpose, audio_seconds, input_chars, tier, user_tier, function_key,
+			cache_write_long_tokens
+		) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		row.RunID, nilIfEmpty(row.SessionID), row.TenantID, nilIfEmpty(row.UserID),
 		nilIfEmpty(row.AgentID), nilIfEmpty(row.ParentRunID),
 		row.Iteration, row.Provider, row.Model, row.CredentialSource, row.CredentialScopeID,
@@ -488,6 +490,7 @@ func (s *Store) RecordCallUsage(ctx context.Context, row store.TokenUsageRow) er
 		nilIfZeroMs(row.DurationMs), nilIfZeroMs(row.TTFTMs), nilIfZeroMs(row.LoadMs),
 		nilIfZeroMs(row.PrefillMs), nilIfZeroMs(row.DecodeMs), nilIfZeroMs(row.QueueMs),
 		purpose, audioSeconds, row.InputChars, row.Tier, row.UserTier, row.FunctionKey,
+		row.CacheWriteLongTokens,
 	)
 	return err
 }
@@ -545,7 +548,8 @@ func (s *Store) TokenUsageForRun(ctx context.Context, runID string) ([]store.Tok
 			input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens,
 			cost, cost_currency, ts,
 			duration_ms, ttft_ms, load_ms, prefill_ms, decode_ms, queue_ms,
-			purpose, audio_seconds, input_chars, tier, user_tier, function_key
+			purpose, audio_seconds, input_chars, tier, user_tier, function_key,
+			cache_write_long_tokens
 		 FROM token_usage WHERE run_id = ? ORDER BY iteration ASC, id ASC`,
 		runID,
 	)
@@ -567,6 +571,7 @@ func (s *Store) TokenUsageForRun(ctx context.Context, runID string) ([]store.Tok
 			&cost, &costCurrency, &tsNano,
 			&dur, &ttft, &load, &prefill, &decode, &queue,
 			&r.Purpose, &r.AudioSeconds, &r.InputChars, &r.Tier, &r.UserTier, &r.FunctionKey,
+			&r.CacheWriteLongTokens,
 		); err != nil {
 			return nil, err
 		}
@@ -932,7 +937,7 @@ func (s *Store) UsageReport(ctx context.Context, q store.UsageQuery) ([]store.Us
 		if err := rows.Scan(
 			&a.TenantID, &a.UserID, &a.Provider, &a.Model, &a.CredentialSource, &a.Purpose,
 			&a.Tier, &a.UserTier, &a.AgentID, &a.Class, &a.FunctionKey,
-			&a.InputTokens, &a.OutputTokens, &a.CacheCreationTokens, &a.CacheReadTokens,
+			&a.InputTokens, &a.OutputTokens, &a.CacheCreationTokens, &a.CacheReadTokens, &a.CacheWriteLongTokens,
 			&a.Cost, &a.CallCount, &a.UnpricedCalls, &a.AudioSeconds, &a.InputChars, &a.Currency, &period,
 		); err != nil {
 			return nil, err
@@ -1008,10 +1013,10 @@ func (s *Store) RollupAndPruneUsage(ctx context.Context, olderThan time.Time) (i
 
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO usage_archive (period_start, tenant_id, user_id, provider, model, credential_source, purpose, tier, user_tier, function_key,
-			input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens,
+			input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, cache_write_long_tokens,
 			cost, cost_currency, call_count, unpriced_calls, audio_seconds, input_chars)
 		SELECT (ts/?)*? AS period_start, tenant_id, COALESCE(user_id,''), provider, model, credential_source, purpose, tier, user_tier, function_key,
-			SUM(input_tokens), SUM(output_tokens), SUM(cache_creation_tokens), SUM(cache_read_tokens),
+			SUM(input_tokens), SUM(output_tokens), SUM(cache_creation_tokens), SUM(cache_read_tokens), SUM(cache_write_long_tokens),
 			SUM(COALESCE(cost,0)), COALESCE(MAX(cost_currency),''),
 			COUNT(*), SUM(CASE WHEN cost IS NULL THEN 1 ELSE 0 END), SUM(audio_seconds), SUM(input_chars)
 		FROM token_usage WHERE ts < ?
@@ -1021,6 +1026,7 @@ func (s *Store) RollupAndPruneUsage(ctx context.Context, olderThan time.Time) (i
 			output_tokens         = output_tokens + excluded.output_tokens,
 			cache_creation_tokens = cache_creation_tokens + excluded.cache_creation_tokens,
 			cache_read_tokens     = cache_read_tokens + excluded.cache_read_tokens,
+			cache_write_long_tokens = cache_write_long_tokens + excluded.cache_write_long_tokens,
 			cost                  = cost + excluded.cost,
 			cost_currency         = CASE WHEN usage_archive.cost_currency = '' THEN excluded.cost_currency ELSE usage_archive.cost_currency END,
 			call_count            = call_count + excluded.call_count,
@@ -1814,7 +1820,7 @@ func scanRun(scanner interface{ Scan(...any) error }) (store.Run, error) {
 	if err := scanner.Scan(
 		&r.ID, &r.SessionID, &status, &startedNs, &completedNs,
 		&stopReason,
-		&r.InputTokens, &r.OutputTokens, &r.CacheCreationTokens, &r.CacheReadTokens,
+		&r.InputTokens, &r.OutputTokens, &r.CacheCreationTokens, &r.CacheReadTokens, &r.CacheWriteLongTokens,
 		&model, &provider, &errMsg,
 		&agentID, &parentAgentID, &parentRunID, &userID, &lastHbNs,
 		&userTier,
@@ -1930,7 +1936,7 @@ func scanRun(scanner interface{ Scan(...any) error }) (store.Run, error) {
 // table (with its alias) so the qualifiers resolve.
 const runColumns = `r.id, r.session_id, r.status, r.started_at, r.completed_at,
 		r.stop_reason,
-		r.input_tokens, r.output_tokens, r.cache_creation_tokens, r.cache_read_tokens,
+		r.input_tokens, r.output_tokens, r.cache_creation_tokens, r.cache_read_tokens, r.cache_write_long_tokens,
 		r.model, r.provider, r.error,
 		r.agent_id, r.parent_agent_id, r.parent_run_id, r.user_id, r.last_heartbeat_at,
 		r.user_tier,
@@ -3454,8 +3460,9 @@ func (s *Store) SnapshotRestoreRun(ctx context.Context, r store.Run) (bool, erro
 			model, provider, error,
 			agent_id, parent_agent_id, parent_run_id, user_id, last_heartbeat_at,
 			user_tier, agent_def_id, pause_state, parent_context, interactive, operator_key_restricted, isolated,
-			run_config, walk_id, tenant_id, idempotency_key, delivery_alt_key, retention, credentials_no_user_scope, credential_lend, lend_eligible
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			run_config, walk_id, tenant_id, idempotency_key, delivery_alt_key, retention, credentials_no_user_scope, credential_lend, lend_eligible,
+			cache_write_long_tokens
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		r.ID, r.SessionID, status, startedNs, completedNs, nilIfEmpty(r.StopReason),
 		r.InputTokens, r.OutputTokens, r.CacheCreationTokens, r.CacheReadTokens,
 		nilIfEmpty(r.Model), nilIfEmpty(r.Provider), nilIfEmpty(r.ErrorMsg),
@@ -3468,6 +3475,7 @@ func (s *Store) SnapshotRestoreRun(ctx context.Context, r store.Run) (bool, erro
 		boolToInt(r.CredentialsNoUserScope),
 		store.EncodeCredentialLend(r.CredentialLend),
 		boolToInt(r.LendEligible),
+		r.CacheWriteLongTokens,
 	)
 	if err != nil {
 		return false, fmt.Errorf("snapshot restore run: %w", err)

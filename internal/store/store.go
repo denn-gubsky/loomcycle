@@ -505,7 +505,10 @@ type Run struct {
 	OutputTokens        int       `json:"output_tokens"`
 	CacheCreationTokens int       `json:"cache_creation_input_tokens,omitempty"`
 	CacheReadTokens     int       `json:"cache_read_input_tokens,omitempty"`
-	Model               string    `json:"model,omitempty"`
+	// CacheWriteLongTokens is the long-TTL part of CacheCreationTokens
+	// (RFC IL), priced at cache_write_long.
+	CacheWriteLongTokens int    `json:"cache_write_long_tokens,omitempty"`
+	Model                string `json:"model,omitempty"`
 	// Provider is the provider ID that ACTUALLY served the final
 	// successful iteration of this run. Distinct from the
 	// yaml-configured provider when v0.8.2 runtime fallback engaged
@@ -793,7 +796,9 @@ type Usage struct {
 	OutputTokens        int
 	CacheCreationTokens int
 	CacheReadTokens     int
-	Model               string
+	// CacheWriteLongTokens is the long-TTL part of CacheCreationTokens.
+	CacheWriteLongTokens int
+	Model                string
 	// Provider is the resolver-active provider ID at the final
 	// successful iteration. Carried alongside Model so downstream
 	// consumers see "actually served by" rather than guess from
@@ -850,6 +855,9 @@ type TokenUsageRow struct {
 	OutputTokens        int
 	CacheCreationTokens int
 	CacheReadTokens     int
+	// CacheWriteLongTokens is the long-TTL part of CacheCreationTokens
+	// (RFC IL), priced at cache_write_long.
+	CacheWriteLongTokens int
 
 	// Cost is the call's money cost; CostCurrency its unit. An empty currency
 	// ⇒ unpriced (unknown model) → Cost stored NULL, distinct from a zero cost.
@@ -1144,6 +1152,8 @@ type UsageAggregate struct {
 	OutputTokens        int64 `json:"output_tokens"`
 	CacheCreationTokens int64 `json:"cache_creation_tokens"`
 	CacheReadTokens     int64 `json:"cache_read_tokens"`
+	// CacheWriteLongTokens is the long-TTL part of CacheCreationTokens.
+	CacheWriteLongTokens int64 `json:"cache_write_long_tokens,omitempty"`
 
 	// Cost is the summed money cost of the PRICED calls in the group; Currency is
 	// the group's exact currency — UsageReport groups by cost_currency so a row is

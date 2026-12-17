@@ -476,6 +476,11 @@ func columnsSection3() schemaPlan {
 		// or goes (RFC IH §6.8); 0 for every row before. Mirrors postgres
 		// 0176.
 		`ALTER TABLE workspace_exposures ADD COLUMN presence_events INTEGER NOT NULL DEFAULT 0`,
+		// The long-TTL part of a call's cache writes (RFC IL P1); 0 for
+		// every row before. Mirrors postgres 0178.
+		`ALTER TABLE token_usage ADD COLUMN cache_write_long_tokens INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE usage_archive ADD COLUMN cache_write_long_tokens INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE runs ADD COLUMN cache_write_long_tokens INTEGER NOT NULL DEFAULT 0`,
 	}}
 }
 
