@@ -118,3 +118,35 @@ func TestMaskCredentialCreateValue_OAuthClientSecret(t *testing.T) {
 		t.Errorf("a malformed oauth.client was not blanked: %s", got)
 	}
 }
+
+// encoding/json matches field names case-insensitively (with Unicode simple
+// folding), so the tool takes {"OAuth":{"Client":{"Client_Secret":…}}} or
+// {"VALUE":…} as its secret: the mask must blank every spelling it takes.
+func TestMaskCredentialCreateValue_MasksEveryCaseSpellingTheToolDecodes(t *testing.T) {
+	for _, in := range []string{
+		`{"op":"create","OAuth":{"Client":{"Client_Secret":"leak-A"}}}`,
+		`{"op":"create","OAUTH":{"CLIENT":{"CLIENT_SECRET":"leak-A"}}}`,
+		`{"op":"create","oauth":{"client":{"client_ſecret":"leak-A"}}}`,
+		`{"op":"create","Value":"leak-A"}`,
+		`{"op":"create","PASSPHRASE":"leak-A","Blob":"leak-A"}`,
+		`{"op":"create","value":"x","VALUE":"leak-A"}`,
+	} {
+		if out := maskCredentialCreateValue("CredentialDef", json.RawMessage(in)); strings.Contains(string(out), "leak-A") {
+			t.Errorf("%s: a secret survived masking: %s", in, out)
+		}
+	}
+	// The tool really decodes these spellings into its secret fields.
+	var probe struct {
+		OAuth struct {
+			Client struct {
+				ClientSecret string `json:"client_secret"`
+			} `json:"client"`
+		} `json:"oauth"`
+	}
+	if err := json.Unmarshal([]byte(`{"OAuth":{"Client":{"Client_Secret":"s"}}}`), &probe); err != nil || probe.OAuth.Client.ClientSecret != "s" {
+		t.Fatalf("encoding/json did not fold the field names: %v %+v", err, probe)
+	}
+	if out := maskCredentialCreateValue("Crypto", json.RawMessage(`{"op":"encrypt","PLAINTEXT":"leak-A"}`)); strings.Contains(string(out), "leak-A") {
+		t.Errorf("Crypto: a secret survived masking: %s", out)
+	}
+}

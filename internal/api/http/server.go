@@ -6657,18 +6657,23 @@ func maskCredentialCreateValue(toolName string, input json.RawMessage) json.RawM
 	if err := json.Unmarshal(input, &m); err != nil {
 		return json.RawMessage(`{"_redacted":"credential input"}`)
 	}
+	// encoding/json matches a field name case-insensitively (Unicode simple
+	// folding), so the tool takes "Value" or "OAuth" as well: every key that
+	// folds to a secret field is masked, not only the exact spelling.
 	masked := false
-	for _, f := range fields {
-		if _, ok := m[f]; ok {
-			m[f] = json.RawMessage(`"[redacted]"`)
-			masked = true
+	for k := range m {
+		for _, f := range fields {
+			if strings.EqualFold(k, f) {
+				m[k] = json.RawMessage(`"[redacted]"`)
+				masked = true
+			}
 		}
-	}
-	// RFC IM: a static OAuth client's secret rides inside the oauth
-	// object (oauth.client.client_secret).
-	if raw, ok := m["oauth"]; ok && (toolName == "CredentialDef" || toolName == "credentialdef") {
-		if mo := maskOAuthClientSecret(raw); string(mo) != string(raw) {
-			m["oauth"], masked = mo, true
+		// RFC IM: a static OAuth client's secret rides inside the oauth
+		// object (oauth.client.client_secret).
+		if strings.EqualFold(k, "oauth") && (toolName == "CredentialDef" || toolName == "credentialdef") {
+			if mo := maskOAuthClientSecret(m[k]); string(mo) != string(m[k]) {
+				m[k], masked = mo, true
+			}
 		}
 	}
 	if !masked {
@@ -6682,30 +6687,44 @@ func maskCredentialCreateValue(toolName string, input json.RawMessage) json.RawM
 }
 
 // maskOAuthClientSecret blanks oauth.client.client_secret in a CredentialDef
-// input's oauth object. An object that does not parse is replaced whole.
+// input's oauth object, under any spelling encoding/json folds to those
+// names. An object that does not parse is replaced whole.
 func maskOAuthClientSecret(raw json.RawMessage) json.RawMessage {
 	redacted := json.RawMessage(`{"_redacted":"oauth input"}`)
+	if string(raw) == "null" {
+		return raw
+	}
 	var o map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &o); err != nil {
 		return redacted
 	}
-	c, ok := o["client"]
-	if !ok {
+	changed := false
+	for k, c := range o {
+		if !strings.EqualFold(k, "client") || string(c) == "null" {
+			continue
+		}
+		var cm map[string]json.RawMessage
+		if err := json.Unmarshal(c, &cm); err != nil {
+			return redacted
+		}
+		hit := false
+		for ck := range cm {
+			if strings.EqualFold(ck, "client_secret") {
+				cm[ck], hit = json.RawMessage(`"[redacted]"`), true
+			}
+		}
+		if !hit {
+			continue
+		}
+		nc, err := json.Marshal(cm)
+		if err != nil {
+			return redacted
+		}
+		o[k], changed = nc, true
+	}
+	if !changed {
 		return raw
 	}
-	var cm map[string]json.RawMessage
-	if err := json.Unmarshal(c, &cm); err != nil {
-		return redacted
-	}
-	if _, ok := cm["client_secret"]; !ok {
-		return raw
-	}
-	cm["client_secret"] = json.RawMessage(`"[redacted]"`)
-	nc, err := json.Marshal(cm)
-	if err != nil {
-		return redacted
-	}
-	o["client"] = nc
 	out, err := json.Marshal(o)
 	if err != nil {
 		return redacted
