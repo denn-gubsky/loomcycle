@@ -159,13 +159,14 @@ resolve, the call to the peer fails and nothing is sent.
 
 For an MCP server protected by OAuth, store an **OAuth credential**: `create`
 with `usage: "oauth"` and `oauth: {"resource": "<the server's https URL>"}`
-(optional `issuer`, `scopes`, `client.token_endpoint_auth`). `allowed_urls`
+(optional `issuer`, `scopes`, `client.token_endpoint_auth`; a client
+registered by hand: below). `allowed_urls`
 defaults to `[resource]`. It is create-only: delete it and create it again to
 change it (delete revokes its grant first).
 
 Its owner connects it **outside a run**: `op=oauth_connect_start` returns a
 `user_code` and a `verification_uri` to open and approve (never the device
-code); `op=oauth_connect_status` reports the state (`pending_connect`,
+code), or for a static client an `authorization_url` (below); `op=oauth_connect_status` reports the state (`pending_connect`,
 `connected`, `needs_reauth`, `revoked`), `connected_as` and when the access
 token expires; `op=oauth_disconnect` revokes the grant and clears it.
 `connected_as` names the account from the server's userinfo, else from a
@@ -196,6 +197,51 @@ secret, a git `credential`) does not take `$oauth:`.
 
 A snapshot carries an OAuth credential's config and `allowed_urls`, never its
 grant: it restores as `needs_reauth`, and its owner connects it again.
+
+### A client registered by hand — `registration: static` and the code flow
+
+Google, Microsoft Entra ID and GitHub do not let a client register itself.
+For them, `create` with `oauth.client: {"registration": "static",
+"client_id": "<id>", "client_secret": "<secret>"}` and a required
+`oauth.issuer`:
+
+- `client_id` is shown by `get`/`list`. `client_secret` is write-only: sealed
+  at create, masked in the transcript, never returned or snapshotted. It is
+  required unless `token_endpoint_auth` is `none`; given a secret and no
+  `token_endpoint_auth`, the client uses `client_secret_post`.
+- The pinned issuer must be one the resource's metadata lists (a trailing `/`
+  does not matter); the endpoints its own metadata names are then accepted on
+  any https host (Google's token endpoint is on `oauth2.googleapis.com`).
+- A static client never registers. `invalid_client` from the token endpoint
+  moves it to `needs_reauth`: delete it and create it again.
+- `client.flow` is `code` (the default for a static client) or `device` (the
+  default, and in this version the only flow, for a dynamic one).
+  `oauth_connect_start` takes `flow` for one connect.
+- `oauth.authorize_params` adds only `access_type`, `prompt`,
+  `include_granted_scopes`, `login_hint` and `hd` to the authorization URL.
+  Google needs `{"access_type": "offline", "prompt": "consent"}` to return a
+  refresh token.
+
+The code flow returns the browser to
+`<LOOMCYCLE_PUBLIC_URL>/v1/_oauth/credential/callback`; register that URL with
+the client (`get` shows it as `oauth.redirect_uri`). Without
+`LOOMCYCLE_PUBLIC_URL` a code-flow connect is refused. `oauth_connect_start`
+answers an `authorization_url` (one use, 10 minutes; a new start replaces
+it). Open it in a browser signed in to the loomcycle Web UI as the person who
+started the connect, approve, then confirm on the loomcycle page the provider
+returns to. The grant is stored only when that page's same-origin POST
+carries the starter's Web UI session, so a code-flow connect needs an
+authenticated principal (refused in open mode). PKCE (S256) is always used;
+no page shows the code, the state or a token.
+
+A refused callback stores nothing and records `oauth_refused` with a reason:
+`state_unknown`, `state_expired`, `authorization_refused`,
+`session_mismatch` or `exchange_failed`; all but `state_unknown` also move the
+credential to `needs_reauth` with that reason.
+
+For a Google Doc sync, mount Google's server with
+`Authorization: Bearer $oauth:<name>` and `X-Goog-User-Project: <project>`
+(without the project header every call gets HTTP 403).
 
 ## Provider keys
 

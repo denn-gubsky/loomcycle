@@ -1359,6 +1359,22 @@ document_sources:
 - `mcp_server` is required; `base_url`, `api_key_env`, `api_version`, `allow_default_branch`, `tenancy_strategy` and `trust` are refused, as for a skybits source. The server carries its own credential, resolved at each sync for the binding's subject.
 - The server's tools filter must show `read_doc` and `update_doc`; a sync calls no other tool and needs no Drive tool. The binding's subject needs `invoke` on `mcp:<server>/<tool>` where access-control rules are in force.
 
+**The server it names.** Google's own Docs MCP server is `https://docsmcp.googleapis.com/mcp/v1`. It needs two headers:
+- `Authorization: Bearer <token>`, a Google access token with the `documents` or `drive` scope;
+- `X-Goog-User-Project: <project-id>`, a Google Cloud project with `docs.googleapis.com` and `docsmcp.googleapis.com` enabled. Without it, every call is refused with HTTP 403.
+
+```yaml
+mcp_servers:
+  gdocs:
+    transport: streamable-http
+    url: https://docsmcp.googleapis.com/mcp/v1
+    headers:
+      Authorization: "Bearer $oauth:gdocs"
+      X-Goog-User-Project: <project-id>
+```
+
+`$oauth:gdocs` is an OAuth credential with a static client (RFC IM): an OAuth client you create in the Google Cloud console, connected once by the authorization code flow, after which loomcycle refreshes the access token itself. Its redirect URI is `<LOOMCYCLE_PUBLIC_URL>/v1/_oauth/credential/callback`, so `LOOMCYCLE_PUBLIC_URL` must be set. See [CREDENTIALS.md](CREDENTIALS.md#a-client-you-registered-yourself--registration-static-and-the-code-flow-rfc-im) for the credential and [DOCUMENTS.md](DOCUMENTS.md#sync-with-a-google-doc) for the setup end to end. A Google access token stored as a `$cred:` also works, for a one-hour test only.
+
 **Unset scope gates.** `memory_scopes` and `evaluation_scopes` used to deny everything when empty. They now resolve, at run time, to what the caller already owns: `memory_scopes` to `user` (plus `tenant` for a non-isolated tenant member) and `evaluation_scopes` to `[submit_self]`. Two yaml-only gates follow the same rule: unset `sql_scopes` resolves to `[user]` and unset `history_scope` to `[user]`. The three `user` defaults need a `user_id` on the run; a run without one gets nothing. `agent_def_scopes` and `volume_def_scopes` are unchanged: empty still denies.
 
 To grant none, set the gate to `["-*"]` in a definition overlay (AgentDef create / fork). The config loader does not accept that value: in a `.md` file or the operator yaml it fails config-load as an unknown scope. For a static agent, leave the tool itself (`Memory`, `Evaluation`, `History`) out of `tools:`.
