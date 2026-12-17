@@ -412,22 +412,27 @@ func TestSurfaceStart_RefusalAuditIsRateLimited(t *testing.T) {
 }
 
 // The refusal limiter stays bounded when more surfaces than it remembers
-// are refused within one window: every key is still recent then, so pruning
-// what is older frees nothing.
+// are refused within one window (every key is still recent, so pruning what
+// is older frees nothing), and an eviction forgets only the older keys: one
+// refused lately stays held back across it.
 func TestRefusalAudits_BoundedWithinOneWindow(t *testing.T) {
 	var a refusalAudits
-	now := time.Now()
+	start := time.Now()
+	hot := "exp_hot\x00busy"
 	for i := range 3 * maxRefusalAuditKeys {
+		now := start.Add(time.Duration(i) * time.Millisecond)
 		if !a.allow(fmt.Sprintf("exp_%d\x00busy", i), now) {
 			t.Fatalf("key %d's first refusal was not audited", i)
 		}
 		if n := len(a.last); n > maxRefusalAuditKeys {
 			t.Fatalf("the limiter remembers %d keys; want at most %d", n, maxRefusalAuditKeys)
 		}
-	}
-	// Within its window a remembered key is still held back.
-	last := fmt.Sprintf("exp_%d\x00busy", 3*maxRefusalAuditKeys-1)
-	if a.allow(last, now.Add(time.Second)) {
-		t.Fatal("a key's second refusal within the window was audited")
+		// The hot surface is refused again every 100 keys: audited once,
+		// then held back for the whole window, evictions included.
+		if i%100 == 0 {
+			if got := a.allow(hot, now); got != (i == 0) {
+				t.Fatalf("hot refusal at key %d audited = %v; want only the first", i, got)
+			}
+		}
 	}
 }

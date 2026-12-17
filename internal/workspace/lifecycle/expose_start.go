@@ -19,6 +19,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -43,37 +44,58 @@ const refusalAuditEvery = time.Minute
 const maxRefusalAuditKeys = 4096
 
 // refusalAudits remembers when each (surface, reason) refusal was last
-// audited on this replica.
+// audited on this replica, and when it was last refused.
 type refusalAudits struct {
 	mu   sync.Mutex
-	last map[string]time.Time
+	last map[string]refusalSeen
 }
+
+// refusalSeen is one key's last audit and last refusal.
+type refusalSeen struct{ audited, refused time.Time }
 
 // allow reports whether key's refusal is audited at now, and notes it.
 func (a *refusalAudits) allow(key string, now time.Time) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if t, ok := a.last[key]; ok && now.Sub(t) < refusalAuditEvery {
+	if r, ok := a.last[key]; ok && now.Sub(r.audited) < refusalAuditEvery {
+		r.refused = now
+		a.last[key] = r
 		return false
 	}
 	if a.last == nil || len(a.last) >= maxRefusalAuditKeys {
-		// Whatever is older than the window would be audited again anyway.
-		next := map[string]time.Time{}
-		for k, t := range a.last {
-			if now.Sub(t) < refusalAuditEvery {
-				next[k] = t
+		// Whatever was audited before the window would be audited again
+		// anyway.
+		next := map[string]refusalSeen{}
+		for k, r := range a.last {
+			if now.Sub(r.audited) < refusalAuditEvery {
+				next[k] = r
 			}
 		}
 		// Still full: more surfaces than it remembers were refused within
-		// one window. Forget them all rather than grow; each is audited at
-		// most once more, which a flood that large has earned.
+		// one window. Forget the half refused least lately rather than
+		// grow: a surface still being refused stays held back, and only a
+		// forgotten key may be audited once more within its window.
 		if len(next) >= maxRefusalAuditKeys {
-			next = map[string]time.Time{}
+			next = latestRefused(next, maxRefusalAuditKeys/2)
 		}
 		a.last = next
 	}
-	a.last[key] = now
+	a.last[key] = refusalSeen{audited: now, refused: now}
 	return true
+}
+
+// latestRefused is the n keys of last refused most lately.
+func latestRefused(last map[string]refusalSeen, n int) map[string]refusalSeen {
+	keys := make([]string, 0, len(last))
+	for k := range last {
+		keys = append(keys, k)
+	}
+	slices.SortFunc(keys, func(x, y string) int { return last[y].refused.Compare(last[x].refused) })
+	out := make(map[string]refusalSeen, n)
+	for _, k := range keys[:min(n, len(keys))] {
+		out[k] = last[k]
+	}
+	return out
 }
 
 // The reasons a start is refused (audited as surface_start_refused).
