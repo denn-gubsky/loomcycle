@@ -6621,7 +6621,11 @@ func (s *Server) priceCall(provider, model string, u *providers.Usage) (float64,
 	if s.cfg() == nil {
 		return 0, "" // unpriced (no config — e.g. a minimal test server)
 	}
-	cost, currency, ok := s.cfg().Pricing.Cost(provider, model, u.InputTokens, u.OutputTokens, u.CacheCreationTokens, u.CacheReadTokens)
+	cost, currency, ok := s.cfg().Pricing.Cost(provider, model, config.TokenCounts{
+		Input: u.InputTokens, Output: u.OutputTokens,
+		CacheWrite: u.CacheCreationTokens, CacheWriteLong: u.CacheCreationLong,
+		CacheRead: u.CacheReadTokens,
+	})
 	if !ok {
 		return 0, "" // unpriced → NULL cost
 	}

@@ -19,31 +19,31 @@ func TestPricing_Cost(t *testing.T) {
 
 	// Priced pair: cost = Σ(tokens × price)/1e6.
 	// 1000*15 + 500*75 + 200*18.75 + 100*1.5 = 15000+37500+3750+150 = 56400 /1e6.
-	cost, cur, ok := p.Cost("anthropic", "claude-opus-4-8", 1000, 500, 200, 100)
+	cost, cur, ok := p.Cost("anthropic", "claude-opus-4-8", TokenCounts{Input: 1000, Output: 500, CacheWrite: 200, CacheRead: 100})
 	if !ok || cur != "USD" || !approx(cost, 0.0564) {
 		t.Errorf("priced = (%v, %q, %v), want (0.0564, USD, true)", cost, cur, ok)
 	}
 
 	// Unknown (provider, model) → unpriced: ok=false, empty currency (→ NULL cost).
-	if cost, cur, ok := p.Cost("openai", "gpt-9", 100, 100, 0, 0); ok || cur != "" || cost != 0 {
+	if cost, cur, ok := p.Cost("openai", "gpt-9", TokenCounts{Input: 100, Output: 100}); ok || cur != "" || cost != 0 {
 		t.Errorf("unpriced = (%v, %q, %v), want (0, \"\", false)", cost, cur, ok)
 	}
 
 	// Found pair, all-zero prices → a GENUINE zero cost (ok=true) with its own
 	// currency — distinct from unpriced.
-	if cost, cur, ok := p.Cost("local", "free-model", 999, 999, 0, 0); !ok || cur != "EUR" || cost != 0 {
+	if cost, cur, ok := p.Cost("local", "free-model", TokenCounts{Input: 999, Output: 999}); !ok || cur != "EUR" || cost != 0 {
 		t.Errorf("zero-priced = (%v, %q, %v), want (0, EUR, true)", cost, cur, ok)
 	}
 
 	// Empty table → everything unpriced.
-	if _, _, ok := (PricingConfig{}).Cost("anthropic", "claude-opus-4-8", 1, 1, 0, 0); ok {
+	if _, _, ok := (PricingConfig{}).Cost("anthropic", "claude-opus-4-8", TokenCounts{Input: 1, Output: 1}); ok {
 		t.Errorf("empty table must not price anything")
 	}
 
 	// Per-model currency overrides the table default; absent → table default →
 	// "USD" fallback.
 	p2 := PricingConfig{Models: map[string]ModelPrice{"x/y": {Input: 1}}}
-	if _, cur, _ := p2.Cost("x", "y", 1_000_000, 0, 0, 0); cur != "USD" {
+	if _, cur, _ := p2.Cost("x", "y", TokenCounts{Input: 1_000_000}); cur != "USD" {
 		t.Errorf("currency fallback = %q, want USD", cur)
 	}
 }
@@ -87,7 +87,7 @@ func TestPricing_CostSecondsPerMinute(t *testing.T) {
 
 	// The token path ignores per_minute: a model priced for both bills tokens
 	// by the token prices only.
-	if cost, _, _ := p.Cost("openai", "gpt-4o-audio", 1_000_000, 0, 0, 0); !approx(cost, 2.5) {
+	if cost, _, _ := p.Cost("openai", "gpt-4o-audio", TokenCounts{Input: 1_000_000}); !approx(cost, 2.5) {
 		t.Errorf("token cost = %v, want 2.5 (per_minute must not leak into Cost)", cost)
 	}
 }
@@ -152,7 +152,7 @@ func TestPricing_PerMillionChars(t *testing.T) {
 	}
 
 	// per_million_chars leaks into neither the token nor the seconds path.
-	if cost, _, _ := p.Cost("openai", "gpt-4o-mini-tts", 1_000_000, 0, 0, 0); !approx(cost, 0.6) {
+	if cost, _, _ := p.Cost("openai", "gpt-4o-mini-tts", TokenCounts{Input: 1_000_000}); !approx(cost, 0.6) {
 		t.Errorf("token cost = %v, want 0.6 (per_million_chars must not leak into Cost)", cost)
 	}
 	if cost, _, _ := p.CostSeconds("openai", "gpt-4o-mini-tts", 60); !approx(cost, 0.015) {
@@ -170,7 +170,7 @@ func TestPricing_CostCharsCurrencyMatchesCost(t *testing.T) {
 		{Currency: "EUR", Models: map[string]ModelPrice{"a/b": {PerMillionChars: 1, Currency: "JPY"}}},
 		{Currency: "EUR"},
 	} {
-		_, want, wantOK := p.Cost("a", "b", 1, 0, 0, 0)
+		_, want, wantOK := p.Cost("a", "b", TokenCounts{Input: 1})
 		_, got, gotOK := p.CostChars("a", "b", 1)
 		_, sec, secOK := p.CostSeconds("a", "b", 1)
 		if got != want || gotOK != wantOK || sec != want || secOK != wantOK {
