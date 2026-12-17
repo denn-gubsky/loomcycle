@@ -56,13 +56,32 @@ func WorkspaceExposurePresenceDrop(ctx context.Context, q Querier, tenantID, exp
 	return nil
 }
 
-// upsertPresence writes one row, only while the exposure is live.
+// upsertPresence writes one row, only while the exposure is live and the
+// subject may still be on it: its owner, or a subject an unexpired entry
+// names (a user entry of theirs, or any group entry: the store cannot read
+// a person's groups, so the caller's admission decides those), whose
+// account is neither erased, disabled nor deleted (a deletion mark with no
+// user row made since). The checks are in the same statement as the write,
+// so a page that ends after an erasure removed the subject's entry, or
+// tombstoned their account, writes nothing back: no row the erasure has
+// already deleted reappears.
 func upsertPresence(ctx context.Context, q Querier, tenantID, exposureID, subject, stream, role string, at time.Time) error {
 	d := q.Dialect()
+	at = at.UTC()
+	// The status check refuses 'disabled' only, rather than requiring
+	// 'active': it matches owner_gone (D28), where a pending owner (awaiting
+	// approval) keeps their pages, so they keep their presence too.
 	_, err := q.Exec(ctx, `INSERT INTO workspace_exposure_presence (tenant_id, exposure_id, subject, stream, role, seen_at)
-		SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM workspace_exposures WHERE tenant_id = ? AND id = ? AND `+exposureLive+`)
+		SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM workspace_exposures e WHERE e.tenant_id = ? AND e.id = ? AND `+exposureLive+`
+			AND (e.user_id = ? OR EXISTS (SELECT 1 FROM workspace_exposure_members m WHERE m.tenant_id = e.tenant_id AND m.exposure_id = e.id
+				AND (m.kind = ? OR (m.kind = ? AND m.member_id = ?)) AND (m.expires_at IS NULL OR m.expires_at > ?))))
+		AND NOT EXISTS (SELECT 1 FROM users u WHERE u.tenant_id = ? AND u.subject = ? AND (u.erased_at IS NOT NULL OR u.status = 'disabled'))
+		AND (EXISTS (SELECT 1 FROM users u WHERE u.tenant_id = ? AND u.subject = ?)
+			OR NOT EXISTS (SELECT 1 FROM user_deletions ud WHERE ud.tenant_id = ? AND ud.subject = ?))
 		ON CONFLICT (tenant_id, exposure_id, subject, stream) DO UPDATE SET role = excluded.role, seen_at = excluded.seen_at`,
-		tenantID, exposureID, subject, stream, role, d.TimeArg(at.UTC()), tenantID, exposureID)
+		tenantID, exposureID, subject, stream, role, d.TimeArg(at),
+		tenantID, exposureID, subject, store.WorkspaceMemberGroup, store.WorkspaceMemberUser, subject, d.TimeArg(at),
+		tenantID, subject, tenantID, subject, tenantID, subject)
 	if err != nil {
 		return fmt.Errorf("workspace exposure presence: %w", err)
 	}
