@@ -77,19 +77,14 @@ func (s *Server) recordLifecycleEvent(action, tenant, subject, gate, reason, by 
 // every call, so a retried call finishes what a failed one began.
 // *store.ErrNotFound when the user does not exist.
 func (s *Server) startRemoval(ctx context.Context, tenant, subject, gate, reason, by string) error {
-	return s.startRemovalWith(ctx, s.removalPolicy(), tenant, subject, gate, reason, by)
+	_, err := s.startRemovalWith(ctx, s.removalPolicy(), tenant, subject, gate, reason, by)
+	return err
 }
 
 // startRemovalWith is startRemoval on a given removal timing (a gate's own
 // on_removed).
-func (s *Server) startRemovalWith(ctx context.Context, policy lifecycle.Policy, tenant, subject, gate, reason, by string) error {
-	_, err := s.startRemovalCounting(ctx, policy, tenant, subject, gate, reason, by)
-	return err
-}
-
-// startRemovalCounting is startRemovalWith that also returns how many of the
-// user's live runs it ended.
-func (s *Server) startRemovalCounting(ctx context.Context, policy lifecycle.Policy, tenant, subject, gate, reason, by string) (int, error) {
+// It returns how many of the user's live runs it ended.
+func (s *Server) startRemovalWith(ctx context.Context, policy lifecycle.Policy, tenant, subject, gate, reason, by string) (int, error) {
 	u, err := s.store.UserGet(ctx, tenant, subject)
 	if err != nil {
 		return 0, err

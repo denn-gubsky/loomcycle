@@ -392,7 +392,7 @@ func TestSCIM_ReEnablesOnlyAUserItDisabled(t *testing.T) {
 	if code, _ := f.call(t, bSCIMAcme, "PATCH", "/scim/v2/Users/"+id5, off); code != http.StatusOK {
 		t.Fatalf("active:false = %d", code)
 	}
-	if err := f.srv.startRemovalWith(ctx, lifecycle.Policy{UnbindAfter: time.Hour}, "acme", s5, "", store.RemovalReasonOperator, "op"); err != nil {
+	if _, err := f.srv.startRemovalWith(ctx, lifecycle.Policy{UnbindAfter: time.Hour}, "acme", s5, "", store.RemovalReasonOperator, "op"); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.st.GroupMemberAdd(ctx, store.GroupMemberRow{TenantID: "acme", GroupName: "local-ops", MemberKind: store.GroupMemberUser, MemberID: s5}); err != nil {
@@ -406,7 +406,7 @@ func TestSCIM_ReEnablesOnlyAUserItDisabled(t *testing.T) {
 	}
 	// Another gate's removal stands.
 	id3, s3 := f.scimUser(t, bSCIMAcme, "carol@acme.test")
-	if err := f.srv.startRemovalWith(ctx, lifecycle.Policy{UnbindAfter: time.Hour}, "acme", s3, "other-gate", store.RemovalReasonRevoked, "gate:other-gate"); err != nil {
+	if _, err := f.srv.startRemovalWith(ctx, lifecycle.Policy{UnbindAfter: time.Hour}, "acme", s3, "other-gate", store.RemovalReasonRevoked, "gate:other-gate"); err != nil {
 		t.Fatal(err)
 	}
 	if code, _ := f.call(t, bSCIMAcme, "PUT", "/scim/v2/Users/"+id3, `{"userName":"carol@acme.test","active":true}`); code != http.StatusForbidden || f.status(t, "acme", s3) != "disabled" {

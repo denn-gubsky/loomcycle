@@ -333,8 +333,9 @@ func (s *Server) endGateAppSignIns(ctx context.Context, tenant, subject, gate st
 // removeThroughGate starts a removal on the gate's own removal policy.
 func (s *Server) removeThroughGate(ctx context.Context, g config.AuthGate, tenant, subject, reason string) error {
 	rp := g.External.Removal
-	return s.startRemovalWith(ctx, lifecycle.Policy{UnbindAfter: rp.UnbindAfter, EraseAfter: rp.EraseAfter},
+	_, err := s.startRemovalWith(ctx, lifecycle.Policy{UnbindAfter: rp.UnbindAfter, EraseAfter: rp.EraseAfter},
 		tenant, subject, g.Name, reason, "gate:"+g.Name)
+	return err
 }
 
 // syncResult is POST /v1/_auth/sync's answer: counts only, never subjects.

@@ -442,7 +442,7 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 				writeACLReply(w, *refusal)
 				return
 			}
-			pendingRuns, disableErr = s.startRemovalCounting(ctx, s.removalPolicy(), tenant, subject, "", store.RemovalReasonOperator, by)
+			pendingRuns, disableErr = s.startRemovalWith(ctx, s.removalPolicy(), tenant, subject, "", store.RemovalReasonOperator, by)
 		}
 		// Revocation always runs, the disable's failure included: the
 		// operator asked for the user's access to end, and an error is
