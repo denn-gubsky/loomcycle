@@ -1025,6 +1025,10 @@ func (s *Server) scimRemove(ctx context.Context, c scimCtx, subject string) (ref
 			slog.Error("scim: ending a removed user's credentials failed", "gate", c.g.Name, "err", err)
 			return internal
 		}
+		if _, err := s.cancelRemovedOwnerRuns(ctx, c.tenant, subject, reasonOwnerDisabled); err != nil {
+			slog.Error("scim: ending a removed user's runs failed", "gate", c.g.Name, "err", err)
+			return internal
+		}
 	}
 	if started {
 		s.recordLifecycleEvent("auth_user_disabled", c.tenant, subject, c.g.Name, rm.Reason, "gate:"+c.g.Name)

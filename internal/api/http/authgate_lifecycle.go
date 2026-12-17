@@ -98,6 +98,10 @@ func (s *Server) startRemovalWith(ctx context.Context, policy lifecycle.Policy, 
 	if _, err := s.endSubjectCredentials(ctx, tenant, subject, teardownDisable); err != nil {
 		return err
 	}
+	// The user's live runs end with its sign-ins, on every call too.
+	if _, err := s.cancelRemovedOwnerRuns(ctx, tenant, subject, reasonOwnerDisabled); err != nil {
+		return err
+	}
 	if started || u.Status != "disabled" {
 		s.recordLifecycleEvent("auth_user_disabled", tenant, subject, gate, reason, by)
 	}

@@ -81,6 +81,13 @@ func (s *Server) erasureService() *erasure.Service {
 			svc.CloseUserPages = c.CloseErasedUserSurfaces
 		}
 	}
+	// The subject's live runs end with its account (owner ruling 2026-12-17).
+	svc.CancelRuns = func(ctx context.Context, tenant, subject string, dryRun bool) (int, error) {
+		if dryRun {
+			return s.countRemovedOwnerRuns(ctx, tenant, subject)
+		}
+		return s.cancelRemovedOwnerRuns(ctx, tenant, subject, reasonOwnerErased)
+	}
 	s.wireErasureSubjects(svc)
 	return svc
 }

@@ -182,6 +182,18 @@ func (r *resumeAttempt) endIfOrphaned() error {
 		}
 		return fmt.Errorf("not resumed: %s", reason)
 	}
+	// A run whose user was deleted, disabled or erased since it started is
+	// not run for them again: it ends cancelled, owner removed. A fault
+	// reading the owner leaves it paused for the next pass.
+	reason, err := s.ownerRemovedReason(ctx, run.TenantID, run.UserID, run.StartedAt)
+	if err != nil {
+		return fmt.Errorf("not resumed: read the run's owner: %w", err)
+	}
+	if reason != "" {
+		r.settled = true
+		s.cancelOrphanedRun(run, reason)
+		return fmt.Errorf("not resumed: %s", reason)
+	}
 	return nil
 }
 
@@ -649,6 +661,9 @@ func (r *resumeAttempt) registerCancel() error {
 		}
 		return fmt.Errorf("cancel registry: %w", regErr)
 	}
+	// Checked again now it is registered: a removal of its user that came
+	// after the check above either lists it now or is seen here.
+	s.cancelIfOwnerRemoved(r.ctx, run.TenantID, run.UserID, run.AgentID, run.ID, run.StartedAt)
 	return nil
 }
 

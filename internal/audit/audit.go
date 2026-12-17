@@ -91,6 +91,13 @@ type Event struct {
 	// it was refused (a live run in the tree, a tree over the size cap).
 	DeleteRefused string `json:"delete_refused,omitempty"`
 
+	// --- A removed user's runs (Action = "user_runs_cancelled") ---
+	//
+	// The runs a user's delete, disable or erasure ended, by id (never
+	// content). The user travels in TargetTenant / TargetSubject, the removal
+	// that ended them in AuthReason.
+	OwnerRemovedRunIDs []string `json:"owner_removed_run_ids,omitempty"`
+
 	// --- No-trace override (Action = "retention_override_set" |
 	// "retention_override_clear") ---
 	//
