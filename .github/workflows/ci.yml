@@ -66,6 +66,9 @@ permissions:
 # image). Unset the variable and every job is back on ubuntu-latest, no code
 # change. setup-go's GitHub cache is skipped there: each class keeps a persistent
 # local module and build cache. scripts/ci/workflowcheck holds jobs to this.
+# The runner image must have a Chrome or Chromium on PATH, or the jobs must set
+# LOOMCYCLE_TEST_CHROME to one: LOOMCYCLE_TEST_REQUIRE_CHROME (env above) makes
+# the browser tests fail without a browser.
 
 jobs:
   changes:

@@ -347,20 +347,20 @@ func findChrome() string {
 	return ""
 }
 
-// requireChromeEnv, set to "1", turns a missing browser from a skip into a
-// failure. CI sets it on every runner: a runner without Chrome (the
+// requireChromeEnv, set to any non-empty value, turns a missing browser from
+// a skip into a failure. CI sets it on every runner: a runner without Chrome (the
 // self-hosted image, say) would otherwise pass with these tests never run.
 // A local run without it keeps skipping.
 const requireChromeEnv = "LOOMCYCLE_TEST_REQUIRE_CHROME"
 
 // chromeOrSkip is findChrome's browser, or ends the test without one: a skip,
-// or a failure when requireChromeEnv is "1".
+// or a failure when requireChromeEnv is set.
 func chromeOrSkip(t testing.TB) string {
 	t.Helper()
 	chrome := findChrome()
 	if chrome == "" {
 		if missingChromeFails(os.Getenv(requireChromeEnv)) {
-			t.Fatalf("no Chrome or Chromium and %s=1 (set LOOMCYCLE_TEST_CHROME)", requireChromeEnv)
+			t.Fatalf("no Chrome or Chromium and %s is set (set LOOMCYCLE_TEST_CHROME)", requireChromeEnv)
 		}
 		t.Skip("no Chrome or Chromium (set LOOMCYCLE_TEST_CHROME)")
 	}
@@ -369,7 +369,7 @@ func chromeOrSkip(t testing.TB) string {
 
 // missingChromeFails reports whether requireChromeEnv's value makes a missing
 // browser a failure.
-func missingChromeFails(require string) bool { return require == "1" }
+func missingChromeFails(require string) bool { return require != "" }
 
 // fakeStreamJS stands in for the page's EventSource: the harness hands the
 // page its frames through window.__emit.
@@ -597,7 +597,7 @@ func TestMissingChromeFails_OnlyWhenCIRequiresIt(t *testing.T) {
 	for _, c := range []struct {
 		require string
 		want    bool
-	}{{"", false}, {"0", false}, {"true", false}, {"1", true}} {
+	}{{"", false}, {"1", true}, {"true", true}} {
 		if got := missingChromeFails(c.require); got != c.want {
 			t.Errorf("missingChromeFails(%q) = %v, want %v", c.require, got, c.want)
 		}
