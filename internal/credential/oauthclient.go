@@ -236,10 +236,18 @@ func (c *oauthClient) discover(ctx context.Context, cfg OAuthConfig) (oauthEndpo
 	ep := oauthEndpoints{Issuer: issuer, Token: meta.TokenEndpoint, DeviceAuthorization: meta.DeviceAuthorizationEndpoint,
 		Registration: meta.RegistrationEndpoint, Revocation: meta.RevocationEndpoint, Userinfo: meta.UserinfoEndpoint}
 	if static {
-		// Never registers, so its registration endpoint is not kept; the
-		// code flow's authorization endpoint is (a dynamic client never
-		// uses one, so its is not even read).
+		// Never registers, so its registration endpoint is not kept.
 		ep.Registration, ep.Authorization = "", meta.AuthorizationEndpoint
+	} else if meta.AuthorizationEndpoint != "" {
+		// A dynamic client uses its authorization endpoint only for the code
+		// flow (RFC IM Q6), under the host rule. One the rule refuses is
+		// dropped rather than failing discovery, so a device flow that
+		// worked before keeps working; a code flow then finds none.
+		if err := checkEndpoint("authorization_endpoint", meta.AuthorizationEndpoint, issuer, cfg.Resource, false); err != nil {
+			slog.DebugContext(ctx, "oauth: authorization_endpoint refused; the code flow is unavailable", "issuer", issuer, "err", err)
+		} else {
+			ep.Authorization = meta.AuthorizationEndpoint
+		}
 	}
 	for _, f := range []struct {
 		name, value string
@@ -288,13 +296,19 @@ func loopbackRedirect() string {
 	return fmt.Sprintf("http://127.0.0.1:%d/callback", port)
 }
 
-// register registers the runtime as a client (RFC 7591).
-func (c *oauthClient) register(ctx context.Context, ep oauthEndpoints, cfg OAuthConfig) (clientID, clientSecret string, err error) {
+// register registers the runtime as a client (RFC 7591). redirect is the
+// code flow's callback (RFC IM Q6), the one redirect URI the client then
+// names; "" registers for the device flow, with a loopback redirect.
+func (c *oauthClient) register(ctx context.Context, ep oauthEndpoints, cfg OAuthConfig, redirect string) (clientID, clientSecret string, err error) {
+	redirects := []string{loopbackRedirect()}
+	if redirect != "" {
+		redirects = []string{redirect}
+	}
 	body := map[string]any{
 		"client_name":                oauthClientName,
 		"grant_types":                []string{grantDeviceCode, grantRefreshToken, grantAuthCode},
 		"response_types":             []string{"code"},
-		"redirect_uris":              []string{loopbackRedirect()},
+		"redirect_uris":              redirects,
 		"token_endpoint_auth_method": cfg.Client.TokenEndpointAuth,
 	}
 	if len(cfg.Scopes) > 0 {

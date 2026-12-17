@@ -133,7 +133,7 @@ func TestPutOAuth_StaticClientValidation(t *testing.T) {
 		}, "s", false},
 		"dynamic code flow": {func(c *OAuthConfig) {
 			c.Client = OAuthClientConfig{Registration: OAuthRegistrationDynamic, TokenEndpointAuth: OAuthAuthNone, Flow: OAuthFlowCode}
-		}, "", false},
+		}, "", true},
 		"metadata document still": {func(c *OAuthConfig) { c.Client.Registration = OAuthRegistrationMetadataDocument }, "s", false},
 	} {
 		cfg := staticConfig(f)
@@ -435,10 +435,6 @@ func TestOAuthCodeFlow_RefusedWithoutAPublicURL(t *testing.T) {
 func TestOAuthConnectStart_FlowRules(t *testing.T) {
 	h := newStaticHarness(t)
 	ctx := context.Background()
-	h.create(t, oauthID("dyn"))
-	if _, err := h.m.ConnectStart(ctx, oauthID("dyn"), OAuthConnectRequest{Flow: OAuthFlowCode}); err == nil {
-		t.Error("a dynamic client started a code flow")
-	}
 	cfg := staticConfig(h.f)
 	cfg.Client.Flow = OAuthFlowCode
 	if _, err := h.e.PutOAuth(ctx, oauthID("fixed"), cfg, nil, testStaticClientSecret); err != nil {
@@ -621,4 +617,101 @@ func TestOAuthConnectStart_CodeFlowWithoutAStarterIsRefused(t *testing.T) {
 	if _, sec := h.secretOf(t, id); sec.CodeState != "" {
 		t.Error("a refused start left a state")
 	}
+}
+
+// dynamicCodeHarness is a harness whose fake's endpoints are all on the
+// issuer's host (a dynamic client keeps the host rule) and whose manager has
+// a public URL.
+func dynamicCodeHarness(t *testing.T) *oauthHarness {
+	t.Helper()
+	h := newOAuthHarness(t)
+	h.m.SetPublicURL(testPublicURL)
+	return h
+}
+
+// A dynamic client's code flow (RFC IM Q6) registers the callback as the
+// client's redirect URI: an authorization server redirects only to a URI
+// the client registered, so a loopback one would strand the connect.
+func TestOAuthCodeFlow_DynamicClientRegistersTheCallbackAndConnects(t *testing.T) {
+	h := dynamicCodeHarness(t)
+	ctx := context.Background()
+	id := oauthID("dyn")
+	h.create(t, id)
+	start, err := h.m.ConnectStart(ctx, id, OAuthConnectRequest{Flow: OAuthFlowCode, StartedTenant: "acme", StartedBy: "alice"})
+	if err != nil {
+		t.Fatalf("ConnectStart: %v", err)
+	}
+	if start.Flow != OAuthFlowCode || start.AuthorizationURL == "" {
+		t.Fatalf("start = %+v, want a code flow", start)
+	}
+	callback := testPublicURL + OAuthCallbackPath
+	var regs []map[string]any
+	h.f.Set(func(f *oauthtest.Server) { regs = slices.Clone(f.Registrations) })
+	if len(regs) != 1 {
+		t.Fatalf("%d registrations, want 1", len(regs))
+	}
+	if got, _ := json.Marshal(regs[0]["redirect_uris"]); string(got) != `["`+callback+`"]` {
+		t.Errorf("registered redirect_uris = %s, want [%q]", got, callback)
+	}
+	code, err := h.f.Approve(start.AuthorizationURL)
+	if err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+	u, _ := url.Parse(start.AuthorizationURL)
+	if _, err := h.m.ConnectCallback(ctx, u.Query().Get("state"), code, "", alice); err != nil {
+		t.Fatalf("callback: %v", err)
+	}
+	r, sec := h.secretOf(t, id)
+	if r.def.Status.State != OAuthConnected || sec.RefreshToken == "" {
+		t.Errorf("state %q, refresh held %t", r.def.Status.State, sec.RefreshToken != "")
+	}
+	// A second code flow reuses the registration that names the callback.
+	if _, err := h.m.ConnectStart(ctx, id, OAuthConnectRequest{Flow: OAuthFlowCode, StartedTenant: "acme", StartedBy: "alice"}); err != nil {
+		t.Fatal(err)
+	}
+	if n := h.f.Count("register"); n != 1 {
+		t.Errorf("registered %d times, want once", n)
+	}
+}
+
+// A dynamic client first registered for the device flow (a loopback
+// redirect) registers again for a code flow, so the authorization server
+// knows the callback.
+func TestOAuthCodeFlow_DynamicClientRegisteredForDeviceRegistersAgain(t *testing.T) {
+	h := dynamicCodeHarness(t)
+	ctx := context.Background()
+	id := oauthID("dyn")
+	h.connect(t, id) // device flow, loopback registration
+	start, err := h.m.ConnectStart(ctx, id, OAuthConnectRequest{Flow: OAuthFlowCode, StartedTenant: "acme", StartedBy: "alice"})
+	if err != nil {
+		t.Fatalf("ConnectStart: %v", err)
+	}
+	if n := h.f.Count("register"); n != 2 {
+		t.Errorf("registered %d times, want 2 (device, then code)", n)
+	}
+	if _, err := h.f.Approve(start.AuthorizationURL); err != nil {
+		t.Errorf("approve: %v (the client is not registered with the callback)", err)
+	}
+	_, sec := h.secretOf(t, id)
+	if sec.RegisteredRedirect != testPublicURL+OAuthCallbackPath {
+		t.Errorf("registered redirect %q", sec.RegisteredRedirect)
+	}
+}
+
+// A dynamic client keeps the host rule for its authorization endpoint: one
+// on another host is not used, the code flow is refused, and the device
+// flow still connects.
+func TestOAuthCodeFlow_DynamicClientRefusesAnAuthorizationEndpointOnAnotherHost(t *testing.T) {
+	h := dynamicCodeHarness(t)
+	h.f.Set(func(f *oauthtest.Server) {
+		alt := f.Alt.URL
+		f.MetaOverride = func(m map[string]any) { m["authorization_endpoint"] = alt + "/authorize" }
+	})
+	ctx := context.Background()
+	id := oauthID("dyn")
+	h.create(t, id)
+	if _, err := h.m.ConnectStart(ctx, id, OAuthConnectRequest{Flow: OAuthFlowCode, StartedTenant: "acme", StartedBy: "alice"}); err == nil {
+		t.Error("a dynamic client started a code flow at an authorization endpoint on another host")
+	}
+	h.connect(t, id)
 }

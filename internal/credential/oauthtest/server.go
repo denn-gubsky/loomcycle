@@ -119,8 +119,11 @@ type Server struct {
 	// static clients registered by hand (AddStaticClient): id → secret
 	// ("" for a public client).
 	staticSecrets map[string]string
-	codes         map[string]*fakeCode
-	IssuedCodes   []string
+	// registered clients' redirect URIs (register): id → the one URI the
+	// authorization endpoint redirects that client to.
+	redirects   map[string]string
+	codes       map[string]*fakeCode
+	IssuedCodes []string
 	// AuthorizeQueries are the authorization URLs' queries Approve saw.
 	AuthorizeQueries []map[string][]string
 	// Alt is a second server on another host (its own port) sharing every
@@ -145,7 +148,7 @@ func New(t *testing.T) *Server {
 	t.Helper()
 	f := &Server{t: t, AccessTTL: 300, RequireResource: true, Interval: 5,
 		clients: map[string]bool{}, devices: map[string]*fakeDevice{}, refresh: map[string]bool{}, access: map[string]bool{},
-		staticSecrets: map[string]string{}, codes: map[string]*fakeCode{},
+		staticSecrets: map[string]string{}, codes: map[string]*fakeCode{}, redirects: map[string]string{},
 		calls: map[string]*atomic.Int64{}}
 	var err error
 	if f.signKey, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader); err != nil {
@@ -216,6 +219,10 @@ func (f *Server) Approve(authURL string) (string, error) {
 		return "", errors.New("no S256 code_challenge")
 	case q.Get("redirect_uri") == "" || q.Get("state") == "":
 		return "", errors.New("no redirect_uri or state")
+	}
+	// A registered client is redirected only to the URI it registered.
+	if want, ok := f.redirects[q.Get("client_id")]; ok && want != q.Get("redirect_uri") {
+		return "", errors.New("redirect_uri is not one the client registered")
 	}
 	code := randTok("code-")
 	f.codes[code] = &fakeCode{clientID: q.Get("client_id"), redirect: q.Get("redirect_uri"), challenge: q.Get("code_challenge")}
@@ -301,8 +308,9 @@ func (f *Server) meta(w http.ResponseWriter, r *http.Request) {
 }
 
 // register refuses a client that asks for the device grant alone, as some
-// authorization servers do: it must also be a code-grant native client with
-// a loopback redirect.
+// authorization servers do: it must also be a code-grant client with one
+// redirect, a loopback one (native) or an https one (the code flow's
+// callback, RFC IM Q6).
 func (f *Server) register(w http.ResponseWriter, r *http.Request) {
 	f.calls["register"].Add(1)
 	var body map[string]any
@@ -313,13 +321,18 @@ func (f *Server) register(w http.ResponseWriter, r *http.Request) {
 	grants, _ := body["grant_types"].([]any)
 	has := func(g string) bool { return slices.Contains(grants, any(g)) }
 	redirects, _ := body["redirect_uris"].([]any)
-	loopback := len(redirects) == 1 && strings.HasPrefix(redirects[0].(string), "http://127.0.0.1:")
-	if !has(grantAuthCode) || !has(grantDeviceCode) || !has(grantRefreshToken) || !loopback {
-		WriteJSON(w, 400, map[string]any{"error": "invalid_client_metadata", "error_description": "a native client with a loopback redirect is required"})
+	redirect := ""
+	if len(redirects) == 1 {
+		redirect, _ = redirects[0].(string)
+	}
+	validRedirect := strings.HasPrefix(redirect, "http://127.0.0.1:") || strings.HasPrefix(redirect, "https://")
+	if !has(grantAuthCode) || !has(grantDeviceCode) || !has(grantRefreshToken) || !validRedirect {
+		WriteJSON(w, 400, map[string]any{"error": "invalid_client_metadata", "error_description": "one loopback or https redirect is required"})
 		return
 	}
 	id := randTok("client-")
 	f.clients[id] = true
+	f.redirects[id] = redirect
 	answer := map[string]any{"client_id": id}
 	if f.IssueClientSecret {
 		secret := randTok("csecret-")
