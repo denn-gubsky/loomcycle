@@ -266,7 +266,8 @@ func TestStreamTextThenStop(t *testing.T) {
 	if done.StopReason != "end_turn" {
 		t.Errorf("stop_reason = %q, want end_turn (normalised from 'stop')", done.StopReason)
 	}
-	if done.Usage == nil || done.Usage.InputTokens != 42 || done.Usage.OutputTokens != 7 {
+	// prompt_tokens 42 includes the 10 cached tokens (RFC IL §3.1).
+	if done.Usage == nil || done.Usage.InputTokens != 32 || done.Usage.OutputTokens != 7 {
 		t.Errorf("usage = %+v", done.Usage)
 	}
 	if done.Usage.CacheReadTokens != 10 {

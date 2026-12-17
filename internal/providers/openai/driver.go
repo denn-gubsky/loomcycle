@@ -783,14 +783,51 @@ type chunk struct {
 		Delta        chunkDelta `json:"delta"`
 		FinishReason string     `json:"finish_reason"`
 	} `json:"choices"`
-	Usage *struct {
-		PromptTokens     int `json:"prompt_tokens"`
-		CompletionTokens int `json:"completion_tokens"`
-		// gpt-4o-mini and later expose cached prompt tokens here:
-		PromptTokensDetails *struct {
-			CachedTokens int `json:"cached_tokens"`
-		} `json:"prompt_tokens_details"`
-	} `json:"usage"`
+	Usage *chunkUsage `json:"usage"`
+}
+
+// chunkUsage is the usage object on the last chunk. prompt_tokens is the
+// WHOLE prompt: the cached part (prompt_tokens_details.cached_tokens) and any
+// cache write are inside it, so normalize subtracts them (RFC IL §3.1).
+type chunkUsage struct {
+	PromptTokens     int `json:"prompt_tokens"`
+	CompletionTokens int `json:"completion_tokens"`
+	// gpt-4o-mini and later expose cached prompt tokens here:
+	PromptTokensDetails *struct {
+		CachedTokens     int `json:"cached_tokens"`
+		CacheWriteTokens int `json:"cache_write_tokens"`
+	} `json:"prompt_tokens_details"`
+	// CacheWriteTokens at the top level: OpenAI's docs place the write
+	// count both here and inside prompt_tokens_details, and it was not
+	// measured live (RFC IL §8), so both are read.
+	CacheWriteTokens int `json:"cache_write_tokens"`
+	// DeepSeek's own split of prompt_tokens. Pointers: present means
+	// reported, and then it is preferred over the derived figure.
+	PromptCacheHitTokens  *int `json:"prompt_cache_hit_tokens"`
+	PromptCacheMissTokens *int `json:"prompt_cache_miss_tokens"`
+}
+
+// normalize maps the wire usage to disjoint buckets: InputTokens is the
+// uncached remainder, so the prompt total is input + cache read + cache
+// write and nothing is counted twice. The write's TTL is not reported, so
+// it all goes to the 5m bucket (priced at cache_write).
+func (cu *chunkUsage) normalize(model string) *providers.Usage {
+	u := &providers.Usage{OutputTokens: cu.CompletionTokens, Model: model}
+	if d := cu.PromptTokensDetails; d != nil {
+		u.CacheReadTokens = d.CachedTokens
+		u.CacheCreationTokens = d.CacheWriteTokens
+	}
+	if u.CacheCreationTokens == 0 {
+		u.CacheCreationTokens = cu.CacheWriteTokens
+	}
+	u.CacheCreation5m = u.CacheCreationTokens
+	if cu.PromptCacheHitTokens != nil && cu.PromptCacheMissTokens != nil {
+		u.CacheReadTokens = *cu.PromptCacheHitTokens
+		u.InputTokens = *cu.PromptCacheMissTokens
+		return u
+	}
+	u.InputTokens = max(cu.PromptTokens-u.CacheReadTokens-u.CacheCreationTokens, 0)
+	return u
 }
 
 // toolAccumulator buffers a streaming tool_call.
@@ -926,15 +963,7 @@ func streamEvents(ctx context.Context, body io.ReadCloser, out chan<- providers.
 		}
 
 		if c.Usage != nil {
-			u := &providers.Usage{
-				InputTokens:  c.Usage.PromptTokens,
-				OutputTokens: c.Usage.CompletionTokens,
-				Model:        model,
-			}
-			if c.Usage.PromptTokensDetails != nil {
-				u.CacheReadTokens = c.Usage.PromptTokensDetails.CachedTokens
-			}
-			usage = u
+			usage = c.Usage.normalize(model)
 		}
 	}
 	if err := scanner.Err(); err != nil {

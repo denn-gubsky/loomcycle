@@ -563,7 +563,8 @@ type chunkUsage struct {
 	CandidatesTokenCount int `json:"candidatesTokenCount"`
 	TotalTokenCount      int `json:"totalTokenCount"`
 	// CachedContentTokenCount is set when implicit caching kicks in
-	// on long contexts. Maps to Usage.CacheReadTokens.
+	// on long contexts. Maps to Usage.CacheReadTokens. It is INSIDE
+	// promptTokenCount, so InputTokens is the difference (RFC IL §3.1).
 	CachedContentTokenCount int `json:"cachedContentTokenCount"`
 	// ThoughtsTokenCount is the cost of internal reasoning on
 	// thinking-mode models. Surfaced to operators via Usage so cost
@@ -643,7 +644,7 @@ func streamEvents(ctx context.Context, body io.ReadCloser, out chan<- providers.
 
 		if c.UsageMetadata != nil {
 			usage = &providers.Usage{
-				InputTokens:     c.UsageMetadata.PromptTokenCount,
+				InputTokens:     max(c.UsageMetadata.PromptTokenCount-c.UsageMetadata.CachedContentTokenCount, 0),
 				OutputTokens:    c.UsageMetadata.CandidatesTokenCount,
 				CacheReadTokens: c.UsageMetadata.CachedContentTokenCount,
 				Model:           model,

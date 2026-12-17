@@ -782,6 +782,43 @@ func reportStartUsage(data []byte, onPartial func(providers.Usage)) {
 	})
 }
 
+// wireUsage is a message's usage as message_start and message_delta carry
+// it. Every field is a pointer so a merge tells "absent" from 0.
+type wireUsage struct {
+	InputTokens         *int `json:"input_tokens"`
+	OutputTokens        *int `json:"output_tokens"`
+	CacheCreationTokens *int `json:"cache_creation_input_tokens"`
+	CacheReadTokens     *int `json:"cache_read_input_tokens"`
+	// CacheCreation splits the write by TTL; the two are priced differently.
+	CacheCreation *struct {
+		Ephemeral5m *int `json:"ephemeral_5m_input_tokens"`
+		Ephemeral1h *int `json:"ephemeral_1h_input_tokens"`
+	} `json:"cache_creation"`
+}
+
+// mergeInto overwrites dst's fields with the ones w carries. The TTL split is
+// kept consistent with CacheCreationTokens: without a reported split the
+// whole write is the 5-minute kind (the default TTL).
+func (w *wireUsage) mergeInto(dst *providers.Usage) {
+	set := func(dst *int, v *int) {
+		if v != nil {
+			*dst = *v
+		}
+	}
+	set(&dst.InputTokens, w.InputTokens)
+	set(&dst.OutputTokens, w.OutputTokens)
+	set(&dst.CacheCreationTokens, w.CacheCreationTokens)
+	set(&dst.CacheReadTokens, w.CacheReadTokens)
+	if cc := w.CacheCreation; cc != nil {
+		set(&dst.CacheCreation5m, cc.Ephemeral5m)
+		set(&dst.CacheCreationLong, cc.Ephemeral1h)
+	}
+	if dst.CacheCreation5m+dst.CacheCreationLong != dst.CacheCreationTokens {
+		dst.CacheCreationLong = min(dst.CacheCreationLong, dst.CacheCreationTokens)
+		dst.CacheCreation5m = dst.CacheCreationTokens - dst.CacheCreationLong
+	}
+}
+
 // processFrame returns false if the caller should abort (ctx cancelled while
 // trying to send). All non-send paths return true unconditionally.
 func processFrame(
@@ -803,7 +840,8 @@ func processFrame(
 		// the final cumulative usage. Just stash the model.
 		var ev struct {
 			Message struct {
-				Model string `json:"model"`
+				Model string     `json:"model"`
+				Usage *wireUsage `json:"usage"`
 			} `json:"message"`
 		}
 		if err := json.Unmarshal(f.data, &ev); err != nil {
@@ -811,6 +849,14 @@ func processFrame(
 		}
 		if ev.Message.Model != "" {
 			*model = ev.Message.Model
+		}
+		// message_start's usage holds the prompt's counts (input and cache).
+		// It is the base message_delta merges into, so a delta that reports
+		// only output_tokens keeps them (RFC IL §3.1).
+		if ev.Message.Usage != nil {
+			base := &providers.Usage{Model: *model}
+			ev.Message.Usage.mergeInto(base)
+			*usage = base
 		}
 
 	case "content_block_start":
@@ -895,12 +941,7 @@ func processFrame(
 			Delta struct {
 				StopReason string `json:"stop_reason"`
 			} `json:"delta"`
-			Usage struct {
-				InputTokens         int `json:"input_tokens"`
-				OutputTokens        int `json:"output_tokens"`
-				CacheCreationTokens int `json:"cache_creation_input_tokens"`
-				CacheReadTokens     int `json:"cache_read_input_tokens"`
-			} `json:"usage"`
+			Usage wireUsage `json:"usage"`
 		}
 		if err := json.Unmarshal(f.data, &ev); err != nil {
 			return true
@@ -908,16 +949,18 @@ func processFrame(
 		if ev.Delta.StopReason != "" {
 			*stopReason = ev.Delta.StopReason
 		}
-		// usage in message_delta is final cumulative; it overwrites.
+		// usage in message_delta is final cumulative, but a field it leaves
+		// out (older API versions and some proxies send only output_tokens)
+		// keeps message_start's value instead of reading as 0.
 		// Model comes from message_start (captured into *model above);
 		// without it the consumer can't price the run.
-		*usage = &providers.Usage{
-			InputTokens:         ev.Usage.InputTokens,
-			OutputTokens:        ev.Usage.OutputTokens,
-			CacheCreationTokens: ev.Usage.CacheCreationTokens,
-			CacheReadTokens:     ev.Usage.CacheReadTokens,
-			Model:               *model,
+		merged := &providers.Usage{}
+		if *usage != nil {
+			*merged = **usage
 		}
+		ev.Usage.mergeInto(merged)
+		merged.Model = *model
+		*usage = merged
 
 	case "error":
 		var ev struct {

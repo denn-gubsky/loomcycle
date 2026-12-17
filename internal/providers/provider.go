@@ -2175,11 +2175,29 @@ type ToolUse struct {
 
 // Usage is one provider call's token accounting.
 type Usage struct {
+	// RFC IL §3.1: the three token buckets are disjoint for every driver.
+	// InputTokens is the UNCACHED remainder of the prompt, so the prompt total
+	// is InputTokens + CacheReadTokens + CacheCreationTokens. OpenAI, Gemini
+	// and Ollama report a prompt total that includes the cached part; their
+	// drivers subtract it, so nothing is counted (or billed) twice.
 	InputTokens         int    `json:"input_tokens"`
 	OutputTokens        int    `json:"output_tokens"`
 	CacheCreationTokens int    `json:"cache_creation_input_tokens,omitempty"`
 	CacheReadTokens     int    `json:"cache_read_input_tokens,omitempty"`
 	Model               string `json:"model,omitempty"`
+
+	// CacheCreation5m and CacheCreationLong split CacheCreationTokens by the
+	// cache entry's lifetime, because the long one is priced higher
+	// (pricing cache_write_long). Long is Anthropic's 1h TTL (OpenAI's 12h
+	// where reported); 5m is every other write, including a write whose TTL
+	// the provider does not report. CacheCreationTokens stays their sum.
+	CacheCreation5m   int `json:"cache_write_5m_tokens,omitempty"`
+	CacheCreationLong int `json:"cache_write_long_tokens,omitempty"`
+	// CacheUnknown is set when the provider did not say how much of the
+	// prompt came from cache (Ollama without prompt_eval_cached_count): the
+	// whole prompt is then in InputTokens and the cache fields read 0 for
+	// "not reported", not for "no hit".
+	CacheUnknown bool `json:"cache_unknown,omitempty"`
 
 	// Provider is the provider ID that ACTUALLY served the call.
 	// May differ from the agent's yaml-configured provider when the
