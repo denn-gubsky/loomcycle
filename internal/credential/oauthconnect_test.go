@@ -18,7 +18,7 @@ func TestOAuthConnectStart_ReturnsUserCodeAndStoresDeviceCodeSealed(t *testing.T
 	h.gate = make(chan struct{}) // hold the poller at its first wait
 	id := oauthID("docs")
 	h.create(t, id)
-	start, err := h.m.ConnectStart(context.Background(), id)
+	start, err := h.m.ConnectStart(context.Background(), id, OAuthConnectRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestOAuthConnectStart_ReRegistersOnlyOnInvalidClient(t *testing.T) {
 	}
 	// Twice in a row is not retried a second time.
 	h.f.Set(func(f *oauthtest.Server) { f.InvalidClient = 2 })
-	if _, err := h.m.ConnectStart(context.Background(), id); err == nil {
+	if _, err := h.m.ConnectStart(context.Background(), id, OAuthConnectRequest{}); err == nil {
 		t.Error("a second invalid_client was retried into success")
 	}
 	if n := h.f.Count("register"); n != 3 {
@@ -94,7 +94,7 @@ func TestOAuthPoller_StopsAtDeviceExpiryWithNeedsReauth(t *testing.T) {
 	h.f.Set(func(f *oauthtest.Server) { f.ApproveAfter = 1 << 30 })
 	id := oauthID("docs")
 	h.create(t, id)
-	if _, err := h.m.ConnectStart(context.Background(), id); err != nil {
+	if _, err := h.m.ConnectStart(context.Background(), id, OAuthConnectRequest{}); err != nil {
 		t.Fatal(err)
 	}
 	h.awaitPoller(t, id)
@@ -120,7 +120,7 @@ func TestOAuthPoller_AccessDeniedSetsNeedsReauth(t *testing.T) {
 	h.f.Set(func(f *oauthtest.Server) { f.DenyDevice = true })
 	id := oauthID("docs")
 	h.create(t, id)
-	if _, err := h.m.ConnectStart(context.Background(), id); err != nil {
+	if _, err := h.m.ConnectStart(context.Background(), id, OAuthConnectRequest{}); err != nil {
 		t.Fatal(err)
 	}
 	h.awaitPoller(t, id)
@@ -136,14 +136,14 @@ func TestOAuthPoller_SecondStartSupersedesFirst(t *testing.T) {
 	h.gate = make(chan struct{})
 	id := oauthID("docs")
 	h.create(t, id)
-	if _, err := h.m.ConnectStart(context.Background(), id); err != nil {
+	if _, err := h.m.ConnectStart(context.Background(), id, OAuthConnectRequest{}); err != nil {
 		t.Fatal(err)
 	}
 	<-h.waited
 	h.m.mu.Lock()
 	first := h.m.pollers[oauthRow{row: rowKey(id)}.key()]
 	h.m.mu.Unlock()
-	if _, err := h.m.ConnectStart(context.Background(), id); err != nil {
+	if _, err := h.m.ConnectStart(context.Background(), id, OAuthConnectRequest{}); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -173,7 +173,7 @@ func TestOAuthConnectStatus_CompletesPendingConnectAfterRestart(t *testing.T) {
 	h.gate = make(chan struct{})
 	id := oauthID("docs")
 	h.create(t, id)
-	if _, err := h.m.ConnectStart(context.Background(), id); err != nil {
+	if _, err := h.m.ConnectStart(context.Background(), id, OAuthConnectRequest{}); err != nil {
 		t.Fatal(err)
 	}
 	<-h.waited
@@ -193,7 +193,7 @@ func TestOAuthConnectStatus_CompletesPendingConnectAfterRestart(t *testing.T) {
 	h3.f.Set(func(f *oauthtest.Server) { f.ApproveAfter = 1 << 30 })
 	h3.gate = make(chan struct{})
 	h3.create(t, id)
-	if _, err := h3.m.ConnectStart(context.Background(), id); err != nil {
+	if _, err := h3.m.ConnectStart(context.Background(), id, OAuthConnectRequest{}); err != nil {
 		t.Fatal(err)
 	}
 	<-h3.waited
@@ -273,7 +273,7 @@ func TestOAuthConnectStart_NotAnOAuthCredentialIsRefused(t *testing.T) {
 	if _, err := h.e.PutInline(context.Background(), oauthID("plain"), "v", nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.m.ConnectStart(context.Background(), oauthID("plain")); !errors.Is(err, ErrNotOAuth) {
+	if _, err := h.m.ConnectStart(context.Background(), oauthID("plain"), OAuthConnectRequest{}); !errors.Is(err, ErrNotOAuth) {
 		t.Errorf("err = %v, want ErrNotOAuth", err)
 	}
 }

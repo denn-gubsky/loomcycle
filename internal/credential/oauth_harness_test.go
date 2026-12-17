@@ -156,7 +156,7 @@ func (h *oauthHarness) awaitPoller(t *testing.T, id Identity) {
 func (h *oauthHarness) create(t *testing.T, id Identity) {
 	t.Helper()
 	if _, err := h.e.PutOAuth(context.Background(), id, OAuthConfig{Resource: h.f.Resource(),
-		Client: OAuthClientConfig{Registration: OAuthRegistrationDynamic, TokenEndpointAuth: OAuthAuthNone}}, nil); err != nil {
+		Client: OAuthClientConfig{Registration: OAuthRegistrationDynamic, TokenEndpointAuth: OAuthAuthNone}}, nil, ""); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -168,7 +168,7 @@ func (h *oauthHarness) connect(t *testing.T, id Identity) {
 	if _, err := h.e.Get(ctx, id); err != nil {
 		h.create(t, id)
 	}
-	if _, err := h.m.ConnectStart(ctx, id); err != nil {
+	if _, err := h.m.ConnectStart(ctx, id, OAuthConnectRequest{}); err != nil {
 		t.Fatalf("ConnectStart: %v", err)
 	}
 	h.awaitPoller(t, id)

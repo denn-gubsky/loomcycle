@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -38,15 +39,39 @@ const (
 	oauthSlowDownStep = 5
 )
 
-// OAuthDeviceStart is what the owner is shown to connect: where to go and
-// the code to enter. Never the device code.
-type OAuthDeviceStart struct {
+// OAuthConnectStart is what the owner is shown to connect. The device flow:
+// where to go and the code to enter, never the device code. The code flow
+// (RFC IM §3.3): the authorization URL to open in a browser.
+type OAuthConnectStart struct {
+	Flow                    string
 	UserCode                string
 	VerificationURI         string
 	VerificationURIComplete string
+	AuthorizationURL        string
 	ExpiresIn               int64
 	Interval                int
 }
+
+// OAuthConnectRequest is how a connect is asked for. Flow is "" for the
+// credential's default (its client.flow, else code for a static client and
+// device for a dynamic one). StartedBy names the subject who started it: a
+// code flow's callback carries no bearer, so the grant it stores is
+// recorded as that subject's connect.
+type OAuthConnectRequest struct {
+	Flow      string
+	StartedBy string
+}
+
+// OAuthCallbackPath is the code flow's redirect route under
+// LOOMCYCLE_PUBLIC_URL (RFC IM Q3).
+const OAuthCallbackPath = "/v1/_oauth/credential/callback"
+
+// oauthCodeTTL is how long a code flow's state is good for (RFC IM Q3).
+const oauthCodeTTL = 10 * time.Minute
+
+// ErrOAuthNoPublicURL: a code flow was asked for on a deployment without
+// LOOMCYCLE_PUBLIC_URL, which its redirect URI is built from.
+var ErrOAuthNoPublicURL = errors.New("credential: the OAuth code flow needs LOOMCYCLE_PUBLIC_URL, which its redirect URI is built from")
 
 // OAuthManager connects, refreshes and disconnects OAuth credentials. Safe
 // for concurrent use.
@@ -67,6 +92,9 @@ type OAuthManager struct {
 	backoff map[string]oauthBackoff
 	audit   audit.Sink
 	bg      context.Context
+	// redirectURI is <LOOMCYCLE_PUBLIC_URL>/v1/_oauth/credential/callback,
+	// "" when the deployment names no public URL.
+	redirectURI string
 }
 
 type oauthPoller struct {
@@ -108,6 +136,26 @@ func (m *OAuthManager) SetAudit(s audit.Sink) {
 	m.audit = s
 }
 
+// SetPublicURL sets the deployment's public URL, which the code flow's
+// redirect URI is built from (RFC IM §3.3); "" refuses the code flow.
+func (m *OAuthManager) SetPublicURL(publicURL string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.redirectURI = ""
+	if p := strings.TrimRight(strings.TrimSpace(publicURL), "/"); p != "" {
+		m.redirectURI = p + OAuthCallbackPath
+	}
+}
+
+// RedirectURI is the code flow's redirect URI, which the owner registers
+// with the authorization server (shown by get); "" when the deployment
+// names no public URL.
+func (m *OAuthManager) RedirectURI() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.redirectURI
+}
+
 // SetBackground sets the context device pollers run under: ended at
 // shutdown.
 func (m *OAuthManager) SetBackground(ctx context.Context) {
@@ -129,19 +177,23 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 
 // record writes an audit event for r, never anything secret.
 func (m *OAuthManager) record(action string, r oauthRow, issuer, outcome, reason string) {
+	m.recordEvent(audit.Event{Action: action, TargetTenant: r.row.TenantID, TargetName: r.row.Name,
+		OAuthScope: r.row.Scope, OAuthIssuer: issuer, OAuthOutcome: outcome, OAuthReason: reason}, r.row.Scope, r.row.ScopeID)
+}
+
+// recordEvent writes ev, naming the user a user-scope credential belongs to.
+func (m *OAuthManager) recordEvent(ev audit.Event, scope, scopeID string) {
 	m.mu.Lock()
 	sink := m.audit
 	m.mu.Unlock()
 	if sink == nil {
 		return
 	}
-	ev := audit.Event{Action: action, TargetTenant: r.row.TenantID, TargetName: r.row.Name,
-		OAuthScope: r.row.Scope, OAuthIssuer: issuer, OAuthOutcome: outcome, OAuthReason: reason}
-	if r.row.Scope == "user" {
-		ev.TargetSubject = r.row.ScopeID
+	if scope == "user" {
+		ev.TargetSubject = scopeID
 	}
 	if err := sink.Record(ev); err != nil {
-		slog.Warn("oauth: audit record failed", "action", action, "err", err)
+		slog.Warn("oauth: audit record failed", "action", ev.Action, "err", err)
 	}
 }
 
@@ -163,22 +215,35 @@ func reasonOf(err error) string {
 }
 
 // ConnectStart starts connecting the OAuth credential stored exactly under
-// id: discovers the authorization server, registers the runtime as a client
-// if it is not yet, and starts a device authorization. A poller on this
-// replica then waits for the owner to approve it. A second start
-// supersedes the first. Returns what the owner is shown — never the device
-// code.
-func (m *OAuthManager) ConnectStart(ctx context.Context, id Identity) (OAuthDeviceStart, error) {
+// id, by the flow req names (or the credential's default). The device flow
+// discovers the authorization server, registers the runtime as a client if
+// it is not yet, and starts a device authorization; a poller on this replica
+// then waits for the owner to approve it. The code flow (RFC IM §3.3)
+// discovers, seals a PKCE verifier and a one-time state, and returns the
+// authorization URL; the callback route completes it. A second start
+// supersedes the first. Never returns a device code, a verifier or a secret.
+func (m *OAuthManager) ConnectStart(ctx context.Context, id Identity, req OAuthConnectRequest) (OAuthConnectStart, error) {
 	if !m.engine.sealer.Enabled() {
-		return OAuthDeviceStart{}, ErrNoKey
+		return OAuthConnectStart{}, ErrNoKey
 	}
 	r, err := m.engine.getOAuth(ctx, id)
 	if err != nil {
-		return OAuthDeviceStart{}, err
+		return OAuthConnectStart{}, err
+	}
+	flow, err := connectFlow(r.def.Config.Client, req.Flow)
+	if err != nil {
+		return OAuthConnectStart{}, err
+	}
+	redirect := m.RedirectURI()
+	if flow == OAuthFlowCode && redirect == "" {
+		return OAuthConnectStart{}, ErrOAuthNoPublicURL
 	}
 	sec, err := m.engine.openOAuthSecret(r)
 	if err != nil {
-		return OAuthDeviceStart{}, err
+		return OAuthConnectStart{}, err
+	}
+	if err := staticClientHeld(r, sec); err != nil {
+		return OAuthConnectStart{}, err
 	}
 	// Mark the connect under way first, so a refresh on another replica
 	// stops using the old grant and a status check does not poll.
@@ -186,15 +251,18 @@ func (m *OAuthManager) ConnectStart(ctx context.Context, id Identity) (OAuthDevi
 	def.Lease = &oauthLease{Holder: m.holder, Purpose: leaseConnect, Until: m.now().Add(m.leaseTTL)}
 	r, ok, err := m.engine.casOAuth(ctx, r, def, nil)
 	if err != nil {
-		return OAuthDeviceStart{}, err
+		return OAuthConnectStart{}, err
 	}
 	if !ok {
-		return OAuthDeviceStart{}, errors.New("credential: the OAuth credential changed while the connect started; try again")
+		return OAuthConnectStart{}, errors.New("credential: the OAuth credential changed while the connect started; try again")
+	}
+	if flow == OAuthFlowCode {
+		return m.startCode(ctx, r, sec, redirect, req.StartedBy)
 	}
 	dev, sec, err := m.authorizeDevice(ctx, r, sec)
 	if err != nil {
 		m.failConnect(ctx, r, err)
-		return OAuthDeviceStart{}, fmt.Errorf("connect: %w", err)
+		return OAuthConnectStart{}, fmt.Errorf("connect: %w", err)
 	}
 	now := m.now()
 	sec.clearGrant()
@@ -209,14 +277,92 @@ func (m *OAuthManager) ConnectStart(ctx context.Context, id Identity) (OAuthDevi
 	def.Lease = &oauthLease{Holder: m.holder, Purpose: leaseConnect, Until: now.Add(m.leaseTTL)}
 	r, ok, err = m.engine.casOAuth(ctx, r, def, &sec)
 	if err != nil {
-		return OAuthDeviceStart{}, err
+		return OAuthConnectStart{}, err
 	}
 	if !ok {
-		return OAuthDeviceStart{}, errors.New("credential: the OAuth credential changed while the connect started; try again")
+		return OAuthConnectStart{}, errors.New("credential: the OAuth credential changed while the connect started; try again")
 	}
 	m.startPoller(r, sec)
-	return OAuthDeviceStart{UserCode: dev.UserCode, VerificationURI: dev.VerificationURI,
+	return OAuthConnectStart{Flow: OAuthFlowDevice, UserCode: dev.UserCode, VerificationURI: dev.VerificationURI,
 		VerificationURIComplete: dev.VerificationURIComplete, ExpiresIn: dev.ExpiresIn, Interval: sec.Interval}, nil
+}
+
+// connectFlow is the flow a connect takes: the one asked for, which must
+// agree with a flow the config fixes; else the config's default. A dynamic
+// client connects only by the device flow in this version.
+func connectFlow(c OAuthClientConfig, asked string) (string, error) {
+	switch asked {
+	case "":
+		return c.defaultFlow(), nil
+	case OAuthFlowDevice, OAuthFlowCode:
+	default:
+		return "", fmt.Errorf("credential: flow must be code or device (got %q)", asked)
+	}
+	if c.Flow != "" && c.Flow != asked {
+		return "", fmt.Errorf("credential: this OAuth credential's config fixes flow %s", c.Flow)
+	}
+	if asked == OAuthFlowCode && !c.static() {
+		return "", errors.New("credential: the code flow needs a static client (registration static) in this version")
+	}
+	return asked, nil
+}
+
+// staticClientHeld refuses to connect a static confidential client whose
+// secret is not held: a snapshot carries no sealed secret, so a restored
+// one comes back without it.
+func staticClientHeld(r oauthRow, sec oauthSecret) error {
+	c := r.def.Config.Client
+	if c.static() && c.TokenEndpointAuth != OAuthAuthNone && sec.ClientSecret == "" {
+		return fmt.Errorf("credential: the client secret of %q (%s scope) is not held here (a snapshot does not carry it); delete the credential and create it again with its client_secret", r.row.Name, r.row.Scope)
+	}
+	return nil
+}
+
+// startCode starts a code flow over r, whose connect lease is held:
+// discovers, then seals a fresh PKCE verifier and state with the redirect
+// URI and who started it, and answers the authorization URL.
+func (m *OAuthManager) startCode(ctx context.Context, r oauthRow, sec oauthSecret, redirect, startedBy string) (OAuthConnectStart, error) {
+	// A device poller of an earlier start must not store a grant over this
+	// one; its writes would lose to the one below anyway.
+	m.stopPoller(r.key())
+	cfg := r.def.Config
+	ep, err := m.client.discover(ctx, cfg)
+	if err != nil {
+		m.failConnect(ctx, r, err)
+		return OAuthConnectStart{}, fmt.Errorf("connect: %w", err)
+	}
+	if ep.Authorization == "" {
+		err := errors.New("the authorization server names no authorization_endpoint, which the code flow needs")
+		m.failConnect(ctx, r, err)
+		return OAuthConnectStart{}, fmt.Errorf("connect: %w", err)
+	}
+	state, err := m.engine.newCodeState(r.id)
+	if err != nil {
+		return OAuthConnectStart{}, err
+	}
+	verifier, challenge, err := newPKCE()
+	if err != nil {
+		return OAuthConnectStart{}, err
+	}
+	now := m.now()
+	sec.clearGrant()
+	sec.Endpoints = ep
+	sec.ClientID, sec.RegistrationIssuer = cfg.Client.ClientID, ep.Issuer
+	sec.CodeState, sec.CodeVerifier, sec.CodeRedirect = state, verifier, redirect
+	sec.CodeExpiresAt, sec.CodeStartedBy = now.Add(oauthCodeTTL), startedBy
+	authURL, err := authorizationURL(cfg, sec, challenge)
+	if err != nil {
+		return OAuthConnectStart{}, err
+	}
+	def := r.def
+	def.Status = OAuthStatus{State: OAuthPendingConnect}
+	def.Lease = nil // no poller: the callback completes it
+	if _, ok, err := m.engine.casOAuth(ctx, r, def, &sec); err != nil {
+		return OAuthConnectStart{}, err
+	} else if !ok {
+		return OAuthConnectStart{}, errors.New("credential: the OAuth credential changed while the connect started; try again")
+	}
+	return OAuthConnectStart{Flow: OAuthFlowCode, AuthorizationURL: authURL, ExpiresIn: int64(oauthCodeTTL / time.Second)}, nil
 }
 
 // authorizeDevice discovers, registers when needed, and starts a device
@@ -228,7 +374,17 @@ func (m *OAuthManager) authorizeDevice(ctx context.Context, r oauthRow, sec oaut
 	if err != nil {
 		return deviceResponse{}, sec, err
 	}
+	if ep.DeviceAuthorization == "" {
+		return deviceResponse{}, sec, errors.New("the authorization server names no device_authorization_endpoint, which the device flow needs")
+	}
 	sec.Endpoints = ep
+	if cfg.Client.static() {
+		// Never registered, never re-registered (RFC IM §3.1): an
+		// invalid_client is the owner's client, gone or wrong.
+		sec.ClientID, sec.RegistrationIssuer = cfg.Client.ClientID, ep.Issuer
+		dev, err := m.client.deviceAuthorize(ctx, cfg, sec)
+		return dev, sec, err
+	}
 	for attempt := 0; ; attempt++ {
 		if !sec.registered(ep.Issuer) {
 			id, secret, err := m.client.register(ctx, ep, cfg)
@@ -348,7 +504,7 @@ func (m *OAuthManager) pollStep(ctx context.Context, r oauthRow, sec oauthSecret
 	tok, err := m.client.tokenDevice(ctx, r.def.Config, sec)
 	switch {
 	case err == nil:
-		m.connected(ctx, r, sec, tok)
+		m.connected(ctx, r, sec, tok, OAuthFlowDevice, "")
 		return r, true
 	case isOAuthCode(err, "authorization_pending"):
 		return r, false
@@ -364,8 +520,11 @@ func (m *OAuthManager) pollStep(ctx context.Context, r oauthRow, sec oauthSecret
 	}
 }
 
-// connected stores a granted token as r's grant.
-func (m *OAuthManager) connected(ctx context.Context, r oauthRow, sec oauthSecret, tok tokenResponse) {
+// connected stores a granted token as r's grant, by flow, and records it
+// as the connect startedBy began ("" when the starter is not known: the
+// device poller). Returns the account it connected as, and false when a
+// newer write came first and the grant was not stored.
+func (m *OAuthManager) connected(ctx context.Context, r oauthRow, sec oauthSecret, tok tokenResponse, flow, startedBy string) (string, bool) {
 	now := m.now()
 	sec.clearGrant()
 	sec.AccessToken, sec.RefreshToken = tok.AccessToken, tok.RefreshToken
@@ -381,9 +540,15 @@ func (m *OAuthManager) connected(ctx context.Context, r oauthRow, sec oauthSecre
 		// The grant is lost with this write (a new start or a disconnect
 		// came first); nothing else holds it.
 		slog.Info("oauth: a granted connect was superseded before it was stored", "credential", r.row.Name, "scope", r.row.Scope)
-		return
+		return "", false
 	}
-	m.record("oauth_connected", r, sec.Endpoints.Issuer, "ok", "")
+	ev := audit.Event{Action: "oauth_connected", TargetTenant: r.row.TenantID, TargetName: r.row.Name,
+		OAuthScope: r.row.Scope, OAuthIssuer: sec.Endpoints.Issuer, OAuthOutcome: "ok", OAuthFlow: flow}
+	if startedBy != "" {
+		ev.ActorTenant, ev.ActorSubject = r.row.TenantID, startedBy
+	}
+	m.recordEvent(ev, r.row.Scope, r.row.ScopeID)
+	return connectedAs, true
 }
 
 // accessExpiry is when an access token issued at now expires. A server that
@@ -449,6 +614,10 @@ func (m *OAuthManager) connectLeaseLive(r oauthRow) bool {
 func (m *OAuthManager) statusStep(ctx context.Context, r oauthRow) {
 	sec, err := m.engine.openOAuthSecret(r)
 	if err != nil {
+		return
+	}
+	if sec.CodeState != "" && !m.now().Before(sec.CodeExpiresAt) {
+		m.loseGrant(ctx, r, "authorization expired; start again", "oauth_connect_failed")
 		return
 	}
 	if sec.DeviceCode == "" {

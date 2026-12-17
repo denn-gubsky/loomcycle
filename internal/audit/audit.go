@@ -182,7 +182,8 @@ type Event struct {
 
 	// --- OAuth credential (RFC GB; Action = "oauth_create" |
 	// "oauth_connect_start" | "oauth_connected" | "oauth_connect_failed" |
-	// "oauth_needs_reauth" | "oauth_reregistered" | "oauth_disconnect") ---
+	// "oauth_needs_reauth" | "oauth_reregistered" | "oauth_disconnect" |
+	// "oauth_refused", a code flow callback refused, RFC IM) ---
 	//
 	// Who connected or disconnected which OAuth credential, and what came of
 	// a connect or a refresh: never a token, a device or user code, or a
@@ -195,6 +196,8 @@ type Event struct {
 	// OAuthReason is why a connect failed or a grant was lost: a fixed
 	// phrase or the authorization server's error code.
 	OAuthReason string `json:"oauth_reason,omitempty"`
+	// OAuthFlow is the connect flow (RFC IM): device or code.
+	OAuthFlow string `json:"oauth_flow,omitempty"`
 
 	// --- A credential placed for a user or an agent (RFC ID part B; Action =
 	// "credential_placed" | "credential_place_deleted") ---

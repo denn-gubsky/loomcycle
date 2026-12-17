@@ -53,7 +53,7 @@ func TestEngineResolve_OAuthRowRefusedWithErrOAuthCredential(t *testing.T) {
 	if _, err := e.PutInline(ctx, oauthID("docs"), "tenant-secret", nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.PutOAuth(ctx, Identity{TenantID: "t", Scope: "user", ScopeID: "alice", Name: "docs"}, testOAuthConfig(), nil); err != nil {
+	if _, err := e.PutOAuth(ctx, Identity{TenantID: "t", Scope: "user", ScopeID: "alice", Name: "docs"}, testOAuthConfig(), nil, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := e.Resolve(ctx, "t", "", "alice", "docs"); !errors.Is(err, ErrOAuthCredential) {
@@ -67,7 +67,7 @@ func TestEngineResolve_OAuthRowRefusedWithErrOAuthCredential(t *testing.T) {
 	if !errors.Is(err, ErrOAuthCredential) || strings.Contains(out, "tenant-secret") {
 		t.Errorf("Substitute: %q %v, want ErrOAuthCredential", out, err)
 	}
-	if _, err := e.PutOAuth(ctx, oauthID("hook"), testOAuthConfig(), nil); err != nil {
+	if _, err := e.PutOAuth(ctx, oauthID("hook"), testOAuthConfig(), nil, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := e.ResolveToCompare(ctx, "t", "hook"); !errors.Is(err, ErrOAuthCredential) {
@@ -87,7 +87,7 @@ func TestEngineResolve_OAuthRowRefusedWithErrOAuthCredential(t *testing.T) {
 func TestHasKey_OAuthRowIsHeldButUnusable(t *testing.T) {
 	e := newEngine(t, testKey(1))
 	ctx := context.Background()
-	if _, err := e.PutOAuth(ctx, oauthID("ANTHROPIC_API_KEY"), testOAuthConfig(), nil); err != nil {
+	if _, err := e.PutOAuth(ctx, oauthID("ANTHROPIC_API_KEY"), testOAuthConfig(), nil, ""); err != nil {
 		t.Fatal(err)
 	}
 	ok, err := e.HasKey(ctx, "t", "", "", "ANTHROPIC_API_KEY")
@@ -105,7 +105,7 @@ func TestHasKey_OAuthRowIsHeldButUnusable(t *testing.T) {
 func TestFindOne_OAuthRowIsNeitherKeyNorKeyMaterial(t *testing.T) {
 	e := newEngine(t, testKey(1))
 	ctx := context.Background()
-	if _, err := e.PutOAuth(ctx, oauthID("k"), testOAuthConfig(), nil); err != nil {
+	if _, err := e.PutOAuth(ctx, oauthID("k"), testOAuthConfig(), nil, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := e.ResolveCryptoKey(ctx, "t", "", "", "k", Scopes{Tenant: true}); !errors.Is(err, ErrNotCryptoKey) {
@@ -124,7 +124,7 @@ func TestFindOne_OAuthRowIsNeitherKeyNorKeyMaterial(t *testing.T) {
 func TestPutInline_RefusesToOverwriteOAuthCredential(t *testing.T) {
 	e := newEngine(t, testKey(1))
 	ctx := context.Background()
-	if _, err := e.PutOAuth(ctx, oauthID("docs"), testOAuthConfig(), nil); err != nil {
+	if _, err := e.PutOAuth(ctx, oauthID("docs"), testOAuthConfig(), nil, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := e.PutInline(ctx, oauthID("docs"), "x", nil, nil, nil); !errors.Is(err, ErrKeyExists) {
@@ -141,20 +141,20 @@ func TestPutOAuth_RefusesExistingName(t *testing.T) {
 	if _, err := e.PutInline(ctx, oauthID("a"), "x", nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.PutOAuth(ctx, oauthID("a"), testOAuthConfig(), nil); !errors.Is(err, ErrKeyExists) {
+	if _, err := e.PutOAuth(ctx, oauthID("a"), testOAuthConfig(), nil, ""); !errors.Is(err, ErrKeyExists) {
 		t.Errorf("over a secret: %v", err)
 	}
-	if _, err := e.PutOAuth(ctx, oauthID("b"), testOAuthConfig(), nil); err != nil {
+	if _, err := e.PutOAuth(ctx, oauthID("b"), testOAuthConfig(), nil, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.PutOAuth(ctx, oauthID("b"), testOAuthConfig(), nil); !errors.Is(err, ErrKeyExists) {
+	if _, err := e.PutOAuth(ctx, oauthID("b"), testOAuthConfig(), nil, ""); !errors.Is(err, ErrKeyExists) {
 		t.Errorf("over an OAuth credential: %v", err)
 	}
 }
 
 func TestPutOAuth_DefaultsAllowedURLsToResource(t *testing.T) {
 	e := newEngine(t, testKey(1))
-	m, err := e.PutOAuth(context.Background(), oauthID("docs"), testOAuthConfig(), nil)
+	m, err := e.PutOAuth(context.Background(), oauthID("docs"), testOAuthConfig(), nil, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +179,7 @@ func TestPutOAuth_RefusesAnInvalidConfig(t *testing.T) {
 	} {
 		cfg := testOAuthConfig()
 		edit(&cfg)
-		if _, err := e.PutOAuth(context.Background(), oauthID("x"), cfg, nil); err == nil {
+		if _, err := e.PutOAuth(context.Background(), oauthID("x"), cfg, nil, ""); err == nil {
 			t.Errorf("%s: stored", name)
 		}
 	}
