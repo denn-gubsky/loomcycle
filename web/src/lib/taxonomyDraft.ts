@@ -210,6 +210,11 @@ export function studioContext(
       c.children.forEach((ch) => walk(ch, depth + 1));
     };
     draft.clusters.forEach((c) => walk(c, 0));
+    // An empty outline read as "nothing to say" to a model, which then
+    // credited this draft with another draft's figures; say it outright.
+    if (draft.clusters.length === 0) {
+      lines.push(`  (none: this draft has no clusters; all ${draft.loose} documents are loose)`);
+    }
     if (draft.byId.size > n) lines.push(`  … (${draft.byId.size} clusters in all; read the draft for the rest)`);
   }
   if (selection.clusters.length > 0) lines.push("", `selected clusters: ${selection.clusters.join(", ")}`);
