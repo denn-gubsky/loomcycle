@@ -202,7 +202,11 @@ func (m *OAuthManager) ConnectCallback(ctx context.Context, state, code, asError
 	defer cancel()
 	tok, err := m.client.tokenCode(xctx, r.def.Config, sec, code)
 	if err != nil {
-		m.loseGrant(ctx, r, reasonOf(err), "oauth_connect_failed")
+		// A dynamic registration the server no longer knows goes with the
+		// grant, so the next connect registers again. Only on the token
+		// endpoint's own answer, never on the browser's error parameter.
+		dropClient := !r.def.Config.Client.static() && isOAuthCode(err, "invalid_client")
+		m.endGrant(ctx, r, reasonOf(err), "oauth_connect_failed", dropClient)
 		return OAuthCallbackResult{}, m.refuseCallback(&r, issuer, OAuthRefusedExchange)
 	}
 	name, ok := m.connected(xctx, r, spent, tok, OAuthFlowCode, sec.CodeStartedBy)

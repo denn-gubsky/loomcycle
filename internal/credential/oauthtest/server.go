@@ -79,6 +79,9 @@ type Server struct {
 	RequireResource bool
 	MetaOverride    func(map[string]any)
 	Interval        int // the device poll interval it names (default 5)
+	// NoDeviceGrant is a server without the device grant: its metadata
+	// names no device endpoint and it registers no client asking for it.
+	NoDeviceGrant bool
 	// IssueClientSecret answers a registration with a client_secret too (it
 	// is not checked at the token endpoint).
 	IssueClientSecret bool
@@ -198,6 +201,14 @@ func (f *Server) AddStaticClient(id, secret string) {
 	f.staticSecrets[id] = secret
 }
 
+// ForgetClients drops every client, as an authorization server does whose
+// registrations expire: each is then an invalid_client.
+func (f *Server) ForgetClients() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	clear(f.clients)
+}
+
 // Approve is the owner approving the authorization URL in a browser: it
 // checks the code flow's parameters and returns the code the server would
 // redirect back with.
@@ -300,6 +311,9 @@ func (f *Server) meta(w http.ResponseWriter, r *http.Request) {
 		"jwks_uri":                      f.Srv.URL + "/jwks",
 	}
 	f.mu.Lock()
+	if f.NoDeviceGrant {
+		delete(m, "device_authorization_endpoint")
+	}
 	if f.MetaOverride != nil {
 		f.MetaOverride(m)
 	}
@@ -326,7 +340,11 @@ func (f *Server) register(w http.ResponseWriter, r *http.Request) {
 		redirect, _ = redirects[0].(string)
 	}
 	validRedirect := strings.HasPrefix(redirect, "http://127.0.0.1:") || strings.HasPrefix(redirect, "https://")
-	if !has(grantAuthCode) || !has(grantDeviceCode) || !has(grantRefreshToken) || !validRedirect {
+	if f.NoDeviceGrant && has(grantDeviceCode) {
+		WriteJSON(w, 400, map[string]any{"error": "invalid_client_metadata", "error_description": "unsupported grant type"})
+		return
+	}
+	if !has(grantAuthCode) || (!f.NoDeviceGrant && !has(grantDeviceCode)) || !has(grantRefreshToken) || !validRedirect {
 		WriteJSON(w, 400, map[string]any{"error": "invalid_client_metadata", "error_description": "one loopback or https redirect is required"})
 		return
 	}

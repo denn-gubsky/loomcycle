@@ -715,3 +715,60 @@ func TestOAuthCodeFlow_DynamicClientRefusesAnAuthorizationEndpointOnAnotherHost(
 	}
 	h.connect(t, id)
 }
+
+// A dynamic registration the server forgot while the code flow ran
+// (invalid_client at the exchange) is dropped, so the next connect
+// registers again instead of offering the dead client forever.
+func TestOAuthCodeFlow_DynamicClientForgottenAtTheExchangeRegistersAgain(t *testing.T) {
+	h := dynamicCodeHarness(t)
+	ctx := context.Background()
+	id := oauthID("dyn")
+	h.create(t, id)
+	req := OAuthConnectRequest{Flow: OAuthFlowCode, StartedTenant: "acme", StartedBy: "alice"}
+	start, err := h.m.ConnectStart(ctx, id, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := h.f.Approve(start.AuthorizationURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.f.ForgetClients()
+	u, _ := url.Parse(start.AuthorizationURL)
+	if _, err := h.m.ConnectCallback(ctx, u.Query().Get("state"), code, "", alice); callbackReason(err) != OAuthRefusedExchange {
+		t.Fatalf("callback err = %v, want exchange_failed", err)
+	}
+	start, err = h.m.ConnectStart(ctx, id, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.f.Approve(start.AuthorizationURL); err != nil {
+		t.Errorf("approve after the registration was forgotten: %v", err)
+	}
+}
+
+// An authorization server without the device grant (common for an MCP
+// server's) still takes a dynamic client's code flow; only the device flow
+// is refused there.
+func TestOAuthCodeFlow_DynamicClientConnectsWhereThereIsNoDeviceGrant(t *testing.T) {
+	h := dynamicCodeHarness(t)
+	h.f.Set(func(f *oauthtest.Server) { f.NoDeviceGrant = true })
+	ctx := context.Background()
+	id := oauthID("dyn")
+	h.create(t, id)
+	if _, err := h.m.ConnectStart(ctx, id, OAuthConnectRequest{}); err == nil || !strings.Contains(err.Error(), "device_authorization_endpoint") {
+		t.Errorf("device flow err = %v, want one naming the missing endpoint", err)
+	}
+	start, err := h.m.ConnectStart(ctx, id, OAuthConnectRequest{Flow: OAuthFlowCode, StartedTenant: "acme", StartedBy: "alice"})
+	if err != nil {
+		t.Fatalf("code flow: %v", err)
+	}
+	code, err := h.f.Approve(start.AuthorizationURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, _ := url.Parse(start.AuthorizationURL)
+	if _, err := h.m.ConnectCallback(ctx, u.Query().Get("state"), code, "", alice); err != nil {
+		t.Errorf("callback: %v", err)
+	}
+}

@@ -346,7 +346,7 @@ func (m *OAuthManager) startCode(ctx context.Context, r oauthRow, sec oauthSecre
 		return OAuthConnectStart{}, fmt.Errorf("connect: %w", err)
 	}
 	if ep.Authorization == "" {
-		err := errors.New("the authorization server names no authorization_endpoint, which the code flow needs")
+		err := errors.New("the authorization server names no authorization_endpoint the code flow may use (a dynamic client takes only one on the issuer's or the resource's host)")
 		m.failConnect(ctx, r, err)
 		return OAuthConnectStart{}, fmt.Errorf("connect: %w", err)
 	}
@@ -592,11 +592,20 @@ func accessExpiry(now time.Time, tok tokenResponse) time.Time {
 // loseGrant moves r to needs_reauth with reason, dropping its tokens and
 // device code but keeping its registration, and records action.
 func (m *OAuthManager) loseGrant(ctx context.Context, r oauthRow, reason, action string) bool {
+	return m.endGrant(ctx, r, reason, action, false)
+}
+
+// endGrant is loseGrant, dropping the client registration too when
+// dropClient.
+func (m *OAuthManager) endGrant(ctx context.Context, r oauthRow, reason, action string, dropClient bool) bool {
 	sec, err := m.engine.openOAuthSecret(r)
 	if err != nil {
 		sec = oauthSecret{}
 	}
 	sec.clearGrant()
+	if dropClient {
+		sec.ClientID, sec.ClientSecret, sec.RegistrationIssuer, sec.RegisteredRedirect = "", "", "", ""
+	}
 	def := r.def
 	def.Lease = nil
 	def.Status = OAuthStatus{State: OAuthNeedsReauth, LastError: reason}

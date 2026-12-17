@@ -155,8 +155,9 @@ func sameResource(a, b string) bool {
 // the resource's host.
 //
 // A static client (RFC IM §3.2) has its issuer pinned by validOAuthConfig:
-// its endpoints may be on any https host, and it needs no registration or
-// device endpoint (the flow it connects with checks for its own).
+// its endpoints may be on any https host, and it needs no registration
+// endpoint. Neither kind needs an authorization or device endpoint here: the
+// flow it connects with checks for its own.
 func (c *oauthClient) discover(ctx context.Context, cfg OAuthConfig) (oauthEndpoints, error) {
 	var prm struct {
 		Resource             string   `json:"resource"`
@@ -255,7 +256,8 @@ func (c *oauthClient) discover(ctx context.Context, cfg OAuthConfig) (oauthEndpo
 	}{
 		{"token_endpoint", ep.Token, true},
 		{"authorization_endpoint", ep.Authorization, false},
-		{"device_authorization_endpoint", ep.DeviceAuthorization, !static},
+		// Only the device flow needs one, and it checks (authorizeDevice).
+		{"device_authorization_endpoint", ep.DeviceAuthorization, false},
 		{"registration_endpoint", ep.Registration, !static},
 		{"revocation_endpoint", ep.Revocation, false},
 		{"userinfo_endpoint", ep.Userinfo, false},
@@ -304,9 +306,14 @@ func (c *oauthClient) register(ctx context.Context, ep oauthEndpoints, cfg OAuth
 	if redirect != "" {
 		redirects = []string{redirect}
 	}
+	grants := []string{grantRefreshToken, grantAuthCode}
+	if ep.DeviceAuthorization != "" {
+		// A server without the device grant may refuse a client asking for it.
+		grants = append(grants, grantDeviceCode)
+	}
 	body := map[string]any{
 		"client_name":                oauthClientName,
-		"grant_types":                []string{grantDeviceCode, grantRefreshToken, grantAuthCode},
+		"grant_types":                grants,
 		"response_types":             []string{"code"},
 		"redirect_uris":              redirects,
 		"token_endpoint_auth_method": cfg.Client.TokenEndpointAuth,
