@@ -61,6 +61,7 @@ import type {
   DocumentFeedStatus,
   CredentialListResponse,
   CredentialMeta,
+  OAuthConnectFlow,
   OAuthConnectStart,
   OAuthCredentialConfig,
   CryptoKeyEncoding,
@@ -6640,16 +6641,21 @@ export class LoomcycleClient {
     );
   }
 
-  /** Start connecting an OAuth credential (the OAuth device grant). Show the
-   *  person `verification_uri` (or `verification_uri_complete`) and
-   *  `user_code`; once they approve, the server finishes the connect on its
-   *  own. Poll {@link oauthConnectStatus} every `interval` seconds until
-   *  `oauth.state` is `connected`, or until `expires_in` passes. A second
-   *  start supersedes the first, and on a connected credential drops the
-   *  current grant until the new one is approved. Mirrors
-   *  `{op:oauth_connect_start}`. */
+  /** Start connecting an OAuth credential. The answer's `flow` says how:
+   *  `"device"`, show the person `verification_uri` (or
+   *  `verification_uri_complete`) and `user_code`, and poll
+   *  {@link oauthConnectStatus} every `interval` seconds; `"code"` (RFC IM,
+   *  the default for a static client), open `authorization_url` in a browser
+   *  signed in to the loomcycle Web UI as the caller, approve, confirm on
+   *  loomcycle's page, and poll the status until `oauth.state` is
+   *  `connected`, or until `expires_in` passes. `flow` asks for one; it must
+   *  agree with a flow the credential's config fixes. A code flow needs a
+   *  caller with a principal (a token), since only that person's Web UI
+   *  session completes it. A second start supersedes the first, and on a
+   *  connected credential drops the current grant until the new one is
+   *  approved. Mirrors `{op:oauth_connect_start}`. */
   async oauthConnectStart(
-    input: { scope: CredentialScope; name: string },
+    input: { scope: CredentialScope; name: string; flow?: OAuthConnectFlow },
     opts?: { signal?: AbortSignal },
   ): Promise<OAuthConnectStart> {
     return postJSON<OAuthConnectStart>(
