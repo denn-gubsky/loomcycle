@@ -282,9 +282,11 @@ func TestGateway_TheResponseCarriesUsageReportedOnDone(t *testing.T) {
 	if code != http.StatusOK || !strings.Contains(body, `"input_tokens":10`) || !strings.Contains(body, `"output_tokens":2`) {
 		t.Errorf("native response: status %d, want usage 10/2 in the body: %s", code, body)
 	}
+	// OpenAI's prompt_tokens is the whole prompt: input 10 + cache write 3
+	// + cache read 5 (RFC IL).
 	code, body = bearerCall(t, ts, "tok-alice", "POST", "/v1/chat/completions", gatewayBodies["/v1/chat/completions"])
-	if code != http.StatusOK || !strings.Contains(body, `"prompt_tokens":10`) || !strings.Contains(body, `"completion_tokens":2`) {
-		t.Errorf("OpenAI-shaped response: status %d, want usage 10/2 in the body: %s", code, body)
+	if code != http.StatusOK || !strings.Contains(body, `"prompt_tokens":18`) || !strings.Contains(body, `"completion_tokens":2`) {
+		t.Errorf("OpenAI-shaped response: status %d, want usage 18/2 in the body: %s", code, body)
 	}
 }
 
