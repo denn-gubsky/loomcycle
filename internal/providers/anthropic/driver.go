@@ -833,11 +833,9 @@ func processFrame(
 ) bool {
 	switch f.event {
 	case "message_start":
-		// Anthropic's message_start carries the full Message object,
-		// including the resolved model alias. We don't need anything
-		// else from it here — usage in message_start is partial
-		// (input_tokens only, no cumulative); message_delta carries
-		// the final cumulative usage. Just stash the model.
+		// Anthropic's message_start carries the full Message object:
+		// the resolved model alias and the usage message_delta later
+		// merges into (below).
 		var ev struct {
 			Message struct {
 				Model string     `json:"model"`

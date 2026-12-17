@@ -13,6 +13,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
+	"github.com/denn-gubsky/loomcycle/internal/store"
 	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -77,5 +78,18 @@ func TestRunUsage_CarriesLongTTLCacheWrites(t *testing.T) {
 	}
 	if v := got.Usage["cache_creation_tokens"]; v != float64(300) {
 		t.Errorf("usage.cache_creation_tokens = %v, want 300", v)
+	}
+}
+
+// TestStoreRunToConnector_CacheWriteSplitSumsToTotal: the run row keeps the
+// cache-write total and its long part; the connector's usage fills the 5m
+// part so the split sums to the total.
+func TestStoreRunToConnector_CacheWriteSplitSumsToTotal(t *testing.T) {
+	r := storeRunToConnector(store.Run{InputTokens: 10, OutputTokens: 2, CacheCreationTokens: 300, CacheWriteLongTokens: 200, Model: "m"})
+	if r.Usage == nil {
+		t.Fatal("no usage")
+	}
+	if u := r.Usage; u.CacheCreation5m != 100 || u.CacheCreationLong != 200 {
+		t.Errorf("5m/long = %d/%d, want 100/200", u.CacheCreation5m, u.CacheCreationLong)
 	}
 }

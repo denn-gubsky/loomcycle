@@ -2,6 +2,7 @@ package anthropic
 
 import (
 	"context"
+	"strconv"
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/providers"
@@ -86,5 +87,35 @@ func TestStream_CacheCreationSplitByTTL(t *testing.T) {
 	})
 	if u.CacheCreationTokens != 300 || u.CacheCreation5m != 100 || u.CacheCreationLong != 200 {
 		t.Errorf("usage = %+v, want cache_write 300 split 5m 100 / long 200", u)
+	}
+}
+
+// TestStream_DeltaCacheTotalWithoutSplitKeepsSplitSummingToTotal: a
+// message_delta that changes cache_creation_input_tokens but sends no
+// cache_creation split must leave 5m + long == the new total, the long part
+// kept as far as the total allows.
+func TestStream_DeltaCacheTotalWithoutSplitKeepsSplitSummingToTotal(t *testing.T) {
+	start := "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-x\",\"usage\":{\"input_tokens\":10,\"cache_creation_input_tokens\":500,\"cache_creation\":{\"ephemeral_5m_input_tokens\":300,\"ephemeral_1h_input_tokens\":200},\"output_tokens\":1}}}\n\n"
+	for _, tc := range []struct {
+		name           string
+		total          int
+		want5m, wantLg int
+	}{
+		{"total shrinks above the long part", 400, 200, 200},
+		{"total shrinks below the long part", 150, 0, 150},
+		{"total grows", 700, 500, 200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			u := streamDoneUsage(t, []string{
+				start,
+				textFrames,
+				"event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":5,\"cache_creation_input_tokens\":" + strconv.Itoa(tc.total) + "}}\n\n",
+				stopFrame,
+			})
+			if u.CacheCreationTokens != tc.total || u.CacheCreation5m != tc.want5m || u.CacheCreationLong != tc.wantLg {
+				t.Errorf("cache write total/5m/long = %d/%d/%d, want %d/%d/%d",
+					u.CacheCreationTokens, u.CacheCreation5m, u.CacheCreationLong, tc.total, tc.want5m, tc.wantLg)
+			}
+		})
 	}
 }
