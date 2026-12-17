@@ -174,6 +174,7 @@ func TestResume_SubRunPolicyMatchesItsLiveSpawn(t *testing.T) {
 		Webhooks:              []string{"a", "b", "c"},
 		Workspace:             &config.AgentWorkspace{Ops: []string{"read", "write", "exec"}, Open: true, Egress: []string{"pypi", "crm", "npm"}, Engine: "host"},
 		Compaction:            &config.Compaction{TargetPercentage: &target},
+		PromptCache:           &config.PromptCache{TTL: "1h"},
 		// Recall is granted by the setting, not listed in tools, and the
 		// caller's rules deny it: live and resumed must both withhold it.
 		Context: &config.Context{Recall: &recallOn},
@@ -199,6 +200,7 @@ func TestResume_SubRunPolicyMatchesItsLiveSpawn(t *testing.T) {
 		Workspace:         tools.WorkspacePolicyValue{Read: true, Exec: true, Egress: []string{"npm", "pypi"}, Engine: "container"},
 		EphemeralWritable: false, // read-only, which the child keeps
 		Compaction:        &config.Compaction{KeepLastN: &keep},
+		PromptCache:       &config.PromptCache{Conversation: "off"},
 		// The parent is the same definition, so its interruption narrowing
 		// reaches the child, locked or not.
 		Overrides: tools.RunOverridesValue{Record: []byte(`{"interruption":{"enabled":true,"max_pending":1}}`), AgentName: "child"},
@@ -248,6 +250,7 @@ func TestResume_SubRunPolicyMatchesItsLiveSpawn(t *testing.T) {
 		!slices.Equal(live.Webhooks.Names, []string{"a", "b"}) ||
 		!reflect.DeepEqual(live.Workspace, tools.WorkspacePolicyValue{Read: true, Exec: true, Egress: []string{"pypi", "npm"}, Engine: "container"}) ||
 		live.Compaction == nil || live.Compaction.KeepLastN != nil ||
+		live.PromptCache == nil || *live.PromptCache != (config.PromptCache{TTL: "1h"}) ||
 		live.ACL == nil || !slices.Equal(live.ACLRemovedTools, []string{"Agent", "Recall"}) || len(live.Memory.AllowedScopes) != 0 {
 		t.Fatalf("fixture: the live child's policy is not the one this test is built around: %+v", live)
 	}

@@ -119,7 +119,8 @@ the same way.
 `ContinueRequest.prompt_cache` (a `PromptCache` message: `conversation`
 `auto` | `off`, `ttl` `5m` | `1h`) choose what the provider is asked to cache
 for this run, merged per field over the agent's block. An empty string is unset
-(inherit); any other value is `INVALID_ARGUMENT`.
+(inherit); any other value is `INVALID_ARGUMENT`. In a batch, only the child
+that sent it fails, in its own result.
 
 **Per-run `routing`.** `RunRequest.routing` and `ContinueRequest.routing` (a
 `RunRouting` message: `queue_aware`, `switch_after_ms`) are the run's own

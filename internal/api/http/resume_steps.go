@@ -313,13 +313,6 @@ func (r *resumeAttempt) defaultRunConfig() {
 			RunTimeoutSeconds: agentDef.RunTimeoutSeconds,
 		}
 	}
-	// A sub-run's host narrowing was its PARENT's, and only its own record
-	// holds it. A sub-run with no record (written before records existed, or
-	// unreadable) was narrowed by a list nobody can now name, so it resumes on
-	// the narrowest one: an empty caller list, which denies every host in
-	// intersect mode and leaves only the operator's static list in
-	// caller-authoritative mode. Its definition's reach is not a safe guess —
-	// the parent's may have been far narrower.
 	// A record written before a run could carry prompt_cache (RFC IL) has
 	// none, and neither has a run with no record: such a run started on its
 	// definition's block, so it resumes on it. A record written since holds
@@ -327,6 +320,13 @@ func (r *resumeAttempt) defaultRunConfig() {
 	if runCfg.PromptCache == nil {
 		runCfg.PromptCache = agentDef.PromptCache
 	}
+	// A sub-run's host narrowing was its PARENT's, and only its own record
+	// holds it. A sub-run with no record (written before records existed, or
+	// unreadable) was narrowed by a list nobody can now name, so it resumes on
+	// the narrowest one: an empty caller list, which denies every host in
+	// intersect mode and leaves only the operator's static list in
+	// caller-authoritative mode. Its definition's reach is not a safe guess —
+	// the parent's may have been far narrower.
 	if !haveRunCfg && isSubRun(run) {
 		slog.Warn("resume: sub-run has no configuration record; its parent's host narrowing is unknown, so it resumes allowed no caller hosts", "run_id", run.ID)
 		runCfg.Hosts = &runHostRecord{HasList: true}
