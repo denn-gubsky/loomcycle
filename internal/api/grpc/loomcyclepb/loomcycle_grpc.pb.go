@@ -90,6 +90,7 @@ const (
 	Loomcycle_DiffOntologyReleases_FullMethodName         = "/loomcycle.v1.Loomcycle/DiffOntologyReleases"
 	Loomcycle_GetOntologyJob_FullMethodName               = "/loomcycle.v1.Loomcycle/GetOntologyJob"
 	Loomcycle_ResumeOntologyJob_FullMethodName            = "/loomcycle.v1.Loomcycle/ResumeOntologyJob"
+	Loomcycle_RefitLensMap_FullMethodName                 = "/loomcycle.v1.Loomcycle/RefitLensMap"
 	Loomcycle_ListReviewQueue_FullMethodName              = "/loomcycle.v1.Loomcycle/ListReviewQueue"
 	Loomcycle_RuleStatements_FullMethodName               = "/loomcycle.v1.Loomcycle/RuleStatements"
 	Loomcycle_RevertRuling_FullMethodName                 = "/loomcycle.v1.Loomcycle/RevertRuling"
@@ -653,6 +654,21 @@ type LoomcycleClient interface {
 	//
 	// Mirrors POST /v1/_ontology/job/resume.
 	ResumeOntologyJob(ctx context.Context, in *ResumeOntologyJobRequest, opts ...grpc.CallOption) (*OntologyJobResponse, error)
+	// RefitLensMap refits one lens's map of the tenant's documents now and
+	// places the documents on it (RFC HU P6): the projection sweeper's pass for
+	// that lens, with the fit forced. lens is required: a lens of the
+	// ontology's Lenses section in force, or the built-in raw lens "raw". With
+	// the 3D map off, no embedder or no vector store, the answer is status
+	// skipped with a note and nothing is written.
+	//
+	// Operator-only, as ResumeOntologyJob. A refusal carries a
+	// google.rpc.ErrorInfo whose reason is the code HTTP returns:
+	// lens_unavailable (FAILED_PRECONDITION: no lens of the name in force, or a
+	// subspace lens with no fitted basis yet), invalid_request
+	// (INVALID_ARGUMENT: no lens), forbidden, unavailable.
+	//
+	// Mirrors POST /v1/_ontology/lenses/refit.
+	RefitLensMap(ctx context.Context, in *RefitLensMapRequest, opts ...grpc.CallOption) (*RefitLensMapResponse, error)
 	// ListReviewQueue lists a document scope's statements awaiting review
 	// (proposed unless the filter names another status), narrowed by the queue
 	// filters, newest first; or, with summarize, their counts grouped by kind,
@@ -1675,6 +1691,16 @@ func (c *loomcycleClient) ResumeOntologyJob(ctx context.Context, in *ResumeOntol
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(OntologyJobResponse)
 	err := c.cc.Invoke(ctx, Loomcycle_ResumeOntologyJob_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *loomcycleClient) RefitLensMap(ctx context.Context, in *RefitLensMapRequest, opts ...grpc.CallOption) (*RefitLensMapResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RefitLensMapResponse)
+	err := c.cc.Invoke(ctx, Loomcycle_RefitLensMap_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -2791,6 +2817,21 @@ type LoomcycleServer interface {
 	//
 	// Mirrors POST /v1/_ontology/job/resume.
 	ResumeOntologyJob(context.Context, *ResumeOntologyJobRequest) (*OntologyJobResponse, error)
+	// RefitLensMap refits one lens's map of the tenant's documents now and
+	// places the documents on it (RFC HU P6): the projection sweeper's pass for
+	// that lens, with the fit forced. lens is required: a lens of the
+	// ontology's Lenses section in force, or the built-in raw lens "raw". With
+	// the 3D map off, no embedder or no vector store, the answer is status
+	// skipped with a note and nothing is written.
+	//
+	// Operator-only, as ResumeOntologyJob. A refusal carries a
+	// google.rpc.ErrorInfo whose reason is the code HTTP returns:
+	// lens_unavailable (FAILED_PRECONDITION: no lens of the name in force, or a
+	// subspace lens with no fitted basis yet), invalid_request
+	// (INVALID_ARGUMENT: no lens), forbidden, unavailable.
+	//
+	// Mirrors POST /v1/_ontology/lenses/refit.
+	RefitLensMap(context.Context, *RefitLensMapRequest) (*RefitLensMapResponse, error)
 	// ListReviewQueue lists a document scope's statements awaiting review
 	// (proposed unless the filter names another status), narrowed by the queue
 	// filters, newest first; or, with summarize, their counts grouped by kind,
@@ -3397,6 +3438,9 @@ func (UnimplementedLoomcycleServer) GetOntologyJob(context.Context, *GetOntology
 }
 func (UnimplementedLoomcycleServer) ResumeOntologyJob(context.Context, *ResumeOntologyJobRequest) (*OntologyJobResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ResumeOntologyJob not implemented")
+}
+func (UnimplementedLoomcycleServer) RefitLensMap(context.Context, *RefitLensMapRequest) (*RefitLensMapResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RefitLensMap not implemented")
 }
 func (UnimplementedLoomcycleServer) ListReviewQueue(context.Context, *ListReviewQueueRequest) (*ListReviewQueueResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListReviewQueue not implemented")
@@ -4478,6 +4522,24 @@ func _Loomcycle_ResumeOntologyJob_Handler(srv interface{}, ctx context.Context, 
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(LoomcycleServer).ResumeOntologyJob(ctx, req.(*ResumeOntologyJobRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Loomcycle_RefitLensMap_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RefitLensMapRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(LoomcycleServer).RefitLensMap(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Loomcycle_RefitLensMap_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(LoomcycleServer).RefitLensMap(ctx, req.(*RefitLensMapRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -5741,6 +5803,10 @@ var Loomcycle_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ResumeOntologyJob",
 			Handler:    _Loomcycle_ResumeOntologyJob_Handler,
+		},
+		{
+			MethodName: "RefitLensMap",
+			Handler:    _Loomcycle_RefitLensMap_Handler,
 		},
 		{
 			MethodName: "ListReviewQueue",

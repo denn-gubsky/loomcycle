@@ -99,6 +99,7 @@ import type {
   GetOntologyReleaseResult,
   DiffOntologyReleasesResult,
   OntologyJobResult,
+  RefitLensMapResult,
   OntologySchemeConceptsPage,
   ApplyOntologyRollbackResult,
   MoveOntologySchemeResult,
@@ -1786,6 +1787,31 @@ export class LoomcycleClient {
       this.ctx,
       `/v1/_ontology/job/resume${q}`,
       { id: opts.id },
+      opts,
+    );
+  }
+
+  /**
+   * Refit one lens's 3D map of the tenant's documents now and place the
+   * documents on it, rather than waiting for the projection sweeper (RFC HU
+   * P6). Mirrors POST /v1/_ontology/lenses/refit. `lens` is a lens of the
+   * ontology's Lenses section in force, or the built-in `raw`. With the 3D
+   * map off, no embedder or no vector store, it resolves to `status:
+   * "skipped"` with a `note`. Operator only. A refusal throws with the
+   * server's code: `lens_unavailable` (no lens of the name in force, or a
+   * subspace lens with no basis yet), `invalid_body` (also an empty `lens`),
+   * `forbidden`, `unavailable`.
+   */
+  async refitLensMap(
+    opts: { lens: string; tenant?: string; signal?: AbortSignal },
+  ): Promise<RefitLensMapResult> {
+    const q = opts.tenant !== undefined
+      ? `?tenant=${encodeURIComponent(opts.tenant)}`
+      : "";
+    return postJSON<RefitLensMapResult>(
+      this.ctx,
+      `/v1/_ontology/lenses/refit${q}`,
+      { lens: opts.lens },
       opts,
     );
   }

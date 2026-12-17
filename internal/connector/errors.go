@@ -561,6 +561,42 @@ func OntologyJobCode(err error) string {
 	return ""
 }
 
+// Refitting a lens's document map (Connector.RefitLensMap). Returned wrapped
+// WithMessage; LensMapCode names them.
+var (
+	// ErrLensMapForbidden — the caller is not an admin or a tenant operator: a
+	// refit rewrites the tenant's map, the operator's to ask for.
+	ErrLensMapForbidden = errors.New("connector: lens map refits not permitted")
+	// ErrLensMapUnavailable — this deployment has no SQL Memory, or the tenant
+	// ontology could not be read completely (retry).
+	ErrLensMapUnavailable = errors.New("connector: lens maps are unavailable")
+	// ErrLensMapLensRequired — the request named no lens.
+	ErrLensMapLensRequired = errors.New("connector: a refit needs the lens's name")
+	// ErrLensUnavailable — the lens cannot be used: no lens of the name is declared,
+	// it is retired or out of force, its kind is not one a map is kept in, a
+	// subspace lens has no fitted basis yet, or the ontology is not confirmed.
+	ErrLensUnavailable = errors.New("connector: the lens is unavailable")
+)
+
+// LensMapCode is the stable wire code for a lens map refusal. "" for an error that
+// is none of the sentinels (an internal failure).
+func LensMapCode(err error) string {
+	for _, c := range []struct {
+		sentinel error
+		code     string
+	}{
+		{ErrLensMapForbidden, "forbidden"},
+		{ErrLensMapUnavailable, "unavailable"},
+		{ErrLensMapLensRequired, "invalid_request"},
+		{ErrLensUnavailable, "lens_unavailable"},
+	} {
+		if errors.Is(err, c.sentinel) {
+			return c.code
+		}
+	}
+	return ""
+}
+
 // A rollback that did not complete (Connector.ApplyOntologyRollback,
 // OntologyRollbackRefusal.Code). The plan's own refusals — a release that does
 // not exist, a caller that may not plan, no SQL Memory — are the ErrOntologyPlan*

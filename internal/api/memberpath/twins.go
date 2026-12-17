@@ -103,6 +103,7 @@ var twins = map[string][]Twin{
 	"DiffOntologyReleases": {{Method: http.MethodGet, Path: "/v1/_ontology/releases/diff"}},
 	"GetOntologyJob":       {{Method: http.MethodGet, Path: "/v1/_ontology/job"}},
 	"ResumeOntologyJob":    {{Method: http.MethodPost, Path: "/v1/_ontology/job/resume"}},
+	"RefitLensMap":         {{Method: http.MethodPost, Path: "/v1/_ontology/lenses/refit"}},
 	// Statement review: the queue, bulk rulings and their undo.
 	"ListReviewQueue": {{Method: http.MethodGet, Path: "/v1/_statements/review"}},
 	"RuleStatements":  {{Method: http.MethodPost, Path: "/v1/_statements/rule"}},

@@ -103,6 +103,10 @@ func CarvedOut(method, path string) bool {
 	// GQ P5.6): reading where it is and giving it a slice are the operator's.
 	case path == "/v1/_ontology/job" || strings.HasPrefix(path, "/v1/_ontology/job/"):
 		return true
+	// Refitting a lens's map of the documents rewrites the tenant's map (RFC HU P6):
+	// the operator's to ask for, as the projection pass is.
+	case path == "/v1/_ontology/lenses/refit":
+		return true
 	case path == "/v1/_limits" && (method == http.MethodPut || method == http.MethodDelete):
 		return true
 	// RFC EY: who may do what is the operator's to write and to read; a

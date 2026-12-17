@@ -329,6 +329,7 @@ export type {
   OntologyTagMove,
   OntologyJobStatus,
   OntologyJobResult,
+  RefitLensMapResult,
   OntologyRollbackStep,
   OntologyRollbackReport,
   ApplyOntologyRollbackResult,

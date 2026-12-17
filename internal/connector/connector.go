@@ -272,6 +272,13 @@ type Connector interface {
 	GetOntologyJob(ctx context.Context, req GetOntologyJobRequest) (OntologyJobResult, error)
 	ResumeOntologyJob(ctx context.Context, req ResumeOntologyJobRequest) (OntologyJobResult, error)
 
+	// RefitLensMap refits one lens's map of the tenant's documents now and
+	// places the documents on it (RFC HU P6): the projection sweeper's pass for
+	// that lens, with the fit forced. Operator-only on every transport. Errors
+	// wrap the ErrLensMap* sentinels and ErrLensUnavailable; LensMapCode names
+	// them. Reachable via POST /v1/_ontology/lenses/refit.
+	RefitLensMap(ctx context.Context, req RefitLensMapRequest) (RefitLensMapResult, error)
+
 	// ApplyOntologyRollback applies the plan of rolling the tenant ontology
 	// back to a release (RFC GQ P5.7): it plans {op: release, seq} again,
 	// refuses unless the request carries that plan's fingerprint, and makes

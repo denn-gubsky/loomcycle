@@ -530,6 +530,7 @@ var mcpToolTwins = map[string]mcpToolTwin{
 		"release_diff":   {Method: "GET", Path: "/v1/_ontology/releases/diff"},
 		"job":            {Method: "GET", Path: "/v1/_ontology/job"},
 		"resume_job":     {Method: "POST", Path: "/v1/_ontology/job/resume"},
+		"refit_lens_map": {Method: "POST", Path: "/v1/_ontology/lenses/refit"},
 	}},
 	"review": {Ops: map[string]mcpOpTwin{
 		"queue":        {Method: "GET", Path: "/v1/_statements/review"},

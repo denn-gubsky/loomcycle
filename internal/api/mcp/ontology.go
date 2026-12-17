@@ -65,6 +65,8 @@ const ontologyToolDescription = "Operator actions on the tenant ontology. " +
 	"Returns {tenant, scheme, dry_run, results: [{index, document_id, add, remove, outcome, reason?, detail?, add_outcome?, remove_outcome?, statement_id?}], counts: {outcome: n}}: outcome added, accepted, proposed, moved, removed, rejected, exists, absent, or refused with reason invalid, not_found, forbidden, not_projected (the document's class is not one the scheme arranges), retired, run_plane, statement_rejected or write_refused (with detail). Never a title. " +
 	"An operator's write, for an admin or a tenant operator; the document must be readable to you and in the tenant scope. " +
 	"op=resume_job gives the unfinished job one slice of work (about 20 seconds) under the ontology rename lease, from the scope and step it is at, as the next class rename or concept move would; a job whose change never reached the ontology is marked abandoned. It needs id (from op=job): the resume is refused unless that job is still the unfinished one. Returns the same shape, as the slice left the job; call again while it is unfinished. " +
+	"op=refit_lens_map refits one lens's 3D map of the tenant's documents now (RFC HU), rather than waiting for the projection sweeper, and places the documents on it: pass lens, a lens of the Lenses section in force or the built-in raw. " +
+	"Returns {tenant, lens, status, note?, model, version, lens_version, documents, placed, removed, more?}: status fitted (a new map version), raced (another pass saved that version first; nothing placed) or skipped (nothing fitted: note says why, e.g. the 3D map is off). graph_snapshot include=projection lens=<name> serves the map. No model call. " +
 	"For an admin or a tenant operator only, holding write on the subject's document for merge_subjects (both documents) and bind_principal; plan reads the whole tenant. The tenant is your own unless you are an admin and pass another. " +
 	"A refusal is {code, error}. merge_subjects: same_subject, not_a_subject, subject_not_in_scope, already_merged, principal_conflict, forbidden, merge_conflict. " +
 	"bind_principal: subject_not_found, not_a_subject, binding_conflict (names the subject that holds the binding), principal_not_found, forbidden, invalid_request, unavailable. " +
@@ -75,6 +77,7 @@ const ontologyToolDescription = "Operator actions on the tenant ontology. " +
 	"move_scheme: plan_required and plan_stale (each with fingerprint and plan; nothing was written), scheme_move_refused (a retired scheme, a direction the scheme is already in, a target document that is not empty or may not hold a scheme, an open change proposal of the scheme, chunks under the entry the read skips, or a move inline past the SQL row cap), invalid_request, entry_not_found (no scheme in force by that id or name), forbidden, unavailable, ontology_write_failed. " +
 	"tree: invalid_limit, invalid_request (no scheme), scheme_not_found (no scheme of that name in a confirmed ontology), node_not_found, forbidden (the ontology document is not readable to you, or you hold no tenant scope), ontology_unavailable. " +
 	"placements: invalid_request (no scheme, or not 1 to 500 placements), scheme_not_found, forbidden (not an operator, the ontology document is not readable to you, or you hold no tenant scope), ontology_unavailable, ontology_write_failed. " +
+	"refit_lens_map: lens_unavailable (no lens of the name in force, or a subspace lens with no basis yet: a full node_stats compute fits it), invalid_request (no lens), forbidden, unavailable. " +
 	"job and resume_job: job_not_found (resume: no unfinished job, or not the one id names), job_busy (resume: a class rename or concept move is being checked or carried out right now), invalid_request (resume: no id, or an id that is not a string), forbidden, unavailable. " +
 	"Do NOT use it to rename a subject or change its type — edit the subject's document with the document tool."
 
@@ -83,7 +86,7 @@ const ontologyToolSchema = `{
 	"type": "object",
 	"required": ["op"],
 	"properties": {
-		"op":        {"type": "string", "enum": ["merge_subjects", "bind_principal", "plan", "accept", "rollback", "move_scheme", "tree", "placements", "releases", "release_diff", "job", "resume_job"], "description": "merge_subjects (needs duplicate and survivor), bind_principal (needs subject and principal), plan (needs changes, or run_questions alone), accept (needs chunk_id), rollback (needs seq and plan_fingerprint), move_scheme (needs scheme, to and plan_fingerprint), tree (needs scheme), placements (needs scheme and placements), releases, release_diff (needs from), job, or resume_job (needs id)."},
+		"op":        {"type": "string", "enum": ["merge_subjects", "bind_principal", "plan", "accept", "rollback", "move_scheme", "tree", "placements", "releases", "release_diff", "job", "resume_job", "refit_lens_map"], "description": "merge_subjects (needs duplicate and survivor), bind_principal (needs subject and principal), plan (needs changes, or run_questions alone), accept (needs chunk_id), rollback (needs seq and plan_fingerprint), move_scheme (needs scheme, to and plan_fingerprint), tree (needs scheme), placements (needs scheme and placements), releases, release_diff (needs from), job, resume_job (needs id), or refit_lens_map (needs lens)."},
 		"duplicate": {"type": "string", "description": "merge_subjects: the subject that goes: its document id or natural key."},
 		"survivor":  {"type": "string", "description": "merge_subjects: the subject that stays and receives the duplicate's facts and statements: its document id or natural key."},
 		"subject":   {"type": "string", "description": "bind_principal: the subject to bind or clear: its document id, root chunk id or natural key."},
@@ -126,6 +129,7 @@ const ontologyToolSchema = `{
 		"run_questions": {"type": "boolean", "description": "plan: run the competency questions and answer in questions. accept and rollback: run them before and after the write and answer both in questions_run."},
 		"margins":   {"type": "object", "additionalProperties": {"type": ["number", "null"]}, "description": "accept, a generated scheme drawn from a draft: the margin (nearest less second, at most 1) its placements job needs per level, keyed by the level as a string, e.g. {\"1\": 0.05}; a negative or null margin turns a level off. Default {\"1\": 0, \"2\": 0.03}: every member nearest its own concept at level 1 is proposed."},
 		"id":       {"type": "string", "description": "resume_job (required): the job's id from op=job; the resume is refused unless that job is still the unfinished one."},
+		"lens":     {"type": "string", "description": "refit_lens_map (required): the lens's name, a lens of the Lenses section in force or raw."},
 		"tenant":    {"type": "string", "description": "Admin only: whose ontology. Ignored for a tenant operator, which always acts on its own tenant."}
 	}
 }`
@@ -165,6 +169,9 @@ func handleOntology(ctx context.Context, env *handlerEnv, args json.RawMessage) 
 		ChunkID string `json:"chunk_id"`
 		// accept: the placements job's threshold per level; null turns a level off.
 		Margins map[string]*float64 `json:"margins"`
+
+		// refit_lens_map: the lens's name.
+		Lens string `json:"lens"`
 	}
 	if len(args) > 0 {
 		if err := json.Unmarshal(args, &p); err != nil {
@@ -295,6 +302,20 @@ func handleOntology(ctx context.Context, env *handlerEnv, args json.RawMessage) 
 			return ontologyJobRefusal("resume_job", err), nil
 		}
 		return toolResultJSON(res), nil
+	case "refit_lens_map":
+		if p.Lens == "" {
+			// The connector refuses it too; refused here, before the call.
+			return ontologyRefusal("refit_lens_map", "invalid_request", errors.New("lens is required: a lens of the Lenses section in force, or raw")), nil
+		}
+		res, err := env.connector.RefitLensMap(ctx, connector.RefitLensMapRequest{Tenant: p.Tenant, Lens: p.Lens})
+		if err != nil {
+			code := connector.LensMapCode(err)
+			if code == "" {
+				code, err = "refit_failed", errors.New("the lens map could not be refitted; see the server log")
+			}
+			return ontologyRefusal("refit_lens_map", code, err), nil
+		}
+		return toolResultJSON(res), nil
 	case "move_scheme":
 		return handleOntologySchemeMove(ctx, env, args), nil
 	case "tree":
@@ -302,8 +323,8 @@ func handleOntology(ctx context.Context, env *handlerEnv, args json.RawMessage) 
 	case "placements":
 		return handleOntologyPlacements(ctx, env, args), nil
 	}
-	return toolErrValidation(`ontology: unknown op "`+p.Op+`" (must be merge_subjects, bind_principal, plan, accept, rollback, move_scheme, tree, placements, releases, release_diff, job or resume_job)`,
-		"pass op merge_subjects, bind_principal, plan, accept, rollback, move_scheme, tree, placements, releases, release_diff, job or resume_job"), nil
+	return toolErrValidation(`ontology: unknown op "`+p.Op+`" (must be merge_subjects, bind_principal, plan, accept, rollback, move_scheme, tree, placements, releases, release_diff, job, resume_job or refit_lens_map)`,
+		"pass op merge_subjects, bind_principal, plan, accept, rollback, move_scheme, tree, placements, releases, release_diff, job, resume_job or refit_lens_map"), nil
 }
 
 // ontologyRollbackRefusal renders a rollback that did not complete as HTTP's 409

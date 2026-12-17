@@ -298,6 +298,11 @@ class LoomcycleStub:
                 request_serializer=loomcycle__pb2.ResumeOntologyJobRequest.SerializeToString,
                 response_deserializer=loomcycle__pb2.OntologyJobResponse.FromString,
                 _registered_method=True)
+        self.RefitLensMap = channel.unary_unary(
+                '/loomcycle.v1.Loomcycle/RefitLensMap',
+                request_serializer=loomcycle__pb2.RefitLensMapRequest.SerializeToString,
+                response_deserializer=loomcycle__pb2.RefitLensMapResponse.FromString,
+                _registered_method=True)
         self.ListReviewQueue = channel.unary_unary(
                 '/loomcycle.v1.Loomcycle/ListReviewQueue',
                 request_serializer=loomcycle__pb2.ListReviewQueueRequest.SerializeToString,
@@ -1364,6 +1369,26 @@ class LoomcycleServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def RefitLensMap(self, request, context):
+        """RefitLensMap refits one lens's map of the tenant's documents now and
+        places the documents on it (RFC HU P6): the projection sweeper's pass for
+        that lens, with the fit forced. lens is required: a lens of the
+        ontology's Lenses section in force, or the built-in raw lens "raw". With
+        the 3D map off, no embedder or no vector store, the answer is status
+        skipped with a note and nothing is written.
+
+        Operator-only, as ResumeOntologyJob. A refusal carries a
+        google.rpc.ErrorInfo whose reason is the code HTTP returns:
+        lens_unavailable (FAILED_PRECONDITION: no lens of the name in force, or a
+        subspace lens with no fitted basis yet), invalid_request
+        (INVALID_ARGUMENT: no lens), forbidden, unavailable.
+
+        Mirrors POST /v1/_ontology/lenses/refit.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
     def ListReviewQueue(self, request, context):
         """ListReviewQueue lists a document scope's statements awaiting review
         (proposed unless the filter names another status), narrowed by the queue
@@ -2393,6 +2418,11 @@ def add_LoomcycleServicer_to_server(servicer, server):
                     servicer.ResumeOntologyJob,
                     request_deserializer=loomcycle__pb2.ResumeOntologyJobRequest.FromString,
                     response_serializer=loomcycle__pb2.OntologyJobResponse.SerializeToString,
+            ),
+            'RefitLensMap': grpc.unary_unary_rpc_method_handler(
+                    servicer.RefitLensMap,
+                    request_deserializer=loomcycle__pb2.RefitLensMapRequest.FromString,
+                    response_serializer=loomcycle__pb2.RefitLensMapResponse.SerializeToString,
             ),
             'ListReviewQueue': grpc.unary_unary_rpc_method_handler(
                     servicer.ListReviewQueue,
@@ -4103,6 +4133,33 @@ class Loomcycle:
             '/loomcycle.v1.Loomcycle/ResumeOntologyJob',
             loomcycle__pb2.ResumeOntologyJobRequest.SerializeToString,
             loomcycle__pb2.OntologyJobResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def RefitLensMap(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/loomcycle.v1.Loomcycle/RefitLensMap',
+            loomcycle__pb2.RefitLensMapRequest.SerializeToString,
+            loomcycle__pb2.RefitLensMapResponse.FromString,
             options,
             channel_credentials,
             insecure,
