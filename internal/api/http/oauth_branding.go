@@ -113,6 +113,10 @@ func (s *Server) oauthPublicRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /.well-known/openid-configuration", recoveryMiddleware(http.HandlerFunc(s.handleOIDCDiscovery)))
 	mux.Handle("GET /v1/_oauth/jwks", recoveryMiddleware(http.HandlerFunc(s.handleOIDCJWKS)))
 	mux.Handle("GET /v1/_oauth/userinfo", recoveryMiddleware(http.HandlerFunc(s.handleOIDCUserinfo)))
+	// RFC IM: an OAuth credential's code flow returns here from the
+	// authorization server. No bearer (a browser redirect carries none):
+	// the one-time state binds it to the credential that started it.
+	mux.Handle("GET /v1/_oauth/credential/callback", recoveryMiddleware(http.HandlerFunc(s.handleOAuthCredentialCallback)))
 }
 
 // handleOAuthClientLogo serves GET /v1/_oauth/clients/{id}/logo: a config

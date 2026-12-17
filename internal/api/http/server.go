@@ -430,6 +430,9 @@ type Server struct {
 	// oauthCredState: the state of the OAuth credential an $oauth: reference
 	// resolves to (snapshot restore scan). nil: not checked.
 	oauthCredState func(ctx context.Context, tenantID, agentName, userID, name string) (string, bool)
+	// oauthCredCallback completes an OAuth credential's code flow (RFC IM);
+	// nil: the callback route refuses.
+	oauthCredCallback oauthCredentialCallbacker
 
 	// searchRegistry / searchResolver / searchHostKeys back the RFC BB search
 	// routing view (GET /v1/_routing → "search" block). searchHostKeys maps a
@@ -6661,12 +6664,51 @@ func maskCredentialCreateValue(toolName string, input json.RawMessage) json.RawM
 			masked = true
 		}
 	}
+	// RFC IM: a static OAuth client's secret rides inside the oauth
+	// object (oauth.client.client_secret).
+	if raw, ok := m["oauth"]; ok && (toolName == "CredentialDef" || toolName == "credentialdef") {
+		if mo := maskOAuthClientSecret(raw); string(mo) != string(raw) {
+			m["oauth"], masked = mo, true
+		}
+	}
 	if !masked {
 		return input
 	}
 	out, err := json.Marshal(m)
 	if err != nil {
 		return json.RawMessage(`{"_redacted":"credential input"}`)
+	}
+	return out
+}
+
+// maskOAuthClientSecret blanks oauth.client.client_secret in a CredentialDef
+// input's oauth object. An object that does not parse is replaced whole.
+func maskOAuthClientSecret(raw json.RawMessage) json.RawMessage {
+	redacted := json.RawMessage(`{"_redacted":"oauth input"}`)
+	var o map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &o); err != nil {
+		return redacted
+	}
+	c, ok := o["client"]
+	if !ok {
+		return raw
+	}
+	var cm map[string]json.RawMessage
+	if err := json.Unmarshal(c, &cm); err != nil {
+		return redacted
+	}
+	if _, ok := cm["client_secret"]; !ok {
+		return raw
+	}
+	cm["client_secret"] = json.RawMessage(`"[redacted]"`)
+	nc, err := json.Marshal(cm)
+	if err != nil {
+		return redacted
+	}
+	o["client"] = nc
+	out, err := json.Marshal(o)
+	if err != nil {
+		return redacted
 	}
 	return out
 }

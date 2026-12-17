@@ -174,6 +174,9 @@ func (b *boot) wireCredentials() {
 	// for the host), and follow no redirect at all.
 	b.oauthMgr = credential.NewOAuthManager(credEngine,
 		credential.NewOAuthHTTPClient(cfg.Env.HTTPPrivateHostAllowlist), oauthHolder(cfg.Env.ReplicaID), nil)
+	// RFC IM: the code flow's redirect URI is built from the public URL;
+	// without one, a code-flow connect is refused.
+	b.oauthMgr.SetPublicURL(cfg.Env.PublicURL)
 	credentialDefTool.OAuth = b.oauthMgr
 	cryptoTool.KMS = kmsAccess
 	// A team's own webhook may name a stored secret of the author's tenant.

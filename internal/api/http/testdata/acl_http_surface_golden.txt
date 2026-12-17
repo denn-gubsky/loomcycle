@@ -137,6 +137,7 @@ GET /v1/_metrics/summary	substrate:admin	false	read runtime:metrics
 GET /v1/_models	substrate:tenant	false	read runtime:routing
 GET /v1/_oauth/authorize	substrate:admin	false	-
 GET /v1/_oauth/clients/x/logo	substrate:admin	false	-
+GET /v1/_oauth/credential/callback	substrate:admin	false	-
 GET /v1/_oauth/jwks	substrate:admin	false	-
 GET /v1/_oauth/userinfo	substrate:admin	false	-
 GET /v1/_ontology	substrate:tenant	false	read document:*
@@ -327,6 +328,7 @@ HEAD /v1/_metrics/summary	substrate:admin	false	read runtime:metrics
 HEAD /v1/_models	substrate:tenant	false	read runtime:routing
 HEAD /v1/_oauth/authorize	substrate:admin	false	-
 HEAD /v1/_oauth/clients/x/logo	substrate:admin	false	-
+HEAD /v1/_oauth/credential/callback	substrate:admin	false	-
 HEAD /v1/_oauth/jwks	substrate:admin	false	-
 HEAD /v1/_oauth/userinfo	substrate:admin	false	-
 HEAD /v1/_ontology	substrate:tenant	false	read document:*

@@ -24,6 +24,14 @@ var messages = map[Lang]map[string]string{
 		"oauth.tenant.title":      "This app is not for your organisation",
 		"oauth.tenant.body":       "The app {label} signs in only people of the organisation that registered it.",
 		"oauth.failed.title":      "Sign-in failed",
+		// The OAuth credential callback page (RFC IM;
+		// internal/api/http/oauth_credential_callback.go).
+		"oauthcred.failed.title":  "The account was not connected",
+		"oauthcred.unknown.body":  "This link is unknown or was already used. Start connecting the account again in loomcycle.",
+		"oauthcred.expired.body":  "This link has expired. Start connecting the account again in loomcycle.",
+		"oauthcred.refused.body":  "The connection was not approved. Start connecting the account again in loomcycle.",
+		"oauthcred.exchange.body": "The account's server did not complete the connection. Start connecting the account again in loomcycle.",
+		"oauthcred.off.body":      "This server does not connect accounts this way.",
 	},
 	Uk: {
 		"oauth.home":              "Перейти до loomcycle",
@@ -44,6 +52,12 @@ var messages = map[Lang]map[string]string{
 		"oauth.tenant.title":      "Цей застосунок не для вашої організації",
 		"oauth.tenant.body":       "Застосунок {label} виконує вхід лише для людей організації, яка його зареєструвала.",
 		"oauth.failed.title":      "Не вдалося увійти",
+		"oauthcred.failed.title":  "Обліковий запис не підключено",
+		"oauthcred.unknown.body":  "Це посилання невідоме або вже використане. Почніть підключення облікового запису в loomcycle знову.",
+		"oauthcred.expired.body":  "Термін дії цього посилання минув. Почніть підключення облікового запису в loomcycle знову.",
+		"oauthcred.refused.body":  "Підключення не схвалено. Почніть підключення облікового запису в loomcycle знову.",
+		"oauthcred.exchange.body": "Сервер облікового запису не завершив підключення. Почніть підключення облікового запису в loomcycle знову.",
+		"oauthcred.off.body":      "Цей сервер не підключає облікові записи таким способом.",
 	},
 	Ru: {
 		"oauth.home":              "Перейти в loomcycle",
@@ -64,5 +78,11 @@ var messages = map[Lang]map[string]string{
 		"oauth.tenant.title":      "Это приложение не для вашей организации",
 		"oauth.tenant.body":       "Приложение {label} выполняет вход только для людей организации, которая его зарегистрировала.",
 		"oauth.failed.title":      "Не удалось войти",
+		"oauthcred.failed.title":  "Учетная запись не подключена",
+		"oauthcred.unknown.body":  "Эта ссылка неизвестна или уже использована. Начните подключение учетной записи в loomcycle заново.",
+		"oauthcred.expired.body":  "Срок действия этой ссылки истек. Начните подключение учетной записи в loomcycle заново.",
+		"oauthcred.refused.body":  "Подключение не одобрено. Начните подключение учетной записи в loomcycle заново.",
+		"oauthcred.exchange.body": "Сервер учетной записи не завершил подключение. Начните подключение учетной записи в loomcycle заново.",
+		"oauthcred.off.body":      "Этот сервер не подключает учетные записи таким способом.",
 	},
 }
