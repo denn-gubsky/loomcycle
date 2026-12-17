@@ -1559,6 +1559,9 @@ func decodeAgentOverlay(overlay json.RawMessage) (mergedDef, error) {
 	if err := ov.Telemetry.Validate(); err != nil {
 		return mergedDef{}, fmt.Errorf("AgentDef tool: %w", err)
 	}
+	if err := ov.PromptCache.Validate(); err != nil {
+		return mergedDef{}, fmt.Errorf("AgentDef tool: %w", err)
+	}
 	if err := ov.HistoryPreload.Validate(); err != nil {
 		return mergedDef{}, fmt.Errorf("AgentDef tool: %w", err)
 	}
@@ -1811,6 +1814,11 @@ type mergedDef struct {
 	// PER-FIELD overlay + content-identifying, like Telemetry — except that an
 	// empty block is set, not absent: `{}` turns the preload on.
 	HistoryPreload *config.HistoryPreload `json:"history_preload,omitempty"`
+	// PromptCache: the per-agent `prompt_cache:` block (RFC IL §3.5). PER-FIELD
+	// overlay like Sampling, but NOT content-identifying (RFC IL Q7: it changes
+	// cost, not output), so it is in unhashedCapabilityTags. Kept in sync with
+	// lookup.SubstrateAgentDef.
+	PromptCache *config.PromptCache `json:"prompt_cache,omitempty"`
 	// Context: per-agent layered-context / retention block (RFC CR). Same
 	// PER-FIELD overlay + content-identifying treatment as Compaction; also
 	// inherited down the spawn tree.
@@ -2076,6 +2084,10 @@ func (d *mergedDef) applyOverlay(ov mergedDef) {
 	if ov.HistoryPreload != nil {
 		d.HistoryPreload = config.MergeHistoryPreload(d.HistoryPreload, ov.HistoryPreload)
 	}
+	// PromptCache merges PER FIELD, same as Sampling.
+	if !ov.PromptCache.IsZero() {
+		d.PromptCache = config.MergePromptCache(d.PromptCache, ov.PromptCache)
+	}
 	// Context merges PER FIELD, same as Compaction.
 	if !ov.Context.IsZero() {
 		d.Context = config.MergeContext(d.Context, ov.Context)
@@ -2317,6 +2329,7 @@ var unhashedCapabilityTags = []string{
 	"crypto_scopes",
 	"ephemeral_volumes",
 	"git_remote",    // RFC FB: the Git tool's network grant is authority, not content
+	"prompt_cache",  // RFC IL Q7: what the provider caches changes cost, not output
 	"document_sync", // RFC IC: the Document sync grant is authority, not content
 	"restore_scopes",
 	"release_scopes", // RFC IB: the document release grant is authority, not content
@@ -2437,6 +2450,7 @@ func staticToMergedDef(s config.AgentDef) mergedDef {
 		Speech:                s.Speech.Clone(),
 		Telemetry:             s.Telemetry.Clone(),
 		HistoryPreload:        s.HistoryPreload.Clone(),
+		PromptCache:           s.PromptCache.Clone(),
 		Context:               s.Context.Clone(),
 		MaxTokens:             s.MaxTokens,
 		MaxContextTokens:      s.MaxContextTokens,

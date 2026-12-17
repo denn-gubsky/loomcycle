@@ -349,6 +349,14 @@ type Request struct {
 	// text. A driver that cannot apply it sends nothing for it.
 	OutputFormat *OutputFormat `json:"-"`
 
+	// PromptCache asks for the conversation to be cached as well as the
+	// system prompt (RFC IL §3.2). The zero value asks for the system prompt
+	// alone, the request every caller outside the agent loop (the LLM gateway,
+	// a decision or summary call) sent before RFC IL, so those stay unchanged;
+	// the loop sets it from the agent's `prompt_cache:` block. A driver with no
+	// such control ignores it.
+	PromptCache PromptCacheOptions `json:"-"`
+
 	// Documents are PDFs the model reads whole, placed before the content of
 	// the request's first user message (Anthropic `document` blocks). They are
 	// OUT-OF-BAND ONLY: the transcription path's OCR call sets them from bytes
@@ -383,6 +391,16 @@ type Request struct {
 	// nothing until the end (OpenAI, Ollama) never calls it. Called from the
 	// driver's stream goroutine; it must not block. Never on the wire.
 	OnPartialUsage func(Usage) `json:"-"`
+}
+
+// PromptCacheOptions is Request.PromptCache.
+type PromptCacheOptions struct {
+	// Conversation places breakpoints at the end of the conversation, and a
+	// lookback one inside a wide turn, besides the system prompt's.
+	Conversation bool
+	// TTL is the lifetime every breakpoint asks for: "" (the provider's
+	// default, 5m on Anthropic) or "1h".
+	TTL string
 }
 
 // DocumentInput is one PDF of Request.Documents. Data is the raw base64 of the
@@ -429,9 +447,12 @@ type Message struct {
 //   - "tool_use"    : assistant requests a tool call. ToolUseID, ToolName, ToolInput set.
 //   - "tool_result" : user-side result of a previous tool_use. ToolUseID, Text or ToolResult set.
 //
-// Cacheable is an Anthropic-specific hint: when true and the provider's
-// Capabilities().NativePromptCache is true, the driver places a cache_control
-// breakpoint at the end of this block.
+// Cacheable is an Anthropic-specific hint: the driver places a cache_control
+// breakpoint at the end of this block when one of its four slots is free (a
+// message block only while Request.PromptCache.Conversation is set; see
+// anthropic/cache.go). The driver does not consult its own
+// Capabilities().NativePromptCache, which a provider config may switch off,
+// before honouring the hint: a known gap, not a guarantee.
 type ContentBlock struct {
 	Type      string          `json:"type"`
 	Text      string          `json:"text,omitempty"`

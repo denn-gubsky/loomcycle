@@ -832,6 +832,33 @@ This is the load-bearing security property: the resolver enforces "the agent can
 
 It's what real production deployments look like. The library is the backstop; user_tiers carve out specific cost/privacy/capability boundaries; per-agent overrides handle the exceptions. Most agents stay tier-driven and inherit from this matrix.
 
+### Prompt caching: the conversation
+
+On Anthropic, every request of an agent's run asks the provider to cache the conversation as well as the system prompt (RFC IL). Each turn then reads the earlier turns from cache and writes only what it added, instead of paying full input price for the whole history again. On a 12-turn tool loop on Claude Sonnet 5.5 this cut the input cost by 71% (from $0.287 to $0.084).
+
+The driver places up to four `cache_control` breakpoints per request, in this order:
+
+1. The last cacheable system block. Tools come before the system prompt, so this caches the tool list too.
+2. The last block of the last message.
+3. A lookback breakpoint, when the messages added since the previous call's breakpoint span more than 15 positions. Without it, a wide turn (say 25 tool results and notes at once) falls outside the provider's 20-position lookback, and the call reads only the system prompt back. A run of `tool_use` blocks, or of `tool_result` blocks, counts as one position.
+4. A `cacheable: true` flag the caller put on a prompt segment, latest first, while a slot is free. Flags beyond the four slots are dropped (logged at Debug).
+
+The breakpoints are placed afresh on every request, so a compaction or a switch to another model simply starts a new cached prefix. A prefix below the model's minimum cacheable size (512 tokens on current models) writes nothing and costs nothing.
+
+```yaml
+agents:
+  reviewer:
+    prompt_cache:
+      conversation: auto   # auto (default) | off
+      ttl: 1h              # 5m (default) | 1h
+```
+
+- **`conversation: off`** asks for the system prompt alone, as before RFC IL, and drops caller flags on message blocks.
+- **`ttl: 1h`** makes every breakpoint 1h. It suits an interactive agent people answer slowly: a run parked longer than the TTL starts its next turn cold. A 1h write costs 2× input instead of 1.25×; price it with `cache_write_long`.
+- **What it costs.** Each call writes only the last turn, at 1.25× input, and reads the rest at the model's cache-read price. A run of a single call pays the write premium on its user message and reads nothing back.
+- The block is not part of the definition's `content_sha256`: two agents that differ only here hash alike. It is set in yaml or through AgentDef create/fork; no run request sets it yet.
+- Not yet applied: OpenAI's `prompt_cache_key` and explicit breakpoints, Ollama's `keep_alive` (later phases of RFC IL). The stateful loop (`context.mode: stateful`) rebuilds its conversation on every call, so it caches the system prompt alone.
+
 ### Prompt caching usage and `pricing:`
 
 Every call's usage splits the prompt into disjoint buckets, the same way for every provider (RFC IL):
@@ -1334,9 +1361,10 @@ document_sources:
 
 To grant none, set the gate to `["-*"]` in a definition overlay (AgentDef create / fork). The config loader does not accept that value: in a `.md` file or the operator yaml it fails config-load as an unknown scope. For a static agent, leave the tool itself (`Memory`, `Evaluation`, `History`) out of `tools:`.
 
-**Not frontmatter keys.** The loader reads only the fields of the `frontmatter` struct and silently ignores any other key. `sampling`, `compaction`, `context`, `tool_choice`, `output_format`, `volumes`, `sql_scopes` and `history_scope` are not in that struct, so in a `.md` file they do nothing. Set them on the agent's entry in the operator yaml `agents:` map (below) or in a definition overlay.
+**Not frontmatter keys.** The loader reads only the fields of the `frontmatter` struct and silently ignores any other key. `sampling`, `compaction`, `context`, `tool_choice`, `output_format`, `prompt_cache`, `volumes`, `sql_scopes` and `history_scope` are not in that struct, so in a `.md` file they do nothing. Set them on the agent's entry in the operator yaml `agents:` map (below) or in a definition overlay.
 
 - `sampling` — `temperature` / `top_p` / `top_k` / `frequency_penalty` / `presence_penalty` / `seed` / `stop`. Each driver applies what its provider supports, drops the rest. `temperature: 0.0` is deterministic (≠ unset). Overridable per-run on `/v1/runs` (`sampling`), merged per field (per-run wins). See `Context op=help topic=sampling`. Anthropic drops temperature/top_p when `effort` engages thinking, and drops temperature/top_p/top_k outright on the models that reject non-default sampling (Opus 4.7 and later, Sonnet 5.x, Haiku 5.x, Fable, Mythos — direct or on Bedrock).
+- `prompt_cache` — `conversation` (`auto` / `off`) and `ttl` (`5m` / `1h`): what the provider is asked to cache. Unset = the conversation is cached, for 5 minutes. Merged per field. Not part of `content_sha256` (it changes cost, not output) and not per-run overridable yet. See [Prompt caching](#prompt-caching-the-conversation).
 - `volumes` — names of top-level `volumes:` entries the agent's file/exec tools may use. Empty = implicitly bound to `[default]`. Confines the agent to exactly the named volumes (does NOT also grant `default`). See §9d.
 
 ### Worked examples (real agents from jobs-search-agent)

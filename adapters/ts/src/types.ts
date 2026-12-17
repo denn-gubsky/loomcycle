@@ -8195,6 +8195,16 @@ export interface AgentTelemetry {
   content_capture?: "never";
 }
 
+/** An agent's `prompt_cache` block (RFC IL). It changes what a run costs, not
+ *  what it answers, so it is not part of the definition's content hash. */
+export interface AgentPromptCache {
+  /** `auto` (unset) caches the conversation as well as the system prompt;
+   *  `off` caches the system prompt alone. */
+  conversation?: "auto" | "off";
+  /** How long a cached prefix lives: `5m` (unset) or `1h`. Anthropic. */
+  ttl?: "5m" | "1h";
+}
+
 /** An agent's `history_preload` block (RFC HE F3). Present — even `{}` —
  *  means the first run of a NEW session starts with the same user's latest
  *  chats with this agent, as one fenced `recent_history` block, and each chat
@@ -8500,6 +8510,8 @@ export interface AgentDefOverlay {
   telemetry?: AgentTelemetry;
   /** Start each new chat with the user's recent chats, merged per field. */
   history_preload?: AgentHistoryPreload;
+  /** What the provider is asked to cache, merged per field (RFC IL). */
+  prompt_cache?: AgentPromptCache;
   /** How history is distilled, merged per field. */
   context?: AgentContext;
   /** Volumes the file and exec tools may resolve paths against. None declared

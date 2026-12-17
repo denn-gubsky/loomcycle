@@ -657,8 +657,9 @@ func (a *runAdmission) buildOptions() {
 		Sampling:            a.runCfg.Sampling,   // merged once, above
 		ToolChoice:          a.runCfg.ToolChoice, // merged once, above
 		OutputFormat:        a.runCfg.OutputFormat,
-		Compaction:          a.runCfg.Compaction, // merged once, above
-		Context:             a.mergedContext,     // merged once, above (RFC CR)
+		Compaction:          a.runCfg.Compaction,    // merged once, above
+		PromptCache:         a.agentDef.PromptCache, // RFC IL: per agent; no run sets it yet
+		Context:             a.mergedContext,        // merged once, above (RFC CR)
 		// Recall-augmented distillation: nil unless the agent set context.recall AND
 		// an embedder is configured, so an unopted run is byte-identical (RFC CT).
 		RecallIndex: s.recallIndexForRun(a.mergedContext),

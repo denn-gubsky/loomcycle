@@ -2022,6 +2022,12 @@ type AgentDef struct {
 	// Content-identifying. A run may only switch it off.
 	HistoryPreload *HistoryPreload `yaml:"history_preload,omitempty"`
 
+	// PromptCache is the per-agent `prompt_cache:` block (RFC IL §3.5): whether
+	// the provider is asked to cache the conversation as well as the system
+	// prompt, and for how long. nil = conversation auto, ttl 5m. Merged per
+	// field. Not content-identifying: it changes cost, not output (RFC IL Q7).
+	PromptCache *PromptCache `yaml:"prompt_cache,omitempty"`
+
 	// Volumes is the RFC AH Phase 1 filesystem-volume binding list — the
 	// names of top-level `volumes:` entries the agent's file/exec tools
 	// (Read/Write/Edit/Glob/Grep/NotebookEdit) may resolve paths
@@ -7065,6 +7071,9 @@ func mergeAgentDef(base, override AgentDef) AgentDef {
 	}
 	if override.HistoryPreload != nil {
 		out.HistoryPreload = MergeHistoryPreload(out.HistoryPreload, override.HistoryPreload)
+	}
+	if !override.PromptCache.IsZero() {
+		out.PromptCache = MergePromptCache(out.PromptCache, override.PromptCache)
 	}
 	if override.Providers != nil {
 		out.Providers = override.Providers

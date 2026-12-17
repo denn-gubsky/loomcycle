@@ -310,6 +310,9 @@ type wireSystemBlock struct {
 
 type wireCacheControl struct {
 	Type string `json:"type"` // "ephemeral"
+	// TTL is "1h" or omitted (the API's 5m default), so a 5m breakpoint is
+	// the bytes it was before RFC IL.
+	TTL string `json:"ttl,omitempty"`
 }
 
 type wireMessage struct {
@@ -336,6 +339,13 @@ type wireContentBlock struct {
 	// sent together and only when both are present.
 	Thinking  string `json:"thinking,omitempty"`
 	Signature string `json:"signature,omitempty"`
+	// CacheControl is a prompt-cache breakpoint at the end of this block
+	// (RFC IL §3.2); placeBreakpoints sets it, nothing else does.
+	CacheControl *wireCacheControl `json:"cache_control,omitempty"`
+
+	// callerCacheable is the caller's own Cacheable flag on the block it came
+	// from, which placeBreakpoints honours when a slot is free. Never sent.
+	callerCacheable bool
 }
 
 // wireImageSource is Anthropic's inline base64 image source block:
@@ -481,15 +491,15 @@ func buildRequestBody(req providers.Request) ([]byte, error) {
 		w.Thinking = &wireThinking{Type: "disabled"}
 	}
 
+	// Which system blocks are cacheable is recorded here; placeBreakpoints
+	// marks the last of them once the messages are built.
+	var cacheableSystem []bool
 	for _, sb := range req.System {
 		if sb.Type != "text" && sb.Type != "" {
 			continue // unsupported system block type
 		}
-		out := wireSystemBlock{Type: "text", Text: sb.Text}
-		if sb.Cacheable {
-			out.CacheControl = &wireCacheControl{Type: "ephemeral"}
-		}
-		w.System = append(w.System, out)
+		w.System = append(w.System, wireSystemBlock{Type: "text", Text: sb.Text})
+		cacheableSystem = append(cacheableSystem, sb.Cacheable)
 	}
 
 	// Refuse an image to a text-only Claude model before the call — a clear
@@ -540,7 +550,9 @@ func buildRequestBody(req providers.Request) ([]byte, error) {
 			})
 		}
 		for _, c := range m.Content {
-			wm.Content = append(wm.Content, toWireBlock(c))
+			wb := toWireBlock(c)
+			wb.callerCacheable = c.Cacheable
+			wm.Content = append(wm.Content, wb)
 		}
 		w.Messages = append(w.Messages, wm)
 	}
@@ -549,6 +561,7 @@ func buildRequestBody(req providers.Request) ([]byte, error) {
 		return nil, errors.New("anthropic: request documents need a user message to carry them")
 	}
 
+	placeBreakpoints(&w, cacheableSystem, req.PromptCache)
 	return json.Marshal(w)
 }
 
