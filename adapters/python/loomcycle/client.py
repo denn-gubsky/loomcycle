@@ -434,6 +434,7 @@ class LoomcycleClient:
                     "output_tokens": r.output_tokens,
                     "cache_creation_tokens": r.cache_creation_tokens,
                     "cache_read_tokens": r.cache_read_tokens,
+                    "cache_write_long_tokens": r.cache_write_long_tokens,
                     "cost": r.cost,
                     "currency": r.currency,
                     "call_count": r.call_count,
@@ -5146,6 +5147,7 @@ def _agent_to_dict(a: pb.Agent) -> Mapping[str, Any]:
             "output_tokens": a.usage.output_tokens,
             "cache_creation_tokens": a.usage.cache_creation_tokens,
             "cache_read_tokens": a.usage.cache_read_tokens,
+            "cache_write_long_tokens": a.usage.cache_write_long_tokens,
             "model": a.usage.model,
             "provider": a.usage.provider,
         } if a.HasField("usage") else None,
@@ -5517,6 +5519,8 @@ def _usage_to_dict(u: "pb.Usage") -> Mapping[str, Any]:
         "output_tokens": u.output_tokens,
         "cache_creation_tokens": u.cache_creation_tokens,
         "cache_read_tokens": u.cache_read_tokens,
+        "cache_write_long_tokens": u.cache_write_long_tokens,
+        "cache_unknown": u.cache_unknown,
         "model": u.model,
     }
 

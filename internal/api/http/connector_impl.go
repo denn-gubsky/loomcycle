@@ -793,6 +793,7 @@ func storeRunToConnector(r store.Run) connector.Run {
 		OutputTokens:        r.OutputTokens,
 		CacheCreationTokens: r.CacheCreationTokens,
 		CacheReadTokens:     r.CacheReadTokens,
+		CacheCreationLong:   r.CacheWriteLongTokens,
 		Model:               r.Model,
 	}
 	if usage.InputTokens == 0 && usage.OutputTokens == 0 && usage.Model == "" {

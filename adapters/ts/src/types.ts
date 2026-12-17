@@ -167,10 +167,21 @@ export interface ToolUse {
 }
 
 export interface Usage {
+  /** The uncached remainder of the prompt (RFC IL): the prompt is
+   *  input_tokens + cache_creation_input_tokens + cache_read_input_tokens
+   *  for every provider. */
   input_tokens: number;
   output_tokens: number;
   cache_creation_input_tokens?: number;
   cache_read_input_tokens?: number;
+  /** cache_creation_input_tokens split by TTL: the 5-minute writes and the
+   *  long-TTL writes (Anthropic's 1h), which are priced higher. */
+  cache_write_5m_tokens?: number;
+  cache_write_long_tokens?: number;
+  /** The provider did not say how much of the prompt came from cache (an
+   *  Ollama without prompt_eval_cached_count): the cache fields read 0 for
+   *  "not reported", and the whole prompt is in input_tokens. */
+  cache_unknown?: boolean;
   model?: string;
   /** Serving model's context-window ceiling, stamped by the loop on each
    *  per-iteration usage event from Provider.Capabilities(). 0/absent =
@@ -2076,6 +2087,8 @@ export interface AgentUsage {
   output_tokens?: number;
   cache_creation_tokens?: number;
   cache_read_tokens?: number;
+  /** The long-TTL part of cache_creation_tokens (RFC IL). */
+  cache_write_long_tokens?: number;
   model?: string;
   // provider is the provider id that actually served the final
   // successful iteration (e.g. "anthropic", "deepseek"). Distinct
@@ -9472,6 +9485,8 @@ export interface UsageAggregate {
   output_tokens: number;
   cache_creation_tokens: number;
   cache_read_tokens: number;
+  /** The long-TTL part of cache_creation_tokens (RFC IL); absent when none. */
+  cache_write_long_tokens?: number;
   cost: number;
   currency?: string;
   call_count: number;
