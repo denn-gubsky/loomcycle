@@ -68,6 +68,9 @@ func WorkspaceExposurePresenceDrop(ctx context.Context, q Querier, tenantID, exp
 func upsertPresence(ctx context.Context, q Querier, tenantID, exposureID, subject, stream, role string, at time.Time) error {
 	d := q.Dialect()
 	at = at.UTC()
+	// The status check refuses 'disabled' only, rather than requiring
+	// 'active': it matches owner_gone (D28), where a pending owner (awaiting
+	// approval) keeps their pages, so they keep their presence too.
 	_, err := q.Exec(ctx, `INSERT INTO workspace_exposure_presence (tenant_id, exposure_id, subject, stream, role, seen_at)
 		SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM workspace_exposures e WHERE e.tenant_id = ? AND e.id = ? AND `+exposureLive+`
 			AND (e.user_id = ? OR EXISTS (SELECT 1 FROM workspace_exposure_members m WHERE m.tenant_id = e.tenant_id AND m.exposure_id = e.id

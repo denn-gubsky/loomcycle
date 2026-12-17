@@ -244,6 +244,35 @@ func testWorkspaceExposurePresenceOnlyForWhoMayBeOnIt(t *testing.T, s store.Stor
 	if n := count("cara"); n != 0 {
 		t.Fatalf("an expired entry wrote %d rows; want none", n)
 	}
+	// An entry on another tenant's surface lets nothing through, neither
+	// on this tenant's surface nor on this surface named under the other.
+	createWorkspace(t, s, mkWorkspace("ws2", "other", "run2", "w", "wk2"))
+	if _, err := s.WorkspaceExposureCreate(ctx, mkExposure("ex2", "other", "ws2", 8791), 4); err != nil {
+		t.Fatal(err)
+	}
+	presenceMembers(t, s, "other", "ex2", "pia")
+	note("pia", "p7")
+	if err := s.WorkspaceExposurePresenceNote(ctx, "other", "ex1", "pia", "p8", "viewer", t0, t0.Add(-time.Minute), t0.Add(-24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if n := count("pia"); n != 0 {
+		t.Fatalf("an entry in another tenant wrote %d rows in acme; want none", n)
+	}
+	if n, err := s.WorkspaceExposurePresenceCountSubject(ctx, "other", "pia"); err != nil || n != 0 {
+		t.Fatalf("acme's surface named under another tenant took %d rows, %v; want none", n, err)
+	}
+	// The same subject erased in another tenant still writes here.
+	if err := s.UserCreate(ctx, store.UserRow{TenantID: "other", Subject: "olga", AccessMode: "tenant", Status: "active", CreatedAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UserErase(ctx, "other", "olga", time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	presenceMembers(t, s, "acme", "ex1", "olga")
+	note("olga", "p9")
+	if n := count("olga"); n != 1 {
+		t.Fatalf("olga, erased only in another tenant, wrote %d rows here; want 1", n)
+	}
 	// A group entry: the store cannot read groups, the caller's admission
 	// decided, so a subject with no user entry is recorded.
 	if err := s.WorkspaceExposureMemberPut(ctx, "acme", "ex1", []store.WorkspaceExposureMember{mkMember(store.WorkspaceMemberGroup, "proj", store.WorkspaceRoleViewer)}, false, 8, false); err != nil {
