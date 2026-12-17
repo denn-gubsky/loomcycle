@@ -7,8 +7,9 @@ import { LoomcycleI18nProvider, pseudoBundle, PSEUDO_LOCALE } from "@loomcycle/i
 import { findUntranslatedText } from "@loomcycle/i18n/testing";
 import { NAMESPACE, en } from "./en";
 import uk from "./locales/uk";
-import type { CredentialMeta, OAuthConnectStart } from "../api";
+import { OAUTH_AUTHORIZE_PARAM_KEYS, type CredentialMeta, type OAuthConnectStart } from "../api";
 import type { ConnectDeps } from "../lib/oauthConnect";
+import { OAUTH_TOKEN_AUTHS } from "../lib/oauthCreate";
 import { CRYPTO_KEY_ENCODINGS, CRYPTO_KEY_TYPES } from "../lib/cryptoKeys";
 import { CredentialsPanel } from "../components/CredentialsPanel";
 import { OAuthConnect } from "../components/OAuthConnect";
@@ -110,6 +111,12 @@ async function click(el: Element | null | undefined) {
   await settle();
 }
 
+async function choose(el: Element, value: string) {
+  (el as HTMLSelectElement).value = value;
+  await act(async () => el.dispatchEvent(new Event("change", { bubbles: true })));
+  await settle();
+}
+
 const row = (el: HTMLElement, name: string) =>
   [...el.querySelectorAll(".etree-row")].find((r) => r.querySelector(".etree-name")?.textContent === name);
 
@@ -120,6 +127,11 @@ const row = (el: HTMLElement, name: string) =>
 // the key types and encodings in the selects (wire values); and the dates, which come from useFormat (the pseudo-locale formats them as
 // English does).
 const ALLOW = [
+  ...OAUTH_AUTHORIZE_PARAM_KEYS,
+  ...OAUTH_TOKEN_AUTHS,
+  "access_type = offline, prompt = consent",
+  // The default flow named in its option, "default (code)".
+  /\((code|device)\)/,
   ...CRYPTO_KEY_TYPES,
   ...CRYPTO_KEY_ENCODINGS,
   /[A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2}\s[AP]M/,
@@ -161,13 +173,20 @@ describe("the credentials pages leave no English in the pseudo-locale", () => {
 
     // The + New menu and both forms.
     await click(el.querySelector('[aria-haspopup="menu"]'));
-    expect(el.querySelectorAll('[role="menuitem"]').length).toBe(2);
+    expect(el.querySelectorAll('[role="menuitem"]').length).toBe(3);
     expect(findUntranslatedText(el, { allow: ALLOW })).toEqual([]);
     await click(el.querySelectorAll('[role="menuitem"]')[0]);
     expect(el.querySelector(".cred-form")).not.toBeNull();
     expect(findUntranslatedText(el, { allow: ALLOW })).toEqual([]);
     await click(el.querySelector('[aria-haspopup="menu"]'));
     await click(el.querySelectorAll('[role="menuitem"]')[1]);
+    // The OAuth form, with a static client and one authorization parameter.
+    await choose(el.querySelectorAll(".cred-form select")[0], "static");
+    await click(el.querySelector(".cred-params > button"));
+    expect(el.querySelector(".cred-param-row")).not.toBeNull();
+    expect(findUntranslatedText(el, { allow: ALLOW })).toEqual([]);
+    await click(el.querySelector('[aria-haspopup="menu"]'));
+    await click(el.querySelectorAll('[role="menuitem"]')[2]);
     expect(findUntranslatedText(el, { allow: ALLOW })).toEqual([]);
     // The import half of the crypto-key form.
     const importBtn = [...el.querySelectorAll(".cred-form button")].find((b) => b.getAttribute("type") === "button");
@@ -213,6 +232,32 @@ describe("the credentials pages leave no English in the pseudo-locale", () => {
     expect(el.querySelector(".oauth-code")).not.toBeNull();
     // The code and the verification link are data.
     expect(findUntranslatedText(el, { allow: [...ALLOW, "ABCD-EFGH"] })).toEqual([]);
+  });
+
+  it("TestOAuthConnect_SignInPhasePseudoLocaleLeavesNoEnglish", async () => {
+    vi.stubGlobal("open", () => null);
+    const deps: ConnectDeps = {
+      start: async () => ({
+        name: "docs", scope: "user", status: "pending_connect", flow: "code",
+        authorization_url: "https://accounts.example.com/authorize", expires_in: 600,
+      }),
+      status: async () => ({ name: "docs", scope: "user", usage: "oauth", oauth: { resource: "", state: "pending_connect" } }),
+      sleep: () => new Promise(() => {}),
+      now: () => 0,
+    };
+    const meta: CredentialMeta = {
+      name: "docs",
+      scope: "user",
+      usage: "oauth",
+      oauth: {
+        resource: "https://docs.example.com/mcp", state: "pending_connect", registration: "static",
+        client_id: "cid-1", redirect_uri: "https://loom.example.com/v1/_oauth/credential/callback",
+      },
+    };
+    const el = await render(pseudo(<OAuthConnect meta={meta} scope="user" onChanged={() => {}} deps={deps} />));
+    await click(el.querySelector(".oauth-connect-actions button"));
+    expect(el.querySelector(".oauth-code a")).not.toBeNull();
+    expect(findUntranslatedText(el, { allow: [...ALLOW, "cid-1", meta.oauth!.redirect_uri!] })).toEqual([]);
   });
 });
 

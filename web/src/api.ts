@@ -5586,8 +5586,10 @@ export function deleteCryptoKeyVersion(input: {
   return credentialDefOp<CredentialMeta>({ op: "delete_version", ...input });
 }
 
-// --- OAuth credentials (usage "oauth"): connect by approving a device code ---
-// Same route and envelope. None of these returns a token or the device code.
+// --- OAuth credentials (usage "oauth"): connect by approving a device code,
+// or (RFC IM) by the authorization code flow in a new tab ---
+// Same route and envelope. None of these returns a token, the device code or
+// a client secret.
 
 export type OAuthState = "pending_connect" | "connected" | "needs_reauth" | "revoked";
 
@@ -5600,6 +5602,15 @@ export interface OAuthCredentialInfo {
   issuer?: string;
   scopes?: string[];
   token_endpoint_auth?: string;
+  // A static client's id (RFC IM). Its secret is never returned.
+  client_id?: string;
+  // The flow the config fixes; absent for the default (code for a static
+  // client, device for a dynamic one).
+  flow?: OAuthFlow;
+  authorize_params?: OAuthAuthorizeParams;
+  // A static client's redirect URI, for its owner to register with the
+  // authorization server; absent without LOOMCYCLE_PUBLIC_URL.
+  redirect_uri?: string;
   connected_as?: string;
   connected_at?: string;
   last_refresh_at?: string;
@@ -5608,13 +5619,24 @@ export interface OAuthCredentialInfo {
   last_error?: string;
 }
 
-// OAuthConnectStart is what the owner is shown to approve the connect: open
-// verification_uri (or the _complete form, which carries the code) and enter
-// user_code. interval is the server's poll spacing in seconds.
-export interface OAuthConnectStart {
+export type OAuthFlow = "code" | "device";
+
+// The keys an OAuth credential may add to the code flow's authorization URL.
+export const OAUTH_AUTHORIZE_PARAM_KEYS = ["access_type", "prompt", "include_granted_scopes", "login_hint", "hd"] as const;
+export type OAuthAuthorizeParamKey = (typeof OAUTH_AUTHORIZE_PARAM_KEYS)[number];
+export type OAuthAuthorizeParams = Partial<Record<OAuthAuthorizeParamKey, string>>;
+
+// OAuthConnectStart is what a connect start answers, by flow.
+export type OAuthConnectStart = OAuthDeviceConnectStart | OAuthCodeConnectStart;
+
+// OAuthDeviceConnectStart: open verification_uri (or the _complete form,
+// which carries the code) and enter user_code. interval is the server's poll
+// spacing in seconds. flow is absent from a server older than RFC IM.
+export interface OAuthDeviceConnectStart {
   name: string;
   scope: string;
   status: OAuthState;
+  flow?: "device";
   user_code: string;
   verification_uri: string;
   verification_uri_complete?: string;
@@ -5622,13 +5644,52 @@ export interface OAuthConnectStart {
   interval: number;
 }
 
+// OAuthCodeConnectStart: open authorization_url in a tab of this browser,
+// approve, and confirm on the page loomcycle then shows; the state lasts
+// expires_in seconds.
+export interface OAuthCodeConnectStart {
+  name: string;
+  scope: string;
+  status: OAuthState;
+  flow: "code";
+  authorization_url: string;
+  expires_in: number;
+  redirect_uri?: string;
+}
+
+// OAuthCredentialInput is the oauth object of an OAuth credential's create.
+// client.client_secret is write-only: sealed at create, never returned.
+export interface OAuthCredentialInput {
+  resource: string;
+  issuer?: string;
+  scopes?: string[];
+  client?: {
+    registration?: "dynamic" | "static";
+    token_endpoint_auth?: "none" | "client_secret_basic" | "client_secret_post";
+    client_id?: string;
+    client_secret?: string;
+    flow?: OAuthFlow;
+  };
+  authorize_params?: OAuthAuthorizeParams;
+}
+
+// createOAuthCredential creates an OAuth credential, pending_connect.
+export function createOAuthCredential(input: {
+  scope: CredentialScope;
+  name: string;
+  oauth: OAuthCredentialInput;
+  allowed_urls?: string[];
+}): Promise<CredentialMeta> {
+  return credentialDefOp<CredentialMeta>({ op: "create", usage: "oauth", ...input });
+}
+
 export interface OAuthCredentialRef {
   scope: CredentialScope;
   name: string;
 }
 
-// oauthConnectStart starts a device-code connect. A second start supersedes
-// the first: only the newest code is ever approved.
+// oauthConnectStart starts a connect by the credential's own flow. A second
+// start supersedes the first: only the newest code or state is ever approved.
 export function oauthConnectStart(input: OAuthCredentialRef): Promise<OAuthConnectStart> {
   return credentialDefOp<OAuthConnectStart>({ op: "oauth_connect_start", ...input });
 }

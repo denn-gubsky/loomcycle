@@ -139,6 +139,51 @@ describe("OAuthConnect", () => {
     expect(el.textContent).not.toContain("old@example.com");
   });
 
+  it("opens the sign-in in a tab for a static client, and shows its redirect URI to copy", async () => {
+    const tab = { opener: {} as unknown, location: { href: "" }, close: vi.fn() };
+    const open = vi.fn(() => tab);
+    vi.stubGlobal("open", open);
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    const s = steppedDeps([], [meta("connected", { connected_as: "ada@example.com" })]);
+    const url = "https://accounts.example.com/authorize?state=s1";
+    const deps: ConnectDeps = {
+      ...s.deps,
+      start: async () => ({ name: "docs", scope: "user", status: "pending_connect", flow: "code", authorization_url: url, expires_in: 600 }),
+    };
+    const redirect = "https://loom.example.com/v1/_oauth/credential/callback";
+    const m = meta("pending_connect", { registration: "static", client_id: "cid-1", redirect_uri: redirect });
+    const el = await mount(createElement(OAuthConnect, { meta: m, scope: "user", onChanged: () => {}, deps }));
+    expect(el.textContent).toContain("client ID cid-1");
+    expect(el.querySelector(".oauth-redirect code")?.textContent).toBe(redirect);
+    await act(async () => button(el, "copy redirect URI").click());
+    expect(writeText).toHaveBeenCalledWith(redirect);
+    expect(button(el, "copied ✓")).toBeTruthy();
+
+    await act(async () => button(el, "Connect account").click());
+    expect(open).toHaveBeenCalledWith("", "_blank");
+    await settle();
+    expect(tab.location.href).toBe(url);
+    expect(el.textContent).toContain("Sign in on the tab that opened");
+    const link = el.querySelector("a[target=_blank]") as HTMLAnchorElement;
+    expect(link.getAttribute("href")).toBe(url);
+    expect(button(el, "Sign in again")).toBeTruthy();
+
+    await act(async () => s.tick());
+    await settle();
+    expect(el.textContent).toContain("Connected as ada@example.com.");
+  });
+
+  it("opens no tab for a device-flow credential", async () => {
+    const open = vi.fn();
+    vi.stubGlobal("open", open);
+    const s = steppedDeps(["ABCD-EFGH"], []);
+    const el = await mount(createElement(OAuthConnect, { meta: meta("pending_connect"), scope: "user", onChanged: () => {}, deps: s.deps }));
+    await act(async () => button(el, "Connect account").click());
+    await settle();
+    expect(open).not.toHaveBeenCalled();
+  });
+
   it("asks before disconnecting, and does nothing when declined", async () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify(meta("revoked")), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
