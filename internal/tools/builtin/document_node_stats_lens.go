@@ -257,6 +257,10 @@ func (d *Document) resolveLens(ctx context.Context, key sqlmem.ScopeKey, read On
 		out.unavailable = "the lens is not in force"
 	case lens.Kind == memrank.LensKindRaw:
 		return nil, nil
+	case lens.Kind == memrank.LensKindAspect:
+		// RFC HU P7: an aspect lens's vectors are the embedded answers to its question,
+		// and nothing writes them yet. Refused, never compared raw instead.
+		out.unavailable = "the aspect lens has no aspect briefs yet"
 	case lens.Kind != memrank.LensKindSubspace:
 		out.unavailable = "the lens's kind " + lens.Kind + " is not one node_stats compares in"
 	}

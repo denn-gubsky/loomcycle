@@ -113,6 +113,9 @@ func lensDeclHash(l memrank.OntologyLens) string {
 	for _, a := range l.Anchors {
 		fmt.Fprintf(h, "anchor %q\n", a)
 	}
+	if l.Question != "" { // only an aspect lens has one; every other lens's hash is unchanged
+		fmt.Fprintf(h, "question %q\n", l.Question)
+	}
 	return hex.EncodeToString(h.Sum(nil))
 }
 

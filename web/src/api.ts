@@ -4682,9 +4682,11 @@ export interface OntologyMeasureFactor {
 export interface OntologyLens {
   name: string;
   meaning?: string;
-  kind?: "subspace" | "raw";
+  kind?: "subspace" | "raw" | "aspect";
   /** A subspace lens's anchor texts, in the order written. */
   anchors?: string[];
+  /** An aspect lens's question (RFC HU P7): what a model answers per document. */
+  question?: string;
   /** A scheme whose directions the lens removes (@excluding). */
   excluding?: string;
   in_force: boolean;

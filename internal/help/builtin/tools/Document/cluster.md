@@ -28,8 +28,9 @@ alone), `no_vector`, `unusable` (a vector that cannot be compared) and
 **The lens.** `lens` is required: a lens of the ontology's Lenses section. A
 lens of kind `raw` compares the vectors as they are; a `subspace` lens compares
 them within its fitted basis (a `node_stats` compute without `scheme` fits
-it). A lens that cannot be used is refused `lens_unavailable` and nothing is
-clustered: never raw space under a lens's name.
+it). An `aspect` lens is refused `lens_unavailable` (no aspect briefs yet)
+until its briefs are written. A lens that cannot be used is refused
+`lens_unavailable` and nothing is clustered: never raw space under a lens's name.
 
 **How.** Level 1 is clustered with k chosen by silhouette (2 to 20), or by
 `k[0]`; a cluster is clustered again at the next level (k 2 to 8, or `k[1]`,
