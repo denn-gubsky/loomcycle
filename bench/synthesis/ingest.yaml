@@ -78,7 +78,7 @@ agents:
     # earlier one through History.
     internal: true
     provider: deepseek
-    model: deepseek-v4-flash
+    model: deepseek-flash
     max_tokens: 1200
     sampling: { temperature: 0 }
     # ⚠️ AN EXPLICIT TOOL SET, AND A LEGIBLE ONE — the two are separate problems
@@ -159,7 +159,7 @@ agents:
     # earlier one through History.
     internal: true
     provider: deepseek
-    model: deepseek-v4-flash
+    model: deepseek-flash
     tools: []
     skills: ["-*"]
     disable_context: true

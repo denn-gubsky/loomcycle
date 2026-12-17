@@ -10,7 +10,7 @@ providers:
     api_key_env: DEEPSEEK_API_KEY
 
 models:
-  deepseek-flash: { provider: deepseek, model: deepseek-v4-flash }
+  deepseek-flash: { provider: deepseek, model: deepseek-flash }
 
 provider_priority:
   - deepseek
@@ -22,7 +22,7 @@ agents:
   # control measures parametric leakage, and an agent that guesses hides it.
   db1/answerer:
     provider: deepseek
-    model: deepseek-v4-flash
+    model: deepseek-flash
     tools: []
     skills: ["-*"]
     max_tokens: 1200
@@ -42,7 +42,7 @@ agents:
       question.
   db1/judge:
     provider: deepseek
-    model: deepseek-v4-flash
+    model: deepseek-flash
     tools: []
     skills: ["-*"]
     max_tokens: 1000

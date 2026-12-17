@@ -11,7 +11,7 @@ cannot differ by anything except the facts. A store would only add a way for the
     python3 run_arms.py              # both arms + grading -> results.json
     python3 judge_control.py         # negative control: the judge must say WRONG on a decoy gold
 
-⚠️ `deepseek-v4-flash` is a hybrid thinking model — it spends the reasoning trace
+⚠️ `deepseek-flash` (which replaced `deepseek-v4-flash`) is a hybrid thinking model — it spends the reasoning trace
 before the first visible token, so a tight `max_tokens` truncates a reply to the
 EMPTY STRING rather than shortening it. An empty reply is an instrument fault, not
 a verdict; `run()` retries and then reports it rather than bucketing it.
