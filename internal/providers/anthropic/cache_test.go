@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
-	"strings"
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/providers"
@@ -270,23 +269,47 @@ func TestPromptCache_OneHourTTLOnEveryBreakpoint(t *testing.T) {
 	}
 }
 
-// A thinking block cannot carry a breakpoint; one that ends the last message
-// leaves the breakpoint on the block before it.
-func TestPromptCache_ThinkingBlockIsNeverMarked(t *testing.T) {
-	msgs := []providers.Message{
-		{Role: "user", Content: []providers.ContentBlock{text("go")}},
-		{Role: "assistant", Reasoning: "think", ReasoningSignature: "sig", Content: []providers.ContentBlock{toolUse("toolu_01")}},
+// A position that cannot carry a breakpoint (a thinking or redacted_thinking
+// block, an empty text block) is stepped back from, for the lookback and for
+// the end alike. The loop always sends thinking first in its assistant turn,
+// so the request is built by hand to put one exactly where each mark lands.
+func TestPromptCache_UnmarkablePositionsAreSteppedBackFrom(t *testing.T) {
+	texts := func(n int) []wireContentBlock {
+		var out []wireContentBlock
+		for i := 0; i < n; i++ {
+			out = append(out, wireContentBlock{Type: "text", Text: fmt.Sprintf("t%d", i)})
+		}
+		return out
 	}
-	body, err := buildRequestBody(providers.Request{Model: "claude-sonnet-5-5", System: cachedSystem, Messages: msgs, PromptCache: conversationOn()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(body), `"signature":"sig","cache_control"`) {
-		t.Fatalf("thinking block carries a breakpoint:\n%s", body)
-	}
-	if want := []string{"system[0]", "msg[1][1]"}; !reflect.DeepEqual(at(breakpointsOf(t, providers.Request{
-		Model: "claude-sonnet-5-5", System: cachedSystem, Messages: msgs, PromptCache: conversationOn(),
-	})), want) {
-		t.Fatalf("breakpoints differ from %v", want)
+	for _, kind := range []string{"thinking", "redacted_thinking"} {
+		// Previous breakpoint: the end of msgs[0] (position 0). The latest
+		// assistant turn holds 14 text blocks (positions 1..14), then the
+		// unmarkable block at position 15, the lookback's target; the last
+		// message adds 5 more and ends on an empty text block.
+		assistant := append(texts(14), wireContentBlock{Type: kind, Thinking: "x", Signature: "s"}, wireContentBlock{Type: "text", Text: "after"})
+		last := append(texts(4), wireContentBlock{Type: "text"})
+		w := wireRequest{
+			System: []wireSystemBlock{{Type: "text", Text: "sys"}},
+			Messages: []wireMessage{
+				{Role: "user", Content: texts(1)},
+				{Role: "assistant", Content: assistant},
+				{Role: "user", Content: last},
+			},
+		}
+		placeBreakpoints(&w, []bool{true}, providers.PromptCacheOptions{Conversation: true})
+
+		var got []string
+		for i, m := range w.Messages {
+			for j, b := range m.Content {
+				if b.CacheControl != nil {
+					got = append(got, fmt.Sprintf("msg[%d][%d]", i, j))
+				}
+			}
+		}
+		// The lookback steps back from msg[1][14] to msg[1][13]; the end steps
+		// back from the empty msg[2][4] to msg[2][3].
+		if want := []string{"msg[1][13]", "msg[2][3]"}; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: breakpoints = %v, want %v", kind, got, want)
+		}
 	}
 }
