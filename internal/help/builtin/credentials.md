@@ -166,7 +166,7 @@ change it (delete revokes its grant first).
 
 Its owner connects it **outside a run**: `op=oauth_connect_start` returns a
 `user_code` and a `verification_uri` to open and approve (never the device
-code), or for a static client an `authorization_url` (below); `op=oauth_connect_status` reports the state (`pending_connect`,
+code), or for the code flow an `authorization_url` (below); `op=oauth_connect_status` reports the state (`pending_connect`,
 `connected`, `needs_reauth`, `revoked`), `connected_as` and when the access
 token expires; `op=oauth_disconnect` revokes the grant and clears it.
 `connected_as` names the account from the server's userinfo, else from a
@@ -215,8 +215,9 @@ For them, `create` with `oauth.client: {"registration": "static",
 - A static client never registers. `invalid_client` from the token endpoint
   moves it to `needs_reauth`: delete it and create it again.
 - `client.flow` is `code` (the default for a static client) or `device` (the
-  default, and in this version the only flow, for a dynamic one).
-  `oauth_connect_start` takes `flow` for one connect.
+  default for a dynamic one). `oauth_connect_start` takes `flow` for one
+  connect. With `code`, a dynamic client registers the callback below as its
+  redirect URI by itself.
 - `oauth.authorize_params` adds only `access_type`, `prompt`,
   `include_granted_scopes`, `login_hint` and `hd` to the authorization URL.
   Google needs `{"access_type": "offline", "prompt": "consent"}` to return a
@@ -224,7 +225,7 @@ For them, `create` with `oauth.client: {"registration": "static",
 
 The code flow returns the browser to
 `<LOOMCYCLE_PUBLIC_URL>/v1/_oauth/credential/callback`; register that URL with
-the client (`get` shows it as `oauth.redirect_uri`). Without
+a static client (`get` shows it as `oauth.redirect_uri`). Without
 `LOOMCYCLE_PUBLIC_URL` a code-flow connect is refused. `oauth_connect_start`
 answers an `authorization_url` (one use, 10 minutes; a new start replaces
 it). Open it in a browser signed in to the loomcycle Web UI as the person who
