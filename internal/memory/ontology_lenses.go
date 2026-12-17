@@ -39,6 +39,9 @@ const (
 	LensKindSubspace = "subspace"
 	// LensKindRaw compares concepts as they are; it takes no anchors.
 	LensKindRaw = "raw"
+	// LensKindAspect compares documents by a model's one-sentence answer to the lens's
+	// @question (RFC HU P7); it takes no anchors.
+	LensKindAspect = "aspect"
 )
 
 const (
@@ -49,13 +52,16 @@ const (
 	// MaxLensAnchorRunes bounds one anchor's text: an anchor is a sentence, and the
 	// whole text is embedded.
 	MaxLensAnchorRunes = 500
+	// MaxLensQuestionRunes bounds an aspect lens's question: it is put to the model
+	// once per document, so it is a sentence or two, not a prompt.
+	MaxLensQuestionRunes = 500
 )
 
 // lensDirectives are the directives a lens entry takes. Kept apart from knownDirectives
 // for the reason measureDirectives is: the Instances section reads a directive it does
 // not know as a relation kind, and `kind` or `anchors` may well be one.
 var lensDirectives = map[string]bool{
-	"kind": true, "anchors": true, "excluding": true, LockedDirective: true,
+	"kind": true, "anchors": true, "excluding": true, "question": true, LockedDirective: true,
 }
 
 // OntologyLens is one entry of the Lenses section.
@@ -63,10 +69,13 @@ type OntologyLens struct {
 	Name string `json:"name"`
 	// Meaning is the entry's first prose line.
 	Meaning string `json:"meaning,omitempty"`
-	// Kind is LensKindSubspace or LensKindRaw; "" when not given (an issue).
+	// Kind is LensKindSubspace, LensKindRaw or LensKindAspect; "" when not given (an
+	// issue).
 	Kind string `json:"kind,omitempty"`
 	// Anchors are a subspace lens's anchor texts, in the order written.
 	Anchors []string `json:"anchors,omitempty"`
+	// Question is an aspect lens's @question: what the model answers per document.
+	Question string `json:"question,omitempty"`
 	// Excluding names a scheme of the same ontology (@excluding).
 	Excluding string `json:"excluding,omitempty"`
 	// InForce is false when the entry has any issue. Derived from Issues, so it is
@@ -117,10 +126,22 @@ func ParseLensBody(name, body string) OntologyLens {
 				continue
 			}
 			switch k := strings.ToLower(v); k {
-			case LensKindSubspace, LensKindRaw:
+			case LensKindSubspace, LensKindRaw, LensKindAspect:
 				l.Kind = k
 			default:
-				l.issue("@kind " + strconv.Quote(v) + " is not subspace or raw")
+				l.issue("@kind " + strconv.Quote(v) + " is not subspace, raw or aspect")
+			}
+		case "question":
+			if !once(d) {
+				continue
+			}
+			switch {
+			case v == "":
+				l.issue("@question needs the question's text")
+			case utf8.RuneCountInString(v) > MaxLensQuestionRunes:
+				l.issue("@question is at most " + strconv.Itoa(MaxLensQuestionRunes) + " characters")
+			default:
+				l.Question = v
 			}
 		case "anchors":
 			seen["anchors"] = true // repeatable, one anchor per line: never through once
@@ -149,13 +170,34 @@ func ParseLensBody(name, body string) OntologyLens {
 	switch l.Kind {
 	case "":
 		if !seen["kind"] {
-			l.issue("@kind is required (subspace or raw)")
+			l.issue("@kind is required (subspace, raw or aspect)")
 		}
 	case LensKindRaw:
 		if seen["anchors"] {
 			l.issue("a raw lens takes no @anchors")
 		}
+		if seen["question"] {
+			l.issue("a raw lens takes no @question")
+		}
+	case LensKindAspect:
+		if !seen["question"] {
+			l.issue("an aspect lens needs a @question")
+		}
+		if questionContinues(body) {
+			l.issue("@question is one line; the line after it reads as more of the question")
+		}
+		if seen["anchors"] {
+			l.issue("an aspect lens takes no @anchors")
+		}
+		// RFC HU P7 D-A7: an aspect vector is no projection of the raw one, so no
+		// scheme's directions can be taken out of it yet.
+		if seen["excluding"] {
+			l.issue("an aspect lens takes no @excluding")
+		}
 	case LensKindSubspace:
+		if seen["question"] {
+			l.issue("a subspace lens takes no @question")
+		}
 		if n := len(l.Anchors); n < MinLensAnchors || n > MaxLensAnchors {
 			l.issue("a subspace lens takes " + strconv.Itoa(MinLensAnchors) + " to " + strconv.Itoa(MaxLensAnchors) +
 				" @anchors (it has " + strconv.Itoa(n) + ")")
@@ -164,6 +206,31 @@ func ParseLensBody(name, body string) OntologyLens {
 	l.Meaning = firstProseLine(body)
 	l.settle()
 	return l
+}
+
+// questionContinues reports whether the line after a @question line is prose: a
+// question wrapped onto a second line, whose rest the directive would silently drop.
+// The model would then be asked half a question, so it is an issue, not a guess.
+func questionContinues(body string) bool {
+	lines := strings.Split(body, "\n")
+	for i, line := range lines {
+		t := strings.TrimSpace(line)
+		isQuestion := false
+		if m := bareDirectiveRe.FindStringSubmatch(t); m != nil {
+			isQuestion = strings.EqualFold(m[1], "question")
+		} else if strings.HasPrefix(t, "- ") {
+			isQuestion = strings.EqualFold(firstBackticked(t), "@question")
+		}
+		if !isQuestion || i+1 >= len(lines) {
+			continue
+		}
+		next := strings.TrimSpace(lines[i+1])
+		if next != "" && !strings.HasPrefix(next, "@") && !strings.HasPrefix(next, "-") &&
+			!strings.HasPrefix(next, "#") && !strings.HasPrefix(next, "```") {
+			return true
+		}
+	}
+	return false
 }
 
 // CheckLensReferences checks the names the lenses and the schemes give each other, and
