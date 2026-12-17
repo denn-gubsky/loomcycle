@@ -858,6 +858,10 @@ pricing:
 
 `cache_write` prices the 5-minute writes and `cache_write_long` the long-TTL ones. A cache price left out (or 0) falls back rather than making the bucket free: `cache_read` and `cache_write` to `input`, `cache_write_long` to `cache_write`.
 
+List `cache_read` and `cache_write` (and `cache_write_long` if you use 1h writes) for every Anthropic model in `pricing:`: an unlisted cache price bills at the `input` price, which overstates the cost of cache reads about tenfold.
+
+The OpenAI-compatible `/v1/chat/completions` keeps OpenAI's contract: its `prompt_tokens` is the whole prompt, with the cached part in `prompt_tokens_details.cached_tokens`. The OpenTelemetry GenAI figures (`gen_ai.usage.input_tokens`, the `gen_ai.client.token.usage` input point) also count the whole prompt, as the semantic convention asks; `loomcycle.input_tokens` and the `loomcycle.tokens` input series are the uncached bucket.
+
 ---
 
 ## 6b. Local models (Ollama) — configuring + slow-model advice
