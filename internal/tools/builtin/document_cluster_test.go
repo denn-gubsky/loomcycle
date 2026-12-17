@@ -357,6 +357,53 @@ func TestCluster_FailedChunkWriteLeavesNoDraft(t *testing.T) {
 	}
 }
 
+// TestCluster_SameNameRaceLeavesOneDraft: two calls with one draft name that both
+// find it free (the second runs whole between the first's check and its create)
+// do not both succeed. The second, which created first, keeps the name; the first
+// fails draft_exists and leaves no document or side row behind.
+func TestCluster_SameNameRaceLeavesOneDraft(t *testing.T) {
+	d, k := newClusterCorpus(t, true)
+	body := "{" + clusterForm + `,"lens":"shape","name":"raced"}`
+	var inner ClusterReport
+	ran := false
+	d.beforeClusterDraftCreate = func() {
+		if ran {
+			return
+		}
+		ran = true
+		_, res := docExec(t, d, k.f.operator, body)
+		if res.IsError || json.Unmarshal([]byte(res.Text), &inner) != nil || inner.Draft == nil {
+			t.Fatalf("the inner call = %s, want a draft", res.Text)
+		}
+	}
+	_, res := docExec(t, d, k.f.operator, body)
+	d.beforeClusterDraftCreate = nil
+	if !res.IsError || !strings.Contains(res.Text, "draft_exists") {
+		t.Fatalf("the outer call = %s, want draft_exists", res.Text)
+	}
+	got := drafts(t, d, k.f.operator)
+	if len(got) != 1 || got[0] != inner.Draft.DocumentID {
+		t.Errorf("drafts = %v, want only the inner call's %s", got, inner.Draft.DocumentID)
+	}
+	key, _, err := d.ontologyTenantKey(k.f.operator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The losing call's document is gone, not left unnamed: one draft-tagged document.
+	r, err := d.query(k.f.operator, key, `SELECT count(*) FROM documents d JOIN document_tags t ON t.document_id = d.id
+		WHERE d.deleted_at IS NULL AND t.tag = ?`, clusterDraftTag)
+	if err != nil || asInt(r.Rows[0][0]) != 1 {
+		t.Errorf("draft-tagged documents = %v (%v), want only the inner call's", r.Rows, err)
+	}
+	r, err = d.query(k.f.operator, key, `SELECT count(DISTINCT document_id) FROM taxonomy_draft_clusters`)
+	if err != nil || asInt(r.Rows[0][0]) != 1 {
+		t.Errorf("side-row documents = %v (%v), want only the inner draft's", r.Rows, err)
+	}
+	if n := draftRows(t, d, k.f.operator, inner.Draft.DocumentID); n != len(inner.Clusters) {
+		t.Errorf("inner draft's side rows = %d, want %d", n, len(inner.Clusters))
+	}
+}
+
 // TestCluster_DraftRoundTripsOnBothTiers: on both SQL Memory tiers a draft's side
 // rows are written (the centroid as BLOB or BYTEA) and read back by compare_drafts.
 func TestCluster_DraftRoundTripsOnBothTiers(t *testing.T) {

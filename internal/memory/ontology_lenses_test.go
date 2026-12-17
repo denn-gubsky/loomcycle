@@ -72,7 +72,7 @@ func TestParseLensBody_EachMalformedEntryIsOutOfForce(t *testing.T) {
 		name, lens, body, issue string
 	}{
 		{"missing kind", "a", "@anchors x\n@anchors y\n", "@kind is required"},
-		{"unknown kind", "a", "@kind cosine\n", "is not subspace or raw"},
+		{"unknown kind", "a", "@kind cosine\n", "is not subspace, raw or aspect"},
 		{"raw with anchors", "a", "@kind raw\n@anchors x\n", "a raw lens takes no @anchors"},
 		{"one anchor", "a", "@kind subspace\n@anchors x\n", "it has 1"},
 		{"too many anchors", "a", "@kind subspace\n" + anchorLines(MaxLensAnchors+1), "it has 65"},
@@ -92,6 +92,57 @@ func TestParseLensBody_EachMalformedEntryIsOutOfForce(t *testing.T) {
 				t.Fatalf("issues = %v, want one containing %q", l.Issues, tc.issue)
 			}
 		})
+	}
+}
+
+const purposeQuestion = "Which need of its reader does this document serve? Do not name its subject."
+
+func TestParseLensBody_AspectLensReadsInForceWithItsQuestion(t *testing.T) {
+	body := "What a document is for.\n@kind aspect\n@question " + purposeQuestion + "\n"
+	l := ParseLensBody("purpose", body)
+	want := OntologyLens{
+		Name: "purpose", Meaning: "What a document is for.", Kind: LensKindAspect,
+		Question: purposeQuestion, InForce: true,
+	}
+	if !reflect.DeepEqual(l, want) {
+		t.Fatalf("lens = %+v\nwant %+v", l, want)
+	}
+	// The bullet spelling reads the same question.
+	if b := ParseLensBody("purpose", "@kind aspect\n- `@question` "+purposeQuestion+"\n"); !b.InForce || b.Question != purposeQuestion {
+		t.Fatalf("bullet lens = %+v", b)
+	}
+}
+
+func TestParseLensBody_EachMalformedAspectEntryIsOutOfForce(t *testing.T) {
+	q := "@question " + purposeQuestion + "\n"
+	for _, tc := range []struct {
+		name, body, issue string
+	}{
+		{"missing question", "@kind aspect\n", "an aspect lens needs a @question"},
+		{"empty question", "@kind aspect\n- `@question`\n", "@question needs the question's text"},
+		{"two questions", "@kind aspect\n" + q + "@question Another one?\n", "@question is given more than once"},
+		{"multi-line question", "@kind aspect\n@question Which need of its reader\ndoes this document serve?\n", "@question is one line"},
+		{"long question", "@kind aspect\n@question " + strings.Repeat("x", MaxLensQuestionRunes+1) + "\n", "@question is at most 500 characters"},
+		{"anchors on aspect", "@kind aspect\n" + q + "@anchors x\n@anchors y\n", "an aspect lens takes no @anchors"},
+		{"excluding on aspect", "@kind aspect\n" + q + "@excluding topics\n", "an aspect lens takes no @excluding"},
+		{"question on subspace", "@kind subspace\n@anchors x\n@anchors y\n" + q, "a subspace lens takes no @question"},
+		{"question on raw", "@kind raw\n" + q, "a raw lens takes no @question"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := ParseLensBody("purpose", tc.body)
+			if l.InForce {
+				t.Fatalf("lens in force; want out of force with %q", tc.issue)
+			}
+			if !hasIssue(l.Issues, tc.issue) {
+				t.Fatalf("issues = %v, want one containing %q", l.Issues, tc.issue)
+			}
+		})
+	}
+}
+
+func TestParseLensBody_QuestionOfFiveHundredRunesIsAccepted(t *testing.T) {
+	if l := ParseLensBody("wide", "@kind aspect\n@question "+strings.Repeat("я", MaxLensQuestionRunes)+"\n"); !l.InForce {
+		t.Fatalf("500-rune question out of force: %v", l.Issues)
 	}
 }
 

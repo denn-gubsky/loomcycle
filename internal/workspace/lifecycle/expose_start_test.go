@@ -3,6 +3,7 @@ package lifecycle
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -407,5 +408,26 @@ func TestSurfaceStart_RefusalAuditIsRateLimited(t *testing.T) {
 	refusedFor(t, err, StartRefusedBusy)
 	if n := count(); n != 2 {
 		t.Fatalf("%d busy refusals audited across two minutes; want 2", n)
+	}
+}
+
+// The refusal limiter stays bounded when more surfaces than it remembers
+// are refused within one window: every key is still recent then, so pruning
+// what is older frees nothing.
+func TestRefusalAudits_BoundedWithinOneWindow(t *testing.T) {
+	var a refusalAudits
+	now := time.Now()
+	for i := range 3 * maxRefusalAuditKeys {
+		if !a.allow(fmt.Sprintf("exp_%d\x00busy", i), now) {
+			t.Fatalf("key %d's first refusal was not audited", i)
+		}
+		if n := len(a.last); n > maxRefusalAuditKeys {
+			t.Fatalf("the limiter remembers %d keys; want at most %d", n, maxRefusalAuditKeys)
+		}
+	}
+	// Within its window a remembered key is still held back.
+	last := fmt.Sprintf("exp_%d\x00busy", 3*maxRefusalAuditKeys-1)
+	if a.allow(last, now.Add(time.Second)) {
+		t.Fatal("a key's second refusal within the window was audited")
 	}
 }

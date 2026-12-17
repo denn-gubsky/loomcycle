@@ -747,3 +747,44 @@ func TestFluidStream_ErasedMembersEndingWritesNoPresence(t *testing.T) {
 		t.Fatalf("after the erased member's stream ended: %d presence rows, %v; want none", n, err)
 	}
 }
+
+// A member erased while their page is open who closes the tab before the
+// stream's next recheck writes no presence back: the stream ends normally,
+// its deferred leave runs, and the store's write finds no entry of theirs
+// left (the follow-up to #3591).
+func TestFluidStream_ErasedMemberClosingTheirTabWritesNoPresence(t *testing.T) {
+	f := newSharedFixture(t, intakeTree, lifecycle.SharingLimits{})
+	f.recheck = time.Hour
+	f.rebuild()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r := httptest.NewRequest(http.MethodGet, sharedBase+fluidStreamPath, nil).WithContext(auth.WithPrincipal(ctx, *carol))
+	r.Host = "board.example"
+	r.Header.Set("Authorization", "Bearer lc_test")
+	w := &syncRecorder{ResponseRecorder: httptest.NewRecorder()}
+	done := make(chan struct{})
+	go func() { defer close(done); f.mux.ServeHTTP(w, r) }()
+	w.waitFor(t, `"rev":3`)
+	bg := context.Background()
+	if n, err := f.st.WorkspaceExposurePresenceCountSubject(bg, "acme", "carol"); err != nil || n == 0 {
+		t.Fatalf("carol's open page recorded %d rows, %v; want her page row", n, err)
+	}
+	// The erasure's two steps on this surface: her entry, then her rows.
+	if _, err := f.st.WorkspaceExposureMemberDelete(bg, "acme", sharedID, []store.WorkspaceExposureMemberKey{{Kind: "user", MemberID: "carol"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.st.WorkspaceExposurePresenceDeleteSubject(bg, "acme", "carol"); err != nil {
+		t.Fatal(err)
+	}
+	// She closes the tab well inside the 5 s recheck: the stream ends on its
+	// context, not on a refusal.
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the closed page's stream did not end")
+	}
+	if n, err := f.st.WorkspaceExposurePresenceCountSubject(bg, "acme", "carol"); err != nil || n != 0 {
+		t.Fatalf("after the erased member closed her page: %d presence rows, %v; want none", n, err)
+	}
+}

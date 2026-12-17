@@ -35,6 +35,7 @@ package builtin
 // each lens of its Lenses section in force, raw or subspace, plus the built-in raw
 // lens "raw" when the section declares no lens of that name. A subspace lens with no
 // basis yet is skipped: a full node_stats compute fits it. No model call is made.
+// The maps and bases of a lens the ontology no longer declares are deleted.
 //
 // Only coordinates leave the runtime: never a vector, the map's basis or the lens's.
 
@@ -45,6 +46,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
+	"github.com/denn-gubsky/loomcycle/internal/connector"
 	memrank "github.com/denn-gubsky/loomcycle/internal/memory"
 	"github.com/denn-gubsky/loomcycle/internal/memory/nodestats"
 	"github.com/denn-gubsky/loomcycle/internal/projection"
@@ -99,6 +101,9 @@ type LensMapReport struct {
 	Model  string          `json:"model"`
 	Corpus int             `json:"corpus"`
 	Lenses []LensMapStatus `json:"lenses"`
+	// Pruned names the lenses whose maps and bases the pass deleted: lenses the
+	// confirmed ontology no longer declares (pruneUndeclaredLenses).
+	Pruned []string `json:"pruned,omitempty"`
 }
 
 // storedLensMap is a lens_projection_basis row; pca is set for a PCA map.
@@ -146,6 +151,76 @@ func (d *Document) LensMapsScopeKey(ctx context.Context, key sqlmem.ScopeKey) (r
 	}
 	rep, err = d.lensMapPass(ctx, key, read, projectionDefaultPlaceLimit)
 	return rep, err == nil, err
+}
+
+// RefitLensMap refits the map of lens in ctx's tenant scope now and places the
+// corpus on it: the sweeper's pass for that one lens, with the fit forced (the
+// operator's route, POST /v1/_ontology/lenses/refit, and its twins; the caller has
+// checked who may ask). A lens that cannot be used is ErrLensUnavailable, never the
+// raw map in its place. With the 3D map off, no embedder or no vector store, the
+// answer is skipped with a note, and nothing is written.
+func (d *Document) RefitLensMap(ctx context.Context, lens string) (connector.RefitLensMapResult, error) {
+	out := connector.RefitLensMapResult{Lens: lens}
+	if lens == "" {
+		return out, connector.WithMessage(connector.ErrLensMapLensRequired,
+			"a refit needs lens: a lens of the ontology's Lenses section in force, or raw")
+	}
+	if d.Store == nil || d.SqlMem == nil {
+		return out, connector.WithMessage(connector.ErrLensMapUnavailable, "lens maps need SQL Memory; none is configured")
+	}
+	key, _, err := d.ontologyTenantKey(ctx)
+	if err != nil {
+		return out, connector.WithMessage(connector.ErrLensMapUnavailable, err.Error())
+	}
+	read, ok := d.tenantOntologyRead(ctx)
+	if !ok || read.partial {
+		return out, connector.WithMessage(connector.ErrLensMapUnavailable,
+			"the tenant ontology could not be read completely, so the lens is unknown; retry")
+	}
+	model := d.projectionModel()
+	l, err := d.resolveMapLens(ctx, key, read, lens, model)
+	if err != nil {
+		return out, err
+	}
+	if !l.usable() {
+		return out, connector.WithMessage(connector.ErrLensUnavailable, "lens "+lens+": "+l.unavailableReason())
+	}
+	out.Model = model
+	switch {
+	case !d.projectionSettings().Enabled:
+		out.Status, out.Note = "skipped", "the 3D map is off (memory.projection.enabled): no lens map is kept"
+		return out, nil
+	case model == "" || !d.Store.SupportsVectors():
+		out.Status, out.Note = "skipped", "no embedder or no vector store (that needs Postgres with pgvector): no lens map is kept"
+		return out, nil
+	case !d.tableHasColumn(ctx, key, "documents", "id"):
+		out.Status, out.Note = "skipped", "the tenant scope has no documents yet"
+		return out, nil
+	}
+	// The annotation vectors are read under the tenant spelling that holds them, as
+	// the sweeper reads them (LensMapsScopeKey).
+	id := tools.RunIdentity(ctx)
+	id.TenantID = d.annotationVectorTenant(ctx, key)
+	ctx = tools.WithRunIdentity(ctx, id)
+	c, err := d.lensMapCorpusOf(ctx, key, read)
+	if err != nil {
+		return out, err
+	}
+	st, err := d.refreshLensMap(ctx, key, lens, l, model, c, projectionDefaultPlaceLimit, true)
+	if err != nil {
+		return out, err
+	}
+	out.Status, out.Version, out.LensVersion = st.Status, st.Version, st.LensVersion
+	out.Documents, out.Placed, out.Removed, out.More = len(c.docs), st.Placed, st.Removed, st.More
+	switch {
+	case st.Status == "skipped":
+		out.Note = st.Reason
+	case st.Status == "raced":
+		out.Note = "another pass saved this map version first; the next pass places the documents on it"
+	case st.More:
+		out.Note = "the place limit stopped this call; the projection sweeper places the rest"
+	}
+	return out, nil
 }
 
 // annotationVectorTenant is the spelling of key's tenant that holds its annotation
@@ -216,12 +291,17 @@ func (d *Document) lensMapPass(ctx context.Context, key sqlmem.ScopeKey, read On
 			}
 			rep.Corpus = len(corpus.docs)
 		}
-		st, err := d.refreshLensMap(ctx, key, name, l, model, corpus, limit)
+		st, err := d.refreshLensMap(ctx, key, name, l, model, corpus, limit, false)
 		if err != nil {
 			return rep, err
 		}
 		rep.Lenses = append(rep.Lenses, st)
 	}
+	pruned, err := d.pruneUndeclaredLenses(ctx, key, read, "lens_projection", "lens_projection_basis", "lens_basis")
+	if err != nil {
+		return rep, err
+	}
+	rep.Pruned = pruned
 	return rep, nil
 }
 
@@ -260,11 +340,11 @@ func lensMapVector(l *planLens, v []float32, dim int) ([]float32, bool) {
 	return []float32(lv), ok
 }
 
-// refreshLensMap refits lens's map when due (see the file comment), places the
-// documents that need a place on it, and removes the rows of documents that left the
-// corpus.
+// refreshLensMap refits lens's map when due (see the file comment), or with force
+// whenever there is one, places the documents that need a place on it, and removes
+// the rows of documents that left the corpus.
 func (d *Document) refreshLensMap(ctx context.Context, key sqlmem.ScopeKey, name string, l *planLens, model string,
-	c *lensMapCorpus, limit int) (LensMapStatus, error) {
+	c *lensMapCorpus, limit int, force bool) (LensMapStatus, error) {
 	st := LensMapStatus{Lens: name, Status: "placed", LensVersion: l.versionOrZero()}
 	settings := d.projectionSettings()
 	cur, err := d.loadLensMap(ctx, key, name, model)
@@ -291,6 +371,9 @@ func (d *Document) refreshLensMap(ctx context.Context, key sqlmem.ScopeKey, name
 		if fresh >= settings.RefitMinNew {
 			st.Reason = fmt.Sprintf("%d documents were placed since the fit", fresh)
 		}
+	}
+	if st.Reason == "" && force {
+		st.Reason = "a refit was asked for"
 	}
 	basis := cur
 	var fixed map[string][3]float64

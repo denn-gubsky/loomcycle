@@ -30,10 +30,7 @@ func TestShell_LoadsTheTenantFacesItsDesignPins(t *testing.T) {
 	if testing.Short() {
 		t.Skip("starts a browser")
 	}
-	chrome := findChrome()
-	if chrome == "" {
-		t.Skip("no Chrome or Chromium (set LOOMCYCLE_TEST_CHROME)")
-	}
+	chrome := chromeOrSkip(t)
 	// The tenant's face: the bundled Inter's bytes, stored under its hash.
 	face, _, ok := Font("inter.129128c3830a.woff2")
 	if !ok {

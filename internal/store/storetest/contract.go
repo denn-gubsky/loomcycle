@@ -32,6 +32,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15564,6 +15565,57 @@ func testDirentCreateAndGet(t *testing.T, s store.Store) {
 	}
 	if !jsonEqual(got2.ResourceRef, `{}`) {
 		t.Errorf("empty ref = %s, want {}", got2.ResourceRef)
+	}
+	// A subtest, not a Run table entry: Run is held at its length (scripts/ci/funclen).
+	t.Run("IfAbsentClaimsOnce", func(t *testing.T) { testDirentCreateIfAbsentClaimsOnce(t, s) })
+}
+
+// testDirentCreateIfAbsentClaimsOnce: a taken coordinate is never re-pointed, and
+// of many concurrent claims on one free name exactly one wins.
+func testDirentCreateIfAbsentClaimsOnce(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	got, created, err := s.DirentCreateIfAbsent(ctx, mkDirent("t1", "tenant", "", "/drafts/", "a", "document", `{"document_id":"d1"}`))
+	if err != nil || !created {
+		t.Fatalf("first claim: created=%v err=%v", created, err)
+	}
+	if !jsonEqual(got.ResourceRef, `{"document_id":"d1"}`) {
+		t.Errorf("first claim row = %s", got.ResourceRef)
+	}
+	got, created, err = s.DirentCreateIfAbsent(ctx, mkDirent("t1", "tenant", "", "/drafts/", "a", "document", `{"document_id":"d2"}`))
+	if err != nil || created {
+		t.Fatalf("second claim: created=%v err=%v, want false, nil", created, err)
+	}
+	if !jsonEqual(got.ResourceRef, `{"document_id":"d1"}`) {
+		t.Errorf("second claim returned %s, want the holder's d1", got.ResourceRef)
+	}
+	if row, _ := s.DirentGet(ctx, "t1", "tenant", "", "/drafts/", "a"); !jsonEqual(row.ResourceRef, `{"document_id":"d1"}`) {
+		t.Errorf("name re-pointed to %s", row.ResourceRef)
+	}
+	// Another tree is another coordinate.
+	if _, created, err := s.DirentCreateIfAbsent(ctx, mkDirent("t2", "tenant", "", "/drafts/", "a", "document", `{}`)); err != nil || !created {
+		t.Errorf("other tenant's claim: created=%v err=%v", created, err)
+	}
+
+	const n = 8
+	var wins atomic.Int32
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			_, created, err := s.DirentCreateIfAbsent(ctx, mkDirent("t1", "tenant", "", "/drafts/", "race", "document",
+				fmt.Sprintf(`{"document_id":"r%d"}`, i)))
+			if err != nil {
+				t.Errorf("claim %d: %v", i, err)
+			}
+			if created {
+				wins.Add(1)
+			}
+		}(i)
+	}
+	wg.Wait()
+	if w := wins.Load(); w != 1 {
+		t.Errorf("%d concurrent claims won, want exactly 1", w)
 	}
 }
 

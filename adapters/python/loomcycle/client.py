@@ -3199,6 +3199,42 @@ class LoomcycleClient:
             "job": _ontology_job(resp.job) if resp.HasField("job") else None,
         }
 
+    async def refit_lens_map(self, *, lens: str, tenant: str = "") -> Mapping[str, Any]:
+        """Refit one lens's 3D map of the tenant's documents now and place
+        the documents on it, rather than waiting for the projection sweeper
+        (RFC HU P6). Mirrors ``POST /v1/_ontology/lenses/refit`` over the
+        ``RefitLensMap`` RPC.
+
+        *lens* is a lens of the ontology's Lenses section in force, or the
+        built-in ``raw``. Returns ``{tenant, lens, status, note, model,
+        version, lens_version, documents, placed, removed, more}``:
+        ``status`` ``fitted`` (a new map version), ``raced`` (another pass
+        saved that version first; nothing placed) or ``skipped`` (nothing
+        fitted; ``note`` says why, e.g. the 3D map is off).
+
+        Operator only. A refusal raises with the code (``lens_unavailable``
+        — gRPC ``FAILED_PRECONDITION``: no lens of the name in force, or a
+        subspace lens with no basis yet —, ``invalid_request`` (an empty
+        *lens*), ``forbidden``, ``unavailable``) on its ``.reason``."""
+        req = pb.RefitLensMapRequest(tenant=tenant, lens=lens)
+        try:
+            resp = await self._stub.RefitLensMap(req, metadata=self._auth_metadata())
+        except grpc.aio.AioRpcError as e:
+            _raise_from_grpc(e)
+        return {
+            "tenant": resp.tenant,
+            "lens": resp.lens,
+            "status": resp.status,
+            "note": resp.note,
+            "model": resp.model,
+            "version": resp.version,
+            "lens_version": resp.lens_version,
+            "documents": resp.documents,
+            "placed": resp.placed,
+            "removed": resp.removed,
+            "more": resp.more,
+        }
+
     async def list_review_queue(
         self,
         *,

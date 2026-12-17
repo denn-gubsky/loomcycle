@@ -99,6 +99,7 @@ import type {
   GetOntologyReleaseResult,
   DiffOntologyReleasesResult,
   OntologyJobResult,
+  RefitLensMapResult,
   OntologySchemeConceptsPage,
   ApplyOntologyRollbackResult,
   MoveOntologySchemeResult,
@@ -1786,6 +1787,31 @@ export class LoomcycleClient {
       this.ctx,
       `/v1/_ontology/job/resume${q}`,
       { id: opts.id },
+      opts,
+    );
+  }
+
+  /**
+   * Refit one lens's 3D map of the tenant's documents now and place the
+   * documents on it, rather than waiting for the projection sweeper (RFC HU
+   * P6). Mirrors POST /v1/_ontology/lenses/refit. `lens` is a lens of the
+   * ontology's Lenses section in force, or the built-in `raw`. With the 3D
+   * map off, no embedder or no vector store, it resolves to `status:
+   * "skipped"` with a `note`. Operator only. A refusal throws with the
+   * server's code: `lens_unavailable` (no lens of the name in force, or a
+   * subspace lens with no basis yet), `invalid_body` (also an empty `lens`),
+   * `forbidden`, `unavailable`.
+   */
+  async refitLensMap(
+    opts: { lens: string; tenant?: string; signal?: AbortSignal },
+  ): Promise<RefitLensMapResult> {
+    const q = opts.tenant !== undefined
+      ? `?tenant=${encodeURIComponent(opts.tenant)}`
+      : "";
+    return postJSON<RefitLensMapResult>(
+      this.ctx,
+      `/v1/_ontology/lenses/refit${q}`,
+      { lens: opts.lens },
       opts,
     );
   }
@@ -6862,7 +6888,9 @@ export class LoomcycleClient {
 
   /** A page's state, live or closed (a closed page is kept 24 hours, with
    *  its `closed_reason`). Reading it is not a use of the page: it moves no
-   *  idle deadline. Mirrors `GET /v1/workspaces/exposures/{id}`. */
+   *  idle deadline. The owner of a persistent surface also reads the
+   *  `persistent` listing's fields, `starter_state` included. Mirrors
+   *  `GET /v1/workspaces/exposures/{id}`. */
   async getExposure(id: string, opts?: { signal?: AbortSignal }): Promise<ExposureState> {
     return jsonFetch<ExposureState>(
       this.ctx,
@@ -6877,8 +6905,10 @@ export class LoomcycleClient {
    *  the caller (RFC IH §6.3), each with the caller's `role`, the `owner`'s
    *  subject and the opening `agent`. With `persistent: true`, the caller's
    *  own persistent surfaces, live or parked (RFC IH §6.13), each with
-   *  `owner_state`, `on_event`, `parked_since` and `queued_events`. The two
-   *  are separate listings: pass at most one. */
+   *  `owner_state`, `on_event`, `parked_since`, `queued_events` and, for
+   *  `on_event: start`, `starter_state` (with `starter_reason` and
+   *  `starter_fix` when a member's event would start nothing). The two are
+   *  separate listings: pass at most one. */
   async listExposures(opts?: {
     shared?: boolean;
     persistent?: boolean;

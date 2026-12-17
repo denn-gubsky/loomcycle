@@ -280,7 +280,13 @@ func kmeans(ctx context.Context, us [][]float64, k int, rng *rand.Rand, maxIter 
 		}
 		centers = append(centers, append([]float64(nil), us[pick]...))
 	}
+	return lloyd(ctx, us, centers, maxIter)
+}
 
+// lloyd runs spherical k-means from the given seed centres (which it moves) and
+// returns each point's label and the final centres.
+func lloyd(ctx context.Context, us [][]float64, centers [][]float64, maxIter int) ([]int, [][]float64, error) {
+	n := len(us)
 	labels := make([]int, n)
 	for i := range labels {
 		labels[i] = -1

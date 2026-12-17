@@ -64,6 +64,12 @@ func (a *refusalAudits) allow(key string, now time.Time) bool {
 				next[k] = t
 			}
 		}
+		// Still full: more surfaces than it remembers were refused within
+		// one window. Forget them all rather than grow; each is audited at
+		// most once more, which a flood that large has earned.
+		if len(next) >= maxRefusalAuditKeys {
+			next = map[string]time.Time{}
+		}
 		a.last = next
 	}
 	a.last[key] = now

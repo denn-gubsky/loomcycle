@@ -1080,6 +1080,61 @@ paths:
         "409": { description: "`job_busy`: a class rename or concept move is being checked or carried out right now." }
         "503": { description: "`unavailable`: no SQL Memory on this server." }
         "401": { $ref: "#/components/responses/Unauthorized" }
+  /v1/_ontology/lenses/refit:
+    post:
+      tags: [documents]
+      summary: Refit a lens's 3D map of the tenant's documents now.
+      description: |
+        Refits the named lens's map of the tenant's documents and places the
+        documents on it, rather than waiting for the projection sweeper (RFC HU
+        P6). It is the sweeper's pass for that one lens, with the fit forced:
+        a new map version even when the current one is fresh. The map places
+        the tenant's documents that every member may read and that have a
+        document-level annotation; `graph_snapshot include=projection
+        lens=<name>` serves it. No model call. With the 3D map off
+        (`memory.projection.enabled`), no embedder or no vector store, the
+        answer is `skipped` with a `note` and nothing is written. For a tenant
+        operator or an admin (`?tenant=` focuses another tenant).
+      operationId: refitLensMap
+      parameters:
+        - { $ref: "#/components/parameters/OntologyReleaseTenant" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [lens]
+              properties:
+                lens: { type: string, minLength: 1, description: "Required: a lens of the ontology's Lenses section in force, or the built-in raw lens `raw`." }
+      responses:
+        "200":
+          description: What the refit did.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tenant, lens, status, documents, placed, removed]
+                properties:
+                  tenant: { type: string }
+                  lens: { type: string }
+                  status: { type: string, enum: [fitted, raced, skipped], description: "fitted: a new map version was saved and the documents placed on it. raced: another pass saved that version first; nothing was placed. skipped: nothing was fitted; `note` says why." }
+                  note: { type: string }
+                  model: { type: string, description: "The embed model (`<provider>/<model>`) whose vectors the map places." }
+                  version: { type: integer, description: "The map's version." }
+                  lens_version: { type: integer, description: "The lens basis the map was fitted in; absent (0) for a raw lens." }
+                  documents: { type: integer, description: "The corpus the map places." }
+                  placed: { type: integer }
+                  removed: { type: integer, description: "Places removed of documents that left the corpus." }
+                  more: { type: boolean, description: "The call's place limit stopped it with documents still to place; the sweeper places them." }
+        "400":
+          description: "`invalid_body`: not JSON, an unknown field, or no `lens`."
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "403": { description: "`forbidden`: not an admin or a tenant operator." }
+        "409": { description: "`lens_unavailable`: no lens of the name in force (undeclared, retired, out of force, a kind no map is kept in), a subspace lens with no fitted basis yet (a full `node_stats mode=compute` fits it), or the ontology is not confirmed." }
+        "503": { description: "`unavailable`: no SQL Memory on this server, or the tenant ontology could not be read completely (retry)." }
+        "401": { $ref: "#/components/responses/Unauthorized" }
   /v1/_ontology/releases:
     get:
       tags: [documents]

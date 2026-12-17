@@ -37,6 +37,11 @@ env:
   # decided those verdicts more often than the code did; the tests still run
   # there, without the bound.
   LOOMCYCLE_TEST_SKIP_TIMING: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '0' || '1' }}
+  # A browser test (internal/fluid/shell, internal/api/http) skips without a
+  # Chrome or Chromium; here it fails instead, so a runner that lacks one (the
+  # self-hosted image, if CI_SELF_HOSTED is "true") turns the run red rather
+  # than passing with those tests never run. GitHub's ubuntu-latest has Chrome.
+  LOOMCYCLE_TEST_REQUIRE_CHROME: "1"
 
 # A newer push to the same pull request supersedes its running CI. Each run on
 # main gets its own group (the run id): a group would otherwise cancel a
@@ -61,6 +66,9 @@ permissions:
 # image). Unset the variable and every job is back on ubuntu-latest, no code
 # change. setup-go's GitHub cache is skipped there: each class keeps a persistent
 # local module and build cache. scripts/ci/workflowcheck holds jobs to this.
+# The runner image must have a Chrome or Chromium on PATH, or the jobs must set
+# LOOMCYCLE_TEST_CHROME to one: LOOMCYCLE_TEST_REQUIRE_CHROME (env above) makes
+# the browser tests fail without a browser.
 
 jobs:
   changes:

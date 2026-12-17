@@ -570,6 +570,22 @@ service Loomcycle {
   // Mirrors POST /v1/_ontology/job/resume.
   rpc ResumeOntologyJob(ResumeOntologyJobRequest) returns (OntologyJobResponse);
 
+  // RefitLensMap refits one lens's map of the tenant's documents now and
+  // places the documents on it (RFC HU P6): the projection sweeper's pass for
+  // that lens, with the fit forced. lens is required: a lens of the
+  // ontology's Lenses section in force, or the built-in raw lens "raw". With
+  // the 3D map off, no embedder or no vector store, the answer is status
+  // skipped with a note and nothing is written.
+  //
+  // Operator-only, as ResumeOntologyJob. A refusal carries a
+  // google.rpc.ErrorInfo whose reason is the code HTTP returns:
+  // lens_unavailable (FAILED_PRECONDITION: no lens of the name in force, or a
+  // subspace lens with no fitted basis yet), invalid_request
+  // (INVALID_ARGUMENT: no lens), forbidden, unavailable.
+  //
+  // Mirrors POST /v1/_ontology/lenses/refit.
+  rpc RefitLensMap(RefitLensMapRequest) returns (RefitLensMapResponse);
+
   // ListReviewQueue lists a document scope's statements awaiting review
   // (proposed unless the filter names another status), narrowed by the queue
   // filters, newest first; or, with summarize, their counts grouped by kind,
@@ -3688,6 +3704,38 @@ message OntologyJobResponse {
   string tenant = 1;
   // Absent when the tenant never had a job (GetOntologyJob only).
   OntologyJobStatus job = 2;
+}
+
+message RefitLensMapRequest {
+  // Whose ontology, as GetOntologyJobRequest.tenant.
+  string tenant = 1;
+  // Required: the lens's name.
+  string lens = 2;
+}
+
+// RefitLensMapResponse is what the refit did to the lens's map.
+message RefitLensMapResponse {
+  string tenant = 1;
+  string lens = 2;
+  // fitted (a new map version was saved and the documents placed on it),
+  // raced (another pass saved that version first; nothing was placed) or
+  // skipped (nothing was fitted; note says why).
+  string status = 3;
+  string note = 4;
+  // The embed model ("<provider>/<model>") whose vectors the map places.
+  string model = 5;
+  // The map's version, and the lens basis it was fitted in (0 for a raw lens).
+  int32 version = 6;
+  int32 lens_version = 7;
+  // The corpus the map places: the tenant's documents every member may read,
+  // with a document-level annotation.
+  int32 documents = 8;
+  // Places written, and places removed of documents that left the corpus.
+  int32 placed = 9;
+  int32 removed = 10;
+  // The call's place limit stopped it with documents still to place; the
+  // sweeper places them.
+  bool more = 11;
 }
 
 message PlanOntologyResponse {

@@ -403,6 +403,35 @@ describe("ontology job", () => {
     expect((err as LoomcycleError).code).toBe("job_busy");
   });
 
+  it("refitLensMap POSTs the lens and returns what the refit did", async () => {
+    const answer = {
+      tenant: "acme", lens: "shape", status: "fitted", model: "fake/m1",
+      version: 2, lens_version: 1, documents: 16, placed: 16, removed: 0,
+    };
+    const { client, fetchMock } = makeClient([jsonResponse(answer)]);
+    const res = await client.refitLensMap({ lens: "shape", tenant: "globex" });
+    expect(res).toEqual(answer);
+    const call = fetchMock.mock.calls[0]!;
+    expect(call[0]).toBe("http://test-loomcycle:8787/v1/_ontology/lenses/refit?tenant=globex");
+    expect(call[1]!.method).toBe("POST");
+    expect(JSON.parse(call[1]!.body as string)).toEqual({ lens: "shape" });
+  });
+
+  it("refitLensMap throws lens_unavailable with its status", async () => {
+    const { client } = makeClient([
+      jsonResponse({ code: "lens_unavailable", error: "lens shape: no basis is fitted for the embed model yet" }, 409),
+    ]);
+    const typeCheckOnly = (c: typeof client) => {
+      // @ts-expect-error lens is required
+      void c.refitLensMap({ tenant: "acme" });
+    };
+    void typeCheckOnly;
+    const err = await client.refitLensMap({ lens: "shape" }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(LoomcycleError);
+    expect((err as LoomcycleError).status).toBe(409);
+    expect((err as LoomcycleError).code).toBe("lens_unavailable");
+  });
+
   it("planOntology carries a planned class rename's job block", async () => {
     const plan = {
       tenant: "acme",

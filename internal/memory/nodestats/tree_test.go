@@ -7,6 +7,7 @@ import (
 	"math/rand/v2"
 	"reflect"
 	"sort"
+	"strings"
 	"testing"
 )
 
@@ -39,7 +40,7 @@ func axis(d, dim int) []float32 {
 }
 
 // groupOf is the planted group of an id from planted.
-func groupOf(id string) string { return id[:1] }
+func groupOf(id string) string { g, _, _ := strings.Cut(id, "-"); return g }
 
 // sameGroup reports whether every id has the same planted group, and which.
 func sameGroup(ids []string) (string, bool) {
@@ -119,11 +120,18 @@ func TestClusterTree_PlantedGroupsAreKeptWhole(t *testing.T) {
 }
 
 // TestClusterTree_ClustersWholeInEveryRunAreKeptWhenKIsTooLarge — three
-// groups at k=4: one group is cut in two, and each re-clustering cuts one group
-// too, at random. The two clusters that are whole groups are kept, because a
-// re-clustering's pieces lying inside them add back up to them; the halves are
-// not. A plain best-match Jaccard kept at most one group here (coverage 0 to
+// groups at k=4: one group is cut, and each re-clustering cuts one group too.
+// The two clusters that are whole groups are kept, because a re-clustering's
+// pieces lying inside them add back up to them. The cut group is never kept as
+// two clusters and never mixed with another: it is loose, or kept as one
+// cluster holding most of it when the cut only peeled a few members off its
+// edge. A plain best-match Jaccard kept at most one group here (coverage 0 to
 // 0.33 over seeds).
+//
+// The peeled case is not new with greedy seeding: over 20 seeds at k=4..6,
+// plain k-means++ kept such a core (46 to 59 of 60) about as often (24 times
+// against greedy's 21), and neither ever kept a group as two clusters
+// (2026-12-17).
 func TestClusterTree_ClustersWholeInEveryRunAreKeptWhenKIsTooLarge(t *testing.T) {
 	dim := 16
 	ms := planted([][]float32{axis(0, dim), axis(1, dim), axis(2, dim)}, 60, dim, 0.08, 1)
@@ -134,13 +142,83 @@ func TestClusterTree_ClustersWholeInEveryRunAreKeptWhenKIsTooLarge(t *testing.T)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(tr.Root.Children) != 2 || len(tr.Root.Loose) != 60 {
-			t.Errorf("seed %d: kept %d, loose %d; want the 2 whole groups kept and the cut one loose", seed, len(tr.Root.Children), len(tr.Root.Loose))
-		}
+		whole, perGroup := 0, map[string]int{}
 		for _, c := range tr.Root.Children {
-			if _, ok := sameGroup(c.Members); !ok || len(c.Members) != 60 {
-				t.Errorf("seed %d: kept cluster %s is not a whole group (%d members)", seed, c.Key, len(c.Members))
+			g, ok := sameGroup(c.Members)
+			if !ok {
+				t.Errorf("seed %d: kept cluster %s mixes groups", seed, c.Key)
+				continue
 			}
+			perGroup[g]++
+			switch {
+			case len(c.Members) == 60:
+				whole++
+			case 4*len(c.Members) < 3*60:
+				t.Errorf("seed %d: kept cluster %s is a piece of group %s (%d of 60)", seed, c.Key, g, len(c.Members))
+			}
+		}
+		for g, n := range perGroup {
+			if n > 1 {
+				t.Errorf("seed %d: group %s kept as %d clusters", seed, g, n)
+			}
+		}
+		if whole < 2 {
+			t.Errorf("seed %d: %d whole groups kept (loose %d); want the 2 uncut groups", seed, whole, len(tr.Root.Loose))
+		}
+		checkPartition(t, tr, len(ms))
+	}
+}
+
+// twelveGroups is twelve well-separated planted groups of 60 in dim dimensions.
+func twelveGroups(dim int, sd float64) []Member {
+	var centres [][]float32
+	for g := 0; g < 12; g++ {
+		centres = append(centres, axis(g, dim))
+	}
+	return planted(centres, 60, dim, sd, 1)
+}
+
+// TestClusterTree_TwelveGroupsAreEachKeptWhole — twelve well-separated planted
+// groups, ten seeds: the silhouette chooses k=12 and every group is a kept
+// cluster of its own. With plain k-means++ (one candidate per centre, as kmeans)
+// a run at k=12 could end with two groups merged and one cut: the silhouette
+// then chose k=13 (seeds 6, 7), and a re-clustering that merged two groups cost
+// both their clusters (seeds 8, 9 kept 10).
+func TestClusterTree_TwelveGroupsAreEachKeptWhole(t *testing.T) {
+	ms := twelveGroups(16, 0.08)
+	for seed := uint64(0); seed < 10; seed++ {
+		tr, err := ClusterTree(context.Background(), ms, DefaultTreeOptions(seed))
+		if err != nil {
+			t.Fatal(err)
+		}
+		whole := map[string]bool{}
+		for _, c := range tr.Root.Children {
+			if g, ok := sameGroup(c.Members); ok && len(c.Members) == 60 {
+				whole[g] = true
+			}
+		}
+		if tr.Root.K != 12 || len(whole) != 12 || len(tr.Root.Children) != 12 {
+			t.Errorf("seed %d: k %d, kept %d, whole groups %d (loose %d); want k=12 and all 12 groups kept whole",
+				seed, tr.Root.K, len(tr.Root.Children), len(whole), len(tr.Root.Loose))
+		}
+		checkPartition(t, tr, len(ms))
+	}
+}
+
+// TestClusterTree_TwelveGroupsAreNotTakenForEleven — the k-too-few case: on
+// noisier groups in 32 dimensions plain k-means++ ended the k=12 run in a local
+// optimum often enough that the silhouette chose k=11 (seeds 0, 1, 2, 3, 9; k=13 on seed 4),
+// merging two groups and keeping 3 or 4 of the twelve. Greedy seeding finds
+// k=12 on every seed.
+func TestClusterTree_TwelveGroupsAreNotTakenForEleven(t *testing.T) {
+	ms := twelveGroups(32, 0.1)
+	for seed := uint64(0); seed < 10; seed++ {
+		tr, err := ClusterTree(context.Background(), ms, DefaultTreeOptions(seed))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tr.Root.K != 12 {
+			t.Errorf("seed %d: k %d (tried %+v); want 12", seed, tr.Root.K, tr.Root.Tried)
 		}
 	}
 }

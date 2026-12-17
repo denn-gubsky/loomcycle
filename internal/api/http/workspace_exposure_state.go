@@ -111,7 +111,12 @@ func (s *Server) handleExposureState(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusServiceUnavailable, "unavailable", "the page's state cannot be read now")
 		return
 	}
-	writeJSON(w, http.StatusOK, s.exposures.stateOf(e))
+	// The owner of a persistent surface reads what persistence adds, as
+	// their persistent listing gives it (starter_state included).
+	writeJSON(w, http.StatusOK, struct {
+		exposureState
+		*persistentState
+	}{s.exposures.stateOf(e), s.ownerPersistentState(r.Context(), e)})
 }
 
 // handleExposureList serves GET /v1/workspaces/exposures: the caller's live

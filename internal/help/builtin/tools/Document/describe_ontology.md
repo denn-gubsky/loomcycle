@@ -384,16 +384,29 @@ Where a text stands between the two poles.
 @excluding topics
 ```
 
-- `@kind subspace|raw` — required. A raw lens takes no anchors.
+- `@kind subspace|raw|aspect` — required. A raw lens takes no anchors.
 - `@anchors <text>` — a subspace lens's anchor texts, one per line: 2 to 64 of
   them, each up to 500 characters, none twice.
+- `@question <text>` — an aspect lens's question, required for one and taken by
+  no other kind: one line, up to 500 characters, given once. Each document is
+  compared by a model's one-sentence answer to it. An aspect lens takes no
+  `@anchors` and no `@excluding`; until its answers are written every use of it
+  is refused `lens_unavailable` (no aspect briefs yet).
 - `@excluding <scheme>` — a scheme of this ontology.
 - `@locked` — as on any entry.
 
-`lenses` lists each with `kind`, `anchors`, `excluding`, `in_force` and
-`issues`. Any issue — an unknown directive, a missing `@kind`, too few
-anchors, an `@excluding` naming no scheme, a chunk under the lens — takes that
-lens, and only it, out of force. A lens is changed by an operator's own edit,
+```text
+### purpose
+What a document is for.
+@kind aspect
+@question Which need of its reader does this document serve? Do not name its subject.
+```
+
+`lenses` lists each with `kind`, `anchors`, `question`, `excluding`,
+`in_force` and `issues`. Any issue — an unknown directive, a missing `@kind`,
+too few anchors, an aspect lens with no question or a question over two lines,
+an `@excluding` naming no scheme, a chunk under the lens — takes that lens, and
+only it, out of force. A lens is changed by an operator's own edit,
 never by a proposal.
 
 ## Paging a scheme

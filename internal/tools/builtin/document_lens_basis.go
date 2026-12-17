@@ -104,6 +104,9 @@ type LensBasisStatus struct {
 // LensBasisReport is the lens stage's part of node_stats' answer.
 type LensBasisReport struct {
 	Lenses []LensBasisStatus `json:"lenses"`
+	// Pruned names the lenses whose stored bases this stage deleted: lenses the
+	// confirmed ontology no longer declares.
+	Pruned []string `json:"pruned,omitempty"`
 }
 
 // lensDeclHash names what a lens declares that its basis rests on.
@@ -112,6 +115,9 @@ func lensDeclHash(l memrank.OntologyLens) string {
 	fmt.Fprintf(h, "%s\nkind %s\nexcluding %s\n", lensBasisHashVersion, l.Kind, strings.ToLower(l.Excluding))
 	for _, a := range l.Anchors {
 		fmt.Fprintf(h, "anchor %q\n", a)
+	}
+	if l.Question != "" { // only an aspect lens has one; every other lens's hash is unchanged
+		fmt.Fprintf(h, "question %q\n", l.Question)
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
@@ -306,7 +312,59 @@ func (d *Document) refreshLensBases(ctx context.Context, key sqlmem.ScopeKey, re
 		}
 		rep.Lenses = append(rep.Lenses, st)
 	}
+	pruned, err := d.pruneUndeclaredLenses(ctx, key, read, "lens_basis")
+	if err != nil {
+		return rep, err
+	}
+	rep.Pruned = pruned
 	return rep, nil
+}
+
+// pruneUndeclaredLenses deletes, from each of tables (keyed by a lens column), the
+// rows of every lens the ontology no longer declares, and names those lenses. A lens
+// still declared keeps its rows whatever its state: one retired or out of force may
+// come back, and its basis or map with it. The built-in raw lens is never pruned (its
+// map is kept whether or not a lens of its name is declared). Only a complete read of
+// a confirmed ontology prunes: a draft, or a read that lost a section, could name a
+// lens in force as undeclared.
+//
+// A lens declared after read was taken, and fitted since, is pruned with the rest;
+// the next pass fits it again. That race needs an add between the read and the
+// delete, and costs one refit.
+func (d *Document) pruneUndeclaredLenses(ctx context.Context, key sqlmem.ScopeKey, read OntologyRead, tables ...string) ([]string, error) {
+	if !read.Confirmed || read.partial {
+		return nil, nil
+	}
+	keep := []string{lensMapRaw}
+	for _, l := range read.Lenses {
+		keep = append(keep, l.Name)
+	}
+	ph, args := inPlaceholders(keep)
+	gone := map[string]bool{}
+	for _, table := range tables {
+		res, err := d.query(ctx, key, `SELECT DISTINCT lens FROM `+table+` WHERE lens NOT IN (`+ph+`)`, args...)
+		if err != nil {
+			return nil, err
+		}
+		if len(res.Rows) == 0 {
+			continue
+		}
+		for _, r := range res.Rows {
+			gone[asStr(r[0])] = true
+		}
+		if err := d.exec(ctx, key, `DELETE FROM `+table+` WHERE lens NOT IN (`+ph+`)`, args...); err != nil {
+			return nil, err
+		}
+	}
+	if len(gone) == 0 {
+		return nil, nil
+	}
+	out := make([]string, 0, len(gone))
+	for name := range gone {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out, nil
 }
 
 // fitLens embeds l's anchors and fits its basis; a non-empty string is why it could
