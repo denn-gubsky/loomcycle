@@ -162,6 +162,12 @@ type Handler struct {
 	// picks the outgoing transition. REQUIRED for kind=parallel; OPTIONAL for
 	// kind=agent ("re-evaluate after one agent").
 	Consolidator string `json:"consolidator,omitempty"`
+	// RequireSignal — only where a consolidator picks the edge (kind=consolidator,
+	// kind=parallel, kind=agent with a `consolidator`): its answer must name
+	// that edge on a `signal:` line, and one that does not fails the state.
+	// Without it a missing signal means `success`, so an approver whose answer
+	// was cut off approves.
+	RequireSignal bool `json:"require_signal,omitempty"`
 	// SystemPrompt is this NODE's role, APPENDED to the agent's own system
 	// prompt as a second system segment rather than replacing it: the AgentDef
 	// says what the agent IS, the node says what it is doing here.
