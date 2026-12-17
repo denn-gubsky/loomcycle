@@ -92,7 +92,7 @@ The types:
 | `toast` | `text`: shown briefly | — |
 | `choice` | `label`, `emoji`, `value` (required), `selected` | `press`: its `value` |
 | `button` | `label`, `tone` (`primary`), `variant` | `press`: none |
-| `choices` | `label`, `options` [{`value`, `label`}], `multiple`, `display` (`list`; `dropdown`: a select, with `multiple` a list box; `segmented`: one of at most 8, no `multiple`) | `change`: one option's value, or an array of them |
+| `choices` | `label` (shown only by a `dropdown`; otherwise for screen readers, so add a `text` above), `options` [{`value`, `label`}], `multiple`, `display` (`list`; `dropdown`: a select, with `multiple` a list box; `segmented`: one of at most 8, no `multiple`) | `change`: one option's value, or an array of them |
 | `text_input` | `label`, `placeholder`, `max_length` (default 2000), `multiline` (a text area), `rows` (2-20) | `change`, `submit` (Enter; Ctrl/Cmd+Enter when multi-line): the text |
 | `number_input` | `label`, `min`, `max`, `step` (above 0), `unit` (shown beside it), `placeholder`, `required` | `change`, `submit` (Enter): a number in `min`..`max` on the `step` grid from `min` (from 0 without one), or `null` when cleared unless `required` |
 | `date_input` | `label`, `mode` (`date`, `time`, `datetime`), `min`, `max` | `change` (once the person stops typing or leaves the field): `YYYY-MM-DD`, `HH:MM` or `YYYY-MM-DDTHH:MM`, their wall-clock time with no zone, within `min`..`max`; the message adds `tz`, the page's zone |

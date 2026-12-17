@@ -126,6 +126,42 @@ func TestShell_FormInputsSendWhatTheCoreTakes(t *testing.T) {
 	p.expect("a form with a date", map[string]any{"node": "f", "name": "send", "value": map[string]any{"when": "2027-01-02T09:05"}, "tz": zone})
 }
 
+// A list's options are drawn as pills; a dropdown's label holds its whole
+// field, so it takes the field's look and no pill around it.
+func TestShell_DropdownHasNoOptionPillAroundItsField(t *testing.T) {
+	if testing.Short() {
+		t.Skip("starts a browser")
+	}
+	p := openInputsPage(t, choicesDisplaysTreeJS)
+	waitFor(p.ctx, t, p.c, `!!document.querySelector('[data-fl-id="many"] select')`)
+	var got map[string]string
+	p.c.evalInto(p.ctx, t, `(() => {
+	  const look = (id) => {
+	    const s = getComputedStyle(document.querySelector('[data-fl-id="' + id + '"] label'));
+	    return [s.borderTopWidth, s.borderTopLeftRadius, s.paddingLeft, s.alignItems].join(" ");
+	  };
+	  return { list: look("list"), one: look("one"), many: look("many"), seg: look("seg"), text: look("wrap") };
+	})()`, &got)
+	want := map[string]string{
+		"list": "1px 999px 12px center", "seg": "0px 0px 16px center",
+		"one": got["text"], "many": got["text"], "text": "0px 0px 0px normal",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("label border, radius, padding, alignment = %v, want %v", got, want)
+	}
+}
+
+// choicesDisplaysTreeJS draws a choices each way, and a text field whose
+// label a dropdown's should look like.
+const choicesDisplaysTreeJS = `"use strict";
+window.__emit("snapshot", { fluid: 1, rev: 1, closed: false, tree: { id: "s", type: "screen", children: [
+  { id: "list", type: "choices", label: "List", options: [{ value: "a" }, { value: "b" }] },
+  { id: "seg", type: "choices", label: "Seg", display: "segmented", options: [{ value: "a" }, { value: "b" }] },
+  { id: "wrap", type: "stack", children: [{ id: "text", type: "text_input", label: "Text" }] },
+  { id: "one", type: "choices", label: "One", display: "dropdown", options: [{ value: "a" }, { value: "b" }] },
+  { id: "many", type: "choices", label: "Many", display: "dropdown", multiple: true, options: [{ value: "a" }, { value: "b" }] } ] } });
+`
+
 // inputsTreeJS draws one of each form input.
 const inputsTreeJS = `"use strict";
 window.__emit("snapshot", { fluid: 1, rev: 1, closed: false, tree: { id: "s", type: "screen", children: [

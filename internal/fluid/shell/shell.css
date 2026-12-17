@@ -124,7 +124,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
   border-radius: 8px; padding: 10px 12px; width: 100%;
 }
 .fl-choices { display: flex; flex-wrap: wrap; gap: 8px; border: 0; padding: 0; margin: 0; }
-.fl-choices label { display: flex; gap: 6px; align-items: center; padding: 8px 12px; border: 1px solid var(--fl-border); border-radius: 999px; cursor: pointer; }
+/* An option's pill. A dropdown's label holds its whole field: .fl-field. */
+.fl-choices label:not(.fl-field) { display: flex; gap: 6px; align-items: center; padding: 8px 12px; border: 1px solid var(--fl-border); border-radius: 999px; cursor: pointer; }
 .fl-choices input:checked + span { font-weight: 600; color: var(--fl-accent); }
 .fl-toggle { display: flex; gap: 8px; align-items: center; }
 
