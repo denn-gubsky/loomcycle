@@ -158,7 +158,7 @@ var starterFixes = map[string]string{
 // events start nothing, before any of them taps.
 func (s *Server) starterState(ctx context.Context, e store.WorkspaceExposure, ps *persistentState) {
 	rec, ok := store.ParsePersist(e.Persist)
-	if !ok || rec.OnEvent != store.SurfaceOnEventStart {
+	if !ok || !e.Live() || rec.OnEvent != store.SurfaceOnEventStart {
 		return
 	}
 	why := surfaceRefusedNoStarter
