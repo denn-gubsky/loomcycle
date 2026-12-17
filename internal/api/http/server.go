@@ -478,6 +478,11 @@ type Server struct {
 	// orphanEnds holds the id of each run cancelOrphanedRun is ending, so two
 	// cancellers of one row do not both report its end.
 	orphanEnds sync.Map
+	// ownerRemovedCancels holds the id of each run this process cancelled
+	// because its owner was removed (run id → when), so a removal that finds
+	// such a run still running while its loop unwinds does not count it as a
+	// run it could not end. Pruned as removals read it (ownerRemovedCancelTTL).
+	ownerRemovedCancels sync.Map
 	// codeHooks runs code-js hook bodies; nil unless code hooks are enabled,
 	// in which case registering one is refused.
 	codeHooks hooks.CodeRunner

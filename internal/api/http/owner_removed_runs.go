@@ -156,7 +156,9 @@ func (s *Server) cancelIfOwnerRemoved(ctx context.Context, tenant, subject, agen
 	if reason == "" {
 		return false
 	}
-	s.cancelReg.CancelLocalRun(agentID, runID, reason)
+	if _, ok := s.cancelReg.CancelLocalRun(agentID, runID, reason); ok {
+		s.noteOwnerRemovedCancel(runID)
+	}
 	return true
 }
 
@@ -168,9 +170,12 @@ func (s *Server) cancelIfOwnerRemoved(ctx context.Context, tenant, subject, agen
 // goes with its parent (the registry's cascade); a row no live loop holds (a
 // paused or restored run, a crashed owner) is ended in the store, so no
 // later resume picks it up. Another tenant's run, whatever its user id, is
-// never touched. A run that could not be ended (its owning replica did not
-// answer) is logged and left out of the count; its own replica's next
-// owner check at a resume ends it.
+// never touched. A run that ended on its own meanwhile, or whose cancel is
+// already under way (this or an earlier removal cancelled it and its loop is
+// still unwinding), is not a failure. A run that could not be ended (its
+// owning replica did not answer, its row could not be ended) is logged, left
+// out of the count, and makes the call return errRunsNotEnded with the count
+// of those it did end, so the caller reports it and a retry finishes.
 //
 // The ended runs are recorded in the audit trail under
 // user_runs_cancelled, with the reason.
@@ -178,6 +183,7 @@ func (s *Server) cancelRemovedOwnerRuns(ctx context.Context, tenant, subject, re
 	if s.store == nil || subject == "" {
 		return 0, nil
 	}
+	s.pruneOwnerRemovedCancels()
 	runs, err := s.liveRunsOfOwner(ctx, tenant, subject)
 	if err != nil {
 		return 0, err
@@ -193,13 +199,15 @@ func (s *Server) cancelRemovedOwnerRuns(ctx context.Context, tenant, subject, re
 			ended = append(ended, run.ID)
 			continue
 		}
-		ok, below := s.endRemovedOwnerRun(ctx, run, reason)
+		outcome, below := s.endRemovedOwnerRun(ctx, run, reason)
 		for _, id := range below {
 			cascaded[id] = true
 		}
-		if ok {
+		switch outcome {
+		case runEnded:
 			ended = append(ended, run.ID)
-		} else {
+		case runAlreadyEnding:
+		default:
 			notEnded++
 			slog.WarnContext(ctx, "users: a removed user's run could not be ended now", "run_id", run.ID, "tenant", tenant)
 		}
@@ -248,18 +256,56 @@ func (s *Server) liveRunsOfOwner(ctx context.Context, tenant, subject string) ([
 	}
 }
 
-// endRemovedOwnerRun ends one run of a removed owner, and returns whether it
-// ended and the agent ids of the runs below it that went with it.
-func (s *Server) endRemovedOwnerRun(ctx context.Context, run store.Run, reason string) (bool, []string) {
+// removedRunOutcome is what ending one removed owner's run came to.
+type removedRunOutcome int
+
+const (
+	// runNotEnded: nothing reached the run and its row still runs.
+	runNotEnded removedRunOutcome = iota
+	// runEnded: this call cancelled the run or ended its row.
+	runEnded
+	// runAlreadyEnding: the run had ended by itself, or a cancel this process
+	// made for its owner's removal is still unwinding its loop.
+	runAlreadyEnding
+)
+
+// ownerRemovedCancelTTL is how long a run this process cancelled for its
+// owner's removal is taken as still unwinding.
+const ownerRemovedCancelTTL = 10 * time.Minute
+
+func (s *Server) noteOwnerRemovedCancel(runID string) {
+	s.ownerRemovedCancels.Store(runID, time.Now())
+}
+
+func (s *Server) pruneOwnerRemovedCancels() {
+	cutoff := time.Now().Add(-ownerRemovedCancelTTL)
+	s.ownerRemovedCancels.Range(func(k, v any) bool {
+		if at, ok := v.(time.Time); !ok || at.Before(cutoff) {
+			s.ownerRemovedCancels.Delete(k)
+		}
+		return true
+	})
+}
+
+// endRemovedOwnerRun ends one run of a removed owner, and returns what came
+// of it and the agent ids of the runs below it that went with it.
+func (s *Server) endRemovedOwnerRun(ctx context.Context, run store.Run, reason string) (removedRunOutcome, []string) {
 	// A team walk live here is stopped as its cancel stops it.
 	if e, ok := s.walks.get(run.ID); ok {
 		e.cancel(cancel.CauseWithReason(reason))
-		return true, nil
+		return runEnded, nil
 	}
 	// Live here: by run, so an agent id that names another run now is never
 	// hit.
 	if res, ok := s.cancelReg.CancelLocalRun(run.AgentID, run.ID, reason); ok {
-		return true, res.Cascaded
+		s.noteOwnerRemovedCancel(run.ID)
+		return runEnded, res.Cascaded
+	}
+	// A run this process already cancelled for its owner's removal (an
+	// earlier pass, or its own owner check) whose loop has yet to write its
+	// end: it is ending, and its row is its loop's to finish.
+	if _, ending := s.ownerRemovedCancels.Load(run.ID); ending {
+		return runAlreadyEnding, nil
 	}
 	// Live on another replica: the cluster cancel names the agent id, so it
 	// is sent only to a run another replica owns, while this process holds
@@ -270,7 +316,7 @@ func (s *Server) endRemovedOwnerRun(ctx context.Context, run store.Run, reason s
 		if _, heldHere := s.cancelReg.Get(run.AgentID); !heldHere {
 			if cur, err := s.store.GetRunByAgentID(ctx, run.AgentID); err == nil && cur.ID == run.ID {
 				if res, ok := s.cancelReg.Cancel(run.AgentID, reason); ok && res.Cancelled {
-					return true, res.Cascaded
+					return runEnded, res.Cascaded
 				}
 			} else if err != nil && !isNotFound(err) {
 				slog.WarnContext(ctx, "users: read a removed user's run failed", "run_id", run.ID, "err", err)
@@ -280,7 +326,15 @@ func (s *Server) endRemovedOwnerRun(ctx context.Context, run store.Run, reason s
 	// No live loop holds it: a paused or restored run, or one whose replica
 	// is gone. Its row is ended, and the runs below it with it, so no resume
 	// starts it again.
-	return s.FinishRunOwnerGone(ctx, run, reason)
+	if finished, below := s.FinishRunOwnerGone(ctx, run, reason); finished {
+		return runEnded, below
+	}
+	// Not reached. It may have ended by itself since it was listed: that is
+	// not a run left going.
+	if now, err := s.store.GetRun(ctx, run.ID); err == nil && store.IsTerminalRunStatus(now.Status) {
+		return runAlreadyEnding, nil
+	}
+	return runNotEnded, nil
 }
 
 // ownedByAnotherReplica reports whether run's row names a replica other

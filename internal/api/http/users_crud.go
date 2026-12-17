@@ -421,7 +421,10 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		// no state in which the user is disabled here while its identity
 		// provider could still re-enable it.
 		_, disableErr := s.store.OperatorDisableUser(ctx, tenant, subject)
-		pendingRuns := 0 // the runs a pending user's removal ended
+		// A pending user's rejection runs as a removal, which ends the user's
+		// runs itself: rejected says so, pendingRuns is how many it ended.
+		rejected, pendingRuns := false, 0
+		var pendingRunsErr error
 		if isNotFound(disableErr) {
 			writeJSONError(w, http.StatusNotFound, "user_not_found", "no such user in this tenant")
 			return
@@ -442,7 +445,13 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 				writeACLReply(w, *refusal)
 				return
 			}
+			rejected = true
 			pendingRuns, disableErr = s.startRemovalWith(ctx, s.removalPolicy(), tenant, subject, "", store.RemovalReasonOperator, by)
+			if errors.Is(disableErr, errRunsNotEnded) {
+				// The removal and its revocation happened; only some runs
+				// did not end. Reported below as a run-cancel failure.
+				pendingRunsErr, disableErr = disableErr, nil
+			}
 		}
 		// Revocation always runs, the disable's failure included: the
 		// operator asked for the user's access to end, and an error is
@@ -469,15 +478,19 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// Its live runs end too, now the disable is written: a run must not
-		// go on acting as a user who can no longer sign in.
-		n, cancelErr := s.cancelRemovedOwnerRuns(ctx, tenant, subject, reasonOwnerDisabled)
+		// go on acting as a user who can no longer sign in. A rejection's
+		// removal ended them already: a second pass would find its runs still
+		// unwinding, and report nothing new.
+		n, cancelErr := pendingRuns, pendingRunsErr
+		if !rejected {
+			n, cancelErr = s.cancelRemovedOwnerRuns(ctx, tenant, subject, reasonOwnerDisabled)
+		}
 		if cancelErr != nil {
 			s.recordStopped(ctx, ev, map[string]int{"disabled": 1})
 			updateDone = true
 			writeJSONError(w, http.StatusInternalServerError, "run_cancel_failed", cancelErr.Error())
 			return
 		}
-		n += pendingRuns
 		runsCancelled = &n
 		req.Status = nil
 	}

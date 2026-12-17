@@ -351,3 +351,54 @@ func TestPrepareSubRun_RefusesARemovedOwner(t *testing.T) {
 		t.Fatalf("a refused spawn wrote %d run rows", len(runs))
 	}
 }
+
+// Rejecting a pending user (a disable of a pending user runs as a removal)
+// ends its live run once and reports it, rather than a second pass finding
+// the run still unwinding and answering 500.
+func TestDisableUser_RejectingAPendingUserReportsItsCancelledRun(t *testing.T) {
+	s, st := tokenAuthServer(t, "legacy")
+	seedUser(t, st, "acme", "alice", "tenant", "pending")
+	mine := seedOwnedLiveRun(t, s, st, "acme", "alice", "a_pending")
+
+	rec := httptest.NewRecorder()
+	s.handleUpdateUser(rec, bodyReq("PATCH", "/v1/_users/alice", `{"status":"disabled"}`, userOperator("acme"), "subject", "alice"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reject = %d: %s", rec.Code, rec.Body.String())
+	}
+	var out wireUserRecord
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.RunsCancelled == nil || *out.RunsCancelled != 1 {
+		t.Fatalf("runs_cancelled = %v; want 1 (body %s)", out.RunsCancelled, rec.Body.String())
+	}
+	if reason, ok := mine.cancelledWith(); !ok || reason != reasonOwnerDisabled {
+		t.Fatalf("pending alice's run: cancelled=%v reason=%q", ok, reason)
+	}
+}
+
+// finishingListStore ends each run it lists as soon as it has listed it: a
+// run that finishes between the removal's listing and its cancel.
+type finishingListStore struct{ store.Store }
+
+func (f finishingListStore) ListRunsByUser(ctx context.Context, tenantID, userID string, statuses []store.RunStatus, limit int, cursor string) ([]store.Run, string, error) {
+	runs, next, err := f.Store.ListRunsByUser(ctx, tenantID, userID, statuses, limit, cursor)
+	for _, r := range runs {
+		_ = f.Store.FinishRun(ctx, r.ID, store.RunCompleted, "end_turn", store.Usage{}, "")
+	}
+	return runs, next, err
+}
+
+// A run that ends by itself between the listing and the cancel is not a
+// run the removal failed to end.
+func TestCancelRemovedOwnerRuns_ARunThatEndedMeanwhileIsNoFailure(t *testing.T) {
+	s, st := tokenAuthServer(t, "legacy")
+	run := seedOwnedRunRow(t, st, "acme", "alice", "a_ending")
+	s.store = finishingListStore{st}
+	if _, err := s.cancelRemovedOwnerRuns(context.Background(), "acme", "alice", reasonOwnerDeleted); err != nil {
+		t.Fatalf("a run that ended meanwhile failed the removal: %v", err)
+	}
+	if got, _ := st.GetRun(context.Background(), run.ID); got.Status != store.RunCompleted {
+		t.Fatalf("run = %s; want left completed", got.Status)
+	}
+}
