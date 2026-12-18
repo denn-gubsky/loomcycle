@@ -387,3 +387,27 @@ func TestAppCall_RecordsPastTheCapAreCountedOnTheNextRecord(t *testing.T) {
 		t.Errorf("audit records = %d, want every write (%d)", n, appRecordsPerMinute+over+1)
 	}
 }
+
+// A tool name the program made up goes into a refusal's record bounded and
+// printable, never as the program sent it.
+func TestAppCall_AProgramsToolNameIsBoundedInItsRecord(t *testing.T) {
+	h := newAppHarness(t)
+	h.done()
+	var got []providers.AppCallInfo
+	h.r.register(loop.LiveRun{Ctx: h.runCtx, AgentName: "prog", Dispatcher: tools.NewDispatcher([]tools.Tool{h.path}), Emit: func(ev providers.Event) {
+		if ev.Type == providers.EventAppCall {
+			got = append(got, *ev.AppCall)
+		}
+	}})
+	name := "Pa\x00th\n\x1b[31m" + strings.Repeat("A", 1000)
+	if r := h.r.call(context.Background(), h.bind(t), name, json.RawMessage(appLs)); !r.IsError {
+		t.Fatalf("a made-up tool = %+v, want refused", r)
+	}
+	if len(got) != 1 {
+		t.Fatalf("records = %d, want the refusal's", len(got))
+	}
+	tool := got[0].Tool
+	if len(tool) > appToolNameMax || strings.ContainsAny(tool, "\x00\n\x1b") || !strings.HasPrefix(tool, "Pa?th??[31m") {
+		t.Errorf("recorded tool = %q, want at most %d printable bytes", tool, appToolNameMax)
+	}
+}

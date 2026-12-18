@@ -10,7 +10,10 @@ import (
 	"slices"
 	"sync"
 	"sync/atomic"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/denn-gubsky/loomcycle/internal/appgrant"
 	"github.com/denn-gubsky/loomcycle/internal/audit"
@@ -532,6 +535,8 @@ const appSummaryKeep = 2 << 10
 // transcript, and, for a call that ran and may have written, an audit
 // record with transport app.
 func (r *appRuns) noteCall(key AppBindingKey, tool string, input json.RawMessage, res tools.Result, rec appCallRecord, took time.Duration) {
+	// The program names the tool: a refused call's name may be anything.
+	tool = appToolShown(tool)
 	slog.Debug("workspace app call", "run_id", key.RunID, "workspace_id", key.WorkspaceID,
 		"tool", tool, "outcome", rec.outcome, "code", rec.code, "bytes", len(input), "took", took)
 	if rec.e == nil || !rec.record {
@@ -562,6 +567,23 @@ func (r *appRuns) noteCall(key AppBindingKey, tool string, input json.RawMessage
 	}); err != nil {
 		slog.Warn("workspace app call: audit record failed", "run_id", key.RunID, "tool", tool, "err", err)
 	}
+}
+
+// appToolNameMax bounds a tool name as a record shows it; no tool a program
+// may call has a longer name.
+const appToolNameMax = 64
+
+// appToolShown is a program-supplied tool name fit for a log line and a
+// record: at most appToolNameMax bytes, each rune that does not print
+// replaced by "?".
+func appToolShown(tool string) string {
+	tool = cutUTF8(tool, appToolNameMax)
+	return strings.Map(func(r rune) rune {
+		if r == utf8.RuneError || !unicode.IsPrint(r) {
+			return '?'
+		}
+		return r
+	}, tool)
 }
 
 // summary is b masked, then cut, for an app_call event. The whole text is
