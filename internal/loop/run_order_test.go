@@ -26,7 +26,7 @@ func TestRunLoop_StepsRunInTheirOrder(t *testing.T) {
 		}
 	}
 	setup := []string{"defaults", "observe", "iteration_cap", "run_meta", "effort", "conversation", "images",
-		"event:" + string(providers.EventStarted), "start_hooks", "modes", "heartbeat", "holders"}
+		"event:" + string(providers.EventStarted), "start_hooks", "modes", "heartbeat", "holders", "live"}
 
 	t.Run("append", func(t *testing.T) {
 		got = nil

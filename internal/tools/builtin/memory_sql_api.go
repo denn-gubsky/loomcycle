@@ -32,7 +32,37 @@ const (
 	SQLCodeTimeout          = "timeout"
 	SQLCodeSQLError         = "sql_error"
 	SQLCodeDisabled         = "sqlmem_disabled"
+	// SQLCodeTxnOpen: a workspace program's statement while its run holds an
+	// explicit transaction open on the scope (RFC IO).
+	SQLCodeTxnOpen = "sql_txn_open"
 )
+
+// sqlTxnRoute decides once, for one statement, whether it runs on the run
+// tree's open transaction (txn), or is refused (f). A workspace program's
+// statement (RFC IO) never runs on it: the transaction is keyed on the run
+// tree, so the statement would join the agent's transaction, its error would
+// abort it on Postgres, and its writes would commit or roll back with the
+// agent's. It is refused while one is open and otherwise always takes the
+// plain path, so a transaction the agent opens after this read is never
+// joined: on SQLite the plain statement waits for the scope's one connection,
+// on Postgres it runs on its own. Running it beside an open transaction
+// instead is no option: on SQLite that waits on the connection the agent's
+// transaction holds.
+func (m *Memory) sqlTxnRoute(ctx context.Context, op, txnID string) (txn bool, f *SQLFailure) {
+	open := m.txnOpen
+	if open == nil {
+		open = m.SqlMem.InTxn
+	}
+	inTxn := txnID != "" && open(txnID)
+	if _, app := tools.AppCallOf(ctx); !app {
+		return inTxn, nil
+	}
+	if inTxn {
+		return false, newSQLFailure(SQLCodeTxnOpen, errBusiness(op+": the run has a SQL transaction open on this scope, and a workspace program's statement would run inside it",
+			"Wait until the agent commits or rolls back (sql_commit or sql_rollback), then send the statement again."))
+	}
+	return false, nil
+}
 
 // SQLFailure is a failed SQL Memory call.
 type SQLFailure struct {
@@ -197,10 +227,14 @@ func (m *Memory) sqlQueryCore(ctx context.Context, requested, statement string, 
 		return nil, f
 	}
 	txnID := currentSqlTxnID(ctx, scope, scopeID)
+	useTxn, f := m.sqlTxnRoute(ctx, op, txnID)
+	if f != nil {
+		return nil, f
+	}
 	start := time.Now()
 	var res *sqlmem.QueryResult
 	var qerr error
-	if txnID != "" && m.SqlMem.InTxn(txnID) {
+	if useTxn {
 		res, qerr = m.SqlMem.QueryTxnCapped(ctx, txnID, statement, args)
 	} else {
 		res, qerr = m.SqlMem.QueryCapped(ctx, key, statement, args)
@@ -245,10 +279,14 @@ func (m *Memory) sqlExecCore(ctx context.Context, requested, statement string, r
 		return nil, f
 	}
 	txnID := currentSqlTxnID(ctx, scope, scopeID)
+	useTxn, f := m.sqlTxnRoute(ctx, op, txnID)
+	if f != nil {
+		return nil, f
+	}
 	start := time.Now()
 	var res *sqlmem.ExecResult
 	var xerr error
-	if txnID != "" && m.SqlMem.InTxn(txnID) {
+	if useTxn {
 		res, xerr = m.SqlMem.ExecTxn(ctx, txnID, statement, args, quota)
 	} else {
 		res, xerr = m.SqlMem.Exec(ctx, key, statement, args, quota)

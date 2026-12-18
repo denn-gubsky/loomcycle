@@ -97,6 +97,9 @@ type ProviderResolver interface {
 
 // Server holds dependencies and serves HTTP requests.
 type Server struct {
+	// appRuns is the live-run registry a workspace program's call runs
+	// through (RFC IO, apprun.go); every loop is lent to it by runLoop.
+	appRuns *appRuns
 	// bearerBlocks caches the sources the failed-bearer throttle blocked
 	// (bearer_throttle.go).
 	bearerBlocks bearerBlocks
@@ -960,6 +963,7 @@ func New(cfg *config.Config, pr ProviderResolver, builtinTools []tools.Tool, sem
 		s.contextPlugins = cp
 	}
 	s.residentReg = newResidentRegistry() // RFC BK: resident interactive sub-agents
+	s.appRuns = newAppRuns(s.appEnabled, s.appMaxRequest, s.appDefGrant)
 	s.liveChildren = tools.NewLiveChildren(s.maxLiveChildren)
 	s.tools = append(s.tools, &builtin.AgentTool{
 		// Run drops the run_id (the common sequential/spawn path); RunDetailed
@@ -6956,7 +6960,7 @@ func (s *Server) runSubRun(ctx context.Context, name, systemExtra, prompt, defID
 		// verdict; the Agent tool puts it on ctx (nil when unbounded).
 		prep.Opts.OnReviewHold = teamrun.HoldObserver(ctx)
 	}
-	res, runErr := loop.Run(prep.LoopCtx, prep.Opts)
+	res, runErr := s.runLoop(prep.LoopCtx, prep.Opts)
 	s.finishRunWithCancel(ctx, prep.SteerCtx, prep.RunID, res, runErr, prep.Meta)
 	if hold != nil {
 		hold.released(terminalStatusOf(prep.SteerCtx, res, runErr))
@@ -7133,7 +7137,7 @@ func (s *Server) runTeamMember(ctx context.Context, name string, p teamrun.Promp
 	// The state's timeout_ms clock stops while this member is held for a
 	// verdict, so a person reviewing it is never raced by the walk.
 	prep.Opts.OnReviewHold = teamrun.HoldObserver(ctx)
-	res, runErr := loop.Run(prep.LoopCtx, prep.Opts)
+	res, runErr := s.runLoop(prep.LoopCtx, prep.Opts)
 	s.finishRunWithCancel(ctx, prep.SteerCtx, prep.RunID, res, runErr, prep.Meta)
 	out := teamrun.SpawnResult{RunID: prep.RunID, Status: string(terminalStatusOf(prep.SteerCtx, res, runErr))}
 	if runErr != nil {

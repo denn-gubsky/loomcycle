@@ -761,7 +761,7 @@ func (s *Server) runResumed(l resumedLaunch) {
 			emit(providers.Event{Type: providers.EventLimit, Limit: &info})
 		}
 		s.runPhase("resume.loop")
-		loopRes, runErr = loop.Run(l.loopCtx, runOpts)
+		loopRes, runErr = s.runLoop(l.loopCtx, runOpts)
 	}
 	if runErr != nil {
 		if ev := runErrorEvent(runErr); ev.ErrorInfo != nil || !loopErr.is(ev.Error) {

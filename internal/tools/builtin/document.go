@@ -1315,6 +1315,12 @@ func (d *Document) executeGated(ctx context.Context, in docInput, raw json.RawMe
 	if err := d.ensureSchema(ctx, key); err != nil {
 		return errFrom("document: schema init: "+err.Error(), err), nil
 	}
+	// RFC IO A1 §5: a workspace program changes nothing of the tenant ontology,
+	// by any op, before the
+	// other guards so a program meets one answer; see document_app_ontology.go.
+	if refused := d.appOntologyWriteRefusal(ctx, key, in); refused != nil {
+		return *refused, nil
+	}
 	// RFC FY Part C: the names the runtime finds tenant-wide documents by are the
 	// operator's to give; see document_ontology_identity.go.
 	if res, handled := d.ensureEntitiesDocument(ctx, key, mscope, in, raw); handled {
@@ -3043,7 +3049,12 @@ func (d *Document) createDocument(ctx context.Context, key sqlmem.ScopeKey, msco
 	// documents in ONE scope would share that slot; the default segment falls back
 	// to the (unique) doc id when the title slugifies to empty, and a caller that
 	// needs collision-proof naming should pass an explicit `path`.
-	if p, perr := d.registerDocDirentAs(ctx, key, docID, docPath, in.claimPath); perr != nil {
+	// A program's document made without a path claims its default name, never
+	// re-pointing one another document holds (RFC IO §12.1, ClaimDocumentPath):
+	// create_document, import_md, import_canvas and File import all make it here.
+	_, app := tools.AppCallOf(ctx)
+	claim := in.claimPath || (app && in.Path == "")
+	if p, perr := d.registerDocDirentAs(ctx, key, docID, docPath, claim); perr != nil {
 		resp["path_warning"] = "document created but path registration failed: " + perr.Error()
 		if errors.Is(perr, errDirentTaken) {
 			resp["path_taken"] = true

@@ -700,7 +700,7 @@ func (s *Server) openResidentChild(ctx context.Context, name, prompt, defID stri
 			live[0]()
 			releaseTree()
 		}()
-		res, runErr := loop.Run(prep.LoopCtx, prep.Opts)
+		res, runErr := s.runLoop(prep.LoopCtx, prep.Opts)
 		if runErr == nil && builtin.UnfinishedStop(res.StopReason) {
 			// Its run ended — not parked — on a turn the provider cut or
 			// stopped; OnTurnEnd fires only at a park.

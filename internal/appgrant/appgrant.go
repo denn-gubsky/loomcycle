@@ -46,6 +46,9 @@ const (
 	// RefuseSQLUnclassifiable: a sql_exec statement the classifier cannot
 	// place, more than one statement among them.
 	RefuseSQLUnclassifiable = "app_sql_unclassifiable"
+	// RefuseWorkspaceNotBound: a workspace: reference to a workspace other
+	// than the one the program's binding is of (a sibling, a shared one).
+	RefuseWorkspaceNotBound = "app_workspace_not_bound"
 	// RefuseInputInvalid: the input is not a JSON object, or lacks its op.
 	RefuseInputInvalid = "app_input_invalid"
 )
@@ -115,6 +118,10 @@ type Grant struct {
 	// budget itself is counted by the binding (PR8); without one no model
 	// call passes.
 	ModelBudget bool
+	// Workspace and WorkspaceID are the workspace the binding is of: its name
+	// as the run names it, and its id. A workspace: reference may name only
+	// it; empty refuses every workspace: reference.
+	Workspace, WorkspaceID string
 }
 
 // Decision is Check's answer for one call.
@@ -133,8 +140,9 @@ type Decision struct {
 	// ocr never whatever the agent's own setting is (A1 §2). The caller
 	// rewrites the input.
 	ForceOCRNever bool
-	// CheckOntologyEntry: a Document update_chunk, which is refused when
-	// its chunk is an entry of the tenant ontology (A1 §5). That needs the
+	// CheckOntologyEntry: a Document op that can change or remove a chunk
+	// or document (DocumentOpChangesContent), which is refused when what it
+	// touches is in the tenant ontology's documents (A1 §5). That needs the
 	// store, so the caller checks it.
 	CheckOntologyEntry bool
 	// ForceNoSTT: a File extract by a grant without File transcribe and a
@@ -314,7 +322,7 @@ func calcRules(g Grant, input []byte, d *Decision) ([]string, *Error) {
 		raw   string
 		write bool
 	}
-	refs := make([]ref, 0, len(in.From)+1)
+	var refs []ref // no capacity from the input's size (CodeQL go/allocation-size-overflow)
 	if in.To != nil {
 		d.need("call:to")
 		refs = append(refs, ref{*in.To, true})
@@ -372,6 +380,9 @@ func fileRules(g Grant, op string, input []byte, d *Decision) ([]string, *Error)
 	}
 	if err := json.Unmarshal(input, &in); err != nil {
 		return nil, refuse(RefuseInputInvalid, "File: %v", err)
+	}
+	if e := workspaceRefRule(g, input); e != nil {
+		return nil, e
 	}
 	switch op {
 	case "extract":
@@ -509,8 +520,8 @@ func documentRules(op string, input []byte, d *Decision) ([]string, *Error) {
 		if in.PlanFingerprint != "" || in.MergeInto != "" {
 			return nil, refuse(RefuseOpForbidden, "Document %s of an ontology entry is refused to a program whatever the grant says", op)
 		}
-		d.CheckOntologyEntry = op == "update_chunk"
 	}
+	d.CheckOntologyEntry = DocumentOpChangesContent(op)
 	scopes := []string{orDefault(in.Scope, documentDefaultScope)}
 	if in.ToScope != "" {
 		scopes = append(scopes, in.ToScope)
@@ -598,4 +609,44 @@ func TableOps(tool string) []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// workspaceRefRule refuses a File input that names a workspace other than the
+// binding's in any workspace:<name>:<path> reference, anywhere in it: a
+// program reaches its own workspace only, never a sibling the run also opened
+// nor one another run shared with it (<name>@<agent>). The tool checks the
+// workspace's id again where it resolves the reference.
+func workspaceRefRule(g Grant, input []byte) *Error {
+	var v any
+	if err := json.Unmarshal(input, &v); err != nil {
+		return refuse(RefuseInputInvalid, "File: %v", err)
+	}
+	var bad string
+	var walk func(any)
+	walk = func(v any) {
+		switch x := v.(type) {
+		case string:
+			rest, ok := strings.CutPrefix(strings.TrimSpace(x), "workspace:")
+			if !ok || bad != "" {
+				return
+			}
+			name, _, _ := strings.Cut(rest, ":")
+			if g.Workspace == "" || name != g.Workspace {
+				bad = x
+			}
+		case []any:
+			for _, e := range x {
+				walk(e)
+			}
+		case map[string]any:
+			for _, e := range x {
+				walk(e)
+			}
+		}
+	}
+	walk(v)
+	if bad != "" {
+		return refuse(RefuseWorkspaceNotBound, "File: %q names a workspace other than the program's own", bad)
+	}
+	return nil
 }

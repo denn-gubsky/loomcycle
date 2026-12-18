@@ -260,15 +260,38 @@ func TestAppGrant_SQLExecNeedsDefineForDDL(t *testing.T) {
 	wantRefusal(t, Check(g, "Memory", exec("DELETE FROM t; DROP TABLE t")), RefuseSQLUnclassifiable)
 }
 
-// A1 §5: update_chunk on an entry of the tenant ontology is refused, which
-// needs the store, so Check asks its caller to look.
-func TestAppGrant_UpdateChunkAsksForTheOntologyCheck(t *testing.T) {
-	g := Grant{Tools: map[string][]string{"Document": {"update_chunk", "move_chunk"}}, Scopes: []string{"user"}}
-	if d := Check(g, "Document", []byte(`{"op":"update_chunk","id":"c","revision":2}`)); d.Refusal != nil || !d.CheckOntologyEntry {
-		t.Errorf("update_chunk: decision %+v, want allowed with the ontology check asked for", d)
+// A1 §5: a Document op that can change or remove a chunk or document is
+// refused on the tenant ontology's documents, which needs the store, so Check
+// asks its caller to look: for every such op, not only update_chunk. A read
+// or a proposal changes nothing and asks nothing.
+func TestAppGrant_EveryContentChangingDocumentOpAsksForTheOntologyCheck(t *testing.T) {
+	for _, op := range []string{"update_chunk", "move_chunk", "delete_chunk", "delete_document", "upsert_chunk",
+		"set_annotation", "delete_annotation", "add_tags", "remove_tags", "define_type", "create_chunk",
+		"reorder_chunk", "supersede_chunk", "set_path", "set_asset", "move_documents", "copy_documents",
+		"import_md", "import_canvas", "link_chunks", "unlink_chunks", "lease", "release", "remember"} {
+		if !DocumentOpChangesContent(op) {
+			t.Errorf("%s does not count as changing content", op)
+		}
+		g := Grant{Tools: map[string][]string{"Document": {op}}, Scopes: []string{"user"}}
+		if d := Check(g, "Document", []byte(`{"op":"`+op+`","id":"c"}`)); d.Refusal == nil && !d.CheckOntologyEntry {
+			t.Errorf("%s: decision %+v, want the ontology check asked for", op, d)
+		}
 	}
-	if d := Check(g, "Document", []byte(`{"op":"move_chunk","id":"c"}`)); d.Refusal != nil || d.CheckOntologyEntry {
-		t.Errorf("move_chunk: decision %+v", d)
+	for _, op := range []string{"get_chunk", "export_md", "search", "propose_entity", "propose_statement"} {
+		g := Grant{Tools: map[string][]string{"Document": {op}}, Scopes: []string{"user"}}
+		if d := Check(g, "Document", []byte(`{"op":"`+op+`","id":"c"}`)); d.Refusal != nil || d.CheckOntologyEntry {
+			t.Errorf("%s: decision %+v, want allowed with no ontology check", op, d)
+		}
+	}
+}
+
+// documentReads is the table's reads, each a name the table knows as one.
+func TestDocumentReads_AreReadsOfTheDocumentTable(t *testing.T) {
+	names := opTables["Document"].names
+	for op := range documentReads {
+		if k, ok := names[op]; !ok || k != kindRead {
+			t.Errorf("%s is in documentReads but the Document table has it as %v (known %v)", op, k, ok)
+		}
 	}
 }
 
@@ -399,7 +422,7 @@ func TestAppGrant_SQLTransactionsAreUnsupported(t *testing.T) {
 // commit writes back to the scope its checkout recorded, not one in its
 // input: no input scope is judged, and the caller must check the record.
 func TestAppGrant_CommitScopeIsTheCheckoutsRecord(t *testing.T) {
-	g := Grant{Tools: map[string][]string{"File": {"commit"}}, Scopes: []string{"user"}}
+	g := Grant{Tools: map[string][]string{"File": {"commit"}}, Scopes: []string{"user"}, Workspace: "w"}
 	d := Check(g, "File", []byte(`{"op":"commit","path":"workspace:w:docs/","scope":"tenant"}`))
 	wantAllowed(t, d, "commit")
 	if !d.CheckRecordedScope {
@@ -409,7 +432,7 @@ func TestAppGrant_CommitScopeIsTheCheckoutsRecord(t *testing.T) {
 
 // extract with to and overwrite replaces what is there.
 func TestAppGrant_ExtractOverwriteNeedsItsName(t *testing.T) {
-	g := Grant{Tools: map[string][]string{"File": {"extract"}}}
+	g := Grant{Tools: map[string][]string{"File": {"extract"}}, Workspace: "w"}
 	d := Check(g, "File", []byte(`{"op":"extract","path":"a","to":"workspace:w:out/","overwrite":true}`))
 	wantRefusal(t, d, RefuseOpNotGranted)
 	if d.Name != "extract:overwrite" || !d.Removes {
@@ -447,10 +470,10 @@ func TestAppGrant_UpsertingDocumentOpsRemove(t *testing.T) {
 func TestAppGrant_EveryQualifierIsNeeded(t *testing.T) {
 	both := `{"op":"extract","path":"a","ocr":"auto","to":"workspace:w:out/","overwrite":true}`
 	for _, names := range [][]string{{"extract:ocr"}, {"extract:overwrite"}, {"extract", "extract:ocr"}} {
-		g := Grant{Tools: map[string][]string{"File": names}, ModelBudget: true}
+		g := Grant{Tools: map[string][]string{"File": names}, ModelBudget: true, Workspace: "w"}
 		wantRefusal(t, Check(g, "File", []byte(both)), RefuseOpNotGranted)
 	}
-	g := Grant{Tools: map[string][]string{"File": {"extract:ocr", "extract:overwrite"}}, ModelBudget: true}
+	g := Grant{Tools: map[string][]string{"File": {"extract:ocr", "extract:overwrite"}}, ModelBudget: true, Workspace: "w"}
 	d := Check(g, "File", []byte(both))
 	if d.Refusal != nil || !slices.Equal(d.Names, []string{"extract:ocr", "extract:overwrite"}) || !d.Model || !d.Removes || d.ForceOCRNever {
 		t.Errorf("both named: %+v", d)
@@ -494,4 +517,22 @@ func TestAppGrant_ImportsNameTheirPathLikeCreateDocument(t *testing.T) {
 			}
 		}
 	}
+}
+
+// A program reaches its own workspace only: a workspace: reference anywhere in
+// a File input that names a sibling, or one another run shared, is refused.
+func TestAppGrant_FileReachesOnlyTheBoundWorkspace(t *testing.T) {
+	g := Grant{Tools: map[string][]string{"File": {"copy", "extract", "checkout"}}, Scopes: []string{"user"}, Workspace: "ws_a"}
+	for _, in := range []string{
+		`{"op":"copy","from":"workspace:ws_b:secrets/key.txt","to":"workspace:ws_a:loot/"}`,
+		`{"op":"copy","from":"workspace:ws_a:a.txt","to":"workspace:ws_b:a.txt"}`,
+		`{"op":"copy","from":"workspace:ws_a@agent1:a.txt","to":"workspace:ws_a:a.txt"}`,
+		`{"op":"extract","path":"workspace:ws_b:a.pdf"}`,
+		`{"op":"checkout","under_path":"/kb","to":"workspace:ws_b:docs/"}`,
+	} {
+		wantRefusal(t, Check(g, "File", []byte(in)), RefuseWorkspaceNotBound)
+	}
+	wantAllowed(t, Check(g, "File", []byte(`{"op":"copy","from":"workspace:ws_a:a.txt","to":"workspace:ws_a:b.txt"}`)), "copy")
+	unbound := Grant{Tools: g.Tools, Scopes: g.Scopes}
+	wantRefusal(t, Check(unbound, "File", []byte(`{"op":"extract","path":"workspace:ws_a:a.pdf"}`)), RefuseWorkspaceNotBound)
 }

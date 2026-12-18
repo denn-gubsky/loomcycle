@@ -20,6 +20,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/denn-gubsky/loomcycle/internal/appgrant"
 	"github.com/denn-gubsky/loomcycle/internal/convert"
 	"github.com/denn-gubsky/loomcycle/internal/fence"
 	"github.com/denn-gubsky/loomcycle/internal/files/extract"
@@ -339,6 +340,14 @@ func (f *File) extract(ctx context.Context, in fileInput) (tools.Result, error) 
 	name := filepath.Base(rel)
 	mt := inbox.Sniff("", head[:n], name)
 	if isRecording(mt) {
+		// A program's extract transcribes only when its grant names File
+		// transcribe and has a model budget (RFC IO §12.1): Check cannot see
+		// the file's type, so it is asked here. When the grant allows it, the
+		// speech-to-text call is the budget's to charge (RFC IO PR8).
+		if c, app := tools.AppCallOf(ctx); app && c.Decision.ForceNoSTT {
+			return tools.AppRefusal(&appgrant.Error{Code: appgrant.RefuseOpNotGranted,
+				Detail: fmt.Sprintf("File extract of %s runs speech-to-text, which needs File transcribe and a model_budget in the program's grant", r.raw)}), nil
+		}
 		// A recording's text is its speech: extract hands it to transcribe,
 		// so an agent need not know which op a file needs.
 		call, res, ok := f.sttRequest(ctx, in)
@@ -973,6 +982,11 @@ func fileDocumentGrant(ctx context.Context, in fileInput, scope string) (tools.R
 	}
 	call["via"] = FileToolName
 	b, _ := json.Marshal(call)
+	// A program's import makes an import_md its grant must name, path and
+	// reimport included (RFC IO Amendment 1 §4).
+	if res, refused := tools.AppNestedRefusal(ctx, "Document", b); refused {
+		return res, false
+	}
 	if res, ok := tools.HookPreCheck(ctx, "Document", b); !ok {
 		return classified("import: refused by a Document hook: "+res.Text, tools.CategoryPermission, false,
 			"Ask the operator about the hook."), false

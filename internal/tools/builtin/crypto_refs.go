@@ -13,6 +13,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/denn-gubsky/loomcycle/internal/appgrant"
 	"github.com/denn-gubsky/loomcycle/internal/fsops"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -160,11 +161,39 @@ func checkRefGrant(ctx context.Context, r dataRef, write bool, via, instead stri
 		return errPermission(fmt.Sprintf("%s needs the %s tool, which this run does not have", r.raw, need),
 			instead+", or ask an operator to grant the tool."), false
 	}
+	// A program's call (RFC IO) holds a Memory or Document reference to its
+	// grant: the read or write name on that tool, and the reference's scope.
+	// A volume reference is the File grant's own reach (and Calc's are
+	// refused by appgrant.Check), so it is not asked as a Read or Write call.
+	if r.kind != refVolume {
+		if res, refused := tools.AppNestedRefusal(ctx, need, r.hookInput(write, via)); refused {
+			return res, false
+		}
+	} else if res, refused := appVolumeRefusal(ctx, r, write, via); refused {
+		return res, false
+	}
 	if res, ok := tools.HookPreCheck(ctx, need, r.hookInput(write, via)); !ok {
 		return classified(fmt.Sprintf("%s: refused by a %s hook: %s", r.raw, need, res.Text), tools.CategoryPermission, false,
 			instead+", or ask the operator about the hook."), false
 	}
 	return tools.Result{}, true
+}
+
+// appVolumeRefusal holds a volume reference that a tool other than File
+// reaches for a program's call (Document's import_md reading an image) to the
+// grant: the program must hold File, or Read for a read — the tools that
+// reach a volume themselves. Without either, a Document grant would read any
+// file of the run's volumes into a document.
+func appVolumeRefusal(ctx context.Context, r dataRef, write bool, via string) (tools.Result, bool) {
+	c, app := tools.AppCallOf(ctx)
+	if !app || via == FileToolName {
+		return tools.Result{}, false
+	}
+	if len(c.Grant.Tools[FileToolName]) > 0 || (!write && slices.Contains(c.Grant.Tools["Read"], "call")) {
+		return tools.Result{}, false
+	}
+	return tools.AppRefusal(&appgrant.Error{Code: appgrant.RefuseToolNotGranted,
+		Detail: fmt.Sprintf("%s: %s reaches a volume, which needs File or Read in the program's grant", r.raw, via)}), true
 }
 
 // hookInput is the call the reference stands for, in the referenced tool's

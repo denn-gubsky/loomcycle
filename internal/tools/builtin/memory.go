@@ -156,6 +156,10 @@ type Memory struct {
 	// functions were found not to reach a document table (memory_sql_doc_guard.go).
 	// It lives on the tool, beside the SqlMem it describes, so it cannot outlive it.
 	docGuardChecked sync.Map
+
+	// txnOpen is SqlMem.InTxn; a test replaces it to make a transaction open
+	// between two reads.
+	txnOpen func(txnID string) bool
 }
 
 // backend resolves the memrank.Backend the data ops route through,
