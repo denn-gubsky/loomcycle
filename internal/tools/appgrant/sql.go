@@ -8,8 +8,7 @@ import (
 type SQLKind uint8
 
 const (
-	// SQLWrite needs sql_exec: INSERT, UPDATE, DELETE, REPLACE, MERGE, or a
-	// WITH leading to one of them.
+	// SQLWrite needs sql_exec: INSERT, UPDATE, DELETE, REPLACE or MERGE.
 	SQLWrite SQLKind = iota + 1
 	// SQLDefine needs define (A1 §1): CREATE, ALTER, DROP, TRUNCATE,
 	// COMMENT, GRANT, REVOKE.
@@ -24,8 +23,10 @@ var defineKeywords = map[string]bool{
 // writeKeywords is an allowlist, not "everything that is not DDL": a
 // statement that is neither (PRAGMA, ATTACH, VACUUM, SET, COPY, DO, CALL, a
 // SELECT INTO that makes a table, ...) is refused rather than guessed at.
+// WITH is left out: what follows its CTE list can be a SELECT INTO, which
+// makes a table in Postgres, and telling that apart needs a parser.
 var writeKeywords = map[string]bool{
-	"INSERT": true, "UPDATE": true, "DELETE": true, "REPLACE": true, "MERGE": true, "WITH": true,
+	"INSERT": true, "UPDATE": true, "DELETE": true, "REPLACE": true, "MERGE": true,
 }
 
 // ClassifySQL places one sql_exec statement by its first keyword, past
@@ -59,7 +60,7 @@ func ClassifySQL(stmt string) (SQLKind, *Error) {
 	case kw == "":
 		return 0, refuse(RefuseSQLUnclassifiable, "sql_exec: the statement is empty")
 	}
-	return 0, refuse(RefuseSQLUnclassifiable, "sql_exec: a %s statement is not offered to programs (a write needs INSERT, UPDATE, DELETE, REPLACE, MERGE or WITH; DDL needs CREATE, ALTER, DROP, TRUNCATE, COMMENT, GRANT or REVOKE)", kw)
+	return 0, refuse(RefuseSQLUnclassifiable, "sql_exec: a %s statement is not offered to programs (a write needs INSERT, UPDATE, DELETE, REPLACE or MERGE; DDL needs CREATE, ALTER, DROP, TRUNCATE, COMMENT, GRANT or REVOKE)", kw)
 }
 
 // dialect is what one backend's lexer quotes beyond '...' strings, "..."
@@ -80,9 +81,9 @@ var (
 
 // singleStatement scans stmt as dialect d lexes it and returns the text from
 // its first token on, or a refusal when a ; ends one statement and anything
-// but whitespace and comments follows it. Block comments nest, as in
-// Postgres; SQLite's do not, but a nested reading only ever ends later, and
-// the Postgres reading must pass too.
+// but whitespace and comments follows it. A block comment holding a second
+// /* is refused: Postgres nests block comments and SQLite ends one at the
+// first */, so the two would read different text as code.
 func singleStatement(s string, d dialect) (string, *Error) {
 	start := -1    // the first byte of the first token
 	ended := false // a ; has ended a statement
@@ -99,23 +100,15 @@ func singleStatement(s string, d dialect) (string, *Error) {
 			}
 			continue
 		case c == '/' && i+1 < n && s[i+1] == '*':
-			depth, j := 1, i+2
-			for j < n && depth > 0 {
-				switch {
-				case s[j] == '/' && j+1 < n && s[j+1] == '*':
-					depth++
-					j += 2
-				case s[j] == '*' && j+1 < n && s[j+1] == '/':
-					depth--
-					j += 2
-				default:
-					j++
-				}
-			}
-			if depth > 0 {
+			body := s[i+2:]
+			end := strings.Index(body, "*/")
+			if end < 0 {
 				return "", refuse(RefuseSQLUnclassifiable, "sql_exec: an unterminated comment")
 			}
-			i = j
+			if strings.Contains(body[:end], "/*") {
+				return "", refuse(RefuseSQLUnclassifiable, "sql_exec: a block comment holding /* reads differently on the two database backends")
+			}
+			i += 2 + end + 2
 			continue
 		case c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v':
 			i++

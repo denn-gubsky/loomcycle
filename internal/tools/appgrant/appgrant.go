@@ -186,7 +186,7 @@ func Check(g Grant, tool string, input []byte) Decision {
 		}
 		d.Name = head.Op
 	}
-	scopes, refusal := argumentRules(tool, head.Op, trimmed, &d)
+	scopes, refusal := argumentRules(g, tool, head.Op, trimmed, &d)
 	if refusal != nil {
 		d.Refusal = refusal
 		return d
@@ -218,18 +218,10 @@ const (
 
 // argumentRules turns one call into the grant name it needs (on d.Name),
 // refuses an argument §6 forbids, and returns the scopes the call names.
-func argumentRules(tool, op string, input []byte, d *Decision) ([]string, *Error) {
+func argumentRules(g Grant, tool, op string, input []byte, d *Decision) ([]string, *Error) {
 	switch tool {
 	case "Calc":
-		var in struct {
-			To *string `json:"to"`
-		}
-		if err := json.Unmarshal(input, &in); err != nil {
-			return nil, refuse(RefuseInputInvalid, "Calc: %v", err)
-		}
-		if in.To != nil {
-			d.Name = "call:to"
-		}
+		return calcRules(g, input, d)
 	case "Path":
 		var in struct {
 			Scope string `json:"scope"`
@@ -244,6 +236,70 @@ func argumentRules(tool, op string, input []byte, d *Decision) ([]string, *Error
 		return memoryRules(op, input, d)
 	case "Document":
 		return documentRules(op, input, d)
+	}
+	return nil, nil
+}
+
+// calcRules holds Calc's from and to references to the grant (RFC IO
+// Amendment 1 §4): each names a Memory key or a Document chunk, needs the
+// read or write name on that tool, and its scope is one the call names. A
+// volume or workspace reference is refused: the run's volume grant is not
+// the program's, and v1 offers programs no Calc reach into either.
+func calcRules(g Grant, input []byte, d *Decision) ([]string, *Error) {
+	var in struct {
+		From map[string]string `json:"from"`
+		To   *string           `json:"to"`
+	}
+	if err := json.Unmarshal(input, &in); err != nil {
+		return nil, refuse(RefuseInputInvalid, "Calc: %v", err)
+	}
+	type ref struct {
+		raw   string
+		write bool
+	}
+	refs := make([]ref, 0, len(in.From)+1)
+	if in.To != nil {
+		d.Name = "call:to"
+		refs = append(refs, ref{*in.To, true})
+	}
+	names := make([]string, 0, len(in.From))
+	for name := range in.From {
+		names = append(names, name)
+	}
+	slices.Sort(names) // a stable first refusal
+	for _, name := range names {
+		refs = append(refs, ref{in.From[name], false})
+	}
+	for _, r := range refs {
+		kind, rest, _ := strings.Cut(r.raw, ":")
+		var tool, need string
+		switch kind {
+		case "memory":
+			tool, need = "Memory", "get"
+			if r.write {
+				need = "set"
+			}
+		case "document":
+			tool, need = "Document", "get_chunk"
+			if r.write {
+				need = "update_chunk"
+				d.CheckOntologyEntry = true
+			}
+		case "volume", "workspace":
+			return nil, refuse(RefuseToolUnsupported, "Calc: a %s reference (%q) is not offered to programs; pass the data in vars", kind, r.raw)
+		default:
+			return nil, refuse(RefuseInputInvalid, "Calc: %q is not a memory:<scope>/<key> or document:<scope>/<chunk_id> reference", r.raw)
+		}
+		scope, id, ok := strings.Cut(rest, "/")
+		if !ok || id == "" || !ValidScope(scope) {
+			return nil, refuse(RefuseInputInvalid, "Calc: %q is not a %s:<scope>/<id> reference with scope agent, user or tenant", r.raw, kind)
+		}
+		if !slices.Contains(g.Scopes, scope) {
+			return nil, refuse(RefuseScopeNotGranted, "Calc: %q names scope %q, which the program's grant does not", r.raw, scope)
+		}
+		if !slices.Contains(g.Tools[tool], need) {
+			return nil, refuse(RefuseOpNotGranted, "Calc: %q needs %s %q in the program's grant", r.raw, tool, need)
+		}
 	}
 	return nil, nil
 }
@@ -331,12 +387,18 @@ func documentRules(op string, input []byte, d *Decision) ([]string, *Error) {
 		Write             string `json:"write"`
 		PlanFingerprint   string `json:"plan_fingerprint"`
 		MergeInto         string `json:"merge_into"`
+		AcrossScopes      bool   `json:"across_scopes"`
 		Evidence          []struct {
 			Scope string `json:"scope"`
 		} `json:"evidence"`
 	}
 	if err := json.Unmarshal(input, &in); err != nil {
 		return nil, refuse(RefuseInputInvalid, "Document: %v", err)
+	}
+	// across_scopes reads the subject in every scope the run may read, not
+	// only those the grant names.
+	if in.AcrossScopes {
+		return nil, refuse(RefuseScopeNotGranted, "Document across_scopes reaches scopes the program's grant does not name; ask each scope with its own call")
 	}
 	switch op {
 	case "delete_document":

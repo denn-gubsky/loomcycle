@@ -113,9 +113,10 @@ func TestAppGrant_DestructiveOpNeedsItsExactName(t *testing.T) {
 		{"Document", `{"op":"move_documents","to_scope":"user","dangling":"drop"}`, "move_documents", "move_documents:dangling"},
 		{"Document", `{"op":"classify","id":"c"}`, "classify", "classify:propose"},
 		{"Document", `{"op":"find_duplicates","propose":true}`, "find_duplicates", "find_duplicates:propose"},
-		{"Calc", `{"expr":"1+1","to":"memory:user:k"}`, "call", "call:to"},
+		{"Calc", `{"expr":"1+1","to":"memory:user/k"}`, "call", "call:to"},
 	} {
-		g := Grant{Tools: map[string][]string{tc.tool: {tc.plain}}, Scopes: scopes, ModelBudget: true}
+		// Memory set: Calc's to reference writes a key.
+		g := Grant{Tools: map[string][]string{tc.tool: {tc.plain}, "Memory": {"set"}}, Scopes: scopes, ModelBudget: true}
 		d := Check(g, tc.tool, []byte(tc.input))
 		wantRefusal(t, d, RefuseOpNotGranted)
 		if d.Name != tc.needs {
@@ -311,4 +312,51 @@ func TestValidateName_RefusesWhatNoGrantMayName(t *testing.T) {
 func jsonString(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
+}
+
+// Calc's from and to reach Memory and Document by reference: each reference
+// needs the grant's read or write name on that tool and a scope the grant
+// names, and a volume or workspace reference, or one that does not parse,
+// is refused.
+func TestAppGrant_CalcReferencesAreHeldToTheGrant(t *testing.T) {
+	base := func() Grant {
+		return Grant{Tools: map[string][]string{"Calc": {"call", "call:to"}, "Memory": {"get"}, "Document": {"get_chunk"}}, Scopes: []string{"user"}}
+	}
+	for _, tc := range []struct{ input, code string }{
+		{`{"expr":"x","from":{"x":"memory:tenant/k"}}`, RefuseScopeNotGranted},
+		{`{"expr":"x","from":{"x":"document:agent/c1"}}`, RefuseScopeNotGranted},
+		{`{"expr":"1","to":"memory:user/k"}`, RefuseOpNotGranted},    // needs Memory set
+		{`{"expr":"1","to":"document:user/c1"}`, RefuseOpNotGranted}, // needs Document update_chunk
+		{`{"expr":"1","to":"memory:tenant/k"}`, RefuseScopeNotGranted},
+		{`{"expr":"x","from":{"x":"volume:data.csv"}}`, RefuseToolUnsupported},
+		{`{"expr":"x","from":{"x":"workspace:w:a.csv"}}`, RefuseToolUnsupported},
+		{`{"expr":"1","to":"volume:out.csv"}`, RefuseToolUnsupported},
+		{`{"expr":"x","from":{"x":"memory:user"}}`, RefuseInputInvalid},
+		{`{"expr":"x","from":{"x":"memory:global/k"}}`, RefuseInputInvalid},
+		{`{"expr":"x","from":{"x":"http://x"}}`, RefuseInputInvalid},
+	} {
+		wantRefusal(t, Check(base(), "Calc", []byte(tc.input)), tc.code)
+	}
+	g := base()
+	g.Tools["Memory"] = []string{"get", "set"}
+	g.Tools["Document"] = []string{"get_chunk", "update_chunk"}
+	wantAllowed(t, Check(g, "Calc", []byte(`{"expr":"x","from":{"x":"memory:user/k","y":"document:user/c1"}}`)), "call")
+	wantAllowed(t, Check(g, "Calc", []byte(`{"expr":"1","to":"memory:user/k"}`)), "call:to")
+	d := Check(g, "Calc", []byte(`{"expr":"1","to":"document:user/c1"}`))
+	wantAllowed(t, d, "call:to")
+	if !d.CheckOntologyEntry {
+		t.Error("a Calc write to a chunk did not ask for the ontology check")
+	}
+	// A grant without the Memory read name cannot read a key through Calc.
+	g.Tools["Memory"] = []string{"set"}
+	wantRefusal(t, Check(g, "Calc", []byte(`{"expr":"x","from":{"x":"memory:user/k"}}`)), RefuseOpNotGranted)
+}
+
+// across_scopes reaches the other scopes a subject lives in, which the grant
+// does not name: refused to programs.
+func TestAppGrant_AcrossScopesIsRefused(t *testing.T) {
+	g := grantAll("Document")
+	wantRefusal(t, Check(g, "Document", []byte(`{"op":"get_document","id":"d","across_scopes":true}`)), RefuseScopeNotGranted)
+	wantRefusal(t, Check(g, "Document", []byte(`{"op":"list_facts","about":"c","across_scopes":true}`)), RefuseScopeNotGranted)
+	wantAllowed(t, Check(g, "Document", []byte(`{"op":"get_document","id":"d","across_scopes":false}`)), "get_document")
 }

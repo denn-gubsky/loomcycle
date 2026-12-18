@@ -15,7 +15,7 @@ func TestDDL_CreateAlterDropNeedDefine(t *testing.T) {
 		"GRANT SELECT ON t TO r",
 		"REVOKE SELECT ON t FROM r",
 		"-- make it\nCREATE TABLE t (a int)",
-		"/* a /* nested */ comment */ CREATE TABLE t (a int);",
+		"/* a comment */ CREATE TABLE t (a int);",
 		"CREATE TABLE t (a int);  -- trailing\n",
 		"CREATE TABLE t (a text default 'x;y')",
 	} {
@@ -28,7 +28,6 @@ func TestDDL_CreateAlterDropNeedDefine(t *testing.T) {
 		"update t set a = 2",
 		"DELETE FROM t WHERE a = ';'",
 		"replace into t values (1)",
-		"WITH x AS (SELECT 1) INSERT INTO t SELECT * FROM x",
 		"INSERT INTO t VALUES ('it''s; fine')",
 		`INSERT INTO "odd;name" VALUES (1)`,
 	} {
@@ -63,6 +62,33 @@ func TestDDL_UnclassifiableStatementIsRefused(t *testing.T) {
 		"",
 		"   -- only a comment",
 		";",
+	} {
+		if k, err := ClassifySQL(stmt); err == nil || err.Code != RefuseSQLUnclassifiable {
+			t.Errorf("%q: %v, %v; want %s", stmt, k, err, RefuseSQLUnclassifiable)
+		}
+	}
+}
+
+// SQLite ends a block comment at the first */ and Postgres nests them, so a
+// nested opener can hide a statement from one reading: refused outright.
+func TestDDL_NestedCommentOpenerIsRefused(t *testing.T) {
+	for _, stmt := range []string{
+		"/* /* */ CREATE TABLE x (a int) -- */ INSERT INTO t VALUES (1)",
+		"INSERT INTO t VALUES (1) /* a /* b */ c */",
+	} {
+		if k, err := ClassifySQL(stmt); err == nil || err.Code != RefuseSQLUnclassifiable {
+			t.Errorf("%q: %v, %v; want %s", stmt, k, err, RefuseSQLUnclassifiable)
+		}
+	}
+}
+
+// A WITH can lead to a SELECT INTO, which makes a table in Postgres: a
+// statement starting with WITH is refused, not read as a write.
+func TestDDL_WithLeadingStatementIsRefused(t *testing.T) {
+	for _, stmt := range []string{
+		"WITH x AS (SELECT 1 AS a) SELECT * INTO newtable FROM x",
+		"WITH x AS (SELECT 1) INSERT INTO t SELECT * FROM x",
+		"SELECT 1 INTO newtable",
 	} {
 		if k, err := ClassifySQL(stmt); err == nil || err.Code != RefuseSQLUnclassifiable {
 			t.Errorf("%q: %v, %v; want %s", stmt, k, err, RefuseSQLUnclassifiable)
