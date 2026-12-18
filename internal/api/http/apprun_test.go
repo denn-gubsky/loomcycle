@@ -95,7 +95,7 @@ func newAppHarness(t *testing.T) *appHarness {
 
 func (h *appHarness) bind(t *testing.T) AppBindingKey {
 	t.Helper()
-	k, err := h.r.bind("run_p", "ws_1")
+	k, err := h.r.bind("run_p", "ws_1", "w")
 	if err != nil {
 		t.Fatalf("bind: %v", err)
 	}
@@ -141,7 +141,7 @@ func TestCallApp_RunNotLiveIsRefused(t *testing.T) {
 	wantAppCode(t, "a call to another run", h.r.call(context.Background(), AppBindingKey{WorkspaceID: "ws_1", RunID: "run_other", Gen: k.Gen}, "Path", json.RawMessage(appLs)), AppRunNotLive)
 	h.done()
 	wantAppCode(t, "a call after the loop exited", h.call(k, appLs), AppRunNotLive)
-	if _, err := h.r.bind("run_p", "ws_1"); AppRefusalCode(err) != AppRunNotLive {
+	if _, err := h.r.bind("run_p", "ws_1", "w"); AppRefusalCode(err) != AppRunNotLive {
 		t.Errorf("bind after the loop exited: %v", err)
 	}
 	if h.path.ran.Load() != 0 {
@@ -185,7 +185,7 @@ func TestCallApp_SwitchOffRefuses(t *testing.T) {
 	k := h.bind(t)
 	h.enabled.Store(false)
 	wantAppCode(t, "a call with the switch off", h.call(k, appLs), AppBindingEnded)
-	if _, err := h.r.bind("run_p", "ws_2"); AppRefusalCode(err) != AppBindingEnded {
+	if _, err := h.r.bind("run_p", "ws_2", "w"); AppRefusalCode(err) != AppBindingEnded {
 		t.Errorf("bind with the switch off: %v", err)
 	}
 	if h.path.ran.Load() != 0 {

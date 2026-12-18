@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/appgrant"
 	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/inbox"
@@ -77,6 +78,15 @@ func resolveWorkspaceLoc(ctx context.Context, m *lifecycle.Manager, r dataRef, w
 	}
 	ident := tools.RunIdentity(ctx)
 	o := lifecycle.Owner{TenantID: ident.TenantID, UserID: ident.UserID, RunID: tools.RunID(ctx), AgentID: ident.AgentID, RootRunID: ident.RootRunID}
+	// A workspace program reaches the workspace its binding is of, and no
+	// other: not a sibling the run also opened, not one another run shared
+	// with it (RFC IO §4.4). appgrant.Check refused another name already; the
+	// id is checked here, on the row the name resolves to.
+	if c, app := tools.AppCallOf(ctx); app {
+		if res, ok := appBoundWorkspace(ctx, m, o, r, c.Grant.WorkspaceID); !ok {
+			return nil, res, false
+		}
+	}
 	// A workspace another run shared with this one (RFC GW P8): the share
 	// must cover the use, and the use is recorded once here; every op the
 	// call then makes is checked again in the manager.
@@ -434,4 +444,22 @@ func (f *File) clearWorkspace(ctx context.Context, r dataRef) (tools.Result, err
 func prefixed(op string, res tools.Result) tools.Result {
 	res.Text = op + ": " + res.Text
 	return res
+}
+
+// appBoundWorkspace refuses a program's reference to a workspace other than
+// the one its binding is of (id). A shared reference is refused outright; a
+// lookup that fails refuses too.
+func appBoundWorkspace(ctx context.Context, m *lifecycle.Manager, o lifecycle.Owner, r dataRef, id string) (tools.Result, bool) {
+	refuse := func() (tools.Result, bool) {
+		return tools.AppRefusal(&appgrant.Error{Code: appgrant.RefuseWorkspaceNotBound,
+			Detail: fmt.Sprintf("%s names a workspace other than the program's own", r.raw)}), false
+	}
+	if _, _, shared := lifecycle.SplitShared(r.workspace); shared || id == "" {
+		return refuse()
+	}
+	row, err := m.Get(ctx, o, r.workspace)
+	if err != nil || row.ID != id {
+		return refuse()
+	}
+	return tools.Result{}, true
 }

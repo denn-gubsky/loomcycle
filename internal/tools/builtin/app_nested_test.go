@@ -12,6 +12,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/appgrant"
 	"github.com/denn-gubsky/loomcycle/internal/store/sqlite"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
+	"github.com/denn-gubsky/loomcycle/internal/tools/inbox"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/lifecycle"
 )
 
@@ -179,5 +180,49 @@ func TestExecuteApp_SQLWhileTheRunHoldsATransactionIsRefused(t *testing.T) {
 	}
 	if r := run(app, `{"op":"sql_query","scope":"agent","statement":"SELECT count(*) FROM t"}`); r.IsError || !strings.Contains(r.Text, "1") {
 		t.Errorf("a program's query after the commit = %+v", r)
+	}
+}
+
+// A program bound to one of its run's workspaces reaches that workspace and
+// no other: a File copy, extract or write naming a sibling workspace of the
+// same run is refused, whatever name the binding carries — the workspace's
+// id decides, on the row the reference resolves to.
+func TestExecuteApp_FileReachesOnlyTheBoundWorkspacesID(t *testing.T) {
+	f := newFCFixture(t, inbox.Service{}, lifecycle.Limits{})
+	f.open(t, "ws_a")
+	f.open(t, "ws_b")
+	f.wsPut(t, "ws_a", "a.txt", "mine")
+	f.wsPut(t, "ws_b", "secrets/key.txt", "theirs")
+	rowA, err := f.ws.tool.Manager.Get(context.Background(), f.owner(), "ws_a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant := appgrant.Grant{Tools: map[string][]string{"File": {"copy", "extract"}}, Scopes: []string{"user"}, Workspace: "ws_a", WorkspaceID: rowA.ID}
+	run := func(g appgrant.Grant, in map[string]any) tools.Result {
+		t.Helper()
+		raw, _ := json.Marshal(in)
+		_, res := f.exec(t, appCtx(f.ctx, g, "File", string(raw)), in)
+		return res
+	}
+	for _, in := range []map[string]any{
+		{"op": "copy", "from": "workspace:ws_b:secrets/key.txt", "to": "workspace:ws_a:loot.txt"},
+		{"op": "copy", "from": "workspace:ws_a:a.txt", "to": "workspace:ws_b:planted.txt"},
+		{"op": "extract", "path": "workspace:ws_b:secrets/key.txt"},
+	} {
+		if r := run(grant, in); !r.IsError || !strings.Contains(r.Text, `"code":"`+appgrant.RefuseWorkspaceNotBound+`"`) {
+			t.Errorf("%v from a program bound to ws_a = %+v, want %s", in, r, appgrant.RefuseWorkspaceNotBound)
+		}
+	}
+	// A binding whose name and id disagree: the id is the workspace.
+	lying := grant
+	lying.Workspace = "ws_b"
+	if r := run(lying, map[string]any{"op": "copy", "from": "workspace:ws_b:secrets/key.txt", "to": "workspace:ws_b:out.txt"}); !r.IsError || !strings.Contains(r.Text, `"code":"`+appgrant.RefuseWorkspaceNotBound+`"`) {
+		t.Errorf("a ref to ws_b under a binding of ws_a's id = %+v", r)
+	}
+	if f.wsHas(t, "ws_a", "loot.txt") || f.wsHas(t, "ws_b", "planted.txt") || f.wsHas(t, "ws_b", "out.txt") {
+		t.Error("a refused call wrote a file")
+	}
+	if r := run(grant, map[string]any{"op": "copy", "from": "workspace:ws_a:a.txt", "to": "workspace:ws_a:b.txt"}); r.IsError {
+		t.Errorf("a copy inside the bound workspace: %s", r.Text)
 	}
 }

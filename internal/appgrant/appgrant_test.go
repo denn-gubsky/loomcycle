@@ -422,7 +422,7 @@ func TestAppGrant_SQLTransactionsAreUnsupported(t *testing.T) {
 // commit writes back to the scope its checkout recorded, not one in its
 // input: no input scope is judged, and the caller must check the record.
 func TestAppGrant_CommitScopeIsTheCheckoutsRecord(t *testing.T) {
-	g := Grant{Tools: map[string][]string{"File": {"commit"}}, Scopes: []string{"user"}}
+	g := Grant{Tools: map[string][]string{"File": {"commit"}}, Scopes: []string{"user"}, Workspace: "w"}
 	d := Check(g, "File", []byte(`{"op":"commit","path":"workspace:w:docs/","scope":"tenant"}`))
 	wantAllowed(t, d, "commit")
 	if !d.CheckRecordedScope {
@@ -432,7 +432,7 @@ func TestAppGrant_CommitScopeIsTheCheckoutsRecord(t *testing.T) {
 
 // extract with to and overwrite replaces what is there.
 func TestAppGrant_ExtractOverwriteNeedsItsName(t *testing.T) {
-	g := Grant{Tools: map[string][]string{"File": {"extract"}}}
+	g := Grant{Tools: map[string][]string{"File": {"extract"}}, Workspace: "w"}
 	d := Check(g, "File", []byte(`{"op":"extract","path":"a","to":"workspace:w:out/","overwrite":true}`))
 	wantRefusal(t, d, RefuseOpNotGranted)
 	if d.Name != "extract:overwrite" || !d.Removes {
@@ -470,10 +470,10 @@ func TestAppGrant_UpsertingDocumentOpsRemove(t *testing.T) {
 func TestAppGrant_EveryQualifierIsNeeded(t *testing.T) {
 	both := `{"op":"extract","path":"a","ocr":"auto","to":"workspace:w:out/","overwrite":true}`
 	for _, names := range [][]string{{"extract:ocr"}, {"extract:overwrite"}, {"extract", "extract:ocr"}} {
-		g := Grant{Tools: map[string][]string{"File": names}, ModelBudget: true}
+		g := Grant{Tools: map[string][]string{"File": names}, ModelBudget: true, Workspace: "w"}
 		wantRefusal(t, Check(g, "File", []byte(both)), RefuseOpNotGranted)
 	}
-	g := Grant{Tools: map[string][]string{"File": {"extract:ocr", "extract:overwrite"}}, ModelBudget: true}
+	g := Grant{Tools: map[string][]string{"File": {"extract:ocr", "extract:overwrite"}}, ModelBudget: true, Workspace: "w"}
 	d := Check(g, "File", []byte(both))
 	if d.Refusal != nil || !slices.Equal(d.Names, []string{"extract:ocr", "extract:overwrite"}) || !d.Model || !d.Removes || d.ForceOCRNever {
 		t.Errorf("both named: %+v", d)
@@ -517,4 +517,22 @@ func TestAppGrant_ImportsNameTheirPathLikeCreateDocument(t *testing.T) {
 			}
 		}
 	}
+}
+
+// A program reaches its own workspace only: a workspace: reference anywhere in
+// a File input that names a sibling, or one another run shared, is refused.
+func TestAppGrant_FileReachesOnlyTheBoundWorkspace(t *testing.T) {
+	g := Grant{Tools: map[string][]string{"File": {"copy", "extract", "checkout"}}, Scopes: []string{"user"}, Workspace: "ws_a"}
+	for _, in := range []string{
+		`{"op":"copy","from":"workspace:ws_b:secrets/key.txt","to":"workspace:ws_a:loot/"}`,
+		`{"op":"copy","from":"workspace:ws_a:a.txt","to":"workspace:ws_b:a.txt"}`,
+		`{"op":"copy","from":"workspace:ws_a@agent1:a.txt","to":"workspace:ws_a:a.txt"}`,
+		`{"op":"extract","path":"workspace:ws_b:a.pdf"}`,
+		`{"op":"checkout","under_path":"/kb","to":"workspace:ws_b:docs/"}`,
+	} {
+		wantRefusal(t, Check(g, "File", []byte(in)), RefuseWorkspaceNotBound)
+	}
+	wantAllowed(t, Check(g, "File", []byte(`{"op":"copy","from":"workspace:ws_a:a.txt","to":"workspace:ws_a:b.txt"}`)), "copy")
+	unbound := Grant{Tools: g.Tools, Scopes: g.Scopes}
+	wantRefusal(t, Check(unbound, "File", []byte(`{"op":"extract","path":"workspace:ws_a:a.pdf"}`)), RefuseWorkspaceNotBound)
 }

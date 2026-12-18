@@ -86,8 +86,11 @@ type appBinding struct {
 	// grant is the run's app grant when the binding was made, and defGrant
 	// its definition's; a call compares both with what holds now.
 	grant, defGrant *config.AgentWorkspaceApp
-	inflight        chan struct{}
-	calls           atomic.Uint64
+	// workspace is the bound workspace's name as the run names it: a
+	// program's workspace: references may name it and no other.
+	workspace string
+	inflight  chan struct{}
+	calls     atomic.Uint64
 
 	mu     sync.Mutex
 	tokens float64
@@ -132,11 +135,11 @@ func appRefused(code, format string, a ...any) *appgrant.Error {
 	return &appgrant.Error{Code: code, Detail: fmt.Sprintf(format, a...)}
 }
 
-// bind makes a binding of workspaceID to the live run runID: the run must be
-// running here with the switch on, hold Workspace and an app grant, and its
-// definition must say the same. PR4 calls it when it gives the workspace its
-// address.
-func (r *appRuns) bind(runID, workspaceID string) (AppBindingKey, error) {
+// bind makes a binding of workspaceID, which the run names workspace, to the
+// live run runID: the run must be running here with the switch on, hold
+// Workspace and an app grant, and its definition must say the same. PR4
+// calls it when it gives the workspace its address.
+func (r *appRuns) bind(runID, workspaceID, workspace string) (AppBindingKey, error) {
 	if !r.enabled() {
 		return AppBindingKey{}, appRefused(AppBindingEnded, "workspace.app.enabled is off")
 	}
@@ -153,7 +156,7 @@ func (r *appRuns) bind(runID, workspaceID string) (AppBindingKey, error) {
 		return AppBindingKey{}, appRefused(AppBindingEnded, "the run's agent definition no longer grants Workspace")
 	}
 	k := AppBindingKey{WorkspaceID: workspaceID, RunID: runID, Gen: r.gens.Add(1)}
-	b := &appBinding{key: k, grant: grant.Clone(), defGrant: defGrant.Clone(),
+	b := &appBinding{key: k, grant: grant.Clone(), defGrant: defGrant.Clone(), workspace: workspace,
 		inflight: make(chan struct{}, appMaxConcurrentCalls), tokens: float64(grant.Rate()), last: r.now()}
 	e.mu.Lock()
 	e.bindings[k.Gen] = b
@@ -279,6 +282,7 @@ func (r *appRuns) callChecked(ctx context.Context, key AppBindingKey, tool strin
 		return refuse(appRefused(AppRateLimited, "the binding already has %d calls running", appMaxConcurrentCalls))
 	}
 	g := tools.AppGrantOf(grant)
+	g.Workspace, g.WorkspaceID = b.workspace, key.WorkspaceID
 	// §6 and the grant before the run's hooks see the call; ExecuteApp asks
 	// again on the input the hooks leave.
 	if d := appgrant.Check(g, tool, input); d.Refusal != nil {
@@ -308,8 +312,8 @@ func (r *appRuns) noteCall(key AppBindingKey, tool, outcome string, size int, to
 
 // BindApp makes a binding of a workspace to the live run that owns it (RFC IO
 // §4.4); the error is a named refusal. See appRuns.bind.
-func (s *Server) BindApp(runID, workspaceID string) (AppBindingKey, error) {
-	return s.appRuns.bind(runID, workspaceID)
+func (s *Server) BindApp(runID, workspaceID, workspace string) (AppBindingKey, error) {
+	return s.appRuns.bind(runID, workspaceID, workspace)
 }
 
 // CallApp runs a workspace program's call as the run its binding names (RFC
