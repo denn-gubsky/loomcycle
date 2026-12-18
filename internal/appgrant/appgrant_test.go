@@ -260,15 +260,38 @@ func TestAppGrant_SQLExecNeedsDefineForDDL(t *testing.T) {
 	wantRefusal(t, Check(g, "Memory", exec("DELETE FROM t; DROP TABLE t")), RefuseSQLUnclassifiable)
 }
 
-// A1 §5: update_chunk on an entry of the tenant ontology is refused, which
-// needs the store, so Check asks its caller to look.
-func TestAppGrant_UpdateChunkAsksForTheOntologyCheck(t *testing.T) {
-	g := Grant{Tools: map[string][]string{"Document": {"update_chunk", "move_chunk"}}, Scopes: []string{"user"}}
-	if d := Check(g, "Document", []byte(`{"op":"update_chunk","id":"c","revision":2}`)); d.Refusal != nil || !d.CheckOntologyEntry {
-		t.Errorf("update_chunk: decision %+v, want allowed with the ontology check asked for", d)
+// A1 §5: a Document op that can change or remove a chunk or document is
+// refused on the tenant ontology's documents, which needs the store, so Check
+// asks its caller to look: for every such op, not only update_chunk. A read
+// or a proposal changes nothing and asks nothing.
+func TestAppGrant_EveryContentChangingDocumentOpAsksForTheOntologyCheck(t *testing.T) {
+	for _, op := range []string{"update_chunk", "move_chunk", "delete_chunk", "delete_document", "upsert_chunk",
+		"set_annotation", "delete_annotation", "add_tags", "remove_tags", "define_type", "create_chunk",
+		"reorder_chunk", "supersede_chunk", "set_path", "set_asset", "move_documents", "copy_documents",
+		"import_md", "import_canvas", "link_chunks", "unlink_chunks", "lease", "release", "remember"} {
+		if !DocumentOpChangesContent(op) {
+			t.Errorf("%s does not count as changing content", op)
+		}
+		g := Grant{Tools: map[string][]string{"Document": {op}}, Scopes: []string{"user"}}
+		if d := Check(g, "Document", []byte(`{"op":"`+op+`","id":"c"}`)); d.Refusal == nil && !d.CheckOntologyEntry {
+			t.Errorf("%s: decision %+v, want the ontology check asked for", op, d)
+		}
 	}
-	if d := Check(g, "Document", []byte(`{"op":"move_chunk","id":"c"}`)); d.Refusal != nil || d.CheckOntologyEntry {
-		t.Errorf("move_chunk: decision %+v", d)
+	for _, op := range []string{"get_chunk", "export_md", "search", "propose_entity", "propose_statement"} {
+		g := Grant{Tools: map[string][]string{"Document": {op}}, Scopes: []string{"user"}}
+		if d := Check(g, "Document", []byte(`{"op":"`+op+`","id":"c"}`)); d.Refusal != nil || d.CheckOntologyEntry {
+			t.Errorf("%s: decision %+v, want allowed with no ontology check", op, d)
+		}
+	}
+}
+
+// documentReads is the table's reads, each a name the table knows as one.
+func TestDocumentReads_AreReadsOfTheDocumentTable(t *testing.T) {
+	names := opTables["Document"].names
+	for op := range documentReads {
+		if k, ok := names[op]; !ok || k != kindRead {
+			t.Errorf("%s is in documentReads but the Document table has it as %v (known %v)", op, k, ok)
+		}
 	}
 }
 

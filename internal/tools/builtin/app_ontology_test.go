@@ -1,0 +1,113 @@
+package builtin
+
+import (
+	"encoding/json"
+	"fmt"
+	"testing"
+
+	"github.com/denn-gubsky/loomcycle/internal/appgrant"
+	memrank "github.com/denn-gubsky/loomcycle/internal/memory"
+)
+
+// RFC IO A1 §5: a program changes nothing of the tenant ontology, by any
+// Document op that can change or remove a chunk or document, on the main
+// ontology document or a scheme document. Each call is refused with the
+// program's own code; the same call from an ordinary run meets only the
+// checks it meets today, and a program still writes an ordinary document.
+func TestExecuteApp_NoDocumentOpChangesTheTenantOntology(t *testing.T) {
+	e := newSchemeDocEnv(t, "")
+	ontConcept := e.mustDo(t, e.opCtx, `{"op":"create_chunk","scope":"tenant","document_id":"`+e.ontology+`","parent_id":"`+e.section+
+		`","title":"spare","body":"A spare entry."}`)["id"].(string)
+	note := e.mustDo(t, e.opCtx, `{"op":"create_chunk","scope":"tenant","document_id":"`+e.other+`","title":"n","body":"x"}`)["id"].(string)
+	md, _ := json.Marshal("## Smuggled\n")
+	rev := func(id string) int { return e.revision(t, id) }
+
+	type call struct{ name, req string }
+	var calls []call
+	for _, target := range []struct{ what, doc, root, chunk string }{
+		{"the ontology", e.ontology, e.ontRoot, ontConcept},
+		{"a scheme document", e.schemeDoc, e.schemeRoot, e.concept},
+	} {
+		c, doc := target.chunk, target.doc
+		add := func(name, req string) { calls = append(calls, call{name + " (" + target.what + ")", req}) }
+		add("update_chunk", fmt.Sprintf(`{"op":"update_chunk","scope":"tenant","id":"%s","body":"changed","revision":%d}`, c, rev(c)))
+		add("delete_chunk", `{"op":"delete_chunk","scope":"tenant","id":"`+c+`"}`)
+		add("move_chunk", `{"op":"move_chunk","scope":"tenant","id":"`+c+`","new_parent_id":"`+target.root+`"}`)
+		add("move_chunk into", `{"op":"move_chunk","scope":"tenant","id":"`+note+`","new_parent_id":"`+c+`"}`)
+		add("reorder_chunk", `{"op":"reorder_chunk","scope":"tenant","id":"`+c+`","after_id":""}`)
+		add("create_chunk", `{"op":"create_chunk","scope":"tenant","document_id":"`+doc+`","parent_id":"`+target.root+`","title":"Live","body":""}`)
+		add("supersede_chunk", `{"op":"supersede_chunk","scope":"tenant","id":"`+note+`","supersedes_id":"`+c+`"}`)
+		add("set_annotation", `{"op":"set_annotation","scope":"tenant","id":"`+doc+`","abstract":"x"}`)
+		add("delete_annotation", `{"op":"delete_annotation","scope":"tenant","id":"`+doc+`"}`)
+		add("add_tags", `{"op":"add_tags","scope":"tenant","id":"`+c+`","tags":["x"]}`)
+		add("remove_tags", `{"op":"remove_tags","scope":"tenant","id":"`+doc+`","tags":["x"]}`)
+		add("define_type", `{"op":"define_type","scope":"tenant","document_id":"`+doc+`","name":"T","fields":[]}`)
+		add("set_path", `{"op":"set_path","scope":"tenant","id":"`+doc+`","path":"/kb/elsewhere"}`)
+		add("set_asset", `{"op":"set_asset","scope":"tenant","id":"`+c+`"}`)
+		add("import_md reimport", `{"op":"import_md","scope":"tenant","document_id":"`+doc+`","markdown":`+string(md)+`}`)
+		add("delete_document", `{"op":"delete_document","scope":"tenant","id":"`+doc+`"}`)
+		add("move_documents", `{"op":"move_documents","scope":"tenant","document_ids":["`+doc+`"],"to_scope":"user","dry_run":true}`)
+		add("copy_documents", `{"op":"copy_documents","scope":"tenant","document_ids":["`+doc+`"],"to_scope":"tenant","path_map":{"/":"/copy/"},"dry_run":true}`)
+		add("link_chunks from", `{"op":"link_chunks","scope":"tenant","from_id":"`+c+`","to_id":"`+note+`","kind":"related"}`)
+		add("unlink_chunks", `{"op":"unlink_chunks","scope":"tenant","from_id":"`+c+`","to_id":"`+note+`","kind":"related"}`)
+		add("lease", `{"op":"lease","scope":"tenant","document_id":"`+doc+`"}`)
+	}
+	calls = append(calls,
+		call{"delete_document by path", `{"op":"delete_document","scope":"tenant","path":"` + memrank.OntologyPath + `"}`},
+		call{"upsert_chunk into the ontology", `{"op":"upsert_chunk","scope":"tenant","document_id":"` + e.ontology + `","natural_key":"k:x","title":"x","body":"x"}`},
+	)
+
+	names := map[string][]string{"Document": {}}
+	for _, op := range []string{"update_chunk", "delete_chunk", "move_chunk", "reorder_chunk", "create_chunk", "supersede_chunk",
+		"set_annotation", "delete_annotation", "add_tags", "remove_tags", "define_type", "set_path", "set_asset",
+		"import_md", "import_md:reimport", "delete_document", "move_documents", "copy_documents", "link_chunks",
+		"unlink_chunks", "lease", "upsert_chunk", "create_chunk"} {
+		names["Document"] = append(names["Document"], op)
+	}
+	grant := appgrant.Grant{Tools: names, Scopes: []string{"tenant", "user"}}
+
+	for _, c := range calls {
+		_, r := e.do(t, appCtx(e.agentCtx, grant, "Document", c.req), c.req)
+		if !r.IsError || appCode(t, r) != appgrant.RefuseOpForbidden {
+			t.Errorf("a program's %s = %s, want refused %s", c.name, r.Text, appgrant.RefuseOpForbidden)
+		}
+		if _, r := e.do(t, e.agentCtx, c.req); appCode(t, r) == appgrant.RefuseOpForbidden {
+			t.Errorf("an ordinary run's %s met the program's refusal: %s", c.name, r.Text)
+		}
+	}
+
+	// What the guard is not for: a program writes an ordinary tenant document,
+	// and files a placement from it into a concept.
+	app := appCtx(e.agentCtx, grant, "Document", `{}`)
+	for _, req := range []string{
+		`{"op":"create_chunk","scope":"tenant","document_id":"` + e.other + `","title":"note","body":"x"}`,
+		fmt.Sprintf(`{"op":"update_chunk","scope":"tenant","id":"%s","body":"edited","revision":%d}`, note, rev(note)),
+		`{"op":"link_chunks","scope":"tenant","from_id":"` + note + `","to_id":"` + e.concept + `","kind":"related"}`,
+	} {
+		if _, r := e.do(t, app, req); appCode(t, r) == appgrant.RefuseOpForbidden {
+			t.Errorf("a program's ordinary write was refused as an ontology change: %s -> %s", req, r.Text)
+		}
+	}
+}
+
+// A move into the tenant scope keeps each document's id, and a document under
+// an id a scheme entry references becomes a scheme document: a program may not
+// move one in.
+func TestExecuteApp_MoveIntoTheTenantScopeCannotFillAReferencedSchemeID(t *testing.T) {
+	e := newSchemeDocEnv(t, "")
+	user := e.mustDo(t, e.agentCtx, `{"op":"create_document","scope":"user","title":"Mine","path":"/mine"}`)["document_id"].(string)
+	plain := e.mustDo(t, e.agentCtx, `{"op":"create_document","scope":"user","title":"Plain","path":"/plain"}`)["document_id"].(string)
+	body, _ := json.Marshal("Waits for its document.\n@origin adopted\n@document " + user + "\n")
+	e.mustDo(t, e.opCtx, `{"op":"create_chunk","scope":"tenant","document_id":"`+e.ontology+`","parent_id":"`+e.section+
+		`","title":"waiting","body":`+string(body)+`}`)
+	grant := appgrant.Grant{Tools: map[string][]string{"Document": {"move_documents"}}, Scopes: []string{"tenant", "user"}}
+	move := func(id string) string {
+		return `{"op":"move_documents","scope":"user","document_ids":["` + id + `"],"to_scope":"tenant","dry_run":true}`
+	}
+	if _, r := e.do(t, appCtx(e.agentCtx, grant, "Document", move(user)), move(user)); !r.IsError || appCode(t, r) != appgrant.RefuseOpForbidden {
+		t.Errorf("a program's move of a referenced id into the tenant = %s", r.Text)
+	}
+	if _, r := e.do(t, appCtx(e.agentCtx, grant, "Document", move(plain)), move(plain)); appCode(t, r) == appgrant.RefuseOpForbidden {
+		t.Errorf("a program's move of an unreferenced document was refused as an ontology change: %s", r.Text)
+	}
+}

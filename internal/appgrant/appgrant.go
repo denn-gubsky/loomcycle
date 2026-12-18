@@ -133,8 +133,9 @@ type Decision struct {
 	// ocr never whatever the agent's own setting is (A1 §2). The caller
 	// rewrites the input.
 	ForceOCRNever bool
-	// CheckOntologyEntry: a Document update_chunk, which is refused when
-	// its chunk is an entry of the tenant ontology (A1 §5). That needs the
+	// CheckOntologyEntry: a Document op that can change or remove a chunk
+	// or document (DocumentOpChangesContent), which is refused when what it
+	// touches is in the tenant ontology's documents (A1 §5). That needs the
 	// store, so the caller checks it.
 	CheckOntologyEntry bool
 	// ForceNoSTT: a File extract by a grant without File transcribe and a
@@ -509,8 +510,8 @@ func documentRules(op string, input []byte, d *Decision) ([]string, *Error) {
 		if in.PlanFingerprint != "" || in.MergeInto != "" {
 			return nil, refuse(RefuseOpForbidden, "Document %s of an ontology entry is refused to a program whatever the grant says", op)
 		}
-		d.CheckOntologyEntry = op == "update_chunk"
 	}
+	d.CheckOntologyEntry = DocumentOpChangesContent(op)
 	scopes := []string{orDefault(in.Scope, documentDefaultScope)}
 	if in.ToScope != "" {
 		scopes = append(scopes, in.ToScope)

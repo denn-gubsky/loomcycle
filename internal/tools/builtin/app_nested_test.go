@@ -105,27 +105,6 @@ func TestExecuteApp_DocumentWithoutAPathNeverRepointsATakenName(t *testing.T) {
 	}
 }
 
-// A program may not edit the tenant ontology: its edits start an operator's
-// rename and merge jobs. Another tenant document's chunk still updates.
-func TestExecuteApp_UpdateChunkOfAnOntologyEntryIsRefused(t *testing.T) {
-	f := newRetiredFixture(t)
-	grant := appgrant.Grant{Tools: map[string][]string{"Document": {"update_chunk", "get_chunk"}}, Scopes: []string{"tenant"}}
-	app := appCtx(f.ctx, grant, "Document", `{"op":"update_chunk","scope":"tenant"}`)
-
-	id := f.chunk("Reporting")
-	g := f.must(map[string]any{"op": "get_chunk", "scope": "tenant", "id": id})
-	_, r := f.do(app, map[string]any{"op": "update_chunk", "scope": "tenant", "id": id, "revision": int(g["revision"].(float64)), "body": "edited by a program"})
-	if !r.IsError || appCode(t, r) != appgrant.RefuseOpForbidden {
-		t.Errorf("a program's update of an ontology concept: %+v", r)
-	}
-
-	doc := f.must(map[string]any{"op": "create_document", "scope": "tenant", "title": "Notes"})
-	ch := f.must(map[string]any{"op": "create_chunk", "scope": "tenant", "document_id": doc["document_id"], "title": "One"})
-	if _, r := f.do(app, map[string]any{"op": "update_chunk", "scope": "tenant", "id": ch["id"], "revision": 1, "body": "fine"}); r.IsError {
-		t.Errorf("a program's update of an ordinary chunk: %s", r.Text)
-	}
-}
-
 // A program's extract of a recording runs speech-to-text only when its grant
 // names File transcribe and has a model budget.
 func TestExecuteApp_ExtractOfARecordingNeedsTranscribe(t *testing.T) {

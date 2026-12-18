@@ -176,3 +176,31 @@ var opTables = map[string]opTable{
 		),
 	},
 }
+
+// documentReads is the Document ops that write nothing: the "Reads" of the
+// Document table above (a test keeps the two in step).
+var documentReads = set(
+	"get_document", "documents_summary", "query_documents", "graph_snapshot",
+	"list_deleted", "list_releases", "get_release", "release_snapshot",
+	"release_diff", "get_chunk", "lineage", "graph_recall",
+	"list_facts", "verbatim_answer", "verification_stats", "get_edges",
+	"get_edge", "list_statements", "get_annotation", "annotation_inputs",
+	"list_annotations", "describe_ontology", "measure", "effective_policy",
+	"memberships", "place", "extract_citations", "query_chunks",
+	"list_tags", "list_types", "get_asset", "export_md",
+	"export_canvas", "history", "get_version", "diff",
+	"backlinks", "search", "related", "unlinked_mentions",
+	"find_duplicates", "resolve_anchor",
+)
+
+// documentProposals file a proposal for someone else to rule on and change no
+// existing chunk or document.
+var documentProposals = set("propose_statement", "propose_entity", "propose_subject")
+
+// DocumentOpChangesContent reports whether a program's Document op can change
+// or remove an existing chunk or document, so must not touch the tenant
+// ontology's documents (A1 §5): every op but the reads and the proposals.
+// An op this package does not know counts as one that changes content.
+func DocumentOpChangesContent(op string) bool {
+	return !documentReads[op] && !documentProposals[op]
+}
