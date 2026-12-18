@@ -226,3 +226,31 @@ func TestExecuteApp_FileReachesOnlyTheBoundWorkspacesID(t *testing.T) {
 		t.Errorf("a copy inside the bound workspace: %s", r.Text)
 	}
 }
+
+// A program's import_md reads a volume: image only when its grant holds Read
+// (or File), the tools that reach a volume themselves: a Document grant alone
+// does not read the run's volume files into a document.
+func TestExecuteApp_ImportMDReadsAVolumeImageOnlyWithReadOrFile(t *testing.T) {
+	d, base, _ := documentFixture(t)
+	ctx, _, _ := volumeDocCtx(t, base, []string{"Document", "Read", "File"})
+	md := "# Doc\n\n## Logo\n\n![logo](volume:docs:logo.png)\n"
+	in, _ := json.Marshal(map[string]any{"op": "import_md", "scope": "user", "markdown": md})
+	for _, tc := range []struct {
+		name  string
+		tools map[string][]string
+		want  int
+	}{
+		{"Document only", map[string][]string{"Document": {"import_md"}}, 0},
+		{"with Read", map[string][]string{"Document": {"import_md"}, "Read": {"call"}}, 1},
+		{"with File", map[string][]string{"Document": {"import_md"}, "File": {"copy"}}, 1},
+	} {
+		g := appgrant.Grant{Tools: tc.tools, Scopes: []string{"user"}}
+		out, r := docExec(t, d, appCtx(ctx, g, "Document", string(in)), string(in))
+		if r.IsError {
+			t.Fatalf("%s: import_md: %s", tc.name, r.Text)
+		}
+		if got := asInt(out["image_chunks"]); got != tc.want {
+			t.Errorf("%s: image_chunks = %d, want %d (%v)", tc.name, got, tc.want, out)
+		}
+	}
+}
