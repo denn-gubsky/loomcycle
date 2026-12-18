@@ -22,7 +22,7 @@
 
 ---
 
-> 🌳 **Stable and in production.** loomcycle is past v1.0 (currently v1.188) — feature-complete, hardened, and distribution-ready (Homebrew, multi-arch Docker, a Claude Code plugin, TS + Python adapters, a TrueNAS app). **Validated by two months of continuous production operation at JobEmber.ai** under real user load, with multi-replica HA on Postgres. Development since v1.0 has been new primitives plus hardening — see [`REVISIONS.md`](REVISIONS.md) for recent releases and [the releases page](https://github.com/denn-gubsky/loomcycle/releases) for the full history. Apache-2.0. We welcome bug reports, security disclosures, feature contributions, downstream consumers, and forks. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
+> 🌳 **Stable and in production.** loomcycle is past v1.0 (currently v1.189) — feature-complete, hardened, and distribution-ready (Homebrew, multi-arch Docker, a Claude Code plugin, TS + Python adapters, a TrueNAS app). **Validated by two months of continuous production operation at JobEmber.ai** under real user load, with multi-replica HA on Postgres. Development since v1.0 has been new primitives plus hardening — see [`REVISIONS.md`](REVISIONS.md) for recent releases and [the releases page](https://github.com/denn-gubsky/loomcycle/releases) for the full history. Apache-2.0. We welcome bug reports, security disclosures, feature contributions, downstream consumers, and forks. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ---
 
@@ -214,16 +214,21 @@ been primitives plus hardening: memory, documents, teams, sandboxing, retention
 and erasure. The agentic-memory subsystem and the document surfaces built on it
 remain the main direction.
 
-The most recent line (v1.188.0) caches an Anthropic run's whole conversation,
-not only its system prompt (71% less input cost on a measured 12-turn tool
-loop), set per agent or per run with `prompt_cache`. It corrects the usage
-numbers of OpenAI, DeepSeek, vLLM, Gemini and Ollama, which counted cached
-tokens twice. An OAuth credential can use a client you registered by hand and
-the authorization code flow, as Google needs, and deleting, disabling or
-erasing a user ends their live runs. Read the upgrade notes in
-[`REVISIONS.md`](REVISIONS.md).
+The most recent line (v1.189.0) lets you create and connect an OAuth
+credential in the Web UI, with a client you registered yourself or one the
+runtime registers, and lets a runtime-registered client use the authorization
+code flow. TypeScript code that reads `user_code` from a connect start must now
+check `flow` first; read the upgrade notes in [`REVISIONS.md`](REVISIONS.md).
 
-Before it, v1.187.0 gives each person on a shared FluidUI surface their own
+Before it, v1.188.0 cached an Anthropic run's whole conversation,
+not only its system prompt (71% less input cost on a measured 12-turn tool
+loop), set per agent or per run with `prompt_cache`, and corrected the usage
+numbers of OpenAI, DeepSeek, vLLM, Gemini and Ollama, which counted cached
+tokens twice; an OAuth credential could use a client you registered by hand and
+the authorization code flow, as Google needs, and deleting, disabling or
+erasing a user ended their live runs.
+
+v1.187.0 gives each person on a shared FluidUI surface their own
 view, lets agents join one, lends a parent agent's credential to its
 children, syncs a document with a Google Doc and adds the Taxonomy studio;
 v1.186.0 lets several people share one FluidUI surface and lets a

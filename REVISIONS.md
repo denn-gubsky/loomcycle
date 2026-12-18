@@ -8,6 +8,28 @@ Each entry is the release's tag annotation, so the tag and this file cannot disa
 
 For the **public roadmap**, see [`docs/PLAN.md`](docs/PLAN.md).
 
+## What's in v1.189.0
+
+*An OAuth credential can now be made and connected in the Web UI: `+ New` → OAuth connection takes a client you registered yourself (the client secret is write-only) or one the runtime registers, shows the callback address to give the provider, and "Connect account" opens the provider's sign-in in a new tab (RFC IM P2). A client the runtime registers can now use the authorization code flow too, so MCP servers with no device grant can be connected. The TS and Python adapters gain the fields.*
+
+The v1.189 line: #3610, #3612 and #3614.
+- `@loomcycle/client` and the Python `loomcycle` package move to 1.189.0 with the static-client fields on an OAuth credential, `flow` on `oauthConnectStart`, and the code-flow answer (`authorization_url`) (#3610).
+- No migration, no proto change, no new route. Code-js ABI unchanged (1.5.0). The workspace worker protocol is unchanged (6).
+
+### Upgrade notes
+
+- **TypeScript: `OAuthConnectStart` is now a union (#3610).** It is either the device answer or the code answer. Code that reads `user_code` must narrow on `flow` first (`flow !== "code"`: an older server leaves `flow` out of the device answer), or it will not compile.
+
+### Credentials (RFC IM)
+
+- **OAuth in the Web UI (P2, #3610).** `+ New` offers an OAuth connection: a dynamic or static client, a write-only client secret (cleared from the form when you submit it), token endpoint authentication, flow, scopes, the allowed authorization parameters and allowed URLs. A static client's redirect URI is shown with a copy button. "Connect account" and "Reconnect" on a code-flow credential open the sign-in in a new tab with no opener, and only to an https address. Strings in en, uk and ru.
+- **The code flow for a client the runtime registers (P2, #3610).** With `flow: code` the runtime registers its callback as the redirect URI, and registers again when the earlier registration was for the device flow or under another public URL. The device flow stays the default for such clients. An authorization endpoint on a host other than the issuer's or the resource's is ignored. Discovery no longer needs a device endpoint. A registration the server has forgotten (`invalid_client` at the code exchange) is dropped, so the next connect registers again; one the server rejects only on its own sign-in page is not seen, so delete and recreate that credential.
+- **The credentials guide and help article describe the Web UI and both flows (P3, #3614).**
+
+### FluidUI
+
+- **A dropdown's field no longer gets an option pill around it (#3612).** The pill now goes only on a list's or segmented row's options.
+
 ## What's in v1.188.0
 
 *Anthropic runs now cache the whole conversation, not only the system prompt: on a measured 12-turn tool loop the input cost fell 71% (RFC IL P2). An agent's `prompt_cache` block, or a run's own, sets how. Usage numbers are corrected for OpenAI, DeepSeek, vLLM, Gemini and Ollama: input is now the uncached part of the prompt, so cached tokens are no longer counted and billed twice (RFC IL P1). An OAuth credential can use a client you registered by hand and connect by the authorization code flow, which is what Google needs (RFC IM). Deleting, disabling or erasing a user now ends their live runs. Host apps get client calls for shared and persistent FluidUI surfaces (RFC IH P5). A taxonomy draft's clustering no longer loses well-separated groups, and a lens's document map can be refitted on demand (RFC HU). A team state can refuse a consolidator's answer that carries no signal (RFC IN).*
