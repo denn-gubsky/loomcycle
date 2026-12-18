@@ -101,7 +101,33 @@ type WorkspaceConfig struct {
 	// Surface is `workspace.surface`: FluidUI surfaces, pages the runtime's
 	// shell renders from an agent's UI tree (RFC HM). Off unless enabled.
 	Surface WorkspaceSurfaceConfig `yaml:"surface,omitempty"`
+	// App is `workspace.app`: programs in a workspace calling loomcycle as
+	// their run (RFC IO). Off unless enabled.
+	App WorkspaceAppConfig `yaml:"app,omitempty"`
 }
+
+// WorkspaceAppConfig is `workspace.app` (RFC IO §4.5, §5.1): whether an agent
+// with an app grant gets the app address in its workspaces, on which
+// engines, and the most a grant's model budget may be.
+type WorkspaceAppConfig struct {
+	// Enabled offers the app address to agents with an app grant. Off by
+	// default.
+	Enabled bool `yaml:"enabled,omitempty"`
+	// AllowHostEngine offers it on the host engine too, where every program
+	// of the worker's user can read the address and act as the run while it
+	// lives (RFC IO §4.5). For a single-person install only: refused where
+	// more than one principal can sign in (CheckWorkspaceAppHostEngine).
+	AllowHostEngine bool `yaml:"allow_host_engine,omitempty"`
+	// MaxModelTokensPerBinding is the most an agent's
+	// workspace.app.model_budget.tokens may be. Default 5,000,000.
+	MaxModelTokensPerBinding int64 `yaml:"max_model_tokens_per_binding,omitempty"`
+}
+
+// The workspace.app defaults and bounds.
+const (
+	DefaultWorkspaceAppMaxModelTokens = 5_000_000
+	MaxWorkspaceAppMaxModelTokens     = 1_000_000_000
+)
 
 // WorkspaceSurfaceConfig is `workspace.surface` (RFC HM §8): whether an
 // agent with the surface grant may open a FluidUI surface, and how large
@@ -681,6 +707,9 @@ func (w WorkspaceConfig) Resolved() WorkspaceConfig {
 		w.Surface.MaxFeedCalls = DefaultWorkspaceSurfaceMaxFeedCalls
 	}
 	w.Surface.MapTiles = w.Surface.MapTiles.Resolved()
+	if w.App.MaxModelTokensPerBinding == 0 {
+		w.App.MaxModelTokensPerBinding = DefaultWorkspaceAppMaxModelTokens
+	}
 	if w.Surface.Snapshot.MaxHeightPx == 0 {
 		w.Surface.Snapshot.MaxHeightPx = DefaultWorkspaceSurfaceSnapshotMaxHeightPx
 	}
@@ -905,6 +934,9 @@ func validateWorkspace(c *Config) error {
 	if err := validateWorkspaceSurface(w.Surface); err != nil {
 		return err
 	}
+	if err := validateWorkspaceApp(w.App); err != nil {
+		return err
+	}
 	if t := w.Surface.MapTiles; t != nil {
 		if _, ok := w.Egress.Routes[t.Route]; !ok {
 			return fmt.Errorf("workspace.surface.map_tiles.route: %q is not an operator route (workspace.egress.routes)", t.Route)
@@ -1077,6 +1109,9 @@ func (w *WorkspaceConfig) UnmarshalYAML(n *yaml.Node) error {
 	if err := strictKeys(valueOf(n, "surface"), "workspace.surface", nil, reflect.TypeOf(WorkspaceSurfaceConfig{})); err != nil {
 		return err
 	}
+	if err := strictKeys(valueOf(n, "app"), "workspace.app", nil, reflect.TypeOf(WorkspaceAppConfig{})); err != nil {
+		return err
+	}
 	if err := strictKeys(valueOf(valueOf(n, "surface"), "map_tiles"), "workspace.surface.map_tiles", nil, reflect.TypeOf(WorkspaceSurfaceMapTiles{})); err != nil {
 		return err
 	}
@@ -1154,6 +1189,19 @@ func validateWorkspaceLink(l WorkspaceLinkConfig) error {
 	}
 	if l.MaxHoldS != nil && (*l.MaxHoldS < 0 || *l.MaxHoldS > MaxWorkspaceLinkMaxHoldS) {
 		return fmt.Errorf("workspace.link.max_hold_s: %d is out of range (0 to %d, 30 days; 0 turns the hold off)", *l.MaxHoldS, MaxWorkspaceLinkMaxHoldS)
+	}
+	return nil
+}
+
+// validateWorkspaceApp refuses a workspace.app bound out of range, and
+// allow_host_engine with the app off, where it would do nothing. Zero
+// max_model_tokens_per_binding is the default.
+func validateWorkspaceApp(a WorkspaceAppConfig) error {
+	if m := a.MaxModelTokensPerBinding; m < 0 || m > MaxWorkspaceAppMaxModelTokens {
+		return fmt.Errorf("workspace.app.max_model_tokens_per_binding: %d is out of range (0 for the default %d, or 1 to %d)", m, DefaultWorkspaceAppMaxModelTokens, MaxWorkspaceAppMaxModelTokens)
+	}
+	if a.AllowHostEngine && !a.Enabled {
+		return fmt.Errorf("workspace.app.allow_host_engine: set, but workspace.app.enabled is off, so it would do nothing")
 	}
 	return nil
 }
@@ -1294,6 +1342,23 @@ func (c *Config) SignInPrincipalsReason(storedPrincipals int) string {
 		return fmt.Sprintf("more than one principal can sign in (%d: the legacy LOOMCYCLE_AUTH_TOKEN, config principals and live operator tokens)", n)
 	}
 	return ""
+}
+
+// CheckWorkspaceAppHostEngine refuses workspace.app.allow_host_engine where
+// more than one principal can sign in (RFC IO §4.5, Q3): on the host engine
+// the app address is readable by every program of the worker's user, so
+// any of them could act as any run with an app grant while it lives. That is
+// a single-person install's choice to make, never a shared one's. Config load
+// calls it with no stored principals.
+func (c *Config) CheckWorkspaceAppHostEngine(storedPrincipals int) error {
+	if !c.Workspace.App.AllowHostEngine {
+		return nil
+	}
+	if r := c.SignInPrincipalsReason(storedPrincipals); r != "" {
+		return fmt.Errorf("workspace.app.allow_host_engine lets every program of a host-engine worker's user act as the run that "+
+			"opened its workspace, and %s: it is for a single-person install only; remove it, and run workspaces on the container engine", r)
+	}
+	return nil
 }
 
 // CheckWorkspaceLocalShared refuses a local workspace worker (mode local or

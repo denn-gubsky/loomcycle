@@ -39,6 +39,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -247,15 +248,61 @@ type AgentWorkspace struct {
 	Toolchains []string `yaml:"toolchains"`
 	// FeedTools: RFC HR §3.5; checked by config.ValidateAgentWorkspace.
 	FeedTools []string `yaml:"feed_tools"`
+	// App: RFC IO §5; checked by config.ValidateAgentWorkspace.
+	App *AgentWorkspaceApp `yaml:"app"`
+}
+
+// AgentWorkspaceApp mirrors config.AgentWorkspaceApp, strict in the same
+// way as AgentWorkspace.
+type AgentWorkspaceApp struct {
+	Tools       map[string][]string `yaml:"tools"`
+	Scopes      []string            `yaml:"scopes"`
+	RatePerS    int                 `yaml:"rate_per_s"`
+	ModelBudget *AppModelBudget     `yaml:"model_budget"`
+}
+
+// AppModelBudget mirrors config.AppModelBudget.
+type AppModelBudget struct {
+	Tokens int64   `yaml:"tokens"`
+	USD    float64 `yaml:"usd"`
+}
+
+func (a *AgentWorkspaceApp) UnmarshalYAML(n *yaml.Node) error {
+	if err := strictMapKeys(n, "workspace.app", "model_budget", "rate_per_s", "scopes", "tools"); err != nil {
+		return err
+	}
+	for i := 0; n.Kind == yaml.MappingNode && i+1 < len(n.Content); i += 2 {
+		if n.Content[i].Value == "model_budget" {
+			if err := strictMapKeys(n.Content[i+1], "workspace.app.model_budget", "tokens", "usd"); err != nil {
+				return err
+			}
+		}
+	}
+	type plain AgentWorkspaceApp
+	return n.Decode((*plain)(a))
+}
+
+// strictMapKeys refuses a key of mapping node n outside known (sorted, as
+// the refusal lists them).
+func strictMapKeys(n *yaml.Node, place string, known ...string) error {
+	if n == nil || n.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if k := n.Content[i].Value; !slices.Contains(known, k) {
+			return fmt.Errorf("%s: unknown key %q (the block takes: %s)", place, k, strings.Join(known, ", "))
+		}
+	}
+	return nil
 }
 
 func (w *AgentWorkspace) UnmarshalYAML(n *yaml.Node) error {
 	if n.Kind == yaml.MappingNode {
 		for i := 0; i+1 < len(n.Content); i += 2 {
 			switch k := n.Content[i].Value; k {
-			case "ops", "open", "share", "expose", "connect", "durable", "templates", "roots", "link", "surface", "surface_share", "surface_persist", "surface_join", "egress", "engine", "toolchains", "feed_tools":
+			case "ops", "open", "share", "expose", "connect", "durable", "templates", "roots", "link", "surface", "surface_share", "surface_persist", "surface_join", "egress", "engine", "toolchains", "feed_tools", "app":
 			default:
-				return fmt.Errorf("workspace: unknown key %q (the block takes: connect, durable, egress, engine, expose, feed_tools, link, open, ops, roots, share, surface, surface_join, surface_persist, surface_share, templates, toolchains)", k)
+				return fmt.Errorf("workspace: unknown key %q (the block takes: app, connect, durable, egress, engine, expose, feed_tools, link, open, ops, roots, share, surface, surface_join, surface_persist, surface_share, templates, toolchains)", k)
 			}
 		}
 	}

@@ -267,6 +267,7 @@ func validateAgentGrants(c *Config, name string, agent AgentDef) error {
 		c.Warnings = append(c.Warnings, workspaceLinkWarnings(name, agent, c.Workspace.Link)...)
 	}
 	c.Warnings = append(c.Warnings, workspaceSurfaceWarnings(name, agent, c.Workspace)...)
+	c.Warnings = append(c.Warnings, workspaceAppWarnings(name, agent, c.Workspace.App)...)
 	if !c.Decision.Configured() {
 		for _, tool := range agent.Tools {
 			if tool == "Decision" {
@@ -422,6 +423,9 @@ func validateAgentGrants(c *Config, name string, agent AgentDef) error {
 		return fmt.Errorf("agent %q: %w", name, err)
 	}
 	if err := ValidateAgentWorkspace(agent.Workspace); err != nil {
+		return fmt.Errorf("agent %q: %w", name, err)
+	}
+	if err := c.CheckAgentWorkspaceApp(agent.Workspace, agent.Tools, agent.MemoryScopes, agent.SqlScopes); err != nil {
 		return fmt.Errorf("agent %q: %w", name, err)
 	}
 	if err := ValidateAgentWebhooks(agent.Webhooks); err != nil {
