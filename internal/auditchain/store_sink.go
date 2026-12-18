@@ -105,7 +105,11 @@ func classify(action string) eventClass {
 		// One per use of a credential a parent agent lent (RFC IK): per MCP
 		// request or model call, so queued like a fetch. A change of lend_to
 		// (credential_lend_set) stays synchronous.
-		"credential_lent_use":
+		"credential_lent_use",
+		// One per write a workspace program makes through its run (RFC IO):
+		// per call, bounded by the grant's rate, and never held against the
+		// answer going back to the program.
+		"app_call":
 		return classObserved
 	}
 	return classSync

@@ -428,6 +428,22 @@ type Event struct {
 	EgressBytes   int64  `json:"egress_bytes,omitempty"`
 	EgressRefused string `json:"egress_refused,omitempty"`
 
+	// --- Workspace program calls (RFC IO §4.6; Action = "app_call") ---
+	//
+	// One call a workspace program made through its run that may have
+	// written (every call but those whose grant names are all reads): the
+	// run, the workspace's id, the tool, the grant name(s) the call needed
+	// and how it ended (ok or error). Transport is "app": the call came from
+	// the program, not from the run's model. The run's tenant travels in
+	// TargetTenant and ActorTenant, its user in ActorSubject. Never the
+	// input, the result or a credential.
+	AppRunID       string `json:"app_run_id,omitempty"`
+	AppWorkspaceID string `json:"app_workspace_id,omitempty"`
+	AppTool        string `json:"app_tool,omitempty"`
+	AppOp          string `json:"app_op,omitempty"`
+	AppOutcome     string `json:"app_outcome,omitempty"`
+	Transport      string `json:"transport,omitempty"`
+
 	// --- Outbound webhooks (RFC HX D10; Action = "webhook_out") ---
 	//
 	// One attempt at an outbound webhook: its name, level (tenant or user)

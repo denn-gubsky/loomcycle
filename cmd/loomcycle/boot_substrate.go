@@ -243,6 +243,9 @@ func (b *boot) wireAuth() {
 		b.identityTool.Audit = auditSink
 		// Each move of documents between scopes (RFC FT).
 		b.documentTool.Audit = auditSink
+		// Each call a workspace program makes through its run that may
+		// write (RFC IO).
+		srv.SetAppAudit(auditSink)
 	}
 	graceSecs := cfg.Env.OperatorTokenRotationGraceSeconds
 	warnReservedSubjects(context.Background(), storeIface, slog.Default())

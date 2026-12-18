@@ -295,6 +295,47 @@ func TestDocumentReads_AreReadsOfTheDocumentTable(t *testing.T) {
 	}
 }
 
+// Every name WritesNothing treats as a read is one its tool's table knows,
+// and none of them removes or overwrites.
+func TestReadNames_AreNamesTheTablesKnowThatRemoveNothing(t *testing.T) {
+	for tool, reads := range readNames {
+		table, ok := opTables[tool]
+		if !ok {
+			t.Errorf("readNames lists %s, which no table has", tool)
+			continue
+		}
+		for n := range reads {
+			if k, ok := table.names[n]; !ok || k&kindRemoves != 0 {
+				t.Errorf("%s %s is a read but the table has it as %v (known %v)", tool, n, k, ok)
+			}
+		}
+	}
+}
+
+func TestWritesNothing_OnlyWhenEveryNameIsARead(t *testing.T) {
+	for _, tc := range []struct {
+		tool  string
+		names []string
+		want  bool
+	}{
+		{"Path", []string{"ls"}, true},
+		{"Path", []string{"rm"}, false},
+		{"Memory", []string{"sql_query"}, true},
+		{"Memory", []string{"sql_exec"}, false},
+		{"Memory", []string{"add"}, false}, // adds a row
+		{"Document", []string{"get_chunk"}, true},
+		{"Document", []string{"create_chunk"}, false},
+		{"File", []string{"extract", "extract:overwrite"}, false},
+		{"Calc", []string{"call:to"}, false},
+		{"Path", nil, false},
+		{"Unknown", []string{"ls"}, false},
+	} {
+		if got := WritesNothing(tc.tool, tc.names); got != tc.want {
+			t.Errorf("WritesNothing(%s, %v) = %v, want %v", tc.tool, tc.names, got, tc.want)
+		}
+	}
+}
+
 func TestValidateName_RefusesWhatNoGrantMayName(t *testing.T) {
 	for _, tc := range []struct{ tool, name, code string }{
 		{"Document", "*", RefuseOpWildcard},

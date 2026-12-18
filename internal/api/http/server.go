@@ -964,6 +964,7 @@ func New(cfg *config.Config, pr ProviderResolver, builtinTools []tools.Tool, sem
 	}
 	s.residentReg = newResidentRegistry() // RFC BK: resident interactive sub-agents
 	s.appRuns = newAppRuns(s.appEnabled, s.appMaxRequest, s.appDefGrant)
+	s.appRuns.redact = s.redactor.String // nil-safe: no redactor masks nothing
 	s.liveChildren = tools.NewLiveChildren(s.maxLiveChildren)
 	s.tools = append(s.tools, &builtin.AgentTool{
 		// Run drops the run_id (the common sequential/spawn path); RunDetailed
