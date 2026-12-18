@@ -595,3 +595,54 @@ func TestCallApp_AModelCallIsRefusedUntilTheBudgetIsCounted(t *testing.T) {
 	k := h.bind(t)
 	wantAppCode(t, "a Decision call", h.r.call(context.Background(), k, "Decision", json.RawMessage(`{"model":"m","questions":[]}`)), AppModelUnavailable)
 }
+
+// appLateEmitter holds its call until cancelled, then outlives the drain and
+// emits through the ctx's emitter, as File copy and OCR do.
+type appLateEmitter struct {
+	started, emitted chan struct{}
+	late             time.Duration
+}
+
+func (a *appLateEmitter) Name() string                 { return "Path" }
+func (a *appLateEmitter) Description() string          { return "" }
+func (a *appLateEmitter) InputSchema() json.RawMessage { return json.RawMessage(`{"type":"object"}`) }
+func (a *appLateEmitter) Execute(ctx context.Context, _ json.RawMessage) (tools.Result, error) {
+	tools.EventEmitter(ctx)(providers.Event{Type: providers.EventText, Text: "while live"})
+	close(a.started)
+	<-ctx.Done()
+	time.Sleep(a.late)
+	tools.EventEmitter(ctx)(providers.Event{Type: providers.EventText, Text: "after the end"})
+	close(a.emitted)
+	return tools.Result{Text: "late", IsError: true}, nil
+}
+
+// A call that outlives the drain and emits through the ctx's emitter: the
+// event is dropped, as one sent through the run's emit is.
+func TestRegistry_ACtxEmitAfterTheDrainIsDropped(t *testing.T) {
+	h := newAppHarness(t)
+	h.done()
+	h.r.drain = 10 * time.Millisecond
+	var mu sync.Mutex
+	var got []string
+	ctx := tools.WithEventEmitter(h.runCtx, func(ev providers.Event) {
+		mu.Lock()
+		defer mu.Unlock()
+		got = append(got, ev.Text)
+	})
+	tool := &appLateEmitter{started: make(chan struct{}), emitted: make(chan struct{}), late: 100 * time.Millisecond}
+	done := h.r.register(loop.LiveRun{Ctx: ctx, AgentName: "prog", Dispatcher: tools.NewDispatcher([]tools.Tool{tool})})
+	k := h.bind(t)
+	go func() { _ = h.call(k, appLs) }()
+	<-tool.started
+	done()
+	select {
+	case <-tool.emitted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the late call never emitted")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) != 1 || got[0] != "while live" {
+		t.Errorf("events reaching the run = %q, want only the one sent while it was live", got)
+	}
+}

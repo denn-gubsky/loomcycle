@@ -123,11 +123,17 @@ func (e *appLiveRun) enter() bool {
 }
 
 // emit sends ev to the run's emit unless the run has ended.
-func (e *appLiveRun) emit(ev providers.Event) {
-	e.emitMu.Lock()
-	defer e.emitMu.Unlock()
-	if !e.closed && e.emitTo != nil {
-		e.emitTo(ev)
+func (e *appLiveRun) emit(ev providers.Event) { e.gated(e.emitTo)(ev) }
+
+// gated is fn, dropping what is sent once the run has ended: a call that
+// outlives the drain must not write into a run that is over.
+func (e *appLiveRun) gated(fn func(providers.Event)) func(providers.Event) {
+	return func(ev providers.Event) {
+		e.emitMu.Lock()
+		defer e.emitMu.Unlock()
+		if !e.closed && fn != nil {
+			fn(ev)
+		}
 	}
 }
 
@@ -148,7 +154,8 @@ func (e *appLiveRun) finish(drain time.Duration) {
 	select {
 	case <-waited:
 	case <-time.After(drain):
-		slog.Warn("workspace app calls still running at run end", "run_id", tools.RunID(e.live.Ctx))
+		slog.Warn("workspace app calls still running past the run's end drain; they keep running, cancelled, and what they emit is dropped",
+			"run_id", tools.RunID(e.live.Ctx), "drain", drain)
 	}
 	e.emitMu.Lock()
 	e.closed = true
@@ -190,6 +197,11 @@ func (r *appRuns) register(l loop.LiveRun) func() {
 	e := &appLiveRun{live: l, bindings: map[uint64]*appBinding{}, emitTo: l.Emit}
 	e.live.Emit = e.emit
 	e.callsCtx, e.cancelCalls = context.WithCancel(l.Ctx)
+	// Tools also emit through the ctx's emitter (File copy, convert, OCR,
+	// provenance); it is gated as the run's emit is.
+	if tools.HasEventEmitter(l.Ctx) {
+		e.callsCtx = tools.WithEventEmitter(e.callsCtx, tools.EventEmitterFunc(e.gated(tools.EventEmitter(l.Ctx))))
+	}
 	r.mu.Lock()
 	r.runs[runID] = e
 	r.mu.Unlock()
