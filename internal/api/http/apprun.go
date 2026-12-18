@@ -87,9 +87,13 @@ type appRuns struct {
 	now      func() time.Time
 	// drain is appDrainTimeout; a test shortens it.
 	drain time.Duration
-	// redact masks secrets in a call's input and result summary, as a tool
-	// call's persisted copy is (F32); nil leaves them as they are.
-	redact func(string) string
+	// redactJSON and redact mask secrets in a call's input and result
+	// summary, as a tool call's persisted copy is (F32): redactJSON masks
+	// each string of a JSON text after decoding it, so a secret JSON escaped
+	// (a newline, a quote, non-ASCII) is found; redact masks the text as it
+	// stands. nil leaves them as they are.
+	redactJSON func([]byte) []byte
+	redact     func(string) string
 	// audit takes the record of each call that may have written; nil (no
 	// audit sink) records none.
 	audit audit.Sink
@@ -471,12 +475,9 @@ func (r *appRuns) callLive(ctx context.Context, e *appLiveRun, id, tool string, 
 	}), false
 }
 
-// Bounds of a call's input and result summary in its app_call event: at most
-// appSummaryScan bytes are masked, and appSummaryKeep of them kept.
-const (
-	appSummaryScan = 16 << 10
-	appSummaryKeep = 2 << 10
-)
+// appSummaryKeep bounds a call's input and result summary in its app_call
+// event.
+const appSummaryKeep = 2 << 10
 
 // noteCall records a program's call once it is answered (RFC IO §4.6): an
 // app_call event through the run's emit, which persists it in the run's
@@ -495,7 +496,7 @@ func (r *appRuns) noteCall(key AppBindingKey, tool string, input json.RawMessage
 	}
 	// A no-trace run stores no content: the record keeps only its shape.
 	if !tools.RunIsNoTrace(rec.e.live.Ctx) {
-		info.Input, info.Result = r.summary(string(input)), r.summary(res.Text)
+		info.Input, info.Result = r.summary(input), r.summary([]byte(res.Text))
 	}
 	rec.e.emit(providers.Event{Type: providers.EventAppCall, AppCall: &info})
 	if r.audit == nil || !rec.ran || appgrant.WritesNothing(tool, rec.names) {
@@ -513,10 +514,16 @@ func (r *appRuns) noteCall(key AppBindingKey, tool string, input json.RawMessage
 	}
 }
 
-// summary is s cut and masked for an app_call event: masked before the cut,
-// so a secret the cut would split is still found whole.
-func (r *appRuns) summary(s string) string {
-	s = cutUTF8(s, appSummaryScan)
+// summary is b masked, then cut, for an app_call event. The whole text is
+// masked before any cut: a cut JSON text no longer decodes (redactJSON would
+// pass it through unmasked), and a secret the cut would split must still be
+// found whole. The input is at most the request bound; the result is the
+// tool's, which a tool_result row masks whole too.
+func (r *appRuns) summary(b []byte) string {
+	if r.redactJSON != nil {
+		b = r.redactJSON(b)
+	}
+	s := string(b)
 	if r.redact != nil {
 		s = r.redact(s)
 	}
