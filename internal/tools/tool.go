@@ -1159,6 +1159,11 @@ func WithoutHookedExecute(ctx context.Context) context.Context {
 // tool that called the dispatcher directly would be a path no hook could see.
 // Without a hooked executor on ctx (no hooks wired), it is d.Execute.
 func ExecuteHooked(ctx context.Context, d *Dispatcher, name string, input json.RawMessage) Result {
+	// A tool running another for a program's call holds it to the program's
+	// grant (RFC IO); the run's hooks alone would let it through.
+	if r, refused := AppNestedRefusal(ctx, name, input); refused {
+		return r
+	}
 	if fn, ok := ctx.Value(ctxKeyHookedExecute{}).(HookedExecuteFunc); ok && fn != nil {
 		return fn(ctx, name, input)
 	}
@@ -1992,13 +1997,20 @@ func (d *Dispatcher) Execute(ctx context.Context, name string, input json.RawMes
 // gRPC) keeps the typed error, because each transport maps it onto its own
 // status (an HTTP code, a gRPC status) as it always has.
 func (d *Dispatcher) Call(ctx context.Context, name string, input json.RawMessage) (Result, error) {
+	return d.observed(ctx, name, input, d.execute)
+}
+
+// observed runs one call with its span, its metric and its captured content
+// around it: what every way into the dispatcher shares.
+func (d *Dispatcher) observed(ctx context.Context, name string, input json.RawMessage,
+	exec func(context.Context, string, json.RawMessage) (Result, error)) (Result, error) {
 	// The run identity names the tenant authoritatively, and also reaches a
 	// call made outside a run's span (the MCP, HTTP and gRPC tool surfaces).
 	ctx = lcotel.WithTenant(ctx, RunIdentity(ctx).TenantID)
 	ctx, span := lcotel.RecordToolCall(ctx, lcotel.ToolCallAttrs{Name: name, CallID: ToolUseID(ctx)})
 	defer span.End()
 	start := time.Now()
-	res, goErr := d.execute(ctx, name, input)
+	res, goErr := exec(ctx, name, input)
 	outcome := lcotel.ToolOutcomeOK
 	switch {
 	case goErr != nil:
@@ -2107,18 +2119,7 @@ func (d *Dispatcher) execute(ctx context.Context, name string, input json.RawMes
 	// recovered into a failed call (panic.go), which then counts like any
 	// other failure: a run that resends it is refused by the repeat guard.
 	if t, ok := d.tools[name]; ok {
-		if r, refused := d.refuseUnknownFields(t, input); refused {
-			res = r
-		} else if r, _, err := d.guarded(ctx, name, func() (Result, error) { return t.Execute(ctx, input) }); err != nil {
-			res, goErr = Result{Text: err.Error(), IsError: true}, err
-			if d.classify != nil {
-				if info, ok := d.classify(err); ok {
-					res.Error = &info
-				}
-			}
-		} else {
-			res = r
-		}
+		res, goErr = d.runTool(ctx, t, name, input)
 	} else if d.fallback != nil {
 		var handled bool
 		r, panicked, _ := d.guarded(ctx, name, func() (Result, error) {
@@ -2133,16 +2134,43 @@ func (d *Dispatcher) execute(ctx context.Context, name string, input json.RawMes
 	} else {
 		return toolNotFound(name), nil
 	}
+	res = d.finishResult(ctx, name, input, res)
+	d.recordResult(ctx, name, input, res)
+	d.noteResult(name, input, res)
+	d.noteHelpRead(name, input, res)
+	return d.withHelpPointer(name, input, res), goErr
+}
+
+// runTool runs t with input: refused when the input names a field the tool
+// does not take, a panic recovered into a failed call, and a Go error
+// classified. goErr is the Go error the tool returned.
+func (d *Dispatcher) runTool(ctx context.Context, t Tool, name string, input json.RawMessage) (res Result, goErr error) {
+	if r, refused := d.refuseUnknownFields(t, input); refused {
+		return r, nil
+	}
+	r, _, err := d.guarded(ctx, name, func() (Result, error) { return t.Execute(ctx, input) })
+	if err == nil {
+		return r, nil
+	}
+	res = Result{Text: err.Error(), IsError: true}
+	if d.classify != nil {
+		if info, ok := d.classify(err); ok {
+			res.Error = &info
+		}
+	}
+	return res, err
+}
+
+// finishResult bounds a result's pictures and marks a successful result that
+// carries content the run did not write.
+func (d *Dispatcher) finishResult(ctx context.Context, name string, input json.RawMessage, res Result) Result {
 	res = d.checkImages(ctx, res)
 	if t, ok := d.tools[name].(UntrustedResultTool); ok && !res.IsError {
 		if label, untrusted := t.UntrustedResult(input); untrusted {
 			res.Untrusted = label
 		}
 	}
-	d.recordResult(ctx, name, input, res)
-	d.noteResult(name, input, res)
-	d.noteHelpRead(name, input, res)
-	return d.withHelpPointer(name, input, res), goErr
+	return res
 }
 
 // toolNotFound is a call to a tool this run does not have. The name is the
