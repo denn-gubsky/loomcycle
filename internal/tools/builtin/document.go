@@ -18,6 +18,7 @@ import (
 
 	"github.com/pmezard/go-difflib/difflib"
 
+	"github.com/denn-gubsky/loomcycle/internal/appgrant"
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
@@ -3043,7 +3044,12 @@ func (d *Document) createDocument(ctx context.Context, key sqlmem.ScopeKey, msco
 	// documents in ONE scope would share that slot; the default segment falls back
 	// to the (unique) doc id when the title slugifies to empty, and a caller that
 	// needs collision-proof naming should pass an explicit `path`.
-	if p, perr := d.registerDocDirentAs(ctx, key, docID, docPath, in.claimPath); perr != nil {
+	// A program's document made without a path claims its default name, never
+	// re-pointing one another document holds (RFC IO §12.1, ClaimDocumentPath):
+	// create_document, import_md, import_canvas and File import all make it here.
+	_, app := tools.AppCallOf(ctx)
+	claim := in.claimPath || (app && in.Path == "")
+	if p, perr := d.registerDocDirentAs(ctx, key, docID, docPath, claim); perr != nil {
 		resp["path_warning"] = "document created but path registration failed: " + perr.Error()
 		if errors.Is(perr, errDirentTaken) {
 			resp["path_taken"] = true
@@ -4363,6 +4369,9 @@ func (d *Document) updateChunk(ctx context.Context, key sqlmem.ScopeKey, mscope 
 	}
 	if !ok {
 		return errNotFound("update_chunk: no such chunk: "+in.ID, "Find the chunk with op=query_chunks or op=search in the same scope."), nil
+	}
+	if refused := d.appOntologyRefusal(ctx, key, row); refused != nil {
+		return *refused, nil
 	}
 	if row.Revision != *in.Revision {
 		return errBusiness(fmt.Sprintf("update_chunk: revision conflict (you passed %d, current is %d) — re-read the chunk and retry", *in.Revision, row.Revision), "Call op=get_chunk for the current revision and body, then resend with that revision."), nil
@@ -8384,4 +8393,26 @@ func nullIfEmpty(s string) any {
 		return nil
 	}
 	return s
+}
+
+// appOntologyRefusal refuses a program's update_chunk of a chunk of the tenant
+// ontology (RFC IO Amendment 1 §5, CheckOntologyEntry): an edit there can start
+// rename and merge jobs, an operator's change. The whole ontology and its scheme
+// documents are refused, not only the entries something rests on: a program
+// proposes (propose_entity) and never edits the ontology. Fails closed.
+func (d *Document) appOntologyRefusal(ctx context.Context, key sqlmem.ScopeKey, row chunkRow) *tools.Result {
+	if _, app := tools.AppCallOf(ctx); !app {
+		return nil
+	}
+	inOnt, err := d.inOntologyDocs(noWrites(ctx), key, row.DocumentID)
+	if err != nil {
+		r := errFrom("update_chunk: could not tell whether the chunk is in the tenant ontology, so nothing was changed: "+err.Error(), err)
+		return &r
+	}
+	if !inOnt {
+		return nil
+	}
+	r := tools.AppRefusal(&appgrant.Error{Code: appgrant.RefuseOpForbidden,
+		Detail: "Document update_chunk of a tenant-ontology chunk is refused to a program whatever the grant says; propose the change with propose_entity"})
+	return &r
 }

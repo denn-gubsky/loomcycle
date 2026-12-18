@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/appgrant"
 	"github.com/denn-gubsky/loomcycle/internal/files/extract"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/workspace"
@@ -143,6 +144,11 @@ func documentHook(ctx context.Context, op string, call map[string]any) (tools.Re
 	}
 	c["via"] = FileToolName
 	b, _ := json.Marshal(c)
+	// A program's checkout or commit is held to its grant's Document names
+	// and scopes, call by call (RFC IO Amendment 1 §4).
+	if res, refused := tools.AppNestedRefusal(ctx, "Document", b); refused {
+		return res, false
+	}
 	if res, ok := tools.HookPreCheck(ctx, "Document", b); !ok {
 		return classified(op+": refused by a Document hook: "+res.Text+". Nothing was written.", tools.CategoryPermission, false,
 			"Ask the operator about the hook."), false
@@ -467,6 +473,13 @@ func (f *File) commit(ctx context.Context, in fileInput, raw json.RawMessage) (t
 	man, res, ok := recordedCheckout(ctx, l, given)
 	if !ok {
 		return prefixed(op, res), nil
+	}
+	// A program's commit writes to the scope its checkout recorded, so that
+	// scope, not one in the input, is the one its grant must name (RFC IO
+	// §12.1). Asked before the dry run too: the answer would read the store.
+	if c, app := tools.AppCallOf(ctx); app && !slices.Contains(c.Grant.Scopes, man.Scope) {
+		return tools.AppRefusal(&appgrant.Error{Code: appgrant.RefuseScopeNotGranted,
+			Detail: fmt.Sprintf("File commit writes to scope %q, which its checkout recorded and the program's grant does not name", man.Scope)}), nil
 	}
 	items, res, ok := f.compareCheckout(ctx, l, man)
 	if !ok {

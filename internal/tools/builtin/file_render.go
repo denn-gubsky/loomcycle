@@ -211,6 +211,10 @@ func fileDocumentReadGrant(ctx context.Context, call map[string]any) (tools.Resu
 	call["via"] = FileToolName
 	b, _ := json.Marshal(call)
 	delete(call, "via")
+	// A program's render reads the document as an export_md its grant names.
+	if res, refused := tools.AppNestedRefusal(ctx, "Document", b); refused {
+		return res, false
+	}
 	if res, ok := tools.HookPreCheck(ctx, "Document", b); !ok {
 		return classified("render: refused by a Document hook: "+res.Text, tools.CategoryPermission, false, "Ask the operator about the hook."), false
 	}

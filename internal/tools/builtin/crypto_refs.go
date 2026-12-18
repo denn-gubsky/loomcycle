@@ -160,6 +160,15 @@ func checkRefGrant(ctx context.Context, r dataRef, write bool, via, instead stri
 		return errPermission(fmt.Sprintf("%s needs the %s tool, which this run does not have", r.raw, need),
 			instead+", or ask an operator to grant the tool."), false
 	}
+	// A program's call (RFC IO) holds a Memory or Document reference to its
+	// grant: the read or write name on that tool, and the reference's scope.
+	// A volume reference is the File grant's own reach (and Calc's are
+	// refused by appgrant.Check), so it is not asked as a Read or Write call.
+	if r.kind != refVolume {
+		if res, refused := tools.AppNestedRefusal(ctx, need, r.hookInput(write, via)); refused {
+			return res, false
+		}
+	}
 	if res, ok := tools.HookPreCheck(ctx, need, r.hookInput(write, via)); !ok {
 		return classified(fmt.Sprintf("%s: refused by a %s hook: %s", r.raw, need, res.Text), tools.CategoryPermission, false,
 			instead+", or ask the operator about the hook."), false
