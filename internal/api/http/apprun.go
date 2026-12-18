@@ -107,7 +107,9 @@ func newAppRuns(enabled func() bool, maxRequest func() int,
 // re-entered under the same id (a resume) is never withdrawn by the loop it
 // replaced; the bindings go with it.
 func (r *appRuns) register(l loop.LiveRun) func() {
-	runID := tools.RunIdentity(l.Ctx).AgentID
+	// The run's row id (WorkspaceRow.OwnerRunID), which bindings name; the
+	// identity's AgentID is another id.
+	runID := tools.RunID(l.Ctx)
 	if runID == "" || l.Dispatcher == nil {
 		return nil
 	}

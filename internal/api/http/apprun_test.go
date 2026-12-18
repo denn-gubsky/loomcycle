@@ -82,7 +82,10 @@ func newAppHarness(t *testing.T) *appHarness {
 		return h.defApp.Clone(), h.holds, h.defErr
 	})
 	h.r.now = func() time.Time { return h.clock }
-	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "run_p", UserID: "u1", TenantID: "tnt"})
+	// The agent id differs from the run id: the registry files a run by its
+	// run id, which a binding names.
+	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_prog", UserID: "u1", TenantID: "tnt"})
+	ctx = tools.WithRunID(ctx, "run_p")
 	ctx = tools.UpdateRunPolicy(ctx, func(p *tools.RunPolicy) {
 		p.Tools = []string{"Workspace", "Path"}
 		p.Workspace = tools.WorkspacePolicyValue{Read: true, App: appGrant()}
@@ -332,7 +335,10 @@ func TestRegistry_DeregistersAtLoopExitOnEveryRunPath(t *testing.T) {
 	var mu sync.Mutex
 	var seen []string
 	probe := &probeTool{run: func(ctx context.Context) {
-		id := tools.RunIdentity(ctx).AgentID
+		id := tools.RunID(ctx)
+		if id == "" || id == tools.RunIdentity(ctx).AgentID {
+			t.Errorf("the probe's run id %q is empty or equals its agent id: the census would not tell them apart", id)
+		}
 		e, ok := srv.appRuns.live(id)
 		mu.Lock()
 		defer mu.Unlock()
