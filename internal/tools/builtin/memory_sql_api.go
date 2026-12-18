@@ -37,19 +37,31 @@ const (
 	SQLCodeTxnOpen = "sql_txn_open"
 )
 
-// appTxnOpenFailure refuses a workspace program's statement while the run tree
-// holds an explicit transaction open on the scope (RFC IO). The transaction is
-// keyed on the run tree, so the statement would otherwise run inside the
-// agent's transaction: its error would abort it on Postgres, and its writes
-// would commit or roll back with the agent's. It is not run outside the
-// transaction instead: a SQLite scope has one connection, which the
-// transaction holds, so that would block or join it all the same.
-func (m *Memory) appTxnOpenFailure(ctx context.Context, op, txnID string) *SQLFailure {
-	if _, app := tools.AppCallOf(ctx); !app || txnID == "" || !m.SqlMem.InTxn(txnID) {
-		return nil
+// sqlTxnRoute decides once, for one statement, whether it runs on the run
+// tree's open transaction (txn), or is refused (f). A workspace program's
+// statement (RFC IO) never runs on it: the transaction is keyed on the run
+// tree, so the statement would join the agent's transaction, its error would
+// abort it on Postgres, and its writes would commit or roll back with the
+// agent's. It is refused while one is open and otherwise always takes the
+// plain path, so a transaction the agent opens after this read is never
+// joined: on SQLite the plain statement waits for the scope's one connection,
+// on Postgres it runs on its own. Running it beside an open transaction
+// instead is no option: on SQLite that waits on the connection the agent's
+// transaction holds.
+func (m *Memory) sqlTxnRoute(ctx context.Context, op, txnID string) (txn bool, f *SQLFailure) {
+	open := m.txnOpen
+	if open == nil {
+		open = m.SqlMem.InTxn
 	}
-	return newSQLFailure(SQLCodeTxnOpen, errBusiness(op+": the run has a SQL transaction open on this scope, and a workspace program's statement would run inside it",
-		"Wait until the agent commits or rolls back (sql_commit or sql_rollback), then send the statement again."))
+	inTxn := txnID != "" && open(txnID)
+	if _, app := tools.AppCallOf(ctx); !app {
+		return inTxn, nil
+	}
+	if inTxn {
+		return false, newSQLFailure(SQLCodeTxnOpen, errBusiness(op+": the run has a SQL transaction open on this scope, and a workspace program's statement would run inside it",
+			"Wait until the agent commits or rolls back (sql_commit or sql_rollback), then send the statement again."))
+	}
+	return false, nil
 }
 
 // SQLFailure is a failed SQL Memory call.
@@ -215,13 +227,14 @@ func (m *Memory) sqlQueryCore(ctx context.Context, requested, statement string, 
 		return nil, f
 	}
 	txnID := currentSqlTxnID(ctx, scope, scopeID)
-	if f := m.appTxnOpenFailure(ctx, op, txnID); f != nil {
+	useTxn, f := m.sqlTxnRoute(ctx, op, txnID)
+	if f != nil {
 		return nil, f
 	}
 	start := time.Now()
 	var res *sqlmem.QueryResult
 	var qerr error
-	if txnID != "" && m.SqlMem.InTxn(txnID) {
+	if useTxn {
 		res, qerr = m.SqlMem.QueryTxnCapped(ctx, txnID, statement, args)
 	} else {
 		res, qerr = m.SqlMem.QueryCapped(ctx, key, statement, args)
@@ -266,13 +279,14 @@ func (m *Memory) sqlExecCore(ctx context.Context, requested, statement string, r
 		return nil, f
 	}
 	txnID := currentSqlTxnID(ctx, scope, scopeID)
-	if f := m.appTxnOpenFailure(ctx, op, txnID); f != nil {
+	useTxn, f := m.sqlTxnRoute(ctx, op, txnID)
+	if f != nil {
 		return nil, f
 	}
 	start := time.Now()
 	var res *sqlmem.ExecResult
 	var xerr error
-	if txnID != "" && m.SqlMem.InTxn(txnID) {
+	if useTxn {
 		res, xerr = m.SqlMem.ExecTxn(ctx, txnID, statement, args, quota)
 	} else {
 		res, xerr = m.SqlMem.Exec(ctx, key, statement, args, quota)

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -255,6 +256,37 @@ func TestExecuteApp_ImportMDReadsAVolumeImageOnlyWithReadOrFile(t *testing.T) {
 		}
 		if got := asInt(out["image_chunks"]); got != tc.want {
 			t.Errorf("%s: image_chunks = %d, want %d (%v)", tc.name, got, tc.want, out)
+		}
+	}
+}
+
+// A program's statement reads whether a transaction is open once, and never
+// runs on one: a transaction the agent opens between that read and the
+// statement's dispatch is not joined; the statement takes the plain path.
+func TestExecuteApp_AppTxnRouteReadsOnceAndTakesThePlainPath(t *testing.T) {
+	tool, _, ctx, cleanup := sqlMemoryFixture(t)
+	defer cleanup()
+	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{UserID: "alice", TenantID: "tenantA", AgentID: "a_test", RootRunID: "run-1"})
+	ctx = withSqlScopes(ctx, "agent")
+	var reads atomic.Int32
+	// Closed at the first read, open at every later one: the agent's
+	// sql_begin landing just after the program's check.
+	tool.txnOpen = func(string) bool { return reads.Add(1) > 1 }
+	grant := appgrant.Grant{Tools: map[string][]string{"Memory": {"sql_query", "sql_exec"}}, Scopes: []string{"agent"}}
+	for _, in := range []string{
+		`{"op":"sql_exec","scope":"agent","statement":"CREATE TABLE t (x INT)"}`,
+		`{"op":"sql_query","scope":"agent","statement":"SELECT count(*) FROM t"}`,
+	} {
+		reads.Store(0)
+		res, err := tool.Execute(appCtx(ctx, grant, "Memory", in), json.RawMessage(in))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.IsError {
+			t.Errorf("%s with a transaction opening after the check = %s, want it run on the plain path", in, res.Text)
+		}
+		if n := reads.Load(); n != 1 {
+			t.Errorf("%s read whether a transaction is open %d times, want once", in, n)
 		}
 	}
 }
