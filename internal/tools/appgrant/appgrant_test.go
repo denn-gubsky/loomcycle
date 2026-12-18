@@ -1,0 +1,314 @@
+package appgrant
+
+import (
+	"encoding/json"
+	"testing"
+)
+
+// grantAll names every grant name of the tables for each tool given, with a
+// budget and every scope: the widest grant there can be, so a refusal it
+// meets is the tables', not the grant's.
+func grantAll(tools ...string) Grant {
+	g := Grant{Tools: map[string][]string{}, Scopes: append([]string(nil), scopeNames...), ModelBudget: true}
+	for _, tool := range tools {
+		for n := range opTables[tool].names {
+			g.Tools[tool] = append(g.Tools[tool], n)
+		}
+	}
+	return g
+}
+
+func wantRefusal(t *testing.T, d Decision, code string) {
+	t.Helper()
+	if d.Refusal == nil || d.Refusal.Code != code {
+		t.Fatalf("decision = %+v (refusal %v), want %s", d, d.Refusal, code)
+	}
+}
+
+func wantAllowed(t *testing.T, d Decision, name string) {
+	t.Helper()
+	if d.Refusal != nil {
+		t.Fatalf("refused: %v", d.Refusal)
+	}
+	if d.Name != name {
+		t.Fatalf("name = %q, want %q", d.Name, name)
+	}
+}
+
+// §6 and A1 §5: a forbidden tool, op or argument is refused even by a grant
+// that names it (a grant cannot carry one past load, but a check that
+// trusted the grant would be one bug away from it).
+func TestAppGrant_ForbiddenOpIsRefusedWhateverTheGrant(t *testing.T) {
+	for _, tc := range []struct{ tool, input string }{
+		{"Agent", `{"op":"spawn"}`},
+		{"Webhook", `{"op":"send"}`},
+		{"Workspace", `{"op":"exec"}`},
+		{"AgentDef", `{"op":"create"}`},
+		{"CredentialDef", `{"op":"get"}`},
+		{"Crypto", `{"op":"sign"}`},
+		{"Context", `{"op":"compact"}`},
+		{"Context", `{"op":"wait"}`},
+		{"File", `{"op":"download"}`},
+		{"File", `{"op":"upload"}`},
+		{"Memory", `{"op":"pending_drain","scope":"user"}`},
+		{"Memory", `{"op":"cursor_lease","scope":"user"}`},
+		{"Document", `{"op":"sync"}`},
+		{"Document", `{"op":"diff_remote"}`},
+		{"Document", `{"op":"take_release"}`},
+		{"Document", `{"op":"accept_statement"}`},
+		{"Document", `{"op":"node_stats"}`},
+		{"Document", `{"op":"delete_document","id":"d1","purge":true}`},
+		{"Document", `{"op":"update_chunk","id":"c1","plan_fingerprint":"fp"}`},
+		{"Document", `{"op":"update_chunk","id":"c1","merge_into":"c2"}`},
+		{"Document", `{"op":"move_chunk","id":"c1","plan_fingerprint":"fp"}`},
+	} {
+		g := grantAll("Context", "File", "Memory", "Document")
+		// Name the forbidden thing outright too.
+		g.Tools[tc.tool] = append(g.Tools[tc.tool], "spawn", "send", "exec", "create", "get", "sign", "compact", "wait",
+			"download", "upload", "pending_drain", "cursor_lease", "sync", "diff_remote", "take_release", "accept_statement", "node_stats")
+		d := Check(g, tc.tool, []byte(tc.input))
+		if d.Refusal == nil || d.Refusal.Code != RefuseOpForbidden {
+			t.Errorf("%s %s: decision %+v (refusal %v), want %s", tc.tool, tc.input, d, d.Refusal, RefuseOpForbidden)
+		}
+	}
+}
+
+// A tool outside v1, an op of Context other than self, and any tool the
+// tables do not know (MCP, A2A, a client tool, a builtin added later) are
+// unsupported.
+func TestAppGrant_UnsupportedToolIsRefused(t *testing.T) {
+	g := grantAll("Context")
+	g.Tools["Write"] = []string{"call"}
+	g.Tools["mcp__srv__tool"] = []string{"call"}
+	for _, tc := range []struct{ tool, input string }{
+		{"Write", `{}`},
+		{"Edit", `{}`},
+		{"Skill", `{"op":"invoke"}`},
+		{"History", `{"op":"recap"}`},
+		{"mcp__srv__tool", `{}`},
+		{"NewBuiltin", `{}`},
+		{"Context", `{"op":"tools"}`},
+	} {
+		wantRefusal(t, Check(g, tc.tool, []byte(tc.input)), RefuseToolUnsupported)
+	}
+	wantAllowed(t, Check(g, "Context", []byte(`{"op":"self"}`)), "self")
+}
+
+// A1 Q-C: an op that removes or overwrites is allowed only by its exact
+// name, and an argument that makes a call overwrite turns it into a
+// qualified name of its own. Names are exact both ways: the qualified name
+// does not stand in for the plain one.
+func TestAppGrant_DestructiveOpNeedsItsExactName(t *testing.T) {
+	scopes := []string{"user"}
+	for _, tc := range []struct {
+		tool, input, plain, needs string
+	}{
+		{"File", `{"op":"keep","from":"a","to":"b","overwrite":true}`, "keep", "keep:overwrite"},
+		{"File", `{"op":"copy","from":"a","to":"b","overwrite":true}`, "copy", "copy:overwrite"},
+		{"File", `{"op":"render","document":"d","overwrite":true}`, "render", "render:overwrite"},
+		{"File", `{"op":"unpack","path":"a","overwrite":true}`, "unpack", "unpack:overwrite"},
+		{"File", `{"op":"transcribe","path":"a","overwrite":true}`, "transcribe", "transcribe:overwrite"},
+		{"File", `{"op":"import","path":"a","reimport":true,"work_key":"k"}`, "import", "import:reimport"},
+		{"Document", `{"op":"import_md","markdown":"# x","reimport":true}`, "import_md", "import_md:reimport"},
+		{"Document", `{"op":"move_documents","to_scope":"user","dangling":"drop"}`, "move_documents", "move_documents:dangling"},
+		{"Document", `{"op":"classify","id":"c"}`, "classify", "classify:propose"},
+		{"Document", `{"op":"find_duplicates","propose":true}`, "find_duplicates", "find_duplicates:propose"},
+		{"Calc", `{"expr":"1+1","to":"memory:user:k"}`, "call", "call:to"},
+	} {
+		g := Grant{Tools: map[string][]string{tc.tool: {tc.plain}}, Scopes: scopes, ModelBudget: true}
+		d := Check(g, tc.tool, []byte(tc.input))
+		wantRefusal(t, d, RefuseOpNotGranted)
+		if d.Name != tc.needs {
+			t.Errorf("%s: needs %q, want %q", tc.input, d.Name, tc.needs)
+		}
+		g.Tools[tc.tool] = []string{tc.needs}
+		wantAllowed(t, Check(g, tc.tool, []byte(tc.input)), tc.needs)
+	}
+
+	// Each remover is refused until named, and is marked as one.
+	for _, tc := range []struct{ tool, op, input string }{
+		{"Document", "delete_document", `{"op":"delete_document","id":"d"}`},
+		{"Document", "update_chunk", `{"op":"update_chunk","id":"c","revision":1}`},
+		{"Document", "set_path", `{"op":"set_path","id":"d","path":"/x"}`},
+		{"Memory", "set", `{"op":"set","scope":"user","key":"k","value":1}`},
+		{"Memory", "incr", `{"op":"incr","scope":"user","key":"k"}`},
+		{"File", "rm", `{"op":"rm","path":"a"}`},
+		{"File", "clear", `{"op":"clear"}`},
+		{"Path", "mv", `{"op":"mv","path":"/a","to":"/b"}`},
+	} {
+		g := Grant{Tools: map[string][]string{tc.tool: {"get", "ls", "stat", "get_document"}}, Scopes: []string{"user", "agent"}}
+		wantRefusal(t, Check(g, tc.tool, []byte(tc.input)), RefuseOpNotGranted)
+		g.Tools[tc.tool] = []string{tc.op}
+		d := Check(g, tc.tool, []byte(tc.input))
+		wantAllowed(t, d, tc.op)
+		if !d.Removes {
+			t.Errorf("%s %s is not marked as removing", tc.tool, tc.op)
+		}
+	}
+}
+
+// The case of a key and a repeated key read as the tool reads them
+// (encoding/json): a check that missed "Overwrite" would let the tool
+// overwrite on a grant that named only keep.
+func TestAppGrant_InputReadAsTheToolReadsIt(t *testing.T) {
+	g := Grant{Tools: map[string][]string{"File": {"keep"}}}
+	for _, input := range []string{
+		`{"op":"keep","Overwrite":true}`,
+		`{"op":"keep","overwrite":false,"OVERWRITE":true}`,
+	} {
+		d := Check(g, "File", []byte(input))
+		if d.Name != "keep:overwrite" || d.Refusal == nil {
+			t.Errorf("%s: decision %+v, want keep:overwrite refused", input, d)
+		}
+	}
+	for _, input := range []string{`[]`, `"x"`, `{"op":5}`, `{"op":`} {
+		wantRefusal(t, Check(g, "File", []byte(input)), RefuseInputInvalid)
+	}
+	wantRefusal(t, Check(g, "File", []byte(`{}`)), RefuseInputInvalid)
+	wantRefusal(t, Check(g, "File", []byte(`{"op":"frobnicate"}`)), RefuseOpUnknown)
+}
+
+// A1 §2: a plain extract runs with ocr never whatever the agent's own
+// setting; an extract asking for OCR is extract:ocr, a model call.
+func TestAppGrant_PlainExtractNeverOCRs(t *testing.T) {
+	g := Grant{Tools: map[string][]string{"File": {"extract"}}}
+	for _, input := range []string{`{"op":"extract","path":"a"}`, `{"op":"extract","path":"a","ocr":"never"}`} {
+		d := Check(g, "File", []byte(input))
+		wantAllowed(t, d, "extract")
+		if !d.ForceOCRNever || d.Model {
+			t.Errorf("%s: decision %+v, want ocr forced never and no model", input, d)
+		}
+	}
+	for _, ocr := range []string{"auto", "always"} {
+		d := Check(g, "File", []byte(`{"op":"extract","path":"a","ocr":"`+ocr+`"}`))
+		wantRefusal(t, d, RefuseOpNotGranted)
+		if d.Name != "extract:ocr" || d.ForceOCRNever {
+			t.Errorf("ocr %s: decision %+v", ocr, d)
+		}
+	}
+}
+
+// §5.1: a model call needs a budget even when its name is granted.
+func TestAppGrant_ModelCallWithoutBudgetIsRefused(t *testing.T) {
+	for _, tc := range []struct{ tool, name, input string }{
+		{"Decision", "call", `{"question":"q"}`},
+		{LlmToolName, "chat", `{"messages":[]}`},
+		{"File", "transcribe", `{"op":"transcribe","path":"a"}`},
+		{"File", "extract:ocr", `{"op":"extract","path":"a","ocr":"always"}`},
+		{"Memory", "add:infer", `{"op":"add","scope":"user","messages":[]}`},
+		{"Document", "classify", `{"op":"classify","id":"c","write":"report"}`},
+	} {
+		g := Grant{Tools: map[string][]string{tc.tool: {tc.name}}, Scopes: []string{"user"}}
+		d := Check(g, tc.tool, []byte(tc.input))
+		wantRefusal(t, d, RefuseBudgetRequired)
+		if !d.Model {
+			t.Errorf("%s %s is not marked as a model call", tc.tool, tc.name)
+		}
+		g.ModelBudget = true
+		wantAllowed(t, Check(g, tc.tool, []byte(tc.input)), tc.name)
+	}
+	// Memory add with infer false stores verbatim: no model.
+	g := Grant{Tools: map[string][]string{"Memory": {"add"}}, Scopes: []string{"user"}}
+	wantAllowed(t, Check(g, "Memory", []byte(`{"op":"add","scope":"user","infer":false}`)), "add")
+}
+
+// §5: a call names only the scopes its grant names, including a scope it
+// leaves to the tool's default, a copy's target and another scope's
+// evidence.
+func TestAppGrant_ScopeOutsideTheGrantIsRefused(t *testing.T) {
+	g := Grant{Tools: map[string][]string{
+		"Document": {"get_document", "copy_documents", "link_chunks"},
+		"Path":     {"ls"},
+		"Memory":   {"search"},
+		"File":     {"import"},
+	}, Scopes: []string{"tenant"}}
+	for _, tc := range []struct{ tool, input string }{
+		{"Document", `{"op":"get_document","id":"d"}`},                 // default user
+		{"Document", `{"op":"get_document","id":"d","scope":"agent"}`}, // named
+		{"Document", `{"op":"copy_documents","scope":"tenant","to_scope":"user"}`},
+		{"Document", `{"op":"link_chunks","scope":"tenant","evidence":[{"scope":"user","natural_key":"k","quote":"q"}]}`},
+		{"Path", `{"op":"ls","path":"/"}`}, // default agent
+		{"Memory", `{"op":"search","scope":"tenant","documents_scope":"user"}`},
+		{"Memory", `{"op":"search","scope":"run"}`},
+		{"File", `{"op":"import","path":"a"}`}, // default user
+	} {
+		wantRefusal(t, Check(g, tc.tool, []byte(tc.input)), RefuseScopeNotGranted)
+	}
+	wantAllowed(t, Check(g, "Document", []byte(`{"op":"get_document","id":"d","scope":"tenant"}`)), "get_document")
+	wantAllowed(t, Check(g, "Path", []byte(`{"op":"ls","path":"/","scope":"tenant"}`)), "ls")
+	wantRefusal(t, Check(g, "Memory", []byte(`{"op":"search"}`)), RefuseInputInvalid)
+}
+
+// A1 §1: sql_exec carrying DDL needs define, which sql_exec does not imply,
+// and define does not imply sql_exec either.
+func TestAppGrant_SQLExecNeedsDefineForDDL(t *testing.T) {
+	exec := func(stmt string) []byte {
+		return []byte(`{"op":"sql_exec","scope":"user","statement":` + jsonString(stmt) + `}`)
+	}
+	g := Grant{Tools: map[string][]string{"Memory": {"sql_exec"}}, Scopes: []string{"user"}}
+	wantAllowed(t, Check(g, "Memory", exec("INSERT INTO t VALUES (1)")), "sql_exec")
+	d := Check(g, "Memory", exec("create table t (a int)"))
+	wantRefusal(t, d, RefuseOpNotGranted)
+	if d.Name != "define" {
+		t.Errorf("DDL needs %q, want define", d.Name)
+	}
+	g.Tools["Memory"] = []string{"define"}
+	wantAllowed(t, Check(g, "Memory", exec("create table t (a int)")), "define")
+	wantRefusal(t, Check(g, "Memory", exec("DELETE FROM t")), RefuseOpNotGranted)
+	wantRefusal(t, Check(g, "Memory", exec("DELETE FROM t; DROP TABLE t")), RefuseSQLUnclassifiable)
+}
+
+// A1 §5: update_chunk on an entry of the tenant ontology is refused, which
+// needs the store, so Check asks its caller to look.
+func TestAppGrant_UpdateChunkAsksForTheOntologyCheck(t *testing.T) {
+	g := Grant{Tools: map[string][]string{"Document": {"update_chunk", "move_chunk"}}, Scopes: []string{"user"}}
+	if d := Check(g, "Document", []byte(`{"op":"update_chunk","id":"c","revision":2}`)); d.Refusal != nil || !d.CheckOntologyEntry {
+		t.Errorf("update_chunk: decision %+v, want allowed with the ontology check asked for", d)
+	}
+	if d := Check(g, "Document", []byte(`{"op":"move_chunk","id":"c"}`)); d.Refusal != nil || d.CheckOntologyEntry {
+		t.Errorf("move_chunk: decision %+v", d)
+	}
+}
+
+func TestValidateName_RefusesWhatNoGrantMayName(t *testing.T) {
+	for _, tc := range []struct{ tool, name, code string }{
+		{"Document", "*", RefuseOpWildcard},
+		{"Document", "get_*", RefuseOpWildcard},
+		{"Document", "sync", RefuseOpForbidden},
+		{"Document", "delete_document:purge", RefuseOpUnknown},
+		{"File", "download", RefuseOpForbidden},
+		{"Agent", "spawn", RefuseOpForbidden},
+		{"Write", "call", RefuseToolUnsupported},
+		{"mcp__a__b", "call", RefuseToolUnsupported},
+		{"Context", "tools", RefuseToolUnsupported},
+		{"Context", "compact", RefuseOpForbidden},
+		{"Path", "frobnicate", RefuseOpUnknown},
+		{"Read", "read", RefuseOpUnknown},
+		{"Memory", "sql_exec:ddl", RefuseOpUnknown},
+	} {
+		if _, err := ValidateName(tc.tool, tc.name); err == nil || err.Code != tc.code {
+			t.Errorf("%s %q: err = %v, want %s", tc.tool, tc.name, err, tc.code)
+		}
+	}
+	for _, tc := range []struct {
+		tool, name     string
+		model, removes bool
+	}{
+		{"Read", "call", false, false},
+		{"Decision", "call", true, false},
+		{LlmToolName, "chat", true, false},
+		{"Memory", "define", false, true},
+		{"File", "transcribe:overwrite", true, true},
+		{"Document", "get_document", false, false},
+	} {
+		n, err := ValidateName(tc.tool, tc.name)
+		if err != nil || n.Model != tc.model || n.Removes != tc.removes {
+			t.Errorf("%s %q: %+v, %v", tc.tool, tc.name, n, err)
+		}
+	}
+}
+
+func jsonString(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}
