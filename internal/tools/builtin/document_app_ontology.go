@@ -11,15 +11,16 @@ package builtin
 // scheme document. One check at the single dispatch point, keyed on what the
 // call touches.
 //
-// WHAT IT TOUCHES is listed per op in appWriteCensus: the document and chunk
-// ids the op's input names (a chunk stands for its document), the document a
-// path or a natural_key names, both ends of a statement named by id, and every
-// member of a move_documents or copy_documents set (document_ids, under_path
-// and under_paths). A content-changing op with no census entry is refused to a
-// program, and an op appgrant does not know counts as changing content, so an
-// op added later is refused until it is listed. link_chunks is judged on its
-// from end only: a placement from a document into a concept is how a program
-// files what it reads, and it changes no chunk of the ontology.
+// WHAT IT TOUCHES is found by walking the input, not by a list per op: every
+// field named like an id, a path or a natural key, nested ones included
+// (appInputRefs). An id counts as a document, as a chunk (its document) and as
+// a statement (its ends' documents); a path names its document, an under_path
+// every document beneath it. So an op, or a field, added later is judged by
+// default. appWriteOps lists the content-changing ops a program may call, with
+// the fields each deliberately leaves unjudged (only link_chunks' to end and
+// evidence: a placement into a concept is how a program files what it reads);
+// an op not listed is refused, and an op appgrant does not know counts as
+// changing content.
 //
 // A move INTO the tenant scope keeps each document's id, and a document that
 // appears under an id a scheme entry references becomes a scheme document
@@ -32,6 +33,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/denn-gubsky/loomcycle/internal/appgrant"
@@ -57,9 +60,10 @@ func (d *Document) appOntologyWriteRefusal(ctx context.Context, key sqlmem.Scope
 		return &r
 	}
 
-	if _, listed := appWriteCensus[in.Op]; !listed {
+	skip, listed := appWriteOps[in.Op]
+	if !listed {
 		r := tools.AppRefusal(&appgrant.Error{Code: appgrant.RefuseOpForbidden,
-			Detail: fmt.Sprintf("Document %s can change content and has no entry in the program write census, so a program may not call it", in.Op)})
+			Detail: fmt.Sprintf("Document %s can change content and has no entry in appWriteOps, so a program may not call it", in.Op)})
 		return &r
 	}
 	movesIn := in.Op == "move_documents" && key.Scope != "tenant" && strings.TrimSpace(in.ToScope) == "tenant"
@@ -98,9 +102,9 @@ func (d *Document) appOntologyWriteRefusal(ctx context.Context, key sqlmem.Scope
 		for _, c := range cands {
 			referenced[c.doc] = true
 		}
-		ids, _, refused := d.copySet(ctx, key, in.Op, in, true, copyMaxDocuments)
-		if refused != nil {
-			return nil // the op refuses the same set itself
+		ids, err := d.appTouchedDocs(ctx, key, appInputRefs(in, skip))
+		if err != nil {
+			return fail(err)
 		}
 		for _, id := range ids {
 			if referenced[id] {
@@ -110,168 +114,180 @@ func (d *Document) appOntologyWriteRefusal(ctx context.Context, key sqlmem.Scope
 		return nil
 	}
 
-	docs, chunks, _, err := d.appWriteTargets(ctx, key, in)
+	docs, err := d.appTouchedDocs(ctx, key, appInputRefs(in, skip))
 	if err != nil {
 		return fail(err)
 	}
-	for _, c := range chunks {
-		row, ok, err := d.getChunkRow(ctx, key, c)
-		if err != nil {
-			return fail(err)
-		}
-		if ok && ont.has(row.DocumentID) {
-			return refuse("chunk " + c)
-		}
-	}
 	for _, id := range docs {
 		if ont.has(id) {
-			return refuse("document " + id)
+			return refuse("document " + id + " (or a chunk or statement in it)")
 		}
 	}
 	return nil
 }
 
-// appTarget is one way a call names what it touches.
-type appTarget uint8
-
-const (
-	tgtDoc         appTarget = iota // id, as a document
-	tgtChunk                        // id, as a chunk
-	tgtStatement                    // id, as a statement: both its ends
-	tgtDocumentID                   // document_id
-	tgtDocumentIDs                  // document_ids
-	tgtParent                       // parent_id
-	tgtAfter                        // after_id
-	tgtNewParent                    // new_parent_id
-	tgtFrom                         // from_id
-	tgtTo                           // to_id
-	tgtSupersedes                   // supersedes_id
-	tgtSourceChunk                  // source_chunk_id
-	tgtAmending                     // amending_document_id
-	tgtPath                         // path: the document at it
-	tgtNaturalKey                   // natural_key: the chunk holding it
-	tgtSet                          // the move/copy set: document_ids, under_path(s)
-)
-
-// appWriteCensus is, for every Document op a program may call that can change
-// or remove content (appgrant.DocumentOpChangesContent), how its targets are
-// found. FAILS CLOSED: such an op with no entry here is refused to a program, so
-// a new op, or one whose targets sit elsewhere in its input, is refused until it
-// is listed. TestAppWriteCensus_CoversEveryGrantableWriteOp walks the grant
-// tables. An empty entry is an op that names no document or chunk (a lease is
-// on a name of the caller's choosing).
-var appWriteCensus = map[string][]appTarget{
-	"create_document":   {tgtPath},
-	"create_chunk":      {tgtDocumentID, tgtParent, tgtAfter},
-	"remember":          {tgtNaturalKey, tgtSourceChunk},
-	"link_chunks":       {tgtFrom}, // a placement into a concept is a program's to file
-	"unlink_chunks":     {tgtFrom, tgtTo, tgtStatement},
-	"add_tags":          {tgtDoc, tgtChunk, tgtDocumentID},
-	"remove_tags":       {tgtDoc, tgtChunk, tgtDocumentID},
-	"import_md":         {tgtDocumentID, tgtPath, tgtAmending},
-	"import_canvas":     {tgtDocumentID, tgtPath},
-	"lease":             {},
-	"release":           {},
-	"upsert_chunk":      {tgtNaturalKey, tgtDocumentID, tgtParent, tgtChunk},
-	"set_annotation":    {tgtDoc, tgtChunk, tgtPath},
-	"delete_annotation": {tgtDoc, tgtChunk, tgtPath},
-	"define_type":       {tgtDocumentID},
-	"update_chunk":      {tgtChunk},
-	"supersede_chunk":   {tgtChunk, tgtSupersedes},
-	"move_chunk":        {tgtChunk, tgtNewParent, tgtAfter},
-	"reorder_chunk":     {tgtChunk, tgtAfter},
-	"set_path":          {tgtDoc, tgtDocumentID, tgtPath},
-	"set_asset":         {tgtChunk},
-	"copy_documents":    {tgtSet, tgtDocumentIDs},
-	"move_documents":    {tgtSet, tgtDocumentIDs},
-	"delete_document":   {tgtDoc, tgtDocumentID, tgtPath},
-	"delete_chunk":      {tgtChunk},
-	"classify":          {tgtDoc, tgtDocumentID, tgtPath},
+// appWriteOps is every Document op a program may call that can change or
+// remove content (appgrant.DocumentOpChangesContent), each with the input fields
+// (json names, top level) the guard deliberately does not judge. Every other
+// reference field of the input is judged, for every op (appInputRefs), so what
+// an op touches cannot be missed by a hand list. FAILS CLOSED: a
+// content-changing op with no entry is refused to a program.
+// TestAppWriteOps_CoverEveryGrantableWriteOp walks the grant tables.
+var appWriteOps = map[string][]string{
+	// A placement from a document into a concept, and the evidence it cites,
+	// change no chunk of the ontology: a program files what it reads this way.
+	"link_chunks":     {"to_id", "evidence", "evidence_id", "evidence_document_id"},
+	"create_document": nil, "create_chunk": nil, "remember": nil, "unlink_chunks": nil,
+	"add_tags": nil, "remove_tags": nil, "import_md": nil, "import_canvas": nil,
+	"lease": nil, "release": nil, "upsert_chunk": nil, "set_annotation": nil,
+	"delete_annotation": nil, "define_type": nil, "update_chunk": nil,
+	"supersede_chunk": nil, "move_chunk": nil, "reorder_chunk": nil, "set_path": nil,
+	"set_asset": nil, "copy_documents": nil, "move_documents": nil,
+	"delete_document": nil, "delete_chunk": nil, "classify": nil,
 }
 
-// appWriteTargets is what a content-changing call names in key's scope, by its
-// census entry: the document ids, and the chunk ids (each standing for its
-// document). listed is false for an op with no entry.
-func (d *Document) appWriteTargets(ctx context.Context, key sqlmem.ScopeKey, in docInput) (docs, chunks []string, listed bool, err error) {
-	targets, listed := appWriteCensus[in.Op]
-	if !listed {
-		return nil, nil, false, nil
+// appRefKind is what a reference field of docInput holds.
+type appRefKind uint8
+
+const (
+	appRefNone    appRefKind = iota
+	appRefID                 // a document, chunk or statement id
+	appRefPath               // the path of one document
+	appRefSubtree            // a path prefix: every document at and under it
+	appRefKey                // a natural key: the chunk holding it
+)
+
+// appRefKindOf classifies a docInput field by its json name. By name, not by a
+// list, so a field added later is judged by default: anything named like an
+// id, a path or a natural key.
+func appRefKindOf(name string) appRefKind {
+	switch {
+	case name == "id" || name == "about" || strings.HasSuffix(name, "_id") || strings.HasSuffix(name, "_ids"):
+		return appRefID
+	case strings.Contains(name, "under_path") || strings.Contains(name, "path_prefix"):
+		return appRefSubtree
+	case name == "path" || name == "paths" || strings.HasSuffix(name, "_path") || strings.HasSuffix(name, "_paths"):
+		return appRefPath
+	case name == "natural_key" || strings.HasSuffix(name, "_natural_key"):
+		return appRefKey
 	}
-	for _, t := range targets {
-		switch t {
-		case tgtDoc:
-			docs = append(docs, in.ID)
-		case tgtChunk:
-			chunks = append(chunks, in.ID)
-		case tgtStatement:
-			if in.ID == "" {
+	return appRefNone
+}
+
+// appRefs is every reference a call's input carries, by kind.
+type appRefs map[appRefKind][]string
+
+// appInputRefs walks docInput by reflection, nested structs and slices of them
+// included, and gathers the string values of every reference field, leaving out
+// the top-level fields named in skip.
+func appInputRefs(in docInput, skip []string) appRefs {
+	refs := appRefs{}
+	var walk func(v reflect.Value, top bool)
+	walk = func(v reflect.Value, top bool) {
+		for v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {
+			if v.IsNil() {
+				return
+			}
+			v = v.Elem()
+		}
+		if v.Kind() != reflect.Struct {
+			return
+		}
+		t := v.Type()
+		for i := 0; i < t.NumField(); i++ {
+			f := t.Field(i)
+			name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+			if name == "" || name == "-" || (top && slices.Contains(skip, name)) {
 				continue
 			}
-			s, err := d.statementByID(ctx, key, in.ID)
-			if err != nil {
-				return nil, nil, true, err
-			}
-			if s != nil {
-				chunks = append(chunks, s.FromID, s.ToID)
-			}
-		case tgtDocumentID:
-			docs = append(docs, in.DocumentID)
-		case tgtDocumentIDs:
-			docs = append(docs, in.DocumentIDs...)
-		case tgtParent:
-			chunks = append(chunks, in.ParentID)
-		case tgtAfter:
-			chunks = append(chunks, in.AfterID)
-		case tgtNewParent:
-			chunks = append(chunks, in.NewParentID)
-		case tgtFrom:
-			chunks = append(chunks, in.FromID)
-		case tgtTo:
-			chunks = append(chunks, in.ToID)
-		case tgtSupersedes:
-			chunks = append(chunks, in.SupersedesID)
-		case tgtSourceChunk:
-			chunks = append(chunks, in.SourceChunkID)
-		case tgtAmending:
-			docs = append(docs, in.AmendingDocumentID)
-		case tgtPath:
-			if in.Path == "" {
-				continue
-			}
-			id, err := d.appDocumentAtPath(ctx, key, in.Path)
-			if err != nil {
-				return nil, nil, true, err
-			}
-			docs = append(docs, id)
-		case tgtNaturalKey:
-			if in.NaturalKey == "" {
-				continue
-			}
-			id, err := d.chunkIDByNaturalKey(ctx, key, in.NaturalKey)
-			if err != nil {
-				return nil, nil, true, err
-			}
-			chunks = append(chunks, id)
-		case tgtSet:
-			ids, _, refused := d.copySet(ctx, key, in.Op, in, true, copyMaxDocuments)
-			if refused == nil {
-				docs = append(docs, ids...)
-			}
-			// under_path and under_paths name documents at and under a path
-			// even where the set leaves some out (unreadable ones).
-			for _, p := range append([]string{in.UnderPath}, in.UnderPaths...) {
-				if p == "" {
-					continue
+			fv := v.Field(i)
+			kind := appRefKindOf(name)
+			appRefValues(fv, func(s string) {
+				if kind != appRefNone {
+					refs[kind] = append(refs[kind], s)
 				}
-				ids, err := d.documentsUnderPath(ctx, key, p)
-				if err != nil {
-					return nil, nil, true, err
-				}
-				docs = append(docs, ids...)
+			}, func(sv reflect.Value) { walk(sv, false) })
+		}
+	}
+	walk(reflect.ValueOf(in), true)
+	return refs
+}
+
+// appRefValues calls str for each string in v (a string, a pointer to one, or a
+// slice of them) and nested for each struct in it.
+func appRefValues(v reflect.Value, str func(string), nested func(reflect.Value)) {
+	for v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {
+		if v.IsNil() {
+			return
+		}
+		v = v.Elem()
+	}
+	switch v.Kind() {
+	case reflect.String:
+		if s := strings.TrimSpace(v.String()); s != "" {
+			str(s)
+		}
+	case reflect.Slice, reflect.Array:
+		for i := 0; i < v.Len(); i++ {
+			appRefValues(v.Index(i), str, nested)
+		}
+	case reflect.Struct:
+		nested(v)
+	}
+}
+
+// appTouchedDocs is every document a call's references name in key's scope: an
+// id as a document, as a chunk (its document) and as a statement (both ends'
+// documents), a path's document, every document under a subtree, and a natural
+// key's chunk's document. A reference that names nothing adds nothing.
+func (d *Document) appTouchedDocs(ctx context.Context, key sqlmem.ScopeKey, refs appRefs) ([]string, error) {
+	docs := append([]string(nil), refs[appRefID]...)
+	for _, p := range refs[appRefPath] {
+		id, err := d.appDocumentAtPath(ctx, key, p)
+		if err != nil {
+			return nil, err
+		}
+		docs = append(docs, id)
+	}
+	for _, p := range refs[appRefSubtree] {
+		if _, err := normalizePath(p); err != nil {
+			continue
+		}
+		ids, err := d.documentsUnderPath(ctx, key, p)
+		if err != nil {
+			return nil, err
+		}
+		docs = append(docs, ids...)
+	}
+	chunks := append([]string(nil), refs[appRefID]...)
+	for _, k := range refs[appRefKey] {
+		id, err := d.chunkIDByNaturalKey(ctx, key, k)
+		if err != nil {
+			return nil, err
+		}
+		chunks = append(chunks, id)
+	}
+	chunks = appNonEmptyIDs(chunks)
+	if len(chunks) > 0 {
+		ph := strings.TrimSuffix(strings.Repeat("?,", len(chunks)), ",")
+		args := make([]any, len(chunks))
+		for i, c := range chunks {
+			args[i] = c
+		}
+		// A deleted chunk counts too: stricter, and a restore is not a program's.
+		res, err := d.query(ctx, key, `SELECT DISTINCT document_id FROM chunks WHERE id IN (`+ph+`)
+			UNION SELECT DISTINCT c.document_id FROM chunk_edges e JOIN chunks c ON c.id = e.from_id OR c.id = e.to_id
+			WHERE e.id IN (`+ph+`)`, append(args, args...)...)
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range res.Rows {
+			if len(row) > 0 {
+				docs = append(docs, asStr(row[0]))
 			}
 		}
 	}
-	return appNonEmptyIDs(docs), appNonEmptyIDs(chunks), true, nil
+	return appNonEmptyIDs(docs), nil
 }
 
 // appDocumentAtPath is the document a path names in key's scope, "" when it

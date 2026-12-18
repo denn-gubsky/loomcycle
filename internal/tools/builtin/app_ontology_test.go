@@ -3,7 +3,11 @@ package builtin
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"reflect"
+	"regexp"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/appgrant"
@@ -40,6 +44,10 @@ func TestExecuteApp_NoDocumentOpChangesTheTenantOntology(t *testing.T) {
 		add("supersede_chunk", `{"op":"supersede_chunk","scope":"tenant","id":"`+note+`","supersedes_id":"`+c+`"}`)
 		add("set_annotation", `{"op":"set_annotation","scope":"tenant","id":"`+doc+`","abstract":"x"}`)
 		add("delete_annotation", `{"op":"delete_annotation","scope":"tenant","id":"`+doc+`"}`)
+		add("set_annotation by document_id", `{"op":"set_annotation","scope":"tenant","document_id":"`+doc+`","abstract":"x"}`)
+		add("delete_annotation by document_id", `{"op":"delete_annotation","scope":"tenant","document_id":"`+doc+`"}`)
+		add("import_md under a parent", `{"op":"import_md","scope":"tenant","parent_id":"`+c+`","markdown":`+string(md)+`}`)
+		add("upsert_chunk about", `{"op":"upsert_chunk","scope":"tenant","natural_key":"k:about","title":"x","body":"x","about_ids":["`+c+`"]}`)
 		add("add_tags", `{"op":"add_tags","scope":"tenant","id":"`+c+`","tags":["x"]}`)
 		add("remove_tags", `{"op":"remove_tags","scope":"tenant","id":"`+doc+`","tags":["x"]}`)
 		add("define_type", `{"op":"define_type","scope":"tenant","document_id":"`+doc+`","name":"T","fields":[]}`)
@@ -112,32 +120,32 @@ func TestExecuteApp_MoveIntoTheTenantScopeCannotFillAReferencedSchemeID(t *testi
 	}
 }
 
-// Every Document op a grant may name that can change content has a census
-// entry saying how its targets are found: the guard refuses one without.
-func TestAppWriteCensus_CoversEveryGrantableWriteOp(t *testing.T) {
+// Every Document op a grant may name that can change content is listed in
+// appWriteOps: the guard refuses one that is not.
+func TestAppWriteOps_CoverEveryGrantableWriteOp(t *testing.T) {
 	ops := appgrant.GrantableOps("Document")
 	if len(ops) == 0 {
 		t.Fatal("no Document ops in the grant tables")
 	}
 	for _, op := range ops {
-		_, listed := appWriteCensus[op]
+		_, listed := appWriteOps[op]
 		if appgrant.DocumentOpChangesContent(op) && !listed {
-			t.Errorf("Document %s can change content but has no appWriteCensus entry", op)
+			t.Errorf("Document %s can change content but is not in appWriteOps", op)
 		}
 		if listed && !appgrant.DocumentOpChangesContent(op) {
-			t.Errorf("appWriteCensus lists %s, which changes no content", op)
+			t.Errorf("appWriteOps lists %s, which changes no content", op)
 		}
 	}
-	for op := range appWriteCensus {
+	for op := range appWriteOps {
 		if !slices.Contains(ops, op) {
-			t.Errorf("appWriteCensus lists %s, which no grant may name", op)
+			t.Errorf("appWriteOps lists %s, which no grant may name", op)
 		}
 	}
 }
 
-// A content-changing op with no census entry is refused to a program, in any
+// A content-changing op not in appWriteOps is refused to a program, in any
 // scope, and left alone for an ordinary run.
-func TestExecuteApp_AWriteOpWithNoCensusEntryIsRefused(t *testing.T) {
+func TestExecuteApp_AWriteOpNotListedIsRefused(t *testing.T) {
 	d, ctx, _ := documentFixture(t)
 	const in = `{"op":"judge_statements","scope":"user","judgements":[{"id":"s1","verdict":"accept"}]}`
 	grant := appgrant.Grant{Tools: map[string][]string{"Document": {"get_chunk"}}, Scopes: []string{"user"}}
@@ -146,5 +154,93 @@ func TestExecuteApp_AWriteOpWithNoCensusEntryIsRefused(t *testing.T) {
 	}
 	if _, r := docExec(t, d, ctx, in); appCode(t, r) == appgrant.RefuseOpForbidden {
 		t.Errorf("an ordinary run's judge_statements met the program's refusal: %s", r.Text)
+	}
+}
+
+// Every field of docInput named like a reference is judged by the guard, nested
+// ones included; the only reference-named fields it leaves are listed here with
+// why. A field added later is judged by default (appRefKindOf goes by name), so
+// this fails only on a reference-named field the walk cannot read (a map, say).
+func TestAppInputRefs_ReadEveryReferenceField(t *testing.T) {
+	notRead := map[string]string{
+		"path_map": "copy/move target names; planCopy refuses a taken one and the ontology's name",
+	}
+	looksLikeRef := func(name string) bool {
+		return name == "id" || name == "about" || strings.Contains(name, "_id") || strings.Contains(name, "path") ||
+			strings.Contains(name, "natural_key")
+	}
+	var walk func(rt reflect.Type, prefix string, seen map[reflect.Type]bool)
+	walk = func(rt reflect.Type, prefix string, seen map[reflect.Type]bool) {
+		for rt.Kind() == reflect.Pointer || rt.Kind() == reflect.Slice || rt.Kind() == reflect.Array {
+			rt = rt.Elem()
+		}
+		if rt.Kind() != reflect.Struct || seen[rt] {
+			return
+		}
+		seen[rt] = true
+		for i := 0; i < rt.NumField(); i++ {
+			f := rt.Field(i)
+			name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+			if name == "" || name == "-" {
+				continue
+			}
+			ft := f.Type
+			for ft.Kind() == reflect.Pointer || ft.Kind() == reflect.Slice || ft.Kind() == reflect.Array {
+				ft = ft.Elem()
+			}
+			if ft.Kind() == reflect.Struct {
+				walk(f.Type, prefix+name+".", seen)
+				continue
+			}
+			if !looksLikeRef(name) {
+				continue
+			}
+			full := prefix + name
+			readable := ft.Kind() == reflect.String && appRefKindOf(name) != appRefNone
+			if _, ok := notRead[full]; ok == readable {
+				t.Errorf("docInput field %s (%s): read by the guard %v, listed as not read %v", full, f.Type, readable, ok)
+			}
+		}
+	}
+	walk(reflect.TypeOf(docInput{}), "", map[reflect.Type]bool{})
+}
+
+// The guard reads every field the other target extractions read: the cut-id
+// check (document_cutid.go) and the access-control target resolution
+// (guardDocumentACL, document_acl.go). Read from their source, so a field
+// added to either is checked here.
+func TestAppInputRefs_CoverTheCutIDAndACLTargetFields(t *testing.T) {
+	jsonOf := map[string]string{}
+	rt := reflect.TypeOf(docInput{})
+	for i := 0; i < rt.NumField(); i++ {
+		name, _, _ := strings.Cut(rt.Field(i).Tag.Get("json"), ",")
+		jsonOf[rt.Field(i).Name] = name
+	}
+	body := func(file, fn string) string {
+		b, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := string(b)
+		i := strings.Index(s, fn)
+		if i < 0 {
+			t.Fatalf("%s not found in %s", fn, file)
+		}
+		return s[i : i+strings.Index(s[i:], "\n}\n")]
+	}
+	field := regexp.MustCompile(`\bin\.([A-Z]\w*)`)
+	for _, src := range []struct{ file, fn string }{
+		{"document_cutid.go", "func refuseCutIDs("},
+		{"document_acl.go", "func (d *Document) guardDocumentACL("},
+	} {
+		for _, m := range field.FindAllStringSubmatch(body(src.file, src.fn), -1) {
+			name := jsonOf[m[1]]
+			if name == "" {
+				continue // not a docInput field (Op, Across)
+			}
+			if appRefKindOf(name) == appRefNone && name != "op" && name != "across_scopes" && name != "release" && name != "sql" {
+				t.Errorf("%s reads in.%s (%q), which the guard does not judge", src.fn, m[1], name)
+			}
+		}
 	}
 }
