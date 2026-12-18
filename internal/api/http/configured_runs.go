@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/connector"
+	"github.com/denn-gubsky/loomcycle/internal/jsonkey"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/resolve"
@@ -311,9 +312,22 @@ func (s *Server) updateConfiguredRunCore(ctx context.Context, runID string, patc
 	if principalIsNoTrace(ctx) {
 		return connector.ConfiguredRun{}, draftRefusal(http.StatusConflict, "retention_none_unsupported", "%s", errNoTracePrincipalWrite.Error())
 	}
-	var patch map[string]json.RawMessage
-	if err := json.Unmarshal(patchJSON, &patch); err != nil {
+	var sent map[string]json.RawMessage
+	if err := json.Unmarshal(patchJSON, &sent); err != nil {
 		return connector.ConfiguredRun{}, draftRefusal(http.StatusBadRequest, "invalid_draft", "the patch must be a JSON object: %v", err)
+	}
+	// Every key is read under its fold: the merged draft is decoded into a
+	// struct, which matches keys case-insensitively, so an exact-key check
+	// let {"USER_BEARER":…} past the denylist below and stored a secret on
+	// the draft. Two spellings of one key are refused rather than picked
+	// between: which one the map holds would follow Go's map order.
+	patch := make(map[string]json.RawMessage, len(sent))
+	for k, v := range sent {
+		f := jsonkey.Fold(k)
+		if _, dup := patch[f]; dup {
+			return connector.ConfiguredRun{}, draftRefusal(http.StatusBadRequest, "invalid_draft", "%q is sent twice, in two spellings", f)
+		}
+		patch[f] = v
 	}
 	if len(patch) == 0 {
 		return connector.ConfiguredRun{}, draftRefusal(http.StatusUnprocessableEntity, "empty_patch", "an empty patch changes nothing")

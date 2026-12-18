@@ -158,6 +158,33 @@ func TestCryptoAPI_TenantFieldIsAdminOnly(t *testing.T) {
 	}
 }
 
+// The tenant field is read the way the tool's decoder reads keys, whatever its
+// case: an admin's "Tenant" acts in the named tenant, a tenant operator's
+// "TENANT" naming another is refused, and two spellings are refused — never a
+// silent fall back to the caller's own tenant.
+func TestCryptoAPI_CaseVariantTenantFieldIsTheTenantField(t *testing.T) {
+	h, _, st, e := cryptoAPIServer(t, 0)
+	seedToken(t, st, "lct_acme_op", "acme", "alice", []string{auth.ScopeTenant}, time.Time{})
+	seedToken(t, st, "lct_admin", "ops", "root", []string{auth.ScopeAdmin}, time.Time{})
+	putCryptoKey(t, e, "globex", "tenant", "", "fields", 9)
+	putCryptoKey(t, e, "acme", "tenant", "", "fields", 7)
+
+	code, out := postCrypto(t, h, "lct_admin", `{"op":"encrypt","key":"fields","plaintext":"x","Tenant":"globex"}`)
+	if code != http.StatusOK {
+		t.Fatalf("admin naming globex as Tenant = %d %v, want it to act in globex", code, out)
+	}
+	ct, _ := out["ciphertext"].(string)
+	if code, out := postCrypto(t, h, "lct_admin", `{"op":"decrypt","ciphertext":"`+ct+`","tenant":"globex"}`); code != http.StatusOK || out["plaintext"] != "x" {
+		t.Errorf("the Tenant ciphertext in globex = %d %v, want it globex's", code, out)
+	}
+	if code, out := postCrypto(t, h, "lct_acme_op", `{"op":"encrypt","key":"fields","plaintext":"x","TENANT":"globex"}`); code != http.StatusUnprocessableEntity || out["errorCategory"] != "permission" {
+		t.Errorf("a tenant operator naming globex as TENANT = %d %v, want a permission refusal", code, out)
+	}
+	if code, out := postCrypto(t, h, "lct_admin", `{"op":"hash","data":"x","tenant":"globex","Tenant":"acme"}`); code != http.StatusUnprocessableEntity || out["errorCategory"] != "validation" {
+		t.Errorf("two spellings of tenant = %d %v, want a validation refusal", code, out)
+	}
+}
+
 // The audit record names who asked, not the tenant whose key was used: an
 // admin using another tenant's key is recorded as the admin, with that tenant
 // as the target.

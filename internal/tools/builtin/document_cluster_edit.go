@@ -104,9 +104,7 @@ func (d *Document) clusterDraftChunkRefusal(ctx context.Context, key sqlmem.Scop
 		return nil
 	}
 	if in.Op == "update_chunk" {
-		var present map[string]json.RawMessage
-		_ = json.Unmarshal(raw, &present)
-		if _, has := present["fields"]; !has {
+		if _, has := inputKeys(raw)["fields"]; !has {
 			return nil
 		}
 	}

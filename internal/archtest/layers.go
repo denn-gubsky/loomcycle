@@ -134,6 +134,7 @@ var layers = []layer{
 			// against the same files package help serves.
 			"internal/help/builtin",
 			"internal/hostenv",
+			"internal/jsonkey",
 			"internal/jsonpath",
 			"internal/kms",
 			"internal/logging",
