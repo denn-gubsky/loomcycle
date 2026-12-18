@@ -137,7 +137,9 @@ type AgentWorkspaceApp struct {
 	// internal/appgrant holds them).
 	Tools map[string][]string `json:"tools,omitempty" yaml:"tools,omitempty"`
 	// Scopes are the memory, document and SQL scopes a program may name;
-	// each must be in both memory_scopes and sql_scopes.
+	// each must be in both memory_scopes and sql_scopes. Recall reads all
+	// three of agent, user and tenant, so a grant with Recall must name all
+	// three; under the default sql_scopes [user] it cannot (fails closed).
 	Scopes []string `json:"scopes,omitempty" yaml:"scopes,omitempty"`
 	// RatePerS bounds a program's calls per second. 0 is the default, 20.
 	RatePerS int `json:"rate_per_s,omitempty" yaml:"rate_per_s,omitempty"`

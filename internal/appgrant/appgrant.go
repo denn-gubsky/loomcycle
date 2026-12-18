@@ -147,11 +147,12 @@ type Decision struct {
 	// check that recorded scope against the grant, and run the nested
 	// Document checks, before it lets the commit through.
 	CheckRecordedScope bool
-	// ClaimDocumentPath: a Document create_document without a path, which
-	// files the document under /documents/<title>. That name may be held by
-	// another document; the caller must create it in claim mode (the tool's
-	// claimPath), so a taken name is reported, never re-pointed. An explicit
-	// path needs create_document:path instead.
+	// ClaimDocumentPath: a call that makes a document without naming its
+	// path (Document create_document, import_md, import_canvas; File import
+	// without doc_path), which files it under /documents/<title>. That name
+	// may be held by another document; the caller must create it in claim
+	// mode (the tool's claimPath), so a taken name is reported, never
+	// re-pointed. An explicit path needs op:path instead.
 	ClaimDocumentPath bool
 	// Refusal is nil when the call may go on.
 	Refusal *Error
@@ -245,6 +246,19 @@ const (
 	pathDefaultScope     = "agent"
 )
 
+// namePath is the rule for an op that makes a document under a Path name
+// (create_document, import_md, import_canvas, File import): an explicit path
+// may re-point a name another document holds, so it needs op:path, a
+// removal; with none the tool files it under /documents/<title>, which the
+// caller must claim, never re-point (ClaimDocumentPath).
+func namePath(d *Decision, op, path string) {
+	if path != "" {
+		d.need(op + ":path")
+	} else {
+		d.ClaimDocumentPath = true
+	}
+}
+
 // need adds a qualified grant name the call needs.
 func (d *Decision) need(name string) {
 	if !slices.Contains(d.Names, name) {
@@ -271,6 +285,9 @@ func argumentRules(g Grant, tool, op string, input []byte, d *Decision) ([]strin
 	case "Recall":
 		// Recall reads the agent's, the user's and the tenant's memory
 		// together (Memory.RecallFallback), so the grant names all three.
+		// Each must also be in the agent's memory_scopes and sql_scopes
+		// (config.CheckAgentWorkspaceApp), so under the default sql_scopes
+		// [user] Recall cannot be granted: it fails closed.
 		return []string{"agent", "user", "tenant"}, nil
 	case "Memory":
 		return memoryRules(op, input, d)
@@ -351,6 +368,7 @@ func fileRules(g Grant, op string, input []byte, d *Decision) ([]string, *Error)
 		OCR       string `json:"ocr"`
 		Reimport  bool   `json:"reimport"`
 		Scope     string `json:"scope"`
+		DocPath   string `json:"doc_path"`
 	}
 	if err := json.Unmarshal(input, &in); err != nil {
 		return nil, refuse(RefuseInputInvalid, "File: %v", err)
@@ -375,6 +393,8 @@ func fileRules(g Grant, op string, input []byte, d *Decision) ([]string, *Error)
 		if in.Reimport {
 			d.need("import:reimport")
 		}
+		// The document import makes is named as create_document's is.
+		namePath(d, "import", in.DocPath)
 	case "copy", "keep", "render", "unpack", "transcribe":
 		if in.Overwrite {
 			d.need(op + ":overwrite")
@@ -456,12 +476,8 @@ func documentRules(op string, input []byte, d *Decision) ([]string, *Error) {
 		return nil, refuse(RefuseScopeNotGranted, "Document across_scopes reaches scopes the program's grant does not name; ask each scope with its own call")
 	}
 	switch op {
-	case "create_document":
-		if in.Path != "" {
-			d.need("create_document:path")
-		} else {
-			d.ClaimDocumentPath = true
-		}
+	case "create_document", "import_canvas":
+		namePath(d, op, in.Path)
 	case "delete_document":
 		if in.Purge {
 			return nil, refuse(RefuseOpForbidden, "Document delete_document with purge is refused to a program whatever the grant says")
@@ -470,6 +486,7 @@ func documentRules(op string, input []byte, d *Decision) ([]string, *Error) {
 		if in.Reimport {
 			d.need("import_md:reimport")
 		}
+		namePath(d, op, in.Path)
 	case "find_duplicates":
 		if in.Propose {
 			d.need("find_duplicates:propose")

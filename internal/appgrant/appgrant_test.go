@@ -456,3 +456,42 @@ func TestAppGrant_EveryQualifierIsNeeded(t *testing.T) {
 		t.Errorf("both named: %+v", d)
 	}
 }
+
+// import_md, import_canvas and File import make a document as
+// create_document does: an explicit path re-points a name another document
+// may hold, so it is named (:path, a removal); with none the default name
+// is claimed, never re-pointed.
+func TestAppGrant_ImportsNameTheirPathLikeCreateDocument(t *testing.T) {
+	for _, tc := range []struct{ tool, op, pathKey string }{
+		{"Document", "import_md", "path"},
+		{"Document", "import_canvas", "path"},
+		{"File", "import", "doc_path"},
+	} {
+		g := Grant{Tools: map[string][]string{tc.tool: {tc.op}}, Scopes: []string{"user"}}
+		d := Check(g, tc.tool, []byte(`{"op":"`+tc.op+`","scope":"user","path":"a"}`))
+		if tc.tool == "Document" {
+			d = Check(g, tc.tool, []byte(`{"op":"`+tc.op+`","scope":"user","markdown":"# Budget"}`))
+		}
+		wantAllowed(t, d, tc.op)
+		if !d.ClaimDocumentPath {
+			t.Errorf("%s without a path: ClaimDocumentPath unset", tc.op)
+		}
+		in := `{"op":"` + tc.op + `","scope":"user","` + tc.pathKey + `":"/reports/q3"`
+		if tc.tool == "File" {
+			in += `,"path":"volume:inbox:a.md"`
+		}
+		d = Check(g, tc.tool, []byte(in+`}`))
+		wantRefusal(t, d, RefuseOpNotGranted)
+		if d.Name != tc.op+":path" || !d.Removes {
+			t.Errorf("%s with a path: %+v, want %s:path, removes", tc.op, d, tc.op)
+		}
+		// With reimport too, both names.
+		if tc.op != "import_canvas" {
+			g.Tools[tc.tool] = []string{tc.op + ":path", tc.op + ":reimport"}
+			d = Check(g, tc.tool, []byte(in+`,"reimport":true}`))
+			if d.Refusal != nil || !slices.Equal(d.Names, []string{tc.op + ":reimport", tc.op + ":path"}) {
+				t.Errorf("%s with a path and reimport: %+v", tc.op, d)
+			}
+		}
+	}
+}

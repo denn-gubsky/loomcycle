@@ -105,8 +105,8 @@ var opTables = map[string]opTable{
 			"extract": kindRead, "extract:ocr": kindModel, "extract:overwrite": kindRemoves,
 			"transcribe": kindModel, "transcribe:overwrite": kindModel | kindRemoves,
 			"copy:overwrite": kindRemoves, "keep:overwrite": kindRemoves, "render:overwrite": kindRemoves, "unpack:overwrite": kindRemoves,
-			"import:reimport": kindRemoves,
-			"rm":              kindRemoves, "clear": kindRemoves, "commit": kindRemoves,
+			"import:reimport": kindRemoves, "import:path": kindRemoves,
+			"rm": kindRemoves, "clear": kindRemoves, "commit": kindRemoves,
 		},
 		// The network goes through routes only (§6).
 		forbidden: set("download", "upload"),
@@ -155,8 +155,8 @@ var opTables = map[string]opTable{
 			// annotation, define_type deletes and reinserts the type, and
 			// create_document with a path re-points a name that may be held.
 			"upsert_chunk": kindRemoves, "set_annotation": kindRemoves, "define_type": kindRemoves,
-			"create_document:path": kindRemoves,
-			"update_chunk":         kindRemoves, "supersede_chunk": kindRemoves, "move_chunk": kindRemoves,
+			"create_document:path": kindRemoves, "import_md:path": kindRemoves, "import_canvas:path": kindRemoves,
+			"update_chunk": kindRemoves, "supersede_chunk": kindRemoves, "move_chunk": kindRemoves,
 			"reorder_chunk": kindRemoves, "set_path": kindRemoves, "set_asset": kindRemoves,
 			"import_md:reimport": kindRemoves, "unlink_chunks": kindRemoves, "remove_tags": kindRemoves,
 			"delete_annotation": kindRemoves, "copy_documents": kindRemoves, "move_documents": kindRemoves,
