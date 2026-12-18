@@ -12,8 +12,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/denn-gubsky/loomcycle/internal/appgrant"
 	"github.com/denn-gubsky/loomcycle/internal/toolchainname"
-	"github.com/denn-gubsky/loomcycle/internal/tools/appgrant"
 )
 
 // agent_workspace.go — the per-agent `workspace:` grant (RFC GW). The tool it
@@ -134,7 +134,7 @@ type AgentWorkspaceApp struct {
 	// Tools maps each tool to the exact grant names a program may call it
 	// with: its ops, or call for a tool without ops, plus the qualified
 	// names an argument needs (keep:overwrite, extract:ocr, define, ...;
-	// internal/tools/appgrant holds them).
+	// internal/appgrant holds them).
 	Tools map[string][]string `json:"tools,omitempty" yaml:"tools,omitempty"`
 	// Scopes are the memory, document and SQL scopes a program may name;
 	// each must be in both memory_scopes and sql_scopes.

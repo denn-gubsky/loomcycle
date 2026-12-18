@@ -163,6 +163,11 @@ var layers = []layer{
 			"internal/statepatch",
 			"internal/steer",
 			"internal/teamspec",
+			// What a workspace program may call (RFC IO): the op tables, the
+			// grant-name rule and the SQL statement classifier. Stdlib only,
+			// so the agent grant in config and the run's dispatcher check
+			// names alike.
+			"internal/appgrant",
 			// A workspace toolchain's name rule (RFC HH): stdlib only, so the
 			// agent grant in config and the workspace worker, dispatcher and
 			// tool check names alike.

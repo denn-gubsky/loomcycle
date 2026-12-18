@@ -4,8 +4,8 @@ import (
 	"context"
 	"slices"
 
+	"github.com/denn-gubsky/loomcycle/internal/appgrant"
 	"github.com/denn-gubsky/loomcycle/internal/config"
-	"github.com/denn-gubsky/loomcycle/internal/tools/appgrant"
 )
 
 // WorkspacePolicyValue is what a run may do with workspaces (RFC GW): the

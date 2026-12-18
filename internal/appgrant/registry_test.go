@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/denn-gubsky/loomcycle/internal/appgrant"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
-	"github.com/denn-gubsky/loomcycle/internal/tools/appgrant"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
 
@@ -56,13 +56,13 @@ func TestAppGrant_EveryRegisteredToolAndOpIsClassified(t *testing.T) {
 		ops := schema.Properties.Op.Enum
 		if len(ops) == 0 {
 			if c := appgrant.Classify(name, ""); c == appgrant.ClassUnclassified {
-				t.Errorf("%s is in none of the app tables: classify it in internal/tools/appgrant/tables.go", name)
+				t.Errorf("%s is in none of the app tables: classify it in internal/appgrant/tables.go", name)
 			}
 			continue
 		}
 		for _, op := range ops {
 			if c := appgrant.Classify(name, op); c == appgrant.ClassUnclassified {
-				t.Errorf("%s op %q is in none of the app tables: classify it in internal/tools/appgrant/tables.go", name, op)
+				t.Errorf("%s op %q is in none of the app tables: classify it in internal/appgrant/tables.go", name, op)
 			}
 		}
 		for _, op := range appgrant.TableOps(name) {
@@ -76,7 +76,7 @@ func TestAppGrant_EveryRegisteredToolAndOpIsClassified(t *testing.T) {
 // The hand-kept list above is every type in internal/tools/builtin with a
 // Name() method, so a new builtin tool cannot be left out of the walk.
 func TestAppGrant_BuiltinListMatchesTheSource(t *testing.T) {
-	files, err := filepath.Glob(filepath.Join("..", "builtin", "*.go"))
+	files, err := filepath.Glob(filepath.Join("..", "tools", "builtin", "*.go"))
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no builtin sources: %v", err)
 	}
