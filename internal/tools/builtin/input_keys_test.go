@@ -1,0 +1,125 @@
+package builtin
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+)
+
+// TestInputKeys_PresenceAgreesWithTheDecoder: for every key spelling, a field
+// counts as present exactly when encoding/json fills the struct field from it —
+// case variants, and the non-ASCII runes Unicode folds onto ASCII letters (the
+// Kelvin sign onto k, the long s onto s), included.
+func TestInputKeys_PresenceAgreesWithTheDecoder(t *testing.T) {
+	kelvin, longS := string(rune(0x212A)), string(rune(0x017F))
+	type target struct {
+		Fields string `json:"fields"`
+		Key    string `json:"key"`
+		Status string `json:"status"`
+		Merge  string `json:"merge_into"`
+	}
+	for _, k := range []string{
+		"fields", "Fields", "FIELDS", "fIeLdS", "field", "fields_", "fieldsx",
+		"key", "KEY", kelvin + "ey", kelvin + "EY",
+		"status", "STATUS", longS + "tatus", longS + "TATUS",
+		"merge_into", "MERGE_INTO", "Merge_Into", "mergeinto", "merge-into",
+	} {
+		raw, _ := json.Marshal(map[string]string{k: "v"})
+		var got target
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Fatal(err)
+		}
+		present := inputKeys(raw)
+		for name, filled := range map[string]bool{
+			"fields": got.Fields != "", "key": got.Key != "", "status": got.Status != "", "merge_into": got.Merge != "",
+		} {
+			if _, has := present[name]; has != filled {
+				t.Errorf("key %q: present[%q] = %v, but the decoder filled the field: %v", k, name, has, filled)
+			}
+		}
+	}
+	if inputKeys(json.RawMessage(`not json`)) != nil || inputKeys(json.RawMessage(`null`)) != nil {
+		t.Errorf("inputKeys of a non-object should be nil")
+	}
+}
+
+// TestDocument_UpdateChunk_CaseVariantKeysAreWritten: update_chunk decodes a key
+// whatever its case, so it must also WRITE it. Before the fix the write read
+// presence case-exactly: "Title"/"Fields"/"Status"/"Tags"/"BODY" were decoded,
+// answered success, bumped the revision — and changed nothing.
+func TestDocument_UpdateChunk_CaseVariantKeysAreWritten(t *testing.T) {
+	d, ctx, _ := documentFixture(t)
+	cid, _, rev := seedChunk(t, d, ctx, "old")
+	call := fmt.Sprintf(`{"op":"update_chunk","scope":"agent","id":%q,"revision":%d,`+
+		`"Title":"New title","STATUS":"published","Fields":{"a":1},"Tags":["x"],"BODY":"new body"}`, cid, rev)
+	if _, res := docExec(t, d, ctx, call); res.IsError {
+		t.Fatalf("update_chunk: %s", res.Text)
+	}
+	out, res := docExec(t, d, ctx, fmt.Sprintf(`{"op":"get_chunk","scope":"agent","id":%q}`, cid))
+	if res.IsError {
+		t.Fatalf("get_chunk: %s", res.Text)
+	}
+	if out["title"] != "New title" || out["status"] != "published" || out["body"] != "new body" {
+		t.Errorf("chunk = title %v, status %v, body %v; want the case-variant keys written", out["title"], out["status"], out["body"])
+	}
+	if f, _ := out["fields"].(map[string]any); f["a"] != float64(1) {
+		t.Errorf("fields = %v, want {a:1}", out["fields"])
+	}
+	if !strings.Contains(fmt.Sprint(out["tags"]), "x") {
+		t.Errorf("tags = %v, want [x]", out["tags"])
+	}
+}
+
+// TestClusterEdit_CaseVariantFieldsUpdateIsRefused: the draft-cluster guard reads
+// whether update_chunk carries fields; "FIELDS" is fields to the decoder, so it
+// must be to the guard too.
+func TestClusterEdit_CaseVariantFieldsUpdateIsRefused(t *testing.T) {
+	d, k, cl := newPlainDraft(t)
+	op := k.f.operator
+	c, _ := chunkOf(t, d, op, cl[0])
+	f, _ := c["fields"].(map[string]any)
+	moved := map[string]any{}
+	for k, v := range f {
+		moved[k] = v
+	}
+	moved["level"] = 2
+	mb, _ := json.Marshal(moved)
+	if _, res := docExec(t, d, op, fmt.Sprintf(`{"op":"update_chunk","scope":"tenant","id":%q,"revision":%v,"FIELDS":%s}`, cl[0], c["revision"], mb)); !res.IsError || !strings.Contains(res.Text, "use_cluster_edit") {
+		t.Errorf("update_chunk with FIELDS changing level = %s, want use_cluster_edit", res.Text)
+	}
+}
+
+// TestEffectiveClassInputs_CaseVariantKeysAreTheUpdatedValues: the class rules
+// judge the type, title and fields a chunk will have AFTER update_chunk; a
+// case-variant key is part of that update.
+func TestEffectiveClassInputs_CaseVariantKeysAreTheUpdatedValues(t *testing.T) {
+	d, ctx, _ := documentFixture(t)
+	cid, _, rev := seedChunk(t, d, ctx, "old")
+	raw := json.RawMessage(fmt.Sprintf(`{"op":"update_chunk","scope":"agent","id":%q,"revision":%d,"Type":"memo","TITLE":"T2","Fields":{"a":1}}`, cid, rev))
+	var in docInput
+	if err := json.Unmarshal(raw, &in); err != nil {
+		t.Fatal(err)
+	}
+	key, mscope, err := d.resolveScope(ctx, "agent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	typ, fields, title, _, _, ok := d.effectiveClassInputs(ctx, key, mscope, &in, raw)
+	if !ok || typ != "memo" || title != "T2" || fields["a"] != float64(1) {
+		t.Errorf("effective inputs = type %q, title %q, fields %v (ok %v); want memo, T2, {a:1}", typ, title, fields, ok)
+	}
+}
+
+// TestOverlayClearsUserBearer_CaseVariantKey: the overlay decoder reads
+// "User_Bearer" as user_bearer, so an empty one clears the bearer too.
+func TestOverlayClearsUserBearer_CaseVariantKey(t *testing.T) {
+	for _, ov := range []string{`{"User_Bearer":""}`, `{"USER_BEARER":null}`} {
+		if !overlayClearsUserBearer(json.RawMessage(ov)) {
+			t.Errorf("overlayClearsUserBearer(%s) = false, want true", ov)
+		}
+	}
+	if overlayClearsUserBearer(json.RawMessage(`{"User_Bearer":"$cred:x"}`)) {
+		t.Errorf("a set bearer must not read as a clear")
+	}
+}

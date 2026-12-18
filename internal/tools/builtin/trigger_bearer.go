@@ -56,11 +56,7 @@ func checkUserBearerAuthority(ctx context.Context, creds *credential.Engine, ref
 // whose "" means "keep the parent's" in applyOverlay, so a fork could never
 // remove a bearer; a key present and empty is the author emptying the field.
 func overlayClearsUserBearer(overlay json.RawMessage) bool {
-	var top map[string]json.RawMessage
-	if json.Unmarshal(overlay, &top) != nil {
-		return false
-	}
-	raw, ok := top["user_bearer"]
+	raw, ok := inputKeys(overlay)["user_bearer"]
 	if !ok {
 		return false
 	}

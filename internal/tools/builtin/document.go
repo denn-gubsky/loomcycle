@@ -4370,8 +4370,7 @@ func (d *Document) updateChunk(ctx context.Context, key sqlmem.ScopeKey, mscope 
 	// Detect which fields the caller actually provided (presence-based; lets a
 	// field be set to empty, unlike a zero-value check). For valid_at/invalid_at
 	// presence is what tells an explicit null (clear) from an absent key (keep).
-	var present map[string]json.RawMessage
-	_ = json.Unmarshal(raw, &present)
+	present := inputKeys(raw)
 	if strings.TrimSpace(in.MergeInto) != "" {
 		// RFC HU P3: the concept is merged into another (document_ontology_concept_merge.go).
 		return d.updateConceptMerge(ctx, key, mscope, row, in, present)
