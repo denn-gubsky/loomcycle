@@ -127,8 +127,12 @@ func TestExecuteApp_ExtractOfARecordingNeedsTranscribe(t *testing.T) {
 func TestExecuteApp_FileCommitIsJudgedOnTheCheckoutsScope(t *testing.T) {
 	f, _, _ := coSetup(t, lifecycle.Limits{})
 	f.checkoutKB(t, f.ctx)
+	ws, err := f.ws.tool.Manager.Get(context.Background(), f.owner(), "w")
+	if err != nil {
+		t.Fatal(err)
+	}
 	grant := appgrant.Grant{Tools: map[string][]string{"File": {"commit"}, "Document": {"import_md", "import_md:reimport", "add_tags", "export_md"}},
-		Scopes: []string{"agent"}}
+		Scopes: []string{"agent"}, Workspace: "w", WorkspaceID: ws.ID}
 	in := map[string]any{"op": "commit", "from": "workspace:w:docs/"}
 	_, res := f.exec(t, appCtx(f.ctx, grant, "File", `{"op":"commit","scope":"agent"}`), in)
 	if !res.IsError || appCode(t, res) != appgrant.RefuseScopeNotGranted {
