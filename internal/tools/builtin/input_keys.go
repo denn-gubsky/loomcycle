@@ -2,12 +2,12 @@ package builtin
 
 import (
 	"encoding/json"
-	"strings"
-	"unicode"
+
+	"github.com/denn-gubsky/loomcycle/internal/jsonkey"
 )
 
 // inputKeys returns the top-level keys of the JSON object raw, each filed under
-// foldInputKey of its text, so a lookup by a field's lowercase json name finds
+// jsonkey.Fold of its text, so a lookup by a field's lowercase json name finds
 // it however the caller cased it. Nil when raw is not an object.
 //
 // Why: a tool decodes its input into a struct with encoding/json, which matches
@@ -26,36 +26,7 @@ func inputKeys(raw json.RawMessage) map[string]json.RawMessage {
 	}
 	out := make(map[string]json.RawMessage, len(m))
 	for k, v := range m {
-		out[foldInputKey(k)] = v
+		out[jsonkey.Fold(k)] = v
 	}
 	return out
-}
-
-// foldInputKey maps every key encoding/json treats as one field name to the
-// same string: each rune goes to the smallest rune of its Unicode simple-fold
-// set, as encoding/json's own foldName does (so the Kelvin sign folds with k
-// and the long s with s), and ASCII letters are then lowered, so a lowercase
-// ASCII json name is its own fold and stays a plain map key.
-func foldInputKey(k string) string {
-	var b strings.Builder
-	b.Grow(len(k))
-	for _, r := range k {
-		r = smallestFoldRune(r)
-		if 'A' <= r && r <= 'Z' {
-			r += 'a' - 'A'
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
-}
-
-// smallestFoldRune is the smallest rune of r's simple-fold set.
-func smallestFoldRune(r rune) rune {
-	for {
-		r2 := unicode.SimpleFold(r)
-		if r2 <= r {
-			return r2
-		}
-		r = r2
-	}
 }
