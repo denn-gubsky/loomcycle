@@ -6074,6 +6074,14 @@ func grantsByName(grants []string, name string) bool {
 	return false
 }
 
+// HoldsTool reports whether an agent's tools list grants the tool name: listed
+// or matched by a trailing-* pattern, and not removed. The same rule
+// CheckAgentWorkspaceApp holds an app grant's tools to.
+func HoldsTool(tools []string, name string) bool {
+	grants, removed := SplitTools(EffectiveTools(tools))
+	return grantsByName(grants, name) && !ToolRemoved(name, removed)
+}
+
 // SplitTools separates an agent's tools into the grants (names and globs, as
 // written) and the removals: the names of the "-Name" entries, without the
 // minus. Every reader of a tools list goes through this rather than parsing

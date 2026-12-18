@@ -731,7 +731,7 @@ func (a *runAdmission) launch() error {
 		a.callerGone()
 		return nil
 	}
-	res, runErr := loop.Run(a.loopCtx, a.runOpts)
+	res, runErr := s.runLoop(a.loopCtx, a.runOpts)
 	if runErr != nil && a.cb.OnRunError != nil {
 		a.cb.OnRunError(runErr)
 	}

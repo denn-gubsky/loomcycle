@@ -1,0 +1,437 @@
+package http
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/denn-gubsky/loomcycle/internal/appgrant"
+	"github.com/denn-gubsky/loomcycle/internal/concurrency"
+	"github.com/denn-gubsky/loomcycle/internal/config"
+	"github.com/denn-gubsky/loomcycle/internal/loop"
+	"github.com/denn-gubsky/loomcycle/internal/providers"
+	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
+	"github.com/denn-gubsky/loomcycle/internal/tools"
+)
+
+// RFC IO PR2: the live-run registry and the in-process app call path.
+
+// appFakeTool is a builtin a program calls: it records its calls, and may
+// hold each until release is closed.
+type appFakeTool struct {
+	name    string
+	ran     atomic.Int32
+	release chan struct{}
+}
+
+func (a *appFakeTool) Name() string                 { return a.name }
+func (a *appFakeTool) Description() string          { return "" }
+func (a *appFakeTool) InputSchema() json.RawMessage { return json.RawMessage(`{"type":"object"}`) }
+func (a *appFakeTool) Execute(ctx context.Context, _ json.RawMessage) (tools.Result, error) {
+	a.ran.Add(1)
+	if a.release != nil {
+		select {
+		case <-a.release:
+		case <-ctx.Done():
+			return tools.Result{Text: "cancelled", IsError: true}, nil
+		}
+	}
+	return tools.Result{Text: `{"ok":true}`}, nil
+}
+
+// appHarness is a registry with one live run of agent "prog", holding
+// Workspace and Path, with an app grant of Path ls in scope tenant.
+type appHarness struct {
+	r       *appRuns
+	path    *appFakeTool
+	enabled atomic.Bool
+	maxIn   int
+	defMu   sync.Mutex
+	defApp  *config.AgentWorkspaceApp
+	defErr  error
+	holds   bool
+	clock   time.Time
+	runCtx  context.Context
+	end     context.CancelFunc
+	done    func()
+}
+
+func appGrant() *config.AgentWorkspaceApp {
+	return &config.AgentWorkspaceApp{Tools: map[string][]string{"Path": {"ls"}}, Scopes: []string{"tenant"}, RatePerS: 3}
+}
+
+func newAppHarness(t *testing.T) *appHarness {
+	t.Helper()
+	h := &appHarness{path: &appFakeTool{name: "Path"}, maxIn: 1 << 20, defApp: appGrant(), holds: true, clock: time.Unix(1000, 0)}
+	h.enabled.Store(true)
+	h.r = newAppRuns(h.enabled.Load, func() int { return h.maxIn }, func(loop.LiveRun) (*config.AgentWorkspaceApp, bool, error) {
+		h.defMu.Lock()
+		defer h.defMu.Unlock()
+		return h.defApp.Clone(), h.holds, h.defErr
+	})
+	h.r.now = func() time.Time { return h.clock }
+	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "run_p", UserID: "u1", TenantID: "tnt"})
+	ctx = tools.UpdateRunPolicy(ctx, func(p *tools.RunPolicy) {
+		p.Tools = []string{"Workspace", "Path"}
+		p.Workspace = tools.WorkspacePolicyValue{Read: true, App: appGrant()}
+	})
+	h.runCtx, h.end = context.WithCancel(ctx)
+	t.Cleanup(h.end)
+	h.done = h.r.register(loop.LiveRun{Ctx: h.runCtx, AgentName: "prog", Dispatcher: tools.NewDispatcher([]tools.Tool{h.path})})
+	return h
+}
+
+func (h *appHarness) bind(t *testing.T) AppBindingKey {
+	t.Helper()
+	k, err := h.r.bind("run_p", "ws_1")
+	if err != nil {
+		t.Fatalf("bind: %v", err)
+	}
+	return k
+}
+
+const appLs = `{"op":"ls","path":"/","scope":"tenant"}`
+
+func (h *appHarness) call(k AppBindingKey, input string) tools.Result {
+	return h.r.call(context.Background(), k, "Path", json.RawMessage(input))
+}
+
+func appResultCode(r tools.Result) string {
+	var b struct {
+		Code string `json:"code"`
+	}
+	_ = json.Unmarshal([]byte(r.Text), &b)
+	return b.Code
+}
+
+func wantAppCode(t *testing.T, what string, r tools.Result, code string) {
+	t.Helper()
+	if !r.IsError || appResultCode(r) != code {
+		t.Errorf("%s = %+v, want refused %s", what, r, code)
+	}
+}
+
+func TestCallApp_AGrantedCallRunsInTheLiveRun(t *testing.T) {
+	h := newAppHarness(t)
+	k := h.bind(t)
+	if r := h.call(k, appLs); r.IsError || h.path.ran.Load() != 1 {
+		t.Fatalf("a granted call = %+v, ran %d", r, h.path.ran.Load())
+	}
+	wantAppCode(t, "an op outside the grant", h.call(k, `{"op":"rm","path":"/x","scope":"tenant"}`), appgrant.RefuseOpNotGranted)
+	if h.path.ran.Load() != 1 {
+		t.Error("a refused call ran the tool")
+	}
+}
+
+func TestCallApp_RunNotLiveIsRefused(t *testing.T) {
+	h := newAppHarness(t)
+	k := h.bind(t)
+	wantAppCode(t, "a call to another run", h.r.call(context.Background(), AppBindingKey{WorkspaceID: "ws_1", RunID: "run_other", Gen: k.Gen}, "Path", json.RawMessage(appLs)), AppRunNotLive)
+	h.done()
+	wantAppCode(t, "a call after the loop exited", h.call(k, appLs), AppRunNotLive)
+	if _, err := h.r.bind("run_p", "ws_1"); AppRefusalCode(err) != AppRunNotLive {
+		t.Errorf("bind after the loop exited: %v", err)
+	}
+	if h.path.ran.Load() != 0 {
+		t.Error("the tool ran")
+	}
+}
+
+func TestCallApp_GrantChangedEndsTheBinding(t *testing.T) {
+	for what, change := range map[string]func(h *appHarness){
+		"the definition's grant":         func(h *appHarness) { h.defApp.Tools["Path"] = []string{"ls", "cat"} },
+		"the definition drops Workspace": func(h *appHarness) { h.holds = false },
+		"the definition cannot be read":  func(h *appHarness) { h.defErr = errors.New("store down") },
+	} {
+		t.Run(what, func(t *testing.T) {
+			h := newAppHarness(t)
+			k := h.bind(t)
+			h.defMu.Lock()
+			change(h)
+			h.defMu.Unlock()
+			wantAppCode(t, "a call after the change", h.call(k, appLs), AppBindingEnded)
+			// Ended for good: changing back does not bring the binding back.
+			h.defMu.Lock()
+			h.defApp, h.holds, h.defErr = appGrant(), true, nil
+			h.defMu.Unlock()
+			wantAppCode(t, "a call after changing back", h.call(k, appLs), AppBindingEnded)
+			if h.path.ran.Load() != 0 {
+				t.Error("the tool ran")
+			}
+		})
+	}
+	// The run's own grant changing (a policy holder updated mid-run) ends it too.
+	h := newAppHarness(t)
+	k := h.bind(t)
+	e, _ := h.r.live("run_p")
+	e.live.Ctx = tools.UpdateRunPolicy(e.live.Ctx, func(p *tools.RunPolicy) { p.Tools = []string{"Path"} })
+	wantAppCode(t, "a call after the run lost Workspace", h.call(k, appLs), AppBindingEnded)
+}
+
+func TestCallApp_SwitchOffRefuses(t *testing.T) {
+	h := newAppHarness(t)
+	k := h.bind(t)
+	h.enabled.Store(false)
+	wantAppCode(t, "a call with the switch off", h.call(k, appLs), AppBindingEnded)
+	if _, err := h.r.bind("run_p", "ws_2"); AppRefusalCode(err) != AppBindingEnded {
+		t.Errorf("bind with the switch off: %v", err)
+	}
+	if h.path.ran.Load() != 0 {
+		t.Error("the tool ran")
+	}
+}
+
+func TestCallApp_RateIsTheGrantsPerSecond(t *testing.T) {
+	h := newAppHarness(t)
+	k := h.bind(t)
+	for i := range 3 {
+		if r := h.call(k, appLs); r.IsError {
+			t.Fatalf("call %d within the rate: %s", i, r.Text)
+		}
+	}
+	wantAppCode(t, "the fourth call in the same second", h.call(k, appLs), AppRateLimited)
+	h.clock = h.clock.Add(time.Second)
+	if r := h.call(k, appLs); r.IsError {
+		t.Errorf("a call a second later: %s", r.Text)
+	}
+	// Bindings are counted apart.
+	if r := h.call(h.bind(t), appLs); r.IsError {
+		t.Errorf("another binding's call: %s", r.Text)
+	}
+}
+
+func TestCallApp_ConcurrentCallsAreCapped(t *testing.T) {
+	h := newAppHarness(t)
+	h.defApp.RatePerS = 100
+	h.r.runs["run_p"].live.Ctx = tools.UpdateRunPolicy(h.runCtx, func(p *tools.RunPolicy) {
+		p.Workspace.App = h.defApp.Clone()
+	})
+	k := h.bind(t)
+	h.path.release = make(chan struct{})
+	var wg sync.WaitGroup
+	for range appMaxConcurrentCalls {
+		wg.Go(func() { _ = h.call(k, appLs) })
+	}
+	for deadline := time.Now().Add(5 * time.Second); h.path.ran.Load() < appMaxConcurrentCalls; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d of %d calls under the cap started", h.path.ran.Load(), appMaxConcurrentCalls)
+		}
+	}
+	// Over the cap the call is refused at once; one that ran instead would
+	// wait on release, so it is given a deadline rather than hang the test.
+	over := make(chan tools.Result, 1)
+	go func() { over <- h.call(k, appLs) }()
+	select {
+	case r := <-over:
+		wantAppCode(t, "a call over the concurrent cap", r, AppRateLimited)
+	case <-time.After(5 * time.Second):
+		t.Error("a call over the concurrent cap ran instead of being refused")
+	}
+	close(h.path.release)
+	wg.Wait()
+	if r := h.call(k, appLs); r.IsError {
+		t.Errorf("a call once the others finished: %s", r.Text)
+	}
+}
+
+func TestCallApp_InputOverTheBoundIsRefused(t *testing.T) {
+	h := newAppHarness(t)
+	k := h.bind(t)
+	h.maxIn = len(appLs) - 1
+	wantAppCode(t, "an input over the bound", h.call(k, appLs), AppTooLarge)
+	if h.path.ran.Load() != 0 {
+		t.Error("the tool ran")
+	}
+}
+
+// The bound is 1 MiB, or the run-ingest cap when that is smaller.
+func TestCallApp_InputBoundIsAtMostTheRunIngestCap(t *testing.T) {
+	s := &Server{cfgHolder: config.NewHolder(&config.Config{})}
+	if got := s.appMaxRequest(); got != appMaxRequestBytes {
+		t.Errorf("default bound = %d, want %d", got, appMaxRequestBytes)
+	}
+	c := &config.Config{}
+	c.Env.MaxRequestBytes = 4096
+	s = &Server{cfgHolder: config.NewHolder(c)}
+	if got := s.appMaxRequest(); got != 4096 {
+		t.Errorf("bound under a 4096-byte ingest cap = %d", got)
+	}
+}
+
+// The transport's ctx ending cancels a call it is running; the run ending does too.
+func TestCallApp_RunOrCallerEndingCancelsTheCall(t *testing.T) {
+	for what, end := range map[string]func(h *appHarness, cancelCaller context.CancelFunc){
+		"the caller went away": func(_ *appHarness, c context.CancelFunc) { c() },
+		"the run ended":        func(h *appHarness, _ context.CancelFunc) { h.end() },
+	} {
+		t.Run(what, func(t *testing.T) {
+			h := newAppHarness(t)
+			k := h.bind(t)
+			h.path.release = make(chan struct{})
+			defer close(h.path.release)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			got := make(chan tools.Result, 1)
+			go func() { got <- h.r.call(ctx, k, "Path", json.RawMessage(appLs)) }()
+			for h.path.ran.Load() < 1 {
+				time.Sleep(time.Millisecond)
+			}
+			end(h, cancel)
+			select {
+			case r := <-got:
+				if !r.IsError || r.Text != "cancelled" {
+					t.Errorf("the call = %+v, want it cancelled", r)
+				}
+			case <-time.After(5 * time.Second):
+				t.Error("the call was not cancelled")
+			}
+		})
+	}
+}
+
+// Every run this server starts is lent to the registry while its loop runs
+// and withdrawn when it exits: no file of the package calls loop.Run but
+// runLoop, and a run and its sub-agent are each registered while running
+// and gone once they end.
+func TestRegistry_DeregistersAtLoopExitOnEveryRunPath(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	direct := regexp.MustCompile(`\bloop\.Run\(`)
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := len(direct.FindAllIndex(b, -1))
+		if f == "apprun.go" {
+			n-- // runLoop itself
+		}
+		if n != 0 {
+			t.Errorf("%s calls loop.Run directly %d time(s); call s.runLoop so the run is lent to the live-run registry", f, n)
+		}
+	}
+
+	var srv *Server
+	var mu sync.Mutex
+	var seen []string
+	probe := &probeTool{run: func(ctx context.Context) {
+		id := tools.RunIdentity(ctx).AgentID
+		e, ok := srv.appRuns.live(id)
+		mu.Lock()
+		defer mu.Unlock()
+		if ok && e.live.Dispatcher != nil {
+			seen = append(seen, id)
+		}
+	}}
+	call := func(id, name, input string) []providers.Event {
+		return []providers.Event{
+			{Type: providers.EventToolCall, ToolUse: &providers.ToolUse{ID: id, Name: name, Input: json.RawMessage(input)}},
+			{Type: providers.EventDone, StopReason: "tool_use", Usage: &providers.Usage{InputTokens: 1, OutputTokens: 1}},
+		}
+	}
+	end := []providers.Event{{Type: providers.EventText, Text: "done"}, {Type: providers.EventDone, StopReason: "end_turn", Usage: &providers.Usage{InputTokens: 1, OutputTokens: 1}}}
+	prov := &scriptedProvider{scripts: [][]providers.Event{
+		call("tu_1", "Probe", `{}`),
+		call("tu_2", "Agent", `{"name":"child","prompt":"probe"}`),
+		call("tu_3", "Probe", `{}`),
+		end, // child
+		end, // parent
+	}}
+	cfg := &config.Config{
+		Defaults: config.Defaults{Provider: "scripted", Model: "stub-model"},
+		Agents: map[string]config.AgentDef{
+			"parent": {Model: "stub-model", Tools: []string{"Probe", "Agent"}, SystemPrompt: "p"},
+			"child":  {Model: "stub-model", Tools: []string{"Probe"}, SystemPrompt: "c"},
+		},
+		Concurrency: config.Concurrency{MaxConcurrentRuns: 4, MaxQueueDepth: 4},
+	}
+	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "apprun.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	srv = New(cfg, &stubResolver{p: prov}, []tools.Tool{probe}, concurrency.New(4, 4, time.Second), st)
+	ts := httptest.NewServer(srv.Mux())
+	defer ts.Close()
+	resp, err := http.Post(ts.URL+"/v1/runs", "application/json", strings.NewReader(
+		`{"agent":"parent","segments":[{"role":"user","content":[{"type":"trusted-text","text":"start"}]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !strings.Contains(string(body), "event: done") {
+		t.Fatalf("run did not finish:\n%s", body)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(seen) != 2 || seen[0] == seen[1] || slices.Contains(seen, "") {
+		t.Errorf("runs found live while running = %v, want the parent and its sub-agent", seen)
+	}
+	srv.appRuns.mu.Lock()
+	left := len(srv.appRuns.runs)
+	srv.appRuns.mu.Unlock()
+	if left != 0 {
+		t.Errorf("%d run(s) still registered after the runs ended", left)
+	}
+}
+
+type probeTool struct{ run func(context.Context) }
+
+func (p *probeTool) Name() string                 { return "Probe" }
+func (p *probeTool) Description() string          { return "probe" }
+func (p *probeTool) InputSchema() json.RawMessage { return json.RawMessage(`{"type":"object"}`) }
+func (p *probeTool) Execute(ctx context.Context, _ json.RawMessage) (tools.Result, error) {
+	p.run(ctx)
+	return tools.Result{Text: "ok"}, nil
+}
+
+// The definition read a binding is compared with: the agent's app grant as
+// written, and whether its tools grant Workspace (a removal or a missing
+// listing is not holding it; an unknown agent is an error).
+func TestAppDefGrant_ReadsTheAgentsGrantAndWorkspace(t *testing.T) {
+	app := appGrant()
+	cfg := &config.Config{Agents: map[string]config.AgentDef{
+		"prog":    {Tools: []string{"Workspace", "Path"}, Workspace: &config.AgentWorkspace{App: app}},
+		"removed": {Tools: []string{"*", "-Workspace"}, Workspace: &config.AgentWorkspace{App: app}},
+		"plain":   {Tools: []string{"Path"}},
+	}}
+	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "def.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	srv := New(cfg, &stubResolver{}, nil, concurrency.New(1, 1, time.Second), st)
+	live := func(name string) loop.LiveRun {
+		return loop.LiveRun{Ctx: tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "r"}), AgentName: name}
+	}
+	if got, holds, err := srv.appDefGrant(live("prog")); err != nil || !holds || !sameAppGrant(got, app) {
+		t.Errorf("prog = %+v %v %v", got, holds, err)
+	}
+	if _, holds, err := srv.appDefGrant(live("removed")); err != nil || holds {
+		t.Errorf("removed Workspace: holds %v, err %v", holds, err)
+	}
+	if got, holds, err := srv.appDefGrant(live("plain")); err != nil || holds || got != nil {
+		t.Errorf("plain = %+v %v %v", got, holds, err)
+	}
+	if _, _, err := srv.appDefGrant(live("gone")); err == nil {
+		t.Error("an unknown agent read without an error")
+	}
+}

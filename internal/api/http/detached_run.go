@@ -57,7 +57,7 @@ func (s *Server) startDetachedLoop(d detachedLoop) <-chan struct{} {
 		opts := d.opts
 		var loopErr lastErrorEvent
 		opts.OnEvent = loopErr.watch(opts.OnEvent)
-		loopRes, runErr := loop.Run(d.loopCtx, opts)
+		loopRes, runErr := s.runLoop(d.loopCtx, opts)
 		if runErr != nil {
 			// Persist the failure so a tailing client sees it — unless the
 			// loop's own last error event already says exactly this, as it
