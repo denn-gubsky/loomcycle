@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 
@@ -568,6 +569,12 @@ func ceilWorkspace(ctx context.Context, def mergedDef, base *mergedDef, held str
 	if err := subsetCeiling("workspace.feed_tools", def.Workspace.FeedTools, false, held, ceiling.FeedTools); err != nil {
 		return err
 	}
+	// The app grant is held before the Grants() return below: a block
+	// granting no workspace may still carry one, and a member (ceilinged by
+	// a workspace grant of nothing) must not store it.
+	if err := ceilApp(def.Workspace.App, ceiling.App, held); err != nil {
+		return err
+	}
 	// surface_join grants something with no workspace of its own (RFC IH
 	// §6.10), so it is held to the author's before the block's other keys,
 	// which a block granting no workspace leaves inert.
@@ -668,6 +675,84 @@ func unionWorkspace(a, b tools.WorkspacePolicyValue) tools.WorkspacePolicyValue 
 	}
 	if a.AcceptsEngineRequirement(b.Engine) {
 		out.Engine = a.Engine
+	}
+	out.App = unionApp(a.App, b.App)
+	return out
+}
+
+// ceilApp holds an authored workspace.app grant within the author's own
+// (RFC IO §5): each tool and exact name, each scope, a rate and a budget no
+// larger. An author with no app grant may give none.
+func ceilApp(def, ceiling *config.AgentWorkspaceApp, held string) error {
+	if def == nil {
+		return nil
+	}
+	refuse := func(what string, args ...any) error {
+		return fmt.Errorf("workspace.app: "+what+" is not within %s workspace grant. "+
+			"A new agent can only be granted authority its author holds: remove it, or ask an operator to author this agent", append(args, held)...)
+	}
+	if ceiling == nil {
+		return refuse("an app grant (programs in its workspaces calling loomcycle)")
+	}
+	for _, tool := range slices.Sorted(maps.Keys(def.Tools)) {
+		for _, name := range def.Tools[tool] {
+			if !slices.Contains(ceiling.Tools[tool], name) {
+				return refuse("tools.%s %q", tool, name)
+			}
+		}
+	}
+	for _, s := range def.Scopes {
+		if !slices.Contains(ceiling.Scopes, s) {
+			return refuse("scope %q", s)
+		}
+	}
+	if def.Rate() > ceiling.Rate() {
+		return refuse("rate_per_s %d (unset is %d)", def.Rate(), config.DefaultAppRatePerS)
+	}
+	if b := def.ModelBudget; b != nil {
+		c := ceiling.ModelBudget
+		if c == nil || b.Tokens > c.Tokens {
+			return refuse("model_budget.tokens %d", b.Tokens)
+		}
+		// 0 is no dollar cap, so under a capped author it is the wider.
+		if c.USD > 0 && (b.USD == 0 || b.USD > c.USD) {
+			return refuse("model_budget.usd %v (0 is no cap)", b.USD)
+		}
+	}
+	return nil
+}
+
+// unionApp is the wider of two app grants, for a ceiling: the names and
+// scopes either lists, the higher rate and the larger budget.
+func unionApp(a, b *config.AgentWorkspaceApp) *config.AgentWorkspaceApp {
+	switch {
+	case a == nil:
+		return b.Clone()
+	case b == nil:
+		return a.Clone()
+	}
+	out := a.Clone()
+	for tool, names := range b.Tools {
+		for _, n := range names {
+			if !slices.Contains(out.Tools[tool], n) {
+				out.Tools[tool] = append(out.Tools[tool], n)
+			}
+		}
+	}
+	for _, s := range b.Scopes {
+		if !slices.Contains(out.Scopes, s) {
+			out.Scopes = append(out.Scopes, s)
+		}
+	}
+	out.RatePerS = max(a.Rate(), b.Rate())
+	switch {
+	case out.ModelBudget == nil:
+		out.ModelBudget = b.Clone().ModelBudget
+	case b.ModelBudget != nil:
+		out.ModelBudget.Tokens = max(out.ModelBudget.Tokens, b.ModelBudget.Tokens)
+		if out.ModelBudget.USD != 0 && (b.ModelBudget.USD == 0 || b.ModelBudget.USD > out.ModelBudget.USD) {
+			out.ModelBudget.USD = b.ModelBudget.USD
+		}
 	}
 	return out
 }

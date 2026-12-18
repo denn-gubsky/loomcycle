@@ -910,6 +910,11 @@ func (s *Server) RegisterAgent(ctx context.Context, req connector.RegisterAgentR
 	if err := builtin.CheckRegisteredAgent(ctx, s.cfg(), s.store, req, allowedTools); err != nil {
 		return connector.AgentDescriptor{}, err
 	}
+	// A registered agent has no sql_scopes: its app grant is held to the
+	// default (RFC IO §5).
+	if err := s.cfg().CheckAgentWorkspaceApp(req.Workspace, allowedTools, req.MemoryScopes, nil); err != nil {
+		return connector.AgentDescriptor{}, err
+	}
 
 	def := config.AgentDef{
 		SystemPrompt:     req.SystemPrompt,

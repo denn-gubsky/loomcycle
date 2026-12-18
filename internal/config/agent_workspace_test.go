@@ -181,9 +181,11 @@ func TestWorkspaceFromDiscovered_CarriesEveryKey(t *testing.T) {
 	if mirror.NumField() != own.NumField() {
 		t.Fatalf("agents.AgentWorkspace has %d fields, config.AgentWorkspace %d: add the new key to both and to workspaceFromDiscovered", mirror.NumField(), own.NumField())
 	}
-	in := &agents.AgentWorkspace{Ops: []string{"read", "write"}, Open: true, Share: true, Expose: true, Connect: true, Durable: true, Templates: true, Roots: true, Link: true, Surface: true, SurfaceShare: true, SurfacePersist: true, SurfaceJoin: true, Egress: []string{"pypi"}, Engine: "container", Toolchains: []string{"cpp"}, FeedTools: []string{"mcp__flights__status"}}
+	in := &agents.AgentWorkspace{Ops: []string{"read", "write"}, Open: true, Share: true, Expose: true, Connect: true, Durable: true, Templates: true, Roots: true, Link: true, Surface: true, SurfaceShare: true, SurfacePersist: true, SurfaceJoin: true, Egress: []string{"pypi"}, Engine: "container", Toolchains: []string{"cpp"}, FeedTools: []string{"mcp__flights__status"},
+		App: &agents.AgentWorkspaceApp{Tools: map[string][]string{"Path": {"ls"}}, Scopes: []string{"user"}, RatePerS: 5, ModelBudget: &agents.AppModelBudget{Tokens: 9, USD: 1}}}
 	got := workspaceFromDiscovered(in)
-	want := &AgentWorkspace{Ops: []string{"read", "write"}, Open: true, Share: true, Expose: true, Connect: true, Durable: true, Templates: true, Roots: true, Link: true, Surface: true, SurfaceShare: true, SurfacePersist: true, SurfaceJoin: true, Egress: []string{"pypi"}, Engine: "container", Toolchains: []string{"cpp"}, FeedTools: []string{"mcp__flights__status"}}
+	want := &AgentWorkspace{Ops: []string{"read", "write"}, Open: true, Share: true, Expose: true, Connect: true, Durable: true, Templates: true, Roots: true, Link: true, Surface: true, SurfaceShare: true, SurfacePersist: true, SurfaceJoin: true, Egress: []string{"pypi"}, Engine: "container", Toolchains: []string{"cpp"}, FeedTools: []string{"mcp__flights__status"},
+		App: &AgentWorkspaceApp{Tools: map[string][]string{"Path": {"ls"}}, Scopes: []string{"user"}, RatePerS: 5, ModelBudget: &AppModelBudget{Tokens: 9, USD: 1}}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("workspaceFromDiscovered = %+v, want %+v", got, want)
 	}

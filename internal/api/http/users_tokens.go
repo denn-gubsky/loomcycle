@@ -243,7 +243,9 @@ func (s *Server) AuditStreamMintGuard(ctx context.Context, tenant, name string) 
 	// mode, two config credentials) refused to boot without it, so there is
 	// nothing a mint can change there.
 	needAudit := !s.auditStream && !cfg.AuditStoreRequired()
-	needLocal := cfg.Workspace.LocalWorker() && !cfg.Workspace.LocalShared
+	// The workspace.app host-engine opt-in (RFC IO §4.5) is held to the same
+	// count as the local worker's sharing.
+	needLocal := (cfg.Workspace.LocalWorker() && !cfg.Workspace.LocalShared) || cfg.Workspace.App.AllowHostEngine
 	if s.store == nil || (!needAudit && !needLocal) {
 		return func() {}, nil
 	}
@@ -283,7 +285,12 @@ func (s *Server) auditStreamMintRefusal(ctx context.Context, tenant, name string
 			"unset or 1), restart, and mint again", errAuditStreamRequired, r)
 	}
 	if local {
-		if err := s.cfg().CheckWorkspaceLocalShared(n); err != nil {
+		if ws := s.cfg().Workspace; ws.LocalWorker() && !ws.LocalShared {
+			if err := s.cfg().CheckWorkspaceLocalShared(n); err != nil {
+				return fmt.Errorf("%w: %w", errWorkspaceLocalShared, err)
+			}
+		}
+		if err := s.cfg().CheckWorkspaceAppHostEngine(n); err != nil {
 			return fmt.Errorf("%w: %w", errWorkspaceLocalShared, err)
 		}
 	}
@@ -294,8 +301,9 @@ func (s *Server) auditStreamMintRefusal(ctx context.Context, tenant, name string
 var errAuditStreamRequired = errors.New("audit stream required")
 
 // errWorkspaceLocalShared marks AuditStreamMintGuard's refusal of a mint that
-// would share the local workspace worker.
-var errWorkspaceLocalShared = errors.New("this token would share the local workspace worker")
+// would share the local workspace worker, or a host-engine worker's app
+// address (workspace.app.allow_host_engine), between principals.
+var errWorkspaceLocalShared = errors.New("this token would share a workspace worker's host reach between principals")
 
 // tokenEvent is the audit record of a user-token change.
 func tokenEvent(ctx context.Context, action string, row store.OperatorTokenDefRow) audit.Event {

@@ -8836,6 +8836,9 @@ func validateAccess(c *Config) error {
 	if err := c.CheckWorkspaceLocalShared(0); err != nil {
 		return err
 	}
+	if err := c.CheckWorkspaceAppHostEngine(0); err != nil {
+		return err
+	}
 	if r := c.AuditRequiredReason(0); c.Env.AuditStoreOff && r != "" {
 		return fmt.Errorf("LOOMCYCLE_AUDIT_STORE=0: the store-backed audit stream cannot be turned off "+
 			"while %s", r)
@@ -9183,6 +9186,17 @@ func workspaceLinkWarnings(name string, a AgentDef, link WorkspaceLinkConfig) []
 	return []string{fmt.Sprintf("agent %q: workspace.link is granted but workspace.link.enabled is off, so every channel declaration is refused; set workspace.link.enabled to let it declare workspace channels", name)}
 }
 
+// workspaceAppWarnings advises on an agent granted workspace.app while the
+// operator's workspace.app is off: no workspace of its gets the app address,
+// so the grant reaches nothing. Never fatal: the operator may turn it on
+// later.
+func workspaceAppWarnings(name string, a AgentDef, app WorkspaceAppConfig) []string {
+	if a.Workspace == nil || a.Workspace.App == nil || app.Enabled {
+		return nil
+	}
+	return []string{fmt.Sprintf("agent %q: workspace.app is granted but workspace.app.enabled is off, so no program of its workspaces can call loomcycle; set workspace.app.enabled to offer it", name)}
+}
+
 // workspaceSurfaceWarnings advises on an agent granted workspace.surface
 // that cannot open a surface: the operator's workspace.surface is off, or
 // the grant lacks what opening one also does (declare the surface's
@@ -9239,7 +9253,25 @@ func workspaceFromDiscovered(w *agents.AgentWorkspace) *AgentWorkspace {
 	}
 	return &AgentWorkspace{Ops: append([]string(nil), w.Ops...), Open: w.Open, Share: w.Share, Expose: w.Expose, Connect: w.Connect, Durable: w.Durable, Templates: w.Templates,
 		Roots: w.Roots, Link: w.Link, Surface: w.Surface, SurfaceShare: w.SurfaceShare, SurfacePersist: w.SurfacePersist, SurfaceJoin: w.SurfaceJoin, Egress: append([]string(nil), w.Egress...), Engine: w.Engine, Toolchains: append([]string(nil), w.Toolchains...),
-		FeedTools: append([]string(nil), w.FeedTools...)}
+		FeedTools: append([]string(nil), w.FeedTools...), App: appFromDiscovered(w.App)}
+}
+
+// appFromDiscovered converts a Markdown agent's workspace.app grant.
+func appFromDiscovered(a *agents.AgentWorkspaceApp) *AgentWorkspaceApp {
+	if a == nil {
+		return nil
+	}
+	out := &AgentWorkspaceApp{Scopes: append([]string(nil), a.Scopes...), RatePerS: a.RatePerS}
+	if a.Tools != nil {
+		out.Tools = make(map[string][]string, len(a.Tools))
+		for tool, names := range a.Tools {
+			out.Tools[tool] = append([]string(nil), names...)
+		}
+	}
+	if b := a.ModelBudget; b != nil {
+		out.ModelBudget = &AppModelBudget{Tokens: b.Tokens, USD: b.USD}
+	}
+	return out
 }
 
 // NetPolicy is the operator's private-address policy (netguard.Policy), the

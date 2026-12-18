@@ -4,11 +4,15 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"math"
 	"reflect"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/denn-gubsky/loomcycle/internal/appgrant"
 	"github.com/denn-gubsky/loomcycle/internal/toolchainname"
 )
 
@@ -115,7 +119,54 @@ type AgentWorkspace struct {
 	// sub-agent holds only the names both it and its parent list. Alone it
 	// grants nothing.
 	FeedTools []string `json:"feed_tools,omitempty" yaml:"feed_tools,omitempty"`
+	// App lets a program in a workspace this agent's run opens call
+	// loomcycle as the run (RFC IO §5): the run's authority narrowed to the
+	// tools, exact ops and scopes listed here, never §6's refusals. Absent,
+	// a program exchanges messages only (RFC HL D-B). It needs
+	// workspace.app.enabled on. A sub-agent holds only what both it and its
+	// parent list. Authority, not content: not part of content_sha256.
+	App *AgentWorkspaceApp `json:"app,omitempty" yaml:"app,omitempty"`
 }
+
+// AgentWorkspaceApp is workspace.app (RFC IO §5): what a program may call.
+// Strict in yaml and JSON, as the rest of the workspace grant is.
+type AgentWorkspaceApp struct {
+	// Tools maps each tool to the exact grant names a program may call it
+	// with: its ops, or call for a tool without ops, plus the qualified
+	// names an argument needs (keep:overwrite, extract:ocr, define, ...;
+	// internal/appgrant holds them).
+	Tools map[string][]string `json:"tools,omitempty" yaml:"tools,omitempty"`
+	// Scopes are the memory, document and SQL scopes a program may name;
+	// each must be in both memory_scopes and sql_scopes. Recall reads all
+	// three of agent, user and tenant, so a grant with Recall must name all
+	// three; under the default sql_scopes [user] it cannot (fails closed).
+	Scopes []string `json:"scopes,omitempty" yaml:"scopes,omitempty"`
+	// RatePerS bounds a program's calls per second. 0 is the default, 20.
+	RatePerS int `json:"rate_per_s,omitempty" yaml:"rate_per_s,omitempty"`
+	// ModelBudget caps the model calls of one binding (RFC IO §5.1);
+	// required when a name calls a model.
+	ModelBudget *AppModelBudget `json:"model_budget,omitempty" yaml:"model_budget,omitempty"`
+}
+
+// AppModelBudget is workspace.app.model_budget: what one binding's model
+// calls may spend.
+type AppModelBudget struct {
+	// Tokens bounds input plus output tokens. Required, and at most the
+	// operator's workspace.app.max_model_tokens_per_binding.
+	Tokens int64 `json:"tokens,omitempty" yaml:"tokens,omitempty"`
+	// USD optionally bounds the cost too; 0 is no cost bound.
+	USD float64 `json:"usd,omitempty" yaml:"usd,omitempty"`
+}
+
+// The workspace.app grant's bounds (RFC IO §4.7).
+const (
+	DefaultAppRatePerS = 20
+	MaxAppRatePerS     = 100
+	// MaxAppTools bounds the tools one grant lists, and MaxAppToolNames the
+	// names one tool lists; both well above the tables' own sizes.
+	MaxAppTools     = 32
+	MaxAppToolNames = 128
+)
 
 // MaxFeedTools bounds workspace.feed_tools.
 const MaxFeedTools = 64
@@ -187,6 +238,38 @@ func (w *AgentWorkspace) Clone() *AgentWorkspace {
 	if w.FeedTools != nil {
 		out.FeedTools = append([]string{}, w.FeedTools...)
 	}
+	out.App = w.App.Clone()
+	return &out
+}
+
+// Rate is the grant's calls per second as it applies: unset is
+// DefaultAppRatePerS.
+func (a *AgentWorkspaceApp) Rate() int {
+	if a.RatePerS <= 0 {
+		return DefaultAppRatePerS
+	}
+	return a.RatePerS
+}
+
+// Clone copies the block, never aliasing its maps, lists or budget.
+func (a *AgentWorkspaceApp) Clone() *AgentWorkspaceApp {
+	if a == nil {
+		return nil
+	}
+	out := *a
+	if a.Tools != nil {
+		out.Tools = make(map[string][]string, len(a.Tools))
+		for tool, names := range a.Tools {
+			out.Tools[tool] = append([]string{}, names...)
+		}
+	}
+	if a.Scopes != nil {
+		out.Scopes = append([]string{}, a.Scopes...)
+	}
+	if a.ModelBudget != nil {
+		b := *a.ModelBudget
+		out.ModelBudget = &b
+	}
 	return &out
 }
 
@@ -257,6 +340,30 @@ func ValidateAgentWorkspace(w *AgentWorkspace) error {
 	default:
 		return fmt.Errorf("workspace.engine: %q is not one of host, container (or unset for any)", w.Engine)
 	}
+	return validateAgentWorkspaceApp(w.App)
+}
+
+func (a *AgentWorkspaceApp) UnmarshalYAML(n *yaml.Node) error {
+	if err := strictKeys(n, "workspace.app", nil, reflect.TypeOf(*a)); err != nil {
+		return err
+	}
+	if err := strictKeys(valueOf(n, "model_budget"), "workspace.app.model_budget", nil, reflect.TypeOf(AppModelBudget{})); err != nil {
+		return err
+	}
+	type plain AgentWorkspaceApp
+	return n.Decode((*plain)(a))
+}
+
+// UnmarshalJSON is strict for the reason AgentWorkspace's is.
+func (a *AgentWorkspaceApp) UnmarshalJSON(b []byte) error {
+	type plain AgentWorkspaceApp
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	var p plain
+	if err := dec.Decode(&p); err != nil {
+		return fmt.Errorf("app: %w", err)
+	}
+	*a = AgentWorkspaceApp(p)
 	return nil
 }
 
@@ -283,4 +390,119 @@ func (w *AgentWorkspace) UnmarshalJSON(b []byte) error {
 	}
 	*w = AgentWorkspace(p)
 	return nil
+}
+
+// validateAgentWorkspaceApp is ValidateAgentWorkspace's part for app: the
+// grant's shape, alone (RFC IO §5). Each tool and name must be one the
+// tables offer (appgrant.ValidateName: exact, never a pattern, never §6's),
+// each scope a scope a program may name, the rate within bounds, and a
+// grant naming a model call must carry a budget. What needs the agent
+// around it is CheckAgentWorkspaceApp's.
+func validateAgentWorkspaceApp(a *AgentWorkspaceApp) error {
+	if a == nil {
+		return nil
+	}
+	if len(a.Tools) == 0 {
+		return fmt.Errorf("workspace.app.tools: name at least one tool (an absent app block is no grant)")
+	}
+	if len(a.Tools) > MaxAppTools {
+		return fmt.Errorf("workspace.app.tools: at most %d", MaxAppTools)
+	}
+	model := ""
+	for _, tool := range slices.Sorted(maps.Keys(a.Tools)) {
+		names := a.Tools[tool]
+		if len(names) == 0 {
+			return fmt.Errorf("workspace.app.tools.%s: name at least one op", tool)
+		}
+		if len(names) > MaxAppToolNames {
+			return fmt.Errorf("workspace.app.tools.%s: at most %d", tool, MaxAppToolNames)
+		}
+		for i, name := range names {
+			n, err := appgrant.ValidateName(tool, name)
+			if err != nil {
+				return fmt.Errorf("workspace.app.tools.%s[%d]: %w", tool, i, err)
+			}
+			if slices.Contains(names[:i], name) {
+				return fmt.Errorf("workspace.app.tools.%s[%d]: %q is listed twice", tool, i, name)
+			}
+			if n.Model && model == "" {
+				model = tool + " " + name
+			}
+		}
+	}
+	for i, s := range a.Scopes {
+		if !appgrant.ValidScope(s) {
+			return fmt.Errorf("workspace.app.scopes[%d]: %q is not a scope a program may name (agent, user or tenant)", i, s)
+		}
+		if slices.Contains(a.Scopes[:i], s) {
+			return fmt.Errorf("workspace.app.scopes[%d]: %q is listed twice", i, s)
+		}
+	}
+	if a.RatePerS < 0 || a.RatePerS > MaxAppRatePerS {
+		return fmt.Errorf("workspace.app.rate_per_s: %d is out of range (0 for the default %d, or 1 to %d)", a.RatePerS, DefaultAppRatePerS, MaxAppRatePerS)
+	}
+	if b := a.ModelBudget; b != nil {
+		if b.Tokens <= 0 {
+			return fmt.Errorf("workspace.app.model_budget.tokens: %d; a budget bounds the tokens, so give at least 1", b.Tokens)
+		}
+		if b.USD < 0 || math.IsNaN(b.USD) || math.IsInf(b.USD, 0) {
+			return fmt.Errorf("workspace.app.model_budget.usd: %v is not a cost (0 for none, or more)", b.USD)
+		}
+	}
+	if model != "" && a.ModelBudget == nil {
+		return fmt.Errorf("workspace.app.tools: %s calls a model, so the grant needs a model_budget (%s)", model, appgrant.RefuseBudgetRequired)
+	}
+	return nil
+}
+
+// CheckAgentWorkspaceApp holds an agent's app grant to the agent and to the
+// operator (RFC IO §5, §5.1): each tool must be one the agent holds (Llm,
+// the gateway's chat, is no tool), each scope must be in both the agent's
+// memory_scopes and sql_scopes as they resolve, and the model budget may be
+// no more than workspace.app.max_model_tokens_per_binding. Called on the
+// merged definition wherever one is written; the shape is
+// ValidateAgentWorkspace's.
+func (c *Config) CheckAgentWorkspaceApp(w *AgentWorkspace, tools, memoryScopes, sqlScopes []string) error {
+	if w == nil || w.App == nil {
+		return nil
+	}
+	a := w.App
+	grants, removed := SplitTools(EffectiveTools(tools))
+	for _, tool := range slices.Sorted(maps.Keys(a.Tools)) {
+		if tool == appgrant.LlmToolName {
+			continue
+		}
+		if !grantsByName(grants, tool) || ToolRemoved(tool, removed) {
+			return fmt.Errorf("workspace.app.tools.%s: the agent does not hold %s, so a program cannot be given it; add it to tools, or remove it from the app grant (%s)",
+				tool, tool, appgrant.RefuseToolNotGranted)
+		}
+	}
+	mem, sql := appStaticScopes(memoryScopes, []string{"user", "tenant"}), appStaticScopes(sqlScopes, []string{"user"})
+	for i, s := range a.Scopes {
+		if !slices.Contains(mem, s) || !slices.Contains(sql, s) {
+			return fmt.Errorf("workspace.app.scopes[%d]: %q must be in both the agent's memory_scopes %v and sql_scopes %v (%s)",
+				i, s, mem, sql, appgrant.RefuseScopeNotGranted)
+		}
+	}
+	if b := a.ModelBudget; b != nil {
+		if ceiling := c.Workspace.Resolved().App.MaxModelTokensPerBinding; b.Tokens > ceiling {
+			return fmt.Errorf("workspace.app.model_budget.tokens: %d is over the operator's workspace.app.max_model_tokens_per_binding %d (%s)",
+				b.Tokens, ceiling, appgrant.RefuseBudgetAboveCeiling)
+		}
+	}
+	return nil
+}
+
+// appStaticScopes is a memory_scopes or sql_scopes list as a definition
+// alone resolves it: "-*" is none, a list is itself, unset is the most the
+// default can be (tools.EffectiveMemoryScopes and EffectiveSqlScopes narrow
+// it further per run, by the run's user and tenant).
+func appStaticScopes(declared, def []string) []string {
+	switch {
+	case slices.Contains(declared, "-*"):
+		return nil
+	case len(declared) > 0:
+		return declared
+	}
+	return def
 }
