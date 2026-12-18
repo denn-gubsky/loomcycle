@@ -15,6 +15,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/appgrant"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
+	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -38,12 +39,26 @@ const (
 	AppRateLimited = "rate_limited"
 	// AppTooLarge: the request is over the binding's size bound.
 	AppTooLarge = "too_large"
+	// AppTooManyBindings: the run already has appMaxBindings bindings.
+	AppTooManyBindings = "too_many_bindings"
+	// AppModelUnavailable: a call that spends the model budget. The budget
+	// is counted by the binding, which RFC IO PR8 builds; until then no
+	// model call runs.
+	AppModelUnavailable = "app_model_unavailable"
+	// AppCallFailed: the call broke (a panic in a hook or the tool).
+	AppCallFailed = "app_call_failed"
 )
 
 // The per-binding bounds the grant does not set (RFC IO §4.7).
 const (
 	appMaxConcurrentCalls = 4
 	appMaxRequestBytes    = 1 << 20 // and never above the run-ingest cap
+	// appMaxBindings bounds a run's bindings: one per workspace is the use,
+	// and a reopened durable workspace ends its old binding.
+	appMaxBindings = 16
+	// appDrainTimeout bounds how long a run's end waits for its programs'
+	// calls, which it has cancelled, to return.
+	appDrainTimeout = 5 * time.Second
 )
 
 // AppBindingKey names one binding: a workspace, the run that owns it
@@ -68,6 +83,8 @@ type appRuns struct {
 	// binding (§4.4). An error ends it too: what cannot be read is not held.
 	defGrant func(l loop.LiveRun) (app *config.AgentWorkspaceApp, holdsWorkspace bool, err error)
 	now      func() time.Time
+	// drain is appDrainTimeout; a test shortens it.
+	drain time.Duration
 
 	mu   sync.Mutex
 	runs map[string]*appLiveRun
@@ -75,10 +92,67 @@ type appRuns struct {
 }
 
 type appLiveRun struct {
+	// live is the run as lent, its Emit replaced by emit: a call that
+	// outlives the drain must not write into a run that has ended.
 	live loop.LiveRun
+	// callsCtx is the run's ctx, cancelled when the run ends, before the
+	// drain: every call runs under it.
+	callsCtx    context.Context
+	cancelCalls context.CancelFunc
+	calls       sync.WaitGroup
 
 	mu       sync.Mutex
+	ended    bool
 	bindings map[uint64]*appBinding
+
+	emitMu sync.Mutex
+	closed bool
+	emitTo func(providers.Event)
+}
+
+// enter registers a call; it refuses once the run has ended, so no call
+// starts after the drain began.
+func (e *appLiveRun) enter() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.ended {
+		return false
+	}
+	e.calls.Add(1)
+	return true
+}
+
+// emit sends ev to the run's emit unless the run has ended.
+func (e *appLiveRun) emit(ev providers.Event) {
+	e.emitMu.Lock()
+	defer e.emitMu.Unlock()
+	if !e.closed && e.emitTo != nil {
+		e.emitTo(ev)
+	}
+}
+
+// finish ends the run for its programs: no call starts, the running ones
+// are cancelled and waited for, at most drain, and nothing they emit after
+// reaches the run.
+func (e *appLiveRun) finish(drain time.Duration) {
+	e.mu.Lock()
+	e.ended = true
+	e.bindings = map[uint64]*appBinding{}
+	e.mu.Unlock()
+	e.cancelCalls()
+	waited := make(chan struct{})
+	go func() {
+		e.calls.Wait()
+		close(waited)
+	}()
+	select {
+	case <-waited:
+	case <-time.After(drain):
+		slog.Warn("workspace app calls still running at run end", "run_id", tools.RunID(e.live.Ctx))
+	}
+	e.emitMu.Lock()
+	e.closed = true
+	e.emitMu.Unlock()
 }
 
 type appBinding struct {
@@ -99,7 +173,7 @@ type appBinding struct {
 
 func newAppRuns(enabled func() bool, maxRequest func() int,
 	defGrant func(loop.LiveRun) (*config.AgentWorkspaceApp, bool, error)) *appRuns {
-	return &appRuns{enabled: enabled, maxRequest: maxRequest, defGrant: defGrant, now: time.Now, runs: map[string]*appLiveRun{}}
+	return &appRuns{enabled: enabled, maxRequest: maxRequest, defGrant: defGrant, now: time.Now, drain: appDrainTimeout, runs: map[string]*appLiveRun{}}
 }
 
 // register is RunOptions.OnLive: it files the run by its run id and returns
@@ -113,7 +187,9 @@ func (r *appRuns) register(l loop.LiveRun) func() {
 	if runID == "" || l.Dispatcher == nil {
 		return nil
 	}
-	e := &appLiveRun{live: l, bindings: map[uint64]*appBinding{}}
+	e := &appLiveRun{live: l, bindings: map[uint64]*appBinding{}, emitTo: l.Emit}
+	e.live.Emit = e.emit
+	e.callsCtx, e.cancelCalls = context.WithCancel(l.Ctx)
 	r.mu.Lock()
 	r.runs[runID] = e
 	r.mu.Unlock()
@@ -123,6 +199,7 @@ func (r *appRuns) register(l loop.LiveRun) func() {
 			delete(r.runs, runID)
 		}
 		r.mu.Unlock()
+		e.finish(r.drain)
 	}
 }
 
@@ -161,8 +238,14 @@ func (r *appRuns) bind(runID, workspaceID, workspace string) (AppBindingKey, err
 	b := &appBinding{key: k, grant: grant.Clone(), defGrant: defGrant.Clone(), workspace: workspace,
 		inflight: make(chan struct{}, appMaxConcurrentCalls), tokens: float64(grant.Rate()), last: r.now()}
 	e.mu.Lock()
+	defer e.mu.Unlock()
+	switch {
+	case e.ended:
+		return AppBindingKey{}, appRefused(AppRunNotLive, "run %s is not running here", runID)
+	case len(e.bindings) >= appMaxBindings:
+		return AppBindingKey{}, appRefused(AppTooManyBindings, "the run already has %d bindings", appMaxBindings)
+	}
 	e.bindings[k.Gen] = b
-	e.mu.Unlock()
 	return k, nil
 }
 
@@ -242,9 +325,10 @@ func (r *appRuns) callChecked(ctx context.Context, key AppBindingKey, tool strin
 		return refuse(appRefused(AppBindingEnded, "workspace.app.enabled is off"))
 	}
 	e, ok := r.live(key.RunID)
-	if !ok || e.live.Ctx.Err() != nil {
+	if !ok || e.live.Ctx.Err() != nil || !e.enter() {
 		return refuse(appRefused(AppRunNotLive, "run %s is not running here", key.RunID))
 	}
+	defer e.calls.Done()
 	// A run parked for a runtime pause is held still for a snapshot.
 	if g := tools.PauseGateFromContext(e.live.Ctx); g != nil && g.PauseRequested() {
 		return refuse(appRefused(AppRunNotLive, "the runtime is paused"))
@@ -274,34 +358,68 @@ func (r *appRuns) callChecked(ctx context.Context, key AppBindingKey, tool strin
 		e.end(key.Gen)
 		return refuse(refusal)
 	}
-	if !b.take(r.now(), grant.Rate()) {
-		return refuse(appRefused(AppRateLimited, "over the binding's %d calls per second", grant.Rate()))
-	}
+	// The concurrency cap first: a call it refuses spends no rate token.
 	select {
 	case b.inflight <- struct{}{}:
 		defer func() { <-b.inflight }()
 	default:
 		return refuse(appRefused(AppRateLimited, "the binding already has %d calls running", appMaxConcurrentCalls))
 	}
+	if !b.take(r.now(), grant.Rate()) {
+		return refuse(appRefused(AppRateLimited, "over the binding's %d calls per second", grant.Rate()))
+	}
 	g := tools.AppGrantOf(grant)
 	g.Workspace, g.WorkspaceID = b.workspace, key.WorkspaceID
 	// §6 and the grant before the run's hooks see the call; ExecuteApp asks
 	// again on the input the hooks leave.
-	if d := appgrant.Check(g, tool, input); d.Refusal != nil {
+	d := appgrant.Check(g, tool, input)
+	if d.Refusal != nil {
 		return refuse(d.Refusal)
 	}
-	callCtx, cancel := context.WithCancel(e.live.Ctx)
+	if d.Model {
+		// TODO(RFC IO PR8): run model calls once the binding counts the
+		// model budget; until then the grant's model_budget is not spent.
+		return refuse(appRefused(AppModelUnavailable, "%s %s spends the model budget, which this server does not count yet", tool, d.Name))
+	}
+	callCtx, cancel := context.WithCancel(e.callsCtx)
 	defer cancel()
 	defer context.AfterFunc(ctx, cancel)()
 	id := fmt.Sprintf("app:%d:%d", key.Gen, b.calls.Add(1))
-	res := e.live.Call(callCtx, id, tool, input, func(c context.Context, in json.RawMessage) tools.Result {
-		return e.live.Dispatcher.ExecuteApp(c, g, tool, in)
-	})
+	res, broke := r.callLive(callCtx, e, id, tool, input, g)
+	if broke {
+		return res, AppCallFailed
+	}
 	outcome := "ok"
 	if res.IsError {
 		outcome = "error"
 	}
 	return res, outcome
+}
+
+// callLive runs the call through the run's hooks and its tool. A panic in
+// either is the call's error, not the server's: a program's input reaches
+// hook and tool code that a model's input reaches only through a turn, whose
+// panic the loop's recover answers. broke reports a panic.
+func (r *appRuns) callLive(ctx context.Context, e *appLiveRun, id, tool string, input json.RawMessage, g appgrant.Grant) (res tools.Result, broke bool) {
+	defer func() {
+		if p := recover(); p != nil {
+			slog.Error("workspace app call panicked", "run_id", tools.RunID(e.live.Ctx), "tool", tool, "panic", fmt.Sprint(p))
+			res, broke = tools.AppRefusal(appRefused(AppCallFailed, "the %s call failed", tool)), true
+		}
+	}()
+	return e.live.Call(ctx, id, tool, input, func(c context.Context, in json.RawMessage) tools.Result {
+		// Checked again after the pre-hooks, which may have waited: a call
+		// that reaches its tool after a pause began does not run. One
+		// already in its tool when the pause lands may finish while the
+		// snapshot is taken: Pause waits for loops to park, not for these
+		// calls. Each tool write is its own transaction, so the snapshot
+		// holds the write whole or not at all, as it does a write the
+		// tool's own run made; what it may miss is the program's answer.
+		if gate := tools.PauseGateFromContext(e.live.Ctx); gate != nil && gate.PauseRequested() {
+			return tools.AppRefusal(appRefused(AppRunNotLive, "the runtime is paused"))
+		}
+		return e.live.Dispatcher.ExecuteApp(c, g, tool, in)
+	}), false
 }
 
 // noteCall is where a program's call is recorded once it is answered. RFC IO

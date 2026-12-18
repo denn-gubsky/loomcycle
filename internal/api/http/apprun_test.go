@@ -441,3 +441,157 @@ func TestAppDefGrant_ReadsTheAgentsGrantAndWorkspace(t *testing.T) {
 		t.Error("an unknown agent read without an error")
 	}
 }
+
+// appSlowTool holds each call until its ctx ends, then takes a while more to
+// return, as a tool unwinding a cancelled write does; panics when asked.
+type appSlowTool struct {
+	name     string
+	started  chan struct{}
+	unwind   time.Duration
+	panics   bool
+	returned atomic.Int64 // unix nanos the call returned
+}
+
+func (a *appSlowTool) Name() string                 { return a.name }
+func (a *appSlowTool) Description() string          { return "" }
+func (a *appSlowTool) InputSchema() json.RawMessage { return json.RawMessage(`{"type":"object"}`) }
+func (a *appSlowTool) Execute(ctx context.Context, _ json.RawMessage) (tools.Result, error) {
+	if a.panics {
+		panic("tool broke")
+	}
+	close(a.started)
+	<-ctx.Done()
+	time.Sleep(a.unwind)
+	a.returned.Store(time.Now().UnixNano())
+	return tools.Result{Text: "cancelled", IsError: true}, nil
+}
+
+// registerSlow registers a run whose Path tool is slow, with an emit sink.
+func (h *appHarness) registerSlow(slow *appSlowTool, sink func(providers.Event)) func() {
+	return h.r.register(loop.LiveRun{Ctx: h.runCtx, AgentName: "prog", Dispatcher: tools.NewDispatcher([]tools.Tool{slow}), Emit: sink})
+}
+
+// The run ending cancels a program's call held in its tool, waits for the
+// call to return, and lets nothing the call emits reach the run after.
+func TestRegistry_RunEndDrainsItsProgramsCalls(t *testing.T) {
+	h := newAppHarness(t)
+	h.done()
+	slow := &appSlowTool{name: "Path", started: make(chan struct{}), unwind: 50 * time.Millisecond}
+	var emitted atomic.Int32
+	done := h.registerSlow(slow, func(providers.Event) { emitted.Add(1) })
+	e, _ := h.r.live("run_p")
+	k := h.bind(t)
+	got := make(chan tools.Result, 1)
+	go func() { got <- h.call(k, appLs) }()
+	select {
+	case <-slow.started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the call never reached its tool")
+	}
+	done()
+	ended := time.Now().UnixNano()
+	if r := slow.returned.Load(); r == 0 || r > ended {
+		t.Errorf("done returned before the call it cancelled did (call returned %d, done %d)", r, ended)
+	}
+	select {
+	case r := <-got:
+		if !r.IsError {
+			t.Errorf("the drained call = %+v, want it cancelled", r)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the call never answered")
+	}
+	before := emitted.Load()
+	e.live.Emit(providers.Event{Type: providers.EventText, Text: "late"})
+	if emitted.Load() != before {
+		t.Error("an emit after the run ended reached the run")
+	}
+	wantAppCode(t, "a call after the run ended", h.call(k, appLs), AppRunNotLive)
+}
+
+// A run's end waits for its programs' calls only so long: a call that
+// ignores its cancellation does not hold the run's exit.
+func TestRegistry_RunEndDrainIsBounded(t *testing.T) {
+	h := newAppHarness(t)
+	h.done()
+	h.r.drain = 20 * time.Millisecond
+	slow := &appSlowTool{name: "Path", started: make(chan struct{}), unwind: 2 * time.Second}
+	done := h.registerSlow(slow, nil)
+	k := h.bind(t)
+	go func() { _ = h.call(k, appLs) }()
+	<-slow.started
+	start := time.Now()
+	done()
+	if took := time.Since(start); took > time.Second {
+		t.Errorf("the run's end waited %v for a call that ignores cancellation", took)
+	}
+}
+
+// A panic on the app path outside the tool's own guard (the dispatcher
+// recovers a tool's panic itself) is the call's error, not the server's: a
+// call runs on the transport's goroutine, where no loop recovers it. A nil
+// dispatcher stands in for a hook that breaks; one in the tool is answered
+// by the dispatcher as a model's call is.
+func TestCallApp_APanicOnTheAppPathIsTheCallsError(t *testing.T) {
+	h := newAppHarness(t)
+	k := h.bind(t)
+	h.r.runs["run_p"].live.Dispatcher = nil
+	wantAppCode(t, "a call whose path panics", h.call(k, appLs), AppCallFailed)
+
+	h = newAppHarness(t)
+	h.done()
+	h.registerSlow(&appSlowTool{name: "Path", started: make(chan struct{}), panics: true}, nil)
+	if r := h.call(h.bind(t), appLs); !r.IsError || !strings.HasPrefix(r.Text, "tool_panicked") {
+		t.Errorf("a call whose tool panics = %+v, want the dispatcher's tool_panicked", r)
+	}
+}
+
+// A call the concurrency cap refuses spends none of the binding's rate.
+func TestCallApp_ACallOverTheConcurrentCapSpendsNoRate(t *testing.T) {
+	h := newAppHarness(t)
+	k := h.bind(t)
+	h.path.release = make(chan struct{})
+	b := h.r.runs["run_p"].bindings[k.Gen]
+	for range appMaxConcurrentCalls {
+		b.inflight <- struct{}{} // the cap, held
+	}
+	for range 10 {
+		wantAppCode(t, "a call over the concurrent cap", h.call(k, appLs), AppRateLimited)
+	}
+	for range appMaxConcurrentCalls {
+		<-b.inflight
+	}
+	close(h.path.release)
+	// The bucket is still full: rate (3) calls in the same instant pass.
+	for i := range 3 {
+		if r := h.call(k, appLs); r.IsError {
+			t.Fatalf("call %d after the refused ones: %s", i, r.Text)
+		}
+	}
+}
+
+// A run's bindings are bounded.
+func TestBind_ARunsBindingsAreCapped(t *testing.T) {
+	h := newAppHarness(t)
+	for range appMaxBindings {
+		h.bind(t)
+	}
+	if _, err := h.r.bind("run_p", "ws_x", "x"); AppRefusalCode(err) != AppTooManyBindings {
+		t.Errorf("binding %d = %v, want %s", appMaxBindings+1, err, AppTooManyBindings)
+	}
+}
+
+// A call that would spend the model budget is refused until the binding
+// counts it (RFC IO PR8), even with a model_budget granted.
+func TestCallApp_AModelCallIsRefusedUntilTheBudgetIsCounted(t *testing.T) {
+	h := newAppHarness(t)
+	app := &config.AgentWorkspaceApp{Tools: map[string][]string{"Decision": {"call"}}, Scopes: []string{"tenant"}, RatePerS: 3,
+		ModelBudget: &config.AppModelBudget{Tokens: 1000}}
+	h.defApp = app
+	h.r.runs["run_p"].live.Ctx = tools.UpdateRunPolicy(h.runCtx, func(p *tools.RunPolicy) {
+		p.Tools = append(p.Tools, "Decision")
+		p.Workspace.App = app.Clone()
+	})
+	k := h.bind(t)
+	wantAppCode(t, "a Decision call", h.r.call(context.Background(), k, "Decision", json.RawMessage(`{"model":"m","questions":[]}`)), AppModelUnavailable)
+}
