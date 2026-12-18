@@ -46,6 +46,18 @@ func (s *Server) SideCallUsage(purpose string) func(ctx context.Context, u *prov
 	}
 }
 
+// usageOrigin is the ledger origin of a call made under ctx: app for a call
+// a workspace program made through its run (RFC IO §5.1) — the embeddings,
+// reranks and model calls its tool calls make, which carry the program's
+// AppCall on their ctx — and "" for every other call. The run's own model
+// calls are recorded on the run's ctx, which carries none.
+func usageOrigin(ctx context.Context) string {
+	if _, ok := tools.AppCallOf(ctx); ok {
+		return store.UsageOriginApp
+	}
+	return ""
+}
+
 // runCallPurpose is the purpose a run's own model calls are charged under:
 // consolidation for a run of an `internal:` agent, chat for every other.
 func runCallPurpose(rid tools.RunIdentityValue) string {
@@ -133,6 +145,7 @@ func (s *Server) RecordEmbedCall(ctx context.Context, c providers.EmbedCall) {
 		Purpose:          store.UsagePurposeEmbedding,
 		UserTier:         rid.UserTier,
 		FunctionKey:      usageFunctionKey(runID, rid),
+		Origin:           usageOrigin(ctx),
 		TS:               time.Now(),
 	}
 	if cfg := s.cfg(); cfg != nil {

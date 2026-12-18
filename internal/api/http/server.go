@@ -6521,6 +6521,8 @@ func (s *Server) recordCallUsage(ctx context.Context, runID string, rid tools.Ru
 
 		// RFC IL: the long-TTL part of the cache writes, priced higher.
 		CacheWriteLongTokens: u.CacheCreationLong,
+
+		Origin: usageOrigin(ctx),
 	}
 	switch purpose {
 	case store.UsagePurposeChat, store.UsagePurposeConsolidation, store.UsagePurposeGateway:
