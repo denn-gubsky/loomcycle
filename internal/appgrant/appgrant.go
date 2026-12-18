@@ -119,10 +119,15 @@ type Grant struct {
 
 // Decision is Check's answer for one call.
 type Decision struct {
-	// Name is the grant name the call needs (e.g. extract, keep:overwrite,
-	// define). Set when the call reached the grant check.
+	// Names are the grant names the call needs, every one of them: the
+	// plain op (or call), or else each qualified name an argument implies
+	// (extract:ocr and extract:overwrite together, say). Each argument is
+	// judged on its own, so no name can carry another argument past the
+	// grant. Set when the call reached the grant check.
+	Names []string
+	// Name is Names joined with ",", for messages and logs.
 	Name string
-	// Model and Removes are what Name does.
+	// Model and Removes are what any of Names does.
 	Model, Removes bool
 	// ForceOCRNever: the call is a plain File extract, which must run with
 	// ocr never whatever the agent's own setting is (A1 §2). The caller
@@ -142,6 +147,12 @@ type Decision struct {
 	// check that recorded scope against the grant, and run the nested
 	// Document checks, before it lets the commit through.
 	CheckRecordedScope bool
+	// ClaimDocumentPath: a Document create_document without a path, which
+	// files the document under /documents/<title>. That name may be held by
+	// another document; the caller must create it in claim mode (the tool's
+	// claimPath), so a taken name is reported, never re-pointed. An explicit
+	// path needs create_document:path instead.
+	ClaimDocumentPath bool
 	// Refusal is nil when the call may go on.
 	Refusal *Error
 }
@@ -177,10 +188,11 @@ func Check(g Grant, tool string, input []byte) Decision {
 		return Decision{Refusal: refuse(RefuseInputInvalid, "%s: %v", tool, err)}
 	}
 	var d Decision
+	plain := head.Op
 	if t.opless {
-		d.Name = "call"
+		plain = "call"
 		if tool == LlmToolName {
-			d.Name = "chat"
+			plain = "chat"
 		}
 	} else {
 		switch {
@@ -194,18 +206,25 @@ func Check(g Grant, tool string, input []byte) Decision {
 		if _, known := t.names[head.Op]; !known {
 			return Decision{Refusal: refuse(RefuseOpUnknown, "%s has no op %q", tool, head.Op)}
 		}
-		d.Name = head.Op
 	}
 	scopes, refusal := argumentRules(g, tool, head.Op, trimmed, &d)
+	if len(d.Names) == 0 {
+		d.Names = []string{plain}
+	}
+	d.Name = strings.Join(d.Names, ",")
 	if refusal != nil {
 		d.Refusal = refusal
 		return d
 	}
-	k := t.names[d.Name]
-	d.Model, d.Removes = k&kindModel != 0, k&kindRemoves != 0
-	if !slices.Contains(g.Tools[tool], d.Name) {
-		d.Refusal = refuse(RefuseOpNotGranted, "%s %q is not in the program's grant", tool, d.Name)
-		return d
+	for _, n := range d.Names {
+		k := t.names[n]
+		d.Model, d.Removes = d.Model || k&kindModel != 0, d.Removes || k&kindRemoves != 0
+	}
+	for _, n := range d.Names {
+		if !slices.Contains(g.Tools[tool], n) {
+			d.Refusal = refuse(RefuseOpNotGranted, "%s %q is not in the program's grant", tool, n)
+			return d
+		}
 	}
 	if d.Model && !g.ModelBudget {
 		d.Refusal = refuse(RefuseBudgetRequired, "%s %q calls a model, and the grant has no model budget", tool, d.Name)
@@ -226,7 +245,14 @@ const (
 	pathDefaultScope     = "agent"
 )
 
-// argumentRules turns one call into the grant name it needs (on d.Name),
+// need adds a qualified grant name the call needs.
+func (d *Decision) need(name string) {
+	if !slices.Contains(d.Names, name) {
+		d.Names = append(d.Names, name)
+	}
+}
+
+// argumentRules turns one call into the grant names it needs (d.need),
 // refuses an argument §6 forbids, and returns the scopes the call names.
 func argumentRules(g Grant, tool, op string, input []byte, d *Decision) ([]string, *Error) {
 	switch tool {
@@ -273,7 +299,7 @@ func calcRules(g Grant, input []byte, d *Decision) ([]string, *Error) {
 	}
 	refs := make([]ref, 0, len(in.From)+1)
 	if in.To != nil {
-		d.Name = "call:to"
+		d.need("call:to")
 		refs = append(refs, ref{*in.To, true})
 	}
 	names := make([]string, 0, len(in.From))
@@ -333,25 +359,25 @@ func fileRules(g Grant, op string, input []byte, d *Decision) ([]string, *Error)
 	case "extract":
 		// Unset ocr means the agent's own setting, which may be auto: a
 		// plain extract would OCR on the agent's word, not the grant's.
-		switch {
-		case in.OCR != "" && in.OCR != "never":
-			d.Name = "extract:ocr"
-		case in.To != "" && in.Overwrite:
+		// Each argument on its own: ocr and overwrite may both be asked.
+		if in.OCR != "" && in.OCR != "never" {
+			d.need("extract:ocr")
+		} else {
+			d.ForceOCRNever = true
+		}
+		if in.To != "" && in.Overwrite {
 			// Writing <name>.md and images/ over what is at to.
-			d.Name = "extract:overwrite"
-			d.ForceOCRNever = true
-		default:
-			d.ForceOCRNever = true
+			d.need("extract:overwrite")
 		}
 		// Extract transcribes a recording whatever ocr says.
 		d.ForceNoSTT = !g.ModelBudget || !slices.Contains(g.Tools["File"], "transcribe")
 	case "import":
 		if in.Reimport {
-			d.Name = "import:reimport"
+			d.need("import:reimport")
 		}
 	case "copy", "keep", "render", "unpack", "transcribe":
 		if in.Overwrite {
-			d.Name = op + ":overwrite"
+			d.need(op + ":overwrite")
 		}
 	}
 	switch op {
@@ -382,7 +408,7 @@ func memoryRules(op string, input []byte, d *Decision) ([]string, *Error) {
 	case "add":
 		// infer defaults to true.
 		if in.Infer == nil || *in.Infer {
-			d.Name = "add:infer"
+			d.need("add:infer")
 		}
 	case "sql_exec":
 		kind, err := ClassifySQL(in.Statement)
@@ -390,7 +416,7 @@ func memoryRules(op string, input []byte, d *Decision) ([]string, *Error) {
 			return nil, err
 		}
 		if kind == SQLDefine {
-			d.Name = "define"
+			d.need("define")
 		}
 	}
 	if in.Scope == "" {
@@ -432,7 +458,9 @@ func documentRules(op string, input []byte, d *Decision) ([]string, *Error) {
 	switch op {
 	case "create_document":
 		if in.Path != "" {
-			d.Name = "create_document:path"
+			d.need("create_document:path")
+		} else {
+			d.ClaimDocumentPath = true
 		}
 	case "delete_document":
 		if in.Purge {
@@ -440,23 +468,23 @@ func documentRules(op string, input []byte, d *Decision) ([]string, *Error) {
 		}
 	case "import_md":
 		if in.Reimport {
-			d.Name = "import_md:reimport"
+			d.need("import_md:reimport")
 		}
 	case "find_duplicates":
 		if in.Propose {
-			d.Name = "find_duplicates:propose"
+			d.need("find_duplicates:propose")
 		}
 	case "resolve_anchor":
 		if in.CreatePlaceholder {
-			d.Name = "resolve_anchor:create_placeholder"
+			d.need("resolve_anchor:create_placeholder")
 		}
 	case "classify":
 		if in.Write != "report" {
-			d.Name = "classify:propose"
+			d.need("classify:propose")
 		}
 	case "move_documents":
 		if in.Dangling == "drop" {
-			d.Name = "move_documents:dangling"
+			d.need("move_documents:dangling")
 		}
 	case "update_chunk", "move_chunk":
 		// A plan fingerprint or a merge is an operator's change to the

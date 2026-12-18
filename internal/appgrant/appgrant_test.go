@@ -2,6 +2,7 @@ package appgrant
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 )
 
@@ -427,10 +428,31 @@ func TestAppGrant_UpsertingDocumentOpsRemove(t *testing.T) {
 		}
 	}
 	g := Grant{Tools: map[string][]string{"Document": {"create_document"}}, Scopes: []string{"user"}}
-	wantAllowed(t, Check(g, "Document", []byte(`{"op":"create_document","title":"t","scope":"user"}`)), "create_document")
+	d0 := Check(g, "Document", []byte(`{"op":"create_document","title":"t","scope":"user"}`))
+	wantAllowed(t, d0, "create_document")
+	// Its default /documents/<title> name may be taken: the caller claims
+	// it, never re-points it.
+	if !d0.ClaimDocumentPath {
+		t.Error("create_document without a path: ClaimDocumentPath unset")
+	}
 	d := Check(g, "Document", []byte(`{"op":"create_document","title":"t","path":"/a/b","scope":"user"}`))
 	wantRefusal(t, d, RefuseOpNotGranted)
 	if d.Name != "create_document:path" || !d.Removes {
 		t.Errorf("create_document with a path: %+v", d)
+	}
+}
+
+// Each argument is judged on its own: a call needs every qualified name its
+// arguments imply, so one name cannot carry another argument past the grant.
+func TestAppGrant_EveryQualifierIsNeeded(t *testing.T) {
+	both := `{"op":"extract","path":"a","ocr":"auto","to":"workspace:w:out/","overwrite":true}`
+	for _, names := range [][]string{{"extract:ocr"}, {"extract:overwrite"}, {"extract", "extract:ocr"}} {
+		g := Grant{Tools: map[string][]string{"File": names}, ModelBudget: true}
+		wantRefusal(t, Check(g, "File", []byte(both)), RefuseOpNotGranted)
+	}
+	g := Grant{Tools: map[string][]string{"File": {"extract:ocr", "extract:overwrite"}}, ModelBudget: true}
+	d := Check(g, "File", []byte(both))
+	if d.Refusal != nil || !slices.Equal(d.Names, []string{"extract:ocr", "extract:overwrite"}) || !d.Model || !d.Removes || d.ForceOCRNever {
+		t.Errorf("both named: %+v", d)
 	}
 }
