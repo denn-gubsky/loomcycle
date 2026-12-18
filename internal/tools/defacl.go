@@ -249,8 +249,9 @@ func recordDefOp(ctx context.Context, eff *authz.Effective, event string, s auth
 	if eff != nil {
 		tenant, subject = eff.Subject.TenantID, eff.Subject.ID
 	}
+	_, app := AppCallOf(ctx)
 	slog.Warn("authz: "+event, "tenant", tenant, "subject", subject, "action", s.Action,
-		"resource", s.Type+":"+s.Name, "outcome", d.Outcome.String())
+		"resource", s.Type+":"+s.Name, "outcome", d.Outcome.String(), "app", app)
 }
 
 // AuditUnavailablePrefix starts the text of a tool result refusing a change
