@@ -112,14 +112,64 @@ func TestEffectiveClassInputs_CaseVariantKeysAreTheUpdatedValues(t *testing.T) {
 }
 
 // TestOverlayClearsUserBearer_CaseVariantKey: the overlay decoder reads
-// "User_Bearer" as user_bearer, so an empty one clears the bearer too.
+// "User_Bearer" as user_bearer, so an empty one clears the bearer too; and with
+// two spellings of the key, the decoded value — not whichever spelling a map
+// iteration lands on — decides.
 func TestOverlayClearsUserBearer_CaseVariantKey(t *testing.T) {
+	decoded := func(ov string) string {
+		var d mergedScheduleDef
+		if err := json.Unmarshal([]byte(ov), &d); err != nil {
+			t.Fatal(err)
+		}
+		return d.UserBearer
+	}
 	for _, ov := range []string{`{"User_Bearer":""}`, `{"USER_BEARER":null}`} {
-		if !overlayClearsUserBearer(json.RawMessage(ov)) {
+		if !overlayClearsUserBearer(json.RawMessage(ov), decoded(ov)) {
 			t.Errorf("overlayClearsUserBearer(%s) = false, want true", ov)
 		}
 	}
-	if overlayClearsUserBearer(json.RawMessage(`{"User_Bearer":"$cred:x"}`)) {
-		t.Errorf("a set bearer must not read as a clear")
+	for _, ov := range []string{`{"User_Bearer":"$cred:x"}`, `{"User_Bearer":"","user_bearer":"$cred:x"}`} {
+		// Many tries: which spelling a map keeps follows Go's random map order.
+		for i := 0; i < 200; i++ {
+			if overlayClearsUserBearer(json.RawMessage(ov), decoded(ov)) {
+				t.Fatalf("overlayClearsUserBearer(%s) = true on try %d; the decoder keeps a set bearer", ov, i)
+			}
+		}
+	}
+}
+
+// TestScheduleDefTool_ACaseVariantEmptyBearerForkRemovesIt: through a real fork,
+// "User_Bearer":"" removes the parent's bearer, as user_bearer:"" does.
+func TestScheduleDefTool_ACaseVariantEmptyBearerForkRemovesIt(t *testing.T) {
+	tool, ctx := scheduleBearerFixture(t)
+	putCredential(t, tool.Credentials, "acme", "tenant", "", "tok", nil)
+	if text, isErr := scheduleCreate(t, tool, ctx, "s", `{"agent":"digest","schedule":"0 6 * * *","user_id":"alice","user_bearer":"$cred:tok"}`); isErr {
+		t.Fatal(text)
+	}
+	res, err := tool.Execute(ctx, json.RawMessage(`{"op":"fork","name":"s","overlay":{"User_Bearer":""}}`))
+	if err != nil || res.IsError {
+		t.Fatalf("fork: %v %s", err, res.Text)
+	}
+	if got := activeScheduleDef(t, tool, "s").UserBearer; got != "" {
+		t.Errorf("a fork with User_Bearer \"\": %q, want it removed", got)
+	}
+}
+
+// TestDocument_UpsertChunk_CaseVariantTagsReplaceTags: upsert_chunk onto an
+// existing chunk replace-sets its tags when tags is sent, in any case.
+func TestDocument_UpsertChunk_CaseVariantTagsReplaceTags(t *testing.T) {
+	d, ctx, _ := documentFixture(t)
+	out, _ := docExec(t, d, ctx, `{"op":"create_document","scope":"user","title":"D"}`)
+	doc, root := out["document_id"].(string), out["root_chunk_id"].(string)
+	out, r := docExec(t, d, ctx, `{"op":"upsert_chunk","scope":"user","document_id":"`+doc+`","parent_id":"`+root+`","natural_key":"ent:x","title":"X","tags":["t1"]}`)
+	if r.IsError {
+		t.Fatalf("upsert create: %s", r.Text)
+	}
+	c := out["id"].(string)
+	if _, r := docExec(t, d, ctx, `{"op":"upsert_chunk","scope":"user","document_id":"`+doc+`","natural_key":"ent:x","title":"X","Tags":[]}`); r.IsError {
+		t.Fatalf("upsert update: %s", r.Text)
+	}
+	if got := chunkTags(t, d, ctx, c); len(got) != 0 {
+		t.Errorf("tags after Tags:[] = %v, want none", got)
 	}
 }

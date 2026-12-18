@@ -7821,7 +7821,7 @@ func (d *Document) upsertChunkOp(ctx context.Context, key sqlmem.ScopeKey, mscop
 	if meta.ID == "" || meta.Created {
 		return res, nil
 	}
-	if jsonHasField(raw, "tags") {
+	if _, has := inputKeys(raw)["tags"]; has {
 		if terr := d.replaceChunkTags(ctx, key, meta.ID, in.Tags); terr != nil {
 			return errFrom("upsert_chunk: tags: "+terr.Error(), terr), nil
 		}
@@ -8014,19 +8014,6 @@ func (d *Document) documentExists(ctx context.Context, key sqlmem.ScopeKey, docI
 		return false, err
 	}
 	return len(res.Rows) > 0, nil
-}
-
-// jsonHasField reports whether a raw JSON object literally contains key — the
-// presence test that distinguishes "field omitted" (leave as-is) from "field
-// present but empty" (e.g. tags:[] clears). Mirrors the `present` map update_chunk
-// builds, for a single-key check.
-func jsonHasField(raw json.RawMessage, key string) bool {
-	var m map[string]json.RawMessage
-	if json.Unmarshal(raw, &m) != nil {
-		return false
-	}
-	_, ok := m[key]
-	return ok
 }
 
 func (d *Document) addTags(ctx context.Context, key sqlmem.ScopeKey, in docInput) (tools.Result, error) {

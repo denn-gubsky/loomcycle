@@ -55,11 +55,10 @@ func checkUserBearerAuthority(ctx context.Context, creds *credential.Engine, ref
 // user_bearer with an empty value (or null). The merged field is a string
 // whose "" means "keep the parent's" in applyOverlay, so a fork could never
 // remove a bearer; a key present and empty is the author emptying the field.
-func overlayClearsUserBearer(overlay json.RawMessage) bool {
-	raw, ok := inputKeys(overlay)["user_bearer"]
-	if !ok {
-		return false
-	}
-	var v *string
-	return json.Unmarshal(raw, &v) == nil && (v == nil || *v == "")
+// decoded is the overlay's user_bearer as the struct decode read it: the value
+// is taken from there, never from the raw keys, so with two spellings of the
+// key the one the decoder kept decides.
+func overlayClearsUserBearer(overlay json.RawMessage, decoded string) bool {
+	_, sent := inputKeys(overlay)["user_bearer"]
+	return sent && decoded == ""
 }
