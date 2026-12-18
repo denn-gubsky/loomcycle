@@ -626,6 +626,13 @@ type RunOptions struct {
 	// fail-mode / chain-order contract on hooks.Dispatcher.
 	Hooks *hooks.Dispatcher
 
+	// OnLive, when set, is handed the run while it runs: its ctx, dispatcher,
+	// emit and hooks (LiveRun), so a call from outside the loop — a
+	// workspace program's (RFC IO) — runs as the run. The loop calls it once,
+	// after the run's ctx is built, and calls what it returns when the loop
+	// exits, whichever way it exits, a panic included. Nil: nothing is lent.
+	OnLive func(LiveRun) (done func())
+
 	// MarkStalled is the resolver feedback hook: the loop calls it
 	// when this iteration's provider call surfaced an error that
 	// suggests the (provider, model) pair is broken. The resolver
@@ -3393,6 +3400,15 @@ func runLoop(ctx context.Context, opts RunOptions) (RunResult, error) {
 	defer stopHeartbeat()
 	opts.runStepStarts("holders")
 	ctx, answerShape := shadowRunHolders(ctx)
+	// Above the stateful branch, so both loops lend themselves; deferred, so
+	// the run is withdrawn on every exit, a panic included.
+	opts.runStepStarts("live")
+	if opts.OnLive != nil {
+		done := opts.OnLive(LiveRun{Ctx: ctx, AgentName: opts.AgentName, Dispatcher: opts.Dispatcher, Emit: emit, hooks: opts.Hooks})
+		if done != nil {
+			defer done()
+		}
+	}
 
 	// RFC CR L2: a stateful run is a different loop — it feeds only (P, Σ, O) and
 	// the model emits a patch + action each step. Branch here, after the preamble
@@ -5525,8 +5541,25 @@ func dispatchOneTool(
 	ident hooks.Identity,
 	emit func(providers.Event),
 ) tools.Result {
+	return dispatchHooked(ctx, dispatcher, tu, hookDispatcher, ident, emit, func(c context.Context, tu providers.ToolUse) tools.Result {
+		return executeTool(c, dispatcher, tu)
+	})
+}
+
+// dispatchHooked is dispatchOneTool with the tool's own run given: run is
+// what a call the hooks let through runs as (the model's executeTool, or a
+// program's app call, LiveRun.Call).
+func dispatchHooked(
+	ctx context.Context,
+	dispatcher *tools.Dispatcher,
+	tu providers.ToolUse,
+	hookDispatcher *hooks.Dispatcher,
+	ident hooks.Identity,
+	emit func(providers.Event),
+	run func(context.Context, providers.ToolUse) tools.Result,
+) tools.Result {
 	if hookDispatcher == nil {
-		return executeTool(ctx, dispatcher, tu)
+		return run(ctx, tu)
 	}
 	hookTC := hooks.ToolCall{ID: tu.ID, Name: tu.Name, Input: tu.Input}
 
@@ -5591,7 +5624,7 @@ func dispatchOneTool(
 		// extras (CLAUDE.md confused-deputy guidance: grant scope is
 		// one Execute call, no implicit propagation).
 		execCtx := tools.WithExtraAllowedHosts(ctx, pre.AllowHosts)
-		r = executeTool(execCtx, dispatcher, running)
+		r = run(execCtx, running)
 	}
 
 	// Post hooks judge the result against the input the tool ran with: a pre
