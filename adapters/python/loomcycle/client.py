@@ -1785,7 +1785,8 @@ class LoomcycleClient:
 
     # OAuth credentials: a credential with usage "oauth" holds a connection to
     # an OAuth-protected server (a remote MCP server, say). Its owner connects
-    # it once by approving a code in a browser (the OAuth device grant), and
+    # it once in a browser (the OAuth device grant, or for a client registered
+    # by hand the authorization code flow, RFC IM), and
     # loomcycle refreshes the access token itself wherever config names it as
     # "$oauth:<name>". No answer carries an access token, a refresh token or
     # the device code. These are made outside a run: scope "user" is the
@@ -1802,6 +1803,11 @@ class LoomcycleClient:
         scopes: Optional[Sequence[str]] = None,
         token_endpoint_auth: Optional[str] = None,
         allowed_urls: Optional[Sequence[str]] = None,
+        registration: Optional[str] = None,
+        client_id: Optional[str] = None,
+        client_secret: Optional[str] = None,
+        flow: Optional[str] = None,
+        authorize_params: Optional[Mapping[str, str]] = None,
     ) -> Mapping[str, Any]:
         """Create an OAuth credential for the protected ``resource`` (the
         server's https URL; the authorization server is discovered from it).
@@ -1812,16 +1818,43 @@ class LoomcycleClient:
         ``pending_connect``: connect it with :meth:`oauth_connect_start`.
         Create-only; to change it, delete and create it again.
 
+        ``registration`` is ``"dynamic"`` (the default: the runtime registers
+        itself) or ``"static"`` (RFC IM: a client the owner registered by
+        hand, e.g. in the Google Cloud console), which takes ``client_id``,
+        ``client_secret`` unless ``token_endpoint_auth`` is ``"none"``, and
+        needs ``issuer``. ``client_secret`` is write-only: sealed at create
+        and never returned by any call. ``flow`` fixes the connect flow,
+        ``"code"`` or ``"device"`` (default: code for a static client, device
+        for a dynamic one). ``authorize_params`` adds ``access_type``,
+        ``prompt``, ``include_granted_scopes``, ``login_hint`` or ``hd`` to
+        the code flow's authorization URL (for Google:
+        ``{"access_type": "offline", "prompt": "consent"}``).
+
         Returns the credential's metadata, with an ``oauth`` block
-        (``resource``, ``registration``, ``state``, ...). A refusal raises
+        (``resource``, ``registration``, ``state``, and for a static client
+        ``client_id`` and ``redirect_uri``, the URI to register with the
+        authorization server). A refusal raises
         :class:`SubstrateToolRefusedError`."""
         oauth: dict[str, Any] = {"resource": resource}
         if issuer is not None:
             oauth["issuer"] = issuer
         if scopes is not None:
             oauth["scopes"] = list(scopes)
+        client: dict[str, Any] = {}
+        if registration is not None:
+            client["registration"] = registration
         if token_endpoint_auth is not None:
-            oauth["client"] = {"token_endpoint_auth": token_endpoint_auth}
+            client["token_endpoint_auth"] = token_endpoint_auth
+        if client_id is not None:
+            client["client_id"] = client_id
+        if client_secret is not None:
+            client["client_secret"] = client_secret
+        if flow is not None:
+            client["flow"] = flow
+        if client:
+            oauth["client"] = client
+        if authorize_params is not None:
+            oauth["authorize_params"] = dict(authorize_params)
         body: dict[str, Any] = {
             "op": "create",
             "usage": "oauth",
@@ -1833,18 +1866,32 @@ class LoomcycleClient:
             body["allowed_urls"] = list(allowed_urls)
         return await self.credential_def(body)
 
-    async def oauth_connect_start(self, *, scope: str, name: str) -> Mapping[str, Any]:
-        """Start connecting an OAuth credential (the OAuth device grant).
+    async def oauth_connect_start(
+        self, *, scope: str, name: str, flow: Optional[str] = None
+    ) -> Mapping[str, Any]:
+        """Start connecting an OAuth credential. ``flow`` (``"code"`` or
+        ``"device"``) asks for one; it must agree with a flow the credential's
+        config fixes, and is the credential's default when omitted.
 
-        Returns ``{name, scope, status: "pending_connect", user_code,
-        verification_uri, verification_uri_complete?, expires_in, interval,
-        next}``. Show the person ``verification_uri`` and ``user_code``; once
-        they approve, the server finishes the connect on its own. Poll
+        The device grant returns ``{name, scope, status: "pending_connect",
+        flow: "device", user_code, verification_uri,
+        verification_uri_complete?, expires_in, interval, next}``. Show the
+        person ``verification_uri`` and ``user_code``; once they approve, the
+        server finishes the connect on its own. Poll
         :meth:`oauth_connect_status` every ``interval`` seconds until
-        ``oauth["state"]`` is ``"connected"`` or ``expires_in`` passes. A
-        second start supersedes the first, and on a connected credential drops
-        the current grant until the new one is approved."""
-        return await self.credential_def({"op": "oauth_connect_start", "scope": scope, "name": name})
+        ``oauth["state"]`` is ``"connected"`` or ``expires_in`` passes.
+
+        The code flow (RFC IM) returns ``{name, scope, status, flow: "code",
+        authorization_url, expires_in, redirect_uri, next}``: open
+        ``authorization_url`` in a browser signed in to the loomcycle Web UI
+        as the caller (only that person's session completes it), approve,
+        confirm on loomcycle's page, then poll the status. A second start
+        supersedes the first, and on a connected credential drops the current
+        grant until the new one is approved."""
+        body: dict[str, Any] = {"op": "oauth_connect_start", "scope": scope, "name": name}
+        if flow is not None:
+            body["flow"] = flow
+        return await self.credential_def(body)
 
     async def oauth_connect_status(self, *, scope: str, name: str) -> Mapping[str, Any]:
         """An OAuth credential's metadata with its ``oauth`` block: ``state``

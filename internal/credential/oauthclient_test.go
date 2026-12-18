@@ -135,7 +135,7 @@ func TestOAuthRegister_SendsDeviceRefreshAndCodeGrantsWithLoopbackRedirect(t *te
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, secret, err := c.register(context.Background(), ep, fakeConfig(f))
+	id, secret, err := c.register(context.Background(), ep, fakeConfig(f), "")
 	if err != nil {
 		t.Fatalf("register (the fake refuses a device-only client): %v", err)
 	}

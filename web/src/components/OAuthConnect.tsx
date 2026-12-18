@@ -2,17 +2,20 @@ import { useEffect, useRef, useState } from "react";
 import {
   CredentialMeta,
   CredentialScope,
+  OAuthFlow,
   oauthConnectStart,
   oauthConnectStatus,
   oauthDisconnect,
 } from "../api";
 import { refusalText } from "../lib/cryptoKeys";
-import { useAccessT } from "../i18n/access";
+import { useAccessT, type AccessT } from "../i18n/access";
 import {
   ConnectDeps,
   ConnectPhase,
   abortableSleep,
+  connectFlowOf,
   connectLabel,
+  openSignInTab,
   runOAuthConnect,
   stateBadge,
 } from "../lib/oauthConnect";
@@ -26,9 +29,12 @@ const browserDeps: ConnectDeps = {
 
 // OAuthConnect is an OAuth credential's detail in the credentials table: its
 // state, the account it is connected as, and Connect / Reconnect /
-// Disconnect. A connect shows the code to approve and watches the credential
-// until it connects, is refused or the code expires. Only the newest connect
-// is watched: starting again abandons the one before, as the server does.
+// Disconnect. A connect shows the code to approve (the device flow) or opens
+// the provider's sign-in in a new tab (the code flow, RFC IM), and watches the
+// credential until it connects, is refused or the connect expires. Only the
+// newest connect is watched: starting again abandons the one before, as the
+// server does. A static client's redirect URI is shown to copy, for its owner
+// to register at the provider before connecting.
 export function OAuthConnect({
   meta,
   scope,
@@ -46,7 +52,8 @@ export function OAuthConnect({
   const [phase, setPhase] = useState<ConnectPhase | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  // What was last copied, so only its own button says so.
+  const [copied, setCopied] = useState<string | null>(null);
   const flight = useRef<AbortController | null>(null);
   const onChangedRef = useRef(onChanged);
   onChangedRef.current = onChanged;
@@ -57,14 +64,17 @@ export function OAuthConnect({
   const ref = { scope, name: meta.name };
   const o = meta.oauth;
   const badge = stateBadge(o?.state, t);
-  const watching = phase?.kind === "starting" || phase?.kind === "waiting";
+  const flow = connectFlowOf(meta);
+  const watching = phase?.kind === "starting" || phase?.kind === "waiting" || phase?.kind === "authorize";
 
   const connect = () => {
     flight.current?.abort();
     const ctl = new AbortController();
     flight.current = ctl;
     setErr(null);
-    setCopied(false);
+    setCopied(null);
+    // Opened here, in the click, or the browser blocks it as a pop-up.
+    const tab = flow === "code" ? openSignInTab() : null;
     void runOAuthConnect(
       ref,
       deps,
@@ -74,6 +84,7 @@ export function OAuthConnect({
       },
       ctl.signal,
       t,
+      tab,
     );
   };
 
@@ -97,12 +108,12 @@ export function OAuthConnect({
     }
   };
 
-  const copyCode = async (code: string) => {
+  const copy = async (text: string) => {
     try {
-      await navigator.clipboard.writeText(code);
-      setCopied(true);
+      await navigator.clipboard.writeText(text);
+      setCopied(text);
     } catch {
-      setCopied(false);
+      setCopied(null);
     }
   };
 
@@ -119,9 +130,25 @@ export function OAuthConnect({
       {o?.state !== "connected" && o?.last_error && !watching && (
         <div className="settings-muted">{o.last_error}</div>
       )}
+      {o?.client_id && (
+        <div className="settings-muted">
+          {t.rich("access.credentials.oauth.clientId", { id: <code>{o.client_id}</code> })}
+        </div>
+      )}
+      {o?.redirect_uri && flow === "code" && (
+        <div className="oauth-redirect">
+          <span className="settings-muted">{t("access.credentials.oauth.redirectUri")}</span>
+          <div className="token-reveal-row">
+            <code>{o.redirect_uri}</code>
+            <button type="button" className="ghost-btn" onClick={() => void copy(o.redirect_uri!)}>
+              {copied === o.redirect_uri ? t("access.credentials.oauth.copied") : t("access.credentials.oauth.copyRedirectUri")}
+            </button>
+          </div>
+        </div>
+      )}
       <div className="oauth-connect-actions">
         <button type="button" className="ghost-btn" onClick={connect} disabled={busy || phase?.kind === "starting"}>
-          {watching ? t("access.credentials.oauth.newCode") : connectLabel(o?.state, t)}
+          {watching ? restartLabel(flow, t) : connectLabel(o?.state, t)}
         </button>{" "}
         {o?.state && o.state !== "revoked" && (
           <button type="button" className="ghost-btn danger" onClick={() => void disconnect()} disabled={busy}>
@@ -130,20 +157,28 @@ export function OAuthConnect({
         )}
       </div>
       {err && <div className="settings-error">{err}</div>}
-      {phase && <ConnectPhaseView phase={phase} copied={copied} onCopy={copyCode} onRestart={connect} />}
+      {phase && <ConnectPhaseView phase={phase} flow={flow} copied={copied} onCopy={(s) => void copy(s)} onRestart={connect} />}
     </div>
   );
 }
 
-// ConnectPhaseView renders one step of a connect.
+// restartLabel is the word for starting over: a new code to approve, or the
+// sign-in again.
+function restartLabel(flow: OAuthFlow, t: AccessT): string {
+  return flow === "code" ? t("access.credentials.oauth.signInAgain") : t("access.credentials.oauth.newCode");
+}
+
+// ConnectPhaseView renders one step of a connect by flow.
 export function ConnectPhaseView({
   phase,
+  flow,
   copied,
   onCopy,
   onRestart,
 }: {
   phase: ConnectPhase;
-  copied: boolean;
+  flow: OAuthFlow;
+  copied: string | null;
   onCopy: (code: string) => void;
   onRestart: () => void;
 }) {
@@ -151,7 +186,29 @@ export function ConnectPhaseView({
   const hint = t("access.credentials.oauth.codeHint");
   switch (phase.kind) {
     case "starting":
-      return <div className="settings-muted">{t("access.credentials.oauth.starting")}</div>;
+      return (
+        <div className="settings-muted">
+          {flow === "code" ? t("access.credentials.oauth.startingSignIn") : t("access.credentials.oauth.starting")}
+        </div>
+      );
+    case "authorize":
+      return (
+        <div className="token-reveal oauth-code" role="status">
+          <div className="token-reveal-head">
+            <strong>{phase.tabOpened ? t("access.credentials.oauth.signInOpened") : t("access.credentials.oauth.signInOpen")}</strong>
+          </div>
+          {phase.link ? (
+            <div className="token-reveal-row">
+              <a className="ghost-btn" href={phase.link} target="_blank" rel="noopener noreferrer">
+                {t("access.credentials.oauth.openPage")}
+              </a>
+            </div>
+          ) : (
+            <code>{phase.authorizationURL}</code>
+          )}
+          <div className="token-reveal-meta">{t("access.credentials.oauth.signInHelp")}</div>
+        </div>
+      );
     case "waiting":
       return (
         <div className="token-reveal oauth-code" role="status">
@@ -162,7 +219,7 @@ export function ConnectPhaseView({
           <div className="token-reveal-row">
             <code className="token-secret">{phase.userCode}</code>
             <button type="button" className="primary-btn" onClick={() => onCopy(phase.userCode)}>
-              {copied ? t("access.credentials.oauth.copied") : t("access.credentials.oauth.copy")}
+              {copied === phase.userCode ? t("access.credentials.oauth.copied") : t("access.credentials.oauth.copy")}
             </button>
             {phase.link && (
               <a className="ghost-btn" href={phase.link} target="_blank" rel="noopener noreferrer">
@@ -188,11 +245,11 @@ export function ConnectPhaseView({
     case "expired":
       return (
         <div className="settings-error">
-          {t("access.credentials.oauth.expired")}{" "}
+          {phase.flow === "code" ? t("access.credentials.oauth.signInExpired") : t("access.credentials.oauth.expired")}{" "}
           <button type="button" className="ghost-btn" onClick={onRestart}>
-            {t("access.credentials.oauth.newCode")}
+            {restartLabel(phase.flow, t)}
           </button>{" "}
-          {hint}
+          {phase.flow === "device" && hint}
         </div>
       );
     case "failed":

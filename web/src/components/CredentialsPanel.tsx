@@ -26,9 +26,11 @@ import {
   versionChips,
   versionSummary,
 } from "../lib/cryptoKeys";
+import { isCredStoreDisabled, parseAllowedURLs } from "../lib/credentialForm";
 import { isOAuthCredential } from "../lib/oauthConnect";
 import { useAccessT, type AccessT } from "../i18n/access";
 import { AgentCredentialLends } from "./AgentCredentialLends";
+import { NewOAuthCredential } from "./NewOAuthCredential";
 import { OAuthConnect } from "./OAuthConnect";
 import { CREDENTIALS_CHANGED } from "./OAuthReauthBanner";
 import Splitter from "./Splitter";
@@ -43,20 +45,10 @@ import { CollapseButton, DetailHeader, MetaGrid, PaneRail, TreeItem, treeKeyDown
 //
 // Laid out as the two-pane console of the other pages: the credentials on the
 // left in sections by kind (secrets, OAuth, crypto keys); the selected one on the
-// right with its actions in the header; + New opens the store-a-secret or the
-// crypto-key form there. A secret's value and a key's material are write-only:
-// cleared on submit, success or failure, and never shown.
-
-// isCredStoreDisabled detects the fail-closed error surfaced when the operator
-// hasn't set LOOMCYCLE_SECRET_KEY (the inline backend is off). The server returns
-// the tool's error text verbatim inside the 422 envelope, so we match its markers.
-function isCredStoreDisabled(msg: string): boolean {
-  return (
-    msg.includes("LOOMCYCLE_SECRET_KEY") ||
-    msg.includes("no credential engine") ||
-    msg.includes("disabled")
-  );
-}
+// right with its actions in the header; + New opens the store-a-secret, the OAuth
+// or the crypto-key form there. A secret's value, an OAuth client's secret and a
+// key's material are write-only: cleared on submit, success or failure, and never
+// shown.
 
 // CredentialRow is a metadata row tagged with the scope it was listed under.
 type CredentialRow = CredentialMeta & { _scope: CredentialScope };
@@ -115,6 +107,7 @@ type Selection =
   | { kind: "item"; key: string }
   | { kind: "section"; id: CredentialKind }
   | { kind: "new-secret"; name?: string; scope?: CredentialScope }
+  | { kind: "new-oauth" }
   | { kind: "new-key" }
   | null;
 
@@ -228,7 +221,11 @@ export function CredentialsPanel({ userOnly = false }: { userOnly?: boolean }) {
           <button type="button" className="console-btn console-icon-btn" onClick={() => void refresh()} title={t("access.credentials.reload")} aria-label={t("access.credentials.reload")}>
             ↻
           </button>
-          <NewMenu onSecret={() => select({ kind: "new-secret" })} onKey={() => select({ kind: "new-key" })} />
+          <NewMenu
+            onSecret={() => select({ kind: "new-secret" })}
+            onOAuth={() => select({ kind: "new-oauth" })}
+            onKey={() => select({ kind: "new-key" })}
+          />
           <CollapseButton label={t("access.credentials.listPane")} onClick={() => setTreeHidden(true)} />
         </div>
       </div>
@@ -320,6 +317,20 @@ export function CredentialsPanel({ userOnly = false }: { userOnly?: boolean }) {
         onDisabled={() => setDisabled(true)}
       />
     );
+  } else if (selection?.kind === "new-oauth") {
+    detail = (
+      <NewOAuthCredential
+        userOnly={userOnly}
+        onCancel={() => select(null)}
+        onCreated={async (scope, name) => {
+          setFlash(t("access.credentials.flash.stored", { scope, name }));
+          setDisabled(false);
+          await reloadChanged();
+          setSelection({ kind: "item", key: `${scope}/${name}` });
+        }}
+        onDisabled={() => setDisabled(true)}
+      />
+    );
   } else if (selection?.kind === "new-key") {
     detail = (
       <NewCryptoKey
@@ -366,6 +377,9 @@ export function CredentialsPanel({ userOnly = false }: { userOnly?: boolean }) {
             <>
               <button type="button" className="console-primary" onClick={() => select({ kind: "new-secret" })}>
                 {t("access.credentials.add.secret")}
+              </button>
+              <button type="button" onClick={() => select({ kind: "new-oauth" })}>
+                {t("access.credentials.add.oauth")}
               </button>
               <button type="button" onClick={() => select({ kind: "new-key" })}>
                 {t("access.credentials.add.key")}
@@ -419,8 +433,8 @@ export function CredentialsPanel({ userOnly = false }: { userOnly?: boolean }) {
   );
 }
 
-// NewMenu is the toolbar's + New: a secret or a crypto key.
-function NewMenu({ onSecret, onKey }: { onSecret: () => void; onKey: () => void }) {
+// NewMenu is the toolbar's + New: a secret, an OAuth connection or a crypto key.
+function NewMenu({ onSecret, onOAuth, onKey }: { onSecret: () => void; onOAuth: () => void; onKey: () => void }) {
   const t = useAccessT();
   const [open, setOpen] = useState(false);
   return (
@@ -439,6 +453,9 @@ function NewMenu({ onSecret, onKey }: { onSecret: () => void; onKey: () => void 
         <div className="console-menu-list" role="menu">
           <button type="button" role="menuitem" onClick={() => (setOpen(false), onSecret())}>
             {t("access.credentials.new.secret")}
+          </button>
+          <button type="button" role="menuitem" onClick={() => (setOpen(false), onOAuth())}>
+            {t("access.credentials.new.oauth")}
           </button>
           <button type="button" role="menuitem" onClick={() => (setOpen(false), onKey())}>
             {t("access.credentials.new.key")}
@@ -1021,15 +1038,4 @@ function CryptoKeyDetails({ r }: { r: CredentialMeta }) {
       </div>
     </>
   );
-}
-
-// parseAllowedURLs turns the form's text into the request field. Empty text
-// sends no field at all, which the server reads as "no restriction" for a new
-// credential and "keep what it has" for an existing one. "none" sends an
-// empty list: the value is sent nowhere.
-function parseAllowedURLs(text: string): { allowed_urls?: string[] } {
-  const t = text.trim();
-  if (!t) return {};
-  if (t.toLowerCase() === "none") return { allowed_urls: [] };
-  return { allowed_urls: t.split(/[\s,]+/).filter(Boolean) };
 }

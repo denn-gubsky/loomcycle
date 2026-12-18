@@ -842,9 +842,13 @@ export type {
   // RFC AR credential store (RFC CN adapter parity)
   CredentialScope,
   CredentialMeta,
+  OAuthAuthorizeParams,
+  OAuthCodeConnectStart,
+  OAuthConnectFlow,
   OAuthConnectStart,
   OAuthCredentialConfig,
   OAuthCredentialState,
+  OAuthDeviceConnectStart,
   OAuthCredentialStatus,
   OAuthTokenEndpointAuth,
   CredentialListResponse,

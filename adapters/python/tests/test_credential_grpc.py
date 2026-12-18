@@ -162,6 +162,82 @@ async def test_oauth_connect_start_returns_the_code_to_approve():
 
 
 @pytest.mark.asyncio
+async def test_create_oauth_credential_sends_a_static_client():
+    client = _make_client()
+    out = {
+        "name": "gdocs",
+        "scope": "user",
+        "usage": "oauth",
+        "oauth": {
+            "registration": "static",
+            "client_id": "1234-abc.apps.googleusercontent.com",
+            "redirect_uri": "https://loom.example.com/v1/_oauth/credential/callback",
+            "state": "pending_connect",
+        },
+    }
+    fake, captured = _async_returning(pb.SubstrateResponse(output_json=json.dumps(out).encode()))
+    client._stub.CredentialDef = fake  # type: ignore[attr-defined]
+
+    meta = await client.create_oauth_credential(
+        scope="user",
+        name="gdocs",
+        resource="https://docsmcp.googleapis.com/mcp/v1",
+        issuer="https://accounts.google.com",
+        scopes=["https://www.googleapis.com/auth/documents"],
+        registration="static",
+        client_id="1234-abc.apps.googleusercontent.com",
+        client_secret="s3cret-given-once",
+        flow="code",
+        authorize_params={"access_type": "offline", "prompt": "consent"},
+    )
+    assert meta["oauth"]["client_id"] == "1234-abc.apps.googleusercontent.com"
+    assert "s3cret-given-once" not in json.dumps(meta)
+    assert json.loads(captured["req"].input_json) == {
+        "op": "create",
+        "usage": "oauth",
+        "scope": "user",
+        "name": "gdocs",
+        "oauth": {
+            "resource": "https://docsmcp.googleapis.com/mcp/v1",
+            "issuer": "https://accounts.google.com",
+            "scopes": ["https://www.googleapis.com/auth/documents"],
+            "client": {
+                "registration": "static",
+                "client_id": "1234-abc.apps.googleusercontent.com",
+                "client_secret": "s3cret-given-once",
+                "flow": "code",
+            },
+            "authorize_params": {"access_type": "offline", "prompt": "consent"},
+        },
+    }
+
+
+@pytest.mark.asyncio
+async def test_oauth_connect_start_sends_flow_and_returns_the_authorization_url():
+    client = _make_client()
+    out = {
+        "name": "gdocs",
+        "scope": "user",
+        "status": "pending_connect",
+        "flow": "code",
+        "authorization_url": "https://accounts.google.com/o/oauth2/v2/auth?state=x",
+        "expires_in": 600,
+    }
+    fake, captured = _async_returning(pb.SubstrateResponse(output_json=json.dumps(out).encode()))
+    client._stub.CredentialDef = fake  # type: ignore[attr-defined]
+
+    start = await client.oauth_connect_start(scope="user", name="gdocs", flow="code")
+    assert start["authorization_url"].startswith("https://accounts.google.com/")
+    assert start["expires_in"] == 600
+    assert json.loads(captured["req"].input_json) == {
+        "op": "oauth_connect_start",
+        "scope": "user",
+        "name": "gdocs",
+        "flow": "code",
+    }
+
+
+@pytest.mark.asyncio
 async def test_oauth_connect_status_returns_the_connection_state():
     client = _make_client()
     out = {

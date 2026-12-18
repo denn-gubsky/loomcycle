@@ -9760,21 +9760,54 @@ export type OAuthCredentialState = "pending_connect" | "connected" | "needs_reau
 /** How loomcycle authenticates to the authorization server's token endpoint. */
 export type OAuthTokenEndpointAuth = "none" | "client_secret_basic" | "client_secret_post";
 
+/** How an OAuth credential connects (RFC IM): `"code"`, the authorization
+ *  code flow with PKCE, which returns an authorization URL to open in a
+ *  browser signed in to the loomcycle Web UI; `"device"`, the device grant,
+ *  which returns a code to enter. */
+export type OAuthConnectFlow = "code" | "device";
+
+/** Parameters an OAuth credential adds to the code flow's authorization
+ *  URL. Only these keys are taken (RFC IM §3.4); for Google:
+ *  `{access_type: "offline", prompt: "consent"}`. */
+export interface OAuthAuthorizeParams {
+  access_type?: string;
+  prompt?: string;
+  include_granted_scopes?: string;
+  login_hint?: string;
+  hd?: string;
+}
+
 /** The `oauth` object of {@link LoomcycleClient.createOAuthCredential}. */
 export interface OAuthCredentialConfig {
   /** The protected resource: the MCP server's https URL. The authorization
    *  server is discovered from it. */
   resource: string;
-  /** The authorization server to use when the resource lists more than one. */
+  /** The authorization server to use when the resource lists more than one.
+   *  Required with a static client, whose endpoints it then vouches for. */
   issuer?: string;
   /** Scopes to ask for. */
   scopes?: string[];
   client?: {
-    /** Only `"dynamic"` (dynamic client registration) is accepted. */
-    registration?: "dynamic";
-    /** Default `"none"`. */
+    /** `"dynamic"` (the default): the runtime registers itself (RFC 7591).
+     *  `"static"`: a client the owner registered by hand (in the Google
+     *  Cloud console, say), named by `client_id`. */
+    registration?: "dynamic" | "static";
+    /** Default `"none"`; `"client_secret_post"` for a static client given a
+     *  `client_secret`. */
     token_endpoint_auth?: OAuthTokenEndpointAuth;
+    /** A static client's id. Not secret: `getCredential` shows it. */
+    client_id?: string;
+    /** A static client's secret, required unless `token_endpoint_auth` is
+     *  `"none"`. Write-only: sealed at create and never returned by any
+     *  call. To change it, delete the credential and create it again. */
+    client_secret?: string;
+    /** Fixes the connect flow. Default: `"code"` for a static client,
+     *  `"device"` for a dynamic one. The code flow needs the deployment's
+     *  `LOOMCYCLE_PUBLIC_URL`. */
+    flow?: OAuthConnectFlow;
   };
+  /** Added to the code flow's authorization URL. */
+  authorize_params?: OAuthAuthorizeParams;
 }
 
 /** {@link CredentialMeta.oauth}: an OAuth credential's config and state.
@@ -9786,6 +9819,17 @@ export interface OAuthCredentialStatus {
   issuer?: string;
   scopes?: string[];
   token_endpoint_auth?: string;
+  /** A static client's id (RFC IM). Its secret is never returned. */
+  client_id?: string;
+  /** The connect flow the config fixes; absent for the default (`code`
+   *  for a static client, `device` for a dynamic one). */
+  flow?: OAuthConnectFlow;
+  authorize_params?: OAuthAuthorizeParams;
+  /** A static client's redirect URI, to register with the authorization
+   *  server (in the Google Cloud console, say): the deployment's
+   *  `LOOMCYCLE_PUBLIC_URL` + `/v1/_oauth/credential/callback`. Absent when
+   *  the deployment sets no public URL. */
+  redirect_uri?: string;
   /** The account the grant belongs to, for display only. Empty when the
    *  server names none. */
   connected_as?: string;
@@ -9797,12 +9841,19 @@ export interface OAuthCredentialStatus {
   last_error?: string;
 }
 
-/** What {@link LoomcycleClient.oauthConnectStart} returns: the code a person
- *  approves (OAuth device grant). It holds no token and no device code. */
-export interface OAuthConnectStart {
+/** What {@link LoomcycleClient.oauthConnectStart} returns, by `flow`: the
+ *  code a person approves (the device grant), or the authorization URL to
+ *  open (the code flow, RFC IM). Neither holds a token, a device code or a
+ *  PKCE verifier. */
+export type OAuthConnectStart = OAuthDeviceConnectStart | OAuthCodeConnectStart;
+
+/** {@link OAuthConnectStart} for the device grant. */
+export interface OAuthDeviceConnectStart {
   name: string;
   scope: string;
   status: "pending_connect";
+  /** Absent from a server older than RFC IM, which has only this flow. */
+  flow?: "device";
   /** The code to enter at `verification_uri`. */
   user_code: string;
   verification_uri: string;
@@ -9812,6 +9863,27 @@ export interface OAuthConnectStart {
   expires_in: number;
   /** Seconds between status checks. */
   interval: number;
+  /** A human-readable next step. */
+  next?: string;
+}
+
+/** {@link OAuthConnectStart} for the authorization code flow (RFC IM). Open
+ *  `authorization_url` in a browser signed in to the loomcycle Web UI as the
+ *  person who started the connect, approve, then confirm on the page
+ *  loomcycle shows; poll {@link LoomcycleClient.oauthConnectStatus} until
+ *  `oauth.state` is `connected` or `expires_in` passes. */
+export interface OAuthCodeConnectStart {
+  name: string;
+  scope: string;
+  status: "pending_connect";
+  flow: "code";
+  /** The authorization server's URL to open. Carries a one-time state and a
+   *  PKCE challenge, never a secret. */
+  authorization_url: string;
+  /** Seconds until the state expires (10 minutes). */
+  expires_in: number;
+  /** The redirect URI the authorization server must know. */
+  redirect_uri?: string;
   /** A human-readable next step. */
   next?: string;
 }

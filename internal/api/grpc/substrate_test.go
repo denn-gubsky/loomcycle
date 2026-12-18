@@ -39,6 +39,7 @@ type substrateMock struct {
 	gotHistoryInput        json.RawMessage
 	gotMemoryInput         json.RawMessage
 	gotCredentialDefInput  json.RawMessage
+	gotCredentialDefCtx    context.Context
 	gotCryptoInput         json.RawMessage
 
 	agentDefResult       connector.ToolResult
@@ -69,8 +70,9 @@ type substrateMock struct {
 	cryptoErr         error
 }
 
-func (m *substrateMock) CredentialDef(_ context.Context, in json.RawMessage) (connector.ToolResult, error) {
+func (m *substrateMock) CredentialDef(ctx context.Context, in json.RawMessage) (connector.ToolResult, error) {
 	m.gotCredentialDefInput = in
+	m.gotCredentialDefCtx = ctx
 	return m.credentialDefResult, m.credentialDefErr
 }
 
@@ -928,5 +930,59 @@ func TestGrpcOutboundWebhookDef_CreatesAndListsOffRun(t *testing.T) {
 	}
 	if !strings.Contains(string(resp.GetOutputJson()), `"crm-alerts"`) {
 		t.Fatalf("the created webhook is not listed: %s", resp.GetOutputJson())
+	}
+}
+
+// TestGrpcCredentialDef_OAuthStaticClientReachesTheToolWhole: the RFC IM
+// static-client fields (client_id, the write-only client_secret, flow,
+// authorize_params) reach the tool intact through an isolated caller's
+// scope rewrite, and oauth_connect_start keeps the caller's principal on
+// ctx, which the code flow records as its starter (the callback is then
+// accepted only from that principal's Web UI session).
+func TestGrpcCredentialDef_OAuthStaticClientReachesTheToolWhole(t *testing.T) {
+	isolated := auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat),
+		auth.Principal{TenantID: "acme", Subject: "alice", Scopes: []string{auth.ScopeUser}})
+	in := `{"op":"create","name":"gdocs","usage":"oauth","oauth":{"resource":"https://docsmcp.example/mcp","issuer":"https://accounts.example",` +
+		`"client":{"registration":"static","client_id":"cid.apps.example","client_secret":"csecret-xyz","flow":"code"},` +
+		`"authorize_params":{"access_type":"offline","prompt":"consent"}}}`
+	mc := &substrateMock{credentialDefResult: connector.ToolResult{Text: `{"stored":true}`}}
+	srv := &Server{connector: mc}
+	if _, err := srv.CredentialDef(isolated, &loomcyclepb.SubstrateRequest{InputJson: []byte(in)}); err != nil {
+		t.Fatalf("CredentialDef create: %v", err)
+	}
+	var got struct {
+		Scope string `json:"scope"`
+		OAuth struct {
+			Client struct {
+				Registration string `json:"registration"`
+				ClientID     string `json:"client_id"`
+				ClientSecret string `json:"client_secret"`
+				Flow         string `json:"flow"`
+			} `json:"client"`
+			AuthorizeParams map[string]string `json:"authorize_params"`
+		} `json:"oauth"`
+	}
+	if err := json.Unmarshal(mc.gotCredentialDefInput, &got); err != nil {
+		t.Fatal(err)
+	}
+	c := got.OAuth.Client
+	if got.Scope != "user" || c.Registration != "static" || c.ClientID != "cid.apps.example" || c.ClientSecret != "csecret-xyz" ||
+		c.Flow != "code" || got.OAuth.AuthorizeParams["access_type"] != "offline" || got.OAuth.AuthorizeParams["prompt"] != "consent" {
+		t.Errorf("the tool got %s", mc.gotCredentialDefInput)
+	}
+
+	mc2 := &substrateMock{credentialDefResult: connector.ToolResult{Text: `{"flow":"code"}`}}
+	srv2 := &Server{connector: mc2}
+	if _, err := srv2.CredentialDef(isolated, &loomcyclepb.SubstrateRequest{
+		InputJson: []byte(`{"op":"oauth_connect_start","name":"gdocs","flow":"code"}`),
+	}); err != nil {
+		t.Fatalf("CredentialDef connect start: %v", err)
+	}
+	p, ok := auth.PrincipalFromContext(mc2.gotCredentialDefCtx)
+	if !ok || p.TenantID != "acme" || p.Subject != "alice" {
+		t.Errorf("connect start ctx principal = %+v (%t), want acme/alice", p, ok)
+	}
+	if !strings.Contains(string(mc2.gotCredentialDefInput), `"flow":"code"`) {
+		t.Errorf("flow dropped: %s", mc2.gotCredentialDefInput)
 	}
 }

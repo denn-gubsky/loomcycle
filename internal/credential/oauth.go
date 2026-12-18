@@ -236,9 +236,13 @@ type oauthEndpoints struct {
 
 // oauthSecret is the sealed part of an OAuth credential.
 type oauthSecret struct {
-	ClientID           string         `json:"client_id,omitempty"`
-	ClientSecret       string         `json:"client_secret,omitempty"`
-	RegistrationIssuer string         `json:"registration_issuer,omitempty"`
+	ClientID           string `json:"client_id,omitempty"`
+	ClientSecret       string `json:"client_secret,omitempty"`
+	RegistrationIssuer string `json:"registration_issuer,omitempty"`
+	// RegisteredRedirect is the code flow's callback a dynamic client was
+	// registered with (RFC IM Q6); "" for one registered for the device
+	// flow (a loopback redirect). A code flow re-registers when it differs.
+	RegisteredRedirect string         `json:"registered_redirect,omitempty"`
 	Endpoints          oauthEndpoints `json:"endpoints"`
 	RefreshToken       string         `json:"refresh_token,omitempty"`
 	AccessToken        string         `json:"access_token,omitempty"`
@@ -329,11 +333,6 @@ func validOAuthConfig(cfg OAuthConfig) error {
 	case OAuthRegistrationDynamic:
 		if cfg.Client.ClientID != "" {
 			return errors.New("oauth.client.client_id applies only to registration static; a dynamic client registers its own")
-		}
-		// The code flow needs the callback as a registered redirect URI;
-		// a dynamic registration names a loopback one (loopbackRedirect).
-		if cfg.Client.Flow == OAuthFlowCode {
-			return errors.New("oauth.client.flow code needs registration static in this version")
 		}
 	case OAuthRegistrationStatic:
 		// RFC IM §3.2: a static client's endpoints are trusted because the

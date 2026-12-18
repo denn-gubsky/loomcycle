@@ -6683,6 +6683,12 @@ h6.doc-chunk-title {
 .oauth-connect-actions {
   margin: var(--lc-space-1) 0;
 }
+.oauth-redirect {
+  margin: var(--lc-space-1) 0;
+}
+.oauth-redirect code {
+  overflow-wrap: anywhere;
+}
 .oauth-code {
   margin: var(--lc-space-1) 0 0;
 }
@@ -10098,6 +10104,30 @@ button.danger:disabled {
 .cred-form input:disabled,
 .cred-form select:disabled {
   opacity: 0.7;
+}
+.cred-params {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--lc-radius);
+}
+.cred-params legend {
+  color: var(--fg-soft);
+  font-size: var(--lc-text-xs);
+}
+.cred-param-row {
+  display: flex;
+  gap: 6px;
+}
+.cred-param-row input {
+  flex: 1;
+  min-width: 0;
+}
+.cred-params > button {
+  align-self: flex-start;
 }
 .cred-versions {
   display: flex;

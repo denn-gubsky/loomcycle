@@ -306,8 +306,7 @@ func (m *OAuthManager) ConnectStart(ctx context.Context, id Identity, req OAuthC
 }
 
 // connectFlow is the flow a connect takes: the one asked for, which must
-// agree with a flow the config fixes; else the config's default. A dynamic
-// client connects only by the device flow in this version.
+// agree with a flow the config fixes; else the config's default.
 func connectFlow(c OAuthClientConfig, asked string) (string, error) {
 	switch asked {
 	case "":
@@ -318,9 +317,6 @@ func connectFlow(c OAuthClientConfig, asked string) (string, error) {
 	}
 	if c.Flow != "" && c.Flow != asked {
 		return "", fmt.Errorf("credential: this OAuth credential's config fixes flow %s", c.Flow)
-	}
-	if asked == OAuthFlowCode && !c.static() {
-		return "", errors.New("credential: the code flow needs a static client (registration static) in this version")
 	}
 	return asked, nil
 }
@@ -350,7 +346,7 @@ func (m *OAuthManager) startCode(ctx context.Context, r oauthRow, sec oauthSecre
 		return OAuthConnectStart{}, fmt.Errorf("connect: %w", err)
 	}
 	if ep.Authorization == "" {
-		err := errors.New("the authorization server names no authorization_endpoint, which the code flow needs")
+		err := errors.New("the authorization server names no authorization_endpoint the code flow may use (a dynamic client takes only one on the issuer's or the resource's host)")
 		m.failConnect(ctx, r, err)
 		return OAuthConnectStart{}, fmt.Errorf("connect: %w", err)
 	}
@@ -363,9 +359,22 @@ func (m *OAuthManager) startCode(ctx context.Context, r oauthRow, sec oauthSecre
 		return OAuthConnectStart{}, err
 	}
 	now := m.now()
-	sec.clearGrant()
 	sec.Endpoints = ep
-	sec.ClientID, sec.RegistrationIssuer = cfg.Client.ClientID, ep.Issuer
+	if cfg.Client.static() {
+		sec.ClientID, sec.RegistrationIssuer = cfg.Client.ClientID, ep.Issuer
+	} else if !sec.registered(ep.Issuer) || sec.RegisteredRedirect != redirect {
+		// A dynamic client registers with the callback as its redirect URI
+		// (RFC IM Q6), and again when it was registered for the device flow
+		// or under another public URL: the authorization server redirects
+		// only to a URI the client registered.
+		id, secret, err := m.client.register(ctx, ep, cfg, redirect)
+		if err != nil {
+			m.failConnect(ctx, r, err)
+			return OAuthConnectStart{}, fmt.Errorf("connect: %w", err)
+		}
+		sec.ClientID, sec.ClientSecret, sec.RegistrationIssuer, sec.RegisteredRedirect = id, secret, ep.Issuer, redirect
+	}
+	sec.clearGrant()
 	sec.CodeState, sec.CodeVerifier, sec.CodeRedirect = state, verifier, redirect
 	sec.CodeExpiresAt = now.Add(oauthCodeTTL)
 	sec.CodeStartedTenant, sec.CodeStartedBy = req.StartedTenant, req.StartedBy
@@ -406,11 +415,11 @@ func (m *OAuthManager) authorizeDevice(ctx context.Context, r oauthRow, sec oaut
 	}
 	for attempt := 0; ; attempt++ {
 		if !sec.registered(ep.Issuer) {
-			id, secret, err := m.client.register(ctx, ep, cfg)
+			id, secret, err := m.client.register(ctx, ep, cfg, "")
 			if err != nil {
 				return deviceResponse{}, sec, err
 			}
-			sec.ClientID, sec.ClientSecret, sec.RegistrationIssuer = id, secret, ep.Issuer
+			sec.ClientID, sec.ClientSecret, sec.RegistrationIssuer, sec.RegisteredRedirect = id, secret, ep.Issuer, ""
 			if attempt > 0 {
 				m.record("oauth_reregistered", r, ep.Issuer, "ok", "invalid_client")
 			}
@@ -583,11 +592,20 @@ func accessExpiry(now time.Time, tok tokenResponse) time.Time {
 // loseGrant moves r to needs_reauth with reason, dropping its tokens and
 // device code but keeping its registration, and records action.
 func (m *OAuthManager) loseGrant(ctx context.Context, r oauthRow, reason, action string) bool {
+	return m.endGrant(ctx, r, reason, action, false)
+}
+
+// endGrant is loseGrant, dropping the client registration too when
+// dropClient.
+func (m *OAuthManager) endGrant(ctx context.Context, r oauthRow, reason, action string, dropClient bool) bool {
 	sec, err := m.engine.openOAuthSecret(r)
 	if err != nil {
 		sec = oauthSecret{}
 	}
 	sec.clearGrant()
+	if dropClient {
+		sec.ClientID, sec.ClientSecret, sec.RegistrationIssuer, sec.RegisteredRedirect = "", "", "", ""
+	}
 	def := r.def
 	def.Lease = nil
 	def.Status = OAuthStatus{State: OAuthNeedsReauth, LastError: reason}

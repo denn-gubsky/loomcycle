@@ -71,6 +71,8 @@ describe("OAuth credentials", () => {
     ]);
 
     const start: OAuthConnectStart = await client.oauthConnectStart({ scope: "user", name: "docs-server" });
+    // A server older than RFC IM sends no flow: the device answer.
+    if (start.flow === "code") throw new Error("want the device answer");
     expect(start.user_code).toBe("ABCD-EFGH");
     expect(start.verification_uri).toBe("https://auth.example.com/device");
     expect(start.verification_uri_complete).toBe("https://auth.example.com/device?user_code=ABCD-EFGH");
@@ -78,6 +80,89 @@ describe("OAuth credentials", () => {
     expect(start.interval).toBe(5);
 
     expect(sentBody(fetchMock)).toEqual({ op: "oauth_connect_start", scope: "user", name: "docs-server" });
+  });
+
+  it("createOAuthCredential sends a static client's fields, and the answer never carries its secret", async () => {
+    const { client, fetchMock } = makeClient([
+      jsonResponse({
+        name: "gdocs",
+        scope: "user",
+        backend: "inline",
+        usage: "oauth",
+        allowed_urls: ["https://docsmcp.googleapis.com/mcp/v1"],
+        oauth: {
+          resource: "https://docsmcp.googleapis.com/mcp/v1",
+          issuer: "https://accounts.google.com",
+          registration: "static",
+          client_id: "1234-abc.apps.googleusercontent.com",
+          token_endpoint_auth: "client_secret_post",
+          authorize_params: { access_type: "offline", prompt: "consent" },
+          redirect_uri: "https://loom.example.com/v1/_oauth/credential/callback",
+          state: "pending_connect",
+        },
+        status: "stored",
+      }),
+    ]);
+
+    const meta = await client.createOAuthCredential({
+      scope: "user",
+      name: "gdocs",
+      oauth: {
+        resource: "https://docsmcp.googleapis.com/mcp/v1",
+        issuer: "https://accounts.google.com",
+        scopes: ["https://www.googleapis.com/auth/documents"],
+        client: {
+          registration: "static",
+          client_id: "1234-abc.apps.googleusercontent.com",
+          client_secret: "s3cret-given-once",
+          flow: "code",
+        },
+        authorize_params: { access_type: "offline", prompt: "consent" },
+      },
+    });
+    expect(meta.oauth?.client_id).toBe("1234-abc.apps.googleusercontent.com");
+    expect(meta.oauth?.redirect_uri).toBe("https://loom.example.com/v1/_oauth/credential/callback");
+    expect(JSON.stringify(meta)).not.toContain("s3cret-given-once");
+
+    expect(sentBody(fetchMock)).toEqual({
+      op: "create",
+      usage: "oauth",
+      scope: "user",
+      name: "gdocs",
+      oauth: {
+        resource: "https://docsmcp.googleapis.com/mcp/v1",
+        issuer: "https://accounts.google.com",
+        scopes: ["https://www.googleapis.com/auth/documents"],
+        client: {
+          registration: "static",
+          client_id: "1234-abc.apps.googleusercontent.com",
+          client_secret: "s3cret-given-once",
+          flow: "code",
+        },
+        authorize_params: { access_type: "offline", prompt: "consent" },
+      },
+    });
+  });
+
+  it("oauthConnectStart sends flow and returns the code flow's authorization URL", async () => {
+    const { client, fetchMock } = makeClient([
+      jsonResponse({
+        name: "gdocs",
+        scope: "user",
+        status: "pending_connect",
+        flow: "code",
+        authorization_url: "https://accounts.google.com/o/oauth2/v2/auth?client_id=x&state=y",
+        expires_in: 600,
+        redirect_uri: "https://loom.example.com/v1/_oauth/credential/callback",
+      }),
+    ]);
+
+    const start = await client.oauthConnectStart({ scope: "user", name: "gdocs", flow: "code" });
+    if (start.flow !== "code") throw new Error("want the code flow answer");
+    expect(start.authorization_url).toContain("https://accounts.google.com/");
+    expect(start.expires_in).toBe(600);
+
+    expect(sentBody(fetchMock)).toEqual({ op: "oauth_connect_start", scope: "user", name: "gdocs", flow: "code" });
   });
 
   it("oauthConnectStatus posts op=oauth_connect_status and returns the connection state", async () => {
