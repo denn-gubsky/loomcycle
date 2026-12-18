@@ -3,6 +3,7 @@ package builtin
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/appgrant"
@@ -50,7 +51,6 @@ func TestExecuteApp_NoDocumentOpChangesTheTenantOntology(t *testing.T) {
 		add("copy_documents", `{"op":"copy_documents","scope":"tenant","document_ids":["`+doc+`"],"to_scope":"tenant","path_map":{"/":"/copy/"},"dry_run":true}`)
 		add("link_chunks from", `{"op":"link_chunks","scope":"tenant","from_id":"`+c+`","to_id":"`+note+`","kind":"related"}`)
 		add("unlink_chunks", `{"op":"unlink_chunks","scope":"tenant","from_id":"`+c+`","to_id":"`+note+`","kind":"related"}`)
-		add("lease", `{"op":"lease","scope":"tenant","document_id":"`+doc+`"}`)
 	}
 	calls = append(calls,
 		call{"delete_document by path", `{"op":"delete_document","scope":"tenant","path":"` + memrank.OntologyPath + `"}`},
@@ -61,7 +61,7 @@ func TestExecuteApp_NoDocumentOpChangesTheTenantOntology(t *testing.T) {
 	for _, op := range []string{"update_chunk", "delete_chunk", "move_chunk", "reorder_chunk", "create_chunk", "supersede_chunk",
 		"set_annotation", "delete_annotation", "add_tags", "remove_tags", "define_type", "set_path", "set_asset",
 		"import_md", "import_md:reimport", "delete_document", "move_documents", "copy_documents", "link_chunks",
-		"unlink_chunks", "lease", "upsert_chunk", "create_chunk"} {
+		"unlink_chunks", "upsert_chunk"} {
 		names["Document"] = append(names["Document"], op)
 	}
 	grant := appgrant.Grant{Tools: names, Scopes: []string{"tenant", "user"}}
@@ -109,5 +109,42 @@ func TestExecuteApp_MoveIntoTheTenantScopeCannotFillAReferencedSchemeID(t *testi
 	}
 	if _, r := e.do(t, appCtx(e.agentCtx, grant, "Document", move(plain)), move(plain)); appCode(t, r) == appgrant.RefuseOpForbidden {
 		t.Errorf("a program's move of an unreferenced document was refused as an ontology change: %s", r.Text)
+	}
+}
+
+// Every Document op a grant may name that can change content has a census
+// entry saying how its targets are found: the guard refuses one without.
+func TestAppWriteCensus_CoversEveryGrantableWriteOp(t *testing.T) {
+	ops := appgrant.GrantableOps("Document")
+	if len(ops) == 0 {
+		t.Fatal("no Document ops in the grant tables")
+	}
+	for _, op := range ops {
+		_, listed := appWriteCensus[op]
+		if appgrant.DocumentOpChangesContent(op) && !listed {
+			t.Errorf("Document %s can change content but has no appWriteCensus entry", op)
+		}
+		if listed && !appgrant.DocumentOpChangesContent(op) {
+			t.Errorf("appWriteCensus lists %s, which changes no content", op)
+		}
+	}
+	for op := range appWriteCensus {
+		if !slices.Contains(ops, op) {
+			t.Errorf("appWriteCensus lists %s, which no grant may name", op)
+		}
+	}
+}
+
+// A content-changing op with no census entry is refused to a program, in any
+// scope, and left alone for an ordinary run.
+func TestExecuteApp_AWriteOpWithNoCensusEntryIsRefused(t *testing.T) {
+	d, ctx, _ := documentFixture(t)
+	const in = `{"op":"judge_statements","scope":"user","judgements":[{"id":"s1","verdict":"accept"}]}`
+	grant := appgrant.Grant{Tools: map[string][]string{"Document": {"get_chunk"}}, Scopes: []string{"user"}}
+	if _, r := docExec(t, d, appCtx(ctx, grant, "Document", in), in); !r.IsError || appCode(t, r) != appgrant.RefuseOpForbidden {
+		t.Errorf("a program's judge_statements = %s, want refused", r.Text)
+	}
+	if _, r := docExec(t, d, ctx, in); appCode(t, r) == appgrant.RefuseOpForbidden {
+		t.Errorf("an ordinary run's judge_statements met the program's refusal: %s", r.Text)
 	}
 }

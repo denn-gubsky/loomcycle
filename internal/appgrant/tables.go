@@ -11,6 +11,11 @@ package appgrant
 // tool or op found in none of them, and on a table entry naming an op the
 // tool no longer has.
 
+import (
+	"sort"
+	"strings"
+)
+
 // kind is what a grant name does, beyond being allowed.
 type kind uint8
 
@@ -203,4 +208,25 @@ var documentProposals = set("propose_statement", "propose_entity", "propose_subj
 // An op this package does not know counts as one that changes content.
 func DocumentOpChangesContent(op string) bool {
 	return !documentReads[op] && !documentProposals[op]
+}
+
+// GrantableOps is every op of tool a grant may name, without the ":" variants
+// (a census walks it, so a new op cannot go unlisted); nil for a tool the
+// tables do not know.
+func GrantableOps(tool string) []string {
+	t, ok := opTables[tool]
+	if !ok {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	for name := range t.names {
+		op, _, _ := strings.Cut(name, ":")
+		if !seen[op] {
+			seen[op] = true
+			out = append(out, op)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
