@@ -360,3 +360,77 @@ func TestAppGrant_AcrossScopesIsRefused(t *testing.T) {
 	wantRefusal(t, Check(g, "Document", []byte(`{"op":"list_facts","about":"c","across_scopes":true}`)), RefuseScopeNotGranted)
 	wantAllowed(t, Check(g, "Document", []byte(`{"op":"get_document","id":"d","across_scopes":false}`)), "get_document")
 }
+
+// A plain extract of a recording would transcribe it: without File
+// transcribe and a model budget the caller must refuse a recording.
+func TestAppGrant_ExtractWithoutTranscribeMustNotTranscribe(t *testing.T) {
+	d := Check(Grant{Tools: map[string][]string{"File": {"extract"}}}, "File", []byte(`{"op":"extract","path":"a"}`))
+	wantAllowed(t, d, "extract")
+	if !d.ForceNoSTT {
+		t.Error("extract without transcribe in the grant: ForceNoSTT unset")
+	}
+	d = Check(Grant{Tools: map[string][]string{"File": {"extract", "transcribe"}}, ModelBudget: true}, "File", []byte(`{"op":"extract","path":"a"}`))
+	if d.Refusal != nil || d.ForceNoSTT {
+		t.Errorf("extract with transcribe and a budget: %+v", d)
+	}
+}
+
+// Recall reads the agent's, user's and tenant's memory together, so the
+// grant must name all three scopes.
+func TestAppGrant_RecallNeedsEveryScopeItReads(t *testing.T) {
+	g := Grant{Tools: map[string][]string{"Recall": {"call"}}, Scopes: []string{"user"}}
+	wantRefusal(t, Check(g, "Recall", []byte(`{"query":"x"}`)), RefuseScopeNotGranted)
+	g.Scopes = []string{"agent", "user", "tenant"}
+	wantAllowed(t, Check(g, "Recall", []byte(`{"query":"x"}`)), "call")
+}
+
+// A SQL transaction is keyed by run and scope, so a program's would be the
+// agent's, and a query inside one is not read-only: not offered in v1.
+func TestAppGrant_SQLTransactionsAreUnsupported(t *testing.T) {
+	for _, op := range []string{"sql_begin", "sql_commit", "sql_rollback"} {
+		wantRefusal(t, Check(grantAll("Memory"), "Memory", []byte(`{"op":"`+op+`","scope":"user"}`)), RefuseToolUnsupported)
+		if _, err := ValidateName("Memory", op); err == nil || err.Code != RefuseToolUnsupported {
+			t.Errorf("%s as a grant name: %v, want %s", op, err, RefuseToolUnsupported)
+		}
+	}
+}
+
+// commit writes back to the scope its checkout recorded, not one in its
+// input: no input scope is judged, and the caller must check the record.
+func TestAppGrant_CommitScopeIsTheCheckoutsRecord(t *testing.T) {
+	g := Grant{Tools: map[string][]string{"File": {"commit"}}, Scopes: []string{"user"}}
+	d := Check(g, "File", []byte(`{"op":"commit","path":"workspace:w:docs/","scope":"tenant"}`))
+	wantAllowed(t, d, "commit")
+	if !d.CheckRecordedScope {
+		t.Error("commit: CheckRecordedScope unset")
+	}
+}
+
+// extract with to and overwrite replaces what is there.
+func TestAppGrant_ExtractOverwriteNeedsItsName(t *testing.T) {
+	g := Grant{Tools: map[string][]string{"File": {"extract"}}}
+	d := Check(g, "File", []byte(`{"op":"extract","path":"a","to":"workspace:w:out/","overwrite":true}`))
+	wantRefusal(t, d, RefuseOpNotGranted)
+	if d.Name != "extract:overwrite" || !d.Removes {
+		t.Errorf("decision = %+v, want extract:overwrite, removes", d)
+	}
+	g.Tools["File"] = []string{"extract", "extract:overwrite"}
+	wantAllowed(t, Check(g, "File", []byte(`{"op":"extract","path":"a","to":"workspace:w:out/","overwrite":true}`)), "extract:overwrite")
+}
+
+// Ops that replace what a name or key holds are named like any removal.
+func TestAppGrant_UpsertingDocumentOpsRemove(t *testing.T) {
+	for _, op := range []string{"define_type", "upsert_chunk", "set_annotation"} {
+		n, err := ValidateName("Document", op)
+		if err != nil || !n.Removes {
+			t.Errorf("%s: %+v, %v; want removes", op, n, err)
+		}
+	}
+	g := Grant{Tools: map[string][]string{"Document": {"create_document"}}, Scopes: []string{"user"}}
+	wantAllowed(t, Check(g, "Document", []byte(`{"op":"create_document","title":"t","scope":"user"}`)), "create_document")
+	d := Check(g, "Document", []byte(`{"op":"create_document","title":"t","path":"/a/b","scope":"user"}`))
+	wantRefusal(t, d, RefuseOpNotGranted)
+	if d.Name != "create_document:path" || !d.Removes {
+		t.Errorf("create_document with a path: %+v", d)
+	}
+}

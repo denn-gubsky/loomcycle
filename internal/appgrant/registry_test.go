@@ -40,6 +40,10 @@ func builtinTools() []tools.Tool {
 // classifies it, rather than reaching them through a table that never heard
 // of it. And every op a table names is one the tool still has, so a renamed
 // op cannot leave a dead entry behind.
+//
+// What it does not catch: a new ARGUMENT that makes an op already offered
+// write, remove or call a model (as overwrite or ocr do). Such an argument
+// needs its own rule in Check, added by hand when the tool gains it.
 func TestAppGrant_EveryRegisteredToolAndOpIsClassified(t *testing.T) {
 	for _, tl := range builtinTools() {
 		name := tl.Name()
@@ -80,7 +84,8 @@ func TestAppGrant_BuiltinListMatchesTheSource(t *testing.T) {
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no builtin sources: %v", err)
 	}
-	re := regexp.MustCompile(`(?m)^func \(\w+ \*(\w+)\) Name\(\) string`)
+	// Any receiver form: named or not, pointer or value.
+	re := regexp.MustCompile(`(?m)^func \((?:\w+ )?\*?(\w+)\) Name\(\) string`)
 	var inSource []string
 	for _, f := range files {
 		if strings.HasSuffix(f, "_test.go") {

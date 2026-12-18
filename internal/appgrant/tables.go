@@ -102,7 +102,7 @@ var opTables = map[string]opTable{
 			"stat": kindRead, "ls": kindRead, "checkout": kindRead,
 			"copy": kindRead, "keep": kindRead, "render": kindRead, "unpack": kindRead, "import": kindRead,
 			// A plain extract runs with ocr never (A1 §2); extract:ocr may OCR.
-			"extract": kindRead, "extract:ocr": kindModel,
+			"extract": kindRead, "extract:ocr": kindModel, "extract:overwrite": kindRemoves,
 			"transcribe": kindModel, "transcribe:overwrite": kindModel | kindRemoves,
 			"copy:overwrite": kindRemoves, "keep:overwrite": kindRemoves, "render:overwrite": kindRemoves, "unpack:overwrite": kindRemoves,
 			"import:reimport": kindRemoves,
@@ -114,7 +114,7 @@ var opTables = map[string]opTable{
 	"Memory": {
 		names: map[string]kind{
 			"get": kindRead, "list": kindRead, "search": kindRead, "recall": kindRead, "placement": kindRead,
-			"sql_query": kindRead, "sql_begin": kindRead, "sql_commit": kindRead, "sql_rollback": kindRead,
+			"sql_query": kindRead,
 			// add with infer runs the memory layer's model (A1 Q-B); with
 			// infer false it stores the messages as one row.
 			"add": kindRead, "add:infer": kindModel,
@@ -125,6 +125,10 @@ var opTables = map[string]opTable{
 		},
 		// The consolidator's own grant (A1 §5).
 		forbidden: set("cursor_get", "cursor_scan", "cursor_lease", "cursor_advance", "cursor_release", "pending_drain", "pending_ack"),
+		// A transaction is keyed by run and scope (BuildTxnID), so a
+		// program's would be its agent's own, and a sql_query inside an open
+		// one is not read-only. Not offered in v1.
+		unsupported: set("sql_begin", "sql_commit", "sql_rollback"),
 	},
 	"Document": {
 		names: map[string]kind{
@@ -141,13 +145,18 @@ var opTables = map[string]opTable{
 			"backlinks": kindRead, "search": kindRead, "related": kindRead, "unlinked_mentions": kindRead,
 			"find_duplicates": kindRead, "resolve_anchor": kindRead,
 			// Writes that only add.
-			"create_document": kindRead, "create_chunk": kindRead, "upsert_chunk": kindRead, "remember": kindRead,
+			"create_document": kindRead, "create_chunk": kindRead, "remember": kindRead,
 			"propose_statement": kindRead, "propose_entity": kindRead, "propose_subject": kindRead,
-			"link_chunks": kindRead, "add_tags": kindRead, "set_annotation": kindRead, "define_type": kindRead,
+			"link_chunks": kindRead, "add_tags": kindRead,
 			"import_canvas": kindRead, "import_md": kindRead, "lease": kindRead, "release": kindRead,
 			"find_duplicates:propose": kindRead, "resolve_anchor:create_placeholder": kindRead,
-			// Writes that remove or overwrite (A1 §3).
-			"update_chunk": kindRemoves, "supersede_chunk": kindRemoves, "move_chunk": kindRemoves,
+			// Writes that remove or overwrite (A1 §3). upsert_chunk replaces
+			// the chunk its natural_key names, set_annotation replaces the
+			// annotation, define_type deletes and reinserts the type, and
+			// create_document with a path re-points a name that may be held.
+			"upsert_chunk": kindRemoves, "set_annotation": kindRemoves, "define_type": kindRemoves,
+			"create_document:path": kindRemoves,
+			"update_chunk":         kindRemoves, "supersede_chunk": kindRemoves, "move_chunk": kindRemoves,
 			"reorder_chunk": kindRemoves, "set_path": kindRemoves, "set_asset": kindRemoves,
 			"import_md:reimport": kindRemoves, "unlink_chunks": kindRemoves, "remove_tags": kindRemoves,
 			"delete_annotation": kindRemoves, "copy_documents": kindRemoves, "move_documents": kindRemoves,

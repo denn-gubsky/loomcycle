@@ -99,3 +99,19 @@ func TestDDL_WithLeadingStatementIsRefused(t *testing.T) {
 		}
 	}
 }
+
+// Postgres ends a -- comment at \r as well as \n; SQLite only at \n. A
+// statement behind a bare \r is a different statement to each: refused.
+func TestDDL_CarriageReturnInLineCommentIsRefused(t *testing.T) {
+	for _, stmt := range []string{
+		"--\rCREATE RULE r AS ON INSERT TO t DO INSTEAD\nDELETE FROM u",
+		"-- note\rDROP TABLE x\nINSERT INTO t VALUES (1)",
+	} {
+		if k, err := ClassifySQL(stmt); err == nil || err.Code != RefuseSQLUnclassifiable {
+			t.Errorf("%q: %v, %v; want %s", stmt, k, err, RefuseSQLUnclassifiable)
+		}
+	}
+	if k, err := ClassifySQL("-- note\r\nINSERT INTO t VALUES (1)"); err != nil || k != SQLWrite {
+		t.Errorf("a CRLF line ending: %v, %v; want a write", k, err)
+	}
+}

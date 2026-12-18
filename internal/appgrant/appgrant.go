@@ -132,6 +132,16 @@ type Decision struct {
 	// its chunk is an entry of the tenant ontology (A1 §5). That needs the
 	// store, so the caller checks it.
 	CheckOntologyEntry bool
+	// ForceNoSTT: a File extract by a grant without File transcribe and a
+	// model budget. Extract transcribes a recording whatever ocr says, and
+	// Check cannot see the file's type, so the caller must refuse the
+	// extract when the file is audio or video (A1 §2).
+	ForceNoSTT bool
+	// CheckRecordedScope: a File commit, which writes to the scope its
+	// checkout recorded, not to any scope in its input. The caller must
+	// check that recorded scope against the grant, and run the nested
+	// Document checks, before it lets the commit through.
+	CheckRecordedScope bool
 	// Refusal is nil when the call may go on.
 	Refusal *Error
 }
@@ -231,7 +241,11 @@ func argumentRules(g Grant, tool, op string, input []byte, d *Decision) ([]strin
 		}
 		return []string{orDefault(in.Scope, pathDefaultScope)}, nil
 	case "File":
-		return fileRules(op, input, d)
+		return fileRules(g, op, input, d)
+	case "Recall":
+		// Recall reads the agent's, the user's and the tenant's memory
+		// together (Memory.RecallFallback), so the grant names all three.
+		return []string{"agent", "user", "tenant"}, nil
 	case "Memory":
 		return memoryRules(op, input, d)
 	case "Document":
@@ -304,9 +318,10 @@ func calcRules(g Grant, input []byte, d *Decision) ([]string, *Error) {
 	return nil, nil
 }
 
-func fileRules(op string, input []byte, d *Decision) ([]string, *Error) {
+func fileRules(g Grant, op string, input []byte, d *Decision) ([]string, *Error) {
 	var in struct {
 		Overwrite bool   `json:"overwrite"`
+		To        string `json:"to"`
 		OCR       string `json:"ocr"`
 		Reimport  bool   `json:"reimport"`
 		Scope     string `json:"scope"`
@@ -318,11 +333,18 @@ func fileRules(op string, input []byte, d *Decision) ([]string, *Error) {
 	case "extract":
 		// Unset ocr means the agent's own setting, which may be auto: a
 		// plain extract would OCR on the agent's word, not the grant's.
-		if in.OCR == "" || in.OCR == "never" {
-			d.ForceOCRNever = true
-		} else {
+		switch {
+		case in.OCR != "" && in.OCR != "never":
 			d.Name = "extract:ocr"
+		case in.To != "" && in.Overwrite:
+			// Writing <name>.md and images/ over what is at to.
+			d.Name = "extract:overwrite"
+			d.ForceOCRNever = true
+		default:
+			d.ForceOCRNever = true
 		}
+		// Extract transcribes a recording whatever ocr says.
+		d.ForceNoSTT = !g.ModelBudget || !slices.Contains(g.Tools["File"], "transcribe")
 	case "import":
 		if in.Reimport {
 			d.Name = "import:reimport"
@@ -333,9 +355,15 @@ func fileRules(op string, input []byte, d *Decision) ([]string, *Error) {
 		}
 	}
 	switch op {
-	case "import", "render", "checkout", "commit":
-		// The ops that reach the document store name its scope.
+	case "import", "render", "checkout":
+		// These ops reach the document store in the scope their input
+		// names. (checkout refuses an existing folder, so it overwrites
+		// nothing.)
 		return []string{orDefault(in.Scope, documentDefaultScope)}, nil
+	case "commit":
+		// commit writes to the scope its checkout recorded, whatever its
+		// input says: the caller checks that one.
+		d.CheckRecordedScope = true
 	}
 	return nil, nil
 }
@@ -379,6 +407,7 @@ func documentRules(op string, input []byte, d *Decision) ([]string, *Error) {
 	var in struct {
 		Scope             string `json:"scope"`
 		ToScope           string `json:"to_scope"`
+		Path              string `json:"path"`
 		Purge             bool   `json:"purge"`
 		Reimport          bool   `json:"reimport"`
 		Propose           bool   `json:"propose"`
@@ -401,6 +430,10 @@ func documentRules(op string, input []byte, d *Decision) ([]string, *Error) {
 		return nil, refuse(RefuseScopeNotGranted, "Document across_scopes reaches scopes the program's grant does not name; ask each scope with its own call")
 	}
 	switch op {
+	case "create_document":
+		if in.Path != "" {
+			d.Name = "create_document:path"
+		}
 	case "delete_document":
 		if in.Purge {
 			return nil, refuse(RefuseOpForbidden, "Document delete_document with purge is refused to a program whatever the grant says")

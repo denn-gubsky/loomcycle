@@ -72,10 +72,14 @@ type dialect struct {
 	dollar bool
 	// brackets: `...` and [...] identifiers (SQLite).
 	brackets bool
+	// crEndsComment: a -- comment ends at \r as well as \n (Postgres's
+	// lexer; SQLite's ends at \n only), so a bare \r can hide a statement
+	// from one reading.
+	crEndsComment bool
 }
 
 var (
-	postgres = dialect{escapes: true, dollar: true}
+	postgres = dialect{escapes: true, dollar: true, crEndsComment: true}
 	sqlite   = dialect{brackets: true}
 )
 
@@ -92,7 +96,11 @@ func singleStatement(s string, d dialect) (string, *Error) {
 		c := s[i]
 		switch {
 		case c == '-' && i+1 < n && s[i+1] == '-':
-			j := strings.IndexByte(s[i:], '\n')
+			end := "\n"
+			if d.crEndsComment {
+				end = "\r\n"
+			}
+			j := strings.IndexAny(s[i:], end)
 			if j < 0 {
 				i = n
 			} else {
