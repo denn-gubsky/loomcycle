@@ -167,6 +167,40 @@ func TestConfiguredRun_PatchEditsTheDraftAndGuardsIdentity(t *testing.T) {
 	}
 }
 
+// A PATCH key is read the way the draft's decoder reads it: case-insensitively.
+// A case-variant secret or identity key is refused like its lowercase form,
+// and the stored draft never holds it; "Prompt" is the prompt sugar.
+func TestConfiguredRun_PatchCaseVariantKeysAreGuardedLikeTheirLowercaseForm(t *testing.T) {
+	_, ts, _, st := configuredServer(t, 4)
+	c := createDraft(t, ts, "")
+	u := ts.URL + "/v1/runs/" + c.RunID
+	for name, patch := range map[string]string{
+		"bearer":        `{"USER_BEARER":"abcdefghijklmnopqrstuvwxyz"}`,
+		"credentials":   `{"User_Credentials":{"github":"ghp_abcdefghijklmnop"}}`,
+		"agent":         `{"AGENT":"other"}`,
+		"agent_id":      `{"Agent_Id":"a_other"}`,
+		"user":          `{"User_Id":"u2"}`,
+		"start":         `{"Start":true}`,
+		"two spellings": `{"Sampling":{"temperature":0.1},"sampling":{"temperature":0.2}}`,
+	} {
+		if code, b := do(t, "PATCH", u, patch); code != http.StatusBadRequest {
+			t.Errorf("%s: PATCH = %d %s, want 400", name, code, b)
+		}
+	}
+	draft, err := st.GetRunDraft(context.Background(), c.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{"abcdefghijklmnopqrstuvwxyz", "ghp_abcdefghijklmnop", "a_other", "u2"} {
+		if strings.Contains(string(draft), secret) {
+			t.Errorf("stored draft holds %q: %s", secret, draft)
+		}
+	}
+	if code, b := do(t, "PATCH", u, `{"Prompt":"edited by a cased key"}`); code != 200 || !strings.Contains(b, "edited by a cased key") {
+		t.Errorf("PATCH Prompt = %d %s, want the prompt edited", code, b)
+	}
+}
+
 // Start runs the draft as edited, in its OWN session and under its OWN run
 // id, then the run is an ordinary finished run: its spec is the merged
 // configuration, and it can be neither started again nor edited.
