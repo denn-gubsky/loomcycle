@@ -7,12 +7,15 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/appgrant"
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -347,44 +350,134 @@ func TestAppCall_ARunEndingAsTheCallReturnsStillRecordsIt(t *testing.T) {
 	}
 }
 
-// A binding's app_call records are capped per minute: past the cap its calls
-// are counted, still run and still audited, and the next record once the
-// minute has passed carries how many went unrecorded.
-func TestAppCall_RecordsPastTheCapAreCountedOnTheNextRecord(t *testing.T) {
-	h := newAppHarness(t)
-	h.done()
-	sink := &recordingAudit{}
-	h.r.audit = sink
-	app := &config.AgentWorkspaceApp{Tools: map[string][]string{"Path": {"mkdir"}}, Scopes: []string{"tenant"}, RatePerS: config.MaxAppRatePerS}
-	h.defApp = app
-	ctx := tools.UpdateRunPolicy(h.runCtx, func(p *tools.RunPolicy) { p.Workspace.App = app.Clone() })
-	var got []providers.AppCallInfo
-	h.r.register(loop.LiveRun{Ctx: ctx, AgentName: "prog", Dispatcher: tools.NewDispatcher([]tools.Tool{h.path}), Emit: func(ev providers.Event) {
+// capHarness is a run whose program holds Path ls and mkdir at the highest
+// rate, its app_call events and audit records kept.
+type capHarness struct {
+	*appHarness
+	sink *recordingAudit
+	mu   sync.Mutex
+	got  []providers.AppCallInfo
+	done func()
+	key  AppBindingKey
+}
+
+func newCapHarness(t *testing.T) *capHarness {
+	t.Helper()
+	c := &capHarness{appHarness: newAppHarness(t), sink: &recordingAudit{}}
+	c.appHarness.done()
+	c.r.audit = c.sink
+	app := &config.AgentWorkspaceApp{Tools: map[string][]string{"Path": {"ls", "mkdir"}}, Scopes: []string{"tenant"}, RatePerS: config.MaxAppRatePerS}
+	c.defApp = app
+	ctx := tools.UpdateRunPolicy(c.runCtx, func(p *tools.RunPolicy) { p.Workspace.App = app.Clone() })
+	c.done = c.r.register(loop.LiveRun{Ctx: ctx, AgentName: "prog", Dispatcher: tools.NewDispatcher([]tools.Tool{c.path}), Emit: func(ev providers.Event) {
 		if ev.Type == providers.EventAppCall {
-			got = append(got, *ev.AppCall)
+			c.mu.Lock()
+			c.got = append(c.got, *ev.AppCall)
+			c.mu.Unlock()
 		}
 	}})
-	k := h.bind(t)
-	const over = 10
-	mkdir := `{"op":"mkdir","path":"/d","scope":"tenant"}`
-	for i := range appRecordsPerMinute + over {
-		h.clock = h.clock.Add(20 * time.Millisecond) // under the grant's rate
-		if r := h.call(k, mkdir); r.IsError {
-			t.Fatalf("call %d: %+v", i, r)
-		}
+	c.key = c.bind(t)
+	return c
+}
+
+// burst makes n calls of input, each under the grant's rate.
+func (c *capHarness) burst(n int, input string) {
+	for range n {
+		c.clock = c.clock.Add(20 * time.Millisecond)
+		c.call(c.key, input)
 	}
-	if len(got) != appRecordsPerMinute {
+}
+
+func (c *capHarness) records() []providers.AppCallInfo {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.got)
+}
+
+const (
+	capMkdir = `{"op":"mkdir","path":"/d","scope":"tenant"}`
+	capRm    = `{"op":"rm","path":"/d","scope":"tenant"}`
+)
+
+// A binding's app_call records are capped per minute. Past the cap, writes,
+// reads and refusals are counted by tool, op, outcome and code, and the
+// counts go into one summary record when the window closes; every write is
+// still audited.
+func TestAppCall_CallsPastTheCapAreSummarisedByToolOpAndOutcome(t *testing.T) {
+	c := newCapHarness(t)
+	c.burst(appRecordsPerMinute, capMkdir)
+	c.burst(3, capMkdir)
+	c.burst(10, appLs)
+	c.burst(5, capRm)
+	if got := c.records(); len(got) != appRecordsPerMinute {
 		t.Fatalf("records in the first minute = %d, want the cap %d", len(got), appRecordsPerMinute)
 	}
-	h.clock = h.clock.Add(time.Minute)
-	if r := h.call(k, mkdir); r.IsError {
-		t.Fatalf("call after the minute: %+v", r)
+	c.clock = c.clock.Add(time.Minute)
+	c.call(c.key, appLs)
+	got := c.records()
+	if len(got) != appRecordsPerMinute+2 {
+		t.Fatalf("records = %d, want the cap, a summary and the new call", len(got))
 	}
-	if len(got) != appRecordsPerMinute+1 || got[len(got)-1].Skipped != over || got[0].Skipped != 0 {
-		t.Errorf("records = %d, the last skipped %d: want %d, skipped %d", len(got), got[len(got)-1].Skipped, appRecordsPerMinute+1, over)
+	want := []providers.AppCallCount{
+		{Tool: "Path", Op: "ls", Outcome: "ok", Count: 10},
+		{Tool: "Path", Op: "mkdir", Outcome: "ok", Count: 3},
+		{Tool: "Path", Op: "rm", Outcome: "refused", Code: appgrant.RefuseOpNotGranted, Count: 5},
 	}
-	if n := len(sink.events()); n != appRecordsPerMinute+over+1 {
-		t.Errorf("audit records = %d, want every write (%d)", n, appRecordsPerMinute+over+1)
+	if s := got[appRecordsPerMinute]; s.Outcome != providers.AppCallUnrecorded || s.Tool != "" || !slices.Equal(s.Unrecorded, want) {
+		t.Errorf("summary = %+v, want %+v", s, want)
+	}
+	if n := len(c.sink.events()); n != appRecordsPerMinute+3 {
+		t.Errorf("audit records = %d, want every write (%d)", n, appRecordsPerMinute+3)
+	}
+}
+
+// What a binding counted is summarised when its run ends, so nothing
+// counted is lost to a window that never closes.
+func TestAppCall_ARunsEndSummarisesWhatItsBindingsCounted(t *testing.T) {
+	c := newCapHarness(t)
+	c.burst(appRecordsPerMinute+4, appLs)
+	c.done()
+	got := c.records()
+	last := got[len(got)-1]
+	if len(got) != appRecordsPerMinute+1 || last.Outcome != providers.AppCallUnrecorded ||
+		!slices.Equal(last.Unrecorded, []providers.AppCallCount{{Tool: "Path", Op: "ls", Outcome: "ok", Count: 4}}) {
+		t.Errorf("records = %d, last %+v: want the cap and a final summary of 4 ls", len(got), last)
+	}
+}
+
+// The refusal that ends a binding is recorded whatever the cap, and the
+// binding's counts are summarised with it.
+func TestAppCall_ABindingEndingRefusalIsRecordedPastTheCap(t *testing.T) {
+	c := newCapHarness(t)
+	c.burst(appRecordsPerMinute+2, appLs)
+	c.defMu.Lock()
+	c.defApp = &config.AgentWorkspaceApp{Tools: map[string][]string{"Path": {"ls"}}, Scopes: []string{"tenant"}, RatePerS: 3}
+	c.defMu.Unlock()
+	wantAppCode(t, "a call after the definition changed", c.call(c.key, appLs), AppBindingEnded)
+	got := c.records()
+	if len(got) != appRecordsPerMinute+2 {
+		t.Fatalf("records = %d, want the cap, the ending refusal and a summary", len(got))
+	}
+	if end := got[appRecordsPerMinute]; end.Outcome != "refused" || end.Code != AppBindingEnded {
+		t.Errorf("record past the cap = %+v, want the binding-ending refusal", end)
+	}
+	if s := got[appRecordsPerMinute+1]; s.Outcome != providers.AppCallUnrecorded ||
+		!slices.Equal(s.Unrecorded, []providers.AppCallCount{{Tool: "Path", Op: "ls", Outcome: "ok", Count: 2}}) {
+		t.Errorf("summary = %+v", s)
+	}
+}
+
+// The counts kept per window are bounded: past appUnrecordedKeys distinct
+// keys, the rest are counted under tool "other".
+func TestAppRecordCap_FoldsKeysPastTheBoundIntoOther(t *testing.T) {
+	var c appRecordCap
+	now := time.Unix(1000, 0)
+	for i := range appRecordsPerMinute + appUnrecordedKeys + 5 {
+		c.admit(now, true, providers.AppCallCount{Tool: "T", Op: strconv.Itoa(i), Outcome: "refused"})
+	}
+	got := c.close()
+	if len(got) != appUnrecordedKeys+1 || got[len(got)-1] != (providers.AppCallCount{Tool: "other", Count: 5}) {
+		t.Errorf("summary keys = %d, last %+v: want %d and other=5", len(got), got[len(got)-1], appUnrecordedKeys+1)
 	}
 }
 

@@ -892,7 +892,7 @@ export interface AppCallInfo {
   /** The grant name(s) the call needed: the op, or a qualified name such as
    *  `extract:ocr`. */
   op?: string;
-  outcome: "ok" | "error" | "refused";
+  outcome: "ok" | "error" | "refused" | "unrecorded";
   /** The named refusal (or `app_call_failed`) when the call did not succeed
    *  as asked. */
   code?: string;
@@ -904,10 +904,22 @@ export interface AppCallInfo {
    *  call's are. Absent in a run that stores no content. */
   input?: string;
   result?: string;
-  /** How many of the binding's calls went unrecorded since its last
-   *  `app_call`, over the per-binding record cap (120 a minute). Absent when
-   *  none. */
-  skipped?: number;
+  /** Set only on a summary record (`outcome: "unrecorded"`, `tool` empty):
+   *  the binding's calls over its record cap (120 a minute), counted by
+   *  tool, op, outcome and code. Sent when the cap's window closes and when
+   *  the binding or its run ends. */
+  unrecorded?: AppCallCount[];
+}
+
+/** How many of a binding's calls with one tool, op, outcome and code went
+ *  unrecorded. Tool `"other"` counts those past the summary's bound on
+ *  distinct keys. */
+export interface AppCallCount {
+  tool: string;
+  op?: string;
+  outcome: string;
+  code?: string;
+  count: number;
 }
 
 /** A workspace page's state, as `GET /v1/workspaces/exposures/{id}` answers

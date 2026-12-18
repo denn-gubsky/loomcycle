@@ -2304,7 +2304,11 @@ func eventToProto(ev providers.Event) *loomcyclepb.Event {
 			WorkspaceId: ac.WorkspaceID, Workspace: ac.Workspace, Binding: ac.Binding, Seq: ac.Seq,
 			Tool: ac.Tool, Op: ac.Op, Outcome: ac.Outcome, Code: ac.Code, DurationMs: ac.DurationMs,
 			RequestBytes: int64(ac.RequestBytes), ResultBytes: int64(ac.ResultBytes),
-			Input: ac.Input, Result: ac.Result, Skipped: ac.Skipped,
+			Input: ac.Input, Result: ac.Result,
+		}
+		for _, c := range ac.Unrecorded {
+			out.AppCall.Unrecorded = append(out.AppCall.Unrecorded, &loomcyclepb.AppCallCount{
+				Tool: c.Tool, Op: c.Op, Outcome: c.Outcome, Code: c.Code, Count: c.Count})
 		}
 	}
 	if tr := ev.Transcription; tr != nil {

@@ -2186,7 +2186,8 @@ type AppCallInfo struct {
 	Op   string `json:"op,omitempty"`
 	// Outcome is ok, error (the tool ran and failed, or broke) or refused
 	// (the grant, the binding or a bound turned it away); Code is the named
-	// refusal (or app_call_failed) for the last two.
+	// refusal (or app_call_failed) for the last two. A summary record's is
+	// "unrecorded" (AppCallUnrecorded), with Tool empty.
 	Outcome string `json:"outcome"`
 	Code    string `json:"code,omitempty"`
 	// DurationMs is how long the call took, from arrival to answer.
@@ -2195,15 +2196,32 @@ type AppCallInfo struct {
 	// result text, whole, before any cut.
 	RequestBytes int `json:"request_bytes"`
 	ResultBytes  int `json:"result_bytes"`
-	// Skipped is how many of the binding's calls went unrecorded since its
-	// last app_call record, over the per-binding record cap; each is still
-	// in the audit stream when it may have written.
-	Skipped uint64 `json:"skipped,omitempty"`
+	// Unrecorded is set only on a summary record (Outcome "unrecorded"):
+	// the binding's calls over its record cap since the last summary, not
+	// recorded one by one but counted by tool, op, outcome and code. A
+	// summary is sent when the cap's window closes and when the binding or
+	// its run ends. A write among them is still in the audit stream.
+	Unrecorded []AppCallCount `json:"unrecorded,omitempty"`
 	// Input and Result are the input and the result text, each cut to a few
 	// KiB and masked as a tool call's persisted copy is (F32). Both are
 	// absent in a run that stores no content.
 	Input  string `json:"input,omitempty"`
 	Result string `json:"result,omitempty"`
+}
+
+// AppCallUnrecorded is the Outcome of a summary app_call record, whose
+// Unrecorded holds the calls counted over the binding's record cap.
+const AppCallUnrecorded = "unrecorded"
+
+// AppCallCount is how many of a binding's calls with one tool, op, outcome
+// and code went unrecorded. Tool "other" counts those past the summary's
+// bound on distinct keys.
+type AppCallCount struct {
+	Tool    string `json:"tool"`
+	Op      string `json:"op,omitempty"`
+	Outcome string `json:"outcome"`
+	Code    string `json:"code,omitempty"`
+	Count   uint64 `json:"count"`
 }
 
 // HostWideningEventInfo is the structured payload on EventHostWidened

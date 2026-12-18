@@ -281,7 +281,23 @@ class AppCallInfo:
     result_bytes: int = 0
     input: str = ""
     result: str = ""
-    skipped: int = 0  # calls unrecorded since the binding's last record (cap)
+    # Set only on a summary record (outcome "unrecorded", tool ""): the
+    # binding's calls over its record cap, counted, as AppCallCount.
+    unrecorded: tuple = ()
+
+
+@dataclass(frozen=True)
+class AppCallCount:
+    """How many of a binding's calls with one tool, op, outcome and code went
+    unrecorded (an ``app_call`` summary record). Tool ``other`` counts those
+    past the summary's bound on distinct keys. Mirrors
+    ``providers.AppCallCount``."""
+
+    tool: str
+    outcome: str
+    count: int
+    op: str = ""
+    code: str = ""
 
 
 @dataclass(frozen=True)
@@ -748,7 +764,10 @@ class AgentEvent:
                 result_bytes=a.result_bytes,
                 input=a.input,
                 result=a.result,
-                skipped=a.skipped,
+                unrecorded=tuple(
+                    AppCallCount(tool=c.tool, outcome=c.outcome, count=c.count, op=c.op, code=c.code)
+                    for c in a.unrecorded
+                ),
             )
         intr: Optional[InterruptionInfo] = None
         if ev.HasField("interruption"):

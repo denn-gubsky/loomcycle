@@ -8,9 +8,9 @@ import (
 	"log/slog"
 	"math"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
-	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -61,14 +61,6 @@ const (
 	// appMaxBindings bounds a run's bindings: one per workspace is the use,
 	// and a reopened durable workspace ends its old binding.
 	appMaxBindings = 16
-	// appRecordsPerMinute caps a binding's app_call records in its run's
-	// transcript. The grant's rate already bounds calls, but at up to
-	// MaxAppRatePerS (100/s) a busy program would add 6000 rows a minute to
-	// a transcript a person reads. 120 keeps every call of a program that
-	// averages 2 calls a second, and a burst of 120 whole; past it, calls
-	// are counted and the next record carries the count (skipped). The
-	// audit stream still gets every write.
-	appRecordsPerMinute = 120
 	// appDrainTimeout bounds how long a run's end waits for its programs'
 	// calls, which it has cancelled, to return.
 	appDrainTimeout = 5 * time.Second
@@ -166,6 +158,7 @@ func (e *appLiveRun) gated(fn func(providers.Event)) func(providers.Event) {
 func (e *appLiveRun) finish(drain time.Duration) {
 	e.mu.Lock()
 	e.ended = true
+	ending := e.bindings
 	e.bindings = map[uint64]*appBinding{}
 	e.mu.Unlock()
 	e.cancelCalls()
@@ -179,6 +172,11 @@ func (e *appLiveRun) finish(drain time.Duration) {
 	case <-time.After(drain):
 		slog.Warn("workspace app calls still running past the run's end drain; they keep running, cancelled, and what they emit is dropped",
 			"run_id", tools.RunID(e.live.Ctx), "drain", drain)
+	}
+	// What each binding counted and has not summarised goes into the
+	// transcript before the emit closes, so no count is lost at the end.
+	for _, b := range ending {
+		e.emitUnrecorded(b, b.records.close())
 	}
 	e.emitMu.Lock()
 	e.closed = true
@@ -200,31 +198,8 @@ type appBinding struct {
 	tokens float64
 	last   time.Time
 
-	// The record cap (appRecordsPerMinute): the current window's start, the
-	// records made in it, and the calls not recorded since the last record.
-	recMu      sync.Mutex
-	recStart   time.Time
-	recN       int
-	recSkipped uint64
-}
-
-// admitRecord reports whether a call of the binding may go in the run's
-// transcript now, and if so how many calls went unrecorded since its last
-// record, which that record carries.
-func (b *appBinding) admitRecord(now time.Time) (bool, uint64) {
-	b.recMu.Lock()
-	defer b.recMu.Unlock()
-	if now.Sub(b.recStart) >= time.Minute {
-		b.recStart, b.recN = now, 0
-	}
-	if b.recN >= appRecordsPerMinute {
-		b.recSkipped++
-		return false, 0
-	}
-	b.recN++
-	skipped := b.recSkipped
-	b.recSkipped = 0
-	return true, skipped
+	// records caps the binding's app_call records (apprun_reccap.go).
+	records appRecordCap
 }
 
 func newAppRuns(enabled func() bool, maxRequest func() int,
@@ -391,6 +366,8 @@ type appCallRecord struct {
 	e *appLiveRun
 	// b is the call's binding, set whenever record is.
 	b *appBinding
+	// endedBinding: the call's refusal ended its binding.
+	endedBinding bool
 	// record: the call goes in the run's transcript. Only a call that spent
 	// a rate token, or whose refusal ended its binding, is recorded, so a
 	// program cannot write rows faster than its grant's rate; the other
@@ -457,6 +434,7 @@ func (r *appRuns) callChecked(ctx context.Context, key AppBindingKey, tool strin
 	}
 	if refusal != nil {
 		rec.record = e.end(key.Gen)
+		rec.endedBinding = rec.record
 		return refuse(refusal)
 	}
 	// The concurrency cap first: a call it refuses spends no rate token.
@@ -542,17 +520,24 @@ func (r *appRuns) noteCall(key AppBindingKey, tool string, input json.RawMessage
 	if rec.e == nil || !rec.record {
 		return
 	}
-	if ok, skipped := rec.b.admitRecord(r.now()); ok {
+	op := appToolShown(rec.op)
+	ok, flush := rec.b.records.admit(r.now(), !rec.endedBinding,
+		providers.AppCallCount{Tool: tool, Op: op, Outcome: rec.outcome, Code: rec.code})
+	rec.e.emitUnrecorded(rec.b, flush)
+	if ok {
 		info := providers.AppCallInfo{
 			WorkspaceID: key.WorkspaceID, Workspace: rec.workspace, Binding: key.Gen, Seq: rec.seq,
-			Tool: tool, Op: rec.op, Outcome: rec.outcome, Code: rec.code, DurationMs: took.Milliseconds(),
-			RequestBytes: len(input), ResultBytes: len(res.Text), Skipped: skipped,
+			Tool: tool, Op: op, Outcome: rec.outcome, Code: rec.code, DurationMs: took.Milliseconds(),
+			RequestBytes: len(input), ResultBytes: len(res.Text),
 		}
 		// A no-trace run stores no content: the record keeps only its shape.
 		if !tools.RunIsNoTrace(rec.e.live.Ctx) {
 			info.Input, info.Result = r.summary(input), r.summary([]byte(res.Text))
 		}
 		rec.e.emit(providers.Event{Type: providers.EventAppCall, AppCall: &info})
+	}
+	if rec.endedBinding {
+		rec.e.emitUnrecorded(rec.b, rec.b.records.close())
 	}
 	if r.audit == nil || !rec.ran || appgrant.WritesNothing(tool, rec.names) {
 		return
@@ -562,7 +547,7 @@ func (r *appRuns) noteCall(key AppBindingKey, tool string, input json.RawMessage
 	// does not fail the call, which has already run.
 	if err := r.audit.Record(audit.Event{
 		Action: "app_call", ActorTenant: rid.TenantID, ActorSubject: rid.UserID, TargetTenant: rid.TenantID,
-		AppRunID: key.RunID, AppWorkspaceID: key.WorkspaceID, AppTool: tool, AppOp: rec.op,
+		AppRunID: key.RunID, AppWorkspaceID: key.WorkspaceID, AppTool: tool, AppOp: op,
 		AppOutcome: rec.outcome, Transport: "app",
 	}); err != nil {
 		slog.Warn("workspace app call: audit record failed", "run_id", key.RunID, "tool", tool, "err", err)

@@ -20,6 +20,7 @@ from loomcycle.events import (
     WorkspaceStateInfo,
     WorkspaceSurfaceState,
     AppCallInfo,
+    AppCallCount,
 )
 from loomcycle._generated import loomcycle_pb2 as pb
 
@@ -215,7 +216,6 @@ def test_app_call_event_unwraps_the_call_record():
                 request_bytes=40,
                 result_bytes=90,
                 input='{"op":"sql_exec"}',
-                skipped=4,
             ),
         )
     )
@@ -233,8 +233,19 @@ def test_app_call_event_unwraps_the_call_record():
         request_bytes=40,
         result_bytes=90,
         input='{"op":"sql_exec"}',
-        skipped=4,
     )
+    summary = AgentEvent._from_proto(
+        pb.Event(
+            type="app_call",
+            app_call=pb.AppCallInfo(
+                workspace_id="ws_1",
+                binding=7,
+                outcome="unrecorded",
+                unrecorded=[pb.AppCallCount(tool="Path", op="ls", outcome="ok", count=40)],
+            ),
+        )
+    )
+    assert summary.app_call.unrecorded == (AppCallCount(tool="Path", outcome="ok", count=40, op="ls"),)
     assert AgentEvent._from_proto(pb.Event(type="text", text="hi")).app_call is None
 
 
