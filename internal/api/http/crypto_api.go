@@ -9,6 +9,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
+	"github.com/denn-gubsky/loomcycle/internal/jsonkey"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -87,15 +88,28 @@ func splitCryptoTenant(input json.RawMessage) (string, json.RawMessage, error) {
 	if err := json.Unmarshal(input, &fields); err != nil {
 		return "", input, nil // not an object: the tool reports it in its own words
 	}
-	raw, ok := fields[cryptoTenantField]
-	if !ok {
+	// The field is found under any spelling that folds to it: the tool decodes
+	// its input case-insensitively and has no tenant field, so a "Tenant" left
+	// in the body was dropped there and the call ran in the caller's own
+	// tenant. Two spellings are refused, not picked between by map order.
+	key, n := "", 0
+	for k := range fields {
+		if jsonkey.Fold(k) == cryptoTenantField {
+			key, n = k, n+1
+		}
+	}
+	if n == 0 {
 		return "", input, nil
 	}
+	if n > 1 {
+		return "", nil, fmt.Errorf("tenant is sent twice, in two spellings")
+	}
+	raw := fields[key]
 	var tenant string
 	if err := json.Unmarshal(raw, &tenant); err != nil {
 		return "", nil, fmt.Errorf("tenant must be a string")
 	}
-	delete(fields, cryptoTenantField)
+	delete(fields, key)
 	body, err := json.Marshal(fields)
 	if err != nil {
 		return "", nil, err

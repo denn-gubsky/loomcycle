@@ -253,8 +253,7 @@ func (d *Document) effectiveClassInputs(ctx context.Context, key sqlmem.ScopeKey
 		if err != nil || !found {
 			return "", nil, "", "", false, false // the op reports it
 		}
-		var present map[string]json.RawMessage
-		_ = json.Unmarshal(raw, &present)
+		present := inputKeys(raw)
 		typ, title = row.Type, row.Title
 		if _, has := present["type"]; has {
 			typ = in.Type
