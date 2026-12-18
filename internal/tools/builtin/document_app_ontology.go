@@ -27,6 +27,15 @@ package builtin
 // (document_ontology_docset.go). So a program's move into the tenant scope is
 // also refused for a member whose id the ontology references.
 //
+// A copy (copy_documents) from another scope into the tenant scope is not
+// judged by that rule: a copy mints new ids for its documents and chunks, so it cannot fill an id a
+// scheme entry references, and a target name it cannot take (the ontology's,
+// a reserved one, one taken) refuses the document (planTargetNames).
+// path_map is not judged either: its prefixes only rename the documents the
+// call names, which are judged by their ids and paths; a mapped target name
+// makes a new name, and a taken one is refused, so no prefix in it reaches a
+// document the call does not otherwise name.
+//
 // FAILS CLOSED: a lookup that fails refuses the call.
 
 import (
@@ -38,6 +47,7 @@ import (
 	"strings"
 
 	"github.com/denn-gubsky/loomcycle/internal/appgrant"
+	memrank "github.com/denn-gubsky/loomcycle/internal/memory"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -102,7 +112,7 @@ func (d *Document) appOntologyWriteRefusal(ctx context.Context, key sqlmem.Scope
 		for _, c := range cands {
 			referenced[c.doc] = true
 		}
-		ids, err := d.appTouchedDocs(ctx, key, appInputRefs(in, skip))
+		ids, err := d.appTouchedDocs(ctx, key, d.appCallRefs(ctx, in, skip))
 		if err != nil {
 			return fail(err)
 		}
@@ -114,7 +124,7 @@ func (d *Document) appOntologyWriteRefusal(ctx context.Context, key sqlmem.Scope
 		return nil
 	}
 
-	docs, err := d.appTouchedDocs(ctx, key, appInputRefs(in, skip))
+	docs, err := d.appTouchedDocs(ctx, key, d.appCallRefs(ctx, in, skip))
 	if err != nil {
 		return fail(err)
 	}
@@ -155,6 +165,7 @@ const (
 	appRefPath               // the path of one document
 	appRefSubtree            // a path prefix: every document at and under it
 	appRefKey                // a natural key: the chunk holding it
+	appRefWorkKey            // a work key: the document whose root holds it
 )
 
 // appRefKindOf classifies a docInput field by its json name. By name, not by a
@@ -170,8 +181,26 @@ func appRefKindOf(name string) appRefKind {
 		return appRefPath
 	case name == "natural_key" || strings.HasSuffix(name, "_natural_key"):
 		return appRefKey
+	case name == "work_key" || strings.HasSuffix(name, "_work_key"):
+		return appRefWorkKey
 	}
 	return appRefNone
+}
+
+// appCallRefs is appInputRefs plus the natural key upsert_chunk derives from
+// its class's identity when it is given none (applyClassRules does the same
+// derivation later): the upsert reaches the chunk holding that key wherever
+// it is, so it is judged as a key passed would be.
+func (d *Document) appCallRefs(ctx context.Context, in docInput, skip []string) appRefs {
+	refs := appInputRefs(in, skip)
+	if in.Op == "upsert_chunk" && strings.TrimSpace(in.NaturalKey) == "" {
+		if class, ok := d.classView(ctx).class(in.Type); ok {
+			if k, has := memrank.IdentityKey(class, decodeFields(in.Fields), in.Title); has {
+				refs[appRefKey] = append(refs[appRefKey], k)
+			}
+		}
+	}
+	return refs
 }
 
 // appRefs is every reference a call's input carries, by kind.
@@ -238,8 +267,8 @@ func appRefValues(v reflect.Value, str func(string), nested func(reflect.Value))
 
 // appTouchedDocs is every document a call's references name in key's scope: an
 // id as a document, as a chunk (its document) and as a statement (both ends'
-// documents), a path's document, every document under a subtree, and a natural
-// key's chunk's document. A reference that names nothing adds nothing.
+// documents), a path's document, every document under a subtree, a natural
+// key's chunk's document, and the document a work key names. A reference that names nothing adds nothing.
 func (d *Document) appTouchedDocs(ctx context.Context, key sqlmem.ScopeKey, refs appRefs) ([]string, error) {
 	docs := append([]string(nil), refs[appRefID]...)
 	for _, p := range refs[appRefPath] {
@@ -258,6 +287,13 @@ func (d *Document) appTouchedDocs(ctx context.Context, key sqlmem.ScopeKey, refs
 			return nil, err
 		}
 		docs = append(docs, ids...)
+	}
+	for _, wk := range refs[appRefWorkKey] {
+		id, _, _, err := d.documentByWorkKey(ctx, key, wk)
+		if err != nil {
+			return nil, err
+		}
+		docs = append(docs, id)
 	}
 	chunks := append([]string(nil), refs[appRefID]...)
 	for _, k := range refs[appRefKey] {

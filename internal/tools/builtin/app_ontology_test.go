@@ -163,11 +163,11 @@ func TestExecuteApp_AWriteOpNotListedIsRefused(t *testing.T) {
 // this fails only on a reference-named field the walk cannot read (a map, say).
 func TestAppInputRefs_ReadEveryReferenceField(t *testing.T) {
 	notRead := map[string]string{
-		"path_map": "copy/move target names; planCopy refuses a taken one and the ontology's name",
+		"path_map": "renames only the documents the call names (judged by id and path); see the file comment of document_app_ontology.go",
 	}
 	looksLikeRef := func(name string) bool {
 		return name == "id" || name == "about" || strings.Contains(name, "_id") || strings.Contains(name, "path") ||
-			strings.Contains(name, "natural_key")
+			strings.Contains(name, "natural_key") || strings.Contains(name, "work_key")
 	}
 	var walk func(rt reflect.Type, prefix string, seen map[reflect.Type]bool)
 	walk = func(rt reflect.Type, prefix string, seen map[reflect.Type]bool) {
@@ -242,5 +242,64 @@ func TestAppInputRefs_CoverTheCutIDAndACLTargetFields(t *testing.T) {
 				t.Errorf("%s reads in.%s (%q), which the guard does not judge", src.fn, m[1], name)
 			}
 		}
+	}
+}
+
+// import_md with reimport names the document it replaces by work_key alone:
+// a work key held by a scheme document reaches it, and the program's guard
+// judges it as the document. (The ontology guard refuses a reimport onto the
+// ontology too, with its own answer; the program's is asked first, and of
+// every op that carries a work key.)
+func TestAppOntologyWriteRefusal_JudgesAWorkKey(t *testing.T) {
+	e := newSchemeDocEnv(t, "")
+	key, _, err := e.d.resolveScope(e.opCtx, "tenant")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.d.exec(e.opCtx, key, `UPDATE chunks SET work_key = ? WHERE id = ?`, "plan:file", e.schemeRoot); err != nil {
+		t.Fatal(err)
+	}
+	in := docInput{Op: "import_md", Scope: "tenant", Reimport: true, WorkKey: "plan:file", Markdown: "# Smuggled\n"}
+	app := appCtx(e.agentCtx, appgrant.Grant{Tools: map[string][]string{"Document": {"import_md:reimport"}}, Scopes: []string{"tenant"}}, "Document", `{}`)
+	if r := e.d.appOntologyWriteRefusal(app, key, in); r == nil || appCode(t, *r) != appgrant.RefuseOpForbidden {
+		t.Errorf("a program's reimport by a scheme document's work key = %+v, want refused %s", r, appgrant.RefuseOpForbidden)
+	}
+	in.WorkKey = "plan:other"
+	if r := e.d.appOntologyWriteRefusal(app, key, in); r != nil {
+		t.Errorf("a work key no ontology document holds was refused: %s", r.Text)
+	}
+}
+
+// upsert_chunk with no natural_key derives one from its class's identity, and
+// reaches the chunk holding it wherever it is: a derived key held in the
+// ontology is judged as one passed.
+func TestAppOntologyWriteRefusal_JudgesAnUpsertsDerivedKey(t *testing.T) {
+	d, ctx, _ := documentFixture(t)
+	opCtx := installTenantOntology(t, d, ctx, typedOntologyMD, memrank.OntologyConfirmedStatus)
+	read, err := d.OntologyTermsFromTree(opCtx, "tenant", memrank.OntologyPath)
+	if err != nil || read.DocumentID == "" {
+		t.Fatalf("ontology: %v %+v", err, read)
+	}
+	held := `{"op":"upsert_chunk","scope":"tenant","document_id":"` + read.DocumentID + `","title":"Art. 9","type":"Provision","body":"x","fields":{"anchor":"art-9"}}`
+	if out, r := docExec(t, d, opCtx, held); r.IsError || out["natural_key"] != "provision:art-9" {
+		t.Fatalf("the operator's upsert into the ontology: %v %s", out, r.Text)
+	}
+	other, r := docExec(t, d, opCtx, `{"op":"create_document","scope":"tenant","title":"Notes","path":"/kb/notes"}`)
+	if r.IsError {
+		t.Fatal(r.Text)
+	}
+	key, _, err := d.resolveScope(opCtx, "tenant")
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := docInput{Op: "upsert_chunk", Scope: "tenant", DocumentID: asStr(other["document_id"]), Title: "Art. 9", Type: "Provision",
+		Body: "changed", Fields: json.RawMessage(`{"anchor":"art-9"}`)}
+	app := appCtx(opCtx, appgrant.Grant{Tools: map[string][]string{"Document": {"upsert_chunk"}}, Scopes: []string{"tenant"}}, "Document", `{}`)
+	if r := d.appOntologyWriteRefusal(app, key, in); r == nil || appCode(t, *r) != appgrant.RefuseOpForbidden {
+		t.Errorf("a program's upsert whose derived key the ontology holds = %+v, want refused %s", r, appgrant.RefuseOpForbidden)
+	}
+	in.Fields = json.RawMessage(`{"anchor":"art-10"}`)
+	if r := d.appOntologyWriteRefusal(app, key, in); r != nil {
+		t.Errorf("an upsert whose derived key nobody holds was refused: %s", r.Text)
 	}
 }
