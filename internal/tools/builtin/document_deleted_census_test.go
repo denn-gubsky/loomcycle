@@ -133,6 +133,11 @@ var deletedCensusAllowed = map[string]deletedCensusAllow{
 	"document_soft_delete.go|SELECT id FROM chunks WHERE document_id = ? AND deleted_at = ?":     {why: "lists the rows this delete just marked"},
 	"document_statements.go|NOT EXISTS (SELECT 1 FROM chunks dx WHERE dx.deleted_at IS NOT NULL": {why: "edge visibility: an edge with a deleted end is hidden"},
 
+	// A refusal guard: resolving a deleted chunk's document too refuses more,
+	// never less (fail-closed). A program must not reach an ontology chunk
+	// because it is soft-deleted; restore is not a program's op.
+	"document_app_ontology.go|SELECT DISTINCT document_id FROM chunks WHERE id IN (": {why: "appTouchedDocs: the RFC IO ontology guard counts deleted chunks, fail-closed"},
+
 	// Sent to a federation peer, which may run a schema without the column; the
 	// peer hides its own deleted rows in its raw-SQL shadow.
 	"document_sync.go|SELECT c.document_id FROM chunk_memory_meta m JOIN chunks c ON c.id = m.chunk_id WHERE m.natural_key": {why: "SQL sent to a peer"},

@@ -322,7 +322,7 @@ func calcRules(g Grant, input []byte, d *Decision) ([]string, *Error) {
 		raw   string
 		write bool
 	}
-	refs := make([]ref, 0, len(in.From)+1)
+	var refs []ref // no capacity from the input's size (CodeQL go/allocation-size-overflow)
 	if in.To != nil {
 		d.need("call:to")
 		refs = append(refs, ref{*in.To, true})
