@@ -121,7 +121,10 @@ func (b *boot) checkLocalWorkspaceShared() {
 // single-operator posture would start the shared worker.
 func localWorkspaceSharedError(ctx context.Context, cfg *config.Config, st store.Store) error {
 	ws := cfg.Workspace
-	if !ws.LocalWorker() || ws.LocalShared || st == nil {
+	// The workspace.app host-engine opt-in (RFC IO §4.5) is held to the same
+	// count: a single-person install only.
+	needLocal := ws.LocalWorker() && !ws.LocalShared
+	if (!needLocal && !ws.App.AllowHostEngine) || st == nil {
 		return nil
 	}
 	names, err := st.OperatorTokenDefListNames(ctx)
@@ -134,5 +137,10 @@ func localWorkspaceSharedError(ctx context.Context, cfg *config.Config, st store
 			live++
 		}
 	}
-	return cfg.CheckWorkspaceLocalShared(live)
+	if needLocal {
+		if err := cfg.CheckWorkspaceLocalShared(live); err != nil {
+			return err
+		}
+	}
+	return cfg.CheckWorkspaceAppHostEngine(live)
 }

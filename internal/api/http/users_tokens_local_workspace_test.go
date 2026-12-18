@@ -59,3 +59,29 @@ func TestMintUserToken_RefusedWhenItWouldShareTheLocalWorkspaceWorker(t *testing
 		t.Fatalf("mint with workspace.local_shared = %d %v, want 201", code, body)
 	}
 }
+
+// RFC IO §4.5: with workspace.app.allow_host_engine and one principal, a
+// mint that would make a second one is refused and stores nothing, as the
+// boot would refuse that posture.
+func TestMintUserToken_RefusedWhenItWouldShareTheAppHostEngine(t *testing.T) {
+	s, st := tokenAuthServer(t, "legacy")
+	s.cfg().Workspace.Mode = config.WorkspaceModeRemote
+	s.cfg().Workspace.App = config.WorkspaceAppConfig{Enabled: true, AllowHostEngine: true}
+	seedUser(t, st, "acme", "alice", "tenant", "active")
+
+	code, body, row := rawMint(t, s, st, `{}`)
+	msg, _ := body["message"].(string)
+	if msg == "" {
+		msg, _ = body["error"].(string)
+	}
+	if code != http.StatusConflict || !strings.Contains(msg, "allow_host_engine") {
+		t.Fatalf("mint with allow_host_engine = %d %v, want 409 naming allow_host_engine", code, body)
+	}
+	if row.DefID != "" {
+		t.Fatalf("a refused mint stored a token: %+v", row)
+	}
+	s.cfg().Workspace.App.AllowHostEngine = false
+	if code, body, _ := rawMint(t, s, st, `{}`); code != http.StatusCreated {
+		t.Fatalf("mint without allow_host_engine = %d %v, want 201", code, body)
+	}
+}
