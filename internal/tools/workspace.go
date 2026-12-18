@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
+	"github.com/denn-gubsky/loomcycle/internal/tools/appgrant"
 )
 
 // WorkspacePolicyValue is what a run may do with workspaces (RFC GW): the
@@ -65,6 +66,12 @@ type WorkspacePolicyValue struct {
 	// grants nothing, so Grants does not count it. Never aliased with a
 	// definition's list.
 	FeedTools []string
+	// App is the grant a program in one of the run's workspaces calls
+	// loomcycle under (RFC IO §5), or nil for none. It rides the policy so
+	// a spawned child gets no more than both it and its parent hold; only
+	// a policy that Grants a workspace carries one. Never aliased with a
+	// definition's.
+	App *config.AgentWorkspaceApp
 }
 
 // workspaceEngineRank orders the engine requirements from none to the most
@@ -90,7 +97,7 @@ func WorkspaceFor(w *config.AgentWorkspace) WorkspacePolicyValue {
 		// surface_join alone needs no workspace (RFC IH §6.10).
 		return WorkspacePolicyValue{SurfaceJoin: w != nil && w.SurfaceJoin}
 	}
-	v := WorkspacePolicyValue{Open: w.Open, Share: w.Share, Expose: w.Expose, Connect: w.Connect, Durable: w.Durable, Templates: w.Templates, Roots: w.Roots, Link: w.Link, Surface: w.Surface, SurfaceShare: w.SurfaceShare, SurfacePersist: w.SurfacePersist, SurfaceJoin: w.SurfaceJoin, Engine: w.Engine, Egress: slices.Clone(w.Egress), Toolchains: slices.Clone(w.Toolchains), FeedTools: slices.Clone(w.FeedTools)}
+	v := WorkspacePolicyValue{Open: w.Open, Share: w.Share, Expose: w.Expose, Connect: w.Connect, Durable: w.Durable, Templates: w.Templates, Roots: w.Roots, Link: w.Link, Surface: w.Surface, SurfaceShare: w.SurfaceShare, SurfacePersist: w.SurfacePersist, SurfaceJoin: w.SurfaceJoin, Engine: w.Engine, Egress: slices.Clone(w.Egress), Toolchains: slices.Clone(w.Toolchains), FeedTools: slices.Clone(w.FeedTools), App: w.App.Clone()}
 	for _, op := range w.Ops {
 		switch op {
 		case config.WorkspaceOpRead:
@@ -203,7 +210,71 @@ func NarrowWorkspace(parent, own WorkspacePolicyValue) WorkspacePolicyValue {
 			out.Toolchains = append(out.Toolchains, t)
 		}
 	}
+	// App: only what both grant, so no child's program reaches a tool, op
+	// or scope on a grant only its parent holds (RFC IO §5).
+	out.App = narrowApp(parent.App, own.App)
 	return out
+}
+
+// narrowApp is the app grant both a and b give: each tool's names both list
+// (in b's order), the scopes both list, the lower rate (an unset rate is
+// the default) and the lower budget. A model name needs a budget, so with
+// one side lacking a budget the model names go. nil when either side is nil
+// or no name survives.
+func narrowApp(a, b *config.AgentWorkspaceApp) *config.AgentWorkspaceApp {
+	if a == nil || b == nil {
+		return nil
+	}
+	out := &config.AgentWorkspaceApp{RatePerS: min(appRate(a.RatePerS), appRate(b.RatePerS))}
+	if a.ModelBudget != nil && b.ModelBudget != nil {
+		out.ModelBudget = &config.AppModelBudget{Tokens: min(a.ModelBudget.Tokens, b.ModelBudget.Tokens), USD: minCap(a.ModelBudget.USD, b.ModelBudget.USD)}
+	}
+	for tool, names := range b.Tools {
+		var keep []string
+		for _, name := range names {
+			if !slices.Contains(a.Tools[tool], name) {
+				continue
+			}
+			if n, err := appgrant.ValidateName(tool, name); err != nil || (n.Model && out.ModelBudget == nil) {
+				continue
+			}
+			keep = append(keep, name)
+		}
+		if len(keep) > 0 {
+			if out.Tools == nil {
+				out.Tools = map[string][]string{}
+			}
+			out.Tools[tool] = keep
+		}
+	}
+	if len(out.Tools) == 0 {
+		return nil
+	}
+	for _, s := range b.Scopes {
+		if slices.Contains(a.Scopes, s) {
+			out.Scopes = append(out.Scopes, s)
+		}
+	}
+	return out
+}
+
+// appRate is a grant's rate_per_s as it applies: unset is the default.
+func appRate(r int) int {
+	if r <= 0 {
+		return config.DefaultAppRatePerS
+	}
+	return r
+}
+
+// minCap is the lower of two dollar caps, where 0 is no cap.
+func minCap(a, b float64) float64 {
+	switch {
+	case a == 0:
+		return b
+	case b == 0:
+		return a
+	}
+	return min(a, b)
 }
 
 // Ops is the policy's operations as a workspace.ops list. Never nil, so a
@@ -232,7 +303,7 @@ func (v WorkspacePolicyValue) Grant() *config.AgentWorkspace {
 		}
 		return nil
 	}
-	return &config.AgentWorkspace{Ops: v.Ops(), Open: v.Open, Share: v.Share, Expose: v.Expose, Connect: v.Connect, Durable: v.Durable, Templates: v.Templates, Roots: v.Roots, Link: v.Link, Surface: v.Surface, SurfaceShare: v.SurfaceShare, SurfacePersist: v.SurfacePersist, SurfaceJoin: v.SurfaceJoin, Egress: slices.Clone(v.Egress), Engine: v.Engine, Toolchains: slices.Clone(v.Toolchains), FeedTools: slices.Clone(v.FeedTools)}
+	return &config.AgentWorkspace{Ops: v.Ops(), Open: v.Open, Share: v.Share, Expose: v.Expose, Connect: v.Connect, Durable: v.Durable, Templates: v.Templates, Roots: v.Roots, Link: v.Link, Surface: v.Surface, SurfaceShare: v.SurfaceShare, SurfacePersist: v.SurfacePersist, SurfaceJoin: v.SurfaceJoin, Egress: slices.Clone(v.Egress), Engine: v.Engine, Toolchains: slices.Clone(v.Toolchains), FeedTools: slices.Clone(v.FeedTools), App: v.App.Clone()}
 }
 
 // Report is the policy for Context op=self. Always present: ops [] and open

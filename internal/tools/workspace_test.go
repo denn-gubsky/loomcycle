@@ -94,6 +94,11 @@ func TestWorkspaceFor_ReadsTheBlockAndGrantRoundTrips(t *testing.T) {
 		// RFC HH §4: the toolchains every workspace it opens must have.
 		{"open with toolchains", &config.AgentWorkspace{Open: true, Toolchains: []string{"cpp", "cmake"}},
 			WorkspacePolicyValue{Open: true, Toolchains: []string{"cpp", "cmake"}}, []string{}},
+		// RFC IO §5: the app grant rides the block and the spawn record.
+		{"open with app", &config.AgentWorkspace{Open: true, App: &config.AgentWorkspaceApp{Tools: map[string][]string{"Path": {"ls"}}, Scopes: []string{"user"}}},
+			WorkspacePolicyValue{Open: true, App: &config.AgentWorkspaceApp{Tools: map[string][]string{"Path": {"ls"}}, Scopes: []string{"user"}}}, []string{}},
+		// A program runs in a workspace: with none, the grant reaches nothing.
+		{"app alone", &config.AgentWorkspace{App: &config.AgentWorkspaceApp{Tools: map[string][]string{"Path": {"ls"}}}}, WorkspacePolicyValue{}, []string{}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			got := WorkspaceFor(c.in)
@@ -196,5 +201,67 @@ func TestWorkspacePolicy_ChildFeedToolsAreTheIntersection(t *testing.T) {
 	}
 	if got := v.Report()["feed_tools"]; !reflect.DeepEqual(got, []string{"mcp__a__x"}) {
 		t.Errorf("report feed_tools = %v", got)
+	}
+}
+
+// RFC IO §5: a spawned child's app grant is what both its own definition
+// and its parent's run grant: the ops both name, the scopes both name, the
+// lower rate and budget. A side with no app grant leaves the child none,
+// and a model op does not survive a side with no budget.
+func TestNarrowWorkspace_AppIntersectsDownTheSpawnTree(t *testing.T) {
+	ws := func(app *config.AgentWorkspaceApp) WorkspacePolicyValue {
+		return WorkspacePolicyValue{Exec: true, Open: true, App: app}
+	}
+	parent := &config.AgentWorkspaceApp{
+		Tools:       map[string][]string{"Document": {"get_document", "search", "update_chunk"}, "Path": {"ls"}, "Decision": {"call"}},
+		Scopes:      []string{"user", "tenant"},
+		RatePerS:    10,
+		ModelBudget: &config.AppModelBudget{Tokens: 1000, USD: 2},
+	}
+	own := &config.AgentWorkspaceApp{
+		Tools:       map[string][]string{"Document": {"search", "delete_chunk"}, "Memory": {"get"}, "Decision": {"call"}},
+		Scopes:      []string{"tenant", "agent"},
+		ModelBudget: &config.AppModelBudget{Tokens: 5000},
+	}
+	got := NarrowWorkspace(ws(parent), ws(own)).App
+	want := &config.AgentWorkspaceApp{
+		Tools:       map[string][]string{"Document": {"search"}, "Decision": {"call"}},
+		Scopes:      []string{"tenant"},
+		RatePerS:    10,
+		ModelBudget: &config.AppModelBudget{Tokens: 1000, USD: 2},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("narrowed app = %+v, want %+v", got, want)
+	}
+	if parent.Tools["Document"][0] != "get_document" || own.ModelBudget.Tokens != 5000 {
+		t.Error("narrowing changed its inputs")
+	}
+
+	if got := NarrowWorkspace(ws(parent), ws(nil)).App; got != nil {
+		t.Errorf("own side without app: %+v, want nil", got)
+	}
+	if got := NarrowWorkspace(ws(nil), ws(own)).App; got != nil {
+		t.Errorf("parent side without app: %+v, want nil", got)
+	}
+	// No budget on one side: the model op goes, the rest stays.
+	noBudget := &config.AgentWorkspaceApp{Tools: map[string][]string{"Decision": {"call"}, "Document": {"search"}}, Scopes: []string{"tenant"}, RatePerS: 50}
+	got = NarrowWorkspace(ws(parent), ws(noBudget)).App
+	want = &config.AgentWorkspaceApp{Tools: map[string][]string{"Document": {"search"}}, Scopes: []string{"tenant"}, RatePerS: 10}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("one side without a budget = %+v, want %+v", got, want)
+	}
+	// Nothing in common: no grant.
+	if got := NarrowWorkspace(ws(parent), ws(&config.AgentWorkspaceApp{Tools: map[string][]string{"Memory": {"get"}}})).App; got != nil {
+		t.Errorf("no tool in common: %+v, want nil", got)
+	}
+	// The default rate is the bound when a side leaves it unset.
+	got = NarrowWorkspace(ws(&config.AgentWorkspaceApp{Tools: map[string][]string{"Path": {"ls"}}}), ws(&config.AgentWorkspaceApp{Tools: map[string][]string{"Path": {"ls"}}, RatePerS: 90})).App
+	if got == nil || got.RatePerS != config.DefaultAppRatePerS {
+		t.Errorf("rate with one side unset = %+v, want %d", got, config.DefaultAppRatePerS)
+	}
+	// A child left no workspace keeps no app grant: its program has none to
+	// run in.
+	if got := NarrowWorkspace(ws(parent), WorkspacePolicyValue{Read: true, App: own}); got.App != nil {
+		t.Errorf("a child with no workspace kept an app grant: %+v", got.App)
 	}
 }
