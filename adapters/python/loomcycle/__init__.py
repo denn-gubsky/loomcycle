@@ -173,4 +173,4 @@ __all__ = [
     "verify_loomcycle_delivery",
 ]
 
-__version__ = "1.188.0"
+__version__ = "1.189.0"
