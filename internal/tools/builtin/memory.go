@@ -1203,10 +1203,17 @@ func (m *Memory) auditSql(ctx context.Context, op, scope, scopeID, statement str
 }
 
 // sqlAuditTransport is where a SQL Memory call came from, for its audit
-// record (RFC HN §3.6): "run" inside a run, else the transport the request
+// record (RFC HN §3.6): "app" for a workspace program's call (RFC IO §4.6),
+// "run" for any other call inside a run, else the transport the request
 // arrived on as its surface stamped it ("mcp" for the MCP endpoint and stdio),
 // and "http" for a request on an HTTP route (or one no surface named).
+//
+// The program is asked first: its call runs in its run and carries the run's
+// id, so a run-id test alone would file it as the model's own call.
 func sqlAuditTransport(ctx context.Context) string {
+	if _, ok := tools.AppCallOf(ctx); ok {
+		return "app"
+	}
 	if tools.RunID(ctx) != "" {
 		return "run"
 	}
