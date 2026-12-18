@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -135,5 +136,48 @@ func TestExecuteApp_FileCommitIsJudgedOnTheCheckoutsScope(t *testing.T) {
 	grant.Scopes = []string{"user"}
 	if _, res := f.exec(t, appCtx(f.ctx, grant, "File", `{"op":"commit"}`), in); res.IsError {
 		t.Errorf("a dry-run commit in the granted scope: %s", res.Text)
+	}
+}
+
+// A program's SQL while the agent holds a transaction open on the scope is
+// refused, so it neither joins the agent's transaction nor aborts it; once the
+// agent commits, the same statement runs on its own.
+func TestExecuteApp_SQLWhileTheRunHoldsATransactionIsRefused(t *testing.T) {
+	tool, _, ctx, cleanup := sqlMemoryFixture(t)
+	defer cleanup()
+	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{UserID: "alice", TenantID: "tenantA", AgentID: "a_test", RootRunID: "run-1"})
+	ctx = withSqlScopes(ctx, "agent")
+	run := func(c context.Context, payload string) tools.Result {
+		t.Helper()
+		res, err := tool.Execute(c, json.RawMessage(payload))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	grant := appgrant.Grant{Tools: map[string][]string{"Memory": {"sql_query", "sql_exec"}}, Scopes: []string{"agent"}}
+	const bad = `{"op":"sql_exec","scope":"agent","statement":"INSERT INTO nope VALUES (1)"}`
+	app := appCtx(ctx, grant, "Memory", bad)
+
+	if r := run(ctx, `{"op":"sql_exec","scope":"agent","statement":"CREATE TABLE t (x INT)"}`); r.IsError {
+		t.Fatal(r.Text)
+	}
+	if r := run(ctx, `{"op":"sql_begin","scope":"agent"}`); r.IsError {
+		t.Fatal(r.Text)
+	}
+	if r := run(ctx, `{"op":"sql_exec","scope":"agent","statement":"INSERT INTO t VALUES (1)"}`); r.IsError {
+		t.Fatal(r.Text)
+	}
+	for _, payload := range []string{bad, `{"op":"sql_query","scope":"agent","statement":"SELECT count(*) FROM t"}`} {
+		r := run(app, payload)
+		if !r.IsError || r.Error == nil || r.Error.Code != SQLCodeTxnOpen {
+			t.Errorf("a program's %s inside the agent's transaction = %+v, want %s", payload, r, SQLCodeTxnOpen)
+		}
+	}
+	if r := run(ctx, `{"op":"sql_commit","scope":"agent"}`); r.IsError {
+		t.Fatalf("the agent's commit after the program's refused statements: %s", r.Text)
+	}
+	if r := run(app, `{"op":"sql_query","scope":"agent","statement":"SELECT count(*) FROM t"}`); r.IsError || !strings.Contains(r.Text, "1") {
+		t.Errorf("a program's query after the commit = %+v", r)
 	}
 }

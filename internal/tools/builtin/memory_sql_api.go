@@ -32,7 +32,25 @@ const (
 	SQLCodeTimeout          = "timeout"
 	SQLCodeSQLError         = "sql_error"
 	SQLCodeDisabled         = "sqlmem_disabled"
+	// SQLCodeTxnOpen: a workspace program's statement while its run holds an
+	// explicit transaction open on the scope (RFC IO).
+	SQLCodeTxnOpen = "sql_txn_open"
 )
+
+// appTxnOpenFailure refuses a workspace program's statement while the run tree
+// holds an explicit transaction open on the scope (RFC IO). The transaction is
+// keyed on the run tree, so the statement would otherwise run inside the
+// agent's transaction: its error would abort it on Postgres, and its writes
+// would commit or roll back with the agent's. It is not run outside the
+// transaction instead: a SQLite scope has one connection, which the
+// transaction holds, so that would block or join it all the same.
+func (m *Memory) appTxnOpenFailure(ctx context.Context, op, txnID string) *SQLFailure {
+	if _, app := tools.AppCallOf(ctx); !app || txnID == "" || !m.SqlMem.InTxn(txnID) {
+		return nil
+	}
+	return newSQLFailure(SQLCodeTxnOpen, errBusiness(op+": the run has a SQL transaction open on this scope, and a workspace program's statement would run inside it",
+		"Wait until the agent commits or rolls back (sql_commit or sql_rollback), then send the statement again."))
+}
 
 // SQLFailure is a failed SQL Memory call.
 type SQLFailure struct {
@@ -197,6 +215,9 @@ func (m *Memory) sqlQueryCore(ctx context.Context, requested, statement string, 
 		return nil, f
 	}
 	txnID := currentSqlTxnID(ctx, scope, scopeID)
+	if f := m.appTxnOpenFailure(ctx, op, txnID); f != nil {
+		return nil, f
+	}
 	start := time.Now()
 	var res *sqlmem.QueryResult
 	var qerr error
@@ -245,6 +266,9 @@ func (m *Memory) sqlExecCore(ctx context.Context, requested, statement string, r
 		return nil, f
 	}
 	txnID := currentSqlTxnID(ctx, scope, scopeID)
+	if f := m.appTxnOpenFailure(ctx, op, txnID); f != nil {
+		return nil, f
+	}
 	start := time.Now()
 	var res *sqlmem.ExecResult
 	var xerr error
