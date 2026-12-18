@@ -105,7 +105,9 @@ func singleStatement(s string, d dialect) (string, *Error) {
 			if end < 0 {
 				return "", refuse(RefuseSQLUnclassifiable, "sql_exec: an unterminated comment")
 			}
-			if strings.Contains(body[:end], "/*") {
+			// Through the closer: in "/*/" an opener shares its / with a
+			// closer, and Postgres would open there where SQLite closes.
+			if strings.Contains(body[:end+2], "/*") {
 				return "", refuse(RefuseSQLUnclassifiable, "sql_exec: a block comment holding /* reads differently on the two database backends")
 			}
 			i += 2 + end + 2

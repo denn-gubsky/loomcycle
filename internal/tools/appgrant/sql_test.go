@@ -18,6 +18,8 @@ func TestDDL_CreateAlterDropNeedDefine(t *testing.T) {
 		"/* a comment */ CREATE TABLE t (a int);",
 		"CREATE TABLE t (a int);  -- trailing\n",
 		"CREATE TABLE t (a text default 'x;y')",
+		"/**/ CREATE TABLE t (a int)",
+		"/*/ */ CREATE TABLE t (a int)",
 	} {
 		if k, err := ClassifySQL(stmt); err != nil || k != SQLDefine {
 			t.Errorf("%q: %v, %v; want define", stmt, k, err)
@@ -75,6 +77,8 @@ func TestDDL_NestedCommentOpenerIsRefused(t *testing.T) {
 	for _, stmt := range []string{
 		"/* /* */ CREATE TABLE x (a int) -- */ INSERT INTO t VALUES (1)",
 		"INSERT INTO t VALUES (1) /* a /* b */ c */",
+		// The inner opener shares its / with the closer.
+		"/* /*/ INSERT INTO t VALUES (1) */ */ DROP TABLE x",
 	} {
 		if k, err := ClassifySQL(stmt); err == nil || err.Code != RefuseSQLUnclassifiable {
 			t.Errorf("%q: %v, %v; want %s", stmt, k, err, RefuseSQLUnclassifiable)
