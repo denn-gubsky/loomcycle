@@ -225,7 +225,7 @@ func narrowApp(a, b *config.AgentWorkspaceApp) *config.AgentWorkspaceApp {
 	if a == nil || b == nil {
 		return nil
 	}
-	out := &config.AgentWorkspaceApp{RatePerS: min(appRate(a.RatePerS), appRate(b.RatePerS))}
+	out := &config.AgentWorkspaceApp{RatePerS: min(a.Rate(), b.Rate())}
 	if a.ModelBudget != nil && b.ModelBudget != nil {
 		out.ModelBudget = &config.AppModelBudget{Tokens: min(a.ModelBudget.Tokens, b.ModelBudget.Tokens), USD: minCap(a.ModelBudget.USD, b.ModelBudget.USD)}
 	}
@@ -256,14 +256,6 @@ func narrowApp(a, b *config.AgentWorkspaceApp) *config.AgentWorkspaceApp {
 		}
 	}
 	return out
-}
-
-// appRate is a grant's rate_per_s as it applies: unset is the default.
-func appRate(r int) int {
-	if r <= 0 {
-		return config.DefaultAppRatePerS
-	}
-	return r
 }
 
 // minCap is the lower of two dollar caps, where 0 is no cap.

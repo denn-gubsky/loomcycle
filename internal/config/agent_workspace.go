@@ -241,6 +241,15 @@ func (w *AgentWorkspace) Clone() *AgentWorkspace {
 }
 
 // Clone copies the block, never aliasing its maps, lists or budget.
+// Rate is the grant's calls per second as it applies: unset is
+// DefaultAppRatePerS.
+func (a *AgentWorkspaceApp) Rate() int {
+	if a.RatePerS <= 0 {
+		return DefaultAppRatePerS
+	}
+	return a.RatePerS
+}
+
 func (a *AgentWorkspaceApp) Clone() *AgentWorkspaceApp {
 	if a == nil {
 		return nil

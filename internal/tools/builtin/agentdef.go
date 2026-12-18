@@ -1466,6 +1466,15 @@ func (a *AgentDef) buildDefinition(ctx context.Context, name, parentJSON string,
 	if err := config.ValidateStatementMethods(base.Provider, base.StatementMethods); err != nil {
 		return mergedDef{}, fmt.Errorf("AgentDef tool: %w", err)
 	}
+	// On the merged result: an app grant names only tools and scopes this
+	// version holds, a fork's inherited grant included (RFC IO §5).
+	cfg := a.Cfg
+	if cfg == nil {
+		cfg = &config.Config{}
+	}
+	if err := cfg.CheckAgentWorkspaceApp(base.Workspace, base.Tools, base.MemoryScopes, base.SqlScopes); err != nil {
+		return mergedDef{}, fmt.Errorf("AgentDef tool: %w", err)
+	}
 	// On the merged result too: a mode this overlay sent names a tool the
 	// merged tools grant. A mode it did not send is the parent's, kept even
 	// when this fork drops the tool: the mode is one-way (forkToolModes), and
