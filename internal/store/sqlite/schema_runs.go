@@ -88,7 +88,10 @@ func runsSection() schemaPlan {
 			function_key          TEXT NOT NULL DEFAULT '',
 			-- The long-TTL part of cache_creation_tokens (RFC IL). Mirrors
 			-- postgres 0178.
-			cache_write_long_tokens INTEGER NOT NULL DEFAULT 0
+			cache_write_long_tokens INTEGER NOT NULL DEFAULT 0,
+			-- 'app' for a call a workspace program made through its run
+			-- (RFC IO); '' for every other. Mirrors postgres 0179.
+			origin                TEXT NOT NULL DEFAULT ''
 		)`,
 		`CREATE INDEX IF NOT EXISTS token_usage_by_run ON token_usage(run_id)`,
 		`CREATE INDEX IF NOT EXISTS token_usage_tenant_ts ON token_usage(tenant_id, ts)`,
@@ -134,7 +137,10 @@ func runsSection() schemaPlan {
 			-- Summed like the other cache buckets; the key is unchanged
 			-- (RFC IL). Mirrors postgres 0178.
 			cache_write_long_tokens INTEGER NOT NULL DEFAULT 0,
-			PRIMARY KEY (period_start, tenant_id, user_id, provider, model, credential_source, purpose, tier, user_tier, function_key)
+			-- Where the call came from joins the key (RFC IO), as the
+			-- function key did. Mirrors postgres 0179.
+			origin                TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (period_start, tenant_id, user_id, provider, model, credential_source, purpose, tier, user_tier, function_key, origin)
 		)`,
 		`CREATE INDEX IF NOT EXISTS usage_archive_tenant_period ON usage_archive(tenant_id, period_start)`,
 		// RFC AW — per-scope token budgets (soft + hard). A row's absence =

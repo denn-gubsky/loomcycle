@@ -907,7 +907,17 @@ type TokenUsageRow struct {
 	// run, a run that set none, and every row from before it was recorded. The
 	// archive keeps it, so a report by it reaches past the detail window.
 	FunctionKey string
+
+	// Origin is where the call came from: UsageOriginApp for a call a
+	// workspace program made through its run (RFC IO §5.1), "" for every
+	// other call and every row from before it was recorded. The archive
+	// keeps it apart, as it does the function key.
+	Origin string
 }
+
+// UsageOriginApp is TokenUsageRow.Origin for a call a workspace program made
+// through its run (RFC IO): an embedding, a rerank, a model call.
+const UsageOriginApp = "app"
 
 // UsageTierPinned is TokenUsageRow.Tier for a call whose agent names its
 // provider and model instead of a tier, and for a gateway call that names a
@@ -1013,6 +1023,9 @@ func NormalizeUsageRow(row TokenUsageRow) (purpose string, audioSeconds float64,
 	}
 	if row.InputChars != 0 && purpose != UsagePurposeTTS && purpose != UsagePurposeEmbedding {
 		return "", 0, fmt.Errorf("usage row: a %s row carries no input characters", purpose)
+	}
+	if row.Origin != "" && row.Origin != UsageOriginApp {
+		return "", 0, fmt.Errorf("usage row: unknown origin %q", row.Origin)
 	}
 	return purpose, s, nil
 }
