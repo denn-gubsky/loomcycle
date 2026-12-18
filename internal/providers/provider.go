@@ -887,6 +887,16 @@ const (
 	// crossing), so the /run terminal + chat render a budget banner.
 	EventLimit EventType = "limit"
 
+	// EventAppCall records one call a workspace program made through its run
+	// (RFC IO §4.6): the tool, the grant name, how it ended, how long it took
+	// and how large it was, with the input and the result cut short and
+	// masked as a tool call's are. The AppCall field carries it. Like
+	// EventLimit it is SERVER-generated (the app call path, after the call
+	// is answered), never by a provider driver or the loop, and it goes to
+	// the run's live stream and its transcript through the run's recording
+	// emit. It is not a turn: a rebuilt conversation leaves it out.
+	EventAppCall EventType = "app_call"
+
 	// EventFileCaptured reports that a file a tool returned was written to the
 	// run tree's inbox volume instead of reaching the model as bytes (RFC FF).
 	// The File field carries what was kept: never the bytes, never a URL's
@@ -1214,6 +1224,10 @@ type Event struct {
 	// WorkspaceState carries the payload on EventWorkspaceLost and
 	// EventWorkspaceReady. Nil on all other event types.
 	WorkspaceState *WorkspaceStateInfo `json:"workspace_state,omitempty"`
+
+	// AppCall carries the payload on EventAppCall (RFC IO). Nil on all
+	// other event types.
+	AppCall *AppCallInfo `json:"app_call,omitempty"`
 
 	// Transcription carries the structured payload on EventTranscription
 	// (RFC FG). Nil on all other event types.
@@ -2148,6 +2162,44 @@ type WorkspaceSurfaceState struct {
 	// a page that closed, with its own surface_closed. On workspace_ready,
 	// every page listed is live.
 	PageKept bool `json:"page_kept"`
+}
+
+// AppCallInfo is the payload on EventAppCall: one call a workspace program
+// made through its run (RFC IO §4.6). Never the binding's address, a
+// credential or a host path; the input and the result only as a tool call's
+// are kept — cut to a bounded summary, secrets masked, and left out entirely
+// in a run that stores no content.
+type AppCallInfo struct {
+	// WorkspaceID is the bound workspace's id, and Workspace its name in
+	// the run.
+	WorkspaceID string `json:"workspace_id"`
+	Workspace   string `json:"workspace,omitempty"`
+	// Binding is the binding's generation: a reopened workspace or a resumed
+	// run gets a new one. Seq numbers the binding's calls from 1; a call
+	// refused before it reached its binding carries 0.
+	Binding uint64 `json:"binding"`
+	Seq     uint64 `json:"seq,omitempty"`
+	// Tool is the tool the program named, and Op the grant name(s) the call
+	// needed (the op, or a qualified name such as extract:ocr); Op is empty
+	// for a call refused before its input was read.
+	Tool string `json:"tool"`
+	Op   string `json:"op,omitempty"`
+	// Outcome is ok, error (the tool ran and failed, or broke) or refused
+	// (the grant, the binding or a bound turned it away); Code is the named
+	// refusal (or app_call_failed) for the last two.
+	Outcome string `json:"outcome"`
+	Code    string `json:"code,omitempty"`
+	// DurationMs is how long the call took, from arrival to answer.
+	DurationMs int64 `json:"duration_ms"`
+	// RequestBytes and ResultBytes are the sizes of the input and the
+	// result text, whole, before any cut.
+	RequestBytes int `json:"request_bytes"`
+	ResultBytes  int `json:"result_bytes"`
+	// Input and Result are the input and the result text, each cut to a few
+	// KiB and masked as a tool call's persisted copy is (F32). Both are
+	// absent in a run that stores no content.
+	Input  string `json:"input,omitempty"`
+	Result string `json:"result,omitempty"`
 }
 
 // HostWideningEventInfo is the structured payload on EventHostWidened

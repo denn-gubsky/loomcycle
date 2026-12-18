@@ -82,6 +82,10 @@ export type EventType =
   // `AgentEvent.workspace_state`.
   | "workspace_lost"
   | "workspace_ready"
+  // One call a workspace program made through its run (RFC IO): the tool,
+  // the grant name, the outcome, the duration and the sizes, with the input
+  // and result cut short and masked. The payload rides `AgentEvent.app_call`.
+  | "app_call"
   // RFC DC per-run overrides. `override` = a server-generated notice that the
   // RUN's own configuration changed while it was running, because an operator
   // retuned it. Distinct from a provider fallback on purpose: a fallback means
@@ -871,6 +875,37 @@ export interface WorkspaceSurfaceState {
   page_kept: boolean;
 }
 
+/** Payload on `event: app_call`: one call a workspace program made through
+ *  its run (RFC IO). Never the binding's address, a credential or a host
+ *  path. */
+export interface AppCallInfo {
+  workspace_id: string;
+  /** The workspace's name in its run. */
+  workspace?: string;
+  /** The binding's generation; a reopened workspace or a resumed run gets a
+   *  new one. */
+  binding: number;
+  /** The call's number on its binding, from 1; absent for a call refused
+   *  before it reached its binding. */
+  seq?: number;
+  tool: string;
+  /** The grant name(s) the call needed: the op, or a qualified name such as
+   *  `extract:ocr`. */
+  op?: string;
+  outcome: "ok" | "error" | "refused";
+  /** The named refusal (or `app_call_failed`) when the call did not succeed
+   *  as asked. */
+  code?: string;
+  duration_ms: number;
+  /** Sizes of the whole input and result text, before any cut. */
+  request_bytes: number;
+  result_bytes: number;
+  /** The input and the result text, cut to a few KiB and masked as a tool
+   *  call's are. Absent in a run that stores no content. */
+  input?: string;
+  result?: string;
+}
+
 /** A workspace page's state, as `GET /v1/workspaces/exposures/{id}` answers
  *  it (RFC HI §4). The page's own user reads it, and a member reads a live
  *  shared surface's (RFC IH §6.3). A closed page is kept for 24 hours, so
@@ -1386,6 +1421,9 @@ export interface AgentEvent {
    *  workspace the run owns was lost or is ready again. Nil on all other
    *  event types. */
   workspace_state?: WorkspaceStateInfo;
+  /** Payload on `event: app_call` — one call a workspace program made
+   *  through its run. Nil on all other event types. */
+  app_call?: AppCallInfo;
   /** Payload on `event: queued` (why the run waits, and its place) and
    *  `event: admitted` (how long it waited), and on `event: call_queued` /
    *  `event: call_admitted` (the same for one model call, with its provider

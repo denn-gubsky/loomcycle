@@ -766,6 +766,7 @@ export type {
   SurfaceInfo,
   WorkspaceStateInfo,
   WorkspaceSurfaceState,
+  AppCallInfo,
   // RFC HI: a workspace page's state, lease and frame
   ExposureState,
   ExposureList,
