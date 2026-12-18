@@ -16,6 +16,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
+	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -147,10 +148,10 @@ func (e *appLiveRun) finish(drain time.Duration) {
 	e.mu.Unlock()
 	e.cancelCalls()
 	waited := make(chan struct{})
-	go func() {
+	safego.Go(e.live.Ctx, "apprun.drain_wait", func() {
 		e.calls.Wait()
 		close(waited)
-	}()
+	})
 	select {
 	case <-waited:
 	case <-time.After(drain):
