@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -284,5 +285,64 @@ func TestAppCallSummary_ASecretStraddlingTheCutLeavesNoPiece(t *testing.T) {
 	got := r.summary([]byte(text))
 	if strings.Contains(got, secret[:10]) {
 		t.Errorf("the summary keeps the secret's first 10 bytes: %q", got[len(got)-40:])
+	}
+}
+
+// appFlagTool notes that it ran.
+type appFlagTool struct{ ran atomic.Bool }
+
+func (a *appFlagTool) Name() string                 { return "Path" }
+func (a *appFlagTool) Description() string          { return "" }
+func (a *appFlagTool) InputSchema() json.RawMessage { return json.RawMessage(`{"type":"object"}`) }
+func (a *appFlagTool) Execute(context.Context, json.RawMessage) (tools.Result, error) {
+	a.ran.Store(true)
+	return tools.Result{Text: `{"ok":true}`}, nil
+}
+
+// A run that ends just after a program's write returned from its tool still
+// gets the call's app_call record, as the audit stream does: the call is
+// recorded before the run's end stops waiting for it.
+func TestAppCall_ARunEndingAsTheCallReturnsStillRecordsIt(t *testing.T) {
+	h := newAppHarness(t)
+	h.done()
+	sink := &recordingAudit{}
+	h.r.audit = sink
+	app := &config.AgentWorkspaceApp{Tools: map[string][]string{"Path": {"mkdir"}}, Scopes: []string{"tenant"}, RatePerS: 3}
+	h.defApp = app
+	ctx := tools.UpdateRunPolicy(h.runCtx, func(p *tools.RunPolicy) { p.Workspace.App = app.Clone() })
+	tool := &appFlagTool{}
+	var recorded atomic.Int32
+	done := h.r.register(loop.LiveRun{Ctx: ctx, AgentName: "prog", Dispatcher: tools.NewDispatcher([]tools.Tool{tool}), Emit: func(ev providers.Event) {
+		if ev.Type == providers.EventAppCall {
+			recorded.Add(1)
+		}
+	}})
+	e, _ := h.r.live("run_p")
+	k := h.bind(t)
+	// The clock is read once the tool has returned, as the call is recorded:
+	// end the run there, and give its end the time to close the emit if it
+	// does not wait for the call.
+	var ended atomic.Bool
+	h.r.now = func() time.Time {
+		if tool.ran.Load() && ended.CompareAndSwap(false, true) {
+			go done()
+			deadline := time.Now().Add(300 * time.Millisecond)
+			for time.Now().Before(deadline) {
+				e.emitMu.Lock()
+				closed := e.closed
+				e.emitMu.Unlock()
+				if closed {
+					break
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+		}
+		return h.clock
+	}
+	if r := h.call(k, `{"op":"mkdir","path":"/d","scope":"tenant"}`); r.IsError {
+		t.Fatalf("mkdir: %+v", r)
+	}
+	if got, audited := recorded.Load(), len(sink.events()); got != 1 || audited != 1 {
+		t.Errorf("app_call events %d, audit records %d: want the call in both", got, audited)
 	}
 }

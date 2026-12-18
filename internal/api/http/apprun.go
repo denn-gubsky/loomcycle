@@ -341,8 +341,10 @@ func (b *appBinding) take(now time.Time, rate int) bool {
 // cancelled, and when the run ends, the call is cancelled too.
 func (r *appRuns) call(ctx context.Context, key AppBindingKey, tool string, input json.RawMessage) tools.Result {
 	start := r.now()
-	res, rec := r.callChecked(ctx, key, tool, input)
-	r.noteCall(key, tool, input, res, rec, r.now().Sub(start))
+	res, rec := r.callChecked(ctx, key, tool, input, start)
+	if !rec.noted {
+		r.noteCall(key, tool, input, res, rec, r.now().Sub(start))
+	}
 	return res
 }
 
@@ -361,10 +363,12 @@ type appCallRecord struct {
 	seq               uint64
 	names             []string
 	op, outcome, code string
+	// noted: callChecked recorded the call itself, before it released the
+	// run's call count.
+	noted bool
 }
 
-func (r *appRuns) callChecked(ctx context.Context, key AppBindingKey, tool string, input json.RawMessage) (tools.Result, appCallRecord) {
-	var rec appCallRecord
+func (r *appRuns) callChecked(ctx context.Context, key AppBindingKey, tool string, input json.RawMessage, start time.Time) (res tools.Result, rec appCallRecord) {
 	refuse := func(e *appgrant.Error) (tools.Result, appCallRecord) {
 		rec.outcome, rec.code = "refused", e.Code
 		return tools.AppRefusal(e), rec
@@ -378,6 +382,14 @@ func (r *appRuns) callChecked(ctx context.Context, key AppBindingKey, tool strin
 	}
 	defer e.calls.Done()
 	rec.e = e
+	// Recorded before the call count is released (deferred after Done, so it
+	// runs first): the run's end waits for that count before it closes the
+	// emit, so a call that ran while the run was live is in its transcript
+	// as it is in the audit stream.
+	defer func() {
+		r.noteCall(key, tool, input, res, rec, r.now().Sub(start))
+		rec.noted = true
+	}()
 	// A run parked for a runtime pause is held still for a snapshot.
 	if g := tools.PauseGateFromContext(e.live.Ctx); g != nil && g.PauseRequested() {
 		return refuse(appRefused(AppRunNotLive, "the runtime is paused"))
