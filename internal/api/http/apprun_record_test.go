@@ -346,3 +346,44 @@ func TestAppCall_ARunEndingAsTheCallReturnsStillRecordsIt(t *testing.T) {
 		t.Errorf("app_call events %d, audit records %d: want the call in both", got, audited)
 	}
 }
+
+// A binding's app_call records are capped per minute: past the cap its calls
+// are counted, still run and still audited, and the next record once the
+// minute has passed carries how many went unrecorded.
+func TestAppCall_RecordsPastTheCapAreCountedOnTheNextRecord(t *testing.T) {
+	h := newAppHarness(t)
+	h.done()
+	sink := &recordingAudit{}
+	h.r.audit = sink
+	app := &config.AgentWorkspaceApp{Tools: map[string][]string{"Path": {"mkdir"}}, Scopes: []string{"tenant"}, RatePerS: config.MaxAppRatePerS}
+	h.defApp = app
+	ctx := tools.UpdateRunPolicy(h.runCtx, func(p *tools.RunPolicy) { p.Workspace.App = app.Clone() })
+	var got []providers.AppCallInfo
+	h.r.register(loop.LiveRun{Ctx: ctx, AgentName: "prog", Dispatcher: tools.NewDispatcher([]tools.Tool{h.path}), Emit: func(ev providers.Event) {
+		if ev.Type == providers.EventAppCall {
+			got = append(got, *ev.AppCall)
+		}
+	}})
+	k := h.bind(t)
+	const over = 10
+	mkdir := `{"op":"mkdir","path":"/d","scope":"tenant"}`
+	for i := range appRecordsPerMinute + over {
+		h.clock = h.clock.Add(20 * time.Millisecond) // under the grant's rate
+		if r := h.call(k, mkdir); r.IsError {
+			t.Fatalf("call %d: %+v", i, r)
+		}
+	}
+	if len(got) != appRecordsPerMinute {
+		t.Fatalf("records in the first minute = %d, want the cap %d", len(got), appRecordsPerMinute)
+	}
+	h.clock = h.clock.Add(time.Minute)
+	if r := h.call(k, mkdir); r.IsError {
+		t.Fatalf("call after the minute: %+v", r)
+	}
+	if len(got) != appRecordsPerMinute+1 || got[len(got)-1].Skipped != over || got[0].Skipped != 0 {
+		t.Errorf("records = %d, the last skipped %d: want %d, skipped %d", len(got), got[len(got)-1].Skipped, appRecordsPerMinute+1, over)
+	}
+	if n := len(sink.events()); n != appRecordsPerMinute+over+1 {
+		t.Errorf("audit records = %d, want every write (%d)", n, appRecordsPerMinute+over+1)
+	}
+}

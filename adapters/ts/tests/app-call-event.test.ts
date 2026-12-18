@@ -11,7 +11,7 @@ describe("app_call event", () => {
   it("yields app_call with the program's call record", async () => {
     const { client } = makeClient([
       sseResponse([
-        'event: app_call\ndata: {"type":"app_call","app_call":{"workspace_id":"ws_1","workspace":"game","binding":7,"seq":3,"tool":"Memory","op":"sql_exec","outcome":"refused","code":"app_op_not_granted","duration_ms":12,"request_bytes":40,"result_bytes":90,"input":"{\\"op\\":\\"sql_exec\\"}"}}\n\n',
+        'event: app_call\ndata: {"type":"app_call","app_call":{"workspace_id":"ws_1","workspace":"game","binding":7,"seq":3,"tool":"Memory","op":"sql_exec","outcome":"refused","code":"app_op_not_granted","duration_ms":12,"request_bytes":40,"result_bytes":90,"skipped":4,"input":"{\\"op\\":\\"sql_exec\\"}"}}\n\n',
         'event: done\ndata: {"type":"done","stop_reason":"end_turn"}\n\n',
       ]),
     ]);
@@ -37,6 +37,7 @@ describe("app_call event", () => {
       duration_ms: 12,
       request_bytes: 40,
       result_bytes: 90,
+      skipped: 4,
       input: '{"op":"sql_exec"}',
     });
     expect(call?.result).toBeUndefined();

@@ -58,6 +58,14 @@ const (
 	// appMaxBindings bounds a run's bindings: one per workspace is the use,
 	// and a reopened durable workspace ends its old binding.
 	appMaxBindings = 16
+	// appRecordsPerMinute caps a binding's app_call records in its run's
+	// transcript. The grant's rate already bounds calls, but at up to
+	// MaxAppRatePerS (100/s) a busy program would add 6000 rows a minute to
+	// a transcript a person reads. 120 keeps every call of a program that
+	// averages 2 calls a second, and a burst of 120 whole; past it, calls
+	// are counted and the next record carries the count (skipped). The
+	// audit stream still gets every write.
+	appRecordsPerMinute = 120
 	// appDrainTimeout bounds how long a run's end waits for its programs'
 	// calls, which it has cancelled, to return.
 	appDrainTimeout = 5 * time.Second
@@ -188,6 +196,32 @@ type appBinding struct {
 	mu     sync.Mutex
 	tokens float64
 	last   time.Time
+
+	// The record cap (appRecordsPerMinute): the current window's start, the
+	// records made in it, and the calls not recorded since the last record.
+	recMu      sync.Mutex
+	recStart   time.Time
+	recN       int
+	recSkipped uint64
+}
+
+// admitRecord reports whether a call of the binding may go in the run's
+// transcript now, and if so how many calls went unrecorded since its last
+// record, which that record carries.
+func (b *appBinding) admitRecord(now time.Time) (bool, uint64) {
+	b.recMu.Lock()
+	defer b.recMu.Unlock()
+	if now.Sub(b.recStart) >= time.Minute {
+		b.recStart, b.recN = now, 0
+	}
+	if b.recN >= appRecordsPerMinute {
+		b.recSkipped++
+		return false, 0
+	}
+	b.recN++
+	skipped := b.recSkipped
+	b.recSkipped = 0
+	return true, skipped
 }
 
 func newAppRuns(enabled func() bool, maxRequest func() int,
@@ -352,6 +386,8 @@ func (r *appRuns) call(ctx context.Context, key AppBindingKey, tool string, inpu
 type appCallRecord struct {
 	// e is the live run the call came to; nil when there was none.
 	e *appLiveRun
+	// b is the call's binding, set whenever record is.
+	b *appBinding
 	// record: the call goes in the run's transcript. Only a call that spent
 	// a rate token, or whose refusal ended its binding, is recorded, so a
 	// program cannot write rows faster than its grant's rate; the other
@@ -400,7 +436,7 @@ func (r *appRuns) callChecked(ctx context.Context, key AppBindingKey, tool strin
 	if b == nil || b.key != key {
 		return refuse(appRefused(AppBindingEnded, "no such binding of run %s", key.RunID))
 	}
-	rec.workspace = b.workspace
+	rec.workspace, rec.b = b.workspace, b
 	if n := r.maxRequest(); len(input) > n {
 		return refuse(appRefused(AppTooLarge, "the request is %d bytes, over the %d a call may carry", len(input), n))
 	}
@@ -501,16 +537,18 @@ func (r *appRuns) noteCall(key AppBindingKey, tool string, input json.RawMessage
 	if rec.e == nil || !rec.record {
 		return
 	}
-	info := providers.AppCallInfo{
-		WorkspaceID: key.WorkspaceID, Workspace: rec.workspace, Binding: key.Gen, Seq: rec.seq,
-		Tool: tool, Op: rec.op, Outcome: rec.outcome, Code: rec.code, DurationMs: took.Milliseconds(),
-		RequestBytes: len(input), ResultBytes: len(res.Text),
+	if ok, skipped := rec.b.admitRecord(r.now()); ok {
+		info := providers.AppCallInfo{
+			WorkspaceID: key.WorkspaceID, Workspace: rec.workspace, Binding: key.Gen, Seq: rec.seq,
+			Tool: tool, Op: rec.op, Outcome: rec.outcome, Code: rec.code, DurationMs: took.Milliseconds(),
+			RequestBytes: len(input), ResultBytes: len(res.Text), Skipped: skipped,
+		}
+		// A no-trace run stores no content: the record keeps only its shape.
+		if !tools.RunIsNoTrace(rec.e.live.Ctx) {
+			info.Input, info.Result = r.summary(input), r.summary([]byte(res.Text))
+		}
+		rec.e.emit(providers.Event{Type: providers.EventAppCall, AppCall: &info})
 	}
-	// A no-trace run stores no content: the record keeps only its shape.
-	if !tools.RunIsNoTrace(rec.e.live.Ctx) {
-		info.Input, info.Result = r.summary(input), r.summary([]byte(res.Text))
-	}
-	rec.e.emit(providers.Event{Type: providers.EventAppCall, AppCall: &info})
 	if r.audit == nil || !rec.ran || appgrant.WritesNothing(tool, rec.names) {
 		return
 	}

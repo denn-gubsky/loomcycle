@@ -904,6 +904,10 @@ export interface AppCallInfo {
    *  call's are. Absent in a run that stores no content. */
   input?: string;
   result?: string;
+  /** How many of the binding's calls went unrecorded since its last
+   *  `app_call`, over the per-binding record cap (120 a minute). Absent when
+   *  none. */
+  skipped?: number;
 }
 
 /** A workspace page's state, as `GET /v1/workspaces/exposures/{id}` answers

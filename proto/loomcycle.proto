@@ -2294,6 +2294,7 @@ message AppCallInfo {
   int64 result_bytes = 11;
   string input = 12;            // cut and masked; absent in a no-trace run
   string result = 13;           // cut and masked; absent in a no-trace run
+  uint64 skipped = 14;          // the binding's calls unrecorded since its last record (cap)
 }
 
 // WorkspaceStateInfo is the payload on type=workspace_lost and

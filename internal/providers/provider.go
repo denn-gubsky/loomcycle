@@ -2195,6 +2195,10 @@ type AppCallInfo struct {
 	// result text, whole, before any cut.
 	RequestBytes int `json:"request_bytes"`
 	ResultBytes  int `json:"result_bytes"`
+	// Skipped is how many of the binding's calls went unrecorded since its
+	// last app_call record, over the per-binding record cap; each is still
+	// in the audit stream when it may have written.
+	Skipped uint64 `json:"skipped,omitempty"`
 	// Input and Result are the input and the result text, each cut to a few
 	// KiB and masked as a tool call's persisted copy is (F32). Both are
 	// absent in a run that stores no content.

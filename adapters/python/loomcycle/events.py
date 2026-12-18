@@ -281,6 +281,7 @@ class AppCallInfo:
     result_bytes: int = 0
     input: str = ""
     result: str = ""
+    skipped: int = 0  # calls unrecorded since the binding's last record (cap)
 
 
 @dataclass(frozen=True)
@@ -747,6 +748,7 @@ class AgentEvent:
                 result_bytes=a.result_bytes,
                 input=a.input,
                 result=a.result,
+                skipped=a.skipped,
             )
         intr: Optional[InterruptionInfo] = None
         if ev.HasField("interruption"):

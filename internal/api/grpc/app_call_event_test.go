@@ -11,7 +11,7 @@ import (
 func TestEventToProto_AppCallCarriesTheCallRecord(t *testing.T) {
 	in := providers.AppCallInfo{WorkspaceID: "ws_1", Workspace: "game", Binding: 7, Seq: 3,
 		Tool: "Memory", Op: "sql_exec", Outcome: "refused", Code: "app_op_not_granted", DurationMs: 12,
-		RequestBytes: 40, ResultBytes: 90, Input: `{"op":"sql_exec"}`, Result: `{"code":"app_op_not_granted"}`}
+		RequestBytes: 40, ResultBytes: 90, Input: `{"op":"sql_exec"}`, Result: `{"code":"app_op_not_granted"}`, Skipped: 4}
 	ev := eventToProto(providers.Event{Type: providers.EventAppCall, AppCall: &in})
 	a := ev.GetAppCall()
 	if ev.GetType() != "app_call" || a == nil {
@@ -20,7 +20,7 @@ func TestEventToProto_AppCallCarriesTheCallRecord(t *testing.T) {
 	if a.GetWorkspaceId() != "ws_1" || a.GetWorkspace() != "game" || a.GetBinding() != 7 || a.GetSeq() != 3 ||
 		a.GetTool() != "Memory" || a.GetOp() != "sql_exec" || a.GetOutcome() != "refused" || a.GetCode() != "app_op_not_granted" ||
 		a.GetDurationMs() != 12 || a.GetRequestBytes() != 40 || a.GetResultBytes() != 90 ||
-		a.GetInput() != in.Input || a.GetResult() != in.Result {
+		a.GetInput() != in.Input || a.GetResult() != in.Result || a.GetSkipped() != 4 {
 		t.Errorf("app_call = %+v, want every field of %+v", a, in)
 	}
 	if eventToProto(providers.Event{Type: providers.EventText, Text: "hi"}).GetAppCall() != nil {

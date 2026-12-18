@@ -2304,7 +2304,7 @@ func eventToProto(ev providers.Event) *loomcyclepb.Event {
 			WorkspaceId: ac.WorkspaceID, Workspace: ac.Workspace, Binding: ac.Binding, Seq: ac.Seq,
 			Tool: ac.Tool, Op: ac.Op, Outcome: ac.Outcome, Code: ac.Code, DurationMs: ac.DurationMs,
 			RequestBytes: int64(ac.RequestBytes), ResultBytes: int64(ac.ResultBytes),
-			Input: ac.Input, Result: ac.Result,
+			Input: ac.Input, Result: ac.Result, Skipped: ac.Skipped,
 		}
 	}
 	if tr := ev.Transcription; tr != nil {

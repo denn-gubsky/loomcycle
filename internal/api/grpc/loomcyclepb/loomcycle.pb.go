@@ -6280,8 +6280,9 @@ type AppCallInfo struct {
 	DurationMs    int64                  `protobuf:"varint,9,opt,name=duration_ms,json=durationMs,proto3" json:"duration_ms,omitempty"`
 	RequestBytes  int64                  `protobuf:"varint,10,opt,name=request_bytes,json=requestBytes,proto3" json:"request_bytes,omitempty"`
 	ResultBytes   int64                  `protobuf:"varint,11,opt,name=result_bytes,json=resultBytes,proto3" json:"result_bytes,omitempty"`
-	Input         string                 `protobuf:"bytes,12,opt,name=input,proto3" json:"input,omitempty"`   // cut and masked; absent in a no-trace run
-	Result        string                 `protobuf:"bytes,13,opt,name=result,proto3" json:"result,omitempty"` // cut and masked; absent in a no-trace run
+	Input         string                 `protobuf:"bytes,12,opt,name=input,proto3" json:"input,omitempty"`      // cut and masked; absent in a no-trace run
+	Result        string                 `protobuf:"bytes,13,opt,name=result,proto3" json:"result,omitempty"`    // cut and masked; absent in a no-trace run
+	Skipped       uint64                 `protobuf:"varint,14,opt,name=skipped,proto3" json:"skipped,omitempty"` // the binding's calls unrecorded since its last record (cap)
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6405,6 +6406,13 @@ func (x *AppCallInfo) GetResult() string {
 		return x.Result
 	}
 	return ""
+}
+
+func (x *AppCallInfo) GetSkipped() uint64 {
+	if x != nil {
+		return x.Skipped
+	}
+	return 0
 }
 
 // WorkspaceStateInfo is the payload on type=workspace_lost and
@@ -23416,7 +23424,7 @@ const file_loomcycle_proto_rawDesc = "" +
 	"\finterruption\x18\x1b \x01(\v2\x1e.loomcycle.v1.InterruptionInfoR\finterruption\x128\n" +
 	"\achannel\x18\x1c \x01(\v2\x1e.loomcycle.v1.ChannelEventInfoR\achannel\x12I\n" +
 	"\x0fworkspace_state\x18\x1d \x01(\v2 .loomcycle.v1.WorkspaceStateInfoR\x0eworkspaceState\x124\n" +
-	"\bapp_call\x18\x1e \x01(\v2\x19.loomcycle.v1.AppCallInfoR\aappCall\"\xe3\x02\n" +
+	"\bapp_call\x18\x1e \x01(\v2\x19.loomcycle.v1.AppCallInfoR\aappCall\"\xfd\x02\n" +
 	"\vAppCallInfo\x12!\n" +
 	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12\x1c\n" +
 	"\tworkspace\x18\x02 \x01(\tR\tworkspace\x12\x18\n" +
@@ -23432,7 +23440,8 @@ const file_loomcycle_proto_rawDesc = "" +
 	" \x01(\x03R\frequestBytes\x12!\n" +
 	"\fresult_bytes\x18\v \x01(\x03R\vresultBytes\x12\x14\n" +
 	"\x05input\x18\f \x01(\tR\x05input\x12\x16\n" +
-	"\x06result\x18\r \x01(\tR\x06result\"s\n" +
+	"\x06result\x18\r \x01(\tR\x06result\x12\x18\n" +
+	"\askipped\x18\x0e \x01(\x04R\askipped\"s\n" +
 	"\x12WorkspaceStateInfo\x12\x1c\n" +
 	"\tworkspace\x18\x01 \x01(\tR\tworkspace\x12?\n" +
 	"\bsurfaces\x18\x02 \x03(\v2#.loomcycle.v1.WorkspaceSurfaceStateR\bsurfaces\"U\n" +

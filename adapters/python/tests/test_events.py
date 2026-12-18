@@ -215,6 +215,7 @@ def test_app_call_event_unwraps_the_call_record():
                 request_bytes=40,
                 result_bytes=90,
                 input='{"op":"sql_exec"}',
+                skipped=4,
             ),
         )
     )
@@ -232,6 +233,7 @@ def test_app_call_event_unwraps_the_call_record():
         request_bytes=40,
         result_bytes=90,
         input='{"op":"sql_exec"}',
+        skipped=4,
     )
     assert AgentEvent._from_proto(pb.Event(type="text", text="hi")).app_call is None
 
