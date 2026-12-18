@@ -394,8 +394,8 @@ Since #2051 (RFC FB Phase 1).
 Some MCP servers take no API key: they are protected by OAuth, and every
 access token they accept is short-lived. An **OAuth credential** holds such a
 connection. Its owner connects it once in a browser: by approving a code
-(the OAuth device grant, RFC 8628), or, for a client registered by hand, by
-signing in through the authorization code flow ([below](#a-client-you-registered-yourself--registration-static-and-the-code-flow-rfc-im));
+(the OAuth device grant, RFC 8628), or by signing in through the
+authorization code flow, the default for a client registered by hand ([below](#a-client-you-registered-yourself--registration-static-and-the-code-flow-rfc-im));
 from then on loomcycle refreshes the
 access token itself and substitutes it wherever the credential is named as
 `$oauth:<name>`, exactly where a `$cred:` value would go. Nobody — the
@@ -429,14 +429,15 @@ credentialdef  op=create  scope=user  name=docs-server  usage=oauth
 - loomcycle discovers the authorization server from the resource's protected
   resource metadata (RFC 9728) and the server's own metadata (RFC 8414). Every
   endpoint must be https on the issuer's or the resource's host. It registers
-  itself as a client (RFC 7591, dynamic registration, the default) as a native
-  client with a loopback redirect it never uses,
-  because some servers refuse to register a client that asks for the device
-  grant alone. A server that does not let a client register itself takes a
+  itself as a client (RFC 7591, dynamic registration, the default). For the
+  device flow it registers as a native client with a loopback redirect it
+  never uses, because some servers refuse to register a client that asks for
+  the device grant alone; for the code flow it registers its own callback.
+  A server that does not let a client register itself takes a
   static client instead (below).
 
 **Connect** it (outside a run — a person has to approve it). A dynamic
-client connects by the device flow:
+client connects by the device flow unless `flow` says `code`:
 
 ```jsonc
 credentialdef  op=oauth_connect_start  scope=user  name=docs-server
@@ -583,9 +584,15 @@ credentialdef  op=create  scope=user  name=gdocs  usage=oauth
   the client was deleted, or its secret changed, in the console. Delete the
   credential and create it again with the new one.
 - **`client.flow`** fixes how it connects, `code` or `device`. The default is
-  `code` for a static client and `device` for a dynamic one. In this version
-  only a static client takes the code flow. `oauth_connect_start` also takes
-  `flow`, for one connect.
+  `code` for a static client and `device` for a dynamic one.
+  `oauth_connect_start` also takes `flow`, for one connect; it must agree
+  with a flow the config fixes.
+- **The code flow with a dynamic client** (`client.flow: code`) needs
+  `LOOMCYCLE_PUBLIC_URL`, like a static one. loomcycle registers the callback
+  below as the client's redirect URI by itself, and registers again when the
+  client was registered for the device flow or under another public URL. The
+  server's authorization endpoint must be on the issuer's or the resource's
+  host; otherwise the code flow is refused and the device flow still works.
 - **`oauth.authorize_params`** adds parameters to the code flow's
   authorization URL, from a fixed list only: `access_type`, `prompt`,
   `include_granted_scopes`, `login_hint` and `hd`, each 1 to 256 printable
@@ -667,15 +674,26 @@ client, this credential and the MCP server's two headers), see
 
 #### A static client in the Web UI
 
-The credentials pages (*tenant credentials*, *My credentials*) create a
-static client too: the create form takes the client id, the client secret
-(write-only: the page never shows it again), the flow and the authorization
-parameters. A static credential shows the redirect URI to copy into the
-provider's console. For a code-flow credential, **Connect account** (or
-**Reconnect**) opens the provider's sign-in page in a new tab and the page
-reads the credential's status until it connects or the connect fails;
+On the credentials pages (*tenant credentials*, *My credentials*), choose
+**+ New**, then **OAuth connection**. Under *client* pick *static*, then fill
+in the issuer, the client ID and the client secret. The secret is write-only:
+the page never shows it again, and clears it on every submit, so type it
+again if the create is refused. *Authorization parameters* are offered for
+the code flow only; for Google add `access_type` = `offline` and `prompt` =
+`consent` (the form names them but does not fill them in). The settings
+cannot be changed later: delete the credential and create it again.
+
+The new credential then opens, showing its client ID and, for the code flow,
+the redirect URI with a **copy redirect URI** button. Register that URI with
+the provider before connecting. None is shown when the deployment has no
+`LOOMCYCLE_PUBLIC_URL`.
+
+**Connect account** (or **Reconnect**) opens the provider's sign-in page in a
+new tab, with a link in case the browser blocked the tab. Approve there, then
 confirm on the loomcycle page the provider sends you back to, in that same
-browser.
+browser; the credentials page waits until the credential connects or the
+connect fails. The sign-in lasts 10 minutes; **Sign in again** starts a new
+one.
 
 ## Overriding a provider / tool API key by its env-var name
 
