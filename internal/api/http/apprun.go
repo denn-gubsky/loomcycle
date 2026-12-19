@@ -407,9 +407,10 @@ func (r *appRuns) callChecked(ctx context.Context, key AppBindingKey, tool strin
 		rec.outcome, rec.code = "refused", e.Code
 		return tools.AppRefusal(e), rec
 	}
-	if !r.enabled() {
-		return refuse(appRefused(AppBindingEnded, "workspace.app.enabled is off"))
-	}
+	// The switch is read here but refused with the other ends below, so a
+	// binding the switch going off refuses is ended, not only refused: the
+	// switch coming back on does not revive it (§4.4).
+	off := !r.enabled()
 	e, ok := r.live(key.RunID)
 	if !ok || e.live.Ctx.Err() != nil || !e.enter() {
 		return refuse(appRefused(AppRunNotLive, "run %s is not running here", key.RunID))
@@ -438,7 +439,15 @@ func (r *appRuns) callChecked(ctx context.Context, key AppBindingKey, tool strin
 	if n := r.maxRequest(); len(input) > n {
 		return refuse(appRefused(AppTooLarge, "the request is %d bytes, over the %d a call may carry", len(input), n))
 	}
-	grant, refusal := r.holdsNow(e, b)
+	var (
+		grant   *config.AgentWorkspaceApp
+		refusal *appgrant.Error
+	)
+	if off {
+		refusal = appRefused(AppBindingEnded, "workspace.app.enabled is off")
+	} else {
+		grant, refusal = r.holdsNow(e, b)
+	}
 	if refusal == nil {
 		app, holds, err := r.defGrant(e.live)
 		switch {

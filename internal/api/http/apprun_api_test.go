@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -27,10 +28,25 @@ func appRow(id, run string) store.WorkspaceRow {
 		OwnerKind: store.WorkspaceOwnerRun, State: store.WorkspaceReady}
 }
 
-func appAddrServer(h *appHarness) *Server { return &Server{appRuns: h.r, replicaID: "r1"} }
+// appAddrServer is a server over the harness's registry, with a store that
+// holds the rows the calls name (appAddrCall puts each as the dispatcher
+// just read it) and the runs a test sets.
+func appAddrServer(h *appHarness) *Server {
+	return &Server{appRuns: h.r, replicaID: "r1", store: &appRunStore{runs: map[string]store.Run{}, rows: map[string]store.WorkspaceRow{}}}
+}
 
+func appStoreOf(s *Server) *appRunStore { return s.store.(*appRunStore) }
+
+// appAddrCall is a call on row's address, row being what the store holds.
 func appAddrCall(s *Server, row store.WorkspaceRow, body string) AppAddressAnswer {
+	appStoreOf(s).put(row)
 	return s.ServeAppAddress(context.Background(), row, workspace.ApiCallCall, []byte(body))
+}
+
+// appAddrSelf is GET /v1/self on row's address, as appAddrCall.
+func appAddrSelf(s *Server, row store.WorkspaceRow) AppAddressAnswer {
+	appStoreOf(s).put(row)
+	return s.ServeAppAddress(context.Background(), row, workspace.ApiCallSelf, nil)
 }
 
 func wantAddrCode(t *testing.T, what string, a AppAddressAnswer, status int, code string) {
@@ -57,7 +73,7 @@ func TestApi_ACallRunsAsTheRunThatHoldsTheWorkspace(t *testing.T) {
 		t.Fatalf("a granted call = %d %s, ran %d", a.Status, a.Body, h.path.ran.Load())
 	}
 	wantAddrCode(t, "an op outside the grant", appAddrCall(s, appRow("ws_1", "run_p"), `{"tool":"Path","input":{"op":"rm","path":"/x","scope":"tenant"}}`), http.StatusForbidden, appgrant.RefuseOpNotGranted)
-	self := s.ServeAppAddress(context.Background(), appRow("ws_1", "run_p"), workspace.ApiCallSelf, nil)
+	self := appAddrSelf(s, appRow("ws_1", "run_p"))
 	var got appSelf
 	if err := json.Unmarshal(self.Body, &got); err != nil || self.Status != http.StatusOK {
 		t.Fatalf("self = %d %s", self.Status, self.Body)
@@ -208,10 +224,34 @@ func TestApi_HeldInteractiveRunKeepsItsBinding(t *testing.T) {
 	wantAddrCode(t, "a call after the run ended", appAddrCall(s, row, appAddrLs), http.StatusServiceUnavailable, AppRunNotLive)
 }
 
-// appRunStore answers GetRun from runs; nothing else.
+// appRunStore answers GetRun from runs and WorkspaceGet from rows; nothing
+// else. onGet, when set, runs at each WorkspaceGet.
 type appRunStore struct {
 	store.Store
-	runs map[string]store.Run
+	mu    sync.Mutex
+	runs  map[string]store.Run
+	rows  map[string]store.WorkspaceRow
+	onGet func()
+}
+
+func (a *appRunStore) put(row store.WorkspaceRow) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.rows[row.ID] = row
+}
+
+func (a *appRunStore) WorkspaceGet(_ context.Context, tenant, id string) (store.WorkspaceRow, error) {
+	a.mu.Lock()
+	row, ok := a.rows[id]
+	hook := a.onGet
+	a.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	if !ok || row.TenantID != tenant {
+		return store.WorkspaceRow{}, &store.ErrNotFound{Kind: "workspace", ID: id}
+	}
+	return row, nil
 }
 
 func (a *appRunStore) GetRun(_ context.Context, id string) (store.Run, error) {
@@ -236,13 +276,13 @@ func (a *appReplicas) IsReplicaAlive(_ context.Context, id string, _ time.Durati
 func TestApi_WrongReplicaNamesTheLiveOwner(t *testing.T) {
 	h := newAppHarness(t)
 	s := appAddrServer(h)
-	s.store = &appRunStore{runs: map[string]store.Run{
+	appStoreOf(s).runs = map[string]store.Run{
 		"run_r2":    {ID: "run_r2", TenantID: "tnt", Status: store.RunRunning, ReplicaID: "r2"},
 		"run_dead":  {ID: "run_dead", TenantID: "tnt", Status: store.RunRunning, ReplicaID: "r3"},
 		"run_here":  {ID: "run_here", TenantID: "tnt", Status: store.RunRunning, ReplicaID: "r1"},
 		"run_ended": {ID: "run_ended", TenantID: "tnt", Status: store.RunCompleted, ReplicaID: "r2"},
 		"run_other": {ID: "run_other", TenantID: "other", Status: store.RunRunning, ReplicaID: "r2"},
-	}}
+	}
 	s.replicaStore = &appReplicas{alive: map[string]bool{"r1": true, "r2": true}}
 	a := appAddrCall(s, appRow("ws_1", "run_r2"), appAddrLs)
 	if a.WrongReplica != "r2" || len(a.Body) != 0 {
@@ -317,7 +357,7 @@ func TestApi_EveryCallRechecksTheSwitchAndTheRunsGrant(t *testing.T) {
 			if a.Status == http.StatusOK || h.path.ran.Load() != 1 {
 				t.Fatalf("a call after %s = %d %s, ran %d", what, a.Status, a.Body, h.path.ran.Load())
 			}
-			self := s.ServeAppAddress(context.Background(), row, workspace.ApiCallSelf, nil)
+			self := appAddrSelf(s, row)
 			if self.Status == http.StatusOK {
 				t.Errorf("self after %s = %d %s", what, self.Status, self.Body)
 			}
@@ -333,11 +373,11 @@ func TestApi_SelfSpendsTheBindingsRate(t *testing.T) {
 	row := appRow("ws_1", "run_p")
 	// The harness clock stands still: the grant's 3 per second, then none.
 	for i := range 3 {
-		if a := s.ServeAppAddress(context.Background(), row, workspace.ApiCallSelf, nil); a.Status != http.StatusOK {
+		if a := appAddrSelf(s, row); a.Status != http.StatusOK {
 			t.Fatalf("self %d = %d %s", i, a.Status, a.Body)
 		}
 	}
-	wantAddrCode(t, "self past the rate", s.ServeAppAddress(context.Background(), row, workspace.ApiCallSelf, nil), http.StatusTooManyRequests, AppRateLimited)
+	wantAddrCode(t, "self past the rate", appAddrSelf(s, row), http.StatusTooManyRequests, AppRateLimited)
 	wantAddrCode(t, "a call past the rate", appAddrCall(s, row, appAddrLs), http.StatusTooManyRequests, AppRateLimited)
 }
 
@@ -346,5 +386,155 @@ func TestApi_SelfSpendsTheBindingsRate(t *testing.T) {
 func TestApi_TheAddressBoundIsAboveTheGrantCeiling(t *testing.T) {
 	if workspace.ApiMaxCallsPerS <= config.MaxAppRatePerS {
 		t.Fatalf("ApiMaxCallsPerS %d is not above MaxAppRatePerS %d", workspace.ApiMaxCallsPerS, config.MaxAppRatePerS)
+	}
+}
+
+// appBindingsOf is the bindings run runID holds.
+func appBindingsOf(h *appHarness, runID string) int {
+	e, ok := h.r.live(runID)
+	if !ok {
+		return 0
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return len(e.bindings)
+}
+
+// Turning workspace.app off ends a binding, not only refuses it: turned on
+// again, the address still answers binding_ended until the workspace is
+// released, and the run's in-process path refuses the old key too.
+func TestApi_SwitchOffThenOnDoesNotReviveTheBinding(t *testing.T) {
+	h := newAppHarness(t)
+	s := appAddrServer(h)
+	row := appRow("ws_1", "run_p")
+	if a := appAddrCall(s, row, appAddrLs); a.Status != http.StatusOK {
+		t.Fatalf("first call = %d %s", a.Status, a.Body)
+	}
+	k := h.r.addrs["ws_1"].key
+	h.enabled.Store(false)
+	wantAddrCode(t, "a call with the switch off", appAddrCall(s, row, appAddrLs), http.StatusGone, AppBindingEnded)
+	if n := appBindingsOf(h, "run_p"); n != 0 {
+		t.Fatalf("the switch going off left %d bindings", n)
+	}
+	h.enabled.Store(true)
+	wantAddrCode(t, "a call after the switch came back", appAddrCall(s, row, appAddrLs), http.StatusGone, AppBindingEnded)
+	wantAddrCode(t, "self after the switch came back", appAddrSelf(s, row), http.StatusGone, AppBindingEnded)
+	wantAppCode(t, "the old key in process", h.call(k, appLs), AppBindingEnded)
+	if h.path.ran.Load() != 1 {
+		t.Errorf("the tool ran %d times, want only the first call", h.path.ran.Load())
+	}
+	// Released, the workspace may be bound again.
+	s.EndAppWorkspace(row)
+	if a := appAddrCall(s, row, appAddrLs); a.Status != http.StatusOK {
+		t.Fatalf("a call after a release = %d %s", a.Status, a.Body)
+	}
+}
+
+// The in-process path ends the binding at the switch going off too.
+func TestCallApp_SwitchOffEndsTheBindingForGood(t *testing.T) {
+	h := newAppHarness(t)
+	k := h.bind(t)
+	h.enabled.Store(false)
+	wantAppCode(t, "a call with the switch off", h.call(k, appLs), AppBindingEnded)
+	h.enabled.Store(true)
+	wantAppCode(t, "a call after the switch came back", h.call(k, appLs), AppBindingEnded)
+	if h.path.ran.Load() != 0 {
+		t.Error("the tool ran")
+	}
+}
+
+// A call carrying a stale row (run A's, read before the workspace passed to
+// run B) never ends B's newer binding: the row read now names B, so the
+// stale call is refused and B's program keeps calling.
+func TestApi_AStaleRowNeverEndsAnotherRunsNewerBinding(t *testing.T) {
+	h := newAppHarness(t)
+	s := appAddrServer(h)
+	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_q", UserID: "u1", TenantID: "tnt"})
+	ctx = tools.WithRunID(ctx, "run_q")
+	ctx = tools.UpdateRunPolicy(ctx, func(p *tools.RunPolicy) {
+		p.Tools = []string{"Workspace", "Path"}
+		p.Workspace = tools.WorkspacePolicyValue{Read: true, App: appGrant()}
+	})
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done := h.r.register(loop.LiveRun{Ctx: ctx, AgentName: "prog", Dispatcher: tools.NewDispatcher([]tools.Tool{h.path})})
+	defer done()
+	b := appRow("ws_1", "run_q")
+	if a := appAddrCall(s, b, appAddrLs); a.Status != http.StatusOK {
+		t.Fatalf("run_q's call = %d %s", a.Status, a.Body)
+	}
+	newer := h.r.addrs["ws_1"].key
+	// The dispatcher's read named run_p; the store says run_q.
+	stale := appRow("ws_1", "run_p")
+	a := s.ServeAppAddress(context.Background(), stale, workspace.ApiCallCall, []byte(appAddrLs))
+	wantAddrCode(t, "a stale row's call", a, http.StatusGone, AppBindingEnded)
+	if got := h.r.addrs["ws_1"].key; got != newer {
+		t.Fatalf("the workspace's binding is %+v, want run_q's %+v", got, newer)
+	}
+	if n := appBindingsOf(h, "run_q"); n != 1 {
+		t.Fatalf("run_q holds %d bindings, want its one", n)
+	}
+	if n := appBindingsOf(h, "run_p"); n != 0 {
+		t.Fatalf("the stale call left run_p %d bindings", n)
+	}
+	h.clock = h.clock.Add(time.Second)
+	if a := appAddrCall(s, b, appAddrLs); a.Status != http.StatusOK {
+		t.Fatalf("run_q's next call = %d %s", a.Status, a.Body)
+	}
+}
+
+// A bind racing the workspace's release leaves no binding behind: the
+// release ends it whichever comes first, so nothing dead counts toward the
+// run's bound.
+func TestApi_ABindRacingAReleaseLeavesNoBinding(t *testing.T) {
+	h := newAppHarness(t)
+	s := appAddrServer(h)
+	st := appStoreOf(s)
+	row := appRow("ws_1", "run_p")
+	// Released before the bind: the dispatcher read a ready row, the store
+	// has moved it, and the release's end already ran.
+	moved := row
+	moved.State = store.WorkspaceReleasing
+	st.put(moved)
+	s.EndAppWorkspace(row)
+	wantAddrCode(t, "a call on a row released before its bind", s.ServeAppAddress(context.Background(), row, workspace.ApiCallCall, []byte(appAddrLs)), http.StatusGone, AppBindingEnded)
+	if n := appBindingsOf(h, "run_p"); n != 0 {
+		t.Fatalf("a bind after the release left %d bindings", n)
+	}
+	// Released while it binds: the release ends the workspace's binding
+	// as the bind reads the row again.
+	st.put(row)
+	var once sync.Once
+	st.onGet = func() { once.Do(func() { s.EndAppWorkspace(row) }) }
+	a := s.ServeAppAddress(context.Background(), row, workspace.ApiCallCall, []byte(appAddrLs))
+	st.onGet = nil
+	if a.Status == http.StatusOK {
+		t.Fatalf("a call whose bind raced the release = %d %s", a.Status, a.Body)
+	}
+	if n := appBindingsOf(h, "run_p"); n != 0 {
+		t.Fatalf("a bind racing the release left %d bindings", n)
+	}
+	if _, ok := h.r.addrs["ws_1"]; ok {
+		t.Fatal("a bind racing the release left the workspace's record")
+	}
+	// Concurrently, many times: no binding outlives a release.
+	for i := range 100 {
+		st.put(row)
+		h.clock = h.clock.Add(time.Second)
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			_ = s.ServeAppAddress(context.Background(), row, workspace.ApiCallCall, []byte(appAddrLs))
+		}()
+		go func() {
+			defer wg.Done()
+			st.put(moved)
+			s.EndAppWorkspace(moved)
+		}()
+		wg.Wait()
+		if n := appBindingsOf(h, "run_p"); n != 0 {
+			t.Fatalf("iteration %d: %d bindings outlived the release", i, n)
+		}
 	}
 }
