@@ -407,3 +407,25 @@ func TestSurfaceAgentAwait_SameTreeAgainIsEveryones(t *testing.T) {
 		t.Fatalf("the same tree sent again: %v; want the wait to end", out)
 	}
 }
+
+// RFC IO Q8: sharing a surface whose programs hold an app grant without
+// app_shared tells the agent that its programs are refused while it is
+// shared; with app_shared, or with no app grant, nothing is said.
+func TestSurfaceShare_NotesTheProgramsRefusedWithoutAppShared(t *testing.T) {
+	f, owner, _, _ := agentSurfaceFixture(t)
+	share := `{"op":"share","workspace":"board","members":[{"kind":"user","id":"dan","role":"viewer"}]}`
+	if out := f.surfaceOK(t, owner, share); out["app_note"] != nil {
+		t.Fatalf("a share by an agent with no app grant: %v", out)
+	}
+	withApp := func(shared bool) context.Context {
+		return tools.UpdateRunPolicy(owner, func(p *tools.RunPolicy) {
+			p.Workspace.App = &config.AgentWorkspaceApp{Tools: map[string][]string{"Path": {"ls"}}, AppShared: shared}
+		})
+	}
+	if out := f.surfaceOK(t, withApp(false), share); !strings.Contains(fmt.Sprint(out["app_note"]), "app_surface_shared") {
+		t.Fatalf("a share by an agent whose app grant lacks app_shared: %v", out)
+	}
+	if out := f.surfaceOK(t, withApp(true), share); out["app_note"] != nil {
+		t.Fatalf("a share by an agent whose app grant sets app_shared: %v", out)
+	}
+}

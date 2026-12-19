@@ -82,6 +82,8 @@ func newAppHarness(t *testing.T) *appHarness {
 		return h.defApp.Clone(), h.holds, h.defErr
 	})
 	h.r.now = func() time.Time { return h.clock }
+	// No surface of the harness's workspaces is shared unless a test says.
+	h.r.surfaceShared = func(context.Context, string, string) (bool, error) { return false, nil }
 	// The agent id differs from the run id: the registry files a run by its
 	// run id, which a binding names.
 	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_prog", UserID: "u1", TenantID: "tnt"})

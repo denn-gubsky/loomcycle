@@ -52,6 +52,9 @@ const (
 	AppModelUnavailable = "app_model_unavailable"
 	// AppCallFailed: the call broke (a panic in a hook or the tool).
 	AppCallFailed = "app_call_failed"
+	// AppSurfaceShared: a surface on the workspace is shared with other
+	// people and the grant does not set app_shared (RFC IO Q8, §7).
+	AppSurfaceShared = "app_surface_shared"
 )
 
 // The per-binding bounds the grant does not set (RFC IO §4.7).
@@ -100,6 +103,11 @@ type appRuns struct {
 	// audit takes the record of each call that may have written; nil (no
 	// audit sink) records none.
 	audit audit.Sink
+	// surfaceShared reports whether a surface on the tenant's workspace is
+	// shared with other people now: a member entry in force (RFC IH). Read
+	// at each call a grant without app_shared makes; nil refuses those
+	// calls, as a store fault does: what cannot be read is not allowed.
+	surfaceShared func(ctx context.Context, tenantID, workspaceID string) (bool, error)
 
 	mu   sync.Mutex
 	runs map[string]*appLiveRun
@@ -319,7 +327,7 @@ func sameAppGrant(a, b *config.AgentWorkspaceApp) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
-	if len(a.Tools) != len(b.Tools) || !slices.Equal(a.Scopes, b.Scopes) || a.Rate() != b.Rate() {
+	if len(a.Tools) != len(b.Tools) || !slices.Equal(a.Scopes, b.Scopes) || a.Rate() != b.Rate() || a.AppShared != b.AppShared {
 		return false
 	}
 	for tool, names := range a.Tools {
@@ -330,6 +338,34 @@ func sameAppGrant(a, b *config.AgentWorkspaceApp) bool {
 	}
 	ab, bb := a.ModelBudget, b.ModelBudget
 	return (ab == nil) == (bb == nil) && (ab == nil || *ab == *bb)
+}
+
+// sharedRefusal refuses a call made while a surface on the binding's
+// workspace is shared with other people, unless grant sets app_shared (RFC
+// IO Q8, §7): the members' gestures reach the program, and the program acts
+// with the run's authority, so others driving it is the author's opt-in.
+// The binding is not ended: the grant has not changed, and unsharing the
+// surface lets the next call through. Any member entry in force counts,
+// a group's or an agent member's too, whoever it holds: the store cannot
+// say a group or another run holds only the owner, and a guess must not
+// widen.
+func (r *appRuns) sharedRefusal(ctx context.Context, e *appLiveRun, key AppBindingKey, grant *config.AgentWorkspaceApp) *appgrant.Error {
+	if grant.AppShared {
+		return nil
+	}
+	if r.surfaceShared == nil {
+		return appRefused(AppSurfaceShared, "whether this workspace's surface is shared cannot be read here, and the app grant does not set app_shared")
+	}
+	shared, err := r.surfaceShared(ctx, tools.RunIdentity(e.live.Ctx).TenantID, key.WorkspaceID)
+	switch {
+	case err != nil:
+		slog.WarnContext(ctx, "workspace app call: whether the surface is shared could not be read", "run_id", key.RunID, "workspace_id", key.WorkspaceID, "err", err)
+		return appRefused(AppRunNotLive, "whether this workspace's surface is shared cannot be read now; try again")
+	case shared:
+		return appRefused(AppSurfaceShared, "a surface on this workspace is shared with other people, and the agent's app grant does not set app_shared: "+
+			"a program acts with the run's authority, so it is not called while others can drive it; the surface's owner may unshare it")
+	}
+	return nil
 }
 
 // end removes a binding: a call that found it changed ends it for good, so a
@@ -475,6 +511,11 @@ func (r *appRuns) callChecked(ctx context.Context, key AppBindingKey, tool strin
 		return refuse(appRefused(AppRateLimited, "over the binding's %d calls per second", grant.Rate()))
 	}
 	rec.record = true
+	// After the rate, so the store read it costs is bounded by the grant's
+	// rate, and the refusal is in the transcript like the grant's own.
+	if refusal := r.sharedRefusal(ctx, e, key, grant); refusal != nil {
+		return refuse(refusal)
+	}
 	g := tools.AppGrantOf(grant)
 	g.Workspace, g.WorkspaceID = b.workspace, key.WorkspaceID
 	// §6 and the grant before the run's hooks see the call; ExecuteApp asks
@@ -668,6 +709,37 @@ func (s *Server) appDefGrant(l loop.LiveRun) (*config.AgentWorkspaceApp, bool, e
 		app = def.Workspace.App
 	}
 	return app, config.HoldsTool(def.Tools, "Workspace"), nil
+}
+
+// appSurfaceShared reports whether a live surface on the tenant's workspace
+// has a member entry in force (RFC IH §6.1): the exposure's Shared mark is
+// set by its first member write and cleared when no entry is left, so only
+// a marked surface's entries are read, and an expired entry the sweep has
+// not removed yet does not count. With no store there is no surface.
+func (s *Server) appSurfaceShared(ctx context.Context, tenantID, workspaceID string) (bool, error) {
+	if s.store == nil {
+		return false, nil
+	}
+	exps, err := s.store.WorkspaceExposureListByWorkspace(ctx, tenantID, workspaceID)
+	if err != nil {
+		return false, err
+	}
+	now := time.Now()
+	for _, exp := range exps {
+		if !exp.Live() || !exp.Shared {
+			continue
+		}
+		ms, err := s.store.WorkspaceExposureMemberList(ctx, tenantID, exp.ID)
+		if err != nil {
+			return false, err
+		}
+		for _, m := range ms {
+			if m.Active(now) {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }
 
 // appMaxRequest is the program call's size bound: 1 MiB, never above the

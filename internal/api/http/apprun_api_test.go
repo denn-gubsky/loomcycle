@@ -33,7 +33,11 @@ func appRow(id, run string) store.WorkspaceRow {
 // holds the rows the calls name (appAddrCall puts each as the dispatcher
 // just read it) and the runs a test sets.
 func appAddrServer(h *appHarness) *Server {
-	return &Server{appRuns: h.r, replicaID: "r1", store: &appRunStore{runs: map[string]store.Run{}, rows: map[string]store.WorkspaceRow{}}}
+	s := &Server{appRuns: h.r, replicaID: "r1", store: &appRunStore{runs: map[string]store.Run{}, rows: map[string]store.WorkspaceRow{}}}
+	// Whether a surface is shared is read as the server reads it, from the
+	// store's exposures and member entries (RFC IO Q8).
+	h.r.surfaceShared = s.appSurfaceShared
+	return s
 }
 
 func appStoreOf(s *Server) *appRunStore { return s.store.(*appRunStore) }
@@ -235,6 +239,38 @@ type appRunStore struct {
 	onGet func()
 	// getErr, when set, is every WorkspaceGet's answer: a store fault.
 	getErr error
+	// exposures are the live surfaces by workspace id, and members their
+	// entries by exposure id; exposureErr, when set, answers every list.
+	exposures   map[string][]store.WorkspaceExposure
+	members     map[string][]store.WorkspaceExposureMember
+	exposureErr error
+}
+
+func (a *appRunStore) WorkspaceExposureListByWorkspace(_ context.Context, tenant, workspaceID string) ([]store.WorkspaceExposure, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.exposureErr != nil {
+		return nil, a.exposureErr
+	}
+	var out []store.WorkspaceExposure
+	for _, e := range a.exposures[workspaceID] {
+		if e.TenantID == tenant {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
+func (a *appRunStore) WorkspaceExposureMemberList(_ context.Context, tenant, exposureID string) ([]store.WorkspaceExposureMember, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var out []store.WorkspaceExposureMember
+	for _, m := range a.members[exposureID] {
+		if m.TenantID == tenant {
+			out = append(out, m)
+		}
+	}
+	return out, nil
 }
 
 func (a *appRunStore) put(row store.WorkspaceRow) {

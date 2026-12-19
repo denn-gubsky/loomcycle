@@ -968,6 +968,7 @@ func New(cfg *config.Config, pr ProviderResolver, builtinTools []tools.Tool, sem
 	}
 	s.residentReg = newResidentRegistry() // RFC BK: resident interactive sub-agents
 	s.appRuns = newAppRuns(s.appEnabled, s.appMaxRequest, s.appDefGrant)
+	s.appRuns.surfaceShared = s.appSurfaceShared
 	// nil-safe: no redactor masks nothing.
 	s.appRuns.redactJSON, s.appRuns.redact = s.redactor.Bytes, s.redactor.String
 	s.liveChildren = tools.NewLiveChildren(s.maxLiveChildren)
