@@ -206,7 +206,9 @@ export class WorkspaceAppTransport {
     if (u.protocol !== "http:" && u.protocol !== "https:") {
       throw new WorkspaceModeError("workspace_address_invalid", `${WORKSPACE_API_URL_ENV} is not an http(s) URL`);
     }
-    return new WorkspaceAppTransport(raw.replace(/\/+$/, ""), opts.fetch ?? fetch);
+    let end = raw.length;
+    while (end > 0 && raw[end - 1] === "/") end--;
+    return new WorkspaceAppTransport(raw.slice(0, end), opts.fetch ?? fetch);
   }
 
   /** POST `/v1/call` with `{tool, input}` and return the tool's result:

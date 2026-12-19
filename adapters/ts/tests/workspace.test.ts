@@ -293,6 +293,16 @@ describe("fromWorkspace: the address", () => {
     }
   });
 
+  it("drops every trailing slash of the address", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response("{}", { status: 200 }));
+    const client = LoomcycleClient.fromWorkspace({
+      env: { LOOMCYCLE_API_URL: BASE + "/".repeat(10000) },
+      fetch: fetchMock as unknown as typeof fetch,
+    });
+    await client.path({ op: "ls", path: "/" });
+    expect(fetchMock.mock.calls[0]![0]).toBe(`${BASE}/v1/call`);
+  });
+
   it("is read from process.env by default", async () => {
     const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response("{}", { status: 200 }));
     vi.stubEnv("LOOMCYCLE_API_URL", ADDRESS);
