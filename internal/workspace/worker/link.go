@@ -153,7 +153,7 @@ func (w *worker) linkEnv(ctx context.Context, id, real string, linked bool) []st
 // kernelLinkEnv is kernel.Options.EnvFor: a kernel starts within the cell
 // that set the workspace's flag (setLinked), so the flag is that cell's.
 func (w *worker) kernelLinkEnv(ctx context.Context, id, dir string) []string {
-	return w.linkEnv(ctx, id, dir, w.servers.isLinked(id))
+	return append(w.linkEnv(ctx, id, dir, w.servers.isLinked(id)), w.apiEnv(ctx, id, dir, w.servers.isAPI(id))...)
 }
 
 // kernelLinkPath is kernel.Options.PathFor, read as kernelLinkEnv is.

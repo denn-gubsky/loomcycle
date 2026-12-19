@@ -517,7 +517,7 @@ func (w *worker) session(parent context.Context, conn *grpc.ClientConn, log *slo
 	}
 	log.Info("attached to the dispatcher", "engine", w.opt.Engine, "capacity", w.opt.Capacity, "toolchains", w.opt.Toolchains, "held", len(held))
 	// While attached, this connection can carry the sessions' requests out.
-	defer w.links.add(client)()
+	defer w.links.add(client, ctl.GetWelcome().GetReplicaId())()
 
 	var wg sync.WaitGroup
 	defer wg.Wait()

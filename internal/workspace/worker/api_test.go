@@ -1,0 +1,433 @@
+package worker
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+
+	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/workerlink"
+	"github.com/denn-gubsky/loomcycle/internal/workspace"
+	"github.com/denn-gubsky/loomcycle/internal/workspace/dispatch"
+	"github.com/denn-gubsky/loomcycle/internal/workspace/engine"
+	"github.com/denn-gubsky/loomcycle/internal/workspace/kernel"
+	"github.com/denn-gubsky/loomcycle/internal/workspace/workspacepb"
+)
+
+// RFC IO PR4: a workspace program's app address on the worker.
+
+// apiRig is a host worker attached to one dispatcher per replica, each
+// answering Api streams with answer (the host engine allowed), holding ws_a
+// and ws_b of run-a and run-b.
+type apiRig struct {
+	w *worker
+	// cores are the dispatchers by replica id.
+	cores map[string]*dispatch.Dispatcher
+	mu    sync.Mutex
+	// seen are the calls each replica was asked, in order.
+	seen   map[string][]dispatch.ApiCall
+	rows   map[string][]string
+	answer func(replica string, row store.WorkspaceRow, c dispatch.ApiCall) dispatch.ApiAnswer
+}
+
+func newApiRig(t *testing.T, replicas ...string) *apiRig {
+	t.Helper()
+	g := &apiRig{cores: map[string]*dispatch.Dispatcher{}, seen: map[string][]dispatch.ApiCall{}, rows: map[string][]string{}}
+	g.answer = func(string, store.WorkspaceRow, dispatch.ApiCall) dispatch.ApiAnswer {
+		return dispatch.ApiAnswer{Status: http.StatusOK, Body: []byte(`{"result":"ok","is_error":false}`)}
+	}
+	rows := &rowStore{rows: []store.WorkspaceRow{
+		{ID: "ws_a", TenantID: "acme", UserID: "alice", WorkerID: "tenant:acme/w1", OwnerRunID: "run-a", State: store.WorkspaceReady},
+		{ID: "ws_b", TenantID: "acme", UserID: "alice", WorkerID: "tenant:acme/w1", OwnerRunID: "run-b", State: store.WorkspaceReady},
+	}}
+	root := t.TempDir()
+	for _, id := range []string{"ws_a", "ws_b"} {
+		if err := os.Mkdir(filepath.Join(root, id), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := &worker{opt: Options{Token: linkWorkerToken, ID: "w1", Root: root, Engine: workspace.EngineHost, Capacity: 4, IdleStreams: 1},
+		log: slog.Default(), engine: &engine.Host{}}
+	w.kernels = kernel.NewManager(kernel.Options{Engine: w.engine, DriverDir: filepath.Join(root, driversDir), MarkDir: root, EnvFor: w.kernelLinkEnv, PathFor: w.kernelLinkPath})
+	g.w = w
+	ctx, cancel := context.WithCancel(context.Background())
+	var wg sync.WaitGroup
+	t.Cleanup(func() { cancel(); wg.Wait(); w.servers.Close(); w.kernels.Close() })
+	for _, replica := range replicas {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := dispatch.New(dispatch.Options{ReplicaID: replica})
+		d.Activate(rows, func(_ context.Context, bearer string) (auth.Principal, bool) {
+			if bearer != linkWorkerToken {
+				return auth.Principal{}, false
+			}
+			return auth.Principal{TenantID: "acme", Subject: "worker", Scopes: []string{auth.ScopeWorkersAttach}, TokenDefID: "def-w"}, true
+		})
+		d.SetApi(func(_ context.Context, row store.WorkspaceRow, c dispatch.ApiCall) dispatch.ApiAnswer {
+			g.mu.Lock()
+			g.seen[replica] = append(g.seen[replica], c)
+			g.rows[replica] = append(g.rows[replica], row.ID)
+			answer := g.answer
+			g.mu.Unlock()
+			return answer(replica, row, c)
+		}, func() bool { return true })
+		go func() { _ = d.Serve(l) }()
+		t.Cleanup(d.Stop)
+		conn, err := grpc.NewClient(l.Addr().String(), append(workerlink.DialOptions(), grpc.WithTransportCredentials(insecure.NewCredentials()))...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.Close() })
+		g.cores[replica] = d
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = w.session(ctx, conn, slog.Default())
+		}()
+		deadline := time.Now().Add(10 * time.Second)
+		for w.links.onReplica(replica) == nil || len(d.Workers()) == 0 {
+			if time.Now().After(deadline) {
+				t.Fatalf("the worker did not attach to %s", replica)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	return g
+}
+
+func (g *apiRig) setAnswer(f func(replica string, row store.WorkspaceRow, c dispatch.ApiCall) dispatch.ApiAnswer) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.answer = f
+}
+
+func (g *apiRig) calls(replica string) []dispatch.ApiCall {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return append([]dispatch.ApiCall(nil), g.seen[replica]...)
+}
+
+// execOutput runs command in id as an op with OpStart.api set to api.
+func (g *apiRig) execOutput(t *testing.T, id string, api bool, command string) string {
+	t.Helper()
+	raw, _ := json.Marshal(workspace.ExecArgs{Command: command, TimeoutMS: 10_000})
+	a := g.w.run(context.Background(), &workspacepb.OpStart{WorkspaceId: id, Op: workspace.OpExec, Args: raw, Api: api}, nil)
+	if a.class != "" {
+		t.Fatalf("exec: %s %s", a.class, a.detail)
+	}
+	var ans workspace.ExecAnswer
+	if err := json.Unmarshal(a.output, &ans); err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(ans.Output)
+}
+
+// apiURLOf is the address an api exec of id finds.
+func (g *apiRig) apiURLOf(t *testing.T, id string) *url.URL {
+	t.Helper()
+	raw := g.execOutput(t, id, true, "printenv "+workspace.ApiURLEnv)
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "http" || u.Hostname() != "127.0.0.1" || len(strings.Trim(u.Path, "/")) < 64 {
+		t.Fatalf("app url %q: want http://127.0.0.1:<port>/<256-bit secret>", raw)
+	}
+	return u
+}
+
+func apiDo(t *testing.T, method, u, host string, body []byte) (int, http.Header, string) {
+	t.Helper()
+	req, err := http.NewRequest(method, u, bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if host != "" {
+		req.Host = host
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, resp.Header, string(b)
+}
+
+// Only a process whose op carried OpStart.api finds LOOMCYCLE_API_URL: an
+// exec without the flag finds none, and the link's address is never the
+// app's.
+func TestApi_OnlyAnApiOpsProcessFindsTheAddress(t *testing.T) {
+	g := newApiRig(t, "r1")
+	u := g.apiURLOf(t, "ws_a")
+	if got := g.execOutput(t, "ws_a", false, "printenv "+workspace.ApiURLEnv+" || echo none"); got != "none" {
+		t.Errorf("an exec without the flag found %q", got)
+	}
+	if again := g.apiURLOf(t, "ws_a"); again.String() != u.String() {
+		t.Errorf("a second api exec found %s, want the same %s", again, u)
+	}
+	if other := g.apiURLOf(t, "ws_b"); other.String() == u.String() || other.Path == u.Path {
+		t.Errorf("ws_b's address %s shares ws_a's", other)
+	}
+	if l, err := g.w.linkURL(context.Background(), "ws_a", filepath.Join(g.w.opt.Root, "ws_a")); err != nil || l == u.String() {
+		t.Errorf("the link's address %q, %v is the app's", l, err)
+	}
+}
+
+// The address answers only its own Host and secret: a wrong secret, a
+// shortened one, none, and another Host (a rebound DNS name) are a bare 404
+// that names nothing, and the core is never asked.
+func TestApi_WrongSecretOrHostIsABare404(t *testing.T) {
+	g := newApiRig(t, "r1")
+	u := g.apiURLOf(t, "ws_a")
+	secret := strings.Trim(u.Path, "/")
+	for name, c := range map[string]struct{ url, host string }{
+		"wrong secret": {"http://" + u.Host + "/" + strings.Repeat("0", len(secret)) + "/v1/self", ""},
+		"short secret": {"http://" + u.Host + "/" + secret[:10] + "/v1/self", ""},
+		"no secret":    {"http://" + u.Host + "/v1/self", ""},
+		"another host": {u.String() + "/v1/self", "evil.example:" + u.Port()},
+	} {
+		if code, _, body := apiDo(t, http.MethodGet, c.url, c.host, nil); code != http.StatusNotFound || body != "" {
+			t.Errorf("%s: %d %q, want a bare 404", name, code, body)
+		}
+	}
+	if n := len(g.calls("r1")); n != 0 {
+		t.Fatalf("the core was asked %d refused calls", n)
+	}
+	if code, _, body := apiDo(t, http.MethodGet, u.String()+"/v1/self", "", nil); code != http.StatusOK || !strings.Contains(body, `"ok"`) {
+		t.Fatalf("self = %d %s", code, body)
+	}
+}
+
+// A call reaches the core as the workspace it arrived on, with its body
+// whole; the core's status, Retry-After and body come back as they are. A
+// path or method the address does not take is refused on the worker.
+func TestApi_ACallReachesTheCoreAndItsAnswerComesBack(t *testing.T) {
+	g := newApiRig(t, "r1")
+	u := g.apiURLOf(t, "ws_b")
+	g.setAnswer(func(_ string, row store.WorkspaceRow, c dispatch.ApiCall) dispatch.ApiAnswer {
+		return dispatch.ApiAnswer{Status: http.StatusTooManyRequests, RetryAfter: 1, Body: []byte(`{"error":"rate_limited","detail":"x"}`)}
+	})
+	body := []byte(`{"tool":"Path","input":{"op":"ls"}}`)
+	code, h, got := apiDo(t, http.MethodPost, u.String()+"/v1/call", "", body)
+	if code != http.StatusTooManyRequests || h.Get("Retry-After") != "1" || got != `{"error":"rate_limited","detail":"x"}` {
+		t.Fatalf("a call = %d %v %s", code, h, got)
+	}
+	calls := g.calls("r1")
+	if len(calls) != 1 || calls[0].Call != workspace.ApiCallCall || string(calls[0].Body) != string(body) || g.rows["r1"][0] != "ws_b" {
+		t.Fatalf("the core was asked %+v for %v", calls, g.rows["r1"])
+	}
+	for name, c := range map[string]struct {
+		method, path string
+		want         int
+	}{
+		"unknown path":  {http.MethodGet, "/v1/runs", http.StatusNotFound},
+		"get call":      {http.MethodGet, "/v1/call", http.StatusMethodNotAllowed},
+		"post self":     {http.MethodPost, "/v1/self", http.StatusMethodNotAllowed},
+		"traverse path": {http.MethodGet, "/v1/self/../call", http.StatusNotFound},
+	} {
+		if code, _, _ := apiDo(t, c.method, u.String()+c.path, "", nil); code != c.want {
+			t.Errorf("%s: %d, want %d", name, code, c.want)
+		}
+	}
+	if n := len(g.calls("r1")); n != 1 {
+		t.Errorf("the core was asked %d calls, want only the one", n)
+	}
+	big := bytes.Repeat([]byte("x"), workspace.ApiMaxRequestBytes+1)
+	if code, _, _ := apiDo(t, http.MethodPost, u.String()+"/v1/call", "", big); code != http.StatusRequestEntityTooLarge {
+		t.Errorf("an oversize request: %d, want 413", code)
+	}
+}
+
+// A core that does not run the call's run names the replica that does, and
+// the worker sends the call once more, on its connection to that replica
+// (RFC IO Q-A). A second redirect, one naming the replica that sent it, or
+// one naming a replica the worker is not attached to, is answered
+// run_not_live: the worker never sends a call a third time.
+func TestApi_WrongReplicaIsRedirectedOnce(t *testing.T) {
+	g := newApiRig(t, "r1", "r2")
+	u := g.apiURLOf(t, "ws_a")
+	_, first := g.w.links.pickWithReplica()
+	second := map[string]string{"r1": "r2", "r2": "r1"}[first]
+
+	g.setAnswer(func(replica string, _ store.WorkspaceRow, _ dispatch.ApiCall) dispatch.ApiAnswer {
+		if replica == first {
+			return dispatch.ApiAnswer{WrongReplica: second}
+		}
+		return dispatch.ApiAnswer{Status: http.StatusOK, Body: []byte(`{"from":"` + replica + `"}`)}
+	})
+	code, _, body := apiDo(t, http.MethodPost, u.String()+"/v1/call", "", []byte(`{"tool":"Path","input":{}}`))
+	if code != http.StatusOK || body != `{"from":"`+second+`"}` {
+		t.Fatalf("a redirected call = %d %s, want 200 from %s", code, body, second)
+	}
+	if a, b := len(g.calls(first)), len(g.calls(second)); a != 1 || b != 1 {
+		t.Fatalf("calls: %s %d, %s %d; want one each", first, a, second, b)
+	}
+	if got := string(g.calls(second)[0].Body); got != `{"tool":"Path","input":{}}` {
+		t.Errorf("the redirected call carried %q", got)
+	}
+
+	for name, redirect := range map[string]func(replica string) string{
+		"ping-pong":       otherReplica,
+		"names itself":    func(replica string) string { return replica },
+		"unknown replica": func(string) string { return "r9" },
+	} {
+		before := len(g.calls("r1")) + len(g.calls("r2"))
+		g.setAnswer(func(replica string, _ store.WorkspaceRow, _ dispatch.ApiCall) dispatch.ApiAnswer {
+			return dispatch.ApiAnswer{WrongReplica: redirect(replica)}
+		})
+		code, _, body := apiDo(t, http.MethodGet, u.String()+"/v1/self", "", nil)
+		if code != http.StatusServiceUnavailable || !strings.Contains(body, "run_not_live") {
+			t.Errorf("%s: %d %s, want 503 run_not_live", name, code, body)
+		}
+		if n := len(g.calls("r1")) + len(g.calls("r2")) - before; n > 2 {
+			t.Errorf("%s: the call was sent %d times, at most twice", name, n)
+		}
+	}
+}
+
+// otherReplica is the other of the rig's two replicas.
+func otherReplica(replica string) string {
+	if replica == "r1" {
+		return "r2"
+	}
+	return "r1"
+}
+
+// A durable workspace parked and reopened gets a new address: the old one
+// answers nothing, and a process of the reopened workspace finds the new
+// one. A removal closes it too.
+func TestApi_ReopenedDurableWorkspaceGetsANewAddressAndTheOldIsDead(t *testing.T) {
+	g := newApiRig(t, "r1")
+	old := g.apiURLOf(t, "ws_a")
+	if a := g.w.run(context.Background(), &workspacepb.OpStart{WorkspaceId: "ws_a", Op: workspace.OpPark}, nil); a.class != "" {
+		t.Fatalf("park: %s %s", a.class, a.detail)
+	}
+	cl := &http.Client{Timeout: 3 * time.Second}
+	if resp, err := cl.Get(old.String() + "/v1/self"); err == nil {
+		resp.Body.Close()
+		t.Fatalf("the parked workspace's old address answered %d", resp.StatusCode)
+	}
+	reopened := g.apiURLOf(t, "ws_a")
+	if reopened.Path == old.Path {
+		t.Fatalf("the reopened workspace kept its secret %s", old.Path)
+	}
+	if resp, err := cl.Get(old.String() + "/v1/self"); err == nil {
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("the old address answered %d after the reopen", resp.StatusCode)
+		}
+	}
+	if code, _, _ := apiDo(t, http.MethodGet, reopened.String()+"/v1/self", "", nil); code != http.StatusOK {
+		t.Fatalf("the new address = %d", code)
+	}
+	g.w.servers.Drop("ws_a")
+	if resp, err := cl.Get(reopened.String() + "/v1/self"); err == nil {
+		resp.Body.Close()
+		t.Errorf("an address after removal answered %d", resp.StatusCode)
+	}
+}
+
+// A kernel started by a cell whose op carried the flag finds the address.
+func TestApi_AnApiCellsKernelFindsTheAddress(t *testing.T) {
+	requirePython(t)
+	g := newApiRig(t, "r1")
+	u := g.apiURLOf(t, "ws_a")
+	raw, _ := json.Marshal(workspace.RunCellArgs{Kernel: kernel.Python, Code: "import os\nos.environ.get('" + workspace.ApiURLEnv + "')", TimeoutMS: 10_000, GraceMS: 2_000})
+	a := g.w.run(context.Background(), &workspacepb.OpStart{WorkspaceId: "ws_a", Op: workspace.OpRunCell, Args: raw, Api: true}, nil)
+	if a.class != "" {
+		t.Fatalf("run_cell: %s %s", a.class, a.detail)
+	}
+	if !strings.Contains(string(a.output), u.String()) {
+		t.Fatalf("the kernel's variable: %s, want %s", a.output, u)
+	}
+}
+
+// The round trip of a small call, program to core and back, on the host
+// engine: p50 over 200 calls, reported, and held under 20 ms unless
+// LOOMCYCLE_TEST_SKIP_TIMING is set.
+func TestApi_RoundTripP50(t *testing.T) {
+	g := newApiRig(t, "r1")
+	u := g.apiURLOf(t, "ws_a").String() + "/v1/call"
+	body := []byte(`{"tool":"Path","input":{"op":"ls"}}`)
+	cl := &http.Client{Timeout: 5 * time.Second}
+	var took []time.Duration
+	for range 200 {
+		start := time.Now()
+		resp, err := cl.Post(u, "application/json", bytes.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("a call = %d", resp.StatusCode)
+		}
+		took = append(took, time.Since(start))
+	}
+	sort.Slice(took, func(i, j int) bool { return took[i] < took[j] })
+	p50, p99 := took[len(took)/2], took[len(took)*99/100]
+	t.Logf("app address round trip: p50 %v, p99 %v", p50, p99)
+	if os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") == "" && p50 > 20*time.Millisecond {
+		t.Errorf("p50 %v, want under 20ms", p50)
+	}
+}
+
+// In a container session a process whose op carried the flag reaches the
+// app address through the session's own relay (its own instance and secret,
+// not the link's); the address from the worker's host reaches nothing.
+func TestApi_AContainerSessionReachesTheAddressThroughItsRelay(t *testing.T) {
+	cli, image := requireRelayImage(t)
+	g := newApiRig(t, "r1")
+	c, err := engine.NewContainer(engine.ContainerOptions{
+		CLI: cli, Image: image, User: fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), WorkerKey: engine.WorkerKey(t.Name(), g.w.opt.Root),
+		MemoryMB: 256, Pids: 128, TmpMB: 16,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	g.w.engine, g.w.opt.Engine = c, workspace.EngineContainer
+	script := `import json, os, urllib.request
+u = os.environ["` + workspace.ApiURLEnv + `"]
+r = urllib.request.urlopen(urllib.request.Request(u + "/v1/call", data=json.dumps({"tool": "Path", "input": {}}).encode(), method="POST"), timeout=10)
+print(r.status, r.read().decode())`
+	got := g.execOutput(t, "ws_a", true, "python3 -c '"+script+"'")
+	if !strings.HasPrefix(got, "200 ") || !strings.Contains(got, `"result":"ok"`) {
+		t.Fatalf("a call from the session: %q", got)
+	}
+	if calls := g.calls("r1"); len(calls) != 1 || string(calls[0].Body) != `{"tool": "Path", "input": {}}` {
+		t.Fatalf("the core was asked %+v", calls)
+	}
+	raw, err := g.w.apiURL(context.Background(), "ws_a", filepath.Join(g.w.opt.Root, "ws_a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	link, err := g.w.linkURL(context.Background(), "ws_a", filepath.Join(g.w.opt.Root, "ws_a"))
+	if err == nil && link == raw {
+		t.Errorf("the session's app address is its link's")
+	}
+	cl := &http.Client{Timeout: 3 * time.Second}
+	if resp, err := cl.Get(raw + "/v1/self"); err == nil {
+		resp.Body.Close()
+		if resp.StatusCode == http.StatusOK {
+			t.Errorf("the worker's host reached the session's app address (%d)", resp.StatusCode)
+		}
+	}
+}
