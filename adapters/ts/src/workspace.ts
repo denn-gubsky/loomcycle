@@ -52,6 +52,9 @@ export type AppRefusalCode =
   | "unknown_call"
   | "method_not_allowed"
   | "invalid"
+  // The client's name for an answer with no named refusal, by its status
+  // (a 404: the address is wrong, or no longer served). Never retryable.
+  | "address_refused"
   | (string & {});
 
 /** Refusals that can clear on their own: the run is between replicas or
@@ -68,7 +71,13 @@ const RETRYABLE_APP_CODES: ReadonlySet<string> = new Set([
 /** A call the app address refused by name. `code` is the refusal's name
  *  ({@link AppRefusalCode}), `detail` its sentence, `status` the HTTP status
  *  it came with. `binding_ended` is final for this address: the run ended,
- *  the workspace was released or parked, or the grant changed. */
+ *  the workspace was released or parked, or the grant changed.
+ *
+ *  `retryable` says the refusal can clear on its own, not that the call did
+ *  nothing. An `unavailable` answer (the runtime's answer was lost or cut, or
+ *  the call ran out of time and was cancelled) may come after the call
+ *  already ran: a write may have been applied. Retry only a read or an
+ *  idempotent write; check before repeating any other. */
 export class WorkspaceAppError extends LoomcycleError {
   readonly detail: string;
   /** Seconds the address asked to wait before trying again, when it said. */
@@ -90,17 +99,27 @@ export class WorkspaceAppError extends LoomcycleError {
   }
 }
 
+/** The most of a tool's error text the message carries. */
+const TOOL_ERROR_MESSAGE_MAX = 1024;
+
 /** The tool ran and answered with its own error (the address's 422), as a
- *  model's call of it would get. `tool` names it; the message is the tool's
- *  text. `code` is the tool's own code when its text is a JSON object with a
- *  string `error` (Calc's refusals are). */
+ *  model's call of it would get. `tool` names it; `text` is the tool's whole
+ *  text, and the message its first 1 KiB (marked when cut), since a message
+ *  ends up in logs. `code` is the tool's own code when its text is a JSON
+ *  object with a string `error` (Calc's refusals are). */
 export class WorkspaceToolError extends LoomcycleError {
   readonly tool: string;
+  readonly text: string;
 
   constructor(tool: string, text: string, opts: { status: number; code?: string }) {
-    super(text || `${tool} failed`, { status: opts.status, bodyText: text.slice(0, 1024), code: opts.code });
+    const message =
+      text.length > TOOL_ERROR_MESSAGE_MAX
+        ? `${text.slice(0, TOOL_ERROR_MESSAGE_MAX)}… [${text.length - TOOL_ERROR_MESSAGE_MAX} more characters in .text]`
+        : text || `${tool} failed`;
+    super(message, { status: opts.status, bodyText: text.slice(0, 1024), code: opts.code });
     this.name = "WorkspaceToolError";
     this.tool = tool;
+    this.text = text;
   }
 }
 
@@ -289,8 +308,10 @@ function unsupported(what: string): WorkspaceModeError {
 }
 
 /** The error an answer other than 200 is: the tool's own error (422), else
- *  the refusal the body names. A body with no name (the relay's bare 404 for
- *  a wrong secret or Host) gets `unavailable`. */
+ *  the refusal the body names, else (a body with no name: the relay's bare
+ *  404 for a wrong secret or Host, its bare 400 for a cut body, a 405) the
+ *  name of its status. None of those clears by waiting, so none of them is
+ *  `unavailable`. */
 function answerError(tool: string, resp: Response, text: string): LoomcycleError {
   const body = jsonObject(text);
   if (resp.status === 422) {
@@ -299,7 +320,7 @@ function answerError(tool: string, resp: Response, text: string): LoomcycleError
       code: typeof body?.error === "string" ? body.error : undefined,
     });
   }
-  const code = typeof body?.error === "string" && body.error ? body.error : "unavailable";
+  const code = typeof body?.error === "string" && body.error ? body.error : unnamedRefusal(resp.status);
   const detail = typeof body?.detail === "string" ? body.detail : `the app address answered ${resp.status}`;
   const after = Number(resp.headers.get("Retry-After"));
   return new WorkspaceAppError(code, detail, {
@@ -307,6 +328,25 @@ function answerError(tool: string, resp: Response, text: string): LoomcycleError
     bodyText: text.slice(0, 1024),
     retryAfterS: Number.isFinite(after) && after > 0 ? after : undefined,
   });
+}
+
+/** The code of an answer whose body names none, by its status. */
+function unnamedRefusal(status: number): AppRefusalCode {
+  switch (status) {
+    case 404:
+      return "address_refused";
+    case 400:
+      return "invalid";
+    case 405:
+      return "method_not_allowed";
+    case 429:
+      return "rate_limited";
+    case 502:
+    case 503:
+    case 504:
+      return "unavailable";
+  }
+  return "address_refused";
 }
 
 function jsonObject(text: string): Record<string, unknown> | undefined {

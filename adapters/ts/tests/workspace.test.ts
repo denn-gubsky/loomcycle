@@ -245,12 +245,34 @@ describe("fromWorkspace: the address's answers are typed errors", () => {
     });
   }
 
-  it("a bare 404 (a wrong secret or Host at the relay) is unavailable", async () => {
-    const { client } = workspaceClient([{ status: 404, body: "" }]);
-    const err = (await client.memory({ op: "get" }).catch((e: unknown) => e)) as WorkspaceAppError;
-    expect(err).toBeInstanceOf(WorkspaceAppError);
-    expect(err.code).toBe("unavailable");
-    expect(err.message).not.toContain(SECRET);
+  // The relay answers a wrong secret or Host with a bare 404, a cut body
+  // with a bare 400, and a wrong method with a bare 405: none clears by
+  // waiting, so none may read as a retryable unavailable.
+  const unnamed: Array<{ status: number; code: string }> = [
+    { status: 404, code: "address_refused" },
+    { status: 400, code: "invalid" },
+    { status: 405, code: "method_not_allowed" },
+  ];
+  for (const u of unnamed) {
+    it(`a bare ${u.status} is ${u.code} and not retryable`, async () => {
+      const { client } = workspaceClient([{ status: u.status, body: "" }]);
+      const err = (await client.memory({ op: "get" }).catch((e: unknown) => e)) as WorkspaceAppError;
+      expect(err).toBeInstanceOf(WorkspaceAppError);
+      expect(err.code).toBe(u.code);
+      expect(err.status).toBe(u.status);
+      expect(err.retryable).toBe(false);
+      expect(err.message).not.toContain(SECRET);
+    });
+  }
+
+  it("a 422 longer than 1 KiB is cut in the message and kept whole in .text", async () => {
+    const long = "x".repeat(5000);
+    const { client } = workspaceClient([{ status: 422, body: long }]);
+    const err = (await client.memory({ op: "get" }).catch((e: unknown) => e)) as WorkspaceToolError;
+    expect(err).toBeInstanceOf(WorkspaceToolError);
+    expect(err.text).toBe(long);
+    expect(err.message.length).toBeLessThan(1100);
+    expect(err.message).toContain("3976 more characters in .text");
   });
 
   it("a 422 is the tool's own error, with Calc's code", async () => {
