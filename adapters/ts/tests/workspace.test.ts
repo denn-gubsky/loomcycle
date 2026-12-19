@@ -296,6 +296,36 @@ describe("fromWorkspace: the address's answers are typed errors", () => {
   });
 });
 
+describe("fromWorkspace: the shim's own inputs", () => {
+  it("takes a Request object and sends its body as the tool's input", async () => {
+    const { fetchMock } = workspaceClient([{ body: '{"ok":true}' }]);
+    const shim = (LoomcycleClient.fromWorkspace({
+      env: { LOOMCYCLE_API_URL: ADDRESS },
+      fetch: fetchMock as unknown as typeof fetch,
+    }) as unknown as { app: { fetchShim: typeof fetch } }).app.fetchShim;
+    const resp = await shim(
+      new Request(`${BASE}/v1/_path`, { method: "POST", body: JSON.stringify({ op: "ls", path: "/" }) }),
+    );
+    expect(resp.status).toBe(200);
+    expect(await resp.json()).toEqual({ ok: true });
+    expect(sentCall(fetchMock).body).toEqual({ tool: "Path", input: { op: "ls", path: "/" } });
+  });
+
+  it("refuses a request outside the app address without sending it", async () => {
+    const { fetchMock } = workspaceClient();
+    const shim = (LoomcycleClient.fromWorkspace({
+      env: { LOOMCYCLE_API_URL: ADDRESS },
+      fetch: fetchMock as unknown as typeof fetch,
+    }) as unknown as { app: { fetchShim: typeof fetch } }).app.fetchShim;
+    for (const url of ["http://127.0.0.1:41234/other/v1/_path", `${BASE}x/v1/_path`, "http://evil.example/v1/_path"]) {
+      const err = await shim(url, { method: "POST", body: "{}" }).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(WorkspaceModeError);
+      expect((err as WorkspaceModeError).code).toBe("workspace_unsupported");
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
 describe("fromWorkspace: the address", () => {
   it("is refused as missing when LOOMCYCLE_API_URL is unset or empty", () => {
     for (const env of [{}, { LOOMCYCLE_API_URL: "  " }]) {
