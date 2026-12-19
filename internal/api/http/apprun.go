@@ -103,7 +103,10 @@ type appRuns struct {
 
 	mu   sync.Mutex
 	runs map[string]*appLiveRun
-	gens atomic.Uint64
+	// addrs are the bindings the app address made, by workspace id
+	// (apprun_api.go): a workspace has at most one, of its owning run.
+	addrs map[string]appAddr
+	gens  atomic.Uint64
 }
 
 type appLiveRun struct {
@@ -204,7 +207,8 @@ type appBinding struct {
 
 func newAppRuns(enabled func() bool, maxRequest func() int,
 	defGrant func(loop.LiveRun) (*config.AgentWorkspaceApp, bool, error)) *appRuns {
-	return &appRuns{enabled: enabled, maxRequest: maxRequest, defGrant: defGrant, now: time.Now, drain: appDrainTimeout, runs: map[string]*appLiveRun{}}
+	return &appRuns{enabled: enabled, maxRequest: maxRequest, defGrant: defGrant, now: time.Now, drain: appDrainTimeout,
+		runs: map[string]*appLiveRun{}, addrs: map[string]appAddr{}}
 }
 
 // register is RunOptions.OnLive: it files the run by its run id and returns
@@ -233,6 +237,13 @@ func (r *appRuns) register(l loop.LiveRun) func() {
 		r.mu.Lock()
 		if r.runs[runID] == e {
 			delete(r.runs, runID)
+		}
+		// The run's address bindings go with it: they are e's, which
+		// finish ends. A resumed run under the same id binds afresh.
+		for ws, a := range r.addrs {
+			if a.e == e {
+				delete(r.addrs, ws)
+			}
 		}
 		r.mu.Unlock()
 		e.finish(r.drain)
@@ -352,12 +363,19 @@ func (b *appBinding) take(now time.Time, rate int) bool {
 // tool's result. ctx is the transport's: when it ends, the call is
 // cancelled, and when the run ends, the call is cancelled too.
 func (r *appRuns) call(ctx context.Context, key AppBindingKey, tool string, input json.RawMessage) tools.Result {
+	res, _ := r.callCoded(ctx, key, tool, input)
+	return res
+}
+
+// callCoded is call and, for a call refused or broken before its tool
+// answered, the named refusal ("" for a call its tool answered).
+func (r *appRuns) callCoded(ctx context.Context, key AppBindingKey, tool string, input json.RawMessage) (tools.Result, string) {
 	start := r.now()
 	res, rec := r.callChecked(ctx, key, tool, input, start)
 	if !rec.noted {
 		r.noteCall(key, tool, input, res, rec, r.now().Sub(start))
 	}
-	return res
+	return res, rec.code
 }
 
 // appCallRecord is what callChecked learned of one call, for noteCall.
@@ -389,9 +407,10 @@ func (r *appRuns) callChecked(ctx context.Context, key AppBindingKey, tool strin
 		rec.outcome, rec.code = "refused", e.Code
 		return tools.AppRefusal(e), rec
 	}
-	if !r.enabled() {
-		return refuse(appRefused(AppBindingEnded, "workspace.app.enabled is off"))
-	}
+	// The switch is read here but refused with the other ends below, so a
+	// binding the switch going off refuses is ended, not only refused: the
+	// switch coming back on does not revive it (§4.4).
+	off := !r.enabled()
 	e, ok := r.live(key.RunID)
 	if !ok || e.live.Ctx.Err() != nil || !e.enter() {
 		return refuse(appRefused(AppRunNotLive, "run %s is not running here", key.RunID))
@@ -420,7 +439,15 @@ func (r *appRuns) callChecked(ctx context.Context, key AppBindingKey, tool strin
 	if n := r.maxRequest(); len(input) > n {
 		return refuse(appRefused(AppTooLarge, "the request is %d bytes, over the %d a call may carry", len(input), n))
 	}
-	grant, refusal := r.holdsNow(e, b)
+	var (
+		grant   *config.AgentWorkspaceApp
+		refusal *appgrant.Error
+	)
+	if off {
+		refusal = appRefused(AppBindingEnded, "workspace.app.enabled is off")
+	} else {
+		grant, refusal = r.holdsNow(e, b)
+	}
 	if refusal == nil {
 		app, holds, err := r.defGrant(e.live)
 		switch {

@@ -45,6 +45,10 @@ type servers struct {
 	// with the servers too.
 	linked map[string]bool
 	links  map[string]*linkServer
+	// apiOn are the workspaces the latest cell said get the app address,
+	// and apis their app addresses (api.go); they go with the servers too.
+	apiOn map[string]bool
+	apis  map[string]*linkServer
 	// closed is set by Close: no link address is made after it.
 	closed bool
 }
@@ -77,6 +81,10 @@ func (s *servers) init() {
 	if s.links == nil {
 		s.linked = map[string]bool{}
 		s.links = map[string]*linkServer{}
+	}
+	if s.apis == nil {
+		s.apiOn = map[string]bool{}
+		s.apis = map[string]*linkServer{}
 	}
 }
 
@@ -145,6 +153,9 @@ func (s *servers) Drop(id string) {
 	// leaves nothing to post into. So does its link's.
 	s.dropInbox(id)
 	s.dropLink(id)
+	// And its app address: a process of the next run in a reopened durable
+	// workspace gets a new one, and nothing reaches the old (RFC IO §4.4).
+	s.dropApi(id)
 }
 
 // stopAll stops every server of m at once and returns when each is reaped
@@ -164,8 +175,8 @@ func stopAll(m map[string]*server) {
 // Close kills every server: the worker is stopping.
 func (s *servers) Close() {
 	s.mu.Lock()
-	all, inboxes, links := s.by, s.inboxes, s.links
-	s.by, s.next, s.inboxes, s.linked, s.links = nil, nil, nil, nil, nil
+	all, inboxes, links, apis := s.by, s.inboxes, s.links, s.apis
+	s.by, s.next, s.inboxes, s.linked, s.links, s.apiOn, s.apis = nil, nil, nil, nil, nil, nil, nil
 	s.closed = true
 	s.mu.Unlock()
 	for _, m := range all {
@@ -175,6 +186,9 @@ func (s *servers) Close() {
 		b.close()
 	}
 	for _, l := range links {
+		l.close()
+	}
+	for _, l := range apis {
 		l.close()
 	}
 }
@@ -370,6 +384,7 @@ func (w *worker) startServer(ctx context.Context, id, real string, in workspace.
 		w.log.Warn("workspace updates unavailable for a server", "workspace_id", id, "err", err)
 	}
 	env = append(env, w.linkEnv(ctx, id, real, linked)...)
+	env = append(env, w.apiEnv(ctx, id, real, apiOf(ctx))...)
 	p, err := w.engine.Start(ctx, engine.StartRequest{Workspace: id, Root: real, Dir: dir, Command: in.Command, Env: env, PathPrefix: w.linkPath(linked)})
 	if err != nil {
 		w.servers.remove(id, srv.info.Server)

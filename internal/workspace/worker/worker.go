@@ -432,6 +432,8 @@ type worker struct {
 	// links are the attached connections a session's request out is sent
 	// to the core on (egress_client.go).
 	links egressLinks
+	// apiWaitForTest, when set, replaces apiAnswerWait. Tests only.
+	apiWaitForTest time.Duration
 	// mech is the checkpoint mechanism probed at start (RFC GW §5.4);
 	// empty copies.
 	mech string
@@ -517,7 +519,7 @@ func (w *worker) session(parent context.Context, conn *grpc.ClientConn, log *slo
 	}
 	log.Info("attached to the dispatcher", "engine", w.opt.Engine, "capacity", w.opt.Capacity, "toolchains", w.opt.Toolchains, "held", len(held))
 	// While attached, this connection can carry the sessions' requests out.
-	defer w.links.add(client)()
+	defer w.links.add(client, ctl.GetWelcome().GetReplicaId())()
 
 	var wg sync.WaitGroup
 	defer wg.Wait()

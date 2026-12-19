@@ -305,6 +305,11 @@ func (m *Manager) unpin(ctx context.Context, r store.WorkspaceRow) error {
 	kept := m.parkSurfaces(ctx, r)
 	// Ruling Q4: a checkout does not survive the pin.
 	m.checkouts.forget(r.ID)
+	// Nor does its program's binding (RFC IO §4.4): a reopen gets a new
+	// one, with the next run's authority. Ended again once the pin has
+	// moved, as at a removal.
+	m.appEnd(r)
+	defer m.appEnd(r)
 	persistReason := ""
 	if !m.persist.Enabled {
 		persistReason = SurfacePersistOff

@@ -166,6 +166,10 @@ func (w *worker) run(ctx context.Context, start *workspacepb.OpStart, input []by
 	// The id holds no separator, so dir is a direct child of the root, or
 	// the root it is bound to on a personal worker (RFC GW §4.5).
 	dir := w.wsDir(id)
+	// The op's own OpStart.api: a command or a server it starts is given
+	// the app address (api.go), read from ctx where the link's flag is
+	// passed on.
+	ctx = withAPI(ctx, start.GetApi())
 	switch start.GetOp() {
 	case workspace.OpOpen:
 		return hidePaths(w.open(id, dir, start.GetArgs()), false, dir, w.opt.Root)
@@ -258,6 +262,7 @@ func (w *worker) run(ctx context.Context, start *workspacepb.OpStart, input []by
 			// A kernel outlives the cell that started it, so EnvFor reads
 			// the workspace's flag as the latest cell set it.
 			w.servers.setLinked(id, start.GetLink())
+			w.servers.setAPI(id, start.GetApi())
 		}
 		if a.class == "" {
 			raw := start.GetArgs()

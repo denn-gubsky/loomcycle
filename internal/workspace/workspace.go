@@ -15,8 +15,10 @@ import (
 // unimplemented. 3 added git requests on that stream (RFC GW P11). 4 added
 // the worker-to-core Link stream and OpStart.link (RFC HL P2). 5 added a
 // git commit's committer apart from its author (RFC ID part A). 6 added a
-// git commit's untracked flag (GitLocalArgs.Untracked).
-const ProtocolVersion = 6
+// git commit's untracked flag (GitLocalArgs.Untracked). 7 added the
+// worker-to-core Api stream, OpStart.api and Welcome.replica_id (RFC IO
+// PR4).
+const ProtocolVersion = 7
 
 // MinProtocolVersion is the oldest worker protocol the core still attaches:
 // a v2 worker serves everything but git workspaces, so a fleet need not be
@@ -45,6 +47,12 @@ const CommitterProtocolVersion = 5
 // worker would drop the flag and commit without them, so such a commit is
 // refused on it (ClassProtocolTooOld).
 const UntrackedProtocolVersion = 6
+
+// ApiProtocolVersion is the first protocol whose workers carry a workspace
+// program's calls on the Api stream (RFC IO §4.1). An older worker never
+// gives a process the app address, and its Api stream is refused
+// (ClassProtocolTooOld).
+const ApiProtocolVersion = 7
 
 // ClassProtocolTooOld names a refusal of something the worker's protocol
 // predates.
