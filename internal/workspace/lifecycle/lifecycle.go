@@ -144,6 +144,9 @@ type Manager struct {
 	// again (SetWorkspaceStateNotifier); unset tells no one. Atomic, as
 	// lostNotice: a worker's attach may change a row while boot wires it.
 	stateChanged atomic.Pointer[WorkspaceStateNotifier]
+	// app are the app address's hooks (SetApp, RFC IO); unset gives no op
+	// the address.
+	app atomic.Pointer[AppHooks]
 	// proxy and routes are the way out and the operator's routes by name
 	// (SetEgress); a nil proxy refuses every request out.
 	proxy  *egress.Proxy
@@ -706,6 +709,7 @@ func (m *Manager) Do(ctx context.Context, r store.WorkspaceRow, req dispatch.Req
 	}
 	req.TenantID, req.UserID, req.WorkspaceID = r.TenantID, r.UserID, r.ID
 	req.Link = linkedOp(r, req.Op)
+	req.Api = m.apiOp(ctx, r, req.Op)
 	return m.disp.Do(ctx, r.WorkerID, req)
 }
 
@@ -753,6 +757,11 @@ func (m *Manager) removeWith(ctx context.Context, r store.WorkspaceRow, persistR
 	// Its checkouts go with it, whatever the release's outcome: no commit
 	// can be asked of a workspace being released.
 	m.checkouts.forget(r.ID)
+	// So does its program's binding (RFC IO §4.4): now, so no call of it
+	// runs on, and again once the row has moved, so a binding made by a
+	// call that read the row before it moved is ended too.
+	m.appEnd(r)
+	defer m.appEnd(r)
 	// Its exposures close first: the route already refuses a workspace that
 	// is not ready, and the rows go with the workspace's in one transaction
 	// at the end; dropping them now closes them on every replica at once,

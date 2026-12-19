@@ -40,6 +40,15 @@ service WorkspaceService {
   // ready workspace on that worker. What the call may do is decided from
   // the workspace's row, its channel declaration above all.
   rpc Link(stream LinkStart) returns (stream LinkAnswer);
+  // Api is one call a workspace's program makes on its app address (RFC IO
+  // §4.1), opened by the worker: ApiStart, the request body in chunks,
+  // InputEnd; the core answers ApiHead, the answer's body in chunks,
+  // ApiDone. The core accepts it only as it accepts Egress, and resolves
+  // the run the call acts as from the workspace's row, never from the
+  // request. A call that reaches a replica that does not run the owning run
+  // is answered ApiHead.wrong_replica, and the worker sends it once more on
+  // its connection to that replica.
+  rpc Api(stream ApiFromWorker) returns (stream ApiToWorker);
 }
 
 // ---- Attach ----
@@ -94,6 +103,9 @@ message CoreControl {
 
 message Welcome {
   string build_version = 1;
+  // The replica the worker attached to (LOOMCYCLE_REPLICA_ID); empty on a
+  // single instance. An Api call answered wrong_replica names one of these.
+  string replica_id = 2;
 }
 
 // OpenStreams: open n more Op streams; the core runs low on idle ones. Each
@@ -161,6 +173,15 @@ message OpStart {
   // from the workspace's row on exec, server_start and run_cell, and only
   // then. The processes such an op starts are given the link's address.
   bool link = 5;
+  // Whether the workspace's processes get the app address (RFC IO §4.1):
+  // set by the core on exec, server_start and run_cell when the run that
+  // holds the workspace has Workspace and an app grant, the operator turned
+  // workspace.app on, and the worker's engine is the container engine, or
+  // the host engine with workspace.app.allow_host_engine on a worker that
+  // serves one person (RFC IO §4.5). Such an op's processes are given the
+  // address in LOOMCYCLE_API_URL; a run_cell without it ends the address
+  // its kernel was given.
+  bool api = 6;
 }
 
 message InputEnd {}
@@ -278,4 +299,57 @@ message LinkAnswer {
   // Set with 429: the seconds until the bound that refused it lets a call
   // through again.
   uint32 retry_after_s = 3;
+}
+
+// ---- Api ----
+
+// What a worker sends on an Api stream: ApiStart, then, when it has a body,
+// the body's chunks and InputEnd.
+message ApiFromWorker {
+  oneof msg {
+    ApiStart start = 1;
+    // At most 64 KB of the request body.
+    Chunk body = 2;
+    InputEnd body_end = 3;
+  }
+}
+
+// ApiStart is one call of a workspace's program on its app address. It names
+// the workspace and the call, never a run, a tenant, a user or a credential:
+// the core resolves the run from the workspace's row.
+message ApiStart {
+  string worker_id = 1;
+  string workspace_id = 2;
+  // call (POST /v1/call: a tool and its input) or self (GET /v1/self).
+  string call = 3;
+  // Whether body chunks follow; InputEnd ends them.
+  bool has_body = 4;
+}
+
+// What the core sends on an Api stream: ApiHead, the answer body's chunks,
+// then ApiDone.
+message ApiToWorker {
+  oneof msg {
+    ApiHead head = 1;
+    // At most 64 KB of the answer body.
+    Chunk body = 2;
+    ApiDone done = 3;
+  }
+}
+
+// ApiHead is the answer's status. A refusal is answered here too, as a JSON
+// body {"error","detail"}.
+message ApiHead {
+  int32 status = 1;
+  // Set when the run the call acts as runs on another replica: that
+  // replica's id. No body follows; the worker sends the call once more on
+  // its connection to that replica.
+  string wrong_replica = 2;
+  // Set with 429: the seconds until a call may succeed.
+  uint32 retry_after_s = 3;
+}
+
+// ApiDone ends the answer. error is empty when the body was passed whole.
+message ApiDone {
+  string error = 1;
 }

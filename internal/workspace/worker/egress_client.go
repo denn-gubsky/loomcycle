@@ -27,22 +27,29 @@ import (
 
 // egressLinks are the worker's attached connections, any of which may carry
 // an Egress stream: every replica it is attached to knows its workspaces.
+// An Api call needs the replica that runs its run, so each is kept with the
+// replica id its Welcome named.
 type egressLinks struct {
 	mu   sync.Mutex
-	list []workspacepb.WorkspaceServiceClient
+	list []attachedLink
 }
 
-// add records an attached connection; the returned func drops it when the
-// attachment ends.
-func (l *egressLinks) add(c workspacepb.WorkspaceServiceClient) func() {
+type attachedLink struct {
+	client  workspacepb.WorkspaceServiceClient
+	replica string
+}
+
+// add records an attached connection to replica (empty on a single
+// instance); the returned func drops it when the attachment ends.
+func (l *egressLinks) add(c workspacepb.WorkspaceServiceClient, replica string) func() {
 	l.mu.Lock()
-	l.list = append(l.list, c)
+	l.list = append(l.list, attachedLink{client: c, replica: replica})
 	l.mu.Unlock()
 	return func() {
 		l.mu.Lock()
 		defer l.mu.Unlock()
 		for i, x := range l.list {
-			if x == c {
+			if x.client == c {
 				l.list = append(l.list[:i], l.list[i+1:]...)
 				return
 			}
@@ -52,12 +59,35 @@ func (l *egressLinks) add(c workspacepb.WorkspaceServiceClient) func() {
 
 // pick is the newest attached connection, or nil when there is none.
 func (l *egressLinks) pick() workspacepb.WorkspaceServiceClient {
+	c, _ := l.pickWithReplica()
+	return c
+}
+
+// pickWithReplica is pick and the replica the connection is attached to.
+func (l *egressLinks) pickWithReplica() (workspacepb.WorkspaceServiceClient, string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if len(l.list) == 0 {
+		return nil, ""
+	}
+	x := l.list[len(l.list)-1]
+	return x.client, x.replica
+}
+
+// onReplica is the newest connection attached to replica, or nil when the
+// worker is attached to no such replica (or the id is empty).
+func (l *egressLinks) onReplica(replica string) workspacepb.WorkspaceServiceClient {
+	if replica == "" {
 		return nil
 	}
-	return l.list[len(l.list)-1]
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for i := len(l.list) - 1; i >= 0; i-- {
+		if l.list[i].replica == replica {
+			return l.list[i].client
+		}
+	}
+	return nil
 }
 
 // egressHandler is the HTTP handler a session of workspaceID reaches the

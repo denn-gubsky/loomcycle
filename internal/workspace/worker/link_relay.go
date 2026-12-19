@@ -69,10 +69,37 @@ type linkRelayAnswer struct {
 // untrusted: a frame over the bound, or anything else out of shape, ends it,
 // and the worker bounds the calls in flight itself.
 func (w *worker) relayLink(ctx context.Context, id, real string) (string, func(), <-chan struct{}, error) {
+	return w.startRelay(ctx, id, real, "link",
+		[]string{strconv.Itoa(workspace.ChunkSize), strconv.Itoa(maxLinkInFlight), strconv.Itoa(maxLinkRelayAnswer)},
+		func(r io.Reader, in io.Writer) { w.serveLinkRelay(id, r, in) })
+}
+
+// serveLinkRelay serves a link relay's calls (serveRelay).
+func (w *worker) serveLinkRelay(id string, r io.Reader, in io.Writer) {
+	serveRelay(r, in, relayBounds{frame: maxLinkRelayFrame, answer: maxLinkRelayAnswer, inFlight: maxLinkInFlight,
+		over: linkText(http.StatusBadGateway, "unavailable", "the runtime's answer is over the link's bound"), busy: linkBusy()},
+		func(ctx context.Context, c linkRelayCall) linkReply {
+			return w.linkRequest(ctx, id, c.Method, c.Path, c.Query, bytes.NewReader(c.Body))
+		})
+}
+
+// relayBounds are what a relay's frames are held to: the largest call frame
+// it may write, the largest answer frame the worker sends (one over it is
+// replaced by over), and the calls in flight (one past them is answered
+// busy).
+type relayBounds struct {
+	frame, answer, inFlight int
+	over, busy              linkReply
+}
+
+// startRelay starts the relay (link_relay.py) in workspace id's container
+// session with args after its source, and serves what it frames with serve.
+// what names the address in errors and logs.
+func (w *worker) startRelay(ctx context.Context, id, real, what string, args []string, serve func(r io.Reader, in io.Writer)) (string, func(), <-chan struct{}, error) {
 	p, err := w.engine.Start(ctx, engine.StartRequest{Workspace: id, Root: real, Dir: real,
-		Argv: []string{"python3", "-I", "-c", linkRelaySource, strconv.Itoa(workspace.ChunkSize), strconv.Itoa(maxLinkInFlight), strconv.Itoa(maxLinkRelayAnswer)}})
+		Argv: append([]string{"python3", "-I", "-c", linkRelaySource}, args...)})
 	if err != nil {
-		return "", nil, nil, fmt.Errorf("starting the link relay: %w", err)
+		return "", nil, nil, fmt.Errorf("starting the %s relay: %w", what, err)
 	}
 	// stopping tells an end the worker asked for from one it did not: a
 	// relay that ends by itself leaves every process given its address
@@ -112,12 +139,12 @@ func (w *worker) relayLink(ctx context.Context, id, real string) (string, func()
 	}
 	if rd.err != nil {
 		stop()
-		return "", nil, nil, fmt.Errorf("the link relay: %w", rd.err)
+		return "", nil, nil, fmt.Errorf("the %s relay: %w", what, rd.err)
 	}
 	safego.Go(context.Background(), "workspace.worker.link-relay", func() {
-		w.serveLinkRelay(id, r, p.Stdin())
+		serve(r, p.Stdin())
 		if !stopping.Load() && w.log != nil {
-			w.log.Warn("a workspace's link relay ended by itself; its processes' link address is dead until the next linked process starts one", "workspace_id", id)
+			w.log.Warn("a workspace's relay ended by itself; its processes' address is dead until the next process given one starts it", "workspace_id", id, "relay", what)
 		}
 		stop()
 	})
@@ -145,41 +172,57 @@ func parseLinkRelayReady(line string) (int, string, bool) {
 	return port, secret, true
 }
 
-// serveLinkRelay reads the relay's calls from r until it ends or writes
-// anything out of shape, and writes each answer to in. The calls in flight
-// end with it.
-func (w *worker) serveLinkRelay(id string, r io.Reader, in io.Writer) {
+// serveRelay reads the relay's calls from r until it ends or writes
+// anything out of shape, hands each to handle, and writes each answer to in.
+// The calls in flight end with it.
+func serveRelay(r io.Reader, in io.Writer, b relayBounds, handle func(context.Context, linkRelayCall) linkReply) {
 	var (
 		mu    sync.Mutex
 		wg    sync.WaitGroup
-		slots = make(chan struct{}, maxLinkInFlight)
+		slots = make(chan struct{}, b.inFlight)
 	)
 	// The calls in flight are cancelled first, then waited for.
 	defer wg.Wait()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	answer := func(callID uint32, rep linkReply) {
-		b, err := json.Marshal(linkRelayAnswer{Status: rep.code, RetryAfter: rep.retryAfter, Allow: rep.allow, Body: rep.body})
-		if err != nil || len(b) > maxLinkRelayAnswer {
-			over := linkText(http.StatusBadGateway, "unavailable", "the runtime's answer is over the link's bound")
-			b, _ = json.Marshal(linkRelayAnswer{Status: over.code, Body: over.body})
+		out, err := json.Marshal(linkRelayAnswer{Status: rep.code, RetryAfter: rep.retryAfter, Allow: rep.allow, Body: rep.body})
+		if err != nil || len(out) > b.answer {
+			out, _ = json.Marshal(linkRelayAnswer{Status: b.over.code, Body: b.over.body})
 		}
 		var head [9]byte
 		head[0] = 'A'
 		binary.BigEndian.PutUint32(head[1:5], callID)
-		binary.BigEndian.PutUint32(head[5:9], uint32(len(b))) // #nosec G115 -- an answer is at most a few MB, far below 2^32
+		binary.BigEndian.PutUint32(head[5:9], uint32(len(out))) // #nosec G115 -- an answer is at most a few MB, far below 2^32
 		mu.Lock()
 		defer mu.Unlock()
-		_, _ = in.Write(append(head[:], b...))
+		_, _ = in.Write(append(head[:], out...))
 	}
+	// The relay's cancels ("C", RFC IO PR4): a call it stopped waiting for
+	// is cancelled, so it does not run on with nobody to answer.
+	var (
+		cmu     sync.Mutex
+		cancels = map[uint32]context.CancelFunc{}
+	)
 	for {
 		var head [9]byte
-		if _, err := io.ReadFull(r, head[:]); err != nil || head[0] != 'Q' {
+		if _, err := io.ReadFull(r, head[:]); err != nil || (head[0] != 'Q' && head[0] != 'C') {
 			return
 		}
 		callID := binary.BigEndian.Uint32(head[1:5])
 		n := binary.BigEndian.Uint32(head[5:9])
-		if n > maxLinkRelayFrame {
+		if head[0] == 'C' {
+			if n != 0 {
+				return
+			}
+			cmu.Lock()
+			if c := cancels[callID]; c != nil {
+				c()
+			}
+			cmu.Unlock()
+			continue
+		}
+		if int64(n) > int64(b.frame) {
 			return
 		}
 		frame := make([]byte, n)
@@ -193,14 +236,24 @@ func (w *worker) serveLinkRelay(id string, r io.Reader, in io.Writer) {
 		select {
 		case slots <- struct{}{}:
 		default:
-			answer(callID, linkBusy())
+			answer(callID, b.busy)
 			continue
 		}
+		cctx, ccancel := context.WithCancel(ctx)
+		cmu.Lock()
+		cancels[callID] = ccancel
+		cmu.Unlock()
 		wg.Add(1)
 		safego.Go(ctx, "workspace.worker.link-relay-call", func() {
 			defer wg.Done()
 			defer func() { <-slots }()
-			answer(callID, w.linkRequest(ctx, id, c.Method, c.Path, c.Query, bytes.NewReader(c.Body)))
+			defer func() {
+				cmu.Lock()
+				delete(cancels, callID)
+				cmu.Unlock()
+				ccancel()
+			}()
+			answer(callID, handle(cctx, c))
 		})
 	}
 }

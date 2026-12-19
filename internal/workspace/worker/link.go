@@ -153,7 +153,7 @@ func (w *worker) linkEnv(ctx context.Context, id, real string, linked bool) []st
 // kernelLinkEnv is kernel.Options.EnvFor: a kernel starts within the cell
 // that set the workspace's flag (setLinked), so the flag is that cell's.
 func (w *worker) kernelLinkEnv(ctx context.Context, id, dir string) []string {
-	return w.linkEnv(ctx, id, dir, w.servers.isLinked(id))
+	return append(w.linkEnv(ctx, id, dir, w.servers.isLinked(id)), w.apiEnv(ctx, id, dir, w.servers.isAPI(id))...)
 }
 
 // kernelLinkPath is kernel.Options.PathFor, read as kernelLinkEnv is.
@@ -214,6 +214,21 @@ func (w *worker) linkURL(ctx context.Context, id, real string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return l.address(ctx, func(sctx context.Context) (string, func(), <-chan struct{}, error) {
+		if w.opt.Engine == workspace.EngineContainer {
+			return w.relayLink(sctx, id, real)
+		}
+		return w.hostLink(id)
+	})
+}
+
+// addressStart makes what serves an address: its URL, what stops it and a
+// channel closed once it has ended.
+type addressStart func(ctx context.Context) (string, func(), <-chan struct{}, error)
+
+// address is l's URL, made by start on first use and again when what served
+// it ended.
+func (l *linkServer) address(ctx context.Context, start addressStart) (string, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.gone {
@@ -245,16 +260,7 @@ func (w *worker) linkURL(ctx context.Context, id, real string) (string, error) {
 		l.cancelStart = nil
 		l.startMu.Unlock()
 	}()
-	var (
-		u    string
-		stop func()
-		done <-chan struct{}
-	)
-	if w.opt.Engine == workspace.EngineContainer {
-		u, stop, done, err = w.relayLink(sctx, id, real)
-	} else {
-		u, stop, done, err = w.hostLink(id)
-	}
+	u, stop, done, err := start(sctx)
 	if err != nil {
 		return "", err
 	}
@@ -264,6 +270,25 @@ func (w *worker) linkURL(ctx context.Context, id, real string) (string, error) {
 
 // hostLink serves workspace id's calls on a loopback port of its own.
 func (w *worker) hostLink(id string) (string, func(), <-chan struct{}, error) {
+	slots := make(chan struct{}, maxLinkInFlight)
+	// Above the longest read's wait, so a long poll is answered.
+	return hostAddress(wsspec.MaxLinkWaitMS*time.Millisecond+30*time.Second, func(rw http.ResponseWriter, r *http.Request, rest string) {
+		select {
+		case slots <- struct{}{}:
+			defer func() { <-slots }()
+		default:
+			writeLinkReply(rw, linkBusy())
+			return
+		}
+		writeLinkReply(rw, w.linkRequest(r.Context(), id, r.Method, rest, r.URL.RawQuery, r.Body))
+	})
+}
+
+// hostAddress serves an address on a loopback port of its own, with a secret
+// path of linkSecretBytes random bytes: serve is handed each request whose
+// Host and secret match, with what follows the secret; any other is a bare
+// 404. writeTimeout bounds an answer.
+func hostAddress(writeTimeout time.Duration, serve func(rw http.ResponseWriter, r *http.Request, rest string)) (string, func(), <-chan struct{}, error) {
 	var raw [linkSecretBytes]byte
 	if _, err := rand.Read(raw[:]); err != nil {
 		return "", nil, nil, err
@@ -276,7 +301,6 @@ func (w *worker) hostLink(id string) (string, func(), <-chan struct{}, error) {
 		return "", nil, nil, err
 	}
 	host := ln.Addr().String()
-	slots := make(chan struct{}, maxLinkInFlight)
 	want := []byte(secret)
 	srv := &http.Server{
 		Handler: http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
@@ -289,21 +313,13 @@ func (w *worker) hostLink(id string) (string, func(), <-chan struct{}, error) {
 				rw.WriteHeader(http.StatusNotFound)
 				return
 			}
-			select {
-			case slots <- struct{}{}:
-				defer func() { <-slots }()
-			default:
-				writeLinkReply(rw, linkBusy())
-				return
-			}
-			writeLinkReply(rw, w.linkRequest(r.Context(), id, r.Method, rest, r.URL.RawQuery, r.Body))
+			serve(rw, r, rest)
 		}),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
-		// Above the longest read's wait, so a long poll is answered.
-		WriteTimeout:   wsspec.MaxLinkWaitMS*time.Millisecond + 30*time.Second,
-		IdleTimeout:    2 * time.Minute,
-		MaxHeaderBytes: 16 << 10,
+		WriteTimeout:      writeTimeout,
+		IdleTimeout:       2 * time.Minute,
+		MaxHeaderBytes:    16 << 10,
 		// The server's own error lines could carry a request's path.
 		ErrorLog: slog.NewLogLogger(slog.NewTextHandler(io.Discard, nil), slog.LevelError),
 	}

@@ -185,7 +185,9 @@ func (b *boot) startWorkspace() *wsdispatch.Dispatcher {
 	if !ws.Serves() {
 		return nil
 	}
-	opt := wsdispatch.Options{BuildVersion: buildVersion, Logger: slog.Default()}
+	// The replica id is told to each worker at attach, so a workspace
+	// program's call reaches the replica that runs its run (RFC IO Q-A).
+	opt := wsdispatch.Options{BuildVersion: buildVersion, ReplicaID: b.cfg.Env.ReplicaID, Logger: slog.Default()}
 	// RFC GW P13: read through the server's live config at each attach and
 	// recheck. The server is built after this, but before Activate, and the
 	// dispatcher reads its activation first on every attach, so nothing
