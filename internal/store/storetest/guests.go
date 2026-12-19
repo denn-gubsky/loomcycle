@@ -311,3 +311,21 @@ func testGuestDueListsExpiredAndHomeless(t *testing.T, s store.Store) {
 		t.Fatalf("a deleted guest's membership stayed: %v", err)
 	}
 }
+
+// guestTests are the guest memberships' part of the contract (RFC IP).
+func guestTests() []struct {
+	name string
+	fn   func(*testing.T, store.Store)
+} {
+	return []struct {
+		name string
+		fn   func(*testing.T, store.Store)
+	}{
+		{"GuestAdmitMakesTheUserTheGroupsAndTheBudget", testGuestAdmitMakesTheUserTheGroupsAndTheBudget},
+		{"GuestAdmitRefusesAHomeThatCannotBeOne", testGuestAdmitRefusesAHomeThatCannotBeOne},
+		{"GuestAdmitNeverTakesOverALocalUser", testGuestAdmitNeverTakesOverALocalUser},
+		{"GuestEndDisablesAndAdmittingAgainRevivesTheRow", testGuestEndDisablesAndAdmittingAgainRevivesTheRow},
+		{"GuestUpdateChangesOnlyWhatThePatchNames", testGuestUpdateChangesOnlyWhatThePatchNames},
+		{"GuestDueListsExpiredAndHomeless", testGuestDueListsExpiredAndHomeless},
+	}
+}

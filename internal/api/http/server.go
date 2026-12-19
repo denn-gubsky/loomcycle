@@ -3950,6 +3950,28 @@ func (s *Server) ontologyPlanRoutes(mux *http.ServeMux) *http.ServeMux {
 	return mux
 }
 
+// userRoutes registers the routes on one user of the roster and on the
+// guests among them.
+func (s *Server) userRoutes(mux *http.ServeMux) {
+	// RFC IP P1: guests, the users of another tenant admitted to this one
+	// (guests.go). 404 unless auth.guests.sources names a tenant.
+	mux.Handle("GET /v1/_users/guests", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleListGuests))))
+	mux.Handle("POST /v1/_users/guests", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleAdmitGuest))))
+	mux.Handle("PATCH /v1/_users/guests/{subject}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleUpdateGuest))))
+	mux.Handle("DELETE /v1/_users/guests/{subject}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleRemoveGuest))))
+	mux.Handle("PATCH /v1/_users/{subject}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleUpdateUser))))
+	// RFC FA P1: the approval queue (pending → active). ScopeTenant via the
+	// /v1/_users/ prefix; auth:manage for floor users (authManageRoute).
+	mux.Handle("POST /v1/_users/{subject}/approve", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleApproveUser))))
+	// RFC FA P1 / D14: a user's sign-in identities and explicit linking
+	// (authgate_link.go). Self-service (userSelfServiceRoute); the handlers
+	// confine a non-operator to its own subject.
+	mux.Handle("GET /v1/_users/{subject}/identities", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleListUserIdentities))))
+	mux.Handle("POST /v1/_users/{subject}/identities", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleLinkUserIdentity))))
+	mux.Handle("DELETE /v1/_users/{subject}/identities/{gate}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleUnlinkUserIdentity))))
+	mux.Handle("DELETE /v1/_users/{subject}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleDeleteUser))))
+}
+
 func (s *Server) routes() *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", s.handleHealthz)
@@ -4076,23 +4098,7 @@ func (s *Server) routes() *http.ServeMux {
 	// principal (never the wire) and 404 cross-tenant. Scope-gated in
 	// the route table (authz.HTTPRoute) (POST here; PATCH/DELETE via the /v1/_users/ prefix).
 	mux.Handle("POST /v1/_users", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleCreateUser))))
-	// RFC IP P1: guests, the users of another tenant admitted to this one
-	// (guests.go). 404 unless auth.guests.sources names a tenant.
-	mux.Handle("GET /v1/_users/guests", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleListGuests))))
-	mux.Handle("POST /v1/_users/guests", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleAdmitGuest))))
-	mux.Handle("PATCH /v1/_users/guests/{subject}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleUpdateGuest))))
-	mux.Handle("DELETE /v1/_users/guests/{subject}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleRemoveGuest))))
-	mux.Handle("PATCH /v1/_users/{subject}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleUpdateUser))))
-	// RFC FA P1: the approval queue (pending → active). ScopeTenant via the
-	// /v1/_users/ prefix; auth:manage for floor users (authManageRoute).
-	mux.Handle("POST /v1/_users/{subject}/approve", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleApproveUser))))
-	// RFC FA P1 / D14: a user's sign-in identities and explicit linking
-	// (authgate_link.go). Self-service (userSelfServiceRoute); the handlers
-	// confine a non-operator to its own subject.
-	mux.Handle("GET /v1/_users/{subject}/identities", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleListUserIdentities))))
-	mux.Handle("POST /v1/_users/{subject}/identities", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleLinkUserIdentity))))
-	mux.Handle("DELETE /v1/_users/{subject}/identities/{gate}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleUnlinkUserIdentity))))
-	mux.Handle("DELETE /v1/_users/{subject}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleDeleteUser))))
+	s.userRoutes(mux)
 	// RFC BX P2c — delegated per-user token minting. A substrate:tenant operator
 	// mints / lists / revokes bearer tokens for its OWN users (bounded
 	// delegation): the tenant is forced from the principal, scopes are derived
