@@ -3,6 +3,7 @@ package http
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -232,6 +233,8 @@ type appRunStore struct {
 	runs  map[string]store.Run
 	rows  map[string]store.WorkspaceRow
 	onGet func()
+	// getErr, when set, is every WorkspaceGet's answer: a store fault.
+	getErr error
 }
 
 func (a *appRunStore) put(row store.WorkspaceRow) {
@@ -243,10 +246,13 @@ func (a *appRunStore) put(row store.WorkspaceRow) {
 func (a *appRunStore) WorkspaceGet(_ context.Context, tenant, id string) (store.WorkspaceRow, error) {
 	a.mu.Lock()
 	row, ok := a.rows[id]
-	hook := a.onGet
+	hook, fault := a.onGet, a.getErr
 	a.mu.Unlock()
 	if hook != nil {
 		hook()
+	}
+	if fault != nil {
+		return store.WorkspaceRow{}, fault
 	}
 	if !ok || row.TenantID != tenant {
 		return store.WorkspaceRow{}, &store.ErrNotFound{Kind: "workspace", ID: id}
@@ -513,6 +519,31 @@ func TestApi_ALateEndForTheOldRunKeepsTheNewRunsBinding(t *testing.T) {
 	s.EndAppWorkspace(b)
 	if n := appBindingsOf(h, "run_q"); n != 0 {
 		t.Fatalf("run_q's own end left %d bindings", n)
+	}
+}
+
+// A store fault while a call re-reads its workspace answers run_not_live,
+// which the program may try again, never binding_ended, which reads as
+// for good; and it binds nothing.
+func TestApi_AStoreFaultAtTheReReadIsRunNotLive(t *testing.T) {
+	h := newAppHarness(t)
+	s := appAddrServer(h)
+	st := appStoreOf(s)
+	b := appRow("ws_1", "run_p")
+	st.put(b)
+	st.mu.Lock()
+	st.getErr = errors.New("database is locked")
+	st.mu.Unlock()
+	a := s.ServeAppAddress(context.Background(), b, workspace.ApiCallCall, []byte(appAddrLs))
+	wantAddrCode(t, "a call whose re-read faults", a, http.StatusServiceUnavailable, AppRunNotLive)
+	if n := appBindingsOf(h, "run_p"); n != 0 {
+		t.Fatalf("a faulted re-read left %d bindings", n)
+	}
+	st.mu.Lock()
+	st.getErr = nil
+	st.mu.Unlock()
+	if a := s.ServeAppAddress(context.Background(), b, workspace.ApiCallCall, []byte(appAddrLs)); a.Status != http.StatusOK {
+		t.Fatalf("the call once the store answers = %d %s", a.Status, a.Body)
 	}
 }
 

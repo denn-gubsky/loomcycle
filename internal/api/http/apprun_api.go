@@ -105,9 +105,10 @@ func validAppTool(t string) bool {
 	return true
 }
 
-// appRowNow re-reads a workspace's row as it stands now; ok false when it is
-// gone or cannot be read (a store fault ends nothing and binds nothing).
-type appRowNow func() (store.WorkspaceRow, bool)
+// appRowNow re-reads a workspace's row as it stands now: errAppNotHeld
+// when it is gone, errAppRowUnread on a store fault (which ends nothing and
+// binds nothing).
+type appRowNow func() (store.WorkspaceRow, error)
 
 // heldBy reports whether cur is a ready workspace the run runID holds.
 func heldBy(cur store.WorkspaceRow, runID string) bool {
@@ -115,7 +116,24 @@ func heldBy(cur store.WorkspaceRow, runID string) bool {
 		(cur.OwnerKind == "" || cur.OwnerKind == store.WorkspaceOwnerRun)
 }
 
-var errAppNotHeld = appRefused(AppBindingEnded, "the workspace is not held by this run")
+// heldNow is nil when the row read now is ready and runID's; otherwise the
+// refusal: binding_ended when it is not, run_not_live when it cannot be
+// read, which the program may try again.
+func heldNow(now appRowNow, runID string) error {
+	cur, err := now()
+	if err != nil {
+		return err
+	}
+	if !heldBy(cur, runID) {
+		return errAppNotHeld
+	}
+	return nil
+}
+
+var (
+	errAppNotHeld   = appRefused(AppBindingEnded, "the workspace is not held by this run")
+	errAppRowUnread = appRefused(AppRunNotLive, "the workspace cannot be read now; try again")
+)
 
 // bindWorkspace is the binding of workspace row.ID to e, the live run that
 // holds it: the one already made, or a new one. row is the dispatcher's
@@ -141,8 +159,8 @@ func (r *appRuns) bindWorkspace(e *appLiveRun, row store.WorkspaceRow, now appRo
 	r.mu.Unlock()
 	if ok && a.key.RunID != row.OwnerRunID {
 		// Another run's: only if the workspace is this run's now.
-		if cur, found := now(); !found || !heldBy(cur, row.OwnerRunID) {
-			return AppBindingKey{}, errAppNotHeld
+		if err := heldNow(now, row.OwnerRunID); err != nil {
+			return AppBindingKey{}, err
 		}
 	}
 	if ok {
@@ -183,14 +201,14 @@ func (r *appRuns) bindWorkspace(e *appLiveRun, row store.WorkspaceRow, now appRo
 	r.mu.Unlock()
 	// Recorded: a release that ends it from here on finds it; one that
 	// moved the row before is seen now.
-	if cur, found := now(); !found || !heldBy(cur, row.OwnerRunID) {
+	if err := heldNow(now, row.OwnerRunID); err != nil {
 		r.mu.Lock()
 		if r.addrs[row.ID] == mine {
 			delete(r.addrs, row.ID)
 		}
 		r.mu.Unlock()
 		endAppBinding(mine)
-		return AppBindingKey{}, errAppNotHeld
+		return AppBindingKey{}, err
 	}
 	return k, nil
 }
@@ -461,14 +479,19 @@ func (s *Server) SetAppHostEngineAtBoot(on bool) { s.appHostEngine.Store(on) }
 // appRowNow reads row's workspace again from the store. With no store
 // nothing can be confirmed, and nothing is bound.
 func (s *Server) appRowNow(ctx context.Context, row store.WorkspaceRow) appRowNow {
-	return func() (store.WorkspaceRow, bool) {
+	return func() (store.WorkspaceRow, error) {
 		if s.store == nil {
-			return store.WorkspaceRow{}, false
+			return store.WorkspaceRow{}, errAppNotHeld
 		}
 		cur, err := s.store.WorkspaceGet(ctx, row.TenantID, row.ID)
-		if err != nil {
-			return store.WorkspaceRow{}, false
+		var nf *store.ErrNotFound
+		switch {
+		case errors.As(err, &nf):
+			return store.WorkspaceRow{}, errAppNotHeld
+		case err != nil:
+			slog.WarnContext(ctx, "app address: reading the workspace failed", "workspace_id", row.ID, "err", err)
+			return store.WorkspaceRow{}, errAppRowUnread
 		}
-		return cur, true
+		return cur, nil
 	}
 }
