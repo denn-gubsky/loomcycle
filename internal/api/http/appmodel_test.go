@@ -3,6 +3,7 @@ package http
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -21,6 +22,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	storesqlite "github.com/denn-gubsky/loomcycle/internal/store/sqlite"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
+	"github.com/denn-gubsky/loomcycle/internal/usageest"
 )
 
 // RFC IO PR8: a program's model calls, spent from its binding's model_budget.
@@ -670,4 +672,234 @@ func TestAppLlm_NoChatPathIsUnavailable(t *testing.T) {
 	if b := self.ModelBudget; b == nil || b.TokensUsed != 0 {
 		t.Errorf("self's model budget = %+v, want nothing spent", b)
 	}
+}
+
+// appChatProvider answers a program's chat: callErr fails the call before a
+// stream, else it answers "hi from <id>" with usage. It records each request
+// and whether the operator's key was allowed on it.
+type appChatProvider struct {
+	id      string
+	caps    providers.Capabilities
+	callErr error
+	usage   providers.Usage
+
+	mu     sync.Mutex
+	reqs   []providers.Request
+	opKeys []bool
+}
+
+func (p *appChatProvider) ID() string                                   { return p.id }
+func (p *appChatProvider) Probe(context.Context) error                  { return nil }
+func (p *appChatProvider) Capabilities() providers.Capabilities         { return p.caps }
+func (p *appChatProvider) ListModels(context.Context) ([]string, error) { return nil, nil }
+func (p *appChatProvider) requests() ([]providers.Request, []bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]providers.Request(nil), p.reqs...), append([]bool(nil), p.opKeys...)
+}
+
+func (p *appChatProvider) Call(ctx context.Context, req providers.Request) (<-chan providers.Event, error) {
+	p.mu.Lock()
+	p.reqs = append(p.reqs, req)
+	p.opKeys = append(p.opKeys, providers.OperatorKeyAllowed(ctx))
+	p.mu.Unlock()
+	if p.callErr != nil {
+		return nil, p.callErr
+	}
+	u := p.usage
+	ch := make(chan providers.Event, 2)
+	ch <- providers.Event{Type: providers.EventText, Text: "hi from " + p.id}
+	ch <- providers.Event{Type: providers.EventDone, StopReason: "end_turn", Usage: &u}
+	close(ch)
+	return ch, nil
+}
+
+// appChatServer is a storeless server whose providers are drivers by id.
+func appChatServer(drivers map[string]string) *Server {
+	cfg := &config.Config{Defaults: config.Defaults{Provider: "primary", Model: "m1"}, Providers: map[string]config.ProviderConfig{}}
+	for id, d := range drivers {
+		cfg.Providers[id] = config.ProviderConfig{Driver: d}
+	}
+	return New(cfg, &stubResolver{p: &appModelProvider{}}, nil, concurrency.New(2, 2, time.Second), nil)
+}
+
+func mustAppLlm(t *testing.T, input string) appLlmInput {
+	t.Helper()
+	in, refusal := parseAppLlm(json.RawMessage(input))
+	if refusal != nil {
+		t.Fatal(refusal)
+	}
+	return in
+}
+
+// A chat's temperature and output schema reach the provider: the schema on
+// the request for a target that enforces it, and in the system prompt for
+// one that does not show it itself.
+func TestAppLlm_TemperatureAndSchemaReachTheProvider(t *testing.T) {
+	const input = `{"messages":[{"role":"user","content":"hi"}],"temperature":0.7,
+		"output_format":{"name":"answer","schema":{"type":"object","properties":{"ok":{"type":"boolean"}}}}}`
+	for _, tc := range []struct {
+		name     string
+		caps     providers.Capabilities
+		wantWire bool
+		wantNote bool
+	}{
+		{"native", providers.Capabilities{Streaming: true, SupportsStructuredOutput: true, StructuredOutputNative: true}, true, false},
+		{"grammar", providers.Capabilities{Streaming: true, SupportsStructuredOutput: true}, true, true},
+		{"none", providers.Capabilities{Streaming: true}, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			prov := &appChatProvider{id: "primary", caps: tc.caps, usage: providers.Usage{InputTokens: 3, OutputTokens: 2}}
+			srv := appChatServer(map[string]string{"primary": "openai"})
+			ctx := context.Background()
+			if res := srv.appLlmChat(ctx, loop.LiveRun{Ctx: ctx, Provider: prov, Model: "m1"}, mustAppLlm(t, input)); res.IsError {
+				t.Fatalf("chat = %+v", res)
+			}
+			reqs, _ := prov.requests()
+			if len(reqs) != 1 {
+				t.Fatalf("requests = %d, want 1", len(reqs))
+			}
+			req := reqs[0]
+			if req.Temperature == nil || *req.Temperature != 0.7 {
+				t.Errorf("temperature = %v, want 0.7", req.Temperature)
+			}
+			if got := req.OutputFormat != nil; got != tc.wantWire {
+				t.Errorf("schema on the request = %v, want %v", got, tc.wantWire)
+			} else if got && (req.OutputFormat.Name != "answer" || !strings.Contains(string(req.OutputFormat.Schema), `"ok"`)) {
+				t.Errorf("output format = %+v", req.OutputFormat)
+			}
+			var note bool
+			for _, b := range req.System {
+				note = note || strings.Contains(b.Text, `"ok"`)
+			}
+			if note != tc.wantNote {
+				t.Errorf("schema in the system prompt = %v, want %v", note, tc.wantNote)
+			}
+		})
+	}
+}
+
+// A temperature one provider takes and another does not is kept within the
+// target's range: Anthropic's models take at most 1.
+func TestAppLlm_TemperatureIsClampedToTheTargetsRange(t *testing.T) {
+	prov := &appChatProvider{id: "primary", caps: providers.Capabilities{Streaming: true}}
+	srv := appChatServer(map[string]string{"primary": "anthropic"})
+	ctx := context.Background()
+	in := mustAppLlm(t, `{"messages":[{"role":"user","content":"hi"}],"temperature":1.6}`)
+	if res := srv.appLlmChat(ctx, loop.LiveRun{Ctx: ctx, Provider: prov, Model: "m1"}, in); res.IsError {
+		t.Fatalf("chat = %+v", res)
+	}
+	if reqs, _ := prov.requests(); len(reqs) != 1 || reqs[0].Temperature == nil || *reqs[0].Temperature != 1 {
+		t.Errorf("requests = %+v, want one at temperature 1", reqs)
+	}
+}
+
+// A temperature no provider takes, and a schema over the bound, are refused.
+func TestAppLlm_OutOfRangeTemperatureAndOversizedSchemaAreRefused(t *testing.T) {
+	big := `{"type":"object","description":"` + strings.Repeat("x", appLlmMaxSchemaBytes) + `"}`
+	for name, input := range map[string]string{
+		"temperature above 2":  `{"messages":[{"role":"user","content":"hi"}],"temperature":2.5}`,
+		"negative temperature": `{"messages":[{"role":"user","content":"hi"}],"temperature":-0.1}`,
+		"oversized schema":     `{"messages":[{"role":"user","content":"hi"}],"output_format":{"schema":` + big + `}}`,
+		"schema not an object": `{"messages":[{"role":"user","content":"hi"}],"output_format":{"schema":{"type":"array"}}}`,
+	} {
+		if _, refusal := parseAppLlm(json.RawMessage(input)); refusal == nil || refusal.Code != appgrant.RefuseInputInvalid {
+			t.Errorf("%s: refusal = %v, want %s", name, refusal, appgrant.RefuseInputInvalid)
+		}
+	}
+}
+
+// appFallbackRun is a live run on primary whose cascade moves to next.
+func appFallbackRun(primary providers.Provider, next providers.Provider, ctx context.Context) loop.LiveRun {
+	return loop.LiveRun{Ctx: ctx, Provider: primary, Model: "m1",
+		FallbackPolicy: loop.FallbackPolicy{Enabled: true},
+		ReResolve: func(context.Context, string, string, error) (providers.Provider, string, string, error) {
+			return next, "m2", "", nil
+		}}
+}
+
+// A chat whose model fails with an error the loop cascades on moves down the
+// run's cascade, and every attempt is charged to the binding: the failed one
+// by its size, the answered one by its usage.
+func TestAppLlm_AFailingModelFallsBackAndEachAttemptIsCharged(t *testing.T) {
+	primary := &appChatProvider{id: "primary", caps: providers.Capabilities{Streaming: true}, callErr: errors.New("primary 503: overloaded")}
+	next := &appChatProvider{id: "next", caps: providers.Capabilities{Streaming: true}, usage: providers.Usage{InputTokens: 30, OutputTokens: 12}}
+	srv := appChatServer(map[string]string{"primary": "openai", "next": "gemini"})
+	m := &appMeter{budget: newAppBudget(&config.AppModelBudget{Tokens: 100000}, AppBindingKey{WorkspaceID: "ws", Gen: 1})}
+	ctx := withAppMeter(context.Background(), m)
+	in := mustAppLlm(t, `{"messages":[{"role":"user","content":"hi"}]}`)
+	res := srv.appLlmChat(ctx, appFallbackRun(primary, next, ctx), in)
+	if res.IsError || !strings.Contains(res.Text, "hi from next") || !strings.Contains(res.Text, `"model":"m2"`) {
+		t.Fatalf("chat = %+v, want next's answer on m2", res)
+	}
+	reqs, _ := primary.requests()
+	if len(reqs) != 1 {
+		t.Fatalf("primary requests = %d, want 1", len(reqs))
+	}
+	failed := usageest.Tokens(usageest.RequestBytes(reqs[0]))
+	if failed <= 0 {
+		t.Fatalf("the failed attempt's estimate = %d", failed)
+	}
+	if got := m.budget.state().TokensUsed; got != failed+42 {
+		t.Errorf("tokens charged = %d, want %d (the failed attempt) + 42 (the answered one)", got, failed)
+	}
+}
+
+// An error the loop does not cascade on (a bad request) fails the chat where
+// it is; so does any error when the run has no fallback policy.
+func TestAppLlm_NoFallbackOnAPermanentErrorOrWithoutAPolicy(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err    error
+		policy bool
+	}{
+		"permanent error": {errors.New("primary 400: invalid_request_error"), true},
+		"no policy":       {errors.New("primary 503: overloaded"), false},
+	} {
+		primary := &appChatProvider{id: "primary", caps: providers.Capabilities{Streaming: true}, callErr: tc.err}
+		next := &appChatProvider{id: "next", caps: providers.Capabilities{Streaming: true}}
+		srv := appChatServer(map[string]string{"primary": "openai", "next": "gemini"})
+		ctx := context.Background()
+		l := appFallbackRun(primary, next, ctx)
+		l.FallbackPolicy.Enabled = tc.policy
+		if res := srv.appLlmChat(ctx, l, mustAppLlm(t, `{"messages":[{"role":"user","content":"hi"}]}`)); !res.IsError {
+			t.Errorf("%s: chat = %+v, want the failure", name, res)
+		}
+		if reqs, _ := next.requests(); len(reqs) != 0 {
+			t.Errorf("%s: the fallback target got %d requests, want none", name, len(reqs))
+		}
+	}
+}
+
+// A restricted run's chat that falls back is made with the operator's key
+// refused on the fallback target too, and a target the run's calls may not
+// be made on (a provider that runs no model) ends the cascade unreached.
+func TestAppLlm_FallbackTargetsKeepTheRunsRestrictions(t *testing.T) {
+	t.Run("operator key", func(t *testing.T) {
+		primary := &appChatProvider{id: "primary", caps: providers.Capabilities{Streaming: true}, callErr: errors.New("primary 503: overloaded")}
+		next := &appChatProvider{id: "next", caps: providers.Capabilities{Streaming: true}, usage: providers.Usage{InputTokens: 1, OutputTokens: 1}}
+		srv := appChatServer(map[string]string{"primary": "openai", "next": "gemini"})
+		ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{TenantID: "t", UserID: "u", OperatorKeyRestricted: true})
+		ctx = providers.WithOperatorKeyAllowed(ctx, true)
+		if res := srv.appLlmChat(ctx, appFallbackRun(primary, next, ctx), mustAppLlm(t, `{"messages":[{"role":"user","content":"hi"}]}`)); res.IsError {
+			t.Fatalf("chat = %+v", res)
+		}
+		for name, p := range map[string]*appChatProvider{"primary": primary, "fallback": next} {
+			if _, keys := p.requests(); len(keys) != 1 || keys[0] {
+				t.Errorf("%s: operator key allowed per call = %v, want one call with it refused", name, keys)
+			}
+		}
+	})
+	t.Run("synthetic target", func(t *testing.T) {
+		primary := &appChatProvider{id: "primary", caps: providers.Capabilities{Streaming: true}, callErr: errors.New("primary 503: overloaded")}
+		next := &appChatProvider{id: "next", caps: providers.Capabilities{Streaming: true}}
+		srv := appChatServer(map[string]string{"primary": "openai", "next": "mock"})
+		ctx := context.Background()
+		res := srv.appLlmChat(ctx, appFallbackRun(primary, next, ctx), mustAppLlm(t, `{"messages":[{"role":"user","content":"hi"}]}`))
+		if !res.IsError || !strings.Contains(res.Text, "fallback to next/m2 is refused") {
+			t.Errorf("chat = %+v, want the failure with the refused fallback", res)
+		}
+		if reqs, _ := next.requests(); len(reqs) != 0 {
+			t.Errorf("the refused target got %d requests, want none", len(reqs))
+		}
+	})
 }

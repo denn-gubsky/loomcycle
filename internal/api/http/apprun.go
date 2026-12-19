@@ -564,6 +564,11 @@ func (r *appRuns) callChecked(ctx context.Context, key AppBindingKey, tool strin
 		meter = &appMeter{budget: b.budget, emit: e.emit}
 		callCtx = withAppMeter(callCtx, meter)
 	}
+	// Admission is decided on the program's input, before the run's
+	// pre-hooks see it. A hook that rewrites a plain call into a model call
+	// gets no admission check and no floor (its usage rows are still
+	// metered); one that rewrites a model call into a plain call is still
+	// charged its floor. A known gap: hooks are the operator's own code.
 	var est int64
 	if appSpendsModel(tool, d) {
 		var (

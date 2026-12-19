@@ -63,6 +63,14 @@ const (
 	appLlmMaxTokens = 32768
 	// appLlmMaxMessages bounds the messages one chat call carries.
 	appLlmMaxMessages = 256
+	// appLlmMaxSchemaBytes bounds an Llm chat's output schema, as JSON. A
+	// schema rides on every attempt, and in the system prompt of a target
+	// that cannot enforce it.
+	appLlmMaxSchemaBytes = 16 << 10
+	// appLlmMaxTemperature is the widest temperature any provider takes
+	// (OpenAI, Gemini); appLlmMaxTemperatureAnthropic is Anthropic's.
+	appLlmMaxTemperature          = 2.0
+	appLlmMaxTemperatureAnthropic = 1.0
 )
 
 // appModelEstimateTokens is the input estimate of a call with this input.
@@ -269,14 +277,24 @@ func (r *appRuns) admitModel(e *appLiveRun, b *appBinding, tool string, input js
 	return est, release, refusal
 }
 
-// appLlmInput is a program's chat call (RFC IO §5.1): messages and
-// max_tokens, and nothing else. It names no provider, model, tier, user tier
-// or tools: the call runs on the run's own model, as a single completion.
+// appLlmInput is a program's chat call (RFC IO §5.1): messages, max_tokens,
+// temperature and an output schema, and nothing else. It names no provider,
+// model, tier, user tier or tools: the call runs on the run's own model, as a
+// single completion (owner ruling, RFC IO §12.3).
 type appLlmInput struct {
 	// Op may be "chat" or absent: Llm takes no other.
 	Op        string          `json:"op,omitempty"`
 	Messages  []appLlmMessage `json:"messages"`
 	MaxTokens int             `json:"max_tokens,omitempty"`
+	// Temperature, 0 to 2. A target with a narrower range gets it clamped
+	// to that range (appLlmTemperatureFor).
+	Temperature *float64 `json:"temperature,omitempty"`
+	// OutputFormat holds the answer to a JSON schema, in the shape a run's
+	// output_format takes; its schema at most appLlmMaxSchemaBytes.
+	OutputFormat *config.OutputFormat `json:"output_format,omitempty"`
+
+	// schema is OutputFormat's schema as sent; set by parseAppLlm.
+	schema json.RawMessage
 }
 
 type appLlmMessage struct {
@@ -296,7 +314,7 @@ func parseAppLlm(input json.RawMessage) (appLlmInput, *appgrant.Error) {
 	dec.DisallowUnknownFields()
 	var in appLlmInput
 	if err := dec.Decode(&in); err != nil {
-		return invalid("%v; a chat call takes messages and max_tokens only, and runs on the run's own model with no tools", err)
+		return invalid("%v; a chat call takes messages, max_tokens, temperature and output_format only, and runs on the run's own model with no tools", err)
 	}
 	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
 		return invalid("the input is more than one JSON object")
@@ -310,6 +328,24 @@ func parseAppLlm(input json.RawMessage) (appLlmInput, *appgrant.Error) {
 		return invalid("%d messages, at most %d", len(in.Messages), appLlmMaxMessages)
 	case in.MaxTokens < 0 || in.MaxTokens > appLlmMaxTokens:
 		return invalid("max_tokens %d is out of range (0 for the default %d, or 1 to %d)", in.MaxTokens, llmGatewayDefaultMaxTokens, appLlmMaxTokens)
+	case in.Temperature != nil && !(*in.Temperature >= 0 && *in.Temperature <= appLlmMaxTemperature):
+		// Refused, not clamped: no provider takes it, so the program asked
+		// for something no model can give. A value one provider takes and
+		// another does not is clamped per target instead.
+		return invalid("temperature %v is out of range (0 to %v)", *in.Temperature, appLlmMaxTemperature)
+	}
+	if in.OutputFormat != nil {
+		if err := in.OutputFormat.Validate(); err != nil {
+			return invalid("%v", err)
+		}
+		schema, err := json.Marshal(in.OutputFormat.Schema)
+		if err != nil {
+			return invalid("output_format.schema: %v", err)
+		}
+		if len(schema) > appLlmMaxSchemaBytes {
+			return invalid("output_format.schema is %d bytes, at most %d", len(schema), appLlmMaxSchemaBytes)
+		}
+		in.schema = schema
 	}
 	for i, m := range in.Messages {
 		switch m.Role {
@@ -358,49 +394,103 @@ type appLlmAnswer struct {
 	Usage      llmUsage `json:"usage"`
 }
 
-// appLlmChat makes a program's chat call on the live run l (RFC IO §5.1): on
-// the provider and model the run's turns resolved to, so it reaches nothing
-// the run could not; the run's `use model:` asked again, so a rule removed
-// since the run started takes effect; no tools; the provider's own slot taken
-// as any call of the run takes it. Its usage is charged to the run, with
-// origin app and the run id, through recordCallUsage, which spends it from
-// the binding's budget (the meter on ctx).
+// appLlmChat makes a program's chat call on the live run l (RFC IO §5.1,
+// §12.3): first on the provider and model the run's turns resolved to, so it
+// reaches nothing the run could not; on a failure the loop would cascade on,
+// down the run's own provider cascade (l.Fallback), as the run's turns go.
+// Each target is checked as the run's first: not a provider that runs no
+// model, and the run's `use model:` asked again, so a rule removed since the
+// run started takes effect. A restricted run's calls are made with the
+// operator's key refused (RFC AX), on every target. No tools; the provider's
+// own slot taken as any call of the run takes it. Every attempt's usage is
+// charged to the run, with origin app and the run id, through
+// settleAppLlm, which spends it from the binding's budget (the meter on
+// ctx). The chat carries text only, so no target needs vision.
 func (s *Server) appLlmChat(ctx context.Context, l loop.LiveRun, in appLlmInput) tools.Result {
 	if l.Provider == nil || l.Model == "" {
 		return tools.AppRefusal(appRefused(AppModelUnavailable, "the run has no model to call"))
-	}
-	if s.appLlmSynthetic(l.Provider.ID()) {
-		return tools.AppRefusal(appRefused(AppModelUnavailable, "the run's provider %s is no model: a chat call has nothing to ask", l.Provider.ID()))
 	}
 	// The run's ctx carries its operator-key stamp (RFC AX); the identity's
 	// mark is read again so a ctx that lost the stamp cannot widen the call.
 	if tools.RunIdentity(ctx).OperatorKeyRestricted {
 		ctx = providers.WithOperatorKeyAllowed(ctx, false)
 	}
-	if err := s.askPinnedModelUse(ctx, l.Model); err != nil {
-		return tools.AppRefusal(appRefused(appgrant.RefuseOpNotGranted, "Llm chat: the run may no longer use its model: %v", err))
+	prov, model := l.Provider, l.Model
+	var failed error
+	for moves := 0; ; moves++ {
+		if refusal := s.appLlmTargetRefusal(ctx, prov, model); refusal != nil {
+			if failed == nil {
+				return tools.AppRefusal(refusal)
+			}
+			return appLlmFailed(fmt.Errorf("%w; the fallback to %s/%s is refused: %s", failed, prov.ID(), model, refusal.Detail))
+		}
+		res, err := s.appLlmAttempt(ctx, prov, model, in)
+		if err == nil {
+			return res
+		}
+		failed = err
+		next, nextModel, ok := l.Fallback(ctx, prov.ID(), model, err, moves)
+		if !ok {
+			return appLlmFailed(failed)
+		}
+		prov, model = next, nextModel
 	}
-	req := &llmChatRequest{MaxTokens: in.MaxTokens}
+}
+
+func appLlmFailed(err error) tools.Result {
+	return tools.Result{Text: "Llm chat: the model call failed: " + err.Error(), IsError: true}
+}
+
+// appLlmTargetRefusal is why a program's chat may not be made on (prov,
+// model), or nil.
+func (s *Server) appLlmTargetRefusal(ctx context.Context, prov providers.Provider, model string) *appgrant.Error {
+	if s.appLlmSynthetic(prov.ID()) {
+		return appRefused(AppModelUnavailable, "the run's provider %s is no model: a chat call has nothing to ask", prov.ID())
+	}
+	if err := s.askPinnedModelUse(ctx, model); err != nil {
+		return appRefused(appgrant.RefuseOpNotGranted, "Llm chat: the run may no longer use model %s: %v", model, err)
+	}
+	return nil
+}
+
+// appLlmAttempt makes one chat call on (prov, model) and charges it. err is
+// the provider's failure, for the caller to cascade on; a request that cannot
+// be built is an answered refusal, not an error.
+func (s *Server) appLlmAttempt(ctx context.Context, prov providers.Provider, model string, in appLlmInput) (tools.Result, error) {
+	req := &llmChatRequest{MaxTokens: in.MaxTokens, Temperature: s.appLlmTemperatureFor(prov.ID(), in.Temperature)}
 	for _, m := range in.Messages {
 		req.Messages = append(req.Messages, llmChatMessage{Role: m.Role, Content: m.Content})
 	}
-	provReq, err := llmRequestToProviderRequest(req, l.Model, "")
+	provReq, err := llmRequestToProviderRequest(req, model, "")
 	if err != nil {
-		return tools.AppRefusal(appRefused(appgrant.RefuseInputInvalid, "Llm: %v", err))
+		return tools.AppRefusal(appRefused(appgrant.RefuseInputInvalid, "Llm: %v", err)), nil
 	}
 	provReq.Stream = true
 	provReq.Tools = nil
-	providerID := l.Provider.ID()
-	ch, meter, err := s.callGateway(ctx, l.Provider, provReq)
+	if in.schema != nil {
+		// Sent only to a target that enforces it, and shown in the system
+		// prompt to one that does not show it itself, as a run's turn is.
+		if providers.EnforcesStructuredOutput(prov, model, false) {
+			provReq.OutputFormat = &providers.OutputFormat{Name: in.OutputFormat.EffectiveName(), Schema: in.schema}
+		}
+		if note, ok := loop.OutputFormatPromptNote(prov, model, false, in.schema); ok {
+			provReq.System = append(provReq.System, note)
+		}
+	}
+	providerID := prov.ID()
+	ch, meter, err := s.callGateway(ctx, prov, provReq)
 	if err != nil {
-		return tools.Result{Text: "Llm chat: the model call failed: " + err.Error(), IsError: true}
+		// Refused before a stream: charged by the request's size, as a call
+		// that reported nothing is. The provider may have billed it.
+		s.settleAppLlm(ctx, providerID, model, newGatewayMeter(provReq))
+		return tools.Result{}, err
 	}
-	resp, callErr := collectProviderEventsIntoResponse(ch, newLLMID(), newRequestID(), providerID, l.Model)
-	s.settleAppLlm(ctx, providerID, l.Model, meter)
+	resp, callErr := collectProviderEventsIntoResponse(ch, newLLMID(), newRequestID(), providerID, model)
+	s.settleAppLlm(ctx, providerID, model, meter)
 	if callErr != nil {
-		return tools.Result{Text: "Llm chat: the model call failed: " + callErr.Error(), IsError: true}
+		return tools.Result{}, callErr
 	}
-	out := appLlmAnswer{Provider: providerID, Model: l.Model, StopReason: resp.StopReason, Usage: resp.Usage}
+	out := appLlmAnswer{Provider: providerID, Model: model, StopReason: resp.StopReason, Usage: resp.Usage}
 	// A request with no tools gets no tool calls; one a model sends anyway
 	// is dropped, never answered.
 	for _, c := range resp.Content {
@@ -410,9 +500,28 @@ func (s *Server) appLlmChat(ctx context.Context, l loop.LiveRun, in appLlmInput)
 	}
 	b, err := json.Marshal(out)
 	if err != nil {
-		return tools.Result{Text: "Llm chat: " + err.Error(), IsError: true}
+		return tools.Result{Text: "Llm chat: " + err.Error(), IsError: true}, nil
 	}
-	return tools.Result{Text: string(b)}
+	return tools.Result{Text: string(b)}, nil
+}
+
+// appLlmTemperatureFor is t kept within provider id's range: Anthropic's
+// models take 0 to 1, the others 0 to 2 (parseAppLlm refused anything
+// outside that). Clamped rather than refused, since the program cannot know
+// which target of the cascade its call lands on.
+func (s *Server) appLlmTemperatureFor(id string, t *float64) *float64 {
+	if t == nil {
+		return nil
+	}
+	limit := appLlmMaxTemperature
+	if cfg := s.cfg(); id == "anthropic-oauth-dev" || (cfg != nil && cfg.Providers[id].Driver == "anthropic") {
+		limit = appLlmMaxTemperatureAnthropic
+	}
+	v := *t
+	if v > limit {
+		v = limit
+	}
+	return &v
 }
 
 // appLlmSynthetic reports whether provider id is served by a driver that
