@@ -64,9 +64,17 @@ the caller wants the IDs without re-decoding the first frames).
 For environments that can't use gRPC, use HTTP+SSE through your own
 ``httpx``-based client; loomcycle's HTTP+SSE surface is
 documented in the project README.
+
+A program running inside a loomcycle workspace uses ``from_workspace()``
+(``loomcycle.workspace``) instead: a standard-library client that calls
+loomcycle as the run owning the workspace. ``import loomcycle`` imports the
+gRPC client lazily, so it works without grpcio installed.
 """
 
-from .client import AgentList, LoomcycleClient, RunHandle
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from .client import AgentList, LoomcycleClient, RunHandle
 from .events import (
     AgentEvent,
     ToolUse,
@@ -119,6 +127,30 @@ from .errors import (
     AclDeniedError,
 )
 from .signature import verify_loomcycle_delivery, verify_loomcycle_signature
+from .workspace import (
+    WorkspaceAppError,
+    WorkspaceClient,
+    WorkspaceModeError,
+    WorkspaceToolError,
+    from_workspace,
+)
+
+# The gRPC client is imported on first use, not here: it needs grpcio, and a
+# workspace program (RFC IO §8) imports this package where grpcio is absent.
+# ``from loomcycle import LoomcycleClient`` still works where it is installed.
+_CLIENT_NAMES = frozenset({"AgentList", "LoomcycleClient", "RunHandle"})
+
+
+def __getattr__(name: str) -> Any:
+    if name in _CLIENT_NAMES:
+        from . import client
+
+        return getattr(client, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> "list[str]":
+    return sorted(set(globals()) | _CLIENT_NAMES)
 
 __all__ = [
     "LoomcycleClient",
@@ -175,6 +207,12 @@ __all__ = [
     "AclDeniedError",
     "verify_loomcycle_signature",
     "verify_loomcycle_delivery",
+    # The workspace client (RFC IO §8): standard library only.
+    "from_workspace",
+    "WorkspaceClient",
+    "WorkspaceAppError",
+    "WorkspaceToolError",
+    "WorkspaceModeError",
 ]
 
 __version__ = "1.189.0"
