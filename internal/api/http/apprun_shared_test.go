@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -72,6 +73,7 @@ func TestApp_SurfaceSharedWithOthersRefusesWithoutAppShared(t *testing.T) {
 func TestApp_SurfaceSharedWithAppSharedIsCalled(t *testing.T) {
 	h := newAppHarness(t)
 	h.setAppShared(t)
+	h.allowShared.Store(true)
 	s := appAddrServer(h)
 	appShare(s, store.WorkspaceMemberUser, "u2", nil)
 	row := appRow("ws_1", "run_p")
@@ -218,4 +220,60 @@ func TestApp_AppSharedChangedWhileBoundEndsTheBinding(t *testing.T) {
 	h.defApp.Shared = false
 	h.defMu.Unlock()
 	wantAppCode(t, "a call after the definition dropped workspace.app.shared", h.call(k, appLs), AppBindingEnded)
+}
+
+// The operator's workspace.app.allow_shared (off by default) bounds the
+// grant's opt-in: off, a program is refused on a shared surface even with
+// workspace.app.shared, with a detail that names the operator's switch, not
+// the grant.
+func TestApp_OperatorSwitchOffRefusesASharedGrant(t *testing.T) {
+	h := newAppHarness(t)
+	h.setAppShared(t)
+	s := appAddrServer(h)
+	appShare(s, store.WorkspaceMemberUser, "u2", nil)
+	row := appRow("ws_1", "run_p")
+	a := appAddrCall(s, row, appAddrLs)
+	wantAddrCode(t, "a shared grant with the switch off", a, http.StatusForbidden, AppSurfaceShared)
+	if !strings.Contains(string(a.Body), "allow_shared") {
+		t.Errorf("the refusal does not name the operator's switch: %s", a.Body)
+	}
+	wantAddrCode(t, "self with the switch off", appAddrSelf(s, row), http.StatusForbidden, AppSurfaceShared)
+	if h.path.ran.Load() != 0 {
+		t.Fatal("the tool ran")
+	}
+	// The grant's own refusal names the grant instead.
+	h2 := newAppHarness(t)
+	h2.allowShared.Store(true)
+	s2 := appAddrServer(h2)
+	appShare(s2, store.WorkspaceMemberUser, "u2", nil)
+	if b := appAddrCall(s2, appRow("ws_1", "run_p"), appAddrLs).Body; !strings.Contains(string(b), "app grant does not set workspace.app.shared") {
+		t.Errorf("a grant without shared, switch on: %s", b)
+	}
+}
+
+// The switch is read at every call: turned off while the binding lives, it
+// refuses the next call on a shared surface; an unshared surface is called
+// whatever it says.
+func TestApp_OperatorSwitchTurnedOffMidRunRefusesTheNextCall(t *testing.T) {
+	h := newAppHarness(t)
+	h.setAppShared(t)
+	h.allowShared.Store(true)
+	s := appAddrServer(h)
+	row := appRow("ws_1", "run_p")
+	h.allowShared.Store(false)
+	if a := appAddrCall(s, row, appAddrLs); a.Status != http.StatusOK {
+		t.Fatalf("a call on an unshared surface with the switch off = %d %s", a.Status, a.Body)
+	}
+	h.allowShared.Store(true)
+	appShare(s, store.WorkspaceMemberUser, "u2", nil)
+	h.clock = h.clock.Add(time.Second)
+	if a := appAddrCall(s, row, appAddrLs); a.Status != http.StatusOK {
+		t.Fatalf("a call on a shared surface with the switch on = %d %s", a.Status, a.Body)
+	}
+	h.allowShared.Store(false)
+	h.clock = h.clock.Add(time.Second)
+	wantAddrCode(t, "the call after the switch went off", appAddrCall(s, row, appAddrLs), http.StatusForbidden, AppSurfaceShared)
+	if h.path.ran.Load() != 2 {
+		t.Errorf("ran %d, want 2", h.path.ran.Load())
+	}
 }

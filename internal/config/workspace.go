@@ -121,6 +121,11 @@ type WorkspaceAppConfig struct {
 	// MaxModelTokensPerBinding is the most an agent's
 	// workspace.app.model_budget.tokens may be. Default 5,000,000.
 	MaxModelTokensPerBinding int64 `yaml:"max_model_tokens_per_binding,omitempty"`
+	// AllowShared lets an agent's workspace.app.shared take effect: a program
+	// called while a surface on its workspace is shared with other people
+	// (RFC IO Q8). Off by default, a program is refused on such a surface
+	// whatever its grant says. Read at every call.
+	AllowShared bool `yaml:"allow_shared,omitempty"`
 }
 
 // The workspace.app defaults and bounds.
@@ -1194,7 +1199,8 @@ func validateWorkspaceLink(l WorkspaceLinkConfig) error {
 }
 
 // validateWorkspaceApp refuses a workspace.app bound out of range, and
-// allow_host_engine with the app off, where it would do nothing. Zero
+// allow_host_engine or allow_shared with the app off, where it would do
+// nothing. Zero
 // max_model_tokens_per_binding is the default.
 func validateWorkspaceApp(a WorkspaceAppConfig) error {
 	if m := a.MaxModelTokensPerBinding; m < 0 || m > MaxWorkspaceAppMaxModelTokens {
@@ -1202,6 +1208,9 @@ func validateWorkspaceApp(a WorkspaceAppConfig) error {
 	}
 	if a.AllowHostEngine && !a.Enabled {
 		return fmt.Errorf("workspace.app.allow_host_engine: set, but workspace.app.enabled is off, so it would do nothing")
+	}
+	if a.AllowShared && !a.Enabled {
+		return fmt.Errorf("workspace.app.allow_shared: set, but workspace.app.enabled is off, so it would do nothing")
 	}
 	return nil
 }

@@ -108,6 +108,9 @@ type appRuns struct {
 	// at each call a grant without workspace.app.shared makes; nil refuses those
 	// calls, as a store fault does: what cannot be read is not allowed.
 	surfaceShared func(ctx context.Context, tenantID, workspaceID string) (bool, error)
+	// allowShared reads the operator switch workspace.app.allow_shared, per
+	// call: off, a grant's shared does not take effect. nil is off.
+	allowShared func() bool
 
 	mu   sync.Mutex
 	runs map[string]*appLiveRun
@@ -350,7 +353,11 @@ func sameAppGrant(a, b *config.AgentWorkspaceApp) bool {
 // say a group or another run holds only the owner, and a guess must not
 // widen.
 func (r *appRuns) sharedRefusal(ctx context.Context, e *appLiveRun, key AppBindingKey, grant *config.AgentWorkspaceApp) *appgrant.Error {
-	if grant.Shared {
+	// The grant's opt-in takes effect only while the operator allows it
+	// (workspace.app.allow_shared), read now, so turning it off refuses the
+	// next call.
+	operatorAllows := r.allowShared != nil && r.allowShared()
+	if grant.Shared && operatorAllows {
 		return nil
 	}
 	if r.surfaceShared == nil {
@@ -361,6 +368,9 @@ func (r *appRuns) sharedRefusal(ctx context.Context, e *appLiveRun, key AppBindi
 	case err != nil:
 		slog.WarnContext(ctx, "workspace app call: whether the surface is shared could not be read", "run_id", key.RunID, "workspace_id", key.WorkspaceID, "err", err)
 		return appRefused(AppRunNotLive, "whether this workspace's surface is shared cannot be read now; try again")
+	case shared && grant.Shared:
+		return appRefused(AppSurfaceShared, "a surface on this workspace is shared with other people, and the operator's workspace.app.allow_shared is off: "+
+			"on this deployment a program is not called on a shared surface, whatever its grant says; the surface's owner may unshare it")
 	case shared:
 		return appRefused(AppSurfaceShared, "a surface on this workspace is shared with other people, and the agent's app grant does not set workspace.app.shared: "+
 			"a program acts with the run's authority, so it is not called while others can drive it; the surface's owner may unshare it")
@@ -709,6 +719,12 @@ func (s *Server) appDefGrant(l loop.LiveRun) (*config.AgentWorkspaceApp, bool, e
 		app = def.Workspace.App
 	}
 	return app, config.HoldsTool(def.Tools, "Workspace"), nil
+}
+
+// appAllowShared reads workspace.app.allow_shared from the config in force.
+func (s *Server) appAllowShared() bool {
+	c := s.cfg()
+	return c != nil && c.Workspace.App.Enabled && c.Workspace.App.AllowShared
 }
 
 // appSurfaceShared reports whether a live surface on the tenant's workspace
