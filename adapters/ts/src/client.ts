@@ -656,7 +656,14 @@ export class LoomcycleClient {
    *  {@link WorkspaceModeError} (`workspace_unsupported`) without a request.
    *  A refusal of the address throws {@link WorkspaceAppError}, a tool's own
    *  error {@link WorkspaceToolError}. Throws `workspace_address_missing`
-   *  when the variable is not set. */
+   *  when the variable is not set.
+   *
+   *  `sql.query` values differ from a REST client's: they come from the
+   *  Memory tool, not the SQL route's mapping, so a bigint is a JSON number
+   *  (rounded past 2^53), a date an RFC 3339 instant and a json column a
+   *  string. See {@link SqlQueryResult}. A SQL refusal is a
+   *  {@link WorkspaceToolError} with the tool's text, not a
+   *  `LoomcycleSqlError` with `code` and `sqlstate`. */
   static fromWorkspace(opts?: FromWorkspaceOptions): LoomcycleClient {
     const app = WorkspaceAppTransport.fromEnv(opts);
     const client = new LoomcycleClient({ baseUrl: app.baseUrl, fetch: app.fetchShim });
