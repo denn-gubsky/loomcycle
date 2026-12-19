@@ -244,8 +244,12 @@ func thenLeaks(then []PatchOp, hidden map[string]bool) bool {
 	if strings.Contains(text, `"`+PropVisibleTo+`"`) {
 		return true
 	}
+	// Each id is looked up as json.Marshal writes it, quotes and escapes
+	// included: a raw `"`+id+`"` misses an id the encoder escapes (`"`, `\`,
+	// `<` …), and a then naming that hidden node would pass as clean.
 	for id := range hidden {
-		if strings.Contains(text, `"`+id+`"`) {
+		q, err := json.Marshal(id)
+		if err != nil || strings.Contains(text, string(q)) {
 			return true
 		}
 	}
