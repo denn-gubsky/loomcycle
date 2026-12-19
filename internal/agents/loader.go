@@ -259,6 +259,8 @@ type AgentWorkspaceApp struct {
 	Scopes      []string            `yaml:"scopes"`
 	RatePerS    int                 `yaml:"rate_per_s"`
 	ModelBudget *AppModelBudget     `yaml:"model_budget"`
+	// AppShared: RFC IO Q8.
+	AppShared bool `yaml:"app_shared"`
 }
 
 // AppModelBudget mirrors config.AppModelBudget.
@@ -268,7 +270,7 @@ type AppModelBudget struct {
 }
 
 func (a *AgentWorkspaceApp) UnmarshalYAML(n *yaml.Node) error {
-	if err := strictMapKeys(n, "workspace.app", "model_budget", "rate_per_s", "scopes", "tools"); err != nil {
+	if err := strictMapKeys(n, "workspace.app", "app_shared", "model_budget", "rate_per_s", "scopes", "tools"); err != nil {
 		return err
 	}
 	for i := 0; n.Kind == yaml.MappingNode && i+1 < len(n.Content); i += 2 {

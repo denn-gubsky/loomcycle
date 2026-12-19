@@ -33,19 +33,20 @@ func TestAgentWorkspaceApp_ReadFromYAMLAndJSON(t *testing.T) {
           Calc: [call]
         scopes: [user]
         rate_per_s: 10
+        app_shared: true
 `)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := &AgentWorkspaceApp{Tools: map[string][]string{"Document": {"get_document", "search"}, "Calc": {"call"}}, Scopes: []string{"user"}, RatePerS: 10}
+	want := &AgentWorkspaceApp{Tools: map[string][]string{"Document": {"get_document", "search"}, "Calc": {"call"}}, Scopes: []string{"user"}, RatePerS: 10, AppShared: true}
 	if got := cfg.Agents["builder"].Workspace.App; !reflect.DeepEqual(got, want) {
 		t.Errorf("yaml: app = %+v, want %+v", got, want)
 	}
 	var w AgentWorkspace
-	if err := json.Unmarshal([]byte(`{"open":true,"app":{"tools":{"Path":["ls"]},"scopes":["user"],"model_budget":{"tokens":5,"usd":1.5}}}`), &w); err != nil {
+	if err := json.Unmarshal([]byte(`{"open":true,"app":{"tools":{"Path":["ls"]},"scopes":["user"],"model_budget":{"tokens":5,"usd":1.5},"app_shared":true}}`), &w); err != nil {
 		t.Fatal(err)
 	}
-	if want := (&AgentWorkspaceApp{Tools: map[string][]string{"Path": {"ls"}}, Scopes: []string{"user"}, ModelBudget: &AppModelBudget{Tokens: 5, USD: 1.5}}); !reflect.DeepEqual(w.App, want) {
+	if want := (&AgentWorkspaceApp{Tools: map[string][]string{"Path": {"ls"}}, Scopes: []string{"user"}, ModelBudget: &AppModelBudget{Tokens: 5, USD: 1.5}, AppShared: true}); !reflect.DeepEqual(w.App, want) {
 		t.Errorf("json: app = %+v, want %+v", w.App, want)
 	}
 

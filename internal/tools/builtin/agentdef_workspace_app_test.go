@@ -52,6 +52,14 @@ func TestAgentDefCreate_AppCeilingAndRoundTrip(t *testing.T) {
 	if res := agentDefOp(t, tool, author, "create", "sdlc/a1", head+`{"tools":{"Read":["call"]},"scopes":["agent"],"rate_per_s":5}}}`); res.IsError {
 		t.Fatalf("an app grant within the author's own refused: %s", res.Text)
 	}
+	sharer := tools.UpdateRunPolicy(ctx, func(rp *tools.RunPolicy) {
+		h := held.Clone()
+		h.AppShared = true
+		rp.Workspace = tools.WorkspacePolicyValue{Read: true, Open: true, App: h}
+	})
+	if res := agentDefOp(t, tool, sharer, "create", "sdlc/a4", head+`{"tools":{"Read":["call"]},"rate_per_s":5,"app_shared":true}}}`); res.IsError {
+		t.Fatalf("app_shared by an author holding it refused: %s", res.Text)
+	}
 	for _, tc := range []struct{ app, why, mentions string }{
 		{`{"tools":{"Calc":["call","call:to"]},"rate_per_s":5}`, "a name the author lacks", `"call:to"`},
 		{`{"tools":{"Read":["call"]},"scopes":["user"],"rate_per_s":5}`, "a scope the author lacks", `"user"`},
@@ -59,6 +67,7 @@ func TestAgentDefCreate_AppCeilingAndRoundTrip(t *testing.T) {
 		{`{"tools":{"Read":["call"]}}`, "the default rate, above the author's", "rate_per_s"},
 		{`{"tools":{"Read":["call"]},"rate_per_s":5,"model_budget":{"tokens":2000}}`, "a larger budget", "model_budget"},
 		{`{"tools":{"Read":["call"]},"rate_per_s":5,"model_budget":{"tokens":10}}`, "no dollar cap under the author's", "model_budget.usd"},
+		{`{"tools":{"Read":["call"]},"rate_per_s":5,"app_shared":true}`, "app_shared the author lacks", "app_shared"},
 	} {
 		wantRefused(t, agentDefOp(t, tool, author, "create", "sdlc/a2", head+tc.app+`}}`), tc.why, "workspace.app", tc.mentions)
 	}
@@ -70,9 +79,9 @@ func TestAgentDefCreate_AppCeilingAndRoundTrip(t *testing.T) {
 	defer cleanup()
 	opCtx = operatorPlane(opCtx)
 	want := &config.AgentWorkspace{Ops: []string{"read"}, Open: true,
-		App: &config.AgentWorkspaceApp{Tools: map[string][]string{"Read": {"call"}}, Scopes: []string{"user"}, RatePerS: 5}}
+		App: &config.AgentWorkspaceApp{Tools: map[string][]string{"Read": {"call"}}, Scopes: []string{"user"}, RatePerS: 5, AppShared: true}}
 	for _, step := range []struct{ op, prompt, field string }{
-		{"create", "app", `,"workspace":{"ops":["read"],"open":true,"app":{"tools":{"Read":["call"]},"scopes":["user"],"rate_per_s":5}}`},
+		{"create", "app", `,"workspace":{"ops":["read"],"open":true,"app":{"tools":{"Read":["call"]},"scopes":["user"],"rate_per_s":5,"app_shared":true}}`},
 		{"fork", "app more", ``},
 	} {
 		res, _ := tool2.Execute(opCtx, json.RawMessage(`{"op":"`+step.op+`","name":"ws-app","promote":true,"overlay":{

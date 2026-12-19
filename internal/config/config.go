@@ -9269,7 +9269,7 @@ func appFromDiscovered(a *agents.AgentWorkspaceApp) *AgentWorkspaceApp {
 	if a == nil {
 		return nil
 	}
-	out := &AgentWorkspaceApp{Scopes: append([]string(nil), a.Scopes...), RatePerS: a.RatePerS}
+	out := &AgentWorkspaceApp{Scopes: append([]string(nil), a.Scopes...), RatePerS: a.RatePerS, AppShared: a.AppShared}
 	if a.Tools != nil {
 		out.Tools = make(map[string][]string, len(a.Tools))
 		for tool, names := range a.Tools {

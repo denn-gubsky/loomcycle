@@ -182,10 +182,10 @@ func TestWorkspaceFromDiscovered_CarriesEveryKey(t *testing.T) {
 		t.Fatalf("agents.AgentWorkspace has %d fields, config.AgentWorkspace %d: add the new key to both and to workspaceFromDiscovered", mirror.NumField(), own.NumField())
 	}
 	in := &agents.AgentWorkspace{Ops: []string{"read", "write"}, Open: true, Share: true, Expose: true, Connect: true, Durable: true, Templates: true, Roots: true, Link: true, Surface: true, SurfaceShare: true, SurfacePersist: true, SurfaceJoin: true, Egress: []string{"pypi"}, Engine: "container", Toolchains: []string{"cpp"}, FeedTools: []string{"mcp__flights__status"},
-		App: &agents.AgentWorkspaceApp{Tools: map[string][]string{"Path": {"ls"}}, Scopes: []string{"user"}, RatePerS: 5, ModelBudget: &agents.AppModelBudget{Tokens: 9, USD: 1}}}
+		App: &agents.AgentWorkspaceApp{Tools: map[string][]string{"Path": {"ls"}}, Scopes: []string{"user"}, RatePerS: 5, ModelBudget: &agents.AppModelBudget{Tokens: 9, USD: 1}, AppShared: true}}
 	got := workspaceFromDiscovered(in)
 	want := &AgentWorkspace{Ops: []string{"read", "write"}, Open: true, Share: true, Expose: true, Connect: true, Durable: true, Templates: true, Roots: true, Link: true, Surface: true, SurfaceShare: true, SurfacePersist: true, SurfaceJoin: true, Egress: []string{"pypi"}, Engine: "container", Toolchains: []string{"cpp"}, FeedTools: []string{"mcp__flights__status"},
-		App: &AgentWorkspaceApp{Tools: map[string][]string{"Path": {"ls"}}, Scopes: []string{"user"}, RatePerS: 5, ModelBudget: &AppModelBudget{Tokens: 9, USD: 1}}}
+		App: &AgentWorkspaceApp{Tools: map[string][]string{"Path": {"ls"}}, Scopes: []string{"user"}, RatePerS: 5, ModelBudget: &AppModelBudget{Tokens: 9, USD: 1}, AppShared: true}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("workspaceFromDiscovered = %+v, want %+v", got, want)
 	}
@@ -194,6 +194,16 @@ func TestWorkspaceFromDiscovered_CarriesEveryKey(t *testing.T) {
 	for i := 0; i < v.NumField(); i++ {
 		if v.Field(i).IsZero() {
 			t.Fatalf("test value leaves %s unset; set it so the copy is checked", own.Field(i).Name)
+		}
+	}
+	// The app block is copied field by field too (appFromDiscovered).
+	if m, o := reflect.TypeOf(agents.AgentWorkspaceApp{}), reflect.TypeOf(AgentWorkspaceApp{}); m.NumField() != o.NumField() {
+		t.Fatalf("agents.AgentWorkspaceApp has %d fields, config.AgentWorkspaceApp %d: add the new key to both and to appFromDiscovered", m.NumField(), o.NumField())
+	}
+	a := reflect.ValueOf(*want.App)
+	for i := 0; i < a.NumField(); i++ {
+		if a.Field(i).IsZero() {
+			t.Fatalf("test value leaves App.%s unset; set it so the copy is checked", a.Type().Field(i).Name)
 		}
 	}
 }
