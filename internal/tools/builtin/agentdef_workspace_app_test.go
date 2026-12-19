@@ -60,6 +60,28 @@ func TestAgentDefCreate_AppCeilingAndRoundTrip(t *testing.T) {
 	if res := agentDefOp(t, tool, sharer, "create", "sdlc/a4", head+`{"tools":{"Read":["call"]},"rate_per_s":5,"app_shared":true}}}`); res.IsError {
 		t.Fatalf("app_shared by an author holding it refused: %s", res.Text)
 	}
+	// A fork's ceiling is widened by the version it forks (unionApp), as
+	// for every other key: an author lacking app_shared may fork a version
+	// that holds it, and keeps it, but cannot add it to one that does not.
+	for _, tc := range []struct{ why, overlay string }{
+		{"a fork that does not send the workspace", `{"system_prompt":"forked"}`},
+		{"a fork that sends app_shared again", head + `{"tools":{"Read":["call"]},"rate_per_s":5,"app_shared":true}}}`},
+	} {
+		res := agentDefOp(t, tool, author, "fork", "sdlc/a4", tc.overlay)
+		if res.IsError {
+			t.Fatalf("%s, by an author lacking app_shared: %s", tc.why, res.Text)
+		}
+		var out struct {
+			Definition struct {
+				Workspace *config.AgentWorkspace `json:"workspace"`
+			} `json:"definition"`
+		}
+		if err := json.Unmarshal([]byte(res.Text), &out); err != nil || out.Definition.Workspace == nil || out.Definition.Workspace.App == nil || !out.Definition.Workspace.App.AppShared {
+			t.Errorf("%s: the fork dropped the base's app_shared: %s", tc.why, res.Text)
+		}
+	}
+	wantRefused(t, agentDefOp(t, tool, author, "fork", "sdlc/a1", head+`{"tools":{"Read":["call"]},"scopes":["agent"],"rate_per_s":5,"app_shared":true}}}`),
+		"app_shared added by a fork of a version without it", "app_shared")
 	for _, tc := range []struct{ app, why, mentions string }{
 		{`{"tools":{"Calc":["call","call:to"]},"rate_per_s":5}`, "a name the author lacks", `"call:to"`},
 		{`{"tools":{"Read":["call"]},"scopes":["user"],"rate_per_s":5}`, "a scope the author lacks", `"user"`},
