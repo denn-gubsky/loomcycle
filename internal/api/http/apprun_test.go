@@ -587,21 +587,6 @@ func TestBind_ARunsBindingsAreCapped(t *testing.T) {
 	}
 }
 
-// A call that would spend the model budget is refused until the binding
-// counts it (RFC IO PR8), even with a model_budget granted.
-func TestCallApp_AModelCallIsRefusedUntilTheBudgetIsCounted(t *testing.T) {
-	h := newAppHarness(t)
-	app := &config.AgentWorkspaceApp{Tools: map[string][]string{"Decision": {"call"}}, Scopes: []string{"tenant"}, RatePerS: 3,
-		ModelBudget: &config.AppModelBudget{Tokens: 1000}}
-	h.defApp = app
-	h.r.runs["run_p"].live.Ctx = tools.UpdateRunPolicy(h.runCtx, func(p *tools.RunPolicy) {
-		p.Tools = append(p.Tools, "Decision")
-		p.Workspace.App = app.Clone()
-	})
-	k := h.bind(t)
-	wantAppCode(t, "a Decision call", h.r.call(context.Background(), k, "Decision", json.RawMessage(`{"model":"m","questions":[]}`)), AppModelUnavailable)
-}
-
 // appLateEmitter holds its call until cancelled, then outlives the drain and
 // emits through the ctx's emitter, as File copy and OCR do.
 type appLateEmitter struct {

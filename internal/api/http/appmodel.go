@@ -1,0 +1,413 @@
+package http
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"sync"
+
+	"github.com/denn-gubsky/loomcycle/internal/appgrant"
+	"github.com/denn-gubsky/loomcycle/internal/config"
+	"github.com/denn-gubsky/loomcycle/internal/loop"
+	"github.com/denn-gubsky/loomcycle/internal/providers"
+	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/tools"
+	"github.com/denn-gubsky/loomcycle/internal/usageest"
+)
+
+// A workspace program's model calls (RFC IO §5.1, Amendment 1 Q-B, §6; build
+// plan P3b). A call that runs a model — Decision, File extract:ocr and
+// transcribe, Document classify, Memory add with infer, and Llm chat — is
+// spent from its binding's model_budget:
+//
+//   - Before it runs, the tenant's and user's hard token limits (RFC AW) are
+//     asked, and an estimate of its input plus its output allowance is
+//     reserved from what the binding has left; either refuses it.
+//   - While it runs, every usage row its model calls write under the call's
+//     ctx is charged to the binding (appendUsageRow reads the meter off the
+//     ctx), as the provider reported it. Embedding and rerank rows are
+//     ledgered with origin app and spend nothing of the budget (Q-B).
+//   - At 80% of the budget the run gets one EventLimit, scope app_binding.
+//
+// The budget lives on the binding and ends with it: a new binding starts a
+// new one.
+
+// The refusals a program's model call adds (RFC IO §5.1).
+const (
+	// AppBudgetExhausted: the call's estimate is over what is left of the
+	// binding's model_budget.
+	AppBudgetExhausted = "app_budget_exhausted"
+	// AppTokenLimitExceeded: the run's tenant or user is at a hard token
+	// limit (RFC AW), which refuses a program's model call as it refuses a
+	// new run. The code is the one a refused run start carries.
+	AppTokenLimitExceeded = "token_limit_exceeded"
+)
+
+// appBindingLimitScope is LimitInfo.Scope of a binding's model budget warning.
+const appBindingLimitScope = "app_binding"
+
+const (
+	// appModelCallReserve is the output a model call other than Llm chat is
+	// estimated to make. Its input is estimated from the call's own input,
+	// which for OCR and speech-to-text is a file reference, not the pages
+	// or minutes: those are bounded by the tools' own page and minute caps,
+	// and what the call really spent is charged once it is reported, so one
+	// such call may pass what is left and the next is refused.
+	appModelCallReserve = 1024
+	// appLlmMaxTokens bounds an Llm chat's max_tokens; its default is the
+	// gateway's.
+	appLlmMaxTokens = 32768
+	// appLlmMaxMessages bounds the messages one chat call carries.
+	appLlmMaxMessages = 256
+)
+
+// appModelEstimateTokens is the input estimate of a call with this input.
+func appModelEstimateTokens(input string) int64 { return usageest.Tokens(len(input)) }
+
+// appSpendsModel reports whether a call Check allowed runs a model and so is
+// admitted against the budget: a call naming a model op, and a plain File
+// extract whose grant lets it transcribe a recording (Check cannot see the
+// file's type, so it may).
+func appSpendsModel(tool string, d appgrant.Decision) bool {
+	return d.Model || (tool == "File" && d.ForceOCRNever && !d.ForceNoSTT)
+}
+
+// appSpendsItsEstimate reports whether a call's model work is charged to no
+// binding when it happens, so the call spends its estimate when it is made:
+// Memory add with infer queues the messages for the consolidator, whose
+// model call runs later as its own work.
+func appSpendsItsEstimate(tool string, d appgrant.Decision) bool {
+	return tool == "Memory" && d.Model
+}
+
+// appBudget is one binding's model_budget and what it has spent.
+type appBudget struct {
+	tokens int64
+	usd    float64
+	// scopeID names the binding in its warning: workspace id and generation.
+	scopeID string
+
+	mu       sync.Mutex
+	used     int64
+	usedUSD  float64
+	reserved int64
+	warned   bool
+}
+
+// newAppBudget is a binding's budget; nil for a grant that bounds no tokens.
+func newAppBudget(b *config.AppModelBudget, key AppBindingKey) *appBudget {
+	if b == nil || b.Tokens <= 0 {
+		return nil
+	}
+	return &appBudget{tokens: b.Tokens, usd: b.USD, scopeID: fmt.Sprintf("%s#%d", key.WorkspaceID, key.Gen)}
+}
+
+// reserve holds est tokens for one call until the returned release: calls
+// running at once each count what the others may still spend, so four of
+// them cannot each pass on the same remainder. The cost bound has no
+// estimate (a call's price is known only once it is reported), so it
+// refuses once the cost spent reaches it.
+func (b *appBudget) reserve(est int64) (func(), *appgrant.Error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.usd > 0 && b.usedUSD >= b.usd {
+		return nil, appRefused(AppBudgetExhausted, "the binding's model budget of $%.4f is spent ($%.4f)", b.usd, b.usedUSD)
+	}
+	if left := b.tokens - b.used - b.reserved; est > left {
+		return nil, appRefused(AppBudgetExhausted, "the call is estimated at %d tokens, and the binding's model budget has %d of %d left", est, max(left, 0), b.tokens)
+	}
+	b.reserved += est
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			b.mu.Lock()
+			b.reserved -= est
+			b.mu.Unlock()
+		})
+	}, nil
+}
+
+// charge counts what a call spent, and returns the warning to send when this
+// charge takes the budget to 80% of its tokens or of its cost, once per
+// binding.
+func (b *appBudget) charge(tokens int64, usd float64) *providers.LimitInfo {
+	if tokens <= 0 && usd <= 0 {
+		return nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.used += max(tokens, 0)
+	b.usedUSD += max(usd, 0)
+	if b.warned || (b.used*5 < b.tokens*4 && (b.usd <= 0 || b.usedUSD < 0.8*b.usd)) {
+		return nil
+	}
+	b.warned = true
+	msg := fmt.Sprintf("a workspace program has spent %d of its binding's %d model tokens", b.used, b.tokens)
+	if b.usd > 0 {
+		msg += fmt.Sprintf(" and $%.4f of $%.4f", b.usedUSD, b.usd)
+	}
+	return &providers.LimitInfo{Scope: appBindingLimitScope, ScopeID: b.scopeID, Severity: "soft", Window: "binding",
+		Used: b.used, Limit: b.tokens, Message: msg}
+}
+
+// state is the budget as GET /v1/self reports it; nil for none.
+func (b *appBudget) state() *appSelfBudget {
+	if b == nil {
+		return nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return &appSelfBudget{Tokens: b.tokens, TokensUsed: b.used, TokensLeft: max(b.tokens-b.used, 0), USD: b.usd, USDUsed: b.usedUSD}
+}
+
+// appSelfBudget is the binding's model budget as GET /v1/self reports it.
+type appSelfBudget struct {
+	Tokens     int64   `json:"tokens"`
+	TokensUsed int64   `json:"tokens_used"`
+	TokensLeft int64   `json:"tokens_left"`
+	USD        float64 `json:"usd,omitempty"`
+	USDUsed    float64 `json:"usd_used,omitempty"`
+}
+
+// appMeter charges the model calls made under one program call's ctx to its
+// binding's budget.
+type appMeter struct {
+	budget *appBudget
+	// emit is the run's emit, closed once the run ends.
+	emit func(providers.Event)
+}
+
+type ctxKeyAppMeter struct{}
+
+func withAppMeter(ctx context.Context, m *appMeter) context.Context {
+	return context.WithValue(ctx, ctxKeyAppMeter{}, m)
+}
+
+// appMeterOf is the meter of the program call ctx belongs to; nil outside
+// one, and for a binding with no budget.
+func appMeterOf(ctx context.Context) *appMeter {
+	m, _ := ctx.Value(ctxKeyAppMeter{}).(*appMeter)
+	return m
+}
+
+// spendRow charges one ledger row written under the call: every token the
+// row counts, and its cost when it is priced in USD. Embedding and rerank
+// rows are not the program's model calls (Q-B) and spend nothing.
+func (m *appMeter) spendRow(row store.TokenUsageRow) {
+	switch row.Purpose {
+	case store.UsagePurposeEmbedding, store.UsagePurposeRerank:
+		return
+	}
+	usd := 0.0
+	if row.CostCurrency == "USD" {
+		usd = row.Cost
+	}
+	m.spend(int64(row.InputTokens+row.OutputTokens+row.CacheCreationTokens+row.CacheReadTokens), usd)
+}
+
+func (m *appMeter) spend(tokens int64, usd float64) {
+	if w := m.budget.charge(tokens, usd); w != nil && m.emit != nil {
+		m.emit(providers.Event{Type: providers.EventLimit, Limit: w})
+	}
+}
+
+// admitModel admits one model call of binding b: the run's tenant and user
+// must be under their hard token limits, and the call's estimate must fit
+// in what the budget has left. It returns the estimate and the release of
+// its reservation.
+func (r *appRuns) admitModel(e *appLiveRun, b *appBinding, tool string, input json.RawMessage, llm appLlmInput) (int64, func(), *appgrant.Error) {
+	if r.limitCheck != nil {
+		rid := tools.RunIdentity(e.live.Ctx)
+		if dec := r.limitCheck(rid.TenantID, rid.UserID); !dec.Allowed {
+			msg := "a hard token limit is reached"
+			if dec.Refusal != nil && dec.Refusal.Message != "" {
+				msg = dec.Refusal.Message
+			}
+			return 0, nil, appRefused(AppTokenLimitExceeded, "%s", msg)
+		}
+	}
+	if b.budget == nil {
+		// Check refuses a model call of a grant without a budget first; a
+		// budget that bounds nothing is none.
+		return 0, nil, appRefused(appgrant.RefuseBudgetRequired, "%s calls a model, and the grant has no model budget", tool)
+	}
+	est := appModelEstimateTokens(string(input))
+	if tool == appgrant.LlmToolName {
+		est += int64(llm.MaxTokens)
+	} else {
+		est += appModelCallReserve
+	}
+	release, refusal := b.budget.reserve(est)
+	return est, release, refusal
+}
+
+// appLlmInput is a program's chat call (RFC IO §5.1): messages and
+// max_tokens, and nothing else. It names no provider, model, tier, user tier
+// or tools: the call runs on the run's own model, as a single completion.
+type appLlmInput struct {
+	// Op may be "chat" or absent: Llm takes no other.
+	Op        string          `json:"op,omitempty"`
+	Messages  []appLlmMessage `json:"messages"`
+	MaxTokens int             `json:"max_tokens,omitempty"`
+}
+
+type appLlmMessage struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+// parseAppLlm reads a chat call. Any key it does not know is refused, not
+// dropped: a program asking for a model, a tier or tools must learn it is
+// not given them. encoding/json matches keys without regard to case, so
+// "Provider" is unknown as "provider" is.
+func parseAppLlm(input json.RawMessage) (appLlmInput, *appgrant.Error) {
+	invalid := func(format string, a ...any) (appLlmInput, *appgrant.Error) {
+		return appLlmInput{}, appRefused(appgrant.RefuseInputInvalid, "Llm: "+format, a...)
+	}
+	dec := json.NewDecoder(bytes.NewReader(input))
+	dec.DisallowUnknownFields()
+	var in appLlmInput
+	if err := dec.Decode(&in); err != nil {
+		return invalid("%v; a chat call takes messages and max_tokens only, and runs on the run's own model with no tools", err)
+	}
+	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		return invalid("the input is more than one JSON object")
+	}
+	switch {
+	case in.Op != "" && in.Op != "chat":
+		return invalid("op %q; the only op is chat", in.Op)
+	case len(in.Messages) == 0:
+		return invalid("messages is required")
+	case len(in.Messages) > appLlmMaxMessages:
+		return invalid("%d messages, at most %d", len(in.Messages), appLlmMaxMessages)
+	case in.MaxTokens < 0 || in.MaxTokens > appLlmMaxTokens:
+		return invalid("max_tokens %d is out of range (0 for the default %d, or 1 to %d)", in.MaxTokens, llmGatewayDefaultMaxTokens, appLlmMaxTokens)
+	}
+	for i, m := range in.Messages {
+		switch m.Role {
+		case "system", "user", "assistant":
+		default:
+			return invalid("messages[%d].role %q; a chat call takes system, user and assistant turns", i, m.Role)
+		}
+		if m.Content == "" {
+			return invalid("messages[%d].content is empty", i)
+		}
+	}
+	if in.MaxTokens == 0 {
+		in.MaxTokens = llmGatewayDefaultMaxTokens
+	}
+	return in, nil
+}
+
+// callLlm runs a program's chat call after the run's pre-hooks: the input
+// they leave is checked and read again, and may not ask for more output than
+// was reserved for it.
+func (r *appRuns) callLlm(ctx context.Context, e *appLiveRun, g appgrant.Grant, input json.RawMessage, reserved int) tools.Result {
+	d := appgrant.Check(g, appgrant.LlmToolName, input)
+	if d.Refusal != nil {
+		return tools.AppRefusal(d.Refusal)
+	}
+	in, refusal := parseAppLlm(input)
+	if refusal != nil {
+		return tools.AppRefusal(refusal)
+	}
+	in.MaxTokens = min(in.MaxTokens, reserved)
+	if r.llm == nil {
+		return tools.AppRefusal(appRefused(AppModelUnavailable, "this server makes no chat calls for programs"))
+	}
+	// The call's usage rows carry origin app, as a tool's do (usageOrigin).
+	ctx = tools.WithAppCall(ctx, &tools.AppCall{Grant: g, Tool: appgrant.LlmToolName, Decision: d})
+	return r.llm(ctx, e.live, in)
+}
+
+// appLlmAnswer is an Llm chat call's result: the completion's text, and
+// where and at what size it ran.
+type appLlmAnswer struct {
+	Provider   string   `json:"provider"`
+	Model      string   `json:"model"`
+	Text       string   `json:"text"`
+	StopReason string   `json:"stop_reason"`
+	Usage      llmUsage `json:"usage"`
+}
+
+// appLlmChat makes a program's chat call on the live run l (RFC IO §5.1): on
+// the provider and model the run's turns resolved to, so it reaches nothing
+// the run could not; the run's `use model:` asked again, so a rule removed
+// since the run started takes effect; no tools; the provider's own slot taken
+// as any call of the run takes it. Its usage is charged to the run, with
+// origin app and the run id, through recordCallUsage, which spends it from
+// the binding's budget (the meter on ctx).
+func (s *Server) appLlmChat(ctx context.Context, l loop.LiveRun, in appLlmInput) tools.Result {
+	if l.Provider == nil || l.Model == "" {
+		return tools.AppRefusal(appRefused(AppModelUnavailable, "the run has no model to call"))
+	}
+	// The run's ctx carries its operator-key stamp (RFC AX); the identity's
+	// mark is read again so a ctx that lost the stamp cannot widen the call.
+	if tools.RunIdentity(ctx).OperatorKeyRestricted {
+		ctx = providers.WithOperatorKeyAllowed(ctx, false)
+	}
+	if err := s.askPinnedModelUse(ctx, l.Model); err != nil {
+		return tools.AppRefusal(appRefused(appgrant.RefuseOpNotGranted, "Llm chat: the run may no longer use its model: %v", err))
+	}
+	req := &llmChatRequest{MaxTokens: in.MaxTokens}
+	for _, m := range in.Messages {
+		req.Messages = append(req.Messages, llmChatMessage{Role: m.Role, Content: m.Content})
+	}
+	provReq, err := llmRequestToProviderRequest(req, l.Model, "")
+	if err != nil {
+		return tools.AppRefusal(appRefused(appgrant.RefuseInputInvalid, "Llm: %v", err))
+	}
+	provReq.Stream = true
+	provReq.Tools = nil
+	providerID := l.Provider.ID()
+	ch, meter, err := s.callGateway(ctx, l.Provider, provReq)
+	if err != nil {
+		return tools.Result{Text: "Llm chat: the model call failed: " + err.Error(), IsError: true}
+	}
+	resp, callErr := collectProviderEventsIntoResponse(ch, newLLMID(), newRequestID(), providerID, l.Model)
+	s.settleAppLlm(ctx, providerID, l.Model, meter)
+	if callErr != nil {
+		return tools.Result{Text: "Llm chat: the model call failed: " + callErr.Error(), IsError: true}
+	}
+	out := appLlmAnswer{Provider: providerID, Model: l.Model, StopReason: resp.StopReason, Usage: resp.Usage}
+	// A request with no tools gets no tool calls; one a model sends anyway
+	// is dropped, never answered.
+	for _, c := range resp.Content {
+		if c.Type == "text" {
+			out.Text += c.Text
+		}
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		return tools.Result{Text: "Llm chat: " + err.Error(), IsError: true}
+	}
+	return tools.Result{Text: string(b)}
+}
+
+// settleAppLlm charges a program's chat call to the run on ctx, as
+// settleGatewayCall charges a gateway call to its caller: a reported call is
+// written to the ledger (and spent from the binding through it); one that
+// reported nothing is counted against the run's token budgets and the
+// binding's by an estimate from its size, and not written to the ledger.
+func (s *Server) settleAppLlm(ctx context.Context, providerID, model string, m *gatewayMeter) {
+	runID, rid := tools.RunID(ctx), tools.RunIdentity(ctx)
+	// On a ctx that outlives the call: the tokens were spent whether or not
+	// the program is still there to hear the answer.
+	ctx = context.WithoutCancel(ctx)
+	if u := m.usage; m.reported && u.InputTokens+u.OutputTokens+u.CacheCreationTokens+u.CacheReadTokens > 0 {
+		u.Provider, u.Model = providerID, model
+		_ = s.recordCallUsage(ctx, runID, rid, rid.SessionID, 0, &u, store.UsagePurposeGateway)
+		return
+	}
+	est := usageest.Tokens(m.inputBytes + m.outputBytes)
+	if est == 0 {
+		return
+	}
+	s.chargeEstimatedTokens(ctx, rid.TenantID, rid.UserID, est)
+	if meter := appMeterOf(ctx); meter != nil {
+		meter.spend(est, 0)
+	}
+}

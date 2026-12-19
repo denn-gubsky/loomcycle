@@ -1156,7 +1156,8 @@ export interface TranscriptionInfo {
 }
 
 export interface LimitInfo {
-  /** Which axis tripped: "operator" | "tenant" | "user". */
+  /** Which axis tripped: "operator" | "tenant" | "user", or "app_binding"
+   *  for a workspace program's model budget (RFC IO; window "binding"). */
   scope: string;
   /** The tripped scope's id — tenant id (scope=tenant), user subject
    *  (scope=user), "" (operator-global). */

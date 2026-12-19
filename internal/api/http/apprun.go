@@ -18,6 +18,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/appgrant"
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/config"
+	"github.com/denn-gubsky/loomcycle/internal/limits"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/safego"
@@ -46,9 +47,8 @@ const (
 	AppTooLarge = "too_large"
 	// AppTooManyBindings: the run already has appMaxBindings bindings.
 	AppTooManyBindings = "too_many_bindings"
-	// AppModelUnavailable: a call that spends the model budget. The budget
-	// is counted by the binding, which RFC IO PR8 builds; until then no
-	// model call runs.
+	// AppModelUnavailable: an Llm chat call this server cannot make: the run
+	// has no model to call, or no chat path is wired.
 	AppModelUnavailable = "app_model_unavailable"
 	// AppCallFailed: the call broke (a panic in a hook or the tool).
 	AppCallFailed = "app_call_failed"
@@ -111,6 +111,12 @@ type appRuns struct {
 	// allowShared reads the operator switch workspace.app.allow_shared, per
 	// call: off, a grant's shared does not take effect. nil is off.
 	allowShared func() bool
+	// limitCheck is the tenant's and user's token limits (RFC AW), asked
+	// before each model call (appmodel.go); nil allows.
+	limitCheck func(tenantID, userID string) limits.Decision
+	// llm makes a program's Llm chat call on the live run (appmodel.go);
+	// nil refuses every chat call.
+	llm func(ctx context.Context, l loop.LiveRun, in appLlmInput) tools.Result
 
 	mu   sync.Mutex
 	runs map[string]*appLiveRun
@@ -214,6 +220,9 @@ type appBinding struct {
 
 	// records caps the binding's app_call records (apprun_reccap.go).
 	records appRecordCap
+	// budget is the binding's model_budget (appmodel.go); nil when the grant
+	// has none. It ends with the binding: a new one starts a new budget.
+	budget *appBudget
 }
 
 func newAppRuns(enabled func() bool, maxRequest func() int,
@@ -294,7 +303,8 @@ func (r *appRuns) bind(runID, workspaceID, workspace string) (AppBindingKey, err
 	}
 	k := AppBindingKey{WorkspaceID: workspaceID, RunID: runID, Gen: r.gens.Add(1)}
 	b := &appBinding{key: k, grant: grant.Clone(), defGrant: defGrant.Clone(), workspace: workspace,
-		inflight: make(chan struct{}, appMaxConcurrentCalls), tokens: float64(grant.Rate()), last: r.now()}
+		inflight: make(chan struct{}, appMaxConcurrentCalls), tokens: float64(grant.Rate()), last: r.now(),
+		budget: newAppBudget(grant.ModelBudget, k)}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	switch {
@@ -535,17 +545,40 @@ func (r *appRuns) callChecked(ctx context.Context, key AppBindingKey, tool strin
 	if d.Refusal != nil {
 		return refuse(d.Refusal)
 	}
-	if d.Model {
-		// TODO(RFC IO PR8): run model calls once the binding counts the
-		// model budget; until then the grant's model_budget is not spent.
-		return refuse(appRefused(AppModelUnavailable, "%s %s spends the model budget, which this server does not count yet", tool, d.Name))
+	var llm appLlmInput
+	if tool == appgrant.LlmToolName {
+		in, refusal := parseAppLlm(input)
+		if refusal != nil {
+			return refuse(refusal)
+		}
+		llm = in
 	}
 	callCtx, cancel := context.WithCancel(e.callsCtx)
 	defer cancel()
 	defer context.AfterFunc(ctx, cancel)()
+	// Every model call made under the call spends from the binding, a model
+	// op's or not (a plain extract that transcribes): the meter rides on
+	// the call's ctx to wherever its usage is recorded.
+	var meter *appMeter
+	if b.budget != nil {
+		meter = &appMeter{budget: b.budget, emit: e.emit}
+		callCtx = withAppMeter(callCtx, meter)
+	}
+	var est int64
+	if appSpendsModel(tool, d) {
+		var (
+			release func()
+			refusal *appgrant.Error
+		)
+		est, release, refusal = r.admitModel(e, b, tool, input, llm)
+		if refusal != nil {
+			return refuse(refusal)
+		}
+		defer release()
+	}
 	rec.seq = b.calls.Add(1)
 	id := fmt.Sprintf("app:%d:%d", key.Gen, rec.seq)
-	res, broke := r.callLive(callCtx, e, id, tool, input, g)
+	res, broke := r.callLive(callCtx, e, id, tool, input, g, llm.MaxTokens)
 	rec.ran, rec.outcome = true, "ok"
 	switch {
 	case broke:
@@ -553,14 +586,18 @@ func (r *appRuns) callChecked(ctx context.Context, key AppBindingKey, tool strin
 	case res.IsError:
 		rec.outcome = "error"
 	}
+	if meter != nil && est > 0 && !res.IsError && appSpendsItsEstimate(tool, d) {
+		meter.spend(est, 0)
+	}
 	return res, rec
 }
 
 // callLive runs the call through the run's hooks and its tool. A panic in
 // either is the call's error, not the server's: a program's input reaches
 // hook and tool code that a model's input reaches only through a turn, whose
-// panic the loop's recover answers. broke reports a panic.
-func (r *appRuns) callLive(ctx context.Context, e *appLiveRun, id, tool string, input json.RawMessage, g appgrant.Grant) (res tools.Result, broke bool) {
+// panic the loop's recover answers. broke reports a panic. llmMax is the
+// output reserved for an Llm chat call.
+func (r *appRuns) callLive(ctx context.Context, e *appLiveRun, id, tool string, input json.RawMessage, g appgrant.Grant, llmMax int) (res tools.Result, broke bool) {
 	defer func() {
 		if p := recover(); p != nil {
 			slog.Error("workspace app call panicked", "run_id", tools.RunID(e.live.Ctx), "tool", tool, "panic", fmt.Sprint(p))
@@ -577,6 +614,10 @@ func (r *appRuns) callLive(ctx context.Context, e *appLiveRun, id, tool string, 
 		// tool's own run made; what it may miss is the program's answer.
 		if gate := tools.PauseGateFromContext(e.live.Ctx); gate != nil && gate.PauseRequested() {
 			return tools.AppRefusal(appRefused(AppRunNotLive, "the runtime is paused"))
+		}
+		if tool == appgrant.LlmToolName {
+			// Llm is no tool: no dispatcher holds it (A1 §6).
+			return r.callLlm(c, e, g, in, llmMax)
 		}
 		return e.live.Dispatcher.ExecuteApp(c, g, tool, in)
 	}), false

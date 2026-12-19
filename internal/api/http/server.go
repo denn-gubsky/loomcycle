@@ -969,6 +969,9 @@ func New(cfg *config.Config, pr ProviderResolver, builtinTools []tools.Tool, sem
 	s.residentReg = newResidentRegistry() // RFC BK: resident interactive sub-agents
 	s.appRuns = newAppRuns(s.appEnabled, s.appMaxRequest, s.appDefGrant)
 	s.appRuns.surfaceShared, s.appRuns.allowShared = s.appSurfaceShared, s.appAllowShared
+	// Read through s at each call, never bound to the tracker built now.
+	s.appRuns.limitCheck = func(tenantID, userID string) limits.Decision { return s.limits.Check(tenantID, userID) }
+	s.appRuns.llm = s.appLlmChat
 	// nil-safe: no redactor masks nothing.
 	s.appRuns.redactJSON, s.appRuns.redact = s.redactor.Bytes, s.redactor.String
 	s.liveChildren = tools.NewLiveChildren(s.maxLiveChildren)
@@ -6260,7 +6263,9 @@ func (s *Server) makeRecordingEmit(ctx context.Context, runID string, rid tools.
 	// in-flight crossings below, so the dedup set covers both.
 	seenLimit := map[string]bool{}
 	emitLimitLocked := func(info providers.LimitInfo) {
-		key := info.Scope + "|" + info.Severity
+		// The scope id is in the key so each of a run's workspace bindings
+		// warns once (RFC IO §5.1); a tenant's or user's id is one per run.
+		key := info.Scope + "|" + info.ScopeID + "|" + info.Severity
 		if seenLimit[key] {
 			return
 		}
@@ -6573,6 +6578,11 @@ func (s *Server) appendUsageRow(ctx context.Context, row store.TokenUsageRow) ([
 	// RFC AW: increment the month-to-date budget counters + report any tier this
 	// call newly crossed (in-flight crossing). Nil-safe (no-op tracker → nil).
 	total := int64(row.InputTokens + row.OutputTokens + row.CacheCreationTokens + row.CacheReadTokens)
+	// RFC IO §5.1: a row written under a workspace program's call is also
+	// spent from its binding's model budget, written to the ledger or not.
+	if m := appMeterOf(ctx); m != nil {
+		m.spendRow(row)
+	}
 	return s.limits.Add(row.TenantID, row.UserID, total), err
 }
 
