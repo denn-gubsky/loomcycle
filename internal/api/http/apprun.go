@@ -53,7 +53,7 @@ const (
 	// AppCallFailed: the call broke (a panic in a hook or the tool).
 	AppCallFailed = "app_call_failed"
 	// AppSurfaceShared: a surface on the workspace is shared with other
-	// people and the grant does not set app_shared (RFC IO Q8, §7).
+	// people and the grant does not set workspace.app.shared (RFC IO Q8, §7).
 	AppSurfaceShared = "app_surface_shared"
 )
 
@@ -105,7 +105,7 @@ type appRuns struct {
 	audit audit.Sink
 	// surfaceShared reports whether a surface on the tenant's workspace is
 	// shared with other people now: a member entry in force (RFC IH). Read
-	// at each call a grant without app_shared makes; nil refuses those
+	// at each call a grant without workspace.app.shared makes; nil refuses those
 	// calls, as a store fault does: what cannot be read is not allowed.
 	surfaceShared func(ctx context.Context, tenantID, workspaceID string) (bool, error)
 
@@ -327,7 +327,7 @@ func sameAppGrant(a, b *config.AgentWorkspaceApp) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
-	if len(a.Tools) != len(b.Tools) || !slices.Equal(a.Scopes, b.Scopes) || a.Rate() != b.Rate() || a.AppShared != b.AppShared {
+	if len(a.Tools) != len(b.Tools) || !slices.Equal(a.Scopes, b.Scopes) || a.Rate() != b.Rate() || a.Shared != b.Shared {
 		return false
 	}
 	for tool, names := range a.Tools {
@@ -341,7 +341,7 @@ func sameAppGrant(a, b *config.AgentWorkspaceApp) bool {
 }
 
 // sharedRefusal refuses a call made while a surface on the binding's
-// workspace is shared with other people, unless grant sets app_shared (RFC
+// workspace is shared with other people, unless grant sets workspace.app.shared (RFC
 // IO Q8, §7): the members' gestures reach the program, and the program acts
 // with the run's authority, so others driving it is the author's opt-in.
 // The binding is not ended: the grant has not changed, and unsharing the
@@ -350,11 +350,11 @@ func sameAppGrant(a, b *config.AgentWorkspaceApp) bool {
 // say a group or another run holds only the owner, and a guess must not
 // widen.
 func (r *appRuns) sharedRefusal(ctx context.Context, e *appLiveRun, key AppBindingKey, grant *config.AgentWorkspaceApp) *appgrant.Error {
-	if grant.AppShared {
+	if grant.Shared {
 		return nil
 	}
 	if r.surfaceShared == nil {
-		return appRefused(AppSurfaceShared, "whether this workspace's surface is shared cannot be read here, and the app grant does not set app_shared")
+		return appRefused(AppSurfaceShared, "whether this workspace's surface is shared cannot be read here, and the app grant does not set workspace.app.shared")
 	}
 	shared, err := r.surfaceShared(ctx, tools.RunIdentity(e.live.Ctx).TenantID, key.WorkspaceID)
 	switch {
@@ -362,7 +362,7 @@ func (r *appRuns) sharedRefusal(ctx context.Context, e *appLiveRun, key AppBindi
 		slog.WarnContext(ctx, "workspace app call: whether the surface is shared could not be read", "run_id", key.RunID, "workspace_id", key.WorkspaceID, "err", err)
 		return appRefused(AppRunNotLive, "whether this workspace's surface is shared cannot be read now; try again")
 	case shared:
-		return appRefused(AppSurfaceShared, "a surface on this workspace is shared with other people, and the agent's app grant does not set app_shared: "+
+		return appRefused(AppSurfaceShared, "a surface on this workspace is shared with other people, and the agent's app grant does not set workspace.app.shared: "+
 			"a program acts with the run's authority, so it is not called while others can drive it; the surface's owner may unshare it")
 	}
 	return nil

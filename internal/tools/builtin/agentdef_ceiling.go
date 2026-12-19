@@ -709,8 +709,8 @@ func ceilApp(def, ceiling *config.AgentWorkspaceApp, held string) error {
 	if def.Rate() > ceiling.Rate() {
 		return refuse("rate_per_s %d (unset is %d)", def.Rate(), config.DefaultAppRatePerS)
 	}
-	if def.AppShared && !ceiling.AppShared {
-		return refuse("app_shared (programs called while a surface is shared with other people)")
+	if def.Shared && !ceiling.Shared {
+		return refuse("workspace.app.shared (programs called while a surface is shared with other people)")
 	}
 	if b := def.ModelBudget; b != nil {
 		c := ceiling.ModelBudget
@@ -748,7 +748,7 @@ func unionApp(a, b *config.AgentWorkspaceApp) *config.AgentWorkspaceApp {
 		}
 	}
 	out.RatePerS = max(a.Rate(), b.Rate())
-	out.AppShared = a.AppShared || b.AppShared
+	out.Shared = a.Shared || b.Shared
 	switch {
 	case out.ModelBudget == nil:
 		out.ModelBudget = b.Clone().ModelBudget

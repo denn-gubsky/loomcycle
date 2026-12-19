@@ -15,7 +15,7 @@ import (
 
 // RFC IO PR5 (owner ruling Q8, §7): a program is not called while a surface
 // on its workspace is shared with other people, unless the agent's app
-// grant sets app_shared.
+// grant sets workspace.app.shared.
 
 // appShare puts a live surface on ws_1 with one member entry of kind, as a
 // share leaves it: the exposure marked Shared, the entry in force until
@@ -42,15 +42,15 @@ func appUnshare(s *Server) {
 	delete(st.members, "ex_1")
 }
 
-// setAppShared sets app_shared on the run's grant and its definition's alike,
+// setAppShared sets workspace.app.shared on the run's grant and its definition's alike,
 // so the binding is made with it.
 func (h *appHarness) setAppShared(t *testing.T) {
 	t.Helper()
 	h.defMu.Lock()
-	h.defApp.AppShared = true
+	h.defApp.Shared = true
 	h.defMu.Unlock()
 	e, _ := h.r.live("run_p")
-	e.live.Ctx = tools.UpdateRunPolicy(e.live.Ctx, func(p *tools.RunPolicy) { p.Workspace.App.AppShared = true })
+	e.live.Ctx = tools.UpdateRunPolicy(e.live.Ctx, func(p *tools.RunPolicy) { p.Workspace.App.Shared = true })
 }
 
 func TestApp_SurfaceSharedWithOthersRefusesWithoutAppShared(t *testing.T) {
@@ -76,11 +76,11 @@ func TestApp_SurfaceSharedWithAppSharedIsCalled(t *testing.T) {
 	appShare(s, store.WorkspaceMemberUser, "u2", nil)
 	row := appRow("ws_1", "run_p")
 	if a := appAddrCall(s, row, appAddrLs); a.Status != http.StatusOK || h.path.ran.Load() != 1 {
-		t.Fatalf("a call on a shared surface with app_shared = %d %s, ran %d", a.Status, a.Body, h.path.ran.Load())
+		t.Fatalf("a call on a shared surface with workspace.app.shared = %d %s, ran %d", a.Status, a.Body, h.path.ran.Load())
 	}
 	self := appAddrSelf(s, row)
 	var got appSelf
-	if err := json.Unmarshal(self.Body, &got); err != nil || self.Status != http.StatusOK || !got.AppShared {
+	if err := json.Unmarshal(self.Body, &got); err != nil || self.Status != http.StatusOK || !got.Shared {
 		t.Fatalf("self = %d %s", self.Status, self.Body)
 	}
 }
@@ -184,19 +184,19 @@ func TestApp_MemberEntriesWithoutTheSharedMarkStillRefuse(t *testing.T) {
 	wantAddrCode(t, "a call with entries but no mark", appAddrCall(s, appRow("ws_1", "run_p"), appAddrLs), http.StatusForbidden, AppSurfaceShared)
 }
 
-// app_shared is part of the grant a binding is made with (sameAppGrant): a
+// workspace.app.shared is part of the grant a binding is made with (sameAppGrant): a
 // change to it, in the definition or in the run's own grant, ends the binding
 // for good, in either direction.
 func TestApp_AppSharedChangedWhileBoundEndsTheBinding(t *testing.T) {
 	for what, change := range map[string]func(h *appHarness){
 		"the definition sets it": func(h *appHarness) {
 			h.defMu.Lock()
-			h.defApp.AppShared = true
+			h.defApp.Shared = true
 			h.defMu.Unlock()
 		},
 		"the run's grant sets it": func(h *appHarness) {
 			e, _ := h.r.live("run_p")
-			e.live.Ctx = tools.UpdateRunPolicy(e.live.Ctx, func(p *tools.RunPolicy) { p.Workspace.App.AppShared = true })
+			e.live.Ctx = tools.UpdateRunPolicy(e.live.Ctx, func(p *tools.RunPolicy) { p.Workspace.App.Shared = true })
 		},
 	} {
 		t.Run(what, func(t *testing.T) {
@@ -209,13 +209,13 @@ func TestApp_AppSharedChangedWhileBoundEndsTheBinding(t *testing.T) {
 			}
 		})
 	}
-	// And the other way: a binding made with app_shared ends when it is
+	// And the other way: a binding made with workspace.app.shared ends when it is
 	// taken away, rather than quietly calling on a shared surface's terms.
 	h := newAppHarness(t)
 	h.setAppShared(t)
 	k := h.bind(t)
 	h.defMu.Lock()
-	h.defApp.AppShared = false
+	h.defApp.Shared = false
 	h.defMu.Unlock()
-	wantAppCode(t, "a call after the definition dropped app_shared", h.call(k, appLs), AppBindingEnded)
+	wantAppCode(t, "a call after the definition dropped workspace.app.shared", h.call(k, appLs), AppBindingEnded)
 }

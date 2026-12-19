@@ -267,10 +267,10 @@ type appSelf struct {
 	ToolNames   []string            `json:"tool_names"`
 	Scopes      []string            `json:"scopes"`
 	RatePerS    int                 `json:"rate_per_s"`
-	// AppShared: the program may be called while a surface on its
+	// Shared: the program may be called while a surface on its
 	// workspace is shared with other people (RFC IO Q8).
-	AppShared bool `json:"app_shared"`
-	Protocol  int  `json:"protocol"`
+	Shared   bool `json:"shared"`
+	Protocol int  `json:"protocol"`
 }
 
 // self answers what key's binding allows, checked as a call is: the switch,
@@ -304,7 +304,7 @@ func (r *appRuns) self(ctx context.Context, key AppBindingKey) (appSelf, *appgra
 		return appSelf{}, refusal
 	}
 	s := appSelf{RunID: key.RunID, Agent: e.live.AgentName, WorkspaceID: key.WorkspaceID, Workspace: b.workspace,
-		Tools: map[string][]string{}, Scopes: append([]string{}, grant.Scopes...), RatePerS: grant.Rate(), AppShared: grant.AppShared, Protocol: workspace.ApiProtocolVersion}
+		Tools: map[string][]string{}, Scopes: append([]string{}, grant.Scopes...), RatePerS: grant.Rate(), Shared: grant.Shared, Protocol: workspace.ApiProtocolVersion}
 	for t, ops := range grant.Tools {
 		s.Tools[t] = append([]string{}, ops...)
 		s.ToolNames = append(s.ToolNames, t)

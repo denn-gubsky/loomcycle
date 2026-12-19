@@ -225,9 +225,9 @@ func narrowApp(a, b *config.AgentWorkspaceApp) *config.AgentWorkspaceApp {
 	if a == nil || b == nil {
 		return nil
 	}
-	// AppShared: only when both allow it, so no child lets other people
+	// Shared: only when both allow it, so no child lets other people
 	// drive its programs on a grant only its parent holds.
-	out := &config.AgentWorkspaceApp{RatePerS: min(a.Rate(), b.Rate()), AppShared: a.AppShared && b.AppShared}
+	out := &config.AgentWorkspaceApp{RatePerS: min(a.Rate(), b.Rate()), Shared: a.Shared && b.Shared}
 	if a.ModelBudget != nil && b.ModelBudget != nil {
 		out.ModelBudget = &config.AppModelBudget{Tokens: min(a.ModelBudget.Tokens, b.ModelBudget.Tokens), USD: minCap(a.ModelBudget.USD, b.ModelBudget.USD)}
 	}

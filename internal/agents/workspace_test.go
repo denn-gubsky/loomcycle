@@ -89,11 +89,11 @@ func TestSign_WorkspaceLinkLeavesTheHashAlone(t *testing.T) {
 
 // RFC IO §5: a Markdown agent's workspace.app reaches config, strictly.
 func TestParseAgent_WorkspaceAppReachesTheAgent(t *testing.T) {
-	a, err := parseAgent([]byte("---\nname: coder\ndescription: d\nworkspace:\n  open: true\n  app:\n    tools: {Document: [search]}\n    scopes: [user]\n    rate_per_s: 5\n    model_budget: {tokens: 10, usd: 1}\n    app_shared: true\n---\nbody\n"))
+	a, err := parseAgent([]byte("---\nname: coder\ndescription: d\nworkspace:\n  open: true\n  app:\n    tools: {Document: [search]}\n    scopes: [user]\n    rate_per_s: 5\n    model_budget: {tokens: 10, usd: 1}\n    shared: true\n---\nbody\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := &AgentWorkspaceApp{Tools: map[string][]string{"Document": {"search"}}, Scopes: []string{"user"}, RatePerS: 5, ModelBudget: &AppModelBudget{Tokens: 10, USD: 1}, AppShared: true}
+	want := &AgentWorkspaceApp{Tools: map[string][]string{"Document": {"search"}}, Scopes: []string{"user"}, RatePerS: 5, ModelBudget: &AppModelBudget{Tokens: 10, USD: 1}, Shared: true}
 	if !reflect.DeepEqual(a.Workspace.App, want) {
 		t.Errorf("App = %+v, want %+v", a.Workspace.App, want)
 	}
