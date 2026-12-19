@@ -6495,6 +6495,13 @@ func (s *Server) recordCallUsage(ctx context.Context, runID string, rid tools.Ru
 	// RFC DT: every recorded call is also a throughput sample (store or not).
 	s.observeCall(runID, u)
 	if s.store == nil {
+		// No ledger, but a workspace program's budget still counts the
+		// call, as appendUsageRow would have charged its row.
+		if m := appMeterOf(ctx); m != nil {
+			cost, currency := s.priceCall(u.Provider, u.Model, u)
+			m.spendRow(store.TokenUsageRow{Purpose: purpose, InputTokens: u.InputTokens, OutputTokens: u.OutputTokens,
+				CacheCreationTokens: u.CacheCreationTokens, CacheReadTokens: u.CacheReadTokens, Cost: cost, CostCurrency: currency})
+		}
 		return nil
 	}
 	source := u.CredentialSource

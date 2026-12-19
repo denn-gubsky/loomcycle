@@ -614,3 +614,15 @@ func TestAppBudget_ConcurrentReservationsAdmitOnlyWhatFits(t *testing.T) {
 		release()
 	}
 }
+
+// A server with no store writes no ledger row, and the program's budget
+// still counts the call.
+func TestAppModel_StorelessServerStillChargesTheBudget(t *testing.T) {
+	srv := New(&config.Config{Defaults: config.Defaults{Provider: "scripted", Model: "stub-model"}}, &stubResolver{p: &appModelProvider{}}, nil, concurrency.New(2, 2, time.Second), nil)
+	m := &appMeter{budget: newAppBudget(&config.AppModelBudget{Tokens: 1000}, AppBindingKey{WorkspaceID: "ws", Gen: 1})}
+	srv.recordCallUsage(withAppMeter(context.Background(), m), "r", tools.RunIdentityValue{}, "", 0,
+		&providers.Usage{Provider: "scripted", Model: "stub-model", InputTokens: 30, OutputTokens: 12}, store.UsagePurposeGateway)
+	if got := m.budget.state().TokensUsed; got != 42 {
+		t.Errorf("tokens charged = %d, want 42", got)
+	}
+}
