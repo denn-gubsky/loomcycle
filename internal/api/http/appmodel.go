@@ -369,6 +369,9 @@ func (s *Server) appLlmChat(ctx context.Context, l loop.LiveRun, in appLlmInput)
 	if l.Provider == nil || l.Model == "" {
 		return tools.AppRefusal(appRefused(AppModelUnavailable, "the run has no model to call"))
 	}
+	if s.appLlmSynthetic(l.Provider.ID()) {
+		return tools.AppRefusal(appRefused(AppModelUnavailable, "the run's provider %s is no model: a chat call has nothing to ask", l.Provider.ID()))
+	}
 	// The run's ctx carries its operator-key stamp (RFC AX); the identity's
 	// mark is read again so a ctx that lost the stamp cannot widen the call.
 	if tools.RunIdentity(ctx).OperatorKeyRestricted {
@@ -410,6 +413,22 @@ func (s *Server) appLlmChat(ctx context.Context, l loop.LiveRun, in appLlmInput)
 		return tools.Result{Text: "Llm chat: " + err.Error(), IsError: true}
 	}
 	return tools.Result{Text: string(b)}
+}
+
+// appLlmSynthetic reports whether provider id is served by a driver that
+// runs no model: code-js runs the agent's script, and mock answers canned
+// text. A program's chat call to either would be answered by something
+// that is not a model.
+func (s *Server) appLlmSynthetic(id string) bool {
+	cfg := s.cfg()
+	if cfg == nil {
+		return false
+	}
+	switch cfg.Providers[id].Driver {
+	case config.CodeJSProvider, "mock":
+		return true
+	}
+	return false
 }
 
 // settleAppLlm charges a program's chat call to the run on ctx, as

@@ -626,3 +626,48 @@ func TestAppModel_StorelessServerStillChargesTheBudget(t *testing.T) {
 		t.Errorf("tokens charged = %d, want 42", got)
 	}
 }
+
+// A run on a provider that runs no model (code-js, mock) has nothing to ask
+// a chat call of: refused, and the provider is never called.
+func TestAppLlm_ASyntheticProviderIsUnavailable(t *testing.T) {
+	for _, driver := range []string{"code-js", "mock"} {
+		t.Run(driver, func(t *testing.T) {
+			prov := &appModelProvider{}
+			cfg := &config.Config{Defaults: config.Defaults{Provider: "scripted", Model: "stub-model"},
+				Providers: map[string]config.ProviderConfig{"scripted": {Driver: driver}}}
+			srv := New(cfg, &stubResolver{p: prov}, nil, concurrency.New(2, 2, time.Second), nil)
+			in, refusal := parseAppLlm(json.RawMessage(`{"messages":[{"role":"user","content":"hi"}]}`))
+			if refusal != nil {
+				t.Fatal(refusal)
+			}
+			ctx := context.Background()
+			wantAppCode(t, "a chat on "+driver, srv.appLlmChat(ctx, loop.LiveRun{Ctx: ctx, Provider: prov, Model: "stub-model"}, in), AppModelUnavailable)
+			if n := len(prov.chats()); n != 0 {
+				t.Errorf("the provider got %d chat requests, want none", n)
+			}
+		})
+	}
+}
+
+// A server with no chat path refuses a program's chat call, and the refused
+// call spends nothing from the budget.
+func TestAppLlm_NoChatPathIsUnavailable(t *testing.T) {
+	var res tools.Result
+	var self appSelf
+	r := runAppModel(t, map[string][]string{"Llm": {"chat"}}, &config.AppModelBudget{Tokens: 100000}, nil,
+		func(r *appModelRun) {
+			r.srv.appRuns.llm = nil
+			res = r.call("Llm", `{"messages":[{"role":"user","content":"hi"}]}`)
+			var refusal *appgrant.Error
+			if self, refusal = r.srv.appRuns.self(context.Background(), r.key); refusal != nil {
+				t.Errorf("self: %v", refusal)
+			}
+		})
+	wantAppCode(t, "a chat with no chat path", res, AppModelUnavailable)
+	if n := len(r.prov.chats()); n != 0 {
+		t.Errorf("the provider got %d chat requests, want none", n)
+	}
+	if b := self.ModelBudget; b == nil || b.TokensUsed != 0 {
+		t.Errorf("self's model budget = %+v, want nothing spent", b)
+	}
+}
