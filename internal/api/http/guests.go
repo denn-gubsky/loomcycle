@@ -332,7 +332,9 @@ func (s *Server) handleAdmitGuest(w http.ResponseWriter, r *http.Request) {
 	if !decodeStrict(w, r, &req) {
 		return
 	}
-	ctx, now := r.Context(), time.Now().UTC()
+	// In microseconds, what Postgres keeps: the admission is then the same
+	// instant on both backends, and max_ttl is counted from exactly it.
+	ctx, now := r.Context(), time.Now().UTC().Truncate(time.Microsecond)
 	req.HomeTenant, req.HomeSubject = strings.TrimSpace(req.HomeTenant), strings.TrimSpace(req.HomeSubject)
 	if !s.guestsConfig().Allows(req.HomeTenant) {
 		writeJSONError(w, http.StatusForbidden, "guest_source_not_allowed",
