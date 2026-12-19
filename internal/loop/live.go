@@ -26,6 +26,13 @@ type LiveRun struct {
 	// Emit is the run's emit: what it sends lands in the run's transcript
 	// and its live stream.
 	Emit func(providers.Event)
+	// Provider and Model are what the run's turns were resolved to when it
+	// was lent: its tiers, aliases, pin, user tier and operator-key
+	// restriction already applied. A program's chat call (RFC IO §5.1) is
+	// made on them, so it reaches no model the run could not. A fallback
+	// the run takes later is not followed.
+	Provider providers.Provider
+	Model    string
 
 	hooks *hooks.Dispatcher
 }

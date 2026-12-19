@@ -3404,7 +3404,8 @@ func runLoop(ctx context.Context, opts RunOptions) (RunResult, error) {
 	// the run is withdrawn on every exit, a panic included.
 	opts.runStepStarts("live")
 	if opts.OnLive != nil {
-		done := opts.OnLive(LiveRun{Ctx: ctx, AgentName: opts.AgentName, Dispatcher: opts.Dispatcher, Emit: emit, hooks: opts.Hooks})
+		done := opts.OnLive(LiveRun{Ctx: ctx, AgentName: opts.AgentName, Dispatcher: opts.Dispatcher, Emit: emit,
+			Provider: opts.Provider, Model: opts.Model, hooks: opts.Hooks})
 		if done != nil {
 			defer done()
 		}
