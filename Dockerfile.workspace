@@ -94,6 +94,20 @@ RUN install -d -m 0755 /opt/loomcycle/node /opt/loomcycle/node/@loomcycle /opt/l
 COPY --chmod=0644 adapters/ts/workspace-bundle/index.js adapters/ts/workspace-bundle/package.json /opt/loomcycle/node/@loomcycle/client/
 ENV NODE_PATH=/opt/loomcycle/node
 
+# The Python client (RFC IO §8): a workspace program imports it with
+# `from loomcycle.workspace import from_workspace` on PYTHONPATH and calls
+# loomcycle through LOOMCYCLE_API_URL. Only the standard-library modules of
+# adapters/python/loomcycle are copied, as they are in the tree: the package
+# imports its gRPC client lazily, and that client (with grpcio) is not here.
+# PYTHONPATH comes before site-packages, so this copy shadows a `loomcycle`
+# a program pip-installs into its own venv; such a program unsets it.
+RUN install -d -m 0755 /opt/loomcycle/python /opt/loomcycle/python/loomcycle
+COPY --chmod=0644 adapters/python/loomcycle/__init__.py adapters/python/loomcycle/errors.py adapters/python/loomcycle/events.py adapters/python/loomcycle/signature.py adapters/python/loomcycle/workspace.py adapters/python/loomcycle/py.typed /opt/loomcycle/python/loomcycle/
+# Compiled here: the root is read-only in a session, so Python could not
+# write the bytecode cache at first import.
+RUN python3 -m compileall -q /opt/loomcycle/python
+ENV PYTHONPATH=/opt/loomcycle/python
+
 # matplotlib draws without a display, and its config and font cache go to
 # the workspace: the root is read-only in a session, and HOME is /workspace.
 ENV MPLBACKEND=Agg \

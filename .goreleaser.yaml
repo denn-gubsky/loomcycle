@@ -398,6 +398,12 @@ dockers:
       - internal/workspace/link/loomlink
       - adapters/ts/workspace-bundle/index.js
       - adapters/ts/workspace-bundle/package.json
+      - adapters/python/loomcycle/__init__.py
+      - adapters/python/loomcycle/errors.py
+      - adapters/python/loomcycle/events.py
+      - adapters/python/loomcycle/signature.py
+      - adapters/python/loomcycle/workspace.py
+      - adapters/python/loomcycle/py.typed
     use: buildx
     build_flag_templates:
       - "--platform=linux/amd64"
@@ -425,6 +431,12 @@ dockers:
       - internal/workspace/link/loomlink
       - adapters/ts/workspace-bundle/index.js
       - adapters/ts/workspace-bundle/package.json
+      - adapters/python/loomcycle/__init__.py
+      - adapters/python/loomcycle/errors.py
+      - adapters/python/loomcycle/events.py
+      - adapters/python/loomcycle/signature.py
+      - adapters/python/loomcycle/workspace.py
+      - adapters/python/loomcycle/py.typed
     use: buildx
     build_flag_templates:
       - "--platform=linux/arm64"
@@ -460,6 +472,12 @@ dockers:
       - internal/workspace/link/loomlink
       - adapters/ts/workspace-bundle/index.js
       - adapters/ts/workspace-bundle/package.json
+      - adapters/python/loomcycle/__init__.py
+      - adapters/python/loomcycle/errors.py
+      - adapters/python/loomcycle/events.py
+      - adapters/python/loomcycle/signature.py
+      - adapters/python/loomcycle/workspace.py
+      - adapters/python/loomcycle/py.typed
     use: buildx
     build_flag_templates:
       - "--platform=linux/amd64"
@@ -488,6 +506,12 @@ dockers:
       - internal/workspace/link/loomlink
       - adapters/ts/workspace-bundle/index.js
       - adapters/ts/workspace-bundle/package.json
+      - adapters/python/loomcycle/__init__.py
+      - adapters/python/loomcycle/errors.py
+      - adapters/python/loomcycle/events.py
+      - adapters/python/loomcycle/signature.py
+      - adapters/python/loomcycle/workspace.py
+      - adapters/python/loomcycle/py.typed
     use: buildx
     build_flag_templates:
       - "--platform=linux/arm64"

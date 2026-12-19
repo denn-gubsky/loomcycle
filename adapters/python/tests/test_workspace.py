@@ -456,3 +456,41 @@ def test_from_workspace_grpc_client_names_still_import_from_the_package() -> Non
     assert AgentList is not None and RunHandle is not None
     with pytest.raises(AttributeError):
         loomcycle.NoSuchName  # noqa: B018
+
+
+def test_from_workspace_vendored_files_import_alone(tmp_path: Path) -> None:
+    """The files Dockerfile.workspace copies into the session image are the
+    whole package there: they must import with no grpcio and no client.py,
+    and a gRPC name must fail with a message that says what to use."""
+    import re
+    import shutil
+
+    repo = Path(__file__).resolve().parents[3]
+    dockerfile = (repo / "Dockerfile.workspace").read_text()
+    files = re.findall(r"adapters/python/loomcycle/(\S+)", dockerfile)
+    assert "workspace.py" in files and "__init__.py" in files
+    pkg = tmp_path / "loomcycle"
+    pkg.mkdir()
+    for f in files:
+        shutil.copy(repo / "adapters" / "python" / "loomcycle" / f, pkg / f)
+    r = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            _BLOCK_GRPC
+            + "import loomcycle, os\n"
+            + "from loomcycle.workspace import from_workspace\n"
+            + "assert os.path.realpath(loomcycle.__file__).startswith(os.path.realpath(os.getcwd())), loomcycle.__file__\n"
+            + "try:\n"
+            + "    loomcycle.LoomcycleClient\n"
+            + "except ModuleNotFoundError as e:\n"
+            + "    print('refused', 'from_workspace' in str(e))\n",
+        ],
+        cwd=str(tmp_path),
+        env=dict(os.environ, PYTHONPATH=str(tmp_path)),
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip() == "refused True"

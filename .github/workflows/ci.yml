@@ -434,6 +434,9 @@ jobs:
           session 'node -e "require(\"express\")"'
           # The vendored client loads by name, on NODE_PATH, with no network.
           session 'node -e "const c = require(\"@loomcycle/client\"); if (typeof c.LoomcycleClient.fromWorkspace !== \"function\") process.exit(1)"'
+          # The vendored Python client imports on PYTHONPATH with no grpcio
+          # in the image (the package imports its gRPC client lazily).
+          session 'python3 -c "import importlib.util as u, sys; assert u.find_spec(\"grpc\") is None; import loomcycle; from loomcycle.workspace import from_workspace; assert \"loomcycle.client\" not in sys.modules"'
           session 'esbuild --version && pip --version && npm --version && git --version && typst --version'
           session 'pdftoppm -v && ffmpeg -version >/dev/null && command -v djvutxt ddjvu'
           session 'python3 -m venv /workspace/venv && /workspace/venv/bin/python -c "print(1)"'
