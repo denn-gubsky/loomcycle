@@ -483,6 +483,39 @@ func TestApi_AStaleRowNeverEndsAnotherRunsNewerBinding(t *testing.T) {
 	}
 }
 
+// A late end for the run that held the workspace before (a lost unpin
+// CAS, a slow park) never ends the binding of the run that holds it now.
+func TestApi_ALateEndForTheOldRunKeepsTheNewRunsBinding(t *testing.T) {
+	h := newAppHarness(t)
+	s := appAddrServer(h)
+	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{AgentID: "a_q", UserID: "u1", TenantID: "tnt"})
+	ctx = tools.WithRunID(ctx, "run_q")
+	ctx = tools.UpdateRunPolicy(ctx, func(p *tools.RunPolicy) {
+		p.Tools = []string{"Workspace", "Path"}
+		p.Workspace = tools.WorkspacePolicyValue{Read: true, App: appGrant()}
+	})
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done := h.r.register(loop.LiveRun{Ctx: ctx, AgentName: "prog", Dispatcher: tools.NewDispatcher([]tools.Tool{h.path})})
+	defer done()
+	b := appRow("ws_1", "run_q")
+	if a := appAddrCall(s, b, appAddrLs); a.Status != http.StatusOK {
+		t.Fatalf("run_q's call = %d %s", a.Status, a.Body)
+	}
+	s.EndAppWorkspace(appRow("ws_1", "run_p"))
+	if n := appBindingsOf(h, "run_q"); n != 1 {
+		t.Fatalf("run_p's late end left run_q %d bindings, want its one", n)
+	}
+	h.clock = h.clock.Add(time.Second)
+	if a := appAddrCall(s, b, appAddrLs); a.Status != http.StatusOK {
+		t.Fatalf("run_q's call after run_p's late end = %d %s", a.Status, a.Body)
+	}
+	s.EndAppWorkspace(b)
+	if n := appBindingsOf(h, "run_q"); n != 0 {
+		t.Fatalf("run_q's own end left %d bindings", n)
+	}
+}
+
 // A bind racing the workspace's release leaves no binding behind: the
 // release ends it whichever comes first, so nothing dead counts toward the
 // run's bound.

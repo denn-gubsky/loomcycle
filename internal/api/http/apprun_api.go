@@ -195,11 +195,17 @@ func (r *appRuns) bindWorkspace(e *appLiveRun, row store.WorkspaceRow, now appRo
 	return k, nil
 }
 
-// endWorkspace ends workspace id's binding, if it has one.
-func (r *appRuns) endWorkspace(id string) {
+// endWorkspace ends workspace id's binding if run holds it. A late end for
+// the run that held the workspace before (a lost unpin CAS, a slow park)
+// must not end the binding of the run that holds it now, nor forget one
+// the switch ended for good, which would let it bind again.
+func (r *appRuns) endWorkspace(id, run string) {
 	r.mu.Lock()
 	a, ok := r.addrs[id]
-	delete(r.addrs, id)
+	ok = ok && a.key.RunID == run
+	if ok {
+		delete(r.addrs, id)
+	}
 	r.mu.Unlock()
 	if ok {
 		endAppBinding(a)
@@ -414,7 +420,7 @@ func (s *Server) appRunElsewhere(ctx context.Context, row store.WorkspaceRow) Ap
 // (RFC IO §4.4): the workspace was released, discarded or parked.
 func (s *Server) EndAppWorkspace(row store.WorkspaceRow) {
 	if s.appRuns != nil {
-		s.appRuns.endWorkspace(row.ID)
+		s.appRuns.endWorkspace(row.ID, row.OwnerRunID)
 	}
 }
 
