@@ -6,9 +6,11 @@
 # the session image: goreleaser's image context holds only listed files, and
 # the bundle is built, not committed.
 #
-# Run from anywhere; needs Node and npm (it installs the adapter's pinned
-# devDependencies, esbuild among them).
+# Run from anywhere; needs Node and npm. It installs the adapter's pinned
+# devDependencies with no install scripts: esbuild needs none, its binary
+# comes in the optional @esbuild/<platform> package npm installs anyway, and
+# a release build should run no package's code it does not call.
 set -euo pipefail
 cd "$(dirname "$0")/../../adapters/ts"
-npm ci --no-audit --no-fund
+npm ci --ignore-scripts --no-audit --no-fund
 npm run bundle:workspace
