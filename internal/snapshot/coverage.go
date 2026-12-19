@@ -378,6 +378,11 @@ var tableCoverageMap = map[string]tableCoverage{
 	// with; a deletion after it is the target's own, made there.
 	"user_deletions": {Kind: coverOmitted, Backends: onBoth,
 		Reason: "RFC IH §6.13.5: a deletion mark is the deployment's own record of a delete made on it; a snapshot carries the users as they were when it was taken"},
+	// RFC IP: who is admitted from which tenant. Without its membership a
+	// restored guest is refused (its subject names another tenant's person and
+	// nothing vouches for them), so leaving it out fails closed.
+	"guest_memberships": {Kind: coverOmitted, Backends: onBoth,
+		Reason: "RFC IP: a membership stands on a home user of the deployment it was made on; a restored guest's account is refused until the tenant admits the person again"},
 	// RFC IH P4a: the pictures and scripts a parked surface's park copied.
 	"workspace_exposure_assets": {Kind: coverOmitted, Backends: onBoth,
 		Reason: "RFC IH D31: a parked persistent surface's copies travel inside its durable workspace's entry; a live surface keeps none"},

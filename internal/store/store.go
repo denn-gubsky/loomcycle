@@ -1921,6 +1921,7 @@ type Store interface {
 	DeploymentStore
 	OAuthStore
 	ClientDefStore
+	GuestStore
 	EvaluationStore
 	MetricsStore
 	DynamicAgentStore

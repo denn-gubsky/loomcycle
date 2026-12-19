@@ -440,5 +440,22 @@ func oauthSection() schemaPlan {
 			PRIMARY KEY (gate, tenant_id, group_id, subject)
 		)`,
 		`CREATE INDEX IF NOT EXISTS scim_group_members_by_subject ON scim_group_members(gate, tenant_id, subject)`,
+		// RFC IP guest memberships. Mirrors postgres migration 0180 (see
+		// 0180_guest_memberships.up.sql for the design).
+		`CREATE TABLE IF NOT EXISTS guest_memberships (
+			tenant_id       TEXT    NOT NULL,
+			subject         TEXT    NOT NULL,
+			home_tenant     TEXT    NOT NULL,
+			home_subject    TEXT    NOT NULL,
+			home_created_at INTEGER NOT NULL,
+			expires_at      INTEGER,
+			note            TEXT    NOT NULL DEFAULT '',
+			created_at      INTEGER NOT NULL,
+			created_by      TEXT    NOT NULL DEFAULT '',
+			ended_at        INTEGER,
+			end_reason      TEXT    NOT NULL DEFAULT '',
+			PRIMARY KEY (tenant_id, subject)
+		)`,
+		`CREATE INDEX IF NOT EXISTS guest_memberships_by_home ON guest_memberships(home_tenant, home_subject)`,
 	}}
 }

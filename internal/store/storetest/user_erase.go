@@ -77,12 +77,15 @@ func seedSignIn(t *testing.T, s store.Store, tenant, subject string, n byte) {
 	}
 }
 
-// oneOfEach is the count seedSignIn leaves in every family.
+// oneOfEach is the count seedSignIn leaves in every family. A guest
+// membership's subject is built by the store, so a subject named here cannot
+// hold one; testGuestEndDisablesAndAdmittingAgainRevivesTheRow erases one.
 func oneOfEach() map[string]int {
 	out := map[string]int{}
 	for _, f := range store.AuthSubjectFamilies() {
 		out[f] = 1
 	}
+	out[store.AuthFamilyGuestMembership] = 0
 	return out
 }
 

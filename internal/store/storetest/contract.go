@@ -540,6 +540,12 @@ func Run(t *testing.T, factory Factory) {
 		{"OperatorTokenIssuedByGateRoundTrips", testOperatorTokenIssuedByGateRoundTrips},
 		{"OperatorTokenAuthorityRoundTripsAndDefaultsFrozen", testOperatorTokenAuthorityRoundTripsAndDefaultsFrozen},
 		// RFC FL app sign-ins (oauth.go).
+		{"GuestAdmitMakesTheUserTheGroupsAndTheBudget", testGuestAdmitMakesTheUserTheGroupsAndTheBudget},
+		{"GuestAdmitRefusesAHomeThatCannotBeOne", testGuestAdmitRefusesAHomeThatCannotBeOne},
+		{"GuestAdmitNeverTakesOverALocalUser", testGuestAdmitNeverTakesOverALocalUser},
+		{"GuestEndDisablesAndAdmittingAgainRevivesTheRow", testGuestEndDisablesAndAdmittingAgainRevivesTheRow},
+		{"GuestUpdateChangesOnlyWhatThePatchNames", testGuestUpdateChangesOnlyWhatThePatchNames},
+		{"GuestDueListsExpiredAndHomeless", testGuestDueListsExpiredAndHomeless},
 		{"OAuthCodeConsumesOnceAndKeepsTheFirstFamily", testOAuthCodeConsumesOnceAndKeepsTheFirstFamily},
 		{"OAuthCodeConcurrentConsumeHasOneWinner", testOAuthCodeConcurrentConsumeHasOneWinner},
 		{"OAuthCodeInvalidateClientTouchesOnlyItsUnusedCodes", testOAuthCodeInvalidateClientTouchesOnlyItsUnusedCodes},
