@@ -15,6 +15,10 @@ type AppHooks struct {
 	// ctx, are given the app address (OpStart.api). Asked only for an op
 	// that starts a process in a run's workspace.
 	Gives func(ctx context.Context, r store.WorkspaceRow) bool
+	// Offered reports whether a process on worker id would be served at its
+	// address at all (dispatch.Dispatcher.ApiOffered): the engine rule of
+	// RFC IO §4.5. Asked before Gives; unset offers nothing.
+	Offered func(workerID string) bool
 	// End is told each workspace whose program's binding ends here: a
 	// release, a discard or a park. The worker drops the address with the
 	// workspace's servers; this ends what the core holds for it.
@@ -35,7 +39,10 @@ func (m *Manager) apiOp(ctx context.Context, r store.WorkspaceRow, op string) bo
 	}
 	switch op {
 	case workspace.OpExec, workspace.OpServerStart, workspace.OpRunCell:
-		return h.Gives(ctx, r)
+		// The worker's engine first: no address where every call would be
+		// refused (a host engine without the opt-in, or one serving more
+		// than one person).
+		return h.Offered != nil && h.Offered(r.WorkerID) && h.Gives(ctx, r)
 	}
 	return false
 }

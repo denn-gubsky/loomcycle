@@ -522,7 +522,7 @@ func (b *boot) wireWorkspaceApp() {
 		a := srv.ServeAppAddress(ctx, row, c.Call, c.Body)
 		return dispatch.ApiAnswer{Status: a.Status, Body: a.Body, RetryAfter: a.RetryAfter, WrongReplica: a.WrongReplica}
 	}, srv.AppAllowsHostEngine)
-	b.workspaces.SetApp(lifecycle.AppHooks{Gives: srv.GivesAppAddress, End: srv.EndAppWorkspace})
+	b.workspaces.SetApp(lifecycle.AppHooks{Gives: srv.GivesAppAddress, Offered: b.workspace.ApiOffered, End: srv.EndAppWorkspace})
 }
 
 // loadMCPRegistry loads the stored MCP server defs into the dynamic

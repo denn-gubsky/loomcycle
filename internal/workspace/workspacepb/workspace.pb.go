@@ -1013,10 +1013,13 @@ type OpStart struct {
 	// then. The processes such an op starts are given the link's address.
 	Link bool `protobuf:"varint,5,opt,name=link,proto3" json:"link,omitempty"`
 	// Whether the workspace's processes get the app address (RFC IO §4.1):
-	// set by the core on exec, server_start and run_cell when the owning
-	// run's agent has an app grant, the operator turned workspace.app on and
-	// the worker's engine may serve one. Such an op's processes are given the
-	// address in LOOMCYCLE_API_URL.
+	// set by the core on exec, server_start and run_cell when the run that
+	// holds the workspace has Workspace and an app grant, the operator turned
+	// workspace.app on, and the worker's engine is the container engine, or
+	// the host engine with workspace.app.allow_host_engine on a worker that
+	// serves one person (RFC IO §4.5). Such an op's processes are given the
+	// address in LOOMCYCLE_API_URL; a run_cell without it ends the address
+	// its kernel was given.
 	Api           bool `protobuf:"varint,6,opt,name=api,proto3" json:"api,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

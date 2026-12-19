@@ -10,6 +10,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/workspace"
@@ -201,23 +202,35 @@ func (d *Dispatcher) Api(stream workspacepb.WorkspaceService_ApiServer) error {
 
 // apiEngineRefusal refuses the app address on a worker whose engine is no
 // boundary (RFC IO §4.5): on the host engine every program of the worker's
-// user can read a session's environment and reach its loopback, so the
-// address is open to all of them. The operator of a single-person install
-// may allow it; a worker serving more than one tenant never, whatever the
-// operator says (engineServes already keeps a shared worker off the host
-// engine; this holds without it).
+// OS user can read a process's environment (/proc/<pid>/environ) and reach
+// its loopback, so the address is open to all of them. The operator of a
+// single-person install may allow it, and then only on a worker that serves
+// one person: a personal worker (one user of one tenant), or the local
+// worker, which allow_host_engine already holds to an install where one
+// principal can sign in (CheckWorkspaceAppHostEngine, at boot and at every
+// mint). A tenant-bound worker serves every user of its tenant as one OS
+// user, and a shared worker every tenant: never, whatever the operator says.
 func (d *Dispatcher) apiEngineRefusal(w *worker) (ApiAnswer, bool) {
 	if workspace.EngineRank(w.engine) > workspace.EngineRank(workspace.EngineHost) {
 		return ApiAnswer{}, true
 	}
-	if w.serves.Shared {
-		return apiAnswerJSON(http.StatusForbidden, ApiHostEngine, "a worker serving more than one tenant gives no app address on the host engine"), false
+	if !hostEngineOnePerson(w.serves, w.local) {
+		return apiAnswerJSON(http.StatusForbidden, ApiHostEngine, "a host-engine worker serving more than one person gives no app address; run workspaces on the container engine"), false
 	}
 	allow := d.apiHost.Load()
 	if allow == nil || *allow == nil || !(*allow)() {
 		return apiAnswerJSON(http.StatusForbidden, ApiHostEngine, "the app address is offered on the container engine only (workspace.app.allow_host_engine is off)"), false
 	}
 	return ApiAnswer{}, true
+}
+
+// hostEngineOnePerson reports whether a host-engine worker serving as serves
+// says (the local worker when local) serves one person.
+func hostEngineOnePerson(serves auth.WorkerAttach, local bool) bool {
+	if serves.Shared {
+		return false
+	}
+	return serves.Personal || local
 }
 
 // apiRow is the row of workspace id on worker w whose program may call: ready,
@@ -313,4 +326,23 @@ func sendApiAnswer(stream workspacepb.WorkspaceService_ApiServer, ans ApiAnswer)
 		}
 	}
 	return stream.Send(&workspacepb.ApiToWorker{Msg: &workspacepb.ApiToWorker_Done{Done: &workspacepb.ApiDone{}}})
+}
+
+// ApiOffered reports whether a process on attached worker id would be
+// served at its app address: the Api streams are answered (SetApi) and the
+// worker's engine passes apiEngineRefusal. The bookkeeping asks it before it
+// sets OpStart.api, so no address is given where every call would be
+// refused. A worker not attached is offered nothing.
+func (d *Dispatcher) ApiOffered(id string) bool {
+	if f := d.api.Load(); f == nil || *f == nil {
+		return false
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	w := d.workers[id]
+	if w == nil {
+		return false
+	}
+	_, ok := d.apiEngineRefusal(w)
+	return ok
 }

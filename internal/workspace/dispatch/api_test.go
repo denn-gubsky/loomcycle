@@ -15,6 +15,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/workspace"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/dispatch"
@@ -140,17 +141,22 @@ func TestApi_ACallReachesTheFunctionWithTheStoredRow(t *testing.T) {
 	}
 }
 
-// On the host engine every program of the worker's user can read the
-// address, so the core refuses the call unless the operator allows the host
-// engine (RFC IO §4.5); the function never sees it.
+// On the host engine every program of the worker's user can read a
+// process's environment, so the address is open to all of them (RFC IO
+// §4.5): the core refuses the call unless the operator allows the host
+// engine, and then only on a worker that serves one person. A personal
+// worker with the opt-in is served; without it, refused, and the function
+// never sees the call.
 func TestApi_HostEngineRefusedWithoutOptIn(t *testing.T) {
-	st := newMemStore(readyRow("ws_a", "acme", acmeID("w1")))
+	alice := personalID("acme", "alice", "laptop")
+	st := newMemStore(readyRow("ws_a", "acme", alice))
 	rec := &recordingApi{}
 	allow := &atomic.Bool{}
-	target := apiCore(t, st, rec, allow)
-	w := dialFake(t, target, tokAcme)
-	w.attachEngine("w1", workspace.EngineHost, workspace.ProtocolVersion)
-	a, err := w.api(apiStart("w1", "ws_a"), []byte(`{}`))
+	d, target := core(t, st, personalOn())
+	d.SetApi(rec.fn, allow.Load)
+	w := helloPersonal(t, target, tokPersonal, "laptop")
+	waitAttached(t, d, alice)
+	a, err := w.api(apiStart("laptop", "ws_a"), []byte(`{}`))
 	if err != nil || a.status != http.StatusForbidden || !strings.Contains(string(a.body), dispatch.ApiHostEngine) {
 		t.Fatalf("a host-engine call without the opt-in = %+v, %v; want 403 %s", a, err, dispatch.ApiHostEngine)
 	}
@@ -158,30 +164,55 @@ func TestApi_HostEngineRefusedWithoutOptIn(t *testing.T) {
 		t.Fatal("the function saw a refused host-engine call")
 	}
 	allow.Store(true)
-	if a, err := w.api(apiStart("w1", "ws_a"), []byte(`{}`)); err != nil || a.status != http.StatusOK || rec.n() != 1 {
-		t.Fatalf("a host-engine call with the opt-in = %+v, %v (function calls %d)", a, err, rec.n())
+	if a, err := w.api(apiStart("laptop", "ws_a"), []byte(`{}`)); err != nil || a.status != http.StatusOK || rec.n() != 1 {
+		t.Fatalf("a personal host-engine call with the opt-in = %+v, %v (function calls %d)", a, err, rec.n())
 	}
 }
 
-// A worker serving more than one tenant never gives the address on the
-// host engine, whatever the operator allows: such a worker cannot attach on
-// the host engine at all, and the dispatcher's own check refuses one that
-// somehow did.
-func TestApi_HostEngineRefusedOnASharedWorkerEvenWithOptIn(t *testing.T) {
-	st := newMemStore()
+// A host-engine worker serving more than one person never gives the
+// address, whatever the operator allows: a tenant-bound worker runs every
+// user of its tenant as one OS user, so user X could read user Y's address
+// from /proc/<pid>/environ and act as Y's run. A shared worker cannot attach
+// on the host engine at all, and the dispatcher's own check refuses one
+// that somehow did. The local worker is allowed: workspace.app's
+// allow_host_engine is refused at boot and at every mint unless one
+// principal can sign in (CheckWorkspaceAppHostEngine).
+func TestApi_HostEngineRefusedOnAWorkerServingMoreThanOnePerson(t *testing.T) {
+	st := newMemStore(readyRow("ws_a", "acme", acmeID("w1")))
 	rec := &recordingApi{}
 	allow := &atomic.Bool{}
 	allow.Store(true)
 	target := apiCore(t, st, rec, allow)
-	w := dialFake(t, target, tokShared)
-	if _, err := w.hello(&workspacepb.Hello{WorkerId: "s1", ProtocolVersion: workspace.ProtocolVersion, Engine: workspace.EngineHost, Capacity: 4}); status.Code(err) != codes.PermissionDenied {
+	w := dialFake(t, target, tokAcme)
+	w.attachEngine("w1", workspace.EngineHost, workspace.ProtocolVersion)
+	a, err := w.api(apiStart("w1", "ws_a"), []byte(`{}`))
+	if err != nil || a.status != http.StatusForbidden || !strings.Contains(string(a.body), dispatch.ApiHostEngine) {
+		t.Fatalf("a tenant-bound host worker's call with the opt-in = %+v, %v; want 403 %s", a, err, dispatch.ApiHostEngine)
+	}
+	if rec.n() != 0 {
+		t.Fatal("the function saw a call from a worker serving more than one person")
+	}
+	s := dialFake(t, target, tokShared)
+	if _, err := s.hello(&workspacepb.Hello{WorkerId: "s1", ProtocolVersion: workspace.ProtocolVersion, Engine: workspace.EngineHost, Capacity: 4}); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("a shared worker on the host engine attached: %v", err)
 	}
-	if a, ok := dispatch.ApiEngineRefusalFor(true, workspace.EngineHost, allow.Load); ok || a.Status != http.StatusForbidden || !strings.Contains(string(a.Body), dispatch.ApiHostEngine) {
-		t.Fatalf("the dispatcher's own check let a shared host worker through: %+v", a)
-	}
-	if _, ok := dispatch.ApiEngineRefusalFor(true, workspace.EngineContainer, allow.Load); !ok {
-		t.Fatal("a shared container worker was refused")
+	for name, c := range map[string]struct {
+		serves auth.WorkerAttach
+		local  bool
+		engine string
+		ok     bool
+	}{
+		"shared host":       {auth.WorkerAttach{Shared: true}, false, workspace.EngineHost, false},
+		"tenant host":       {auth.WorkerAttach{TenantID: "acme"}, false, workspace.EngineHost, false},
+		"personal host":     {auth.WorkerAttach{TenantID: "acme", Personal: true, UserID: "alice"}, false, workspace.EngineHost, true},
+		"local host":        {auth.WorkerAttach{TenantID: "acme"}, true, workspace.EngineHost, true},
+		"local shared host": {auth.WorkerAttach{Shared: true}, true, workspace.EngineHost, false},
+		"shared container":  {auth.WorkerAttach{Shared: true}, false, workspace.EngineContainer, true},
+		"tenant container":  {auth.WorkerAttach{TenantID: "acme"}, false, workspace.EngineContainer, true},
+	} {
+		if _, ok := dispatch.ApiEngineRefusalFor(c.serves, c.local, c.engine, allow.Load); ok != c.ok {
+			t.Errorf("%s: allowed %v, want %v", name, ok, c.ok)
+		}
 	}
 }
 
@@ -312,5 +343,31 @@ func TestApi_OffRefusesAndTheWelcomeNamesTheReplica(t *testing.T) {
 	a, err := w.api(apiStart("w1", "ws_a"), []byte(`{}`))
 	if err != nil || a.status != http.StatusForbidden || !strings.Contains(string(a.body), dispatch.ApiOff) {
 		t.Fatalf("a call with the app off = %+v, %v", a, err)
+	}
+}
+
+// ApiOffered gives no address where every call would be refused: before
+// SetApi, on an unknown worker, and on a host worker serving more than one
+// person; a container worker is offered it.
+func TestApi_OfferedOnlyWhereACallWouldBeServed(t *testing.T) {
+	st := newMemStore()
+	d, target := core(t, st, dispatch.Options{})
+	host := dialFake(t, target, tokAcme)
+	host.attachEngine("h1", workspace.EngineHost, workspace.ProtocolVersion)
+	ctr := dialFake(t, target, tokAcme)
+	ctr.attachEngine("c1", workspace.EngineContainer, workspace.ProtocolVersion)
+	if d.ApiOffered(acmeID("c1")) {
+		t.Error("offered before SetApi")
+	}
+	allow := func() bool { return true }
+	d.SetApi((&recordingApi{}).fn, allow)
+	if !d.ApiOffered(acmeID("c1")) {
+		t.Error("a container worker was not offered the address")
+	}
+	if d.ApiOffered(acmeID("h1")) {
+		t.Error("a tenant-bound host worker was offered the address with the opt-in")
+	}
+	if d.ApiOffered(acmeID("nope")) {
+		t.Error("an unknown worker was offered the address")
 	}
 }

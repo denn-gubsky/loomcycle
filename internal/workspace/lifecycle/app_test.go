@@ -18,15 +18,17 @@ import (
 
 // appHooksRecorder gives the address when gives holds and records each end.
 type appHooksRecorder struct {
-	mu    sync.Mutex
-	gives bool
-	ended []string
+	mu         sync.Mutex
+	gives      bool
+	notOffered bool
+	ended      []string
 }
 
 func (a *appHooksRecorder) hooks() AppHooks {
 	return AppHooks{
-		Gives: func(context.Context, store.WorkspaceRow) bool { a.mu.Lock(); defer a.mu.Unlock(); return a.gives },
-		End:   func(r store.WorkspaceRow) { a.mu.Lock(); defer a.mu.Unlock(); a.ended = append(a.ended, r.ID) },
+		Gives:   func(context.Context, store.WorkspaceRow) bool { a.mu.Lock(); defer a.mu.Unlock(); return a.gives },
+		Offered: func(string) bool { a.mu.Lock(); defer a.mu.Unlock(); return !a.notOffered },
+		End:     func(r store.WorkspaceRow) { a.mu.Lock(); defer a.mu.Unlock(); a.ended = append(a.ended, r.ID) },
 	}
 }
 
@@ -63,6 +65,11 @@ func TestApiOp_OnlyAProcessOfARunsWorkspaceWithTheHooks(t *testing.T) {
 			t.Errorf("%s of a %q workspace: api %v, want %v", c.op, c.row.OwnerKind, got, c.want)
 		}
 	}
+	rec.notOffered = true
+	if m.apiOp(context.Background(), run, workspace.OpExec) {
+		t.Error("an op on a worker the engine rule refuses was given the address")
+	}
+	rec.notOffered = false
 	rec.gives = false
 	if m.apiOp(context.Background(), run, workspace.OpExec) {
 		t.Error("an op the hook refused was given the address")

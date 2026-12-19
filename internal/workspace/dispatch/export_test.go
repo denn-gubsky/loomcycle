@@ -1,5 +1,7 @@
 package dispatch
 
+import "github.com/denn-gubsky/loomcycle/internal/auth"
+
 // OpStreamsOf is the Op streams the core holds for the attached worker id,
 // idle or busy: what a worker opening streams it was never asked for grows.
 func OpStreamsOf(d *Dispatcher, id string) int {
@@ -35,12 +37,11 @@ func PendingStreams(d *Dispatcher) int {
 const MaxPendingPerGrant = maxPendingPerGrant
 
 // ApiEngineRefusalFor is the dispatcher's engine check for the app address
-// on a worker of engine, serving more than one tenant when shared, with the
-// operator's allow_host_engine read from allow.
-func ApiEngineRefusalFor(shared bool, engine string, allow func() bool) (ApiAnswer, bool) {
+// on a worker of engine that serves as serves says (the local worker when
+// local), with the operator's allow_host_engine read from allow.
+func ApiEngineRefusalFor(serves auth.WorkerAttach, local bool, engine string, allow func() bool) (ApiAnswer, bool) {
 	d := &Dispatcher{}
 	d.apiHost.Store(&allow)
-	w := &worker{engine: engine}
-	w.serves.Shared = shared
+	w := &worker{engine: engine, serves: serves, local: local}
 	return d.apiEngineRefusal(w)
 }
