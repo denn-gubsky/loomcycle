@@ -164,6 +164,21 @@ func (s *Server) ReloadConfig(ctx context.Context, dryRun bool) (ReloadResult, e
 			config.ErrReloadInvalid, r)
 	}
 
+	// workspace.app.allow_host_engine is for one person (RFC IO §4.5). Config
+	// load checked the candidate with no stored tokens; while the setting
+	// stays on, a candidate adding a config credential beside a live stored
+	// token would let two people sign in, so the live count decides here.
+	if candidate.Workspace.App.AllowHostEngine && s.appHostEngine.Load() {
+		n, err := s.liveStoredTokens(ctx)
+		if err != nil {
+			return ReloadResult{}, fmt.Errorf("%w: cannot count the operator tokens that decide workspace.app.allow_host_engine: %v",
+				config.ErrReloadInvalid, err)
+		}
+		if err := candidate.CheckWorkspaceAppHostEngine(n); err != nil {
+			return ReloadResult{}, fmt.Errorf("%w: %v", config.ErrReloadInvalid, err)
+		}
+	}
+
 	// The candidate was loaded from disk; the runtime-wired fields of the
 	// running config carry over (an auth provider rebuilt below must still
 	// hand its secrets to the redactor).
@@ -338,4 +353,23 @@ func (s *Server) handleConfigReload(w http.ResponseWriter, r *http.Request) {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	_ = enc.Encode(res)
+}
+
+// liveStoredTokens counts the store's live operator token names, each one
+// principal besides the configured credentials, as the boot counts them.
+func (s *Server) liveStoredTokens(ctx context.Context) (int, error) {
+	if s.store == nil {
+		return 0, nil
+	}
+	names, err := s.store.OperatorTokenDefListNames(ctx)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, nm := range names {
+		if nm.HasCurrent {
+			n++
+		}
+	}
+	return n, nil
 }

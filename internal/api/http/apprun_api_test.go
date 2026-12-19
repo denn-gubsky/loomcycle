@@ -651,3 +651,39 @@ func TestReload_AllowHostEngineTurnsOnOnlyAtBoot(t *testing.T) {
 		t.Error("still allowed after a reload turned allow_host_engine off")
 	}
 }
+
+// With allow_host_engine on and one person (one live stored token, no
+// config credential), a reload that adds a config credential is refused
+// (a dry run too): config load counts no stored tokens, so only the live
+// count shows that two people could then sign in while the host engine's
+// address stays offered.
+func TestReload_AddingAPrincipalBesideAStoredTokenIsRefusedWithAllowHostEngine(t *testing.T) {
+	s, st := tokenAuthServer(t, "")
+	s.cfg().Workspace.Mode = config.WorkspaceModeRemote
+	s.cfg().Workspace.App = config.WorkspaceAppConfig{Enabled: true, AllowHostEngine: true}
+	seedToken(t, st, "tok-alice", "acme", "alice", []string{"runs:read"}, time.Time{})
+	s.SetAppHostEngineAtBoot(true)
+	cand := &config.Config{}
+	cand.Env.AuthToken = "legacy-x"
+	cand.Env.OperatorTokenPepper = testTokenPepper
+	cand.Workspace.Mode = config.WorkspaceModeRemote
+	cand.Workspace.App = config.WorkspaceAppConfig{Enabled: true, AllowHostEngine: true}
+	s.SetConfigReloader(func() (*config.Config, error) { return cand, nil })
+	for _, dry := range []bool{true, false} {
+		_, err := s.ReloadConfig(context.Background(), dry)
+		if !errors.Is(err, config.ErrReloadInvalid) || !strings.Contains(err.Error(), "allow_host_engine") {
+			t.Fatalf("reload (dry=%v) = %v, want ErrReloadInvalid naming allow_host_engine", dry, err)
+		}
+	}
+	if s.cfg().Env.AuthToken != "" {
+		t.Fatal("the refused reload was applied")
+	}
+	// Without the opt-in the same reload applies.
+	cand.Workspace.App.AllowHostEngine = false
+	if _, err := s.ReloadConfig(context.Background(), false); err != nil {
+		t.Fatalf("reload without allow_host_engine = %v", err)
+	}
+	if s.AppAllowsHostEngine() {
+		t.Fatal("allowed after a reload turned it off")
+	}
+}
