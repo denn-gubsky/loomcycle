@@ -403,6 +403,14 @@ jobs:
           echo "$fonts" | grep -qx 'Liberation Sans'
           echo "$fonts" | grep -qx 'Liberation Serif'
 
+      # The session image vendors the TS client (RFC IO §8), built before
+      # the image as the release builds it.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: adapters/ts/package-lock.json
+
       # The workspace session image (RFC GW P3) is built only at release too.
       # Build it here and run it the way the container engine runs a session:
       # read-only root, no capabilities, no network, a non-root user, the
@@ -411,6 +419,7 @@ jobs:
       - name: Build the workspace session image and run it as a session
         run: |
           set -euo pipefail
+          scripts/release/ts-workspace-bundle.sh
           docker buildx build --load --platform linux/amd64 -f Dockerfile.workspace -t ci-loomcycle-workspace .
           ws="$(mktemp -d)"
           chmod 0777 "$ws"
@@ -423,6 +432,8 @@ jobs:
           session 'python3 -c "import matplotlib.pyplot as p; p.plot([1, 2]); p.savefig(\"/workspace/chart.png\")"'
           file "$ws/chart.png" | grep -q 'PNG image data'
           session 'node -e "require(\"express\")"'
+          # The vendored client loads by name, on NODE_PATH, with no network.
+          session 'node -e "const c = require(\"@loomcycle/client\"); if (typeof c.LoomcycleClient.fromWorkspace !== \"function\") process.exit(1)"'
           session 'esbuild --version && pip --version && npm --version && git --version && typst --version'
           session 'pdftoppm -v && ffmpeg -version >/dev/null && command -v djvutxt ddjvu'
           session 'python3 -m venv /workspace/venv && /workspace/venv/bin/python -c "print(1)"'
@@ -455,6 +466,10 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "20"
+
+      # Every session image this job builds vendors the TS client (RFC IO §8).
+      - name: Build the vendored TS client
+        run: scripts/release/ts-workspace-bundle.sh
 
       - name: Isolate a session
         env:

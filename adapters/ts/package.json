@@ -32,12 +32,14 @@
     "build:esm": "tsc",
     "build:cjs": "tsc -p tsconfig.cjs.json && node -e \"require('fs').writeFileSync('dist/cjs/package.json', JSON.stringify({type:'commonjs'}, null, 2))\"",
     "typecheck": "tsc --noEmit",
+    "bundle:workspace": "node scripts/bundle-workspace.mjs",
     "typecheck:tests": "tsc -p tsconfig.test.json",
     "test": "vitest run",
     "test:watch": "vitest"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
+    "esbuild": "0.28.2",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
   },

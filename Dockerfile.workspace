@@ -84,6 +84,16 @@ RUN install -d -m 0755 /opt/loomcycle/bin
 COPY --chmod=0755 internal/workspace/link/loomlink /opt/loomcycle/bin/loomlink
 ENV PATH=/opt/loomcycle/bin:$PATH
 
+# The TS client (RFC IO §8): a workspace program finds it with
+# require('@loomcycle/client') on NODE_PATH and calls loomcycle through
+# LOOMCYCLE_API_URL with LoomcycleClient.fromWorkspace(). One CommonJS file
+# that depends on nothing, built before the image from adapters/ts
+# (scripts/release/ts-workspace-bundle.sh). NODE_PATH serves require(); an
+# ES module import does not read it.
+RUN install -d -m 0755 /opt/loomcycle/node /opt/loomcycle/node/@loomcycle /opt/loomcycle/node/@loomcycle/client
+COPY --chmod=0644 adapters/ts/workspace-bundle/index.js adapters/ts/workspace-bundle/package.json /opt/loomcycle/node/@loomcycle/client/
+ENV NODE_PATH=/opt/loomcycle/node
+
 # matplotlib draws without a display, and its config and font cache go to
 # the workspace: the root is read-only in a session, and HOME is /workspace.
 ENV MPLBACKEND=Agg \

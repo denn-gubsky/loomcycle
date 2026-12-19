@@ -36,6 +36,7 @@ IMAGE="${WORKSPACE_IMAGE:-}"
 if [[ -z "$IMAGE" ]]; then
   IMAGE=loomcycle-workspace:e2e
   echo "[0/5] build the session image ($IMAGE) from Dockerfile.workspace"
+  scripts/release/ts-workspace-bundle.sh >/dev/null
   docker build -q -f Dockerfile.workspace -t "$IMAGE" . >/dev/null
 fi
 

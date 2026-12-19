@@ -26,6 +26,8 @@ project_name: loomcycle
 before:
   hooks:
     - ./scripts/release/third-party-licenses.sh bin/release/THIRD_PARTY_LICENSES
+    # The TS client the workspace session image vendors (Dockerfile.workspace).
+    - ./scripts/release/ts-workspace-bundle.sh
 
 builds:
   - id: loomcycle
@@ -394,6 +396,8 @@ dockers:
       - internal/workspace/kernel/drivers/node_driver.js
       - internal/workspace/snapshotdriver/snapshot.py
       - internal/workspace/link/loomlink
+      - adapters/ts/workspace-bundle/index.js
+      - adapters/ts/workspace-bundle/package.json
     use: buildx
     build_flag_templates:
       - "--platform=linux/amd64"
@@ -419,6 +423,8 @@ dockers:
       - internal/workspace/kernel/drivers/node_driver.js
       - internal/workspace/snapshotdriver/snapshot.py
       - internal/workspace/link/loomlink
+      - adapters/ts/workspace-bundle/index.js
+      - adapters/ts/workspace-bundle/package.json
     use: buildx
     build_flag_templates:
       - "--platform=linux/arm64"
@@ -452,6 +458,8 @@ dockers:
       - internal/workspace/kernel/drivers/node_driver.js
       - internal/workspace/snapshotdriver/snapshot.py
       - internal/workspace/link/loomlink
+      - adapters/ts/workspace-bundle/index.js
+      - adapters/ts/workspace-bundle/package.json
     use: buildx
     build_flag_templates:
       - "--platform=linux/amd64"
@@ -478,6 +486,8 @@ dockers:
       - internal/workspace/kernel/drivers/node_driver.js
       - internal/workspace/snapshotdriver/snapshot.py
       - internal/workspace/link/loomlink
+      - adapters/ts/workspace-bundle/index.js
+      - adapters/ts/workspace-bundle/package.json
     use: buildx
     build_flag_templates:
       - "--platform=linux/arm64"
