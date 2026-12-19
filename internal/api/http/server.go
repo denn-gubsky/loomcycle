@@ -4076,6 +4076,12 @@ func (s *Server) routes() *http.ServeMux {
 	// principal (never the wire) and 404 cross-tenant. Scope-gated in
 	// the route table (authz.HTTPRoute) (POST here; PATCH/DELETE via the /v1/_users/ prefix).
 	mux.Handle("POST /v1/_users", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleCreateUser))))
+	// RFC IP P1: guests, the users of another tenant admitted to this one
+	// (guests.go). 404 unless auth.guests.sources names a tenant.
+	mux.Handle("GET /v1/_users/guests", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleListGuests))))
+	mux.Handle("POST /v1/_users/guests", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleAdmitGuest))))
+	mux.Handle("PATCH /v1/_users/guests/{subject}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleUpdateGuest))))
+	mux.Handle("DELETE /v1/_users/guests/{subject}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleRemoveGuest))))
 	mux.Handle("PATCH /v1/_users/{subject}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleUpdateUser))))
 	// RFC FA P1: the approval queue (pending → active). ScopeTenant via the
 	// /v1/_users/ prefix; auth:manage for floor users (authManageRoute).

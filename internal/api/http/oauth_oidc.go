@@ -415,6 +415,10 @@ func (s *Server) oidcActiveUser(ctx context.Context, fam store.OAuthFamilyRow) (
 	if err != nil {
 		return store.UserRow{}, false, err
 	}
+	// A guest's row may still read active after its membership lapsed.
+	if g, guest, err := s.guestMembership(ctx, fam.TenantID, fam.Subject); err != nil || (guest && !s.guestStands(g, time.Now())) {
+		return store.UserRow{}, false, err
+	}
 	return user, user.Status == "active", nil
 }
 

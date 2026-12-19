@@ -444,6 +444,19 @@ type Event struct {
 	AppOutcome     string `json:"app_outcome,omitempty"`
 	Transport      string `json:"transport,omitempty"`
 
+	// --- Guest memberships (Action = "guest_admitted" | "guest_changed" |
+	// "guest_removed" | "guest_expired", RFC IP) ---
+	//
+	// A user of another tenant admitted to work in TargetTenant as
+	// TargetSubject. GuestHomeTenant and GuestHomeSubject are who the guest
+	// is, GuestNote the admitting operator's line, GuestExpiresAt when the
+	// membership ends by itself ("" = never). AuthGroupsAdded and
+	// AuthGroupsRemoved say what its groups became, AuthReason why it ended.
+	GuestHomeTenant  string `json:"guest_home_tenant,omitempty"`
+	GuestHomeSubject string `json:"guest_home_subject,omitempty"`
+	GuestNote        string `json:"guest_note,omitempty"`
+	GuestExpiresAt   string `json:"guest_expires_at,omitempty"`
+
 	// --- Outbound webhooks (RFC HX D10; Action = "webhook_out") ---
 	//
 	// One attempt at an outbound webhook: its name, level (tenant or user)
@@ -553,6 +566,9 @@ func changeKinds() map[string]ChangeKind {
 		"user_updated":               ChangeGrants, // re-enable, access mode, display name
 		"user_disabled":              ChangeReduces,
 		"user_deleted":               ChangeReduces,
+		"guest_admitted":             ChangeGrants,
+		"guest_changed":              ChangeGrants, // groups and expiry either way
+		"guest_removed":              ChangeReduces,
 		"auth_scim_user_created":     ChangeGrants,
 		"auth_scim_user_reactivated": ChangeGrants,
 		"auth_scim_user_updated":     ChangeGrants,

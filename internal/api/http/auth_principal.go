@@ -677,12 +677,17 @@ func (s *Server) resolvePrincipal(ctx context.Context, bearer string) (auth.Prin
 //     issued is refused when its subject is a registered user: it is a
 //     hand-minted per-user token. Decided here, per request and after the
 //     token cache, so a user created after the token was minted, or a policy
-//     switched on by a restart, holds at once on every transport.
+//     switched on by a restart, holds at once on every transport;
+//   - a guest's token (RFC IP) stands only while its membership does, and
+//     never with more than a member's scopes (guestPrincipalStands).
 //
 // A frozen token from none of these paths is returned as it is, with no read.
 // Fails closed: a user that cannot be read, or an access_mode that grants
 // nothing, refuses the request.
 func (s *Server) liveTokenPrincipal(ctx context.Context, p auth.Principal) (auth.Principal, bool) {
+	if !s.guestPrincipalStands(ctx, p) {
+		return auth.Principal{}, false
+	}
 	gateOnly := s.gateOnlyApplies(p)
 	if p.IssuedByGate == "" && !p.InheritsAuthority && !gateOnly {
 		return p, true

@@ -152,7 +152,20 @@ func (s *Server) endSubjectCredentialsOf(ctx context.Context, tenant, subject st
 			}
 		}
 	}
+	// A person admitted to other tenants as a guest (RFC IP) loses those with
+	// the account, whichever path ended it.
+	if endsAccount(ev) {
+		if err := s.endGuestsOf(ctx, tenant, subject); err != nil {
+			errs = append(errs, fmt.Errorf("end guest memberships: %w", err))
+		}
+	}
 	return retired, errors.Join(errs...)
+}
+
+// endsAccount reports whether ev ends the person's account, not only some of
+// its sign-ins.
+func endsAccount(ev teardownEvent) bool {
+	return ev == teardownDisable || ev == teardownDelete || ev == teardownErasure
 }
 
 var (

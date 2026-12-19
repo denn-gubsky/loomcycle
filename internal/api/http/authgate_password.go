@@ -597,6 +597,11 @@ func (s *Server) activeUserSessionPrincipal(ctx context.Context, tenant, subject
 // scopes its access_mode grants a delegated token, plus the tenant-operator
 // scope an owner binding gives an access_mode tenant user — never more.
 func (s *Server) userSessionPrincipal(ctx context.Context, u store.UserRow) (auth.Principal, bool, bool) {
+	// A guest signs in at home (RFC IP): a login attached to the guest's own
+	// user would be a second way in that its home could not end.
+	if _, guest, err := s.guestMembership(ctx, u.TenantID, u.Subject); err != nil || guest {
+		return auth.Principal{}, false, err == nil
+	}
 	scopes, err := auth.GrantableUserScopes(u.AccessMode)
 	if err != nil {
 		return auth.Principal{}, false, true

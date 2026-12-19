@@ -167,6 +167,17 @@ func userAsk(verb string) func(string, []string) Surface {
 	}
 }
 
+// guestAsk asks verb of the guest user /v1/_users/guests/{subject} names.
+func guestAsk(verb string) func(string, []string) Surface {
+	return func(_ string, rest []string) Surface {
+		name := ""
+		if len(rest) >= 3 {
+			name = rest[2]
+		}
+		return instance(verb, "principal", "user:"+name)
+	}
+}
+
 // userChannelAsk asks verb of the channel /v1/users/{user_id}/channels/{name}
 // names.
 func userChannelAsk(verb string) func(string, []string) Surface {
@@ -581,6 +592,11 @@ var httpRoutes = []Route{
 	// tenant-scopes it); the rest is the tenant operator's.
 	row("GET /v1/_users", "", false, q("read", "principal", "user:*")),
 	row("POST /v1/_users", ScopeTenant, false, q("manage", "principal", "user:*")),
+	// Guests (RFC IP): users of another tenant admitted here.
+	row("GET /v1/_users/guests", ScopeTenant, false, q("read", "principal", "user:*")),
+	row("POST /v1/_users/guests", ScopeTenant, false, q("manage", "principal", "user:*")),
+	rowFn("DELETE /v1/_users/guests/{subject}", ScopeTenant, false, guestAsk("manage")),
+	rowFn("PATCH /v1/_users/guests/{subject}", ScopeTenant, false, guestAsk("manage")),
 	rowFn("DELETE /v1/_users/{subject}", ScopeTenant, false, userAsk("manage")),
 	rowFn("GET /v1/_users/{subject}", ScopeTenant, false, userAsk("read")),
 	rowFn("PATCH /v1/_users/{subject}", ScopeTenant, false, userAsk("manage")),

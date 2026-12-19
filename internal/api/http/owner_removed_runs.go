@@ -43,6 +43,9 @@ const (
 	reasonOwnerDeleted  = "owner removed: user deleted"
 	reasonOwnerDisabled = "owner removed: user disabled"
 	reasonOwnerErased   = "owner removed: user erased"
+	// reasonOwnerGuestEnded: the owner is a guest (RFC IP) whose membership
+	// no longer stands.
+	reasonOwnerGuestEnded = "owner removed: guest membership ended"
 	// reasonOwnerUnchecked ends a run whose owner's account could not be
 	// read at its start: an owner that cannot be confirmed is not run for
 	// (fail closed). Not "owner removed": nothing says the owner was.
@@ -108,6 +111,15 @@ func (s *Server) ownerRemovedReasonOnce(ctx context.Context, tenant, subject str
 		case row.Status == "disabled":
 			return reasonOwnerDisabled, nil
 		}
+	}
+	// A guest whose membership expired, or whose home account ended, owns no
+	// run before the sweep has disabled its row.
+	g, guest, err := s.guestMembership(ctx, tenant, subject)
+	if err != nil {
+		return "", err
+	}
+	if guest && !s.guestStands(g, time.Now()) {
+		return reasonOwnerGuestEnded, nil
 	}
 	at, marked, err := s.store.UserLastDeletedAt(ctx, tenant, subject)
 	if err != nil || !marked {
