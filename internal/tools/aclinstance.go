@@ -65,8 +65,9 @@ func gateAllows(ctx context.Context, eff *authz.Effective, action string, res au
 		if ok {
 			event = "acl_shadow_diverged"
 		}
+		_, app := AppCallOf(ctx)
 		slog.Warn("authz: "+event, "tenant", eff.Subject.TenantID, "subject", eff.Subject.ID,
-			"action", action, "resource", res.Type+":"+res.Name, "outcome", r.Decision.Outcome.String())
+			"action", action, "resource", res.Type+":"+res.Name, "outcome", r.Decision.Outcome.String(), "app", app)
 	}
 	return ok
 }

@@ -11,9 +11,10 @@ import (
 )
 
 // currentUsageArchiveKey is the archive's key today: the report dimensions,
-// purpose, the model and user tiers, and the caller's function key.
+// purpose, the model and user tiers, the caller's function key and the
+// call's origin.
 var currentUsageArchiveKey = []string{"period_start", "tenant_id", "user_id", "provider", "model",
-	"credential_source", "purpose", "tier", "user_tier", "function_key"}
+	"credential_source", "purpose", "tier", "user_tier", "function_key", "origin"}
 
 // TestUsageTier_AnArchiveKeyedByPurposeGainsTheTiers — on a database written
 // after purpose joined the archive's key but before the tiers did, the

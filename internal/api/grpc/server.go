@@ -2299,6 +2299,18 @@ func eventToProto(ev providers.Event) *loomcyclepb.Event {
 				&loomcyclepb.WorkspaceSurfaceState{ExposureId: s.ExposureID, PageKept: s.PageKept})
 		}
 	}
+	if ac := ev.AppCall; ac != nil {
+		out.AppCall = &loomcyclepb.AppCallInfo{
+			WorkspaceId: ac.WorkspaceID, Workspace: ac.Workspace, Binding: ac.Binding, Seq: ac.Seq,
+			Tool: ac.Tool, Op: ac.Op, Outcome: ac.Outcome, Code: ac.Code, DurationMs: ac.DurationMs,
+			RequestBytes: int64(ac.RequestBytes), ResultBytes: int64(ac.ResultBytes),
+			Input: ac.Input, Result: ac.Result,
+		}
+		for _, c := range ac.Unrecorded {
+			out.AppCall.Unrecorded = append(out.AppCall.Unrecorded, &loomcyclepb.AppCallCount{
+				Tool: c.Tool, Op: c.Op, Outcome: c.Outcome, Code: c.Code, Count: c.Count})
+		}
+	}
 	if tr := ev.Transcription; tr != nil {
 		out.Transcription = &loomcyclepb.TranscriptionInfo{
 			Ref: tr.Ref, Out: tr.Out, Purpose: tr.Purpose, Engine: tr.Engine, Provider: tr.Provider, Model: tr.Model,

@@ -55,7 +55,8 @@ type Event struct {
 	SqlRows       int64  `json:"sql_rows,omitempty"`      // rows returned (query) or affected (exec)
 	SqlDurationMs int64  `json:"sql_duration_ms,omitempty"`
 	SqlError      string `json:"sql_error,omitempty"`
-	// SqlTransport is where the call came from (RFC HN §3.6): "run" inside a
+	// SqlTransport is where the call came from (RFC HN §3.6): "app" for a
+	// workspace program's call (RFC IO), "run" for any other call inside a
 	// run, "mcp" over the MCP endpoint, "http" over the SQL Memory routes.
 	// The app a token came from travels in AuthClient.
 	SqlTransport string `json:"sql_transport,omitempty"`
@@ -426,6 +427,22 @@ type Event struct {
 	EgressStatus  int    `json:"egress_status,omitempty"`
 	EgressBytes   int64  `json:"egress_bytes,omitempty"`
 	EgressRefused string `json:"egress_refused,omitempty"`
+
+	// --- Workspace program calls (RFC IO §4.6; Action = "app_call") ---
+	//
+	// One call a workspace program made through its run that may have
+	// written (every call but those whose grant names are all reads): the
+	// run, the workspace's id, the tool, the grant name(s) the call needed
+	// and how it ended (ok or error). Transport is "app": the call came from
+	// the program, not from the run's model. The run's tenant travels in
+	// TargetTenant and ActorTenant, its user in ActorSubject. Never the
+	// input, the result or a credential.
+	AppRunID       string `json:"app_run_id,omitempty"`
+	AppWorkspaceID string `json:"app_workspace_id,omitempty"`
+	AppTool        string `json:"app_tool,omitempty"`
+	AppOp          string `json:"app_op,omitempty"`
+	AppOutcome     string `json:"app_outcome,omitempty"`
+	Transport      string `json:"transport,omitempty"`
 
 	// --- Outbound webhooks (RFC HX D10; Action = "webhook_out") ---
 	//

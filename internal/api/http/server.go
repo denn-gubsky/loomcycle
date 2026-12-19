@@ -964,6 +964,8 @@ func New(cfg *config.Config, pr ProviderResolver, builtinTools []tools.Tool, sem
 	}
 	s.residentReg = newResidentRegistry() // RFC BK: resident interactive sub-agents
 	s.appRuns = newAppRuns(s.appEnabled, s.appMaxRequest, s.appDefGrant)
+	// nil-safe: no redactor masks nothing.
+	s.appRuns.redactJSON, s.appRuns.redact = s.redactor.Bytes, s.redactor.String
 	s.liveChildren = tools.NewLiveChildren(s.maxLiveChildren)
 	s.tools = append(s.tools, &builtin.AgentTool{
 		// Run drops the run_id (the common sequential/spawn path); RunDetailed
@@ -6521,6 +6523,8 @@ func (s *Server) recordCallUsage(ctx context.Context, runID string, rid tools.Ru
 
 		// RFC IL: the long-TTL part of the cache writes, priced higher.
 		CacheWriteLongTokens: u.CacheCreationLong,
+
+		Origin: usageOrigin(ctx),
 	}
 	switch purpose {
 	case store.UsagePurposeChat, store.UsagePurposeConsolidation, store.UsagePurposeGateway:

@@ -19,6 +19,8 @@ from loomcycle.events import (
     TranscriptionInfo,
     WorkspaceStateInfo,
     WorkspaceSurfaceState,
+    AppCallInfo,
+    AppCallCount,
 )
 from loomcycle._generated import loomcycle_pb2 as pb
 
@@ -194,6 +196,57 @@ def test_workspace_state_events_unwrap_the_workspace():
     )
     assert ready.workspace_state == WorkspaceStateInfo(workspace="game")
     assert AgentEvent._from_proto(pb.Event(type="text", text="hi")).workspace_state is None
+
+
+def test_app_call_event_unwraps_the_call_record():
+    # One call a workspace program made through its run (RFC IO).
+    ev = AgentEvent._from_proto(
+        pb.Event(
+            type="app_call",
+            app_call=pb.AppCallInfo(
+                workspace_id="ws_1",
+                workspace="game",
+                binding=7,
+                seq=3,
+                tool="Memory",
+                op="sql_exec",
+                outcome="refused",
+                code="app_op_not_granted",
+                duration_ms=12,
+                request_bytes=40,
+                result_bytes=90,
+                input='{"op":"sql_exec"}',
+            ),
+        )
+    )
+    assert ev.type == "app_call"
+    assert ev.app_call == AppCallInfo(
+        workspace_id="ws_1",
+        tool="Memory",
+        outcome="refused",
+        workspace="game",
+        binding=7,
+        seq=3,
+        op="sql_exec",
+        code="app_op_not_granted",
+        duration_ms=12,
+        request_bytes=40,
+        result_bytes=90,
+        input='{"op":"sql_exec"}',
+    )
+    summary = AgentEvent._from_proto(
+        pb.Event(
+            type="app_call",
+            app_call=pb.AppCallInfo(
+                workspace_id="ws_1",
+                binding=7,
+                outcome="unrecorded",
+                unrecorded=[pb.AppCallCount(tool="Path", op="ls", outcome="ok", count=40)],
+            ),
+        )
+    )
+    assert summary.app_call.unrecorded == (AppCallCount(tool="Path", outcome="ok", count=40, op="ls"),)
+    assert AgentEvent._from_proto(pb.Event(type="text", text="hi")).app_call is None
 
 
 def test_file_captured_event_unwraps_the_record():

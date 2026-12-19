@@ -16,9 +16,10 @@ import "context"
 // a column every pre-existing row holds as 'chat'.
 //
 // It then gained tier and user_tier (postgres 0125), and then function_key
-// (postgres 0163, RFC HZ), for the same reason, so a database is on one of
-// three old keys; all are listed, and a rebuild from any lands on the current
-// one. Every pre-existing row holds an empty string in each added column.
+// (postgres 0163, RFC HZ), and then origin (postgres 0179, RFC IO), for the
+// same reason, so a database is on one of four old keys; all are listed, and
+// a rebuild from any lands on the current one. Every pre-existing row holds
+// an empty string in each added column.
 var widenedLegacyKeys = []struct {
 	table string
 	key   []string
@@ -26,6 +27,7 @@ var widenedLegacyKeys = []struct {
 	{"usage_archive", []string{"period_start", "tenant_id", "user_id", "provider", "model", "credential_source"}},
 	{"usage_archive", []string{"period_start", "tenant_id", "user_id", "provider", "model", "credential_source", "purpose"}},
 	{"usage_archive", []string{"period_start", "tenant_id", "user_id", "provider", "model", "credential_source", "purpose", "tier", "user_tier"}},
+	{"usage_archive", []string{"period_start", "tenant_id", "user_id", "provider", "model", "credential_source", "purpose", "tier", "user_tier", "function_key"}},
 	// workspace_exposures lost its table-level UNIQUE (workspace_id, port)
 	// (RFC HI P1, postgres 0148): a closed row is kept, so the key moves to
 	// a partial index over live rows (workspace_exposures_live_port). The

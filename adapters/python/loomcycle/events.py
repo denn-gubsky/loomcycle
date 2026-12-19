@@ -260,6 +260,47 @@ class WorkspaceStateInfo:
 
 
 @dataclass(frozen=True)
+class AppCallInfo:
+    """Structured payload on ``app_call`` events: one call a workspace
+    program made through its run (RFC IO). ``outcome`` is ok, error or
+    refused; ``code`` names the refusal. ``input`` and ``result`` are cut to a
+    few KiB and masked as a tool call's are, and empty in a run that stores no
+    content. Never the binding's address, a credential or a host path.
+    Mirrors ``providers.AppCallInfo`` on the Go side."""
+
+    workspace_id: str
+    tool: str
+    outcome: str
+    workspace: str = ""
+    binding: int = 0
+    seq: int = 0
+    op: str = ""
+    code: str = ""
+    duration_ms: int = 0
+    request_bytes: int = 0
+    result_bytes: int = 0
+    input: str = ""
+    result: str = ""
+    # Set only on a summary record (outcome "unrecorded", tool ""): the
+    # binding's calls over its record cap, counted, as AppCallCount.
+    unrecorded: tuple = ()
+
+
+@dataclass(frozen=True)
+class AppCallCount:
+    """How many of a binding's calls with one tool, op, outcome and code went
+    unrecorded (an ``app_call`` summary record). Tool ``other`` counts those
+    past the summary's bound on distinct keys. Mirrors
+    ``providers.AppCallCount``."""
+
+    tool: str
+    outcome: str
+    count: int
+    op: str = ""
+    code: str = ""
+
+
+@dataclass(frozen=True)
 class InterruptionInfo:
     """Structured payload on ``interruption_pending`` events: the question a
     run asked (RFC HG D6). With ``options``, an answer must be one of them
@@ -531,6 +572,7 @@ class AgentEvent:
     transcription: Optional[TranscriptionInfo] = None
     surface: Optional[SurfaceInfo] = None
     workspace_state: Optional[WorkspaceStateInfo] = None
+    app_call: Optional[AppCallInfo] = None
     interruption: Optional[InterruptionInfo] = None
     channel: Optional[ChannelEventInfo] = None
     admission: Optional[AdmissionInfo] = None
@@ -705,6 +747,28 @@ class AgentEvent:
                     for p in w.surfaces
                 ),
             )
+        apc: Optional[AppCallInfo] = None
+        if ev.HasField("app_call"):
+            a = ev.app_call
+            apc = AppCallInfo(
+                workspace_id=a.workspace_id,
+                tool=a.tool,
+                outcome=a.outcome,
+                workspace=a.workspace,
+                binding=a.binding,
+                seq=a.seq,
+                op=a.op,
+                code=a.code,
+                duration_ms=a.duration_ms,
+                request_bytes=a.request_bytes,
+                result_bytes=a.result_bytes,
+                input=a.input,
+                result=a.result,
+                unrecorded=tuple(
+                    AppCallCount(tool=c.tool, outcome=c.outcome, count=c.count, op=c.op, code=c.code)
+                    for c in a.unrecorded
+                ),
+            )
         intr: Optional[InterruptionInfo] = None
         if ev.HasField("interruption"):
             q = ev.interruption
@@ -806,6 +870,7 @@ class AgentEvent:
             transcription=tr,
             surface=sf,
             workspace_state=wst,
+            app_call=apc,
             interruption=intr,
             channel=ch,
             admission=adm,

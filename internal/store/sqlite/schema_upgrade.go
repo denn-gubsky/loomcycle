@@ -481,6 +481,11 @@ func columnsSection3() schemaPlan {
 		`ALTER TABLE token_usage ADD COLUMN cache_write_long_tokens INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE usage_archive ADD COLUMN cache_write_long_tokens INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE runs ADD COLUMN cache_write_long_tokens INTEGER NOT NULL DEFAULT 0`,
+		// Where a usage row's call came from (RFC IO); '' for every row
+		// before. Mirrors postgres 0179; the archive's key gains it in
+		// rebuildWidenedKeys.
+		`ALTER TABLE token_usage ADD COLUMN origin TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE usage_archive ADD COLUMN origin TEXT NOT NULL DEFAULT ''`,
 	}}
 }
 

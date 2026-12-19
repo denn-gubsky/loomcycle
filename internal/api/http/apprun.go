@@ -8,11 +8,15 @@ import (
 	"log/slog"
 	"math"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/denn-gubsky/loomcycle/internal/appgrant"
+	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
@@ -86,6 +90,16 @@ type appRuns struct {
 	now      func() time.Time
 	// drain is appDrainTimeout; a test shortens it.
 	drain time.Duration
+	// redactJSON and redact mask secrets in a call's input and result
+	// summary, as a tool call's persisted copy is (F32): redactJSON masks
+	// each string of a JSON text after decoding it, so a secret JSON escaped
+	// (a newline, a quote, non-ASCII) is found; redact masks the text as it
+	// stands. nil leaves them as they are.
+	redactJSON func([]byte) []byte
+	redact     func(string) string
+	// audit takes the record of each call that may have written; nil (no
+	// audit sink) records none.
+	audit audit.Sink
 
 	mu   sync.Mutex
 	runs map[string]*appLiveRun
@@ -144,6 +158,7 @@ func (e *appLiveRun) gated(fn func(providers.Event)) func(providers.Event) {
 func (e *appLiveRun) finish(drain time.Duration) {
 	e.mu.Lock()
 	e.ended = true
+	ending := e.bindings
 	e.bindings = map[uint64]*appBinding{}
 	e.mu.Unlock()
 	e.cancelCalls()
@@ -157,6 +172,11 @@ func (e *appLiveRun) finish(drain time.Duration) {
 	case <-time.After(drain):
 		slog.Warn("workspace app calls still running past the run's end drain; they keep running, cancelled, and what they emit is dropped",
 			"run_id", tools.RunID(e.live.Ctx), "drain", drain)
+	}
+	// What each binding counted and has not summarised goes into the
+	// transcript before the emit closes, so no count is lost at the end.
+	for _, b := range ending {
+		e.emitUnrecorded(b, b.records.close())
 	}
 	e.emitMu.Lock()
 	e.closed = true
@@ -177,6 +197,9 @@ type appBinding struct {
 	mu     sync.Mutex
 	tokens float64
 	last   time.Time
+
+	// records caps the binding's app_call records (apprun_reccap.go).
+	records appRecordCap
 }
 
 func newAppRuns(enabled func() bool, maxRequest func() int,
@@ -299,11 +322,14 @@ func sameAppGrant(a, b *config.AgentWorkspaceApp) bool {
 }
 
 // end removes a binding: a call that found it changed ends it for good, so a
-// grant changed and changed back does not bring the binding back.
-func (e *appLiveRun) end(gen uint64) {
+// grant changed and changed back does not bring the binding back. It reports
+// whether this call removed it.
+func (e *appLiveRun) end(gen uint64) bool {
 	e.mu.Lock()
+	defer e.mu.Unlock()
+	_, ok := e.bindings[gen]
 	delete(e.bindings, gen)
-	e.mu.Unlock()
+	return ok
 }
 
 // take spends one call of the binding's rate: a bucket of rate calls, filled
@@ -327,13 +353,42 @@ func (b *appBinding) take(now time.Time, rate int) bool {
 // cancelled, and when the run ends, the call is cancelled too.
 func (r *appRuns) call(ctx context.Context, key AppBindingKey, tool string, input json.RawMessage) tools.Result {
 	start := r.now()
-	res, outcome := r.callChecked(ctx, key, tool, input)
-	r.noteCall(key, tool, outcome, len(input), r.now().Sub(start))
+	res, rec := r.callChecked(ctx, key, tool, input, start)
+	if !rec.noted {
+		r.noteCall(key, tool, input, res, rec, r.now().Sub(start))
+	}
 	return res
 }
 
-func (r *appRuns) callChecked(ctx context.Context, key AppBindingKey, tool string, input json.RawMessage) (tools.Result, string) {
-	refuse := func(e *appgrant.Error) (tools.Result, string) { return tools.AppRefusal(e), e.Code }
+// appCallRecord is what callChecked learned of one call, for noteCall.
+type appCallRecord struct {
+	// e is the live run the call came to; nil when there was none.
+	e *appLiveRun
+	// b is the call's binding, set whenever record is.
+	b *appBinding
+	// endedBinding: the call's refusal ended its binding.
+	endedBinding bool
+	// record: the call goes in the run's transcript. Only a call that spent
+	// a rate token, or whose refusal ended its binding, is recorded, so a
+	// program cannot write rows faster than its grant's rate; the other
+	// refusals are logged at debug only.
+	record bool
+	// ran: the call reached the run's hooks and its tool.
+	ran               bool
+	workspace         string
+	seq               uint64
+	names             []string
+	op, outcome, code string
+	// noted: callChecked recorded the call itself, before it released the
+	// run's call count.
+	noted bool
+}
+
+func (r *appRuns) callChecked(ctx context.Context, key AppBindingKey, tool string, input json.RawMessage, start time.Time) (res tools.Result, rec appCallRecord) {
+	refuse := func(e *appgrant.Error) (tools.Result, appCallRecord) {
+		rec.outcome, rec.code = "refused", e.Code
+		return tools.AppRefusal(e), rec
+	}
 	if !r.enabled() {
 		return refuse(appRefused(AppBindingEnded, "workspace.app.enabled is off"))
 	}
@@ -342,6 +397,15 @@ func (r *appRuns) callChecked(ctx context.Context, key AppBindingKey, tool strin
 		return refuse(appRefused(AppRunNotLive, "run %s is not running here", key.RunID))
 	}
 	defer e.calls.Done()
+	rec.e = e
+	// Recorded before the call count is released (deferred after Done, so it
+	// runs first): the run's end waits for that count before it closes the
+	// emit, so a call that ran while the run was live is in its transcript
+	// as it is in the audit stream.
+	defer func() {
+		r.noteCall(key, tool, input, res, rec, r.now().Sub(start))
+		rec.noted = true
+	}()
 	// A run parked for a runtime pause is held still for a snapshot.
 	if g := tools.PauseGateFromContext(e.live.Ctx); g != nil && g.PauseRequested() {
 		return refuse(appRefused(AppRunNotLive, "the runtime is paused"))
@@ -352,6 +416,7 @@ func (r *appRuns) callChecked(ctx context.Context, key AppBindingKey, tool strin
 	if b == nil || b.key != key {
 		return refuse(appRefused(AppBindingEnded, "no such binding of run %s", key.RunID))
 	}
+	rec.workspace, rec.b = b.workspace, b
 	if n := r.maxRequest(); len(input) > n {
 		return refuse(appRefused(AppTooLarge, "the request is %d bytes, over the %d a call may carry", len(input), n))
 	}
@@ -368,7 +433,8 @@ func (r *appRuns) callChecked(ctx context.Context, key AppBindingKey, tool strin
 		}
 	}
 	if refusal != nil {
-		e.end(key.Gen)
+		rec.record = e.end(key.Gen)
+		rec.endedBinding = rec.record
 		return refuse(refusal)
 	}
 	// The concurrency cap first: a call it refuses spends no rate token.
@@ -381,11 +447,13 @@ func (r *appRuns) callChecked(ctx context.Context, key AppBindingKey, tool strin
 	if !b.take(r.now(), grant.Rate()) {
 		return refuse(appRefused(AppRateLimited, "over the binding's %d calls per second", grant.Rate()))
 	}
+	rec.record = true
 	g := tools.AppGrantOf(grant)
 	g.Workspace, g.WorkspaceID = b.workspace, key.WorkspaceID
 	// §6 and the grant before the run's hooks see the call; ExecuteApp asks
 	// again on the input the hooks leave.
 	d := appgrant.Check(g, tool, input)
+	rec.names, rec.op = d.Names, d.Name
 	if d.Refusal != nil {
 		return refuse(d.Refusal)
 	}
@@ -397,16 +465,17 @@ func (r *appRuns) callChecked(ctx context.Context, key AppBindingKey, tool strin
 	callCtx, cancel := context.WithCancel(e.callsCtx)
 	defer cancel()
 	defer context.AfterFunc(ctx, cancel)()
-	id := fmt.Sprintf("app:%d:%d", key.Gen, b.calls.Add(1))
+	rec.seq = b.calls.Add(1)
+	id := fmt.Sprintf("app:%d:%d", key.Gen, rec.seq)
 	res, broke := r.callLive(callCtx, e, id, tool, input, g)
-	if broke {
-		return res, AppCallFailed
+	rec.ran, rec.outcome = true, "ok"
+	switch {
+	case broke:
+		rec.outcome, rec.code = "error", AppCallFailed
+	case res.IsError:
+		rec.outcome = "error"
 	}
-	outcome := "ok"
-	if res.IsError {
-		outcome = "error"
-	}
-	return res, outcome
+	return res, rec
 }
 
 // callLive runs the call through the run's hooks and its tool. A panic in
@@ -435,13 +504,97 @@ func (r *appRuns) callLive(ctx context.Context, e *appLiveRun, id, tool string, 
 	}), false
 }
 
-// noteCall is where a program's call is recorded once it is answered. RFC IO
-// PR3 emits the app_call transcript event through the run's emit here, and
-// writes the audit entry; until then it is a debug log line.
-func (r *appRuns) noteCall(key AppBindingKey, tool, outcome string, size int, took time.Duration) {
+// appSummaryKeep bounds a call's input and result summary in its app_call
+// event.
+const appSummaryKeep = 2 << 10
+
+// noteCall records a program's call once it is answered (RFC IO §4.6): an
+// app_call event through the run's emit, which persists it in the run's
+// transcript, and, for a call that ran and may have written, an audit
+// record with transport app.
+func (r *appRuns) noteCall(key AppBindingKey, tool string, input json.RawMessage, res tools.Result, rec appCallRecord, took time.Duration) {
+	// The program names the tool: a refused call's name may be anything.
+	tool = appToolShown(tool)
 	slog.Debug("workspace app call", "run_id", key.RunID, "workspace_id", key.WorkspaceID,
-		"tool", tool, "outcome", outcome, "bytes", size, "took", took)
+		"tool", tool, "outcome", rec.outcome, "code", rec.code, "bytes", len(input), "took", took)
+	if rec.e == nil || !rec.record {
+		return
+	}
+	op := appToolShown(rec.op)
+	ok, flush := rec.b.records.admit(r.now(), !rec.endedBinding,
+		providers.AppCallCount{Tool: tool, Op: op, Outcome: rec.outcome, Code: rec.code})
+	rec.e.emitUnrecorded(rec.b, flush)
+	if ok {
+		info := providers.AppCallInfo{
+			WorkspaceID: key.WorkspaceID, Workspace: rec.workspace, Binding: key.Gen, Seq: rec.seq,
+			Tool: tool, Op: op, Outcome: rec.outcome, Code: rec.code, DurationMs: took.Milliseconds(),
+			RequestBytes: len(input), ResultBytes: len(res.Text),
+		}
+		// A no-trace run stores no content: the record keeps only its shape.
+		if !tools.RunIsNoTrace(rec.e.live.Ctx) {
+			info.Input, info.Result = r.summary(input), r.summary([]byte(res.Text))
+		}
+		rec.e.emit(providers.Event{Type: providers.EventAppCall, AppCall: &info})
+	}
+	if rec.endedBinding {
+		rec.e.emitUnrecorded(rec.b, rec.b.records.close())
+	}
+	if r.audit == nil || !rec.ran || appgrant.WritesNothing(tool, rec.names) {
+		return
+	}
+	rid := tools.RunIdentity(rec.e.live.Ctx)
+	// Best effort, as egress and outbound webhooks are: a sink that fails
+	// does not fail the call, which has already run.
+	if err := r.audit.Record(audit.Event{
+		Action: "app_call", ActorTenant: rid.TenantID, ActorSubject: rid.UserID, TargetTenant: rid.TenantID,
+		AppRunID: key.RunID, AppWorkspaceID: key.WorkspaceID, AppTool: tool, AppOp: op,
+		AppOutcome: rec.outcome, Transport: "app",
+	}); err != nil {
+		slog.Warn("workspace app call: audit record failed", "run_id", key.RunID, "tool", tool, "err", err)
+	}
 }
+
+// appToolNameMax bounds a tool name as a record shows it; no tool a program
+// may call has a longer name.
+const appToolNameMax = 64
+
+// appToolShown is a program-supplied tool name fit for a log line and a
+// record: at most appToolNameMax bytes, each rune that does not print
+// replaced by "?".
+func appToolShown(tool string) string {
+	tool = cutUTF8(tool, appToolNameMax)
+	return strings.Map(func(r rune) rune {
+		if r == utf8.RuneError || !unicode.IsPrint(r) {
+			return '?'
+		}
+		return r
+	}, tool)
+}
+
+// summary is b masked, then cut, for an app_call event. The whole text is
+// masked before any cut: a cut JSON text no longer decodes (redactJSON would
+// pass it through unmasked), and a secret the cut would split must still be
+// found whole. The input is at most the request bound; the result is the
+// tool's, which a tool_result row masks whole too.
+func (r *appRuns) summary(b []byte) string {
+	if r.redactJSON != nil {
+		b = r.redactJSON(b)
+	}
+	s := string(b)
+	if r.redact != nil {
+		s = r.redact(s)
+	}
+	if len(s) <= appSummaryKeep {
+		return s
+	}
+	return cutUTF8(s, appSummaryKeep) + "…"
+}
+
+// SetAppAudit wires the sink a workspace program's writes are recorded to
+// (RFC IO §4.6). Nil (no audit sink) leaves them unrecorded there; each is
+// still an app_call event in its run's transcript. Called at boot, before
+// the server serves.
+func (s *Server) SetAppAudit(sink audit.Sink) { s.appRuns.audit = sink }
 
 // BindApp makes a binding of a workspace to the live run that owns it (RFC IO
 // §4.4); the error is a named refusal. See appRuns.bind.

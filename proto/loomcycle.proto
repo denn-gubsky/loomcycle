@@ -2269,6 +2269,44 @@ message Event {
   // type=workspace_ready frames (it is ready again). Sent whether or not the
   // workspace showed a page. SERVER-generated. Nil on every other event type.
   WorkspaceStateInfo workspace_state = 29;
+
+  // app_call carries the payload on type=app_call frames: one call a
+  // workspace program made through its run (RFC IO). SERVER-generated. Nil
+  // on every other event type.
+  AppCallInfo app_call = 30;
+}
+
+// AppCallInfo is the payload on type=app_call frames. Mirrors
+// providers.AppCallInfo: never the binding's address, a credential or a host
+// path; input and result are bounded summaries, secrets masked, and absent in
+// a run that stores no content.
+message AppCallInfo {
+  string workspace_id = 1;
+  string workspace = 2;         // the workspace's name in its run
+  uint64 binding = 3;           // the binding's generation
+  uint64 seq = 4;               // the call's number on its binding; 0 when refused before
+  string tool = 5;
+  string op = 6;                // the grant name(s) the call needed
+  string outcome = 7;           // ok | error | refused | unrecorded (a summary)
+  string code = 8;              // the named refusal, or app_call_failed
+  int64 duration_ms = 9;
+  int64 request_bytes = 10;
+  int64 result_bytes = 11;
+  string input = 12;            // cut and masked; absent in a no-trace run
+  string result = 13;           // cut and masked; absent in a no-trace run
+  // Set only on a summary record (outcome "unrecorded"): the binding's calls
+  // over its record cap, counted by tool, op, outcome and code.
+  repeated AppCallCount unrecorded = 14;
+}
+
+// AppCallCount is how many of a binding's calls with one tool, op, outcome
+// and code went unrecorded. Mirrors providers.AppCallCount.
+message AppCallCount {
+  string tool = 1;
+  string op = 2;
+  string outcome = 3;
+  string code = 4;
+  uint64 count = 5;
 }
 
 // WorkspaceStateInfo is the payload on type=workspace_lost and

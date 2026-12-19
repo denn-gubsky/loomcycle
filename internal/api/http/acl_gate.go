@@ -287,6 +287,13 @@ func (s *Server) recordACLEventIn(ctx context.Context, p auth.Principal, action 
 	if runID != "" {
 		attrs = append(attrs, "run_id", runID)
 	}
+	// A workspace program's call (RFC IO) is judged as its run's, so the
+	// ACL transport stays the run's; the record says it was the program's.
+	var transport string
+	if _, ok := tools.AppCallOf(ctx); ok {
+		transport = "app"
+		attrs = append(attrs, "app", true)
+	}
 	slog.Warn("authz: "+action, attrs...)
 	if s.tokenAudit == nil {
 		return
@@ -294,7 +301,7 @@ func (s *Server) recordACLEventIn(ctx context.Context, p auth.Principal, action 
 	ev := audit.Event{
 		Action: action, ActorTenant: p.TenantID, ActorSubject: p.Subject, ActorTokenSuffix: p.TokenSuffix,
 		TargetName: surface.Type + ":" + surface.Name, AclAction: surface.Action, AclOutcome: d.Outcome.String(), AclRules: reasons,
-		AclRunID: runID,
+		AclRunID: runID, Transport: transport,
 	}
 	if err := s.tokenAudit.Record(ev); err != nil {
 		slog.Error("authz: audit write failed", "err", err)

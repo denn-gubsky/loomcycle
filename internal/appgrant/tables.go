@@ -210,6 +210,39 @@ func DocumentOpChangesContent(op string) bool {
 	return !documentReads[op] && !documentProposals[op]
 }
 
+// readNames are the grant names, per tool, of calls that write nothing: no
+// row, file, name or document is added, changed or removed (the tables'
+// kindRead also covers calls that only add). A model call writes nothing
+// here either; its spend is counted in the usage ledger. A name not listed,
+// in a tool not listed, writes.
+var readNames = map[string]map[string]bool{
+	"Read": set("call"), "Grep": set("call"), "Glob": set("call"), "Recall": set("call"),
+	"Calc": set("call"), "Decision": set("call"), LlmToolName: set("chat"),
+	"Identity": set("profile", "user", "users", "group", "groups", "can", "explain", "held", "whoami"),
+	"Context":  set("self"),
+	"Path":     set("resolve", "ls", "stat"),
+	"File":     set("stat", "ls"),
+	"Memory":   set("get", "list", "search", "recall", "placement", "sql_query"),
+	"Document": documentReads,
+}
+
+// WritesNothing reports whether a call needing names of tool writes nothing,
+// so its record need not go to the audit stream (RFC IO §4.6). It answers
+// false for a name or tool this package does not know, and for no names: a
+// call is taken to write unless every name it needs is a read.
+func WritesNothing(tool string, names []string) bool {
+	reads := readNames[tool]
+	if len(names) == 0 || reads == nil {
+		return false
+	}
+	for _, n := range names {
+		if !reads[n] {
+			return false
+		}
+	}
+	return true
+}
+
 // GrantableOps is every op of tool a grant may name, without the ":" variants
 // (a census walks it, so a new op cannot go unlisted); nil for a tool the
 // tables do not know.

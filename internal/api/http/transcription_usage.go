@@ -139,6 +139,7 @@ func (s *Server) RecordTranscriptionUsage(ctx context.Context, u TranscriptionUs
 		OutputTokens:      u.OutputTokens,
 		UserTier:          rid.UserTier,
 		FunctionKey:       usageFunctionKey(runID, rid),
+		Origin:            usageOrigin(ctx),
 		Purpose:           u.Purpose,
 		AudioSeconds:      u.AudioSeconds,
 		InputChars:        u.InputChars,
