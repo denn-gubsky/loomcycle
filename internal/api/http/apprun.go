@@ -596,10 +596,12 @@ func (r *appRuns) callChecked(ctx context.Context, key AppBindingKey, tool strin
 	case res.IsError:
 		rec.outcome = "error"
 	}
-	// An admitted call that reached its tool spends at least its estimate,
-	// failed or not: a provider that answered with an error may have billed.
+	// An admitted model call that reached its tool spends at least its
+	// estimate, failed or not: a provider that answered with an error may
+	// have billed. A call that only may run a model spends it only when it
+	// did (spendFloor).
 	if meter != nil && reached {
-		meter.spendFloor(est)
+		meter.spendFloor(est, d.Model)
 	}
 	return res, rec
 }

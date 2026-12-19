@@ -928,3 +928,25 @@ func TestAppLlm_AFallbackAttemptMustFitTheBudget(t *testing.T) {
 		t.Errorf("the fallback target got %d requests, want none", len(reqs))
 	}
 }
+
+// A plain File extract only may run a model (it transcribes a recording).
+// One that ran none (a PDF) writes no row and spends nothing.
+func TestAppModel_PlainExtractThatRanNoModelSpendsNothing(t *testing.T) {
+	var self appSelf
+	runAppModel(t, map[string][]string{"File": {"extract", "transcribe"}}, &config.AppModelBudget{Tokens: 100000},
+		map[string]func(*appModelRun, context.Context){"File": nil},
+		func(r *appModelRun) {
+			for i := range 3 {
+				if res := r.call("File", `{"op":"extract","path":"report.pdf"}`); res.IsError {
+					t.Errorf("extract %d = %+v", i, res)
+				}
+			}
+			var refusal *appgrant.Error
+			if self, refusal = r.srv.appRuns.self(context.Background(), r.key); refusal != nil {
+				t.Errorf("self: %v", refusal)
+			}
+		})
+	if b := self.ModelBudget; b == nil || b.TokensUsed != 0 {
+		t.Errorf("self's model budget = %+v, want nothing spent", b)
+	}
+}

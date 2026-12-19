@@ -191,10 +191,12 @@ type appMeter struct {
 	budget *appBudget
 	// emit is the run's emit, closed once the run ends.
 	emit func(providers.Event)
-	// tokens is what the call has charged so far. A model call that
-	// charged none is charged its admission estimate as a floor
-	// (spendFloor).
-	tokens atomic.Int64
+	// tokens is what the call has charged so far, and modelRows how many
+	// model rows (not embedding or rerank) it wrote, whatever their
+	// tokens. A model call that charged no tokens is charged its admission
+	// estimate as a floor (spendFloor).
+	tokens    atomic.Int64
+	modelRows atomic.Int64
 }
 
 type ctxKeyAppMeter struct{}
@@ -218,6 +220,7 @@ func (m *appMeter) spendRow(row store.TokenUsageRow) {
 	case store.UsagePurposeEmbedding, store.UsagePurposeRerank:
 		return
 	}
+	m.modelRows.Add(1)
 	usd := 0.0
 	if row.CostCurrency == "USD" {
 		usd = row.Cost
@@ -241,8 +244,17 @@ func (m *appMeter) spend(tokens int64, usd float64) {
 // nothing, and Memory add with infer queues its model call for the
 // consolidator, which runs later as its own work. Without the floor such a
 // call would spend nothing from a tokens-only budget, however often it ran.
-func (m *appMeter) spendFloor(est int64) {
-	if est > 0 && m.tokens.Load() == 0 {
+//
+// definite says the call is a model call by its grant (Decision.Model): it
+// gets the floor even when it wrote no row. A call that only may run a
+// model (a plain File extract, which transcribes only a recording) gets it
+// only when it wrote a model row: a PDF extract writes none and spends
+// nothing.
+func (m *appMeter) spendFloor(est int64, definite bool) {
+	if est <= 0 || m.tokens.Load() != 0 {
+		return
+	}
+	if definite || m.modelRows.Load() > 0 {
 		m.spend(est, 0)
 	}
 }
