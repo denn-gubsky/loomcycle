@@ -146,6 +146,13 @@ type AgentWorkspaceApp struct {
 	// ModelBudget caps the model calls of one binding (RFC IO §5.1);
 	// required when a name calls a model.
 	ModelBudget *AppModelBudget `json:"model_budget,omitempty" yaml:"model_budget,omitempty"`
+	// Shared lets a program keep calling while a surface on its
+	// workspace is shared with other people (RFC IO Q8, §7; RFC IH). Off,
+	// every call is refused app_surface_shared while any member entry is
+	// in force: members' gestures reach the program, which acts with the
+	// run's authority, so letting them drive it is the author's choice,
+	// never a model's. A sub-agent holds it only when its parent does.
+	Shared bool `json:"shared,omitempty" yaml:"shared,omitempty"`
 }
 
 // AppModelBudget is workspace.app.model_budget: what one binding's model

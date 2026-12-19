@@ -105,6 +105,11 @@ func (s *Surface) share(ctx context.Context, owner lifecycle.Owner, pol tools.Wo
 	}
 	answer := map[string]any{"workspace": row.Name, "exposure_id": exp.ID, "members": res,
 		"note": "each member opens the page with their own sign-in; their gestures reach you as theirs, and what the page shows may reach every member"}
+	if pol.App != nil && !pol.App.Shared {
+		// RFC IO Q8: the programs in this workspace act with this run's
+		// authority, so while others share the surface they are refused.
+		answer["app_note"] = "while the surface is shared, programs in this workspace are refused their calls to loomcycle (app_surface_shared): your app grant does not set workspace.app.shared"
+	}
 	if in.PresenceEvents != nil {
 		if r, ok := s.setPresenceEvents(ctx, row, exp, *in.PresenceEvents); !ok {
 			return r

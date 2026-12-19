@@ -265,3 +265,18 @@ func TestNarrowWorkspace_AppIntersectsDownTheSpawnTree(t *testing.T) {
 		t.Errorf("a child with no workspace kept an app grant: %+v", got.App)
 	}
 }
+
+// RFC IO Q8: a child's programs are called on a shared surface only when
+// both it and its parent allow it, so a sub-agent cannot widen workspace.app.shared.
+func TestNarrowWorkspace_AppSharedOnlyWhenBothAllowIt(t *testing.T) {
+	ws := func(shared bool) WorkspacePolicyValue {
+		return WorkspacePolicyValue{Exec: true, Open: true, App: &config.AgentWorkspaceApp{Tools: map[string][]string{"Path": {"ls"}}, Shared: shared}}
+	}
+	for _, tc := range []struct{ parent, own, want bool }{
+		{false, true, false}, {true, false, false}, {false, false, false}, {true, true, true},
+	} {
+		if got := NarrowWorkspace(ws(tc.parent), ws(tc.own)).App; got == nil || got.Shared != tc.want {
+			t.Errorf("parent %v, own %v: app = %+v, want workspace.app.shared %v", tc.parent, tc.own, got, tc.want)
+		}
+	}
+}

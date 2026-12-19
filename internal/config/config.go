@@ -9198,11 +9198,21 @@ func workspaceLinkWarnings(name string, a AgentDef, link WorkspaceLinkConfig) []
 // operator's workspace.app is off: no workspace of its gets the app address,
 // so the grant reaches nothing. Never fatal: the operator may turn it on
 // later.
+//
+// It also advises on a grant setting workspace.app.shared while the
+// operator's workspace.app.allow_shared is off: its programs are refused on
+// a shared surface all the same (RFC IO Q8).
 func workspaceAppWarnings(name string, a AgentDef, app WorkspaceAppConfig) []string {
-	if a.Workspace == nil || a.Workspace.App == nil || app.Enabled {
+	if a.Workspace == nil || a.Workspace.App == nil {
 		return nil
 	}
-	return []string{fmt.Sprintf("agent %q: workspace.app is granted but workspace.app.enabled is off, so no program of its workspaces can call loomcycle; set workspace.app.enabled to offer it", name)}
+	if !app.Enabled {
+		return []string{fmt.Sprintf("agent %q: workspace.app is granted but workspace.app.enabled is off, so no program of its workspaces can call loomcycle; set workspace.app.enabled to offer it", name)}
+	}
+	if a.Workspace.App.Shared && !app.AllowShared {
+		return []string{fmt.Sprintf("agent %q: workspace.app.shared is set but workspace.app.allow_shared is off, so its programs are still refused while a surface on their workspace is shared with other people; set workspace.app.allow_shared to allow it", name)}
+	}
+	return nil
 }
 
 // workspaceSurfaceWarnings advises on an agent granted workspace.surface
@@ -9269,7 +9279,7 @@ func appFromDiscovered(a *agents.AgentWorkspaceApp) *AgentWorkspaceApp {
 	if a == nil {
 		return nil
 	}
-	out := &AgentWorkspaceApp{Scopes: append([]string(nil), a.Scopes...), RatePerS: a.RatePerS}
+	out := &AgentWorkspaceApp{Scopes: append([]string(nil), a.Scopes...), RatePerS: a.RatePerS, Shared: a.Shared}
 	if a.Tools != nil {
 		out.Tools = make(map[string][]string, len(a.Tools))
 		for tool, names := range a.Tools {

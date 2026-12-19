@@ -33,19 +33,20 @@ func TestAgentWorkspaceApp_ReadFromYAMLAndJSON(t *testing.T) {
           Calc: [call]
         scopes: [user]
         rate_per_s: 10
+        shared: true
 `)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := &AgentWorkspaceApp{Tools: map[string][]string{"Document": {"get_document", "search"}, "Calc": {"call"}}, Scopes: []string{"user"}, RatePerS: 10}
+	want := &AgentWorkspaceApp{Tools: map[string][]string{"Document": {"get_document", "search"}, "Calc": {"call"}}, Scopes: []string{"user"}, RatePerS: 10, Shared: true}
 	if got := cfg.Agents["builder"].Workspace.App; !reflect.DeepEqual(got, want) {
 		t.Errorf("yaml: app = %+v, want %+v", got, want)
 	}
 	var w AgentWorkspace
-	if err := json.Unmarshal([]byte(`{"open":true,"app":{"tools":{"Path":["ls"]},"scopes":["user"],"model_budget":{"tokens":5,"usd":1.5}}}`), &w); err != nil {
+	if err := json.Unmarshal([]byte(`{"open":true,"app":{"tools":{"Path":["ls"]},"scopes":["user"],"model_budget":{"tokens":5,"usd":1.5},"shared":true}}`), &w); err != nil {
 		t.Fatal(err)
 	}
-	if want := (&AgentWorkspaceApp{Tools: map[string][]string{"Path": {"ls"}}, Scopes: []string{"user"}, ModelBudget: &AppModelBudget{Tokens: 5, USD: 1.5}}); !reflect.DeepEqual(w.App, want) {
+	if want := (&AgentWorkspaceApp{Tools: map[string][]string{"Path": {"ls"}}, Scopes: []string{"user"}, ModelBudget: &AppModelBudget{Tokens: 5, USD: 1.5}, Shared: true}); !reflect.DeepEqual(w.App, want) {
 		t.Errorf("json: app = %+v, want %+v", w.App, want)
 	}
 
@@ -232,7 +233,7 @@ func TestLoad_AppGrantIsCheckedAgainstTheAgent(t *testing.T) {
 // ceiling, and its bounds are checked.
 func TestWorkspaceAppConfig_DefaultsAndBounds(t *testing.T) {
 	r := WorkspaceConfig{}.Resolved().App
-	if r.Enabled || r.AllowHostEngine || r.MaxModelTokensPerBinding != DefaultWorkspaceAppMaxModelTokens {
+	if r.Enabled || r.AllowHostEngine || r.AllowShared || r.MaxModelTokensPerBinding != DefaultWorkspaceAppMaxModelTokens {
 		t.Errorf("resolved defaults = %+v", r)
 	}
 	for _, tc := range []struct {
@@ -242,6 +243,7 @@ func TestWorkspaceAppConfig_DefaultsAndBounds(t *testing.T) {
 		{WorkspaceAppConfig{MaxModelTokensPerBinding: -1}, "max_model_tokens_per_binding"},
 		{WorkspaceAppConfig{MaxModelTokensPerBinding: MaxWorkspaceAppMaxModelTokens + 1}, "max_model_tokens_per_binding"},
 		{WorkspaceAppConfig{AllowHostEngine: true}, "allow_host_engine: set, but workspace.app.enabled is off"},
+		{WorkspaceAppConfig{AllowShared: true}, "allow_shared: set, but workspace.app.enabled is off"},
 	} {
 		if err := validateWorkspaceApp(tc.a); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%+v: err = %v, want %q", tc.a, err, tc.want)
@@ -295,4 +297,37 @@ func anyContains(list []string, sub string) bool {
 		}
 	}
 	return false
+}
+
+// RFC IO Q8: workspace.app.allow_shared is read from yaml, and an agent
+// whose grant sets shared while it is off is told at load that the opt-in
+// does nothing yet.
+func TestWorkspaceAppConfig_AllowSharedAndItsWarning(t *testing.T) {
+	grant := "      app:\n        tools: {Path: [ls]}\n        scopes: [user]\n        shared: true\n"
+	warned := func(cfg *Config) bool {
+		for _, w := range cfg.Warnings {
+			if strings.Contains(w, "workspace.app.allow_shared is off") {
+				return true
+			}
+		}
+		return false
+	}
+	cfg, err := loadYAMLString(t, appAgentYAML+grant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Workspace.App.AllowShared || !warned(cfg) {
+		t.Errorf("allow_shared off: allow_shared %v, warned %v; want off and a warning", cfg.Workspace.App.AllowShared, warned(cfg))
+	}
+	on := strings.Replace(appAgentYAML, "app: { enabled: true }", "app: { enabled: true, allow_shared: true }", 1)
+	if on == appAgentYAML {
+		t.Fatal("fixture: the operator's workspace.app line moved")
+	}
+	cfg, err = loadYAMLString(t, on+grant)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.Workspace.App.AllowShared || warned(cfg) {
+		t.Errorf("allow_shared on: allow_shared %v, warned %v; want on and no warning", cfg.Workspace.App.AllowShared, warned(cfg))
+	}
 }

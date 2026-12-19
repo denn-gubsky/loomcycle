@@ -267,12 +267,15 @@ type appSelf struct {
 	ToolNames   []string            `json:"tool_names"`
 	Scopes      []string            `json:"scopes"`
 	RatePerS    int                 `json:"rate_per_s"`
-	Protocol    int                 `json:"protocol"`
+	// Shared: the program may be called while a surface on its
+	// workspace is shared with other people (RFC IO Q8).
+	Shared   bool `json:"shared"`
+	Protocol int  `json:"protocol"`
 }
 
 // self answers what key's binding allows, checked as a call is: the switch,
 // the live run, the binding and the run's grant as it holds now.
-func (r *appRuns) self(key AppBindingKey) (appSelf, *appgrant.Error) {
+func (r *appRuns) self(ctx context.Context, key AppBindingKey) (appSelf, *appgrant.Error) {
 	if !r.enabled() {
 		return appSelf{}, appRefused(AppBindingEnded, "workspace.app.enabled is off")
 	}
@@ -295,8 +298,13 @@ func (r *appRuns) self(key AppBindingKey) (appSelf, *appgrant.Error) {
 	if !b.take(r.now(), grant.Rate()) {
 		return appSelf{}, appRefused(AppRateLimited, "over the binding's %d calls per second", grant.Rate())
 	}
+	// Refused as a call is: a program learns its calls are refused, and
+	// why, rather than an answer that says the binding allows them.
+	if refusal := r.sharedRefusal(ctx, e, key, grant); refusal != nil {
+		return appSelf{}, refusal
+	}
 	s := appSelf{RunID: key.RunID, Agent: e.live.AgentName, WorkspaceID: key.WorkspaceID, Workspace: b.workspace,
-		Tools: map[string][]string{}, Scopes: append([]string{}, grant.Scopes...), RatePerS: grant.Rate(), Protocol: workspace.ApiProtocolVersion}
+		Tools: map[string][]string{}, Scopes: append([]string{}, grant.Scopes...), RatePerS: grant.Rate(), Shared: grant.Shared, Protocol: workspace.ApiProtocolVersion}
 	for t, ops := range grant.Tools {
 		s.Tools[t] = append([]string{}, ops...)
 		s.ToolNames = append(s.ToolNames, t)
@@ -351,7 +359,7 @@ func (s *Server) ServeAppAddress(ctx context.Context, row store.WorkspaceRow, ca
 		return appAnswer(appRefusalStatus(code), code, err.Error())
 	}
 	if call == workspace.ApiCallSelf {
-		self, refusal := r.self(key)
+		self, refusal := r.self(ctx, key)
 		if refusal != nil {
 			return appAnswer(appRefusalStatus(refusal.Code), refusal.Code, refusal.Error())
 		}
