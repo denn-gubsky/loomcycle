@@ -501,8 +501,11 @@ func (*CoreControl_OpenStreams) isCoreControl_Msg() {}
 func (*CoreControl_Remove) isCoreControl_Msg() {}
 
 type Welcome struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	BuildVersion  string                 `protobuf:"bytes,1,opt,name=build_version,json=buildVersion,proto3" json:"build_version,omitempty"`
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	BuildVersion string                 `protobuf:"bytes,1,opt,name=build_version,json=buildVersion,proto3" json:"build_version,omitempty"`
+	// The replica the worker attached to (LOOMCYCLE_REPLICA_ID); empty on a
+	// single instance. An Api call answered wrong_replica names one of these.
+	ReplicaId     string `protobuf:"bytes,2,opt,name=replica_id,json=replicaId,proto3" json:"replica_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -540,6 +543,13 @@ func (*Welcome) Descriptor() ([]byte, []int) {
 func (x *Welcome) GetBuildVersion() string {
 	if x != nil {
 		return x.BuildVersion
+	}
+	return ""
+}
+
+func (x *Welcome) GetReplicaId() string {
+	if x != nil {
+		return x.ReplicaId
 	}
 	return ""
 }
@@ -1001,7 +1011,13 @@ type OpStart struct {
 	// Whether the workspace declares channels (RFC HL §3): set by the core
 	// from the workspace's row on exec, server_start and run_cell, and only
 	// then. The processes such an op starts are given the link's address.
-	Link          bool `protobuf:"varint,5,opt,name=link,proto3" json:"link,omitempty"`
+	Link bool `protobuf:"varint,5,opt,name=link,proto3" json:"link,omitempty"`
+	// Whether the workspace's processes get the app address (RFC IO §4.1):
+	// set by the core on exec, server_start and run_cell when the owning
+	// run's agent has an app grant, the operator turned workspace.app on and
+	// the worker's engine may serve one. Such an op's processes are given the
+	// address in LOOMCYCLE_API_URL.
+	Api           bool `protobuf:"varint,6,opt,name=api,proto3" json:"api,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1067,6 +1083,13 @@ func (x *OpStart) GetHasInput() bool {
 func (x *OpStart) GetLink() bool {
 	if x != nil {
 		return x.Link
+	}
+	return false
+}
+
+func (x *OpStart) GetApi() bool {
+	if x != nil {
+		return x.Api
 	}
 	return false
 }
@@ -1765,6 +1788,392 @@ func (x *LinkAnswer) GetRetryAfterS() uint32 {
 	return 0
 }
 
+// What a worker sends on an Api stream: ApiStart, then, when it has a body,
+// the body's chunks and InputEnd.
+type ApiFromWorker struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Msg:
+	//
+	//	*ApiFromWorker_Start
+	//	*ApiFromWorker_Body
+	//	*ApiFromWorker_BodyEnd
+	Msg           isApiFromWorker_Msg `protobuf_oneof:"msg"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ApiFromWorker) Reset() {
+	*x = ApiFromWorker{}
+	mi := &file_workspace_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ApiFromWorker) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ApiFromWorker) ProtoMessage() {}
+
+func (x *ApiFromWorker) ProtoReflect() protoreflect.Message {
+	mi := &file_workspace_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ApiFromWorker.ProtoReflect.Descriptor instead.
+func (*ApiFromWorker) Descriptor() ([]byte, []int) {
+	return file_workspace_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *ApiFromWorker) GetMsg() isApiFromWorker_Msg {
+	if x != nil {
+		return x.Msg
+	}
+	return nil
+}
+
+func (x *ApiFromWorker) GetStart() *ApiStart {
+	if x != nil {
+		if x, ok := x.Msg.(*ApiFromWorker_Start); ok {
+			return x.Start
+		}
+	}
+	return nil
+}
+
+func (x *ApiFromWorker) GetBody() *Chunk {
+	if x != nil {
+		if x, ok := x.Msg.(*ApiFromWorker_Body); ok {
+			return x.Body
+		}
+	}
+	return nil
+}
+
+func (x *ApiFromWorker) GetBodyEnd() *InputEnd {
+	if x != nil {
+		if x, ok := x.Msg.(*ApiFromWorker_BodyEnd); ok {
+			return x.BodyEnd
+		}
+	}
+	return nil
+}
+
+type isApiFromWorker_Msg interface {
+	isApiFromWorker_Msg()
+}
+
+type ApiFromWorker_Start struct {
+	Start *ApiStart `protobuf:"bytes,1,opt,name=start,proto3,oneof"`
+}
+
+type ApiFromWorker_Body struct {
+	// At most 64 KB of the request body.
+	Body *Chunk `protobuf:"bytes,2,opt,name=body,proto3,oneof"`
+}
+
+type ApiFromWorker_BodyEnd struct {
+	BodyEnd *InputEnd `protobuf:"bytes,3,opt,name=body_end,json=bodyEnd,proto3,oneof"`
+}
+
+func (*ApiFromWorker_Start) isApiFromWorker_Msg() {}
+
+func (*ApiFromWorker_Body) isApiFromWorker_Msg() {}
+
+func (*ApiFromWorker_BodyEnd) isApiFromWorker_Msg() {}
+
+// ApiStart is one call of a workspace's program on its app address. It names
+// the workspace and the call, never a run, a tenant, a user or a credential:
+// the core resolves the run from the workspace's row.
+type ApiStart struct {
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	WorkerId    string                 `protobuf:"bytes,1,opt,name=worker_id,json=workerId,proto3" json:"worker_id,omitempty"`
+	WorkspaceId string                 `protobuf:"bytes,2,opt,name=workspace_id,json=workspaceId,proto3" json:"workspace_id,omitempty"`
+	// call (POST /v1/call: a tool and its input) or self (GET /v1/self).
+	Call string `protobuf:"bytes,3,opt,name=call,proto3" json:"call,omitempty"`
+	// Whether body chunks follow; InputEnd ends them.
+	HasBody       bool `protobuf:"varint,4,opt,name=has_body,json=hasBody,proto3" json:"has_body,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ApiStart) Reset() {
+	*x = ApiStart{}
+	mi := &file_workspace_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ApiStart) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ApiStart) ProtoMessage() {}
+
+func (x *ApiStart) ProtoReflect() protoreflect.Message {
+	mi := &file_workspace_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ApiStart.ProtoReflect.Descriptor instead.
+func (*ApiStart) Descriptor() ([]byte, []int) {
+	return file_workspace_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *ApiStart) GetWorkerId() string {
+	if x != nil {
+		return x.WorkerId
+	}
+	return ""
+}
+
+func (x *ApiStart) GetWorkspaceId() string {
+	if x != nil {
+		return x.WorkspaceId
+	}
+	return ""
+}
+
+func (x *ApiStart) GetCall() string {
+	if x != nil {
+		return x.Call
+	}
+	return ""
+}
+
+func (x *ApiStart) GetHasBody() bool {
+	if x != nil {
+		return x.HasBody
+	}
+	return false
+}
+
+// What the core sends on an Api stream: ApiHead, the answer body's chunks,
+// then ApiDone.
+type ApiToWorker struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Msg:
+	//
+	//	*ApiToWorker_Head
+	//	*ApiToWorker_Body
+	//	*ApiToWorker_Done
+	Msg           isApiToWorker_Msg `protobuf_oneof:"msg"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ApiToWorker) Reset() {
+	*x = ApiToWorker{}
+	mi := &file_workspace_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ApiToWorker) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ApiToWorker) ProtoMessage() {}
+
+func (x *ApiToWorker) ProtoReflect() protoreflect.Message {
+	mi := &file_workspace_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ApiToWorker.ProtoReflect.Descriptor instead.
+func (*ApiToWorker) Descriptor() ([]byte, []int) {
+	return file_workspace_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *ApiToWorker) GetMsg() isApiToWorker_Msg {
+	if x != nil {
+		return x.Msg
+	}
+	return nil
+}
+
+func (x *ApiToWorker) GetHead() *ApiHead {
+	if x != nil {
+		if x, ok := x.Msg.(*ApiToWorker_Head); ok {
+			return x.Head
+		}
+	}
+	return nil
+}
+
+func (x *ApiToWorker) GetBody() *Chunk {
+	if x != nil {
+		if x, ok := x.Msg.(*ApiToWorker_Body); ok {
+			return x.Body
+		}
+	}
+	return nil
+}
+
+func (x *ApiToWorker) GetDone() *ApiDone {
+	if x != nil {
+		if x, ok := x.Msg.(*ApiToWorker_Done); ok {
+			return x.Done
+		}
+	}
+	return nil
+}
+
+type isApiToWorker_Msg interface {
+	isApiToWorker_Msg()
+}
+
+type ApiToWorker_Head struct {
+	Head *ApiHead `protobuf:"bytes,1,opt,name=head,proto3,oneof"`
+}
+
+type ApiToWorker_Body struct {
+	// At most 64 KB of the answer body.
+	Body *Chunk `protobuf:"bytes,2,opt,name=body,proto3,oneof"`
+}
+
+type ApiToWorker_Done struct {
+	Done *ApiDone `protobuf:"bytes,3,opt,name=done,proto3,oneof"`
+}
+
+func (*ApiToWorker_Head) isApiToWorker_Msg() {}
+
+func (*ApiToWorker_Body) isApiToWorker_Msg() {}
+
+func (*ApiToWorker_Done) isApiToWorker_Msg() {}
+
+// ApiHead is the answer's status. A refusal is answered here too, as a JSON
+// body {"error","detail"}.
+type ApiHead struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Status int32                  `protobuf:"varint,1,opt,name=status,proto3" json:"status,omitempty"`
+	// Set when the run the call acts as runs on another replica: that
+	// replica's id. No body follows; the worker sends the call once more on
+	// its connection to that replica.
+	WrongReplica string `protobuf:"bytes,2,opt,name=wrong_replica,json=wrongReplica,proto3" json:"wrong_replica,omitempty"`
+	// Set with 429: the seconds until a call may succeed.
+	RetryAfterS   uint32 `protobuf:"varint,3,opt,name=retry_after_s,json=retryAfterS,proto3" json:"retry_after_s,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ApiHead) Reset() {
+	*x = ApiHead{}
+	mi := &file_workspace_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ApiHead) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ApiHead) ProtoMessage() {}
+
+func (x *ApiHead) ProtoReflect() protoreflect.Message {
+	mi := &file_workspace_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ApiHead.ProtoReflect.Descriptor instead.
+func (*ApiHead) Descriptor() ([]byte, []int) {
+	return file_workspace_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *ApiHead) GetStatus() int32 {
+	if x != nil {
+		return x.Status
+	}
+	return 0
+}
+
+func (x *ApiHead) GetWrongReplica() string {
+	if x != nil {
+		return x.WrongReplica
+	}
+	return ""
+}
+
+func (x *ApiHead) GetRetryAfterS() uint32 {
+	if x != nil {
+		return x.RetryAfterS
+	}
+	return 0
+}
+
+// ApiDone ends the answer. error is empty when the body was passed whole.
+type ApiDone struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Error         string                 `protobuf:"bytes,1,opt,name=error,proto3" json:"error,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ApiDone) Reset() {
+	*x = ApiDone{}
+	mi := &file_workspace_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ApiDone) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ApiDone) ProtoMessage() {}
+
+func (x *ApiDone) ProtoReflect() protoreflect.Message {
+	mi := &file_workspace_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ApiDone.ProtoReflect.Descriptor instead.
+func (*ApiDone) Descriptor() ([]byte, []int) {
+	return file_workspace_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *ApiDone) GetError() string {
+	if x != nil {
+		return x.Error
+	}
+	return ""
+}
+
 var File_workspace_proto protoreflect.FileDescriptor
 
 const file_workspace_proto_rawDesc = "" +
@@ -1795,9 +2204,11 @@ const file_workspace_proto_rawDesc = "" +
 	"\awelcome\x18\x01 \x01(\v2\x1f.loomcycle.workspace.v1.WelcomeH\x00R\awelcome\x12H\n" +
 	"\fopen_streams\x18\x02 \x01(\v2#.loomcycle.workspace.v1.OpenStreamsH\x00R\vopenStreams\x128\n" +
 	"\x06remove\x18\x03 \x01(\v2\x1e.loomcycle.workspace.v1.RemoveH\x00R\x06removeB\x05\n" +
-	"\x03msg\".\n" +
+	"\x03msg\"M\n" +
 	"\aWelcome\x12#\n" +
-	"\rbuild_version\x18\x01 \x01(\tR\fbuildVersion\"\x1b\n" +
+	"\rbuild_version\x18\x01 \x01(\tR\fbuildVersion\x12\x1d\n" +
+	"\n" +
+	"replica_id\x18\x02 \x01(\tR\treplicaId\"\x1b\n" +
 	"\vOpenStreams\x12\f\n" +
 	"\x01n\x18\x01 \x01(\rR\x01n\"-\n" +
 	"\x06Remove\x12#\n" +
@@ -1821,13 +2232,14 @@ const file_workspace_proto_rawDesc = "" +
 	"\x05start\x18\x01 \x01(\v2\x1f.loomcycle.workspace.v1.OpStartH\x00R\x05start\x125\n" +
 	"\x05input\x18\x02 \x01(\v2\x1d.loomcycle.workspace.v1.ChunkH\x00R\x05input\x12?\n" +
 	"\tinput_end\x18\x03 \x01(\v2 .loomcycle.workspace.v1.InputEndH\x00R\binputEndB\x05\n" +
-	"\x03msg\"\x81\x01\n" +
+	"\x03msg\"\x93\x01\n" +
 	"\aOpStart\x12!\n" +
 	"\fworkspace_id\x18\x01 \x01(\tR\vworkspaceId\x12\x0e\n" +
 	"\x02op\x18\x02 \x01(\tR\x02op\x12\x12\n" +
 	"\x04args\x18\x03 \x01(\fR\x04args\x12\x1b\n" +
 	"\thas_input\x18\x04 \x01(\bR\bhasInput\x12\x12\n" +
-	"\x04link\x18\x05 \x01(\bR\x04link\"\n" +
+	"\x04link\x18\x05 \x01(\bR\x04link\x12\x10\n" +
+	"\x03api\x18\x06 \x01(\bR\x03api\"\n" +
 	"\n" +
 	"\bInputEnd\"\xca\x01\n" +
 	"\x10EgressFromWorker\x12;\n" +
@@ -1875,18 +2287,40 @@ const file_workspace_proto_rawDesc = "" +
 	"LinkAnswer\x12\x16\n" +
 	"\x06status\x18\x01 \x01(\x05R\x06status\x12\x12\n" +
 	"\x04body\x18\x02 \x01(\fR\x04body\x12\"\n" +
-	"\rretry_after_s\x18\x03 \x01(\rR\vretryAfterS*\x9d\x01\n" +
+	"\rretry_after_s\x18\x03 \x01(\rR\vretryAfterS\"\xc4\x01\n" +
+	"\rApiFromWorker\x128\n" +
+	"\x05start\x18\x01 \x01(\v2 .loomcycle.workspace.v1.ApiStartH\x00R\x05start\x123\n" +
+	"\x04body\x18\x02 \x01(\v2\x1d.loomcycle.workspace.v1.ChunkH\x00R\x04body\x12=\n" +
+	"\bbody_end\x18\x03 \x01(\v2 .loomcycle.workspace.v1.InputEndH\x00R\abodyEndB\x05\n" +
+	"\x03msg\"y\n" +
+	"\bApiStart\x12\x1b\n" +
+	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12!\n" +
+	"\fworkspace_id\x18\x02 \x01(\tR\vworkspaceId\x12\x12\n" +
+	"\x04call\x18\x03 \x01(\tR\x04call\x12\x19\n" +
+	"\bhas_body\x18\x04 \x01(\bR\ahasBody\"\xb7\x01\n" +
+	"\vApiToWorker\x125\n" +
+	"\x04head\x18\x01 \x01(\v2\x1f.loomcycle.workspace.v1.ApiHeadH\x00R\x04head\x123\n" +
+	"\x04body\x18\x02 \x01(\v2\x1d.loomcycle.workspace.v1.ChunkH\x00R\x04body\x125\n" +
+	"\x04done\x18\x03 \x01(\v2\x1f.loomcycle.workspace.v1.ApiDoneH\x00R\x04doneB\x05\n" +
+	"\x03msg\"j\n" +
+	"\aApiHead\x12\x16\n" +
+	"\x06status\x18\x01 \x01(\x05R\x06status\x12#\n" +
+	"\rwrong_replica\x18\x02 \x01(\tR\fwrongReplica\x12\"\n" +
+	"\rretry_after_s\x18\x03 \x01(\rR\vretryAfterS\"\x1f\n" +
+	"\aApiDone\x12\x14\n" +
+	"\x05error\x18\x01 \x01(\tR\x05error*\x9d\x01\n" +
 	"\bGitShape\x12\x19\n" +
 	"\x15GIT_SHAPE_UNSPECIFIED\x10\x00\x12\x1e\n" +
 	"\x1aGIT_SHAPE_ADVERTISE_UPLOAD\x10\x01\x12\x1f\n" +
 	"\x1bGIT_SHAPE_ADVERTISE_RECEIVE\x10\x02\x12\x19\n" +
 	"\x15GIT_SHAPE_UPLOAD_PACK\x10\x03\x12\x1a\n" +
-	"\x16GIT_SHAPE_RECEIVE_PACK\x10\x042\xf3\x02\n" +
+	"\x16GIT_SHAPE_RECEIVE_PACK\x10\x042\xca\x03\n" +
 	"\x10WorkspaceService\x12X\n" +
 	"\x06Attach\x12%.loomcycle.workspace.v1.WorkerMessage\x1a#.loomcycle.workspace.v1.CoreControl(\x010\x01\x12R\n" +
 	"\x02Op\x12$.loomcycle.workspace.v1.OpFromWorker\x1a\".loomcycle.workspace.v1.OpToWorker(\x010\x01\x12^\n" +
 	"\x06Egress\x12(.loomcycle.workspace.v1.EgressFromWorker\x1a&.loomcycle.workspace.v1.EgressToWorker(\x010\x01\x12Q\n" +
-	"\x04Link\x12!.loomcycle.workspace.v1.LinkStart\x1a\".loomcycle.workspace.v1.LinkAnswer(\x010\x01BMZKgithub.com/denn-gubsky/loomcycle/internal/workspace/workspacepb;workspacepbb\x06proto3"
+	"\x04Link\x12!.loomcycle.workspace.v1.LinkStart\x1a\".loomcycle.workspace.v1.LinkAnswer(\x010\x01\x12U\n" +
+	"\x03Api\x12%.loomcycle.workspace.v1.ApiFromWorker\x1a#.loomcycle.workspace.v1.ApiToWorker(\x010\x01BMZKgithub.com/denn-gubsky/loomcycle/internal/workspace/workspacepb;workspacepbb\x06proto3"
 
 var (
 	file_workspace_proto_rawDescOnce sync.Once
@@ -1901,7 +2335,7 @@ func file_workspace_proto_rawDescGZIP() []byte {
 }
 
 var file_workspace_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_workspace_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
+var file_workspace_proto_msgTypes = make([]protoimpl.MessageInfo, 28)
 var file_workspace_proto_goTypes = []any{
 	(GitShape)(0),            // 0: loomcycle.workspace.v1.GitShape
 	(*WorkerMessage)(nil),    // 1: loomcycle.workspace.v1.WorkerMessage
@@ -1927,6 +2361,11 @@ var file_workspace_proto_goTypes = []any{
 	(*EgressDone)(nil),       // 21: loomcycle.workspace.v1.EgressDone
 	(*LinkStart)(nil),        // 22: loomcycle.workspace.v1.LinkStart
 	(*LinkAnswer)(nil),       // 23: loomcycle.workspace.v1.LinkAnswer
+	(*ApiFromWorker)(nil),    // 24: loomcycle.workspace.v1.ApiFromWorker
+	(*ApiStart)(nil),         // 25: loomcycle.workspace.v1.ApiStart
+	(*ApiToWorker)(nil),      // 26: loomcycle.workspace.v1.ApiToWorker
+	(*ApiHead)(nil),          // 27: loomcycle.workspace.v1.ApiHead
+	(*ApiDone)(nil),          // 28: loomcycle.workspace.v1.ApiDone
 }
 var file_workspace_proto_depIdxs = []int32{
 	2,  // 0: loomcycle.workspace.v1.WorkerMessage.hello:type_name -> loomcycle.workspace.v1.Hello
@@ -1950,19 +2389,27 @@ var file_workspace_proto_depIdxs = []int32{
 	11, // 18: loomcycle.workspace.v1.EgressToWorker.body:type_name -> loomcycle.workspace.v1.Chunk
 	21, // 19: loomcycle.workspace.v1.EgressToWorker.done:type_name -> loomcycle.workspace.v1.EgressDone
 	18, // 20: loomcycle.workspace.v1.EgressHead.headers:type_name -> loomcycle.workspace.v1.Header
-	1,  // 21: loomcycle.workspace.v1.WorkspaceService.Attach:input_type -> loomcycle.workspace.v1.WorkerMessage
-	9,  // 22: loomcycle.workspace.v1.WorkspaceService.Op:input_type -> loomcycle.workspace.v1.OpFromWorker
-	16, // 23: loomcycle.workspace.v1.WorkspaceService.Egress:input_type -> loomcycle.workspace.v1.EgressFromWorker
-	22, // 24: loomcycle.workspace.v1.WorkspaceService.Link:input_type -> loomcycle.workspace.v1.LinkStart
-	5,  // 25: loomcycle.workspace.v1.WorkspaceService.Attach:output_type -> loomcycle.workspace.v1.CoreControl
-	13, // 26: loomcycle.workspace.v1.WorkspaceService.Op:output_type -> loomcycle.workspace.v1.OpToWorker
-	19, // 27: loomcycle.workspace.v1.WorkspaceService.Egress:output_type -> loomcycle.workspace.v1.EgressToWorker
-	23, // 28: loomcycle.workspace.v1.WorkspaceService.Link:output_type -> loomcycle.workspace.v1.LinkAnswer
-	25, // [25:29] is the sub-list for method output_type
-	21, // [21:25] is the sub-list for method input_type
-	21, // [21:21] is the sub-list for extension type_name
-	21, // [21:21] is the sub-list for extension extendee
-	0,  // [0:21] is the sub-list for field type_name
+	25, // 21: loomcycle.workspace.v1.ApiFromWorker.start:type_name -> loomcycle.workspace.v1.ApiStart
+	11, // 22: loomcycle.workspace.v1.ApiFromWorker.body:type_name -> loomcycle.workspace.v1.Chunk
+	15, // 23: loomcycle.workspace.v1.ApiFromWorker.body_end:type_name -> loomcycle.workspace.v1.InputEnd
+	27, // 24: loomcycle.workspace.v1.ApiToWorker.head:type_name -> loomcycle.workspace.v1.ApiHead
+	11, // 25: loomcycle.workspace.v1.ApiToWorker.body:type_name -> loomcycle.workspace.v1.Chunk
+	28, // 26: loomcycle.workspace.v1.ApiToWorker.done:type_name -> loomcycle.workspace.v1.ApiDone
+	1,  // 27: loomcycle.workspace.v1.WorkspaceService.Attach:input_type -> loomcycle.workspace.v1.WorkerMessage
+	9,  // 28: loomcycle.workspace.v1.WorkspaceService.Op:input_type -> loomcycle.workspace.v1.OpFromWorker
+	16, // 29: loomcycle.workspace.v1.WorkspaceService.Egress:input_type -> loomcycle.workspace.v1.EgressFromWorker
+	22, // 30: loomcycle.workspace.v1.WorkspaceService.Link:input_type -> loomcycle.workspace.v1.LinkStart
+	24, // 31: loomcycle.workspace.v1.WorkspaceService.Api:input_type -> loomcycle.workspace.v1.ApiFromWorker
+	5,  // 32: loomcycle.workspace.v1.WorkspaceService.Attach:output_type -> loomcycle.workspace.v1.CoreControl
+	13, // 33: loomcycle.workspace.v1.WorkspaceService.Op:output_type -> loomcycle.workspace.v1.OpToWorker
+	19, // 34: loomcycle.workspace.v1.WorkspaceService.Egress:output_type -> loomcycle.workspace.v1.EgressToWorker
+	23, // 35: loomcycle.workspace.v1.WorkspaceService.Link:output_type -> loomcycle.workspace.v1.LinkAnswer
+	26, // 36: loomcycle.workspace.v1.WorkspaceService.Api:output_type -> loomcycle.workspace.v1.ApiToWorker
+	32, // [32:37] is the sub-list for method output_type
+	27, // [27:32] is the sub-list for method input_type
+	27, // [27:27] is the sub-list for extension type_name
+	27, // [27:27] is the sub-list for extension extendee
+	0,  // [0:27] is the sub-list for field type_name
 }
 
 func init() { file_workspace_proto_init() }
@@ -2000,13 +2447,23 @@ func file_workspace_proto_init() {
 		(*EgressToWorker_Body)(nil),
 		(*EgressToWorker_Done)(nil),
 	}
+	file_workspace_proto_msgTypes[23].OneofWrappers = []any{
+		(*ApiFromWorker_Start)(nil),
+		(*ApiFromWorker_Body)(nil),
+		(*ApiFromWorker_BodyEnd)(nil),
+	}
+	file_workspace_proto_msgTypes[25].OneofWrappers = []any{
+		(*ApiToWorker_Head)(nil),
+		(*ApiToWorker_Body)(nil),
+		(*ApiToWorker_Done)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_workspace_proto_rawDesc), len(file_workspace_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   23,
+			NumMessages:   28,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -88,6 +88,10 @@ type Request struct {
 	// the processes the op starts are given the link's address. Set by the
 	// bookkeeping from the row, on the ops that start a process only.
 	Link bool
+	// Api tells the worker the processes the op starts are given the app
+	// address (RFC IO §4.1). Set by the bookkeeping from the owning run's
+	// grant, on the ops that start a process only.
+	Api bool
 	// MaxInput bounds a Stream input of unknown length, and is required
 	// with it: Stream reads nothing of the reader until the worker has
 	// admitted the op (an empty output chunk; a refusal ends it first),
@@ -307,7 +311,7 @@ func (d *Dispatcher) serve(ctx context.Context, stream workspacepb.WorkspaceServ
 	}
 	req := o.req
 	if err := stream.Send(&workspacepb.OpToWorker{Msg: &workspacepb.OpToWorker_Start{Start: &workspacepb.OpStart{
-		WorkspaceId: req.WorkspaceID, Op: req.Op, Args: req.Args, HasInput: req.Input != nil, Link: req.Link,
+		WorkspaceId: req.WorkspaceID, Op: req.Op, Args: req.Args, HasInput: req.Input != nil, Link: req.Link, Api: req.Api,
 	}}}); err != nil {
 		// The stream is broken; whether the start reached the worker is not
 		// known, so the op is not run again.

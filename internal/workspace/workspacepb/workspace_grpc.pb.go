@@ -38,6 +38,7 @@ const (
 	WorkspaceService_Op_FullMethodName     = "/loomcycle.workspace.v1.WorkspaceService/Op"
 	WorkspaceService_Egress_FullMethodName = "/loomcycle.workspace.v1.WorkspaceService/Egress"
 	WorkspaceService_Link_FullMethodName   = "/loomcycle.workspace.v1.WorkspaceService/Link"
+	WorkspaceService_Api_FullMethodName    = "/loomcycle.workspace.v1.WorkspaceService/Api"
 )
 
 // WorkspaceServiceClient is the client API for WorkspaceService service.
@@ -65,6 +66,15 @@ type WorkspaceServiceClient interface {
 	// ready workspace on that worker. What the call may do is decided from
 	// the workspace's row, its channel declaration above all.
 	Link(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[LinkStart, LinkAnswer], error)
+	// Api is one call a workspace's program makes on its app address (RFC IO
+	// §4.1), opened by the worker: ApiStart, the request body in chunks,
+	// InputEnd; the core answers ApiHead, the answer's body in chunks,
+	// ApiDone. The core accepts it only as it accepts Egress, and resolves
+	// the run the call acts as from the workspace's row, never from the
+	// request. A call that reaches a replica that does not run the owning run
+	// is answered ApiHead.wrong_replica, and the worker sends it once more on
+	// its connection to that replica.
+	Api(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[ApiFromWorker, ApiToWorker], error)
 }
 
 type workspaceServiceClient struct {
@@ -127,6 +137,19 @@ func (c *workspaceServiceClient) Link(ctx context.Context, opts ...grpc.CallOpti
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type WorkspaceService_LinkClient = grpc.BidiStreamingClient[LinkStart, LinkAnswer]
 
+func (c *workspaceServiceClient) Api(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[ApiFromWorker, ApiToWorker], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &WorkspaceService_ServiceDesc.Streams[4], WorkspaceService_Api_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[ApiFromWorker, ApiToWorker]{ClientStream: stream}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type WorkspaceService_ApiClient = grpc.BidiStreamingClient[ApiFromWorker, ApiToWorker]
+
 // WorkspaceServiceServer is the server API for WorkspaceService service.
 // All implementations must embed UnimplementedWorkspaceServiceServer
 // for forward compatibility.
@@ -152,6 +175,15 @@ type WorkspaceServiceServer interface {
 	// ready workspace on that worker. What the call may do is decided from
 	// the workspace's row, its channel declaration above all.
 	Link(grpc.BidiStreamingServer[LinkStart, LinkAnswer]) error
+	// Api is one call a workspace's program makes on its app address (RFC IO
+	// §4.1), opened by the worker: ApiStart, the request body in chunks,
+	// InputEnd; the core answers ApiHead, the answer's body in chunks,
+	// ApiDone. The core accepts it only as it accepts Egress, and resolves
+	// the run the call acts as from the workspace's row, never from the
+	// request. A call that reaches a replica that does not run the owning run
+	// is answered ApiHead.wrong_replica, and the worker sends it once more on
+	// its connection to that replica.
+	Api(grpc.BidiStreamingServer[ApiFromWorker, ApiToWorker]) error
 	mustEmbedUnimplementedWorkspaceServiceServer()
 }
 
@@ -173,6 +205,9 @@ func (UnimplementedWorkspaceServiceServer) Egress(grpc.BidiStreamingServer[Egres
 }
 func (UnimplementedWorkspaceServiceServer) Link(grpc.BidiStreamingServer[LinkStart, LinkAnswer]) error {
 	return status.Error(codes.Unimplemented, "method Link not implemented")
+}
+func (UnimplementedWorkspaceServiceServer) Api(grpc.BidiStreamingServer[ApiFromWorker, ApiToWorker]) error {
+	return status.Error(codes.Unimplemented, "method Api not implemented")
 }
 func (UnimplementedWorkspaceServiceServer) mustEmbedUnimplementedWorkspaceServiceServer() {}
 func (UnimplementedWorkspaceServiceServer) testEmbeddedByValue()                          {}
@@ -223,6 +258,13 @@ func _WorkspaceService_Link_Handler(srv interface{}, stream grpc.ServerStream) e
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type WorkspaceService_LinkServer = grpc.BidiStreamingServer[LinkStart, LinkAnswer]
 
+func _WorkspaceService_Api_Handler(srv interface{}, stream grpc.ServerStream) error {
+	return srv.(WorkspaceServiceServer).Api(&grpc.GenericServerStream[ApiFromWorker, ApiToWorker]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type WorkspaceService_ApiServer = grpc.BidiStreamingServer[ApiFromWorker, ApiToWorker]
+
 // WorkspaceService_ServiceDesc is the grpc.ServiceDesc for WorkspaceService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -252,6 +294,12 @@ var WorkspaceService_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "Link",
 			Handler:       _WorkspaceService_Link_Handler,
+			ServerStreams: true,
+			ClientStreams: true,
+		},
+		{
+			StreamName:    "Api",
+			Handler:       _WorkspaceService_Api_Handler,
 			ServerStreams: true,
 			ClientStreams: true,
 		},

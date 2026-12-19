@@ -33,3 +33,14 @@ func PendingStreams(d *Dispatcher) int {
 // MaxPendingPerGrant is the bound on one grant's streams yet to send a
 // first frame.
 const MaxPendingPerGrant = maxPendingPerGrant
+
+// ApiEngineRefusalFor is the dispatcher's engine check for the app address
+// on a worker of engine, serving more than one tenant when shared, with the
+// operator's allow_host_engine read from allow.
+func ApiEngineRefusalFor(shared bool, engine string, allow func() bool) (ApiAnswer, bool) {
+	d := &Dispatcher{}
+	d.apiHost.Store(&allow)
+	w := &worker{engine: engine}
+	w.serves.Shared = shared
+	return d.apiEngineRefusal(w)
+}

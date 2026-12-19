@@ -160,7 +160,11 @@ type Options struct {
 	// send its first frame; zero is DefaultFirstFrameWait. A test seam, not
 	// a setting.
 	FirstFrameWait time.Duration
-	Logger         *slog.Logger
+	// ReplicaID is this replica's id (LOOMCYCLE_REPLICA_ID), told to each
+	// worker at attach so it can send an app call to the replica that runs
+	// the call's run (RFC IO Q-A). Empty on a single instance.
+	ReplicaID string
+	Logger    *slog.Logger
 }
 
 // Dispatcher is the workspace worker service and the registry behind it.
@@ -184,6 +188,10 @@ type Dispatcher struct {
 	surface atomic.Pointer[EgressFunc]
 	// link answers the Link streams (SetLink); nil refuses them.
 	link atomic.Pointer[LinkFunc]
+	// api answers the Api streams (SetApi); nil refuses them. apiHost
+	// reads workspace.app.allow_host_engine.
+	api     atomic.Pointer[ApiFunc]
+	apiHost atomic.Pointer[func() bool]
 
 	mu      sync.Mutex
 	srv     *grpc.Server
@@ -241,6 +249,8 @@ type worker struct {
 	egressLive int
 	// linkLive is the Link calls being served.
 	linkLive int
+	// apiLive is the Api calls being served.
+	apiLive int
 	// pending are the releasing rows a Remove named, awaiting Removed.
 	pending map[string]store.WorkspaceRow
 	// streams are every Op stream of the worker, idle or busy, so a detach
@@ -350,6 +360,17 @@ func (l localService) Egress(s workspacepb.WorkspaceService_EgressServer) error 
 func (l localService) Link(s workspacepb.WorkspaceService_LinkServer) error {
 	return l.d.Link(localLink{s, context.WithValue(s.Context(), localKey{}, true)})
 }
+
+func (l localService) Api(s workspacepb.WorkspaceService_ApiServer) error {
+	return l.d.Api(localApi{s, context.WithValue(s.Context(), localKey{}, true)})
+}
+
+type localApi struct {
+	workspacepb.WorkspaceService_ApiServer
+	ctx context.Context
+}
+
+func (s localApi) Context() context.Context { return s.ctx }
 
 type localLink struct {
 	workspacepb.WorkspaceService_LinkServer
@@ -660,7 +681,7 @@ func (d *Dispatcher) Attach(stream workspacepb.WorkspaceService_AttachServer) er
 	gone := ErrWorkerLost
 	defer func() { d.detach(w, died, gone) }()
 
-	if err := stream.Send(&workspacepb.CoreControl{Msg: &workspacepb.CoreControl_Welcome{Welcome: &workspacepb.Welcome{BuildVersion: d.opt.BuildVersion}}}); err != nil {
+	if err := stream.Send(&workspacepb.CoreControl{Msg: &workspacepb.CoreControl_Welcome{Welcome: &workspacepb.Welcome{BuildVersion: d.opt.BuildVersion, ReplicaId: d.opt.ReplicaID}}}); err != nil {
 		return err
 	}
 	d.touch(ctx, w, log)
