@@ -29,6 +29,23 @@ from loomcycle.workspace import (
 )
 
 SECRET = "c0ffee" * 10
+# A header an answer is queued with to have the stub cut its body short.
+_CUT = "X-Test-Cut"
+
+
+def _assert_secret_nowhere(exc: BaseException) -> None:
+    """Neither the error nor anything chained to it holds the secret: not
+    its message, args or attributes, not a __cause__ or __context__."""
+    seen = 0
+    e: Optional[BaseException] = exc
+    while e is not None:
+        seen += 1
+        assert seen < 20
+        for part in (str(e), repr(e), repr(e.args), repr(vars(e))):
+            assert SECRET not in part, f"{type(e).__name__} holds the address"
+        if e is not exc:
+            pytest.fail(f"{type(exc).__name__} chains {type(e).__name__}")
+        e = e.__cause__ or e.__context__
 
 
 class _Stub:
@@ -57,6 +74,14 @@ class _Stub:
                 self.send_response(status)
                 for k, v in headers.items():
                     self.send_header(k, v)
+                if headers.get(_CUT):
+                    # Promise a body, send part of it, close the connection.
+                    self.send_header("Content-Length", str(len(data) + 100))
+                    self.end_headers()
+                    self.wfile.write(data)
+                    self.wfile.flush()
+                    self.close_connection = True
+                    return
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
@@ -355,9 +380,35 @@ def test_from_workspace_unreachable_address_is_unavailable_without_the_address()
         c.path(op="ls")
     e = ei.value
     assert e.code == "unavailable"
+    assert e.reason == "connection_refused"
+    assert e.retryable is True
+    assert "usually gone" in e.detail
     assert e.status == 0
-    assert SECRET not in str(e)
-    assert e.__cause__ is None and e.__suppress_context__
+    _assert_secret_nowhere(e)
+
+
+@pytest.mark.parametrize("status", [503, 422, 200])
+def test_from_workspace_answer_cut_after_its_headers_is_unavailable_without_the_address(stub: _Stub, status: int) -> None:
+    stub.answer(status, '{"error": "unavai', {_CUT: "1"})
+    with pytest.raises(WorkspaceAppError) as ei:
+        stub.client().memory(op="get")
+    e = ei.value
+    assert e.code == "unavailable"
+    assert e.reason == "answer_cut"
+    assert e.status == 0
+    assert e.retryable is True
+    _assert_secret_nowhere(e)
+
+
+def test_from_workspace_refusal_and_tool_error_hold_no_address(stub: _Stub) -> None:
+    stub.answer(404, "")
+    with pytest.raises(WorkspaceAppError) as app:
+        stub.client().memory(op="get")
+    _assert_secret_nowhere(app.value)
+    stub.answer(422, "no such key")
+    with pytest.raises(WorkspaceToolError) as tool:
+        stub.client().memory(op="get")
+    _assert_secret_nowhere(tool.value)
 
 
 # -- the address ----------------------------------------------------------
@@ -370,13 +421,26 @@ def test_from_workspace_missing_address_is_refused(env) -> None:
     assert ei.value.code == "workspace_address_missing"
 
 
-@pytest.mark.parametrize("bad", ["not a url", f"file:///{SECRET}", f"ftp://h/{SECRET}", f"http:///{SECRET}", f"http://[::1/{SECRET}"])
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "not a url",
+        f"file:///{SECRET}",
+        f"ftp://h/{SECRET}",
+        f"http:///{SECRET}",
+        f"http://[::1/{SECRET}",
+        f"http://127.0.0.1:abc/{SECRET}",
+        f"http://127.0.0.1:99999/{SECRET}",
+        f"http://127.0.0.1:41234/{SECRET} x",
+        f"http://127.0.0.1:41234/{SECRET}\r\nX: y",
+        f"http://127.0.0.1:41234/\x00{SECRET}",
+    ],
+)
 def test_from_workspace_invalid_address_is_refused_without_echoing_it(bad: str) -> None:
     with pytest.raises(WorkspaceModeError) as ei:
         from_workspace({"LOOMCYCLE_API_URL": bad})
     assert ei.value.code == "workspace_address_invalid"
-    assert SECRET not in str(ei.value)
-    assert ei.value.__cause__ is None
+    _assert_secret_nowhere(ei.value)
 
 
 def test_from_workspace_repr_hides_the_address(stub: _Stub) -> None:

@@ -81,7 +81,15 @@ class WorkspaceAppError(LoomcycleError):
     cut, the call ran out of time, or the address did not answer at all) may
     come after the call already ran: a write may have been applied. Retry
     only a read or an idempotent write; check before repeating any other.
-    ``retry_after_s`` is the wait the address asked for, when it said."""
+    ``retry_after_s`` is the wait the address asked for, when it said.
+
+    When no answer came at all, ``status`` is 0 and ``code`` is
+    ``unavailable`` (retryable), with ``reason`` saying which failure it was:
+    ``connection_refused`` (nothing listens on the address: it is usually
+    gone, because the binding ended or the session restarted, so a retry
+    loop on it should be short), ``answer_cut`` (the connection dropped
+    during the answer: the call may have run) or ``no_answer`` (any other
+    failure, a timeout included)."""
 
     def __init__(
         self,
@@ -91,9 +99,10 @@ class WorkspaceAppError(LoomcycleError):
         status: int,
         body_text: str = "",
         retry_after_s: Optional[float] = None,
+        reason: Optional[str] = None,
     ) -> None:
         super().__init__(f"{code}: {detail}" if detail else code, code)
-        self.reason = code
+        self.reason = reason or code
         self.detail = detail
         self.status = status
         self.body_text = body_text
@@ -165,11 +174,21 @@ def from_workspace(
             f"{WORKSPACE_API_URL_ENV} is not set: this process has no app address (it runs outside a "
             "workspace, or the agent that owns the workspace holds no app grant)",
         )
+    # Whitespace or a control character inside the address would reach the
+    # request line or the Host header; no address the worker mints has one.
+    if any(c.isspace() or ord(c) < 0x20 or ord(c) == 0x7F for c in raw):
+        raise WorkspaceModeError(
+            "workspace_address_invalid", f"{WORKSPACE_API_URL_ENV} holds whitespace or a control character"
+        )
     try:
         parts = urllib.parse.urlsplit(raw)
+        # Read here so a bad port is refused now, not as an InvalidURL (with
+        # the address in it) at the first call.
+        _ = parts.port
+        valid = parts.scheme in ("http", "https") and bool(parts.hostname)
     except ValueError:
-        raise WorkspaceModeError("workspace_address_invalid", f"{WORKSPACE_API_URL_ENV} is not a URL") from None
-    if parts.scheme not in ("http", "https") or not parts.netloc:
+        valid = False
+    if not valid:
         raise WorkspaceModeError("workspace_address_invalid", f"{WORKSPACE_API_URL_ENV} is not an http(s) URL")
     # A loop, not rstrip-by-regex: CodeQL flagged the TS twin's /\/+$/ as
     # polynomial on a long run of slashes. rstrip("/") is linear too; the
@@ -328,24 +347,55 @@ class WorkspaceClient:
         req = urllib.request.Request(self._base_url + path, data=body, method=method)
         if body is not None:
             req.add_header("Content-Type", "application/json")
+        # Every failure is raised after the try, not inside an except: an
+        # exception raised there would carry the caught one as __context__,
+        # and urllib's (HTTPError.url, InvalidURL's text) hold the address.
+        failure: Optional[Exception] = None
         try:
             with self._opener.open(req, timeout=self._timeout) as resp:
                 return resp.status, resp.headers, resp.read().decode("utf-8", "replace")
         except urllib.error.HTTPError as e:
             try:
                 text = e.read().decode("utf-8", "replace")
+            except (OSError, http.client.HTTPException) as cut:
+                # The headers came and the body did not: whatever the status
+                # said, the answer is lost.
+                failure = _no_answer(cut, during_answer=True)
+            else:
+                return e.code, e.headers, text
             finally:
                 e.close()
-            return e.code, e.headers, text
         except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
-            # The relay did not answer, or the connection was cut. Name only
-            # the kind of failure: urllib's own messages can carry the URL.
-            why = e.reason if isinstance(e, urllib.error.URLError) else e
-            raise WorkspaceAppError(
-                "unavailable",
-                f"the app address did not answer ({type(why).__name__})",
-                status=0,
-            ) from None
+            failure = _no_answer(e.reason if isinstance(e, urllib.error.URLError) else e, during_answer=False)
+        except ValueError:
+            # from_workspace refuses an address urllib cannot use; this is a
+            # backstop that names nothing of it.
+            failure = WorkspaceModeError("workspace_address_invalid", f"{WORKSPACE_API_URL_ENV} is not usable")
+        if failure is None:  # unreachable: every branch above returns or sets it
+            raise RuntimeError("unreachable")
+        raise failure
+
+
+def _no_answer(why: Any, *, during_answer: bool) -> WorkspaceAppError:
+    """The error for a call that got no whole answer. It names only the kind
+    of failure: urllib's own messages can carry the URL."""
+    if isinstance(why, ConnectionRefusedError):
+        return WorkspaceAppError(
+            "unavailable",
+            "the app address refused the connection; it is usually gone (the binding ended or the session restarted)",
+            status=0,
+            reason="connection_refused",
+        )
+    if during_answer or isinstance(why, (ConnectionResetError, http.client.HTTPException)):
+        return WorkspaceAppError(
+            "unavailable",
+            f"the app address's answer was cut ({type(why).__name__}); the call may have run",
+            status=0,
+            reason="answer_cut",
+        )
+    return WorkspaceAppError(
+        "unavailable", f"the app address did not answer ({type(why).__name__})", status=0, reason="no_answer"
+    )
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
