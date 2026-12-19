@@ -163,6 +163,12 @@ type Capabilities struct {
 	// silently believing the agent thought hard.
 	SupportsEffort bool
 
+	// MaxTemperature is the highest sampling temperature the provider takes;
+	// 0 means 2.0 (OpenAI, Gemini). Anthropic's models take at most 1. A
+	// caller that passes a temperature through from someone who cannot know
+	// the target (a workspace program's chat, RFC IO §12.3) clamps to it.
+	MaxTemperature float64
+
 	// Local signals that this provider is a self-hosted / local-inference backend
 	// (ollama-local, vllm, llamacpp) rather than a hosted frontier API. RFC CR
 	// tier-routing (`context.mode: auto`) reads it to pick the retention mode:

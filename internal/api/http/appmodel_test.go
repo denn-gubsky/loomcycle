@@ -783,8 +783,8 @@ func TestAppLlm_TemperatureAndSchemaReachTheProvider(t *testing.T) {
 // A temperature one provider takes and another does not is kept within the
 // target's range: Anthropic's models take at most 1.
 func TestAppLlm_TemperatureIsClampedToTheTargetsRange(t *testing.T) {
-	prov := &appChatProvider{id: "primary", caps: providers.Capabilities{Streaming: true}}
-	srv := appChatServer(map[string]string{"primary": "anthropic"})
+	prov := &appChatProvider{id: "primary", caps: providers.Capabilities{Streaming: true, MaxTemperature: 1}}
+	srv := appChatServer(map[string]string{"primary": "openai"})
 	ctx := context.Background()
 	in := mustAppLlm(t, `{"messages":[{"role":"user","content":"hi"}],"temperature":1.6}`)
 	if res := srv.appLlmChat(ctx, loop.LiveRun{Ctx: ctx, Provider: prov, Model: "m1"}, in); res.IsError {

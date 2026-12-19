@@ -69,9 +69,8 @@ const (
 	// that cannot enforce it.
 	appLlmMaxSchemaBytes = 16 << 10
 	// appLlmMaxTemperature is the widest temperature any provider takes
-	// (OpenAI, Gemini); appLlmMaxTemperatureAnthropic is Anthropic's.
-	appLlmMaxTemperature          = 2.0
-	appLlmMaxTemperatureAnthropic = 1.0
+	// (OpenAI, Gemini), and a provider's when its Capabilities name none.
+	appLlmMaxTemperature = 2.0
 )
 
 // appModelEstimateTokens is the input estimate of a call with this input.
@@ -459,6 +458,14 @@ func (s *Server) appLlmChat(ctx context.Context, l loop.LiveRun, in appLlmInput)
 			return res
 		}
 		failed = err
+		// The run's re-resolve feeds the failure to the shared resolver as
+		// the run's own does: a 429 cools the (provider, model) and a model
+		// fault stalls it, for every tenant. It is what makes the re-resolve
+		// walk past the failed pair (the resolver takes no per-call
+		// exclusion), so it cannot be skipped here. A program cannot fake
+		// such an error: it is the provider's answer to a real call, and a
+		// request error (4xx) or a tenant key's refusal touches nothing
+		// shared. An open owner decision (RFC IO PR8 follow-up review).
 		next, nextModel, ok := l.Fallback(ctx, prov.ID(), model, err, moves)
 		if !ok {
 			return appLlmFailed(failed)
@@ -526,7 +533,7 @@ func (s *Server) appLlmTargetRefusal(ctx context.Context, prov providers.Provide
 // the provider's failure, for the caller to cascade on; a request that cannot
 // be built is an answered refusal, not an error.
 func (s *Server) appLlmAttempt(ctx context.Context, prov providers.Provider, model string, in appLlmInput) (tools.Result, error) {
-	req := &llmChatRequest{MaxTokens: in.MaxTokens, Temperature: s.appLlmTemperatureFor(prov.ID(), in.Temperature)}
+	req := &llmChatRequest{MaxTokens: in.MaxTokens, Temperature: appLlmTemperatureFor(prov, in.Temperature)}
 	for _, m := range in.Messages {
 		req.Messages = append(req.Messages, llmChatMessage{Role: m.Role, Content: m.Content})
 	}
@@ -576,17 +583,17 @@ func (s *Server) appLlmAttempt(ctx context.Context, prov providers.Provider, mod
 	return tools.Result{Text: string(b)}, nil
 }
 
-// appLlmTemperatureFor is t kept within provider id's range: Anthropic's
-// models take 0 to 1, the others 0 to 2 (parseAppLlm refused anything
-// outside that). Clamped rather than refused, since the program cannot know
-// which target of the cascade its call lands on.
-func (s *Server) appLlmTemperatureFor(id string, t *float64) *float64 {
+// appLlmTemperatureFor is t kept within prov's range (its MaxTemperature,
+// 2 when it names none); parseAppLlm refused anything outside 0 to 2.
+// Clamped rather than refused, since the program cannot know which target of
+// the cascade its call lands on.
+func appLlmTemperatureFor(prov providers.Provider, t *float64) *float64 {
 	if t == nil {
 		return nil
 	}
-	limit := appLlmMaxTemperature
-	if cfg := s.cfg(); id == "anthropic-oauth-dev" || (cfg != nil && cfg.Providers[id].Driver == "anthropic") {
-		limit = appLlmMaxTemperatureAnthropic
+	limit := prov.Capabilities().MaxTemperature
+	if limit <= 0 {
+		limit = appLlmMaxTemperature
 	}
 	v := *t
 	if v > limit {
