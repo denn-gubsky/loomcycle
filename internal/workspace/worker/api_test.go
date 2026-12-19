@@ -431,3 +431,56 @@ print(r.status, r.read().decode())`
 		}
 	}
 }
+
+// A workspace whose flag goes off (its next cell's op carried no api: the
+// run lost its grant, or the switch went off) loses its address at once: a
+// kernel started with it holds only a dead URL, and the next process given
+// an address finds a new secret.
+func TestApi_FlagGoingOffDropsTheAddressAKernelHeld(t *testing.T) {
+	g := newApiRig(t, "r1")
+	g.w.servers.setAPI("ws_a", true)
+	old := g.apiURLOf(t, "ws_a")
+	if code, _, _ := apiDo(t, http.MethodGet, old.String()+"/v1/self", "", nil); code != http.StatusOK {
+		t.Fatalf("the address before = %d", code)
+	}
+	g.w.servers.setAPI("ws_a", false)
+	cl := &http.Client{Timeout: 3 * time.Second}
+	if resp, err := cl.Get(old.String() + "/v1/self"); err == nil {
+		resp.Body.Close()
+		t.Fatalf("the address after the flag went off answered %d", resp.StatusCode)
+	}
+	if n := len(g.calls("r1")); n != 1 {
+		t.Errorf("the core was asked %d calls, want only the one before", n)
+	}
+	if again := g.apiURLOf(t, "ws_a"); again.Path == old.Path {
+		t.Fatalf("a new address kept the old secret %s", old.Path)
+	}
+	// Turning it on again keeps the address a live process holds.
+	cur := g.apiURLOf(t, "ws_a")
+	g.w.servers.setAPI("ws_a", true)
+	if code, _, _ := apiDo(t, http.MethodGet, cur.String()+"/v1/self", "", nil); code != http.StatusOK {
+		t.Errorf("the flag staying on cut the address: %d", code)
+	}
+}
+
+// End to end through a kernel: a cell with the flag gives the kernel the
+// address; a later cell without it leaves the kernel's URL dead.
+func TestApi_AKernelsAddressDiesWhenItsCellDropsTheFlag(t *testing.T) {
+	requirePython(t)
+	g := newApiRig(t, "r1")
+	cell := func(api bool, code string) string {
+		raw, _ := json.Marshal(workspace.RunCellArgs{Kernel: kernel.Python, Code: code, TimeoutMS: 10_000, GraceMS: 2_000})
+		a := g.w.run(context.Background(), &workspacepb.OpStart{WorkspaceId: "ws_a", Op: workspace.OpRunCell, Args: raw, Api: api}, nil)
+		if a.class != "" {
+			t.Fatalf("run_cell: %s %s", a.class, a.detail)
+		}
+		return string(a.output)
+	}
+	call := "import os, urllib.request\ntry:\n    r = urllib.request.urlopen(os.environ['" + workspace.ApiURLEnv + "'] + '/v1/self', timeout=3).status\nexcept Exception as e:\n    r = 'dead'\nr"
+	if out := cell(true, call); !strings.Contains(out, "200") {
+		t.Fatalf("the kernel's call with the flag: %s", out)
+	}
+	if out := cell(false, call); !strings.Contains(out, "dead") {
+		t.Fatalf("the kernel's call after a cell without the flag: %s, want its address dead", out)
+	}
+}

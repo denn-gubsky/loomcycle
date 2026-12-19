@@ -59,18 +59,30 @@ const maxApiRelayAnswer = workspace.ApiMaxAnswerBytes*4/3 + 64<<10
 const apiWriteTimeout = 10 * time.Minute
 
 // setAPI records whether workspace id's processes get the app address, as
-// its latest cell said: a kernel outlives the cell that started it.
+// its latest cell said: a kernel outlives the cell that started it. A
+// workspace whose flag goes off loses its address at once: a kernel (or
+// any process) started with it keeps only a dead URL, and the next process
+// given an address gets a new one with a new secret. The core no longer
+// gives the workspace the address (its run lost the grant, or the switch
+// went off), so nothing on the worker may keep serving the old one.
 func (s *servers) setAPI(id string, on bool) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.closed {
+		s.mu.Unlock()
 		return
 	}
 	s.init()
+	var stale *linkServer
 	if on {
 		s.apiOn[id] = true
 	} else {
 		delete(s.apiOn, id)
+		stale = s.apis[id]
+		delete(s.apis, id)
+	}
+	s.mu.Unlock()
+	if stale != nil {
+		stale.close()
 	}
 }
 
