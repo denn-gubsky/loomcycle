@@ -295,6 +295,9 @@ type appLlmInput struct {
 
 	// schema is OutputFormat's schema as sent; set by parseAppLlm.
 	schema json.RawMessage
+	// est is what one attempt is admitted at, as admitModel estimates the
+	// first; set by callLlm. Each fallback attempt reserves it again.
+	est int64
 }
 
 type appLlmMessage struct {
@@ -376,6 +379,7 @@ func (r *appRuns) callLlm(ctx context.Context, e *appLiveRun, g appgrant.Grant, 
 		return tools.AppRefusal(refusal)
 	}
 	in.MaxTokens = min(in.MaxTokens, reserved)
+	in.est = appModelEstimateTokens(string(input)) + int64(in.MaxTokens)
 	if r.llm == nil {
 		return tools.AppRefusal(appRefused(AppModelUnavailable, "this server makes no chat calls for programs"))
 	}
@@ -424,7 +428,20 @@ func (s *Server) appLlmChat(ctx context.Context, l loop.LiveRun, in appLlmInput)
 			}
 			return appLlmFailed(fmt.Errorf("%w; the fallback to %s/%s is refused: %s", failed, prov.ID(), model, refusal.Detail))
 		}
-		res, err := s.appLlmAttempt(ctx, prov, model, in)
+		var res tools.Result
+		var err error
+		if moves == 0 {
+			// Admitted by callChecked before the call.
+			res, err = s.appLlmAttempt(ctx, prov, model, in)
+		} else {
+			release, refusal := s.admitAppLlmFallback(ctx, in.est)
+			if refusal != nil {
+				refusal.Detail = fmt.Sprintf("Llm chat: the model call failed: %v; the fallback to %s/%s is refused: %s", failed, prov.ID(), model, refusal.Detail)
+				return tools.AppRefusal(refusal)
+			}
+			res, err = s.appLlmAttempt(ctx, prov, model, in)
+			release()
+		}
 		if err == nil {
 			return res
 		}
@@ -435,6 +452,29 @@ func (s *Server) appLlmChat(ctx context.Context, l loop.LiveRun, in appLlmInput)
 		}
 		prov, model = next, nextModel
 	}
+}
+
+// admitAppLlmFallback admits one fallback attempt of a chat call as
+// admitModel admits the first: the run's tenant and user under their hard
+// token limits, and est reserved against the binding's budget, so a cascade
+// of N attempts cannot spend N estimates on one admission. The release is
+// called once the attempt is charged.
+func (s *Server) admitAppLlmFallback(ctx context.Context, est int64) (func(), *appgrant.Error) {
+	rid := tools.RunIdentity(ctx)
+	if dec := s.limits.Check(rid.TenantID, rid.UserID); !dec.Allowed {
+		msg := "a hard token limit is reached"
+		if dec.Refusal != nil && dec.Refusal.Message != "" {
+			msg = dec.Refusal.Message
+		}
+		return nil, appRefused(AppTokenLimitExceeded, "%s", msg)
+	}
+	m := appMeterOf(ctx)
+	if m == nil {
+		// A chat is admitted only under a budget (admitModel); a ctx with
+		// no meter is no program's call.
+		return func() {}, nil
+	}
+	return m.budget.reserve(est)
 }
 
 func appLlmFailed(err error) tools.Result {

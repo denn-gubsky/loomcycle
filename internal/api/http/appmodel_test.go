@@ -903,3 +903,28 @@ func TestAppLlm_FallbackTargetsKeepTheRunsRestrictions(t *testing.T) {
 		}
 	})
 }
+
+// Each fallback attempt is admitted against the binding's budget as the
+// first is: with room for one estimate, held by the first attempt as
+// callChecked holds it, a failing primary's fallback is refused unreached
+// instead of spending a second estimate on one admission.
+func TestAppLlm_AFallbackAttemptMustFitTheBudget(t *testing.T) {
+	const input = `{"messages":[{"role":"user","content":"hi"}],"max_tokens":100}`
+	in := mustAppLlm(t, input)
+	in.est = appModelEstimateTokens(input) + int64(in.MaxTokens)
+	primary := &appChatProvider{id: "primary", caps: providers.Capabilities{Streaming: true}, callErr: errors.New("primary 503: overloaded")}
+	next := &appChatProvider{id: "next", caps: providers.Capabilities{Streaming: true}, usage: providers.Usage{InputTokens: 30, OutputTokens: 12}}
+	srv := appChatServer(map[string]string{"primary": "openai", "next": "gemini"})
+	m := &appMeter{budget: newAppBudget(&config.AppModelBudget{Tokens: in.est}, AppBindingKey{WorkspaceID: "ws", Gen: 1})}
+	release, refusal := m.budget.reserve(in.est)
+	if refusal != nil {
+		t.Fatal(refusal)
+	}
+	defer release()
+	ctx := withAppMeter(context.Background(), m)
+	res := srv.appLlmChat(ctx, appFallbackRun(primary, next, ctx), in)
+	wantAppCode(t, "a fallback past the budget", res, AppBudgetExhausted)
+	if reqs, _ := next.requests(); len(reqs) != 0 {
+		t.Errorf("the fallback target got %d requests, want none", len(reqs))
+	}
+}
