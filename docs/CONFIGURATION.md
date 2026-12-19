@@ -2761,6 +2761,43 @@ auth:
 
 In strict mode a hand-minted **per-user** token (a minted token, frozen or inherit, no gate issued, with no operator-plane scope, whose subject is a registered user) is never a Web UI sign-in. With `user_tokens: gate_only` it is refused on every transport too (HTTP, gRPC, A2A, MCP), checked on each request, and `POST /v1/_users/{subject}/tokens` refuses to mint (`403 user_tokens_gate_only`): a person's API token comes only from a gate — `loomcycle login` (device login), an app sign-in, an external or AWS IAM gate. Operator and tenant tokens, service tokens (a subject that is no user), `auth:manage`, `scim:provision`, declared principals and `LOOMCYCLE_AUTH_TOKEN` are machine credentials and unaffected. A user created later for a service token's subject makes that token per-user. `gate_only` outside strict mode fails the load.
 
+### Guests — a user of another tenant works in yours: `auth.guests` (RFC IP)
+
+```yaml
+auth:
+  guests:
+    sources: [engineers]   # home tenants guests may come from; empty (the default) turns guests off
+    max_ttl: 0             # cap on a membership's life, e.g. 30d or 720h; 0 = no cap
+```
+
+A **guest** is a user of one tenant (the home tenant) whom an operator of another tenant (the admitting tenant) admits to work there. It is an ordinary user of the admitting tenant with the subject `guest:<home tenant>:<home subject>`: that tenant's access-control lists, groups, token budgets, usage report and audit stream apply to it, and nothing of the home tenant does. A guest reaches the admitting tenant only, and never holds more than a member's scopes: an operator or `auth:manage` token made for a guest's subject is refused.
+
+> **This release has the memberships and their management only.** A guest cannot yet sign in to the admitting tenant from its home session; until then an operator gives it a token with `POST /v1/_users/{subject}/tokens`.
+
+With `sources` empty every route below answers `404`, and nothing else changes.
+
+| Route | What it does |
+|---|---|
+| `GET /v1/_users/guests` | `{"guests": [...]}`, the tenant's memberships that were not ended. `live: false` marks one that has lapsed and is not ended yet. |
+| `POST /v1/_users/guests` | Admits. Body: `home_tenant`, `home_subject`, `access_mode` (`tenant` or `isolated`) and, all optional, `groups`, `expires_at` (RFC 3339), `note` (one line, at most 500 characters). `201` with the guest. |
+| `PATCH /v1/_users/guests/{subject}` | Changes `groups` (the whole list), `expires_at` (`null` removes it) or `note`; an absent field stays. |
+| `DELETE /v1/_users/guests/{subject}` | Ends the membership. `204`, also when repeated: a repeat ends whatever a failed call left. |
+
+```bash
+curl -X POST "$LOOMCYCLE_BASE_URL/v1/_users/guests" \
+  -H "Authorization: Bearer $OPERATOR_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"home_tenant":"engineers","home_subject":"alice","access_mode":"tenant","groups":["deployers"],"expires_at":"2027-03-01T00:00:00Z","note":"March release"}'
+```
+
+- **Who may call.** A `substrate:tenant` operator for its own tenant, or an admin for any (`?tenant=`). Not a member, a guest or an `auth:manage` token. Setting `groups` asks the same access-control questions as the group member routes.
+- **What an admission checks.** The home tenant is in `sources` (`403 guest_source_not_allowed`) and the home user exists, is active and is not itself a guest (one answer for all three, `404 home_user_not_found`). A user who is already a guest is `409 guest_exists`; a local user that holds the guest's subject is `409 user_exists`. While guests are on, `POST /v1/_users` refuses a subject that starts with `guest:`; a user made under such a name earlier stays an ordinary local user.
+- **`access_mode` is a real choice.** `isolated` keeps the guest to its own documents, memory and runs, so it cannot see the tenant's work. `tenant` lets it work with the tenant's data as a member does; narrow that with a list bound to the tenant or to a group the guest is in.
+- **Expiry.** The membership stops at `expires_at` on every replica, with no sweep needed. `max_ttl` is counted from the admission: with no `expires_at` the membership gets the cap, and a later one is `400 expires_at_beyond_max_ttl`. Changing `max_ttl` affects new admissions and changes only.
+- **How it ends.** By the delete, the expiry, a disable or delete of the guest's own user, or a disable, delete or erasure of the home user. Tokens and app sign-ins stop at once; live runs are cancelled (`owner removed: guest membership ended`). Runs of an expired guest are cancelled by the hourly lifecycle sweep; new ones are refused from the instant it expires. The user row stays, disabled. To bring the person back, admit them again: the same user returns with the groups you name, and its old tokens do not. Enabling the user with `PATCH /v1/_users/{subject}` is `409 guest_membership_ended`, and re-enabling a home user restores none of its memberships.
+- **Taking a tenant out of `sources` suspends its guests:** their tokens are refused while it is missing and work again when it is back. End a membership to make it final.
+- **Audit.** `guest_admitted`, `guest_changed`, `guest_removed` and `guest_expired` in the admitting tenant's stream, with the actor and `guest_home_tenant`, `guest_home_subject`, `guest_note`, `guest_expires_at`. The first two are refused when they cannot be recorded.
+- **A snapshot does not carry memberships.** After a restore a guest's user is an ordinary row with no membership, no expiry and no token. Delete the row (`DELETE /v1/_users/{subject}`), then admit the person again.
+
 ### App sign-in — `auth.clients` and ClientDef (RFC FL)
 
 **Why loomcycle signs its apps in, and not each app.** An app such as loomboard (web, Chrome extension, desktop) should not ask a person to paste a token, nor carry its own copy of every gate and its secrets. loomcycle is an **OAuth 2.0 authorization server for its own registered apps**: the app sends the person to loomcycle's sign-in page, which offers exactly the gates configured above, and gets back a short-lived token for that same user in that same tenant. The app never sees a password, a provider secret or the gate configuration, and every call it makes is authorized as the user is anywhere else (`access_mode`, groups, ACL bindings, `pending`/`disabled`). For a client registered `oidc: true` it is also an OpenID Connect provider (see **OpenID Connect clients** below), and it has no consent screen: only clients the operator registered exist.
