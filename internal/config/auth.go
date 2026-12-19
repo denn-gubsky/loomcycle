@@ -81,6 +81,9 @@ type AuthConfig struct {
 	LoginOrigins []string `yaml:"login_origins,omitempty"`
 	// Lifecycle is the deployment's defaults for users a gate creates.
 	Lifecycle AuthLifecycleConfig `yaml:"lifecycle,omitempty"`
+	// Guests says which tenants' users may be admitted to other tenants as
+	// guests (RFC IP). Off by default.
+	Guests AuthGuestsConfig `yaml:"guests,omitempty"`
 	// TrustedProxies are the CIDRs of the reverse proxies in front of the
 	// server (a cloudflared container's network, loopback for tailscale
 	// serve). Only a request from one of them may say who the client is,
@@ -298,6 +301,8 @@ type AuthPolicy struct {
 	// Removal is the validated removal policy (read it through
 	// RemovalPolicy).
 	Removal AuthRemovalPolicy
+	// Guests is the validated auth.guests.
+	Guests AuthGuests
 	// TenantPolicies is the validated auth.tenant_policies: tenant → sorted
 	// gate names. The admin-managed rows can only narrow it.
 	TenantPolicies map[string][]string
@@ -513,6 +518,9 @@ func resolveAuth(c *Config) error {
 		return err
 	}
 	if p.Removal, err = resolveRemoval(c); err != nil {
+		return err
+	}
+	if p.Guests, err = resolveGuests(c.Auth.Guests); err != nil {
 		return err
 	}
 	if p.Idle > p.Absolute {
