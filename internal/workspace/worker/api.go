@@ -287,8 +287,11 @@ func (w *worker) apiRequest(ctx context.Context, id string, bucket *apiBucket, m
 func (w *worker) apiCall(ctx context.Context, id, call string, body []byte) linkReply {
 	ctx, cancel := context.WithTimeout(ctx, w.apiWait())
 	defer cancel()
-	rep := w.apiRoute(ctx, id, call, body)
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	rep, failed := w.apiRoute(ctx, id, call, body)
+	// Only a call that failed reads as cancelled: an answer that came back
+	// as the wait ran out is the core's, and a 504 for it would invite a
+	// retried write.
+	if failed && errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return linkText(http.StatusGatewayTimeout, "unavailable", "the call did not finish in time and was cancelled")
 	}
 	return rep
@@ -303,34 +306,35 @@ func (w *worker) apiWait() time.Duration {
 }
 
 // apiRoute carries the call, redirected once to the replica the core names.
-func (w *worker) apiRoute(ctx context.Context, id, call string, body []byte) linkReply {
+// failed says a stream to the core broke before it answered.
+func (w *worker) apiRoute(ctx context.Context, id, call string, body []byte) (rep linkReply, failed bool) {
 	client, replica := w.links.pickWithReplica()
 	if client == nil {
-		return linkText(http.StatusServiceUnavailable, "unavailable", "the workspace worker is not attached to the runtime; try again")
+		return linkText(http.StatusServiceUnavailable, "unavailable", "the workspace worker is not attached to the runtime; try again"), false
 	}
 	ans, err := w.apiOnce(ctx, client, id, call, body)
 	if err != nil {
-		return apiUnavailable(err)
+		return apiUnavailable(err), true
 	}
 	if ans.wrongReplica == "" {
-		return ans.reply
+		return ans.reply, false
 	}
 	notLive := linkText(http.StatusServiceUnavailable, "run_not_live", "the run this workspace acts as runs on a replica this worker cannot reach")
 	if ans.wrongReplica == replica {
-		return notLive
+		return notLive, false
 	}
 	other := w.links.onReplica(ans.wrongReplica)
 	if other == nil {
-		return notLive
+		return notLive, false
 	}
 	ans, err = w.apiOnce(ctx, other, id, call, body)
 	switch {
 	case err != nil:
-		return apiUnavailable(err)
+		return apiUnavailable(err), true
 	case ans.wrongReplica != "":
-		return notLive
+		return notLive, false
 	}
-	return ans.reply
+	return ans.reply, false
 }
 
 // apiOnceAnswer is one stream's answer: the reply, or the replica it names.
