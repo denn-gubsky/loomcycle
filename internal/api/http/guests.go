@@ -143,6 +143,19 @@ func (s *Server) endGuest(ctx context.Context, g store.GuestRow, reason string) 
 	return ended, errors.Join(errs...)
 }
 
+// settleGuest is endGuest for an end nobody will retry by hand: the sweep's,
+// and one that goes with a home account. The live runs go first, and a run
+// that could not be cancelled leaves the membership un-ended, so the next
+// sweep finds it due and tries again; meanwhile it no longer stands and
+// admits nothing new. Revoking the credentials needs no such retry: an ended
+// membership refuses them, and a new admission revokes them first.
+func (s *Server) settleGuest(ctx context.Context, g store.GuestRow, reason string) (bool, error) {
+	if _, err := s.cancelRemovedOwnerRuns(ctx, g.TenantID, g.Subject, reasonOwnerGuestEnded); err != nil {
+		return false, err
+	}
+	return s.endGuest(ctx, g, reason)
+}
+
 // endGuestsOf ends what membership (tenant, subject)'s account carried: its
 // own, when it is a guest's user, and those it has in other tenants, when it
 // is a home user. Called by the teardown of an ended account, which ends the
@@ -165,7 +178,7 @@ func (s *Server) endGuestsOf(ctx context.Context, tenant, subject string) error 
 		errs = append(errs, err)
 	}
 	for _, g := range homes {
-		ended, err := s.endGuest(ctx, g, guestEndHomeUser)
+		ended, err := s.settleGuest(ctx, g, guestEndHomeUser)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("tenant %s: %w", g.TenantID, err))
 		}
@@ -211,7 +224,7 @@ func (s *Server) endLapsedGuest(ctx context.Context, g store.GuestRow, now time.
 	case g.Status != "active":
 		reason = guestEndUser
 	}
-	ended, err := s.endGuest(ctx, g, reason)
+	ended, err := s.settleGuest(ctx, g, reason)
 	if ended {
 		s.recordGuestEnd(ctx, action, g, reason)
 	}

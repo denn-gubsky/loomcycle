@@ -600,3 +600,30 @@ func TestGuestAudit_CarriesNoBearer(t *testing.T) {
 		}
 	}
 }
+
+// runListFails is a store that cannot list a user's runs.
+type runListFails struct{ store.Store }
+
+func (runListFails) ListRunsByUser(context.Context, string, string, []store.RunStatus, int, string) ([]store.Run, string, error) {
+	return nil, "", errors.New("store down")
+}
+
+// A sweep that could not cancel the guest's runs leaves the membership due,
+// so the next one cancels them.
+func TestGuestSweep_RetriesRunsItCouldNotCancel(t *testing.T) {
+	f := newGuestFixture(t)
+	f.admit(t, "")
+	run := f.guestToken(t)
+	past := time.Now().Add(-time.Second).UTC()
+	if _, err := f.st.GuestUpdate(context.Background(), "acme", guestAliceSubject, store.GuestPatch{ExpiresAt: &past, At: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	f.srv.store = runListFails{f.st}
+	f.srv.AuthLifecycleSweep(context.Background(), time.Now())
+	if _, ok := run.cancelledWith(); ok || len(f.guestEvents("guest_expired")) != 0 {
+		t.Fatal("the failed sweep ended the guest")
+	}
+	f.srv.store = f.st
+	f.srv.AuthLifecycleSweep(context.Background(), time.Now())
+	f.wantGuestGone(t, run)
+}
