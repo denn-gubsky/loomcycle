@@ -939,17 +939,14 @@ func reportCallFault(opts *RunOptions, err error) {
 	}
 }
 
-func tryProviderFallback(
-	ctx context.Context,
-	opts *RunOptions,
-	attempts *int,
-	cause error,
-	emit func(providers.Event),
-	messages []providers.Message,
-	firstTurnSucceeded bool,
-) fallbackOutcome {
-	if !opts.FallbackPolicy.Enabled || opts.ReResolve == nil {
-		return fallbackOutcomeNotEligible
+// fallbackEligible reports whether a call that failed with cause may move
+// down the cascade, after attempts earlier moves, under policy: the policy is
+// on with a re-resolve to call, the error is one a fallback answers, and the
+// attempts are not spent. Every caller that cascades asks it, so they cannot
+// drift.
+func fallbackEligible(policy FallbackPolicy, canReResolve bool, attempts int, cause error) (providers.ErrorClass, bool) {
+	if !policy.Enabled || !canReResolve {
+		return 0, false
 	}
 	cls := providers.ClassifyError(cause)
 	// ErrorClassDeprecated is treated like Retryable for fallback
@@ -959,13 +956,26 @@ func tryProviderFallback(
 	// surfaces "deprecated" so the operator can distinguish a
 	// retired-model event from a transient 5xx.
 	if cls != providers.ErrorClassRetryable && cls != providers.ErrorClassDeprecated {
-		return fallbackOutcomeNotEligible
+		return cls, false
 	}
-	maxAttempts := opts.FallbackPolicy.MaxAttempts
+	maxAttempts := policy.MaxAttempts
 	if maxAttempts <= 0 {
 		maxAttempts = defaultMaxFallbackAttempts
 	}
-	if *attempts >= maxAttempts {
+	return cls, attempts < maxAttempts
+}
+
+func tryProviderFallback(
+	ctx context.Context,
+	opts *RunOptions,
+	attempts *int,
+	cause error,
+	emit func(providers.Event),
+	messages []providers.Message,
+	firstTurnSucceeded bool,
+) fallbackOutcome {
+	cls, ok := fallbackEligible(opts.FallbackPolicy, opts.ReResolve != nil, *attempts, cause)
+	if !ok {
 		return fallbackOutcomeNotEligible
 	}
 	// PinAfterSuccess: once a turn has succeeded, the conversation
@@ -3405,7 +3415,8 @@ func runLoop(ctx context.Context, opts RunOptions) (RunResult, error) {
 	opts.runStepStarts("live")
 	if opts.OnLive != nil {
 		done := opts.OnLive(LiveRun{Ctx: ctx, AgentName: opts.AgentName, Dispatcher: opts.Dispatcher, Emit: emit,
-			Provider: opts.Provider, Model: opts.Model, hooks: opts.Hooks})
+			Provider: opts.Provider, Model: opts.Model, hooks: opts.Hooks,
+			FallbackPolicy: opts.FallbackPolicy, ReResolve: opts.ReResolve})
 		if done != nil {
 			defer done()
 		}

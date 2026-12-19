@@ -76,11 +76,19 @@ func (p *outputFormatPolicy) promptNote(prov providers.Provider, model string, h
 	if p.wire == nil || prov == nil || prov.ID() == codeJSProviderID {
 		return providers.ContentBlock{}, false
 	}
+	return OutputFormatPromptNote(prov, model, hasTools, p.wire.Schema)
+}
+
+// OutputFormatPromptNote is the system block that shows the model schema, or
+// false when (prov, model) already does: it enforces the format AND is a
+// native structured-output API. A call outside the loop that carries a schema
+// (a workspace program's chat, RFC IO §5.1) adds it as a run's turn would.
+func OutputFormatPromptNote(prov providers.Provider, model string, hasTools bool, schema json.RawMessage) (providers.ContentBlock, bool) {
 	if prov.Capabilities().StructuredOutputNative && providers.EnforcesStructuredOutput(prov, model, hasTools) {
 		return providers.ContentBlock{}, false
 	}
 	return providers.ContentBlock{Type: "text", Text: "Your final answer must be a single JSON object that follows this " +
-		"JSON Schema, with no text before or after it:\n" + string(p.wire.Schema)}, true
+		"JSON Schema, with no text before or after it:\n" + string(schema)}, true
 }
 
 // report is what Context op=self shows for this policy on the given target, or
