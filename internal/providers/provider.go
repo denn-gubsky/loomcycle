@@ -2017,7 +2017,9 @@ type ContextTierVerdict struct {
 }
 
 type LimitInfo struct {
-	// Scope is which axis tripped: "operator" | "tenant" | "user".
+	// Scope is which axis tripped: "operator" | "tenant" | "user", or
+	// "app_binding" for a workspace program's model budget (RFC IO §5.1),
+	// whose ScopeID names the binding and whose Window is "binding".
 	Scope string `json:"scope"`
 	// ScopeID is the tripped scope's id — the tenant id for scope=tenant, the
 	// user subject for scope=user, "" for the operator-global scope.

@@ -181,7 +181,7 @@ class LimitInfo:
     tenant/subject id (already non-secret, like user_id) and the counts are
     integers. Mirrors ``providers.LimitInfo`` on the Go side."""
 
-    scope: str  # "operator" | "tenant" | "user"
+    scope: str  # "operator" | "tenant" | "user" | "app_binding" (RFC IO program budget)
     scope_id: str  # tenant id (scope=tenant), user subject (scope=user), "" (operator)
     severity: str  # "soft" | "hard"
     window: str  # "month" (calendar month, UTC) in Phase 1
