@@ -435,13 +435,22 @@ func (s *Server) GivesAppAddress(ctx context.Context, row store.WorkspaceRow) bo
 	return p.Workspace.App != nil && slices.Contains(p.Tools, "Workspace")
 }
 
-// AppAllowsHostEngine reads workspace.app.allow_host_engine from the config
-// in force: whether the app address is offered on a host-engine worker that
-// serves one tenant (RFC IO §4.5).
+// AppAllowsHostEngine reports whether the app address is offered on a
+// host-engine worker that serves one person (RFC IO §4.5):
+// workspace.app.allow_host_engine on both at boot, where it was checked
+// against the live stored tokens, and in the config in force. A reload can
+// turn it off but not on: its config load counts no stored tokens. While it
+// stays on, config load refuses a second config principal and the mint
+// guard a second token, so the boot's count still holds.
 func (s *Server) AppAllowsHostEngine() bool {
 	c := s.cfg()
-	return c != nil && c.Workspace.App.Enabled && c.Workspace.App.AllowHostEngine
+	return c != nil && c.Workspace.App.Enabled && c.Workspace.App.AllowHostEngine && s.appHostEngine.Load()
 }
+
+// SetAppHostEngineAtBoot records workspace.app.allow_host_engine as the boot
+// read it, after CheckWorkspaceAppHostEngine passed with the live stored
+// tokens. Called once at boot.
+func (s *Server) SetAppHostEngineAtBoot(on bool) { s.appHostEngine.Store(on) }
 
 // appRowNow reads row's workspace again from the store. With no store
 // nothing can be confirmed, and nothing is bound.

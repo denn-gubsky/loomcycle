@@ -518,6 +518,9 @@ func (b *boot) wireWorkspaceApp() {
 		return
 	}
 	srv := b.srv
+	// The boot checked it against the live stored tokens
+	// (CheckWorkspaceAppHostEngine); a reload can turn it off, not on.
+	srv.SetAppHostEngineAtBoot(b.cfg.Workspace.App.AllowHostEngine)
 	b.workspace.SetApi(func(ctx context.Context, row store.WorkspaceRow, c dispatch.ApiCall) dispatch.ApiAnswer {
 		a := srv.ServeAppAddress(ctx, row, c.Call, c.Body)
 		return dispatch.ApiAnswer{Status: a.Status, Body: a.Body, RetryAfter: a.RetryAfter, WrongReplica: a.WrongReplica}

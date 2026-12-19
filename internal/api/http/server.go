@@ -100,6 +100,10 @@ type Server struct {
 	// appRuns is the live-run registry a workspace program's call runs
 	// through (RFC IO, apprun.go); every loop is lent to it by runLoop.
 	appRuns *appRuns
+	// appHostEngine is workspace.app.allow_host_engine as the boot checked
+	// it against the live stored tokens (SetAppHostEngineAtBoot); a reload
+	// does not change it.
+	appHostEngine atomic.Bool
 	// bearerBlocks caches the sources the failed-bearer throttle blocked
 	// (bearer_throttle.go).
 	bearerBlocks bearerBlocks

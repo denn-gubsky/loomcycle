@@ -538,3 +538,52 @@ func TestApi_ABindRacingAReleaseLeavesNoBinding(t *testing.T) {
 		}
 	}
 }
+
+// workspace.app.allow_host_engine is turned on only at boot, where it is
+// checked against the live stored tokens (CheckWorkspaceAppHostEngine): a
+// reload that turns it on, which config load checks with no stored tokens,
+// is not applied, so an install where several people sign in never serves
+// a host worker's address after a reload. The reload says so. A reload
+// turning it off applies.
+func TestReload_AllowHostEngineTurnsOnOnlyAtBoot(t *testing.T) {
+	boot := baselineCfg()
+	boot.Workspace.App.Enabled = true
+	s := &Server{cfgHolder: config.NewHolder(boot)}
+	s.SetAppHostEngineAtBoot(boot.Workspace.App.AllowHostEngine)
+	if s.AppAllowsHostEngine() {
+		t.Fatal("allowed at boot without the opt-in")
+	}
+	cand := baselineCfg()
+	cand.Workspace.App.Enabled = true
+	cand.Workspace.App.AllowHostEngine = true
+	s.SetConfigReloader(func() (*config.Config, error) { return cand, nil })
+	res, err := s.ReloadConfig(context.Background(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.AppAllowsHostEngine() {
+		t.Fatal("a reload turned allow_host_engine on")
+	}
+	warned := false
+	for _, w := range res.Warnings {
+		warned = warned || strings.Contains(w, "allow_host_engine")
+	}
+	if !warned {
+		t.Errorf("the reload did not say allow_host_engine waits for a restart: %v", res.Warnings)
+	}
+	// A reload turning it off applies at once.
+	s2 := &Server{cfgHolder: config.NewHolder(cand)}
+	s2.SetAppHostEngineAtBoot(true)
+	if !s2.AppAllowsHostEngine() {
+		t.Fatal("not allowed with the opt-in at boot")
+	}
+	off := baselineCfg()
+	off.Workspace.App.Enabled = true
+	s2.SetConfigReloader(func() (*config.Config, error) { return off, nil })
+	if _, err := s2.ReloadConfig(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	if s2.AppAllowsHostEngine() {
+		t.Error("still allowed after a reload turned allow_host_engine off")
+	}
+}

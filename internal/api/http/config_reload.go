@@ -186,6 +186,14 @@ func (s *Server) ReloadConfig(ctx context.Context, dryRun bool) (ReloadResult, e
 		}
 	}
 
+	// workspace.app.allow_host_engine is turned on only at boot, the one
+	// place it is checked against the live stored tokens (RFC IO §4.5): a
+	// reload's config load counts none. Turning it off applies at once
+	// (AppAllowsHostEngine).
+	if candidate.Workspace.App.AllowHostEngine && !s.appHostEngine.Load() {
+		res.Warnings = append(res.Warnings, "workspace.app.allow_host_engine is turned on only at a restart, where it is checked against the operator tokens the store holds; it stays off until then")
+	}
+
 	// (3) Dry run stops here — report the diff, apply nothing.
 	if dryRun {
 		return res, nil
