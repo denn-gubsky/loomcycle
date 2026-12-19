@@ -507,6 +507,24 @@ func (b *boot) wireWorkspaceLink() {
 	b.workspaces.SetReadyNotifier(h.NoticeReady)
 }
 
+// wireWorkspaceApp answers the workers' Api streams (RFC IO §4.1): a
+// workspace program's call runs as the live run that holds its workspace,
+// through that run's own dispatcher (the server's CallApp). Only with
+// workspace.app on; otherwise the dispatcher refuses every call, no op gives
+// a process the address, and nothing is bound. The switch and
+// allow_host_engine are read per call from the config in force.
+func (b *boot) wireWorkspaceApp() {
+	if b.workspace == nil || b.workspaces == nil || b.srv == nil || !b.cfg.Workspace.App.Enabled {
+		return
+	}
+	srv := b.srv
+	b.workspace.SetApi(func(ctx context.Context, row store.WorkspaceRow, c dispatch.ApiCall) dispatch.ApiAnswer {
+		a := srv.ServeAppAddress(ctx, row, c.Call, c.Body)
+		return dispatch.ApiAnswer{Status: a.Status, Body: a.Body, RetryAfter: a.RetryAfter, WrongReplica: a.WrongReplica}
+	}, srv.AppAllowsHostEngine)
+	b.workspaces.SetApp(lifecycle.AppHooks{Gives: srv.GivesAppAddress, End: srv.EndAppWorkspace})
+}
+
 // loadMCPRegistry loads the stored MCP server defs into the dynamic
 // registry and audits their environment references.
 func (b *boot) loadMCPRegistry() {

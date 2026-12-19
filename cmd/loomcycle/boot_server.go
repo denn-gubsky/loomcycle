@@ -618,6 +618,7 @@ func (b *boot) wireBuses() {
 	// The workspace link writes through the same writer and wakes its
 	// reads on the same bus (RFC HL §3).
 	b.wireWorkspaceLink()
+	b.wireWorkspaceApp()
 	b.runStateBus = runStateBus
 	b.heartbeatSpecs = heartbeatSpecs
 	b.heartbeatRunner = heartbeatRunner

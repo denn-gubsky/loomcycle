@@ -103,7 +103,10 @@ type appRuns struct {
 
 	mu   sync.Mutex
 	runs map[string]*appLiveRun
-	gens atomic.Uint64
+	// addrs are the bindings the app address made, by workspace id
+	// (apprun_api.go): a workspace has at most one, of its owning run.
+	addrs map[string]appAddr
+	gens  atomic.Uint64
 }
 
 type appLiveRun struct {
@@ -204,7 +207,8 @@ type appBinding struct {
 
 func newAppRuns(enabled func() bool, maxRequest func() int,
 	defGrant func(loop.LiveRun) (*config.AgentWorkspaceApp, bool, error)) *appRuns {
-	return &appRuns{enabled: enabled, maxRequest: maxRequest, defGrant: defGrant, now: time.Now, drain: appDrainTimeout, runs: map[string]*appLiveRun{}}
+	return &appRuns{enabled: enabled, maxRequest: maxRequest, defGrant: defGrant, now: time.Now, drain: appDrainTimeout,
+		runs: map[string]*appLiveRun{}, addrs: map[string]appAddr{}}
 }
 
 // register is RunOptions.OnLive: it files the run by its run id and returns
@@ -233,6 +237,13 @@ func (r *appRuns) register(l loop.LiveRun) func() {
 		r.mu.Lock()
 		if r.runs[runID] == e {
 			delete(r.runs, runID)
+		}
+		// The run's address bindings go with it: they are e's, which
+		// finish ends. A resumed run under the same id binds afresh.
+		for ws, a := range r.addrs {
+			if a.e == e {
+				delete(r.addrs, ws)
+			}
 		}
 		r.mu.Unlock()
 		e.finish(r.drain)
@@ -352,12 +363,19 @@ func (b *appBinding) take(now time.Time, rate int) bool {
 // tool's result. ctx is the transport's: when it ends, the call is
 // cancelled, and when the run ends, the call is cancelled too.
 func (r *appRuns) call(ctx context.Context, key AppBindingKey, tool string, input json.RawMessage) tools.Result {
+	res, _ := r.callCoded(ctx, key, tool, input)
+	return res
+}
+
+// callCoded is call and, for a call refused or broken before its tool
+// answered, the named refusal ("" for a call its tool answered).
+func (r *appRuns) callCoded(ctx context.Context, key AppBindingKey, tool string, input json.RawMessage) (tools.Result, string) {
 	start := r.now()
 	res, rec := r.callChecked(ctx, key, tool, input, start)
 	if !rec.noted {
 		r.noteCall(key, tool, input, res, rec, r.now().Sub(start))
 	}
-	return res
+	return res, rec.code
 }
 
 // appCallRecord is what callChecked learned of one call, for noteCall.
