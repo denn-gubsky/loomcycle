@@ -169,6 +169,12 @@ func (s *Server) ReloadConfig(ctx context.Context, dryRun bool) (ReloadResult, e
 	// stays on, a candidate adding a config credential beside a live stored
 	// token would let two people sign in, so the live count decides here.
 	if candidate.Workspace.App.AllowHostEngine && s.appHostEngine.Load() {
+		// Held through the swap, so a concurrent mint (AuditStreamMintGuard)
+		// cannot count one person beside this check: it waits, and then
+		// reads the swapped config. Order: reloadMu, then mintPostureMu; the
+		// mint path never takes reloadMu.
+		s.mintPostureMu.Lock()
+		defer s.mintPostureMu.Unlock()
 		n, err := s.liveStoredTokens(ctx)
 		if err != nil {
 			return ReloadResult{}, fmt.Errorf("%w: cannot count the operator tokens that decide workspace.app.allow_host_engine: %v",

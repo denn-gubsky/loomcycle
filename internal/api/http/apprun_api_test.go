@@ -687,3 +687,49 @@ func TestReload_AddingAPrincipalBesideAStoredTokenIsRefusedWithAllowHostEngine(t
 		t.Fatal("allowed after a reload turned it off")
 	}
 }
+
+// A reload adding a config credential and a mint adding a stored token,
+// run together under allow_host_engine, never both pass: each would count
+// one person alone. The reload takes the mint's posture lock around its
+// count, check and swap, so it counts the token the mint stores.
+func TestReload_ARaceWithAMintUnderAllowHostEngineIsRefused(t *testing.T) {
+	s, st := tokenAuthServer(t, "")
+	s.cfg().Workspace.Mode = config.WorkspaceModeRemote
+	s.cfg().Workspace.App = config.WorkspaceAppConfig{Enabled: true, AllowHostEngine: true}
+	s.SetAppHostEngineAtBoot(true)
+	cand := &config.Config{}
+	cand.Env.AuthToken = "legacy-x"
+	cand.Env.OperatorTokenPepper = testTokenPepper
+	cand.Workspace.Mode = config.WorkspaceModeRemote
+	cand.Workspace.App = config.WorkspaceAppConfig{Enabled: true, AllowHostEngine: true}
+	s.SetConfigReloader(func() (*config.Config, error) { return cand, nil })
+
+	// A mint holds the guard: it has counted one person (its own token).
+	release, err := s.AuditStreamMintGuard(context.Background(), "acme", "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.ReloadConfig(context.Background(), false)
+		done <- err
+	}()
+	// Without the lock the reload finishes here, having counted no token.
+	finished := false
+	select {
+	case err = <-done:
+		finished = true
+	case <-time.After(200 * time.Millisecond):
+	}
+	seedToken(t, st, "tok-alice", "acme", "alice", []string{"runs:read"}, time.Time{})
+	release()
+	if !finished {
+		err = <-done
+	}
+	if !errors.Is(err, config.ErrReloadInvalid) || !strings.Contains(err.Error(), "allow_host_engine") {
+		t.Fatalf("a reload racing a mint = %v, want ErrReloadInvalid naming allow_host_engine", err)
+	}
+	if s.cfg().Env.AuthToken != "" {
+		t.Fatal("the reload racing the mint was applied")
+	}
+}
