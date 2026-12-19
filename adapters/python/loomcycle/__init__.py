@@ -71,6 +71,7 @@ loomcycle as the run owning the workspace. ``import loomcycle`` imports the
 gRPC client lazily, so it works without grpcio installed.
 """
 
+import importlib
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -143,8 +144,17 @@ _CLIENT_NAMES = frozenset({"AgentList", "LoomcycleClient", "RunHandle"})
 
 def __getattr__(name: str) -> Any:
     if name in _CLIENT_NAMES:
-        from . import client
-
+        try:
+            client = importlib.import_module(".client", __name__)
+        except ModuleNotFoundError as e:
+            # The workspace session image vendors this package without the
+            # gRPC client; elsewhere grpcio may simply not be installed.
+            raise ModuleNotFoundError(
+                f"loomcycle.{name} is the gRPC client, which needs grpcio and "
+                f"loomcycle.client ({e}); a workspace program uses "
+                "loomcycle.workspace.from_workspace() instead",
+                name=e.name,
+            ) from e
         return getattr(client, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
