@@ -712,10 +712,12 @@ func (s *Server) appDefGrant(l loop.LiveRun) (*config.AgentWorkspaceApp, bool, e
 }
 
 // appSurfaceShared reports whether a live surface on the tenant's workspace
-// has a member entry in force (RFC IH §6.1): the exposure's Shared mark is
-// set by its first member write and cleared when no entry is left, so only
-// a marked surface's entries are read, and an expired entry the sweep has
-// not removed yet does not count. With no store there is no surface.
+// has a member entry in force (RFC IH §6.1). It reads the entries page
+// admission reads (memberRole), never the exposure's Shared mark, so a path
+// that writes entries without the mark still refuses; an expired entry the
+// sweep has not removed yet does not count. The reads are bounded by the
+// grant's rate and the workspace's exposure limit. With no store there is
+// no surface.
 func (s *Server) appSurfaceShared(ctx context.Context, tenantID, workspaceID string) (bool, error) {
 	if s.store == nil {
 		return false, nil
@@ -726,7 +728,7 @@ func (s *Server) appSurfaceShared(ctx context.Context, tenantID, workspaceID str
 	}
 	now := time.Now()
 	for _, exp := range exps {
-		if !exp.Live() || !exp.Shared {
+		if !exp.Live() {
 			continue
 		}
 		ms, err := s.store.WorkspaceExposureMemberList(ctx, tenantID, exp.ID)

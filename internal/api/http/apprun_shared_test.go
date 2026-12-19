@@ -170,3 +170,52 @@ func TestApp_SharedSurfaceIsReadInTheRunsTenant(t *testing.T) {
 		t.Fatalf("a call beside another tenant's shared surface = %d %s", a.Status, a.Body)
 	}
 }
+
+// The gate reads the member entries admission reads, not the exposure's
+// Shared mark: entries written without the mark still refuse the call.
+func TestApp_MemberEntriesWithoutTheSharedMarkStillRefuse(t *testing.T) {
+	h := newAppHarness(t)
+	s := appAddrServer(h)
+	appShare(s, store.WorkspaceMemberUser, "u2", nil)
+	st := appStoreOf(s)
+	st.mu.Lock()
+	st.exposures["ws_1"][0].Shared = false
+	st.mu.Unlock()
+	wantAddrCode(t, "a call with entries but no mark", appAddrCall(s, appRow("ws_1", "run_p"), appAddrLs), http.StatusForbidden, AppSurfaceShared)
+}
+
+// app_shared is part of the grant a binding is made with (sameAppGrant): a
+// change to it, in the definition or in the run's own grant, ends the binding
+// for good, in either direction.
+func TestApp_AppSharedChangedWhileBoundEndsTheBinding(t *testing.T) {
+	for what, change := range map[string]func(h *appHarness){
+		"the definition sets it": func(h *appHarness) {
+			h.defMu.Lock()
+			h.defApp.AppShared = true
+			h.defMu.Unlock()
+		},
+		"the run's grant sets it": func(h *appHarness) {
+			e, _ := h.r.live("run_p")
+			e.live.Ctx = tools.UpdateRunPolicy(e.live.Ctx, func(p *tools.RunPolicy) { p.Workspace.App.AppShared = true })
+		},
+	} {
+		t.Run(what, func(t *testing.T) {
+			h := newAppHarness(t)
+			k := h.bind(t)
+			change(h)
+			wantAppCode(t, "a call after the change", h.call(k, appLs), AppBindingEnded)
+			if h.path.ran.Load() != 0 {
+				t.Fatal("the tool ran")
+			}
+		})
+	}
+	// And the other way: a binding made with app_shared ends when it is
+	// taken away, rather than quietly calling on a shared surface's terms.
+	h := newAppHarness(t)
+	h.setAppShared(t)
+	k := h.bind(t)
+	h.defMu.Lock()
+	h.defApp.AppShared = false
+	h.defMu.Unlock()
+	wantAppCode(t, "a call after the definition dropped app_shared", h.call(k, appLs), AppBindingEnded)
+}
