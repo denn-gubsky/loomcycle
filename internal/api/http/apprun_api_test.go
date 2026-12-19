@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/appgrant"
+	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/coord"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -321,5 +322,29 @@ func TestApi_EveryCallRechecksTheSwitchAndTheRunsGrant(t *testing.T) {
 				t.Errorf("self after %s = %d %s", what, self.Status, self.Body)
 			}
 		})
+	}
+}
+
+// GET /v1/self spends the binding's rate as a call does: a program cannot
+// make the core read its definition without bound.
+func TestApi_SelfSpendsTheBindingsRate(t *testing.T) {
+	h := newAppHarness(t)
+	s := appAddrServer(h)
+	row := appRow("ws_1", "run_p")
+	// The harness clock stands still: the grant's 3 per second, then none.
+	for i := range 3 {
+		if a := s.ServeAppAddress(context.Background(), row, workspace.ApiCallSelf, nil); a.Status != http.StatusOK {
+			t.Fatalf("self %d = %d %s", i, a.Status, a.Body)
+		}
+	}
+	wantAddrCode(t, "self past the rate", s.ServeAppAddress(context.Background(), row, workspace.ApiCallSelf, nil), http.StatusTooManyRequests, AppRateLimited)
+	wantAddrCode(t, "a call past the rate", appAddrCall(s, row, appAddrLs), http.StatusTooManyRequests, AppRateLimited)
+}
+
+// The worker's per-address bound sits above the most a grant may allow, so
+// it never cuts a binding's granted rate.
+func TestApi_TheAddressBoundIsAboveTheGrantCeiling(t *testing.T) {
+	if workspace.ApiMaxCallsPerS <= config.MaxAppRatePerS {
+		t.Fatalf("ApiMaxCallsPerS %d is not above MaxAppRatePerS %d", workspace.ApiMaxCallsPerS, config.MaxAppRatePerS)
 	}
 }

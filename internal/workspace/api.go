@@ -35,3 +35,10 @@ const (
 // the worker. The core bounds a binding's concurrent calls lower (4); this
 // keeps a program from holding more streams than that bound can use.
 const ApiMaxInFlight = 16
+
+// ApiMaxCallsPerS bounds the calls one workspace's address carries to the
+// core, a bucket of as many, refilled per second: what a program can make
+// the core read (its row, the run, the replicas) before any binding's own
+// rate is spent, a refused call included. Above config.MaxAppRatePerS
+// (100), so a binding's granted rate is never cut by it.
+const ApiMaxCallsPerS = 120

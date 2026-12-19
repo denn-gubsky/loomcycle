@@ -369,7 +369,8 @@ func TestApi_AnApiCellsKernelFindsTheAddress(t *testing.T) {
 }
 
 // The round trip of a small call, program to core and back, on the host
-// engine: p50 over 200 calls, reported, and held under 20 ms unless
+// engine: p50 over 100 calls (within the address's per-second bound),
+// reported, and held under 20 ms unless
 // LOOMCYCLE_TEST_SKIP_TIMING is set.
 func TestApi_RoundTripP50(t *testing.T) {
 	g := newApiRig(t, "r1")
@@ -377,7 +378,7 @@ func TestApi_RoundTripP50(t *testing.T) {
 	body := []byte(`{"tool":"Path","input":{"op":"ls"}}`)
 	cl := &http.Client{Timeout: 5 * time.Second}
 	var took []time.Duration
-	for range 200 {
+	for range 100 {
 		start := time.Now()
 		resp, err := cl.Post(u, "application/json", bytes.NewReader(body))
 		if err != nil {
@@ -641,5 +642,41 @@ func TestRelayScript_GivesUpAtItsWaitAndSendsACancel(t *testing.T) {
 	}
 	if rep := <-got; rep.code != http.StatusGatewayTimeout {
 		t.Fatalf("the program's answer = %d %s, want 504", rep.code, rep.body)
+	}
+}
+
+// One address carries at most workspace.ApiMaxCallsPerS calls a second to
+// the core, refused or not; the bucket refills at that rate.
+func TestApi_AnAddressCarriesABoundedRateToTheCore(t *testing.T) {
+	t0 := time.Unix(1000, 0)
+	b := &apiBucket{tokens: workspace.ApiMaxCallsPerS, last: t0}
+	for i := range workspace.ApiMaxCallsPerS {
+		if !b.take(t0) {
+			t.Fatalf("call %d refused within the bucket", i)
+		}
+	}
+	if b.take(t0) {
+		t.Fatal("a call past the bucket was carried")
+	}
+	if !b.take(t0.Add(2 * time.Second / workspace.ApiMaxCallsPerS)) {
+		t.Fatal("the bucket did not refill")
+	}
+	g := newApiRig(t, "r1")
+	u := g.apiURLOf(t, "ws_a")
+	refused := 0
+	for range workspace.ApiMaxCallsPerS + 40 {
+		code, h, _ := apiDo(t, http.MethodGet, u.String()+"/v1/self", "", nil)
+		if code == http.StatusTooManyRequests {
+			refused++
+			if h.Get("Retry-After") != "1" {
+				t.Fatalf("a refusal without Retry-After: %v", h)
+			}
+		}
+	}
+	if n := len(g.calls("r1")); n+refused != workspace.ApiMaxCallsPerS+40 {
+		t.Errorf("the core saw %d, refused %d", n, refused)
+	}
+	if os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") == "" && refused == 0 {
+		t.Error("a burst past the bucket was all carried")
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"google.golang.org/grpc/status"
@@ -160,9 +161,41 @@ func (w *worker) apiURL(ctx context.Context, id, real string) (string, error) {
 	})
 }
 
+// apiBucket bounds the calls one address carries to the core
+// (workspace.ApiMaxCallsPerS): a bucket of as many, refilled per second.
+type apiBucket struct {
+	mu     sync.Mutex
+	tokens float64
+	last   time.Time
+}
+
+func newApiBucket() *apiBucket {
+	return &apiBucket{tokens: workspace.ApiMaxCallsPerS, last: time.Now()}
+}
+
+func (b *apiBucket) take(now time.Time) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.tokens = min(float64(workspace.ApiMaxCallsPerS), b.tokens+now.Sub(b.last).Seconds()*workspace.ApiMaxCallsPerS)
+	b.last = now
+	if b.tokens < 1 {
+		return false
+	}
+	b.tokens--
+	return true
+}
+
+// apiOverRate refuses a call past the address's bucket.
+func apiOverRate() linkReply {
+	r := linkText(http.StatusTooManyRequests, "rate_limited", "too many calls on the app address")
+	r.retryAfter = 1
+	return r
+}
+
 // hostApi serves workspace id's app calls on a loopback port of its own.
 func (w *worker) hostApi(id string) (string, func(), <-chan struct{}, error) {
 	slots := make(chan struct{}, workspace.ApiMaxInFlight)
+	bucket := newApiBucket()
 	return hostAddress(apiAddressWait, func(rw http.ResponseWriter, r *http.Request, rest string) {
 		select {
 		case slots <- struct{}{}:
@@ -184,7 +217,7 @@ func (w *worker) hostApi(id string) (string, func(), <-chan struct{}, error) {
 			}
 			body = b
 		}
-		writeLinkReply(rw, w.apiRequest(r.Context(), id, r.Method, rest, body))
+		writeLinkReply(rw, w.apiRequest(r.Context(), id, bucket, r.Method, rest, body))
 	})
 }
 
@@ -195,15 +228,15 @@ func (w *worker) relayApi(ctx context.Context, id, real string) (string, func(),
 	return w.startRelay(ctx, id, real, "app address",
 		[]string{strconv.Itoa(workspace.ApiMaxRequestBytes), strconv.Itoa(workspace.ApiMaxInFlight), strconv.Itoa(maxApiRelayAnswer), "app address",
 			strconv.Itoa(int(apiAddressWait / time.Second))},
-		func(r io.Reader, in io.Writer) { w.serveApiRelay(id, r, in) })
+		func(r io.Reader, in io.Writer) { w.serveApiRelay(id, newApiBucket(), r, in) })
 }
 
 // serveApiRelay serves an app relay's calls (serveRelay).
-func (w *worker) serveApiRelay(id string, r io.Reader, in io.Writer) {
+func (w *worker) serveApiRelay(id string, bucket *apiBucket, r io.Reader, in io.Writer) {
 	serveRelay(r, in, relayBounds{frame: maxApiRelayFrame, answer: maxApiRelayAnswer, inFlight: workspace.ApiMaxInFlight,
 		over: linkText(http.StatusBadGateway, "unavailable", "the runtime's answer is over the app address's bound"), busy: apiBusy()},
 		func(ctx context.Context, c linkRelayCall) linkReply {
-			return w.apiRequest(ctx, id, c.Method, c.Path, c.Body)
+			return w.apiRequest(ctx, id, bucket, c.Method, c.Path, c.Body)
 		})
 }
 
@@ -217,7 +250,7 @@ func apiBusy() linkReply {
 // apiRequest reads one call from a program's request (path is what follows
 // the secret: v1/call or v1/self) and carries it to the core. The host
 // address and a container relay both call it, so the two answer alike.
-func (w *worker) apiRequest(ctx context.Context, id, method, path string, body []byte) linkReply {
+func (w *worker) apiRequest(ctx context.Context, id string, bucket *apiBucket, method, path string, body []byte) linkReply {
 	var call, want string
 	switch path {
 	case workspace.ApiPathCall:
@@ -237,6 +270,11 @@ func (w *worker) apiRequest(ctx context.Context, id, method, path string, body [
 	}
 	if call == workspace.ApiCallSelf {
 		body = nil
+	}
+	// Spent only by a call that goes to the core: a malformed one is
+	// answered here and costs the core nothing.
+	if !bucket.take(time.Now()) {
+		return apiOverRate()
 	}
 	return w.apiCall(ctx, id, call, body)
 }

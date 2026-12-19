@@ -202,6 +202,11 @@ func (r *appRuns) self(key AppBindingKey) (appSelf, *appgrant.Error) {
 	if refusal != nil {
 		return appSelf{}, refusal
 	}
+	// Self costs the core a definition read: it spends the binding's rate
+	// as a call does.
+	if !b.take(r.now(), grant.Rate()) {
+		return appSelf{}, appRefused(AppRateLimited, "over the binding's %d calls per second", grant.Rate())
+	}
 	s := appSelf{RunID: key.RunID, Agent: e.live.AgentName, WorkspaceID: key.WorkspaceID, Workspace: b.workspace,
 		Tools: map[string][]string{}, Scopes: append([]string{}, grant.Scopes...), RatePerS: grant.Rate(), Protocol: workspace.ApiProtocolVersion}
 	for t, ops := range grant.Tools {
