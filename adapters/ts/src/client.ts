@@ -27,6 +27,13 @@
 import type { _FetchContext } from "./fetch-helpers.js";
 import { LoomcycleError } from "./errors.js";
 import {
+  WorkspaceAppTransport,
+  WorkspaceModeError,
+  type FromWorkspaceOptions,
+  type WorkspaceSelf,
+  type WorkspaceToolInput,
+} from "./workspace.js";
+import {
   authHeaders,
   authorizedFetch,
   deleteRequest,
@@ -617,6 +624,8 @@ export class LoomcycleClient {
   private oauthHelper?: LoomcycleOAuth;
   private sqlHelper?: LoomcycleSql;
   private readonly rawFetch?: typeof fetch;
+  /** Set only by {@link fromWorkspace}: the app address the client calls. */
+  private app?: WorkspaceAppTransport;
 
   constructor(opts: ClientOptions = {}) {
     if (opts.authToken && opts.tokenProvider) {
@@ -634,9 +643,85 @@ export class LoomcycleClient {
     };
   }
 
+  /** A client for a program running inside a loomcycle workspace (RFC IO):
+   *  it calls loomcycle as the run that owns the workspace, through the app
+   *  address in `LOOMCYCLE_API_URL`, with no token. What it may do is that
+   *  run's authority narrowed by the agent's app grant; ask
+   *  {@link workspaceSelf} for it.
+   *
+   *  `path()`, `document()` (and the methods built on it), `calc()`,
+   *  `decide()`, `sql.query` and `sql.exec` work as usual; `memory()`,
+   *  `file()` and `callTool()` reach the Memory and File tools and any other
+   *  tool the grant names. Every other method throws
+   *  {@link WorkspaceModeError} (`workspace_unsupported`) without a request.
+   *  A refusal of the address throws {@link WorkspaceAppError}, a tool's own
+   *  error {@link WorkspaceToolError}. Throws `workspace_address_missing`
+   *  when the variable is not set.
+   *
+   *  `sql.query` values differ from a REST client's: they come from the
+   *  Memory tool, not the SQL route's mapping, so a bigint is a JSON number
+   *  (rounded past 2^53), a date an RFC 3339 instant and a json column a
+   *  string. See {@link SqlQueryResult}. A SQL refusal is a
+   *  {@link WorkspaceToolError} with the tool's text, not a
+   *  `LoomcycleSqlError` with `code` and `sqlstate`. */
+  static fromWorkspace(opts?: FromWorkspaceOptions): LoomcycleClient {
+    const app = WorkspaceAppTransport.fromEnv(opts);
+    const client = new LoomcycleClient({ baseUrl: app.baseUrl, fetch: app.fetchShim });
+    client.app = app;
+    return client;
+  }
+
+  private requireApp(method: string): WorkspaceAppTransport {
+    if (!this.app) {
+      throw new WorkspaceModeError(
+        "workspace_only",
+        `${method}() calls a tool through a workspace's app address: make the client with LoomcycleClient.fromWorkspace()`,
+      );
+    }
+    return this.app;
+  }
+
+  /** Refuses, in workspace mode, a method that would hand the caller the
+   *  base URL (a URL string, a socket, a sign-in helper): there it is the app
+   *  address, a capability that must not end up in a page, a log or a
+   *  redirect. */
+  private refuseInWorkspace(method: string): void {
+    if (this.app) {
+      throw new WorkspaceModeError("workspace_unsupported", `not available to a workspace program: ${method}`);
+    }
+  }
+
+  /** The Memory tool, as a model calls it (`{op: "get" | "set" | "search" |
+   *  "sql_query" | …, scope, …}`), from a workspace program. Workspace only. */
+  async memory(input: WorkspaceToolInput, opts?: { signal?: AbortSignal }): Promise<unknown> {
+    return this.requireApp("memory").call("Memory", input, opts?.signal);
+  }
+
+  /** The File tool, as a model calls it (`{op: "ls" | "stat" | "extract" |
+   *  "import" | …}`), from a workspace program. Workspace only. */
+  async file(input: WorkspaceToolInput, opts?: { signal?: AbortSignal }): Promise<unknown> {
+    return this.requireApp("file").call("File", input, opts?.signal);
+  }
+
+  /** Any tool the app grant names (Recall, Read, Grep, Glob, Identity,
+   *  Context `op=self`, …) by its name, with the input a model's call takes.
+   *  The result is the tool's JSON, or its text when it is not JSON.
+   *  Workspace only. */
+  async callTool(tool: string, input: WorkspaceToolInput, opts?: { signal?: AbortSignal }): Promise<unknown> {
+    return this.requireApp("callTool").call(tool, input, opts?.signal);
+  }
+
+  /** What the app address lets this program do now (`GET /v1/self`): the
+   *  run, the tools and ops granted, the scopes, the rate and whether the
+   *  workspace may be shared. Workspace only. */
+  async workspaceSelf(opts?: { signal?: AbortSignal }): Promise<WorkspaceSelf> {
+    return this.requireApp("workspaceSelf").self(opts?.signal);
+  }
+
   /** The app sign-in helper (RFC FL) for this server: same base URL and
    *  fetch, never this client's bearer. See {@link LoomcycleOAuth}. */
   get oauth(): LoomcycleOAuth {
+    this.refuseInWorkspace("oauth");
     this.oauthHelper ??= new LoomcycleOAuth({ baseUrl: this.ctx.baseUrl, fetch: this.rawFetch });
     return this.oauthHelper;
   }
@@ -3309,6 +3394,7 @@ export class LoomcycleClient {
    *  URL (e.g. `curl -H "Authorization: Bearer $TOKEN" ...`).
    *  There is no token query-param fallback. */
   exportSnapshotURL(snapshotId: string): string {
+    this.refuseInWorkspace("exportSnapshotURL");
     return `${this.ctx.baseUrl}/v1/_snapshots/${encodeURIComponent(snapshotId)}/export`;
   }
 
@@ -3318,6 +3404,8 @@ export class LoomcycleClient {
    *  `.close()` to stop. Uses the global WebSocket (browsers, Node 22+); pass
    *  `WebSocketImpl` (e.g. the `ws` package) on older Node. */
   connectClientTools(opts: ConnectClientToolsOptions): ClientToolHost {
+    // A socket, not a fetch: the workspace shim never sees it.
+    this.refuseInWorkspace("connectClientTools");
     // With a credential, every (re)connect mints a fresh one-time ticket (a
     // ticket is spent by the handshake); a host outliving one access token
     // mints the next through the provider. Without one (an open-mode
@@ -5374,6 +5462,7 @@ export class LoomcycleClient {
     chunkId: string,
     opts?: { scope?: string; scopeId?: string; tenant?: string },
   ): string {
+    this.refuseInWorkspace("documentAssetUrl");
     const q = new URLSearchParams({ scope: opts?.scope ?? "user" });
     if (opts?.scopeId) q.set("scope_id", opts.scopeId);
     if (opts?.tenant) q.set("tenant", opts.tenant);

@@ -12196,7 +12196,15 @@ export interface SqlQueryInput extends SqlStatement {
 /** What {@link LoomcycleSql.query} returns. Values are as the server maps them
  *  (bigint and numeric as strings, timestamps as ISO-8601 strings, jsonb
  *  parsed, bytea as base64); the client converts none of them. `truncated` is
- *  true when the server's row cap cut the result. */
+ *  true when the server's row cap cut the result.
+ *
+ *  A client made by `LoomcycleClient.fromWorkspace()` reads values as the
+ *  Memory tool returns them, which the route's mapping has not touched: a
+ *  bigint is a JSON number (rounded past 2^53), a numeric a number, a date
+ *  or timestamp an RFC 3339 instant in UTC (a DATE reads as midnight UTC), a
+ *  json/jsonb column the JSON text as a string, and a bytea or BLOB stored
+ *  as text that text. Cast in the statement where it matters (`id::text`,
+ *  `to_char(d, 'YYYY-MM-DD')`). */
 export interface SqlQueryResult<Row = Record<string, unknown>> {
   columns: string[];
   rows: Row[];

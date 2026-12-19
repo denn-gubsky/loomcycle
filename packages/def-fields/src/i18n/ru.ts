@@ -573,6 +573,11 @@ export const registry: Catalog = {
   "agentdef.workspace.feed_tools.hint":
     "Инструменты MCP, которые открытая им поверхность может опрашивать как живую ленту данных, каждый назван точно как mcp__<server>__<tool>; добавляйте только те, которые безопасно вызывать снова и снова. Агент также должен иметь каждый из этих инструментов.",
   "agentdef.workspace.feed_tools.placeholder": "mcp__weather__current",
+  "agentdef.workspace.app.label": "Доступ приложения",
+  "agentdef.workspace.app.hint":
+    "Позволяет программе в рабочем пространстве, которое открывает этот агент, вызывать loomcycle от имени запуска (RFC IO), в виде объекта JSON: tools (карта инструмента к его точным операциям, инструмент без операций — [\"call\"]), scopes, rate_per_s, model_budget {tokens, usd} (нужен для операции модели) и shared. Никогда не больше, чем есть у запуска; нужен включенный workspace.app.enabled в среде выполнения. Без него программа только обменивается сообщениями.",
+  "agentdef.workspace.app.placeholder": '{"tools": {"Document": ["get_document", "search"]}, "scopes": ["user"]}',
+  "agentdef.workspace.app.unsetMeans": "нет адреса приложения",
   "agentdef.statement_methods.label": "Методы утверждений",
   "agentdef.statement_methods.hint":
     "Что запуски агента могут делать с утверждениями документов: rule (связь нашел его код), extractor (ее нашла модель, которой он управляет) и judge — только для агента code-js; link делает его вызовы link_chunks в области тенанта сразу принятыми, а не отправленными на проверку; remember позволяет вызывать Document remember. Субагент имеет только методы собственного определения.",

@@ -248,6 +248,20 @@ export type {
   WebSocketCtor,
 } from "./client-tools.js";
 export { LoomcycleOAuth, OAuthTokenProvider, parseAuthorizeResponse, pkceChallenge } from "./oauth.js";
+export {
+  WORKSPACE_API_URL_ENV,
+  WorkspaceAppError,
+  WorkspaceAppTransport,
+  WorkspaceModeError,
+  WorkspaceToolError,
+} from "./workspace.js";
+export type {
+  AppRefusalCode,
+  FromWorkspaceOptions,
+  WorkspaceModeErrorCode,
+  WorkspaceSelf,
+  WorkspaceToolInput,
+} from "./workspace.js";
 export type { LoomcycleOAuthOptions, OAuthTokenProviderOptions } from "./oauth.js";
 
 export type {

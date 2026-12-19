@@ -61,6 +61,7 @@ loomcycle.local.yaml
 # Adapter build output
 adapters/ts/dist/
 adapters/ts/node_modules/
+adapters/ts/workspace-bundle/
 adapters/python/dist/
 adapters/python/*.egg-info/
 adapters/python/.venv/
