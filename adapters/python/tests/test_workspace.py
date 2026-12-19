@@ -545,10 +545,11 @@ def test_from_workspace_vendored_files_import_alone(tmp_path: Path) -> None:
             + "import loomcycle, os\n"
             + "from loomcycle.workspace import from_workspace\n"
             + "assert os.path.realpath(loomcycle.__file__).startswith(os.path.realpath(os.getcwd())), loomcycle.__file__\n"
+            + "loomcycle._VENDORED_ROOT = os.getcwd()\n"
             + "try:\n"
             + "    loomcycle.LoomcycleClient\n"
             + "except ModuleNotFoundError as e:\n"
-            + "    print('refused', 'from_workspace' in str(e))\n",
+            + "    print('refused', 'from_workspace' in str(e), 'unset PYTHONPATH or run python -I' in str(e))\n",
         ],
         cwd=str(tmp_path),
         env=dict(os.environ, PYTHONPATH=str(tmp_path)),
@@ -557,4 +558,33 @@ def test_from_workspace_vendored_files_import_alone(tmp_path: Path) -> None:
         timeout=60,
     )
     assert r.returncode == 0, r.stderr
-    assert r.stdout.strip() == "refused True"
+    assert r.stdout.strip() == "refused True True"
+
+
+def test_from_workspace_import_loomcycle_loads_neither_client() -> None:
+    """A gRPC user pays for neither urllib.request nor the workspace client,
+    and a workspace program for neither grpc nor the gRPC client; each loads
+    on first use of one of its names."""
+    adapter = Path(__file__).resolve().parents[1]
+    r = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys, loomcycle\n"
+            "for m in ('loomcycle.workspace', 'urllib.request', 'loomcycle.client', 'grpc'):\n"
+            "    assert m not in sys.modules, m\n"
+            "from loomcycle import from_workspace, WorkspaceAppError\n"
+            "import loomcycle.workspace as w\n"
+            "assert from_workspace is w.from_workspace and WorkspaceAppError is w.WorkspaceAppError\n"
+            "assert 'loomcycle.client' not in sys.modules\n"
+            "assert 'from_workspace' in dir(loomcycle) and 'LoomcycleClient' in dir(loomcycle)\n"
+            "print('ok')\n",
+        ],
+        cwd=str(adapter),
+        env=dict(os.environ, PYTHONPATH=str(adapter)),
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip() == "ok"

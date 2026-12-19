@@ -72,10 +72,9 @@ gRPC client lazily, so it works without grpcio installed.
 """
 
 import importlib
+import os
 from typing import TYPE_CHECKING, Any
 
-if TYPE_CHECKING:
-    from .client import AgentList, LoomcycleClient, RunHandle
 from .events import (
     AgentEvent,
     ToolUse,
@@ -128,39 +127,71 @@ from .errors import (
     AclDeniedError,
 )
 from .signature import verify_loomcycle_delivery, verify_loomcycle_signature
-from .workspace import (
-    WorkspaceAppError,
-    WorkspaceClient,
-    WorkspaceModeError,
-    WorkspaceToolError,
-    from_workspace,
-)
+# The gRPC client and the workspace client are imported on first use, not
+# here. The gRPC client needs grpcio, and a workspace program (RFC IO §8)
+# imports this package where grpcio is absent; the workspace client pulls in
+# urllib.request, which a gRPC user has no use for. ``from loomcycle import
+# LoomcycleClient`` and ``from loomcycle import from_workspace`` both work.
+_LAZY = {
+    "AgentList": ".client",
+    "LoomcycleClient": ".client",
+    "RunHandle": ".client",
+    "from_workspace": ".workspace",
+    "WorkspaceClient": ".workspace",
+    "WorkspaceAppError": ".workspace",
+    "WorkspaceToolError": ".workspace",
+    "WorkspaceModeError": ".workspace",
+}
 
-# The gRPC client is imported on first use, not here: it needs grpcio, and a
-# workspace program (RFC IO §8) imports this package where grpcio is absent.
-# ``from loomcycle import LoomcycleClient`` still works where it is installed.
-_CLIENT_NAMES = frozenset({"AgentList", "LoomcycleClient", "RunHandle"})
+# Where Dockerfile.workspace vendors this package: there it holds no gRPC
+# client, and PYTHONPATH puts it ahead of a loomcycle pip-installed in a venv.
+_VENDORED_ROOT = "/opt/loomcycle/python"
+
+if TYPE_CHECKING:
+    # Static checkers see the names; a module __getattr__ would make them
+    # accept any attribute, so it exists only at run time.
+    from .client import AgentList, LoomcycleClient, RunHandle
+    from .workspace import (
+        WorkspaceAppError,
+        WorkspaceClient,
+        WorkspaceModeError,
+        WorkspaceToolError,
+        from_workspace,
+    )
+else:
+
+    def __getattr__(name: str) -> Any:
+        module = _LAZY.get(name)
+        if module is None:
+            raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+        if module != ".client":
+            value = getattr(importlib.import_module(module, __name__), name)
+        else:
+            try:
+                value = getattr(importlib.import_module(module, __name__), name)
+            except ModuleNotFoundError as e:
+                raise ModuleNotFoundError(_no_grpc_client_message(name, e), name=e.name) from e
+        globals()[name] = value
+        return value
+
+    def __dir__() -> "list[str]":
+        return sorted(set(globals()) | set(_LAZY))
 
 
-def __getattr__(name: str) -> Any:
-    if name in _CLIENT_NAMES:
-        try:
-            client = importlib.import_module(".client", __name__)
-        except ModuleNotFoundError as e:
-            # The workspace session image vendors this package without the
-            # gRPC client; elsewhere grpcio may simply not be installed.
-            raise ModuleNotFoundError(
-                f"loomcycle.{name} is the gRPC client, which needs grpcio and "
-                f"loomcycle.client ({e}); a workspace program uses "
-                "loomcycle.workspace.from_workspace() instead",
-                name=e.name,
-            ) from e
-        return getattr(client, name)
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+def _no_grpc_client_message(name: str, e: ModuleNotFoundError) -> str:
+    msg = (
+        f"loomcycle.{name} is the gRPC client, which needs grpcio and loomcycle.client ({e}); "
+        "a workspace program uses loomcycle.workspace.from_workspace() instead"
+    )
+    here = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+    if here == os.path.realpath(_VENDORED_ROOT):
+        msg += (
+            f". This is the workspace image's vendored copy at {_VENDORED_ROOT}, which PYTHONPATH "
+            "puts ahead of a loomcycle pip-installed in a venv: to use that one, unset PYTHONPATH "
+            "or run python -I"
+        )
+    return msg
 
-
-def __dir__() -> "list[str]":
-    return sorted(set(globals()) | _CLIENT_NAMES)
 
 __all__ = [
     "LoomcycleClient",
