@@ -271,6 +271,9 @@ type appSelf struct {
 	// workspace is shared with other people (RFC IO Q8).
 	Shared   bool `json:"shared"`
 	Protocol int  `json:"protocol"`
+	// ModelBudget is what the binding's model budget holds and has spent;
+	// absent when the grant has none (RFC IO §5.1).
+	ModelBudget *appSelfBudget `json:"model_budget,omitempty"`
 }
 
 // self answers what key's binding allows, checked as a call is: the switch,
@@ -304,7 +307,8 @@ func (r *appRuns) self(ctx context.Context, key AppBindingKey) (appSelf, *appgra
 		return appSelf{}, refusal
 	}
 	s := appSelf{RunID: key.RunID, Agent: e.live.AgentName, WorkspaceID: key.WorkspaceID, Workspace: b.workspace,
-		Tools: map[string][]string{}, Scopes: append([]string{}, grant.Scopes...), RatePerS: grant.Rate(), Shared: grant.Shared, Protocol: workspace.ApiProtocolVersion}
+		Tools: map[string][]string{}, Scopes: append([]string{}, grant.Scopes...), RatePerS: grant.Rate(), Shared: grant.Shared, Protocol: workspace.ApiProtocolVersion,
+		ModelBudget: b.budget.state()}
 	for t, ops := range grant.Tools {
 		s.Tools[t] = append([]string{}, ops...)
 		s.ToolNames = append(s.ToolNames, t)
