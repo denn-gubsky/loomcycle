@@ -498,19 +498,14 @@ func (s *Server) admitAppLlmFallback(ctx context.Context, est int64) (func(), *a
 }
 
 // appLlmRefusedHere reports whether a call's error was raised by this
-// server before the provider was asked, so nothing can have been billed: the
-// operator key refused to a restricted run (RFC AX), a lane with no room, or
-// the caller's own ctx ending.
-func appLlmRefusedHere(ctx context.Context, err error) bool {
+// server before any network I/O, so nothing can have been billed: the
+// operator key refused to a restricted run (RFC AX), or a lane with no room.
+// A cancel is not among them: one that lands after the request left may
+// still be billed, and a program could cancel every call on purpose (a ctx
+// done before the call is caught by appLlmAttempt, which never calls).
+func appLlmRefusedHere(err error) bool {
 	var exhausted *concurrency.ErrProviderConcurrencyExhausted
-	switch {
-	case errors.Is(err, providers.ErrOperatorKeyForbidden),
-		errors.As(err, &exhausted), concurrency.IsQueueFull(err):
-		return true
-	case ctx.Err() != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)):
-		return true
-	}
-	return false
+	return errors.Is(err, providers.ErrOperatorKeyForbidden) || errors.As(err, &exhausted) || concurrency.IsQueueFull(err)
 }
 
 func appLlmFailed(err error) tools.Result {
@@ -554,11 +549,15 @@ func (s *Server) appLlmAttempt(ctx context.Context, prov providers.Provider, mod
 		}
 	}
 	providerID := prov.ID()
+	if err := ctx.Err(); err != nil {
+		// Gone before the call: nothing sent, nothing charged.
+		return tools.Result{}, err
+	}
 	ch, meter, err := s.callGateway(ctx, prov, provReq)
 	if err != nil {
 		// Refused before a stream: charged by the request's size, as a call
 		// that reported nothing is, when the provider may have billed it.
-		if !appLlmRefusedHere(ctx, err) {
+		if !appLlmRefusedHere(err) {
 			s.settleAppLlm(ctx, providerID, model, newGatewayMeter(provReq))
 		}
 		return tools.Result{}, err

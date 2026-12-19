@@ -683,6 +683,8 @@ type appChatProvider struct {
 	caps    providers.Capabilities
 	callErr error
 	usage   providers.Usage
+	// onCall, when set, runs as the request arrives (a caller leaving).
+	onCall func()
 
 	mu     sync.Mutex
 	reqs   []providers.Request
@@ -704,6 +706,9 @@ func (p *appChatProvider) Call(ctx context.Context, req providers.Request) (<-ch
 	p.reqs = append(p.reqs, req)
 	p.opKeys = append(p.opKeys, providers.OperatorKeyAllowed(ctx))
 	p.mu.Unlock()
+	if p.onCall != nil {
+		p.onCall()
+	}
 	if p.callErr != nil {
 		return nil, p.callErr
 	}
@@ -965,18 +970,56 @@ func TestAppLlm_AnErrorRaisedHereIsNotCharged(t *testing.T) {
 	}{
 		"operator key forbidden": {fmt.Errorf("primary: %w", providers.ErrOperatorKeyForbidden), context.Background(), false},
 		"lane full":              {&concurrency.ErrProviderConcurrencyExhausted{Provider: "primary", Cap: 1}, context.Background(), false},
-		"caller gone":            {context.Canceled, gone, false},
+		"caller gone before":     {nil, gone, false},
 		"provider 503":           {errors.New("primary 503: overloaded"), context.Background(), true},
+		// The provider may bill a request the caller left mid-call; a program
+		// could leave every call on purpose.
+		"caller gone mid-call": {context.Canceled, nil, true},
 	} {
 		prov := &appChatProvider{id: "primary", caps: providers.Capabilities{Streaming: true}, callErr: tc.err}
+		if tc.err == nil {
+			prov.callErr = errors.New("primary 503: overloaded")
+		}
 		srv := appChatServer(map[string]string{"primary": "openai"})
 		m := &appMeter{budget: newAppBudget(&config.AppModelBudget{Tokens: 100000}, AppBindingKey{WorkspaceID: "ws", Gen: 1})}
-		ctx := withAppMeter(tc.ctx, m)
+		base := tc.ctx
+		if base == nil {
+			var leave context.CancelFunc
+			base, leave = context.WithCancel(context.Background())
+			prov.onCall = leave
+		}
+		ctx := withAppMeter(base, m)
 		if res := srv.appLlmChat(ctx, loop.LiveRun{Ctx: ctx, Provider: prov, Model: "m1"}, mustAppLlm(t, `{"messages":[{"role":"user","content":"hi"}]}`)); !res.IsError {
 			t.Errorf("%s: chat = %+v, want the failure", name, res)
 		}
 		if got := m.budget.state().TokensUsed > 0; got != tc.wantCharge {
 			t.Errorf("%s: charged = %v, want %v", name, got, tc.wantCharge)
 		}
+		if reqs, _ := prov.requests(); tc.ctx == gone && len(reqs) != 0 {
+			t.Errorf("%s: the provider got %d requests, want none", name, len(reqs))
+		}
+	}
+}
+
+// An Llm chat that panics after its attempt reached the provider, before the
+// attempt was charged, still spends its admission estimate.
+func TestAppLlm_APanickingChatSpendsItsEstimate(t *testing.T) {
+	const input = `{"messages":[{"role":"user","content":"hi"}],"max_tokens":100}`
+	var res tools.Result
+	var self appSelf
+	runAppModel(t, map[string][]string{"Llm": {"chat"}}, &config.AppModelBudget{Tokens: 100000}, nil,
+		func(r *appModelRun) {
+			r.srv.appRuns.llm = func(context.Context, loop.LiveRun, appLlmInput) tools.Result {
+				panic("cut off after the provider got the request")
+			}
+			res = r.call("Llm", input)
+			var refusal *appgrant.Error
+			if self, refusal = r.srv.appRuns.self(context.Background(), r.key); refusal != nil {
+				t.Errorf("self: %v", refusal)
+			}
+		})
+	wantAppCode(t, "a panicking chat", res, AppCallFailed)
+	if b := self.ModelBudget; b == nil || b.TokensUsed != appModelEstimateTokens(input)+100 {
+		t.Errorf("self's model budget = %+v, want the estimate %d spent", b, appModelEstimateTokens(input)+100)
 	}
 }

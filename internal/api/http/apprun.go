@@ -599,9 +599,11 @@ func (r *appRuns) callChecked(ctx context.Context, key AppBindingKey, tool strin
 	// An admitted model call that reached its tool spends at least its
 	// estimate, failed or not: a provider that answered with an error may
 	// have billed. A call that only may run a model spends it only when it
-	// did (spendFloor). Llm chat is not floored here: appLlmChat charges each
-	// attempt itself, and none that this server refused before the provider.
-	if meter != nil && reached && tool != appgrant.LlmToolName {
+	// did (spendFloor). Llm chat is floored here only when it panicked:
+	// appLlmChat charges each attempt itself, and none that this server
+	// refused before the provider, but a panic may cut an attempt off after
+	// the provider got it and before it was charged.
+	if meter != nil && reached && (tool != appgrant.LlmToolName || broke) {
 		meter.spendFloor(est, d.Model)
 	}
 	return res, rec
