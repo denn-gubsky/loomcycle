@@ -105,26 +105,62 @@ func validAppTool(t string) bool {
 	return true
 }
 
+// appRowNow re-reads a workspace's row as it stands now; ok false when it is
+// gone or cannot be read (a store fault ends nothing and binds nothing).
+type appRowNow func() (store.WorkspaceRow, bool)
+
+// heldBy reports whether cur is a ready workspace the run runID holds.
+func heldBy(cur store.WorkspaceRow, runID string) bool {
+	return cur.State == store.WorkspaceReady && cur.OwnerRunID == runID &&
+		(cur.OwnerKind == "" || cur.OwnerKind == store.WorkspaceOwnerRun)
+}
+
+var errAppNotHeld = appRefused(AppBindingEnded, "the workspace is not held by this run")
+
 // bindWorkspace is the binding of workspace row.ID to e, the live run that
-// holds it: the one already made, or a new one. A binding the workspace has
-// of another run, or of an earlier registration of this one, is ended
-// first.
-func (r *appRuns) bindWorkspace(e *appLiveRun, row store.WorkspaceRow) (AppBindingKey, error) {
+// holds it: the one already made, or a new one. row is the dispatcher's
+// read, which may be stale by the time it gets here; now reads it again.
+//
+//   - A binding of another run is ended only when the row read now still
+//     names this run: a stale row of run A never ends run B's newer one.
+//   - A binding of an earlier registration of this run is ended (a resumed
+//     run binds afresh).
+//   - A new binding is ended at once when the row read after it is
+//     recorded is no longer ready and this run's: a release or park that
+//     moved the row before the record is caught here, and one that moves it
+//     after finds the record (the bookkeeping ends a workspace's binding
+//     again once its row has moved). So no dead binding stays counted
+//     toward the run's bound.
+func (r *appRuns) bindWorkspace(e *appLiveRun, row store.WorkspaceRow, now appRowNow) (AppBindingKey, error) {
 	r.mu.Lock()
 	a, ok := r.addrs[row.ID]
 	if ok && a.e == e && a.key.RunID == row.OwnerRunID {
 		r.mu.Unlock()
 		return a.key, nil
 	}
-	delete(r.addrs, row.ID)
 	r.mu.Unlock()
+	if ok && a.key.RunID != row.OwnerRunID {
+		// Another run's: only if the workspace is this run's now.
+		if cur, found := now(); !found || !heldBy(cur, row.OwnerRunID) {
+			return AppBindingKey{}, errAppNotHeld
+		}
+	}
 	if ok {
-		endAppBinding(a)
+		r.mu.Lock()
+		still := r.addrs[row.ID] == a
+		if still {
+			delete(r.addrs, row.ID)
+		}
+		r.mu.Unlock()
+		if still {
+			endAppBinding(a)
+		}
 	}
 	k, err := r.bind(row.OwnerRunID, row.ID, row.Name)
 	if err != nil {
 		return AppBindingKey{}, err
 	}
+	mine := appAddr{key: k, e: e}
 	r.mu.Lock()
 	if r.runs[row.OwnerRunID] != e {
 		// The run withdrew meanwhile: its finish ended k, and nothing is
@@ -133,13 +169,29 @@ func (r *appRuns) bindWorkspace(e *appLiveRun, row store.WorkspaceRow) (AppBindi
 		return k, nil
 	}
 	if other, raced := r.addrs[row.ID]; raced {
-		// Another call bound it meanwhile: keep that one, end this.
+		// Another call bound it meanwhile: keep that one, end this. Only a
+		// binding of this run is used: another run's (a newer holder's,
+		// recorded since row was read) is never this call's to act as.
 		r.mu.Unlock()
-		endAppBinding(appAddr{key: k, e: e})
+		endAppBinding(mine)
+		if other.key.RunID != row.OwnerRunID {
+			return AppBindingKey{}, errAppNotHeld
+		}
 		return other.key, nil
 	}
-	r.addrs[row.ID] = appAddr{key: k, e: e}
+	r.addrs[row.ID] = mine
 	r.mu.Unlock()
+	// Recorded: a release that ends it from here on finds it; one that
+	// moved the row before is seen now.
+	if cur, found := now(); !found || !heldBy(cur, row.OwnerRunID) {
+		r.mu.Lock()
+		if r.addrs[row.ID] == mine {
+			delete(r.addrs, row.ID)
+		}
+		r.mu.Unlock()
+		endAppBinding(mine)
+		return AppBindingKey{}, errAppNotHeld
+	}
 	return k, nil
 }
 
@@ -148,6 +200,18 @@ func (r *appRuns) endWorkspace(id string) {
 	r.mu.Lock()
 	a, ok := r.addrs[id]
 	delete(r.addrs, id)
+	r.mu.Unlock()
+	if ok {
+		endAppBinding(a)
+	}
+}
+
+// endWorkspaceKeeping ends workspace id's binding but keeps it recorded, so
+// the address answers binding_ended for it until the workspace goes: what
+// the switch going off does.
+func (r *appRuns) endWorkspaceKeeping(id string) {
+	r.mu.Lock()
+	a, ok := r.addrs[id]
 	r.mu.Unlock()
 	if ok {
 		endAppBinding(a)
@@ -225,7 +289,13 @@ func (r *appRuns) self(key AppBindingKey) (appSelf, *appgrant.Error) {
 // named refusal {"error","detail"}.
 func (s *Server) ServeAppAddress(ctx context.Context, row store.WorkspaceRow, call string, body []byte) AppAddressAnswer {
 	r := s.appRuns
-	if r == nil || !r.enabled() {
+	if r == nil {
+		return appAnswer(http.StatusGone, AppBindingEnded, "workspace.app.enabled is off")
+	}
+	if !r.enabled() {
+		// Ended, not only refused: the switch coming back on does not
+		// revive it.
+		r.endWorkspaceKeeping(row.ID)
 		return appAnswer(http.StatusGone, AppBindingEnded, "workspace.app.enabled is off")
 	}
 	var (
@@ -248,7 +318,7 @@ func (s *Server) ServeAppAddress(ctx context.Context, row store.WorkspaceRow, ca
 	if id := tools.RunIdentity(e.live.Ctx); id.TenantID != row.TenantID {
 		return appAnswer(http.StatusGone, AppBindingEnded, "the workspace is not held by this run")
 	}
-	key, err := r.bindWorkspace(e, row)
+	key, err := r.bindWorkspace(e, row, s.appRowNow(ctx, row))
 	if err != nil {
 		code := AppRefusalCode(err)
 		if code == "" {
@@ -371,4 +441,19 @@ func (s *Server) GivesAppAddress(ctx context.Context, row store.WorkspaceRow) bo
 func (s *Server) AppAllowsHostEngine() bool {
 	c := s.cfg()
 	return c != nil && c.Workspace.App.Enabled && c.Workspace.App.AllowHostEngine
+}
+
+// appRowNow reads row's workspace again from the store. With no store
+// nothing can be confirmed, and nothing is bound.
+func (s *Server) appRowNow(ctx context.Context, row store.WorkspaceRow) appRowNow {
+	return func() (store.WorkspaceRow, bool) {
+		if s.store == nil {
+			return store.WorkspaceRow{}, false
+		}
+		cur, err := s.store.WorkspaceGet(ctx, row.TenantID, row.ID)
+		if err != nil {
+			return store.WorkspaceRow{}, false
+		}
+		return cur, true
+	}
 }

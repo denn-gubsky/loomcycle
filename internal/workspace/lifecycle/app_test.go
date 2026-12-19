@@ -106,9 +106,7 @@ func TestApi_AnOpTheHookGivesFindsTheAddressAndReleaseEndsTheBinding(t *testing.
 	if err := f.m.Release(context.Background(), r); err != nil {
 		t.Fatal(err)
 	}
-	if got := rec.endedIDs(); len(got) != 1 || got[0] != r.ID {
-		t.Fatalf("ended %v, want [%s]", got, r.ID)
-	}
+	wantEndedOnly(t, rec.endedIDs(), r.ID)
 }
 
 // Parking a durable workspace ends its binding too: the next run that pins
@@ -125,7 +123,20 @@ func TestApi_ParkingADurableWorkspaceEndsItsBinding(t *testing.T) {
 	if err := f.m.Release(context.Background(), r); err != nil {
 		t.Fatalf("park: %v", err)
 	}
-	if got := rec.endedIDs(); len(got) != 1 || got[0] != r.ID {
-		t.Fatalf("ended %v, want [%s]", got, r.ID)
+	wantEndedOnly(t, rec.endedIDs(), r.ID)
+}
+
+// wantEndedOnly holds that workspace id's binding was ended, after its row
+// moved as well as before (removeWith and unpin end it at both), and no
+// other workspace's.
+func wantEndedOnly(t *testing.T, got []string, id string) {
+	t.Helper()
+	if len(got) != 2 {
+		t.Fatalf("ended %v, want %s before and after its row moved", got, id)
+	}
+	for _, g := range got {
+		if g != id {
+			t.Fatalf("ended %v, want only %s", got, id)
+		}
 	}
 }
