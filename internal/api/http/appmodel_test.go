@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/appgrant"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
@@ -1021,5 +1022,60 @@ func TestAppLlm_APanickingChatSpendsItsEstimate(t *testing.T) {
 	wantAppCode(t, "a panicking chat", res, AppCallFailed)
 	if b := self.ModelBudget; b == nil || b.TokensUsed != appModelEstimateTokens(input)+100 {
 		t.Errorf("self's model budget = %+v, want the estimate %d spent", b, appModelEstimateTokens(input)+100)
+	}
+}
+
+// A fallback target the run's `use model:` denies is refused before it is
+// called, and spends nothing: only the failed first attempt is charged.
+func TestAppLlm_AFallbackTargetTheRunMayNotUseIsRefused(t *testing.T) {
+	primary := &appChatProvider{id: "primary", caps: providers.Capabilities{Streaming: true}, callErr: errors.New("primary 503: overloaded")}
+	next := &appChatProvider{id: "next", caps: providers.Capabilities{Streaming: true}, usage: providers.Usage{InputTokens: 30, OutputTokens: 12}}
+	srv := appChatServer(map[string]string{"primary": "openai", "next": "gemini"})
+	m := &appMeter{budget: newAppBudget(&config.AppModelBudget{Tokens: 100000}, AppBindingKey{WorkspaceID: "ws", Gen: 1})}
+	ctx := tools.WithRunPolicy(authz.WithMode(context.Background(), authz.ModeCompat), tools.RunPolicy{ACL: runACL(t,
+		authz.Rule{Effect: authz.Deny, Actions: []string{"use"}, Resources: []string{"model:m2"}})})
+	ctx = withAppMeter(ctx, m)
+	res := srv.appLlmChat(ctx, appFallbackRun(primary, next, ctx), mustAppLlm(t, `{"messages":[{"role":"user","content":"hi"}]}`))
+	if !res.IsError || !strings.Contains(res.Text, "fallback to next/m2 is refused") {
+		t.Errorf("chat = %+v, want the failure with the refused fallback", res)
+	}
+	if reqs, _ := next.requests(); len(reqs) != 0 {
+		t.Errorf("the denied target got %d requests, want none", len(reqs))
+	}
+	reqs, _ := primary.requests()
+	if len(reqs) != 1 {
+		t.Fatalf("primary requests = %d, want 1", len(reqs))
+	}
+	if got, want := m.budget.state().TokensUsed, usageest.Tokens(usageest.RequestBytes(reqs[0])); got != want {
+		t.Errorf("tokens charged = %d, want %d (the failed first attempt only)", got, want)
+	}
+}
+
+// A fallback attempt passes the tenant's and user's hard token limits as the
+// first does: once the failed attempt takes the tenant past its limit, the
+// fallback is refused unreached.
+func TestAppLlm_AHardLimitRefusesAFallbackAttempt(t *testing.T) {
+	st, err := storesqlite.Open(filepath.Join(t.TempDir(), "limits.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	cfg := &config.Config{Defaults: config.Defaults{Provider: "primary", Model: "m1"},
+		Providers: map[string]config.ProviderConfig{"primary": {Driver: "openai"}, "next": {Driver: "gemini"}}}
+	srv := New(cfg, &stubResolver{p: &appModelProvider{}}, nil, concurrency.New(2, 2, time.Second), st)
+	hard := int64(10)
+	srv.limits.PutLimit(store.TokenLimitRow{Scope: "operator", HardLimit: &hard})
+	primary := &appChatProvider{id: "primary", caps: providers.Capabilities{Streaming: true}, callErr: errors.New("primary 503: overloaded")}
+	next := &appChatProvider{id: "next", caps: providers.Capabilities{Streaming: true}}
+	m := &appMeter{budget: newAppBudget(&config.AppModelBudget{Tokens: 100000}, AppBindingKey{WorkspaceID: "ws", Gen: 1})}
+	ctx := tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{TenantID: "t", UserID: "u"})
+	ctx = withAppMeter(ctx, m)
+	if dec := srv.limits.Check("t", "u"); !dec.Allowed {
+		t.Fatal("the limit refuses before any call: the fixture tests nothing")
+	}
+	res := srv.appLlmChat(ctx, appFallbackRun(primary, next, ctx), mustAppLlm(t, `{"messages":[{"role":"user","content":"hello there, a longer prompt"}]}`))
+	wantAppCode(t, "a fallback past the hard limit", res, AppTokenLimitExceeded)
+	if reqs, _ := next.requests(); len(reqs) != 0 {
+		t.Errorf("the fallback target got %d requests, want none", len(reqs))
 	}
 }
