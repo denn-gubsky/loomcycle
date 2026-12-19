@@ -181,6 +181,10 @@ describe("fromWorkspace: a method with no app mapping is refused by name, unsent
     },
     { name: "path() with a browse override", run: (c) => c.path({ op: "ls", path: "/" }, { scopeId: "someone" }) },
     { name: "connectClientTools", run: (c) => c.connectClientTools({ tools: [], onInvoke: async () => "" } as never) },
+    // Each would hand back a URL holding the address (a capability).
+    { name: "exportSnapshotURL", run: (c) => c.exportSnapshotURL("s1") },
+    { name: "documentAssetUrl", run: (c) => c.documentAssetUrl("c1") },
+    { name: "oauth", run: (c) => c.oauth },
   ];
 
   for (const tc of refused) {

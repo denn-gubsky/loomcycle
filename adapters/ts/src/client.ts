@@ -674,6 +674,16 @@ export class LoomcycleClient {
     return this.app;
   }
 
+  /** Refuses, in workspace mode, a method that would hand the caller the
+   *  base URL (a URL string, a socket, a sign-in helper): there it is the app
+   *  address, a capability that must not end up in a page, a log or a
+   *  redirect. */
+  private refuseInWorkspace(method: string): void {
+    if (this.app) {
+      throw new WorkspaceModeError("workspace_unsupported", `not available to a workspace program: ${method}`);
+    }
+  }
+
   /** The Memory tool, as a model calls it (`{op: "get" | "set" | "search" |
    *  "sql_query" | …, scope, …}`), from a workspace program. Workspace only. */
   async memory(input: WorkspaceToolInput, opts?: { signal?: AbortSignal }): Promise<unknown> {
@@ -704,6 +714,7 @@ export class LoomcycleClient {
   /** The app sign-in helper (RFC FL) for this server: same base URL and
    *  fetch, never this client's bearer. See {@link LoomcycleOAuth}. */
   get oauth(): LoomcycleOAuth {
+    this.refuseInWorkspace("oauth");
     this.oauthHelper ??= new LoomcycleOAuth({ baseUrl: this.ctx.baseUrl, fetch: this.rawFetch });
     return this.oauthHelper;
   }
@@ -3376,6 +3387,7 @@ export class LoomcycleClient {
    *  URL (e.g. `curl -H "Authorization: Bearer $TOKEN" ...`).
    *  There is no token query-param fallback. */
   exportSnapshotURL(snapshotId: string): string {
+    this.refuseInWorkspace("exportSnapshotURL");
     return `${this.ctx.baseUrl}/v1/_snapshots/${encodeURIComponent(snapshotId)}/export`;
   }
 
@@ -3386,9 +3398,7 @@ export class LoomcycleClient {
    *  `WebSocketImpl` (e.g. the `ws` package) on older Node. */
   connectClientTools(opts: ConnectClientToolsOptions): ClientToolHost {
     // A socket, not a fetch: the workspace shim never sees it.
-    if (this.app) {
-      throw new WorkspaceModeError("workspace_unsupported", "not available to a workspace program: connectClientTools");
-    }
+    this.refuseInWorkspace("connectClientTools");
     // With a credential, every (re)connect mints a fresh one-time ticket (a
     // ticket is spent by the handshake); a host outliving one access token
     // mints the next through the provider. Without one (an open-mode
@@ -5445,6 +5455,7 @@ export class LoomcycleClient {
     chunkId: string,
     opts?: { scope?: string; scopeId?: string; tenant?: string },
   ): string {
+    this.refuseInWorkspace("documentAssetUrl");
     const q = new URLSearchParams({ scope: opts?.scope ?? "user" });
     if (opts?.scopeId) q.set("scope_id", opts.scopeId);
     if (opts?.tenant) q.set("tenant", opts.tenant);
