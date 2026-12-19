@@ -6,7 +6,10 @@
 # argv: the largest body a call carries, the most calls in flight, the
 # largest answer frame the worker sends, and optionally the address's name in
 # refusals (default "link"; the app address of RFC IO runs its own instance,
-# with its own secret and bounds, as "app address").
+# with its own secret and bounds, as "app address") and the seconds it waits
+# for an answer (default 120). A call it stops waiting for is told to the
+# worker ("C<id><0>"), which cancels it, so a call answered 504 does not run
+# on unseen.
 #
 # It writes "P<port> <secret>\n" once listening: the address is
 # http://127.0.0.1:<port>/<secret>/. The secret (256 bits, made here) keeps a
@@ -41,11 +44,12 @@ ANSWER_WAIT = 120
 
 
 def main():
-    if len(sys.argv) not in (4, 5) or not all(a.isdigit() for a in sys.argv[1:4]):
-        sys.stderr.write("link relay: takes the body bound, the calls in flight, the answer bound and a name\n")
+    if len(sys.argv) not in (4, 5, 6) or not all(a.isdigit() for a in sys.argv[1:4]) or (len(sys.argv) == 6 and not sys.argv[5].isdigit()):
+        sys.stderr.write("link relay: takes the body bound, the calls in flight, the answer bound, a name and an answer wait\n")
         return 2
     limit, inflight, max_answer = int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])
-    what = sys.argv[4] if len(sys.argv) == 5 else "link"
+    what = sys.argv[4] if len(sys.argv) >= 5 else "link"
+    answer_wait = int(sys.argv[5]) if len(sys.argv) == 6 else ANSWER_WAIT
     body_word = "message" if what == "link" else "request"
     out = sys.stdout.buffer
     src = sys.stdin.buffer
@@ -160,9 +164,13 @@ def main():
             with out_lock:
                 out.write(b"Q" + struct.pack(">II", cid, len(frame)) + frame)
                 out.flush()
-            if not ev.wait(ANSWER_WAIT):
+            if not ev.wait(answer_wait):
                 with waiting_lock:
-                    waiting.pop(cid, None)
+                    gone = waiting.pop(cid, None)
+                if gone is not None:
+                    with out_lock:
+                        out.write(b"C" + struct.pack(">II", cid, 0))
+                        out.flush()
                 self._refuse(504, "unavailable", "the runtime did not answer in time; try again")
                 return
             if slot[1] is None:

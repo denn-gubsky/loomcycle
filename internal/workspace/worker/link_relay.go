@@ -198,13 +198,30 @@ func serveRelay(r io.Reader, in io.Writer, b relayBounds, handle func(context.Co
 		defer mu.Unlock()
 		_, _ = in.Write(append(head[:], out...))
 	}
+	// The relay's cancels ("C", RFC IO PR4): a call it stopped waiting for
+	// is cancelled, so it does not run on with nobody to answer.
+	var (
+		cmu     sync.Mutex
+		cancels = map[uint32]context.CancelFunc{}
+	)
 	for {
 		var head [9]byte
-		if _, err := io.ReadFull(r, head[:]); err != nil || head[0] != 'Q' {
+		if _, err := io.ReadFull(r, head[:]); err != nil || (head[0] != 'Q' && head[0] != 'C') {
 			return
 		}
 		callID := binary.BigEndian.Uint32(head[1:5])
 		n := binary.BigEndian.Uint32(head[5:9])
+		if head[0] == 'C' {
+			if n != 0 {
+				return
+			}
+			cmu.Lock()
+			if c := cancels[callID]; c != nil {
+				c()
+			}
+			cmu.Unlock()
+			continue
+		}
 		if int64(n) > int64(b.frame) {
 			return
 		}
@@ -222,11 +239,21 @@ func serveRelay(r io.Reader, in io.Writer, b relayBounds, handle func(context.Co
 			answer(callID, b.busy)
 			continue
 		}
+		cctx, ccancel := context.WithCancel(ctx)
+		cmu.Lock()
+		cancels[callID] = ccancel
+		cmu.Unlock()
 		wg.Add(1)
 		safego.Go(ctx, "workspace.worker.link-relay-call", func() {
 			defer wg.Done()
 			defer func() { <-slots }()
-			answer(callID, handle(ctx, c))
+			defer func() {
+				cmu.Lock()
+				delete(cancels, callID)
+				cmu.Unlock()
+				ccancel()
+			}()
+			answer(callID, handle(cctx, c))
 		})
 	}
 }

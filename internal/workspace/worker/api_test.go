@@ -1,9 +1,11 @@
 package worker
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -13,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -488,5 +491,155 @@ func TestApi_AKernelsAddressDiesWhenItsCellDropsTheFlag(t *testing.T) {
 	}
 	if out := cell(false, call); !strings.Contains(out, "dead") {
 		t.Fatalf("the kernel's call after a cell without the flag: %s, want its address dead", out)
+	}
+}
+
+// A call the core has not answered within the worker's wait is cancelled on
+// the core and answered 504, on the host address and through a relay alike:
+// nobody waits for it, so it does not run on.
+func TestApi_ACallPastTheWaitIsCancelledOnTheCore(t *testing.T) {
+	for _, relay := range []bool{false, true} {
+		g := newApiRig(t, "r1")
+		if relay {
+			requirePython(t)
+			// The relay script on the host engine, as the link's relay tests
+			// run it.
+			g.w.opt.Engine = workspace.EngineContainer
+		}
+		g.w.apiWaitForTest = 300 * time.Millisecond
+		cancelled := make(chan struct{}, 1)
+		u, err := g.w.apiURL(context.Background(), "ws_a", filepath.Join(g.w.opt.Root, "ws_a"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		g.cores["r1"].SetApi(func(ctx context.Context, _ store.WorkspaceRow, _ dispatch.ApiCall) dispatch.ApiAnswer {
+			<-ctx.Done()
+			cancelled <- struct{}{}
+			return dispatch.ApiAnswer{Status: http.StatusOK}
+		}, func() bool { return true })
+		start := time.Now()
+		code, _, body := apiDo(t, http.MethodPost, u+"/v1/call", "", []byte(`{"tool":"Path","input":{}}`))
+		if code != http.StatusGatewayTimeout || !strings.Contains(body, "cancelled") {
+			t.Fatalf("relay %v: a call past the wait = %d %s", relay, code, body)
+		}
+		select {
+		case <-cancelled:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("relay %v: the core's call was not cancelled", relay)
+		}
+		if took := time.Since(start); os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") == "" && took > 5*time.Second {
+			t.Errorf("relay %v: answered after %v", relay, took)
+		}
+	}
+}
+
+// A call the relay stops waiting for is cancelled on the worker: the
+// relay's "C" frame names it, and the handler's ctx ends.
+func TestServeRelay_ACancelFrameCancelsItsCall(t *testing.T) {
+	toWorker, relayOut := io.Pipe()
+	workerOut, fromWorker := io.Pipe()
+	go func() { _, _ = io.Copy(io.Discard, workerOut) }()
+	started, cancelled := make(chan struct{}), make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		serveRelay(toWorker, fromWorker, relayBounds{frame: 1 << 20, answer: 1 << 20, inFlight: 4, busy: apiBusy()},
+			func(ctx context.Context, _ linkRelayCall) linkReply {
+				close(started)
+				<-ctx.Done()
+				close(cancelled)
+				return linkText(http.StatusGatewayTimeout, "unavailable", "cancelled")
+			})
+	}()
+	frame := func(kind byte, id uint32, body []byte) []byte {
+		h := []byte{kind, 0, 0, 0, 0, 0, 0, 0, 0}
+		binary.BigEndian.PutUint32(h[1:5], id)
+		binary.BigEndian.PutUint32(h[5:9], uint32(len(body)))
+		return append(h, body...)
+	}
+	q, _ := json.Marshal(linkRelayCall{Method: http.MethodPost, Path: "v1/call"})
+	if _, err := relayOut.Write(frame('Q', 7, q)); err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	// A cancel for another id cancels nothing.
+	if _, err := relayOut.Write(frame('C', 8, nil)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-cancelled:
+		t.Fatal("a cancel for another call cancelled this one")
+	case <-time.After(100 * time.Millisecond):
+	}
+	if _, err := relayOut.Write(frame('C', 7, nil)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-cancelled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the relay's cancel did not reach the call")
+	}
+	_ = relayOut.Close()
+	<-done
+}
+
+// The relay script waits the seconds its argv names, then answers 504 and
+// tells the worker the call it gave up on.
+func TestRelayScript_GivesUpAtItsWaitAndSendsACancel(t *testing.T) {
+	requirePython(t)
+	cmd := exec.Command("python3", "-I", "-c", linkRelaySource, "1024", "2", "1024", "app address", "1")
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stdin.Close(); _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	r := bufio.NewReader(stdout)
+	line, err := r.ReadString('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, secret, ok := parseLinkRelayReady(line)
+	if !ok {
+		t.Fatalf("ready line %q", line)
+	}
+	type reply struct {
+		code int
+		body string
+	}
+	got := make(chan reply, 1)
+	go func() {
+		resp, err := http.Post(fmt.Sprintf("http://127.0.0.1:%d/%s/v1/call", port, secret), "application/json", strings.NewReader(`{}`))
+		if err != nil {
+			got <- reply{}
+			return
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		got <- reply{resp.StatusCode, string(b)}
+	}()
+	var head [9]byte
+	if _, err := io.ReadFull(r, head[:]); err != nil || head[0] != 'Q' {
+		t.Fatalf("first frame %q, %v", head[:1], err)
+	}
+	id := binary.BigEndian.Uint32(head[1:5])
+	if _, err := io.CopyN(io.Discard, r, int64(binary.BigEndian.Uint32(head[5:9]))); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if _, err := io.ReadFull(r, head[:]); err != nil || head[0] != 'C' || binary.BigEndian.Uint32(head[1:5]) != id || binary.BigEndian.Uint32(head[5:9]) != 0 {
+		t.Fatalf("second frame %v, %v; want C for call %d", head, err, id)
+	}
+	if took := time.Since(start); os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") == "" && (took < 500*time.Millisecond || took > 3*time.Second) {
+		t.Errorf("gave up after %v, want about the 1s its argv names", took)
+	}
+	if rep := <-got; rep.code != http.StatusGatewayTimeout {
+		t.Fatalf("the program's answer = %d %s, want 504", rep.code, rep.body)
 	}
 }

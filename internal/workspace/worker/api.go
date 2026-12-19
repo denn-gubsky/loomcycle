@@ -54,9 +54,15 @@ const maxApiRelayFrame = workspace.ApiMaxRequestBytes*4/3 + 16<<10
 // maxApiRelayAnswer bounds one answer frame the worker sends the relay.
 const maxApiRelayAnswer = workspace.ApiMaxAnswerBytes*4/3 + 64<<10
 
-// apiWriteTimeout bounds the host address's answer: a tool call may run long
-// (a large export), but not without end.
-const apiWriteTimeout = 10 * time.Minute
+// apiAnswerWait bounds one call, program to core and back: a tool call may
+// run long (a large export), but not without end. The worker cancels the
+// core's call at it and answers 504, so a call nobody waits for does not run
+// on; the address itself waits a little longer (apiAddressWait), so the
+// worker's answer, not a bare give-up, is what the program sees.
+const (
+	apiAnswerWait  = 10 * time.Minute
+	apiAddressWait = apiAnswerWait + 30*time.Second
+)
 
 // setAPI records whether workspace id's processes get the app address, as
 // its latest cell said: a kernel outlives the cell that started it. A
@@ -157,7 +163,7 @@ func (w *worker) apiURL(ctx context.Context, id, real string) (string, error) {
 // hostApi serves workspace id's app calls on a loopback port of its own.
 func (w *worker) hostApi(id string) (string, func(), <-chan struct{}, error) {
 	slots := make(chan struct{}, workspace.ApiMaxInFlight)
-	return hostAddress(apiWriteTimeout, func(rw http.ResponseWriter, r *http.Request, rest string) {
+	return hostAddress(apiAddressWait, func(rw http.ResponseWriter, r *http.Request, rest string) {
 		select {
 		case slots <- struct{}{}:
 			defer func() { <-slots }()
@@ -187,7 +193,8 @@ func (w *worker) hostApi(id string) (string, func(), <-chan struct{}, error) {
 // and bounds.
 func (w *worker) relayApi(ctx context.Context, id, real string) (string, func(), <-chan struct{}, error) {
 	return w.startRelay(ctx, id, real, "app address",
-		[]string{strconv.Itoa(workspace.ApiMaxRequestBytes), strconv.Itoa(workspace.ApiMaxInFlight), strconv.Itoa(maxApiRelayAnswer), "app address"},
+		[]string{strconv.Itoa(workspace.ApiMaxRequestBytes), strconv.Itoa(workspace.ApiMaxInFlight), strconv.Itoa(maxApiRelayAnswer), "app address",
+			strconv.Itoa(int(apiAddressWait / time.Second))},
 		func(r io.Reader, in io.Writer) { w.serveApiRelay(id, r, in) })
 }
 
@@ -240,6 +247,25 @@ func (w *worker) apiRequest(ctx context.Context, id, method, path string, body [
 // replica (RFC IO Q-A); an owner the worker is not attached to, or a second
 // redirect, is answered run_not_live.
 func (w *worker) apiCall(ctx context.Context, id, call string, body []byte) linkReply {
+	ctx, cancel := context.WithTimeout(ctx, w.apiWait())
+	defer cancel()
+	rep := w.apiRoute(ctx, id, call, body)
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return linkText(http.StatusGatewayTimeout, "unavailable", "the call did not finish in time and was cancelled")
+	}
+	return rep
+}
+
+// apiWait is apiAnswerWait, or a test's shorter one.
+func (w *worker) apiWait() time.Duration {
+	if w.apiWaitForTest > 0 {
+		return w.apiWaitForTest
+	}
+	return apiAnswerWait
+}
+
+// apiRoute carries the call, redirected once to the replica the core names.
+func (w *worker) apiRoute(ctx context.Context, id, call string, body []byte) linkReply {
 	client, replica := w.links.pickWithReplica()
 	if client == nil {
 		return linkText(http.StatusServiceUnavailable, "unavailable", "the workspace worker is not attached to the runtime; try again")

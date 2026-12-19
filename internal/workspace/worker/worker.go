@@ -432,6 +432,8 @@ type worker struct {
 	// links are the attached connections a session's request out is sent
 	// to the core on (egress_client.go).
 	links egressLinks
+	// apiWaitForTest, when set, replaces apiAnswerWait. Tests only.
+	apiWaitForTest time.Duration
 	// mech is the checkpoint mechanism probed at start (RFC GW §5.4);
 	// empty copies.
 	mech string
