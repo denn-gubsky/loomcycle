@@ -3,6 +3,8 @@ package worker
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -33,9 +35,10 @@ import (
 
 // RFC IO PR4: a workspace program's app address on the worker.
 
-// apiRig is a host worker attached to one dispatcher per replica, each
-// answering Api streams with answer (the host engine allowed), holding ws_a
-// and ws_b of run-a and run-b.
+// apiRig is a personal host worker of acme's alice attached to one
+// dispatcher per replica, each answering Api streams with answer (the host
+// engine allowed: a personal worker serves one person), holding ws_a and
+// ws_b of run-a and run-b.
 type apiRig struct {
 	w *worker
 	// cores are the dispatchers by replica id.
@@ -53,9 +56,11 @@ func newApiRig(t *testing.T, replicas ...string) *apiRig {
 	g.answer = func(string, store.WorkspaceRow, dispatch.ApiCall) dispatch.ApiAnswer {
 		return dispatch.ApiAnswer{Status: http.StatusOK, Body: []byte(`{"result":"ok","is_error":false}`)}
 	}
+	sum := sha256.Sum256([]byte("alice"))
+	workerID := "user:acme/" + hex.EncodeToString(sum[:])[:16] + "/w1"
 	rows := &rowStore{rows: []store.WorkspaceRow{
-		{ID: "ws_a", TenantID: "acme", UserID: "alice", WorkerID: "tenant:acme/w1", OwnerRunID: "run-a", State: store.WorkspaceReady},
-		{ID: "ws_b", TenantID: "acme", UserID: "alice", WorkerID: "tenant:acme/w1", OwnerRunID: "run-b", State: store.WorkspaceReady},
+		{ID: "ws_a", TenantID: "acme", UserID: "alice", WorkerID: workerID, OwnerRunID: "run-a", State: store.WorkspaceReady},
+		{ID: "ws_b", TenantID: "acme", UserID: "alice", WorkerID: workerID, OwnerRunID: "run-b", State: store.WorkspaceReady},
 	}}
 	root := t.TempDir()
 	for _, id := range []string{"ws_a", "ws_b"} {
@@ -75,12 +80,13 @@ func newApiRig(t *testing.T, replicas ...string) *apiRig {
 		if err != nil {
 			t.Fatal(err)
 		}
-		d := dispatch.New(dispatch.Options{ReplicaID: replica})
+		d := dispatch.New(dispatch.Options{ReplicaID: replica, PersonalWorkers: func() bool { return true }})
 		d.Activate(rows, func(_ context.Context, bearer string) (auth.Principal, bool) {
 			if bearer != linkWorkerToken {
 				return auth.Principal{}, false
 			}
-			return auth.Principal{TenantID: "acme", Subject: "worker", Scopes: []string{auth.ScopeWorkersAttach}, TokenDefID: "def-w"}, true
+			return auth.Principal{TenantID: "acme", Subject: "alice", Scopes: []string{auth.ScopeWorkersAttach}, TokenDefID: "def-w",
+				Restrictions: auth.Restrictions{WorkerPersonal: true}}, true
 		})
 		d.SetApi(func(_ context.Context, row store.WorkspaceRow, c dispatch.ApiCall) dispatch.ApiAnswer {
 			g.mu.Lock()
