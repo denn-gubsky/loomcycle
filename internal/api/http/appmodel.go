@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 
 	"github.com/denn-gubsky/loomcycle/internal/appgrant"
+	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
@@ -489,6 +490,22 @@ func (s *Server) admitAppLlmFallback(ctx context.Context, est int64) (func(), *a
 	return m.budget.reserve(est)
 }
 
+// appLlmRefusedHere reports whether a call's error was raised by this
+// server before the provider was asked, so nothing can have been billed: the
+// operator key refused to a restricted run (RFC AX), a lane with no room, or
+// the caller's own ctx ending.
+func appLlmRefusedHere(ctx context.Context, err error) bool {
+	var exhausted *concurrency.ErrProviderConcurrencyExhausted
+	switch {
+	case errors.Is(err, providers.ErrOperatorKeyForbidden),
+		errors.As(err, &exhausted), concurrency.IsQueueFull(err):
+		return true
+	case ctx.Err() != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)):
+		return true
+	}
+	return false
+}
+
 func appLlmFailed(err error) tools.Result {
 	return tools.Result{Text: "Llm chat: the model call failed: " + err.Error(), IsError: true}
 }
@@ -533,8 +550,10 @@ func (s *Server) appLlmAttempt(ctx context.Context, prov providers.Provider, mod
 	ch, meter, err := s.callGateway(ctx, prov, provReq)
 	if err != nil {
 		// Refused before a stream: charged by the request's size, as a call
-		// that reported nothing is. The provider may have billed it.
-		s.settleAppLlm(ctx, providerID, model, newGatewayMeter(provReq))
+		// that reported nothing is, when the provider may have billed it.
+		if !appLlmRefusedHere(ctx, err) {
+			s.settleAppLlm(ctx, providerID, model, newGatewayMeter(provReq))
+		}
 		return tools.Result{}, err
 	}
 	resp, callErr := collectProviderEventsIntoResponse(ch, newLLMID(), newRequestID(), providerID, model)

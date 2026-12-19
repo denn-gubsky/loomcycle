@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -948,5 +949,34 @@ func TestAppModel_PlainExtractThatRanNoModelSpendsNothing(t *testing.T) {
 		})
 	if b := self.ModelBudget; b == nil || b.TokensUsed != 0 {
 		t.Errorf("self's model budget = %+v, want nothing spent", b)
+	}
+}
+
+// An attempt this server refused before asking the provider (the operator
+// key barred, a full lane, the caller gone) can have billed nothing and is
+// not charged; a provider's own error is.
+func TestAppLlm_AnErrorRaisedHereIsNotCharged(t *testing.T) {
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	for name, tc := range map[string]struct {
+		err        error
+		ctx        context.Context
+		wantCharge bool
+	}{
+		"operator key forbidden": {fmt.Errorf("primary: %w", providers.ErrOperatorKeyForbidden), context.Background(), false},
+		"lane full":              {&concurrency.ErrProviderConcurrencyExhausted{Provider: "primary", Cap: 1}, context.Background(), false},
+		"caller gone":            {context.Canceled, gone, false},
+		"provider 503":           {errors.New("primary 503: overloaded"), context.Background(), true},
+	} {
+		prov := &appChatProvider{id: "primary", caps: providers.Capabilities{Streaming: true}, callErr: tc.err}
+		srv := appChatServer(map[string]string{"primary": "openai"})
+		m := &appMeter{budget: newAppBudget(&config.AppModelBudget{Tokens: 100000}, AppBindingKey{WorkspaceID: "ws", Gen: 1})}
+		ctx := withAppMeter(tc.ctx, m)
+		if res := srv.appLlmChat(ctx, loop.LiveRun{Ctx: ctx, Provider: prov, Model: "m1"}, mustAppLlm(t, `{"messages":[{"role":"user","content":"hi"}]}`)); !res.IsError {
+			t.Errorf("%s: chat = %+v, want the failure", name, res)
+		}
+		if got := m.budget.state().TokensUsed > 0; got != tc.wantCharge {
+			t.Errorf("%s: charged = %v, want %v", name, got, tc.wantCharge)
+		}
 	}
 }
