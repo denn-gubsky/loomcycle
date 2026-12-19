@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"sync/atomic"
 
 	"github.com/denn-gubsky/loomcycle/internal/appgrant"
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -75,12 +76,16 @@ func appSpendsModel(tool string, d appgrant.Decision) bool {
 	return d.Model || (tool == "File" && d.ForceOCRNever && !d.ForceNoSTT)
 }
 
-// appSpendsItsEstimate reports whether a call's model work is charged to no
-// binding when it happens, so the call spends its estimate when it is made:
-// Memory add with infer queues the messages for the consolidator, whose
-// model call runs later as its own work.
-func appSpendsItsEstimate(tool string, d appgrant.Decision) bool {
-	return tool == "Memory" && d.Model
+// appRefusedBeforeModel reports whether a call's result is a refusal given
+// before any model was reached: a grant, policy or input refusal (the
+// permission and validation categories). Any other error may have come back
+// from a provider that was reached and may have billed, and nothing tells
+// those apart in general, so it is treated as reached.
+func appRefusedBeforeModel(res tools.Result) bool {
+	if !res.IsError || res.Error == nil {
+		return false
+	}
+	return res.Error.Category == tools.CategoryPermission || res.Error.Category == tools.CategoryValidation
 }
 
 // appBudget is one binding's model_budget and what it has spent.
@@ -178,6 +183,10 @@ type appMeter struct {
 	budget *appBudget
 	// emit is the run's emit, closed once the run ends.
 	emit func(providers.Event)
+	// tokens is what the call has charged so far. A model call that
+	// charged none is charged its admission estimate as a floor
+	// (spendFloor).
+	tokens atomic.Int64
 }
 
 type ctxKeyAppMeter struct{}
@@ -209,8 +218,24 @@ func (m *appMeter) spendRow(row store.TokenUsageRow) {
 }
 
 func (m *appMeter) spend(tokens int64, usd float64) {
+	if tokens > 0 {
+		m.tokens.Add(tokens)
+	}
 	if w := m.budget.charge(tokens, usd); w != nil && m.emit != nil {
 		m.emit(providers.Event{Type: providers.EventLimit, Limit: w})
+	}
+}
+
+// spendFloor charges est when the call's model work charged no tokens. Not
+// every model call writes tokens: an STT engine billed by the second writes
+// its seconds and no tokens, an OCR engine billed by the page likewise, a
+// decision or classifier call whose provider reports no usage writes
+// nothing, and Memory add with infer queues its model call for the
+// consolidator, which runs later as its own work. Without the floor such a
+// call would spend nothing from a tokens-only budget, however often it ran.
+func (m *appMeter) spendFloor(est int64) {
+	if est > 0 && m.tokens.Load() == 0 {
+		m.spend(est, 0)
 	}
 }
 

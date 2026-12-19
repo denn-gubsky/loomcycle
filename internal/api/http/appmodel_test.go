@@ -84,6 +84,8 @@ type appSpendTool struct {
 	name  string
 	ran   atomic.Int32
 	spend func(ctx context.Context)
+	// answer, when set, is what the call returns in place of success.
+	answer atomic.Pointer[tools.Result]
 }
 
 func (a *appSpendTool) Name() string                 { return a.name }
@@ -93,6 +95,9 @@ func (a *appSpendTool) Execute(ctx context.Context, _ json.RawMessage) (tools.Re
 	a.ran.Add(1)
 	if a.spend != nil {
 		a.spend(ctx)
+	}
+	if res := a.answer.Load(); res != nil {
+		return *res, nil
 	}
 	return tools.Result{Text: `{"ok":true}`}, nil
 }
@@ -471,5 +476,141 @@ func TestAppLlm_ARestrictedRunsChatRefusesTheOperatorKey(t *testing.T) {
 	}
 	if prov.lastOpKeyAllowed.Load() {
 		t.Error("a restricted run's chat call was made with the operator's key allowed")
+	}
+}
+
+// A model call whose usage carries no tokens spends its admission estimate:
+// an STT engine billed by the second writes seconds and no tokens, and
+// without the floor a plain extract of a recording would spend nothing from
+// a tokens-only budget however often it ran.
+func TestAppModel_ZeroTokenTranscriptionSpendsTheEstimate(t *testing.T) {
+	const input = `{"op":"extract","path":"talk.mp3"}`
+	var results []tools.Result
+	r := runAppModel(t, map[string][]string{"File": {"extract", "transcribe"}}, &config.AppModelBudget{Tokens: 2500},
+		map[string]func(*appModelRun, context.Context){"File": func(r *appModelRun, ctx context.Context) {
+			if err := r.srv.RecordTranscriptionUsage(ctx, TranscriptionUsage{Purpose: store.UsagePurposeSTT,
+				Provider: "openai", Model: "whisper-1", AudioSeconds: 90}); err != nil {
+				t.Errorf("record: %v", err)
+			}
+		}},
+		func(r *appModelRun) {
+			for range 3 {
+				results = append(results, r.call("File", input))
+			}
+		})
+	for i, res := range results[:2] {
+		if res.IsError {
+			t.Fatalf("extract %d within the budget = %+v", i, res)
+		}
+	}
+	wantAppCode(t, "an extract once two estimates are spent", results[2], AppBudgetExhausted)
+	if !strings.Contains(results[2].Text, "speech-to-text") {
+		t.Errorf("the refusal = %q, want it to say a plain extract may need speech-to-text", results[2].Text)
+	}
+	if n := r.tools["File"].ran.Load(); n != 2 {
+		t.Errorf("File ran %d times, want 2", n)
+	}
+	var stt int
+	for _, row := range r.usage {
+		if row.Purpose == store.UsagePurposeSTT && row.Origin == store.UsageOriginApp {
+			stt++
+		}
+	}
+	if stt != 2 {
+		t.Errorf("stt rows with origin app = %d, want 2: %+v", stt, r.usage)
+	}
+}
+
+// A decision call whose provider reports no usage writes no row (the
+// decision service books only tokens it is told of); it still spends its
+// estimate.
+func TestAppModel_DecisionReportingNoUsageSpendsTheEstimate(t *testing.T) {
+	var results []tools.Result
+	r := runAppModel(t, map[string][]string{"Decision": {"call"}}, &config.AppModelBudget{Tokens: 2500},
+		map[string]func(*appModelRun, context.Context){"Decision": nil},
+		func(r *appModelRun) {
+			for range 3 {
+				results = append(results, r.call("Decision", `{}`))
+			}
+		})
+	for i, res := range results[:2] {
+		if res.IsError {
+			t.Fatalf("call %d within the budget = %+v", i, res)
+		}
+	}
+	wantAppCode(t, "a call once two estimates are spent", results[2], AppBudgetExhausted)
+	if n := r.tools["Decision"].ran.Load(); n != 2 {
+		t.Errorf("Decision ran %d times, want 2", n)
+	}
+}
+
+// A model call that fails after its tool ran spends its estimate (the
+// provider may have billed); one its tool refused before any model was
+// called spends nothing.
+func TestAppModel_FailedCallSpendsTheEstimateARefusedOneDoesNot(t *testing.T) {
+	var self appSelf
+	runAppModel(t, map[string][]string{"Decision": {"call"}}, &config.AppModelBudget{Tokens: 100000},
+		map[string]func(*appModelRun, context.Context){"Decision": nil},
+		func(r *appModelRun) {
+			dec := r.tools["Decision"]
+			dec.answer.Store(&tools.Result{Text: "bad questions", IsError: true,
+				Error: &tools.ErrorInfo{Category: tools.CategoryValidation}})
+			if res := r.call("Decision", `{}`); !res.IsError {
+				t.Errorf("a refused call = %+v", res)
+			}
+			dec.answer.Store(&tools.Result{Text: "the decision model failed", IsError: true,
+				Error: &tools.ErrorInfo{Category: tools.CategoryTransient}})
+			if res := r.call("Decision", `{}`); !res.IsError {
+				t.Errorf("a failed call = %+v", res)
+			}
+			var refusal *appgrant.Error
+			if self, refusal = r.srv.appRuns.self(context.Background(), r.key); refusal != nil {
+				t.Errorf("self: %v", refusal)
+			}
+		})
+	if b := self.ModelBudget; b == nil || b.TokensUsed != appModelCallReserve+appModelEstimateTokens(`{}`) {
+		t.Errorf("self's model budget = %+v, want one estimate spent (the failed call's)", b)
+	}
+}
+
+// Calls running at once each count what the others hold: four reserving
+// against a budget that fits one estimate admit exactly one.
+func TestAppBudget_ConcurrentReservationsAdmitOnlyWhatFits(t *testing.T) {
+	b := newAppBudget(&config.AppModelBudget{Tokens: 1000}, AppBindingKey{WorkspaceID: "ws", Gen: 1})
+	var (
+		start   = make(chan struct{})
+		wg      sync.WaitGroup
+		mu      sync.Mutex
+		allowed int
+		holds   []func()
+	)
+	for range 4 {
+		wg.Go(func() {
+			<-start
+			release, refusal := b.reserve(600)
+			if refusal != nil {
+				if refusal.Code != AppBudgetExhausted {
+					t.Errorf("refusal = %v", refusal)
+				}
+				return
+			}
+			mu.Lock()
+			allowed++
+			holds = append(holds, release)
+			mu.Unlock()
+		})
+	}
+	close(start)
+	wg.Wait()
+	if allowed != 1 {
+		t.Errorf("%d of 4 concurrent reservations allowed, want exactly 1", allowed)
+	}
+	for _, h := range holds {
+		h()
+	}
+	if release, refusal := b.reserve(600); refusal != nil {
+		t.Errorf("a reservation after the holder released = %v", refusal)
+	} else {
+		release()
 	}
 }
