@@ -383,6 +383,11 @@ export const agentDefRegistry: DefRegistry = {
           hint: "Toolchains every workspace it opens must have, added to what it asks for." },
         { key: "feed_tools", label: "Feed tools", group: "capabilities", type: "string-list", placeholder: "mcp__weather__current",
           hint: "MCP tools a surface it opens may poll as a live feed, each named exactly as mcp__<server>__<tool>; list only tools safe to call again and again. The agent must hold each tool too." },
+        // JSON, as tool_modes is: a map of tool to exact ops plus a nested
+        // model budget, which no flat control here can edit.
+        { key: "app", label: "App grant", group: "capabilities", type: "json",
+          hint: "Lets a program in a workspace this agent opens call loomcycle as the run (RFC IO), as a JSON object: tools (a map of tool to its exact ops, an op-less tool as [\"call\"]), scopes, rate_per_s, model_budget {tokens, usd} (needed for a model op) and shared. Never more than the run holds; needs workspace.app.enabled on the runtime. Absent, a program exchanges messages only.",
+          placeholder: '{"tools": {"Document": ["get_document", "search"]}, "scopes": ["user"]}', unsetMeans: "no app address" },
       ] },
     { key: "statement_methods", label: "Statement methods", group: "capabilities", type: "string-list",
       hint: "What the agent's runs may do with document statements: rule (its code found the relation), extractor (a model it drives found it) and judge are for a code-js agent only; link asserts its tenant link_chunks instead of filing them for review; remember lets it call Document remember. A sub-agent holds only its own definition's methods.",
