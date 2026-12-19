@@ -181,9 +181,31 @@ func testGuestEndDisablesAndAdmittingAgainRevivesTheRow(t *testing.T, s store.St
 	again := admission("acme")
 	again.At, again.By, again.AccessMode, again.Note = end.Add(time.Hour), "op2", "isolated", "second"
 	again.AddGroups, again.RemoveGroups = []string{"docs"}, []string{"devs"}
+	// A removal running a stage holds the admission; one only pending goes,
+	// so it never unbinds or erases the user this makes active.
+	if ok, err := s.AuthRemovalStart(ctx, store.AuthRemovalRow{TenantID: "acme", Subject: guestAlice, Reason: store.RemovalReasonOperator,
+		DisabledAt: end, UnbindDueAt: end.Add(time.Hour), CreatedBy: "op"}); err != nil || !ok {
+		t.Fatalf("removal: %v %v", ok, err)
+	}
+	if ok, err := s.AuthRemovalClaimStage(ctx, "acme", guestAlice, store.RemovalStageUnbinding); err != nil || !ok {
+		t.Fatalf("claim: %v %v", ok, err)
+	}
+	var held *store.ErrConflict
+	if _, err := s.GuestAdmit(ctx, again); !errors.As(err, &held) || held.Kind != "removal" {
+		t.Fatalf("admitting while the removal runs a stage: %v", err)
+	}
+	if g, err := s.GuestGet(ctx, "acme", guestAlice); err != nil || g.EndedAt.IsZero() {
+		t.Fatalf("the refused admission revived the membership: %+v, %v", g, err)
+	}
+	if ok, err := s.AuthRemovalMarkUnbound(ctx, "acme", guestAlice, end.Add(time.Hour)); err != nil || !ok {
+		t.Fatalf("unbound: %v %v", ok, err)
+	}
 	g, err = s.GuestAdmit(ctx, again)
 	if err != nil || !g.Live(again.At) || g.Note != "second" || g.CreatedBy != "op2" || g.AccessMode != "isolated" || g.EndReason != "" {
 		t.Fatalf("admitted again = %+v, %v", g, err)
+	}
+	if _, err := s.AuthRemovalGet(ctx, "acme", guestAlice); !errors.As(err, &nf) {
+		t.Fatalf("the pending removal outlived the admission: %v", err)
 	}
 	u, err := s.UserGet(ctx, "acme", guestAlice)
 	if err != nil || u.Status != "active" || !u.CreatedAt.Equal(born.CreatedAt) {

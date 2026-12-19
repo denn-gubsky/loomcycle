@@ -131,6 +131,20 @@ func guestUserWrite(ctx context.Context, tx Querier, a store.GuestAdmission, sub
 			return fmt.Errorf("user: %w", err)
 		}
 		if n > 0 {
+			// A removal still pending would go on to unbind, or erase, the
+			// user just made active. One running such a stage right now is
+			// waited out, as a re-enable waits (the admission rolls back).
+			if _, err := tx.Exec(ctx, subjectRemovalRecord+` AND stage = ''`, a.TenantID, subject); err != nil {
+				return fmt.Errorf("removal: %w", err)
+			}
+			var busy int
+			if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM auth_removals WHERE tenant_id = ? AND subject = ?`,
+				a.TenantID, subject).Scan(&busy); err != nil {
+				return fmt.Errorf("removal: %w", err)
+			}
+			if busy > 0 {
+				return &store.ErrConflict{Kind: "removal", ID: subject}
+			}
 			return nil
 		}
 	}
