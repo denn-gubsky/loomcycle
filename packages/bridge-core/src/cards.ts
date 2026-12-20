@@ -30,7 +30,31 @@ export interface CardButton {
   id: string;
   label: string;
   action: CardAction;
+  /** How much the agent recommends this option (RFC IQ), for a platform whose
+   *  buttons have styles. Absent when it is unmarked. The card's text says
+   *  the same in words, so a platform with no fitting style loses nothing. */
+  emphasis?: Emphasis;
 }
+
+/** The band of a recommendation level above 0: from 0.9, from 0.5, below. The
+ *  Web UI uses the same edges, so one question looks alike everywhere. */
+export type Emphasis = "strong" | "good" | "slight";
+
+/** recommendedEmphasis reads an option's band from an Interruption's
+ *  recommended, which maps an option's text to a level from 0.0 to 1.0. It is
+ *  read as an unknown: a loomcycle older than RFC IQ sends none, and anything
+ *  but a number above 0 is unmarked. */
+export function recommendedEmphasis(recommended: unknown, option: string): Emphasis | undefined {
+  if (!recommended || typeof recommended !== "object") return undefined;
+  const level = (recommended as Record<string, unknown>)[option];
+  if (typeof level !== "number" || !(level > 0)) return undefined;
+  if (level >= 0.9) return "strong";
+  return level >= 0.5 ? "good" : "slight";
+}
+
+/** What the numbered line of a marked option ends with; a slight one is not
+ *  named. */
+const EMPHASIS_LABEL: Record<Emphasis, string> = { strong: " (recommended)", good: " (acceptable)", slight: "" };
 
 export type CanonicalCard =
   | {
@@ -79,10 +103,17 @@ export const ANSWER_HINT = "Reply with a number, or tap a button.";
 export const ANSWER_HINT_OTHER = "Reply with a number or type your own answer, or tap a button.";
 
 /** numberedOptions is the text a question card shows for its options: each
- *  one numbered, then how to answer. Empty for a free-text question. */
-export function numberedOptions(options: readonly string[], allowOther: boolean): string {
+ *  one numbered, then how to answer. Empty for a free-text question. A marked
+ *  option's line also says so (RFC IQ); that label is shown only, and is never
+ *  part of the answer. */
+export function numberedOptions(options: readonly string[], allowOther: boolean, recommended?: unknown): string {
   if (options.length === 0) return "";
-  const lines = options.map((o, i) => `${i + 1}. ${o}`).join("\n");
+  const lines = options
+    .map((o, i) => {
+      const emphasis = recommendedEmphasis(recommended, o);
+      return `${i + 1}. ${o}${emphasis ? EMPHASIS_LABEL[emphasis] : ""}`;
+    })
+    .join("\n");
   return `${lines}\n\n${allowOther ? ANSWER_HINT_OTHER : ANSWER_HINT}`;
 }
 
