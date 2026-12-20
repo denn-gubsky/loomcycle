@@ -1457,6 +1457,10 @@ type InterruptionEventInfo struct {
 	// AllowOther (RFC HG): with Options, an answer of the person's own is
 	// accepted too, so a client offers a text box beside the options.
 	AllowOther bool `json:"allow_other,omitempty"`
+	// Recommended (RFC IQ): how much the agent recommends an option, by the
+	// option's text, above 0.0 up to 1.0; an option not in it is unmarked.
+	// Display only: nothing may read it as an answer or an approval.
+	Recommended map[string]float64 `json:"recommended,omitempty"`
 	// Context is the optional hint string the agent provides ("47
 	// records pending"). Empty when the agent didn't pass context.
 	Context string `json:"context,omitempty"`

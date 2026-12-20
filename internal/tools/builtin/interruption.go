@@ -34,6 +34,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -134,6 +135,7 @@ const interruptionInputSchema = `{
     "question":        {"type": "string", "description": "ask only: the question text shown to the human."},
     "options":         {"type": "array",  "items": {"type": "string"}, "description": "ask only (optional): a fixed list of allowed answers. When set, the resolve endpoint refuses any answer not in this list (unless allow_other). Absent or empty = free-text answer."},
     "allow_other":     {"type": "boolean", "description": "ask only (optional, default false): with options, also accept an answer of the person's own; the tool result marks it other: true."},
+    "recommended":     {"type": "object", "additionalProperties": {"type": "number", "minimum": 0, "maximum": 1}, "description": "ask only (optional), with options: how much you recommend an option, by its exact text, from 0.0 to 1.0, e.g. {\"Archive\": 1.0, \"Keep\": 0.7}. 1.0 = the answer you would choose, about 0.7 = acceptable but less good, 0.0 or left out = not marked. The person sees it beside the options; it never answers for them. Mark only what you have a reason for, and give the reason in context."},
     "context":         {"type": "string", "description": "ask only (optional): a short hint for the answerer (e.g. \"47 records pending\")."},
     "timeout_ms":      {"type": "integer", "description": "ask only (optional): how long to block before giving up. Absent = operator default; capped by operator max."},
     "priority":        {"type": "string", "enum": ["low","normal","high"], "description": "ask/notify (optional): informational badge for the UI. Default normal."},
@@ -145,15 +147,16 @@ const interruptionInputSchema = `{
 }`
 
 type interruptionInput struct {
-	Op             string   `json:"op"`
-	Question       string   `json:"question,omitempty"`
-	Options        []string `json:"options,omitempty"`
-	AllowOther     bool     `json:"allow_other,omitempty"`
-	Context        string   `json:"context,omitempty"`
-	TimeoutMS      int      `json:"timeout_ms,omitempty"`
-	Priority       string   `json:"priority,omitempty"`
-	Message        string   `json:"message,omitempty"`
-	InterruptionID string   `json:"interruption_id,omitempty"`
+	Op             string             `json:"op"`
+	Question       string             `json:"question,omitempty"`
+	Options        []string           `json:"options,omitempty"`
+	AllowOther     bool               `json:"allow_other,omitempty"`
+	Recommended    map[string]float64 `json:"recommended,omitempty"`
+	Context        string             `json:"context,omitempty"`
+	TimeoutMS      int                `json:"timeout_ms,omitempty"`
+	Priority       string             `json:"priority,omitempty"`
+	Message        string             `json:"message,omitempty"`
+	InterruptionID string             `json:"interruption_id,omitempty"`
 }
 
 // Name implements tools.Tool.
@@ -219,6 +222,10 @@ func (it *Interruption) execAsk(ctx context.Context, policy tools.InterruptionPo
 	if !kindAllowed("question", policy.Kinds) {
 		return errResult("ask: kind 'question' is not in this agent's allowed kinds (interruption.kinds yaml)"), nil
 	}
+	recommended, err := recommendedLevels(in.Options, in.Recommended)
+	if err != nil {
+		return errResult("ask: " + err.Error()), nil
+	}
 	priority := normalizePriority(in.Priority)
 
 	ident := tools.RunIdentity(ctx)
@@ -273,6 +280,7 @@ func (it *Interruption) execAsk(ctx context.Context, policy tools.InterruptionPo
 		Question:    in.Question,
 		Options:     optsJSON,
 		AllowOther:  allowOther,
+		Recommended: recommended,
 		ContextData: in.Context,
 		Priority:    priority,
 		CreatedAt:   now,
@@ -307,6 +315,7 @@ func (it *Interruption) execAsk(ctx context.Context, policy tools.InterruptionPo
 			Question:    in.Question,
 			Options:     optsJSON,
 			AllowOther:  allowOther,
+			Recommended: recommended,
 			Context:     in.Context,
 			Priority:    priority,
 			ExpiresAt:   rfc3339OrEmpty(expiresAt),
@@ -317,7 +326,7 @@ func (it *Interruption) execAsk(ctx context.Context, policy tools.InterruptionPo
 	// (Web UI inbox view, Slack notifier, etc.) learn about it via
 	// the Channel substrate rather than an SSE event they don't see.
 	if it.SystemPublisher != nil && ident.UserID != "" {
-		payload, _ := json.Marshal(map[string]any{
+		pending := map[string]any{
 			"interrupt_id": id,
 			"run_id":       runID,
 			"kind":         store.InterruptKindQuestion,
@@ -327,7 +336,11 @@ func (it *Interruption) execAsk(ctx context.Context, policy tools.InterruptionPo
 			"priority":     priority,
 			"expires_at":   rfc3339OrEmpty(expiresAt),
 			"agent_id":     ident.AgentID,
-		})
+		}
+		if len(recommended) > 0 {
+			pending["recommended"] = recommended
+		}
+		payload, _ := json.Marshal(pending)
 		_, _ = it.SystemPublisher.PublishNow(
 			ctx,
 			"_system/interrupts/pending",
@@ -347,7 +360,7 @@ func (it *Interruption) execAsk(ctx context.Context, policy tools.InterruptionPo
 	//   - webui / cli / "" → block on bus.Wait. The resolve handler
 	//     (or the cli answerer) writes the row + notifies.
 	if mcpName, ok := mcpServerFromBackend(it.Backend); ok {
-		return it.execAskViaMCP(ctx, id, mcpName, in, optsJSON, expiresAt, timeout)
+		return it.execAskViaMCP(ctx, id, mcpName, in, recommended, timeout)
 	}
 
 	// Block on the bus. Heartbeat ticker fires in a sibling goroutine
@@ -369,6 +382,32 @@ func (it *Interruption) execAsk(ctx context.Context, policy tools.InterruptionPo
 	return it.toolResultForStatus(final), nil
 }
 
+// recommendedLevels checks the levels an ask gives its options (RFC IQ §3.1)
+// and returns those above 0, or nil when there are none: 0.0 is the default,
+// so a question marked only with zeros is an unmarked one. A bad level is
+// refused, not clamped or ignored: a mistyped option would otherwise reach
+// the person unmarked, and the agent would not know.
+func recommendedLevels(options []string, levels map[string]float64) (map[string]float64, error) {
+	var out map[string]float64
+	for _, opt := range slices.Sorted(maps.Keys(levels)) {
+		level := levels[opt]
+		if !slices.Contains(options, opt) {
+			return nil, fmt.Errorf("recommended: %q is not one of the options %q (use the option's exact text)", opt, options)
+		}
+		if level < 0 || level > 1 {
+			return nil, fmt.Errorf("recommended: the level of %q is %v, want 0.0 to 1.0", opt, level)
+		}
+		if level == 0 {
+			continue
+		}
+		if out == nil {
+			out = make(map[string]float64, len(levels))
+		}
+		out[opt] = level
+	}
+	return out, nil
+}
+
 // execAskViaMCP is the consumer-MCP delivery path. Calls the named
 // MCP server's `ask` tool via the per-run Dispatcher; the consumer
 // blocks on its own (HTTP round-trip from loomcycle → consumer →
@@ -378,7 +417,7 @@ func (it *Interruption) execAsk(ctx context.Context, policy tools.InterruptionPo
 // the agent. On dispatch error (consumer down, etc.) we mark the
 // row cancelled (audit attribution = "agent_cancel" since the agent
 // triggered the dispatch but couldn't complete it).
-func (it *Interruption) execAskViaMCP(ctx context.Context, interruptID, mcpName string, in interruptionInput, _ json.RawMessage, _ time.Time, timeout time.Duration) (tools.Result, error) {
+func (it *Interruption) execAskViaMCP(ctx context.Context, interruptID, mcpName string, in interruptionInput, recommended map[string]float64, timeout time.Duration) (tools.Result, error) {
 	disp := tools.DispatcherFromCtx(ctx)
 	if disp == nil {
 		// No dispatcher → fall back to webui path. Operator misconfig
@@ -404,6 +443,9 @@ func (it *Interruption) execAskViaMCP(ctx context.Context, interruptID, mcpName 
 		argMap["options"] = in.Options
 		if in.AllowOther {
 			argMap["allow_other"] = true
+		}
+		if len(recommended) > 0 {
+			argMap["recommended"] = recommended
 		}
 	}
 	if in.Context != "" {

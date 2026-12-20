@@ -8,7 +8,7 @@ their handlers). Mirror the fields here as a frozen dataclass.
 """
 
 from __future__ import annotations
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional
 
 
@@ -315,6 +315,9 @@ class InterruptionInfo:
     priority: str = ""  # low | normal | high
     expires_at: str = ""  # RFC 3339; "" = no timeout
     allow_other: bool = False
+    # How much the agent recommends an option, by the option's text, above 0.0
+    # up to 1.0 (RFC IQ); an option not in it is unmarked. Display only.
+    recommended: dict[str, float] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -781,6 +784,7 @@ class AgentEvent:
                 priority=q.priority,
                 expires_at=q.expires_at.ToJsonString() if q.HasField("expires_at") else "",
                 allow_other=q.allow_other,
+                recommended=dict(q.recommended),
             )
         ch: Optional[ChannelEventInfo] = None
         if ev.HasField("channel"):
