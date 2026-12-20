@@ -201,6 +201,22 @@ export const runs = {
   "runs.terminal.limit": "{icon} token budget ({severity}): {who} used {used}/{limit} {when}",
   "runs.terminal.limit.month": "this month",
   "runs.terminal.limit.window": "this {window}",
+  "runs.terminal.limit.binding": "on this binding",
+  // A workspace program's model budget (RFC IO): scope app_binding, id <workspace_id>#<binding>.
+  "runs.terminal.limit.appBinding": "the workspace program on {id}",
+  // An app_call event (RFC IO): one call a workspace program made through its run.
+  "runs.terminal.appCall.ok": "ok",
+  "runs.terminal.appCall.refused": "refused {code}",
+  "runs.terminal.appCall.failed": "failed {code}",
+  "runs.terminal.appCall.unrecorded": {
+    one: "{count} call not recorded one by one",
+    other: "{count} calls not recorded one by one",
+  },
+  "runs.terminal.appCall.group": {
+    one: "workspace {workspace}: {count} program call",
+    other: "workspace {workspace}: {count} program calls",
+  },
+  "runs.terminal.appCall.problems": "{refused} refused, {failed} failed",
   "runs.terminal.aclWithheld": "{tool} withheld by your access rules",
   "runs.terminal.teamDecided": "◆ {state} decided {edge} → {next}",
   "runs.terminal.hook.rewroteInput": "rewrote the input",

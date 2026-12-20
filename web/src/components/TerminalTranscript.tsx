@@ -6,6 +6,7 @@ import type {
   SystemPromptPayload,
   TranscriptEvent,
 } from "../api";
+import { appCallDetail, appCallGroupLine, appCallsOf, groupAppCalls, limitWhen, limitWho } from "../lib/appCall";
 import { fileCapturedLine } from "../lib/fileCaptured";
 import { InboxDownloadButton } from "./InboxDownloadButton";
 import { VolumeDownloadButton } from "./VolumeDownloadButton";
@@ -47,7 +48,7 @@ export default function TerminalTranscript({ events, t = englishRunsT }: Termina
   // to read and back when they return to the bottom. So we follow live output
   // by default but never yank them off a line they're reading.
   const stickRef = useRef(true);
-  const lines = useMemo(() => coalesceTextTerminal(events).map((ev) => formatLine(ev, t)), [events, t]);
+  const lines = useMemo(() => groupAppCalls(coalesceTextTerminal(events)).map((ev) => formatLine(ev, t)), [events, t]);
 
   // Depend on the events array (not lines.length): streaming text deltas
   // COALESCE into one line, so lines.length stays flat while the content
@@ -322,18 +323,28 @@ export function formatLine(row: TranscriptEvent, t: RunsT = englishRunsT): Forma
       const li = ev.limit;
       const sev = li?.severity === "hard" ? "hard" : "soft";
       const icon = sev === "hard" ? "⛔" : "⚠";
-      const who = li ? (li.scope_id ? `${li.scope} ${li.scope_id}` : li.scope) : "";
-      const when =
-        li?.window === "month"
-          ? t("runs.terminal.limit.month")
-          : li?.window
-            ? t("runs.terminal.limit.window", { window: li.window })
-            : "";
+      const who = limitWho(li, t);
+      const when = limitWhen(li, t);
       const used = fmt.number(li?.used ?? 0);
       const limit = fmt.number(li?.limit ?? 0);
       return {
         key, ts, kind, cls: `limit-banner ${sev}`,
         payload: t("runs.terminal.limit", { icon, severity: sev, who, used, limit, when }).trimEnd(),
+      };
+    }
+    case "app_call": {
+      // A workspace program's call through its run (RFC IO), or a fold of
+      // the adjacent calls of one binding (groupAppCalls). A call that was
+      // refused or failed is red and starts open.
+      const calls = appCallsOf(ev);
+      if (calls.length === 0) return { key, ts, kind, cls: "tl-other", payload: oneLine(JSON.stringify(ev)) };
+      const bad = calls.length === 1 && (calls[0].outcome === "refused" || calls[0].outcome === "error");
+      return {
+        key, ts, kind, cls: bad ? "tl-error" : "tl-tool",
+        payload: appCallGroupLine(calls, t),
+        collapsible: true,
+        full: appCallDetail(calls, t),
+        defaultOpen: bad,
       };
     }
     case "file_captured": {

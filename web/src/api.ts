@@ -380,14 +380,49 @@ export interface ResidentChild {
 // scope crosses its soft/hard ceiling. Present identically on the live SSE
 // `limit` frame and the persisted `limit` transcript row, so the terminal
 // renders both through the same path. Non-secret (ids + integer counts).
+//
+// RFC IO adds scope "app_binding": a workspace program's model budget on one
+// binding, scope_id "<workspace_id>#<binding>", window "binding", sent once
+// as a soft warning at 80% of the grant's model_budget.
 export interface LimitEventInfo {
-  scope: string; // operator | tenant | user
-  scope_id?: string; // tenant id / user subject; "" for operator-global
+  scope: string; // operator | tenant | user | app_binding
+  scope_id?: string; // tenant id / user subject / <workspace_id>#<binding>; "" for operator-global
   severity: "soft" | "hard" | string; // soft = warn, hard = next run refused
-  window: string; // "month" (calendar month, UTC) in Phase 1
+  window: string; // "month" (calendar month, UTC); "binding" for app_binding
   used: number; // month-to-date token total at the crossing
   limit: number; // the tier crossed (the soft or hard ceiling)
   message?: string;
+}
+
+// AppCallEventInfo mirrors providers.AppCallInfo — the sidecar on an
+// `app_call` event: one call a workspace program made through its run (RFC
+// IO). Never the program's address; input and result cut and masked as a
+// tool call's are, and absent in a run that stores no content.
+export interface AppCallEventInfo {
+  workspace_id: string;
+  workspace?: string; // the workspace's name in its run
+  binding: number; // the binding's generation
+  seq?: number; // the call's number on its binding; absent when refused before it
+  tool: string; // "" on a summary record
+  op?: string; // the grant name(s) the call needed
+  outcome: "ok" | "error" | "refused" | "unrecorded" | string;
+  code?: string; // the named refusal, or app_call_failed
+  duration_ms: number;
+  request_bytes: number;
+  result_bytes: number;
+  input?: string;
+  result?: string;
+  // Only on a summary record (outcome "unrecorded"): the calls over the
+  // binding's record cap, counted by tool, op, outcome and code.
+  unrecorded?: AppCallCountInfo[];
+}
+
+export interface AppCallCountInfo {
+  tool: string;
+  op?: string;
+  outcome: string;
+  code?: string;
+  count: number;
 }
 
 // FileCapturedEventInfo mirrors providers.FileCapturedInfo — the sidecar on a
@@ -532,6 +567,11 @@ export interface EventPayload {
   // "limit" sidecar (RFC AW) — a per-scope token-budget crossing. Present on
   // both the live SSE `limit` frame and the persisted `limit` transcript row.
   limit?: LimitEventInfo;
+  // "app_call" sidecar — one call a workspace program made through its run.
+  app_call?: AppCallEventInfo;
+  // Set by the UI only (lib/appCall groupAppCalls), never on the wire: the
+  // adjacent app_call events of one workspace binding folded into one row.
+  app_calls?: AppCallEventInfo[];
   // "file_captured" sidecar — a file a tool returned, kept in the run's inbox.
   file?: FileCapturedEventInfo;
   // "transcription" sidecar — one OCR or speech-to-text pass a tool call made.
