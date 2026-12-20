@@ -8,6 +8,52 @@ Each entry is the release's tag annotation, so the tag and this file cannot disa
 
 For the **public roadmap**, see [`docs/PLAN.md`](docs/PLAN.md).
 
+## What's in v1.190.0
+
+*A program an agent writes in its workspace can now call loomcycle itself, as the run that owns the workspace: documents, SQL Memory, files and capped model calls, limited to an exact list of tools and operations in the agent's definition, with no token in the workspace (RFC IO; off by default). A person can work in several tenants under one sign-in: a tenant admits a user of another tenant as a guest, and the Web UI gets a tenant switcher (RFC IP; off by default). An agent can say how much it recommends each option of a question, from 0.0 to 1.0, and the Web UI draws the options accordingly (RFC IQ). Several fixes close cases where a JSON key in another letter case was used but not checked; one of them kept a secret in a run draft other members could read.*
+
+The v1.190 line: #3616 to #3621, and #3623 to #3637.
+- `@loomcycle/client` moves to 1.190.0 with `LoomcycleClient.fromWorkspace()`, `memory`, `file`, `callTool`, `workspaceSelf` and the workspace error types (#3624, #3631); `listGuests`, `admitGuest`, `updateGuest`, `removeGuest` and `listMyTenants` (#3634); the `app_call` event (#3620); and `recommended` on an interruption (#3636). The Python adapter moves to 1.190.0 (`python-v1.190.0`) with `from_workspace()`, which needs no gRPC (#3627), the `app_call` event (#3620) and `recommended` (#3636).
+- Migrations 0179 (`origin` on `token_usage` and `usage_archive`, and in the archive's primary key, #3620), 0180 (`guest_memberships`, #3625) and 0181 (`recommended` on `interrupts`, #3636). SQLite is mirrored.
+- Proto: `Event.app_call` (30) with `AppCallInfo` and `AppCallCount` (#3620), and `InterruptionInfo.recommended` (9) (#3636). The workspace worker protocol is now 7, for the app address (#3621). Code-js ABI unchanged (1.5.0).
+- New routes: `GET`/`POST /v1/_users/guests`, `PATCH`/`DELETE /v1/_users/guests/{subject}` (#3625), `GET /v1/_me/tenants` (#3630) and `POST /v1/_me/tenant` (#3635). `/v1/_oauth/authorize` takes `tenant=` (#3630).
+
+### Upgrade notes
+
+- **Upgrade the workspace workers to use the app address (RFC IO, #3621).** A worker of an older release still attaches and works as before, but its programs get no `LOOMCYCLE_API_URL`. The clients come with this release's workspace images.
+- **Building `Dockerfile.workspace` yourself needs one more step (#3624).** Run `scripts/release/ts-workspace-bundle.sh` first; a plain `docker build` fails without the file it writes.
+- **`GET /v1/_users/guests` is now the guest list (#3625).** It is a 404 while guests are off. A user whose subject is exactly `guests` can no longer be read at that path.
+- **JSON keys are now checked in the letter case the decoder accepts (#3617).** A call that sent `"Title"` or `"Fields"` to `update_chunk` used to answer success and write nothing; it now writes them, and the guards on those fields apply. A patch of a configured run that spells a protected key in another case is refused.
+- **Check run drafts for secrets (#3617).** Before this release, a patch of a configured run with a key such as `USER_BEARER` or `User_Credentials` was accepted and its secret was stored in the draft, where any member who could read the draft saw it. If a client of yours may have sent such a key, look at your drafts, delete the affected ones and replace the secret.
+
+### Workspace programs calling loomcycle (RFC IO)
+
+- **The grant (#3616).** An agent's `workspace.app` block lists each tool and each operation by its exact name, the scopes a program may name, a rate (20 calls a second by default, at most 100) and a model budget. Operations that remove or overwrite need their own names. No grant can give a program run starts, other agents, the network, credentials, definitions, or rulings on documents. The operator turns the feature on with `workspace.app.enabled`.
+- **The call (#3618, #3621).** A process in the workspace finds `LOOMCYCLE_API_URL` and posts a tool and its input there. The call runs in the live run, on the replica that runs it, under the run's hooks and its access-control rules as they are at that moment. The address ends with the run, or when the workspace is released or parked. On the `host` engine it needs `allow_host_engine` and a worker that serves one person.
+- **Model calls (#3626, #3628, #3629).** Decisions, OCR, transcription, classification and an `Llm` chat on the run's own model are charged to the run and capped by `model_budget` for each binding. The run gets a warning at 80%. A chat may set a temperature and a JSON schema, and follows the run's fallbacks. Embeddings and reranks are recorded but do not spend the budget.
+- **Shared surfaces (#3623).** While other people share a surface of the workspace, a program's calls are refused, unless the grant sets `shared` and the operator sets `workspace.app.allow_shared`.
+- **What is recorded (#3620).** Each call is an `app_call` event in the run's transcript, with secrets masked, up to 120 a minute for each binding and counted past that. Calls that may write are also in the audit stream. Usage rows carry `origin: app`.
+- **Clients (#3624, #3627).** The session image carries both: `require("@loomcycle/client")` with `fromWorkspace()`, and `from loomcycle.workspace import from_workspace`. In the TypeScript client, `sql.query` in a workspace returns the tool's own values, so an integer past 2^53 is rounded.
+- **The Web UI and the guides (#3631).** The run page folds a program's calls into one row. The workspaces, configuration, security and tools guides cover the feature.
+- **Timeouts are answered as timeouts (#3632, #3633).** A call that ran out of its ten minutes could be answered 502 instead of 504.
+
+### Guests (RFC IP)
+
+- **Admitting a guest (P1, #3625).** An operator lists the home tenants guests may come from in `auth.guests.sources`; with none listed, nothing changes. A tenant's operator admits a person with a role, groups, an expiry and a note. A guest never holds more than a member's scopes. The membership is checked on every request, token refresh and run start, and ending it signs the guest out there and cancels their live runs.
+- **Signing in (P2, #3630).** An app that sets `guest_tenants` on its client can ask for a token in the tenant the person picks. `GET /v1/_me/tenants` lists the choices.
+- **Managing guests (P3, #3634).** The Users page marks guests and can admit, change and remove them. `Context op=self` and the `Identity` tool tell an agent that a person is a guest, and of which tenant.
+- **The tenant switcher (P4, #3635).** The Web UI's top bar lists the tenants a person may work in. A tab left in another tenant is refused instead of writing to the wrong one.
+
+### Recommended answers (RFC IQ)
+
+- **Levels on options (P1, #3636).** `Interruption op=ask` takes `recommended`, an object from an option's text to a level from 0.0 to 1.0. The Web UI shows 0.9 and above as "Recommended" and 0.5 up to 0.9 as "Acceptable". A level never selects an answer, and a question without levels looks as before.
+- **Chat bridges (P2, #3637).** The bridges show the levels too, in their next releases. They are published on their own version lines, starting with `@loomcycle/bridge-core` 0.9.0.
+
+### Fixes
+
+- **Keys in another letter case (#3617).** Besides the two above: a ScheduleDef fork that cleared `User_Bearer` kept the parent's credential, and the Crypto API ignored an operator's `Tenant` and used the caller's own tenant.
+- **A hidden FluidUI node's id is looked up as JSON writes it (#3619).** No id allowed today was affected.
+
 ## What's in v1.189.0
 
 *An OAuth credential can now be made and connected in the Web UI: `+ New` → OAuth connection takes a client you registered yourself (the client secret is write-only) or one the runtime registers, shows the callback address to give the provider, and "Connect account" opens the provider's sign-in in a new tab (RFC IM P2). A client the runtime registers can now use the authorization code flow too, so MCP servers with no device grant can be connected. The TS and Python adapters gain the fields.*

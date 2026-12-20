@@ -22,7 +22,7 @@
 
 ---
 
-> 🌳 **Stable and in production.** loomcycle is past v1.0 (currently v1.189) — feature-complete, hardened, and distribution-ready (Homebrew, multi-arch Docker, a Claude Code plugin, TS + Python adapters, a TrueNAS app). **Validated by two months of continuous production operation at JobEmber.ai** under real user load, with multi-replica HA on Postgres. Development since v1.0 has been new primitives plus hardening — see [`REVISIONS.md`](REVISIONS.md) for recent releases and [the releases page](https://github.com/denn-gubsky/loomcycle/releases) for the full history. Apache-2.0. We welcome bug reports, security disclosures, feature contributions, downstream consumers, and forks. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
+> 🌳 **Stable and in production.** loomcycle is past v1.0 (currently v1.190) — feature-complete, hardened, and distribution-ready (Homebrew, multi-arch Docker, a Claude Code plugin, TS + Python adapters, a TrueNAS app). **Validated by two months of continuous production operation at JobEmber.ai** under real user load, with multi-replica HA on Postgres. Development since v1.0 has been new primitives plus hardening — see [`REVISIONS.md`](REVISIONS.md) for recent releases and [the releases page](https://github.com/denn-gubsky/loomcycle/releases) for the full history. Apache-2.0. We welcome bug reports, security disclosures, feature contributions, downstream consumers, and forks. See [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ---
 
@@ -214,13 +214,17 @@ been primitives plus hardening: memory, documents, teams, sandboxing, retention
 and erasure. The agentic-memory subsystem and the document surfaces built on it
 remain the main direction.
 
-The most recent line (v1.189.0) lets you create and connect an OAuth
-credential in the Web UI, with a client you registered yourself or one the
-runtime registers, and lets a runtime-registered client use the authorization
-code flow. TypeScript code that reads `user_code` from a connect start must now
-check `flow` first; read the upgrade notes in [`REVISIONS.md`](REVISIONS.md).
+The most recent line (v1.190.0) lets a program an agent writes in its
+workspace call loomcycle as the agent's run, limited to the tools and
+operations its definition lists, and lets a person work in several tenants
+under one sign-in, as a guest of each. Both are off until the operator turns
+them on. An agent can also say how much it recommends each option of a
+question. Read the upgrade notes in [`REVISIONS.md`](REVISIONS.md).
 
-Before it, v1.188.0 cached an Anthropic run's whole conversation,
+Before it, v1.189.0 let you create and connect an OAuth credential in the Web
+UI, with a client you registered yourself or one the runtime registers.
+
+v1.188.0 cached an Anthropic run's whole conversation,
 not only its system prompt (71% less input cost on a measured 12-turn tool
 loop), set per agent or per run with `prompt_cache`, and corrected the usage
 numbers of OpenAI, DeepSeek, vLLM, Gemini and Ollama, which counted cached
