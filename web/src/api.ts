@@ -190,6 +190,37 @@ export function removeGuest(subject: string, tenant?: string): Promise<void> {
   return deletePath(`/v1/_users/guests/${encodeURIComponent(subject)}`, tenant);
 }
 
+// MyTenant is a tenant the signed-in person may work in: their own, or one
+// that admitted them as a guest (GET /v1/_me/tenants).
+export interface MyTenant {
+  tenant_id: string;
+  home: boolean;
+  subject: string;
+  groups: string[];
+  expires_at?: string;
+}
+
+// listMyTenants is empty where nobody can be a guest (the deployment has
+// guests off, or the server predates them).
+export async function listMyTenants(): Promise<MyTenant[]> {
+  try {
+    return (await jsonFetch<{ tenants: MyTenant[] | null }>("/v1/_me/tenants")).tenants ?? [];
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) return [];
+    throw e;
+  }
+}
+
+// enterTenant moves this browser's session to another of listMyTenants; ""
+// goes back to the person's own tenant.
+export function enterTenant(tenant: string): Promise<MyTenant> {
+  return jsonFetch<MyTenant>("/v1/_me/tenant", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ tenant_id: tenant }),
+  });
+}
+
 // MintedUserToken is the show-once result of POST /v1/_users/{subject}/tokens.
 // `token` is the plaintext, returned exactly once and never retrievable again.
 export interface MintedUserToken {
@@ -826,7 +857,15 @@ export interface Principal {
    */
   effective?: { surfaces?: Record<string, boolean> };
   /** RFC FA: how the caller signed in. status "pending" = awaiting approval. */
-  auth?: { mode?: string; gate?: string; amr?: string[]; auth_time?: string; status?: string };
+  auth?: {
+    mode?: string;
+    gate?: string;
+    amr?: string[];
+    auth_time?: string;
+    status?: string;
+    /** RFC IP: the person's own tenant, when they work in this one as a guest. */
+    home_tenant?: string;
+  };
   /** The operator's link from a run to its trace, with `{trace_id}` to fill
    *  in (LOOMCYCLE_TRACE_URL_TEMPLATE). Absent when none is configured. */
   trace_url_template?: string;

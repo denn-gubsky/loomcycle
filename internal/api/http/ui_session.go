@@ -88,6 +88,20 @@ type uiAuth struct {
 	// §3.7a). Its principal holds no scope and an empty ACL set, and the
 	// middleware admits it to GET /v1/_me alone.
 	pending bool
+	// home is the session of a request that acts in another tenant as a
+	// guest (RFC IP P4); session is nil then.
+	home *store.UISessionRow
+	// refused is why such a request is not served (enterChosenTenant).
+	refused string
+}
+
+// signIn is the session behind the request, whichever tenant it acts in: for
+// saying how the person signed in, never for acting on their sign-in.
+func (a uiAuth) signIn() *store.UISessionRow {
+	if a.home != nil {
+		return a.home
+	}
+	return a.session
 }
 
 type ctxKeyUIAuth struct{}
@@ -862,6 +876,7 @@ func (s *Server) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
 	for _, name := range []string{sessionCookieSecure, sessionCookiePlain, webui.LegacyBearerCookie} {
 		http.SetCookie(w, expiredCookie(name, secure || name == sessionCookieSecure))
 	}
+	s.clearGuestTenant(w, r)
 	w.Header().Set("Clear-Site-Data", `"cookies", "storage"`)
 	if endSession != "" {
 		writeJSON(w, http.StatusOK, map[string]string{"end_session_url": endSession})
@@ -898,15 +913,20 @@ func (s *Server) whoamiAuth(ctx context.Context, open bool) map[string]any {
 		mode = "open"
 	}
 	out := map[string]any{"mode": mode}
-	if a, ok := uiAuthFrom(ctx); ok && a.session != nil {
-		out["gate"] = a.session.Gate
-		out["amr"] = a.session.AMR
-		out["auth_time"] = sessionLogin(*a.session).AuthTime.UTC()
+	if a, ok := uiAuthFrom(ctx); ok && a.signIn() != nil {
+		sess := *a.signIn()
+		out["gate"] = sess.Gate
+		out["amr"] = sess.AMR
+		out["auth_time"] = sessionLogin(sess).AuthTime.UTC()
+		if a.home != nil {
+			// RFC IP P4: the person is here as a guest; this is where from.
+			out["home_tenant"] = sess.TenantID
+		}
 		if a.pending {
 			// RFC FA §3.7a: the UI shows "awaiting approval" and nothing else.
 			out["status"] = store.UserStatusPending
 		}
-		out["session_expires_at"] = sessionExpiresAt(*a.session, s.cfg().ResolvedAuth).UTC()
+		out["session_expires_at"] = sessionExpiresAt(sess, s.cfg().ResolvedAuth).UTC()
 		return out
 	}
 	s.whoamiApp(ctx, out)

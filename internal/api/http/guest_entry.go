@@ -147,9 +147,8 @@ func (s *Server) endGuestGateSignIns(ctx context.Context, homeTenant, homeSubjec
 	return errors.Join(errs...)
 }
 
-// recordGuestEntered records a token issued to a guest's app sign-in twice:
-// for the tenant entered, and for the home tenant, whose operator sees where
-// their people work. Nothing for a sign-in that is no guest's.
+// recordGuestEntered records a token issued to a guest's app sign-in. Nothing
+// for a sign-in that is no guest's.
 func (s *Server) recordGuestEntered(ctx context.Context, r *http.Request, client config.AppClient, fam store.OAuthFamilyRow, grant string) {
 	g, guest, err := s.guestMembership(ctx, fam.TenantID, fam.Subject)
 	if err != nil {
@@ -159,10 +158,24 @@ func (s *Server) recordGuestEntered(ctx context.Context, r *http.Request, client
 	if !guest {
 		return
 	}
+	s.recordGuestEntry(r, g, guestSignIn{gate: fam.Gate, amr: fam.AMR, client: client.ID, record: fam.FamilyID, grant: grant})
+}
+
+// guestSignIn is how a guest entered: the home gate and its methods, the app
+// and its sign-in (none for the Web UI), and what was granted.
+type guestSignIn struct {
+	gate                  string
+	amr                   []string
+	client, record, grant string
+}
+
+// recordGuestEntry records an entry twice: for the tenant entered, and for the
+// home tenant, whose operator sees where their people work.
+func (s *Server) recordGuestEntry(r *http.Request, g store.GuestRow, in guestSignIn) {
 	ev := audit.Event{Action: auditGuestEntered, ActorTenant: g.HomeTenant, ActorSubject: g.HomeSubject,
 		TargetTenant: g.TenantID, TargetSubject: g.Subject, GuestTenant: g.TenantID, GuestHomeTenant: g.HomeTenant,
-		GuestHomeSubject: g.HomeSubject, AuthGate: fam.Gate, AuthAMR: fam.AMR, AuthClient: client.ID,
-		AuthRecordID: fam.FamilyID, AuthReason: grant, SourceAddr: s.clientSource(r)}
+		GuestHomeSubject: g.HomeSubject, AuthGate: in.gate, AuthAMR: in.amr, AuthClient: in.client,
+		AuthRecordID: in.record, AuthReason: in.grant, SourceAddr: s.clientSource(r)}
 	s.recordAuthEvent(ev)
 	ev.TargetTenant, ev.TargetSubject = g.HomeTenant, g.HomeSubject
 	s.recordAuthEvent(ev)

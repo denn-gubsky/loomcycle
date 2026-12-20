@@ -65,6 +65,7 @@ export const accessSignin: Translations<typeof en> = {
   "access.signin.refusal.reauth_failed": "Ваш поточний пароль або код не прийнято.",
   "access.signin.refusal.insecure_transport": "Цей сервер дозволяє вхід лише через HTTPS. Відкрийте його за адресою https://.",
   "access.signin.refusal.session_required": "Увійдіть за логіном і паролем, щоб керувати цим обліковим записом.",
+  "access.signin.refusal.home_tenant_required": "Поверніться до свого тенанта, щоб зробити це.",
   "access.signin.refusal.mfa_required": "Для цього входу потрібен застосунок-автентифікатор; його не можна вилучити.",
   "access.signin.refusal.network": "Не вдалося зв’язатися із сервером.",
   "access.signin.refusal.second_factor_required": "Підтвердьте вхід ключем доступу.",
@@ -144,6 +145,7 @@ export const accessSignin: Translations<typeof en> = {
   "access.signin.device.refusal.too_many_attempts": "Забагато неправильних кодів. Зачекайте кілька хвилин і спробуйте ще раз.",
   "access.signin.device.refusal.device_not_allowed": "Ваш обліковий запис не може схвалювати вхід пристроїв тут.",
   "access.signin.device.refusal.session_required": "Спершу увійдіть, а потім поверніться на цю сторінку.",
+  "access.signin.device.refusal.home_tenant_required": "Поверніться до свого тенанта, щоб зробити це.",
   "access.signin.device.refusal.device_login_disabled": "Вхід пристроїв не ввімкнено на цьому сервері.",
   "access.signin.device.refusal.network": "Не вдалося зв’язатися із сервером.",
 };

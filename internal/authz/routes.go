@@ -447,6 +447,7 @@ var httpRoutes = []Route{
 	rowOpen("GET /v1/_me", "", true),
 	// RFC IP: an app limited to certain agents still builds its tenant picker.
 	rowOpen("GET /v1/_me/tenants", "", true),
+	rowOpen("POST /v1/_me/tenant", "", true),
 	rowOpen("GET /v1/_me/app-sign-ins", "", false),
 	rowOpen("DELETE /v1/_me/app-sign-ins/{family_id}", "", false),
 	// Memory browse, search and maintenance, tenant-confined. repair-tenant

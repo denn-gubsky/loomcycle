@@ -576,6 +576,7 @@ POST /v1/_hookdef	substrate:tenant	false	read def:hook/*
 POST /v1/_llm/chat	llm:gateway	false	use gateway:chat
 POST /v1/_mcp	substrate:tenant	true	use transport:mcp
 POST /v1/_mcpserverdef	substrate:tenant	false	read def:mcpserver/*
+POST /v1/_me/tenant	any	true	-
 POST /v1/_memory/backfill_embeddings	substrate:tenant	false	write memory:*
 POST /v1/_memory/backfill_traces	substrate:tenant	false	write memory:*
 POST /v1/_memory/collapse_facts	substrate:tenant	false	write memory:*

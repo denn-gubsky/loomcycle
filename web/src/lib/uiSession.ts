@@ -1,3 +1,4 @@
+import { UI_TENANT_HEADER, getPageTenant, noteTenantRefusal } from "./uiTenant";
 import { type AppBranding, parseAppBranding } from "./appBranding";
 
 // Web UI session plumbing (RFC FA P0).
@@ -19,7 +20,8 @@ function requestURL(input: RequestInfo | URL): string {
   return input.url;
 }
 
-/** Wraps fetchImpl so every request to `origin` carries the UI header. */
+/** Wraps fetchImpl so every request to `origin` carries the UI header and the
+ *  tenant the page works in (lib/uiTenant.ts). */
 export function withUIHeader(fetchImpl: typeof fetch, origin: string): typeof fetch {
   return (input: RequestInfo | URL, init?: RequestInit) => {
     let sameOrigin = false;
@@ -32,7 +34,12 @@ export function withUIHeader(fetchImpl: typeof fetch, origin: string): typeof fe
     const base = init?.headers ?? (input instanceof Request ? input.headers : undefined);
     const headers = new Headers(base);
     headers.set(UI_REQUEST_HEADER, "1");
-    return fetchImpl(input, { ...init, headers });
+    const tenant = getPageTenant();
+    if (tenant !== "") headers.set(UI_TENANT_HEADER, tenant);
+    return fetchImpl(input, { ...init, headers }).then((resp) => {
+      noteTenantRefusal(resp);
+      return resp;
+    });
   };
 }
 

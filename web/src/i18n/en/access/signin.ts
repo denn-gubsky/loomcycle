@@ -95,6 +95,7 @@ export const accessSignin = {
   "access.signin.refusal.insecure_transport":
     "This server only signs you in over HTTPS. Open it through its https:// address.",
   "access.signin.refusal.session_required": "Sign in with your login and password to manage this account.",
+  "access.signin.refusal.home_tenant_required": "Go back to your own tenant to do this.",
   "access.signin.refusal.mfa_required": "This sign-in requires an authenticator app; it cannot be removed.",
   "access.signin.refusal.network": "The server could not be reached.",
   "access.signin.refusal.second_factor_required": "Confirm with your passkey.",
@@ -201,6 +202,7 @@ export const accessSignin = {
   "access.signin.device.refusal.too_many_attempts": "Too many wrong codes. Wait a few minutes and try again.",
   "access.signin.device.refusal.device_not_allowed": "Your account cannot approve a device login here.",
   "access.signin.device.refusal.session_required": "Sign in first, then come back to this page.",
+  "access.signin.device.refusal.home_tenant_required": "Go back to your own tenant to do this.",
   "access.signin.device.refusal.device_login_disabled": "Device login is not enabled on this server.",
   "access.signin.device.refusal.network": "The server could not be reached.",
 } as const satisfies Catalog;

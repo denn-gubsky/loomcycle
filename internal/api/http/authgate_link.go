@@ -162,6 +162,9 @@ func (s *Server) handleLinkUserIdentity(w http.ResponseWriter, r *http.Request) 
 	if !s.requireStore(w) {
 		return
 	}
+	if refusedAwayFromHome(w, r) {
+		return
+	}
 	ctx := r.Context()
 	ua, fromSession := uiAuthFrom(ctx)
 	p, _ := auth.PrincipalFromContext(ctx)
@@ -320,6 +323,9 @@ func (s *Server) handleUnlinkUserIdentity(w http.ResponseWriter, r *http.Request
 		// The user unlinks its own account only from its own session, with a
 		// recent sign-in, like a link: the self path skips the route's ACL
 		// question (ownIdentityRoute), so it must prove the person.
+		if refusedAwayFromHome(w, r) {
+			return
+		}
 		ua, ok := uiAuthFrom(r.Context())
 		if !ok || ua.session == nil || ua.pending {
 			writeJSONError(w, http.StatusForbidden, "link_needs_own_session", "unlink an account from your own signed-in Web UI session")

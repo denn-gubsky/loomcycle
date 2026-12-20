@@ -283,8 +283,8 @@ func (s *Server) ticketBinding(r *http.Request, p auth.Principal) (ticketClaims,
 	c := ticketClaims{JTI: base64.RawURLEncoding.EncodeToString(raw), Tenant: p.TenantID, Subject: p.Subject,
 		Client: p.OAuthClient, Authority: authority}
 	var credHash string
-	if ua, ok := uiAuthFrom(ctx); ok && ua.session != nil {
-		sess := *ua.session
+	if ua, ok := uiAuthFrom(ctx); ok && ua.signIn() != nil {
+		sess := *ua.signIn()
 		id, ok := s.sessionIDFromCookie(r)
 		if !ok || !macEqual(sessionHash(id), sess.SessionHash) {
 			return ticketClaims{}, errors.New("the session cookie does not match the session")
@@ -517,5 +517,14 @@ func (s *Server) ticketSessionPrincipal(r *http.Request, c ticketClaims, bound f
 		return auth.Principal{}, "proxy_assertion_lost"
 	}
 	p.Login = sessionLogin(row)
+	// A ticket minted in a tenant the person entered as a guest is the
+	// guest's, and stands only while the membership does (RFC IP P4).
+	if c.Tenant != "" && c.Tenant != row.TenantID {
+		gp, _, err := s.guestPrincipalOf(ctx, row, p, c.Tenant)
+		if err != nil {
+			return auth.Principal{}, "guest_access_ended"
+		}
+		return gp, ""
+	}
 	return p, ""
 }

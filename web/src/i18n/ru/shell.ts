@@ -20,7 +20,14 @@ export const shell: Translations<typeof en> = {
   "shell.theme.toggle": "Переключить тему",
   "shell.role.superAdmin": "суперадминистратор",
   "shell.role.tenant": "тенант: {tenant}",
+  "shell.role.guest": "гость в тенанте: {tenant}",
   "shell.role.subject": "субъект: {subject}",
+
+  "shell.guest.label": "Ваши тенанты",
+  "shell.guest.title": "Работать в другом тенанте, который принял вас как гостя",
+  "shell.guest.home": "{tenant} (ваш)",
+  "shell.guest.guest": "{tenant} (гость)",
+  "shell.guest.failed": "не удалось перейти",
 
   "shell.tenant.label": "тенант",
   "shell.tenant.all": "все тенанты",
@@ -114,6 +121,11 @@ export const shell: Translations<typeof en> = {
   },
   "banner.reauth.reconnect": "Подключить заново",
 
+  "banner.guest.ended": "Ваш гостевой доступ к этому тенанту закончился. На этой странице больше ничего не загрузится и не сохранится.",
+  "banner.guest.goHome": "Перейти в свой тенант",
+  "banner.guest.switched": "В другой вкладке этого браузера выбран другой тенант, поэтому на этой странице ничего не загрузится и не сохранится. Скопируйте все нужное, прежде чем обновить страницу.",
+  "banner.guest.reload": "Обновить",
+
   "error.accessDenied": "Доступ запрещен",
   "error.mayNot": "Вам не разрешено {action} {resource}.",
   "error.deniedBy": "запрещено списком {acl}{version}, правило {rule}",
@@ -148,6 +160,8 @@ export const shell: Translations<typeof en> = {
   "errors.tenant_required": "Сначала выберите тенант",
   "errors.open_mode": "Недоступно, пока сервер работает без аутентификации",
   "errors.session_required": "Войдите снова, чтобы продолжить",
+  "errors.home_tenant_required": "Вернитесь в свой тенант, чтобы сделать это",
+  "errors.guest_entry_refused": "Вы не можете войти в этот тенант",
   "errors.reauth_required": "Войдите снова, чтобы продолжить",
   "errors.admin_required": "Это может сделать только оператор",
   "errors.tenant_operator_required": "Это может сделать только оператор тенанта",

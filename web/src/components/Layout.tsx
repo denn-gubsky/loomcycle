@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Link, Outlet, useOutletContext } from "react-router-dom";
 import { Moon, PanelLeftClose, PanelLeftOpen, Sun } from "lucide-react";
 import { Principal, UserSummary, getHealth, getWhoami, listUsers } from "../api";
+import { setPageTenant } from "../lib/uiTenant";
 import { useTheme } from "../hooks/useTheme";
 import PauseControls from "./PauseControls";
 import NoTraceOverrideBanner from "./NoTraceOverrideBanner";
@@ -14,6 +15,7 @@ import SidebarNav from "./SidebarNav";
 import Combobox, { type ComboRow } from "./Combobox";
 import AccountMenu from "./AccountMenu";
 import TenantCombobox from "./TenantCombobox";
+import GuestTenantMenu, { TenantRefusedBanner } from "./GuestTenantMenu";
 import LanguageMenu from "./LanguageMenu";
 import { useWebT, type WebT } from "../i18n";
 
@@ -61,6 +63,9 @@ export default function Layout() {
   // surfaces. Admin, legacy, and open-mode principals all report is_admin:true
   // (handleWhoami), so they already see every item via canSee's admin branch
   // — no open-mode special case needed here.
+  const signedIn = !!principal?.auth?.gate && !principal.open_mode;
+  // Set while the person works here as a guest of another tenant.
+  const homeTenant = principal?.auth?.home_tenant;
   const hasTenantScope = principalHasTenantScope(principal?.scopes);
   // RFC EZ §4: what the server says this principal may reach, page by page. Where
   // it answers, the nav and the settings menu follow it; the role is the fallback.
@@ -101,6 +106,7 @@ export default function Layout() {
           window.location.replace("/ui/pending");
           return;
         }
+        setPageTenant(p.tenant_id);
         setPrincipal(p);
         // A tenant's workspace defaults to its own subject's runs so the
         // runs view is populated immediately without picking a user.
@@ -171,6 +177,7 @@ export default function Layout() {
   if (principalErr !== null) {
     return (
       <div className="auth-splash auth-error">
+        <TenantRefusedBanner />
         {t("shell.identityError", { error: principalErr })}
         <div>
           <a href="/ui/login">{t("shell.signInAgain")}</a>
@@ -246,9 +253,16 @@ export default function Layout() {
               className={"role-badge " + (isAdmin ? "role-admin" : "role-tenant")}
               title={t("shell.role.subject", { subject: principal.subject })}
             >
-              {isAdmin ? t("shell.role.superAdmin") : t("shell.role.tenant", { tenant: principal.tenant_id })}
+              {isAdmin
+                ? t("shell.role.superAdmin")
+                : homeTenant
+                  ? t("shell.role.guest", { tenant: principal.tenant_id })
+                  : t("shell.role.tenant", { tenant: principal.tenant_id })}
             </span>
           )}
+          {/* The tenants the person may work in (RFC IP): their own, and each
+              that admitted them as a guest. */}
+          {signedIn && principal && <GuestTenantMenu current={principal.tenant_id} />}
           {/* Super-admin tenant-focus switcher: narrows the workspace to one
               tenant (or all when blank). Changing focus resets the picked
               user since user_ids don't carry across tenants. Admin-only —
@@ -335,9 +349,11 @@ export default function Layout() {
             isAdmin={isAdmin}
             hasTenantScope={hasTenantScope}
             surfaces={surfaces}
-            signedIn={!!principal?.auth?.gate && !principal.open_mode}
+            // Their account is their home tenant's: its routes refuse a guest.
+            signedIn={signedIn && !homeTenant}
           />
         </header>
+        <TenantRefusedBanner />
         <OpenModeBanner principal={principal} />
         {(isAdmin || hasTenantScope) && <NoTraceOverrideBanner />}
         {principal && <OAuthReauthBanner canManageTenant={isAdmin || hasTenantScope} />}

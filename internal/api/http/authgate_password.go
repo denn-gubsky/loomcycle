@@ -1512,6 +1512,9 @@ func (s *Server) resetPasskeyNotice(ctx context.Context, tenant, subject string,
 // selfService resolves the caller's password gate and identity from its
 // session: only a session of a password gate may use these routes.
 func (s *Server) selfService(w http.ResponseWriter, r *http.Request) (*passwordGate, store.UISessionRow, string, bool) {
+	if refusedAwayFromHome(w, r) {
+		return nil, store.UISessionRow{}, "", false
+	}
 	a, ok := uiAuthFrom(r.Context())
 	if !ok || a.session == nil {
 		writeJSONError(w, http.StatusForbidden, "session_required", "sign in through a password gate in the Web UI")

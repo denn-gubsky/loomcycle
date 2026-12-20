@@ -89,6 +89,10 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 				writeCSRFRefusal(w, code)
 				return
 			}
+			if ui.refused != "" {
+				writeTenantRefused(w, ui.refused)
+				return
+			}
 			r = r.WithContext(withUIAuth(r.Context(), *ui))
 			// A user awaiting approval may learn that it waits, nothing else.
 			if ui.pending && !(r.Method == http.MethodGet && r.URL.Path == "/v1/_me") {
@@ -482,6 +486,7 @@ func (s *Server) authenticateRequest(r *http.Request) (auth.Principal, *uiAuth, 
 		if !ok {
 			return auth.Principal{}, nil, false
 		}
+		p, ua = s.enterChosenTenant(r, id, p, ua)
 		return p, &ua, true
 	}
 	if bearer, ok := legacyBearerCookie(r, strict); ok {

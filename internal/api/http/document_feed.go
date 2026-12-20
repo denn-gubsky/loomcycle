@@ -73,7 +73,7 @@ func (s *Server) defaultDocumentFeedPolling() documentFeedPolling {
 // cannot re-check its reader stops rather than keep sending.
 func (s *Server) reauthenticateFeed(r *http.Request) (auth.Principal, error) {
 	p, ui, ok := s.authenticateRequest(r)
-	if !ok || (ui != nil && ui.pending) {
+	if !ok || (ui != nil && (ui.pending || ui.refused != "")) {
 		return auth.Principal{}, errFeedCredentialRevoked
 	}
 	return s.readmit(r, p)

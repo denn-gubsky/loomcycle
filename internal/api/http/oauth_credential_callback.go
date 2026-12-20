@@ -111,7 +111,11 @@ func (s *Server) handleOAuthCredentialCallbackPost(w http.ResponseWriter, r *htt
 	if id, ok := s.sessionIDFromCookie(r); ok {
 		// A pending session (its user awaits approval) is no one yet.
 		if p, ui, ok := s.sessionPrincipal(r, id); ok && ui.session != nil && !ui.pending {
-			by = credential.OAuthCallbackPerson{Tenant: p.TenantID, Subject: p.Subject}
+			// A connection begun in a tenant entered as a guest is the
+			// guest's (RFC IP P4).
+			if p, ui = s.enterChosenTenant(r, id, p, ui); ui.refused == "" {
+				by = credential.OAuthCallbackPerson{Tenant: p.TenantID, Subject: p.Subject}
+			}
 		}
 	}
 	res, err := s.oauthCredCallback.ConnectCallback(r.Context(), q["state"], q["code"], q["error"], by)
