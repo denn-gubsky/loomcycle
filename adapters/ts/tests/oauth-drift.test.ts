@@ -171,10 +171,10 @@ describe.skipIf(!haveGo)("app sign-in types and parameters match the Go server",
 
 describe.skipIf(!haveGo)("ClientDef types match the Go server", () => {
   it("AppClientConfig ⇔ config.AuthClientConfig", () => {
-    // `branding` and the secret env vars are read from the server's config
-    // file only: a ClientDef carrying them is refused, so the type an app
-    // authors must not offer them.
-    const configOnly = new Set(["branding", "secret_env", "previous_secret_env"]);
+    // `branding`, the secret env vars and `guest_tenants` are read from the
+    // server's config file only: a ClientDef carrying them is refused, so the
+    // type an app authors must not offer them.
+    const configOnly = new Set(["branding", "secret_env", "previous_secret_env", "guest_tenants"]);
     bothWays(
       "AppClientConfig",
       goKeys(CONFIG, "AuthClientConfig").filter((k) => !configOnly.has(k)),
