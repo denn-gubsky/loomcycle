@@ -446,13 +446,12 @@ func (s *Server) appLlmChat(ctx context.Context, l loop.LiveRun, in appLlmInput)
 			// Admitted by callChecked before the call.
 			res, err = s.appLlmAttempt(ctx, prov, model, in)
 		} else {
-			release, refusal := s.admitAppLlmFallback(ctx, in.est)
+			var refusal *appgrant.Error
+			res, refusal, err = s.appLlmFallbackAttempt(ctx, prov, model, in)
 			if refusal != nil {
 				refusal.Detail = fmt.Sprintf("Llm chat: the model call failed: %v; the fallback to %s/%s is refused: %s", failed, prov.ID(), model, refusal.Detail)
 				return tools.AppRefusal(refusal)
 			}
-			res, err = s.appLlmAttempt(ctx, prov, model, in)
-			release()
 		}
 		if err == nil {
 			return res
@@ -472,6 +471,19 @@ func (s *Server) appLlmChat(ctx context.Context, l loop.LiveRun, in appLlmInput)
 		}
 		prov, model = next, nextModel
 	}
+}
+
+// appLlmFallbackAttempt admits one fallback attempt and makes it. The
+// reservation is released in a defer, so an attempt that panics leaves none
+// behind to shrink the binding's budget for the rest of its life.
+func (s *Server) appLlmFallbackAttempt(ctx context.Context, prov providers.Provider, model string, in appLlmInput) (tools.Result, *appgrant.Error, error) {
+	release, refusal := s.admitAppLlmFallback(ctx, in.est)
+	if refusal != nil {
+		return tools.Result{}, refusal, nil
+	}
+	defer release()
+	res, err := s.appLlmAttempt(ctx, prov, model, in)
+	return res, nil, err
 }
 
 // admitAppLlmFallback admits one fallback attempt of a chat call as
@@ -553,16 +565,35 @@ func (s *Server) appLlmAttempt(ctx context.Context, prov providers.Provider, mod
 		// Gone before the call: nothing sent, nothing charged.
 		return tools.Result{}, err
 	}
+	// Every attempt past this point is settled once. One a panic cuts off
+	// (in the driver, the stream, the collector) may have reached the
+	// provider and produced up to max_tokens of output: it is charged its
+	// admission estimate (input plus max_tokens). Its stream's meter is not
+	// read, as the meter's tap may still be writing it. The charge also
+	// keeps callChecked's floor from charging the call a second time.
+	settled := false
+	defer func() {
+		if settled {
+			return
+		}
+		if r := recover(); r != nil {
+			settled = true
+			s.chargeAppLlmEstimate(ctx, in.est)
+			panic(r)
+		}
+		s.settleAppLlm(ctx, providerID, model, newGatewayMeter(provReq))
+	}()
 	ch, meter, err := s.callGateway(ctx, prov, provReq)
 	if err != nil {
 		// Refused before a stream: charged by the request's size, as a call
 		// that reported nothing is, when the provider may have billed it.
-		if !appLlmRefusedHere(err) {
-			s.settleAppLlm(ctx, providerID, model, newGatewayMeter(provReq))
-		}
+		settled = appLlmRefusedHere(err)
 		return tools.Result{}, err
 	}
 	resp, callErr := collectProviderEventsIntoResponse(ch, newLLMID(), newRequestID(), providerID, model)
+	// Marked before settling, so a panic inside the settle never charges
+	// the attempt a second time.
+	settled = true
 	s.settleAppLlm(ctx, providerID, model, meter)
 	if callErr != nil {
 		return tools.Result{}, callErr
@@ -632,10 +663,17 @@ func (s *Server) settleAppLlm(ctx context.Context, providerID, model string, m *
 		_ = s.recordCallUsage(ctx, runID, rid, rid.SessionID, 0, &u, store.UsagePurposeGateway)
 		return
 	}
-	est := usageest.Tokens(m.inputBytes + m.outputBytes)
-	if est == 0 {
+	s.chargeAppLlmEstimate(ctx, usageest.Tokens(m.inputBytes+m.outputBytes))
+}
+
+// chargeAppLlmEstimate charges est tokens of an attempt whose provider
+// reported no usage: to the tenant and user limits and to the binding.
+func (s *Server) chargeAppLlmEstimate(ctx context.Context, est int64) {
+	if est <= 0 {
 		return
 	}
+	rid := tools.RunIdentity(ctx)
+	ctx = context.WithoutCancel(ctx)
 	s.chargeEstimatedTokens(ctx, rid.TenantID, rid.UserID, est)
 	if meter := appMeterOf(ctx); meter != nil {
 		meter.spend(est, 0)

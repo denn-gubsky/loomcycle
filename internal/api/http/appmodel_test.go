@@ -1079,3 +1079,60 @@ func TestAppLlm_AHardLimitRefusesAFallbackAttempt(t *testing.T) {
 		t.Errorf("the fallback target got %d requests, want none", len(reqs))
 	}
 }
+
+// appPanickingFallback runs a chat whose primary fails and whose fallback
+// target panics once it has the request, and returns what the panic left:
+// the meter, and the two providers.
+func appPanickingFallback(t *testing.T, budget int64, in appLlmInput) (*appMeter, *appChatProvider, *appChatProvider) {
+	t.Helper()
+	primary := &appChatProvider{id: "primary", caps: providers.Capabilities{Streaming: true}, callErr: errors.New("primary 503: overloaded")}
+	next := &appChatProvider{id: "next", caps: providers.Capabilities{Streaming: true}, onCall: func() { panic("cut off after the provider got the request") }}
+	srv := appChatServer(map[string]string{"primary": "openai", "next": "gemini"})
+	m := &appMeter{budget: newAppBudget(&config.AppModelBudget{Tokens: budget}, AppBindingKey{WorkspaceID: "ws", Gen: 1})}
+	ctx := withAppMeter(context.Background(), m)
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("the fallback attempt did not panic: the fixture tests nothing")
+			}
+		}()
+		srv.appLlmChat(ctx, appFallbackRun(primary, next, ctx), in)
+	}()
+	return m, primary, next
+}
+
+// A fallback attempt that panics gives its reservation back: the binding's
+// budget is not left short of it for the rest of the binding's life.
+func TestAppLlm_APanickingFallbackLeavesNoReservation(t *testing.T) {
+	const input = `{"messages":[{"role":"user","content":"hi"}],"max_tokens":100}`
+	in := mustAppLlm(t, input)
+	in.est = appModelEstimateTokens(input) + int64(in.MaxTokens)
+	m, _, _ := appPanickingFallback(t, 100000, in)
+	left := m.budget.tokens - m.budget.state().TokensUsed
+	release, refusal := m.budget.reserve(left)
+	if refusal != nil {
+		t.Fatalf("a reservation of all %d tokens left = %v: the panicking attempt's reservation leaked", left, refusal)
+	}
+	release()
+}
+
+// A fallback attempt that panics after reaching its provider is charged by
+// its request's size, though the failed first attempt already charged the
+// call: each attempt is settled on its own.
+func TestAppLlm_APanickingFallbackAttemptIsCharged(t *testing.T) {
+	const input = `{"messages":[{"role":"user","content":"hi"}],"max_tokens":100}`
+	in := mustAppLlm(t, input)
+	in.est = appModelEstimateTokens(input) + int64(in.MaxTokens)
+	m, primary, next := appPanickingFallback(t, 100000, in)
+	first, _ := primary.requests()
+	second, _ := next.requests()
+	if len(first) != 1 || len(second) != 1 {
+		t.Fatalf("requests = %d and %d, want one each", len(first), len(second))
+	}
+	// The failed first attempt by its size; the panicking one by its
+	// admission estimate, as it may have produced up to max_tokens.
+	want := usageest.Tokens(usageest.RequestBytes(first[0])) + in.est
+	if got := m.budget.state().TokensUsed; got != want {
+		t.Errorf("tokens charged = %d, want %d", got, want)
+	}
+}
