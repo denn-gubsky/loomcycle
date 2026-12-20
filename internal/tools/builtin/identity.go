@@ -407,6 +407,9 @@ func (i *Identity) user(ctx context.Context, c identityCaller, in identityInput)
 		if row.Status == store.UserStatusPending {
 			out["status_note"] = "This account is waiting for an operator to approve it; it can do nothing until then."
 		}
+		if g := identityGuest(ctx, i.Store, c.tenant, in.Subject); g != nil {
+			out["guest"] = g
+		}
 	}
 	groups, err := i.groupsOfSubject(ctx, c, in.Subject, nil)
 	if err != nil {
@@ -585,6 +588,9 @@ func (i *Identity) users(ctx context.Context, c identityCaller, in identityInput
 		if c.mayRead(ctx, subject) {
 			if e.hasRow {
 				row["status"] = e.row.Status
+				if g := identityGuest(ctx, i.Store, c.tenant, subject); g != nil {
+					row["guest"] = g
+				}
 			}
 			groups, err := i.groupsOfSubject(ctx, c, subject, &tg)
 			if err != nil {

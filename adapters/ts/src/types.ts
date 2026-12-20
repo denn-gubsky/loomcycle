@@ -3997,6 +3997,73 @@ export interface UpdateUserBody {
   status?: "active" | "disabled" | (string & {});
 }
 
+/** One guest membership (RFC IP, /v1/_users/guests): a user of another tenant
+ *  admitted to this one. The guest is also an ordinary user here, under
+ *  `subject`. */
+export interface Guest {
+  /** The tenant that admits the guest. */
+  tenant_id: string;
+  /** `guest:<home_tenant>:<home_subject>`, built by the server. */
+  subject: string;
+  home_tenant: string;
+  home_subject: string;
+  display_name: string;
+  access_mode: string; // "tenant" | "isolated"
+  /** The guest's direct groups in the admitting tenant. */
+  groups: string[];
+  /** RFC3339; absent when the membership has no end of its own. */
+  expires_at?: string;
+  note: string;
+  created_at: string;
+  created_by: string;
+  /** False when the membership has lapsed (expired, the home user gone, or the
+   *  home tenant no longer a guest source) and is not ended yet. */
+  live: boolean;
+}
+
+export interface GuestsResponse {
+  guests: Guest[];
+}
+
+export interface AdmitGuestBody {
+  /** A tenant the deployment lists in `auth.guests.sources`. */
+  home_tenant: string;
+  home_subject: string;
+  /** "tenant" works with the tenant's shared data as a member does;
+   *  "isolated" sees only its own. No default. */
+  access_mode: "tenant" | "isolated" | (string & {});
+  groups?: string[];
+  /** RFC3339, in the future. */
+  expires_at?: string;
+  /** One line, at most 500 characters. */
+  note?: string;
+}
+
+/** PATCH body — an omitted key is left as it is. */
+export interface UpdateGuestBody {
+  /** The whole list of direct groups. */
+  groups?: string[];
+  /** RFC3339, or null to remove the expiry. */
+  expires_at?: string | null;
+  note?: string;
+}
+
+/** One tenant the caller can work in (GET /v1/_me/tenants). */
+export interface MyTenant {
+  tenant_id: string;
+  /** The caller's own tenant: an app enters it without `tenant=`. */
+  home: boolean;
+  /** Who the caller is there. */
+  subject: string;
+  groups: string[];
+  /** When the guest membership ends, if it has an end. */
+  expires_at?: string;
+}
+
+export interface MyTenantsResponse {
+  tenants: MyTenant[];
+}
+
 /** The show-once result of POST /v1/_users/{subject}/tokens. `token` is the
  *  plaintext bearer, returned exactly once and never retrievable again. */
 export interface MintedUserToken {

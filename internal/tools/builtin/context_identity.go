@@ -97,6 +97,9 @@ func (c *Context) identityReport(ctx context.Context) map[string]any {
 		case !isNotFound(err):
 			slog.WarnContext(ctx, "context: reading the run's user row failed", "tenant", tenant, "subject", subject, "err", err)
 		}
+		if g := identityGuest(ctx, c.Store, tenant, subject); g != nil {
+			out["guest"] = g
+		}
 	}
 	if a := identityAuth(ctx, subject, subjectTenant); a != nil {
 		out["auth"] = a
@@ -113,6 +116,31 @@ func (c *Context) identityReport(ctx context.Context) map[string]any {
 	}
 	out["groups"] = c.identityGroups(ctx, tenant, eff, readRows)
 	out["acl"] = identityACL(ctx, eff)
+	return out
+}
+
+// identityGuest is a person's `guest` block: the tenant and subject they come
+// from, and when the membership ends or ended (RFC IP). nil for anyone who is
+// no guest: the subject's shape alone does not say so, since a local user made
+// before guests were turned on may carry it. Best-effort like the other rows.
+func identityGuest(ctx context.Context, st store.Store, tenant, subject string) map[string]any {
+	if !store.IsGuestSubject(subject) {
+		return nil
+	}
+	g, err := st.GuestGet(ctx, tenant, subject)
+	if err != nil {
+		if !isNotFound(err) {
+			slog.WarnContext(ctx, "identity: reading a guest membership failed", "tenant", tenant, "subject", subject, "err", err)
+		}
+		return nil
+	}
+	out := map[string]any{"home_tenant": g.HomeTenant, "home_subject": g.HomeSubject}
+	if !g.ExpiresAt.IsZero() {
+		out["expires_at"] = g.ExpiresAt.UTC().Format(time.RFC3339)
+	}
+	if !g.EndedAt.IsZero() {
+		out["ended_at"] = g.EndedAt.UTC().Format(time.RFC3339)
+	}
 	return out
 }
 

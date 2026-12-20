@@ -6,6 +6,10 @@ description: "Identity op=user — a person's profile plus their status and grou
 their `groups`, each with `via` — `direct`, or the group through which they
 are in it. A caller who may also manage principals sees `access_mode`.
 
+A guest is a user of another tenant whom an operator admitted to work in this
+one. Their subject is `guest:<home tenant>:<home subject>`, and `guest` names
+the two parts. A subject of that shape without a `guest` field is a local user.
+
 You may always look yourself up. Anyone else needs a grant to read
 principals for the person you act for; without one they read as not found.
 
@@ -16,7 +20,7 @@ principals for the person you act for; without one they read as not found.
 ## Returns
 
 `{subject, display_name?, names?, public?, status?, status_note?, groups,
-access_mode?}`. `status` is `active`, `disabled` or `pending`; a `pending`
+guest?: {home_tenant, home_subject, expires_at?, ended_at?}, access_mode?}`. `status` is `active`, `disabled` or `pending`; a `pending`
 account is waiting for an operator to approve it and can do nothing yet.
 
 ## Errors

@@ -34,6 +34,11 @@
  *     endUserAppSignIn(subject, familyId, opts?): Promise<void>
  *     listMyAppSignIns(opts?): Promise<AppSignInsResponse>              // the caller's own
  *     endMyAppSignIn(familyId, opts?): Promise<void>
+ *     listGuests(opts?): Promise<GuestsResponse>                 // users of another tenant working here (RFC IP)
+ *     admitGuest(body, opts?): Promise<Guest>
+ *     updateGuest(subject, body, opts?): Promise<Guest>
+ *     removeGuest(subject, opts?): Promise<void>
+ *     listMyTenants(opts?): Promise<MyTenantsResponse>           // an app's tenant picker
  *
  *     // Sign-in gates + the password gate's management API (RFC FA)
  *     listAuthGates(opts?): Promise<AuthGateListResponse>        // admin token only
@@ -404,6 +409,13 @@ export type {
   UserRecord,
   CreateUserBody,
   UpdateUserBody,
+  // RFC IP: guests
+  Guest,
+  GuestsResponse,
+  AdmitGuestBody,
+  UpdateGuestBody,
+  MyTenant,
+  MyTenantsResponse,
   MintedUserToken,
   TokenRestrictions,
   TokenSurface,

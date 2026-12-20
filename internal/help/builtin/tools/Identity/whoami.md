@@ -4,7 +4,8 @@ description: "Identity op=whoami — yourself: the identity block Context op=sel
 ---
 `whoami` returns the person this run acts for, exactly as `Context op=self`
 reports it in its `identity` block: subject, display name, status, groups
-with how you are in each, and the access lists that apply. It is never
+with how you are in each, the access lists that apply and, for a guest from
+another tenant, `guest`. It is never
 audited. A run started without a signed-in person gets a note saying so.
 
 ## Arguments

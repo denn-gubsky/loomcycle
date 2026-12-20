@@ -78,9 +78,18 @@ function stubServer() {
             { def_id: "otd_2", name: "alice-2", scopes: ["runs:create"], created_at: at, expires_at: at, active: false },
           ],
         });
+      if (url.startsWith("/v1/_users/guests"))
+        return json({
+          guests: [
+            { tenant_id: "acme", subject: "guest:engineers:gil", home_tenant: "engineers", home_subject: "gil", access_mode: "tenant", groups: ["deployers"], expires_at: at, note: "ticket-7", created_at: at, created_by: "root", live: true },
+            { tenant_id: "acme", subject: "guest:engineers:hana", home_tenant: "engineers", home_subject: "hana", access_mode: "tenant", groups: [], note: "", created_at: at, created_by: "root", live: false },
+          ],
+        });
       if (url.startsWith("/v1/_users"))
         return json({
           users: [
+            { user_id: "guest:engineers:gil", registered: true, status: "active", access_mode: "tenant", running_count: 0, total_count: 1, last_started_at: at },
+            { user_id: "guest:engineers:hana", registered: true, status: "active", access_mode: "tenant", running_count: 0, total_count: 1, last_started_at: at },
             { user_id: "alice", registered: true, status: "pending", access_mode: "tenant", running_count: 0, total_count: 1, last_started_at: at },
             { user_id: "bob", registered: true, display_name: "Bob Builder", status: "active", access_mode: "isolated", running_count: 2, total_count: 27927, last_started_at: at },
             { user_id: "carol", registered: true, status: "active", access_mode: "tenant", running_count: 0, total_count: 3, last_started_at: at, erased_at: at },
@@ -111,7 +120,7 @@ function stubServer() {
 // server's own error text.
 const SHARED = [/Collapse the /, /Show the /, "Breadcrumb", "collapse", "expand"];
 const DATE = /[A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2} [AP]M/;
-const DATA = [DATE, "alice", "Bob Builder", "bob", "carol", "dave", "def_id", "runs:create", "boom", "Internal Server Error"];
+const DATA = [DATE, "guest:engineers:gil", "guest:engineers:hana", "engineers", "alice", "Bob Builder", "bob", "carol", "dave", "def_id", "runs:create", "boom", "Internal Server Error"];
 
 describe("no untranslated text in the users page", () => {
   it("TestUsersView_PseudoLocaleLeavesNoEnglish", async () => {
@@ -134,6 +143,25 @@ describe("no untranslated text in the users page", () => {
     expect(el.querySelector(".users-form")).not.toBeNull();
     // The access-mode options are the wire values `tenant` / `isolated`.
     expect(findUntranslatedText(el, { allow: [...SHARED, ...DATA, "tenant", "isolated"] })).toEqual([]);
+  });
+
+  it("TestUsersView_GuestsPseudoLocaleLeavesNoEnglish", async () => {
+    stubServer();
+    const el = await render(pseudo(inLayout(<UsersView />)));
+    const allow = [...SHARED, ...DATA, "gil", "hana", "deployers", "ticket-7", "root", "tenant", "isolated"];
+    const item = (name: string) =>
+      [...el.querySelectorAll(".etree-row")].find((r) => r.textContent?.includes(name));
+    await click(item("guest:engineers:hana"));
+    expect(findUntranslatedText(el, { allow })).toEqual([]);
+    await click(item("guest:engineers:gil"));
+    expect(findUntranslatedText(el, { allow })).toEqual([]);
+    // The membership form, then the admission form.
+    await click(el.querySelectorAll(".console-detail-actions button")[1]);
+    expect(el.querySelector(".users-form input[type=checkbox]")).not.toBeNull();
+    expect(findUntranslatedText(el, { allow })).toEqual([]);
+    await click(el.querySelectorAll(".console-toolbar-actions button")[2]);
+    expect(el.querySelectorAll(".users-form input[type=text]").length).toBe(3);
+    expect(findUntranslatedText(el, { allow })).toEqual([]);
   });
 
   it("TestUsersView_EditFormPseudoLocaleLeavesNoEnglish", async () => {
