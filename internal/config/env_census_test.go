@@ -39,11 +39,6 @@ var envCensusExempt = map[string]string{
 	// authztest.Main points it at the file ModeOf records an unstamped
 	// evaluation in; read only inside a test binary (testing.Testing).
 	"LOOMCYCLE_TEST_AUTHZ_UNSTAMPED_LOG": "test harness switch, not a runtime setting",
-	// The workspace worker sets it in the environment of a workspace
-	// program whose run has an app grant (RFC IO §4.1): the address the
-	// program calls the runtime at. Never read from the runtime's own
-	// environment; documented with workspace.app in the RFC IO guide.
-	"LOOMCYCLE_API_URL": "set by the worker for a workspace program, not a runtime setting",
 }
 
 // envNameLiteral is a whole string literal that is a LOOMCYCLE_* name. A name

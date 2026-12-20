@@ -5374,6 +5374,54 @@ workspace:
 
 Policy and tuning, so yaml only; unknown keys are refused. With `enabled` off every `Surface` call is refused `surface_off`. The FluidUI guide ([FLUIDUI.md](FLUIDUI.md)) is the full reference.
 
+#### Workspace programs calling loomcycle (`workspace.app`, RFC IO)
+
+A program running in a workspace can call loomcycle as the run that owns the workspace (RFC IO): the Document, Path, Memory (with SQL Memory), File and a few more tools, and model calls, through an address the worker puts in its environment as `LOOMCYCLE_API_URL`. The runtime never reads that variable; the worker sets it for a process only when the owning run's agent holds an app grant and the operator has turned the feature on. The workspaces guide's "A workspace program calls loomcycle" has the calls, the refusals and the client libraries.
+
+```yaml
+workspace:
+  app:
+    enabled: true                         # default false: no workspace gets the app address
+    allow_host_engine: false              # also on host-engine workers; single-person installs only (default false)
+    allow_shared: false                   # let a grant's shared: true take effect (default false); read at every call
+    max_model_tokens_per_binding: 5000000 # the most a grant's model_budget.tokens may be; 0 for the default 5,000,000, at most 1,000,000,000
+```
+
+- **`enabled`.** Off, no workspace process gets the address, and turning it off at a reload ends every binding at its next call (`binding_ended`); turning it back on does not revive one. `allow_host_engine` and `allow_shared` without it are refused at load. An agent granted `workspace.app` while it is off draws a load warning.
+- **`allow_host_engine`.** On the `host` engine every program of the worker's user can read a session's environment and reach its loopback port, so the address there is a bearer any program on the machine can use while the run lives. It is for an install where one person can sign in: config load refuses it beside more than one sign-in principal (the legacy `LOOMCYCLE_AUTH_TOKEN`, config `principals:`), the boot counts the live operator tokens the store holds too, and a token mint that would add a second person is refused while it is on. It takes effect only when it was on at boot and is on in the config in force: a reload can turn it off but not on (a reload that sets it warns that it waits for a restart).
+- **`allow_shared`.** A program is refused (`app_surface_shared`) while a FluidUI surface on its workspace is shared with other people (RFC IH), because their gestures would drive a program that acts with the run's authority. An agent's grant may set `shared: true` to accept that; it takes effect only while this switch is on.
+- **`max_model_tokens_per_binding`.** A grant's `model_budget.tokens` above it is refused when the agent is loaded or written (`app_budget_above_ceiling`).
+
+**The agent grant, `workspace.app`.** Beside the rest of the agent's `workspace` grant:
+
+```yaml
+agents:
+  report-builder:
+    tools: [Workspace, Document, Path, Memory, File, Decision]
+    memory_scopes: [user, tenant]
+    sql_scopes: [user]
+    workspace:
+      ops: [read, write, exec]
+      open: true
+      app:
+        tools:                   # each tool the agent holds, with the exact names a program may call
+          Document: [get_document, search, create_document, update_chunk]
+          Memory: [get, sql_query, sql_exec]
+          Decision: [call]       # Read, Grep, Glob, Calc, Recall and Decision have no ops: call
+          Llm: [chat]            # a chat completion on the run's own model; no tool to hold
+        scopes: [user]           # each in both memory_scopes and sql_scopes
+        rate_per_s: 10           # 0 for the default 20; 1 to 100
+        model_budget:            # required when a name calls a model
+          tokens: 2000000        # 1 to workspace.app.max_model_tokens_per_binding
+          usd: 2.00              # optional; 0 is no cost bound
+        shared: false            # needs workspace.app.allow_shared too
+```
+
+- **Names.** Exact only: a pattern is refused (`app_op_wildcard`), and so is a name the tables do not hold (`app_op_unknown`), one no program may call (`app_op_forbidden`) and one not offered (`app_tool_unsupported`). Each name is a read, a write that only adds, a name that removes or overwrites (named one by one, with qualified names such as `keep:overwrite`, `import:reimport`, `create_document:path` and `define` for SQL DDL), or a model call (Decision `call`, File `extract:ocr` and `transcribe`, Document `classify`, Memory `add:infer`, `Llm` `chat`). At most 32 tools and 128 names a tool; a tool with no names, or a name listed twice, is refused. The tools guide lists them.
+- **Held to the agent.** Each tool must be one the agent holds (`app_tool_not_granted`); each scope must be in both its `memory_scopes` and `sql_scopes` as they resolve (`app_scope_not_granted`); Recall needs `agent`, `user` and `tenant`. A grant naming a model call without `model_budget` is refused (`app_budget_required`).
+- **Authority, not content.** Not part of `content_sha256`, not per-run overridable. A sub-agent holds only the tools, names and scopes both it and its parent list, the lower rate and budget, and `shared` only when both set it. An `AgentDef` author may grant only within its own app grant.
+- **What a binding spends.** The budget is per binding: one workspace held by one run, from the program's first call to the run's end, the workspace's release or park, or a change of the grant. A new binding starts again. The tenant's and user's token limits (`/v1/_limits`, RFC AW) still apply to every model call a program makes, and the run gets a `limit` event, scope `app_binding`, at 80% of the budget.
+
 ## 9o. Teams in the configuration (`teams:`)
 
 A team (a `TeamDef`: a graph of states, each handled by an agent, a parallel
