@@ -417,3 +417,55 @@ describe("app sign-ins", () => {
     await expect(client.endMyAppSignIn("not-mine")).rejects.toBeInstanceOf(LoomcycleError);
   });
 });
+
+describe("guests (RFC IP)", () => {
+  const guest = {
+    tenant_id: "acme",
+    subject: "guest:engineers:alice",
+    home_tenant: "engineers",
+    home_subject: "alice",
+    display_name: "Alice",
+    access_mode: "tenant",
+    groups: ["deployers"],
+    note: "",
+    created_at: "2026-12-20T00:00:00Z",
+    created_by: "root",
+    live: true,
+  };
+
+  it("admits, changes, lists and removes on the guest routes of the named tenant", async () => {
+    const { client, fetchMock } = makeClient([
+      jsonResponse(guest),
+      jsonResponse(guest),
+      jsonResponse({ guests: [guest] }),
+      noContentResponse(),
+    ]);
+    const body = { home_tenant: "engineers", home_subject: "alice", access_mode: "tenant" };
+    await client.admitGuest(body, { tenant: "acme" });
+    await client.updateGuest(guest.subject, { expires_at: null }, { tenant: "acme" });
+    const { guests } = await client.listGuests({ tenant: "acme" });
+    await client.removeGuest(guest.subject, { tenant: "acme" });
+
+    expect(guests[0]!.home_subject).toBe("alice");
+    const base = "http://test-loomcycle:8787/v1/_users/guests";
+    const one = `${base}/guest%3Aengineers%3Aalice?tenant=acme`;
+    expect(fetchMock.mock.calls.map(([url, init]) => [init?.method ?? "GET", url])).toEqual([
+      ["POST", `${base}?tenant=acme`],
+      ["PATCH", one],
+      ["GET", `${base}?tenant=acme`],
+      ["DELETE", one],
+    ]);
+    expect(JSON.parse(fetchMock.mock.calls[0]![1].body as string)).toEqual(body);
+    // null is what removes an expiry; it must reach the wire.
+    expect(JSON.parse(fetchMock.mock.calls[1]![1].body as string)).toEqual({ expires_at: null });
+  });
+
+  it("reads the caller's own tenants", async () => {
+    const { client, fetchMock } = makeClient([
+      jsonResponse({ tenants: [{ tenant_id: "engineers", home: true, subject: "alice", groups: [] }] }),
+    ]);
+    const { tenants } = await client.listMyTenants();
+    expect(tenants[0]!.home).toBe(true);
+    expect(fetchMock.mock.calls[0]![0]).toBe("http://test-loomcycle:8787/v1/_me/tenants");
+  });
+});

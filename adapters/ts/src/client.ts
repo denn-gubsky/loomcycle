@@ -201,6 +201,11 @@ import type {
   UserRecord,
   CreateUserBody,
   UpdateUserBody,
+  Guest,
+  GuestsResponse,
+  AdmitGuestBody,
+  UpdateGuestBody,
+  MyTenantsResponse,
   MintedUserToken,
   TokenSurface,
   UserTokenMeta,
@@ -2766,6 +2771,69 @@ export class LoomcycleClient {
       this.aclPath(`/v1/_users/${encodeURIComponent(subject)}`, opts?.tenant),
       { signal: opts?.signal },
     );
+  }
+
+  // ---- RFC IP: guests — users of another tenant who work in this one ----
+  //
+  // For a tenant operator of the admitting tenant, or an admin (`opts.tenant`).
+  // Every call is a 404 while the deployment lists no guest source
+  // (`auth.guests.sources`).
+
+  /** The tenant's guest memberships that were not ended
+   *  (`GET /v1/_users/guests`). */
+  async listGuests(opts?: { tenant?: string; signal?: AbortSignal }): Promise<GuestsResponse> {
+    return jsonFetch<GuestsResponse>(this.ctx, this.aclPath("/v1/_users/guests", opts?.tenant), opts);
+  }
+
+  /** Admit a user of another tenant as a guest (`POST /v1/_users/guests`). 403
+   *  `guest_source_not_allowed` when their tenant is not a source, 404
+   *  `home_user_not_found` when no active user of it can be a guest, 409
+   *  `guest_exists` when they already are one here. */
+  async admitGuest(
+    body: AdmitGuestBody,
+    opts?: { tenant?: string; signal?: AbortSignal },
+  ): Promise<Guest> {
+    return postJSON<Guest>(this.ctx, this.aclPath("/v1/_users/guests", opts?.tenant), body, {
+      signal: opts?.signal,
+    });
+  }
+
+  /** Change a guest's groups, expiry or note
+   *  (`PATCH /v1/_users/guests/{subject}`). 404 `guest_not_found` once the
+   *  membership is over: admit the person again instead. */
+  async updateGuest(
+    subject: string,
+    body: UpdateGuestBody,
+    opts?: { tenant?: string; signal?: AbortSignal },
+  ): Promise<Guest> {
+    return patchJSON<Guest>(
+      this.ctx,
+      this.aclPath(`/v1/_users/guests/${encodeURIComponent(subject)}`, opts?.tenant),
+      body,
+      { signal: opts?.signal },
+    );
+  }
+
+  /** End a guest's membership (`DELETE /v1/_users/guests/{subject}`, 204): its
+   *  tokens and app sign-ins stop and its runs are cancelled. The user row
+   *  stays, disabled. Safe to repeat. */
+  async removeGuest(
+    subject: string,
+    opts?: { tenant?: string; signal?: AbortSignal },
+  ): Promise<void> {
+    return deleteRequest(
+      this.ctx,
+      this.aclPath(`/v1/_users/guests/${encodeURIComponent(subject)}`, opts?.tenant),
+      { signal: opts?.signal },
+    );
+  }
+
+  /** The tenants the caller can work in (`GET /v1/_me/tenants`): the home
+   *  tenant first, then those that admitted them as a guest. An app builds its
+   *  tenant picker from it. 404 while the deployment has guests off; 403
+   *  `subject_required` for a credential that names no person. */
+  async listMyTenants(opts?: { signal?: AbortSignal }): Promise<MyTenantsResponse> {
+    return jsonFetch<MyTenantsResponse>(this.ctx, "/v1/_me/tenants", opts);
   }
 
   /** Approve a user awaiting approval: `pending` → `active`
