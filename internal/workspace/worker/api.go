@@ -290,11 +290,23 @@ func (w *worker) apiCall(ctx context.Context, id, call string, body []byte) link
 	rep, failed := w.apiRoute(ctx, id, call, body)
 	// Only a call that failed reads as cancelled: an answer that came back
 	// as the wait ran out is the core's, and a 504 for it would invite a
-	// retried write.
-	if failed && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	// retried write. The deadline is read from the clock, not only from
+	// ctx.Err(): gRPC enforces it with its own timer, which can fail the
+	// stream a moment before the context marks itself done.
+	if failed && apiWaitRanOut(ctx) {
 		return linkText(http.StatusGatewayTimeout, "unavailable", "the call did not finish in time and was cancelled")
 	}
 	return rep
+}
+
+// apiWaitRanOut reports whether ctx's deadline has passed, by ctx.Err() or
+// by the clock.
+func apiWaitRanOut(ctx context.Context) bool {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return true
+	}
+	dl, ok := ctx.Deadline()
+	return ok && !time.Now().Before(dl)
 }
 
 // apiWait is apiAnswerWait, or a test's shorter one.

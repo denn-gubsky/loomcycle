@@ -680,3 +680,26 @@ func TestApi_AnAddressCarriesABoundedRateToTheCore(t *testing.T) {
 		t.Error("a burst past the bucket was all carried")
 	}
 }
+
+// pastDeadlineCtx is a context whose deadline has passed but which has not
+// yet marked itself done, as gRPC's own timer can see it first.
+type pastDeadlineCtx struct{ context.Context }
+
+func (pastDeadlineCtx) Deadline() (time.Time, bool) { return time.Now().Add(-time.Millisecond), true }
+func (pastDeadlineCtx) Err() error                  { return nil }
+
+// A call failed by gRPC's deadline timer a moment before its context marks
+// itself done still reads as a wait that ran out (504 cancelled, not 502).
+func TestApiWaitRanOut_ReadsThePassedDeadlineBeforeTheContextIsDone(t *testing.T) {
+	if !apiWaitRanOut(pastDeadlineCtx{context.Background()}) {
+		t.Error("a passed deadline with ctx.Err() still nil did not read as run out")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
+	defer cancel()
+	if apiWaitRanOut(ctx) {
+		t.Error("a deadline an hour away read as run out")
+	}
+	if apiWaitRanOut(context.Background()) {
+		t.Error("a context with no deadline read as run out")
+	}
+}
