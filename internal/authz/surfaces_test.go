@@ -67,6 +67,11 @@ func TestHTTPSurface_RepresentativeRoutes(t *testing.T) {
 		{"PUT", "/v1/_limits", instance("manage", "runtime", "limits"), true},
 		{"GET", "/v1/_limits", instance("read", "runtime", "limits"), true},
 		{"POST", "/v1/_users", instance("manage", "principal", "user:*"), true},
+		// RFC IP: a guest is asked about as the user it is, not as "guests".
+		{"GET", "/v1/_users/guests", instance("read", "principal", "user:*"), true},
+		{"POST", "/v1/_users/guests", instance("manage", "principal", "user:*"), true},
+		{"PATCH", "/v1/_users/guests/guest:pool:alice", instance("manage", "principal", "user:guest:pool:alice"), true},
+		{"DELETE", "/v1/_users/guests/guest:pool:alice", instance("manage", "principal", "user:guest:pool:alice"), true},
 		{"POST", "/v1/_users/alice/tokens", instance("mint", "principal", "user:alice"), true},
 		{"GET", "/v1/_users/alice", instance("read", "principal", "user:alice"), true},
 		// RFC FA D14: a user's sign-in identities are the user plane's like

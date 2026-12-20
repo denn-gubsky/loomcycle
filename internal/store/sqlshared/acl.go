@@ -312,39 +312,45 @@ func insertGroupMember(ctx context.Context, db DB, row store.GroupMemberRow, add
 	if row.MemberKind == store.GroupMemberGroup && row.MemberID == row.GroupName {
 		return false, fmt.Errorf("group member add: group %q cannot be a member of itself", row.GroupName)
 	}
-	d := db.Dialect()
 	var inserted bool
 	err := db.InTx(ctx, func(tx Querier) error {
-		if ok, err := groupExists(ctx, tx, row.TenantID, row.GroupName); err != nil {
-			return err
-		} else if !ok {
-			return &store.ErrNotFound{Kind: "group", ID: row.GroupName}
-		}
-		if row.MemberKind == store.GroupMemberGroup {
-			if ok, err := groupExists(ctx, tx, row.TenantID, row.MemberID); err != nil {
-				return err
-			} else if !ok {
-				return &store.ErrNotFound{Kind: "group", ID: row.MemberID}
-			}
-			graph, err := GroupGraph(ctx, tx, row.TenantID)
-			if err != nil {
-				return err
-			}
-			graph[row.GroupName] = append(graph[row.GroupName], row.MemberID)
-			if err := authz.ValidateGroupGraph(graph); err != nil {
-				return fmt.Errorf("group member add: %w", err)
-			}
-		}
-		n, err := tx.Exec(ctx, `INSERT INTO user_group_members (tenant_id, group_name, member_kind, member_id, added_at, added_by)
-			VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (tenant_id, group_name, member_kind, member_id) DO NOTHING`,
-			row.TenantID, row.GroupName, row.MemberKind, row.MemberID, d.TimeArg(addedAt), row.AddedBy)
-		if err != nil || n == 0 {
-			return err
-		}
-		inserted = true
-		return bumpAclVersion(ctx, tx, row.TenantID)
+		var err error
+		inserted, err = insertGroupMemberTx(ctx, tx, row, addedAt)
+		return err
 	})
 	return inserted, err
+}
+
+// insertGroupMemberTx is insertGroupMember's write inside an open
+// transaction; the caller has validated the row's kind and id.
+func insertGroupMemberTx(ctx context.Context, tx Querier, row store.GroupMemberRow, addedAt time.Time) (bool, error) {
+	if ok, err := groupExists(ctx, tx, row.TenantID, row.GroupName); err != nil {
+		return false, err
+	} else if !ok {
+		return false, &store.ErrNotFound{Kind: "group", ID: row.GroupName}
+	}
+	if row.MemberKind == store.GroupMemberGroup {
+		if ok, err := groupExists(ctx, tx, row.TenantID, row.MemberID); err != nil {
+			return false, err
+		} else if !ok {
+			return false, &store.ErrNotFound{Kind: "group", ID: row.MemberID}
+		}
+		graph, err := GroupGraph(ctx, tx, row.TenantID)
+		if err != nil {
+			return false, err
+		}
+		graph[row.GroupName] = append(graph[row.GroupName], row.MemberID)
+		if err := authz.ValidateGroupGraph(graph); err != nil {
+			return false, fmt.Errorf("group member add: %w", err)
+		}
+	}
+	n, err := tx.Exec(ctx, `INSERT INTO user_group_members (tenant_id, group_name, member_kind, member_id, added_at, added_by)
+		VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (tenant_id, group_name, member_kind, member_id) DO NOTHING`,
+		row.TenantID, row.GroupName, row.MemberKind, row.MemberID, tx.Dialect().TimeArg(addedAt), row.AddedBy)
+	if err != nil || n == 0 {
+		return false, err
+	}
+	return true, bumpAclVersion(ctx, tx, row.TenantID)
 }
 
 func GroupMemberRemove(ctx context.Context, db DB, tenantID, groupName, memberKind, memberID string) (bool, error) {
@@ -492,6 +498,11 @@ func UserDeleteUnbind(ctx context.Context, db DB, tenantID, subject string) (boo
 		// of a persistent surface apart from one with no row ever.
 		if _, err := tx.Exec(ctx, `INSERT INTO user_deletions (tenant_id, subject, deleted_at) VALUES (?, ?, ?)`,
 			tenantID, subject, tx.Dialect().TimeArg(time.Now().UTC())); err != nil {
+			return err
+		}
+		// A guest's membership goes with its user, so a local user given the
+		// subject later is not taken for that guest (RFC IP).
+		if _, err := tx.Exec(ctx, `DELETE FROM guest_memberships WHERE tenant_id = ? AND subject = ?`, tenantID, subject); err != nil {
 			return err
 		}
 		b, err := tx.Exec(ctx, `UPDATE acl_bindings SET retired_at = ?

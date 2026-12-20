@@ -467,6 +467,9 @@ const (
 	AuthFamilyAppFamilies      = "sign_in_app_families"
 	AuthFamilySCIMUsers        = "sign_in_scim_users"
 	AuthFamilySCIMMemberships  = "sign_in_scim_memberships"
+	// AuthFamilyGuestMembership is the RFC IP record that a person of another
+	// tenant works here as this subject.
+	AuthFamilyGuestMembership = "guest_membership"
 	// AuthFamilyAccount is the users row itself: 1 while it is not erased.
 	AuthFamilyAccount = "account"
 )
@@ -480,6 +483,6 @@ func AuthSubjectFamilies() []string {
 		AuthFamilyPasskeys, AuthFamilyPasskeyCeremony, AuthFamilyInvites, AuthFamilyResets,
 		AuthFamilyLinkLogins, AuthFamilySessions, AuthFamilyDeviceLogins, AuthFamilyAppCodes,
 		AuthFamilyAppRefreshTokens, AuthFamilyAppFamilies, AuthFamilySCIMMemberships, AuthFamilySCIMUsers,
-		AuthFamilyAccount,
+		AuthFamilyGuestMembership, AuthFamilyAccount,
 	}
 }

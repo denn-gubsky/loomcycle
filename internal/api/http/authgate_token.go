@@ -137,6 +137,12 @@ func (s *Server) issueGateTokenFor(ctx context.Context, spec gateTokenSpec) (str
 	if user.Status != "active" {
 		return "", store.OperatorTokenDefRow{}, errGateTokenUser
 	}
+	// A guest's row may still read active after its membership lapsed.
+	if g, guest, err := s.guestMembership(ctx, tenant, subject); err != nil {
+		return "", store.OperatorTokenDefRow{}, err
+	} else if guest && !s.guestStands(g, time.Now()) {
+		return "", store.OperatorTokenDefRow{}, errGateTokenUser
+	}
 	scopes, err := auth.GrantableUserScopes(user.AccessMode)
 	if err != nil {
 		return "", store.OperatorTokenDefRow{}, err

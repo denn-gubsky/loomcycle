@@ -119,6 +119,13 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "reserved_subject", reservedSubjectMessage(subject))
 		return
 	}
+	// With guests on, the prefix says "a person of another tenant", and only
+	// the guest routes make one. Off, the subject is free as it always was.
+	if store.IsGuestSubject(subject) && s.guestsConfig().Enabled() {
+		writeJSONError(w, http.StatusBadRequest, "reserved_subject", "a subject starting with "+
+			strconv.Quote(store.GuestSubjectPrefix)+" names a guest; admit one with POST /v1/_users/guests")
+		return
+	}
 	tenant, caller, ok := s.userCrudTenant(w, r)
 	if !ok {
 		return
@@ -340,6 +347,20 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	// erased user only where it may act on that user at all.
 	if s.refuseErasedUser(w, r.Context(), tenant, subject) {
 		return
+	}
+	// An ended guest comes back through a new admission, which checks the home
+	// user again; the status alone would make a user nobody vouches for.
+	if req.Status != nil && *req.Status == "active" {
+		g, guest, err := s.guestMembership(r.Context(), tenant, subject)
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, "user_update_failed", err.Error())
+			return
+		}
+		if guest && !s.guestStands(g, time.Now()) {
+			writeJSONError(w, http.StatusConflict, "guest_membership_ended",
+				"this user is a guest whose membership has ended; admit the person again with POST /v1/_users/guests")
+			return
+		}
 	}
 	if req.Status != nil && *req.Status == "active" {
 		cur, err := s.store.UserGet(r.Context(), tenant, subject)

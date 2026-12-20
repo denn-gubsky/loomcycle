@@ -229,7 +229,7 @@ func TestSCIM_ACreateIsRefusedAndADeprovisionCountedWhenUnrecorded(t *testing.T)
 // package's sources: a new intent call with an unclassified action fails
 // here, rather than be treated as granting at run time.
 func TestAuditIntents_EveryActionIsClassified(t *testing.T) {
-	reduces := map[string]bool{"retire": true, "user_disabled": true, "user_deleted": true, "auth_scim_user_deactivated": true}
+	reduces := map[string]bool{"retire": true, "user_disabled": true, "user_deleted": true, "guest_removed": true, "auth_scim_user_deactivated": true}
 	for _, a := range audit.ChangeActions() {
 		k, _ := audit.ChangeKindOf(a)
 		if (k == audit.ChangeReduces) != reduces[a] {
