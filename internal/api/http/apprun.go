@@ -564,6 +564,11 @@ func (r *appRuns) callChecked(ctx context.Context, key AppBindingKey, tool strin
 		meter = &appMeter{budget: b.budget, emit: e.emit}
 		callCtx = withAppMeter(callCtx, meter)
 	}
+	// Admission is decided on the program's input, before the run's
+	// pre-hooks see it. A hook that rewrites a plain call into a model call
+	// gets no admission check and no floor (its usage rows are still
+	// metered); one that rewrites a model call into a plain call is still
+	// charged its floor. A known gap: hooks are the operator's own code.
 	var est int64
 	if appSpendsModel(tool, d) {
 		var (
@@ -572,13 +577,18 @@ func (r *appRuns) callChecked(ctx context.Context, key AppBindingKey, tool strin
 		)
 		est, release, refusal = r.admitModel(e, b, tool, input, llm)
 		if refusal != nil {
+			if !d.Model && refusal.Code == AppBudgetExhausted {
+				// The program asked for no model and may not see why it
+				// is charged for one.
+				refusal.Detail += "; a plain File extract is admitted against the model budget, as the file may be a recording that needs speech-to-text"
+			}
 			return refuse(refusal)
 		}
 		defer release()
 	}
 	rec.seq = b.calls.Add(1)
 	id := fmt.Sprintf("app:%d:%d", key.Gen, rec.seq)
-	res, broke := r.callLive(callCtx, e, id, tool, input, g, llm.MaxTokens)
+	res, broke, reached := r.callLive(callCtx, e, id, tool, input, g, llm.MaxTokens)
 	rec.ran, rec.outcome = true, "ok"
 	switch {
 	case broke:
@@ -586,8 +596,15 @@ func (r *appRuns) callChecked(ctx context.Context, key AppBindingKey, tool strin
 	case res.IsError:
 		rec.outcome = "error"
 	}
-	if meter != nil && est > 0 && !res.IsError && appSpendsItsEstimate(tool, d) {
-		meter.spend(est, 0)
+	// An admitted model call that reached its tool spends at least its
+	// estimate, failed or not: a provider that answered with an error may
+	// have billed. A call that only may run a model spends it only when it
+	// did (spendFloor). Llm chat is floored here only when it panicked:
+	// appLlmChat charges each attempt itself, and none that this server
+	// refused before the provider, but a panic may cut an attempt off after
+	// the provider got it and before it was charged.
+	if meter != nil && reached && (tool != appgrant.LlmToolName || broke) {
+		meter.spendFloor(est, d.Model)
 	}
 	return res, rec
 }
@@ -596,15 +613,22 @@ func (r *appRuns) callChecked(ctx context.Context, key AppBindingKey, tool strin
 // either is the call's error, not the server's: a program's input reaches
 // hook and tool code that a model's input reaches only through a turn, whose
 // panic the loop's recover answers. broke reports a panic. llmMax is the
-// output reserved for an Llm chat call.
-func (r *appRuns) callLive(ctx context.Context, e *appLiveRun, id, tool string, input json.RawMessage, g appgrant.Grant, llmMax int) (res tools.Result, broke bool) {
+// output reserved for an Llm chat call. reached reports that the call got
+// past the hooks into its tool and was not refused there before a model was
+// called (appRefusedBeforeModel); a panic inside the tool counts as reached.
+func (r *appRuns) callLive(ctx context.Context, e *appLiveRun, id, tool string, input json.RawMessage, g appgrant.Grant, llmMax int) (res tools.Result, broke, reached bool) {
+	var entered bool
+	var inner tools.Result
+	defer func() {
+		reached = entered && !appRefusedBeforeModel(inner)
+	}()
 	defer func() {
 		if p := recover(); p != nil {
 			slog.Error("workspace app call panicked", "run_id", tools.RunID(e.live.Ctx), "tool", tool, "panic", fmt.Sprint(p))
 			res, broke = tools.AppRefusal(appRefused(AppCallFailed, "the %s call failed", tool)), true
 		}
 	}()
-	return e.live.Call(ctx, id, tool, input, func(c context.Context, in json.RawMessage) tools.Result {
+	return e.live.Call(ctx, id, tool, input, func(c context.Context, in json.RawMessage) (out tools.Result) {
 		// Checked again after the pre-hooks, which may have waited: a call
 		// that reaches its tool after a pause began does not run. One
 		// already in its tool when the pause lands may finish while the
@@ -615,12 +639,14 @@ func (r *appRuns) callLive(ctx context.Context, e *appLiveRun, id, tool string, 
 		if gate := tools.PauseGateFromContext(e.live.Ctx); gate != nil && gate.PauseRequested() {
 			return tools.AppRefusal(appRefused(AppRunNotLive, "the runtime is paused"))
 		}
+		entered = true
+		defer func() { inner = out }()
 		if tool == appgrant.LlmToolName {
 			// Llm is no tool: no dispatcher holds it (A1 §6).
 			return r.callLlm(c, e, g, in, llmMax)
 		}
 		return e.live.Dispatcher.ExecuteApp(c, g, tool, in)
-	}), false
+	}), false, false
 }
 
 // appSummaryKeep bounds a call's input and result summary in its app_call

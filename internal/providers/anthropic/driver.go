@@ -103,6 +103,7 @@ func (d *Driver) Capabilities() providers.Capabilities {
 		MaxContextTokens:  200_000,
 		SupportsThinking:  true,
 		SupportsEffort:    true,
+		MaxTemperature:    1,
 		SupportsVision:    true, // per-model refined by anthropicSupportsVision
 		// Request.Documents as `document` blocks: the transcription path's
 		// OCR call only (see buildRequestBody).
