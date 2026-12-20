@@ -268,10 +268,11 @@ It carries what a general workspace needs without a download (RFC GW §4.4):
 - Python 3 with `pip` and `venv`; Node.js with `npm`; `git`.
 - poppler-utils, ffmpeg, DjVuLibre and Typst (with Noto Sans, Noto Sans Mono and Noto Serif), for a script that works on documents and media.
 - The fixed library set. Python: numpy, pandas, matplotlib (drawing without a display, `MPLBACKEND=Agg`), openpyxl, python-docx, pypdf, Pillow, lxml, PyYAML. Node: express (a web server) and esbuild (a bundler).
+- loomcycle's own clients, for a program that calls loomcycle as its run (RFC IO; [WORKSPACES.md](WORKSPACES.md#a-workspace-program-calls-loomcycle)): the TS client `@loomcycle/client` under `/opt/loomcycle/node` (on `NODE_PATH`) and the Python client under `/opt/loomcycle/python` (on `PYTHONPATH`, so it is found before a copy installed with `pip`).
 
 Every package comes from Debian's archive (trixie), so building the image downloads nothing from PyPI or npm. Anything else an agent needs it installs into its workspace (a virtual environment, `node_modules`), never into the image. The image is about 1.3 GB unpacked; an operator who needs less builds a slimmer one and names it in the worker's settings.
 
-Its `browser` target (`docker build -f Dockerfile.workspace --target browser .`) is the same image plus Chromium, for `Workspace op=screenshot` ([WORKSPACES.md](WORKSPACES.md#looking-at-a-picture)). A container-engine worker whose session image has `chromium` finds it at its start and reports the `browser` label; only such a worker takes screenshots. It is a second image, so a general workspace stays the size it is.
+Its `browser` target (`scripts/release/ts-workspace-bundle.sh && docker build -f Dockerfile.workspace --target browser .`) is the same image plus Chromium, for `Workspace op=screenshot` ([WORKSPACES.md](WORKSPACES.md#looking-at-a-picture)). A container-engine worker whose session image has `chromium` finds it at its start and reports the `browser` label; only such a worker takes screenshots. It is a second image, so a general workspace stays the size it is.
 
 For Go, C and C++ builds, [`deploy/workspace-images/Dockerfile.dev`](../deploy/workspace-images/Dockerfile.dev) is an example image built `FROM` this one with Go, gcc and g++, make, cmake and pkg-config. It is not published: build it yourself and run a second worker on it that probes for those toolchains ([WORKSPACES.md](WORKSPACES.md#toolchains)).
 
