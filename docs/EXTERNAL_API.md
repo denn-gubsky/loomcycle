@@ -104,7 +104,13 @@ generated client covers the whole surface below.
   rate (`429` past it). See [CREDENTIALS.md](CREDENTIALS.md).
 
 The contract does not describe the rest of the HTTP API (runs, usage, limits,
-definitions).
+definitions, users).
+
+An app that lets a person work in several tenants as a guest reads the list for
+its picker from `GET /v1/_me/tenants` and enters one with `tenant=` on the
+authorize request. Operators admit guests with `/v1/_users/guests`. Both are
+described in [CONFIGURATION.md](CONFIGURATION.md), under **Guests** and
+**Entering another tenant as a guest**, and typed in `@loomcycle/client`.
 
 ## Notes for consumers
 

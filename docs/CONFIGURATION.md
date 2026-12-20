@@ -2787,6 +2787,8 @@ curl -X POST "$LOOMCYCLE_BASE_URL/v1/_users/guests" \
   -d '{"home_tenant":"engineers","home_subject":"alice","access_mode":"tenant","groups":["deployers"],"expires_at":"2027-03-01T00:00:00Z","note":"March release"}'
 ```
 
+- **From the Web UI and the TypeScript client.** The Users page marks guests, shows where each comes from and until when, and admits, changes and removes them; its **+ Guest** button is there only while guests are on. `@loomcycle/client` has `listGuests`, `admitGuest`, `updateGuest` and `removeGuest`, and `listMyTenants` for an app's tenant picker.
+- **What an agent is told.** A guest's run reads `identity.guest` (`home_tenant`, `home_subject`, `expires_at`) in `Context op=self`; the `Identity` tool shows the same for a person the caller may read.
 - **Who may call.** A `substrate:tenant` operator for its own tenant, or an admin for any (`?tenant=`). Not a member, a guest or an `auth:manage` token. Setting `groups` asks the same access-control questions as the group member routes.
 - **What an admission checks.** The home tenant is in `sources` (`403 guest_source_not_allowed`) and the home user exists, is active and is not itself a guest (one answer for all three, `404 home_user_not_found`). A user who is already a guest is `409 guest_exists`; a local user that holds the guest's subject is `409 user_exists`. While guests are on, `POST /v1/_users` refuses a subject that starts with `guest:`; a user made under such a name earlier stays an ordinary local user.
 - **What listing a source means.** Every tenant's operator may then admit any active user of that tenant, without asking its operator, and by doing so learns that the user exists and their display name. List only tenants whose people you are ready to show to the others.
