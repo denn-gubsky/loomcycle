@@ -6,7 +6,7 @@
 // A Teams button carries the whole action in its data (Teams merges the
 // card's inputs into it), so the core's short button ids are not needed here.
 
-import { isVerb, VERB, type CanonicalCard, type CardAction } from "@loomcycle/bridge-core";
+import { isVerb, VERB, type CanonicalCard, type CardAction, type CardButton } from "@loomcycle/bridge-core";
 
 export type Card = Record<string, unknown>;
 
@@ -33,6 +33,10 @@ export function questionCard(opts: {
   question: string;
   context?: string;
   options: string[];
+  /** The options the agent recommends strongly (RFC IQ). Teams has one style
+   *  that fits ("destructive" reads as a warning), so a lesser level shows
+   *  only in the context's numbered text. */
+  recommended?: ReadonlySet<string>;
 }): Card {
   const base = { runId: opts.runId, interruptId: opts.interruptId };
   const body: unknown[] = [text(opts.question || "The agent has a question.", { weight: "Bolder" })];
@@ -42,7 +46,13 @@ export function questionCard(opts: {
     // Buttons for the first options only: the core lists every option
     // numbered in the context, and a typed number answers the rest (RFC HG).
     for (const o of opts.options.slice(0, MAX_OPTION_BUTTONS)) {
-      actions.push({ type: "Action.Execute", title: o, verb: VERB.answer, data: { ...base, answer: o } });
+      actions.push({
+        type: "Action.Execute",
+        title: o,
+        verb: VERB.answer,
+        data: { ...base, answer: o },
+        ...(opts.recommended?.has(o) ? { style: "positive" } : {}),
+      });
     }
   } else {
     body.push({ type: "Input.Text", id: "answer", isMultiline: true, placeholder: "Your answer" });
@@ -72,11 +82,25 @@ export function resultCard(message: string): Card {
   return card([text(message, { isSubtle: true })]);
 }
 
+/** stronglyRecommended is the answers of the buttons marked strong. The band
+ *  is read as an unknown: the published bridge-core this package may be
+ *  installed with does not type it yet. */
+function stronglyRecommended(buttons: readonly CardButton[]): ReadonlySet<string> {
+  return new Set(buttons.flatMap((b) => ((b as { emphasis?: unknown }).emphasis === "strong" && b.action.answer ? [b.action.answer] : [])));
+}
+
 /** renderCard turns the core's card into the Adaptive Card Teams shows. */
 export function renderCard(c: CanonicalCard): Card {
   switch (c.kind) {
     case "question":
-      return questionCard({ runId: c.runId, interruptId: c.interruptId, question: c.question, context: c.context, options: c.options });
+      return questionCard({
+        runId: c.runId,
+        interruptId: c.interruptId,
+        question: c.question,
+        context: c.context,
+        options: c.options,
+        recommended: stronglyRecommended(c.buttons),
+      });
     case "review":
       return reviewCard({ runId: c.runId, round: c.round });
     case "result":

@@ -3,7 +3,7 @@
 // action: Telegram allows 64 bytes, and the core looks the action up among the
 // buttons of the card it drew, so a forged id does nothing.
 
-import { VERB, type CanonicalCard, type CardInput } from "@loomcycle/bridge-core";
+import { VERB, type CanonicalCard, type CardButton, type CardInput } from "@loomcycle/bridge-core";
 
 import { escapeHtml, markdownToHtml } from "./format.js";
 
@@ -13,6 +13,8 @@ export const MAX_CALLBACK_DATA_BYTES = 64;
 export interface InlineKeyboardButton {
   text: string;
   callback_data: string;
+  /** The button's colour: green or blue. Left out, the app picks its own. */
+  style?: "success" | "primary";
 }
 
 export interface InlineKeyboardMarkup {
@@ -43,6 +45,16 @@ export const FREE_TEXT_HINT = "Reply to this message with your answer.";
  *  from an untrusted speaker, so it can only be declined there. */
 export const BUTTONS_ONLY_HINT = "Only the buttons can answer here.";
 export const REVIEW_TEXT = "The agent's answer is waiting for your review.";
+
+/** styleOf colours an option the agent recommends (RFC IQ): green when
+ *  strongly, blue when it is acceptable. The band is read as an
+ *  unknown: the published bridge-core this package may be installed with does
+ *  not type it yet. */
+function styleOf(b: CardButton): Pick<InlineKeyboardButton, "style"> {
+  const emphasis = (b as { emphasis?: unknown }).emphasis;
+  if (emphasis === "strong") return { style: "success" };
+  return emphasis === "good" ? { style: "primary" } : {};
+}
 
 function button(label: string, id: string): InlineKeyboardButton {
   const bytes = Buffer.byteLength(id, "utf8");
@@ -101,7 +113,7 @@ export function renderCard(card: CanonicalCard, opts: RenderOptions = {}): Rende
       return {
         html,
         plain,
-        replyMarkup: { inline_keyboard: buttons.map((b) => [button(b.label, b.id)]) },
+        replyMarkup: { inline_keyboard: buttons.map((b) => [{ ...button(b.label, b.id), ...styleOf(b) }]) },
         ...(replyable ? { replyPrompt: FREE_TEXT_HINT } : {}),
       };
     }

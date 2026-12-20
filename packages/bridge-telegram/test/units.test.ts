@@ -443,6 +443,18 @@ describe("cards", () => {
     });
   });
 
+  /** marked is a drawn question whose first options carry these bands. */
+  const marked = (bands: Array<string | undefined>) => {
+    const q = question(["A", "B", "C", "D"]) as Extract<CanonicalCard, { kind: "question" }>;
+    return { ...q, buttons: q.buttons.map((b, i) => (bands[i] ? { ...b, emphasis: bands[i] } : b)) } as CanonicalCard;
+  };
+
+  it("colours a recommended option green and an acceptable one blue, and leaves the rest to the app (RFC IQ)", () => {
+    const buttons = (c: CanonicalCard) => renderCard(c).replyMarkup!.inline_keyboard.flat();
+    expect(buttons(marked(["strong", "good", "slight"])).map((b) => b.style)).toEqual(["success", "primary", undefined, undefined, undefined]);
+    for (const b of buttons(marked([]))) expect(b).not.toHaveProperty("style");
+  });
+
   it("draws a free-text question with Decline only, and asks for the reply in a prompt of its own", () => {
     const r = renderCard(question([]));
     expect(r.plain).toBe("Which **file**?\n\nOnly Alice can answer.");
