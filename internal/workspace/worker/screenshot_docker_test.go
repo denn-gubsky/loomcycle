@@ -67,7 +67,7 @@ func TestContainerScreenshot_ReachesOnlyTheLoopbackAddress(t *testing.T) {
 	image := os.Getenv(browserImageEnv)
 	if image == "" {
 		if os.Getenv("LOOMCYCLE_REQUIRE_DOCKER") == "1" {
-			t.Fatalf("%s is not set: build Dockerfile.workspace --target browser and name it", browserImageEnv)
+			t.Fatalf("%s is not set: run scripts/release/ts-workspace-bundle.sh, build Dockerfile.workspace --target browser and name it", browserImageEnv)
 		}
 		t.Skipf("%s is not set", browserImageEnv)
 	}

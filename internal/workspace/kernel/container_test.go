@@ -32,7 +32,7 @@ func newContainerKernel(t *testing.T) *containerKernel {
 	image := os.Getenv(kernelImageEnv)
 	if image == "" {
 		if os.Getenv("LOOMCYCLE_REQUIRE_DOCKER") == "1" {
-			t.Fatalf("%s is not set: build Dockerfile.workspace and name it", kernelImageEnv)
+			t.Fatalf("%s is not set: run scripts/release/ts-workspace-bundle.sh, build Dockerfile.workspace and name it", kernelImageEnv)
 		}
 		t.Skipf("%s is not set", kernelImageEnv)
 	}
