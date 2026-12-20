@@ -29,7 +29,15 @@ export const shell = {
   "shell.theme.toggle": "Toggle color theme",
   "shell.role.superAdmin": "super-admin",
   "shell.role.tenant": "tenant: {tenant}",
+  "shell.role.guest": "guest in: {tenant}",
   "shell.role.subject": "subject: {subject}",
+
+  // The tenants a person works in, their own and as a guest.
+  "shell.guest.label": "Your tenants",
+  "shell.guest.title": "Work in another tenant that admitted you as a guest",
+  "shell.guest.home": "{tenant} (yours)",
+  "shell.guest.guest": "{tenant} (guest)",
+  "shell.guest.failed": "could not switch",
 
   // The admin's tenant focus.
   "shell.tenant.label": "tenant",
@@ -109,6 +117,12 @@ export const shell = {
   },
   "banner.reauth.reconnect": "Reconnect",
 
+  // The page lost its tenant: the guest membership ended, or another tab moved.
+  "banner.guest.ended": "Your guest access to this tenant has ended. Nothing on this page can load or be saved.",
+  "banner.guest.goHome": "Go to your own tenant",
+  "banner.guest.switched": "Another tab of this browser changed the tenant, so nothing on this page can load or be saved. Copy what you still need before you reload.",
+  "banner.guest.reload": "Reload",
+
   // The error notice.
   "error.accessDenied": "Access denied",
   "error.mayNot": "You may not {action} {resource}.",
@@ -144,6 +158,8 @@ export const shell = {
   "errors.tenant_required": "Pick a tenant first",
   "errors.open_mode": "Not available while the server runs without authentication",
   "errors.session_required": "Sign in again to continue",
+  "errors.home_tenant_required": "Go back to your own tenant to do this",
+  "errors.guest_entry_refused": "You cannot enter that tenant",
   "errors.reauth_required": "Sign in again to continue",
   "errors.admin_required": "Only an operator can do this",
   "errors.tenant_operator_required": "Only a tenant operator can do this",

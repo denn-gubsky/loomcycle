@@ -65,6 +65,7 @@ export const accessSignin: Translations<typeof en> = {
   "access.signin.refusal.reauth_failed": "Ваш текущий пароль или код не принят.",
   "access.signin.refusal.insecure_transport": "Этот сервер разрешает вход только по HTTPS. Откройте его по адресу https://.",
   "access.signin.refusal.session_required": "Войдите по логину и паролю, чтобы управлять этой учетной записью.",
+  "access.signin.refusal.home_tenant_required": "Вернитесь в свой тенант, чтобы сделать это.",
   "access.signin.refusal.mfa_required": "Для этого входа требуется приложение-аутентификатор; его нельзя убрать.",
   "access.signin.refusal.network": "Не удалось связаться с сервером.",
   "access.signin.refusal.second_factor_required": "Подтвердите вход ключом доступа.",
@@ -144,6 +145,7 @@ export const accessSignin: Translations<typeof en> = {
   "access.signin.device.refusal.too_many_attempts": "Слишком много неверных кодов. Подождите несколько минут и попробуйте еще раз.",
   "access.signin.device.refusal.device_not_allowed": "Ваша учетная запись не может одобрять вход устройств здесь.",
   "access.signin.device.refusal.session_required": "Сначала войдите, а затем вернитесь на эту страницу.",
+  "access.signin.device.refusal.home_tenant_required": "Вернитесь в свой тенант, чтобы сделать это.",
   "access.signin.device.refusal.device_login_disabled": "Вход устройств не включен на этом сервере.",
   "access.signin.device.refusal.network": "Не удалось связаться с сервером.",
 };

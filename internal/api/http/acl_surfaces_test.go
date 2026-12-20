@@ -32,6 +32,7 @@ var aclUngovernedRoutes = map[string]bool{
 	// question and ending one is signing out of an app, both about the
 	// caller only (the operator twins under /v1/_users ask principal:user).
 	"GET /v1/_me/tenants":      true, // which tenants the caller can enter (RFC IP)
+	"POST /v1/_me/tenant":      true, // the caller's Web UI session enters one of them
 	"GET /v1/_me/app-sign-ins": true, "DELETE /v1/_me/app-sign-ins/{family_id}": true,
 	// The password gate's login, invite and reset posts establish a session
 	// (no principal yet); the account routes act on the caller's own

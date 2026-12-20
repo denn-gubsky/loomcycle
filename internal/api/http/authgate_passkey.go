@@ -643,6 +643,9 @@ func (s *Server) passkeySelf(w http.ResponseWriter, r *http.Request) (*store.UIS
 		writeJSONError(w, http.StatusNotFound, "passkeys_unavailable", "passkeys are not available on this server")
 		return nil, store.UserRow{}, false
 	}
+	if refusedAwayFromHome(w, r) {
+		return nil, store.UserRow{}, false
+	}
 	ctx := r.Context()
 	ua, ok := uiAuthFrom(ctx)
 	p, _ := auth.PrincipalFromContext(ctx)

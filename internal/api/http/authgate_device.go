@@ -418,6 +418,9 @@ func (s *Server) handleDeviceInfo(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusNotFound, "device_login_disabled", "device login is not enabled on this server")
 		return
 	}
+	if refusedAwayFromHome(w, r) {
+		return
+	}
 	sess, ok := deviceSessionCaller(r.Context())
 	if !ok {
 		writeJSONError(w, http.StatusForbidden, "session_required", "approve a device login from a signed-in Web UI session")
@@ -460,6 +463,9 @@ func (s *Server) handleDeviceApprove(w http.ResponseWriter, r *http.Request) {
 	dg, ok := s.deviceGate()
 	if !ok || s.store == nil {
 		writeJSONError(w, http.StatusNotFound, "device_login_disabled", "device login is not enabled on this server")
+		return
+	}
+	if refusedAwayFromHome(w, r) {
 		return
 	}
 	sess, ok := deviceSessionCaller(ctx)
