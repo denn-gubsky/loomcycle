@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	"github.com/denn-gubsky/loomcycle/internal/workspace"
@@ -64,6 +65,11 @@ const (
 	apiAnswerWait  = 10 * time.Minute
 	apiAddressWait = apiAnswerWait + 30*time.Second
 )
+
+// apiDeadlineSlack is how far ahead of the worker's own clock the core may
+// end a call for its deadline: the two time the same wait on machines whose
+// clocks drift apart a little over ten minutes.
+const apiDeadlineSlack = time.Second
 
 // setAPI records whether workspace id's processes get the app address, as
 // its latest cell said: a kernel outlives the cell that started it. A
@@ -287,27 +293,39 @@ func (w *worker) apiRequest(ctx context.Context, id string, bucket *apiBucket, m
 func (w *worker) apiCall(ctx context.Context, id, call string, body []byte) linkReply {
 	ctx, cancel := context.WithTimeout(ctx, w.apiWait())
 	defer cancel()
-	rep, failed := w.apiRoute(ctx, id, call, body)
+	rep, err := w.apiRoute(ctx, id, call, body)
 	// Only a call that failed reads as cancelled: an answer that came back
 	// as the wait ran out is the core's, and a 504 for it would invite a
 	// retried write. The deadline is read from the clock, not only from
 	// ctx.Err(): the core holds its own copy of it (the grpc-timeout
 	// header), which can end the stream a moment before this context's
 	// timer marks it done.
-	if failed && apiWaitRanOut(ctx) {
+	switch {
+	case err == nil:
+		return rep
+	case apiWaitRanOut(ctx, err):
 		return linkText(http.StatusGatewayTimeout, "unavailable", "the call did not finish in time and was cancelled")
 	}
-	return rep
+	return apiUnavailable(err)
 }
 
-// apiWaitRanOut reports whether ctx's deadline has passed, by ctx.Err() or
-// by the clock.
-func apiWaitRanOut(ctx context.Context) bool {
+// apiWaitRanOut reports whether a call that failed with err ran out of its
+// wait: ctx's deadline has passed, by ctx.Err() or by the clock, or the
+// stream was cancelled within apiDeadlineSlack of it. Any other failure just
+// before the deadline is a runtime that did not answer.
+func apiWaitRanOut(ctx context.Context, err error) bool {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return true
 	}
 	dl, ok := ctx.Deadline()
-	return ok && !time.Now().Before(dl)
+	if !ok {
+		return false
+	}
+	left := time.Until(dl)
+	if c := status.Code(err); c == codes.Canceled || c == codes.DeadlineExceeded {
+		left -= apiDeadlineSlack
+	}
+	return left <= 0
 }
 
 // apiWait is apiAnswerWait, or a test's shorter one.
@@ -319,35 +337,35 @@ func (w *worker) apiWait() time.Duration {
 }
 
 // apiRoute carries the call, redirected once to the replica the core names.
-// failed says a stream to the core broke before it answered.
-func (w *worker) apiRoute(ctx context.Context, id, call string, body []byte) (rep linkReply, failed bool) {
+// An error is a stream to the core that broke before it answered.
+func (w *worker) apiRoute(ctx context.Context, id, call string, body []byte) (linkReply, error) {
 	client, replica := w.links.pickWithReplica()
 	if client == nil {
-		return linkText(http.StatusServiceUnavailable, "unavailable", "the workspace worker is not attached to the runtime; try again"), false
+		return linkText(http.StatusServiceUnavailable, "unavailable", "the workspace worker is not attached to the runtime; try again"), nil
 	}
 	ans, err := w.apiOnce(ctx, client, id, call, body)
 	if err != nil {
-		return apiUnavailable(err), true
+		return linkReply{}, err
 	}
 	if ans.wrongReplica == "" {
-		return ans.reply, false
+		return ans.reply, nil
 	}
 	notLive := linkText(http.StatusServiceUnavailable, "run_not_live", "the run this workspace acts as runs on a replica this worker cannot reach")
 	if ans.wrongReplica == replica {
-		return notLive, false
+		return notLive, nil
 	}
 	other := w.links.onReplica(ans.wrongReplica)
 	if other == nil {
-		return notLive, false
+		return notLive, nil
 	}
 	ans, err = w.apiOnce(ctx, other, id, call, body)
 	switch {
 	case err != nil:
-		return apiUnavailable(err), true
+		return linkReply{}, err
 	case ans.wrongReplica != "":
-		return notLive, false
+		return notLive, nil
 	}
-	return ans.reply, false
+	return ans.reply, nil
 }
 
 // apiOnceAnswer is one stream's answer: the reply, or the replica it names.

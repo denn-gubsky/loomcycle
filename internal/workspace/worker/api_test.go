@@ -693,15 +693,16 @@ func (pastDeadlineCtx) Err() error                  { return nil }
 // A call failed by gRPC's deadline timer a moment before its context marks
 // itself done still reads as a wait that ran out (504 cancelled, not 502).
 func TestApiWaitRanOut_ReadsThePassedDeadlineBeforeTheContextIsDone(t *testing.T) {
-	if !apiWaitRanOut(pastDeadlineCtx{context.Background()}) {
+	lost := status.Error(codes.Unavailable, "connection reset")
+	if !apiWaitRanOut(pastDeadlineCtx{context.Background()}, lost) {
 		t.Error("a passed deadline with ctx.Err() still nil did not read as run out")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
 	defer cancel()
-	if apiWaitRanOut(ctx) {
+	if apiWaitRanOut(ctx, lost) {
 		t.Error("a deadline an hour away read as run out")
 	}
-	if apiWaitRanOut(context.Background()) {
+	if apiWaitRanOut(context.Background(), lost) {
 		t.Error("a context with no deadline read as run out")
 	}
 }
@@ -747,5 +748,40 @@ func TestApiOnce_AnAnswerCutAfterItsHeadIsNotAFailedCall(t *testing.T) {
 	}
 	if ans.reply.code != http.StatusBadGateway || !strings.Contains(string(ans.reply.body), "cut") {
 		t.Fatalf("a cut answer = %d %s, want 502 cut", ans.reply.code, ans.reply.body)
+	}
+}
+
+// brokenApiClient is a core whose Api streams all end with err.
+type brokenApiClient struct {
+	workspacepb.WorkspaceServiceClient
+	err error
+}
+
+func (c brokenApiClient) Api(context.Context, ...grpc.CallOption) (grpc.BidiStreamingClient[workspacepb.ApiFromWorker, workspacepb.ApiToWorker], error) {
+	return nil, c.err
+}
+
+// A core whose clock runs a little fast ends the call at its own copy of the
+// deadline while this worker has time left: that call ran out of time (504).
+// The same cancel with much time left, or a lost connection just before the
+// deadline, is a runtime that did not answer (502).
+func TestApi_ACancelFromAFastCoreClockIsATimeout(t *testing.T) {
+	reset := status.Error(codes.Canceled, "stream terminated by RST_STREAM with error code: CANCEL")
+	near := apiDeadlineSlack - 100*time.Millisecond
+	for name, c := range map[string]struct {
+		err  error
+		wait time.Duration
+		want int
+	}{
+		"cancelled near the deadline": {reset, near, http.StatusGatewayTimeout},
+		"deadline status near it":     {status.Error(codes.DeadlineExceeded, "context deadline exceeded"), near, http.StatusGatewayTimeout},
+		"cancelled with time left":    {reset, apiAnswerWait, http.StatusBadGateway},
+		"lost near the deadline":      {status.Error(codes.Unavailable, "connection reset"), near, http.StatusBadGateway},
+	} {
+		w := &worker{opt: Options{Token: linkWorkerToken, ID: "w1"}, log: slog.Default(), apiWaitForTest: c.wait}
+		w.links.add(brokenApiClient{err: c.err}, "r1")
+		if rep := w.apiCall(context.Background(), "ws_a", workspace.ApiCallSelf, nil); rep.code != c.want {
+			t.Errorf("%s = %d %s, want %d", name, rep.code, rep.body, c.want)
+		}
 	}
 }
