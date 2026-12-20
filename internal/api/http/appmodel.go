@@ -446,13 +446,12 @@ func (s *Server) appLlmChat(ctx context.Context, l loop.LiveRun, in appLlmInput)
 			// Admitted by callChecked before the call.
 			res, err = s.appLlmAttempt(ctx, prov, model, in)
 		} else {
-			release, refusal := s.admitAppLlmFallback(ctx, in.est)
+			var refusal *appgrant.Error
+			res, refusal, err = s.appLlmFallbackAttempt(ctx, prov, model, in)
 			if refusal != nil {
 				refusal.Detail = fmt.Sprintf("Llm chat: the model call failed: %v; the fallback to %s/%s is refused: %s", failed, prov.ID(), model, refusal.Detail)
 				return tools.AppRefusal(refusal)
 			}
-			res, err = s.appLlmAttempt(ctx, prov, model, in)
-			release()
 		}
 		if err == nil {
 			return res
@@ -472,6 +471,19 @@ func (s *Server) appLlmChat(ctx context.Context, l loop.LiveRun, in appLlmInput)
 		}
 		prov, model = next, nextModel
 	}
+}
+
+// appLlmFallbackAttempt admits one fallback attempt and makes it. The
+// reservation is released in a defer, so an attempt that panics leaves none
+// behind to shrink the binding's budget for the rest of its life.
+func (s *Server) appLlmFallbackAttempt(ctx context.Context, prov providers.Provider, model string, in appLlmInput) (tools.Result, *appgrant.Error, error) {
+	release, refusal := s.admitAppLlmFallback(ctx, in.est)
+	if refusal != nil {
+		return tools.Result{}, refusal, nil
+	}
+	defer release()
+	res, err := s.appLlmAttempt(ctx, prov, model, in)
+	return res, nil, err
 }
 
 // admitAppLlmFallback admits one fallback attempt of a chat call as
@@ -553,17 +565,27 @@ func (s *Server) appLlmAttempt(ctx context.Context, prov providers.Provider, mod
 		// Gone before the call: nothing sent, nothing charged.
 		return tools.Result{}, err
 	}
+	// Every attempt past this point is settled once. One a panic cuts off
+	// (in the driver, the stream, the collector) may have reached the
+	// provider: it is charged by its request's size. Its stream's meter is
+	// not read, as the meter's tap may still be writing it. The charge also
+	// keeps callChecked's floor from charging the call a second time.
+	settled := false
+	defer func() {
+		if !settled {
+			s.settleAppLlm(ctx, providerID, model, newGatewayMeter(provReq))
+		}
+	}()
 	ch, meter, err := s.callGateway(ctx, prov, provReq)
 	if err != nil {
 		// Refused before a stream: charged by the request's size, as a call
 		// that reported nothing is, when the provider may have billed it.
-		if !appLlmRefusedHere(err) {
-			s.settleAppLlm(ctx, providerID, model, newGatewayMeter(provReq))
-		}
+		settled = appLlmRefusedHere(err)
 		return tools.Result{}, err
 	}
 	resp, callErr := collectProviderEventsIntoResponse(ch, newLLMID(), newRequestID(), providerID, model)
 	s.settleAppLlm(ctx, providerID, model, meter)
+	settled = true
 	if callErr != nil {
 		return tools.Result{}, callErr
 	}
