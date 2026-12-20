@@ -106,7 +106,7 @@ describe("guests on the Users page", () => {
   it("marks a guest and names its home; a local user has neither", async () => {
     await open();
     const rows = [...host.querySelectorAll(".etree-row")];
-    expect(rows.find((r) => r.textContent?.includes(gil.subject))!.querySelector(".console-mark")?.textContent).toBe("guest");
+    expect(rows.find((r) => r.textContent?.includes(gil.subject))!.querySelector(".console-mark")?.textContent).toBe("guest · engineers");
     expect(host.querySelector(".console-meta-grid")?.textContent).toContain("engineers");
     expect(button("Delete")).toBeUndefined();
     await click(rows.find((r) => r.textContent?.includes("zoe")) as HTMLElement);

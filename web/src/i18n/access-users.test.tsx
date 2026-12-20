@@ -120,7 +120,7 @@ function stubServer() {
 // server's own error text.
 const SHARED = [/Collapse the /, /Show the /, "Breadcrumb", "collapse", "expand"];
 const DATE = /[A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2} [AP]M/;
-const DATA = [DATE, "guest:engineers:gil", "guest:engineers:hana", "alice", "Bob Builder", "bob", "carol", "dave", "def_id", "runs:create", "boom", "Internal Server Error"];
+const DATA = [DATE, "guest:engineers:gil", "guest:engineers:hana", "engineers", "alice", "Bob Builder", "bob", "carol", "dave", "def_id", "runs:create", "boom", "Internal Server Error"];
 
 describe("no untranslated text in the users page", () => {
   it("TestUsersView_PseudoLocaleLeavesNoEnglish", async () => {
@@ -148,7 +148,7 @@ describe("no untranslated text in the users page", () => {
   it("TestUsersView_GuestsPseudoLocaleLeavesNoEnglish", async () => {
     stubServer();
     const el = await render(pseudo(inLayout(<UsersView />)));
-    const allow = [...SHARED, ...DATA, "engineers", "gil", "hana", "deployers", "ticket-7", "root", "tenant", "isolated"];
+    const allow = [...SHARED, ...DATA, "gil", "hana", "deployers", "ticket-7", "root", "tenant", "isolated"];
     const item = (name: string) =>
       [...el.querySelectorAll(".etree-row")].find((r) => r.textContent?.includes(name));
     await click(item("guest:engineers:hana"));

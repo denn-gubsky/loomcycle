@@ -193,10 +193,13 @@ export default function UsersView() {
                     title={[u.user_id, u.display_name, activityLabel(u, t)].filter(Boolean).join(" — ")}
                     marks={
                       <span className="etree-marks">
-                        {u.display_name && <span className="console-mark users-subject">{u.user_id}</span>}
+                        {/* A guest's subject is long enough to squeeze the name
+                            out; its home tenant tells two of a name apart. */}
+                        {u.display_name && !guestOf.has(u.user_id) && <span className="console-mark users-subject">{u.user_id}</span>}
                         {guestOf.has(u.user_id) && (
                           <span className={"console-mark" + (guestOf.get(u.user_id)!.live ? "" : " console-mark-warn")}>
-                            {t(guestOf.get(u.user_id)!.live ? "access.users.guest.mark" : "access.users.guest.markLapsed")}
+                            {t(guestOf.get(u.user_id)!.live ? "access.users.guest.mark" : "access.users.guest.markLapsed")} ·{" "}
+                            {guestOf.get(u.user_id)!.home_tenant}
                           </span>
                         )}
                         {u.access_mode === "isolated" && <span className="console-mark">{t("access.users.isolated")}</span>}
