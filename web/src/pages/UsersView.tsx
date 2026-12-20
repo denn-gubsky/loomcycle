@@ -1,6 +1,16 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { useFormat } from "@loomcycle/i18n";
-import { createUser, deleteUser, listUsers, updateUser, type UpdateUserBody, type UserSummary } from "../api";
+import {
+  createUser,
+  deleteUser,
+  listGuests,
+  listUsers,
+  removeGuest,
+  updateUser,
+  type Guest,
+  type UpdateUserBody,
+  type UserSummary,
+} from "../api";
 import { useFocusTenant } from "../components/Layout";
 import Splitter from "../components/Splitter";
 import UserAccessCell, { useAccessSnapshot, type AccessSnapshot } from "../components/UserAccessCell";
@@ -8,6 +18,7 @@ import { CollapseButton, DetailHeader, MetaGrid, PaneRail, TreeItem, treeKeyDown
 import { approveUser } from "../lib/identityLinks";
 import { useAccessT } from "../i18n/access";
 import { SECTIONS, activityLabel, groupUsers, sectionOf, sectionText, type UserSection } from "./users/model";
+import { GuestForm } from "./users/guests";
 import { UserTokensPanel } from "./users/tokens";
 
 // UsersView — RFC BX P2c: the tenant-operator Users console, laid out as the
@@ -27,7 +38,7 @@ import { UserTokensPanel } from "./users/tokens";
 const ACCESS_MODES = ["tenant", "isolated"] as const;
 const STATUSES = ["active", "disabled"] as const;
 
-type Selection = { kind: "user"; id: string } | { kind: "section"; id: UserSection } | { kind: "new" } | null;
+type Selection = { kind: "user"; id: string } | { kind: "section"; id: UserSection } | { kind: "new" } | { kind: "new-guest" } | null;
 
 export default function UsersView() {
   const t = useAccessT();
@@ -35,6 +46,8 @@ export default function UsersView() {
   const focusTenant = useFocusTenant();
   const tenant = focusTenant || undefined;
   const [users, setUsers] = useState<UserSummary[] | null>(null);
+  // The tenant's guest memberships; null where nobody can be a guest.
+  const [guests, setGuests] = useState<Guest[] | null>(null);
   const [err, setErr] = useState("");
   const [loading, setLoading] = useState(false);
   // Groups and bindings for the access section; re-read on every refresh.
@@ -50,8 +63,16 @@ export default function UsersView() {
     setErr("");
     setAccessKey((k) => k + 1);
     try {
-      const resp = await listUsers(tenant);
+      // The users show even when the guests could not be read.
+      const [resp, found] = await Promise.all([
+        listUsers(tenant),
+        listGuests(tenant).catch((e: unknown) => {
+          setErr(e instanceof Error ? e.message : String(e));
+          return null;
+        }),
+      ]);
       setUsers(resp.users ?? []);
+      setGuests(found);
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
@@ -64,6 +85,8 @@ export default function UsersView() {
   }, [fetchUsers]);
 
   const groups = useMemo(() => groupUsers(users ?? [], filter), [users, filter]);
+  const guestOf = useMemo(() => new Map((guests ?? []).map((g) => [g.subject, g])), [guests]);
+  const groupNames = access.snap ? Object.keys(access.snap.idx).sort() : null;
   const filtering = filter.trim() !== "";
 
   // Open on the first pending user (an approval waits on it), else the first user.
@@ -109,6 +132,16 @@ export default function UsersView() {
           >
             {t("access.users.new")}
           </button>
+          {guests && (
+            <button
+              type="button"
+              className="console-btn"
+              onClick={() => setSelection({ kind: "new-guest" })}
+              title={t("access.users.guest.newTitle")}
+            >
+              {t("access.users.guest.new")}
+            </button>
+          )}
           <CollapseButton label={t("access.users.listLabel")} onClick={() => setTreeHidden(true)} />
         </div>
       </div>
@@ -161,6 +194,11 @@ export default function UsersView() {
                     marks={
                       <span className="etree-marks">
                         {u.display_name && <span className="console-mark users-subject">{u.user_id}</span>}
+                        {guestOf.has(u.user_id) && (
+                          <span className={"console-mark" + (guestOf.get(u.user_id)!.live ? "" : " console-mark-warn")}>
+                            {t(guestOf.get(u.user_id)!.live ? "access.users.guest.mark" : "access.users.guest.markLapsed")}
+                          </span>
+                        )}
                         {u.access_mode === "isolated" && <span className="console-mark">{t("access.users.isolated")}</span>}
                         {u.running_count > 0 && (
                           <span className="console-mark console-mark-warn">
@@ -202,11 +240,25 @@ export default function UsersView() {
         }}
       />
     );
+  } else if (selection?.kind === "new-guest") {
+    detail = (
+      <GuestForm
+        groups={groupNames}
+        tenant={tenant}
+        onCancel={() => setSelection(null)}
+        onSaved={async (subject) => {
+          await fetchUsers();
+          setSelection({ kind: "user", id: subject });
+        }}
+      />
+    );
   } else if (selectedUser) {
     detail = (
       <UserDetail
         key={selectedUser.user_id}
         user={selectedUser}
+        guest={guestOf.get(selectedUser.user_id)}
+        groupNames={groupNames}
         tenant={tenant}
         access={access.snap}
         accessErr={access.err}
@@ -353,6 +405,8 @@ function NewUser({
 // groups and rule lists, and its tokens.
 function UserDetail({
   user,
+  guest,
+  groupNames,
   tenant,
   access,
   accessErr,
@@ -361,6 +415,9 @@ function UserDetail({
   onDeleted,
 }: {
   user: UserSummary;
+  // Its membership, when the user is a guest of another tenant.
+  guest?: Guest;
+  groupNames: string[] | null;
   // The tenant the list was read from (an admin's topbar focus): every action
   // must address the same tenant, or an admin's acts land in its own tenant and
   // answer "no such user".
@@ -380,6 +437,7 @@ function UserDetail({
   const erased = !!user.erased_at;
   const section = SECTIONS.find((s) => s.id === sectionOf(user))!;
   const [editing, setEditing] = useState(false);
+  const [editingGuest, setEditingGuest] = useState(false);
   const [displayName, setDisplayName] = useState(user.display_name ?? "");
   const [accessMode, setAccessMode] = useState(user.access_mode || "tenant");
   const [status, setStatus] = useState(user.status || "active");
@@ -441,8 +499,20 @@ function UserDetail({
     });
   };
 
+  // A guest is ended, not deleted: its user row stays, disabled, so the work it
+  // did here keeps its author.
+  const endGuest = () => {
+    if (!confirm(t("access.users.guest.confirmRemove", { subject: user.user_id }))) return;
+    void act(async () => {
+      await removeGuest(user.user_id, tenant);
+      await onChanged();
+    });
+  };
+
   let actions;
-  if (!registered) {
+  if (editingGuest) {
+    actions = null; // the form has its own buttons
+  } else if (!registered) {
     actions = (
       <button type="button" className="console-primary" onClick={() => void register()} disabled={busy}>
         {t("access.users.register")}
@@ -474,8 +544,14 @@ function UserDetail({
             <button type="button" onClick={() => setEditing(true)}>
               {t("access.users.edit")}
             </button>
-            <button type="button" className="danger" onClick={remove} disabled={busy}>
-              {t("access.users.delete")}
+            {/* The server changes only a standing membership. */}
+            {guest?.live && (
+              <button type="button" onClick={() => setEditingGuest(true)}>
+                {t("access.users.guest.edit")}
+              </button>
+            )}
+            <button type="button" className="danger" onClick={guest ? endGuest : remove} disabled={busy}>
+              {guest ? t("access.users.guest.remove") : t("access.users.delete")}
             </button>
           </>
         )}
@@ -491,7 +567,18 @@ function UserDetail({
       />
       <div className="console-detail-body">
         {err && <div className="settings-error">{err}</div>}
-        {editing ? (
+        {guest && editingGuest ? (
+          <GuestForm
+            guest={guest}
+            groups={groupNames}
+            tenant={tenant}
+            onCancel={() => setEditingGuest(false)}
+            onSaved={async () => {
+              setEditingGuest(false);
+              await onChanged();
+            }}
+          />
+        ) : editing ? (
           <div className="users-form">
             <label>
               <span>{t("access.users.form.displayName")}</span>
@@ -507,17 +594,20 @@ function UserDetail({
                 ))}
               </select>
             </label>
-            <label>
-              <span>{t("access.users.form.status")}</span>
-              <select value={status} onChange={(e) => setStatus(e.target.value)} disabled={busy}>
-                {user.status === "pending" && <option value="pending">{t("access.users.status.pending")}</option>}
-                {STATUSES.map((st) => (
-                  <option key={st} value={st}>
-                    {statusText(st)}
-                  </option>
-                ))}
-              </select>
-            </label>
+            {/* Disabling a guest ends the membership for good, which Remove says. */}
+            {!guest && (
+              <label>
+                <span>{t("access.users.form.status")}</span>
+                <select value={status} onChange={(e) => setStatus(e.target.value)} disabled={busy}>
+                  {user.status === "pending" && <option value="pending">{t("access.users.status.pending")}</option>}
+                  {STATUSES.map((st) => (
+                    <option key={st} value={st}>
+                      {statusText(st)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
           </div>
         ) : (
           <MetaGrid
@@ -543,6 +633,18 @@ function UserDetail({
                 t("access.users.meta.erased"),
                 erased ? <time dateTime={user.erased_at}>{fmt.dateTime(user.erased_at!)}</time> : null,
               ],
+              [t("access.users.guest.homeTenant"), guest ? <code key="ht">{guest.home_tenant}</code> : null],
+              [t("access.users.guest.homeSubject"), guest ? <code key="hs">{guest.home_subject}</code> : null],
+              [
+                t("access.users.guest.until"),
+                !guest ? null : guest.expires_at ? (
+                  <time dateTime={guest.expires_at}>{fmt.dateTime(guest.expires_at)}</time>
+                ) : (
+                  t("access.users.guest.noEnd")
+                ),
+              ],
+              [t("access.users.guest.admittedBy"), guest?.created_by || null],
+              [t("access.users.guest.noteLabel"), guest?.note || null],
               [t("access.users.meta.activity"), activityLabel(user, t)],
               [
                 t("access.users.meta.lastRun"),
@@ -553,6 +655,8 @@ function UserDetail({
             ]}
           />
         )}
+
+        {guest && !guest.live && <p className="settings-help">{t("access.users.guest.lapsedHelp")}</p>}
 
         <div className="console-section-label">{t("access.users.groupsAccess")}</div>
         {accessErr ? (

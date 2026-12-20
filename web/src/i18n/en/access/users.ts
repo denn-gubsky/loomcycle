@@ -82,6 +82,30 @@ export const accessUsers = {
   "access.users.unregisteredHelp":
     "This subject ran agents without a user record. Register it to set its access mode and mint tokens for it.",
 
+  // Guests of another tenant (pages/users/guests.tsx).
+  "access.users.guest.mark": "guest",
+  "access.users.guest.markLapsed": "guest, lapsed",
+  "access.users.guest.new": "+ Guest",
+  "access.users.guest.newTitle": "Admit a user of another tenant as a guest",
+  "access.users.guest.newCrumb": "new guest",
+  "access.users.guest.about": "A guest is a user of another tenant who works in this one under their own sign-in. Only tenants the deployment names as guest sources are accepted.",
+  "access.users.guest.homeTenant": "home tenant",
+  "access.users.guest.homeSubject": "home subject",
+  "access.users.guest.homeRequired": "home tenant and home subject are required",
+  "access.users.guest.badExpiry": "the expiry is not a valid time",
+  "access.users.guest.groups": "groups",
+  "access.users.guest.expires": "access ends (optional)",
+  "access.users.guest.note": "note (optional)",
+  "access.users.guest.noteLabel": "note",
+  "access.users.guest.until": "guest until",
+  "access.users.guest.noEnd": "no end set",
+  "access.users.guest.admittedBy": "admitted by",
+  "access.users.guest.admit": "Admit",
+  "access.users.guest.edit": "Edit membership",
+  "access.users.guest.remove": "Remove guest",
+  "access.users.guest.confirmRemove": "End the membership of \"{subject}\"? Its tokens and app sign-ins stop at once and its running agents are cancelled. The user record stays, disabled.",
+  "access.users.guest.lapsedHelp": "This membership has lapsed: it expired, the home user is gone, or its tenant is no longer a guest source. The guest cannot sign in. Remove it to end it for good.",
+
   // A user's tokens (pages/users/tokens.tsx).
   "access.users.tokens.label": "tokens",
   "access.users.tokens.mint": "Mint token",

@@ -7,7 +7,7 @@
 // access-control refusal (403 acl_denied / insufficient_scope /
 // acl_self_elevation) renders the same readable message on every page.
 
-import { apiError } from "./lib/apiError";
+import { ApiError, apiError } from "./lib/apiError";
 import type { AclCatalog, EvaluationRequest, Rule } from "./lib/aclRules";
 import type { OntologyPlanResult } from "./lib/ontologyRetirePlan";
 import type { OntologyPlanChange } from "./lib/ontologyProposedChange";
@@ -111,8 +111,12 @@ export function updateUser(subject: string, body: UpdateUserBody, tenant?: strin
 
 // deleteUser removes the identity row (204 No Content). Owned data is left
 // intact — deleting the record is not erasure. Raw fetch (empty body).
-export async function deleteUser(subject: string, tenant?: string): Promise<void> {
-  const resp = await fetch(baseURL + withTenant(`/v1/_users/${encodeURIComponent(subject)}`, tenant), {
+export function deleteUser(subject: string, tenant?: string): Promise<void> {
+  return deletePath(`/v1/_users/${encodeURIComponent(subject)}`, tenant);
+}
+
+async function deletePath(path: string, tenant?: string): Promise<void> {
+  const resp = await fetch(baseURL + withTenant(path, tenant), {
     method: "DELETE",
     credentials: "same-origin",
   });
@@ -121,6 +125,69 @@ export async function deleteUser(subject: string, tenant?: string): Promise<void
     const b = await resp.text();
     throw apiError(resp.status, resp.statusText, b);
   }
+}
+
+// --- RFC IP: guests — users of another tenant who work in this one ---
+
+// Guest is one membership (GET /v1/_users/guests). The guest is also an
+// ordinary row of GET /v1/_users, under the same subject.
+export interface Guest {
+  tenant_id: string;
+  subject: string; // guest:<home_tenant>:<home_subject>
+  home_tenant: string;
+  home_subject: string;
+  display_name: string;
+  access_mode: string;
+  groups: string[] | null; // direct groups
+  expires_at?: string;
+  note: string;
+  created_at: string;
+  created_by: string;
+  live: boolean; // false: lapsed and not ended yet
+}
+
+export interface AdmitGuestBody {
+  home_tenant: string;
+  home_subject: string;
+  access_mode: string;
+  groups?: string[];
+  expires_at?: string;
+  note?: string;
+}
+
+// An omitted key is left as it is; expires_at: null removes the expiry.
+export interface UpdateGuestBody {
+  groups?: string[];
+  expires_at?: string | null;
+  note?: string;
+}
+
+// listGuests is null where nobody can be a guest: the deployment has guests
+// off (or the server predates them), or the tenant is the shared one.
+export async function listGuests(tenant?: string): Promise<Guest[] | null> {
+  try {
+    return (await jsonFetch<{ guests: Guest[] | null }>(withTenant("/v1/_users/guests", tenant))).guests ?? [];
+  } catch (e) {
+    if (e instanceof ApiError && (e.status === 404 || e.status === 405 || e.code === "tenant_required")) return null;
+    throw e;
+  }
+}
+
+export function admitGuest(body: AdmitGuestBody, tenant?: string): Promise<Guest> {
+  return postJSONBody<Guest>("/v1/_users/guests", body, tenant);
+}
+
+export function updateGuest(subject: string, body: UpdateGuestBody, tenant?: string): Promise<Guest> {
+  return jsonFetch<Guest>(withTenant(`/v1/_users/guests/${encodeURIComponent(subject)}`, tenant), {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+// removeGuest ends the membership (204). The user row stays, disabled.
+export function removeGuest(subject: string, tenant?: string): Promise<void> {
+  return deletePath(`/v1/_users/guests/${encodeURIComponent(subject)}`, tenant);
 }
 
 // MintedUserToken is the show-once result of POST /v1/_users/{subject}/tokens.
