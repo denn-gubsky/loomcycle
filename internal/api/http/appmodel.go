@@ -567,14 +567,21 @@ func (s *Server) appLlmAttempt(ctx context.Context, prov providers.Provider, mod
 	}
 	// Every attempt past this point is settled once. One a panic cuts off
 	// (in the driver, the stream, the collector) may have reached the
-	// provider: it is charged by its request's size. Its stream's meter is
-	// not read, as the meter's tap may still be writing it. The charge also
+	// provider and produced up to max_tokens of output: it is charged its
+	// admission estimate (input plus max_tokens). Its stream's meter is not
+	// read, as the meter's tap may still be writing it. The charge also
 	// keeps callChecked's floor from charging the call a second time.
 	settled := false
 	defer func() {
-		if !settled {
-			s.settleAppLlm(ctx, providerID, model, newGatewayMeter(provReq))
+		if settled {
+			return
 		}
+		if r := recover(); r != nil {
+			settled = true
+			s.chargeAppLlmEstimate(ctx, in.est)
+			panic(r)
+		}
+		s.settleAppLlm(ctx, providerID, model, newGatewayMeter(provReq))
 	}()
 	ch, meter, err := s.callGateway(ctx, prov, provReq)
 	if err != nil {
@@ -584,8 +591,10 @@ func (s *Server) appLlmAttempt(ctx context.Context, prov providers.Provider, mod
 		return tools.Result{}, err
 	}
 	resp, callErr := collectProviderEventsIntoResponse(ch, newLLMID(), newRequestID(), providerID, model)
-	s.settleAppLlm(ctx, providerID, model, meter)
+	// Marked before settling, so a panic inside the settle never charges
+	// the attempt a second time.
 	settled = true
+	s.settleAppLlm(ctx, providerID, model, meter)
 	if callErr != nil {
 		return tools.Result{}, callErr
 	}
@@ -654,10 +663,17 @@ func (s *Server) settleAppLlm(ctx context.Context, providerID, model string, m *
 		_ = s.recordCallUsage(ctx, runID, rid, rid.SessionID, 0, &u, store.UsagePurposeGateway)
 		return
 	}
-	est := usageest.Tokens(m.inputBytes + m.outputBytes)
-	if est == 0 {
+	s.chargeAppLlmEstimate(ctx, usageest.Tokens(m.inputBytes+m.outputBytes))
+}
+
+// chargeAppLlmEstimate charges est tokens of an attempt whose provider
+// reported no usage: to the tenant and user limits and to the binding.
+func (s *Server) chargeAppLlmEstimate(ctx context.Context, est int64) {
+	if est <= 0 {
 		return
 	}
+	rid := tools.RunIdentity(ctx)
+	ctx = context.WithoutCancel(ctx)
 	s.chargeEstimatedTokens(ctx, rid.TenantID, rid.UserID, est)
 	if meter := appMeterOf(ctx); meter != nil {
 		meter.spend(est, 0)

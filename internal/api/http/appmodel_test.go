@@ -1120,14 +1120,19 @@ func TestAppLlm_APanickingFallbackLeavesNoReservation(t *testing.T) {
 // its request's size, though the failed first attempt already charged the
 // call: each attempt is settled on its own.
 func TestAppLlm_APanickingFallbackAttemptIsCharged(t *testing.T) {
-	m, primary, next := appPanickingFallback(t, 100000, mustAppLlm(t, `{"messages":[{"role":"user","content":"hi"}]}`))
+	const input = `{"messages":[{"role":"user","content":"hi"}],"max_tokens":100}`
+	in := mustAppLlm(t, input)
+	in.est = appModelEstimateTokens(input) + int64(in.MaxTokens)
+	m, primary, next := appPanickingFallback(t, 100000, in)
 	first, _ := primary.requests()
 	second, _ := next.requests()
 	if len(first) != 1 || len(second) != 1 {
 		t.Fatalf("requests = %d and %d, want one each", len(first), len(second))
 	}
-	want := usageest.Tokens(usageest.RequestBytes(first[0])) + usageest.Tokens(usageest.RequestBytes(second[0]))
+	// The failed first attempt by its size; the panicking one by its
+	// admission estimate, as it may have produced up to max_tokens.
+	want := usageest.Tokens(usageest.RequestBytes(first[0])) + in.est
 	if got := m.budget.state().TokensUsed; got != want {
-		t.Errorf("tokens charged = %d, want %d (both attempts by their size)", got, want)
+		t.Errorf("tokens charged = %d, want %d", got, want)
 	}
 }
