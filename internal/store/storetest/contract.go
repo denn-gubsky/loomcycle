@@ -26,6 +26,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"sort"
@@ -13730,6 +13731,7 @@ func testInterruptCreateAndGet(t *testing.T, s store.Store) {
 	// A subtest rather than a Run table entry: Run is held to its length
 	// (scripts/ci/funclen).
 	t.Run("AllowOtherRoundTripsEveryRead", func(t *testing.T) { testInterruptAllowOtherRoundTripsEveryRead(t, s) })
+	t.Run("RecommendedRoundTripsEveryRead", func(t *testing.T) { testInterruptRecommendedRoundTripsEveryRead(t, s) })
 }
 
 func testInterruptGetNotFound(t *testing.T, s store.Store) {
@@ -18639,6 +18641,67 @@ func testInterruptAllowOtherRoundTripsEveryRead(t *testing.T, s store.Store) {
 	}
 	check("ListByUser", byUser)
 	byTenant, err := s.InterruptListByUser(ctx, "u_hg", "t_hg", "")
+	if err != nil {
+		t.Fatalf("ListByUser tenant: %v", err)
+	}
+	check("ListByUser tenant", byTenant)
+}
+
+// testInterruptRecommendedRoundTripsEveryRead locks RFC IQ P1: the levels an
+// ask gives its options are read back by every read, and a row created
+// without them reads back none.
+func testInterruptRecommendedRoundTripsEveryRead(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	runID := makeRunForInterruptTenant(t, s, "t_iq", "u_iq", "a_intr_iq", "asker")
+
+	levels := map[string]float64{"A": 1, "B": 0.7}
+	marked := store.MintInterruptID(time.Now())
+	if _, err := s.InterruptCreate(ctx, store.InterruptRow{
+		InterruptID: marked, RunID: runID, UserID: "u_iq", Question: "Which?",
+		Options: json.RawMessage(`["A","B"]`), Recommended: levels, CreatedAt: time.Now(),
+	}); err != nil {
+		t.Fatalf("InterruptCreate recommended: %v", err)
+	}
+	plain := store.MintInterruptID(time.Now().Add(time.Millisecond))
+	if _, err := s.InterruptCreate(ctx, store.InterruptRow{
+		InterruptID: plain, RunID: runID, UserID: "u_iq", Question: "Which?",
+		Options: json.RawMessage(`["A","B"]`), CreatedAt: time.Now().Add(time.Millisecond),
+	}); err != nil {
+		t.Fatalf("InterruptCreate plain: %v", err)
+	}
+	want := map[string]map[string]float64{marked: levels, plain: nil}
+
+	check := func(read string, rows []store.InterruptRow) {
+		t.Helper()
+		if len(rows) != 2 {
+			t.Fatalf("%s: got %d rows, want 2", read, len(rows))
+		}
+		for _, r := range rows {
+			if !maps.Equal(r.Recommended, want[r.InterruptID]) {
+				t.Errorf("%s: %s Recommended = %v, want %v", read, r.InterruptID, r.Recommended, want[r.InterruptID])
+			}
+		}
+	}
+	var got []store.InterruptRow
+	for _, id := range []string{marked, plain} {
+		r, err := s.InterruptGet(ctx, id)
+		if err != nil {
+			t.Fatalf("InterruptGet: %v", err)
+		}
+		got = append(got, r)
+	}
+	check("Get", got)
+	byRun, err := s.InterruptListByRun(ctx, runID, "")
+	if err != nil {
+		t.Fatalf("ListByRun: %v", err)
+	}
+	check("ListByRun", byRun)
+	byUser, err := s.InterruptListByUser(ctx, "u_iq", "", "")
+	if err != nil {
+		t.Fatalf("ListByUser: %v", err)
+	}
+	check("ListByUser", byUser)
+	byTenant, err := s.InterruptListByUser(ctx, "u_iq", "t_iq", "")
 	if err != nil {
 		t.Fatalf("ListByUser tenant: %v", err)
 	}

@@ -142,6 +142,9 @@ export const runs: Translations<typeof en> = {
 
   "runs.answer.other": "Інша відповідь",
   "runs.answer.otherPlaceholder": "Інша відповідь…",
+  "runs.answer.recommended": "Рекомендовано",
+  "runs.answer.acceptable": "Прийнятно",
+  "runs.answer.recommendedLevel": "Рекомендація агента: {level} з 1",
   "runs.answer.placeholder": "Введіть відповідь…",
   "runs.answer.required": "Для питання з вільною відповіддю потрібна відповідь.",
   "runs.answer.submitting": "Надсилання…",

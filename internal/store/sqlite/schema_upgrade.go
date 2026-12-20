@@ -486,6 +486,9 @@ func columnsSection3() schemaPlan {
 		// rebuildWidenedKeys.
 		`ALTER TABLE token_usage ADD COLUMN origin TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE usage_archive ADD COLUMN origin TEXT NOT NULL DEFAULT ''`,
+		// How much the agent recommends each option (RFC IQ P1); NULL, no
+		// levels, for every row before. Mirrors postgres 0181.
+		`ALTER TABLE interrupts ADD COLUMN recommended TEXT`,
 	}}
 }
 

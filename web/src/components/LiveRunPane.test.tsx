@@ -31,7 +31,7 @@ describe("LiveRunPane", () => {
     expect(html).toContain("&quot;gate&quot;:&quot;agent_def_scopes&quot;");
   });
 
-  const withQuestion = (allowOther: boolean) =>
+  const withQuestion = (allowOther: boolean, recommended?: Record<string, number>) =>
     renderToStaticMarkup(
       createElement(LiveRunPane, {
         events: [],
@@ -40,7 +40,7 @@ describe("LiveRunPane", () => {
         sessionId: "s",
         error: null,
         onCancel: () => {},
-        pendingInterrupt: { interruptId: "intr_1", question: "Proceed?", options: ["Yes", "No"], allowOther },
+        pendingInterrupt: { interruptId: "intr_1", question: "Proceed?", options: ["Yes", "No"], allowOther, recommended },
         onAnswerInterrupt: () => {},
       }),
     );
@@ -49,6 +49,12 @@ describe("LiveRunPane", () => {
     const html = withQuestion(true);
     expect(html).toContain(">Yes</button>");
     expect(html).toContain('aria-label="Other answer"');
+  });
+
+  it("marks the options the agent recommends (RFC IQ)", () => {
+    const html = withQuestion(false, { Yes: 0.7 });
+    expect(html).toContain('live-run-interrupt-option rec-good" title="Recommended by the agent: 0.7 of 1">Yes<span class="rec-label">Acceptable</span>');
+    expect(html).toContain('class="live-run-interrupt-option">No</button>');
   });
 
   it("offers only the option buttons when the question does not allow another answer", () => {

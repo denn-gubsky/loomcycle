@@ -8046,6 +8046,10 @@ type InterruptRow struct {
 	// AllowOther (RFC HG): with Options, the resolve paths also accept an
 	// answer of the person's own. Meaningless without Options.
 	AllowOther bool `json:"allow_other,omitempty"`
+	// Recommended (RFC IQ): how much the agent recommends an option, by the
+	// option's text, above 0.0 up to 1.0; an option not in it is unmarked.
+	// Display only: nothing may read it as an answer or an approval.
+	Recommended map[string]float64 `json:"recommended,omitempty"`
 }
 
 // OptionList decodes a question's options. Nil, with no error, for a
@@ -8059,6 +8063,30 @@ func (r InterruptRow) OptionList() ([]string, error) {
 		return nil, fmt.Errorf("interrupt %s: options: %w", r.InterruptID, err)
 	}
 	return opts, nil
+}
+
+// RecommendedJSON is Recommended as both stores keep it: a JSON object, or
+// nil (a NULL column) for a question with no levels.
+func (r InterruptRow) RecommendedJSON() (json.RawMessage, error) {
+	if len(r.Recommended) == 0 {
+		return nil, nil
+	}
+	b, err := json.Marshal(r.Recommended)
+	if err != nil {
+		return nil, fmt.Errorf("interrupt %s: recommended: %w", r.InterruptID, err)
+	}
+	return b, nil
+}
+
+// SetRecommendedJSON reads Recommended back from its column; empty is none.
+func (r *InterruptRow) SetRecommendedJSON(b json.RawMessage) error {
+	if len(b) == 0 {
+		return nil
+	}
+	if err := json.Unmarshal(b, &r.Recommended); err != nil {
+		return fmt.Errorf("interrupt %s: recommended: %w", r.InterruptID, err)
+	}
+	return nil
 }
 
 // ErrInterruptAlreadyTerminal is returned by InterruptResolve /

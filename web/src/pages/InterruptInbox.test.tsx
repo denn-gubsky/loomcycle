@@ -32,6 +32,17 @@ describe("AnswerForm", () => {
     expect(html).not.toContain("Other answer");
   });
 
+  it("marks the options the agent recommends by band, and chooses none of them (RFC IQ)", () => {
+    const html = render(row({ options: ["A", "B", "C", "D"], recommended: { A: 1, B: 0.7, C: 0.2 } }));
+    expect(html).toContain('class="option rec-strong" title="Recommended by the agent: 1 of 1">A<span class="rec-label">Recommended</span>');
+    expect(html).toContain('class="option rec-good" title="Recommended by the agent: 0.7 of 1">B<span class="rec-label">Acceptable</span>');
+    expect(html).toContain('class="option rec-slight" title="Recommended by the agent: 0.2 of 1">C</button>');
+    expect(html).toContain('class="option">D</button>');
+    expect(html).not.toContain("selected");
+    // Nothing is chosen, so there is nothing to submit yet.
+    expect(html).toMatch(/console-primary" disabled=""/);
+  });
+
   it("asks for free text when the question has no options", () => {
     expect(render(row({ options: [] }))).toContain("Type your answer…");
   });

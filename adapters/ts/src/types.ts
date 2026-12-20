@@ -1330,6 +1330,10 @@ export interface InterruptionEventInfo {
   options?: unknown;
   /** RFC HG: with `options`, an answer of the person's own is accepted too. */
   allow_other?: boolean;
+  /** RFC IQ: how much the agent recommends an option, by the option's text,
+   *  above 0.0 up to 1.0; an option not in it is unmarked. Show it beside the
+   *  option; never read it as an answer. */
+  recommended?: Record<string, number>;
   context?: string;
   priority: string;
   expires_at?: string;
@@ -5016,6 +5020,10 @@ export interface InterruptRow {
   options?: string[];
   /** RFC HG: with `options`, an answer outside them is accepted too. */
   allow_other?: boolean;
+  /** RFC IQ: how much the agent recommends an option, by the option's text,
+   *  above 0.0 up to 1.0; an option not in it is unmarked. Show it beside the
+   *  option; never read it as an answer. */
+  recommended?: Record<string, number>;
   context_data?: string;
   priority: string;
   answer?: string;

@@ -2368,6 +2368,7 @@ message InterruptionInfo {
   string priority = 6;                      // low | normal | high
   google.protobuf.Timestamp expires_at = 7; // unset = no timeout
   bool allow_other = 8;                     // with options: an answer of the person's own is accepted too
+  map<string, double> recommended = 9;      // by option text, above 0.0 up to 1.0: how much the agent recommends it; display only
 }
 
 // OverrideInfo is the type=override payload (RFC DC). Mirrors
