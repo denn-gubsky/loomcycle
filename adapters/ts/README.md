@@ -101,6 +101,26 @@ try {
 }
 ```
 
+## Workspace mode (RFC IO)
+
+A program an agent runs in its loomcycle workspace can call loomcycle as the run that owns the workspace, when the agent holds a `workspace.app` grant and the operator has turned on `workspace.app.enabled`. The worker puts the address in the program's environment as `LOOMCYCLE_API_URL`; it is a capability, so the client sends no token, and what it may do is the run's authority narrowed by the grant ([WORKSPACES.md](../../docs/WORKSPACES.md#a-workspace-program-calls-loomcycle)).
+
+```js
+const { LoomcycleClient, WorkspaceAppError } = require("@loomcycle/client");
+
+const lc = LoomcycleClient.fromWorkspace();       // reads LOOMCYCLE_API_URL
+console.log(await lc.workspaceSelf());             // the run, the tools and ops granted, the scopes, the rate
+const doc = await lc.document({ op: "get_document", scope: "user", path: "/reports/q3" });
+const res = await lc.sql.query({ scope: "user", statement: "SELECT id, name FROM t WHERE id = ?", args: [1] });
+await lc.memory({ op: "set", scope: "user", key: "last_run", value: "ok" });
+await lc.callTool("Llm", { messages: [{ role: "user", content: "Summarize: …" }] }); // a model call, on the run's model
+```
+
+- **Where it is.** The workspace session image carries this package as one CommonJS file under `/opt/loomcycle/node`, on `NODE_PATH`, so `require("@loomcycle/client")` finds it without an install. An ES module's `import` does not read `NODE_PATH`: use `createRequire(import.meta.url)("@loomcycle/client")`, or install the package into the program's own `node_modules`.
+- **What works.** `path()`, `document()` and the methods built on it, `calc()`, `decide()`, `sql.query` and `sql.exec`; `memory()`, `file()` and `callTool(tool, input)` reach the Memory and File tools and any other tool the grant names, with the input a model's call of it takes; `workspaceSelf()` reads what the address allows now. Every other method throws `WorkspaceModeError` (`workspace_unsupported`) without a request, and so does one that would hand out the address (a URL, a socket, a sign-in helper). `fromWorkspace({ env, fetch })` reads the variable from `env` (default `process.env`) and throws `workspace_address_missing` when it is unset.
+- **Errors.** A refusal of the address throws `WorkspaceAppError` with `code` (`binding_ended`, `rate_limited`, `app_op_not_granted`, `app_budget_exhausted`, …), `detail`, `status`, `retryAfterS` and `retryable`. `retryable` says the refusal can clear on its own, not that the call did nothing: an `unavailable` answer may come after a write was applied. `binding_ended` is final for the address. A tool's own error throws `WorkspaceToolError` with the tool's text; a SQL refusal is one of these, not a `LoomcycleSqlError`.
+- **SQL values** come from the Memory tool, not the SQL route's mapping: a bigint is a JSON number (rounded past 2^53), a date an RFC 3339 instant, a json column a string. There are no transactions from a program.
+
 ## API
 
 All methods are async / return `Promise<T>` unless noted; streaming methods return `AsyncIterable<AgentEvent>`.
