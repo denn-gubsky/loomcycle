@@ -4,7 +4,8 @@ description: "Identity op=users — search the people of your tenant by name pre
 ---
 `users` lists the people of your tenant, sorted by subject id. Every row has
 the subject and display name. Status and groups are added to a row when you
-may read that person (always for yourself).
+may read that person (always for yourself), and `guest` when they are a user
+of another tenant admitted here (see `op=user`).
 
 ## Arguments
 
@@ -23,7 +24,7 @@ may read that person (always for yourself).
 
 ## Returns
 
-`{users: [{subject, display_name?, status?, groups?, running_count?,
+`{users: [{subject, display_name?, status?, guest?, groups?, running_count?,
 total_count?, last_started_at?}], next_cursor?}`.
 
 ## Examples

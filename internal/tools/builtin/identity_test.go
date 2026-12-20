@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/aclres"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
@@ -610,5 +611,83 @@ func TestIdentity_RefusesMalformedNamesBeforeAnyRead(t *testing.T) {
 	}
 	if len(rec.users) != 0 || len(rec.group) != 0 {
 		t.Errorf("a malformed name reached the store: %v %v", rec.users, rec.group)
+	}
+}
+
+// admitGuest makes globex's bob a guest of acme, until expires.
+func (f *identityFixture) admitGuest(t *testing.T, expires time.Time) string {
+	t.Helper()
+	g, err := f.st.GuestAdmit(context.Background(), store.GuestAdmission{TenantID: "acme", HomeTenant: "globex", HomeSubject: "bob",
+		AccessMode: "tenant", ExpiresAt: expires, Note: "OPERATOR-NOTE", At: time.Now().UTC(), By: "op1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return g.Subject
+}
+
+// An agent is told its person is a guest, and of whom (RFC IP P3).
+func TestContextSelf_IdentitySaysTheCallerIsAGuestAndOfWhom(t *testing.T) {
+	f := newIdentityFixture(t)
+	expires := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
+	subject := f.admitGuest(t, expires)
+	self, res := callContext(t, &Context{Store: f.st}, identityRun(t, f.st, authz.ModeCompat, subject), `{"op":"self"}`)
+	if res.IsError {
+		t.Fatal(res.Text)
+	}
+	want := map[string]any{"home_tenant": "globex", "home_subject": "bob", "expires_at": expires.Format(time.RFC3339)}
+	if got := self["identity"].(map[string]any)["guest"]; !reflect.DeepEqual(got, want) {
+		t.Errorf("identity.guest = %v, want %v", got, want)
+	}
+	self, _ = callContext(t, &Context{Store: f.st}, identityRun(t, f.st, authz.ModeCompat, "dave"), `{"op":"self"}`)
+	if got, ok := self["identity"].(map[string]any)["guest"]; ok {
+		t.Errorf("a local user reads as a guest: %v", got)
+	}
+}
+
+// The directory names a guest's home to a caller who may read them, and to
+// nobody else. A local user whose subject only looks like a guest's is none.
+func TestIdentity_AGuestIsMarkedForACallerWhoMayReadThem(t *testing.T) {
+	f := newIdentityFixture(t)
+	i := f.tool(authz.ModeCompat)
+	subject := f.admitGuest(t, time.Time{})
+	if err := f.st.UserCreate(context.Background(), store.UserRow{TenantID: "acme", Subject: "guest:old:name", AccessMode: "tenant", Status: "active"}); err != nil {
+		t.Fatal(err)
+	}
+	operator := f.operatorRun(t, authz.ModeCompat)
+	home := map[string]any{"home_tenant": "globex", "home_subject": "bob"}
+	out, _ := callIdentity(t, i, operator, `{"op":"user","subject":"`+subject+`"}`)
+	if !reflect.DeepEqual(out["guest"], home) {
+		t.Errorf("user.guest = %v, want %v", out["guest"], home)
+	}
+	if out, _ = callIdentity(t, i, operator, `{"op":"user","subject":"guest:old:name"}`); out["subject"] == nil || out["guest"] != nil {
+		t.Errorf("a local user with a guest-shaped subject: %v", out)
+	}
+	rows := func(ctx context.Context) map[string]any {
+		out, res := callIdentity(t, i, ctx, `{"op":"users","query":"guest:"}`)
+		if res.IsError {
+			t.Fatal(res.Text)
+		}
+		if strings.Contains(res.Text, "OPERATOR-NOTE") {
+			t.Error("the operator's note left the Users console")
+		}
+		marks := map[string]any{}
+		for _, r := range out["users"].([]any) {
+			row := r.(map[string]any)
+			marks[row["subject"].(string)] = row["guest"]
+		}
+		return marks
+	}
+	if got := rows(operator); !reflect.DeepEqual(got, map[string]any{subject: home, "guest:old:name": nil}) {
+		t.Errorf("users, as an operator = %v", got)
+	}
+	if got := rows(identityRun(t, f.st, authz.ModeCompat, "dave")); !reflect.DeepEqual(got, map[string]any{subject: nil, "guest:old:name": nil}) {
+		t.Errorf("users, as a member = %v", got)
+	}
+	if _, err := f.st.GuestEnd(context.Background(), "acme", subject, "removed", time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	out, _ = callIdentity(t, i, operator, `{"op":"user","subject":"`+subject+`"}`)
+	if g, _ := out["guest"].(map[string]any); g["ended_at"] == nil || out["status"] != "disabled" {
+		t.Errorf("an ended guest = %v", out)
 	}
 }
