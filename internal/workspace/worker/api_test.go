@@ -24,7 +24,9 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -678,5 +680,72 @@ func TestApi_AnAddressCarriesABoundedRateToTheCore(t *testing.T) {
 	}
 	if os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") == "" && refused == 0 {
 		t.Error("a burst past the bucket was all carried")
+	}
+}
+
+// pastDeadlineCtx is a context whose deadline has passed but which has not
+// yet marked itself done, as gRPC's own timer can see it first.
+type pastDeadlineCtx struct{ context.Context }
+
+func (pastDeadlineCtx) Deadline() (time.Time, bool) { return time.Now().Add(-time.Millisecond), true }
+func (pastDeadlineCtx) Err() error                  { return nil }
+
+// A call failed by gRPC's deadline timer a moment before its context marks
+// itself done still reads as a wait that ran out (504 cancelled, not 502).
+func TestApiWaitRanOut_ReadsThePassedDeadlineBeforeTheContextIsDone(t *testing.T) {
+	if !apiWaitRanOut(pastDeadlineCtx{context.Background()}) {
+		t.Error("a passed deadline with ctx.Err() still nil did not read as run out")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
+	defer cancel()
+	if apiWaitRanOut(ctx) {
+		t.Error("a deadline an hour away read as run out")
+	}
+	if apiWaitRanOut(context.Background()) {
+		t.Error("a context with no deadline read as run out")
+	}
+}
+
+// apiCutStream is an Api stream that answers a head, one body chunk, then
+// fails, as a stream the deadline cuts after the core ran the call.
+type apiCutStream struct {
+	grpc.ClientStream
+	sent int
+	err  error
+}
+
+func (s *apiCutStream) Send(*workspacepb.ApiFromWorker) error { return nil }
+func (s *apiCutStream) CloseSend() error                      { return nil }
+func (s *apiCutStream) Recv() (*workspacepb.ApiToWorker, error) {
+	s.sent++
+	switch s.sent {
+	case 1:
+		return &workspacepb.ApiToWorker{Msg: &workspacepb.ApiToWorker_Head{Head: &workspacepb.ApiHead{Status: http.StatusOK}}}, nil
+	case 2:
+		return &workspacepb.ApiToWorker{Msg: &workspacepb.ApiToWorker_Body{Body: &workspacepb.Chunk{Data: []byte(`{"ok"`)}}}, nil
+	}
+	return nil, s.err
+}
+
+type apiCutClient struct {
+	workspacepb.WorkspaceServiceClient
+	err error
+}
+
+func (c apiCutClient) Api(context.Context, ...grpc.CallOption) (grpc.BidiStreamingClient[workspacepb.ApiFromWorker, workspacepb.ApiToWorker], error) {
+	return &apiCutStream{err: c.err}, nil
+}
+
+// An answer the deadline cuts after its head is a 502 "cut", not a failed
+// call: the core already ran it, so apiCall must never read it as a 504
+// "cancelled" that invites a retried write.
+func TestApiOnce_AnAnswerCutAfterItsHeadIsNotAFailedCall(t *testing.T) {
+	w := &worker{}
+	ans, err := w.apiOnce(context.Background(), apiCutClient{err: status.Error(codes.DeadlineExceeded, "context deadline exceeded")}, "ws_a", workspace.ApiCallCall, []byte(`{}`))
+	if err != nil {
+		t.Fatalf("a cut answer came back as a failed call: %v", err)
+	}
+	if ans.reply.code != http.StatusBadGateway || !strings.Contains(string(ans.reply.body), "cut") {
+		t.Fatalf("a cut answer = %d %s, want 502 cut", ans.reply.code, ans.reply.body)
 	}
 }

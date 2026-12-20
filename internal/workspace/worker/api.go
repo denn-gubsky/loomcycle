@@ -290,11 +290,24 @@ func (w *worker) apiCall(ctx context.Context, id, call string, body []byte) link
 	rep, failed := w.apiRoute(ctx, id, call, body)
 	// Only a call that failed reads as cancelled: an answer that came back
 	// as the wait ran out is the core's, and a 504 for it would invite a
-	// retried write.
-	if failed && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	// retried write. The deadline is read from the clock, not only from
+	// ctx.Err(): the core holds its own copy of it (the grpc-timeout
+	// header), which can end the stream a moment before this context's
+	// timer marks it done.
+	if failed && apiWaitRanOut(ctx) {
 		return linkText(http.StatusGatewayTimeout, "unavailable", "the call did not finish in time and was cancelled")
 	}
 	return rep
+}
+
+// apiWaitRanOut reports whether ctx's deadline has passed, by ctx.Err() or
+// by the clock.
+func apiWaitRanOut(ctx context.Context) bool {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return true
+	}
+	dl, ok := ctx.Deadline()
+	return ok && !time.Now().Before(dl)
 }
 
 // apiWait is apiAnswerWait, or a test's shorter one.
@@ -392,11 +405,15 @@ func (w *worker) apiOnce(ctx context.Context, client workspacepb.WorkspaceServic
 	if code < 100 || code > 599 {
 		code = http.StatusBadGateway
 	}
+	// Past the head the core has run the call: a stream that breaks now is
+	// an answer cut short, never a call that did not finish in time. A 504
+	// for it would invite the program to retry a write that already ran.
+	cut := apiOnceAnswer{reply: linkText(http.StatusBadGateway, "unavailable", "the runtime's answer was cut")}
 	var out []byte
 	for {
 		m, err := s.Recv()
 		if err != nil {
-			return apiOnceAnswer{}, err
+			return cut, nil
 		}
 		switch {
 		case m.GetBody() != nil:
@@ -408,11 +425,11 @@ func (w *worker) apiOnce(ctx context.Context, client workspacepb.WorkspaceServic
 			out = append(out, data...)
 		case m.GetDone() != nil:
 			if m.GetDone().GetError() != "" {
-				return apiOnceAnswer{reply: linkText(http.StatusBadGateway, "unavailable", "the runtime's answer was cut")}, nil
+				return cut, nil
 			}
 			return apiOnceAnswer{reply: linkReply{code: code, retryAfter: head.GetRetryAfterS(), body: out}}, nil
 		default:
-			return apiOnceAnswer{}, errors.New("an unexpected frame in the runtime's answer")
+			return cut, nil
 		}
 	}
 }
