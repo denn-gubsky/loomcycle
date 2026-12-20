@@ -362,6 +362,7 @@ func TestMyTenants_ListsHomeAndLiveMemberships(t *testing.T) {
 	f := newEntryFixture(t, "tenant", "tenant")
 	ctx := context.Background()
 	f.admitTo(t, "gone", "tenant")
+	f.admitTo(t, "second", "tenant")
 	past := time.Now().Add(-time.Second).UTC()
 	if _, err := f.st.GuestUpdate(ctx, "gone", entryGuest, store.GuestPatch{ExpiresAt: &past, At: time.Now().UTC()}); err != nil {
 		t.Fatal(err)
@@ -376,6 +377,7 @@ func TestMyTenants_ListsHomeAndLiveMemberships(t *testing.T) {
 	home := map[string]any{"tenant_id": "acme", "home": true, "subject": "google:100", "groups": []any{}}
 	cust := map[string]any{"tenant_id": "cust", "home": false, "subject": entryGuest, "groups": []any{"devs"},
 		"expires_at": until.Format(time.RFC3339)}
+	second := map[string]any{"tenant_id": "second", "home": false, "subject": entryGuest, "groups": []any{}}
 	homeApp, _ := f.signIn(t)
 	guestApp, _ := f.enter(t, "cust")
 	check := func(name string, code int, got []map[string]any, want ...map[string]any) {
@@ -385,9 +387,9 @@ func TestMyTenants_ListsHomeAndLiveMemberships(t *testing.T) {
 		}
 	}
 	code, got := f.myTenants(t, "", f.cookie)
-	check("the session", code, got, home, cust)
+	check("the session", code, got, home, cust, second)
 	code, got = f.myTenants(t, homeApp, nil)
-	check("the app's home token", code, got, home, cust)
+	check("the app's home token", code, got, home, cust, second)
 	// The tenant entered does not learn where else the person works.
 	code, got = f.myTenants(t, guestApp, nil)
 	check("the guest's token", code, got, cust)
