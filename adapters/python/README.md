@@ -322,6 +322,28 @@ same way) or `transient` (send it again), and `.retryable` the server's own
 answer. A call refused before the tool ran (empty input, the rate, the token)
 raises the class its gRPC code maps to.
 
+## Workspace mode (RFC IO)
+
+A program an agent runs in its loomcycle workspace can call loomcycle as the run that owns the workspace, when the agent holds a `workspace.app` grant and the operator has turned on `workspace.app.enabled`. The worker puts the address in the program's environment as `LOOMCYCLE_API_URL`; it is a capability, so the client sends no token, and what it may do is the run's authority narrowed by the grant ([WORKSPACES.md](../../docs/WORKSPACES.md#a-workspace-program-calls-loomcycle)). The workspace client is synchronous and uses the standard library only: it imports nothing of the gRPC client, so it works without `grpcio`.
+
+```python
+from loomcycle.workspace import from_workspace, WorkspaceAppError
+
+lc = from_workspace()                     # reads LOOMCYCLE_API_URL
+print(lc.workspace_self())                # the run, the tools and ops granted, the scopes, the rate, the model budget
+doc = lc.document(op="get_document", scope="user", path="/reports/q3")
+res = lc.sql_query("user", "SELECT id, name FROM t WHERE id = ?", [1])
+for row in res["rows"]:
+    print(row["name"])
+lc.memory(op="set", scope="user", key="last_run", value="ok")
+lc.call_tool("Llm", messages=[{"role": "user", "content": "Summarize: ..."}])  # a model call, on the run's model
+```
+
+- **Where it is.** The workspace session image carries the package's standard-library modules under `/opt/loomcycle/python`, on `PYTHONPATH`. `PYTHONPATH` comes before site-packages, so that copy is the one imported even in a virtual environment with its own `pip install loomcycle`; a program that wants its own copy unsets `PYTHONPATH`.
+- **What works.** `path()`, `document()`, `calc()`, `decide()`, `memory()` and `file()` take the tool's input as a dict or as keyword arguments; `call_tool(tool, ...)` reaches any other tool the grant names; `sql_query(scope, statement, args, rows="objects" | "arrays")` and `sql_exec(scope, statement, args)` run one statement each (DDL needs `define` in the grant); `workspace_self()` reads what the address allows now. `from_workspace(env=None, *, timeout=None)` reads the variable from `env` (default `os.environ`); `timeout` is the seconds a call may take (default none, since a model call can be long). It raises `WorkspaceModeError` when the variable is unset or not an http(s) URL.
+- **Errors.** A refusal of the address raises `WorkspaceAppError` with `code` (`binding_ended`, `rate_limited`, `app_op_not_granted`, `app_budget_exhausted`, …), `detail`, `status` and `retryable`. `retryable` says the refusal can clear on its own, not that the call did nothing: an `unavailable` answer may come after a write was applied. `binding_ended` is final for the address. A tool's own error raises `WorkspaceToolError` with the tool's text; a SQL refusal is one of these, not a code and an SQLSTATE.
+- **SQL values** come from the Memory tool, not the SQL route's mapping: a bigint is an exact integer, a numeric a float, a date an RFC 3339 instant, a json column a string. There are no transactions from a program.
+
 ## Errors
 
 Every method translates gRPC error codes to typed Python exceptions:

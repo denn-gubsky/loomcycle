@@ -15,6 +15,7 @@ import {
 } from "../api";
 import Breadcrumbs, { type BreadcrumbAncestor } from "./Breadcrumbs";
 import DraftPanel from "./DraftPanel";
+import { appCallGroupLine, appCallsOf, groupAppCalls } from "../lib/appCall";
 import { fileCapturedLine } from "../lib/fileCaptured";
 import { InboxDownloadButton } from "./InboxDownloadButton";
 import { VolumeDownloadButton } from "./VolumeDownloadButton";
@@ -231,7 +232,7 @@ function AgentDetailPaneBody({ agentId, runId, ancestors, onSelect }: AgentDetai
     return [{ agent_id: agent.parent_agent_id, run_id: agent.parent_run_id, inResultSet: false }];
   }, [ancestors, agent?.parent_agent_id, agent?.parent_run_id, parentAgent]);
 
-  const renderedEvents = useMemo(() => coalesceText(events.filter(visible)), [events]);
+  const renderedEvents = useMemo(() => groupAppCalls(coalesceText(events.filter(visible))), [events]);
   const awaited = useMemo(() => deriveAwaitedState(events), [events]);
   const [viewMode, setViewMode] = useViewMode();
   // v0.9.x — sub-tab strip above the transcript. Default "transcript"
@@ -797,6 +798,10 @@ function labelFor(ev: EventPayload, _row: TranscriptEvent | undefined, t: Agents
       return t("agents.event.inputUser");
     case "system_prompt":
       return t("agents.event.inputSystem");
+    case "app_call": {
+      const a = appCallsOf(ev)[0];
+      return a ? t("agents.event.appCall", { workspace: a.workspace || a.workspace_id }) : "app_call";
+    }
     default:
       return ev.type ?? "?";
   }
@@ -857,6 +862,8 @@ function summaryFor(
       return fileStoredLine(ev.file, rt);
     case "transcription":
       return transcriptionLine(ev.transcription);
+    case "app_call":
+      return appCallGroupLine(appCallsOf(ev), rt);
     default:
       return "";
   }

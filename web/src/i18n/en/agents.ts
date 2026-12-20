@@ -82,6 +82,7 @@ export const agents = {
   "agents.event.toolResultError": "tool_result · error",
   "agents.event.inputUser": "input · user",
   "agents.event.inputSystem": "input · system",
+  "agents.event.appCall": "app_call · {workspace}",
   "agents.event.noArgs": "(no args)",
   "agents.event.retry": "{provider} attempt {attempt} · wait {wait}ms",
   "agents.event.usage": "{in} in / {out} out",

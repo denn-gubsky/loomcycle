@@ -43,7 +43,7 @@ func requireRelayImage(t *testing.T) (string, string) {
 	}
 	image := os.Getenv(relayImageEnv)
 	if image == "" {
-		skip("%s is not set: build Dockerfile.workspace and name it", relayImageEnv)
+		skip("%s is not set: run scripts/release/ts-workspace-bundle.sh, build Dockerfile.workspace and name it", relayImageEnv)
 		return "", ""
 	}
 	return cli, image

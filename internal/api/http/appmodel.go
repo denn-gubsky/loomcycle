@@ -464,7 +464,8 @@ func (s *Server) appLlmChat(ctx context.Context, l loop.LiveRun, in appLlmInput)
 		// exclusion), so it cannot be skipped here. A program cannot fake
 		// such an error: it is the provider's answer to a real call, and a
 		// request error (4xx) or a tenant key's refusal touches nothing
-		// shared. An open owner decision (RFC IO PR8 follow-up review).
+		// shared. The owner accepted this effect on 2026-12-20 (RFC IO PR9
+		// review); SECURITY.md lists it among the known gaps.
 		next, nextModel, ok := l.Fallback(ctx, prov.ID(), model, err, moves)
 		if !ok {
 			return appLlmFailed(failed)

@@ -8,7 +8,7 @@
 
 import { describe, it, expect, vi, type Mock } from "vitest";
 import { LoomcycleClient } from "../src/client.js";
-import { WorkspaceAppError, WorkspaceModeError, WorkspaceToolError } from "../src/workspace.js";
+import { WorkspaceAppError, WorkspaceModeError, WorkspaceToolError, type WorkspaceSelf } from "../src/workspace.js";
 
 const SECRET = "c0ffee".repeat(10);
 const ADDRESS = `http://127.0.0.1:41234/${SECRET}/`;
@@ -165,6 +165,28 @@ describe("fromWorkspace: typed methods become {tool, input} on /v1/call", () => 
     expect(call.url).toBe(`${BASE}/v1/self`);
     expect(call.method).toBe("GET");
     expect(call.body).toBeUndefined();
+  });
+
+  it("workspaceSelf() reads the binding's model budget when the grant has one", async () => {
+    // Typed, so tsconfig.test.json fails if WorkspaceSelf loses the field.
+    const self: WorkspaceSelf = {
+      run_id: "r1",
+      agent: "builder",
+      workspace_id: "w1",
+      workspace: "ws",
+      tools: { Llm: ["chat"] },
+      tool_names: ["Llm"],
+      scopes: [],
+      rate_per_s: 20,
+      shared: false,
+      protocol: 1,
+      model_budget: { tokens: 2_000_000, tokens_used: 1_500_000, tokens_left: 500_000, usd: 2, usd_used: 1.25 },
+    };
+    const { client } = workspaceClient([{ body: JSON.stringify(self) }]);
+    const got = await client.workspaceSelf();
+    expect(got.model_budget?.tokens_left).toBe(500_000);
+    expect(got.model_budget?.usd_used).toBe(1.25);
+    expect(got).toEqual(self);
   });
 });
 

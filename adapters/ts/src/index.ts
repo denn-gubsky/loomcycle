@@ -259,6 +259,7 @@ export type {
   AppRefusalCode,
   FromWorkspaceOptions,
   WorkspaceModeErrorCode,
+  WorkspaceModelBudget,
   WorkspaceSelf,
   WorkspaceToolInput,
 } from "./workspace.js";

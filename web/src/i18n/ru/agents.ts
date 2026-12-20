@@ -67,6 +67,7 @@ export const agents: Translations<typeof en> = {
   "agents.event.toolResultError": "tool_result · ошибка",
   "agents.event.inputUser": "вход · пользователь",
   "agents.event.inputSystem": "вход · система",
+  "agents.event.appCall": "вызов программы · {workspace}",
   "agents.event.noArgs": "(без аргументов)",
   "agents.event.retry": "{provider}: попытка {attempt} · ожидание {wait} мс",
   "agents.event.usage": "{in} входных / {out} выходных",

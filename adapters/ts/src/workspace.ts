@@ -164,6 +164,19 @@ export interface WorkspaceSelf {
   rate_per_s: number;
   shared: boolean;
   protocol: number;
+  /** The binding's model budget and what it has spent, present only when
+   *  the grant has a `model_budget`. `usd` and `usd_used` are absent when
+   *  the grant sets no cost bound. */
+  model_budget?: WorkspaceModelBudget;
+}
+
+/** A binding's model budget as `GET /v1/self` reports it (RFC IO §5.2). */
+export interface WorkspaceModelBudget {
+  tokens: number;
+  tokens_used: number;
+  tokens_left: number;
+  usd?: number;
+  usd_used?: number;
 }
 
 /** A tool's input as a model would send it: an object, usually with `op`. */

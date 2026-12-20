@@ -35,7 +35,7 @@ func TestContainerRelay_ReachesOnlyTheSessionsOwnLoopback(t *testing.T) {
 	image := os.Getenv(relayImageEnv)
 	if image == "" {
 		if os.Getenv("LOOMCYCLE_REQUIRE_DOCKER") == "1" {
-			t.Fatalf("%s is not set: build Dockerfile.workspace and name it", relayImageEnv)
+			t.Fatalf("%s is not set: run scripts/release/ts-workspace-bundle.sh, build Dockerfile.workspace and name it", relayImageEnv)
 		}
 		t.Skipf("%s is not set", relayImageEnv)
 	}
