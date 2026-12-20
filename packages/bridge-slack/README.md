@@ -155,6 +155,7 @@ With `BRIDGE_VOICE=1` a person can send the bot a Slack clip, or share an audio 
 - In a shared conversation the agent sees each message labelled with the speaker's name. The person who started it answers the agent's cards, and only they can `/new` or `/stop`.
 - **Streaming.** Slack streams a message only as a thread reply, so a streamed DM answer appears in the thread of the message it answers. If Slack refuses to start a stream (the workspace or the app's settings may not allow it), the bridge logs Slack's error code and sends the turn as ordinary messages. If Slack reports that a person stopped a streamed answer (`stopped_by_user`), the agent's turn is stopped too.
 - **Cards.** A question with options lists them all numbered (up to 20) and shows a button for each of the first six, then Decline; reply with a number or an option's text to answer, or with your own words when the question allows them. With `BRIDGE_STORE=file:<path>` an open question still answers after a restart. See [Questions](../bridge-core#questions). A free-text question asks for a reply in the conversation, which the bridge takes as the answer. A review shows Approve and Send back. A used card is replaced by its result.
+- **Recommended options.** When the agent recommends options, the list says "(recommended)" or "(acceptable)" beside them, and a recommended one's button is highlighted.
 - **Typing.** Slack has no typing indicator for a bot outside its assistant threads, so none is shown.
 
 ## Trust

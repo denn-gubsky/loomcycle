@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
 
-import { MAX_OPTIONS, numberedOptions, optionLabels, pickOption } from "../src/cards.js";
+import { MAX_OPTIONS, numberedOptions, optionLabels, pickOption, recommendedEmphasis } from "../src/cards.js";
 import { ConfigError, EnvReader, loadSharedConfig } from "../src/config.js";
 import { Health } from "../src/health.js";
 import { close, createBridgeServer, listen } from "../src/http.js";
@@ -118,6 +118,22 @@ describe("cards", () => {
   it("reads string and object options", () => {
     expect(optionLabels(["a", { label: "b" }, { value: "c" }, 7])).toEqual(["a", "b", "c"]);
     expect(optionLabels(undefined)).toEqual([]);
+  });
+
+  it("reads an option's recommendation band, and nothing from anything but a level above 0 (RFC IQ)", () => {
+    const levels = { a: 0, b: 0.01, c: 0.49, d: 0.5, e: 0.89, f: 0.9, g: 1, h: "1", i: Number.NaN, j: -1 };
+    expect(Object.keys(levels).map((o) => recommendedEmphasis(levels, o))).toEqual([
+      undefined, "slight", "slight", "good", "good", "strong", "strong", undefined, undefined, undefined,
+    ]);
+    for (const none of [undefined, null, "a", 1, {}]) expect(recommendedEmphasis(none, "a")).toBeUndefined();
+    expect(recommendedEmphasis({ a: 1 }, "constructor")).toBeUndefined();
+  });
+
+  it("says in the numbered text which options are recommended, and nothing with no levels (RFC IQ)", () => {
+    expect(numberedOptions(["A", "B", "C", "D"], false, { A: 1, B: 0.7, C: 0.2 })).toBe(
+      "1. A (recommended)\n2. B (acceptable)\n3. C\n4. D\n\nReply with a number, or tap a button.",
+    );
+    expect(numberedOptions(["A"], false, {})).toBe(numberedOptions(["A"], false));
   });
 
   it("keeps up to twenty options (RFC HG D4)", () => {

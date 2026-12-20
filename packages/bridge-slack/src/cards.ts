@@ -34,8 +34,17 @@ function md(text: string): Block {
   return { type: "markdown", text: neutralise(text) };
 }
 
+/** isRecommended reports whether the agent recommends this option strongly
+ *  (RFC IQ). Slack has one style that fits ("danger" reads as a warning), so
+ *  a lesser level shows only in the card's numbered text. The band is read as
+ *  an unknown: the published bridge-core this package may be installed with
+ *  does not type it yet. */
+function isRecommended(b: CardButton): boolean {
+  return (b as { emphasis?: unknown }).emphasis === "strong";
+}
+
 function button(b: CardButton): Block {
-  const style = b.action.verb === VERB.approve ? { style: "primary" } : {};
+  const style = b.action.verb === VERB.approve || isRecommended(b) ? { style: "primary" } : {};
   return {
     type: "button",
     action_id: `${ACTION_ID_PREFIX}${b.id}`,

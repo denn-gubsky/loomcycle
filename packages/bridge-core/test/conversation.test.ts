@@ -510,6 +510,30 @@ describe("bridge conversation", () => {
       expect(card.context).toBe("1. yes\n2. no\n\nReply with a number or type your own answer, or tap a button.");
     });
 
+    it("marks the options the agent recommends in the text and on their buttons (RFC IQ)", async () => {
+      const card = await ask(EIGHT, { recommended: { red: 1, orange: 0.7, yellow: 0.1, violet: 0.9 } });
+      expect(card.context).toContain("1. red (recommended)\n2. orange (acceptable)\n3. yellow\n4. green\n");
+      // Past the sixth there is no button, so the text alone says it.
+      expect(card.context).toContain("7. violet (recommended)\n");
+      expect(card.buttons.map((b) => b.emphasis)).toEqual(["strong", "good", "slight", undefined, undefined, undefined, undefined]);
+      expect(card.buttons.slice(0, 2).map((b) => [b.label, b.action.answer])).toEqual([["red", "red"], ["orange", "orange"]]);
+      // A mark answers nothing by itself.
+      expect(answers()).toHaveLength(0);
+      await say("1");
+      expect(answers()).toEqual([{ answer: "red", resolvedBy: "test-alice" }]);
+    });
+
+    it("takes a marked option's own text as that option (RFC IQ)", async () => {
+      await ask(["yes", "no"], { allow_other: true, recommended: { yes: 1 } });
+      await say("Yes");
+      expect(answers()).toEqual([{ answer: "yes", resolvedBy: "test-alice" }]);
+    });
+
+    it("draws buttons with no emphasis field when the agent gave no levels (RFC IQ)", async () => {
+      const card = await ask(["yes", "no"]);
+      for (const b of card.buttons) expect(b).not.toHaveProperty("emphasis");
+    });
+
     it("takes a number as that option, past the sixth button too", async () => {
       await ask(EIGHT);
       await say("8");

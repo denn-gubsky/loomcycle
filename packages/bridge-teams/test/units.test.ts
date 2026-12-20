@@ -262,6 +262,21 @@ describe("cards", () => {
     expect(card.actions.map((a) => a.title)).toEqual(["o1", "o2", "o3", "o4", "o5", "o6", "Decline"]);
   });
 
+  it("makes only a strongly recommended option positive (RFC IQ)", () => {
+    const base = { runId: "r", interruptId: "q" };
+    const bands: Record<string, string> = { A: "strong", B: "good", C: "slight" };
+    const card = (marks: Record<string, string>) =>
+      renderCard({
+        kind: "question",
+        ...base,
+        question: "Which?",
+        options: ["A", "B", "C", "D"],
+        buttons: ["A", "B", "C", "D"].map((o) => ({ id: o, label: o, action: { verb: "lc.answer", ...base, answer: o }, ...(marks[o] ? { emphasis: marks[o] } : {}) })),
+      } as CanonicalCard) as { actions: Array<Record<string, unknown>> };
+    expect(card(bands).actions.map((a) => a.style)).toEqual(["positive", undefined, undefined, undefined, undefined]);
+    for (const a of card({}).actions) expect(a).not.toHaveProperty("style");
+  });
+
   // The Adaptive Cards the bridge sent before it moved onto the core, byte for
   // byte: moving must not change what a Teams user sees or clicks.
   it("renders the core's cards exactly as the Teams bridge always has", () => {

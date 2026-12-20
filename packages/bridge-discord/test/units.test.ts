@@ -261,6 +261,21 @@ describe("cards", () => {
     ],
   });
 
+  /** marked is a drawn question whose first options carry these bands. */
+  const marked = (bands: Array<string | undefined>) => {
+    const q = question(["A", "B", "C", "D"]) as Extract<CanonicalCard, { kind: "question" }>;
+    return { ...q, buttons: q.buttons.map((b, i) => (bands[i] ? { ...b, emphasis: bands[i] } : b)) } as CanonicalCard;
+  };
+
+  it("colours recommended options green, acceptable ones blue and the rest grey (RFC IQ)", () => {
+    const styles = (c: CanonicalCard) => renderCard(c).components!.flatMap((r) => r.components.map((b) => b.style));
+    expect(styles(marked(["strong", "good", "slight"]))).toEqual([3, 1, 2, 2, 2]);
+    // With nothing marked every option is blue, as before.
+    expect(styles(marked([]))).toEqual([1, 1, 1, 1, 2]);
+    // A slight mark has no label and no colour, so it must not grey the rest.
+    expect(styles(marked(["slight"]))).toEqual([1, 1, 1, 1, 2]);
+  });
+
   it("lays six options and Decline out in rows of at most five, and each button round-trips its id", () => {
     const body = renderCard(question(["1", "2", "3", "4", "5", "6"]));
     expect(body.components!.map((r) => r.components.length)).toEqual([5, 2]);

@@ -375,6 +375,18 @@ describe("cards", () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
+  /** marked is a drawn question whose first options carry these bands. */
+  const marked = (bands: Array<string | undefined>) => {
+    const q = question(["A", "B", "C", "D"]) as Extract<CanonicalCard, { kind: "question" }>;
+    return { ...q, buttons: q.buttons.map((b, i) => (bands[i] ? { ...b, emphasis: bands[i] } : b)) } as CanonicalCard;
+  };
+
+  it("makes only a strongly recommended option primary (RFC IQ)", () => {
+    const styles = (c: CanonicalCard) => actionsOf(renderCard(c, "im").blocks).elements.map((e) => e.style);
+    expect(styles(marked(["strong", "good", "slight"]))).toEqual(["primary", undefined, undefined, undefined, undefined]);
+    expect(styles(marked([]))).toEqual([undefined, undefined, undefined, undefined, undefined]);
+  });
+
   /** numbered is the context bridge-core writes for a question's options (RFC HG). */
   const numbered = (options: string[]) => `${options.map((o, i) => `${i + 1}. ${o}`).join("\n")}\n\nReply with a number, or tap a button.`;
 

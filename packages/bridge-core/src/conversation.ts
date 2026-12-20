@@ -20,6 +20,7 @@ import {
   numberedOptions,
   optionLabels,
   pickOption,
+  recommendedEmphasis,
   VERB,
   type CanonicalCard,
   type CardAction,
@@ -635,12 +636,12 @@ export class Conversation<TRef> {
   }
 
   /** drawButtons replaces the open card's buttons. */
-  private drawButtons(actions: Array<{ label: string; action: CardAction }>): CardButton[] {
+  private drawButtons(actions: Array<Omit<CardButton, "id">>): CardButton[] {
     this.buttons.clear();
-    return actions.map(({ label, action }) => {
+    return actions.map(({ label, action, emphasis }) => {
       const id = randomBytes(6).toString("base64url");
       this.buttons.set(id, action);
-      return { id, label, action };
+      return { id, label, action, ...(emphasis ? { emphasis } : {}) };
     });
   }
 
@@ -684,6 +685,9 @@ export class Conversation<TRef> {
         await this.finishTurn();
         const options = optionLabels(intr.options);
         const allowOther = options.length > 0 && allowsOther(intr);
+        // Read off the event as an unknown, as allow_other is: the installed
+        // @loomcycle/client types none.
+        const recommended = (intr as { recommended?: unknown }).recommended;
         const runId = live.runId;
         const interruptId = intr.interrupt_id;
         this.pending = { runId, interruptId, options, allowOther };
@@ -692,7 +696,11 @@ export class Conversation<TRef> {
         // the card's text and answered by its number (RFC HG D4).
         const buttons = this.drawButtons([
           ...(options.length > 0
-            ? options.slice(0, MAX_OPTION_BUTTONS).map((o) => ({ label: o, action: { verb: VERB.answer, ...base, answer: o } }))
+            ? options.slice(0, MAX_OPTION_BUTTONS).map((o) => ({
+                label: o,
+                action: { verb: VERB.answer, ...base, answer: o },
+                emphasis: recommendedEmphasis(recommended, o),
+              }))
             : [{ label: "Send", action: { verb: VERB.answer, ...base } }]),
           { label: "Decline", action: { verb: VERB.decline, ...base } },
         ]);
@@ -704,7 +712,7 @@ export class Conversation<TRef> {
           context:
             [
               intr.context,
-              numberedOptions(options, allowOther),
+              numberedOptions(options, allowOther, recommended),
               this.rec.scope === "personal" ? "" : `Only ${this.ownerLabel()} can answer.`,
             ]
               .filter(Boolean)

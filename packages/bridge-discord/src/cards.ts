@@ -66,6 +66,24 @@ function rows(buttons: Button[]): MessageBody["components"] {
   return out;
 }
 
+/** emphasisOf is how much the agent recommends an option (RFC IQ), read as an
+ *  unknown: the published bridge-core this package may be installed with does
+ *  not type it yet. */
+function emphasisOf(b: CardButton): unknown {
+  return (b as { emphasis?: unknown }).emphasis;
+}
+
+/** questionStyle colours a question's buttons. With no option recommended or
+ *  acceptable they are all blue, as ever; otherwise green is recommended, blue
+ *  acceptable and the rest grey. */
+function questionStyle(b: CardButton, marked: boolean): number {
+  if (b.action.verb === VERB.decline) return Style.SECONDARY;
+  if (!marked) return Style.PRIMARY;
+  const emphasis = emphasisOf(b);
+  if (emphasis === "strong") return Style.SUCCESS;
+  return emphasis === "good" ? Style.PRIMARY : Style.SECONDARY;
+}
+
 function button(b: CardButton, style: number): Button {
   return { type: 2, style, label: clip(b.label || "…", MAX_LABEL), custom_id: customIdOf(b.id) };
 }
@@ -96,9 +114,10 @@ export function renderCard(card: CanonicalCard): MessageBody {
       // answered with the owner's next /ask; the core's "Send" button would
       // only ever say "type an answer first".
       const freeText = card.options.length === 0;
+      const marked = card.buttons.some((b) => emphasisOf(b) === "strong" || emphasisOf(b) === "good");
       const buttons = card.buttons
         .filter((b) => !(freeText && b.action.verb === VERB.answer))
-        .map((b) => button(b, b.action.verb === VERB.decline ? Style.SECONDARY : Style.PRIMARY));
+        .map((b) => button(b, questionStyle(b, marked)));
       const hint = freeText ? `\n\n${FREE_TEXT_HINT}` : "";
       const budget = MAX_CONTENT - hint.length - 13;
       // The context ends with the numbered options and how to answer them

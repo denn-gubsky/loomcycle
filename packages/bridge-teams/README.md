@@ -136,6 +136,7 @@ As a gate the bridge also tells loomcycle about groups and leavers. Every person
 - Every message reaches the agent labelled with the speaker's name, so it knows who is talking.
 - The person who started the conversation answers the agent's question and review cards, and only they can `/new` or `/stop`.
 - A question card lists its options numbered (up to 20), with a button for each of the first six, then Decline. The owner can also reply with a number or an option's text, or their own answer when the question allows one, and with `BRIDGE_STORE=file:<path>` an open question still answers after a restart. See [Questions](../bridge-core#questions).
+- When the agent recommends options, the list says "(recommended)" or "(acceptable)" beside them, and a recommended one's button is highlighted.
 - Teams sends the bot channel messages only when it is @mentioned.
 
 ## Files and recordings
