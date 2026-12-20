@@ -800,7 +800,7 @@ function labelFor(ev: EventPayload, _row: TranscriptEvent | undefined, t: Agents
       return t("agents.event.inputSystem");
     case "app_call": {
       const a = appCallsOf(ev)[0];
-      return a ? `app_call · ${a.workspace || a.workspace_id}` : "app_call";
+      return a ? t("agents.event.appCall", { workspace: a.workspace || a.workspace_id }) : "app_call";
     }
     default:
       return ev.type ?? "?";

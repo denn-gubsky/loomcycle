@@ -6,7 +6,7 @@ import { NAMESPACE } from "../i18n/en";
 import { runs } from "../i18n/en/runs";
 import ru from "../i18n/locales/ru";
 import uk from "../i18n/locales/uk";
-import { appCallGroupLine, appCallLine, groupAppCalls, limitWhen, limitWho } from "./appCall";
+import { appCallCounts, appCallDetail, appCallGroupLine, appCallLine, groupAppCalls, limitWhen, limitWho } from "./appCall";
 
 function call(over: Partial<AppCallEventInfo> = {}): AppCallEventInfo {
   return {
@@ -107,9 +107,36 @@ describe("app_call lines", () => {
     const three = [call(), call({ seq: 2 }), call({ seq: 3 })];
     expect(appCallGroupLine(three, tRu)).toBe("⇄ рабочая область report: 3 вызова программы");
     expect(appCallGroupLine(three, tUk)).toBe("⇄ робоча область report: 3 виклики програми");
+    expect(appCallDetail([call({ input: "{}" })], tRu)).toBe(
+      ["рабочая область: report (ws_1, привязка 1)", "⇄ #1 Document get_document · готово · 12 мс · 40 B → 2.0 KiB", "вход: {}"].join("\n"),
+    );
     expect(limitWhen({ scope: "app_binding", severity: "soft", window: "binding", used: 1, limit: 2 }, tUk)).toBe(
       "на цій прив’язці",
     );
+  });
+});
+
+describe("a summary record in a group", () => {
+  const summary = call({
+    seq: undefined,
+    tool: "",
+    op: undefined,
+    outcome: "unrecorded",
+    unrecorded: [
+      { tool: "Memory", op: "get", outcome: "ok", count: 100 },
+      { tool: "Path", op: "ls", outcome: "refused", code: "rate_limited", count: 20 },
+      { tool: "File", op: "extract", outcome: "error", code: "app_call_failed", count: 3 },
+    ],
+  });
+
+  it("counts the calls it stands for by their own outcomes, not as one call", () => {
+    expect(appCallCounts([call(), summary])).toEqual({ total: 124, refused: 20, failed: 3 });
+  });
+
+  it("folds into its binding's group with those counts", () => {
+    const [grouped] = groupAppCalls([appEvent(1, call()), appEvent(2, summary)]);
+    expect(grouped.event?.app_calls).toHaveLength(2);
+    expect(formatLine(grouped).payload).toBe("⇄ workspace report: 124 program calls (20 refused, 3 failed)");
   });
 });
 

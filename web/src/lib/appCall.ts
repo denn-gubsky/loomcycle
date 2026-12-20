@@ -68,16 +68,35 @@ export function appCallLine(a: AppCallEventInfo, t: RunsT = englishRunsT): strin
       outcome = a.outcome || "?";
   }
   const seq = a.seq ? `#${a.seq} ` : "";
-  return `⇄ ${seq}${what} · ${outcome} · ${a.duration_ms ?? 0} ms`;
+  return `⇄ ${seq}${what} · ${outcome} · ${t("runs.terminal.appCall.duration", { ms: a.duration_ms ?? 0 })}`;
+}
+
+// appCallCounts is how many calls the records stand for, and how many of
+// them were refused or failed. A summary record (outcome "unrecorded")
+// stands for the calls it counts, by their own outcomes, not for one call.
+export function appCallCounts(calls: AppCallEventInfo[]): { total: number; refused: number; failed: number } {
+  const n = { total: 0, refused: 0, failed: 0 };
+  const add = (outcome: string, count: number) => {
+    n.total += count;
+    if (outcome === "refused") n.refused += count;
+    if (outcome === "error") n.failed += count;
+  };
+  for (const c of calls) {
+    if (c.outcome === "unrecorded") {
+      for (const u of c.unrecorded ?? []) add(u.outcome, u.count ?? 0);
+    } else {
+      add(c.outcome, 1);
+    }
+  }
+  return n;
 }
 
 // appCallGroupLine is the row a group (or a lone call) shows folded: the
 // workspace, how many calls, and how many of them were refused or failed.
 export function appCallGroupLine(calls: AppCallEventInfo[], t: RunsT = englishRunsT): string {
   if (calls.length === 1) return appCallLine(calls[0], t);
-  const refused = calls.filter((c) => c.outcome === "refused").length;
-  const failed = calls.filter((c) => c.outcome === "error").length;
-  const head = t("runs.terminal.appCall.group", { workspace: workspaceName(calls[0]), count: calls.length });
+  const { total, refused, failed } = appCallCounts(calls);
+  const head = t("runs.terminal.appCall.group", { workspace: workspaceName(calls[0]), count: total });
   if (refused === 0 && failed === 0) return `⇄ ${head}`;
   return `⇄ ${head} (${t("runs.terminal.appCall.problems", { refused, failed })})`;
 }
@@ -86,7 +105,9 @@ export function appCallGroupLine(calls: AppCallEventInfo[], t: RunsT = englishRu
 // sizes, and for a lone call its input and result as recorded.
 export function appCallDetail(calls: AppCallEventInfo[], t: RunsT = englishRunsT): string {
   if (calls.length === 0) return "";
-  const lines = [`workspace: ${workspaceName(calls[0])} (${calls[0].workspace_id}, binding ${calls[0].binding})`];
+  const lines = [
+    t("runs.terminal.appCall.workspace", { name: workspaceName(calls[0]), id: calls[0].workspace_id, binding: calls[0].binding }),
+  ];
   for (const c of calls) {
     if (c.outcome === "unrecorded") {
       lines.push(appCallLine(c, t));
@@ -99,8 +120,8 @@ export function appCallDetail(calls: AppCallEventInfo[], t: RunsT = englishRunsT
   }
   if (calls.length === 1) {
     const c = calls[0];
-    if (c.input) lines.push(`input: ${c.input}`);
-    if (c.result) lines.push(`result: ${c.result}`);
+    if (c.input) lines.push(t("runs.terminal.appCall.input", { text: c.input }));
+    if (c.result) lines.push(t("runs.terminal.appCall.result", { text: c.result }));
   }
   return lines.join("\n");
 }
