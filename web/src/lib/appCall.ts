@@ -68,7 +68,7 @@ export function appCallLine(a: AppCallEventInfo, t: RunsT = englishRunsT): strin
       outcome = a.outcome || "?";
   }
   const seq = a.seq ? `#${a.seq} ` : "";
-  return `⇄ ${seq}${what} · ${outcome} · ${t("runs.terminal.appCall.duration", { ms: a.duration_ms ?? 0 })}`;
+  return `⇄ ${seq}${what} · ${outcome} · ${t("runs.terminal.appCall.duration", { ms: String(a.duration_ms ?? 0) })}`;
 }
 
 // appCallCounts is how many calls the records stand for, and how many of
@@ -106,7 +106,7 @@ export function appCallGroupLine(calls: AppCallEventInfo[], t: RunsT = englishRu
 export function appCallDetail(calls: AppCallEventInfo[], t: RunsT = englishRunsT): string {
   if (calls.length === 0) return "";
   const lines = [
-    t("runs.terminal.appCall.workspace", { name: workspaceName(calls[0]), id: calls[0].workspace_id, binding: calls[0].binding }),
+    t("runs.terminal.appCall.workspace", { name: workspaceName(calls[0]), id: calls[0].workspace_id, binding: String(calls[0].binding) }),
   ];
   for (const c of calls) {
     if (c.outcome === "unrecorded") {

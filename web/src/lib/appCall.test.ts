@@ -114,6 +114,13 @@ describe("app_call lines", () => {
       "на цій прив’язці",
     );
   });
+
+  it("writes the binding and the milliseconds without digit grouping, as ids and raw times", () => {
+    const tRu = makeT(buildState({ locale: "ru", catalogs: [ru] }), NAMESPACE, runs);
+    const detail = appCallDetail([call({ binding: 12345, duration_ms: 54321 })], tRu);
+    expect(detail).toContain("привязка 12345)");
+    expect(detail).toContain("· 54321 мс ·");
+  });
 });
 
 describe("a summary record in a group", () => {
