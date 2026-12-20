@@ -30,6 +30,23 @@ blocks the agent loop until they answer.
   options, so you can read it as free text. Without options
   `allow_other` means nothing: any non-empty answer is taken.
 
+  To show which options you would choose, add `recommended`: an
+  option's exact text to a level from 0.0 to 1.0. Use 1.0 for the
+  answer you would choose and about 0.7 for one that is
+  acceptable but less good; leave the rest out (0.0). Give the
+  reason in `context`. The person sees the options marked, and
+  still has to answer: a level never answers for them, and a
+  question nobody answers still times out. A level outside
+  0.0-1.0, or for text that is not an option, is refused.
+
+  ```json
+  {"op": "ask",
+   "question": "How should I handle the 47 drafts?",
+   "options": ["Archive them", "Delete them", "Leave them"],
+   "recommended": {"Archive them": 1.0, "Leave them": 0.7},
+   "context": "All idle since January; 3 have comments."}
+  ```
+
 - **`notify`** — fire-and-forget message (no answer expected, no
   block). Surfaces to operators via the same delivery surface as
   ask but doesn't carry an answer back.

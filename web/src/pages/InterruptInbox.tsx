@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { useFormat } from "@loomcycle/i18n";
 import { InterruptRow, listUserInterrupts, OTHER_ANSWER_MAX_CHARS, resolveInterrupt } from "../api";
 import { useRunsUserId } from "../components/Layout";
+import { OptionMark, optionMarkProps } from "../components/OptionMark";
 import Splitter from "../components/Splitter";
 import { CollapseButton, DetailHeader, MetaGrid, PaneRail, TreeItem, treeKeyDown, usePersistedFlag } from "../components/console/parts";
 import { priorityText, shortAgo, shortSpan, useRunsT, type RunsT } from "../i18n/runs";
@@ -293,17 +294,23 @@ export function AnswerForm({ row, onResolved }: { row: InterruptRow; onResolved:
     <div className="interrupt-answer-form">
       {hasOptions ? (
         <div className="modal-options">
-          {row.options!.map((opt) => (
-            <button
-              key={opt}
-              type="button"
-              className={answer === opt ? "option selected" : "option"}
-              onClick={() => setAnswer(opt)}
-              disabled={submitting}
-            >
-              {opt}
-            </button>
-          ))}
+          {/* RFC IQ: a level marks an option; it never chooses one. */}
+          {row.options!.map((opt) => {
+            const mark = optionMarkProps(t, row.recommended, opt);
+            return (
+              <button
+                key={opt}
+                type="button"
+                className={(answer === opt ? "option selected" : "option") + mark.className}
+                title={mark.title}
+                onClick={() => setAnswer(opt)}
+                disabled={submitting}
+              >
+                {opt}
+                <OptionMark levels={row.recommended} option={opt} />
+              </button>
+            );
+          })}
           {/* RFC HG: the question also takes an answer of the person's
               own. Typing here replaces any option chosen above. */}
           {row.allow_other && (

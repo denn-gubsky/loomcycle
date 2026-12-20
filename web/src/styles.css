@@ -1479,6 +1479,32 @@ textarea::placeholder {
   border-color: var(--running);
 }
 
+/* RFC IQ: an option the agent recommends, by band; the text label beside it
+   says the same without colour. Before .selected, so the chosen option always
+   looks chosen. */
+.modal-options .option.rec-strong,
+.live-run-interrupt-option.rec-strong {
+  border-color: var(--lc-accent);
+  background: color-mix(in srgb, var(--lc-accent) 22%, transparent);
+}
+
+.modal-options .option.rec-good,
+.live-run-interrupt-option.rec-good {
+  border-color: color-mix(in srgb, var(--lc-accent) 60%, var(--border));
+  background: color-mix(in srgb, var(--lc-accent) 9%, transparent);
+}
+
+.modal-options .option.rec-slight,
+.live-run-interrupt-option.rec-slight {
+  border-color: color-mix(in srgb, var(--lc-accent) 35%, var(--border));
+}
+
+.rec-label {
+  margin-left: 8px;
+  font-size: 12px;
+  opacity: 0.8;
+}
+
 .modal-options .option.selected {
   background: var(--running);
   color: white;

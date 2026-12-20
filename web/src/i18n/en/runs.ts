@@ -145,6 +145,9 @@ export const runs = {
   // Answering an interrupt (the live pane and the inbox).
   "runs.answer.other": "Other answer",
   "runs.answer.otherPlaceholder": "Other answer…",
+  "runs.answer.recommended": "Recommended",
+  "runs.answer.acceptable": "Acceptable",
+  "runs.answer.recommendedLevel": "Recommended by the agent: {level} of 1",
   "runs.answer.placeholder": "Type your answer…",
   "runs.answer.required": "Answer is required for free-text interrupts.",
   "runs.answer.submitting": "Submitting…",

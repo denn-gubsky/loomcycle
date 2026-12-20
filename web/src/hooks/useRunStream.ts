@@ -30,6 +30,8 @@ export interface PendingInterrupt {
   options?: string[];
   // allowOther: with options, an answer of the person's own is accepted too.
   allowOther?: boolean;
+  // recommended: how much the agent recommends each option (RFC IQ).
+  recommended?: Record<string, number>;
   context?: string;
   priority?: string;
   expiresAt?: string;
@@ -170,6 +172,7 @@ export function useRunStream(): UseRunStream {
         question: i.question ?? "",
         options: i.options,
         allowOther: i.allow_other,
+        recommended: i.recommended,
         context: i.context,
         priority: i.priority,
         expiresAt: i.expires_at,

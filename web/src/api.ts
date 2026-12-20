@@ -606,6 +606,7 @@ export interface EventPayload {
     question?: string;
     options?: string[];
     allow_other?: boolean;
+    recommended?: Record<string, number>; // RFC IQ: by option text, above 0 up to 1
     context?: string;
     priority?: string;
     expires_at?: string;
@@ -1149,6 +1150,7 @@ export interface InterruptRow {
   question?: string;
   options?: string[]; // server stores as JSON array
   allow_other?: boolean; // RFC HG: with options, an answer outside them is accepted too
+  recommended?: Record<string, number>; // RFC IQ: by option text, above 0 up to 1
   context_data?: string;
   priority: string;
   answer?: string;

@@ -1594,7 +1594,7 @@ References: `internal/hooks/`, `internal/api/http/hooks.go` (registration routes
 The human bridge in the v0.8.x substrate. Three ops:
 
 ```
-Interruption.ask(question, options?, allow_other?, context?, timeout_ms?, priority?)
+Interruption.ask(question, options?, allow_other?, recommended?, context?, timeout_ms?, priority?)
   → blocks the loop; tool result carries the human's answer
     (with "other": true when it is not one of the options)
 Interruption.notify(message, priority?)
@@ -1602,6 +1602,23 @@ Interruption.notify(message, priority?)
 Interruption.cancel(interruption_id)
   → agent unblocks a previously-asked question it answered itself
 ```
+
+### Recommended options
+
+With `options`, `recommended` says how much the agent recommends each one: an object from the option's exact text to a level from 0.0 to 1.0.
+
+```json
+{"op": "ask",
+ "question": "How should I handle the 47 drafts?",
+ "options": ["Archive them", "Delete them", "Leave them"],
+ "recommended": {"Archive them": 1.0, "Leave them": 0.7},
+ "context": "All 47 have been idle since January; 3 have comments."}
+```
+
+- **Levels** are independent: several options may have one, and they need not add up to 1. An option with 0.0 or no level is unmarked, and a question with no levels looks and behaves as it did before.
+- **A bad level is refused:** one below 0.0 or above 1.0, or one for text that is not exactly an option.
+- **The Web UI** shows four bands: 0.9 and above is "Recommended" with a strong border and background, 0.5 up to 0.9 is "Acceptable" with a lighter one, above 0 up to 0.5 gets a faint border, and 0 is unmarked.
+- **Display only.** A level never selects an answer, and a question nobody answers times out as before. The model chooses the level, so no policy may read it as an approval.
 
 ### Why "Interruption" not "Question"?
 
@@ -1677,11 +1694,11 @@ The Web UI inbox subscribes to `_system/interrupts/pending` via the existing Cha
 
 ### Storage
 
-New `interrupts` table (migration 0011). Columns: `interrupt_id`, `run_id`, `kind` (closed enum), `status` (`pending`/`resolved`/`declined`/`timed_out`/`cancelled`), `question`, `options` (JSON array), `allow_other` (migration 0146: an answer outside the options is accepted too), `context_data`, `priority`, `answer`, `answer_meta` (JSON; future-kind discriminated), timestamps, `resolved_by`, and denormalised `user_id` / `agent_id` / `agent_name` for the listing queries.
+New `interrupts` table (migration 0011). Columns: `interrupt_id`, `run_id`, `kind` (closed enum), `status` (`pending`/`resolved`/`declined`/`timed_out`/`cancelled`), `question`, `options` (JSON array), `allow_other` (migration 0146: an answer outside the options is accepted too), `recommended` (migration 0181: JSON object, option text to level; NULL = none), `context_data`, `priority`, `answer`, `answer_meta` (JSON; future-kind discriminated), timestamps, `resolved_by`, and denormalised `user_id` / `agent_id` / `agent_name` for the listing queries.
 
 ### SSE event
 
-`EventInterruptionPending` (type `interruption_pending`) on the run's SSE stream with `interruption: {interrupt_id, kind, question, options, allow_other, context, priority, expires_at}`. Web UI consumers use this for real-time modal rendering without a follow-up fetch; with `allow_other` they offer an "Other answer" box beside the options. gRPC clients get the same payload as `Event.interruption` (`InterruptionInfo`, field 27).
+`EventInterruptionPending` (type `interruption_pending`) on the run's SSE stream with `interruption: {interrupt_id, kind, question, options, allow_other, recommended, context, priority, expires_at}` (`recommended` only when the ask gave levels). Web UI consumers use this for real-time modal rendering without a follow-up fetch; with `allow_other` they offer an "Other answer" box beside the options. gRPC clients get the same payload as `Event.interruption` (`InterruptionInfo`, field 27).
 
 ### Architecture references
 

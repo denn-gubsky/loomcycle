@@ -97,6 +97,9 @@ const AGENTS: Agent[] = [
   agent({ agent_id: "a3", run_id: "r3", agent: "worker", status: "failed", error: "boom", resident: true }),
 ];
 
+// Both labelled bands, so the walk reads each label (RFC IQ).
+const RECOMMENDED = { Yes: 1, No: 0.7 };
+
 const INTERRUPT: InterruptRow = {
   interrupt_id: "i1",
   run_id: "r1",
@@ -105,6 +108,7 @@ const INTERRUPT: InterruptRow = {
   question: "Ship it?",
   options: ["Yes", "No"],
   allow_other: true,
+  recommended: RECOMMENDED,
   context_data: "ctx data",
   priority: "high",
   created_at: HOUR_AGO,
@@ -248,7 +252,7 @@ describe("the runs area in the pseudo-locale", () => {
         sessionId="s1"
         error={null}
         onCancel={() => {}}
-        pendingInterrupt={{ question: "Ship it?", options: ["Yes", "No"], allowOther: true, priority: "high" } as never}
+        pendingInterrupt={{ question: "Ship it?", options: ["Yes", "No"], allowOther: true, recommended: RECOMMENDED, priority: "high" } as never}
         onAnswerInterrupt={() => {}}
       />,
     );

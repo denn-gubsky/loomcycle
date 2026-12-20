@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { OptionMark, optionMarkProps } from "./OptionMark";
 import TerminalTranscript from "./TerminalTranscript";
 import {
   type LiveUsage,
@@ -291,16 +292,21 @@ function InterruptPrompt({
       )}
       {hasOptions && (
         <div className="live-run-interrupt-options">
-          {pending.options!.map((opt) => (
-            <button
-              key={opt}
-              type="button"
-              className="live-run-interrupt-option"
-              onClick={() => onAnswer(opt)}
-            >
-              {opt}
-            </button>
-          ))}
+          {pending.options!.map((opt) => {
+            const mark = optionMarkProps(t, pending.recommended, opt);
+            return (
+              <button
+                key={opt}
+                type="button"
+                className={"live-run-interrupt-option" + mark.className}
+                title={mark.title}
+                onClick={() => onAnswer(opt)}
+              >
+                {opt}
+                <OptionMark levels={pending.recommended} option={opt} />
+              </button>
+            );
+          })}
         </div>
       )}
       {/* RFC HG: a question with options that allows other answers also
