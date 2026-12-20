@@ -445,6 +445,8 @@ var httpRoutes = []Route{
 	row("GET /v1/_mcpserverdef/names", ScopeTenant, false, q("read", "def", "mcpserver/*")),
 	// Whoami: any principal, and a credential limited to certain agents.
 	rowOpen("GET /v1/_me", "", true),
+	// RFC IP: an app limited to certain agents still builds its tenant picker.
+	rowOpen("GET /v1/_me/tenants", "", true),
 	rowOpen("GET /v1/_me/app-sign-ins", "", false),
 	rowOpen("DELETE /v1/_me/app-sign-ins/{family_id}", "", false),
 	// Memory browse, search and maintenance, tenant-confined. repair-tenant

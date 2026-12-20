@@ -532,3 +532,43 @@ func TestOIDC_AKeyThatCannotBeOpenedIsReplacedAtOnce(t *testing.T) {
 		t.Fatal("the fresh key's token does not verify against the JWKS")
 	}
 }
+
+// A relying party sees a guest as an account of the tenant entered, another
+// one than the person's own, and the sign-in stops with the membership.
+func TestOIDC_AGuestIsAnAccountOfTheTenantEntered(t *testing.T) {
+	f := newEntryFixture(t, "tenant", "tenant")
+	f.withOIDC(t)
+	for i := range f.s.cfg().ResolvedAuth.Clients {
+		f.s.cfg().ResolvedAuth.Clients[i].GuestTenants = true
+	}
+	arec := f.authorize(t, url.Values{"response_type": {"code"}, "client_id": {"rp"}, "redirect_uri": {rpRedirect}, "state": {"s"},
+		"code_challenge": {pkceChallenge(appTestVerifier)}, "code_challenge_method": {"S256"},
+		"scope": {"openid offline_access"}, "nonce": {rpNonce}, "tenant": {"cust"}}, true)
+	loc, _ := url.Parse(arec.Header().Get("Location"))
+	rec, body := f.post(t, "/v1/_oauth/token", url.Values{"grant_type": {"authorization_code"}, "code": {loc.Query().Get("code")},
+		"redirect_uri": {rpRedirect}, "client_id": {"rp"}, "code_verifier": {appTestVerifier}})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("exchange = %d %v", rec.Code, body)
+	}
+	claims, ok := verifyAgainst(t, f.jwks(t), body["id_token"].(string))
+	if !ok || claims["sub"] != oidcSubject("cust", entryGuest) || claims["sub"] == oidcSubject("acme", "google:100") {
+		t.Fatalf("id_token = %v %v", ok, claims)
+	}
+	if n := len(f.entered(t)); n != 2 {
+		t.Errorf("%d guest_entered records, want 2", n)
+	}
+	at := body["access_token"].(string)
+	if rec, ui := f.get(t, f.s.handleOIDCUserinfo, "/v1/_oauth/userinfo", at); rec.Code != http.StatusOK || ui["sub"] != claims["sub"] {
+		t.Fatalf("userinfo = %d %v", rec.Code, ui)
+	}
+	if _, err := f.st.GuestEnd(context.Background(), "cust", entryGuest, "removed", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if rec, _ := f.get(t, f.s.handleOIDCUserinfo, "/v1/_oauth/userinfo", at); rec.Code != http.StatusUnauthorized {
+		t.Errorf("userinfo after the end = %d, want 401", rec.Code)
+	}
+	if rec, b := f.post(t, "/v1/_oauth/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {body["refresh_token"].(string)},
+		"client_id": {"rp"}}); b["error"] != "invalid_grant" {
+		t.Errorf("refresh after the end = %d %v, want invalid_grant", rec.Code, b)
+	}
+}

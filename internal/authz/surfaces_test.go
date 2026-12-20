@@ -85,6 +85,7 @@ func TestHTTPSurface_RepresentativeRoutes(t *testing.T) {
 		{"GET", "/v1/_users/alice/app-sign-ins", instance("read", "principal", "user:alice"), true},
 		{"DELETE", "/v1/_users/alice/app-sign-ins/fam1", instance("manage", "principal", "user:alice"), true},
 		{"GET", "/v1/_me/app-sign-ins", Surface{}, false},
+		{"GET", "/v1/_me/tenants", Surface{}, false},
 		{"DELETE", "/v1/_me/app-sign-ins/fam1", Surface{}, false},
 		{"POST", "/v1/_snapshots", instance("manage", "runtime", "snapshot"), true},
 		{"GET", "/v1/_events", instance("read", "runtime", "events"), true},

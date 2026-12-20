@@ -468,6 +468,7 @@ func TestGuest_RefreshStopsWithTheMembership(t *testing.T) {
 			f := newAppFixture(t, "tenant")
 			ctx, now := context.Background(), time.Now().UTC()
 			f.s.cfg().ResolvedAuth.Guests = config.AuthGuests{Sources: []string{"pool"}}
+			f.setGuestTenants(true)
 			seedUser(t, f.st, "pool", "alice", "tenant", "active")
 			if _, err := f.st.GuestAdmit(ctx, store.GuestAdmission{TenantID: "acme", HomeTenant: "pool", HomeSubject: "alice", AccessMode: "tenant", At: now, By: "op"}); err != nil {
 				t.Fatal(err)

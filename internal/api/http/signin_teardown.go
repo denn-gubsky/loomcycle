@@ -158,6 +158,13 @@ func (s *Server) endSubjectCredentialsOf(ctx context.Context, tenant, subject st
 		if err := s.endGuestsOf(ctx, tenant, subject); err != nil {
 			errs = append(errs, fmt.Errorf("end guest memberships: %w", err))
 		}
+	} else if set&credAppSignIns != 0 {
+		// A credential that is reset or removed also signed the person in to
+		// those tenants. After the sessions, so no code made from one is
+		// exchanged later.
+		if err := s.endGuestAppSignIns(ctx, tenant, subject); err != nil {
+			errs = append(errs, fmt.Errorf("%w: %w", errEndAppSignIns, err))
+		}
 	}
 	return retired, errors.Join(errs...)
 }

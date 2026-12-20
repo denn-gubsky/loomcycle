@@ -445,13 +445,18 @@ type Event struct {
 	Transport      string `json:"transport,omitempty"`
 
 	// --- Guest memberships (Action = "guest_admitted" | "guest_changed" |
-	// "guest_removed" | "guest_expired", RFC IP) ---
+	// "guest_removed" | "guest_expired" | "guest_entered", RFC IP) ---
 	//
 	// A user of another tenant admitted to work in TargetTenant as
 	// TargetSubject. GuestHomeTenant and GuestHomeSubject are who the guest
 	// is, GuestNote the admitting operator's line, GuestExpiresAt when the
 	// membership ends by itself ("" = never). AuthGroupsAdded and
 	// AuthGroupsRemoved say what its groups became, AuthReason why it ended.
+	//
+	// "guest_entered" is a token issued to the guest's app sign-in, recorded
+	// in the tenant entered and in the home tenant; GuestTenant is the one
+	// entered, on both records and on the "oauth_code_issued" before them.
+	GuestTenant      string `json:"guest_tenant,omitempty"`
 	GuestHomeTenant  string `json:"guest_home_tenant,omitempty"`
 	GuestHomeSubject string `json:"guest_home_subject,omitempty"`
 	GuestNote        string `json:"guest_note,omitempty"`

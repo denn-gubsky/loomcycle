@@ -12015,6 +12015,10 @@ export interface ConfigAppClient {
   allowed_origins: string[];
   /** Present only when the config lists gates; absent is every gate. */
   allowed_gates?: string[];
+  /** Present (true) only on a client that may sign a person in to a tenant
+   *  that admitted them as a guest (`tenant=` on authorize, RFC IP). Set in
+   *  the server's config only. */
+  guest_tenants?: true;
   /** Present (true) only on an OpenID Connect client, with `oidc_groups`;
    *  `oidc_email_gates` only when the config lists them. */
   oidc?: true;
