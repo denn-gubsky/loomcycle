@@ -501,6 +501,7 @@ func (s *Server) oidcIssue(w http.ResponseWriter, r *http.Request, client config
 	s.recordAuthEvent(audit.Event{Action: "oauth_token_issued", TargetTenant: fam.TenantID, TargetSubject: fam.Subject,
 		AuthGate: fam.Gate, AuthAMR: fam.AMR, AuthClient: client.ID, AuthRecordID: fam.FamilyID, AuthReason: grant,
 		SourceAddr: s.clientSource(r)})
+	s.recordGuestEntered(ctx, r, client, fam, grant)
 	writeJSON(w, http.StatusOK, oauthTokenResponse{AccessToken: access, TokenType: "Bearer",
 		ExpiresIn: int64(client.AccessTTL / time.Second), RefreshToken: refresh, IDToken: idToken, Scope: fam.OIDCScope})
 }

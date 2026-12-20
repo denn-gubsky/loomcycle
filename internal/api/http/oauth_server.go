@@ -287,13 +287,14 @@ func (s *Server) handleOAuthAuthorize(w http.ResponseWriter, r *http.Request) {
 		p, ui, ok = s.sessionPrincipal(r, id)
 	}
 	req := appCodeRequest{client: client, redirectURI: redirectURI, challenge: q["code_challenge"], state: state,
-		oidcScope: oidcScope, nonce: nonce}
+		oidcScope: oidcScope, nonce: nonce, guestTenant: s.guestTenantAsked(client, q)}
 	if !ok || ui.session == nil {
 		// A gate hint starts that gate's login here, so the person sees only
 		// the provider and the app; any other hint is ignored. An OIDC
 		// request skips it: the gate's waiting login keeps no scope or
-		// nonce, while the login page comes back with this whole query.
-		if !client.OIDC && s.startAppGateLogin(w, r, req, q["gate"]) {
+		// nonce, while the login page comes back with this whole query. A
+		// request for another tenant skips it for the same reason.
+		if !client.OIDC && req.guestTenant == "" && s.startAppGateLogin(w, r, req, q["gate"]) {
 			return
 		}
 		http.Redirect(w, r, "/ui/login?"+url.Values{"oauth": {r.URL.RawQuery}}.Encode(), http.StatusSeeOther)
@@ -323,6 +324,9 @@ type appCodeRequest struct {
 	// oidcScope and nonce are an OIDC client's granted scope and nonce.
 	oidcScope string
 	nonce     string
+	// guestTenant is the tenant the person asks to enter as a guest; "" for
+	// their own (guestTenantAsked).
+	guestTenant string
 }
 
 // issueAppCode is the half of an app sign-in that runs once a session is in
@@ -393,6 +397,26 @@ func (s *Server) issueAppCode(w http.ResponseWriter, r *http.Request, req appCod
 		return
 	}
 	scopeCap := append([]string{}, p.Scopes...)
+	// From here the sign-in is whose the code is for: the person, or their
+	// guest user in the tenant they asked for (RFC IP).
+	tenant, subject, entered := sess.TenantID, sess.Subject, ""
+	if req.guestTenant != "" && req.guestTenant != sess.TenantID {
+		g, reason, err := s.guestEntry(ctx, client, *sess, req.guestTenant)
+		if err == nil && reason == "" {
+			scopeCap, err = guestScopeCap(p.Scopes, user.AccessMode)
+		}
+		if err != nil {
+			slog.ErrorContext(ctx, "oauth: reading a guest membership failed", "err", err)
+			back("temporarily_unavailable", "")
+			return
+		}
+		if reason != "" {
+			refuse("guest_" + reason)
+			back("access_denied", reason)
+			return
+		}
+		tenant, subject, entered = g.TenantID, g.Subject, g.TenantID
+	}
 	code, err := newOAuthSecret()
 	if err != nil {
 		back("server_error", "")
@@ -401,7 +425,7 @@ func (s *Server) issueAppCode(w http.ResponseWriter, r *http.Request, req appCod
 	now := time.Now().UTC()
 	if err := s.store.OAuthCodeCreate(ctx, store.OAuthCodeRow{
 		CodeHash: hashOAuthSecret(code), ClientID: client.ID, RedirectURI: redirectURI, CodeChallenge: req.challenge,
-		TenantID: sess.TenantID, Subject: sess.Subject, Gate: sess.Gate, AMR: sess.AMR, SessionHash: sess.SessionHash,
+		TenantID: tenant, Subject: subject, Gate: sess.Gate, AMR: sess.AMR, SessionHash: sess.SessionHash,
 		ScopeCap: scopeCap, RestrictionsJSON: rj, CreatedAt: now, ExpiresAt: now.Add(oauthCodeTTL),
 		OIDCScope: req.oidcScope, Nonce: req.nonce,
 	}); err != nil {
@@ -410,7 +434,7 @@ func (s *Server) issueAppCode(w http.ResponseWriter, r *http.Request, req appCod
 		return
 	}
 	s.recordAuthEvent(audit.Event{Action: "oauth_code_issued", ActorTenant: sess.TenantID, ActorSubject: sess.Subject,
-		AuthGate: sess.Gate, AuthAMR: sess.AMR, AuthClient: client.ID, SourceAddr: s.clientSource(r)})
+		AuthGate: sess.Gate, AuthAMR: sess.AMR, AuthClient: client.ID, GuestTenant: entered, SourceAddr: s.clientSource(r)})
 	s.oauthRedirect(w, r, redirectURI, url.Values{"code": {code}}, state)
 }
 
@@ -696,6 +720,14 @@ func (s *Server) oauthCodeGrant(w http.ResponseWriter, r *http.Request, f map[st
 		refused("session")
 		return
 	}
+	if reason, err := s.guestSignInRefusal(ctx, client, code.TenantID, code.Subject, code.Gate); err != nil {
+		slog.ErrorContext(ctx, "oauth: reading a guest membership failed", "err", err)
+		oauthTokenError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "")
+		return
+	} else if reason != "" {
+		refused("guest_" + reason)
+		return
+	}
 	fam := store.OAuthFamilyRow{
 		FamilyID: famID, ClientID: client.ID, TenantID: code.TenantID, Subject: code.Subject, Gate: code.Gate,
 		AMR: code.AMR, ScopeCap: code.ScopeCap, RestrictionsJSON: code.RestrictionsJSON, CreatedAt: now, LastUsedAt: now,
@@ -726,14 +758,15 @@ func (s *Server) oauthCodeGrant(w http.ResponseWriter, r *http.Request, f map[st
 }
 
 // codeSessionLive reports whether the session that approved code still
-// stands, for the same person. A store fault refuses.
+// stands, for the same person (a guest's code: their home user). A store
+// fault refuses.
 func (s *Server) codeSessionLive(ctx context.Context, code store.OAuthCodeRow, now time.Time) bool {
 	row, err := s.store.UISessionGet(ctx, code.SessionHash)
 	if err != nil {
 		return false
 	}
 	if !row.RevokedAt.IsZero() || !now.Before(sessionExpiresAt(row, s.cfg().ResolvedAuth)) ||
-		row.TenantID != code.TenantID || row.Subject != code.Subject {
+		!s.codeApprovedBy(ctx, row, code) {
 		return false
 	}
 	// A passkey session stands only while its passkey does: a removed or
@@ -848,6 +881,14 @@ func (s *Server) oauthRefreshFamily(w http.ResponseWriter, r *http.Request, clie
 		refused("scope")
 		return
 	}
+	if reason, err := s.guestSignInRefusal(ctx, client, fam.TenantID, fam.Subject, fam.Gate); err != nil {
+		slog.ErrorContext(ctx, "oauth: reading a guest membership failed", "err", err)
+		oauthTokenError(w, http.StatusServiceUnavailable, "temporarily_unavailable", "")
+		return
+	} else if reason != "" {
+		refused("guest_" + reason)
+		return
+	}
 	idle := now.Add(client.RefreshIdle)
 	if idle.After(fam.AbsoluteExpiresAt) {
 		idle = fam.AbsoluteExpiresAt
@@ -929,6 +970,7 @@ func (s *Server) oauthIssue(w http.ResponseWriter, r *http.Request, client confi
 	s.recordAuthEvent(audit.Event{Action: "oauth_token_issued", TargetTenant: fam.TenantID, TargetSubject: fam.Subject,
 		AuthGate: fam.Gate, AuthAMR: fam.AMR, AuthClient: client.ID, AuthRecordID: fam.FamilyID, AuthReason: grant,
 		TargetDefID: row.DefID, SourceAddr: s.clientSource(r)})
+	s.recordGuestEntered(ctx, r, client, fam, grant)
 	writeJSON(w, http.StatusOK, oauthTokenResponse{
 		AccessToken: access, TokenType: "Bearer", ExpiresIn: int64(time.Until(row.ExpiresAt).Round(time.Second) / time.Second),
 		RefreshToken: refresh,

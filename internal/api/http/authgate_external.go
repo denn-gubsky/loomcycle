@@ -303,6 +303,12 @@ func (s *Server) unlinkThroughGate(ctx context.Context, g config.AuthGate, tenan
 	if _, err := s.store.UISessionRevokeSubjectGate(ctx, tenant, subject, g.Name, time.Now().UTC()); err != nil {
 		return err
 	}
+	// The same gate's sign-ins in the tenants that admitted the person (RFC
+	// IP). One pass is enough: the sessions are gone, so no code becomes a
+	// new one.
+	if err := s.endGuestGateSignIns(ctx, tenant, subject, g.Name); err != nil {
+		return err
+	}
 	removed, err := s.store.UserIdentityDelete(ctx, tenant, subject, g.Name)
 	if err != nil {
 		return err

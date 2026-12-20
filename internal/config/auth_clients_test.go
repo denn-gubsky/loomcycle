@@ -135,6 +135,7 @@ func TestAuthClients_RefusesWhatTheRFCRefuses(t *testing.T) {
 		"bad id":         {"Bad Id", func(*AuthClientConfig) {}, "invalid client id"},
 		"no kind":        {"a", func(c *AuthClientConfig) { c.Kind = "" }, "kind is required"},
 		"secret env":     {"a", func(c *AuthClientConfig) { c.SecretEnv = "LOOMCYCLE_X" }, "config only"},
+		"guest tenants":  {"a", func(c *AuthClientConfig) { c.GuestTenants = true }, "config only"},
 		"no redirects":   {"a", func(c *AuthClientConfig) { c.RedirectURIs = nil }, "at least one"},
 		"bad redirect":   {"a", func(c *AuthClientConfig) { c.RedirectURIs = []string{"http://evil.example/cb"} }, "loopback"},
 		"origin path":    {"a", func(c *AuthClientConfig) { c.AllowedOrigins = []string{"https://a.example/x"} }, "nothing after"},
@@ -294,5 +295,28 @@ auth:
 	}
 	if len(hits) != 1 || !strings.Contains(hits[0], "auth.clients.board") || !strings.Contains(hits[0], `"entra"`) {
 		t.Fatalf("allowed_gates warnings = %q", hits)
+	}
+}
+
+// guest_tenants reaches the resolved config client, and only where it is set.
+func TestAuthClients_GuestTenantsIsAConfigClientsOptIn(t *testing.T) {
+	c, err := loadYAMLString(t, `
+auth:
+  clients:
+    board:
+      kind: public
+      guest_tenants: true
+      redirect_uris: [https://board.example/cb]
+    other:
+      kind: public
+      redirect_uris: [https://other.example/cb]
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cl := range c.ResolvedAuth.Clients {
+		if cl.GuestTenants != (cl.ID == "board") {
+			t.Errorf("%s: GuestTenants = %v", cl.ID, cl.GuestTenants)
+		}
 	}
 }

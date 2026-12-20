@@ -4119,6 +4119,7 @@ func (s *Server) routes() *http.ServeMux {
 	// /v1/_me answer any signed-in principal for its own sign-ins only.
 	mux.Handle("GET /v1/_users/{subject}/app-sign-ins", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleListUserAppSignIns))))
 	mux.Handle("DELETE /v1/_users/{subject}/app-sign-ins/{family_id}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleEndUserAppSignIn))))
+	mux.Handle("GET /v1/_me/tenants", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleMyTenants))))
 	mux.Handle("GET /v1/_me/app-sign-ins", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleListMyAppSignIns))))
 	mux.Handle("DELETE /v1/_me/app-sign-ins/{family_id}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleEndMyAppSignIn))))
 	// RFC FA P2 — the password gate's management API: invitations, reset

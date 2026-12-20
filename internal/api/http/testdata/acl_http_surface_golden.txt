@@ -122,6 +122,7 @@ GET /v1/_limits	substrate:tenant	false	read runtime:limits
 GET /v1/_mcpserverdef/names	substrate:tenant	false	read def:mcpserver/*
 GET /v1/_me	any	true	-
 GET /v1/_me/app-sign-ins	any	false	-
+GET /v1/_me/tenants	any	true	-
 GET /v1/_memory/changes	substrate:tenant	false	read memory:*
 GET /v1/_memory/embed_stats	substrate:tenant	false	read memory:*
 GET /v1/_memory/scopes	substrate:tenant	false	read memory:*
@@ -314,6 +315,7 @@ HEAD /v1/_limits	substrate:tenant	false	read runtime:limits
 HEAD /v1/_mcpserverdef/names	substrate:tenant	false	read def:mcpserver/*
 HEAD /v1/_me	any	true	-
 HEAD /v1/_me/app-sign-ins	any	false	-
+HEAD /v1/_me/tenants	any	true	-
 HEAD /v1/_memory/changes	substrate:tenant	false	read memory:*
 HEAD /v1/_memory/embed_stats	substrate:tenant	false	read memory:*
 HEAD /v1/_memory/scopes	substrate:tenant	false	read memory:*

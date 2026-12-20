@@ -572,6 +572,9 @@ func configClientView(cl config.AppClient) map[string]any {
 	if cl.AllowedGates != nil {
 		v["allowed_gates"] = cl.AllowedGates
 	}
+	if cl.GuestTenants {
+		v["guest_tenants"] = true
+	}
 	if cl.OIDC {
 		v["oidc"] = true
 		v["oidc_groups"] = cl.OIDCGroups
