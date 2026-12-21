@@ -133,7 +133,7 @@ func (s *runState) startSuggestion(ctx context.Context, pauseCh <-chan struct{})
 	if o.OutputFormat != nil || s.lastCallFellBack {
 		return nil
 	}
-	if o.SuggestionsHeld != nil && o.SuggestionsHeld() {
+	if o.suggestionSpendHeld() {
 		return nil
 	}
 	if !answeredLastTurn(s.messages) || st.throttled() {
@@ -177,6 +177,27 @@ func (s *runState) startSuggestion(ctx context.Context, pauseCh <-chan struct{})
 		text = filterSuggestion(out.text, maxWords, lastUser, lastUnused)
 	})
 	return c
+}
+
+// suggestionSpendHeld reports whether the run may not spend on a suggestion:
+// the hard budget the loop asks before every turn's call refuses (BudgetGate,
+// asked without the event it emits for a turn — the suggestion is not one),
+// or the owner is over a hard or soft budget (SuggestionsHeld). It fails
+// closed: a run whose budgets are enforced but that has no hold check makes
+// no call, and a hold check that panics holds.
+func (o *RunOptions) suggestionSpendHeld() (held bool) {
+	defer func() {
+		if recover() != nil {
+			held = true
+		}
+	}()
+	if o.BudgetGate != nil && o.BudgetGate() != nil {
+		return true
+	}
+	if o.SuggestionsHeld == nil {
+		return o.BudgetGate != nil
+	}
+	return o.SuggestionsHeld()
 }
 
 // watchPause cancels the call when a pause is declared, and returns the func

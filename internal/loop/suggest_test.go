@@ -2,9 +2,11 @@ package loop
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -315,6 +317,10 @@ func TestRun_Suggestion_NotMadeWhenOffOrSkipped(t *testing.T) {
 		{name: "no block", extra: func(o *RunOptions) { o.Suggestions = nil }},
 		{name: "disabled", extra: func(o *RunOptions) { o.Suggestions = &config.Suggestions{Enabled: boolPtr(false)} }},
 		{name: "held by a soft budget", extra: func(o *RunOptions) { o.SuggestionsHeld = func() bool { return true } }},
+		{name: "budgets enforced with no hold check", extra: func(o *RunOptions) {
+			o.BudgetGate = func() error { return nil }
+			o.SuggestionsHeld = nil
+		}},
 		{name: "structured output", extra: func(o *RunOptions) {
 			o.OutputFormat = &config.OutputFormat{Schema: map[string]any{"type": "object"}}
 		}},
@@ -439,5 +445,41 @@ func TestRun_Suggestion_TimeoutEndsTheCallSilently(t *testing.T) {
 		if ty == providers.EventPromptSuggestion {
 			t.Error("a timed-out call showed a suggestion")
 		}
+	}
+}
+
+// A run at its hard token limit parks after its turn and makes no suggestion
+// call: the gate a turn's call asks refuses the side call too. The gate lets
+// the first turn through (it is asked at the top of the iteration) and
+// refuses from then on, as a turn that crossed the limit would leave it.
+func TestRun_Suggestion_NotMadeAtTheHardBudget(t *testing.T) {
+	prov := newSuggestProvider("Run the tests now", false)
+	var asked atomic.Int32
+	r := startSuggestRun(t, prov, func(o *RunOptions) {
+		o.SuggestionsHeld = func() bool { return false } // the soft hold alone would allow it
+		o.BudgetGate = func() error {
+			if asked.Add(1) > 1 {
+				return errors.New("token limit reached")
+			}
+			return nil
+		}
+	})
+	r.waitPark(t)
+	// Ending the run ends the park, which waits for a call it started: any
+	// call has reached the provider once the run is done.
+	r.cancel()
+	select {
+	case <-r.done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the run did not end after its cancel")
+	}
+	reqs, purposes := prov.requests()
+	for i, rq := range reqs {
+		if isSuggestionRequest(rq) || purposes[i] == PurposeSuggest {
+			t.Error("a run at its hard budget made a suggestion call")
+		}
+	}
+	if asked.Load() < 2 {
+		t.Errorf("the budget gate was asked %d times; want it asked at the park too", asked.Load())
 	}
 }
