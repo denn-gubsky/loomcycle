@@ -3,6 +3,7 @@ package media
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"math"
 )
 
@@ -98,17 +99,19 @@ type avifInfo struct {
 	width, height, frames int
 }
 
-// walkAVIF reads b's dimensions and frames and returns a copy of b with the
-// payload of every Exif item and XMP item (a mime item of type
-// application/rdf+xml) overwritten with zeros in place. Nothing moves, so
-// every offset in the file stays right; a reader finds the items still
+// walkAVIF reads b's dimensions and frames, holds them to lim, and returns a
+// copy of b with the payload of every Exif item and XMP item (a mime item of
+// type application/rdf+xml) overwritten with zeros in place. Nothing moves,
+// so every offset in the file stays right; a reader finds the items still
 // declared, holding nothing.
 //
 // The dimensions are the largest width and the largest height of any ispe
-// property in the file: the primary item's for a plain picture, the whole
-// canvas for a grid. Taking the largest of each errs toward refusing, never
-// toward passing a canvas larger than the bound.
-func walkAVIF(b []byte) (avifInfo, []byte, error) {
+// property in the file (the primary item's for a plain picture, the whole
+// canvas for a grid) and, for an image sequence, of every track's header
+// and AV1 sample entry. Taking the largest of each errs toward refusing,
+// never toward passing a canvas larger than the bound. Every number is
+// compared as read, before it is narrowed to an int.
+func walkAVIF(b []byte, lim Limits) (avifInfo, []byte, error) {
 	top, err := boxes(b, 0, len(b))
 	if err != nil {
 		return avifInfo{}, nil, err
@@ -121,30 +124,46 @@ func walkAVIF(b []byte) (avifInfo, []byte, error) {
 	if err != nil {
 		return avifInfo{}, nil, err
 	}
-	info := avifInfo{frames: 1}
-	if info.width, info.height, err = avifDimensions(b, metaKids); err != nil {
+	w, h, err := avifDimensions(b, metaKids)
+	if err != nil {
 		return avifInfo{}, nil, err
 	}
+	frames := uint64(1)
 	if moov, ok := findBox(top, "moov"); ok {
-		if info.frames, err = avifSequenceFrames(b, moov); err != nil {
+		tw, th, n, err := avifSequence(b, moov)
+		if err != nil {
 			return avifInfo{}, nil, err
 		}
+		w, h, frames = max(w, tw), max(h, th), n
+	} else if string(b[8:12]) == "avis" {
+		// A sequence's frames are only in its tracks: one without them
+		// cannot be held to the frame bound.
+		return avifInfo{}, nil, malformed("avif: image sequence without a moov box")
+	}
+	if w > uint64(lim.MaxWidth) || h > uint64(lim.MaxHeight) || w*h > uint64(lim.MaxPixels) {
+		return avifInfo{}, nil, fmt.Errorf("%w: %dx%d, at most %dx%d and %d pixels", ErrDimensions,
+			w, h, lim.MaxWidth, lim.MaxHeight, lim.MaxPixels)
+	}
+	if frames > uint64(lim.MaxFrames) {
+		return avifInfo{}, nil, fmt.Errorf("%w: %d frames, at most %d", ErrFrames, frames, lim.MaxFrames)
+	}
+	if frames == 0 {
+		return avifInfo{}, nil, malformed("avif: a sequence of no frames")
 	}
 	ids, err := avifMetadataItems(b, metaKids)
 	if err != nil {
 		return avifInfo{}, nil, err
 	}
 	out := bytes.Clone(b)
-	if len(ids) == 0 {
-		return info, out, nil
+	if len(ids) > 0 {
+		if err := zeroAVIFItems(out, metaKids, ids); err != nil {
+			return avifInfo{}, nil, err
+		}
 	}
-	if err := zeroAVIFItems(out, metaKids, ids); err != nil {
-		return avifInfo{}, nil, err
-	}
-	return info, out, nil
+	return avifInfo{width: int(w), height: int(h), frames: int(frames)}, out, nil
 }
 
-func avifDimensions(b []byte, metaKids []box) (int, int, error) {
+func avifDimensions(b []byte, metaKids []box) (uint64, uint64, error) {
 	iprp, ok := findBox(metaKids, "iprp")
 	if !ok {
 		return 0, 0, malformed("avif: no iprp box")
@@ -169,35 +188,49 @@ func avifDimensions(b []byte, metaKids []box) (int, int, error) {
 		if x.end-x.payload < 12 {
 			return 0, 0, malformed("avif: short ispe")
 		}
-		pw := uint64(binary.BigEndian.Uint32(b[x.payload+4:]))
-		ph := uint64(binary.BigEndian.Uint32(b[x.payload+8:]))
-		w, h = max(w, pw), max(h, ph)
+		w = max(w, uint64(binary.BigEndian.Uint32(b[x.payload+4:])))
+		h = max(h, uint64(binary.BigEndian.Uint32(b[x.payload+8:])))
 	}
 	if w == 0 || h == 0 {
 		return 0, 0, malformed("avif: no ispe property")
 	}
-	// Far beyond any bound, still within int on every platform: the caller
-	// refuses it as too large rather than reading a wrapped number.
-	return int(min(w, 1<<30)), int(min(h, 1<<30)), nil
+	return w, h, nil
 }
 
-// avifSequenceFrames is the largest sample count of moov's tracks, 0 when
-// no track has a sample table the walk reads.
-func avifSequenceFrames(b []byte, moov box) (int, error) {
+// avifSequence reads an image sequence's tracks: the largest width and
+// height of their headers (tkhd, 16.16 fixed point) and AV1 sample entries,
+// and the largest sample count (stsz or stz2). A moov with no sample count
+// is refused: the frames would go unbounded.
+func avifSequence(b []byte, moov box) (w, h, frames uint64, err error) {
 	traks, err := children(b, moov, 0)
 	if err != nil {
-		return 0, err
+		return 0, 0, 0, err
 	}
-	frames := uint64(0)
+	counted := false
 	for _, trak := range traks {
 		if trak.typ != "trak" {
 			continue
 		}
+		kids, err := children(b, trak, 0)
+		if err != nil {
+			return 0, 0, 0, err
+		}
+		if tkhd, ok := findBox(kids, "tkhd"); ok {
+			at := 76 // version 0: 32-bit times
+			if tkhd.end-tkhd.payload > 0 && b[tkhd.payload] == 1 {
+				at = 88
+			}
+			if tkhd.end-tkhd.payload < at+8 {
+				return 0, 0, 0, malformed("avif: short tkhd")
+			}
+			w = max(w, uint64(binary.BigEndian.Uint32(b[tkhd.payload+at:])>>16))
+			h = max(h, uint64(binary.BigEndian.Uint32(b[tkhd.payload+at+4:])>>16))
+		}
 		x, ok := trak, true
-		for _, typ := range []string{"mdia", "minf", "stbl", "stsz"} {
+		for _, typ := range []string{"mdia", "minf", "stbl"} {
 			kids, err := children(b, x, 0)
 			if err != nil {
-				return 0, err
+				return 0, 0, 0, err
 			}
 			if x, ok = findBox(kids, typ); !ok {
 				break
@@ -206,12 +239,40 @@ func avifSequenceFrames(b []byte, moov box) (int, error) {
 		if !ok {
 			continue
 		}
-		if x.end-x.payload < 12 {
-			return 0, malformed("avif: short stsz")
+		tables, err := children(b, x, 0) // x is the stbl
+		if err != nil {
+			return 0, 0, 0, err
 		}
-		frames = max(frames, uint64(binary.BigEndian.Uint32(b[x.payload+8:])))
+		for _, t := range tables {
+			switch t.typ {
+			case "stsz", "stz2": // both carry the count at the same offset
+				if t.end-t.payload < 12 {
+					return 0, 0, 0, malformed("avif: short %s", t.typ)
+				}
+				frames = max(frames, uint64(binary.BigEndian.Uint32(b[t.payload+8:])))
+				counted = true
+			case "stsd":
+				entries, err := children(b, t, 8) // version, flags, entry count
+				if err != nil {
+					return 0, 0, 0, err
+				}
+				for _, e := range entries {
+					if e.typ != "av01" {
+						continue
+					}
+					if e.end-e.payload < 28 {
+						return 0, 0, 0, malformed("avif: short av01 sample entry")
+					}
+					w = max(w, uint64(binary.BigEndian.Uint16(b[e.payload+24:])))
+					h = max(h, uint64(binary.BigEndian.Uint16(b[e.payload+26:])))
+				}
+			}
+		}
 	}
-	return int(min(frames, 1<<30)), nil
+	if !counted {
+		return 0, 0, 0, malformed("avif: image sequence without a sample count")
+	}
+	return w, h, frames, nil
 }
 
 // avifMetadataItems is the ids of the Exif and XMP items iinf declares.
@@ -291,7 +352,20 @@ func cString(b []byte, p, end int) (string, int) {
 	return string(b[p : p+i]), p + i + 1
 }
 
+// The iloc walk's own bounds, beyond what its bytes hold: far more items and
+// extents than a picture (even a large grid) has, few enough that a hostile
+// table costs nothing to refuse.
+const (
+	maxIlocItems   = 4096
+	maxIlocExtents = 16384
+)
+
 // zeroAVIFItems overwrites the extents iloc gives for ids with zeros.
+//
+// Every count is held to the bytes left to hold it before it drives a loop,
+// and the field sizes to the spec's 0, 4 or 8 bytes with a nonzero length
+// size, so no entry reads zero bytes: a small table cannot declare more
+// work than its own size. The walk stops once every id is handled.
 func zeroAVIFItems(out []byte, metaKids []box, ids map[uint32]bool) error {
 	iloc, ok := findBox(metaKids, "iloc")
 	if !ok {
@@ -305,17 +379,32 @@ func zeroAVIFItems(out []byte, metaKids []box, ids map[uint32]bool) error {
 	offSize, lenSize := int(sizes>>12&0xF), int(sizes>>8&0xF)
 	baseSize, idxSize := int(sizes>>4&0xF), int(sizes&0xF)
 	if version == 0 {
-		idxSize = 0
+		idxSize = 0 // reserved in version 0
 	}
-	count := r.n(2)
-	if version == 2 {
-		count = r.n(4)
-	}
-	for i := uint64(0); i < count && r.ok; i++ {
-		id := r.n(2)
-		if version == 2 {
-			id = r.n(4)
+	for _, sz := range []int{offSize, lenSize, baseSize, idxSize} {
+		if sz != 0 && sz != 4 && sz != 8 {
+			return malformed("avif: iloc field size %d", sz)
 		}
+	}
+	if lenSize == 0 {
+		return malformed("avif: iloc without extent lengths")
+	}
+	idSize := 2
+	if version == 2 {
+		idSize = 4
+	}
+	count := r.n(idSize)
+	minItem := idSize + 2 + baseSize + 2 // id, data_reference_index, base, extent_count
+	if version != 0 {
+		minItem += 2 // construction_method
+	}
+	if !r.ok || count > maxIlocItems || count > uint64((r.end-r.p)/minItem) {
+		return malformed("avif: iloc declares %d items", count)
+	}
+	minExtent := idxSize + offSize + lenSize
+	seen, extentsSeen := map[uint64]bool{}, uint64(0)
+	for i := uint64(0); i < count && r.ok; i++ {
+		id := r.n(idSize)
 		method := uint64(0)
 		if version != 0 {
 			method = r.n(2) & 0xF
@@ -323,6 +412,10 @@ func zeroAVIFItems(out []byte, metaKids []box, ids map[uint32]bool) error {
 		r.n(2) // data_reference_index
 		base := r.n(baseSize)
 		extents := r.n(2)
+		extentsSeen += extents
+		if extentsSeen > maxIlocExtents || extents > uint64((r.end-r.p)/minExtent) {
+			return malformed("avif: iloc declares %d extents", extents)
+		}
 		for j := uint64(0); j < extents && r.ok; j++ {
 			r.n(idxSize)
 			ext, n := r.n(offSize), r.n(lenSize)
@@ -351,6 +444,12 @@ func zeroAVIFItems(out []byte, metaKids []box, ids map[uint32]bool) error {
 				return malformed("avif: metadata item extent out of range")
 			}
 			clear(out[from+off : from+off+n])
+		}
+		if ids[uint32(id)] && r.ok {
+			seen[id] = true
+			if len(seen) == len(ids) {
+				return nil
+			}
 		}
 	}
 	if !r.ok {

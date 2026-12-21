@@ -6,13 +6,17 @@ import (
 	"fmt"
 )
 
-// walkPNG walks b's chunks, counts an APNG's frames (acTL) and returns b
-// without its eXIf chunk and its XMP text chunks. Chunks are dropped whole,
-// so every kept chunk keeps its CRC. Bytes after IEND are dropped.
-func walkPNG(b []byte) (int, []byte, error) {
+// walkPNG walks b's chunks, counts an APNG's frames and returns b without
+// its eXIf chunk and its XMP text chunks. Chunks are dropped whole, so every
+// kept chunk keeps its CRC. Bytes after IEND are dropped.
+//
+// An APNG declares its frames in acTL and gives each one an fcTL; a browser
+// plays the fcTL frames, so acTL alone is not trusted: the two must agree,
+// and the walk stops at the fcTL past the bound.
+func walkPNG(b []byte, lim Limits) (int, []byte, error) {
 	out := make([]byte, 0, len(b))
 	out = append(out, b[:8]...)
-	frames := 1
+	frames, controls, animated := 1, 0, false
 	for p := 8; ; {
 		if len(b)-p < 12 {
 			return 0, nil, malformed("png: chunk past the end")
@@ -30,9 +34,18 @@ func walkPNG(b []byte) (int, []byte, error) {
 			if n < 8 {
 				return 0, nil, malformed("png: short acTL")
 			}
-			frames = int(binary.BigEndian.Uint32(data))
-			if frames == 0 {
+			n := uint64(binary.BigEndian.Uint32(data))
+			if n == 0 {
 				return 0, nil, malformed("png: acTL with no frames")
+			}
+			if n > uint64(lim.MaxFrames) {
+				return 0, nil, fmt.Errorf("%w: %d frames, at most %d", ErrFrames, n, lim.MaxFrames)
+			}
+			frames, animated = int(n), true
+		case "fcTL":
+			controls++
+			if controls > lim.MaxFrames {
+				return 0, nil, fmt.Errorf("%w: more than %d frames", ErrFrames, lim.MaxFrames)
 			}
 		case "eXIf":
 			keep = false
@@ -44,6 +57,9 @@ func walkPNG(b []byte) (int, []byte, error) {
 		}
 		p = end
 		if typ == "IEND" {
+			if animated && controls != frames {
+				return 0, nil, malformed("png: acTL declares %d frames, %d fcTL found", frames, controls)
+			}
 			return frames, out, nil
 		}
 	}

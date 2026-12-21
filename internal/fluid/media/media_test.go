@@ -175,7 +175,14 @@ func TestCheckPicture_APNGFramesFromACTL(t *testing.T) {
 	actl := func(n uint32) []byte {
 		return pngChunk("acTL", binary.BigEndian.AppendUint32(binary.BigEndian.AppendUint32(nil, n), 0))
 	}
-	info, _, err := CheckPicture(insertAfterIHDR(plain, actl(12)), lim)
+	withFrames := func(n uint32) []byte {
+		chunks := [][]byte{actl(n)}
+		for range n {
+			chunks = append(chunks, pngChunk("fcTL", make([]byte, 26)))
+		}
+		return insertAfterIHDR(plain, chunks...)
+	}
+	info, _, err := CheckPicture(withFrames(12), lim)
 	if err != nil || info.Frames != 12 {
 		t.Fatalf("12-frame APNG: %+v %v", info, err)
 	}
@@ -391,5 +398,126 @@ func TestCheckPicture_TruncatedPicturesRefusedAsMalformed(t *testing.T) {
 func TestCode_UnrelatedErrorHasNoCode(t *testing.T) {
 	if c := Code(errors.New("x")); c != "" {
 		t.Errorf("code %q", c)
+	}
+}
+
+// isoBox is one ISO-BMFF box; fullBox prepends version 0 and no flags.
+func isoBox(typ string, payload ...[]byte) []byte {
+	var body []byte
+	for _, p := range payload {
+		body = append(body, p...)
+	}
+	return append(append(binary.BigEndian.AppendUint32(nil, uint32(8+len(body))), typ...), body...)
+}
+
+func isoFullBox(typ string, version byte, payload ...[]byte) []byte {
+	return isoBox(typ, append([][]byte{{version, 0, 0, 0}}, payload...)...)
+}
+
+func u16(v uint16) []byte { return binary.BigEndian.AppendUint16(nil, v) }
+func u32(v uint32) []byte { return binary.BigEndian.AppendUint32(nil, v) }
+
+// avifFile is ftyp(major) + meta (an Exif item 1, an 8x6 ispe, iloc) +
+// the extra top-level boxes.
+func avifFile(major string, iloc []byte, extra ...[]byte) []byte {
+	ftyp := isoBox("ftyp", []byte(major), u32(0), []byte("avifmif1"))
+	infe := isoFullBox("infe", 2, u16(1), u16(0), []byte("Exif"), []byte{0})
+	iinf := isoFullBox("iinf", 0, u16(1), infe)
+	ispe := isoFullBox("ispe", 0, u32(8), u32(6))
+	iprp := isoBox("iprp", isoBox("ipco", ispe))
+	meta := isoFullBox("meta", 0, iinf, iprp, iloc)
+	out := append(ftyp, meta...)
+	for _, e := range extra {
+		out = append(out, e...)
+	}
+	return out
+}
+
+// A tiny iloc that declares many items with many zero-byte extents must be
+// refused, not walked extent by extent.
+func TestCheckPicture_AVIFIlocZeroSizedExtentsRefused(t *testing.T) {
+	const items = 100
+	body := []byte{0x00, 0x00} // offset, length, base and index sizes all 0
+	body = append(body, u16(items)...)
+	for i := range items {
+		body = append(body, u16(uint16(i+2))...) // never the Exif item
+		body = append(body, u16(0)...)           // data_reference_index
+		body = append(body, u16(0xFFFF)...)      // extent_count
+	}
+	_, _, err := CheckPicture(avifFile("avif", isoFullBox("iloc", 0, body)), lim)
+	if !errors.Is(err, ErrMalformed) {
+		t.Fatalf("zero-sized iloc fields: %v, want media_malformed", err)
+	}
+}
+
+// A count larger than the bytes left to hold it is refused.
+func TestCheckPicture_AVIFIlocCountPastItsBytesRefused(t *testing.T) {
+	body := []byte{0x44, 0x00} // offset 4, length 4, base 0
+	body = append(body, u16(0xFFFF)...)
+	_, _, err := CheckPicture(avifFile("avif", isoFullBox("iloc", 0, body)), lim)
+	if !errors.Is(err, ErrMalformed) {
+		t.Fatalf("item count past the box: %v, want media_malformed", err)
+	}
+}
+
+// sequence is moov with one track of the given tkhd size and sample table.
+func sequence(w, h uint32, sampleTable []byte) []byte {
+	tkhd := isoFullBox("tkhd", 0, make([]byte, 72), u32(w<<16), u32(h<<16))
+	var stbl []byte
+	if sampleTable != nil {
+		stbl = isoBox("stbl", sampleTable)
+	} else {
+		stbl = isoBox("stbl")
+	}
+	return isoBox("moov", isoBox("trak", tkhd, isoBox("mdia", isoBox("minf", stbl))))
+}
+
+func TestCheckPicture_AVIFSequenceTrackBoundsChecked(t *testing.T) {
+	iloc := isoFullBox("iloc", 0, []byte{0x44, 0x00}, u16(0))
+	stsz := func(n uint32) []byte { return isoFullBox("stsz", 0, u32(0), u32(n)) }
+	stz2 := func(n uint32) []byte { return isoFullBox("stz2", 0, []byte{0, 0, 0, 8}, u32(n)) }
+	for name, c := range map[string]struct {
+		file []byte
+		want error
+	}{
+		"ok":              {avifFile("avis", iloc, sequence(8, 6, stsz(3))), nil},
+		"stz2 ok":         {avifFile("avis", iloc, sequence(8, 6, stz2(3))), nil},
+		"wide track":      {avifFile("avis", iloc, sequence(20000, 6, stsz(3))), ErrDimensions},
+		"stsz frames":     {avifFile("avis", iloc, sequence(8, 6, stsz(2001))), ErrFrames},
+		"stz2 frames":     {avifFile("avis", iloc, sequence(8, 6, stz2(1<<31+5))), ErrFrames},
+		"no sample table": {avifFile("avis", iloc, sequence(8, 6, nil)), ErrMalformed},
+		"avis no moov":    {avifFile("avis", iloc), ErrMalformed},
+	} {
+		info, _, err := CheckPicture(c.file, lim)
+		if c.want == nil {
+			if err != nil || info.Frames != 3 {
+				t.Errorf("%s: %+v %v", name, info, err)
+			}
+			continue
+		}
+		if !errors.Is(err, c.want) {
+			t.Errorf("%s: %v, want %v", name, err, c.want)
+		}
+	}
+}
+
+// fcTL must agree with acTL: a file that declares one frame in acTL and
+// carries thousands of fcTL chunks is refused.
+func TestCheckPicture_APNGFrameControlsMustMatchACTL(t *testing.T) {
+	plain := encodePNG(t, 3, 3)
+	actl := pngChunk("acTL", append(u32(1), u32(0)...))
+	fctl := pngChunk("fcTL", make([]byte, 26))
+	chunks := [][]byte{actl}
+	for range 3000 {
+		chunks = append(chunks, fctl)
+	}
+	if _, _, err := CheckPicture(insertAfterIHDR(plain, chunks...), lim); !errors.Is(err, ErrFrames) {
+		t.Fatalf("3000 fcTL: %v, want media_frames", err)
+	}
+	if _, _, err := CheckPicture(insertAfterIHDR(plain, actl, fctl, fctl), lim); !errors.Is(err, ErrMalformed) {
+		t.Fatalf("acTL 1 with 2 fcTL: %v, want media_malformed", err)
+	}
+	if _, _, err := CheckPicture(insertAfterIHDR(plain, pngChunk("acTL", append(u32(2), u32(0)...)), fctl), lim); !errors.Is(err, ErrMalformed) {
+		t.Fatalf("acTL 2 with 1 fcTL: %v, want media_malformed", err)
 	}
 }

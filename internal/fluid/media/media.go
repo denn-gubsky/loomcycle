@@ -124,14 +124,11 @@ func CheckPicture(b []byte, lim Limits) (Info, []byte, error) {
 	)
 	if info.MediaType == TypeAVIF {
 		var a avifInfo
-		a, out, err = walkAVIF(b)
+		a, out, err = walkAVIF(b, lim)
 		if err != nil {
 			return Info{}, nil, err
 		}
 		info.Width, info.Height, info.Frames = a.width, a.height, a.frames
-		if err := checkCanvas(info, lim); err != nil {
-			return Info{}, nil, err
-		}
 		return info, out, nil
 	}
 	// The header alone gives the canvas, before any walk: a bomb's
@@ -146,7 +143,7 @@ func CheckPicture(b []byte, lim Limits) (Info, []byte, error) {
 	}
 	switch info.MediaType {
 	case TypePNG:
-		info.Frames, out, err = walkPNG(b)
+		info.Frames, out, err = walkPNG(b, lim)
 	case TypeJPEG:
 		out, err = stripJPEG(b)
 	case TypeGIF:
