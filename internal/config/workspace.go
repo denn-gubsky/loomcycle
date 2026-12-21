@@ -175,6 +175,33 @@ type WorkspaceSurfaceConfig struct {
 	// Persist is workspace.surface.persist (RFC IH §6.13): a surface on a
 	// durable workspace that outlives its run. Off unless enabled.
 	Persist WorkspaceSurfacePersist `yaml:"persist,omitempty"`
+	// Media is workspace.surface.media (RFC IR): pictures, video and audio
+	// a surface pins from the store. Off unless enabled.
+	Media WorkspaceSurfaceMedia `yaml:"media,omitempty"`
+}
+
+// WorkspaceSurfaceMedia is workspace.surface.media (RFC IR): whether a
+// surface may show media pinned from a tenant's documents, volumes or run
+// inbox, how large one file may be, and how much the tenant's surface media
+// store holds. Each pinned file is checked and kept once per tenant by its
+// SHA-256, so the bounds are per file and per tenant, not per surface.
+type WorkspaceSurfaceMedia struct {
+	// Enabled lets a surface's tree pin media from the store. Off by
+	// default, as every other surface feature beyond the tree itself.
+	Enabled bool `yaml:"enabled,omitempty"`
+	// Video lets it pin video and audio too, beside pictures. Off by
+	// default.
+	Video bool `yaml:"video,omitempty"`
+	// MaxPictureMB bounds one picture. Default 8, at most 64.
+	MaxPictureMB int `yaml:"max_picture_mb,omitempty"`
+	// MaxVideoMB bounds one video. Default 100, at most 2048.
+	MaxVideoMB int `yaml:"max_video_mb,omitempty"`
+	// MaxAudioMB bounds one audio file. Default 32, at most 512.
+	MaxAudioMB int `yaml:"max_audio_mb,omitempty"`
+	// MaxTenantMB bounds the bytes a tenant's surface media store holds,
+	// every surface's pinned files together. Default 2048, at most 1048576
+	// (1 TiB).
+	MaxTenantMB int `yaml:"max_tenant_mb,omitempty"`
 }
 
 // WorkspaceSurfacePersist is workspace.surface.persist (RFC IH §6.13, D21,
@@ -345,6 +372,15 @@ const (
 	MaxWorkspaceSurfacePersistMaxAssetMB     = 256
 	DefaultWorkspaceSurfacePersistStartsHour = 6
 	MaxWorkspaceSurfacePersistStartsHour     = 60
+	// workspace.surface.media's bounds (RFC IR).
+	DefaultWorkspaceSurfaceMediaMaxPictureMB = 8
+	MaxWorkspaceSurfaceMediaMaxPictureMB     = 64
+	DefaultWorkspaceSurfaceMediaMaxVideoMB   = 100
+	MaxWorkspaceSurfaceMediaMaxVideoMB       = 2048
+	DefaultWorkspaceSurfaceMediaMaxAudioMB   = 32
+	MaxWorkspaceSurfaceMediaMaxAudioMB       = 512
+	DefaultWorkspaceSurfaceMediaMaxTenantMB  = 2048
+	MaxWorkspaceSurfaceMediaMaxTenantMB      = 1 << 20
 )
 
 // WorkspaceLinkConfig is `workspace.link` (RFC HL §6, §7): whether an agent
@@ -748,6 +784,18 @@ func (w WorkspaceConfig) Resolved() WorkspaceConfig {
 	if w.Surface.Persist.MaxStartsPerHour == 0 {
 		w.Surface.Persist.MaxStartsPerHour = DefaultWorkspaceSurfacePersistStartsHour
 	}
+	if w.Surface.Media.MaxPictureMB == 0 {
+		w.Surface.Media.MaxPictureMB = DefaultWorkspaceSurfaceMediaMaxPictureMB
+	}
+	if w.Surface.Media.MaxVideoMB == 0 {
+		w.Surface.Media.MaxVideoMB = DefaultWorkspaceSurfaceMediaMaxVideoMB
+	}
+	if w.Surface.Media.MaxAudioMB == 0 {
+		w.Surface.Media.MaxAudioMB = DefaultWorkspaceSurfaceMediaMaxAudioMB
+	}
+	if w.Surface.Media.MaxTenantMB == 0 {
+		w.Surface.Media.MaxTenantMB = DefaultWorkspaceSurfaceMediaMaxTenantMB
+	}
 	if w.Expose.MaxConnections == 0 {
 		w.Expose.MaxConnections = DefaultWorkspaceExposeMaxConnections
 	}
@@ -1126,6 +1174,9 @@ func (w *WorkspaceConfig) UnmarshalYAML(n *yaml.Node) error {
 	if err := strictKeys(valueOf(valueOf(n, "surface"), "persist"), "workspace.surface.persist", nil, reflect.TypeOf(WorkspaceSurfacePersist{})); err != nil {
 		return err
 	}
+	if err := strictKeys(valueOf(valueOf(n, "surface"), "media"), "workspace.surface.media", nil, reflect.TypeOf(WorkspaceSurfaceMedia{})); err != nil {
+		return err
+	}
 	type plain WorkspaceConfig
 	return n.Decode((*plain)(w))
 }
@@ -1248,7 +1299,29 @@ func validateWorkspaceSurface(s WorkspaceSurfaceConfig) error {
 	if err := validateSurfacePersist(s.Persist); err != nil {
 		return err
 	}
+	if err := validateSurfaceMedia(s.Media); err != nil {
+		return err
+	}
 	return validateMapTiles(s.MapTiles)
+}
+
+// validateSurfaceMedia holds workspace.surface.media's numbers to their
+// bounds; 0 is each one's default.
+func validateSurfaceMedia(m WorkspaceSurfaceMedia) error {
+	for _, b := range []struct {
+		key          string
+		v, def, most int
+	}{
+		{"max_picture_mb", m.MaxPictureMB, DefaultWorkspaceSurfaceMediaMaxPictureMB, MaxWorkspaceSurfaceMediaMaxPictureMB},
+		{"max_video_mb", m.MaxVideoMB, DefaultWorkspaceSurfaceMediaMaxVideoMB, MaxWorkspaceSurfaceMediaMaxVideoMB},
+		{"max_audio_mb", m.MaxAudioMB, DefaultWorkspaceSurfaceMediaMaxAudioMB, MaxWorkspaceSurfaceMediaMaxAudioMB},
+		{"max_tenant_mb", m.MaxTenantMB, DefaultWorkspaceSurfaceMediaMaxTenantMB, MaxWorkspaceSurfaceMediaMaxTenantMB},
+	} {
+		if b.v < 0 || b.v > b.most {
+			return fmt.Errorf("workspace.surface.media.%s: %d is out of range (0 for the default %d, or 1 to %d)", b.key, b.v, b.def, b.most)
+		}
+	}
+	return nil
 }
 
 // validateSurfacePersist holds workspace.surface.persist's numbers to their

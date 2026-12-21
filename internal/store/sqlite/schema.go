@@ -28,6 +28,7 @@ func schemaSections() []schemaPlan {
 		oauthSection(),           // schema_auth.go
 		agentDefsSection(),       // schema_defs.go
 		fontDefsSection(),        // schema_defs.go
+		surfaceMediaSection(),    // schema_defs.go
 		serviceDefsSection(),     // schema_defs.go
 		integrationDefsSection(), // schema_defs.go
 		volumesSection(),         // schema_volumes.go

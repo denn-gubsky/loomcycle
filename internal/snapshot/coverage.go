@@ -255,6 +255,17 @@ var tableCoverageMap = map[string]tableCoverage{
 		Reason: "binary WOFF2 face files, up to 32 MiB a tenant, outside the JSON envelope's size; re-uploaded on the target"},
 	"font_file_usage": {Kind: coverOmitted, Backends: onBoth,
 		Reason: "derived: the sum of font_files' sizes per tenant, and the row a font create locks"},
+	// RFC IR P1: pictures, video and audio surfaces pinned from a tenant's
+	// documents, volumes or inbox. Binary, up to the tenant bound (2 GiB by
+	// default), so not carried in the JSON envelope, as font files. The
+	// surfaces themselves are not restored live either; a surface shown
+	// again on the target re-pins from its sources.
+	"surface_media": {Kind: coverOmitted, Backends: onBoth,
+		Reason: "binary pictures/video/audio pinned by surfaces, up to the tenant bound, outside the JSON envelope's size; re-pinned from their sources on the target"},
+	"surface_media_refs": {Kind: coverOmitted, Backends: onBoth,
+		Reason: "which exposure refers to which surface_media row; derived from the surfaces' trees, and the media are not carried"},
+	"surface_media_usage": {Kind: coverOmitted, Backends: onBoth,
+		Reason: "derived: the sum of surface_media sizes per tenant, and the row its writers lock"},
 	"client_defs": {Kind: coverOmitted, Backends: onBoth,
 		Reason: "runtime app clients registered on THIS deployment; a restored one would send this deployment's sign-in codes to the source's apps"},
 	// RFC ID part C: hashes of confidential clients' secrets. Like a

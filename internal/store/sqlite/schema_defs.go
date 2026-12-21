@@ -336,6 +336,37 @@ func fontDefsSection() schemaPlan {
 	}}
 }
 
+// surfaceMediaSection: the surface media store (RFC IR P1), its refs and the
+// per-tenant usage row. Mirrors postgres 0182.
+func surfaceMediaSection() schemaPlan {
+	return schemaPlan{tables: []string{
+		`CREATE TABLE IF NOT EXISTS surface_media (
+			tenant_id  TEXT    NOT NULL DEFAULT '',
+			sha256     TEXT    NOT NULL,
+			media_type TEXT    NOT NULL,
+			size       INTEGER NOT NULL,
+			width      INTEGER NOT NULL DEFAULT 0,
+			height     INTEGER NOT NULL DEFAULT 0,
+			frames     INTEGER NOT NULL DEFAULT 0,
+			data       BLOB    NOT NULL,
+			created_at INTEGER NOT NULL,
+			PRIMARY KEY(tenant_id, sha256)
+		)`,
+		`CREATE INDEX IF NOT EXISTS surface_media_by_created_at ON surface_media(created_at)`,
+		`CREATE TABLE IF NOT EXISTS surface_media_refs (
+			tenant_id   TEXT NOT NULL DEFAULT '',
+			exposure_id TEXT NOT NULL,
+			sha256      TEXT NOT NULL,
+			PRIMARY KEY(tenant_id, exposure_id, sha256)
+		)`,
+		`CREATE INDEX IF NOT EXISTS surface_media_refs_by_sha256 ON surface_media_refs(tenant_id, sha256)`,
+		`CREATE TABLE IF NOT EXISTS surface_media_usage (
+			tenant_id TEXT    PRIMARY KEY,
+			bytes     INTEGER NOT NULL DEFAULT 0
+		)`,
+	}}
+}
+
 // serviceDefsSection: MCP server, schedule and A2A definitions with their
 // active pointers, and the scheduler run state.
 func serviceDefsSection() schemaPlan {

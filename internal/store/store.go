@@ -1890,6 +1890,7 @@ type Store interface {
 	SkillDefStore
 	DesignSystemDefStore
 	FontDefStore
+	SurfaceMediaStore
 	OutboundWebhookDefStore
 	OutboundDeliveryStore
 	TeamDefStore

@@ -1,0 +1,268 @@
+package storetest
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/denn-gubsky/loomcycle/internal/store"
+)
+
+// RFC IR P1 — the surface media store (store.SurfaceMediaStore).
+
+// RunSurfaceMedia asserts the surface media contract against a backend, each
+// case on a fresh store from factory.
+func RunSurfaceMedia(t *testing.T, factory Factory) {
+	t.Helper()
+	for name, fn := range map[string]func(*testing.T, store.Store){
+		"PutIsIdempotentAndCountedOnce":   testSurfaceMediaPutIdempotent,
+		"PutRefusesAWrongHash":            testSurfaceMediaPutRefusesWrongHash,
+		"QuotaRefusalWritesNothing":       testSurfaceMediaQuotaRefusal,
+		"ConcurrentPutsHoldTheQuota":      testSurfaceMediaConcurrentPuts,
+		"TenantsDoNotSeeEachOther":        testSurfaceMediaTenants,
+		"SetRefsReplacesAndRefusesUnheld": testSurfaceMediaSetRefs,
+		"CollectKeepsReferencedAndYoung":  testSurfaceMediaCollect,
+		"CollectTenantIgnoresGrace":       testSurfaceMediaCollectTenant,
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, cleanup := factory(t)
+			defer cleanup()
+			fn(t, s)
+		})
+	}
+}
+
+// mkSurfaceMedia is size bytes of fill for tenant, named by their real hash.
+func mkSurfaceMedia(tenant string, fill byte, size int) store.SurfaceMedia {
+	data := bytes.Repeat([]byte{fill}, size)
+	sum := sha256.Sum256(data)
+	return store.SurfaceMedia{TenantID: tenant, SHA256: hex.EncodeToString(sum[:]), MediaType: "image/png",
+		Size: int64(size), Width: 2, Height: 3, Frames: 1, Data: data}
+}
+
+func testSurfaceMediaPutIdempotent(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	m := mkSurfaceMedia("t1", 'a', 100)
+	got, err := s.SurfaceMediaPut(ctx, m, 1000)
+	if err != nil || got.SHA256 != m.SHA256 || got.Size != 100 || got.Width != 2 || got.Height != 3 || got.Frames != 1 ||
+		got.MediaType != "image/png" || got.CreatedAt.IsZero() || got.Data != nil {
+		t.Fatalf("put: %+v %v", got, err)
+	}
+	if _, err := s.SurfaceMediaPut(ctx, m, 1000); err != nil {
+		t.Fatalf("re-put: %v", err)
+	}
+	if n, err := s.SurfaceMediaUsage(ctx, "t1"); err != nil || n != 100 {
+		t.Errorf("usage %d %v, want 100 (stored once)", n, err)
+	}
+	back, err := s.SurfaceMediaGet(ctx, "t1", m.SHA256)
+	if err != nil || !bytes.Equal(back.Data, m.Data) || back.Size != 100 || back.MediaType != "image/png" {
+		t.Errorf("read back: %d bytes, %v", len(back.Data), err)
+	}
+	// A re-put of a held hash adds nothing, so a lowered bound does not
+	// refuse it.
+	if _, err := s.SurfaceMediaPut(ctx, m, 10); err != nil {
+		t.Errorf("re-put under a lower bound: %v", err)
+	}
+	if n, _ := s.SurfaceMediaUsage(ctx, "t9"); n != 0 {
+		t.Errorf("usage of a tenant with nothing: %d", n)
+	}
+}
+
+func testSurfaceMediaPutRefusesWrongHash(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	m := mkSurfaceMedia("t1", 'a', 10)
+	m.SHA256 = mkSurfaceMedia("t1", 'b', 10).SHA256
+	if _, err := s.SurfaceMediaPut(ctx, m, 1000); err == nil {
+		t.Fatal("bytes stored under another hash")
+	}
+	if n, _ := s.SurfaceMediaUsage(ctx, "t1"); n != 0 {
+		t.Errorf("a refused put counted %d bytes", n)
+	}
+}
+
+func testSurfaceMediaQuotaRefusal(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	if _, err := s.SurfaceMediaPut(ctx, mkSurfaceMedia("t1", 'a', 600), 1000); err != nil {
+		t.Fatal(err)
+	}
+	over := mkSurfaceMedia("t1", 'b', 401)
+	var q *store.ErrSurfaceMediaQuota
+	if _, err := s.SurfaceMediaPut(ctx, over, 1000); !errors.As(err, &q) || q.Used != 600 || q.Adding != 401 || q.Limit != 1000 {
+		t.Fatalf("over the bound: %v", err)
+	}
+	var nf *store.ErrNotFound
+	if _, err := s.SurfaceMediaGet(ctx, "t1", over.SHA256); !errors.As(err, &nf) {
+		t.Errorf("a refused put left its media: %v", err)
+	}
+	if n, _ := s.SurfaceMediaUsage(ctx, "t1"); n != 600 {
+		t.Errorf("usage after a refusal %d, want 600", n)
+	}
+	// Exactly at the bound is taken; another tenant has its own bound.
+	if _, err := s.SurfaceMediaPut(ctx, mkSurfaceMedia("t1", 'c', 400), 1000); err != nil {
+		t.Errorf("at the bound: %v", err)
+	}
+	if _, err := s.SurfaceMediaPut(ctx, mkSurfaceMedia("t2", 'd', 900), 1000); err != nil {
+		t.Errorf("t2's own bound: %v", err)
+	}
+}
+
+// Puts racing on one tenant, each alone within the bound and together over
+// it: exactly one is stored.
+func testSurfaceMediaConcurrentPuts(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	var wg sync.WaitGroup
+	errs := make([]error, 4)
+	for i := range errs {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			_, errs[i] = s.SurfaceMediaPut(ctx, mkSurfaceMedia("t1", byte('a'+i), 600), 1000)
+		}(i)
+	}
+	wg.Wait()
+	ok := 0
+	for _, err := range errs {
+		if err == nil {
+			ok++
+		}
+	}
+	if n, _ := s.SurfaceMediaUsage(ctx, "t1"); ok != 1 || n != 600 {
+		t.Errorf("%d puts stored, usage %d; want 1 and 600 (errors %v)", ok, n, errs)
+	}
+}
+
+func testSurfaceMediaTenants(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	m := mkSurfaceMedia("t1", 'a', 10)
+	if _, err := s.SurfaceMediaPut(ctx, m, 1000); err != nil {
+		t.Fatal(err)
+	}
+	var nf *store.ErrNotFound
+	if _, err := s.SurfaceMediaGet(ctx, "t2", m.SHA256); !errors.As(err, &nf) {
+		t.Errorf("t2 read t1's media by hash: %v", err)
+	}
+	// Naming t1's hash does not let t2 refer to it.
+	if err := s.SurfaceMediaSetRefs(ctx, "t2", "exp_1", []string{m.SHA256}); !errors.As(err, &nf) {
+		t.Errorf("t2 referred to t1's media: %v", err)
+	}
+	if n, _ := s.SurfaceMediaUsage(ctx, "t2"); n != 0 {
+		t.Errorf("t2's usage %d, want 0", n)
+	}
+	// The same bytes put by t2 are t2's own row, counted for t2.
+	if _, err := s.SurfaceMediaPut(ctx, store.SurfaceMedia{TenantID: "t2", SHA256: m.SHA256, MediaType: m.MediaType,
+		Size: m.Size, Data: m.Data}, 1000); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := s.SurfaceMediaUsage(ctx, "t2"); n != 10 {
+		t.Errorf("t2's usage %d, want 10", n)
+	}
+}
+
+func testSurfaceMediaSetRefs(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	a, b := mkSurfaceMedia("t1", 'a', 10), mkSurfaceMedia("t1", 'b', 20)
+	for _, m := range []store.SurfaceMedia{a, b} {
+		if _, err := s.SurfaceMediaPut(ctx, m, 1000); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.SurfaceMediaSetRefs(ctx, "t1", "exp_1", []string{a.SHA256, a.SHA256}); err != nil {
+		t.Fatalf("set refs (a duplicate hash): %v", err)
+	}
+	// Replacing the set with b alone leaves a unreferenced: collected.
+	if err := s.SurfaceMediaSetRefs(ctx, "t1", "exp_1", []string{b.SHA256}); err != nil {
+		t.Fatal(err)
+	}
+	// An unheld hash refuses the whole replacement: b stays referenced.
+	var nf *store.ErrNotFound
+	if err := s.SurfaceMediaSetRefs(ctx, "t1", "exp_1", []string{mkSurfaceMedia("t1", 'z', 5).SHA256}); !errors.As(err, &nf) {
+		t.Errorf("unheld hash: %v, want not found", err)
+	}
+	removed, freed, err := s.SurfaceMediaCollect(ctx, time.Now().Add(time.Hour), 100)
+	if err != nil || removed != 1 || freed != 10 {
+		t.Fatalf("collect: %d rows %d bytes %v, want a alone", removed, freed, err)
+	}
+	if _, err := s.SurfaceMediaGet(ctx, "t1", b.SHA256); err != nil {
+		t.Errorf("referenced media collected: %v", err)
+	}
+	if err := s.SurfaceMediaDropRefs(ctx, "t1", "exp_1"); err != nil {
+		t.Fatal(err)
+	}
+	if removed, _, _ := s.SurfaceMediaCollect(ctx, time.Now().Add(time.Hour), 100); removed != 1 {
+		t.Errorf("after dropping the refs collected %d, want 1", removed)
+	}
+	if n, _ := s.SurfaceMediaUsage(ctx, "t1"); n != 0 {
+		t.Errorf("usage after collecting all %d, want 0", n)
+	}
+	if err := s.SurfaceMediaSetRefs(ctx, "t1", "", nil); err == nil {
+		t.Error("refs set for an empty exposure id")
+	}
+}
+
+func testSurfaceMediaCollect(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	ref, old1, old2 := mkSurfaceMedia("t1", 'a', 10), mkSurfaceMedia("t1", 'b', 20), mkSurfaceMedia("t2", 'c', 40)
+	for _, m := range []store.SurfaceMedia{ref, old1, old2} {
+		if _, err := s.SurfaceMediaPut(ctx, m, 1000); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// One exposure of another tenant naming the same hash does not keep
+	// t1's row: refs match the tenant.
+	if err := s.SurfaceMediaSetRefs(ctx, "t1", "exp_1", []string{ref.SHA256}); err != nil {
+		t.Fatal(err)
+	}
+	// Everything was stored just now: inside the grace, nothing goes.
+	if removed, _, err := s.SurfaceMediaCollect(ctx, time.Now().Add(-time.Hour), 100); err != nil || removed != 0 {
+		t.Fatalf("collect inside the grace: %d %v, want 0", removed, err)
+	}
+	// The limit bounds one pass.
+	removed, _, err := s.SurfaceMediaCollect(ctx, time.Now().Add(time.Hour), 1)
+	if err != nil || removed != 1 {
+		t.Fatalf("collect with limit 1: %d %v", removed, err)
+	}
+	removed, _, err = s.SurfaceMediaCollect(ctx, time.Now().Add(time.Hour), 100)
+	if err != nil || removed != 1 {
+		t.Fatalf("second pass: %d %v, want the other old row", removed, err)
+	}
+	if _, err := s.SurfaceMediaGet(ctx, "t1", ref.SHA256); err != nil {
+		t.Errorf("referenced media collected: %v", err)
+	}
+	if n, _ := s.SurfaceMediaUsage(ctx, "t1"); n != 10 {
+		t.Errorf("t1 usage %d, want 10", n)
+	}
+	if n, _ := s.SurfaceMediaUsage(ctx, "t2"); n != 0 {
+		t.Errorf("t2 usage %d, want 0", n)
+	}
+	if removed, _, _ := s.SurfaceMediaCollect(ctx, time.Now().Add(time.Hour), 0); removed != 0 {
+		t.Errorf("limit 0 removed %d", removed)
+	}
+}
+
+func testSurfaceMediaCollectTenant(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	ref, loose, other := mkSurfaceMedia("t1", 'a', 10), mkSurfaceMedia("t1", 'b', 20), mkSurfaceMedia("t2", 'c', 40)
+	for _, m := range []store.SurfaceMedia{ref, loose, other} {
+		if _, err := s.SurfaceMediaPut(ctx, m, 1000); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.SurfaceMediaSetRefs(ctx, "t1", "exp_1", []string{ref.SHA256}); err != nil {
+		t.Fatal(err)
+	}
+	removed, freed, err := s.SurfaceMediaCollectTenant(ctx, "t1")
+	if err != nil || removed != 1 || freed != 20 {
+		t.Fatalf("collect tenant: %d %d %v, want the young unreferenced row", removed, freed, err)
+	}
+	if _, err := s.SurfaceMediaGet(ctx, "t2", other.SHA256); err != nil {
+		t.Errorf("another tenant's media collected: %v", err)
+	}
+	if n, _ := s.SurfaceMediaUsage(ctx, "t1"); n != 10 {
+		t.Errorf("t1 usage %d, want 10", n)
+	}
+}
