@@ -31,6 +31,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -56,6 +57,8 @@ const (
 	// fluidTenantFontsPath is a tenant's own font faces (RFC HM Amendment
 	// 5 §A5.2), by hash; under fluidFontsPath, so matched first.
 	fluidTenantFontsPath = "/_fluid/fonts/t/"
+	// fluidMediaPath is the tenant's pinned media (RFC IR §4.2), by hash.
+	fluidMediaPath = "/_fluid/media/"
 )
 
 // The bounds of a surface's stream and pictures.
@@ -146,6 +149,8 @@ func (s *Server) fluidSurface(x *exposureHandler, w http.ResponseWriter, r *http
 		s.fluidMapInfo(w)
 	case strings.HasPrefix(rest, fluidTilesPath):
 		s.fluidTile(x, w, r, e, row, strings.TrimPrefix(rest, fluidTilesPath))
+	case strings.HasPrefix(rest, fluidMediaPath):
+		s.fluidMedia(w, r, e, row, strings.TrimPrefix(rest, fluidMediaPath))
 	case strings.HasPrefix(rest, fluidTenantFontsPath):
 		s.fluidTenantFont(w, r, e, row, strings.TrimPrefix(rest, fluidTenantFontsPath))
 	case strings.HasPrefix(rest, fluidFontsPath):
@@ -246,6 +251,64 @@ func (s *Server) fluidTenantFont(w http.ResponseWriter, r *http.Request, e store
 		// #nosec G705 -- a font face the tenant operator stored (checked as WOFF2 at upload), served as font/woff2 with nosniff under the page's policy
 		_, _ = w.Write(f.Data)
 	}
+}
+
+// fluidMediaCacheControl caches a pinned media file for a year: its address
+// is its hash, so its bytes never change. private: the file is the
+// tenant's, never a shared cache's.
+const fluidMediaCacheControl = "private, max-age=31536000, immutable"
+
+// fluidMedia serves one of the tenant's pinned media files (RFC IR §4.2):
+// sha is the file's sha256, served only when the tree as this person sees
+// it (e is already filtered, RFC IH §6.4) shows it. The owner is held to
+// the same rule, since the store is the tenant's, not the surface's. Every
+// refusal is the same 404 whether or not the tenant stores the hash, so
+// the route is no oracle of what is stored. The file is read from the
+// store in the tenant of the surface's own workspace.
+//
+// It is served with byte ranges (206), nosniff and the picture policy, so
+// no file acts as a document, and with Cross-Origin-Resource-Policy
+// cross-origin: the page's opaque origin makes its own load cross-origin,
+// and same-origin would block it in every engine (RFC IR Amendment 1).
+// What decides access is the frame capability in the address, as for
+// pictures.
+func (s *Server) fluidMedia(w http.ResponseWriter, r *http.Request, e store.WorkspaceExposure, row store.WorkspaceRow, sha string) {
+	c := s.cfg()
+	if c == nil || !c.Workspace.Surface.Media.Enabled || s.store == nil || !fluid.IsMediaSHA256(sha) {
+		http.Error(w, "no such media", http.StatusNotFound)
+		return
+	}
+	t, err := fluid.ParseTree([]byte(*e.FluidTree))
+	if err != nil || !slices.Contains(fluid.PictureMedia(t), sha) {
+		http.Error(w, "no such media", http.StatusNotFound)
+		return
+	}
+	m, err := s.store.SurfaceMediaGet(r.Context(), row.TenantID, sha)
+	if err != nil {
+		var nf *store.ErrNotFound
+		if !errors.As(err, &nf) {
+			slog.WarnContext(r.Context(), "fluid media read failed", "tenant", row.TenantID, "err", err)
+		}
+		http.Error(w, "no such media", http.StatusNotFound)
+		return
+	}
+	// P1 serves pictures only, each within max_picture_mb: a row is read
+	// whole, so the bound is what one request may hold in memory. Video
+	// and audio (P2) come with chunked storage and ranged reads.
+	maxBytes := int64(c.Workspace.Resolved().Surface.Media.MaxPictureMB) << 20
+	if !strings.HasPrefix(m.MediaType, "image/") || m.MediaType == "image/svg+xml" || m.Size > maxBytes || int64(len(m.Data)) > maxBytes {
+		http.Error(w, "no such media", http.StatusNotFound)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", m.MediaType)
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Security-Policy", fluidPicturePolicy)
+	h.Set("Cross-Origin-Resource-Policy", "cross-origin")
+	h.Set("Cache-Control", fluidMediaCacheControl)
+	h.Set("ETag", `"`+sha+`"`)
+	// #nosec G705 -- media the core checked by signature when it pinned them, served as their checked type with nosniff under the picture policy
+	http.ServeContent(w, r, "", m.CreatedAt, bytes.NewReader(m.Data))
 }
 
 // fluidSnapshot is what the page reads: the tree and its revision, and
