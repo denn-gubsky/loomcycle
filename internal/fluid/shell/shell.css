@@ -103,12 +103,14 @@ h3.fl-heading { font-size: 1.15em; }
 .fl-image[data-width="lg"] > img { width: 480px; }
 .fl-image[data-width="xl"] > img { width: 720px; }
 .fl-image[data-width="full"] > img { width: 100%; max-height: none; }
-.fl-image[data-aspect] > img { aspect-ratio: var(--fl-aspect); height: auto; }
+/* A ratio is the box's: no height cap may squash it. */
+.fl-image[data-aspect] > img { aspect-ratio: var(--fl-aspect); height: auto; max-height: none; }
 .fl-image[data-aspect]:not([data-width]) > img { width: min(100%, 480px); }
 .fl-image > img { object-fit: contain; background-size: contain; background-position: center; background-repeat: no-repeat; }
 .fl-image[data-fit="cover"] > img { object-fit: cover; background-size: cover; }
 .fl-image[data-shape="rounded"] > img { border-radius: var(--fl-radius, 8px); }
-.fl-image[data-shape="circle"] > img { border-radius: 50%; aspect-ratio: 1 / 1; object-fit: cover; }
+.fl-image[data-shape="circle"] > img { border-radius: 50%; aspect-ratio: 1 / 1; object-fit: cover; max-height: none; }
+.fl-image[data-shape="circle"]:not([data-width]) > img { width: min(100%, 320px); }
 .fl-image > img[data-missing] { min-width: 96px; min-height: 64px; border: 1px dashed var(--fl-border); border-radius: var(--fl-radius, 8px); background: var(--fl-card); }
 .fl-image-caption { margin-top: 6px; font-size: .9em; color: var(--fl-muted); text-align: center; }
 .fl-emoji { font-size: 5rem; line-height: 1; }

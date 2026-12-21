@@ -57,6 +57,10 @@ const mediaCheckJS = `"use strict";
     { id: "gone", type: "image", alt: "Gone", src: { media: "d".repeat(64) }, width: "xs" },
     { id: "unpinned", type: "image", alt: "Unpinned", src: { volume: { name: "docs", path: "x.png" } } },
     { id: "odd", type: "image", alt: "Odd", src: { media: A }, fit: "stretch", aspect: "2:1", width: 320, shape: "star" },
+    { id: "climb", type: "image", alt: "Climb", src: { file: "../../../v1/x.png" }, poster: { file: "pics/.secret.png" } },
+    { id: "legacy", type: "image", alt: "Legacy", file: "a/../../b.png" },
+    { id: "round", type: "image", alt: "Round", src: { media: A }, shape: "circle" },
+    { id: "tall", type: "image", alt: "Tall", src: { media: A }, aspect: "9:16", width: "xl" },
   ] };
   window.__emit("snapshot", { fluid: 1, rev: 1, tree, closed: false });
   await window.__settled("s");
@@ -88,7 +92,8 @@ const mediaCheckJS = `"use strict";
   } else {
     check(s.getAttribute("src") === "./_fluid/media/" + S, "the slow picture is asked for, got " + s.getAttribute("src"));
     check(s.style.backgroundImage.indexOf(P) >= 0, "its poster shows behind it while it loads");
-    for (const end = Date.now() + 5000; !(s.complete && s.naturalWidth) && Date.now() < end;) await sleep(20);
+    await fetch("./release-slow");
+    for (const end = Date.now() + 20000; !(s.complete && s.naturalWidth) && Date.now() < end;) await sleep(20);
     await sleep(0);
     check(s.naturalWidth === 1 && !s.style.backgroundImage, "once it loads the poster goes, bg=" + s.style.backgroundImage);
   }
@@ -101,15 +106,36 @@ const mediaCheckJS = `"use strict";
   // A store source the runtime did not pin has no address: it is never fetched.
   const u = img("unpinned");
   check(!u.getAttribute("src") && "missing" in u.dataset, "an unpinned source fetches nothing and draws missing");
+  // A file path the core would refuse never leaves the page as a request:
+  // the browser would resolve its ".." to another path of the origin.
+  for (const id of ["climb", "legacy"]) {
+    const c = img(id);
+    check(c && !c.getAttribute("src") && !c.style.backgroundImage && "missing" in c.dataset, id + ": a climbing or dot path fetches nothing, got " + (c && c.getAttribute("src")));
+  }
+  // A circle is round, and a tall aspect keeps its ratio, past the page's
+  // usual height cap.
+  const rr = img("round").getBoundingClientRect();
+  check(Math.abs(rr.width - rr.height) < 1 && rr.width > 0 && rr.width <= 320, "a circle is a square box, got " + rr.width + "x" + rr.height);
+  const rt = img("tall").getBoundingClientRect();
+  check(rt.width > 0 && Math.abs(rt.height / rt.width - 16 / 9) < 0.02, "a 9:16 picture keeps its ratio, got " + rt.width + "x" + rt.height);
   // Values off the lists draw as if absent.
   const fo = q("odd");
   check(!fo.dataset.fit && !fo.dataset.aspect && !fo.dataset.width && !fo.dataset.shape && !fo.style.getPropertyValue("--fl-aspect"), "values off the lists are dropped: " + JSON.stringify(fo.dataset));
+
+  // A caption-only change keeps the picture's element (no blank, no
+  // poster flash).
+  const before = img("a");
+  const capOnly = JSON.parse(JSON.stringify(tree));
+  capOnly.children[0].caption = "plain";
+  window.__emit("snapshot", { fluid: 1, rev: 2, tree: capOnly, closed: false });
+  await window.__settled("s");
+  check(img("a") === before && q("a").querySelector("figcaption").textContent === "plain" && q("a").querySelectorAll("figcaption").length === 1, "a caption change keeps the picture and shows one new caption");
 
   // An update to the picture and its layout redraws them.
   const next = JSON.parse(JSON.stringify(tree));
   Object.assign(next.children[0], { aspect: "1:1", width: "xs", src: { media: P } });
   delete next.children[0].caption;
-  window.__emit("snapshot", { fluid: 1, rev: 2, tree: next, closed: false });
+  window.__emit("snapshot", { fluid: 1, rev: 3, tree: next, closed: false });
   await window.__settled("s");
   const a2 = img("a"), r2 = a2.getBoundingClientRect();
   check(a2.getAttribute("src") === "./_fluid/media/" + P && Math.abs(r2.width - 96) < 1 && Math.abs(r2.height - 96) < 1, "an update redraws the picture and its box, got " + a2.getAttribute("src") + " " + r2.width + "x" + r2.height);

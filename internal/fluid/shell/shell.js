@@ -620,7 +620,15 @@
     image: {
       create: () => { const el = document.createElement("figure"); el.className = "fl-image"; el.style.margin = "0"; return el; },
       update: (el, node) => {
-        el.replaceChildren(picture(node));
+        // The same picture keeps its element, so a patch to the caption or
+        // the layout does not blank a loaded picture and flash its poster.
+        const key = JSON.stringify([node.src, node.poster, node.svg, node.file, node.emoji, node.alt, reducedMotion()]);
+        if (el.dataset.flPicture !== key) {
+          el.replaceChildren(picture(node));
+          el.dataset.flPicture = key;
+        } else {
+          el.querySelector(":scope > figcaption")?.remove();
+        }
         imageLayout(el, node);
         if (node.caption) {
           const cap = document.createElement("figcaption");
@@ -3397,13 +3405,26 @@
   function sourceURL(src) {
     if (!src || typeof src !== "object") return "";
     if (typeof src.media === "string" && MEDIA_SHA.test(src.media)) return "./_fluid/media/" + src.media;
-    if (typeof src.file === "string" && src.file) return "./_fluid/files/" + src.file.split("/").map(encodeURIComponent).join("/");
+    if (typeof src.file === "string") return fileURL(src.file);
     return "";
+  }
+
+  // fileURL is a workspace file's address under the file route, or "" for a
+  // path the core would refuse (fluid.PicturePath): the browser resolves a
+  // ".." segment before it asks, so a stored tree's "../../x" would leave the
+  // route for another path of the origin. Checked again here because a tree
+  // stored before the write-path rules is drawn as it is.
+  function fileURL(path) {
+    const segs = path.split("/");
+    if (!path || path.includes("\\") || segs.some((p) => !p || p.startsWith("."))) return "";
+    return "./_fluid/files/" + segs.map(encodeURIComponent).join("/");
   }
 
   // sourcePicture draws an image's src (RFC IR §4.3): loaded lazily, with
   // its poster behind it until it arrives, and the poster alone under
-  // reduced motion (§4.4: a poster stands in for an animated picture). One
+  // reduced motion (§4.4: a poster stands in for an animated picture; read
+  // when the picture is drawn, so a later change of the person's setting
+  // shows at its next update). One
   // that cannot load stays an empty img, which the snapshot check reports
   // image_failed, inside a box the stylesheet marks missing.
   function sourcePicture(node) {
@@ -3432,12 +3453,7 @@
       const svg = cleanSVG(str(node.svg));
       if (svg) { if (node.alt) svg.setAttribute("aria-label", str(node.alt)); svg.setAttribute("role", "img"); return svg; }
     }
-    if (node.file) {
-      const img = document.createElement("img");
-      img.alt = str(node.alt);
-      img.src = "./_fluid/files/" + str(node.file).split("/").map(encodeURIComponent).join("/");
-      return img;
-    }
+    if (node.file) return sourcePicture(Object.assign({}, node, { src: { file: str(node.file) } }));
     const span = document.createElement("span");
     span.className = "fl-emoji";
     span.textContent = str(node.emoji);
