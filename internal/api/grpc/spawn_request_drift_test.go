@@ -92,6 +92,7 @@ func TestSpawnRequestFromProto_MapsEveryFieldRunMaps(t *testing.T) {
 	// Set by the caller rather than the mapper, each for a reason.
 	callerSet := map[string]string{
 		"Interactive": "only a configured run can park; CreateConfiguredRun sets it, a blocking batch child cannot",
+		"Suggestions": "RFC IS suggestions are for a run that parks, like Interactive; CreateConfiguredRun sets it",
 	}
 	args := reflect.TypeOf(runInputProtoArgs{})
 	for i := 0; i < args.NumField(); i++ {
