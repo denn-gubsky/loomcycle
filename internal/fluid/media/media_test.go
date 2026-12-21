@@ -58,14 +58,6 @@ func readFixture(t *testing.T, name string) []byte {
 	return b
 }
 
-// pngChunk is one PNG chunk with its CRC.
-func pngChunk(typ string, data []byte) []byte {
-	out := binary.BigEndian.AppendUint32(nil, uint32(len(data)))
-	out = append(out, typ...)
-	out = append(out, data...)
-	return binary.BigEndian.AppendUint32(out, crc32.ChecksumIEEE(append([]byte(typ), data...)))
-}
-
 // insertAfterIHDR puts chunks right after b's IHDR (8 + 25 bytes in).
 func insertAfterIHDR(b []byte, chunks ...[]byte) []byte {
 	out := append([]byte{}, b[:33]...)
@@ -604,4 +596,243 @@ func TestCheckPicture_AVIFMetadataItemNotSurelyZeroedRefused(t *testing.T) {
 			t.Errorf("%s: %v, want media_malformed", name, err)
 		}
 	}
+}
+
+// tiff is a big-endian TIFF whose IFD0 holds Orientation (when not 0) and
+// an ImageDescription pointing at the GPS canary.
+func tiff(orientation uint16) []byte {
+	entries := 1
+	if orientation != 0 {
+		entries++
+	}
+	dataAt := uint32(8 + 2 + 12*entries + 4)
+	out := append([]byte("MM\x00*"), u32(8)...)
+	out = append(out, u16(uint16(entries))...)
+	if orientation != 0 {
+		out = append(out, u16(0x0112)...)
+		out = append(out, u16(3)...)
+		out = append(out, u32(1)...)
+		out = append(out, u16(orientation)...)
+		out = append(out, 0, 0)
+	}
+	out = append(out, u16(0x010E)...)
+	out = append(out, u16(2)...)
+	out = append(out, u32(uint32(len(gpsSecret)+1))...)
+	out = append(out, u32(dataAt)...)
+	out = append(out, u32(0)...)
+	return append(append(out, gpsSecret...), 0)
+}
+
+// orientationIn reads Orientation from the TIFF at b (big or little
+// endian), 0 when there is none.
+func orientationIn(t *testing.T, b []byte) int {
+	t.Helper()
+	if len(b) < 8 {
+		return 0
+	}
+	var bo binary.ByteOrder = binary.BigEndian
+	if string(b[:2]) == "II" {
+		bo = binary.LittleEndian
+	}
+	ifd := int(bo.Uint32(b[4:]))
+	n := int(bo.Uint16(b[ifd:]))
+	for i := range n {
+		e := b[ifd+2+12*i:]
+		if bo.Uint16(e) == 0x0112 {
+			return int(bo.Uint16(e[8:]))
+		}
+	}
+	return 0
+}
+
+// jpegWith is the plain JPEG with segments put right after its SOI.
+func jpegWith(t *testing.T, segments ...[]byte) []byte {
+	plain := encodeJPEG(t)
+	out := []byte{0xFF, 0xD8}
+	for _, s := range segments {
+		out = append(out, s...)
+	}
+	return append(out, plain[2:]...)
+}
+
+func jpegSegment(marker byte, data []byte) []byte {
+	out := []byte{0xFF, marker}
+	out = binary.BigEndian.AppendUint16(out, uint16(len(data)+2))
+	return append(out, data...)
+}
+
+// A JPEG glued after the picture (MPF, motion photos, a second camera
+// image) carries its own Exif: everything after EOI is dropped.
+func TestCheckPicture_JPEGTrailerAfterEOIDropped(t *testing.T) {
+	plain := encodeJPEG(t)
+	in := append(append([]byte{}, plain...), jpegWith(t, jpegAPP1(append([]byte("Exif\x00\x00"), tiff(0)...)))...)
+	in = append(in, "ftypmp42...moov...udta"+gpsSecret...)
+	_, out, err := CheckPicture(in, lim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertNoSecrets(t, out)
+	if !bytes.Equal(out, plain) {
+		t.Errorf("output %d bytes, want the first picture alone (%d)", len(out), len(plain))
+	}
+	mustDecode(t, out)
+}
+
+// Metadata segments after the first scan (between progressive scans, or
+// before EOI) are dropped like those before it.
+func TestCheckPicture_JPEGMetadataAfterAScanDropped(t *testing.T) {
+	plain := encodeJPEG(t)
+	eoi := len(plain) - 2
+	in := append([]byte{}, plain[:eoi]...)
+	in = append(in, jpegAPP1([]byte("http://ns.adobe.com/xap/1.0/\x00<x>"+xmpSecret+"</x>"))...)
+	in = append(in, plain[eoi:]...)
+	_, out, err := CheckPicture(in, lim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertNoSecrets(t, out)
+	if !bytes.Equal(out, plain) {
+		t.Error("output is not the picture without the late segment")
+	}
+	mustDecode(t, out)
+}
+
+// MPF (APP2) indexes secondary images and Photoshop's APP13 carries IPTC
+// and copies of Exif and XMP: both dropped.
+func TestCheckPicture_JPEGMPFAndPhotoshopSegmentsDropped(t *testing.T) {
+	in := jpegWith(t,
+		jpegSegment(0xE2, []byte("MPF\x00MM\x00*"+gpsSecret)),
+		jpegSegment(0xED, []byte("Photoshop 3.0\x008BIM"+xmpSecret)),
+		jpegSegment(0xE2, []byte("ICC_PROFILE\x00keep")),
+	)
+	_, out, err := CheckPicture(in, lim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertNoSecrets(t, out)
+	if !bytes.Contains(out, []byte("ICC_PROFILE\x00keep")) {
+		t.Error("the ICC profile was dropped")
+	}
+	mustDecode(t, out)
+}
+
+// A phone's portrait photo keeps its Orientation, and nothing else of its
+// Exif, so it does not show on its side.
+func TestCheckPicture_JPEGOrientationKeptAloneAfterSOIOrJFIF(t *testing.T) {
+	exif := jpegAPP1(append([]byte("Exif\x00\x00"), tiff(6)...))
+	jfif := jpegSegment(0xE0, []byte("JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00"))
+	for name, in := range map[string][]byte{
+		"exif first":    jpegWith(t, exif),
+		"after jfif":    jpegWith(t, jfif, exif),
+		"jfif kept 1st": jpegWith(t, jfif, exif),
+	} {
+		_, out, err := CheckPicture(in, lim)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		assertNoSecrets(t, out)
+		i := bytes.Index(out, []byte("Exif\x00\x00"))
+		if i < 0 || orientationIn(t, out[i+6:]) != 6 {
+			t.Fatalf("%s: orientation not kept", name)
+		}
+		if bytes.HasPrefix(in[2:], jfif) && !bytes.HasPrefix(out[2:], jfif) {
+			t.Errorf("%s: JFIF is no longer the first segment", name)
+		}
+		mustDecode(t, out)
+	}
+	// Orientation 1, or none, writes no Exif back.
+	_, out, err := CheckPicture(jpegWith(t, jpegAPP1(append([]byte("Exif\x00\x00"), tiff(1)...))), lim)
+	if err != nil || bytes.Contains(out, []byte("Exif")) {
+		t.Errorf("orientation 1 wrote Exif back: %v", err)
+	}
+}
+
+func TestCheckPicture_PNGRawProfileAndOrientation(t *testing.T) {
+	plain := encodePNG(t, 5, 4)
+	in := insertAfterIHDR(plain,
+		pngChunk("zTXt", []byte("Raw profile type exif\x00\x00"+gpsSecret)),
+		pngChunk("tEXt", []byte("raw profile type XMP\x00"+xmpSecret)),
+		pngChunk("eXIf", tiff(8)),
+	)
+	_, out, err := CheckPicture(in, lim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertNoSecrets(t, out)
+	i := bytes.Index(out, []byte("eXIf"))
+	if i < 0 || orientationIn(t, out[i+4:]) != 8 {
+		t.Fatal("orientation not kept in a minimal eXIf")
+	}
+	mustDecode(t, out)
+}
+
+func TestCheckPicture_WebPOrientationKeptAlone(t *testing.T) {
+	vp8l := readFixture(t, "plain.webp")[12:]
+	in := riff(vp8x(vp8xExif, 8, 6), vp8l, webpChunk("EXIF", tiff(6)))
+	_, out, err := CheckPicture(in, lim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertNoSecrets(t, out)
+	i := bytes.Index(out, []byte("EXIF"))
+	if i < 0 || orientationIn(t, out[i+8:]) != 6 {
+		t.Fatal("orientation not kept in a minimal EXIF chunk")
+	}
+	if out[20]&vp8xExif == 0 {
+		t.Error("VP8X no longer announces the EXIF chunk it keeps")
+	}
+	mustDecode(t, out)
+}
+
+func TestCheckPicture_GIFWithoutAPictureRefused(t *testing.T) {
+	b := []byte("GIF89a\x02\x00\x02\x00\x00\x00\x00\x3B")
+	if _, _, err := CheckPicture(b, lim); !errors.Is(err, ErrMalformed) {
+		t.Fatalf("a GIF of no frame: %v, want media_malformed", err)
+	}
+}
+
+// A sequence's user data (udta, under moov or a track) and a track's meta
+// can hold the place it was filmed (©xyz): emptied in place.
+func TestCheckPicture_AVIFSequenceUserDataEmptied(t *testing.T) {
+	iloc := isoFullBox("iloc", 0, []byte{0x44, 0x00}, u16(0))
+	udta := isoBox("udta", isoBox("\xa9xyz", []byte(gpsSecret)))
+	trakMeta := isoFullBox("meta", 0, isoBox("ilst", []byte(xmpSecret)))
+	tkhd := isoFullBox("tkhd", 0, make([]byte, 72), u32(8<<16), u32(6<<16))
+	stbl := isoBox("stbl", av01Entry(8, 6), isoBox("stsz", make([]byte, 8), u32(3)), stts(3))
+	trak := isoBox("trak", tkhd, trakMeta, isoBox("mdia", isoBox("minf", stbl)), udta)
+	moov := isoBox("moov", trak, udta)
+	in := avifFileWith("avis", false, iloc, moov)
+	info, out, err := CheckPicture(in, lim)
+	if err != nil || info.Frames != 3 {
+		t.Fatalf("%+v %v", info, err)
+	}
+	assertNoSecrets(t, out)
+	if len(out) != len(in) {
+		t.Fatalf("output %d bytes, want %d: nothing may move", len(out), len(in))
+	}
+	if _, _, err := CheckPicture(out, lim); err != nil {
+		t.Errorf("emptied output no longer checks: %v", err)
+	}
+}
+
+// An XMP item declared by an infe of version 0 or 1 (no item type, only a
+// content type) is zeroed like one of version 2.
+func TestCheckPicture_AVIFVersion0XMPItemZeroed(t *testing.T) {
+	// A box of size 0 (to the end of the file) holds the payload.
+	payload := []byte("\x00\x00\x00\x00mdat<x>" + xmpSecret + "</x>")
+	build := func(off, n uint32) []byte {
+		ftyp := isoBox("ftyp", []byte("avif"), u32(0), []byte("avifmif1"))
+		infe := isoFullBox("infe", 0, u16(1), u16(0), []byte("XMP\x00application/rdf+xml\x00"))
+		iinf := isoFullBox("iinf", 0, u16(1), infe)
+		iprp := isoBox("iprp", isoBox("ipco", isoFullBox("ispe", 0, u32(8), u32(6))))
+		iloc := isoFullBox("iloc", 0, []byte{0x44, 0x00}, u16(1), ilocEntry(1, off, n))
+		return append(ftyp, isoFullBox("meta", 0, iinf, iprp, iloc)...)
+	}
+	off := uint32(len(build(0, 0)))
+	in := append(build(off, uint32(len(payload))), payload...)
+	_, out, err := CheckPicture(in, lim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertNoSecrets(t, out)
 }

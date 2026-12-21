@@ -15,8 +15,8 @@ import (
 // box is one ISO-BMFF box: its four-character type, the offset of its
 // payload and the offset past its end.
 type box struct {
-	typ          string
-	payload, end int
+	typ                 string
+	start, payload, end int
 }
 
 // boxes lists the boxes in b[from:to].
@@ -41,7 +41,7 @@ func boxes(b []byte, from, to int) ([]box, error) {
 		if size < uint64(hdr) || size > uint64(to-p) {
 			return nil, malformed("avif: box size %d", size)
 		}
-		out = append(out, box{typ: string(b[p+4 : p+8]), payload: p + hdr, end: p + int(size)})
+		out = append(out, box{typ: string(b[p+4 : p+8]), start: p, payload: p + hdr, end: p + int(size)})
 		p += int(size)
 	}
 	return out, nil
@@ -155,6 +155,9 @@ func walkAVIF(b []byte, lim Limits) (avifInfo, []byte, error) {
 		return avifInfo{}, nil, err
 	}
 	out := bytes.Clone(b)
+	if err := emptyUserData(out, top); err != nil {
+		return avifInfo{}, nil, err
+	}
 	if len(ids) > 0 {
 		if err := zeroAVIFItems(out, metaKids, ids); err != nil {
 			return avifInfo{}, nil, err
@@ -163,6 +166,9 @@ func walkAVIF(b []byte, lim Limits) (avifInfo, []byte, error) {
 	return avifInfo{width: int(w), height: int(h), frames: int(frames)}, out, nil
 }
 
+// Not checked: a grid item's own output size (in its grid payload), which a
+// browser allocates; an AVIF writer gives the grid item an ispe of that size,
+// which is read here, but nothing forces the two to agree.
 func avifDimensions(b []byte, metaKids []box) (uint64, uint64, error) {
 	iprp, ok := findBox(metaKids, "iprp")
 	if !ok {
@@ -331,6 +337,55 @@ func avifTrackTables(b []byte, stbl box) (avifTrack, error) {
 	return t, nil
 }
 
+// userDataContainers are the moov boxes emptyUserData walks into: the
+// track structure, where udta and meta can sit.
+var userDataContainers = map[string]bool{
+	"moov": true, "trak": true, "mdia": true, "minf": true, "stbl": true, "edts": true, "dinf": true, "mvex": true,
+}
+
+// emptyUserData turns every udta box (top level, or anywhere in moov's
+// track structure) and every meta box inside moov into a zero-filled free
+// box of the same size: a sequence's user data and a track's metadata can
+// hold where it was filmed (©xyz). Sizes do not change, so every offset in
+// the file stays right. The top-level meta, the picture's own, is not
+// touched: its Exif and XMP items are zeroed by zeroAVIFItems.
+func emptyUserData(out []byte, top []box) error {
+	for _, x := range top {
+		switch {
+		case x.typ == "udta":
+			emptyBox(out, x)
+		case x.typ == "moov":
+			if err := emptyUserDataIn(out, x); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func emptyUserDataIn(out []byte, parent box) error {
+	kids, err := children(out, parent, 0)
+	if err != nil {
+		return err
+	}
+	for _, x := range kids {
+		switch {
+		case x.typ == "udta" || x.typ == "meta":
+			emptyBox(out, x)
+		case userDataContainers[x.typ]:
+			if err := emptyUserDataIn(out, x); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func emptyBox(out []byte, x box) {
+	copy(out[x.start+4:], "free") // a 64-bit size field stays as it is
+	clear(out[x.payload:x.end])
+}
+
 // avifMetadataItems is the ids of the Exif and XMP items iinf declares.
 func avifMetadataItems(b []byte, metaKids []box) (map[uint32]bool, error) {
 	iinf, ok := findBox(metaKids, "iinf")
@@ -357,10 +412,20 @@ func avifMetadataItems(b []byte, metaKids []box) (map[uint32]bool, error) {
 			continue
 		}
 		v := b[e.payload]
-		if v < 2 { // versions 0 and 1 declare no item type
+		p := e.payload + 4
+		if v < 2 {
+			// Versions 0 and 1 declare no item type, only a content type
+			// after the name: an XMP item says application/rdf+xml there.
+			if e.end-p < 4 {
+				return nil, malformed("avif: short infe")
+			}
+			id := uint32(binary.BigEndian.Uint16(b[p:]))
+			_, q := cString(b, p+4, e.end) // item_name
+			if ct, _ := cString(b, q, e.end); ct == "application/rdf+xml" {
+				ids[id] = true
+			}
 			continue
 		}
-		p := e.payload + 4
 		var id uint32
 		if v == 2 {
 			if e.end-p < 2 {
