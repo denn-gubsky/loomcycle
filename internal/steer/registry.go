@@ -144,6 +144,12 @@ type Message struct {
 	// is serialised: a delivery never leaves the replica.
 	Channel *ChannelBatch
 	Settle  func(recorded bool)
+	// SuggestionUsed and SkipSuggestion accompany an operator turn (RFC IS):
+	// the turn took the suggestion shown at the park (which resets the
+	// run's unused-suggestion count), and the next park makes no suggestion
+	// call. Both are the client's word about its own UI, never a trust input.
+	SuggestionUsed bool
+	SkipSuggestion bool
 }
 
 // Block is one content block of an operator turn: Type is "trusted-text" (or

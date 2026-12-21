@@ -235,6 +235,37 @@ func TestSteerCoordinator_CarriesTheContentBlocks(t *testing.T) {
 	}
 }
 
+// The suggestion flags of an operator turn cross replicas (RFC IS): without
+// them a taken suggestion steered into a run owned elsewhere counts as unused,
+// and a turn that asked for no suggestion gets one.
+func TestSteerCoordinator_CarriesTheSuggestionFlags(t *testing.T) {
+	bp := newMemBackplane()
+	const owner = "replica-B"
+	runs := map[string]store.Run{"run-1": {ID: "run-1", Status: store.RunRunning, ReplicaID: owner}}
+	a := newSteerCoord(t, bp, "replica-A", runs, true)
+	b := newSteerCoord(t, bp, owner, runs, true)
+	ownerReg := steer.NewRegistry(4)
+	q, dereg := ownerReg.Register(steer.Entry{RunID: "run-1"})
+	defer dereg()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go b.RunSteerSubscriber(ctx, ownerReg)
+	go a.RunSteerAckSubscriber(ctx)
+	time.Sleep(30 * time.Millisecond)
+
+	if delivered, found, err := a.PushRemote(context.Background(), "run-1", steer.Message{Text: "go on", SuggestionUsed: true, SkipSuggestion: true}); err != nil || !found || !delivered {
+		t.Fatalf("PushRemote = (%v, %v, %v)", delivered, found, err)
+	}
+	select {
+	case m := <-q:
+		if !m.SuggestionUsed || !m.SkipSuggestion || m.Text != "go on" {
+			t.Errorf("owner got %+v", m)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("owner registry never received the message")
+	}
+}
+
 // A run that is finishing on its owner has closed its queue. The owner says so
 // in its ack, and the sender answers not-in-flight at once — what it answers
 // for a run that has ended — instead of waiting out the ack timeout and
