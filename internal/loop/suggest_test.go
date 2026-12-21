@@ -285,6 +285,9 @@ func TestRun_Suggestion_FollowsAwaitingInputFromTheNextTurnsRequest(t *testing.T
 	if !sug.PromptCache.UncachedTail || next.PromptCache.UncachedTail {
 		t.Errorf("UncachedTail: suggestion %v, next turn %v; want only the suggestion", sug.PromptCache.UncachedTail, next.PromptCache.UncachedTail)
 	}
+	if !sug.NoThinking || next.NoThinking {
+		t.Errorf("NoThinking: suggestion %v, next turn %v; want only the suggestion", sug.NoThinking, next.NoThinking)
+	}
 	if len(sug.Messages) != len(next.Messages) {
 		t.Fatalf("suggestion has %d messages, next turn %d; want the same count (one appended each)", len(sug.Messages), len(next.Messages))
 	}

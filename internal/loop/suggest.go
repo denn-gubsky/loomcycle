@@ -239,6 +239,10 @@ func (s *runState) suggestionRequest(ctx context.Context) (providers.Request, bo
 		providers.Message{Role: "user", Content: []providers.ContentBlock{{Type: "text", Text: instr}}})
 	req.MaxTokens = suggestionMaxTokens
 	req.PromptCache.UncachedTail = true
+	// A local reasoning model spends the 256 tokens on its trace and
+	// answers nothing; only the Ollama driver acts on this (owner ruling
+	// on RFC IS, 2026-12-21).
+	req.NoThinking = true
 	return req, true
 }
 
