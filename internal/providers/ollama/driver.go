@@ -714,12 +714,20 @@ func (d *Driver) buildRequestBody(req providers.Request, numCtx int) ([]byte, er
 		think := false
 		w.Think = &think
 	}
+	// NoThinking overrides effort. Ollama refuses only think:true for a
+	// model that cannot reason; think:false is accepted for any model, so
+	// it needs no knowledge of the model (the driver has none). Unset
+	// effort is not enough: a thinking model then thinks by default.
+	if req.NoThinking {
+		think := false
+		w.Think = &think
+	}
 	// Debug-level diagnostic: log exactly what reaches the driver, so an
 	// operator debugging "no thinking trace" can confirm whether the effort
 	// hint arrived and whether `think` was set on the wire. A per-request
 	// line is noise at info. Non-secret — model name + effort only.
 	slog.Debug("ollama think-diag",
-		"provider", d.providerID, "model", req.Model, "effort", req.Effort, "think_set", w.Think != nil)
+		"provider", d.providerID, "model", req.Model, "effort", req.Effort, "no_thinking", req.NoThinking, "think_set", w.Think != nil)
 
 	if req.OutputFormat != nil && d.EnforcesStructuredOutput(req.Model, len(req.Tools) > 0) {
 		w.Format = req.OutputFormat.Schema
