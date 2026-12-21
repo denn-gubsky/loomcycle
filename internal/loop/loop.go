@@ -2219,6 +2219,8 @@ func Summarize(ctx context.Context, provider providers.Provider, model string, m
 const (
 	PurposeCompaction = "compaction"
 	PurposeRecap      = "recap"
+	// PurposeSuggest is the suggested-next-message call (RFC IS).
+	PurposeSuggest = "suggest"
 )
 
 // Recap makes ONE provider call to produce the SHORT chat summary behind History
