@@ -2283,6 +2283,8 @@ export interface RunSpec {
   compaction?: Record<string, unknown>;
   context?: Record<string, unknown>;
   prompt_cache?: AgentPromptCache;
+  /** RFC IS: the run's suggested-next-message settings, merged over the agent's. */
+  suggestions?: AgentSuggestions;
   max_context_tokens?: number;
   run_timeout_seconds?: number;
   /** RFC IA: the run wakes from its park when a notify child ends. */
