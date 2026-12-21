@@ -1,0 +1,395 @@
+package media
+
+import (
+	"bytes"
+	"encoding/binary"
+	"errors"
+	"hash/crc32"
+	"image"
+	"image/color"
+	"image/gif"
+	"image/jpeg"
+	"image/png"
+	"os"
+	"strings"
+	"testing"
+)
+
+// The secrets a fixture's metadata carries; no stripped output may hold them.
+const (
+	gpsSecret = "GPSFAKE-48.8584N-2.2945E"
+	xmpSecret = "XMPFAKE-SECRET"
+)
+
+var lim = PictureLimits(8 << 20)
+
+func picture(w, h int) *image.RGBA {
+	m := image.NewRGBA(image.Rect(0, 0, w, h))
+	for i := range m.Pix {
+		m.Pix[i] = byte(i * 7)
+	}
+	return m
+}
+
+func encodePNG(t *testing.T, w, h int) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, picture(w, h)); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func encodeJPEG(t *testing.T) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, picture(8, 6), nil); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func readFixture(t *testing.T, name string) []byte {
+	t.Helper()
+	b, err := os.ReadFile("testdata/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// pngChunk is one PNG chunk with its CRC.
+func pngChunk(typ string, data []byte) []byte {
+	out := binary.BigEndian.AppendUint32(nil, uint32(len(data)))
+	out = append(out, typ...)
+	out = append(out, data...)
+	return binary.BigEndian.AppendUint32(out, crc32.ChecksumIEEE(append([]byte(typ), data...)))
+}
+
+// insertAfterIHDR puts chunks right after b's IHDR (8 + 25 bytes in).
+func insertAfterIHDR(b []byte, chunks ...[]byte) []byte {
+	out := append([]byte{}, b[:33]...)
+	for _, c := range chunks {
+		out = append(out, c...)
+	}
+	return append(out, b[33:]...)
+}
+
+// jpegAPP1 is an APP1 segment holding data.
+func jpegAPP1(data []byte) []byte {
+	out := []byte{0xFF, 0xE1}
+	out = binary.BigEndian.AppendUint16(out, uint16(len(data)+2))
+	return append(out, data...)
+}
+
+func mustDecode(t *testing.T, b []byte) image.Image {
+	t.Helper()
+	m, _, err := image.Decode(bytes.NewReader(b))
+	if err != nil {
+		t.Fatalf("stripped output does not decode: %v", err)
+	}
+	return m
+}
+
+func assertNoSecrets(t *testing.T, b []byte) {
+	t.Helper()
+	for _, s := range []string{gpsSecret, xmpSecret} {
+		if bytes.Contains(b, []byte(s)) {
+			t.Errorf("output still holds %q", s)
+		}
+	}
+}
+
+func TestCheckPicture_JPEGExifAndXMPStrippedStillDecodes(t *testing.T) {
+	plain := encodeJPEG(t)
+	in := append([]byte{0xFF, 0xD8}, jpegAPP1([]byte("Exif\x00\x00MM\x00*"+gpsSecret))...)
+	in = append(in, jpegAPP1([]byte("http://ns.adobe.com/xap/1.0/\x00<x>"+xmpSecret+"</x>"))...)
+	// An APP1 of another kind is kept.
+	keep := jpegAPP1([]byte("OTHER\x00keep-me"))
+	in = append(in, keep...)
+	in = append(in, plain[2:]...)
+
+	info, out, err := CheckPicture(in, lim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info != (Info{MediaType: TypeJPEG, Width: 8, Height: 6, Frames: 1}) {
+		t.Errorf("info %+v", info)
+	}
+	assertNoSecrets(t, out)
+	if !bytes.Contains(out, keep) {
+		t.Error("an unrelated APP1 segment was dropped")
+	}
+	if len(out) != len(plain)+len(keep) {
+		t.Errorf("output %d bytes, want the plain picture plus the kept segment (%d)", len(out), len(plain)+len(keep))
+	}
+	mustDecode(t, out)
+	if !strings.Contains(string(in), gpsSecret) {
+		t.Fatal("CheckPicture changed its input")
+	}
+}
+
+func TestCheckPicture_PNGExifAndXMPChunksDropped(t *testing.T) {
+	plain := encodePNG(t, 5, 4)
+	in := insertAfterIHDR(plain,
+		pngChunk("eXIf", []byte("MM\x00*"+gpsSecret)),
+		pngChunk("iTXt", []byte("XML:com.adobe.xmp\x00\x00\x00\x00\x00<x>"+xmpSecret+"</x>")),
+		pngChunk("tEXt", []byte("Comment\x00kept")),
+	)
+	info, out, err := CheckPicture(in, lim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info != (Info{MediaType: TypePNG, Width: 5, Height: 4, Frames: 1}) {
+		t.Errorf("info %+v", info)
+	}
+	assertNoSecrets(t, out)
+	if !bytes.Contains(out, []byte("Comment\x00kept")) {
+		t.Error("an unrelated text chunk was dropped")
+	}
+	// png.Decode checks every chunk's CRC: dropping whole chunks kept them.
+	mustDecode(t, out)
+}
+
+func TestCheckPicture_PNGDecompressionBombRefusedFromHeader(t *testing.T) {
+	b := encodePNG(t, 2, 2)
+	// IHDR's width and height are at 16..24; rewrite them and the CRC.
+	binary.BigEndian.PutUint32(b[16:], 20000)
+	binary.BigEndian.PutUint32(b[20:], 20000)
+	binary.BigEndian.PutUint32(b[29:], crc32.ChecksumIEEE(b[12:29]))
+	_, _, err := CheckPicture(b, lim)
+	if !errors.Is(err, ErrDimensions) || Code(err) != "media_dimensions" {
+		t.Fatalf("20000x20000 header: %v, want media_dimensions", err)
+	}
+	// Within each side's bound but over 100 megapixels.
+	binary.BigEndian.PutUint32(b[16:], 16000)
+	binary.BigEndian.PutUint32(b[20:], 16000)
+	binary.BigEndian.PutUint32(b[29:], crc32.ChecksumIEEE(b[12:29]))
+	if _, _, err := CheckPicture(b, lim); !errors.Is(err, ErrDimensions) {
+		t.Fatalf("256 megapixels: %v, want media_dimensions", err)
+	}
+}
+
+func TestCheckPicture_APNGFramesFromACTL(t *testing.T) {
+	plain := encodePNG(t, 3, 3)
+	actl := func(n uint32) []byte {
+		return pngChunk("acTL", binary.BigEndian.AppendUint32(binary.BigEndian.AppendUint32(nil, n), 0))
+	}
+	info, _, err := CheckPicture(insertAfterIHDR(plain, actl(12)), lim)
+	if err != nil || info.Frames != 12 {
+		t.Fatalf("12-frame APNG: %+v %v", info, err)
+	}
+	if _, _, err := CheckPicture(insertAfterIHDR(plain, actl(2001)), lim); !errors.Is(err, ErrFrames) {
+		t.Fatalf("2001-frame APNG: %v, want media_frames", err)
+	}
+}
+
+func encodeGIF(t *testing.T, frames int) []byte {
+	t.Helper()
+	pal := color.Palette{color.Black, color.White}
+	g := &gif.GIF{}
+	for range frames {
+		g.Image = append(g.Image, image.NewPaletted(image.Rect(0, 0, 2, 2), pal))
+		g.Delay = append(g.Delay, 1)
+	}
+	var buf bytes.Buffer
+	if err := gif.EncodeAll(&buf, g); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestCheckPicture_GIFFramesCountedAndBounded(t *testing.T) {
+	info, _, err := CheckPicture(encodeGIF(t, 3), lim)
+	if err != nil || info != (Info{MediaType: TypeGIF, Width: 2, Height: 2, Frames: 3}) {
+		t.Fatalf("3-frame GIF: %+v %v", info, err)
+	}
+	_, _, err = CheckPicture(encodeGIF(t, 2001), lim)
+	if !errors.Is(err, ErrFrames) || Code(err) != "media_frames" {
+		t.Fatalf("2001-frame GIF: %v, want media_frames", err)
+	}
+}
+
+func TestCheckPicture_GIFXMPExtensionDropped(t *testing.T) {
+	plain := encodeGIF(t, 1)
+	// An XMP application extension: the identifier block, then the packet
+	// as sub-blocks, then the terminator.
+	ext := append([]byte{0x21, 0xFF, 11}, "XMP DataXMP"...)
+	packet := "<x>" + xmpSecret + "</x>"
+	ext = append(ext, byte(len(packet)))
+	ext = append(ext, packet...)
+	ext = append(ext, 0)
+	// The extension goes before the first block, after the header and the
+	// global color table when there is one.
+	at := 13
+	if plain[10]&0x80 != 0 {
+		at += 3 << ((plain[10] & 7) + 1)
+	}
+	in := append(append(append([]byte{}, plain[:at]...), ext...), plain[at:]...)
+	_, out, err := CheckPicture(in, lim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertNoSecrets(t, out)
+	if !bytes.Equal(out, plain) {
+		t.Errorf("output is not the GIF without its extension")
+	}
+	mustDecode(t, out)
+}
+
+// webpChunk is one RIFF chunk, padded to an even size.
+func webpChunk(fcc string, data []byte) []byte {
+	out := append([]byte(fcc), binary.LittleEndian.AppendUint32(nil, uint32(len(data)))...)
+	out = append(out, data...)
+	if len(data)%2 == 1 {
+		out = append(out, 0)
+	}
+	return out
+}
+
+func riff(chunks ...[]byte) []byte {
+	body := []byte("WEBP")
+	for _, c := range chunks {
+		body = append(body, c...)
+	}
+	return append(append([]byte("RIFF"), binary.LittleEndian.AppendUint32(nil, uint32(len(body)))...), body...)
+}
+
+func vp8x(flags byte, w, h int) []byte {
+	d := []byte{flags, 0, 0, 0}
+	d = append(d, byte(w-1), byte((w-1)>>8), byte((w-1)>>16))
+	d = append(d, byte(h-1), byte((h-1)>>8), byte((h-1)>>16))
+	return webpChunk("VP8X", d)
+}
+
+func TestCheckPicture_WebPExifAndXMPChunksDropped(t *testing.T) {
+	plain := readFixture(t, "plain.webp") // a lossless 8x6 VP8L picture
+	vp8l := plain[12:]
+	in := riff(vp8x(vp8xExif|vp8xXMP, 8, 6), vp8l,
+		webpChunk("EXIF", []byte("MM\x00*"+gpsSecret)),
+		webpChunk("XMP ", []byte("<x>"+xmpSecret+"</x>")))
+	info, out, err := CheckPicture(in, lim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info != (Info{MediaType: TypeWebP, Width: 8, Height: 6, Frames: 1}) {
+		t.Errorf("info %+v", info)
+	}
+	assertNoSecrets(t, out)
+	if !bytes.Equal(out, riff(vp8x(0, 8, 6), vp8l)) {
+		t.Error("output is not the picture with its flags cleared and its RIFF size fixed")
+	}
+	mustDecode(t, out)
+}
+
+func TestCheckPicture_WebPAnimationFramesCounted(t *testing.T) {
+	frame := webpChunk("ANMF", make([]byte, 16))
+	build := func(n int) []byte {
+		chunks := [][]byte{vp8x(1<<1, 4, 4), webpChunk("ANIM", make([]byte, 6))}
+		for range n {
+			chunks = append(chunks, frame)
+		}
+		return riff(chunks...)
+	}
+	info, _, err := CheckPicture(build(5), lim)
+	if err != nil || info.Frames != 5 {
+		t.Fatalf("5-frame WebP: %+v %v", info, err)
+	}
+	if _, _, err := CheckPicture(build(2001), lim); !errors.Is(err, ErrFrames) {
+		t.Fatalf("2001-frame WebP: %v, want media_frames", err)
+	}
+}
+
+func TestCheckPicture_AVIFExifAndXMPZeroedInPlace(t *testing.T) {
+	in := readFixture(t, "meta.avif") // avifenc 8x6 with --exif and --xmp
+	if !bytes.Contains(in, []byte(gpsSecret)) || !bytes.Contains(in, []byte(xmpSecret)) {
+		t.Fatal("fixture lost its metadata")
+	}
+	info, out, err := CheckPicture(in, lim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info != (Info{MediaType: TypeAVIF, Width: 8, Height: 6, Frames: 1}) {
+		t.Errorf("info %+v", info)
+	}
+	assertNoSecrets(t, out)
+	if len(out) != len(in) {
+		t.Fatalf("output %d bytes, want %d: nothing may move", len(out), len(in))
+	}
+	// Only the metadata payloads changed: the boxes and the coded picture
+	// are byte for byte the same.
+	diff := 0
+	for i := range in {
+		if in[i] != out[i] {
+			diff++
+		}
+	}
+	if diff == 0 || diff > 58+62 { // at most the Exif and XMP payload sizes
+		t.Errorf("%d bytes changed", diff)
+	}
+	if _, _, err := CheckPicture(out, lim); err != nil {
+		t.Errorf("stripped output no longer checks: %v", err)
+	}
+}
+
+func TestCheckPicture_AVIFSequenceFramesFromSampleTable(t *testing.T) {
+	info, _, err := CheckPicture(readFixture(t, "seq.avif"), lim) // avifenc of 3 pictures
+	if err != nil || info != (Info{MediaType: TypeAVIF, Width: 8, Height: 6, Frames: 3}) {
+		t.Fatalf("sequence: %+v %v", info, err)
+	}
+}
+
+func TestCheckPicture_AVIFMissingDimensionsRefused(t *testing.T) {
+	// ftyp(avif) and an empty meta: no ispe to read.
+	ftyp := append(binary.BigEndian.AppendUint32(nil, 16), "ftypavif\x00\x00\x00\x00"...)
+	meta := append(binary.BigEndian.AppendUint32(nil, 12), "meta\x00\x00\x00\x00"...)
+	if _, _, err := CheckPicture(append(ftyp, meta...), lim); !errors.Is(err, ErrMalformed) {
+		t.Fatalf("no ispe: %v, want media_malformed", err)
+	}
+}
+
+func TestCheckPicture_SVGAndOtherTypesRefused(t *testing.T) {
+	for name, b := range map[string][]byte{
+		"svg":      []byte(`<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`),
+		"svg-xml":  []byte(`<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"/>`),
+		"html":     []byte(`<!doctype html><img src=x onerror=alert(1)>`),
+		"heic":     append(binary.BigEndian.AppendUint32(nil, 16), "ftypheic\x00\x00\x00\x00"...),
+		"bmp":      []byte("BM\x00\x00\x00\x00"),
+		"empty":    {},
+		"riff-avi": []byte("RIFF\x04\x00\x00\x00AVI "),
+	} {
+		if _, _, err := CheckPicture(b, lim); !errors.Is(err, ErrTypeRefused) || Code(err) != "media_type_refused" {
+			t.Errorf("%s: %v, want media_type_refused", name, err)
+		}
+	}
+}
+
+func TestCheckPicture_OverTheByteBoundRefused(t *testing.T) {
+	b := encodePNG(t, 4, 4)
+	if _, _, err := CheckPicture(b, PictureLimits(int64(len(b)-1))); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("one byte over: %v, want media_too_large", err)
+	}
+	if _, _, err := CheckPicture(b, Limits{}); !errors.Is(err, ErrTooLarge) {
+		t.Fatalf("zero limits: %v, want a refusal", err)
+	}
+}
+
+func TestCheckPicture_TruncatedPicturesRefusedAsMalformed(t *testing.T) {
+	for name, b := range map[string][]byte{
+		"png":  encodePNG(t, 4, 4),
+		"jpeg": encodeJPEG(t),
+		"gif":  encodeGIF(t, 2),
+		"avif": readFixture(t, "meta.avif"),
+	} {
+		cut := b[:len(b)/2]
+		if _, _, err := CheckPicture(cut, lim); Code(err) != "media_malformed" {
+			t.Errorf("%s cut in half: %v, want media_malformed", name, err)
+		}
+	}
+}
+
+func TestCode_UnrelatedErrorHasNoCode(t *testing.T) {
+	if c := Code(errors.New("x")); c != "" {
+		t.Errorf("code %q", c)
+	}
+}
