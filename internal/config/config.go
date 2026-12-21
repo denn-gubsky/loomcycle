@@ -5120,6 +5120,10 @@ type Env struct {
 	// the op off. Default ContextWaitCapMSDefault, at most
 	// ContextWaitCapMSCeiling.
 	ContextWaitCapMS int
+	// SuggestionTimeoutMS (LOOMCYCLE_SUGGESTION_TIMEOUT_MS) bounds one
+	// suggested-next-message call (RFC IS). Default
+	// SuggestionTimeoutMSDefault; at least 1.
+	SuggestionTimeoutMS int
 	// OperatorTokenRotationGraceSeconds
 	// (LOOMCYCLE_OPERATOR_TOKEN_ROTATION_GRACE_SECONDS) is how long a
 	// rotated operator token keeps working. 0 = unset, which is 24h.
