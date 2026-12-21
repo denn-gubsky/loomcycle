@@ -50,6 +50,36 @@ var (
 // lower-case hex digits.
 func IsMediaSHA256(s string) bool { return sha256Hex.MatchString(s) }
 
+// checkImages holds every image node of a tree being written to the rules
+// below, those its prepared reactions would put in included. It runs on
+// the write path (Validate), never when a stored tree is read: an image
+// took any prop before these rules, so a stored tree carrying, say,
+// "width": 320 must still read (design_props.go keeps the same promise).
+// An update op's props are checked when the reaction is applied, as every
+// patch is.
+func checkImages(root *Node) error {
+	var err error
+	walk(root, nil, func(n, _ *Node) bool {
+		if n.Type == "image" {
+			if err = checkImage(n); err != nil {
+				return false
+			}
+		}
+		for _, h := range n.On {
+			for _, op := range h.Then {
+				if op.Node == nil {
+					continue
+				}
+				if err = checkImages(op.Node); err != nil {
+					return false
+				}
+			}
+		}
+		return true
+	})
+	return err
+}
+
 func checkImage(n *Node) error {
 	// src stands alone. svg, emoji and file together stay as they were
 	// (the page picks svg, then file, then emoji), so a stored tree that
@@ -97,6 +127,12 @@ type sourceError string
 
 func (e sourceError) Error() string { return string(e) }
 
+// A store source may carry a media hash beside it, as the pin writes it.
+// The pin (the Surface tool) never trusts one it finds there: it reads the
+// source with the run's authority and writes the hash of what it read, so
+// a hash the agent wrote beside a source it may not read is replaced. A
+// bare {"media": sha} is open to any run of the tenant (RFC IR R1).
+//
 // checkMediaSource checks one source's shape: one of file, document, volume or
 // inbox, the store sources optionally with the media hash pinned for them,
 // or media alone.
@@ -195,8 +231,11 @@ func sourcePath(p string) bool {
 	return !strings.ContainsFunc(p, unicode.IsControl)
 }
 
+// volumeName is a volume's name as a source names it. The pin looks the
+// volume up by this exact name and never joins it into a path; a dot name
+// or one with surrounding space is refused all the same.
 func volumeName(s string) bool {
-	return s != "" && len(s) <= maxSourceRef && !strings.ContainsAny(s, "/\\") && !strings.ContainsFunc(s, unicode.IsControl)
+	return s != "" && !strings.HasPrefix(s, ".") && strings.TrimSpace(s) == s && len(s) <= maxSourceRef && !strings.ContainsAny(s, "/\\") && !strings.ContainsFunc(s, unicode.IsControl)
 }
 
 func quoteKey(k string) string {

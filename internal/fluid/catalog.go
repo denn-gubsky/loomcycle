@@ -152,7 +152,7 @@ var catalog = map[string]typeSpec{
 	// Content.
 	"text":     {bindable: props("text")},
 	"heading":  {bindable: props("text")},
-	"image":    {check: checkImage},
+	"image":    {},
 	"markdown": {},
 	"progress": {bindable: props("value")},
 	"badge":    {bindable: props("text")},

@@ -72,6 +72,9 @@ func Validate(root *Node, lim Limits) error {
 	if err := checkExclusiveSeesAll(root); err != nil {
 		return err
 	}
+	if err := checkImages(root); err != nil {
+		return err
+	}
 	// A patch puts nodes, and the reactions they carry, under a parent the
 	// node was not parsed beneath, so its depth is known only here. A tree
 	// stored deeper than ParseTree reads would stop the surface: its page,

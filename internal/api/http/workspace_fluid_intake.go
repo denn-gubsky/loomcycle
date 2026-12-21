@@ -292,6 +292,14 @@ func (s *Server) fluidMedia(w http.ResponseWriter, r *http.Request, e store.Work
 		http.Error(w, "no such media", http.StatusNotFound)
 		return
 	}
+	// P1 serves pictures only, each within max_picture_mb: a row is read
+	// whole, so the bound is what one request may hold in memory. Video
+	// and audio (P2) come with chunked storage and ranged reads.
+	maxBytes := int64(c.Workspace.Resolved().Surface.Media.MaxPictureMB) << 20
+	if !strings.HasPrefix(m.MediaType, "image/") || m.MediaType == "image/svg+xml" || m.Size > maxBytes || int64(len(m.Data)) > maxBytes {
+		http.Error(w, "no such media", http.StatusNotFound)
+		return
+	}
 	h := w.Header()
 	h.Set("Content-Type", m.MediaType)
 	h.Set("X-Content-Type-Options", "nosniff")

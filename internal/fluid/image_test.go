@@ -8,7 +8,17 @@ import (
 
 const testSHA = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
-// RFC IR §4.1, §4.3: what the catalog refuses of an image's sources and
+// writeNode checks raw as a tree being written is checked: parsed, then
+// Validate.
+func writeNode(raw string) error {
+	n, err := ParseNode([]byte(raw))
+	if err != nil {
+		return err
+	}
+	return Validate(n, Limits{})
+}
+
+// RFC IR §4.1, §4.3: what the write path refuses of an image's sources and
 // layout props, before any tree is stored or any source is read.
 func TestParseNode_RefusesImagePropsOutsideTheirRules(t *testing.T) {
 	cases := []struct{ name, raw, want string }{
@@ -42,8 +52,7 @@ func TestParseNode_RefusesImagePropsOutsideTheirRules(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			_, err := ParseNode([]byte(c.raw))
-			wantInvalid(t, err, c.want)
+			wantInvalid(t, writeNode(c.raw), c.want)
 		})
 	}
 }
@@ -60,7 +69,7 @@ func TestParseNode_TakesImagesWithinTheirRules(t *testing.T) {
 		// What a tree stored before src still reads, two ways included.
 		`{"id":"a","type":"image","emoji":"🦉","file":"a.png","alt":"x"}`,
 	} {
-		if _, err := ParseNode([]byte(raw)); err != nil {
+		if err := writeNode(raw); err != nil {
 			t.Errorf("%s: %v", raw, err)
 		}
 	}
@@ -96,4 +105,29 @@ func TestPictureMedia_LeavesOutAPreparedReactionsNodes(t *testing.T) {
 	if got := PictureMedia(tree); len(got) != 0 {
 		t.Errorf("PictureMedia = %v, want none", got)
 	}
+}
+
+// An image took any prop before the rules above, and a stored tree is
+// re-read by ParseTree on every load: one written then must still read,
+// or the surface stops. Its odd props name no picture and no media.
+func TestParseTree_StillReadsAnImageStoredBeforeItsRules(t *testing.T) {
+	tree := mustTree(t, `{"rev":1,"root":{"id":"r","type":"stack","children":[
+		{"id":"a","type":"image","emoji":"🦉","width":320,"fit":"fill","shape":"square","caption":{"text":"x"}},
+		{"id":"b","type":"image","emoji":"🦉","src":"https://example.com/x.png","poster":{"url":"x"}},
+		{"id":"c","type":"image","file":"a.png","src":{"file":"b.png","media":"`+testSHA+`"}}
+	]}}`)
+	if got, want := PictureFiles(tree), []string{"a.png", "b.png"}; !slices.Equal(got, want) {
+		t.Errorf("PictureFiles = %v, want %v", got, want)
+	}
+	if got := PictureMedia(tree); !slices.Equal(got, []string{testSHA}) {
+		t.Errorf("PictureMedia = %v", got)
+	}
+}
+
+// A prepared reaction's image is held to the rules when the tree is
+// written, not only when the person triggers it.
+func TestValidate_RefusesABadImageInAPreparedReaction(t *testing.T) {
+	err := writeNode(`{"id":"b","type":"button","label":"Go","on":{"press":{"event":"go","then":[
+		{"op":"replace","id":"b","node":{"id":"b","type":"image","src":{"url":"https://x/a.png"}}}]}}}`)
+	wantInvalid(t, err, `names "url"`)
 }
