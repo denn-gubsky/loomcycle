@@ -420,6 +420,11 @@ type RunInput struct {
 	// Validated by the server before the run starts.
 	PromptCache *config.PromptCache
 
+	// Suggestions is an optional per-RUN `suggestions:` choice (RFC IS),
+	// merged per field over the agent's block. A run may turn them on only
+	// for an agent that has the block. Validated by the server.
+	Suggestions *config.Suggestions
+
 	// Context is an optional per-RUN layered-context / retention override (RFC CR),
 	// merged PER FIELD over the agent's own Context. nil = inherit the agent's
 	// entirely.

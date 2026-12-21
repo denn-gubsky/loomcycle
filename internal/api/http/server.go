@@ -5165,6 +5165,11 @@ type runRequest struct {
 	// field inherits). nil = inherit the agent's entirely. Validated at intake.
 	PromptCache *config.PromptCache `json:"prompt_cache,omitempty"`
 
+	// Suggestions is an optional per-RUN `suggestions:` choice (RFC IS),
+	// merged per field over the agent's block. A run may turn suggestions
+	// off; it may turn them on only for an agent that has the block (Q2).
+	Suggestions *config.Suggestions `json:"suggestions,omitempty"`
+
 	// Model / Provider / Tier / Effort are the per-run ROUTING override (RFC DC
 	// P1): this run's own answer to which model serves it, instead of the
 	// definition's. Flat like the sibling per-run overrides above rather than
@@ -5383,6 +5388,9 @@ func (s *Server) runsShapeError(req runRequest, own string) (string, bool) {
 	if err := req.PromptCache.Validate(); err != nil {
 		return err.Error(), false
 	}
+	if err := req.Suggestions.Validate(); err != nil {
+		return err.Error(), false
+	}
 	if req.Agent == "" {
 		return `agent is required`, false
 	}
@@ -5529,6 +5537,10 @@ type messagesRequest struct {
 	// per field over the agent's. Same semantics as runRequest.PromptCache.
 	PromptCache *config.PromptCache `json:"prompt_cache,omitempty"`
 
+	// Suggestions: per-RUN suggestions choice for this continuation. Same
+	// semantics as runRequest.Suggestions.
+	Suggestions *config.Suggestions `json:"suggestions,omitempty"`
+
 	// Model / Provider / Tier / Effort are the per-run ROUTING override (RFC DC
 	// P1): this run's own answer to which model serves it, instead of the
 	// definition's. Flat like the sibling per-run overrides above rather than
@@ -5659,6 +5671,9 @@ func (s *Server) messagesShapeError(body messagesRequest) (string, bool) {
 		return err.Error(), false
 	}
 	if err := body.PromptCache.Validate(); err != nil {
+		return err.Error(), false
+	}
+	if err := body.Suggestions.Validate(); err != nil {
 		return err.Error(), false
 	}
 	if err := loop.ValidateSegmentTypes(body.Segments); err != nil {
@@ -6304,8 +6319,14 @@ func (s *Server) makeRecordingEmit(ctx context.Context, runID string, rid tools.
 				// A held run is at the same clean boundary as one waiting for
 				// input, so it may be compacted while it waits.
 				s.steerReg.SetParked(runID, true)
+				s.steerReg.SetSuggestion(runID, nil) // a new park: the last one's is stale
 			case providers.EventSteer, providers.EventText, providers.EventToolCall:
 				s.steerReg.SetParked(runID, false)
+				s.steerReg.SetSuggestion(runID, nil)
+			case providers.EventPromptSuggestion:
+				if ps := ev.PromptSuggestion; ps != nil {
+					s.steerReg.SetSuggestion(runID, &steer.Suggestion{Text: ps.Text, SinceTurn: ps.SinceTurn})
+				}
 			}
 		}
 		mu.Lock()
@@ -6325,6 +6346,13 @@ func (s *Server) makeRecordingEmit(ctx context.Context, runID string, rid tools.
 		// conversation from). Persisting the steer Event too would double-write
 		// and feed replayTranscript an Event where it expects []PromptSegment.
 		if ev.Type == providers.EventSteer {
+			fwd(ev)
+			return
+		}
+		// RFC IS D6: a suggestion is live only — never persisted, so never in
+		// a snapshot or a replay. A store-tailing stream (an interactive
+		// run's, a re-attach) reads it from the steer registry instead.
+		if ev.Type == providers.EventPromptSuggestion {
 			fwd(ev)
 			return
 		}
@@ -8463,6 +8491,13 @@ type runInputRequest struct {
 	// tenant-gated and scope-gated at runs:create, and a caller who may not
 	// steer a run may not retune it.
 	Overrides *runOverridesWire `json:"overrides,omitempty"`
+
+	// SuggestionUsed says this turn took the suggestion shown at the park
+	// (RFC IS), which resets the run's count of unused ones. SkipSuggestion
+	// asks the next park to make no suggestion call. The client's word about
+	// its own UI: neither changes what the run may do.
+	SuggestionUsed bool `json:"suggestion_used,omitempty"`
+	SkipSuggestion bool `json:"skip_suggestion,omitempty"`
 }
 
 // handleRunInput serves POST /v1/runs/{run_id}/input — inject an operator
@@ -8530,9 +8565,9 @@ func (s *Server) handleRunInput(w http.ResponseWriter, r *http.Request) {
 	var delivered bool
 	var err error
 	if len(req.Content) > 0 {
-		delivered, err = s.SteerRunContent(r.Context(), runID, req.Content, source)
+		delivered, err = s.steerRunContent(r.Context(), runID, req.Content, source, suggestionFlags{used: req.SuggestionUsed, skip: req.SkipSuggestion})
 	} else {
-		delivered, err = s.SteerRun(r.Context(), runID, text, source)
+		delivered, err = s.steerRunText(r.Context(), runID, text, source, suggestionFlags{used: req.SuggestionUsed, skip: req.SkipSuggestion})
 	}
 	switch {
 	case errors.Is(err, connector.ErrSteerContentInvalid):

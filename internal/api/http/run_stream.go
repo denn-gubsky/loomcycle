@@ -10,6 +10,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
+	"github.com/denn-gubsky/loomcycle/internal/steer"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
@@ -128,10 +129,26 @@ func (s *Server) streamRunEvents(ctx context.Context, runID string, fromSeq int6
 	}
 	ticker := time.NewTicker(runStreamPollInterval)
 	defer ticker.Stop()
+	// The suggestion last relayed (RFC IS). A suggestion is never stored, so
+	// the tail reads the one shown at the run's current park from the steer
+	// registry — on the replica that runs it only.
+	var shown *steer.Suggestion
 	for {
 		storeErr, err := drain()
 		if err != nil {
 			return err
+		}
+		if sg := s.currentSuggestion(runID); sg != nil && sg != shown {
+			// Drained again first: the park's awaiting_input is stored before
+			// its suggestion is shown, and may have landed after the drain.
+			if _, err := drain(); err != nil {
+				return err
+			}
+			shown = sg
+			if err := visit(providers.Event{Type: providers.EventPromptSuggestion,
+				PromptSuggestion: &providers.PromptSuggestionEventInfo{Text: sg.Text, SinceTurn: sg.SinceTurn}}); err != nil {
+				return err
+			}
 		}
 		// If the run is terminal, we're done once it is drained. A parked
 		// interactive run never reaches terminal until it ends, so this loop
@@ -152,6 +169,15 @@ func (s *Server) streamRunEvents(ctx context.Context, runID string, fromSeq int6
 		case <-ticker.C:
 		}
 	}
+}
+
+// currentSuggestion is the suggestion shown at runID's current park on this
+// replica, or nil.
+func (s *Server) currentSuggestion(runID string) *steer.Suggestion {
+	if s.steerReg == nil {
+		return nil
+	}
+	return s.steerReg.CurrentSuggestion(runID)
 }
 
 // runEventsSince returns the run's events with seq > cursor, ordered ascending.

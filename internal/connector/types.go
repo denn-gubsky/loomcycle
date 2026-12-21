@@ -1258,6 +1258,9 @@ func (o RunOverrides) IsZero() bool {
 type ConfiguredRunRequest struct {
 	SpawnRunRequest
 	RunTimeoutSeconds int `json:"run_timeout_seconds,omitempty"`
+	// Suggestions is POST /v1/runs' per-run `suggestions:` choice (RFC IS),
+	// kept on a draft so its start makes the run the request asked for.
+	Suggestions *config.Suggestions `json:"suggestions,omitempty"`
 }
 
 // ConfiguredRun is a draft as the operations return it. Draft is the stored

@@ -178,6 +178,11 @@ type Entry struct {
 	// updates. Flipped by SetParked (driven by the run's awaiting_input /
 	// resume events); read by IsParked for the compaction boundary gate.
 	parked *atomic.Bool
+	// suggestion is the suggested next message shown at the run's current
+	// park (RFC IS), nil when none. Live state only: a suggestion is never
+	// persisted, so a re-attaching stream reads it from here. A pointer, as
+	// parked is, so the value-copied Entry shares it.
+	suggestion *atomic.Pointer[Suggestion]
 	// closed is set by CloseIfEmpty when the run has read its queue for the
 	// last time: every later push is refused as if the run had ended. Written
 	// and read only under the registry lock (see offer).
@@ -282,6 +287,7 @@ func (r *Registry) Register(e Entry) (<-chan Message, func()) {
 	ch := make(chan Message, r.cap)
 	e.ch = ch
 	e.parked = &atomic.Bool{}
+	e.suggestion = &atomic.Pointer[Suggestion]{}
 	e.input = &inputSignal{ch: make(chan struct{})}
 	r.mu.Lock()
 	r.entries[e.RunID] = e
@@ -413,6 +419,36 @@ func (r *Registry) SetParked(runID string, parked bool) {
 	if ok && e.parked != nil {
 		e.parked.Store(parked)
 	}
+}
+
+// Suggestion is a suggested next message shown at a park (RFC IS). Each one
+// is its own value: a reader tells a new one from one it has seen by pointer.
+type Suggestion struct {
+	Text      string
+	SinceTurn int
+}
+
+// SetSuggestion records the suggestion shown at a registered run's current
+// park, or clears it (nil). No-op for an unregistered run_id.
+func (r *Registry) SetSuggestion(runID string, sg *Suggestion) {
+	r.mu.RLock()
+	e, ok := r.entries[runID]
+	r.mu.RUnlock()
+	if ok && e.suggestion != nil {
+		e.suggestion.Store(sg)
+	}
+}
+
+// CurrentSuggestion is the suggestion shown at a LOCALLY-registered run's
+// current park, or nil.
+func (r *Registry) CurrentSuggestion(runID string) *Suggestion {
+	r.mu.RLock()
+	e, ok := r.entries[runID]
+	r.mu.RUnlock()
+	if !ok || e.suggestion == nil {
+		return nil
+	}
+	return e.suggestion.Load()
 }
 
 // IsParked reports whether a LOCALLY-registered run is parked awaiting input —

@@ -45,6 +45,7 @@ type runConfigRecord struct {
 	OutputFormat      *config.OutputFormat `json:"output_format,omitempty"` // RFC DI
 	Compaction        *config.Compaction   `json:"compaction,omitempty"`
 	PromptCache       *config.PromptCache  `json:"prompt_cache,omitempty"` // RFC IL
+	Suggestions       *config.Suggestions  `json:"suggestions,omitempty"`  // RFC IS
 	Context           *config.Context      `json:"context,omitempty"`
 	MaxContextTokens  int                  `json:"max_context_tokens,omitempty"`
 	RunTimeoutSeconds int                  `json:"run_timeout_seconds,omitempty"`
