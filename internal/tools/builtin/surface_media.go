@@ -176,7 +176,10 @@ func (s *Surface) pinOne(ctx context.Context, tenantID string, src fluid.Source)
 		}
 		mt, data, found, err := s.Docs.ReadAsset(ctx, src.Scope, src.ChunkID)
 		if err != nil {
-			slog.WarnContext(ctx, "surface: cannot read a document's asset", "scope", src.Scope, "chunk_id", src.ChunkID, "err", err)
+			// The log carries no request-derived value: a store error can
+			// quote what it failed on, and run data reaching a log is what
+			// CodeQL flags (as in file_ocr.go).
+			slog.WarnContext(ctx, "surface: a document's asset could not be read for a pin")
 			return "", workspaceRefusal("media_unavailable", name+" could not be read"), false
 		}
 		if !found {
