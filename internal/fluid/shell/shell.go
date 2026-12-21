@@ -12,6 +12,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"path"
+	"regexp"
 	"strings"
 )
 
@@ -128,6 +129,37 @@ func Font(name string) ([]byte, string, bool) {
 // know a reverse proxy's path prefix.
 const Policy = "sandbox allow-scripts; default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
 	"img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'"
+
+// PolicyFor is Policy with the page's own origins named in connect-src
+// beside 'self'. Under the policy's sandbox directive the page has an opaque
+// origin, and WebKit (Safari 27.3 measured, RFC IR P0) matches connect-src
+// 'self' against that opaque origin rather than the page's address: it
+// refuses the tree's EventSource and every fetch to the page's own path,
+// while the other 'self' directives still load. Naming the origin
+// explicitly lets it connect. Each origin must be scheme://host[:port]
+// with scheme http or https; anything else is left out, so a request's
+// Host header can never add a directive or a source of its own.
+func PolicyFor(origins ...string) string {
+	extra := ""
+	seen := map[string]bool{}
+	for _, o := range origins {
+		o = strings.ToLower(o)
+		if seen[o] || !pageOrigin.MatchString(o) {
+			continue
+		}
+		seen[o] = true
+		extra += " " + o
+	}
+	if extra == "" {
+		return Policy
+	}
+	return strings.Replace(Policy, "connect-src 'self'", "connect-src 'self'"+extra, 1)
+}
+
+// pageOrigin is an origin PolicyFor names: http or https, a DNS name or an
+// IP literal, and an optional port; never a path, a wildcard, a quote, a
+// space or a separator.
+var pageOrigin = regexp.MustCompile(`^https?://([a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*|\[[0-9a-f:.]+\])(:[0-9]{1,5})?$`)
 
 // componentJS is the custom component host's script (RFC HM §6, Amendment
 // 3), inlined into its document so the policy can name it by hash.

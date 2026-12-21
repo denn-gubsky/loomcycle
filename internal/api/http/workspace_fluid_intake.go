@@ -158,7 +158,7 @@ func (s *Server) fluidSurface(x *exposureHandler, w http.ResponseWriter, r *http
 		}
 		h := w.Header()
 		h.Set("Content-Type", ct)
-		h.Set("Content-Security-Policy", shell.Policy)
+		h.Set("Content-Security-Policy", shell.PolicyFor(s.fluidPageOrigins(r)...))
 		h.Set("X-DNS-Prefetch-Control", "off")
 		h.Set("Permissions-Policy", shell.PermissionsPolicy)
 		h.Set("Cache-Control", "no-store")
@@ -170,6 +170,21 @@ func (s *Server) fluidSurface(x *exposureHandler, w http.ResponseWriter, r *http
 		}
 	}
 	return true
+}
+
+// fluidPageOrigins are the origins a surface's page may be shown at, for
+// shell.PolicyFor: the request's host under https and under http (the
+// scheme a TLS-terminating proxy hides from us; naming the same host under
+// both reaches nothing new), and LOOMCYCLE_PUBLIC_URL's origin for a proxy
+// that rewrites Host. PolicyFor drops any that is not a plain origin.
+func (s *Server) fluidPageOrigins(r *http.Request) []string {
+	out := []string{"https://" + r.Host, "http://" + r.Host}
+	if c := s.cfg(); c != nil {
+		if pub, err := url.Parse(strings.TrimSpace(c.Env.PublicURL)); err == nil && pub.Host != "" {
+			out = append(out, pub.Scheme+"://"+pub.Host)
+		}
+	}
+	return out
 }
 
 // fluidFont serves a bundled font file or its licence (RFC HM Amendment 4,

@@ -111,7 +111,7 @@ func TestFluidSurface_ServesThePageAndTheTreeItself(t *testing.T) {
 		if w.Code != http.StatusOK || !strings.HasPrefix(w.Header().Get("Content-Type"), ct) || w.Body.String() != string(want) {
 			t.Errorf("%s: %d %q", p, w.Code, w.Header().Get("Content-Type"))
 		}
-		if got := w.Header().Get("Content-Security-Policy"); got != shell.Policy {
+		if got := w.Header().Get("Content-Security-Policy"); got != shell.PolicyFor("https://board.example", "http://board.example") {
 			t.Errorf("%s: policy %q", p, got)
 		}
 		// Nothing a policy leaves open: no name resolved in advance, and no
@@ -701,5 +701,18 @@ func TestFluidSurface_AnOlderStoredHintIsServedNormalised(t *testing.T) {
 		if want == "" && strings.Contains(string(b), "transition") || want != "" && !strings.Contains(string(b), want) {
 			t.Errorf("stored %s is served as %s", stored, b)
 		}
+	}
+}
+
+// Safari matches connect-src 'self' against a sandboxed page's opaque
+// origin and refuses the tree's stream and every post (RFC IR P0), so the
+// page's policy names the origin it was asked at, under both schemes, and
+// LOOMCYCLE_PUBLIC_URL's (what a Host may add is PolicyFor's test).
+func TestFluidSurface_PageNamesItsOwnOriginInConnectSrc(t *testing.T) {
+	f := surfaceExposure(t, true)
+	w := f.as(alice, http.MethodGet, surfaceBase+"/", nil)
+	csp := w.Header().Get("Content-Security-Policy")
+	if w.Code != http.StatusOK || !strings.Contains(csp, "connect-src 'self' https://board.example http://board.example;") {
+		t.Errorf("%d: the page's policy does not name its own origin in connect-src: %q", w.Code, csp)
 	}
 }
