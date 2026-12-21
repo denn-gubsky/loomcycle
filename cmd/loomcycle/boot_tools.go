@@ -536,6 +536,9 @@ func (b *boot) buildToolsDocument() {
 	b.calcTool.Docs = documentTool
 	// RFC FF: File op=import builds a document through the Document tool.
 	fileTool.Docs = documentTool
+	// RFC IR: a surface's tree may name a document's image asset, read
+	// with the run's Document authority when the tree arrives.
+	b.surfaceTool.Docs = documentTool
 	// RFC FI P3: Memory search / recall resolve their document filters
 	// (under_paths, …) through the Document tool. Assigned now, before the
 	// Document tool's Store and SqlMem are bound below; the Memory tool reads the

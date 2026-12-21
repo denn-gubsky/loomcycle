@@ -87,6 +87,12 @@ func (s *Surface) givenSnapshotSource(ctx context.Context, in surfaceInput) (sna
 	if !ok {
 		return snapshotSource{}, refusal, false
 	}
+	// A given tree's store sources are pinned as a render's are, so the
+	// bundle draws them; nothing refers to them after, and the idle sweep
+	// collects them past the grace period.
+	if refusal, ok := s.pinMedia(ctx, tools.RunIdentity(ctx).TenantID, fluid.Tree{}, tree); !ok {
+		return snapshotSource{}, refusal, false
+	}
 	src := snapshotSource{tree: tree, given: true}
 	if len(in.Data) > 0 {
 		d, refusal, ok := s.newData(in.Data, 0)
@@ -360,6 +366,7 @@ func (s *Surface) snapshotBundle(ctx context.Context, row store.WorkspaceRow, cu
 		ct := fluid.PictureTypes[strings.ToLower(path.Ext(rel))]
 		b.Files[snapshotEntry+"_fluid/files/"+rel] = workspace.SnapshotFile{Headers: map[string]string{"Content-Type": ct, "X-Content-Type-Options": "nosniff"}, Body: buf.Bytes()}
 	}
+	_ = s.bundleMedia(ctx, row, cur, b, room)
 	out, err := json.Marshal(b)
 	if err != nil {
 		return nil, err
@@ -368,6 +375,36 @@ func (s *Surface) snapshotBundle(ctx context.Context, row store.WorkspaceRow, cu
 		return nil, fmt.Errorf("the surface's page is over the %d MiB a snapshot may send", workspace.MaxSnapshotBundle>>20)
 	}
 	return out, nil
+}
+
+// snapshotMediaStore reads a tenant's pinned media for a snapshot's bundle
+// (RFC IR §10).
+type snapshotMediaStore interface {
+	SurfaceMediaGet(ctx context.Context, tenantID, sha256 string) (store.SurfaceMedia, error)
+}
+
+// bundleMedia adds the pinned media the tree shows to b, at the paths the
+// page loads them from, as many as fit in room, and returns the room left.
+// They are read in the workspace's own tenant; one that is not there or
+// does not fit is left out, and the page notices image_failed, as the live
+// page would show none.
+func (s *Surface) bundleMedia(ctx context.Context, row store.WorkspaceRow, t fluid.Tree, b workspace.SnapshotBundle, room int64) int64 {
+	ms, ok := s.Store.(snapshotMediaStore)
+	if !ok {
+		return room
+	}
+	for _, sha := range fluid.PictureMedia(t) {
+		if room <= 0 {
+			break
+		}
+		m, err := ms.SurfaceMediaGet(ctx, row.TenantID, sha)
+		if err != nil || int64(len(m.Data)) > room || !strings.HasPrefix(m.MediaType, "image/") {
+			continue
+		}
+		room -= int64(len(m.Data))
+		b.Files[snapshotEntry+"_fluid/media/"+sha] = workspace.SnapshotFile{Headers: map[string]string{"Content-Type": m.MediaType, "X-Content-Type-Options": "nosniff"}, Body: m.Data}
+	}
+	return room
 }
 
 // snapshotFontStore reads a tenant's font face files for a snapshot's

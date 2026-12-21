@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"path"
 	"regexp"
+	"sort"
 	"strings"
 	"unicode"
 )
@@ -44,6 +45,9 @@ var (
 	imageShapes  = []string{"rounded", "circle"}
 	sourceScopes = []string{"agent", "user", "tenant"}
 	sourceRef    = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+	// volumeNamePattern is a volume reference's name (builtin's
+	// refVolumeNameRe).
+	volumeNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 )
 
 // IsMediaSHA256 reports whether s may name a pinned media file: 64
@@ -231,12 +235,10 @@ func sourcePath(p string) bool {
 	return !strings.ContainsFunc(p, unicode.IsControl)
 }
 
-// volumeName is a volume's name as a source names it. The pin looks the
-// volume up by this exact name and never joins it into a path; a dot name
-// or one with surrounding space is refused all the same.
-func volumeName(s string) bool {
-	return s != "" && !strings.HasPrefix(s, ".") && strings.TrimSpace(s) == s && len(s) <= maxSourceRef && !strings.ContainsAny(s, "/\\") && !strings.ContainsFunc(s, unicode.IsControl)
-}
+// volumeName is a volume's name as a source names it: the rule a volume
+// reference's name keeps (volume:<name>:<path>), so the pin can name the
+// volume by reference and nothing else.
+func volumeName(s string) bool { return volumeNamePattern.MatchString(s) }
 
 func quoteKey(k string) string {
 	b, _ := json.Marshal(k)
@@ -287,5 +289,146 @@ func PictureMedia(t Tree) []string {
 		}
 		return true
 	})
+	return out
+}
+
+// Source is one source as the pin reads it: Kind is the store source it
+// names (SourceDocument, SourceVolume or SourceInbox), SourceFile, or
+// SourceMedia for a bare hash; Media is the hash it carries, if any.
+type Source struct {
+	Kind     string
+	Scope    string // document
+	ChunkID  string // document
+	Volume   string // volume
+	Path     string // volume, inbox, file
+	Media    string
+	sansHash string
+}
+
+// Key names what a source reads, without the hash pinned for it: two
+// sources with one Key read the same bytes.
+func (s Source) Key() string { return s.sansHash }
+
+// IsStore reports whether the source names a file of the store, read when
+// the tree arrives.
+func (s Source) IsStore() bool {
+	return s.Kind == SourceDocument || s.Kind == SourceVolume || s.Kind == SourceInbox
+}
+
+// ParseSource reads a source that checkMediaSource takes; ok is false for
+// any other shape (a stored tree's prop from before these rules).
+func ParseSource(raw json.RawMessage) (Source, bool) {
+	if checkMediaSource(raw) != nil {
+		return Source{}, false
+	}
+	var f struct {
+		File     string `json:"file"`
+		Inbox    string `json:"inbox"`
+		Media    string `json:"media"`
+		Document *struct {
+			Scope   string `json:"scope"`
+			ChunkID string `json:"chunk_id"`
+		} `json:"document"`
+		Volume *struct {
+			Name string `json:"name"`
+			Path string `json:"path"`
+		} `json:"volume"`
+	}
+	if json.Unmarshal(raw, &f) != nil {
+		return Source{}, false
+	}
+	s := Source{Media: f.Media}
+	switch {
+	case f.Document != nil:
+		s.Kind, s.Scope, s.ChunkID = SourceDocument, f.Document.Scope, f.Document.ChunkID
+	case f.Volume != nil:
+		s.Kind, s.Volume, s.Path = SourceVolume, f.Volume.Name, f.Volume.Path
+	case f.Inbox != "":
+		s.Kind, s.Path = SourceInbox, f.Inbox
+	case f.File != "":
+		s.Kind, s.Path = SourceFile, f.File
+	default:
+		s.Kind = SourceMedia
+	}
+	s.sansHash = strings.Join([]string{s.Kind, s.Scope, s.ChunkID, s.Volume, s.Path}, "\x00")
+	return s, true
+}
+
+// WithMedia is the source raw with its hash set to sha, every other field
+// kept.
+func WithMedia(raw json.RawMessage, sha string) (json.RawMessage, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return nil, err
+	}
+	b, _ := json.Marshal(sha)
+	fields[SourceMedia] = b
+	return json.Marshal(fields)
+}
+
+// SourceSite is where a tree holds one image source: Props[Key], on a drawn
+// image node, on an image node a prepared reaction would put, or in a
+// reaction's update props (src or poster, whatever node they target).
+// Setting Props[Key] changes the tree.
+type SourceSite struct {
+	Props map[string]json.RawMessage
+	Key   string
+}
+
+// SourceSites lists every image source the tree holds, its prepared
+// reactions' included, in a stable order: the sources the pin reads, and
+// whose hashes a surface's media references count.
+func SourceSites(t Tree) []SourceSite {
+	var out []SourceSite
+	if t.Root != nil {
+		sourceSitesOf(t.Root, &out)
+	}
+	return out
+}
+
+func sourceSitesOf(root *Node, out *[]SourceSite) {
+	walk(root, nil, func(n, _ *Node) bool {
+		if n.Type == "image" {
+			addSites(n.Props, out)
+		}
+		gestures := make([]string, 0, len(n.On))
+		for g := range n.On {
+			gestures = append(gestures, g)
+		}
+		sort.Strings(gestures)
+		for _, g := range gestures {
+			for _, op := range n.On[g].Then {
+				if op.Node != nil {
+					sourceSitesOf(op.Node, out)
+				}
+				if op.Props != nil {
+					addSites(op.Props, out)
+				}
+			}
+		}
+		return true
+	})
+}
+
+func addSites(props map[string]json.RawMessage, out *[]SourceSite) {
+	for _, k := range []string{"src", "poster"} {
+		if raw, ok := props[k]; ok && !isNull(raw) {
+			*out = append(*out, SourceSite{Props: props, Key: k})
+		}
+	}
+}
+
+// MediaRefs is every pinned hash the tree holds, its prepared reactions'
+// included, each once: what the surface refers to in the media store, so
+// none is collected while the tree may still show it.
+func MediaRefs(t Tree) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, site := range SourceSites(t) {
+		if src, ok := ParseSource(site.Props[site.Key]); ok && src.Media != "" && !seen[src.Media] {
+			seen[src.Media] = true
+			out = append(out, src.Media)
+		}
+	}
 	return out
 }

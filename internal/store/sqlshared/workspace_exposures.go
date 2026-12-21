@@ -161,7 +161,8 @@ func WorkspaceExposureListByUser(ctx context.Context, q Querier, tenantID, userI
 // live row matches, so a second close keeps the first reason and reports
 // false. Its member entries go in the same transaction (RFC IH D1): a
 // closed surface lets no member in, and keeps no list of who was one; so do
-// the assets a persistent surface copied at its park (RFC IH §6.13.5).
+// the assets a persistent surface copied at its park (RFC IH §6.13.5), and
+// its media references (RFC IR).
 func WorkspaceExposureClose(ctx context.Context, db DB, tenantID, id, reason string, at time.Time) (bool, error) {
 	var n int64
 	err := db.InTx(ctx, func(tx Querier) error {
@@ -172,6 +173,11 @@ func WorkspaceExposureClose(ctx context.Context, db DB, tenantID, id, reason str
 			return err
 		}
 		if _, err = tx.Exec(ctx, `DELETE FROM workspace_exposure_members WHERE tenant_id = ? AND exposure_id = ?`, tenantID, id); err != nil {
+			return err
+		}
+		// A closed surface shows no media (RFC IR §10): what it pinned is
+		// left for the idle sweep to collect past the grace period.
+		if err = SurfaceMediaDropRefs(ctx, tx, tenantID, id); err != nil {
 			return err
 		}
 		return deleteExposureAssets(ctx, tx, tenantID, id)

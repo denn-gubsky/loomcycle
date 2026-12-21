@@ -6,6 +6,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -26,6 +28,9 @@ func RunSurfaceMedia(t *testing.T, factory Factory) {
 		"ConcurrentPutsHoldTheQuota":      testSurfaceMediaConcurrentPuts,
 		"TenantsDoNotSeeEachOther":        testSurfaceMediaTenants,
 		"SetRefsReplacesAndRefusesUnheld": testSurfaceMediaSetRefs,
+		"MissingNamesWhatTheTenantLacks":  testSurfaceMediaMissing,
+		"CloseDropsTheExposuresRefs":      testSurfaceMediaCloseDropsRefs,
+		"TreeAndRefsAreOneWrite":          testSurfaceMediaTreeAndRefsAreOneWrite,
 		"CollectKeepsReferencedAndYoung":  testSurfaceMediaCollect,
 		"CollectTenantIgnoresGrace":       testSurfaceMediaCollectTenant,
 	} {
@@ -264,5 +269,95 @@ func testSurfaceMediaCollectTenant(t *testing.T, s store.Store) {
 	}
 	if n, _ := s.SurfaceMediaUsage(ctx, "t1"); n != 10 {
 		t.Errorf("t1 usage %d, want 10", n)
+	}
+}
+
+func testSurfaceMediaMissing(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	held := mkSurfaceMedia("t1", 'h', 10)
+	other := mkSurfaceMedia("t2", 'o', 10)
+	for _, m := range []store.SurfaceMedia{held, other} {
+		if _, err := s.SurfaceMediaPut(ctx, m, 1000); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unknown := mkSurfaceMedia("t1", 'u', 10).SHA256
+	got, err := s.SurfaceMediaMissing(ctx, "t1", []string{held.SHA256, other.SHA256, unknown, other.SHA256})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Another tenant's media is as missing as an unknown hash.
+	if want := []string{other.SHA256, unknown}; !slices.Equal(got, want) {
+		t.Errorf("missing = %v, want %v", got, want)
+	}
+	if got, err := s.SurfaceMediaMissing(ctx, "t1", []string{held.SHA256}); err != nil || len(got) != 0 {
+		t.Errorf("all held: %v, %v", got, err)
+	}
+}
+
+// A closed surface refers to nothing: its media may be collected after the
+// grace, while another surface's refs keep theirs.
+func testSurfaceMediaCloseDropsRefs(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	mine, theirs := mkSurfaceMedia("t1", 'm', 10), mkSurfaceMedia("t1", 'n', 10)
+	for _, m := range []store.SurfaceMedia{mine, theirs} {
+		if _, err := s.SurfaceMediaPut(ctx, m, 1000); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.SurfaceMediaSetRefs(ctx, "t1", "exp_1", []string{mine.SHA256}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SurfaceMediaSetRefs(ctx, "t1", "exp_2", []string{theirs.SHA256}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.WorkspaceExposureClose(ctx, "t1", "exp_1", store.WorkspaceExposureClosedUnexposed, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	removed, _, err := s.SurfaceMediaCollect(ctx, time.Now().Add(time.Hour), 100)
+	if err != nil || removed != 1 {
+		t.Fatalf("collect after close: %d %v, want the closed surface's one", removed, err)
+	}
+	if _, err := s.SurfaceMediaGet(ctx, "t1", theirs.SHA256); err != nil {
+		t.Errorf("the open surface's media was collected: %v", err)
+	}
+}
+
+// The tree and its refs are one write: a lost compare-and-set leaves the
+// winner's refs, and a hash the tenant does not hold refuses the tree too.
+func testSurfaceMediaTreeAndRefsAreOneWrite(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	createWorkspace(t, s, mkWorkspace("ws1", "acme", "run1", "w", "wk1"))
+	if _, err := s.WorkspaceExposureCreate(ctx, mkExposure("ex1", "acme", "ws1", 8790), 4); err != nil {
+		t.Fatal(err)
+	}
+	a, b := mkSurfaceMedia("acme", 'a', 10), mkSurfaceMedia("acme", 'b', 10)
+	for _, m := range []store.SurfaceMedia{a, b} {
+		if _, err := s.SurfaceMediaPut(ctx, m, 1000); err != nil {
+			t.Fatal(err)
+		}
+	}
+	str := func(v string) *string { return &v }
+	r1, r2 := str(`{"rev":1}`), str(`{"rev":2}`)
+	if ok, err := s.WorkspaceExposureSetTreeMedia(ctx, "acme", "ex1", nil, r1, []string{a.SHA256}); err != nil || !ok {
+		t.Fatalf("first write = %v, %v", ok, err)
+	}
+	// A stale writer loses and leaves a's ref in place.
+	if ok, err := s.WorkspaceExposureSetTreeMedia(ctx, "acme", "ex1", nil, r2, []string{b.SHA256}); err != nil || ok {
+		t.Fatalf("stale write = %v, %v; want a lost compare-and-set", ok, err)
+	}
+	var nf *store.ErrNotFound
+	if ok, err := s.WorkspaceExposureSetTreeMedia(ctx, "acme", "ex1", r1, r2, []string{strings.Repeat("9", 64)}); !errors.As(err, &nf) || ok {
+		t.Fatalf("an unheld hash = %v, %v; want NotFound", ok, err)
+	}
+	if e, err := s.WorkspaceExposureGet(ctx, "acme", "ex1"); err != nil || e.FluidTree == nil || *e.FluidTree != *r1 {
+		t.Fatalf("the refused write changed the tree: %v", err)
+	}
+	removed, _, err := s.SurfaceMediaCollect(ctx, time.Now().Add(time.Hour), 100)
+	if err != nil || removed != 1 {
+		t.Fatalf("collect = %d %v, want only b (unreferenced)", removed, err)
+	}
+	if _, err := s.SurfaceMediaGet(ctx, "acme", a.SHA256); err != nil {
+		t.Errorf("the winner's media was collected: %v", err)
 	}
 }

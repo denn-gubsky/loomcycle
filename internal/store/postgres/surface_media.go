@@ -19,12 +19,20 @@ func (s *Store) SurfaceMediaGet(ctx context.Context, tenantID, sha256 string) (s
 	return sqlshared.SurfaceMediaGet(ctx, s.shared(), tenantID, sha256)
 }
 
+func (s *Store) SurfaceMediaMissing(ctx context.Context, tenantID string, shas []string) ([]string, error) {
+	return sqlshared.SurfaceMediaMissing(ctx, s.shared(), tenantID, shas)
+}
+
 func (s *Store) SurfaceMediaUsage(ctx context.Context, tenantID string) (int64, error) {
 	return sqlshared.SurfaceMediaUsage(ctx, s.shared(), tenantID)
 }
 
 func (s *Store) SurfaceMediaSetRefs(ctx context.Context, tenantID, exposureID string, shas []string) error {
 	return sqlshared.SurfaceMediaSetRefs(ctx, s.shared(), tenantID, exposureID, shas)
+}
+
+func (s *Store) WorkspaceExposureSetTreeMedia(ctx context.Context, tenantID, id string, from, to *string, shas []string) (bool, error) {
+	return sqlshared.WorkspaceExposureSetTreeMedia(ctx, s.shared(), tenantID, id, from, to, shas)
 }
 
 func (s *Store) SurfaceMediaDropRefs(ctx context.Context, tenantID, exposureID string) error {

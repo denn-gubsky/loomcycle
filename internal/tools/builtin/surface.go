@@ -57,6 +57,12 @@ type Surface struct {
 	// intake (RFC IH §6.10): the HTTP server. nil refuses op=act.
 	Actor SurfaceAgentActor
 
+	// Docs reads a document's image asset for a tree that names one, and
+	// Media keeps what is pinned (RFC IR §4.2). nil Media refuses store
+	// sources.
+	Docs  *Document
+	Media SurfaceMediaStore
+
 	// awaitPoll and awaitRecheck are op=await's read and admission
 	// intervals; zero is the defaults. Tests shorten them.
 	awaitPoll, awaitRecheck time.Duration
@@ -310,7 +316,12 @@ func (s *Surface) Execute(ctx context.Context, raw json.RawMessage) (tools.Resul
 	}
 	if in.Op == "snapshot" && len(in.Tree) > 0 {
 		// A tree given as data (RFC IE §4.10): the workspace need show no
-		// surface, and its own is not read.
+		// surface, and its own is not read. The switch is read first: the
+		// given tree's pictures are pinned, which a refused snapshot must
+		// not leave behind.
+		if !s.Config.Snapshot.Enabled {
+			return workspaceRefusal("snapshot_off", "this runtime does not let agents take snapshots of surfaces (workspace.surface.snapshot.enabled is off)"), nil
+		}
 		src, refusal, ok := s.givenSnapshotSource(ctx, in)
 		if !ok {
 			return refusal, nil
@@ -447,6 +458,9 @@ func (s *Surface) open(ctx context.Context, owner lifecycle.Owner, pol tools.Wor
 		if !ok {
 			return refusal
 		}
+		if refusal, ok := s.pinMedia(ctx, row.TenantID, fluid.Tree{}, next); !ok {
+			return refusal
+		}
 		first = next
 	}
 	var data *fluid.Data
@@ -491,7 +505,7 @@ func (s *Surface) open(ctx context.Context, owner lifecycle.Owner, pol tools.Wor
 	}
 	stored, _ := json.Marshal(first)
 	text := string(stored)
-	if ok, err := s.Store.WorkspaceExposureSetTree(ctx, row.TenantID, e.ID, nil, &text); err != nil || !ok {
+	if ok, err := s.setTree(ctx, row.TenantID, e.ID, nil, first, text); err != nil || !ok {
 		s.withdraw(ctx, owner, row, e.ID, &text)
 		return workspaceRefusal("internal", "the surface's tree could not be kept")
 	}
@@ -687,6 +701,9 @@ func (s *Surface) change(ctx context.Context, row store.WorkspaceRow, exp store.
 	if !ok {
 		return refusal
 	}
+	if refusal, ok := s.pinMedia(ctx, row.TenantID, cur, next); !ok {
+		return refusal
+	}
 	if len(in.Data) > 0 {
 		if _, refusal, ok := s.newData(in.Data, 0); !ok {
 			return refusal
@@ -715,7 +732,7 @@ func (s *Surface) change(ctx context.Context, row store.WorkspaceRow, exp store.
 	}
 	stored, _ := json.Marshal(next)
 	text := string(stored)
-	if ok, err := s.Store.WorkspaceExposureSetTree(ctx, row.TenantID, exp.ID, exp.FluidTree, &text); err != nil {
+	if ok, err := s.setTree(ctx, row.TenantID, exp.ID, exp.FluidTree, next, text); err != nil {
 		return workspaceError(err, row.Name)
 	} else if !ok {
 		return workspaceRefusal("conflict", "the surface's tree changed while this command was made: read it again and retry")

@@ -31,6 +31,9 @@ type SurfaceMediaStore interface {
 	// SurfaceMediaGet is tenantID's media sha256, bytes included;
 	// *ErrNotFound when it is missing or another tenant's.
 	SurfaceMediaGet(ctx context.Context, tenantID, sha256 string) (SurfaceMedia, error)
+	// SurfaceMediaMissing is the shas tenantID does not hold, in the order
+	// given, each once; none when it holds them all. It reads no bytes.
+	SurfaceMediaMissing(ctx context.Context, tenantID string, shas []string) ([]string, error)
 	// SurfaceMediaUsage is the bytes of media tenantID stores.
 	SurfaceMediaUsage(ctx context.Context, tenantID string) (int64, error)
 	// SurfaceMediaSetRefs replaces the media exposureID of tenantID refers to
@@ -38,6 +41,10 @@ type SurfaceMediaStore interface {
 	// holds, else *ErrNotFound (Kind "surface_media") and the old set stays.
 	// An empty shas drops the exposure's refs.
 	SurfaceMediaSetRefs(ctx context.Context, tenantID, exposureID string, shas []string) error
+	// WorkspaceExposureSetTreeMedia is WorkspaceExposureSetTree with the
+	// exposure's refs replaced by shas in the same transaction. A lost
+	// compare-and-set writes neither; an unheld hash refuses both.
+	WorkspaceExposureSetTreeMedia(ctx context.Context, tenantID, id string, from, to *string, shas []string) (bool, error)
 	// SurfaceMediaDropRefs drops every ref of exposureID of tenantID; the
 	// media stay until SurfaceMediaCollect removes the ones left unreferenced.
 	SurfaceMediaDropRefs(ctx context.Context, tenantID, exposureID string) error
