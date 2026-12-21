@@ -342,6 +342,15 @@ type Request struct {
 	// adds the field but drivers ignore it.
 	Effort string `json:"-"`
 
+	// NoThinking asks for this one call to run without a thinking trace,
+	// whatever Effort says. Translate-or-drop: only the Ollama driver
+	// honours it (its `think:false`, which Ollama accepts for any model); a
+	// hosted driver ignores it, because switching thinking off there changes
+	// the cached prefix and costs more than the reasoning it saves. Set by a
+	// side call whose token cap a reasoning trace would use up (RFC IS
+	// suggestions).
+	NoThinking bool `json:"-"`
+
 	// ToolChoice constrains WHETHER and WHICH tool the model may call (RFC DG).
 	// The zero value is auto — today's behaviour, byte-identical — so an
 	// unopted request is unchanged on every driver.
