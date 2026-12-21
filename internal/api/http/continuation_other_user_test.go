@@ -13,6 +13,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
+	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
@@ -249,7 +250,7 @@ func TestSteer_ByAnotherUserWithholdsTheRunUsersScope(t *testing.T) {
 	} {
 		srv, prov := otherUserServer(t, true)
 		run := parkedChatOf(t, srv)
-		if _, err := srv.SteerRun(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), tc.principal), run.ID, "carry on", "api"); err != nil {
+		if _, err := srv.SteerRun(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), tc.principal), run.ID, "carry on", "api", connector.SteerSuggestion{}); err != nil {
 			t.Fatalf("%s: SteerRun: %v", tc.name, err)
 		}
 		waitFor(t, "the steered turn's model call", func() bool { return len(prov.calls()) > 0 })

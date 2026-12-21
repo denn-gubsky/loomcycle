@@ -40,7 +40,7 @@ type interactiveMock struct {
 	streamRunErr   error
 }
 
-func (m *interactiveMock) SteerRun(_ context.Context, runID, text, source string) (bool, error) {
+func (m *interactiveMock) SteerRun(_ context.Context, runID, text, source string, _ connector.SteerSuggestion) (bool, error) {
 	m.gotSteerRunID, m.gotSteerText, m.gotSteerSource = runID, text, source
 	return m.steerDelivered, m.steerErr
 }

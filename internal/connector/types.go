@@ -2923,3 +2923,12 @@ type OntologyPlacementOutcome struct {
 	// StatementID is the placement the add made, accepted, filed or found.
 	StatementID string `json:"statement_id,omitempty"`
 }
+
+// SteerSuggestion is what an operator turn says about the suggested next
+// message shown at the run's park (RFC IS). Used: the operator sent the
+// suggestion (the throttle resets). Skip: the next park makes no suggestion
+// call. The zero value says neither.
+type SteerSuggestion struct {
+	Used bool
+	Skip bool
+}

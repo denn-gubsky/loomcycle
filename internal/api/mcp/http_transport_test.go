@@ -180,7 +180,7 @@ func (m *httpMockConnector) RetuneRun(context.Context, string, connector.RunOver
 	return nil
 }
 
-func (m *httpMockConnector) SteerRun(context.Context, string, string, string) (bool, error) {
+func (m *httpMockConnector) SteerRun(context.Context, string, string, string, connector.SteerSuggestion) (bool, error) {
 	return false, errors.New("not implemented")
 }
 func (m *httpMockConnector) StreamRunEvents(context.Context, string, int64, connector.RunEventVisitor) error {
@@ -278,7 +278,7 @@ func (m *httpMockConnector) Decision(context.Context, json.RawMessage) (connecto
 func (m *httpMockConnector) DecisionModels(context.Context) (connector.DecisionModelList, bool) {
 	return connector.DecisionModelList{}, false
 }
-func (m *httpMockConnector) SteerRunContent(context.Context, string, []loop.PromptContentBlock, string) (bool, error) {
+func (m *httpMockConnector) SteerRunContent(context.Context, string, []loop.PromptContentBlock, string, connector.SteerSuggestion) (bool, error) {
 	return false, nil
 }
 func (m *httpMockConnector) PutInboxFile(context.Context, connector.InboxPutRequest) (connector.InboxPutResult, error) {

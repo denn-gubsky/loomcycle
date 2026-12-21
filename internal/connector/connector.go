@@ -872,7 +872,10 @@ type Connector interface {
 	//   ErrSteeringUnavailable — no steer registry wired. Transports: Unavailable.
 	//   ErrRunNotInFlight      — no live run for run_id (or cross-tenant). NotFound.
 	//   ErrSteerQueueFull      — the run's buffer is full. ResourceExhausted.
-	SteerRun(ctx context.Context, runID, text, source string) (delivered bool, err error)
+	//
+	// sg carries what the turn says about the suggested next message shown at
+	// the park (RFC IS): the operator took it, or wants none at the next park.
+	SteerRun(ctx context.Context, runID, text, source string, sg SteerSuggestion) (delivered bool, err error)
 
 	// SteerRunContent is SteerRun for a turn given as content blocks
 	// (trusted-text and untrusted-block, RFC HE owner ruling 2026-11-24): each
@@ -883,7 +886,7 @@ type Connector interface {
 	// (InvalidArgument / 400). An image block is refused: images go in a run's
 	// prompt. Reachable via POST /v1/runs/{run_id}/input with `content` and
 	// the gRPC RunInput RPC's `content`.
-	SteerRunContent(ctx context.Context, runID string, content []loop.PromptContentBlock, source string) (delivered bool, err error)
+	SteerRunContent(ctx context.Context, runID string, content []loop.PromptContentBlock, source string, sg SteerSuggestion) (delivered bool, err error)
 
 	// RetuneRun changes a LIVE run's per-run overrides WITHOUT delivering a turn
 	// — the canonical half of POST /v1/runs/{run_id}/retune and the RetuneRun

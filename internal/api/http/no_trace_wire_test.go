@@ -163,7 +163,7 @@ func TestNoTraceWire_ATokenMakesEveryRunItStartsNoTrace(t *testing.T) {
 		t.Errorf("a draft created through the connector: err = %v, want it refused", err)
 	}
 	s.SetSteerRegistry(steer.NewRegistry(8))
-	if _, err := s.SteerRun(quiet, run.ID, "a message "+canary, "api"); !errors.Is(err, runner.ErrRetentionUnsupported) {
+	if _, err := s.SteerRun(quiet, run.ID, "a message "+canary, "api", connector.SteerSuggestion{}); !errors.Is(err, runner.ErrRetentionUnsupported) {
 		t.Errorf("a message from a no-trace token: err = %v, want ErrRetentionUnsupported", err)
 	}
 	// Nor an answer to a question, nor feedback on a held answer: both are

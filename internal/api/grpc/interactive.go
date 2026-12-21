@@ -66,9 +66,9 @@ func (s *Server) RunInput(ctx context.Context, req *loomcyclepb.RunInputRequest)
 	var err error
 	if len(content) > 0 {
 		seg := segmentsFromProto([]*loomcyclepb.PromptSegment{{Role: "user", Content: content}})
-		delivered, err = s.connector.SteerRunContent(ctx, runID, seg[0].Content, store.InterruptResolvedByAPI)
+		delivered, err = s.connector.SteerRunContent(ctx, runID, seg[0].Content, store.InterruptResolvedByAPI, connector.SteerSuggestion{})
 	} else {
-		delivered, err = s.connector.SteerRun(ctx, runID, req.GetText(), store.InterruptResolvedByAPI)
+		delivered, err = s.connector.SteerRun(ctx, runID, req.GetText(), store.InterruptResolvedByAPI, connector.SteerSuggestion{})
 	}
 	switch {
 	case errors.Is(err, connector.ErrSteerContentInvalid):

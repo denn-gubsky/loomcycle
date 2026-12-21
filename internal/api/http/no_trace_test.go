@@ -486,7 +486,7 @@ func TestNoTrace_ARunInFlightIsUnpausableAndTakesNoMessages(t *testing.T) {
 		t.Errorf("run_config = %s, want only the mode", run.RunConfig)
 	}
 
-	if _, err := srv.SteerRun(context.Background(), run.ID, "a message "+canary, "api"); !errors.Is(err, runner.ErrRetentionUnsupported) {
+	if _, err := srv.SteerRun(context.Background(), run.ID, "a message "+canary, "api", connector.SteerSuggestion{}); !errors.Is(err, runner.ErrRetentionUnsupported) {
 		t.Errorf("a message to a no-trace run: err = %v, want ErrRetentionUnsupported", err)
 	}
 	if _, err := srv.retuneRun(context.Background(), run, &runOverridesWire{Model: "stub-model"}); !errors.Is(err, runner.ErrRetentionUnsupported) {

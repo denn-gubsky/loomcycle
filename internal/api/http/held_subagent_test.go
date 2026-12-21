@@ -147,7 +147,7 @@ func TestHeldSubagent_ARejectionFailsTheParentsCall(t *testing.T) {
 // it, so an operator can neither steer nor retune it.
 func TestHeldSubagent_TakesNoSteerOrRetune(t *testing.T) {
 	h, _, done, _, childRun := heldChild(t)
-	if _, err := h.srv.SteerRun(context.Background(), childRun, "do something else", "api"); !errors.Is(err, connector.ErrRunNotInFlight) {
+	if _, err := h.srv.SteerRun(context.Background(), childRun, "do something else", "api", connector.SteerSuggestion{}); !errors.Is(err, connector.ErrRunNotInFlight) {
 		t.Errorf("steer: err %v, want not in flight", err)
 	}
 	if _, err := h.srv.runForSteer(context.Background(), childRun); !errors.Is(err, connector.ErrRunNotInFlight) {
