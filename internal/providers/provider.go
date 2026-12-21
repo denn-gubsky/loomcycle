@@ -407,6 +407,15 @@ type PromptCacheOptions struct {
 	// TTL is the lifetime every breakpoint asks for: "" (the provider's
 	// default, 5m on Anthropic) or "1h".
 	TTL string
+	// UncachedTail leaves the request's LAST message out of the cached
+	// prefix: the conversation breakpoint goes on the message before it. A
+	// suggestion call (RFC IS §4.3) appends a one-off instruction to the
+	// next turn's request; with the breakpoint on that instruction the call
+	// writes a prefix no turn ever reads, and with it one message earlier the
+	// call writes the assistant's reply, which the next turn then reads (P0:
+	// half the overhead). Only drivers that place breakpoints read it; one
+	// with automatic prefix caching ignores it.
+	UncachedTail bool
 }
 
 // DocumentInput is one PDF of Request.Documents. Data is the raw base64 of the
@@ -1094,6 +1103,14 @@ const (
 	// steps. A reader gets it from that run's event stream while the walk runs
 	// and from the same stream, or the transcript, after it has ended.
 	EventTeamDecision EventType = "team_decision"
+
+	// EventPromptSuggestion carries the message the runtime predicts the
+	// operator will type next (RFC IS), made while an interactive run is
+	// parked. It follows the awaiting_input it belongs to; a client shows it
+	// in an empty input and treats it as stale once any later event arrives.
+	// LIVE ONLY (D6): never stored as an event row, never in a snapshot or a
+	// replay, never seen by the model. The PromptSuggestion field carries it.
+	EventPromptSuggestion EventType = "prompt_suggestion"
 )
 
 // Event is one streamed datum from a provider call (or, after the loop layer
@@ -1193,6 +1210,10 @@ type Event struct {
 	// TurnCancelled carries the structured payload on EventTurnCancelled (an
 	// operator turn-cancel, RFC BH). Nil on all other event types.
 	TurnCancelled *TurnCancelledEventInfo `json:"turn_cancelled,omitempty"`
+
+	// PromptSuggestion carries the structured payload on
+	// EventPromptSuggestion. Nil otherwise.
+	PromptSuggestion *PromptSuggestionEventInfo `json:"prompt_suggestion,omitempty"`
 
 	// SpawnChild carries the structured payload on EventSpawnChildStarted /
 	// EventSpawnChildResult (RFC X Phase 3 spawn ledger). Nil otherwise.
@@ -1493,6 +1514,15 @@ type UserInputEventInfo struct {
 type AwaitingInputEventInfo struct {
 	// SinceTurn is the iteration index the run parked at. Informational —
 	// lets the UI show "idle after N turns".
+	SinceTurn int `json:"since_turn"`
+}
+
+// PromptSuggestionEventInfo is the structured payload on
+// EventPromptSuggestion (RFC IS §4.5).
+type PromptSuggestionEventInfo struct {
+	// Text is the predicted next message, in the operator's words.
+	Text string `json:"text"`
+	// SinceTurn matches the awaiting_input the suggestion follows.
 	SinceTurn int `json:"since_turn"`
 }
 
