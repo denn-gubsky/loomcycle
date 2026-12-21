@@ -420,9 +420,17 @@ func u32(v uint32) []byte { return binary.BigEndian.AppendUint32(nil, v) }
 // avifFile is ftyp(major) + meta (an Exif item 1, an 8x6 ispe, iloc) +
 // the extra top-level boxes.
 func avifFile(major string, iloc []byte, extra ...[]byte) []byte {
+	return avifFileWith(major, true, iloc, extra...)
+}
+
+// avifFileWith is avifFile with or without its Exif item.
+func avifFileWith(major string, exif bool, iloc []byte, extra ...[]byte) []byte {
 	ftyp := isoBox("ftyp", []byte(major), u32(0), []byte("avifmif1"))
-	infe := isoFullBox("infe", 2, u16(1), u16(0), []byte("Exif"), []byte{0})
-	iinf := isoFullBox("iinf", 0, u16(1), infe)
+	iinf := isoFullBox("iinf", 0, u16(0))
+	if exif {
+		infe := isoFullBox("infe", 2, u16(1), u16(0), []byte("Exif"), []byte{0})
+		iinf = isoFullBox("iinf", 0, u16(1), infe)
+	}
 	ispe := isoFullBox("ispe", 0, u32(8), u32(6))
 	iprp := isoBox("iprp", isoBox("ipco", ispe))
 	meta := isoFullBox("meta", 0, iinf, iprp, iloc)
@@ -460,15 +468,26 @@ func TestCheckPicture_AVIFIlocCountPastItsBytesRefused(t *testing.T) {
 	}
 }
 
-// sequence is moov with one track of the given tkhd size and sample table.
-func sequence(w, h uint32, sampleTable []byte) []byte {
-	tkhd := isoFullBox("tkhd", 0, make([]byte, 72), u32(w<<16), u32(h<<16))
-	var stbl []byte
-	if sampleTable != nil {
-		stbl = isoBox("stbl", sampleTable)
-	} else {
-		stbl = isoBox("stbl")
+// av01Entry is an stsd holding one AV1 sample entry of w x h.
+func av01Entry(w, h uint16) []byte {
+	entry := isoBox("av01", make([]byte, 24), u16(w), u16(h), make([]byte, 50))
+	return isoFullBox("stsd", 0, u32(1), entry)
+}
+
+// stts is a time-to-sample table of the given runs of samples.
+func stts(runs ...uint32) []byte {
+	body := [][]byte{u32(uint32(len(runs)))}
+	for _, n := range runs {
+		body = append(body, u32(n), u32(1))
 	}
+	return isoFullBox("stts", 0, body...)
+}
+
+// sequence is moov with one track of the given tkhd size whose sample
+// table holds tables (an av01 sample entry of 8x6 unless one is given).
+func sequence(w, h uint32, tables ...[]byte) []byte {
+	tkhd := isoFullBox("tkhd", 0, make([]byte, 72), u32(w<<16), u32(h<<16))
+	stbl := isoBox("stbl", tables...)
 	return isoBox("moov", isoBox("trak", tkhd, isoBox("mdia", isoBox("minf", stbl))))
 }
 
@@ -480,13 +499,19 @@ func TestCheckPicture_AVIFSequenceTrackBoundsChecked(t *testing.T) {
 		file []byte
 		want error
 	}{
-		"ok":              {avifFile("avis", iloc, sequence(8, 6, stsz(3))), nil},
-		"stz2 ok":         {avifFile("avis", iloc, sequence(8, 6, stz2(3))), nil},
-		"wide track":      {avifFile("avis", iloc, sequence(20000, 6, stsz(3))), ErrDimensions},
-		"stsz frames":     {avifFile("avis", iloc, sequence(8, 6, stsz(2001))), ErrFrames},
-		"stz2 frames":     {avifFile("avis", iloc, sequence(8, 6, stz2(1<<31+5))), ErrFrames},
-		"no sample table": {avifFile("avis", iloc, sequence(8, 6, nil)), ErrMalformed},
-		"avis no moov":    {avifFile("avis", iloc), ErrMalformed},
+		"ok":              {avifFileWith("avis", false, iloc, sequence(8, 6, av01Entry(8, 6), stsz(3), stts(3))), nil},
+		"stz2 ok":         {avifFileWith("avis", false, iloc, sequence(8, 6, av01Entry(8, 6), stz2(3), stts(1, 2))), nil},
+		"wide track":      {avifFileWith("avis", false, iloc, sequence(20000, 6, av01Entry(8, 6), stsz(3), stts(3))), ErrDimensions},
+		"wide entry":      {avifFileWith("avis", false, iloc, sequence(8, 6, av01Entry(8, 20000), stsz(3), stts(3))), ErrDimensions},
+		"stsz frames":     {avifFileWith("avis", false, iloc, sequence(8, 6, av01Entry(8, 6), stsz(2001), stts(2001))), ErrFrames},
+		"stz2 frames":     {avifFileWith("avis", false, iloc, sequence(8, 6, av01Entry(8, 6), stz2(1<<31+5), stts(1<<31+5))), ErrFrames},
+		"stts frames":     {avifFileWith("avis", false, iloc, sequence(8, 6, av01Entry(8, 6), stsz(3), stts(3, 1<<31))), ErrMalformed},
+		"stts disagrees":  {avifFileWith("avis", false, iloc, sequence(8, 6, av01Entry(8, 6), stsz(1), stts(3000))), ErrMalformed},
+		"no stts":         {avifFileWith("avis", false, iloc, sequence(8, 6, av01Entry(8, 6), stsz(3))), ErrMalformed},
+		"no stsz":         {avifFileWith("avis", false, iloc, sequence(8, 6, av01Entry(8, 6), stts(3))), ErrMalformed},
+		"stts past bytes": {avifFileWith("avis", false, iloc, sequence(8, 6, av01Entry(8, 6), stsz(3), isoFullBox("stts", 0, u32(1<<30)))), ErrMalformed},
+		"no av01 track":   {avifFileWith("avis", false, iloc, sequence(8, 6, stsz(3), stts(3))), ErrMalformed},
+		"avis no moov":    {avifFileWith("avis", false, iloc), ErrMalformed},
 	} {
 		info, _, err := CheckPicture(c.file, lim)
 		if c.want == nil {
@@ -519,5 +544,64 @@ func TestCheckPicture_APNGFrameControlsMustMatchACTL(t *testing.T) {
 	}
 	if _, _, err := CheckPicture(insertAfterIHDR(plain, pngChunk("acTL", append(u32(2), u32(0)...)), fctl), lim); !errors.Is(err, ErrMalformed) {
 		t.Fatalf("acTL 2 with 1 fcTL: %v, want media_malformed", err)
+	}
+}
+
+// exifIloc is an iloc (version 0, 4-byte offsets and lengths) giving the
+// Exif item 1 the given extents.
+func exifIloc(entries ...[]byte) []byte {
+	body := [][]byte{{0x44, 0x00}, u16(uint16(len(entries)))}
+	return isoFullBox("iloc", 0, append(body, entries...)...)
+}
+
+// ilocEntry is item id with extents of (offset, length) pairs.
+func ilocEntry(id uint16, extents ...uint32) []byte {
+	out := append(u16(id), u16(0)...)
+	out = append(out, u16(uint16(len(extents)/2))...)
+	for _, e := range extents {
+		out = append(out, u32(e)...)
+	}
+	return out
+}
+
+// avifWithExif is avifFile whose Exif item 1 is a canary payload at the
+// file's end, located by the iloc entries entriesFor(offset, length) makes.
+func avifWithExif(entriesFor func(off, n uint32) [][]byte) []byte {
+	payload := []byte("\x00\x00\x00\x00MM\x00*" + gpsSecret)
+	// The iloc's size does not depend on the offsets, so build once to
+	// learn where the payload lands, then again with it.
+	probe := avifFile("avif", exifIloc(entriesFor(0, 0)...))
+	off, n := uint32(len(probe)), uint32(len(payload))
+	return append(avifFile("avif", exifIloc(entriesFor(off, n)...)), payload...)
+}
+
+func TestCheckPicture_AVIFExifItemZeroed(t *testing.T) {
+	in := avifWithExif(func(off, n uint32) [][]byte { return [][]byte{ilocEntry(1, off, n)} })
+	_, out, err := CheckPicture(in, lim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertNoSecrets(t, out)
+}
+
+// A metadata item located twice, with no extent, or not at all cannot be
+// trusted to be zeroed: refused.
+func TestCheckPicture_AVIFMetadataItemNotSurelyZeroedRefused(t *testing.T) {
+	for name, entries := range map[string]func(off, n uint32) [][]byte{
+		"listed twice, first empty": func(off, n uint32) [][]byte {
+			return [][]byte{ilocEntry(1), ilocEntry(1, off, n)}
+		},
+		"listed twice": func(off, n uint32) [][]byte {
+			return [][]byte{ilocEntry(1, off, n), ilocEntry(1, off, n)}
+		},
+		"no extents":  func(off, n uint32) [][]byte { return [][]byte{ilocEntry(1)} },
+		"not located": func(off, n uint32) [][]byte { return [][]byte{ilocEntry(2, off, n)} },
+		"another item twice": func(off, n uint32) [][]byte {
+			return [][]byte{ilocEntry(1, off, n), ilocEntry(2, off, n), ilocEntry(2, off, n)}
+		},
+	} {
+		if _, _, err := CheckPicture(avifWithExif(entries), lim); !errors.Is(err, ErrMalformed) {
+			t.Errorf("%s: %v, want media_malformed", name, err)
+		}
 	}
 }

@@ -199,8 +199,13 @@ func avifDimensions(b []byte, metaKids []box) (uint64, uint64, error) {
 
 // avifSequence reads an image sequence's tracks: the largest width and
 // height of their headers (tkhd, 16.16 fixed point) and AV1 sample entries,
-// and the largest sample count (stsz or stz2). A moov with no sample count
-// is refused: the frames would go unbounded.
+// and the frames of the AV1 tracks.
+//
+// A player counts a track's frames from its time-to-sample table (stts)
+// as much as from its sample sizes (stsz or stz2), so each AV1 track must
+// carry both and they must agree: a file that showed the bound one count
+// and a player another would pass the bound and play past it. A moov with
+// no AV1 track is refused: its frames would go unbounded.
 func avifSequence(b []byte, moov box) (w, h, frames uint64, err error) {
 	traks, err := children(b, moov, 0)
 	if err != nil {
@@ -239,40 +244,91 @@ func avifSequence(b []byte, moov box) (w, h, frames uint64, err error) {
 		if !ok {
 			continue
 		}
-		tables, err := children(b, x, 0) // x is the stbl
+		t, err := avifTrackTables(b, x)
 		if err != nil {
 			return 0, 0, 0, err
 		}
-		for _, t := range tables {
-			switch t.typ {
-			case "stsz", "stz2": // both carry the count at the same offset
-				if t.end-t.payload < 12 {
-					return 0, 0, 0, malformed("avif: short %s", t.typ)
+		w, h = max(w, t.w), max(h, t.h)
+		if !t.av1 {
+			continue
+		}
+		if !t.haveSizes || !t.haveTimes {
+			return 0, 0, 0, malformed("avif: an AV1 track without both stsz/stz2 and stts")
+		}
+		if t.sizes != t.times {
+			return 0, 0, 0, malformed("avif: a track of %d sample sizes and %d sample times", t.sizes, t.times)
+		}
+		frames = max(frames, t.sizes)
+		counted = true
+	}
+	if !counted {
+		return 0, 0, 0, malformed("avif: image sequence without an AV1 track")
+	}
+	return w, h, frames, nil
+}
+
+// avifTrack is what one track's sample table says.
+type avifTrack struct {
+	w, h                 uint64
+	av1                  bool
+	sizes, times         uint64
+	haveSizes, haveTimes bool
+}
+
+// avifTrackTables reads stbl: its AV1 sample entries' sizes, its sample
+// count (stsz or stz2) and the sum of its time-to-sample runs (stts). A
+// second table of one kind is refused, so the two counts cannot be read
+// from different copies.
+func avifTrackTables(b []byte, stbl box) (avifTrack, error) {
+	var t avifTrack
+	tables, err := children(b, stbl, 0)
+	if err != nil {
+		return t, err
+	}
+	for _, x := range tables {
+		switch x.typ {
+		case "stsz", "stz2": // both carry the count at the same offset
+			if t.haveSizes {
+				return t, malformed("avif: a second sample size table")
+			}
+			if x.end-x.payload < 12 {
+				return t, malformed("avif: short %s", x.typ)
+			}
+			t.sizes, t.haveSizes = uint64(binary.BigEndian.Uint32(b[x.payload+8:])), true
+		case "stts":
+			if t.haveTimes {
+				return t, malformed("avif: a second stts")
+			}
+			if x.end-x.payload < 8 {
+				return t, malformed("avif: short stts")
+			}
+			n := uint64(binary.BigEndian.Uint32(b[x.payload+4:]))
+			if n > uint64((x.end-x.payload-8)/8) {
+				return t, malformed("avif: stts declares %d entries", n)
+			}
+			for i := uint64(0); i < n; i++ {
+				t.times += uint64(binary.BigEndian.Uint32(b[x.payload+8+int(i)*8:]))
+			}
+			t.haveTimes = true
+		case "stsd":
+			entries, err := children(b, x, 8) // version, flags, entry count
+			if err != nil {
+				return t, err
+			}
+			for _, e := range entries {
+				if e.typ != "av01" {
+					continue
 				}
-				frames = max(frames, uint64(binary.BigEndian.Uint32(b[t.payload+8:])))
-				counted = true
-			case "stsd":
-				entries, err := children(b, t, 8) // version, flags, entry count
-				if err != nil {
-					return 0, 0, 0, err
+				if e.end-e.payload < 28 {
+					return t, malformed("avif: short av01 sample entry")
 				}
-				for _, e := range entries {
-					if e.typ != "av01" {
-						continue
-					}
-					if e.end-e.payload < 28 {
-						return 0, 0, 0, malformed("avif: short av01 sample entry")
-					}
-					w = max(w, uint64(binary.BigEndian.Uint16(b[e.payload+24:])))
-					h = max(h, uint64(binary.BigEndian.Uint16(b[e.payload+26:])))
-				}
+				t.av1 = true
+				t.w = max(t.w, uint64(binary.BigEndian.Uint16(b[e.payload+24:])))
+				t.h = max(t.h, uint64(binary.BigEndian.Uint16(b[e.payload+26:])))
 			}
 		}
 	}
-	if !counted {
-		return 0, 0, 0, malformed("avif: image sequence without a sample count")
-	}
-	return w, h, frames, nil
+	return t, nil
 }
 
 // avifMetadataItems is the ids of the Exif and XMP items iinf declares.
@@ -365,7 +421,11 @@ const (
 // Every count is held to the bytes left to hold it before it drives a loop,
 // and the field sizes to the spec's 0, 4 or 8 bytes with a nonzero length
 // size, so no entry reads zero bytes: a small table cannot declare more
-// work than its own size. The walk stops once every id is handled.
+// work than its own size.
+//
+// Each metadata item must be located exactly once, with at least one
+// extent, and no item may be listed twice: otherwise a reader could take
+// its payload from an entry the walk did not zero.
 func zeroAVIFItems(out []byte, metaKids []box, ids map[uint32]bool) error {
 	iloc, ok := findBox(metaKids, "iloc")
 	if !ok {
@@ -405,6 +465,10 @@ func zeroAVIFItems(out []byte, metaKids []box, ids map[uint32]bool) error {
 	seen, extentsSeen := map[uint64]bool{}, uint64(0)
 	for i := uint64(0); i < count && r.ok; i++ {
 		id := r.n(idSize)
+		if seen[id] {
+			return malformed("avif: iloc lists item %d twice", id)
+		}
+		seen[id] = true
 		method := uint64(0)
 		if version != 0 {
 			method = r.n(2) & 0xF
@@ -415,6 +479,9 @@ func zeroAVIFItems(out []byte, metaKids []box, ids map[uint32]bool) error {
 		extentsSeen += extents
 		if extentsSeen > maxIlocExtents || extents > uint64((r.end-r.p)/minExtent) {
 			return malformed("avif: iloc declares %d extents", extents)
+		}
+		if ids[uint32(id)] && extents == 0 {
+			return malformed("avif: metadata item %d without extents", id)
 		}
 		for j := uint64(0); j < extents && r.ok; j++ {
 			r.n(idxSize)
@@ -445,15 +512,14 @@ func zeroAVIFItems(out []byte, metaKids []box, ids map[uint32]bool) error {
 			}
 			clear(out[from+off : from+off+n])
 		}
-		if ids[uint32(id)] && r.ok {
-			seen[id] = true
-			if len(seen) == len(ids) {
-				return nil
-			}
-		}
 	}
 	if !r.ok {
 		return malformed("avif: short iloc")
+	}
+	for id := range ids {
+		if !seen[uint64(id)] {
+			return malformed("avif: metadata item %d not located", id)
+		}
 	}
 	return nil
 }
