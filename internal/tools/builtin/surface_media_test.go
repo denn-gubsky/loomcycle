@@ -455,7 +455,7 @@ func TestSurfacePin_AShownHashTheTenantLacksStaysWithoutARef(t *testing.T) {
 	}
 	f.s.Store = f.st.(SurfaceStore)
 	b, _ := json.Marshal(next.Root)
-	if ok, err := f.s.setTree(ctx, "tnt", "xp1", nil, next, string(b)); err != nil || !ok {
+	if ok, err := f.s.setTree(ctx, "tnt", "xp1", nil, cur, next, string(b)); err != nil || !ok {
 		t.Fatalf("setTree = %v, %v", ok, err)
 	}
 	pinned := srcOf(t, next, "b", "src").Media
@@ -464,5 +464,14 @@ func TestSurfacePin_AShownHashTheTenantLacksStaysWithoutARef(t *testing.T) {
 	}
 	if _, err := f.st.SurfaceMediaGet(ctx, "tnt", pinned); err != nil {
 		t.Fatal(err)
+	}
+
+	// A hash the tenant lacks that the current tree did not show (a picture
+	// pinned for this write and released before it) refuses the write.
+	fresh := pinTree(t, `{"id":"z","type":"image","src":{"media":"`+strings.Repeat("e", 64)+`"}}`)
+	fb, _ := json.Marshal(fresh.Root)
+	from := string(b)
+	if ok, err := f.s.setTree(ctx, "tnt", "xp1", &from, next, fresh, string(fb)); err == nil && ok {
+		t.Fatal("a write naming a picture the tenant lacks, not shown before, was taken")
 	}
 }

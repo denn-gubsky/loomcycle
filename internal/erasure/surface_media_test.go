@@ -13,8 +13,10 @@ import (
 
 // RFC IR §4.2: an erasure removes the pictures the subject's surfaces
 // pinned that no other user's surface shows; one another user's surface
-// still shows is kept and named in Retained. The report and a dry run count
-// them and remove nothing.
+// still shows is kept and named in Retained. A picture nobody refers to (say
+// another user's, in its grace after their surface closed) is not the
+// subject's: it is neither counted nor removed. The report and a dry run
+// count them and remove nothing.
 func TestService_ErasesTheSurfaceMediaOnlyTheSubjectsSurfacesShow(t *testing.T) {
 	s := newSvc(t)
 	ctx := context.Background()
@@ -40,7 +42,7 @@ func TestService_ErasesTheSurfaceMediaOnlyTheSubjectsSurfacesShow(t *testing.T) 
 		}
 		return m.SHA256
 	}
-	hers, shared := put("alice's own picture"), put("a picture both show")
+	hers, shared, graced := put("alice's own picture"), put("a picture both show"), put("bob's picture in its grace")
 	if err := s.Store.SurfaceMediaSetRefs(ctx, "acme", "xp_alice", []string{hers, shared}); err != nil {
 		t.Fatal(err)
 	}
@@ -71,10 +73,24 @@ func TestService_ErasesTheSurfaceMediaOnlyTheSubjectsSurfacesShow(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Deleted["workspace_surface_media"] != 1 || held(hers) || !held(shared) {
-		t.Errorf("deleted %d, hers held %v, shared held %v; want 1, false, true", res.Deleted["workspace_surface_media"], held(hers), held(shared))
+	if res.Deleted["workspace_surface_media"] != 1 || held(hers) || !held(shared) || !held(graced) {
+		t.Errorf("deleted %d, hers held %v, shared held %v, graced held %v; want 1, false, true, true",
+			res.Deleted["workspace_surface_media"], held(hers), held(shared), held(graced))
 	}
 	if res.Retained["workspace_surface_media"] == "" {
 		t.Error("the kept shared picture is not named in Retained")
+	}
+
+	// Bob shares nothing with anyone now: his erasure keeps no picture back,
+	// so Retained says nothing of one.
+	resBob, err := s.Execute(ctx, erasure.ExecuteRequest{Tenant: "acme", Subject: "bob", Confirm: "bob"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resBob.Deleted["workspace_surface_media"] != 1 || held(shared) || !held(graced) {
+		t.Errorf("bob: deleted %d, shared held %v, graced held %v; want 1, false, true", resBob.Deleted["workspace_surface_media"], held(shared), held(graced))
+	}
+	if resBob.Retained["workspace_surface_media"] != "" {
+		t.Error("Retained names a kept picture though none was kept")
 	}
 }

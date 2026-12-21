@@ -117,7 +117,16 @@ const surfaceRestoreRun = "snapshot-restore"
 // captureParkedSurface is the parked persistent surface of durable row r,
 // or nil when it keeps none. A row it cannot read travels without it, with
 // the reason a capture warning would give.
-func captureParkedSurface(ctx context.Context, s store.Store, r store.WorkspaceRow, mediaLeft *int64) (*WorkspaceSurfaceEntry, error) {
+// mediaBudget is what is left of a capture's media bound, and the pictures
+// it already carries by (tenant, hash): one several surfaces show travels
+// and is charged once, with the first, and restore finds it held for the
+// rest.
+type mediaBudget struct {
+	left    int64
+	carried map[string]bool
+}
+
+func captureParkedSurface(ctx context.Context, s store.Store, r store.WorkspaceRow, budget *mediaBudget) (*WorkspaceSurfaceEntry, error) {
 	if r.Lifetime != store.WorkspaceLifetimeDurable {
 		return nil, nil
 	}
@@ -168,6 +177,10 @@ func captureParkedSurface(ctx context.Context, s store.Store, r store.WorkspaceR
 		// left of the capture's media bound; one the tenant no longer holds
 		// draws missing here already and travels as nothing.
 		for _, sha := range fluid.MediaRefs(tree) {
+			key := e.TenantID + "\x00" + sha
+			if budget.carried[key] {
+				continue
+			}
 			m, err := s.SurfaceMediaGet(ctx, e.TenantID, sha)
 			var nf *store.ErrNotFound
 			if errors.As(err, &nf) {
@@ -176,11 +189,12 @@ func captureParkedSurface(ctx context.Context, s store.Store, r store.WorkspaceR
 			if err != nil {
 				return nil, err
 			}
-			if m.Size > *mediaLeft {
+			if m.Size > budget.left {
 				out.MediaOmitted = append(out.MediaOmitted, sha)
 				continue
 			}
-			*mediaLeft -= m.Size
+			budget.left -= m.Size
+			budget.carried[key] = true
 			out.Media = append(out.Media, WorkspaceSurfaceMediaEntry{SHA256: m.SHA256, MediaType: m.MediaType, Bytes: m.Data})
 		}
 		return out, nil
@@ -334,13 +348,17 @@ func restoredMedia(ctx context.Context, s store.Store, tenantID string, sec *Wor
 		if b == nil {
 			break
 		}
-		sum := sha256.Sum256(m.Bytes)
-		digest := hex.EncodeToString(sum[:])
-		if !want[m.SHA256] || seen[m.SHA256] || digest != m.SHA256 {
-			note(fmt.Sprintf("its picture %s is not one its tree names, or does not hash to what it says; dropped", m.SHA256))
-			continue
+		if seen[m.SHA256] {
+			continue // a repeat of one already taken (or dropped)
 		}
 		seen[m.SHA256] = true
+		sum := sha256.Sum256(m.Bytes)
+		digest := hex.EncodeToString(sum[:])
+		if !want[m.SHA256] || digest != m.SHA256 {
+			// want holds only 64-hex hashes, so a forged name is never echoed.
+			note("a picture it carries is not one its tree names, or does not hash to what it says; dropped")
+			continue
+		}
 		info, clean, err := media.CheckPicture(m.Bytes, media.PictureLimits(b.MaxPictureBytes))
 		if err != nil || !bytes.Equal(clean, m.Bytes) || info.MediaType != m.MediaType {
 			note(fmt.Sprintf("its picture %s is not one a pin here would keep; it draws missing", m.SHA256))

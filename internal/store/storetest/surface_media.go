@@ -32,9 +32,9 @@ func RunSurfaceMedia(t *testing.T, factory Factory) {
 		"CloseDropsTheExposuresRefs":      testSurfaceMediaCloseDropsRefs,
 		"TreeAndRefsAreOneWrite":          testSurfaceMediaTreeAndRefsAreOneWrite,
 		"WorkspaceDeleteDropsItsRefs":     testSurfaceMediaWorkspaceDeleteDropsRefs,
-		"CountReleasableIsOneUsers":       testSurfaceMediaCountReleasable,
+		"OfSubjectSplitsSharedMedia":      testSurfaceMediaOfSubject,
 		"CollectKeepsReferencedAndYoung":  testSurfaceMediaCollect,
-		"CollectTenantIgnoresGrace":       testSurfaceMediaCollectTenant,
+		"ReleaseKeepsReferenced":          testSurfaceMediaRelease,
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, cleanup := factory(t)
@@ -251,10 +251,10 @@ func testSurfaceMediaCollect(t *testing.T, s store.Store) {
 	}
 }
 
-func testSurfaceMediaCollectTenant(t *testing.T, s store.Store) {
+func testSurfaceMediaRelease(t *testing.T, s store.Store) {
 	ctx := context.Background()
-	ref, loose, other := mkSurfaceMedia("t1", 'a', 10), mkSurfaceMedia("t1", 'b', 20), mkSurfaceMedia("t2", 'c', 40)
-	for _, m := range []store.SurfaceMedia{ref, loose, other} {
+	ref, loose, untouched, other := mkSurfaceMedia("t1", 'a', 10), mkSurfaceMedia("t1", 'b', 20), mkSurfaceMedia("t1", 'e', 30), mkSurfaceMedia("t2", 'b', 40)
+	for _, m := range []store.SurfaceMedia{ref, loose, untouched, other} {
 		if _, err := s.SurfaceMediaPut(ctx, m, 1000); err != nil {
 			t.Fatal(err)
 		}
@@ -262,15 +262,24 @@ func testSurfaceMediaCollectTenant(t *testing.T, s store.Store) {
 	if err := s.SurfaceMediaSetRefs(ctx, "t1", "exp_1", []string{ref.SHA256}); err != nil {
 		t.Fatal(err)
 	}
-	removed, freed, err := s.SurfaceMediaCollectTenant(ctx, "t1")
+	// Named: the referenced one stays, the young unreferenced one goes (no
+	// grace); one not named stays whatever it is; another tenant's of the
+	// same hash is untouched.
+	removed, freed, err := s.SurfaceMediaRelease(ctx, "t1", []string{ref.SHA256, loose.SHA256, strings.Repeat("f", 64)})
 	if err != nil || removed != 1 || freed != 20 {
-		t.Fatalf("collect tenant: %d %d %v, want the young unreferenced row", removed, freed, err)
+		t.Fatalf("release: %d %d %v, want the young unreferenced named row", removed, freed, err)
+	}
+	if _, err := s.SurfaceMediaGet(ctx, "t1", untouched.SHA256); err != nil {
+		t.Errorf("a hash not named was released: %v", err)
 	}
 	if _, err := s.SurfaceMediaGet(ctx, "t2", other.SHA256); err != nil {
-		t.Errorf("another tenant's media collected: %v", err)
+		t.Errorf("another tenant's media released: %v", err)
 	}
-	if n, _ := s.SurfaceMediaUsage(ctx, "t1"); n != 10 {
-		t.Errorf("t1 usage %d, want 10", n)
+	if n, _ := s.SurfaceMediaUsage(ctx, "t1"); n != 40 {
+		t.Errorf("t1 usage %d, want 40", n)
+	}
+	if removed, _, err := s.SurfaceMediaRelease(ctx, "t1", nil); err != nil || removed != 0 {
+		t.Errorf("release of nothing: %d %v", removed, err)
 	}
 }
 
@@ -399,10 +408,11 @@ func testSurfaceMediaWorkspaceDeleteDropsRefs(t *testing.T, s store.Store) {
 	}
 }
 
-// What an erasure of one user would free: media only that user's surfaces
-// refer to, and media nobody refers to; never one another user's surface
-// shows, nor another tenant's.
-func testSurfaceMediaCountReleasable(t *testing.T, s store.Store) {
+// What an erasure of one user may free: media only that user's surfaces
+// refer to; one another user's surface shows too is shared; one nobody
+// refers to (another user's picture in its grace) and another tenant's are
+// neither.
+func testSurfaceMediaOfSubject(t *testing.T, s store.Store) {
 	ctx := context.Background()
 	alice := mkWorkspace("wa", "acme", "run1", "a", "wk1")
 	bob := mkWorkspace("wb", "acme", "run2", "b", "wk1")
@@ -429,10 +439,12 @@ func testSurfaceMediaCountReleasable(t *testing.T, s store.Store) {
 	if err := s.SurfaceMediaSetRefs(ctx, "acme", "exb", []string{shared.SHA256}); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := s.SurfaceMediaCountReleasable(ctx, "acme", "alice"); err != nil || n != 2 {
-		t.Errorf("alice's releasable = %d %v, want 2 (her own and the loose one)", n, err)
+	gotOnly, gotShared, err := s.SurfaceMediaOfSubject(ctx, "acme", "alice")
+	if err != nil || len(gotOnly) != 1 || gotOnly[0] != only.SHA256 || len(gotShared) != 1 || gotShared[0] != shared.SHA256 {
+		t.Errorf("alice's = %v %v %v, want only [%s] shared [%s]", gotOnly, gotShared, err, only.SHA256, shared.SHA256)
 	}
-	if n, err := s.SurfaceMediaCountReleasable(ctx, "acme", "bob"); err != nil || n != 1 {
-		t.Errorf("bob's releasable = %d %v, want 1 (the loose one)", n, err)
+	gotOnly, gotShared, err = s.SurfaceMediaOfSubject(ctx, "acme", "bob")
+	if err != nil || len(gotOnly) != 0 || len(gotShared) != 1 || gotShared[0] != shared.SHA256 {
+		t.Errorf("bob's = %v %v %v, want only none, shared [%s]", gotOnly, gotShared, err, shared.SHA256)
 	}
 }

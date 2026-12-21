@@ -132,16 +132,42 @@ func TestSnapshotSurface_CaptureHoldsPicturesToItsBound(t *testing.T) {
 			row = r
 		}
 	}
-	left := a.Size // room for the first only
-	e, err := captureParkedSurface(context.Background(), w.st, row, &left)
+	budget := &mediaBudget{left: a.Size, carried: map[string]bool{}} // room for the first only
+	e, err := captureParkedSurface(context.Background(), w.st, row, budget)
 	if err != nil || e == nil {
 		t.Fatal(e, err)
 	}
-	if len(e.Media) != 1 || len(e.MediaOmitted) != 1 || left != 0 {
-		t.Fatalf("carried %d, omitted %v, left %d; want 1, 1, 0", len(e.Media), e.MediaOmitted, left)
+	if len(e.Media) != 1 || len(e.MediaOmitted) != 1 || budget.left != 0 {
+		t.Fatalf("carried %d, omitted %v, left %d; want 1, 1, 0", len(e.Media), e.MediaOmitted, budget.left)
 	}
 	if e.Media[0].SHA256 != a.SHA256 && e.Media[0].SHA256 != b.SHA256 {
 		t.Errorf("carried %s, which the tree does not show", e.Media[0].SHA256)
+	}
+
+	// A second surface showing the same pictures carries and is charged for
+	// none again: the first carried what fit.
+	budget.left = 1 << 20
+	again, err := captureParkedSurface(context.Background(), w.st, row, budget)
+	if err != nil || again == nil {
+		t.Fatal(again, err)
+	}
+	if len(again.Media) != 1 || again.Media[0].SHA256 == e.Media[0].SHA256 {
+		t.Errorf("the second capture carried %d (first %s): want only the one the first left out", len(again.Media), e.Media[0].SHA256)
+	}
+}
+
+// The capture's media are held to 3/8 of its max bytes, whatever the bound
+// asks, so their base64 never takes the envelope past its cap.
+func TestSnapshotSurface_MediaHeldToTheEnvelope(t *testing.T) {
+	for _, c := range []struct{ asked, max, want int64 }{
+		{0, DefaultMaxBytes, DefaultSurfaceMediaMaxBytes},
+		{1 << 30, DefaultMaxBytes, DefaultMaxBytes / 8 * 3},
+		{1 << 20, DefaultMaxBytes, 1 << 20},
+		{0, 8 << 20, 3 << 20},
+	} {
+		if got := surfaceMediaBound(c.asked, c.max); got != c.want {
+			t.Errorf("surfaceMediaBound(%d, %d) = %d, want %d", c.asked, c.max, got, c.want)
+		}
 	}
 }
 

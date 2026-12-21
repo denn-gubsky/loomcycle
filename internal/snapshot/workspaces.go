@@ -167,7 +167,7 @@ func captureWorkspaces(ctx context.Context, s store.Store, out *WorkspacesSectio
 		return fmt.Errorf("snapshot workspaces: %w", err)
 	}
 	out.Entries = make([]WorkspaceEntry, 0, len(rows))
-	mediaLeft := mediaBytes
+	budget := &mediaBudget{left: mediaBytes, carried: map[string]bool{}}
 	for _, r := range rows {
 		if r.OwnerKind != store.WorkspaceOwnerRun && r.OwnerKind != store.WorkspaceOwnerParked {
 			continue
@@ -175,7 +175,7 @@ func captureWorkspaces(ctx context.Context, s store.Store, out *WorkspacesSectio
 		if r.State != store.WorkspaceReady && r.State != store.WorkspaceLost {
 			continue
 		}
-		surface, err := captureParkedSurface(ctx, s, r, &mediaLeft)
+		surface, err := captureParkedSurface(ctx, s, r, budget)
 		if err != nil {
 			return fmt.Errorf("snapshot workspaces: the parked surface of %s: %w", r.ID, err)
 		}

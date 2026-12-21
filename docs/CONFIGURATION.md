@@ -5377,7 +5377,7 @@ workspace:
       max_video_mb: 100    # one video; default 100; at most 2048
       max_audio_mb: 32     # one audio file; default 32; at most 512
       max_tenant_mb: 2048  # the tenant's surface media store, every surface's pinned files together; default 2048; at most 1048576
-      max_snapshot_mb: 256 # the pinned pictures a runtime snapshot carries for its parked surfaces, all together; default 256; at most 1024
+      max_snapshot_mb: 128 # the pinned pictures a runtime snapshot carries for its parked surfaces, all together; default 128; at most 192 (and 3/8 of the capture's max_bytes)
 ```
 
 - **What else it needs.** A surface is an exposed page with declared channels, so `workspace.expose.enabled` and `workspace.link.enabled` must be on too (else `Surface op=open` is refused `expose_off` or `link_off`), and a workspace worker that reports the label `link`. For the person's events to arrive as turns and to wake a parked interactive run, `channel_listen.enabled` (§9q); without it the agent reads them with `Channel op=await` or `subscribe`.

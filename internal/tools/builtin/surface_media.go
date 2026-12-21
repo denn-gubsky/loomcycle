@@ -238,24 +238,25 @@ func (s *Surface) pinOne(ctx context.Context, tenantID string, src fluid.Source)
 	return m.SHA256, tools.Result{}, true
 }
 
-// setTree stores a surface's tree by compare-and-set and, in the same
-// transaction, the media it refers to (RFC IR §10), its prepared reactions'
-// included, so nothing it may show is collected. Without a media store it
-// is the plain write.
-func (s *Surface) setTree(ctx context.Context, tenantID, id string, from *string, t fluid.Tree, text string) (bool, error) {
+// setTree stores t, the tree a command made from cur, by compare-and-set
+// and, in the same transaction, the media it refers to (RFC IR §10), its
+// prepared reactions' included, so nothing it may show is collected.
+// Without a media store it is the plain write. A hash the tenant lacks that cur already showed (pinMedia lets it stay:
+// a restored surface whose picture did not come) draws missing and is no
+// ref. Any other hash the tenant lacks stays among the refs, so the write is
+// refused: a picture pinned for this write and released before it (an
+// erasure) is never dropped silently.
+func (s *Surface) setTree(ctx context.Context, tenantID, id string, from *string, cur, t fluid.Tree, text string) (bool, error) {
 	if s.Media == nil {
 		return s.Store.WorkspaceExposureSetTree(ctx, tenantID, id, from, &text)
 	}
 	refs := fluid.MediaRefs(t)
-	if len(refs) > 0 {
-		// A hash the tree keeps but the tenant lacks (pinMedia lets one the
-		// surface already showed stay) draws missing and is no ref: the
-		// write's refs name only media the tenant holds.
+	if shown := fluid.MediaRefs(cur); len(refs) > 0 && len(shown) > 0 {
 		missing, err := s.Media.SurfaceMediaMissing(ctx, tenantID, refs)
 		if err != nil {
 			return false, err
 		}
-		refs = slices.DeleteFunc(refs, func(sha string) bool { return slices.Contains(missing, sha) })
+		refs = slices.DeleteFunc(refs, func(sha string) bool { return slices.Contains(missing, sha) && slices.Contains(shown, sha) })
 	}
 	return s.Media.WorkspaceExposureSetTreeMedia(ctx, tenantID, id, from, &text, refs)
 }

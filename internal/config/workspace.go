@@ -204,8 +204,9 @@ type WorkspaceSurfaceMedia struct {
 	MaxTenantMB int `yaml:"max_tenant_mb,omitempty"`
 	// MaxSnapshotMB bounds the pinned pictures a runtime snapshot carries
 	// for its parked surfaces, all together (RFC IR §4.11); those past it
-	// restore drawing missing. Default 256, at most 1024: the envelope is
-	// JSON, so they travel as base64 inside its own bound.
+	// restore drawing missing. Default 128, at most 192: the envelope is
+	// JSON, so they travel as base64 (a third larger) inside its own 512 MiB
+	// bound, and a capture holds them to 3/8 of its max_bytes besides.
 	MaxSnapshotMB int `yaml:"max_snapshot_mb,omitempty"`
 }
 
@@ -386,8 +387,8 @@ const (
 	MaxWorkspaceSurfaceMediaMaxAudioMB        = 512
 	DefaultWorkspaceSurfaceMediaMaxTenantMB   = 2048
 	MaxWorkspaceSurfaceMediaMaxTenantMB       = 1 << 20
-	DefaultWorkspaceSurfaceMediaMaxSnapshotMB = 256
-	MaxWorkspaceSurfaceMediaMaxSnapshotMB     = 1024
+	DefaultWorkspaceSurfaceMediaMaxSnapshotMB = 128
+	MaxWorkspaceSurfaceMediaMaxSnapshotMB     = 192
 )
 
 // WorkspaceLinkConfig is `workspace.link` (RFC HL §6, §7): whether an agent

@@ -53,13 +53,16 @@ type SurfaceMediaStore interface {
 	// each tenant's usage in the same transaction. It reports how many rows
 	// and bytes it removed.
 	SurfaceMediaCollect(ctx context.Context, olderThan time.Time, limit int) (removed int, bytes int64, err error)
-	// SurfaceMediaCountReleasable counts tenantID's media that no exposure
-	// of a user other than subject refers to: what SurfaceMediaCollectTenant
-	// removes once subject's surfaces are closed (an erasure's dry run).
-	SurfaceMediaCountReleasable(ctx context.Context, tenantID, subject string) (int, error)
-	// SurfaceMediaCollectTenant removes every unreferenced media of tenantID
-	// whatever its age, for erasing a tenant once its surfaces are gone.
-	SurfaceMediaCollectTenant(ctx context.Context, tenantID string) (removed int, bytes int64, err error)
+	// SurfaceMediaOfSubject is the media subject's own surfaces (exposures
+	// whose user is subject) refer to in tenantID: only, those no other
+	// user's surface refers to, and shared, those another's does too. An
+	// erasure reads it before it closes the subject's surfaces.
+	SurfaceMediaOfSubject(ctx context.Context, tenantID, subject string) (only, shared []string, err error)
+	// SurfaceMediaRelease removes those of shas in tenantID that nothing
+	// refers to now, whatever their age, and lowers the usage: an erasure's
+	// step once the subject's surfaces are closed. A hash a surface still
+	// refers to is kept.
+	SurfaceMediaRelease(ctx context.Context, tenantID string, shas []string) (removed int, bytes int64, err error)
 }
 
 // SurfaceMedia is one stored media file of a tenant, named by the SHA-256
