@@ -129,6 +129,26 @@ func serveHarnessWith(t *testing.T, check string, reduce, framed bool, o browser
 	mux := http.NewServeMux()
 	mux.HandleFunc(base, func(w http.ResponseWriter, r *http.Request) {
 		rest := "/" + strings.TrimPrefix(r.URL.Path, base)
+		if sha, ok := strings.CutPrefix(rest, "/_fluid/media/"); ok {
+			// A pinned picture (RFC IR): the harness holds two, one of them
+			// slow, as a picture still on its way; any other hash is one the
+			// tree does not name, 404 as the core answers it.
+			switch sha {
+			case harnessMediaSlow:
+				select {
+				case <-time.After(time.Second):
+				case <-r.Context().Done():
+				}
+			case harnessMedia, harnessMediaPoster:
+			default:
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Content-Type", "image/png")
+			w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
+			_, _ = w.Write(onePixelPNG)
+			return
+		}
 		if strings.HasPrefix(rest, "/_fluid/tiles/") {
 			// A map's tile (RFC HR P7): a one-pixel PNG, as the core serves
 			// one, under the picture policy.
