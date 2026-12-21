@@ -267,3 +267,24 @@ func TestPage_ClaimedToastIsTrueForTheClaimerToo(t *testing.T) {
 		t.Errorf("shell.js lacks the neutral claimed toast")
 	}
 }
+
+// PolicyFor names the page's own origins in connect-src for WebKit, which
+// matches 'self' against a sandboxed page's opaque origin (RFC IR P0), and
+// names nothing but a plain http or https origin: a Host header cannot add
+// a directive, a wildcard or a path.
+func TestPolicyFor_NamesOnlyPlainOriginsInConnectSrc(t *testing.T) {
+	got := PolicyFor("https://Loom.example:8443", "http://loom.example:8443", "https://loom.example:8443", "http://[::1]:8080", "http://127.0.0.1")
+	want := strings.Replace(Policy, "connect-src 'self'", "connect-src 'self' https://loom.example:8443 http://loom.example:8443 http://[::1]:8080 http://127.0.0.1", 1)
+	if got != want {
+		t.Errorf("PolicyFor = %q\nwant %q", got, want)
+	}
+	for _, bad := range []string{"", "https://", "https://a.example; script-src *", "https://*.example", "https://a.example/path",
+		"javascript:alert(1)", "ftp://a.example", "https://a example", "https://a.example:99999x", "'self'", "https://-a.example", "data:"} {
+		if got := PolicyFor(bad); got != Policy {
+			t.Errorf("PolicyFor(%q) = %q, want the policy unchanged", bad, got)
+		}
+	}
+	if strings.Count(PolicyFor("https://a.example"), "connect-src") != 1 {
+		t.Error("PolicyFor wrote a second connect-src")
+	}
+}
