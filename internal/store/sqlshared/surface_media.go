@@ -144,24 +144,49 @@ func SurfaceMediaSetRefs(ctx context.Context, db DB, tenantID, exposureID string
 		return errors.New("surface_media_refs: exposure_id is required")
 	}
 	return db.InTx(ctx, func(tx Querier) error {
-		if err := lockSurfaceMediaUsage(ctx, tx, tenantID); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `DELETE FROM surface_media_refs WHERE tenant_id = ? AND exposure_id = ?`, tenantID, exposureID); err != nil {
-			return err
-		}
-		for _, sha := range shas {
-			var one int
-			if err := tx.QueryRow(ctx, `SELECT 1 FROM surface_media WHERE tenant_id = ? AND sha256 = ?`, tenantID, sha).Scan(&one); err != nil {
-				return NotFound(err, "surface_media", sha)
-			}
-			if _, err := tx.Exec(ctx, `INSERT INTO surface_media_refs (tenant_id, exposure_id, sha256) VALUES (?, ?, ?)
-				ON CONFLICT (tenant_id, exposure_id, sha256) DO NOTHING`, tenantID, exposureID, sha); err != nil {
-				return err
-			}
-		}
-		return nil
+		return setSurfaceMediaRefs(ctx, tx, tenantID, exposureID, shas)
 	})
+}
+
+// setSurfaceMediaRefs replaces exposureID's refs inside the caller's
+// transaction; one hash the tenant does not hold refuses them all.
+func setSurfaceMediaRefs(ctx context.Context, tx Querier, tenantID, exposureID string, shas []string) error {
+	if err := lockSurfaceMediaUsage(ctx, tx, tenantID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM surface_media_refs WHERE tenant_id = ? AND exposure_id = ?`, tenantID, exposureID); err != nil {
+		return err
+	}
+	for _, sha := range shas {
+		var one int
+		if err := tx.QueryRow(ctx, `SELECT 1 FROM surface_media WHERE tenant_id = ? AND sha256 = ?`, tenantID, sha).Scan(&one); err != nil {
+			return NotFound(err, "surface_media", sha)
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO surface_media_refs (tenant_id, exposure_id, sha256) VALUES (?, ?, ?)
+			ON CONFLICT (tenant_id, exposure_id, sha256) DO NOTHING`, tenantID, exposureID, sha); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// WorkspaceExposureSetTreeMedia is WorkspaceExposureSetTree with the
+// exposure's media refs replaced by shas in the same transaction: the refs
+// always describe the tree that won its compare-and-set, never an older
+// write's that finished later. A lost compare-and-set writes neither.
+func WorkspaceExposureSetTreeMedia(ctx context.Context, db DB, tenantID, id string, from, to *string, shas []string) (bool, error) {
+	var won bool
+	err := db.InTx(ctx, func(tx Querier) error {
+		var err error
+		if won, err = WorkspaceExposureSetTree(ctx, tx, tenantID, id, from, to); err != nil || !won {
+			return err
+		}
+		return setSurfaceMediaRefs(ctx, tx, tenantID, id, shas)
+	})
+	if err != nil {
+		return false, err
+	}
+	return won, nil
 }
 
 // SurfaceMediaDropRefs drops every ref of exposureID.

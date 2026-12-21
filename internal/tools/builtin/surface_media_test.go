@@ -162,7 +162,7 @@ func TestSurfacePin_AlreadyPinnedSourceIsNotReadAgain(t *testing.T) {
 	if err := os.Remove(filepath.Join(f.docs, "logo.png")); err != nil {
 		t.Fatal(err)
 	}
-	b, _ := json.Marshal(first.Root)
+	b, _ := json.Marshal(fluid.FindNode(first, "a"))
 	next := pinTree(t, `{"id":"b","type":"text","text":"x"}`, string(b))
 	f.mustPin(t, first, next)
 	if got := srcOf(t, next, "a", "src").Media; got != sha {
@@ -188,7 +188,7 @@ func TestSurfacePin_RefusesWhatTheRunMayNotShow(t *testing.T) {
 		{name: "media off", node: `{"volume":{"name":"docs","path":"logo.png"}}`, want: "media_off", off: true},
 		{name: "an unknown bare hash", node: `{"media":"` + strings.Repeat("e", 64) + `"}`, want: "media_unknown"},
 		{name: "no Document grant", node: `{"document":{"scope":"user","chunk_id":"c1"}}`, want: "Document", tools: []string{"Surface", "Read"}},
-		{name: "a chunk with no asset", node: `{"document":{"scope":"user","chunk_id":"nochunk"}}`, want: "media_not_found"},
+		{name: "no such chunk", node: `{"document":{"scope":"user","chunk_id":"nochunk"}}`, want: "no such chunk"},
 		{name: "an empty inbox", node: `{"inbox":"att/a.png"}`, want: "media_unavailable"},
 	}
 	for _, c := range cases {
@@ -352,5 +352,80 @@ func TestSurfaceSnapshot_BundlesThePinnedPicturesShown(t *testing.T) {
 	}
 	if room != 1<<20-int64(len(pic)) {
 		t.Errorf("room left %d", room)
+	}
+}
+
+// A kept source whose media the tenant no longer holds (a restored
+// surface, or one collected) is read and pinned again, so the refs the
+// write records never name nothing.
+func TestSurfacePin_KeptSourceWhoseMediaIsGoneIsPinnedAgain(t *testing.T) {
+	f := newPinFixture(t)
+	first := pinTree(t, `{"id":"a","type":"image","src":{"volume":{"name":"docs","path":"logo.png"}}}`)
+	f.mustPin(t, fluid.Tree{}, first)
+	sha := srcOf(t, first, "a", "src").Media
+	// Nothing refers to it, so the collector takes it.
+	if n, _, err := f.st.SurfaceMediaCollect(context.Background(), time.Now().Add(48*time.Hour), 100); err != nil || n != 1 {
+		t.Fatalf("collect = %d %v", n, err)
+	}
+	b, _ := json.Marshal(fluid.FindNode(first, "a"))
+	next := pinTree(t, string(b))
+	f.mustPin(t, first, next)
+	if got := srcOf(t, next, "a", "src").Media; got != sha {
+		t.Fatalf("media = %q, want %q again", got, sha)
+	}
+	if _, err := f.st.SurfaceMediaGet(context.Background(), "tnt", sha); err != nil {
+		t.Errorf("the source was not pinned again: %v", err)
+	}
+}
+
+// A deleted document's picture is not shown: the chunk is read as the
+// Document tool reads it before its asset is.
+func TestSurfacePin_DeletedDocumentsAssetIsRefused(t *testing.T) {
+	f := newPinFixture(t)
+	out, res := docExec(t, f.d, f.ctx, `{"op":"create_document","scope":"user","title":"Album"}`)
+	if res.IsError {
+		t.Fatal(res.Text)
+	}
+	docID := out["document_id"].(string)
+	chunk, res := docExec(t, f.d, f.ctx, fmt.Sprintf(`{"op":"create_chunk","scope":"user","document_id":%q,"title":"owl","type":"image"}`, docID))
+	if res.IsError {
+		t.Fatal(res.Text)
+	}
+	id := chunk["id"].(string)
+	if _, res := docExec(t, f.d, f.ctx, fmt.Sprintf(`{"op":"set_asset","scope":"user","id":%q,"media_type":"image/png","data":%q}`,
+		id, base64.StdEncoding.EncodeToString(testPNG(t)))); res.IsError {
+		t.Fatal(res.Text)
+	}
+	if _, res := docExec(t, f.d, f.ctx, fmt.Sprintf(`{"op":"delete_document","scope":"user","id":%q}`, docID)); res.IsError {
+		t.Fatal(res.Text)
+	}
+	res = f.pin(t, fluid.Tree{}, pinTree(t, `{"id":"a","type":"image","src":{"document":{"scope":"user","chunk_id":"`+id+`"}}}`))
+	if !res.IsError {
+		t.Fatal("a deleted document's picture was pinned")
+	}
+}
+
+// With snapshots off, a given tree is refused before its pictures are read
+// or kept.
+func TestSurfaceSnapshot_OffPinsNothing(t *testing.T) {
+	f := newFluidFixture(t)
+	f.surface.Config.Media.Enabled = true
+	f.surface.Media = f.st
+	docs := t.TempDir()
+	if err := os.WriteFile(filepath.Join(docs, "logo.png"), testPNG(t), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := tools.UpdateRunPolicy(f.runCtx(t, "alice", "", wsSurface), func(p *tools.RunPolicy) {
+		p.Tools = []string{"Workspace", "Surface", "Read"}
+		p.Volumes = tools.VolumePolicyValue{Active: true, Bindings: []tools.VolumeBinding{{Name: "docs", Root: docs, Default: true}}}
+	})
+	f.mustOK(t, ctx, `{"op":"open","name":"shots"}`)
+	res := f.surfaceCall(t, ctx, `{"op":"snapshot","workspace":"shots","tree":{"id":"r","type":"stack","children":[
+		{"id":"a","type":"image","src":{"volume":{"name":"docs","path":"logo.png"}}}]}}`)
+	if !res.IsError || !strings.Contains(res.Text, "snapshot_off") {
+		t.Fatalf("got %s", res.Text)
+	}
+	if n, _ := f.st.SurfaceMediaUsage(context.Background(), "acme"); n != 0 {
+		t.Errorf("a refused snapshot kept %d bytes of media", n)
 	}
 }

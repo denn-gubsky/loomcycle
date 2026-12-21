@@ -30,7 +30,7 @@ import (
 type SurfaceMediaStore interface {
 	SurfaceMediaPut(ctx context.Context, m store.SurfaceMedia, maxTenantBytes int64) (store.SurfaceMedia, error)
 	SurfaceMediaMissing(ctx context.Context, tenantID string, shas []string) ([]string, error)
-	SurfaceMediaSetRefs(ctx context.Context, tenantID, exposureID string, shas []string) error
+	WorkspaceExposureSetTreeMedia(ctx context.Context, tenantID, id string, from, to *string, shas []string) (bool, error)
 }
 
 // maxPinsPerCommand bounds the store sources one command reads; a source
@@ -76,7 +76,30 @@ func (s *Surface) pinMedia(ctx context.Context, tenantID string, cur, next fluid
 			kept[src.Key()+"\x00"+src.Media] = true
 		}
 	}
-	var bare []string
+	// Every hash the tree would keep must be one the tenant still holds: a
+	// bare one, and one kept from the current tree (a restored surface's
+	// may never have come with it, and a lapsed one may be collected).
+	var held []string
+	for _, site := range sites {
+		if src, ok := fluid.ParseSource(site.Props[site.Key]); ok && src.Media != "" &&
+			(src.Kind == fluid.SourceMedia || kept[src.Key()+"\x00"+src.Media]) {
+			held = append(held, src.Media)
+		}
+	}
+	gone := map[string]bool{}
+	if len(held) > 0 {
+		if s.Media == nil {
+			return workspaceRefusal("media_off", "this runtime keeps no surface media"), false
+		}
+		missing, err := s.Media.SurfaceMediaMissing(ctx, tenantID, held)
+		if err != nil {
+			slog.WarnContext(ctx, "surface: cannot read the media store", "tenant", tenantID, "err", err)
+			return workspaceRefusal("internal", "the surface media store could not be read"), false
+		}
+		for _, sha := range missing {
+			gone[sha] = true
+		}
+	}
 	pinned := map[string]string{} // source key -> hash, read once per command
 	for _, site := range sites {
 		raw := site.Props[site.Key]
@@ -85,10 +108,15 @@ func (s *Surface) pinMedia(ctx context.Context, tenantID string, cur, next fluid
 			continue
 		}
 		if src.Kind == fluid.SourceMedia {
-			bare = append(bare, src.Media)
+			if gone[src.Media] {
+				// Under R1 any run of the tenant may show a hash it
+				// holds, so saying which one it lacks tells nothing more.
+				return workspaceRefusal("media_unknown", fmt.Sprintf("this tenant holds no pinned media %s; name a store source (document, volume or inbox) to pin it", src.Media)), false
+			}
 			continue
 		}
-		if !src.IsStore() || kept[src.Key()+"\x00"+src.Media] {
+		// A kept source whose file is gone is read again, as a new one is.
+		if !src.IsStore() || (kept[src.Key()+"\x00"+src.Media] && !gone[src.Media]) {
 			continue
 		}
 		if !s.Config.Media.Enabled || s.Media == nil {
@@ -111,19 +139,6 @@ func (s *Surface) pinMedia(ctx context.Context, tenantID string, cur, next fluid
 			return workspaceRefusal("invalid_tree", err.Error()), false
 		}
 		site.Props[site.Key] = withHash
-	}
-	if len(bare) > 0 {
-		if s.Media == nil {
-			return workspaceRefusal("media_off", "this runtime keeps no surface media"), false
-		}
-		missing, err := s.Media.SurfaceMediaMissing(ctx, tenantID, bare)
-		if err != nil {
-			slog.WarnContext(ctx, "surface: cannot read the media store", "tenant", tenantID, "err", err)
-			return workspaceRefusal("internal", "the surface media store could not be read"), false
-		}
-		if len(missing) > 0 {
-			return workspaceRefusal("media_unknown", fmt.Sprintf("this tenant holds no pinned media %s; name a store source (document, volume or inbox) to pin it", missing[0])), false
-		}
 	}
 	if len(pinned) > 0 {
 		if err := fluid.Validate(next.Root, s.limits()); err != nil {
@@ -152,9 +167,17 @@ func (s *Surface) pinOne(ctx context.Context, tenantID string, src fluid.Source)
 		if s.Docs == nil {
 			return "", workspaceRefusal("media_unavailable", "documents are not available on this runtime"), false
 		}
+		// The chunk as get_chunk reads it first: its document's rules, a
+		// deleted document and a withheld chunk all refuse here, as they
+		// would refuse the Document tool. ReadAsset alone is the HTTP
+		// route's read and checks less.
+		if _, _, res, ok := (refStores{Docs: s.Docs}).readChunk(ctx, ref); !ok {
+			return "", res, false
+		}
 		mt, data, found, err := s.Docs.ReadAsset(ctx, src.Scope, src.ChunkID)
 		if err != nil {
-			return "", workspaceRefusal("media_unavailable", fmt.Sprintf("%s: %v", name, err)), false
+			slog.WarnContext(ctx, "surface: cannot read a document's asset", "scope", src.Scope, "chunk_id", src.ChunkID, "err", err)
+			return "", workspaceRefusal("media_unavailable", name+" could not be read"), false
 		}
 		if !found {
 			return "", workspaceRefusal("media_not_found", name+" has no image asset you may read"), false
@@ -203,24 +226,13 @@ func (s *Surface) pinOne(ctx context.Context, tenantID string, src fluid.Source)
 	return m.SHA256, tools.Result{}, true
 }
 
-// setMediaRefs records the media the stored tree may show, once its write
-// has won (RFC IR §10). A failure is logged, not refused: the tree is
-// stored, and the next write records them again.
-func (s *Surface) setMediaRefs(ctx context.Context, tenantID, exposureID string, t fluid.Tree, had bool) {
+// setTree stores a surface's tree by compare-and-set and, in the same
+// transaction, the media it refers to (RFC IR §10), its prepared reactions'
+// included, so nothing it may show is collected. Without a media store it
+// is the plain write.
+func (s *Surface) setTree(ctx context.Context, tenantID, id string, from *string, t fluid.Tree, text string) (bool, error) {
 	if s.Media == nil {
-		return
+		return s.Store.WorkspaceExposureSetTree(ctx, tenantID, id, from, &text)
 	}
-	refs := fluid.MediaRefs(t)
-	if len(refs) == 0 && !had {
-		return
-	}
-	if err := s.Media.SurfaceMediaSetRefs(ctx, tenantID, exposureID, refs); err != nil {
-		slog.WarnContext(ctx, "surface: cannot record the media a surface shows", "tenant", tenantID, "exposure_id", exposureID, "err", err)
-	}
-}
-
-// mediaHeld reports whether a stored tree's text names any pinned media:
-// whether a write replacing it must replace its refs too.
-func mediaHeld(text *string) bool {
-	return text != nil && strings.Contains(*text, `"`+fluid.SourceMedia+`"`)
+	return s.Media.WorkspaceExposureSetTreeMedia(ctx, tenantID, id, from, &text, fluid.MediaRefs(t))
 }

@@ -316,7 +316,12 @@ func (s *Surface) Execute(ctx context.Context, raw json.RawMessage) (tools.Resul
 	}
 	if in.Op == "snapshot" && len(in.Tree) > 0 {
 		// A tree given as data (RFC IE §4.10): the workspace need show no
-		// surface, and its own is not read.
+		// surface, and its own is not read. The switch is read first: the
+		// given tree's pictures are pinned, which a refused snapshot must
+		// not leave behind.
+		if !s.Config.Snapshot.Enabled {
+			return workspaceRefusal("snapshot_off", "this runtime does not let agents take snapshots of surfaces (workspace.surface.snapshot.enabled is off)"), nil
+		}
 		src, refusal, ok := s.givenSnapshotSource(ctx, in)
 		if !ok {
 			return refusal, nil
@@ -500,11 +505,10 @@ func (s *Surface) open(ctx context.Context, owner lifecycle.Owner, pol tools.Wor
 	}
 	stored, _ := json.Marshal(first)
 	text := string(stored)
-	if ok, err := s.Store.WorkspaceExposureSetTree(ctx, row.TenantID, e.ID, nil, &text); err != nil || !ok {
+	if ok, err := s.setTree(ctx, row.TenantID, e.ID, nil, first, text); err != nil || !ok {
 		s.withdraw(ctx, owner, row, e.ID, &text)
 		return workspaceRefusal("internal", "the surface's tree could not be kept")
 	}
-	s.setMediaRefs(ctx, row.TenantID, e.ID, first, false)
 	dataRev := 0
 	if data != nil {
 		stored, _ := json.Marshal(*data)
@@ -728,12 +732,11 @@ func (s *Surface) change(ctx context.Context, row store.WorkspaceRow, exp store.
 	}
 	stored, _ := json.Marshal(next)
 	text := string(stored)
-	if ok, err := s.Store.WorkspaceExposureSetTree(ctx, row.TenantID, exp.ID, exp.FluidTree, &text); err != nil {
+	if ok, err := s.setTree(ctx, row.TenantID, exp.ID, exp.FluidTree, next, text); err != nil {
 		return workspaceError(err, row.Name)
 	} else if !ok {
 		return workspaceRefusal("conflict", "the surface's tree changed while this command was made: read it again and retry")
 	}
-	s.setMediaRefs(ctx, row.TenantID, exp.ID, next, mediaHeld(exp.FluidTree))
 	out := map[string]any{"workspace": row.Name, "rev": next.Rev}
 	if len(in.Data) > 0 {
 		values := in.Data

@@ -41,6 +41,10 @@ type SurfaceMediaStore interface {
 	// holds, else *ErrNotFound (Kind "surface_media") and the old set stays.
 	// An empty shas drops the exposure's refs.
 	SurfaceMediaSetRefs(ctx context.Context, tenantID, exposureID string, shas []string) error
+	// WorkspaceExposureSetTreeMedia is WorkspaceExposureSetTree with the
+	// exposure's refs replaced by shas in the same transaction. A lost
+	// compare-and-set writes neither; an unheld hash refuses both.
+	WorkspaceExposureSetTreeMedia(ctx context.Context, tenantID, id string, from, to *string, shas []string) (bool, error)
 	// SurfaceMediaDropRefs drops every ref of exposureID of tenantID; the
 	// media stay until SurfaceMediaCollect removes the ones left unreferenced.
 	SurfaceMediaDropRefs(ctx context.Context, tenantID, exposureID string) error
