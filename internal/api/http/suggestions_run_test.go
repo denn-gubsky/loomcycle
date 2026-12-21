@@ -66,6 +66,16 @@ func (p *suggestionProvider) calls() int {
 
 func suggestionsServer(t *testing.T) (*httptest.Server, *suggestionProvider, *storesqlite.Store) {
 	t.Helper()
+	srv, prov, st := newSuggestionsServer(t)
+	ts := httptest.NewServer(srv.Mux())
+	t.Cleanup(ts.Close)
+	return ts, prov, st
+}
+
+// newSuggestionsServer is the fixture's Server, for a test that drives it over
+// another transport (gRPC) as well.
+func newSuggestionsServer(t *testing.T) (*Server, *suggestionProvider, *storesqlite.Store) {
+	t.Helper()
 	cfg := &config.Config{
 		Defaults: config.Defaults{Provider: "stub", Model: "stub-model"},
 		Agents: map[string]config.AgentDef{
@@ -89,9 +99,7 @@ func suggestionsServer(t *testing.T) (*httptest.Server, *suggestionProvider, *st
 	t.Cleanup(func() { _ = st.Close() })
 	srv := New(cfg, &stubResolver{p: prov}, []tools.Tool{}, concurrency.New(4, 4, 100*time.Millisecond), st)
 	srv.SetSteerRegistry(steer.NewRegistry(0))
-	ts := httptest.NewServer(srv.Mux())
-	t.Cleanup(ts.Close)
-	return ts, prov, st
+	return srv, prov, st
 }
 
 const suggestionsSegs = `"segments":[{"role":"user","content":[{"type":"trusted-text","text":"hi"}]}]`

@@ -64,11 +64,12 @@ func (s *Server) RunInput(ctx context.Context, req *loomcyclepb.RunInputRequest)
 	}
 	var delivered bool
 	var err error
+	sg := connector.SteerSuggestion{Used: req.GetSuggestionUsed(), Skip: req.GetSkipSuggestion()} // RFC IS
 	if len(content) > 0 {
 		seg := segmentsFromProto([]*loomcyclepb.PromptSegment{{Role: "user", Content: content}})
-		delivered, err = s.connector.SteerRunContent(ctx, runID, seg[0].Content, store.InterruptResolvedByAPI, connector.SteerSuggestion{})
+		delivered, err = s.connector.SteerRunContent(ctx, runID, seg[0].Content, store.InterruptResolvedByAPI, sg)
 	} else {
-		delivered, err = s.connector.SteerRun(ctx, runID, req.GetText(), store.InterruptResolvedByAPI, connector.SteerSuggestion{})
+		delivered, err = s.connector.SteerRun(ctx, runID, req.GetText(), store.InterruptResolvedByAPI, sg)
 	}
 	switch {
 	case errors.Is(err, connector.ErrSteerContentInvalid):
