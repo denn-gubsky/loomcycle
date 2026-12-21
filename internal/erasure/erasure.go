@@ -1038,6 +1038,7 @@ func (s *Service) Execute(ctx context.Context, req ExecuteRequest) (Result, erro
 		"chats", "memory_rows", "path_entries", templatesPlane, fileProvenancePlane,
 		"acl_memberships", "acl_bindings", "acl_token_bindings",
 		"credentials", "token_limits", "usage_carry", "interrupts", outboundDeliveryPlane, surfacePresencePlane, surfaceMembersPlane,
+		surfaceMediaPlane,
 	}, store.AuthSubjectFamilies()...) {
 		res.Deleted[plane] = 0
 	}

@@ -113,6 +113,11 @@ type RestoreOptions struct {
 	// the snapshot's and checks feeds with the defaults.
 	SurfacePages *SurfacePageBounds
 
+	// SurfaceMedia holds a restored parked surface's pinned pictures to
+	// this host's surface media store (RFC IR §4.11). nil (media off here)
+	// puts none: the pictures draw missing.
+	SurfaceMedia *SurfaceMediaBounds
+
 	// CapturedAt is when the snapshot was captured, as the TARGET's own
 	// stored snapshot row says (a restore by id); never the envelope's
 	// created_at, which the file states. A restored parked surface's times

@@ -261,7 +261,7 @@ var tableCoverageMap = map[string]tableCoverage{
 	// surfaces themselves are not restored live either; a surface shown
 	// again on the target re-pins from its sources.
 	"surface_media": {Kind: coverOmitted, Backends: onBoth,
-		Reason: "binary pictures/video/audio pinned by surfaces, up to the tenant bound, outside the JSON envelope's size; re-pinned from their sources on the target"},
+		Reason: "not carried as a table: the pictures a parked surface shows travel in its workspace entry (RFC IR §4.11) within max_snapshot_mb, and the rest are re-pinned from their sources on the target"},
 	"surface_media_refs": {Kind: coverOmitted, Backends: onBoth,
 		Reason: "which exposure refers to which surface_media row; derived from the surfaces' trees, and the media are not carried"},
 	"surface_media_usage": {Kind: coverOmitted, Backends: onBoth,

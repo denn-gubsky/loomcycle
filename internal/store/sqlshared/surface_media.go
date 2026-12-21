@@ -195,6 +195,28 @@ func SurfaceMediaDropRefs(ctx context.Context, q Querier, tenantID, exposureID s
 	return err
 }
 
+// dropSurfaceMediaRefsOf drops the refs of every exposure of workspace
+// workspaceID, inside the caller's transaction.
+func dropSurfaceMediaRefsOf(ctx context.Context, q Querier, tenantID, workspaceID string) error {
+	_, err := q.Exec(ctx, `DELETE FROM surface_media_refs WHERE tenant_id = ? AND exposure_id IN
+		(SELECT id FROM workspace_exposures WHERE tenant_id = ? AND workspace_id = ?)`, tenantID, tenantID, workspaceID)
+	return err
+}
+
+// SurfaceMediaCountReleasable counts tenantID's media that no exposure of
+// another user refers to: what collecting the tenant would remove once
+// subject's surfaces are gone.
+func SurfaceMediaCountReleasable(ctx context.Context, q Querier, tenantID, subject string) (int, error) {
+	var n int
+	err := q.QueryRow(ctx, `SELECT COUNT(*) FROM surface_media m WHERE m.tenant_id = ? AND NOT EXISTS (
+		SELECT 1 FROM surface_media_refs r JOIN workspace_exposures e ON e.tenant_id = r.tenant_id AND e.id = r.exposure_id
+		WHERE r.tenant_id = m.tenant_id AND r.sha256 = m.sha256 AND e.user_id <> ?)`, tenantID, subject).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("surface_media count releasable: %w", err)
+	}
+	return n, nil
+}
+
 type surfaceMediaKey struct{ tenant, sha string }
 
 // SurfaceMediaCollect removes at most limit unreferenced media older than

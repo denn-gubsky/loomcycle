@@ -35,6 +35,10 @@ func (s *Store) WorkspaceExposureSetTreeMedia(ctx context.Context, tenantID, id 
 	return sqlshared.WorkspaceExposureSetTreeMedia(ctx, s.shared(), tenantID, id, from, to, shas)
 }
 
+func (s *Store) SurfaceMediaCountReleasable(ctx context.Context, tenantID, subject string) (int, error) {
+	return sqlshared.SurfaceMediaCountReleasable(ctx, s.shared(), tenantID, subject)
+}
+
 func (s *Store) SurfaceMediaDropRefs(ctx context.Context, tenantID, exposureID string) error {
 	return sqlshared.SurfaceMediaDropRefs(ctx, s.shared(), tenantID, exposureID)
 }

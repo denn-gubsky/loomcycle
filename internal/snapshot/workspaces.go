@@ -158,14 +158,16 @@ func gitIn(g *WorkspaceGitEntry) *store.WorkspaceGit {
 }
 
 // captureWorkspaces keeps the run-owned and parked rows that are ready or
-// lost.
-func captureWorkspaces(ctx context.Context, s store.Store, out *WorkspacesSection) error {
+// lost, and their parked surfaces with at most mediaBytes of pinned
+// pictures in all.
+func captureWorkspaces(ctx context.Context, s store.Store, out *WorkspacesSection, mediaBytes int64) error {
 	out.Version = SectionVersion
 	rows, err := s.SnapshotReadWorkspaces(ctx)
 	if err != nil {
 		return fmt.Errorf("snapshot workspaces: %w", err)
 	}
 	out.Entries = make([]WorkspaceEntry, 0, len(rows))
+	mediaLeft := mediaBytes
 	for _, r := range rows {
 		if r.OwnerKind != store.WorkspaceOwnerRun && r.OwnerKind != store.WorkspaceOwnerParked {
 			continue
@@ -173,7 +175,7 @@ func captureWorkspaces(ctx context.Context, s store.Store, out *WorkspacesSectio
 		if r.State != store.WorkspaceReady && r.State != store.WorkspaceLost {
 			continue
 		}
-		surface, err := captureParkedSurface(ctx, s, r)
+		surface, err := captureParkedSurface(ctx, s, r, &mediaLeft)
 		if err != nil {
 			return fmt.Errorf("snapshot workspaces: the parked surface of %s: %w", r.ID, err)
 		}

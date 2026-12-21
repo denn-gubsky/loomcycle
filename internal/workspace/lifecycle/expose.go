@@ -352,7 +352,8 @@ func idleReason(e store.WorkspaceExposure) string {
 
 // SweepExposures closes the exposures idle past their timeout, every
 // tenant's, and returns how many; it then purges the rows closed more than a
-// day ago (RFC HI D6).
+// day ago (RFC HI D6) and collects the surface media no surface refers to
+// (RFC IR §4.2).
 func (m *Manager) SweepExposures(ctx context.Context) (int, error) {
 	now := m.now()
 	// A page's own timeout may be shorter than the operator's, down to
@@ -386,6 +387,7 @@ func (m *Manager) SweepExposures(ctx context.Context) (int, error) {
 		m.log.Warn("cannot purge closed exposures", "err", err)
 	}
 	m.sweepExpiredMembers(ctx)
+	m.sweepSurfaceMedia(ctx)
 	return n, nil
 }
 

@@ -1614,6 +1614,9 @@ func (s *Server) CreateSnapshot(ctx context.Context, req connector.CreateSnapsho
 		IncludeHistory: req.IncludeHistory,
 		Channels:       channelConfigForSnapshot(s.cfg()),
 	}
+	if cfg := s.cfg(); cfg != nil {
+		opts.SurfaceMediaMaxBytes = int64(cfg.Workspace.Resolved().Surface.Media.MaxSnapshotMB) << 20 // RFC IR §4.11
+	}
 	if req.SinceTS != nil {
 		opts.IncludeHistorySince = *req.SinceTS
 	}

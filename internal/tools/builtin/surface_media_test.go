@@ -429,3 +429,40 @@ func TestSurfaceSnapshot_OffPinsNothing(t *testing.T) {
 		t.Errorf("a refused snapshot kept %d bytes of media", n)
 	}
 }
+
+// RFC IR §4.11: a restored surface may show a bare hash the target never
+// got. Its next write keeps it (it draws missing, as it already did) rather
+// than being refused for good, and records no ref to it; a new bare hash
+// the tenant lacks is still refused.
+func TestSurfacePin_AShownHashTheTenantLacksStaysWithoutARef(t *testing.T) {
+	f := newPinFixture(t)
+	ctx := context.Background()
+	lost := strings.Repeat("d", 64)
+	cur := pinTree(t, `{"id":"a","type":"image","src":{"media":"`+lost+`"}}`)
+	next := pinTree(t, `{"id":"a","type":"image","src":{"media":"`+lost+`"}}`, `{"id":"b","type":"image","src":{"volume":{"name":"docs","path":"logo.png"}}}`)
+	f.mustPin(t, cur, next)
+	if res := f.pin(t, fluid.Tree{}, pinTree(t, `{"id":"a","type":"image","src":{"media":"`+lost+`"}}`)); !res.IsError {
+		t.Fatal("a new bare hash the tenant lacks was taken")
+	}
+
+	// The write records a ref to the pinned picture only.
+	if _, err := f.st.WorkspaceCreate(ctx, store.WorkspaceRow{ID: "ws1", TenantID: "tnt", UserID: "u1", Name: "w", WorkerID: "wk", OwnerRunID: "r"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.st.WorkspaceExposureCreate(ctx, store.WorkspaceExposure{ID: "xp1", TenantID: "tnt", UserID: "u1", WorkspaceID: "ws1",
+		Port: 8790, Title: "t", Kind: store.WorkspaceExposurePage}, 4); err != nil {
+		t.Fatal(err)
+	}
+	f.s.Store = f.st.(SurfaceStore)
+	b, _ := json.Marshal(next.Root)
+	if ok, err := f.s.setTree(ctx, "tnt", "xp1", nil, next, string(b)); err != nil || !ok {
+		t.Fatalf("setTree = %v, %v", ok, err)
+	}
+	pinned := srcOf(t, next, "b", "src").Media
+	if n, _, err := f.st.SurfaceMediaCollect(ctx, time.Now().Add(48*time.Hour), 100); err != nil || n != 0 {
+		t.Fatalf("the pinned picture is not referenced: collected %d %v", n, err)
+	}
+	if _, err := f.st.SurfaceMediaGet(ctx, "tnt", pinned); err != nil {
+		t.Fatal(err)
+	}
+}

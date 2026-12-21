@@ -48,7 +48,15 @@ func (s *Service) eraseDurableWorkspaces(ctx context.Context, tenant, subject st
 const (
 	surfacePresencePlane = "workspace_surface_presence"
 	surfaceMembersPlane  = "workspace_surface_members"
+	// surfaceMediaPlane is the pictures the subject's surfaces pinned (RFC
+	// IR §4.2). They are stored once per tenant by content, not by who
+	// pinned them, so what goes is what no other user's surface shows.
+	surfaceMediaPlane = "workspace_surface_media"
 )
+
+const retainedSurfaceMedia = "a picture the subject's surfaces showed that another user's surface " +
+	"in the tenant still shows is kept: surface media are stored once per tenant by their content, " +
+	"so the same bytes pinned by two people are one file, and it goes when the last surface showing it does."
 
 // surfaceMemberships is the subject's own member entries (kind user) on
 // the tenant's live surfaces.
@@ -78,6 +86,11 @@ func (s *Service) countSurfaceTraces(ctx context.Context, tenant, subject string
 	} else {
 		set(surfaceMembersPlane, int64(len(ms)))
 	}
+	if n, err := s.Store.SurfaceMediaCountReleasable(ctx, tenant, subject); err != nil {
+		fail(surfaceMediaPlane, err)
+	} else {
+		set(surfaceMediaPlane, int64(n))
+	}
 }
 
 // What still names the subject on other people's surfaces after an erasure:
@@ -103,6 +116,7 @@ func (s *Service) eraseSurfaceTraces(ctx context.Context, tenant, subject string
 	res.Retained["workspace_surface_claims"] = retainedSurfaceClaims
 	res.Retained["workspace_surface_messages"] = retainedSurfaceMessages
 	res.Retained["workspace_surface_member_audit"] = retainedSurfaceMemberAudit
+	res.Retained[surfaceMediaPlane] = retainedSurfaceMedia
 	if dryRun {
 		s.countSurfaceTraces(ctx, tenant, subject, func(p string, n int64) { res.Deleted[p] = int(n) }, fail)
 		return
@@ -124,5 +138,15 @@ func (s *Service) eraseSurfaceTraces(ctx context.Context, tenant, subject string
 		fail(surfacePresencePlane, err)
 	} else {
 		res.Deleted[surfacePresencePlane] = n
+	}
+	// The subject's pages are closed by now (endAccount) and their durable
+	// workspaces deleted (eraseDurableWorkspaces), so their refs are gone:
+	// the tenant's unreferenced media go now, not a grace later. A picture
+	// another run put a moment ago for a tree it has not written yet goes
+	// too; that write is then refused and its agent sends the tree again.
+	if n, _, err := s.Store.SurfaceMediaCollectTenant(ctx, tenant); err != nil {
+		fail(surfaceMediaPlane, err)
+	} else {
+		res.Deleted[surfaceMediaPlane] = n
 	}
 }

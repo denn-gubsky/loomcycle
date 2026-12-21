@@ -78,7 +78,19 @@ type CaptureOptions struct {
 	// recorded in the section's SkippedScopes (so one runaway scope can't sink
 	// the whole capture or blow the envelope cap). 0 = no per-scope cap.
 	SqlMemMaxScopeBytes int64
+
+	// SurfaceMediaMaxBytes bounds the pinned pictures the parked surfaces
+	// carry, all together (RFC IR §4.11,
+	// workspace.surface.media.max_snapshot_mb). Those past it are named in
+	// their surface's media_omitted and restore drawing missing. 0 = use
+	// DefaultSurfaceMediaMaxBytes.
+	SurfaceMediaMaxBytes int64
 }
+
+// DefaultSurfaceMediaMaxBytes is the parked surfaces' pinned pictures a
+// capture carries when its options name no bound. The envelope is JSON, so
+// the bytes travel as base64, a third larger, inside DefaultMaxBytes.
+const DefaultSurfaceMediaMaxBytes = 256 << 20
 
 // Capture reads every section the pause-resume-snapshot RFC defines
 // and returns a serialised *store.SnapshotRow ready for SnapshotCreate.
@@ -195,7 +207,11 @@ func capture(ctx context.Context, s store.Store, opts CaptureOptions) (*store.Sn
 	if err := captureVolumeDefs(ctx, s, &envelope.Sections.VolumeDefs); err != nil {
 		return nil, nil, nil, err
 	}
-	if err := captureWorkspaces(ctx, s, &envelope.Sections.Workspaces); err != nil {
+	mediaBytes := opts.SurfaceMediaMaxBytes
+	if mediaBytes <= 0 {
+		mediaBytes = DefaultSurfaceMediaMaxBytes
+	}
+	if err := captureWorkspaces(ctx, s, &envelope.Sections.Workspaces, mediaBytes); err != nil {
 		return nil, nil, nil, err
 	}
 	if err := captureMemorySources(ctx, s, &envelope.Sections); err != nil {

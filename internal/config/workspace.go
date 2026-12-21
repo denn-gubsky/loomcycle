@@ -202,6 +202,11 @@ type WorkspaceSurfaceMedia struct {
 	// every surface's pinned files together. Default 2048, at most 1048576
 	// (1 TiB).
 	MaxTenantMB int `yaml:"max_tenant_mb,omitempty"`
+	// MaxSnapshotMB bounds the pinned pictures a runtime snapshot carries
+	// for its parked surfaces, all together (RFC IR §4.11); those past it
+	// restore drawing missing. Default 256, at most 1024: the envelope is
+	// JSON, so they travel as base64 inside its own bound.
+	MaxSnapshotMB int `yaml:"max_snapshot_mb,omitempty"`
 }
 
 // WorkspaceSurfacePersist is workspace.surface.persist (RFC IH §6.13, D21,
@@ -373,14 +378,16 @@ const (
 	DefaultWorkspaceSurfacePersistStartsHour = 6
 	MaxWorkspaceSurfacePersistStartsHour     = 60
 	// workspace.surface.media's bounds (RFC IR).
-	DefaultWorkspaceSurfaceMediaMaxPictureMB = 8
-	MaxWorkspaceSurfaceMediaMaxPictureMB     = 64
-	DefaultWorkspaceSurfaceMediaMaxVideoMB   = 100
-	MaxWorkspaceSurfaceMediaMaxVideoMB       = 2048
-	DefaultWorkspaceSurfaceMediaMaxAudioMB   = 32
-	MaxWorkspaceSurfaceMediaMaxAudioMB       = 512
-	DefaultWorkspaceSurfaceMediaMaxTenantMB  = 2048
-	MaxWorkspaceSurfaceMediaMaxTenantMB      = 1 << 20
+	DefaultWorkspaceSurfaceMediaMaxPictureMB  = 8
+	MaxWorkspaceSurfaceMediaMaxPictureMB      = 64
+	DefaultWorkspaceSurfaceMediaMaxVideoMB    = 100
+	MaxWorkspaceSurfaceMediaMaxVideoMB        = 2048
+	DefaultWorkspaceSurfaceMediaMaxAudioMB    = 32
+	MaxWorkspaceSurfaceMediaMaxAudioMB        = 512
+	DefaultWorkspaceSurfaceMediaMaxTenantMB   = 2048
+	MaxWorkspaceSurfaceMediaMaxTenantMB       = 1 << 20
+	DefaultWorkspaceSurfaceMediaMaxSnapshotMB = 256
+	MaxWorkspaceSurfaceMediaMaxSnapshotMB     = 1024
 )
 
 // WorkspaceLinkConfig is `workspace.link` (RFC HL §6, §7): whether an agent
@@ -795,6 +802,9 @@ func (w WorkspaceConfig) Resolved() WorkspaceConfig {
 	}
 	if w.Surface.Media.MaxTenantMB == 0 {
 		w.Surface.Media.MaxTenantMB = DefaultWorkspaceSurfaceMediaMaxTenantMB
+	}
+	if w.Surface.Media.MaxSnapshotMB == 0 {
+		w.Surface.Media.MaxSnapshotMB = DefaultWorkspaceSurfaceMediaMaxSnapshotMB
 	}
 	if w.Expose.MaxConnections == 0 {
 		w.Expose.MaxConnections = DefaultWorkspaceExposeMaxConnections
@@ -1316,6 +1326,7 @@ func validateSurfaceMedia(m WorkspaceSurfaceMedia) error {
 		{"max_video_mb", m.MaxVideoMB, DefaultWorkspaceSurfaceMediaMaxVideoMB, MaxWorkspaceSurfaceMediaMaxVideoMB},
 		{"max_audio_mb", m.MaxAudioMB, DefaultWorkspaceSurfaceMediaMaxAudioMB, MaxWorkspaceSurfaceMediaMaxAudioMB},
 		{"max_tenant_mb", m.MaxTenantMB, DefaultWorkspaceSurfaceMediaMaxTenantMB, MaxWorkspaceSurfaceMediaMaxTenantMB},
+		{"max_snapshot_mb", m.MaxSnapshotMB, DefaultWorkspaceSurfaceMediaMaxSnapshotMB, MaxWorkspaceSurfaceMediaMaxSnapshotMB},
 	} {
 		if b.v < 0 || b.v > b.most {
 			return fmt.Errorf("workspace.surface.media.%s: %d is out of range (0 for the default %d, or 1 to %d)", b.key, b.v, b.def, b.most)

@@ -222,6 +222,12 @@ func WorkspaceDelete(ctx context.Context, db DB, tenantID, id string) (bool, err
 		if err := deleteExposureAssetsOf(ctx, tx, tenantID, id); err != nil {
 			return err
 		}
+		// Its surfaces' media refs go too (RFC IR §4.2): a page closed here,
+		// not through WorkspaceExposureClose, would otherwise hold its
+		// pictures from collection for good.
+		if err := dropSurfaceMediaRefsOf(ctx, tx, tenantID, id); err != nil {
+			return err
+		}
 		var err error
 		n, err = tx.Exec(ctx, `DELETE FROM workspaces WHERE tenant_id = ? AND id = ?`, tenantID, id)
 		return err

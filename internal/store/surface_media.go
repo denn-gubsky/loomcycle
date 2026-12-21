@@ -53,6 +53,10 @@ type SurfaceMediaStore interface {
 	// each tenant's usage in the same transaction. It reports how many rows
 	// and bytes it removed.
 	SurfaceMediaCollect(ctx context.Context, olderThan time.Time, limit int) (removed int, bytes int64, err error)
+	// SurfaceMediaCountReleasable counts tenantID's media that no exposure
+	// of a user other than subject refers to: what SurfaceMediaCollectTenant
+	// removes once subject's surfaces are closed (an erasure's dry run).
+	SurfaceMediaCountReleasable(ctx context.Context, tenantID, subject string) (int, error)
 	// SurfaceMediaCollectTenant removes every unreferenced media of tenantID
 	// whatever its age, for erasing a tenant once its surfaces are gone.
 	SurfaceMediaCollectTenant(ctx context.Context, tenantID string) (removed int, bytes int64, err error)

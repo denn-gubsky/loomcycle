@@ -7,7 +7,7 @@ import (
 
 // resolvedMedia is workspace.surface.media absent, resolved: off, at the
 // RFC IR defaults.
-var resolvedMedia = WorkspaceSurfaceMedia{MaxPictureMB: 8, MaxVideoMB: 100, MaxAudioMB: 32, MaxTenantMB: 2048}
+var resolvedMedia = WorkspaceSurfaceMedia{MaxPictureMB: 8, MaxVideoMB: 100, MaxAudioMB: 32, MaxTenantMB: 2048, MaxSnapshotMB: 256}
 
 // Absent, workspace.surface.media resolves off, at the RFC IR defaults.
 func TestWorkspaceSurfaceMedia_AbsentResolvesOffAtTheDefaults(t *testing.T) {
@@ -27,7 +27,7 @@ func TestWorkspaceSurfaceMedia_KeepsWhatIsWrittenAndDefaultsTheRest(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := WorkspaceSurfaceMedia{Enabled: true, Video: true, MaxPictureMB: 64, MaxVideoMB: 100, MaxAudioMB: 32, MaxTenantMB: 100}
+	want := WorkspaceSurfaceMedia{Enabled: true, Video: true, MaxPictureMB: 64, MaxVideoMB: 100, MaxAudioMB: 32, MaxTenantMB: 100, MaxSnapshotMB: 256}
 	if got := cfg.Workspace.Resolved().Surface.Media; got != want {
 		t.Fatalf("resolved = %+v, want %+v", got, want)
 	}
@@ -43,6 +43,7 @@ func TestWorkspaceSurfaceMedia_RefusesOutOfRangeAndUnknownKeys(t *testing.T) {
 		{"      max_video_mb: 2049\n", "workspace.surface.media.max_video_mb: 2049 is out of range"},
 		{"      max_audio_mb: 513\n", "workspace.surface.media.max_audio_mb: 513 is out of range"},
 		{"      max_tenant_mb: 1048577\n", "workspace.surface.media.max_tenant_mb: 1048577 is out of range"},
+		{"      max_snapshot_mb: 1025\n", "workspace.surface.media.max_snapshot_mb: 1025 is out of range"},
 		{"      svg: true\n", `workspace.surface.media: unknown key "svg"`},
 	} {
 		_, err := loadConversion(t, "workspace:\n  surface:\n    enabled: true\n    media:\n      enabled: true\n"+c.block)

@@ -113,6 +113,9 @@ func (s *Server) handleCreateSnapshot(w http.ResponseWriter, r *http.Request) {
 		IncludeHistory: req.IncludeHistory,
 		Channels:       channelConfigForSnapshot(s.cfg()),
 	}
+	if cfg := s.cfg(); cfg != nil {
+		opts.SurfaceMediaMaxBytes = int64(cfg.Workspace.Resolved().Surface.Media.MaxSnapshotMB) << 20 // RFC IR §4.11
+	}
 	if req.IncludeHistorySince != "" {
 		ts, err := time.Parse(time.RFC3339, req.IncludeHistorySince)
 		if err != nil {
@@ -467,6 +470,13 @@ func (s *Server) snapshotRestoreOptions(ctx context.Context, includeHistory bool
 			MinIdleTimeoutS: lifecycle.MinPageIdleTimeoutS, MaxIdleTimeoutS: ws.Expose.MaxIdleTimeoutS,
 			MaxDataBytes: ws.Surface.MaxDataBytes,
 			Feeds:        fluid.FeedOptions{MaxFeeds: ws.Surface.MaxFeeds, MinIntervalS: ws.Surface.FeedMinIntervalS},
+		}
+		// Its pinned pictures go into this host's surface media store, held
+		// to its bounds (RFC IR §4.11); with media off here they draw missing.
+		if ws.Surface.Media.Enabled {
+			opts.SurfaceMedia = &snapshot.SurfaceMediaBounds{
+				MaxPictureBytes: int64(ws.Surface.Media.MaxPictureMB) << 20, MaxTenantBytes: int64(ws.Surface.Media.MaxTenantMB) << 20,
+			}
 		}
 	}
 	// A restored parked surface's members are held to a share here (RFC IH
