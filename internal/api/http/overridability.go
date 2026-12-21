@@ -77,6 +77,11 @@ var agentDefOverridability = map[string]overridability{
 	// costs, never what it may reach or what the model answers. Merged per
 	// field like Sampling; it flows down the spawn tree like Compaction.
 	"PromptCache": runMayChoose,
+	// The suggested next message (RFC IS): one extra call at a park, so it
+	// changes what a run costs and shows, never what it may reach. A run may
+	// turn it off; it may turn it on only for an agent that has the block (Q2,
+	// checked at admission).
+	"Suggestions": runMayChoose,
 	// MOVED OUT OF "reach". It sat beside MemoryScopes and Volumes under "what
 	// data and hosts the agent can touch", and it touches neither: an
 	// interruption blocks and waits for a PERSON. The exposure is liveness — a

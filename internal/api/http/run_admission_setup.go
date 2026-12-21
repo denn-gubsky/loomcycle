@@ -203,6 +203,7 @@ func (a *runAdmission) mergeRunConfig() {
 		OutputFormat:      config.MergeOutputFormat(a.agentDef.OutputFormat, a.in.OutputFormat),
 		Compaction:        config.MergeCompaction(a.agentDef.Compaction, a.in.Compaction),    // per-run wins per field
 		PromptCache:       config.MergePromptCache(a.agentDef.PromptCache, a.in.PromptCache), // per-run wins per field (RFC IL)
+		Suggestions:       config.MergeSuggestions(a.agentDef.Suggestions, a.in.Suggestions), // per-run wins per field (RFC IS)
 		Context:           config.MergeContext(a.agentDef.Context, a.in.Context),             // per-run wins per field
 		MaxContextTokens:  config.MergeMaxContextTokens(a.agentDef.MaxContextTokens, a.in.MaxContextTokens),
 		RunTimeoutSeconds: pickRunTimeout(a.in.RunTimeoutSeconds, a.agentDef.RunTimeoutSeconds),
@@ -662,6 +663,11 @@ func (a *runAdmission) buildOptions() {
 		Compaction:          a.runCfg.Compaction,  // merged once, above
 		PromptCache:         a.runCfg.PromptCache, // merged once, above (RFC IL)
 		Context:             a.mergedContext,      // merged once, above (RFC CR)
+		// RFC IS: top-level runs only. A sub-agent's options are built
+		// elsewhere and carry none: it has no operator to suggest to.
+		Suggestions:       a.runCfg.Suggestions,
+		SuggestionTimeout: time.Duration(s.cfg().Env.SuggestionTimeoutMS) * time.Millisecond,
+		SuggestionsHeld:   s.suggestionsHeld(a.effectiveTenantID, a.effectiveUserID),
 		// Recall-augmented distillation: nil unless the agent set context.recall AND
 		// an embedder is configured, so an unopted run is byte-identical (RFC CT).
 		RecallIndex: s.recallIndexForRun(a.mergedContext),

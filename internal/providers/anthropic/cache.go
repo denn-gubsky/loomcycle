@@ -17,7 +17,9 @@ import (
 //  1. the last cacheable system block: one breakpoint for the whole group (the
 //     oauth driver's identity block is in it);
 //  2. the last block of the last message: this call writes everything up to
-//     here, so the next call reads it;
+//     here, so the next call reads it. With UncachedTail, the last block of
+//     the message before the last: a suggestion call's appended instruction
+//     is read by no later call, so it is left out of what the call writes;
 //  3. a lookback breakpoint when the messages added since the previous call's
 //     conversation breakpoint span more than lookbackSpan positions: at that
 //     distance the conversation breakpoint's own lookback no longer reaches the
@@ -94,6 +96,14 @@ func placeBreakpoints(w *wireRequest, cacheableSystem []bool, opts providers.Pro
 	}
 
 	last := len(ps.list) - 1
+	if opts.UncachedTail && len(w.Messages) >= 2 {
+		// The conversation breakpoint goes on the message before the last
+		// (RFC IS §4.3): its last markable position at the latest.
+		last = ps.lastOf[len(w.Messages)-2]
+		for k := len(w.Messages) - 3; last < 0 && k >= 0; k-- {
+			last = ps.lastOf[k]
+		}
+	}
 	for last >= 0 && !ps.list[last].markable {
 		last--
 	}

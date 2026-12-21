@@ -470,6 +470,22 @@ type RunOptions struct {
 	// append loop carries it; see promptCacheFor.
 	PromptCache *config.PromptCache
 
+	// Suggestions is the run's resolved `suggestions:` block (RFC IS): the
+	// agent's, with the run's own merged over it. When it is on, an
+	// interactive run parked for its operator after an answer makes one more
+	// call that predicts the operator's next message, and emits it as
+	// EventPromptSuggestion. nil = off. Never inherited by a sub-agent.
+	Suggestions *config.Suggestions
+	// SuggestionTimeout bounds that call; 0 = suggestionTimeoutDefault.
+	SuggestionTimeout time.Duration
+	// SuggestionsHeld reports whether the run's owner is over a soft token
+	// budget (RFC AW), where a suggestion is an extra the run does without.
+	// nil = never held. Called on the run's goroutine at the park.
+	SuggestionsHeld func() bool
+	// suggest is the run's suggestion state (throttle, last shown, skip
+	// flag), made at the first park that may suggest. On the run's goroutine.
+	suggest *suggestState
+
 	// Context carries the resolved per-agent layered-context / retention settings
 	// (already merged: per-run > parent-inherited > child def; RFC CR). When
 	// Mode=="recap" and the provider reports a context window, the loop distils the
@@ -1382,7 +1398,7 @@ func finishTurnCancel(ctx context.Context, opts *RunOptions, messages []provider
 		TurnCancelled: &providers.TurnCancelledEventInfo{Reason: reason, SinceTurn: sinceTurn}})
 	disarm()
 	if opts.interactiveAtBoundary(ctx) && opts.SteerQueue != nil {
-		return parkForOperatorTurn(ctx, opts, messages, sinceTurn, lastCtxTokens, preambleTokens, emit)
+		return parkForOperatorTurn(ctx, opts, messages, sinceTurn, lastCtxTokens, preambleTokens, emit, nil) // a cancelled turn has no answer to follow
 	}
 	return messages, lastCtxTokens, false
 }
@@ -1427,6 +1443,9 @@ const (
 	parkIdle                 // the idle deadline passed with nothing waiting
 	// A notify child ended and the wake gate allowed it (RFC IA).
 	parkChildEnded
+	// The park's suggestion call ended (RFC IS); the message's Text is the
+	// suggestion, "" for none. Not input: the caller parks again.
+	parkSuggestion
 )
 
 // childWatch is a park's watch on its run's background table for
@@ -1528,7 +1547,11 @@ func (o *RunOptions) endTurnOrIdle() string {
 // the run (RFC IA): looked at before the wait, so a child that ended before
 // the park wakes it at once, and at each change of the table. Not while the
 // park is recorded paused: a child that ended then wakes the run at the lift.
-func parkForInput(ctx context.Context, opts *RunOptions, since, deadline time.Time, pp *parkPause, cw *childWatch) (steer.Message, parkEnd) {
+//
+// suggested, when non-nil, is the park's suggestion call's result (RFC IS):
+// it ends the park with parkSuggestion so the caller emits it on the run's
+// goroutine and parks again.
+func parkForInput(ctx context.Context, opts *RunOptions, since, deadline time.Time, pp *parkPause, cw *childWatch, suggested <-chan string) (steer.Message, parkEnd) {
 	defer providers.BeginWait(ctx)()
 	t := time.NewTicker(parkHeartbeatInterval)
 	defer t.Stop()
@@ -1556,6 +1579,8 @@ func parkForInput(ctx context.Context, opts *RunOptions, since, deadline time.Ti
 				return steer.Message{}, parkGone
 			}
 			return m, parkInput
+		case text := <-suggested:
+			return steer.Message{Text: text}, parkSuggestion
 		case <-changed:
 			changed = cw.changed(opts)
 			if !pp.recording() && cw.wakes(ctx, opts) {
@@ -1719,11 +1744,32 @@ func childIDs(cs []tools.ChildView) string {
 // the refreshed context footprint (changed only when a compaction ran), and
 // whether a real operator turn arrived — false ⇒ ctx cancelled / queue closed /
 // the idle deadline passed (opts.idledOut set) ⇒ the caller terminates the run.
-func parkForOperatorTurn(ctx context.Context, opts *RunOptions, messages []providers.Message, sinceTurn, lastCtxTokens, preambleTokens int, emit func(providers.Event)) ([]providers.Message, int, bool) {
+//
+// suggest, when non-nil, starts the park's suggested-next-message call (RFC
+// IS) right after awaiting_input. Its result is emitted here, on the run's
+// goroutine; the call is stopped and waited for before anything else the
+// park does emits, and on every way out, so it never outlives the park. A
+// compaction stops it for good: the conversation it predicted from is gone.
+func parkForOperatorTurn(ctx context.Context, opts *RunOptions, messages []providers.Message, sinceTurn, lastCtxTokens, preambleTokens int, emit func(providers.Event),
+	suggest func(ctx context.Context, pauseCh <-chan struct{}) *suggestCall) ([]providers.Message, int, bool) {
 	emit(providers.Event{Type: providers.EventAwaitingInput,
 		AwaitingInput: &providers.AwaitingInputEventInfo{SinceTurn: sinceTurn}})
 	pp := newParkPause(ctx, opts.PauseGate)
 	defer pp.done()
+	var sc *suggestCall
+	if suggest != nil {
+		sc = suggest(ctx, pp.declared())
+	}
+	// Deferred after pp.done, so it runs first: the call ends before the
+	// park's pause record is released.
+	defer func() { sc.stop() }()
+	// stopSuggestion ends the call before the park emits or returns: a
+	// suggestion must never follow what the park does next.
+	stopSuggestion := func() {
+		sc.stop()
+		sc = nil
+	}
+	shown := "" // the suggestion this park showed, for the throttle
 	// One deadline for every park since the operator's last turn: a
 	// compaction re-parks below and a channel wake parks again after its
 	// turn, and neither is the operator's turn.
@@ -1733,8 +1779,19 @@ func parkForOperatorTurn(ctx context.Context, opts *RunOptions, messages []provi
 	since, deadline := opts.idleSince, opts.idleDeadlineFrom(opts.idleSince)
 	cw := opts.childWatchFor(ctx)
 	for {
-		m, end := parkForInput(ctx, opts, since, deadline, pp, cw)
+		m, end := parkForInput(ctx, opts, since, deadline, pp, cw, sc.results())
+		if end != parkSuggestion && end != parkInput {
+			stopSuggestion() // parkGone, parkIdle, parkChildEnded: the park ends
+		}
 		switch end {
+		case parkSuggestion:
+			sc = nil // it has ended: the result was its last act
+			if m.Text != "" {
+				shown = m.Text
+				emit(providers.Event{Type: providers.EventPromptSuggestion,
+					PromptSuggestion: &providers.PromptSuggestionEventInfo{Text: m.Text, SinceTurn: sinceTurn}})
+			}
+			continue
 		case parkGone:
 			return messages, lastCtxTokens, false // ctx cancelled (or queue closed) → terminate
 		case parkIdle:
@@ -1761,6 +1818,7 @@ func parkForOperatorTurn(ctx context.Context, opts *RunOptions, messages []provi
 			return messages, lastCtxTokens, true
 		}
 		if m.Kind == steer.KindCompact {
+			stopSuggestion() // and not restarted: it predicted from the old history
 			messages = applyCompactSummary(messages, m.Text, m.KeepN, m.KeepFirst, emit)
 			// Refresh the footprint so the next operator turn's op=self reports the
 			// compacted size, not the stale pre-compaction value. Without this a
@@ -1779,15 +1837,20 @@ func parkForOperatorTurn(ctx context.Context, opts *RunOptions, messages []provi
 				m.SettleChannel(false)
 				continue
 			}
+			stopSuggestion()
 			var took bool
 			if messages, took = opts.takeChannel(messages, m); !took {
 				continue
 			}
 		} else {
+			stopSuggestion()
 			messages = append(messages, providers.Message{
 				Role:    "user",
 				Content: steerTurnContent(m), // an operator's turn: dialogue, like the prompt
 			})
+			if opts.suggest != nil {
+				opts.suggest.onOperatorTurn(m, shown)
+			}
 			if opts.OnSteer != nil {
 				opts.OnSteer(m)
 			}
@@ -2219,6 +2282,8 @@ func Summarize(ctx context.Context, provider providers.Provider, model string, m
 const (
 	PurposeCompaction = "compaction"
 	PurposeRecap      = "recap"
+	// PurposeSuggest is the suggested-next-message call (RFC IS).
+	PurposeSuggest = "suggest"
 )
 
 // Recap makes ONE provider call to produce the SHORT chat summary behind History
@@ -2327,6 +2392,22 @@ func summarizeWith(ctx context.Context, provider providers.Provider, model strin
 // The call's usage, timing included, goes to the ctx's call observer: a summary
 // emits no usage event, but it is still a measured call on a real model.
 func runSummarizeCall(ctx context.Context, provider providers.Provider, req providers.Request) (string, error) {
+	out, err := runSideCall(ctx, provider, req)
+	return out.text, err
+}
+
+// sideCallOutput is what one side call (a summary, a suggestion) answered:
+// its text, its stop reason, and whether it asked for a tool instead.
+type sideCallOutput struct {
+	text       string
+	stopReason string
+	toolCall   bool
+}
+
+// runSideCall makes one model call outside a turn and reads its whole answer.
+// It is charged on the usage ledger under the purpose on ctx (the observer
+// rides the ctx), and fails unless the stream finished.
+func runSideCall(ctx context.Context, provider providers.Provider, req providers.Request) (sideCallOutput, error) {
 	timer := providers.StartCallTimer(nil)
 	purpose := providers.CallPurpose(ctx)
 	if purpose == "" {
@@ -2339,9 +2420,10 @@ func runSummarizeCall(ctx context.Context, provider providers.Provider, req prov
 	ch, err := provider.Call(mc.Ctx(), req)
 	if err != nil {
 		mc.End(err.Error())
-		return "", err
+		return sideCallOutput{}, err
 	}
 	var out strings.Builder
+	var res sideCallOutput
 	var usage *providers.Usage
 	sawDone := false
 	for ev := range ch {
@@ -2350,9 +2432,12 @@ func runSummarizeCall(ctx context.Context, provider providers.Provider, req prov
 		switch ev.Type {
 		case providers.EventText:
 			out.WriteString(ev.Text)
+		case providers.EventToolCall:
+			res.toolCall = true
 		case providers.EventDone:
 			usage = ev.Usage
 			sawDone = true
+			res.stopReason = ev.StopReason
 		case providers.EventError:
 			// Whatever follows the error is discarded, but still read: a sender
 			// left blocked on this channel (a driver's goroutine, or the lane
@@ -2364,9 +2449,9 @@ func runSummarizeCall(ctx context.Context, provider providers.Provider, req prov
 			// A driver whose read failed on the cancelled request reports the
 			// cancel as an error; it is the cancel, as below.
 			if ctx.Err() != nil {
-				return "", ctx.Err()
+				return sideCallOutput{}, ctx.Err()
 			}
-			return "", errors.New(ev.Error)
+			return sideCallOutput{}, errors.New(ev.Error)
 		}
 	}
 	// A stream that closed with no done event never finished: the ctx ended
@@ -2376,9 +2461,9 @@ func runSummarizeCall(ctx context.Context, provider providers.Provider, req prov
 	// unfinished turn the same way.
 	if !sawDone {
 		if ctx.Err() != nil {
-			return "", ctx.Err()
+			return sideCallOutput{}, ctx.Err()
 		}
-		return "", fmt.Errorf("%s: summary stream ended without completing", provider.ID())
+		return sideCallOutput{}, fmt.Errorf("%s: summary stream ended without completing", provider.ID())
 	}
 	if usage != nil {
 		u := *usage
@@ -2391,7 +2476,8 @@ func runSummarizeCall(ctx context.Context, provider providers.Provider, req prov
 		timer.Stamp(&u)
 		providers.ObserveCall(ctx, &u)
 	}
-	return out.String(), nil
+	res.text = out.String()
+	return res, nil
 }
 
 // applyCompactSummary replaces `messages` with a compacted form built from a
@@ -3321,6 +3407,10 @@ type runState struct {
 	// fallbackFrom is the "provider/model" the last model call failed over
 	// from, for the next call's span to name; cleared once it has.
 	fallbackFrom string
+	// lastCallFellBack: the run's last model call was the first on the
+	// target a fallback moved it to. Its answer is no ground for a suggested
+	// next message (RFC IS).
+	lastCallFellBack bool
 	// sameProviderRetries counts CONSECUTIVE retryable failures
 	// against the current (provider, model). Reset to 0 on any
 	// successful Call() that yields events (whether the iteration
@@ -3949,7 +4039,7 @@ func (s *runState) resumeParked(ctx context.Context) (bool, loopExit) {
 	parkAbandoned := false
 	if s.opts.StartParked && s.opts.Interactive && s.opts.SteerQueue != nil {
 		var resumedWithInput bool
-		s.messages, s.lastCtxTokens, resumedWithInput = parkForOperatorTurn(ctx, s.opts, s.messages, 0, s.lastCtxTokens, s.preambleTokens, s.emit)
+		s.messages, s.lastCtxTokens, resumedWithInput = parkForOperatorTurn(ctx, s.opts, s.messages, 0, s.lastCtxTokens, s.preambleTokens, s.emit, nil)
 		if !resumedWithInput {
 			// Cancelled while waiting. The run ends on the end_turn it had
 			// already reached before the pause; skipping the loop entirely lets
@@ -3995,7 +4085,7 @@ func (s *runState) resumeParked(ctx context.Context) (bool, loopExit) {
 			parkAbandoned = true
 			if s.opts.interactiveAtBoundary(ctx) {
 				var resumedWithInput bool
-				s.messages, s.lastCtxTokens, resumedWithInput = parkForOperatorTurn(ctx, s.opts, s.messages, h.SinceTurn, s.lastCtxTokens, s.preambleTokens, s.emit)
+				s.messages, s.lastCtxTokens, resumedWithInput = parkForOperatorTurn(ctx, s.opts, s.messages, h.SinceTurn, s.lastCtxTokens, s.preambleTokens, s.emit, nil)
 				parkAbandoned = !resumedWithInput
 			} else {
 				// Finishing on the approved answer, as the loop's own end of
@@ -4427,6 +4517,25 @@ func (s *runState) buildRequest(reqSystem []providers.ContentBlock, reqMessages 
 	// RFC DI: re-checked per request so a fallback onto a target that cannot
 	// enforce the choice is reported too; a no-op while the target is unchanged.
 	s.toolChoice.reportIfUnenforced(s.opts.Provider, s.opts.Model, s.opts.Effort, s.emit)
+	req := s.requestFor(reqSystem, reqMessages, s.emit)
+	if s.closingTurn {
+		closingTurnRequest(&req, *s.opts)
+	}
+	if !s.promptSnapshotted {
+		// RFC DI: what the model was first asked, exactly as sent. Once
+		// per loop entry; a resumed run records the prompt it resumed with.
+		s.promptSnapshotted = true
+		s.emit(providers.Event{Type: providers.EventPromptSnapshot, PromptSnapshot: providers.NewPromptSnapshot(req.System, req.Messages)})
+	}
+	return req
+}
+
+// requestFor is the request a call with this outbound context makes on the
+// run's current target, policies and sampling, with no side effect of its
+// own beyond what emit is told (an unenforced output_format). The turn's
+// request and the suggestion's (RFC IS) are both built here, so the two
+// cannot differ in anything but what the suggestion adds on top.
+func (s *runState) requestFor(reqSystem []providers.ContentBlock, reqMessages []providers.Message, emit func(providers.Event)) providers.Request {
 	// RFC DI: a target that does not show the model the schema gets it in
 	// the system prompt. Appended to a copy, per call, so a fallback onto a
 	// native target drops it again and the canonical system stays untouched.
@@ -4439,7 +4548,7 @@ func (s *runState) buildRequest(reqSystem []providers.ContentBlock, reqMessages 
 		Messages:         reqMessages,
 		Tools:            s.toolSpecs,
 		ToolChoice:       s.toolChoice.forCall(),
-		OutputFormat:     s.outputFormat.forCall(s.opts.Provider, s.opts.Model, len(s.toolSpecs) > 0, s.emit),
+		OutputFormat:     s.outputFormat.forCall(s.opts.Provider, s.opts.Model, len(s.toolSpecs) > 0, emit),
 		MaxTokens:        s.opts.MaxTokens,        // 0 → driver default
 		MaxContextTokens: s.opts.MaxContextTokens, // 0 → driver/provider default (RFC CJ)
 		Effort:           s.opts.Effort,           // "" → driver default; PR 3 wires per-driver translation
@@ -4447,7 +4556,7 @@ func (s *runState) buildRequest(reqSystem []providers.ContentBlock, reqMessages 
 		// EventRetry during a 429 sleep) directly to the same caller
 		// hook the loop uses for response events. Without this hop
 		// the retry would be invisible to SSE consumers.
-		OnEvent:     s.emit,
+		OnEvent:     emit,
 		PromptCache: promptCacheFor(s.opts.PromptCache),
 	}
 	// Map the resolved per-agent sampling params onto the flat Request
@@ -4460,15 +4569,6 @@ func (s *runState) buildRequest(reqSystem []providers.ContentBlock, reqMessages 
 		req.PresencePenalty = sm.PresencePenalty
 		req.Seed = sm.Seed
 		req.Stop = sm.Stop
-	}
-	if s.closingTurn {
-		closingTurnRequest(&req, *s.opts)
-	}
-	if !s.promptSnapshotted {
-		// RFC DI: what the model was first asked, exactly as sent. Once
-		// per loop entry; a resumed run records the prompt it resumed with.
-		s.promptSnapshotted = true
-		s.emit(providers.Event{Type: providers.EventPromptSnapshot, PromptSnapshot: providers.NewPromptSnapshot(req.System, req.Messages)})
 	}
 	return req
 }
@@ -4546,6 +4646,7 @@ type ModelCall struct {
 
 func (s *runState) startModelCall(runCtx, turnCtx context.Context, req providers.Request, timer *providers.CallTimer) *ModelCall {
 	mc := startModelCall(runCtx, turnCtx, modelPurposeTurn, s.opts.Provider, req, timer, s.opts.PriceCall, s.fallbackFrom)
+	s.lastCallFellBack = s.fallbackFrom != ""
 	s.fallbackFrom = ""
 	return mc
 }
@@ -5449,7 +5550,7 @@ func (s *runState) finishAnswer(ctx context.Context, iterSpan trace.Span, iter i
 		// finds nothing armed → the handler 409s it).
 		s.disarmTurn()
 		var resumedWithInput bool
-		s.messages, s.lastCtxTokens, resumedWithInput = parkForOperatorTurn(ctx, s.opts, s.messages, iter, s.lastCtxTokens, s.preambleTokens, s.emit)
+		s.messages, s.lastCtxTokens, resumedWithInput = parkForOperatorTurn(ctx, s.opts, s.messages, iter, s.lastCtxTokens, s.preambleTokens, s.emit, s.startSuggestion)
 		iterSpan.End()
 		if !resumedWithInput {
 			return loopExit{ctl: loopEnd}

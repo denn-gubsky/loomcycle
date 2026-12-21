@@ -123,6 +123,10 @@ export type EventType =
   // RFC BH: the operator stopped THIS turn (the run itself continues, and an
   // interactive run parks).
   | "turn_cancelled"
+  // RFC IS: the operator's likely next message, offered while an interactive
+  // run is parked. Live only, never in a replay; stale once any later event
+  // arrives.
+  | "prompt_suggestion"
   // Routing: the runtime moved the run because something FAILED — a provider
   // swap, a swap it refused to make, a model downgrade, and the two
   // cache/reasoning invalidations a swap forces.
@@ -2279,6 +2283,8 @@ export interface RunSpec {
   compaction?: Record<string, unknown>;
   context?: Record<string, unknown>;
   prompt_cache?: AgentPromptCache;
+  /** RFC IS: the run's suggested-next-message settings, merged over the agent's. */
+  suggestions?: AgentSuggestions;
   max_context_tokens?: number;
   run_timeout_seconds?: number;
   /** RFC IA: the run wakes from its park when a notify child ends. */
@@ -8348,6 +8354,16 @@ export interface AgentPromptCache {
   ttl?: "5m" | "1h";
 }
 
+/** An agent's `suggestions` block (RFC IS). A parked interactive run predicts
+ *  the user's next message in one extra model call. Not part of the
+ *  definition's content hash. */
+export interface AgentSuggestions {
+  /** Turns suggestions on. Off unless set. */
+  enabled?: boolean;
+  /** The longest suggestion kept, in words: 2..30 (default 12). */
+  max_words?: number;
+}
+
 /** An agent's `history_preload` block (RFC HE F3). Present — even `{}` —
  *  means the first run of a NEW session starts with the same user's latest
  *  chats with this agent, as one fenced `recent_history` block, and each chat
@@ -8655,6 +8671,8 @@ export interface AgentDefOverlay {
   history_preload?: AgentHistoryPreload;
   /** What the provider is asked to cache, merged per field (RFC IL). */
   prompt_cache?: AgentPromptCache;
+  /** Suggest the user's next message while parked, merged per field (RFC IS). */
+  suggestions?: AgentSuggestions;
   /** How history is distilled, merged per field. */
   context?: AgentContext;
   /** Volumes the file and exec tools may resolve paths against. None declared

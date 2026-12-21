@@ -17,7 +17,7 @@ func testTokenUsageTierRoundTrip(t *testing.T, s store.Store) {
 	const run = "r_usage_tier"
 	purposes := []string{
 		store.UsagePurposeGateway, store.UsagePurposeConsolidation, store.UsagePurposeRerank,
-		store.UsagePurposeDecision, store.UsagePurposeCompaction, store.UsagePurposeRecap,
+		store.UsagePurposeDecision, store.UsagePurposeCompaction, store.UsagePurposeRecap, store.UsagePurposeSuggest,
 		store.UsagePurposeUnitGeneration, store.UsagePurposeImageDescription, store.UsagePurposeEmbedding,
 	}
 	rows := []store.TokenUsageRow{

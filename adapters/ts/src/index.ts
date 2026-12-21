@@ -721,6 +721,7 @@ export type {
   AgentTelemetry,
   AgentHistoryPreload,
   AgentPromptCache,
+  AgentSuggestions,
   AgentContext,
   TierCandidate,
   CoreBlock,

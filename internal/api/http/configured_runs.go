@@ -422,6 +422,9 @@ func (s *Server) validateDraft(ctx context.Context, tenant string, d runDraft) (
 	if err := d.PromptCache.Validate(); err != nil {
 		return err.Error(), false
 	}
+	if err := d.Suggestions.Validate(); err != nil {
+		return err.Error(), false
+	}
 	if d.UserTier != "" && len(s.cfg().UserTiers) > 0 {
 		if _, ok := s.cfg().UserTiers[d.UserTier]; !ok {
 			return fmt.Sprintf("unknown user_tier %q", d.UserTier), false
@@ -482,6 +485,7 @@ func (s *Server) configuredRunInputCore(ctx context.Context, runID string, secre
 	}
 	in := connector.SpawnRequestToRunInput(d.SpawnRunRequest)
 	in.RunTimeoutSeconds = d.RunTimeoutSeconds
+	in.Suggestions = d.Suggestions
 	in.Interactive = d.Interactive != nil && *d.Interactive
 	// Detached on the same condition POST /v1/runs detaches on: a run that
 	// parks for input or waits for a verdict must not end with its starter.

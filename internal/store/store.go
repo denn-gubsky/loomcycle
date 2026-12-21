@@ -946,6 +946,9 @@ const (
 	UsagePurposeCompaction = "compaction"
 	// A recap: a chat's short summary, or a run's reasoning recap.
 	UsagePurposeRecap = "recap"
+	// A suggested next message: one call at an interactive run's park that
+	// predicts what the operator will type (RFC IS).
+	UsagePurposeSuggest = "suggest"
 	// Document unit generation (memory.unit_generator).
 	UsagePurposeUnitGeneration = "unit_generation"
 	// Describing a Document's image with a vision model.
@@ -981,6 +984,7 @@ var usagePurposeClass = map[string]string{
 	UsagePurposeDecision:         UsageClassBackground,
 	UsagePurposeCompaction:       UsageClassBackground,
 	UsagePurposeRecap:            UsageClassBackground,
+	UsagePurposeSuggest:          UsageClassBackground,
 	UsagePurposeUnitGeneration:   UsageClassBackground,
 	UsagePurposeImageDescription: UsageClassBackground,
 	UsagePurposeClassify:         UsageClassBackground,

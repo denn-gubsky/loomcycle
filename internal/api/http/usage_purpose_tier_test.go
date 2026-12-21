@@ -123,7 +123,7 @@ func TestUsage_BackgroundCallIsBilledToTheScopeItWorkedOn(t *testing.T) {
 // purposes without importing the store; the ledger must accept them, as
 // background calls.
 func TestUsage_LoopSummaryPurposesAreLedgerPurposes(t *testing.T) {
-	for _, p := range []string{loop.PurposeCompaction, loop.PurposeRecap} {
+	for _, p := range []string{loop.PurposeCompaction, loop.PurposeRecap, loop.PurposeSuggest} {
 		if c, ok := store.UsagePurposeClass(p); !ok || c != store.UsageClassBackground {
 			t.Errorf("purpose %q: class %q, known %v; want a background purpose", p, c, ok)
 		}

@@ -24,6 +24,11 @@ const (
 	ContextWaitCapMSCeiling = 600_000
 )
 
+// SuggestionTimeoutMSDefault bounds a suggested-next-message call (RFC IS)
+// when LOOMCYCLE_SUGGESTION_TIMEOUT_MS is unset: the operator is reading the
+// answer meanwhile, and a suggestion that comes later than that is no help.
+const SuggestionTimeoutMSDefault = 15_000
+
 // applyEnvRuntime reads the settings the boot code used to read for itself,
 // each with its own answer to a bad value: some stopped the boot, some fell
 // back to the default without a word. They are read once, here, under one
@@ -67,6 +72,9 @@ func applyEnvRuntime(cfg *Config, offlineTool bool) error {
 	} else {
 		e.ContextWaitCapMS = n
 	}
+	// How long a suggested-next-message call may take (RFC IS). 0 is
+	// refused rather than read as "no limit": the call is an extra.
+	e.SuggestionTimeoutMS, _ = whole("LOOMCYCLE_SUGGESTION_TIMEOUT_MS", SuggestionTimeoutMSDefault, 1)
 	// How long a rotated operator token keeps working. 0 or unset: the 24h
 	// default (OperatorTokenDef.grace); there is no setting for none.
 	e.OperatorTokenRotationGraceSeconds, _ = whole("LOOMCYCLE_OPERATOR_TOKEN_ROTATION_GRACE_SECONDS", 0, 0)

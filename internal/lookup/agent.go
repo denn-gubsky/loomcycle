@@ -373,6 +373,9 @@ type SubstrateAgentDef struct {
 	// PromptCache: the per-agent `prompt_cache:` block (RFC IL; mirrors
 	// config.PromptCache / mergedDef). Not content-identifying.
 	PromptCache *config.PromptCache `json:"prompt_cache,omitempty"`
+	// Suggestions: the per-agent `suggestions:` block (RFC IS; mirrors
+	// config.Suggestions / mergedDef). Not content-identifying.
+	Suggestions *config.Suggestions `json:"suggestions,omitempty"`
 	// Telemetry: the per-agent `telemetry:` block (mirrors config.AgentTelemetry
 	// / mergedDef; RFC GG P3).
 	Telemetry *config.AgentTelemetry `json:"telemetry,omitempty"`
@@ -561,6 +564,7 @@ func SubstrateAgentDefFromConfig(def config.AgentDef) SubstrateAgentDef {
 		Transcription:          def.Transcription.Clone(),
 		Speech:                 def.Speech.Clone(),
 		PromptCache:            def.PromptCache.Clone(),
+		Suggestions:            def.Suggestions.Clone(),
 		Telemetry:              def.Telemetry.Clone(),
 		HistoryPreload:         def.HistoryPreload.Clone(),
 		Context:                def.Context,
@@ -641,6 +645,7 @@ func (s SubstrateAgentDef) ToConfigDef() config.AgentDef {
 		Transcription:         s.Transcription.Clone(),
 		Speech:                s.Speech.Clone(),
 		PromptCache:           s.PromptCache.Clone(),
+		Suggestions:           s.Suggestions.Clone(),
 		Telemetry:             s.Telemetry.Clone(),
 		HistoryPreload:        s.HistoryPreload.Clone(),
 		Context:               s.Context,

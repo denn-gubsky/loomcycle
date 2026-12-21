@@ -30,6 +30,22 @@ import (
 // inherited from steerReg.Push (a local miss delegates to the cluster
 // coordinator).
 func (s *Server) SteerRun(ctx context.Context, runID, text, source string) (bool, error) {
+	return s.steerRunText(ctx, runID, text, source, suggestionFlags{})
+}
+
+// suggestionFlags are what an operator turn says about the suggestion shown
+// at the park (RFC IS): it took it, or the next park should make none.
+type suggestionFlags struct {
+	used, skip bool
+}
+
+func (f suggestionFlags) apply(m steer.Message) steer.Message {
+	m.SuggestionUsed, m.SkipSuggestion = f.used, f.skip
+	return m
+}
+
+// steerRunText is SteerRun with the turn's suggestion flags.
+func (s *Server) steerRunText(ctx context.Context, runID, text, source string, f suggestionFlags) (bool, error) {
 	if s.steerReg == nil {
 		return false, connector.ErrSteeringUnavailable
 	}
@@ -39,13 +55,18 @@ func (s *Server) SteerRun(ctx context.Context, runID, text, source string) (bool
 		// defensive floor so an empty turn never reaches the loop.
 		return false, connector.ErrRunNotInFlight
 	}
-	return s.steerRun(ctx, runID, steer.Message{Text: text, Source: source})
+	return s.steerRun(ctx, runID, f.apply(steer.Message{Text: text, Source: source}))
 }
 
 // SteerRunContent is SteerRun for a turn given as content blocks: checked,
 // the caller's runtime-only kinds demoted as every intake does, and pushed
 // with the fenced text beside the blocks (steer.Message.Content).
 func (s *Server) SteerRunContent(ctx context.Context, runID string, content []loop.PromptContentBlock, source string) (bool, error) {
+	return s.steerRunContent(ctx, runID, content, source, suggestionFlags{})
+}
+
+// steerRunContent is SteerRunContent with the turn's suggestion flags.
+func (s *Server) steerRunContent(ctx context.Context, runID string, content []loop.PromptContentBlock, source string, f suggestionFlags) (bool, error) {
 	if s.steerReg == nil {
 		return false, connector.ErrSteeringUnavailable
 	}
@@ -53,7 +74,7 @@ func (s *Server) SteerRunContent(ctx context.Context, runID string, content []lo
 	if err != nil {
 		return false, err
 	}
-	return s.steerRun(ctx, runID, steer.Message{Text: loop.SteerTurnText(blocks), Content: blocks, Source: source})
+	return s.steerRun(ctx, runID, f.apply(steer.Message{Text: loop.SteerTurnText(blocks), Content: blocks, Source: source}))
 }
 
 // steerBlocks checks a turn given as content blocks: at least one, each

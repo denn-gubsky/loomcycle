@@ -320,6 +320,11 @@ func (r *resumeAttempt) defaultRunConfig() {
 	if runCfg.PromptCache == nil {
 		runCfg.PromptCache = agentDef.PromptCache
 	}
+	// The same for suggestions (RFC IS): a record from before them resumes
+	// on the definition's block.
+	if runCfg.Suggestions == nil {
+		runCfg.Suggestions = agentDef.Suggestions
+	}
 	// A sub-run's host narrowing was its PARENT's, and only its own record
 	// holds it. A sub-run with no record (written before records existed, or
 	// unreadable) was narrowed by a list nobody can now name, so it resumes on
@@ -940,6 +945,9 @@ func (r *resumeAttempt) buildRunOptions() {
 		Compaction:          runCfg.Compaction,  // restored from the run, not re-derived
 		PromptCache:         runCfg.PromptCache, // restored from the run, not re-derived (RFC IL)
 		Context:             runCfg.Context,     // restored from the run, not re-derived (RFC CR)
+		Suggestions:         runCfg.Suggestions, // restored from the run (RFC IS)
+		SuggestionTimeout:   time.Duration(s.cfg().Env.SuggestionTimeoutMS) * time.Millisecond,
+		SuggestionsHeld:     s.suggestionsHeld(run.TenantID, run.UserID),
 		// BankCompactedSpan is deliberately ABSENT (RFC BL P3). A resumed run
 		// replays a compaction that already happened, and its span was banked when
 		// it first ran — wiring it here would re-bank the same conversation on

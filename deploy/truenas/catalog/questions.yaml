@@ -665,6 +665,12 @@ questions:
             schema:
               type: string
               default: ""
+          - variable: LOOMCYCLE_SUGGESTION_TIMEOUT_MS
+            label: LOOMCYCLE_SUGGESTION_TIMEOUT_MS
+            description: 'The longest one suggested-next-message call takes, in ms (RFC IS; agents opt in with a suggestions: block). At least 1. (example: 15000)'
+            schema:
+              type: string
+              default: ""
           - variable: LOOMCYCLE_REPLICA_ID
             label: LOOMCYCLE_REPLICA_ID
             description: 'Cross-replica cancel + pause + session locks, carried over the Postgres store (LOOMCYCLE_PG_DSN); there is no separate bus to configure. Setting LOOMCYCLE_REPLICA_ID is what turns cluster mode on. (example: replica-a)'

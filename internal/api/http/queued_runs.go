@@ -401,6 +401,7 @@ func requestRunInput(req runRequest) (runner.RunInput, error) {
 	}
 	in := connector.SpawnRequestToRunInput(d.SpawnRunRequest)
 	in.RunTimeoutSeconds = d.RunTimeoutSeconds
+	in.Suggestions = d.Suggestions
 	in.Interactive = req.Interactive
 	return in, nil
 }

@@ -118,6 +118,11 @@ type steerEventPayload struct {
 	// Content is a turn given as content blocks; without it an untrusted
 	// block steered into a run owned elsewhere would arrive as trusted text.
 	Content []steer.Block `json:"content,omitempty"`
+	// The suggestion flags of an operator turn (RFC IS); without them a turn
+	// steered into a run owned elsewhere would count its taken suggestion as
+	// unused.
+	SuggestionUsed bool `json:"suggestion_used,omitempty"`
+	SkipSuggestion bool `json:"skip_suggestion,omitempty"`
 }
 
 type steerAckPayload struct {
@@ -188,14 +193,16 @@ func (c *SteerCoordinator) PushRemote(ctx context.Context, runID string, m steer
 	}()
 
 	payload, _ := json.Marshal(steerEventPayload{
-		RunID:       runID,
-		Text:        m.Text,
-		Source:      m.Source,
-		FromReplica: c.replicaID,
-		Kind:        m.Kind,
-		KeepN:       m.KeepN,
-		KeepFirst:   m.KeepFirst,
-		Content:     m.Content,
+		RunID:          runID,
+		Text:           m.Text,
+		Source:         m.Source,
+		FromReplica:    c.replicaID,
+		Kind:           m.Kind,
+		KeepN:          m.KeepN,
+		KeepFirst:      m.KeepFirst,
+		Content:        m.Content,
+		SuggestionUsed: m.SuggestionUsed,
+		SkipSuggestion: m.SkipSuggestion,
 	})
 	if err := c.bp.Publish(ctx, topicSteer, payload); err != nil {
 		return false, false, fmt.Errorf("publish steer: %w", err)
@@ -245,6 +252,7 @@ func (c *SteerCoordinator) RunSteerSubscriber(ctx context.Context, reg *steer.Re
 		}
 		delivered, found, closed := reg.PushLocal(p.RunID, steer.Message{
 			Text: p.Text, Source: p.Source, Kind: p.Kind, KeepN: p.KeepN, KeepFirst: p.KeepFirst, Content: p.Content,
+			SuggestionUsed: p.SuggestionUsed, SkipSuggestion: p.SkipSuggestion,
 			// The owner's clock: the loop compares it with when its park began.
 			EnqueuedAt: time.Now(),
 		})

@@ -256,6 +256,14 @@ export const registry: Catalog = {
   "agentdef.prompt_cache.ttl.label": "Час життя кешу",
   "agentdef.prompt_cache.ttl.hint":
     "Скільки живе закешований префікс (Anthropic). 1h підходить агентам, яким люди відповідають повільно; його записи дорожчі.",
+  "agentdef.suggestions.label": "Підказка наступного повідомлення",
+  "agentdef.suggestions.hint":
+    "Поки інтерактивний запуск чекає, пропонує в полі вводу ймовірне наступне повідомлення користувача. Один додатковий виклик моделі на хід, переважно з кешу.",
+  "agentdef.suggestions.unsetMeans": "без підказок",
+  "agentdef.suggestions.enabled.label": "Увімкнено",
+  "agentdef.suggestions.enabled.hint": "Вмикає підказки для інтерактивних запусків цього агента.",
+  "agentdef.suggestions.max_words.label": "Макс. слів",
+  "agentdef.suggestions.max_words.hint": "Найдовша підказка, що зберігається (типово 12).",
   "agentdef.sampling.label": "Параметри генерації",
   "agentdef.sampling.hint":
     "Параметри декодування. Значення 0 — це справжнє налаштування, і воно відрізняється від незаданого.",

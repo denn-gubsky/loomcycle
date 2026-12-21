@@ -313,3 +313,52 @@ func TestPromptCache_UnmarkablePositionsAreSteppedBackFrom(t *testing.T) {
 		}
 	}
 }
+
+// suggestionRequest is a suggestion call's messages (RFC IS §4.3): the next
+// turn's conversation, ending on the assistant's reply, with one instruction
+// appended as a user turn.
+func suggestionRequest() []providers.Message {
+	return []providers.Message{
+		{Role: "user", Content: []providers.ContentBlock{text("Plan the migration.")}},
+		{Role: "assistant", Content: []providers.ContentBlock{text("Here is a plan.")}},
+		{Role: "user", Content: []providers.ContentBlock{text("[Suggestion request — not from the user] ...")}},
+	}
+}
+
+// With UncachedTail the conversation breakpoint is on the assistant's reply,
+// so the call writes the prefix the next turn reads and not the instruction.
+func TestPromptCache_UncachedTailBreaksOnTheMessageBeforeTheLast(t *testing.T) {
+	opts := providers.PromptCacheOptions{Conversation: true, UncachedTail: true}
+	got := breakpointsOf(t, providers.Request{Model: "claude-sonnet-5-5", System: cachedSystem, Messages: suggestionRequest(), PromptCache: opts})
+	if want := []string{"system[0]", "msg[1][0]"}; !reflect.DeepEqual(at(got), want) {
+		t.Fatalf("breakpoints = %v, want %v", at(got), want)
+	}
+}
+
+// Unset, the breakpoint stays on the last block, as before RFC IS.
+func TestPromptCache_UncachedTailUnsetBreaksOnTheLastBlock(t *testing.T) {
+	got := breakpointsOf(t, providers.Request{Model: "claude-sonnet-5-5", System: cachedSystem, Messages: suggestionRequest(), PromptCache: conversationOn()})
+	if want := []string{"system[0]", "msg[2][0]"}; !reflect.DeepEqual(at(got), want) {
+		t.Fatalf("breakpoints = %v, want %v", at(got), want)
+	}
+}
+
+// A reply that is a thinking block alone cannot carry a breakpoint: the
+// hint steps back to the turn before it, never onto the instruction.
+func TestPromptCache_UncachedTailStepsBackFromAnUnmarkableReply(t *testing.T) {
+	w := wireRequest{
+		System: []wireSystemBlock{{Type: "text", Text: "sys"}},
+		Messages: []wireMessage{
+			{Role: "user", Content: []wireContentBlock{{Type: "text", Text: "task"}}},
+			{Role: "assistant", Content: []wireContentBlock{{Type: "thinking", Thinking: "x", Signature: "s"}}},
+			{Role: "user", Content: []wireContentBlock{{Type: "text", Text: "instruction"}}},
+		},
+	}
+	placeBreakpoints(&w, []bool{true}, providers.PromptCacheOptions{Conversation: true, UncachedTail: true})
+	if w.Messages[0].Content[0].CacheControl == nil {
+		t.Error("the task carries no breakpoint, want the conversation breakpoint stepped back onto it")
+	}
+	if w.Messages[2].Content[0].CacheControl != nil {
+		t.Error("the appended instruction carries a breakpoint, want it left out of the cached prefix")
+	}
+}

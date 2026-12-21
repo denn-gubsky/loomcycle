@@ -80,6 +80,9 @@ func validateAgentRouting(c *Config, name string, agent AgentDef, known, enabled
 	if err := agent.PromptCache.Validate(); err != nil {
 		return fmt.Errorf("agent %q: %w", name, err)
 	}
+	if err := agent.Suggestions.Validate(); err != nil {
+		return fmt.Errorf("agent %q: %w", name, err)
+	}
 	if err := c.CheckAgentTranscription(agent.Transcription); err != nil {
 		return fmt.Errorf("agent %q: %w", name, err)
 	}

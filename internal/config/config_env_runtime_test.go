@@ -147,3 +147,21 @@ func TestLoadLayers_ContextWaitCap(t *testing.T) {
 		}
 	}
 }
+
+// The suggestion call's timeout: 15 s unset, any positive ms, and 0 refused.
+func TestLoadLayers_SuggestionTimeout(t *testing.T) {
+	for value, want := range map[string]int{"": 15_000, "500": 500, "60000": 60_000} {
+		t.Setenv("LOOMCYCLE_SUGGESTION_TIMEOUT_MS", value)
+		cfg, err := LoadLayers(Layer{Name: "t.yaml", Data: []byte("defaults: {provider: mock}\n")})
+		if err != nil {
+			t.Fatalf("%q: %v", value, err)
+		}
+		if got := cfg.Env.SuggestionTimeoutMS; got != want {
+			t.Errorf("%q: timeout = %d, want %d", value, got, want)
+		}
+	}
+	t.Setenv("LOOMCYCLE_SUGGESTION_TIMEOUT_MS", "0")
+	if _, err := LoadLayers(Layer{Name: "t.yaml", Data: []byte("defaults: {provider: mock}\n")}); err == nil {
+		t.Error("LOOMCYCLE_SUGGESTION_TIMEOUT_MS=0 was accepted; a suggestion call must have a limit")
+	}
+}

@@ -172,6 +172,9 @@ func (a *runAdmission) validate() error {
 	if err := a.in.PromptCache.Validate(); err != nil {
 		return fmt.Errorf("%w: %v", runner.ErrInvalidArgument, err)
 	}
+	if err := a.in.Suggestions.Validate(); err != nil {
+		return fmt.Errorf("%w: %v", runner.ErrInvalidArgument, err)
+	}
 	if _, err := retentionmode.Parse(a.in.Retention); err != nil {
 		return fmt.Errorf("%w: %v", runner.ErrInvalidArgument, err)
 	}
@@ -436,6 +439,9 @@ func (a *runAdmission) resolveAgent() error {
 		return &unknownAgentError{agent: a.effectiveAgentName}
 	}
 	if err := admitAgentOverrides(a.effectiveAgentName, a.agentDef, overridesSetIn(&a.in)); err != nil {
+		return err
+	}
+	if err := admitRunSuggestions(a.effectiveAgentName, a.agentDef, a.in.Suggestions); err != nil {
 		return err
 	}
 	a.retention = s.resolveRetention(a.ctx, a.effectiveTenantID, a.effectiveAgentName, a.agentDef, a.in.Retention)
