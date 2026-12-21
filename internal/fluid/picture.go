@@ -13,6 +13,7 @@ const MaxPicture = 8 << 20
 var PictureTypes = map[string]string{
 	".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
 	".gif": "image/gif", ".webp": "image/webp", ".svg": "image/svg+xml",
+	".avif": "image/avif",
 }
 
 // PicturePath reports whether rel names a picture a surface may show: a
@@ -35,8 +36,8 @@ func PicturePath(rel string) bool {
 }
 
 // PictureFiles lists the workspace files the tree's nodes show as pictures
-// (a node's "file"), each once, in tree order. Whether each may be shown is
-// PicturePath's to say.
+// (a node's "file", and an image's src or poster naming a file), each once,
+// in tree order. Whether each may be shown is PicturePath's to say.
 func PictureFiles(t Tree) []string {
 	var out []string
 	seen := map[string]bool{}
@@ -44,10 +45,18 @@ func PictureFiles(t Tree) []string {
 		return nil
 	}
 	walk(t.Root, nil, func(n, _ *Node) bool {
+		add := func(f string) {
+			if f != "" && !seen[f] {
+				seen[f] = true
+				out = append(out, f)
+			}
+		}
 		var f string
-		if raw, ok := n.Props["file"]; ok && json.Unmarshal(raw, &f) == nil && f != "" && !seen[f] {
-			seen[f] = true
-			out = append(out, f)
+		if raw, ok := n.Props["file"]; ok && json.Unmarshal(raw, &f) == nil {
+			add(f)
+		}
+		for _, raw := range imageSources(n) {
+			add(sourceString(raw, SourceFile))
 		}
 		return true
 	})
