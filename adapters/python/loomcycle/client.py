@@ -3875,6 +3875,10 @@ class LoomcycleClient:
         tool_choice: Optional[Mapping[str, Any]] = None,
         output_format: Optional[Mapping[str, Any]] = None,
         routing: Optional[Mapping[str, Any]] = None,
+        # RFC IS: this turn is the suggestion the run showed (resets the
+        # unused-suggestion throttle), and/or no suggestion at the next park.
+        suggestion_used: bool = False,
+        skip_suggestion: bool = False,
     ) -> Mapping[str, Any]:
         """Push an operator steering message into a LIVE interactive run
         (RFC AI; mirror of ``POST /v1/runs/{run_id}/input``). The run must
@@ -3928,6 +3932,8 @@ class LoomcycleClient:
         if interruption is not None:
             req.interruption.CopyFrom(_build_interruption(interruption))
         _set_retuned_shape(req, tool_choice, output_format, routing)
+        req.suggestion_used = suggestion_used
+        req.skip_suggestion = skip_suggestion
         if content is not None:
             req.content.extend(_segments_to_proto([{"role": "user", "content": list(content)}])[0].content)
         try:
@@ -4536,6 +4542,11 @@ class LoomcycleClient:
         # "ttl": "5m"|"1h"}), merged per field over the agent's; None = the
         # agent's. Sub-agents the run starts inherit it.
         prompt_cache: Optional[Mapping[str, Any]] = None,
+        # RFC IS: the run's suggested-next-message choice ({"enabled": bool,
+        # "max_words": 2..30}), merged per field over the agent's; None = the
+        # agent's. It may turn them on only for an agent with the block.
+        # Interactive runs only; sub-agents do not inherit it.
+        suggestions: Optional[Mapping[str, Any]] = None,
         max_context_tokens: int = 0,
         interactive: bool = False,
         # RFC IA: with interactive, a parked run takes a turn when a
@@ -4631,6 +4642,7 @@ class LoomcycleClient:
             routing=routing,
             compaction=compaction,
             prompt_cache=prompt_cache,
+            suggestions=suggestions,
             max_context_tokens=max_context_tokens,
             interactive=interactive,
             wake_on_child_end=wake_on_child_end,
@@ -4683,6 +4695,11 @@ class LoomcycleClient:
         # "ttl": "5m"|"1h"}), merged per field over the agent's; None = the
         # agent's. Sub-agents the run starts inherit it.
         prompt_cache: Optional[Mapping[str, Any]] = None,
+        # RFC IS: the run's suggested-next-message choice ({"enabled": bool,
+        # "max_words": 2..30}), merged per field over the agent's; None = the
+        # agent's. It may turn them on only for an agent with the block.
+        # Interactive runs only; sub-agents do not inherit it.
+        suggestions: Optional[Mapping[str, Any]] = None,
         max_context_tokens: int = 0,
         interactive: bool = False,
         # RFC IA: with interactive, a parked run takes a turn when a
@@ -4774,6 +4791,8 @@ class LoomcycleClient:
             req.compaction.CopyFrom(_build_compaction(compaction))
         if prompt_cache is not None:
             req.prompt_cache.CopyFrom(_build_prompt_cache(prompt_cache))
+        if suggestions is not None:
+            req.suggestions.CopyFrom(_build_suggestions(suggestions))
         if context is not None:
             req.context.CopyFrom(_build_context(context))
         if parent_context is not None:
@@ -5382,6 +5401,17 @@ def _build_prompt_cache(d: Mapping[str, Any]) -> "pb.PromptCache":
     return pb.PromptCache(conversation=d.get("conversation") or "", ttl=d.get("ttl") or "")
 
 
+def _build_suggestions(d: Mapping[str, Any]) -> "pb.Suggestions":
+    """Map a suggestions dict → pb.Suggestions. An absent key stays unset,
+    which the server reads as the agent's value."""
+    s = pb.Suggestions()
+    if d.get("enabled") is not None:
+        s.enabled = bool(d["enabled"])
+    if d.get("max_words") is not None:
+        s.max_words = int(d["max_words"])
+    return s
+
+
 def _build_run_request(
     *,
     agent: str = "",
@@ -5411,6 +5441,7 @@ def _build_run_request(
     routing: Optional[Mapping[str, Any]] = None,
     compaction: Optional[Mapping[str, Any]] = None,
     prompt_cache: Optional[Mapping[str, Any]] = None,
+    suggestions: Optional[Mapping[str, Any]] = None,
     max_context_tokens: int = 0,
     interactive: bool = False,
     wake_on_child_end: bool = False,
@@ -5515,6 +5546,8 @@ def _build_run_request(
         req.compaction.CopyFrom(_build_compaction(compaction))
     if prompt_cache is not None:
         req.prompt_cache.CopyFrom(_build_prompt_cache(prompt_cache))
+    if suggestions is not None:
+        req.suggestions.CopyFrom(_build_suggestions(suggestions))
     return req
 
 
