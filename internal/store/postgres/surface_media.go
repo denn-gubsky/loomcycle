@@ -19,6 +19,10 @@ func (s *Store) SurfaceMediaGet(ctx context.Context, tenantID, sha256 string) (s
 	return sqlshared.SurfaceMediaGet(ctx, s.shared(), tenantID, sha256)
 }
 
+func (s *Store) SurfaceMediaMissing(ctx context.Context, tenantID string, shas []string) ([]string, error) {
+	return sqlshared.SurfaceMediaMissing(ctx, s.shared(), tenantID, shas)
+}
+
 func (s *Store) SurfaceMediaUsage(ctx context.Context, tenantID string) (int64, error) {
 	return sqlshared.SurfaceMediaUsage(ctx, s.shared(), tenantID)
 }

@@ -31,6 +31,9 @@ type SurfaceMediaStore interface {
 	// SurfaceMediaGet is tenantID's media sha256, bytes included;
 	// *ErrNotFound when it is missing or another tenant's.
 	SurfaceMediaGet(ctx context.Context, tenantID, sha256 string) (SurfaceMedia, error)
+	// SurfaceMediaMissing is the shas tenantID does not hold, in the order
+	// given, each once; none when it holds them all. It reads no bytes.
+	SurfaceMediaMissing(ctx context.Context, tenantID string, shas []string) ([]string, error)
 	// SurfaceMediaUsage is the bytes of media tenantID stores.
 	SurfaceMediaUsage(ctx context.Context, tenantID string) (int64, error)
 	// SurfaceMediaSetRefs replaces the media exposureID of tenantID refers to

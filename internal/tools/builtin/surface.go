@@ -57,6 +57,12 @@ type Surface struct {
 	// intake (RFC IH §6.10): the HTTP server. nil refuses op=act.
 	Actor SurfaceAgentActor
 
+	// Docs reads a document's image asset for a tree that names one, and
+	// Media keeps what is pinned (RFC IR §4.2). nil Media refuses store
+	// sources.
+	Docs  *Document
+	Media SurfaceMediaStore
+
 	// awaitPoll and awaitRecheck are op=await's read and admission
 	// intervals; zero is the defaults. Tests shorten them.
 	awaitPoll, awaitRecheck time.Duration
@@ -447,6 +453,9 @@ func (s *Surface) open(ctx context.Context, owner lifecycle.Owner, pol tools.Wor
 		if !ok {
 			return refusal
 		}
+		if refusal, ok := s.pinMedia(ctx, row.TenantID, fluid.Tree{}, next); !ok {
+			return refusal
+		}
 		first = next
 	}
 	var data *fluid.Data
@@ -495,6 +504,7 @@ func (s *Surface) open(ctx context.Context, owner lifecycle.Owner, pol tools.Wor
 		s.withdraw(ctx, owner, row, e.ID, &text)
 		return workspaceRefusal("internal", "the surface's tree could not be kept")
 	}
+	s.setMediaRefs(ctx, row.TenantID, e.ID, first, false)
 	dataRev := 0
 	if data != nil {
 		stored, _ := json.Marshal(*data)
@@ -687,6 +697,9 @@ func (s *Surface) change(ctx context.Context, row store.WorkspaceRow, exp store.
 	if !ok {
 		return refusal
 	}
+	if refusal, ok := s.pinMedia(ctx, row.TenantID, cur, next); !ok {
+		return refusal
+	}
 	if len(in.Data) > 0 {
 		if _, refusal, ok := s.newData(in.Data, 0); !ok {
 			return refusal
@@ -720,6 +733,7 @@ func (s *Surface) change(ctx context.Context, row store.WorkspaceRow, exp store.
 	} else if !ok {
 		return workspaceRefusal("conflict", "the surface's tree changed while this command was made: read it again and retry")
 	}
+	s.setMediaRefs(ctx, row.TenantID, exp.ID, next, mediaHeld(exp.FluidTree))
 	out := map[string]any{"workspace": row.Name, "rev": next.Rev}
 	if len(in.Data) > 0 {
 		values := in.Data

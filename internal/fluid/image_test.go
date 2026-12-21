@@ -131,3 +131,35 @@ func TestValidate_RefusesABadImageInAPreparedReaction(t *testing.T) {
 		{"op":"replace","id":"b","node":{"id":"b","type":"image","src":{"url":"https://x/a.png"}}}]}}}`)
 	wantInvalid(t, err, `names "url"`)
 }
+
+// Two sources that read the same file share a Key whatever hash they
+// carry; WithMedia sets the hash and keeps the rest.
+func TestParseSource_KeyIgnoresTheHashAndWithMediaKeepsTheRest(t *testing.T) {
+	a, ok1 := ParseSource([]byte(`{"volume":{"name":"docs","path":"a.png"}}`))
+	b, ok2 := ParseSource([]byte(`{"media":"` + testSHA + `","volume":{"path":"a.png","name":"docs"}}`))
+	c, ok3 := ParseSource([]byte(`{"volume":{"name":"docs","path":"b.png"}}`))
+	if !ok1 || !ok2 || !ok3 || a.Key() != b.Key() || a.Key() == c.Key() || !a.IsStore() || b.Media != testSHA {
+		t.Fatalf("a=%+v b=%+v c=%+v", a, b, c)
+	}
+	if _, ok := ParseSource([]byte(`"pics/a.png"`)); ok {
+		t.Error("a string parsed as a source")
+	}
+	raw, err := WithMedia([]byte(`{"document":{"scope":"user","chunk_id":"c1"},"media":"`+strings.Repeat("0", 64)+`"}`), testSHA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, ok := ParseSource(raw)
+	if !ok || got.Kind != SourceDocument || got.ChunkID != "c1" || got.Media != testSHA {
+		t.Errorf("WithMedia gave %s", raw)
+	}
+}
+
+func TestParseNode_VolumeNameFollowsTheReferenceRule(t *testing.T) {
+	for _, name := range []string{"..", ".hidden", " docs", "a.b", strings.Repeat("v", 65)} {
+		raw := `{"id":"a","type":"image","src":{"volume":{"name":"` + name + `","path":"a.png"}}}`
+		wantInvalid(t, writeNode(raw), "volume must be")
+	}
+	if err := writeNode(`{"id":"a","type":"image","src":{"volume":{"name":"Media_01-x","path":"a.png"}}}`); err != nil {
+		t.Error(err)
+	}
+}

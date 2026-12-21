@@ -106,6 +106,28 @@ func SurfaceMediaGet(ctx context.Context, q Querier, tenantID, sha string) (stor
 	return surfaceMediaRow(ctx, q, tenantID, sha, true)
 }
 
+// SurfaceMediaMissing is the shas tenantID does not hold, each once.
+func SurfaceMediaMissing(ctx context.Context, q Querier, tenantID string, shas []string) ([]string, error) {
+	var missing []string
+	seen := map[string]bool{}
+	for _, sha := range shas {
+		if seen[sha] {
+			continue
+		}
+		seen[sha] = true
+		var one int
+		err := q.QueryRow(ctx, `SELECT 1 FROM surface_media WHERE tenant_id = ? AND sha256 = ?`, tenantID, sha).Scan(&one)
+		if IsNoRows(err) {
+			missing = append(missing, sha)
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	return missing, nil
+}
+
 // SurfaceMediaUsage is the bytes of media tenantID stores.
 func SurfaceMediaUsage(ctx context.Context, q Querier, tenantID string) (int64, error) {
 	var n int64
