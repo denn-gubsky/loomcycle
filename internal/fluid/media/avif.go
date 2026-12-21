@@ -120,6 +120,11 @@ func walkAVIF(b []byte, lim Limits) (avifInfo, []byte, error) {
 	if !ok {
 		return avifInfo{}, nil, malformed("avif: no meta box")
 	}
+	if metas := countBoxes(top, "meta"); metas > 1 {
+		// Only the first meta is the picture's, the one whose Exif and XMP
+		// items are zeroed; another could locate its own in mdat.
+		return avifInfo{}, nil, malformed("avif: more than one top-level meta box")
+	}
 	metaKids, err := children(b, meta, 4)
 	if err != nil {
 		return avifInfo{}, nil, err
@@ -355,7 +360,7 @@ func emptyUserData(out []byte, top []box) error {
 		case x.typ == "udta":
 			emptyBox(out, x)
 		case x.typ == "moov":
-			if err := emptyUserDataIn(out, x); err != nil {
+			if err := emptyUserDataIn(out, x, 0); err != nil {
 				return err
 			}
 		}
@@ -363,22 +368,61 @@ func emptyUserData(out []byte, top []box) error {
 	return nil
 }
 
-func emptyUserDataIn(out []byte, parent box) error {
+// maxUserDataDepth bounds how deep emptyUserDataIn follows the track
+// structure. The deepest real path, moov/trak/mdia/minf/stbl, is five
+// boxes; a hostile file could nest containers until the recursion
+// exhausts the stack, which in Go is fatal rather than a panic.
+const maxUserDataDepth = 8
+
+func emptyUserDataIn(out []byte, parent box, depth int) error {
+	if depth >= maxUserDataDepth {
+		return malformed("avif: track structure nested too deep")
+	}
 	kids, err := children(out, parent, 0)
 	if err != nil {
 		return err
 	}
 	for _, x := range kids {
 		switch {
-		case x.typ == "udta" || x.typ == "meta":
+		case x.typ == "udta":
+			emptyBox(out, x)
+		case x.typ == "meta":
+			// A track's meta that declares items could locate an Exif or
+			// XMP item in mdat, which emptying the box would leave there.
+			if items, err := metaDeclaresItems(out, x); err != nil {
+				return err
+			} else if items {
+				return malformed("avif: a track meta box declares items")
+			}
 			emptyBox(out, x)
 		case userDataContainers[x.typ]:
-			if err := emptyUserDataIn(out, x); err != nil {
+			if err := emptyUserDataIn(out, x, depth+1); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+// metaDeclaresItems reports whether meta box x holds an iinf or iloc.
+func metaDeclaresItems(b []byte, x box) (bool, error) {
+	kids, err := children(b, x, 4)
+	if err != nil {
+		return false, err
+	}
+	_, inf := findBox(kids, "iinf")
+	_, loc := findBox(kids, "iloc")
+	return inf || loc, nil
+}
+
+func countBoxes(bs []box, typ string) int {
+	n := 0
+	for _, x := range bs {
+		if x.typ == typ {
+			n++
+		}
+	}
+	return n
 }
 
 func emptyBox(out []byte, x box) {

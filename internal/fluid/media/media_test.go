@@ -836,3 +836,42 @@ func TestCheckPicture_AVIFVersion0XMPItemZeroed(t *testing.T) {
 	}
 	assertNoSecrets(t, out)
 }
+
+// A box nested far deeper than any real track structure must be refused,
+// not walked by recursion until the stack runs out (a Go stack overflow is
+// fatal, not a recoverable panic).
+func TestCheckPicture_AVIFDeeplyNestedMoovRefused(t *testing.T) {
+	iloc := isoFullBox("iloc", 0, []byte{0x44, 0x00}, u16(0))
+	stbl := isoBox("stbl", av01Entry(8, 6), isoBox("stsz", make([]byte, 8), u32(3)), stts(3))
+	tkhd := isoFullBox("tkhd", 0, make([]byte, 72), u32(8<<16), u32(6<<16))
+	trak := isoBox("trak", tkhd, isoBox("mdia", isoBox("minf", stbl)))
+	nest := isoBox("edts")
+	for range 200 {
+		nest = isoBox("edts", nest)
+	}
+	moov := isoBox("moov", trak, isoBox("trak", nest))
+	if _, _, err := CheckPicture(avifFileWith("avis", false, iloc, moov), lim); !errors.Is(err, ErrMalformed) {
+		t.Errorf("%v, want media_malformed", err)
+	}
+}
+
+// A meta box other than the picture's own that declares items (a second
+// top-level meta, or one inside a track) could locate an Exif or XMP item
+// in mdat, which emptying the meta box would leave in place: refused.
+func TestCheckPicture_AVIFItemsInAnotherMetaRefused(t *testing.T) {
+	iloc := isoFullBox("iloc", 0, []byte{0x44, 0x00}, u16(0))
+	itemMeta := isoFullBox("meta", 0, isoFullBox("iinf", 0, u16(1),
+		isoFullBox("infe", 2, u16(1), u16(0), []byte("Exif"), []byte{0})),
+		isoFullBox("iloc", 0, []byte{0x44, 0x00}, u16(1), ilocEntry(1, 0, 4)))
+	stbl := isoBox("stbl", av01Entry(8, 6), isoBox("stsz", make([]byte, 8), u32(3)), stts(3))
+	tkhd := isoFullBox("tkhd", 0, make([]byte, 72), u32(8<<16), u32(6<<16))
+	for name, in := range map[string][]byte{
+		"second top-level meta": avifFileWith("avif", false, iloc, itemMeta),
+		"meta in a track": avifFileWith("avis", false, iloc,
+			isoBox("moov", isoBox("trak", tkhd, itemMeta, isoBox("mdia", isoBox("minf", stbl))))),
+	} {
+		if _, _, err := CheckPicture(in, lim); !errors.Is(err, ErrMalformed) {
+			t.Errorf("%s: %v, want media_malformed", name, err)
+		}
+	}
+}
