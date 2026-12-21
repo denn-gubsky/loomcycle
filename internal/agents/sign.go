@@ -48,6 +48,7 @@
 //
 // prompt_cache (RFC IL Q7) is excluded too: it decides what the provider is
 // asked to cache, which changes what a run costs and never what it answers.
+// So is suggestions (RFC IS): a call made after a turn, never part of one.
 //
 // These are operator-yaml-only declarations resolved at boot; the in-DB
 // agent_defs row never stores them, so hashing them would make a

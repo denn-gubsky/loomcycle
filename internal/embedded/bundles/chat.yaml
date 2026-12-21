@@ -147,6 +147,12 @@ agents:
       # `context.harvest_to_memory: true` in your own config; it needs `user`
       # in memory_scopes (above) and a consolidator to drain the queue.
       autocompact_at_pct: 80
+    # RFC IS: offer the user's likely next message in the chat input. One
+    # extra model call per parked turn (mostly cache reads), so off until
+    # you turn it on: set enabled: true here or in your own config.
+    suggestions:
+      enabled: false
+      # max_words: 12
     system_prompt: |
       You are CHAT, a helpful, direct general-purpose assistant for an operator
       working in the loomcycle terminal. Hold a natural multi-turn conversation:
@@ -297,6 +303,8 @@ agents:
       enabled: true
       memory_flush: true                    # the append path; harvest_to_memory (above) banks in this mode
       autocompact_at_pct: 70
+    suggestions:                          # off; see chat/medium above
+      enabled: false
     system_prompt: |
       You are CHAT-LOCAL, the same helpful general-purpose assistant as CHAT.
 
@@ -427,6 +435,8 @@ agents:
       enabled: true
       # Not banked to memory: see chat/medium above.
       autocompact_at_pct: 70
+    suggestions:                          # off; see chat/medium above
+      enabled: false
     system_prompt: |
       You are CHAT-LOCAL, the same helpful general-purpose assistant as CHAT, but
       you run entirely on the operator's LOCAL model (ollama-local) — nothing you

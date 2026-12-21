@@ -2028,6 +2028,12 @@ type AgentDef struct {
 	// field. Not content-identifying: it changes cost, not output (RFC IL Q7).
 	PromptCache *PromptCache `yaml:"prompt_cache,omitempty"`
 
+	// Suggestions is the per-agent `suggestions:` block (RFC IS §4.1): whether
+	// a parked interactive run predicts the operator's next message. nil = off.
+	// Merged per field. Not content-identifying: it adds a call after a turn,
+	// it does not change the turn.
+	Suggestions *Suggestions `yaml:"suggestions,omitempty"`
+
 	// Volumes is the RFC AH Phase 1 filesystem-volume binding list — the
 	// names of top-level `volumes:` entries the agent's file/exec tools
 	// (Read/Write/Edit/Glob/Grep/NotebookEdit) may resolve paths
@@ -7082,6 +7088,9 @@ func mergeAgentDef(base, override AgentDef) AgentDef {
 	}
 	if !override.PromptCache.IsZero() {
 		out.PromptCache = MergePromptCache(out.PromptCache, override.PromptCache)
+	}
+	if !override.Suggestions.IsZero() {
+		out.Suggestions = MergeSuggestions(out.Suggestions, override.Suggestions)
 	}
 	if override.Providers != nil {
 		out.Providers = override.Providers

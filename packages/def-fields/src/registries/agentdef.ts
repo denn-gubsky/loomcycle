@@ -172,6 +172,13 @@ export const agentDefRegistry: DefRegistry = {
         { key: "conversation", label: "Cache the conversation", group: "limits", type: "enum", options: ["auto", "off"], hint: "auto caches the conversation as well as the system prompt, so each turn reads the earlier ones from cache. off caches the system prompt alone." },
         { key: "ttl", label: "Cache lifetime", group: "limits", type: "enum", options: ["5m", "1h"], hint: "How long a cached prefix lives (Anthropic). 1h suits agents people answer slowly; its writes cost more." },
       ] },
+    { key: "suggestions", label: "Suggested next message", group: "limits", type: "object",
+      hint: "While an interactive run waits, offer the user's likely next message in the chat input. One extra model call per turn, mostly cache reads.",
+      unsetMeans: "no suggestions", advanced: true,
+      fields: [
+        { key: "enabled", label: "Enabled", group: "limits", type: "bool", hint: "Turn suggestions on for this agent's interactive runs." },
+        { key: "max_words", label: "Max words", group: "limits", type: "int", min: 2, max: 30, hint: "The longest suggestion kept (default 12)." },
+      ] },
 
     // ---- Sampling ----
     { key: "sampling", label: "Sampling", group: "sampling", type: "object",
