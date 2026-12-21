@@ -474,7 +474,7 @@ services:
   #    a short-lived token held to the gate's issued_token. Its secrets are
   #    scoped here; it never sees the runtime's. INSTALL.md → "Telegram bridge".
   telegram-bridge:
-    image: denngubsky/loomcycle-bridge-telegram:${BRIDGE_TELEGRAM_VERSION:-0.5.3}
+    image: denngubsky/loomcycle-bridge-telegram:${BRIDGE_TELEGRAM_VERSION:-0.6.0}
     profiles: [telegram]
     restart: unless-stopped
     networks: [loomnet]
