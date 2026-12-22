@@ -7489,6 +7489,13 @@ func (c *Config) knownProviderIDs() map[string]bool {
 	return out
 }
 
+// KnownProviderIDs is the set a provider reference may name; the caller must
+// not modify it.
+func (c *Config) KnownProviderIDs() map[string]bool { return c.knownProviderIDs() }
+
+// ValidTierName reports whether name is one of the tiers (low, middle, high).
+func ValidTierName(name string) bool { return validTierNames[name] }
+
 // validTierNames is the closed set of tier names. Operators choose
 // per-agent which tier they want; the names are not user-extensible
 // today (would require coordinating with the library matrix shape).
