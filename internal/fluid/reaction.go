@@ -235,8 +235,7 @@ func HasReaction(t Tree, node, name string) bool {
 // the core's own close (D30); a then that no longer applies is dropped and
 // the close still made.
 //
-// An effect whose target the then takes away is left in the tree: the page
-// plays nothing for it (effect.go).
+// An effect whose target the then takes away goes with it (effect.go).
 func React(t Tree, node, name string, lim Limits) (Tree, bool, error) {
 	return ReactAs(t, node, name, lim, true)
 }
@@ -268,5 +267,6 @@ func ReactAs(t Tree, node, name string, lim Limits, closeDialog bool) (Tree, boo
 	if err != nil {
 		return t, false, err
 	}
+	dropLostEffects(next.Root)
 	return next, true, nil
 }

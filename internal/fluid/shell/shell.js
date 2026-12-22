@@ -126,6 +126,7 @@
 
   function show(t, hint) {
     tree = t;
+    noteTriggers();
     noteOwn(t);
     transition(hint, () => {
       const keep = new Set();
@@ -597,10 +598,10 @@
     for (const id of [...motions.keys()]) if (!els.has(id)) motions.delete(id);
     for (const id of [...cues.keys()]) if (!motions.has(id)) cues.delete(id);
     playCues(!caughtUp.tree);
+    drawnTree = tree;
     playTriggers(!caughtUp.data);
     caughtUp.tree = true;
-    drawnTree = tree;
-    for (const list of sentPlays.splice(0)) playEffects(list);
+    for (const list of sentPlays.splice(0)) playEffects(list, false);
     const loops = [...motions.keys()].some((id) => "flLoop" in els.get(id).dataset);
     if (loops && !loopsButton) {
       const b = loopsButton = document.createElement("button");
@@ -641,18 +642,22 @@
     }
   }
 
+  // playAttention says whether it started: a node that is not on the screen,
+  // or is moving already, takes none.
   function playAttention(id, kind) {
     let el = els.get(id);
-    if (!el || !el.animate || reducedMotion()) return;
+    if (!el || !el.animate || reducedMotion()) return false;
     if (el.classList.contains("fl-dialog")) el = el.firstElementChild;
     // One at a time, so a cue that changes many times a second does not
     // make the node flash.
-    if (el.getAnimations().some((a) => a.id === "fl-attention")) return;
+    if (el.getAnimations().some((a) => a.id === "fl-attention") || !el.getClientRects().length) return false;
     // A moved box would hold an open dialog inside itself.
-    if (kind !== "glow" && el.querySelector(".fl-dialog")) return;
+    if (kind !== "glow" && el.querySelector(".fl-dialog")) return false;
     // Never so short that a node cued again and again flashes.
     const ms = motionMs();
-    if (ms) el.animate(ATTENTION[kind], { id: "fl-attention", duration: Math.max(600, ms * 2), easing: motionEasing() });
+    if (!ms) return false;
+    el.animate(ATTENTION[kind], { id: "fl-attention", duration: Math.max(600, ms * 2), easing: motionEasing() });
+    return true;
   }
 
   // --- effects (RFC IR Amendment 2, §11) ------------------------------------
@@ -660,68 +665,94 @@
   // when the data changes as a node's when says. An item whose node this
   // page does not show plays nothing.
 
-  const EFFECTS_A_SECOND = 10, TRIGGER_MS = 1000;
+  // Of the ten a second, what a person's own gesture does not start takes at
+  // most seven: a busy feed leaves room for the answer to a press.
+  const EFFECTS_A_SECOND = 10, OTHERS_A_SECOND = 7, TRIGGER_MS = 1000;
   const played = []; // when the last effects played
   const triggers = new Map(); // a when entry -> { value, at }
   const skipped = new Set(); // the nodes whose effects a snapshot left out
+  let drawnTree = null; // the tree the page's elements show
 
-  function playEffects(list) {
-    if (!Array.isArray(list)) return;
+  // playEffects says whether any of the list played or is to play later.
+  function playEffects(list, gesture) {
+    let some = false;
+    if (!Array.isArray(list)) return some;
     for (const e of list.slice(0, 8)) {
       if (!e || typeof e !== "object") continue;
       const wait = Math.min(Number(e.delay_ms) || 0, 5000);
-      if (wait > 0) setTimeout(() => playEffect(e), wait); else playEffect(e);
+      if (wait > 0) setTimeout(() => playEffect(e, gesture), wait);
+      if (wait > 0 || playEffect(e, gesture)) some = true;
     }
+    return some;
   }
 
   // playSent plays a list that came over the stream. One may name a node of
   // the revision just before it, which a transition draws a little later.
-  let drawnTree = null;
-  let sentPlays = [];
+  const sentPlays = [];
   function playSent(list) {
-    if (drawnTree === tree) playEffects(list);
+    if (drawnTree === tree) playEffects(list, false);
     else if (sentPlays.length < 10) sentPlays.push(list);
   }
 
-  function playEffect(e) {
-    if (!own(ATTENTION, String(e.attention)) || !els.has(e.motion)) return;
-    const now = Date.now();
+  function playEffect(e, gesture) {
+    if (!own(ATTENTION, String(e.attention)) || !els.has(e.motion)) return false;
+    const now = performance.now();
     while (played.length && now - played[0] >= 1000) played.shift();
-    if (played.length >= EFFECTS_A_SECOND) return;
+    if (played.length >= (gesture ? EFFECTS_A_SECOND : OTHERS_A_SECOND) || !playAttention(e.motion, e.attention)) return false;
     played.push(now);
-    playAttention(e.motion, e.attention);
+    return true;
   }
 
-  // playTriggers plays each when entry whose value changed as it asks since
-  // the last look. A value the data did not hold before is no change, though
-  // it may be the one equals waits for.
-  function playTriggers(quiet) {
+  // eachTrigger calls f with each when entry of the tree, its key and its
+  // value now; null in the data is no value, as for a cue.
+  function eachTrigger(f) {
     const live = new Set();
     (function walk(n) {
       if (!n) return;
       if (Array.isArray(n.when) && !componentType(n.type)) {
         for (const w of n.when) {
           if (!w || typeof w !== "object") continue;
-          const key = JSON.stringify([n.id, w.path, w.on, w.value]);
-          if (live.has(key)) continue;
+          let key = JSON.stringify([n.id, w.path, w.on, w.value]);
+          if (live.has(key)) key += "+"; // a node has two at most
           live.add(key);
-          const now = lookup(w.path), value = JSON.stringify(now), before = triggers.get(key);
-          const t = { value, at: before ? before.at : 0 };
-          triggers.set(key, t);
-          if (quiet || !before || before.value === value) continue;
-          const was = before.value === undefined ? undefined : JSON.parse(before.value);
-          const fires = w.on === "equals" ? value === JSON.stringify(w.value)
-            : was === undefined || now === undefined ? false
-            : w.on === "change" ? true
-            : typeof now !== "number" || typeof was !== "number" ? false
-            : w.on === "rise" ? now > was : w.on === "fall" && now < was;
-          if (!fires || Date.now() - t.at < TRIGGER_MS) continue;
-          t.at = Date.now();
-          playEffects(w.effects);
+          const now = lookup(w.path);
+          f(w, key, now === null ? undefined : now);
         }
       }
       for (const c of n.children || []) walk(c);
     })(tree);
+    return live;
+  }
+
+  // noteTriggers takes the values that the entries a new tree brings start
+  // from: those held as it came, not those there when it is drawn.
+  function noteTriggers() {
+    eachTrigger((w, key, now) => {
+      if (!triggers.has(key)) triggers.set(key, { value: JSON.stringify(now), at: -TRIGGER_MS });
+    });
+  }
+
+  // playTriggers plays each when entry whose value changed as it asks since
+  // the last look. A value the data did not hold before is no change, though
+  // it may be the one equals waits for.
+  function playTriggers(quiet) {
+    const due = [];
+    const live = eachTrigger((w, key, now) => {
+      const value = JSON.stringify(now), before = triggers.get(key);
+      const t = { value, at: before ? before.at : -TRIGGER_MS };
+      triggers.set(key, t);
+      if (quiet || !before || before.value === value) return;
+      const was = before.value === undefined ? undefined : JSON.parse(before.value);
+      const fires = w.on === "equals" ? value === JSON.stringify(w.value)
+        : was === undefined || now === undefined ? false
+        : w.on === "change" ? true
+        : typeof now !== "number" || typeof was !== "number" ? false
+        : w.on === "rise" ? now > was : w.on === "fall" && now < was;
+      if (fires && performance.now() - t.at >= TRIGGER_MS) due.push({ t, effects: w.effects });
+    });
+    // The one that played longest ago goes first, so that on a busy page
+    // each gets its turn; one that found no room keeps its place.
+    for (const d of due.sort((a, b) => a.t.at - b.t.at)) if (playEffects(d.effects, false)) d.t.at = performance.now();
     for (const key of [...triggers.keys()]) if (!live.has(key)) triggers.delete(key);
   }
 
@@ -2016,7 +2047,9 @@
     data = d.values && typeof d.values === "object" && !Array.isArray(d.values) ? d.values : {};
     if (tree) redraw(tree, (n) => readsData(n));
     playCues(!caughtUp.data);
-    playTriggers(!caughtUp.data);
+    // A transition may draw the tree a little after it came. What the data
+    // starts then waits for that (settleMotion), or its node is not there.
+    if (!caughtUp.data || drawnTree === tree) playTriggers(!caughtUp.data);
     caughtUp.data = true;
     markStale();
   }
@@ -3498,11 +3531,11 @@
       // A tab switched, a dialog closed or a clip played is the viewer's own page's: it
       // happened, so say nothing. Any other gesture did not.
       if (!VIEWER_OWN.has(node.type)) toast("You can view this page, not act on it.");
-      else playEffects(h.effects);
+      else playEffects(h.effects, true);
       return;
     }
     if (Array.isArray(h.effects) && h.effects.length) {
-      if (snapshotMode) skipped.add(node.id); else playEffects(h.effects);
+      if (snapshotMode) skipped.add(node.id); else playEffects(h.effects, true);
     }
     const sentRev = rev;
     // A prepared reaction is the next screen already: no waiting line.
@@ -5057,6 +5090,8 @@
     };
     const vw = document.documentElement.clientWidth, vh = window.innerHeight;
     const all = [...root.querySelectorAll("[data-fl-id]")];
+    // First, so that a long list of the others does not push it out.
+    for (const id of skipped) add(id, "effects_skipped");
     const bound = new Set();
     const tree = snap.tree && snap.tree.tree;
     (function walk(n) {
@@ -5086,7 +5121,6 @@
       if (bound.has(id) && !el.textContent.trim() && !el.querySelector("img, svg, canvas")) add(id, "empty");
       if (!snap.full_height && !fold && leaf && r.top >= vh) { fold = true; add(id, "below_fold"); }
     }
-    for (const id of skipped) add(id, "effects_skipped");
     return out;
   }
 

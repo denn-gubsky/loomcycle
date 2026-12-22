@@ -245,12 +245,13 @@ func Apply(t Tree, c Command, lim Limits) (Tree, error) {
 	if err != nil || next.Root == nil {
 		return next, err
 	}
-	if err := checkMotions(next.Root, c); err != nil {
+	if err := checkMotions(t.Root, next.Root, c); err != nil {
 		return Tree{}, err
 	}
-	if err := checkEffects(next.Root, c); err != nil {
+	if err := checkEffects(t.Root, next.Root, c); err != nil {
 		return Tree{}, err
 	}
+	dropLostEffects(next.Root)
 	return next, nil
 }
 
