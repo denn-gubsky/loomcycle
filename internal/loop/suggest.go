@@ -239,6 +239,10 @@ func (s *runState) suggestionRequest(ctx context.Context) (providers.Request, bo
 		providers.Message{Role: "user", Content: []providers.ContentBlock{{Type: "text", Text: instr}}})
 	req.MaxTokens = suggestionMaxTokens
 	req.PromptCache.UncachedTail = true
+	// A local reasoning model spends the 256 tokens on its trace and
+	// answers nothing; only the Ollama driver acts on this (owner ruling
+	// on RFC IS, 2026-12-21).
+	req.NoThinking = true
 	return req, true
 }
 
@@ -287,19 +291,19 @@ const suggestionTrim = " \t\r\n\"'`“”‘’«»*_"
 
 // filterSuggestion is the suggestion the operator is shown for the model's
 // answer raw, or "" when it shows none: trimmed of quotes and markup, and
-// dropped when it is empty, too long, more than one sentence, a question, in
-// the assistant's voice, a placeholder, the operator's own last message, or
+// dropped when it is empty, too long, more than one sentence, in the
+// assistant's voice (a question put to the user included), a placeholder, the operator's own last message, or
 // the last suggestion the operator left unused.
 func filterSuggestion(raw string, maxWords int, lastUser, lastUnused string) string {
 	t := strings.Trim(strings.TrimLeft(strings.TrimSpace(raw), "#> \t"), suggestionTrim)
 	if t == "" || len([]rune(t)) > suggestionMaxChars || len(strings.Fields(t)) > maxWords {
 		return ""
 	}
-	if strings.ContainsAny(t, "\r\n") || moreThanOneSentence(t) || strings.HasSuffix(t, "?") {
+	if strings.ContainsAny(t, "\r\n") || moreThanOneSentence(t) {
 		return ""
 	}
 	lower := strings.ToLower(strings.ReplaceAll(t, "’", "'"))
-	for _, p := range []string{"let me", "i'll", "i will", "sure"} {
+	for _, p := range assistantVoice {
 		if lower == p || strings.HasPrefix(lower, p) && !isLetter(lower[len(p):]) {
 			return ""
 		}
@@ -312,6 +316,16 @@ func filterSuggestion(raw string, maxWords int, lastUser, lastUnused string) str
 		return ""
 	}
 	return t
+}
+
+// assistantVoice are the openings of a line the assistant would say, not
+// the user: "I'll …", and a question put TO the user ("Would you like …").
+// A question in the user's own voice ("What's the upgrade command?") is a
+// normal next message and is kept (owner ruling on RFC IS, 2026-12-21).
+var assistantVoice = []string{
+	"let me", "i'll", "i will", "sure",
+	"would you like", "do you want", "shall i", "should i", "can i help",
+	"is there anything", "anything else", "want me to", "would it help",
 }
 
 // isLetter reports whether rest starts with a letter: "Surely" is not "Sure".

@@ -34,7 +34,20 @@ func TestFilterSuggestion_KeepsOnlyAPlausibleNextMessage(t *testing.T) {
 		{name: "two sentences", raw: "Run the tests. Then deploy.", want: ""},
 		{name: "two lines", raw: "Run the tests\nThen deploy", want: ""},
 		{name: "a version number is one sentence", raw: "Bump it to v1.2 please", want: "Bump it to v1.2 please"},
-		{name: "question", raw: "Should I run the tests?", want: ""},
+		{name: "a user's question is kept", raw: "What's the actual upgrade command once testing looks good?", want: "What's the actual upgrade command once testing looks good?"},
+		{name: "a user's yes-no question is kept", raw: "Can you add a rollback step?", want: "Can you add a rollback step?"},
+		{name: "question to the user should I", raw: "Should I run the tests?", want: ""},
+		{name: "question to the user would you like", raw: "Would you like me to run the tests?", want: ""},
+		{name: "question to the user do you want", raw: "do you want a rollback plan?", want: ""},
+		{name: "question to the user shall I", raw: "Shall I open the ticket?", want: ""},
+		{name: "question to the user can I help", raw: "Can I help with anything else?", want: ""},
+		{name: "question to the user is there anything", raw: "Is there anything else?", want: ""},
+		{name: "question to the user anything else", raw: "Anything else?", want: ""},
+		{name: "question to the user want me to", raw: "Want me to draft it?", want: ""},
+		{name: "question to the user would it help", raw: "Would it help to see the logs?", want: ""},
+		{name: "question to the user curly quote", raw: "“Would you like a summary?”", want: ""},
+		{name: "a word that only starts like one is kept", raw: "Anything elsewhere to check?", want: "Anything elsewhere to check?"},
+		{name: "a question then more text", raw: "What broke? Show me the log", want: ""},
 		{name: "assistant voice let me", raw: "Let me run the tests", want: ""},
 		{name: "assistant voice I'll", raw: "I'll run the tests", want: ""},
 		{name: "assistant voice curly I’ll", raw: "I’ll run the tests", want: ""},
@@ -284,6 +297,9 @@ func TestRun_Suggestion_FollowsAwaitingInputFromTheNextTurnsRequest(t *testing.T
 	}
 	if !sug.PromptCache.UncachedTail || next.PromptCache.UncachedTail {
 		t.Errorf("UncachedTail: suggestion %v, next turn %v; want only the suggestion", sug.PromptCache.UncachedTail, next.PromptCache.UncachedTail)
+	}
+	if !sug.NoThinking || next.NoThinking {
+		t.Errorf("NoThinking: suggestion %v, next turn %v; want only the suggestion", sug.NoThinking, next.NoThinking)
 	}
 	if len(sug.Messages) != len(next.Messages) {
 		t.Fatalf("suggestion has %d messages, next turn %d; want the same count (one appended each)", len(sug.Messages), len(next.Messages))
