@@ -607,7 +607,7 @@ text. L4 quote text appears only with `include_quotes: true`.
 ## The judge
 
 The tenant's review policy (the ontology's Review section, see
-[DOCUMENTS.md](../../docs/DOCUMENTS.md#review-policies)) can leave a kind for
+[DOCUMENTS.md](../../docs/documents/reviewing-relations.md#review-policies)) can leave a kind for
 a judge instead of a person: `judge kind:elaborates floor:0.9`. `kb/judge` is
 that judge. Per routed proposal with no verdict yet, newest first, it reads what
 a reviewer would see — both ends' documents and passages, the evidence quotes
