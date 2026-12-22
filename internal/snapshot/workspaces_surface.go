@@ -1,6 +1,7 @@
 package snapshot
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/fluid"
+	"github.com/denn-gubsky/loomcycle/internal/fluid/media"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
@@ -50,6 +52,25 @@ type WorkspaceSurfaceEntry struct {
 	PresenceEvents bool                          `json:"presence_events,omitempty"`
 	Members        []WorkspaceSurfaceMemberEntry `json:"members"`
 	Assets         []WorkspaceSurfaceAssetEntry  `json:"assets"`
+	// Media are the pinned pictures its tree shows (RFC IR §4.11), within
+	// the capture's media bound; MediaOmitted names those over it, which a
+	// restored surface draws missing.
+	Media        []WorkspaceSurfaceMediaEntry `json:"media,omitempty"`
+	MediaOmitted []string                     `json:"media_omitted,omitempty"`
+}
+
+// WorkspaceSurfaceMediaEntry is one pinned medium as it travels.
+type WorkspaceSurfaceMediaEntry struct {
+	SHA256    string `json:"sha256"`
+	MediaType string `json:"media_type"`
+	Bytes     []byte `json:"bytes"`
+}
+
+// SurfaceMediaBounds is this host's surface media store as a restored
+// parked surface's pictures are held to it: workspace.surface.media's
+// per-picture and per-tenant bounds.
+type SurfaceMediaBounds struct {
+	MaxPictureBytes, MaxTenantBytes int64
 }
 
 // WorkspaceSurfaceMemberEntry is one member entry as it travels.
@@ -96,7 +117,16 @@ const surfaceRestoreRun = "snapshot-restore"
 // captureParkedSurface is the parked persistent surface of durable row r,
 // or nil when it keeps none. A row it cannot read travels without it, with
 // the reason a capture warning would give.
-func captureParkedSurface(ctx context.Context, s store.Store, r store.WorkspaceRow) (*WorkspaceSurfaceEntry, error) {
+// mediaBudget is what is left of a capture's media bound, and the pictures
+// it already carries by (tenant, hash): one several surfaces show travels
+// and is charged once, with the first, and restore finds it held for the
+// rest.
+type mediaBudget struct {
+	left    int64
+	carried map[string]bool
+}
+
+func captureParkedSurface(ctx context.Context, s store.Store, r store.WorkspaceRow, budget *mediaBudget) (*WorkspaceSurfaceEntry, error) {
 	if r.Lifetime != store.WorkspaceLifetimeDurable {
 		return nil, nil
 	}
@@ -142,6 +172,30 @@ func captureParkedSurface(ctx context.Context, s store.Store, r store.WorkspaceR
 				return nil, err
 			}
 			out.Assets = append(out.Assets, WorkspaceSurfaceAssetEntry{Path: a.Path, SHA256: a.SHA256, MediaType: a.MediaType, Bytes: a.Bytes})
+		}
+		// Its pinned pictures, prepared reactions' included, within what is
+		// left of the capture's media bound; one the tenant no longer holds
+		// draws missing here already and travels as nothing.
+		for _, sha := range fluid.MediaRefs(tree) {
+			key := e.TenantID + "\x00" + sha
+			if budget.carried[key] {
+				continue
+			}
+			m, err := s.SurfaceMediaGet(ctx, e.TenantID, sha)
+			var nf *store.ErrNotFound
+			if errors.As(err, &nf) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			if m.Size > budget.left {
+				out.MediaOmitted = append(out.MediaOmitted, sha)
+				continue
+			}
+			budget.left -= m.Size
+			budget.carried[key] = true
+			out.Media = append(out.Media, WorkspaceSurfaceMediaEntry{SHA256: m.SHA256, MediaType: m.MediaType, Bytes: m.Data})
 		}
 		return out, nil
 	}
@@ -263,6 +317,77 @@ func restoredAssets(sec *WorkspaceSurfaceEntry, warn func(string)) []store.Works
 	return out
 }
 
+// restoredMedia puts the pinned pictures of sec this host takes and returns
+// the hashes its tree names that the tenant holds afterwards. A snapshot
+// file is input nobody has checked, so each is held to what a pin here
+// writes: named by the tree, hashing to what it says, a picture the checker
+// passes unchanged (it was stripped when it was pinned), within this host's
+// per-picture bound and the tenant's quota. With media off here (bounds
+// nil) none is put. Every picture that will draw missing is a note.
+func restoredMedia(ctx context.Context, s store.Store, tenantID string, sec *WorkspaceSurfaceEntry, b *SurfaceMediaBounds, note func(string)) []string {
+	tree, err := fluid.ParseTree([]byte(sec.Tree))
+	if err != nil {
+		return nil
+	}
+	named := fluid.MediaRefs(tree)
+	if len(named) == 0 {
+		return nil
+	}
+	want := map[string]bool{}
+	for _, sha := range named {
+		want[sha] = true
+	}
+	if len(sec.MediaOmitted) > 0 {
+		note(fmt.Sprintf("%d of its pictures were over the snapshot's media bound; they draw missing", len(sec.MediaOmitted)))
+	}
+	if b == nil && len(sec.Media) > 0 {
+		note("this host keeps no surface media (workspace.surface.media is off); its pictures draw missing")
+	}
+	seen := map[string]bool{}
+	for _, m := range sec.Media {
+		if b == nil {
+			break
+		}
+		if seen[m.SHA256] {
+			continue // a repeat of one already taken (or dropped)
+		}
+		seen[m.SHA256] = true
+		sum := sha256.Sum256(m.Bytes)
+		digest := hex.EncodeToString(sum[:])
+		if !want[m.SHA256] || digest != m.SHA256 {
+			// want holds only 64-hex hashes, so a forged name is never echoed.
+			note("a picture it carries is not one its tree names, or does not hash to what it says; dropped")
+			continue
+		}
+		info, clean, err := media.CheckPicture(m.Bytes, media.PictureLimits(b.MaxPictureBytes))
+		if err != nil || !bytes.Equal(clean, m.Bytes) || info.MediaType != m.MediaType {
+			note(fmt.Sprintf("its picture %s is not one a pin here would keep; it draws missing", m.SHA256))
+			continue
+		}
+		row := store.SurfaceMedia{TenantID: tenantID, SHA256: digest, MediaType: info.MediaType, Size: int64(len(clean)),
+			Width: info.Width, Height: info.Height, Frames: info.Frames, Data: clean}
+		if _, err := s.SurfaceMediaPut(ctx, row, b.MaxTenantBytes); err != nil {
+			note(fmt.Sprintf("its picture %s could not be kept (%v); it draws missing", m.SHA256, err))
+		}
+	}
+	missing, err := s.SurfaceMediaMissing(ctx, tenantID, named)
+	if err != nil {
+		note("which of its pictures this host holds could not be read; none is referenced: " + err.Error())
+		return nil
+	}
+	gone := map[string]bool{}
+	for _, sha := range missing {
+		gone[sha] = true
+	}
+	var refs []string
+	for _, sha := range named {
+		if !gone[sha] {
+			refs = append(refs, sha)
+		}
+	}
+	return refs
+}
+
 // restoredMembers are the entries of sec a share on this host would take
 // (RFC IH §6.2): with sharing on, a well-formed id that is not the owner's,
 // an active user or a group of the tenant, an expiry still ahead and
@@ -359,8 +484,12 @@ func restoreParkedSurface(ctx context.Context, s store.Store, row store.Workspac
 			result.Warnings = append(result.Warnings, fmt.Sprintf("%s: a half-restored surface %s could not be closed: %v", where, e.ID, err))
 		}
 	}
+	// Its pinned pictures first, so the tree is written with refs to every
+	// one this host now holds (RFC IR §4.11): one it cannot hold draws
+	// missing, and the agent pins it again from its source.
+	refs := restoredMedia(ctx, s, row.TenantID, sec, opts.SurfaceMedia, note)
 	tree := sec.Tree
-	if ok, err := s.WorkspaceExposureSetTree(ctx, row.TenantID, e.ID, nil, &tree); err != nil || !ok {
+	if ok, err := s.WorkspaceExposureSetTreeMedia(ctx, row.TenantID, e.ID, nil, &tree, refs); err != nil || !ok {
 		fail("its tree could not be written")
 		return
 	}

@@ -48,7 +48,15 @@ func (s *Service) eraseDurableWorkspaces(ctx context.Context, tenant, subject st
 const (
 	surfacePresencePlane = "workspace_surface_presence"
 	surfaceMembersPlane  = "workspace_surface_members"
+	// surfaceMediaPlane is the pictures the subject's surfaces pinned (RFC
+	// IR §4.2). They are stored once per tenant by content, not by who
+	// pinned them, so what goes is what no other user's surface shows.
+	surfaceMediaPlane = "workspace_surface_media"
 )
+
+const retainedSurfaceMedia = "a picture the subject's surfaces showed that another user's surface " +
+	"in the tenant still shows is kept: surface media are stored once per tenant by their content, " +
+	"so the same bytes pinned by two people are one file, and it goes when the last surface showing it does."
 
 // surfaceMemberships is the subject's own member entries (kind user) on
 // the tenant's live surfaces.
@@ -78,6 +86,28 @@ func (s *Service) countSurfaceTraces(ctx context.Context, tenant, subject string
 	} else {
 		set(surfaceMembersPlane, int64(len(ms)))
 	}
+	if only, _, err := s.Store.SurfaceMediaOfSubject(ctx, tenant, subject); err != nil {
+		fail(surfaceMediaPlane, err)
+	} else {
+		set(surfaceMediaPlane, int64(len(only)))
+	}
+}
+
+// subjectMedia is what the subject's surfaces show, read before their
+// surfaces close (which drops the refs that say so). ok is false when it
+// could not be read; the fault is recorded once.
+type subjectMedia struct {
+	only, shared []string
+	ok           bool
+}
+
+func (s *Service) readSubjectMedia(ctx context.Context, tenant, subject string, fail func(string, error)) subjectMedia {
+	only, shared, err := s.Store.SurfaceMediaOfSubject(ctx, tenant, subject)
+	if err != nil {
+		fail(surfaceMediaPlane, err)
+		return subjectMedia{}
+	}
+	return subjectMedia{only: only, shared: shared, ok: true}
 }
 
 // What still names the subject on other people's surfaces after an erasure:
@@ -99,10 +129,13 @@ const (
 // presence write needs the subject's entry (or ownership) in the same
 // statement, so a page of theirs that ends between the two steps writes
 // nothing the second step would miss.
-func (s *Service) eraseSurfaceTraces(ctx context.Context, tenant, subject string, dryRun bool, res *Result, fail func(string, error)) {
+func (s *Service) eraseSurfaceTraces(ctx context.Context, tenant, subject string, media subjectMedia, dryRun bool, res *Result, fail func(string, error)) {
 	res.Retained["workspace_surface_claims"] = retainedSurfaceClaims
 	res.Retained["workspace_surface_messages"] = retainedSurfaceMessages
 	res.Retained["workspace_surface_member_audit"] = retainedSurfaceMemberAudit
+	if len(media.shared) > 0 {
+		res.Retained[surfaceMediaPlane] = retainedSurfaceMedia
+	}
 	if dryRun {
 		s.countSurfaceTraces(ctx, tenant, subject, func(p string, n int64) { res.Deleted[p] = int(n) }, fail)
 		return
@@ -124,5 +157,18 @@ func (s *Service) eraseSurfaceTraces(ctx context.Context, tenant, subject string
 		fail(surfacePresencePlane, err)
 	} else {
 		res.Deleted[surfacePresencePlane] = n
+	}
+	// The subject's pages are closed by now (endAccount) and their durable
+	// workspaces deleted (eraseDurableWorkspaces), so the refs that named
+	// the pictures only they showed are gone: those go now, not a grace
+	// later. Only those: another user's picture in its grace is not the
+	// subject's, and one a surface still refers to is kept.
+	if !media.ok {
+		return
+	}
+	if n, _, err := s.Store.SurfaceMediaRelease(ctx, tenant, media.only); err != nil {
+		fail(surfaceMediaPlane, err)
+	} else {
+		res.Deleted[surfaceMediaPlane] = n
 	}
 }

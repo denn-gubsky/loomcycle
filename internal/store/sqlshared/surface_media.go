@@ -195,6 +195,69 @@ func SurfaceMediaDropRefs(ctx context.Context, q Querier, tenantID, exposureID s
 	return err
 }
 
+// dropSurfaceMediaRefsOf drops the refs of every exposure of workspace
+// workspaceID, inside the caller's transaction.
+func dropSurfaceMediaRefsOf(ctx context.Context, q Querier, tenantID, workspaceID string) error {
+	_, err := q.Exec(ctx, `DELETE FROM surface_media_refs WHERE tenant_id = ? AND exposure_id IN
+		(SELECT id FROM workspace_exposures WHERE tenant_id = ? AND workspace_id = ?)`, tenantID, tenantID, workspaceID)
+	return err
+}
+
+// SurfaceMediaOfSubject is the media subject's own surfaces refer to, split
+// by whether another user's surface refers to each too.
+func SurfaceMediaOfSubject(ctx context.Context, q Querier, tenantID, subject string) ([]string, []string, error) {
+	rows, err := q.Query(ctx, `SELECT r.sha256, MAX(CASE WHEN e.user_id = ? THEN 0 ELSE 1 END)
+		FROM surface_media_refs r JOIN workspace_exposures e ON e.tenant_id = r.tenant_id AND e.id = r.exposure_id
+		WHERE r.tenant_id = ? AND r.sha256 IN (
+			SELECT r2.sha256 FROM surface_media_refs r2 JOIN workspace_exposures e2 ON e2.tenant_id = r2.tenant_id AND e2.id = r2.exposure_id
+			WHERE r2.tenant_id = ? AND e2.user_id = ?)
+		GROUP BY r.sha256 ORDER BY r.sha256`, subject, tenantID, tenantID, subject)
+	if err != nil {
+		return nil, nil, fmt.Errorf("surface_media of subject: %w", err)
+	}
+	defer rows.Close()
+	var only, shared []string
+	for rows.Next() {
+		var sha string
+		var other int
+		if err := rows.Scan(&sha, &other); err != nil {
+			return nil, nil, fmt.Errorf("surface_media of subject: %w", err)
+		}
+		if other == 0 {
+			only = append(only, sha)
+		} else {
+			shared = append(shared, sha)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, fmt.Errorf("surface_media of subject: %w", err)
+	}
+	return only, shared, nil
+}
+
+// SurfaceMediaRelease removes those of shas nothing refers to now, with no
+// grace.
+func SurfaceMediaRelease(ctx context.Context, db DB, tenantID string, shas []string) (int, int64, error) {
+	if len(shas) == 0 {
+		return 0, 0, nil
+	}
+	keys := make([]surfaceMediaKey, 0, len(shas))
+	for _, sha := range shas {
+		keys = append(keys, surfaceMediaKey{tenant: tenantID, sha: sha})
+	}
+	var removed int
+	var freed int64
+	err := db.InTx(ctx, func(tx Querier) error {
+		var err error
+		removed, freed, err = deleteUnreferencedSurfaceMedia(ctx, tx, keys, nil)
+		return err
+	})
+	if err != nil {
+		return 0, 0, fmt.Errorf("surface_media release: %w", err)
+	}
+	return removed, freed, nil
+}
+
 type surfaceMediaKey struct{ tenant, sha string }
 
 // SurfaceMediaCollect removes at most limit unreferenced media older than
@@ -232,39 +295,6 @@ func SurfaceMediaCollect(ctx context.Context, db DB, olderThan time.Time, limit 
 	})
 	if err != nil {
 		return 0, 0, fmt.Errorf("surface_media collect: %w", err)
-	}
-	return removed, freed, nil
-}
-
-// SurfaceMediaCollectTenant removes every unreferenced media of tenantID.
-func SurfaceMediaCollectTenant(ctx context.Context, db DB, tenantID string) (int, int64, error) {
-	var removed int
-	var freed int64
-	err := db.InTx(ctx, func(tx Querier) error {
-		rows, err := tx.Query(ctx, `SELECT m.sha256 FROM surface_media m
-			WHERE m.tenant_id = ? AND NOT EXISTS (
-				SELECT 1 FROM surface_media_refs r WHERE r.tenant_id = m.tenant_id AND r.sha256 = m.sha256)`, tenantID)
-		if err != nil {
-			return err
-		}
-		var keys []surfaceMediaKey
-		for rows.Next() {
-			k := surfaceMediaKey{tenant: tenantID}
-			if err := rows.Scan(&k.sha); err != nil {
-				rows.Close()
-				return err
-			}
-			keys = append(keys, k)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		removed, freed, err = deleteUnreferencedSurfaceMedia(ctx, tx, keys, nil)
-		return err
-	})
-	if err != nil {
-		return 0, 0, fmt.Errorf("surface_media collect tenant: %w", err)
 	}
 	return removed, freed, nil
 }

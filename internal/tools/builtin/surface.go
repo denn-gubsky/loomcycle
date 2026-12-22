@@ -505,7 +505,7 @@ func (s *Surface) open(ctx context.Context, owner lifecycle.Owner, pol tools.Wor
 	}
 	stored, _ := json.Marshal(first)
 	text := string(stored)
-	if ok, err := s.setTree(ctx, row.TenantID, e.ID, nil, first, text); err != nil || !ok {
+	if ok, err := s.setTree(ctx, row.TenantID, e.ID, nil, fluid.Tree{}, first, text); err != nil || !ok {
 		s.withdraw(ctx, owner, row, e.ID, &text)
 		return workspaceRefusal("internal", "the surface's tree could not be kept")
 	}
@@ -732,7 +732,7 @@ func (s *Surface) change(ctx context.Context, row store.WorkspaceRow, exp store.
 	}
 	stored, _ := json.Marshal(next)
 	text := string(stored)
-	if ok, err := s.setTree(ctx, row.TenantID, exp.ID, exp.FluidTree, next, text); err != nil {
+	if ok, err := s.setTree(ctx, row.TenantID, exp.ID, exp.FluidTree, cur, next, text); err != nil {
 		return workspaceError(err, row.Name)
 	} else if !ok {
 		return workspaceRefusal("conflict", "the surface's tree changed while this command was made: read it again and retry")

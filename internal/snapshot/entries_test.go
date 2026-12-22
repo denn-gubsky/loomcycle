@@ -239,11 +239,15 @@ var pinnedEntryKeys = map[string][]string{
 	// an adoption checks it again; members are ids; the copies are the
 	// pictures and scripts the tree named, which every member was shown;
 	// presence_events is the owning agent's boolean opt-in (RFC IH §6.8),
-	// naming no one.
+	// naming no one. media are the pinned pictures its tree shows (RFC IR
+	// §4.11): the tenant's own content, stripped of Exif and XMP when it was
+	// pinned, as assets are; media_omitted are hashes only.
 	"WorkspaceSurfaceEntry": {"exposure_id", "title", "kind", "port", "idle_timeout_s", "tree", "data", "design", "feeds",
-		"persist", "parked_at", "created_at", "shared", "shared_with_feeds", "presence_events", "members", "assets"},
+		"persist", "parked_at", "created_at", "shared", "shared_with_feeds", "presence_events", "members", "assets",
+		"media", "media_omitted"},
 	"WorkspaceSurfaceMemberEntry": {"kind", "member_id", "role", "granted_by_kind", "granted_by", "created_at", "expires_at"},
 	"WorkspaceSurfaceAssetEntry":  {"path", "sha256", "media_type", "bytes"},
+	"WorkspaceSurfaceMediaEntry":  {"sha256", "media_type", "bytes"},
 	"WorkspaceShareEntry":         {"run_id", "agent_id", "access", "connect", "created_at"},
 	"WorkspaceGitEntry":           {"url", "branch", "base_ref", "base", "default_branch", "credential", "mirror"},
 	// RFC HL P2: a declared channel's names and bounds, never its messages.

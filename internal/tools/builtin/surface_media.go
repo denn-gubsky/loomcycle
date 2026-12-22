@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -71,9 +72,13 @@ func (s *Surface) pinMedia(ctx context.Context, tenantID string, cur, next fluid
 		return tools.Result{}, true
 	}
 	kept := map[string]bool{}
+	shown := map[string]bool{} // every hash cur already names
 	for _, site := range fluid.SourceSites(cur) {
-		if src, ok := fluid.ParseSource(site.Props[site.Key]); ok && src.IsStore() && src.Media != "" {
-			kept[src.Key()+"\x00"+src.Media] = true
+		if src, ok := fluid.ParseSource(site.Props[site.Key]); ok && src.Media != "" {
+			shown[src.Media] = true
+			if src.IsStore() {
+				kept[src.Key()+"\x00"+src.Media] = true
+			}
 		}
 	}
 	// Every hash the tree would keep must be one the tenant still holds: a
@@ -108,7 +113,11 @@ func (s *Surface) pinMedia(ctx context.Context, tenantID string, cur, next fluid
 			continue
 		}
 		if src.Kind == fluid.SourceMedia {
-			if gone[src.Media] {
+			// A bare hash the surface already shows stays though the
+			// tenant lacks it (a restored surface whose picture did not come
+			// with it): it draws missing, as it already does, and is left out
+			// of the refs. Only a new one must be held.
+			if gone[src.Media] && !shown[src.Media] {
 				// Under R1 any run of the tenant may show a hash it
 				// holds, so saying which one it lacks tells nothing more.
 				return workspaceRefusal("media_unknown", fmt.Sprintf("this tenant holds no pinned media %s; name a store source (document, volume or inbox) to pin it", src.Media)), false
@@ -229,13 +238,25 @@ func (s *Surface) pinOne(ctx context.Context, tenantID string, src fluid.Source)
 	return m.SHA256, tools.Result{}, true
 }
 
-// setTree stores a surface's tree by compare-and-set and, in the same
-// transaction, the media it refers to (RFC IR §10), its prepared reactions'
-// included, so nothing it may show is collected. Without a media store it
-// is the plain write.
-func (s *Surface) setTree(ctx context.Context, tenantID, id string, from *string, t fluid.Tree, text string) (bool, error) {
+// setTree stores t, the tree a command made from cur, by compare-and-set
+// and, in the same transaction, the media it refers to (RFC IR §10), its
+// prepared reactions' included, so nothing it may show is collected.
+// Without a media store it is the plain write. A hash the tenant lacks that cur already showed (pinMedia lets it stay:
+// a restored surface whose picture did not come) draws missing and is no
+// ref. Any other hash the tenant lacks stays among the refs, so the write is
+// refused: a picture pinned for this write and released before it (an
+// erasure) is never dropped silently.
+func (s *Surface) setTree(ctx context.Context, tenantID, id string, from *string, cur, t fluid.Tree, text string) (bool, error) {
 	if s.Media == nil {
 		return s.Store.WorkspaceExposureSetTree(ctx, tenantID, id, from, &text)
 	}
-	return s.Media.WorkspaceExposureSetTreeMedia(ctx, tenantID, id, from, &text, fluid.MediaRefs(t))
+	refs := fluid.MediaRefs(t)
+	if shown := fluid.MediaRefs(cur); len(refs) > 0 && len(shown) > 0 {
+		missing, err := s.Media.SurfaceMediaMissing(ctx, tenantID, refs)
+		if err != nil {
+			return false, err
+		}
+		refs = slices.DeleteFunc(refs, func(sha string) bool { return slices.Contains(missing, sha) && slices.Contains(shown, sha) })
+	}
+	return s.Media.WorkspaceExposureSetTreeMedia(ctx, tenantID, id, from, &text, refs)
 }

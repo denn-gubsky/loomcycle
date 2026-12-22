@@ -1038,6 +1038,7 @@ func (s *Service) Execute(ctx context.Context, req ExecuteRequest) (Result, erro
 		"chats", "memory_rows", "path_entries", templatesPlane, fileProvenancePlane,
 		"acl_memberships", "acl_bindings", "acl_token_bindings",
 		"credentials", "token_limits", "usage_carry", "interrupts", outboundDeliveryPlane, surfacePresencePlane, surfaceMembersPlane,
+		surfaceMediaPlane,
 	}, store.AuthSubjectFamilies()...) {
 		res.Deleted[plane] = 0
 	}
@@ -1082,6 +1083,9 @@ func (s *Service) Execute(ctx context.Context, req ExecuteRequest) (Result, erro
 	// so the ones the app sign-ins took with them are still reported.
 	var bindingTokens []string // def ids whose token-kind bindings go
 	tk, tokensExamined, err := s.tokens(ctx, tenant, subject)
+	// What the subject's surfaces show, before their surfaces close below
+	// and the refs saying so go with them (RFC IR §4.10).
+	media := s.readSubjectMedia(ctx, tenant, subject, fail)
 	appSignInsEnded := s.endAccount(ctx, tenant, subject, req.DryRun, &res, fail)
 	if err != nil {
 		fail("operator_tokens", err)
@@ -1255,7 +1259,7 @@ func (s *Service) Execute(ctx context.Context, req ExecuteRequest) (Result, erro
 	s.eraseTemplates(ctx, tenant, subject, req.DryRun, &res, fail)
 	s.eraseFileProvenance(ctx, tenant, subject, req.DryRun, &res, fail)
 	s.eraseDurableWorkspaces(ctx, tenant, subject, req.DryRun, &res, fail)
-	s.eraseSurfaceTraces(ctx, tenant, subject, req.DryRun, &res, fail)
+	s.eraseSurfaceTraces(ctx, tenant, subject, media, req.DryRun, &res, fail)
 
 	// ---- chats LAST ----
 	if req.DryRun {
