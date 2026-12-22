@@ -51,7 +51,7 @@ const webhookBase = `"enabled":true,"delivery":"spawn","agent":"a","auth":{"sign
 func TestWebhookDefTool_UserTierIsKeptAndChecked(t *testing.T) {
 	tool, ctx, cleanup := webhookDefFixture(t)
 	defer cleanup()
-	tool.Cfg.UserTiers = map[string]config.UserTier{"free": {}, "pro": {}}
+	tool.UserTierKnown = func(_ context.Context, _, name string) bool { return name == "free" || name == "pro" }
 
 	if text, isErr := webhookCreate(t, tool, ctx, "tiered", `{`+webhookBase+`,"user_tier":"pro"}`); isErr {
 		t.Fatalf("create: %s", text)

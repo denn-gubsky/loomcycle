@@ -148,10 +148,9 @@ func (s *Server) RecordEmbedCall(ctx context.Context, c providers.EmbedCall) {
 		Origin:           usageOrigin(ctx),
 		TS:               time.Now(),
 	}
-	if cfg := s.cfg(); cfg != nil {
-		if cost, currency, ok := cfg.Pricing.CostEmbedding(c.Provider, c.Model, c.InputTokens, c.TokensReported, c.Chars); ok {
-			row.Cost, row.CostCurrency = cost, currency
-		}
+	pricing := s.operatorPricing(ctx)
+	if cost, currency, ok := pricing.CostEmbedding(c.Provider, c.Model, c.InputTokens, c.TokensReported, c.Chars); ok {
+		row.Cost, row.CostCurrency = cost, currency
 	}
 	// On a ctx that outlives the caller: the tokens were spent whether or not
 	// the gateway client or the run is still there to hear the answer, and a

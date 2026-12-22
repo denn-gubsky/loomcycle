@@ -104,6 +104,8 @@ func (s *Server) withOffRunCredentials(ctx context.Context, restricted bool) con
 	if authed {
 		id.TenantID, id.UserID = p.TenantID, p.Subject
 	}
+	restricted = restricted || s.tenantDeniesOperatorKey(ctx, id.TenantID)
+	id.OperatorKeyRestricted = restricted
 	ctx = tools.WithRunIdentity(ctx, id)
 	ctx = tools.WithAgentName(ctx, "")
 	ctx = s.withRunCredentials(ctx)

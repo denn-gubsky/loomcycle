@@ -22,7 +22,6 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	"github.com/denn-gubsky/loomcycle/internal/pause"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
-	"github.com/denn-gubsky/loomcycle/internal/resolve"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -494,6 +493,8 @@ func (s *Server) releaseStoppedOwnersSlot(run store.Run) {
 func (s *Server) resumePausedRun(run store.Run) error {
 	// The starting request's client is re-stamped from the run's record with
 	// its caller's set (recordedCallerACLFor, RFC FY Part E).
+	// The tenant's policy as it is now: tightened during the pause, it binds.
+	run.OperatorKeyRestricted = run.OperatorKeyRestricted || s.tenantDeniesOperatorKey(context.Background(), run.TenantID)
 	r := &resumeAttempt{s: s, run: run, ctx: context.Background()}
 	if err := r.claim(); err != nil {
 		return err
@@ -982,7 +983,7 @@ func (s *Server) resumeRoute(ctx context.Context, run store.Run, runCfg runConfi
 	// Note the direction on the fan-out ceiling: a stale record can only ever
 	// have asked for LESS width than the definition allows, so the fallback is
 	// the WIDER of the two, which is why it is reported.
-	if ed, oerr := s.effectiveDef(ctx, agentDef, runOverrides{
+	if ed, oerr := s.effectiveDef(ctx, run.TenantID, agentDef, runOverrides{
 		Routing: runCfg.Routing, Resources: runCfg.Resources, Tuning: runCfg.Tuning,
 	}); oerr == nil {
 		agentDef = ed
@@ -2195,14 +2196,11 @@ func (s *Server) providerForModel(ctx context.Context, def config.AgentDef, tena
 	if s.resolver == nil || !routesByTier(def) || want == "" {
 		return "", false
 	}
-	req := resolve.AgentRequest{
-		Name:      agentName,
-		Tier:      def.Tier,
-		Effort:    def.Effort,
-		Providers: def.Providers,
-		Models:    convertConfigCandidates(def.Models, s.cfg().Models),
-		UserTier:  s.userTierOverlay(userTier),
+	models, err := s.tenantModels(ctx, tenantID)
+	if err != nil || brokenRoute(models, def, userTier) != nil {
+		return "", false
 	}
+	req := s.tierRequest(models, def, agentName, userTier)
 	// Mirror resolveAgentDef: a restricted run only sees providers the tenant
 	// can key, so a restored model on an un-keyable provider is refused here
 	// rather than reaching the driver backstop as a run-time failure.

@@ -923,10 +923,11 @@ func (s *Server) applyPrincipal(ctx context.Context, wireTenant, wireUser string
 // principal on ctx and the deployment gate — the run-start path for surfaces
 // that carry an auth.Principal (HTTP, and gRPC/MCP/connector via applyPrincipal).
 // Fail-open: no principal (open mode) / legacy / gate-off / scope-present all
-// yield false (operator key allowed). See auth.OperatorKeyRestricted.
+// yield false (operator key allowed). See auth.OperatorKeyRestricted. The tenant's
+// policy restricts whoever asks (tenantDeniesOperatorKey).
 func (s *Server) operatorKeyRestrictedForCtx(ctx context.Context) bool {
 	p, ok := auth.PrincipalFromContext(ctx)
-	return auth.OperatorKeyRestricted(p, ok, s.cfg().Env.OperatorKeyRestriction)
+	return auth.OperatorKeyRestricted(p, ok, s.cfg().Env.OperatorKeyRestriction) || s.tenantDeniesOperatorKey(ctx, tenantFromCtx(ctx))
 }
 
 // isolatedForCtx computes the RFC BX P2b isolation bit from the LIVE principal on
@@ -970,7 +971,12 @@ func (s *Server) isolatedOrCaptured(ctx context.Context, captured bool) bool {
 // a trigger def by a non-principal path (scheduler/webhook/A2A supply it via
 // RunInput.OperatorKeyRestricted). RFC AX §2 anti-bypass: a restricted tenant's
 // captured grant must ride the trigger def since no token is present at fire time.
-func (s *Server) operatorKeyRestrictedOrCaptured(ctx context.Context, captured bool) bool {
+//
+// tenant is the run's, whose policy restricts it whoever started it.
+func (s *Server) operatorKeyRestrictedOrCaptured(ctx context.Context, tenant string, captured bool) bool {
+	if s.tenantDeniesOperatorKey(ctx, tenant) {
+		return true
+	}
 	if p, ok := auth.PrincipalFromContext(ctx); ok {
 		return auth.OperatorKeyRestricted(p, ok, s.cfg().Env.OperatorKeyRestriction)
 	}

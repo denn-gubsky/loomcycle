@@ -1,0 +1,210 @@
+package http
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/config"
+	"github.com/denn-gubsky/loomcycle/internal/modelconfig"
+	"github.com/denn-gubsky/loomcycle/internal/providers"
+	"github.com/denn-gubsky/loomcycle/internal/resolve"
+	"github.com/denn-gubsky/loomcycle/internal/runner"
+)
+
+// tenantModels is the model configuration tenant's calls resolve against now
+// (RFC IU): the operator's YAML with the stored layers over it. Every read of
+// the aliases, tiers, user tiers, provider order, defaults and prices goes
+// through it. One read straight from the operator's config would send a tenant
+// to a model it did not choose, so internal/archtest refuses one.
+//
+// Take it once per resolution and use it throughout: a change saved in between
+// must not mix two configurations.
+//
+// An error means the tenant's configuration is not known (modelconfig.
+// ErrUnavailable). The caller refuses the run rather than use the operator's.
+func (s *Server) tenantModels(ctx context.Context, tenant string) (*modelconfig.Effective, error) {
+	cfg := s.cfg()
+	if cfg == nil { // a minimal test server
+		cfg = &config.Config{}
+	} else if s.modelConfig != nil {
+		return s.modelConfig.Effective(ctx, tenant)
+	}
+	return modelconfig.Build(cfg, nil, nil, modelconfig.DefaultPolicy().With(cfg.ModelConfig.TenantPolicy)), nil
+}
+
+// tierRequest is the resolver's question for a definition routed by its tier.
+func (s *Server) tierRequest(models *modelconfig.Effective, def config.AgentDef, agentName, userTier string) resolve.AgentRequest {
+	return resolve.AgentRequest{
+		Name:      agentName,
+		Tier:      def.Tier,
+		Effort:    def.Effort,
+		Providers: def.Providers,
+		Models:    convertConfigCandidates(def.Models, models.Config.Models),
+		UserTier:  userTierOverlay(models, userTier),
+		Library:   libraryOf(models),
+	}
+}
+
+// libraryOf is the library policy a request resolves against, nil while no
+// stored layer changes it: the resolver then uses the operator's own, exactly
+// as before there were layers.
+func libraryOf(models *modelconfig.Effective) *resolve.Library {
+	if !models.Layered() {
+		return nil
+	}
+	lib := &resolve.Library{
+		ProviderPriority: models.Config.ProviderPriority,
+		Tiers:            convertConfigCandidates(models.Config.Tiers, models.Config.Models),
+		ListOrder:        map[string]bool{},
+	}
+	for tier := range models.Config.Tiers {
+		lib.ListOrder[tier] = models.ListOrder(tier)
+	}
+	return lib
+}
+
+// brokenRoute is why def cannot be routed under models, or nil: an entry it
+// depends on was removed, hidden or forbidden after a layer was saved. The run
+// is refused with that reason. Falling through to another model would send the
+// tenant's text to a provider it may have avoided on purpose (RFC IU §4.4).
+func brokenRoute(models *modelconfig.Effective, def config.AgentDef, userTier string) error {
+	if !models.Layered() {
+		return nil
+	}
+	if err := unknownUserTier(models, userTier); err != nil {
+		return err
+	}
+	if routesByTier(def) {
+		own := def.Models[def.Tier]
+		for _, c := range own {
+			if err := models.ModelProblem(c.Provider, c.Model); err != nil {
+				return invalidModels(err)
+			}
+		}
+		tier := def.Tier
+		if len(own) > 0 {
+			tier = "" // the agent's own list: only the order is the tenant's
+		}
+		return invalidModels(models.TierProblem(userTier, tier))
+	}
+	if err := models.ModelProblem(def.Provider, def.Model); err != nil {
+		return invalidModels(err)
+	}
+	if def.Provider == config.CodeJSProvider {
+		return nil // runs its code, on no model
+	}
+	provider, model, pattern := config.ExpandModelAlias(models.Config.Models, def.Provider, def.Model)
+	if provider == "" || (model == "" && pattern == "") {
+		return invalidModels(models.DefaultsProblem())
+	}
+	return nil
+}
+
+func invalidModels(err error) error {
+	if err == nil {
+		return nil
+	}
+	return fmt.Errorf("%w: model configuration: %v", runner.ErrInvalidArgument, err)
+}
+
+// unknownUserTier refuses a user tier models does not have. "" is the default.
+func unknownUserTier(models *modelconfig.Effective, name string) error {
+	tiers := models.Config.UserTiers
+	if name == "" || len(tiers) == 0 {
+		return nil
+	}
+	if _, ok := tiers[name]; !ok {
+		return fmt.Errorf("%w: unknown user_tier %q", runner.ErrInvalidArgument, name)
+	}
+	return nil
+}
+
+// UserTierKnown reports whether tenant's runs may name this user tier. True
+// when its configuration is not known: the run itself is then refused, with
+// the reason.
+func (s *Server) UserTierKnown(ctx context.Context, tenant, name string) bool {
+	models, err := s.tenantModels(ctx, tenant)
+	return err != nil || unknownUserTier(models, name) == nil
+}
+
+// tenantDeniesOperatorKey reports whether the operator's policy keeps tenant's
+// runs off the operator's provider keys (model_config.tenant_policy.
+// operator_key). It has the effect of RFC AX's restriction, for every token of
+// the tenant. A policy that cannot be read denies: such a tenant's runs are
+// refused anyway, and a call that resolves no model must not be the exception.
+func (s *Server) tenantDeniesOperatorKey(ctx context.Context, tenant string) bool {
+	models, err := s.tenantModels(ctx, tenant)
+	return err != nil || models.Policy.OperatorKey == modelconfig.OperatorKeyDeny
+}
+
+// restrictedView reports whether a view must leave out the providers the
+// caller cannot key: the deployment's gate, or its tenant's policy.
+func (s *Server) restrictedView(ctx context.Context, admin bool) bool {
+	if admin {
+		return false
+	}
+	if s.cfg() != nil && s.cfg().Env.OperatorKeyRestriction {
+		return true
+	}
+	_, ok := auth.PrincipalFromContext(ctx)
+	return ok && s.tenantDeniesOperatorKey(ctx, tenantFromCtx(ctx))
+}
+
+// operatorPricing prices calls the operator's key paid for: the YAML's table
+// with the deployment layer over it, the same for every tenant. A tenant's own
+// prices are never in it, so they cannot make spending the operator's money
+// look cheaper.
+func (s *Server) operatorPricing(ctx context.Context) config.PricingConfig {
+	if models, err := s.tenantModels(ctx, ""); err == nil {
+		return models.Config.Pricing
+	}
+	if cfg := s.cfg(); cfg != nil {
+		return cfg.Pricing
+	}
+	return config.PricingConfig{}
+}
+
+// callPricing lists the tables that price a call, in the order they are asked.
+// source is whose key paid (providers.Usage.CredentialSource). Only a call on
+// the tenant's own key, or its user's, is priced by the tenant (RFC IU §4.7).
+func (s *Server) callPricing(ctx context.Context, tenant, source string) []config.PricingConfig {
+	operators := s.operatorPricing(ctx)
+	if source == "" || source == "operator" {
+		return []config.PricingConfig{operators}
+	}
+	models, err := s.tenantModels(ctx, tenant)
+	if err != nil {
+		return []config.PricingConfig{operators}
+	}
+	return []config.PricingConfig{models.TenantPricing, operators}
+}
+
+// priceCallFor is loop.RunOptions.PriceCall for a run of tenant. The prices are
+// read at each call, so a price saved during a run applies to its next one.
+func (s *Server) priceCallFor(ctx context.Context, tenant string) func(provider, model string, u *providers.Usage) (float64, string) {
+	return func(provider, model string, u *providers.Usage) (float64, string) {
+		return s.priceCall(ctx, tenant, provider, model, u)
+	}
+}
+
+// wireTenant is the tenant a run start is for, before the start itself settles
+// it: the principal's, else the one the request names.
+func wireTenant(ctx context.Context, named string) string {
+	p, ok := auth.PrincipalFromContext(ctx)
+	tenant, _ := auth.ResolveWireIdentity(p, ok, named, "")
+	return tenant
+}
+
+// continuedTenant is the tenant a continuation that names userTier runs in: the
+// session's, which an admin may continue from another one. A session the caller
+// may not continue is not looked into: its tenant's user tiers would show in
+// which error the request gets.
+func (s *Server) continuedTenant(ctx context.Context, sessionID, userTier string) string {
+	if userTier != "" {
+		if sess, err := s.store.GetSession(ctx, sessionID); err == nil && sessionOwnershipOK(ctx, sess) {
+			return sess.TenantID
+		}
+	}
+	return tenantFromCtx(ctx)
+}

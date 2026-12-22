@@ -1,6 +1,7 @@
 package builtin
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -55,6 +56,11 @@ type WebhookDef struct {
 	// Credentials answers whether the author's tenant holds the credential an
 	// auth.secret names. nil: only an operator may name one.
 	Credentials *credential.Engine
+
+	// UserTierKnown reports whether the runs of a tenant may name a user tier
+	// (each tenant can have its own, RFC IU). Nil: not checked here; the
+	// receiver still refuses a delivery that names an unknown one.
+	UserTierKnown func(ctx context.Context, tenant, name string) bool
 }
 
 const webhookDefDescription = `Author, fork, retire, and inspect inbound webhook definitions at runtime. ` +
@@ -182,7 +188,7 @@ func (s *WebhookDef) execCreate(ctx context.Context, policy tools.WebhookDefPoli
 	if r := triggerSyncWriteRefusal(ctx, "WebhookDef", def.Delivery, def.DocumentSync, ""); r != nil {
 		return *r, nil
 	}
-	if err := s.checkServerLimits(def); err != nil {
+	if err := s.checkServerLimits(ctx, def); err != nil {
 		return errResult(fmt.Sprintf("create: %s", err)), nil
 	}
 	if err := config.CheckWebhookMappingPaths(def.PayloadMapping); err != nil {
@@ -426,7 +432,7 @@ func (s *WebhookDef) execFork(ctx context.Context, policy tools.WebhookDefPolicy
 	if r := triggerSyncWriteRefusal(ctx, "WebhookDef", def.Delivery, def.DocumentSync, ""); r != nil {
 		return *r, nil
 	}
-	if err := s.checkServerLimits(def); err != nil {
+	if err := s.checkServerLimits(ctx, def); err != nil {
 		return errResult(fmt.Sprintf("fork: %s", err)), nil
 	}
 	if err := config.CheckWebhookMappingPaths(def.PayloadMapping); err != nil {
@@ -710,14 +716,12 @@ func checkWebhookOverlayKeys(overlay json.RawMessage) error {
 // size limit above its request limit (a delivery is never read past that).
 // Checked at create and fork, where the server's config is at hand; a stored
 // definition is not refused for it, and the receiver caps the limit anyway.
-func (s *WebhookDef) checkServerLimits(def mergedWebhookDef) error {
+func (s *WebhookDef) checkServerLimits(ctx context.Context, def mergedWebhookDef) error {
+	if def.UserTier != "" && s.UserTierKnown != nil && !s.UserTierKnown(ctx, cmp.Or(def.TenantID, tools.RunIdentity(ctx).TenantID), def.UserTier) {
+		return fmt.Errorf("user_tier %q is not one of this server's user tiers", def.UserTier)
+	}
 	if s.Cfg == nil {
 		return nil
-	}
-	if def.UserTier != "" && len(s.Cfg.UserTiers) > 0 {
-		if _, ok := s.Cfg.UserTiers[def.UserTier]; !ok {
-			return fmt.Errorf("user_tier %q is not one of this server's user tiers", def.UserTier)
-		}
 	}
 	if limit := s.Cfg.Env.MaxRequestBytes; limit > 0 && int64(def.BodySizeLimitBytes) > limit {
 		return fmt.Errorf("body_size_limit_bytes %d is above this server's request limit of %d bytes", def.BodySizeLimitBytes, limit)
