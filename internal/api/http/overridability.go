@@ -206,6 +206,10 @@ var agentDefOverridability = map[string]overridability{
 	// runMayNarrow.
 	"Speech": notOverridable,
 
+	// Which media profiles the agent may use and what it may spend on them:
+	// the author's cost decision, as Speech.
+	"Media": notOverridable,
+
 	// Whether the agent's runs may capture content for its tenant's own
 	// telemetry destination (RFC GG P3): its one value, never, only takes
 	// capture away. RFC GG D12 lets a run narrow it and never widen it, but no

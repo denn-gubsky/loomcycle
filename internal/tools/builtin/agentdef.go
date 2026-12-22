@@ -1417,6 +1417,10 @@ func (a *AgentDef) buildDefinition(ctx context.Context, name, parentJSON string,
 		if err := a.Cfg.CheckAgentSpeech(ov.Speech); err != nil {
 			return mergedDef{}, fmt.Errorf("AgentDef tool: %w", err)
 		}
+		// The media block only narrows, judged on the overlay alone likewise.
+		if err := a.Cfg.CheckAgentMedia(ov.Media); err != nil {
+			return mergedDef{}, fmt.Errorf("AgentDef tool: %w", err)
+		}
 		// A fork can add the override lock and cannot remove it, as it cannot
 		// widen its parent's tools: otherwise forking a locked agent would be
 		// the way to run it with other settings. The lock comes off where it
@@ -1563,6 +1567,9 @@ func decodeAgentOverlay(overlay json.RawMessage) (mergedDef, error) {
 		return mergedDef{}, fmt.Errorf("AgentDef tool: %w", err)
 	}
 	if err := ov.Speech.Validate(); err != nil {
+		return mergedDef{}, fmt.Errorf("AgentDef tool: %w", err)
+	}
+	if err := ov.Media.Validate(); err != nil {
 		return mergedDef{}, fmt.Errorf("AgentDef tool: %w", err)
 	}
 	if err := ov.Telemetry.Validate(); err != nil {
@@ -1817,6 +1824,10 @@ type mergedDef struct {
 	// content-identifying treatment as Transcription; its cap may only lower
 	// the operator's (judged at create/fork by CheckAgentSpeech).
 	Speech *config.AgentSpeech `json:"speech,omitempty"`
+	// Media narrows the operator's media profiles and caps for this agent. An
+	// overlay that sets it REPLACES it whole, as Decision's does: its defaults
+	// must be among its profiles. Content-identifying.
+	Media *config.AgentMedia `json:"media,omitempty"`
 	// Telemetry: the per-agent `telemetry:` block (RFC GG P3). Same PER-FIELD
 	// overlay + content-identifying treatment as Speech; its one value,
 	// content_capture: never, only takes capture away, so a fork may add it
@@ -2093,6 +2104,9 @@ func (d *mergedDef) applyOverlay(ov mergedDef) {
 	// Speech merges PER FIELD, same as Transcription.
 	if !ov.Speech.IsZero() {
 		d.Speech = config.MergeAgentSpeech(d.Speech, ov.Speech)
+	}
+	if !ov.Media.IsZero() {
+		d.Media = ov.Media.Clone()
 	}
 	// Telemetry merges PER FIELD, same as Speech.
 	if !ov.Telemetry.IsZero() {
@@ -2470,6 +2484,7 @@ func staticToMergedDef(s config.AgentDef) mergedDef {
 		Compaction:            s.Compaction.Clone(),
 		Transcription:         s.Transcription.Clone(),
 		Speech:                s.Speech.Clone(),
+		Media:                 s.Media.Clone(),
 		Telemetry:             s.Telemetry.Clone(),
 		HistoryPreload:        s.HistoryPreload.Clone(),
 		PromptCache:           s.PromptCache.Clone(),
@@ -2742,6 +2757,11 @@ func signFromMergedDef(name string, def mergedDef) string {
 			v := *sp.Enabled
 			c.Speech.Enabled = &v
 		}
+	}
+	// Media is content-identifying: it decides what the agent's runs may make
+	// and spend.
+	if m := def.Media; !m.IsZero() {
+		c.Media = &agents.Media{Profiles: m.Profiles, Defaults: m.Defaults, MaxPicturesPerRun: m.MaxPicturesPerRun, MaxCostPerRun: m.MaxCostPerRun}
 	}
 	// Telemetry is content-identifying, same as Speech (RFC GG P3).
 	if tl := def.Telemetry; !tl.IsZero() {

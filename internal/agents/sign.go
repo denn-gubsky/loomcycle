@@ -208,7 +208,13 @@ type AgentContent struct {
 	MaxContextTokens      int                   `json:"max_context_tokens,omitempty"` // RFC CJ — per-agent context window; content-identifying
 	MaxIterations         int                   `json:"max_iterations,omitempty"`
 	MaxTokens             int                   `json:"max_tokens,omitempty"`
-	MemoryBackend         string                `json:"memory_backend,omitempty"`
+	// Media is the per-agent media block (mirrors config.AgentMedia).
+	// Content-identifying: which profiles the agent may use and its caps
+	// change what its runs make and spend. Pointer + omitempty +
+	// normalize-collapse so an agent without it hashes as before. Tag "media"
+	// sorts between max_tokens and memory_backend.
+	Media         *Media `json:"media,omitempty"`
+	MemoryBackend string `json:"memory_backend,omitempty"`
 	// MemoryConsolidation is the RFC BL P2 capability grant, content-identifying
 	// like MemoryProtocol. Its tag sorts between memory_backend and
 	// memory_index_max_bytes, so it is declared here to keep the alphabetical
@@ -441,6 +447,10 @@ func normalize(c *AgentContent) {
 	// Same for an empty speech block.
 	if c.Speech != nil && *c.Speech == (Speech{}) {
 		c.Speech = nil
+	}
+	// And for an empty media block.
+	if m := c.Media; m != nil && len(m.Profiles) == 0 && len(m.Defaults) == 0 && m.MaxPicturesPerRun == 0 && m.MaxCostPerRun == 0 {
+		c.Media = nil
 	}
 	// And for an empty telemetry block.
 	if c.Telemetry != nil && *c.Telemetry == (Telemetry{}) {

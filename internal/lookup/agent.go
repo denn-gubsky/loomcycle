@@ -370,6 +370,8 @@ type SubstrateAgentDef struct {
 	// Speech: the per-agent text-to-speech block (mirrors config.AgentSpeech /
 	// mergedDef).
 	Speech *config.AgentSpeech `json:"speech,omitempty"`
+	// Media: the per-agent media block (mirrors config.AgentMedia / mergedDef).
+	Media *config.AgentMedia `json:"media,omitempty"`
 	// PromptCache: the per-agent `prompt_cache:` block (RFC IL; mirrors
 	// config.PromptCache / mergedDef). Not content-identifying.
 	PromptCache *config.PromptCache `json:"prompt_cache,omitempty"`
@@ -563,6 +565,7 @@ func SubstrateAgentDefFromConfig(def config.AgentDef) SubstrateAgentDef {
 		Compaction:             def.Compaction,
 		Transcription:          def.Transcription.Clone(),
 		Speech:                 def.Speech.Clone(),
+		Media:                  def.Media.Clone(),
 		PromptCache:            def.PromptCache.Clone(),
 		Suggestions:            def.Suggestions.Clone(),
 		Telemetry:              def.Telemetry.Clone(),
@@ -644,6 +647,7 @@ func (s SubstrateAgentDef) ToConfigDef() config.AgentDef {
 		Compaction:            s.Compaction,
 		Transcription:         s.Transcription.Clone(),
 		Speech:                s.Speech.Clone(),
+		Media:                 s.Media.Clone(),
 		PromptCache:           s.PromptCache.Clone(),
 		Suggestions:           s.Suggestions.Clone(),
 		Telemetry:             s.Telemetry.Clone(),

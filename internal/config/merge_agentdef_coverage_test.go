@@ -92,6 +92,7 @@ func nonZeroAgentDef() AgentDef {
 		Compaction:            &Compaction{Enabled: boolPtr(true), KeepLastN: intPtr(4)},
 		Transcription:         &AgentTranscription{OCR: "auto", MaxPagesPerRun: 7},
 		Speech:                &AgentSpeech{Enabled: boolPtr(false), MaxCharsPerRun: 9},
+		Media:                 &AgentMedia{Profiles: []string{"photo"}, MaxPicturesPerRun: 3},
 		Volumes:               []string{"workspace"},
 		Providers:             []string{"anthropic"},
 		SearchProviders:       []string{"brave"},

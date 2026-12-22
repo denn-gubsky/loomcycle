@@ -376,6 +376,16 @@ type Transcription struct {
 	MaxMinutesPerRun int    `json:"max_minutes_per_run,omitempty"`
 }
 
+// Media mirrors config.AgentMedia locally (the agents package stays
+// config-free). json: tags are LOAD-BEARING for content_sha256; json.Marshal
+// sorts the map's keys, so it hashes canonically.
+type Media struct {
+	Profiles          []string          `json:"profiles,omitempty"`
+	Defaults          map[string]string `json:"defaults,omitempty"`
+	MaxPicturesPerRun int               `json:"max_pictures_per_run,omitempty"`
+	MaxCostPerRun     float64           `json:"max_cost_per_run,omitempty"`
+}
+
 // Speech mirrors config.AgentSpeech locally (the agents package stays
 // config-free). json: tags are LOAD-BEARING for content_sha256. Enabled is a
 // pointer so an explicit false hashes apart from unset.
