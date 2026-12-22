@@ -70,6 +70,11 @@ func (b *boot) buildServer() {
 		teamDefTool.Decision = decisionTool
 	}
 
+	mediaTool := buildMediaTool(cfg, pr, pr.sched, b.fileTool)
+	if mediaTool != nil {
+		b.allTools = append(b.allTools, mediaTool)
+	}
+
 	// The Context tool's catalog (used by `Context op=tools`) is wired inside
 	// lchttp.New — it must include the Agent tool that New appends to the
 	// server's tool set, which isn't in allTools here (F45). New re-points any
@@ -197,6 +202,10 @@ func (b *boot) buildServer() {
 	// RFC HS: a file_stored event links only to what the volume file route
 	// serves, asked of the route's own predicate on the live config.
 	b.fileTool.DownloadsClosed = srv.VolumeDownloadsClosed
+	if mediaTool != nil {
+		mediaTool.Ledger = srv.MediaLedger()
+		mediaTool.Shrink = srv.ImageReencoder()
+	}
 	fileOCR, err := srv.FileOCR()
 	if err != nil {
 		fatal("transcription: building the OCR engine failed", "err", err)

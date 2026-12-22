@@ -48,6 +48,7 @@ func TestLoadSet_BundledOnly(t *testing.T) {
 		"knowledge-base-questions",
 		"llm-gateway",
 		"loomcycle",
+		"Media", // tool article, tools/Media.md
 		"memory-consolidation",
 		"memory-layer",
 		"memory-ranking",

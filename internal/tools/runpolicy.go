@@ -72,6 +72,9 @@ type RunPolicy struct {
 	// Decision is the agent's narrowing of the operator's decision models;
 	// nil narrows nothing.
 	Decision *config.AgentDecision
+	// Media is the agent's narrowing of the operator's media profiles and
+	// spending caps; nil narrows nothing.
+	Media *config.AgentMedia
 	// Transcription is the agent's transcription block: whether its File
 	// tool runs OCR (never, auto, always) and the caps it lowers. nil is OCR
 	// never, the default an agent opts in from.
@@ -267,6 +270,7 @@ var inheritRules = map[string]inheritRule{
 	"SqlMem":             ruleOwn,     //
 	"CoreBlocks":         ruleOwn,     // already folds in the parent's inheritable blocks (applyMemoryInjection)
 	"Decision":           ruleOwn,     //
+	"Media":              ruleOwn,     // the spend is bounded per run tree
 	"Transcription":      ruleOwn,     // whether OCR runs is each agent's own opt-in; the spend is bounded per run tree
 	"History":            ruleOwn,     //
 	"Channel":            ruleOwn,     //
@@ -333,6 +337,7 @@ func (p RunPolicy) Inherit(c ChildGrant) RunPolicy {
 		SqlMem:            own.SqlMem,
 		CoreBlocks:        own.CoreBlocks,
 		Decision:          own.Decision,
+		Media:             own.Media,
 		Transcription:     own.Transcription,
 		History:           own.History,
 		Channel:           own.Channel,
