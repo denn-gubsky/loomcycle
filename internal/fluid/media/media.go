@@ -133,11 +133,10 @@ func checkSVG(b []byte) (Info, []byte, error) {
 }
 
 // CheckPicture checks b as a picture within lim and returns what it is and
-// its bytes with Exif and XMP removed (a new slice; b is not changed), an
-// SVG's rebuilt. It
-// refuses anything that is not one of the six formats by signature, bytes
-// over the bound, a canvas or frame over the dimension bounds, more frames
-// than the bound, and a structure it cannot walk.
+// its bytes with Exif and XMP removed, or an SVG's rebuilt (a new slice; b is
+// not changed). It refuses anything that is not one of the six formats by
+// signature, bytes over the bound, a canvas or frame over the dimension
+// bounds, more frames than the bound, and a structure it cannot walk.
 func CheckPicture(b []byte, lim Limits) (Info, []byte, error) {
 	if lim.MaxBytes <= 0 || int64(len(b)) > lim.MaxBytes {
 		return Info{}, nil, fmt.Errorf("%w: %d bytes, at most %d", ErrTooLarge, len(b), lim.MaxBytes)

@@ -3,6 +3,7 @@ package builtin
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -56,6 +57,7 @@ func TestDocument_SetAssetKeepsARebuiltSVG(t *testing.T) {
 		`,"from_file":"volume:docs:page.svg"`:                          "not an SVG drawing",
 		`,"from_file":"volume:docs:hidden.svg"`:                        "nothing visible",
 		`,"media_type":"image/svg+xml","data":"eA=="`:                  "not an SVG drawing",
+		`,"media_type":"image/png","data":"` + b64 + `"`:               "not image/png",
 		`,"media_type":"image/png","from_file":"volume:docs:icon.svg"`: "not image/png",
 	} {
 		if _, res := r.set(t, r.ctx, more); !res.IsError || !strings.Contains(res.Text, want) {
@@ -118,6 +120,41 @@ func TestSurfacePin_SVGIsPinnedRebuilt(t *testing.T) {
 	for name, code := range map[string]string{"icon.png": "media_type_refused", "big.svg": "media_too_large", "broken.svg": "media_malformed"} {
 		if res := f.pin(t, fluid.Tree{}, node(name)); !res.IsError || !strings.Contains(res.Text, code) {
 			t.Errorf("%s: %s", name, res.Text)
+		}
+	}
+}
+
+// TestImport_AVolumeSVGIsRebuiltOrStaysALink — a drawing that cannot be kept
+// is a picture that cannot be used: its reference stays in the document, and
+// the answer names it.
+func TestImport_AVolumeSVGIsRebuiltOrStaysALink(t *testing.T) {
+	d, base, _ := documentFixture(t)
+	r := newAssetRig(t, d, base)
+	files := map[string]string{
+		"icon.svg":   hostileSVG,
+		"hidden.svg": `<svg><script>alert(1)</script></svg>`,
+		"entity.svg": `<!DOCTYPE svg [<!ENTITY c "red">]><svg><path d="M0 0h9" fill="&c;"/></svg>`,
+		"big.svg":    `<svg><path d="M0 0h9"/><!--` + strings.Repeat("x", svg.MaxBytes) + `--></svg>`,
+		"page.svg":   `<html><body>an <svg><path/></svg></body></html>`,
+	}
+	md := "# Doc\n"
+	for name, body := range files {
+		writeDoc(t, r.docs, name, body)
+		md += "\n## " + name + "\n\n![cap](volume:docs:" + name + ")\n"
+	}
+	out := importMarkdown(t, d, r.ctx, md)
+	skipped, _ := json.Marshal(out["skipped_images"])
+	for name := range files {
+		c, body, asset := importedChunk(t, d, r.ctx, asStr(out["document_id"]), name)
+		if name == "icon.svg" {
+			_, data, _, err := d.ReadAsset(r.ctx, "user", asStr(c["id"]))
+			if c["type"] != "image" || asset["media_type"] != "image/svg+xml" || err != nil || string(data) != rebuiltSVG {
+				t.Errorf("%s: chunk %v, asset %v, bytes %s, %v", name, c, asset, data, err)
+			}
+			continue
+		}
+		if c["type"] == "image" || asset != nil || body != "[cap](volume:docs:"+name+")" || !strings.Contains(string(skipped), "volume:docs:"+name+": ") {
+			t.Errorf("%s: chunk %v, body %q, asset %v, skipped %s; want a plain link and a named reason", name, c, body, asset, skipped)
 		}
 	}
 }
