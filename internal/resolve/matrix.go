@@ -238,6 +238,12 @@ type UserTierOverlay struct {
 	// UserTier docstring for intersection semantics.
 	ProviderPriority []string
 
+	// AnyProvider: an empty ProviderPriority limits nothing. Set for a user
+	// tier made while the service runs (RFC IU), whose author did not have to
+	// name one. Without it, an empty priority grants no provider to an agent
+	// that lists its own, which is what the YAML has always meant.
+	AnyProvider bool
+
 	// Tiers overlays library Tiers (per-task-tier candidate lists).
 	// Falls through library when this tier doesn't define candidates
 	// for the requested task tier; agent.Models[tier] still takes
@@ -834,7 +840,7 @@ func (r *Resolver) candidatesFor(req AgentRequest) []Candidate {
 // rather than "transient outage."
 func (r *Resolver) priorityFor(req AgentRequest) (order []string, refused bool) {
 	switch {
-	case len(req.Providers) > 0 && req.UserTier != nil:
+	case len(req.Providers) > 0 && req.UserTier != nil && !(req.UserTier.AnyProvider && len(req.UserTier.ProviderPriority) == 0):
 		// Intersection: filter agent.Providers, keep only those also
 		// in the user_tier overlay. Walk in agent's declared order so
 		// the per-agent operator intent (e.g. "anthropic first, then

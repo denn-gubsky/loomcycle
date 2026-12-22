@@ -16,6 +16,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"reflect"
+	"strings"
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
 )
@@ -158,6 +160,26 @@ func Decode(body []byte) (*Layer, error) {
 	if err := strictDecode(body, l); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidLayer, err)
 	}
+	// An empty order would be dropped on the way to the store, so its writer
+	// would believe it was saved.
+	if l.ProviderPriority != nil && len(l.ProviderPriority) == 0 {
+		return nil, fmt.Errorf("%w: provider_priority is empty: name a provider, or leave it out", ErrInvalidLayer)
+	}
+	for name, ut := range l.UserTiers {
+		if ut.ProviderPriority != nil && len(ut.ProviderPriority) == 0 {
+			return nil, fmt.Errorf("%w: user_tiers.%s.provider_priority is empty: name a provider, or leave it out", ErrInvalidLayer, name)
+		}
+	}
+	// A block left with nothing in it is no block (Empty).
+	if h := l.Hide; h != nil && len(h.Models)+len(h.Tiers)+len(h.UserTiers) == 0 {
+		l.Hide = nil
+	}
+	if l.Defaults != nil && *l.Defaults == (Defaults{}) {
+		l.Defaults = nil
+	}
+	if l.Pricing != nil && l.Pricing.Currency == "" && len(l.Pricing.Models) == 0 {
+		l.Pricing = nil
+	}
 	return l, nil
 }
 
@@ -169,6 +191,61 @@ func strictDecode(b []byte, v any) error {
 	}
 	if _, err := dec.Token(); err != io.EOF {
 		return errors.New("unexpected data after the document")
+	}
+	var doc any
+	if err := json.Unmarshal(b, &doc); err != nil {
+		return err
+	}
+	return exactKeys(doc, reflect.TypeOf(v), "")
+}
+
+// exactKeys refuses a field name that differs from t's in case.
+// encoding/json accepts one, so "Tiers" beside a stored "tiers" would pass as
+// a known field and then lose to it. Values are not checked, and a null is
+// fine: in a merge patch it takes the field out.
+func exactKeys(doc any, t reflect.Type, at string) error {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	if t == reflect.TypeFor[Candidate]() {
+		t = reflect.TypeFor[candidateObject]()
+	}
+	switch d := doc.(type) {
+	case []any:
+		if t.Kind() != reflect.Slice {
+			return nil // the wrong type, which the decoder reports
+		}
+		for _, v := range d {
+			if err := exactKeys(v, t.Elem(), at); err != nil {
+				return err
+			}
+		}
+	case map[string]any:
+		for k, v := range d {
+			switch t.Kind() {
+			case reflect.Map:
+				if err := exactKeys(v, t.Elem(), at+k+"."); err != nil {
+					return err
+				}
+			case reflect.Struct:
+				ft := fieldType(t, k)
+				if ft == nil {
+					return fmt.Errorf("unknown field %q", at+k)
+				}
+				if err := exactKeys(v, ft, at+k+"."); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func fieldType(t reflect.Type, key string) reflect.Type {
+	for i := range t.NumField() {
+		if name, _, _ := strings.Cut(t.Field(i).Tag.Get("json"), ","); name == key {
+			return t.Field(i).Type
+		}
 	}
 	return nil
 }
@@ -202,6 +279,10 @@ func Patch(current, patch []byte) (*Layer, []byte, error) {
 	if p == nil {
 		return nil, nil, fmt.Errorf("%w: the patch must be a JSON object", ErrInvalidLayer)
 	}
+	// Before the merge: a misspelt field set to null would leave no trace.
+	if err := exactKeys(p, reflect.TypeFor[Layer](), ""); err != nil {
+		return nil, nil, fmt.Errorf("%w: the patch: %v", ErrInvalidLayer, err)
+	}
 	merged, err := json.Marshal(mergePatch(doc, p))
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: %v", ErrInvalidLayer, err)
@@ -213,6 +294,10 @@ func Patch(current, patch []byte) (*Layer, []byte, error) {
 	body, err := json.Marshal(l)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: %v", ErrInvalidLayer, err)
+	}
+	// Writing numbers out in full can make the document longer than it arrived.
+	if len(body) > MaxLayerBytes {
+		return nil, nil, fmt.Errorf("%w: the document would be %d bytes, and the limit is %d", ErrInvalidLayer, len(body), MaxLayerBytes)
 	}
 	return l, body, nil
 }
@@ -249,8 +334,15 @@ func mergePatch(doc, patch map[string]any) map[string]any {
 	return doc
 }
 
-func (a Alias) ref() config.ModelRef {
-	return config.ModelRef{Provider: a.Provider, Model: a.Model, ModelPattern: a.ModelPattern, Kind: a.Kind}
+// ref is the alias as it stands in front of was, the one of its name so far.
+func (a Alias) ref(was config.ModelRef, had bool) config.ModelRef {
+	r := config.ModelRef{Provider: a.Provider, Model: a.Model, ModelPattern: a.ModelPattern, Kind: a.Kind, Stored: true}
+	if had {
+		if op, ok := was.BesideProvider(); ok {
+			r.Was = &op
+		}
+	}
+	return r
 }
 
 func candidates(in []Candidate) []config.TierCandidate {

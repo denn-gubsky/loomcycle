@@ -96,3 +96,19 @@ func TestListOrder_StillHeldToWhatRestrictsTheRun(t *testing.T) {
 		t.Errorf("the plan's own list: %v, %v; want c", d, err)
 	}
 }
+
+func TestAnyProvider_AnEmptyPriorityLimitsNoAgent(t *testing.T) {
+	r := libraryResolver([]string{"a", "b"}, map[string][]Candidate{"low": {{Provider: "a", Model: "m1"}, {Provider: "b", Model: "m1"}}})
+	req := AgentRequest{Name: "ag", Tier: "low", Providers: []string{"b"}, UserTier: &UserTierOverlay{Name: "trial"}}
+	if _, err := r.Resolve(req); !errors.Is(err, ErrTierAgentNotAvailable) {
+		t.Errorf("a YAML user tier with no priority: %v, want the refusal it has always given", err)
+	}
+	req.UserTier = &UserTierOverlay{Name: "trial", AnyProvider: true}
+	if d, err := r.Resolve(req); err != nil || d.Provider != "b" {
+		t.Errorf("any provider: %+v, %v", d, err)
+	}
+	req.UserTier.ProviderPriority = []string{"a"}
+	if _, err := r.Resolve(req); !errors.Is(err, ErrTierAgentNotAvailable) {
+		t.Errorf("a priority it does name still limits: %v", err)
+	}
+}

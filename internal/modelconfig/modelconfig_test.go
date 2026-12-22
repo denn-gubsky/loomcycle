@@ -2,6 +2,7 @@ package modelconfig
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -137,10 +138,14 @@ func TestBuild_HideTakesAnInheritedEntryAway(t *testing.T) {
 	}
 	// An agent that names the hidden alias must fail, not send "newest" to the
 	// default provider as a model's own name.
-	if err := e.ModelProblem("newest"); err == nil || !strings.Contains(err.Error(), "hides") {
+	// Hiding an alias that no tier uses breaks nothing, so it can be saved.
+	if p := problemText(e); p != "" {
+		t.Errorf("problems: %s", p)
+	}
+	if err := e.ModelProblem("", "newest"); err == nil || !strings.Contains(err.Error(), "hides") {
 		t.Errorf("ModelProblem(newest) = %v", err)
 	}
-	if err := e.ModelProblem("sonnet"); err != nil {
+	if err := e.ModelProblem("", "sonnet"); err != nil {
 		t.Errorf("ModelProblem(sonnet) = %v", err)
 	}
 }
@@ -331,7 +336,7 @@ func TestLayer_CoversEveryFieldOfTheConfigItMirrors(t *testing.T) {
 	}{
 		{"price", config.ModelPrice{}, Price{}, nil},
 		{"user tier", config.UserTier{}, UserTier{}, nil},
-		{"alias", config.ModelRef{}, Alias{}, map[string]bool{"License": true}}, // informational, for speech voices
+		{"alias", config.ModelRef{}, Alias{}, map[string]bool{"License": true, "Stored": true, "Was": true}}, // License is informational; the others are set by the merge
 		{"defaults", config.Defaults{}, Defaults{}, nil},
 	} {
 		theirs, ours := reflect.TypeOf(tc.theirs), reflect.TypeOf(tc.ours)
@@ -341,5 +346,201 @@ func TestLayer_CoversEveryFieldOfTheConfigItMirrors(t *testing.T) {
 				t.Errorf("%s: config has %s and the layer does not", tc.name, f.Name)
 			}
 		}
+	}
+}
+
+// Whether an agent is code is the operator's decision, so a tenant may not
+// touch an entry that makes it so. Each case names the reason, so it cannot
+// pass because of some other problem.
+func TestBuild_ATenantCannotChangeWhatRunsAsCode(t *testing.T) {
+	c := base()
+	c.Tiers["low"] = []config.TierCandidate{{Model: "cheap"}, {Model: "robot"}}
+	c.Defaults = config.Defaults{Provider: "script", Model: "robot-1"}
+	c.UserTiers["free"].Tiers["high"][0] = config.TierCandidate{Model: "robot"}
+	for doc, path := range map[string]string{
+		`{"models":{"robot":{"provider":"openai","model":"m"}}}`:      "models.robot",
+		`{"hide":{"models":["robot"]}}`:                               "models.robot",
+		`{"tiers":{"low":["cheap"]}}`:                                 "tiers.low",
+		`{"hide":{"tiers":["low"]}}`:                                  "tiers.low",
+		`{"user_tiers":{"free":{"tiers":{"high":["cheap"]}}}}`:        "user_tiers.free.tiers.high",
+		`{"user_tiers":{"default":{"tiers":{"low":["cheap"]}}}}`:      "user_tiers.default.tiers.low",
+		`{"hide":{"user_tiers":["free"]}}`:                            "user_tiers.free",
+		`{"defaults":{"model":"cheap"}}`:                              "defaults",
+		`{"provider_priority":["script"]}`:                            "provider_priority",
+		`{"user_tiers":{"default":{"provider_priority":["script"]}}}`: "user_tiers.default.provider_priority",
+	} {
+		says := "runs agents as code"
+		if strings.HasSuffix(path, "priority") {
+			says = "cannot be used in a tenant"
+		}
+		var got string
+		for _, p := range Build(c, nil, layer(t, doc), DefaultPolicy()).Problems() {
+			if p.Path == path {
+				got = p.Message
+			}
+		}
+		if !strings.Contains(got, says) {
+			t.Errorf("%s: %q at %s, want %q", doc, got, path, says)
+		}
+		if p := problemText(Build(c, layer(t, strings.Replace(doc, `"hide":{"models":["robot"]}`, `"defaults":{"model":"cheap"}`, 1)), nil, DefaultPolicy())); p != "" {
+			t.Errorf("%s: the operator's own layer was refused: %s", doc, p)
+		}
+	}
+	// The id alone makes an agent code, whatever driver the config gives it.
+	c.Providers["code-js"] = config.ProviderConfig{Driver: "openai"}
+	if p := problemText(Build(c, nil, layer(t, `{"tiers":{"middle":[{"provider":"code-js","model":"m"}]}}`), DefaultPolicy())); p == "" {
+		t.Error("a tenant list may name the provider id code-js")
+	}
+}
+
+func TestBuild_AStoredAliasDoesNotChangeAPairWithItsOwnProvider(t *testing.T) {
+	c := base()
+	c.Tiers["low"] = []config.TierCandidate{{Provider: "anthropic", Model: "claude-haiku"}, {Provider: "anthropic", Model: "sonnet"}}
+	pol := DefaultPolicy()
+	pol.Models = []string{"claude-haiku", "claude-sonnet", "openai/*"}
+	e := Build(c, layer(t, `{"models":{"sonnet":{"provider":"openai","model":"gpt-dep"}}}`),
+		layer(t, `{"models":{"claude-haiku":{"provider":"openai","model":"claude-opus"},"sonnet":{"provider":"openai","model":"gpt-ten"}}}`), pol)
+	if p := problemText(e); p != "" {
+		t.Fatal(p)
+	}
+	for _, tc := range []struct{ p, m, wantP, wantM string }{
+		{"anthropic", "claude-haiku", "anthropic", "claude-haiku"}, // a model's own name
+		{"anthropic", "sonnet", "anthropic", "claude-sonnet"},      // the operator's alias
+		{"", "claude-haiku", "openai", "claude-opus"},
+		{"", "sonnet", "openai", "gpt-ten"},
+	} {
+		if p, m, _ := config.ExpandModelAlias(e.Config.Models, tc.p, tc.m); p != tc.wantP || m != tc.wantM {
+			t.Errorf("%s/%s runs as %s/%s, want %s/%s", tc.p, tc.m, p, m, tc.wantP, tc.wantM)
+		}
+		// An agent's pin goes the same way.
+		if p, m, _, err := e.Config.ResolveAgentDefModel("ag", config.AgentDef{Provider: tc.p, Model: tc.m}); err != nil || p != tc.wantP || m != tc.wantM {
+			t.Errorf("a pin of %s/%s runs as %s/%s (%v)", tc.p, tc.m, p, m, err)
+		}
+	}
+}
+
+func TestBuild_AProviderPriorityIsHeldToThePolicy(t *testing.T) {
+	pol := DefaultPolicy()
+	pol.Providers = []string{"deepseek"}
+	for doc, path := range map[string]string{
+		`{"provider_priority":["deepseek","anthropic"]}`:              `provider_priority: entry 2`,
+		`{"user_tiers":{"free":{"provider_priority":["anthropic"]}}}`: `user_tiers.free.provider_priority: entry 1`,
+	} {
+		if p := problemText(Build(base(), nil, layer(t, doc), pol)); !strings.HasPrefix(p, path) {
+			t.Errorf("%s: %q, want %q", doc, p, path)
+		}
+	}
+	if p := problemText(Build(base(), nil, layer(t, `{"provider_priority":["deepseek"]}`), pol)); p != "" {
+		t.Errorf("an allowed order was refused: %s", p)
+	}
+}
+
+// The operator removed a provider that its own stored layer still names.
+func TestBuild_ALaterLayerRepairsOrAnswersForItsOwnEntry(t *testing.T) {
+	dep := layer(t, `{"models":{"w":{"provider":"gone","model":"m"}},"tiers":{"low":[{"provider":"gone","model":"m"}]},
+	  "user_tiers":{"free":{"provider_priority":["gone"],"tiers":{"middle":[{"provider":"gone","model":"m"}]}}},
+	  "provider_priority":["gone"],"defaults":{"provider":"gone","model":"m"}}`)
+	without := Build(base(), dep, nil, DefaultPolicy())
+	if n := len(without.Problems()); n != 6 {
+		t.Fatalf("setup: %d problems\n%s", n, problemText(without))
+	}
+	repair := layer(t, `{"models":{"w":{"provider":"openai","model":"m"}},"tiers":{"low":["w"]},
+	  "user_tiers":{"free":{"provider_priority":["openai"],"tiers":{"middle":["w"]}}},
+	  "provider_priority":["openai"],"defaults":{"model":"w"}}`)
+	if p := problemText(Build(base(), dep, repair, DefaultPolicy())); p != "" {
+		t.Errorf("replaced entries are still broken:\n%s", p)
+	}
+	if e := Build(base(), dep, layer(t, `{"hide":{"tiers":["low"],"user_tiers":["free"],"models":["w"]}}`), DefaultPolicy()); len(e.Problems()) != 2 {
+		t.Errorf("hidden entries are still broken:\n%s", problemText(e))
+	}
+	e := Build(base(), dep, layer(t, `{"tiers":{"low":[{"provider":"script","model":"m"}]}}`), DefaultPolicy())
+	if got := Caused(e, without); len(got) != 1 || got[0].Path != "tiers.low" {
+		t.Errorf("caused = %v: the operator's broken tier hides the tenant's own mistake", got)
+	}
+}
+
+func TestTierProblem_AsksOnlyAboutTheOrderThatIsUsed(t *testing.T) {
+	dep := layer(t, `{"provider_priority":["gone"],"user_tiers":{"free":{"provider_priority":["gone"]}}}`)
+	e := Build(base(), dep, layer(t, `{"tiers":{"low":["cheap"]},"user_tiers":{"free":{"tiers":{"middle":["cheap"]}},"trial":{"fallback_on_error":true}}}`), DefaultPolicy())
+	for _, tc := range []struct {
+		userTier, tier string
+		broken         bool
+	}{
+		{"trial", "low", false},      // the list decides
+		{"trial", "middle", true},    // the library's order
+		{"default", "middle", false}, // its own order
+		{"", "middle", false},
+		{"free", "middle", false}, // its own list decides
+		{"free", "low", true},     // its order limits the library's list
+	} {
+		if err := e.TierProblem(tc.userTier, tc.tier); (err != nil) != tc.broken {
+			t.Errorf("%q %s: %v, want broken %v", tc.userTier, tc.tier, err, tc.broken)
+		}
+	}
+	if !e.UserTierAnyProvider("trial") || e.UserTierAnyProvider("free") {
+		t.Error("only a user tier a stored layer made limits no provider by naming none")
+	}
+}
+
+func TestBuild_AnAliasWithNoProviderCannotRunAlone(t *testing.T) {
+	c := base()
+	c.Models["bare"] = config.ModelRef{Model: "m"}
+	if p := problemText(Build(c, nil, layer(t, `{"tiers":{"low":["bare"]}}`), DefaultPolicy())); !strings.Contains(p, "names no provider") {
+		t.Errorf("problems = %q", p)
+	}
+	if p := problemText(Build(c, nil, layer(t, `{"tiers":{"low":[{"provider":"openai","model":"bare"}]}}`), DefaultPolicy())); p != "" {
+		t.Errorf("beside a provider: %s", p)
+	}
+}
+
+func TestPricing_CurrencyRules(t *testing.T) {
+	c := base()
+	c.Pricing.Currency = "EUR"
+	e := Build(c, nil, layer(t, `{"pricing":{"models":{"openai/m":{"input":1}}}}`), DefaultPolicy())
+	if _, cur, ok := e.TenantPricing.Cost("openai", "m", config.TokenCounts{Input: 1}); !ok || cur != "EUR" {
+		t.Errorf("a tenant price with no currency is in %q, want the operator's EUR", cur)
+	}
+	// Money limits on media are amounts in the operator's default currency.
+	c.Media = &config.MediaConfig{Profiles: map[string]config.MediaProfile{"p": {}}}
+	c.Models["draw"] = config.ModelRef{Provider: "openai", Model: "img", Kind: config.ModelKindImageGenerator}
+	for doc, ok := range map[string]bool{
+		`{"pricing":{"currency":"USD"}}`:                                   false,
+		`{"pricing":{"currency":"EUR"}}`:                                   true,
+		`{"pricing":{"models":{"openai/img":{"currency":"USD"}}}}`:         false,
+		`{"pricing":{"models":{"openai/m":{"input":1,"currency":"USD"}}}}`: true,
+	} {
+		if p := problemText(Build(c, layer(t, doc), nil, DefaultPolicy())); (p == "") != ok {
+			t.Errorf("%s: %q, want allowed %v", doc, p, ok)
+		}
+	}
+}
+
+func TestPatch_RefusesWhatWouldBeLostWithoutAWord(t *testing.T) {
+	cur := []byte(`{"models":{"a":{"provider":"openai","model":"m"}},"tiers":{"low":["a"]},"hide":{"models":["x"]}}`)
+	for _, p := range []string{
+		`{"Tiers":{"low":["b"]}}`, `{"Models":{"a":null}}`, `{"Tiers":null}`, `{"models":{"a":{"Model":"n"}}}`,
+		`{"tiers":{"low":[{"provider":"openai","Model":"n"}]}}`, `{"user_tiers":{"free":{"Tiers":{}}}}`,
+		`{"provider_priority":[]}`, `{"user_tiers":{"free":{"provider_priority":[]}}}`,
+	} {
+		if _, body, err := Patch(cur, []byte(p)); err == nil {
+			t.Errorf("%s was accepted as %s", p, body)
+		}
+	}
+	// A name the author chose is not a field, whatever its case.
+	if l, _, err := Patch(cur, []byte(`{"models":{"Model":{"provider":"openai","model":"n"}}}`)); err != nil || l.Models["Model"].Model != "n" {
+		t.Errorf("an alias named Model: %v", err)
+	}
+	if l, body, err := Patch([]byte(`{"hide":{"models":["x"]}}`), []byte(`{"hide":{"models":null}}`)); err != nil || !l.Empty() || string(body) != "{}" {
+		t.Errorf("an emptied block stays as %s, %v", body, err)
+	}
+	// Written out in full, these numbers take three times the room.
+	var b strings.Builder
+	b.WriteString(`{"pricing":{"models":{`)
+	for i := range 900 {
+		fmt.Fprintf(&b, `"openai/%s%d":{"input":1e20,"output":1e20,"cache_read":1e20,"cache_write":1e20},`, strings.Repeat("m", 180), i)
+	}
+	b.WriteString(`"openai/z":{}}}}`)
+	if _, body, err := Patch(nil, []byte(b.String())); err == nil {
+		t.Errorf("a %d byte patch was stored as %d bytes, over what Decode reads", b.Len(), len(body))
 	}
 }

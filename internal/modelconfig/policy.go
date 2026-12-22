@@ -47,13 +47,20 @@ func anyGlob(globs []string, names ...string) bool {
 	return false
 }
 
+func (p Policy) refusesProvider(provider string) string {
+	if !anyGlob(p.Providers, provider) {
+		return fmt.Sprintf("the operator does not let this tenant use provider %q", provider)
+	}
+	return ""
+}
+
 // refuses says why the policy does not let a tenant layer name (provider,
 // model), or "" when it does. pattern is a model_pattern alias's glob: which
 // model it finds is not known here, so it is allowed only when every model of
 // the provider is, or the policy lists that very glob.
 func (p Policy) refuses(provider, model, pattern string) string {
-	if !anyGlob(p.Providers, provider) {
-		return fmt.Sprintf("the operator does not let this tenant use provider %q", provider)
+	if msg := p.refusesProvider(provider); msg != "" {
+		return msg
 	}
 	if pattern == "" {
 		if !anyGlob(p.Models, model, provider+"/"+model) {
@@ -77,6 +84,20 @@ var tenantDrivers = map[string]bool{
 	"anthropic": true, "openai": true, "gemini": true, "deepseek": true,
 	"ollama": true, "vllm": true, "llamacpp": true,
 }
+
+// tenantMayUse says whether a tenant's layer may route to provider at all,
+// before any policy. The id is asked about too: an agent on "code-js" runs as
+// code whatever driver the config gives that id.
+func tenantMayUse(c *config.Config, provider string) bool {
+	return tenantDrivers[driverOf(c, provider)] && !runsCode(c, provider)
+}
+
+// runsCode reports whether an agent on provider runs as code.
+func runsCode(c *config.Config, provider string) bool {
+	return provider == codeProvider || driverOf(c, provider) == codeProvider
+}
+
+const codeProvider = "code-js"
 
 // driverOf is the wire driver behind provider id. A built-in that the config
 // does not declare is served by the driver of its own name; the dev-only
