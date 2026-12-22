@@ -189,8 +189,8 @@ type WorkspaceSurfaceMedia struct {
 	// Enabled lets a surface's tree pin media from the store. Off by
 	// default, as every other surface feature beyond the tree itself.
 	Enabled bool `yaml:"enabled,omitempty"`
-	// Video lets it pin video and audio too, beside pictures. Off by
-	// default.
+	// Video lets it show video and audio too, the workspace's own files
+	// included, beside pictures. Enabled must be on as well. Off by default.
 	Video bool `yaml:"video,omitempty"`
 	// MaxPictureMB bounds one picture. Default 8, at most 64.
 	MaxPictureMB int `yaml:"max_picture_mb,omitempty"`
@@ -227,7 +227,7 @@ type WorkspaceSurfacePersist struct {
 	// and no event reached for this long. Default 604800 (7 days), at most
 	// 7776000 (90 days).
 	IdleCloseS int `yaml:"idle_close_s,omitempty"`
-	// MaxAssetMB bounds the pictures and component scripts a surface's park
+	// MaxAssetMB bounds the pictures, scripts, video and audio a surface's park
 	// copies into the core, together. Default 16.
 	MaxAssetMB int `yaml:"max_asset_mb,omitempty"`
 	// MaxStartsPerHour bounds the runs a parked surface's events may start

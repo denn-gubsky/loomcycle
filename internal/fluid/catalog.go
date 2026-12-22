@@ -26,6 +26,9 @@ type typeSpec struct {
 	// value checks an event's value against the node. nil: the type sends
 	// no events.
 	value func(n *Node, v json.RawMessage) error
+	// gestureValue checks it by the gesture instead, for a type whose
+	// gestures carry different values. Such a type binds no input.
+	gestureValue func(n *Node, gesture string, v json.RawMessage) error
 	// custom is an x-<name> component's type: the agent's own code, which
 	// names its gestures itself and cannot bind or carry a reaction. Every
 	// prop of it may be set from the data model ("from").
@@ -154,6 +157,10 @@ var catalog = map[string]typeSpec{
 	"heading":  {bindable: props("text")},
 	"image":    {},
 	"markdown": {},
+	// RFC IR §4.5 (clip.go). Playing is the page's own; a gesture is an
+	// event only where the node declares it.
+	TypeVideo:  {gestures: gestures("play", "pause", "ended", "seek"), check: checkClip, gestureValue: valueClip},
+	TypeAudio:  {gestures: gestures("play", "pause", "ended", "seek"), check: checkClip, gestureValue: valueClip},
 	"progress": {bindable: props("value")},
 	"badge":    {bindable: props("text")},
 	// Live data (RFC HR §5): display only, no gestures.

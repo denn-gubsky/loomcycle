@@ -25,9 +25,10 @@ const (
 
 // The fixed bounds of a clip: a canvas up to 8K either way up, and a day.
 const (
-	maxClipSide     = 8192
-	maxClipPixels   = 8192 * 4320
-	maxClipDuration = 24 * time.Hour
+	maxClipSide   = 8192
+	maxClipPixels = 8192 * 4320
+	// MaxClipDuration is the longest a clip may run.
+	MaxClipDuration = 24 * time.Hour
 	// maxClipTracks bounds a file's tracks (a video and its languages).
 	maxClipTracks = 16
 	// maxClipHeader bounds a header read into memory: an MP4's moov, which
@@ -143,8 +144,8 @@ func CheckClip(f ClipFile, size int64, lim ClipLimits) (ClipInfo, error) {
 	if s.info.DurationMS <= 0 {
 		return ClipInfo{}, fmt.Errorf("%w: the file does not say how long it is; remux it (ffmpeg -i IN -c copy OUT)", ErrDuration)
 	}
-	if s.info.DurationMS > maxClipDuration.Milliseconds() {
-		return ClipInfo{}, fmt.Errorf("%w: longer than %s", ErrDuration, maxClipDuration)
+	if s.info.DurationMS > MaxClipDuration.Milliseconds() {
+		return ClipInfo{}, fmt.Errorf("%w: longer than %s", ErrDuration, MaxClipDuration)
 	}
 	if err := s.applyEdits(); err != nil {
 		return ClipInfo{}, err
@@ -279,8 +280,8 @@ func (s *clip) setDuration(ticks, scale uint64) error {
 		return malformed("a time scale of 0")
 	}
 	secs := ticks / scale
-	if secs > uint64(maxClipDuration/time.Second) || scale > math.MaxUint32 {
-		return fmt.Errorf("%w: longer than %s", ErrDuration, maxClipDuration)
+	if secs > uint64(MaxClipDuration/time.Second) || scale > math.MaxUint32 {
+		return fmt.Errorf("%w: longer than %s", ErrDuration, MaxClipDuration)
 	}
 	// Rounded up, so the last moment of the file is never past its length.
 	ms := secs*1000 + (ticks%scale*1000+scale-1)/scale

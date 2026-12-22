@@ -135,6 +135,7 @@ func checkEvent(t Tree, channel string, raw []byte) error {
 	}
 	wake := channel == ChannelEvents
 	declared, onOtherChannel := false, false
+	gesture := ""
 	if h, ok := themeSwitchHandler(n, m.Name); ok {
 		declared, onOtherChannel = h.Wake == wake, h.Wake != wake
 	}
@@ -145,6 +146,7 @@ func checkEvent(t Tree, channel string, raw []byte) error {
 		}
 		if h.Wake == wake {
 			declared = true
+			gesture = g
 			break
 		}
 		onOtherChannel = true
@@ -156,7 +158,11 @@ func checkEvent(t Tree, channel string, raw []byte) error {
 		return invalidf("node %q declares no event %q", n.ID, m.Name)
 	}
 	spec, _ := specOf(n.Type)
-	if err := spec.value(n, m.Value); err != nil {
+	if spec.gestureValue != nil {
+		if err := spec.gestureValue(n, gesture, m.Value); err != nil {
+			return err
+		}
+	} else if err := spec.value(n, m.Value); err != nil {
 		return err
 	}
 	if m.TZ != "" {
