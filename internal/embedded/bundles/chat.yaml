@@ -303,7 +303,7 @@ agents:
       enabled: true
       memory_flush: true                    # the append path; harvest_to_memory (above) banks in this mode
       autocompact_at_pct: 70
-    suggestions:                          # off; see chat/medium above
+    suggestions:                          # no effect here: a stateful run makes none
       enabled: false
     system_prompt: |
       You are CHAT-LOCAL, the same helpful general-purpose assistant as CHAT.

@@ -202,6 +202,13 @@ per-run `sampling` and `compaction` dict overrides (v0.8.0); an explicit
 too (`{"conversation": "auto" | "off", "ttl": "5m" | "1h"}`), merged per field
 over the agent's own block.
 
+`run_streaming` and `continue_session` accept `suggestions`
+(`{"enabled": bool, "max_words": 2..30}`) for an interactive run. A parked run
+with them on yields a `prompt_suggestion` event after `awaiting_input`, the
+operator's likely next message. `run_input(..., suggestion_used=True)` says the
+operator took it; `skip_suggestion=True` asks for none at the next park. See
+[CONFIGURATION.md](https://github.com/denn-gubsky/loomcycle/blob/main/docs/CONFIGURATION.md#suggested-next-message).
+
 ## Decision models
 
 A **decision model** answers typed questions about a piece of text and returns
