@@ -163,6 +163,13 @@ type AgentRequest struct {
 	// driver backstop (providers.ErrOperatorKeyForbidden), not here.
 	KeyableProviders map[string]bool
 
+	// KeyOwners names whose key the run would call each provider with, where it
+	// is not the operator's (provider → owner, see keyfeedback.go). A stall or
+	// a rate limit counts against the run only when it was met on the same
+	// owner's key. The server fills it for the providers HasFeedback names;
+	// nil, or a provider not in it, is the operator's key.
+	KeyOwners map[string]string
+
 	// Permitted, when set, says whether the caller may use a concrete
 	// (provider, model): a candidate it refuses is passed over as if it were
 	// not configured, and when it refuses every candidate Resolve returns
@@ -297,6 +304,10 @@ type Resolver struct {
 	// A sync.Map (not the matrix mutex) so the log path never upgrades the RLock
 	// Resolve holds. Key: provider + "\x00" + pattern; value: string (model).
 	lastResolved sync.Map
+
+	// keyFeedback is what calls on keys other than the operator's met
+	// (keyfeedback.go). Guarded by mu.
+	keyFeedback map[keyFeedbackKey]keyFeedback
 }
 
 // Availability is the resolver's view of one provider's reachability
@@ -550,7 +561,7 @@ func (r *Resolver) Resolve(req AgentRequest) (Decision, error) {
 			// pattern-free config resolves byte-identically.
 			model := cand.Model
 			if cand.ModelPattern != "" {
-				m, ok := r.newestMatchingLocked(cand.Provider, cand.ModelPattern)
+				m, ok := r.newestMatchingLocked(cand.Provider, cand.ModelPattern, req.KeyOwners[cand.Provider])
 				if !ok {
 					continue
 				}
@@ -561,7 +572,7 @@ func (r *Resolver) Resolve(req AgentRequest) (Decision, error) {
 				continue
 			}
 			sawPermitted = true
-			if r.isAvailableLocked(cand.Provider, model) {
+			if r.isAvailableLocked(cand.Provider, model, req.KeyOwners[cand.Provider]) {
 				dec := Decision{Provider: cand.Provider, Model: model, Effort: req.Effort}
 				if req.Eligible != nil && !req.Eligible(cand.Provider, model) {
 					if !haveIneligible {
@@ -653,14 +664,14 @@ func (r *Resolver) resolvePin(req AgentRequest) (Decision, error) {
 		// catalog. A pin has no fallthrough, so a pattern that matches nothing
 		// available surfaces as ErrPinUnavailable — same shape as a stalled
 		// concrete pin.
-		m, ok := r.newestMatchingLocked(req.PinProvider, req.PinModelPattern)
+		m, ok := r.newestMatchingLocked(req.PinProvider, req.PinModelPattern, req.KeyOwners[req.PinProvider])
 		if !ok {
 			return Decision{}, fmt.Errorf("%w: agent %q wants %s/%s (pattern matched no available model)",
 				ErrPinUnavailable, req.Name, req.PinProvider, req.PinModelPattern)
 		}
 		model = m
 	}
-	if !r.isAvailableLocked(req.PinProvider, model) {
+	if !r.isAvailableLocked(req.PinProvider, model, req.KeyOwners[req.PinProvider]) {
 		return Decision{}, fmt.Errorf("%w: agent %q wants %s/%s",
 			ErrPinUnavailable, req.Name, req.PinProvider, model)
 	}
@@ -714,7 +725,7 @@ func (r *Resolver) Cascade(req AgentRequest) []Candidate {
 			// spam on every routing-view poll). newestMatching takes its own
 			// RLock — Cascade holds none here.
 			if c.ModelPattern != "" {
-				if m, ok := r.newestMatching(c.Provider, c.ModelPattern); ok {
+				if m, ok := r.newestMatching(c.Provider, c.ModelPattern, req.KeyOwners[c.Provider]); ok {
 					c.Model = m
 				} else {
 					c.Model = c.ModelPattern
@@ -814,13 +825,13 @@ func (r *Resolver) ReloadPolicy(libraryPriority []string, libraryTiers map[strin
 }
 
 // isAvailableLocked checks whether a (provider, model) is currently
-// usable. Caller holds r.mu (read or write).
+// usable with owner's key ("" is the operator's). Caller holds r.mu (read or write).
 //
 // The RateLimited check is read-only: when now >= RateLimitedUntil
 // the flag is treated as expired without rewriting the matrix. The
 // next MarkRateLimited or successful probe clears the stored field.
 // This keeps isAvailableLocked free of lock upgrades on the hot path.
-func (r *Resolver) isAvailableLocked(provider, model string) bool {
+func (r *Resolver) isAvailableLocked(provider, model, owner string) bool {
 	avail, ok := r.matrix[provider]
 	if !ok || avail.Excluded || !avail.Reachable {
 		return false
@@ -829,13 +840,7 @@ func (r *Resolver) isAvailableLocked(provider, model string) bool {
 	if !ok {
 		return false
 	}
-	if !status.Listed || status.Stalled {
-		return false
-	}
-	if status.RateLimited && time.Now().Before(status.RateLimitedUntil) {
-		return false
-	}
-	return true
+	return status.Listed && r.usableLocked(owner, provider, model, status, time.Now())
 }
 
 // newestMatchingLocked returns the newest LISTED, non-stalled, non-rate-limited
@@ -848,7 +853,7 @@ func (r *Resolver) isAvailableLocked(provider, model string) bool {
 // or the only matches are digit-less ids the comparator can't rank (RFC BG
 // "narrow the glob or pin") — in every case the caller treats the candidate as
 // unavailable and falls through.
-func (r *Resolver) newestMatchingLocked(provider, glob string) (string, bool) {
+func (r *Resolver) newestMatchingLocked(provider, glob, owner string) (string, bool) {
 	avail, ok := r.matrix[provider]
 	if !ok || avail.Excluded || !avail.Reachable {
 		return "", false
@@ -856,10 +861,7 @@ func (r *Resolver) newestMatchingLocked(provider, glob string) (string, bool) {
 	now := time.Now()
 	var matches []string
 	for model, status := range avail.Models {
-		if !status.Listed || status.Stalled {
-			continue
-		}
-		if status.RateLimited && now.Before(status.RateLimitedUntil) {
+		if !status.Listed || !r.usableLocked(owner, provider, model, status, now) {
 			continue
 		}
 		// path.Match's only error is ErrBadPattern; config validation already
@@ -883,10 +885,10 @@ func (r *Resolver) newestMatchingLocked(provider, glob string) (string, bool) {
 // newestMatching is the lock-taking companion to newestMatchingLocked for
 // callers that do NOT already hold r.mu (Cascade). Resolve/resolvePin hold the
 // read lock and call the Locked form directly.
-func (r *Resolver) newestMatching(provider, glob string) (string, bool) {
+func (r *Resolver) newestMatching(provider, glob, owner string) (string, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	return r.newestMatchingLocked(provider, glob)
+	return r.newestMatchingLocked(provider, glob, owner)
 }
 
 // noteResolved records that (provider, pattern) resolved to model and logs a
@@ -981,6 +983,7 @@ func (r *Resolver) SetReachable(provider string, reachable bool, listedModels []
 		newModels[m] = st
 	}
 	avail.Models = newModels
+	r.clearProbedKeyStallsLocked(provider, listed)
 }
 
 // SeedModel inserts a model into the matrix as listed for a provider,

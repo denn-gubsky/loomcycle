@@ -24,7 +24,7 @@ func builtinToolCensus() []tools.Tool {
 	return []tools.Tool{
 		&A2AAgentDef{}, &A2AServerCardDef{}, &AgentDef{}, &AgentTool{}, &Calc{},
 		&Channel{}, &Context{}, &CredentialDef{}, &Crypto{}, &Decision{}, &DesignSystemDef{}, &Document{}, &DocumentSourceDef{}, &Edit{}, &EgressRouteDef{}, &FontDef{},
-		&Evaluation{}, &File{}, &Git{}, &Glob{}, &Grep{}, &HTTP{}, &History{}, &HookDef{}, &Identity{}, &Interruption{}, &MCPServerDef{},
+		&Evaluation{}, &File{}, &Git{}, &Glob{}, &Grep{}, &HTTP{}, &History{}, &HookDef{}, &Identity{}, &Interruption{}, &MCPServerDef{}, &Media{},
 		&Memory{}, &MemoryBackendDef{}, &NotebookEdit{}, &OperatorTokenDef{}, &OutboundWebhookDef{}, &Path{}, &Read{},
 		&Recall{}, &ScheduleDef{}, &SkillDef{}, &SkillTool{}, &TeamDef{}, &VolumeDef{},
 		&Surface{}, &WebFetch{}, &WebSearch{}, &Webhook{}, &WebhookDef{}, &Workspace{}, &Write{},

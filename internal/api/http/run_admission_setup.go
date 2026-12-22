@@ -488,7 +488,7 @@ func (a *runAdmission) buildLoopCtx() {
 	a.loopCtx = concurrency.WithRunSlot(a.runCtx, a.runSlot)
 	// RFC AR: honor a tenant/user provider-key override (ANTHROPIC_API_KEY,
 	// BRAVE_API_KEY, …) for this run. Sub-agents inherit it via subRunCtx←ctx.
-	a.loopCtx = providers.WithCredentialResolver(a.loopCtx, s.credResolver)
+	a.loopCtx = s.withRunCredentials(a.loopCtx)
 	// RFC AX: mirror the negative permission bit onto ctx for the stage-2
 	// driver backstop (drivers import providers, not auth/tools).
 	a.loopCtx = providers.WithOperatorKeyAllowed(a.loopCtx, !a.operatorKeyRestricted)
@@ -609,6 +609,7 @@ func (a *runAdmission) buildOptions() {
 	// workspace's running application. The later answer wins.
 	idleExtend := laterIdleExtend(s.idleExtendFor(a.runID),
 		s.workspaceHoldFor(a.runID, loop.StatefulMode(a.mergedContext, a.provider.Capabilities().Local, a.in.Interactive)))
+	keys := &runKeys{ctx: a.loopCtx, tenantID: a.effectiveTenantID, agentName: a.effectiveAgentName, userID: a.effectiveUserID}
 	a.runOpts = loop.RunOptions{
 		Provider:            a.provider,
 		Model:               a.model,
@@ -629,7 +630,7 @@ func (a *runAdmission) buildOptions() {
 		MaxIterations:       a.agentDef.MaxIterations,  // 0 → loop default (16)
 		UnboundedIterations: a.agentDef.UnboundedIterations,
 		SteerQueue:          a.steerQ,
-		OnSteer:             a.listener.withOwnerTurn(a.onSteer), // an operator turn lifts the wake ceiling (H-N1)
+		OnSteer:             restartMediaOnTurn(a.loopCtx, a.in.Interactive, a.listener.withOwnerTurn(a.onSteer)), // an operator turn lifts the wake ceiling (H-N1)
 		CloseSteerIfEmpty:   a.closeSteer,
 		OnChannel:           a.listener.onChannel, // RFC HL §1
 		ChannelBacklog:      a.listener.backlog,
@@ -637,10 +638,10 @@ func (a *runAdmission) buildOptions() {
 		IdleTimeout:         s.cfg().Env.InteractiveIdleTimeout, // top-level only: sub-agents start elsewhere, with their own lifecycle
 		IdleExtend:          idleExtend,                         // a leased page or a linked application keeps the parked run
 		Effort:              a.effort,
-		MarkStalled:         s.markStalledFn(a.providerID, a.model),
+		MarkStalled:         s.markStalledFn(keys),
 		ObserveCall:         s.callObserver(a.runID),
-		MarkRateLimited:     s.markRateLimitedFn(a.in.UserTier),
-		ClearStall:          s.clearStallFn(a.providerID, a.model),
+		MarkRateLimited:     s.markRateLimitedFn(a.in.UserTier, keys),
+		ClearStall:          s.clearStallFn(keys),
 		AgentName:           a.effectiveAgentName,
 		CodeBody:            a.agentDef.Code, // inline code-js body (RFC J); "" → FS fallback
 		Metadata:            a.in.Metadata,

@@ -219,6 +219,21 @@ Since #2051 (Phase 1) and #2053 (Phase 2) of RFC FB, `/loomcycle/rfcs/git-tool`.
 - The language, every function, every error code and every limit are documented for the model in `Context op=help topic=Calc` and its sections (`Calc/language`, `Calc/numbers`, `Calc/elementary`, `Calc/integers`, `Calc/sequences`, `Calc/units`, `Calc/statistics`, `Calc/distributions`, `Calc/calculus`, `Calc/matrices`, `Calc/complex`, `Calc/finance`, `Calc/tables`, `Calc/data`, `Calc/dates`, `Calc/errors`, `Calc/limits`); a test runs every example in them.
 - The guide is [CALC.md](CALC.md): the language, each section with examples, matrices, complex numbers, tables, data by reference, the limits and error codes, Calc outside a run (MCP, HTTP, gRPC, the TS and Python clients), and when to remove Calc from an agent. Recipes by task (tax, shares, loans, deadlines, checking totals) are the help topic `calculations`.
 
+### The `Media` tool — generated pictures
+
+`Media` makes pictures from a prompt with the models the operator put in the `media:` block ([CONFIGURATION.md §9r](CONFIGURATION.md#9r-generated-media--pictures-media)). It exists only on a deployment with that block, and an agent has it only when its `tools:` lists it. It spends money or machine time, so it is never a default.
+
+- **`op=profiles`** lists the profiles the agent may use, with their sizes, options, licence and rough cost, the limits it works under and what is left of them. It costs nothing.
+- **`op=generate`** makes 1 to 4 pictures: `prompt`, a `profile` (or `makes: picture` for the default one), and optionally `aspect`, `size`, `count`, `transparent`, `references`, `seed`, `alt`, `to`, `to_model`, `dry_run`.
+- **The files.** Each picture is typed by its bytes, has its metadata removed and is kept in the run's inbox under `generated/`. The answer carries references, not bytes; `to_model: true` also shows the pictures to a model that can see. The inbox goes with the run, so `to` copies a picture to a `volume` (never over an existing file) or onto a `document` chunk. The place is checked before anything is spent.
+- **An existing file onto a chunk.** `Document op=set_asset` takes `from_file` (a volume or inbox reference) in place of `data`. With it an agent makes several pictures, looks at them and keeps the best one.
+- **The record.** The runtime keeps what made each picture: the profile, model, prompt, seed and cost. `File op=stat` returns it, and it follows the picture onto a chunk as `generated` in `get_asset` and `get_chunk`. An agent cannot write it. Erasing a person clears the prompt and whose request it was.
+- **Refusals** carry a code. Before spending: `profile_not_allowed`, `media_run_cap`, `media_month_limit`, `token_limit_exceeded`, `operator_key_restricted`. From the engine: `generation_refused` (its content rules), `generation_failed` (nothing made or counted), `generation_unknown` (no answer in time; it is counted, because it may have been billed).
+- **References** (`references`) are read with the run's own rights and sent to the profile's provider. The operator sets how many a profile takes; the default is none.
+- **Workspace programs** may call it with `Media/generate` in their grant, which also needs a model budget. Reading a file for it needs `Read` or a `File` op that reads contents, `to` a volume needs `File/keep`, and `to` a document needs `Document/set_asset` in that scope.
+- Colours belong in the prompt as words: the tool has no palette argument, because the tried models may draw colour codes into the picture.
+- The model's own guide is `Context op=help topic=Media`, with `Media/profiles` and `Media/generate`.
+
 ### The `Identity` tool — the tenant directory
 
 `Identity` answers what an agent may learn about the OTHER people and groups of its tenant. Self-knowledge stays in `Context` (`op=self`'s `identity` block, `op=can`, `op=reach`), keyed only by the run's own identity; here a subject or group the model names becomes a store read, so it is a separate tool with its own grant, and a rule can deny `invoke tool:Identity` without touching introspection. It never writes: there is no op that changes a person, a group or a binding.

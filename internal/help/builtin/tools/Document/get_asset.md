@@ -17,10 +17,12 @@ answers its media type and size only.
 
 ## Returns
 
-`{chunk_id, media_type, size, described, description?, described_at?, note?}`.
+`{chunk_id, media_type, size, described, description?, described_at?, note?,
+generated?}`.
 `described` is `true` once a description pass has run; `description` is its
 text when it produced one. `note` explains, in words, when the image is
-searchable only by its caption.
+searchable only by its caption. `generated` is there for a picture the `Media`
+tool made: the profile, the model, its licence, the prompt and the seed.
 
 ## Errors
 

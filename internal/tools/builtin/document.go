@@ -469,8 +469,9 @@ const documentInputSchema = `{
 		"amending_document_id": {"type": "string", "description": "import_md with reimport and work_key: the document of this scope that made the edition — the amending act. Each part the edition renumbered or moved gets an amends statement from its root, mod_type renumbering, dated edition_date. You must be able to read and link it."},
 		"anchor":      {"type": "string", "description": "resolve_anchor: a part of the work, by its anchor (its heading path, e.g. article-12/paragraph-3) or the anchor it first had."},
 		"create_placeholder": {"type": "boolean", "description": "resolve_anchor: file a placeholder document for a work this scope does not hold yet, so citations of it have a target; importing the work later fills it in."},
-		"media_type":  {"type": "string", "description": "set_asset: the file's MIME type: a picture (image/png, image/jpeg, image/gif, image/webp), or for a surface to show a video (video/mp4, video/webm), a sound (audio/mp4, audio/webm, audio/mpeg, audio/ogg, audio/wav) or captions (text/vtt)."},
+		"media_type":  {"type": "string", "description": "set_asset: the file's MIME type: a picture (image/png, image/jpeg, image/gif, image/webp), or for a surface to show a video (video/mp4, video/webm), a sound (audio/mp4, audio/webm, audio/mpeg, audio/ogg, audio/wav) or captions (text/vtt). Not needed with from_file."},
 		"data":        {"type": "string", "description": "set_asset: the file's bytes as standard base64 (no data: prefix); a video or sound at most 32 MiB."},
+		"from_file":   {"type": "string", "description": "set_asset: instead of data, a file to take the image from: volume:inbox:<path> or volume:<name>:<path>. The bytes do not pass through you."},
 		"filename":    {"type": "string", "description": "set_asset: an optional original filename (metadata only)."},
 		"under_path":  {"type": "string", "description": "query_chunks / query_documents / documents_summary / graph_snapshot: restrict to documents at/under this Path-tree path. search / related: return only chunks of documents named at or under it — applied before ranking, so the best matches come from that part of the tree. list_statements: only statements with either end in a document named at or under it. copy_documents / move_documents / find_duplicates: the documents named at or under it are the set. take_release: the documents named at or under it are the set, and it is the release's root path. list_releases: only releases whose root path is at or under it. get_release / release_snapshot with name: the release's root path (default /). set_remote / sync / diff_remote / get_binding / unbind with under_path and no document: a folder bound to a git directory (each document under it bound to <directory>/<its name below the folder>.md). cluster: only documents named at or under it are clustered."},
 		"under_paths": {"type": "array", "items": {"type": "string"}, "description": "search / related: return only chunks of documents named at or under ANY of these Path-tree paths (with under_path, the union of both)."},
@@ -934,6 +935,7 @@ type docInput struct {
 	// in the chunk_assets BYTEA/BLOB table.
 	MediaType string `json:"media_type"`
 	Data      string `json:"data"`
+	FromFile  string `json:"from_file"`
 	Filename  string `json:"filename"`
 	UnderPath string `json:"under_path"`
 	// Structural filters on search / related, beside the singular fields above
@@ -1965,6 +1967,9 @@ func (d *Document) provisionTables(ctx context.Context, key sqlmem.ScopeKey) err
 		return err
 	}
 	if err := d.migrateAssetDescription(ctx, key); err != nil {
+		return err
+	}
+	if err := d.migrateAssetGenerated(ctx, key); err != nil {
 		return err
 	}
 	if err := d.migrateAnnotationFolders(ctx, key); err != nil {
@@ -4048,7 +4053,11 @@ func (d *Document) getChunk(ctx context.Context, key sqlmem.ScopeKey, mscope sto
 	// RFC BO: surface an image chunk's stored asset (metadata only — the bytes
 	// come from GET /v1/_document/asset/{id}) so a viewer knows to render an img.
 	if mt, sz, ok := d.assetMeta(ctx, key, in.ID); ok {
-		resp["asset"] = map[string]any{"media_type": mt, "size": sz}
+		asset := map[string]any{"media_type": mt, "size": sz}
+		if g := d.assetGenerated(ctx, key, in.ID); g != nil {
+			asset["generated"] = g
+		}
+		resp["asset"] = asset
 	}
 	// RFC BV: when the chunk is a fact (has a chunk_memory_meta sidecar), surface
 	// the bi-temporal / provenance block so the memory view reads it typed —
@@ -4202,45 +4211,23 @@ func (d *Document) setAsset(ctx context.Context, key sqlmem.ScopeKey, mscope sto
 	if in.ID == "" {
 		return errValidation("set_asset: missing required field: id (the chunk id)", "Create the chunk with op=create_chunk first, then pass its id."), nil
 	}
-	if in.MediaType == "" {
-		return errValidation("set_asset: missing required field: media_type", "Pass media_type: image/png, image/jpeg, image/gif or image/webp, or a video, audio or text/vtt type."), nil
-	}
-	kind, maxB := d.assetKind(in.MediaType)
-	if kind == "" {
-		return errValidation(fmt.Sprintf("set_asset: unsupported media_type %q (allowed: image/png, image/jpeg, image/gif, image/webp, %s)", in.MediaType,
-			strings.Join([]string{media.TypeMP4, media.TypeWebM, media.TypeMP4Audio, media.TypeWebMAudio, media.TypeMP3, media.TypeOgg, media.TypeWAV, media.TypeVTT}, ", ")), "Convert the file to one of the allowed types and resend."), nil
-	}
-	smaller := "Send a smaller image (resize or recompress it)."
-	if kind != "image" {
-		smaller = "Keep a larger file in a volume or the inbox and show it from there."
-	}
-	if in.Data == "" {
-		return errValidation("set_asset: missing required field: data (the file's bytes in base64)", "Pass `data`, the file's bytes as standard base64."), nil
-	}
-	// Bound the ENCODED length before decoding. base64 expands 3 bytes into 4, so
-	// len(data)*3/4 is an exact upper bound on what the decode will allocate —
-	// checking after the fact means materialising an oversize image in order to
-	// reject it.
-	if len(in.Data)/4*3-2 > maxB { // less the padding
-		return errValidation(fmt.Sprintf("set_asset: %s is at least %d bytes, exceeds the %d-byte cap",
-			kind, len(in.Data)/4*3-2, maxB), smaller), nil
-	}
-	raw, err := base64.StdEncoding.DecodeString(in.Data)
-	if err != nil {
-		return errValidation("set_asset: data must be valid standard base64 (no data: prefix): "+err.Error(), ""), nil
-	}
-	if len(raw) == 0 {
-		return errValidation("set_asset: empty data", "Pass the file's bytes, base64-encoded, in `data`."), nil
-	}
-	if len(raw) > maxB {
-		return errValidation(fmt.Sprintf("set_asset: %s is %d bytes, exceeds the %d-byte cap", kind, len(raw), maxB), smaller), nil
-	}
 	row, ok, err := d.getChunkRow(ctx, key, in.ID)
 	if err != nil {
 		return errFrom("set_asset: "+err.Error(), err), nil
 	}
 	if !ok {
 		return errNotFound("set_asset: no such chunk: "+in.ID, "Create the chunk with op=create_chunk first, then pass its id."), nil
+	}
+	if onlyChecksSetAsset(ctx) {
+		return tools.Result{Text: "ok"}, nil
+	}
+	pic, refused, ok := d.readAssetInput(ctx, in)
+	if !ok {
+		return refused, nil
+	}
+	generated, generatedInput, generatedBy, err := assetGeneratedColumns(pic.generated)
+	if err != nil {
+		return errFrom("set_asset: "+err.Error(), err), nil
 	}
 	// From the revision bump to the fields write, under update_chunk's lease: the
 	// write below reads the body and writes it back, so an update_chunk between the
@@ -4257,11 +4244,11 @@ func (d *Document) setAsset(ctx context.Context, key sqlmem.ScopeKey, mscope sto
 		if err := d.execTxn(ctx, txnID, `DELETE FROM chunk_assets WHERE chunk_id = ?`, in.ID); err != nil {
 			return err
 		}
-		if err := d.execTxn(ctx, txnID, `INSERT INTO chunk_assets (chunk_id, media_type, bytes, size, created_at) VALUES (?, ?, ?, ?, ?)`,
-			in.ID, in.MediaType, raw, int64(len(raw)), now); err != nil {
+		if err := d.execTxn(ctx, txnID, `INSERT INTO chunk_assets (chunk_id, media_type, bytes, size, created_at, generated, generated_input, generated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			in.ID, pic.mediaType, pic.data, int64(len(pic.data)), now, generated, generatedInput, generatedBy); err != nil {
 			return err
 		}
-		return d.execTxn(ctx, txnID, `UPDATE chunks SET type = ?, updated_at = ?, revision = revision + 1 WHERE id = ?`, kind, now, in.ID)
+		return d.execTxn(ctx, txnID, `UPDATE chunks SET type = ?, updated_at = ?, revision = revision + 1 WHERE id = ?`, pic.kind, now, in.ID)
 	})
 	if txErr != nil {
 		return errFrom("set_asset: "+txErr.Error(), txErr), nil
@@ -4279,14 +4266,14 @@ func (d *Document) setAsset(ctx context.Context, key sqlmem.ScopeKey, mscope sto
 	if len(cb.Fields) > 0 {
 		_ = json.Unmarshal(cb.Fields, &fields)
 	}
-	fields["kind"] = kind
-	fields["media_type"] = in.MediaType
-	fields["size"] = len(raw)
-	if in.Filename != "" {
-		fields["filename"] = in.Filename
+	fields["kind"] = pic.kind
+	fields["media_type"] = pic.mediaType
+	fields["size"] = len(pic.data)
+	if pic.filename != "" {
+		fields["filename"] = pic.filename
 	}
 	nf, _ := json.Marshal(fields)
-	if err := d.writeBody(ctx, mscope, key, in.ID, kind, cb.Body, nf); err != nil {
+	if err := d.writeBody(ctx, mscope, key, in.ID, pic.kind, cb.Body, nf); err != nil {
 		return errFrom("set_asset: fields: "+err.Error(), err), nil
 	}
 	// set_asset sets the chunk's type; if that chunk is a document's root,
@@ -4310,6 +4297,9 @@ func (d *Document) getAsset(ctx context.Context, key sqlmem.ScopeKey, in docInpu
 		return errNotFound("get_asset: no asset on chunk: "+in.ID, "Attach a file with op=set_asset, or check the id with op=get_chunk."), nil
 	}
 	out := map[string]any{"chunk_id": in.ID, "media_type": mt, "size": sz}
+	if g := d.assetGenerated(ctx, key, in.ID); g != nil {
+		out["generated"] = g
+	}
 	if !validImageMediaTypes[mt] {
 		return jsonResult(out) // no describe pass examines it
 	}

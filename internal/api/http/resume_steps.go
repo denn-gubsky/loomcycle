@@ -799,7 +799,7 @@ func (r *resumeAttempt) loopContext() {
 	// the run takes it, below.
 	slot := &concurrency.RunSlot{}
 	loopCtx := concurrency.WithRunSlot(runCtx, slot)
-	loopCtx = providers.WithCredentialResolver(loopCtx, s.credResolver)
+	loopCtx = s.withRunCredentials(loopCtx)
 	// RFC AX: mirror the restored negative permission bit onto ctx for the
 	// stage-2 driver backstop (drivers import providers, not auth/tools).
 	loopCtx = providers.WithOperatorKeyAllowed(loopCtx, !run.OperatorKeyRestricted)
@@ -866,7 +866,7 @@ func (r *resumeAttempt) loopContext() {
 // buildRunOptions arms the pause gate and builds the loop's options.
 func (r *resumeAttempt) buildRunOptions() {
 	s, run, ctx, loopCtx, runCfg, agentDef, runEvents, priorMessages := r.s, r.run, r.ctx, r.loopCtx, r.runCfg, r.agentDef, r.runEvents, r.priorMessages
-	provider, providerID, model, effort := r.provider, r.providerID, r.model, r.effort
+	provider, model, effort := r.provider, r.model, r.effort
 	allowedTools, dispatcher, segments, seed, emit, liveInterruption := r.allowedTools, r.dispatcher, r.segments, r.seed, r.emit, r.liveInterruption
 	steerQ, onSteer, closeSteer := r.steerQ, r.onSteer, r.closeSteer
 	stateful, resident, reviewArmed, startParked, resumeHeld := r.stateful, r.resident, r.reviewArmed, r.startParked, r.resumeHeld
@@ -889,6 +889,7 @@ func (r *resumeAttempt) buildRunOptions() {
 		resumedToolChoice = nil
 	}
 	untrusted, trustedPrompt := runInputFromEvents(runEvents)
+	keys := &runKeys{ctx: loopCtx, tenantID: run.TenantID, agentName: run.Agent, userID: run.UserID}
 	runOpts := loop.RunOptions{
 		// Re-entered under its own run id: it already started, so its
 		// agent_start hooks do not run again.
@@ -911,7 +912,7 @@ func (r *resumeAttempt) buildRunOptions() {
 		MaxIterations:       agentDef.MaxIterations,
 		UnboundedIterations: agentDef.UnboundedIterations,
 		SteerQueue:          steerQ,
-		OnSteer:             r.listener.withOwnerTurn(onSteer),
+		OnSteer:             restartMediaOnTurn(loopCtx, run.Interactive || resident, r.listener.withOwnerTurn(onSteer)),
 		CloseSteerIfEmpty:   closeSteer,
 		OnChannel:           r.listener.onChannelOrNil(),
 		ChannelBacklog:      r.listener.backlogOrNil(),
@@ -919,10 +920,10 @@ func (r *resumeAttempt) buildRunOptions() {
 		IdleTimeout:         s.resumedIdleTimeout(run),            // a restored chat waits for its operator as a live one does
 		IdleExtend:          s.resumedIdleExtend(run, r.stateful), // and a leased page or a linked application keeps it as it keeps a live one
 		Effort:              effort,
-		MarkStalled:         s.markStalledFn(providerID, model),
+		MarkStalled:         s.markStalledFn(keys),
 		ObserveCall:         s.callObserver(run.ID),
-		MarkRateLimited:     s.markRateLimitedFn(run.UserTier),
-		ClearStall:          s.clearStallFn(providerID, model),
+		MarkRateLimited:     s.markRateLimitedFn(run.UserTier, keys),
+		ClearStall:          s.clearStallFn(keys),
 		AgentName:           run.Agent,
 		CodeBody:            agentDef.Code,
 		RunTimeoutSeconds:   runCfg.RunTimeoutSeconds,

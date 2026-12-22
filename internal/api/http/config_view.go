@@ -201,7 +201,7 @@ func (s *Server) buildConfig(ctx context.Context, view string) configResponse {
 		}
 	}
 
-	snap := s.resolver.Snapshot()
+	snap := s.callerSnapshot(ctx, admin || public)
 
 	utNames := make([]string, 0, len(s.cfg().UserTiers))
 	for name := range s.cfg().UserTiers {

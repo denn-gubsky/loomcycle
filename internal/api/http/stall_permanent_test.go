@@ -52,7 +52,7 @@ func TestPermanentRequestError_NextRunOnTheTierStillResolvesTheModel(t *testing.
 				Provider:    &failingCallProvider{id: "bedrock-claude", err: errors.New(tc.msg)},
 				Model:       "eu.anthropic.claude-haiku-5-5",
 				Segments:    []loop.PromptSegment{{Role: "user", Content: []loop.PromptContentBlock{{Type: "trusted-text", Text: "x"}}}},
-				MarkStalled: srv.markStalledFn("bedrock-claude", "eu.anthropic.claude-haiku-5-5"),
+				MarkStalled: srv.markStalledFn(nil),
 			})
 			if err == nil {
 				t.Fatal("the failing run should return its error")
@@ -174,7 +174,7 @@ func runRefused(srv *Server, prov providers.Provider, model string) {
 		Provider:                 prov,
 		Model:                    model,
 		Segments:                 []loop.PromptSegment{{Role: "user", Content: []loop.PromptContentBlock{{Type: "trusted-text", Text: "x"}}}},
-		MarkStalled:              srv.markStalledFn("bedrock-claude", model),
+		MarkStalled:              srv.markStalledFn(nil),
 		ReportOperatorKeyRefusal: srv.operatorKeyRefusalFn(),
 	})
 }

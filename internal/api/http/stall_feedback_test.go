@@ -54,7 +54,7 @@ func TestStallFeedbackClosures_UseLoopProvidedArgsNotConstructionPin(t *testing.
 		// Factory called with default tier — the closure has no
 		// per-tier cooldown to substitute; the loop's retryAfter
 		// flows through unchanged.
-		fn := srv.markRateLimitedFn("default")
+		fn := srv.markRateLimitedFn("default", nil)
 		if fn == nil {
 			t.Fatal("factory returned nil despite resolver set")
 		}
@@ -78,7 +78,7 @@ func TestStallFeedbackClosures_UseLoopProvidedArgsNotConstructionPin(t *testing.
 		r.SetReachable("anthropic", true, []string{"claude-sonnet-4-6"}, "")
 		r.SetReachable("deepseek", true, []string{"deepseek-v4-flash"}, "")
 
-		fn := srv.markStalledFn("anthropic", "claude-sonnet-4-6")
+		fn := srv.markStalledFn(nil)
 		if fn == nil {
 			t.Fatal("factory returned nil")
 		}
@@ -99,7 +99,7 @@ func TestStallFeedbackClosures_UseLoopProvidedArgsNotConstructionPin(t *testing.
 		r.MarkStalled("anthropic", "claude-sonnet-4-6", "test")
 		r.MarkStalled("deepseek", "deepseek-v4-flash", "test")
 
-		fn := srv.clearStallFn("anthropic", "claude-sonnet-4-6")
+		fn := srv.clearStallFn(nil)
 		if fn == nil {
 			t.Fatal("factory returned nil")
 		}
@@ -122,13 +122,13 @@ func TestStallFeedbackClosures_UseLoopProvidedArgsNotConstructionPin(t *testing.
 func TestStallFeedbackClosures_NilResolverReturnsNil(t *testing.T) {
 	srv := &Server{resolver: nil}
 
-	if fn := srv.markStalledFn("a", "b"); fn != nil {
+	if fn := srv.markStalledFn(nil); fn != nil {
 		t.Error("markStalledFn should return nil when resolver is unset")
 	}
-	if fn := srv.markRateLimitedFn("default"); fn != nil {
+	if fn := srv.markRateLimitedFn("default", nil); fn != nil {
 		t.Error("markRateLimitedFn should return nil when resolver is unset")
 	}
-	if fn := srv.clearStallFn("a", "b"); fn != nil {
+	if fn := srv.clearStallFn(nil); fn != nil {
 		t.Error("clearStallFn should return nil when resolver is unset")
 	}
 }
@@ -165,7 +165,7 @@ func TestMarkRateLimitedFn_SubstitutesTierCooldown(t *testing.T) {
 	}
 
 	t.Run("operator cooldown substitutes when loop passes zero", func(t *testing.T) {
-		fn := srv.markRateLimitedFn("fast")
+		fn := srv.markRateLimitedFn("fast", nil)
 		if fn == nil {
 			t.Fatal("factory returned nil")
 		}
@@ -184,7 +184,7 @@ func TestMarkRateLimitedFn_SubstitutesTierCooldown(t *testing.T) {
 
 	t.Run("loop-supplied non-zero takes precedence", func(t *testing.T) {
 		r.SetReachable("anthropic", true, []string{"haiku"}, "")
-		fn := srv.markRateLimitedFn("fast")
+		fn := srv.markRateLimitedFn("fast", nil)
 		// Loop passes explicit 1 hour — must NOT be overridden by the
 		// 5 s tier value.
 		fn("anthropic", "haiku", 1*time.Hour)
@@ -199,7 +199,7 @@ func TestMarkRateLimitedFn_SubstitutesTierCooldown(t *testing.T) {
 
 	t.Run("unset tier uses resolver default", func(t *testing.T) {
 		r.SetReachable("anthropic", true, []string{"haiku"}, "")
-		fn := srv.markRateLimitedFn("unset")
+		fn := srv.markRateLimitedFn("unset", nil)
 		fn("anthropic", "haiku", 0)
 
 		snap := r.Snapshot()
@@ -213,7 +213,7 @@ func TestMarkRateLimitedFn_SubstitutesTierCooldown(t *testing.T) {
 
 	t.Run("unknown tier (no overlay) uses resolver default", func(t *testing.T) {
 		r.SetReachable("anthropic", true, []string{"haiku"}, "")
-		fn := srv.markRateLimitedFn("does-not-exist")
+		fn := srv.markRateLimitedFn("does-not-exist", nil)
 		fn("anthropic", "haiku", 0)
 
 		snap := r.Snapshot()

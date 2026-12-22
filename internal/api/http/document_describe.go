@@ -40,6 +40,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/resolve"
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 )
 
@@ -350,7 +351,10 @@ func (s *Server) resolveVisionModel(ctx context.Context, tier string) (string, p
 	if s.resolver == nil {
 		return "", nil, "", errNoVisionResolver
 	}
-	dec, err := s.resolveInference(ctx, resolve.AgentRequest{Name: "document_describe_images", Tier: tier})
+	req := resolve.AgentRequest{Name: "document_describe_images", Tier: tier}
+	rid := tools.RunIdentity(ctx) // the off-run identity the call's key is looked up under
+	req.KeyOwners = s.keyOwners(&runKeys{ctx: ctx, tenantID: rid.TenantID, userID: rid.UserID}, req)
+	dec, err := s.resolveInference(ctx, req)
 	if err != nil {
 		return "", nil, "", err
 	}

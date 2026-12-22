@@ -172,3 +172,28 @@ func TestSecretHolder_PinsToTheWalkAMemberRunsIn(t *testing.T) {
 		}
 	}
 }
+
+// holder names the key resolve sends: the same scope precedence, a held but
+// unusable key still its holder's, and a miss the operator's.
+func TestCredentialBinding_HolderNamesTheKeyTheRunSends(t *testing.T) {
+	past := time.Now().Add(-time.Minute)
+	b, _ := bindingWith(t, map[string]*time.Time{"K": nil, "OLD": &past})
+	ctx := context.Background()
+	if _, err := b.engine.PutInline(ctx, credential.Identity{TenantID: "t", Scope: "user", ScopeID: "u", Name: "K"}, "user-value", nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ user, name string }{{"u", "K"}, {"someone", "K"}, {"u", "NONE"}} {
+		ctx := tools.WithRunIdentity(ctx, tools.RunIdentityValue{TenantID: "t", UserID: tc.user})
+		sent, sentOK, err := b.providerKey(ctx, tc.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		scope, scopeID, ok := b.holder(ctx, "t", "", tc.user, tc.name)
+		if ok != sentOK || scope != sent.Scope || scopeID != sent.ScopeID {
+			t.Errorf("%+v: holder = %q %q %v, the key sent is %q %q %v", tc, scope, scopeID, ok, sent.Scope, sent.ScopeID, sentOK)
+		}
+	}
+	if _, _, ok := b.holder(ctx, "t", "", "", "OLD"); !ok {
+		t.Error("an expired key was attributed to the operator")
+	}
+}

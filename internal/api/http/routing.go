@@ -54,6 +54,10 @@ type routingResponse struct {
 	// name, each with its provider's live state. Omitted when no decision models
 	// are configured.
 	Decision *routingDecision `json:"decision,omitempty"`
+
+	// Media is the profiles of the media block: what each makes, the model behind
+	// it and its provider's live state. Omitted when nothing generates media.
+	Media *routingMedia `json:"media,omitempty"`
 }
 
 // routingEmbedder is the memory embedder for the routing view. Its status is
@@ -89,6 +93,26 @@ type routingDecisionModel struct {
 	Model     string `json:"model"`
 	Default   bool   `json:"default,omitempty"`
 	Available *bool  `json:"available,omitempty"`
+	Reachable *bool  `json:"reachable,omitempty"`
+	Listed    *bool  `json:"listed,omitempty"`
+}
+
+// routingMedia is the media block for the routing view.
+type routingMedia struct {
+	Profiles []routingMediaProfile `json:"profiles"`
+}
+
+// routingMediaProfile is one generation profile. Reachable is its provider's
+// probe, omitted when the provider has not been probed. Listed says whether the
+// provider's model list carries the model; it is omitted when there is no list
+// to read. It is a hint: a call is made whether the model is listed or not, so
+// there is no "available" here.
+type routingMediaProfile struct {
+	Name      string `json:"name"`
+	Makes     string `json:"makes"`
+	Default   bool   `json:"default,omitempty"` // what a call naming only makes gets
+	Provider  string `json:"provider"`
+	Model     string `json:"model"`
 	Reachable *bool  `json:"reachable,omitempty"`
 	Listed    *bool  `json:"listed,omitempty"`
 }
@@ -203,7 +227,7 @@ func (s *Server) handleRouting(w http.ResponseWriter, r *http.Request) {
 		admin = auth.HasScope(p.Scopes, auth.ScopeAdmin)
 	}
 
-	snap := s.resolver.Snapshot()
+	snap := s.callerSnapshot(r.Context(), admin)
 
 	// user_tiers, sorted; library-mode (none configured) → a single "" entry.
 	utNames := make([]string, 0, len(s.cfg().UserTiers))
@@ -372,6 +396,7 @@ func (s *Server) handleRouting(w http.ResponseWriter, r *http.Request) {
 
 	resp.Embedder = s.routingEmbedder()
 	resp.Decision = s.routingDecision(r.Context(), snap, restricted, restrictTenant, restrictUser)
+	resp.Media = s.routingMedia(r.Context(), snap, restricted, restrictTenant, restrictUser)
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
@@ -422,6 +447,35 @@ func (s *Server) routingDecision(ctx context.Context, snap map[string]resolve.Av
 			dm.Available = &available
 		}
 		out.Models = append(out.Models, dm)
+	}
+	return out
+}
+
+// routingMedia reports the generation profiles the server was started with, or
+// nil when there are none. They are read from the tool, not the live config:
+// a changed media block needs a restart. A restricted tenant sees only the
+// profiles whose provider it can key, the ones its calls are not refused.
+func (s *Server) routingMedia(ctx context.Context, snap map[string]resolve.Availability, restricted bool, tenantID, userID string) *routingMedia {
+	tool := s.mediaTool()
+	if tool == nil || !tool.Config.Enabled() {
+		return nil
+	}
+	out := &routingMedia{Profiles: []routingMediaProfile{}}
+	for _, name := range tool.Config.ProfileNames() {
+		e, makes := tool.Engines[name], tool.Config.Profiles[name].Makes
+		if restricted && !s.providerKeyable(ctx, e.Provider, tenantID, userID) {
+			continue
+		}
+		p := routingMediaProfile{Name: name, Makes: makes, Default: tool.Config.Defaults[makes] == name, Provider: e.Provider, Model: e.Model}
+		if a, probed := snap[e.Provider]; probed {
+			reachable := a.Reachable && !a.Excluded
+			p.Reachable = &reachable
+			if reachable && len(a.Models) > 0 {
+				listed := modelListed(a.Models, e.Model)
+				p.Listed = &listed
+			}
+		}
+		out.Profiles = append(out.Profiles, p)
 	}
 	return out
 }

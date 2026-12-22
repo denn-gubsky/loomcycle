@@ -1,6 +1,6 @@
 ---
 name: Document/set_asset
-description: "Document op=set_asset — attach an image, or a video, sound or caption file for a surface to show (base64 bytes), to an existing chunk."
+description: "Document op=set_asset — attach an image (a file, or base64 bytes), or a video, sound or caption file for a surface to show (base64 bytes), to an existing chunk."
 ---
 `set_asset` stores an image on a chunk. The chunk must already exist — create
 it first with `create_chunk`, giving it a title and, as its body, a caption
@@ -16,12 +16,18 @@ caption and leaves the file out.
 ## Arguments
 
 - `id` (required) — the CHUNK id, not the document id.
-- `media_type` (required) — `image/png`, `image/jpeg`, `image/gif` or
+- `from_file` — the file to take the image from: `volume:inbox:<path>` for a
+  file in your run's inbox, or `volume:<name>:<path>`, which needs the `Read`
+  tool. Pictures only. The bytes do not pass through you, so prefer this whenever the image is
+  a file. Copy a workspace file into the inbox first with `File op=copy`.
+- `data` — instead of `from_file`, the file's bytes as standard base64. **No
+  `data:image/png;base64,` prefix** — the bare base64 text only.
+- `media_type` — required with `data`: `image/png`, `image/jpeg`, `image/gif` or
   `image/webp`; `video/mp4` or `video/webm`; `audio/mp4`, `audio/webm`,
   `audio/mpeg`, `audio/ogg` or `audio/wav`; `text/vtt`. SVG is not accepted.
-- `data` (required) — the file's bytes as standard base64. **No
-  `data:image/png;base64,` prefix** — the bare base64 text only.
-- `filename` — the original file name, kept as metadata.
+  With `from_file` leave it out: the file's own bytes decide.
+- `filename` — the original file name, kept as metadata. With `from_file` it
+  defaults to the file's name.
 - `scope` — `user` (default), `agent` or `tenant`. See
   `{"op":"help","topic":"scopes"}`.
 
@@ -35,6 +41,10 @@ The updated chunk, as `get_chunk` returns it: `{id, document_id, title, type:
 "image", body, fields: {kind, media_type, size, filename?}, asset: {media_type,
 size}, ...}`. The image bytes themselves are never returned by a Document op.
 
+A picture the `Media` tool made, taken with `from_file`, also has
+`asset.generated`: the profile, the model, its licence, the prompt and the
+seed. It goes when the picture is replaced.
+
 ## Errors
 
 - `set_asset: unsupported media_type ...` — convert the file to one of the
@@ -44,8 +54,16 @@ size}, ...}`. The image bytes themselves are never returned by a Document op.
 - `set_asset: ... is ... bytes, exceeds the ...-byte cap` — shrink the file;
   retrying the same bytes is pointless.
 - `set_asset: no such chunk: ...` — create the chunk first.
+- `set_asset: from_file: ...` — the file is missing, is not an image, or is not
+  one you may read. The chunk is unchanged.
 
 ## Examples
+
+Put a file from the run's inbox on a chunk:
+
+```json
+{"op": "set_asset", "scope": "tenant", "id": "c7d2e4f6a8b04c1d9e3f5a7b9c1d3e5f", "from_file": "volume:inbox:generated/bakery-counter.png"}
+```
 
 Attach a PNG to a chunk made for it:
 
