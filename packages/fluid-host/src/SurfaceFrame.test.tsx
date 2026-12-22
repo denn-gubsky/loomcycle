@@ -362,6 +362,30 @@ describe("SurfaceFrame: page to client", () => {
   });
 });
 
+describe("SurfaceFrame: the page's sounds", () => {
+  it("sends the host's choice, takes the person's, and does not undo it", async () => {
+    const client = fakeClient();
+    const onMuted = vi.fn();
+    const ui = (more: Partial<SurfaceFrameProps>) => <SurfaceFrame {...props(client, { onMuted, ...more })} />;
+    await render(ui({ muted: false }));
+    const win = pageWindow();
+    const last = () => win.posted().filter((m) => m.type === "context").at(-1);
+    fromPage(win, { fluidHost: 1, type: "ready" });
+    expect(last()).toMatchObject({ muted: false });
+
+    fromPage(win, { fluidHost: 1, type: "mute", muted: "yes" });
+    expect(onMuted).not.toHaveBeenCalled();
+    fromPage(win, { fluidHost: 1, type: "mute", muted: true });
+    expect(onMuted).toHaveBeenCalledExactlyOnceWith(true);
+
+    await render(ui({ muted: false, locale: "uk" }));
+    expect(last()).toMatchObject({ locale: "uk", muted: true });
+    await render(ui({ muted: true, locale: "uk" }));
+    await render(ui({ muted: false, locale: "uk" }));
+    expect(last()).toMatchObject({ muted: false });
+  });
+});
+
 describe("SurfaceFrame: the lease", () => {
   it("is taken at mount, renewed at half its length and released at unmount", async () => {
     vi.useFakeTimers();

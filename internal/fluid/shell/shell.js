@@ -101,6 +101,7 @@
       els.clear();
       dropClips();
       settleMotion();
+      settleSounds();
       owned.clear();
       frames.clear();
       const p = document.createElement("p");
@@ -599,14 +600,14 @@
     for (const id of [...cues.keys()]) if (!motions.has(id)) cues.delete(id);
     playCues(!caughtUp.tree);
     drawnTree = tree;
+    settleSounds();
     playTriggers(!caughtUp.data);
     caughtUp.tree = true;
     for (const list of sentPlays.splice(0)) playEffects(list, false);
     const loops = [...motions.keys()].some((id) => "flLoop" in els.get(id).dataset);
     if (loops && !loopsButton) {
-      const b = loopsButton = document.createElement("button");
+      const b = loopsButton = pageButton();
       const say = () => sayShell(b, "text", "flLoopsPaused" in document.documentElement.dataset ? "play_motion" : "pause_motion");
-      b.type = "button";
       b.className = "fl-loops-button";
       b.onclick = () => {
         const d = document.documentElement.dataset;
@@ -615,10 +616,24 @@
       };
       b.onblur = () => settleButton();
       say();
-      document.body.append(b);
     }
     anyLoops = loops;
     settleButton();
+  }
+
+  // The page's own buttons, those that pause the loops and turn the sounds
+  // off, share a corner.
+  let pageButtons = null;
+  function pageButton() {
+    if (!pageButtons) {
+      pageButtons = document.createElement("div");
+      pageButtons.className = "fl-page-buttons";
+      document.body.append(pageButtons);
+    }
+    const b = document.createElement("button");
+    b.type = "button";
+    pageButtons.append(b);
+    return b;
   }
 
   // The button stays while it has the focus, which would else be lost.
@@ -695,11 +710,98 @@
   }
 
   function playEffect(e, gesture) {
-    if (!own(ATTENTION, String(e.attention)) || !els.has(e.motion)) return false;
+    const sound = typeof e.sound === "string";
+    if (sound ? !sounds.has(e.sound) : !own(ATTENTION, String(e.attention)) || !els.has(e.motion)) return false;
     const now = performance.now();
     while (played.length && now - played[0] >= 1000) played.shift();
-    if (played.length >= (gesture ? EFFECTS_A_SECOND : OTHERS_A_SECOND) || !playAttention(e.motion, e.attention)) return false;
+    if (played.length >= (gesture ? EFFECTS_A_SECOND : OTHERS_A_SECOND) || !(sound ? playSound(e, gesture) : playAttention(e.motion, e.attention))) return false;
     played.push(now);
+    return true;
+  }
+
+  // --- sounds (RFC IR Amendment 2, §11) --------------------------------------
+  // A sound node's file is fetched once, one after another so that they take
+  // one connection, and held decoded: a press plays it at once. The browser
+  // lets a page sound only once the person has clicked or typed on it, so
+  // what no gesture of theirs started is dropped before that, never kept for
+  // later. The person turns the sounds off with the page's button; the
+  // client, told of it, may keep the choice for the next time.
+
+  const MAX_SOUND_S = 60, SOUND_LATE_MS = 400;
+  const sounds = new Map(); // node id -> { url, volume, buffer, source }
+  let soundQueue = Promise.resolve(), soundOut = null, muted = false, hostMuted = null, muteButton = null, touched = false;
+  for (const t of ["pointerdown", "keydown"]) document.addEventListener(t, (e) => { if (e.isTrusted) touched = true; }, true);
+
+  function volumeOf(v, or) { return typeof v === "number" && v >= 0 && v <= 1 ? v : or; }
+
+  function holdSound(node) {
+    const url = sourceURL(node.src), had = sounds.get(node.id), volume = volumeOf(node.volume, .8);
+    if (had && had.url === url) { had.volume = volume; return; }
+    if (had) hush(had);
+    const s = { url, volume, buffer: null, source: null };
+    sounds.set(node.id, s);
+    if (url && !snapshotMode) soundQueue = soundQueue.then(() => loadSound(node.id, s, 1));
+  }
+
+  async function loadSound(id, s, again) {
+    if (sounds.get(id) !== s) return;
+    try {
+      const res = await fetch(s.url + "?as=sound", { credentials: "same-origin" });
+      if (!res.ok) throw new Error("sound " + res.status);
+      // Decoded with no output of its own: that needs no gesture.
+      const buffer = await new OfflineAudioContext(1, 1, 44100).decodeAudioData(await res.arrayBuffer());
+      if (sounds.get(id) === s && buffer.duration <= MAX_SOUND_S) s.buffer = buffer;
+    } catch (_) {
+      // Refused for now (429), perhaps. A sound that cannot load is silent.
+      if (again) setTimeout(() => { soundQueue = soundQueue.then(() => loadSound(id, s, 0)); }, 5000);
+    }
+  }
+
+  function hush(s) {
+    if (s.source) try { s.source.stop(); } catch (_) { /* it has ended */ }
+    s.source = null;
+  }
+
+  // settleSounds follows a new tree: the button is there while it has sounds.
+  function settleSounds() {
+    for (const [id, s] of [...sounds]) if (!els.has(id) || els.get(id).dataset.flType !== "sound") { hush(s); sounds.delete(id); }
+    const any = sounds.size > 0 && !snapshotMode;
+    if (any && !muteButton) {
+      const b = muteButton = pageButton();
+      b.className = "fl-mute-button";
+      b.onclick = () => { setMuted(!muted); toHost({ fluidHost: 1, type: "mute", muted }); };
+      b.onblur = () => settleSounds();
+      setMuted(muted);
+    }
+    if (!muteButton) return;
+    muteButton.hidden = !any && document.activeElement !== muteButton;
+    if (muteButton.hidden) delete document.documentElement.dataset.flSounds; else document.documentElement.dataset.flSounds = "";
+  }
+
+  function setMuted(to) {
+    muted = to;
+    if (muted) for (const s of sounds.values()) hush(s);
+    if (muteButton) sayShell(muteButton, "text", muted ? "sounds_on" : "sounds_off");
+  }
+
+  // playSound says whether the sound plays. One that plays already starts over.
+  function playSound(e, gesture) {
+    const s = sounds.get(e.sound);
+    if (muted || !s.buffer) return false;
+    if (!gesture && !(navigator.userActivation ? navigator.userActivation.hasBeenActive : touched)) return false;
+    try { soundOut = soundOut || new AudioContext(); } catch (_) { return false; }
+    const start = () => {
+      hush(s);
+      const source = s.source = soundOut.createBufferSource(), gain = soundOut.createGain();
+      source.buffer = s.buffer;
+      gain.gain.value = volumeOf(e.volume, s.volume);
+      source.connect(gain).connect(soundOut.destination);
+      source.onended = () => { gain.disconnect(); if (s.source === source) s.source = null; };
+      source.start();
+    };
+    if (soundOut.state === "running") { start(); return true; }
+    const at = performance.now();
+    soundOut.resume().then(() => { if (!muted && sounds.get(e.sound) === s && performance.now() - at < SOUND_LATE_MS) start(); }, () => {});
     return true;
   }
 
@@ -859,6 +961,8 @@
     },
     video: { create: createClip, update: updateClip },
     audio: { create: createClip, update: updateClip },
+    // Drawn as nothing: an effect plays it.
+    sound: { create: () => { const el = document.createElement("span"); el.hidden = true; return el; }, update: (el, node) => holdSound(node) },
     image: {
       create: () => { const el = document.createElement("figure"); el.className = "fl-image"; el.style.margin = "0"; return el; },
       update: (el, node) => {
@@ -1417,20 +1521,22 @@
       if (e.key === "Escape") { e.preventDefault(); dismissDialog(d); return; }
       if (e.key !== "Tab") return;
       // The focus cycles within the dialog while it is open.
-      // The button that stops the loops ends the cycle: it lies over the
-      // dialog, and a loop may be inside.
-      const fs = focusables(d);
-      if (loopsButton && loopsButton.getClientRects().length) fs.push(loopsButton);
+      // The page's own buttons end the cycle: they lie over the dialog, and
+      // a loop may be inside.
+      const own = pageButtons ? [...pageButtons.children].filter((b) => b.getClientRects().length) : [];
+      const fs = focusables(d).concat(own);
       const at = fs.indexOf(document.activeElement);
       if (!fs.length) { e.preventDefault(); return; }
-      if (e.shiftKey && (at <= 0 || fs[at] === loopsButton)) { e.preventDefault(); fs[(at <= 0 ? fs.length : at) - 1].focus(); }
-      else if (!e.shiftKey && (at < 0 || at === fs.length - 1 || fs[at + 1] === loopsButton)) { e.preventDefault(); fs[(at + 1) % fs.length].focus(); }
+      const step = e.shiftKey ? -1 : 1;
+      const to = at < 0 ? (e.shiftKey ? fs.length - 1 : 0) : (at + step + fs.length) % fs.length;
+      // Between two of the dialog's own the browser moves it.
+      if (at < 0 || to !== at + step || own.includes(fs[at]) || own.includes(fs[to])) { e.preventDefault(); fs[to].focus(); }
     });
     // Focus that leaves an open dialog (a click on nothing, a script of
     // the browser's) is taken back.
     document.addEventListener("focusin", (e) => {
       const d = topDialog();
-      if (d && e.target instanceof Node && !d.contains(e.target) && e.target !== loopsButton) focusInto(d, false);
+      if (d && e.target instanceof Node && !d.contains(e.target) && !(pageButtons && pageButtons.contains(e.target))) focusInto(d, false);
     });
   }
 
@@ -1439,9 +1545,9 @@
   // client's, else the browser's): en, uk and ru; any other reads en.
   // %1 and %2 stand for the values a string names (sayShell's args).
   const SHELL_TEXT = {
-    en: { close: "Close", pause_picture: "Pause animation", play_picture: "Play animation", pause_motion: "Pause motion", play_motion: "Play motion", sort: "Sort by %1", select_row: "Select", rating_of: "%1 of %2", step_of: "Step %1 of %2" },
-    uk: { close: "Закрити", pause_picture: "Призупинити анімацію", play_picture: "Відтворити анімацію", pause_motion: "Призупинити рух", play_motion: "Відновити рух", sort: "Сортувати за %1", select_row: "Вибрати", rating_of: "%1 з %2", step_of: "Крок %1 з %2" },
-    ru: { close: "Закрыть", pause_picture: "Приостановить анимацию", play_picture: "Воспроизвести анимацию", pause_motion: "Приостановить движение", play_motion: "Возобновить движение", sort: "Сортировать по %1", select_row: "Выбрать", rating_of: "%1 из %2", step_of: "Шаг %1 из %2" },
+    en: { close: "Close", pause_picture: "Pause animation", play_picture: "Play animation", pause_motion: "Pause motion", play_motion: "Play motion", sounds_off: "Turn sounds off", sounds_on: "Turn sounds on", sort: "Sort by %1", select_row: "Select", rating_of: "%1 of %2", step_of: "Step %1 of %2" },
+    uk: { close: "Закрити", pause_picture: "Призупинити анімацію", play_picture: "Відтворити анімацію", pause_motion: "Призупинити рух", play_motion: "Відновити рух", sounds_off: "Вимкнути звуки", sounds_on: "Увімкнути звуки", sort: "Сортувати за %1", select_row: "Вибрати", rating_of: "%1 з %2", step_of: "Крок %1 з %2" },
+    ru: { close: "Закрыть", pause_picture: "Приостановить анимацию", play_picture: "Воспроизвести анимацию", pause_motion: "Приостановить движение", play_motion: "Возобновить движение", sounds_off: "Выключить звуки", sounds_on: "Включить звуки", sort: "Сортировать по %1", select_row: "Выбрать", rating_of: "%1 из %2", step_of: "Шаг %1 из %2" },
   };
   function shellText(key, args) {
     const lang = String(pageLocale()).toLowerCase().split("-")[0];
@@ -4675,6 +4781,9 @@
     docEl.lang = host.locale || "en";
     if (typeof host.reduced_motion === "boolean") docEl.dataset.motion = host.reduced_motion ? "reduce" : "full";
     else delete docEl.dataset.motion;
+    // What the client says again is no new choice: the person may have
+    // pressed the page's button since.
+    if (typeof d.muted === "boolean" && d.muted !== hostMuted) { hostMuted = d.muted; setMuted(d.muted); }
     applyTokens(cleanTokens(d.tokens));
     // A design draws its own theme over the client's scheme (§A4.5), and
     // a blend reads the client's tokens: both follow the new context.

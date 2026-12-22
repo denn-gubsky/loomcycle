@@ -161,6 +161,7 @@ var catalog = map[string]typeSpec{
 	// event only where the node declares it.
 	TypeVideo:  {gestures: gestures("play", "pause", "ended", "seek"), check: checkClip, gestureValue: valueClip},
 	TypeAudio:  {gestures: gestures("play", "pause", "ended", "seek"), check: checkClip, gestureValue: valueClip},
+	TypeSound:  {check: checkSoundNode},
 	"progress": {bindable: props("value")},
 	"badge":    {bindable: props("text")},
 	// Live data (RFC HR §5): display only, no gestures.

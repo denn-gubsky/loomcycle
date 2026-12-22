@@ -192,6 +192,13 @@ type WorkspaceSurfaceMedia struct {
 	// Video lets it show video and audio too, the workspace's own files
 	// included, beside pictures. Enabled must be on as well. Off by default.
 	Video bool `yaml:"video,omitempty"`
+	// Sounds lets it hold sound nodes, the short sounds effects play. nil is
+	// on, whenever Enabled is (SoundsOn).
+	Sounds *bool `yaml:"sounds,omitempty"`
+	// MaxSoundKB and MaxSoundS bound one of them: its file, default 512 and
+	// at most 4096, and its length in seconds, default 10 and at most 60.
+	MaxSoundKB int `yaml:"max_sound_kb,omitempty"`
+	MaxSoundS  int `yaml:"max_sound_s,omitempty"`
 	// MaxPictureMB bounds one picture. Default 8, at most 64.
 	MaxPictureMB int `yaml:"max_picture_mb,omitempty"`
 	// MaxVideoMB bounds one video. Default 100, at most 2048.
@@ -209,6 +216,9 @@ type WorkspaceSurfaceMedia struct {
 	// bound, and a capture holds them to 3/8 of its max_bytes besides.
 	MaxSnapshotMB int `yaml:"max_snapshot_mb,omitempty"`
 }
+
+// SoundsOn reports whether a surface may play sounds as effects.
+func (m WorkspaceSurfaceMedia) SoundsOn() bool { return m.Enabled && (m.Sounds == nil || *m.Sounds) }
 
 // WorkspaceSurfacePersist is workspace.surface.persist (RFC IH §6.13, D21,
 // D32): whether an agent with the surface_persist grant may keep a surface
@@ -385,6 +395,10 @@ const (
 	MaxWorkspaceSurfaceMediaMaxVideoMB        = 2048
 	DefaultWorkspaceSurfaceMediaMaxAudioMB    = 32
 	MaxWorkspaceSurfaceMediaMaxAudioMB        = 512
+	DefaultWorkspaceSurfaceMediaMaxSoundKB    = 512
+	MaxWorkspaceSurfaceMediaMaxSoundKB        = 4096
+	DefaultWorkspaceSurfaceMediaMaxSoundS     = 10
+	MaxWorkspaceSurfaceMediaMaxSoundS         = 60
 	DefaultWorkspaceSurfaceMediaMaxTenantMB   = 2048
 	MaxWorkspaceSurfaceMediaMaxTenantMB       = 1 << 20
 	DefaultWorkspaceSurfaceMediaMaxSnapshotMB = 128
@@ -800,6 +814,12 @@ func (w WorkspaceConfig) Resolved() WorkspaceConfig {
 	}
 	if w.Surface.Media.MaxAudioMB == 0 {
 		w.Surface.Media.MaxAudioMB = DefaultWorkspaceSurfaceMediaMaxAudioMB
+	}
+	if w.Surface.Media.MaxSoundKB == 0 {
+		w.Surface.Media.MaxSoundKB = DefaultWorkspaceSurfaceMediaMaxSoundKB
+	}
+	if w.Surface.Media.MaxSoundS == 0 {
+		w.Surface.Media.MaxSoundS = DefaultWorkspaceSurfaceMediaMaxSoundS
 	}
 	if w.Surface.Media.MaxTenantMB == 0 {
 		w.Surface.Media.MaxTenantMB = DefaultWorkspaceSurfaceMediaMaxTenantMB
@@ -1326,6 +1346,8 @@ func validateSurfaceMedia(m WorkspaceSurfaceMedia) error {
 		{"max_picture_mb", m.MaxPictureMB, DefaultWorkspaceSurfaceMediaMaxPictureMB, MaxWorkspaceSurfaceMediaMaxPictureMB},
 		{"max_video_mb", m.MaxVideoMB, DefaultWorkspaceSurfaceMediaMaxVideoMB, MaxWorkspaceSurfaceMediaMaxVideoMB},
 		{"max_audio_mb", m.MaxAudioMB, DefaultWorkspaceSurfaceMediaMaxAudioMB, MaxWorkspaceSurfaceMediaMaxAudioMB},
+		{"max_sound_kb", m.MaxSoundKB, DefaultWorkspaceSurfaceMediaMaxSoundKB, MaxWorkspaceSurfaceMediaMaxSoundKB},
+		{"max_sound_s", m.MaxSoundS, DefaultWorkspaceSurfaceMediaMaxSoundS, MaxWorkspaceSurfaceMediaMaxSoundS},
 		{"max_tenant_mb", m.MaxTenantMB, DefaultWorkspaceSurfaceMediaMaxTenantMB, MaxWorkspaceSurfaceMediaMaxTenantMB},
 		{"max_snapshot_mb", m.MaxSnapshotMB, DefaultWorkspaceSurfaceMediaMaxSnapshotMB, MaxWorkspaceSurfaceMediaMaxSnapshotMB},
 	} {

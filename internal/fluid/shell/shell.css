@@ -279,19 +279,20 @@ body.fl-waiting .fl-thinking { display: flex; }
 .fl-image[data-fl-loop] > :first-child:not(.fl-moving),
 .fl-image[data-fl-loop] > .fl-moving > :first-child { animation: var(--fl-loop); }
 :root[data-fl-loops-paused] :is([data-fl-loop], .fl-image[data-fl-loop] > :first-child, .fl-image[data-fl-loop] > .fl-moving > :first-child) { animation-play-state: paused; }
-.fl-loops-button { position: fixed; left: 16px; bottom: 16px; z-index: 40; padding: 4px 10px; border: 1px solid var(--fl-border); border-radius: 999px; background: var(--fl-bg); color: var(--fl-fg); font: inherit; font-size: 12px; cursor: pointer; }
-.fl-loops-button[hidden] { display: none; }
+.fl-page-buttons { position: fixed; left: 16px; bottom: 16px; z-index: 40; display: flex; gap: 8px; }
+.fl-page-buttons button { padding: 4px 10px; border: 1px solid var(--fl-border); border-radius: 999px; background: var(--fl-bg); color: var(--fl-fg); font: inherit; font-size: 12px; cursor: pointer; }
+.fl-page-buttons button[hidden] { display: none; }
 /* Room under the last content, or the button would cover it for good. */
-:root[data-fl-loops] body { padding-bottom: 52px; }
-.fl-loops-button:focus-visible { outline: 2px solid var(--fl-accent); outline-offset: 2px; }
+:root:is([data-fl-loops], [data-fl-sounds]) body { padding-bottom: 52px; }
+.fl-page-buttons button:focus-visible { outline: 2px solid var(--fl-accent); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) {
   :root:not([data-motion="full"]) [data-fl-loop] { --fl-loop: none; }
-  :root:not([data-motion="full"]) .fl-loops-button { display: none; }
-  :root[data-fl-loops]:not([data-motion="full"]) body { padding-bottom: 0; }
+  :root:not([data-motion="full"]) .fl-page-buttons .fl-loops-button { display: none; }
+  :root[data-fl-loops]:not([data-motion="full"], [data-fl-sounds]) body { padding-bottom: 0; }
 }
 :root[data-motion="reduce"] [data-fl-loop] { --fl-loop: none; }
-:root[data-motion="reduce"] .fl-loops-button { display: none; }
-:root[data-fl-loops][data-motion="reduce"] body { padding-bottom: 0; }
+:root[data-motion="reduce"] .fl-page-buttons .fl-loops-button { display: none; }
+:root[data-fl-loops][data-motion="reduce"]:not([data-fl-sounds]) body { padding-bottom: 0; }
 /* A removed node fading out where it was, where there are no view
    transitions (shell.js ghost). */
 .fl-ghost { position: fixed; margin: 0; pointer-events: none; z-index: 1; }
