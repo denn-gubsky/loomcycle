@@ -99,6 +99,11 @@ func newBrowseFixture(t *testing.T) *browseFixture {
 // so a stream that was wrongly opened ends.
 func (f *browseFixture) call(t *testing.T, p auth.Principal, method, target, body string) *httptest.ResponseRecorder {
 	t.Helper()
+	return f.callWithin(t, 2*time.Second, p, method, target, body)
+}
+
+func (f *browseFixture) callWithin(t *testing.T, limit time.Duration, p auth.Principal, method, target, body string) *httptest.ResponseRecorder {
+	t.Helper()
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/_document", f.srv.handleSubstrateDocument)
 	mux.HandleFunc("POST /v1/_path", f.srv.handleSubstratePath)
@@ -112,7 +117,7 @@ func (f *browseFixture) call(t *testing.T, p auth.Principal, method, target, bod
 	mux.HandleFunc("GET /v1/_memory/scopes/{scope}/{scope_id}/keys/{key...}", f.srv.handleGetMemoryEntry)
 	mux.HandleFunc("PUT /v1/_memory/scopes/{scope}/{scope_id}/keys/{key...}", f.srv.handlePutMemoryEntry)
 	mux.HandleFunc("DELETE /v1/_memory/scopes/{scope}/{scope_id}/keys/{key...}", f.srv.handleDeleteMemoryEntry)
-	ctx, cancel := context.WithTimeout(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), p), 2*time.Second)
+	ctx, cancel := context.WithTimeout(auth.WithPrincipal(authz.WithMode(context.Background(), authz.ModeCompat), p), limit)
 	defer cancel()
 	req := httptest.NewRequest(method, target, strings.NewReader(body)).WithContext(ctx)
 	rec := httptest.NewRecorder()
