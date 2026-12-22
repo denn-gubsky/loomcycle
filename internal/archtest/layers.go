@@ -158,6 +158,9 @@ var layers = []layer{
 			"internal/skillmatch",
 			// A script-and-stopword language guess over a text: stdlib only.
 			"internal/lang",
+			// The rebuild of an untrusted SVG from an allowlist (RFC IT): bytes
+			// in, bytes out, stdlib only.
+			"internal/svg",
 			// Text-to-speech pure helpers (Markdown normaliser, splitter, WAV
 			// joiner, caps): stdlib only. The engine and the File tool sit above.
 			"internal/speech",
