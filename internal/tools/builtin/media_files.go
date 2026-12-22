@@ -38,8 +38,13 @@ func (m *Media) readReference(ctx context.Context, raw string) (providers.ImageR
 	if err != nil || (r.kind != refVolume && r.kind != refDocument) {
 		return fail(fmt.Sprintf("%q is not a picture's reference", raw), "Use volume:<name>:<path>, volume:inbox:<path> or document:<scope>/<chunk_id>.")
 	}
-	// The run's own inbox needs no grant, as for the File tool.
-	if r.kind == refDocument || r.volume != inbox.Name {
+	// The run's own inbox needs no grant of the agent, as for the File tool. A
+	// program still needs one: its Media grant does not open the run's files.
+	if r.kind == refVolume && r.volume == inbox.Name {
+		if res, refused := appVolumeRefusal(ctx, r, false, MediaToolName); refused {
+			return none, "", res, false
+		}
+	} else {
 		if res, ok := checkRefGrant(ctx, r, false, MediaToolName, "Describe the picture in the prompt"); !ok {
 			return none, "", res, false
 		}

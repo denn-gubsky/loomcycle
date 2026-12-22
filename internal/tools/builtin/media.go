@@ -576,9 +576,12 @@ func (m *Media) one(ctx context.Context, p mediaPlan, i int, hold *mediaHold) (f
 	})
 	if err != nil {
 		stop := m.engineStop(ctx, p, err)
-		if stop.code != mediaUnknown {
-			hold.release(1)
+		if stop.code == mediaUnknown {
+			// It may have been billed: the ledger gets the estimate, since the
+			// month's limit and a program's budget are read from there.
+			return mediaFile{}, nil, m.bill(context.WithoutCancel(ctx), p, resp, hold), stop
 		}
+		hold.release(1)
 		return mediaFile{}, nil, nil, stop
 	}
 	// The call is paid for: from here a cancelled run still bills it and
@@ -627,7 +630,7 @@ func (m *Media) bill(ctx context.Context, p mediaPlan, resp providers.ImageRespo
 	}
 	c.Cost, c.Currency, c.Priced = m.Ledger.Price(p.engine.Provider, p.engine.Model, counts)
 	if err := m.Ledger.Charge(ctx, c); err != nil {
-		slog.WarnContext(ctx, "media: a picture was made but its usage was not recorded", "err", err)
+		slog.WarnContext(ctx, "media: a generation call's usage was not recorded", "err", err)
 	}
 	hold.settle(c.Cost)
 	if !c.Priced {

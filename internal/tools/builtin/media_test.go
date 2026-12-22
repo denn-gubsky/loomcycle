@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/appgrant"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -362,7 +363,13 @@ func TestMedia_WhatAFailedCallCounts(t *testing.T) {
 			t.Error("an unknown outcome is marked safe to retry")
 		}
 		b, _ := mediaBudgetFor(r.ctx)
-		if l := r.tool.left(r.ctx, b); l.Pictures != tc.left || len(r.ledger.charges) != 0 {
+		// The month's limit and a program's budget are read from the ledger,
+		// so a call that may have been billed is written there, at its estimate.
+		charged := 0
+		if tc.code == "generation_unknown" {
+			charged = 1
+		}
+		if l := r.tool.left(r.ctx, b); l.Pictures != tc.left || len(r.ledger.charges) != charged || (charged == 1 && r.ledger.charges[0].Cost != 0.1) {
 			t.Errorf("%s: %d pictures left, want %d; charges %v", tc.code, l.Pictures, tc.left, r.ledger.charges)
 		}
 	}
@@ -546,5 +553,27 @@ func TestMediaHelp_EveryExampleIsACallTheToolTakes(t *testing.T) {
 	}
 	if n < 5 {
 		t.Errorf("%d examples", n)
+	}
+}
+
+// TestMedia_AProgramNeedsAFileGrantForAReference — a workspace program granted
+// only Media must not send the run's files, the inbox's included, to a
+// provider.
+func TestMedia_AProgramNeedsAFileGrantForAReference(t *testing.T) {
+	r := newMediaRig(t)
+	if a, res := r.call(t, genArgs(`,"alt":"mine"`)); res.IsError || a.Files[0].Ref != "volume:inbox:generated/mine.png" {
+		t.Fatal(res.Text)
+	}
+	run, args := r.ctx, genArgs(`,"references":["volume:inbox:generated/mine.png"]`)
+	as := func(grant map[string][]string) tools.Result {
+		r.ctx = tools.WithAppCall(run, &tools.AppCall{Tool: "Media", Grant: appgrant.Grant{Tools: grant, ModelBudget: true}})
+		_, res := r.call(t, args)
+		return res
+	}
+	if res := as(map[string][]string{"Media": {"generate"}}); !res.IsError || len(r.engine.reqs) != 1 {
+		t.Errorf("a program with Media alone sent an inbox file: %q", res.Text)
+	}
+	if res := as(map[string][]string{"Media": {"generate"}, "Read": {"call"}}); res.IsError {
+		t.Errorf("a program that may read files: %q", res.Text)
 	}
 }
