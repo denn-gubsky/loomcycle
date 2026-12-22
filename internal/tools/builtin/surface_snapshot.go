@@ -41,7 +41,7 @@ const snapshotEntry = "/v1/workspaces/exposures/snapshot/"
 
 // snapshotNoticeKinds are the notices a snapshot returns (RFC IE §4.3);
 // anything else the page reports is dropped.
-var snapshotNoticeKinds = map[string]bool{"text_clipped": true, "overflow_x": true, "image_failed": true, "empty": true, "skipped": true, "below_fold": true}
+var snapshotNoticeKinds = map[string]bool{"text_clipped": true, "overflow_x": true, "image_failed": true, "empty": true, "skipped": true, "below_fold": true, "effects_skipped": true}
 
 const (
 	maxSnapshotNotices = 50

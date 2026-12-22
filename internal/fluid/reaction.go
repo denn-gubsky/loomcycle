@@ -32,16 +32,23 @@ func parseHandlers(raw json.RawMessage, id string, depth int) (map[string]Handle
 			Then      []json.RawMessage `json:"then"`
 			Exclusive bool              `json:"exclusive"`
 			Claim     bool              `json:"claim"`
+			Effects   json.RawMessage   `json:"effects"`
 		}
 		dec := json.NewDecoder(bytes.NewReader(entries[g]))
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&h); err != nil {
-			return nil, invalidf("node %q: on %q must be {event, wake?, then?, exclusive?, claim?}: %v", id, g, err)
+			return nil, invalidf("node %q: on %q must be {event, wake?, then?, exclusive?, claim?, effects?}: %v", id, g, err)
 		}
 		if !namePattern.MatchString(h.Event) {
 			return nil, invalidf("node %q: event name %q: a-z, 0-9 and _, starting with a letter, at most 32", id, h.Event)
 		}
 		handler := Handler{Event: h.Event, Wake: h.Wake, Exclusive: h.Exclusive, Claim: h.Claim}
+		if len(h.Effects) > 0 && !isNull(h.Effects) {
+			var err error
+			if handler.Effects, err = parseEffects(h.Effects); err != nil {
+				return nil, invalidf("node %q: on %q: %v", id, g, err)
+			}
+		}
 		if h.Then != nil {
 			if len(h.Then) == 0 || len(h.Then) > MaxPatchOps {
 				return nil, invalidf("node %q: on %q: then is 1 to %d patch ops", id, g, MaxPatchOps)
@@ -223,6 +230,9 @@ func HasReaction(t Tree, node, name string) bool {
 // dismiss reacts with its then and, where the then leaves the dialog open,
 // the core's own close (D30); a then that no longer applies is dropped and
 // the close still made.
+//
+// An effect whose target the then takes away is left in the tree: the page
+// plays nothing for it (effect.go).
 func React(t Tree, node, name string, lim Limits) (Tree, bool, error) {
 	return ReactAs(t, node, name, lim, true)
 }
@@ -250,7 +260,7 @@ func ReactAs(t Tree, node, name string, lim Limits, closeDialog bool) (Tree, boo
 	if len(ops) == 0 {
 		return t, false, nil
 	}
-	next, err := Apply(t, Command{Fluid: Version, Kind: KindPatch, Ops: ops}, lim)
+	next, err := apply(t, Command{Fluid: Version, Kind: KindPatch, Ops: ops}, lim)
 	if err != nil {
 		return t, false, err
 	}

@@ -209,13 +209,14 @@ func hiddenUnder(n *Node, v Viewer, under bool, hidden map[string]bool) {
 // prune copies n without the children v does not see, and without a then
 // that could show v what it does not see.
 func prune(n *Node, v Viewer, hidden map[string]bool) *Node {
-	c := &Node{ID: n.ID, Type: n.Type, Bind: n.Bind, From: n.From, Props: n.Props}
+	c := &Node{ID: n.ID, Type: n.Type, Bind: n.Bind, From: n.From, Props: shownProps(n, hidden)}
 	if len(n.On) > 0 {
 		c.On = make(map[string]Handler, len(n.On))
 		for g, h := range n.On {
 			if len(h.Then) > 0 && thenLeaks(h.Then, hidden) {
 				h.Then = nil
 			}
+			h.Effects = shownEffects(h.Effects, hidden)
 			c.On[g] = h
 		}
 	}

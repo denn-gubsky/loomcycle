@@ -81,6 +81,9 @@ func Validate(root *Node, lim Limits) error {
 	if err := checkMotions(root); err != nil {
 		return err
 	}
+	if err := checkTriggers(root); err != nil {
+		return err
+	}
 	// A patch puts nodes, and the reactions they carry, under a parent the
 	// node was not parsed beneath, so its depth is known only here. A tree
 	// stored deeper than ParseTree reads would stop the surface: its page,
@@ -241,7 +244,22 @@ func transitionKind(name string) string {
 // Apply returns the tree after the command, with its revision one higher.
 // It never changes t. A patch whose base_rev is not the tree's revision is
 // refused: it was written against a tree that has moved on.
+//
+// The effects the command writes must name nodes of the tree it makes.
 func Apply(t Tree, c Command, lim Limits) (Tree, error) {
+	next, err := apply(t, c, lim)
+	if err != nil || next.Root == nil {
+		return next, err
+	}
+	if err := checkEffectTargets(next.Root, writtenNodes(next.Root, c)); err != nil {
+		return Tree{}, err
+	}
+	return next, nil
+}
+
+// apply is Apply for a person's prepared reaction, whose effects were
+// checked as the agent wrote them.
+func apply(t Tree, c Command, lim Limits) (Tree, error) {
 	var root *Node
 	switch c.Kind {
 	case KindRender:

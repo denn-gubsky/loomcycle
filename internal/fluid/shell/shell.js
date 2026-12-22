@@ -44,6 +44,7 @@
 
   function connect() {
     const es = new EventSource("./_fluid/stream");
+    es.addEventListener("open", () => { caughtUp.tree = caughtUp.data = false; });
     es.addEventListener("snapshot", (e) => {
       let snap;
       try { snap = JSON.parse(e.data); } catch (_) { return; }
@@ -541,6 +542,11 @@
   }
   const CONTAINERS = ["screen", "stack", "row", "grid", "card", "form"];
 
+  // caughtUp: whether the page has the tree and the data since its stream
+  // last opened. The runtime sends both at once then, and what changed
+  // while the page was away plays nothing.
+  const caughtUp = { tree: false, data: false };
+
   // --- a node's own motion (RFC IR §4.8) ------------------------------------
   // enter is drawn with the transition (ENTRANCES), loop by the stylesheet
   // from data-fl-loop. attention plays when the value of cue changes: the
@@ -579,7 +585,9 @@
   function settleMotion() {
     for (const id of [...motions.keys()]) if (!els.has(id)) motions.delete(id);
     for (const id of [...cues.keys()]) if (!motions.has(id)) cues.delete(id);
-    playCues();
+    playCues(!caughtUp.tree);
+    playTriggers(!caughtUp.data);
+    caughtUp.tree = true;
     const loops = [...motions.values()].some((m) => LOOPS.includes(m.loop));
     if (loops && !loopsButton) {
       const b = loopsButton = document.createElement("button");
@@ -597,7 +605,8 @@
     if (loopsButton) loopsButton.hidden = !loops;
   }
 
-  function playCues() {
+  // quiet: the values are noted, and nothing plays.
+  function playCues(quiet) {
     for (const [id, m] of motions) {
       if (!own(ATTENTION, String(m.attention))) { cues.delete(id); continue; }
       const now = typeof m.cue === "string" && m.cue[0] === "/" ? lookup(m.cue) : m.cue;
@@ -605,7 +614,7 @@
       if (now === undefined || now === null) continue;
       const value = JSON.stringify(now), last = cues.get(id);
       cues.set(id, value);
-      if (last !== undefined && last !== value) playAttention(id, m.attention);
+      if (!quiet && last !== undefined && last !== value) playAttention(id, m.attention);
     }
   }
 
@@ -620,6 +629,67 @@
     // Never so short that a node cued again and again flashes.
     const ms = motionMs();
     if (ms) el.animate(ATTENTION[kind], { id: "fl-attention", duration: Math.max(600, ms * 2), easing: motionEasing() });
+  }
+
+  // --- effects (RFC IR Amendment 2, §11) ------------------------------------
+  // A list the page plays by itself: at a person's own gesture (send), or
+  // when the data changes as a node's when says. An item whose node this
+  // page does not show plays nothing.
+
+  const EFFECTS_A_SECOND = 10, TRIGGER_MS = 1000;
+  const played = []; // when the last effects played
+  const triggers = new Map(); // a when entry -> { value, at }
+  const skipped = new Set(); // the nodes whose effects a snapshot left out
+
+  function playEffects(list) {
+    if (!Array.isArray(list)) return;
+    for (const e of list.slice(0, 8)) {
+      if (!e || typeof e !== "object") continue;
+      const wait = Math.min(Number(e.delay_ms) || 0, 5000);
+      if (wait > 0) setTimeout(() => playEffect(e), wait); else playEffect(e);
+    }
+  }
+
+  function playEffect(e) {
+    if (!own(ATTENTION, String(e.attention)) || !els.has(e.motion)) return;
+    const now = Date.now();
+    while (played.length && now - played[0] >= 1000) played.shift();
+    if (played.length >= EFFECTS_A_SECOND) return;
+    played.push(now);
+    playAttention(e.motion, e.attention);
+  }
+
+  // playTriggers plays each when entry whose value changed as it asks since
+  // the last look. A value the data did not hold before is no change, though
+  // it may be the one equals waits for.
+  function playTriggers(quiet) {
+    const live = new Set();
+    (function walk(n) {
+      if (!n) return;
+      if (Array.isArray(n.when) && !componentType(n.type)) {
+        for (const w of n.when) {
+          if (!w || typeof w !== "object") continue;
+          const key = JSON.stringify([n.id, w.path, w.on, w.value]);
+          if (live.has(key)) continue;
+          live.add(key);
+          const now = lookup(w.path), value = JSON.stringify(now), before = triggers.get(key);
+          const t = { value, at: before ? before.at : 0 };
+          triggers.set(key, t);
+          if (quiet || !before || before.value === value) continue;
+          const was = before.value === undefined ? undefined : JSON.parse(before.value);
+          const fires = w.on === "equals" ? value === JSON.stringify(w.value)
+            : was === undefined || now === undefined ? false
+            : w.on === "change" ? true
+            : typeof now !== "number" || typeof was !== "number" ? false
+            : w.on === "rise" ? now > was : w.on === "fall" && now < was;
+          if (!fires || Date.now() - t.at < TRIGGER_MS) continue;
+          t.at = Date.now();
+          playEffects(w.effects);
+        }
+      }
+      for (const c of n.children || []) walk(c);
+    })(tree);
+    for (const key of [...triggers.keys()]) if (!live.has(key)) triggers.delete(key);
   }
 
   function create(node) {
@@ -1909,7 +1979,9 @@
     if (!d || typeof d !== "object" || !Number.isInteger(d.rev)) return;
     data = d.values && typeof d.values === "object" && !Array.isArray(d.values) ? d.values : {};
     if (tree) redraw(tree, (n) => readsData(n));
-    playCues();
+    playCues(!caughtUp.data);
+    playTriggers(!caughtUp.data);
+    caughtUp.data = true;
     markStale();
   }
 
@@ -3390,7 +3462,11 @@
       // A tab switched, a dialog closed or a clip played is the viewer's own page's: it
       // happened, so say nothing. Any other gesture did not.
       if (!VIEWER_OWN.has(node.type)) toast("You can view this page, not act on it.");
+      else playEffects(h.effects);
       return;
+    }
+    if (Array.isArray(h.effects) && h.effects.length) {
+      if (snapshotMode) skipped.add(node.id); else playEffects(h.effects);
     }
     const sentRev = rev;
     // A prepared reaction is the next screen already: no waiting line.
@@ -4971,6 +5047,7 @@
       if (bound.has(id) && !el.textContent.trim() && !el.querySelector("img, svg, canvas")) add(id, "empty");
       if (!snap.full_height && !fold && leaf && r.top >= vh) { fold = true; add(id, "below_fold"); }
     }
+    for (const id of skipped) add(id, "effects_skipped");
     return out;
   }
 
