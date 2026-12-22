@@ -547,7 +547,9 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 	var now atomic.Pointer[store.WorkspaceExposure]
 	admitted := who
 	now.Store(&admitted)
-	page, leave := hub.Open(e.ID, func(t fluid.Tree, play effects.Play) bool { return fluidMayPlay(ctx, x, *now.Load(), p, t, play) })
+	page, leave := hub.Open(e.ID, func(ctx context.Context, t fluid.Tree, play effects.Play) bool {
+		return len(fluidPlayFor(ctx, x, *now.Load(), p, t, play)) > 0
+	})
 	defer leave()
 	var plays []effects.Play
 	recheck := time.NewTicker(every)
@@ -558,14 +560,16 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 		if len(plays) > 0 {
 			t, _ := fluid.ParseTree([]byte(last))
 			for _, play := range plays {
-				if b, _ := json.Marshal(map[string]any{"effects": play.Effects}); fluidMayPlay(ctx, x, who, p, t, play) && !writeEvent("effect", b) {
+				list := fluidPlayFor(ctx, x, who, p, t, play)
+				if len(list) == 0 {
+					continue
+				}
+				if b, _ := json.Marshal(map[string]any{"effects": list}); !writeEvent("effect", b) || rc.Flush() != nil {
 					return
 				}
+				quiet = time.Now()
 			}
-			if plays = nil; rc.Flush() != nil {
-				return
-			}
-			quiet = time.Now()
+			plays = nil
 		}
 		select {
 		case <-ctx.Done():
@@ -605,7 +609,10 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 			}
 			continue
 		case play := <-page.Plays:
-			plays = append(plays, play)
+			// Those waiting behind it go with one read of the surface.
+			for plays = append(plays, play); len(page.Plays) > 0; {
+				plays = append(plays, <-page.Plays)
+			}
 		case <-poll.C:
 		}
 		// The poll reads the page's row only, as its owner: a member's

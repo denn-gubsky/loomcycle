@@ -2,11 +2,15 @@ package http
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/coord"
 	"github.com/denn-gubsky/loomcycle/internal/fluid"
 	"github.com/denn-gubsky/loomcycle/internal/fluid/effects"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/lifecycle"
@@ -71,9 +75,7 @@ func TestFluidEffect_ReachesWhoSeesIt(t *testing.T) {
 	mustNotContain(t, "erin", f.erin.body(), []string{`"mine"`})
 }
 
-// An effect on a node the agent has just drawn comes after that node; one
-// from another replica, whose sender does not know the person, is held to
-// what they see here.
+// An effect on a node the agent has just drawn comes after that node.
 func TestFluidEffect_ComesAfterTheTreeItNames(t *testing.T) {
 	f := newEffectFixture(t)
 	f.setSharedTree(t, strings.Replace(strings.Replace(effectTree, `"rev":3`, `"rev":4`, 1), `{"id":"all"`, `{"id":"fresh","type":"text"},{"id":"all"`, 1))
@@ -110,4 +112,79 @@ func TestFluidEffect_AGestureIsSharedWithTheOthers(t *testing.T) {
 	}
 	mustNotContain(t, "bob", f.bob.body(), []string{"event: effect\ndata: " + shared})
 	mustNotContain(t, "alice", f.alice.body(), []string{`"attention":"glow"}]}` + "\n\n"})
+}
+
+// A list sent to several people plays on each page as far as it shows its
+// nodes: without one hidden from the person, or one the gesture's own
+// reaction has just removed.
+func TestFluidEffect_APagePlaysWhatOfAListItShows(t *testing.T) {
+	const more = `
+  {"id":"hint","type":"text","text":"Hint"},
+  {"id":"r","type":"button","label":"R","on":{"press":{"event":"r","share":true,"effects":[{"motion":"all","attention":"shake"},{"motion":"hint","attention":"glow"}],"then":[{"op":"remove","id":"hint"}]}}},
+  {"id":"m","type":"button","label":"M","on":{"press":{"event":"m","share":true,"effects":[{"motion":"all","attention":"glow"},{"motion":"mine","attention":"glow"}]}}},
+  {"id":"all"`
+	f := newEffectFixture(t)
+	f.setSharedTree(t, strings.Replace(strings.Replace(effectTree, `"rev":3`, `"rev":4`, 1), `
+  {"id":"all"`, more, 1))
+	for _, e := range []string{"m", "r"} {
+		if w := f.postAs(bob, sharedBase+fluidEventPath, "application/json", `{"node":"`+e+`","name":"`+e+`"}`); w.Code != http.StatusAccepted {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+	f.alice.waitFor(t, `data: {"effects":[{"motion":"all","attention":"glow"},{"motion":"mine","attention":"glow"}]}`)
+	f.erin.waitFor(t, `data: {"effects":[{"motion":"all","attention":"glow"}]}`)
+	f.alice.waitFor(t, `data: {"effects":[{"motion":"all","attention":"shake"}]}`)
+	f.erin.waitFor(t, `data: {"effects":[{"motion":"all","attention":"shake"}]}`)
+	mustNotContain(t, "erin", f.erin.body(), []string{`"motion":"mine"`})
+}
+
+// otherReplica is a backplane whose messages the test writes.
+type otherReplica struct{ in chan coord.Event }
+
+func (o otherReplica) Publish(context.Context, string, []byte) error { return nil }
+func (o otherReplica) Subscribe(context.Context, string) (<-chan coord.Event, error) {
+	return o.in, nil
+}
+func (o otherReplica) Close() error { return nil }
+
+// A play from another replica, which does not know this one's people, is held
+// to what each sees, to whom it is for and to their role as it is now.
+func TestFluidEffect_FromAnotherReplicaIsHeldToEachPerson(t *testing.T) {
+	f := newEffectFixture(t)
+	other := otherReplica{in: make(chan coord.Event, 8)}
+	if err := f.hub.Join(t.Context(), other); err != nil {
+		t.Fatal(err)
+	}
+	play := func(delay int, node string, p effects.Play) {
+		p.Exposure, p.Effects = sharedID, []fluid.Effect{{Motion: node, Attention: "shake", DelayMS: delay}}
+		b, _ := json.Marshal(p)
+		other.in <- coord.Event{Payload: b}
+	}
+	got := func(w *syncRecorder, delay int) bool {
+		return strings.Contains(w.body(), fmt.Sprintf(`"delay_ms":%d}`, delay))
+	}
+	play(11, "mine", effects.Play{})
+	play(12, "all", effects.Play{To: []string{"user:erin"}})
+	play(13, "all", effects.Play{NotSubject: "bob"})
+	play(14, "all", effects.Play{})
+	for _, c := range []struct {
+		who  string
+		w    *syncRecorder
+		want []int
+	}{{"alice", f.alice, []int{11, 13, 14}}, {"bob", f.bob, []int{14}}, {"erin", f.erin, []int{12, 13, 14}}} {
+		c.w.waitFor(t, `"delay_ms":14}`)
+		for d := 11; d <= 14; d++ {
+			if got(c.w, d) != slices.Contains(c.want, d) {
+				t.Errorf("%s: play %d arrived: %v", c.who, d, got(c.w, d))
+			}
+		}
+	}
+
+	// Erin, a viewer until now, is made a participant; their open page is told
+	// so at its next recheck, and only then takes what is for participants.
+	f.share(t, lifecycle.MemberEntry{Kind: "user", ID: "erin", Role: "participant"})
+	f.erin.waitFor(t, `"role":"participant"`)
+	if n := f.send(t, "all", "participants"); n != 2 {
+		t.Errorf("to participants: %d pages, want bob's and erin's", n)
+	}
 }

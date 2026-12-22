@@ -78,7 +78,8 @@ A node is `{"id", "type", ...props, "children"?, "on"?, "bind"?, "from"?}`.
   `"share": true` beside `effects` plays them for the surface's other
   people too, once the event is accepted. To play some yourself, once:
   `{"op":"effect","workspace","effects":[...],"to"?:["user:<id>",...]}`,
-  which stores nothing and answers `delivered`, the pages that took it.
+  which stores nothing and answers `delivered`, the pages of this replica
+  that took it (help topic Surface/effect).
 
 The types:
 

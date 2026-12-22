@@ -252,7 +252,7 @@ func TestEffects_ShareIsForEffects(t *testing.T) {
 	if h := FindNode(VisibleTree(tr, other), "b").On["press"]; h.Share || len(h.Effects) != 0 {
 		t.Errorf("a view keeps %+v", h)
 	}
-	if ShowsEffects(tr, other, SharedEffects(tr, "b", "go")) {
+	if got := ShownEffects(tr, other, SharedEffects(tr, "b", "go")); len(got) > 0 {
 		t.Error("bob does not see the target")
 	}
 	if !other.Among([]string{"owner", "user:bob"}) || other.Among([]string{"viewers"}) {

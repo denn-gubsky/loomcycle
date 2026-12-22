@@ -28,7 +28,7 @@ func (p *pair) Publish(_ context.Context, topic string, payload []byte) error {
 func (p *pair) Subscribe(context.Context, string) (<-chan coord.Event, error) { return p.in, nil }
 func (p *pair) Close() error                                                  { return nil }
 
-func anyone(fluid.Tree, Play) bool { return true }
+func anyone(context.Context, fluid.Tree, Play) bool { return true }
 
 func got(t *testing.T, p *Page) Play {
 	t.Helper()
@@ -44,7 +44,7 @@ func got(t *testing.T, p *Page) Play {
 func TestHub_SendReachesTheSurfacesPagesOnly(t *testing.T) {
 	h := NewHub()
 	one, closeOne := h.Open("x", anyone)
-	_, closeNo := h.Open("x", func(fluid.Tree, Play) bool { return false })
+	_, closeNo := h.Open("x", func(context.Context, fluid.Tree, Play) bool { return false })
 	other, closeOther := h.Open("y", anyone)
 	defer closeNo()
 	defer closeOther()
@@ -89,7 +89,7 @@ func TestHub_ReachesTheOtherReplicasPages(t *testing.T) {
 	if err := there.Join(ctx, b); err != nil {
 		t.Fatal(err)
 	}
-	page, leave := there.Open("x", func(fluid.Tree, Play) bool { t.Error("asked with no tree"); return false })
+	page, leave := there.Open("x", func(context.Context, fluid.Tree, Play) bool { t.Error("asked with no tree"); return false })
 	defer leave()
 	a.other.in <- coord.Event{Payload: []byte("not json")}
 	n := here.Send(ctx, fluid.Tree{}, Play{Exposure: "x", To: []string{"owner"}, NotSubject: "ann", Effects: []fluid.Effect{{Motion: "n", Attention: "glow", DelayMS: 5}}})
