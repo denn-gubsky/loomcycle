@@ -33,6 +33,9 @@ func (d *Driver) GenerateImage(ctx context.Context, req providers.ImageRequest) 
 	if req.Model == "" || req.Prompt == "" || req.Width <= 0 || req.Height <= 0 {
 		return providers.ImageResponse{}, errors.New("openai-image: a model, a prompt and a size are required")
 	}
+	if req.Vector {
+		return providers.ImageResponse{}, errors.New("openai-image: this endpoint makes no SVG drawing")
+	}
 	// OpenAI refuses fields it does not know, and takes no seed.
 	seedSent := req.Seed != nil && !providers.IsVendorEndpoint(d.baseURL, defaultBaseURL)
 	path, contentType, body, err := imageBody(req, seedSent)

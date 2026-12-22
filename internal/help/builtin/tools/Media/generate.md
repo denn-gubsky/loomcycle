@@ -1,15 +1,15 @@
 ---
 name: Media/generate
-description: "Media op=generate — make one to four pictures from a prompt: the arguments, where the files go, and what each error means."
+description: "Media op=generate — make one to four pictures or vector drawings from a prompt: the arguments, where the files go, and what each error means."
 ---
-Makes pictures and keeps each as a file in your run's inbox. The answer lists
+Makes pictures or vector drawings and keeps each as a file in your run's inbox. The answer lists
 the `files` with their references, what the call cost, and what is `left`.
 
 ## Arguments
 
 - `prompt` — what the picture shows. Put colours, style and light in words.
-- `profile` — a name from `op=profiles`. Or pass `"makes": "picture"` for the
-  default one.
+- `profile` — a name from `op=profiles`. Or pass `"makes": "picture"` or
+  `"makes": "vector"` for the default one.
 - `aspect` — `1:1` (default), `16:9`, `9:16`, `4:3`, `3:4`, `3:2`, `2:3`.
 - `size` — one the profile offers. Omit it for the profile's first.
 - `count` — 1 to 4 variants. Each is its own call and its own cost.
@@ -22,6 +22,19 @@ the `files` with their references, what the call cost, and what is `left`.
 - `alt` — a few words saying what it shows. The file is named after it.
 - `to_model` — `true` shows you the pictures, if you can see images.
 - `dry_run` — checks the call and estimates the cost, and makes nothing.
+
+## Vector drawings
+
+A profile that makes `vector` answers with an SVG: good for icons, logos and
+flat illustrations, which stay sharp at any size and can be edited as text.
+
+- `size`, `transparent` and `to_model` are for pictures. Set the shape with
+  `aspect`. Ask in the prompt for no background, or the engine may paint one.
+- The runtime writes the file anew from what draws. `left_out` names what it
+  dropped, such as scripts, style sheets and embedded pictures. If that is much
+  of the drawing, ask again for plain shapes with colours set on them.
+- To judge one, put it on a surface and look with `Surface op=snapshot`. For a
+  simple icon you may write the SVG yourself, which costs nothing here.
 
 ## Where the file goes
 
@@ -60,6 +73,12 @@ A wide photo, named after its `alt`:
 
 ```json
 {"op": "generate", "profile": "photo", "prompt": "a sunlit bakery counter in the morning, warm light, no people", "aspect": "16:9", "alt": "Bakery counter"}
+```
+
+An icon as SVG:
+
+```json
+{"op": "generate", "makes": "vector", "prompt": "a flat icon of a bread loaf, two colours, rounded shapes, no background", "alt": "Bread icon"}
 ```
 
 A picture kept in a volume:

@@ -95,9 +95,9 @@ func (d *Driver) GenerateImage(ctx context.Context, req providers.ImageRequest) 
 			return out, &providers.GenerationRefusedError{Reason: e.Message}
 		}
 	}
-	data := answer.picture()
+	data := answer.picture(req.Vector)
 	if data == "" {
-		return out, unknownImage(errors.New("the answer holds no picture in base64"))
+		return out, unknownImage(errors.New("the answer holds nothing of the kind asked for in base64"))
 	}
 	if out.Image, err = base64.StdEncoding.DecodeString(data); err != nil {
 		return out, unknownImage(errors.New("the picture is not base64"))
@@ -120,7 +120,15 @@ type interactionRequest struct {
 	Model          string               `json:"model"`
 	Input          []interactionContent `json:"input"`
 	Store          bool                 `json:"store"`
+	Modalities     []string             `json:"response_modalities,omitempty"`
+	Generation     *generationConfig    `json:"generation_config,omitempty"`
 	ResponseFormat imageFormat          `json:"response_format"`
+}
+
+type generationConfig struct {
+	ImageConfig struct {
+		Task string `json:"task"`
+	} `json:"image_config"`
 }
 
 type imageFormat struct {
@@ -139,6 +147,12 @@ func interactionBody(req providers.ImageRequest) interactionRequest {
 	}
 	for _, ref := range req.References {
 		r.Input = append(r.Input, interactionContent{Type: "image", MimeType: ref.MediaType, Data: base64.StdEncoding.EncodeToString(ref.Data)})
+	}
+	if req.Vector {
+		// Only gemini-nano-banana-3 has the task. It draws an SVG and a PNG
+		// preview of it.
+		r.Modalities, r.Generation = []string{"text", "image"}, &generationConfig{}
+		r.Generation.ImageConfig.Task = "svg_layering"
 	}
 	if req.Transparent {
 		// Only a PNG keeps the alpha channel. Not asked for, background is
@@ -197,15 +211,15 @@ type interactionError struct {
 	Message string `json:"message"`
 }
 
-// picture is the first picture of the model's output, in base64. A thought
-// step's pictures are drafts, not the answer.
-func (a interaction) picture() string {
+// picture is the first picture of the model's output, in base64, or the first
+// SVG when vector is set. A thought step's pictures are drafts, not the answer.
+func (a interaction) picture(vector bool) string {
 	for _, s := range a.Steps {
 		if s.Type != "model_output" {
 			continue
 		}
 		for _, c := range s.Content {
-			if c.Type == "image" && c.Data != "" {
+			if c.Type == "image" && c.Data != "" && strings.Contains(c.MimeType, "svg") == vector {
 				return c.Data
 			}
 		}
