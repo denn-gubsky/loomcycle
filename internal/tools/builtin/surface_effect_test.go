@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/fluid"
 	"github.com/denn-gubsky/loomcycle/internal/fluid/effects"
@@ -51,6 +52,7 @@ func TestSurface_EffectPlaysOnTheOpenPages(t *testing.T) {
 		`,"effects":[{"motion":"score","attention":"spin"}]`:              "invalid_argument",
 		`,"effects":[{"motion":"gone","attention":"glow"}]`:               "effect_target_missing",
 		`,"to":["bob"],"effects":[{"motion":"score","attention":"glow"}]`: "invalid_argument",
+		`,"to":[],"effects":[{"motion":"score","attention":"glow"}]`:      "leave it out",
 		`,"ops":[],"effects":[{"motion":"score","attention":"glow"}]`:     "",
 	} {
 		res := f.surfaceCall(t, ctx, `{"op":"effect","workspace":"game"`+args+`}`)
@@ -64,12 +66,10 @@ func TestSurface_EffectPlaysOnTheOpenPages(t *testing.T) {
 	if _, after := f.storedTree(t, ctx, "game"); *after.FluidTree != *before.FluidTree {
 		t.Errorf("the surface changed:\n%s\n%s", *before.FluidTree, *after.FluidTree)
 	}
-	limited := false
-	for range 3 * surfacePostsPerSecond {
-		res := f.surfaceCall(t, ctx, `{"op":"effect","workspace":"game","effects":[{"motion":"score","attention":"glow"}]}`)
-		limited = limited || res.IsError && strings.Contains(res.Text, "rate_limited")
+	// Spent a little ahead of now, so that a slow run gets none back.
+	for f.surface.plays.take(id, time.Now().Add(time.Hour)) {
 	}
-	if !limited {
-		t.Log("the calls were slower than the rate; the bucket was not reached")
+	if res := f.surfaceCall(t, ctx, `{"op":"effect","workspace":"game","effects":[{"motion":"score","attention":"glow"}]}`); !res.IsError || !strings.Contains(res.Text, "rate_limited") {
+		t.Errorf("past the rate: %s", res.Text)
 	}
 }

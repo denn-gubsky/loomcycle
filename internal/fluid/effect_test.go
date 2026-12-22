@@ -78,12 +78,12 @@ func TestEffects_AWhenIsHeldToItsShape(t *testing.T) {
 		`[` + entry("/a", "equals", `,"value":false`) + `]`:                   "",
 		`null`: "",
 		`[` + entry("/a", "rise", "") + `,` + entry("/a", "fall", "") + `,` + entry("/a", "change", "") + `]`: "1 to 2",
-		`"soon"`:                                              "1 to 2",
-		`[]`:                                                  "1 to 2",
-		`[` + entry("a", "rise", "") + `]`:                    "JSON Pointer",
-		`[` + entry("/a~2", "rise", "") + `]`:                 "path",
-		`[` + entry("/a", "grows", "") + `]`:                  "on must be one of",
-		`[` + entry("/a", "equals", "") + `]`:                 "equals needs a value",
+		`"soon"`:                              "1 to 2",
+		`[]`:                                  "1 to 2",
+		`[` + entry("a", "rise", "") + `]`:    "JSON Pointer",
+		`[` + entry("/a~2", "rise", "") + `]`: "path",
+		`[` + entry("/a", "grows", "") + `]`:  "on must be one of",
+		`[` + entry("/a", "equals", "") + `]`: "equals needs a value",
 		`[` + entry("/a", "equals", `,"value":[1]`) + `]`:     "equals needs a value",
 		`[` + entry("/a", "rise", `,"value":1`) + `]`:         "only equals takes a value",
 		`[{"path":"/a","on":"rise"}]`:                         "1 to 8",
@@ -204,10 +204,10 @@ func TestEffects_OnlyWhatAPatchLeavesIsChecked(t *testing.T) {
 	}
 	const lost = `{"on":{"press":{"event":"go","effects":[{"motion":"gone","attention":"pulse"}]}}}`
 	for ops, want := range map[string]string{
-		`{"op":"update","id":"b","props":` + lost + `}`:                                              `names node "gone"`,
-		`{"op":"update","id":"b","props":` + lost + `},{"op":"update","id":"b","props":{"on":null}}`: "",
-		`{"op":"update","id":"b","props":{"when":"x","motion":"x"}},{"op":"remove","id":"b"}`:        "",
-		`{"op":"update","id":"d","props":{"when":"x","motion":"x"}},{"op":"remove","id":"d"}`:        "",
+		`{"op":"update","id":"b","props":` + lost + `}`:                                                                                                                                            `names node "gone"`,
+		`{"op":"update","id":"b","props":` + lost + `},{"op":"update","id":"b","props":{"on":null}}`:                                                                                               "",
+		`{"op":"update","id":"b","props":{"when":"x","motion":"x"}},{"op":"remove","id":"b"}`:                                                                                                      "",
+		`{"op":"update","id":"d","props":{"when":"x","motion":"x"}},{"op":"remove","id":"d"}`:                                                                                                      "",
 		`{"op":"update","id":"b","props":{"on":{"press":{"event":"go","then":[{"op":"insert","parent":"s","node":{"id":"d2","type":"x-dial"}},{"op":"update","id":"d2","props":{"when":"x"}}]}}}}`: "",
 	} {
 		_, err := applyRaw(t, tr, `{"fluid":1,"kind":"patch","ops":[`+ops+`]}`)
@@ -252,7 +252,7 @@ func TestEffects_ShareIsForEffects(t *testing.T) {
 	if h := FindNode(VisibleTree(tr, other), "b").On["press"]; h.Share || len(h.Effects) != 0 {
 		t.Errorf("a view keeps %+v", h)
 	}
-	if ShowsEffects(tr, other, SharedEffects(tr, "b", "go")) {
+	if got := ShownEffects(tr, other, SharedEffects(tr, "b", "go")); len(got) > 0 {
 		t.Error("bob does not see the target")
 	}
 	if !other.Among([]string{"owner", "user:bob"}) || other.Among([]string{"viewers"}) {

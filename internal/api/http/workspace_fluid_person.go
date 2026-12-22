@@ -42,15 +42,19 @@ func fluidViewerOf(ctx context.Context, x *exposureHandler, e store.WorkspaceExp
 	return fluidViewerIn(ctx, x, e, p, fluid.NamesGroups(tree))
 }
 
-// fluidMayPlay reports whether the page of p on surface e, whose tree is t,
-// is sent play: only a person it is for, who sees every node it names.
-func fluidMayPlay(ctx context.Context, x *exposureHandler, e store.WorkspaceExposure, p auth.Principal, t fluid.Tree, play effects.Play) bool {
+// fluidPlayFor is what of play the page of p on e is to play, given the
+// surface's tree: none when the play is not for them or when it is their own
+// gesture, else the effects on nodes they see.
+func fluidPlayFor(ctx context.Context, x *exposureHandler, e store.WorkspaceExposure, p auth.Principal, t fluid.Tree, play effects.Play) []fluid.Effect {
 	if play.NotSubject != "" && play.NotSubject == p.Subject {
-		return false
+		return nil
 	}
 	groups := fluid.NamesGroups(t) || slices.ContainsFunc(play.To, func(e string) bool { return strings.HasPrefix(e, "group:") })
 	v := fluidViewerIn(ctx, x, e, p, groups)
-	return (len(play.To) == 0 || v.Among(play.To)) && fluid.ShowsEffects(t, v, play.Effects)
+	if len(play.To) > 0 && !v.Among(play.To) {
+		return nil
+	}
+	return fluid.ShownEffects(t, v, play.Effects)
 }
 
 // fluidViewerIn is p on surface e, with their groups read when groups.

@@ -88,6 +88,9 @@ func checkVisibleTo(n *Node) error {
 
 // CheckAudience holds list to what a visible_to may name.
 func CheckAudience(list []string) error {
+	if list != nil && len(list) == 0 {
+		return invalidf("to names nobody; leave it out for everyone")
+	}
 	if len(list) > MaxVisibleTo {
 		return invalidf("to names at most %d", MaxVisibleTo)
 	}

@@ -19,6 +19,9 @@ import (
 const (
 	topic          = "loomcycle.surface_effect"
 	publishTimeout = 5 * time.Second
+	// askTimeout bounds what one Send spends asking who may be sent a play,
+	// which may read a directory.
+	askTimeout = 2 * time.Second
 	// waiting is how many plays a page may be behind; more are dropped.
 	waiting = 8
 )
@@ -40,8 +43,12 @@ type Page struct {
 	Plays <-chan Play
 
 	in  chan Play
-	may func(fluid.Tree, Play) bool
+	may May
 }
+
+// May says whether a page's person may be sent a play, given the surface's
+// tree. It is called on the sender's goroutine, with the sender's context.
+type May func(context.Context, fluid.Tree, Play) bool
 
 // Hub knows the pages open on this replica.
 type Hub struct {
@@ -53,10 +60,9 @@ type Hub struct {
 // NewHub is a hub with no page.
 func NewHub() *Hub { return &Hub{pages: map[string]map[*Page]struct{}{}} }
 
-// Open adds a page of exposure until close is called. may says whether its
-// person may be sent a play, given the surface's tree; it is called from the
-// sender's goroutine. A nil hub (a runtime without surfaces) sends nothing.
-func (h *Hub) Open(exposure string, may func(fluid.Tree, Play) bool) (p *Page, close func()) {
+// Open adds a page of exposure until close is called. A nil hub (a
+// runtime without surfaces) sends nothing.
+func (h *Hub) Open(exposure string, may May) (p *Page, close func()) {
 	if h == nil {
 		return &Page{}, func() {}
 	}
@@ -85,7 +91,9 @@ func (h *Hub) Send(ctx context.Context, t fluid.Tree, p Play) int {
 	if h == nil {
 		return 0
 	}
-	n := h.local(p, func(pg *Page) bool { return pg.may(t, p) })
+	ask, done := context.WithTimeout(ctx, askTimeout)
+	n := h.local(p, func(pg *Page) bool { return pg.may(ask, t, p) })
+	done()
 	h.mu.Lock()
 	bp := h.bp
 	h.mu.Unlock()
