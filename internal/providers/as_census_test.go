@@ -69,6 +69,8 @@ var ifaceKinds = map[string]ifaceKind{
 	// ImageGenerator is reached past the lane wrapper too, and takes its own
 	// lane through lanegate.WrapImageGenerator.
 	"ImageGenerator": optional,
+	// AudioGenerator likewise, through lanegate.WrapAudioGenerator.
+	"AudioGenerator": optional,
 	// RequestAuth rides in DriverOptions to the driver that uses it.
 	"RequestAuth": notOnProvider,
 }

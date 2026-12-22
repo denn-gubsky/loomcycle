@@ -295,9 +295,9 @@ func TestMedia_APersonsMessageStartsTheCountsAgain(t *testing.T) {
 	r.call(t, genArgs(""))
 	r.refused(t, genArgs(""), "media_run_cap")
 	b, _ := mediaBudgetFor(r.ctx)
-	inFlight, _ := b.reserve("r1", 0, 0, mediaCaps{pictures: 9}, mediaCaps{pictures: 9}, "")
+	inFlight, _ := b.reserve("r1", 0, mediaSpent{}, mediaCaps{pictures: 9}, mediaCaps{pictures: 9}, "")
 	RestartMediaBudget(r.ctx)
-	inFlight.settle(5)
+	inFlight.settle(5, 5)
 	if run, tree := b.used("r1"); run != (mediaSpent{}) || tree != (mediaSpent{}) {
 		t.Errorf("after the restart: run %+v, tree %+v; a call from before it must not count", run, tree)
 	}
@@ -484,7 +484,7 @@ func TestMedia_VariantsStopOnceTheMoneyIsSpent(t *testing.T) {
 		t.Fatalf("%d calls: %s", len(r.engine.reqs), res.Text)
 	}
 	b, _ := mediaBudgetFor(r.ctx)
-	if run, tree := b.used("r1"); run != (mediaSpent{1, 40}) || tree != run {
+	if run, tree := b.used("r1"); run != (mediaSpent{pictures: 1, cost: 40}) || tree != run {
 		t.Errorf("counted %+v, tree %+v; the variants not made must be given back", run, tree)
 	}
 }
@@ -709,12 +709,15 @@ func TestMediaHelp_EveryExampleIsACallTheToolTakes(t *testing.T) {
 			r.offerDrawings()
 			r.engine.pic = []byte(rebuiltSVG)
 		}
+		if strings.Contains(args, `"sound"`) {
+			r, _ = newSoundRig(t)
+		}
 		writeDoc(t, r.docs, "check.svg", checkSVG)
 		if _, res := r.call(t, args); res.IsError {
 			t.Errorf("example %s\n = %s", args, res.Text)
 		}
 	}
-	if n < 8 {
+	if n < 9 {
 		t.Errorf("%d examples", n)
 	}
 }
