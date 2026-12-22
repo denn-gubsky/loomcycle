@@ -61,6 +61,15 @@ var (
 	hidden = set("defs", "linearGradient", "radialGradient", "clipPath", "mask", "pattern", "symbol")
 )
 
+// The names worth telling an author about when they are left out, besides those
+// of the lists above.
+var (
+	leftOutTags = set("script", "style", "foreignObject", "image", "a", "animate", "animateMotion", "animateTransform",
+		"set", "filter", "marker", "textPath", "switch", "metadata")
+	leftOutAttrs = set("style", "filter", "marker-start", "marker-mid", "marker-end", "clip-rule", "stroke-miterlimit",
+		"stroke-dashoffset", "letter-spacing", "font-style", "display", "visibility", "color", "clipPathUnits", "maskUnits")
+)
+
 func set(names ...string) map[string]bool {
 	m := make(map[string]bool, len(names))
 	for _, n := range names {
@@ -76,15 +85,15 @@ type Drawing struct {
 	// Width and Height are its natural size in pixels, at least 1 and at most
 	// maxSide: its own width and height, or else its viewBox.
 	Width, Height int
-	// Dropped names what was left out, sorted, at most maxDropped of them:
-	// an element as <name>, an attribute as name. The names are the input's.
+	// Dropped names what was left out, sorted: an element as <name>, an
+	// attribute as name, any event attribute as on*, and "other" for a name
+	// not on this package's lists. A model reads it, so it never holds a word
+	// of the input's own.
 	Dropped []string
 }
 
 const (
-	maxDropped     = 20
-	maxDroppedName = 40
-	maxSide        = 4096
+	maxSide = 4096
 )
 
 // Rebuild writes src anew from the allowlist.
@@ -181,7 +190,7 @@ func (r *rebuilder) start(t xml.StartElement, dec *xml.Decoder) error {
 		return fmt.Errorf("%w: its root is not a single <svg>", ErrNotSVG)
 	}
 	if !tags[name] {
-		r.drop("<" + name + ">")
+		r.drop("<"+name+">", leftOutTags[name])
 		if err := dec.Skip(); err != nil {
 			return fmt.Errorf("%w: %w", ErrNotSVG, err)
 		}
@@ -234,7 +243,7 @@ func (r *rebuilder) attributes(el *element, list []xml.Attr) error {
 		name := a.Name.Local
 		isLink := name == "href" && (a.Name.Space == "" || a.Name.Space == "http://www.w3.org/1999/xlink" || a.Name.Space == "xlink")
 		if (a.Name.Space != "" && !isLink) || !attrs[name] || !keepValue(name, a.Value) {
-			r.drop(name)
+			r.drop(name, attrs[name] || leftOutAttrs[name])
 			continue
 		}
 		if isLink {
@@ -362,13 +371,15 @@ func (r *rebuilder) parts(ids ...string) (list []*element) {
 	return list
 }
 
-func (r *rebuilder) drop(name string) {
-	if len(name) > maxDroppedName {
-		name = strings.ToValidUTF8(name[:maxDroppedName], "") + "…"
+func (r *rebuilder) drop(name string, known bool) {
+	switch {
+	case known:
+	case strings.HasPrefix(name, "on"):
+		name = "on*"
+	default:
+		name = "other"
 	}
-	if len(r.dropped) < maxDropped {
-		r.dropped[name] = true
-	}
+	r.dropped[name] = true
 }
 
 func (r *rebuilder) droppedNames() []string {
