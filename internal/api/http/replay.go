@@ -239,7 +239,7 @@ func (s *Server) computeReplayCompaction(ctx context.Context, agentDef config.Ag
 	}
 	// RFC AX: the summarize provider.Call runs outside the loop, so the ctx must
 	// carry the same credential context a run's loopCtx does (mirror compact).
-	summCtx := providers.WithCredentialResolver(ctx, s.credResolver)
+	summCtx := s.withRunCredentials(ctx)
 	summCtx = providers.WithOperatorKeyAllowed(summCtx, !restricted)
 	summCtx = tools.WithRunIdentity(summCtx, tools.RunIdentityValue{TenantID: tenant, UserID: subject,
 		Retention: summaryRetention(ctx, "")})

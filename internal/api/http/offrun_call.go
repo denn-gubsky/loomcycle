@@ -95,7 +95,7 @@ func (s *Server) admitOffRunCall(ctx context.Context, what, surface string) (con
 		Isolated:              auth.IsIsolated(p, authed),
 	})
 	ctx = tools.WithAgentName(ctx, "")
-	ctx = providers.WithCredentialResolver(ctx, s.credResolver)
+	ctx = s.withRunCredentials(ctx)
 	ctx = providers.WithOperatorKeyAllowed(ctx, !restricted)
 	ctx = tools.WithMeteredOffRunCall(ctx, tools.MeteredOffRunCallValue{TenantID: tenant, UserID: user})
 	return ctx, release, nil
