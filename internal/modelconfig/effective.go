@@ -122,8 +122,14 @@ func (e *Effective) TierProblem(userTier, tier string) error {
 		if err := e.problemAt(path + ".tiers." + tier); err != nil || e.UserTierListOrder(userTier, tier) {
 			return err
 		}
-	} else if err := e.problemAt("tiers." + tier); err != nil {
-		return err
+	} else {
+		// A hidden user tier brought back without the list it had.
+		if err := e.problemAt(path + ".tiers." + tier); err != nil {
+			return err
+		}
+		if err := e.problemAt("tiers." + tier); err != nil {
+			return err
+		}
 	}
 	switch {
 	case len(ut.ProviderPriority) > 0:
@@ -524,6 +530,9 @@ func (b *builder) userTier(name string, in UserTier, source string) {
 	if !had {
 		b.e.newUserTiers[name] = true
 		b.replace(path)
+		for tier, list := range b.gone.userTiers[name].Tiers {
+			b.checkRunsCode(path+".tiers."+tier, list, source)
+		}
 	}
 	if msg := badName(name); msg != "" {
 		b.problem(path, "%s", msg)
