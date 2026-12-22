@@ -2,8 +2,9 @@
 name: Media/generate
 description: "Media op=generate — make one to four pictures or vector drawings from a prompt: the arguments, where the files go, and what each error means."
 ---
-Makes pictures or vector drawings and keeps each as a file in your run's inbox. The answer lists
-the `files` with their references, what the call cost, and what is `left`.
+Makes pictures or vector drawings and keeps each as a file in your run's inbox.
+The answer lists the `files` with their references, what the call cost, and what
+is `left`.
 
 ## Arguments
 
@@ -61,11 +62,14 @@ says why and the file is in the inbox.
 - `generation_refused` — the engine declined the request under its own rules.
   The answer says whether the attempt was billed.
   Change the prompt.
+- `media_type_refused` — the engine's answer is not a file that can be kept,
+  such as a drawing over 1 MiB. The call was paid for.
 - `generation_failed` — nothing was made or billed. One more try is fine.
 - `operator_key_restricted` — you have no key for this profile's provider.
 
 With `count` above 1, some pictures may be made before a failure. They are in
-`files`, and `stopped` says why the rest are missing.
+`files`, and `stopped` says why the rest are missing. With `media_run_cap` there,
+those made cost more than was estimated.
 
 ## Examples
 

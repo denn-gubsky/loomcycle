@@ -25,6 +25,9 @@ var mediaBase = surfaceBase + fluidMediaPath
 // mediaBytes is a stored picture large enough for a range to be partial.
 var mediaBytes = append([]byte("\x89PNG\r\n\x1a\n"), []byte(strings.Repeat("p", 4096))...)
 
+// shownDrawing is a stored SVG.
+var shownDrawing = []byte(`<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0h9"></path></svg>`)
+
 func mediaSHA(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
 
 var (
@@ -42,19 +45,21 @@ func mediaSurface(t *testing.T, enabled bool) *exposureFixture {
 	tree := `{"rev":1,"root":{"id":"s1","type":"screen","children":[
 	  {"id":"pic","type":"image","alt":"x","src":{"document":{"scope":"user","chunk_id":"c1"},"media":"` + shownMedia + `"}},
 	  {"id":"bobs","type":"image","alt":"x","visible_to":["user:bob"],"src":{"media":"` + hiddenMedia + `"}},
+	  {"id":"drawn","type":"image","alt":"x","src":{"media":"` + mediaSHA(shownDrawing) + `"}},
 	  {"id":"far","type":"image","alt":"x","src":{"media":"` + foreignMedia + `"}}]}}`
 	f := surfaceExposureOf(t, false, tree, `{"from": "app", "wake": true}`)
 	ctx := context.Background()
-	put := func(tenant string, data []byte) {
-		m := store.SurfaceMedia{TenantID: tenant, SHA256: mediaSHA(data), MediaType: "image/png", Size: int64(len(data)), Data: data}
+	put := func(tenant, mt string, data []byte) {
+		m := store.SurfaceMedia{TenantID: tenant, SHA256: mediaSHA(data), MediaType: mt, Size: int64(len(data)), Data: data}
 		if _, err := f.st.SurfaceMediaPut(ctx, m, 1<<30); err != nil {
 			t.Fatal(err)
 		}
 	}
-	put("acme", mediaBytes)
-	put("acme", []byte("hidden"))
-	put("acme", []byte("unnamed"))
-	put("other", []byte("foreign"))
+	put("acme", "image/png", mediaBytes)
+	put("acme", "image/svg+xml", shownDrawing)
+	put("acme", "image/png", []byte("hidden"))
+	put("acme", "image/png", []byte("unnamed"))
+	put("other", "image/png", []byte("foreign"))
 	cfg := &config.Config{}
 	cfg.Workspace.Surface.Media.Enabled = enabled
 	srv := &Server{store: f.st, cfgHolder: config.NewHolder(cfg)}
@@ -102,6 +107,17 @@ func TestFluidSurface_ServesPinnedMediaWithRanges(t *testing.T) {
 	w = f.as(alice, http.MethodHead, mediaBase+shownMedia, nil)
 	if w.Code != http.StatusOK || w.Body.Len() != 0 {
 		t.Errorf("HEAD: %d with %d bytes", w.Code, w.Body.Len())
+	}
+}
+
+// A pinned drawing opened as a page of its own runs nothing.
+func TestFluidSurface_ServesAPinnedDrawingSandboxed(t *testing.T) {
+	f := mediaSurface(t, true)
+	w := f.as(alice, http.MethodGet, mediaBase+mediaSHA(shownDrawing), nil)
+	h := w.Header()
+	if w.Code != http.StatusOK || w.Body.String() != string(shownDrawing) || h.Get("Content-Type") != "image/svg+xml" ||
+		h.Get("X-Content-Type-Options") != "nosniff" || h.Get("Content-Security-Policy") != fluidPicturePolicy {
+		t.Errorf("%d %s %v", w.Code, w.Body, h)
 	}
 }
 

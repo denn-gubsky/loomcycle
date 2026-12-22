@@ -105,6 +105,24 @@ func (b *mediaBudget) reserve(runID string, n int, each float64, run, tree media
 	return &mediaHold{b: b, run: r, tree: b.tree, each: each}, ""
 }
 
+// overspent names the money cap the counts are past, "" for none: what was made
+// can cost more than was reserved for it.
+func (h *mediaHold) overspent(run, tree mediaCaps, currency string) string {
+	h.b.mu.Lock()
+	defer h.b.mu.Unlock()
+	for _, c := range []struct {
+		who  string
+		used float64
+		max  float64
+	}{{"this run", h.run.cost, run.maxCost}, {"this run and its sub-agents", h.tree.cost, tree.maxCost}} {
+		if c.max > 0 && c.used > c.max {
+			return fmt.Sprintf("max_cost_per_run is %s for %s: the files so far, and what is reserved, come to %s",
+				mediaMoney(c.max, currency), c.who, mediaMoney(c.used, currency))
+		}
+	}
+	return ""
+}
+
 // settle replaces one picture's estimate with what it cost.
 func (h *mediaHold) settle(cost float64) { h.adjust(0, cost-h.each) }
 

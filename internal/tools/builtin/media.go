@@ -21,8 +21,9 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/tools/inbox"
 )
 
-// Media makes pictures and SVG drawings with the operator's models (RFC IT) and keeps them as
-// files in the run's inbox. The bytes never pass through the calling model.
+// Media makes pictures and SVG drawings with the operator's models (RFC IT) and
+// keeps them as files in the run's inbox. The bytes never pass through the
+// calling model.
 //
 // It is registered only when the operator declared a media: block, as Decision
 // is for its own. The grant is the tool itself; which profiles an agent may
@@ -418,7 +419,11 @@ func (m *Media) plan(ctx context.Context, in mediaInput) (mediaPlan, tools.Resul
 	}
 	name, ok := tools.PolicyOf(ctx).Media.Pick(m.Config, in.Profile, in.Makes)
 	if !ok {
-		return mediaPlan{}, errValidation(mediaText(mediaProfileNotAllowed, fmt.Sprintf("profile %q is not one you may use for this", in.Profile)),
+		what := fmt.Sprintf("profile %q is not one you may use for this", in.Profile)
+		if in.Profile == "" {
+			what = fmt.Sprintf("you may use no profile that makes %q", in.Makes)
+		}
+		return mediaPlan{}, errValidation(mediaText(mediaProfileNotAllowed, what),
 			"Use one of: "+names+"."), false
 	}
 	p := mediaPlan{in: in, name: name, profile: m.Config.Profiles[name], engine: m.Engines[name], count: in.Count, size: in.Size}
@@ -564,7 +569,15 @@ func (m *Media) make(ctx context.Context, p mediaPlan, b *mediaBudget, hold *med
 		cost    float64
 		anyCost bool
 	)
+	runCap, treeCap := m.caps(ctx)
 	for i := range p.count {
+		if i > 0 {
+			if why := hold.overspent(runCap, treeCap, p.currency); why != "" {
+				stop = &mediaStop{code: mediaRunCap, what: why, next: "The files made cost more than was estimated. Finish with the ones you have."}
+				hold.release(p.count - i)
+				break
+			}
+		}
 		f, pic, spent, s := m.one(ctx, p, i, hold)
 		if spent != nil {
 			cost, anyCost = cost+*spent, true

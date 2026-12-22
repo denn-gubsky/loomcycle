@@ -9,7 +9,8 @@ Each profile has:
 - `profile` — the name to pass to `op=generate`, and `about`, what it is for.
 - `makes` — what it produces, and `default`, whether it is used when you name
   only `makes`.
-- `sizes` — the sizes it offers, the first being its default.
+- `sizes` — the sizes it offers, the first being its default. A
+  vector profile has none.
 - `transparent` — whether it can make a transparent background.
 - `references` — how many pictures you may send along; 0 is none.
 - `license`, `terms` — what holds for using the result.

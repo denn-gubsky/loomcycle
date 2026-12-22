@@ -360,7 +360,11 @@ func (d *Document) readVolumeImage(ctx context.Context, ref string, l *volumeIma
 	if !storablePicture(mt) {
 		return loadedImage{err: fmt.Sprintf("%s is not a PNG, JPEG, GIF, WebP or SVG image", mt)}
 	}
-	img := loadedImage{mediaType: mt, data: base64.StdEncoding.EncodeToString(b)}
+	a := assetInput{mediaType: mt, data: b}
+	if err := a.rebuildSVG(); err != nil {
+		return loadedImage{err: err.Error()}
+	}
+	img := loadedImage{mediaType: mt, data: base64.StdEncoding.EncodeToString(a.data)}
 	if fn, ok := ctx.Value(volumeImageFieldsKey{}).(volumeImageFields); ok && fn != nil {
 		img.fields = fn(ctx, r, b)
 	}
