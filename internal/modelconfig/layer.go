@@ -5,9 +5,10 @@
 //
 //	YAML (config.Config)  →  deployment layer  →  tenant layer  =  Effective
 //
-// Each layer states only what it changes. The package is pure: it reads no
-// store and calls no provider, so what a change does can be computed before it
-// is saved (a dry run) with the code the runs use.
+// Each layer states only what it changes. Build is pure: it reads no store and
+// calls no provider, so what a change does can be computed before it is saved
+// (a dry run) with the code the runs use. Manager keeps one replica's layers in
+// step with the store.
 package modelconfig
 
 import (

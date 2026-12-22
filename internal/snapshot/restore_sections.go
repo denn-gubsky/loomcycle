@@ -51,6 +51,8 @@ func restoreSectionOrder() []sectionRestorer {
 		{migrations.SectionACL, restoreACLSection},
 		// No foreign key; the header credential a policy names never travels.
 		{migrations.SectionTenantTelemetry, restoreTenantTelemetrySection},
+		// No foreign key. Before the definitions, whose runs resolve by it.
+		{migrations.SectionModelConfig, restoreModelConfigSection},
 		// No dependency: one row nothing references.
 		{migrations.SectionDeployment, restoreDeploymentSection},
 		// Before every definition that names a credential.

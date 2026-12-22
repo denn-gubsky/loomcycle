@@ -1,7 +1,9 @@
 package modelconfig
 
 import (
+	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -34,6 +36,57 @@ type Policy struct {
 // DefaultPolicy is the policy where the operator set none (RFC IU Q2).
 func DefaultPolicy() Policy {
 	return Policy{SelfService: true, Providers: []string{"*"}, Models: []string{"*"}, OperatorKey: OperatorKeyAllow}
+}
+
+// With returns p with the fields set in over replaced.
+func (p Policy) With(over config.ModelTenantPolicy) Policy {
+	if over.SelfService != nil {
+		p.SelfService = *over.SelfService
+	}
+	if over.Providers != nil {
+		p.Providers = slices.Clone(*over.Providers)
+	}
+	if over.Models != nil {
+		p.Models = slices.Clone(*over.Models)
+	}
+	if over.OwnProviders != nil {
+		p.OwnProviders = *over.OwnProviders
+	}
+	if over.OperatorKey != "" {
+		p.OperatorKey = over.OperatorKey
+	}
+	return p
+}
+
+// DecodePolicy reads a per-tenant policy document and returns it in canonical
+// form. A null is refused: it would read as "not set", so `"models": null`
+// would allow every model where its writer may have meant none.
+func DecodePolicy(body []byte) (config.ModelTenantPolicy, []byte, error) {
+	var none config.ModelTenantPolicy
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(body, &fields); err != nil {
+		return none, nil, fmt.Errorf("%w: the policy: %v", ErrInvalidLayer, err)
+	}
+	if fields == nil {
+		return none, nil, fmt.Errorf("%w: the policy must be a JSON object", ErrInvalidLayer)
+	}
+	for k, v := range fields {
+		if string(v) == "null" {
+			return none, nil, fmt.Errorf("%w: the policy: %s is null: leave it out for the default, or use [] for none", ErrInvalidLayer, k)
+		}
+	}
+	var p config.ModelTenantPolicy
+	if err := strictDecode(body, &p); err != nil {
+		return none, nil, fmt.Errorf("%w: the policy: %v", ErrInvalidLayer, err)
+	}
+	if err := p.Validate(); err != nil {
+		return none, nil, fmt.Errorf("%w: the policy: %v", ErrInvalidLayer, err)
+	}
+	out, err := json.Marshal(p)
+	if err != nil {
+		return none, nil, err
+	}
+	return p, out, nil
 }
 
 func anyGlob(globs []string, names ...string) bool {

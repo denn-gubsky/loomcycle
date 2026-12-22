@@ -87,6 +87,9 @@ type Sections struct {
 	// header credential but never carrying it. Present only when there is
 	// one (omitempty), like OAuthCredentials.
 	TenantTelemetry *TenantTelemetrySection `json:"tenant_telemetry,omitempty"`
+	// ModelConfig is the model configuration stored while the service ran
+	// (RFC IU). Present only when there is some (omitempty).
+	ModelConfig *ModelConfigSection `json:"model_config,omitempty"`
 	// Deployment is the stored deployment id (RFC IF Q3b), which a restore
 	// adopts. Present only when one is stored (omitempty).
 	Deployment     *DeploymentSection    `json:"deployment,omitempty"`

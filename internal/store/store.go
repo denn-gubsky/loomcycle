@@ -1954,6 +1954,7 @@ type Store interface {
 	DeviceAuthStore
 	TenantAuthPolicyStore
 	TenantTelemetryPolicyStore
+	ModelConfigStore
 	DeploymentStore
 	OAuthStore
 	ClientDefStore

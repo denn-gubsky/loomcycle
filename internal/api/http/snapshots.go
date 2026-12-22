@@ -18,6 +18,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/fluid"
 	"github.com/denn-gubsky/loomcycle/internal/hooks"
+	"github.com/denn-gubsky/loomcycle/internal/modelconfig"
 	"github.com/denn-gubsky/loomcycle/internal/safego"
 	"github.com/denn-gubsky/loomcycle/internal/snapshot"
 	"github.com/denn-gubsky/loomcycle/internal/snapshot/migrations"
@@ -428,6 +429,10 @@ func (s *Server) snapshotRestoreOptions(ctx context.Context, includeHistory bool
 			// A tenant telemetry policy sends a tenant's traces to a host:
 			// held to this host's operator rules, as a set is.
 			migrations.SectionTenantTelemetry: s.restoredTenantTelemetryValidator,
+			// A model configuration this version cannot read would refuse the
+			// tenant's runs. One that names what this host does not have is
+			// restored: it fails only the runs that need it, with the reason.
+			migrations.SectionModelConfig: restoredModelConfigValidator,
 			// A workspace row (RFC GW P12) is re-checked as an open would
 			// write it: its name and id, its kind and engine.
 			migrations.SectionWorkspaces: validRestoredWorkspace,
@@ -654,6 +659,26 @@ func (s *Server) postRestoreRefresh(ctx context.Context, result *snapshot.Restor
 			m.Applied(ctx, tenant)
 		}
 	}
+	if m := s.modelConfig; m != nil && result.Refresh.ModelConfig {
+		m.Applied(ctx)
+	}
+}
+
+func restoredModelConfigValidator(raw json.RawMessage) error {
+	var e struct {
+		Scope  string          `json:"scope"`
+		Body   json.RawMessage `json:"body"`
+		Policy json.RawMessage `json:"policy"`
+	}
+	if err := json.Unmarshal(raw, &e); err != nil {
+		return err
+	}
+	if e.Policy != nil {
+		_, _, err := modelconfig.DecodePolicy(e.Policy)
+		return err
+	}
+	_, err := modelconfig.Decode(e.Body)
+	return err
 }
 
 // refreshRestoredLimits pushes each budget the restore wrote as the store

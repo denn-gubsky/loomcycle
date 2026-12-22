@@ -41,6 +41,9 @@ type RestoreRefresh struct {
 	// TelemetryTenants are the tenants whose telemetry policy this restore
 	// wrote, for the runtime to apply at once.
 	TelemetryTenants []string
+	// ModelConfig: this restore wrote a model configuration layer or policy,
+	// for the runtime to apply at once.
+	ModelConfig bool
 	// DeploymentID is the deployment id this restore adopted (RFC IF Q3b),
 	// "" when it adopted none; the caller relabels the shared tenant.
 	DeploymentID string

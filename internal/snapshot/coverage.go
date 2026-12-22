@@ -201,6 +201,12 @@ var tableCoverageMap = map[string]tableCoverage{
 	// deployment sent nothing, so its erasure report must not claim it did.
 	"tenant_telemetry_content_exports": {Kind: coverOmitted, Backends: onBoth,
 		Reason: "RFC GG P3: when this deployment exported a tenant's captured content, for its own erasure report; a target exported nothing"},
+	// RFC IU: the layers in force. The history is the source's own.
+	"model_config_revisions": {Kind: coverSection, Section: "model_config", Secrets: "none", Backends: onBoth,
+		Cache:  "modelconfig.Manager (re-read after a restore and every minute)",
+		Reason: "each layer's current revision only; the target starts its own history"},
+	"model_config_policies": {Kind: coverSection, Section: "model_config", Secrets: "none", Backends: onBoth,
+		Cache: "modelconfig.Manager (re-read after a restore and every minute)"},
 	"tenant_auth_policies": {Kind: coverOmitted, Backends: onBoth,
 		Reason: "RFC FA P5: per-tenant gate policies name the source config's gates; not yet carried, re-declare in auth.tenant_policies or re-apply after a restore"},
 	// A volume's stored path is a filesystem grant lookup trusts, so it never

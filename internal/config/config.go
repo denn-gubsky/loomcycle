@@ -288,6 +288,10 @@ type Config struct {
 	// driver/gateway returns one, overrides this table.
 	Pricing PricingConfig `yaml:"pricing,omitempty"`
 
+	// ModelConfig is what a tenant may change of the model blocks above while
+	// the service runs (RFC IU). Read live, so a reload applies it.
+	ModelConfig ModelConfigConfig `yaml:"model_config,omitempty"`
+
 	// Transcription is the `transcription:` block: the OCR and speech-to-text
 	// engines, their caps and helper commands (transcription.go). Absent, both
 	// engines are off. Defaults are applied at load (Resolved).
@@ -8768,6 +8772,9 @@ func validateRuntimeBounds(c *Config) error {
 	}
 	if err := validateTimeoutScaling(c); err != nil {
 		return err
+	}
+	if err := c.ModelConfig.TenantPolicy.Validate(); err != nil {
+		return fmt.Errorf("model_config.tenant_policy.%w", err)
 	}
 	if err := lcotel.ValidateTenantSamplerRatios("observability.tracing.tenant_sampler_ratios", c.Observability.Tracing.TenantSamplerRatios); err != nil {
 		return err
