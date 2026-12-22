@@ -61,6 +61,9 @@ func (h *harnessClips) serve(w http.ResponseWriter, r *http.Request, rest string
 	if !ok {
 		return false
 	}
+	if serveMoving(w, sha) {
+		return true
+	}
 	file, mt := "", "video/webm"
 	slow, long := strings.HasPrefix(sha, harnessSlowClip), strings.HasPrefix(sha, harnessLongClip)
 	switch {
