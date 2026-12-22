@@ -46,7 +46,7 @@ agents:
 
 It works for `chat/medium` and `chat/local-small`. `chat/local` is `stateful`,
 and a stateful run makes no suggestions. See
-[Suggested next message](../../docs/CONFIGURATION.md#suggested-next-message).
+[Suggested next message](../../docs/configuration/suggested-next-message.md#suggested-next-message).
 
 ## Toolset
 

@@ -285,7 +285,7 @@ The rules below hold for both.
   read, so it never points at documents you cannot see). Absent when the
   scope has no map, or when no hit has a place.
 - **Off by default.** It runs only where the operator enabled
-  `memory.projection` (see [CONFIGURATION.md §9k](CONFIGURATION.md#9k-document-projection--the-3d-chunk-map-memoryprojection)).
+  `memory.projection` (see [CONFIGURATION.md §9k](configuration/memory.md#9k-document-projection--the-3d-chunk-map-memoryprojection)).
   Off, on a store with no vector index, or without an embedder, the block is
   the empty one (`model: ""`) and nothing is read.
 
