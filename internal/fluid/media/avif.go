@@ -24,14 +24,14 @@ func boxes(b []byte, from, to int) ([]box, error) {
 	var out []box
 	for p := from; p < to; {
 		if to-p < 8 {
-			return nil, malformed("avif: box header past the end")
+			return nil, malformed("box header past the end")
 		}
 		size := uint64(binary.BigEndian.Uint32(b[p:]))
 		hdr := 8
 		switch size {
 		case 1:
 			if to-p < 16 {
-				return nil, malformed("avif: large box header past the end")
+				return nil, malformed("large box header past the end")
 			}
 			size = binary.BigEndian.Uint64(b[p+8:])
 			hdr = 16
@@ -39,7 +39,7 @@ func boxes(b []byte, from, to int) ([]box, error) {
 			size = uint64(to - p)
 		}
 		if size < uint64(hdr) || size > uint64(to-p) {
-			return nil, malformed("avif: box size %d", size)
+			return nil, malformed("box size %d", size)
 		}
 		out = append(out, box{typ: string(b[p+4 : p+8]), start: p, payload: p + hdr, end: p + int(size)})
 		p += int(size)
@@ -60,7 +60,7 @@ func findBox(bs []box, typ string) (box, bool) {
 // flags first.
 func children(b []byte, x box, fullBox int) ([]box, error) {
 	if x.end-x.payload < fullBox {
-		return nil, malformed("avif: short %q box", x.typ)
+		return nil, malformed("short %q box", x.typ)
 	}
 	return boxes(b, x.payload+fullBox, x.end)
 }

@@ -43,7 +43,7 @@ var (
 	ErrMalformed   = errors.New("media_malformed")
 )
 
-var codes = []error{ErrTypeRefused, ErrTooLarge, ErrDimensions, ErrFrames, ErrMalformed}
+var codes = []error{ErrTypeRefused, ErrTooLarge, ErrDimensions, ErrFrames, ErrDuration, ErrMalformed}
 
 // Code is the refusal code err wraps, or "" when it wraps none.
 func Code(err error) string {
