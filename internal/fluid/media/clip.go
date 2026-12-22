@@ -1,10 +1,12 @@
 package media
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
 	"math"
+	"slices"
 	"time"
 	"unicode/utf8"
 )
@@ -33,6 +35,8 @@ const (
 	maxClipHeader = 32 << 20
 	// maxClipElements bounds the top-level boxes, elements or chunks walked.
 	maxClipElements = 100_000
+	// maxClipEdits bounds what is overwritten: a real file has a few tags.
+	maxClipEdits = 100_000
 	// MaxCaptions bounds a WebVTT file.
 	MaxCaptions = 512 << 10
 )
@@ -48,6 +52,12 @@ type ClipLimits struct {
 
 // ClipInfo is what CheckClip learned. Width and Height are 0 for audio, and
 // so is VideoCodec empty; codecs are named as the container names them.
+//
+// Width and Height are the size the file asks to be shown at, turned
+// upright, for laying out a page. They and the bound on them are what the
+// container declares: the coded pictures can be larger, and may change size
+// on the way, which is left to the player's own limits. DurationMS is no
+// less than the file's own sample or block times.
 type ClipInfo struct {
 	MediaType              string
 	Width, Height          int
@@ -74,8 +84,10 @@ type ClipFile interface {
 // art, chapters and attachments, overwritten at the same length so every
 // offset in the file stays right. A track that is neither video nor audio is
 // refused rather than hidden, since cameras record their position as one and
-// its samples lie among the picture's. Data an encoder put inside the
-// coded pictures or sound (an H.264 SEI message) is not looked for.
+// its samples lie among the picture's. The aim is what cameras, phones and
+// editors write. Data inside the coded pictures or sound (an H.264 SEI
+// message) is not looked for: who hides something on purpose can as well
+// draw it.
 //
 // f is written only once every check has passed. An error that wraps none of
 // this package's refusals (Code is "") is f's own.
@@ -89,13 +101,14 @@ func CheckClip(f ClipFile, size int64, lim ClipLimits) (ClipInfo, error) {
 		return ClipInfo{}, err
 	}
 	var walk func(*clip) error
+	audioOnly := true
 	switch at := func(off int, sig string) bool {
 		return len(head) >= off+len(sig) && string(head[off:off+len(sig)]) == sig
 	}; {
 	case at(4, "ftyp"):
-		walk = walkMP4
+		walk, audioOnly = walkMP4, false
 	case at(0, "\x1A\x45\xDF\xA3"):
-		walk = walkWebM
+		walk, audioOnly = walkWebM, false
 	case at(0, "OggS"):
 		walk = walkOgg
 	case at(0, "RIFF") && at(8, "WAVE"):
@@ -108,19 +121,18 @@ func CheckClip(f ClipFile, size int64, lim ClipLimits) (ClipInfo, error) {
 		}
 		walk = walkMP3
 	}
+	if audioOnly && size > lim.MaxAudioBytes { // before the walk, whose work grows with it
+		return ClipInfo{}, fmt.Errorf("%w: %d bytes, at most %d", ErrTooLarge, size, lim.MaxAudioBytes)
+	}
 	if err := walk(s); err != nil {
 		return ClipInfo{}, err
+	}
+	if len(s.edits) >= maxClipEdits {
+		return ClipInfo{}, malformed("too many tags")
 	}
 	bound := lim.MaxAudioBytes
 	if s.info.Video() {
 		bound = lim.MaxVideoBytes
-		w, h := s.info.Width, s.info.Height
-		if w <= 0 || h <= 0 {
-			return ClipInfo{}, malformed("no dimensions")
-		}
-		if w > maxClipSide || h > maxClipSide || w*h > maxClipPixels {
-			return ClipInfo{}, fmt.Errorf("%w: %dx%d, at most %d a side and %d pixels", ErrDimensions, w, h, maxClipSide, maxClipPixels)
-		}
 	} else if s.info.AudioCodec == "" {
 		return ClipInfo{}, malformed("no video or audio in it")
 	}
@@ -128,7 +140,7 @@ func CheckClip(f ClipFile, size int64, lim ClipLimits) (ClipInfo, error) {
 		return ClipInfo{}, fmt.Errorf("%w: %d bytes, at most %d", ErrTooLarge, size, bound)
 	}
 	if s.info.DurationMS <= 0 {
-		return ClipInfo{}, fmt.Errorf("%w: the file does not say how long it is; remux it (ffmpeg -i in -c copy out)", ErrDuration)
+		return ClipInfo{}, fmt.Errorf("%w: the file does not say how long it is; remux it (ffmpeg -i IN -c copy OUT)", ErrDuration)
 	}
 	if s.info.DurationMS > maxClipDuration.Milliseconds() {
 		return ClipInfo{}, fmt.Errorf("%w: longer than %s", ErrDuration, maxClipDuration)
@@ -146,6 +158,11 @@ type clip struct {
 	size  int64
 	info  ClipInfo
 	edits []edit
+	// elems counts the EBML elements walked.
+	elems int
+	// window is the last read ahead, from windowAt.
+	window   []byte
+	windowAt int64
 }
 
 // edit overwrites n bytes at off with head and then zeros.
@@ -155,27 +172,65 @@ type edit struct {
 }
 
 func (s *clip) overwrite(off, n int64, head []byte) {
-	if n > 0 {
+	if n > 0 && len(s.edits) < maxClipEdits { // CheckClip refuses at the bound
 		s.edits = append(s.edits, edit{off: off, n: n, head: head})
 	}
 }
 
+// editBlock is the piece of the file edits are written in: the size of a
+// stored part, so a store rewrites each part at most once.
+const editBlock = 1 << 20
+
+// applyEdits writes every edit, a block of the file at a time.
 func (s *clip) applyEdits() error {
-	zeros := make([]byte, 64<<10)
-	for _, e := range s.edits {
-		if _, err := s.f.WriteAt(e.head, e.off); err != nil && len(e.head) > 0 {
+	slices.SortFunc(s.edits, func(a, b edit) int { return cmp.Compare(a.off, b.off) })
+	for i := 0; i < len(s.edits); {
+		from := s.edits[i].off / editBlock * editBlock
+		to := min(from+editBlock, s.size)
+		block := make([]byte, to-from)
+		if err := readFull(s.f, block, from); err != nil {
 			return err
 		}
-		for off, end := e.off+int64(len(e.head)), e.off+e.n; off < end; {
-			n := min(end-off, int64(len(zeros)))
-			if _, err := s.f.WriteAt(zeros[:n], off); err != nil {
-				return err
+		next := i
+		for k := i; k < len(s.edits) && s.edits[k].off < to; k++ {
+			e := s.edits[k]
+			a, b := max(e.off, from), min(e.off+e.n, to)
+			clear(block[a-from : b-from])
+			if h := a - e.off; h < int64(len(e.head)) {
+				copy(block[a-from:b-from], e.head[h:])
 			}
-			off += n
+			if e.off+e.n <= to {
+				if k == next {
+					next++
+				}
+				continue
+			}
+			// It goes on in the next block.
+			s.edits[k] = edit{off: to, n: e.off + e.n - to, head: e.head[min(int64(len(e.head)), to-e.off):]}
 		}
+		if _, err := s.f.WriteAt(block, from); err != nil {
+			return err
+		}
+		i = next
 	}
 	return nil
 }
+
+// readFull fills b from off; a file shorter than it was said to be is the
+// storage's fault, never read as zeros.
+func readFull(f io.ReaderAt, b []byte, off int64) error {
+	if n, err := f.ReadAt(b, off); n < len(b) {
+		if err == nil || errors.Is(err, io.EOF) {
+			err = io.ErrUnexpectedEOF
+		}
+		return err
+	}
+	return nil
+}
+
+// The walks read headers of a few bytes one after another; clipWindow is
+// what is read ahead for them, so that each is not a request to the store.
+const clipWindow = 64 << 10
 
 // read is the n bytes at off; a range past the end is malformed.
 func (s *clip) read(off, n int64) ([]byte, error) {
@@ -183,9 +238,20 @@ func (s *clip) read(off, n int64) ([]byte, error) {
 		return nil, malformed("the file ends early")
 	}
 	b := make([]byte, n)
-	if _, err := s.f.ReadAt(b, off); err != nil && !errors.Is(err, io.EOF) {
-		return nil, err
+	if n > clipWindow/16 {
+		return b, readFull(s.f, b, off)
 	}
+	if off < s.windowAt || off+n > s.windowAt+int64(len(s.window)) {
+		if s.window == nil {
+			s.window = make([]byte, clipWindow)
+		}
+		s.window = s.window[:cap(s.window)][:min(clipWindow, s.size-off)]
+		if err := readFull(s.f, s.window, off); err != nil {
+			return nil, err
+		}
+		s.windowAt = off
+	}
+	copy(b, s.window[off-s.windowAt:])
 	return b, nil
 }
 
@@ -227,8 +293,26 @@ func codecRefused(codec, allowed string) error {
 	return fmt.Errorf("%w: codec %q; use %s", ErrTypeRefused, codec, allowed)
 }
 
-func dataTrack(kind string) error {
-	return fmt.Errorf("%w: it holds a track that is neither video nor audio (%s), which may record where it was filmed; keep only those (ffmpeg -i in -map 0:v? -map 0:a? -c copy out)", ErrTypeRefused, kind)
+func dataTrack(kind, fix string) error {
+	return fmt.Errorf("%w: it holds a track that is neither video nor audio (%s), which may record where it was filmed; keep only those: %s", ErrTypeRefused, kind, fix)
+}
+
+// The commands a refusal offers. Each writes a file CheckClip takes: chapters
+// and a timecode would come back as tracks of their own.
+const (
+	fixMP4  = "ffmpeg -i IN -map '0:V?' -map '0:a?' -c copy -map_chapters -1 -map_metadata -1 -write_tmcd 0 -movflags +faststart OUT.mp4"
+	fixWebM = "ffmpeg -i IN -map '0:V?' -map '0:a?' -c copy -map_chapters -1 -map_metadata -1 OUT.webm"
+)
+
+// canvas holds a declared picture size, coded or shown, to the bounds.
+func canvas(w, h uint64) error {
+	if w == 0 || h == 0 {
+		return malformed("no dimensions")
+	}
+	if w > maxClipSide || h > maxClipSide || w*h > maxClipPixels {
+		return fmt.Errorf("%w: %dx%d, at most %d a side and %d pixels", ErrDimensions, w, h, maxClipSide, maxClipPixels)
+	}
+	return nil
 }
 
 // CheckCaptions checks b as a WebVTT file: at most MaxCaptions bytes of

@@ -1,7 +1,7 @@
 package media
 
 import (
-	"bytes"
+	"cmp"
 	"encoding/binary"
 	"fmt"
 	"slices"
@@ -20,8 +20,12 @@ var (
 	mp4Moov = []string{"mvhd", "trak", "iods"}
 	mp4Trak = []string{"tkhd", "edts", "mdia", "tref"}
 	mp4Mdia = []string{"mdhd", "hdlr", "minf"}
-	mp4Minf = []string{"vmhd", "smhd", "dinf", "stbl"}
-	mp4Stbl = []string{"stsd", "stts", "ctts", "cslg", "stsc", "stsz", "stz2", "stco", "co64", "stss", "stsh", "sdtp", "sgpd", "sbgp", "padb", "stdp", "subs", "saiz", "saio"}
+	mp4Dinf = []string{"dref"}
+	// What a decoder needs beside a sample entry's own fields.
+	mp4VideoExt = []string{"avcC", "hvcC", "av1C", "dvcC", "dvvC", "dvwC", "colr", "pasp", "clap", "btrt", "mdcv", "clli", "fiel"}
+	mp4AudioExt = []string{"esds", "dOps", "btrt", "chnl", "srat"}
+	mp4Minf     = []string{"vmhd", "smhd", "dinf", "stbl"}
+	mp4Stbl     = []string{"stsd", "stts", "ctts", "cslg", "stsc", "stsz", "stco", "co64", "stss", "stsh", "sdtp", "sgpd", "sbgp", "padb", "stdp"}
 )
 
 var mp4Video = map[string]bool{"avc1": true, "avc3": true, "hvc1": true, "hev1": true, "av01": true}
@@ -32,10 +36,16 @@ type mp4File struct {
 	*clip
 	b    []byte
 	base int64
+	// mdats are the payloads of the mdat boxes and used what the tracks'
+	// tables name of them, by file offsets.
+	mdats, used []span
 }
+
+type span struct{ from, to int64 }
 
 func walkMP4(s *clip) error {
 	var moovAt, moovLen int64
+	var mdats []span
 	for off, n := int64(0), 0; off < s.size; n++ {
 		if n == maxClipElements {
 			return malformed("too many boxes")
@@ -77,25 +87,18 @@ func walkMP4(s *clip) error {
 			case "avif", "avis", "heic", "heix", "mif1", "msf1":
 				return fmt.Errorf("%w: a picture, not a video", ErrTypeRefused)
 			case "qt  ":
-				return fmt.Errorf("%w: a QuickTime file; make it an MP4 (ffmpeg -i in.mov -map 0:v -map 0:a? -c copy -movflags +faststart out.mp4)", ErrTypeRefused)
+				return fmt.Errorf("%w: a QuickTime file; make it an MP4: %s", ErrTypeRefused, fixMP4)
 			}
 		case typ == "moov":
 			if moovLen != 0 {
 				return malformed("a second moov box")
 			}
 			moovAt, moovLen = off, int64(size)
+		case typ == "mdat":
+			mdats = append(mdats, span{off + hdr, off + int64(size)})
 		case typ == "moof":
 			return mp4Fragmented()
 		case !slices.Contains(mp4Top, typ):
-			if typ == "meta" || typ == "udta" {
-				b, err := s.header(off, int64(size))
-				if err != nil {
-					return err
-				}
-				if err := itemsElsewhere(b); err != nil {
-					return err
-				}
-			}
 			s.freeBox(off, hdr, int64(size))
 		}
 		off += int64(size)
@@ -107,11 +110,154 @@ func walkMP4(s *clip) error {
 	if err != nil {
 		return err
 	}
-	return (&mp4File{clip: s, b: b, base: moovAt}).moov()
+	f := &mp4File{clip: s, b: b, base: moovAt, mdats: mdats}
+	if err := f.moov(); err != nil {
+		return err
+	}
+	return f.blankUnused()
+}
+
+// blankUnused zeroes what no track names in the mdat boxes. A recorder that
+// writes a file in fragments and joins them at the end leaves its earlier
+// headers there, titles and all; an item of a meta box may lie there too.
+func (f *mp4File) blankUnused() error {
+	slices.SortFunc(f.used, func(a, b span) int { return cmp.Compare(a.from, b.from) })
+	i := 0
+	for _, m := range f.mdats {
+		at := m.from
+		for ; i < len(f.used) && f.used[i].from < m.to; i++ {
+			u := f.used[i]
+			if u.from < m.from || u.to > m.to {
+				return malformed("samples outside the mdat box")
+			}
+			f.overwrite(at, u.from-at, nil)
+			at = max(at, u.to)
+		}
+		f.overwrite(at, m.to-at, nil)
+	}
+	if i < len(f.used) {
+		return malformed("samples outside the mdat box")
+	}
+	return nil
+}
+
+// maxMP4Chunks bounds the chunks of all tracks.
+const maxMP4Chunks = 1 << 20
+
+// table is x's entry count, held to entries of size bytes that follow head.
+func (f *mp4File) table(x box, head, size int) (int, error) {
+	n := x.end - x.payload
+	if n < head {
+		return 0, malformed("short %s box", x.typ)
+	}
+	count := uint64(binary.BigEndian.Uint32(f.b[x.payload+head-4:]))
+	if count > uint64((n-head)/size) {
+		return 0, malformed("%s declares %d entries", x.typ, count)
+	}
+	return int(count), nil
+}
+
+// samples notes where a track's samples lie and holds the clip's length to
+// the sum of their times.
+func (f *mp4File) samples(stbl []box, scale uint64) error {
+	u32 := func(p int) uint64 { return uint64(binary.BigEndian.Uint32(f.b[p:])) }
+	stts, err := one(stbl, "stts")
+	if err != nil {
+		return err
+	}
+	n, err := f.table(stts, 8, 8)
+	if err != nil {
+		return err
+	}
+	var ticks uint64
+	for i := range n {
+		p := stts.payload + 8 + i*8
+		t := u32(p) * u32(p+4) // of two 32-bit numbers
+		if ticks += t; ticks < t {
+			return malformed("stts overflows")
+		}
+	}
+	if err := f.setDuration(ticks, scale); err != nil {
+		return err
+	}
+
+	stsz, err := one(stbl, "stsz")
+	if err != nil {
+		return err
+	}
+	if stsz.end-stsz.payload < 12 {
+		return malformed("short stsz box")
+	}
+	same, left := u32(stsz.payload+4), u32(stsz.payload+8)
+	if same == 0 {
+		if _, err := f.table(stsz, 12, 4); err != nil {
+			return err
+		}
+	}
+	stsc, err := one(stbl, "stsc")
+	if err != nil {
+		return err
+	}
+	runs, err := f.table(stsc, 8, 12)
+	if err != nil {
+		return err
+	}
+	width := 4
+	stco, ok := findBox(stbl, "stco")
+	if co64, large := findBox(stbl, "co64"); large {
+		if ok {
+			return malformed("both stco and co64")
+		}
+		stco, width = co64, 8
+	} else if !ok {
+		return malformed("no stco box")
+	}
+	if countBoxes(stbl, stco.typ) > 1 {
+		return malformed("a second %s box", stco.typ)
+	}
+	chunks, err := f.table(stco, 8, width)
+	if err != nil {
+		return err
+	}
+	if len(f.used)+chunks > maxMP4Chunks {
+		return malformed("too many chunks")
+	}
+	sample, run := 0, -1
+	for c := range chunks {
+		for run+1 < runs && u32(stsc.payload+8+(run+1)*12) <= uint64(c+1) {
+			run++
+		}
+		if run < 0 {
+			return malformed("stsc does not begin with the first chunk")
+		}
+		k := min(u32(stsc.payload+8+run*12+4), left)
+		left -= k
+		size := k * same // of two 32-bit numbers
+		if same == 0 {
+			for range k {
+				size += u32(stsz.payload + 12 + sample*4)
+				sample++
+			}
+		}
+		at := u32(stco.payload + 8 + c*width)
+		if width == 8 {
+			at = binary.BigEndian.Uint64(f.b[stco.payload+8+c*width:])
+		}
+		if at > uint64(f.size) || size > uint64(f.size)-at {
+			return malformed("a chunk past the end of the file")
+		}
+		if size > 0 {
+			f.used = append(f.used, span{int64(at), int64(at + size)})
+		}
+	}
+	if left > 0 {
+		return malformed("%d samples in no chunk", left)
+	}
+	return nil
 }
 
 func mp4Fragmented() error {
-	return fmt.Errorf("%w: a fragmented MP4; make it a plain one (ffmpeg -i in.mp4 -c copy -movflags +faststart out.mp4)", ErrTypeRefused)
+	return fmt.Errorf("%w: a fragmented MP4; make it a plain one: %s", ErrTypeRefused, fixMP4)
 }
 
 // freeBox turns the box of size bytes at off, whose header is hdr long, into
@@ -121,18 +267,14 @@ func (s *clip) freeBox(off, hdr, size int64) {
 	s.overwrite(off+hdr, size-hdr, nil)
 }
 
-// itemsElsewhere refuses a box about to be emptied that holds an item
-// location table: its items' bytes may lie in mdat, where they would stay.
-func itemsElsewhere(b []byte) error {
-	if bytes.Contains(b, []byte("iloc")) {
-		return malformed("metadata that lies outside its own box; remux it (ffmpeg -i in.mp4 -c copy out.mp4)")
-	}
-	return nil
-}
-
 // kids lists x's children that are kept and frees the rest.
 func (f *mp4File) kids(x box, keep []string) ([]box, error) {
-	all, err := children(f.b, x, 0)
+	return f.kidsAfter(x, 0, keep)
+}
+
+// kidsAfter is kids for a box whose children follow fields of n bytes.
+func (f *mp4File) kidsAfter(x box, n int, keep []string) ([]box, error) {
+	all, err := children(f.b, x, n)
 	if err != nil {
 		return nil, err
 	}
@@ -144,9 +286,6 @@ func (f *mp4File) kids(x box, keep []string) ([]box, error) {
 		if slices.Contains(keep, k.typ) {
 			out = append(out, k)
 		} else {
-			if err := itemsElsewhere(f.b[k.start:k.end]); err != nil {
-				return nil, err
-			}
 			f.freeBox(f.base+int64(k.start), int64(k.payload-k.start), int64(k.end-k.start))
 		}
 	}
@@ -179,7 +318,7 @@ func (f *mp4File) moov() error {
 	if err != nil {
 		return err
 	}
-	if err := f.times(mvhd, true); err != nil {
+	if _, err := f.times(mvhd, true); err != nil {
 		return err
 	}
 	if countBoxes(kids, "trak") > maxClipTracks {
@@ -200,19 +339,20 @@ func (f *mp4File) moov() error {
 }
 
 // times clears the creation and change times that open an mvhd, tkhd or mdhd
-// box and, with scale, reads the time scale and duration that follow them.
-func (f *mp4File) times(x box, scale bool) error {
+// box and, with scale, reads the time scale, which it returns, and the
+// duration that follow them.
+func (f *mp4File) times(x box, scale bool) (uint64, error) {
 	p := f.b[x.payload:x.end]
 	w := 4 // version 0: 32-bit times
 	if len(p) > 0 && p[0] == 1 {
 		w = 8
 	}
 	if len(p) < 4+3*w+4 {
-		return malformed("short %s box", x.typ)
+		return 0, malformed("short %s box", x.typ)
 	}
 	f.overwrite(f.base+int64(x.payload)+4, int64(2*w), nil)
 	if !scale {
-		return nil
+		return 0, nil
 	}
 	ts := uint64(binary.BigEndian.Uint32(p[4+2*w:]))
 	d := uint64(binary.BigEndian.Uint32(p[8+2*w:]))
@@ -222,9 +362,9 @@ func (f *mp4File) times(x box, scale bool) error {
 		unknown = d == 1<<64-1
 	}
 	if unknown {
-		return nil
+		return ts, nil
 	}
-	return f.setDuration(d, ts)
+	return ts, f.setDuration(d, ts)
 }
 
 func (f *mp4File) trak(x box) error {
@@ -236,7 +376,7 @@ func (f *mp4File) trak(x box) error {
 	if err != nil {
 		return err
 	}
-	if err := f.times(tkhd, false); err != nil {
+	if _, err := f.times(tkhd, false); err != nil {
 		return err
 	}
 	mdia, err := one(kids, "mdia")
@@ -255,14 +395,15 @@ func (f *mp4File) trak(x box) error {
 	}
 	kind := string(f.b[hdlr.payload+8 : hdlr.payload+12])
 	if kind != "vide" && kind != "soun" {
-		return dataTrack(fmt.Sprintf("%q", kind))
+		return dataTrack(fmt.Sprintf("%q", kind), fixMP4)
 	}
-	f.overwrite(f.base+int64(hdlr.payload)+20, int64(hdlr.end-hdlr.payload-20), nil) // the track's name
+	f.overwrite(f.base+int64(hdlr.payload)+12, int64(hdlr.end-hdlr.payload-12), nil) // reserved, and the track's name
 	mdhd, err := one(kids, "mdhd")
 	if err != nil {
 		return err
 	}
-	if err := f.times(mdhd, true); err != nil {
+	scale, err := f.times(mdhd, true)
+	if err != nil {
 		return err
 	}
 	minf, err := one(kids, "minf")
@@ -286,6 +427,9 @@ func (f *mp4File) trak(x box) error {
 	if kids, err = f.kids(stbl, mp4Stbl); err != nil {
 		return err
 	}
+	if err := f.samples(kids, scale); err != nil {
+		return err
+	}
 	stsd, err := one(kids, "stsd")
 	if err != nil {
 		return err
@@ -301,11 +445,11 @@ func (f *mp4File) trak(x box) error {
 		if err := f.setVideo(entries[0].typ); err != nil {
 			return err
 		}
-		if tkhd.end-tkhd.payload < 8 {
-			return malformed("short tkhd box")
-		}
 	}
 	for _, e := range entries {
+		if e.typ != entries[0].typ {
+			return fmt.Errorf("%w: a track of several codecs (%q, %q)", ErrTypeRefused, entries[0].typ, e.typ)
+		}
 		if kind == "vide" {
 			err = f.videoEntry(e)
 		} else {
@@ -315,12 +459,42 @@ func (f *mp4File) trak(x box) error {
 			return err
 		}
 	}
+	if kind == "vide" {
+		return f.shown(tkhd)
+	}
+	return nil
+}
+
+// shown sets the size a video track asks to be shown at: its header's, which
+// counts pixels that are not square, turned as the header's matrix turns it.
+// A phone held upright writes a wide picture and a quarter turn.
+func (f *mp4File) shown(tkhd box) error {
+	at := 40 // of the matrix, version 0: 32-bit times
+	if f.b[tkhd.payload] == 1 {
+		at = 52
+	}
+	p := f.b[tkhd.payload:tkhd.end]
+	if len(p) < at+44 {
+		return malformed("short tkhd box")
+	}
+	u32 := func(i int) uint32 { return binary.BigEndian.Uint32(p[at+i:]) }
+	w, h := uint64(u32(36)>>16), uint64(u32(40)>>16) // 16.16
+	if w == 0 || h == 0 {
+		w, h = uint64(f.info.Width), uint64(f.info.Height)
+	}
+	if u32(0) == 0 && u32(16) == 0 && u32(4) != 0 && u32(12) != 0 {
+		w, h = h, w
+	}
+	if err := canvas(w, h); err != nil {
+		return err
+	}
+	f.info.Width, f.info.Height = int(w), int(h)
 	return nil
 }
 
 // selfContained holds every data reference of a track to this file: flag 1.
 func (f *mp4File) selfContained(dinf box) error {
-	kids, err := children(f.b, dinf, 0)
+	kids, err := f.kids(dinf, mp4Dinf)
 	if err != nil {
 		return err
 	}
@@ -336,6 +510,7 @@ func (f *mp4File) selfContained(dinf box) error {
 		if r.end-r.payload < 4 || f.b[r.payload+3]&1 == 0 {
 			return fmt.Errorf("%w: its samples lie in another file", ErrTypeRefused)
 		}
+		f.overwrite(f.base+int64(r.payload)+4, int64(r.end-r.payload-4), nil) // a location, unused
 	}
 	return nil
 }
@@ -344,13 +519,18 @@ func (f *mp4File) videoEntry(e box) error {
 	if !mp4Video[e.typ] {
 		return codecRefused(e.typ, mp4VideoCodecs)
 	}
-	if e.end-e.payload < 78 {
+	const fixed = 78 // a VisualSampleEntry's own fields
+	if e.end-e.payload < fixed {
 		return malformed("short %s sample entry", e.typ)
 	}
+	f.overwrite(f.base+int64(e.payload)+42, 32, nil) // compressorname
+	if _, err := f.kidsAfter(e, fixed, mp4VideoExt); err != nil {
+		return err
+	}
 	p := f.b[e.payload:]
-	f.info.Width = max(f.info.Width, int(binary.BigEndian.Uint16(p[24:])))
-	f.info.Height = max(f.info.Height, int(binary.BigEndian.Uint16(p[26:])))
-	return nil
+	w, h := binary.BigEndian.Uint16(p[24:]), binary.BigEndian.Uint16(p[26:])
+	f.info.Width, f.info.Height = int(w), int(h)
+	return canvas(uint64(w), uint64(h))
 }
 
 func (f *mp4File) audioEntry(e box) error {
@@ -361,11 +541,11 @@ func (f *mp4File) audioEntry(e box) error {
 	if e.end-e.payload < fixed {
 		return malformed("short %s sample entry", e.typ)
 	}
+	kids, err := f.kidsAfter(e, fixed, mp4AudioExt)
+	if err != nil {
+		return err
+	}
 	if e.typ == "mp4a" {
-		kids, err := children(f.b, e, fixed)
-		if err != nil {
-			return err
-		}
 		esds, err := one(kids, "esds")
 		if err != nil {
 			return err
@@ -374,7 +554,9 @@ func (f *mp4File) audioEntry(e box) error {
 			return codecRefused(fmt.Sprintf("mp4a.%02x", oti), mp4AudioCodecs)
 		}
 	}
-	f.info.AudioCodec = e.typ
+	if f.info.AudioCodec == "" {
+		f.info.AudioCodec = e.typ
+	}
 	return nil
 }
 

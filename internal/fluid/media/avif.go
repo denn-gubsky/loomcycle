@@ -19,10 +19,17 @@ type box struct {
 	start, payload, end int
 }
 
+// maxBoxes bounds one list of boxes: far more than a picture's items or a
+// video's tables, few enough that a file of empty ones costs no memory.
+const maxBoxes = 1 << 16
+
 // boxes lists the boxes in b[from:to].
 func boxes(b []byte, from, to int) ([]box, error) {
 	var out []box
 	for p := from; p < to; {
+		if len(out) == maxBoxes {
+			return nil, malformed("too many boxes")
+		}
 		if to-p < 8 {
 			return nil, malformed("box header past the end")
 		}
