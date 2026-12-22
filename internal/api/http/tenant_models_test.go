@@ -205,12 +205,15 @@ func TestTenantModels_FallbackStaysInTheTenantsListAndOutOfCode(t *testing.T) {
 // operator's order puts first. A tenant's order may not make that choice.
 func TestTenantModels_ATenantsOrderDoesNotDecideWhetherAnAgentRunsAsCode(t *testing.T) {
 	mixed := config.AgentDef{Tier: "middle", Models: map[string][]config.TierCandidate{
-		"middle": {{Provider: "script", Model: "robot"}, {Provider: "primary", Model: "model-a"}}}}
+		"middle": {{Model: "fast"}, {Provider: "script", Model: "robot"}, {Provider: "primary", Model: "model-a"}}}}
 	for doc, refused := range map[string]bool{
 		`{"provider_priority":["primary","secondary"]}`:                            true,
 		`{"user_tiers":{"default":{"provider_priority":["primary","secondary"]}}}`: true,
 		`{"user_tiers":{"default":{"retry_attempts":2}}}`:                          false,
-		`{"tiers":{"middle":[{"provider":"secondary","model":"model-b"}]}}`:        false,
+		// Pointed at a model that does not exist, the first entry is passed over.
+		`{"models":{"fast":{"provider":"primary","model":"gone"}}}`:         true,
+		`{"models":{"other":{"provider":"primary","model":"gone"}}}`:        false,
+		`{"tiers":{"middle":[{"provider":"secondary","model":"model-b"}]}}`: false,
 	} {
 		srv, _, _ := tenantModelsServer(t)
 		setModels(t, srv, store.ModelConfigTenant, "acme", doc)
@@ -221,7 +224,7 @@ func TestTenantModels_ATenantsOrderDoesNotDecideWhetherAnAgentRunsAsCode(t *test
 		if err := brokenRoute(models, mixed, ""); (err != nil) != refused {
 			t.Errorf("%s: %v, want refused %v", doc, err, refused)
 		}
-		if err := brokenRoute(models, config.AgentDef{Tier: "middle", Models: map[string][]config.TierCandidate{"middle": mixed.Models["middle"][1:]}}, ""); err != nil {
+		if err := brokenRoute(models, config.AgentDef{Tier: "middle", Models: map[string][]config.TierCandidate{"middle": mixed.Models["middle"][2:]}}, ""); err != nil {
 			t.Errorf("%s: an all-model list is refused: %v", doc, err)
 		}
 	}
@@ -230,6 +233,18 @@ func TestTenantModels_ATenantsOrderDoesNotDecideWhetherAnAgentRunsAsCode(t *test
 	models, _ := srv.tenantModels(context.Background(), "acme")
 	if err := brokenRoute(models, mixed, "trial"); err == nil {
 		t.Error("a user tier the tenant made, which limits no provider, chose between code and a model")
+	}
+
+	// The operator's own mixed tier: the same alias would decide.
+	srv, _, _ = tenantModelsServer(t)
+	srv.cfg().Tiers["both"] = mixed.Models["middle"]
+	setModels(t, srv, store.ModelConfigTenant, "acme", `{"models":{"fast":{"provider":"primary","model":"gone"}}}`)
+	models, _ = srv.tenantModels(context.Background(), "acme")
+	if err := brokenRoute(models, config.AgentDef{Tier: "both"}, ""); err == nil {
+		t.Error("a tenant's alias chose between code and a model in the operator's tier")
+	}
+	if err := brokenRoute(models, config.AgentDef{Tier: "middle"}, ""); err != nil {
+		t.Errorf("an all-model tier is refused: %v", err)
 	}
 }
 
