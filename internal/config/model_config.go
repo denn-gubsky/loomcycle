@@ -3,6 +3,8 @@ package config
 import (
 	"fmt"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
 // ModelConfigConfig is the `model_config:` block (RFC IU): what the model
@@ -32,6 +34,28 @@ type ModelTenantPolicy struct {
 	// OperatorKey is "allow" (the default) or "deny": whether the tenant's
 	// runs may spend the operator's provider keys.
 	OperatorKey string `yaml:"operator_key,omitempty" json:"operator_key,omitempty"`
+}
+
+// UnmarshalYAML refuses a null and an unknown key. Either would leave a field
+// unset, and an unset list allows everything: `models:` with nothing after it,
+// or `modles: []`, would do the opposite of what its writer meant.
+func (p *ModelTenantPolicy) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind != yaml.MappingNode {
+		return fmt.Errorf("line %d: model_config.tenant_policy must be a mapping", n.Line)
+	}
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		k, v := n.Content[i], n.Content[i+1]
+		switch k.Value {
+		case "self_service", "providers", "models", "own_providers", "operator_key":
+		default:
+			return fmt.Errorf("line %d: model_config.tenant_policy: unknown field %q", k.Line, k.Value)
+		}
+		if v.Tag == "!!null" {
+			return fmt.Errorf("line %d: model_config.tenant_policy.%s is empty: leave it out for the default, or use [] for none", k.Line, k.Value)
+		}
+	}
+	type plain ModelTenantPolicy
+	return n.Decode((*plain)(p))
 }
 
 // Validate checks the values that are set.

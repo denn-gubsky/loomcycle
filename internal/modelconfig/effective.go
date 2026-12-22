@@ -45,9 +45,24 @@ type Effective struct {
 	userListOrder map[string]map[string]bool // user tier → tier
 	sources       map[string]string
 	problems      map[string]string
-	hidden        map[string]string // alias a layer hid and nothing set again → who hid it
+	hidden        map[string]hiddenAlias // hidden by a layer, and not set again
 	newUserTiers  map[string]bool
 	layered       bool
+}
+
+// hiddenAlias is an alias a layer took away.
+type hiddenAlias struct {
+	by string
+	// beside: the name was an alias next to an explicit provider too. A stored
+	// alias is not one there, so hiding it leaves such a pair alone.
+	beside bool
+}
+
+// hides says which layer hides alias name for a definition that names it, with
+// an explicit provider or without.
+func (e *Effective) hides(provider, name string) (by string, ok bool) {
+	h, ok := e.hidden[name]
+	return h.by, ok && (provider == "" || h.beside)
 }
 
 // Layered reports whether any stored layer changed the operator's YAML.
@@ -107,8 +122,14 @@ func (e *Effective) TierProblem(userTier, tier string) error {
 		if err := e.problemAt(path + ".tiers." + tier); err != nil || e.UserTierListOrder(userTier, tier) {
 			return err
 		}
-	} else if err := e.problemAt("tiers." + tier); err != nil {
-		return err
+	} else {
+		// A hidden user tier brought back without the list it had.
+		if err := e.problemAt(path + ".tiers." + tier); err != nil {
+			return err
+		}
+		if err := e.problemAt("tiers." + tier); err != nil {
+			return err
+		}
 	}
 	switch {
 	case len(ut.ProviderPriority) > 0:
@@ -126,7 +147,7 @@ func (e *Effective) ModelProblem(provider, model string) error {
 	if model == "" {
 		return nil
 	}
-	if by, gone := e.hidden[model]; gone {
+	if by, gone := e.hides(provider, model); gone {
 		return Problem{Path: "models." + model, Message: "the " + by + " configuration hides this alias"}
 	}
 	if provider != "" && e.Config.Models[model].Stored {
@@ -153,7 +174,7 @@ func Build(base *config.Config, deployment, tenant *Layer, policy Policy) *Effec
 		Config: base, Policy: policy,
 		listOrder: map[string]bool{}, userListOrder: map[string]map[string]bool{},
 		sources: map[string]string{}, problems: map[string]string{},
-		hidden: map[string]string{}, newUserTiers: map[string]bool{},
+		hidden: map[string]hiddenAlias{}, newUserTiers: map[string]bool{},
 	}
 	if deployment.Empty() && tenant.Empty() {
 		return e
@@ -170,7 +191,9 @@ func Build(base *config.Config, deployment, tenant *Layer, policy Policy) *Effec
 	c.Pricing.Models = cloned(base.Pricing.Models)
 	e.Config = &c
 
-	b := &builder{e: e, known: base.KnownProviderIDs()}
+	b := &builder{e: e, known: base.KnownProviderIDs(), gone: gone{
+		models: map[string]config.ModelRef{}, tiers: map[string][]config.TierCandidate{}, userTiers: map[string]config.UserTier{},
+	}}
 	b.apply(deployment, SourceDeployment)
 	b.apply(tenant, SourceTenant)
 	b.check()
@@ -187,6 +210,24 @@ func cloned[K comparable, V any](m map[K]V) map[K]V {
 type builder struct {
 	e     *Effective
 	known map[string]bool
+	// was holds the aliases as they stood before the layer being applied,
+	// those an earlier layer hid included. What a list ran on before this
+	// layer is read with it: with the aliases as this layer leaves them, a
+	// layer that also retargets the alias of a code provider would make a list
+	// that runs code look like one that does not.
+	was map[string]config.ModelRef
+	// wasTiers is the same for the library's lists, which a user tier without
+	// its own runs.
+	wasTiers map[string][]config.TierCandidate
+	gone     gone
+}
+
+// gone is what earlier layers hid. Bringing a name back is a change of what it
+// was, not a new entry: an agent that names it ran on the old one.
+type gone struct {
+	models    map[string]config.ModelRef
+	tiers     map[string][]config.TierCandidate
+	userTiers map[string]config.UserTier
 }
 
 // problem records the first thing wrong at path: later ones usually follow
@@ -207,6 +248,10 @@ func (b *builder) apply(l *Layer, source string) {
 	}
 	c := b.e.Config
 	b.sizes(l)
+	b.was = maps.Clone(b.gone.models)
+	maps.Copy(b.was, c.Models)
+	b.wasTiers = maps.Clone(b.gone.tiers)
+	maps.Copy(b.wasTiers, c.Tiers)
 	// An entry a layer both hides and sets is a contradiction (reported), and
 	// setting it is the safer reading.
 	hide := Hide{}
@@ -224,7 +269,7 @@ func (b *builder) apply(l *Layer, source string) {
 		b.replace(path)
 		both(path, hide.Models, name)
 		b.checkAlias(path, name, a, source)
-		was, had := c.Models[name]
+		was, had := b.was[name]
 		c.Models[name] = a.ref(was, had)
 		delete(b.e.hidden, name)
 		b.e.sources[path] = source
@@ -251,7 +296,7 @@ func (b *builder) apply(l *Layer, source string) {
 		path := "tiers." + tier
 		b.replace(path)
 		both(path, hide.Tiers, tier)
-		b.checkRunsCode(path, c.Tiers[tier], source)
+		b.checkRunsCode(path, b.wasTiers[tier], source)
 		b.checkList(path, tier, list, source)
 		c.Tiers[tier] = candidates(list)
 		b.e.sources[path] = source
@@ -294,14 +339,19 @@ func (b *builder) hide(l *Layer, source string) {
 			continue
 		}
 		b.replace(path)
-		b.e.hidden[name] = source
 		ref, ok := c.Models[name]
 		if !ok {
+			if _, already := b.e.hidden[name]; !already {
+				b.e.hidden[name] = hiddenAlias{by: source}
+			}
 			// Gone since: there is nothing left to hide, but a definition
 			// naming it is still broken.
 			continue
 		}
 		b.checkShadow(path, ref, source)
+		_, beside := ref.BesideProvider()
+		b.e.hidden[name] = hiddenAlias{by: source, beside: beside}
+		b.gone.models[name] = ref
 		delete(c.Models, name)
 		b.e.sources[path] = source
 	}
@@ -311,6 +361,9 @@ func (b *builder) hide(l *Layer, source string) {
 		}
 		b.replace("tiers." + tier)
 		b.checkRunsCode("tiers."+tier, c.Tiers[tier], source)
+		if list, ok := c.Tiers[tier]; ok {
+			b.gone.tiers[tier] = list
+		}
 		delete(c.Tiers, tier)
 		delete(b.e.listOrder, tier)
 		b.e.sources["tiers."+tier] = source
@@ -329,10 +382,13 @@ func (b *builder) hide(l *Layer, source string) {
 			b.checkRunsCode(path, list, source)
 			b.replace(path + ".tiers." + tier)
 		}
-		for _, f := range []string{"provider_priority", "max_fallback_attempts", "retry_attempts", "rate_limit_cooldown_ms"} {
+		for _, f := range []string{"provider_priority", "fallback_on_error", "max_fallback_attempts", "retry_attempts", "rate_limit_cooldown_ms"} {
 			b.replace(path + "." + f)
 		}
 		delete(b.e.newUserTiers, name)
+		if ut, ok := c.UserTiers[name]; ok {
+			b.gone.userTiers[name] = ut
+		}
 		delete(c.UserTiers, name)
 		delete(b.e.userListOrder, name)
 		b.e.sources[path] = source
@@ -348,7 +404,7 @@ func (b *builder) checkRunsCode(path string, was []config.TierCandidate, source 
 		return
 	}
 	for _, cand := range was {
-		if p, _, _ := config.ExpandModelAlias(b.e.Config.Models, cand.Provider, cand.Model); runsCode(b.e.Config, p) {
+		if p, _, _ := config.ExpandModelAlias(b.was, cand.Provider, cand.Model); runsCode(b.e.Config, p) {
 			b.problem(path, "the operator's configuration here runs agents as code (provider %q), which a tenant may not change", p)
 			return
 		}
@@ -383,7 +439,7 @@ func (b *builder) checkAlias(path, name string, a Alias, source string) {
 	if msg := badName(name); msg != "" {
 		b.problem(path, "%s", msg)
 	}
-	if was, ok := b.e.Config.Models[name]; ok {
+	if was, ok := b.was[name]; ok {
 		b.checkShadow(path, was, source)
 	}
 	if a.Provider == "" {
@@ -474,6 +530,9 @@ func (b *builder) userTier(name string, in UserTier, source string) {
 	if !had {
 		b.e.newUserTiers[name] = true
 		b.replace(path)
+		for tier, list := range b.gone.userTiers[name].Tiers {
+			b.checkRunsCode(path+".tiers."+tier, list, source)
+		}
 	}
 	if msg := badName(name); msg != "" {
 		b.problem(path, "%s", msg)
@@ -489,7 +548,7 @@ func (b *builder) userTier(name string, in UserTier, source string) {
 	if len(in.ProviderPriority) > 0 {
 		b.replace(path + ".provider_priority")
 		b.checkPriority(path+".provider_priority", in.ProviderPriority, source)
-		for tier, list := range c.Tiers {
+		for tier, list := range b.wasTiers {
 			if len(ut.Tiers[tier]) == 0 {
 				b.checkRunsCode(path+".provider_priority", list, source)
 			}
@@ -507,16 +566,34 @@ func (b *builder) userTier(name string, in UserTier, source string) {
 		// Without a list of its own the user tier runs the library's.
 		was := ut.Tiers[tier]
 		if len(was) == 0 {
-			was = b.e.Config.Tiers[tier]
+			was = b.wasTiers[tier]
 		}
 		b.checkRunsCode(p, was, source)
+		b.checkRunsCode(p, b.gone.userTiers[name].Tiers[tier], source)
 		b.checkList(p, tier, list, source)
 		ut.Tiers[tier] = candidates(list)
 		b.e.sources[p] = source
 		order[tier] = len(in.ProviderPriority) == 0
 	}
 	if in.FallbackOnError != nil {
-		ut.FallbackOnError = *in.FallbackOnError
+		p := path + ".fallback_on_error"
+		b.replace(p)
+		// Turned on over a list that also names a code provider, a failed
+		// model call would send a prompt agent's run there. No tier asks about
+		// this path, so the value is not taken rather than only reported.
+		if *in.FallbackOnError && !ut.FallbackOnError {
+			for tier, list := range b.wasTiers {
+				if len(ut.Tiers[tier]) == 0 {
+					b.checkRunsCode(p, list, source)
+				}
+			}
+			for _, list := range ut.Tiers {
+				b.checkRunsCode(p, list, source)
+			}
+		}
+		if _, refused := b.e.problems[p]; !refused {
+			ut.FallbackOnError = *in.FallbackOnError
+		}
 	}
 	for _, f := range []struct {
 		name string
@@ -573,7 +650,7 @@ func (b *builder) defaults(d Defaults, source string) {
 		if provider == "" {
 			provider = ref.Provider
 		}
-	} else if _, gone := b.e.hidden[model]; gone {
+	} else if _, gone := b.e.hides(provider, model); gone {
 		b.problem("defaults", "alias %q is hidden", model)
 		return
 	}
@@ -689,7 +766,7 @@ func (b *builder) checkMerged(path string, list []config.TierCandidate) {
 			b.problem(path, "%v", err)
 			continue
 		}
-		if by, gone := b.e.hidden[cand.Model]; gone {
+		if by, gone := b.e.hides(cand.Provider, cand.Model); gone {
 			b.problem(path, "it names alias %q, which the %s configuration hides", cand.Model, by)
 			continue
 		}

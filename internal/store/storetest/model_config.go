@@ -92,11 +92,7 @@ func testModelConfigStaleBase(t *testing.T, s store.Store) {
 	var wg sync.WaitGroup
 	errs := make([]error, 8)
 	for i := range errs {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			_, errs[i] = s.ModelConfigAppend(ctx, row, 1)
-		}()
+		wg.Go(func() { _, errs[i] = s.ModelConfigAppend(ctx, row, 1) })
 	}
 	wg.Wait()
 	won := 0
@@ -158,10 +154,5 @@ func testModelConfigPolicy(t *testing.T, s store.Store) {
 	}
 	if list, err := s.ModelConfigPolicyList(ctx); err != nil || !reflect.DeepEqual(list, []store.ModelConfigPolicyRow{acme}) {
 		t.Errorf("list = %+v, %v", list, err)
-	}
-	for _, want := range []bool{true, false} {
-		if had, err := s.ModelConfigPolicyDelete(ctx, "acme"); err != nil || had != want {
-			t.Errorf("delete = %v, %v; want %v", had, err, want)
-		}
 	}
 }

@@ -161,11 +161,3 @@ func ModelConfigPolicyPut(ctx context.Context, q Querier, row store.ModelConfigP
 	}
 	return nil
 }
-
-func ModelConfigPolicyDelete(ctx context.Context, q Querier, tenantID string) (bool, error) {
-	n, err := q.Exec(ctx, `DELETE FROM model_config_policies WHERE tenant_id = ?`, tenantID)
-	if err != nil {
-		return false, fmt.Errorf("model_config_policy delete: %w", err)
-	}
-	return n > 0, nil
-}

@@ -36,7 +36,3 @@ func (s *Store) ModelConfigPolicyGet(ctx context.Context, tenantID string) (stor
 func (s *Store) ModelConfigPolicyPut(ctx context.Context, row store.ModelConfigPolicyRow) error {
 	return sqlshared.ModelConfigPolicyPut(ctx, s.shared(), row)
 }
-
-func (s *Store) ModelConfigPolicyDelete(ctx context.Context, tenantID string) (bool, error) {
-	return sqlshared.ModelConfigPolicyDelete(ctx, s.shared(), tenantID)
-}

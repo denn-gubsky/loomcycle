@@ -576,3 +576,105 @@ func TestPatch_RefusesWhatWouldBeLostWithoutAWord(t *testing.T) {
 		t.Errorf("a %d byte patch was stored as %d bytes, over what Decode reads", b.Len(), len(body))
 	}
 }
+
+// A layer that also retargets or hides the alias of a code provider does not
+// make the lists that name it look like lists of models.
+func TestBuild_ATenantCannotTakeACodeListByMovingItsAliasToo(t *testing.T) {
+	c := base()
+	c.Tiers["low"] = []config.TierCandidate{{Model: "robot"}}
+	c.UserTiers["free"].Tiers["high"] = []config.TierCandidate{{Model: "robot"}}
+	c.Tiers["high"] = []config.TierCandidate{{Model: "robot"}}
+	for _, alias := range []string{`"models":{"robot":{"provider":"openai","model":"m"}}`, `"hide":{"models":["robot"]}`} {
+		e := Build(c, nil, layer(t, `{`+alias+`,"tiers":{"low":["cheap"]},"user_tiers":{"free":{"tiers":{"high":["cheap"]}}}}`), DefaultPolicy())
+		if err := e.TierProblem("", "low"); err == nil {
+			t.Errorf("%s: the library's code tier was taken: %v", alias, e.Config.Tiers["low"])
+		}
+		if err := e.TierProblem("free", "high"); err == nil {
+			t.Errorf("%s: a user tier's code list was taken", alias)
+		}
+	}
+	// Nor by replacing the library's list and the user tier's in one layer.
+	e := Build(c, nil, layer(t, `{"tiers":{"low":["cheap"]},"user_tiers":{"default":{"tiers":{"low":["cheap"]}}}}`), DefaultPolicy())
+	if err := e.TierProblem("", "low"); err == nil {
+		t.Error("the default user tier left the library's code list")
+	}
+}
+
+// What the operator hid was code too: an agent that names it stays stopped.
+func TestBuild_ATenantCannotBringAHiddenCodeNameBackAsAModel(t *testing.T) {
+	c := base()
+	c.Tiers["low"] = []config.TierCandidate{{Model: "robot"}}
+	c.UserTiers["ops"] = config.UserTier{Tiers: map[string][]config.TierCandidate{"high": {{Model: "robot"}}}}
+	dep := layer(t, `{"hide":{"models":["robot"],"tiers":["low"],"user_tiers":["ops"]}}`)
+	e := Build(c, dep, layer(t, `{"models":{"robot":{"provider":"openai","model":"m"}},"tiers":{"low":["cheap"]},
+		"user_tiers":{"ops":{"tiers":{"high":["cheap"],"low":["cheap"]}}}}`), DefaultPolicy())
+	for what, err := range map[string]error{
+		"the alias": e.ModelProblem("", "robot"), "the tier": e.TierProblem("", "low"),
+		"the user tier": e.TierProblem("ops", "high"), "the tier, in a user tier": e.TierProblem("ops", "low"),
+	} {
+		if err == nil || !strings.Contains(err.Error(), "runs agents as code") {
+			t.Errorf("%s came back as a model: %v", what, err)
+		}
+	}
+	// Bringing the user tier back without its code list is no way round it: the
+	// tier would then run the library's.
+	e = Build(c, dep, layer(t, `{"user_tiers":{"ops":{"tiers":{"middle":["cheap"]}}},"tiers":{"high":["cheap"]}}`), DefaultPolicy())
+	if err := e.TierProblem("ops", "high"); err == nil || !strings.Contains(err.Error(), "runs agents as code") {
+		t.Errorf("a code list left out of the user tier brought back: %v", err)
+	}
+	if err := e.TierProblem("ops", "middle"); err != nil {
+		t.Errorf("a tier that never ran code: %v", err)
+	}
+}
+
+func TestBuild_AnAliasBroughtBackKeepsItsMeaningBesideAProvider(t *testing.T) {
+	e := Build(base(), layer(t, `{"hide":{"models":["sonnet"]},"tiers":{"middle":["cheap"]}}`),
+		layer(t, `{"models":{"sonnet":{"provider":"openai","model":"gpt"}}}`), DefaultPolicy())
+	if p, m, _ := config.ExpandModelAlias(e.Config.Models, "anthropic", "sonnet"); p != "anthropic" || m != "claude-sonnet" {
+		t.Errorf("anthropic/sonnet runs as %s/%s, want the operator's meaning", p, m)
+	}
+}
+
+// A stored alias means nothing beside a provider, so hiding it does not either.
+func TestBuild_HidingAStoredAliasLeavesPairsThatNeverUsedIt(t *testing.T) {
+	c := base()
+	c.Tiers["low"] = []config.TierCandidate{{Provider: "anthropic", Model: "claude-x"}, {Provider: "anthropic", Model: "sonnet"}}
+	dep := layer(t, `{"models":{"claude-x":{"provider":"openai","model":"gpt"}}}`)
+	e := Build(c, dep, layer(t, `{"hide":{"models":["claude-x"]}}`), DefaultPolicy())
+	if err := e.TierProblem("", "low"); err != nil {
+		t.Errorf("a list naming the model claude-x: %v", err)
+	}
+	if err := e.ModelProblem("anthropic", "claude-x"); err != nil {
+		t.Errorf("a pin of the model claude-x: %v", err)
+	}
+	if err := e.ModelProblem("", "claude-x"); err == nil {
+		t.Error("the hidden alias still resolves on its own")
+	}
+	// The YAML's alias has its meaning beside a provider too.
+	e = Build(c, nil, layer(t, `{"hide":{"models":["sonnet"]}}`), DefaultPolicy())
+	if e.ModelProblem("anthropic", "sonnet") == nil || e.TierProblem("", "low") == nil {
+		t.Error("a pair that used the hidden alias runs on")
+	}
+}
+
+// Fallback moves a run down its list after an error, so turning it on over a
+// list that also names code can hand a prompt to it.
+func TestBuild_ATenantCannotTurnFallbackOnOverCode(t *testing.T) {
+	mixed := []config.TierCandidate{{Model: "cheap"}, {Model: "robot"}}
+	doc := `{"user_tiers":{"free":{"fallback_on_error":true}}}`
+	library, own := base(), base()
+	library.Tiers["low"] = mixed
+	own.UserTiers["free"].Tiers["high"] = mixed
+	for name, c := range map[string]*config.Config{"the library's list": library, "its own list": own} {
+		e := Build(c, nil, layer(t, doc), DefaultPolicy())
+		if p := problemText(e); e.Config.UserTiers["free"].FallbackOnError || !strings.Contains(p, "fallback_on_error: the operator's configuration here runs agents as code") {
+			t.Errorf("%s: fallback %v, problems %q", name, e.Config.UserTiers["free"].FallbackOnError, p)
+		}
+		if e := Build(c, layer(t, doc), nil, DefaultPolicy()); !e.Config.UserTiers["free"].FallbackOnError {
+			t.Errorf("%s: the operator's own layer was refused", name)
+		}
+	}
+	if e := Build(base(), nil, layer(t, doc), DefaultPolicy()); !e.Config.UserTiers["free"].FallbackOnError || len(e.Problems()) > 0 {
+		t.Errorf("a list of models: %s", problemText(e))
+	}
+}
