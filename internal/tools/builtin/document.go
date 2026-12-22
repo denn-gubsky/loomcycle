@@ -4363,6 +4363,16 @@ func (d *Document) readAssetRow(ctx context.Context, key sqlmem.ScopeKey, chunkI
 // allow reading the chunk's document: get_asset's question, answered as a miss
 // so the asset route cannot tell an unreadable image from an absent one.
 func (d *Document) ReadAsset(ctx context.Context, scope, chunkID string) (mediaType string, data []byte, ok bool, err error) {
+	return d.readAsset(ctx, scope, chunkID, "")
+}
+
+// ReadImageAsset is ReadAsset of a picture only: a clip's bytes are not read
+// to find out it is none.
+func (d *Document) ReadImageAsset(ctx context.Context, scope, chunkID string) (mediaType string, data []byte, ok bool, err error) {
+	return d.readAsset(ctx, scope, chunkID, ` AND media_type LIKE 'image/%'`)
+}
+
+func (d *Document) readAsset(ctx context.Context, scope, chunkID, only string) (mediaType string, data []byte, ok bool, err error) {
 	if d.Store == nil || d.SqlMem == nil {
 		return "", nil, false, fmt.Errorf("Document asset: requires SQL Memory (it is off on this server; a Postgres store needs LOOMCYCLE_SQLMEM_PG_DSN)")
 	}
@@ -4385,7 +4395,7 @@ func (d *Document) ReadAsset(ctx context.Context, scope, chunkID string) (mediaT
 			return "", nil, false, perr
 		}
 	}
-	res, err := d.query(ctx, key, `SELECT media_type, bytes FROM chunk_assets WHERE chunk_id = ? LIMIT 1`, chunkID)
+	res, err := d.query(ctx, key, `SELECT media_type, bytes FROM chunk_assets WHERE chunk_id = ?`+only+` LIMIT 1`, chunkID)
 	if err != nil {
 		return "", nil, false, err
 	}

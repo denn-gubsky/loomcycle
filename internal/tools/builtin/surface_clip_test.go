@@ -250,7 +250,7 @@ func TestSnapshotNotices_AVideoWithoutAPoster(t *testing.T) {
 	// The page cannot send the core's notice itself.
 	got, cut := snapshotNotices(tr, []workspace.SnapshotNotice{{Node: "w", Kind: "image_failed"}, {Node: "w", Kind: "media_poster_missing"}})
 	b, _ := json.Marshal(got)
-	if cut || string(b) != `[{"kind":"media_poster_missing","node":"v"},{"kind":"image_failed","node":"w"}]` {
+	if cut || string(b) != `[{"kind":"image_failed","node":"w"},{"kind":"media_poster_missing","node":"v"}]` {
 		t.Errorf("notices %s, cut %v", b, cut)
 	}
 }
@@ -370,5 +370,72 @@ func TestPinMedia_AShownClipThatIsGoneIsReadAgainOrKept(t *testing.T) {
 	f.mustPin(t, pinTree(t, node("h264-aac.mp4")), back)
 	if got := srcOf(t, back, "v", "src"); got.Media == gone {
 		t.Error("a clip that can be read again was not")
+	}
+}
+
+// countingStages counts the copies a pin starts.
+type countingStages struct {
+	SurfaceMediaStore
+	opened int
+}
+
+func (c *countingStages) SurfaceMediaStageOpen(ctx context.Context, tenantID string, size, maxTenantBytes int64) (string, error) {
+	c.opened++
+	return c.SurfaceMediaStore.SurfaceMediaStageOpen(ctx, tenantID, size, maxTenantBytes)
+}
+
+// A shown clip that is gone and no longer passes the check is copied once a
+// command, however many nodes show it, and such copies count to the bound.
+func TestPinMedia_AShownClipThatFailsIsReadOnce(t *testing.T) {
+	f := clipFixture(t)
+	mp4, err := os.ReadFile(filepath.Join(f.docs, "h264-aac.mp4"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	node := func(i int, file string) string {
+		return fmt.Sprintf(`{"id":"v%d","type":"video","src":{"volume":{"name":"docs","path":%q},"media":%q,"duration_ms":5}}`, i, file, strings.Repeat("d", 64))
+	}
+	var one, many []string
+	for i := range maxPinsPerCommand + 8 {
+		file := fmt.Sprintf("bad%d.mp4", i)
+		f.write(t, file, mp4[:len(mp4)/2])
+		one, many = append(one, node(i, "bad0.mp4")), append(many, node(i, file))
+	}
+	for name, c := range map[string]struct {
+		nodes []string
+		want  int
+	}{"one file": {one, 1}, "many files": {many, maxPinsPerCommand}} {
+		n := &countingStages{SurfaceMediaStore: f.st}
+		f.s.Media = n
+		f.mustPin(t, pinTree(t, c.nodes...), pinTree(t, append(c.nodes, `{"id":"t","type":"text","text":"x"}`)...))
+		if n.opened != c.want {
+			t.Errorf("%s: %d copies, want %d", name, n.opened, c.want)
+		}
+	}
+}
+
+// A node that turns from a sound to a video must show a video.
+func TestPinMedia_ASoundShownAsAVideoIsRefused(t *testing.T) {
+	f := clipFixture(t)
+	node := func(typ, src string) string { return `{"id":"n","type":"` + typ + `","src":` + src + `}` }
+	held := func(file, typ string) string {
+		tr := pinTree(t, node(typ, vol(file)))
+		f.mustPin(t, fluid.Tree{}, tr)
+		return string(fluid.FindNode(tr, "n").Props["src"])
+	}
+	sound := held("tags.mp3", "audio")
+	parsed, _ := fluid.ParseSource(json.RawMessage(sound))
+	for _, src := range []string{sound, `{"media":"` + parsed.Media + `"}`} {
+		if res, ok := f.s.pinMedia(f.ctx, "tnt", pinTree(t, node("audio", src)), pinTree(t, node("video", src))); ok || !strings.Contains(res.Text, "takes a video") {
+			t.Errorf("%s: ok=%v %s", src, ok, res.Text)
+		}
+	}
+	// A video's sound may be played; it is not read again for that.
+	video := held("h264-aac.mp4", "video")
+	n := &countingStages{SurfaceMediaStore: f.st}
+	f.s.Media = n
+	f.mustPin(t, pinTree(t, node("video", video)), pinTree(t, node("audio", video)))
+	if n.opened != 0 {
+		t.Error("the video was read again")
 	}
 }

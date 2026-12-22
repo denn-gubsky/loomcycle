@@ -63,10 +63,12 @@ func (s *Surface) mediaBounds() (perPicture, perTenant int64, clip media.ClipLim
 		}
 }
 
-// shownMedia is a hash a tree names: what it is used as and what it was
-// read from. The same hash used as something else is another one.
+// shownMedia is a hash a tree names: what it is used as (clip is the site's
+// Clip) and what it was read from. The same hash used as something else is
+// another one.
 type shownMedia struct {
 	role       fluid.SiteRole
+	clip       string
 	key, media string
 }
 
@@ -88,7 +90,10 @@ func (s *Surface) pinMedia(ctx context.Context, tenantID string, cur, next fluid
 	shown := map[shownMedia]int64{} // every hash cur names, with its length
 	for _, site := range fluid.SourceSites(cur) {
 		if src, ok := fluid.ParseSource(site.Raw()); ok && src.Media != "" {
-			shown[shownMedia{site.Role, src.Key(), src.Media}] = src.DurationMS
+			shown[shownMedia{site.Role, site.Clip, src.Key(), src.Media}] = src.DurationMS
+			if site.Clip == fluid.TypeVideo { // which a sound's node takes too
+				shown[shownMedia{site.Role, fluid.TypeAudio, src.Key(), src.Media}] = src.DurationMS
+			}
 		}
 	}
 	// Every hash the tree would keep must be one the tenant still holds: a
@@ -97,7 +102,7 @@ func (s *Surface) pinMedia(ctx context.Context, tenantID string, cur, next fluid
 	var held []string
 	for _, site := range sites {
 		if src, ok := fluid.ParseSource(site.Raw()); ok && src.Media != "" {
-			if _, ok := shown[shownMedia{site.Role, src.Key(), src.Media}]; ok || src.Kind == fluid.SourceMedia {
+			if _, ok := shown[shownMedia{site.Role, site.Clip, src.Key(), src.Media}]; ok || src.Kind == fluid.SourceMedia {
 				held = append(held, src.Media)
 			}
 		}
@@ -121,6 +126,7 @@ func (s *Surface) pinMedia(ctx context.Context, tenantID string, cur, next fluid
 		as  fluid.SiteRole
 	}
 	pinned := map[read]store.SurfaceMedia{}
+	unread := map[read]bool{} // tried and refused, for a source already shown
 	changed := false
 	for _, site := range sites {
 		raw := site.Raw()
@@ -129,7 +135,7 @@ func (s *Surface) pinMedia(ctx context.Context, tenantID string, cur, next fluid
 			continue
 		}
 		var m store.SurfaceMedia
-		length, kept := shown[shownMedia{site.Role, src.Key(), src.Media}]
+		length, kept := shown[shownMedia{site.Role, site.Clip, src.Key(), src.Media}]
 		switch {
 		case kept && (!gone[src.Media] || src.Kind == fluid.SourceMedia):
 			// A bare hash the surface already shows stays though the
@@ -147,10 +153,15 @@ func (s *Surface) pinMedia(ctx context.Context, tenantID string, cur, next fluid
 			var done bool
 			if m, done = pinned[at]; !done {
 				var refusal tools.Result
-				if m, refusal, ok = s.pinSource(ctx, tenantID, site.Node, src, at.as, len(pinned)); !ok {
+				ok = false
+				if !kept || !unread[at] {
+					m, refusal, ok = s.pinSource(ctx, tenantID, site.Node, src, at.as, len(pinned)+len(unread))
+				}
+				if !ok {
 					if !kept {
 						return refusal, false
 					}
+					unread[at] = true
 					// The surface already shows it (a restored one, whose clips
 					// never travel): it draws missing, as it did, and does not
 					// stop a patch that may be about something else.
@@ -192,11 +203,13 @@ func mediaStoreRefusal(ctx context.Context, tenantID string, err error) tools.Re
 }
 
 // pinSource reads a store source as what it is shown as and keeps it; had is
-// how many this command pinned already.
+// how many this command read already.
 func (s *Surface) pinSource(ctx context.Context, tenantID, node string, src fluid.Source, as fluid.SiteRole, had int) (m store.SurfaceMedia, refusal tools.Result, ok bool) {
 	switch {
 	case !s.Config.Media.Enabled || s.Media == nil:
 		return m, workspaceRefusal("media_off", fmt.Sprintf("node %q: a surface shows a file of the store only when workspace.surface.media.enabled is on; show a workspace file with src.file instead", node)), false
+	case !s.Config.Media.Video && (as == fluid.SiteClip || as == fluid.SiteCaptions):
+		return m, videoOff(node), false
 	case had >= maxPinsPerCommand:
 		return m, workspaceRefusal("media_too_many", fmt.Sprintf("one command pins at most %d store files; send the rest in a later patch", maxPinsPerCommand)), false
 	}

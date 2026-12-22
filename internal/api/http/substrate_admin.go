@@ -236,7 +236,7 @@ func (s *Server) handleSubstrateDocumentAsset(w http.ResponseWriter, r *http.Req
 	}
 	ctx := b.apply(r.Context())
 	doc := &builtin.Document{Store: s.store, SqlMem: s.sqlMem}
-	mediaType, data, ok, err := doc.ReadAsset(ctx, scope, chunkID)
+	mediaType, data, ok, err := doc.ReadImageAsset(ctx, scope, chunkID)
 	if err != nil || !ok || !builtin.ValidImageMediaType(mediaType) {
 		http.NotFound(w, r) // opaque — never distinguish missing/forbidden/error
 		return
