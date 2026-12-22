@@ -14,7 +14,7 @@ const AGENTDEF_OVERLAY_KEYS = [
   "decision", "description", "design_def_scopes", "document_sync", "effort", "ephemeral_volumes", "evaluation_scopes", "git_remote", "history_preload", "history_scope", "hooks",
   "inherit_core_blocks", "inject_tool_guide", "internal", "interruption",
   "max_concurrent_children", "max_context_tokens", "max_iterations",
-  "max_tokens", "memory_backend", "memory_consolidation",
+  "max_tokens", "media", "memory_backend", "memory_consolidation",
   "memory_index_max_bytes", "memory_inject_max_tokens", "memory_protocol",
   "memory_quota_bytes", "memory_rerank", "memory_roots", "memory_scopes", "memory_units", "model", "models",
   "output_format", "prompt_cache", "provider", "providers", "recall_attach_traces", "recall_include_turns",

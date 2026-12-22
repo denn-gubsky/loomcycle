@@ -218,7 +218,7 @@ func TestValidate_ProviderLanesRejected(t *testing.T) {
 	}{
 		{"unknown lane key",
 			lanes("rerank", ProviderLane{MaxConcurrent: 1}),
-			[]string{"providers.ollama-local", `unknown lane "rerank"`, "[chat decision embedder]"}},
+			[]string{"providers.ollama-local", `unknown lane "rerank"`, "[chat decision embedder image_generator audio_generator]"}},
 		{"negative max_models_in_flight",
 			ProviderConfig{MaxModelsInFlight: -1},
 			[]string{"providers.ollama-local: max_models_in_flight must be >= 0"}},
@@ -230,7 +230,7 @@ func TestValidate_ProviderLanesRejected(t *testing.T) {
 			[]string{"providers.ollama-local: models_in_flight_exempt_kinds is set but max_models_in_flight is not"}},
 		{"unknown kind in models_in_flight_exempt_kinds",
 			ProviderConfig{MaxModelsInFlight: 1, ModelsInFlightExemptKinds: []string{"rerank"}},
-			[]string{"providers.ollama-local: models_in_flight_exempt_kinds: unknown kind \"rerank\"", "[chat decision embedder]"}},
+			[]string{"providers.ollama-local: models_in_flight_exempt_kinds: unknown kind \"rerank\"", "[chat decision embedder image_generator audio_generator]"}},
 		{"negative lane max_concurrent",
 			lanes(ModelKindDecision, ProviderLane{MaxConcurrent: -1}),
 			[]string{"providers.ollama-local.lanes.decision: max_concurrent must be >= 0"}},
