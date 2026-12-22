@@ -118,7 +118,7 @@ func (m *Media) Name() string { return MediaToolName }
 func (m *Media) Description() string {
 	return "Make pictures from a prompt, with the models this deployment offers. " +
 		"op=profiles lists what you may ask for, by name, with the limits and what is left of them; op=generate makes the pictures. " +
-		"Each picture is kept as a file in your run's inbox and you get its reference (volume:inbox:generated/…), never its bytes; pass `to` to also copy it into a volume. " +
+		"Each picture is kept as a file in your run's inbox and you get its reference (volume:inbox:generated/…), never its bytes; pass `to` to also copy it into a volume or a document. " +
 		"With to_model: true you are shown the pictures too, so you can judge them; use it only if you can see images. " +
 		"Every call costs money or machine time and is counted against a limit, so write the prompt with care and do not make more than you need. " +
 		"An error generation_unknown means the picture may have been made and billed: do not simply repeat the call."
@@ -138,7 +138,7 @@ const mediaInputSchema = `{
 		"references":  {"type": "array", "items": {"type": "string"}, "description": "generate: pictures to work from, for a profile that takes them: volume:<name>:<path>, volume:inbox:<path> or document:<scope>/<chunk_id>. They are sent to the model's provider."},
 		"seed":        {"type": "integer", "minimum": 0, "description": "generate: repeat a picture, on an engine that takes a seed: the same seed, prompt and profile make the same one. With count, the next variants take the next seeds."},
 		"alt":         {"type": "string", "description": "generate: a few words saying what the picture shows. The file is named after it."},
-		"to":          {"type": "object", "additionalProperties": false, "properties": {"volume": {"type": "object", "additionalProperties": false, "properties": {"name": {"type": "string"}, "path": {"type": "string"}}, "required": ["name", "path"]}}, "required": ["volume"], "description": "generate: also copy the result into a read-write volume of yours. A path ending in / is a folder and keeps the file's own name; count above 1 needs a folder. An existing file is never replaced."},
+		"to":          {"type": "object", "additionalProperties": false, "properties": {"volume": {"type": "object", "additionalProperties": false, "properties": {"name": {"type": "string"}, "path": {"type": "string"}}, "required": ["name", "path"]}, "document": {"type": "object", "additionalProperties": false, "properties": {"scope": {"type": "string", "enum": ["agent", "user", "tenant"]}, "chunk_id": {"type": "string"}}, "required": ["scope", "chunk_id"]}}, "description": "generate: also put the result in one place. volume: a read-write volume of yours; a path ending in / is a folder and keeps the file's own name, count above 1 needs a folder, and an existing file is never replaced. document: an existing chunk, which becomes an image chunk; a picture it holds is replaced."},
 		"to_model":    {"type": "boolean", "description": "generate: show you the pictures. Default false."},
 		"dry_run":     {"type": "boolean", "description": "generate: check the call and estimate its cost without making anything."}
 	},
@@ -165,7 +165,13 @@ type mediaInput struct {
 }
 
 type mediaTo struct {
-	Volume *mediaToVolume `json:"volume"`
+	Volume   *mediaToVolume   `json:"volume"`
+	Document *mediaToDocument `json:"document"`
+}
+
+type mediaToDocument struct {
+	Scope   string `json:"scope"`
+	ChunkID string `json:"chunk_id"`
 }
 
 type mediaToVolume struct {
@@ -612,7 +618,7 @@ func (m *Media) one(ctx context.Context, p mediaPlan, i int, hold *mediaHold) (f
 	f = mediaFile{Ref: ref.Ref, MediaType: info.MediaType, Width: info.Width, Height: info.Height,
 		Bytes: ref.Size, SHA256: ref.SHA256, HasAlpha: alpha, Seed: rec.Seed}
 	if p.in.To != nil {
-		f.Copied, f.CopyFailed = m.copyOut(ctx, f.Ref, p.in.To.Volume)
+		f.Copied, f.CopyFailed = m.copyOut(ctx, f.Ref, p.in.To)
 	}
 	return f, clean, spent, nil
 }

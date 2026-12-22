@@ -26,11 +26,17 @@ the `files` with their references, what the call cost, and what is `left`.
 ## Where the file goes
 
 Every file goes to the inbox under `generated/`, and the inbox is deleted with
-the run. To keep one, pass
-`to`, which copies it into a volume in the same call. A path ending in `/` is a
-folder; a file already there is never replaced.
+the run. To keep one, pass `to` with one place:
 
-If the copy fails, `copy_failed` says why and the file is still in the inbox.
+- `volume` — copies it into a volume. A path ending in `/` is a folder; a file
+  already there is never replaced.
+- `document` — puts it on a chunk that exists, by `scope` and `chunk_id`, as
+  `Document op=set_asset` does. A picture the chunk holds is replaced, and
+  `count` must be 1. To choose between several, make them first and put the best
+  one there with `Document op=set_asset from_file`.
+
+Both are checked before anything is made. If the copy still fails, `copy_failed`
+says why and the file is in the inbox.
 `File op=stat` on a generated file tells what made it, the prompt included.
 
 ## When a call does not succeed
@@ -59,4 +65,10 @@ A picture kept in a volume:
 
 ```json
 {"op": "generate", "makes": "picture", "prompt": "a paper map of a harbour", "to": {"volume": {"name": "docs", "path": "pictures/"}}}
+```
+
+A picture for a document's chunk:
+
+```json
+{"op": "generate", "makes": "picture", "prompt": "a paper map of a harbour", "alt": "Harbour map", "to": {"document": {"scope": "tenant", "chunk_id": "9a3e5c7d1f2b4a6c8e0d2f4a6b8c0e1f"}}}
 ```

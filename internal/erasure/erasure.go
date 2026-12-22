@@ -656,6 +656,11 @@ func (s *Service) eraseSQLMemory(ctx context.Context, tenant, subject string, dr
 	} else {
 		deleted[syncBindingPlane] = n
 	}
+	if n, err := s.pictureRequestRows(ctx, tenant, subject, !dryRun); err != nil {
+		fail(pictureRequestPlane, err)
+	} else {
+		deleted[pictureRequestPlane] = n
+	}
 }
 
 // ExecuteRequest carries a resolved erasure. Tenant is authoritative and comes
@@ -808,6 +813,11 @@ func (s *Service) Report(ctx context.Context, tenant, subject string) (Report, e
 			fail(syncBindingPlane, err)
 		} else {
 			rep.Tier1.set(syncBindingPlane, int64(n))
+		}
+		if n, err := s.pictureRequestRows(ctx, tenant, subject, false); err != nil {
+			fail(pictureRequestPlane, err)
+		} else {
+			rep.Tier1.set(pictureRequestPlane, int64(n))
 		}
 	} else {
 		sqlMemUnexamined = true
@@ -1046,6 +1056,7 @@ func (s *Service) Execute(ctx context.Context, req ExecuteRequest) (Result, erro
 		res.Deleted["sql_memory_scopes"] = 0
 		res.Deleted[renderActorPlane] = 0
 		res.Deleted[syncBindingPlane] = 0
+		res.Deleted[pictureRequestPlane] = 0
 	}
 	if s.ListTokens != nil && s.RetireTokens != nil {
 		res.Deleted["operator_tokens"] = 0

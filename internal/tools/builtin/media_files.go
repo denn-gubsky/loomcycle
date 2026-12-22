@@ -11,9 +11,9 @@ import (
 	"image"
 	"image/color"
 	"log/slog"
+	"slices"
 	"strings"
 
-	"github.com/denn-gubsky/loomcycle/internal/appgrant"
 	"github.com/denn-gubsky/loomcycle/internal/fluid/media"
 	"github.com/denn-gubsky/loomcycle/internal/fsops"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
@@ -39,9 +39,8 @@ func (m *Media) readReference(ctx context.Context, raw string) (providers.ImageR
 	if err != nil || (r.kind != refVolume && r.kind != refDocument) {
 		return fail(fmt.Sprintf("%q is not a picture's reference", raw), "Use volume:<name>:<path>, volume:inbox:<path> or document:<scope>/<chunk_id>.")
 	}
-	if c, app := tools.AppCallOf(ctx); app && r.kind == refVolume && !c.Grant.ReadsFiles(r.volume == inbox.Name) {
-		return none, "", tools.AppRefusal(&appgrant.Error{Code: appgrant.RefuseToolNotGranted,
-			Detail: r.raw + ": a reference sends the file's contents, which needs Read or a File op that reads them in the program's grant"}), false
+	if res, refused := appFileReadRefusal(ctx, r); refused {
+		return none, "", res, false
 	}
 	// The run's own inbox needs no grant of the agent, as for the File tool.
 	if r.kind == refDocument || r.volume != inbox.Name {
@@ -174,7 +173,13 @@ func (m *Media) checkTarget(ctx context.Context, to *mediaTo, count int) (tools.
 	bad := func(what, fix string) (tools.Result, bool) {
 		return errValidation(mediaText(mediaInvalidInput, "to: "+what), fix), false
 	}
-	if to.Volume == nil || to.Volume.Name == "" || to.Volume.Path == "" {
+	if (to.Volume == nil) == (to.Document == nil) {
+		return bad("name one place, a volume or a document", `Pass {"volume": {"name": "docs", "path": "pictures/"}} or {"document": {"scope": "tenant", "chunk_id": "…"}}.`)
+	}
+	if to.Document != nil {
+		return m.checkDocumentTarget(ctx, to.Document, count)
+	}
+	if to.Volume.Name == "" || to.Volume.Path == "" {
 		return bad("a volume needs a name and a path", `Pass {"volume": {"name": "docs", "path": "pictures/"}}.`)
 	}
 	if to.Volume.Name == inbox.Name {
@@ -210,9 +215,64 @@ func (m *Media) checkTarget(ctx context.Context, to *mediaTo, count int) (tools.
 
 func (t *mediaTo) ref() string { return "volume:" + t.Volume.Name + ":" + t.Volume.Path }
 
-// copyOut copies a kept file into a volume as File op=keep does, which carries
-// its record. A failure leaves the file in the inbox and says why.
-func (m *Media) copyOut(ctx context.Context, from string, v *mediaToVolume) (copied, failed string) {
+// checkDocumentTarget is checkTarget for a document's chunk: what set_asset
+// needs, asked of it without writing. The write itself asks it all again.
+func (m *Media) checkDocumentTarget(ctx context.Context, to *mediaToDocument, count int) (tools.Result, bool) {
+	bad := func(what, fix string) (tools.Result, bool) {
+		return errValidation(mediaText(mediaInvalidInput, "to: "+what), fix), false
+	}
+	if to.Scope == "" || to.ChunkID == "" {
+		return bad("a document needs a scope and a chunk_id", `Pass {"document": {"scope": "tenant", "chunk_id": "…"}}.`)
+	}
+	if count > 1 {
+		return bad("a chunk holds one picture", "Leave count out, or make several and put the one you choose there with Document op=set_asset from_file.")
+	}
+	name := (&Document{}).Name()
+	if m.File == nil || m.File.Docs == nil || tools.DispatcherFromCtx(ctx) == nil || !slices.Contains(tools.PolicyOf(ctx).Tools, name) {
+		return errPermission(mediaText(mediaInvalidInput, "to: a chunk needs the Document tool, which this run does not have"),
+			"Leave to out and use the file in the inbox."), false
+	}
+	input := to.setAsset("")
+	if res, refused := tools.AppNestedRefusal(ctx, name, input); refused {
+		return res, false
+	}
+	if res, ok := tools.HookPreCheck(ctx, name, input); !ok {
+		return classified("to: refused by a Document hook: "+res.Text, tools.CategoryPermission, false, "Leave to out and use the file in the inbox."), false
+	}
+	res, err := m.File.Docs.checkSetAsset(ctx, input)
+	if err != nil {
+		return errFrom(mediaText(mediaInvalidInput, "to: "+err.Error()), err), false
+	}
+	return res, !res.IsError
+}
+
+// setAsset is the Document call that puts the file at from on the chunk.
+func (t *mediaToDocument) setAsset(from string) json.RawMessage {
+	in := map[string]string{"op": "set_asset", "scope": t.Scope, "id": t.ChunkID}
+	if from != "" {
+		in["from_file"] = from
+	}
+	b, _ := json.Marshal(in)
+	return b
+}
+
+// copyOut puts a kept file where the call asked. A failure leaves the file in
+// the inbox and says why.
+func (m *Media) copyOut(ctx context.Context, from string, to *mediaTo) (copied, failed string) {
+	if to.Document == nil {
+		return m.copyToVolume(ctx, from, to.Volume)
+	}
+	// Through the dispatcher and its hooks, as the model's own call would go.
+	res := tools.ExecuteHooked(withOwnFile(ctx, from), tools.DispatcherFromCtx(ctx), (&Document{}).Name(), to.Document.setAsset(from))
+	if res.IsError {
+		return "", res.Text
+	}
+	return "document:" + to.Document.Scope + "/" + to.Document.ChunkID, ""
+}
+
+// copyToVolume copies a kept file into a volume as File op=keep does, which
+// carries its record.
+func (m *Media) copyToVolume(ctx context.Context, from string, v *mediaToVolume) (copied, failed string) {
 	res, err := m.File.keep(ctx, fileInput{From: from, To: (&mediaTo{Volume: v}).ref()})
 	if err != nil {
 		return "", err.Error()

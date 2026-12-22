@@ -8,11 +8,13 @@ import "testing"
 func TestCheck_MediaToNeedsFileKeep(t *testing.T) {
 	const plain = `{"op":"generate","makes":"picture","prompt":"x"}`
 	const copying = `{"op":"generate","makes":"picture","prompt":"x","to":{"volume":{"name":"docs","path":"a/"}}}`
+	const chunk = `{"op":"generate","makes":"picture","prompt":"x","to":{"document":{"scope":"user","chunk_id":"c"}}}`
 	for _, tc := range []struct {
 		name, input string
 		file        []string
 		ok          bool
 	}{
+		{"a chunk with File keep", chunk, []string{"keep"}, false},
 		{"no copy", plain, nil, true},
 		{"null to", `{"op":"generate","makes":"picture","prompt":"x","to":null}`, nil, true},
 		{"copy without File", copying, nil, false},
@@ -23,5 +25,9 @@ func TestCheck_MediaToNeedsFileKeep(t *testing.T) {
 		if d := Check(g, "Media", []byte(tc.input)); (d.Refusal == nil) != tc.ok {
 			t.Errorf("%s: refusal = %v, want allowed %v", tc.name, d.Refusal, tc.ok)
 		}
+	}
+	g := Grant{Tools: map[string][]string{"Media": {"generate"}, "Document": {"set_asset"}}, ModelBudget: true}
+	if d := Check(g, "Media", []byte(chunk)); d.Refusal != nil {
+		t.Errorf("a chunk with Document set_asset: %v", d.Refusal)
 	}
 }
