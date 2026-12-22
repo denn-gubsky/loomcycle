@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -21,7 +22,7 @@ import (
 // case on a fresh store from factory.
 func RunSurfaceMedia(t *testing.T, factory Factory) {
 	t.Helper()
-	for name, fn := range map[string]func(*testing.T, store.Store){
+	cases := map[string]func(*testing.T, store.Store){
 		"PutIsIdempotentAndCountedOnce":   testSurfaceMediaPutIdempotent,
 		"PutRefusesAWrongHash":            testSurfaceMediaPutRefusesWrongHash,
 		"QuotaRefusalWritesNothing":       testSurfaceMediaQuotaRefusal,
@@ -35,7 +36,9 @@ func RunSurfaceMedia(t *testing.T, factory Factory) {
 		"OfSubjectSplitsSharedMedia":      testSurfaceMediaOfSubject,
 		"CollectKeepsReferencedAndYoung":  testSurfaceMediaCollect,
 		"ReleaseKeepsReferenced":          testSurfaceMediaRelease,
-	} {
+	}
+	maps.Copy(cases, surfaceMediaPartsCases())
+	for name, fn := range cases {
 		t.Run(name, func(t *testing.T) {
 			s, cleanup := factory(t)
 			defer cleanup()

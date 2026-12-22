@@ -489,6 +489,11 @@ func columnsSection3() schemaPlan {
 		// How much the agent recommends each option (RFC IQ P1); NULL, no
 		// levels, for every row before. Mirrors postgres 0181.
 		`ALTER TABLE interrupts ADD COLUMN recommended TEXT`,
+		// A surface medium's length, and the blob its parts are under (RFC IR
+		// P2); 0 and '', the bytes in the row, for every row before. Mirrors
+		// postgres 0183.
+		`ALTER TABLE surface_media ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE surface_media ADD COLUMN blob_id TEXT NOT NULL DEFAULT ''`,
 	}}
 }
 

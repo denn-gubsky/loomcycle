@@ -57,20 +57,13 @@ func SurfaceMediaPut(ctx context.Context, db DB, m store.SurfaceMedia, maxTenant
 			return err
 		}
 		if n == 0 {
-			var used int64
-			if err := tx.QueryRow(ctx, `SELECT bytes FROM surface_media_usage WHERE tenant_id = ?`, m.TenantID).Scan(&used); err != nil {
+			if err := reserveSurfaceMedia(ctx, tx, m.TenantID, m.Size, maxTenantBytes); err != nil {
 				return err
-			}
-			if used+m.Size > maxTenantBytes {
-				return &store.ErrSurfaceMediaQuota{Used: used, Adding: m.Size, Limit: maxTenantBytes}
 			}
 			if _, err := tx.Exec(ctx, `INSERT INTO surface_media (tenant_id, sha256, media_type, size, width, height, frames, data, created_at)
 				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				m.TenantID, m.SHA256, m.MediaType, m.Size, m.Width, m.Height, m.Frames, m.Data, d.TimeArg(now)); err != nil {
 				return fmt.Errorf("surface_media insert: %w", err)
-			}
-			if _, err := tx.Exec(ctx, `UPDATE surface_media_usage SET bytes = bytes + ? WHERE tenant_id = ?`, m.Size, m.TenantID); err != nil {
-				return err
 			}
 		}
 		out, err = surfaceMediaRow(ctx, tx, m.TenantID, m.SHA256, false)
@@ -86,10 +79,29 @@ func SurfaceMediaPut(ctx context.Context, db DB, m store.SurfaceMedia, maxTenant
 	return out, nil
 }
 
+// reserveSurfaceMedia adds size to tenantID's usage, or refuses it past
+// maxTenantBytes. It takes the usage row, which the caller's transaction then
+// holds.
+func reserveSurfaceMedia(ctx context.Context, tx Querier, tenantID string, size, maxTenantBytes int64) error {
+	if err := lockSurfaceMediaUsage(ctx, tx, tenantID); err != nil {
+		return err
+	}
+	var used int64
+	if err := tx.QueryRow(ctx, `SELECT bytes FROM surface_media_usage WHERE tenant_id = ?`, tenantID).Scan(&used); err != nil {
+		return err
+	}
+	if size > maxTenantBytes-used {
+		return &store.ErrSurfaceMediaQuota{Used: used, Adding: size, Limit: maxTenantBytes}
+	}
+	_, err := tx.Exec(ctx, `UPDATE surface_media_usage SET bytes = bytes + ? WHERE tenant_id = ?`, size, tenantID)
+	return err
+}
+
 func surfaceMediaRow(ctx context.Context, q Querier, tenantID, sha string, withData bool) (store.SurfaceMedia, error) {
 	out := store.SurfaceMedia{TenantID: tenantID, SHA256: sha}
-	cols := `media_type, size, width, height, frames, created_at`
-	dest := []any{&out.MediaType, &out.Size, &out.Width, &out.Height, &out.Frames, q.Dialect().TimeDest(&out.CreatedAt)}
+	var blob string
+	cols := `media_type, size, width, height, frames, duration_ms, blob_id, created_at`
+	dest := []any{&out.MediaType, &out.Size, &out.Width, &out.Height, &out.Frames, &out.DurationMS, &blob, q.Dialect().TimeDest(&out.CreatedAt)}
 	if withData {
 		cols += `, data`
 		dest = append(dest, &out.Data)
@@ -97,6 +109,10 @@ func surfaceMediaRow(ctx context.Context, q Querier, tenantID, sha string, withD
 	err := q.QueryRow(ctx, `SELECT `+cols+` FROM surface_media WHERE tenant_id = ? AND sha256 = ?`, tenantID, sha).Scan(dest...)
 	if err != nil {
 		return store.SurfaceMedia{}, NotFound(err, "surface_media", sha)
+	}
+	if withData && blob != "" {
+		// Its data column is empty: answering it would pass for an empty file.
+		return store.SurfaceMedia{}, errors.New("surface_media: held in parts, not read whole")
 	}
 	return out, nil
 }
@@ -323,7 +339,8 @@ func deleteUnreferencedSurfaceMedia(ctx context.Context, tx Querier, keys []surf
 		var tenantFreed int64
 		for ; i < len(keys) && keys[i].tenant == tenant; i++ {
 			var size int64
-			err := tx.QueryRow(ctx, `SELECT size FROM surface_media WHERE tenant_id = ? AND sha256 = ?`, tenant, keys[i].sha).Scan(&size)
+			var blob string
+			err := tx.QueryRow(ctx, `SELECT size, blob_id FROM surface_media WHERE tenant_id = ? AND sha256 = ?`, tenant, keys[i].sha).Scan(&size, &blob)
 			if IsNoRows(err) {
 				continue
 			}
@@ -342,6 +359,11 @@ func deleteUnreferencedSurfaceMedia(ctx context.Context, tx Querier, keys []surf
 				return 0, 0, err
 			}
 			if n == 1 {
+				if blob != "" {
+					if _, err := tx.Exec(ctx, `DELETE FROM surface_media_parts WHERE blob_id = ?`, blob); err != nil {
+						return 0, 0, err
+					}
+				}
 				removed++
 				tenantFreed += size
 			}
