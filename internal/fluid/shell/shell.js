@@ -3463,7 +3463,8 @@
 
   // cleanSVG rebuilds an SVG from an allowlist of elements and attributes:
   // no script, no foreignObject, no event attribute, no reference outside
-  // the picture, no url() but a local one.
+  // the picture, no url() but a local one. internal/svg is the core's copy of
+  // these rules; one fixture set runs against both.
   function cleanSVG(text) {
     const doc = new DOMParser().parseFromString(text, "image/svg+xml");
     const src = doc.documentElement;
@@ -3477,17 +3478,26 @@
     for (const a of src.attributes) {
       const name = a.name.toLowerCase();
       const v = a.value;
-      if (!SVG_ATTRS.has(name)) continue;
-      if ((name === "href" || name === "xlink:href") && !v.startsWith("#")) continue;
-      if (/url\s*\(/i.test(v) && !/^url\(\s*#[A-Za-z0-9_-]+\s*\)$/i.test(v.trim())) continue;
-      if (/javascript:|data:/i.test(v)) continue;
+      if (!SVG_ATTRS.has(name) || !keepSVGValue(name, v)) continue;
       el.setAttribute(name === "xlink:href" ? "href" : a.name, v);
     }
     for (const c of src.childNodes) {
-      if (c.nodeType === Node.TEXT_NODE) el.appendChild(document.createTextNode(c.nodeValue));
+      if (c.nodeType === Node.TEXT_NODE || c.nodeType === Node.CDATA_SECTION_NODE) el.appendChild(document.createTextNode(c.nodeValue));
       else if (c.nodeType === Node.ELEMENT_NODE) { const k = copy(c); if (k) el.appendChild(k); }
     }
     return el;
+  }
+
+  // keepSVGValue reports whether an allowed attribute's value is safe to keep.
+  function keepSVGValue(name, v) {
+    const local = /^url\(\s*#[A-Za-z0-9_-]+\s*\)$/i.test(v.trim());
+    if ((name === "href" || name === "xlink:href") && !v.startsWith("#")) return false;
+    // These attributes are read as CSS, where \75rl( is url(.
+    if (v.includes("\\")) return false;
+    if (/url\s*\(/i.test(v) && !local) return false;
+    // mask takes any CSS image, and image-set("https://…") needs no url().
+    if (name === "mask" && !local && v.trim().toLowerCase() !== "none") return false;
+    return !/javascript:|data:/i.test(v);
   }
 
   // --- Markdown, built node by node --------------------------------------
