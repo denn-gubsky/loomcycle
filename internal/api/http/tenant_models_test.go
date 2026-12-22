@@ -29,6 +29,12 @@ func tenantModelsServer(t *testing.T) (*Server, *httptest.Server, *recordingScri
 	return srv, ts, prov
 }
 
+// keyedRecordingProvider needs a key, so denying the operator's leaves a tenant
+// with none.
+type keyedRecordingProvider struct{ *recordingScriptedProvider }
+
+func (keyedRecordingProvider) KeyEnvName() string { return "PRIMARY_API_KEY" }
+
 func setModels(t *testing.T, srv *Server, scope, tenant, doc string) {
 	t.Helper()
 	c, err := srv.ModelConfig().PlanPatch(context.Background(), scope, tenant, []byte(doc))
@@ -141,6 +147,7 @@ func TestTenantModels_ACallIsPricedByWhoseKeyPaid(t *testing.T) {
 
 func TestTenantModels_ADeniedOperatorKeyRestrictsEveryRunOfTheTenant(t *testing.T) {
 	srv, ts, prov := tenantModelsServer(t)
+	srv.providers = &stubResolver{p: keyedRecordingProvider{prov}}
 	ctx := context.Background()
 	if err := srv.ModelConfig().SetPolicy(ctx, "acme", []byte(`{"operator_key":"deny"}`), "ops"); err != nil {
 		t.Fatal(err)
@@ -191,6 +198,38 @@ func TestTenantModels_FallbackStaysInTheTenantsListAndOutOfCode(t *testing.T) {
 		if err := srv.refuseFallbackToCode(ctx, tc.tenant, tc.from, tc.to); (err != nil) != tc.refused || err != nil && !errors.Is(err, runner.ErrInvalidArgument) {
 			t.Errorf("%s %s→%s: %v, want refused %v", tc.tenant, tc.from, tc.to, err, tc.refused)
 		}
+	}
+}
+
+// An operator's agent whose own list names a model and code runs the one the
+// operator's order puts first. A tenant's order may not make that choice.
+func TestTenantModels_ATenantsOrderDoesNotDecideWhetherAnAgentRunsAsCode(t *testing.T) {
+	mixed := config.AgentDef{Tier: "middle", Models: map[string][]config.TierCandidate{
+		"middle": {{Provider: "script", Model: "robot"}, {Provider: "primary", Model: "model-a"}}}}
+	for doc, refused := range map[string]bool{
+		`{"provider_priority":["primary","secondary"]}`:                            true,
+		`{"user_tiers":{"default":{"provider_priority":["primary","secondary"]}}}`: true,
+		`{"user_tiers":{"default":{"retry_attempts":2}}}`:                          false,
+		`{"tiers":{"middle":[{"provider":"secondary","model":"model-b"}]}}`:        false,
+	} {
+		srv, _, _ := tenantModelsServer(t)
+		setModels(t, srv, store.ModelConfigTenant, "acme", doc)
+		models, err := srv.tenantModels(context.Background(), "acme")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := brokenRoute(models, mixed, ""); (err != nil) != refused {
+			t.Errorf("%s: %v, want refused %v", doc, err, refused)
+		}
+		if err := brokenRoute(models, config.AgentDef{Tier: "middle", Models: map[string][]config.TierCandidate{"middle": mixed.Models["middle"][1:]}}, ""); err != nil {
+			t.Errorf("%s: an all-model list is refused: %v", doc, err)
+		}
+	}
+	srv, _, _ := tenantModelsServer(t)
+	setModels(t, srv, store.ModelConfigTenant, "acme", `{"user_tiers":{"trial":{"retry_attempts":1}}}`)
+	models, _ := srv.tenantModels(context.Background(), "acme")
+	if err := brokenRoute(models, mixed, "trial"); err == nil {
+		t.Error("a user tier the tenant made, which limits no provider, chose between code and a model")
 	}
 }
 

@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
@@ -82,6 +83,9 @@ func brokenRoute(models *modelconfig.Effective, def config.AgentDef, userTier st
 				return invalidModels(err)
 			}
 		}
+		if err := orderDecidesCode(models, own, userTier); err != nil {
+			return invalidModels(err)
+		}
 		tier := def.Tier
 		if len(own) > 0 {
 			tier = "" // the agent's own list: only the order is the tenant's
@@ -97,6 +101,33 @@ func brokenRoute(models *modelconfig.Effective, def config.AgentDef, userTier st
 	provider, model, pattern := config.ExpandModelAlias(models.Config.Models, def.Provider, def.Model)
 	if provider == "" || (model == "" && pattern == "") {
 		return invalidModels(models.DefaultsProblem())
+	}
+	return nil
+}
+
+// orderDecidesCode refuses an agent's own list that names both a code provider
+// and a model provider when it is the tenant that set the provider order: the
+// order would then decide whether the operator's agent runs as code.
+func orderDecidesCode(models *modelconfig.Effective, own []config.TierCandidate, userTier string) error {
+	if userTier == "" {
+		userTier = "default"
+	}
+	ut := "user_tiers." + userTier
+	if models.Source("provider_priority") != modelconfig.SourceTenant && models.Source(ut+".provider_priority") != modelconfig.SourceTenant &&
+		!(models.UserTierAnyProvider(userTier) && models.Source(ut) == modelconfig.SourceTenant) {
+		return nil
+	}
+	var code, model bool
+	for _, c := range own {
+		provider, _, _ := config.ExpandModelAlias(models.Config.Models, c.Provider, c.Model)
+		if modelconfig.RunsCode(models.Config, provider) {
+			code = true
+		} else {
+			model = true
+		}
+	}
+	if code && model {
+		return errors.New("the agent's own list names both a code provider and a model, and the tenant's provider order may not choose between them")
 	}
 	return nil
 }

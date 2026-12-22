@@ -1971,10 +1971,11 @@ func (s *Server) markRateLimitedFn(tier string, keys *runKeys) func(p, m string,
 	if s.resolver == nil {
 		return nil
 	}
-	var operatorCooldown time.Duration
+	ctx, tenant := context.Background(), "" // no keys of its own: the operator's configuration
 	if keys != nil {
-		operatorCooldown = s.rateLimitCooldownForTier(keys.ctx, keys.tenantID, tier)
+		ctx, tenant = keys.ctx, keys.tenantID
 	}
+	operatorCooldown := s.rateLimitCooldownForTier(ctx, tenant, tier)
 	return func(p, m string, retryAfter time.Duration) {
 		if retryAfter <= 0 && operatorCooldown > 0 {
 			retryAfter = operatorCooldown
