@@ -145,7 +145,7 @@ semantics from the HTTP API:
 | present | `["foo.com"]` | Intersection with operator's static allowlist. |
 
 `allowed_hosts` is **caller-authoritative** — a trust boundary, never
-filled in by a model. See [TOOLS.md](TOOLS.md#per-request-url-allowlist-http--webfetch--websearch) for the
+filled in by a model. See [TOOLS.md](tools/url-allowlist.md#per-request-url-allowlist-http--webfetch--websearch) for the
 underlying policy layer.
 
 ### Suggested next message
