@@ -102,3 +102,13 @@ func restartMediaOnTurn(ctx context.Context, interactive bool, onSteer func(stee
 		}
 	}
 }
+
+// mediaTool is the Media tool this server offers, nil when it offers none.
+func (s *Server) mediaTool() *builtin.Media {
+	for _, t := range s.tools {
+		if m, ok := t.(*builtin.Media); ok {
+			return m
+		}
+	}
+	return nil
+}

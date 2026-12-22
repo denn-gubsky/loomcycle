@@ -193,4 +193,95 @@ func TestRouting_ServiceModelBlocksOmittedWhenNotConfigured(t *testing.T) {
 	if resp.Decision != nil {
 		t.Errorf("decision = %+v, want omitted", resp.Decision)
 	}
+	if resp.Media != nil {
+		t.Errorf("media = %+v, want omitted", resp.Media)
+	}
+}
+
+// mediaRoutingServer offers four profiles over serviceModelsServer's three
+// providers.
+func mediaRoutingServer(t *testing.T, gateOn bool, credKeyable func(ctx context.Context, tenantID, agentName, userID, name string) bool) *Server {
+	t.Helper()
+	srv := serviceModelsServer(t, gateOn, credKeyable)
+	pic := config.MediaProfile{Makes: config.MediaMakesPicture}
+	op := &config.MediaConfig{
+		Defaults: map[string]string{config.MediaMakesPicture: "photo"},
+		Profiles: map[string]config.MediaProfile{"photo": pic, "draft": pic, "far": pic, "elsewhere": pic},
+	}
+	srv.tools = append(srv.tools, &builtin.Media{Config: op.Resolved(), Engines: map[string]builtin.MediaEngine{
+		"photo":     {Provider: "ollama", Model: "nimble"},
+		"draft":     {Provider: "ollama", Model: "z-image"},
+		"far":       {Provider: "down", Model: "z-image"},
+		"elsewhere": {Provider: "unprobed", Model: "z-image"},
+	}})
+	return srv
+}
+
+func mediaProfile(t *testing.T, resp routingResponse, name string) routingMediaProfile {
+	t.Helper()
+	if resp.Media == nil {
+		t.Fatal("media block missing")
+	}
+	for _, p := range resp.Media.Profiles {
+		if p.Name == name {
+			return p
+		}
+	}
+	t.Fatalf("media profile %q missing; got %+v", name, resp.Media.Profiles)
+	return routingMediaProfile{}
+}
+
+// TestRouting_MediaProfilesCarryWhatTheyMakeAndProviderState: each profile names
+// what it makes, the model behind it and its provider's probe, and says nothing
+// it does not know: no list from an unreachable provider, no state at all from
+// one never probed.
+func TestRouting_MediaProfilesCarryWhatTheyMakeAndProviderState(t *testing.T) {
+	resp := routingFor(t, mediaRoutingServer(t, false, nil), []string{auth.ScopeAdmin})
+
+	photo := mediaProfile(t, resp, "photo")
+	if !photo.Default || photo.Makes != "picture" || photo.Provider != "ollama" || photo.Model != "nimble" {
+		t.Errorf("photo = %+v, want the default picture profile on ollama/nimble", photo)
+	}
+	if !boolIs(photo.Reachable, true) || !boolIs(photo.Listed, true) {
+		t.Errorf("photo should be reachable and listed; got %+v", photo)
+	}
+	draft := mediaProfile(t, resp, "draft")
+	if draft.Default || !boolIs(draft.Reachable, true) || !boolIs(draft.Listed, false) {
+		t.Errorf("draft should be reachable, not listed, not the default; got %+v", draft)
+	}
+	far := mediaProfile(t, resp, "far")
+	if !boolIs(far.Reachable, false) || far.Listed != nil {
+		t.Errorf("far (provider down) should be unreachable with no word on its list; got %+v", far)
+	}
+	unprobed := mediaProfile(t, resp, "elsewhere")
+	if unprobed.Reachable != nil || unprobed.Listed != nil {
+		t.Errorf("elsewhere (never probed) should carry no state; got %+v", unprobed)
+	}
+}
+
+// TestRouting_RestrictedTenantSeesOnlyMediaProfilesItCanKey: under the
+// operator-key gate the Media tool refuses a profile the caller has no key for,
+// so the tenant's view leaves it out. An admin sees all of them.
+func TestRouting_RestrictedTenantSeesOnlyMediaProfilesItCanKey(t *testing.T) {
+	tenant := auth.Principal{TenantID: "acme", Subject: "alice", Scopes: []string{auth.ScopeTenant}}
+
+	resp := routingForPrincipal(t, mediaRoutingServer(t, true, nil), tenant)
+	if len(resp.Media.Profiles) != 3 {
+		t.Errorf("tenant sees %+v, want the 3 keyless profiles", resp.Media.Profiles)
+	}
+	for _, p := range resp.Media.Profiles {
+		if p.Name == "far" {
+			t.Errorf("tenant without a DOWN_API_KEY credential sees %+v", p)
+		}
+	}
+
+	keyable := func(_ context.Context, tenantID, _, userID, name string) bool {
+		return tenantID == "acme" && userID == "alice" && name == "DOWN_API_KEY"
+	}
+	mediaProfile(t, routingForPrincipal(t, mediaRoutingServer(t, true, keyable), tenant), "far")
+
+	admin := routingForPrincipal(t, mediaRoutingServer(t, true, nil), auth.Principal{Scopes: []string{auth.ScopeAdmin}})
+	if len(admin.Media.Profiles) != 4 {
+		t.Errorf("admin sees %d profiles, want all 4", len(admin.Media.Profiles))
+	}
 }

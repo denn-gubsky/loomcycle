@@ -565,6 +565,8 @@ export type {
   RoutingEmbedder,
   RoutingDecision,
   RoutingDecisionModel,
+  RoutingMedia,
+  RoutingMediaProfile,
   ProviderModelsResponse,
   TeamRunStep,
   TeamDecisionHandler,
