@@ -14,28 +14,32 @@ An agent with the `Media` tool makes pictures, vector drawings, sounds and music
 
 OpenAI itself works for pictures with the `openai` driver and no `base_url`. It has no route for sounds.
 
-What Google asks: pictures and music carry an invisible SynthID watermark, and a music file carries a C2PA record that says a model made it. Google asks that the record stays when a song is passed on, so the runtime keeps a music file as it came.
+What Google asks: pictures and music carry an invisible SynthID watermark, and a music file carries a C2PA record that says a model made it. Google asks that the record stays when a song is passed on, so the runtime keeps a music file as it came. It also asks you to tell your users that such content is made by AI.
 
 ## A server of your own
 
 xOllama is a fork of Ollama that also serves pictures and sounds. Stock Ollama does not make sounds. It is a young project, so run it in a container with limits, apart from the Ollama your chat models use:
 
 ```bash
-docker run -d --name xollama --cpus 8 --memory 8g \
+docker run -d --name xollama --cpus 8 --memory 8g -e XOLLAMA_API_KEY \
   -v xollama:/root/.ollama -p 127.0.0.1:22434:22434 mannixita/xollama
 docker exec xollama xollama pull mannix/stable-audio:3-small-sfx-q8_0
+docker exec xollama xollama pull mannix/z-image:turbo   # for pictures
 ```
 
-- **Sounds need no GPU.** With 8 cores and 8 GB, a sound of 1 to 4 seconds took 7 to 9 seconds, and 10 seconds of sound took 13.
-- **Pictures need one.** Add `--gpus=all` and more memory. `mannix/z-image:turbo` took 21 to 26 seconds a picture on a shared machine, the first one 52.
-- **Close the port.** The server answers anyone who can reach it until it is given a key. Let only loomcycle reach it; a key sent over plain HTTP can be read on the way.
+This is for a loomcycle on the same machine, outside Docker. For one in a container, put both on one Docker network (`docker network create media`, then `--network media` for each), leave `-p` out, and write `http://xollama:22434/v1` as the `base_url`.
+
+- **Sounds need no GPU.** With 8 cores and 8 GB, a sound of 1 to 4 seconds took 7 to 9 seconds, and 10 seconds of sound took 13. This model makes 30 seconds at most, so keep `max_seconds` under that.
+- **Pictures need one.** Add `--gpus=all` and more memory (40 GB was given in the trial). `mannix/z-image:turbo` took 21 to 26 seconds a picture on a shared machine, the first one 52.
+- **Set a key and close the port.** The server answers anyone who can reach it until `XOLLAMA_API_KEY` is set in its environment; the command above passes on the one in your shell. Give loomcycle the same key in a variable, and name the variable in `api_key_env`. A key sent over plain HTTP can be read on the way, so let only loomcycle reach the port.
 - **A slow first call is normal**: the model is loaded then. `media.timeout_s` (300 by default) covers one call with the load.
 
 ```yaml
 providers:
   media-local:
     driver: openai
-    base_url: http://xollama:22434/v1
+    base_url: http://127.0.0.1:22434/v1
+    api_key_env: XOLLAMA_API_KEY      # the name of the variable; leave out for a server with no key
     lanes:
       image_generator: { max_concurrent: 1 }
       audio_generator: { max_concurrent: 1 }
@@ -56,7 +60,7 @@ media:
 ```
 
 - **`about` is what the agent chooses by.** Say what the engine is bad at. The open picture models tried here ignored colour codes, misspelt text and drew a background where transparency was asked for.
-- **A price of 0 is needed.** Money limits are on by default, and a model with no price cannot be counted, so the config would not load. An engine that costs nothing is held back by `max_pictures_per_run` and `max_audio_seconds_per_run` alone.
+- **A price of 0 is needed.** Money limits are on by default, and a model with no price cannot be counted, so the config would not load. An engine that costs nothing is held back by `max_pictures_per_run` and `max_audio_seconds_per_run` alone, and in an interactive run each message of the person starts those anew.
 - **Two servers on one GPU do not know of each other.** A lane counts the calls to one provider entry. Keep memory free for both.
 
 ## Licences
@@ -69,28 +73,29 @@ This is a reading of the texts, not legal advice. Whoever runs a model is its li
 |---|---|---|
 | Z-Image Turbo, FLUX.2 klein 4B | Apache 2.0 | Commercial use is allowed |
 | Stable Audio 3 Small SFX | [Stability AI Community License](https://stability.ai/community-license-agreement) and [Acceptable Use Policy](https://stability.ai/use-policy) | Free for commercial use under $1M of yearly revenue, with the duties below |
-| T5Gemma, inside the Stable Audio file | [Gemma Terms of Use](https://ai.google.dev/gemma/terms) and [Prohibited Use Policy](https://ai.google.dev/gemma/prohibited_use_policy) | Google claims no rights in the output |
+| T5Gemma, inside the Stable Audio file | [Gemma Terms of Use](https://ai.google.dev/gemma/terms) and [Prohibited Use Policy](https://ai.google.dev/gemma/prohibited_use_policy) | Google claims no rights in the output. Read strictly, a service that offers the model's function must pass on the use restrictions and give its users a copy of the terms; whether an encoder inside a sound engine makes yours one is a question for a lawyer |
 
 Before you offer Stable Audio's sounds in a product:
 
 1. **Check the revenue limit.** It counts all revenue, together with affiliates. Above it the licence ends, and an enterprise licence is needed.
 2. **Register** the commercial use [with Stability](https://stability.ai/community-license).
 3. **Name the source.** Show "Powered by Stability AI" where users see it, such as an about page, give them a copy of the licence, and keep the notice text the licence sets.
-4. **Pass the use policies on** in your own terms. Among other things a sound must not be passed off as made by a human, and neither the model nor its sounds may be used to build a foundation model.
+4. **Pass the use policies on** in your own terms. Among other things a sound must not be passed off as made by a human, and neither the model nor its sounds may be used to create or improve a foundation model.
 
 ## What it cost
 
-`GET /v1/_usage?group_by=purpose` and the Usage page list generation under `image_generation`, `sound_generation` and `music_generation`, with the files made (`pieces`) and the minutes of sound. A drawing is counted as a picture. The calls belong to the run that made them.
+`GET /v1/_usage?group_by=purpose` and the Usage page list generation under `image_generation`, `sound_generation` and `music_generation`, with the files made (`pieces`) and the minutes of sound. A billed call that gave no file counts as one too. A drawing is counted as a picture. The calls belong to the run that made them.
 
 ## When something is wrong
 
-The log has a warning for each failed call with the profile and an `error_class`; the engine's own words are left out, since they may quote the prompt.
+The log has a warning with the profile and an `error_class` for each call that failed, was lost, or gave no file that can be kept; the engine's own words are left out, since they may quote the prompt.
 
 | What you see | Likely cause |
 |---|---|
 | The tool is offered to no agent | No `media:` block, or `Media` is not in the agent's `tools:` |
-| `generation_unknown`, class `answer_too_large` | The file is over the limit: 48 MiB, or for a sound more than twice the length asked for |
+| `generation_unknown`, class `answer_too_large` | The answer has more bytes than 48 MiB, or for a sound more than twice the length asked for plus ten seconds could need |
 | `generation_unknown` after `timeout_s` | The model loads or computes too slowly. Raise `media.timeout_s`, or keep the model loaded |
-| `media_type_refused` | The answer is no picture or sound the runtime keeps, or its length is far over what was asked. Look at the server's own answer with `curl` |
-| `key_refused` | The server wants a key: name its variable in the provider's `api_key_env` |
+| `generation_failed` | The server is down, does not have the model (`xollama pull`), or answered with an error. Look at its own log |
+| `generation_failed`, class `key_refused` | The key is missing or wrong: check the variable named in the provider's `api_key_env` |
+| `media_type_refused`, class `unusable_answer` | The answer is no picture or sound the runtime keeps, or its length is far over what was asked. Look at the server's own answer with `curl` |
 | Every sound says it was kept as made | The server answers with MP3, Ogg or floating-point WAV. Only a WAV with whole-number samples is trimmed and levelled |

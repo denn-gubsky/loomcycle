@@ -18,7 +18,7 @@ models:
 | `memory.embedder.model` | `embedder` |
 | `transcription.stt.model` ([§9h](transcription.md#9h-transcription--ocr-and-speech-to-text)) | `transcriber` — the tag is required here; an untagged alias is refused |
 | `speech.voices.<language>.model` ([§9i](speech.md#9i-speech--text-to-speech)) | `synthesizer` — the tag is required here; an untagged alias is refused |
-| `media.profiles.<name>.model` ([§9r](generated-media.md#9r-generated-media-media)) | `image_generator`, or `audio_generator` for `makes: sound` — the tag is required here; an untagged alias is refused |
+| `media.profiles.<name>.model` ([§9r](generated-media.md#9r-generated-media-media)) | `image_generator`, or `audio_generator` for `makes: sound` and `music` — the tag is required here; an untagged alias is refused |
 
 - A tagged alias in the wrong place **fails config load**; the error names the alias, its kind and the place.
 - An **untagged** alias used as a decision model or an embedder still loads, with a warning at boot and in `loomcycle validate` naming the alias and the tag to add. A later release will make this a failure, so tag them now.
