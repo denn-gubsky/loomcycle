@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -1016,7 +1017,41 @@ func (a *AgentDef) forkChangesCode(ctx context.Context, def, base mergedDef) boo
 			return true // which provider either runs on is unknown
 		}
 	}
-	return a.isCodeJS(resolvedProvider(cfg, def)) != a.isCodeJS(resolvedProvider(cfg, base))
+	defCode, defModel := a.codeRoutes(cfg, def)
+	baseCode, baseModel := a.codeRoutes(cfg, base)
+	if defCode != baseCode || defModel != baseModel {
+		return true
+	}
+	// Either may run: which one is the same only if the route is.
+	return defCode && defModel && (def.Tier != base.Tier || !reflect.DeepEqual(def.Models, base.Models))
+}
+
+// codeRoutes reports whether a run of d can execute a code body, and whether it
+// can run on a model. A definition routed by its tier can reach every candidate
+// of the list it uses, so both may be true.
+func (a *AgentDef) codeRoutes(c *config.Config, d mergedDef) (code, model bool) {
+	var list []config.TierCandidate
+	if c != nil && d.Tier != "" && d.Provider == "" && d.Model == "" {
+		if list = d.Models[d.Tier]; len(list) == 0 {
+			list = slices.Clone(c.Tiers[d.Tier])
+			for _, ut := range c.UserTiers {
+				list = append(list, ut.Tiers[d.Tier]...)
+			}
+		}
+	}
+	for _, cand := range list {
+		provider, _, _ := config.ExpandModelAlias(c.Models, cand.Provider, cand.Model)
+		if a.isCodeJS(provider) {
+			code = true
+		} else {
+			model = true
+		}
+	}
+	if len(list) == 0 {
+		code = a.isCodeJS(resolvedProvider(c, d))
+		model = !code
+	}
+	return code, model
 }
 
 // resolvedProvider is the provider a run of d resolves to, the way
