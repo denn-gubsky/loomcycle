@@ -186,7 +186,8 @@ func assetGeneratedColumns(g *store.GeneratedRecord) (facts, input, by any, err 
 func (d *Document) assetGenerated(ctx context.Context, key sqlmem.ScopeKey, chunkID string) *store.GeneratedRecord {
 	res, err := d.query(ctx, key, `SELECT generated, generated_input FROM chunk_assets WHERE chunk_id = ? LIMIT 1`, chunkID)
 	if err != nil {
-		slog.WarnContext(ctx, "document: the record of a generated picture could not be read", "err", err)
+		// Without the error's text: a database error can name the operator's host.
+		slog.WarnContext(ctx, "document: the record of a generated picture could not be read", "chunk_id", chunkID)
 		return nil
 	}
 	if len(res.Rows) == 0 || len(res.Rows[0]) < 2 {
