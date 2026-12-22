@@ -164,6 +164,13 @@ func categoryOf(err error) (tools.ErrorInfo, bool) {
 
 	switch {
 
+	// Before the transient cases: it usually wraps a deadline, whose advice
+	// is to send the call again, and this one may already have been billed.
+	case errors.Is(err, providers.ErrGenerationUnknown):
+		return business(
+			"The engine did not answer in time, or its answer was lost, so the file may have been made and billed without reaching this run. Do not repeat the call unless paying for it twice is acceptable.",
+		), true
+
 	// --- transient: valid request, try again ---
 
 	case errors.Is(err, resolve.ErrTierUnavailable),
