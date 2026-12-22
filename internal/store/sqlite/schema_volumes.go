@@ -52,10 +52,9 @@ func volumesSection() schemaPlan {
 			written_by_run   TEXT NOT NULL DEFAULT '',
 			written_by_agent TEXT NOT NULL DEFAULT '',
 			created_at       INTEGER NOT NULL,
-			-- What generated the file (RFC IT), '' when nothing did: the
-			-- facts as JSON, and apart from them what the person asked for
-			-- (the prompt, the hashes of the pictures sent along) and who
-			-- asked, so an erasure clears those alone. Mirrors postgres 0184.
+			-- What generated the file (RFC IT), '' when nothing did. The prompt
+			-- and references, and who asked, are apart from the facts so an
+			-- erasure clears those alone. Mirrors postgres 0184.
 			generated        TEXT NOT NULL DEFAULT '',
 			generated_input  TEXT NOT NULL DEFAULT '',
 			generated_by     TEXT NOT NULL DEFAULT '',

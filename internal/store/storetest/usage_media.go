@@ -78,3 +78,15 @@ func testUsageMediaGeneration(t *testing.T, s store.Store) {
 		}
 	}
 }
+
+func generationUsageTests() []struct {
+	name string
+	fn   func(*testing.T, store.Store)
+} {
+	return []struct {
+		name string
+		fn   func(*testing.T, store.Store)
+	}{
+		{"UsageMediaGeneration", testUsageMediaGeneration},
+	}
+}
