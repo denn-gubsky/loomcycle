@@ -41,7 +41,7 @@ func TestDocument_SetAssetKeepsARebuiltSVG(t *testing.T) {
 		"data":                   `,"media_type":"image/svg+xml","data":"` + b64 + `"`,
 	} {
 		out, res := r.set(t, r.ctx, more)
-		if res.IsError || out["type"] != "image" || !strings.Contains(res.Text, `"left_out":["\u003cscript\u003e","onload"]`) {
+		if res.IsError || out["type"] != "image" || !strings.Contains(res.Text, `"left_out":["\u003cscript\u003e","on*"]`) {
 			t.Errorf("%s: %s", name, res.Text)
 		}
 		mt, data, _, err := d.ReadAsset(r.ctx, "user", r.chunkID)

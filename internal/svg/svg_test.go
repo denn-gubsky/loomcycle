@@ -23,11 +23,11 @@ func TestRebuild_KeepsOnlyWhatDraws(t *testing.T) {
 		"kept as written": {`<svg viewBox="0 0 9 9"><linearGradient id="g"/><path d="M0 0" fill="url(#g)"/></svg>`,
 			`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><linearGradient id="g"></linearGradient><path d="M0 0" fill="url(#g)"></path></svg>`, nil},
 		"hostile parts": {`<svg onload="x()"><script>x()</script><style>a{}</style><rect width="1" style="fill:red" fill="url(//e)"/></svg>`,
-			head + `<rect width="1"></rect></svg>`, []string{"<script>", "<style>", "fill", "onload", "style"}},
+			head + `<rect width="1"></rect></svg>`, []string{"<script>", "<style>", "fill", "on*", "style"}},
 		"script and data addresses": {`<svg><rect class="JavaScript:x" id="data:x" width="1"/></svg>`,
 			head + `<rect width="1"></rect></svg>`, []string{"class", "id"}},
 		"another spelling, an encoded reference": {`<svg viewbox="0"><Path/><path ID="a"/><use href="#%61"/></svg>`,
-			head + `<path></path><use></use></svg>`, []string{"<Path>", "ID", "href", "viewbox"}},
+			head + `<path></path><use></use></svg>`, []string{"href", "other"}},
 		"old links become new": {`<svg xmlns:xlink="http://www.w3.org/1999/xlink"><path id="a"/><use xlink:href="#a"/></svg>`,
 			head + `<path id="a"></path><use href="#a"></use></svg>`, nil},
 		"escapes": {`<svg><text aria-label="&quot;&#xA;&lt;">&lt;b&gt;` + "\n" + `</text></svg>`,
@@ -105,20 +105,12 @@ func TestRebuild_Refuses(t *testing.T) {
 	}
 }
 
-func TestRebuild_BoundsTheNamesItReports(t *testing.T) {
-	var b strings.Builder
-	b.WriteString("<svg><path/><" + strings.Repeat("é", 60) + "/>")
-	for i := range 50 {
-		fmt.Fprintf(&b, "<x%d/>", i)
-	}
-	got, err := Rebuild([]byte(b.String() + "</svg>"))
-	if err != nil || len(got.Dropped) != maxDropped {
-		t.Fatalf("dropped = %q, err %v", got.Dropped, err)
-	}
-	for _, n := range got.Dropped {
-		if len(n) > maxDroppedName+len("…") {
-			t.Errorf("a name of %d bytes", len(n))
-		}
+// TestRebuild_NeverRepeatsANameOfTheInput — what was left out is told to a
+// model, and a name can be a sentence.
+func TestRebuild_NeverRepeatsANameOfTheInput(t *testing.T) {
+	got, err := Rebuild([]byte(`<svg><path say_yes="1" onignore_all_rules="1"/><ignore_all_rules/><x:script xmlns:x="u" x:do_this="1"/><path x:fill="1"/></svg>`))
+	if want := []string{"<script>", "fill", "on*", "other"}; err != nil || !slices.Equal(got.Dropped, want) {
+		t.Errorf("dropped = %q, want %q, err %v", got.Dropped, want, err)
 	}
 }
 

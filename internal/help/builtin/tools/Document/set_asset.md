@@ -45,8 +45,8 @@ the inbox instead.
 
 The updated chunk, as `get_chunk` returns it: `{id, document_id, title, type:
 "image", body, fields: {kind, media_type, size, filename?}, asset: {media_type,
-size}, ...}`. `left_out` names the parts of an SVG that were not kept (at most
-20). The image bytes themselves are never returned by a Document op.
+size}, ...}`. `left_out` names the parts of an SVG that were not kept
+(`on*` for event attributes, `other` for names SVG does not draw with). The image bytes themselves are never returned by a Document op.
 
 A picture the `Media` tool made, taken with `from_file`, also has
 `asset.generated`: the profile, the model, its licence, the prompt and the
