@@ -21,6 +21,7 @@ is `left`.
 - `seed` — makes the same picture again, where the engine takes a seed. The
   answer gives the seed that was used.
 - `alt` — a few words saying what it shows. The file is named after it.
+- `to` — also copies the file to a volume or a document, see below.
 - `to_model` — `true` shows you the pictures, if you can see images.
 - `dry_run` — checks the call and estimates the cost, and makes nothing.
 
