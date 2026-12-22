@@ -19,10 +19,18 @@ import (
 type quotaProvider struct {
 	*keyedScriptedProvider
 	exhausted map[string]bool
+	onCall    func() // runs once the key is taken, before the vendor answers
 }
 
 func (q *quotaProvider) ID() string { return "keyed" }
 func (q *quotaProvider) Call(ctx context.Context, req providers.Request) (<-chan providers.Event, error) {
+	// As every driver does before it sends.
+	if _, _, _, err := providers.ResolveKeyOrOperator(ctx, q.env, "sk-operator"); err != nil {
+		return nil, err
+	}
+	if q.onCall != nil {
+		q.onCall()
+	}
 	if q.exhausted[tools.RunIdentity(ctx).TenantID] {
 		return nil, errors.New("keyed 429: rate_limit_error")
 	}
@@ -39,16 +47,23 @@ func keyOwnerPrincipal(tenant string) auth.Principal {
 	return auth.Principal{TenantID: tenant, Subject: "u", Scopes: []string{auth.ScopeRunsCreate, auth.ScopeProvidersOperatorKey}}
 }
 
-// ownKeys gives each named tenant a tenant-scope key of its own.
-func ownKeys(tenants ...string) func(context.Context, string, string, string, string) string {
-	return func(_ context.Context, tenantID, _, _, name string) string {
-		for _, t := range tenants {
-			if t == tenantID && name == "KEYED_API_KEY" {
-				return tenantID + "/tenant"
-			}
-		}
-		return ""
+// setOwnKeys gives each named tenant a tenant-scope key of its own, and returns
+// the live set.
+func setOwnKeys(srv *Server, tenants ...string) map[string]bool {
+	has := map[string]bool{}
+	for _, t := range tenants {
+		has[t] = true
 	}
+	srv.SetCredentialResolver(func(ctx context.Context, name string) (providers.CredentialResolution, bool, error) {
+		if !has[tools.RunIdentity(ctx).TenantID] || name != "KEYED_API_KEY" {
+			return providers.CredentialResolution{}, false, nil
+		}
+		return providers.CredentialResolution{Value: "sk-own", Scope: "tenant"}, true, nil
+	})
+	srv.SetCredHolder(func(_ context.Context, tenantID, _, _, name string) (string, string, bool) {
+		return "tenant", "", has[tenantID] && name == "KEYED_API_KEY"
+	})
+	return has
 }
 
 // A run that meets a 429 cools the model for the runs that use the same key:
@@ -68,7 +83,7 @@ func TestRun_RateLimitOnOneKeyLeavesOtherKeysTheModel(t *testing.T) {
 				exhausted:             map[string]bool{tc.exhausted: true},
 			}
 			srv, _ := operatorKeyTierServer(t, prov, false, nil)
-			srv.SetCredOwner(ownKeys("own-a", "own-b"))
+			setOwnKeys(srv, "own-a", "own-b")
 
 			if rr := postRun(srv, keyOwnerPrincipal(tc.exhausted), tieredRun); !strings.Contains(rr.Body.String(), "429") {
 				t.Fatalf("the exhausted run should report its 429; status %d body %s", rr.Code, rr.Body.String())
@@ -87,12 +102,35 @@ func TestRun_RateLimitOnOneKeyLeavesOtherKeysTheModel(t *testing.T) {
 	}
 }
 
-// The provider fallback marks under the failing run's key too.
-func TestFallback_MarksUnderTheRunsOwnKey(t *testing.T) {
+// A tenant that deletes its key while its call is under way still owns the 429
+// that call meets: charged to the operator's key it would cool the model for
+// every tenant.
+func TestRun_KeyDeletedDuringTheCallIsNotChargedToTheOperator(t *testing.T) {
+	prov := &quotaProvider{
+		keyedScriptedProvider: &keyedScriptedProvider{scriptedProvider: &scriptedProvider{}, env: "KEYED_API_KEY"},
+		exhausted:             map[string]bool{"own-a": true},
+	}
+	srv, _ := operatorKeyTierServer(t, prov, false, nil)
+	has := setOwnKeys(srv, "own-a")
+	prov.onCall = func() { delete(has, "own-a") }
+	if rr := postRun(srv, keyOwnerPrincipal("own-a"), tieredRun); !strings.Contains(rr.Body.String(), "429") {
+		t.Fatalf("status %d body %s, want the run's 429", rr.Code, rr.Body.String())
+	}
+	if rr := postRun(srv, keyOwnerPrincipal("other"), tieredRun); rr.Code != http.StatusOK {
+		t.Errorf("another tenant: status %d, want 200; body %s", rr.Code, rr.Body.String())
+	}
+}
+
+// What a run's calls met is recorded and cleared under the key they used.
+func TestKeyFeedback_MarksAndClearsUnderTheRunsOwnKey(t *testing.T) {
 	prov := &keyedScriptedProvider{scriptedProvider: &scriptedProvider{}, env: "KEYED_API_KEY"}
 	srv, _ := operatorKeyTierServer(t, prov, false, nil)
-	srv.SetCredOwner(ownKeys("own-a"))
-	keys := &runKeys{ctx: context.Background(), tenantID: "own-a", agentName: "tiered", userID: "u"}
+	setOwnKeys(srv, "own-a")
+	ctx := srv.withRunCredentials(tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{TenantID: "own-a", UserID: "u"}))
+	if _, _, _, err := providers.ResolveKeyOrOperator(ctx, "KEYED_API_KEY", "sk-operator"); err != nil {
+		t.Fatal(err)
+	}
+	keys := &runKeys{ctx: ctx, tenantID: "own-a", agentName: "tiered", userID: "u"}
 	srv.markStalledFn(keys)("keyed", "km", "boom")
 
 	def := srv.cfg().Agents["tiered"]
@@ -114,7 +152,10 @@ func TestKeyOwner_NotLookedUpWithoutFeedback(t *testing.T) {
 	prov := &keyedScriptedProvider{scriptedProvider: &scriptedProvider{}, env: "KEYED_API_KEY"}
 	srv, _ := operatorKeyTierServer(t, prov, false, nil)
 	var reads atomic.Int32
-	srv.SetCredOwner(func(context.Context, string, string, string, string) string { reads.Add(1); return "" })
+	srv.SetCredHolder(func(context.Context, string, string, string, string) (string, string, bool) {
+		reads.Add(1)
+		return "", "", false
+	})
 	def := srv.cfg().Agents["tiered"]
 	resolveOnce := func() { _, _, _, _ = srv.resolveAgentDef(context.Background(), def, "t", "u", "tiered", "", false) }
 
@@ -134,7 +175,7 @@ func TestKeyOwner_NotLookedUpWithoutFeedback(t *testing.T) {
 func TestCallerSnapshot_ShowsTheTenantsOwnKey(t *testing.T) {
 	prov := &keyedScriptedProvider{scriptedProvider: &scriptedProvider{}, env: "KEYED_API_KEY"}
 	srv, _ := operatorKeyTierServer(t, prov, false, nil)
-	srv.SetCredOwner(ownKeys("own-a"))
+	setOwnKeys(srv, "own-a")
 	srv.resolver.MarkRateLimited("keyed", "km", time.Minute)
 	limited := func(tenant string, operatorView bool) bool {
 		ctx := auth.WithPrincipal(context.Background(), keyOwnerPrincipal(tenant))

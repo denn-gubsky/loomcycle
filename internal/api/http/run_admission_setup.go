@@ -488,7 +488,7 @@ func (a *runAdmission) buildLoopCtx() {
 	a.loopCtx = concurrency.WithRunSlot(a.runCtx, a.runSlot)
 	// RFC AR: honor a tenant/user provider-key override (ANTHROPIC_API_KEY,
 	// BRAVE_API_KEY, …) for this run. Sub-agents inherit it via subRunCtx←ctx.
-	a.loopCtx = providers.WithCredentialResolver(a.loopCtx, s.credResolver)
+	a.loopCtx = s.withRunCredentials(a.loopCtx)
 	// RFC AX: mirror the negative permission bit onto ctx for the stage-2
 	// driver backstop (drivers import providers, not auth/tools).
 	a.loopCtx = providers.WithOperatorKeyAllowed(a.loopCtx, !a.operatorKeyRestricted)

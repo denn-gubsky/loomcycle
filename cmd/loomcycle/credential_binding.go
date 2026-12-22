@@ -110,21 +110,18 @@ func (b credentialBinding) keyable(ctx context.Context, tenantID, agentName, use
 	return ok
 }
 
-// owner names whose key the run sends for env-var name, for the resolver's
-// per-key stalls and cooldowns: "" is the operator's. It follows resolve: a
-// store fault is logged and read as a miss, because the call then goes out on
-// the operator's key.
-func (b credentialBinding) owner(ctx context.Context, tenantID, agentName, userID, name string) string {
+// holder names the scope and scope id of the run's own key for env-var name,
+// for the resolver's per-key stalls and cooldowns; false is the operator's key.
+// It follows resolve: a store fault is logged and read as a miss, because the
+// call then goes out on the operator's key.
+func (b credentialBinding) holder(ctx context.Context, tenantID, agentName, userID, name string) (scope, scopeID string, ok bool) {
 	if tools.RunIdentity(ctx).NoUserScope() {
 		userID = ""
 	}
 	scope, scopeID, found, err := b.engine.Holder(ctx, tenantID, agentName, userID, name)
 	if err != nil {
 		slog.Warn("credential: key owner check failed", "env_var", name, "tenant", tenantID, "err", err)
-		return ""
+		return "", "", false
 	}
-	if !found {
-		return ""
-	}
-	return tenantID + "\x00" + scope + "\x00" + scopeID
+	return scope, scopeID, found
 }

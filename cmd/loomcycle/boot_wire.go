@@ -313,7 +313,7 @@ func (b *boot) wireCredentials() {
 	b.peerCreds = peerCreds
 	b.credResolver = credResolver
 	b.credKeyable = credKeyable
-	b.credOwner = credBinding.owner
+	b.credHolder = credBinding.holder
 }
 
 // bindStoreToTools hands the store (and the shared memory backend and

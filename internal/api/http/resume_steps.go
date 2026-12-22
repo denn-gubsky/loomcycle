@@ -799,7 +799,7 @@ func (r *resumeAttempt) loopContext() {
 	// the run takes it, below.
 	slot := &concurrency.RunSlot{}
 	loopCtx := concurrency.WithRunSlot(runCtx, slot)
-	loopCtx = providers.WithCredentialResolver(loopCtx, s.credResolver)
+	loopCtx = s.withRunCredentials(loopCtx)
 	// RFC AX: mirror the restored negative permission bit onto ctx for the
 	// stage-2 driver backstop (drivers import providers, not auth/tools).
 	loopCtx = providers.WithOperatorKeyAllowed(loopCtx, !run.OperatorKeyRestricted)

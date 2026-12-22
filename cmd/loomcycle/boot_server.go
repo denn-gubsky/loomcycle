@@ -234,7 +234,7 @@ func (b *boot) buildServer() {
 	srv.SetCredKeyable(credKeyable)
 	// Whose key a run calls with, so a rate limit on one tenant's key cools
 	// the model for that tenant alone.
-	srv.SetCredOwner(b.credOwner)
+	srv.SetCredHolder(b.credHolder)
 	// RFC IK: what a parent agent lends a child at its start (names only).
 	srv.SetCredentialLends(credEngine.LentTo)
 	// The snapshot scan's check for a webhook's stored verification secret.

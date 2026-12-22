@@ -425,8 +425,8 @@ type Server struct {
 	// a keyless provider). Called in the SERVER before Resolve — the lock-free
 	// resolver never does credential-store I/O.
 	credKeyable func(ctx context.Context, tenantID, agentName, userID, name string) bool
-	// credOwner names whose key a run sends for a key name (key_owner.go).
-	credOwner func(ctx context.Context, tenantID, agentName, userID, name string) string
+	// credHolder names whose key a run sends for a key name (key_owner.go).
+	credHolder func(ctx context.Context, tenantID, agentName, userID, name string) (scope, scopeID string, ok bool)
 
 	// credToCompare: does tenantID hold the tenant-level credential name,
 	// whatever its allowed_urls — the snapshot scan's check for a webhook's
@@ -1929,7 +1929,7 @@ func (s *Server) markStalledFn(keys *runKeys) func(p, m, reason string) {
 		return nil
 	}
 	return func(p, m, reason string) {
-		s.resolver.MarkStalledFor(s.keyOwner(keys, p), p, m, reason)
+		s.resolver.MarkStalledFor(s.usedKeyOwner(keys, p), p, m, reason)
 	}
 }
 
@@ -1963,7 +1963,7 @@ func (s *Server) markRateLimitedFn(tier string, keys *runKeys) func(p, m string,
 		if retryAfter <= 0 && operatorCooldown > 0 {
 			retryAfter = operatorCooldown
 		}
-		s.resolver.MarkRateLimitedFor(s.keyOwner(keys, p), p, m, retryAfter)
+		s.resolver.MarkRateLimitedFor(s.usedKeyOwner(keys, p), p, m, retryAfter)
 	}
 }
 
@@ -2020,7 +2020,7 @@ func (s *Server) clearStallFn(keys *runKeys) func(p, m string) {
 		// Every successful iteration comes here: with nothing to clear, do
 		// not read a credential to find out whose it would have been.
 		if s.resolver.HasFeedback(p) {
-			s.resolver.ClearStallFor(s.keyOwner(keys, p), p, m)
+			s.resolver.ClearStallFor(s.usedKeyOwner(keys, p), p, m)
 		}
 	}
 }
@@ -7758,7 +7758,8 @@ func (s *Server) prepareSubRunValues(ctx context.Context, name string, src nameS
 	// nil routing: inheritance is RFC DC P5. A child resolves from its own
 	// definition today, which is what it did before this phase.
 	fbPolicy, fbReResolve := s.fallbackForRun(tenantFromCtx(ctx), parentIdentity.UserID, name, parentTier, parentIdentity.OperatorKeyRestricted, nil)
-	loopCtx := subCtx
+	// Its own record of the keys it calls with, not its parent's.
+	loopCtx := s.withRunCredentials(subCtx)
 	subKeys := &runKeys{ctx: loopCtx, tenantID: subIdentity.TenantID, agentName: name, userID: subIdentity.UserID}
 	opts := loop.RunOptions{
 		Provider:            provider,
@@ -8943,7 +8944,7 @@ func (s *Server) compactRunWithSource(ctx context.Context, runID, source string)
 	// key — Layer-1 routing above skips PINNED agents, so this Layer-2 stamp is the
 	// guarantee; and without the resolver/identity a restricted tenant's OWN key
 	// would be ignored (mis-attributed + wrongly refused).
-	summCtx := providers.WithCredentialResolver(ctx, s.credResolver)
+	summCtx := s.withRunCredentials(ctx)
 	summCtx = providers.WithOperatorKeyAllowed(summCtx, !run.OperatorKeyRestricted)
 	// A key the summary resolves comes from no wider a scope than the run's
 	// own calls: a trigger's run may not take its user's own, nor may a
@@ -9150,7 +9151,7 @@ func (s *Server) RecapSession(ctx context.Context, sessionID string) (string, er
 	// WithOperatorKeyAllowed stamp makes the Layer-2 driver backstop enforce RFC
 	// AX for a restricted chat, and the resolver+identity route a restricted
 	// tenant's OWN key correctly (mirrors compactRunWithSource / resume.go).
-	summCtx := providers.WithCredentialResolver(ctx, s.credResolver)
+	summCtx := s.withRunCredentials(ctx)
 	summCtx = providers.WithOperatorKeyAllowed(summCtx, !restricted)
 	summCtx = tools.WithRunIdentity(summCtx, tools.RunIdentityValue{TenantID: sess.TenantID, UserID: userID,
 		CredentialsNoUserScope: noUserScope || actingForAnother(ctx, sess.TenantID, sess.UserID),

@@ -173,30 +173,27 @@ func TestSecretHolder_PinsToTheWalkAMemberRunsIn(t *testing.T) {
 	}
 }
 
-// owner names the key resolve would send: the same scope precedence, a held but
-// unusable key still its holder's, a miss the operator's, and two tenants'
-// keys never the same owner.
-func TestCredentialBinding_OwnerNamesTheKeyTheRunSends(t *testing.T) {
+// holder names the key resolve sends: the same scope precedence, a held but
+// unusable key still its holder's, and a miss the operator's.
+func TestCredentialBinding_HolderNamesTheKeyTheRunSends(t *testing.T) {
 	past := time.Now().Add(-time.Minute)
 	b, _ := bindingWith(t, map[string]*time.Time{"K": nil, "OLD": &past})
 	ctx := context.Background()
 	if _, err := b.engine.PutInline(ctx, credential.Identity{TenantID: "t", Scope: "user", ScopeID: "u", Name: "K"}, "user-value", nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.engine.PutInline(ctx, credential.Identity{TenantID: "t2", Scope: "tenant", Name: "K"}, "t2-value", nil, nil, nil); err != nil {
-		t.Fatal(err)
+	for _, tc := range []struct{ user, name string }{{"u", "K"}, {"someone", "K"}, {"u", "NONE"}} {
+		ctx := tools.WithRunIdentity(ctx, tools.RunIdentityValue{TenantID: "t", UserID: tc.user})
+		sent, sentOK, err := b.providerKey(ctx, tc.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		scope, scopeID, ok := b.holder(ctx, "t", "", tc.user, tc.name)
+		if ok != sentOK || scope != sent.Scope || scopeID != sent.ScopeID {
+			t.Errorf("%+v: holder = %q %q %v, the key sent is %q %q %v", tc, scope, scopeID, ok, sent.Scope, sent.ScopeID, sentOK)
+		}
 	}
-	userKey, tenantKey, otherTenant := b.owner(ctx, "t", "", "u", "K"), b.owner(ctx, "t", "", "someone", "K"), b.owner(ctx, "t2", "", "u", "K")
-	if userKey == "" || tenantKey == "" || otherTenant == "" {
-		t.Fatalf("owners = %q %q %q, want all set", userKey, tenantKey, otherTenant)
-	}
-	if userKey == tenantKey || tenantKey == otherTenant || userKey == otherTenant {
-		t.Errorf("owners = %q %q %q, want three different ones", userKey, tenantKey, otherTenant)
-	}
-	if b.owner(ctx, "t", "", "", "OLD") == "" {
+	if _, _, ok := b.holder(ctx, "t", "", "", "OLD"); !ok {
 		t.Error("an expired key was attributed to the operator")
-	}
-	if got := b.owner(ctx, "t", "", "u", "NONE"); got != "" {
-		t.Errorf("owner of a key nobody holds = %q, want the operator's", got)
 	}
 }
