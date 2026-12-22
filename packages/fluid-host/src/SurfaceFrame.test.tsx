@@ -139,6 +139,11 @@ describe("SurfaceFrame: the frame", () => {
     expect(client.exposureFrame).toHaveBeenCalledWith("exp_1", expect.anything());
   });
 
+  it("allows the page's videos full screen and picture-in-picture, and nothing else", async () => {
+    await render(<SurfaceFrame {...props(fakeClient())} />);
+    expect(iframe().getAttribute("allow")).toBe("fullscreen; picture-in-picture");
+  });
+
   it("takes the exposure id from a surface event's payload", async () => {
     const client = fakeClient();
     await render(

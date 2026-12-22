@@ -105,6 +105,11 @@ type browserOptions struct {
 	// stopGently ends the browser with SIGTERM and waits for it to exit, so
 	// a log it writes (--log-net-log) is whole when the harness returns.
 	stopGently bool
+	// sandboxed keeps the page's sandbox, so it runs in an opaque origin as
+	// a client's frame does, and answers it as the core does (any origin).
+	sandboxed bool
+	// snapshot, when set, serves the page a snapshot draws of this state.
+	snapshot string
 }
 
 func serveHarnessWith(t *testing.T, check string, reduce, framed bool, o browserOptions) (harnessResult, func() string) {
@@ -120,6 +125,9 @@ func serveHarnessWith(t *testing.T, check string, reduce, framed bool, o browser
 		t.Fatalf("the page's policy no longer starts with its sandbox: %q", Policy)
 	}
 	policy := strings.TrimPrefix(Policy, sandbox)
+	if o.sandboxed {
+		policy = Policy
+	}
 
 	var mu sync.Mutex
 	var result *harnessResult
@@ -128,9 +136,16 @@ func serveHarnessWith(t *testing.T, check string, reduce, framed bool, o browser
 	const base = "/v1/workspaces/exposures/xp_test/"
 	slowReleased := make(chan struct{})
 	var releaseSlow sync.Once
+	clips := newHarnessClips()
 	mux := http.NewServeMux()
 	mux.HandleFunc(base, func(w http.ResponseWriter, r *http.Request) {
 		rest := "/" + strings.TrimPrefix(r.URL.Path, base)
+		if o.sandboxed {
+			w.Header().Set("Access-Control-Allow-Origin", "*")
+		}
+		if clips.serve(w, r, rest) {
+			return
+		}
 		if rest == "/release-slow" {
 			releaseSlow.Do(func() { close(slowReleased) })
 			return
@@ -171,6 +186,9 @@ func serveHarnessWith(t *testing.T, check string, reduce, framed bool, o browser
 		switch rest {
 		case "/":
 			page, _, _ := Asset("/index.html")
+			if o.snapshot != "" {
+				page, _ = SnapshotPage([]byte(o.snapshot))
+			}
 			body = []byte(strings.Replace(string(page), `<script src="./shell.js" defer></script>`,
 				`<script src="./fake-stream.js"></script><script src="./shell.js" defer></script><script src="./check.js" defer></script>`, 1))
 			ct = "text/html; charset=utf-8"

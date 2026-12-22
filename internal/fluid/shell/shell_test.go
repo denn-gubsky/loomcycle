@@ -165,7 +165,7 @@ func TestPage_DrawsEachTransitionKindItsOwnWay(t *testing.T) {
 	for _, want := range []string{
 		`const KINDS = ["morph", "fade", "slide", "none"]`, `if (kind === "none" || reducedMotion()) return draw();`,
 		"de.dataset.flMotion = kind", "staggerEntering(before, ms)", `"::view-transition-new(fl-"`,
-		"function flip(", "function whole(", "function ghost(", `querySelectorAll("iframe")`, `removeAttribute("name")`,
+		"function flip(", "function whole(", "function ghost(", `querySelectorAll("iframe, video, audio")`, `removeAttribute("name")`,
 		"g.inert = true", "restoreFocus(focus)", "focus.kept", "isRTL()",
 	} {
 		if !strings.Contains(src, want) {
