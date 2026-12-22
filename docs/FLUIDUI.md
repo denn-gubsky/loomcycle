@@ -234,6 +234,21 @@ Bound inputs stay on the page as the person types; the page posts them to the co
 
 The page posts each half when it changes, and the core merges a post into the stored state: a half the post leaves out is kept. A host-only post (the client's context changed, with no gesture) keeps the person's stored `local`, and a local-only post keeps the stored `host`. Of the stored `local`, only keys the tree still binds, holding a value their input could send, are kept, so a screen you replaced never blocks a later post. The stored state carries over only from the same person: a state another principal posted is never republished as this person's, and the post then stands alone. Two posts at once may both read the same stored state; the later one wins, losing at most the other's half until its next post. Read `state` when you need what the person typed without making every keystroke an event: keep free text in `bind`, and give the form or a button the event that wakes you.
 
+## Motion on a node
+
+Any node of the catalog may carry `motion` (RFC IR §4.8), in words the page draws with the design's own duration and easing. There are no keyframes, durations or CSS to write.
+
+```json
+{"id": "home", "type": "stat", "label": "Home", "from": {"value": "/score/home"},
+ "motion": {"enter": "rise", "attention": "pulse", "cue": "/score/home"}}
+```
+
+- `enter`: how the node comes in when it first appears: `fade`, `rise` (from below), `drop` (from above), `scale`, or `none`. It is drawn when the revision's transition is `morph` (the default). With `fade` or `slide` the whole surface changes as one picture, and with `none` nothing moves.
+- `attention`: `pulse`, `shake` or `glow`, played once each time the value of `cue` changes. `cue` is required with it: a number, a boolean or a string of at most 64 bytes that you change (a counter is enough), or a JSON Pointer into the [data model](#live-data-the-data-model-from-stat-gauge-and-clock-rfc-hr-p1), so that a feed draws the eye without a patch. Nothing plays on the first draw, when the data first arrives, or on a reconnect; a cue that changes while the last one still plays is not played. `pulse` and `shake` do not play on a box that holds a `dialog`.
+- `loop`: `spin`, `bob`, `breathe`, or `none`. At most 8 nodes of a tree may loop, and the page shows one button that pauses them all. A picture loops without its caption; a box that holds a `dialog` does not loop. `spin` suits a picture or an emoji, not wide text.
+
+Under reduced motion none of them is drawn, and a snapshot is drawn still, so never let motion be the only sign of a change. A patch `update` replaces the whole `motion` prop: send `enter`, `attention` and `loop` again with the new `cue`. An `x-` component's `motion` is its own prop: to move one, put it in a `stack` that carries `motion`.
+
 ## Pictures
 
 An `image` node shows one of:

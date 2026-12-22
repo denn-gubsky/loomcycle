@@ -1,0 +1,122 @@
+package fluid
+
+import (
+	"encoding/json"
+	"strings"
+)
+
+// Motion on a node (RFC IR §4.8). Any catalog node may carry "motion", whose
+// words come from fixed lists: the page draws each with the design's motion
+// tokens, and the model writes no keyframes, durations or CSS.
+//
+//   - enter: how the node comes in when it first appears;
+//   - attention: played once each time the value of cue changes;
+//   - cue: a string, number or boolean, or a JSON Pointer into the data
+//     model (a string starting with /), so a feed can draw the eye;
+//   - loop: for as long as the node is shown.
+//
+// An x- component's props are its own, "motion" among them, so it is not
+// read there.
+const (
+	PropMotion = "motion"
+	// MaxLoops bounds the looping nodes of one tree.
+	MaxLoops = 8
+	// MaxCueLength bounds a cue that is a plain string.
+	MaxCueLength = 64
+)
+
+var motionWords = map[string][]string{
+	"enter":     {"fade", "rise", "drop", "scale", "none"},
+	"attention": {"pulse", "shake", "glow"},
+	"loop":      {"spin", "bob", "breathe", "none"},
+}
+
+// checkMotions checks the motion of root's nodes and of the nodes its
+// prepared reactions add. It runs on a write, not as a stored tree is read:
+// a tree stored before motion was read may carry any value there.
+func checkMotions(root *Node) error {
+	loops := 0
+	var err error
+	walk(root, nil, func(n, _ *Node) bool {
+		var loop bool
+		if loop, err = checkMotion(n); err != nil {
+			return false
+		}
+		if loop {
+			loops++
+		}
+		for _, h := range n.On {
+			for _, op := range h.Then {
+				if op.Node == nil {
+					continue
+				}
+				if err = checkMotions(op.Node); err != nil {
+					return false
+				}
+			}
+		}
+		return true
+	})
+	if err == nil && loops > MaxLoops {
+		return invalidf("the tree has %d nodes with motion.loop, over %d", loops, MaxLoops)
+	}
+	return err
+}
+
+// checkMotion checks one node's motion and reports whether it loops.
+func checkMotion(n *Node) (bool, error) {
+	raw, ok := n.Props[PropMotion]
+	if _, custom := ComponentName(n.Type); !ok || isNull(raw) || custom {
+		return false, nil
+	}
+	var m map[string]json.RawMessage
+	if json.Unmarshal(raw, &m) != nil {
+		return false, invalidf("node %q: motion is an object of enter, attention, cue and loop", n.ID)
+	}
+	word := map[string]string{}
+	for _, k := range sortedKeys(m) {
+		if isNull(m[k]) {
+			continue
+		}
+		if k == "cue" {
+			if err := checkCue(n, m[k]); err != nil {
+				return false, err
+			}
+			word[k] = k
+			continue
+		}
+		words, ok := motionWords[k]
+		if !ok {
+			return false, invalidf("node %q: motion has no %q; it takes enter, attention, cue and loop", n.ID, k)
+		}
+		var s string
+		if json.Unmarshal(m[k], &s) != nil || !contains(words, s) {
+			return false, invalidf("node %q: motion.%s must be one of %s", n.ID, k, strings.Join(words, ", "))
+		}
+		word[k] = s
+	}
+	if word["attention"] != "" && word["cue"] == "" {
+		return false, invalidf("node %q: motion.attention plays when motion.cue changes: give a cue, and change it to play", n.ID)
+	}
+	return word["loop"] != "" && word["loop"] != "none", nil
+}
+
+func checkCue(n *Node, raw json.RawMessage) error {
+	var v any
+	_ = json.Unmarshal(raw, &v)
+	switch c := v.(type) {
+	case float64, bool:
+		return nil
+	case string:
+		if strings.HasPrefix(c, "/") {
+			if _, err := ParsePointer(c); err != nil {
+				return invalidf("node %q: motion.cue: %v", n.ID, err)
+			}
+			return nil
+		}
+		if len(c) <= MaxCueLength {
+			return nil
+		}
+	}
+	return invalidf("node %q: motion.cue is a number, a boolean, a string of at most %d bytes, or a JSON Pointer into the data", n.ID, MaxCueLength)
+}

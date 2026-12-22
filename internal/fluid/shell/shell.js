@@ -93,6 +93,7 @@
       data = {};
       els.clear();
       dropClips();
+      settleMotion();
       owned.clear();
       frames.clear();
       const p = document.createElement("p");
@@ -128,6 +129,7 @@
       }
       for (const id of [...els.keys()]) if (!keep.has(id)) { els.delete(id); dropComponent(id); }
       dropClips();
+      settleMotion();
       for (const k of [...owned.keys()]) if (!keep.has(k.slice(k.indexOf(":") + 1))) owned.delete(k);
       markStale();
     });
@@ -326,10 +328,11 @@
     for (const el of root.querySelectorAll("[data-fl-id]")) {
       if (before.has(el.dataset.flId)) continue;
       const delay = Math.min(i++, 8) * 40;
-      if (!delay) continue;
+      const own = entrance(el);
+      if (!delay && !own) continue;
       try {
-        document.documentElement.animate(ENTER, {
-          duration: ms, delay, easing: EASE, fill: "backwards",
+        document.documentElement.animate(own || ENTER, {
+          duration: own ? motionMs() : ms, delay, easing: own ? motionEasing() : EASE, fill: "backwards",
           pseudoElement: "::view-transition-new(fl-" + el.dataset.flId + ")",
         });
       } catch (_) { return; /* the browser animates no transition pseudo-element */ }
@@ -339,6 +342,21 @@
   const EASE = "cubic-bezier(.2,.8,.2,1)";
   const ENTER = [{ opacity: 0, transform: "scale(.92)" }, { opacity: 1, transform: "none" }];
   const LEAVE = [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(.96)" }];
+
+  // ENTRANCES are what a node's motion.enter asks for (RFC IR §4.8), in the
+  // two properties of ENTER, which they replace. The core keeps only these
+  // words.
+  const ENTRANCES = {
+    fade: [{ opacity: 0, transform: "none" }, { opacity: 1, transform: "none" }],
+    rise: [{ opacity: 0, transform: "translateY(24px)" }, { opacity: 1, transform: "none" }],
+    drop: [{ opacity: 0, transform: "translateY(-24px)" }, { opacity: 1, transform: "none" }],
+    scale: [{ opacity: 0, transform: "scale(.6)" }, { opacity: 1, transform: "none" }],
+    none: [{ opacity: 1, transform: "none" }, { opacity: 1, transform: "none" }],
+  };
+  function entrance(el) {
+    const m = motions.get(el.dataset.flId);
+    return m && typeof m.enter === "string" && own(ENTRANCES, m.enter) ? ENTRANCES[m.enter] : null;
+  }
 
   // flip is morph where the browser has no view transitions: first, last,
   // invert, play for the nodes that stay; an entrance for the new ones; and
@@ -364,8 +382,10 @@
       const up = el.parentElement && el.parentElement.closest("[data-fl-id]");
       if (!b || b.el !== el) {
         // An entering node inside another entering one comes in with it.
-        if (up && !moved.has(up)) continue;
-        el.animate(ENTER, { duration: ms, delay: Math.min(i++, 8) * 40, easing: EASE, fill: "backwards" });
+        // unless it asks for an entrance of its own.
+        const own = entrance(el);
+        if (up && !moved.has(up) && !own) continue;
+        el.animate(own || ENTER, { duration: own ? motionMs() : ms, delay: Math.min(i++, 8) * 40, easing: own ? motionEasing() : EASE, fill: "backwards" });
         continue;
       }
       const now = last.get(el);
@@ -453,7 +473,7 @@
       els.set(node.id, el);
     }
     typeOf(node).update(el, bound(withHost(node)), keep);
-    if (!componentType(node.type)) nodeDesign(el, node);
+    if (!componentType(node.type)) { nodeDesign(el, node); nodeMotion(el, node); }
     claimMark(el, node);
     viewerMark(el, node);
     return el;
@@ -520,6 +540,87 @@
     if (pad) el.style.padding = pad; else el.style.removeProperty("padding");
   }
   const CONTAINERS = ["screen", "stack", "row", "grid", "card", "form"];
+
+  // --- a node's own motion (RFC IR §4.8) ------------------------------------
+  // enter is drawn with the transition (ENTRANCES), loop by the stylesheet
+  // from data-fl-loop. attention plays when the value of cue changes: the
+  // cue itself, or what the data holds at it when it is a pointer.
+
+  const motions = new Map(); // node id -> its motion, for the nodes drawn
+  const cues = new Map(); // node id -> the last value of its cue, as JSON
+  const LOOPS = ["spin", "bob", "breathe"];
+  // The scale, translate and rotate properties add to the transform a
+  // morph moves the node by.
+  const ATTENTION = {
+    pulse: [{ scale: 1 }, { scale: 1.08 }, { scale: 1 }, { scale: 1.08 }, { scale: 1 }],
+    shake: [{ translate: "0" }, { translate: "-6px" }, { translate: "6px" }, { translate: "-6px" }, { translate: "6px" }, { translate: "0" }],
+    glow: [{ boxShadow: "0 0 0 0 transparent" }, { boxShadow: "0 0 18px 4px var(--fl-accent)" }, { boxShadow: "0 0 0 0 transparent" }],
+  };
+  let loopsButton = null;
+
+  // The design's motion tokens, which a revision's own ms overrides.
+  function motionMs() {
+    const ms = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--fl-duration"));
+    return Number.isFinite(ms) ? ms : DEFAULT_MS;
+  }
+  function motionEasing() {
+    return getComputedStyle(document.documentElement).getPropertyValue("--fl-easing").trim() || EASE;
+  }
+
+  function nodeMotion(el, node) {
+    const m = node.motion && typeof node.motion === "object" ? node.motion : null;
+    if (m) motions.set(node.id, m); else motions.delete(node.id);
+    if (m && LOOPS.includes(m.loop)) el.dataset.flLoop = m.loop; else delete el.dataset.flLoop;
+  }
+
+  // settleMotion follows a new tree: it forgets the nodes that are gone,
+  // plays what was cued, and shows the button that pauses the loops while
+  // there are any.
+  function settleMotion() {
+    for (const id of [...motions.keys()]) if (!els.has(id)) motions.delete(id);
+    for (const id of [...cues.keys()]) if (!motions.has(id)) cues.delete(id);
+    playCues();
+    const loops = [...motions.values()].some((m) => LOOPS.includes(m.loop));
+    if (loops && !loopsButton) {
+      const b = loopsButton = document.createElement("button");
+      const say = () => { b.textContent = "flLoopsPaused" in document.documentElement.dataset ? "Play motion" : "Pause motion"; };
+      b.type = "button";
+      b.className = "fl-loops-button";
+      b.onclick = () => {
+        const d = document.documentElement.dataset;
+        if ("flLoopsPaused" in d) delete d.flLoopsPaused; else d.flLoopsPaused = "";
+        say();
+      };
+      say();
+      document.body.append(b);
+    }
+    if (loopsButton) loopsButton.hidden = !loops;
+  }
+
+  function playCues() {
+    for (const [id, m] of motions) {
+      if (!own(ATTENTION, String(m.attention))) { cues.delete(id); continue; }
+      const now = typeof m.cue === "string" && m.cue[0] === "/" ? lookup(m.cue) : m.cue;
+      // Data not here yet is no value: its arrival plays nothing.
+      if (now === undefined || now === null) continue;
+      const value = JSON.stringify(now), last = cues.get(id);
+      cues.set(id, value);
+      if (last !== undefined && last !== value) playAttention(id, m.attention);
+    }
+  }
+
+  function playAttention(id, kind) {
+    const el = els.get(id);
+    if (!el || !el.animate || reducedMotion()) return;
+    // One at a time, so a cue that changes many times a second does not
+    // make the node flash.
+    if (el.getAnimations().some((a) => a.id === "fl-attention")) return;
+    // A moved box would hold an open dialog inside itself.
+    if (kind !== "glow" && el.querySelector(".fl-dialog")) return;
+    // Never so short that a node cued again and again flashes.
+    const ms = motionMs();
+    if (ms) el.animate(ATTENTION[kind], { id: "fl-attention", duration: Math.max(600, ms * 2), easing: motionEasing() });
+  }
 
   function create(node) {
     return typeOf(node).create(node);
@@ -1808,6 +1909,7 @@
     if (!d || typeof d !== "object" || !Number.isInteger(d.rev)) return;
     data = d.values && typeof d.values === "object" && !Array.isArray(d.values) ? d.values : {};
     if (tree) redraw(tree, (n) => readsData(n));
+    playCues();
     markStale();
   }
 
