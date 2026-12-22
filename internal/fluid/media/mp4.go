@@ -141,8 +141,10 @@ func (f *mp4File) blankUnused() error {
 	return nil
 }
 
-// maxMP4Chunks bounds the chunks of all tracks.
-const maxMP4Chunks = 1 << 20
+// maxMP4Chunks bounds the chunks of all tracks. A muxer may start one at
+// every audio frame, for each track: some 400,000 an hour for a video in
+// two languages.
+const maxMP4Chunks = 1 << 22
 
 // table is x's entry count, held to entries of size bytes that follow head.
 func (f *mp4File) table(x box, head, size int) (int, error) {
@@ -478,7 +480,7 @@ func (f *mp4File) shown(tkhd box) error {
 		return malformed("short tkhd box")
 	}
 	u32 := func(i int) uint32 { return binary.BigEndian.Uint32(p[at+i:]) }
-	w, h := uint64(u32(36)>>16), uint64(u32(40)>>16) // 16.16
+	w, h := (uint64(u32(36))+1<<15)>>16, (uint64(u32(40))+1<<15)>>16 // 16.16, rounded
 	if w == 0 || h == 0 {
 		w, h = uint64(f.info.Width), uint64(f.info.Height)
 	}

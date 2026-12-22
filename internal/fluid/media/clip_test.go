@@ -62,6 +62,7 @@ var clipSamples = map[string]ClipInfo{
 	"av1-opus.mp4":       {MediaType: TypeMP4, Width: 64, Height: 36, VideoCodec: "av01", AudioCodec: "Opus"},
 	"aac.m4a":            {MediaType: TypeMP4Audio, AudioCodec: "mp4a"},
 	"vp9-opus.webm":      {MediaType: TypeWebM, Width: 64, Height: 36, VideoCodec: "V_VP9", AudioCodec: "A_OPUS"},
+	"rotated.webm":       {MediaType: TypeWebM, Width: 36, Height: 64, VideoCodec: "V_VP9", AudioCodec: "A_OPUS"},
 	"vp8-vorbis.webm":    {MediaType: TypeWebM, Width: 64, Height: 36, VideoCodec: "V_VP8", AudioCodec: "A_VORBIS"},
 	"tags.opus":          {MediaType: TypeOgg, AudioCodec: "opus"},
 	"tags.mp3":           {MediaType: TypeMP3, AudioCodec: "mp3"},
@@ -218,6 +219,7 @@ func TestCheckClip_RefusesByWhatItIs(t *testing.T) {
 		"matroska":                 {swap("vp9-opus.webm", "\x42\x82\x84webm", "\x42\x82\x84mkv\x00"), ErrTypeRefused},
 		"codec in webm":            {swap("vp9-opus.webm", "V_VP9", "V_XXX"), ErrTypeRefused},
 		"webm without a length":    {noLength, ErrDuration},
+		"subtitles in webm":        {bytes.Replace(bytes.Replace(sample(t, "vp9-opus.webm"), []byte("\x83\x81\x02"), []byte("\x83\x81\x11"), 1), []byte("A_OPUS"), []byte("S_TEXT"), 1), ErrTypeRefused},
 		"live webm":                {live, ErrTypeRefused},
 		"truncated webm":           {sample(t, "vp9-opus.webm")[:3000], ErrMalformed},
 		"ogg of something else":    {swap("tags.opus", "OpusHead", "\x01vorbis\x00"), ErrTypeRefused},
@@ -515,7 +517,13 @@ func TestApplyEdits_WritesAcrossBlocks(t *testing.T) {
 		off, n int64
 		head   string
 	}{
-		{editBlock - 3, 10, "headed"}, {5, 4, "abcd"}, {20, 7, ""}, {2*editBlock - 1, editBlock + 50, "x"}, {int64(len(src)) - 1, 1, "z"},
+		{editBlock - 3, 10, "headed"},
+		{editBlock + 100, editBlock, ""}, // over a block's edge, with another inside it
+		{editBlock + 150, 5, ""},
+		{5, 4, "abcd"},
+		{20, 7, ""},
+		{2*editBlock + 200, editBlock + 50 - 200, "x"},
+		{int64(len(src)) - 1, 1, "z"},
 	} {
 		s.overwrite(e.off, e.n, []byte(e.head))
 		clear(want[e.off : e.off+e.n])
@@ -532,12 +540,25 @@ func TestApplyEdits_WritesAcrossBlocks(t *testing.T) {
 	}
 }
 
+// manyElements is b with one more cluster, of more unknown elements than may
+// be overwritten.
+func manyElements(b []byte) []byte {
+	add := bytes.Repeat([]byte("\x7E\x7B\x40\x00"), maxClipEdits+1)
+	p := bytes.Index(b, []byte("\x18\x53\x80\x67")) + 4
+	out := append(bytes.Clone(b), cluster...)
+	out = binary.BigEndian.AppendUint64(out, 1<<56|uint64(len(add)))
+	out = append(out, add...)
+	binary.BigEndian.PutUint64(out[p:], binary.BigEndian.Uint64(out[p:])+uint64(len(add)+12))
+	return out
+}
+
 func TestCheckClip_BoundsItsOwnWork(t *testing.T) {
 	mp4 := sample(t, "h264-aac.mp4")
 	for name, b := range map[string][]byte{
-		"empty id3 tags":  append(bytes.Repeat([]byte("ID3\x03\x00\x00\x00\x00\x00\x00"), maxMP3Tags+1), sample(t, "tags.mp3")...),
-		"top level boxes": append(bytes.Clone(mp4), bytes.Repeat([]byte("\x00\x00\x00\x09junkx"), maxClipEdits*3/4)...),
-		"boxes in moov":   append(append(bytes.Clone(mp4[:bytes.Index(mp4, []byte("ftyp"))+28]), binary.BigEndian.AppendUint32(nil, 8*(maxBoxes+2))...), append([]byte("moov"), bytes.Repeat([]byte("\x00\x00\x00\x08junk"), maxBoxes+1)...)...),
+		"empty id3 tags":   append(bytes.Repeat([]byte("ID3\x03\x00\x00\x00\x00\x00\x00"), maxMP3Tags+1), sample(t, "tags.mp3")...),
+		"top level boxes":  append(bytes.Clone(mp4), bytes.Repeat([]byte("\x00\x00\x00\x08junk"), maxClipElements)...),
+		"unknown elements": manyElements(sample(t, "vp9-opus.webm")),
+		"boxes in moov":    append(append(bytes.Clone(mp4[:bytes.Index(mp4, []byte("ftyp"))+28]), binary.BigEndian.AppendUint32(nil, 8*(maxBoxes+2))...), append([]byte("moov"), bytes.Repeat([]byte("\x00\x00\x00\x08junk"), maxBoxes+1)...)...),
 	} {
 		m := &memClip{b: b}
 		if _, err := CheckClip(m, int64(len(b)), ClipLimits{MaxVideoBytes: 1 << 30, MaxAudioBytes: 1 << 30}); !errors.Is(err, ErrMalformed) || !strings.Contains(err.Error(), "too many") || m.writes != 0 {
@@ -547,5 +568,52 @@ func TestCheckClip_BoundsItsOwnWork(t *testing.T) {
 	mp3 := sample(t, "tags.mp3")
 	if _, err := CheckClip(&memClip{b: mp3}, int64(len(mp3)), ClipLimits{MaxVideoBytes: 1 << 20, MaxAudioBytes: 100}); !errors.Is(err, ErrTooLarge) {
 		t.Errorf("a sound over its bound: %v", err)
+	}
+}
+
+// A muxer starts a chunk at every audio frame: hours of video have more of
+// them than a small table would hold.
+func TestBlankUnused_TakesHoursOfChunks(t *testing.T) {
+	const chunks = 1_500_000 // two tracks for four hours, at 48 kHz and 60 fps
+	b := make([]byte, 8+chunks*4)
+	binary.BigEndian.PutUint32(b[4:], chunks)
+	for i := range chunks {
+		binary.BigEndian.PutUint32(b[8+i*4:], uint32(1000+i*2))
+	}
+	at := len(b)
+	b = append(b, "\x00\x00\x00\x00\x00\x00\x00\x01\x00\x16\xE3\x60\x00\x00\x00\x01"...) // stts: 1.5M of 1
+	stsz := len(b)
+	b = append(b, "\x00\x00\x00\x00\x00\x00\x00\x02\x00\x16\xE3\x60"...) // stsz: 1.5M of 2 bytes
+	stsc := len(b)
+	b = append(b, "\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x01\x00\x00\x00\x01\x00\x00\x00\x01"...)
+	f := &mp4File{clip: &clip{size: 1 << 30}, b: b, mdats: []span{{1000, 1000 + 2*chunks}}}
+	if err := f.samples([]box{
+		{typ: "stco", payload: 0, end: at}, {typ: "stts", payload: at, end: stsz},
+		{typ: "stsz", payload: stsz, end: stsc}, {typ: "stsc", payload: stsc, end: len(b)},
+	}, 100); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.blankUnused(); err != nil || len(f.edits) != 0 {
+		t.Errorf("%d edits, %v", len(f.edits), err)
+	}
+}
+
+func TestBoxes_AListMayEndInZeros(t *testing.T) {
+	b := []byte("\x00\x00\x00\x08free\x00\x00\x00\x00")
+	if got, err := boxes(b, 0, len(b)); err != nil || len(got) != 1 {
+		t.Errorf("%v %v", got, err)
+	}
+	b[11] = 1
+	if _, err := boxes(b, 0, len(b)); !errors.Is(err, ErrMalformed) {
+		t.Errorf("trailing bytes: %v", err)
+	}
+}
+
+// The longest codec name must reach webmTrack, whose refusal says what to do.
+func TestWebMTrackKeep_TakesTheLongestCodecName(t *testing.T) {
+	b := el("\x86", []byte("D_WEBVTT/DESCRIPTIONS")...)
+	s := &clip{f: &memClip{b: b}, size: int64(len(b))}
+	if err := s.keep(0, s.size, webmTrackKeep); err != nil || len(s.edits) != 0 {
+		t.Errorf("%d edits, %v", len(s.edits), err)
 	}
 }

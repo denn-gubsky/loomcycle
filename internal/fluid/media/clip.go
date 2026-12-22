@@ -35,8 +35,9 @@ const (
 	maxClipHeader = 32 << 20
 	// maxClipElements bounds the top-level boxes, elements or chunks walked.
 	maxClipElements = 100_000
-	// maxClipEdits bounds what is overwritten: a real file has a few tags.
-	maxClipEdits = 100_000
+	// maxClipEdits bounds what is overwritten. A real file has a few tags,
+	// but a WebM may carry data beside every frame.
+	maxClipEdits = 1_000_000
 	// MaxCaptions bounds a WebVTT file.
 	MaxCaptions = 512 << 10
 )
@@ -194,6 +195,12 @@ func (s *clip) applyEdits() error {
 		next := i
 		for k := i; k < len(s.edits) && s.edits[k].off < to; k++ {
 			e := s.edits[k]
+			if e.off+e.n <= from { // written already, under a longer one
+				if k == next {
+					next++
+				}
+				continue
+			}
 			a, b := max(e.off, from), min(e.off+e.n, to)
 			clear(block[a-from : b-from])
 			if h := a - e.off; h < int64(len(e.head)) {

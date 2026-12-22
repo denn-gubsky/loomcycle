@@ -30,16 +30,19 @@ const (
 	webmTrackNo   = 0xD7
 	webmAlpha     = 0x53C0
 	webmSimple    = 0xA3
-	webmGroup     = 0xA0
-	webmBlock     = 0xA1
-	webmAdditions = 0x75A1
-	webmMore      = 0xA6
-	webmAddID     = 0xEE
-	webmAddition  = 0xA5
-	webmEncodings = 0x6D80
-	webmVideo     = 0xE0
-	webmWidth     = 0xB0
-	webmHeight    = 0xBA
+	// How the picture is turned: a phone held upright, remuxed to WebM.
+	webmProjection = 0x7670
+	webmRoll       = 0x7675
+	webmGroup      = 0xA0
+	webmBlock      = 0xA1
+	webmAdditions  = 0x75A1
+	webmMore       = 0xA6
+	webmAddID      = 0xEE
+	webmAddition   = 0xA5
+	webmEncodings  = 0x6D80
+	webmVideo      = 0xE0
+	webmWidth      = 0xB0
+	webmHeight     = 0xBA
 )
 
 // ebmlSpec is what may stay of an element: its children, or for one without
@@ -71,12 +74,14 @@ var (
 	webmSeekKeep   = ebmlKids{0x4DBB: {kids: numbers(0x53AB, 0x53AC)}}
 	webmCuesKeep   = ebmlKids{0xBB: {kids: with(numbers(0xB3), ebmlKids{0xB7: {kids: numbers(0xF7, 0xF1, 0xF0, 0xB2, 0x5378)}})}}
 	webmTrackKeep  = with(numbers(0xD7, 0x73C5, webmTrackType, 0xB9, 0x88, 0x55AA, 0x9C, 0x6DE7, 0x6DF8, 0x23E383, 0x234E7A, 0x55EE, 0x56AA, 0x56BB), ebmlKids{
-		webmCodecID:   {max: 16},
+		webmCodecID:   {max: 64},
 		webmPrivate:   {max: 64 << 10},
 		webmEncodings: {max: maxClipHeader}, // refused by webmTrack
 		0x22B59C:      {max: 16},            // Language
 		0x22B59D:      {max: 16},            // LanguageBCP47
 		webmVideo: {kids: with(numbers(0x9A, 0x9D, 0x53B8, webmAlpha, webmWidth, webmHeight, 0x54AA, 0x54BB, 0x54CC, 0x54DD, 0x54B0, 0x54BA, 0x54B2, 0x54B3), ebmlKids{
+			// Of a projection, its turn; not its private data.
+			webmProjection: {kids: numbers(0x7671, 0x7673, 0x7674, webmRoll)},
 			0x55B0: {kids: with(numbers(0x55B1, 0x55B2, 0x55B3, 0x55B4, 0x55B5, 0x55B6, 0x55B7, 0x55B8, 0x55B9, 0x55BA, 0x55BB, 0x55BC, 0x55BD), ebmlKids{
 				0x55D0: {kids: numbers(0x55D1, 0x55D2, 0x55D3, 0x55D4, 0x55D5, 0x55D6, 0x55D7, 0x55D8, 0x55D9, 0x55DA)},
 			})},
@@ -196,6 +201,21 @@ func (s *clip) uintOf(e element) (uint64, error) {
 		v = v<<8 | uint64(c)
 	}
 	return v, err
+}
+
+func (s *clip) floatOf(e element) (float64, error) {
+	b, err := s.read(e.payload, min(e.end-e.payload, 9))
+	switch {
+	case err != nil:
+		return 0, err
+	case len(b) == 0:
+		return 0, nil
+	case len(b) == 4:
+		return float64(math.Float32frombits(binary.BigEndian.Uint32(b))), nil
+	case len(b) == 8:
+		return math.Float64frombits(binary.BigEndian.Uint64(b)), nil
+	}
+	return 0, malformed("element %X: a float of %d bytes", e.id, e.end-e.payload)
 }
 
 func (s *clip) stringOf(e element) (string, error) {
@@ -346,17 +366,7 @@ func (s *webmWalk) readInfo(info element) error {
 			if err = once(seen, e); err != nil {
 				return err
 			}
-			var b []byte
-			b, err = s.read(e.payload, min(e.end-e.payload, 8))
-			switch {
-			case err != nil:
-			case e.end-e.payload == 4:
-				s.length = float64(math.Float32frombits(binary.BigEndian.Uint32(b)))
-			case e.end-e.payload == 8:
-				s.length = math.Float64frombits(binary.BigEndian.Uint64(b))
-			default:
-				err = malformed("a duration of %d bytes", e.end-e.payload)
-			}
+			s.length, err = s.floatOf(e)
 		case webmMuxingApp, webmWriteApp: // both required, so emptied
 			s.overwrite(e.payload, e.end-e.payload, nil)
 		default:
@@ -527,6 +537,7 @@ func (s *clip) webmTrack(track element, tracks map[uint64]bool) error {
 	}
 	var kind, w, h, showW, showH, unit, number, alpha uint64
 	var private element
+	var roll float64
 	codec := ""
 	seen := map[uint32]bool{}
 	if err := s.elements(track.payload, track.end, func(e element) error {
@@ -578,6 +589,21 @@ func (s *clip) webmTrack(track element, tracks map[uint64]bool) error {
 					default:
 						unit = n
 					}
+				case webmProjection:
+					if err = once(seen, v); err != nil {
+						return err
+					}
+					err = s.elements(v.payload, v.end, func(p element) error {
+						if p.id != webmRoll {
+							return nil
+						}
+						if err := once(seen, p); err != nil {
+							return err
+						}
+						var err error
+						roll, err = s.floatOf(p)
+						return err
+					})
 				case webmAlpha:
 					if err = once(seen, v); err == nil {
 						alpha, err = s.uintOf(v)
@@ -607,6 +633,9 @@ func (s *clip) webmTrack(track element, tracks map[uint64]bool) error {
 				return err
 			}
 			w, h = showW, showH
+		}
+		if math.Abs(roll) == 90 {
+			w, h = h, w
 		}
 		s.info.Width, s.info.Height = int(w), int(h)
 		return s.setVideo(codec)

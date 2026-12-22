@@ -31,6 +31,9 @@ func boxes(b []byte, from, to int) ([]box, error) {
 			return nil, malformed("too many boxes")
 		}
 		if to-p < 8 {
+			if len(bytes.Trim(b[p:to], "\x00")) == 0 {
+				break // a QuickTime writer ends a list with four zeros
+			}
 			return nil, malformed("box header past the end")
 		}
 		size := uint64(binary.BigEndian.Uint32(b[p:]))
