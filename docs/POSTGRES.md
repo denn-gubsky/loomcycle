@@ -13,7 +13,7 @@ For the runtime architecture, see [ARCHITECTURE.md](ARCHITECTURE.md). For the pu
 | Single production server, hundreds of concurrent agents | **Postgres.** SQLite's single-writer becomes the bottleneck under burst load. |
 | Multiple replicas / horizontal scale | **Postgres.** SQLite has no story here; Postgres + advisory locks (v1.0) does. |
 | You already run Postgres for the rest of your stack | **Postgres.** Avoid the per-replica SQLite file. |
-| Mutually distrusting tenants, or a knowledge base agents write in the tenant scope | **Postgres.** SQL Memory gives each scope's Document plane its own schema behind its own login role, which the agent's role cannot use; on SQLite it rests on the scope's file layout, a name check and SQLite's defensive mode, inside one process with one OS user. See [`SQL_MEMORY.md`](SQL_MEMORY.md#the-document-tools-tables-are-off-limits) and [`SECURITY.md`](../SECURITY.md#documents-and-the-knowledge-base). |
+| Mutually distrusting tenants, or a knowledge base agents write in the tenant scope | **Postgres.** SQL Memory gives each scope's Document plane its own schema behind its own login role, which the agent's role cannot use; on SQLite it rests on the scope's file layout, a name check and SQLite's defensive mode, inside one process with one OS user. See [`SQL_MEMORY.md`](SQL_MEMORY.md#the-document-tools-tables-are-off-limits) and [`SECURITY.md`](security/documents.md#documents-and-the-knowledge-base). |
 
 ## Configuration
 
