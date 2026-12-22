@@ -306,34 +306,63 @@ func unreferencedSurfaceMedia(ctx context.Context, q Querier, olderThan time.Tim
 	return keys, rows.Err()
 }
 
-// deleteUnreferencedSurfaceMedia deletes the candidate keys, each in a
-// transaction of its own: a medium may be a video of 2 GiB, and a batch of
-// them in one would hold SQLite's one write lock (or, on Postgres, the
-// tenants' usage rows) for longer than the other writers wait. One that
-// fails does not keep the rest: the counts are of what went, beside the
-// joined errors.
+// deleteUnreferencedSurfaceMedia deletes the candidate keys, one at a time.
 func deleteUnreferencedSurfaceMedia(ctx context.Context, db DB, keys []surfaceMediaKey, olderThan *time.Time) (int, int64, error) {
-	var removed int
-	var freed int64
+	return deleteEachSurfaceMedia(ctx, db, len(keys), func(tx Querier, i int) (int64, bool, error) {
+		return deleteSurfaceMediaIfUnreferenced(ctx, tx, keys[i], olderThan)
+	})
+}
+
+const (
+	// surfaceMediaPauseBytes is how much is deleted between two pauses of
+	// surfaceMediaPause.
+	surfaceMediaPauseBytes = 64 << 20
+	surfaceMediaPause      = 150 * time.Millisecond
+	// surfaceMediaMaxFailures in a row end a round of deletes: it is then the
+	// database that fails, not one file, and on SQLite each waits 5 s.
+	surfaceMediaMaxFailures = 3
+)
+
+// deleteEachSurfaceMedia calls del for each of n files (media or stages),
+// each in a transaction of its own, since one may be a video of 2 GiB. One
+// that fails does not keep the rest; the counts are of what went, beside the
+// joined errors.
+//
+// Between large deletes it pauses. SQLite's busy handler polls, at up to
+// 100 ms, and does not queue: with the transactions back to back a waiting
+// writer finds the lock taken at every poll until it gives up.
+func deleteEachSurfaceMedia(ctx context.Context, db DB, n int, del func(tx Querier, i int) (size int64, gone bool, err error)) (int, int64, error) {
+	var removed, failures int
+	var freed, sincePause int64
 	var errs []error
-	for _, k := range keys {
+	for i := range n {
+		if sincePause >= surfaceMediaPauseBytes {
+			sincePause = 0
+			select {
+			case <-ctx.Done():
+				return removed, freed, errors.Join(append(errs, ctx.Err())...)
+			case <-time.After(surfaceMediaPause):
+			}
+		}
 		var size int64
 		var gone bool
 		err := db.InTx(ctx, func(tx Querier) error {
 			var err error
-			size, gone, err = deleteSurfaceMediaIfUnreferenced(ctx, tx, k, olderThan)
+			size, gone, err = del(tx, i)
 			return err
 		})
 		if err != nil {
 			errs = append(errs, err)
-			if ctx.Err() != nil {
+			if failures++; failures == surfaceMediaMaxFailures || ctx.Err() != nil {
 				break
 			}
 			continue
 		}
+		failures = 0
 		if gone {
 			removed++
 			freed += size
+			sincePause += size
 		}
 	}
 	return removed, freed, errors.Join(errs...)

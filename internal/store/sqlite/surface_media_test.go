@@ -134,8 +134,7 @@ func (d *firstTxFails) InTx(ctx context.Context, fn func(sqlshared.Querier) erro
 	return d.DB.InTx(ctx, fn)
 }
 
-// A sweep takes a transaction per file, so a batch of long videos never
-// holds the one write lock throughout, and a file it cannot delete does not
+// A sweep takes a transaction per file, and a file it cannot delete does not
 // keep the ones behind it.
 func TestSurfaceMedia_ASweepDeletesEachFileOnItsOwn(t *testing.T) {
 	ctx := context.Background()

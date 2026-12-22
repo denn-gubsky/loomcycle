@@ -224,32 +224,12 @@ func SurfaceMediaStageCollect(ctx context.Context, db DB, olderThan time.Time, l
 	if err := rows.Err(); err != nil {
 		return 0, 0, surfaceMediaErr("stage collect", err)
 	}
-	var removed int
-	var freed int64
-	var errs []error
-	for _, s := range stages {
-		var size int64
-		var gone bool
-		err := db.InTx(ctx, func(tx Querier) error {
-			var err error
-			size, gone, err = dropSurfaceMediaStage(ctx, tx, s[0], s[1], &olderThan)
-			return err
-		})
-		if err != nil {
-			// The next ones still go: the oldest is first in every sweep, and
-			// must not keep the rest's reservations by failing.
-			errs = append(errs, err)
-			if ctx.Err() != nil {
-				break
-			}
-			continue
-		}
-		if gone {
-			removed++
-			freed += size
-		}
-	}
-	return removed, freed, surfaceMediaErr("stage collect", errors.Join(errs...))
+	// The oldest is first in every sweep: were a failure to end it, one bad
+	// stage would keep the rest's reservations.
+	removed, freed, err := deleteEachSurfaceMedia(ctx, db, len(stages), func(tx Querier, i int) (int64, bool, error) {
+		return dropSurfaceMediaStage(ctx, tx, stages[i][0], stages[i][1], &olderThan)
+	})
+	return removed, freed, surfaceMediaErr("stage collect", err)
 }
 
 // SurfaceMediaStat is tenantID's media sha256 without its bytes.
