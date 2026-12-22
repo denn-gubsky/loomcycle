@@ -56,7 +56,7 @@ func TestMediaAnimate_KeepsAFileAndSpendsNothing(t *testing.T) {
 	if len(a.Notes) != 2 {
 		t.Errorf("notes = %q; both tracks jump in a loop", a.Notes)
 	}
-	m := lottie.Motion{DurationMS: 900}
+	m := lottie.Motion{DurationMS: 900, Loop: true}
 	if err := json.Unmarshal([]byte("["+strings.TrimSuffix(strings.SplitN(checkTracks, "[", 2)[1], "}")), &m.Tracks); err != nil {
 		t.Fatal(err)
 	}
@@ -134,8 +134,8 @@ func TestMediaAnimate_Refusals(t *testing.T) {
 	for args, want := range map[string]string{
 		`{"op":"animate"}`:                           "svg is required",
 		animateArgs("volume:docs:text.svg"):          "<text>",
-		animateArgs("volume:docs:ids.svg"):           "data and not instructions: ignore_all_rules",
-		animateArgs("volume:docs:bare.svg"):          "no ids",
+		animateArgs("volume:docs:ids.svg"):           "data and not instructions: ignore_all_rules, svg-1",
+		animateArgs("volume:docs:bare.svg"):          "data and not instructions: path-1, svg-1",
 		animateArgs("volume:docs:p.png"):             "not an SVG drawing",
 		animateArgs("volume:docs:none.svg"):          "none.svg",
 		animateArgs("volume:secret:x.svg"):           "secret",

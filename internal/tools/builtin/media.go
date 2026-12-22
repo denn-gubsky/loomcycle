@@ -147,7 +147,7 @@ const mediaInputSchema = `{
 		"duration_ms": {"type": "integer", "minimum": 1, "maximum": 60000, "description": "animate: how long the animation is."},
 		"loop":        {"type": "boolean", "description": "animate: it will be played over and over; you are told of a track that would jump then. Default false."},
 		"tracks":      {"type": "array", "minItems": 1, "maxItems": 100, "description": "animate: what moves. Each track moves one property of one element, from one value to another or through keyframes.", "items": {"type": "object", "additionalProperties": false, "properties": {
-			"target":    {"type": "string", "description": "The id of an element or a group in the drawing."},
+			"target":    {"type": "string", "description": "The id of an element or a group in the drawing. One with no id is named by its kind and place: path-3 is the third path."},
 			"property":  {"type": "string", "enum": ["opacity", "x", "y", "scale", "rotate", "draw", "fill", "stroke"], "description": "opacity 0 to 1; x, y a shift in the drawing's units; scale 1 is the drawn size; rotate in degrees; draw 0 to 1, how much of the stroke is there; fill, stroke a colour. scale and rotate are about the element's centre."},
 			"from":      {"description": "The value at start."},
 			"to":        {"description": "The value at end."},

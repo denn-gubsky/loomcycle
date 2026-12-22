@@ -79,13 +79,13 @@ func Build(src []byte, m Motion) (Animation, error) {
 	out := Animation{Width: d.width, Height: d.height, Drawing: rebuilt}
 	for _, c := range list {
 		if !c.used {
-			return Animation{}, refuse(ErrMotion, "track %d changes nothing: its element draws nothing, or has no stroke to draw", c.number)
+			return Animation{}, refuse(ErrMotion, "track %d changes nothing: %s", c.number, unusedWhy[c.property])
 		}
 		if m.Loop && !c.returns() {
 			out.Notes = append(out.Notes, fmt.Sprintf("track %d ends at another value than it starts with, so the picture jumps when the animation starts over", c.number))
 		}
 	}
-	if out.JSON, err = json.Marshal(d.document(shapes, m.DurationMS)); err != nil {
+	if out.JSON, err = json.Marshal(d.document(shapes, m)); err != nil {
 		return Animation{}, refuse(ErrDrawing, "a number in it is too large")
 	}
 	if len(out.JSON) > MaxBytes {
@@ -94,8 +94,24 @@ func Build(src []byte, m Motion) (Animation, error) {
 	return out, nil
 }
 
-func (d *drawing) document(shapes []object, ms int) object {
-	length := number(float64(ms) * frameRate / 1000)
+// unusedWhy is why a track can move nothing, by its property.
+var unusedWhy = map[string]string{
+	"opacity": drawsNothing, "x": drawsNothing, "y": drawsNothing, "scale": drawsNothing, "rotate": drawsNothing,
+	"draw":   "nothing in its element has a stroke",
+	"fill":   "every part of its element names a fill of its own; target those parts",
+	"stroke": "every part of its element names a stroke of its own, or has no width; target those parts",
+}
+
+const drawsNothing = "its element draws nothing"
+
+func (d *drawing) document(shapes []object, m Motion) object {
+	// A player shows whole frames. One that repeats goes from the last to the
+	// first, where the values meet; one that stops needs a frame more, to stop
+	// on the values its tracks end with.
+	length := math.Ceil(float64(m.DurationMS) * frameRate / 1000)
+	if !m.Loop {
+		length++
+	}
 	vw, vh := d.view.max.x-d.view.min.x, d.view.max.y-d.view.min.y
 	k := math.Min(float64(d.width)/vw, float64(d.height)/vh)
 	layer := object{"ddd": 0, "ind": 1, "ty": 4, "nm": "drawing", "sr": 1, "ao": 0, "bm": 0, "ip": 0, "op": length, "st": 0, "shapes": shapes,
@@ -112,6 +128,13 @@ type builder struct {
 	// share what they inherit, so the file can be far longer than its source.
 	size int
 }
+
+// The least a painted shape takes in the file besides what is counted apart,
+// and what a shape's own group adds.
+const (
+	paintedSize = 250
+	shapeSize   = 120
+)
 
 // grow counts n parts of the file, of at least each bytes, before they are
 // built.
@@ -138,13 +161,7 @@ func (b *builder) element(n *node, from style) ([]object, error) {
 	if err != nil {
 		return nil, err
 	}
-	place, err := transform(n.attr["transform"])
-	if err != nil {
-		return nil, err
-	}
-	if n == b.d.root {
-		place = identity // SVG 1.1 has no transform there, and viewers differ
-	}
+	place := n.place
 	var items []object
 	if leaves[n.name] {
 		if items, err = b.leaf(n, s); err != nil {
@@ -175,12 +192,12 @@ func (b *builder) element(n *node, from style) ([]object, error) {
 	if place != identity || opacity != 1 || n.name != "g" {
 		items = []object{group(items, placed(place, opacity))}
 	}
-	return b.moved(n, place, moves, items)
+	return b.moved(n, moves, items)
 }
 
 // moved wraps items in the element's own motion, about the centre of what it
 // draws.
-func (b *builder) moved(n *node, place matrix, moves map[string]*curve, items []object) ([]object, error) {
+func (b *builder) moved(n *node, moves map[string]*curve, items []object) ([]object, error) {
 	motion := false
 	for _, p := range []string{"opacity", "x", "y", "scale", "rotate"} {
 		if c := moves[p]; c != nil {
@@ -190,15 +207,14 @@ func (b *builder) moved(n *node, place matrix, moves map[string]*curve, items []
 	if !motion {
 		return items, nil
 	}
-	var bounds box
-	outer := identity
-	if n == b.d.root {
-		outer = place
+	var c point
+	if moves["scale"] != nil || moves["rotate"] != nil {
+		var bounds box
+		if err := b.d.bounds(n, identity, &bounds); err != nil {
+			return nil, err
+		}
+		c = bounds.center()
 	}
-	if err := b.d.bounds(n, outer, &bounds); err != nil {
-		return nil, err
-	}
-	c := bounds.center()
 	tr := object{"ty": "tr", "a": still(c.x, c.y), "p": still(c.x, c.y), "s": still(100, 100), "r": still(0), "o": still(100)}
 	if x, y := moves["x"], moves["y"]; x != nil || y != nil {
 		p := object{"s": true, "x": still(c.x), "y": still(c.y)}
@@ -247,7 +263,7 @@ func (b *builder) leaf(n *node, s style) ([]object, error) {
 		o.bounds(&bounds)
 		points += len(o.points)
 	}
-	if err := b.grow(points, len("[0,0],[0,0],[0,0],")); err != nil {
+	if err := b.grow(1, shapeSize+points*len("[0,0],[0,0],[0,0],")); err != nil {
 		return nil, err
 	}
 	var out []object
@@ -257,7 +273,11 @@ func (b *builder) leaf(n *node, s style) ([]object, error) {
 			return nil, err
 		}
 		if paint != nil {
-			if err := b.grow(len(s.dash), len(`{"n":"d","nm":"gap","v":{"a":0,"k":1}},`)); err != nil {
+			size := paintedSize + len(s.dash)*len(`{"n":"d","nm":"gap","v":{"a":0,"k":1}},`)
+			if s.drawTrack != nil {
+				size += len(s.drawTrack.moving(times(100)))
+			}
+			if err := b.grow(1, size); err != nil {
 				return nil, err
 			}
 			out = append(out, b.stroke(paint, onto, s, lines))
@@ -271,6 +291,9 @@ func (b *builder) leaf(n *node, s style) ([]object, error) {
 		return nil, err
 	}
 	if paint != nil {
+		if err := b.grow(1, paintedSize); err != nil {
+			return nil, err
+		}
 		paint["r"] = 1
 		if s.rule == "evenodd" {
 			paint["r"] = 2
@@ -332,7 +355,8 @@ func (b *builder) paint(value string, opacity float64, track *curve, bounds box,
 	}
 	if track != nil {
 		track.used = true
-		return object{"ty": solid, "c": track.moving(func(v []float64) []float64 { return v }), "o": still(unit(opacity) * 100)}, identity, nil
+		c := track.moving(func(v []float64) []float64 { return v })
+		return object{"ty": solid, "c": c, "o": still(unit(opacity) * 100)}, identity, b.grow(1, len(c))
 	}
 	if value == "none" {
 		return nil, identity, nil
@@ -351,7 +375,7 @@ func (b *builder) paint(value string, opacity float64, track *curve, bounds box,
 	}
 	g, err := b.d.gradient(n, bounds)
 	if g != nil && err == nil {
-		err = b.grow(len(g.stops), len("0,0,0,0,"))
+		err = b.grow(len(g.numbers()), len("0,"))
 	}
 	if err != nil || g == nil {
 		return nil, identity, err

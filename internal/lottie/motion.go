@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -65,9 +66,13 @@ var curves = map[string][4]float64{
 
 // curve is a checked track. used is set once it moves something.
 type curve struct {
-	number int
-	keys   []key
-	used   bool
+	number   int
+	property string
+	keys     []key
+	used     bool
+	// written is the track in Lottie's form. Every shape below a group has the
+	// group's colours, so one track may be written thousands of times.
+	written json.RawMessage
 }
 
 type key struct {
@@ -76,8 +81,13 @@ type key struct {
 	ease  string
 }
 
+// returns reports whether the track ends where it began. Whole turns do.
 func (c *curve) returns() bool {
-	return slices.Equal(c.keys[0].value, c.keys[len(c.keys)-1].value)
+	first, last := c.keys[0].value, c.keys[len(c.keys)-1].value
+	if c.property == "rotate" {
+		return math.Mod(last[0]-first[0], 360) == 0
+	}
+	return slices.Equal(first, last)
 }
 
 // readMotion checks every track and sorts them by the element they move.
@@ -141,7 +151,7 @@ func readTrack(t Track, number, duration int) (*curve, error) {
 	case len(frames) < 2 || len(frames) > MaxKeyframes:
 		return bad("%d keyframes given; a track has 2 to %d", len(frames), MaxKeyframes)
 	}
-	c := &curve{number: number}
+	c := &curve{number: number, property: t.Property}
 	for i, f := range frames {
 		if f.At < 0 || f.At > duration || (i > 0 && f.At <= frames[i-1].At) {
 			return bad("its times must grow, from 0 to at most duration_ms (%d)", duration)
@@ -187,8 +197,9 @@ func readValue(property string, raw json.RawMessage) ([]float64, string) {
 // object is a JSON object of the output.
 type object = map[string]any
 
-// number is written with the six digits that matter: more only make the file
-// long.
+// number is written with six digits, or three decimals for a large one: more
+// only make the file long, and fewer move the parts of a drawing whose
+// coordinates start far from 0.
 type number float64
 
 func (n number) MarshalJSON() ([]byte, error) {
@@ -198,6 +209,9 @@ func (n number) MarshalJSON() ([]byte, error) {
 	}
 	if math.Abs(f) < 1e-9 {
 		f = 0
+	}
+	if math.Abs(f) >= 1000 && math.Abs(f) < 1e12 {
+		return strconv.AppendFloat(nil, math.Round(f*1000)/1000, 'f', -1, 64), nil
 	}
 	return fmt.Appendf(nil, "%.6g", f), nil
 }
@@ -217,8 +231,12 @@ func still(list ...float64) object {
 	return object{"a": 0, "k": array(list...)}
 }
 
-// moving writes the curve, each value turned by as into Lottie's own numbers.
-func (c *curve) moving(as func([]float64) []float64) object {
+// moving writes the curve, each value turned by as into Lottie's own numbers:
+// once, so as must be the same at every call.
+func (c *curve) moving(as func([]float64) []float64) json.RawMessage {
+	if c.written != nil {
+		return c.written
+	}
 	var keys []object
 	for i, k := range c.keys {
 		o := object{"t": number(float64(k.ms) * frameRate / 1000), "s": array(as(k.value)...)}
@@ -232,7 +250,9 @@ func (c *curve) moving(as func([]float64) []float64) object {
 		}
 		keys = append(keys, o)
 	}
-	return object{"a": 1, "k": keys}
+	// The values are read and bounded, so every number can be written.
+	c.written, _ = json.Marshal(object{"a": 1, "k": keys})
+	return c.written
 }
 
 func times(k float64) func([]float64) []float64 {

@@ -319,7 +319,7 @@ func TestBuild_AnUnknownTargetNamesThoseThereAre(t *testing.T) {
 	for _, target := range []string{"leg", "paint", ""} {
 		_, err := build(t, src, `[{"target":"`+target+`","property":"x","from":0,"to":1}]`)
 		var te *TargetError
-		if !errors.As(err, &te) || te.Track != 1 || strings.Join(te.IDs, " ") != "body arm" || strings.Contains(err.Error(), "body") {
+		if !errors.As(err, &te) || te.Track != 1 || strings.Join(te.IDs, " ") != "svg-1 body arm" || strings.Contains(err.Error(), "body") {
 			t.Errorf("%q: %v", target, err)
 		}
 	}
@@ -334,6 +334,16 @@ func TestBuild_ALoopThatJumpsIsNoted(t *testing.T) {
 	a, err := Build(src, m)
 	if err != nil || len(a.Notes) != 1 || !strings.Contains(a.Notes[0], "track 2") {
 		t.Errorf("notes %q, %v", a.Notes, err)
+	}
+	m.Tracks = nil
+	_ = json.Unmarshal([]byte(`[{"target":"t","property":"rotate","from":0,"to":-720}]`), &m.Tracks)
+	if a, err := Build(src, m); err != nil || len(a.Notes) != 0 {
+		t.Errorf("whole turns: %q, %v", a.Notes, err)
+	}
+	m.Tracks = nil
+	_ = json.Unmarshal([]byte(`[{"target":"t","property":"rotate","from":0,"to":90}]`), &m.Tracks)
+	if a, err := Build(src, m); err != nil || len(a.Notes) != 1 {
+		t.Errorf("a quarter turn: %q, %v", a.Notes, err)
 	}
 	m.Loop = false
 	if a, _ := Build(src, m); len(a.Notes) != 0 {
@@ -402,12 +412,137 @@ func TestBuild_BoundsWhatShapesInherit(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	b := builder{}
-	if err := b.grow(MaxBytes/18, 18); err != nil {
-		t.Errorf("within the bound: %v", err)
+}
+
+// shapesOf is Build up to where the file would be written, with the size
+// counted by then.
+func shapesOf(t *testing.T, src string, tracks []Track) ([]object, int, error) {
+	t.Helper()
+	rebuilt, err := svg.Rebuild([]byte(src))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err := b.grow(1, 18); !errors.Is(err, ErrDrawing) {
-		t.Errorf("past the bound: %v", err)
+	d, err := readDrawing(rebuilt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	moves, _, err := readMotion(d, Motion{DurationMS: 1000, Tracks: tracks})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := builder{d: d, moves: moves}
+	shapes, err := b.element(d.root, plainStyle)
+	return shapes, b.size, err
+}
+
+// The bound holds while the file is built: a small drawing whose shapes share
+// a lot is refused before all of it is in memory. The count is never more than
+// the file takes, or a drawing that fits would be refused.
+func TestBuild_StopsBeforeTheFileIsWhole(t *testing.T) {
+	long := func(property string) Track {
+		tr := Track{Target: "g", Property: property}
+		for i := range MaxKeyframes {
+			v := `"#123456"`
+			if property == "draw" {
+				v = fmt.Sprintf("%.4f", float64(i)/40)
+			}
+			tr.Keyframes = append(tr.Keyframes, Keyframe{At: i * 30, Value: json.RawMessage(v)})
+		}
+		return tr
+	}
+	still := Track{Target: "g", Property: "opacity", From: json.RawMessage("1"), To: json.RawMessage("1")}
+	stops := `<linearGradient id="a">` + strings.Repeat(`<stop offset=".5" stop-opacity=".5"/>`, 200) + `</linearGradient>`
+	for name, c := range map[string]struct {
+		attr, defs, shape string
+		track             Track
+		fits, over        int
+	}{
+		"a fill track":   {`stroke="none"`, "", `<path d="M0 0h9v9z"/>`, long("fill"), 20, 1000},
+		"a stroke track": {`fill="none"`, "", `<path d="M0 0h9v9z"/>`, long("stroke"), 20, 1000},
+		"a draw track":   {`fill="none" stroke="red"`, "", `<path d="M0 0h9v9z"/>`, long("draw"), 20, 1000},
+		"dashes":         {`fill="none" stroke="red" stroke-dasharray="` + strings.Repeat("1 ", 64) + `"`, "", `<path d="M0 0h9v9z"/>`, still, 20, 1000},
+		"a gradient":     {`fill="url(#a)"`, stops, `<path d="M0 0h9v9z"/>`, still, 20, 950},
+		"points":         {"", "", `<path d="M0 0` + strings.Repeat("h1", 1000) + `"/>`, still, 20, 130},
+		"shapes":         {`stroke="red"`, "", `<path d="M0 0h9"/>`, still, 20, 4000},
+	} {
+		src := func(n int) string {
+			return drawingOf(c.defs + `<g id="g" ` + c.attr + `>` + strings.Repeat(c.shape, n) + `</g>`)
+		}
+		shapes, size, err := shapesOf(t, src(c.fits), []Track{c.track})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if b, err := json.Marshal(shapes); err != nil || size > len(b) || size < len(b)/4 {
+			t.Errorf("%s: counted %d for %d bytes, %v", name, size, len(b), err)
+		}
+		if _, _, err := shapesOf(t, src(c.over), []Track{c.track}); err != errTooLong {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// A player stops on the last whole frame, so a file that is played once has one
+// after its tracks end; one that repeats must not hold there.
+func TestBuild_EndsOnTheLastValue(t *testing.T) {
+	for _, c := range []struct {
+		ms    int
+		loop  bool
+		wants float64
+	}{{1000, false, 61}, {1000, true, 60}, {1, false, 2}, {1, true, 1}, {110, false, 8}} {
+		m := Motion{DurationMS: c.ms, Loop: c.loop, Tracks: []Track{{Target: "t", Property: "x", From: json.RawMessage("0"), To: json.RawMessage("1")}}}
+		a, err := Build([]byte(drawingOf(`<rect id="t" width="9" height="9"/>`)), m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc struct {
+			Op     float64
+			Layers []struct{ Op float64 }
+		}
+		if err := json.Unmarshal(a.JSON, &doc); err != nil || doc.Op != c.wants || doc.Layers[0].Op != c.wants {
+			t.Errorf("%d ms, loop %v: %+v, want %v", c.ms, c.loop, doc, c.wants)
+		}
+	}
+}
+
+// An element with no id is named by its kind and place, so a drawing need not
+// be changed, and lose its record, to move a part of it.
+func TestBuild_MovesAnElementWithNoID(t *testing.T) {
+	src := drawingOf(`<defs><path d="M0 0h1"/></defs><path id="a" d="M0 0h9v9z"/><g><path d="M20 20h9v9z"/></g>`)
+	a, err := build(t, src, `[{"target":"path-2","property":"x","from":0,"to":5}]`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := points(play(t, a, 60)[1].at[:1]); got != "25.00,20.00" {
+		t.Errorf("the second path is at %s", got)
+	}
+	if _, err := build(t, src, `[{"target":"path-1","property":"x","from":0,"to":5}]`); err == nil {
+		t.Error("an element with an id has a second name")
+	}
+}
+
+func TestBuild_PlacesADrawingAsItsRootSays(t *testing.T) {
+	for name, c := range map[string]struct{ src, tracks, want string }{
+		"larger than an animation may be": {`<svg width="8000" height="8000"><path id="t" d="M4000 4000L8000 8000"/></svg>`, still100, "2048.00,2048.00 4096.00,4096.00"},
+		"a transform on the root":         {`<svg id="t" viewBox="0 0 100 100" transform="translate(50 0)"><path d="M0 0L10 10"/></svg>`, `[{"target":"t","property":"scale","from":0,"to":2}]`, "-5.00,-5.00 15.00,15.00"},
+		"far from 0":                      {`<svg viewBox="4000000 5000000 100 100"><path id="t" d="M4000010.25 5000013L4000031 5000046"/></svg>`, still100, "10.25,13.00 31.00,46.00"},
+	} {
+		a, err := build(t, c.src, c.tracks)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := points(play(t, a, 60)[0].at); got != c.want {
+			t.Errorf("%s: at %s, want %s", name, got, c.want)
+		}
+	}
+}
+
+func TestBuild_SaysWhyATrackMovesNothing(t *testing.T) {
+	_, err := build(t, drawingOf(`<g id="t"><rect width="9" height="9" fill="#333"/></g>`), `[{"target":"t","property":"fill","from":"red","to":"blue"}]`)
+	if !errors.Is(err, ErrMotion) || !strings.Contains(err.Error(), "a fill of its own") {
+		t.Error(err)
+	}
+	if _, err := build(t, drawingOf(`<path id="t" stroke="red" d="M0 0h9" stroke-dasharray="`+strings.Repeat("1 ", 33)+`"/>`), still100); err != nil {
+		t.Errorf("33 dashes: %v", err)
 	}
 }
 
