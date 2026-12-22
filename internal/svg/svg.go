@@ -92,9 +92,7 @@ type Drawing struct {
 	Dropped []string
 }
 
-const (
-	maxSide = 4096
-)
+const maxSide = 4096
 
 // Rebuild writes src anew from the allowlist.
 func Rebuild(src []byte) (Drawing, error) {
@@ -109,7 +107,7 @@ func Rebuild(src []byte) (Drawing, error) {
 			break
 		}
 		if err != nil {
-			return Drawing{}, fmt.Errorf("%w: %w", ErrNotSVG, err)
+			return Drawing{}, unreadable(err)
 		}
 		if err := r.token(tok, dec); err != nil {
 			return Drawing{}, err
@@ -131,6 +129,16 @@ func Rebuild(src []byte) (Drawing, error) {
 	d := Drawing{SVG: r.out.Bytes(), Dropped: r.droppedNames()}
 	d.Width, d.Height = r.size.natural()
 	return d, nil
+}
+
+// unreadable says where the XML breaks. The decoder's own words quote the input,
+// and a model reads this error.
+func unreadable(err error) error {
+	var syntax *xml.SyntaxError
+	if errors.As(err, &syntax) {
+		return fmt.Errorf("%w: its XML breaks at line %d", ErrNotSVG, syntax.Line)
+	}
+	return fmt.Errorf("%w: its XML cannot be read (it must be UTF-8)", ErrNotSVG)
 }
 
 // element is what the reference check needs of a kept element.
@@ -192,7 +200,7 @@ func (r *rebuilder) start(t xml.StartElement, dec *xml.Decoder) error {
 	if !tags[name] {
 		r.drop("<"+name+">", leftOutTags[name])
 		if err := dec.Skip(); err != nil {
-			return fmt.Errorf("%w: %w", ErrNotSVG, err)
+			return unreadable(err)
 		}
 		return nil
 	}
