@@ -101,6 +101,29 @@ func (m *Media) readSource(ctx context.Context, arg, raw string) (mediaSource, t
 	return mediaSource{ref: r, data: data}, tools.Result{}, true
 }
 
+// mediaChecked is an engine's file as it is kept.
+type mediaChecked struct {
+	mediaType     string
+	data          []byte
+	width, height int
+	alpha         *bool
+	leftOut       []string
+	// seconds is a sound's length as kept, billed as the engine made it.
+	seconds, billed float64
+	finished        *bool
+	// note is said of the file, after its reference.
+	note string
+}
+
+// check is checkGenerated or checkSound, by what the call makes.
+func (p mediaPlan) check(b []byte) (mediaChecked, error) {
+	if p.audio() {
+		return checkSound(b, p.in.Finish == nil || *p.in.Finish)
+	}
+	info, clean, alpha, leftOut, err := checkGenerated(b, p.vector())
+	return mediaChecked{mediaType: info.MediaType, data: clean, width: info.Width, height: info.Height, alpha: alpha, leftOut: leftOut}, err
+}
+
 // checkGenerated types an engine's picture by its bytes and bounds it, and
 // removes what an engine writes beside the pixels: Exif, XMP, and a PNG's text
 // chunks, where self-hosted engines put the prompt. A drawing is rebuilt, and
@@ -160,8 +183,8 @@ func dropPNGText(b []byte) []byte {
 	return out
 }
 
-// mediaExt makes a picture type's second half a file name's ending.
-var mediaExt = strings.NewReplacer("jpeg", "jpg", "svg+xml", "svg")
+// mediaExt makes a media type's second half a file name's ending.
+var mediaExt = strings.NewReplacer("jpeg", "jpg", "svg+xml", "svg", "mpeg", "mp3")
 
 // keepGenerated puts a file in the inbox with the record of what made it: a
 // profile, or an op. It is named after alt, else after by.
@@ -216,14 +239,14 @@ func (m *Media) checkTarget(ctx context.Context, to *mediaTo, count int) (tools.
 	}
 	folder := strings.HasSuffix(to.Volume.Path, "/")
 	if count > 1 && !folder {
-		return bad("several pictures need a folder", "End the path with /.")
+		return bad("several files need a folder", "End the path with /.")
 	}
 	r, err := parseDataRef(to.ref())
 	if err != nil {
 		return bad(err.Error(), "")
 	}
 	if folder {
-		r.path += "picture"
+		r.path += "file"
 	}
 	if m.File == nil {
 		return bad("files cannot be copied here", "Leave to out.")

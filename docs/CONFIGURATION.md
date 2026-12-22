@@ -43,7 +43,7 @@ Four terms are used with one meaning throughout:
 | <a id="9g-model-kinds-and-the-decision-block"></a>[Model kinds and decision models](configuration/model-kinds.md) | Chat, decision and embedding models; the `decision:` block. | 9g |
 | <a id="9h-transcription--ocr-and-speech-to-text"></a>[Transcription](configuration/transcription.md) | OCR and speech-to-text. | 9h |
 | <a id="9i-speech--text-to-speech"></a>[Speech](configuration/speech.md) | Text-to-speech. | 9i |
-| <a id="9r-generated-media--pictures-media"></a>[Generated media](configuration/generated-media.md) | Pictures and vector drawings (`media:`). | 9r |
+| <a id="9r-generated-media--pictures-media"></a>[Generated media](configuration/generated-media.md) | Pictures, vector drawings and sounds (`media:`). | 9r |
 
 ## Agents and teams
 

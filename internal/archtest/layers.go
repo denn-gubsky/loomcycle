@@ -164,6 +164,8 @@ var layers = []layer{
 			// The compiler of an SVG and a list of motions into a Lottie file
 			// (RFC IT §4.6): bytes in, bytes out.
 			"internal/lottie",
+			// The finishing of a generated sound, arithmetic on samples.
+			"internal/sound",
 			// Text-to-speech pure helpers (Markdown normaliser, splitter, WAV
 			// joiner, caps): stdlib only. The engine and the File tool sit above.
 			"internal/speech",
@@ -396,6 +398,7 @@ var allowedSideways = []subsystemEdge{
 	{"internal/kms", "internal/awsauth"},
 	// lottie animates only svg's rebuild of a drawing (RFC IT §4.6).
 	{"internal/lottie", "internal/svg"},
+	{"internal/sound", "internal/speech"},
 	{"internal/logging", "internal/redact"},
 	{"internal/projection", "internal/safego"},
 	{"internal/transcribe/helper", "internal/hostenv"},

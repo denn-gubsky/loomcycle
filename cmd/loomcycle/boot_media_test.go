@@ -66,3 +66,33 @@ func TestBuildMediaTool_OffersTheToolOnlyWithABlockAndFollowsAReload(t *testing.
 		t.Error("a missing provider made a picture")
 	}
 }
+
+type soundProvider struct {
+	providers.Provider
+	seconds float64
+}
+
+func (p *soundProvider) GenerateAudio(_ context.Context, r providers.GenerateAudioRequest) (providers.GenerateAudioResponse, error) {
+	p.seconds = r.Seconds
+	return providers.GenerateAudioResponse{Audio: []byte("x")}, nil
+}
+
+func TestBuildMediaTool_ASoundProfileGetsASoundEngine(t *testing.T) {
+	prov := &soundProvider{}
+	reg := fakeProviders{"local": prov}
+	cfg := &config.Config{
+		Models: map[string]config.ModelRef{"s": {Provider: "local", Model: "sfx", Kind: config.ModelKindAudioGenerator}},
+		Media:  (&config.MediaConfig{Profiles: map[string]config.MediaProfile{"fx": {Model: "s", Makes: "sound"}}}).Resolved(),
+	}
+	e := buildMediaTool(cfg, reg, concurrency.NewCallScheduler(nil), nil).Engines["fx"]
+	if e.Images != nil || e.Sounds == nil {
+		t.Fatalf("engine = %+v", e)
+	}
+	if _, err := e.Sounds.GenerateAudio(context.Background(), providers.GenerateAudioRequest{Model: "sfx", Prompt: "x", Seconds: 2}); err != nil || prov.seconds != 2 {
+		t.Errorf("asked for %v s, %v", prov.seconds, err)
+	}
+	reg["local"] = &drawingProvider{}
+	if _, err := e.Sounds.GenerateAudio(context.Background(), providers.GenerateAudioRequest{Model: "sfx", Prompt: "x", Seconds: 2}); err == nil {
+		t.Error("a provider that makes only pictures made a sound")
+	}
+}
