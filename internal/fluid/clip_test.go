@@ -65,6 +65,7 @@ func TestParseNode_RefusesClipsOutsideTheirRules(t *testing.T) {
 		{`"type":"video","src":{"file":"a.mp4"},"bind":"b"`, "cannot bind"},
 		{`"type":"video","src":{"file":"a.mp4"},"from":{"src":"/x"}`, "binds no props"},
 		{`"type":"video","src":{"file":"a.mp4"},"on":{"press":{"event":"p"}}`, "no gesture"},
+		{`"type":"video","src":{"file":"a.mp4"},"on":{"play":{"event":"x"},"ended":{"event":"x","wake":true}}`, "both send"},
 		{`"type":"audio","src":{"file":"a.mp3"},"poster":{"file":"a.png"}`, "no poster"},
 		{`"type":"audio","src":{"file":"a.mp3"},"captions":[` + caption + `]`, "no captions"},
 		{`"type":"image","src":{"file":"a.mp4"}`, ""}, // Validate's, below
@@ -126,22 +127,6 @@ func TestEventMessage_HoldsAClipsPositionToItsLength(t *testing.T) {
 	}
 }
 
-// Two gestures may send one event: a value either could carry passes, and
-// only the gestures on the event's own channel count.
-func TestEventMessage_TakesWhatAnyGestureOfTheEventCarries(t *testing.T) {
-	tr := clipTree(t, `"type":"video","src":{"file":"a.mp4"},"on":{"pause":{"event":"stop"},"ended":{"event":"stop"}}`)
-	for v, ok := range map[string]bool{``: true, `3`: true, `"x"`: false} {
-		if _, _, err := EventMessage(tr, "v", "stop", json.RawMessage(v), ""); (err == nil) != ok {
-			t.Errorf("%q: %v, want ok=%v", v, err, ok)
-		}
-	}
-	split := clipTree(t, `"type":"video","src":{"file":"a.mp4"},"on":{"pause":{"event":"stop"},"ended":{"event":"stop","wake":true}}`)
-	msg := []byte(`{"fluid":1,"kind":"event","rev":1,"node":"v","name":"stop","value":3}`)
-	if err := CheckMessage(split, ChannelEvents, msg); err == nil {
-		t.Error("ended's channel took pause's value")
-	}
-}
-
 const sitesTree = `{"rev":1,"root":{"id":"r","type":"stack","children":[
   {"id":"v","type":"video","sources":[{"src":{"media":"` + clipSHA + `"},"type":"video/mp4"},{"src":{"file":"a.webm"}}],
    "poster":{"media":"` + clipSHA2 + `"},"captions":[{"src":{"file":"en.vtt"},"lang":"en"}]},
@@ -166,7 +151,7 @@ func TestClipFilesAndMedia_ListWhatTheTreePlays(t *testing.T) {
 		{"ClipMedia", ClipMedia(tr), []string{clipSHA}},
 		{"PictureFiles", PictureFiles(tr), []string{"p.png"}},
 		{"PictureMedia", PictureMedia(tr), []string{clipSHA2}},
-		{"MediaRefs", MediaRefs(tr), []string{clipSHA2, clipSHA, clipSHA4, clipSHA3}},
+		{"MediaRefs", MediaRefs(tr), []string{clipSHA2, clipSHA, clipSHA3, clipSHA4}},
 		{"ClipNodes", ClipNodes(tr), []string{"v", "a", "b"}},
 	} {
 		if !reflect.DeepEqual(c.got, c.want) {
@@ -200,6 +185,57 @@ func TestSourceSite_SetKeepsTheRestOfItsEntry(t *testing.T) {
 		if got := string(v.Props[k]); got != want {
 			t.Errorf("%s = %s, want %s", k, got, want)
 		}
+	}
+}
+
+// A reaction an update would set is part of the tree: its clips and sources
+// are listed, and setting one is written back through every level.
+func TestSourceSites_ReachReactionsAnUpdateWouldSet(t *testing.T) {
+	deepest := `{"op":"insert","parent":"r","node":{"id":"v","type":"video","src":{"media":"` + clipSHA + `"}}}`
+	nest := func(then string) string {
+		return `{"op":"update","id":"b","props":{"on":{"press":{"event":"go","then":[` + then + `]}}}}`
+	}
+	tr, err := ParseTree([]byte(`{"rev":1,"root":{"id":"r","type":"stack","children":[
+	  {"id":"b","type":"button","label":"x","on":{"press":{"event":"go","then":[` + nest(nest(deepest)) + `]}}}]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := ClipNodes(tr); !reflect.DeepEqual(got, []string{"v"}) {
+		t.Errorf("ClipNodes = %v", got)
+	}
+	sites := SourceSites(tr)
+	if len(sites) != 1 || sites[0].Role != SiteClip || sites[0].Node != "v" {
+		t.Fatalf("sites = %+v", sites)
+	}
+	if err := sites[0].Set(json.RawMessage(`{"media":"` + clipSHA2 + `"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if got := MediaRefs(tr); !reflect.DeepEqual(got, []string{clipSHA2}) {
+		t.Errorf("after Set the tree holds %v", got)
+	}
+}
+
+// An update's sources are read as what its target shows them as.
+func TestSourceSites_AnUpdateTakesItsTargetsRole(t *testing.T) {
+	upd := func(id string) string {
+		return `{"op":"update","id":"` + id + `","props":{"src":{"inbox":"a"},"sources":[{"src":{"inbox":"b"}}]}}`
+	}
+	tr, err := ParseTree([]byte(`{"rev":1,"root":{"id":"r","type":"stack","children":[
+	  {"id":"i","type":"image"},{"id":"x","type":"x-gallery"},{"id":"v","type":"video","src":{"file":"a.mp4"}},
+	  {"id":"b","type":"button","label":"x","on":{"press":{"event":"go","then":[` + upd("i") + `,` + upd("x") + `,` + upd("v") + `,` + upd("later") + `,` + upd("b") + `,
+	    {"op":"replace","id":"b","node":{"id":"b","type":"audio","src":{"file":"a.mp3"}}}]}}}]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string][]SiteRole{}
+	for _, s := range SourceSites(tr) {
+		if src, _ := ParseSource(s.Raw()); src.Kind == SourceInbox {
+			got[s.Node] = append(got[s.Node], s.Role)
+		}
+	}
+	want := map[string][]SiteRole{"i": {SitePicture}, "x": {SitePicture}, "v": {SiteClip, SiteClip}, "b": {SiteClip, SiteClip}, "later": {SiteUpdate, SiteClip}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("roles = %v, want %v", got, want)
 	}
 }
 

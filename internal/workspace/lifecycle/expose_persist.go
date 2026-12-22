@@ -595,6 +595,14 @@ func (m *Manager) copySurfaceAssets(ctx context.Context, r store.WorkspaceRow, e
 		if left <= 0 {
 			break
 		}
+		if fluid.ClipFileType(f.path) != "" {
+			// Asked first: a large clip would be read up to the bound only
+			// to be dropped.
+			if fi, err := m.StatRow(ctx, r, workspace.FStatArgs{Path: f.path}); err != nil || fi.Size > left {
+				m.log.Info("a parked surface's clip was not copied; it draws missing", "exposure_id", e.ID, "path", f.path, "err", err)
+				continue
+			}
+		}
 		var buf bytes.Buffer
 		if _, err := m.GetFileRow(ctx, r, workspace.GetArgs{Path: f.path}, &buf, min(f.max, left)); err != nil {
 			m.log.Info("a parked surface's file was not copied; it draws missing", "exposure_id", e.ID, "path", f.path, "err", err)

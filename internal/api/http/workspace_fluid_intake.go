@@ -155,7 +155,7 @@ func (s *Server) fluidSurface(x *exposureHandler, w http.ResponseWriter, r *http
 	case strings.HasPrefix(rest, fluidTilesPath):
 		s.fluidTile(x, w, r, e, row, strings.TrimPrefix(rest, fluidTilesPath))
 	case strings.HasPrefix(rest, fluidMediaPath):
-		s.fluidMedia(w, r, e, row, strings.TrimPrefix(rest, fluidMediaPath))
+		s.fluidMedia(x, w, r, e, row, strings.TrimPrefix(rest, fluidMediaPath))
 	case strings.HasPrefix(rest, fluidTenantFontsPath):
 		s.fluidTenantFont(w, r, e, row, strings.TrimPrefix(rest, fluidTenantFontsPath))
 	case strings.HasPrefix(rest, fluidFontsPath):
@@ -277,7 +277,7 @@ const fluidMediaCacheControl = "private, max-age=31536000, immutable"
 // and same-origin would block it in every engine (RFC IR Amendment 1).
 // What decides access is the frame capability in the address, as for
 // pictures.
-func (s *Server) fluidMedia(w http.ResponseWriter, r *http.Request, e store.WorkspaceExposure, row store.WorkspaceRow, sha string) {
+func (s *Server) fluidMedia(x *exposureHandler, w http.ResponseWriter, r *http.Request, e store.WorkspaceExposure, row store.WorkspaceRow, sha string) {
 	c := s.cfg()
 	if c == nil || !c.Workspace.Surface.Media.Enabled || s.store == nil || !fluid.IsMediaSHA256(sha) {
 		http.Error(w, "no such media", http.StatusNotFound)
@@ -285,7 +285,7 @@ func (s *Server) fluidMedia(w http.ResponseWriter, r *http.Request, e store.Work
 	}
 	t, err := fluid.ParseTree([]byte(*e.FluidTree))
 	if err == nil && slices.Contains(fluid.ClipMedia(t), sha) && !slices.Contains(fluid.PictureMedia(t), sha) {
-		s.fluidPinnedClip(w, r, row, sha)
+		s.fluidPinnedClip(x, w, r, row, sha)
 		return
 	}
 	if err != nil || !slices.Contains(fluid.PictureMedia(t), sha) {

@@ -136,9 +136,13 @@ func TestFluidSurface_ClipOnlyWhenTheTreePlaysIt(t *testing.T) {
 	if len(f.fileReads) != 0 {
 		t.Errorf("the worker read %v", f.fileReads)
 	}
-	// A picture the tree names is not thereby a clip, nor a clip a picture.
-	if w := f.as(alice, http.MethodGet, mediaBase+mediaSHA([]byte("x")), nil); w.Code != http.StatusNotFound {
-		t.Errorf("an unknown hash: %d", w.Code)
+	// Nor a pinned clip the tenant stores and the tree does not play.
+	stageClip(t, f.st, "acme", "video/mp4", []byte("another"))
+	for _, data := range []string{"another", "never stored"} {
+		w := f.as(alice, http.MethodGet, mediaBase+mediaSHA([]byte(data)), nil)
+		if w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "no such media") {
+			t.Errorf("pinned %q: %d %q, want the one 404", data, w.Code, w.Body.String())
+		}
 	}
 }
 
@@ -246,5 +250,36 @@ func TestFluidSurface_ParkedClipIsTheCopy(t *testing.T) {
 	}
 	if len(f.fileReads) != 0 {
 		t.Errorf("the workspace was read: %v", f.fileReads)
+	}
+}
+
+// Several ranges are answered whole, so a header of one-byte ranges in turn
+// about cannot make the worker read a piece for each.
+func TestFluidSurface_ClipAnswersSeveralRangesWhole(t *testing.T) {
+	f := clipSurface(t, nil)
+	w := f.as(alice, http.MethodGet, clipFilesBase+"out/a%20b.mp4", map[string]string{"Range": fmt.Sprintf("bytes=0-0,%d-%d,1-1", fluidClipPiece, fluidClipPiece)})
+	if w.Code != http.StatusOK || w.Body.Len() != len(clipBytes) || len(f.fileReads) != 3 {
+		t.Errorf("%d, %d bytes, %d reads; want the whole file in 3", w.Code, w.Body.Len(), len(f.fileReads))
+	}
+}
+
+// Clips count against the workspace's bytes_per_second.
+func TestFluidSurface_ClipsKeepTheByteRate(t *testing.T) {
+	for _, path := range []string{clipFilesBase + "en.vtt", mediaBase + clipSHA} {
+		f := clipSurface(t, nil)
+		f.lim.BytesPerSecond = 1 << 30
+		f.rebuild()
+		var rated bool
+		inner := f.fluid
+		f.fluid = func(x *exposureHandler, w http.ResponseWriter, r *http.Request, e store.WorkspaceExposure, row store.WorkspaceRow, p auth.Principal, rest string, frame *frameAdmission) bool {
+			done := inner(x, w, r, e, row, p, rest, frame)
+			c := x.gate.by[row.ID]
+			rated = c != nil && c.bytes.tokens < c.bytes.burst
+			return done
+		}
+		f.rebuild()
+		if w := f.as(alice, http.MethodGet, path, nil); w.Code != http.StatusOK || !rated {
+			t.Errorf("%s: %d, counted against the byte rate: %v", path, w.Code, rated)
+		}
 	}
 }

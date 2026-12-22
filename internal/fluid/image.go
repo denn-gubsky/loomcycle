@@ -429,21 +429,24 @@ const (
 	SiteClip
 	// SiteCaptions: a video's captions.
 	SiteCaptions
-	// SiteUpdate: the src a reaction's update would set, on a node whose
-	// type is not known until it applies.
+	// SiteUpdate: the src a reaction's update would set on a node the tree
+	// does not hold.
 	SiteUpdate
 )
 
-// SourceSite is where a tree holds one media source: Props[Key], or the src
-// of one entry of the list there, on a drawn node, on a node a prepared
-// reaction would put, or in a reaction's update props (whatever node they
-// target). Setting it changes the tree.
+// SourceSite is where a tree holds one media source: the prop key, or the
+// src of one entry of the list there, on a drawn node, on a node a prepared
+// reaction would put, or in a reaction's update props. Setting it changes
+// the tree.
 type SourceSite struct {
-	Role  SiteRole
+	Role SiteRole
+	// Node is the id of the node that shows the source.
+	Node  string
 	props map[string]json.RawMessage
 	key   string
 	// index is the entry of the list at key, -1 when key is the source.
 	index int
+	wrote func() error
 }
 
 // Raw is the source as the tree holds it now.
@@ -461,7 +464,7 @@ func (s SourceSite) Raw() json.RawMessage {
 func (s SourceSite) Set(raw json.RawMessage) error {
 	if s.index < 0 {
 		s.props[s.key] = raw
-		return nil
+		return s.wrote()
 	}
 	var list []map[string]json.RawMessage
 	if err := json.Unmarshal(s.props[s.key], &list); err != nil {
@@ -473,56 +476,65 @@ func (s SourceSite) Set(raw json.RawMessage) error {
 		return err
 	}
 	s.props[s.key] = b
-	return nil
+	return s.wrote()
 }
 
 // SourceSites lists every media source the tree holds, its prepared
 // reactions' included, in a stable order: the sources the pin reads, and
-// whose hashes a surface's media references count.
+// whose hashes a surface's media references count. An update's src is what
+// its target shows it as: a clip's where any node of that id is one, since a
+// reaction may put a clip in another node's place.
 func SourceSites(t Tree) []SourceSite {
+	known, clips := map[string]bool{}, map[string]bool{}
+	walkPrepared(t, func(n *Node, _ func() error) {
+		known[n.ID] = true
+		clips[n.ID] = clips[n.ID] || isClip(n)
+	}, nil)
 	var out []SourceSite
-	if t.Root == nil {
-		return nil
+	add := func(props map[string]json.RawMessage, id string, src SiteRole, lists bool, wrote func() error) {
+		at := SourceSite{Node: id, props: props, index: -1, wrote: wrote}
+		for _, k := range []struct {
+			key  string
+			role SiteRole
+		}{{"src", src}, {"poster", SitePicture}} {
+			if raw, ok := props[k.key]; ok && !isNull(raw) {
+				at.key, at.Role = k.key, k.role
+				out = append(out, at)
+			}
+		}
+		if !lists {
+			return
+		}
+		for _, l := range []struct {
+			key  string
+			role SiteRole
+		}{{"sources", SiteClip}, {"captions", SiteCaptions}} {
+			for i, raw := range listedSources(props[l.key]) {
+				if raw != nil {
+					at.key, at.Role, at.index = l.key, l.role, i
+					out = append(out, at)
+				}
+			}
+		}
 	}
-	walkPrepared(t.Root, func(n *Node) {
+	walkPrepared(t, func(n *Node, wrote func() error) {
 		switch {
 		case n.Type == "image":
-			addSite(n.Props, "src", SitePicture, &out)
-			addSite(n.Props, "poster", SitePicture, &out)
+			add(n.Props, n.ID, SitePicture, false, wrote)
 		case isClip(n):
-			addSite(n.Props, "src", SiteClip, &out)
-			addClipSites(n.Props, &out)
+			add(n.Props, n.ID, SiteClip, true, wrote)
 		}
-		for _, g := range sortedKeys(n.On) {
-			for _, op := range n.On[g].Then {
-				addSite(op.Props, "src", SiteUpdate, &out)
-				addClipSites(op.Props, &out)
-			}
+	}, func(op PatchOp, wrote func() error) {
+		role := SitePicture
+		switch {
+		case clips[op.ID]:
+			role = SiteClip
+		case !known[op.ID]:
+			role = SiteUpdate
 		}
+		add(op.Props, op.ID, role, role != SitePicture, wrote)
 	})
 	return out
-}
-
-func addSite(props map[string]json.RawMessage, key string, role SiteRole, out *[]SourceSite) {
-	if raw, ok := props[key]; ok && !isNull(raw) {
-		*out = append(*out, SourceSite{Role: role, props: props, key: key, index: -1})
-	}
-}
-
-// addClipSites adds the sites only a clip has, and the poster, which an
-// image's update may set as well.
-func addClipSites(props map[string]json.RawMessage, out *[]SourceSite) {
-	addSite(props, "poster", SitePicture, out)
-	for _, l := range []struct {
-		key  string
-		role SiteRole
-	}{{"sources", SiteClip}, {"captions", SiteCaptions}} {
-		for i, raw := range listedSources(props[l.key]) {
-			if raw != nil {
-				*out = append(*out, SourceSite{Role: l.role, props: props, key: l.key, index: i})
-			}
-		}
-	}
 }
 
 // MediaRefs is every pinned hash the tree holds, its prepared reactions'

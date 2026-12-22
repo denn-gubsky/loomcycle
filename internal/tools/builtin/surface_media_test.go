@@ -516,6 +516,10 @@ func TestPinMedia_RefusesAClipFromTheStore(t *testing.T) {
 		`{"id":"v","type":"video","src":{"file":"a.mp4"},"captions":[{"src":{"inbox":"a.vtt"},"lang":"en"}]}`,
 		`{"id":"b","type":"button","label":"x","on":{"press":{"event":"go","then":[{"op":"update","id":"v","props":{"sources":[{"src":` + store + `}]}}]}}}`,
 		`{"id":"b","type":"button","label":"x","on":{"press":{"event":"go","then":[{"op":"update","id":"v","props":{"src":{"media":"` + sha + `","duration_ms":5}}}]}}}`,
+		// An update of a clip's src, and a clip only a reaction set by a
+		// reaction would put.
+		`{"id":"v","type":"video","src":{"file":"a.mp4"},"on":{"ended":{"event":"e","then":[{"op":"update","id":"v","props":{"src":{"volume":{"name":"docs","path":"owl.png"}}}}]}}}`,
+		`{"id":"b","type":"button","label":"x","on":{"press":{"event":"go","then":[{"op":"update","id":"b","props":{"on":{"press":{"event":"go","then":[{"op":"insert","parent":"r","node":{"id":"v","type":"video","src":{"media":"` + sha + `"}}}]}}}}]}}}`,
 	} {
 		f := newPinFixture(t)
 		f.s.Config.Media.Video = true
@@ -525,6 +529,20 @@ func TestPinMedia_RefusesAClipFromTheStore(t *testing.T) {
 		}
 		if res, ok := f.s.pinMedia(f.ctx, "tnt", fluid.Tree{}, pinTree(t, node)); ok || !strings.Contains(res.Text, want) {
 			t.Errorf("%s: ok=%v %s, want %q", node, ok, res.Text, want)
+		}
+	}
+}
+
+// A pinned clip the surface already holds (a restored one's) never stops a
+// later patch, whether or not the tenant still has it.
+func TestPinMedia_KeepsAClipTheTreeAlreadyHolds(t *testing.T) {
+	f := newPinFixture(t)
+	f.s.Config.Media.Video = true
+	sha := strings.Repeat("a", 64)
+	for _, src := range []string{`{"media":"` + sha + `","duration_ms":5}`, `{"volume":{"name":"docs","path":"a.mp4"},"media":"` + sha + `","duration_ms":5}`} {
+		v := `{"id":"v","type":"video","src":` + src + `}`
+		if res, ok := f.s.pinMedia(f.ctx, "tnt", pinTree(t, v), pinTree(t, v, `{"id":"t","type":"text","text":"x"}`)); !ok {
+			t.Errorf("%s: %s", src, res.Text)
 		}
 	}
 }

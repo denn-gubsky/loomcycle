@@ -128,7 +128,8 @@ func (s *Surface) pinMedia(ctx context.Context, tenantID string, cur, next fluid
 			continue
 		}
 		// A kept source whose file is gone is read again, as a new one is.
-		if !src.IsStore() || (kept[src.Key()+"\x00"+src.Media] && !gone[src.Media]) {
+		// A clip's is one cur holds (admitClips): it is no picture to pin.
+		if !src.IsStore() || clipSite(site) || (kept[src.Key()+"\x00"+src.Media] && !gone[src.Media]) {
 			continue
 		}
 		if !s.Config.Media.Enabled || s.Media == nil {
@@ -163,10 +164,11 @@ func (s *Surface) pinMedia(ctx context.Context, tenantID string, cur, next fluid
 }
 
 // admitClips refuses a video or audio node the operator has not let surfaces
-// show; one cur already has stays, so turning the switch off does not stop
-// every later patch. A clip's own files and captions are the workspace's: a
-// source from the store is not pinned yet (RFC IR §12, PR 4), nor may a tree
-// name a length, which only that pin may write.
+// show. A clip's own files and captions are the workspace's: a source from
+// the store is not pinned yet (RFC IR §12, PR 4), nor may a tree name a
+// length, which only that pin may write. What cur already holds stays, so a
+// switch turned off, or a restored surface's pinned clip, does not stop
+// every later patch.
 func (s *Surface) admitClips(cur, next fluid.Tree) (tools.Result, bool) {
 	if !s.Config.Media.Enabled || !s.Config.Media.Video {
 		had := fluid.ClipNodes(cur)
@@ -176,19 +178,33 @@ func (s *Surface) admitClips(cur, next fluid.Tree) (tools.Result, bool) {
 			}
 		}
 	}
+	type held struct {
+		role fluid.SiteRole
+		src  fluid.Source
+	}
+	had := map[held]bool{}
+	for _, site := range fluid.SourceSites(cur) {
+		if src, ok := fluid.ParseSource(site.Raw()); ok {
+			had[held{site.Role, src}] = true
+		}
+	}
 	for _, site := range fluid.SourceSites(next) {
 		src, ok := fluid.ParseSource(site.Raw())
-		if !ok {
+		if !ok || had[held{site.Role, src}] {
 			continue
 		}
-		if (site.Role == fluid.SiteClip || site.Role == fluid.SiteCaptions) && src.Kind != fluid.SourceFile {
-			return workspaceRefusal("media_type_refused", "video, audio and captions are shown from a workspace file only: name it with {file: path}"), false
+		if clipSite(site) && src.Kind != fluid.SourceFile {
+			return workspaceRefusal("media_type_refused", fmt.Sprintf("node %q: video, audio and captions are shown from a workspace file only: name it with {file: path}", site.Node)), false
 		}
 		if src.DurationMS != 0 {
-			return workspaceRefusal("invalid_tree", "duration_ms is the core's to write; leave it out"), false
+			return workspaceRefusal("invalid_tree", fmt.Sprintf("node %q: duration_ms is the core's to write; leave it out", site.Node)), false
 		}
 	}
 	return tools.Result{}, true
+}
+
+func clipSite(s fluid.SourceSite) bool {
+	return s.Role == fluid.SiteClip || s.Role == fluid.SiteCaptions
 }
 
 // pinOne reads src with the run's authority, checks it as a picture and

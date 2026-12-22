@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -21,8 +22,9 @@ import (
 
 // A surface's video, audio and captions (RFC IR §4.5): pinned ones by hash
 // and the workspace's own by path, both with byte ranges, which a player
-// needs to seek and Safari to play at all. An answer is read a piece at a
-// time, never held whole.
+// needs to seek and Safari to play at all. The first two are read a piece at
+// a time, never held whole; a parked surface's copy, bounded by
+// persist.max_asset_mb, is one stored row and is read as one.
 
 // fluidClipPiece is how much of a workspace's clip one read of its worker
 // asks for, and so what one open answer holds.
@@ -95,23 +97,31 @@ func (s *Server) fluidClip(x *exposureHandler, w http.ResponseWriter, r *http.Re
 		http.Error(w, "no such media", http.StatusNotFound)
 		return
 	}
-	setClipHeaders(w.Header(), mt, "no-store", fmt.Sprintf("%x-%x", fi.Size, fi.MTime.UnixNano()))
-	// #nosec G705 -- a file of the workspace the tree plays, served as its extension's type with nosniff under the picture policy
-	http.ServeContent(w, r, "", fi.MTime, io.NewSectionReader(&liveClip{size: fi.Size, read: func(off, n int64) ([]byte, error) {
+	serveClip(x, w, r, row.ID, mt, "no-store", fmt.Sprintf("%x-%x", fi.Size, fi.MTime.UnixNano()), fi.MTime, io.NewSectionReader(&liveClip{size: fi.Size, read: func(off, n int64) ([]byte, error) {
 		var buf bytes.Buffer
 		_, err := reader.GetFileRow(r.Context(), row, workspace.GetArgs{Path: rel, Offset: off, Length: n}, &buf, n)
 		return buf.Bytes(), err
 	}}, 0, fi.Size))
 }
 
-// setClipHeaders sets what every clip is served with: fluidMedia says why.
-func setClipHeaders(h http.Header, mt, cache, etag string) {
+// serveClip answers r with a clip of workspace wsID and what every clip is
+// served with (fluidMedia says why), no faster than the workspace's byte
+// rate. A request for several ranges is answered whole: no player sends one,
+// and ranges that alternate between pieces would read a piece for each byte.
+func serveClip(x *exposureHandler, w http.ResponseWriter, r *http.Request, wsID, mt, cache, etag string, mod time.Time, clip io.ReadSeeker) {
+	if strings.Contains(r.Header.Get("Range"), ",") {
+		r = r.Clone(r.Context())
+		r.Header.Del("Range")
+	}
+	h := w.Header()
 	h.Set("Content-Type", mt)
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Content-Security-Policy", fluidPicturePolicy)
 	h.Set("Cross-Origin-Resource-Policy", "cross-origin")
 	h.Set("Cache-Control", cache)
 	h.Set("ETag", `"`+etag+`"`)
+	// #nosec G705 -- a clip the tree plays, served as a checked or listed media type with nosniff under the picture policy
+	http.ServeContent(x.gate.limitBytes(w, wsID), r, "", mod, clip)
 }
 
 // liveClip reads a file of size bytes in pieces of fluidClipPiece, keeping
@@ -171,14 +181,12 @@ func (s *Server) fluidParkedClip(x *exposureHandler, w http.ResponseWriter, r *h
 		http.Error(w, "no such media", http.StatusNotFound)
 		return
 	}
-	setClipHeaders(w.Header(), mt, "no-store", a.SHA256)
-	// #nosec G705 -- a copy of a file the tree plays, served as fluidClip served the file
-	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(a.Bytes))
+	serveClip(x, w, r, e.WorkspaceID, mt, "no-store", a.SHA256, time.Time{}, bytes.NewReader(a.Bytes))
 }
 
 // fluidPinnedClip serves pinned media sha, which the tree plays, read from
 // the store part by part.
-func (s *Server) fluidPinnedClip(w http.ResponseWriter, r *http.Request, row store.WorkspaceRow, sha string) {
+func (s *Server) fluidPinnedClip(x *exposureHandler, w http.ResponseWriter, r *http.Request, row store.WorkspaceRow, sha string) {
 	m, err := s.store.SurfaceMediaStat(r.Context(), row.TenantID, sha)
 	if err != nil {
 		var nf *store.ErrNotFound
@@ -193,7 +201,5 @@ func (s *Server) fluidPinnedClip(w http.ResponseWriter, r *http.Request, row sto
 		http.Error(w, "no such media", http.StatusNotFound)
 		return
 	}
-	setClipHeaders(w.Header(), m.MediaType, fluidMediaCacheControl, sha)
-	// #nosec G705 -- media the core checked when it pinned them, served as their checked type with nosniff under the picture policy
-	http.ServeContent(w, r, "", m.CreatedAt, store.OpenSurfaceMedia(r.Context(), s.store, m))
+	serveClip(x, w, r, row.ID, m.MediaType, fluidMediaCacheControl, sha, m.CreatedAt, store.OpenSurfaceMedia(r.Context(), s.store, m))
 }

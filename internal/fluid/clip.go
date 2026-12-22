@@ -100,6 +100,15 @@ func checkClip(n *Node) error {
 	if err := checkClipSpan(n); err != nil {
 		return err
 	}
+	// The message names the event alone, and its channel and reaction are
+	// its first gesture's, so two gestures of a clip never share one.
+	sentBy := map[string]string{}
+	for _, g := range sortedKeys(n.On) {
+		if other, ok := sentBy[n.On[g].Event]; ok {
+			return invalidf("node %q: %s and %s both send %q: name an event for each", n.ID, other, g, n.On[g].Event)
+		}
+		sentBy[n.On[g].Event] = g
+	}
 	if err := enumProp(n, "fit", imageFits...); err != nil {
 		return err
 	}
@@ -294,28 +303,62 @@ func ClipMedia(t Tree) []string { return clipStrings(t, SourceMedia) }
 // prepared reactions would put included.
 func ClipNodes(t Tree) []string {
 	var out []string
-	if t.Root != nil {
-		walkPrepared(t.Root, func(n *Node) {
-			if isClip(n) {
-				out = append(out, n.ID)
-			}
-		})
-	}
+	walkPrepared(t, func(n *Node, _ func() error) {
+		if isClip(n) {
+			out = append(out, n.ID)
+		}
+	}, nil)
 	return out
 }
 
-// walkPrepared visits every node under root, and every node a prepared
-// reaction of one of them would put.
-func walkPrepared(root *Node, fn func(n *Node)) {
-	walk(root, nil, func(n, _ *Node) bool {
-		fn(n)
-		for _, g := range sortedKeys(n.On) {
-			for _, op := range n.On[g].Then {
+// walkPrepared visits every node t holds, drawn or put by a prepared
+// reaction, and every update a reaction would make, reactions an update
+// would set in turn included. Those are read from the update's raw "on", so
+// a visitor that changes what it was given calls wrote after, which puts the
+// change back into the tree. A nil update visits nodes only.
+func walkPrepared(t Tree, node func(n *Node, wrote func() error), update func(op PatchOp, wrote func() error)) {
+	var visit func(root *Node, wrote func() error)
+	var reactions func(on map[string]Handler, wrote func() error)
+	visit = func(root *Node, wrote func() error) {
+		walk(root, nil, func(n, _ *Node) bool {
+			node(n, wrote)
+			reactions(n.On, wrote)
+			return true
+		})
+	}
+	reactions = func(on map[string]Handler, wrote func() error) {
+		for _, g := range sortedKeys(on) {
+			for _, op := range on[g].Then {
 				if op.Node != nil {
-					walkPrepared(op.Node, fn)
+					visit(op.Node, wrote)
 				}
+				if op.Props == nil {
+					continue
+				}
+				if update != nil {
+					update(op, wrote)
+				}
+				raw, ok := op.Props["on"]
+				if !ok || isNull(raw) {
+					continue
+				}
+				// Checked when the tree was parsed, its depth included.
+				nested, err := parseHandlers(raw, op.ID, 1)
+				if err != nil {
+					continue
+				}
+				reactions(nested, func() error {
+					b, err := json.Marshal(nested)
+					if err != nil {
+						return err
+					}
+					op.Props["on"] = b
+					return wrote()
+				})
 			}
 		}
-		return true
-	})
+	}
+	if t.Root != nil {
+		visit(t.Root, func() error { return nil })
+	}
 }
