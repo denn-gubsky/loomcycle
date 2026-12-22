@@ -26,7 +26,7 @@ func TestSurface_EffectPlaysOnTheOpenPages(t *testing.T) {
 	f.mustOK(t, ctx, `{"op":"open","name":"game"}`)
 	out := f.surfaceOK(t, ctx, `{"op":"open","workspace":"game","tree":{"id":"s","type":"screen","children":[{"id":"score","type":"text","text":"1"}]}}`)
 	id, _ := out["exposure_id"].(string)
-	before, _ := json.Marshal(f.surfaceOK(t, ctx, `{"op":"get","workspace":"game"}`))
+	_, before := f.storedTree(t, ctx, "game")
 
 	out = f.surfaceOK(t, ctx, `{"op":"effect","workspace":"game","to":["user:bob","owner"],"effects":[{"motion":"score","attention":"glow","delay_ms":40}]}`)
 	if out["delivered"] != float64(2) || out["workspace"] != "game" {
@@ -52,8 +52,8 @@ func TestSurface_EffectPlaysOnTheOpenPages(t *testing.T) {
 	if len(hub.plays) != 1 {
 		t.Errorf("a refused call sent effects: %d", len(hub.plays))
 	}
-	if after, _ := json.Marshal(f.surfaceOK(t, ctx, `{"op":"get","workspace":"game"}`)); string(after) != string(before) {
-		t.Errorf("the surface changed:\n%s\n%s", before, after)
+	if _, after := f.storedTree(t, ctx, "game"); *after.FluidTree != *before.FluidTree {
+		t.Errorf("the surface changed:\n%s\n%s", *before.FluidTree, *after.FluidTree)
 	}
 	limited := false
 	for range 3 * surfacePostsPerSecond {

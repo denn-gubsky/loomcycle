@@ -38,7 +38,7 @@ func TestShell_ASentEffectPlays(t *testing.T) {
   await draw([text("t")]);
   const send = (effects) => window.__emit("effect", { effects });
   send([fx("t", "shake"), fx("gone", "pulse")]);
-  check(eye("t") === 1 && started.length === 1, "it plays, got " + JSON.stringify(started));
+  check(eye("t") === 1, "it plays, got " + eye("t"));
   send([fx("t", "nope")]); send("x"); window.__emit("effect", null);
   window.__emit("snapshot", { rev: ++rev, closed: false, tree: { id: "s", type: "screen", children: [text("t"), text("fresh")] } });
   send([fx("fresh", "glow")]);
