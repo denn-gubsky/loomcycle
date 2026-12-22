@@ -33,6 +33,7 @@ func modelConfigHTTP(t *testing.T, ts *httptest.Server, method, path, body strin
 	if err != nil {
 		t.Fatal(err)
 	}
+	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
