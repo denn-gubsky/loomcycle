@@ -6,7 +6,8 @@ description: "Document op=get_asset — an image chunk's asset metadata (media t
 size, and whether a description of the image has been generated. It does not
 return the image. Use it to check that an image chunk really has an image, or
 to see why an image is not turning up in `search` (an image with no
-description is findable only by its caption).
+description is findable only by its caption). A video, sound or caption file
+answers its media type and size only.
 
 ## Arguments
 

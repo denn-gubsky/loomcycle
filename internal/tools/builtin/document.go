@@ -22,6 +22,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/channels"
 	"github.com/denn-gubsky/loomcycle/internal/config"
+	"github.com/denn-gubsky/loomcycle/internal/fluid/media"
 	memrank "github.com/denn-gubsky/loomcycle/internal/memory"
 	"github.com/denn-gubsky/loomcycle/internal/memory/backends/inprocess"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
@@ -468,8 +469,8 @@ const documentInputSchema = `{
 		"amending_document_id": {"type": "string", "description": "import_md with reimport and work_key: the document of this scope that made the edition — the amending act. Each part the edition renumbered or moved gets an amends statement from its root, mod_type renumbering, dated edition_date. You must be able to read and link it."},
 		"anchor":      {"type": "string", "description": "resolve_anchor: a part of the work, by its anchor (its heading path, e.g. article-12/paragraph-3) or the anchor it first had."},
 		"create_placeholder": {"type": "boolean", "description": "resolve_anchor: file a placeholder document for a work this scope does not hold yet, so citations of it have a target; importing the work later fills it in."},
-		"media_type":  {"type": "string", "description": "set_asset: the image MIME type (image/png, image/jpeg, image/gif, image/webp)."},
-		"data":        {"type": "string", "description": "set_asset: the image bytes as standard base64 (no data: prefix)."},
+		"media_type":  {"type": "string", "description": "set_asset: the file's MIME type: a picture (image/png, image/jpeg, image/gif, image/webp), or for a surface to show a video (video/mp4, video/webm), a sound (audio/mp4, audio/webm, audio/mpeg, audio/ogg, audio/wav) or captions (text/vtt)."},
+		"data":        {"type": "string", "description": "set_asset: the file's bytes as standard base64 (no data: prefix); a video or sound at most 32 MiB."},
 		"filename":    {"type": "string", "description": "set_asset: an optional original filename (metadata only)."},
 		"under_path":  {"type": "string", "description": "query_chunks / query_documents / documents_summary / graph_snapshot: restrict to documents at/under this Path-tree path. search / related: return only chunks of documents named at or under it — applied before ranking, so the best matches come from that part of the tree. list_statements: only statements with either end in a document named at or under it. copy_documents / move_documents / find_duplicates: the documents named at or under it are the set. take_release: the documents named at or under it are the set, and it is the release's root path. list_releases: only releases whose root path is at or under it. get_release / release_snapshot with name: the release's root path (default /). set_remote / sync / diff_remote / get_binding / unbind with under_path and no document: a folder bound to a git directory (each document under it bound to <directory>/<its name below the folder>.md). cluster: only documents named at or under it are clustered."},
 		"under_paths": {"type": "array", "items": {"type": "string"}, "description": "search / related: return only chunks of documents named at or under ANY of these Path-tree paths (with under_path, the union of both)."},
@@ -4162,6 +4163,30 @@ func ValidImageMediaType(mt string) bool { return validImageMediaTypes[mt] }
 // defaultMaxAssetBytes bounds a decoded image when the tool has no configured cap.
 const defaultMaxAssetBytes = 8 << 20 // 8 MiB
 
+// Video, audio and captions a chunk may hold for a surface to show (RFC IR
+// ruling R4); a larger file is pinned from a volume or the inbox.
+const (
+	MaxClipAssetBytes     = 32 << 20
+	maxCaptionsAssetBytes = media.MaxCaptions
+)
+
+// assetKind is the chunk type an asset of media type mt makes and the most
+// bytes it may be; "" for a type a chunk may not hold.
+func (d *Document) assetKind(mt string) (kind string, most int) {
+	switch mt {
+	case media.TypeMP4, media.TypeWebM:
+		return "video", MaxClipAssetBytes
+	case media.TypeMP4Audio, media.TypeWebMAudio, media.TypeMP3, media.TypeOgg, media.TypeWAV:
+		return "audio", MaxClipAssetBytes
+	case media.TypeVTT:
+		return "captions", maxCaptionsAssetBytes
+	}
+	if validImageMediaTypes[mt] {
+		return "image", d.maxAssetBytes()
+	}
+	return "", 0
+}
+
 func (d *Document) maxAssetBytes() int {
 	if d.MaxAssetBytes > 0 {
 		return d.MaxAssetBytes
@@ -4169,40 +4194,46 @@ func (d *Document) maxAssetBytes() int {
 	return defaultMaxAssetBytes
 }
 
-// setAsset attaches (or replaces) an image chunk's binary asset: decode the
-// base64 payload to raw bytes, upsert the chunk_assets row, and mark the chunk
-// type=image with its media_type/size in fields. The chunk must already exist
+// setAsset attaches (or replaces) a chunk's binary asset: decode the base64
+// payload to raw bytes, upsert the chunk_assets row, and mark the chunk with
+// the asset's kind (assetKind) and its media_type/size in fields. The chunk must already exist
 // (create_chunk first) — mirrors document create + set_path.
 func (d *Document) setAsset(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, in docInput) (tools.Result, error) {
 	if in.ID == "" {
 		return errValidation("set_asset: missing required field: id (the chunk id)", "Create the chunk with op=create_chunk first, then pass its id."), nil
 	}
 	if in.MediaType == "" {
-		return errValidation("set_asset: missing required field: media_type", "Pass media_type: image/png, image/jpeg, image/gif or image/webp."), nil
+		return errValidation("set_asset: missing required field: media_type", "Pass media_type: image/png, image/jpeg, image/gif or image/webp, or a video, audio or text/vtt type."), nil
 	}
-	if !validImageMediaTypes[in.MediaType] {
-		return errValidation(fmt.Sprintf("set_asset: unsupported media_type %q (allowed: image/png, image/jpeg, image/gif, image/webp)", in.MediaType), "Convert the image to one of the allowed types and resend."), nil
+	kind, maxB := d.assetKind(in.MediaType)
+	if kind == "" {
+		return errValidation(fmt.Sprintf("set_asset: unsupported media_type %q (allowed: image/png, image/jpeg, image/gif, image/webp, %s)", in.MediaType,
+			strings.Join([]string{media.TypeMP4, media.TypeWebM, media.TypeMP4Audio, media.TypeWebMAudio, media.TypeMP3, media.TypeOgg, media.TypeWAV, media.TypeVTT}, ", ")), "Convert the file to one of the allowed types and resend."), nil
+	}
+	smaller := "Send a smaller image (resize or recompress it)."
+	if kind != "image" {
+		smaller = "Keep a larger file in a volume or the inbox and show it from there."
 	}
 	if in.Data == "" {
-		return errValidation("set_asset: missing required field: data (base64 image bytes)", "Pass `data`, the image bytes as standard base64."), nil
+		return errValidation("set_asset: missing required field: data (the file's bytes in base64)", "Pass `data`, the file's bytes as standard base64."), nil
 	}
 	// Bound the ENCODED length before decoding. base64 expands 3 bytes into 4, so
 	// len(data)*3/4 is an exact upper bound on what the decode will allocate —
 	// checking after the fact means materialising an oversize image in order to
 	// reject it.
-	if maxB := d.maxAssetBytes(); len(in.Data)/4*3 > maxB {
-		return errValidation(fmt.Sprintf("set_asset: image is at least %d bytes, exceeds the %d-byte cap",
-			len(in.Data)/4*3, maxB), "Send a smaller image (resize or recompress it)."), nil
+	if len(in.Data)/4*3-2 > maxB { // less the padding
+		return errValidation(fmt.Sprintf("set_asset: %s is at least %d bytes, exceeds the %d-byte cap",
+			kind, len(in.Data)/4*3-2, maxB), smaller), nil
 	}
 	raw, err := base64.StdEncoding.DecodeString(in.Data)
 	if err != nil {
 		return errValidation("set_asset: data must be valid standard base64 (no data: prefix): "+err.Error(), ""), nil
 	}
 	if len(raw) == 0 {
-		return errValidation("set_asset: empty image data", "Pass the image bytes, base64-encoded, in `data`."), nil
+		return errValidation("set_asset: empty data", "Pass the file's bytes, base64-encoded, in `data`."), nil
 	}
-	if len(raw) > d.maxAssetBytes() {
-		return errValidation(fmt.Sprintf("set_asset: image is %d bytes, exceeds the %d-byte cap", len(raw), d.maxAssetBytes()), "Send a smaller image (resize or recompress it)."), nil
+	if len(raw) > maxB {
+		return errValidation(fmt.Sprintf("set_asset: %s is %d bytes, exceeds the %d-byte cap", kind, len(raw), maxB), smaller), nil
 	}
 	row, ok, err := d.getChunkRow(ctx, key, in.ID)
 	if err != nil {
@@ -4220,7 +4251,7 @@ func (d *Document) setAsset(ctx context.Context, key sqlmem.ScopeKey, mscope sto
 	}
 	defer release()
 	now := time.Now().UnixNano()
-	// Upsert the asset row + mark the chunk type=image in ONE transaction
+	// Upsert the asset row + mark the chunk's type in ONE transaction
 	// (portable upsert = delete-then-insert — no ON CONFLICT dialect split).
 	txErr := d.withSqlTxn(ctx, key, func(txnID string) error {
 		if err := d.execTxn(ctx, txnID, `DELETE FROM chunk_assets WHERE chunk_id = ?`, in.ID); err != nil {
@@ -4230,7 +4261,7 @@ func (d *Document) setAsset(ctx context.Context, key sqlmem.ScopeKey, mscope sto
 			in.ID, in.MediaType, raw, int64(len(raw)), now); err != nil {
 			return err
 		}
-		return d.execTxn(ctx, txnID, `UPDATE chunks SET type = 'image', updated_at = ?, revision = revision + 1 WHERE id = ?`, now, in.ID)
+		return d.execTxn(ctx, txnID, `UPDATE chunks SET type = ?, updated_at = ?, revision = revision + 1 WHERE id = ?`, kind, now, in.ID)
 	})
 	if txErr != nil {
 		return errFrom("set_asset: "+txErr.Error(), txErr), nil
@@ -4248,17 +4279,17 @@ func (d *Document) setAsset(ctx context.Context, key sqlmem.ScopeKey, mscope sto
 	if len(cb.Fields) > 0 {
 		_ = json.Unmarshal(cb.Fields, &fields)
 	}
-	fields["kind"] = "image"
+	fields["kind"] = kind
 	fields["media_type"] = in.MediaType
 	fields["size"] = len(raw)
 	if in.Filename != "" {
 		fields["filename"] = in.Filename
 	}
 	nf, _ := json.Marshal(fields)
-	if err := d.writeBody(ctx, mscope, key, in.ID, "image", cb.Body, nf); err != nil {
+	if err := d.writeBody(ctx, mscope, key, in.ID, kind, cb.Body, nf); err != nil {
 		return errFrom("set_asset: fields: "+err.Error(), err), nil
 	}
-	// set_asset sets type='image' on the chunk; if that chunk is a document's root,
+	// set_asset sets the chunk's type; if that chunk is a document's root,
 	// mirror it onto the documents row so get_document/query_documents stay in sync
 	// (a no-op for a non-root chunk). RFC BS.
 	if err := d.mirrorRootFacets(ctx, key, in.ID); err != nil {
@@ -4268,17 +4299,20 @@ func (d *Document) setAsset(ctx context.Context, key sqlmem.ScopeKey, mscope sto
 	return d.getChunk(ctx, key, mscope, docInput{ID: in.ID})
 }
 
-// getAsset returns an image chunk's asset METADATA (media_type, size) — never
+// getAsset returns a chunk's asset METADATA (media_type, size) — never
 // the bytes (those come from GET /v1/_document/asset/{id}).
 func (d *Document) getAsset(ctx context.Context, key sqlmem.ScopeKey, in docInput) (tools.Result, error) {
 	if in.ID == "" {
-		return errValidation("get_asset: missing required field: id (the chunk id)", "Pass `id`, the image chunk's id."), nil
+		return errValidation("get_asset: missing required field: id (the chunk id)", "Pass `id`, the chunk's id."), nil
 	}
 	mt, sz, ok := d.assetMeta(ctx, key, visibleChunkID(ctx, in.ID))
 	if !ok {
-		return errNotFound("get_asset: no asset on chunk: "+in.ID, "Attach an image with op=set_asset, or check the id with op=get_chunk."), nil
+		return errNotFound("get_asset: no asset on chunk: "+in.ID, "Attach a file with op=set_asset, or check the id with op=get_chunk."), nil
 	}
 	out := map[string]any{"chunk_id": in.ID, "media_type": mt, "size": sz}
+	if !validImageMediaTypes[mt] {
+		return jsonResult(out) // no describe pass examines it
+	}
 	// RFC BU phase 4 — report the description state, because "unsearchable" must be
 	// VISIBLE rather than silent. Three distinguishable states, which is why
 	// described_at is a column of its own: never examined (no described_at), examined
@@ -6904,6 +6938,8 @@ func walkChunkTreeFrom(src chunkTreeSource, rows []chunkRow, byParent map[string
 		switch {
 		case row.Type == "image":
 			c.assetMT, c.asset, c.hasAsset = src.asset(row.ID)
+			// A clip's chunk retyped by hand is no picture to write out.
+			c.hasAsset = c.hasAsset && validImageMediaTypes[c.assetMT]
 		case row.Type == "mermaid":
 		case expand && cb.Body != "":
 			c.body.Body = src.expand(cb.Body, row.ID)
@@ -7227,6 +7263,9 @@ func resultField(r tools.Result, field string) string {
 // just without its image) rather than aborting the whole import. It reports
 // whether the image was attached.
 func (d *Document) importAsset(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, chunkID string, c mdChunk) bool {
+	if !validImageMediaTypes[c.assetMediaType] {
+		return false // the Markdown form is a picture's only
+	}
 	res, err := d.setAsset(ctx, key, mscope, docInput{
 		ID: chunkID, MediaType: c.assetMediaType, Data: c.assetData,
 	})

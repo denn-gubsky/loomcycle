@@ -10,6 +10,14 @@ export function isSupportedImage(type: string): boolean {
   return IMAGE_MEDIA_TYPES.includes(type);
 }
 
+// isImageChunk reports whether a chunk shows a picture: one typed so, or one
+// holding a picture. A chunk may also hold a video, sound or caption file for a
+// surface to show, which the runtime does not serve here: it reads as its
+// caption.
+export function isImageChunk(type: string | undefined, asset?: { media_type: string }): boolean {
+  return asset ? asset.media_type.startsWith("image/") : type === "image";
+}
+
 // readImageAsBase64 reads a File/Blob into standard base64 (NO data: prefix — the
 // set_asset op wants the raw base64, matching the backend's decode). Rejects an
 // unsupported media type up front so the server never sees it.

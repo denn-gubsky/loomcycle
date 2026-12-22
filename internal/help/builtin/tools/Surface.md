@@ -626,8 +626,8 @@ export default class Dial {
 headless browser and returns its picture, with notices of what the page
 saw in its own drawing: `text_clipped`, `overflow_x`, `image_failed`,
 `empty` (a node bound to data drew nothing), `skipped` (a custom component,
-drawn as a placeholder) and `below_fold` (the first node under the
-viewport). Fix what they name, then look again.
+drawn as a placeholder), `below_fold` (the first node under the viewport)
+and `media_poster_missing` (a video without a `poster`). Fix what they name, then look again.
 
 - `width`, `height` (at most 1920 by 1080, default 1280 by 800), `scale`
   1 or 2, `full_height` for the whole page, `theme` to draw a theme

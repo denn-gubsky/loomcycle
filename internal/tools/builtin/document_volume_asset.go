@@ -9,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"net/http"
+	"os"
 	"path"
 	"regexp"
 	"strings"
@@ -135,9 +136,44 @@ func documentVolumeRead(ctx context.Context, r dataRef, max int64) ([]byte, erro
 	return readVolumeBytes(ctx, r, max)
 }
 
-// readVolumeBytes reads a volume file through the volume's resolution and
-// fence, as Read does. It checks no grant: its callers do.
+// readVolumeBytes reads a volume file whole, through openVolumeFile.
 func readVolumeBytes(ctx context.Context, r dataRef, max int64) ([]byte, error) {
+	f, err := openVolumeFile(ctx, r, max)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, max+1))
+	if err != nil {
+		return nil, fmt.Errorf("reading %s failed", r.raw)
+	}
+	if int64(len(b)) > max {
+		return nil, fmt.Errorf("%s is over the %d-byte limit", r.raw, max)
+	}
+	return b, nil
+}
+
+// volumeFile is an open file of a volume and its size when it was opened.
+type volumeFile struct {
+	*os.File
+	size int64
+	vfs  *fsops.VolumeFS
+}
+
+func (f *volumeFile) Close() error {
+	return errors.Join(f.File.Close(), f.vfs.Close())
+}
+
+// unchanged reports whether the file still has the size it was opened with.
+func (f *volumeFile) unchanged() bool {
+	now, err := f.Stat()
+	return err == nil && now.Size() == f.size
+}
+
+// openVolumeFile opens a volume's regular file of at most max bytes through
+// the volume's resolution and fence, as Read does. It checks no grant: its
+// callers do. The caller closes it.
+func openVolumeFile(ctx context.Context, r dataRef, max int64) (_ *volumeFile, err error) {
 	if inboxMissing(ctx, r) {
 		return nil, errors.New("nothing has been kept in this run's inbox yet")
 	}
@@ -156,7 +192,11 @@ func readVolumeBytes(ctx context.Context, r dataRef, max int64) ([]byte, error) 
 	if err != nil {
 		return nil, err
 	}
-	defer vfs.Close()
+	defer func() {
+		if err != nil {
+			_ = vfs.Close()
+		}
+	}()
 	rel, err := vfs.Rel(resolved)
 	if err != nil {
 		return nil, err
@@ -165,22 +205,18 @@ func readVolumeBytes(ctx context.Context, r dataRef, max int64) ([]byte, error) 
 	if err != nil {
 		return nil, fmt.Errorf("no file at %s", r.raw)
 	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s is not a file", r.raw)
+	info, serr := f.Stat()
+	switch {
+	case serr != nil || !info.Mode().IsRegular():
+		err = fmt.Errorf("%s is not a file", r.raw)
+	case info.Size() > max:
+		err = fmt.Errorf("%s is %d bytes, over the %d-byte limit", r.raw, info.Size(), max)
 	}
-	if info.Size() > max {
-		return nil, fmt.Errorf("%s is %d bytes, over the %d-byte limit", r.raw, info.Size(), max)
-	}
-	b, err := io.ReadAll(io.LimitReader(f, max+1))
 	if err != nil {
-		return nil, fmt.Errorf("reading %s failed", r.raw)
+		_ = f.Close()
+		return nil, err
 	}
-	if int64(len(b)) > max {
-		return nil, fmt.Errorf("%s is over the %d-byte limit", r.raw, max)
-	}
-	return b, nil
+	return &volumeFile{File: f, size: info.Size(), vfs: vfs}, nil
 }
 
 // The bounds on the volume images one import reads. Each image is capped

@@ -56,10 +56,11 @@ type ClipLimits struct {
 // so is VideoCodec empty; codecs are named as the container names them.
 //
 // Width and Height are the size the file asks to be shown at, turned
-// upright, for laying out a page. They and the bound on them are what the
-// container declares: the coded pictures can be larger, and may change size
-// on the way, which is left to the player's own limits. DurationMS is no
-// less than the file's own sample or block times.
+// upright, for laying out a page: what the container declares. The coded
+// pictures of VP8 and VP9 are held to the same bound (coded.go); those of
+// H.264, HEVC and AV1 can be larger than declared, which is left to the
+// player's own limits. DurationMS is no less than the file's own sample or
+// block times.
 type ClipInfo struct {
 	MediaType              string
 	Width, Height          int

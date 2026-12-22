@@ -418,3 +418,18 @@ func walkPrepared(t Tree, node func(n *Node), update func(op PatchOp)) (write fu
 		return nil
 	}
 }
+
+// VideosWithoutPoster lists the drawn tree's videos that name no poster.
+func VideosWithoutPoster(t Tree) []string {
+	if t.Root == nil {
+		return nil
+	}
+	var out []string
+	walk(t.Root, nil, func(n, _ *Node) bool {
+		if n.Type == TypeVideo && !has(n, "poster") {
+			out = append(out, n.ID)
+		}
+		return true
+	})
+	return out
+}

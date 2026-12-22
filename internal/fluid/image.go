@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -405,10 +406,10 @@ func ParseSource(raw json.RawMessage) (Source, bool) {
 	return s, true
 }
 
-// WithMedia is the source raw with its hash set to sha and any length it
-// carried dropped, which was another file's or the agent's own; every other
-// field is kept.
-func WithMedia(raw json.RawMessage, sha string) (json.RawMessage, error) {
+// WithMedia is the source raw with its hash set to sha and its length to
+// durationMS, none for 0: one it carried was another file's or the agent's
+// own. Every other field is kept.
+func WithMedia(raw json.RawMessage, sha string, durationMS int64) (json.RawMessage, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return nil, err
@@ -416,6 +417,9 @@ func WithMedia(raw json.RawMessage, sha string) (json.RawMessage, error) {
 	b, _ := json.Marshal(sha)
 	fields[SourceMedia] = b
 	delete(fields, durationKey)
+	if durationMS > 0 {
+		fields[durationKey] = json.RawMessage(strconv.FormatInt(durationMS, 10))
+	}
 	return json.Marshal(fields)
 }
 
@@ -440,7 +444,11 @@ const (
 type SourceSite struct {
 	Role SiteRole
 	// Node is the id of the node that shows the source.
-	Node  string
+	Node string
+	// Clip is that node's type, TypeVideo or TypeAudio, "" when it is
+	// neither or not in the tree. One a reaction may change between the two
+	// is a video.
+	Clip  string
 	props map[string]json.RawMessage
 	key   string
 	// index is the entry of the list at key, -1 when key is the source.
@@ -491,13 +499,15 @@ func SourceSites(t Tree) []SourceSite {
 // EditSources is SourceSites for a caller that sets some: write puts what it
 // set into the tree.
 func EditSources(t Tree) (out []SourceSite, write func() error) {
-	known, clips := map[string]bool{}, map[string]bool{}
+	known, clips := map[string]bool{}, map[string]string{}
 	walkPrepared(t, func(n *Node) {
 		known[n.ID] = true
-		clips[n.ID] = clips[n.ID] || isClip(n)
+		if isClip(n) && clips[n.ID] != TypeVideo {
+			clips[n.ID] = n.Type
+		}
 	}, nil)
 	add := func(props map[string]json.RawMessage, id string, src SiteRole, lists bool) {
-		at := SourceSite{Node: id, props: props, index: -1}
+		at := SourceSite{Node: id, Clip: clips[id], props: props, index: -1}
 		for _, k := range []struct {
 			key  string
 			role SiteRole
@@ -536,7 +546,7 @@ func EditSources(t Tree) (out []SourceSite, write func() error) {
 	}, func(op PatchOp) {
 		role := SitePicture
 		switch {
-		case clips[op.ID]:
+		case clips[op.ID] != "":
 			role = SiteClip
 		case !known[op.ID]:
 			role = SiteUpdate

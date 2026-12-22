@@ -186,7 +186,7 @@ Every edge is a statement: an id, a status (`proposed`, `asserted`,
 | `import_md` | build a document (or a subtree) from Markdown; `reimport: true` reconciles a new edition | `markdown` |
 | `export_canvas` | render a document as a JSON Canvas spatial graph | `document_id`, `id` or `path` |
 | `import_canvas` | build a new document from a JSON Canvas | `canvas` |
-| `set_asset` | attach image bytes to a chunk, making it an image chunk | `id`, `media_type`, `data` |
+| `set_asset` | attach an image, or a clip for a surface, to a chunk | `id`, `media_type`, `data` |
 | `get_asset` | an image chunk's asset metadata | `id` |
 
 **Remote documents**
