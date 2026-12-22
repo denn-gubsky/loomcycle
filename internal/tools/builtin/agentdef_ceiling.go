@@ -1017,41 +1017,65 @@ func (a *AgentDef) forkChangesCode(ctx context.Context, def, base mergedDef) boo
 			return true // which provider either runs on is unknown
 		}
 	}
-	defCode, defModel := a.codeRoutes(cfg, def)
-	baseCode, baseModel := a.codeRoutes(cfg, base)
-	if defCode != baseCode || defModel != baseModel {
+	// A run may be started on another tier than the definition's own, so every
+	// tier either version lists is judged.
+	tiers := map[string]bool{def.Tier: true, base.Tier: true}
+	for _, d := range []mergedDef{def, base} {
+		for t := range d.Models {
+			tiers[t] = true
+		}
+	}
+	delete(tiers, "")
+	mixed := false
+	differ := func(d, b mergedDef) bool {
+		dc, dm := a.codeRoutes(cfg, d)
+		bc, bm := a.codeRoutes(cfg, b)
+		mixed = mixed || dc && dm
+		return dc != bc || dm != bm
+	}
+	if differ(def, base) {
 		return true
 	}
-	// Either may run: which one is the same only if the route is.
-	return defCode && defModel && (def.Tier != base.Tier || !reflect.DeepEqual(def.Models, base.Models))
+	for t := range tiers {
+		d, b := def, base
+		d.Tier, d.Provider, d.Model = t, "", ""
+		b.Tier, b.Provider, b.Model = t, "", ""
+		if differ(d, b) {
+			return true
+		}
+	}
+	// Either may run: which one is the same only if what chooses it is.
+	return mixed && (def.Tier != base.Tier || def.Provider != base.Provider || def.Model != base.Model ||
+		!reflect.DeepEqual(def.Models, base.Models) || !slices.Equal(def.Providers, base.Providers) || !reflect.DeepEqual(def.Routing, base.Routing))
 }
 
 // codeRoutes reports whether a run of d can execute a code body, and whether it
 // can run on a model. A definition routed by its tier can reach every candidate
-// of the list it uses, so both may be true.
+// of the list it uses that is on one of its providers, so both may be true.
 func (a *AgentDef) codeRoutes(c *config.Config, d mergedDef) (code, model bool) {
-	var list []config.TierCandidate
-	if c != nil && d.Tier != "" && d.Provider == "" && d.Model == "" {
-		if list = d.Models[d.Tier]; len(list) == 0 {
-			list = slices.Clone(c.Tiers[d.Tier])
-			for _, ut := range c.UserTiers {
-				list = append(list, ut.Tiers[d.Tier]...)
-			}
+	if c == nil || d.Tier == "" || d.Provider != "" || d.Model != "" {
+		code = a.isCodeJS(resolvedProvider(c, d))
+		return code, !code
+	}
+	list := d.Models[d.Tier]
+	if len(list) == 0 {
+		list = slices.Clone(c.Tiers[d.Tier])
+		for _, ut := range c.UserTiers {
+			list = append(list, ut.Tiers[d.Tier]...)
 		}
 	}
 	for _, cand := range list {
 		provider, _, _ := config.ExpandModelAlias(c.Models, cand.Provider, cand.Model)
-		if a.isCodeJS(provider) {
+		switch {
+		case len(d.Providers) > 0 && !slices.Contains(d.Providers, provider):
+		case a.isCodeJS(provider):
 			code = true
-		} else {
+		default:
 			model = true
 		}
 	}
-	if len(list) == 0 {
-		code = a.isCodeJS(resolvedProvider(c, d))
-		model = !code
-	}
-	return code, model
+	// A tier with nothing to run executes no code.
+	return code, model || !code
 }
 
 // resolvedProvider is the provider a run of d resolves to, the way

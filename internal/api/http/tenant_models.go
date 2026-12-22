@@ -1,6 +1,7 @@
 package http
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -83,7 +84,14 @@ func brokenRoute(models *modelconfig.Effective, def config.AgentDef, userTier st
 				return invalidModels(err)
 			}
 		}
-		if err := orderDecidesCode(models, own, userTier); err != nil {
+		list := own
+		if len(list) == 0 {
+			list = models.Config.Tiers[def.Tier]
+			if ut := models.Config.UserTiers[cmp.Or(userTier, "default")].Tiers[def.Tier]; len(ut) > 0 {
+				list = ut
+			}
+		}
+		if err := tenantDecidesCode(models, list, len(own) > 0, userTier); err != nil {
 			return invalidModels(err)
 		}
 		tier := def.Tier
@@ -105,29 +113,27 @@ func brokenRoute(models *modelconfig.Effective, def config.AgentDef, userTier st
 	return nil
 }
 
-// orderDecidesCode refuses an agent's own list that names both a code provider
-// and a model provider when it is the tenant that set the provider order: the
-// order would then decide whether the operator's agent runs as code.
-func orderDecidesCode(models *modelconfig.Effective, own []config.TierCandidate, userTier string) error {
-	if userTier == "" {
-		userTier = "default"
-	}
-	ut := "user_tiers." + userTier
-	if models.Source("provider_priority") != modelconfig.SourceTenant && models.Source(ut+".provider_priority") != modelconfig.SourceTenant &&
-		!(models.UserTierAnyProvider(userTier) && models.Source(ut) == modelconfig.SourceTenant) {
-		return nil
-	}
+// tenantDecidesCode refuses a list that names both a code provider and a model
+// where the tenant has a hand in which of them runs: it set the order an agent's
+// own list is walked in (own), or gave an alias in the list its meaning, and an
+// alias pointed at a model that does not exist is passed over for the next entry.
+// The merge judges the order of the lists it holds; an agent's own is not one.
+func tenantDecidesCode(models *modelconfig.Effective, list []config.TierCandidate, own bool, userTier string) error {
+	ut := "user_tiers." + cmp.Or(userTier, "default")
+	theirs := own && (models.Source("provider_priority") == modelconfig.SourceTenant || models.Source(ut+".provider_priority") == modelconfig.SourceTenant ||
+		models.UserTierAnyProvider(cmp.Or(userTier, "default")) && models.Source(ut) == modelconfig.SourceTenant)
 	var code, model bool
-	for _, c := range own {
+	for _, c := range list {
 		provider, _, _ := config.ExpandModelAlias(models.Config.Models, c.Provider, c.Model)
 		if modelconfig.RunsCode(models.Config, provider) {
 			code = true
 		} else {
 			model = true
 		}
+		theirs = theirs || c.Provider == "" && models.Source("models."+c.Model) == modelconfig.SourceTenant
 	}
-	if code && model {
-		return errors.New("the agent's own list names both a code provider and a model, and the tenant's provider order may not choose between them")
+	if theirs && code && model {
+		return errors.New("the agent's models include both a code provider and a model, and the tenant's configuration may not choose between them")
 	}
 	return nil
 }

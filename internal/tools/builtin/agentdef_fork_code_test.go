@@ -272,6 +272,11 @@ func TestAgentDefFork_ATierIntoCodeJSDoesNotInheritBaseGrants(t *testing.T) {
 		"another model":     {overlay: `{"tier":"low"` + rest},
 		"its own mixed one": {overlay: `{"sampling":{"temperature":0.2}` + rest, own: append(slices.Clone(haiku), robot...)},
 		"mixed, reordered":  {overlay: `{"models":{"middle":[{"provider":"code-js","model":"sdlc/taxo"},{"provider":"anthropic","model":"claude-haiku-4-5"}]}` + rest, own: append(slices.Clone(haiku), robot...), refused: true},
+		"mixed, narrowed":   {overlay: `{"providers":["code-js"]` + rest, own: append(slices.Clone(haiku), robot...), refused: true},
+		"mixed, providers":  {overlay: `{"providers":["code-js","anthropic"]` + rest, own: append(slices.Clone(haiku), robot...), refused: true},
+		// A run may be started on another tier than the agent's own.
+		"another tier's list":     {overlay: `{"models":{"low":[{"provider":"code-js","model":"sdlc/taxo"}]}` + rest, refused: true},
+		"another tier, no change": {overlay: `{"models":{"low":[{"provider":"anthropic","model":"claude-sonnet-5-5"}]}` + rest},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tool, ctx := forkCodeFixture(t)
