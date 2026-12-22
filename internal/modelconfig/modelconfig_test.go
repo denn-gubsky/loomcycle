@@ -393,6 +393,38 @@ func TestBuild_ATenantCannotChangeWhatRunsAsCode(t *testing.T) {
 	}
 }
 
+// On a list that holds both, the order decides whether the agent is code.
+func TestBuild_ATenantCannotReorderAListThatMayRunAsCode(t *testing.T) {
+	mixed := []config.TierCandidate{{Model: "robot"}, {Model: "cheap"}}
+	library, own := base(), base()
+	library.Tiers["low"] = mixed
+	own.UserTiers["free"].Tiers["high"] = mixed
+	bare := base()
+	bare.UserTiers["free"] = config.UserTier{Tiers: map[string][]config.TierCandidate{"high": mixed}}
+	for _, tc := range []struct {
+		name    string
+		c       *config.Config
+		doc     string
+		refused bool
+	}{
+		{"the library's order", library, `{"provider_priority":["deepseek"]}`, true},
+		{"a user tier on the library's list", library, `{"user_tiers":{"free":{"provider_priority":["deepseek"]}}}`, true},
+		{"a new user tier", library, `{"user_tiers":{"trial":{"provider_priority":["deepseek"]}}}`, true},
+		{"a user tier's own list", own, `{"user_tiers":{"free":{"provider_priority":["deepseek"]}}}`, true},
+		{"its own list in the library's order", bare, `{"provider_priority":["deepseek"]}`, true},
+		{"its own list in its own order", own, `{"provider_priority":["deepseek"]}`, false},
+		{"another user tier", own, `{"user_tiers":{"default":{"provider_priority":["deepseek"]}}}`, false},
+	} {
+		p := problemText(Build(tc.c, nil, layer(t, tc.doc), DefaultPolicy()))
+		if refused := strings.Contains(p, "provider_priority: the operator's configuration here runs agents as code"); refused != tc.refused {
+			t.Errorf("%s: refused %v, want %v (%s)", tc.name, refused, tc.refused, p)
+		}
+		if p := problemText(Build(tc.c, layer(t, tc.doc), nil, DefaultPolicy())); p != "" {
+			t.Errorf("%s: the operator's own layer was refused: %s", tc.name, p)
+		}
+	}
+}
+
 func TestBuild_AStoredAliasDoesNotChangeAPairWithItsOwnProvider(t *testing.T) {
 	c := base()
 	c.Tiers["low"] = []config.TierCandidate{{Provider: "anthropic", Model: "claude-haiku"}, {Provider: "anthropic", Model: "sonnet"}}

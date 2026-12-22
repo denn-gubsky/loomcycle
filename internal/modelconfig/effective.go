@@ -232,6 +232,17 @@ func (b *builder) apply(l *Layer, source string) {
 	if len(l.ProviderPriority) > 0 {
 		b.replace("provider_priority")
 		b.checkPriority("provider_priority", l.ProviderPriority, source)
+		for _, list := range c.Tiers {
+			b.checkRunsCode("provider_priority", list, source)
+		}
+		for _, ut := range c.UserTiers {
+			if len(ut.ProviderPriority) > 0 {
+				continue // its own order decides
+			}
+			for _, list := range ut.Tiers {
+				b.checkRunsCode("provider_priority", list, source)
+			}
+		}
 		c.ProviderPriority = slices.Clone(l.ProviderPriority)
 		b.e.sources["provider_priority"] = source
 		clear(b.e.listOrder) // the lists inherited so far follow it
@@ -328,8 +339,8 @@ func (b *builder) hide(l *Layer, source string) {
 	}
 }
 
-// checkRunsCode refuses a tenant's change to a list, or to the default model,
-// that runs agents as code. Whether an agent is code is the operator's
+// checkRunsCode refuses a tenant's change to a list, its order or the default
+// model where that may run agents as code. Whether an agent is code is the operator's
 // decision either way: a prompt agent must not become code, and a code agent's
 // source must not be sent to a model as a prompt.
 func (b *builder) checkRunsCode(path string, was []config.TierCandidate, source string) {
@@ -478,6 +489,14 @@ func (b *builder) userTier(name string, in UserTier, source string) {
 	if len(in.ProviderPriority) > 0 {
 		b.replace(path + ".provider_priority")
 		b.checkPriority(path+".provider_priority", in.ProviderPriority, source)
+		for tier, list := range c.Tiers {
+			if len(ut.Tiers[tier]) == 0 {
+				b.checkRunsCode(path+".provider_priority", list, source)
+			}
+		}
+		for _, list := range ut.Tiers {
+			b.checkRunsCode(path+".provider_priority", list, source)
+		}
 		ut.ProviderPriority = slices.Clone(in.ProviderPriority)
 		b.e.sources[path+".provider_priority"] = source
 		clear(order)
