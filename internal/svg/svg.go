@@ -40,24 +40,25 @@ var (
 
 const namespace = "http://www.w3.org/2000/svg"
 
-// tags are the elements kept, in lower case. A dropped element takes what is
-// inside it along.
+// tags are the elements kept, spelled as SVG spells them: another case is
+// another name, which draws nothing. A dropped element takes what is inside it
+// along.
 var tags = set("svg", "g", "path", "circle", "ellipse", "rect", "line", "polyline", "polygon", "text", "tspan",
-	"defs", "lineargradient", "radialgradient", "stop", "title", "desc", "clippath", "mask", "pattern", "use", "symbol")
+	"defs", "linearGradient", "radialGradient", "stop", "title", "desc", "clipPath", "mask", "pattern", "use", "symbol")
 
-// attrs are the attributes kept, in lower case. Values are checked too: see
-// keepValue.
-var attrs = set("viewbox", "width", "height", "x", "y", "x1", "y1", "x2", "y2", "cx", "cy", "r", "rx", "ry",
+// attrs are the attributes kept, by exact name too. Values are checked as well:
+// see keepValue.
+var attrs = set("viewBox", "width", "height", "x", "y", "x1", "y1", "x2", "y2", "cx", "cy", "r", "rx", "ry",
 	"d", "points", "fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity", "stroke-linecap",
 	"stroke-linejoin", "stroke-dasharray", "opacity", "transform", "id", "class", "offset", "stop-color", "stop-opacity",
-	"gradientunits", "gradienttransform", "font-size", "font-family", "font-weight", "text-anchor", "dominant-baseline",
-	"clip-path", "mask", "preserveaspectratio", "href", "xlink:href", "xmlns", "xmlns:xlink", "role", "aria-label", "patternunits")
+	"gradientUnits", "gradientTransform", "font-size", "font-family", "font-weight", "text-anchor", "dominant-baseline",
+	"clip-path", "mask", "preserveAspectRatio", "href", "xlink:href", "xmlns", "xmlns:xlink", "role", "aria-label", "patternUnits")
 
 // shapes draw by themselves; hidden elements draw only where something refers
 // to them.
 var (
 	shapes = set("path", "circle", "ellipse", "rect", "line", "polyline", "polygon", "text", "use")
-	hidden = set("defs", "lineargradient", "radialgradient", "clippath", "mask", "pattern", "symbol")
+	hidden = set("defs", "linearGradient", "radialGradient", "clipPath", "mask", "pattern", "symbol")
 )
 
 func set(names ...string) map[string]bool {
@@ -121,8 +122,13 @@ func Rebuild(src []byte) (Drawing, error) {
 type element struct {
 	name     string
 	children []*element
-	refs     []string
-	hidden   bool
+	// refs are the parts drawn once with the element. fill and stroke are the
+	// parts that paint it, inherited from its parent unless it names its own
+	// (any other value may be one a browser ignores): they are drawn again for
+	// every shape they paint.
+	refs         []string
+	fill, stroke string
+	hidden       bool
 	// drawn is the element's cost once known; busy marks it as being
 	// counted, so one that reaches itself is seen.
 	drawn int
@@ -163,12 +169,12 @@ func (r *rebuilder) token(tok xml.Token, dec *xml.Decoder) error {
 }
 
 func (r *rebuilder) start(t xml.StartElement, dec *xml.Decoder) error {
-	name := strings.ToLower(t.Name.Local)
-	if len(r.open) == 0 && (r.root != nil || t.Name.Local != "svg") {
+	name := t.Name.Local
+	if len(r.open) == 0 && (r.root != nil || name != "svg") {
 		return fmt.Errorf("%w: its root is not a single <svg>", ErrNotSVG)
 	}
 	if !tags[name] {
-		r.drop("<" + t.Name.Local + ">")
+		r.drop("<" + name + ">")
 		if err := dec.Skip(); err != nil {
 			return fmt.Errorf("%w: %w", ErrNotSVG, err)
 		}
@@ -187,12 +193,13 @@ func (r *rebuilder) start(t xml.StartElement, dec *xml.Decoder) error {
 		parent := r.open[len(r.open)-1]
 		parent.children = append(parent.children, el)
 		el.hidden = el.hidden || parent.hidden
+		el.fill, el.stroke = parent.fill, parent.stroke
 	}
 	r.open = append(r.open, el)
 	// Text counts once it holds some.
 	r.visible = r.visible || (shapes[name] && name != "text" && !el.hidden)
 
-	r.out.WriteString("<" + t.Name.Local)
+	r.out.WriteString("<" + name)
 	if r.root == el {
 		r.out.WriteString(` xmlns="` + namespace + `"`)
 	}
@@ -217,10 +224,10 @@ func (r *rebuilder) attributes(el *element, list []xml.Attr) error {
 		} else {
 			seen[full] = true
 		}
-		name := strings.ToLower(a.Name.Local)
+		name := a.Name.Local
 		isLink := name == "href" && (a.Name.Space == "" || a.Name.Space == "http://www.w3.org/1999/xlink" || a.Name.Space == "xlink")
 		if (a.Name.Space != "" && !isLink) || !attrs[name] || !keepValue(name, a.Value) {
-			r.drop(a.Name.Local)
+			r.drop(name)
 			continue
 		}
 		if isLink {
@@ -230,10 +237,20 @@ func (r *rebuilder) attributes(el *element, list []xml.Attr) error {
 		if name == "id" && r.ids[a.Value] == nil {
 			r.ids[a.Value] = el
 		}
+		to := ""
 		if m := localURL.FindStringSubmatch(strings.TrimSpace(a.Value)); m != nil {
-			el.refs = append(el.refs, m[1])
+			to = m[1]
 		}
-		r.write(a.Name.Local, a.Value)
+		switch {
+		case to == "":
+		case name == "fill":
+			el.fill = to
+		case name == "stroke":
+			el.stroke = to
+		default:
+			el.refs = append(el.refs, to)
+		}
+		r.write(name, a.Value)
 	}
 	if href != "" {
 		el.refs = append(el.refs, href[1:])
@@ -249,6 +266,9 @@ func (r *rebuilder) write(name, value string) {
 }
 
 var (
+	// An id is matched as it is written, so a reference may not be in any
+	// form a browser decodes first, such as #%61.
+	localRef = regexp.MustCompile(`^#[A-Za-z0-9_-]+$`)
 	localURL = regexp.MustCompile(`(?i)^url\(\s*#([A-Za-z0-9_-]+)\s*\)$`)
 	anyURL   = regexp.MustCompile(`(?i)url\s*\(`)
 	schemes  = regexp.MustCompile(`(?i)javascript:|data:`)
@@ -258,7 +278,7 @@ var (
 // shell's keepSVGValue is the same function.
 func keepValue(name, v string) bool {
 	switch {
-	case (name == "href" || name == "xlink:href") && !strings.HasPrefix(v, "#"):
+	case (name == "href" || name == "xlink:href") && !localRef.MatchString(v):
 		return false
 	case strings.Contains(v, `\`):
 		// These attributes are read as CSS, where \75rl( is url(.
@@ -272,7 +292,8 @@ func keepValue(name, v string) bool {
 	return !schemes.MatchString(v)
 }
 
-// drawn is how many elements drawing el takes with every reference followed.
+// drawn is how many elements drawing el takes with every reference followed,
+// or more: it never counts too few.
 func (r *rebuilder) drawn(el *element) (int, error) {
 	if el.drawn > 0 {
 		return el.drawn, nil
@@ -281,24 +302,54 @@ func (r *rebuilder) drawn(el *element) (int, error) {
 		return 0, fmt.Errorf("%w: a part of it refers to itself", ErrNotSVG)
 	}
 	el.busy = true
-	n := 1
-	next := slices.Clone(el.children)
-	for _, id := range el.refs {
-		if to := r.ids[id]; to != nil {
-			next = append(next, to)
-		}
+	n, err := r.sum(1, el.children)
+	if err != nil {
+		return 0, err
 	}
-	for _, to := range next {
-		c, err := r.drawn(to)
+	if n, err = r.sum(n, r.parts(el.refs...)); err != nil {
+		return 0, err
+	}
+	if shapes[el.name] || el.name == "tspan" {
+		paint, err := r.sum(1, r.parts(el.fill, el.stroke))
 		if err != nil {
 			return 0, err
 		}
-		if n += c; n > maxDrawn {
-			return 0, fmt.Errorf("%w: its references draw over %d elements", ErrTooLarge, maxDrawn)
+		if el.name == "use" {
+			n *= paint // it hands its paint to every shape it draws
+		} else {
+			n += paint - 1
+		}
+		if n > maxDrawn {
+			return 0, errDrawn
 		}
 	}
 	el.busy, el.drawn = false, n
 	return n, nil
+}
+
+var errDrawn = fmt.Errorf("%w: its references draw over %d elements", ErrTooLarge, maxDrawn)
+
+func (r *rebuilder) sum(n int, list []*element) (int, error) {
+	for _, el := range list {
+		c, err := r.drawn(el)
+		if err != nil {
+			return 0, err
+		}
+		if n += c; n > maxDrawn {
+			return 0, errDrawn
+		}
+	}
+	return n, nil
+}
+
+// parts are the elements ids name; one that names none draws nothing.
+func (r *rebuilder) parts(ids ...string) (list []*element) {
+	for _, id := range ids {
+		if el := r.ids[id]; el != nil {
+			list = append(list, el)
+		}
+	}
+	return list
 }
 
 func (r *rebuilder) drop(name string) {

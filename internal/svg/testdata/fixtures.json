@@ -19,6 +19,8 @@
   {"name": "comments and instructions", "in": "<?xml version='1.0' encoding='UTF-8'?><!-- a --><svg xmlns='http://www.w3.org/2000/svg'><?xml-stylesheet href='https://evil.example'?><!-- b --><rect width='9' height='9'/></svg>"},
   {"name": "escaped characters", "in": "<svg xmlns='http://www.w3.org/2000/svg'><text aria-label='&quot;&gt;&lt;script&gt; &#xA;x'>a &lt;b&gt; &amp; c\n  d</text></svg>"},
   {"name": "attributes of other namespaces", "in": "<svg xmlns='http://www.w3.org/2000/svg' xmlns:i='urn:i'><rect width='9' height='9' i:fill='red' i:href='#a' xml:space='preserve'/></svg>"},
+  {"name": "names in another case", "in": "<svg xmlns='http://www.w3.org/2000/svg' viewbox='0 0 9 9'><LinearGradient id='g'/><RECT width='1' height='1'/><rect ID='a' FILL='red' width='9' height='9'/></svg>"},
+  {"name": "an encoded reference", "in": "<svg xmlns='http://www.w3.org/2000/svg'><path id='a' d='M0 0h1'/><use href='#%61'/><use href='#a b'/><rect width='9' height='9' fill='url(#%61)'/></svg>"},
   {"name": "not closed", "in": "<svg xmlns='http://www.w3.org/2000/svg'><rect width='9' height='9'></svg>", "refused": true},
   {"name": "an attribute twice", "in": "<svg xmlns='http://www.w3.org/2000/svg'><rect width='9' width='8' height='9'/></svg>", "refused": true},
   {"name": "two roots", "in": "<svg xmlns='http://www.w3.org/2000/svg'><rect width='9' height='9'/></svg><svg xmlns='http://www.w3.org/2000/svg'/>", "refused": true},

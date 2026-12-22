@@ -26,6 +26,8 @@ func TestRebuild_KeepsOnlyWhatDraws(t *testing.T) {
 			head + `<rect width="1"></rect></svg>`, []string{"<script>", "<style>", "fill", "onload", "style"}},
 		"script and data addresses": {`<svg><rect class="JavaScript:x" id="data:x" width="1"/></svg>`,
 			head + `<rect width="1"></rect></svg>`, []string{"class", "id"}},
+		"another spelling, an encoded reference": {`<svg viewbox="0"><Path/><path ID="a"/><use href="#%61"/></svg>`,
+			head + `<path></path><use></use></svg>`, []string{"<Path>", "ID", "href", "viewbox"}},
 		"old links become new": {`<svg xmlns:xlink="http://www.w3.org/1999/xlink"><path id="a"/><use xlink:href="#a"/></svg>`,
 			head + `<path id="a"></path><use href="#a"></use></svg>`, nil},
 		"escapes": {`<svg><text aria-label="&quot;&#xA;&lt;">&lt;b&gt;` + "\n" + `</text></svg>`,
@@ -46,6 +48,15 @@ func TestRebuild_Refuses(t *testing.T) {
 		fmt.Fprintf(&bomb, `<g id="l%d">%s</g>`, i, strings.Repeat(fmt.Sprintf(`<use href="#l%d"/>`, i-1), 10))
 	}
 	bomb.WriteString(`</svg>`)
+	// Every shape of a pattern is painted by the one below, through its parent.
+	paint := func(attrs string) string {
+		var b strings.Builder
+		b.WriteString(`<svg>`)
+		for i := range 8 {
+			fmt.Fprintf(&b, `<pattern id="p%d" %s>%s</pattern>`, i+1, fmt.Sprintf(attrs, i), strings.Repeat(`<path/>`, 20))
+		}
+		return b.String() + `<path fill="url(#p8)"/></svg>`
+	}
 	nest := func(n int) string {
 		return "<svg>" + strings.Repeat("<g>", n) + "<path/>" + strings.Repeat("</g>", n) + "</svg>"
 	}
@@ -53,32 +64,40 @@ func TestRebuild_Refuses(t *testing.T) {
 		in   string
 		want error
 	}{
-		"nothing":               {"", ErrNotSVG},
-		"another root":          {"<html/>", ErrNotSVG},
-		"text after":            {"<svg><path/></svg>x", ErrNotSVG},
-		"undeclared entity":     {"<!DOCTYPE svg [<!ENTITY e SYSTEM 'file:///etc/passwd'>]><svg><text>&e;</text></svg>", ErrNotSVG},
-		"another encoding":      {"<?xml version='1.0' encoding='utf-16'?><svg><path/></svg>", ErrNotSVG},
-		"empty":                 {"<svg/>", ErrEmpty},
-		"only dropped parts":    {"<svg><script/><image href='x'/></svg>", ErrEmpty},
-		"only definitions":      {"<svg><defs><path/></defs><clipPath><g><rect/></g></clipPath></svg>", ErrEmpty},
-		"text without words":    {"<svg><text> \n </text><title>t</title></svg>", ErrEmpty},
-		"too many bytes":        {"<svg><path/>" + strings.Repeat(" ", MaxBytes) + "</svg>", ErrTooLarge},
-		"too many once escaped": {"<svg><text>" + strings.Repeat(">", MaxBytes/2) + "</text></svg>", ErrTooLarge},
-		"too many elements":     {"<svg>" + strings.Repeat("<path/>", MaxElements) + "</svg>", ErrTooLarge},
-		"too deep":              {nest(MaxDepth - 1), ErrTooLarge},
-		"references that grow":  {bomb.String(), ErrTooLarge},
-		"refers to itself":      {"<svg><g id='a'><use href='#a'/></g></svg>", ErrNotSVG},
-		"masks in a circle":     {"<svg><mask id='a' mask='url(#b)'/><mask id='b' mask='url(#a)'/><path/></svg>", ErrNotSVG},
+		"nothing":                       {"", ErrNotSVG},
+		"another root":                  {"<html/>", ErrNotSVG},
+		"text after":                    {"<svg><path/></svg>x", ErrNotSVG},
+		"undeclared entity":             {"<!DOCTYPE svg [<!ENTITY e SYSTEM 'file:///etc/passwd'>]><svg><text>&e;</text></svg>", ErrNotSVG},
+		"another encoding":              {"<?xml version='1.0' encoding='utf-16'?><svg><path/></svg>", ErrNotSVG},
+		"empty":                         {"<svg/>", ErrEmpty},
+		"only dropped parts":            {"<svg><script/><image href='x'/></svg>", ErrEmpty},
+		"only definitions":              {"<svg><defs><path/></defs><clipPath><g><rect/></g></clipPath></svg>", ErrEmpty},
+		"text without words":            {"<svg><text> \n </text><title>t</title></svg>", ErrEmpty},
+		"too many bytes":                {"<svg><path/>" + strings.Repeat(" ", MaxBytes) + "</svg>", ErrTooLarge},
+		"too many once escaped":         {"<svg><text>" + strings.Repeat(">", MaxBytes/2) + "</text></svg>", ErrTooLarge},
+		"too many elements":             {"<svg>" + strings.Repeat("<path/>", MaxElements) + "</svg>", ErrTooLarge},
+		"too deep":                      {nest(MaxDepth - 1), ErrTooLarge},
+		"references that grow":          {bomb.String(), ErrTooLarge},
+		"inherited fills that grow":     {paint(`fill="url(#p%d)"`), ErrTooLarge},
+		"inherited strokes that grow":   {paint(`stroke="url(#p%d)"`), ErrTooLarge},
+		"a fill a browser ignores":      {strings.ReplaceAll(paint(`fill="url(#p%d)"`), "<path/>", `<path fill="INHERIT"/>`), ErrTooLarge},
+		"a use that hands its paint on": {`<svg><pattern id="p">` + strings.Repeat("<path/>", 500) + `</pattern><g id="g">` + strings.Repeat("<path/>", 500) + `</g><use href="#g" fill="url(#p)"/></svg>`, ErrTooLarge},
+		"many uses of one part":         {`<svg><g id="g">` + strings.Repeat("<path/>", 500) + `</g>` + strings.Repeat(`<use href="#g"/>`, 1000) + `</svg>`, ErrTooLarge},
+		"decoy ids":                     {strings.Replace(bomb.String(), "<svg>", `<svg><g ID="l5"/><g ID="l1"/>`, 1), ErrTooLarge},
+		"refers to itself":              {"<svg><g id='a'><use href='#a'/></g></svg>", ErrNotSVG},
+		"masks in a circle":             {"<svg><mask id='a' mask='url(#b)'/><mask id='b' mask='url(#a)'/><path/></svg>", ErrNotSVG},
 	} {
 		if _, err := Rebuild([]byte(c.in)); !errors.Is(err, c.want) {
 			t.Errorf("%s: err = %v, want %v", name, err, c.want)
 		}
 	}
 	for name, in := range map[string]string{
-		"the most elements": "<svg>" + strings.Repeat("<path/>", MaxElements-1) + "</svg>",
-		"the deepest":       nest(MaxDepth - 2),
-		"a shared part":     "<svg><path id='a'/>" + strings.Repeat("<use href='#a'/>", 2000) + "</svg>",
-		"a visible word":    "<svg><text><tspan>x</tspan></text></svg>",
+		"the most elements":    "<svg>" + strings.Repeat("<path/>", MaxElements-1) + "</svg>",
+		"the deepest":          nest(MaxDepth - 2),
+		"a shared part":        "<svg><path id='a'/>" + strings.Repeat("<use href='#a'/>", 2000) + "</svg>",
+		"one gradient for all": "<svg fill='url(#g)'><defs><linearGradient id='g'><stop/><stop/></linearGradient></defs>" + strings.Repeat("<path/>", 4000) + "</svg>",
+		"nested text":          "<svg fill='url(#g)'><linearGradient id='g'><stop/><stop/></linearGradient><text>" + strings.Repeat("<tspan>x", 25) + strings.Repeat("</tspan>", 25) + "</text></svg>",
+		"a visible word":       "<svg><text><tspan>x</tspan></text></svg>",
 	} {
 		if _, err := Rebuild([]byte(in)); err != nil {
 			t.Errorf("%s: %v", name, err)

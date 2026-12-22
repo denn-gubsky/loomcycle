@@ -3370,12 +3370,12 @@
 
   const SVG_NS = "http://www.w3.org/2000/svg";
   const SVG_TAGS = new Set(["svg", "g", "path", "circle", "ellipse", "rect", "line", "polyline", "polygon", "text", "tspan",
-    "defs", "lineargradient", "radialgradient", "stop", "title", "desc", "clippath", "mask", "pattern", "use", "symbol"]);
-  const SVG_ATTRS = new Set(["viewbox", "width", "height", "x", "y", "x1", "y1", "x2", "y2", "cx", "cy", "r", "rx", "ry",
+    "defs", "linearGradient", "radialGradient", "stop", "title", "desc", "clipPath", "mask", "pattern", "use", "symbol"]);
+  const SVG_ATTRS = new Set(["viewBox", "width", "height", "x", "y", "x1", "y1", "x2", "y2", "cx", "cy", "r", "rx", "ry",
     "d", "points", "fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity", "stroke-linecap",
     "stroke-linejoin", "stroke-dasharray", "opacity", "transform", "id", "class", "offset", "stop-color", "stop-opacity",
-    "gradientunits", "gradienttransform", "font-size", "font-family", "font-weight", "text-anchor", "dominant-baseline",
-    "clip-path", "mask", "preserveaspectratio", "href", "xlink:href", "xmlns", "xmlns:xlink", "role", "aria-label", "patternunits"]);
+    "gradientUnits", "gradientTransform", "font-size", "font-family", "font-weight", "text-anchor", "dominant-baseline",
+    "clip-path", "mask", "preserveAspectRatio", "href", "xlink:href", "xmlns", "xmlns:xlink", "role", "aria-label", "patternUnits"]);
 
   // imageLayout sets an image's layout choices (RFC IR §4.3), each picked
   // from the lists the core checks them against; a value off the list (a
@@ -3473,13 +3473,13 @@
   }
 
   function copy(src) {
-    if (!SVG_TAGS.has(src.localName.toLowerCase())) return null;
+    if (!SVG_TAGS.has(src.localName)) return null;
     const el = document.createElementNS(SVG_NS, src.localName);
     for (const a of src.attributes) {
-      const name = a.name.toLowerCase();
+      const name = a.name;
       const v = a.value;
       if (!SVG_ATTRS.has(name) || !keepSVGValue(name, v)) continue;
-      el.setAttribute(name === "xlink:href" ? "href" : a.name, v);
+      el.setAttribute(name === "xlink:href" ? "href" : name, v);
     }
     for (const c of src.childNodes) {
       if (c.nodeType === Node.TEXT_NODE || c.nodeType === Node.CDATA_SECTION_NODE) el.appendChild(document.createTextNode(c.nodeValue));
@@ -3491,7 +3491,7 @@
   // keepSVGValue reports whether an allowed attribute's value is safe to keep.
   function keepSVGValue(name, v) {
     const local = /^url\(\s*#[A-Za-z0-9_-]+\s*\)$/i.test(v.trim());
-    if ((name === "href" || name === "xlink:href") && !v.startsWith("#")) return false;
+    if ((name === "href" || name === "xlink:href") && !/^#[A-Za-z0-9_-]+$/.test(v)) return false;
     // These attributes are read as CSS, where \75rl( is url(.
     if (v.includes("\\")) return false;
     if (/url\s*\(/i.test(v) && !local) return false;
