@@ -20,6 +20,7 @@ var (
 	harnessClip     = strings.Repeat("e", 64)
 	harnessSound    = strings.Repeat("f", 64)
 	harnessCaptions = strings.Repeat("9", 64)
+	harnessBusyClip = strings.Repeat("8", 64) // refused the first time, as when the person's other pages hold their connections
 	harnessSlowClip = strings.Repeat("5", 63) // and one more digit, so a page can name several
 	harnessLongClip = strings.Repeat("7", 63) // the same: its end never comes, as a long clip's while it plays
 )
@@ -31,6 +32,7 @@ const harnessVTT = "WEBVTT\n\n00:00.000 --> 00:01.000\nHello <b>there</b>\n"
 type harnessClips struct {
 	mu       sync.Mutex
 	asked    []string
+	refused  bool     // the busy clip was
 	left     []string // the long clips the page let go of
 	released chan struct{}
 	once     sync.Once
@@ -62,7 +64,7 @@ func (h *harnessClips) serve(w http.ResponseWriter, r *http.Request, rest string
 	file, mt := "", "video/webm"
 	slow, long := strings.HasPrefix(sha, harnessSlowClip), strings.HasPrefix(sha, harnessLongClip)
 	switch {
-	case sha == harnessClip || slow:
+	case sha == harnessClip || sha == harnessBusyClip || slow:
 		file = "../media/testdata/vp9-opus.webm"
 	case long:
 		file = "testdata/long.webm"
@@ -75,7 +77,13 @@ func (h *harnessClips) serve(w http.ResponseWriter, r *http.Request, rest string
 	}
 	h.mu.Lock()
 	h.asked = append(h.asked, sha)
+	refuse := sha == harnessBusyClip && !h.refused
+	h.refused = h.refused || refuse
 	h.mu.Unlock()
+	if refuse {
+		http.Error(w, "too many", http.StatusTooManyRequests)
+		return true
+	}
 	if slow {
 		select {
 		case <-h.released:
@@ -121,8 +129,8 @@ func (h *harnessClips) serve(w http.ResponseWriter, r *http.Request, rest string
 
 func runClipHarness(t *testing.T, js string, reduce, framed bool, o browserOptions) {
 	t.Helper()
-	js = strings.NewReplacer("{{V}}", harnessClip, "{{A}}", harnessSound, "{{C}}", harnessCaptions,
-		"{{SLOW}}", harnessSlowClip, "{{LONG}}", harnessLongClip, "{{P}}", harnessMediaPoster).Replace(clipCheckPrelude + js + clipCheckEnd)
+	js = strings.NewReplacer("{{TIMING}}", strconv.FormatBool(os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") == ""), "{{V}}", harnessClip, "{{A}}", harnessSound, "{{C}}", harnessCaptions,
+		"{{BUSY}}", harnessBusyClip, "{{SLOW}}", harnessSlowClip, "{{LONG}}", harnessLongClip, "{{P}}", harnessMediaPoster).Replace(clipCheckPrelude + js + clipCheckEnd)
 	res, _ := serveHarnessWith(t, js, reduce, framed, o)
 	if res.Checks == 0 && len(res.Failures) == 0 {
 		t.Fatal("the harness ran no checks")
@@ -172,6 +180,61 @@ func TestShell_ASnapshotDrawsAClipsPosterOrLabel(t *testing.T) {
 	runClipHarness(t, clipSnapshotJS, false, false, browserOptions{snapshot: state})
 }
 
+func TestShell_APatchLeavesAClipThePersonTookOver(t *testing.T) {
+	runClipHarness(t, clipPatchJS, false, false, browserOptions{})
+}
+
+func TestShell_APausedClipCountsAgainstThoseLoadingAhead(t *testing.T) {
+	runClipHarness(t, clipBudgetJS, false, false, browserOptions{})
+}
+
+// A sound with autoplay waits for the person's act on the page. Moving the
+// focus is none, and on its own player their key is theirs alone: the page
+// starting the sound first would turn their Play into a pause.
+func TestShell_ASoundStartsAfterThePersonActsButNotOnItsOwnPlayer(t *testing.T) {
+	tree := `"use strict";
+window.__emit("snapshot", { fluid: 1, rev: 1, closed: false, tree: { id: "s", type: "screen", children: [
+  { id: "snd", type: "audio", label: "Song", src: { media: "` + harnessSound + `" }, autoplay: true, loop: true,
+    on: { play: { event: "began" }, pause: { event: "held" } } },
+  { id: "txt", type: "text", text: "A text" } ] } });
+`
+	const playing = `(() => { const a = document.querySelector('[data-fl-id="snd"] audio'); return !!a && !a.paused && a.currentTime > 0; })()`
+	const loaded = `document.querySelector('[data-fl-id="snd"] audio')?.readyState >= 2`
+
+	t.Run("elsewhere", func(t *testing.T) {
+		p := openInputsPage(t, tree)
+		waitFor(p.ctx, t, p.c, loaded)
+		p.key("Tab", 9, "", 0)
+		time.Sleep(300 * time.Millisecond)
+		if p.c.tryTrue(p.ctx, t, playing) {
+			t.Fatal("moving the focus started the sound")
+		}
+		p.click("a text", `[data-fl-id="txt"]`, 0)
+		waitFor(p.ctx, t, p.c, playing)
+		time.Sleep(600 * time.Millisecond)
+		select {
+		case e := <-p.events:
+			t.Errorf("the page's own start was sent: %s", e)
+		default:
+		}
+	})
+	t.Run("its own player", func(t *testing.T) {
+		p := openInputsPage(t, tree)
+		waitFor(p.ctx, t, p.c, loaded)
+		waitFor(p.ctx, t, p.c, `(document.querySelector('[data-fl-id="snd"] audio').focus(), document.activeElement.tagName === "AUDIO")`)
+		p.key(" ", 32, " ", 0)
+		waitFor(p.ctx, t, p.c, playing)
+		select {
+		case e := <-p.events:
+			if !strings.Contains(e, `"began"`) {
+				t.Errorf("Space on the player sent %s, want the play", e)
+			}
+		case <-time.After(10 * time.Second):
+			t.Error("the person's play was not sent")
+		}
+	})
+}
+
 const clipSnapshotJS = `
   check(await until(() => window.__fluidSnapshot && window.__fluidSnapshot.done), "the snapshot is drawn");
   check(!window.__fluidSnapshot.errors.length, "with no error, got " + window.__fluidSnapshot.errors);
@@ -191,6 +254,7 @@ const clipCheckPrelude = `"use strict";
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const until = async (f, ms) => { for (const end = Date.now() + (ms || 15000); Date.now() < end;) { if (f()) return true; await sleep(20); } return !!f(); };
   const q = (id) => document.querySelector('[data-fl-id="' + id + '"]');
+  const timing = {{TIMING}}; // false: a stalled runner may miss a time bound
   const v = (id) => q(id) && q(id).querySelector("video, audio");
   const V = { media: "{{V}}", duration_ms: 1008 }, A = { media: "{{A}}" }, C = { media: "{{C}}" }, P = { media: "{{P}}" };
   let rev = 0;
@@ -261,7 +325,7 @@ const clipPlayerJS = `
   check(await until(() => names("a").includes("moved")), "seek is sent");
   await sleep(500);
   const moved = sent.filter((e) => e.name === "moved");
-  check(moved.length === 1 && Math.abs(moved[0].value - 0.5) < 0.05, "a drag is one seek to where it ended, got " + JSON.stringify(moved));
+  check((moved.length === 1 || !timing) && Math.abs(moved[moved.length - 1].value - 0.5) < 0.05, "a drag is one seek to where it ended, got " + JSON.stringify(moved));
   // A pause and a play within a moment (a player pauses while dragged) tell nothing.
   const before = names("a").length;
   await a.play(); a.pause();
@@ -384,6 +448,78 @@ const clipHiddenJS = `
   check(await until(() => a.paused && a.controls), "a person who asks for less motion stops it, and gets the controls");
 `
 
+const clipPatchJS = `
+  const on = { play: ev("began"), pause: ev("held"), ended: ev("over") };
+  const a = { id: "a", type: "video", src: { media: "{{LONG}}0" }, muted: true, width: "xs", aspect: "1:1", on };
+  const auto = { id: "auto", type: "video", src: { media: "{{LONG}}1" }, muted: true, autoplay: true, width: "xs", aspect: "1:1", on };
+  const end = { id: "end", type: "video", src: V, autoplay: true, controls: false, width: "xs", aspect: "1:1", on };
+  const late = { id: "late", type: "video", src: V, muted: true, start: 100, width: "xs", aspect: "1:1", on };
+  const show = (...c) => draw([{ id: "r", type: "row", children: c }]);
+
+  // Ended, a clip drawn without controls keeps the ones it was given.
+  await show(end);
+  check(await until(() => names("end").includes("over")), "the clip ends");
+  check(v("end").controls, "ended, it can be played again");
+  await show(end, { id: "t", type: "text", text: "x" });
+  check(v("end").controls, "and still after a patch elsewhere");
+
+  // A video the page plays stays silent, and the page's, whatever is patched.
+  await show(auto);
+  check(await until(() => !v("auto").paused), "a video starts by itself");
+  await show(Object.assign({}, auto, { muted: false }));
+  await sleep(300);
+  check(v("auto").muted && !v("auto").paused, "a patch does not turn on the sound of a video the page plays");
+
+  // The person plays; an autoplay patched in does not take it back.
+  await show(a);
+  await v("a").play();
+  check(await until(() => names("a").includes("began")), "the person's play is sent");
+  await show(Object.assign({}, a, { autoplay: true }));
+  const at = v("a").currentTime;
+  v("a").pause();
+  check(await until(() => names("a").includes("held")), "the person's pause is sent");
+  await sleep(500);
+  check(v("a").paused, "and the clip stays paused");
+  const held = sent.find((e) => e.name === "held");
+  check(held && at > 0 && Math.abs(held.value - v("a").currentTime) < 0.1, "with the place it was paused at, got " + (held && held.value) + " at " + v("a").currentTime);
+
+  // A start past the clip's end is none.
+  await show(late);
+  await v("late").play();
+  check(await until(() => names("late").includes("over")), "a clip with a start past its end plays");
+  await v("late").play();
+  check(await until(() => names("late").filter((n) => n === "began").length === 2), "and plays again");
+
+  // Hidden, as in a closed dialog, a clip the person plays is stopped: they
+  // could not stop it there.
+  await show(a);
+  await v("a").play();
+  q("a").style.display = "none";
+  check(await until(() => v("a").paused), "a clip in a hidden part of the page stops");
+
+  // Refused once while it loads ahead, a clip is asked for again.
+  await show({ id: "busy", type: "video", src: { media: "{{BUSY}}" }, width: "xs", aspect: "1:1" });
+  check(await until(() => v("busy") && v("busy").readyState >= 1), "a clip refused once loads later");
+  check(!("missing" in q("busy").dataset), "and is not drawn missing");
+`
+
+const clipBudgetJS = `
+  const slow = (i) => ({ id: "s" + i, type: "video", src: { media: "{{SLOW}}" + i }, width: "xs", aspect: "1:1" });
+  const one = { id: "one", type: "video", src: { media: "{{LONG}}0" }, muted: true, width: "xs", aspect: "1:1" };
+  await draw([{ id: "r", type: "row", children: [one] }]);
+  await v("one").play();
+  check(await until(() => v("one").currentTime > 0.2), "a clip plays");
+  v("one").pause();
+  await draw([{ id: "r", type: "row", children: [one, slow(0), slow(1), slow(2)] }]);
+  const loading = async () => new Set((await asked()).filter((s) => s.startsWith("{{SLOW}}"))).size;
+  for (const end = Date.now() + 8000; !(await loading()) && Date.now() < end;) await sleep(50);
+  await sleep(700);
+  check(await loading() === 1, "beside a paused clip one more loads, got " + await loading());
+  check(v("one").readyState >= 2, "and the paused one keeps its frame");
+  await realFetch("./release-clips");
+  check(await until(() => [0, 1, 2].every((i) => v("s" + i).readyState >= 1)), "the rest follow");
+`
+
 const clipLoadJS = `
   const slow = (i) => ({ media: "{{SLOW}}" + i });
   const clips = [0, 1, 2, 3, 4].map((i) => ({ id: "c" + i, type: "video", label: "c" + i, src: slow(i), width: "xs", aspect: "1:1" }));
@@ -401,21 +537,22 @@ const clipParkJS = `
   await draw([{ id: "r", type: "row", children: ids.map((id, i) => ({ id, type: "video", muted: true, src: { media: "{{LONG}}" + i }, width: "xs", aspect: "1:1", on: { seek: ev("moved") } })) }]);
   const left = async () => (await (await realFetch("./left-clips")).json()).map((sha) => "c" + sha.slice(-1));
   // The length alone may be read in a request of its own, let go of too.
-  let before = [];
+  const before = {};
+  const count = (l, id) => l.filter((x) => x === id).length;
   let at = 0;
   for (const id of ids) {
     check(await until(() => v(id).readyState >= 1), id + " has loaded its length");
+    before[id] = count(await left(), id);
     await v(id).play();
     await until(() => v(id).currentTime > 0.2);
     v(id).pause();
     if (id === "c0") at = v(id).currentTime;
     await sleep(400);
-    if (id === "c1") before = await left();
   }
-  const more = (l, id) => l.filter((x) => x === id).length > before.filter((x) => x === id).length;
+  const kept = (l) => ids.filter((id) => count(l, id) <= before[id]);
   let l = [];
-  for (const end = Date.now() + 8000; !(more(l, "c0") && more(l, "c1")) && Date.now() < end; await sleep(50)) l = await left();
-  check(more(l, "c0") && more(l, "c1"), "of four clips played in turn the first two are let go of, got " + l + " after " + before);
+  for (const end = Date.now() + 8000; kept(l).length > 1 && Date.now() < end; await sleep(50)) l = await left();
+  check(kept(l).join() === "c3", "of four clips played in turn only the last keeps its connection, got " + kept(l));
   check(await until(() => Math.abs(v("c0").currentTime - at) < 0.05), "the one let go keeps its place " + at + ", got " + v("c0").currentTime);
   await sleep(500);
   check(!names("c0").length, "which is not the person's seek");

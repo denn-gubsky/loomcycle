@@ -179,10 +179,11 @@ var componentHost = []byte("<!doctype html>\n<html lang=\"en\">\n<head>\n<meta c
 func ComponentHost() []byte { return componentHost }
 
 // PagePermissionsPolicy is sent with the surface's page: PermissionsPolicy,
-// but that the page itself may show a video full screen (RFC IR Amendment
-// 1). self is not a frame the page holds, so a custom component still may
-// not.
-var PagePermissionsPolicy = strings.Replace(PermissionsPolicy, "fullscreen=()", "fullscreen=(self)", 1)
+// but that the page itself may show a video full screen or in a small
+// window of its own (RFC IR Amendment 1). self is not a frame the page
+// holds, so a custom component still may not.
+var PagePermissionsPolicy = strings.NewReplacer("fullscreen=()", "fullscreen=(self)",
+	"picture-in-picture=()", "picture-in-picture=(self)").Replace(PermissionsPolicy)
 
 // PermissionsPolicy is sent with the component host and a snapshot's page:
 // neither uses a device, sensor, payment, clipboard or ad feature, so none
@@ -190,7 +191,7 @@ var PagePermissionsPolicy = strings.Replace(PermissionsPolicy, "fullscreen=()", 
 // agent's own code; a feature it may not ask for cannot be granted to it.
 const PermissionsPolicy = "accelerometer=(), attribution-reporting=(), bluetooth=(), browsing-topics=(), camera=(), " +
 	"clipboard-read=(), clipboard-write=(), display-capture=(), fullscreen=(), geolocation=(), gyroscope=(), hid=(), " +
-	"idle-detection=(), join-ad-interest-group=(), local-fonts=(), magnetometer=(), microphone=(), midi=(), payment=(), " +
+	"idle-detection=(), join-ad-interest-group=(), local-fonts=(), magnetometer=(), microphone=(), midi=(), payment=(), picture-in-picture=(), " +
 	"publickey-credentials-create=(), publickey-credentials-get=(), run-ad-auction=(), screen-wake-lock=(), serial=(), " +
 	"usb=(), web-share=(), xr-spatial-tracking=()"
 

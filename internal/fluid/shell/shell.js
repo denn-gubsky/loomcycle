@@ -3471,10 +3471,10 @@
   // A clip (RFC IR §4.5) is drawn as the browser's own player. What the page
   // adds:
   //   loading   nothing is asked for before the clip is near the screen or
-  //             the person plays it, and at most CLIP_SLOTS clips load ahead
-  //             or play by themselves at once: each holds one of the few
-  //             connections a member of a shared surface has, and the stream
-  //             and the person's next action need theirs.
+  //             the person plays it, and at most CLIP_SLOTS clips hold a
+  //             connection (settleClips), but for those the person plays: a
+  //             member of a shared surface has few, and the stream and the
+  //             person's next action need theirs.
   //   autoplay  a video, muted and on screen; a sound only once the person
   //             has acted on the page; neither under reduced motion. What the
   //             page started it also pauses, off screen or in a hidden
@@ -3486,6 +3486,7 @@
   const CLIP_SETTLE_MS = 300; // a drag along the bar pauses, seeks and plays again
   const clips = new Set(); // the state of every clip drawn
   let acted = false; // the person has acted on the page
+  let plays = 0; // counts plays, so the last clip played is known
   let clipSight = null, clipNear = null;
 
   const clipOf = new WeakMap(); // a clip's figure -> its state
@@ -3495,7 +3496,8 @@
     el.className = "fl-clip";
     el.dataset.kind = node.type;
     const st = { el, node, media: null, key: "", near: false, seen: false, primed: false, slot: false, ours: false,
-      auto: false, taken: false, told: "pause", ended: false, last: 0, from: 0, at: 0, played: 0, ownSeek: false, timer: null, seekTimer: null };
+      auto: false, taken: false, shown: false, again: false, told: "pause", ended: false, last: 0, from: 0, at: 0, played: 0,
+      starts: 0, ownSeek: false, ownVolume: false, timer: null, seekTimer: null, retry: null };
     clipOf.set(el, st);
     clips.add(st);
     if (!snapshotMode) {
@@ -3515,12 +3517,18 @@
     const key = JSON.stringify([node.src, node.sources, node.captions]);
     if (st.key !== key) {
       st.key = key;
+      st.again = false;
       loadClip(st);
       return;
     }
     if (!st.media) { if (snapshotMode) loadClip(st); return; }
-    if (!!was.muted !== !!node.muted) st.media.muted = !!node.muted;
-    if (!was.autoplay && node.autoplay) { st.auto = true; st.taken = false; }
+    // The sound is the person's once they took the player over, and off in a
+    // video the page plays.
+    if (!!was.muted !== !!node.muted && !st.taken && !(st.ours && node.type === "video") && st.media.muted !== !!node.muted) {
+      st.ownVolume = true;
+      st.media.muted = !!node.muted;
+    }
+    if (!was.autoplay && node.autoplay) st.auto = true;
     if (!node.autoplay) st.auto = false;
     clipProps(st);
     settleClips();
@@ -3565,8 +3573,8 @@
     }
     // The last source's failure is the clip's; a failure after one was
     // picked is the player's own.
-    media.lastElementChild.addEventListener("error", () => clipMissing(st, true));
-    media.addEventListener("error", () => { if (media.error) clipMissing(st, true); });
+    media.lastElementChild.addEventListener("error", () => clipFailed(st, media));
+    media.addEventListener("error", () => { if (media.error) clipFailed(st, media); });
     for (const c of node.type === "video" && Array.isArray(node.captions) ? node.captions : []) {
       const url = sourceURL(c && c.src);
       if (!url) continue;
@@ -3578,7 +3586,8 @@
       track.default = !!c.default;
       media.append(track);
     }
-    Object.assign(st, { auto: !!node.autoplay, taken: false, told: "pause", ended: false, last: 0, at: 0, played: 0, primed: false });
+    Object.assign(st, { auto: !!node.autoplay, taken: false, shown: false, told: "pause", ended: false, last: 0, at: 0, played: 0,
+      primed: false, ownSeek: false, ownVolume: false });
     listenClip(st, media);
     clipProps(st);
     el.replaceChildren(media);
@@ -3590,11 +3599,22 @@
     const { media, node } = st;
     const label = str(node.label);
     if (label) media.setAttribute("aria-label", label); else media.removeAttribute("aria-label");
-    // Without its own controls a clip that will not start by itself could
-    // not be played at all.
-    media.controls = node.controls !== false || !node.autoplay || reducedMotion();
-    media.loop = !!node.loop && !clipSpan(node).set;
+    clipControls(st);
+    media.loop = !!node.loop && !clipSpan(st).set;
     clipPoster(st);
+  }
+
+  // clipControls: without its own controls a clip that will not start by
+  // itself, has ended or is the person's could not be played at all.
+  function clipControls(st) {
+    st.media.controls = st.node.controls !== false || !st.node.autoplay || st.shown || st.taken || reducedMotion();
+  }
+
+  // takeClip: the player is the person's, and the page leaves it alone.
+  function takeClip(st) {
+    st.ours = false;
+    st.taken = true;
+    clipControls(st);
   }
 
   function clipPoster(st) {
@@ -3604,11 +3624,30 @@
     if (poster) st.media.poster = poster; else st.media.removeAttribute("poster");
   }
 
-  // clipSpan is the part of the clip that plays, in seconds.
-  function clipSpan(node) {
-    const start = typeof node.start === "number" && node.start > 0 ? node.start : 0;
+  // clipSpan is the part of the clip that plays, in seconds. A start past
+  // the clip's own length is none.
+  function clipSpan({ node, media }) {
+    let start = typeof node.start === "number" && node.start > 0 ? node.start : 0;
     const end = typeof node.end === "number" && node.end > start ? node.end : Infinity;
+    if (media && start >= media.duration) start = 0;
     return { start, end, set: start > 0 || end < Infinity };
+  }
+
+  // clipAt is where the clip stands, also while it is let go.
+  function clipAt(st) {
+    return st.media.readyState > 0 ? st.media.currentTime : st.at || clipSpan(st).start;
+  }
+
+  // clipFailed: a clip loaded ahead may have been refused only because the
+  // person's other pages hold their connections, so it is asked for once
+  // more before it is drawn missing.
+  function clipFailed(st, media) {
+    if (st.media !== media) return;
+    if (!st.slot || st.again) { clipMissing(st, true); return; }
+    st.again = true;
+    st.slot = false;
+    st.retry = setTimeout(() => loadClip(st), 3000);
+    settleClips();
   }
 
   function clipMissing(st, again) {
@@ -3625,7 +3664,7 @@
       b.type = "button";
       b.className = "fl-button";
       b.textContent = "Try again";
-      b.onclick = () => { loadClip(st); st.near = true; settleClips(); };
+      b.onclick = () => { st.again = false; loadClip(st); st.near = true; settleClips(); };
       box.append(b);
     }
     el.replaceChildren(box);
@@ -3639,6 +3678,7 @@
     st.slot = st.ours = false;
     clearTimeout(st.timer);
     clearTimeout(st.seekTimer);
+    clearTimeout(st.retry);
     if (!media) return;
     media.pause();
     media.replaceChildren();
@@ -3674,9 +3714,20 @@
       if (st.near && st.media) clipPoster(st);
     }), { rootMargin: "300px 0px" });
     // A sound waits for the person to act on the page, and is started inside
-    // their act: Safari refuses it a moment later.
-    for (const type of ["pointerup", "click", "keydown"]) {
-      document.addEventListener(type, (e) => { if (e.isTrusted) { acted = true; settleClips(); } }, true);
+    // their act: Safari refuses it a moment later. Moving the focus is no
+    // act, and a player acted on itself is left to them: their Space would
+    // pause what the page had just started.
+    const passing = new Set(["Tab", "Shift", "Control", "Alt", "Meta", "CapsLock", "Escape"]);
+    for (const type of ["pointerdown", "pointerup", "click", "keydown"]) {
+      document.addEventListener(type, (e) => {
+        if (!e.isTrusted || (type === "keydown" && passing.has(e.key))) return;
+        const el = e.target instanceof Element && e.target.closest(".fl-clip");
+        const st = el && clipOf.get(el);
+        if (st && st.media && st.media.paused) st.auto = false;
+        if (type === "pointerdown") return;
+        acted = true;
+        settleClips();
+      }, true);
     }
   }
 
@@ -3692,66 +3743,79 @@
       (st.node.type === "video" || acted);
   }
 
-  // settleClips starts, pauses and loads ahead what it may, in the order the
-  // page reads. A clip the person plays counts, and is never stopped here.
+  // settleClips shares out CLIP_SLOTS connections. The clips the person plays
+  // come first and are never stopped here; then the last one played and
+  // paused, whose frame the person may be looking at (Chrome keeps such a
+  // clip's connection for as long as the player has more to load); then those
+  // that start by themselves, in the order the page reads; then those that
+  // load ahead. The rest are let go.
   function settleClips() {
     if (snapshotMode || !clips.size) return;
     const all = [...clips].filter((st) => st.media)
       .sort((a, b) => (a.el.compareDocumentPosition(b.el) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
-    parkClips(all);
-    let free = CLIP_SLOTS - all.filter((st) => (st.media.paused ? st.slot : !st.ours)).length;
-    const start = [];
+    for (const st of all) if (st.ours && !clipMayStart(st)) pauseClip(st);
+    let free = CLIP_SLOTS - all.filter((st) => !st.media.paused && !st.ours).length;
+    const take = () => free > 0 && free-- > 0;
+    const held = all.filter((st) => st.media.paused && st.played && !clipWhole(st.media)).sort((a, b) => b.played - a.played);
+    const resting = held.filter((st) => !clipMayStart(st));
+    const kept = resting.find((st) => st.seen) || resting[0];
+    const keep = new Set(kept && take() ? [kept] : []);
+    const auto = all.filter(clipMayStart);
+    for (const st of [...auto.filter((x) => x.ours), ...auto.filter((x) => !x.ours && x.media.paused)]) {
+      if (take()) { keep.add(st); if (!st.ours) startClip(st); } else if (st.ours) pauseClip(st);
+    }
     for (const st of all) {
-      if (st.ours && (!clipMayStart(st) || free <= 0)) { pauseClip(st); continue; }
-      if (st.ours) { free--; continue; }
-      if (st.media.paused && clipMayStart(st)) start.push(st);
+      if (st.slot && st.media.paused && !keep.has(st) && !take()) parkClip(st);
     }
-    for (const st of start) {
-      if (st.slot) { st.slot = false; free++; }
-      if (free > 0) { free--; startClip(st); }
-    }
+    for (const st of held) if (st.media.paused && !keep.has(st)) parkClip(st);
     // One frame and the length, for a player at rest.
     for (const st of all) {
-      if (free <= 0) break;
       if (st.primed || !st.near || !st.media.paused || st.media.readyState > 0) continue;
-      st.primed = st.slot = true;
-      free--;
-      st.media.preload = "metadata";
+      if (!take()) break;
+      primeClip(st);
     }
   }
 
-  // parkClips lets go of the clips played longest ago and paused since:
-  // Chrome keeps such a clip's connection for as long as the player has more
-  // to load. Each keeps its place.
-  let plays = 0;
-  function parkClips(all) {
-    const whole = (m) => m.buffered.length === 1 && m.buffered.start(0) < 0.1 && m.buffered.end(0) >= m.duration - 0.1;
-    const held = all.filter((st) => st.played && (!st.media.paused || !whole(st.media))).sort((a, b) => a.played - b.played);
-    let over = held.length - CLIP_SLOTS;
-    for (const st of held) {
-      if (over <= 0) return;
-      if (!st.media.paused) continue;
-      over--;
-      st.at = st.media.currentTime;
-      st.played = 0;
-      st.primed = st.slot = true;
-      st.media.preload = "metadata";
-      st.media.load();
-    }
+  function clipWhole(m) {
+    return m.buffered.length === 1 && m.buffered.start(0) < 0.1 && m.buffered.end(0) >= m.duration - 0.1;
+  }
+
+  // parkClip lets go of what a paused clip loads. It keeps its place, and
+  // loads ahead again when there is room.
+  function parkClip(st) {
+    st.at = st.ended ? 0 : clipAt(st);
+    st.ended = st.primed = st.slot = false;
+    st.played = 0;
+    st.media.preload = "none";
+    st.media.load();
+  }
+
+  function primeClip(st) {
+    const media = st.media;
+    st.primed = st.slot = true;
+    media.preload = "metadata";
+    // A browser that saves data may not load ahead at all.
+    setTimeout(() => { if (st.media === media && media.networkState !== HTMLMediaElement.NETWORK_LOADING) unslotClip(st); }, 5000);
+  }
+
+  function unslotClip(st) {
+    if (st.slot) { st.slot = false; settleClips(); }
   }
 
   function startClip(st) {
-    const media = st.media;
+    const media = st.media, n = ++st.starts;
+    clearTimeout(st.timer);
     st.ours = true;
+    st.slot = false;
     // An autoplaying video is silent whatever the tree says; the person
     // turns the sound on.
     if (st.node.type === "video") media.muted = true;
     media.play().catch((e) => {
-      if (st.media !== media) return;
+      if (st.media !== media || st.starts !== n) return;
       st.ours = false;
       // Refused by the browser: the person plays it. A sound may still
       // start at their next act.
-      if (e && e.name === "NotAllowedError") { media.controls = true; if (st.node.type === "video") st.auto = false; }
+      if (e && e.name === "NotAllowedError") { st.shown = true; clipControls(st); if (st.node.type === "video") st.auto = false; }
     });
   }
 
@@ -3768,43 +3832,44 @@
 
   function listenClip(st, media) {
     const on = (type, fn) => media.addEventListener(type, () => { if (st.media === media) fn(); });
-    const unslot = () => { if (st.slot) { st.slot = false; settleClips(); } };
     on("loadedmetadata", () => {
-      const to = st.at || clipSpan(st.node).start;
+      const to = st.at || clipSpan(st).start;
       st.at = 0;
       if (to && to < media.duration && !media.currentTime) seekClip(st, to);
     });
-    on("loadeddata", unslot);
+    on("loadeddata", () => unslotClip(st));
     // Safari stops at the length and draws no frame ahead.
-    on("loadedmetadata", () => setTimeout(unslot, 1000));
+    on("loadedmetadata", () => setTimeout(() => { if (st.media === media) unslotClip(st); }, 1000));
     on("play", () => {
       st.played = ++plays;
-      const { start, end } = clipSpan(st.node);
-      if (st.ended || media.currentTime >= end) seekClip(st, start);
+      if (media.paused) return; // paused again before this was told
+      const { start, end } = clipSpan(st);
+      if (media.readyState > 0 && (st.ended || media.currentTime >= end)) seekClip(st, start);
       st.ended = false;
       if (st.ours) { st.told = "play"; settleClips(); return; }
-      // The person's: the page leaves it alone from here on.
-      st.taken = true;
+      takeClip(st);
       st.slot = false;
       settleClips();
       tellClip(st);
     });
     on("pause", () => {
-      if (st.ended || media.ended) return;
+      if (st.ended || media.ended || !media.paused) return;
       // A pause the page did not make is the person's, or the browser's own
       // for a clip off screen, which the page would have paused as well.
-      if (st.ours) { st.ours = false; if (clipMayStart(st)) st.taken = true; else { st.told = "pause"; return; } }
+      if (st.ours) { if (clipMayStart(st)) takeClip(st); else { st.ours = false; st.told = "pause"; settleClips(); return; } }
       tellClip(st);
       settleClips();
     });
     on("volumechange", () => {
       // Sound turned on in a clip the page started: the person watches it.
-      if (st.ours && !media.muted) { st.ours = false; st.taken = true; }
+      if (st.ownVolume) { st.ownVolume = false; return; }
+      if (st.ours && !media.muted) takeClip(st);
     });
+    on("enterpictureinpicture", () => { if (st.ours) takeClip(st); });
     on("timeupdate", () => {
       if (media.seeking) return;
       st.last = media.currentTime;
-      if (!media.paused && media.currentTime >= clipSpan(st.node).end) endClip(st);
+      if (!media.paused && media.currentTime >= clipSpan(st).end) endClip(st);
     });
     on("ended", () => endClip(st));
     // Where a seek left from: the player reports its new place before it
@@ -3815,9 +3880,10 @@
       st.ended = false;
       // The browser's own loop goes back to the start by itself.
       if (media.loop && media.currentTime < 0.5 && media.duration - st.from < 1) return;
-      if (st.ours) { st.ours = false; st.taken = true; }
+      if (st.ours) takeClip(st);
       clearTimeout(st.seekTimer);
-      st.seekTimer = setTimeout(() => sendClip(st, "seek"), CLIP_SETTLE_MS);
+      const at = clipAt(st);
+      st.seekTimer = setTimeout(() => sendClip(st, "seek", at), CLIP_SETTLE_MS);
     });
   }
 
@@ -3825,7 +3891,7 @@
   function endClip(st) {
     const { media, node } = st;
     if (node.loop) {
-      seekClip(st, clipSpan(node).start);
+      seekClip(st, clipSpan(st).start);
       if (media.paused) media.play().catch(() => {});
       return;
     }
@@ -3834,30 +3900,32 @@
     st.ours = st.auto = false;
     st.told = "pause";
     clearTimeout(st.timer);
-    media.controls = true; // so the person can play it again
+    st.shown = true; // so the person can play it again
+    clipControls(st);
     media.pause();
     sendClip(st, "ended");
     settleClips();
   }
 
   // tellClip sends play or pause once the player has settled, and only when
-  // it differs from what was last told.
+  // it differs from what was last told: with the place they did it at, since
+  // the clip may be let go before this is sent.
   function tellClip(st) {
     clearTimeout(st.timer);
+    const at = clipAt(st);
     st.timer = setTimeout(() => {
       if (!st.media || st.ended) return;
       const now = st.media.paused ? "pause" : "play";
       if (now === st.told) return;
       st.told = now;
-      sendClip(st, now);
+      sendClip(st, now, at);
     }, CLIP_SETTLE_MS);
   }
 
-  function sendClip(st, gesture) {
+  function sendClip(st, gesture, at) {
     const h = handler(st.node, gesture);
     if (!h || !st.media) return;
-    const at = Math.round(st.media.currentTime * 1000) / 1000;
-    send(st.node, h, gesture === "ended" ? null : at);
+    send(st.node, h, gesture === "ended" ? null : Math.round(at * 1000) / 1000);
   }
 
   // cleanSVG rebuilds an SVG from an allowlist of elements and attributes:
