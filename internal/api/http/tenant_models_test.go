@@ -31,11 +31,11 @@ func tenantModelsServer(t *testing.T) (*Server, *httptest.Server, *recordingScri
 
 func setModels(t *testing.T, srv *Server, scope, tenant, doc string) {
 	t.Helper()
-	c, err := srv.ModelConfig().PlanPatch(context.Background(), scope, tenant, []byte(doc))
+	c, err := srv.ModelConfigManager().PlanPatch(context.Background(), scope, tenant, []byte(doc))
 	if err != nil {
 		t.Fatalf("plan %s: %v", doc, err)
 	}
-	if _, err := srv.ModelConfig().Commit(context.Background(), c, "ops"); err != nil {
+	if _, err := srv.ModelConfigManager().Commit(context.Background(), c, "ops"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -67,11 +67,11 @@ func TestTenantModels_TwoTenantsRunOneAgentOnTheirOwnModels(t *testing.T) {
 		}
 	}
 	// Undo.
-	c, err := srv.ModelConfig().PlanDelete(context.Background(), store.ModelConfigTenant, "acme")
+	c, err := srv.ModelConfigManager().PlanDelete(context.Background(), store.ModelConfigTenant, "acme")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := srv.ModelConfig().Commit(context.Background(), c, "ops"); err != nil {
+	if _, err := srv.ModelConfigManager().Commit(context.Background(), c, "ops"); err != nil {
 		t.Fatal(err)
 	}
 	if got := runModel(t, ts, prov, router("acme")); got != "model-a" {
@@ -94,7 +94,7 @@ func TestTenantModels_WhatCannotBeResolvedIsRefusedNotReplaced(t *testing.T) {
 	if _, err := srv.store.ModelConfigAppend(ctx, store.ModelConfigRow{Scope: store.ModelConfigTenant, TenantID: "future", Body: `{"from_the_future":1}`}, 0); err != nil {
 		t.Fatal(err)
 	}
-	if err := srv.ModelConfig().Refresh(ctx); err != nil {
+	if err := srv.ModelConfigManager().Refresh(ctx); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
@@ -142,7 +142,7 @@ func TestTenantModels_ACallIsPricedByWhoseKeyPaid(t *testing.T) {
 func TestTenantModels_ADeniedOperatorKeyRestrictsEveryRunOfTheTenant(t *testing.T) {
 	srv, ts, prov := tenantModelsServer(t)
 	ctx := context.Background()
-	if err := srv.ModelConfig().SetPolicy(ctx, "acme", []byte(`{"operator_key":"deny"}`), "ops"); err != nil {
+	if err := srv.ModelConfigManager().SetPolicy(ctx, "acme", []byte(`{"operator_key":"deny"}`), "ops"); err != nil {
 		t.Fatal(err)
 	}
 	if !srv.operatorKeyRestrictedOrCaptured(ctx, "acme", false) || srv.operatorKeyRestrictedOrCaptured(ctx, "beta", false) {

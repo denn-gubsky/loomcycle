@@ -254,6 +254,19 @@ user_tiers:
     provider_priority: [anthropic]
     fallback_on_error: false
 
+# ─── What a tenant may change of its models (RFC IU) ──────────────────
+# Aliases, tiers, user tiers, the default model and prices can be changed over
+# the API while the service runs, for the deployment or for one tenant
+# (docs/configuration/tenant-models.md). These are the defaults for a tenant;
+# an admin can store another policy for one of them.
+# model_config:
+#   tenant_policy:
+#     self_service: true       # false = only an admin edits a tenant's models
+#     providers: ["*"]         # providers it may name, as globs; [] = none
+#     models: ["*"]            # matched against model and provider/model
+#     operator_key: allow      # deny = its runs never spend the keys set here,
+#                              # the shared tenant "" included
+
 # ─── Search providers (RFC BB, v1.15.0) ───────────────────────────────
 # First-class web-search providers with a FALLBACK CIRCUIT — the search
 # analog of the LLM `provider_priority`/`tiers` above. The `WebSearch` tool

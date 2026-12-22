@@ -50,13 +50,13 @@ func TestRestoreSnapshot_TheRestoredModelConfigurationIsInForceAtOnce(t *testing
 	srv, st, cleanup := minimalServerWithSnapshotStore(t)
 	defer cleanup()
 	srv.modelConfig = modelconfig.NewManager(st, srv.cfg)
-	if e, err := srv.ModelConfig().Effective(ctx, "acme"); err != nil || e.Layered() {
+	if e, err := srv.ModelConfigManager().Effective(ctx, "acme"); err != nil || e.Layered() {
 		t.Fatalf("before the restore: %v", err)
 	}
 	if _, err := srv.RestoreSnapshot(ctx, connector.RestoreSnapshotRequest{RawJSON: json.RawMessage(raw)}); err != nil {
 		t.Fatal(err)
 	}
-	e, err := srv.ModelConfig().Effective(ctx, "acme")
+	e, err := srv.ModelConfigManager().Effective(ctx, "acme")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestRestoreSnapshot_TheRestoredModelConfigurationIsInForceAtOnce(t *testing
 		t.Errorf("acme's low tier = %+v, want the restored one", low)
 	}
 	for _, tenant := range []string{"beta", "gamma"} {
-		if r, err := srv.ModelConfig().Layer(ctx, store.ModelConfigTenant, tenant); err != nil || r.Revision != 0 {
+		if r, err := srv.ModelConfigManager().Layer(ctx, store.ModelConfigTenant, tenant); err != nil || r.Revision != 0 {
 			t.Errorf("%s: a document this host cannot accept was restored: %+v, %v", tenant, r, err)
 		}
 	}

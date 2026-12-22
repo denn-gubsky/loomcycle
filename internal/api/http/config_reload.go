@@ -20,7 +20,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -254,6 +256,23 @@ func (s *Server) ReloadConfig(ctx context.Context, dryRun bool) (ReloadResult, e
 	if changedSet["acls"] {
 		if n := s.ReportACLShadows(ctx, slog.Default()); n > 0 {
 			res.Warnings = append(res.Warnings, fmt.Sprintf("%d stored access-control list(s) share a name with a config-declared or shared list (a config-declared list resolves first, a tenant's list before a shared one); the log names each tenant and list", n))
+		}
+	}
+	// A tenant's stored configuration names the operator's entries: one this
+	// reload removed fails that tenant's runs until someone acts.
+	if m := s.modelConfig; m != nil {
+		broken, err := m.TenantProblems(ctx, candidate, nil)
+		if err != nil {
+			slog.WarnContext(ctx, "config reload: the tenants' model configurations could not be checked", "err", err)
+		}
+		tenants := slices.Sorted(maps.Keys(broken))
+		for _, t := range tenants {
+			for _, p := range broken[t] {
+				slog.WarnContext(ctx, "config reload: a tenant's model configuration no longer works; its runs that need the entry are refused", "tenant", t, "entry", p.Path, "err", p.Message)
+			}
+		}
+		if len(tenants) > 0 {
+			res.Warnings = append(res.Warnings, fmt.Sprintf("the stored model configuration of %d tenant(s) names something that no longer works, and their runs that need it are refused; the log names each tenant and entry", len(tenants)))
 		}
 	}
 	return res, nil

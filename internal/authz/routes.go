@@ -486,6 +486,17 @@ var httpRoutes = []Route{
 	row("GET /v1/_metrics/runs/{run_id}", ScopeAdmin, false, q("read", "runtime", "metrics")),
 	row("GET /v1/_metrics/samples", ScopeAdmin, false, q("read", "runtime", "metrics")),
 	row("GET /v1/_metrics/summary", ScopeAdmin, false, q("read", "runtime", "metrics")),
+	// The model configuration (RFC IU): an admin for the deployment, any tenant
+	// and the policy, a tenant operator for its own; the handler tells which.
+	// The model list is a call out on the tenant's or the operator's key.
+	row("DELETE /v1/_model_config", ScopeTenant, false, q("manage", "runtime", "routing")),
+	row("GET /v1/_model_config", ScopeTenant, false, q("read", "runtime", "routing")),
+	row("PATCH /v1/_model_config", ScopeTenant, false, q("manage", "runtime", "routing")),
+	row("PUT /v1/_model_config/policy", ScopeAdmin, false, q("manage", "runtime", "routing")),
+	row("GET /v1/_model_config/providers/{id}/models", ScopeTenant, false, q("manage", "runtime", "routing")),
+	row("GET /v1/_model_config/revisions", ScopeTenant, false, q("read", "runtime", "routing")),
+	row("POST /v1/_model_config:restore", ScopeTenant, false, q("manage", "runtime", "routing")),
+	row("POST /v1/_model_config:test", ScopeTenant, false, q("manage", "runtime", "routing")),
 	row("GET /v1/_models", ScopeTenant, false, q("read", "runtime", "routing")),
 	// The app sign-in routes (RFC FL), authenticated by the code or the
 	// refresh token, not a bearer; never behind the HTTP gates.

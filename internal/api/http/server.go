@@ -3873,6 +3873,23 @@ func (s *Server) tenantTelemetryRoutes(mux *http.ServeMux) *http.ServeMux {
 	return mux
 }
 
+// modelConfigRoutes registers the model configuration changed while the service
+// runs (model_config.go): an admin for the deployment and any tenant, a tenant
+// operator for its own, never a member. Here, beside routes (whose last act is
+// to call it), so the route censuses that read this file see them.
+// The test and the model list ask manage: each spends a key on a call out.
+func (s *Server) modelConfigRoutes(mux *http.ServeMux) *http.ServeMux {
+	mux.Handle("GET /v1/_model_config", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleModelConfigGet))))
+	mux.Handle("PATCH /v1/_model_config", recoveryMiddleware(s.authMiddleware(s.modelConfigWithBody(connector.ModelConfigOpUpdate))))
+	mux.Handle("DELETE /v1/_model_config", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleModelConfigDelete))))
+	mux.Handle("GET /v1/_model_config/revisions", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleModelConfigRevisions))))
+	mux.Handle("POST /v1/_model_config:restore", recoveryMiddleware(s.authMiddleware(s.modelConfigWithBody(connector.ModelConfigOpRestore))))
+	mux.Handle("POST /v1/_model_config:test", recoveryMiddleware(s.authMiddleware(s.modelConfigWithBody(connector.ModelConfigOpTest))))
+	mux.Handle("GET /v1/_model_config/providers/{id}/models", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleModelConfigProviderModels))))
+	mux.Handle("PUT /v1/_model_config/policy", recoveryMiddleware(s.authMiddleware(s.modelConfigWithBody(connector.ModelConfigOpSetPolicy))))
+	return mux
+}
+
 // sqlMemRoutes registers RFC HN's SQL Memory routes: off any run, as the
 // signed-in person — one read, one write, a one-call transaction and the
 // scope's schema (sqlmem_routes.go).
@@ -4724,7 +4741,7 @@ func (s *Server) routes() *http.ServeMux {
 			return recoveryMiddleware(s.authMiddleware(next))
 		})
 	}
-	return s.fileRoutes(s.sqlMemRoutes(s.exposureRoutes(s.inboxPutRoutes(s.ontologyPlanRoutes(s.tenantTelemetryRoutes(s.egressRouteDefRoutes(s.designSystemDefRoutes(s.fontDefRoutes(mux)))))))))
+	return s.fileRoutes(s.sqlMemRoutes(s.exposureRoutes(s.inboxPutRoutes(s.ontologyPlanRoutes(s.modelConfigRoutes(s.tenantTelemetryRoutes(s.egressRouteDefRoutes(s.designSystemDefRoutes(s.fontDefRoutes(mux))))))))))
 }
 
 // MuxRegistrar is the minimal mux surface the webhook receiver's Mount

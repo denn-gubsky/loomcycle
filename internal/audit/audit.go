@@ -133,6 +133,15 @@ type Event struct {
 	// who turned on sending the tenant's prompts and answers out, and when.
 	TelemetryContentCapture string `json:"telemetry_content_capture,omitempty"`
 
+	// --- Model configuration (Action = "model_config_update" |
+	// "model_config_delete" | "model_config_restore" | "model_config_policy") ---
+	//
+	// Which providers and models a tenant's runs use, changed while the service
+	// runs. TargetName is whose layer, "tenant" or "deployment"; the tenant is
+	// in TargetTenant. The revision written, and the entries that changed.
+	ModelConfigRevision int64    `json:"model_config_revision,omitempty"`
+	ModelConfigEntries  []string `json:"model_config_entries,omitempty"`
+
 	// --- Document export (Action = "document_exported") ---
 	//
 	// A person downloaded a Document as a file off-run (RFC GR §4.4): a bulk

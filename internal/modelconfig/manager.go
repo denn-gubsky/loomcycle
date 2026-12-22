@@ -46,6 +46,8 @@ type Manager struct {
 	st   store.ModelConfigStore
 	base func() *config.Config
 
+	calls callLimiter
+
 	bpMu sync.Mutex
 	bp   coord.Backplane
 

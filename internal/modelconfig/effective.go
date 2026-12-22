@@ -482,7 +482,7 @@ func (b *builder) refusesProvider(provider, source string) string {
 	case source != SourceTenant:
 		return ""
 	case !tenantMayUse(b.e.Config, provider):
-		return fmt.Sprintf("provider %q (driver %q) cannot be used in a tenant's configuration", provider, driverOf(b.e.Config, provider))
+		return fmt.Sprintf("provider %q (driver %q) cannot be used in a tenant's configuration", provider, DriverOf(b.e.Config, provider))
 	}
 	return b.e.Policy.refusesProvider(provider)
 }

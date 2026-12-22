@@ -1,7 +1,373 @@
 package http
 
-import "github.com/denn-gubsky/loomcycle/internal/modelconfig"
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"strings"
+	"time"
 
-// ModelConfig is the manager of the model configuration changed while the
-// service runs (RFC IU), nil without a store.
-func (s *Server) ModelConfig() *modelconfig.Manager { return s.modelConfig }
+	"github.com/denn-gubsky/loomcycle/internal/audit"
+	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
+	"github.com/denn-gubsky/loomcycle/internal/connector"
+	"github.com/denn-gubsky/loomcycle/internal/modelconfig"
+	"github.com/denn-gubsky/loomcycle/internal/store"
+)
+
+// The model configuration changed while the service runs (RFC IU). Every
+// transport calls ModelConfig below, which holds who may, the rules (in
+// internal/modelconfig) and the audit.
+//
+// Who: an admin for the deployment's layer, any tenant's and the policies; a
+// tenant operator for its own layer, unless the operator turned self_service
+// off; never a member (memberpath.CarvedOut), and never a token held to the run
+// plane.
+
+// ModelConfigManager is the manager of the model configuration changed while
+// the service runs, nil without a store.
+func (s *Server) ModelConfigManager() *modelconfig.Manager { return s.modelConfig }
+
+// modelConfigCall is one checked request: whose layer it is about.
+type modelConfigCall struct {
+	m             *modelconfig.Manager
+	scope, tenant string
+	admin         bool
+}
+
+// ModelConfig implements connector.Connector.
+func (s *Server) ModelConfig(ctx context.Context, req connector.ModelConfigRequest) (connector.ModelConfigResult, error) {
+	res, err := s.modelConfigDo(ctx, req)
+	if err != nil {
+		return connector.ModelConfigResult{}, modelConfigErr(err)
+	}
+	return res, nil
+}
+
+func (s *Server) modelConfigDo(ctx context.Context, req connector.ModelConfigRequest) (connector.ModelConfigResult, error) {
+	none := connector.ModelConfigResult{}
+	call, err := s.modelConfigCaller(ctx, req)
+	if err != nil {
+		return none, err
+	}
+	switch req.Op {
+	case connector.ModelConfigOpGet, connector.ModelConfigOpRevisions:
+	case connector.ModelConfigOpUpdate, connector.ModelConfigOpDelete, connector.ModelConfigOpRestore, connector.ModelConfigOpSetPolicy,
+		// They store nothing, but spend a key on an outbound call.
+		connector.ModelConfigOpTest, connector.ModelConfigOpProviderModels:
+		// Asked here as well as at each transport's gate, so a gate that read
+		// the op wrongly cannot skip it.
+		if err := s.connectorAsk(ctx, authz.Surface{Action: "manage", Type: "runtime", Name: "routing"}); err != nil {
+			return none, err
+		}
+	default:
+		return none, connector.WithMessage(connector.ErrModelConfigInvalid,
+			"op must be one of: get, update, delete, revisions, restore, test, provider_models, set_policy")
+	}
+	switch req.Op {
+	case connector.ModelConfigOpGet:
+		return s.modelConfigView(ctx, call)
+	case connector.ModelConfigOpRevisions:
+		return s.modelConfigRevisions(ctx, call, req.Revision)
+	case connector.ModelConfigOpTest:
+		return s.modelConfigTest(ctx, call, req.Provider, req.Model)
+	case connector.ModelConfigOpProviderModels:
+		return s.modelConfigProviderModels(ctx, call, req.Provider)
+	case connector.ModelConfigOpSetPolicy:
+		return s.modelConfigSetPolicy(ctx, call, req.Policy)
+	}
+	return s.modelConfigChange(ctx, call, req)
+}
+
+// modelConfigCaller settles who is asking and whose layer it is about. Asked
+// here as well as at each transport's gate, because this is the one function
+// all of them call.
+func (s *Server) modelConfigCaller(ctx context.Context, req connector.ModelConfigRequest) (modelConfigCall, error) {
+	none := modelConfigCall{}
+	if s.modelConfig == nil {
+		return none, connector.WithMessage(connector.ErrModelConfigNoStore, "the model configuration cannot be changed: this server has no store")
+	}
+	forbidden := func(msg string) (modelConfigCall, error) {
+		return none, connector.WithMessage(connector.ErrModelConfigForbidden, msg)
+	}
+	call := modelConfigCall{m: s.modelConfig, scope: req.Scope, tenant: strings.TrimSpace(req.Tenant), admin: true}
+	if p, ok := auth.PrincipalFromContext(ctx); ok {
+		call.admin = auth.HasScope(p.Scopes, auth.ScopeAdmin)
+		if !auth.HasScope(p.Scopes, auth.ScopeTenant) || p.Restrictions.RunPlaneOnly() {
+			return forbidden("the model configuration is for an admin or a tenant operator")
+		}
+		if req.Scope != store.ModelConfigDeployment {
+			switch {
+			case call.tenant == "":
+				call.tenant = p.TenantID
+			case !call.admin && call.tenant != p.TenantID:
+				return forbidden("a tenant operator manages its own tenant's model configuration only")
+			}
+		}
+	}
+	switch call.scope {
+	case store.ModelConfigDeployment:
+		if !call.admin {
+			return forbidden("the deployment's model configuration is an admin's")
+		}
+		if call.tenant != "" {
+			return none, connector.WithMessage(connector.ErrModelConfigInvalid, "scope deployment names no tenant")
+		}
+	case "", store.ModelConfigTenant:
+		call.scope = store.ModelConfigTenant
+		if call.tenant == "" {
+			return none, connector.WithMessage(connector.ErrModelConfigInvalid,
+				"name the tenant, or use scope deployment: work of no tenant runs on the deployment's configuration")
+		}
+	default:
+		return none, connector.WithMessage(connector.ErrModelConfigInvalid, "scope must be tenant or deployment")
+	}
+	return call, nil
+}
+
+// mayEdit reports whether the caller may change the layer.
+func (c modelConfigCall) mayEdit(pol modelconfig.Policy) bool { return c.admin || pol.SelfService }
+
+// modelConfigView is what is stored and what it amounts to.
+func (s *Server) modelConfigView(ctx context.Context, call modelConfigCall) (connector.ModelConfigResult, error) {
+	row, err := call.m.Layer(ctx, call.scope, call.tenant)
+	if err != nil {
+		return connector.ModelConfigResult{}, err
+	}
+	res := connector.ModelConfigResult{
+		Scope: call.scope, Tenant: call.tenant, Revision: row.Revision, UpdatedAt: rfc3339(row.CreatedAt), UpdatedBy: row.CreatedBy,
+		Layer: json.RawMessage(row.Body), CanEdit: call.admin,
+	}
+	if call.scope == store.ModelConfigTenant {
+		stored, err := call.m.StoredPolicy(ctx, call.tenant)
+		if err != nil {
+			return connector.ModelConfigResult{}, err
+		}
+		if stored != nil {
+			res.StoredPolicy = json.RawMessage(stored.Body)
+		}
+	}
+	models, err := call.m.Effective(ctx, call.tenant)
+	if errors.Is(err, modelconfig.ErrUnavailable) {
+		// Still answered: the caller must see what is stored to remove it.
+		res.Problems = []connector.ModelConfigIssue{{Message: err.Error()}}
+		return res, nil
+	}
+	if err != nil {
+		return connector.ModelConfigResult{}, err
+	}
+	inherited, err := call.m.Inherited(ctx, call.tenant)
+	if err != nil {
+		return connector.ModelConfigResult{}, err
+	}
+	res.CanEdit = call.mayEdit(models.Policy)
+	res.Effective, res.Inherited = modelConfigWire(models), modelConfigWire(inherited)
+	res.Problems = modelConfigIssues("", models.Problems())
+	res.Providers = s.modelConfigProviders(ctx, call, models)
+	if call.scope == store.ModelConfigTenant {
+		res.Policy = &connector.ModelConfigPolicy{
+			SelfService: models.Policy.SelfService, Providers: nonNil(models.Policy.Providers), Models: nonNil(models.Policy.Models),
+			OwnProviders: models.Policy.OwnProviders, OperatorKey: models.Policy.OperatorKey,
+		}
+	}
+	defs, truncated, err := s.tenantAgents(ctx, call.tenant)
+	if err != nil {
+		return connector.ModelConfigResult{}, err
+	}
+	res.AgentsTruncated = truncated
+	for _, d := range defs {
+		res.Agents = append(res.Agents, s.modelConfigAgent(models, d))
+	}
+	return res, nil
+}
+
+func (s *Server) modelConfigRevisions(ctx context.Context, call modelConfigCall, revision int64) (connector.ModelConfigResult, error) {
+	res := connector.ModelConfigResult{Scope: call.scope, Tenant: call.tenant}
+	wire := func(r store.ModelConfigRow) connector.ModelConfigRevision {
+		return connector.ModelConfigRevision{Revision: r.Revision, Action: r.Action, CreatedAt: rfc3339(r.CreatedAt), CreatedBy: r.CreatedBy}
+	}
+	cur, err := call.m.Layer(ctx, call.scope, call.tenant)
+	if err != nil {
+		return res, err
+	}
+	res.Revision = cur.Revision
+	switch {
+	case revision < 0:
+		return res, connector.WithMessage(connector.ErrModelConfigInvalid, "revision must be positive")
+	case revision > 0:
+		row, err := call.m.Revision(ctx, call.scope, call.tenant, revision)
+		if err != nil {
+			return res, err
+		}
+		one := wire(row)
+		one.Layer = json.RawMessage(row.Body)
+		res.Revisions = []connector.ModelConfigRevision{one}
+		return res, nil
+	}
+	rows, err := call.m.Revisions(ctx, call.scope, call.tenant)
+	for _, r := range rows {
+		res.Revisions = append(res.Revisions, wire(r))
+	}
+	return res, err
+}
+
+// modelConfigChange plans an update, a delete or a restore and, unless it is a
+// dry run, stores it.
+func (s *Server) modelConfigChange(ctx context.Context, call modelConfigCall, req connector.ModelConfigRequest) (connector.ModelConfigResult, error) {
+	none := connector.ModelConfigResult{}
+	if call.scope == store.ModelConfigTenant && !call.admin {
+		pol, err := call.m.Policy(ctx, call.tenant)
+		if err != nil {
+			return none, err
+		}
+		if !call.mayEdit(pol) {
+			return none, connector.WithMessage(connector.ErrModelConfigForbidden,
+				"the operator does not let this tenant change its own model configuration (model_config.tenant_policy.self_service)")
+		}
+	}
+	var (
+		c   *modelconfig.Change
+		err error
+	)
+	switch req.Op {
+	case connector.ModelConfigOpUpdate:
+		if len(req.Patch) == 0 {
+			return none, connector.WithMessage(connector.ErrModelConfigInvalid, "update needs a patch")
+		}
+		if req.BaseRevision == nil && !req.DryRun {
+			return none, connector.WithMessage(connector.ErrModelConfigInvalid,
+				"update needs base_revision, the revision the change was made from (0 when nothing is stored yet)")
+		}
+		c, err = call.m.PlanPatch(ctx, call.scope, call.tenant, req.Patch)
+	case connector.ModelConfigOpDelete:
+		c, err = call.m.PlanDelete(ctx, call.scope, call.tenant)
+	default:
+		c, err = call.m.PlanRestore(ctx, call.scope, call.tenant, req.Revision)
+	}
+	if err != nil {
+		return none, err
+	}
+	if req.BaseRevision != nil && *req.BaseRevision != c.Base {
+		return none, modelConfigConflict()
+	}
+	// Computed before it is stored: after it, "before" is gone.
+	moves, warnings, err := s.modelConfigEffect(ctx, call, c)
+	if err != nil {
+		return none, err
+	}
+	changed := !c.Same()
+	if changed && !req.DryRun {
+		// Audited before it takes effect, and refused if it cannot be: whose
+		// provider a tenant's text goes to is what an audit log is for.
+		if !s.recordModelConfigAudit(ctx, "model_config_"+c.Action, call, c.Base+1, c.Paths()) {
+			return none, connector.WithMessage(connector.ErrModelConfigAuditUnavailable,
+				"nothing was changed: the audit record could not be written")
+		}
+		row, err := call.m.Commit(ctx, c, principalSubject(ctx))
+		if err != nil {
+			return none, err
+		}
+		slog.InfoContext(ctx, "model configuration changed", "by", principalSubject(ctx), "action", c.Action,
+			"scope", call.scope, "tenant", call.tenant, "revision", row.Revision)
+	}
+	res := connector.ModelConfigResult{Scope: call.scope, Tenant: call.tenant, Revision: c.Base, CanEdit: true,
+		Layer: json.RawMessage(c.Body), Effective: modelConfigWire(c.After), Problems: modelConfigIssues("", c.After.Problems())}
+	if !req.DryRun {
+		if res, err = s.modelConfigView(ctx, call); err != nil {
+			return none, err
+		}
+	}
+	res.DryRun, res.Changed, res.Moves, res.Warnings = req.DryRun, changed, moves, warnings
+	return res, nil
+}
+
+func (s *Server) modelConfigSetPolicy(ctx context.Context, call modelConfigCall, body json.RawMessage) (connector.ModelConfigResult, error) {
+	none := connector.ModelConfigResult{}
+	if !call.admin {
+		return none, connector.WithMessage(connector.ErrModelConfigForbidden, "what a tenant may change is an admin's decision")
+	}
+	if call.scope != store.ModelConfigTenant {
+		return none, connector.WithMessage(connector.ErrModelConfigInvalid,
+			"a stored policy is one tenant's; the deployment's is model_config.tenant_policy in the yaml")
+	}
+	if strings.TrimSpace(string(body)) == "null" {
+		body = nil
+	}
+	if len(body) > 0 {
+		if _, _, err := modelconfig.DecodePolicy(body); err != nil {
+			return none, err
+		}
+	}
+	if !s.recordModelConfigAudit(ctx, "model_config_policy", call, 0, []string{"policy"}) {
+		return none, connector.WithMessage(connector.ErrModelConfigAuditUnavailable, "the policy was not set: its audit record could not be written")
+	}
+	if len(body) == 0 {
+		body = nil // SetPolicy takes the policy away only for a nil body
+	}
+	if err := call.m.SetPolicy(ctx, call.tenant, body, principalSubject(ctx)); err != nil {
+		return none, err
+	}
+	slog.InfoContext(ctx, "model configuration policy set", "by", principalSubject(ctx), "tenant", call.tenant, "removed", body == nil)
+	return s.modelConfigView(ctx, call)
+}
+
+// recordModelConfigAudit writes the audit record of a change, and reports
+// whether it was written. With no audit log configured there is nothing to
+// write, and the process log line is the record.
+func (s *Server) recordModelConfigAudit(ctx context.Context, action string, call modelConfigCall, revision int64, entries []string) bool {
+	if s.tokenAudit == nil {
+		return true
+	}
+	err := s.tokenAudit.Record(audit.Event{
+		Action: action, TargetTenant: call.tenant, TargetName: call.scope,
+		ActorTenant: tenantFromCtx(ctx), ActorSubject: principalSubject(ctx),
+		ModelConfigRevision: revision, ModelConfigEntries: entries,
+	})
+	if err != nil {
+		slog.ErrorContext(ctx, "model configuration: audit write failed", "err", err)
+		return false
+	}
+	return true
+}
+
+func modelConfigConflict() error {
+	return connector.WithMessage(connector.ErrModelConfigConflict,
+		"the model configuration changed since base_revision was read: read it again and repeat the change")
+}
+
+// modelConfigErr maps a refusal of the rules or the store to the connector's
+// errors; any other passes through.
+func modelConfigErr(err error) error {
+	var (
+		invalid  *modelconfig.InvalidError
+		conflict *store.ErrConflict
+		missing  *store.ErrNotFound
+	)
+	switch {
+	case errors.As(err, &invalid):
+		return &connector.ModelConfigInvalidError{Message: err.Error(), Problems: modelConfigIssues("", invalid.Problems)}
+	case errors.Is(err, modelconfig.ErrInvalidLayer):
+		return connector.WithMessage(connector.ErrModelConfigInvalid, err.Error())
+	case errors.As(err, &conflict):
+		return modelConfigConflict()
+	case errors.As(err, &missing):
+		return connector.WithMessage(connector.ErrModelConfigNotFound, "this revision is not in the history")
+	}
+	return err
+}
+
+func modelConfigIssues(tenant string, ps []modelconfig.Problem) []connector.ModelConfigIssue {
+	out := make([]connector.ModelConfigIssue, 0, len(ps))
+	for _, p := range ps {
+		out = append(out, connector.ModelConfigIssue{Path: p.Path, Message: p.Message, Tenant: tenant})
+	}
+	return out
+}
+
+func rfc3339(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format(time.RFC3339)
+}
