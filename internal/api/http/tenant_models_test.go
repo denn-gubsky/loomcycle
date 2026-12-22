@@ -238,7 +238,7 @@ func TestTenantModels_ATenantsOrderDoesNotDecideWhetherAnAgentRunsAsCode(t *test
 	// The operator's own mixed tier: the same alias would decide.
 	srv, _, _ = tenantModelsServer(t)
 	srv.cfg().Tiers["both"] = mixed.Models["middle"]
-	setModels(t, srv, store.ModelConfigTenant, "acme", `{"models":{"fast":{"provider":"primary","model":"gone"}}}`)
+	setModels(t, srv, store.ModelConfigTenant, "acme", `{"models":{"fast":{"provider":"primary","model":"gone"}},"user_tiers":{"trial":{"retry_attempts":1}}}`)
 	models, _ = srv.tenantModels(context.Background(), "acme")
 	if err := brokenRoute(models, config.AgentDef{Tier: "both"}, ""); err == nil {
 		t.Error("a tenant's alias chose between code and a model in the operator's tier")
