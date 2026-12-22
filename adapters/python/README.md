@@ -207,7 +207,7 @@ over the agent's own block.
 with them on yields a `prompt_suggestion` event after `awaiting_input`, the
 operator's likely next message. `run_input(..., suggestion_used=True)` says the
 operator took it; `skip_suggestion=True` asks for none at the next park. See
-[CONFIGURATION.md](https://github.com/denn-gubsky/loomcycle/blob/main/docs/CONFIGURATION.md#suggested-next-message).
+[CONFIGURATION.md](https://github.com/denn-gubsky/loomcycle/blob/main/docs/configuration/suggested-next-message.md#suggested-next-message).
 
 ## Decision models
 

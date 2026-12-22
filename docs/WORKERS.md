@@ -15,7 +15,7 @@ Inside the runtime's own process, a file that exhausts memory takes every run on
 | `remote` | workers you run as their own containers | you want hard memory limits, no shared filesystem, and workers on other hosts |
 | `local+remote` | both, in one pool | moving from `local` to `remote`, or keeping a floor of local capacity |
 
-`local` is described in [CONFIGURATION.md §9n](CONFIGURATION.md#9n-conversion-workers-conversion). This guide is about `remote`.
+`local` is described in [CONFIGURATION.md §9n](configuration/conversion-workers.md#9n-conversion-workers-conversion). This guide is about `remote`.
 
 ## What a worker can and cannot reach
 
@@ -106,7 +106,7 @@ The same endpoint serves a second kind of worker (RFC GW): one that holds worksp
 
 On a single trusted machine, `workspace: {mode: local}` has the runtime start one workspace worker as its own child instead, on a private Unix socket with a per-boot token, serving one tenant (`workspace.local.tenant`; unset, the tenant a run of this install carries when it names none, the empty tenant in open mode); no endpoint and no minted token are needed. It runs commands as the runtime's own user, so a command can read the runtime's data, secrets files and environment. Where more than one principal can sign in (a sign-in gate, or more than one credential, stored operator tokens included) it is refused, at boot and at the token mint that would make the second principal, unless `workspace.local_shared: true` accepts that every principal shares that reach. For one person who wants commands, a worker on the `container` engine behind the Docker filter is the safer way: [`examples/profiles/personal/docker-compose.workspace.yaml`](../examples/profiles/personal/docker-compose.workspace.yaml) runs the runtime with one. A `host`-engine worker bound to one tenant isolates nothing between that tenant's members either. See [WORKSPACES.md](WORKSPACES.md#local-mode).
 
-Turn it on in the runtime's yaml with `workspace: {mode: remote}` and a `worker_endpoint` (see [CONFIGURATION.md](CONFIGURATION.md#workspace-workers-workspace)). Mint the worker a token whose only scope is `workers:attach`, bound to the tenant it serves. A worker that serves every tenant is minted by an admin with `worker_shared: true`, and it must run an isolating engine: a shared worker on the `host` engine is refused at attach and exits, because there one tenant's commands could reach every other tenant's workspaces on its disk. A shared worker therefore runs the `container` engine (below). Then run, on the worker's machine:
+Turn it on in the runtime's yaml with `workspace: {mode: remote}` and a `worker_endpoint` (see [CONFIGURATION.md](configuration/workspace-workers.md#workspace-workers-workspace)). Mint the worker a token whose only scope is `workers:attach`, bound to the tenant it serves. A worker that serves every tenant is minted by an admin with `worker_shared: true`, and it must run an isolating engine: a shared worker on the `host` engine is refused at attach and exits, because there one tenant's commands could reach every other tenant's workspaces on its disk. A shared worker therefore runs the `container` engine (below). Then run, on the worker's machine:
 
 ```sh
 LOOMCYCLE_WORKER_DISPATCHER=runtime.internal:7788 \
