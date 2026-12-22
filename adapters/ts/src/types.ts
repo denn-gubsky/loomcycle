@@ -124,8 +124,9 @@ export type EventType =
   // interactive run parks).
   | "turn_cancelled"
   // RFC IS: the operator's likely next message, offered while an interactive
-  // run is parked. Live only, never in a replay; stale once any later event
-  // arrives.
+  // run is parked; the payload rides `AgentEvent.prompt_suggestion`. Never
+  // stored, so a replay has none, but a re-attach gets the current one after
+  // the park's awaiting_input. Stale once any later event arrives.
   | "prompt_suggestion"
   // Routing: the runtime moved the run because something FAILED — a provider
   // swap, a swap it refused to make, a model downgrade, and the two
@@ -1403,6 +1404,9 @@ export interface AgentEvent {
   /** Payload on `event: awaiting_input` (RFC AI) — a persistent interactive
    *  run parked at end_turn. `since_turn` is the iteration it parked after. */
   awaiting_input?: { since_turn?: number };
+  /** Payload on `event: prompt_suggestion` (RFC IS) — the operator's likely
+   *  next message while the run is parked. Show it; never send it unasked. */
+  prompt_suggestion?: PromptSuggestionInfo;
   /** Payload on `event: awaiting_review` — the run is held for a verdict.
    *  `round` is 1 on the first answer and counts up with each revision.
    *  `held_by` names the agent_stop hook that held it; absent when review
@@ -1813,6 +1817,11 @@ export interface RunOptions extends RunOverrideOptions {
    *  the run starts inherit it. It changes what the run costs, not what the
    *  model answers. Omitted = inherit entirely. Set at start only. */
   promptCache?: PromptCacheOptions;
+  /** Per-run suggested-next-message choice (RFC IS), merged PER FIELD over
+   *  the agent's own `suggestions` block. Interactive runs only; sub-agents do
+   *  not inherit it. Ignored on a `spawnRunBatch` child. Omitted = the
+   *  agent's. */
+  suggestions?: SuggestionsOptions;
 
   /** RFC AI — start a PERSISTENT interactive run that parks at end_turn
    *  awaiting operator steering instead of terminating. The stream emits an
@@ -2109,6 +2118,8 @@ export interface ContinueOptions extends RunOverrideOptions {
   maxContextTokens?: number;
   /** Per-continuation prompt-cache choice — see {@link RunOptions.promptCache}. */
   promptCache?: PromptCacheOptions;
+  /** Per-continuation suggestions choice — see {@link RunOptions.suggestions}. */
+  suggestions?: SuggestionsOptions;
   /** RFC AI — park this continuation at end_turn for operator steering. See
    *  {@link RunOptions.interactive}. */
   interactive?: boolean;
@@ -8353,6 +8364,31 @@ export interface AgentPromptCache {
   /** How long a cached prefix lives: `5m` (unset) or `1h`. Anthropic. */
   ttl?: "5m" | "1h";
 }
+
+/** Options of {@link LoomcycleClient.sendRunInput}. */
+export interface SendRunInputOptions {
+  signal?: AbortSignal;
+  /** Per-run overrides applied before the turn is delivered. */
+  overrides?: RunOverrideOptions;
+  /** RFC IS: this turn is the suggestion the run showed. */
+  suggestionUsed?: boolean;
+  /** RFC IS: make no suggestion at the run's next park. */
+  skipSuggestion?: boolean;
+}
+
+/** Payload on `event: prompt_suggestion` (RFC IS). */
+export interface PromptSuggestionInfo {
+  /** The suggested next message: one line, in the user's voice. */
+  text: string;
+  /** The iteration the run parked after (as on `awaiting_input`). */
+  since_turn: number;
+}
+
+/** Per-run suggestions choice (RFC IS): the same two fields as an agent's
+ *  `suggestions` block, merged per field over it. A run may turn suggestions
+ *  off; it may turn them on only for an agent that has the block (a 400
+ *  naming `suggestions` otherwise). */
+export type SuggestionsOptions = AgentSuggestions;
 
 /** An agent's `suggestions` block (RFC IS). A parked interactive run predicts
  *  the user's next message in one extra model call. Not part of the

@@ -46,7 +46,7 @@ func TestSteerRun_SessionReadFaultRefusesIsolatedMember(t *testing.T) {
 	srv.store = sessionFaultStore{Store: healthy}
 
 	bob := tenantPrincipalCtx("acme", "bob", auth.ScopeUser)
-	if delivered, err := srv.SteerRun(bob, aliceRun, "take over", "api"); !errors.Is(err, connector.ErrRunNotInFlight) || delivered {
+	if delivered, err := srv.SteerRun(bob, aliceRun, "take over", "api", connector.SteerSuggestion{}); !errors.Is(err, connector.ErrRunNotInFlight) || delivered {
 		t.Fatalf("steer with an unreadable session = delivered %v, %v; want ErrRunNotInFlight", delivered, err)
 	}
 	select {
@@ -57,7 +57,7 @@ func TestSteerRun_SessionReadFaultRefusesIsolatedMember(t *testing.T) {
 
 	srv.store = healthy
 	alice := tenantPrincipalCtx("acme", "alice", auth.ScopeUser)
-	if delivered, err := srv.SteerRun(alice, aliceRun, "carry on", "api"); err != nil || !delivered {
+	if delivered, err := srv.SteerRun(alice, aliceRun, "carry on", "api", connector.SteerSuggestion{}); err != nil || !delivered {
 		t.Fatalf("owner steer = delivered %v, %v; want delivered", delivered, err)
 	}
 	if m := <-q; m.Text != "carry on" {

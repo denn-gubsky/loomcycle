@@ -1406,6 +1406,7 @@ func (s *Server) Run(req *loomcyclepb.RunRequest, stream loomcyclepb.Loomcycle_R
 		Routing:          routingFromProto(req.GetRouting()),
 		Compaction:       compactionFromProto(req.GetCompaction()),
 		PromptCache:      promptCacheFromProto(req.GetPromptCache()),
+		Suggestions:      suggestionsFromProto(req.GetSuggestions()),
 		Interactive:      req.GetInteractive(), // RFC AI
 		Review:           req.GetReview(),      // RFC DJ — hold for an operator's verdict
 		ReviewTTLSeconds: int(req.GetReviewTtlSeconds()),
@@ -1475,6 +1476,7 @@ func (s *Server) Continue(req *loomcyclepb.ContinueRequest, stream loomcyclepb.L
 		Routing:          routingFromProto(req.GetRouting()),
 		Compaction:       compactionFromProto(req.GetCompaction()),
 		PromptCache:      promptCacheFromProto(req.GetPromptCache()),
+		Suggestions:      suggestionsFromProto(req.GetSuggestions()),
 		Interactive:      req.GetInteractive(), // RFC AI
 		Review:           req.GetReview(),      // RFC DJ — hold for an operator's verdict
 		ReviewTTLSeconds: int(req.GetReviewTtlSeconds()),
@@ -1963,6 +1965,7 @@ type runInputProtoArgs struct {
 	Routing          *config.AgentRouting         // the run's own routing: block (queue-aware start)
 	Compaction       *config.Compaction           // v0.32.0 per-run compaction override
 	PromptCache      *config.PromptCache          // RFC IL per-run prompt-cache choice
+	Suggestions      *config.Suggestions          // RFC IS per-run suggested-next-message choice
 	Interactive      bool                         // RFC AI — park at end_turn for steering
 	WakeOnChildEnd   bool                         // RFC IA — a parked run wakes when a notify child ends
 	Review           bool                         // RFC DJ — hold for an operator's verdict when done
@@ -2029,6 +2032,7 @@ func runInputFromProto(a runInputProtoArgs) runner.RunInput {
 		Routing:               a.Routing,         // the run's own routing: block
 		Compaction:            a.Compaction,      // v0.32.0 per-run compaction override
 		PromptCache:           a.PromptCache,     // RFC IL per-run prompt-cache choice
+		Suggestions:           a.Suggestions,     // RFC IS per-run suggested-next-message choice
 		Interactive:           a.Interactive,     // RFC AI — park at end_turn for steering
 		WakeOnChildEnd:        a.WakeOnChildEnd,  // RFC IA
 		Review:                a.Review,          // RFC DJ — hold for an operator's verdict when done
@@ -2065,6 +2069,21 @@ func toolChoiceFromProto(p *loomcyclepb.ToolChoice) *config.ToolChoice {
 		return nil
 	}
 	return &config.ToolChoice{Mode: p.GetMode(), Name: p.GetName(), Until: p.GetUntil()}
+}
+
+// suggestionsFromProto maps the wire message to config.Suggestions; nil stays
+// nil (the agent's block). RunOnce validates it and refuses turning it on for
+// an agent without the block, as on the HTTP path.
+func suggestionsFromProto(p *loomcyclepb.Suggestions) *config.Suggestions {
+	if p == nil {
+		return nil
+	}
+	out := &config.Suggestions{MaxWords: int(p.GetMaxWords())}
+	if p.Enabled != nil {
+		on := p.GetEnabled()
+		out.Enabled = &on
+	}
+	return out
 }
 
 // promptCacheFromProto maps the wire message to config.PromptCache; nil stays
@@ -2364,6 +2383,12 @@ func eventToProto(ev providers.Event) *loomcyclepb.Event {
 			Round:     int32(ev.AwaitingReview.Round),
 			ExpiresAt: ev.AwaitingReview.ExpiresAt,
 			HeldBy:    ev.AwaitingReview.HeldBy,
+		}
+	}
+	if ev.PromptSuggestion != nil {
+		out.PromptSuggestion = &loomcyclepb.PromptSuggestion{
+			Text:      ev.PromptSuggestion.Text,
+			SinceTurn: int32(ev.PromptSuggestion.SinceTurn),
 		}
 	}
 	if ev.AwaitingInput != nil {
@@ -2958,7 +2983,10 @@ func (s *Server) CreateConfiguredRun(ctx context.Context, req *loomcyclepb.RunRe
 		interactive := true
 		spawn.Interactive = &interactive
 	}
-	res, err := s.connector.CreateConfiguredRun(ctx, connector.ConfiguredRunRequest{SpawnRunRequest: spawn})
+	res, err := s.connector.CreateConfiguredRun(ctx, connector.ConfiguredRunRequest{
+		SpawnRunRequest: spawn,
+		Suggestions:     suggestionsFromProto(req.GetSuggestions()), // RFC IS
+	})
 	if err != nil {
 		return nil, configuredErrToStatus(err)
 	}

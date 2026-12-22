@@ -83,6 +83,18 @@ class AwaitingInput:
 
 
 @dataclass(frozen=True)
+class PromptSuggestion:
+    """Structured payload on ``prompt_suggestion`` events (RFC IS): the
+    operator's likely next message while an interactive run is parked.
+    Show it; never send it unasked. Never stored, so a replay has none; a
+    re-attach gets the current one. Mirrors
+    ``providers.PromptSuggestionEventInfo``."""
+
+    text: str
+    since_turn: int
+
+
+@dataclass(frozen=True)
 class AwaitingChildren:
     """Structured payload on ``awaiting_children`` events — the run ended its
     turn with background (poll-mode) children outstanding and waits for them
@@ -563,6 +575,7 @@ class AgentEvent:
     retry: Optional[Retry] = None
     host_widening: Optional[HostWidening] = None
     awaiting_input: Optional[AwaitingInput] = None
+    prompt_suggestion: Optional[PromptSuggestion] = None
     awaiting_children: Optional[AwaitingChildren] = None
     children_note: Optional[ChildrenNote] = None
     awaiting_review: Optional[AwaitingReview] = None
@@ -633,6 +646,9 @@ class AgentEvent:
         ai: Optional[AwaitingInput] = None
         if ev.HasField("awaiting_input"):
             ai = AwaitingInput(since_turn=ev.awaiting_input.since_turn)
+        ps: Optional[PromptSuggestion] = None
+        if ev.HasField("prompt_suggestion"):
+            ps = PromptSuggestion(text=ev.prompt_suggestion.text, since_turn=ev.prompt_suggestion.since_turn)
         ac: Optional[AwaitingChildren] = None
         if ev.HasField("awaiting_children"):
             ac = AwaitingChildren(
@@ -862,6 +878,7 @@ class AgentEvent:
             retry=r,
             host_widening=hw,
             awaiting_input=ai,
+            prompt_suggestion=ps,
             awaiting_children=ac,
             children_note=cn,
             awaiting_review=ar,

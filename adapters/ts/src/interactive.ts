@@ -1,4 +1,4 @@
-import type { AgentEvent, RunOverrideOptions } from "./types.js";
+import type { AgentEvent, RunOverrideOptions, SendRunInputOptions } from "./types.js";
 
 /** The client-side operations an {@link InteractiveSession} routes through.
  *  Supplied by LoomcycleClient.interactiveSession / attachInteractiveSession —
@@ -7,7 +7,7 @@ export interface InteractiveSessionOps {
   sendRunInput: (
     runId: string,
     text: string,
-    opts?: { overrides?: RunOverrideOptions },
+    opts?: SendRunInputOptions,
   ) => Promise<{ delivered: boolean }>;
   retuneRun: (
     runId: string,
@@ -41,6 +41,10 @@ export class InteractiveSession {
   sessionId = "";
   /** True after an `awaiting_input` frame; cleared on the next activity. */
   awaitingInput = false;
+  /** RFC IS: the run's suggested next message while it is parked, from a
+   *  `prompt_suggestion` frame; cleared on the next activity or `send()`.
+   *  Show it; never send it unasked. */
+  suggestion = "";
 
   constructor(
     private readonly source: AsyncIterable<AgentEvent>,
@@ -61,9 +65,13 @@ export class InteractiveSession {
         this.sessionId = ev.session_id;
       }
       // A queued/admitted frame reports the run's admission, not activity in
-      // its conversation, so it leaves awaitingInput as it was.
-      if (ev.type !== "queued" && ev.type !== "admitted") {
+      // its conversation, so it leaves awaitingInput as it was. A suggestion
+      // arrives while the run is parked and leaves it parked.
+      if (ev.type === "prompt_suggestion") {
+        this.suggestion = ev.prompt_suggestion?.text ?? "";
+      } else if (ev.type !== "queued" && ev.type !== "admitted") {
         this.awaitingInput = ev.type === "awaiting_input";
+        this.suggestion = "";
       }
       yield ev;
     }
@@ -73,18 +81,24 @@ export class InteractiveSession {
    *  `events()` stream (NOT a new stream). Returns the server's `delivered`
    *  flag. Throws if the run_id isn't known yet — for a fresh session, consume
    *  `events()` until the `agent` frame (or the first `awaiting_input`) first;
-   *  a re-attached session has the run_id up front. */
+   *  a re-attached session has the run_id up front.
+   *
+   *  RFC IS: a `text` equal to the shown {@link suggestion} is reported as
+   *  the suggestion taken unless `suggestionUsed` says otherwise;
+   *  `skipSuggestion` asks for none at the next park. */
   async send(
     text: string,
-    opts?: { overrides?: RunOverrideOptions },
+    opts?: { overrides?: RunOverrideOptions; suggestionUsed?: boolean; skipSuggestion?: boolean },
   ): Promise<boolean> {
     if (!this.runId) {
       throw new Error(
         "loomcycle: run_id not known yet — consume events() until the `agent` frame before send()",
       );
     }
-    const { delivered } = await this.ops.sendRunInput(this.runId, text, opts);
+    const suggestionUsed = opts?.suggestionUsed ?? (this.suggestion !== "" && text === this.suggestion);
+    const { delivered } = await this.ops.sendRunInput(this.runId, text, { ...opts, suggestionUsed });
     this.awaitingInput = false;
+    this.suggestion = "";
     return delivered;
   }
 

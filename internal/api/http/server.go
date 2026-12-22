@@ -8565,9 +8565,9 @@ func (s *Server) handleRunInput(w http.ResponseWriter, r *http.Request) {
 	var delivered bool
 	var err error
 	if len(req.Content) > 0 {
-		delivered, err = s.steerRunContent(r.Context(), runID, req.Content, source, suggestionFlags{used: req.SuggestionUsed, skip: req.SkipSuggestion})
+		delivered, err = s.SteerRunContent(r.Context(), runID, req.Content, source, connector.SteerSuggestion{Used: req.SuggestionUsed, Skip: req.SkipSuggestion})
 	} else {
-		delivered, err = s.steerRunText(r.Context(), runID, text, source, suggestionFlags{used: req.SuggestionUsed, skip: req.SkipSuggestion})
+		delivered, err = s.SteerRun(r.Context(), runID, text, source, connector.SteerSuggestion{Used: req.SuggestionUsed, Skip: req.SkipSuggestion})
 	}
 	switch {
 	case errors.Is(err, connector.ErrSteerContentInvalid):

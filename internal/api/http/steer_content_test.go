@@ -103,7 +103,7 @@ func TestSteerRunContent_NonOwnerCannotSteer(t *testing.T) {
 	refused, admitted := sessionlessGateCallers()
 	content := []loop.PromptContentBlock{{Type: "untrusted-block", Kind: "attached_file", Text: attachedFileJSON}}
 	for _, c := range refused {
-		if delivered, err := srv.SteerRunContent(c.ctx, runID, content, "api"); !errors.Is(err, connector.ErrRunNotInFlight) || delivered {
+		if delivered, err := srv.SteerRunContent(c.ctx, runID, content, "api", connector.SteerSuggestion{}); !errors.Is(err, connector.ErrRunNotInFlight) || delivered {
 			t.Errorf("%s = delivered %v, %v; want the opaque ErrRunNotInFlight", c.name, delivered, err)
 		}
 	}
@@ -112,7 +112,7 @@ func TestSteerRunContent_NonOwnerCannotSteer(t *testing.T) {
 		t.Fatalf("a non-owner steered the run: %+v", m)
 	default:
 	}
-	if delivered, err := srv.SteerRunContent(admitted[0].ctx, runID, content, "api"); err != nil || !delivered {
+	if delivered, err := srv.SteerRunContent(admitted[0].ctx, runID, content, "api", connector.SteerSuggestion{}); err != nil || !delivered {
 		t.Fatalf("%s = delivered %v, %v", admitted[0].name, delivered, err)
 	}
 }

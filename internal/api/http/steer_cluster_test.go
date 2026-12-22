@@ -110,7 +110,7 @@ func TestSteer_TheRemoteGateAdmitsOnlyALiveOwnedRun(t *testing.T) {
 	if rec := doJSON(t, srv, "POST", "/v1/runs/"+clusterRun(t, srv, "", "r1")+"/input", `{"text":"x"}`); rec.Code != 404 {
 		t.Errorf("a run stamped with this replica but not registered: status %d, want 404", rec.Code)
 	}
-	if _, err := srv.SteerRun(tenantCtx("globex"), clusterRun(t, srv, "acme", "r2"), "x", "api"); !errors.Is(err, connector.ErrRunNotInFlight) {
+	if _, err := srv.SteerRun(tenantCtx("globex"), clusterRun(t, srv, "acme", "r2"), "x", "api", connector.SteerSuggestion{}); !errors.Is(err, connector.ErrRunNotInFlight) {
 		t.Errorf("another tenant's run: err %v, want not in flight", err)
 	}
 	srv.SetSteerRegistry(steer.NewRegistry(2))

@@ -52,7 +52,7 @@ func TestSteerRun_SessionlessEntryAdmitsOnlyTheRunsOwner(t *testing.T) {
 
 	for _, c := range refused {
 		name, ctx := c.name, c.ctx
-		if delivered, err := srv.SteerRun(ctx, runID, "take over", "api"); !errors.Is(err, connector.ErrRunNotInFlight) || delivered {
+		if delivered, err := srv.SteerRun(ctx, runID, "take over", "api", connector.SteerSuggestion{}); !errors.Is(err, connector.ErrRunNotInFlight) || delivered {
 			t.Errorf("%s steer = delivered %v, %v; want the opaque ErrRunNotInFlight", name, delivered, err)
 		}
 	}
@@ -64,7 +64,7 @@ func TestSteerRun_SessionlessEntryAdmitsOnlyTheRunsOwner(t *testing.T) {
 
 	for _, c := range admitted {
 		name, ctx := c.name, c.ctx
-		if delivered, err := srv.SteerRun(ctx, runID, name, "api"); err != nil || !delivered {
+		if delivered, err := srv.SteerRun(ctx, runID, name, "api", connector.SteerSuggestion{}); err != nil || !delivered {
 			t.Fatalf("%s steer = delivered %v, %v; want delivered", name, delivered, err)
 		}
 		if m := <-q; m.Text != name {
@@ -141,7 +141,7 @@ func TestSteerRun_SessionlessEntryWithoutARunRowIsRefused(t *testing.T) {
 	q, dereg := srv.steerReg.Register(steer.Entry{RunID: "r_no_row"})
 	defer dereg()
 
-	if delivered, err := srv.SteerRun(tenantPrincipalCtx("globex", "root", auth.ScopeAdmin), "r_no_row", "hello", "api"); !errors.Is(err, connector.ErrRunNotInFlight) || delivered {
+	if delivered, err := srv.SteerRun(tenantPrincipalCtx("globex", "root", auth.ScopeAdmin), "r_no_row", "hello", "api", connector.SteerSuggestion{}); !errors.Is(err, connector.ErrRunNotInFlight) || delivered {
 		t.Fatalf("steer of a rowless entry = delivered %v, %v; want ErrRunNotInFlight", delivered, err)
 	}
 	select {
@@ -159,7 +159,7 @@ func TestSteerRun_NoStoreRefusesALiveEntry(t *testing.T) {
 	runID, q := liveSessionlessRun(t, srv)
 	srv.store = nil
 
-	if delivered, err := srv.SteerRun(tenantPrincipalCtx("globex", "root", auth.ScopeAdmin), runID, "hello", "api"); !errors.Is(err, connector.ErrRunNotInFlight) || delivered {
+	if delivered, err := srv.SteerRun(tenantPrincipalCtx("globex", "root", auth.ScopeAdmin), runID, "hello", "api", connector.SteerSuggestion{}); !errors.Is(err, connector.ErrRunNotInFlight) || delivered {
 		t.Fatalf("steer with no store = delivered %v, %v; want ErrRunNotInFlight", delivered, err)
 	}
 	select {

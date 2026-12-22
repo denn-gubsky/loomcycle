@@ -8,6 +8,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/denn-gubsky/loomcycle/internal/api/grpc/loomcyclepb"
+	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 )
 
@@ -18,12 +19,12 @@ type contentSteerConnector struct {
 	content []loop.PromptContentBlock
 }
 
-func (c *contentSteerConnector) SteerRun(_ context.Context, _, text, _ string) (bool, error) {
+func (c *contentSteerConnector) SteerRun(_ context.Context, _, text, _ string, _ connector.SteerSuggestion) (bool, error) {
 	c.text = text
 	return true, nil
 }
 
-func (c *contentSteerConnector) SteerRunContent(_ context.Context, _ string, content []loop.PromptContentBlock, _ string) (bool, error) {
+func (c *contentSteerConnector) SteerRunContent(_ context.Context, _ string, content []loop.PromptContentBlock, _ string, _ connector.SteerSuggestion) (bool, error) {
 	c.content = content
 	return true, nil
 }

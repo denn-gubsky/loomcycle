@@ -979,7 +979,7 @@ func (m *mockConnector) RetuneRun(context.Context, string, connector.RunOverride
 	return nil
 }
 
-func (m *mockConnector) SteerRun(context.Context, string, string, string) (bool, error) {
+func (m *mockConnector) SteerRun(context.Context, string, string, string, connector.SteerSuggestion) (bool, error) {
 	return false, connector.ErrRunNotInFlight
 }
 func (m *mockConnector) StreamRunEvents(context.Context, string, int64, connector.RunEventVisitor) error {
@@ -1088,7 +1088,7 @@ func (m *mockConnector) Decision(context.Context, json.RawMessage) (connector.To
 func (m *mockConnector) DecisionModels(context.Context) (connector.DecisionModelList, bool) {
 	return connector.DecisionModelList{}, false
 }
-func (m *mockConnector) SteerRunContent(context.Context, string, []loop.PromptContentBlock, string) (bool, error) {
+func (m *mockConnector) SteerRunContent(context.Context, string, []loop.PromptContentBlock, string, connector.SteerSuggestion) (bool, error) {
 	return false, nil
 }
 func (m *mockConnector) PutInboxFile(context.Context, connector.InboxPutRequest) (connector.InboxPutResult, error) {

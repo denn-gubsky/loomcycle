@@ -131,6 +131,7 @@ import type {
   VolumeFileDownload,
   InboxPutResult,
   RunInputContent,
+  SendRunInputOptions,
   DocumentExport,
   DocumentExportFormat,
   DocumentExportOptions,
@@ -487,6 +488,7 @@ function runBody(opts: RunOptions): Record<string, unknown> {
   if (opts.context !== undefined) body.context = contextToWire(opts.context);
   if (opts.maxContextTokens !== undefined) body.max_context_tokens = opts.maxContextTokens;
   if (opts.promptCache !== undefined) body.prompt_cache = opts.promptCache;
+  if (opts.suggestions !== undefined) body.suggestions = opts.suggestions;
   if (opts.interactive !== undefined) body.interactive = opts.interactive;
   applyOverridesToWire(body, opts);
   return body;
@@ -810,6 +812,7 @@ export class LoomcycleClient {
     if (opts.context !== undefined) body.context = contextToWire(opts.context);
     if (opts.maxContextTokens !== undefined) body.max_context_tokens = opts.maxContextTokens;
     if (opts.promptCache !== undefined) body.prompt_cache = opts.promptCache;
+    if (opts.suggestions !== undefined) body.suggestions = opts.suggestions;
     if (opts.interactive !== undefined) body.interactive = opts.interactive;
     applyOverridesToWire(body, opts);
     yield* this.streamSSE(
@@ -842,13 +845,19 @@ export class LoomcycleClient {
    *  in a run's prompt is — e.g. a file the person attached, as kind
    *  `attached_file`. Sent as `content`; a server from before RFC HE ignores the
    *  field and refuses the turn as having no text (422). An `image` block is
-   *  refused (422). */
+   *  refused (422).
+   *
+   *  RFC IS: `suggestionUsed` says the turn is the suggestion the run showed
+   *  (`prompt_suggestion`), which resets the server's unused-suggestion
+   *  throttle; `skipSuggestion` asks for none at the next park. */
   async sendRunInput(
     runId: string,
     text: string | RunInputContent[],
-    opts?: { signal?: AbortSignal; overrides?: RunOverrideOptions },
+    opts?: SendRunInputOptions,
   ): Promise<{ run_id: string; delivered: boolean }> {
     const body: Record<string, unknown> = typeof text === "string" ? { text } : { content: text };
+    if (opts?.suggestionUsed) body.suggestion_used = true;
+    if (opts?.skipSuggestion) body.skip_suggestion = true;
     if (opts?.overrides) {
       // The wire nests these under `overrides` on THIS endpoint (unlike the flat
       // fields on /v1/runs), because the request's other job is sending a turn

@@ -1308,6 +1308,13 @@ message RunRequest {
   // field over the agent's `prompt_cache:` block (an empty field inherits).
   // Absent = inherit entirely. Mirrors POST /v1/runs `prompt_cache`.
   PromptCache prompt_cache = 44;
+
+  // suggestions (RFC IS) is the run's own suggested-next-message choice,
+  // merged per field over the agent's `suggestions:` block. A run may turn
+  // them off; it may turn them on only for an agent that has the block
+  // (InvalidArgument naming the field otherwise). Absent = the agent's.
+  // Mirrors POST /v1/runs `suggestions`.
+  Suggestions suggestions = 45;
 }
 
 message ContinueRequest {
@@ -1403,6 +1410,8 @@ message ContinueRequest {
   bool wake_on_child_end = 36;
   // prompt_cache — as on RunRequest (RFC IL).
   PromptCache prompt_cache = 37;
+  // suggestions — as on RunRequest (RFC IS).
+  Suggestions suggestions = 38;
 }
 
 // RunRouting mirrors config.AgentRouting — a run's own `routing:` block.
@@ -1502,6 +1511,15 @@ message Compaction {
 message PromptCache {
   string conversation = 1;
   string ttl = 2;
+}
+
+// Suggestions mirrors config.Suggestions (RFC IS): whether an interactive run
+// suggests the operator's next message at each park, and how long it may be.
+// Both `optional`: unset inherits the agent's. max_words is 2..30; any other
+// value is refused with InvalidArgument.
+message Suggestions {
+  optional bool enabled = 1;
+  optional int32 max_words = 2;
 }
 
 // ========================
@@ -1911,6 +1929,11 @@ message RunInputRequest {
   // Arm (true) or disarm (false) the wake of the parked interactive run when
   // a notify child ends (RFC IA); applies from the run's next park.
   optional bool wake_on_child_end = 23;
+  // What this turn says about the suggested next message shown at the park
+  // (RFC IS): the operator sent it (the throttle resets), or wants no
+  // suggestion at the next park. Mirror POST /v1/runs/{run_id}/input.
+  bool suggestion_used = 24;
+  bool skip_suggestion = 25;
 }
 
 // RetuneRunRequest changes a run's settings and delivers no turn. The override
@@ -2274,6 +2297,13 @@ message Event {
   // workspace program made through its run (RFC IO). SERVER-generated. Nil
   // on every other event type.
   AppCallInfo app_call = 30;
+
+  // prompt_suggestion carries the payload on type=prompt_suggestion frames
+  // (RFC IS): the suggested next message for the operator, sent after the
+  // park's awaiting_input. Live only: never stored, so a replay from stored
+  // events has none; StreamRun re-sends the current one. Never sent by the
+  // run on its own. SERVER-generated. Nil on every other event type.
+  PromptSuggestion prompt_suggestion = 31;
 }
 
 // AppCallInfo is the payload on type=app_call frames. Mirrors
@@ -2389,6 +2419,13 @@ message OverrideInfo {
 // providers.AwaitingInputEventInfo.
 message AwaitingInput {
   int32 since_turn = 1;  // the iteration the run parked after
+}
+
+// PromptSuggestion is the type=prompt_suggestion payload (RFC IS). Mirrors
+// providers.PromptSuggestionEventInfo.
+message PromptSuggestion {
+  string text = 1;        // the suggested next message, one line
+  int32 since_turn = 2;   // the iteration the run parked after
 }
 
 // AwaitingChildren is the type=awaiting_children payload. Mirrors
