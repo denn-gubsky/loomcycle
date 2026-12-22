@@ -62,7 +62,7 @@ agents:
   - **Auto-assert:** a `rule:` proposal of a kind the tenant's vocabulary marks auto-asserting, with every quote in a chunk, is asserted directly.
 - **`link` and `remember` (any provider).** In the tenant scope, which every user and agent of the tenant reads, a relation a run chooses is filed as a proposal for review unless the agent holds `link`: its `link_chunks` (method `agent`, the run's agent as actor), the relation an `upsert_chunk` fact states (a code agent's granted `rule:` relation holds; an `extractor:` one is always filed for review in the tenant, `link` or not), the links an `import_md` trailer or edition (`amends`) and an `import_canvas` write, and the relations `copy_documents` / `move_documents` carry into the tenant scope (their rulings are not carried either). In the user and agent scopes they are asserted. The memory bundle's consolidator holds `link`. A run may call `remember`, which files a fact as something a person said, only with `remember`; without it the call is refused and the run is pointed at `propose_statement` / `upsert_chunk`. A person's off-run call (the operator, a member over HTTP or MCP) needs neither.
 
-  An `extractor:` proposal is never auto-asserted: a model found it, so a person reviews it — unless the tenant's review policy (the ontology's Review section; see [DOCUMENTS.md](../DOCUMENTS.md#review-policies)) says otherwise. With a Review section, the policy decides every proposal and `@auto_assert` does not apply.
+  An `extractor:` proposal is never auto-asserted: a model found it, so a person reviews it — unless the tenant's review policy (the ontology's Review section; see [DOCUMENTS.md](../documents/reviewing-relations.md#review-policies)) says otherwise. With a Review section, the policy decides every proposal and `@auto_assert` does not apply.
 - **Fork narrows, never widens.** A definition authored from inside a run may list only methods its author's run may stamp; a fork may list only what the version it forks already holds, even when the author holds more. The grant is what lets a body's writes skip review, so the operator decides which bodies hold it.
 - **Not per-run overridable**, and a sub-agent holds only its own definition's grant.
 - **Authority, not content.** Not part of `content_sha256`: granting or narrowing it does not change the agent's content hash.
@@ -80,7 +80,7 @@ document_sources:
 - **`asserted`:** the peer's asserted statements stay asserted (still recorded as `peer:<name>`, never as a person's), and a statement an earlier pull wrote follows the peer's changes.
 - Only the operator plane may declare `asserted` on a runtime `DocumentSourceDef` (an admin, the legacy token, or a tenant operator in its own tenant); a run or a member authors sources as `proposed`, and must say so when it forks a trusted one (the Web UI sends `proposed` for them). Any other value fails config load.
 
-**`document_sources.<name>.kind: git` — a repository as a sync source (RFC IC P2).** A document or a folder bound to it syncs with a file or a directory of the repository (see [DOCUMENTS.md](../DOCUMENTS.md#sync-with-a-git-repository)):
+**`document_sources.<name>.kind: git` — a repository as a sync source (RFC IC P2).** A document or a folder bound to it syncs with a file or a directory of the repository (see [DOCUMENTS.md](../documents/sync-git.md#sync-with-a-git-repository)):
 
 ```yaml
 document_sources:
@@ -97,7 +97,7 @@ document_sources:
 - `allow_default_branch` (git only, default off): a push to the branch the remote's HEAD names is refused without it. On a runtime `DocumentSourceDef` only the operator plane may set it.
 - `tenancy_strategy`, `trust` and `api_version` are refused on a git source.
 
-**`document_sources.<name>.kind: skybits` — a Skybits doc as a sync source (RFC IC P5).** A document bound to it syncs with one Skybits doc, by section, through a mounted MCP server (see [DOCUMENTS.md](../DOCUMENTS.md#sync-with-a-skybits-doc)):
+**`document_sources.<name>.kind: skybits` — a Skybits doc as a sync source (RFC IC P5).** A document bound to it syncs with one Skybits doc, by section, through a mounted MCP server (see [DOCUMENTS.md](../documents/sync-skybits.md#sync-with-a-skybits-doc)):
 
 ```yaml
 document_sources:
@@ -110,7 +110,7 @@ document_sources:
 - `mcp_server` is required; `base_url`, `api_key_env`, `api_version`, `allow_default_branch`, `tenancy_strategy` and `trust` are refused. The server carries its own credential (an `$oauth:` or `$cred:` header), resolved at each sync for the binding's subject.
 - The server must be mounted for the binding's tenant (static `mcp_servers`, or the tenant's own) and its tools filter must show `read_document`, `document_history` and `edit_document`; a sync calls no other tool. The binding's subject needs `invoke` on `mcp:<server>/<tool>` where access-control rules are in force.
 
-**`document_sources.<name>.kind: google_docs` — a Google Doc as a sync source (RFC IC P5).** A document bound to it syncs with one Google Doc, by section, through a mounted Google Docs MCP server (see [DOCUMENTS.md](../DOCUMENTS.md#sync-with-a-google-doc)):
+**`document_sources.<name>.kind: google_docs` — a Google Doc as a sync source (RFC IC P5).** A document bound to it syncs with one Google Doc, by section, through a mounted Google Docs MCP server (see [DOCUMENTS.md](../documents/sync-google-docs.md#sync-with-a-google-doc)):
 
 ```yaml
 document_sources:
@@ -137,7 +137,7 @@ mcp_servers:
       X-Goog-User-Project: <project-id>
 ```
 
-`$oauth:gdocs` is an OAuth credential with a static client (RFC IM): an OAuth client you create in the Google Cloud console, connected once by the authorization code flow, after which loomcycle refreshes the access token itself. Its redirect URI is `<LOOMCYCLE_PUBLIC_URL>/v1/_oauth/credential/callback`, so `LOOMCYCLE_PUBLIC_URL` must be set. See [CREDENTIALS.md](../CREDENTIALS.md#a-client-you-registered-yourself--registration-static-and-the-code-flow-rfc-im) for the credential and [DOCUMENTS.md](../DOCUMENTS.md#sync-with-a-google-doc) for the setup end to end. A Google access token stored as a `$cred:` also works, for a one-hour test only.
+`$oauth:gdocs` is an OAuth credential with a static client (RFC IM): an OAuth client you create in the Google Cloud console, connected once by the authorization code flow, after which loomcycle refreshes the access token itself. Its redirect URI is `<LOOMCYCLE_PUBLIC_URL>/v1/_oauth/credential/callback`, so `LOOMCYCLE_PUBLIC_URL` must be set. See [CREDENTIALS.md](../CREDENTIALS.md#a-client-you-registered-yourself--registration-static-and-the-code-flow-rfc-im) for the credential and [DOCUMENTS.md](../documents/sync-google-docs.md#sync-with-a-google-doc) for the setup end to end. A Google access token stored as a `$cred:` also works, for a one-hour test only.
 
 **Unset scope gates.** `memory_scopes` and `evaluation_scopes` used to deny everything when empty. They now resolve, at run time, to what the caller already owns: `memory_scopes` to `user` (plus `tenant` for a non-isolated tenant member) and `evaluation_scopes` to `[submit_self]`. Two yaml-only gates follow the same rule: unset `sql_scopes` resolves to `[user]` and unset `history_scope` to `[user]`. The three `user` defaults need a `user_id` on the run; a run without one gets nothing. `agent_def_scopes` and `volume_def_scopes` are unchanged: empty still denies.
 
