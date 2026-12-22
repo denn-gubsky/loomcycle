@@ -33,7 +33,7 @@ func buildMediaTool(cfg *config.Config, reg providerGetter, sched *concurrency.C
 		}
 		engines[name] = builtin.MediaEngine{Provider: ref.Provider, Model: ref.Model, License: ref.License, Images: g}
 		if _, err := reg.Get(ref.Provider); err != nil {
-			slog.Warn("media: a profile's provider is not available, so its calls will fail", "profile", name, "provider", ref.Provider, "err", err)
+			slog.Warn("media: a profile's provider is not available, so its calls will fail", "profile", name, "provider", ref.Provider)
 			continue
 		}
 		slog.Info("media: profile", "name", name, "makes", cfg.Media.Profiles[name].Makes, "provider", ref.Provider, "model", ref.Model)

@@ -11,6 +11,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -523,6 +524,34 @@ func TestMedia_NeedsARunWithAnInbox(t *testing.T) {
 	r.refused(t, genArgs(""), "no_run")
 	r.ctx = inboxtest.NewWithoutDynamicRoot(t, "r1").Ctx
 	r.refused(t, genArgs(""), "no_run")
+}
+
+// An engine's answer can quote the prompt, and a transport error the operator's
+// host: the log names the profile and the kind of failure, never the text.
+func TestMedia_AnEngineErrorIsLoggedByItsClass(t *testing.T) {
+	var log bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	for _, tc := range []struct {
+		err   error
+		class string
+	}{
+		{errors.New("openai-image 429: slow down, SECRETWORD"), "rate_limited"},
+		{errors.New("openai-image 401: bad key, SECRETWORD"), "key_refused"},
+		{errors.New("openai-image 400: SECRETWORD"), "permanent"},
+		{fmt.Errorf("SECRETWORD: %w", providers.ErrGenerationUnknown), "unknown"},
+	} {
+		log.Reset()
+		r := newMediaRig(t)
+		r.engine.errs = []error{tc.err}
+		if _, res := r.call(t, genArgs("")); !res.IsError || strings.Contains(res.Text, "SECRETWORD") {
+			t.Errorf("%v: %s", tc.err, res.Text)
+		}
+		if got := log.String(); strings.Contains(got, "SECRETWORD") || !strings.Contains(got, "error_class="+tc.class) || !strings.Contains(got, "profile=photo") {
+			t.Errorf("%v logged %s", tc.err, got)
+		}
+	}
 }
 
 // TestMediaHelp_EveryExampleIsACallTheToolTakes — the article cannot drift from
