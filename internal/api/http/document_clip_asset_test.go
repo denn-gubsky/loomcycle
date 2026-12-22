@@ -17,7 +17,7 @@ import (
 func TestDocumentRoute_TakesALargeClipAndNothingElseAsLarge(t *testing.T) {
 	f := newBrowseFixture(t)
 	alice := auth.Principal{TenantID: "tnt", Subject: "alice", Scopes: []string{auth.ScopeTenant}}
-	const slow = time.Minute // megabytes under the race detector
+	const slow = time.Minute                                      // megabytes under the race detector
 	b64 := base64.StdEncoding.EncodeToString(make([]byte, 7<<20)) // over 8 MiB as text
 	asset := func(mt string) string {
 		return fmt.Sprintf(`{"op":"set_asset","scope":"user","id":%q,"media_type":%q,"data":%q}`, f.secretChunk, mt, b64)
