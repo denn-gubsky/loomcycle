@@ -159,9 +159,4 @@ func testModelConfigPolicy(t *testing.T, s store.Store) {
 	if list, err := s.ModelConfigPolicyList(ctx); err != nil || !reflect.DeepEqual(list, []store.ModelConfigPolicyRow{acme}) {
 		t.Errorf("list = %+v, %v", list, err)
 	}
-	for _, want := range []bool{true, false} {
-		if had, err := s.ModelConfigPolicyDelete(ctx, "acme"); err != nil || had != want {
-			t.Errorf("delete = %v, %v; want %v", had, err, want)
-		}
-	}
 }

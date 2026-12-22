@@ -24,6 +24,16 @@ const InvalidateTopic = "loomcycle.model_config_changed"
 // which makes up for a lost announcement.
 const RefreshInterval = time.Minute
 
+const (
+	// readTimeout bounds one read of the store, which every other reader waits
+	// behind.
+	readTimeout = 10 * time.Second
+	// failureHold is how long a failed first read answers for the runs that
+	// come after it. Each of them trying the store again, one behind the
+	// other, would turn an outage into a queue.
+	failureHold = time.Second
+)
+
 // ErrUnavailable means a tenant's stored configuration is not known here: the
 // store could not be read, or it holds a document this version cannot. The
 // run is refused rather than sent to the operator's models. The tenant may
@@ -39,9 +49,12 @@ type Manager struct {
 	bpMu sync.Mutex
 	bp   coord.Backplane
 
-	// refreshMu serialises Refresh from its read to its swap, so an older
-	// read never replaces a newer one: a write's own refresh starts after it.
-	refreshMu sync.Mutex
+	// reading is held from a refresh's read to its swap, so an older read never
+	// replaces a newer one: a write's own refresh starts after it. A channel,
+	// so a run waiting for it still ends at its own deadline.
+	reading  chan struct{}
+	failedAt time.Time // of the last refresh, with reading held; zero after one that worked
+	failure  error
 
 	mu     sync.RWMutex
 	stored *stored // nil until the first successful refresh
@@ -72,45 +85,122 @@ type heldPolicy struct {
 // NewManager builds a Manager over the store. base returns the operator's
 // running config, which a reload replaces.
 func NewManager(st store.ModelConfigStore, base func() *config.Config) *Manager {
-	return &Manager{st: st, base: base}
+	return &Manager{st: st, base: base, reading: make(chan struct{}, 1)}
 }
 
 // Refresh re-reads every layer and policy. On an error the copy held stays.
 func (m *Manager) Refresh(ctx context.Context) error {
-	m.refreshMu.Lock()
-	defer m.refreshMu.Unlock()
-	rows, err := m.st.ModelConfigCurrent(ctx)
+	if err := m.lockReading(ctx); err != nil {
+		return err
+	}
+	defer m.unlockReading()
+	return m.refresh(ctx)
+}
+
+func (m *Manager) lockReading(ctx context.Context) error {
+	select {
+	case m.reading <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("model configuration: %w", ctx.Err())
+	}
+}
+
+func (m *Manager) unlockReading() { <-m.reading }
+
+// refresh is Refresh with reading held.
+func (m *Manager) refresh(ctx context.Context) error {
+	m.mu.RLock()
+	was := m.stored
+	m.mu.RUnlock()
+	s, err := m.read(ctx, was)
 	if err != nil {
-		return fmt.Errorf("model configuration: %w", err)
-	}
-	policies, err := m.st.ModelConfigPolicyList(ctx)
-	if err != nil {
-		return fmt.Errorf("model configuration: %w", err)
-	}
-	s := &stored{tenants: map[string]held{}, policies: map[string]heldPolicy{}}
-	for _, r := range rows {
-		h := held{row: r}
-		if h.layer, h.err = Decode([]byte(r.Body)); h.err != nil {
-			slog.Error("model configuration: a stored document cannot be read; the runs it applies to are refused",
-				"scope", r.Scope, "tenant", r.TenantID, "revision", r.Revision, "err", h.err)
+		if ctx.Err() == nil { // the store's failure, not a caller that left
+			m.failedAt, m.failure = time.Now(), err
 		}
-		if r.Scope == store.ModelConfigDeployment {
-			s.deployment = h
-		} else {
-			s.tenants[r.TenantID] = h
-		}
+		return err
 	}
-	for _, r := range policies {
-		h := heldPolicy{row: r}
-		if h.policy, _, h.err = DecodePolicy([]byte(r.Body)); h.err != nil {
-			slog.Error("model configuration: a stored tenant policy cannot be read; the tenant's runs are refused", "tenant", r.TenantID, "err", h.err)
-		}
-		s.policies[r.TenantID] = h
+	m.failedAt, m.failure = time.Time{}, nil
+	if s == was {
+		return nil
 	}
 	m.mu.Lock()
 	m.stored = s
 	m.mu.Unlock()
 	return nil
+}
+
+// read reads every layer and policy. What did not change since was is taken
+// from it, and was itself is returned when nothing did: the tenants' merged
+// configurations are then still good, and a document that cannot be read is
+// logged once and not every minute.
+func (m *Manager) read(ctx context.Context, was *stored) (*stored, error) {
+	ctx, cancel := context.WithTimeout(ctx, readTimeout)
+	defer cancel()
+	rows, err := m.st.ModelConfigCurrent(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("model configuration: %w", err)
+	}
+	policies, err := m.st.ModelConfigPolicyList(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("model configuration: %w", err)
+	}
+	first := was == nil
+	if first {
+		was = &stored{}
+	}
+	s := &stored{tenants: map[string]held{}, policies: map[string]heldPolicy{}}
+	same := !first && len(policies) == len(was.policies)
+	layers := len(was.tenants)
+	if was.deployment.row.Revision > 0 {
+		layers++
+	}
+	same = same && len(rows) == layers
+	for _, r := range rows {
+		prev, dst := was.tenants[r.TenantID], s.tenants
+		if r.Scope == store.ModelConfigDeployment {
+			prev, dst = was.deployment, nil
+		}
+		h := prev
+		if prev.row.Revision != r.Revision || prev.row.Body != r.Body {
+			same = false
+			if h = hold(r); h.err != nil {
+				slog.Error("model configuration: a stored document cannot be read; the runs it applies to are refused",
+					"scope", r.Scope, "tenant", r.TenantID, "revision", r.Revision, "err", h.err)
+			}
+		}
+		if dst == nil {
+			s.deployment = h
+		} else {
+			dst[r.TenantID] = h
+		}
+	}
+	for _, r := range policies {
+		h, had := was.policies[r.TenantID]
+		if !had || h.row.Body != r.Body {
+			same = false
+			if h = holdPolicy(r); h.err != nil {
+				slog.Error("model configuration: a stored tenant policy cannot be read; the tenant's runs are refused", "tenant", r.TenantID, "err", h.err)
+			}
+		}
+		s.policies[r.TenantID] = h
+	}
+	if same {
+		return was, nil
+	}
+	return s, nil
+}
+
+func hold(r store.ModelConfigRow) held {
+	h := held{row: r}
+	h.layer, h.err = Decode([]byte(r.Body))
+	return h
+}
+
+func holdPolicy(r store.ModelConfigPolicyRow) heldPolicy {
+	h := heldPolicy{row: r}
+	h.policy, _, h.err = DecodePolicy([]byte(r.Body))
+	return h
 }
 
 // current returns the held copy, reading the store first when nothing has been
@@ -122,7 +212,20 @@ func (m *Manager) current(ctx context.Context) (*stored, error) {
 	if s != nil {
 		return s, nil
 	}
-	if err := m.Refresh(ctx); err != nil {
+	if err := m.lockReading(ctx); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
+	}
+	defer m.unlockReading()
+	m.mu.RLock()
+	s = m.stored
+	m.mu.RUnlock()
+	if s != nil {
+		return s, nil // read while this one waited
+	}
+	if m.failure != nil && time.Since(m.failedAt) < failureHold {
+		return nil, fmt.Errorf("%w: %v", ErrUnavailable, m.failure)
+	}
+	if err := m.refresh(ctx); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
 	}
 	m.mu.RLock()
@@ -205,6 +308,10 @@ func (m *Manager) TenantProblems(ctx context.Context, base *config.Config, deplo
 	if deployment == nil {
 		deployment = s.deployment.layer
 	}
+	return s.tenantProblems(base, deployment), nil
+}
+
+func (s *stored) tenantProblems(base *config.Config, deployment *Layer) map[string][]Problem {
 	out := map[string][]Problem{}
 	for t, h := range s.tenants {
 		if h.err != nil || h.layer.Empty() {
@@ -218,7 +325,7 @@ func (m *Manager) TenantProblems(ctx context.Context, base *config.Config, deplo
 			out[t] = p
 		}
 	}
-	return out, nil
+	return out
 }
 
 // InvalidError is a change that would leave entries that cannot work.
@@ -251,6 +358,8 @@ type Change struct {
 	// Broken are the tenants whose own layer the change breaks (deployment
 	// changes only).
 	Broken map[string][]Problem
+
+	current store.ModelConfigRow // what Base names
 }
 
 // PlanPatch checks a merge patch against the layer's current revision.
@@ -259,11 +368,15 @@ func (m *Manager) PlanPatch(ctx context.Context, scope, tenant string, patch []b
 	if err != nil {
 		return nil, err
 	}
+	if h := hold(cur); h.err != nil {
+		return nil, fmt.Errorf("%w: the stored %s configuration (revision %d) cannot be read by this version, so it can only be removed or replaced by an earlier revision: %v",
+			ErrUnavailable, scope, cur.Revision, h.err)
+	}
 	l, body, err := Patch([]byte(cur.Body), patch)
 	if err != nil {
 		return nil, err
 	}
-	return m.plan(ctx, scope, tenant, cur.Revision, "update", l, body)
+	return m.plan(ctx, cur, "update", l, body)
 }
 
 // PlanDelete is the change that takes the whole layer away.
@@ -272,12 +385,15 @@ func (m *Manager) PlanDelete(ctx context.Context, scope, tenant string) (*Change
 	if err != nil {
 		return nil, err
 	}
-	return m.plan(ctx, scope, tenant, cur.Revision, "delete", &Layer{}, []byte("{}"))
+	return m.plan(ctx, cur, "delete", &Layer{}, []byte("{}"))
 }
 
 // PlanRestore is the change that makes an earlier revision the current one. It
 // is checked like any other: what that revision names may be gone.
 func (m *Manager) PlanRestore(ctx context.Context, scope, tenant string, revision int64) (*Change, error) {
+	if revision < 1 { // the store reads 0 as "the current one"
+		return nil, fmt.Errorf("%w: name the revision to restore", ErrInvalidLayer)
+	}
 	cur, err := m.row(ctx, scope, tenant, 0)
 	if err != nil {
 		return nil, err
@@ -290,7 +406,7 @@ func (m *Manager) PlanRestore(ctx context.Context, scope, tenant string, revisio
 	if err != nil {
 		return nil, err
 	}
-	return m.plan(ctx, scope, tenant, cur.Revision, "restore", l, []byte(old.Body))
+	return m.plan(ctx, cur, "restore", l, []byte(old.Body))
 }
 
 // row reads a revision from the store, not from the copy held here, which may
@@ -304,16 +420,40 @@ func (m *Manager) row(ctx context.Context, scope, tenant string, revision int64)
 	return r, err
 }
 
-func (m *Manager) plan(ctx context.Context, scope, tenant string, base int64, action string, l *Layer, body []byte) (*Change, error) {
+// planOn is what a change of cur is checked against: what is stored now, not
+// this replica's copy. A tenant's change reads its own rows only; one of the
+// deployment's reads every tenant's, to say which it breaks.
+func (m *Manager) planOn(ctx context.Context, cur store.ModelConfigRow) (*stored, error) {
+	if cur.Scope == store.ModelConfigDeployment {
+		m.mu.RLock()
+		was := m.stored
+		m.mu.RUnlock()
+		return m.read(ctx, was)
+	}
+	s := &stored{tenants: map[string]held{cur.TenantID: hold(cur)}, policies: map[string]heldPolicy{}}
+	dep, err := m.row(ctx, store.ModelConfigDeployment, "", 0)
+	if err != nil {
+		return nil, err
+	}
+	if s.deployment = hold(dep); s.deployment.err != nil {
+		return nil, fmt.Errorf("%w: the deployment's stored configuration cannot be read by this version: %v", ErrUnavailable, s.deployment.err)
+	}
+	pol, err := m.StoredPolicy(ctx, cur.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	if pol != nil {
+		s.policies[cur.TenantID] = holdPolicy(*pol)
+	}
+	return s, nil
+}
+
+func (m *Manager) plan(ctx context.Context, cur store.ModelConfigRow, action string, l *Layer, body []byte) (*Change, error) {
+	scope, tenant := cur.Scope, cur.TenantID
 	if len(body) > MaxLayerBytes {
 		return nil, fmt.Errorf("%w: the document would be %d bytes, and the limit is %d", ErrInvalidLayer, len(body), MaxLayerBytes)
 	}
-	// Both layers are read here, so a change is checked against what is stored
-	// now and not against this replica's copy.
-	if err := m.Refresh(ctx); err != nil {
-		return nil, err
-	}
-	s, err := m.current(ctx)
+	s, err := m.planOn(ctx, cur)
 	if err != nil {
 		return nil, err
 	}
@@ -322,15 +462,12 @@ func (m *Manager) plan(ctx context.Context, scope, tenant string, base int64, ac
 	if err != nil && scope == store.ModelConfigTenant {
 		return nil, err
 	}
-	c := &Change{Scope: scope, TenantID: tenant, Base: base, Action: action, Body: string(body)}
+	c := &Change{Scope: scope, TenantID: tenant, Base: cur.Revision, Action: action, Body: string(body), current: cur}
 	var without *Effective
 	if scope == store.ModelConfigDeployment {
 		c.Before, c.After = Build(cfg, s.deployment.layer, nil, pol), Build(cfg, l, nil, pol)
 		without = Build(cfg, nil, nil, pol)
 	} else {
-		if s.deployment.err != nil {
-			return nil, fmt.Errorf("%w: the deployment's stored configuration cannot be read by this version: %v", ErrUnavailable, s.deployment.err)
-		}
 		c.Before, c.After = Build(cfg, s.deployment.layer, s.tenants[tenant].layer, pol), Build(cfg, s.deployment.layer, l, pol)
 		without = Build(cfg, s.deployment.layer, nil, pol)
 	}
@@ -346,14 +483,7 @@ func (m *Manager) plan(ctx context.Context, scope, tenant string, base int64, ac
 		return nil, &InvalidError{Problems: broke}
 	}
 	if scope == store.ModelConfigDeployment {
-		now, err := m.TenantProblems(ctx, cfg, nil)
-		if err != nil {
-			return nil, err
-		}
-		then, err := m.TenantProblems(ctx, cfg, l)
-		if err != nil {
-			return nil, err
-		}
+		now, then := s.tenantProblems(cfg, s.deployment.layer), s.tenantProblems(cfg, l)
 		c.Broken = map[string][]Problem{}
 		for t, ps := range then {
 			for _, p := range ps {
@@ -367,12 +497,21 @@ func (m *Manager) plan(ctx context.Context, scope, tenant string, base int64, ac
 }
 
 // Commit stores a planned change, applies it here and announces it.
-// *store.ErrConflict when the layer moved on since it was planned.
+// *store.ErrConflict when the layer moved on since it was planned. A change
+// that changes nothing is not stored: it would push a real revision out of the
+// history.
 func (m *Manager) Commit(ctx context.Context, c *Change, by string) (store.ModelConfigRow, error) {
+	if c.Body == c.current.Body {
+		return c.current, nil
+	}
 	row, err := m.st.ModelConfigAppend(ctx, store.ModelConfigRow{
 		Scope: c.Scope, TenantID: c.TenantID, Body: c.Body, Action: c.Action, CreatedBy: by,
 	}, c.Base)
 	if err != nil {
+		var conflict *store.ErrConflict
+		if !errors.As(err, &conflict) {
+			m.Applied(ctx) // it may be stored all the same: the answer was lost
+		}
 		return store.ModelConfigRow{}, err
 	}
 	m.Applied(ctx)
@@ -380,23 +519,23 @@ func (m *Manager) Commit(ctx context.Context, c *Change, by string) (store.Model
 }
 
 // SetPolicy stores what tenant may change, or takes its policy away when body
-// is nil, and applies it.
+// is nil, and applies it. A policy taken away stays as an empty row: without
+// one, a restore of an older snapshot would bring the old policy back.
 func (m *Manager) SetPolicy(ctx context.Context, tenant string, body []byte, by string) error {
 	if body == nil {
-		if _, err := m.st.ModelConfigPolicyDelete(ctx, tenant); err != nil {
+		cur, err := m.StoredPolicy(ctx, tenant)
+		if err != nil || cur == nil {
 			return err
 		}
-	} else {
-		_, canonical, err := DecodePolicy(body)
-		if err != nil {
-			return err
-		}
-		if err := m.st.ModelConfigPolicyPut(ctx, store.ModelConfigPolicyRow{TenantID: tenant, Body: string(canonical), UpdatedBy: by}); err != nil {
-			return err
-		}
+		body = []byte("{}")
 	}
-	m.Applied(ctx)
-	return nil
+	_, canonical, err := DecodePolicy(body)
+	if err != nil {
+		return err
+	}
+	err = m.st.ModelConfigPolicyPut(ctx, store.ModelConfigPolicyRow{TenantID: tenant, Body: string(canonical), UpdatedBy: by})
+	m.Applied(ctx) // after an error too: the write may be stored and its answer lost
+	return err
 }
 
 // Layer is the stored document of one layer and its revision (0 and "{}" for
@@ -414,7 +553,7 @@ func (m *Manager) Revisions(ctx context.Context, scope, tenant string) ([]store.
 func (m *Manager) StoredPolicy(ctx context.Context, tenant string) (*store.ModelConfigPolicyRow, error) {
 	r, err := m.st.ModelConfigPolicyGet(ctx, tenant)
 	var nf *store.ErrNotFound
-	if errors.As(err, &nf) {
+	if errors.As(err, &nf) || err == nil && r.Body == "{}" {
 		return nil, nil
 	}
 	if err != nil {

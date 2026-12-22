@@ -106,3 +106,36 @@ func TestSnapshotModelConfig_WhatCannotBeCheckedIsSkipped(t *testing.T) {
 		}
 	}
 }
+
+// One damaged row must not make every capture of the deployment fail.
+func TestSnapshotModelConfig_ARowThatIsNotJSONIsLeftOut(t *testing.T) {
+	src, srcClose := newTestStore(t)
+	defer srcClose()
+	ctx := context.Background()
+	for tenant, body := range map[string]string{"acme": `{"tiers":{"low":["a"]}}`, "beta": `{"tiers":`} {
+		if _, err := src.ModelConfigAppend(ctx, store.ModelConfigRow{Scope: store.ModelConfigTenant, TenantID: tenant, Body: body}, 0); err != nil {
+			t.Fatal(err)
+		}
+		if err := src.ModelConfigPolicyPut(ctx, store.ModelConfigPolicyRow{TenantID: tenant, Body: body}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A policy that was taken away has nothing to carry.
+	if err := src.ModelConfigPolicyPut(ctx, store.ModelConfigPolicyRow{TenantID: "gone", Body: `{}`}); err != nil {
+		t.Fatal(err)
+	}
+	var env struct {
+		Sections map[string]json.RawMessage `json:"sections"`
+	}
+	raw := mustCapture(t, src)
+	if err := json.Unmarshal(raw, &env); err != nil {
+		t.Fatal(err)
+	}
+	var sec ModelConfigSection
+	if err := json.Unmarshal(env.Sections[migrations.SectionModelConfig], &sec); err != nil {
+		t.Fatalf("%v in %s", err, raw)
+	}
+	if len(sec.Layers) != 1 || sec.Layers[0].TenantID != "acme" || len(sec.Policies) != 1 || sec.Policies[0].TenantID != "acme" {
+		t.Errorf("section = %+v, want acme's only", sec)
+	}
+}

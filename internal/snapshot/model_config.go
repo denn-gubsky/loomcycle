@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/snapshot/migrations"
@@ -55,10 +56,21 @@ func captureModelConfig(ctx context.Context, s store.Store, out **ModelConfigSec
 		if r.Body == "{}" {
 			continue // taken away: nothing to carry
 		}
+		if !json.Valid([]byte(r.Body)) {
+			slog.WarnContext(ctx, "snapshot: a stored model configuration is not JSON and is left out", "scope", r.Scope, "tenant", r.TenantID, "revision", r.Revision)
+			continue
+		}
 		sec.Layers = append(sec.Layers, ModelConfigLayerEntry{Scope: r.Scope, TenantID: r.TenantID, Body: json.RawMessage(r.Body),
 			CreatedAt: r.CreatedAt.UTC(), CreatedBy: r.CreatedBy})
 	}
 	for _, p := range policies {
+		if p.Body == "{}" {
+			continue
+		}
+		if !json.Valid([]byte(p.Body)) {
+			slog.WarnContext(ctx, "snapshot: a stored model configuration policy is not JSON and is left out", "tenant", p.TenantID)
+			continue
+		}
 		sec.Policies = append(sec.Policies, ModelConfigPolicyEntry{TenantID: p.TenantID, Policy: json.RawMessage(p.Body),
 			UpdatedAt: p.UpdatedAt.UTC(), UpdatedBy: p.UpdatedBy})
 	}

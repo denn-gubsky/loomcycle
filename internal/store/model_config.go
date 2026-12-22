@@ -66,6 +66,4 @@ type ModelConfigStore interface {
 	ModelConfigPolicyGet(ctx context.Context, tenantID string) (ModelConfigPolicyRow, error)
 	// ModelConfigPolicyPut inserts or replaces the tenant's policy.
 	ModelConfigPolicyPut(ctx context.Context, row ModelConfigPolicyRow) error
-	// ModelConfigPolicyDelete reports whether there was one.
-	ModelConfigPolicyDelete(ctx context.Context, tenantID string) (bool, error)
 }

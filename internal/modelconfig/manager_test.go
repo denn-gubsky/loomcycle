@@ -244,6 +244,11 @@ func TestManager_AStoreThatCannotBeRead(t *testing.T) {
 		t.Fatalf("effective = %v, want ErrUnavailable", err)
 	}
 	st.broken.Store(false)
+	// Within failureHold the failure answers for the runs behind it.
+	if _, err := m.Effective(ctx, "acme"); !errors.Is(err, ErrUnavailable) {
+		t.Errorf("right after the failure: %v, want ErrUnavailable", err)
+	}
+	m.failedAt = m.failedAt.Add(-failureHold)
 	if got := first(f.effective(t, m, "acme"), "low"); got != "sonnet" {
 		t.Errorf("after the store is back acme runs on %s", got)
 	}
@@ -350,4 +355,245 @@ func TestManager_ReadsDuringWritesSeeAWholeConfiguration(t *testing.T) {
 	}
 	close(done)
 	wg.Wait()
+}
+
+func TestManager_ARefreshThatFindsNothingNewKeepsTheMergedConfiguration(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.patch(t, store.ModelConfigTenant, "acme", `{"tiers":{"low":["sonnet"]}}`)
+	acme, beta := f.effective(t, f.m, "acme"), f.effective(t, f.m, "beta")
+	if err := f.m.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if f.effective(t, f.m, "acme") != acme || f.effective(t, f.m, "beta") != beta {
+		t.Error("a refresh that read the same rows built every tenant's configuration again")
+	}
+	// Each kind of change is seen: a new layer, a new revision, a policy.
+	peer := NewManager(f.st, f.conf.Load)
+	for name, change := range map[string]func(){
+		"a deployment layer": func() {
+			if _, err := f.st.ModelConfigAppend(ctx, store.ModelConfigRow{Scope: store.ModelConfigDeployment, Body: `{"tiers":{"high":["cheap"]}}`}, 0); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"a revision": func() {
+			if _, err := f.st.ModelConfigAppend(ctx, store.ModelConfigRow{Scope: store.ModelConfigTenant, TenantID: "acme", Body: `{"tiers":{"low":["cheap"]}}`}, 1); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"a policy": func() {
+			if err := f.st.ModelConfigPolicyPut(ctx, store.ModelConfigPolicyRow{TenantID: "acme", Body: `{"operator_key":"deny"}`}); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		was := f.effective(t, peer, "acme")
+		change()
+		if err := peer.Refresh(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if f.effective(t, peer, "acme") == was {
+			t.Errorf("%s was not seen", name)
+		}
+	}
+}
+
+// gated holds each read of the layers after it has its rows.
+type gated struct {
+	store.ModelConfigStore
+	read, release chan struct{}
+}
+
+func (s *gated) ModelConfigCurrent(ctx context.Context) ([]store.ModelConfigRow, error) {
+	rows, err := s.ModelConfigStore.ModelConfigCurrent(ctx)
+	s.read <- struct{}{}
+	<-s.release
+	return rows, err
+}
+
+func TestManager_AnOlderReadDoesNotReplaceANewerOne(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	g := &gated{ModelConfigStore: f.st, read: make(chan struct{}, 4), release: make(chan struct{})}
+	m := NewManager(g, f.conf.Load)
+	older, newer := make(chan error, 1), make(chan error, 1)
+	go func() { older <- m.Refresh(ctx) }()
+	<-g.read // it has its rows: none
+	f.patch(t, store.ModelConfigTenant, "acme", `{"tiers":{"low":["sonnet"]}}`)
+
+	// A run that waits behind it still ends at its own deadline.
+	short, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
+	defer cancel()
+	if _, err := m.Effective(short, "acme"); !errors.Is(err, ErrUnavailable) {
+		t.Errorf("a run past its deadline: %v", err)
+	}
+
+	go func() { newer <- m.Refresh(ctx) }()
+	select {
+	case <-g.read:
+		t.Error("a second refresh read while the first had not finished: the first can then replace it")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(g.release)
+	if err := errors.Join(<-older, <-newer); err != nil {
+		t.Fatal(err)
+	}
+	if got := first(f.effective(t, m, "acme"), "low"); got != "sonnet" {
+		t.Errorf("acme runs on %s, the configuration of before its change", got)
+	}
+}
+
+func TestManager_AppliedOutlivesItsCaller(t *testing.T) {
+	f := newFixture(t)
+	_ = f.effective(t, f.m, "acme")
+	if _, err := f.st.ModelConfigAppend(context.Background(), store.ModelConfigRow{Scope: store.ModelConfigTenant, TenantID: "acme", Body: `{"tiers":{"low":["sonnet"]}}`}, 0); err != nil {
+		t.Fatal(err)
+	}
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	f.m.Applied(gone)
+	if got := first(f.effective(t, f.m, "acme"), "low"); got != "sonnet" {
+		t.Errorf("a stored change was not applied once its caller left: %s", got)
+	}
+}
+
+func TestManager_AChangeIsCheckedAgainstWhatIsStoredNow(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	stale := NewManager(f.st, f.conf.Load)
+	_ = f.effective(t, stale, "acme")
+	f.patch(t, store.ModelConfigDeployment, "", `{"hide":{"models":["sonnet"]},"tiers":{"middle":["cheap"]}}`)
+	if _, err := stale.PlanPatch(ctx, store.ModelConfigTenant, "acme", []byte(`{"tiers":{"low":["sonnet"]}}`)); !errors.Is(err, ErrInvalidLayer) {
+		t.Errorf("a tenant list of an alias the deployment hides: %v", err)
+	}
+	if err := f.st.ModelConfigPolicyPut(ctx, store.ModelConfigPolicyRow{TenantID: "acme", Body: `{"providers":["anthropic"]}`}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stale.PlanPatch(ctx, store.ModelConfigTenant, "acme", []byte(`{"tiers":{"low":["cheap"]}}`)); !errors.Is(err, ErrInvalidLayer) {
+		t.Errorf("a tenant list the policy refuses: %v", err)
+	}
+	// And a deployment change against a tenant layer this replica never saw.
+	f.patch(t, store.ModelConfigTenant, "beta", `{"tiers":{"low":["cheap"]}}`)
+	c, err := stale.PlanPatch(ctx, store.ModelConfigDeployment, "", []byte(`{"hide":{"models":["sonnet","cheap"]},"tiers":{"low":[{"provider":"openai","model":"m"}],"middle":[{"provider":"openai","model":"m"}]},"user_tiers":{"free":{"tiers":{"middle":[{"provider":"openai","model":"m"}],"high":[{"provider":"openai","model":"m"}]}}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Broken["beta"]) == 0 {
+		t.Error("the tenant it breaks is not named")
+	}
+}
+
+func TestManager_AnUnreadableDocumentIsNotTheWritersMistake(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	for scope, tenant := range map[string]string{store.ModelConfigDeployment: "", store.ModelConfigTenant: "acme"} {
+		if _, err := f.st.ModelConfigAppend(ctx, store.ModelConfigRow{Scope: scope, TenantID: tenant, Body: `{"from_the_future":1}`}, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	patch := []byte(`{"tiers":{"low":["sonnet"]}}`)
+	if _, err := f.m.Effective(ctx, "beta"); !errors.Is(err, ErrUnavailable) {
+		t.Errorf("a run under an unreadable deployment layer: %v", err)
+	}
+	for scope, tenant := range map[string]string{store.ModelConfigDeployment: "", store.ModelConfigTenant: "beta"} {
+		if _, err := f.m.PlanPatch(ctx, scope, tenant, patch); !errors.Is(err, ErrUnavailable) || errors.Is(err, ErrInvalidLayer) {
+			t.Errorf("a change of the %s configuration: %v, want ErrUnavailable", scope, err)
+		}
+	}
+	// Taking it away is the way out.
+	c, err := f.m.PlanDelete(ctx, store.ModelConfigDeployment, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.m.Commit(ctx, c, "ops"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.m.PlanPatch(ctx, store.ModelConfigTenant, "acme", patch); !errors.Is(err, ErrUnavailable) || errors.Is(err, ErrInvalidLayer) {
+		t.Errorf("a change over acme's unreadable document: %v, want ErrUnavailable", err)
+	}
+}
+
+func TestManager_OnlyARealChangeIsStored(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	r := f.patch(t, store.ModelConfigTenant, "acme", `{"tiers":{"low":["sonnet"]}}`)
+	if again := f.patch(t, store.ModelConfigTenant, "acme", `{"tiers":{"low":["sonnet"]}}`); again.Revision != r.Revision {
+		t.Errorf("the same document became revision %d", again.Revision)
+	}
+	c, err := f.m.PlanDelete(ctx, store.ModelConfigTenant, "beta")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if none, err := f.m.Commit(ctx, c, "ops"); err != nil || none.Revision != 0 {
+		t.Errorf("removing a layer that was never set stored revision %d, %v", none.Revision, err)
+	}
+	for _, rev := range []int64{0, -1} {
+		if _, err := f.m.PlanRestore(ctx, store.ModelConfigTenant, "acme", rev); !errors.Is(err, ErrInvalidLayer) {
+			t.Errorf("restore of revision %d: %v", rev, err)
+		}
+	}
+}
+
+// lostAck stores a write and then reports that it failed.
+type lostAck struct{ store.ModelConfigStore }
+
+func (s lostAck) ModelConfigAppend(ctx context.Context, r store.ModelConfigRow, base int64) (store.ModelConfigRow, error) {
+	if _, err := s.ModelConfigStore.ModelConfigAppend(ctx, r, base); err != nil {
+		return store.ModelConfigRow{}, err
+	}
+	return store.ModelConfigRow{}, errors.New("connection reset")
+}
+
+func (s lostAck) ModelConfigPolicyPut(ctx context.Context, r store.ModelConfigPolicyRow) error {
+	_ = s.ModelConfigStore.ModelConfigPolicyPut(ctx, r)
+	return errors.New("connection reset")
+}
+
+func TestManager_AWriteWhoseAnswerWasLostIsStillApplied(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	m := NewManager(lostAck{f.st}, f.conf.Load)
+	_ = f.effective(t, m, "acme")
+	c, err := m.PlanPatch(ctx, store.ModelConfigTenant, "acme", []byte(`{"tiers":{"low":["sonnet"]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Commit(ctx, c, "ops"); err == nil {
+		t.Fatal("the error was swallowed")
+	}
+	if got := first(f.effective(t, m, "acme"), "low"); got != "sonnet" {
+		t.Errorf("acme runs on %s while the store holds its change", got)
+	}
+	if err := m.SetPolicy(ctx, "acme", []byte(`{"operator_key":"deny"}`), "ops"); err == nil {
+		t.Fatal("the error was swallowed")
+	}
+	if got := f.effective(t, m, "acme").Policy.OperatorKey; got != OperatorKeyDeny {
+		t.Errorf("operator key %s while the store denies it", got)
+	}
+}
+
+func TestManager_APolicyTakenAwayLeavesItsMark(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	if err := f.m.SetPolicy(ctx, "acme", nil, "ops"); err != nil {
+		t.Fatal(err)
+	}
+	if list, _ := f.st.ModelConfigPolicyList(ctx); len(list) != 0 {
+		t.Errorf("removing no policy stored %+v", list)
+	}
+	for _, body := range [][]byte{[]byte(`{"self_service":false}`), nil} {
+		if err := f.m.SetPolicy(ctx, "acme", body, "ops"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if p, err := f.m.StoredPolicy(ctx, "acme"); p != nil || err != nil {
+		t.Errorf("stored policy = %+v, %v; want none", p, err)
+	}
+	if !f.effective(t, f.m, "acme").Policy.SelfService {
+		t.Error("the removed policy still applies")
+	}
+	// The row a snapshot restore looks for.
+	if r, err := f.st.ModelConfigPolicyGet(ctx, "acme"); err != nil || r.Body != "{}" {
+		t.Errorf("row = %+v, %v", r, err)
+	}
 }
