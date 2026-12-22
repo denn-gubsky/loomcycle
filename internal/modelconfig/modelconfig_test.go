@@ -616,6 +616,15 @@ func TestBuild_ATenantCannotBringAHiddenCodeNameBackAsAModel(t *testing.T) {
 			t.Errorf("%s came back as a model: %v", what, err)
 		}
 	}
+	// Bringing the user tier back without its code list is no way round it: the
+	// tier would then run the library's.
+	e = Build(c, dep, layer(t, `{"user_tiers":{"ops":{"tiers":{"middle":["cheap"]}}},"tiers":{"high":["cheap"]}}`), DefaultPolicy())
+	if err := e.TierProblem("ops", "high"); err == nil || !strings.Contains(err.Error(), "runs agents as code") {
+		t.Errorf("a code list left out of the user tier brought back: %v", err)
+	}
+	if err := e.TierProblem("ops", "middle"); err != nil {
+		t.Errorf("a tier that never ran code: %v", err)
+	}
 }
 
 func TestBuild_AnAliasBroughtBackKeepsItsMeaningBesideAProvider(t *testing.T) {
