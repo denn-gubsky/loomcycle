@@ -1,12 +1,15 @@
 package main
 
 import (
-	"github.com/denn-gubsky/loomcycle/internal/providerbuild"
+	"context"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/embedded"
+	"github.com/denn-gubsky/loomcycle/internal/providerbuild"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 )
 
@@ -56,18 +59,24 @@ func TestNewProviderResolver_NoProvidersBlock_BackCompat(t *testing.T) {
 		t.Errorf("anthropic ID() = %q, want %q", ap.ID(), "anthropic")
 	}
 
-	// Byte-identical pre-P2a "not configured" errors for the unkeyed built-ins.
-	wantErr := map[string]string{
-		"openai":   "openai provider not configured (set OPENAI_API_KEY)",
-		"deepseek": "deepseek provider not configured (set DEEPSEEK_API_KEY)",
-		"gemini":   "gemini provider not configured (set GEMINI_API_KEY)",
-		"ollama":   "ollama provider not configured (set OLLAMA_API_KEY for hosted ollama.com; use provider id \"ollama-local\" for a local-network Ollama)",
-	}
-	for id, want := range wantErr {
-		_, err := pr.Get(id)
-		if err == nil || err.Error() != want {
-			t.Errorf("Get(%s) error = %v, want %q", id, err, want)
+	// An unkeyed built-in is there for a run that brings its own key, and
+	// refuses every other call, naming the key it needs.
+	for id, key := range map[string]string{
+		"openai": "OPENAI_API_KEY", "deepseek": "DEEPSEEK_API_KEY", "gemini": "GEMINI_API_KEY", "ollama": "OLLAMA_API_KEY",
+	} {
+		p, err := pr.Get(id)
+		if err != nil {
+			t.Errorf("Get(%s): %v", id, err)
+			continue
 		}
+		_, err = p.Call(context.Background(), providers.Request{Model: "m", Messages: []providers.Message{{Role: "user"}}})
+		if !errors.Is(err, providers.ErrOperatorKeyForbidden) || !strings.Contains(err.Error(), key) {
+			t.Errorf("%s call without a key: err = %v, want a refusal naming %s", id, err, key)
+		}
+	}
+	// One that is switched off, rather than missing a key, is still not there.
+	if _, err := pr.Get("ollama-local"); err == nil || !strings.Contains(err.Error(), "not configured") {
+		t.Errorf("Get(ollama-local) error = %v, want not configured", err)
 	}
 
 	// An id the config never declares is "unknown provider", not "not configured".

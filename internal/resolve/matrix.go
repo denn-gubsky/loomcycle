@@ -315,6 +315,10 @@ type Resolver struct {
 // MarkStalled / the periodic probe loop.
 type Availability struct {
 	// Excluded means the provider was deliberately not probed
+
+	// OwnKeyOnly marks an excluded provider that a run holding its own key for
+	// it can still call: the operator holds none (SetOwnKeyOnly).
+	OwnKeyOnly bool
 	// because no API key (or for Ollama, no base URL) was
 	// configured. Distinct from Reachable=false (which means probe
 	// attempted and failed) so operators reading Snapshot() can
@@ -833,6 +837,11 @@ func (r *Resolver) ReloadPolicy(libraryPriority []string, libraryTiers map[strin
 // This keeps isAvailableLocked free of lock upgrades on the hot path.
 func (r *Resolver) isAvailableLocked(provider, model, owner string) bool {
 	avail, ok := r.matrix[provider]
+	if ok && avail.OwnKeyOnly {
+		// Nobody probed it, so nothing says what it lists: the run's own call
+		// finds out, and a failure is held against its key.
+		return owner != "" && r.usableLocked(owner, provider, model, ModelStatus{}, time.Now())
+	}
 	if !ok || avail.Excluded || !avail.Reachable {
 		return false
 	}
@@ -943,6 +952,7 @@ func (r *Resolver) SetReachable(provider string, reachable bool, listedModels []
 	// failed, Reachable goes false but Excluded stays cleared —
 	// "we tried, it didn't work" is distinct from "we didn't try".
 	avail.Excluded = false
+	avail.OwnKeyOnly = false
 	avail.Reachable = reachable
 	avail.LastCheck = time.Now()
 	avail.LastError = lastErr
@@ -1035,7 +1045,9 @@ func (r *Resolver) SetProviderReachable(provider string, reachable bool) {
 // definitionally not reachable) and is idempotent — safe to call on
 // every probe sweep without side effects beyond updating LastCheck
 // and LastError.
-func (r *Resolver) SetExcluded(provider, reason string) {
+func (r *Resolver) SetExcluded(provider, reason string) { r.setExcluded(provider, reason, false) }
+
+func (r *Resolver) setExcluded(provider, reason string, ownKeyOnly bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	avail, ok := r.matrix[provider]
@@ -1044,6 +1056,7 @@ func (r *Resolver) SetExcluded(provider, reason string) {
 		r.matrix[provider] = avail
 	}
 	avail.Excluded = true
+	avail.OwnKeyOnly = ownKeyOnly
 	avail.Reachable = false
 	avail.LastCheck = time.Now()
 	avail.LastError = reason
@@ -1204,11 +1217,12 @@ func (r *Resolver) Snapshot() map[string]Availability {
 			models[m] = s
 		}
 		out[provider] = Availability{
-			Excluded:  avail.Excluded,
-			Reachable: avail.Reachable,
-			Models:    models,
-			LastCheck: avail.LastCheck,
-			LastError: avail.LastError,
+			Excluded:   avail.Excluded,
+			OwnKeyOnly: avail.OwnKeyOnly,
+			Reachable:  avail.Reachable,
+			Models:     models,
+			LastCheck:  avail.LastCheck,
+			LastError:  avail.LastError,
 		}
 	}
 	return out

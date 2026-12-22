@@ -2,11 +2,13 @@ package http
 
 import (
 	"context"
+	"fmt"
 	"sync"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/resolve"
+	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -91,7 +93,7 @@ func (s *Server) usedKeyOwner(k *runKeys, provider string) string {
 // operator's.
 func (s *Server) keyOwner(k *runKeys, provider string) string {
 	name := s.providerKeyName(provider)
-	if name == "" {
+	if k == nil || name == "" {
 		return ""
 	}
 	scope, scopeID, ok := s.credHolder(k.ctx, k.tenantID, k.agentName, k.userID, name)
@@ -114,9 +116,32 @@ func (s *Server) providerKeyName(provider string) string {
 	return kp.KeyEnvName()
 }
 
+// offRunKeys is whose keys a call made with no run may use: the identity
+// withOffRunCredentials stamped on ctx.
+func offRunKeys(ctx context.Context) *runKeys {
+	id := tools.RunIdentity(ctx)
+	return &runKeys{ctx: ctx, tenantID: id.TenantID, userID: id.UserID}
+}
+
+// checkOwnKey refuses provider to a run without its own key for it when the
+// operator has none either, before the run starts and with the answer a
+// provider that is not configured gets.
+func (s *Server) checkOwnKey(k *runKeys, provider string) error {
+	if s.resolver == nil || !s.resolver.OwnKeyOnly(provider) || len(s.keyOwnersOf(k, provider)) > 0 {
+		return nil
+	}
+	return s.notConfigured(provider)
+}
+
+func (s *Server) notConfigured(provider string) error {
+	return fmt.Errorf("%w: %s provider not configured (set %s, or store a credential of that name)",
+		runner.ErrUnknownProvider, provider, s.providerKeyName(provider))
+}
+
 // keyOwners fills resolve.AgentRequest.KeyOwners for req's candidates. Only
-// providers with feedback held against them are looked up: with none, whose key
-// it is decides nothing, and the common resolution reads no credential.
+// providers with feedback held against them, or that need the run's own key,
+// are looked up: for any other whose key it is decides nothing, and the common
+// resolution reads no credential.
 func (s *Server) keyOwners(k *runKeys, req resolve.AgentRequest) map[string]string {
 	if s.credHolder == nil {
 		return nil
@@ -143,7 +168,7 @@ func (s *Server) keyOwnersOf(k *runKeys, providerIDs ...string) map[string]strin
 			continue
 		}
 		seen[id] = true
-		if !s.resolver.HasFeedback(id) {
+		if !s.resolver.HasFeedback(id) && !s.resolver.OwnKeyOnly(id) {
 			continue
 		}
 		if owner := s.keyOwner(k, id); owner != "" {

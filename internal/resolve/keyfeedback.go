@@ -138,6 +138,20 @@ func (r *Resolver) HasFeedback(provider string) bool {
 	return false
 }
 
+// SetOwnKeyOnly records a provider the operator holds no key for but a run with
+// its own key can call. It is excluded for everyone else. Nothing probes it, so
+// its models are not known: a concrete model is tried, and a model pattern has
+// no catalogue to match and is passed over.
+func (r *Resolver) SetOwnKeyOnly(provider, reason string) { r.setExcluded(provider, reason, true) }
+
+// OwnKeyOnly reports whether only a run with its own key can call provider.
+func (r *Resolver) OwnKeyOnly(provider string) bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	avail, ok := r.matrix[provider]
+	return ok && avail.OwnKeyOnly
+}
+
 // usableLocked reports whether a listed model is neither stalled nor cooling
 // for owner's key. Caller holds r.mu.
 func (r *Resolver) usableLocked(owner, provider, model string, st ModelStatus, now time.Time) bool {
@@ -158,6 +172,17 @@ func (r *Resolver) SnapshotFor(owners map[string]string) map[string]Availability
 	for provider, owner := range owners {
 		if owner == "" {
 			continue
+		}
+		if a := out[provider]; a.OwnKeyOnly {
+			// Usable to this caller, whose own calls are all that is known of it.
+			a.Excluded, a.Reachable = false, true
+			a.Models = map[string]ModelStatus{}
+			for k := range r.keyFeedback {
+				if k.owner == owner && k.provider == provider {
+					a.Models[k.model] = ModelStatus{Listed: true}
+				}
+			}
+			out[provider] = a
 		}
 		for model, st := range out[provider].Models {
 			f := r.keyFeedback[keyFeedbackKey{owner, provider, model}]

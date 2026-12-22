@@ -98,6 +98,12 @@ func (s *Server) handleProviderModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The list is read with the operator's key.
+	if err := s.checkOwnKey(nil, id); err != nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "provider_unavailable", err.Error())
+		return
+	}
+
 	ctx, cancel := context.WithTimeout(r.Context(), listModelsTimeout)
 	defer cancel()
 

@@ -75,6 +75,7 @@ func (s *Server) handleLLMChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer d.release()
+	r = r.WithContext(d.ctx)
 
 	if req.Stream {
 		s.serveLLMChatStream(w, r, &req, d.requestID, d.providerID, d.modelID, d.provider, d.provReq, d.startedAt)
@@ -91,6 +92,9 @@ func (s *Server) handleLLMChat(w http.ResponseWriter, r *http.Request) {
 // place — the shim is a wire-format translator, not a separate
 // dispatch path.
 type gatewayDispatch struct {
+	// ctx is the request's, with what picks the call's provider key on it; the
+	// call must be made on it.
+	ctx        context.Context
 	requestID  string
 	providerID string
 	modelID    string
@@ -114,20 +118,9 @@ func (s *Server) prepareGatewayDispatch(w http.ResponseWriter, r *http.Request, 
 		req.MaxTokens = llmGatewayDefaultMaxTokens
 	}
 
-	// RFC AX (fail-closed): the gateway calls provider.Call directly and does NOT
-	// wire the RFC AR credential-override path, so a restricted principal has no
-	// way to bring its own key here — it would spend the operator's key. Both run
-	// enforcement layers (credential-aware routing + the driver backstop) are on
-	// the agent-run path, not this bypass, so refuse at the choke point shared by
-	// /v1/_llm/chat + /v1/chat/completions, both stream and non-stream, before any
-	// bytes are written (a proper 403, which a mid-stream SSE refusal can't give).
-	// Gate-off ⇒ operatorKeyRestrictedForCtx is always false ⇒ byte-identical for
-	// every existing token. BYO-key gateway support (a restricted tenant presenting
-	// its own CredentialDef on the gateway) is a separate future enhancement.
-	if s.operatorKeyRestrictedForCtx(r.Context()) {
-		writeJSONError(w, http.StatusForbidden, "operator_key_restricted", operatorKeyRestrictedMsg)
-		return gatewayDispatch{}, false
-	}
+	// The call is made on the caller's own stored key when it has one, as a
+	// run's is, and a restricted caller (RFC AX) never on the operator's.
+	ctx := s.withOffRunCredentials(r.Context(), s.operatorKeyRestrictedForCtx(r.Context()))
 
 	// The caller's token budget, checked as a run's admission checks it. A
 	// gateway call spends the same tokens a run does; without this a caller at
@@ -140,10 +133,14 @@ func (s *Server) prepareGatewayDispatch(w http.ResponseWriter, r *http.Request, 
 	requestID := newRequestID()
 	startedAt := time.Now()
 
-	providerID, modelID, effort, err := s.resolveGatewayRequest(r.Context(), req)
+	providerID, modelID, effort, err := s.resolveGatewayRequest(ctx, req)
 	var denied *errACLDenied
 	if errors.As(err, &denied) {
 		writeACLDenied(w, denied.surface, denied.decision)
+		return gatewayDispatch{}, false
+	}
+	if errors.Is(err, resolve.ErrOperatorKeyRestricted) {
+		writeJSONError(w, http.StatusForbidden, "operator_key_restricted", operatorKeyRestrictedMsg)
 		return gatewayDispatch{}, false
 	}
 	if err != nil {
@@ -156,6 +153,17 @@ func (s *Server) prepareGatewayDispatch(w http.ResponseWriter, r *http.Request, 
 	}
 	provider, err := s.providers.Get(providerID)
 	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, "provider_unavailable", err.Error())
+		return gatewayDispatch{}, false
+	}
+	keys := offRunKeys(ctx)
+	// Both asked before the first byte is written: the driver would refuse the
+	// call too, but inside a stream that has already answered 200.
+	if !providers.OperatorKeyAllowed(ctx) && !s.providerKeyable(ctx, providerID, keys.tenantID, keys.userID) {
+		writeJSONError(w, http.StatusForbidden, "operator_key_restricted", operatorKeyRestrictedMsg)
+		return gatewayDispatch{}, false
+	}
+	if err := s.checkOwnKey(keys, providerID); err != nil {
 		writeJSONError(w, http.StatusBadRequest, "provider_unavailable", err.Error())
 		return gatewayDispatch{}, false
 	}
@@ -173,7 +181,7 @@ func (s *Server) prepareGatewayDispatch(w http.ResponseWriter, r *http.Request, 
 	// The provider Hold returns makes the request's one call: when the provider
 	// is capped it is the driver itself, on the call slot already held.
 	held := provider
-	release, err := s.acquireDirectSlots(r.Context(), req.UserID, func(ctx context.Context) (func(), error) {
+	release, err := s.acquireDirectSlots(ctx, req.UserID, func(ctx context.Context) (func(), error) {
 		p, rel, err := lanegate.Hold(ctx, provider, provReq)
 		if err == nil {
 			held = p
@@ -187,6 +195,7 @@ func (s *Server) prepareGatewayDispatch(w http.ResponseWriter, r *http.Request, 
 	provider = held
 
 	return gatewayDispatch{
+		ctx:        ctx,
 		requestID:  requestID,
 		providerID: providerID,
 		modelID:    modelID,
@@ -287,7 +296,7 @@ func (s *Server) serveLLMChatJSON(
 ) {
 	ch, meter, err := s.callGateway(r.Context(), provider, provReq)
 	if err != nil {
-		writeJSONError(w, http.StatusBadGateway, "provider_call_failed", err.Error())
+		writeGatewayCallError(w, err)
 		return
 	}
 	// Deferred: however this function leaves, the call is settled.
@@ -302,6 +311,17 @@ func (s *Server) serveLLMChatJSON(
 		resp.Usage.InputTokens, resp.Usage.OutputTokens, resp.StopReason,
 		time.Since(startedAt), nil)
 	writeJSONOK(w, resp)
+}
+
+// writeGatewayCallError answers a call that failed before it streamed anything.
+// The caller's own key being unusable (expired, for one) is for the caller to
+// fix: a 502 would have its client retry it.
+func writeGatewayCallError(w http.ResponseWriter, err error) {
+	if errors.Is(err, providers.ErrCredentialUnusable) {
+		writeJSONError(w, http.StatusBadRequest, "credential_unusable", err.Error())
+		return
+	}
+	writeJSONError(w, http.StatusBadGateway, "provider_call_failed", err.Error())
 }
 
 // serveLLMChatStream proxies the provider event channel out as SSE
@@ -474,6 +494,12 @@ func (s *Server) resolveGatewayRequest(ctx context.Context, req *llmChatRequest)
 		Tier:        tier,
 		UserTier:    s.userTierOverlay(req.UserTier),
 	}
+	// Judged by the key the call will use, as a run's resolution is.
+	keys := offRunKeys(ctx)
+	if !providers.OperatorKeyAllowed(ctx) {
+		r.KeyableProviders = s.keyableProvidersFor(ctx, r, keys.tenantID, "", keys.userID)
+	}
+	r.KeyOwners = s.keyOwners(keys, r)
 	dec, err := s.resolveInference(ctx, r)
 	if err != nil {
 		return "", "", "", err

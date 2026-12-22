@@ -129,3 +129,47 @@ func TestKeyFeedback_SnapshotForShowsTheCallersKey(t *testing.T) {
 		t.Errorf("operator view = %+v, want its rate limit and not the tenant's stall", op)
 	}
 }
+
+// A provider the operator has no key for serves a run with its own key, and is
+// excluded for every other.
+func TestOwnKeyOnly_ServesOnlyARunWithItsOwnKey(t *testing.T) {
+	r := NewResolver([]string{"p", "q"}, map[string][]Candidate{
+		"middle":  {{Provider: "p", Model: "m-1"}, {Provider: "q", Model: "n-1"}},
+		"pattern": {{Provider: "p", ModelPattern: "m-*"}, {Provider: "q", Model: "n-1"}},
+	})
+	r.SetOwnKeyOnly("p", "P_API_KEY not set")
+	r.SetReachable("q", true, []string{"n-1"}, "")
+	provider := func(owner, tier string) string {
+		t.Helper()
+		req := AgentRequest{Name: "a", Tier: tier}
+		if owner != "" {
+			req.KeyOwners = map[string]string{"p": owner}
+		}
+		dec, err := r.Resolve(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return dec.Provider
+	}
+	if got := provider("a", "middle"); got != "p" {
+		t.Errorf("with its own key: %s, want p", got)
+	}
+	if got := provider("", "middle"); got != "q" {
+		t.Errorf("without: %s, want q", got)
+	}
+	if got := provider("a", "pattern"); got != "q" {
+		t.Errorf("a pattern on an unprobed provider: %s, want it passed over for q", got)
+	}
+	r.MarkStalledFor("a", "p", "m-1", "404")
+	if got := provider("a", "middle"); got != "q" {
+		t.Errorf("after its own stall: %s, want q", got)
+	}
+	if got := provider("b", "middle"); got != "p" {
+		t.Errorf("another key after that stall: %s, want p", got)
+	}
+	// A probe that runs (the operator set the key) ends the state.
+	r.SetReachable("p", false, nil, "down")
+	if r.OwnKeyOnly("p") || provider("b", "middle") != "q" {
+		t.Error("a probed provider is still treated as own-key only")
+	}
+}

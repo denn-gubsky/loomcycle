@@ -701,6 +701,9 @@ func buildProviderMap(cfg *config.Config, sched *concurrency.CallScheduler) (map
 	byID := map[string]providers.Provider{}
 	for id, pc := range cfg.Providers {
 		if !providerEnabled(id, pc, cfg) {
+			if p := ownKeyProvider(id, pc, cfg); p != nil {
+				byID[id] = lanegate.Wrap(id, p, sched)
+			}
 			continue
 		}
 		p, err := providers.NewDriver(pc.Driver, providerbuild.DriverOptions(id, pc, cfg))
@@ -710,6 +713,36 @@ func buildProviderMap(cfg *config.Config, sched *concurrency.CallScheduler) (map
 		byID[id] = lanegate.Wrap(id, p, sched)
 	}
 	return byID, nil
+}
+
+// ownKeyOnly reports whether a provider lacks only the operator's key: it names
+// a key variable that is not set. A tenant or user holding a credential of that
+// name can still call it.
+func ownKeyOnly(id string, pc config.ProviderConfig, cfg *config.Config) bool {
+	return pc.APIKeyEnv != "" && pc.Auth == nil && !providerEnabled(id, pc, cfg) && !config.ProviderHasKey(pc, os.Getenv)
+}
+
+// ownKeyProvider builds a provider the operator holds no key for, for the runs
+// that bring their own (providers.NoOperatorKey). nil when it cannot serve one:
+// a driver that takes no stored key under that name would be called without
+// any. A provider that cannot be constructed is logged and left out, as it was
+// before anything built it: the operator does not use it, so it must not stop
+// the server.
+func ownKeyProvider(id string, pc config.ProviderConfig, cfg *config.Config) providers.Provider {
+	if !ownKeyOnly(id, pc, cfg) {
+		return nil
+	}
+	opts := providerbuild.DriverOptions(id, pc, cfg)
+	opts.APIKey = providers.NoOperatorKey
+	p, err := providers.NewDriver(pc.Driver, opts)
+	if err != nil {
+		slog.Warn("providers: not available to tenants with their own key", "provider", id, "err", err)
+		return nil
+	}
+	if kp, ok := providers.As[providers.KeyedProvider](p); !ok || kp.KeyEnvName() != pc.APIKeyEnv {
+		return nil
+	}
+	return p
 }
 
 // newProviderResolver builds every enabled provider from cfg.Providers via the
@@ -919,11 +952,18 @@ func providerDisabledReason(id string, pc config.ProviderConfig) string {
 // (internal/embedded/providers.default.yaml) supplies the built-ins.
 func logProviderSummary(pr *providerResolver, cfg *config.Config) {
 	enabled := make([]string, 0, len(pr.byID))
+	var ownKey []string
 	for id := range pr.byID {
+		if ownKeyOnly(id, cfg.Providers[id], cfg) {
+			ownKey = append(ownKey, id)
+			continue
+		}
 		enabled = append(enabled, id)
 	}
 	sort.Strings(enabled)
-	slog.Info("providers: configured and enabled", "configured", len(cfg.Providers), "enabled", len(pr.byID), "providers", strings.Join(enabled, ", "))
+	sort.Strings(ownKey)
+	slog.Info("providers: configured and enabled", "configured", len(cfg.Providers), "enabled", len(enabled), "providers", strings.Join(enabled, ", "),
+		"own_key_only", strings.Join(ownKey, ", "))
 }
 
 // validateCodeAgents fails loud at startup for any statically-configured
@@ -1082,6 +1122,7 @@ func runResolveProbeOnce(ctx context.Context, r *resolve.Resolver, pr *providerR
 	type probeJob struct {
 		id         string             // provider id
 		excluded   bool               // operator opted out
+		ownKeyOnly bool               // excluded, but built for runs with their own key
 		exclReason string             // why excluded; surfaced in LastError
 		provider   providers.Provider // nil when excluded
 	}
@@ -1109,7 +1150,8 @@ func runResolveProbeOnce(ctx context.Context, r *resolve.Resolver, pr *providerR
 		if excluded {
 			reason = providerDisabledReason(id, pc)
 		}
-		jobs = append(jobs, probeJob{id: id, excluded: excluded, exclReason: reason})
+		_, built := pr.Get(id)
+		jobs = append(jobs, probeJob{id: id, excluded: excluded, exclReason: reason, ownKeyOnly: excluded && built == nil})
 	}
 	jobs = append(jobs, probeJob{id: "anthropic-oauth-dev"})
 	for i := range jobs {
@@ -1131,7 +1173,11 @@ func runResolveProbeOnce(ctx context.Context, r *resolve.Resolver, pr *providerR
 	var wg sync.WaitGroup
 	for _, j := range jobs {
 		if j.excluded {
-			r.SetExcluded(j.id, j.exclReason)
+			if j.ownKeyOnly {
+				r.SetOwnKeyOnly(j.id, j.exclReason)
+			} else {
+				r.SetExcluded(j.id, j.exclReason)
+			}
 			slog.Info(fmt.Sprintf("resolve probe: %s excluded (%s)", j.id, j.exclReason), "provider", j.id, "reason", j.exclReason)
 			continue
 		}

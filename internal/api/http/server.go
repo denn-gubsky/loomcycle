@@ -2370,6 +2370,12 @@ func (s *Server) resolveAgentDef(ctx context.Context, def config.AgentDef, tenan
 	if err := s.askPinnedModelUse(ctx, model); err != nil {
 		return "", "", "", err
 	}
+	// A resolution that only reports shows the pin as it is written.
+	if !reportOnlyResolution(ctx) {
+		if err := s.checkOwnKey(keys, providerID); err != nil {
+			return "", "", "", err
+		}
+	}
 	// Effort still flows through on the pin path — an explicit-pin
 	// agent can declare effort and the driver will translate it
 	// where supported. Empty when not declared.

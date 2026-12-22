@@ -557,7 +557,9 @@ func availStatus(snap map[string]resolve.Availability, provider, model string) (
 	reachable = a.Reachable && !a.Excluded
 	ms, ok := a.Models[model]
 	if !ok {
-		return false, false, false, reachable
+		// No probe says what a provider on the caller's own key lists: the
+		// resolver tries a concrete model there, and passes over a pattern.
+		return a.OwnKeyOnly && reachable && !strings.ContainsAny(model, "*?["), false, false, reachable
 	}
 	stalled = ms.Stalled
 	rateLimited = ms.RateLimited && time.Now().Before(ms.RateLimitedUntil)
