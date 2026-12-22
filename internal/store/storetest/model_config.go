@@ -92,11 +92,7 @@ func testModelConfigStaleBase(t *testing.T, s store.Store) {
 	var wg sync.WaitGroup
 	errs := make([]error, 8)
 	for i := range errs {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			_, errs[i] = s.ModelConfigAppend(ctx, row, 1)
-		}()
+		wg.Go(func() { _, errs[i] = s.ModelConfigAppend(ctx, row, 1) })
 	}
 	wg.Wait()
 	won := 0
