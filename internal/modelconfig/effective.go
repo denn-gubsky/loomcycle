@@ -404,7 +404,7 @@ func (b *builder) checkRunsCode(path string, was []config.TierCandidate, source 
 		return
 	}
 	for _, cand := range was {
-		if p, _, _ := config.ExpandModelAlias(b.was, cand.Provider, cand.Model); runsCode(b.e.Config, p) {
+		if p, _, _ := config.ExpandModelAlias(b.was, cand.Provider, cand.Model); RunsCode(b.e.Config, p) {
 			b.problem(path, "the operator's configuration here runs agents as code (provider %q), which a tenant may not change", p)
 			return
 		}
@@ -427,7 +427,7 @@ func (b *builder) checkPriority(path string, order []string, source string) {
 // touch: one that runs agents as code (checkRunsCode), and one of a kind the
 // layers do not carry yet.
 func (b *builder) checkShadow(path string, was config.ModelRef, source string) {
-	if source == SourceTenant && runsCode(b.e.Config, was.Provider) {
+	if source == SourceTenant && RunsCode(b.e.Config, was.Provider) {
 		b.problem(path, "the operator's alias of this name runs agents as code (provider %q), which a tenant may not change", was.Provider)
 	}
 	if was.Kind != "" && was.Kind != config.ModelKindChat {

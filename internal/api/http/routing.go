@@ -3,13 +3,13 @@ package http
 import (
 	"context"
 	"encoding/json"
-	"github.com/denn-gubsky/loomcycle/internal/modelconfig"
 	"net/http"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/modelconfig"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/resolve"
 )

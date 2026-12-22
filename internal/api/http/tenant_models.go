@@ -101,6 +101,22 @@ func brokenRoute(models *modelconfig.Effective, def config.AgentDef, userTier st
 	return nil
 }
 
+// refuseFallbackToCode stops a run that began on a model from going on as code
+// (or the other way) where a stored layer shapes its routing. A tenant can turn
+// fallback on, or name a model that always fails; that must not decide how the
+// operator's agent runs. The merge refuses it for the lists it sees, but an
+// agent definition's own list is not one of them.
+func (s *Server) refuseFallbackToCode(ctx context.Context, tenant, from, to string) error {
+	models, err := s.tenantModels(ctx, tenant)
+	if err != nil {
+		return err
+	}
+	if models.Layered() && modelconfig.RunsCode(models.Config, from) != modelconfig.RunsCode(models.Config, to) {
+		return invalidModels(fmt.Errorf("the run may not fall back from provider %q to %q: only one of them runs agents as code", from, to))
+	}
+	return nil
+}
+
 func invalidModels(err error) error {
 	if err == nil {
 		return nil
@@ -118,6 +134,15 @@ func unknownUserTier(models *modelconfig.Effective, name string) error {
 		return fmt.Errorf("%w: unknown user_tier %q", runner.ErrInvalidArgument, name)
 	}
 	return nil
+}
+
+// TenantConfig is the operator's config with tenant's model settings.
+func (s *Server) TenantConfig(ctx context.Context, tenant string) (*config.Config, error) {
+	models, err := s.tenantModels(ctx, tenant)
+	if err != nil {
+		return nil, err
+	}
+	return models.Config, nil
 }
 
 // UserTierKnown reports whether tenant's runs may name this user tier. True

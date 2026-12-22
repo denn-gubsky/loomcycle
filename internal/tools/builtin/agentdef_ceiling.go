@@ -1005,20 +1005,30 @@ func ceilDefScopes(ctx context.Context, name string, def mergedDef, base *merged
 // Code-js is decided on the provider the run resolves, not the raw field. A
 // model agent's rewritten prompt is not judged here: keeping the lineage's
 // grants is the documented fork contract.
-func (a *AgentDef) forkChangesCode(def, base mergedDef) bool {
-	return def.Code != base.Code || a.isCodeJS(a.resolvedProvider(def)) != a.isCodeJS(a.resolvedProvider(base))
+func (a *AgentDef) forkChangesCode(ctx context.Context, def, base mergedDef) bool {
+	if def.Code != base.Code {
+		return true
+	}
+	cfg := a.Cfg
+	if a.TenantConfig != nil {
+		var err error
+		if cfg, err = a.TenantConfig(ctx, tools.RunIdentity(ctx).TenantID); err != nil {
+			return true // which provider either runs on is unknown
+		}
+	}
+	return a.isCodeJS(resolvedProvider(cfg, def)) != a.isCodeJS(resolvedProvider(cfg, base))
 }
 
 // resolvedProvider is the provider a run of d resolves to, the way
 // config.ResolveAgentDefModel resolves it: the def's own, else the one its
 // `models:` alias names, else the defaults.
-func (a *AgentDef) resolvedProvider(d mergedDef) string {
-	if a.Cfg == nil {
+func resolvedProvider(c *config.Config, d mergedDef) string {
+	if c == nil {
 		return d.Provider
 	}
-	provider, _, _ := config.ExpandModelAlias(a.Cfg.Models, d.Provider, d.Model)
+	provider, _, _ := config.ExpandModelAlias(c.Models, d.Provider, d.Model)
 	if provider == "" {
-		provider = a.Cfg.Defaults.Provider
+		provider = c.Defaults.Provider
 	}
 	return provider
 }

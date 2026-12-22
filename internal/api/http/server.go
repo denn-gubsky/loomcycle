@@ -2184,8 +2184,8 @@ func writeQuotaError(w http.ResponseWriter, err error) {
 // pre-resolution errors keeps the wire-error vocabulary stable.
 //
 // userTier is the v0.8.2 user-facing-tier name from the request body.
-// Empty falls through to cfg.UserTiers["default"] when an operator
-// has a user_tiers block; otherwise the resolver operates without an
+// Empty falls through to the tenant's "default" user tier when there
+// is one; otherwise the resolver operates without an
 // overlay (v0.7.x behaviour). Unknown names are rejected upstream
 // before this is called.
 func (s *Server) resolveAgent(ctx context.Context, tenantID, userID, agentName, userTier string, restricted bool, routing *routingOverride) (providerID, model, effort string, err error) {
@@ -3470,6 +3470,9 @@ func (s *Server) fallbackForRun(ctx context.Context, tenantID, userID, agentName
 		// close, arriving here through a different door.
 		newProviderID, newModel, newEffort, err := s.resolveAgent(ctx, tenantID, userID, agentName, userTier, restricted, routing)
 		if err != nil {
+			return nil, "", "", err
+		}
+		if err := s.refuseFallbackToCode(ctx, tenantID, failedProvider, newProviderID); err != nil {
 			return nil, "", "", err
 		}
 		newProvider, err := s.providers.Get(newProviderID)
@@ -5079,9 +5082,8 @@ type runRequest struct {
 	AgentID string `json:"agent_id,omitempty"`
 	// UserTier names the user-facing-tier policy the resolver should
 	// overlay for this run (v0.8.2+). When set, MUST exist in
-	// cfg.UserTiers (unknown → 400). When omitted, the resolver uses
-	// cfg.UserTiers["default"] if the operator has a user_tiers
-	// block, otherwise falls through to the v0.7-era library + per-
+	// the tenant's user tiers (unknown → 400). When omitted, the resolver
+	// uses its "default" user tier if there is one, otherwise falls through to the v0.7-era library + per-
 	// agent overrides. See docs/PLAN.md → v0.8.2 for the full
 	// resolver overlay precedence chain.
 	UserTier string `json:"user_tier,omitempty"`
@@ -5511,7 +5513,7 @@ type messagesRequest struct {
 	// continuation. Unlike UserID (session-bound), user_tier is
 	// per-request so a user upgrading mid-session sees the new tier
 	// applied immediately. Empty falls through to
-	// cfg.UserTiers["default"] when user_tiers is configured.
+	// the tenant's "default" user tier when there is one.
 	UserTier string `json:"user_tier,omitempty"`
 	// UserBearer follows runRequest semantics. Per-request (not
 	// session-bound) so different continuations in the same session

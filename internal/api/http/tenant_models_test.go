@@ -1,0 +1,235 @@
+package http
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/denn-gubsky/loomcycle/internal/config"
+	"github.com/denn-gubsky/loomcycle/internal/modelconfig"
+	"github.com/denn-gubsky/loomcycle/internal/providers"
+	"github.com/denn-gubsky/loomcycle/internal/runner"
+	"github.com/denn-gubsky/loomcycle/internal/store"
+)
+
+// tenantModelsServer is routedServer with an alias, user tiers and prices to
+// change.
+func tenantModelsServer(t *testing.T) (*Server, *httptest.Server, *recordingScriptedProvider) {
+	t.Helper()
+	srv, ts, prov, _ := routedServer(t)
+	cfg := srv.cfg()
+	cfg.Providers = map[string]config.ProviderConfig{"primary": {Driver: "openai"}, "secondary": {Driver: "openai"}, "script": {Driver: "code-js"}}
+	cfg.Models = map[string]config.ModelRef{"fast": {Provider: "primary", Model: "model-a"}}
+	cfg.Agents["pinned"] = config.AgentDef{Model: "fast", Tools: []string{}}
+	cfg.UserTiers = map[string]config.UserTier{"default": {ProviderPriority: []string{"primary", "secondary"}}}
+	cfg.Pricing = config.PricingConfig{Models: map[string]config.ModelPrice{"primary/model-a": {Input: 10}}}
+	return srv, ts, prov
+}
+
+func setModels(t *testing.T, srv *Server, scope, tenant, doc string) {
+	t.Helper()
+	c, err := srv.ModelConfig().PlanPatch(context.Background(), scope, tenant, []byte(doc))
+	if err != nil {
+		t.Fatalf("plan %s: %v", doc, err)
+	}
+	if _, err := srv.ModelConfig().Commit(context.Background(), c, "ops"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// runModel starts a run over HTTP and returns the model the provider was asked
+// for.
+func runModel(t *testing.T, ts *httptest.Server, prov *recordingScriptedProvider, body string) string {
+	t.Helper()
+	n := len(prov.waitForRequests(t, 0))
+	if code, resp := postRoutedRun(t, ts, `{`+body+`,`+routedSegments+`}`); code != http.StatusOK {
+		t.Fatalf("run %s: %d %s", body, code, resp)
+	}
+	return prov.waitForRequests(t, n+1)[n].Model
+}
+
+func TestTenantModels_TwoTenantsRunOneAgentOnTheirOwnModels(t *testing.T) {
+	srv, ts, prov := tenantModelsServer(t)
+	router := func(tenant string) string { return `"agent":"router","tenant_id":"` + tenant + `"` }
+	if got := runModel(t, ts, prov, router("acme")); got != "model-a" {
+		t.Fatalf("before any change acme runs on %s", got)
+	}
+	setModels(t, srv, store.ModelConfigTenant, "acme", `{"tiers":{"middle":[{"provider":"secondary","model":"model-b"}]},"models":{"fast":{"provider":"secondary","model":"model-b"}}}`)
+	for body, want := range map[string]string{
+		router("acme"): "model-b", router("beta"): "model-a",
+		`"agent":"pinned","tenant_id":"acme"`: "model-b", `"agent":"pinned","tenant_id":"beta"`: "model-a",
+	} {
+		if got := runModel(t, ts, prov, body); got != want {
+			t.Errorf("%s ran on %s, want %s", body, got, want)
+		}
+	}
+	// Undo.
+	c, err := srv.ModelConfig().PlanDelete(context.Background(), store.ModelConfigTenant, "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srv.ModelConfig().Commit(context.Background(), c, "ops"); err != nil {
+		t.Fatal(err)
+	}
+	if got := runModel(t, ts, prov, router("acme")); got != "model-a" {
+		t.Errorf("after the undo acme runs on %s", got)
+	}
+	// The deployment's layer is every tenant's.
+	setModels(t, srv, store.ModelConfigDeployment, "", `{"tiers":{"middle":[{"provider":"secondary","model":"model-b"}]}}`)
+	if got := runModel(t, ts, prov, router("beta")); got != "model-b" {
+		t.Errorf("after a deployment change beta runs on %s", got)
+	}
+}
+
+// A broken or unknown configuration refuses the run with the reason and never
+// calls a model the tenant did not choose.
+func TestTenantModels_WhatCannotBeResolvedIsRefusedNotReplaced(t *testing.T) {
+	srv, ts, prov := tenantModelsServer(t)
+	setModels(t, srv, store.ModelConfigTenant, "acme", `{"hide":{"models":["fast"]},"user_tiers":{"trial":{"provider_priority":["secondary"]}}}`)
+	setModels(t, srv, store.ModelConfigTenant, "gone", `{"models":{"mine":{"provider":"primary","model":"model-a"}},"tiers":{"middle":["mine"]}}`)
+	ctx := context.Background()
+	if _, err := srv.store.ModelConfigAppend(ctx, store.ModelConfigRow{Scope: store.ModelConfigTenant, TenantID: "future", Body: `{"from_the_future":1}`}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.ModelConfig().Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		body, says string
+		code       int
+	}{
+		{`"agent":"pinned","tenant_id":"acme"`, "hides this alias", http.StatusBadRequest},
+		{`"agent":"router","tenant_id":"acme","user_tier":"nope"`, "unknown user_tier", http.StatusBadRequest},
+		{`"agent":"router","tenant_id":"beta","user_tier":"trial"`, "unknown user_tier", http.StatusBadRequest},
+		{`"agent":"router","tenant_id":"future"`, "not available", http.StatusServiceUnavailable},
+	} {
+		code, resp := postRoutedRun(t, ts, `{`+tc.body+`,`+routedSegments+`}`)
+		if code != tc.code || !strings.Contains(resp, tc.says) {
+			t.Errorf("%s: %d %s; want %d saying %q", tc.body, code, resp, tc.code, tc.says)
+		}
+	}
+	if n := len(prov.waitForRequests(t, 0)); n != 0 {
+		t.Errorf("%d model calls were made", n)
+	}
+	if got := runModel(t, ts, prov, `"agent":"router","tenant_id":"acme","user_tier":"trial"`); got != "model-b" {
+		t.Errorf("acme's own user tier runs on %s, want model-b", got)
+	}
+	if !srv.UserTierKnown(ctx, "acme", "trial") || srv.UserTierKnown(ctx, "beta", "trial") {
+		t.Error("a user tier is known to the wrong tenant")
+	}
+}
+
+func TestTenantModels_ACallIsPricedByWhoseKeyPaid(t *testing.T) {
+	srv, _, _ := tenantModelsServer(t)
+	setModels(t, srv, store.ModelConfigTenant, "acme", `{"pricing":{"currency":"EUR","models":{"primary/model-a":{"input":1}}}}`)
+	for _, tc := range []struct {
+		tenant, source, currency string
+		cost                     float64
+	}{
+		{"acme", "tenant", "EUR", 1}, {"acme", "user", "EUR", 1},
+		{"acme", "operator", "USD", 10}, {"acme", "", "USD", 10}, {"beta", "tenant", "USD", 10},
+	} {
+		cost, cur := srv.priceCall(context.Background(), tc.tenant, "primary", "model-a", &providers.Usage{InputTokens: 1_000_000, CredentialSource: tc.source})
+		if cost != tc.cost || cur != tc.currency {
+			t.Errorf("%s on the key of %q: %v %s, want %v %s", tc.tenant, tc.source, cost, cur, tc.cost, tc.currency)
+		}
+	}
+}
+
+func TestTenantModels_ADeniedOperatorKeyRestrictsEveryRunOfTheTenant(t *testing.T) {
+	srv, ts, prov := tenantModelsServer(t)
+	ctx := context.Background()
+	if err := srv.ModelConfig().SetPolicy(ctx, "acme", []byte(`{"operator_key":"deny"}`), "ops"); err != nil {
+		t.Fatal(err)
+	}
+	if !srv.operatorKeyRestrictedOrCaptured(ctx, "acme", false) || srv.operatorKeyRestrictedOrCaptured(ctx, "beta", false) {
+		t.Error("the policy restricts the wrong tenant")
+	}
+	code, resp := postRoutedRun(t, ts, `{"agent":"router","tenant_id":"acme",`+routedSegments+`}`)
+	if code != http.StatusForbidden || !strings.Contains(resp, "operator_key_restricted") {
+		t.Errorf("acme without a key of its own: %d %s", code, resp)
+	}
+	if n := len(prov.waitForRequests(t, 0)); n != 0 {
+		t.Errorf("%d model calls were made", n)
+	}
+	if got := runModel(t, ts, prov, `"agent":"router","tenant_id":"beta"`); got != "model-a" {
+		t.Errorf("beta runs on %s", got)
+	}
+}
+
+func TestTenantModels_FallbackStaysInTheTenantsListAndOutOfCode(t *testing.T) {
+	srv, _, _ := tenantModelsServer(t)
+	ctx := context.Background()
+	srv.resolver.SetReachable("script", true, []string{"robot"}, "")
+	// The agent's own list is the operator's, and ends in code.
+	srv.cfg().Agents["mixed"] = config.AgentDef{Tier: "middle", Models: map[string][]config.TierCandidate{
+		"middle": {{Provider: "primary", Model: "model-a"}, {Provider: "script", Model: "robot"}}}}
+	setModels(t, srv, store.ModelConfigTenant, "acme", `{"tiers":{"middle":[{"provider":"secondary","model":"model-b"},{"provider":"primary","model":"model-a"}]},
+		"user_tiers":{"default":{"fallback_on_error":true,"provider_priority":["primary","secondary"]}}}`)
+	if policy, _ := srv.fallbackForRun(ctx, "beta", "", "router", "", false, nil); policy.Enabled {
+		t.Error("acme's fallback setting reached beta")
+	}
+	policy, next := srv.fallbackForRun(ctx, "acme", "", "router", "", false, nil)
+	if !policy.Enabled {
+		t.Fatal("acme's fallback setting does not apply")
+	}
+	outage := errors.New("503 from the provider")
+	if _, model, _, err := next(ctx, "secondary", "model-b", outage); err != nil || model != "model-a" {
+		t.Errorf("fallback chose %q, %v; want the tenant's second entry", model, err)
+	}
+	_, next = srv.fallbackForRun(ctx, "acme", "", "mixed", "", false, nil)
+	if p, model, _, err := next(ctx, "primary", "model-a", outage); err == nil {
+		t.Errorf("a prompt run fell back to %v/%s", p, model)
+	}
+	for _, tc := range []struct {
+		tenant, from, to string
+		refused          bool
+	}{{"acme", "primary", "script", true}, {"acme", "script", "primary", true}, {"acme", "primary", "secondary", false}, {"beta", "primary", "script", false}} {
+		if err := srv.refuseFallbackToCode(ctx, tc.tenant, tc.from, tc.to); (err != nil) != tc.refused || err != nil && !errors.Is(err, runner.ErrInvalidArgument) {
+			t.Errorf("%s %s→%s: %v, want refused %v", tc.tenant, tc.from, tc.to, err, tc.refused)
+		}
+	}
+}
+
+// Without a stored layer the resolver is asked exactly what it was asked
+// before there were any.
+func TestTenantModels_NoLayersLeaveTheRequestAsItWas(t *testing.T) {
+	srv, _, _ := tenantModelsServer(t)
+	models, err := srv.tenantModels(context.Background(), "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if models.Config != srv.cfg() || libraryOf(models) != nil {
+		t.Error("a tenant with no layer does not resolve on the operator's own configuration")
+	}
+	if err := brokenRoute(models, config.AgentDef{Tier: "high"}, "nope"); err != nil {
+		t.Errorf("a refusal that did not exist before: %v", err)
+	}
+	if req := srv.tierRequest(models, config.AgentDef{Tier: "middle"}, "router", ""); req.Library != nil || req.UserTier == nil || req.UserTier.AnyProvider {
+		t.Errorf("request = %+v", req)
+	}
+}
+
+func TestTenantModels_TheViewsShowTheCallersTenant(t *testing.T) {
+	srv, _, _ := tenantModelsServer(t)
+	setModels(t, srv, store.ModelConfigTenant, "acme", `{"models":{"mine":{"provider":"secondary","model":"model-b"}},"tiers":{"middle":["mine"]}}`)
+	view := func(tenant, path string, h http.HandlerFunc) string {
+		rec := httptest.NewRecorder()
+		h(rec, httptest.NewRequest(http.MethodGet, path, nil).WithContext(withPrincipalCtx(tenant)))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s for %s: %d %s", path, tenant, rec.Code, rec.Body)
+		}
+		return strings.ReplaceAll(rec.Body.String(), `": "`, `":"`)
+	}
+	for path, h := range map[string]http.HandlerFunc{"/v1/_models": srv.handleListModels, "/v1/_routing": srv.handleRouting} {
+		if got := view("acme", path, h); !strings.Contains(got, "model-b") || !strings.Contains(got, `"source":"`+modelconfig.SourceTenant+`"`) {
+			t.Errorf("%s hides acme's own configuration: %s", path, got)
+		}
+		if got := view("beta", path, h); strings.Contains(got, `"mine"`) || strings.Contains(got, `"source":"`+modelconfig.SourceTenant+`"`) {
+			t.Errorf("%s shows beta acme's configuration: %s", path, got)
+		}
+	}
+}

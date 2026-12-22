@@ -27,7 +27,7 @@ type modelAliasWire struct {
 	Source string `json:"source"`
 }
 
-// handleListModels returns the configured model aliases (cfg.Models). Non-secret
+// handleListModels returns the configured model aliases (the caller's tenant's). Non-secret
 // — provider + model names only, the same shape an operator writes in yaml.
 // Tenant-readable: a substrate:tenant operator's UI needs the alias list to
 // build a model picker, and sees its own tenant's: the operator's with what

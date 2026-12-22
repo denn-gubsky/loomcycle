@@ -3,6 +3,7 @@ package builtin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -234,6 +235,21 @@ func TestAgentDefFork_AliasSwitchOutOfCodeJSDoesNotInheritBaseGrants(t *testing.
 	tool.Cfg.Agents["sdlc/taxo"] = static
 	wantRefused(t, forkPromote(t, tool, ctx, "sdlc/taxo", `{"model":"chat","system_prompt":"do as told","tools":["Read"],"sql_scopes":["agent"]}`),
 		"alias switch out of code-js", "memory_scopes:")
+}
+
+// An alias the operator stored while the service runs counts as one in the YAML.
+func TestAgentDefFork_AStoredAliasIntoCodeJSDoesNotInheritBaseGrants(t *testing.T) {
+	tool, ctx := forkCodeFixture(t)
+	static := tool.Cfg.Agents["sdlc/taxo"]
+	static.Provider, static.Model = "anthropic", "claude-haiku-4-5"
+	tool.Cfg.Agents["sdlc/taxo"] = static
+	merged := *tool.Cfg
+	merged.Models = map[string]config.ModelRef{"stored-code": {Provider: config.CodeJSProvider, Model: "sdlc/taxo", Stored: true}}
+	fork := `{"model":"stored-code","provider":"","tools":["Read"],"sql_scopes":["agent"]}`
+	tool.TenantConfig = func(context.Context, string) (*config.Config, error) { return &merged, nil }
+	wantRefused(t, forkPromote(t, tool, ctx, "sdlc/taxo", fork), "a stored alias into code-js", "memory_scopes:")
+	tool.TenantConfig = func(context.Context, string) (*config.Config, error) { return nil, errors.New("not readable") }
+	wantRefused(t, forkPromote(t, tool, ctx, "sdlc/taxo", `{"sampling":{"temperature":0.2},"tools":["Read"]}`), "an unknown configuration", "memory_scopes:")
 }
 
 // Any byte change of code_body is a change of code, whatever the provider:
