@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/denn-gubsky/loomcycle/internal/appgrant"
 	"github.com/denn-gubsky/loomcycle/internal/fluid/media"
 	"github.com/denn-gubsky/loomcycle/internal/fsops"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
@@ -38,13 +39,12 @@ func (m *Media) readReference(ctx context.Context, raw string) (providers.ImageR
 	if err != nil || (r.kind != refVolume && r.kind != refDocument) {
 		return fail(fmt.Sprintf("%q is not a picture's reference", raw), "Use volume:<name>:<path>, volume:inbox:<path> or document:<scope>/<chunk_id>.")
 	}
-	// The run's own inbox needs no grant of the agent, as for the File tool. A
-	// program still needs one: its Media grant does not open the run's files.
-	if r.kind == refVolume && r.volume == inbox.Name {
-		if res, refused := appVolumeRefusal(ctx, r, false, MediaToolName); refused {
-			return none, "", res, false
-		}
-	} else {
+	if c, app := tools.AppCallOf(ctx); app && r.kind == refVolume && !c.Grant.ReadsFiles() {
+		return none, "", tools.AppRefusal(&appgrant.Error{Code: appgrant.RefuseToolNotGranted,
+			Detail: r.raw + ": a reference sends the file's contents, which needs Read or a File op that reads them in the program's grant"}), false
+	}
+	// The run's own inbox needs no grant of the agent, as for the File tool.
+	if r.kind == refDocument || r.volume != inbox.Name {
 		if res, ok := checkRefGrant(ctx, r, false, MediaToolName, "Describe the picture in the prompt"); !ok {
 			return none, "", res, false
 		}

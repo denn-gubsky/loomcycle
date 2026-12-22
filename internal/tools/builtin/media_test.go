@@ -556,24 +556,33 @@ func TestMediaHelp_EveryExampleIsACallTheToolTakes(t *testing.T) {
 	}
 }
 
-// TestMedia_AProgramNeedsAFileGrantForAReference — a workspace program granted
-// only Media must not send the run's files, the inbox's included, to a
-// provider.
-func TestMedia_AProgramNeedsAFileGrantForAReference(t *testing.T) {
+// TestMedia_AProgramNeedsAGrantThatReadsContentsForAReference — a workspace
+// program must not send a file of the run, the inbox's included, to a provider
+// unless its grant reads what files hold: File stat, ls or rm do not.
+func TestMedia_AProgramNeedsAGrantThatReadsContentsForAReference(t *testing.T) {
 	r := newMediaRig(t)
 	if a, res := r.call(t, genArgs(`,"alt":"mine"`)); res.IsError || a.Files[0].Ref != "volume:inbox:generated/mine.png" {
 		t.Fatal(res.Text)
 	}
-	run, args := r.ctx, genArgs(`,"references":["volume:inbox:generated/mine.png"]`)
-	as := func(grant map[string][]string) tools.Result {
-		r.ctx = tools.WithAppCall(run, &tools.AppCall{Tool: "Media", Grant: appgrant.Grant{Tools: grant, ModelBudget: true}})
-		_, res := r.call(t, args)
-		return res
+	if err := os.WriteFile(filepath.Join(r.docs, "shop.png"), mediaTestPNG(t, false), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	if res := as(map[string][]string{"Media": {"generate"}}); !res.IsError || len(r.engine.reqs) != 1 {
-		t.Errorf("a program with Media alone sent an inbox file: %q", res.Text)
-	}
-	if res := as(map[string][]string{"Media": {"generate"}, "Read": {"call"}}); res.IsError {
-		t.Errorf("a program that may read files: %q", res.Text)
+	run := r.ctx
+	for _, ref := range []string{"volume:inbox:generated/mine.png", "volume:docs:shop.png"} {
+		for _, tc := range []struct {
+			tool, name string
+			ok         bool
+		}{
+			{"Memory", "get", false}, {"File", "stat", false}, {"File", "ls", false}, {"File", "rm", false}, {"File", "render", false},
+			{"File", "copy", true}, {"File", "extract:ocr", true}, {"Read", "call", true},
+		} {
+			grant := appgrant.Grant{Tools: map[string][]string{"Media": {"generate"}, tc.tool: {tc.name}}, ModelBudget: true}
+			r.ctx = tools.WithAppCall(run, &tools.AppCall{Tool: "Media", Grant: grant})
+			before := len(r.engine.reqs)
+			_, res := r.call(t, `{"op":"generate","profile":"photo","prompt":"x","references":["`+ref+`"]}`)
+			if sent := len(r.engine.reqs) > before; sent != tc.ok {
+				t.Errorf("%s with %s %s: sent %v, want %v: %s", ref, tc.tool, tc.name, sent, tc.ok, res.Text)
+			}
+		}
 	}
 }

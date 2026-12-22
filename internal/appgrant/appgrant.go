@@ -307,6 +307,18 @@ func argumentRules(g Grant, tool, op string, input []byte, d *Decision) ([]strin
 	return nil, nil
 }
 
+// fileContentOps are the File ops that read what a volume's file holds, rather
+// than list, describe or remove it.
+var fileContentOps = set("copy", "keep", "extract", "import", "unpack", "transcribe")
+
+// ReadsFiles reports whether the grant reads the contents of a volume's files.
+func (g Grant) ReadsFiles() bool {
+	return slices.Contains(g.Tools["Read"], "call") || slices.ContainsFunc(g.Tools["File"], func(name string) bool {
+		op, _, _ := strings.Cut(name, ":")
+		return fileContentOps[op]
+	})
+}
+
 // mediaRules holds a generated file's copy into a volume (to) to the File
 // name for the same write: Media keeps it there as File op=keep does. The
 // references it reads are held to the grant by the tool, which parses them.
