@@ -417,7 +417,7 @@ func TestMedia_MakesADrawing(t *testing.T) {
 		t.Fatalf("result = %s", res.Text)
 	}
 	f := a.Files[0]
-	if f.Ref != "volume:inbox:generated/red-kite.svg" || f.MediaType != "image/svg+xml" || f.Width != 24 || f.Height != 12 || f.HasAlpha != nil || strings.Join(f.LeftOut, " ") != "<script> onload" {
+	if f.Ref != "volume:inbox:generated/red-kite.svg" || f.MediaType != "image/svg+xml" || f.Width != 24 || f.Height != 12 || f.HasAlpha != nil || strings.Join(f.LeftOut, " ") != "<script> on*" {
 		t.Errorf("file = %+v", f)
 	}
 	if q := r.engine.reqs[0]; !q.Vector || q.Transparent || q.Width != 1360 || q.Height != 768 {
