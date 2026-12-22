@@ -269,6 +269,11 @@ func (b *boot) startCluster() {
 				fatal("coord: channel bus subscribe failed", "err", err)
 			}
 		}
+		if b.fluidEffects != nil {
+			if err := b.fluidEffects.Join(bgCtx, bp); err != nil {
+				fatal("coord: surface effects subscribe failed", "err", err)
+			}
+		}
 		// RFC L Decision 11: flush the local auth-token cache when a peer
 		// replica creates/rotates/retires a token.
 		if err := srv.SubscribeTokenInvalidations(bgCtx, bp); err != nil {

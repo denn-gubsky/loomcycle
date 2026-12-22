@@ -18,6 +18,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/conversion/dispatch"
 	"github.com/denn-gubsky/loomcycle/internal/coord"
 	"github.com/denn-gubsky/loomcycle/internal/credential"
+	"github.com/denn-gubsky/loomcycle/internal/fluid/effects"
 	"github.com/denn-gubsky/loomcycle/internal/help"
 	"github.com/denn-gubsky/loomcycle/internal/memory"
 	"github.com/denn-gubsky/loomcycle/internal/memory/backends/inprocess"
@@ -129,7 +130,10 @@ type boot struct {
 	workspaceTool *builtin.Workspace
 	// surfaceTool is the Surface tool (RFC HM): FluidUI surfaces over the
 	// Workspace tool's workspaces and their channels.
-	surfaceTool      *builtin.Surface
+	surfaceTool *builtin.Surface
+	// fluidEffects carries one-off effects to surfaces' open pages (RFC IR
+	// §11); nil while workspace.link is off.
+	fluidEffects     *effects.Hub
 	workspaces       *lifecycle.Manager
 	historyTool      *builtin.History
 	evaluationTool   *builtin.Evaluation

@@ -2,7 +2,7 @@
 
 [FluidUI](../FLUIDUI.md)
 
-An effect draws the eye to a node once: at a person's own gesture, or when a value in the [data model](live-data.md) changes (RFC IR §11). The page plays it by itself, without asking the runtime or waking the agent, and an event says nothing of it.
+An effect draws the eye to a node once: at a person's own gesture, when a value in the [data model](live-data.md) changes, or when the agent sends it (RFC IR §11). The first two the page plays by itself, without asking the runtime or waking the agent, and an event says nothing of them.
 
 ```json
 {"id": "add", "type": "button", "text": "Add to basket",
@@ -20,6 +20,15 @@ An effect is `{"motion": <node id>, "attention": "pulse" | "shake" | "glow", "de
 {"id": "score", "type": "stat", "label": "Home", "from": {"value": "/home"},
  "when": [{"path": "/home", "on": "rise", "effects": [{"motion": "score", "attention": "pulse"}]}]}
 ```
+
+- **For everyone**: `share: true` beside `effects` on an `on` entry. Once the runtime has accepted the event (after `exclusive` and `claim`), the list also plays on the pages of the [surface's other people](shared-surfaces.md). A refused gesture plays on the person's own page alone.
+- **From the agent**: `Surface op=effect`, for a moment nothing in the tree or the data marks.
+
+```json
+{"op": "effect", "workspace": "game", "effects": [{"motion": "score", "attention": "glow"}], "to": ["user:bob"]}
+```
+
+`to` names people as `visible_to` does; without it the list goes to everyone. It is sent to each open page that shows every node it names, after any change the agent made just before. Nothing is stored: a page that is closed or disconnected misses it. The answer is `{"workspace", "delivered"}`, where `delivered` counts the pages connected to the replica that ran the call; pages on other replicas get it too and are not counted. A node that is not in the tree is `effect_target_missing`, and a surface takes ten calls a second (`rate_limited`). A program in the workspace cannot call it; it can change the data, and a `when` plays.
 
 **What plays nothing.** The first values a page gets, and what changed while it was disconnected. For `change`, `rise` and `fall`, a value that was not there before. An entry plays at most once a second, a page at most ten effects a second, and one node one `attention` at a time. Under reduced motion no effect is drawn, so say in the tree itself what an effect points at.
 

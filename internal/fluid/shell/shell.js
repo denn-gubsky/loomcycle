@@ -50,6 +50,12 @@
       try { snap = JSON.parse(e.data); } catch (_) { return; }
       apply(snap);
     });
+    // Effects the agent, or another person's gesture, plays here once.
+    es.addEventListener("effect", (e) => {
+      let f;
+      try { f = JSON.parse(e.data); } catch (_) { return; }
+      if (f) playSent(f.effects);
+    });
     // The surface's data model (RFC HR §4): whole on every frame. A connect
     // sends it right after the tree.
     es.addEventListener("data", (e) => {
@@ -593,6 +599,8 @@
     playCues(!caughtUp.tree);
     playTriggers(!caughtUp.data);
     caughtUp.tree = true;
+    drawnTree = tree;
+    for (const list of sentPlays.splice(0)) playEffects(list);
     const loops = [...motions.keys()].some((id) => "flLoop" in els.get(id).dataset);
     if (loops && !loopsButton) {
       const b = loopsButton = document.createElement("button");
@@ -664,6 +672,15 @@
       const wait = Math.min(Number(e.delay_ms) || 0, 5000);
       if (wait > 0) setTimeout(() => playEffect(e), wait); else playEffect(e);
     }
+  }
+
+  // playSent plays a list that came over the stream. One may name a node of
+  // the revision just before it, which a transition draws a little later.
+  let drawnTree = null;
+  let sentPlays = [];
+  function playSent(list) {
+    if (drawnTree === tree) playEffects(list);
+    else if (sentPlays.length < 10) sentPlays.push(list);
   }
 
   function playEffect(e) {

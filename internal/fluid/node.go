@@ -79,6 +79,9 @@ type Handler struct {
 	Claim     bool      `json:"claim,omitempty"`
 	// Effects are what the page plays at the gesture (effect.go).
 	Effects []Effect `json:"effects,omitempty"`
+	// Share also plays them on the pages of the surface's other people,
+	// once the event is accepted.
+	Share bool `json:"share,omitempty"`
 }
 
 // Node is one node of the tree. Props holds every other key as the agent

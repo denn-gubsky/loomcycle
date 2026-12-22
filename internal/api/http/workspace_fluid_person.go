@@ -17,11 +17,13 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/fluid"
+	"github.com/denn-gubsky/loomcycle/internal/fluid/effects"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/workspacelink"
 )
@@ -37,23 +39,39 @@ type surfacePersonGroups interface {
 // their groups when tree names a group. Groups that cannot be read are
 // none: a group-only node is then hidden from them (closed, not open).
 func fluidViewerOf(ctx context.Context, x *exposureHandler, e store.WorkspaceExposure, p auth.Principal, tree fluid.Tree) fluid.Viewer {
+	return fluidViewerIn(ctx, x, e, p, fluid.NamesGroups(tree))
+}
+
+// fluidMayPlay reports whether the page of p on surface e, whose tree is t,
+// is sent play: only a person it is for, who sees every node it names.
+func fluidMayPlay(ctx context.Context, x *exposureHandler, e store.WorkspaceExposure, p auth.Principal, t fluid.Tree, play effects.Play) bool {
+	if play.NotSubject != "" && play.NotSubject == p.Subject {
+		return false
+	}
+	groups := fluid.NamesGroups(t) || slices.ContainsFunc(play.To, func(e string) bool { return strings.HasPrefix(e, "group:") })
+	v := fluidViewerIn(ctx, x, e, p, groups)
+	return (len(play.To) == 0 || v.Among(play.To)) && fluid.ShowsEffects(t, v, play.Effects)
+}
+
+// fluidViewerIn is p on surface e, with their groups read when groups.
+func fluidViewerIn(ctx context.Context, x *exposureHandler, e store.WorkspaceExposure, p auth.Principal, groups bool) fluid.Viewer {
 	v := fluid.Viewer{Subject: p.Subject, Role: fluid.RoleOwner}
 	if e.IsMember() {
 		v.Role = e.MemberRole
 	}
-	if !fluid.NamesGroups(tree) {
+	if !groups {
 		return v
 	}
 	g, ok := x.x.(surfacePersonGroups)
 	if !ok {
 		return v
 	}
-	groups, err := g.SurfacePersonGroups(ctx, e, p.Subject)
+	in, err := g.SurfacePersonGroups(ctx, e, p.Subject)
 	if err != nil {
 		slog.WarnContext(ctx, "fluid surface: a person's groups are unreadable; no group's node is shown to them", "exposure_id", e.ID, "err", err)
 		return v
 	}
-	v.Groups = groups
+	v.Groups = in
 	return v
 }
 

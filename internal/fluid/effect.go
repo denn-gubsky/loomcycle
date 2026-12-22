@@ -3,6 +3,7 @@ package fluid
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -229,4 +230,46 @@ func shownProps(n *Node, hidden map[string]bool) map[string]json.RawMessage {
 		props[PropWhen], _ = json.Marshal(shown)
 	}
 	return props
+}
+
+// ErrEffectTarget is an effect whose node the tree does not have.
+var ErrEffectTarget = errors.New("fluid: no such effect target")
+
+// EffectsFor reads a list of effects sent to a surface that shows t.
+func EffectsFor(t Tree, raw json.RawMessage) ([]Effect, error) {
+	effects, err := parseEffects(raw)
+	if err != nil {
+		return nil, invalidf("%v", err)
+	}
+	for _, e := range effects {
+		if FindNode(t, e.Motion) == nil {
+			return nil, fmt.Errorf("%w: %q", ErrEffectTarget, e.Motion)
+		}
+	}
+	return effects, nil
+}
+
+// SharedEffects are the effects node's event name plays on other people's
+// pages; none unless the entry says share.
+func SharedEffects(t Tree, node, name string) []Effect {
+	n := FindNode(t, node)
+	if n == nil {
+		return nil
+	}
+	h, ok := handlerFor(n, name)
+	if !ok || !h.Share {
+		return nil
+	}
+	return h.Effects
+}
+
+// ShowsEffects reports whether v sees, in t, every node effects name.
+func ShowsEffects(t Tree, v Viewer, effects []Effect) bool {
+	shown := VisibleTree(t, v)
+	for _, e := range effects {
+		if FindNode(shown, e.Motion) == nil {
+			return false
+		}
+	}
+	return true
 }

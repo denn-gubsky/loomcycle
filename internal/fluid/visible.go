@@ -86,6 +86,19 @@ func checkVisibleTo(n *Node) error {
 	return nil
 }
 
+// CheckAudience holds list to what a visible_to may name.
+func CheckAudience(list []string) error {
+	if len(list) > MaxVisibleTo {
+		return invalidf("to names at most %d", MaxVisibleTo)
+	}
+	for _, e := range list {
+		if !validVisibleEntry(e) {
+			return invalidf("to entry %q: owner, participants, viewers, user:<id> or group:<id>", e)
+		}
+	}
+	return nil
+}
+
 func validVisibleEntry(e string) bool {
 	switch e {
 	case VisibleOwner, VisibleParticipants, VisibleViewers:
@@ -102,9 +115,12 @@ func validVisibleEntry(e string) bool {
 // sees reports whether v is among the people n's own visible_to names.
 func (v Viewer) sees(n *Node) bool {
 	list := visibleTo(n)
-	if list == nil {
-		return true
-	}
+	return list == nil || v.Among(list)
+}
+
+// Among reports whether v is one of the people list names, as a visible_to
+// names them.
+func (v Viewer) Among(list []string) bool {
 	for _, e := range list {
 		switch {
 		case e == VisibleOwner:
@@ -217,6 +233,7 @@ func prune(n *Node, v Viewer, hidden map[string]bool) *Node {
 				h.Then = nil
 			}
 			h.Effects = shownEffects(h.Effects, hidden)
+			h.Share = h.Share && len(h.Effects) > 0
 			c.On[g] = h
 		}
 	}
