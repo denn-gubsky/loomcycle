@@ -12,6 +12,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/resolve"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
+	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
 // tenantModels is the model configuration tenant's calls resolve against now
@@ -114,14 +115,16 @@ func brokenRoute(models *modelconfig.Effective, def config.AgentDef, userTier st
 }
 
 // tenantDecidesCode refuses a list that names both a code provider and a model
-// where the tenant has a hand in which of them runs: it set the order an agent's
-// own list is walked in (own), or gave an alias in the list its meaning, and an
-// alias pointed at a model that does not exist is passed over for the next entry.
+// where the tenant has a hand in which of them runs. It made the user tier,
+// which then leaves no provider out; it set the order an agent's own list is
+// walked in (own); or it gave an alias in the list its meaning, and an alias
+// pointed at a model that does not exist is passed over for the next entry.
 // The merge judges the order of the lists it holds; an agent's own is not one.
 func tenantDecidesCode(models *modelconfig.Effective, list []config.TierCandidate, own bool, userTier string) error {
-	ut := "user_tiers." + cmp.Or(userTier, "default")
-	theirs := own && (models.Source("provider_priority") == modelconfig.SourceTenant || models.Source(ut+".provider_priority") == modelconfig.SourceTenant ||
-		models.UserTierAnyProvider(cmp.Or(userTier, "default")) && models.Source(ut) == modelconfig.SourceTenant)
+	name := cmp.Or(userTier, "default")
+	ut := "user_tiers." + name
+	theirs := models.UserTierAnyProvider(name) && models.Source(ut) == modelconfig.SourceTenant ||
+		own && (models.Source("provider_priority") == modelconfig.SourceTenant || models.Source(ut+".provider_priority") == modelconfig.SourceTenant)
 	var code, model bool
 	for _, c := range list {
 		provider, _, _ := config.ExpandModelAlias(models.Config.Models, c.Provider, c.Model)
@@ -269,4 +272,15 @@ func (s *Server) continuedTenant(ctx context.Context, sessionID, userTier string
 		}
 	}
 	return tenantFromCtx(ctx)
+}
+
+// parentForChild is the identity a child run takes from the parent on ctx. A
+// policy tightened while the parent runs binds the children it starts.
+func (s *Server) parentForChild(ctx context.Context) (context.Context, tools.RunIdentityValue) {
+	parent := tools.RunIdentity(ctx)
+	if !parent.OperatorKeyRestricted && s.tenantDeniesOperatorKey(ctx, parent.TenantID) {
+		parent.OperatorKeyRestricted = true
+		ctx = providers.WithOperatorKeyAllowed(ctx, false)
+	}
+	return ctx, parent
 }

@@ -1017,36 +1017,48 @@ func (a *AgentDef) forkChangesCode(ctx context.Context, def, base mergedDef) boo
 			return true // which provider either runs on is unknown
 		}
 	}
-	// A run may be started on another tier than the definition's own, so every
-	// tier either version lists is judged.
-	tiers := map[string]bool{def.Tier: true, base.Tier: true}
+	if a.routeChangesCode(cfg, def, base) {
+		return true
+	}
+	// A run may be started on another tier than the definition's own.
+	tiers := map[string]bool{}
 	for _, d := range []mergedDef{def, base} {
 		for t := range d.Models {
 			tiers[t] = true
 		}
 	}
-	delete(tiers, "")
-	mixed := false
-	differ := func(d, b mergedDef) bool {
-		dc, dm := a.codeRoutes(cfg, d)
-		bc, bm := a.codeRoutes(cfg, b)
-		mixed = mixed || dc && dm
-		return dc != bc || dm != bm
-	}
-	if differ(def, base) {
-		return true
+	if cfg != nil {
+		for t := range cfg.Tiers {
+			tiers[t] = true
+		}
+		for _, ut := range cfg.UserTiers {
+			for t := range ut.Tiers {
+				tiers[t] = true
+			}
+		}
 	}
 	for t := range tiers {
 		d, b := def, base
 		d.Tier, d.Provider, d.Model = t, "", ""
 		b.Tier, b.Provider, b.Model = t, "", ""
-		if differ(d, b) {
+		if a.routeChangesCode(cfg, d, b) {
 			return true
 		}
 	}
-	// Either may run: which one is the same only if what chooses it is.
-	return mixed && (def.Tier != base.Tier || def.Provider != base.Provider || def.Model != base.Model ||
-		!reflect.DeepEqual(def.Models, base.Models) || !slices.Equal(def.Providers, base.Providers) || !reflect.DeepEqual(def.Routing, base.Routing))
+	return false
+}
+
+// routeChangesCode reports whether the route of def and that of base differ in
+// what can run on them: a code body, a model or either. Where either may, which
+// one does is the same only if everything that chooses it is.
+func (a *AgentDef) routeChangesCode(c *config.Config, def, base mergedDef) bool {
+	code, model := a.codeRoutes(c, def)
+	baseCode, baseModel := a.codeRoutes(c, base)
+	if code != baseCode || model != baseModel {
+		return true
+	}
+	return code && model && (def.Tier != base.Tier || !reflect.DeepEqual(def.Models[def.Tier], base.Models[base.Tier]) ||
+		!slices.Equal(def.Providers, base.Providers) || !reflect.DeepEqual(def.Routing, base.Routing))
 }
 
 // codeRoutes reports whether a run of d can execute a code body, and whether it

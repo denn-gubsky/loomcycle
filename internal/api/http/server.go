@@ -7588,12 +7588,7 @@ func (s *Server) prepareSubRunValues(ctx context.Context, name string, src nameS
 	// sub-agents spawned from callers that didn't supply user_id naturally
 	// inherit empty. v0.8.2: reading user_tier from ctx keeps the same tier
 	// policy + fallback posture applied to the whole sub-run tree.
-	parentIdentity := tools.RunIdentity(ctx)
-	// A policy tightened while the parent runs binds the children it starts.
-	if !parentIdentity.OperatorKeyRestricted && s.tenantDeniesOperatorKey(ctx, parentIdentity.TenantID) {
-		parentIdentity.OperatorKeyRestricted = true
-		ctx = providers.WithOperatorKeyAllowed(ctx, false)
-	}
+	ctx, parentIdentity := s.parentForChild(ctx)
 	parentTier := parentIdentity.UserTier
 	s.runPhase("subrun.budget")
 	// Strict budgets: a tree whose (tenant, user) is over a hard budget starts

@@ -263,7 +263,9 @@ func TestAgentDefFork_ATierIntoCodeJSDoesNotInheritBaseGrants(t *testing.T) {
 	for name, tc := range map[string]struct {
 		overlay string
 		own     []config.TierCandidate
-		refused bool
+		// providers are the base's; none allows all.
+		providers []string
+		refused   bool
 	}{
 		"its own list":      {overlay: `{"models":{"middle":[{"provider":"code-js","model":"sdlc/taxo"}]}` + rest, refused: true},
 		"a mixed list":      {overlay: `{"models":{"middle":[{"provider":"anthropic","model":"claude-haiku-4-5"},{"provider":"code-js","model":"sdlc/taxo"}]}` + rest, refused: true},
@@ -277,6 +279,8 @@ func TestAgentDefFork_ATierIntoCodeJSDoesNotInheritBaseGrants(t *testing.T) {
 		// A run may be started on another tier than the agent's own.
 		"another tier's list":     {overlay: `{"models":{"low":[{"provider":"code-js","model":"sdlc/taxo"}]}` + rest, refused: true},
 		"another tier, no change": {overlay: `{"models":{"low":[{"provider":"anthropic","model":"claude-sonnet-5-5"}]}` + rest},
+		"a library tier opened":   {overlay: `{"providers":["anthropic","code-js"]` + rest, providers: []string{"anthropic"}, refused: true},
+		"a provider added":        {overlay: `{"providers":["anthropic","openai"]` + rest, providers: []string{"anthropic"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			tool, ctx := forkCodeFixture(t)
@@ -284,6 +288,7 @@ func TestAgentDefFork_ATierIntoCodeJSDoesNotInheritBaseGrants(t *testing.T) {
 			tool.Cfg.UserTiers = map[string]config.UserTier{"free": {Tiers: map[string][]config.TierCandidate{"high": robot}}}
 			static := tool.Cfg.Agents["sdlc/taxo"]
 			static.Provider, static.Model, static.Tier = "", "", "middle"
+			static.Providers = tc.providers
 			if tc.own != nil {
 				static.Models = map[string][]config.TierCandidate{"middle": tc.own}
 			}
