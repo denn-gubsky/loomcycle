@@ -3,6 +3,7 @@ package lottie
 import (
 	"bytes"
 	"encoding/xml"
+	"fmt"
 	"math"
 	"regexp"
 	"slices"
@@ -29,15 +30,19 @@ type node struct {
 	name     string
 	attr     map[string]string
 	children []*node
+	// place is its transform attribute.
+	place matrix
 }
 
 // drawing is the SVG as read.
 type drawing struct {
 	root *node
-	// ids are all its elements by id; drawn the ones that draw, which a track
-	// may target.
+	// ids are all its elements by id. drawn are those that draw, which a track
+	// may target: one with no id is named by its kind and its place among
+	// those of that kind, as path-3.
 	ids   map[string]*node
 	drawn []string
+	kinds map[string]int
 	// shapes keeps the outlines read so far, stops each gradient's.
 	shapes map[*node][]outline
 	stops  map[*node][]gradientStop
@@ -56,7 +61,7 @@ var (
 
 // readDrawing reads what svg.Rebuild wrote, so its XML is sound and bounded.
 func readDrawing(d svg.Drawing) (*drawing, error) {
-	out := &drawing{ids: map[string]*node{}, shapes: map[*node][]outline{}, stops: map[*node][]gradientStop{}}
+	out := &drawing{ids: map[string]*node{}, kinds: map[string]int{}, shapes: map[*node][]outline{}, stops: map[*node][]gradientStop{}}
 	var open []*node
 	dec := xml.NewDecoder(bytes.NewReader(d.SVG))
 	for {
@@ -87,8 +92,11 @@ func readDrawing(d svg.Drawing) (*drawing, error) {
 	if out.root == nil {
 		return nil, refuse(ErrDrawing, "it cannot be read")
 	}
+	delete(out.root.attr, "transform") // SVG 1.1 has none there, and viewers differ
 	refused := map[string]bool{}
-	out.check(out.root, refused)
+	if err := out.check(out.root, refused); err != nil {
+		return nil, err
+	}
 	if len(refused) > 0 {
 		var names []string
 		for n := range refused {
@@ -101,15 +109,18 @@ func readDrawing(d svg.Drawing) (*drawing, error) {
 	return out, nil
 }
 
-// check collects what cannot be turned into an animation, and the ids that
-// draw.
-func (d *drawing) check(n *node, refused map[string]bool) {
+// check collects what cannot be turned into an animation, and names and places
+// what draws.
+func (d *drawing) check(n *node, refused map[string]bool) (err error) {
 	switch {
 	case definitions[n.name]:
-		return
+		return nil
 	case n != d.root && !groups[n.name] && !leaves[n.name], n != d.root && n.name == "svg":
 		refused["<"+n.name+">"] = true
-		return
+		return nil
+	}
+	if n.place, err = transform(n.attr["transform"]); err != nil {
+		return err
 	}
 	for _, a := range []string{"clip-path", "mask"} {
 		if v := n.attr[a]; v != "" && v != "none" {
@@ -121,17 +132,29 @@ func (d *drawing) check(n *node, refused map[string]bool) {
 			refused["<pattern>"] = true
 		}
 	}
-	if id := n.attr["id"]; id != "" && d.ids[id] == n {
+	d.kinds[n.name]++
+	id := n.attr["id"]
+	if name := fmt.Sprintf("%s-%d", n.name, d.kinds[n.name]); id == "" && d.ids[name] == nil {
+		id, d.ids[name] = name, n
+	}
+	if id != "" && d.ids[id] == n {
 		d.drawn = append(d.drawn, id)
 	}
 	for _, c := range n.children {
-		d.check(c, refused)
+		if err := d.check(c, refused); err != nil {
+			return err
+		}
 	}
+	return nil
 }
 
 func (d *drawing) size(s svg.Drawing) {
 	w, h := float64(s.Width), float64(s.Height)
 	d.view = box{max: point{w, h}, some: true}
+	// A large drawing is scaled down, and s has the size after that.
+	if rw, rh := pixels(d.root.attr["width"]), pixels(d.root.attr["height"]); rw > 0 && rh > 0 {
+		d.view.max = point{rw, rh}
+	}
 	if v := numbers(d.root.attr["viewBox"]); len(v) == 4 && v[2] > 0 && v[3] > 0 {
 		d.view = box{min: point{v[0], v[1]}, max: point{v[0] + v[2], v[1] + v[3]}, some: true}
 		// The seen part decides the shape: an animation has no other way to
@@ -143,6 +166,14 @@ func (d *drawing) size(s svg.Drawing) {
 		}
 	}
 	d.width, d.height = max(1, int(math.Round(w))), max(1, int(math.Round(h)))
+}
+
+// pixels reads a plain length, 0 for any other.
+func pixels(v string) float64 {
+	if f, ok := length(v, 0); ok {
+		return f
+	}
+	return 0
 }
 
 var localURL = regexp.MustCompile(`(?i)^url\(\s*#([A-Za-z0-9_-]+)\s*\)$`)
@@ -287,11 +318,7 @@ func oneTransform(name string, a []float64) (matrix, bool) {
 // bounds adds what n draws, seen through m, to b. Unpainted shapes count, as
 // in a browser.
 func (d *drawing) bounds(n *node, m matrix, b *box) error {
-	t, err := transform(n.attr["transform"])
-	if err != nil {
-		return err
-	}
-	m = m.mul(t)
+	m = m.mul(n.place)
 	if leaves[n.name] {
 		list, err := d.outlines(n)
 		if err != nil {

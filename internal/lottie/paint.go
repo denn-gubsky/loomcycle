@@ -269,6 +269,9 @@ func (d *drawing) style(s style, n *node, moves map[string]*curve) (style, error
 		if s.dash = dashes(v); len(s.dash) > maxDashes {
 			return s, refuse(ErrDrawing, "a stroke-dasharray has over %d numbers", maxDashes)
 		}
+		if len(s.dash)%2 == 1 {
+			s.dash = append(s.dash, s.dash...)
+		}
 	}
 	if c := moves["fill"]; c != nil {
 		s.fillTrack = c
@@ -296,9 +299,6 @@ func dashes(v string) []float64 {
 	}
 	if sum == 0 {
 		return nil
-	}
-	if len(list)%2 == 1 {
-		list = append(list, list...)
 	}
 	return list
 }

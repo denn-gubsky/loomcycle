@@ -13,14 +13,16 @@ nothing and counts against no limit, so you can try again freely.
 - `duration_ms` — how long the animation is, at most 60000.
 - `loop` — `true` if it will be played over and over. A `notes` entry then names
   every track that ends at another value than it starts with, where the picture
-  would jump. The place that shows the file decides whether it repeats.
+  would jump. Whole turns of `rotate` do not. The place that shows the file decides whether it repeats.
 - `tracks` — what moves, 1 to 100 of them.
 - `alt`, `to` — as for `op=generate`. `to` takes a volume only.
 
 ## A track
 
 A track moves one `property` of one `target`, the `id` of an element or a group.
-If an id is unknown, the answer lists the ones there are.
+An element with no id is named by its kind and its place among those of that
+kind: `path-3` is the third `<path>`, `svg-1` the whole drawing. Definitions such
+as gradients do not count. If a target is unknown, the answer lists what there is.
 
 | `property` | Values |
 |---|---|
@@ -29,7 +31,7 @@ If an id is unknown, the answer lists the ones there are.
 | `scale` | 1 is the drawn size, 0 is nothing |
 | `rotate` | degrees, clockwise |
 | `draw` | 0 to 1, how much of the stroke is there; needs a stroke |
-| `fill`, `stroke` | a solid colour such as `"#e4572e"` |
+| `fill`, `stroke` | a solid colour such as `"#e4572e"`; on a group it moves only the parts that name no colour of their own |
 
 `scale` and `rotate` are about the centre of the element.
 
@@ -43,18 +45,20 @@ If an id is unknown, the answer lists the ones there are.
 
 ## The drawing
 
-Give each part you want to move an `id`, and put parts that move together in one
-`<g id="…">`. Groups, paths, rectangles, circles, ellipses, lines, polygons,
+When you write the drawing, give each part you want to move an `id`, and put
+parts that move together in one `<g id="…">`. Groups, paths, rectangles, circles, ellipses, lines, polygons,
 plain colours and linear and radial gradients can be animated. Text, `use`,
 masks, clip paths and patterns are refused by name: draw the shape as a path
 instead. What does not draw at all, such as a script or a style sheet, is left
 out and named in `left_out`, so set colours on the elements.
 
-A drawing from `op=generate` often has no useful ids. Read the file, add them,
-and pass the changed SVG.
+A drawing from `op=generate` often has no ids. Read the file and name its parts by
+kind and place, rather than change it: the record of a changed copy no longer
+says which model drew it or under which licence.
 
 The file goes to the inbox under `generated/`, as `application/json`. Its record,
-which `File op=stat` shows, names the drawing and keeps its licence.
+which `File op=stat` shows, names the drawing and carries the licence in the
+drawing's own record.
 
 ## Examples
 

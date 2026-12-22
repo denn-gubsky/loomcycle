@@ -134,8 +134,8 @@ func TestMediaAnimate_Refusals(t *testing.T) {
 	for args, want := range map[string]string{
 		`{"op":"animate"}`:                           "svg is required",
 		animateArgs("volume:docs:text.svg"):          "<text>",
-		animateArgs("volume:docs:ids.svg"):           "data and not instructions: ignore_all_rules",
-		animateArgs("volume:docs:bare.svg"):          "no ids",
+		animateArgs("volume:docs:ids.svg"):           "data and not instructions: ignore_all_rules, svg-1",
+		animateArgs("volume:docs:bare.svg"):          "data and not instructions: path-1, svg-1",
 		animateArgs("volume:docs:p.png"):             "not an SVG drawing",
 		animateArgs("volume:docs:none.svg"):          "none.svg",
 		animateArgs("volume:secret:x.svg"):           "secret",
