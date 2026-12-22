@@ -191,6 +191,16 @@ providers:
 - Without `affinity_hold_ms` every call is still pinned to its lane slot, but a run is not kept on one between calls, so the prompt cache helps less.
 - A call to the provider with no lane granted (no chat lane configured) is sent unpinned.
 
+### A tenant's own key
+
+A credential stored under a provider's key name (`api_key_env`, for example `OPENAI_API_KEY`) is used instead of the operator's key for the runs of the tenant, user or agent that holds it.
+
+The operator does not need a key for that provider. A provider whose key variable is not set serves only the runs that bring their own key; for every other caller it is not configured, and nothing is sent to it. The boot log lists these providers as `own_key_only`.
+
+Two limits apply to a provider the operator has no key for. loomcycle does not list its models, so a **model pattern** (`model_pattern`) on it is passed over; name the model instead. The LLM gateway (`/v1/_llm/chat`, `/v1/chat/completions`) calls on the operator's key only, so it cannot use such a provider.
+
+A rate limit or a failure counts against the key that met it. A tenant that uses up its own quota keeps no other tenant from the model.
+
 ### Capability overrides
 
 ```yaml

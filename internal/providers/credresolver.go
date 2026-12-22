@@ -19,6 +19,25 @@ import (
 // guarantees a restricted run never spends the operator's key.
 var ErrOperatorKeyForbidden = errors.New("operator key forbidden for restricted run (RFC AX)")
 
+// NoOperatorKey is the host key a provider is built with when the operator
+// holds none: only a run with its own credential for it may call it. It is not
+// a key. ResolveKeyOrOperator, where every driver picks the key to send, turns
+// it into a refusal, so a run without a credential is refused rather than sent
+// out unauthenticated.
+const NoOperatorKey = "loomcycle:no-operator-key"
+
+// noOperatorKeyError refuses a call that would need an operator key the server
+// does not have. It is an ErrOperatorKeyForbidden to every caller that asks: a
+// refusal before anything was sent, final for the run, and no fault of the
+// model.
+type noOperatorKeyError struct{ name string }
+
+func (e noOperatorKeyError) Error() string {
+	return "provider not configured: this server has no " + e.name + ", and the run has no credential of that name"
+}
+
+func (noOperatorKeyError) Is(target error) bool { return target == ErrOperatorKeyForbidden }
+
 // ErrCredentialUnusable is returned when the run HOLDS its own credential for a
 // key but that credential may not be used (it has expired). It is not a miss:
 // ResolveKeyOrOperator returns it instead of the operator's host key, whatever
@@ -139,7 +158,8 @@ func OperatorKeyAllowed(ctx context.Context) bool {
 //   - no override + the run may use the operator key → the operator's host key
 //     (source "operator");
 //   - no override + the run is RESTRICTED → ErrOperatorKeyForbidden (never the
-//     operator key).
+//     operator key);
+//   - no override + the operator holds no key (NoOperatorKey) → refused too.
 //
 // The returned source/scopeID ride the per-call Usage so the server can
 // attribute spend (RFC AV). It reads the run identity + the operator-key
@@ -167,8 +187,11 @@ func ResolveKeyOrOperator(ctx context.Context, name, operatorKey string) (key, s
 	if ok {
 		return r.Value, r.Scope, r.ScopeID, nil
 	}
-	if OperatorKeyAllowed(ctx) {
-		return operatorKey, "operator", "", nil
+	if !OperatorKeyAllowed(ctx) {
+		return "", "", "", ErrOperatorKeyForbidden
 	}
-	return "", "", "", ErrOperatorKeyForbidden
+	if operatorKey == NoOperatorKey {
+		return "", "", "", noOperatorKeyError{name}
+	}
+	return operatorKey, "operator", "", nil
 }

@@ -313,6 +313,9 @@ func (d *Driver) loadedContext(model string) int {
 // unnecessary model reload at the reported size, not just a wrong gauge; that
 // is the price of the two numbers being the same number.
 func (d *Driver) queryLoadedContext(model string) int {
+	if d.apiKey == providers.NoOperatorKey {
+		return 0 // read with the operator's key, and there is none
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	httpReq, err := http.NewRequestWithContext(ctx, "GET", d.baseURL+"/api/ps", nil)

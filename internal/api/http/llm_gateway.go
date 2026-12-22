@@ -155,6 +155,10 @@ func (s *Server) prepareGatewayDispatch(w http.ResponseWriter, r *http.Request, 
 		return gatewayDispatch{}, false
 	}
 	provider, err := s.providers.Get(providerID)
+	if err == nil {
+		// A gateway call is made on the operator's key only.
+		err = s.checkOwnKey(nil, providerID)
+	}
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, "provider_unavailable", err.Error())
 		return gatewayDispatch{}, false
