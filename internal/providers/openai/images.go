@@ -46,6 +46,7 @@ func (d *Driver) GenerateImage(ctx context.Context, req providers.ImageRequest) 
 	if err != nil {
 		return providers.ImageResponse{}, err
 	}
+	paidBy := providers.ImageResponse{CredentialSource: credSource, CredentialScopeID: credScopeID}
 	client := d.audioHTTP()
 	// Whether the last attempt's request reached the wire: before that,
 	// nothing can have been made.
@@ -85,7 +86,7 @@ func (d *Driver) GenerateImage(ctx context.Context, req providers.ImageRequest) 
 	resp, err := ratelimit.Do(ctx, ratelimit.Config{Provider: "openai", ParseHeader: ratelimit.OpenAIRetryAfter}, answered)
 	if err != nil {
 		if sent.Load() {
-			return providers.ImageResponse{}, unknownImage(err)
+			return paidBy, unknownImage(err)
 		}
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return providers.ImageResponse{}, err
@@ -94,27 +95,27 @@ func (d *Driver) GenerateImage(ctx context.Context, req providers.ImageRequest) 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return providers.ImageResponse{}, imageFailure(resp, credSource)
+		return paidBy, imageFailure(resp, credSource)
 	}
 	// Base64 is four bytes for three; the rest of the JSON is small.
 	limit := int64(providers.MaxImageResponseBytes)/3*4 + 1<<20
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
-		return providers.ImageResponse{}, unknownImage(err)
+		return paidBy, unknownImage(err)
 	}
 	if int64(len(raw)) > limit {
-		return providers.ImageResponse{}, unknownImage(fmt.Errorf("the picture is over %d bytes", providers.MaxImageResponseBytes))
+		return paidBy, unknownImage(fmt.Errorf("the picture is over %d bytes", providers.MaxImageResponseBytes))
 	}
 	var out imageAnswer
 	if err := json.Unmarshal(raw, &out); err != nil {
-		return providers.ImageResponse{}, unknownImage(errors.New("the answer is not JSON"))
+		return paidBy, unknownImage(errors.New("the answer is not JSON"))
 	}
 	if len(out.Data) == 0 || out.Data[0].B64 == "" {
-		return providers.ImageResponse{}, unknownImage(errors.New("the answer holds no picture in base64"))
+		return paidBy, unknownImage(errors.New("the answer holds no picture in base64"))
 	}
 	img, err := base64.StdEncoding.DecodeString(out.Data[0].B64)
 	if err != nil {
-		return providers.ImageResponse{}, unknownImage(errors.New("the picture is not base64"))
+		return paidBy, unknownImage(errors.New("the picture is not base64"))
 	}
 	return providers.ImageResponse{
 		Image: img, SeedSent: seedSent, Usage: out.Usage.split(),

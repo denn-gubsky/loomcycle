@@ -181,8 +181,11 @@ func TestGenerateImage_AnOutcomeNobodyKnowsIsSaidSoAndNotRepeated(t *testing.T) 
 	} {
 		d, calls := imageDriver(t, h)
 		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-		_, err := d.GenerateImage(ctx, imageReq)
+		got, err := d.GenerateImage(ctx, imageReq)
 		cancel()
+		if got.CredentialSource != "operator" {
+			t.Errorf("%s: key source %q; a call that may be billed must say whose key it used", name, got.CredentialSource)
+		}
 		if !errors.Is(err, providers.ErrGenerationUnknown) {
 			t.Errorf("%s: err = %v, want ErrGenerationUnknown", name, err)
 		}
