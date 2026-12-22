@@ -366,7 +366,11 @@ func (d *Document) getReleasedChunk(ctx context.Context, key sqlmem.ScopeKey, in
 			resp["tags"] = c.tags
 		}
 		if c.asset != nil {
-			resp["asset"] = map[string]any{"media_type": c.asset["media_type"], "size": c.asset["size"]}
+			asset := map[string]any{"media_type": c.asset["media_type"], "size": c.asset["size"]}
+			if g := releasedAssetGenerated(c.asset); g != nil {
+				asset["generated"] = g
+			}
+			resp["asset"] = asset
 		}
 		if c.erased {
 			resp["erased"] = true

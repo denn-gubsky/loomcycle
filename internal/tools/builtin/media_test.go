@@ -573,6 +573,13 @@ func TestMediaHelp_EveryExampleIsACallTheToolTakes(t *testing.T) {
 		}
 		n++
 		r := newMediaRig(t)
+		if strings.Contains(args, `"document"`) {
+			// The example's chunk, as one this run holds.
+			d, base, _ := documentFixture(t)
+			a := newAssetRig(t, d, base)
+			args = strings.NewReplacer("9a3e5c7d1f2b4a6c8e0d2f4a6b8c0e1f", a.chunkID, `"tenant"`, `"user"`).Replace(args)
+			r = a.mediaRig
+		}
 		if err := os.Mkdir(filepath.Join(r.docs, "pictures"), 0o755); err != nil {
 			t.Fatal(err)
 		}

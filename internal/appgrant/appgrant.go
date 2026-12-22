@@ -325,10 +325,19 @@ func (g Grant) ReadsFiles(inbox bool) bool {
 // references it reads are held to the grant by the tool, which parses them.
 func mediaRules(g Grant, input []byte) *Error {
 	var in struct {
-		To *json.RawMessage `json:"to"`
+		To *struct {
+			Document *json.RawMessage `json:"document"`
+		} `json:"to"`
 	}
 	if err := json.Unmarshal(input, &in); err != nil {
 		return refuse(RefuseInputInvalid, "Media: %v", err)
+	}
+	// The tool asks this grant again for the chunk's scope.
+	if in.To != nil && in.To.Document != nil {
+		if !slices.Contains(g.Tools["Document"], "set_asset") {
+			return refuse(RefuseOpNotGranted, "Media to writes a document's picture, which needs Document \"set_asset\" in the program's grant")
+		}
+		return nil
 	}
 	if in.To != nil && !slices.Contains(g.Tools["File"], "keep") {
 		return refuse(RefuseOpNotGranted, "Media to writes into a volume, which needs File \"keep\" in the program's grant")
