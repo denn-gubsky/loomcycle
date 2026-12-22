@@ -97,6 +97,17 @@ func (m *Manager) Stat(ctx context.Context, o Owner, name string, args workspace
 	return out, err
 }
 
+// StatRow is Stat for a workspace the caller has already resolved, as
+// GetFileRow is GetFile.
+func (m *Manager) StatRow(ctx context.Context, r store.WorkspaceRow, args workspace.FStatArgs) (workspace.FileInfo, error) {
+	var out workspace.FileInfo
+	if r.State != store.WorkspaceReady {
+		return out, ErrNotFound
+	}
+	err := m.callRow(ctx, r, workspace.OpFStat, args, &out)
+	return out, err
+}
+
 // ListFiles lists a folder, one level or all of it, within args.Limit.
 func (m *Manager) ListFiles(ctx context.Context, o Owner, name string, args workspace.FListArgs) (workspace.FListAnswer, error) {
 	var out workspace.FListAnswer

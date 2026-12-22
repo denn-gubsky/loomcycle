@@ -121,14 +121,15 @@ func Font(name string) ([]byte, string, bool) {
 
 // Policy is the page's content security policy, on top of the exposure
 // route's sandbox: its own scripts and styles only, pictures from itself or
-// inline, fonts from itself (the bundled ones), connections to itself, and
+// inline, video and audio from itself, fonts from itself (the bundled
+// ones), connections to itself, and
 // frames of the core's own (a custom component's host). frame-src 'self' is
 // only the outer bound: the page's script adds a policy of its own that
 // allows the component host's exact address (shell.js, "custom
 // components"), which the server cannot write here because it does not
 // know a reverse proxy's path prefix.
 const Policy = "sandbox allow-scripts; default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
-	"img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'"
+	"img-src 'self' data:; font-src 'self'; media-src 'self'; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'"
 
 // PolicyFor is Policy with the page's own origins named in connect-src
 // beside 'self'. Under the policy's sandbox directive the page has an opaque
@@ -177,7 +178,13 @@ var componentHost = []byte("<!doctype html>\n<html lang=\"en\">\n<head>\n<meta c
 // reaches it from the surface's page by postMessage.
 func ComponentHost() []byte { return componentHost }
 
-// PermissionsPolicy is sent with the surface's page and the component host:
+// PagePermissionsPolicy is sent with the surface's page: PermissionsPolicy,
+// but that the page itself may show a video full screen (RFC IR Amendment
+// 1). self is not a frame the page holds, so a custom component still may
+// not.
+var PagePermissionsPolicy = strings.Replace(PermissionsPolicy, "fullscreen=()", "fullscreen=(self)", 1)
+
+// PermissionsPolicy is sent with the component host and a snapshot's page:
 // neither uses a device, sensor, payment, clipboard or ad feature, so none
 // is allowed to it or to a frame it holds. A custom component is the
 // agent's own code; a feature it may not ask for cannot be granted to it.

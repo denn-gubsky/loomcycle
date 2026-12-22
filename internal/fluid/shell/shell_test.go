@@ -106,10 +106,11 @@ func TestPage_StylesheetReadsTheHostTokens(t *testing.T) {
 // The host channel needs no source beyond the page's own: postMessage is no
 // fetch, and tokens are set through the CSSOM. The one frame source is the
 // core's own component host (RFC HM Amendment 3), and the one font source
-// the core's bundled fonts (Amendment 4, §A4.4).
+// the core's bundled fonts (Amendment 4, §A4.4). Video and audio come from
+// the page's own paths only, never a blob (RFC IR §4.5).
 func TestPolicy_StaysTheOwnSourcesOnly(t *testing.T) {
 	want := "sandbox allow-scripts; default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
-		"img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'"
+		"img-src 'self' data:; font-src 'self'; media-src 'self'; connect-src 'self'; frame-src 'self'; base-uri 'none'; form-action 'none'"
 	if Policy != want {
 		t.Errorf("Policy = %q", Policy)
 	}
@@ -201,6 +202,26 @@ func TestPage_SendsFormsWithoutTheBrowsersSubmission(t *testing.T) {
 	for _, want := range []string{"submit.onclick", "el.onkeydown"} {
 		if !strings.Contains(src, want) {
 			t.Errorf("shell.js lacks %s: the form is sent from neither its button nor Enter", want)
+		}
+	}
+}
+
+// The page may show a video full screen and nothing else a component may
+// not (RFC IR Amendment 1).
+func TestPagePermissionsPolicy_AllowsOnlyFullscreenToThePageItself(t *testing.T) {
+	if n := strings.Count(PermissionsPolicy, "fullscreen=()"); n != 1 {
+		t.Fatalf("PermissionsPolicy names fullscreen=() %d times", n)
+	}
+	page, component := strings.Split(PagePermissionsPolicy, ", "), strings.Split(PermissionsPolicy, ", ")
+	if len(page) != len(component) {
+		t.Fatalf("%d directives, want %d", len(page), len(component))
+	}
+	for i, d := range component {
+		if d == "fullscreen=()" {
+			d = "fullscreen=(self)"
+		}
+		if page[i] != d {
+			t.Errorf("directive %q, want %q", page[i], d)
 		}
 	}
 }

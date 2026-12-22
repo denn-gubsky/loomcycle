@@ -11,6 +11,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/fluid"
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/workspace"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/worker"
 	"github.com/denn-gubsky/loomcycle/internal/workspacelink"
 	"github.com/denn-gubsky/loomcycle/internal/wsspec"
@@ -627,5 +628,45 @@ func TestSurfacePersist_OwnerPatchWhileParked(t *testing.T) {
 	}
 	if e := p.row(t); e.Live() || e.ClosedReason != SurfaceReleased {
 		t.Fatalf("after persist false while parked = %+v; want closed released", e)
+	}
+}
+
+// A park copies the clips the tree plays after its pictures, so a video
+// never takes a picture's room (RFC IR §4.11).
+func TestSurfaceParked_CopiesClipsAfterPictures(t *testing.T) {
+	p := newPersistFixture(t)
+	ctx := context.Background()
+	p.put(t, p.o, "board", "a.mp4", strings.Repeat("v", 60))
+	p.put(t, p.o, "board", "b.mp3", strings.Repeat("s", 60))
+	from, to := persistTree, `{"rev":2,"root":{"id":"root","type":"stack","children":[
+	  {"id":"v","type":"video","src":{"file":"a.mp4"}},{"id":"s","type":"audio","src":{"file":"b.mp3"}},
+	  {"id":"pic","type":"image","file":"pics/a.png","alt":"a"}]}}`
+	if ok, err := p.st.WorkspaceExposureSetTree(ctx, "acme", p.e.ID, &from, &to); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	p.m.SetSurfacePersist(PersistLimits{Enabled: true, MaxPerUser: 4, MaxAssetBytes: 80})
+	p.endRun(t, p.o)
+	e := p.row(t)
+	if _, err := p.m.SurfaceAsset(ctx, e, "pics/a.png"); err != nil {
+		t.Errorf("the picture: %v", err)
+	}
+	if a, err := p.m.SurfaceAsset(ctx, e, "a.mp4"); err != nil || a.MediaType != "video/mp4" || len(a.Bytes) != 60 {
+		t.Errorf("the video = %q, %d bytes, %v", a.MediaType, len(a.Bytes), err)
+	}
+	if _, err := p.m.SurfaceAsset(ctx, e, "b.mp3"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("the sound past the bound = %v; want not found", err)
+	}
+}
+
+func TestStatRow_DescribesAFileOfAReadyWorkspace(t *testing.T) {
+	p := newPersistFixture(t)
+	fi, err := p.m.StatRow(context.Background(), p.r, workspace.FStatArgs{Path: "pics/big.png"})
+	if err != nil || fi.Type != workspace.EntryFile || fi.Size != 4096 || fi.MTime.IsZero() {
+		t.Errorf("StatRow = %+v, %v", fi, err)
+	}
+	r := p.r
+	r.State = store.WorkspaceLost
+	if _, err := p.m.StatRow(context.Background(), r, workspace.FStatArgs{Path: "pics/big.png"}); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a lost workspace: %v", err)
 	}
 }

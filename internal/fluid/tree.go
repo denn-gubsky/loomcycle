@@ -72,6 +72,9 @@ func Validate(root *Node, lim Limits) error {
 	if err := checkExclusiveSeesAll(root); err != nil {
 		return err
 	}
+	if err := checkNestedReactions(root); err != nil {
+		return err
+	}
 	if err := checkImages(root); err != nil {
 		return err
 	}

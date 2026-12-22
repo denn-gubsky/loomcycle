@@ -203,7 +203,8 @@ func captureParkedSurface(ctx context.Context, s store.Store, r store.WorkspaceR
 }
 
 // surfaceFiles are the files a surface's park copies: its pictures and its
-// custom components' scripts.
+// custom components' scripts. Its video and audio, which a park copies too,
+// stay out of a snapshot (RFC IR ruling R5).
 func surfaceFiles(t fluid.Tree) []string {
 	var out []string
 	for _, p := range fluid.PictureFiles(t) {
