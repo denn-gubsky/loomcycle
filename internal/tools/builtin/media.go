@@ -657,7 +657,7 @@ func (m *Media) make(ctx context.Context, p mediaPlan, b *mediaBudget, hold *med
 	for i := range p.count {
 		if i > 0 {
 			if why := hold.overspent(runCap, treeCap, p.currency); why != "" {
-				stop = &mediaStop{code: mediaRunCap, what: why, next: "The files made cost more than was estimated. Finish with the ones you have."}
+				stop = &mediaStop{code: mediaRunCap, what: why, next: "The files made cost more, or are longer, than was estimated. Finish with the ones you have."}
 				hold.release(p.count - i)
 				break
 			}
@@ -811,7 +811,9 @@ func (m *Media) bill(ctx context.Context, p mediaPlan, resp engineAnswer, second
 	if err := m.Ledger.Charge(ctx, c); err != nil {
 		slog.WarnContext(ctx, "media: a generation call's usage was not recorded", "err", err)
 	}
-	hold.settle(c.Cost, c.Seconds)
+	// The limit is what guards an engine that costs nothing, so one that
+	// answers with less than was asked still uses it up.
+	hold.settle(c.Cost, max(c.Seconds, p.each.seconds))
 	if !c.Priced {
 		return nil
 	}
@@ -827,6 +829,8 @@ func mediaErrClass(err error) string {
 		return "key_refused"
 	case providers.IsRateLimit(err):
 		return "rate_limited"
+	case errors.Is(err, providers.ErrGenerationTooLarge):
+		return "answer_too_large"
 	}
 	return providers.ClassifyError(err).String()
 }

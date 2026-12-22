@@ -118,7 +118,7 @@ type mediaChecked struct {
 // check is checkGenerated or checkSound, by what the call makes.
 func (p mediaPlan) check(b []byte) (mediaChecked, error) {
 	if p.audio() {
-		return checkSound(b, p.in.Finish == nil || *p.in.Finish)
+		return checkSound(b, p.in.Finish == nil || *p.in.Finish, mediaLongest(p.in.Seconds))
 	}
 	info, clean, alpha, leftOut, err := checkGenerated(b, p.vector())
 	return mediaChecked{mediaType: info.MediaType, data: clean, width: info.Width, height: info.Height, alpha: alpha, leftOut: leftOut}, err

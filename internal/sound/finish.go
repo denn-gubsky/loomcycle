@@ -30,7 +30,7 @@ const (
 	leadIn  = 0.003
 	leadOut = 0.060
 	// A sound still going within cutEnd of the end was cut off, and is faded
-	// over cutFade.
+	// over cutFade, or a quarter of a shorter sound.
 	cutEnd  = 0.010
 	cutFade = 0.040
 )
@@ -71,7 +71,7 @@ func Finish(f speech.Format, pcm []byte) ([]byte, error) {
 	start, end := max(0, first-count(leadIn)), min(frames, last+1+count(leadOut))
 	fadeIn, fadeOut := first-start, end-last-1
 	if frames-1-last <= count(cutEnd) {
-		fadeOut = min(count(cutFade), (end-start)/2)
+		fadeOut = min(count(cutFade), (last-first)/4)
 	}
 	gain := math.Min(peakLevel/peak, maxGain)
 	out := make([]byte, (end-start)*frame)

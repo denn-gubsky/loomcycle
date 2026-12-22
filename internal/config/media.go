@@ -85,8 +85,8 @@ type MediaConfig struct {
 	// MaxPicturesPerRun bounds the pictures of a run and, as the same number,
 	// of its whole tree. 0 = 20.
 	MaxPicturesPerRun int `yaml:"max_pictures_per_run"`
-	// MaxAudioSecondsPerRun bounds the seconds of sound a run and its tree may
-	// ask for: money does not bound an engine that costs nothing. 0 = 600.
+	// MaxAudioSecondsPerRun bounds the seconds of sound of a run and its
+	// tree, asked for or made, whichever is more: money does not bound an engine that costs nothing. 0 = 600.
 	MaxAudioSecondsPerRun int `yaml:"max_audio_seconds_per_run"`
 	// MaxCostPerRun is the money a run and its tree may spend on generation,
 	// in pricing.currency. Unset = 2.00; 0 = no money cap. A pointer, so the

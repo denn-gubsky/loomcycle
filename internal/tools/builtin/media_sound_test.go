@@ -1,8 +1,11 @@
 package builtin
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"math"
+	"os"
 	"strings"
 	"testing"
 
@@ -81,7 +84,7 @@ func TestMedia_KeepsASoundItsRecordAndItsBill(t *testing.T) {
 	if len(c) != 1 || c[0].Purpose != store.UsagePurposeSoundGeneration || c[0].Seconds != 2 || c[0].Pieces != 1 {
 		t.Errorf("charges = %+v", c)
 	}
-	if a.Left.AudioSeconds == nil || *a.Left.AudioSeconds != 598 || a.Left.Pictures != 20 {
+	if a.Left.AudioSeconds == nil || *a.Left.AudioSeconds != 597 || a.Left.Pictures != 20 {
 		t.Errorf("left = %s", res.Text)
 	}
 	row, ok := r.prov.get("t1", inbox.ProvenanceVolume(r.ctx, "r1"), "generated/button-tap.wav")
@@ -183,5 +186,75 @@ func TestMedia_ProfilesTellOfSounds(t *testing.T) {
 	_, res = r.call(t, soundArgs(`,"seconds":3,"dry_run":true`))
 	if res.IsError || !strings.Contains(res.Text, `"seconds":3`) || strings.Contains(res.Text, "width") {
 		t.Errorf("dry run = %s", res.Text)
+	}
+}
+
+// testClipFile is one of the files the clip checks are tested with.
+func testClipFile(t *testing.T, name string) []byte {
+	t.Helper()
+	b, err := os.ReadFile("../../fluid/media/testdata/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func TestMedia_AnMP3OrOggSoundIsKeptAsMade(t *testing.T) {
+	r, e := newSoundRig(t)
+	for name, typ := range map[string]string{"tags.mp3": "audio/mpeg", "tags.opus": "audio/ogg"} {
+		e.file = testClipFile(t, name)
+		a, res := r.call(t, soundArgs(`,"seconds":1`))
+		if res.IsError || a.Files[0].MediaType != typ || *a.Files[0].Finished || len(a.Notes) != 1 || a.Files[0].Seconds <= 0 {
+			t.Errorf("%s: %s", name, res.Text)
+		}
+	}
+}
+
+// The length is the engine's word: it must not reach the bill unchecked.
+func TestMedia_ASoundFarLongerThanAskedIsRefusedAndBilledAsAsked(t *testing.T) {
+	r, e := newSoundRig(t)
+	ogg := testClipFile(t, "tags.opus")
+	last := bytes.LastIndex(ogg, []byte("OggS"))
+	binary.LittleEndian.PutUint64(ogg[last+6:], 48000*80000)
+	binary.LittleEndian.PutUint32(ogg[last+22:], 0)
+	for name, file := range map[string][]byte{"wav": testSound(t, 0, 13000, 0), "ogg": ogg} {
+		e.file, r.ledger.charges = file, nil
+		_, res := r.call(t, soundArgs(`,"seconds":1`))
+		if !res.IsError || !strings.Contains(res.Text, "media_type_refused") || !strings.Contains(res.Text, "more than 12 s is not believed") {
+			t.Errorf("%s: %s", name, res.Text)
+		}
+		if c := r.ledger.charges; len(c) != 1 || c[0].Seconds != 1 {
+			t.Errorf("%s: charges = %+v", name, c)
+		}
+	}
+}
+
+func TestMedia_SoundsLongerThanAskedStopAtTheLimit(t *testing.T) {
+	r, e := newSoundRig(t)
+	r.agent(&config.AgentMedia{MaxAudioSecondsPerRun: 5})
+	e.file = testSound(t, 0, 4000, 0)
+	a, res := r.call(t, soundArgs(`,"seconds":1,"count":4`))
+	if len(e.reqs) != 1 || len(a.Files) != 1 || !strings.Contains(res.Text, "max_audio_seconds_per_run is 5 for this run: the files so far, and what is reserved, come to 7") {
+		t.Errorf("asked %d times: %s", len(e.reqs), res.Text)
+	}
+	// Those not made are given back.
+	if b, _ := mediaBudgetFor(r.ctx); b != nil {
+		if run, _ := b.used("r1"); run.seconds != 4 {
+			t.Errorf("used %+v", run)
+		}
+	}
+}
+
+func TestMedia_AShortAnswerStillUsesWhatWasAsked(t *testing.T) {
+	r, e := newSoundRig(t)
+	r.ledger.perSecond = 0.1
+	e.file = testSound(t, 0, 10, 0)
+	a, res := r.call(t, soundArgs(`,"seconds":4`))
+	if res.IsError || *a.Left.AudioSeconds != 596 {
+		t.Errorf("left = %s", res.Text)
+	}
+	// The price is of the real length.
+	if c := r.ledger.charges[0]; c.Seconds != 0.01 || math.Abs(c.Cost-r.ledger.each-0.001) > 1e-9 {
+		t.Errorf("charge = %+v", c)
 	}
 }

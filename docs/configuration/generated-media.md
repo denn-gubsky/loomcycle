@@ -39,7 +39,7 @@ media:
       about: "Short sounds for an interface: taps, chimes, knocks."
       max_seconds: 10               # the longest one a call may ask for; default 10, at most 180
   max_pictures_per_run: 20          # default 20
-  max_audio_seconds_per_run: 600    # default 600; seconds of sound asked for
+  max_audio_seconds_per_run: 600    # default 600; seconds of sound asked for or made, whichever is more
   max_cost_per_run: 2.00            # default 2.00, in pricing.currency; 0 = no limit
   max_cost_per_tenant_month: 20.00  # default 20.00, a UTC calendar month; 0 = no limit
   timeout_s: 300                    # default 300; one call, not its wait for a slot
@@ -48,6 +48,7 @@ media:
 - **A model sees only the profile's name, `about` and limits**, never a provider, a model or a host.
 - **What a profile makes.** `makes: picture` works on the `openai` and `gemini` drivers, `makes: vector` (an SVG drawing) on `gemini` alone. `makes: sound` works on `openai`, and only with a `base_url`: OpenAI itself has no such route. `music` is reserved: a profile that uses it fails config load.
 - **Vector drawings** come from `gemini-nano-banana-3`, the only model Google offers them on, which makes pictures too, so one alias and one price serve both: `icon: { model: img-google, makes: vector, about: "Icons and logos as SVG" }`. Such a profile takes no `sizes` and no `transparent`. The runtime keeps only its own rebuild of the drawing, from an allowlist of what draws, and tells the agent what it left out. Before a call it reserves about $0.07 at Google's list prices; one icon was measured at about $0.03. The drawing is text the model writes, billed at `output`, so a detailed one can cost several times what was reserved; the remaining variants of a call are not made once a per-run money limit is passed. A drawing counts toward `max_pictures_per_run`.
+- **The length of a sound** is what its file says. One that says more than twice the seconds asked for, plus ten, is refused and billed as asked for. An answer must also fit in that length at 48 kHz, stereo, 32 bits, and in 48 MiB, which is 250 seconds at 16 bits. A larger one is dropped and logged as `answer_too_large`. A WAV of floating-point samples is kept as it came, and refused when its header leaves the sizes out.
 - **Sounds** are asked for with `POST {base_url}/audio/generations` and the JSON body `{model, prompt, seconds, seed, response_format: "wav"}`; the answer is the file itself. xOllama serves this shape. The runtime trims and levels a WAV, which needs PCM samples of 8 to 32 bits; MP3 and Ogg are kept as they come. A sound is billed for the seconds the engine made, before the trim, at `per_minute` (a `per_piece` price works too), under the usage purpose `sound_generation`.
 - **The per-run limits bound the run and, as the same numbers, its whole tree of sub-agents.** A call is checked against them before anything is made, and variants of one call each count.
 - **The monthly limit** counts all generation of one tenant, whoever's key paid. When the month's total cannot be read, the call goes through and a warning is logged; the per-run limits still hold.

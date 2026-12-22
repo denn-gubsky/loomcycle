@@ -49,17 +49,19 @@ func (e *mediaFakeEngine) GenerateImage(_ context.Context, r providers.ImageRequ
 // mediaFakeLedger prices a piece at each, plus $1 per 1000 output tokens when
 // tokens is set.
 type mediaFakeLedger struct {
-	each     float64
-	tokens   bool
-	month    float64
-	monthErr error
-	refusal  string
-	unusable string
-	charges  []MediaCharge
+	each float64
+	// perSecond is the price of a second of sound.
+	perSecond float64
+	tokens    bool
+	month     float64
+	monthErr  error
+	refusal   string
+	unusable  string
+	charges   []MediaCharge
 }
 
 func (l *mediaFakeLedger) Price(_, _ string, n config.GenerationCounts) (float64, string, bool) {
-	c := l.each * float64(n.Pieces)
+	c := l.each*float64(n.Pieces) + l.perSecond*n.Seconds
 	if l.tokens {
 		c += float64(n.TextOutput+n.ImageOutput) / 1000
 	}

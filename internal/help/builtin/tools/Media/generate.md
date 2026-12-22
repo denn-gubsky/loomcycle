@@ -91,7 +91,7 @@ says why and the file is in the inbox.
 
 With `count` above 1, some files may be made before a failure. They are in
 `files`, and `stopped` says why the rest are missing. With `media_run_cap` there,
-those made cost more than was estimated.
+those made cost more, or are longer, than was estimated.
 
 ## Examples
 

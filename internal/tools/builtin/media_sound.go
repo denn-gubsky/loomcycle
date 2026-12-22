@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strconv"
 	"unicode/utf8"
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -39,19 +40,29 @@ func (p *mediaPlan) planSound() (what, fix string) {
 	return "", ""
 }
 
+// mediaLongest is the longest answer to a call for so many seconds that is
+// believed. A file's length is what its header says, and the bill and the
+// limits are read from it.
+func mediaLongest(seconds float64) float64 { return 2*seconds + 10 }
+
 // soundCounts is what a sound of so many seconds bills as.
 func soundCounts(prompt string, seconds float64) config.GenerationCounts {
 	return config.GenerationCounts{TextInput: utf8.RuneCountInString(prompt)/3 + 1, Pieces: 1, Seconds: seconds}
 }
 
 // checkSound types an engine's sound by its bytes and finishes a WAV, unless
-// the call said not to. A WAV is always written anew, with a header a browser
-// can read: an engine that streams leaves its sizes out.
-func checkSound(b []byte, finish bool) (out mediaChecked, err error) {
+// the call said not to. A PCM WAV is always written anew, with a header a
+// browser can read: an engine that streams leaves its sizes out. longest is the
+// most seconds that are believed; a file that says more is refused.
+func checkSound(b []byte, finish bool, longest float64) (out mediaChecked, err error) {
 	done := false
 	f, pcm, wavErr := speech.ParseWAV(b)
 	if wavErr == nil {
-		out.billed = float64(len(pcm)/f.BlockAlign()) / float64(f.SampleRate)
+		seconds := float64(len(pcm)/f.BlockAlign()) / float64(f.SampleRate)
+		if seconds > longest {
+			return out, tooLong(seconds, longest)
+		}
+		out.billed = seconds
 		if finish {
 			finished, err := sound.Finish(f, pcm)
 			switch {
@@ -68,6 +79,9 @@ func checkSound(b []byte, finish bool) (out mediaChecked, err error) {
 		}
 	}
 	info, clean, err := media.CheckSound(b, providers.MaxGeneratedAudioBytes)
+	if errors.Is(err, media.ErrDuration) { // its text is advice to a person
+		return out, errors.New("it does not say how long it is")
+	}
 	if err != nil {
 		return out, err
 	}
@@ -76,6 +90,9 @@ func checkSound(b []byte, finish bool) (out mediaChecked, err error) {
 	}
 	out.mediaType, out.data = info.MediaType, clean
 	out.seconds = float64(info.DurationMS) / 1000
+	if out.seconds > longest {
+		return out, tooLong(out.seconds, longest)
+	}
 	if wavErr != nil {
 		out.billed = out.seconds
 		if finish {
@@ -85,3 +102,10 @@ func checkSound(b []byte, finish bool) (out mediaChecked, err error) {
 	out.finished = &done
 	return out, nil
 }
+
+func tooLong(seconds, longest float64) error {
+	return fmt.Errorf("it says it is %s s long, and more than %s s is not believed for this call", trimFloat(seconds), trimFloat(longest))
+}
+
+// trimFloat writes v to a tenth, without a zero after the point.
+func trimFloat(v float64) string { return strconv.FormatFloat(math.Round(v*10)/10, 'f', -1, 64) }

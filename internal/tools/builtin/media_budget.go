@@ -101,7 +101,8 @@ func (b *mediaBudget) reserve(runID string, n int, each mediaSpent, run, tree me
 			return nil, fmt.Sprintf("max_pictures_per_run is %d for %s: %d used, %d asked", c.caps.pictures, c.who, c.used.pictures, ask.pictures)
 		}
 		if ask.seconds > 0 && c.used.seconds+ask.seconds > c.caps.seconds {
-			return nil, fmt.Sprintf("max_audio_seconds_per_run is %.4g for %s: %.4g used, %.4g asked", c.caps.seconds, c.who, c.used.seconds, ask.seconds)
+			return nil, fmt.Sprintf("max_audio_seconds_per_run is %s for %s: %s used, %s asked",
+				trimFloat(c.caps.seconds), c.who, trimFloat(c.used.seconds), trimFloat(ask.seconds))
 		}
 		if c.caps.maxCost > 0 && ask.cost > 0 && c.used.cost+ask.cost > c.caps.maxCost {
 			return nil, fmt.Sprintf("max_cost_per_run is %s for %s: %s used, about %s asked",
@@ -113,19 +114,23 @@ func (b *mediaBudget) reserve(runID string, n int, each mediaSpent, run, tree me
 	return h, ""
 }
 
-// overspent names the money cap the counts are past, "" for none: what was made
-// can cost more than was reserved for it.
+// overspent names the cap the counts are past, "" for none: what was made can
+// cost more, or be longer, than was reserved for it.
 func (h *mediaHold) overspent(run, tree mediaCaps, currency string) string {
 	h.b.mu.Lock()
 	defer h.b.mu.Unlock()
 	for _, c := range []struct {
 		who  string
-		used float64
-		max  float64
-	}{{"this run", h.run.cost, run.maxCost}, {"this run and its sub-agents", h.tree.cost, tree.maxCost}} {
-		if c.max > 0 && c.used > c.max {
+		used *mediaSpent
+		caps mediaCaps
+	}{{"this run", h.run, run}, {"this run and its sub-agents", h.tree, tree}} {
+		if c.caps.maxCost > 0 && c.used.cost > c.caps.maxCost {
 			return fmt.Sprintf("max_cost_per_run is %s for %s: the files so far, and what is reserved, come to %s",
-				mediaMoney(c.max, currency), c.who, mediaMoney(c.used, currency))
+				mediaMoney(c.caps.maxCost, currency), c.who, mediaMoney(c.used.cost, currency))
+		}
+		if h.each.seconds > 0 && c.used.seconds > c.caps.seconds {
+			return fmt.Sprintf("max_audio_seconds_per_run is %s for %s: the files so far, and what is reserved, come to %s",
+				trimFloat(c.caps.seconds), c.who, trimFloat(c.used.seconds))
 		}
 	}
 	return ""
