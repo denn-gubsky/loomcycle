@@ -436,8 +436,7 @@ const (
 
 // SourceSite is where a tree holds one media source: the prop key, or the
 // src of one entry of the list there, on a drawn node, on a node a prepared
-// reaction would put, or in a reaction's update props. Setting it changes
-// the tree.
+// reaction would put, or in a reaction's update props.
 type SourceSite struct {
 	Role SiteRole
 	// Node is the id of the node that shows the source.
@@ -446,7 +445,6 @@ type SourceSite struct {
 	key   string
 	// index is the entry of the list at key, -1 when key is the source.
 	index int
-	wrote func() error
 }
 
 // Raw is the source as the tree holds it now.
@@ -460,11 +458,12 @@ func (s SourceSite) Raw() json.RawMessage {
 	return nil
 }
 
-// Set replaces the source, every other field of its list entry kept.
+// Set replaces the source, every other field of its list entry kept. The
+// tree has it once EditSources' write is called.
 func (s SourceSite) Set(raw json.RawMessage) error {
 	if s.index < 0 {
 		s.props[s.key] = raw
-		return s.wrote()
+		return nil
 	}
 	var list []map[string]json.RawMessage
 	if err := json.Unmarshal(s.props[s.key], &list); err != nil {
@@ -476,7 +475,7 @@ func (s SourceSite) Set(raw json.RawMessage) error {
 		return err
 	}
 	s.props[s.key] = b
-	return s.wrote()
+	return nil
 }
 
 // SourceSites lists every media source the tree holds, its prepared
@@ -485,14 +484,20 @@ func (s SourceSite) Set(raw json.RawMessage) error {
 // its target shows it as: a clip's where any node of that id is one, since a
 // reaction may put a clip in another node's place.
 func SourceSites(t Tree) []SourceSite {
+	sites, _ := EditSources(t)
+	return sites
+}
+
+// EditSources is SourceSites for a caller that sets some: write puts what it
+// set into the tree.
+func EditSources(t Tree) (out []SourceSite, write func() error) {
 	known, clips := map[string]bool{}, map[string]bool{}
-	walkPrepared(t, func(n *Node, _ func() error) {
+	walkPrepared(t, func(n *Node) {
 		known[n.ID] = true
 		clips[n.ID] = clips[n.ID] || isClip(n)
 	}, nil)
-	var out []SourceSite
-	add := func(props map[string]json.RawMessage, id string, src SiteRole, lists bool, wrote func() error) {
-		at := SourceSite{Node: id, props: props, index: -1, wrote: wrote}
+	add := func(props map[string]json.RawMessage, id string, src SiteRole, lists bool) {
+		at := SourceSite{Node: id, props: props, index: -1}
 		for _, k := range []struct {
 			key  string
 			role SiteRole
@@ -508,8 +513,12 @@ func SourceSites(t Tree) []SourceSite {
 		for _, l := range []struct {
 			key  string
 			role SiteRole
-		}{{"sources", SiteClip}, {"captions", SiteCaptions}} {
+			most int
+		}{{"sources", SiteClip, MaxClipSources}, {"captions", SiteCaptions, MaxClipCaptions}} {
 			for i, raw := range listedSources(props[l.key]) {
+				if i == l.most {
+					break // an update's, which no clip takes when it applies
+				}
 				if raw != nil {
 					at.key, at.Role, at.index = l.key, l.role, i
 					out = append(out, at)
@@ -517,14 +526,14 @@ func SourceSites(t Tree) []SourceSite {
 			}
 		}
 	}
-	walkPrepared(t, func(n *Node, wrote func() error) {
+	write = walkPrepared(t, func(n *Node) {
 		switch {
 		case n.Type == "image":
-			add(n.Props, n.ID, SitePicture, false, wrote)
+			add(n.Props, n.ID, SitePicture, false)
 		case isClip(n):
-			add(n.Props, n.ID, SiteClip, true, wrote)
+			add(n.Props, n.ID, SiteClip, true)
 		}
-	}, func(op PatchOp, wrote func() error) {
+	}, func(op PatchOp) {
 		role := SitePicture
 		switch {
 		case clips[op.ID]:
@@ -532,9 +541,9 @@ func SourceSites(t Tree) []SourceSite {
 		case !known[op.ID]:
 			role = SiteUpdate
 		}
-		add(op.Props, op.ID, role, role != SitePicture, wrote)
+		add(op.Props, op.ID, role, role != SitePicture)
 	})
-	return out
+	return out, write
 }
 
 // MediaRefs is every pinned hash the tree holds, its prepared reactions'

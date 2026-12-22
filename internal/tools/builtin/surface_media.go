@@ -70,7 +70,7 @@ func (s *Surface) pinMedia(ctx context.Context, tenantID string, cur, next fluid
 	if refusal, ok := s.admitClips(cur, next); !ok {
 		return refusal, false
 	}
-	sites := fluid.SourceSites(next)
+	sites, write := fluid.EditSources(next)
 	if len(sites) == 0 {
 		return tools.Result{}, true
 	}
@@ -133,7 +133,7 @@ func (s *Surface) pinMedia(ctx context.Context, tenantID string, cur, next fluid
 			continue
 		}
 		if !s.Config.Media.Enabled || s.Media == nil {
-			return workspaceRefusal("media_off", "a surface shows a file of the store only when workspace.surface.media.enabled is on; show a workspace file with src.file instead"), false
+			return workspaceRefusal("media_off", fmt.Sprintf("node %q: a surface shows a file of the store only when workspace.surface.media.enabled is on; show a workspace file with src.file instead", site.Node)), false
 		}
 		sha, done := pinned[src.Key()]
 		if !done {
@@ -156,6 +156,9 @@ func (s *Surface) pinMedia(ctx context.Context, tenantID string, cur, next fluid
 		}
 	}
 	if len(pinned) > 0 {
+		if err := write(); err != nil {
+			return workspaceRefusal("invalid_tree", err.Error()), false
+		}
 		if err := fluid.Validate(next.Root, s.limits()); err != nil {
 			return workspaceRefusal("invalid_tree", err.Error()), false
 		}

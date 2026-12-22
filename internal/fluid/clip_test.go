@@ -203,11 +203,14 @@ func TestSourceSites_ReachReactionsAnUpdateWouldSet(t *testing.T) {
 	if got := ClipNodes(tr); !reflect.DeepEqual(got, []string{"v"}) {
 		t.Errorf("ClipNodes = %v", got)
 	}
-	sites := SourceSites(tr)
+	sites, write := EditSources(tr)
 	if len(sites) != 1 || sites[0].Role != SiteClip || sites[0].Node != "v" {
 		t.Fatalf("sites = %+v", sites)
 	}
 	if err := sites[0].Set(json.RawMessage(`{"media":"` + clipSHA2 + `"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := write(); err != nil {
 		t.Fatal(err)
 	}
 	if got := MediaRefs(tr); !reflect.DeepEqual(got, []string{clipSHA2}) {
@@ -256,5 +259,35 @@ func TestClipFileType_ByExtensionOfAPlainPath(t *testing.T) {
 		if got := ClipFileType(rel); got != want {
 			t.Errorf("%q = %q, want %q", rel, got, want)
 		}
+	}
+}
+
+// Reactions set by updates nest only so deep in a tree being written, and a
+// tree at the bound is still quick to walk; one stored deeper still reads.
+func TestValidate_BoundsReactionsNestedInUpdates(t *testing.T) {
+	tree := func(levels int) string {
+		then := `{"op":"remove","id":"z"}`
+		for range levels {
+			then = `{"op":"update","id":"b","props":{"on":{"press":{"event":"go","then":[` + then + `]}}}}`
+		}
+		return `{"rev":1,"root":{"id":"r","type":"stack","children":[{"id":"b","type":"button","label":"x","on":{"press":{"event":"go","then":[` + then + `]}}}]}}`
+	}
+	for levels, ok := range map[int]bool{maxNestedReactions: true, maxNestedReactions + 1: false, 20: false} {
+		tr, err := ParseTree([]byte(tree(levels)))
+		if err != nil {
+			t.Fatalf("%d levels no longer read: %v", levels, err)
+		}
+		if err := Validate(tr.Root, Limits{}); (err == nil) != ok {
+			t.Errorf("%d levels: %v, want ok=%v", levels, err, ok)
+		}
+	}
+}
+
+// A list no clip takes is not walked past what one does.
+func TestSourceSites_StopsAtWhatAClipTakes(t *testing.T) {
+	many := strings.TrimSuffix(strings.Repeat(`{"src":{"file":"a.mp4"}},`, 500), ",")
+	tr := clipTree(t, `"type":"button","label":"x","on":{"press":{"event":"go","then":[{"op":"update","id":"later","props":{"sources":[`+many+`]}}]}}`)
+	if n := len(SourceSites(tr)); n != MaxClipSources {
+		t.Errorf("%d sites, want %d", n, MaxClipSources)
 	}
 }
