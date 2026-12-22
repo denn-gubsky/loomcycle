@@ -227,3 +227,12 @@ func TestGenerateImage_ARestrictedRunNeverSpendsTheOperatorsKey(t *testing.T) {
 		t.Errorf("err = %v after %d calls", err, calls.Load())
 	}
 }
+
+func TestGenerateImage_RefusesADrawingBeforeItIsSent(t *testing.T) {
+	d, calls := imageDriver(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, imageJSON("x", "")) })
+	req := imageReq
+	req.Vector = true
+	if _, err := d.GenerateImage(context.Background(), req); err == nil || errors.Is(err, providers.ErrGenerationUnknown) || calls.Load() != 0 {
+		t.Errorf("err %v after %d calls", err, calls.Load())
+	}
+}
