@@ -619,7 +619,23 @@
     },
     image: {
       create: () => { const el = document.createElement("figure"); el.className = "fl-image"; el.style.margin = "0"; return el; },
-      update: (el, node) => { el.replaceChildren(picture(node)); },
+      update: (el, node) => {
+        // The same picture keeps its element, so a patch to the caption or
+        // the layout does not blank a loaded picture and flash its poster.
+        const key = JSON.stringify([node.src, node.poster, node.svg, node.file, node.emoji, node.alt, reducedMotion()]);
+        if (el.dataset.flPicture !== key) {
+          el.replaceChildren(picture(node));
+          el.dataset.flPicture = key;
+        } else {
+          el.querySelector(":scope > figcaption")?.remove();
+        }
+        imageLayout(el, node);
+        if (node.caption) {
+          const cap = document.createElement("figcaption");
+          cap.className = "fl-image-caption"; cap.textContent = str(node.caption);
+          el.appendChild(cap);
+        }
+      },
     },
     progress: {
       create: () => {
@@ -3361,17 +3377,83 @@
     "gradientunits", "gradienttransform", "font-size", "font-family", "font-weight", "text-anchor", "dominant-baseline",
     "clip-path", "mask", "preserveaspectratio", "href", "xlink:href", "xmlns", "xmlns:xlink", "role", "aria-label", "patternunits"]);
 
+  // imageLayout sets an image's layout choices (RFC IR §4.3), each picked
+  // from the lists the core checks them against; a value off the list (a
+  // tree stored before the rules) draws as if absent.
+  const IMAGE_FITS = ["contain", "cover"];
+  const IMAGE_ASPECTS = ["1:1", "4:3", "3:2", "16:9", "21:9", "3:4", "9:16"];
+  const IMAGE_WIDTHS = ["xs", "sm", "md", "lg", "xl", "full"];
+  const IMAGE_SHAPES = ["rounded", "circle"];
+  function imageLayout(el, node) {
+    const pick = (v, list) => (list.includes(v) ? v : null);
+    const attr = (name, v) => { if (v) el.setAttribute(name, v); else el.removeAttribute(name); };
+    attr("data-fit", pick(node.fit, IMAGE_FITS));
+    attr("data-width", pick(node.width, IMAGE_WIDTHS));
+    attr("data-shape", pick(node.shape, IMAGE_SHAPES));
+    const aspect = pick(node.aspect, IMAGE_ASPECTS);
+    attr("data-aspect", aspect);
+    // The box is reserved before the picture arrives, so the layout does
+    // not jump (§4.3).
+    if (aspect) el.style.setProperty("--fl-aspect", aspect.replace(":", " / ")); else el.style.removeProperty("--fl-aspect");
+  }
+
+  // sourceURL is where the page loads a source from: a pinned one from the
+  // media route by its hash, a live workspace file from the file route. A
+  // store source the runtime did not pin (no hash) has none, and draws
+  // missing.
+  const MEDIA_SHA = /^[0-9a-f]{64}$/;
+  function sourceURL(src) {
+    if (!src || typeof src !== "object") return "";
+    if (typeof src.media === "string" && MEDIA_SHA.test(src.media)) return "./_fluid/media/" + src.media;
+    if (typeof src.file === "string") return fileURL(src.file);
+    return "";
+  }
+
+  // fileURL is a workspace file's address under the file route, or "" for a
+  // path the core would refuse (fluid.PicturePath): the browser resolves a
+  // ".." segment before it asks, so a stored tree's "../../x" would leave the
+  // route for another path of the origin. Checked again here because a tree
+  // stored before the write-path rules is drawn as it is.
+  function fileURL(path) {
+    const segs = path.split("/");
+    if (!path || path.includes("\\") || segs.some((p) => !p || p.startsWith("."))) return "";
+    return "./_fluid/files/" + segs.map(encodeURIComponent).join("/");
+  }
+
+  // sourcePicture draws an image's src (RFC IR §4.3): loaded lazily, with
+  // its poster behind it until it arrives, and the poster alone under
+  // reduced motion (§4.4: a poster stands in for an animated picture; read
+  // when the picture is drawn, so a later change of the person's setting
+  // shows at its next update). One
+  // that cannot load stays an empty img, which the snapshot check reports
+  // image_failed, inside a box the stylesheet marks missing.
+  function sourcePicture(node) {
+    const img = document.createElement("img");
+    img.alt = str(node.alt);
+    // A snapshot waits for every picture, and a lazy one below the fold
+    // would never start: there it loads at once.
+    img.loading = snapshotMode ? "eager" : "lazy";
+    img.decoding = "async";
+    const url = sourceURL(node.src), poster = sourceURL(node.poster);
+    const missing = () => { img.dataset.missing = ""; img.style.removeProperty("background-image"); };
+    if (poster && reducedMotion()) { img.src = poster; img.addEventListener("error", missing); return img; }
+    if (!url) { missing(); return img; }
+    if (poster) {
+      img.style.backgroundImage = `url("${poster}")`;
+      img.addEventListener("load", () => img.style.removeProperty("background-image"));
+    }
+    img.addEventListener("error", missing);
+    img.src = url;
+    return img;
+  }
+
   function picture(node) {
+    if (node.src && typeof node.src === "object") return sourcePicture(node);
     if (node.svg) {
       const svg = cleanSVG(str(node.svg));
       if (svg) { if (node.alt) svg.setAttribute("aria-label", str(node.alt)); svg.setAttribute("role", "img"); return svg; }
     }
-    if (node.file) {
-      const img = document.createElement("img");
-      img.alt = str(node.alt);
-      img.src = "./_fluid/files/" + str(node.file).split("/").map(encodeURIComponent).join("/");
-      return img;
-    }
+    if (node.file) return sourcePicture(Object.assign({}, node, { src: { file: str(node.file) } }));
     const span = document.createElement("span");
     span.className = "fl-emoji";
     span.textContent = str(node.emoji);
