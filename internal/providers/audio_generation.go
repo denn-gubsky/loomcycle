@@ -2,7 +2,7 @@ package providers
 
 import "context"
 
-// AudioGenerator is a driver that makes sounds from a prompt (RFC IT). One
+// AudioGenerator is a driver that makes sounds or music from a prompt (RFC IT). One
 // request makes one file. What ImageGenerator says of keys, of repeats and of
 // reaching it through As holds here too; the lane wrapper is
 // lanegate.WrapAudioGenerator.
@@ -10,7 +10,7 @@ type AudioGenerator interface {
 	GenerateAudio(ctx context.Context, req GenerateAudioRequest) (GenerateAudioResponse, error)
 }
 
-// GenerateAudioRequest is one sound to make.
+// GenerateAudioRequest is one sound or piece of music to make.
 type GenerateAudioRequest struct {
 	// Model is the concrete model id the endpoint serves.
 	Model  string
@@ -18,6 +18,8 @@ type GenerateAudioRequest struct {
 	// Seconds is the length asked for. The caller reads the real one from the
 	// bytes.
 	Seconds float64
+	// Instrumental asks for music with no voice.
+	Instrumental bool
 	// Seed is sent where the endpoint takes one. nil = none.
 	Seed *int64
 }
