@@ -122,20 +122,6 @@ for this run, merged per field over the agent's block. An empty string is unset
 (inherit); any other value is `INVALID_ARGUMENT`. In a batch, only the child
 that sent it fails, in its own result.
 
-**Per-run `suggestions` (RFC IS).** `RunRequest.suggestions` and
-`ContinueRequest.suggestions` (a `Suggestions` message: `optional bool
-enabled`, `optional int32 max_words` 2..30) set whether an interactive run
-suggests the operator's next message at each park, merged per field over the
-agent's `suggestions:` block. A run may turn them off; turning them on for an
-agent without the block is `INVALID_ARGUMENT` naming `suggestions`, as is a
-`max_words` out of range. `CreateConfiguredRun` keeps it for the start; a
-batch child ignores it. The suggestion arrives as a `prompt_suggestion` event
-(`Event.prompt_suggestion`: `text`, `since_turn`) right after the park's
-`awaiting_input`. It is never stored, so a replay has none, but `StreamRun`
-re-sends the current one after the park's `awaiting_input`. On `RunInput`,
-`suggestion_used` says the turn is the suggestion shown and
-`skip_suggestion` asks for none at the next park.
-
 **Per-run `routing`.** `RunRequest.routing` and `ContinueRequest.routing` (a
 `RunRouting` message: `queue_aware`, `switch_after_ms`) are the run's own
 `routing:` block — how the agent's tier candidates are walked when the run
@@ -161,6 +147,26 @@ semantics from the HTTP API:
 `allowed_hosts` is **caller-authoritative** — a trust boundary, never
 filled in by a model. See [TOOLS.md](TOOLS.md#per-request-url-allowlist-http--webfetch--websearch) for the
 underlying policy layer.
+
+### Suggested next message
+
+`RunRequest.suggestions` and `ContinueRequest.suggestions` (a `Suggestions`
+message: `optional bool enabled`, `optional int32 max_words` 2..30) set whether
+an interactive run suggests the operator's next message at each park (RFC IS),
+merged per field over the agent's `suggestions:` block. A run may turn them off;
+turning them on for an agent without the block is `INVALID_ARGUMENT` naming
+`suggestions`, as is a `max_words` out of range. `CreateConfiguredRun` keeps it
+for the start; a batch child ignores it.
+
+The suggestion arrives as a `prompt_suggestion` event
+(`Event.prompt_suggestion`: `text`, `since_turn`) after the park's
+`awaiting_input`. It is never stored, so a replay has none, but `StreamRun`
+sends the current one again after the park's `awaiting_input`, on the replica
+that runs the run.
+
+On `RunInput`, `suggestion_used` says the turn is the suggestion shown, and
+`skip_suggestion` asks for none at the next park. When a run makes none, and
+what one costs: [CONFIGURATION.md](CONFIGURATION.md#suggested-next-message).
 
 ## Access-control management RPCs
 

@@ -32,6 +32,22 @@ LOOMCYCLE_PRESETS=base,chat
 
 then start an interactive run with `chat/medium`, `chat/local` or `chat/local-small` from the `/run` terminal.
 
+## Suggested next message
+
+The agents can offer your likely next message in the chat input (RFC IS). It is
+off, because each suggestion is a paid model call. Turn it on in your own
+config:
+
+```yaml
+agents:
+  chat/medium:
+    suggestions: { enabled: true }
+```
+
+It works for `chat/medium` and `chat/local-small`. `chat/local` is `stateful`,
+and a stateful run makes no suggestions. See
+[Suggested next message](../../docs/CONFIGURATION.md#suggested-next-message).
+
 ## Toolset
 
 The agents get: `Read, Write, Edit, Grep, Glob, WebSearch, WebFetch, HTTP,
