@@ -1,7 +1,9 @@
 package builtin
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"math"
 	"strings"
 	"testing"
@@ -183,5 +185,104 @@ func TestMedia_ProfilesTellOfSounds(t *testing.T) {
 	_, res = r.call(t, soundArgs(`,"seconds":3,"dry_run":true`))
 	if res.IsError || !strings.Contains(res.Text, `"seconds":3`) || strings.Contains(res.Text, "width") {
 		t.Errorf("dry run = %s", res.Text)
+	}
+}
+
+// newMusicRig offers a profile that makes music, answered with a piece whose
+// middle repeats after 16 seconds.
+func newMusicRig(t *testing.T) (*mediaRig, *mediaFakeSounds) {
+	t.Helper()
+	r, e := newSoundRig(t)
+	r.tool.Config.Profiles["score"] = config.MediaProfile{Model: "m", Makes: "music", MaxSeconds: 120}
+	r.tool.Config.Defaults["music"] = "score"
+	r.tool.Engines["score"] = MediaEngine{Provider: "cloud", Model: "lyria", Sounds: e}
+	e.file = testMusic(t, "xyabcdefghabcdefghpqrs")
+	return r, e
+}
+
+// testMusic is a WAV of one bar of two seconds for each letter, the same notes
+// for the same letter.
+func testMusic(t *testing.T, bars string) []byte {
+	t.Helper()
+	const rate = 8000
+	var pcm []byte
+	for _, bar := range bars {
+		for beat := range 4 {
+			f := 200 + float64((int(bar)*7919+beat*104729)%1500)
+			for i := range rate / 2 {
+				at := float64(i) / rate
+				v := int16(12000 * math.Sin(2*math.Pi*f*at) * math.Exp(-at*4))
+				pcm = append(pcm, byte(v), byte(v>>8))
+			}
+		}
+	}
+	b, err := speech.WriteWAV(speech.Format{SampleRate: rate, Channels: 1, BitsPerSample: 16}, pcm)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func musicArgs(extra string) string {
+	return `{"op":"generate","makes":"music","prompt":"calm piano"` + extra + `}`
+}
+
+func TestMedia_MusicIsKeptAsMadeWithItsLoop(t *testing.T) {
+	r, e := newMusicRig(t)
+	a, res := r.call(t, musicArgs(`,"seconds":40,"loop":true,"alt":"Level one"`))
+	if res.IsError || a.Files[0].Seconds != 44 || a.Files[0].Finished != nil {
+		t.Fatalf("result = %s", res.Text)
+	}
+	var l *store.GeneratedLoop
+	if err := json.Unmarshal(a.Files[0].Loop, &l); err != nil || l == nil || math.Abs(l.End-l.Start-16) > 0.002 || l.Match < 0.9 {
+		t.Errorf("loop = %s", a.Files[0].Loop)
+	}
+	if q := e.reqs[0]; !q.Instrumental || q.Seconds != 40 {
+		t.Errorf("asked = %+v", q)
+	}
+	if c := r.ledger.charges[0]; c.Purpose != store.UsagePurposeMusicGeneration || c.Seconds != 44 {
+		t.Errorf("charge = %+v", c)
+	}
+	row, _ := r.prov.get("t1", inbox.ProvenanceVolume(r.ctx, "r1"), "generated/level-one.wav")
+	if row.Generated == nil || row.Generated.Loop == nil || *row.Generated.Loop != *l {
+		t.Errorf("record = %+v", row.Generated)
+	}
+	data, err := readVolumeBytes(r.ctx, dataRef{raw: a.Files[0].Ref, kind: refVolume, volume: "inbox", path: "generated/level-one.wav"}, 1<<20)
+	if err != nil || !bytes.Equal(data, e.file) {
+		t.Errorf("the file was changed (%v)", err)
+	}
+}
+
+func TestMedia_MusicWithNoLoopSaysWhy(t *testing.T) {
+	r, e := newMusicRig(t)
+	e.file = testMusic(t, "abc")
+	a, res := r.call(t, musicArgs(`,"seconds":6,"loop":true,"instrumental":false`))
+	if res.IsError || string(a.Files[0].Loop) != "null" || len(a.Notes) != 1 || !strings.Contains(a.Notes[0], "too short") {
+		t.Errorf("result = %s", res.Text)
+	}
+	if e.reqs[0].Instrumental {
+		t.Error("instrumental: false was not passed on")
+	}
+	a, res = r.call(t, musicArgs(`,"seconds":6`))
+	if res.IsError || a.Files[0].Loop != nil || len(a.Notes) != 0 {
+		t.Errorf("no loop was asked for: %s", res.Text)
+	}
+}
+
+func TestMedia_MusicWithNoLengthHoldsTheLongest(t *testing.T) {
+	r, e := newMusicRig(t)
+	r.agent(&config.AgentMedia{MaxAudioSecondsPerRun: 130})
+	if _, res := r.call(t, musicArgs("")); res.IsError || e.reqs[0].Seconds != 0 {
+		t.Fatalf("%s, asked %+v", res.Text, e.reqs)
+	}
+	r.refused(t, musicArgs(""), "media_run_cap", "44 used, 120 asked")
+	for args, part := range map[string]string{
+		musicArgs(`,"seconds":121`):                   "0.5 to 120",
+		musicArgs(`,"seconds":9,"finish":true`):       "kept as the engine made it",
+		soundArgs(`,"seconds":3,"loop":true`):         "loop is for music",
+		soundArgs(`,"seconds":3,"instrumental":true`): "instrumental is for music",
+		genArgs(`,"loop":true`):                       "for sounds and music",
+	} {
+		r.refused(t, args, "invalid_input", part)
 	}
 }

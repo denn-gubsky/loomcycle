@@ -1,17 +1,18 @@
 ---
 name: Media/generate
-description: "Media op=generate — make one to four pictures, vector drawings or short sounds from a prompt: the arguments, where the files go, and what each error means."
+description: "Media op=generate — make one to four pictures, vector drawings, short sounds or pieces of music from a prompt: the arguments, where the files go, and what each error means."
 ---
-Makes pictures, vector drawings or short sounds and keeps each as a file in your run's inbox.
+Makes pictures, vector drawings, short sounds or music, and keeps each as a file
+in your run's inbox.
 The answer lists the `files` with their references, what the call cost, and what
 is `left`.
 
 ## Arguments
 
 - `prompt` — what the picture shows, with colours, style and light in words. For
-  a sound, what is heard.
+  a sound or music, what is heard.
 - `profile` — a name from `op=profiles`. Or pass `"makes": "picture"`,
-  `"makes": "vector"` or `"makes": "sound"` for the default one.
+  `"vector"`, `"sound"` or `"music"` for the default one.
 - `aspect` — `1:1` (default), `16:9`, `9:16`, `4:3`, `3:4`, `3:2`, `2:3`.
 - `size` — one the profile offers. Omit it for the profile's first.
 - `count` — 1 to 4 variants. Each is its own call and its own cost.
@@ -19,8 +20,11 @@ is `left`.
 - `references` — pictures to work from, such as
   `volume:inbox:images/shop.jpg` or `document:tenant/<chunk_id>`. They are sent
   to the model's provider, so send only what may leave.
-- `seconds` — how long a sound is, from 0.5 to the profile's `max_seconds`.
+- `seconds` — how long a sound or music is, from 0.5 to the profile's
+  `max_seconds`.
 - `finish` — `false` leaves a sound as the engine made it, see below.
+- `instrumental` — `false` lets music have a voice. The default is without.
+- `loop` — `true` finds a stretch of the music that repeats, see below.
 - `seed` — makes the same file again, where the engine takes a seed. The
   answer gives the seed that was used.
 - `alt` — a few words saying what it is. The file is named after it.
@@ -58,6 +62,25 @@ are for pictures.
 - You cannot hear the result. Make two or three with `count` and let the person
   choose. A note says when a file is silent.
 - A sound goes to a volume with `to`, not onto a document.
+
+## Music
+
+A profile that makes `music` answers with a piece to play in the background.
+Name the instruments, the tempo ("100 BPM"), the key and the mood.
+
+- `seconds` is a wish. The engine may give twice as much, and no engine here goes
+  below about half a minute, so use `sound` for a jingle. Without `seconds` the
+  longest the profile makes is held against your limit until the file is there.
+- The file is kept as the engine made it, with its own beginning and end, even
+  when you ask for none. To play it over and over, pass `"loop": true`: the
+  runtime looks for a stretch of 12 seconds or more that ends as it begins, and
+  the file answers with `"loop": {"start": 31.32, "end": 79.32, "match": 0.84}`.
+  Put the two numbers in the `audio` node's `start` and `end`, with
+  `"loop": true`.
+- `match` is how alike the two ends sound, at most 1. Below 0.8 the seam may be
+  heard; let the person listen. `"loop": null` means that none was found, and a
+  note says why. Another piece may have one, and costs as much again.
+- A song's words are asked for in the prompt, with `"instrumental": false`.
 
 ## Where the file goes
 
@@ -111,6 +134,12 @@ A sound for a button, in three variants to choose from:
 
 ```json
 {"op": "generate", "makes": "sound", "prompt": "a small wooden block tapped once, dry, close, no music", "seconds": 1, "count": 3, "alt": "Button tap"}
+```
+
+Music for a game level, with the stretch to repeat:
+
+```json
+{"op": "generate", "makes": "music", "prompt": "cheerful chiptune with marimba and a bouncy bass, 120 BPM, C major, the same energy throughout", "seconds": 60, "loop": true, "alt": "Level one"}
 ```
 
 A picture kept in a volume:

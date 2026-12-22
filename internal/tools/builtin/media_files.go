@@ -111,12 +111,16 @@ type mediaChecked struct {
 	// seconds is a sound's length as kept, billed as the engine made it.
 	seconds, billed float64
 	finished        *bool
+	loop            *store.GeneratedLoop
 	// note is said of the file, after its reference.
 	note string
 }
 
-// check is checkGenerated or checkSound, by what the call makes.
+// check is checkGenerated, checkSound or checkMusic, by what the call makes.
 func (p mediaPlan) check(b []byte) (mediaChecked, error) {
+	if p.music() {
+		return checkMusic(b, p.in.Loop)
+	}
 	if p.audio() {
 		return checkSound(b, p.in.Finish == nil || *p.in.Finish)
 	}

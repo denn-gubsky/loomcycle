@@ -32,13 +32,14 @@ var mediaMakes = map[string]string{
 	MediaMakesMusic:   ModelKindAudioGenerator,
 }
 
-// mediaDrivers is, for each value of makes, the drivers that make it. One with
-// no driver is refused at load: a profile no call could serve is an error the
-// operator should read at boot, not a model on its first call.
+// mediaDrivers is, for each value of makes, the drivers that make it. A profile
+// on another one is refused at load: that no call could serve it is an error
+// the operator should read at boot, not a model on its first call.
 var mediaDrivers = map[string][]string{
 	MediaMakesPicture: {"gemini", "openai"},
 	MediaMakesVector:  {"gemini"},
 	MediaMakesSound:   {"openai"},
+	MediaMakesMusic:   {"gemini"},
 }
 
 // MediaMakesAudio reports whether makes is measured in seconds.
@@ -66,6 +67,9 @@ const (
 	// a jingle is short, and longer files do not fit the bytes kept.
 	MediaDefaultSoundSeconds = 10
 	MediaMaxSoundSeconds     = 180
+	// The same for music, whose engines write a few minutes at most.
+	MediaDefaultMusicSeconds = 180
+	MediaMaxMusicSeconds     = 300
 )
 
 // mediaProfileName is what a profile may be called: a model names it in a
@@ -119,8 +123,8 @@ type MediaProfile struct {
 	// References is how many pictures a call may send along. 0 refuses them:
 	// sending a person's picture to a vendor is the operator's explicit choice.
 	References int `yaml:"references"`
-	// MaxSeconds, of a sound only, is the longest one a call may ask for.
-	// 0 = 10.
+	// MaxSeconds, of a sound or of music, is the longest one a call may ask
+	// for. 0 = 10 for a sound, 180 for music.
 	MaxSeconds int `yaml:"max_seconds"`
 	// Terms is the operator's sentence about the licence, copied to the result
 	// and the file's record. The runtime does not interpret it.
@@ -166,6 +170,9 @@ func (m *MediaConfig) Resolved() *MediaConfig {
 		}
 		if p.Makes == MediaMakesSound {
 			p.MaxSeconds = orDefaultInt(p.MaxSeconds, MediaDefaultSoundSeconds)
+		}
+		if p.Makes == MediaMakesMusic {
+			p.MaxSeconds = orDefaultInt(p.MaxSeconds, MediaDefaultMusicSeconds)
 		}
 		out.Profiles[name] = p
 		made[p.Makes] = append(made[p.Makes], name)
@@ -285,9 +292,6 @@ func (c *Config) validateMediaProfile(name string, p MediaProfile) error {
 		return fmt.Errorf("%s.makes: %q is not one of %s", place, p.Makes, strings.Join(sortedKeys(mediaMakes), ", "))
 	}
 	drivers := mediaDrivers[p.Makes]
-	if len(drivers) == 0 {
-		return fmt.Errorf("%s.makes: no driver of this version makes a %s", place, p.Makes)
-	}
 	if p.Model == "" {
 		return fmt.Errorf("%s.model is required (a models: alias with kind: %s)", place, kind)
 	}
@@ -329,10 +333,14 @@ func (c *Config) validateMediaProfile(name string, p MediaProfile) error {
 		return fmt.Errorf("%s.model: models.%s is served by provider %q, which names no base_url: OpenAI itself makes no sounds, so this needs your own server", place, p.Model, ref.Provider)
 	}
 	if p.MaxSeconds != 0 && !MediaMakesAudio(p.Makes) {
-		return fmt.Errorf("%s.max_seconds is for a sound; a %s has no length", place, p.Makes)
+		return fmt.Errorf("%s.max_seconds is for a sound or music; a %s has no length", place, p.Makes)
 	}
-	if p.MaxSeconds < 0 || p.MaxSeconds > MediaMaxSoundSeconds {
-		return fmt.Errorf("%s.max_seconds must be 1 to %d (0 = %d), got %d", place, MediaMaxSoundSeconds, MediaDefaultSoundSeconds, p.MaxSeconds)
+	most, def := MediaMaxSoundSeconds, MediaDefaultSoundSeconds
+	if p.Makes == MediaMakesMusic {
+		most, def = MediaMaxMusicSeconds, MediaDefaultMusicSeconds
+	}
+	if p.MaxSeconds < 0 || p.MaxSeconds > most {
+		return fmt.Errorf("%s.max_seconds must be 1 to %d (0 = %d), got %d", place, most, def, p.MaxSeconds)
 	}
 	seen := map[string]bool{}
 	for _, s := range p.Sizes {
