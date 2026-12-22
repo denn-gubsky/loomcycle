@@ -236,6 +236,9 @@ const motionReconnectJS = `
 `
 
 const motionLoopMovesJS = `
+  // Where scrollbars take room, one that comes or goes as the card turns
+  // would move its middle between the two looks.
+  document.documentElement.style.overflow = "hidden";
   const mid = () => { const r = q("c").getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2].map(Math.round).join(); };
   const card = { id: "c", type: "card", title: "C", motion: { loop: "spin" }, children: [text("in")] };
   await draw([card]);
