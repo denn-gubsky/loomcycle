@@ -104,10 +104,30 @@ func TestEffects_AWhenIsHeldToItsShape(t *testing.T) {
 	wantRefusal(t, "17 entries", err, "over 16")
 }
 
-// A tree stored with another value under "when" still reads.
-func TestEffects_AStoredTreeWithAnotherWhenStillReads(t *testing.T) {
-	if _, err := ParseNode([]byte(`{"id":"n","type":"text","when":"soon"}`)); err != nil {
+// A tree stored with another value under "when" still reads, and the value
+// stops no write of anything else.
+func TestEffects_AnOlderWhenStopsNoOtherWrite(t *testing.T) {
+	root, err := ParseNode([]byte(`{"id":"s","type":"screen","children":[{"id":"n","type":"text","when":"soon"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := Tree{Rev: 1, Root: root}
+	if _, err := applyRaw(t, tr, `{"fluid":1,"kind":"patch","ops":[{"op":"update","id":"n","props":{"text":"N"}}]}`); err != nil {
 		t.Error(err)
+	}
+	_, err = applyRaw(t, tr, `{"fluid":1,"kind":"patch","ops":[{"op":"update","id":"n","props":{"when":"later"}}]}`)
+	wantRefusal(t, "a when the patch writes", err, "1 to 2")
+}
+
+func TestEffects_AreCheckedInAPreparedReaction(t *testing.T) {
+	for _, op := range []string{
+		`{"op":"insert","parent":"s","node":{"id":"new","type":"text","when":"soon"}}`,
+		`{"op":"update","id":"t","props":{"when":"soon"}}`,
+		`{"op":"update","id":"b","props":{"on":{"press":{"event":"go","effects":[{"motion":"t","attention":"spin"}]}}}}`,
+	} {
+		if _, err := renderRaw(t, effectTree(`{"id":"b","type":"button","text":"Go","on":{"press":{"event":"go","then":[`+op+`]}}}`)); err == nil {
+			t.Errorf("%s is taken", op)
+		}
 	}
 }
 

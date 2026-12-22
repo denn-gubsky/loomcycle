@@ -31,36 +31,108 @@ var motionWords = map[string][]string{
 	"loop":      {"spin", "bob", "breathe", "none"},
 }
 
-// checkMotions checks the motion of root's nodes and of the nodes its
-// prepared reactions add. It runs on a write, not as a stored tree is read:
-// a tree stored before motion was read may carry any value there.
-func checkMotions(root *Node) error {
-	loops := 0
-	var err error
-	walk(root, nil, func(n, _ *Node) bool {
-		var loop bool
-		if loop, err = checkMotion(n); err != nil {
-			return false
-		}
-		if loop {
-			loops++
-		}
-		for _, h := range n.On {
-			for _, op := range h.Then {
-				if op.Node == nil {
-					continue
-				}
-				if err = checkMotions(op.Node); err != nil {
-					return false
-				}
+// checkMotions checks the motion that command c wrote into root: a tree
+// stored before motion was read may carry any value there, and neither the
+// agent's patch of another node nor a person's gesture may be refused for it.
+func checkMotions(root *Node, c Command) error {
+	wrote := false
+	for _, n := range writtenNodes(root, c) {
+		if raw, ok := n.Props[PropMotion]; ok && !isNull(raw) {
+			if _, err := checkMotion(n); err != nil {
+				return err
 			}
+			wrote = true
+		}
+	}
+	err := eachThenNode(root, writtenNodes(root, c), func(n *Node) error {
+		_, err := checkMotion(n)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if !wrote {
+		return nil
+	}
+	loops := 0
+	walk(root, nil, func(n, _ *Node) bool {
+		if loop, err := checkMotion(n); err == nil && loop {
+			loops++
 		}
 		return true
 	})
-	if err == nil && loops > MaxLoops {
+	if loops > MaxLoops {
 		return invalidf("the tree has %d nodes with motion.loop, over %d", loops, MaxLoops)
 	}
-	return err
+	return nil
+}
+
+// eachThenNode calls check for what the prepared reactions of nodes write:
+// the nodes they add and what they update of others, and so on for the
+// reactions those carry. root is the tree they are sent with.
+func eachThenNode(root *Node, nodes []*Node, check func(*Node) error) error {
+	for _, holder := range nodes {
+		for _, g := range sortedKeys(holder.On) {
+			for _, op := range holder.On[g].Then {
+				var wrote []*Node
+				if op.Node != nil {
+					walk(op.Node, nil, func(n, _ *Node) bool { wrote = append(wrote, n); return true })
+				} else if n := updatedNode(root, op); n != nil {
+					wrote = append(wrote, n)
+				}
+				for _, n := range wrote {
+					if err := check(n); err != nil {
+						return err
+					}
+				}
+				if err := eachThenNode(root, wrote, check); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// updatedNode is what an update writes, as a node that carries only that;
+// nil for another op. Its type is the node's in root, unknown when a
+// reaction adds the node.
+func updatedNode(root *Node, op PatchOp) *Node {
+	if op.Op != PatchUpdate {
+		return nil
+	}
+	u := &Node{ID: op.ID, Props: op.Props}
+	if n, _ := find(root, op.ID); n != nil {
+		u.Type = n.Type
+	}
+	if raw, ok := op.Props["on"]; ok && !isNull(raw) {
+		// The op's own check has read it once already.
+		u.On, _ = parseHandlers(raw, op.ID, 1)
+	}
+	return u
+}
+
+// writtenNodes are the nodes of root that command c wrote: all of them for
+// a render; for a patch those its ops sent, and what they update of a node
+// as a node that carries only that.
+func writtenNodes(root *Node, c Command) []*Node {
+	var out []*Node
+	all := func(n, _ *Node) bool { out = append(out, n); return true }
+	if c.Kind == KindRender {
+		walk(root, nil, all)
+		return out
+	}
+	for _, op := range c.Ops {
+		// A later op may have taken the node away, or replaced it.
+		if op.Node != nil {
+			if n, _ := find(root, op.Node.ID); n != nil {
+				walk(n, nil, all)
+			}
+		} else if n := updatedNode(root, op); n != nil {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 // checkMotion checks one node's motion and reports whether it loops.

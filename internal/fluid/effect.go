@@ -136,69 +136,16 @@ func nodeTriggers(n *Node) ([]Trigger, error) {
 	return out, nil
 }
 
-// checkTriggers checks the when of root's nodes and of the nodes its
-// prepared reactions add. Like checkMotions it runs on a write only.
-func checkTriggers(root *Node) error {
-	count := 0
-	var err error
-	walk(root, nil, func(n, _ *Node) bool {
-		var ts []Trigger
-		if ts, err = nodeTriggers(n); err != nil {
-			return false
-		}
-		count += len(ts)
-		for _, h := range n.On {
-			for _, op := range h.Then {
-				if op.Node == nil {
-					continue
-				}
-				if err = checkTriggers(op.Node); err != nil {
-					return false
-				}
-			}
-		}
-		return true
-	})
-	if err == nil && count > MaxTreeTriggers {
-		return invalidf("the tree has %d when entries, over %d", count, MaxTreeTriggers)
+// checkEffects checks the effects command c wrote into root: each when, those
+// of prepared reactions too, and that every effect names a node of root. (An
+// on entry's list was read with the entry; the targets of a reaction's nodes
+// are not known before it is applied.)
+func checkEffects(root *Node, c Command) error {
+	ids := map[string]bool{}
+	for _, id := range NodeIDs(Tree{Root: root}) {
+		ids[id] = true
 	}
-	return err
-}
-
-// writtenNodes are the nodes of root that command c wrote: all of them for
-// a render, those its ops sent or changed for a patch.
-func writtenNodes(root *Node, c Command) []*Node {
-	var out []*Node
-	all := func(n, _ *Node) bool { out = append(out, n); return true }
-	if c.Kind == KindRender {
-		walk(root, nil, all)
-		return out
-	}
-	for _, op := range c.Ops {
-		// A later op may have taken the node away, or replaced it.
-		if op.Node != nil {
-			if n, _ := find(root, op.Node.ID); n != nil {
-				walk(n, nil, all)
-			}
-		} else if op.Op == PatchUpdate && (op.Props["on"] != nil || op.Props[PropWhen] != nil) {
-			if n, _ := find(root, op.ID); n != nil {
-				out = append(out, n)
-			}
-		}
-	}
-	return out
-}
-
-// checkEffectTargets checks that every effect of nodes names a node of root.
-func checkEffectTargets(root *Node, nodes []*Node) error {
-	var ids map[string]bool
-	check := func(n *Node, where string, effects []Effect) error {
-		if ids == nil {
-			ids = map[string]bool{}
-			for _, id := range NodeIDs(Tree{Root: root}) {
-				ids[id] = true
-			}
-		}
+	targets := func(n *Node, where string, effects []Effect) error {
 		for _, e := range effects {
 			if !ids[e.Motion] {
 				return invalidf("node %q: %s: an effect names node %q, which is not in the tree", n.ID, where, e.Motion)
@@ -206,12 +153,11 @@ func checkEffectTargets(root *Node, nodes []*Node) error {
 		}
 		return nil
 	}
-	for _, n := range nodes {
+	written, wrote := writtenNodes(root, c), false
+	for _, n := range written {
 		for _, g := range sortedKeys(n.On) {
-			if h := n.On[g]; len(h.Effects) > 0 {
-				if err := check(n, "on "+g, h.Effects); err != nil {
-					return err
-				}
+			if err := targets(n, "on "+g, n.On[g].Effects); err != nil {
+				return err
 			}
 		}
 		ts, err := nodeTriggers(n)
@@ -219,10 +165,27 @@ func checkEffectTargets(root *Node, nodes []*Node) error {
 			return err
 		}
 		for _, t := range ts {
-			if err := check(n, "when", t.Effects); err != nil {
+			wrote = true
+			if err := targets(n, "when", t.Effects); err != nil {
 				return err
 			}
 		}
+	}
+	err := eachThenNode(root, written, func(n *Node) error {
+		_, err := nodeTriggers(n)
+		return err
+	})
+	if err != nil || !wrote {
+		return err
+	}
+	count := 0
+	walk(root, nil, func(n, _ *Node) bool {
+		ts, _ := nodeTriggers(n)
+		count += len(ts)
+		return true
+	})
+	if count > MaxTreeTriggers {
+		return invalidf("the tree has %d when entries, over %d", count, MaxTreeTriggers)
 	}
 	return nil
 }

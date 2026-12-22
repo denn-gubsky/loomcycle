@@ -26,6 +26,41 @@ func TestShell_EffectsAreOffUnderReducedMotion(t *testing.T) {
 `, true, false, browserOptions{})
 }
 
+// A person's press plays its effects at once, with the event sent as
+// before; a snapshot's plays none and says so.
+func TestShell_APressPlaysItsEffects(t *testing.T) {
+	const tree = `{"id":"s","type":"screen","children":[{"id":"t","type":"text","text":"T"},{"id":"b","type":"button","text":"Go",
+		"on":{"press":{"event":"go","effects":[{"motion":"t","attention":"pulse"}],"then":[{"op":"update","id":"b","props":{"text":"Gone"}}]}}},{"id":"b2","type":"button","text":"B","on":{"press":{"event":"plain"}}}]}`
+	state := `{"fluid":1,"rev":1,"closed":false,"tree":` + tree + `}`
+	const count = `window.__plays = 0; const real = Element.prototype.animate;
+Element.prototype.animate = function (f, o) { if (o && o.id === "fl-attention" && this.dataset.flId === "t") window.__plays++; return real.call(this, f, o); };`
+	press := func(p *inputsPage) (plays int) {
+		p.click("the button", `[data-fl-id="b"]`, 0)
+		p.expect("the button", map[string]any{"node": "b", "name": "go"})
+		p.c.evalInto(p.ctx, t, `window.__plays`, &plays)
+		return plays
+	}
+	if n := press(openInputsPage(t, `"use strict";`+count+`window.__emit("snapshot", `+state+`);`)); n != 1 {
+		t.Errorf("a press played %d effects, want 1", n)
+	}
+	page, err := SnapshotPage([]byte(`{"tree":` + state + `}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := openPersonsPage(t, page, `"use strict";`+count)
+	waitFor(p.ctx, t, p.c, `!!window.__fluidSnapshot && window.__fluidSnapshot.done`)
+	if n := press(p); n != 0 {
+		t.Errorf("a snapshot's press played %d effects", n)
+	}
+	p.click("the other button", `[data-fl-id="b2"]`, 0)
+	p.expect("the other button", map[string]any{"node": "b2", "name": "plain"})
+	var notices string
+	p.c.evalInto(p.ctx, t, `JSON.stringify(window.__fluidSnapshotNotices().filter((n) => n.kind === "effects_skipped"))`, &notices)
+	if notices != `[{"node":"b","kind":"effects_skipped"}]` {
+		t.Errorf("notices = %s", notices)
+	}
+}
+
 const effectsPrelude = `
   const fx = (motion, attention, more) => Object.assign({ motion, attention }, more);
   const data = (values) => window.__emit("data", { rev: ++rev, values });

@@ -31,6 +31,43 @@ func TestShell_ASnapshotDrawsLoopsStill(t *testing.T) {
 `, false, false, browserOptions{snapshot: `{"tree":{"fluid":1,"rev":1,"closed":false,"tree":{"id":"s","type":"screen","children":[{"id":"l","type":"text","text":"x","motion":{"loop":"spin"}}]}}}`})
 }
 
+func TestShell_MotionFollowsTheNodeItIsOn(t *testing.T) {
+	runClipHarness(t, motionPrelude+motionEdgesJS, false, false, browserOptions{})
+}
+
+func TestShell_AReconnectDrawsNoEye(t *testing.T) {
+	runClipHarness(t, motionPrelude+motionReconnectJS, false, false, browserOptions{})
+}
+
+func TestShell_ALoopingNodeMovesStraight(t *testing.T) {
+	runClipHarness(t, "delete Document.prototype.startViewTransition;"+motionPrelude+motionLoopMovesJS, false, false, browserOptions{})
+}
+
+// A person who uses the keyboard can stop the loops while a dialog holds
+// the focus.
+func TestShell_TheLoopsButtonIsInADialogsTabCycle(t *testing.T) {
+	p := openInputsPage(t, `"use strict";
+window.__emit("snapshot", { fluid: 1, rev: 1, closed: false, tree: { id: "s", type: "screen", children: [
+  { id: "under", type: "button", text: "Under", on: { press: { event: "under" } } },
+  { id: "l", type: "text", text: "L", motion: { loop: "bob" } },
+  { id: "d", type: "dialog", title: "D", open: true, children: [{ id: "ok", type: "button", text: "OK", on: { press: { event: "ok" } } }] } ] } });`)
+	waitFor(p.ctx, p.t, p.c, `!!document.querySelector(".fl-loops-button") && document.activeElement.closest('[data-fl-id="d"]') !== null`)
+	at := func() string {
+		var cls string
+		p.c.evalInto(p.ctx, t, `document.activeElement.className.split(" ")[0]`, &cls)
+		return cls
+	}
+	for _, c := range []struct {
+		modifiers int
+		want      string
+	}{{0, "fl-loops-button"}, {0, "fl-dialog-close"}, {0, "fl-button"}, {0, "fl-loops-button"}, {8, "fl-button"}, {8, "fl-dialog-close"}, {8, "fl-loops-button"}} {
+		p.key("Tab", 9, "", c.modifiers)
+		if got := at(); got != c.want {
+			t.Fatalf("Tab with modifiers %d: the focus is on %q, want %q", c.modifiers, got, c.want)
+		}
+	}
+}
+
 const motionPrelude = `
   // Every animation the page starts from script, by what it moves.
   const started = [];
@@ -79,7 +116,7 @@ const motionCueJS = `
   check(eye("b") === 0, "nor when the data first arrives");
   await draw(tree(2));
   check(eye("a") === 1 && eye("c") === 0, "a new cue plays once, on its own node, got " + eye("a") + " and " + eye("c"));
-  check(of("a").find((a) => a.o.id === "fl-attention").frames.includes('"scale":1.08'), "as it asks");
+  check(of("a").find((a) => a.o.id === "fl-attention").frames.includes('"scale":0.93'), "as it asks");
   await draw(tree(2, [text("d")]));
   check(eye("a") === 1, "the same cue plays nothing");
   data({ score: { home: 1 } });
@@ -139,4 +176,77 @@ const motionReducedJS = `
   check(eye("a") === 1, "and a cue plays");
   window.parent.postMessage({ harness: "context", context: { reduced_motion: false, locale: "uk-UA" } }, "*");
   check(await until(() => pause().textContent === "Призупинити рух"), "the button speaks the page's language, got " + pause().textContent);
+`
+
+const motionEdgesJS = `
+  const data = (values) => window.__emit("data", { rev: ++rev, values });
+  const m = { loop: "spin", attention: "pulse", cue: "/v" };
+  const ms = (id) => of(id).filter((a) => a.o.id === "fl-attention").map((a) => a.o.duration).join();
+  // A dialog lies over the page: paused loops must not hold its entrance.
+  const dialog = (open) => [text("l", { loop: "bob" }), { id: "d", type: "dialog", title: "D", open, motion: { loop: "breathe" }, children: [text("in")] }];
+  await draw(dialog(false));
+  pause().click();
+  await draw(dialog(true));
+  const panel = () => q("d").querySelector(".fl-dialog-panel");
+  check(!("flLoop" in q("d").dataset), "a dialog does not loop");
+  check(await until(() => getComputedStyle(panel()).opacity === "1"), "and is seen while the loops are paused");
+  pause().click();
+  // A node that becomes a component leaves its motion behind.
+  await draw([text("a", m)]);
+  data({ v: 1 });
+  await draw([{ id: "a", type: "x-look", motion: m }]);
+  check(pause().hidden, "nothing loops, so there is no button");
+  data({ v: 2 });
+  check(eye("a") === 0, "a component is not moved");
+  // The eye is drawn in the design's time, whatever a revision took.
+  window.__emit("design", { system: "x", theme: "auto", resolved: { tokens: { duration: "400ms", easing: "linear" }, themes: { light: { scheme: "light", tokens: { bg: "#ffffff", fg: "#000000" } } }, theme_order: ["light"], attrs: {} } });
+  const glow = { attention: "glow", cue: "/w" };
+  data({ w: 1 });
+  await draw([text("g", glow)], { transition: { kind: "morph", ms: 0 } });
+  data({ w: 2 });
+  check(ms("g") === "800", "after a revision without motion, got " + ms("g"));
+  await draw([text("g2", glow)]);
+  check(getComputedStyle(document.documentElement).getPropertyValue("--fl-duration").trim() === "400ms", "a revision without ms takes the design's");
+  // The room for the button, and its focus.
+  const pad = () => parseFloat(getComputedStyle(document.body).paddingBottom);
+  check(pad() === 0, "no room without a loop");
+  await draw([text("b", { loop: "bob" })]);
+  check(pad() >= 40, "the page leaves the button room, got " + pad());
+  pause().focus();
+  await draw([text("b")]);
+  check(document.activeElement === pause(), "the button keeps the focus it has");
+  pause().blur();
+  check(pause().hidden && pad() === 0, "and goes once that is elsewhere");
+`
+
+const motionReconnectJS = `
+  const data = (values) => window.__emit("data", { rev: ++rev, values });
+  const open = () => { for (const s of window.__streams) for (const f of s.l.open || []) f({}); };
+  const tree = (cue) => [text("c", { attention: "pulse", cue }), text("d", { attention: "pulse", cue: "/n" })];
+  open();
+  await draw(tree(1));
+  data({ n: 1 });
+  open();
+  await draw(tree(2));
+  data({ n: 2 });
+  check(eye("c") === 0 && eye("d") === 0, "what changed while the page was away plays nothing, got " + eye("c") + eye("d"));
+  await draw(tree(3));
+  data({ n: 3 });
+  check(eye("c") === 1 && eye("d") === 1, "the next change plays, got " + eye("c") + eye("d"));
+`
+
+const motionLoopMovesJS = `
+  const mid = () => { const r = q("c").getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2].map(Math.round).join(); };
+  const card = { id: "c", type: "card", title: "C", motion: { loop: "spin" }, children: [text("in")] };
+  await draw([card]);
+  const spin = loops(q("c"))[0];
+  spin.pause();
+  spin.currentTime = 600;
+  const before = mid();
+  rev++;
+  window.__emit("snapshot", { fluid: 1, rev, closed: false, transition: { kind: "morph", ms: 5000 }, tree: { id: "s", type: "screen", children: [{ id: "sp", type: "spacer", size: 12 }, { id: "sq", type: "spacer", size: 12 }, card] } });
+  for (const a of q("c").getAnimations()) if (a !== spin) { a.pause(); a.currentTime = 0; }
+  check(mid() === before, "a turned node starts its move where it was, at " + before + ", got " + mid());
+  for (const a of q("c").getAnimations()) if (a !== spin) a.finish();
+  check(mid() !== before, "and goes to its new place");
 `
