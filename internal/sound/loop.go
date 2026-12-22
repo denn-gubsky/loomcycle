@@ -28,6 +28,9 @@ const (
 	// clearBeat is how much of the music's changes must follow a beat for there
 	// to be one.
 	clearBeat = 0.05
+	// hushed is the level, as a part of the loudest frame's (-34 dB), below
+	// which the music is taken for silence. Two silences are perfectly alike.
+	hushed = 0.02
 )
 
 // Loop is a stretch that can be repeated, in seconds. Match is how alike the
@@ -39,12 +42,13 @@ type Loop struct {
 // FindLoop looks for a stretch of the music that ends as it begins. x is one
 // channel at rate, 8000 to 48000. why says what is missing when there is none.
 func FindLoop(x []float32, rate int) (l Loop, why string) {
-	bands := likeness(x, rate)
+	x, cut := heard(x, rate)
+	bands, level := likeness(x, rate)
 	if len(bands) < loopLeast+loopWindow+2*loopEdge {
 		return Loop{}, "it is too short to hold a stretch of 12 seconds that repeats"
 	}
 	beat := beatOf(bands)
-	frames := normal(bands)
+	frames := normal(bands, level)
 	found := repeats(frames)
 	if len(found) == 0 || found[0].match < loopMatch {
 		return Loop{}, "no two places at least 12 seconds apart sound alike enough"
@@ -57,14 +61,41 @@ func FindLoop(x []float32, rate int) (l Loop, why string) {
 		end := start + float64(f.lag)/loopFPS
 		end += fit(x, rate, start, end)
 		if n := (end - start) / beat; beat == 0 || math.Abs(n-math.Round(n)) <= offBeat {
-			return Loop{Start: start, End: end, Match: f.match}, ""
+			return Loop{Start: cut + start, End: cut + end, Match: f.match}, ""
 		}
 	}
 	return Loop{}, "the stretches that sound alike are no whole number of beats"
 }
 
-// likeness is the strength of the sound in bands of frequency, frame by frame.
-func likeness(x []float32, rate int) [][]float64 {
+// heard is x without the silence at its ends, and the seconds cut before it.
+func heard(x []float32, rate int) ([]float32, float64) {
+	step := rate / loopFPS
+	level := make([]float64, len(x)/step)
+	for i := range level {
+		level[i] = loudness(x[i*step:][:step])
+	}
+	least := hushed * slices.Max(append(level, 0))
+	first, last := 0, len(level)
+	for first < last && level[first] <= least {
+		first++
+	}
+	for last > first && level[last-1] <= least {
+		last--
+	}
+	return x[first*step : last*step], float64(first*step) / float64(rate)
+}
+
+func loudness(x []float32) float64 {
+	sum := 0.0
+	for _, v := range x {
+		sum += float64(v) * float64(v)
+	}
+	return math.Sqrt(sum / float64(len(x)))
+}
+
+// likeness is the strength of the sound in bands of frequency, frame by frame,
+// and how loud each frame is.
+func likeness(x []float32, rate int) (out [][]float64, level []float64) {
 	var edges []int
 	for i := range loopBands + 1 {
 		e := int(3 * math.Pow(float64(loopFFT/2)/3, float64(i)/loopBands))
@@ -76,13 +107,13 @@ func likeness(x []float32, rate int) [][]float64 {
 	for i := range window {
 		window[i] = 0.5 - 0.5*math.Cos(2*math.Pi*float64(i)/(loopFFT-1))
 	}
-	var out [][]float64
 	buf := make([]complex128, loopFFT)
 	for i := 0; ; i++ {
 		at := i * rate / loopFPS
 		if at+loopFFT > len(x) {
-			return out
+			return out, level
 		}
+		level = append(level, loudness(x[at:][:loopFFT]))
 		for j := range buf {
 			buf[j] = complex(float64(x[at+j])*window[j], 0)
 		}
@@ -124,8 +155,10 @@ func fft(x []complex128) {
 }
 
 // normal is each frame's difference from the average one, at length 1, so
-// that the product of two frames is how alike they are.
-func normal(bands [][]float64) [][]float32 {
+// that the product of two frames is how alike they are. A silent frame is like
+// none.
+func normal(bands [][]float64, level []float64) [][]float32 {
+	least := hushed * slices.Max(level)
 	mean := make([]float64, len(bands[0]))
 	for _, f := range bands {
 		for b, v := range f {
@@ -139,6 +172,9 @@ func normal(bands [][]float64) [][]float32 {
 			size += (v - mean[b]) * (v - mean[b])
 		}
 		out[i] = make([]float32, len(f))
+		if level[i] <= least {
+			continue
+		}
 		for b, v := range f {
 			out[i][b] = float32((v - mean[b]) / math.Sqrt(size))
 		}
@@ -190,7 +226,12 @@ func fit(x []float32, rate int, start, end float64) float64 {
 	a := x[int(start*float64(rate)):][:rate]
 	mid, reach := int(end*float64(rate)), rate/25
 	best, by := math.Inf(-1), 0
-	for off := -reach; off <= reach; off++ {
+	for try := range 2*reach + 1 {
+		// 0, 1, -1, 2, …: of places that fit as well, the nearest.
+		off := (try + 1) / 2
+		if try%2 == 0 {
+			off = -off
+		}
 		if mid+off < 0 || mid+off+rate > len(x) {
 			continue
 		}

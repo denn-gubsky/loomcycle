@@ -69,8 +69,9 @@ A profile that makes `music` answers with a piece to play in the background.
 Name the instruments, the tempo ("100 BPM"), the key and the mood.
 
 - `seconds` is a wish. The engine may give twice as much, and no engine here goes
-  below about half a minute, so use `sound` for a jingle. Without `seconds` the
-  longest the profile makes is held against your limit until the file is there.
+  below about half a minute, so use `sound` for a jingle. Until the file is
+  there, at least 45 seconds are held against your limit, and without `seconds`
+  the longest the profile makes.
 - The file is kept as the engine made it, with its own beginning and end, even
   when you ask for none. To play it over and over, pass `"loop": true`: the
   runtime looks for a stretch of 12 seconds or more that ends as it begins, and
@@ -114,7 +115,7 @@ says why and the file is in the inbox.
 
 With `count` above 1, some files may be made before a failure. They are in
 `files`, and `stopped` says why the rest are missing. With `media_run_cap` there,
-those made cost more than was estimated.
+those made cost more, or are longer, than was estimated.
 
 ## Examples
 

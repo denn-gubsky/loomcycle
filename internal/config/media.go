@@ -89,8 +89,8 @@ type MediaConfig struct {
 	// MaxPicturesPerRun bounds the pictures of a run and, as the same number,
 	// of its whole tree. 0 = 20.
 	MaxPicturesPerRun int `yaml:"max_pictures_per_run"`
-	// MaxAudioSecondsPerRun bounds the seconds of sound a run and its tree may
-	// ask for: money does not bound an engine that costs nothing. 0 = 600.
+	// MaxAudioSecondsPerRun bounds the seconds of sound of a run and its
+	// tree, asked for or made, whichever is more: money does not bound an engine that costs nothing. 0 = 600.
 	MaxAudioSecondsPerRun int `yaml:"max_audio_seconds_per_run"`
 	// MaxCostPerRun is the money a run and its tree may spend on generation,
 	// in pricing.currency. Unset = 2.00; 0 = no money cap. A pointer, so the
@@ -273,7 +273,7 @@ func (c *Config) validateMedia(m *MediaConfig) error {
 	}
 	for _, makes := range sortedKeys(count) {
 		if count[makes] > 1 && m.Defaults[makes] == "" {
-			return fmt.Errorf("media.defaults.%s is required: %d profiles make a %s, so a call that names none needs to know which", makes, count[makes], makes)
+			return fmt.Errorf("media.defaults.%s is required: %d profiles make %s, so a call that names none needs to know which", makes, count[makes], aMedia(makes))
 		}
 	}
 	return nil
@@ -318,22 +318,22 @@ func (c *Config) validateMediaProfile(name string, p MediaProfile) error {
 		return fmt.Errorf("%s.model: models.%s is served by provider %q, which is not declared in providers (declared: %s)", place, p.Model, ref.Provider, strings.Join(sortedKeys(c.Providers), ", "))
 	}
 	if !slices.Contains(drivers, pc.Driver) {
-		return fmt.Errorf("%s.model: models.%s is served by provider %q on the %q driver, which does not make a %s (drivers that do: %s)", place, p.Model, ref.Provider, pc.Driver, p.Makes, strings.Join(drivers, ", "))
+		return fmt.Errorf("%s.model: models.%s is served by provider %q on the %q driver, which does not make %s (drivers that do: %s)", place, p.Model, ref.Provider, pc.Driver, aMedia(p.Makes), strings.Join(drivers, ", "))
 	}
 	if p.Makes != MediaMakesPicture && len(p.Sizes) > 0 {
-		return fmt.Errorf("%s.sizes is for a picture; a %s has none", place, p.Makes)
+		return fmt.Errorf("%s.sizes is for a picture; %s has none", place, aMedia(p.Makes))
 	}
 	if p.Makes != MediaMakesPicture && p.Transparent {
-		return fmt.Errorf("%s.transparent is for a picture; a %s has no background to leave out", place, p.Makes)
+		return fmt.Errorf("%s.transparent is for a picture; %s has no background to leave out", place, aMedia(p.Makes))
 	}
 	if MediaMakesAudio(p.Makes) && p.References != 0 {
-		return fmt.Errorf("%s.references is for a picture; a %s is made from words alone", place, p.Makes)
+		return fmt.Errorf("%s.references is for a picture; %s is made from words alone", place, aMedia(p.Makes))
 	}
 	if p.Makes == MediaMakesSound && pc.BaseURL == "" {
 		return fmt.Errorf("%s.model: models.%s is served by provider %q, which names no base_url: OpenAI itself makes no sounds, so this needs your own server", place, p.Model, ref.Provider)
 	}
 	if p.MaxSeconds != 0 && !MediaMakesAudio(p.Makes) {
-		return fmt.Errorf("%s.max_seconds is for a sound or music; a %s has no length", place, p.Makes)
+		return fmt.Errorf("%s.max_seconds is for a sound or music; %s has no length", place, aMedia(p.Makes))
 	}
 	most, def := MediaMaxSoundSeconds, MediaDefaultSoundSeconds
 	if p.Makes == MediaMakesMusic {
@@ -356,6 +356,14 @@ func (c *Config) validateMediaProfile(name string, p MediaProfile) error {
 		return fmt.Errorf("%s.references must be 0 to %d, got %d", place, MediaMaxReferences, p.References)
 	}
 	return nil
+}
+
+// aMedia is what a profile makes, as a sentence names one of it.
+func aMedia(makes string) string {
+	if makes == MediaMakesMusic {
+		return makes
+	}
+	return "a " + makes
 }
 
 // requireMediaPrice refuses a model a money limit could not count: one with no

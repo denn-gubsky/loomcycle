@@ -3,8 +3,10 @@ package builtin
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"math"
+	"os"
 	"strings"
 	"testing"
 
@@ -19,6 +21,9 @@ type mediaFakeSounds struct {
 	file []byte
 	errs []error
 	reqs []providers.GenerateAudioRequest
+	// then is called before the answer.
+	then  func()
+	usage *providers.ImageUsage
 }
 
 func (e *mediaFakeSounds) GenerateAudio(_ context.Context, r providers.GenerateAudioRequest) (providers.GenerateAudioResponse, error) {
@@ -27,7 +32,10 @@ func (e *mediaFakeSounds) GenerateAudio(_ context.Context, r providers.GenerateA
 	if n < len(e.errs) && e.errs[n] != nil {
 		return providers.GenerateAudioResponse{}, e.errs[n]
 	}
-	return providers.GenerateAudioResponse{Audio: e.file, SeedSent: true, CredentialSource: "operator"}, nil
+	if e.then != nil {
+		e.then()
+	}
+	return providers.GenerateAudioResponse{Audio: e.file, Usage: e.usage, SeedSent: true, CredentialSource: "operator"}, nil
 }
 
 // testSound is a WAV of so many milliseconds of silence, a tone and silence.
@@ -83,7 +91,7 @@ func TestMedia_KeepsASoundItsRecordAndItsBill(t *testing.T) {
 	if len(c) != 1 || c[0].Purpose != store.UsagePurposeSoundGeneration || c[0].Seconds != 2 || c[0].Pieces != 1 {
 		t.Errorf("charges = %+v", c)
 	}
-	if a.Left.AudioSeconds == nil || *a.Left.AudioSeconds != 598 || a.Left.Pictures != 20 {
+	if a.Left.AudioSeconds == nil || *a.Left.AudioSeconds != 597 || a.Left.Pictures != 20 {
 		t.Errorf("left = %s", res.Text)
 	}
 	row, ok := r.prov.get("t1", inbox.ProvenanceVolume(r.ctx, "r1"), "generated/button-tap.wav")
@@ -149,7 +157,7 @@ func TestMedia_ASoundCallIsCheckedBeforeSpending(t *testing.T) {
 		r.refused(t, args, "invalid_input", part)
 	}
 	r.agent(&config.AgentMedia{MaxAudioSecondsPerRun: 5})
-	r.refused(t, soundArgs(`,"seconds":3,"count":2`), "media_run_cap", "max_audio_seconds_per_run is 5 for this run", "0 used, 6 asked")
+	r.refused(t, soundArgs(`,"seconds":3,"count":2`), "media_run_cap", "max_audio_seconds_per_run is 5 for this run", "0 used, 6 needed")
 	if len(e.reqs) != 0 {
 		t.Errorf("the engine was asked %d times", len(e.reqs))
 	}
@@ -185,6 +193,76 @@ func TestMedia_ProfilesTellOfSounds(t *testing.T) {
 	_, res = r.call(t, soundArgs(`,"seconds":3,"dry_run":true`))
 	if res.IsError || !strings.Contains(res.Text, `"seconds":3`) || strings.Contains(res.Text, "width") {
 		t.Errorf("dry run = %s", res.Text)
+	}
+}
+
+// testClipFile is one of the files the clip checks are tested with.
+func testClipFile(t *testing.T, name string) []byte {
+	t.Helper()
+	b, err := os.ReadFile("../../fluid/media/testdata/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func TestMedia_AnMP3OrOggSoundIsKeptAsMade(t *testing.T) {
+	r, e := newSoundRig(t)
+	for name, typ := range map[string]string{"tags.mp3": "audio/mpeg", "tags.opus": "audio/ogg"} {
+		e.file = testClipFile(t, name)
+		a, res := r.call(t, soundArgs(`,"seconds":1`))
+		if res.IsError || a.Files[0].MediaType != typ || *a.Files[0].Finished || len(a.Notes) != 1 || a.Files[0].Seconds <= 0 {
+			t.Errorf("%s: %s", name, res.Text)
+		}
+	}
+}
+
+// The length is the engine's word: it must not reach the bill unchecked.
+func TestMedia_ASoundFarLongerThanAskedIsRefusedAndBilledAsAsked(t *testing.T) {
+	r, e := newSoundRig(t)
+	ogg := testClipFile(t, "tags.opus")
+	last := bytes.LastIndex(ogg, []byte("OggS"))
+	binary.LittleEndian.PutUint64(ogg[last+6:], 48000*80000)
+	binary.LittleEndian.PutUint32(ogg[last+22:], 0)
+	for name, file := range map[string][]byte{"wav": testSound(t, 0, 13000, 0), "ogg": ogg} {
+		e.file, r.ledger.charges = file, nil
+		_, res := r.call(t, soundArgs(`,"seconds":1`))
+		if !res.IsError || !strings.Contains(res.Text, "media_type_refused") || !strings.Contains(res.Text, "more than 12 s is not believed") {
+			t.Errorf("%s: %s", name, res.Text)
+		}
+		if c := r.ledger.charges; len(c) != 1 || c[0].Seconds != 1 {
+			t.Errorf("%s: charges = %+v", name, c)
+		}
+	}
+}
+
+func TestMedia_SoundsLongerThanAskedStopAtTheLimit(t *testing.T) {
+	r, e := newSoundRig(t)
+	r.agent(&config.AgentMedia{MaxAudioSecondsPerRun: 5})
+	e.file = testSound(t, 0, 4000, 0)
+	a, res := r.call(t, soundArgs(`,"seconds":1,"count":4`))
+	if len(e.reqs) != 1 || len(a.Files) != 1 || !strings.Contains(res.Text, "max_audio_seconds_per_run is 5 for this run: the files so far, and what is reserved, come to 7") {
+		t.Errorf("asked %d times: %s", len(e.reqs), res.Text)
+	}
+	// Those not made are given back.
+	if b, _ := mediaBudgetFor(r.ctx); b != nil {
+		if run, _ := b.used("r1"); run.seconds != 4 {
+			t.Errorf("used %+v", run)
+		}
+	}
+}
+
+func TestMedia_AShortAnswerStillUsesWhatWasAsked(t *testing.T) {
+	r, e := newSoundRig(t)
+	r.ledger.perSecond = 0.1
+	e.file = testSound(t, 0, 10, 0)
+	a, res := r.call(t, soundArgs(`,"seconds":4`))
+	if res.IsError || *a.Left.AudioSeconds != 596 {
+		t.Errorf("left = %s", res.Text)
+	}
+	// The price is of the real length.
+	if c := r.ledger.charges[0]; c.Seconds != 0.01 || math.Abs(c.Cost-r.ledger.each-0.001) > 1e-9 {
+		t.Errorf("charge = %+v", c)
 	}
 }
 
@@ -275,7 +353,7 @@ func TestMedia_MusicWithNoLengthHoldsTheLongest(t *testing.T) {
 	if _, res := r.call(t, musicArgs("")); res.IsError || e.reqs[0].Seconds != 0 {
 		t.Fatalf("%s, asked %+v", res.Text, e.reqs)
 	}
-	r.refused(t, musicArgs(""), "media_run_cap", "44 used, 120 asked")
+	r.refused(t, musicArgs(""), "media_run_cap", "44 used, 120 needed", "pass seconds")
 	for args, part := range map[string]string{
 		musicArgs(`,"seconds":121`):                   "0.5 to 120",
 		musicArgs(`,"seconds":9,"finish":true`):       "kept as the engine made it",
@@ -284,5 +362,67 @@ func TestMedia_MusicWithNoLengthHoldsTheLongest(t *testing.T) {
 		genArgs(`,"loop":true`):                       "for sounds and music",
 	} {
 		r.refused(t, args, "invalid_input", part)
+	}
+}
+
+// A piece's tags are how Google marks it as made by a model.
+func TestMedia_MusicKeepsItsTags(t *testing.T) {
+	r, e := newMusicRig(t)
+	e.file = testClipFile(t, "tags.mp3")
+	a, res := r.call(t, musicArgs(`,"alt":"Tagged"`))
+	if res.IsError {
+		t.Fatal(res.Text)
+	}
+	data, err := readVolumeBytes(r.ctx, dataRef{raw: a.Files[0].Ref, kind: refVolume, volume: "inbox", path: "generated/tagged.mp3"}, 1<<20)
+	if err != nil || !bytes.Equal(data, e.file) || !bytes.HasPrefix(data, []byte("ID3")) {
+		t.Errorf("the file was changed (%v)", err)
+	}
+}
+
+func TestMedia_MusicHoldsWhatAnEngineMakesAtLeast(t *testing.T) {
+	r, e := newMusicRig(t)
+	r.agent(&config.AgentMedia{MaxAudioSecondsPerRun: 100})
+	r.refused(t, musicArgs(`,"seconds":1,"count":3`), "media_run_cap", "0 used, 135 needed")
+	a, res := r.call(t, musicArgs(`,"seconds":1,"count":2`))
+	if res.IsError || len(e.reqs) != 2 || *a.Left.AudioSeconds != 12 {
+		t.Errorf("result = %s", res.Text)
+	}
+	if q := e.reqs[0]; q.Seconds != 1 {
+		t.Errorf("asked for %v s, want the wish", q.Seconds)
+	}
+}
+
+func TestMedia_ACancelledRunKeepsItsMusicWithoutASearch(t *testing.T) {
+	r, e := newMusicRig(t)
+	ctx, cancel := context.WithCancel(r.ctx)
+	r.ctx, e.then = ctx, cancel
+	a, res := r.call(t, musicArgs(`,"loop":true`))
+	if res.IsError || string(a.Files[0].Loop) != "null" || len(a.Notes) != 1 || !strings.Contains(a.Notes[0], "the run was ended") {
+		t.Errorf("result = %s", res.Text)
+	}
+}
+
+func TestMedia_MusicTokensAreInTheLedger(t *testing.T) {
+	r, e := newMusicRig(t)
+	e.usage = &providers.ImageUsage{TextInput: 74, TextOutput: 297}
+	if _, res := r.call(t, musicArgs("")); res.IsError {
+		t.Fatal(res.Text)
+	}
+	if c := r.ledger.charges[0]; c.InputTokens != 74 || c.OutputTokens != 297 || c.Seconds != 44 {
+		t.Errorf("charge = %+v", c)
+	}
+}
+
+// Tokens say nothing of the length: with no file to read it from, what was held
+// is what counts.
+func TestMedia_MusicThatIsNoMusicCountsWhatWasHeld(t *testing.T) {
+	r, e := newMusicRig(t)
+	e.usage, e.file = &providers.ImageUsage{TextInput: 74}, []byte("<html>")
+	if _, res := r.call(t, musicArgs("")); !strings.Contains(res.Text, "media_type_refused") {
+		t.Fatal(res.Text)
+	}
+	b, _ := mediaBudgetFor(r.ctx)
+	if run, _ := b.used("r1"); run.seconds != 120 || r.ledger.charges[0].Seconds != 120 {
+		t.Errorf("used %+v, charged %+v; want 120 s", run, r.ledger.charges)
 	}
 }

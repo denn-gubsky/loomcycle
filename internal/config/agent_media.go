@@ -27,7 +27,7 @@ type AgentMedia struct {
 	Defaults map[string]string `json:"defaults,omitempty" yaml:"defaults"`
 	// MaxPicturesPerRun bounds this agent's own run. 0 = the operator's.
 	MaxPicturesPerRun int `json:"max_pictures_per_run,omitempty" yaml:"max_pictures_per_run"`
-	// MaxAudioSecondsPerRun bounds the sound this agent's own run asks for.
+	// MaxAudioSecondsPerRun bounds the sound of this agent's own run.
 	// 0 = the operator's.
 	MaxAudioSecondsPerRun int `json:"max_audio_seconds_per_run,omitempty" yaml:"max_audio_seconds_per_run"`
 	// MaxCostPerRun bounds what this agent's own run spends. 0 = the

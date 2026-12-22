@@ -141,3 +141,38 @@ func TestFinish_KeepsAClickOfOneFrame(t *testing.T) {
 		t.Errorf("peak %.3f", p)
 	}
 }
+
+func TestFinish_KeepsAShortSoundAtTheVeryEnd(t *testing.T) {
+	f := format(16, 1)
+	src := clip(f, 1000, 0, 0, 0)
+	put(src[len(src)-2:], 2, 0.5)
+	for name, pcm := range map[string][]byte{"one frame": src, "a tap": clip(f, 500, 20, 0, 0.5)} {
+		out, err := Finish(f, pcm)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := levels(f, out)
+		if p := peak(got[:max(1, len(got)-40)]); name == "a tap" && math.Abs(p-0.8) > 0.01 || math.Abs(peak(got)-0.8) > 0.01 {
+			t.Errorf("%s: peak %.3f, before its last 5 ms %.3f", name, peak(got), p)
+		}
+	}
+}
+
+// Noise too quiet to be the sound, kept around it, comes in and goes out.
+func TestFinish_FadesWhatIsKeptAroundTheSound(t *testing.T) {
+	f := format(16, 1)
+	src := clip(f, 500, 100, 500, 0.8)
+	for i := 0; i < len(src); i += 2 {
+		if v := sample(src[i:], 2); v == 0 {
+			put(src[i:], 2, 0.007)
+		}
+	}
+	out, err := Finish(f, src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := levels(f, out)
+	if got[0] != 0 || got[1] > 0.001 || got[len(got)-1] != 0 || got[len(got)-24] > 0.001 {
+		t.Errorf("starts %.4f %.4f, ends %.4f %.4f", got[0], got[1], got[len(got)-24], got[len(got)-1])
+	}
+}

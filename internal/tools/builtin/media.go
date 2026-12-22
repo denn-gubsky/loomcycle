@@ -10,6 +10,7 @@ import (
 	"math/rand/v2"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -46,6 +47,9 @@ type Media struct {
 	// Shrink fits a picture the calling model asked to see; nil sends only
 	// those that fit as they are.
 	Shrink tools.ImageReencoder
+
+	// loops is held while a piece of music is searched for a loop.
+	loops sync.Mutex
 }
 
 // MediaEngine is the model behind a profile.
@@ -136,7 +140,7 @@ const mediaInputSchema = `{
 		"op":          {"type": "string", "enum": ["generate", "animate", "profiles"], "description": "profiles: what you may ask for, the limits and what is left. generate: make pictures, drawings, sounds or music. animate: move the parts of an SVG drawing."},
 		"profile":     {"type": "string", "description": "generate: the profile to use, by a name op=profiles lists. Omit it to get the default for ` + "`makes`" + `."},
 		"makes":       {"type": "string", "enum": ["picture", "vector", "sound", "music"], "description": "generate: what to make, when you name no profile. vector: an SVG drawing, such as an icon or a logo. sound: a short effect, such as a click or a chime. music: a piece to play in the background."},
-		"prompt":      {"type": "string", "description": "generate: what the picture shows, in plain words, with colours, style and light; for a sound, what is heard."},
+		"prompt":      {"type": "string", "description": "generate: what the picture shows, in plain words, with colours, style and light; for a sound, what is heard; for music, its instruments, tempo and mood."},
 		"aspect":      {"type": "string", "enum": ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3"], "description": "generate: width to height. Default 1:1."},
 		"size":        {"type": "string", "enum": ["1k", "2k"], "description": "generate: a size the profile offers; a vector drawing has none. Omit it for the profile's first."},
 		"transparent": {"type": "boolean", "description": "generate: a transparent background, for a profile that offers one."},
@@ -437,7 +441,11 @@ func (m *Media) generate(ctx context.Context, in mediaInput, b *mediaBudget) (to
 	runCap, treeCap := m.caps(ctx)
 	hold, why := b.reserve(tools.RunID(ctx), p.count, p.each, runCap, treeCap, p.currency)
 	if hold == nil {
-		return errBusiness(mediaText(mediaRunCap, why), "Nothing was made. Ask for fewer, or finish with the files you have."), nil
+		next := "Nothing was made. Ask for fewer, or finish with the files you have."
+		if p.music() && in.Seconds == 0 {
+			next = "Nothing was made. Without a length the longest piece is held; pass seconds for a shorter one, or finish with the files you have."
+		}
+		return errBusiness(mediaText(mediaRunCap, why), next), nil
 	}
 	if in.DryRun {
 		hold.release(p.count)
@@ -507,11 +515,9 @@ func (m *Media) plan(ctx context.Context, in mediaInput) (mediaPlan, tools.Resul
 		if what, fix := p.planAudio(); what != "" {
 			return bad(what, fix)
 		}
-		// Music with no length given is held at the longest the profile makes,
-		// and settled at its real one.
 		p.seconds = in.Seconds
-		if p.seconds == 0 {
-			p.seconds = float64(p.profile.MaxSeconds)
+		if p.music() {
+			p.seconds = p.musicHold()
 		}
 		p.estimate, p.each = soundCounts(in.Prompt, p.seconds), mediaSpent{seconds: p.seconds}
 	} else {
@@ -675,7 +681,7 @@ func (m *Media) make(ctx context.Context, p mediaPlan, b *mediaBudget, hold *med
 	for i := range p.count {
 		if i > 0 {
 			if why := hold.overspent(runCap, treeCap, p.currency); why != "" {
-				stop = &mediaStop{code: mediaRunCap, what: why, next: "The files made cost more than was estimated. Finish with the ones you have."}
+				stop = &mediaStop{code: mediaRunCap, what: why, next: "The files made cost more, or are longer, than was estimated. Finish with the ones you have."}
 				hold.release(p.count - i)
 				break
 			}
@@ -744,7 +750,7 @@ func (p mediaPlan) ask(ctx context.Context, seed int64) (engineAnswer, error) {
 	if p.audio() {
 		r, err := p.engine.Sounds.GenerateAudio(ctx, providers.GenerateAudioRequest{Model: p.engine.Model, Prompt: p.in.Prompt, Seconds: p.in.Seconds, Seed: &seed,
 			Instrumental: p.music() && (p.in.Instrumental == nil || *p.in.Instrumental)})
-		return engineAnswer{data: r.Audio, seedSent: r.SeedSent, keySource: r.CredentialSource, keyOwner: r.CredentialScopeID}, err
+		return engineAnswer{data: r.Audio, seedSent: r.SeedSent, usage: r.Usage, keySource: r.CredentialSource, keyOwner: r.CredentialScopeID}, err
 	}
 	r, err := p.engine.Images.GenerateImage(ctx, providers.ImageRequest{
 		Model: p.engine.Model, Prompt: p.in.Prompt, Width: p.width, Height: p.height, Vector: p.vector(),
@@ -775,8 +781,12 @@ func (m *Media) one(ctx context.Context, p mediaPlan, i int, hold *mediaHold) (f
 	}
 	// The call is paid for: from here a cancelled run still bills it and
 	// keeps the file.
+	asked := ctx
 	ctx = context.WithoutCancel(ctx)
 	made, err = p.check(resp.data)
+	if err == nil && p.music() && p.in.Loop {
+		m.findLoop(asked, &made)
+	}
 	spent = m.bill(ctx, p, resp, made.billed, hold)
 	if err != nil {
 		return f, made, spent, &mediaStop{code: mediaTypeRefused, what: "the engine's answer is not a file that can be kept: " + fence.EscapeUntrusted(err.Error()),
@@ -819,7 +829,7 @@ func (m *Media) bill(ctx context.Context, p mediaPlan, resp engineAnswer, second
 	// token-priced model would otherwise look free.
 	counts := p.estimate
 	if u := resp.usage; u != nil {
-		counts = config.GenerationCounts{TextInput: u.TextInput, ImageInput: u.ImageInput, TextOutput: u.TextOutput, ImageOutput: u.ImageOutput, Pieces: 1}
+		counts = config.GenerationCounts{TextInput: u.TextInput, ImageInput: u.ImageInput, TextOutput: u.TextOutput, ImageOutput: u.ImageOutput, Pieces: 1, Seconds: p.estimate.Seconds}
 		c.InputTokens, c.OutputTokens = u.TextInput+u.ImageInput, u.TextOutput+u.ImageOutput
 	}
 	if p.audio() {
@@ -836,7 +846,9 @@ func (m *Media) bill(ctx context.Context, p mediaPlan, resp engineAnswer, second
 	if err := m.Ledger.Charge(ctx, c); err != nil {
 		slog.WarnContext(ctx, "media: a generation call's usage was not recorded", "err", err)
 	}
-	hold.settle(c.Cost, c.Seconds)
+	// The limit is what guards an engine that costs nothing, so one that
+	// answers with less than was asked still uses it up.
+	hold.settle(c.Cost, max(c.Seconds, p.in.Seconds))
 	if !c.Priced {
 		return nil
 	}
@@ -852,6 +864,8 @@ func mediaErrClass(err error) string {
 		return "key_refused"
 	case providers.IsRateLimit(err):
 		return "rate_limited"
+	case errors.Is(err, providers.ErrGenerationTooLarge):
+		return "answer_too_large"
 	}
 	return providers.ClassifyError(err).String()
 }
