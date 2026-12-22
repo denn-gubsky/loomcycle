@@ -623,3 +623,15 @@ func TestMedia_AProgramNeedsAGrantThatReadsContentsForAReference(t *testing.T) {
 		}
 	}
 }
+
+// TestEstimateCounts_CoversAThinkingPictureModel — the estimate is what a call
+// is reserved at, so it may not be under what one was seen to bill: Google's
+// 1,120 and 1,680 picture tokens with up to 1,714 of thought (RFC IT §12).
+func TestEstimateCounts_CoversAThinkingPictureModel(t *testing.T) {
+	const text, picture = 7.50, 30.0
+	for size, tokens := range map[string]float64{config.MediaSize1K: 1120, config.MediaSize2K: 1680} {
+		if est, seen := float64(estimateCounts("", size, 0).ImageOutput)*picture, tokens*picture+1714*text; est < seen {
+			t.Errorf("%s: reserved %.0f, seen %.0f", size, est, seen)
+		}
+	}
+}

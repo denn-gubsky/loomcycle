@@ -36,7 +36,7 @@ var mediaMakes = map[string]string{
 // no driver is refused at load: a profile no call could serve is an error the
 // operator should read at boot, not a model on its first call.
 var mediaDrivers = map[string][]string{
-	MediaMakesPicture: {"openai"},
+	MediaMakesPicture: {"gemini", "openai"},
 }
 
 // The sizes a profile may offer, by the longer side's nominal pixels.

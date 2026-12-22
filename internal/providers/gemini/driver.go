@@ -38,6 +38,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	lcotel "github.com/denn-gubsky/loomcycle/internal/otel"
@@ -68,6 +69,10 @@ type Driver struct {
 	// capsPatch is an optional operator override applied inside Capabilities()
 	// (RFC BF). Nil = advertise the driver defaults.
 	capsPatch *providers.CapabilityPatch
+	// imageClient is http without its response-header timeout, built on the
+	// first picture call.
+	imageOnce   sync.Once
+	imageClient *http.Client
 }
 
 // New constructs a Driver. baseURL may be empty for the default
