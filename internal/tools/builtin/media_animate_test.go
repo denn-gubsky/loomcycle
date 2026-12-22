@@ -56,7 +56,7 @@ func TestMediaAnimate_KeepsAFileAndSpendsNothing(t *testing.T) {
 	if len(a.Notes) != 2 {
 		t.Errorf("notes = %q; both tracks jump in a loop", a.Notes)
 	}
-	m := lottie.Motion{DurationMS: 900}
+	m := lottie.Motion{DurationMS: 900, Loop: true}
 	if err := json.Unmarshal([]byte("["+strings.TrimSuffix(strings.SplitN(checkTracks, "[", 2)[1], "}")), &m.Tracks); err != nil {
 		t.Fatal(err)
 	}
