@@ -609,6 +609,7 @@ func (a *runAdmission) buildOptions() {
 	// workspace's running application. The later answer wins.
 	idleExtend := laterIdleExtend(s.idleExtendFor(a.runID),
 		s.workspaceHoldFor(a.runID, loop.StatefulMode(a.mergedContext, a.provider.Capabilities().Local, a.in.Interactive)))
+	keys := &runKeys{ctx: a.loopCtx, tenantID: a.effectiveTenantID, agentName: a.effectiveAgentName, userID: a.effectiveUserID}
 	a.runOpts = loop.RunOptions{
 		Provider:            a.provider,
 		Model:               a.model,
@@ -637,10 +638,10 @@ func (a *runAdmission) buildOptions() {
 		IdleTimeout:         s.cfg().Env.InteractiveIdleTimeout, // top-level only: sub-agents start elsewhere, with their own lifecycle
 		IdleExtend:          idleExtend,                         // a leased page or a linked application keeps the parked run
 		Effort:              a.effort,
-		MarkStalled:         s.markStalledFn(a.providerID, a.model),
+		MarkStalled:         s.markStalledFn(keys),
 		ObserveCall:         s.callObserver(a.runID),
-		MarkRateLimited:     s.markRateLimitedFn(a.in.UserTier),
-		ClearStall:          s.clearStallFn(a.providerID, a.model),
+		MarkRateLimited:     s.markRateLimitedFn(a.in.UserTier, keys),
+		ClearStall:          s.clearStallFn(keys),
 		AgentName:           a.effectiveAgentName,
 		CodeBody:            a.agentDef.Code, // inline code-js body (RFC J); "" → FS fallback
 		Metadata:            a.in.Metadata,

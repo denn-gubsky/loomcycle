@@ -425,6 +425,8 @@ type Server struct {
 	// a keyless provider). Called in the SERVER before Resolve — the lock-free
 	// resolver never does credential-store I/O.
 	credKeyable func(ctx context.Context, tenantID, agentName, userID, name string) bool
+	// credOwner names whose key a run sends for a key name (key_owner.go).
+	credOwner func(ctx context.Context, tenantID, agentName, userID, name string) string
 
 	// credToCompare: does tenantID hold the tenant-level credential name,
 	// whatever its allowed_urls — the snapshot scan's check for a webhook's
@@ -1911,10 +1913,8 @@ func (s *Server) SetSearchRouting(reg *search.Registry, res *search.Resolver, ho
 // markStalledFn returns a closure suitable for loop.RunOptions.MarkStalled.
 // The loop invokes the closure with the LIVE (provider, model) for the
 // current iteration — which is meaningful when v0.8.2 fallback switched
-// providers mid-run. The unused `provider`/`model` args are kept on the
-// constructor signature for the wiring symmetry with markRateLimitedFn /
-// clearStallFn at call sites; their values seed the initial resolution
-// but the resolver receives the loop-supplied live pair.
+// providers mid-run. The stall is recorded under whose key the run called
+// with (keys), so it holds back only the runs that use the same key.
 //
 // Returns nil when no resolver is wired (back-compat path) — RunOptions
 // treats nil as "stall feedback disabled".
@@ -1924,12 +1924,12 @@ func (s *Server) SetSearchRouting(reg *search.Registry, res *search.Resolver, ho
 // mid-run, MarkStalled poisoned the WRONG matrix entry — the original
 // provider got blamed for the post-switch provider's failure. Fixed
 // alongside the markRateLimitedFn addition (PR for #235 follow-up).
-func (s *Server) markStalledFn(_, _ string) func(p, m, reason string) {
+func (s *Server) markStalledFn(keys *runKeys) func(p, m, reason string) {
 	if s.resolver == nil {
 		return nil
 	}
 	return func(p, m, reason string) {
-		s.resolver.MarkStalled(p, m, reason)
+		s.resolver.MarkStalledFor(s.keyOwner(keys, p), p, m, reason)
 	}
 }
 
@@ -1954,7 +1954,7 @@ func (s *Server) markStalledFn(_, _ string) func(p, m, reason string) {
 //
 // Returns nil when no resolver is wired — RunOptions treats nil as
 // "rate-limit feedback disabled".
-func (s *Server) markRateLimitedFn(tier string) func(p, m string, retryAfter time.Duration) {
+func (s *Server) markRateLimitedFn(tier string, keys *runKeys) func(p, m string, retryAfter time.Duration) {
 	if s.resolver == nil {
 		return nil
 	}
@@ -1963,7 +1963,7 @@ func (s *Server) markRateLimitedFn(tier string) func(p, m string, retryAfter tim
 		if retryAfter <= 0 && operatorCooldown > 0 {
 			retryAfter = operatorCooldown
 		}
-		s.resolver.MarkRateLimited(p, m, retryAfter)
+		s.resolver.MarkRateLimitedFor(s.keyOwner(keys, p), p, m, retryAfter)
 	}
 }
 
@@ -2012,12 +2012,16 @@ func (s *Server) operatorKeyRefusalFn() func(p, reason string) {
 // iteration with the live (provider, model). After fallback the
 // healthy provider is the one we want to credit — same fix as
 // markStalledFn for the same reason.
-func (s *Server) clearStallFn(_, _ string) func(p, m string) {
+func (s *Server) clearStallFn(keys *runKeys) func(p, m string) {
 	if s.resolver == nil {
 		return nil
 	}
 	return func(p, m string) {
-		s.resolver.ClearStall(p, m)
+		// Every successful iteration comes here: with nothing to clear, do
+		// not read a credential to find out whose it would have been.
+		if s.resolver.HasFeedback(p) {
+			s.resolver.ClearStallFor(s.keyOwner(keys, p), p, m)
+		}
 	}
 }
 
@@ -2257,6 +2261,7 @@ func (s *Server) lookupAgent(ctx context.Context, tenantID, name string) (config
 // static model — silently defeating the whole point of def_id
 // pinning.
 func (s *Server) resolveAgentDef(ctx context.Context, def config.AgentDef, tenantID, userID, agentName, userTier string, restricted bool) (providerID, model, effort string, err error) {
+	keys := &runKeys{ctx: ctx, tenantID: tenantID, agentName: agentName, userID: userID}
 	hasPin := def.Provider != "" || def.Model != ""
 	hasTier := routesByTier(def)
 	if hasPin && def.Tier != "" {
@@ -2307,6 +2312,7 @@ func (s *Server) resolveAgentDef(ctx context.Context, def config.AgentDef, tenan
 		if restricted {
 			req.KeyableProviders = s.keyableProvidersFor(ctx, req, tenantID, agentName, userID)
 		}
+		req.KeyOwners = s.keyOwners(keys, req)
 		// RFC EI P4: only where a run starts (see queue_routing.go).
 		if def.Routing != nil && def.Routing.QueueAware && isRunStart(ctx) {
 			req.QueueWait = s.estimatedQueueWait
@@ -2354,6 +2360,7 @@ func (s *Server) resolveAgentDef(ctx context.Context, def config.AgentDef, tenan
 			PinProvider:     providerID,
 			PinModelPattern: pattern,
 			Effort:          def.Effort,
+			KeyOwners:       s.keyOwnersOf(keys, providerID),
 		})
 		if rerr != nil {
 			return "", "", "", rerr
@@ -3388,7 +3395,6 @@ func (s *Server) fallbackForRun(tenantID, userID, agentName, userTier string, re
 		UserTierName:    overlay.Name,
 		PinAfterSuccess: s.cfg().Env.FallbackPinAfterSuccess,
 	}
-	markRateLimited := s.markRateLimitedFn(overlay.Name)
 	reResolve := func(ctx context.Context, failedProvider, failedModel string, cause error) (providers.Provider, string, string, error) {
 		// Mark the failed pair stalled BEFORE re-resolving so the
 		// resolver's matrix walks past it. SetReachable=false on
@@ -3403,11 +3409,12 @@ func (s *Server) fallbackForRun(tenantID, userID, agentName, userTier string, re
 		// rate-limit window, as the loop's own 429 feedback does, instead of
 		// stalling it until the next probe.
 		if s.resolver != nil {
+			keys := &runKeys{ctx: ctx, tenantID: tenantID, agentName: agentName, userID: userID}
 			switch {
 			case providers.IsRateLimit(cause):
-				markRateLimited(failedProvider, failedModel, 0)
+				s.markRateLimitedFn(overlay.Name, keys)(failedProvider, failedModel, 0)
 			case providers.StallsModel(cause):
-				s.resolver.MarkStalled(failedProvider, failedModel, cause.Error())
+				s.markStalledFn(keys)(failedProvider, failedModel, cause.Error())
 			}
 		}
 		// Re-resolve with the same agent + user_tier at the run's tenant
@@ -7752,6 +7759,7 @@ func (s *Server) prepareSubRunValues(ctx context.Context, name string, src nameS
 	// definition today, which is what it did before this phase.
 	fbPolicy, fbReResolve := s.fallbackForRun(tenantFromCtx(ctx), parentIdentity.UserID, name, parentTier, parentIdentity.OperatorKeyRestricted, nil)
 	loopCtx := subCtx
+	subKeys := &runKeys{ctx: loopCtx, tenantID: subIdentity.TenantID, agentName: name, userID: subIdentity.UserID}
 	opts := loop.RunOptions{
 		Provider:            provider,
 		Model:               model,
@@ -7769,10 +7777,10 @@ func (s *Server) prepareSubRunValues(ctx context.Context, name string, src nameS
 		MaxIterations:       def.MaxIterations,    // 0 → loop default (16)
 		UnboundedIterations: def.UnboundedIterations,
 		Effort:              effort,
-		MarkStalled:         s.markStalledFn(providerID, model),
+		MarkStalled:         s.markStalledFn(subKeys),
 		ObserveCall:         s.callObserver(subRunID),
-		MarkRateLimited:     s.markRateLimitedFn(parentTier),
-		ClearStall:          s.clearStallFn(providerID, model),
+		MarkRateLimited:     s.markRateLimitedFn(parentTier, subKeys),
+		ClearStall:          s.clearStallFn(subKeys),
 		AgentName:           name,
 		CodeBody:            def.Code, // inline code-js body (RFC J); "" → FS fallback
 		// A code-js sub-agent's wall-clock budget is its OWN per-agent

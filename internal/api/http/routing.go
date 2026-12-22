@@ -203,7 +203,7 @@ func (s *Server) handleRouting(w http.ResponseWriter, r *http.Request) {
 		admin = auth.HasScope(p.Scopes, auth.ScopeAdmin)
 	}
 
-	snap := s.resolver.Snapshot()
+	snap := s.callerSnapshot(r.Context(), admin)
 
 	// user_tiers, sorted; library-mode (none configured) → a single "" entry.
 	utNames := make([]string, 0, len(s.cfg().UserTiers))
