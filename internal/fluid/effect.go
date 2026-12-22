@@ -213,7 +213,8 @@ func dropLostEffects(root *Node) {
 }
 
 // keepEffects leaves n only the effects whose node keep keeps. A when that
-// does not read (a tree stored before it was a prop) is left as it is.
+// does not read (a tree stored before it was a prop) is taken out: it plays
+// nothing, and what it names cannot be told.
 func keepEffects(n *Node, keep func(id string) bool) {
 	kept := func(effects []Effect) []Effect {
 		var out []Effect
@@ -231,8 +232,8 @@ func keepEffects(n *Node, keep func(id string) bool) {
 			n.On[g] = h
 		}
 	}
-	ts, _ := nodeTriggers(n)
-	if len(ts) == 0 {
+	ts, err := nodeTriggers(n)
+	if err == nil && len(ts) == 0 {
 		return
 	}
 	var left []Trigger

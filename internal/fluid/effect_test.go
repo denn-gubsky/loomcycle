@@ -262,3 +262,21 @@ func TestEffects_ShareIsForEffects(t *testing.T) {
 		t.Error("an audience is held to visible_to's names")
 	}
 }
+
+// A when from before it was a prop is not read, so a view does not pass on
+// what it may name.
+func TestEffects_AViewDropsAWhenItCannotRead(t *testing.T) {
+	tr, err := ParseTree([]byte(`{"rev":1,"root":{"id":"s","type":"screen","children":[
+		{"id":"secret","type":"text","visible_to":["owner"]},
+		{"id":"b","type":"text","text":"B","when":[{"Path":"/a","on":"rise","effects":[{"motion":"secret","attention":"pulse"}]}]}]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(VisibleTree(tr, Viewer{Subject: "other", Role: "participant"}))
+	if strings.Contains(string(b), "secret") || !strings.Contains(string(b), `"text":"B"`) {
+		t.Errorf("the view = %s", b)
+	}
+	if b, _ := json.Marshal(tr); !strings.Contains(string(b), `"when"`) {
+		t.Error("the stored tree changed")
+	}
+}
