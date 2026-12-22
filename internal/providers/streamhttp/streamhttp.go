@@ -91,6 +91,20 @@ func NewClient(headerTimeout time.Duration) *http.Client {
 	}
 }
 
+// WithoutHeaderTimeout is c without its response-header timeout, for a call
+// whose answer begins only when the work is done; the caller's ctx bounds it.
+// The Transport is copied, keeping its proxy and TLS settings. A client whose
+// Transport is not an *http.Transport (a test's) is returned as it is.
+func WithoutHeaderTimeout(c *http.Client) *http.Client {
+	t, ok := c.Transport.(*http.Transport)
+	if !ok || t.ResponseHeaderTimeout <= 0 {
+		return c
+	}
+	t = t.Clone()
+	t.ResponseHeaderTimeout = 0
+	return &http.Client{Transport: t, CheckRedirect: c.CheckRedirect, Jar: c.Jar}
+}
+
 // WrapBody wraps an HTTP response body so that it cancels the request's
 // context after idleTimeout elapses without a Read returning bytes.
 // Each Read with n>0 resets the timer; Close stops the timer and is
