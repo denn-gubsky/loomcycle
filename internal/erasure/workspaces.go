@@ -166,9 +166,12 @@ func (s *Service) eraseSurfaceTraces(ctx context.Context, tenant, subject string
 	if !media.ok {
 		return
 	}
-	if n, _, err := s.Store.SurfaceMediaRelease(ctx, tenant, media.only); err != nil {
-		fail(surfaceMediaPlane, err)
-	} else {
+	n, _, err := s.Store.SurfaceMediaRelease(ctx, tenant, media.only)
+	if err != nil {
+		// Their refs are gone, so a second erasure does not find them.
+		fail(surfaceMediaPlane, fmt.Errorf("%w (what is left is unreferenced and goes with the sweep, a day after it was pinned)", err))
+	}
+	if err == nil || n > 0 { // some may have gone before one failed
 		res.Deleted[surfaceMediaPlane] = n
 	}
 }

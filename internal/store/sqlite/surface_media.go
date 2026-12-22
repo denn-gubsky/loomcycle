@@ -50,3 +50,35 @@ func (s *Store) SurfaceMediaCollect(ctx context.Context, olderThan time.Time, li
 func (s *Store) SurfaceMediaRelease(ctx context.Context, tenantID string, shas []string) (int, int64, error) {
 	return sqlshared.SurfaceMediaRelease(ctx, s.shared(), tenantID, shas)
 }
+
+func (s *Store) SurfaceMediaStat(ctx context.Context, tenantID, sha256 string) (store.SurfaceMedia, error) {
+	return sqlshared.SurfaceMediaStat(ctx, s.shared(), tenantID, sha256)
+}
+
+func (s *Store) SurfaceMediaPart(ctx context.Context, tenantID, sha256 string, idx int) ([]byte, error) {
+	return sqlshared.SurfaceMediaPart(ctx, s.shared(), tenantID, sha256, idx)
+}
+
+func (s *Store) SurfaceMediaStageOpen(ctx context.Context, tenantID string, size, maxTenantBytes int64) (string, error) {
+	return sqlshared.SurfaceMediaStageOpen(ctx, s.shared(), tenantID, size, maxTenantBytes)
+}
+
+func (s *Store) SurfaceMediaStagePut(ctx context.Context, tenantID, id string, idx int, data []byte) error {
+	return sqlshared.SurfaceMediaStagePut(ctx, s.shared(), tenantID, id, idx, data)
+}
+
+func (s *Store) SurfaceMediaStagePart(ctx context.Context, tenantID, id string, idx int) ([]byte, error) {
+	return sqlshared.SurfaceMediaStagePart(ctx, s.shared(), tenantID, id, idx)
+}
+
+func (s *Store) SurfaceMediaStageCommit(ctx context.Context, id string, m store.SurfaceMedia) (store.SurfaceMedia, error) {
+	return sqlshared.SurfaceMediaStageCommit(ctx, s.shared(), id, m)
+}
+
+func (s *Store) SurfaceMediaStageDrop(ctx context.Context, tenantID, id string) error {
+	return sqlshared.SurfaceMediaStageDrop(ctx, s.shared(), tenantID, id)
+}
+
+func (s *Store) SurfaceMediaStageCollect(ctx context.Context, olderThan time.Time, limit int) (int, int64, error) {
+	return sqlshared.SurfaceMediaStageCollect(ctx, s.shared(), olderThan, limit)
+}

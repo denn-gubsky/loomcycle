@@ -337,7 +337,8 @@ func fontDefsSection() schemaPlan {
 }
 
 // surfaceMediaSection: the surface media store (RFC IR P1), its refs and the
-// per-tenant usage row. Mirrors postgres 0182.
+// per-tenant usage row, and the files held in parts with the stages being
+// written (P2). Mirrors postgres 0182 and 0183.
 func surfaceMediaSection() schemaPlan {
 	return schemaPlan{tables: []string{
 		`CREATE TABLE IF NOT EXISTS surface_media (
@@ -350,8 +351,24 @@ func surfaceMediaSection() schemaPlan {
 			frames     INTEGER NOT NULL DEFAULT 0,
 			data       BLOB    NOT NULL,
 			created_at INTEGER NOT NULL,
+			duration_ms INTEGER NOT NULL DEFAULT 0,
+			blob_id    TEXT    NOT NULL DEFAULT '',
 			PRIMARY KEY(tenant_id, sha256)
 		)`,
+		`CREATE TABLE IF NOT EXISTS surface_media_parts (
+			blob_id TEXT    NOT NULL,
+			idx     INTEGER NOT NULL,
+			data    BLOB    NOT NULL,
+			PRIMARY KEY(blob_id, idx)
+		)`,
+		`CREATE TABLE IF NOT EXISTS surface_media_stages (
+			id         TEXT    PRIMARY KEY,
+			tenant_id  TEXT    NOT NULL DEFAULT '',
+			size       INTEGER NOT NULL,
+			sealed     INTEGER NOT NULL DEFAULT 0,
+			touched_at INTEGER NOT NULL
+		)`,
+		`CREATE INDEX IF NOT EXISTS surface_media_stages_by_touched_at ON surface_media_stages(touched_at)`,
 		`CREATE INDEX IF NOT EXISTS surface_media_by_created_at ON surface_media(created_at)`,
 		`CREATE TABLE IF NOT EXISTS surface_media_refs (
 			tenant_id   TEXT NOT NULL DEFAULT '',
