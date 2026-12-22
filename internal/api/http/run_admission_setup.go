@@ -630,7 +630,7 @@ func (a *runAdmission) buildOptions() {
 		MaxIterations:       a.agentDef.MaxIterations,  // 0 → loop default (16)
 		UnboundedIterations: a.agentDef.UnboundedIterations,
 		SteerQueue:          a.steerQ,
-		OnSteer:             a.listener.withOwnerTurn(a.onSteer), // an operator turn lifts the wake ceiling (H-N1)
+		OnSteer:             restartMediaOnTurn(a.loopCtx, a.in.Interactive, a.listener.withOwnerTurn(a.onSteer)), // an operator turn lifts the wake ceiling (H-N1)
 		CloseSteerIfEmpty:   a.closeSteer,
 		OnChannel:           a.listener.onChannel, // RFC HL §1
 		ChannelBacklog:      a.listener.backlog,

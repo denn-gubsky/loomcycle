@@ -772,8 +772,13 @@ func (d *Document) readReleaseAssets(ctx context.Context, key sqlmem.ScopeKey, i
 				var data []byte
 				m := make(map[string]any, len(cols))
 				for i, c := range cols {
-					if c == "bytes" {
+					switch c {
+					case "bytes":
 						data = asBytes(r[i])
+						continue
+					case "generated_input", "generated_by":
+						// What a person asked for stays out of a release, whose
+						// rows an erasure could not find by that person.
 						continue
 					}
 					v := r[i]

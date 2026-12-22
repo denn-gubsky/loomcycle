@@ -912,7 +912,7 @@ func (r *resumeAttempt) buildRunOptions() {
 		MaxIterations:       agentDef.MaxIterations,
 		UnboundedIterations: agentDef.UnboundedIterations,
 		SteerQueue:          steerQ,
-		OnSteer:             r.listener.withOwnerTurn(onSteer),
+		OnSteer:             restartMediaOnTurn(loopCtx, run.Interactive || resident, r.listener.withOwnerTurn(onSteer)),
 		CloseSteerIfEmpty:   closeSteer,
 		OnChannel:           r.listener.onChannelOrNil(),
 		ChannelBacklog:      r.listener.backlogOrNil(),

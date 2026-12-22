@@ -26,7 +26,7 @@ func builtinTools() []tools.Tool {
 		&builtin.DocumentSourceDef{}, &builtin.Edit{}, &builtin.EgressRouteDef{}, &builtin.Evaluation{},
 		&builtin.File{}, &builtin.FontDef{}, &builtin.Git{}, &builtin.Glob{}, &builtin.Grep{},
 		&builtin.History{}, &builtin.HookDef{}, &builtin.HTTP{}, &builtin.Identity{},
-		&builtin.Interruption{}, &builtin.MCPServerDef{}, &builtin.Memory{}, &builtin.MemoryBackendDef{},
+		&builtin.Interruption{}, &builtin.MCPServerDef{}, &builtin.Media{}, &builtin.Memory{}, &builtin.MemoryBackendDef{},
 		&builtin.NotebookEdit{}, &builtin.OperatorTokenDef{}, &builtin.OutboundWebhookDef{}, &builtin.Path{},
 		&builtin.Read{}, &builtin.Recall{}, &builtin.ScheduleDef{}, &builtin.SkillDef{},
 		&builtin.SkillTool{}, &builtin.Surface{}, &builtin.TeamDef{}, &builtin.VolumeDef{},

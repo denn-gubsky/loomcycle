@@ -332,13 +332,18 @@ func TestOAuthCodeFlow_UnknownMismatchedOrSupersededStateIsRefused(t *testing.T)
 	id := oauthID("gdocs")
 	authURL, state := h.startCode(t, id)
 	random, env, _ := strings.Cut(state, ".")
+	// Always another character: a fixed one is the original 1 time in 64.
+	first := "A"
+	if random[0] == 'A' {
+		first = "B"
+	}
 	other := oauthID("other")
 	_, otherState := h.startCode(t, other)
 	_, otherEnv, _ := strings.Cut(otherState, ".")
 	for name, s := range map[string]string{
 		"empty":                 "",
 		"garbage":               "not-a-state",
-		"tampered random":       "A" + random[1:] + "." + env,
+		"tampered random":       first + random[1:] + "." + env,
 		"envelope of another":   random + "." + otherEnv,
 		"no envelope":           random,
 		"oversized":             strings.Repeat("a", maxCodeStateLen+1),

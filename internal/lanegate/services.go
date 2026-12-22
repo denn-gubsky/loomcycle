@@ -11,6 +11,7 @@ package lanegate
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -141,4 +142,39 @@ func (e *Embedder) inLane(ctx context.Context, call func(context.Context) ([][]f
 	}
 	defer release()
 	return call(ctx)
+}
+
+// imageGenerator is a providers.ImageGenerator whose calls take the
+// image-generator lane.
+type imageGenerator struct {
+	inner   providers.ImageGenerator
+	id      string
+	sched   *concurrency.CallScheduler
+	floor   *concurrency.Lane
+	timeout time.Duration
+}
+
+// WrapImageGenerator returns inner with every call inside the image_generator
+// lane of provider id, bounded at FloorCap in flight while that lane is not
+// configured. A driver found with providers.As has the provider's own lane
+// wrapper stripped off, so without this a picture would be counted nowhere.
+//
+// timeout bounds the call itself and not its wait for a slot; 0 is no bound.
+// Build one per provider: the floor is the wrapper's own.
+func WrapImageGenerator(id string, inner providers.ImageGenerator, sched *concurrency.CallScheduler, timeout time.Duration) providers.ImageGenerator {
+	return &imageGenerator{inner: inner, id: id, sched: sched, floor: newFloor(), timeout: timeout}
+}
+
+func (g *imageGenerator) GenerateImage(ctx context.Context, req providers.ImageRequest) (providers.ImageResponse, error) {
+	release, _, err := acquire(ctx, g.sched, g.floor, g.id, config.ModelKindImageGenerator, req.Model, runReporter(ctx), nil, nil)
+	if err != nil {
+		return providers.ImageResponse{}, err
+	}
+	defer release()
+	if g.timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, g.timeout)
+		defer cancel()
+	}
+	return g.inner.GenerateImage(ctx, req)
 }

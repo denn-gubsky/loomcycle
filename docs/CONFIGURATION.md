@@ -1273,7 +1273,7 @@ providers:
 - **`quantum_calls`** is how many consecutive calls a run may make on its reserved slot while others wait (`0` = unlimited).
 - **`background_share`** is the least share of a lane's turns given to background work while live runs also wait (`0` = live runs first).
 - **`model_caps`** caps the calls in flight of one model inside a lane — `model_caps: { qwen3.6:latest: 1, ornith-1.5:35b: 1 }` beside `max_concurrent: 4` — for a host that runs some models one request at a time whatever its own parallelism says (on Ollama 0.40.3: the qwen35moe / qwen35 models) next to models that run several. A call to a model at its cap waits in loomcycle's queue rather than inside the host, and calls to other models take the free slots. Keys are model names or `models:` aliases of the provider and cover every context size of the model; each cap is `>= 1` and at most the lane's `max_concurrent` ([details](PROVIDERS.md#lanes-a-queue-per-kind-of-model)).
-- **Every model call takes a lane**: a run's calls, the listwise reranker and the unit generator the `chat` lane; the `decision:` block and a `kind: decision` reranker the `decision` lane; the embedder the `embedder` lane. Consolidation passes and the operator-run sweeps (re-index, backfill, re-embed, derived units, image descriptions) queue as background work ([details](PROVIDERS.md#lanes-a-queue-per-kind-of-model)).
+- **Every model call takes a lane**: a run's calls, the listwise reranker and the unit generator the `chat` lane; the `decision:` block and a `kind: decision` reranker the `decision` lane; the embedder the `embedder` lane; a generated picture (§9r) the `image_generator` lane. Consolidation passes and the operator-run sweeps (re-index, backfill, re-embed, derived units, image descriptions) queue as background work ([details](PROVIDERS.md#lanes-a-queue-per-kind-of-model)).
 - **`decision.max_concurrent` and `memory.reranker.max_concurrent` are removed.** A config that still sets either fails to load and names the lane that replaces it. Their built-in bound stays as a floor: while a provider has no lane for them, decisions to it and reranks are each held to 4 in flight. A lane you configure (`max_concurrent` / `lanes` on that provider) replaces the floor, higher or lower.
 - **`max_models_in_flight`** stops several models computing at once on a host that cannot take it. For Ollama a model at two different `num_ctx` sizes counts as two. **`models_in_flight_exempt_kinds: [embedder]`** leaves embeddings out of that count, so they do not wait for the chat model; their lane still caps them.
 - **`concurrency.provider_queue_depth`** (default: the global `max_queue_depth`) bounds only requests sent directly, outside any run — the LLM gateway (including the OpenAI-compatible routes), `POST /v1/embeddings`, `POST /v1/_decide` and the image-describe route — which are refused (`provider_concurrency_exhausted`; HTTP 429 on the gateway and `/v1/embeddings`) once that many calls wait on the provider. A run's calls always wait.
@@ -4046,6 +4046,7 @@ models:
 | `memory.embedder.model` | `embedder` |
 | `transcription.stt.model` (§9h) | `transcriber` — the tag is required here; an untagged alias is refused |
 | `speech.voices.<language>.model` (§9i) | `synthesizer` — the tag is required here; an untagged alias is refused |
+| `media.profiles.<name>.model` (§9r) | `image_generator` — the tag is required here; an untagged alias is refused |
 
 - A tagged alias in the wrong place **fails config load**; the error names the alias, its kind and the place.
 - An **untagged** alias used as a decision model or an embedder still loads, with a warning at boot and in `loomcycle validate` naming the alias and the tag to add. A later release will make this a failure, so tag them now.
@@ -4070,7 +4071,7 @@ decision:
 - The embedded `local` preset (§9f) ships a `local-decide` alias (`ollama-local` / `nimble`) and no block: add `decision: { default: local-decide }` to your own config to turn it on.
 - An agent narrows its own list with `agents.<name>.decision: {default, models}`; it can only narrow.
 
-**Seeing them at run time.** `GET /v1/_routing` and the Web UI's routing page show both kinds under "service models":
+**Seeing them at run time.** `GET /v1/_routing` and the Web UI's routing page show both kinds under "service models", beside the media profiles (§9r):
 
 - **The embedder**, with the alias `memory.embedder` names and what its calls have done since boot: `untried` (nothing embedded yet, so unknown), `ok` or `failing`, with counts. This is observed, not probed, because the embedder may call a host other than its provider's.
 - **Each decision model**, with its provider's reachability and whether the provider lists the model. For Ollama, listed means pulled; a bare name also matches its `:latest` tag.
@@ -5654,6 +5655,74 @@ agents:
 - **`max_per_run`** bounds the channels one run listens to at once; one more is refused with `limit`.
 - **The agent's `channels.listen`** is an allowlist, separate from `publish` and `subscribe`: a channel there can start turns of the run. Its entries are checked at load as theirs are: a declared channel, or a `/*` prefix that matches one. It does not start listening by itself. A tenant member cannot grant it through an AgentDef, and a runtime-authored agent may be given only channels its author's run may listen to, or that the version it forks already held. It is part of the agent's `content_sha256`; an agent without it keeps its hash.
 - **Who may listen:** a top-level run only, not a sub-agent or a team member, and not a run with a stateful context. `wake` matters only for a run started interactive (`interactive: true` on the run request): only such a run parks.
+
+## 9r. Generated media — pictures (`media:`)
+
+The `media:` block names the models that make pictures for an agent's `Media` tool, under profile names you choose, and what may be spent on them. Absent, nothing is generated and the tool is offered to no agent.
+
+```yaml
+providers:
+  media-local:                      # any server with the OpenAI /v1/images shape
+    driver: openai
+    base_url: http://images:8080/v1 # includes /v1
+    lanes:
+      image_generator: { max_concurrent: 1 }
+
+models:
+  img-local: { provider: media-local, model: z-image-turbo, kind: image_generator, license: commercial }
+
+pricing:
+  models:
+    media-local/z-image-turbo: { per_piece: 0 }   # your own machine: free, and said so
+
+media:
+  defaults: { picture: draft }      # needed only when several profiles make the same thing
+  profiles:
+    draft:
+      model: img-local
+      makes: picture
+      about: "Quick drafts on our own machine. No transparency."
+      sizes: [1k]                   # 1k | 2k; the first is the default; omitted = [1k]
+      transparent: false            # true states that the engine returns a real alpha channel
+      references: 0                 # pictures a call may send along, 0 to 16; 0 refuses them
+      terms: ""                     # your sentence about the licence, copied to the result
+  max_pictures_per_run: 20          # default 20
+  max_cost_per_run: 2.00            # default 2.00, in pricing.currency; 0 = no limit
+  max_cost_per_tenant_month: 20.00  # default 20.00, a UTC calendar month; 0 = no limit
+  timeout_s: 300                    # default 300; one call, not its wait for a slot
+```
+
+- **A model sees only the profile's name, `about` and limits**, never a provider, a model or a host.
+- **`makes: picture` on the `openai` driver is all this version makes.** `vector`, `sound` and `music` are reserved: a profile that uses one fails config load.
+- **The per-run limits bound the run and, as the same numbers, its whole tree of sub-agents.** A call is checked against them before anything is made, and variants of one call each count.
+- **The monthly limit** counts all generation of one tenant, whoever's key paid. When the month's total cannot be read, the call goes through and a warning is logged; the per-run limits still hold.
+- **Prices.** While a money limit is in force, every profile's model needs an entry in `pricing.models`, in the table's default currency, or config load fails. `per_piece` is a price per picture; an engine billed by tokens uses `input` / `output`, with `image_input` / `image_output` where picture tokens cost something else. For a model of your own write `per_piece: 0`.
+- **A call whose answer is lost is counted at its estimate**, because it may have been billed. It is never repeated by the runtime.
+- **References leave the deployment**: each one is sent to the profile's provider, which is why the default is 0.
+- **Lanes.** Calls take the provider's `image_generator` lane. With none set, a built-in floor holds them to 4 in flight per provider.
+- **Keys.** A tenant's or user's own credential goes before yours. Under `LOOMCYCLE_OPERATOR_KEY_RESTRICTION` a profile the caller has no key for is not offered to it.
+- **Config load fails on** an unknown key, a profile with no `model` or `makes`, an alias that is untagged, of another kind or a `model_pattern`, an undeclared provider or one on another driver, a missing price, two profiles that make the same thing with no default, or a default that names no fitting profile. An alias with `license: noncommercial` loads with a warning.
+- Changing the block needs a restart. A changed lane, key or `base_url` applies to the next call.
+
+**Per agent.** The grant is the `Media` tool in the agent's `tools:`. An optional block narrows it:
+
+```yaml
+agents:
+  artist:
+    tools: [Media, Document]
+    media:
+      profiles: [draft]             # omitted = every profile
+      defaults: { picture: draft }
+      max_pictures_per_run: 6       # at most the operator's
+      max_cost_per_run: 0.50        # at most the operator's; 0 or omitted = the operator's
+```
+
+- A profile you do not offer, or a limit above yours, is **refused** at config load and at AgentDef create/fork.
+- The block merges per field on a fork and is part of the agent's content hash; an agent without it hashes as before.
+
+**Seeing the profiles.** `GET /v1/_routing` (`media.profiles`) and the Web UI's routing page, under "services", list each profile with what it makes, its provider and model, whether the provider is reachable, and whether its model list carries the model. An unlisted model is only a hint: the call is made all the same. Under `LOOMCYCLE_OPERATOR_KEY_RESTRICTION` a tenant sees only the profiles it can key.
+
+What an agent does with the tool is in [TOOLS.md](TOOLS.md#the-media-tool--generated-pictures).
 
 ## 10. Cross-references
 

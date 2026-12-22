@@ -66,6 +66,9 @@ var ifaceKinds = map[string]ifaceKind{
 	// SpeechSynthesizer likewise: the lanes count chat calls, not
 	// text-to-speech requests.
 	"SpeechSynthesizer": optional,
+	// ImageGenerator is reached past the lane wrapper too, and takes its own
+	// lane through lanegate.WrapImageGenerator.
+	"ImageGenerator": optional,
 	// RequestAuth rides in DriverOptions to the driver that uses it.
 	"RequestAuth": notOnProvider,
 }
