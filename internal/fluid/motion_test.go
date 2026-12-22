@@ -98,7 +98,7 @@ func TestMotion_IsCheckedInAPreparedReaction(t *testing.T) {
 // A tree stored before motion was read may hold any value there: it must
 // not stop a write of anything else, the person's gestures least of all.
 func TestMotion_AnOlderValueStopsNoOtherWrite(t *testing.T) {
-	root, err := ParseNode([]byte(`{"id":"s","type":"screen","children":[{"id":"old","type":"text","text":"O","motion":"subtle"},{"id":"t","type":"text","text":"T"},
+	root, err := ParseNode([]byte(`{"id":"s","type":"screen","children":[{"id":"old","type":"button","text":"O","motion":"subtle"},{"id":"t","type":"text","text":"T"},
 		{"id":"b","type":"button","text":"Go","on":{"press":{"event":"go","claim":true,"then":[{"op":"update","id":"t","props":{"text":"U"}}]}}}]}`))
 	if err != nil {
 		t.Fatalf("it must read: %v", err)
@@ -107,6 +107,7 @@ func TestMotion_AnOlderValueStopsNoOtherWrite(t *testing.T) {
 	for _, op := range []string{
 		`{"op":"update","id":"t","props":{"text":"N"}}`,
 		`{"op":"update","id":"old","props":{"text":"N"}}`,
+		`{"op":"update","id":"old","props":{"on":{"press":{"event":"go"}}}}`,
 		`{"op":"insert","parent":"s","node":{"id":"n","type":"text","motion":{"loop":"bob"}}}`,
 	} {
 		if _, err := motionSend(t, tr, `{"fluid":1,"kind":"patch","ops":[`+op+`]}`); err != nil {

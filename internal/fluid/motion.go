@@ -106,8 +106,8 @@ func updatedNode(root *Node, op PatchOp) *Node {
 }
 
 // writtenNodes are the nodes of root that command c wrote: all of them for
-// a render, and for a patch those its ops sent or whose motion or gestures
-// they set.
+// a render; for a patch those its ops sent, and what they update of a node
+// as a node that carries only that.
 func writtenNodes(root *Node, c Command) []*Node {
 	var out []*Node
 	all := func(n, _ *Node) bool { out = append(out, n); return true }
@@ -121,10 +121,8 @@ func writtenNodes(root *Node, c Command) []*Node {
 			if n, _ := find(root, op.Node.ID); n != nil {
 				walk(n, nil, all)
 			}
-		} else if op.Op == PatchUpdate && (op.Props["on"] != nil || op.Props[PropMotion] != nil) {
-			if n, _ := find(root, op.ID); n != nil {
-				out = append(out, n)
-			}
+		} else if n := updatedNode(root, op); n != nil {
+			out = append(out, n)
 		}
 	}
 	return out
