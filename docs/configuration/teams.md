@@ -1,0 +1,448 @@
+# Teams
+
+[All configuration pages](../CONFIGURATION.md)
+
+## 9o. Teams in the configuration (`teams:`)
+
+A team (a `TeamDef`: a graph of states, each handled by an agent, a parallel
+group, a consolidator or a starter) can be written in the yaml under a top-level
+`teams:` map, as well as made over the API. A team in the configuration
+is reviewed with the rest of the config, travels in a bundle, and exists the
+moment the server starts (RFC GS).
+
+```yaml
+teams:
+  marketing:
+    description: A writer drafts into the board, an editor polishes it.
+    entry: draft
+    max_iterations: 4
+    states:
+      - {state: draft, handler: {kind: agent, agent: marketing/writer}}
+      - {state: edit, handler: {kind: agent, agent: marketing/editor}}
+      - {state: published, handler: {kind: terminal}}
+    transitions:
+      - {from: draft, to: edit, on: success}
+      - {from: edit, to: published, on: success}
+      - {from: edit, to: draft, on: "pushback:revise"}
+
+  release:
+    description: Our release train.
+    definition_file: teams/release.yaml   # the graph in its own file, JSON or YAML
+```
+
+- **The keys are TeamDef create's.** The map key is the team's name. Every key
+  other than `description` and `definition_file` is the graph, exactly as
+  `TeamDef op=create` takes it (`entry`, `states`, `transitions`,
+  `max_iterations`, `local`, …), so there is no second schema to learn. A
+  team's own agents (`local.agents`) and schedules (`local.schedules`) are
+  written here as well.
+- **`definition_file`** holds the graph in a separate file instead, JSON or YAML.
+  A relative path is read from the directory of the last config file, as
+  `system_prompt_file` is. Give it or the inline keys, not both.
+- **Layering merges a team like any other map** ([§9e](config-layering.md#9e-config-layering--stacking-multiple-config-files-rfc-an)): an overlay can change one
+  key of a team a bundle brings, for example `teams.sdlc.max_iterations: 8`.
+- **The load checks the graph** with the rules a create applies: the name, the
+  size (1 MiB), the states and transitions, the handlers. A broken team stops
+  the boot, `loomcycle validate` and a config reload, naming its yaml path
+  (`teams.<name>…`). `loomcycle validate` lists each team with its entry,
+  states, own agents and source file.
+
+### What the server does with them
+
+At boot the server writes each team into the store's **shared tier** (tenant
+`""`) as an ordinary TeamDef version, promoted and ready to run, before any
+schedule or subscription starts. Walks, member runs, resume, snapshots and armed
+subscriptions all work on it as they do on a team made over the API. Every
+tenant can run it by name (`TeamDef op=run name="marketing"`), as it can any
+shared team.
+
+- **A restart writes nothing new.** A team whose content is unchanged keeps its
+  version. A changed team gets a new version, which becomes the active one.
+- **A team removed from the yaml is retired, never deleted.** The walks
+  it ran and their runs keep pointing at its version. Put it back unchanged
+  and the same version is restored.
+- **A name the API already holds is left alone.** If the shared tier's active
+  version of a name was made over the API, the boot does not take it over: it
+  logs a warning (`config teams: a team of this name is already an operator's
+  own in the shared tier; not replaced`) and carries on. Retire or rename one
+  of the two.
+- **The deployment's checks run at the write.** A team whose own agents break
+  the AgentDef rules, or which needs channel or decision authority the
+  deployment does not give, is not written. The boot logs it at error and
+  carries on with the other teams.
+- **A config reload checks the teams but does not write them.** `POST
+  /v1/_config/reload` reports a changed `teams` section as `restart_required`.
+  The new versions are written at the next start.
+- In a cluster, one replica writes the teams per start, under an advisory lock.
+
+**Seeing what the boot did.** `GET /v1/_config/teams` (admin) lists each
+configured team with a `status`: `written`, `conflict` (a team made over the API
+holds the name) or `not_written` (the boot refused it, or the active version is
+retired). `detail` gives the reason. The reason a team was refused is known only
+to the replica that ran the reconcile; another replica's `detail` says so, and
+`reconciled_at` is present only on the replica that ran it. The Web UI's Health
+page shows the same table. `loomcycle doctor` does not report it, because it
+does not open the store.
+
+```sh
+curl -H "Authorization: Bearer $LOOMCYCLE_AUTH_TOKEN" http://localhost:8787/v1/_config/teams
+# → {"teams":[{"name":"marketing","status":"written","active_def_id":"tdf_…"},
+#             {"name":"release","status":"conflict","active_def_id":"tdf_…","detail":"…"}],
+#    "reconciled_at":"2026-11-17T08:00:00Z"}
+```
+
+### Marked as configuration, changed in the configuration
+
+A version the configuration wrote carries **`source: "config"`** on `TeamDef
+op=get` and `op=list`, and `active_source: "config"` on the name listing
+(`GET /v1/_teamdef/names`). The Web UI marks such a team "· from config" and
+shows it read-only, with Run still available.
+
+The configuration owns these teams. While a team's active version in the shared
+tier is config-written and not retired, `create`, `fork`, `promote`, `retire` and
+`delete` of that name in the shared tier are refused:
+
+```
+create: team "marketing" comes from the configuration (teams.marketing); change it there
+```
+
+A **tenant** may still fork a configured team into its own tenant
+(`TeamDef op=fork name="marketing" overlay={…}` with a tenant token). That fork
+is the tenant's and runs in place of the shared team for that tenant. The
+configured version is not touched.
+
+### Teams in a bundle
+
+The `team-examples` bundle ships its two starter teams, `sdlc` and
+`marketing`, this way (`LOOMCYCLE_PRESETS=base,agent-teams,team-examples`).
+A bundle reaches a deployment that nobody has read line by line, so a team
+in a bundle built into the binary may not carry `local.webhooks` (an inbound
+route), `hooks` or `tool_hooks` (on the team or on a state's handler), or a
+`definition_file`. A test holds every built-in unit to this. `local.schedules`
+is allowed. Your own config files carry no such limit.
+
+## A Starter that fans out over a document
+
+A `starter` state reads its work from its `source`. By default that is one
+channel; with `kind: document` it is one document, and its **top-level
+sections** — the root's direct children, in document order — are the wave's
+items:
+
+```json
+{"state": "review", "handler": {"kind": "starter",
+  "source": {"kind": "document", "path": "/specs/acme", "scope": "user"},
+  "fanout": {"agent": "reviewer", "per": "chunk", "max": 20},
+  "prompt": {"input": "Review this section:\n{{starter.message}}"},
+  "sink": {"channel": "verdicts"}}}
+```
+
+- **`path`** is a fixed absolute Path-tree path; variables are not supported.
+- **`scope`** is `user` (default — the tree of the person the walk runs as, so a
+  path in another user's tree reads as not found) or `tenant` (needs the same
+  `memory_scopes` and `sql_scopes` tenant grants a Document read does).
+- **`fanout.per`** is `chunk` (one run per section; `max` required) or `once`
+  (one run holding every section).
+- The document is **read once, when the wave dispatches**: an edit during the
+  wave does not change the items, and a later visit to the state reads it again.
+- Each run gets `{document_id, chunk_id, index, title, markdown}` in
+  `{{starter.message}}` (`{{starter.messages}}`, an array, for `per: once`). The
+  markdown is the section's whole subtree, rendered like `export_md` without
+  metadata. It is data: a `{{…}}` written inside a section is never expanded.
+  `binds` project from it (`title: $.title`).
+- **More sections than `max` fails the walk**, naming both numbers — a document
+  has no cursor, so dispatching the first `max` would drop the rest silently.
+  Zero sections fails it too.
+- `ack`, `source.wait` / `n` / `wait_ms` / `batch` and `per: message` are refused
+  at create/fork: a document has no cursor and nothing to wait for.
+- Sink, review, hooks, `timeout_ms` and walk stamping behave as for a channel
+  Starter.
+
+## Watching a team walk live
+
+A team walk is a run, and its **`run_id` is also its walk id** — the correlation
+stamped on the `parent_context` of every agent run the walk spawns. So one
+handle answers "which walk is this" everywhere:
+
+```sh
+# start it and keep the handle
+curl -XPOST …/v1/_teamdef -d '{"op":"run","name":"triage","mode":"detach"}'
+# → {"run_id":"r_4325…","status":"running"}
+
+# watch that walk, and its agents appear and finish, live
+curl -N "…/v1/users/{user_id}/agents/stream?walk_id=r_4325…"
+```
+
+The filtered stream carries the walk's own run, its members and the runs its
+members start. The walk's run is
+`running` when the walk starts and ends `completed`, `failed` or `cancelled`.
+While the walk is paused at a breakpoint — or on an iteration cap it escalated
+to a person — its run is `running` with `awaited_state: "interrupted"`
+(`awaited_on: "question"`), and a frame without `awaited_state` follows when
+the pause ends, however it ends. `GET /v1/runs/{run_id}` reports the same
+`awaited_state` while the walk is paused, and the walk's transcript records the
+pause as an `Interruption` `ask` call and its result.
+
+The same filter is on the `stream_user_run_states` MCP tool (`walk_id`). The
+`stream_open` event echoes `filter_walk_id`, so a mistyped id shows up as a
+wrong echo rather than as a workflow that quietly produced nothing.
+
+The stream shows what happens from the moment you subscribe. To read the walk
+as it stands — every run it has started so far, finished or not — list it:
+
+```sh
+curl "…/v1/runs?walk_id=r_4325…&limit=100"
+# → {"agents":[{"run_id":"r_4325…",…}, …], "next_cursor":"run_…"}
+curl "…/v1/runs?walk_id=r_4325…&limit=100&cursor=run_…"   # the next page
+```
+
+It returns the walk's own run, every member, and every run a member started
+(its sub-agents, at any depth), oldest first, in pages of up to
+1000 (default 100); `next_cursor` is empty on the last page. Unlike the user
+listing (`/v1/users/{user_id}/agents`, 100 rows) it is not capped, and it needs
+no client-side filtering. You may list a walk if you may read the walk's own run
+(`GET /v1/runs/{run_id}`); otherwise it is the same 404 an unknown walk gets. The
+same listing is `list_runs` with `walk_id` over MCP, the `ListWalkRuns` RPC over
+gRPC, `listWalkRuns` in the TypeScript client and `list_walk_runs` in Python.
+
+The walk's own row carries its `result`, as `GET /v1/runs/{run_id}` does:
+`final_text` is the last state's output, and `terminal` names the end state the
+walk reached — absent when it failed or was cancelled — so a team with two ends
+(say `published` and `abandoned`) tells you which one it took. Member rows leave
+`result` out, like every listing.
+
+### One run's children
+
+Any run, in a walk or not, can be asked for the runs it started itself:
+
+```sh
+curl "…/v1/runs?parent_run_id=r_0d07…&limit=100"
+# → {"agents":[{"run_id":"r_2452…","parent_run_id":"r_0d07…",…}, …], "next_cursor":""}
+
+curl -N "…/v1/users/{user_id}/agents/stream?parent_run_id=r_0d07…"
+```
+
+The listing returns the run's direct children, the runs whose `parent_run_id`
+is that run, of every status, oldest first, paged like the walk listing. The
+run itself is not in it, and neither are its grandchildren: ask again with a
+child's id for those. You may list a run's children if you may read the run;
+otherwise it is the 404 an unknown run gets. Pass `walk_id` or `parent_run_id`,
+not both. It is `list_runs` with `parent_run_id` over MCP, the `ListChildRuns`
+RPC over gRPC, `listChildRuns` in the TypeScript client and `list_child_runs`
+in Python.
+
+The stream filter is the same rule, live: only events whose `parent_run_id` is
+that run. The `stream_open` event echoes it as `filter_parent_run_id`. It is on
+`stream_user_run_states` over MCP and gRPC (`parent_run_id`), `parentRunId` in
+the TypeScript client and `parent_run_id` in Python. With `walk_id` as well, an
+event must pass both.
+
+Every run a walk state starts — an agent and its consolidator, each parallel
+member, a standalone consolidator, a starter's wave — carries `walk_id` plus
+`state` (the state id it ran in) and `state_visit` on its `parent_context`.
+`state_visit` is the walk's own ordinal of state visits (1, 2, …): the runs of
+one visit share it, and a revisit of the same state — a pushback loop, or a
+`continue` on an iteration cap — gets a new one. A starter's wave members also
+carry `wave_id` and `wave_index`, so a client can group a fan-out by wave and
+order it by position. The walk's own run is the one whose `run_id` equals the
+`walk_id`.
+
+A run a member starts with the `Agent` tool, and any run that one starts, is
+not a member and still belongs to the walk. It carries the member's `walk_id`,
+`state` and `state_visit`, so it is in the walk's listing and on its stream.
+Tell the two apart by `parent_run_id`: a member's is the walk's `run_id`, a
+sub-agent's is the run that started it. The wave fields and the board fields
+stay the member's alone, so a wave's width is the runs its starter dispatched.
+A walk a member starts is such a run too: its own run carries the outer walk's
+fields, and the runs it starts carry its own `walk_id`.
+
+## Armed subscriptions — a promoted team that runs itself
+
+`LOOMCYCLE_TEAM_SUBSCRIPTIONS=1` (default **off**) drives a **promoted** team
+whose entry state is a `starter`: when its source channel has work, the walk
+starts, with nobody asking for it.
+
+⚠️ **This is the only part of the runtime that starts agent runs unprompted.**
+Turning it on turns the definition plane into a spend commitment — every message
+on a subscribed source becomes a wave of agent runs. Arrive at it deliberately.
+
+- **Promote arms, retire disarms.** There is no arming bookkeeping: each tick
+  asks the store what is promoted, so a retired, deleted or unpromoted team is
+  simply not in the answer — nothing to leak, nothing to reconcile after a
+  crash. `TeamDef op=retire` reports `sources_released` so you can see which
+  wires the workflow was reading.
+- **A Starter that reads a document is never armed.** It has no channel to wake
+  on and no cursor to say what is new; promoting it only selects the version
+  `op=run` resolves by name.
+- **The source must be `scope: tenant` or `scope: global`.** A sweep has no user
+  and no agent, so an `agent`- or `user`-scoped source is refused rather than
+  guessed at — picking one of its per-user queues would silently drive one and
+  let every other accumulate.
+- **One replica at a time.** Cluster deployments gate each team behind a
+  Postgres advisory lock held for the whole walk, so two replicas never dispatch
+  the same wave concurrently. Single-replica needs no coordinator.
+- **A walk runs as its promoter.** Nobody asks for a subscribed walk, so it is
+  confined by whoever last promoted the team: that caller's operator-key
+  restriction and isolation, and (with access control, `LOOMCYCLE_ACL`) that
+  caller's rules as they stand at each walk — `run team:<name>` is asked for
+  the promoter, and every member is narrowed by the promoter's rules and asked
+  `spawn agent:` for them. A deny, or rules that cannot be read, starts no walk
+  and leaves the message on the source. Promoting is what arms a team, so
+  re-promoting is how you change whose authority it runs under. A team promoted
+  before the promoter's confinement was recorded runs isolated, and one promoted
+  before the promoter's identity was recorded runs without rules; both log once,
+  and promoting the team again fixes either.
+- **A failing walk backs off** (exponential, capped at 10 minutes, cleared by a
+  success). A failed walk does not ack its source, so without this a poison
+  message would drive the same failure every tick.
+- The sweep runs every 15 seconds: the worst-case latency between a message
+  landing and its wave starting.
+
+**`system-channels` — the runtime's own `_system/*` channels.** Declares the
+five a workflow can actually read, so a Starter can source a clock or an
+interruption feed without hand-written yaml:
+
+| channel | kind | publisher |
+|---|---|---|
+| `_system/heartbeat-1m` / `-5m` / `-1h` | cadence, `period:` | the heartbeat goroutine |
+| `_system/interrupts/pending` | event | `Interruption` op=ask |
+| `_system/interrupts/resolved` | event | the resolve endpoint + sweeper |
+
+⚠️ **A ticker writes a row every period, on every deployment, forever** — the
+1-minute one is 1,440 rows a day whether or not anything reads it. That is why
+this is a bundle rather than an always-on default: `LOOMCYCLE_PRESETS=base,system-channels`
+opts in, and an install that never selects it starts no heartbeat goroutine and
+declares no `_system/` channel. Each ticker's `default_ttl` is **twice its
+period** and `max_messages` is 5, so a clock keeps no history — a heartbeat
+means *now*, and a long TTL would let a Starter that was down fire immediately
+on a stale tick.
+
+Agents can never publish to a `_system/` channel regardless of ACL; the prefix
+is reserved for the internal publisher and the admin endpoint. Declare a
+consumer, not a producer.
+
+Two names in the runtime's event-driven registry are deliberately **absent**:
+`_system/runtime-state` and `_system/provider-events` have no publisher in the
+runtime today, so declaring them would ship channels that can only ever be
+empty — which reads as a broken feature rather than an unused one. They stay
+reserved; wire a publisher before wiring a consumer.
+
+List + read them (works on any install, no source tree):
+
+```sh
+loomcycle presets                  # name / kind / includes / description table
+loomcycle presets show base        # print a unit's YAML (read or fork it)
+loomcycle presets show server      # the same, led by the stack it expands to
+loomcycle env-template             # print the embedded .env.insecure.example
+```
+
+On a no-shell deployment the same three are read-only in the **Web UI Settings
+hub** (the top-right gear → **Presets**, admin-only) — backed by
+`GET /v1/_presets`, `/v1/_presets/{name}`, `/v1/_env_template`.
+
+**Selecting them.** Three ways, the first that is set wins: the repeatable
+`--preset` flag; `LOOMCYCLE_PRESETS=base,document-agent` (comma-separated,
+ordered); a top-level `presets:` list in your primary config file. Each layers
+the named units as the **base** of the config stack, under your files:
+
+```yaml
+# loomcycle.yaml
+presets: [personal]
+```
+
+- **Which file.** `presets:` is read from one file: the last `--config`, else
+  the auto-discovered `loomcycle.yaml`, else `loomcycle.yaml` in
+  `LOOMCYCLE_CONFIG_DIR`. In any other layer (another file of the config
+  directory, an earlier `--config`, a `loomcycle.*.yaml` section file) it stops
+  the load and names the file, so the selection never depends on layer order.
+- **The environment wins**, as for every setting that has both forms. When
+  `--preset` or `LOOMCYCLE_PRESETS` is set, the file's list is not layered; if
+  the two would give different stacks, an advisory at boot, in `loomcycle
+  validate` and in `loomcycle doctor` names both.
+- **Read at every load.** A config reload re-reads the key.
+- **Trust.** A preset named in the file is trusted exactly as the file is,
+  because a preset is yaml and yaml carries things that matter: agents and
+  their tools, MCP servers, sign-in clients. What a preset cannot do is turn
+  on one of the switches that exist only in the environment: dynamic
+  stdio MCP servers, privileged tools for MCP-registered agents, the HTTP
+  tools' host allowlist, the operator-key restriction, the access-control
+  mode, open mode. None has a yaml form, so no layer of yaml can set one. The
+  units built into the binary are further held, by a test, to a closed list
+  of keys: none sets `volumes`, `principals`, `retention`, `storage`, `hooks`,
+  access-control lists, anything under `auth` except `auth.clients` (the
+  `loomboard` preset registers its desktop app as a sign-in client; that
+  admits no one without a gate), or anything under `workspace` except a
+  route's `url` under `workspace.egress.routes` (the `workspace` preset's
+  public registries). A name the binary does not carry stops the
+  load, naming the key and the file.
+- The key selects layers; it is not a setting. It does not appear in the
+  merged config and does not count as an override under
+  `LOOMCYCLE_CONFIG_STRICT`.
+
+```sh
+# OAuth-first base + the Document Assistant, under your thin overlay:
+LOOMCYCLE_PRESETS=base,oauth,document-agent loomcycle --config ~/.config/loomcycle/loomcycle.yaml
+```
+
+Because `oauth` / `local` `!prepend` ([§9e](config-layering.md#9e-config-layering--stacking-multiple-config-files-rfc-an)), `base,oauth` resolves to OAuth on top
+with base's providers retained as fallback — no restatement of the matrix.
+
+**`include:`.** A preset that lists others is expanded where it is selected:
+its includes are layered first, depth-first and in the order written, then the
+preset itself, so its own keys win over what it includes. Each unit is layered
+once, and a preset decides the order of what it stands for: a unit you select
+by name that a preset selected after it also includes is layered where that
+preset places it, and an advisory says so. `LOOMCYCLE_PRESETS=local,personal`
+therefore layers `base, local, chat, document-agent, personal`, the same as
+`personal` alone (were `local` layered first, `base`'s plain tier lists would
+replace what `local` prepends). A unit a preset selected earlier already
+brought in is not layered again: `server,chat` gives one `chat` layer, under
+`server`. A unit no selected preset includes keeps its written position. To
+override a bundle a profile includes, do it in your own config file, which is
+layered over every preset. An include cycle or an unknown name stops the load and
+names the chain. The boot log line `config: layering N embedded
+preset(s)/bundle(s) as base: …` names the layers after expansion.
+
+`include:` works only inside a preset built into the binary. In your own
+config file it is refused with an error that says so: the schema ignores an
+unknown top-level key, so an `include: [base]` there would load nothing and
+say nothing. Compose your own stack with `presets:` (or `LOOMCYCLE_PRESETS`)
+and `--config`.
+
+The **full precedence chain** (base → top, last wins, RFC AN merge):
+
+```
+embedded presets (--preset, else LOOMCYCLE_PRESETS, else presets: in the primary file; in order)
+  → LOOMCYCLE_CONFIG_DIR/*.yaml   (a dir of layers, lexical order)
+  → --config flags                (your authoritative overlay, wins)
+```
+
+`LOOMCYCLE_CONFIG_DIR` (RFC AQ) is a directory whose `*.yaml` / `*.yml` files
+layer as a group in lexical filename order (so prefix them `10-`, `20-`, …) —
+handy for a mounted overlay dir or an image-baked drop-in set. A set-but-missing
+dir is a fatal error; an empty dir is fine.
+
+The directory is also where content is looked for by default: its `skills/`,
+`agents/` and `help/` subdirectories, when they exist, are the skills root, the
+agent-file root and the help-topic overlay. `LOOMCYCLE_SKILLS_ROOT`,
+`LOOMCYCLE_AGENTS_ROOT` and `LOOMCYCLE_HELP_ROOT` override them, and setting one
+to the empty string declines the default (where a blank value cannot be
+entered, such as an install wizard, point it at an empty directory). The boot
+logs each root it adopted this way. In an adopted `agents/` directory a `.md`
+file with no frontmatter is skipped, and logged: such a file is a prompt body
+or a README, not an agent definition. A directory named by
+`LOOMCYCLE_AGENTS_ROOT` loads every `.md` file, as before. Only top-level
+`*.yaml` files are layers, so nothing in a subdirectory is read as config.
+
+So `base` supplies the provider matrix, `document-agent` registers `doc/manager`
+with its skills, and your `--config` wins on anything it sets (e.g. retarget the
+agent's tier, narrow its `tools` — you can't *widen* it past the def's
+ceiling, or swap a skill body by re-declaring its key). Selecting presets with
+**no config file at all** boots from the embedded base alone (the bare-start
+case). An unknown unit name is a **fatal** error listing the available names.
+
+**Opt-in.** With `LOOMCYCLE_PRESETS` unset, no `--preset` and no `presets:` in
+the primary file, boot is exactly as before (no presets) — embedded presets are
+a deliberate opt-in, not a silent new base. `document-agent` needs SQL Memory + a
+`middle` tier to actually run; absent those it's a registered-but-idle def.
+
+---

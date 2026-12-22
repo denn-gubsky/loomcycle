@@ -153,7 +153,7 @@ for await (const ev of sess.events()) {
 const resumed = client.attachInteractiveSession(sess.runId);
 ```
 
-**Suggested next message (RFC IS).** When the agent has it on, a parked run sends a `prompt_suggestion` event after `awaiting_input`: the operator's likely next message, in `ev.prompt_suggestion.text`. Show it, and drop it at the next event or input; it is never sent for you, and a park may bring none. `sendRunInput(runId, text, { suggestionUsed: true })` says the operator took it, `{ skipSuggestion: true }` asks for none at the next park, and `suggestions: { enabled: false }` on a new run turns them off for that run. See [CONFIGURATION.md](https://github.com/denn-gubsky/loomcycle/blob/main/docs/CONFIGURATION.md#suggested-next-message).
+**Suggested next message (RFC IS).** When the agent has it on, a parked run sends a `prompt_suggestion` event after `awaiting_input`: the operator's likely next message, in `ev.prompt_suggestion.text`. Show it, and drop it at the next event or input; it is never sent for you, and a park may bring none. `sendRunInput(runId, text, { suggestionUsed: true })` says the operator took it, `{ skipSuggestion: true }` asks for none at the next park, and `suggestions: { enabled: false }` on a new run turns them off for that run. See [CONFIGURATION.md](https://github.com/denn-gubsky/loomcycle/blob/main/docs/configuration/suggested-next-message.md#suggested-next-message).
 
 The low-level primitives (`runStreaming({interactive:true})` + `sendRunInput` + `streamRunByID`) are the escape hatch if you'd rather drive the stream yourself.
 
