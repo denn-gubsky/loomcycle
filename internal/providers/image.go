@@ -6,8 +6,8 @@ import (
 )
 
 // ImageGenerator is a driver that makes pictures, or SVG drawings, from a
-// prompt (RFC IT). One
-// request makes one picture: a caller that wants several calls again.
+// prompt (RFC IT). One request makes one picture: a caller that wants several
+// calls again.
 //
 // The call resolves its key exactly as a chat call of the same driver does: a
 // tenant's or user's own credential for the driver's key name overrides the

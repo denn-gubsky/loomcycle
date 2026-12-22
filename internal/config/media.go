@@ -96,8 +96,8 @@ type MediaProfile struct {
 	Makes string `yaml:"makes"`
 	// About tells an agent's model what the profile is for.
 	About string `yaml:"about"`
-	// Sizes, of a picture only, are the sizes a call may ask for; the first is what a call
-	// gets that names none. Omitted = [1k].
+	// Sizes, of a picture only, are the sizes a call may ask for; the first is
+	// what a call gets that names none. Omitted = [1k].
 	Sizes []string `yaml:"sizes"`
 	// Transparent states that the engine returns a real alpha channel. It is
 	// the operator's word, checked before a call: an engine without one

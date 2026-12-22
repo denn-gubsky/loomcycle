@@ -61,7 +61,7 @@ type mediaFakeLedger struct {
 func (l *mediaFakeLedger) Price(_, _ string, n config.GenerationCounts) (float64, string, bool) {
 	c := l.each * float64(n.Pieces)
 	if l.tokens {
-		c += float64(n.ImageOutput) / 1000
+		c += float64(n.TextOutput+n.ImageOutput) / 1000
 	}
 	return c, "USD", true
 }
@@ -441,6 +441,51 @@ func TestMedia_MakesADrawing(t *testing.T) {
 	r.engine.pic = []byte(rebuiltSVG)
 	if _, res := r.call(t, genArgs("")); !strings.HasPrefix(res.Text, "Media: media_type_refused: ") {
 		t.Errorf("a drawing for a photo: %q", res.Text)
+	}
+}
+
+// TestMedia_ADrawingIsReservedAndBilledAsOne — a drawing's text costs far more
+// than a picture's, so both the estimates and a call without a token report use
+// the drawing's own numbers.
+func TestMedia_ADrawingIsReservedAndBilledAsOne(t *testing.T) {
+	r := newMediaRig(t)
+	r.offerDrawings()
+	r.ledger.each, r.ledger.tokens = 0, true
+	r.tool.Config.MaxCostPerRun = new(float64)
+	const want = 5.62
+	if _, res := r.call(t, `{"op":"profiles"}`); !strings.Contains(res.Text, `"estimate":5.62`) {
+		t.Errorf("profiles = %s", res.Text)
+	}
+	if _, res := r.call(t, `{"op":"generate","makes":"vector","prompt":"x","dry_run":true}`); !strings.Contains(res.Text, `"estimate":5.62`) {
+		t.Errorf("dry run = %s", res.Text)
+	}
+	r.engine.pic = []byte(rebuiltSVG)
+	if a, res := r.call(t, `{"op":"generate","makes":"vector","prompt":"x"}`); a.Cost != want {
+		t.Errorf("no token report: %s", res.Text)
+	}
+	r.engine.errs = []error{nil, providers.ErrGenerationUnknown}
+	r.call(t, `{"op":"generate","makes":"vector","prompt":"x"}`)
+	if n := len(r.ledger.charges); n != 2 || r.ledger.charges[1].Cost != want {
+		t.Errorf("a lost answer: %+v", r.ledger.charges)
+	}
+}
+
+// TestMedia_VariantsStopOnceTheMoneyIsSpent — a detailed drawing can cost many
+// times what was reserved for it.
+func TestMedia_VariantsStopOnceTheMoneyIsSpent(t *testing.T) {
+	r := newMediaRig(t)
+	r.offerDrawings()
+	limit := 30.0
+	r.ledger.each, r.ledger.tokens, r.tool.Config.MaxCostPerRun = 0, true, &limit
+	*r.tool.Config.MaxCostPerTenantMonth = 1000
+	r.engine.pic, r.engine.usage = []byte(rebuiltSVG), &providers.ImageUsage{TextOutput: 40_000}
+	a, res := r.call(t, `{"op":"generate","makes":"vector","prompt":"x","count":4}`)
+	if len(r.engine.reqs) != 1 || len(a.Files) != 1 || a.Stopped == nil || a.Stopped.Code != "media_run_cap" || a.Stopped.Made != 1 {
+		t.Fatalf("%d calls: %s", len(r.engine.reqs), res.Text)
+	}
+	b, _ := mediaBudgetFor(r.ctx)
+	if run, tree := b.used("r1"); run != (mediaSpent{1, 40}) || tree != run {
+		t.Errorf("counted %+v, tree %+v; the variants not made must be given back", run, tree)
 	}
 }
 
