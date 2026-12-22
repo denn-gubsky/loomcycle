@@ -120,7 +120,7 @@ func (d *Document) bindingImagesNoProvision(ctx context.Context, key sqlmem.Scop
 // (an image put in git over its link). A refusal (an unsupported type, an image
 // over the size cap) is answered as the reason, and nothing is written.
 func (d *Document) pullGitImage(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, id string, p incomingPart) (string, error) {
-	if !validImageMediaTypes[p.c.assetMediaType] {
+	if !storablePicture(p.c.assetMediaType) {
 		return fmt.Sprintf("%q is not an image type a document holds", p.c.assetMediaType), nil
 	}
 	res, err := d.setAsset(ctx, key, mscope, docInput{ID: id, MediaType: p.c.assetMediaType, Data: p.c.assetData})

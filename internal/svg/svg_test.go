@@ -122,6 +122,26 @@ func TestRebuild_BoundsTheNamesItReports(t *testing.T) {
 	}
 }
 
+func TestRebuild_NaturalSize(t *testing.T) {
+	for attrs, want := range map[string][2]int{
+		`width="24" height="12px"`:                      {24, 12},
+		`width="50%" height="100%" viewBox="0 0 32 16"`: {32, 16},
+		`viewBox="-5,-5, 32.4 16"`:                      {32, 16},
+		`width="64" viewBox="0 0 32 16"`:                {64, 32},
+		`height="64" viewBox="0 0 32 16"`:               {128, 64},
+		`viewBox="0 0 100000 50000"`:                    {4096, 2048},
+		`width="1e300" height="1"`:                      {4096, 1},
+		`width="1e999" height="-4"`:                     {300, 150},
+		`width="0.1" height="0.1"`:                      {1, 1},
+		``:                                              {300, 150},
+	} {
+		d, err := Rebuild([]byte("<svg " + attrs + "><path width='7'/></svg>"))
+		if err != nil || d.Width != want[0] || d.Height != want[1] {
+			t.Errorf("%s: %dx%d, want %v, err %v", attrs, d.Width, d.Height, want, err)
+		}
+	}
+}
+
 type fixture struct {
 	Name, In string
 	Refused  bool

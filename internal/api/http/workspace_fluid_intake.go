@@ -304,7 +304,7 @@ func (s *Server) fluidMedia(x *exposureHandler, w http.ResponseWriter, r *http.R
 	// A picture's row is read whole, so max_picture_mb is what one request
 	// may hold in memory.
 	maxBytes := int64(c.Workspace.Resolved().Surface.Media.MaxPictureMB) << 20
-	if !strings.HasPrefix(m.MediaType, "image/") || m.MediaType == "image/svg+xml" || m.Size > maxBytes || int64(len(m.Data)) > maxBytes {
+	if !strings.HasPrefix(m.MediaType, "image/") || m.Size > maxBytes || int64(len(m.Data)) > maxBytes {
 		http.Error(w, "no such media", http.StatusNotFound)
 		return
 	}

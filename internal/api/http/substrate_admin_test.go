@@ -696,6 +696,18 @@ func TestSubstrateAdmin_DocumentAsset_ServesAndIsolates(t *testing.T) {
 		t.Errorf("served bytes mismatch: got %v want %v", body, raw)
 	}
 
+	// An SVG is served as stored, rebuilt, under a policy that runs nothing
+	// when someone opens it on its own.
+	b64 = base64.StdEncoding.EncodeToString([]byte(`<svg><script>alert(1)</script><path d="M0 0"/></svg>`))
+	postAdmin(t, ts, "/v1/_document", `{"op":"set_asset","scope":"user","id":"`+chunkID+`","media_type":"image/svg+xml","data":"`+b64+`"}`).Body.Close()
+	g = getAsset(t, ts, "/v1/_document/asset/"+chunkID+"?scope=user", true)
+	body, _ = io.ReadAll(g.Body)
+	g.Body.Close()
+	if string(body) != `<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0"></path></svg>` || g.Header.Get("Content-Type") != "image/svg+xml" ||
+		!strings.HasPrefix(g.Header.Get("Content-Security-Policy"), "sandbox; default-src 'none'") {
+		t.Errorf("an SVG: %d %v %s", g.StatusCode, g.Header, body)
+	}
+
 	// A nonexistent chunk id → opaque 404.
 	g = getAsset(t, ts, "/v1/_document/asset/deadbeefdeadbeef?scope=user", true)
 	if g.StatusCode != 404 {

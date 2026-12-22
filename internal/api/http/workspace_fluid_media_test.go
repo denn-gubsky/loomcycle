@@ -183,7 +183,6 @@ func TestFluidSurface_MediaOnlyForPicturesTheTreeShows(t *testing.T) {
 	inThen := mediaSHA([]byte("then"))
 	onText := mediaSHA([]byte("text"))
 	video := mediaSHA([]byte("video"))
-	svg := mediaSHA([]byte("<svg/>"))
 	big := bytes.Repeat([]byte("b"), 1<<20+1)
 	bigSHA := mediaSHA(big)
 	tree := `{"rev":1,"root":{"id":"s1","type":"screen","children":[
@@ -191,19 +190,17 @@ func TestFluidSurface_MediaOnlyForPicturesTheTreeShows(t *testing.T) {
 	    {"op":"replace","id":"go","node":{"id":"go","type":"image","src":{"media":"` + inThen + `"}}}]}}},
 	  {"id":"t","type":"text","text":"x","src":{"media":"` + onText + `"}},
 	  {"id":"v","type":"image","src":{"media":"` + video + `"}},
-	  {"id":"g","type":"image","src":{"media":"` + svg + `"}},
 	  {"id":"b","type":"image","src":{"media":"` + bigSHA + `"}}]}}`
 	f := surfaceExposureOf(t, false, tree, `{"from": "app", "wake": true}`)
 	putMedia(t, f.st, "acme", "image/png", []byte("then"))
 	putMedia(t, f.st, "acme", "image/png", []byte("text"))
 	putMedia(t, f.st, "acme", "video/mp4", []byte("video"))
-	putMedia(t, f.st, "acme", "image/svg+xml", []byte("<svg/>"))
 	putMedia(t, f.st, "acme", "image/png", big)
 	srv := &Server{store: f.st}
 	mediaOn(srv)
 	f.fluid = srv.fluidSurface
 	f.rebuild()
-	for name, sha := range map[string]string{"then": inThen, "text node": onText, "video": video, "svg": svg, "over the bound": bigSHA} {
+	for name, sha := range map[string]string{"then": inThen, "text node": onText, "video": video, "over the bound": bigSHA} {
 		if w := f.as(alice, http.MethodGet, mediaBase+sha, nil); w.Code != http.StatusNotFound {
 			t.Errorf("%s: %d, want 404", name, w.Code)
 		}

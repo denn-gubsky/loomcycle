@@ -28,6 +28,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/svg"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
 
@@ -4155,8 +4156,9 @@ func emptyIntervalRefusal(op string, validAt, invalidAt *int64) *tools.Result {
 
 // validImageMediaTypes is the RFC AT vision whitelist (the common denominator
 // across the four vision providers), reused here as the set an image chunk may
-// store — defined locally to avoid importing internal/loop. SVG is deliberately
-// excluded (script-in-SVG is an XSS surface on the serving endpoint).
+// store and show to a model — defined locally to avoid importing internal/loop.
+// A chunk may also hold an SVG, rebuilt (storablePicture), which no vision
+// provider takes.
 var validImageMediaTypes = map[string]bool{
 	"image/png":  true,
 	"image/jpeg": true,
@@ -4167,7 +4169,11 @@ var validImageMediaTypes = map[string]bool{
 // ValidImageMediaType reports whether mt is an allowed image chunk media type
 // (RFC BO) — exported for the serving handler's defense-in-depth Content-Type
 // check (never serve a non-whitelisted type even if one somehow got stored).
-func ValidImageMediaType(mt string) bool { return validImageMediaTypes[mt] }
+// It includes SVG, which that handler serves under a policy that runs nothing.
+func ValidImageMediaType(mt string) bool { return storablePicture(mt) }
+
+// storablePicture reports whether a chunk may hold a picture of type mt.
+func storablePicture(mt string) bool { return validImageMediaTypes[mt] || mt == media.TypeSVG }
 
 // defaultMaxAssetBytes bounds a decoded image when the tool has no configured cap.
 const defaultMaxAssetBytes = 8 << 20 // 8 MiB
@@ -4189,6 +4195,8 @@ func (d *Document) assetKind(mt string) (kind string, most int) {
 		return "audio", MaxClipAssetBytes
 	case media.TypeVTT:
 		return "captions", maxCaptionsAssetBytes
+	case media.TypeSVG:
+		return "image", min(d.maxAssetBytes(), svg.MaxBytes)
 	}
 	if validImageMediaTypes[mt] {
 		return "image", d.maxAssetBytes()
@@ -4283,7 +4291,8 @@ func (d *Document) setAsset(ctx context.Context, key sqlmem.ScopeKey, mscope sto
 		return errFrom("set_asset: "+err.Error(), err), nil
 	}
 	d.publishChange(ctx, mscope, docMemScopeID(mscope, key), row.DocumentID, "set_asset", in.ID)
-	return d.getChunk(ctx, key, mscope, docInput{ID: in.ID})
+	res, err := d.getChunk(ctx, key, mscope, docInput{ID: in.ID})
+	return withLeftOut(res, pic.leftOut), err
 }
 
 // getAsset returns a chunk's asset METADATA (media_type, size) — never
@@ -6939,7 +6948,7 @@ func walkChunkTreeFrom(src chunkTreeSource, rows []chunkRow, byParent map[string
 		case row.Type == "image":
 			c.assetMT, c.asset, c.hasAsset = src.asset(row.ID)
 			// A clip's chunk retyped by hand is no picture to write out.
-			c.hasAsset = c.hasAsset && validImageMediaTypes[c.assetMT]
+			c.hasAsset = c.hasAsset && storablePicture(c.assetMT)
 		case row.Type == "mermaid":
 		case expand && cb.Body != "":
 			c.body.Body = src.expand(cb.Body, row.ID)
@@ -7263,7 +7272,7 @@ func resultField(r tools.Result, field string) string {
 // just without its image) rather than aborting the whole import. It reports
 // whether the image was attached.
 func (d *Document) importAsset(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, chunkID string, c mdChunk) bool {
-	if !validImageMediaTypes[c.assetMediaType] {
+	if !storablePicture(c.assetMediaType) {
 		return false // the Markdown form is a picture's only
 	}
 	res, err := d.setAsset(ctx, key, mscope, docInput{

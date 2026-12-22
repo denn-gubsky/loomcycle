@@ -73,6 +73,9 @@ func set(names ...string) map[string]bool {
 type Drawing struct {
 	// SVG is the new file, in UTF-8.
 	SVG []byte
+	// Width and Height are its natural size in pixels, at least 1 and at most
+	// maxSide: its own width and height, or else its viewBox.
+	Width, Height int
 	// Dropped names what was left out, sorted, at most maxDropped of them:
 	// an element as <name>, an attribute as name. The names are the input's.
 	Dropped []string
@@ -81,6 +84,7 @@ type Drawing struct {
 const (
 	maxDropped     = 20
 	maxDroppedName = 40
+	maxSide        = 4096
 )
 
 // Rebuild writes src anew from the allowlist.
@@ -89,7 +93,7 @@ func Rebuild(src []byte) (Drawing, error) {
 		return Drawing{}, fmt.Errorf("%w: %d bytes, at most %d", ErrTooLarge, len(src), MaxBytes)
 	}
 	r := &rebuilder{ids: map[string]*element{}, dropped: map[string]bool{}}
-	dec := xml.NewDecoder(bytes.NewReader(src))
+	dec := xml.NewDecoder(bytes.NewReader(bytes.TrimPrefix(src, []byte("\xEF\xBB\xBF"))))
 	for {
 		tok, err := dec.Token()
 		if err == io.EOF {
@@ -115,7 +119,9 @@ func Rebuild(src []byte) (Drawing, error) {
 	if r.out.Len() > MaxBytes {
 		return Drawing{}, fmt.Errorf("%w: %d bytes once rebuilt, at most %d", ErrTooLarge, r.out.Len(), MaxBytes)
 	}
-	return Drawing{SVG: r.out.Bytes(), Dropped: r.droppedNames()}, nil
+	d := Drawing{SVG: r.out.Bytes(), Dropped: r.droppedNames()}
+	d.Width, d.Height = r.size.natural()
+	return d, nil
 }
 
 // element is what the reference check needs of a kept element.
@@ -143,6 +149,7 @@ type rebuilder struct {
 	count   int
 	visible bool
 	dropped map[string]bool
+	size    size
 }
 
 func (r *rebuilder) token(tok xml.Token, dec *xml.Decoder) error {
@@ -249,6 +256,9 @@ func (r *rebuilder) attributes(el *element, list []xml.Attr) error {
 			el.stroke = to
 		default:
 			el.refs = append(el.refs, to)
+		}
+		if el == r.root {
+			r.size.read(name, a.Value)
 		}
 		r.write(name, a.Value)
 	}
