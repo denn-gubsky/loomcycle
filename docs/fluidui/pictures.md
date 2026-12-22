@@ -28,4 +28,4 @@ The layout of a picture (any of the above but `svg` and `emoji`):
 
 Pictures load lazily and decode off the page's main thread. One that cannot load (its file gone, its hash no longer held) draws as an empty box, and `Surface op=snapshot` reports it `image_failed`.
 
-`alt` labels the picture for a screen reader. There is no image search and no image generation (RFC HM D4): draw, use emoji, make a file, or pin one from the store.
+`alt` labels the picture for a screen reader. There is no image search: draw, use emoji, make a file, pin one from the store, or, with the `Media` tool, have [one made](../tools/media.md#the-media-tool--generated-pictures-and-sounds).

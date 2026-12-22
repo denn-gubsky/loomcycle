@@ -12,6 +12,7 @@
 - [`docs/ARCHITECTURE.md`](../ARCHITECTURE.md) — broader runtime context, provider driver table, probe semantics.
 - [`docs/TOOLS.md`](../TOOLS.md) — tool policy and built-in tool reference (the `tools` / `tools` axis).
 - [`docs/DECISION-MODELS.md`](../DECISION-MODELS.md) — decision models: the `kind` tag, the `decision:` block, the request and answer formats.
+- [`docs/MEDIA.md`](../MEDIA.md) — generated media: choosing and running the engines of the `media:` block, and their licences.
 - [`docs/DOCUMENTS.md`](../DOCUMENTS.md) — the memory search settings (`memory.fulltext`, `memory.reranker`, `memory.unit_generator`) and the per-agent `memory_rerank` / `memory_units`, with the document search pipeline they tune.
 - [`docs/POSTGRES.md`](../POSTGRES.md) — storage backend configuration.
 - [`docs/PLAN.md`](../PLAN.md) — historical design rationale, including the v0.8.2 `user_tiers` RFC and the precedence design decisions.

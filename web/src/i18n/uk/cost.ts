@@ -194,6 +194,7 @@ export const cost: Translations<typeof en> = {
   "cost.usage.col.cache": "кеш",
   "cost.usage.col.audio": "аудіо",
   "cost.usage.col.characters": "символи",
+  "cost.usage.col.pieces": "створено файлів",
   "cost.usage.col.calls": "виклики",
   "cost.usage.col.cost": "вартість",
   "cost.usage.col.share": "частка",

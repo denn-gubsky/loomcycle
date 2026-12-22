@@ -783,6 +783,7 @@ func (s *Server) UsageReport(ctx context.Context, req *loomcyclepb.UsageReportRe
 			Other:               r.Other,
 			InputChars:          r.InputChars,
 			FunctionKey:         r.FunctionKey,
+			Pieces:              r.Pieces,
 
 			CacheWriteLongTokens: r.CacheWriteLongTokens,
 		}

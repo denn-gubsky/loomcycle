@@ -450,6 +450,7 @@ class LoomcycleClient:
                     "other": r.other,
                     "input_chars": r.input_chars,
                     "function_key": r.function_key,
+                    "pieces": r.pieces,
                 }
                 for r in resp.rows
             ],

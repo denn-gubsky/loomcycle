@@ -848,6 +848,7 @@ Repo-side docs (this directory):
 - [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md). Operator config guide: provider / tier / user_tier resolution rules, four cookbook patterns (single / multi-provider × single / multi-user-tier), `models:` alias map, and the agent `.md` frontmatter field reference.
 - [`docs/SETTINGS_MIGRATION.md`](docs/SETTINGS_MIGRATION.md). Upgrade guide for the reduced settings: which environment variables moved to the yaml, became fixed or were removed, and what the runtime does when one is still set.
 - [`docs/SPEECH.md`](docs/SPEECH.md). Read-aloud and transcription for chat clients: `POST /v1/audio/speech`, `POST /v1/audio/transcriptions` and `GET /v1/_speech`, who may call them, the engine queue, caps and billing.
+- [`docs/MEDIA.md`](docs/MEDIA.md). Pictures, drawings, sounds and music for an agent's `Media` tool: which engine makes what, running one yourself, and what the licences ask.
 - [`docs/SEARCH.md`](docs/SEARCH.md). Web-search providers (RFC BB): the catalog + fallback circuit, `search_providers` / `search_priority` config, per-agent lists, operator/tenant keys, the routing view — and a self-hosted **SearXNG** deploy recipe (the sidecar + the three `settings.yml` knobs + verification).
 - [`docs/POSTGRES.md`](docs/POSTGRES.md). Postgres backend operator guide: configuration, migrations, sqlite → postgres runbook, concurrency benchmark.
 - [`docs/GRPC.md`](docs/GRPC.md). gRPC surface: enablement, wire-shape parity with HTTP + SSE, error mapping, Python adapter quick-start.

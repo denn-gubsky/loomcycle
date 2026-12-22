@@ -134,6 +134,7 @@ function agg(extra: Record<string, unknown>, cost: number) {
     unpriced_calls: 1,
     audio_seconds: 90,
     input_chars: 500,
+    pieces: 3,
     ...extra,
   };
 }

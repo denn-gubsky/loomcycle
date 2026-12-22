@@ -88,6 +88,8 @@ func TestGrpcUsageReport_GroupByPurposeCarriesPurposeAndAudioSeconds(t *testing.
 			InputTokens: 300, Cost: 0.3, CostCurrency: "USD", Purpose: store.UsagePurposeOCR},
 		{RunID: "r", TenantID: "acme", Provider: "w", Model: "w", CredentialSource: "operator",
 			Cost: 0.5, CostCurrency: "USD", Purpose: store.UsagePurposeSTT, AudioSeconds: 75},
+		{RunID: "r", TenantID: "acme", Provider: "g", Model: "g", CredentialSource: "operator",
+			Cost: 0.1, CostCurrency: "USD", Purpose: store.UsagePurposeMusicGeneration, AudioSeconds: 60, Pieces: 1},
 	} {
 		if err := st.RecordCallUsage(ctx, r); err != nil {
 			t.Fatal(err)
@@ -102,14 +104,17 @@ func TestGrpcUsageReport_GroupByPurposeCarriesPurposeAndAudioSeconds(t *testing.
 	for _, r := range resp.GetRows() {
 		byPurpose[r.GetPurpose()] = r
 	}
-	if len(byPurpose) != 3 {
-		t.Fatalf("rows by purpose = %v, want chat, ocr and stt", resp.GetRows())
+	if len(byPurpose) != 4 {
+		t.Fatalf("rows by purpose = %v, want chat, ocr, stt and music_generation", resp.GetRows())
 	}
 	if r := byPurpose["ocr"]; r.GetInputTokens() != 300 || r.GetCost() != 0.3 || r.GetAudioSeconds() != 0 {
 		t.Errorf("ocr row = %v, want 300 tokens, cost 0.3, no audio", r)
 	}
 	if r := byPurpose["stt"]; r.GetCallCount() != 1 || r.GetAudioSeconds() != 75 {
 		t.Errorf("stt row = %v, want 1 call with 75 audio seconds", r)
+	}
+	if r := byPurpose["music_generation"]; r.GetPieces() != 1 || r.GetAudioSeconds() != 60 {
+		t.Errorf("music row = %v, want 1 piece of 60 seconds", r)
 	}
 	if r := byPurpose["chat"]; r.GetInputTokens() != 100 {
 		t.Errorf("chat row = %v, want 100 tokens", r)

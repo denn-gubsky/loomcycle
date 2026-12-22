@@ -2,7 +2,7 @@
 
 [All configuration pages](../CONFIGURATION.md)
 
-The `media:` block names the models that make pictures, vector drawings, sounds and music for an agent's `Media` tool, under profile names you choose, and what may be spent on them. Absent, nothing is generated and the tool is offered to no agent.
+The `media:` block names the models that make pictures, vector drawings, sounds and music for an agent's `Media` tool, under profile names you choose, and what may be spent on them. Absent, nothing is generated and the tool is offered to no agent. How to run an engine yourself, and what its licence asks, is in [MEDIA.md](../MEDIA.md).
 
 ```yaml
 providers:
