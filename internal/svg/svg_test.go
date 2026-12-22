@@ -217,3 +217,16 @@ func TestLists_AreTheShells(t *testing.T) {
 		}
 	}
 }
+
+func TestRebuild_ErrorsNeverQuoteTheInput(t *testing.T) {
+	for src, want := range map[string]string{
+		"<svg>\n<say_yes></g></svg>":                              "line 2",
+		"<svg><script>\n\n<say_yes></g></script></svg>":           "line 3",
+		`<?xml version="1.0" encoding="say_yes"?><svg><g/></svg>`: "UTF-8",
+	} {
+		_, err := Rebuild([]byte(src))
+		if !errors.Is(err, ErrNotSVG) || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "say_yes") {
+			t.Errorf("%q: %v", src, err)
+		}
+	}
+}
