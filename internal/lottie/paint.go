@@ -13,6 +13,9 @@ type color [4]float64
 
 // parseColor reads a CSS colour. ok is false for one it does not know.
 func parseColor(v string) (c color, ok bool) {
+	if len(v) > maxValue {
+		return c, false
+	}
 	v = strings.ToLower(strings.TrimSpace(v))
 	switch {
 	case v == "currentcolor":
@@ -135,18 +138,22 @@ func (d *drawing) gradient(n *node, b box) (*gradient, error) {
 	if stopsOf == nil {
 		return nil, nil
 	}
-	for _, s := range stopsOf.children {
-		if s.name != "stop" {
-			continue
+	var done bool
+	if g.stops, done = d.stops[stopsOf]; !done {
+		for _, s := range stopsOf.children {
+			if s.name != "stop" {
+				continue
+			}
+			stop, ok := readStop(s)
+			if !ok {
+				return nil, bad
+			}
+			if k := len(g.stops); k > 0 {
+				stop.at = math.Max(stop.at, g.stops[k-1].at)
+			}
+			g.stops = append(g.stops, stop)
 		}
-		stop, ok := readStop(s)
-		if !ok {
-			return nil, bad
-		}
-		if k := len(g.stops); k > 0 {
-			stop.at = math.Max(stop.at, g.stops[k-1].at)
-		}
-		g.stops = append(g.stops, stop)
+		d.stops[stopsOf] = g.stops
 	}
 	if len(g.stops) == 0 {
 		return nil, nil
@@ -249,6 +256,9 @@ func (d *drawing) style(s style, n *node, moves map[string]*curve) (style, error
 	if word("stroke", &s.stroke) {
 		s.strokeTrack = nil
 	}
+	if len(s.fill) > maxValue || len(s.stroke) > maxValue {
+		return s, errPaint
+	}
 	word("stroke-linecap", &s.cap)
 	word("stroke-linejoin", &s.join)
 	word("fill-rule", &s.rule)
@@ -256,7 +266,9 @@ func (d *drawing) style(s style, n *node, moves map[string]*curve) (style, error
 	number("stroke-opacity", &s.strokeOpacity, 1)
 	number("stroke-width", &s.width, math.Hypot(d.view.max.x-d.view.min.x, d.view.max.y-d.view.min.y)/math.Sqrt2)
 	if v := n.attr["stroke-dasharray"]; v != "" && v != "inherit" {
-		s.dash = dashes(v)
+		if s.dash = dashes(v); len(s.dash) > maxDashes {
+			return s, refuse(ErrDrawing, "a stroke-dasharray has over %d numbers", maxDashes)
+		}
 	}
 	if c := moves["fill"]; c != nil {
 		s.fillTrack = c

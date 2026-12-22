@@ -15,6 +15,15 @@ import (
 // maxNumber bounds every number read, so no sum of them leaves float64.
 const maxNumber = 1e7
 
+// The bounds on what many shapes may share, so that reading it again for each
+// stays cheap: the length of a number or a paint, the calls of a transform and
+// the entries of a dash list.
+const (
+	maxValue      = 200
+	maxTransforms = 64
+	maxDashes     = 64
+)
+
 // node is an element of the drawing.
 type node struct {
 	name     string
@@ -29,6 +38,9 @@ type drawing struct {
 	// may target.
 	ids   map[string]*node
 	drawn []string
+	// shapes keeps the outlines read so far, stops each gradient's.
+	shapes map[*node][]outline
+	stops  map[*node][]gradientStop
 	// view is the part of the drawing that is seen.
 	view          box
 	width, height int
@@ -44,7 +56,7 @@ var (
 
 // readDrawing reads what svg.Rebuild wrote, so its XML is sound and bounded.
 func readDrawing(d svg.Drawing) (*drawing, error) {
-	out := &drawing{ids: map[string]*node{}}
+	out := &drawing{ids: map[string]*node{}, shapes: map[*node][]outline{}, stops: map[*node][]gradientStop{}}
 	var open []*node
 	dec := xml.NewDecoder(bytes.NewReader(d.SVG))
 	for {
@@ -144,6 +156,9 @@ func localID(v string) string {
 
 // length reads a length in the drawing's units; of is what 100% is.
 func length(v string, of float64) (float64, bool) {
+	if len(v) > maxValue {
+		return 0, false
+	}
 	v = strings.TrimSpace(v)
 	percent := strings.HasSuffix(v, "%")
 	v = strings.TrimSuffix(strings.TrimSuffix(v, "%"), "px")
@@ -159,6 +174,9 @@ func length(v string, of float64) (float64, bool) {
 
 // outlines is the shape a leaf draws, in its own coordinates.
 func (d *drawing) outlines(n *node) ([]outline, error) {
+	if out, done := d.shapes[n]; done {
+		return out, nil
+	}
 	w, h := d.view.max.x-d.view.min.x, d.view.max.y-d.view.min.y
 	bad := ""
 	get := func(name string, of float64) float64 {
@@ -203,6 +221,7 @@ func (d *drawing) outlines(n *node) ([]outline, error) {
 	if bad != "" {
 		return nil, refuse(ErrDrawing, "the %s of a <%s> is not a plain number or a percentage", bad, n.name)
 	}
+	d.shapes[n] = out
 	return out, nil
 }
 
@@ -210,7 +229,11 @@ var transformCall = regexp.MustCompile(`^[\s,]*(matrix|translate|scale|rotate|sk
 
 func transform(v string) (matrix, error) {
 	m := identity
-	for rest := v; strings.Trim(rest, " \t\r\n,") != ""; {
+	calls := 0
+	for rest := v; strings.Trim(rest, " \t\r\n,") != ""; calls++ {
+		if calls == maxTransforms || len(rest) > maxTransforms*maxValue {
+			return m, errTransform
+		}
 		c := transformCall.FindStringSubmatch(rest)
 		if c == nil {
 			return m, errTransform

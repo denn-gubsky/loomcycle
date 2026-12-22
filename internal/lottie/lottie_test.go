@@ -388,6 +388,29 @@ func TestBuild_BoundsTheFile(t *testing.T) {
 	}
 }
 
+// A value that many shapes inherit is read and written once for each, so its
+// length is bounded, and the file's bound holds while it is built.
+func TestBuild_BoundsWhatShapesInherit(t *testing.T) {
+	shape := `<path id="t" d="M0 0h9v9z"/>`
+	for name, body := range map[string]string{
+		"a long dash list": `<g stroke="red" stroke-dasharray="` + strings.Repeat("1 ", 66) + `">` + shape + `</g>`,
+		"a long transform": `<g transform="` + strings.Repeat("scale(1)", 65) + `">` + shape + `</g>`,
+		"a long colour":    `<g fill="rgb(1,2,3` + strings.Repeat(" ", 200) + `)">` + shape + `</g>`,
+		"a long number":    `<g stroke="red" stroke-width="` + strings.Repeat("0", 200) + `1">` + shape + `</g>`,
+	} {
+		if _, err := build(t, drawingOf(body), still100); !errors.Is(err, ErrDrawing) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	b := builder{}
+	if err := b.grow(MaxBytes/18, 18); err != nil {
+		t.Errorf("within the bound: %v", err)
+	}
+	if err := b.grow(1, 18); !errors.Is(err, ErrDrawing) {
+		t.Errorf("past the bound: %v", err)
+	}
+}
+
 func TestParseColor(t *testing.T) {
 	for in, want := range map[string]string{
 		"#F00": "1 0 0 1", "#ff000080": "1 0 0 0.502", "teal": "0 0.502 0.502 1", "rgb(255, 0, 51)": "1 0 0.2 1", "rgba(100% 0 0 / 50%)": "1 0 0 0.5",

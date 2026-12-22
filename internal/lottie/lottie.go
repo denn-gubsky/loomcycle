@@ -89,7 +89,7 @@ func Build(src []byte, m Motion) (Animation, error) {
 		return Animation{}, refuse(ErrDrawing, "a number in it is too large")
 	}
 	if len(out.JSON) > MaxBytes {
-		return Animation{}, refuse(ErrDrawing, "the animation would be %d bytes, at most %d; use a simpler drawing", len(out.JSON), MaxBytes)
+		return Animation{}, errTooLong
 	}
 	return out, nil
 }
@@ -108,7 +108,24 @@ func (d *drawing) document(shapes []object, ms int) object {
 type builder struct {
 	d     *drawing
 	moves map[*node]map[string]*curve
+	// size is at least how many bytes the shapes so far will take. Shapes
+	// share what they inherit, so the file can be far longer than its source.
+	size int
 }
+
+// grow counts n parts of the file, of at least each bytes, before they are
+// built.
+func (b *builder) grow(n, each int) error {
+	if b.size += n * each; b.size > MaxBytes {
+		return errTooLong
+	}
+	return nil
+}
+
+var (
+	errTooLong = refuse(ErrDrawing, "the animation would be over %d bytes; use a simpler drawing", MaxBytes)
+	errPaint   = refuse(ErrDrawing, "it has a colour that cannot be read; write colours as #rrggbb")
+)
 
 // element is a group or shape of the drawing as Lottie shapes, none for one
 // that draws nothing.
@@ -225,8 +242,13 @@ func (b *builder) leaf(n *node, s style) ([]object, error) {
 		return nil, err
 	}
 	var bounds box
+	points := 0
 	for _, o := range lines {
 		o.bounds(&bounds)
+		points += len(o.points)
+	}
+	if err := b.grow(points, len("[0,0],[0,0],[0,0],")); err != nil {
+		return nil, err
 	}
 	var out []object
 	if s.width > 0 {
@@ -235,6 +257,9 @@ func (b *builder) leaf(n *node, s style) ([]object, error) {
 			return nil, err
 		}
 		if paint != nil {
+			if err := b.grow(len(s.dash), len(`{"n":"d","nm":"gap","v":{"a":0,"k":1}},`)); err != nil {
+				return nil, err
+			}
 			out = append(out, b.stroke(paint, onto, s, lines))
 		}
 	}
@@ -316,7 +341,7 @@ func (b *builder) paint(value string, opacity float64, track *curve, bounds box,
 	if id == "" {
 		c, ok := parseColor(value)
 		if !ok {
-			return nil, identity, refuse(ErrDrawing, "it has a colour that cannot be read; write colours as #rrggbb")
+			return nil, identity, errPaint
 		}
 		return object{"ty": solid, "c": still(c[0], c[1], c[2], 1), "o": still(unit(opacity) * c[3] * 100)}, identity, nil
 	}
@@ -325,6 +350,9 @@ func (b *builder) paint(value string, opacity float64, track *curve, bounds box,
 		return nil, identity, nil
 	}
 	g, err := b.d.gradient(n, bounds)
+	if g != nil && err == nil {
+		err = b.grow(len(g.stops), len("0,0,0,0,"))
+	}
 	if err != nil || g == nil {
 		return nil, identity, err
 	}
