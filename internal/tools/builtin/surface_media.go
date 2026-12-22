@@ -67,6 +67,9 @@ func (s *Surface) mediaBounds() (perPicture, perTenant int64) {
 // beside a source is never trusted. A bare hash must be one the tenant
 // holds. The tree is checked again after, since each hash adds bytes.
 func (s *Surface) pinMedia(ctx context.Context, tenantID string, cur, next fluid.Tree) (tools.Result, bool) {
+	if refusal, ok := s.admitClips(cur, next); !ok {
+		return refusal, false
+	}
 	sites := fluid.SourceSites(next)
 	if len(sites) == 0 {
 		return tools.Result{}, true
@@ -74,7 +77,7 @@ func (s *Surface) pinMedia(ctx context.Context, tenantID string, cur, next fluid
 	kept := map[string]bool{}
 	shown := map[string]bool{} // every hash cur already names
 	for _, site := range fluid.SourceSites(cur) {
-		if src, ok := fluid.ParseSource(site.Props[site.Key]); ok && src.Media != "" {
+		if src, ok := fluid.ParseSource(site.Raw()); ok && src.Media != "" {
 			shown[src.Media] = true
 			if src.IsStore() {
 				kept[src.Key()+"\x00"+src.Media] = true
@@ -86,7 +89,7 @@ func (s *Surface) pinMedia(ctx context.Context, tenantID string, cur, next fluid
 	// may never have come with it, and a lapsed one may be collected).
 	var held []string
 	for _, site := range sites {
-		if src, ok := fluid.ParseSource(site.Props[site.Key]); ok && src.Media != "" &&
+		if src, ok := fluid.ParseSource(site.Raw()); ok && src.Media != "" &&
 			(src.Kind == fluid.SourceMedia || kept[src.Key()+"\x00"+src.Media]) {
 			held = append(held, src.Media)
 		}
@@ -107,7 +110,7 @@ func (s *Surface) pinMedia(ctx context.Context, tenantID string, cur, next fluid
 	}
 	pinned := map[string]string{} // source key -> hash, read once per command
 	for _, site := range sites {
-		raw := site.Props[site.Key]
+		raw := site.Raw()
 		src, ok := fluid.ParseSource(raw)
 		if !ok {
 			continue
@@ -147,11 +150,42 @@ func (s *Surface) pinMedia(ctx context.Context, tenantID string, cur, next fluid
 		if err != nil {
 			return workspaceRefusal("invalid_tree", err.Error()), false
 		}
-		site.Props[site.Key] = withHash
+		if err := site.Set(withHash); err != nil {
+			return workspaceRefusal("invalid_tree", err.Error()), false
+		}
 	}
 	if len(pinned) > 0 {
 		if err := fluid.Validate(next.Root, s.limits()); err != nil {
 			return workspaceRefusal("invalid_tree", err.Error()), false
+		}
+	}
+	return tools.Result{}, true
+}
+
+// admitClips refuses a video or audio node the operator has not let surfaces
+// show; one cur already has stays, so turning the switch off does not stop
+// every later patch. A clip's own files and captions are the workspace's: a
+// source from the store is not pinned yet (RFC IR §12, PR 4), nor may a tree
+// name a length, which only that pin may write.
+func (s *Surface) admitClips(cur, next fluid.Tree) (tools.Result, bool) {
+	if !s.Config.Media.Enabled || !s.Config.Media.Video {
+		had := fluid.ClipNodes(cur)
+		for _, id := range fluid.ClipNodes(next) {
+			if !slices.Contains(had, id) {
+				return workspaceRefusal("media_video_off", fmt.Sprintf("node %q: a surface shows video and audio only when workspace.surface.media.enabled and .video are on", id)), false
+			}
+		}
+	}
+	for _, site := range fluid.SourceSites(next) {
+		src, ok := fluid.ParseSource(site.Raw())
+		if !ok {
+			continue
+		}
+		if (site.Role == fluid.SiteClip || site.Role == fluid.SiteCaptions) && src.Kind != fluid.SourceFile {
+			return workspaceRefusal("media_type_refused", "video, audio and captions are shown from a workspace file only: name it with {file: path}"), false
+		}
+		if src.DurationMS != 0 {
+			return workspaceRefusal("invalid_tree", "duration_ms is the core's to write; leave it out"), false
 		}
 	}
 	return tools.Result{}, true

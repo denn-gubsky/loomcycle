@@ -125,6 +125,7 @@ func (s *Server) fluidSurface(x *exposureHandler, w http.ResponseWriter, r *http
 		fluidAnswer(w, http.StatusServiceUnavailable, map[string]any{"error": "unavailable"})
 		return true
 	}
+	clip, clipType := fluidClipFile(strings.TrimPrefix(rest, fluidFilesPath))
 	switch {
 	case r.Method != http.MethodGet && r.Method != http.MethodHead:
 		w.Header().Set("Allow", "GET, HEAD")
@@ -135,6 +136,10 @@ func (s *Server) fluidSurface(x *exposureHandler, w http.ResponseWriter, r *http
 		fluidStream(x, w, r, stored, p, frame, func(ctx context.Context, d *string) *string {
 			return s.fluidMemberDesign(ctx, row, stored, p.Subject, d)
 		}, s.fluidPresence(x, row, p))
+	case strings.HasPrefix(rest, fluidFilesPath) && clipType != "" && e.Parked():
+		s.fluidParkedClip(x, w, r, e, clip, clipType)
+	case strings.HasPrefix(rest, fluidFilesPath) && clipType != "":
+		s.fluidClip(x, w, r, e, row, clip, clipType)
 	case strings.HasPrefix(rest, fluidFilesPath) && e.Parked():
 		// A parked surface's files are the copies its park made (RFC IH
 		// D24): its workspace is never read.
@@ -165,7 +170,7 @@ func (s *Server) fluidSurface(x *exposureHandler, w http.ResponseWriter, r *http
 		h.Set("Content-Type", ct)
 		h.Set("Content-Security-Policy", shell.PolicyFor(s.fluidPageOrigins(r)...))
 		h.Set("X-DNS-Prefetch-Control", "off")
-		h.Set("Permissions-Policy", shell.PermissionsPolicy)
+		h.Set("Permissions-Policy", shell.PagePermissionsPolicy)
 		h.Set("Cache-Control", "no-store")
 		h.Set("Content-Length", strconv.Itoa(len(b)))
 		w.WriteHeader(http.StatusOK)
@@ -279,6 +284,10 @@ func (s *Server) fluidMedia(w http.ResponseWriter, r *http.Request, e store.Work
 		return
 	}
 	t, err := fluid.ParseTree([]byte(*e.FluidTree))
+	if err == nil && slices.Contains(fluid.ClipMedia(t), sha) && !slices.Contains(fluid.PictureMedia(t), sha) {
+		s.fluidPinnedClip(w, r, row, sha)
+		return
+	}
 	if err != nil || !slices.Contains(fluid.PictureMedia(t), sha) {
 		http.Error(w, "no such media", http.StatusNotFound)
 		return
@@ -292,9 +301,8 @@ func (s *Server) fluidMedia(w http.ResponseWriter, r *http.Request, e store.Work
 		http.Error(w, "no such media", http.StatusNotFound)
 		return
 	}
-	// P1 serves pictures only, each within max_picture_mb: a row is read
-	// whole, so the bound is what one request may hold in memory. Video
-	// and audio (P2) come with chunked storage and ranged reads.
+	// A picture's row is read whole, so max_picture_mb is what one request
+	// may hold in memory.
 	maxBytes := int64(c.Workspace.Resolved().Surface.Media.MaxPictureMB) << 20
 	if !strings.HasPrefix(m.MediaType, "image/") || m.MediaType == "image/svg+xml" || m.Size > maxBytes || int64(len(m.Data)) > maxBytes {
 		http.Error(w, "no such media", http.StatusNotFound)

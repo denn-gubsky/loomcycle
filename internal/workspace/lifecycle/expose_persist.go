@@ -559,9 +559,10 @@ func surfaceCursorKey(r store.WorkspaceRow, name, runID string) store.ChannelCur
 		Subscriber: store.ChannelRunSubscriber(runID)}
 }
 
-// copySurfaceAssets copies the pictures and component scripts e's tree
-// names from r into the core (D24): only those, each within its own bound,
-// all within persist.max_asset_mb. One the copy cannot take is left out.
+// copySurfaceAssets copies the pictures, component scripts and clips e's
+// tree names from r into the core (D24): only those, each within its own
+// bound, all within persist.max_asset_mb. Clips come last, so a large one
+// takes no picture's room. One the copy cannot take is left out.
 func (m *Manager) copySurfaceAssets(ctx context.Context, r store.WorkspaceRow, e store.WorkspaceExposure) {
 	tree, err := fluid.ParseTree([]byte(*e.FluidTree))
 	if err != nil {
@@ -580,6 +581,11 @@ func (m *Manager) copySurfaceAssets(ctx context.Context, r store.WorkspaceRow, e
 	for _, name := range fluid.ComponentNames(tree) {
 		files = append(files, want{"components/" + name + ".js", "text/javascript; charset=utf-8", maxComponentAsset})
 	}
+	for _, p := range fluid.ClipFiles(tree) {
+		if mt := fluid.ClipFileType(p); mt != "" {
+			files = append(files, want{p, mt, m.persist.MaxAssetBytes})
+		}
+	}
 	if len(files) == 0 {
 		return
 	}
@@ -591,7 +597,7 @@ func (m *Manager) copySurfaceAssets(ctx context.Context, r store.WorkspaceRow, e
 		}
 		var buf bytes.Buffer
 		if _, err := m.GetFileRow(ctx, r, workspace.GetArgs{Path: f.path}, &buf, min(f.max, left)); err != nil {
-			m.log.Info("a parked surface's picture or script was not copied; it draws missing", "exposure_id", e.ID, "path", f.path, "err", err)
+			m.log.Info("a parked surface's file was not copied; it draws missing", "exposure_id", e.ID, "path", f.path, "err", err)
 			continue
 		}
 		sum := sha256.Sum256(buf.Bytes())

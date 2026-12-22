@@ -284,7 +284,7 @@ func serveHarnessWith(t *testing.T, check string, reduce, framed bool, o browser
 		// and the component host's: the leak-path tests try the browser
 		// under them.
 		w.Header().Set("X-DNS-Prefetch-Control", "off")
-		w.Header().Set("Permissions-Policy", PermissionsPolicy)
+		w.Header().Set("Permissions-Policy", PagePermissionsPolicy)
 		w.Header().Set("Cache-Control", "no-store")
 		_, _ = w.Write(body)
 	})

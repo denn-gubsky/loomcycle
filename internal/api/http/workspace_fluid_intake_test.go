@@ -120,7 +120,7 @@ func TestFluidSurface_ServesThePageAndTheTreeItself(t *testing.T) {
 		if got := w.Header().Get("X-DNS-Prefetch-Control"); got != "off" {
 			t.Errorf("%s: X-DNS-Prefetch-Control %q, want off", p, got)
 		}
-		if got := w.Header().Get("Permissions-Policy"); got != shell.PermissionsPolicy {
+		if got := w.Header().Get("Permissions-Policy"); got != shell.PagePermissionsPolicy {
 			t.Errorf("%s: Permissions-Policy %q", p, got)
 		}
 	}

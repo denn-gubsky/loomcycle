@@ -475,3 +475,56 @@ func TestSurfacePin_AShownHashTheTenantLacksStaysWithoutARef(t *testing.T) {
 		t.Fatal("a write naming a picture the tenant lacks, not shown before, was taken")
 	}
 }
+
+// Video and audio wait for the operator's own switch; a node already shown
+// outlives its being turned off, and one only a prepared reaction would put
+// is held to it too (RFC IR §12).
+func TestPinMedia_ClipsNeedTheVideoSwitch(t *testing.T) {
+	video := `{"id":"v","type":"video","src":{"file":"a.mp4"}}`
+	inThen := `{"id":"b","type":"button","label":"x","on":{"press":{"event":"go","then":[{"op":"replace","id":"b","node":{"id":"b","type":"audio","src":{"file":"a.mp3"}}}]}}}`
+	for _, c := range []struct {
+		name           string
+		enabled, video bool
+		cur, next      []string
+		refused        bool
+	}{
+		{"on", true, true, nil, []string{video, inThen}, false},
+		{"video off", true, false, nil, []string{video}, true},
+		{"media off", false, true, nil, []string{video}, true},
+		{"video off, in a reaction", true, false, nil, []string{inThen}, true},
+		{"video off, already shown", true, false, []string{video}, []string{video, `{"id":"t","type":"text","text":"x"}`}, false},
+	} {
+		f := newPinFixture(t)
+		f.s.Config.Media.Enabled, f.s.Config.Media.Video = c.enabled, c.video
+		res, ok := f.s.pinMedia(f.ctx, "tnt", pinTree(t, c.cur...), pinTree(t, c.next...))
+		if ok == c.refused || (c.refused && !strings.Contains(res.Text, "media_video_off")) {
+			t.Errorf("%s: ok=%v %s", c.name, ok, res.Text)
+		}
+	}
+}
+
+// Until clips are pinned, a tree names none of the store's, wherever it
+// holds the source, and never a length of its own; the poster is a picture
+// and is pinned as one.
+func TestPinMedia_RefusesAClipFromTheStore(t *testing.T) {
+	sha := strings.Repeat("a", 64)
+	store := `{"volume":{"name":"docs","path":"a.mp4"}}`
+	for _, node := range []string{
+		`{"id":"v","type":"video","src":` + store + `}`,
+		`{"id":"v","type":"video","src":{"media":"` + sha + `"}}`,
+		`{"id":"v","type":"video","sources":[{"src":{"file":"a.mp4"}},{"src":` + store + `}]}`,
+		`{"id":"v","type":"video","src":{"file":"a.mp4"},"captions":[{"src":{"inbox":"a.vtt"},"lang":"en"}]}`,
+		`{"id":"b","type":"button","label":"x","on":{"press":{"event":"go","then":[{"op":"update","id":"v","props":{"sources":[{"src":` + store + `}]}}]}}}`,
+		`{"id":"b","type":"button","label":"x","on":{"press":{"event":"go","then":[{"op":"update","id":"v","props":{"src":{"media":"` + sha + `","duration_ms":5}}}]}}}`,
+	} {
+		f := newPinFixture(t)
+		f.s.Config.Media.Video = true
+		want := "from a workspace file only"
+		if strings.Contains(node, "duration_ms") {
+			want = "duration_ms is the core's to write"
+		}
+		if res, ok := f.s.pinMedia(f.ctx, "tnt", fluid.Tree{}, pinTree(t, node)); ok || !strings.Contains(res.Text, want) {
+			t.Errorf("%s: ok=%v %s, want %q", node, ok, res.Text, want)
+		}
+	}
+}

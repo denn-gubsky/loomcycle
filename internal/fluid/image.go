@@ -4,9 +4,10 @@ import (
 	"encoding/json"
 	"path"
 	"regexp"
-	"sort"
 	"strings"
 	"unicode"
+
+	"github.com/denn-gubsky/loomcycle/internal/fluid/media"
 )
 
 // An image node's sources (RFC IR §4.1, §4.3). src and poster each take
@@ -96,7 +97,7 @@ func checkImage(n *Node) error {
 		}
 	}
 	for _, k := range []string{"src", "poster"} {
-		if err := checkSourceProp(n, k); err != nil {
+		if err := checkSourceProp(n, k, rolePicture); err != nil {
 			return err
 		}
 	}
@@ -115,15 +116,46 @@ func checkImage(n *Node) error {
 	return textProp(n, "caption")
 }
 
-func checkSourceProp(n *Node, key string) error {
+func checkSourceProp(n *Node, key string, role sourceRole) error {
 	raw, ok := n.Props[key]
 	if !ok || isNull(raw) {
 		return nil
 	}
-	if err := checkMediaSource(raw); err != nil {
+	if err := checkMediaSource(raw, role); err != nil {
 		return invalidf("node %q: %s %s", n.ID, key, err.Error())
 	}
 	return nil
+}
+
+// sourceRole is what a source is for, which says what workspace file it may
+// name and whether it may carry a clip's length.
+type sourceRole int
+
+const (
+	rolePicture sourceRole = iota
+	roleVideo
+	roleAudio
+	roleCaptions
+	// roleAny takes what any other role does: a reaction's update, whose
+	// node's type is not known until it applies.
+	roleAny
+)
+
+// takesFile reports whether a source of this role may name workspace file p,
+// and what it takes, for the refusal.
+func (r sourceRole) takesFile(p string) (ok bool, takes string) {
+	switch r {
+	case roleVideo:
+		return workspaceFile(p, VideoTypes), "a video of the workspace: a relative path ending .mp4, .m4v or .webm and no dot-file"
+	case roleAudio:
+		// An audio may play the sound of a video container.
+		return workspaceFile(p, AudioTypes) || workspaceFile(p, VideoTypes), "a sound of the workspace: a relative path ending .m4a, .mp3, .ogg, .oga, .opus, .wav, .mp4 or .webm and no dot-file"
+	case roleCaptions:
+		return workspaceFile(p, captionTypes), "a WebVTT file of the workspace: a relative path ending .vtt and no dot-file"
+	case roleAny:
+		return PicturePath(p) || ClipFileType(p) != "", "a picture, video, sound or WebVTT file of the workspace"
+	}
+	return PicturePath(p), "a picture of the workspace: a relative path with a picture's extension and no dot-file"
 }
 
 // sourceError is a source's refusal, worded to follow "<prop> ".
@@ -140,7 +172,7 @@ func (e sourceError) Error() string { return string(e) }
 // checkMediaSource checks one source's shape: one of file, document, volume or
 // inbox, the store sources optionally with the media hash pinned for them,
 // or media alone.
-func checkMediaSource(raw json.RawMessage) error {
+func checkMediaSource(raw json.RawMessage, role sourceRole) error {
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(raw, &fields) != nil || fields == nil {
 		return sourceError("must be an object naming one of file, document, volume, inbox or media")
@@ -154,6 +186,15 @@ func checkMediaSource(raw json.RawMessage) error {
 				return sourceError("media must be a sha256, 64 lower-case hex digits")
 			}
 			continue
+		case durationKey:
+			var ms int64
+			if role == rolePicture || role == roleCaptions || json.Unmarshal(v, &ms) != nil || ms <= 0 || ms > media.MaxClipDuration.Milliseconds() {
+				return sourceError(durationKey + " is the length the core read from a pinned video or audio; leave it out")
+			}
+			if _, ok := fields[SourceMedia]; !ok {
+				return sourceError(durationKey + " goes only beside media; leave it out")
+			}
+			continue
 		case SourceFile, SourceDocument, SourceVolume, SourceInbox:
 		default:
 			return sourceError("names " + quoteKey(k) + "; a source is one of file, document, volume, inbox or media")
@@ -162,7 +203,7 @@ func checkMediaSource(raw json.RawMessage) error {
 			return sourceError("names both " + named + " and " + k + "; a source names one")
 		}
 		named = k
-		if err := checkSourceValue(k, v); err != nil {
+		if err := checkSourceValue(k, v, role); err != nil {
 			return err
 		}
 	}
@@ -179,12 +220,13 @@ func checkMediaSource(raw json.RawMessage) error {
 	return nil
 }
 
-func checkSourceValue(k string, v json.RawMessage) error {
+func checkSourceValue(k string, v json.RawMessage, role sourceRole) error {
 	switch k {
 	case SourceFile:
 		var p string
-		if json.Unmarshal(v, &p) != nil || !PicturePath(p) {
-			return sourceError("file must be a picture of the workspace: a relative path with a picture's extension and no dot-file")
+		_ = json.Unmarshal(v, &p)
+		if ok, takes := role.takesFile(p); !ok {
+			return sourceError("file must be " + takes)
 		}
 	case SourceInbox:
 		var p string
@@ -245,13 +287,18 @@ func quoteKey(k string) string {
 	return string(b)
 }
 
-// imageSources are the sources an image node shows: its src and poster.
-func imageSources(n *Node) []json.RawMessage {
-	if n.Type != "image" {
-		return nil
+// pictureSources are the sources a node shows as pictures: an image's src
+// and poster, and a video's poster.
+func pictureSources(n *Node) []json.RawMessage {
+	var keys []string
+	switch n.Type {
+	case "image":
+		keys = []string{"src", "poster"}
+	case TypeVideo:
+		keys = []string{"poster"}
 	}
 	var out []json.RawMessage
-	for _, k := range []string{"src", "poster"} {
+	for _, k := range keys {
 		if raw, ok := n.Props[k]; ok && !isNull(raw) {
 			out = append(out, raw)
 		}
@@ -270,7 +317,7 @@ func sourceString(raw json.RawMessage, k string) string {
 	return s
 }
 
-// PictureMedia lists the pinned media the tree's image nodes show (a
+// PictureMedia lists the pinned media the tree's nodes show as pictures (a
 // source's "media"), each once, in tree order: the hashes the page may
 // load from ./_fluid/media/. Only the tree as drawn counts, not a prepared
 // reaction's nodes, which show nothing until they are applied.
@@ -281,7 +328,7 @@ func PictureMedia(t Tree) []string {
 	var out []string
 	seen := map[string]bool{}
 	walk(t.Root, nil, func(n, _ *Node) bool {
-		for _, raw := range imageSources(n) {
+		for _, raw := range pictureSources(n) {
 			if sha := sourceString(raw, SourceMedia); IsMediaSHA256(sha) && !seen[sha] {
 				seen[sha] = true
 				out = append(out, sha)
@@ -296,13 +343,16 @@ func PictureMedia(t Tree) []string {
 // names (SourceDocument, SourceVolume or SourceInbox), SourceFile, or
 // SourceMedia for a bare hash; Media is the hash it carries, if any.
 type Source struct {
-	Kind     string
-	Scope    string // document
-	ChunkID  string // document
-	Volume   string // volume
-	Path     string // volume, inbox, file
-	Media    string
-	sansHash string
+	Kind    string
+	Scope   string // document
+	ChunkID string // document
+	Volume  string // volume
+	Path    string // volume, inbox, file
+	Media   string
+	// DurationMS is the length written beside a pinned clip's hash, 0 when
+	// there is none.
+	DurationMS int64
+	sansHash   string
 }
 
 // Key names what a source reads, without the hash pinned for it: two
@@ -318,13 +368,14 @@ func (s Source) IsStore() bool {
 // ParseSource reads a source that checkMediaSource takes; ok is false for
 // any other shape (a stored tree's prop from before these rules).
 func ParseSource(raw json.RawMessage) (Source, bool) {
-	if checkMediaSource(raw) != nil {
+	if checkMediaSource(raw, roleAny) != nil {
 		return Source{}, false
 	}
 	var f struct {
 		File     string `json:"file"`
 		Inbox    string `json:"inbox"`
 		Media    string `json:"media"`
+		Duration int64  `json:"duration_ms"`
 		Document *struct {
 			Scope   string `json:"scope"`
 			ChunkID string `json:"chunk_id"`
@@ -337,7 +388,7 @@ func ParseSource(raw json.RawMessage) (Source, bool) {
 	if json.Unmarshal(raw, &f) != nil {
 		return Source{}, false
 	}
-	s := Source{Media: f.Media}
+	s := Source{Media: f.Media, DurationMS: f.Duration}
 	switch {
 	case f.Document != nil:
 		s.Kind, s.Scope, s.ChunkID = SourceDocument, f.Document.Scope, f.Document.ChunkID
@@ -354,8 +405,9 @@ func ParseSource(raw json.RawMessage) (Source, bool) {
 	return s, true
 }
 
-// WithMedia is the source raw with its hash set to sha, every other field
-// kept.
+// WithMedia is the source raw with its hash set to sha and any length it
+// carried dropped, which was another file's or the agent's own; every other
+// field is kept.
 func WithMedia(raw json.RawMessage, sha string) (json.RawMessage, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil {
@@ -363,57 +415,112 @@ func WithMedia(raw json.RawMessage, sha string) (json.RawMessage, error) {
 	}
 	b, _ := json.Marshal(sha)
 	fields[SourceMedia] = b
+	delete(fields, durationKey)
 	return json.Marshal(fields)
 }
 
-// SourceSite is where a tree holds one image source: Props[Key], on a drawn
-// image node, on an image node a prepared reaction would put, or in a
-// reaction's update props (src or poster, whatever node they target).
-// Setting Props[Key] changes the tree.
+// SiteRole is what a source site's file is used as.
+type SiteRole int
+
+const (
+	// SitePicture: an image's src or poster, a video's poster.
+	SitePicture SiteRole = iota
+	// SiteClip: what a video or audio plays.
+	SiteClip
+	// SiteCaptions: a video's captions.
+	SiteCaptions
+	// SiteUpdate: the src a reaction's update would set, on a node whose
+	// type is not known until it applies.
+	SiteUpdate
+)
+
+// SourceSite is where a tree holds one media source: Props[Key], or the src
+// of one entry of the list there, on a drawn node, on a node a prepared
+// reaction would put, or in a reaction's update props (whatever node they
+// target). Setting it changes the tree.
 type SourceSite struct {
-	Props map[string]json.RawMessage
-	Key   string
+	Role  SiteRole
+	props map[string]json.RawMessage
+	key   string
+	// index is the entry of the list at key, -1 when key is the source.
+	index int
 }
 
-// SourceSites lists every image source the tree holds, its prepared
+// Raw is the source as the tree holds it now.
+func (s SourceSite) Raw() json.RawMessage {
+	if s.index < 0 {
+		return s.props[s.key]
+	}
+	if list := listedSources(s.props[s.key]); s.index < len(list) {
+		return list[s.index]
+	}
+	return nil
+}
+
+// Set replaces the source, every other field of its list entry kept.
+func (s SourceSite) Set(raw json.RawMessage) error {
+	if s.index < 0 {
+		s.props[s.key] = raw
+		return nil
+	}
+	var list []map[string]json.RawMessage
+	if err := json.Unmarshal(s.props[s.key], &list); err != nil {
+		return err
+	}
+	list[s.index]["src"] = raw
+	b, err := json.Marshal(list)
+	if err != nil {
+		return err
+	}
+	s.props[s.key] = b
+	return nil
+}
+
+// SourceSites lists every media source the tree holds, its prepared
 // reactions' included, in a stable order: the sources the pin reads, and
 // whose hashes a surface's media references count.
 func SourceSites(t Tree) []SourceSite {
 	var out []SourceSite
-	if t.Root != nil {
-		sourceSitesOf(t.Root, &out)
+	if t.Root == nil {
+		return nil
 	}
+	walkPrepared(t.Root, func(n *Node) {
+		switch {
+		case n.Type == "image":
+			addSite(n.Props, "src", SitePicture, &out)
+			addSite(n.Props, "poster", SitePicture, &out)
+		case isClip(n):
+			addSite(n.Props, "src", SiteClip, &out)
+			addClipSites(n.Props, &out)
+		}
+		for _, g := range sortedKeys(n.On) {
+			for _, op := range n.On[g].Then {
+				addSite(op.Props, "src", SiteUpdate, &out)
+				addClipSites(op.Props, &out)
+			}
+		}
+	})
 	return out
 }
 
-func sourceSitesOf(root *Node, out *[]SourceSite) {
-	walk(root, nil, func(n, _ *Node) bool {
-		if n.Type == "image" {
-			addSites(n.Props, out)
-		}
-		gestures := make([]string, 0, len(n.On))
-		for g := range n.On {
-			gestures = append(gestures, g)
-		}
-		sort.Strings(gestures)
-		for _, g := range gestures {
-			for _, op := range n.On[g].Then {
-				if op.Node != nil {
-					sourceSitesOf(op.Node, out)
-				}
-				if op.Props != nil {
-					addSites(op.Props, out)
-				}
-			}
-		}
-		return true
-	})
+func addSite(props map[string]json.RawMessage, key string, role SiteRole, out *[]SourceSite) {
+	if raw, ok := props[key]; ok && !isNull(raw) {
+		*out = append(*out, SourceSite{Role: role, props: props, key: key, index: -1})
+	}
 }
 
-func addSites(props map[string]json.RawMessage, out *[]SourceSite) {
-	for _, k := range []string{"src", "poster"} {
-		if raw, ok := props[k]; ok && !isNull(raw) {
-			*out = append(*out, SourceSite{Props: props, Key: k})
+// addClipSites adds the sites only a clip has, and the poster, which an
+// image's update may set as well.
+func addClipSites(props map[string]json.RawMessage, out *[]SourceSite) {
+	addSite(props, "poster", SitePicture, out)
+	for _, l := range []struct {
+		key  string
+		role SiteRole
+	}{{"sources", SiteClip}, {"captions", SiteCaptions}} {
+		for i, raw := range listedSources(props[l.key]) {
+			if raw != nil {
+				*out = append(*out, SourceSite{Role: l.role, props: props, key: l.key, index: i})
+			}
 		}
 	}
 }
@@ -425,7 +532,7 @@ func MediaRefs(t Tree) []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, site := range SourceSites(t) {
-		if src, ok := ParseSource(site.Props[site.Key]); ok && src.Media != "" && !seen[src.Media] {
+		if src, ok := ParseSource(site.Raw()); ok && src.Media != "" && !seen[src.Media] {
 			seen[src.Media] = true
 			out = append(out, src.Media)
 		}

@@ -135,6 +135,7 @@ func checkEvent(t Tree, channel string, raw []byte) error {
 	}
 	wake := channel == ChannelEvents
 	declared, onOtherChannel := false, false
+	var sentBy []string // the gestures that send this event on this channel
 	if h, ok := themeSwitchHandler(n, m.Name); ok {
 		declared, onOtherChannel = h.Wake == wake, h.Wake != wake
 	}
@@ -145,7 +146,8 @@ func checkEvent(t Tree, channel string, raw []byte) error {
 		}
 		if h.Wake == wake {
 			declared = true
-			break
+			sentBy = append(sentBy, g)
+			continue
 		}
 		onOtherChannel = true
 	}
@@ -156,7 +158,7 @@ func checkEvent(t Tree, channel string, raw []byte) error {
 		return invalidf("node %q declares no event %q", n.ID, m.Name)
 	}
 	spec, _ := specOf(n.Type)
-	if err := spec.value(n, m.Value); err != nil {
+	if err := checkEventValue(spec, n, sentBy, m.Value); err != nil {
 		return err
 	}
 	if m.TZ != "" {
@@ -174,6 +176,22 @@ func checkEvent(t Tree, channel string, raw []byte) error {
 		}
 	}
 	return nil
+}
+
+// checkEventValue checks an event's value by the node's type. Where the
+// gestures carry different values, one that any gesture sending the event
+// could carry is taken: the message names the event, not the gesture.
+func checkEventValue(spec typeSpec, n *Node, sentBy []string, v json.RawMessage) error {
+	if spec.gestureValue == nil {
+		return spec.value(n, v)
+	}
+	var err error
+	for _, g := range sentBy {
+		if err = spec.gestureValue(n, g, v); err == nil {
+			return nil
+		}
+	}
+	return err
 }
 
 // State is what the shell keeps on the state channel.
