@@ -720,6 +720,7 @@ export type {
   AgentSampling,
   AgentCompaction,
   AgentTranscription,
+  AgentMedia,
   AgentSpeech,
   AgentTelemetry,
   AgentHistoryPreload,

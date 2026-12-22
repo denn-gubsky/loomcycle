@@ -27,7 +27,7 @@ export function lanesView(r: ConcurrencyStatsResult): LanesView {
 }
 
 // The kinds in the order the docs list them; anything newer sorts after, by name.
-const KIND_ORDER = ["chat", "decision", "embedder"];
+const KIND_ORDER = ["chat", "decision", "embedder", "image_generator", "audio_generator"];
 
 function kindRank(kind: string): number {
   const i = KIND_ORDER.indexOf(kind);

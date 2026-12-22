@@ -299,6 +299,11 @@ type Config struct {
 	// (Resolved).
 	Speech *SpeechConfig `yaml:"speech,omitempty"`
 
+	// Media is the `media:` block: the profiles an agent's Media tool makes
+	// pictures from, and the caps on them (media.go). nil (absent) is off.
+	// Defaults are applied at load (Resolved).
+	Media *MediaConfig `yaml:"media,omitempty"`
+
 	// Conversion is the `conversion:` block: whether file conversions run in
 	// this process or in worker processes it starts (RFC GO, conversion.go).
 	// Absent, they run in process. Defaults are applied at use (Resolved).
@@ -1065,8 +1070,9 @@ type ModelRef struct {
 	ModelPattern string `yaml:"model_pattern"`
 
 	// Kind says what the model is FOR: "chat" (the default; "" is the same),
-	// "decision", "embedder", "transcriber" (speech-to-text) or "synthesizer"
-	// (text-to-speech). They are served by different endpoints, so an alias
+	// "decision", "embedder", "transcriber" (speech-to-text), "synthesizer"
+	// (text-to-speech), "image_generator" or "audio_generator" (the media:
+	// block). They are served by different endpoints, so an alias
 	// used where another kind is needed fails at the first call with whatever
 	// the provider says about it; tagged, it fails config load naming the alias
 	// and the place. It is a check on where the alias may be written, never a
@@ -1092,14 +1098,19 @@ const (
 	ModelKindDecision = "decision"
 	ModelKindEmbedder = "embedder"
 	// ModelKindTranscriber is a speech-to-text model (transcription.stt.model).
-	// It is not a lane kind: providers.<id>.lanes takes chat, decision and
-	// embedder only. A File tool's speech-to-text calls are made one at a time
-	// per call, and a provider lane does not count them.
+	// It is not a lane kind (see modelKinds). A File tool's speech-to-text calls
+	// are made one at a time per call, and a provider lane does not count them.
 	ModelKindTranscriber = "transcriber"
 	// ModelKindSynthesizer is a text-to-speech model (speech.voices.*.model).
 	// Not a lane kind either, for the same reason: speech pieces are
 	// synthesised one at a time per run.
 	ModelKindSynthesizer = "synthesizer"
+	// ModelKindImageGenerator is a model that makes pictures and
+	// ModelKindAudioGenerator one that makes sounds or music
+	// (media.profiles.*.model). Both are lane kinds: a call holds its engine
+	// for tens of seconds.
+	ModelKindImageGenerator = "image_generator"
+	ModelKindAudioGenerator = "audio_generator"
 )
 
 // CheckModelKind refuses a models: alias TAGGED with a kind other than the one
@@ -1207,7 +1218,7 @@ type ProviderConfig struct {
 	// provider at once, across all lanes (some local hosts fail when several
 	// do). 0 = unlimited. Must be >= 0.
 	MaxModelsInFlight int `json:"max_models_in_flight,omitempty" yaml:"max_models_in_flight,omitempty"`
-	// ModelsInFlightExemptKinds lists model kinds (chat / decision / embedder)
+	// ModelsInFlightExemptKinds lists model kinds (any lane kind, see Lanes)
 	// whose calls max_models_in_flight does not count and never holds back;
 	// they are still capped by their own lane. For a host that runs a small
 	// embedding model beside an LLM without trouble but fails with two LLMs
@@ -1221,8 +1232,9 @@ type ProviderConfig struct {
 	// ModelSwitchMaxWaitMSOrDefault. Only meaningful with MaxModelsInFlight > 0.
 	ModelSwitchMaxWaitMS int `json:"model_switch_max_wait_ms,omitempty" yaml:"model_switch_max_wait_ms,omitempty"`
 	// Lanes caps model calls per model kind (the models: `kind` tag — chat /
-	// decision / embedder). Read them through EffectiveLanes, which folds in the
-	// MaxConcurrent shorthand for the chat lane.
+	// decision / embedder / image_generator / audio_generator). Read them through
+	// EffectiveLanes, which folds in the MaxConcurrent shorthand for the chat
+	// lane.
 	Lanes map[string]ProviderLane `json:"lanes,omitempty" yaml:"lanes,omitempty"`
 	// Options carries driver-specific tuning (ollama num_ctx/num_gpu, code-js
 	// code_root, …), passed opaquely to the driver factory. Unknown keys are
@@ -1384,7 +1396,7 @@ const defaultModelSwitchMaxWaitMS = 30000
 
 // modelKinds are the lane keys a provider may declare, in the order errors
 // list them.
-var modelKinds = []string{ModelKindChat, ModelKindDecision, ModelKindEmbedder}
+var modelKinds = []string{ModelKindChat, ModelKindDecision, ModelKindEmbedder, ModelKindImageGenerator, ModelKindAudioGenerator}
 
 // EffectiveLanes returns the provider's gated lanes keyed by model kind, with
 // the max_concurrent shorthand applied: it is the chat lane's cap when that
@@ -2007,6 +2019,12 @@ type AgentDef struct {
 	// at load and at AgentDef create/fork). Merged per field like Compaction.
 	// Content-identifying. Not per-run overridable, like Transcription.
 	Speech *AgentSpeech `yaml:"speech,omitempty"`
+
+	// Media is the per-agent `media:` block: which of the operator's media
+	// profiles the agent may use, its defaults among them, and lower caps
+	// (AgentMedia). nil narrows nothing. An override replaces it whole.
+	// Content-identifying. Not per-run overridable, like Decision.
+	Media *AgentMedia `yaml:"media,omitempty"`
 
 	// Telemetry is the per-agent `telemetry:` block (RFC GG P3):
 	// `content_capture: never` keeps the agent's runs' content off every span
@@ -7084,6 +7102,9 @@ func mergeAgentDef(base, override AgentDef) AgentDef {
 	if !override.Speech.IsZero() {
 		out.Speech = MergeAgentSpeech(out.Speech, override.Speech)
 	}
+	if !override.Media.IsZero() {
+		out.Media = override.Media.Clone()
+	}
 	if !override.Telemetry.IsZero() {
 		out.Telemetry = MergeAgentTelemetry(out.Telemetry, override.Telemetry)
 	}
@@ -8585,7 +8606,7 @@ func validateTierCandidate(cand TierCandidate, models map[string]ModelRef, known
 //   - known (the provider floor plus the declared providers) and the enabled
 //     search set are built before the aliases, tiers and agents checked
 //     against them;
-//   - validateAccess resolves the principals and auth, and validateAudioCaps
+//   - validateAccess resolves the principals and auth, and validateMediaCaps
 //     the operator audio caps, before the agents loop judges each agent
 //     against them;
 //   - each agent is checked routing, then memory, then grants
@@ -8638,7 +8659,7 @@ func validate(c *Config) error {
 	if err := validateAccess(c); err != nil {
 		return err
 	}
-	if err := validateAudioCaps(c); err != nil {
+	if err := validateMediaCaps(c); err != nil {
 		return err
 	}
 	if err := validateConversion(c); err != nil {
@@ -8879,18 +8900,18 @@ func validateAccess(c *Config) error {
 	return nil
 }
 
-// validateAudioCaps resolves the operator transcription and speech caps the
+// validateMediaCaps resolves the operator transcription, speech and media caps the
 // agents are judged against. Part of validate.
-func validateAudioCaps(c *Config) error {
-	// Before the agents loop: each agent's transcription and speech caps are
-	// judged against the resolved operator caps.
+func validateMediaCaps(c *Config) error {
+	// Before the agents loop: each agent's transcription, speech and media
+	// caps are judged against the resolved operator caps.
 	if err := resolveTranscription(c); err != nil {
 		return err
 	}
 	if err := resolveSpeech(c); err != nil {
 		return err
 	}
-	return nil
+	return resolveMedia(c)
 }
 
 // requireHTTPBaseURL rejects an operator-supplied endpoint that is not an

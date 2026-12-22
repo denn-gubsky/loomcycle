@@ -143,9 +143,10 @@ func validateModelAliases(c *Config, known map[string]bool) error {
 			return fmt.Errorf("models.%s: unknown provider %q", name, ref.Provider)
 		}
 		switch ref.Kind {
-		case "", ModelKindChat, ModelKindDecision, ModelKindEmbedder, ModelKindTranscriber, ModelKindSynthesizer:
+		case "", ModelKindChat, ModelKindDecision, ModelKindEmbedder, ModelKindTranscriber, ModelKindSynthesizer,
+			ModelKindImageGenerator, ModelKindAudioGenerator:
 		default:
-			return fmt.Errorf("models.%s: kind %q is not one of chat, decision, embedder, transcriber, synthesizer", name, ref.Kind)
+			return fmt.Errorf("models.%s: kind %q is not one of chat, decision, embedder, transcriber, synthesizer, image_generator, audio_generator", name, ref.Kind)
 		}
 		switch ref.License {
 		case "", ModelLicenseCommercial, ModelLicenseNoncommercial:

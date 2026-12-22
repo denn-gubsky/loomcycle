@@ -355,6 +355,7 @@ func TestAgent_DriftDetection(t *testing.T) {
 		"hooks":             true, // the agent's own hooks (run events, all-tool events); content-identifying
 		"tool_hooks":        true, // each tool's own pre/post hooks; content-identifying
 		"transcription":     true, // per-agent OCR / speech-to-text block; content-identifying
+		"media":             true, // per-agent media block; content-identifying
 		"speech":            true, // per-agent text-to-speech block; content-identifying
 		"telemetry":         true, // per-agent content-capture opt-out (RFC GG P3); content-identifying
 		"history_preload":   true, // RFC HE F3 history preload block; content-identifying

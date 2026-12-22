@@ -48,7 +48,15 @@ type ModelPrice struct {
 	PerMinute      float64 `yaml:"per_minute"` // $ per minute of audio (speech-to-text, text-to-speech)
 	// PerMillionChars is $ per 1M characters of input text (text-to-speech).
 	PerMillionChars float64 `yaml:"per_million_chars"`
-	Currency        string  `yaml:"currency,omitempty"`
+	// PerPiece is $ per picture or song an engine makes, for engines billed by
+	// the piece. It adds to the token prices; a pair lists the one it is
+	// billed by.
+	PerPiece float64 `yaml:"per_piece"`
+	// ImageInput and ImageOutput are $ per 1M image tokens, for a model that
+	// bills them apart from its text tokens. Unset, they are Input and Output.
+	ImageInput  float64 `yaml:"image_input"`
+	ImageOutput float64 `yaml:"image_output"`
+	Currency    string  `yaml:"currency,omitempty"`
 }
 
 // Cost returns the money cost of a call's token usage under this table, the
@@ -142,6 +150,40 @@ func (p PricingConfig) CostEmbedding(provider, model string, tokens int, tokensR
 	return 0, "", false
 }
 
+// GenerationCounts is what one media generation call used. The image tokens are
+// apart from the text ones, not inside them.
+type GenerationCounts struct {
+	TextInput, ImageInput   int
+	TextOutput, ImageOutput int
+	// Pieces is how many pictures or songs the call made.
+	Pieces int
+}
+
+// CostGeneration returns the money cost of one media generation call: its
+// tokens by kind plus its pieces. Currency and the unpriced (ok=false) signal
+// follow Cost exactly: an absent pair is unpriced, a listed pair with no price
+// for what was used is a genuine zero.
+func (p PricingConfig) CostGeneration(provider, model string, n GenerationCounts) (float64, string, bool) {
+	mp, currency, ok := p.lookup(provider, model)
+	if !ok {
+		return 0, "", false
+	}
+	tokens := float64(n.TextInput)*mp.Input +
+		float64(n.ImageInput)*orElse(mp.ImageInput, mp.Input) +
+		float64(n.TextOutput)*mp.Output +
+		float64(n.ImageOutput)*orElse(mp.ImageOutput, mp.Output)
+	return tokens/1e6 + float64(n.Pieces)*mp.PerPiece, currency, true
+}
+
+// DefaultCurrency is the table's currency: what a price that names none is in,
+// and what the money limits on media generation are in.
+func (p PricingConfig) DefaultCurrency() string {
+	if p.Currency == "" {
+		return "USD"
+	}
+	return p.Currency
+}
+
 // lookup finds the pair's prices and its currency (per-model, else the table
 // default, else USD).
 func (p PricingConfig) lookup(provider, model string) (ModelPrice, string, bool) {
@@ -151,10 +193,7 @@ func (p PricingConfig) lookup(provider, model string) (ModelPrice, string, bool)
 	}
 	currency := mp.Currency
 	if currency == "" {
-		currency = p.Currency
-	}
-	if currency == "" {
-		currency = "USD"
+		currency = p.DefaultCurrency()
 	}
 	return mp, currency, true
 }

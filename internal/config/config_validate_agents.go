@@ -89,6 +89,9 @@ func validateAgentRouting(c *Config, name string, agent AgentDef, known, enabled
 	if err := c.CheckAgentSpeech(agent.Speech); err != nil {
 		return fmt.Errorf("agent %q: %w", name, err)
 	}
+	if err := c.CheckAgentMedia(agent.Media); err != nil {
+		return fmt.Errorf("agent %q: %w", name, err)
+	}
 	if err := agent.Context.Validate(); err != nil {
 		return fmt.Errorf("agent %q: %w", name, err)
 	}

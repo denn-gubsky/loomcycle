@@ -8348,6 +8348,22 @@ export interface AgentSpeech {
   max_chars_per_run?: number;
 }
 
+/** What an agent may make with its `Media` tool. It narrows the server's
+ *  `media:` block: a profile the server does not list, or a cap above the
+ *  server's, is refused. An overlay that sets it replaces it whole. */
+export interface AgentMedia {
+  /** The profiles a call may name. Empty or omitted: every profile the server
+   *  lists. */
+  profiles?: string[];
+  /** The profile a call gets that names none, by what it makes, e.g.
+   *  `{ picture: "photo" }`. */
+  defaults?: Record<string, string>;
+  /** At most the server's `media.max_pictures_per_run`. */
+  max_pictures_per_run?: number;
+  /** At most the server's `media.max_cost_per_run`, in its pricing currency. */
+  max_cost_per_run?: number;
+}
+
 /** An agent's telemetry settings. `content_capture: "never"` keeps the
  *  agent's runs' content off every span, whatever its tenant's capture
  *  policy; it only ever takes capture away, and a fork cannot remove it. */
@@ -8701,6 +8717,8 @@ export interface AgentDefOverlay {
   transcription?: AgentTranscription;
   /** Text-to-speech settings, merged per field. */
   speech?: AgentSpeech;
+  /** Which media profiles the agent may use, and its caps on them. */
+  media?: AgentMedia;
   /** Telemetry settings: opt the agent out of content capture. */
   telemetry?: AgentTelemetry;
   /** Start each new chat with the user's recent chats, merged per field. */
