@@ -248,3 +248,23 @@ func TestPricing_CostGeneration(t *testing.T) {
 func loadMediaRaw(y string) (*Config, error) {
 	return LoadLayers(Layer{Name: "op", Data: []byte(y)})
 }
+
+// TestMedia_AnAgentListingTheToolWithoutABlockIsWarnedOf — the tool is not
+// registered then, so the agent would silently go without it.
+func TestMedia_AnAgentListingTheToolWithoutABlockIsWarnedOf(t *testing.T) {
+	const agent = "agents: { artist: { provider: claude, model: x, system_prompt: draw, tools: [Media] } }\n"
+	warned := func(y string) bool {
+		t.Helper()
+		cfg, err := loadMedia(t, y)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Contains(strings.Join(cfg.Warnings, "\n"), "tools includes Media but no media: block")
+	}
+	if !warned(agent) {
+		t.Error("no warning without a media: block")
+	}
+	if warned(mediaPrices + agent + "media: { profiles: { picture: { model: img-z, makes: picture } } }\n") {
+		t.Error("warned although the block is there")
+	}
+}

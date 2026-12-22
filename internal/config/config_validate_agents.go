@@ -281,6 +281,9 @@ func validateAgentGrants(c *Config, name string, agent AgentDef) error {
 			}
 		}
 	}
+	if !c.Media.Enabled() && slices.Contains(agent.Tools, "Media") {
+		c.Warnings = append(c.Warnings, fmt.Sprintf("agent %q: tools includes Media but no media: block is declared, so the tool is not offered to the agent; declare media: (profiles), or drop the tool", name))
+	}
 	c.Warnings = append(c.Warnings, sqlMemConfigWarnings(name, agent, c.Storage.SQLMemOn())...)
 	// Context/compaction settings that cannot take effect for this agent's
 	// mode. The failure they catch is the one this advisory channel exists

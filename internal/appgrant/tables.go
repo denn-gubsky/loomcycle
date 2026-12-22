@@ -83,6 +83,9 @@ var opTables = map[string]opTable{
 	"Glob":     {opless: true, names: map[string]kind{"call": kindRead}},
 	"Recall":   {opless: true, names: map[string]kind{"call": kindRead}},
 	"Decision": {opless: true, names: map[string]kind{"call": kindModel}},
+	// generate spends money or machine time at an engine; its own per-run caps
+	// hold beside the grant's model_budget. A copy (`to`) never replaces a file.
+	"Media": {names: map[string]kind{"generate": kindModel, "profiles": kindRead}},
 	// Calc's from references are checked against the grant where they are
 	// read (PR2); a to reference writes, so a call with one needs call:to.
 	"Calc": {opless: true, names: map[string]kind{"call": kindRead, "call:to": kindRemoves}},
@@ -221,6 +224,7 @@ var readNames = map[string]map[string]bool{
 	"Identity": set("profile", "user", "users", "group", "groups", "can", "explain", "held", "whoami"),
 	"Context":  set("self"),
 	"Path":     set("resolve", "ls", "stat"),
+	"Media":    set("profiles"),
 	"File":     set("stat", "ls"),
 	"Memory":   set("get", "list", "search", "recall", "placement", "sql_query"),
 	"Document": documentReads,

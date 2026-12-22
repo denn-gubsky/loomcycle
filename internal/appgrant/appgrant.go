@@ -301,8 +301,39 @@ func argumentRules(g Grant, tool, op string, input []byte, d *Decision) ([]strin
 		return memoryRules(op, input, d)
 	case "Document":
 		return documentRules(op, input, d)
+	case "Media":
+		return nil, mediaRules(g, input)
 	}
 	return nil, nil
+}
+
+// fileContentOps are the File ops that read what a volume's file holds, rather
+// than list, describe or remove it. keep reads the run's inbox alone.
+var fileContentOps = set("copy", "extract", "import", "unpack", "transcribe")
+
+// ReadsFiles reports whether the grant reads the contents of a volume's files:
+// the run's inbox, or a volume it is bound to.
+func (g Grant) ReadsFiles(inbox bool) bool {
+	return slices.Contains(g.Tools["Read"], "call") || slices.ContainsFunc(g.Tools["File"], func(name string) bool {
+		op, _, _ := strings.Cut(name, ":")
+		return fileContentOps[op] || (inbox && op == "keep")
+	})
+}
+
+// mediaRules holds a generated file's copy into a volume (to) to the File
+// name for the same write: Media keeps it there as File op=keep does. The
+// references it reads are held to the grant by the tool, which parses them.
+func mediaRules(g Grant, input []byte) *Error {
+	var in struct {
+		To *json.RawMessage `json:"to"`
+	}
+	if err := json.Unmarshal(input, &in); err != nil {
+		return refuse(RefuseInputInvalid, "Media: %v", err)
+	}
+	if in.To != nil && !slices.Contains(g.Tools["File"], "keep") {
+		return refuse(RefuseOpNotGranted, "Media to writes into a volume, which needs File \"keep\" in the program's grant")
+	}
+	return nil
 }
 
 // calcRules holds Calc's from and to references to the grant (RFC IO
