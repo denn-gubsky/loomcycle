@@ -56,6 +56,7 @@ func TestEffects_AListIsHeldToItsShapeAndItsTargets(t *testing.T) {
 		`[{"motion":"t","attention":"pulse","delay_ms":-1}]`:     "delay_ms",
 		`[{"motion":"t","attention":"pulse","url":"https://x"}]`: "unknown field",
 		`[{"lottie":"t"}]`:                                       "no lottie node yet",
+		`[{"Motion":"t","attention":"pulse"}]`:                   "unknown field",
 		`[7]`:                                                    "effect 0 must be",
 	} {
 		_, err := renderRaw(t, effectTree(`{"id":"b","type":"button","text":"Go","on":{"press":{"event":"go","effects":`+effects+`}}}`))
@@ -77,16 +78,17 @@ func TestEffects_AWhenIsHeldToItsShape(t *testing.T) {
 		`[` + entry("/a", "equals", `,"value":false`) + `]`:                   "",
 		`null`: "",
 		`[` + entry("/a", "rise", "") + `,` + entry("/a", "fall", "") + `,` + entry("/a", "change", "") + `]`: "1 to 2",
-		`"soon"`:                                          "1 to 2",
-		`[]`:                                              "1 to 2",
-		`[` + entry("a", "rise", "") + `]`:                "JSON Pointer",
-		`[` + entry("/a~2", "rise", "") + `]`:             "path",
-		`[` + entry("/a", "grows", "") + `]`:              "on must be one of",
-		`[` + entry("/a", "equals", "") + `]`:             "equals needs a value",
-		`[` + entry("/a", "equals", `,"value":[1]`) + `]`: "equals needs a value",
-		`[` + entry("/a", "rise", `,"value":1`) + `]`:     "only equals takes a value",
-		`[{"path":"/a","on":"rise"}]`:                     "1 to 8",
-		`[` + entry("/a", "rise", `,"every":1`) + `]`:     "unknown field",
+		`"soon"`:                                              "1 to 2",
+		`[]`:                                                  "1 to 2",
+		`[` + entry("a", "rise", "") + `]`:                    "JSON Pointer",
+		`[` + entry("/a~2", "rise", "") + `]`:                 "path",
+		`[` + entry("/a", "grows", "") + `]`:                  "on must be one of",
+		`[` + entry("/a", "equals", "") + `]`:                 "equals needs a value",
+		`[` + entry("/a", "equals", `,"value":[1]`) + `]`:     "equals needs a value",
+		`[` + entry("/a", "rise", `,"value":1`) + `]`:         "only equals takes a value",
+		`[{"path":"/a","on":"rise"}]`:                         "1 to 8",
+		`[{"Path":"/a","ON":"rise","effects":` + pulse + `}]`: "unknown field",
+		`[` + entry("/a", "rise", `,"every":1`) + `]`:         "unknown field",
 	} {
 		_, err := renderRaw(t, effectTree(`{"id":"n","type":"stat","label":"L","value":1,"when":`+when+`}`))
 		wantRefusal(t, when, err, want)
@@ -120,14 +122,13 @@ func TestEffects_AnOlderWhenStopsNoOtherWrite(t *testing.T) {
 }
 
 func TestEffects_AreCheckedInAPreparedReaction(t *testing.T) {
-	for _, op := range []string{
-		`{"op":"insert","parent":"s","node":{"id":"new","type":"text","when":"soon"}}`,
-		`{"op":"update","id":"t","props":{"when":"soon"}}`,
-		`{"op":"update","id":"b","props":{"on":{"press":{"event":"go","effects":[{"motion":"t","attention":"spin"}]}}}}`,
+	for op, want := range map[string]string{
+		`{"op":"insert","parent":"s","node":{"id":"new","type":"text","when":"soon"}}`:                                   "1 to 2",
+		`{"op":"update","id":"t","props":{"when":"soon"}}`:                                                               "1 to 2",
+		`{"op":"update","id":"b","props":{"on":{"press":{"event":"go","effects":[{"motion":"t","attention":"spin"}]}}}}`: "attention must be one of",
 	} {
-		if _, err := renderRaw(t, effectTree(`{"id":"b","type":"button","text":"Go","on":{"press":{"event":"go","then":[`+op+`]}}}`)); err == nil {
-			t.Errorf("%s is taken", op)
-		}
+		_, err := renderRaw(t, effectTree(`{"id":"b","type":"button","text":"Go","on":{"press":{"event":"go","then":[`+op+`]}}}`))
+		wantRefusal(t, op, err, want)
 	}
 }
 
@@ -142,12 +143,12 @@ func TestEffects_AReactionMayTakeATargetAway(t *testing.T) {
 	if err != nil || !applied {
 		t.Fatalf("the reaction: applied %v, %v", applied, err)
 	}
+	if len(FindNode(next, "b").On["press"].Effects) != 0 {
+		t.Error("an effect outlives its node")
+	}
 	next, err = applyRaw(t, next, `{"fluid":1,"kind":"patch","ops":[{"op":"update","id":"b","props":{"text":"Again"}}]}`)
 	if err != nil {
 		t.Fatalf("the agent's next patch: %v", err)
-	}
-	if len(FindNode(next, "b").On["press"].Effects) != 1 {
-		t.Error("an update of another prop keeps the effects")
 	}
 	for _, op := range []string{
 		`{"op":"update","id":"b","props":{"on":{"press":{"event":"go","effects":` + pulse + `}}}}`,
@@ -171,15 +172,67 @@ func TestEffects_AViewNamesNoHiddenTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, _ := json.Marshal(VisibleTree(tr, Viewer{Subject: "other", Role: "participant"}))
+	view := VisibleTree(tr, Viewer{Subject: "other", Role: "participant"})
+	viewRoot, _ := json.Marshal(view.Root)
+	b, _ := json.Marshal(view)
 	if strings.Contains(string(b), "secret") {
 		t.Errorf("the view names the hidden node: %s", b)
 	}
 	if !strings.Contains(string(b), `"attention":"pulse"`) || !strings.Contains(string(b), `"/b"`) || strings.Contains(string(b), `"/a"`) {
 		t.Errorf("the view keeps the effects it can show, and no more: %s", b)
 	}
+	// Nor once the node is gone, when the view hides nothing any more.
+	gone, err := applyRaw(t, tr, `{"fluid":1,"kind":"patch","ops":[{"op":"remove","id":"secret"}]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after, _ := json.Marshal(VisibleTree(gone, Viewer{Subject: "other", Role: "participant"}).Root); string(after) != string(viewRoot) {
+		t.Errorf("the removal shows in the view:\n%s\nwas\n%s", after, viewRoot)
+	}
 	b, _ = json.Marshal(tr)
 	if strings.Count(string(b), "secret") != 4 {
 		t.Errorf("the stored tree changed: %s", b)
 	}
+}
+
+// What a later op of the patch undoes is not checked, and a component's
+// props are its own wherever they are written.
+func TestEffects_OnlyWhatAPatchLeavesIsChecked(t *testing.T) {
+	tr, err := renderRaw(t, effectTree(`{"id":"b","type":"button","text":"Go"},{"id":"d","type":"x-dial"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const lost = `{"on":{"press":{"event":"go","effects":[{"motion":"gone","attention":"pulse"}]}}}`
+	for ops, want := range map[string]string{
+		`{"op":"update","id":"b","props":` + lost + `}`:                                              `names node "gone"`,
+		`{"op":"update","id":"b","props":` + lost + `},{"op":"update","id":"b","props":{"on":null}}`: "",
+		`{"op":"update","id":"b","props":{"when":"x","motion":"x"}},{"op":"remove","id":"b"}`:        "",
+		`{"op":"update","id":"d","props":{"when":"x","motion":"x"}},{"op":"remove","id":"d"}`:        "",
+		`{"op":"update","id":"b","props":{"on":{"press":{"event":"go","then":[{"op":"insert","parent":"s","node":{"id":"d2","type":"x-dial"}},{"op":"update","id":"d2","props":{"when":"x"}}]}}}}`: "",
+	} {
+		_, err := applyRaw(t, tr, `{"fluid":1,"kind":"patch","ops":[`+ops+`]}`)
+		wantRefusal(t, ops, err, want)
+	}
+}
+
+// A person's press may take the tree over a bound; the agent's next patch
+// is not refused for it unless it adds more.
+func TestEffects_AReactionPastTheBoundStopsNoPatch(t *testing.T) {
+	var adds []string
+	for i := range MaxTreeTriggers + 4 {
+		adds = append(adds, fmt.Sprintf(`{"op":"insert","parent":"s","node":{"id":"n%d","type":"text","motion":{"loop":"bob"},"when":[{"path":"/a","on":"rise","effects":%s}]}}`, i, pulse))
+	}
+	tr, err := renderRaw(t, effectTree(`{"id":"b","type":"button","text":"Go","on":{"press":{"event":"go","then":[`+strings.Join(adds, ",")+`]}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr, applied, err := React(tr, "b", "go", Limits{})
+	if err != nil || !applied {
+		t.Fatalf("applied %v, %v", applied, err)
+	}
+	const entry = `"when":[{"path":"/b","on":"fall","effects":` + pulse + `}]`
+	_, err = applyRaw(t, tr, `{"fluid":1,"kind":"patch","ops":[{"op":"update","id":"n1","props":{`+entry+`,"motion":{"loop":"spin"}}}]}`)
+	wantRefusal(t, "a changed entry", err, "")
+	_, err = applyRaw(t, tr, `{"fluid":1,"kind":"patch","ops":[{"op":"update","id":"t","props":{`+entry+`}}]}`)
+	wantRefusal(t, "one more", err, "over 16")
 }

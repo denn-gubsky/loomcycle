@@ -248,9 +248,21 @@ func TestPinMedia_RefusesAClipItCannotShow(t *testing.T) {
 func TestSnapshotNotices_AVideoWithoutAPoster(t *testing.T) {
 	tr := pinTree(t, `{"id":"v","type":"video","src":{"file":"a.mp4"}}`, `{"id":"w","type":"video","src":{"file":"a.mp4"},"poster":{"file":"a.png"}}`, `{"id":"a","type":"audio","src":{"file":"a.mp3"}}`)
 	// The page cannot send the core's notice itself.
-	got, cut := snapshotNotices(tr, []workspace.SnapshotNotice{{Node: "w", Kind: "image_failed"}, {Node: "w", Kind: "media_poster_missing"}})
+	got, cut := snapshotNotices(tr, nil, []workspace.SnapshotNotice{{Node: "w", Kind: "image_failed"}, {Node: "w", Kind: "media_poster_missing"}})
 	b, _ := json.Marshal(got)
 	if cut || string(b) != `[{"kind":"image_failed","node":"w"},{"kind":"media_poster_missing","node":"v"}]` {
+		t.Errorf("notices %s, cut %v", b, cut)
+	}
+}
+
+// The page says which step's effects it did not play, on a node an earlier
+// step drew too; a node nobody named is dropped.
+func TestSnapshotNotices_EffectsSkipped(t *testing.T) {
+	tr := pinTree(t, `{"id":"b","type":"button","text":"Go"}`)
+	got, cut := snapshotNotices(tr, []snapshotAction{{kind: "tap", target: "b"}, {kind: "tap", target: "drawn"}, {kind: "key", target: "Enter"}},
+		[]workspace.SnapshotNotice{{Node: "b", Kind: "effects_skipped"}, {Node: "drawn", Kind: "effects_skipped"}, {Node: "Enter", Kind: "effects_skipped"}, {Node: "other", Kind: "effects_skipped"}})
+	b, _ := json.Marshal(got)
+	if cut || string(b) != `[{"kind":"effects_skipped","node":"b"},{"kind":"effects_skipped","node":"drawn"}]` {
 		t.Errorf("notices %s, cut %v", b, cut)
 	}
 }

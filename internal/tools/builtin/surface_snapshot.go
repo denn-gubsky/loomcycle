@@ -185,7 +185,7 @@ func (s *Surface) snapshot(ctx context.Context, owner lifecycle.Owner, row store
 		return workspaceError(err, row.Name)
 	}
 	sum := sha256.Sum256(res.PNG)
-	notices, truncated := snapshotNotices(cur, res.Report.Notices)
+	notices, truncated := snapshotNotices(cur, echo, res.Report.Notices)
 	out := map[string]any{
 		"workspace": row.Name, "rev": cur.Rev, "data_rev": data.Rev,
 		"width": res.Report.Width, "height": res.Report.Height, "scale": args.Scale,
@@ -436,11 +436,17 @@ func (s *Surface) bundleTenantFonts(ctx context.Context, row store.WorkspaceRow,
 }
 
 // snapshotNotices keeps of what the page reported only notices of a known
-// kind about a node of the tree, each once, at most maxSnapshotNotices.
-func snapshotNotices(t fluid.Tree, in []workspace.SnapshotNotice) ([]map[string]string, bool) {
+// kind about a node of the tree, or one a step named (a step before it may
+// have drawn it), each once, at most maxSnapshotNotices.
+func snapshotNotices(t fluid.Tree, steps []snapshotAction, in []workspace.SnapshotNotice) ([]map[string]string, bool) {
 	ids := map[string]bool{}
 	for _, id := range fluid.NodeIDs(t) {
 		ids[id] = true
+	}
+	for _, a := range steps {
+		if a.kind != "key" {
+			ids[a.target] = true
+		}
 	}
 	out := []map[string]string{}
 	seen := map[string]bool{}

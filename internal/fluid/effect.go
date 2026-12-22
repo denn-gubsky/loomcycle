@@ -3,6 +3,7 @@ package fluid
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -15,9 +16,9 @@ import (
 // checks them.
 //
 // The targets are checked for the nodes a command writes, against the tree
-// it makes, and not again: a person's prepared reaction may take a target
-// away, and the agent's next patch, which knows nothing of that, must not be
-// refused for it. An item whose target is gone plays nothing.
+// it makes, and not again: when a person's prepared reaction or a later patch
+// takes a target away, the effects on it go too (dropLostEffects), and
+// nothing is refused for it.
 
 const (
 	PropWhen = "when"
@@ -61,7 +62,7 @@ func parseEffects(raw json.RawMessage) ([]Effect, error) {
 			return nil, fmt.Errorf("effect %d: there is no lottie node yet; use motion", i)
 		}
 		var e Effect
-		if err := decodeOnly(item, &e); err != nil {
+		if err := decodeOnly(item, &e, "motion", "attention", "delay_ms"); err != nil {
 			return nil, fmt.Errorf("effect %d must be {motion: <node id>, attention, delay_ms?}: %v", i, err)
 		}
 		if !idPattern.MatchString(e.Motion) {
@@ -78,11 +79,25 @@ func parseEffects(raw json.RawMessage) ([]Effect, error) {
 	return out, nil
 }
 
-// decodeOnly decodes one JSON object, refusing a key dst does not have.
-func decodeOnly(raw json.RawMessage, dst any) error {
+// decodeOnly decodes one JSON object, refusing any key but keys. They are
+// compared exactly: the page reads them so, and the decoder would take
+// another case.
+func decodeOnly(raw json.RawMessage, dst any, keys ...string) error {
+	var have map[string]json.RawMessage
+	_ = json.Unmarshal(raw, &have)
+	for _, k := range sortedKeys(have) {
+		if !contains(keys, k) {
+			return fmt.Errorf("unknown field %q", k)
+		}
+	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
-	return dec.Decode(dst)
+	err := dec.Decode(dst)
+	var te *json.UnmarshalTypeError
+	if errors.As(err, &te) {
+		return fmt.Errorf("%s may not be %s", te.Field, te.Value)
+	}
+	return err
 }
 
 // nodeTriggers reads a node's when, nil when it has none. An x- component's
@@ -104,7 +119,7 @@ func nodeTriggers(n *Node) ([]Trigger, error) {
 			Value   json.RawMessage `json:"value"`
 			Effects json.RawMessage `json:"effects"`
 		}
-		if err := decodeOnly(item, &w); err != nil {
+		if err := decodeOnly(item, &w, "path", "on", "value", "effects"); err != nil {
 			return nil, invalidf("node %q: when %d must be {path, on, value?, effects}: %v", n.ID, i, err)
 		}
 		if !strings.HasPrefix(w.Path, "/") {
@@ -139,35 +154,28 @@ func nodeTriggers(n *Node) ([]Trigger, error) {
 // checkEffects checks the effects command c wrote into root: each when, those
 // of prepared reactions too, and that every effect names a node of root. (An
 // on entry's list was read with the entry; the targets of a reaction's nodes
-// are not known before it is applied.)
-func checkEffects(root *Node, c Command) error {
-	ids := map[string]bool{}
-	for _, id := range NodeIDs(Tree{Root: root}) {
-		ids[id] = true
-	}
-	targets := func(n *Node, where string, effects []Effect) error {
-		for _, e := range effects {
-			if !ids[e.Motion] {
-				return invalidf("node %q: %s: an effect names node %q, which is not in the tree", n.ID, where, e.Motion)
-			}
-		}
-		return nil
-	}
-	written, wrote := writtenNodes(root, c), false
+// are not known before it is applied.) was is the tree before, as in
+// checkMotions.
+func checkEffects(was, root *Node, c Command) error {
+	ids := idsOf(root)
+	written := writtenNodes(root, c)
 	for _, n := range written {
-		for _, g := range sortedKeys(n.On) {
-			if err := targets(n, "on "+g, n.On[g].Effects); err != nil {
-				return err
-			}
-		}
 		ts, err := nodeTriggers(n)
 		if err != nil {
 			return err
 		}
-		for _, t := range ts {
-			wrote = true
-			if err := targets(n, "when", t.Effects); err != nil {
-				return err
+		lists := map[string][]Effect{}
+		for g, h := range n.On {
+			lists["on "+g] = h.Effects
+		}
+		for i, t := range ts {
+			lists[fmt.Sprintf("when %d", i)] = t.Effects
+		}
+		for _, where := range sortedKeys(lists) {
+			for _, e := range lists[where] {
+				if !ids[e.Motion] {
+					return invalidf("node %q: %s: an effect names node %q, which is not in the tree", n.ID, where, e.Motion)
+				}
 			}
 		}
 	}
@@ -175,58 +183,72 @@ func checkEffects(root *Node, c Command) error {
 		_, err := nodeTriggers(n)
 		return err
 	})
-	if err != nil || !wrote {
+	if err != nil {
 		return err
 	}
-	count := 0
-	walk(root, nil, func(n, _ *Node) bool {
-		ts, _ := nodeTriggers(n)
-		count += len(ts)
-		return true
-	})
-	if count > MaxTreeTriggers {
-		return invalidf("the tree has %d when entries, over %d", count, MaxTreeTriggers)
+	triggers := func(root *Node) int {
+		return countNodes(root, func(n *Node) int { ts, _ := nodeTriggers(n); return len(ts) })
+	}
+	if n := triggers(root); n > MaxTreeTriggers && n > triggers(was) {
+		return invalidf("the tree has %d when entries, over %d", n, MaxTreeTriggers)
 	}
 	return nil
 }
 
-// shownEffects are the effects whose target is not hidden, so a person's
-// copy of the tree names no node they do not see.
-func shownEffects(effects []Effect, hidden map[string]bool) []Effect {
-	var out []Effect
-	for _, e := range effects {
-		if !hidden[e.Motion] {
-			out = append(out, e)
-		}
-	}
-	return out
+func idsOf(root *Node) map[string]bool {
+	ids := map[string]bool{}
+	walk(root, nil, func(n, _ *Node) bool { ids[n.ID] = true; return true })
+	return ids
 }
 
-// shownProps are n's props with its when held to shownEffects. A when that
-// does not read (a tree stored before it was a prop) is left out. The props
-// themselves are never changed: the stored tree shares them.
-func shownProps(n *Node, hidden map[string]bool) map[string]json.RawMessage {
-	if _, ok := n.Props[PropWhen]; !ok {
-		return n.Props
+// dropLostEffects takes out of root the effects whose node it no longer has.
+// Left in, they would play nothing, and would tell a person the id of a node
+// that was hidden from them while it was there.
+func dropLostEffects(root *Node) {
+	ids := idsOf(root)
+	walk(root, nil, func(n, _ *Node) bool {
+		keepEffects(n, func(id string) bool { return ids[id] })
+		return true
+	})
+}
+
+// keepEffects leaves n only the effects whose node keep keeps. A when that
+// does not read (a tree stored before it was a prop) is left as it is.
+func keepEffects(n *Node, keep func(id string) bool) {
+	kept := func(effects []Effect) []Effect {
+		var out []Effect
+		for _, e := range effects {
+			if keep(e.Motion) {
+				out = append(out, e)
+			}
+		}
+		return out
 	}
-	if _, custom := ComponentName(n.Type); custom {
-		return n.Props
+	for g, h := range n.On {
+		if len(h.Effects) > 0 {
+			h.Effects = kept(h.Effects)
+			n.On[g] = h
+		}
 	}
+	ts, _ := nodeTriggers(n)
+	if len(ts) == 0 {
+		return
+	}
+	var left []Trigger
+	for _, t := range ts {
+		if t.Effects = kept(t.Effects); len(t.Effects) > 0 {
+			left = append(left, t)
+		}
+	}
+	// The map is copied: a filtered view shares it with the stored tree.
 	props := make(map[string]json.RawMessage, len(n.Props))
 	for k, v := range n.Props {
 		if k != PropWhen {
 			props[k] = v
 		}
 	}
-	ts, _ := nodeTriggers(n)
-	var shown []Trigger
-	for _, t := range ts {
-		if t.Effects = shownEffects(t.Effects, hidden); len(t.Effects) > 0 {
-			shown = append(shown, t)
-		}
+	if len(left) > 0 {
+		props[PropWhen], _ = json.Marshal(left)
 	}
-	if len(shown) > 0 {
-		props[PropWhen], _ = json.Marshal(shown)
-	}
-	return props
+	n.Props = props
 }

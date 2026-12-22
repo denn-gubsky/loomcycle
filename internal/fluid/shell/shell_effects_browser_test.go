@@ -26,6 +26,34 @@ func TestShell_EffectsAreOffUnderReducedMotion(t *testing.T) {
 `, true, false, browserOptions{})
 }
 
+// The runtime sends a tree and the data after it at once, while the page
+// draws the tree a little later, in its transition.
+func TestShell_ADataChangeWaitsForItsTree(t *testing.T) {
+	runClipHarness(t, motionPrelude+effectsPrelude+effectsOrderJS, false, false, browserOptions{})
+}
+
+// A feed that changes many nodes nobody sees takes no room from a press.
+func TestShell_ABusyFeedLeavesRoomForAGesture(t *testing.T) {
+	runClipHarness(t, motionPrelude+effectsPrelude+effectsBusyJS, false, false, browserOptions{})
+}
+
+// A viewer's own tab plays its effects (their buttons are drawn off).
+func TestShell_AViewersTabPlaysItsEffects(t *testing.T) {
+	p := openInputsPage(t, `"use strict"; window.__plays = []; const real = Element.prototype.animate;
+Element.prototype.animate = function (f, o) { if (o && o.id === "fl-attention") window.__plays.push(this.dataset.flId); return real.call(this, f, o); };
+window.__emit("snapshot", { fluid: 1, rev: 1, closed: false, role: "viewer", tree: { id: "s", type: "screen", children: [
+  { id: "t", type: "text", text: "T" },
+  { id: "views", type: "tabs", on: { change: { event: "tab", effects: [{ motion: "t", attention: "pulse" }] } }, children: [
+    { id: "one", type: "section", label: "One", children: [] }, { id: "two", type: "section", label: "Two", children: [] }] }] } });`)
+	p.click("the second tab", `[data-fl-id="views"] [role="tab"]:nth-child(2)`, 0)
+	var plays string
+	p.c.evalInto(p.ctx, t, `window.__plays.join()`, &plays)
+	if plays != "t" {
+		t.Errorf("played on %q, want t once", plays)
+	}
+	p.none("a viewer's gestures")
+}
+
 // A person's press plays its effects at once, with the event sent as
 // before; a snapshot's plays none and says so.
 func TestShell_APressPlaysItsEffects(t *testing.T) {
@@ -117,7 +145,50 @@ const effectsDataJS = `
   await draw(many);
   data({ n: 50 });
   const n = started.filter((a) => a.o.id === "fl-attention").length;
-  check(n === 10, "ten effects a second, got " + n);
+  check(n === 7, "data changes take seven effects a second, got " + n);
+  // A null is no value, and two entries alike both play.
+  await sleep(1100);
+  data({ z: null, n: 1 });
+  await draw([when("z", "/z", "change"), { id: "two", type: "text", text: "2", when: [{ path: "/n", on: "rise", effects: [fx("ta", "pulse")] }, { path: "/n", on: "rise", effects: [fx("tb", "pulse")] }] }, text("ta"), text("tb")]);
+  await sleep(1100);
+  data({ z: 5, n: 2 });
+  check(eye("z") === 0, "null then a value is a first value");
+  check(eye("ta") === 1 && eye("tb") === 1, "both entries play, got " + [eye("ta"), eye("tb")]);
+`
+
+const effectsOrderJS = `
+  for (const transition of ["none", "morph"]) {
+    const id = "n-" + transition;
+    data({ a: 1 });
+    await draw([when("old", "/a", "rise", { effects: [fx(id, "pulse")] }), text("t")]);
+    window.__emit("snapshot", { rev: ++rev, closed: false, transition, tree: { id: "s", type: "screen", children: [
+      when("old", "/a", "rise", { effects: [fx(id, "pulse")] }), when(id + "-new", "/a", "rise"), text(id)] } });
+    data({ a: 2 });
+    check(await until(() => eye(id) === 1), transition + ": an entry finds the node that came with the tree");
+    check(await until(() => eye(id + "-new") === 1), transition + ": an entry that came with the tree plays the change after it");
+    await sleep(1100);
+  }
+`
+
+const effectsBusyJS = `
+  const hidden = [...Array(14).keys()].map((i) => when("h" + i, "/n", "change"));
+  await draw([text("t"), { id: "v", type: "video", label: "V", src: V, muted: true, on: { play: { event: "go", effects: [fx("t", "pulse")] } } },
+    { id: "tabs", type: "tabs", children: [{ id: "one", type: "section", label: "One", children: [text("in")] }, { id: "two", type: "section", label: "Two", children: hidden }] },
+    ...[...Array(9).keys()].map((i) => when("s" + i, "/n", "change"))]);
+  data({ n: 1 });
+  started.length = 0;
+  data({ n: 2 });
+  const on = (c) => started.filter((a) => a.o.id === "fl-attention" && a.on.startsWith("fl-" + c)).length;
+  check(on("h") === 0, "a node in a closed tab takes none, got " + on("h"));
+  check(on("s") === 7, "the shown ones play, seven of them, got " + on("s"));
+  const p = v("v");
+  await until(() => p.readyState > 1 || p.networkState);
+  p.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+  await p.play();
+  check(await until(() => eye("t") === 1), "a gesture still plays");
+  await sleep(1100);
+  data({ n: 3 });
+  check(eye("s7") === 1 && eye("s8") === 1, "those that found no room come first the next time, got " + [eye("s7"), eye("s8")]);
 `
 
 const effectsReconnectJS = `
