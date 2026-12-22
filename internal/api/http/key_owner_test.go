@@ -188,3 +188,30 @@ func TestCallerSnapshot_ShowsTheTenantsOwnKey(t *testing.T) {
 		t.Error("a caller on the operator's key, or the operator's view, must show its rate limit")
 	}
 }
+
+// Two calls of one run overlap and the key is deleted between them: the first
+// went out on the tenant's key, so its failure stays the tenant's although the
+// second was given the operator's.
+func TestUsedKeyOwner_OwnKeyIsNotReplacedByTheOperators(t *testing.T) {
+	prov := &keyedScriptedProvider{scriptedProvider: &scriptedProvider{}, env: "KEYED_API_KEY"}
+	srv, _ := operatorKeyTierServer(t, prov, false, nil)
+	has := setOwnKeys(srv, "own-a")
+	ctx := srv.withRunCredentials(tools.WithRunIdentity(context.Background(), tools.RunIdentityValue{TenantID: "own-a", UserID: "u"}))
+	keys := &runKeys{ctx: ctx, tenantID: "own-a", userID: "u"}
+	take := func() string {
+		_, source, _, err := providers.ResolveKeyOrOperator(ctx, "KEYED_API_KEY", "sk-operator")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return source
+	}
+	first := take()
+	delete(has, "own-a")
+	if second := take(); first != "tenant" || second != "operator" {
+		t.Fatalf("keys used = %q then %q, want tenant then operator", first, second)
+	}
+	srv.markRateLimitedFn("", keys)("keyed", "km", 0)
+	if srv.resolver.Snapshot()["keyed"].Models["km"].RateLimited {
+		t.Error("the tenant's 429 cooled the model on the operator's key")
+	}
+}

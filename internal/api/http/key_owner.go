@@ -32,7 +32,8 @@ func keyOwnerID(tenantID, scope, scopeID string) string {
 	return tenantID + "\x00" + scope + "\x00" + scopeID
 }
 
-// usedKeys records, by key name, whose key a run's driver was last given.
+// usedKeys records, by key name, whose key a run's drivers were given: the last
+// of its own keys, or "" while it used only the operator's.
 type usedKeys struct {
 	mu    sync.Mutex
 	owner map[string]string
@@ -58,13 +59,19 @@ func (s *Server) withRunCredentials(ctx context.Context) context.Context {
 			owner = keyOwnerID(tools.RunIdentity(ctx).TenantID, res.Scope, res.ScopeID)
 		}
 		used.mu.Lock()
-		used.owner[name] = owner
+		// Calls of one run overlap (a turn, an app's call), so the last answer
+		// may not be the failing call's. An own key is never replaced by the
+		// operator's: a failure charged to the run's own key by mistake holds
+		// back that key alone, one charged to the operator's holds back everyone.
+		if owner != "" || used.owner[name] == "" {
+			used.owner[name] = owner
+		}
 		used.mu.Unlock()
 		return res, ok, err
 	})
 }
 
-// usedKeyOwner is whose key k's run last called provider with, "" for the
+// usedKeyOwner is whose key k's run called provider with, "" for the
 // operator's.
 func (s *Server) usedKeyOwner(k *runKeys, provider string) string {
 	if k == nil {
