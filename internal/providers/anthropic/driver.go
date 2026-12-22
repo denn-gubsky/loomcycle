@@ -1152,13 +1152,18 @@ func anthropicEffortBudget(effort, model string) int {
 // small enough (handful of models) that one page is enough for the
 // resolver's purposes.
 func (d *Driver) fetchModels(ctx context.Context) ([]string, error) {
-	if d.auth != nil {
-		// Bedrock serves no /v1/models on its Anthropic route.
-		return d.auth.ListModels(ctx)
-	}
-	apiKey, _, _, err := d.resolveKey(ctx)
+	apiKey, source, _, err := d.resolveKey(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if d.auth != nil {
+		// Bedrock serves no /v1/models on its Anthropic route.
+		if source != "operator" {
+			// Its own listing is signed with the operator's credentials, which
+			// are not this caller's to use.
+			return nil, errors.New("this provider lists its models only for the operator's own credentials, and the caller uses a key of its own")
+		}
+		return d.auth.ListModels(ctx)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, d.baseURL+"/v1/models", nil)
 	if err != nil {

@@ -66,3 +66,43 @@ func TestListModels_ReadsWithTheCallersKey(t *testing.T) {
 		})
 	}
 }
+
+type signingAuth struct{ listed int }
+
+func (*signingAuth) Apply(context.Context, *http.Request, []byte, func(*http.Request, string)) error {
+	return nil
+}
+func (*signingAuth) Invalidate()                         {}
+func (*signingAuth) Classify(int, []byte) (bool, string) { return false, "" }
+func (a *signingAuth) ListModels(context.Context) ([]string, error) {
+	a.listed++
+	return []string{"m"}, nil
+}
+
+// A provider that signs its listing with the operator's cloud credentials lists
+// for the operator only.
+func TestListModels_ASignedListingIsTheOperatorsOnly(t *testing.T) {
+	auth := &signingAuth{}
+	for _, name := range []string{"openai", "anthropic"} {
+		p, err := providers.NewDriver(name, providers.DriverOptions{ID: name, BaseURL: "http://unused", KeyEnvName: "CLOUD_API_KEY", RequestAuth: auth})
+		if err != nil {
+			t.Fatal(err)
+		}
+		auth.listed = 0
+		own := providers.WithCredentialResolver(context.Background(), func(context.Context, string) (providers.CredentialResolution, bool, error) {
+			return providers.CredentialResolution{Value: "mine", Scope: "tenant"}, true, nil
+		})
+		if _, err := p.ListModels(own); err == nil {
+			t.Errorf("%s: a caller with its own key listed on the operator's credentials", name)
+		}
+		if _, err := p.ListModels(providers.WithOperatorKeyAllowed(context.Background(), false)); !errors.Is(err, providers.ErrOperatorKeyForbidden) {
+			t.Errorf("%s: a caller kept off the operator's key: %v", name, err)
+		}
+		if auth.listed != 0 {
+			t.Errorf("%s: the operator's credentials signed %d listing(s)", name, auth.listed)
+		}
+		if got, err := p.ListModels(context.Background()); err != nil || len(got) != 1 {
+			t.Errorf("%s: the probe: %v, %v", name, got, err)
+		}
+	}
+}
