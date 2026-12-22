@@ -193,11 +193,15 @@ providers:
 
 ### A tenant's own key
 
-A credential stored under a provider's key name (`api_key_env`, for example `OPENAI_API_KEY`) is used instead of the operator's key for the runs of the tenant, user or agent that holds it.
+A credential stored under a provider's key name (`api_key_env`, for example `OPENAI_API_KEY`) is used instead of the operator's key for the runs of the tenant, user or agent that holds it, and for the calls that tenant or user makes to the LLM gateway (`/v1/_llm/chat`, `/v1/chat/completions`). On the gateway the holder is the authenticated caller; the `user` a request names selects no key.
 
-The operator does not need a key for that provider. A provider whose key variable is not set serves only the runs that bring their own key; for every other caller it is not configured, and nothing is sent to it. The boot log lists these providers as `own_key_only`.
+A stored key that cannot be used (it has expired, for example) fails the call; the operator's key is not used in its place. The gateway answers `400 credential_unusable`, or an error inside the stream when the request asked for one.
 
-Two limits apply to a provider the operator has no key for. loomcycle does not list its models, so a **model pattern** (`model_pattern`) on it is passed over; name the model instead. The LLM gateway (`/v1/_llm/chat`, `/v1/chat/completions`) calls on the operator's key only, so it cannot use such a provider.
+`/v1/embeddings` always uses the key the embedder is configured with.
+
+The operator does not need a key for that provider. A provider whose key variable is not set serves only the callers that bring their own key; for every other caller it is not configured, and nothing is sent to it. The boot log lists these providers as `own_key_only`.
+
+loomcycle does not list the models of a provider the operator has no key for, so a **model pattern** (`model_pattern`) on it is passed over; name the model instead.
 
 A rate limit or a failure counts against the key that met it. A tenant that uses up its own quota keeps no other tenant from the model.
 

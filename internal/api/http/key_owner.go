@@ -116,6 +116,13 @@ func (s *Server) providerKeyName(provider string) string {
 	return kp.KeyEnvName()
 }
 
+// offRunKeys is whose keys a call made with no run may use: the identity
+// withOffRunCredentials stamped on ctx.
+func offRunKeys(ctx context.Context) *runKeys {
+	id := tools.RunIdentity(ctx)
+	return &runKeys{ctx: ctx, tenantID: id.TenantID, userID: id.UserID}
+}
+
 // checkOwnKey refuses provider to a run without its own key for it when the
 // operator has none either, before the run starts and with the answer a
 // provider that is not configured gets.

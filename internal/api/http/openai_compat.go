@@ -68,6 +68,7 @@ func (s *Server) handleOpenAICompatChat(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	defer d.release()
+	r = r.WithContext(d.ctx)
 
 	if req.Stream {
 		s.serveOpenAICompatStream(w, r, req, d)
@@ -221,7 +222,7 @@ func (s *Server) serveOpenAICompatJSON(
 ) {
 	ch, meter, err := s.callGateway(r.Context(), d.provider, d.provReq)
 	if err != nil {
-		writeJSONError(w, http.StatusBadGateway, "provider_call_failed", err.Error())
+		writeGatewayCallError(w, err)
 		return
 	}
 	id := newLLMID()

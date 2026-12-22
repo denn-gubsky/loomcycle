@@ -84,19 +84,28 @@ func (s *Server) admitOffRunCall(ctx context.Context, what, surface string) (con
 	// lease — but it has the same fairness identity as a run would.
 	ctx = providers.WithRunMeta(ctx, providers.RunMeta{TenantID: tenant, UserID: user})
 
-	// The identity the credential resolver looks a tenant's own key up under.
-	// The agent name is cleared: an off-run call belongs to no agent, and a
-	// transport's synthetic one (the MCP operator's) must not match an
-	// agent-scoped credential on one surface and not on the others.
-	ctx = tools.WithRunIdentity(ctx, tools.RunIdentityValue{
-		TenantID:              tenant,
-		UserID:                user,
-		OperatorKeyRestricted: restricted,
-		Isolated:              auth.IsIsolated(p, authed),
-	})
-	ctx = tools.WithAgentName(ctx, "")
-	ctx = s.withRunCredentials(ctx)
-	ctx = providers.WithOperatorKeyAllowed(ctx, !restricted)
+	ctx = s.withOffRunCredentials(ctx, restricted)
 	ctx = tools.WithMeteredOffRunCall(ctx, tools.MeteredOffRunCallValue{TenantID: tenant, UserID: user})
 	return ctx, release, nil
+}
+
+// withOffRunCredentials stamps what decides the provider key of a call made
+// with no run: the authenticated principal as the identity its own stored key
+// is looked up under, the credential resolver, and whether it may spend the
+// operator's key. With no principal the identity is the shared tenant's with
+// no user; nothing in a request can name another caller's key.
+//
+// The agent name is cleared: an off-run call belongs to no agent, and a
+// transport's synthetic one (the MCP operator's) must not match an
+// agent-scoped credential on one surface and not on the others.
+func (s *Server) withOffRunCredentials(ctx context.Context, restricted bool) context.Context {
+	p, authed := auth.PrincipalFromContext(ctx)
+	id := tools.RunIdentityValue{OperatorKeyRestricted: restricted, Isolated: auth.IsIsolated(p, authed)}
+	if authed {
+		id.TenantID, id.UserID = p.TenantID, p.Subject
+	}
+	ctx = tools.WithRunIdentity(ctx, id)
+	ctx = tools.WithAgentName(ctx, "")
+	ctx = s.withRunCredentials(ctx)
+	return providers.WithOperatorKeyAllowed(ctx, !restricted)
 }

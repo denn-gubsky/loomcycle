@@ -83,6 +83,7 @@ func TestRun_OwnKeyOnlyProviderCoolsPerKey(t *testing.T) {
 	limited := true
 	srv, has, _ := ownKeyServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if limited {
+			w.Header().Set("Retry-After", "1") // the driver's own backoff takes two minutes
 			http.Error(w, `{"error":"rate_limit"}`, http.StatusTooManyRequests)
 			return
 		}
@@ -99,7 +100,7 @@ func TestRun_OwnKeyOnlyProviderCoolsPerKey(t *testing.T) {
 	}
 }
 
-// The gateway and the operator's model list are calls on the operator's key:
+// A gateway call with no key of the caller's own, and the operator's model list:
 // they answer "not configured", as they did when the provider was not built.
 func TestOwnKeyOnly_OperatorKeySurfacesAnswerNotConfigured(t *testing.T) {
 	srv, _, calls := ownKeyServer(t, completes)

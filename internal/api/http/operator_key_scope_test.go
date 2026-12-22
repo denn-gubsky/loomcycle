@@ -326,16 +326,14 @@ func TestOperatorKeyScope_ResumeReRestrictsFromRow(t *testing.T) {
 }
 
 // TestOperatorKeyScope_GatewayRefusesRestrictedPrincipal is the fail-closed
-// closure of the LLM-gateway hole (RFC AX): /v1/chat/completions calls provider
-// .Call directly and does not wire BYO-key, so a restricted principal must be
-// refused 403 there rather than spend the operator's key. Fails on the stage-2
-// code, where the gateway had no restriction check and the run returned 200.
+// closure of the LLM-gateway hole (RFC AX): a restricted principal with no key of
+// its own is refused 403 there rather than spend the operator's.
 func TestOperatorKeyScope_GatewayRefusesRestrictedPrincipal(t *testing.T) {
-	prov := &scriptedProvider{scripts: [][]providers.Event{{
+	prov := &keyedScriptedProvider{env: "KEYED_API_KEY", scriptedProvider: &scriptedProvider{scripts: [][]providers.Event{{
 		{Type: providers.EventText, Text: "hi"},
 		{Type: providers.EventUsage, Usage: &providers.Usage{InputTokens: 1, OutputTokens: 1}, StopReason: "end_turn"},
 		{Type: providers.EventDone, StopReason: "end_turn"},
-	}}}
+	}}}}
 	srv, _ := makeServer(t, prov, makeBaseConfig())
 	srv.cfg().Env.OperatorKeyRestriction = true
 
