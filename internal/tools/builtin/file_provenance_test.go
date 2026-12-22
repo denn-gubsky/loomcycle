@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -343,5 +344,33 @@ func TestFileProvenance_RenderToAVolumeNamesTheWriter(t *testing.T) {
 		if k[1] != "docs" {
 			t.Errorf("a render into the inbox wrote a row %v", k)
 		}
+	}
+}
+
+// TestFileProvenance_KeepOfAGeneratedFileCarriesItsRecord — a kept copy of a
+// generated file says what made it, names the run that kept it as its writer,
+// and stat shows the record; once the bytes change nothing of it is reported.
+func TestFileProvenance_KeepOfAGeneratedFileCarriesItsRecord(t *testing.T) {
+	f, m, ctx, _ := provRun(t)
+	kept := inbox.Capture(ctx, inbox.Item{Name: "art.pdf", Origin: "Media"}, filePDF)
+	if !kept.Kept {
+		t.Fatalf("capture: %s", kept.Stub)
+	}
+	rec := &store.GeneratedRecord{Profile: "photo", Model: "z-image", Prompt: "a lighthouse", By: "alice", RunID: "child-1"}
+	if err := m.FileProvenancePut(ctx, store.FileProvenanceRow{TenantID: "t1", Volume: store.FileProvenanceInboxVolume("root-1"),
+		Path: kept.Record.Path, SHA256: kept.Record.SHA256, Source: store.FileProvenanceSourceGenerated, RunID: "child-1", Generated: rec}); err != nil {
+		t.Fatal(err)
+	}
+	if _, res := fileOp(t, f, ctx, map[string]any{"op": "keep", "from": kept.Record.Ref, "to": "volume:docs:art.pdf"}); res.IsError {
+		t.Fatal(res.Text)
+	}
+	row, ok := m.get("t1", "docs", "art.pdf")
+	if !ok || row.Source != store.FileProvenanceSourceGenerated || !reflect.DeepEqual(row.Generated, rec) || row.WrittenBy != "u1" || row.RunID != "child-1" {
+		t.Errorf("kept row = %+v (%v), want the record carried and u1 its writer", row, ok)
+	}
+	out, _ := fileOp(t, f, ctx, map[string]any{"op": "stat", "path": "volume:docs:art.pdf"})
+	g, _ := provenanceOut(t, out)["generated"].(map[string]any)
+	if g["prompt"] != "a lighthouse" || g["profile"] != "photo" {
+		t.Errorf("stat generated = %v", g)
 	}
 }

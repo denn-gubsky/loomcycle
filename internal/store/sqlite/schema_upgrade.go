@@ -494,6 +494,13 @@ func columnsSection3() schemaPlan {
 		// postgres 0183.
 		`ALTER TABLE surface_media ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE surface_media ADD COLUMN blob_id TEXT NOT NULL DEFAULT ''`,
+		// The pieces a generation call made, and what generated a file (RFC
+		// IT). Rows from before read back 0 and ''. Mirrors postgres 0184.
+		`ALTER TABLE token_usage ADD COLUMN pieces INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE usage_archive ADD COLUMN pieces INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE file_provenance ADD COLUMN generated TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE file_provenance ADD COLUMN generated_input TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE file_provenance ADD COLUMN generated_by TEXT NOT NULL DEFAULT ''`,
 	}}
 }
 

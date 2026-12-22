@@ -802,7 +802,7 @@ func Run(t *testing.T, factory Factory) {
 	// pool of its own and Postgres refuses past max_connections (100 by
 	// default), whatever -parallel a machine with many cores picks.
 	sem := make(chan struct{}, contractParallelism)
-	for _, tc := range append(append(append(append(append(append(append(append(append(append(append(append(append(append(append(tests, channelSubscriberTests()...), agentDefRetireOthersTests()...), batchReadTests()...), gateSignInTests()...), functionKeyUsageTests()...), memoryPreviousTests()...), channelWebhookTests()...), credentialPlacedTests()...), credentialLendTests()...), clientSecretTests()...), oidcTests()...), deploymentIdentityTests()...), cacheWriteLongTests()...), originUsageTests()...), guestTests()...) {
+	for _, tc := range append(append(append(append(append(append(append(append(append(append(append(append(append(append(append(append(tests, channelSubscriberTests()...), agentDefRetireOthersTests()...), batchReadTests()...), gateSignInTests()...), functionKeyUsageTests()...), memoryPreviousTests()...), channelWebhookTests()...), credentialPlacedTests()...), credentialLendTests()...), clientSecretTests()...), oidcTests()...), deploymentIdentityTests()...), cacheWriteLongTests()...), originUsageTests()...), guestTests()...), generationUsageTests()...) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			sem <- struct{}{}

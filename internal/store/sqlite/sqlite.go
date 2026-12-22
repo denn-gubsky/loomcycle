@@ -480,8 +480,8 @@ func (s *Store) RecordCallUsage(ctx context.Context, row store.TokenUsageRow) er
 			cost, cost_currency, ts,
 			duration_ms, ttft_ms, load_ms, prefill_ms, decode_ms, queue_ms,
 			purpose, audio_seconds, input_chars, tier, user_tier, function_key,
-			cache_write_long_tokens, origin
-		) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			cache_write_long_tokens, origin, pieces
+		) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		row.RunID, nilIfEmpty(row.SessionID), row.TenantID, nilIfEmpty(row.UserID),
 		nilIfEmpty(row.AgentID), nilIfEmpty(row.ParentRunID),
 		row.Iteration, row.Provider, row.Model, row.CredentialSource, row.CredentialScopeID,
@@ -490,7 +490,7 @@ func (s *Store) RecordCallUsage(ctx context.Context, row store.TokenUsageRow) er
 		nilIfZeroMs(row.DurationMs), nilIfZeroMs(row.TTFTMs), nilIfZeroMs(row.LoadMs),
 		nilIfZeroMs(row.PrefillMs), nilIfZeroMs(row.DecodeMs), nilIfZeroMs(row.QueueMs),
 		purpose, audioSeconds, row.InputChars, row.Tier, row.UserTier, row.FunctionKey,
-		row.CacheWriteLongTokens, row.Origin,
+		row.CacheWriteLongTokens, row.Origin, row.Pieces,
 	)
 	return err
 }
@@ -549,7 +549,7 @@ func (s *Store) TokenUsageForRun(ctx context.Context, runID string) ([]store.Tok
 			cost, cost_currency, ts,
 			duration_ms, ttft_ms, load_ms, prefill_ms, decode_ms, queue_ms,
 			purpose, audio_seconds, input_chars, tier, user_tier, function_key,
-			cache_write_long_tokens, origin
+			cache_write_long_tokens, origin, pieces
 		 FROM token_usage WHERE run_id = ? ORDER BY iteration ASC, id ASC`,
 		runID,
 	)
@@ -571,7 +571,7 @@ func (s *Store) TokenUsageForRun(ctx context.Context, runID string) ([]store.Tok
 			&cost, &costCurrency, &tsNano,
 			&dur, &ttft, &load, &prefill, &decode, &queue,
 			&r.Purpose, &r.AudioSeconds, &r.InputChars, &r.Tier, &r.UserTier, &r.FunctionKey,
-			&r.CacheWriteLongTokens, &r.Origin,
+			&r.CacheWriteLongTokens, &r.Origin, &r.Pieces,
 		); err != nil {
 			return nil, err
 		}
@@ -938,7 +938,7 @@ func (s *Store) UsageReport(ctx context.Context, q store.UsageQuery) ([]store.Us
 			&a.TenantID, &a.UserID, &a.Provider, &a.Model, &a.CredentialSource, &a.Purpose,
 			&a.Tier, &a.UserTier, &a.AgentID, &a.Class, &a.FunctionKey,
 			&a.InputTokens, &a.OutputTokens, &a.CacheCreationTokens, &a.CacheReadTokens, &a.CacheWriteLongTokens,
-			&a.Cost, &a.CallCount, &a.UnpricedCalls, &a.AudioSeconds, &a.InputChars, &a.Currency, &period,
+			&a.Cost, &a.CallCount, &a.UnpricedCalls, &a.AudioSeconds, &a.InputChars, &a.Pieces, &a.Currency, &period,
 		); err != nil {
 			return nil, err
 		}
@@ -1014,11 +1014,11 @@ func (s *Store) RollupAndPruneUsage(ctx context.Context, olderThan time.Time) (i
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO usage_archive (period_start, tenant_id, user_id, provider, model, credential_source, purpose, tier, user_tier, function_key, origin,
 			input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, cache_write_long_tokens,
-			cost, cost_currency, call_count, unpriced_calls, audio_seconds, input_chars)
+			cost, cost_currency, call_count, unpriced_calls, audio_seconds, input_chars, pieces)
 		SELECT (ts/?)*? AS period_start, tenant_id, COALESCE(user_id,''), provider, model, credential_source, purpose, tier, user_tier, function_key, origin,
 			SUM(input_tokens), SUM(output_tokens), SUM(cache_creation_tokens), SUM(cache_read_tokens), SUM(cache_write_long_tokens),
 			SUM(COALESCE(cost,0)), COALESCE(MAX(cost_currency),''),
-			COUNT(*), SUM(CASE WHEN cost IS NULL THEN 1 ELSE 0 END), SUM(audio_seconds), SUM(input_chars)
+			COUNT(*), SUM(CASE WHEN cost IS NULL THEN 1 ELSE 0 END), SUM(audio_seconds), SUM(input_chars), SUM(pieces)
 		FROM token_usage WHERE ts < ?
 		GROUP BY period_start, tenant_id, COALESCE(user_id,''), provider, model, credential_source, purpose, tier, user_tier, function_key, origin
 		ON CONFLICT(period_start, tenant_id, user_id, provider, model, credential_source, purpose, tier, user_tier, function_key, origin) DO UPDATE SET
@@ -1032,7 +1032,8 @@ func (s *Store) RollupAndPruneUsage(ctx context.Context, olderThan time.Time) (i
 			call_count            = call_count + excluded.call_count,
 			unpriced_calls        = unpriced_calls + excluded.unpriced_calls,
 			audio_seconds         = audio_seconds + excluded.audio_seconds,
-			input_chars           = input_chars + excluded.input_chars`,
+			input_chars           = input_chars + excluded.input_chars,
+			pieces                = pieces + excluded.pieces`,
 		nanosPerDay, nanosPerDay, cutoff,
 	); err != nil {
 		return 0, err

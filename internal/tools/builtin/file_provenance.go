@@ -40,6 +40,9 @@ type fileProvenance struct {
 	WrittenBy      string     `json:"written_by,omitempty"`
 	WrittenByRun   string     `json:"written_by_run,omitempty"`
 	WrittenByAgent string     `json:"written_by_agent,omitempty"`
+	// Generated is what made a generated file, its prompt included: it is how
+	// the file is made again (RFC IT).
+	Generated *store.GeneratedRecord `json:"generated,omitempty"`
 }
 
 // provenanceKey is the table's (volume, path) for the file at rel in r's
@@ -108,7 +111,7 @@ func (f *File) provenanceOf(ctx context.Context, r dataRef, rel, digest string) 
 	}
 	return &fileProvenance{Source: row.Source, UploadedBy: row.UploadedBy, UploadedAt: row.UploadedAt,
 		SHA256: row.SHA256, MediaType: row.MediaType, WrittenBy: row.WrittenBy,
-		WrittenByRun: row.WrittenByRun, WrittenByAgent: row.WrittenByAgent}
+		WrittenByRun: row.WrittenByRun, WrittenByAgent: row.WrittenByAgent, Generated: row.Generated}
 }
 
 // provSource names the file a write copied, whose row an upload's columns
@@ -131,7 +134,7 @@ type storedFile struct {
 // file's provenance row and puts a file_stored event on the run's stream
 // (RFC HS S1, S3). Both cover the same files, the ones provenanceKey names:
 // a named, non-ephemeral volume, never the inbox (whose rows come from a
-// person's put only, and whose files file_captured reports).
+// person's put or a Media call only, and whose files file_captured reports).
 func (f *File) recordWritten(ctx context.Context, to dataRef, rel string, w storedFile, from *provSource) {
 	if to.volume == inbox.Name {
 		return
@@ -161,8 +164,8 @@ func (f *File) recordWrittenQuiet(ctx context.Context, to dataRef, rel string, w
 
 // putProvenance writes the row of a written file: the digest and media type
 // are the written bytes', the writer is the run. An upload's source, uploader
-// and time come over from from's row only while from still holds the bytes
-// that row was written for: the written digest is the source's current hash,
+// and time, and a generated file's record, come over from from's row only
+// while from still holds the bytes that row was written for: the written digest is the source's current hash,
 // since the bytes were read from it. A fault is logged, not returned: the
 // file is written, and a missing row only means no provenance, never a wrong
 // one (an overwrite's earlier row is bound to other bytes).
@@ -181,8 +184,8 @@ func (f *File) putProvenance(ctx context.Context, vol, p string, w storedFile, f
 		Source: store.FileProvenanceSourceRun, MediaType: mediaType, RunID: runID,
 		WrittenBy: ident.UserID, WrittenByRun: runID, WrittenByAgent: agent}
 	if from != nil {
-		if src, ok := f.provenanceRow(ctx, from.r, from.rel, digest); ok && src.Source == store.FileProvenanceSourceClient {
-			row.Source, row.UploadedBy, row.UploadedAt = src.Source, src.UploadedBy, src.UploadedAt
+		if src, ok := f.provenanceRow(ctx, from.r, from.rel, digest); ok && (src.Source == store.FileProvenanceSourceClient || src.Source == store.FileProvenanceSourceGenerated) {
+			row.Source, row.UploadedBy, row.UploadedAt, row.Generated = src.Source, src.UploadedBy, src.UploadedAt, src.Generated
 			if src.RunID != "" {
 				row.RunID = src.RunID
 			}
