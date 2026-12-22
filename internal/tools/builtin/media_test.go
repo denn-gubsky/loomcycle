@@ -574,6 +574,7 @@ func TestMedia_AProgramNeedsAGrantThatReadsContentsForAReference(t *testing.T) {
 			ok         bool
 		}{
 			{"Memory", "get", false}, {"File", "stat", false}, {"File", "ls", false}, {"File", "rm", false}, {"File", "render", false},
+			{"File", "keep", strings.HasPrefix(ref, "volume:inbox:")}, // it copies out of the inbox alone
 			{"File", "copy", true}, {"File", "extract:ocr", true}, {"Read", "call", true},
 		} {
 			grant := appgrant.Grant{Tools: map[string][]string{"Media": {"generate"}, tc.tool: {tc.name}}, ModelBudget: true}

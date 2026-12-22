@@ -308,14 +308,15 @@ func argumentRules(g Grant, tool, op string, input []byte, d *Decision) ([]strin
 }
 
 // fileContentOps are the File ops that read what a volume's file holds, rather
-// than list, describe or remove it.
-var fileContentOps = set("copy", "keep", "extract", "import", "unpack", "transcribe")
+// than list, describe or remove it. keep reads the run's inbox alone.
+var fileContentOps = set("copy", "extract", "import", "unpack", "transcribe")
 
-// ReadsFiles reports whether the grant reads the contents of a volume's files.
-func (g Grant) ReadsFiles() bool {
+// ReadsFiles reports whether the grant reads the contents of a volume's files:
+// the run's inbox, or a volume it is bound to.
+func (g Grant) ReadsFiles(inbox bool) bool {
 	return slices.Contains(g.Tools["Read"], "call") || slices.ContainsFunc(g.Tools["File"], func(name string) bool {
 		op, _, _ := strings.Cut(name, ":")
-		return fileContentOps[op]
+		return fileContentOps[op] || (inbox && op == "keep")
 	})
 }
 

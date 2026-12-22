@@ -39,7 +39,7 @@ func (m *Media) readReference(ctx context.Context, raw string) (providers.ImageR
 	if err != nil || (r.kind != refVolume && r.kind != refDocument) {
 		return fail(fmt.Sprintf("%q is not a picture's reference", raw), "Use volume:<name>:<path>, volume:inbox:<path> or document:<scope>/<chunk_id>.")
 	}
-	if c, app := tools.AppCallOf(ctx); app && r.kind == refVolume && !c.Grant.ReadsFiles() {
+	if c, app := tools.AppCallOf(ctx); app && r.kind == refVolume && !c.Grant.ReadsFiles(r.volume == inbox.Name) {
 		return none, "", tools.AppRefusal(&appgrant.Error{Code: appgrant.RefuseToolNotGranted,
 			Detail: r.raw + ": a reference sends the file's contents, which needs Read or a File op that reads them in the program's grant"}), false
 	}
