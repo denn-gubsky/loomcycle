@@ -18,7 +18,7 @@ memory:
 - **Validation.** `config` must be a name (letters, digits and `_`, optionally `schema.name`); any other shape fails config load. A name Postgres does not know fails the boot.
 - **Tiers.** Postgres only; sqlite ignores the block.
 
-Languages Postgres does not ship (for example Ukrainian, via a hunspell dictionary), the `unaccent` extension, the role that must own the table, and forcing a rebuild after an in-place configuration change: see [DOCUMENTS.md, "The word leg's language — `memory.fulltext`"](../DOCUMENTS.md#the-word-legs-language--memoryfulltext).
+Languages Postgres does not ship (for example Ukrainian, via a hunspell dictionary), the `unaccent` extension, the role that must own the table, and forcing a rebuild after an in-place configuration change: see [DOCUMENTS.md, "The word leg's language — `memory.fulltext`"](../documents/search.md#the-word-legs-language--memoryfulltext).
 
 ## 9k. Document projection — the 3D chunk map (`memory.projection`)
 
@@ -80,7 +80,7 @@ under the configured method refits it back.
 - **Validation.** A duration that does not parse, a negative count, or a
   `method` other than `pca` or `umap` fails config load.
 
-The operator pass and the response: [DOCUMENTS.md, "Projection — the 3D map"](../DOCUMENTS.md#projection--the-3d-map).
+The operator pass and the response: [DOCUMENTS.md, "Projection — the 3D map"](../documents/snapshot-and-map.md#projection--the-3d-map).
 
 ## 9p. Taxonomy node statistics (`memory.node_stats`)
 

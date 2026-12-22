@@ -670,7 +670,7 @@ token. Every reason but `state_unknown` also moves the credential to
 
 For Google Docs end to end (the Cloud project, the consent screen, the
 client, this credential and the MCP server's two headers), see
-[DOCUMENTS.md, "Sync with a Google Doc"](DOCUMENTS.md#sync-with-a-google-doc).
+[DOCUMENTS.md, "Sync with a Google Doc"](documents/sync-google-docs.md#sync-with-a-google-doc).
 
 #### A static client in the Web UI
 
