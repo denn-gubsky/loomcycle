@@ -284,7 +284,7 @@ func walkWebM(s *clip) error {
 
 func (s *clip) webmSegment(seg element) error {
 	seen := map[uint32]bool{}
-	w := &webmWalk{clip: s, tracks: map[uint64]bool{}, scale: 1_000_000}
+	w := &webmWalk{clip: s, tracks: map[uint64]*webmTrackInfo{}, scale: 1_000_000}
 	if err := s.elements(seg.payload, seg.end, func(e element) error {
 		switch e.id {
 		case webmSeekHead:
@@ -328,12 +328,21 @@ func (s *clip) webmSegment(seg element) error {
 	return w.setLength()
 }
 
-// webmWalk is what a segment's parts tell one another: its tracks (number →
-// holds an alpha channel), the nanoseconds of a tick, the length it declares
-// and the last block's time, in ticks.
+// webmTrackInfo is what a track's blocks are held to.
+type webmTrackInfo struct {
+	alpha bool // holds an alpha channel
+	// coded reads the size a frame codes; nil for a track without one to
+	// read (sound, AV1).
+	coded func(frame []byte) (codedSize, error)
+	keyed bool // a key frame was seen
+}
+
+// webmWalk is what a segment's parts tell one another: its tracks by number,
+// the nanoseconds of a tick, the length it declares and the last block's
+// time, in ticks.
 type webmWalk struct {
 	*clip
-	tracks map[uint64]bool
+	tracks map[uint64]*webmTrackInfo
 	scale  uint64
 	length float64
 	last   float64
@@ -342,6 +351,11 @@ type webmWalk struct {
 // setLength takes the declared length, or the last block's time when that is
 // later. A file that declares none is refused: it cannot be sought in.
 func (s *webmWalk) setLength() error {
+	for _, t := range s.tracks {
+		if t.coded != nil && !t.keyed {
+			return malformed("a video track without a key frame")
+		}
+	}
 	if s.length == 0 {
 		return nil
 	}
@@ -404,25 +418,49 @@ func (s *webmWalk) cluster(cluster element) error {
 }
 
 // block checks that a block is of a known track, notes its time (its own
-// after its cluster's, at) and reports whether the track has an alpha channel.
-func (s *webmWalk) block(e element, at uint64) (bool, error) {
+// after its cluster's, at), holds its picture to the bounds and returns the
+// track.
+func (s *webmWalk) block(e element, at uint64) (*webmTrackInfo, error) {
 	b, err := s.read(e.payload, min(e.end-e.payload, 4))
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	if len(b) < 4 || b[0]&0x80 == 0 {
-		return false, malformed("a block without a track") // or of a number past 126
+		return nil, malformed("a block without a track") // or of a number past 126
 	}
 	s.last = max(s.last, float64(at)+float64(int16(binary.BigEndian.Uint16(b[1:]))))
-	alpha, ok := s.tracks[uint64(b[0]&0x7F)]
-	if !ok {
-		return false, malformed("a block of track %d, which the file does not declare", b[0]&0x7F)
+	t := s.tracks[uint64(b[0]&0x7F)]
+	if t == nil {
+		return nil, malformed("a block of track %d, which the file does not declare", b[0]&0x7F)
 	}
-	return alpha, nil
+	if t.coded != nil && b[3]&0x06 != 0 {
+		return nil, malformed("several video frames laced in one block")
+	}
+	return t, s.frame(t, e.payload+4, e.end)
+}
+
+// frame holds the frame of t at [from, to), if it is a key frame, to the
+// bounds of a picture: the decoder draws what the frame codes, whatever the
+// track declares.
+func (s *webmWalk) frame(t *webmTrackInfo, from, to int64) error {
+	if t.coded == nil {
+		return nil
+	}
+	b, err := s.read(from, min(to-from, codedHeader))
+	if err != nil {
+		return err
+	}
+	size, err := t.coded(b)
+	if err != nil || !size.key {
+		return err
+	}
+	t.keyed = true
+	return canvas(size.w, size.h)
 }
 
 func (s *webmWalk) group(group element, at uint64) error {
-	alpha, blocks := false, 0
+	var track *webmTrackInfo
+	blocks := 0
 	var additions []element
 	if err := s.elements(group.payload, group.end, func(e element) error {
 		switch e.id {
@@ -431,7 +469,7 @@ func (s *webmWalk) group(group element, at uint64) error {
 			if blocks++; blocks > 1 {
 				return malformed("a group of several blocks")
 			}
-			alpha, err = s.block(e, at)
+			track, err = s.block(e, at)
 			return err
 		case 0x9B, 0xFB, 0x75A2: // BlockDuration, ReferenceBlock, DiscardPadding
 			if e.end-e.payload > 8 {
@@ -449,7 +487,7 @@ func (s *webmWalk) group(group element, at uint64) error {
 		return err
 	}
 	for _, a := range additions {
-		if !alpha {
+		if track == nil || !track.alpha {
 			s.void(a)
 			continue
 		}
@@ -458,7 +496,7 @@ func (s *webmWalk) group(group element, at uint64) error {
 				s.void(m)
 				return nil
 			}
-			return s.webmAlphaOnly(m)
+			return s.webmAlphaOnly(m, track)
 		}); err != nil {
 			return err
 		}
@@ -467,16 +505,19 @@ func (s *webmWalk) group(group element, at uint64) error {
 }
 
 // webmAlphaOnly keeps a BlockMore that holds the alpha channel (id 1, also
-// the default) and voids any other.
-func (s *clip) webmAlphaOnly(more element) error {
+// the default), a picture of its own, and voids any other.
+func (s *webmWalk) webmAlphaOnly(more element, track *webmTrackInfo) error {
 	id := uint64(1)
-	var other []element
+	var other, pictures []element
 	if err := s.elements(more.payload, more.end, func(e element) error {
 		var err error
 		switch e.id {
 		case webmAddID:
 			id, err = s.uintOf(e)
 		case webmAddition:
+			if pictures = append(pictures, e); len(pictures) > 1 {
+				return malformed("a second element %X", e.id)
+			}
 		default:
 			if other = append(other, e); len(other) > 8 {
 				return malformed("element %X", e.id)
@@ -492,6 +533,11 @@ func (s *clip) webmAlphaOnly(more element) error {
 	}
 	for _, e := range other {
 		s.void(e)
+	}
+	for _, e := range pictures {
+		if err := s.frame(track, e.payload, e.end); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -531,7 +577,7 @@ func (s *clip) vorbisComment(e element) error {
 }
 
 // webmTrack checks one track and notes its number in tracks.
-func (s *clip) webmTrack(track element, tracks map[uint64]bool) error {
+func (s *clip) webmTrack(track element, tracks map[uint64]*webmTrackInfo) error {
 	if err := s.keep(track.payload, track.end, webmTrackKeep); err != nil {
 		return err
 	}
@@ -619,7 +665,11 @@ func (s *clip) webmTrack(track element, tracks map[uint64]bool) error {
 	if _, dup := tracks[number]; dup || number == 0 {
 		return malformed("track number %d", number)
 	}
-	tracks[number] = kind == 1 && alpha == 1
+	info := &webmTrackInfo{alpha: kind == 1 && alpha == 1}
+	if kind == 1 {
+		info.coded = map[string]func([]byte) (codedSize, error){"V_VP8": vp8Size, "V_VP9": vp9Size}[codec]
+	}
+	tracks[number] = info
 	switch kind {
 	case 1:
 		if !webmVideoCodecs[codec] {

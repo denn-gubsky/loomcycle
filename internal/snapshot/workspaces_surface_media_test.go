@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -225,4 +226,49 @@ func exifChunk() []byte {
 	c := crc32.ChecksumIEEE(append([]byte("eXIf"), data...))
 	b.Write([]byte{byte(c >> 24), byte(c >> 16), byte(c >> 8), byte(c)})
 	return b.Bytes()
+}
+
+// Video, audio and captions stay behind (RFC IR ruling R5): a clip, which is
+// held in parts, is listed and does not fail the capture; its poster travels.
+func TestSnapshotSurface_AClipIsListedNotCarried(t *testing.T) {
+	ctx := context.Background()
+	w, id, a, _, _ := parkedWithMedia(t)
+	st, err := store.NewSurfaceMediaStage(ctx, w.st, "acme", 5, 1<<30)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Fill(strings.NewReader("video")); err != nil {
+		t.Fatal(err)
+	}
+	clip, err := st.Commit(store.SurfaceMedia{MediaType: media.TypeMP4, DurationMS: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	vtt := store.SurfaceMedia{TenantID: "acme", SHA256: sum([]byte("WEBVTT")), MediaType: media.TypeVTT, Size: 6, Data: []byte("WEBVTT")}
+	if _, err := w.st.SurfaceMediaPut(ctx, vtt, 1<<30); err != nil {
+		t.Fatal(err)
+	}
+	e, err := w.st.WorkspaceExposureGet(ctx, "acme", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree := fmt.Sprintf(`{"rev":2,"root":{"id":"r","type":"stack","children":[{"id":"v","type":"video","src":{"media":%q,"duration_ms":1000},"poster":{"media":%q},"captions":[{"src":{"media":%q},"lang":"en"}]}]}}`, clip.SHA256, a.SHA256, vtt.SHA256)
+	if ok, err := w.st.WorkspaceExposureSetTree(ctx, "acme", id, e.FluidTree, &tree); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	rows, err := w.st.WorkspaceExposureGet(ctx, "acme", id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row, err := w.st.WorkspaceGet(ctx, "acme", rows.WorkspaceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := captureParkedSurface(ctx, w.st, row, &mediaBudget{left: 1 << 20, carried: map[string]bool{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Media) != 1 || got.Media[0].SHA256 != a.SHA256 || !slices.Equal(got.MediaOmitted, []string{clip.SHA256, vtt.SHA256}) && !slices.Equal(got.MediaOmitted, []string{vtt.SHA256, clip.SHA256}) {
+		t.Errorf("carried %d, omitted %v; want the poster carried, the clip and captions listed", len(got.Media), got.MediaOmitted)
+	}
 }

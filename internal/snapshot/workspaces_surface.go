@@ -53,8 +53,8 @@ type WorkspaceSurfaceEntry struct {
 	Members        []WorkspaceSurfaceMemberEntry `json:"members"`
 	Assets         []WorkspaceSurfaceAssetEntry  `json:"assets"`
 	// Media are the pinned pictures its tree shows (RFC IR §4.11), within
-	// the capture's media bound; MediaOmitted names those over it, which a
-	// restored surface draws missing.
+	// the capture's media bound; MediaOmitted names those over it and every
+	// video, sound and caption file, which a restored surface draws missing.
 	Media        []WorkspaceSurfaceMediaEntry `json:"media,omitempty"`
 	MediaOmitted []string                     `json:"media_omitted,omitempty"`
 }
@@ -181,7 +181,12 @@ func captureParkedSurface(ctx context.Context, s store.Store, r store.WorkspaceR
 			if budget.carried[key] {
 				continue
 			}
-			m, err := s.SurfaceMediaGet(ctx, e.TenantID, sha)
+			// Asked first: video, audio and captions stay behind (RFC IR
+			// ruling R5), and are not read to find that out.
+			m, err := s.SurfaceMediaStat(ctx, e.TenantID, sha)
+			if err == nil && strings.HasPrefix(m.MediaType, "image/") {
+				m, err = s.SurfaceMediaGet(ctx, e.TenantID, sha)
+			}
 			var nf *store.ErrNotFound
 			if errors.As(err, &nf) {
 				continue
@@ -189,7 +194,7 @@ func captureParkedSurface(ctx context.Context, s store.Store, r store.WorkspaceR
 			if err != nil {
 				return nil, err
 			}
-			if m.Size > budget.left {
+			if m.Data == nil || m.Size > budget.left {
 				out.MediaOmitted = append(out.MediaOmitted, sha)
 				continue
 			}
@@ -339,7 +344,7 @@ func restoredMedia(ctx context.Context, s store.Store, tenantID string, sec *Wor
 		want[sha] = true
 	}
 	if len(sec.MediaOmitted) > 0 {
-		note(fmt.Sprintf("%d of its pictures were over the snapshot's media bound; they draw missing", len(sec.MediaOmitted)))
+		note(fmt.Sprintf("%d of its pinned files did not travel: a snapshot carries pictures only, and those within its media bound; one this host does not hold draws missing", len(sec.MediaOmitted)))
 	}
 	if b == nil && len(sec.Media) > 0 {
 		note("this host keeps no surface media (workspace.surface.media is off); its pictures draw missing")

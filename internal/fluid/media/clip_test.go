@@ -364,7 +364,7 @@ const cluster = "\x1F\x43\xB6\x75"
 func TestCheckClip_WebMKeepsOnlyWhatPlaysIt(t *testing.T) {
 	secret := []byte("SECRETHERE")
 	webm := sample(t, "vp9-opus.webm")
-	block := el("\xA1", 0x81, 0, 0, 0, 1)
+	block := el("\xA1", 0x81, 0, 0, 0, 0x84) // an inter frame
 	for name, b := range map[string][]byte{
 		"unknown in a cluster": inside(t, webm, cluster, el("\x7E\x7B", secret...)),
 		"void in a cluster":    inside(t, webm, cluster, el("\xEC", secret...)),

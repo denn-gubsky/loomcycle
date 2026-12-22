@@ -120,6 +120,9 @@ func (d *Document) bindingImagesNoProvision(ctx context.Context, key sqlmem.Scop
 // (an image put in git over its link). A refusal (an unsupported type, an image
 // over the size cap) is answered as the reason, and nothing is written.
 func (d *Document) pullGitImage(ctx context.Context, key sqlmem.ScopeKey, mscope store.MemoryScope, id string, p incomingPart) (string, error) {
+	if !validImageMediaTypes[p.c.assetMediaType] {
+		return fmt.Sprintf("%q is not an image type a document holds", p.c.assetMediaType), nil
+	}
 	res, err := d.setAsset(ctx, key, mscope, docInput{ID: id, MediaType: p.c.assetMediaType, Data: p.c.assetData})
 	if err != nil {
 		return "", err
@@ -147,7 +150,7 @@ func keptImages(in docInput, images string, old syncBinding, bound bool) string 
 // answers true: local_ahead costs one push that writes nothing.
 func (d *Document) documentHasImage(ctx context.Context, key sqlmem.ScopeKey, docID string) bool {
 	res, err := d.query(ctx, key, `SELECT 1 FROM chunk_assets a JOIN chunks c ON c.deleted_at IS NULL AND c.id = a.chunk_id
-		WHERE c.document_id = ? LIMIT 1`, docID)
+		WHERE c.document_id = ? AND a.media_type LIKE 'image/%' LIMIT 1`, docID)
 	return err != nil || len(res.Rows) > 0
 }
 

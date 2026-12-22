@@ -4,7 +4,7 @@ import "@loomcycle/code-editor/styles.css";
 import type { BrowseScope, ChunkDetail, DocScope } from "../types";
 import { useExplorerData } from "../lib/dataLayer";
 import MermaidDiagram from "./Mermaid";
-import { isSupportedImage, readImageAsBase64 } from "../lib/imageUpload";
+import { isImageChunk, isSupportedImage, readImageAsBase64 } from "../lib/imageUpload";
 import { useExT } from "../i18n/text";
 
 // The shared code editor (RFC FW), loaded when a chunk is first edited: the
@@ -56,7 +56,7 @@ export default function ChunkEditorModal({ chunk, scope, browse, onClose, onSave
   const [conflict, setConflict] = useState(false);
 
   const isMermaid = type === "mermaid";
-  const isImage = type === "image" || !!chunk.asset;
+  const isImage = isImageChunk(type, chunk.asset);
   const bodyLanguage: EditorLanguage = isMermaid || isImage ? "text" : "markdown";
 
   // RFC BO — a debounced copy of the body drives the live Mermaid preview so it
