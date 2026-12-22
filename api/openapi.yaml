@@ -655,12 +655,13 @@ paths:
           schema: { type: string, enum: [agent, user, tenant] }
       responses:
         "200":
-          description: The stored image bytes (whitelisted media type; nosniff).
+          description: The stored image bytes (whitelisted media type; nosniff; a sandbox policy).
           content:
             image/png: { schema: { type: string, format: binary } }
             image/jpeg: { schema: { type: string, format: binary } }
             image/gif: { schema: { type: string, format: binary } }
             image/webp: { schema: { type: string, format: binary } }
+            image/svg+xml: { schema: { type: string } }
         "404":
           description: Missing, wrong-scope, or non-image chunk (opaque — no cross-scope probing).
         "401": { $ref: "#/components/responses/Unauthorized" }
