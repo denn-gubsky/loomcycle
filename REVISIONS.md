@@ -4584,7 +4584,7 @@ v1.119.0 rewrapped every unpeppered operator-token row at the first boot under a
 - **Safe while servers run.** Two runs at once wrap a row once, and a running server logs a rewrapped token in at once, with no restart.
 - **The v1.119.0 marker row is no longer read.** A deployment that has one keeps it; nothing needs removing.
 - **What this does not stop:** the review shows what a row grants, not whose token it holds. Someone who can write the database and replaces a genuine pre-pepper row's hash before you review it gets that row rewrapped for a token of their choosing. A change after the review is caught, by both the per-row fingerprint and the digest.
-- See "Token pepper" in [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md#token-pepper).
+- See "Token pepper" in [`docs/CONFIGURATION.md`](docs/configuration/operator-tokens.md#token-pepper).
 
 ### A config reload keeps an admin credential in config (#2013, #2016)
 

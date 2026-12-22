@@ -15,7 +15,7 @@ import (
 
 // envCensusExempt names LOOMCYCLE_* string literals in the Go sources that are
 // NOT knobs an operator sets on the runtime, each with the reason. Everything
-// else the census finds must be documented in docs/CONFIGURATION.md. Keep this
+// else the census finds must be documented in docs/configuration/. Keep this
 // list short: a name the runtime reads belongs in the docs, not here.
 var envCensusExempt = map[string]string{
 	// `loomcycle import claude-code` pre-allows these names in its advisory
@@ -106,18 +106,25 @@ func envNamesInSources(t *testing.T, roots ...string) map[string]string {
 	return found
 }
 
-// TestEnvCensus_EveryReadNameIsDocumented holds docs/CONFIGURATION.md to the
-// code: an environment variable the runtime reads that the configuration guide
+// TestEnvCensus_EveryReadNameIsDocumented holds the configuration guide
+// (docs/CONFIGURATION.md and the pages in docs/configuration/) to the code: an environment variable the runtime reads that the configuration guide
 // never names is a knob an operator cannot find.
 func TestEnvCensus_EveryReadNameIsDocumented(t *testing.T) {
 	repo := filepath.Join("..", "..")
-	doc, err := os.ReadFile(filepath.Join(repo, "docs", "CONFIGURATION.md"))
-	if err != nil {
-		t.Fatalf("read CONFIGURATION.md: %v", err)
+	pages, err := filepath.Glob(filepath.Join(repo, "docs", "configuration", "*.md"))
+	if err != nil || len(pages) == 0 {
+		t.Fatalf("no configuration pages found (err %v)", err)
 	}
 	documented := map[string]bool{}
-	for _, m := range regexp.MustCompile(`LOOMCYCLE_[A-Z0-9_]*[A-Z0-9]`).FindAllString(string(doc), -1) {
-		documented[m] = true
+	nameRE := regexp.MustCompile(`LOOMCYCLE_[A-Z0-9_]*[A-Z0-9]`)
+	for _, page := range append(pages, filepath.Join(repo, "docs", "CONFIGURATION.md")) {
+		doc, err := os.ReadFile(page)
+		if err != nil {
+			t.Fatalf("read %s: %v", page, err)
+		}
+		for _, m := range nameRE.FindAllString(string(doc), -1) {
+			documented[m] = true
+		}
 	}
 
 	found := envNamesInSources(t, filepath.Join(repo, "cmd"), filepath.Join(repo, "internal"))
@@ -139,8 +146,8 @@ func TestEnvCensus_EveryReadNameIsDocumented(t *testing.T) {
 	}
 	sort.Strings(missing)
 	if len(missing) > 0 {
-		t.Errorf("%d LOOMCYCLE_* names read in code are not documented in docs/CONFIGURATION.md "+
-			"(add a row to the environment variable reference, or an exemption with its reason):\n  %s",
+		t.Errorf("%d LOOMCYCLE_* names read in code are not documented in docs/configuration/ "+
+			"(add a row to environment-reference.md or the page of its feature, or an exemption with its reason):\n  %s",
 			len(missing), strings.Join(missing, "\n  "))
 	}
 
