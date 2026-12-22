@@ -11069,6 +11069,8 @@ export interface RoutingResponse {
   embedder?: RoutingEmbedder;
   /** The decision models. Absent when none are configured. */
   decision?: RoutingDecision;
+  /** The generation profiles. Absent when nothing generates media. */
+  media?: RoutingMedia;
 }
 
 /** The memory embedder in {@link RoutingResponse}. `state` is what its calls
@@ -11110,6 +11112,29 @@ export interface RoutingDecisionModel {
   available?: boolean;
   reachable?: boolean;
   /** The provider's model list carries the model (for Ollama: it is pulled). */
+  listed?: boolean;
+}
+
+/** The generation profiles in {@link RoutingResponse}. */
+export interface RoutingMedia {
+  profiles: RoutingMediaProfile[];
+}
+
+/** One generation profile. `reachable` is its provider's probe, absent when the
+ *  provider was never probed. `listed` says whether the provider's model list
+ *  carries the model, absent when there is no list to read; a call is made
+ *  either way. Under the operator-key gate a tenant sees only the profiles it
+ *  can key. */
+export interface RoutingMediaProfile {
+  /** What a `Media` call names. */
+  name: string;
+  /** picture | vector | sound | music */
+  makes: string;
+  /** What a call that names only `makes` gets. */
+  default?: boolean;
+  provider: string;
+  model: string;
+  reachable?: boolean;
   listed?: boolean;
 }
 

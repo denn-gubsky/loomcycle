@@ -165,6 +165,7 @@ describe("models, routing, provider models", () => {
           },
         ],
         operator_key_restricted: true,
+        media: { profiles: [{ name: "draft", makes: "picture", default: true, provider: "media-local", model: "z", reachable: true, listed: false }] },
       }),
     ]);
 
@@ -175,6 +176,7 @@ describe("models, routing, provider models", () => {
     const top = res.user_tiers[0]!.tiers[0]!.cascade[0]!;
     expect(top.selected).toBe(true);
     expect(top.throughput!.samples).toBe(4);
+    expect(res.media!.profiles[0]!.makes).toBe("picture");
 
     const { url, init } = call(fetchMock);
     expect(url).toBe(`${BASE}/v1/_routing`);

@@ -201,6 +201,7 @@ function stubServer() {
           search: [{ provider: "brave", primary: true, available: false, selected: false, last_error: "connection refused" }],
           embedder: { provider: "ollama", model: "nomic-embed-text", alias: "embed", state: "failing", calls: 10, failures: 2, last_failure_kind: "timeout", dimension: 768 },
           decision: { models: [{ name: "fast", provider: "openai", model: "deepseek-chat", default: true, reachable: true, listed: false, available: false }] },
+          media: { profiles: [{ name: "fast", makes: "picture", default: true, provider: "openai", model: "deepseek-chat", reachable: true, listed: false }] },
         });
       }
       if (url === "/healthz") return json({ ok: true, metrics_enabled: true });
@@ -289,7 +290,7 @@ describe("cost & models in the pseudo-locale", () => {
       expect(findUntranslatedText(el, { allow: ALLOW })).toEqual([]);
     }
     const leaves = [...el.querySelectorAll("[role=tree] .etree-name")].map((n) => n.textContent ?? "");
-    for (const name of leaves.slice(-3)) {
+    for (const name of leaves.slice(-4)) {
       await select(el, (n) => n === name);
       expect(findUntranslatedText(el, { allow: ALLOW })).toEqual([]);
     }
