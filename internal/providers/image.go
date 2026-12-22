@@ -59,7 +59,8 @@ type ImageReference struct {
 }
 
 // ImageResponse is the engine's picture as it came, bounded and not parsed,
-// what it reported for billing, and whose key paid.
+// what it reported for billing, and whose key paid. With ErrGenerationUnknown
+// only the key is set, so a call that may have been billed can be charged.
 type ImageResponse struct {
 	Image []byte
 	// SeedSent reports that Seed went out with the request. When it did not,
