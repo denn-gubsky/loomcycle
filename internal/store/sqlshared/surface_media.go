@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"sort"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -261,15 +260,9 @@ func SurfaceMediaRelease(ctx context.Context, db DB, tenantID string, shas []str
 	for _, sha := range shas {
 		keys = append(keys, surfaceMediaKey{tenant: tenantID, sha: sha})
 	}
-	var removed int
-	var freed int64
-	err := db.InTx(ctx, func(tx Querier) error {
-		var err error
-		removed, freed, err = deleteUnreferencedSurfaceMedia(ctx, tx, keys, nil)
-		return err
-	})
+	removed, freed, err := deleteUnreferencedSurfaceMedia(ctx, db, keys, nil)
 	if err != nil {
-		return 0, 0, fmt.Errorf("surface_media release: %w", err)
+		return removed, freed, fmt.Errorf("surface_media release: %w", err)
 	}
 	return removed, freed, nil
 }
@@ -282,98 +275,98 @@ func SurfaceMediaCollect(ctx context.Context, db DB, olderThan time.Time, limit 
 	if limit <= 0 {
 		return 0, 0, nil
 	}
-	var removed int
-	var freed int64
-	err := db.InTx(ctx, func(tx Querier) error {
-		d := tx.Dialect()
-		rows, err := tx.Query(ctx, `SELECT m.tenant_id, m.sha256 FROM surface_media m
-			WHERE m.created_at < ? AND NOT EXISTS (
-				SELECT 1 FROM surface_media_refs r WHERE r.tenant_id = m.tenant_id AND r.sha256 = m.sha256)
-			ORDER BY m.created_at LIMIT ?`, d.TimeArg(olderThan), limit)
-		if err != nil {
-			return err
-		}
-		var keys []surfaceMediaKey
-		for rows.Next() {
-			var k surfaceMediaKey
-			if err := rows.Scan(&k.tenant, &k.sha); err != nil {
-				rows.Close()
-				return err
-			}
-			keys = append(keys, k)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		removed, freed, err = deleteUnreferencedSurfaceMedia(ctx, tx, keys, &olderThan)
-		return err
-	})
+	keys, err := unreferencedSurfaceMedia(ctx, db, olderThan, limit)
 	if err != nil {
 		return 0, 0, fmt.Errorf("surface_media collect: %w", err)
+	}
+	removed, freed, err := deleteUnreferencedSurfaceMedia(ctx, db, keys, &olderThan)
+	if err != nil {
+		return removed, freed, fmt.Errorf("surface_media collect: %w", err)
 	}
 	return removed, freed, nil
 }
 
-// deleteUnreferencedSurfaceMedia deletes the candidate keys, each tenant's
-// under its usage row lock. The candidates were read before the locks were
-// held, so each delete re-checks that the row is still unreferenced (and,
-// with olderThan, still old: a put since restarted its grace) and counts only
-// the rows it removed. Tenants are locked in sorted order so two collectors
-// never wait on each other's locks in a cycle.
-func deleteUnreferencedSurfaceMedia(ctx context.Context, tx Querier, keys []surfaceMediaKey, olderThan *time.Time) (int, int64, error) {
-	sort.Slice(keys, func(i, j int) bool {
-		if keys[i].tenant != keys[j].tenant {
-			return keys[i].tenant < keys[j].tenant
+func unreferencedSurfaceMedia(ctx context.Context, q Querier, olderThan time.Time, limit int) ([]surfaceMediaKey, error) {
+	rows, err := q.Query(ctx, `SELECT m.tenant_id, m.sha256 FROM surface_media m
+		WHERE m.created_at < ? AND NOT EXISTS (
+			SELECT 1 FROM surface_media_refs r WHERE r.tenant_id = m.tenant_id AND r.sha256 = m.sha256)
+		ORDER BY m.created_at LIMIT ?`, q.Dialect().TimeArg(olderThan), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var keys []surfaceMediaKey
+	for rows.Next() {
+		var k surfaceMediaKey
+		if err := rows.Scan(&k.tenant, &k.sha); err != nil {
+			return nil, err
 		}
-		return keys[i].sha < keys[j].sha
-	})
-	d := tx.Dialect()
+		keys = append(keys, k)
+	}
+	return keys, rows.Err()
+}
+
+// deleteUnreferencedSurfaceMedia deletes the candidate keys, each in a
+// transaction of its own: a medium may be a video of 2 GiB, and a batch of
+// them in one would hold SQLite's one write lock (or, on Postgres, the
+// tenants' usage rows) for longer than the other writers wait. One that
+// fails does not keep the rest: the counts are of what went, beside the
+// joined errors.
+func deleteUnreferencedSurfaceMedia(ctx context.Context, db DB, keys []surfaceMediaKey, olderThan *time.Time) (int, int64, error) {
 	var removed int
 	var freed int64
-	for i := 0; i < len(keys); {
-		tenant := keys[i].tenant
-		if err := lockSurfaceMediaUsage(ctx, tx, tenant); err != nil {
-			return 0, 0, err
+	var errs []error
+	for _, k := range keys {
+		var size int64
+		var gone bool
+		err := db.InTx(ctx, func(tx Querier) error {
+			var err error
+			size, gone, err = deleteSurfaceMediaIfUnreferenced(ctx, tx, k, olderThan)
+			return err
+		})
+		if err != nil {
+			errs = append(errs, err)
+			if ctx.Err() != nil {
+				break
+			}
+			continue
 		}
-		var tenantFreed int64
-		for ; i < len(keys) && keys[i].tenant == tenant; i++ {
-			var size int64
-			var blob string
-			err := tx.QueryRow(ctx, `SELECT size, blob_id FROM surface_media WHERE tenant_id = ? AND sha256 = ?`, tenant, keys[i].sha).Scan(&size, &blob)
-			if IsNoRows(err) {
-				continue
-			}
-			if err != nil {
-				return 0, 0, err
-			}
-			query := `DELETE FROM surface_media WHERE tenant_id = ? AND sha256 = ? AND NOT EXISTS (
-				SELECT 1 FROM surface_media_refs r WHERE r.tenant_id = surface_media.tenant_id AND r.sha256 = surface_media.sha256)`
-			args := []any{tenant, keys[i].sha}
-			if olderThan != nil {
-				query += ` AND created_at < ?`
-				args = append(args, d.TimeArg(*olderThan))
-			}
-			n, err := tx.Exec(ctx, query, args...)
-			if err != nil {
-				return 0, 0, err
-			}
-			if n == 1 {
-				if blob != "" {
-					if _, err := tx.Exec(ctx, `DELETE FROM surface_media_parts WHERE blob_id = ?`, blob); err != nil {
-						return 0, 0, err
-					}
-				}
-				removed++
-				tenantFreed += size
-			}
-		}
-		if tenantFreed > 0 {
-			if _, err := tx.Exec(ctx, `UPDATE surface_media_usage SET bytes = bytes - ? WHERE tenant_id = ?`, tenantFreed, tenant); err != nil {
-				return 0, 0, err
-			}
-			freed += tenantFreed
+		if gone {
+			removed++
+			freed += size
 		}
 	}
-	return removed, freed, nil
+	return removed, freed, errors.Join(errs...)
+}
+
+// deleteSurfaceMediaIfUnreferenced deletes k under its tenant's usage row
+// lock. The candidate was read before the lock was held, so the delete
+// re-checks that the row is still unreferenced (and, with olderThan, still
+// old: a put since restarted its grace).
+func deleteSurfaceMediaIfUnreferenced(ctx context.Context, tx Querier, k surfaceMediaKey, olderThan *time.Time) (int64, bool, error) {
+	if err := lockSurfaceMediaUsage(ctx, tx, k.tenant); err != nil {
+		return 0, false, err
+	}
+	var size int64
+	var blob string
+	err := tx.QueryRow(ctx, `SELECT size, blob_id FROM surface_media WHERE tenant_id = ? AND sha256 = ?`, k.tenant, k.sha).Scan(&size, &blob)
+	if IsNoRows(err) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	query := `DELETE FROM surface_media WHERE tenant_id = ? AND sha256 = ? AND NOT EXISTS (
+		SELECT 1 FROM surface_media_refs r WHERE r.tenant_id = surface_media.tenant_id AND r.sha256 = surface_media.sha256)`
+	args := []any{k.tenant, k.sha}
+	if olderThan != nil {
+		query += ` AND created_at < ?`
+		args = append(args, tx.Dialect().TimeArg(*olderThan))
+	}
+	n, err := tx.Exec(ctx, query, args...)
+	if err != nil || n == 0 {
+		return 0, false, err
+	}
+	// A picture has no parts: its blob id '' matches none.
+	return size, true, dropSurfaceMediaBlob(ctx, tx, k.tenant, blob, size)
 }

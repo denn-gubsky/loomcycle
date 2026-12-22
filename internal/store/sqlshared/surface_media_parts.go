@@ -99,6 +99,13 @@ func SurfaceMediaStageCommit(ctx context.Context, db DB, id string, m store.Surf
 	if err := db.QueryRow(ctx, `SELECT size FROM surface_media_stages WHERE id = ?`, id).Scan(&m.Size); err != nil {
 		return store.SurfaceMedia{}, surfaceMediaErr("commit", NotFound(err, "surface_media_stage", id))
 	}
+	var parts int64
+	if err := db.QueryRow(ctx, `SELECT COUNT(*) FROM surface_media_parts WHERE blob_id = ?`, id).Scan(&parts); err != nil {
+		return store.SurfaceMedia{}, surfaceMediaErr("commit", err)
+	}
+	if want := (m.Size + store.SurfaceMediaPartSize - 1) / store.SurfaceMediaPartSize; parts != want {
+		return store.SurfaceMedia{}, fmt.Errorf("surface_media commit: the stage holds %d of its %d parts", parts, want)
+	}
 	// Outside the transaction: hashing a long file must not hold the tenant's
 	// lock. The seal is what keeps the parts as hashed until the commit.
 	h := sha256.New()
@@ -219,6 +226,7 @@ func SurfaceMediaStageCollect(ctx context.Context, db DB, olderThan time.Time, l
 	}
 	var removed int
 	var freed int64
+	var errs []error
 	for _, s := range stages {
 		var size int64
 		var gone bool
@@ -228,14 +236,20 @@ func SurfaceMediaStageCollect(ctx context.Context, db DB, olderThan time.Time, l
 			return err
 		})
 		if err != nil {
-			return removed, freed, surfaceMediaErr("stage collect", err)
+			// The next ones still go: the oldest is first in every sweep, and
+			// must not keep the rest's reservations by failing.
+			errs = append(errs, err)
+			if ctx.Err() != nil {
+				break
+			}
+			continue
 		}
 		if gone {
 			removed++
 			freed += size
 		}
 	}
-	return removed, freed, nil
+	return removed, freed, surfaceMediaErr("stage collect", errors.Join(errs...))
 }
 
 // SurfaceMediaStat is tenantID's media sha256 without its bytes.

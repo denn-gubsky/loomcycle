@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"io"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/store/sqlshared"
 	"github.com/denn-gubsky/loomcycle/internal/store/storetest"
 )
 
@@ -116,5 +118,60 @@ func TestSurfaceMedia_AStoreFromBeforePartsKeepsItsPictures(t *testing.T) {
 	}
 	if b, err := io.ReadAll(store.OpenSurfaceMedia(ctx, s, m)); err != nil || !bytes.Equal(b, want) {
 		t.Errorf("read in parts: %v %v", b, err)
+	}
+}
+
+// firstTxFails is a DB whose first transaction fails; txs counts them.
+type firstTxFails struct {
+	sqlshared.DB
+	txs int
+}
+
+func (d *firstTxFails) InTx(ctx context.Context, fn func(sqlshared.Querier) error) error {
+	if d.txs++; d.txs == 1 {
+		return errors.New("busy")
+	}
+	return d.DB.InTx(ctx, fn)
+}
+
+// A sweep takes a transaction per file, so a batch of long videos never
+// holds the one write lock throughout, and a file it cannot delete does not
+// keep the ones behind it.
+func TestSurfaceMedia_ASweepDeletesEachFileOnItsOwn(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	defer s.Close()
+	later := time.Now().Add(time.Hour)
+	stage := func(b byte) *store.SurfaceMediaStage {
+		t.Helper()
+		st, err := store.NewSurfaceMediaStage(ctx, s, "t1", 10, 1000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.Fill(bytes.NewReader(bytes.Repeat([]byte{b}, 10))); err != nil {
+			t.Fatal(err)
+		}
+		return st
+	}
+	for i := range byte(3) {
+		if _, err := stage(i).Commit(store.SurfaceMedia{MediaType: "video/mp4"}); err != nil {
+			t.Fatal(err)
+		}
+		stage(10 + i)
+	}
+	for name, collect := range map[string]func(context.Context, sqlshared.DB, time.Time, int) (int, int64, error){
+		"media":  sqlshared.SurfaceMediaCollect,
+		"stages": sqlshared.SurfaceMediaStageCollect,
+	} {
+		db := &firstTxFails{DB: s.shared()}
+		if n, freed, err := collect(ctx, db, later, 10); err == nil || n != 2 || freed != 20 || db.txs != 3 {
+			t.Errorf("%s: %d removed, %d bytes, %d transactions, %v; want 2, 20, 3 and the failure", name, n, freed, db.txs, err)
+		}
+		if n, _, err := collect(ctx, s.shared(), later, 10); err != nil || n != 1 {
+			t.Errorf("%s, the next sweep: %d %v", name, n, err)
+		}
+	}
+	if n, err := s.SurfaceMediaUsage(ctx, "t1"); err != nil || n != 0 {
+		t.Errorf("usage after: %d %v", n, err)
 	}
 }

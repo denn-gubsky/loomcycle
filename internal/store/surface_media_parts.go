@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"time"
 )
 
 // SurfaceMediaPartSize is the size of every part of a medium but its last.
@@ -168,5 +169,7 @@ func (st *SurfaceMediaStage) Commit(m SurfaceMedia) (SurfaceMedia, error) {
 // Drop abandons the stage and gives its bytes back, also when the stage's
 // own context is over. After a Commit it does nothing.
 func (st *SurfaceMediaStage) Drop() error {
-	return st.s.SurfaceMediaStageDrop(context.WithoutCancel(st.ctx), st.tenant, st.id)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(st.ctx), 30*time.Second)
+	defer cancel()
+	return st.s.SurfaceMediaStageDrop(ctx, st.tenant, st.id)
 }

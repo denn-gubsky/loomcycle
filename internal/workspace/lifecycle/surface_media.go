@@ -38,7 +38,7 @@ func (m *Manager) sweepSurfaceMedia(ctx context.Context) {
 		return
 	}
 	if n, b, err := c.SurfaceMediaStageCollect(ctx, m.now().Add(-surfaceMediaStageGrace), surfaceMediaBatch); err != nil {
-		m.log.Warn("cannot collect abandoned surface media stages", "err", err)
+		m.log.Warn("cannot collect abandoned surface media stages", "err", err, "removed", n, "bytes", b)
 	} else if n > 0 {
 		m.log.Info("collected abandoned surface media stages", "removed", n, "bytes", b)
 	}
@@ -48,7 +48,7 @@ func (m *Manager) sweepSurfaceMedia(ctx context.Context) {
 	for range surfaceMediaBatches {
 		n, b, err := c.SurfaceMediaCollect(ctx, before, surfaceMediaBatch)
 		if err != nil {
-			m.log.Warn("cannot collect unreferenced surface media", "err", err)
+			m.log.Warn("cannot collect unreferenced surface media", "err", err, "removed", removed+n, "bytes", freed+b)
 			return
 		}
 		removed += n

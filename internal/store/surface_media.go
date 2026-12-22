@@ -51,9 +51,9 @@ type SurfaceMediaStore interface {
 	// media stay until SurfaceMediaCollect removes the ones left unreferenced.
 	SurfaceMediaDropRefs(ctx context.Context, tenantID, exposureID string) error
 	// SurfaceMediaCollect removes, across tenants, at most limit media that no
-	// exposure refers to and whose CreatedAt is before olderThan, and lowers
-	// each tenant's usage in the same transaction. It reports how many rows
-	// and bytes it removed.
+	// exposure refers to and whose CreatedAt is before olderThan, each with
+	// its tenant's usage lowered in one transaction. One that fails does not
+	// keep the rest; the counts are of what went, also beside an error.
 	SurfaceMediaCollect(ctx context.Context, olderThan time.Time, limit int) (removed int, bytes int64, err error)
 	// SurfaceMediaOfSubject is the media subject's own surfaces (exposures
 	// whose user is subject) refer to in tenantID: only, those no other
@@ -78,7 +78,9 @@ type SurfaceMediaStore interface {
 	//
 	// SurfaceMediaStageOpen reserves size bytes against maxTenantBytes
 	// (*ErrSurfaceMediaQuota past it) and returns the new stage's id. The
-	// bytes count in the tenant's usage from here on.
+	// bytes count in the tenant's usage from here on. Unlike SurfaceMediaPut
+	// it can refuse bytes the tenant already holds: their hash is not known
+	// yet, so the copy needs its room until the commit drops it.
 	SurfaceMediaStageOpen(ctx context.Context, tenantID string, size, maxTenantBytes int64) (id string, err error)
 	// SurfaceMediaStagePut writes part idx, whole, replacing what it held.
 	// *ErrNotFound for a stage that is gone, another tenant's or sealed.
