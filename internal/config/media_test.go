@@ -11,11 +11,13 @@ const mediaBase = `
 providers:
   media-local: { driver: openai, base_url: "http://xollama:22434/v1" }
   claude: { driver: anthropic, api_key_env: ANTHROPIC_API_KEY }
+  goog: { driver: gemini, api_key_env: GEMINI_API_KEY }
 models:
   img-z:    { provider: media-local, model: "mannix/z-image:turbo", kind: image_generator, license: commercial }
   img-flux: { provider: media-local, model: "mannix/flux2-klein:4b", kind: image_generator }
   img-nc:   { provider: media-local, model: "nc", kind: image_generator, license: noncommercial }
   img-anth: { provider: claude, model: "x", kind: image_generator }
+  img-goog: { provider: goog, model: "gemini-nano-banana-3", kind: image_generator }
   img-glob: { provider: media-local, model_pattern: "z-*", kind: image_generator }
   sfx:      { provider: media-local, model: "sfx", kind: audio_generator }
   plain:    { provider: media-local, model: "chatty" }
@@ -93,6 +95,23 @@ func TestMedia_LoadRefuses(t *testing.T) {
 		if _, err := loadMedia(t, c.yaml); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: err = %v, want it to contain %q", name, err, c.want)
 		}
+	}
+}
+
+// TestMedia_AGeminiPictureProfileLoads — with a price that tells text and
+// picture tokens apart.
+func TestMedia_AGeminiPictureProfileLoads(t *testing.T) {
+	cfg, err := loadMedia(t, `
+pricing: { models: { "goog/gemini-nano-banana-3": { input: 1.50, output: 7.50, image_output: 30 } } }
+media: { profiles: { photo: { model: img-goog, makes: picture, sizes: [1k, 2k], transparent: true, references: 14 } } }
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// RFC IT §12: a 1k picture with 1,714 thought tokens.
+	cost, _, ok := cfg.Pricing.CostGeneration("goog", "gemini-nano-banana-3", GenerationCounts{TextInput: 100, TextOutput: 1714, ImageOutput: 1120, Pieces: 1})
+	if !ok || math.Abs(cost-0.046605) > 1e-9 {
+		t.Errorf("cost = %v, priced %v", cost, ok)
 	}
 }
 

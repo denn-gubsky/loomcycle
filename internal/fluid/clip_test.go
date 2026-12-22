@@ -244,7 +244,7 @@ func TestSourceSites_AnUpdateTakesItsTargetsRole(t *testing.T) {
 
 // A length written for one file never stays beside another's hash.
 func TestWithMedia_DropsTheOldLength(t *testing.T) {
-	got, err := WithMedia(json.RawMessage(`{"inbox":"a.mp4","media":"`+clipSHA+`","duration_ms":9}`), clipSHA2)
+	got, err := WithMedia(json.RawMessage(`{"inbox":"a.mp4","media":"`+clipSHA+`","duration_ms":9}`), clipSHA2, 0)
 	if err != nil || string(got) != `{"inbox":"a.mp4","media":"`+clipSHA2+`"}` {
 		t.Errorf("%s, %v", got, err)
 	}

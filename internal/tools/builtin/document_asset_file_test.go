@@ -142,6 +142,8 @@ func TestDocument_SetAssetFromFileRefuses(t *testing.T) {
 	}
 	write("a.jpg", r.engine.pic) // a PNG under another name
 	write("notes.png", []byte("plain text"))
+	clip := "\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom"
+	write("clip.mp4", []byte(clip))
 	write("big.png", append(append([]byte{}, r.engine.pic...), make([]byte, 5000)...))
 	d.MaxAssetBytes = 4000
 
@@ -159,6 +161,7 @@ func TestDocument_SetAssetFromFileRefuses(t *testing.T) {
 		ctx              context.Context
 	}{
 		{"not a picture", `,"from_file":"volume:docs:notes.png"`, "text/plain", r.ctx},
+		{"a clip", `,"from_file":"volume:docs:clip.mp4"`, "is video/mp4", r.ctx},
 		{"over the cap", `,"from_file":"volume:docs:big.png"`, "over the 4000-byte limit", r.ctx},
 		{"another type", `,"media_type":"image/jpeg","from_file":"volume:docs:a.jpg"`, "not image/jpeg", r.ctx},
 		{"both ways", `,"data":"eA==","from_file":"volume:docs:a.jpg"`, "also carries data", r.ctx},
@@ -175,6 +178,12 @@ func TestDocument_SetAssetFromFileRefuses(t *testing.T) {
 	if _, data, _, _ := d.ReadAsset(r.ctx, "user", r.chunkID); string(data) != string(r.engine.pic) {
 		t.Error("a refused call changed the picture")
 	}
+	// A clip a chunk holds is no reference picture, and is not read to find out.
+	r.chunkID = r.chunk(t)
+	if out, res := r.set(t, r.ctx, `,"media_type":"video/mp4","data":"`+base64.StdEncoding.EncodeToString([]byte(clip))+`"`); res.IsError || out["type"] != "video" {
+		t.Fatalf("a clip: %s", res.Text)
+	}
+	r.refused(t, genArgs(`,"references":["document:user/`+r.chunkID+`"]`), "invalid_input", "holds no picture")
 	// The run's own inbox needs no Read tool, as for File.
 	ref := r.kept(t)
 	if _, res := r.set(t, noRead, `,"from_file":"`+ref+`"`); res.IsError {

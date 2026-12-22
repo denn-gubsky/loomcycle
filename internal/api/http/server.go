@@ -908,6 +908,10 @@ func (s *Server) maxRequestBytes() int64 {
 // an upload.
 const maxDocumentBytes = 8 << 20
 
+// maxClipAssetBody is the bound of a Document set_asset that carries a video
+// or a sound (RFC IR ruling R4): the clip in base64, and room for the rest.
+const maxClipAssetBody = (builtin.MaxClipAssetBytes+2)/3*4 + 64<<10
+
 func New(cfg *config.Config, pr ProviderResolver, builtinTools []tools.Tool, sem *concurrency.Semaphore, st store.Store) *Server {
 	s := &Server{
 		// Always present: an operator hitting Debug on a run must get either an

@@ -10,11 +10,9 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
-	"net/http/httptrace"
 	"net/textproto"
 	"slices"
 	"strings"
-	"sync/atomic"
 
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/providers/ratelimit"
@@ -48,12 +46,7 @@ func (d *Driver) GenerateImage(ctx context.Context, req providers.ImageRequest) 
 	}
 	paidBy := providers.ImageResponse{CredentialSource: credSource, CredentialScopeID: credScopeID}
 	client := d.audioHTTP()
-	// Whether the last attempt's request reached the wire: before that,
-	// nothing can have been made.
-	var sent atomic.Bool
 	attempt := func(c context.Context) (*http.Response, error) {
-		sent.Store(false)
-		c = httptrace.WithClientTrace(c, &httptrace.ClientTrace{WroteHeaders: func() { sent.Store(true) }})
 		build := func() (*http.Request, error) {
 			r, err := http.NewRequestWithContext(c, http.MethodPost, d.baseURL+path, bytes.NewReader(body))
 			if err != nil {
@@ -74,18 +67,9 @@ func (d *Driver) GenerateImage(ctx context.Context, req providers.ImageRequest) 
 		}
 		return client.Do(r)
 	}
-	answered := func(c context.Context) (*http.Response, error) {
-		resp, err := attempt(c)
-		if err == nil {
-			// The engine answered, so a cancel while a 429 is waited out
-			// leaves nothing unknown.
-			sent.Store(false)
-		}
-		return resp, err
-	}
-	resp, err := ratelimit.Do(ctx, ratelimit.Config{Provider: "openai", ParseHeader: ratelimit.OpenAIRetryAfter}, answered)
+	resp, unanswered, err := ratelimit.DoGeneration(ctx, ratelimit.Config{Provider: "openai", ParseHeader: ratelimit.OpenAIRetryAfter}, attempt)
 	if err != nil {
-		if sent.Load() {
+		if unanswered {
 			return paidBy, unknownImage(err)
 		}
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {

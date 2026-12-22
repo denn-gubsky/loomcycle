@@ -11,7 +11,7 @@ import type {
   DocScope,
   Principal,
 } from "../types";
-import { readImageAsBase64, imageFileFromPaste, isSupportedImage } from "../lib/imageUpload";
+import { readImageAsBase64, imageFileFromPaste, isImageChunk, isSupportedImage } from "../lib/imageUpload";
 import { useExplorerData } from "../lib/dataLayer";
 import { loadDocumentEdges } from "../lib/edgePages";
 import { landingChunk, type DocLocation } from "../lib/docTrail";
@@ -1697,7 +1697,7 @@ function ChunkBody({
     // RFC BO — a diagram chunk: body IS the Mermaid source.
     return detail.body ? <MermaidDiagram code={detail.body} /> : <p className="doc-empty-body">{t("chunk.emptyDiagram")}</p>;
   }
-  if (detail.type === "image" || detail.asset) {
+  if (isImageChunk(detail.type, detail.asset)) {
     return <ChunkImage detail={detail} scope={scope} browse={browse} />;
   }
   return detail.body ? <Markdown source={detail.body} /> : null;

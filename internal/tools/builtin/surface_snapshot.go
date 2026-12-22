@@ -455,6 +455,14 @@ func snapshotNotices(t fluid.Tree, in []workspace.SnapshotNotice) ([]map[string]
 		seen[key] = true
 		out = append(out, map[string]string{"node": n.Node, "kind": n.Kind})
 	}
+	// The core's own, from the tree: a video is drawn as its poster and
+	// never played, so one without shows nothing of itself.
+	for _, id := range fluid.VideosWithoutPoster(t) {
+		if len(out) == maxSnapshotNotices {
+			return out, true
+		}
+		out = append(out, map[string]string{"node": id, "kind": "media_poster_missing"})
+	}
 	return out, len(in) >= maxSnapshotNotices
 }
 

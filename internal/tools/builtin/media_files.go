@@ -62,7 +62,7 @@ func (m *Media) readReference(ctx context.Context, raw string) (providers.ImageR
 		if _, _, res, ok := (refStores{Docs: m.File.Docs}).readChunk(ctx, r); !ok {
 			return none, "", res, false
 		}
-		_, b, found, err := m.File.Docs.ReadAsset(ctx, r.scope, r.chunkID)
+		_, b, found, err := m.File.Docs.ReadImageAsset(ctx, r.scope, r.chunkID)
 		if err != nil {
 			slog.WarnContext(ctx, "media: a document's picture could not be read as a reference")
 			return fail(r.raw+" could not be read", "")

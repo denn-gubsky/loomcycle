@@ -144,7 +144,7 @@ func TestParseSource_KeyIgnoresTheHashAndWithMediaKeepsTheRest(t *testing.T) {
 	if _, ok := ParseSource([]byte(`"pics/a.png"`)); ok {
 		t.Error("a string parsed as a source")
 	}
-	raw, err := WithMedia([]byte(`{"document":{"scope":"user","chunk_id":"c1"},"media":"`+strings.Repeat("0", 64)+`"}`), testSHA)
+	raw, err := WithMedia([]byte(`{"document":{"scope":"user","chunk_id":"c1"},"media":"`+strings.Repeat("0", 64)+`"}`), testSHA, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

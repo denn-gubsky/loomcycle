@@ -41,7 +41,7 @@ func (e *mediaFakeEngine) GenerateImage(_ context.Context, r providers.ImageRequ
 	n := len(e.reqs)
 	e.reqs = append(e.reqs, r)
 	if n < len(e.errs) && e.errs[n] != nil {
-		return providers.ImageResponse{}, e.errs[n]
+		return providers.ImageResponse{Usage: e.usage}, e.errs[n]
 	}
 	return providers.ImageResponse{Image: e.pic, SeedSent: true, Usage: e.usage, CredentialSource: "operator"}, nil
 }
@@ -376,6 +376,23 @@ func TestMedia_WhatAFailedCallCounts(t *testing.T) {
 	}
 }
 
+// TestMedia_ARefusalTheEngineBilledIsCharged — else an agent could spend past
+// the limits on prompts that are blocked after the model has run.
+func TestMedia_ARefusalTheEngineBilledIsCharged(t *testing.T) {
+	r := newMediaRig(t)
+	r.ledger.each, r.ledger.tokens = 0, true
+	r.engine.usage = &providers.ImageUsage{ImageOutput: 300}
+	r.engine.errs = []error{&providers.GenerationRefusedError{Reason: "no"}}
+	_, res := r.call(t, genArgs(""))
+	if !strings.HasPrefix(res.Text, "Media: generation_refused: ") || res.Error == nil || !strings.Contains(res.Error.Description, "was billed") {
+		t.Errorf("result = %q, %+v", res.Text, res.Error)
+	}
+	b, _ := mediaBudgetFor(r.ctx)
+	if l := r.tool.left(r.ctx, b); l.Pictures != 19 || len(r.ledger.charges) != 1 || r.ledger.charges[0].OutputTokens != 300 || r.ledger.charges[0].Cost != 0.3 {
+		t.Errorf("%d pictures left, charges %+v", l.Pictures, r.ledger.charges)
+	}
+}
+
 func TestMedia_WhatWasMadeBeforeAFailureIsKept(t *testing.T) {
 	r := newMediaRig(t)
 	r.engine.errs = []error{nil, errors.New("boom")}
@@ -620,6 +637,18 @@ func TestMedia_AProgramNeedsAGrantThatReadsContentsForAReference(t *testing.T) {
 			if sent := len(r.engine.reqs) > before; sent != tc.ok {
 				t.Errorf("%s with %s %s: sent %v, want %v: %s", ref, tc.tool, tc.name, sent, tc.ok, res.Text)
 			}
+		}
+	}
+}
+
+// TestEstimateCounts_CoversAThinkingPictureModel — the estimate is what a call
+// is reserved at, so it may not be under what one was seen to bill: Google's
+// 1,120 and 1,680 picture tokens with up to 1,714 of thought (RFC IT §12).
+func TestEstimateCounts_CoversAThinkingPictureModel(t *testing.T) {
+	const text, picture = 7.50, 30.0
+	for size, tokens := range map[string]float64{config.MediaSize1K: 1120, config.MediaSize2K: 1680} {
+		if est, seen := float64(estimateCounts("", size, 0).ImageOutput)*picture, tokens*picture+1714*text; est < seen {
+			t.Errorf("%s: reserved %.0f, seen %.0f", size, est, seen)
 		}
 	}
 }

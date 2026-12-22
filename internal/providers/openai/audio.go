@@ -13,6 +13,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/providers/ratelimit"
+	"github.com/denn-gubsky/loomcycle/internal/providers/streamhttp"
 )
 
 var _ providers.AudioTranscriber = (*Driver)(nil)
@@ -122,17 +123,9 @@ func audioForm(req providers.AudioRequest) ([]byte, string, error) {
 	return b.Bytes(), w.FormDataContentType(), nil
 }
 
-// audioHTTP is the driver's client without its response-header timeout. Its
-// own Transport is copied (keeping the proxy and TLS settings); a client whose
-// Transport is not an *http.Transport (a test's) is used as it is.
+// audioHTTP is the driver's client without its response-header timeout. See
+// streamhttp.WithoutHeaderTimeout.
 func (d *Driver) audioHTTP() *http.Client {
-	d.audioOnce.Do(func() {
-		d.audioClient = d.http
-		if t, ok := d.http.Transport.(*http.Transport); ok && t.ResponseHeaderTimeout > 0 {
-			c := t.Clone()
-			c.ResponseHeaderTimeout = 0
-			d.audioClient = &http.Client{Transport: c, CheckRedirect: d.http.CheckRedirect, Jar: d.http.Jar}
-		}
-	})
+	d.audioOnce.Do(func() { d.audioClient = streamhttp.WithoutHeaderTimeout(d.http) })
 	return d.audioClient
 }

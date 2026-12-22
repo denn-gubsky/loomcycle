@@ -236,7 +236,7 @@ func (s *Server) handleSubstrateDocumentAsset(w http.ResponseWriter, r *http.Req
 	}
 	ctx := b.apply(r.Context())
 	doc := &builtin.Document{Store: s.store, SqlMem: s.sqlMem}
-	mediaType, data, ok, err := doc.ReadAsset(ctx, scope, chunkID)
+	mediaType, data, ok, err := doc.ReadImageAsset(ctx, scope, chunkID)
 	if err != nil || !ok || !builtin.ValidImageMediaType(mediaType) {
 		http.NotFound(w, r) // opaque — never distinguish missing/forbidden/error
 		return
@@ -372,6 +372,17 @@ func (s *Server) dispatchSubstrateCtx(
 	s.dispatchSubstrateCtxGuarded(w, r, toolName, connectorFn, ctxFn, nil)
 }
 
+// isClipAsset reports whether body is a Document set_asset of a video or a
+// sound, the one call that may be larger than maxDocumentBytes.
+func isClipAsset(body []byte) bool {
+	var in struct {
+		Op        string `json:"op"`
+		MediaType string `json:"media_type"`
+	}
+	return json.Unmarshal(body, &in) == nil && in.Op == "set_asset" &&
+		(strings.HasPrefix(in.MediaType, "video/") || strings.HasPrefix(in.MediaType, "audio/"))
+}
+
 // dispatchSubstrateCtxGuarded is dispatchSubstrateCtx with an optional guard that
 // runs after the body is read + JSON-validated and after ctxFn builds the
 // operator-trust ctx, but BEFORE the tool. A guard makes a body-aware
@@ -387,7 +398,14 @@ func (s *Server) dispatchSubstrateCtxGuarded(
 	// Operator-authed substrate ops; the cap (default 8 MiB, RFC BO) admits a
 	// set_asset base64 image payload + a large import_md document — the historical
 	// 1 MiB forced large docs to be split.
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxDocumentBytes))
+	limit := int64(maxDocumentBytes)
+	if toolName == "Document" {
+		limit = maxClipAssetBody
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
+	if err == nil && len(body) > maxDocumentBytes && !isClipAsset(body) {
+		err = &http.MaxBytesError{Limit: maxDocumentBytes}
+	}
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, "bad_request", "read body: "+err.Error())
 		return

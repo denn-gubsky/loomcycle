@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/denn-gubsky/loomcycle/internal/appgrant"
+	"github.com/denn-gubsky/loomcycle/internal/fluid/media"
 	"github.com/denn-gubsky/loomcycle/internal/sqlmem"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -26,15 +27,16 @@ import (
 // record is kept beside the bytes and not in the chunk's fields, so it goes
 // when the picture is replaced and no caller can write one.
 
-// assetInput is a set_asset picture, checked and ready to store.
+// assetInput is a set_asset file, checked and ready to store. kind is the type
+// it makes of its chunk (assetKind).
 type assetInput struct {
-	mediaType, filename string
-	data                []byte
-	generated           *store.GeneratedRecord
+	kind, mediaType, filename string
+	data                      []byte
+	generated                 *store.GeneratedRecord
 }
 
-// readAssetInput returns the picture a set_asset call names, as base64 data or
-// as a file.
+// readAssetInput returns what a set_asset call names: a picture, a clip or
+// captions as base64 data, or a picture as a file.
 func (d *Document) readAssetInput(ctx context.Context, in docInput) (assetInput, tools.Result, bool) {
 	if in.FromFile != "" {
 		return d.readAssetFile(ctx, in)
@@ -43,32 +45,38 @@ func (d *Document) readAssetInput(ctx context.Context, in docInput) (assetInput,
 		return assetInput{}, errValidation("set_asset: "+text, fix), false
 	}
 	if in.MediaType == "" {
-		return bad("missing required field: media_type", "Pass media_type: image/png, image/jpeg, image/gif or image/webp.")
+		return bad("missing required field: media_type", "Pass media_type: image/png, image/jpeg, image/gif or image/webp, or a video, audio or text/vtt type.")
 	}
-	if !validImageMediaTypes[in.MediaType] {
-		return bad(fmt.Sprintf("unsupported media_type %q (allowed: image/png, image/jpeg, image/gif, image/webp)", in.MediaType), "Convert the image to one of the allowed types and resend.")
+	kind, maxB := d.assetKind(in.MediaType)
+	if kind == "" {
+		return bad(fmt.Sprintf("unsupported media_type %q (allowed: image/png, image/jpeg, image/gif, image/webp, %s)", in.MediaType,
+			strings.Join([]string{media.TypeMP4, media.TypeWebM, media.TypeMP4Audio, media.TypeWebMAudio, media.TypeMP3, media.TypeOgg, media.TypeWAV, media.TypeVTT}, ", ")), "Convert the file to one of the allowed types and resend.")
+	}
+	smaller := "Send a smaller image (resize or recompress it)."
+	if kind != "image" {
+		smaller = "Keep a larger file in a volume or the inbox and show it from there."
 	}
 	if in.Data == "" {
-		return bad("missing required field: data (base64 image bytes)", "Pass `data`, the image bytes as standard base64, or `from_file`, a file's reference.")
+		return bad("missing required field: data (the file's bytes in base64)", "Pass `data`, the file's bytes as standard base64, or for a picture `from_file`, a file's reference.")
 	}
 	// Bound the ENCODED length before decoding. base64 expands 3 bytes into 4, so
 	// len(data)*3/4 is an exact upper bound on what the decode will allocate —
 	// checking after the fact means materialising an oversize image in order to
 	// reject it.
-	if maxB := d.maxAssetBytes(); len(in.Data)/4*3 > maxB {
-		return bad(fmt.Sprintf("image is at least %d bytes, exceeds the %d-byte cap", len(in.Data)/4*3, maxB), "Send a smaller image (resize or recompress it).")
+	if least := len(in.Data)/4*3 - 2; least > maxB { // less the padding
+		return bad(fmt.Sprintf("%s is at least %d bytes, exceeds the %d-byte cap", kind, least, maxB), smaller)
 	}
 	raw, err := base64.StdEncoding.DecodeString(in.Data)
 	if err != nil {
 		return bad("data must be valid standard base64 (no data: prefix): "+err.Error(), "")
 	}
 	if len(raw) == 0 {
-		return bad("empty image data", "Pass the image bytes, base64-encoded, in `data`.")
+		return bad("empty data", "Pass the file's bytes, base64-encoded, in `data`.")
 	}
-	if len(raw) > d.maxAssetBytes() {
-		return bad(fmt.Sprintf("image is %d bytes, exceeds the %d-byte cap", len(raw), d.maxAssetBytes()), "Send a smaller image (resize or recompress it).")
+	if len(raw) > maxB {
+		return bad(fmt.Sprintf("%s is %d bytes, exceeds the %d-byte cap", kind, len(raw), maxB), smaller)
 	}
-	return assetInput{mediaType: in.MediaType, filename: in.Filename, data: raw}, tools.Result{}, true
+	return assetInput{kind: kind, mediaType: in.MediaType, filename: in.Filename, data: raw}, tools.Result{}, true
 }
 
 func (d *Document) readAssetFile(ctx context.Context, in docInput) (assetInput, tools.Result, bool) {
@@ -105,7 +113,7 @@ func (d *Document) readAssetFile(ctx context.Context, in docInput) (assetInput, 
 	if in.MediaType != "" && in.MediaType != mt {
 		return bad(fmt.Sprintf("%s is %s, not %s", r.raw, mt, in.MediaType), "Leave media_type out: the file's own type is used.")
 	}
-	a := assetInput{mediaType: mt, filename: in.Filename, data: b}
+	a := assetInput{kind: "image", mediaType: mt, filename: in.Filename, data: b}
 	if a.filename == "" {
 		a.filename = path.Base(r.path)
 	}
