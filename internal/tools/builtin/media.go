@@ -587,6 +587,11 @@ func (m *Media) one(ctx context.Context, p mediaPlan, i int, hold *mediaHold) (f
 			// month's limit and a program's budget are read from there.
 			return mediaFile{}, nil, m.bill(context.WithoutCancel(ctx), p, resp, hold), stop
 		}
+		if stop.code == mediaRefused && resp.Usage != nil {
+			// Refused after the model ran: it made nothing and billed that.
+			stop.next = "Nothing was made, but the attempt was billed and counts against your limits. Change what the prompt asks for; the same prompt will be refused again."
+			return mediaFile{}, nil, m.bill(context.WithoutCancel(ctx), p, resp, hold), stop
+		}
 		hold.release(1)
 		return mediaFile{}, nil, nil, stop
 	}

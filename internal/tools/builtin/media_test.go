@@ -41,7 +41,7 @@ func (e *mediaFakeEngine) GenerateImage(_ context.Context, r providers.ImageRequ
 	n := len(e.reqs)
 	e.reqs = append(e.reqs, r)
 	if n < len(e.errs) && e.errs[n] != nil {
-		return providers.ImageResponse{}, e.errs[n]
+		return providers.ImageResponse{Usage: e.usage}, e.errs[n]
 	}
 	return providers.ImageResponse{Image: e.pic, SeedSent: true, Usage: e.usage, CredentialSource: "operator"}, nil
 }
@@ -373,6 +373,23 @@ func TestMedia_WhatAFailedCallCounts(t *testing.T) {
 		if l := r.tool.left(r.ctx, b); l.Pictures != tc.left || len(r.ledger.charges) != charged || (charged == 1 && r.ledger.charges[0].Cost != 0.1) {
 			t.Errorf("%s: %d pictures left, want %d; charges %v", tc.code, l.Pictures, tc.left, r.ledger.charges)
 		}
+	}
+}
+
+// TestMedia_ARefusalTheEngineBilledIsCharged — else an agent could spend past
+// the limits on prompts that are blocked after the model has run.
+func TestMedia_ARefusalTheEngineBilledIsCharged(t *testing.T) {
+	r := newMediaRig(t)
+	r.ledger.each, r.ledger.tokens = 0, true
+	r.engine.usage = &providers.ImageUsage{ImageOutput: 300}
+	r.engine.errs = []error{&providers.GenerationRefusedError{Reason: "no"}}
+	_, res := r.call(t, genArgs(""))
+	if !strings.HasPrefix(res.Text, "Media: generation_refused: ") || res.Error == nil || !strings.Contains(res.Error.Description, "was billed") {
+		t.Errorf("result = %q, %+v", res.Text, res.Error)
+	}
+	b, _ := mediaBudgetFor(r.ctx)
+	if l := r.tool.left(r.ctx, b); l.Pictures != 19 || len(r.ledger.charges) != 1 || r.ledger.charges[0].OutputTokens != 300 || r.ledger.charges[0].Cost != 0.3 {
+		t.Errorf("%d pictures left, charges %+v", l.Pictures, r.ledger.charges)
 	}
 }
 

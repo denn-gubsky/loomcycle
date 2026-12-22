@@ -87,14 +87,14 @@ func (d *Driver) GenerateImage(ctx context.Context, req providers.ImageRequest) 
 	if err := json.Unmarshal(raw, &answer); err != nil {
 		return out, unknownImage(errors.New("the answer is not JSON"))
 	}
+	// Set before anything can fail: a refusal after the model ran, or an answer
+	// in words, was billed too.
+	out.Usage = answer.Usage.split()
 	for _, e := range answer.Errors {
 		if slices.Contains(imageRefusals, e.Code) {
 			return out, &providers.GenerationRefusedError{Reason: e.Message}
 		}
 	}
-	// Set before the picture is looked for: an answer without one, such as a
-	// model that wrote text instead, was billed too.
-	out.Usage = answer.Usage.split()
 	data := answer.picture()
 	if data == "" {
 		return out, unknownImage(errors.New("the answer holds no picture in base64"))

@@ -46,6 +46,7 @@ says why and the file is in the inbox.
 - `generation_unknown` — no answer came in time. The picture may exist and may
   have been billed. Do not simply repeat the call.
 - `generation_refused` — the engine declined the request under its own rules.
+  The answer says whether the attempt was billed.
   Change the prompt.
 - `generation_failed` — nothing was made or billed. One more try is fine.
 - `operator_key_restricted` — you have no key for this profile's provider.

@@ -180,6 +180,17 @@ func TestGenerateImage_AnOutcomeNobodyKnowsIsSaidSoAndNotRepeated(t *testing.T) 
 	}
 }
 
+// TestGenerateImage_ABilledRefusalReportsItsTokens — a picture blocked after
+// the model ran was paid for.
+func TestGenerateImage_ABilledRefusalReportsItsTokens(t *testing.T) {
+	d, _ := imageDriver(t, answers(200, `{"status":"failed","errors":[{"code":"image_safety","message":"no"}],"usage":{"total_input_tokens":20,"total_thought_tokens":300}}`))
+	res, err := d.GenerateImage(context.Background(), imageReq)
+	var refused *providers.GenerationRefusedError
+	if want := (providers.ImageUsage{TextInput: 20, TextOutput: 300}); !errors.As(err, &refused) || res.Usage == nil || *res.Usage != want {
+		t.Errorf("err = %v, usage = %+v", err, res.Usage)
+	}
+}
+
 // TestGenerateImage_WordsInsteadOfAPictureAreStillBilled — the tokens are
 // reported with the error, so the ledger gets what was spent.
 func TestGenerateImage_WordsInsteadOfAPictureAreStillBilled(t *testing.T) {
