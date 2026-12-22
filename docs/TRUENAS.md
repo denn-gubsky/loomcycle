@@ -208,7 +208,7 @@ in the overlay (commented example in
 [`INSTALL.md`](../deploy/truenas/INSTALL.md#access-control--rule-lists-groups-and-bindings)
 walks through it, including what changes for an existing install; the full
 reference is the `LOOMCYCLE_ACL` row in
-[CONFIGURATION.md](CONFIGURATION.md#9b-multi-tenant-authentication-rfc-l).
+[CONFIGURATION.md](configuration/operator-tokens.md#9b-multi-tenant-authentication-rfc-l).
 
 ## Health & upgrade
 

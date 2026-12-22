@@ -1,6 +1,6 @@
 # One subtree for one group: a worked example
 
-This guide keeps one part of a tenant's knowledge base, `/kb/restricted/`, readable by one group only, lets a website move people in and out of that group, and shows how to check the result. It is the procedure; the reference is in [CONFIGURATION](CONFIGURATION.md#one-subtree-for-one-group-except_groups-rfc-ht) (access control, and the password gate's [`manager_groups`](CONFIGURATION.md#groups-a-website-may-give--manager_groups-rfc-ht)) and [SECURITY](../SECURITY.md). The design is RFC HT.
+This guide keeps one part of a tenant's knowledge base, `/kb/restricted/`, readable by one group only, lets a website move people in and out of that group, and shows how to check the result. It is the procedure; the reference is in [CONFIGURATION](configuration/access-control.md#one-subtree-for-one-group-except_groups-rfc-ht) (access control, and the password gate's [`manager_groups`](configuration/password-gate.md#groups-a-website-may-give--manager_groups-rfc-ht)) and [SECURITY](../SECURITY.md). The design is RFC HT.
 
 The requests and answers below were run against a build of `main`, with the names changed to `acme`, `kb-restricted` and `kb-restricted-readers`. Answers are shortened to the fields that matter.
 
