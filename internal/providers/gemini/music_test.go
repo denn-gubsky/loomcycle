@@ -39,7 +39,7 @@ func TestGenerateAudio_AsksForMusicInWords(t *testing.T) {
 	d := musicDriver(t, 200, musicAnswer("MP3DATA"), &body)
 	seed := int64(7)
 	res, err := d.GenerateAudio(context.Background(), providers.GenerateAudioRequest{Model: "lyria-4", Prompt: "calm piano", Seconds: 59.6, Seed: &seed, Instrumental: true})
-	if err != nil || string(res.Audio) != "MP3DATA" || res.SeedSent || res.CredentialSource != "operator" {
+	if err != nil || string(res.Audio) != "MP3DATA" || res.SeedSent || res.CredentialSource != "operator" || res.Usage == nil || res.Usage.TextInput != 74 {
 		t.Fatalf("answer = %+v, %v", res, err)
 	}
 	input, _ := json.Marshal(body["input"])

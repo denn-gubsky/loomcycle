@@ -30,6 +30,9 @@ type GenerateAudioResponse struct {
 	Audio []byte
 	// SeedSent reports that Seed went out with the request.
 	SeedSent bool
+	// Usage is the tokens the engine reported, nil for none. All of the output
+	// is in TextOutput.
+	Usage *ImageUsage
 	// CredentialSource and CredentialScopeID are as on ImageResponse.
 	CredentialSource  string
 	CredentialScopeID string

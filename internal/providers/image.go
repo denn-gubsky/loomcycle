@@ -30,6 +30,10 @@ type ImageGenerator interface {
 // not repeated without someone deciding to.
 var ErrGenerationUnknown = errors.New("generation outcome unknown")
 
+// ErrGenerationTooLarge goes with ErrGenerationUnknown for an answer over the
+// size limit.
+var ErrGenerationTooLarge = errors.New("the answer is too large")
+
 // GenerationRefusedError is an engine declining a request under its own
 // content policy. Reason is the engine's text: untrusted.
 type GenerationRefusedError struct{ Reason string }

@@ -27,9 +27,11 @@ func (d *Driver) GenerateAudio(ctx context.Context, req providers.GenerateAudioR
 	}, providers.MaxGeneratedAudioBytes)
 	out := providers.GenerateAudioResponse{CredentialSource: source, CredentialScopeID: owner}
 	if err != nil {
-		// Tokens with a refusal mean that the model ran. Google bills a piece,
-		// not tokens, so there is nothing to price them by.
+		// No usage: Google bills a piece, and none for a blocked request.
 		return out, err
+	}
+	if u := answer.Usage; u != nil && (u.Input > 0 || u.Output > 0 || u.Thought > 0) {
+		out.Usage = &providers.ImageUsage{TextInput: max(u.Input, 0), TextOutput: max(u.Output, 0) + max(u.Thought, 0)}
 	}
 	data := answer.audio()
 	if data == "" {

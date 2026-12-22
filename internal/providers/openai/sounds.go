@@ -26,7 +26,7 @@ func (d *Driver) GenerateAudio(ctx context.Context, req providers.GenerateAudioR
 	if err != nil {
 		return providers.GenerateAudioResponse{}, fmt.Errorf("openai-sound: build request: %w", err)
 	}
-	raw, source, owner, err := d.generation(ctx, "openai-sound", "/audio/generations", "application/json", body, providers.MaxGeneratedAudioBytes)
+	raw, source, owner, err := d.generation(ctx, "openai-sound", "/audio/generations", "application/json", body, soundBytes(req.Seconds))
 	out := providers.GenerateAudioResponse{CredentialSource: source, CredentialScopeID: owner}
 	if err != nil {
 		return out, err
@@ -36,4 +36,10 @@ func (d *Driver) GenerateAudio(ctx context.Context, req providers.GenerateAudioR
 	}
 	out.Audio, out.SeedSent = raw, req.Seed != nil
 	return out, nil
+}
+
+// soundBytes bounds the answer for a sound of so many seconds: twice as long and
+// ten more, at 48 kHz, stereo, 32 bits.
+func soundBytes(seconds float64) int64 {
+	return int64(min((2*seconds+10)*48000*8, providers.MaxGeneratedAudioBytes))
 }

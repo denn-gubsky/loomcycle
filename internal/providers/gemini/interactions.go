@@ -71,7 +71,7 @@ func (d *Driver) interact(ctx context.Context, who string, req interactionReques
 		return answer, source, owner, unknownAnswer(who, err)
 	}
 	if int64(len(raw)) > limit {
-		return answer, source, owner, unknownAnswer(who, fmt.Errorf("the file is over %d bytes", maxBytes))
+		return answer, source, owner, unknownAnswer(who, fmt.Errorf("%w: over %d bytes", providers.ErrGenerationTooLarge, maxBytes))
 	}
 	if err := json.Unmarshal(raw, &answer); err != nil {
 		return interaction{}, source, owner, unknownAnswer(who, errors.New("the answer is not JSON"))

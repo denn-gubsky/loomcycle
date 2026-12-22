@@ -67,7 +67,7 @@ func (d *Driver) generation(ctx context.Context, label, path, contentType string
 		return nil, credSource, credScopeID, unknownGeneration(label, err)
 	}
 	if int64(len(raw)) > limit {
-		return nil, credSource, credScopeID, unknownGeneration(label, fmt.Errorf("the answer is over %d bytes", limit))
+		return nil, credSource, credScopeID, unknownGeneration(label, fmt.Errorf("%w: over %d bytes", providers.ErrGenerationTooLarge, limit))
 	}
 	return raw, credSource, credScopeID, nil
 }

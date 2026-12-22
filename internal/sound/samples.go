@@ -13,8 +13,8 @@ import (
 )
 
 const (
-	// maxHeard is how much of a file is decoded, in seconds.
-	maxHeard = 360
+	// MaxHeard is how much of a file is decoded, in seconds.
+	MaxHeard = 360
 	// enoughRate is the rate that is kept at least: above it the samples only
 	// make the search longer.
 	enoughRate = 22050
@@ -48,7 +48,7 @@ func Samples(b []byte) (x []float32, rate int, err error) {
 	step := max(1, f.SampleRate/enoughRate)
 	size := f.BitsPerSample / 8
 	block := make([]byte, step*f.BlockAlign())
-	for len(x) < maxHeard*f.SampleRate/step {
+	for len(x) < MaxHeard*f.SampleRate/step {
 		if _, err := io.ReadFull(pcm, block); err != nil {
 			break // the end, or a broken frame: what came before it counts
 		}
