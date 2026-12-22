@@ -2,9 +2,10 @@ package erasure
 
 import "context"
 
-// File provenance (RFC HE F4, RFC HS S1) names a person twice: who uploaded a
-// file (uploaded_by) and whose run wrote it into a volume (written_by). The
-// files are volume files, not the subject's to lose with the subject, so the
+// File provenance (RFC HE F4, RFC HS S1) names a person up to three times: who
+// uploaded a file (uploaded_by), whose run wrote it into a volume (written_by)
+// and who asked for a generated one (RFC IT), whose prompt goes with the name.
+// The files are volume files, not the subject's to lose with the subject, so the
 // rows stay and the subject's name is cleared from them: a file with no
 // writer on record is then an operator's only (RFC HS D6).
 

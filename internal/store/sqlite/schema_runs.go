@@ -78,6 +78,9 @@ func runsSection() schemaPlan {
 			-- The characters a text-to-speech call sent to its engine; 0 on
 			-- every other row. Mirrors postgres 0116.
 			input_chars           INTEGER NOT NULL DEFAULT 0,
+			-- The pictures, sounds or songs a generation call made (RFC IT);
+			-- 0 on every other row. Mirrors postgres 0184.
+			pieces                INTEGER NOT NULL DEFAULT 0,
 			-- The model tier the call was resolved through ('pinned' for an
 			-- agent that names its model) and the run's user tier; '' when
 			-- unknown. Mirrors postgres 0125.
@@ -125,6 +128,8 @@ func runsSection() schemaPlan {
 			-- Summed like audio_seconds; the key is unchanged. Mirrors
 			-- postgres 0116.
 			input_chars           INTEGER NOT NULL DEFAULT 0,
+			-- Summed likewise. Mirrors postgres 0184.
+			pieces                INTEGER NOT NULL DEFAULT 0,
 			-- Tier and user tier join the key, so an archived day keeps
 			-- them apart; rebuildWidenedKeys swaps an older key for this
 			-- one. Mirrors postgres 0125.

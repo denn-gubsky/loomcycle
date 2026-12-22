@@ -25,6 +25,8 @@ func RunFileProvenance(t *testing.T, factory Factory) {
 		"DeleteUnderTakesOnlyThatFolder":      testFileProvenanceDeleteUnderTakesOnlyThatFolder,
 		"ClearSubjectEmptiesOnlyItsName":      testFileProvenanceClearSubjectEmptiesOnlyItsName,
 		"DeleteSessionInboxTakesOnlyThatChat": testFileProvenanceDeleteSessionInboxTakesOnlyThatChat,
+		"GeneratedRecordRoundTrips":           testFileProvenanceGeneratedRecordRoundTrips,
+		"ClearSubjectReachesACopiedPrompt":    testFileProvenanceClearSubjectReachesACopiedPrompt,
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, cleanup := factory(t)
@@ -237,5 +239,75 @@ func testFileProvenanceClearSubjectEmptiesOnlyItsName(t *testing.T, s store.Stor
 	}
 	if n, err := s.FileProvenanceCountSubject(ctx, "acme", ""); err != nil || n != 0 {
 		t.Errorf("count of the empty subject = %d, %v; want 0", n, err)
+	}
+}
+
+func mkGenerated(by string) *store.GeneratedRecord {
+	seed := int64(0) // a real seed, not "none"
+	return &store.GeneratedRecord{Profile: "photo", Model: "z-image", Seed: &seed, License: "commercial",
+		Terms: "Not to be passed off as made by a human.", Cost: 0.0102, Currency: "USD", RunID: "run-1",
+		Agent: "artist", At: time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC),
+		By: by, Prompt: "Alice's kitchen, morning light", ReferencesSHA256: []string{"aa", "bb"}}
+}
+
+// testFileProvenanceGeneratedRecordRoundTrips: a generated file's record reads
+// back whole, a file with none reads back none, and an overwrite drops it.
+func testFileProvenanceGeneratedRecordRoundTrips(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	row := mkFileProvenance("acme", "docs", "a.png", "x")
+	row.Source, row.Generated = store.FileProvenanceSourceGenerated, mkGenerated("alice")
+	if err := s.FileProvenancePut(ctx, row); err != nil {
+		t.Fatalf("put: %v", err)
+	}
+	got, err := s.FileProvenanceGet(ctx, "acme", "docs", "a.png")
+	if err != nil || !reflect.DeepEqual(got.Generated, row.Generated) {
+		t.Errorf("generated = %+v, %v; want %+v", got.Generated, err, row.Generated)
+	}
+	if err := s.FileProvenancePut(ctx, mkFileProvenance("acme", "docs", "a.png", "y")); err != nil {
+		t.Fatalf("put: %v", err)
+	}
+	if got, err := s.FileProvenanceGet(ctx, "acme", "docs", "a.png"); err != nil || got.Generated != nil {
+		t.Errorf("after an overwrite generated = %+v, %v; want none", got.Generated, err)
+	}
+}
+
+// testFileProvenanceClearSubjectReachesACopiedPrompt: erasing the person who
+// asked for a file clears their name, prompt and references from every copy,
+// one another person's run wrote included, and keeps the facts; erasing the
+// one who only copied it leaves what the first one asked.
+func testFileProvenanceClearSubjectReachesACopiedPrompt(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	for _, path := range []string{"alices.png", "copy.png"} {
+		row := mkFileProvenance("acme", "docs", path, "x")
+		row.Source, row.Generated = store.FileProvenanceSourceGenerated, mkGenerated("alice")
+		if path == "copy.png" {
+			row.WrittenBy = "bob"
+		}
+		if err := s.FileProvenancePut(ctx, row); err != nil {
+			t.Fatalf("put: %v", err)
+		}
+	}
+	if n, err := s.FileProvenanceClearSubject(ctx, "acme", "bob"); err != nil || n != 1 {
+		t.Fatalf("clear bob = %d, %v; want 1", n, err)
+	}
+	got, err := s.FileProvenanceGet(ctx, "acme", "docs", "copy.png")
+	if err != nil || got.WrittenBy != "" || !reflect.DeepEqual(got.Generated, mkGenerated("alice")) {
+		t.Errorf("after clearing the copier: written_by %q, generated %+v, %v; want alice's record whole", got.WrittenBy, got.Generated, err)
+	}
+	if n, err := s.FileProvenanceCountSubject(ctx, "acme", "alice"); err != nil || n != 2 {
+		t.Fatalf("count alice = %d, %v; want 2", n, err)
+	}
+	if n, err := s.FileProvenanceClearSubject(ctx, "acme", "alice"); err != nil || n != 2 {
+		t.Fatalf("clear alice = %d, %v; want 2", n, err)
+	}
+	want := mkGenerated("")
+	want.Prompt, want.ReferencesSHA256 = "", nil
+	for _, path := range []string{"alices.png", "copy.png"} {
+		if got, err := s.FileProvenanceGet(ctx, "acme", "docs", path); err != nil || !reflect.DeepEqual(got.Generated, want) {
+			t.Errorf("%s after clearing the asker: %+v, %v; want the facts alone", path, got.Generated, err)
+		}
+	}
+	if n, _ := s.FileProvenanceCountSubject(ctx, "acme", "alice"); n != 0 {
+		t.Errorf("count after clear = %d, want 0", n)
 	}
 }

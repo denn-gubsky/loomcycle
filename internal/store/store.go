@@ -885,13 +885,17 @@ type TokenUsageRow struct {
 	// instead of tokens.
 	Purpose string
 	// AudioSeconds is the length of the audio an STT call transcribed or a
-	// TTS call produced, the unit a per-minute price is computed from. 0 on
-	// every other row.
+	// TTS, sound or music generation call produced, the unit a per-minute
+	// price is computed from. 0 on every other row.
 	AudioSeconds float64
 	// InputChars is the characters a TTS call sent to the speech engine, the
 	// unit a per-million-characters price is computed from. 0 on every other
 	// row, and on every row written before it existed.
 	InputChars int64
+	// Pieces is how many pictures, sounds or songs a generation call made
+	// (RFC IT), the unit a per-piece price is computed from. 0 on every other
+	// row, and on every row written before it existed.
+	Pieces int64
 
 	// Tier is the model tier the call was resolved through ("low", "middle",
 	// "high", …), UsageTierPinned for an agent that names its model, "" when
@@ -959,6 +963,12 @@ const (
 	// and the /v1/embeddings gateway. Carries the characters sent, and the
 	// tokens when the provider reported them.
 	UsagePurposeEmbedding = "embedding"
+	// A Media tool call that made pictures or vector pictures, sounds, or
+	// music (RFC IT). Carries the pieces made, the tokens when the engine
+	// reported them, and for the last two the seconds of audio.
+	UsagePurposeImageGeneration = "image_generation"
+	UsagePurposeSoundGeneration = "sound_generation"
+	UsagePurposeMusicGeneration = "music_generation"
 )
 
 // The two classes a purpose belongs to. Foreground is what a person or a
@@ -989,7 +999,19 @@ var usagePurposeClass = map[string]string{
 	UsagePurposeImageDescription: UsageClassBackground,
 	UsagePurposeClassify:         UsageClassBackground,
 	UsagePurposeEmbedding:        UsageClassBackground,
+	UsagePurposeImageGeneration:  UsageClassBackground,
+	UsagePurposeSoundGeneration:  UsageClassBackground,
+	UsagePurposeMusicGeneration:  UsageClassBackground,
 }
+
+// usageAudioPurposes are the purposes whose rows carry audio seconds, and
+// usagePiecePurposes those whose rows carry pieces.
+var (
+	usageAudioPurposes = map[string]bool{UsagePurposeSTT: true, UsagePurposeTTS: true,
+		UsagePurposeSoundGeneration: true, UsagePurposeMusicGeneration: true}
+	usagePiecePurposes = map[string]bool{UsagePurposeImageGeneration: true,
+		UsagePurposeSoundGeneration: true, UsagePurposeMusicGeneration: true}
+)
 
 // UsagePurposeClass returns the class of a purpose, and false for a purpose no
 // ledger row may carry.
@@ -1000,9 +1022,10 @@ func UsagePurposeClass(purpose string) (string, bool) {
 
 // NormalizeUsageRow returns the purpose and audio seconds a ledger insert
 // writes for row: an empty purpose is chat, and an unknown purpose, a
-// negative or non-finite second count, a negative character count, seconds
-// on a purpose that has no audio (chat, ocr) or characters on any purpose but
-// tts and embedding is refused. InputChars, once accepted, is written as given. Both
+// negative or non-finite second count, a negative character or piece count,
+// seconds on a purpose that has no audio (chat, ocr), characters on any
+// purpose but tts and embedding or pieces on one that generates nothing is
+// refused. InputChars and Pieces, once accepted, are written as given. Both
 // backends call it, so a row neither of them could read back, or one whose
 // units contradict its purpose, never reaches either table.
 func NormalizeUsageRow(row TokenUsageRow) (purpose string, audioSeconds float64, err error) {
@@ -1019,7 +1042,7 @@ func NormalizeUsageRow(row TokenUsageRow) (purpose string, audioSeconds float64,
 	if s < 0 || math.IsNaN(s) || math.IsInf(s, 0) {
 		return "", 0, fmt.Errorf("usage row: audio seconds %v is not a duration", s)
 	}
-	if s != 0 && purpose != UsagePurposeSTT && purpose != UsagePurposeTTS {
+	if s != 0 && !usageAudioPurposes[purpose] {
 		return "", 0, fmt.Errorf("usage row: a %s row carries no audio seconds", purpose)
 	}
 	if row.InputChars < 0 {
@@ -1027,6 +1050,12 @@ func NormalizeUsageRow(row TokenUsageRow) (purpose string, audioSeconds float64,
 	}
 	if row.InputChars != 0 && purpose != UsagePurposeTTS && purpose != UsagePurposeEmbedding {
 		return "", 0, fmt.Errorf("usage row: a %s row carries no input characters", purpose)
+	}
+	if row.Pieces < 0 {
+		return "", 0, fmt.Errorf("usage row: pieces %d is negative", row.Pieces)
+	}
+	if row.Pieces != 0 && !usagePiecePurposes[purpose] {
+		return "", 0, fmt.Errorf("usage row: a %s row carries no pieces", purpose)
 	}
 	if row.Origin != "" && row.Origin != UsageOriginApp {
 		return "", 0, fmt.Errorf("usage row: unknown origin %q", row.Origin)
@@ -1164,6 +1193,8 @@ type UsageAggregate struct {
 	// InputChars is the summed characters text-to-speech and embedding calls
 	// sent, the unit those calls are priced by when no token count exists.
 	InputChars int64 `json:"input_chars,omitempty"`
+	// Pieces is the summed pictures, sounds and songs generation calls made.
+	Pieces int64 `json:"pieces,omitempty"`
 
 	InputTokens         int64 `json:"input_tokens"`
 	OutputTokens        int64 `json:"output_tokens"`

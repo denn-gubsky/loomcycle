@@ -726,6 +726,7 @@ func Run(t *testing.T, factory Factory) {
 		// Text-to-speech ledger rows: purpose tts + input characters.
 		{"TokenUsageTTSRoundTrip", testTokenUsageTTSRoundTrip},
 		{"UsageReportTTSPurpose", testUsageReportTTSPurpose},
+		{"UsageMediaGeneration", testUsageMediaGeneration},
 		// Tier columns and the wider purpose list.
 		{"TokenUsageTierRoundTrip", testTokenUsageTierRoundTrip},
 		{"UsageRollupAcrossTiers", testUsageRollupAcrossTiers},

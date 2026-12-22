@@ -204,7 +204,7 @@ func BuildUsageReportQuery(q UsageQuery, d UsageSQLDialect) (string, []any, erro
 			input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, cache_write_long_tokens,
 			COALESCE(cost,0) AS cost, COALESCE(cost_currency,'') AS cost_currency,
 			1 AS call_count, CASE WHEN cost IS NULL THEN 1 ELSE 0 END AS unpriced_calls,
-			audio_seconds, input_chars, ts AS t
+			audio_seconds, input_chars, pieces, ts AS t
 		FROM token_usage` + where("ts", q.From)
 	if !agentOnly {
 		// The archive is day-bucketed (period_start = UTC midnight), so an
@@ -220,7 +220,7 @@ func BuildUsageReportQuery(q UsageQuery, d UsageSQLDialect) (string, []any, erro
 		SELECT tenant_id, user_id, provider, model, credential_source, purpose,
 			tier, user_tier, '' AS agent_id, function_key,
 			input_tokens, output_tokens, cache_creation_tokens, cache_read_tokens, cache_write_long_tokens,
-			cost, cost_currency, call_count, unpriced_calls, audio_seconds, input_chars, period_start AS t
+			cost, cost_currency, call_count, unpriced_calls, audio_seconds, input_chars, pieces, period_start AS t
 		FROM usage_archive` + where("period_start", from)
 	}
 
@@ -238,7 +238,7 @@ func BuildUsageReportQuery(q UsageQuery, d UsageSQLDialect) (string, []any, erro
 		COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0),
 		COALESCE(SUM(cache_creation_tokens),0), COALESCE(SUM(cache_read_tokens),0), COALESCE(SUM(cache_write_long_tokens),0),
 		COALESCE(SUM(cost),0), COALESCE(SUM(call_count),0), COALESCE(SUM(unpriced_calls),0),
-		COALESCE(SUM(audio_seconds),0), COALESCE(SUM(input_chars),0), cost_currency, ` + period + `
+		COALESCE(SUM(audio_seconds),0), COALESCE(SUM(input_chars),0), COALESCE(SUM(pieces),0), cost_currency, ` + period + `
 		FROM (` + inner + `) u`
 	if len(filters) > 0 {
 		query += " WHERE " + strings.Join(filters, " AND ")
@@ -385,6 +385,7 @@ func FinishUsageReport(rows []UsageAggregate, q UsageQuery) []UsageAggregate {
 			o.UnpricedCalls += a.UnpricedCalls
 			o.AudioSeconds += a.AudioSeconds
 			o.InputChars += a.InputChars
+			o.Pieces += a.Pieces
 			continue
 		}
 		others[k] = len(out)
