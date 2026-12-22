@@ -19,19 +19,29 @@ type box struct {
 	start, payload, end int
 }
 
+// maxBoxes bounds one list of boxes: far more than a picture's items or a
+// video's tables, few enough that a file of empty ones costs no memory.
+const maxBoxes = 1 << 16
+
 // boxes lists the boxes in b[from:to].
 func boxes(b []byte, from, to int) ([]box, error) {
 	var out []box
 	for p := from; p < to; {
+		if len(out) == maxBoxes {
+			return nil, malformed("too many boxes")
+		}
 		if to-p < 8 {
-			return nil, malformed("avif: box header past the end")
+			if len(bytes.Trim(b[p:to], "\x00")) == 0 {
+				break // a QuickTime writer ends a list with four zeros
+			}
+			return nil, malformed("box header past the end")
 		}
 		size := uint64(binary.BigEndian.Uint32(b[p:]))
 		hdr := 8
 		switch size {
 		case 1:
 			if to-p < 16 {
-				return nil, malformed("avif: large box header past the end")
+				return nil, malformed("large box header past the end")
 			}
 			size = binary.BigEndian.Uint64(b[p+8:])
 			hdr = 16
@@ -39,7 +49,7 @@ func boxes(b []byte, from, to int) ([]box, error) {
 			size = uint64(to - p)
 		}
 		if size < uint64(hdr) || size > uint64(to-p) {
-			return nil, malformed("avif: box size %d", size)
+			return nil, malformed("box size %d", size)
 		}
 		out = append(out, box{typ: string(b[p+4 : p+8]), start: p, payload: p + hdr, end: p + int(size)})
 		p += int(size)
@@ -60,7 +70,7 @@ func findBox(bs []box, typ string) (box, bool) {
 // flags first.
 func children(b []byte, x box, fullBox int) ([]box, error) {
 	if x.end-x.payload < fullBox {
-		return nil, malformed("avif: short %q box", x.typ)
+		return nil, malformed("short %q box", x.typ)
 	}
 	return boxes(b, x.payload+fullBox, x.end)
 }
