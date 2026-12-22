@@ -80,6 +80,9 @@ func (d *Document) readAssetInput(ctx context.Context, in docInput) (assetInput,
 	if len(raw) > maxB {
 		return bad(fmt.Sprintf("%s is %d bytes, exceeds the %d-byte cap", kind, len(raw), maxB), smaller)
 	}
+	if in.MediaType != media.TypeSVG && media.SniffPicture(raw) == media.TypeSVG {
+		return bad("data is image/svg+xml, not "+in.MediaType, "Pass the media_type the file has.")
+	}
 	a := assetInput{kind: kind, mediaType: in.MediaType, filename: in.Filename, data: raw}
 	if err := a.rebuildSVG(); err != nil {
 		return bad(err.Error(), svgFix)
