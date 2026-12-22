@@ -137,4 +137,6 @@ const motionReducedJS = `
   check(await until(() => loops(q("l")).length && getComputedStyle(pause()).display !== "none"), "until the client says otherwise");
   await draw(tree(3));
   check(eye("a") === 1, "and a cue plays");
+  window.parent.postMessage({ harness: "context", context: { reduced_motion: false, locale: "uk-UA" } }, "*");
+  check(await until(() => pause().textContent === "Призупинити рух"), "the button speaks the page's language, got " + pause().textContent);
 `
