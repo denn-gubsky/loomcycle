@@ -58,7 +58,7 @@ func (s *Service) docPlaneRows(ctx context.Context, tenant, table string, clear 
 		}
 		if clear {
 			res, err := dp.Exec(ctx, key, dp.Rebind(clearSQL), args, 0)
-			if tableMissing(err, table) {
+			if tableMissing(err, table) || columnMissing(err) {
 				continue
 			}
 			if err != nil {
@@ -68,7 +68,7 @@ func (s *Service) docPlaneRows(ctx context.Context, tenant, table string, clear 
 			continue
 		}
 		res, err := dp.Query(ctx, key, dp.Rebind(countSQL), args)
-		if tableMissing(err, table) {
+		if tableMissing(err, table) || columnMissing(err) {
 			continue
 		}
 		if err != nil {
@@ -89,6 +89,17 @@ func tableMissing(err error, table string) bool {
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "no such table") || strings.Contains(msg, "42p01") ||
 		(strings.Contains(msg, table) && strings.Contains(msg, "does not exist"))
+}
+
+// columnMissing is a scope whose table predates the column asked about, so none
+// of its rows holds a value there.
+func columnMissing(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "no such column") || strings.Contains(msg, "42703") ||
+		(strings.Contains(msg, "column") && strings.Contains(msg, "does not exist"))
 }
 
 func asCount(v any) int {

@@ -1,0 +1,24 @@
+---
+name: Media
+description: "Media tool — make pictures from a prompt with the models this deployment offers; the files are kept in your run's inbox."
+---
+The `Media` tool makes pictures. You describe one, a model the operator chose
+draws it, and the file is kept in your run's inbox. You get a reference to it,
+not its bytes.
+
+- `op=profiles` lists what you may ask for, what it costs and what is left of
+  your limits. Start here.
+- `op=generate` makes the pictures.
+
+Every picture costs money or machine time and counts against a limit. Write the
+prompt with care, and make no more than you need.
+
+## Examples
+
+```json
+{"op": "profiles"}
+```
+
+```json
+{"op": "generate", "profile": "photo", "prompt": "a sunlit bakery counter in the morning, warm light, no people", "aspect": "16:9", "alt": "Bakery counter"}
+```

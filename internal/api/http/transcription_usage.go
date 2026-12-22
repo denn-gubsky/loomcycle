@@ -1,6 +1,7 @@
 package http
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -111,45 +112,38 @@ func (s *Server) RecordTranscriptionUsage(ctx context.Context, u TranscriptionUs
 	if err := u.validate(); err != nil {
 		return err
 	}
-	runID, rid, sessionID, iteration, ok := sideCallCharge(ctx)
+	row, ok := sideCallRow(ctx)
 	if !ok || s.store == nil {
 		return nil
 	}
-	source := u.CredentialSource
-	if source == "" {
-		source = "operator"
-	}
-	parentRunID := ""
-	if rid.RootRunID != "" && rid.RootRunID != runID {
-		parentRunID = rid.RootRunID
-	}
-	row := store.TokenUsageRow{
-		RunID:             runID,
-		SessionID:         sessionID,
-		TenantID:          rid.TenantID,
-		UserID:            rid.UserID,
-		AgentID:           rid.AgentID,
-		ParentRunID:       parentRunID,
-		Iteration:         iteration,
-		Provider:          u.Provider,
-		Model:             u.Model,
-		CredentialSource:  source,
-		CredentialScopeID: u.CredentialScopeID,
-		InputTokens:       u.InputTokens,
-		OutputTokens:      u.OutputTokens,
-		UserTier:          rid.UserTier,
-		FunctionKey:       usageFunctionKey(runID, rid),
-		Origin:            usageOrigin(ctx),
-		Purpose:           u.Purpose,
-		AudioSeconds:      u.AudioSeconds,
-		InputChars:        u.InputChars,
-		TS:                time.Now(),
-	}
+	row.Purpose, row.Provider, row.Model = u.Purpose, u.Provider, u.Model
+	row.CredentialSource, row.CredentialScopeID = cmp.Or(u.CredentialSource, "operator"), u.CredentialScopeID
+	row.InputTokens, row.OutputTokens = u.InputTokens, u.OutputTokens
+	row.AudioSeconds, row.InputChars = u.AudioSeconds, u.InputChars
 	if u.Priced {
 		row.Cost, row.CostCurrency = u.Cost, u.Currency
 	}
 	_, err := s.appendUsageRow(ctx, row)
 	return err
+}
+
+// sideCallRow is a ledger row for a call made outside the loop, with everything
+// that says whose it is and nothing yet of what it was. ok is false when there
+// is nobody to charge.
+func sideCallRow(ctx context.Context) (store.TokenUsageRow, bool) {
+	runID, rid, sessionID, iteration, ok := sideCallCharge(ctx)
+	if !ok {
+		return store.TokenUsageRow{}, false
+	}
+	parentRunID := ""
+	if rid.RootRunID != "" && rid.RootRunID != runID {
+		parentRunID = rid.RootRunID
+	}
+	return store.TokenUsageRow{
+		RunID: runID, SessionID: sessionID, TenantID: rid.TenantID, UserID: rid.UserID,
+		AgentID: rid.AgentID, ParentRunID: parentRunID, Iteration: iteration, UserTier: rid.UserTier,
+		FunctionKey: usageFunctionKey(runID, rid), Origin: usageOrigin(ctx), TS: time.Now(),
+	}, true
 }
 
 // sideCallCharge is who a call made outside the loop is charged to, by the

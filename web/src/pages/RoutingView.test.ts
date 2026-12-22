@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RoutingResponse, RoutingTier } from "../api";
-import { providerUses, runsNow, tierRank } from "./RoutingView";
+import { mediaDot, providerUses, runsNow, tierRank } from "./RoutingView";
 
 const tier = (cascade: RoutingTier["cascade"]): RoutingTier => ({ tier: "low", cascade });
 
@@ -40,5 +40,22 @@ describe("providerUses and tierRank", () => {
   });
   it("orders low, middle, high, then anything else", () => {
     expect(["custom", "high", "low", "middle"].sort((a, b) => tierRank(a) - tierRank(b))).toEqual(["low", "middle", "high", "custom"]);
+  });
+});
+
+describe("mediaDot", () => {
+  const p = { name: "photo", makes: "picture", provider: "a", model: "m" };
+  it("says nothing about a provider that was never probed", () => {
+    expect(mediaDot(p)).toBeUndefined();
+  });
+  it("is amber for an unlisted model, which is still called", () => {
+    expect(mediaDot({ ...p, reachable: true, listed: false })).toBe("warn");
+  });
+  it("is green for a reachable provider, with or without a model list", () => {
+    expect(mediaDot({ ...p, reachable: true, listed: true })).toBe("up");
+    expect(mediaDot({ ...p, reachable: true })).toBe("up");
+  });
+  it("is red for an unreachable provider", () => {
+    expect(mediaDot({ ...p, reachable: false })).toBe("down");
   });
 });

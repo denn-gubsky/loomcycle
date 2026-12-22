@@ -4,6 +4,8 @@ import {
   RoutingDecision,
   RoutingDecisionModel,
   RoutingEmbedder,
+  RoutingMedia,
+  RoutingMediaProfile,
   RoutingProvider,
   RoutingResponse,
   RoutingTier,
@@ -72,6 +74,7 @@ type Selection =
   | { kind: "search" }
   | { kind: "embedder" }
   | { kind: "decision" }
+  | { kind: "media" }
   | null;
 
 const selKey = (s: Selection): string =>
@@ -252,7 +255,7 @@ export default function RoutingView() {
                 })}
               </TreeItem>
             )}
-            {(resp.search?.length || resp.embedder || resp.decision) && (
+            {(resp.search?.length || resp.embedder || resp.decision || resp.media) && (
               <TreeItem
                 depth={0}
                 className="onto-section"
@@ -278,6 +281,7 @@ export default function RoutingView() {
                     )
                   : null}
                 {resp.decision ? leaf({ kind: "decision" }, { name: t("cost.routing.decision"), count: <span className="etree-count">{(resp.decision.models ?? []).length}</span> }) : null}
+                {resp.media ? leaf({ kind: "media" }, { name: t("cost.routing.media"), count: <span className="etree-count">{resp.media.profiles.length}</span> }) : null}
               </TreeItem>
             )}
           </ul>
@@ -289,7 +293,7 @@ export default function RoutingView() {
 
   let detail: React.ReactNode = null;
   if (resp) {
-    const legend = hasAvailability && <Legend services={!!(resp.embedder || resp.decision)} />;
+    const legend = hasAvailability && <Legend services={!!(resp.embedder || resp.decision || resp.media)} />;
     const note = resp.operator_key_restricted && (
       <p className="routing-tenant-note">{t("cost.routing.restricted")}</p>
     );
@@ -376,6 +380,18 @@ export default function RoutingView() {
           ]}
         >
           <DecisionCard d={resp.decision} />
+          {legend}
+        </Detail>
+      );
+    } else if (selection?.kind === "media" && resp.media) {
+      detail = (
+        <Detail
+          crumbs={[
+            { label: t("cost.routing.services"), onClick: () => setSelection({ kind: "section", id: "services" }) },
+            { label: t("cost.routing.media") },
+          ]}
+        >
+          <MediaCard m={resp.media} />
           {legend}
         </Detail>
       );
@@ -618,6 +634,63 @@ function decisionStatusText(t: CostT, m: RoutingDecisionModel): string {
   if (m.reachable === false) return t("cost.routing.status.providerUnreachable");
   if (m.listed === false) return t("cost.routing.status.notListed");
   return t("cost.routing.status.unavailable");
+}
+
+// MediaCard lists the generation profiles, each with what it makes.
+function MediaCard({ m }: { m: RoutingMedia }) {
+  const t = useCostT();
+  return (
+    <div className="routing-tier-card">
+      <div className="routing-tier-title">{t("cost.routing.media")}</div>
+      {m.profiles.length === 0 ? (
+        <div className="routing-tier-empty">{t("cost.routing.noMediaProfiles")}</div>
+      ) : (
+        <ol className="routing-cascade">
+          {m.profiles.map((p) => (
+            <RouteRow
+              key={p.name}
+              unavail={p.reachable === false}
+              dot={mediaDot(p)}
+              dotTitle={mediaStatusText(t, p)}
+              main={p.name}
+              rank={mediaMakesText(t, p.makes)}
+              detail={`${p.provider}/${p.model}`}
+              state={p.default ? t("cost.routing.rank.default") : undefined}
+            />
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+}
+
+// mediaDot: none when the provider was never probed. Amber for a model its
+// provider does not list, because the call is made all the same.
+export function mediaDot(p: RoutingMediaProfile): "up" | "warn" | "down" | undefined {
+  if (p.reachable === undefined) return undefined;
+  if (!p.reachable) return "down";
+  return p.listed === false ? "warn" : "up";
+}
+
+function mediaStatusText(t: CostT, p: RoutingMediaProfile): string {
+  if (p.reachable === false) return t("cost.routing.status.providerUnreachable");
+  if (p.listed === false) return t("cost.routing.status.mediaNotListed");
+  return t("cost.routing.status.available");
+}
+
+function mediaMakesText(t: CostT, makes: string): string {
+  switch (makes) {
+    case "picture":
+      return t("cost.routing.makes.picture");
+    case "vector":
+      return t("cost.routing.makes.vector");
+    case "sound":
+      return t("cost.routing.makes.sound");
+    case "music":
+      return t("cost.routing.makes.music");
+    default:
+      return makes;
+  }
 }
 
 function SearchRow({ sp }: { sp: SearchRoutingProvider }) {

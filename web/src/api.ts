@@ -4006,6 +4006,8 @@ export interface RoutingResponse {
   embedder?: RoutingEmbedder;
   /** The decision models a caller may name. Omitted when none are configured. */
   decision?: RoutingDecision;
+  /** The generation profiles. Omitted when nothing generates media. */
+  media?: RoutingMedia;
 }
 
 // RoutingEmbedder is the memory embedder. Its state is what its calls did since
@@ -4040,6 +4042,24 @@ export interface RoutingDecisionModel {
   model: string;
   default?: boolean;
   available?: boolean;
+  reachable?: boolean;
+  listed?: boolean;
+}
+
+// RoutingMedia is the media block's profiles.
+export interface RoutingMedia {
+  profiles: RoutingMediaProfile[];
+}
+
+// RoutingMediaProfile carries its provider's probe. Both state fields are absent
+// when the provider was never probed; listed is also absent when there is no
+// model list to read. An unlisted model is still called, so listed is a hint.
+export interface RoutingMediaProfile {
+  name: string; // what a Media call names
+  makes: string; // picture | vector | sound | music
+  default?: boolean; // what a call that names only makes gets
+  provider: string;
+  model: string;
   reachable?: boolean;
   listed?: boolean;
 }
