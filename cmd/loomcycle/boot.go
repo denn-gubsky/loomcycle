@@ -178,6 +178,7 @@ type boot struct {
 	peerCreds     *builtin.PeerCredentials
 	credResolver  providers.CredentialResolver
 	credKeyable   func(ctx context.Context, tenantID, agentName, userID, name string) bool
+	credHolder    func(ctx context.Context, tenantID, agentName, userID, name string) (scope, scopeID string, ok bool)
 
 	// deploymentLabel is the shared tenant's label in the git commit
 	// author's fallback address (RFC IF Q3a), resolved from the store in

@@ -791,7 +791,6 @@ func (s *Server) repickAfterWait(opts *loop.RunOptions, r resumedRoute, run stor
 		return
 	}
 	opts.Provider, opts.Model, opts.Effort = p, m, e
-	opts.MarkStalled, opts.ClearStall = s.markStalledFn(pid, m), s.clearStallFn(pid, m)
 	// The row names the model the run runs on, as RunOnce's start rewrites a
 	// queued row's: a later resume restores the model the row names.
 	if err := s.store.SetRunModel(context.Background(), run.ID, pid, m); err != nil {

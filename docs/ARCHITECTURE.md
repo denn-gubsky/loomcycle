@@ -318,6 +318,8 @@ State: `Availability` per provider, `ModelStatus` per model. Three orthogonal fl
 - `Reachable` — most recent probe succeeded. Set/cleared by every probe sweep. Also cleared when a call is refused the operator's own key and the provider's own probe, started at once in the background, is refused the key too; the next successful probe sets it again.
 - per-model `Stalled` — runtime feedback from the loop on a 5xx-after-retry or in-stream error. Cleared by the next successful probe.
 
+`Stalled` and the rate-limit cooldown are kept **per key** (`keyfeedback.go`): the matrix holds what the operator's own key met, and a separate record holds what each tenant, user or agent credential met. A 429 is about the account behind a key, so a tenant that exhausts its own account cools the model for the runs on that credential alone, and the operator's rate limit does not hold back a tenant that brings its own key. What a probe learns (`Reachable`, listed models) holds for every key. A stall on a caller's own key also ends by itself after 15 minutes. Whose key a run uses is looked up only for a provider that has feedback held against it.
+
 Lifecycle:
 1. Startup: `cmd/loomcycle/main.go` builds the resolver, runs the first-round probe synchronously (parallel across providers, 5s deadline each), then starts a background goroutine that re-probes every 15 minutes.
 2. Per-request: HTTP / gRPC server calls `Server.resolveAgent(name)` which routes pin-vs-tier and returns `(provider, model, effort)` for the loop.

@@ -39,6 +39,7 @@ var modelResolutionCallers = map[string]string{
 	"agentContextWindow":        "report",
 	"effectiveCtxFor":           "report",
 	"keyableProvidersFor":       "report",
+	"keyOwners":                 "report",
 	"providerForModel":          "report",
 	"buildConfig":               "report",
 	"handleRouting":             "report",

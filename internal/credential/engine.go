@@ -835,6 +835,18 @@ func (e *Engine) HasKey(ctx context.Context, tenantID, agentName, userID, name s
 	return true, nil // no decrypt needed
 }
 
+// Holder names the scope and scope id of the credential name resolves to for a
+// run identity, by the precedence Resolve uses: whose key the run calls with.
+// Metadata only, like HasKey. A credential that is held but may not be used is
+// still found, with no error: the question is whose it is.
+func (e *Engine) Holder(ctx context.Context, tenantID, agentName, userID, name string) (scope, scopeID string, found bool, err error) {
+	row, found, err := e.find(ctx, tenantID, agentName, userID, name)
+	if found {
+		return row.Scope, row.ScopeID, true, nil
+	}
+	return "", "", false, err
+}
+
 // HeldButUnusable reports whether err, from a by-name lookup, means the run
 // HOLDS a credential of that name that may not be used here: expired,
 // restricted to URLs this use does not name or cover, or stored but not
