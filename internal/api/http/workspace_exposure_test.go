@@ -59,6 +59,8 @@ type exposureFixture struct {
 	// reads.
 	files     map[string][]byte
 	fileReads []string
+	// statFile, when set, changes what a file's stat says.
+	statFile func(fi *workspace.FileInfo)
 	// stateAs is the user each ExposureState call asked as, in order.
 	stateAs []string
 	// tileFetch, when set, fetches a map's tiles in place of the tile
@@ -78,11 +80,30 @@ func (x testExposures) GetFileRow(_ context.Context, _ store.WorkspaceRow, args 
 	if !ok {
 		return 0, errors.New("no such file")
 	}
+	b = b[args.Offset:]
+	if args.Length > 0 && args.Length < int64(len(b)) {
+		b = b[:args.Length]
+	}
 	if int64(len(b)) > maxBytes {
 		return 0, errors.New("over the bound")
 	}
 	n, err := out.Write(b)
 	return int64(n), err
+}
+
+// StatRow describes the fixture's files in place of the worker.
+func (x testExposures) StatRow(_ context.Context, _ store.WorkspaceRow, args workspace.FStatArgs) (workspace.FileInfo, error) {
+	x.f.mu.Lock()
+	defer x.f.mu.Unlock()
+	b, ok := x.f.files[args.Path]
+	if !ok {
+		return workspace.FileInfo{}, errors.New("no such file")
+	}
+	fi := workspace.FileInfo{Path: args.Path, Type: workspace.EntryFile, Size: int64(len(b)), MTime: time.Unix(1_800_000_000, 0)}
+	if x.f.statFile != nil {
+		x.f.statFile(&fi)
+	}
+	return fi, nil
 }
 
 // testExposures is the real bookkeeping with the dial sent to the fixture's

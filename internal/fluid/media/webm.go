@@ -346,8 +346,8 @@ func (s *webmWalk) setLength() error {
 		return nil
 	}
 	ms := math.Ceil(max(s.length, s.last) * float64(s.scale) / 1e6)
-	if math.IsNaN(ms) || ms < 0 || ms > float64(maxClipDuration.Milliseconds()) {
-		return fmt.Errorf("%w: not a length up to %s", ErrDuration, maxClipDuration)
+	if math.IsNaN(ms) || ms < 0 || ms > float64(MaxClipDuration.Milliseconds()) {
+		return fmt.Errorf("%w: not a length up to %s", ErrDuration, MaxClipDuration)
 	}
 	s.info.DurationMS = int64(ms)
 	return nil

@@ -645,13 +645,25 @@ func (m *Media) bill(ctx context.Context, p mediaPlan, resp providers.ImageRespo
 	return &c.Cost
 }
 
-// engineStop words an engine's failure. A transport error names the
-// operator's host, so its text goes to the log and not to the model.
+// mediaErrClass names an engine's failure for the log. The error's own text is
+// left out: an engine's answer can quote the prompt, and a transport error
+// names the operator's host.
+func mediaErrClass(err error) string {
+	switch {
+	case providers.IsKeyRefusal(err):
+		return "key_refused"
+	case providers.IsRateLimit(err):
+		return "rate_limited"
+	}
+	return providers.ClassifyError(err).String()
+}
+
+// engineStop words an engine's failure.
 func (m *Media) engineStop(ctx context.Context, p mediaPlan, err error) *mediaStop {
 	var refused *providers.GenerationRefusedError
 	switch {
 	case errors.Is(err, providers.ErrGenerationUnknown):
-		slog.WarnContext(ctx, "media: a generation call ended without an answer", "profile", p.name, "err", err)
+		slog.WarnContext(ctx, "media: a generation call ended without an answer", "profile", p.name, "error_class", mediaErrClass(err))
 		return &mediaStop{code: mediaUnknown, what: "the engine did not answer in time or its answer was lost, so the picture may have been made and billed",
 			next: "It counts against your limits. Do not repeat the call unless paying for it twice is acceptable."}
 	case errors.As(err, &refused):
@@ -665,7 +677,7 @@ func (m *Media) engineStop(ctx context.Context, p mediaPlan, err error) *mediaSt
 		return &mediaStop{code: mediaKeyRestricted, what: "this run may not use the operator's provider key, and has none of its own for this provider",
 			next: mediaOthers(strings.Join(slices.DeleteFunc(m.allowed(ctx), func(n string) bool { return n == p.name }), ", "))}
 	}
-	slog.WarnContext(ctx, "media: a generation call failed", "profile", p.name, "err", err)
+	slog.WarnContext(ctx, "media: a generation call failed", "profile", p.name, "error_class", mediaErrClass(err))
 	return &mediaStop{code: mediaFailed, what: "the call to the engine failed", transient: true,
 		next: "Nothing was made or counted. Try once more; if it fails again, go on without the picture and say so."}
 }
