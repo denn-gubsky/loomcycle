@@ -165,7 +165,7 @@ func TestPage_DrawsEachTransitionKindItsOwnWay(t *testing.T) {
 	for _, want := range []string{
 		`const KINDS = ["morph", "fade", "slide", "none"]`, `if (kind === "none" || reducedMotion()) return draw();`,
 		"de.dataset.flMotion = kind", "staggerEntering(before, ms)", `"::view-transition-new(fl-"`,
-		"function flip(", "function whole(", "function ghost(", `querySelectorAll("iframe")`, `removeAttribute("name")`,
+		"function flip(", "function whole(", "function ghost(", `querySelectorAll("iframe, video, audio")`, `removeAttribute("name")`,
 		"g.inert = true", "restoreFocus(focus)", "focus.kept", "isRTL()",
 	} {
 		if !strings.Contains(src, want) {
@@ -206,19 +206,24 @@ func TestPage_SendsFormsWithoutTheBrowsersSubmission(t *testing.T) {
 	}
 }
 
-// The page may show a video full screen and nothing else a component may
-// not (RFC IR Amendment 1).
-func TestPagePermissionsPolicy_AllowsOnlyFullscreenToThePageItself(t *testing.T) {
-	if n := strings.Count(PermissionsPolicy, "fullscreen=()"); n != 1 {
-		t.Fatalf("PermissionsPolicy names fullscreen=() %d times", n)
+// The page may show a video full screen or picture-in-picture, and nothing
+// else a component may not (RFC IR Amendment 1).
+func TestPagePermissionsPolicy_AllowsOnlyAVideosViewsToThePageItself(t *testing.T) {
+	for _, d := range []string{"fullscreen=()", "picture-in-picture=()"} {
+		if n := strings.Count(PermissionsPolicy, d); n != 1 {
+			t.Fatalf("PermissionsPolicy names %s %d times", d, n)
+		}
 	}
 	page, component := strings.Split(PagePermissionsPolicy, ", "), strings.Split(PermissionsPolicy, ", ")
 	if len(page) != len(component) {
 		t.Fatalf("%d directives, want %d", len(page), len(component))
 	}
 	for i, d := range component {
-		if d == "fullscreen=()" {
+		switch d {
+		case "fullscreen=()":
 			d = "fullscreen=(self)"
+		case "picture-in-picture=()":
+			d = "picture-in-picture=(self)"
 		}
 		if page[i] != d {
 			t.Errorf("directive %q, want %q", page[i], d)

@@ -36,6 +36,8 @@ The catalog, version 1, with what each type's events may carry (the **value rule
 | `text` | `text`, or `src` (a chunk of a document, below); `tone` (`muted`) | — | — |
 | `markdown` | `text`, or `src` (a chunk of a document, below): bold, italic, code, `-` lists, `#` headings, `http`/`https` links; no HTML | — | — |
 | `image` | `src` (a picture pinned from the store, RFC IR), `svg` (inline, rebuilt from an allowlist), `emoji`, or `file` (a picture of the workspace); `alt`; `poster`, `fit`, `aspect`, `width`, `shape`, `caption` | — | — |
+| `video` | `src` or `sources`; `label`, `poster`, `captions`, `controls`, `autoplay`, `loop`, `muted`, `start`, `end`, `fit`, `aspect` ([Video and sound](video-and-sound.md)) | `play`, `pause`, `seek`, `ended` | the position in seconds; `ended` none |
+| `audio` | `src` or `sources`; `label`, `controls`, `autoplay`, `loop`, `muted`, `start`, `end` | `play`, `pause`, `seek`, `ended` | the same |
 | `progress` | `value`, `max` (default 1) | — | — |
 | `badge` | `text`, `tone` (`good`, `warn`, `bad`) | — | — |
 | `stat` | `label`, `value`, `delta`, `good` (`up` or `down`), `spark` (numbers), `format` (see [Live data](live-data.md#live-data-the-data-model-from-stat-gauge-and-clock-rfc-hr-p1)) | — | — |
