@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
+	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/steer"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -92,9 +93,16 @@ func (l mediaLedger) TokenBudgetRefusal(ctx context.Context) string {
 	return "a hard token limit is reached"
 }
 
-func (l mediaLedger) MayUse(ctx context.Context, provider string) bool {
+func (l mediaLedger) MayUse(ctx context.Context, provider string) error {
 	rid := tools.RunIdentity(ctx)
-	return !rid.OperatorKeyRestricted || l.s.providerKeyable(ctx, provider, rid.TenantID, rid.UserID)
+	if rid.OperatorKeyRestricted && !l.s.providerKeyable(ctx, provider, rid.TenantID, tools.AgentName(ctx), rid.UserID) {
+		return providers.ErrOperatorKeyForbidden
+	}
+	keys := &runKeys{ctx: ctx, tenantID: rid.TenantID, agentName: tools.AgentName(ctx), userID: rid.UserID}
+	if l.s.checkOwnKey(keys, provider) != nil {
+		return providers.ErrNoOperatorKey
+	}
+	return nil
 }
 
 // restartMediaOnTurn is onSteer, which the loop calls at each message a person

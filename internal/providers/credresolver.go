@@ -19,6 +19,11 @@ import (
 // guarantees a restricted run never spends the operator's key.
 var ErrOperatorKeyForbidden = errors.New("operator key forbidden for restricted run (RFC AX)")
 
+// ErrNoOperatorKey says that nobody holds a key for the call: the operator has
+// none and neither has the run. The refusal is an ErrOperatorKeyForbidden too,
+// so a caller that words the two apart asks for this one first.
+var ErrNoOperatorKey = errors.New("no key is set up for this provider")
+
 // NoOperatorKey is the host key a provider is built with when the operator
 // holds none: only a run with its own credential for it may call it. It is not
 // a key. ResolveKeyOrOperator, where every driver picks the key to send, turns
@@ -36,7 +41,9 @@ func (e noOperatorKeyError) Error() string {
 	return "provider not configured: this server has no " + e.name + ", and the run has no credential of that name"
 }
 
-func (noOperatorKeyError) Is(target error) bool { return target == ErrOperatorKeyForbidden }
+func (noOperatorKeyError) Is(target error) bool {
+	return target == ErrOperatorKeyForbidden || target == ErrNoOperatorKey
+}
 
 // ErrCredentialUnusable is returned when the run HOLDS its own credential for a
 // key but that credential may not be used (it has expired). It is not a miss:

@@ -134,3 +134,28 @@ func TestMedia_ALoopSearchWaitsBehindOnePieceOfAnotherTenant(t *testing.T) {
 		t.Errorf("turns kept with nobody in them: %v", m.loops.of)
 	}
 }
+
+// keylessLedger has no key at all for one provider.
+type keylessLedger struct {
+	*mediaFakeLedger
+	provider string
+}
+
+func (l keylessLedger) MayUse(_ context.Context, provider string) error {
+	if provider == l.provider {
+		return providers.ErrNoOperatorKey
+	}
+	return nil
+}
+
+func TestMedia_TheKeyAskedForIsTheStoredModelsNotTheYamls(t *testing.T) {
+	for keyless, refused := range map[string]bool{"theirs": true, "cloud": false} {
+		r := newMediaRig(t)
+		r.tool.Ledger = keylessLedger{r.ledger, keyless}
+		r.tool.Models = mediaFakeModels{engine: MediaEngine{Provider: "theirs", Model: "m", Stored: true, Images: r.engine}}
+		res, err := r.tool.Execute(r.ctx, json.RawMessage(`{"op":"generate","profile":"photo","prompt":"x"}`))
+		if err != nil || res.IsError != refused || strings.HasPrefix(res.Text, "Media: provider_key_missing: ") != refused || (len(r.engine.reqs) == 0) != refused {
+			t.Errorf("no key for %s: %v %s", keyless, err, res.Text)
+		}
+	}
+}
