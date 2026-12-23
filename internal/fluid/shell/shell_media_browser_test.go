@@ -50,9 +50,10 @@ const mediaCheckJS = `"use strict";
   const q = (id) => document.querySelector('[data-fl-id="' + id + '"]');
   const img = (id) => q(id).querySelector("img");
   // Under reduced motion a canvas stands for a picture until the page knows
-  // that it does not move.
+  // that it does not move. An <img> is complete a moment before its load
+  // event, which brings the canvas; it is hidden until then.
   const looked = async (...ids) => {
-    const drawn = (id) => { const p = q(id).querySelector("img"); return p && p.complete && !q(id).querySelector(".fl-moving"); };
+    const drawn = (id) => { const p = q(id).querySelector("img"); return p && p.complete && p.style.visibility !== "hidden" && !q(id).querySelector(".fl-moving"); };
     for (const end = Date.now() + 20000; reduce && !ids.every(drawn) && Date.now() < end;) await sleep(20);
   };
   const evil = '<img src=x onerror="window.__pwned=1">';
