@@ -285,3 +285,16 @@ func TestOutboundWebhookDef_StoresOnlyWhatWasWritten(t *testing.T) {
 		t.Fatalf("stored definition = %s", got)
 	}
 }
+
+func TestOutboundWebhookDef_URLCredentialShowsOnlyThePublicURLAndTheName(t *testing.T) {
+	ctx := routeOperatorCtx("acme")
+	create := `{"op":"create","name":"people-hook","definition":{"url":"https://flows.example.com:443","url_credential":"$cred:hook","modes":["send"]}}`
+	tool := outboundFixture(t, fakeRouteCreds{"acme/tenant//hook": restrictedTo("https://flows.example.com")})
+	id, _ := mustOutbound(t, tool, ctx, create)["def_id"].(string)
+	_, text, isErr := runOutbound(t, tool, ctx, `{"op":"get","def_id":"`+id+`"}`)
+	if isErr || !strings.Contains(text, `$cred:hook`) || !strings.Contains(text, `"https://flows.example.com"`) {
+		t.Fatalf("get: %s", text)
+	}
+	wantOutboundRefused(t, outboundFixture(t, fakeRouteCreds{"acme/tenant//hook": restrictedTo("https://other.example.com")}), ctx, create, "do not cover")
+	wantOutboundRefused(t, outboundFixture(t, fakeRouteCreds{"acme/tenant//hook": {}}), ctx, create, "not restricted to URLs")
+}
