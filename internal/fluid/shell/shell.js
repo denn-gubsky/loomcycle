@@ -93,14 +93,14 @@
       local = {};
       data = {};
       els.clear();
-      dropClips();
-      settleMotion();
       owned.clear();
       frames.clear();
       const p = document.createElement("p");
       p.className = "fl-closed";
       p.textContent = snap.closed ? "This surface is closed." : "Waiting for the agent…";
       root.replaceChildren(p);
+      dropClips();
+      settleMotion();
       if (changed) hostTreeChanged(first);
       return;
     }
@@ -783,6 +783,7 @@
         setChildren(el, (node.children || []).map((c) => build(c, keep)));
       },
     },
+    gallery: { create: createGallery, update: drawGallery },
     card: {
       create: () => { const el = document.createElement("div"); el.className = "fl-card"; return el; },
       update: (el, node, keep) => {
@@ -1367,6 +1368,7 @@
   // again.
   function dismissDialog(el) {
     const st = drawn(el);
+    if (st.close) { st.close(); return; }
     const node = st.node;
     const own = node && owned.get("dialog:" + node.id);
     if (!node || !own || !own.value) return;
@@ -1403,6 +1405,12 @@
       const d = topDialog();
       if (!d) return;
       if (e.key === "Escape") { e.preventDefault(); dismissDialog(d); return; }
+      const { step } = drawn(d);
+      if (step && (e.key === "ArrowLeft" || e.key === "ArrowRight") && !e.altKey && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        step((e.key === "ArrowRight") !== isRTL() ? 1 : -1);
+        return;
+      }
       if (e.key !== "Tab") return;
       // The focus cycles within the dialog while it is open.
       // The button that stops the loops ends the cycle: it lies over the
@@ -1427,9 +1435,9 @@
   // client's, else the browser's): en, uk and ru; any other reads en.
   // %1 and %2 stand for the values a string names (sayShell's args).
   const SHELL_TEXT = {
-    en: { close: "Close", pause_picture: "Pause animation", play_picture: "Play animation", pause_motion: "Pause motion", play_motion: "Play motion", sort: "Sort by %1", select_row: "Select", rating_of: "%1 of %2", step_of: "Step %1 of %2" },
-    uk: { close: "Закрити", pause_picture: "Призупинити анімацію", play_picture: "Відтворити анімацію", pause_motion: "Призупинити рух", play_motion: "Відновити рух", sort: "Сортувати за %1", select_row: "Вибрати", rating_of: "%1 з %2", step_of: "Крок %1 з %2" },
-    ru: { close: "Закрыть", pause_picture: "Приостановить анимацию", play_picture: "Воспроизвести анимацию", pause_motion: "Приостановить движение", play_motion: "Возобновить движение", sort: "Сортировать по %1", select_row: "Выбрать", rating_of: "%1 из %2", step_of: "Шаг %1 из %2" },
+    en: { close: "Close", enlarge: "Enlarge %1", enlarge_nth: "Enlarge picture %1", previous: "Previous picture", next: "Next picture", pause_picture: "Pause animation", play_picture: "Play animation", pause_motion: "Pause motion", play_motion: "Play motion", sort: "Sort by %1", select_row: "Select", rating_of: "%1 of %2", step_of: "Step %1 of %2" },
+    uk: { close: "Закрити", enlarge: "Збільшити: %1", enlarge_nth: "Збільшити зображення %1", previous: "Попереднє зображення", next: "Наступне зображення", pause_picture: "Призупинити анімацію", play_picture: "Відтворити анімацію", pause_motion: "Призупинити рух", play_motion: "Відновити рух", sort: "Сортувати за %1", select_row: "Вибрати", rating_of: "%1 з %2", step_of: "Крок %1 з %2" },
+    ru: { close: "Закрыть", enlarge: "Увеличить: %1", enlarge_nth: "Увеличить изображение %1", previous: "Предыдущее изображение", next: "Следующее изображение", pause_picture: "Приостановить анимацию", play_picture: "Воспроизвести анимацию", pause_motion: "Приостановить движение", play_motion: "Возобновить движение", sort: "Сортировать по %1", select_row: "Выбрать", rating_of: "%1 из %2", step_of: "Шаг %1 из %2" },
   };
   function shellText(key, args) {
     const lang = String(pageLocale()).toLowerCase().split("-")[0];
@@ -3718,6 +3726,113 @@
     return span;
   }
 
+  // --- gallery (RFC IR §4.3) ----------------------------------------------
+  // Tiles of one shape, each an image node's own element in a wrapper the
+  // gallery owns, over a button that enlarges it. The enlarged picture is
+  // drawn over the page as a dialog is, and is the page's own: it sends no
+  // event, and stays open across redraws while its image is there.
+  function createGallery() {
+    const el = document.createElement("div"); el.className = "fl-gallery";
+    const tiles = document.createElement("div"); tiles.className = "fl-gallery-tiles"; tiles.setAttribute("role", "list");
+    const viewer = buildDialog(); viewer.classList.add("fl-gallery-viewer");
+    const stage = types.image.create(); stage.classList.add("fl-gallery-stage");
+    const nav = document.createElement("div"); nav.className = "fl-gallery-nav";
+    const step = (key, mark) => {
+      const b = document.createElement("button"); b.type = "button"; b.className = "fl-gallery-step";
+      const m = document.createElement("span"); m.setAttribute("aria-hidden", "true"); m.textContent = mark;
+      b.appendChild(m);
+      sayShell(b, "aria", key);
+      return b;
+    };
+    const at = document.createElement("span"); at.className = "fl-gallery-at"; at.setAttribute("aria-live", "polite"); at.setAttribute("aria-atomic", "true");
+    // Its place for all, and its name for a screen reader.
+    const name = document.createElement("span"); name.className = "fl-gallery-name";
+    at.append(document.createElement("span"), name);
+    nav.append(step("previous", "\u2039"), at, step("next", "\u203A"));
+    viewer.querySelector(".fl-dialog-body").append(stage, nav);
+    el.append(tiles, viewer);
+    return el;
+  }
+
+  function drawGallery(el, node, keep) {
+    const st = drawn(el);
+    const [tiles, viewer] = el.children;
+    if (!st.tiles) { st.tiles = new Map(); st.at = null; }
+    st.kids = (Array.isArray(node.children) ? node.children : []).filter((c) => c && c.type === "image").map(withHost);
+    el.dataset.layout = node.layout === "row" ? "row" : "grid";
+    el.style.setProperty("--fl-cols", String(Number.isInteger(node.columns) ? Math.min(Math.max(node.columns, 1), 6) : 3));
+    const label = str(node.label);
+    if (label) tiles.setAttribute("aria-label", label); else tiles.removeAttribute("aria-label");
+    const aspect = IMAGE_ASPECTS.includes(node.aspect) ? node.aspect : "1:1";
+    setChildren(tiles, st.kids.map((c, i) => {
+      let t = st.tiles.get(c.id);
+      if (!t) {
+        t = document.createElement("div"); t.className = "fl-gallery-tile"; t.setAttribute("role", "listitem");
+        const b = document.createElement("button"); b.type = "button"; b.className = "fl-gallery-open"; b.dataset.flPart = "tile";
+        t.appendChild(b);
+        st.tiles.set(c.id, t);
+      }
+      const b = t.firstChild, name = str(c.alt) || str(c.caption);
+      sayShell(b, "aria", name ? "enlarge" : "enlarge_nth", [name || i + 1]);
+      b.onclick = (e) => { if (e.isTrusted) enlarge(el, c.id); };
+      // The tile's shape is the gallery's to set.
+      setChildren(t, [b, build(Object.assign({}, c, { width: "full", shape: null, aspect, fit: IMAGE_FITS.includes(c.fit) ? c.fit : "cover" }), keep)]);
+      return t;
+    }));
+    for (const id of [...st.tiles.keys()]) if (!st.kids.some((c) => c.id === id)) st.tiles.delete(id);
+
+    const vs = drawn(viewer);
+    vs.close = () => enlarge(el, null);
+    const panel = viewer.firstChild, close = panel.querySelector(".fl-dialog-close");
+    const [prev, , next] = panel.querySelector(".fl-gallery-nav").children;
+    if (label) panel.setAttribute("aria-label", label); else panel.removeAttribute("aria-label");
+    close.setAttribute("aria-label", shellText("close"));
+    close.onclick = (e) => { if (e.isTrusted) enlarge(el, null); };
+    prev.onclick = (e) => { if (e.isTrusted) stepGallery(el, -1); };
+    next.onclick = (e) => { if (e.isTrusted) stepGallery(el, 1); };
+    vs.step = (by) => stepGallery(el, by);
+    if (st.at !== null) enlarge(el, st.tiles.has(st.at) ? st.at : null);
+  }
+
+  // stepGallery enlarges the next picture, the first after the last.
+  function stepGallery(el, by) {
+    const { kids, at } = drawn(el);
+    const i = kids.findIndex((c) => c.id === at);
+    if (i >= 0 && kids.length > 1) enlarge(el, kids[(i + by + kids.length) % kids.length].id);
+  }
+
+  // enlarge shows the picture of image id over the page, or closes it (null).
+  function enlarge(el, id) {
+    const st = drawn(el), viewer = el.lastChild;
+    const stage = viewer.querySelector(".fl-gallery-stage"), nav = viewer.querySelector(".fl-gallery-nav");
+    const i = st.kids.findIndex((c) => c.id === id);
+    if (i < 0) {
+      // The focus goes to the picture the person stopped at, else back to
+      // where it was.
+      const tile = st.tiles.get(st.at);
+      if (tile) drawn(viewer).returnTo = tile.firstChild;
+      st.at = null;
+      setDialogOpen(viewer, false);
+      if (tile && document.activeElement === document.body) tile.firstChild.focus({ preventScroll: true });
+      releaseMoving(stage);
+      stage.replaceChildren();
+      delete stage.dataset.flPicture;
+      return;
+    }
+    st.at = id;
+    const was = !viewer.hidden;
+    types.image.update(stage, Object.assign({}, st.kids[i], { width: null, shape: null, aspect: null, fit: null }));
+    nav.hidden = st.kids.length < 2;
+    const said = nav.children[1], [place, name] = said.children;
+    sayShell(place, "text", "rating_of", [i + 1, st.kids.length]);
+    const alt = str(st.kids[i].alt);
+    if (name.textContent !== alt) name.textContent = alt;
+    setDialogOpen(viewer, true);
+    // The control in use may have gone with the last picture.
+    const a = document.activeElement;
+    if (was && (!viewer.contains(a) || (nav.hidden && nav.contains(a))) && topDialog() === viewer) viewer.firstChild.focus({ preventScroll: true });
+  }
+
   // --- moving pictures ----------------------------------------------------
   //
   // A GIF, APNG, WebP or AVIF that moves gets a button that pauses it, and
@@ -4332,7 +4447,10 @@
   // dropClips lets go of every clip and moving picture the tree no longer
   // has.
   function dropClips() {
-    for (const el of [...moving.keys()]) if (els.get(el.dataset.flId) !== el) releaseMoving(el);
+    for (const el of [...moving.keys()]) {
+      const stage = el.classList.contains("fl-gallery-stage"); // an enlarged picture is no node's element
+      if (stage ? !el.isConnected : els.get(el.dataset.flId) !== el) releaseMoving(el);
+    }
     for (const st of [...clips]) {
       if (els.get(st.el.dataset.flId) === st.el) continue;
       clips.delete(st);
@@ -5191,6 +5309,8 @@
       if (componentType(el.dataset.flType || "")) { add(id, "skipped"); continue; }
       const r = el.getBoundingClientRect();
       if (r.width === 0 && r.height === 0) continue;
+      // A row gallery scrolls sideways: its tiles are meant to pass the edge.
+      if (el.closest('.fl-gallery[data-layout="row"] > .fl-gallery-tiles')) wide.delete(el);
       const leaf = !el.querySelector("[data-fl-id]");
       // The deepest node that is too wide: its own fault, not its parent's.
       if (wide.has(el) && ![...el.querySelectorAll("[data-fl-id]")].some((k) => wide.has(k))) add(id, "overflow_x");
