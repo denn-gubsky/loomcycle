@@ -219,6 +219,9 @@ export interface SurfaceNodeBase {
   /** What the page or a screen reader calls the node. On a type that shows no
    *  label of its own it only names a panel, for a node directly in a `tabs`. */
   label?: string;
+  /** Counts only on the tree's root, of any type: it names the page, cut to
+   *  200 characters. (A `card`, `section` or `dialog` shows its own.) */
+  title?: string;
   motion?: SurfaceMotion;
   /** At most 2. */
   when?: SurfaceTrigger[];

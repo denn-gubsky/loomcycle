@@ -36,8 +36,8 @@ import (
 //     is refused and another taken; the names tried are every string this
 //     package's source holds. Each must be in catalog_examples.json.
 //   - A prop the core does not check is known when the page (shell.js) reads
-//     it. Those are found by text, so a read shell.js spells in a new way may
-//     be missed.
+//     it. Those are found by text (pageReads), so a read from a variable of
+//     another name may be missed.
 //   - The words of an enum are the strings of the source the core takes.
 //
 // After a change to the catalog: add the new prop to the examples, run
@@ -102,8 +102,9 @@ type catalogShape struct {
 }
 
 // sharedProps are the props any catalog node takes. label is one, for a node
-// that is a panel of a tabs.
-var sharedProps = []string{PropClaimedAt, PropClaimedBy, "label", PropMotion, PropVisibleTo, PropWhen}
+// that is a panel of a tabs, and title another, for the tree's root, which may
+// be of any type and names the page.
+var sharedProps = []string{PropClaimedAt, PropClaimedBy, "label", PropMotion, "title", PropVisibleTo, PropWhen}
 
 // takes reports whether the core takes node in a tree that has the nodes the
 // examples' effects name.
@@ -351,7 +352,7 @@ func (p *shapeProber) probeWords(path, s string, set func(any), node map[string]
 // required.
 func (p *shapeProber) probeKeys(path, typ string, obj, node map[string]any) {
 	for _, k := range sortedKeys(obj) {
-		if path == typ && (k == "id" || k == "type" || slices.Contains(sharedProps, k)) || p.without[path][k] || p.done["need "+path+"."+k] {
+		if path == typ && (k == "id" || k == "type") || p.without[path][k] || p.done["need "+path+"."+k] {
 			continue
 		}
 		v := obj[k]
@@ -531,48 +532,88 @@ func (p *shapeProber) gesturesAndBinds(typ string, spec typeSpec, allGestures []
 	return k
 }
 
-// pageProps are the props shell.js reads of each type, by the text of the
-// type's entry in its types table and of the functions that entry hands the
-// node to.
-func pageProps(t *testing.T) map[string]map[string]bool {
+// pageReads are the props shell.js reads of nodes, by its text.
+type pageReads struct {
+	// types are what the page reads of each type: in the type's entry in the
+	// types table and in the functions that entry hands the node to.
+	types map[string]map[string]bool
+	// root is what it reads of the tree's root, of whatever type.
+	root map[string]bool
+	// all is what it reads of a node anywhere: every variable of a name that
+	// holds one, and the lists of props it goes through.
+	all map[string]bool
+}
+
+// nodeReads adds to into what text reads from the variables names: a member,
+// a quoted key or a destructured one.
+func nodeReads(text string, into map[string]bool, names ...string) {
+	of := `\b(?:` + strings.Join(names, "|") + `)\b`
+	for _, m := range regexp.MustCompile(of+`(?:\??\.([a-z_]+)\b|\["([a-z_]+)"\])`).FindAllStringSubmatch(text, -1) {
+		into[m[1]+m[2]] = true
+	}
+	for _, m := range regexp.MustCompile(`\{([^{}]*)\} = `+of+`(?:;|,| \|\|)`).FindAllStringSubmatch(text, -1) {
+		for _, f := range regexp.MustCompile(`(?:^|,)\s*([a-z_]+)\b`).FindAllStringSubmatch(m[1], -1) {
+			into[f[1]] = true
+		}
+	}
+}
+
+func readPage(t *testing.T) pageReads {
 	t.Helper()
 	b, err := os.ReadFile("shell/shell.js")
 	if err != nil {
 		t.Fatal(err)
 	}
-	js := string(b)
+	js := regexp.MustCompile(`(?m)^\s*//.*$`).ReplaceAllString(string(b), "")
+	out := pageReads{types: map[string]map[string]bool{}, root: map[string]bool{}, all: map[string]bool{}}
+	nodeReads(js, out.root, "tree")
+	delete(out.root, "tree") // snap.tree.tree, a snapshot's
+	nodeReads(js, out.all, "node", "n", "tree")
+	delete(out.all, "tree")
+	delete(out.all, "node") // n.node, a finding's
+
 	funcs := map[string]string{}
+	// A node's children, by the name a loop or a callback gives each.
+	child := regexp.MustCompile(`for \(const (\w+) of \(?(?:node|n)\.children\b|\b(?:node|n)\.children(?: \|\| \[\]\))?\.\w+\(\(?(\w+)\)? =>`)
 	for _, m := range regexp.MustCompile(`(?m)^  function (\w+)\(.*\{(.*\}$|(?s:.*?)^  \}$)`).FindAllStringSubmatch(js, -1) {
 		funcs[m[1]] = m[0]
+		for _, c := range child.FindAllStringSubmatch(m[0], -1) {
+			nodeReads(m[0], out.all, c[1]+c[2])
+		}
 	}
+
+	// Reads by a computed name go through one of two lists.
+	for _, m := range regexp.MustCompile(`\b(?:node|n|tree)\[([^"\]]+)\]?`).FindAllStringSubmatch(js, -1) {
+		if !slices.Contains([]string{"k", "prop", "OWN_PROPS[node.type"}, m[1]) {
+			t.Errorf("the page reads a node's prop by a computed name, %s: teach readPage which props those are", m[0])
+		}
+	}
+	list := regexp.MustCompile(`const HOST_TEXT_PROPS = \[(.*)\];`).FindStringSubmatch(js)
+	own := regexp.MustCompile(`const OWN_PROPS = \{(.*)\};`).FindStringSubmatch(js)
 	table := regexp.MustCompile(`(?ms)^  const types = \{\n(.*?)^  \};$`).FindStringSubmatch(js)
-	if table == nil {
-		t.Fatal("shell.js has no types table")
+	if list == nil || own == nil || table == nil {
+		t.Fatal("shell.js has no types table, HOST_TEXT_PROPS or OWN_PROPS written as readPage knows them")
 	}
-	var (
-		entry = regexp.MustCompile(`(?m)^    ([a-z_]+): `)
-		reads = regexp.MustCompile(`\bnode\.([a-z_]+)\b`)
-		// A function the node is handed to, or the state that holds it.
-		calls = regexp.MustCompile(`\b(\w+)\((?:[^()]*, *)?(?:node|st)\b|(?:create|update): (\w+)\b`)
-		// They read what any node has, or another node.
-		general = map[string]bool{"build": true, "send": true, "handler": true, "create": true, "findNode": true, "bound": true}
-		out     = map[string]map[string]bool{}
-	)
+	for _, m := range regexp.MustCompile(`"([a-z_]+)"`).FindAllStringSubmatch(list[1], -1) {
+		out.all[m[1]] = true
+	}
+
+	entry := regexp.MustCompile(`(?m)^    ([a-z_]+): `)
+	// A function the node is handed to, or the state that holds it.
+	calls := regexp.MustCompile(`\b(\w+)\((?:[^()]*, *)?(?:node|n|st)\b|(?:create|update): (\w+)\b`)
+	// They read what any node has, another node, or (the last two) a prop by
+	// the node's type, which OWN_PROPS tells.
+	general := map[string]bool{"build": true, "send": true, "handler": true, "create": true, "findNode": true, "bound": true, "pageOwn": true, "ownInitial": true}
 	at := entry.FindAllStringSubmatchIndex(table[1], -1)
 	for i, m := range at {
 		end := len(table[1])
 		if i+1 < len(at) {
 			end = at[i+1][0]
 		}
-		typ := table[1][m[2]:m[3]]
 		props, visited := map[string]bool{}, map[string]bool{}
 		var visit func(text string)
 		visit = func(text string) {
-			for _, r := range reads.FindAllStringSubmatch(text, -1) {
-				if !reservedKeys[r[1]] && !slices.Contains(sharedProps, r[1]) {
-					props[r[1]] = true
-				}
-			}
+			nodeReads(text, props, "node", "n")
 			for _, c := range calls.FindAllStringSubmatch(text, -1) {
 				if f := c[1] + c[2]; !visited[f] && !general[f] {
 					visited[f] = true
@@ -581,7 +622,13 @@ func pageProps(t *testing.T) map[string]map[string]bool {
 			}
 		}
 		visit(table[1][m[0]:end])
-		out[typ] = props
+		out.types[table[1][m[2]:m[3]]] = props
+	}
+	for _, m := range regexp.MustCompile(`([a-z_]+): "([a-z_]+)"`).FindAllStringSubmatch(own[1], -1) {
+		if out.types[m[1]] == nil {
+			t.Fatalf("OWN_PROPS names %s, which the types table has not", m[1])
+		}
+		out.types[m[1]][m[2]] = true
 	}
 	return out
 }
@@ -653,7 +700,7 @@ func TestCatalogShape_DriftFromTheClientsTypes(t *testing.T) {
 			})
 		}
 	}
-	page := pageProps(t)
+	page := readPage(t)
 	for _, typ := range sortedKeys(catalog) {
 		for i, n := range p.examples[typ] {
 			if !takes(n) {
@@ -665,11 +712,11 @@ func TestCatalogShape_DriftFromTheClientsTypes(t *testing.T) {
 		for _, n := range p.examples[typ] {
 			p.probeNode(copyJSON(n))
 		}
-		if page[typ] == nil {
+		if page.types[typ] == nil {
 			t.Errorf("shell.js draws no %s, or its types table is written in a new way", typ)
 		}
-		for _, prop := range sortedKeys(page[typ]) {
-			if !p.keys[typ][prop] && !slices.Contains(drawnAsNothing[typ], prop) {
+		for _, prop := range sortedKeys(page.types[typ]) {
+			if !reservedKeys[prop] && !slices.Contains(sharedProps, prop) && !p.keys[typ][prop] && !slices.Contains(drawnAsNothing[typ], prop) {
 				t.Errorf("the page reads %q of a %s, which no example shows: add it to %s", prop, typ, examplesFile)
 			}
 		}
@@ -680,6 +727,17 @@ func TestCatalogShape_DriftFromTheClientsTypes(t *testing.T) {
 			}
 		}
 		p.out.Types[typ] = k
+	}
+	for _, prop := range sortedKeys(page.root) {
+		if !reservedKeys[prop] && !slices.Contains(sharedProps, prop) {
+			t.Errorf("the page reads %q of the tree's root, which may be of any type: add it to sharedProps and show it in %s", prop, examplesFile)
+		}
+	}
+	for _, prop := range sortedKeys(page.all) {
+		known := func(typ string) bool { return p.keys[typ][prop] }
+		if !reservedKeys[prop] && !slices.Contains(sharedProps, prop) && !slices.ContainsFunc(sortedKeys(catalog), known) {
+			t.Errorf("the page reads %q of a node, which no example shows: add it to %s", prop, examplesFile)
+		}
 	}
 	p.handlers()
 	if t.Failed() {

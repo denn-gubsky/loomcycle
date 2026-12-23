@@ -1,5 +1,5 @@
 {
-"screen": [{"gap": 2, "pad": 3, "children": [{"id": "c", "type": "text", "text": "Hello"}]}],
+"screen": [{"gap": 2, "pad": 3, "title": "Match board", "children": [{"id": "c", "type": "text", "text": "Hello"}]}],
 "stack": [{"gap": 2, "pad": 3, "label": "A panel", "visible_to": ["owner", "participants", "viewers", "user:bob", "group:team"],
   "motion": {"enter": "rise", "attention": "pulse", "cue": "/score", "loop": "bob"},
   "when": [

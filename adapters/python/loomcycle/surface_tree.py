@@ -297,7 +297,7 @@ class _Id(TypedDict):
     id: str  # 1 to 64 of A-Z a-z 0-9 _ -, unique in the tree
 
 
-class _Node(TypedDict, total=False):
+class _Untitled(TypedDict, total=False):
     # What the page or a screen reader calls the node. On a type that shows no
     # label of its own it only names a panel, for a node directly in a tabs,
     # which needs one.
@@ -308,6 +308,12 @@ class _Node(TypedDict, total=False):
     # Written by the runtime when a person claims the node; never sent.
     claimed_by: str
     claimed_at: str
+
+
+class _Node(_Untitled, total=False):
+    # Counts only on the tree's root, of any type: it names the page, cut to
+    # 200 characters. (A card or dialog shows its own.)
+    title: str
 
 
 class _Sized(TypedDict, total=False):
@@ -391,7 +397,8 @@ class _SectionKind(_Id):
     title: str
 
 
-class SurfaceSection(_SectionKind, _Container, total=False):
+class SurfaceSection(_SectionKind, _Untitled, total=False):
+    children: Sequence["SurfaceNode"]
     open: bool
 
 
