@@ -281,6 +281,11 @@ func categoryOf(err error) (tools.ErrorInfo, bool) {
 			"A stored credential this needs exists but this server cannot decrypt it, and nothing is used in its place. Retrying will not help; an operator must restore the credential key, or the credential must be created again.",
 		), true
 
+	case errors.Is(err, providers.ErrOwnProviderKey):
+		return business(
+			"The tenant's own model provider has no key it can be called with: the credential its configuration names is missing from the tenant's credentials, or is restricted to another address. Retrying will not help; store the key under that name, or change the provider's configuration.",
+		), true
+
 	// After ErrExpired and ErrUnopenable, which it also wraps when they are
 	// the cause: what is left is a key the run holds that is restricted by
 	// allowed_urls, so it cannot be a provider key. The operator's key is not

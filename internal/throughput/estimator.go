@@ -217,6 +217,8 @@ type Estimator struct {
 	// concrete names the concrete model behind a (provider, model) pair, so an
 	// alias and the model it names share one key.
 	concrete func(provider, model string) string
+	// known says whether a provider is one this estimate is kept for; nil = all.
+	known func(provider string) bool
 	// overrides are timeout_scaling.models resolved to the keys they name.
 	// Read-only after New, so read without the lock.
 	overrides map[Key]config.TimeoutScalingModel
@@ -263,6 +265,15 @@ func New(cfg *config.Config, isLocal func(provider string) bool, concrete func(p
 	return e
 }
 
+// SetKnown keeps samples of providers known does not name out of the estimate: a
+// tenant's own (RFC IU), whose id another tenant may use for another endpoint.
+// Call it before the first sample.
+func (e *Estimator) SetKnown(known func(provider string) bool) {
+	if e != nil {
+		e.known = known
+	}
+}
+
 // key is the one place a (provider, model) becomes a key — for a sample being
 // learned, a ledger row being seeded, an override, and every lookup — so an
 // alias and its model can never land on different keys.
@@ -289,6 +300,9 @@ func (e *Estimator) Mode() string {
 // cap are not.
 func (e *Estimator) Observe(s Sample) bool {
 	if e == nil || s.Provider == "" || s.Model == "" || s.Output < minOutputTokens || s.DurationMs <= 0 {
+		return false
+	}
+	if e.known != nil && !e.known(s.Provider) {
 		return false
 	}
 	work := float64(s.DurationMs-s.LoadMs-s.QueueMs) / 1000

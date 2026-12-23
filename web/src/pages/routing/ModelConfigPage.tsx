@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ModelConfigError,
   type ModelConfigLayer,
@@ -18,7 +18,7 @@ import Splitter from "../../components/Splitter";
 import TenantCombobox from "../../components/TenantCombobox";
 import { CollapseButton, PaneRail, TreeItem, treeKeyDown, usePersistedFlag } from "../../components/console/parts";
 import { useCostT } from "../../i18n/cost";
-import { TIERS, candidateLabel, changedPaths, mergePatch, rebase, tierPath, viewOf } from "./draft";
+import { TIERS, candidateLabel, changedPaths, draftProviders, mergePatch, rebase, tierPath, viewOf } from "./draft";
 import { DecisionCard, Detail, EmbedderCard, MediaCard, SearchRow } from "./cards";
 import {
   AgentsPane,
@@ -99,6 +99,10 @@ export default function ModelConfigPage({ initial }: { initial: ModelConfigResul
   const [discards, setDiscards] = useState(0);
   const call = useRef(0);
   const paneBox = useRef<HTMLDivElement>(null);
+  const shown = useRef("");
+  useLayoutEffect(() => {
+    shown.current = keptKey(subject, result);
+  }, [subject, result]);
 
   // An admin's calls name the tenant on screen, so a tenant typed but not loaded
   // cannot receive another tenant's draft. Anyone else's name none.
@@ -158,10 +162,13 @@ export default function ModelConfigPage({ initial }: { initial: ModelConfigResul
     keepDraft(keptKey(subject, result), dirty ? { base: stored, draft } : null);
   }, [subject, result, dirty, stored, draft]);
 
+  const providers = useMemo(() => draftProviders(stored, draft, result.providers ?? []), [stored, draft, result]);
+  const unsaved = useMemo(() => providers.filter((x) => x.unsaved).map((x) => x.id).join(" "), [providers]);
   const lists = useRef(new Map<string, { at: number; list: Promise<string[]> }>());
   const models = useCallback(
     (provider: string) => {
-      const k = JSON.stringify([target, provider]);
+      if (unsaved.split(" ").includes(provider)) return Promise.reject(new Error(t("cost.routing.edit.saveFirst")));
+      const k = JSON.stringify([target, provider, stored.providers?.[provider]]);
       const had = lists.current.get(k);
       if (had && Date.now() - had.at < LIST_AGE_MS) return had.list;
       const list = listModelConfigProviderModels(target, provider).then((r) => r.models ?? []);
@@ -169,7 +176,7 @@ export default function ModelConfigPage({ initial }: { initial: ModelConfigResul
       list.catch(() => lists.current.delete(k));
       return list;
     },
-    [target],
+    [target, stored, unsaved, t],
   );
 
   useEffect(() => {
@@ -257,13 +264,16 @@ export default function ModelConfigPage({ initial }: { initial: ModelConfigResul
           view,
           draft,
           edit: (l) => {
-            if (leaving) return;
+            // An edit that waited may come back to another layer's draft.
+            if (leaving || shown.current !== keptKey(subject, result)) return;
             setDraft(l);
             setFlash("");
           },
           canEdit: result.can_edit,
           target,
           models,
+          providers,
+          ownTenant: result.scope === "tenant" && (result.tenant ?? "") === (principal?.tenant_id ?? ""),
           resp,
           problems,
           select: setSel,
@@ -406,15 +416,19 @@ export default function ModelConfigPage({ initial }: { initial: ModelConfigResul
         {section(
           "providers",
           t("cost.routing.providers"),
-          (result.providers ?? []).map((pr) => {
-            const live = resp?.providers?.find((x) => x.provider === pr.id);
+          providers.map((pr) => {
+            const live = pr.own ? undefined : resp?.providers?.find((x) => x.provider === pr.id);
             const up = live ? live.reachable && !live.excluded : pr.reachable;
             return leaf({ kind: "provider", name: pr.id }, pr.id, {
               icon: up === undefined ? undefined : <span className={`routing-dot ${up ? "up" : "down"}`} />,
               className: pr.refused ? "routing-hidden" : undefined,
               count: pr.key === "missing" ? <span className="etree-count">{t("cost.routing.edit.noKey")}</span> : undefined,
+              marks: mark(!!pr.own, bad(`providers.${pr.id}`)),
             });
           }),
+          canAdd && result.scope === "tenant" && result.policy?.own_providers
+            ? { add: { label: t("cost.routing.edit.newProvider"), onAdd: () => setSel({ kind: "new", what: "provider" }) } }
+            : {},
         )}
         {section(
           "aliases",

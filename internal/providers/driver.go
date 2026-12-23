@@ -103,6 +103,13 @@ type DriverOptions struct {
 	// override still wins over it, and a restricted run is still refused
 	// before it is consulted. Nil = APIKey, as before.
 	RequestAuth RequestAuth
+	// KeySource, when set, is the only place the driver takes a key from:
+	// APIKey, KeyEnvName and the run's own credentials are not consulted. A
+	// tenant's own endpoint has one, bound to the credential it names, so that
+	// no other key can be sent to an address the tenant chose (RFC IU).
+	KeySource KeySource
+	// HTTPClient sends the driver's requests in place of one it makes itself.
+	HTTPClient *http.Client
 }
 
 // RequestAuth authenticates an outgoing provider request with something other

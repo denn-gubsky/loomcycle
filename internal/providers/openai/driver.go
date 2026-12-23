@@ -33,6 +33,7 @@ const (
 // Driver speaks Chat Completions.
 type Driver struct {
 	apiKey      string
+	keySource   providers.KeySource // see providers.DriverOptions
 	baseURL     string
 	http        *http.Client
 	idleTimeout time.Duration
@@ -87,6 +88,15 @@ func New(apiKey, baseURL string, streamOpts streamhttp.Options, httpClient *http
 // but must resolve DEEPSEEK_API_KEY, not OPENAI_API_KEY.
 func (d *Driver) SetKeyEnvName(name string) { d.keyEnvName = name }
 
+// SetKeySource makes src the only place the key comes from
+// (providers.DriverOptions.KeySource): the driver then has no key name whose
+// credential could stand in for it. Nil leaves the driver as it is.
+func (d *Driver) SetKeySource(src providers.KeySource) {
+	if src != nil {
+		d.keySource, d.keyEnvName = src, ""
+	}
+}
+
 // SetBodyExtra installs fn, which returns top-level fields to add to each
 // call's request body (see bodyExtra). For a wrapping driver whose backend
 // extends the OpenAI shape.
@@ -119,7 +129,7 @@ func withExtraFields(body []byte, extra map[string]any) ([]byte, error) {
 // A model list (fetchModels) is read with the same key: the background probe's
 // ctx names no caller, so it reads the host's.
 func (d *Driver) resolveKey(ctx context.Context) (key, source, scopeID string, err error) {
-	return providers.ResolveKeyOrOperator(ctx, d.keyEnvName, d.apiKey)
+	return providers.ResolveKeyFrom(ctx, d.keySource, d.keyEnvName, d.apiKey)
 }
 
 // KeyEnvName reports the env-var name whose tenant/user credential can key this

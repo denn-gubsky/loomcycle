@@ -6,6 +6,7 @@ import (
 	"log/slog"
 
 	"github.com/denn-gubsky/loomcycle/internal/credential"
+	"github.com/denn-gubsky/loomcycle/internal/netguard"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 )
@@ -85,6 +86,32 @@ func (b credentialBinding) providerKey(ctx context.Context, name string) (provid
 	// RFC AV: carry the owning scope + scope_id so a driver can tag usage
 	// (operator vs tenant/user spend) from the same resolve it uses for the key.
 	return providers.CredentialResolution{Value: res.Value, Scope: res.Scope, ScopeID: res.ScopeID}, true, nil
+}
+
+// ownProvider is the key source of tenant's own provider at baseURL: the
+// credential of that name in the TENANT's scope and nothing else. A user's or
+// an agent's credential of the same name is not looked at: whoever sets the
+// address could otherwise name OPENAI_API_KEY and collect them.
+//
+// The tenant is the provider's, not the run's. A credential restricted by
+// allowed_urls is handed out when baseURL is under one of them; every request of
+// the provider is.
+func (b credentialBinding) ownProvider(tenant, name, baseURL string) providers.KeySource {
+	return func(ctx context.Context) (providers.CredentialResolution, error) {
+		// The pin says "follow no redirect", which the provider's client never
+		// does (providerbuild.OwnProvider), so the record itself is not needed.
+		res, found, err := b.engine.ResolveFor(netguard.WithPinnable(ctx), tenant, "", "", name, baseURL)
+		if err == nil && (!found || res.Value == "") {
+			err = fmt.Errorf("there is no credential named %s in the tenant's scope", name)
+		}
+		if err != nil {
+			return providers.CredentialResolution{}, fmt.Errorf("%w: %w", providers.ErrOwnProviderKey, err)
+		}
+		if b.register != nil {
+			b.register(ctx, tenant, res.Value)
+		}
+		return providers.CredentialResolution{Value: res.Value, Scope: res.Scope, ScopeID: res.ScopeID}, nil
+	}
 }
 
 // keyable is the RFC AX Layer-1 probe: may a restricted run be routed to a

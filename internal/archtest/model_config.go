@@ -89,6 +89,41 @@ func modelConfigReads(file string, src []byte) (lines []int, err error) {
 	return lines, nil
 }
 
+// providerLookupExempt lists, by file, how many times internal/api/http may ask
+// the operator's provider registry (s.providers.Get), and why. Every other
+// lookup is Server.providerFor: the registry does not know a tenant's own
+// providers, and one the operator added later under the same name would take the
+// tenant's calls. It may only shrink.
+var providerLookupExempt = map[string]struct {
+	n   int
+	why string
+}{
+	"internal/api/http/own_providers.go":     {2, "providerFor itself, and which providers the statistics are kept for"},
+	"internal/api/http/key_owner.go":         {1, "the key name of an operator's provider; a tenant's own is asked about first"},
+	"internal/api/http/providers_admin.go":   {1, "an admin's probe of the deployment's providers"},
+	"internal/api/http/server.go":            {1, "which of the operator's providers have a key"},
+	"internal/api/http/throughput.go":        {1, "deployment-wide statistics, which leave tenants' providers out"},
+	"internal/api/http/audio_speech.go":      {1, "speech is the operator's until RFC IU P5"},
+	"internal/api/http/transcription_stt.go": {1, "speech-to-text is the operator's until RFC IU P5"},
+}
+
+// providerLookups counts the calls of <x>.providers.Get in src.
+func providerLookups(file string, src []byte) (n int, err error) {
+	f, err := parser.ParseFile(token.NewFileSet(), file, src, 0)
+	if err != nil {
+		return 0, err
+	}
+	ast.Inspect(f, func(node ast.Node) bool {
+		if get, ok := node.(*ast.SelectorExpr); ok && get.Sel.Name == "Get" {
+			if reg, ok := get.X.(*ast.SelectorExpr); ok && reg.Sel.Name == "providers" {
+				n++
+			}
+		}
+		return true
+	})
+	return n, nil
+}
+
 func callsCfg(c *ast.CallExpr) bool {
 	switch fun := c.Fun.(type) {
 	case *ast.Ident:

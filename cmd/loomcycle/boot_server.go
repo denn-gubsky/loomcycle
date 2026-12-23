@@ -244,6 +244,9 @@ func (b *boot) buildServer() {
 	// Whose key a run calls with, so a rate limit on one tenant's key cools
 	// the model for that tenant alone.
 	srv.SetCredHolder(b.credHolder)
+	// RFC IU: a tenant's own provider, on its own key and through the guarded
+	// client.
+	srv.SetOwnProviderBuilder(ownProviderBuilder(b.ownKey, cfg.Env.HTTPPrivateHostAllowlist, nil))
 	// RFC IK: what a parent agent lends a child at its start (names only).
 	srv.SetCredentialLends(credEngine.LentTo)
 	// The snapshot scan's check for a webhook's stored verification secret.

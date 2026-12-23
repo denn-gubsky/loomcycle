@@ -19,12 +19,13 @@ func init() {
 // by OPENAI_API_KEY only at OpenAI's own API; a self-hosted endpoint gets no key
 // name, so no tenant's OpenAI key is sent to it (KeyEnvNameFor).
 func newFromOptions(o providers.DriverOptions) (providers.Provider, error) {
-	d := New(o.APIKey, o.BaseURL, o.StreamOpts, nil)
+	d := New(o.APIKey, o.BaseURL, o.StreamOpts, o.HTTPClient)
 	if o.ID != "" {
 		d.id = o.ID
 	}
 	d.SetKeyEnvName(o.KeyEnvNameFor(d.KeyEnvName(), defaultBaseURL))
 	d.capsPatch = o.Capabilities
+	d.SetKeySource(o.KeySource)
 	d.auth = o.RequestAuth
 	// The openai driver has no driver-specific options today; surface any that
 	// were configured as an advisory warning rather than silently dropping them.

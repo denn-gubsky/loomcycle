@@ -77,7 +77,7 @@ func (s *Server) queueMoveFn(def config.AgentDef, startRouting *routingOverride,
 		if err != nil || (pid == current.ID() && m == model) {
 			return nil, "", "", false
 		}
-		p, err := s.providers.Get(pid)
+		p, err := s.providerFor(ctx, tenantID, pid)
 		if err != nil {
 			return nil, "", "", false
 		}

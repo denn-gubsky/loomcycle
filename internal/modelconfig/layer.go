@@ -40,7 +40,10 @@ const (
 // the layer" (the entry goes back to what it inherits), so a null could not
 // also be stored to mean "hide it".
 type Layer struct {
-	Models map[string]Alias `json:"models,omitempty"`
+	// Providers are endpoints of the tenant's own, by the id the other blocks
+	// name them by. A tenant's layer only.
+	Providers map[string]OwnProvider `json:"providers,omitempty"`
+	Models    map[string]Alias       `json:"models,omitempty"`
 	// Tiers replaces a tier's candidate list whole.
 	Tiers map[string][]Candidate `json:"tiers,omitempty"`
 	// UserTiers merges field by field, and by tier name inside Tiers.

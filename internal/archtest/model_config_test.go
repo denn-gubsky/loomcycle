@@ -80,3 +80,33 @@ func ok(s *S) { m := s.tenantModels(); _ = m.Config.Tiers; cfg := m.Config; _ = 
 		t.Errorf("a stale exemption: %v", got)
 	}
 }
+
+// TestProviderLookup_IsTheTenants holds that a tenant's calls find its own
+// providers: internal/api/http asks Server.providerFor, not the registry.
+func TestProviderLookup_IsTheTenants(t *testing.T) {
+	root := moduleRoot(t)
+	files, err := filepath.Glob(filepath.Join(root, "internal/api/http/*.go"))
+	if err != nil || len(files) == 0 {
+		t.Fatal("no files", err)
+	}
+	for _, path := range files {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rel := "internal/api/http/" + filepath.Base(path)
+		n, err := providerLookups(rel, src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := providerLookupExempt[rel].n; n != want {
+			t.Errorf("%s: %d lookups in the operator's registry, %d allowed: use Server.providerFor, or change the entry with its reason", rel, n, want)
+		}
+	}
+	if n, err := providerLookups("x.go", []byte("package x\nfunc a(s *S) { s.providers.Get(\"x\"); f := s.providers.Get; _ = f; s.other.Get(1) }")); n != 2 || err != nil {
+		t.Errorf("the rule counts %d, %v, want 2", n, err)
+	}
+}

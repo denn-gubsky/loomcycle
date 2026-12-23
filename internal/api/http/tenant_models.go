@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -60,6 +62,11 @@ func libraryOf(models *modelconfig.Effective) *resolve.Library {
 		ProviderPriority: models.Config.ProviderPriority,
 		Tiers:            convertConfigCandidates(models.Config.Tiers, models.Config.Models),
 		ListOrder:        map[string]bool{},
+	}
+	if own := models.OwnProviders(); len(own) > 0 && len(lib.ProviderPriority) == 0 {
+		// The default order cannot name the tenant's, and what an order does not
+		// name is never run.
+		lib.ProviderPriority = append(slices.Sorted(maps.Keys(own)), resolve.DefaultLibraryPriority()...)
 	}
 	for tier := range models.Config.Tiers {
 		lib.ListOrder[tier] = models.ListOrder(tier)

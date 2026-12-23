@@ -72,7 +72,7 @@ func keysOf(ms ...map[string]any) []string {
 // neither reaches what the configuration itself could not.
 func (e *Effective) Refuses(provider, model string) string {
 	b := &builder{e: e, known: e.Config.KnownProviderIDs()}
-	if msg := b.refusesProvider(provider, SourceTenant); msg != "" || model == "" {
+	if msg := b.refusesProvider(provider, SourceTenant); msg != "" || model == "" || e.isOwn(provider) {
 		return msg
 	}
 	return e.Policy.refuses(provider, model, "")

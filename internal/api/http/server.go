@@ -430,6 +430,8 @@ type Server struct {
 	// a keyless provider). Called in the SERVER before Resolve — the lock-free
 	// resolver never does credential-store I/O.
 	credKeyable func(ctx context.Context, tenantID, agentName, userID, name string) bool
+	// own holds the drivers of tenants' own providers (own_providers.go).
+	own ownProviders
 	// credHolder names whose key a run sends for a key name (key_owner.go).
 	credHolder func(ctx context.Context, tenantID, agentName, userID, name string) (scope, scopeID string, ok bool)
 
@@ -967,6 +969,7 @@ func New(cfg *config.Config, pr ProviderResolver, builtinTools []tools.Tool, sem
 	s.runRate = newRunRateLimiter(nil)
 	// RFC DT: the throughput estimate (nil when timeout_scaling.mode is off).
 	s.throughput = throughput.New(cfg, s.isLocalProvider, s.concreteModel)
+	s.throughput.SetKnown(s.operatorsProvider)
 	// F32: build the secret redactor from the process env (secret-classified
 	// names only). Default-ON; LOOMCYCLE_REDACT_SECRETS=0 leaves s.redactor nil
 	// (its methods are nil-safe, so makeRecordingEmit just skips redaction).
@@ -2342,7 +2345,7 @@ func (s *Server) resolveAgentDef(ctx context.Context, def config.AgentDef, tenan
 			req.QueueWait = s.estimatedQueueWait
 			req.SwitchAfter = def.Routing.SwitchAfter()
 			if carriesImage(ctx) {
-				req.Eligible = s.acceptsImages
+				req.Eligible = func(provider, _ string) bool { return s.acceptsImages(models, tenantID, provider) }
 			}
 		}
 		// RFC FY Part E: the caller's rules on the tier and its models.
@@ -2546,8 +2549,8 @@ func carriesImage(ctx context.Context) bool {
 // The per-model refinements some drivers make inside Call (a legacy text-only
 // model behind a vision-capable provider) are not visible from here; such a
 // call still fails loudly in the driver.
-func (s *Server) acceptsImages(provider, _ string) bool {
-	p, err := s.providers.Get(provider)
+func (s *Server) acceptsImages(models *modelconfig.Effective, tenant, provider string) bool {
+	p, err := s.providerIn(models, tenant, provider)
 	return err == nil && p.Capabilities().SupportsVision
 }
 
@@ -2570,7 +2573,7 @@ func (s *Server) resolveAfterQueue(ctx context.Context, def config.AgentDef, ten
 		slog.Warn("queue-aware routing: resolving again after its wait in the run queue failed, keeping its first choice", "agent", agentName, "err", err)
 		return "", nil, "", "", false
 	}
-	provider, err = s.providers.Get(providerID)
+	provider, err = s.providerFor(ctx, tenantID, providerID)
 	if err != nil {
 		return "", nil, "", "", false
 	}
@@ -2596,7 +2599,7 @@ func (s *Server) keyableProvidersFor(ctx context.Context, req resolve.AgentReque
 		}
 		seen[c.Provider] = true
 		env := ""
-		if p, perr := s.providers.Get(c.Provider); perr == nil {
+		if p, perr := s.providerFor(ctx, tenantID, c.Provider); perr == nil {
 			if kp, ok := providers.As[providers.KeyedProvider](p); ok {
 				env = kp.KeyEnvName()
 			}
@@ -3482,7 +3485,7 @@ func (s *Server) fallbackForRun(ctx context.Context, tenantID, userID, agentName
 		if err := s.refuseFallbackToCode(ctx, tenantID, failedProvider, newProviderID); err != nil {
 			return nil, "", "", err
 		}
-		newProvider, err := s.providers.Get(newProviderID)
+		newProvider, err := s.providerFor(ctx, tenantID, newProviderID)
 		if err != nil {
 			return nil, "", "", err
 		}
@@ -7683,7 +7686,7 @@ func (s *Server) prepareSubRunValues(ctx context.Context, name string, src nameS
 	if err != nil {
 		return nil, fmt.Errorf("resolve sub-agent %q model: %w", name, err)
 	}
-	provider, err := s.subRunProvider(providerID, name, def, interactive, &subRunCfg)
+	provider, err := s.subRunProvider(ctx, parentIdentity.TenantID, providerID, name, def, interactive, &subRunCfg)
 	if err != nil {
 		return nil, err
 	}
@@ -8925,7 +8928,7 @@ func (s *Server) compactRunWithSource(ctx context.Context, runID, source string)
 	if rerr != nil {
 		return connector.CompactResult{}, &compactErr{status: http.StatusInternalServerError, msg: "resolve provider/model: " + rerr.Error()}
 	}
-	provider, perr := s.providers.Get(providerID)
+	provider, perr := s.providerFor(ctx, run.TenantID, providerID)
 	if perr != nil {
 		return connector.CompactResult{}, &compactErr{status: http.StatusServiceUnavailable, msg: "provider unavailable: " + perr.Error()}
 	}
@@ -9197,7 +9200,7 @@ func (s *Server) RecapSession(ctx context.Context, sessionID string) (string, er
 	if err != nil {
 		return "", fmt.Errorf("resolve provider/model: %w", err)
 	}
-	provider, err := s.providers.Get(providerID)
+	provider, err := s.providerFor(ctx, sess.TenantID, providerID)
 	if err != nil {
 		return "", fmt.Errorf("provider unavailable: %w", err)
 	}

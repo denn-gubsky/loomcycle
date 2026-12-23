@@ -55,13 +55,13 @@ func (s *Server) callableProvider(ctx context.Context, call modelConfigCall, mod
 	if refused != "" {
 		return nil, connector.WithMessage(connector.ErrModelConfigInvalid, refused)
 	}
-	p, err := s.providers.Get(id)
+	p, err := s.providerIn(models, call.tenant, id)
 	if err != nil {
 		return nil, connector.WithMessage(connector.ErrModelConfigProvider, fmt.Sprintf("provider %q is not configured on this server", id))
 	}
 	if s.modelKeySource(ctx, call.tenant, id, models) == connector.ModelConfigKeyMissing {
 		return nil, connector.WithMessage(connector.ErrModelConfigProvider,
-			fmt.Sprintf("there is no key for provider %q: store a credential named %s", id, s.providerKeyName(id)))
+			fmt.Sprintf("there is no key for provider %q: store a credential named %s", id, s.modelKeyName(models, id)))
 	}
 	return p, nil
 }

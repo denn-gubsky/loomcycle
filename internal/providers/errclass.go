@@ -127,7 +127,7 @@ func ClassifyError(err error) ErrorClass {
 	// The run's own key exists but may not be used (expired). Cascading would
 	// send the call to another provider on the operator's key — the very
 	// replacement ErrCredentialUnusable exists to stop.
-	if errors.Is(err, ErrCredentialUnusable) {
+	if errors.Is(err, ErrCredentialUnusable) || errors.Is(err, ErrOwnProviderKey) {
 		return ErrorClassPermanent
 	}
 	// No AWS credentials could be obtained for the call (RFC EM): operator

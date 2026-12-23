@@ -66,7 +66,7 @@ func engineWith(t *testing.T, m *fakeModel, ocr config.OCRConfig) *Engine {
 		Resolve: func(_ context.Context, tier, alias string) (string, string, error) {
 			return "fake-provider", "fake-model", nil
 		},
-		Provider: func(id string) (providers.Provider, error) {
+		Provider: func(_ context.Context, id string) (providers.Provider, error) {
 			if id != "fake-provider" {
 				return nil, errors.New("no such provider")
 			}
@@ -346,7 +346,7 @@ func TestPlan_AgentOCRModelWinsOverTheOperators(t *testing.T) {
 			}
 			return "", "", errors.New("unknown alias")
 		},
-		Provider: func(id string) (providers.Provider, error) {
+		Provider: func(_ context.Context, id string) (providers.Provider, error) {
 			switch id {
 			case "seeing":
 				return seeing, nil

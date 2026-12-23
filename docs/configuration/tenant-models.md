@@ -34,12 +34,42 @@ A layer holds only what it changes. Take an entry out of the layer and the layer
 - **A stored alias has its meaning only when it is named alone.** Where an agent names a provider beside it, the name keeps the meaning it has in the yaml.
 - **An agent that names a concrete model, or has its own `models:` list, does not move.**
 - **`compaction.model` of an agent does not follow.** It is a model name sent to whichever provider the run is on. Where a tenant moves such an agent to another provider, give the agent a model of that provider, or leave the field out: the run's own model then writes the summary.
-- **Not changeable here yet:** a provider's address, and speech, transcription, decision, embedding and media models. They stay in the yaml.
+- **Not changeable here yet:** the address of an operator's provider, and speech, transcription, decision, embedding and media models. They stay in the yaml.
 - **A provider that runs agents as code (`code-js`) cannot be named**, and a tenant cannot replace, hide or reorder an entry in a way that would move an agent between a model and code.
 
 **Keys.** A tenant's runs use the tenant's own key when it has stored one under the provider's credential name (`OPENAI_API_KEY` and so on), else the operator's. A tenant's key that the provider refuses is an error; the run does not go over to the operator's key. **Prices:** a tenant's price applies to the calls its own key paid for. A call on the operator's key is costed at the operator's price.
 
 **When something breaks.** A tenant's entry can stop working because the operator removed what it names. A run that needs that entry is refused with the reason. The entry's `problem` says so on `GET /v1/_model_config` and `/v1/_routing`, a change of the deployment's layer lists the tenants it would break, and a yaml reload warns when it breaks the deployment's layer or tenants', and logs each entry. While the stored configuration cannot be read at all, runs are refused with 503 `model_config_unavailable` instead of going to a model the tenant did not choose.
+
+## A tenant's own provider
+
+A tenant can add a model service of its own, where its policy sets `own_providers: true`:
+
+```json
+{
+  "providers": {
+    "acme-gateway": { "driver": "openai", "base_url": "https://llm.acme.example/v1", "credential": "ACME_LLM_KEY" }
+  },
+  "tiers": { "middle": [{ "provider": "acme-gateway", "model": "llama-70b" }] },
+  "pricing": { "models": { "acme-gateway/llama-70b": { "input": 0.2, "output": 0.6 } } }
+}
+```
+
+| Field | |
+|---|---|
+| `driver` | `openai` (or anything compatible with it), `anthropic`, `gemini`, `deepseek`, `ollama`, `vllm`, `llamacpp` |
+| `base_url` | An `https://` address without a user name, query or fragment |
+| `credential` | The name of a [credential](../CREDENTIALS.md) in the **tenant's** scope. Leave it out for a service that takes no key |
+| `max_context_tokens`, `header_timeout_ms`, `idle_timeout_ms` | Optional |
+
+- **The name must not be one of the operator's providers.** If the operator later adds one of that name, the tenant's runs that use it are refused with that reason. Two tenants may use the same name for different services. A tenant can have 20.
+- **Only that credential is sent, and only to that address.** Never the operator's key, and never a credential of the same name that belongs to a user or an agent. It can be stored after the provider is added; until then a run fails and says which credential is missing. A replaced key is used by the next call. Restrict the credential with `allowed_urls` to the address, as the Web UI does, so that nothing else can send it elsewhere. Do not give it a name the operator's providers look up (`OPENAI_API_KEY` and the like): those would then use it too. The Web UI stores each key you type as a new credential, so the saved provider keeps its key until you save the change; an old one can be deleted.
+- **The address must be public.** Private, loopback and link-local addresses are refused each time a connection is made, whatever name leads to them, unless `LOOMCYCLE_HTTP_PRIVATE_HOST_ALLOWLIST` names the host. **An address range in that list opens every address in it to these tenants,** under any name they choose. Look at the list before you set `own_providers: true` if you filled it for your own MCP servers. A redirect is an error. These calls do not use a proxy, so they do not work on a server that reaches the internet only through one.
+- **The policy's `providers` and `models` lists are about the operator's providers** and do not limit these. `operator_key: deny` does not stop them. An access rule on `use model` applies as for any provider.
+- **The service reports its own token counts.** They are taken as given up to what the call can have used (the size of the request, and the agent's `max_tokens` or 256K for the answer), and count against the tenant's budgets. Cost comes from the tenant's prices, or stays empty.
+- **It comes first in an inherited `provider_priority`.** Where a tier list of the operator's runs in provider order, an alias in it that you point at your provider is tried before the list's other entries. Give the tier a list of your own, or set `provider_priority`, for another order.
+- **An agent that lists its own `providers:`** does not use one that is not on its list.
+- **The deployment's layer cannot hold providers.** The operator's stay in the yaml (`providers:`).
 
 ## What a tenant may change
 
@@ -49,6 +79,7 @@ model_config:
     self_service: true        # a tenant operator may edit its own layer; false = admins only
     providers: ["*"]          # the operator's providers it may name, as globs; [] = none
     models: ["*"]             # the models, matched against model and provider/model
+    own_providers: false      # true = it may add providers of its own
     operator_key: allow       # deny = its runs never spend the operator's keys
 ```
 
@@ -59,6 +90,8 @@ An admin can store another policy for one tenant with `PUT /v1/_model_config/pol
 The **routing** page changes the layer. Pick a tier, a user tier, a provider or an alias on the left and change it on the right; `●` marks what this tenant changed, and **Reset** goes back to what is inherited. **Try it** sends a model one short prompt and shows its answer, time and cost.
 
 Changes wait in the bar at the bottom until you save them. **Check** shows which agents would move to another model, and **Save** stores all of it as one revision. **History** shows earlier revisions, and what going back to one would do.
+
+Where the policy allows it, **+** beside the providers adds one of the tenant's own: its name, type, address and key. The key is stored at once in the tenant's credentials, for that address alone; the provider itself is saved with the other changes.
 
 An admin picks a tenant, or **Deployment** for the layer every tenant inherits, and sets what the tenant may change. Someone who may only look sees the same page without the controls.
 

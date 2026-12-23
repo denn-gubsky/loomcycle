@@ -1,6 +1,9 @@
 package resolve
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // Runtime feedback by whose key a call was made with.
 //
@@ -19,6 +22,17 @@ import "time"
 // cleared by the next successful probe, and so is this one, but a provider the
 // operator holds no key for is never probed. It is the default probe interval.
 const ownKeyStallTTL = 15 * time.Minute
+
+// ownProviderOwner marks the owner of a provider a tenant brought itself (RFC
+// IU). The matrix knows nothing of such a provider, and an operator's provider
+// of the same id has nothing to do with it.
+const ownProviderOwner = "own-provider\x00"
+
+// OwnProviderOwner is the owner to give a tenant's own provider in
+// AgentRequest.KeyOwners.
+func OwnProviderOwner(tenant string) string { return ownProviderOwner + tenant }
+
+func isOwnProvider(owner string) bool { return strings.HasPrefix(owner, ownProviderOwner) }
 
 type keyFeedbackKey struct{ owner, provider, model string }
 
@@ -172,6 +186,9 @@ func (r *Resolver) SnapshotFor(owners map[string]string) map[string]Availability
 	for provider, owner := range owners {
 		if owner == "" {
 			continue
+		}
+		if isOwnProvider(owner) {
+			out[provider] = Availability{OwnKeyOnly: true}
 		}
 		if a := out[provider]; a.OwnKeyOnly {
 			// Usable to this caller, whose own calls are all that is known of it.

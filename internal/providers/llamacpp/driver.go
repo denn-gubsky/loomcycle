@@ -94,6 +94,9 @@ func slotFields(ctx context.Context) map[string]any {
 // the inner openai driver.
 func (d *Driver) SetKeyEnvName(name string) { d.inner.SetKeyEnvName(name) }
 
+// SetKeySource makes src the only place the inner driver takes its key from.
+func (d *Driver) SetKeySource(src providers.KeySource) { d.inner.SetKeySource(src) }
+
 // Capabilities inherits the openai defaults and defers per-deployment truth
 // (context window, vision) to the operator's `capabilities:` override, applied
 // last via capsPatch. A single-model llama-server usually needs at least
