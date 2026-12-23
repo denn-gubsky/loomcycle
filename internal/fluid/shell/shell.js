@@ -4977,9 +4977,10 @@
   function listenClip(st, media) {
     const on = (type, fn) => media.addEventListener(type, () => { if (st.media === media) fn(); });
     on("loadedmetadata", () => {
-      const to = st.at || clipSpan(st).start;
+      const to = st.at < media.duration && st.at || clipSpan(st).start;
       st.at = 0;
-      if (to && to < media.duration && !media.currentTime) seekClip(st, to);
+      // On a slow page it may be playing already.
+      if (to && to < media.duration && media.currentTime < Math.min(to, CLIP_RESTART_S)) seekClip(st, to);
     });
     on("loadeddata", () => unslotClip(st));
     // Safari stops at the length and draws no frame ahead.
@@ -5024,12 +5025,18 @@
     on("ended", () => endClip(st));
     // Where a seek left from: the player reports its new place before it
     // says the seek is done.
-    on("seeking", () => { st.from = st.last; });
+    on("seeking", () => {
+      st.from = st.last;
+      // Taken back from the end: a play before the seek is done goes on there.
+      if (media.currentTime > clipSpan(st).start + CLIP_RESTART_S && !clipOver(media)) st.ended = st.atEnd = false;
+    });
     on("seeked", () => {
-      // Taken to the end while paused, a clip tells no "ended".
-      st.atEnd = media.ended;
+      st.atEnd = clipOver(media);
       if (st.ownSeek) { st.ownSeek = false; return; }
-      if (st.restart && media.currentTime <= clipSpan(st).start + CLIP_RESTART_S) return;
+      if (st.restart && media.currentTime <= clipSpan(st).start + CLIP_RESTART_S) {
+        if (media.paused) st.atEnd = true; // the play was taken back: the next one starts over
+        return;
+      }
       st.ended = false;
       // The browser's own loop goes back to the start by itself.
       if (media.loop && media.currentTime < 0.5 && media.duration - st.from < 1) return;
@@ -5038,6 +5045,12 @@
       const at = clipAt(st);
       st.seekTimer = setTimeout(() => sendClip(st, "seek", at), CLIP_SETTLE_MS);
     });
+  }
+
+  // clipOver: the clip stands at the end of its file. Taken there while paused
+  // it tells no "ended", and the player may say so a moment after the seek.
+  function clipOver(media) {
+    return media.ended || media.currentTime >= media.duration - 0.05;
   }
 
   // endClip is the end of the clip, or of the part of it that plays.
