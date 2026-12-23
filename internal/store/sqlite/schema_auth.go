@@ -268,6 +268,24 @@ func authSection() schemaPlan {
 			first_at  INTEGER NOT NULL,
 			last_at   INTEGER NOT NULL
 		)`,
+		// The model configuration changed while the service runs (RFC IU).
+		// Mirrors postgres migration 0185; unix nanos.
+		`CREATE TABLE IF NOT EXISTS model_config_revisions (
+			scope      TEXT    NOT NULL,
+			tenant_id  TEXT    NOT NULL,
+			revision   INTEGER NOT NULL,
+			body       TEXT    NOT NULL,
+			action     TEXT    NOT NULL DEFAULT '',
+			created_by TEXT    NOT NULL DEFAULT '',
+			created_at INTEGER NOT NULL,
+			PRIMARY KEY (scope, tenant_id, revision)
+		)`,
+		`CREATE TABLE IF NOT EXISTS model_config_policies (
+			tenant_id  TEXT    PRIMARY KEY,
+			body       TEXT    NOT NULL,
+			updated_by TEXT    NOT NULL DEFAULT '',
+			updated_at INTEGER NOT NULL
+		)`,
 	}}
 }
 

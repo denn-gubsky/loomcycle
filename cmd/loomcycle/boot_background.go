@@ -287,6 +287,13 @@ func (b *boot) startCluster() {
 				fatal("coord: tenant telemetry invalidation subscribe failed", "err", err)
 			}
 		}
+		// RFC IU: re-read the stored model configuration when a peer replica
+		// changed it (the minute refresh is the backstop).
+		if m := srv.ModelConfig(); m != nil {
+			if err := m.Subscribe(bgCtx, bp); err != nil {
+				fatal("coord: model configuration invalidation subscribe failed", "err", err)
+			}
+		}
 		// RFC EY: drop a tenant's compiled ACL sets when a peer replica
 		// changed its rules, groups or bindings.
 		if r := srv.ACLResolver(); r != nil {

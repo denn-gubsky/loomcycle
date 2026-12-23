@@ -161,6 +161,9 @@ var layers = []layer{
 			// The rebuild of an untrusted SVG from an allowlist (RFC IT): bytes
 			// in, bytes out, stdlib only.
 			"internal/svg",
+			// The compiler of an SVG and a list of motions into a Lottie file
+			// (RFC IT §4.6): bytes in, bytes out.
+			"internal/lottie",
 			// Text-to-speech pure helpers (Markdown normaliser, splitter, WAV
 			// joiner, caps): stdlib only. The engine and the File tool sit above.
 			"internal/speech",
@@ -398,6 +401,8 @@ var allowedSideways = []subsystemEdge{
 	// fluid/media keeps an SVG only as svg's rebuild of it (RFC IT §4.5).
 	{"internal/fluid", "internal/svg"},
 	{"internal/kms", "internal/awsauth"},
+	// lottie animates only svg's rebuild of a drawing (RFC IT §4.6).
+	{"internal/lottie", "internal/svg"},
 	{"internal/logging", "internal/redact"},
 	{"internal/projection", "internal/safego"},
 	{"internal/transcribe/helper", "internal/hostenv"},
