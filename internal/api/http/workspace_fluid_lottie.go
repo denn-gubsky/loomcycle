@@ -73,6 +73,9 @@ type lottieChecked struct {
 
 // check answers b as media.CheckLottie builds it, or nil.
 func (c *lottieCache) check(b []byte) []byte {
+	if len(b) == 0 {
+		return nil // no such file
+	}
 	sum := sha256.Sum256(b)
 	part := &c[int(sum[0])%len(c)]
 	part.mu.Lock()

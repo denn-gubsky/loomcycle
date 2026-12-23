@@ -131,6 +131,95 @@ func TestCheckLottie_Refuses(t *testing.T) {
 	}
 }
 
+// Each limit on what drawing costs stops the first file of a pair, and leaves
+// the second, which is a little less.
+func TestCheckLottie_CountsWhatTheLibraryDoes(t *testing.T) {
+	const (
+		rect = `{"ty":"rc","s":{"k":[9,9]},"p":{"k":[0,0]},"r":{"k":0}}`
+		fill = `{"ty":"fl","c":{"k":[1,0,0,1]},"o":{"k":100}}`
+		trim = `{"ty":"tm","s":{"k":0},"e":{"k":50},"o":{"k":0}}`
+		rds  = `{"ty":"rd","r":{"k":3}}`
+		tr   = `"tr":{"s":{"k":[100,100]},"so":{"k":100},"eo":{"k":100}}`
+	)
+	many := func(n int, s string) string { return strings.TrimSuffix(strings.Repeat(s+",", n), ",") }
+	repeat := func(n int) string { return fmt.Sprintf(`{"ty":"rp","c":{"k":%d},"o":{"k":0},%s}`, n, tr) }
+	group := func(s string) string { return `{"ty":"gr","it":[` + s + `]}` }
+	zig := func(n int) string {
+		return fmt.Sprintf(`{"ty":"zz","s":{"k":3},"r":{"k":%d},"pt":{"k":1}}`, n)
+	}
+	points := func(n int) string {
+		p := many(n, "[1,2]")
+		return `{"c":true,"v":[` + p + `],"i":[` + p + `],"o":[` + p + `]}`
+	}
+	path := func(n int) string { return `{"ty":"sh","ks":{"k":` + points(n) + `}}` }
+	dash := func(on, off string) string {
+		return `{"ty":"st","c":{"k":[0,0,0,1]},"o":{"k":100},"w":{"k":1},"d":[{"n":"d","v":{"k":` + on + `}},{"n":"g","v":{"k":` + off + `}},{"n":"o","v":{"k":0}}]}`
+	}
+	gradient := func(n int) string {
+		return `{"ty":"gf","t":1,"o":{"k":100},"s":{"k":[0,0]},"e":{"k":[9,9]},"g":{"p":1,"k":{"k":[` + many(n, "0") + `]}}}`
+	}
+	null := func(more string) string { return `{"ty":3,` + more + lottieKS + `}` }
+	keyed := func(n int) string {
+		return `{"ty":"el","p":{"k":[` + many(n, `{"t":1,"s":[1,2]}`) + `]},"s":{"k":[9,9]}}`
+	}
+	shape := func(s string) string { return lottieOf(shapeLayer(s), "") }
+	shown := func(n int, layer string) string {
+		return lottieOf(many(n, `{"ty":0,"refId":"c",`+lottieKS+`}`), `{"id":"c","layers":[`+layer+`]}`)
+	}
+	mask := func(n int) string {
+		return `{"ty":3,` + lottieKS + `,"masksProperties":[{"mode":"a","pt":{"k":` + points(n) + `}}]}`
+	}
+	for name, c := range map[string]struct{ over, under string }{
+		"shapes":                      {shape(many(15001, rect)), shape(many(9000, rect))},
+		"fills over a path":           {shape(path(1000) + "," + many(200, fill)), shape(path(1000) + "," + many(100, fill))},
+		"trims over a path":           {shape(many(4, path(1000)) + "," + trim + "," + trim), shape(path(400) + "," + trim + "," + trim)},
+		"what a trim adds":            {shape(path(5200) + "," + trim), shape(path(5200) + "," + `{"ty":"pb","a":{"k":3}}`)},
+		"round corners make more":     {shape(path(3000) + "," + many(2, rds)), shape(path(3000) + "," + many(2, `{"ty":"pb","a":{"k":3}}`))},
+		"ridges":                      {shape(path(300) + "," + zig(200)), shape(path(300) + "," + zig(20))},
+		"modifiers over a path":       {shape(rect + "," + many(5, rds)), shape(rect + "," + many(4, rds))},
+		"repeaters":                   {shape(many(260, group(rect+","+repeat(1)))), shape(many(100, group(rect+","+repeat(1))))},
+		"a grid in a group":           {shape(group(rect+","+repeat(16)) + "," + repeat(16)), shape(rect + "," + repeat(16) + "," + repeat(16))},
+		"keyframes of a layer's path": {shown(240, shapeLayer(keyed(2000))), shown(240, shapeLayer(keyed(100)))},
+		"keyframes under a repeater":  {shape(keyed(4000) + "," + repeat(100)), shape(keyed(100) + "," + repeat(100))},
+		"a mask's points":             {shown(240, mask(2000)), shown(240, mask(100))},
+		"numbers in a value":          {shape(`{"ty":"rc","s":{"k":[` + many(17, "9") + `]},"p":{"k":[0,0]},"r":{"k":0}}`), shape(`{"ty":"rc","s":{"k":[` + many(16, "9") + `]},"p":{"k":[0,0]},"r":{"k":0}}`)},
+		"a gradient's opacity":        {shape(gradient(70)), shape(gradient(68))},
+		"fine dashes":                 {shape(rect + "," + dash("0.2", "0.2")), shape(rect + "," + dash("0", "4"))},
+		"dashes that become fine":     {shape(rect + "," + dash(`[{"t":0,"s":[9]},{"t":9,"s":[0.1]}]`, "0.1")), shape(rect + "," + dash(`[{"t":0,"s":[9]},{"t":9,"s":[1]}]`, "0"))},
+		"dashes along long lines":     {shape(many(300, `{"ty":"el","p":{"k":[0,0]},"s":{"k":[900,900]}}`) + "," + dash("1", "1")), shape(many(300, `{"ty":"el","p":{"k":[0,0]},"s":{"k":[900,900]}}`) + "," + dash("20", "20"))},
+		"what a shape needs":          {shape(`{"ty":"rc","s":{"k":[9,9]},"p":{"k":[0,0]}}`), shape(rect)},
+		"two parents of one number":   {lottieOf(null(`"ind":1,`)+","+null(`"ind":1,`)+","+null(`"parent":1,`), ""), lottieOf(null(`"ind":1,`)+","+null(`"ind":1,`)+","+null(`"ind":2,`)+","+null(`"parent":2,`), "")},
+	} {
+		if _, _, err := CheckLottie([]byte(c.over)); err == nil {
+			t.Errorf("%s: taken", name)
+		}
+		if _, _, err := CheckLottie([]byte(c.under)); err != nil {
+			t.Errorf("%s: a little less: %v", name, err)
+		}
+	}
+}
+
+// What the library does without, or reads in its own way.
+func TestCheckLottie_TakesWhatTheLibraryDoes(t *testing.T) {
+	file := strings.Replace(lottieOf(`{"ty":3,"ind":true,"parent":"1",`+lottieKS+`,"masksProperties":[{"mode":"a","pt":{"k":{"c":true,"v":[],"i":[],"o":[]}}}]},`+
+		shapeLayer(`{"ty":"sr","pt":{"k":5},"p":{"k":[0,0]},"r":{"k":0},"or":{"k":9},"os":{"k":0}},{"ty":"tw"}`)+`,{"ty":0,"refId":"c",`+lottieKS+`}`,
+		`{"id":"c","layers":[]},{"id":"c","layers":[{"ty":5}]}`), `"v":"5.7.0"`, `"v":"4.1-beta"`, 1)
+	_, out, err := CheckLottie([]byte(file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"v":"4.1.0"`, `"x":{"a":0,"k":0}`, `"o":{"a":0,"k":100}`} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("no %s in %s", want, out)
+		}
+	}
+	for _, gone := range []string{`"ind"`, `"parent"`, `"tw"`} {
+		if strings.Contains(string(out), gone) {
+			t.Errorf("%s in %s", gone, out)
+		}
+	}
+}
+
 func dotLottie(t *testing.T, files map[string]string) []byte {
 	t.Helper()
 	var buf bytes.Buffer

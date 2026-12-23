@@ -140,6 +140,16 @@ func TestShell_ALottiePlaysPartsAsEffects(t *testing.T) {
   play({ lottie: "idle", segment: [40, 50], speed: 1 });
   check(await until(() => at("idle") > 45), "an effect plays over one that loops");
   check(await until(() => at("idle") < 5), "which then goes on by itself");
+
+  // Of what loops by itself, a short effect starts again only what it stopped.
+  await draw([{ id: "o", type: "lottie", src: L }]);
+  check(await drawn("o") && await until(() => at("o") > 1), "one loops by itself");
+  play({ lottie: "o", segment: [20, 25], speed: 9 });
+  check(await until(() => at("o") > 0 && at("o") < 15), "an effect over it lets it go on");
+  play({ lottie: "o", stop: true });
+  play({ lottie: "o", segment: [20, 25], speed: 9 });
+  await sleep(400);
+  check(near(at("o"), 24), "one that was stopped stays where the effect ends, at " + at("o"));
 `, false, browserOptions{})
 }
 
@@ -163,6 +173,9 @@ func TestShell_UnderReducedMotionALottieWaits(t *testing.T) {
   await sleep(200);
   play({ lottie: "still", segment: "jump" });
   check(await until(() => at("still") > 29), "it plays once less motion is no longer asked for");
+  play({ lottie: "still", segment: [30, 50], loop: true });
+  window.parent.postMessage({ harness: "context", context: { reduced_motion: true } }, "*");
+  check(await until(() => near(at("still"), 0)) && button("still").hidden, "asked for again, it stands at its first frame, not at " + at("still"));
 `, true, browserOptions{})
 }
 

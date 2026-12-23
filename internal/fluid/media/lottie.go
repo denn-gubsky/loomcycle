@@ -32,7 +32,7 @@ const TypeLottie = "application/json"
 const (
 	MaxLottieBytes    = 2 << 20
 	maxLottieLayers   = 500
-	maxLottieShapes   = 5000
+	maxLottieShapes   = 15000
 	maxLottieSide     = 4096
 	maxLottieRate     = 120
 	maxLottieSeconds  = 600
@@ -53,15 +53,22 @@ const (
 	// works on what the one before it made.
 	maxLottieModifiers = 4
 	maxLottieRepeaters = 2
-	// verticesPerShape is how many vertices of a path, over its keyframes,
-	// weigh as one more shape.
-	verticesPerShape = 100
 	// verticesDrawn is how many vertices weigh as one shape in each frame,
 	// vertexTrimmed what a trim adds for one, and repeaterShapes what a
 	// repeater does beside its copies.
 	verticesDrawn  = 10
-	vertexTrimmed  = 0.7
-	repeaterShapes = 20
+	vertexTrimmed  = 2
+	repeaterShapes = 60
+	// modifiedShapes is how many times that a path weighs once a modifier
+	// makes it anew, dashesDrawn how many dashes weigh as one shape, and
+	// partsPerShape how many of a value's parts, which are copied with each
+	// copy of a shape and gone through in each frame.
+	modifiedShapes = 3
+	dashesDrawn    = 5
+	partsPerShape  = 100
+	// maxLottieValues is how many numbers one value has at one time, a path
+	// or a gradient aside: a colour has four.
+	maxLottieValues = 16
 )
 
 // LottieInfo is what CheckLottie learned of an animation.
@@ -102,7 +109,7 @@ func CheckLottie(b []byte) (LottieInfo, []byte, error) {
 	if !ok || !hasLayers {
 		return info, nil, fmt.Errorf("%w: not a Lottie JSON file (it has no layers)", ErrTypeRefused)
 	}
-	c := lottieCheck{files: files, assets: map[string]any{}, weights: map[string]lottieWeight{}, open: map[string]bool{}}
+	c := lottieCheck{widest: maxLottieValues, files: files, assets: map[string]any{}, weights: map[string]lottieWeight{}, open: map[string]bool{}}
 	out, err := c.root(top, layers, &info)
 	if err != nil {
 		return LottieInfo{}, nil, err
@@ -185,6 +192,7 @@ type lottieCheck struct {
 	slots    map[string]any          // values the file names once and uses by "sid"
 	filling  bool                    // a slot's value is being read
 	parts    int                     // of the values built, those from slots each time
+	widest   int                     // how many numbers one value may have at one time
 	pictures int
 	pixels   int // of the pictures
 }
@@ -213,10 +221,9 @@ func (c *lottieCheck) root(top map[string]any, layers []any, info *LottieInfo) (
 		if id == "" || len(id) > maxLottieString {
 			return nil, malformed("an asset has no id")
 		}
-		if _, twice := c.assets[id]; twice {
-			return nil, malformed("two assets have one id")
+		if _, twice := c.assets[id]; !twice { // the library takes the first
+			c.assets[id] = m
 		}
-		c.assets[id] = m
 	}
 	c.slots, _ = top["slots"].(map[string]any)
 	kept, _, err := c.layers(layers, 0)
@@ -225,8 +232,11 @@ func (c *lottieCheck) root(top map[string]any, layers []any, info *LottieInfo) (
 	}
 	// The library reads an old file's colours and closed paths by its version.
 	version, _ := top["v"].(string)
-	if !lottieVersion.MatchString(version) {
+	if version = lottieVersion.FindString(version); version == "" {
 		version = "5.7.0"
+	}
+	for strings.Count(version, ".") < 2 {
+		version += ".0"
 	}
 	out := map[string]any{"v": version, "fr": fr, "ip": ip, "op": op, "w": w, "h": h, "ddd": 0, "layers": kept, "assets": c.clean}
 	if c.clean == nil {
@@ -284,7 +294,7 @@ func num(v any) float64 {
 var (
 	lottieLayerFlags = []string{"ddd", "ind", "parent", "ip", "op", "st", "sr", "ao", "bm", "td", "tt", "tp", "hd", "ct"}
 	lottieHex        = regexp.MustCompile(`^#[0-9a-fA-F]{3,8}$`)
-	lottieVersion    = regexp.MustCompile(`^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$`)
+	lottieVersion    = regexp.MustCompile(`^[0-9]{1,3}(\.[0-9]{1,3}){0,2}`)
 )
 
 func (c *lottieCheck) layers(list []any, depth int) ([]any, lottieWeight, error) {
@@ -313,13 +323,27 @@ func (c *lottieCheck) layers(list []any, depth int) ([]any, lottieWeight, error)
 }
 
 // checkParents refuses layers that are, over any number of steps, their own
-// parent, which the library follows without end.
+// parent, which the library follows without end, and two layers that a third
+// could each have as its parent, all of which it follows.
 func checkParents(layers []any) error {
-	parent := map[any]any{}
+	parent, seen, named := map[float64]float64{}, map[float64]int{}, map[float64]bool{}
 	for _, v := range layers {
 		l := v.(map[string]any)
-		if l["ind"] != nil && l["parent"] != nil {
-			parent[l["ind"]] = l["parent"]
+		ind, hasInd := l["ind"].(float64)
+		of, hasParent := l["parent"].(float64)
+		if hasInd {
+			seen[ind]++
+		}
+		if hasParent {
+			named[of] = true
+		}
+		if hasInd && hasParent {
+			parent[ind] = of
+		}
+	}
+	for at := range named {
+		if seen[at] > 1 {
+			return malformed("two layers have the number another names as its parent")
 		}
 	}
 	for at := range parent {
@@ -341,11 +365,16 @@ func (w lottieWeight) check() error {
 }
 
 func (c *lottieCheck) layer(l map[string]any, depth int) (map[string]any, lottieWeight, error) {
-	w := lottieWeight{layers: 1}
+	w, before := lottieWeight{layers: 1}, c.parts
 	ty := num(l["ty"])
 	out := map[string]any{"ty": ty}
 	if err := scalars(out, l, lottieLayerFlags); err != nil {
 		return nil, w, err
+	}
+	for _, k := range []string{"ind", "parent", "tp"} {
+		if _, ok := out[k].(float64); !ok {
+			delete(out, k)
+		}
 	}
 	if sr, ok := out["sr"].(float64); ok && !(sr >= 0.001 && sr <= 1000) {
 		return nil, w, malformed("a layer's stretch is out of range")
@@ -375,13 +404,19 @@ func (c *lottieCheck) layer(l map[string]any, depth int) (map[string]any, lottie
 			if one["pt"] == nil {
 				return nil, w, malformed("a mask has no path")
 			}
-			w.shapes += 1 + vertices(one["pt"])/verticesPerShape
+			for k, or := range map[string]float64{"x": 0, "o": 100} {
+				if one[k] == nil { // the library needs both
+					one[k] = map[string]any{"a": 0.0, "k": or}
+				}
+			}
+			w.shapes++
 			kept = append(kept, one)
 		}
 		if len(kept) > 0 {
 			out["hasMask"], out["masksProperties"] = true, kept
 		}
 	}
+	w.shapes += (c.parts - before) / partsPerShape
 	switch ty {
 	case 0: // a composition
 		id, _ := l["refId"].(string)
@@ -538,6 +573,8 @@ type paint struct {
 	modifiers int
 	trims     int     // of modifiers: each measures the path along its length
 	repeaters int     // of modifiers
+	around    int     // of repeaters: those in the lists around this one
+	dashes    float64 // how many dashes the lines make of one unit of length
 	times     float64 // how often each shape stands in the drawing
 	grow      float64 // how many vertices the modifiers make of one
 }
@@ -550,11 +587,12 @@ func (c *lottieCheck) shapes(list []any, under paint, depth int) ([]any, int, er
 	if depth > maxLottieDepth {
 		return nil, 0, malformed("groups nested over %d deep", maxLottieDepth)
 	}
+	under.around = under.repeaters
 	out, cost := make([]any, 0, len(list)), 0.0
 	for _, v := range slices.Backward(list) {
 		s, _ := v.(map[string]any)
 		ty, _ := s["ty"].(string)
-		if ty == "mm" { // a merge, which the library does not draw
+		if ty == "mm" || ty == "tw" { // a merge or a twist, which the library does not draw
 			continue
 		}
 		one := map[string]any{"ty": ty}
@@ -578,6 +616,7 @@ func (c *lottieCheck) shapes(list []any, under paint, depth int) ([]any, int, er
 			if !ok {
 				return nil, 0, fmt.Errorf("%w: a shape of kind %.10q, which the page does not draw", ErrTypeRefused, ty)
 			}
+			before, times := c.parts, under.times
 			if err := scalars(one, s, known.plain); err != nil {
 				return nil, 0, err
 			}
@@ -593,7 +632,7 @@ func (c *lottieCheck) shapes(list []any, under paint, depth int) ([]any, int, er
 			if err != nil {
 				return nil, 0, err
 			}
-			cost += n
+			cost += n + times*float64((c.parts-before)/partsPerShape)
 		}
 		if !(cost <= maxLottieShapes) {
 			return nil, 0, lottieWeight{shapes: maxLottieShapes + 1}.check()
@@ -604,12 +643,17 @@ func (c *lottieCheck) shapes(list []any, under paint, depth int) ([]any, int, er
 	return out, int(math.Ceil(cost)), nil
 }
 
-// drawn is what a path of n vertices costs under p, beyond being there. The
+// drawn is what a path of n vertices and that length costs under p, beyond
+// being there. The
 // rates are measured: one shape is what a rectangle takes to draw, some 3
 // microseconds.
-func (p paint) drawn(n float64) float64 {
+func (p paint) drawn(n, length float64) float64 {
 	n *= p.grow
-	return p.times * (float64(max(p.over, 1))*(1+n/verticesDrawn) - 1 + float64(p.trims)*n*vertexTrimmed)
+	each := float64(max(p.over, 1))*(1+n/verticesDrawn) + float64(p.trims)*n*vertexTrimmed/modifiedShapes
+	if p.modifiers > 0 {
+		each *= modifiedShapes
+	}
+	return p.times * (each - 1 + p.dashes*length*p.grow/dashesDrawn)
 }
 
 // shapeParts adds what a kind of shape holds beyond its values, answers what
@@ -618,25 +662,26 @@ func (c *lottieCheck) shapeParts(ty string, one, s map[string]any, under *paint)
 	cost := 0.0
 	switch ty {
 	case "sh":
-		// Its keyframes are all held, and one at a time is drawn.
 		if one["ks"].(map[string]any)["k"] == nil {
 			return 0, malformed("a path has no points")
 		}
-		cost = under.times*float64(vertices(one["ks"])/verticesPerShape) + under.drawn(float64(mostVertices(one["ks"])))
+		cost = under.drawn(widestPath(one["ks"]))
 	case "el", "rc":
-		cost = under.drawn(4)
+		cost = under.drawn(4, 4*largest(one["s"]))
 	case "sr":
 		most := largest(one["pt"])
 		if !(most <= maxLottiePoints) {
 			return 0, fmt.Errorf("%w: a star or polygon has at most %d points", ErrTooLarge, maxLottiePoints)
 		}
-		if one["sy"] != 2.0 { // a star
+		reach := largest(one["or"])
+		if one["sy"] == 1.0 { // a star
 			if one["ir"] == nil || one["is"] == nil {
 				return 0, malformed("a star has no inner radius")
 			}
 			most *= 2
+			reach += largest(one["ir"])
 		}
-		cost = under.drawn(most)
+		cost = under.drawn(most, 2*most*reach)
 	case "fl", "st", "gf", "gs", "no":
 		under.over++
 	case "tm", "rd", "pb", "zz", "rp":
@@ -669,8 +714,8 @@ func (c *lottieCheck) shapeParts(ty string, one, s map[string]any, under *paint)
 		// It goes through the whole layer again when it has made its copies.
 		cost = under.times * (copies + repeaterShapes)
 		under.times *= copies + 1
-		if under.repeaters > 1 {
-			// The one around it copies both this one and its copies.
+		if under.around > 0 {
+			// One in a list around it copies both this one and its copies.
 			under.times *= copies + 1
 		}
 		tr, _ := s["tr"].(map[string]any)
@@ -678,7 +723,7 @@ func (c *lottieCheck) shapeParts(ty string, one, s map[string]any, under *paint)
 		if err := c.props(kept, tr, lottieShapes["tr"].animated...); err != nil {
 			return 0, err
 		}
-		for _, k := range []string{"a", "p", "s", "r", "so", "eo"} {
+		for _, k := range []string{"s", "so", "eo"} {
 			if kept[k] == nil {
 				return 0, malformed("a repeater's transform has no %s", k)
 			}
@@ -692,7 +737,10 @@ func (c *lottieCheck) shapeParts(ty string, one, s map[string]any, under *paint)
 		if !(stops >= 1 && stops <= maxLottieStops && stops == math.Trunc(stops)) {
 			return cost, malformed("a gradient has 1 to %d colours", maxLottieStops)
 		}
-		if err := c.props(kept, g, "k"); err != nil {
+		// After the colours come the places of its opacity, two numbers each.
+		c.widest = 4*int(stops) + 2*maxLottieStops
+		err := c.props(kept, g, "k")
+		if c.widest = maxLottieValues; err != nil {
 			return cost, err
 		}
 		if kept["k"] == nil {
@@ -716,6 +764,20 @@ func (c *lottieCheck) shapeParts(ty string, one, s map[string]any, under *paint)
 				return cost, malformed("a dash has no length")
 			}
 			kept = append(kept, dash)
+		}
+		// Dashes nobody can tell apart take the browser seconds to draw.
+		period, longest := 0.0, 0.0
+		for _, v := range kept {
+			if dash := v.(map[string]any); dash["n"] != "o" {
+				period += smallest(dash["v"])
+				longest += largest(dash["v"])
+			}
+		}
+		if longest > 0 && !(period >= 0.5) {
+			return cost, malformed("a line's dashes are under half a pixel")
+		}
+		if period > 0 {
+			under.dashes += 1 / period
 		}
 		one["d"] = kept
 	}
@@ -803,6 +865,11 @@ func (c *lottieCheck) value(v any, depth int) (any, error) {
 	case bool:
 		return v, nil
 	case []any:
+		if len(v) > c.widest {
+			if _, ok := v[0].(float64); ok {
+				return nil, malformed("a value of over %d numbers", c.widest)
+			}
+		}
 		if c.parts+len(v) > maxLottieParts {
 			return nil, fmt.Errorf("%w: the slots it fills", ErrTooLarge)
 		}
@@ -904,36 +971,82 @@ func spread(v any) float64 {
 	return math.Inf(1)
 }
 
-// vertices counts the vertices of a path in v, over all its keyframes.
-func vertices(v any) int {
-	n := 0
+// smallest is the smallest number an animated value takes, 0 when it may
+// pass through it.
+func smallest(v any) float64 {
+	m, _ := v.(map[string]any)
+	if k, ok := m["k"].(float64); ok {
+		return max(k, 0)
+	}
+	frames, _ := m["k"].([]any)
+	least, most := math.Inf(1), 0.0
+	for _, e := range frames {
+		values := []any{e}
+		if frame, ok := e.(map[string]any); ok {
+			values = []any{frame["s"], frame["e"]}
+		}
+		for _, v := range values {
+			if l, ok := v.([]any); ok && len(l) > 0 {
+				v = l[0]
+			}
+			if f, ok := v.(float64); ok {
+				least, most = min(least, f), max(most, f)
+			}
+		}
+	}
+	if least = least - (largest(v) - most); !(least > 0) || math.IsInf(least, 1) {
+		return 0
+	}
+	return least
+}
+
+// widestPath is the most vertices a path in v has at one time, and its
+// greatest length: its handles are longer than the curve they bend.
+func widestPath(v any) (most, length float64) {
 	switch v := v.(type) {
 	case []any:
 		for _, e := range v {
-			n += vertices(e)
+			n, l := widestPath(e)
+			most, length = max(most, n), max(length, l)
 		}
 	case map[string]any:
-		if l, ok := v["v"].([]any); ok {
-			n += len(l)
+		if at, ok := v["v"].([]any); ok {
+			most = float64(len(at))
+			for i, p := range at {
+				if i > 0 {
+					length += apart(p, at[i-1])
+				} else {
+					length += apart(p, at[len(at)-1])
+				}
+			}
+			for _, k := range []string{"i", "o"} {
+				handles, _ := v[k].([]any)
+				for _, p := range handles {
+					length += 2 * apart(p, nil)
+				}
+			}
+			return most, length
 		}
 		for _, k := range []string{"k", "s", "e"} {
-			n += vertices(v[k])
+			n, l := widestPath(v[k])
+			most, length = max(most, n), max(length, l)
 		}
 	}
-	return n
+	return most, length
 }
 
-// mostVertices is the most vertices a path in v has at one time.
-func mostVertices(v any) int {
-	m, _ := v.(map[string]any)
-	frames, animated := m["k"].([]any)
-	if !animated {
-		return vertices(v)
+// apart is how far point a is from b, along x and then y.
+func apart(a, b any) float64 {
+	p, _ := a.([]any)
+	q, _ := b.([]any)
+	sum := 0.0
+	for i := range min(len(p), 2) {
+		x, _ := p[i].(float64)
+		y := 0.0
+		if i < len(q) {
+			y, _ = q[i].(float64)
+		}
+		sum += math.Abs(x - y)
 	}
-	most := 0
-	for _, f := range frames {
-		frame, _ := f.(map[string]any)
-		most = max(most, vertices(frame["s"]), vertices(frame["e"]))
-	}
-	return most
+	return sum
 }

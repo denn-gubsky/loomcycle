@@ -4333,7 +4333,9 @@
     if (!lottieOn(st) || !st.seen || !st.box.getClientRects().length) return false;
     const part = lottiePart(st, e.segment);
     if (!part || part[0] === part[1]) return false;
-    st.play = { from: part[0], to: part[1], loop: e.loop === true, speed: speedOf(e.speed, 0), chained: !!chained };
+    // Its own loop goes on afterwards, when it was running.
+    const resume = !!st.play && (st.play.resume || (st.play.own && st.play.loop));
+    st.play = { from: part[0], to: part[1], resume, loop: e.loop === true, speed: speedOf(e.speed, 0), chained: !!chained };
     st.at = part[0];
     drawLottie(st);
     settleLotties();
@@ -4349,6 +4351,14 @@
       // with what was paused.
       const wants = st.node.autoplay !== false || (!!st.play && st.play.loop);
       if (!wants) st.paused = false;
+      // Less motion was asked for: an effect ends, and what plays by itself
+      // waits at its first frame.
+      if (st.anim && !st.paused && !lottieOn(st) && (st.at !== st.ip || (st.play && !st.play.own))) {
+        st.play = null;
+        startLottie(st);
+        st.at = st.ip;
+        drawLottie(st);
+      }
       const runs = lottieRuns(st), playing = lottieOn(st) && !!st.play, word = playing ? "pause_picture" : "play_picture";
       some = some || runs;
       if (!runs) st.last = 0;
@@ -4382,7 +4392,7 @@
     if (!over || p.loop) return;
     st.play = null;
     // What an effect played over goes on, when it is one that never ends.
-    if (!p.own && st.node.loop !== false) startLottie(st);
+    if (p.resume) startLottie(st);
     const h = (st.node.on || {}).complete;
     if (h && !p.chained) send(st.node, h, null, undefined, true);
   }
