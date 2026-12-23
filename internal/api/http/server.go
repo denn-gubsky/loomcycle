@@ -7797,9 +7797,7 @@ func (s *Server) prepareSubRunValues(ctx context.Context, name string, src nameS
 	s.runPhase("subrun.options")
 	// nil routing: inheritance is RFC DC P5. A child resolves from its own
 	// definition today, which is what it did before this phase.
-	// The run's tenant, which a principal of another one (an admin continuing a
-	// tenant's session) does not change: a fallback must choose from the same
-	// model configuration the child started on.
+	// The run's tenant, not the principal's, which an admin's may differ from.
 	fbPolicy, fbReResolve := s.fallbackForRun(ctx, parentIdentity.TenantID, parentIdentity.UserID, name, parentTier, parentIdentity.OperatorKeyRestricted, nil)
 	// Its own record of the keys it calls with, not its parent's.
 	loopCtx := s.withRunCredentials(subCtx)
