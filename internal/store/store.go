@@ -1958,6 +1958,7 @@ type Store interface {
 	OAuthStore
 	ClientDefStore
 	GuestStore
+	GateInvitationStore
 	EvaluationStore
 	MetricsStore
 	DynamicAgentStore

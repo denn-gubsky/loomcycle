@@ -457,5 +457,25 @@ func oauthSection() schemaPlan {
 			PRIMARY KEY (tenant_id, subject)
 		)`,
 		`CREATE INDEX IF NOT EXISTS guest_memberships_by_home ON guest_memberships(home_tenant, home_subject)`,
+		// RFC IV gate invitations. Mirrors postgres migration 0186 (see
+		// 0186_gate_invitations.up.sql for the design).
+		`CREATE TABLE IF NOT EXISTS gate_invitations (
+			id                TEXT    PRIMARY KEY,
+			tenant_id         TEXT    NOT NULL,
+			gate              TEXT    NOT NULL,
+			email_norm        TEXT    NOT NULL,
+			subject           TEXT    NOT NULL,
+			note              TEXT    NOT NULL DEFAULT '',
+			created_by        TEXT    NOT NULL DEFAULT '',
+			issued_by_manager INTEGER NOT NULL DEFAULT 0,
+			created_at        INTEGER NOT NULL,
+			expires_at        INTEGER NOT NULL,
+			used_at           INTEGER,
+			used_subject      TEXT    NOT NULL DEFAULT '',
+			ended_at          INTEGER
+		)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS gate_invitations_open ON gate_invitations(gate, email_norm)
+			WHERE used_at IS NULL AND ended_at IS NULL`,
+		`CREATE INDEX IF NOT EXISTS gate_invitations_by_subject ON gate_invitations(tenant_id, subject)`,
 	}}
 }
