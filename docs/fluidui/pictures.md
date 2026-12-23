@@ -15,7 +15,7 @@ An `image` node shows one of:
   - `{"file": "pics/owl.png"}`: a picture of the workspace, as `file` above;
   - `{"media": "<sha256>"}`: a picture the tenant already holds, by its hash.
 
-  A store source is read with your run's authority when the tree arrives, checked by its bytes (PNG, APNG, JPEG, GIF, WebP or AVIF, never SVG; within `max_picture_mb`, 16384 pixels a side, 100 megapixels and 2000 frames), stripped of its Exif and XMP, and kept once per tenant by its SHA-256. The stored tree then carries the hash beside the source (`"media": "…"`), and the page loads the picture from `./_fluid/media/<sha256>`, which serves only a hash the tree, as shown to that person, names. The surface keeps what it pinned: a later `render` or `patch` with the same source and hash reads nothing again. An image with `src` shows no `svg`, `emoji` or `file`.
+  A store source is read with your run's authority when the tree arrives, checked by its bytes (PNG, APNG, JPEG, GIF, WebP, AVIF or SVG; within `max_picture_mb`, 16384 pixels a side, 100 megapixels and 2000 frames), stripped of its Exif and XMP (an SVG is instead rebuilt from the same allowlist as an inline one, within 1 MiB, 5,000 elements and 32 levels), and kept once per tenant by its SHA-256. The stored tree then carries the hash beside the source (`"media": "…"`), and the page loads the picture from `./_fluid/media/<sha256>`, which serves only a hash the tree, as shown to that person, names. The surface keeps what it pinned: a later `render` or `patch` with the same source and hash reads nothing again. An image with `src` shows no `svg`, `emoji` or `file`.
 
 The layout of a picture (any of the above but `svg` and `emoji`):
 
