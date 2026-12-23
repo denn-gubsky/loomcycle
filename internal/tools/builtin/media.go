@@ -21,8 +21,9 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/tools/inbox"
 )
 
-// Media makes pictures with the operator's models (RFC IT) and keeps them as
-// files in the run's inbox. The bytes never pass through the calling model.
+// Media makes pictures and SVG drawings with the operator's models (RFC IT) and
+// keeps them as files in the run's inbox. The bytes never pass through the
+// calling model.
 //
 // It is registered only when the operator declared a media: block, as Decision
 // is for its own. The grant is the tool itself; which profiles an agent may
@@ -116,9 +117,10 @@ var mediaAspectNames = []string{"1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3
 func (m *Media) Name() string { return MediaToolName }
 
 func (m *Media) Description() string {
-	return "Make pictures from a prompt, with the models this deployment offers. " +
-		"op=profiles lists what you may ask for, by name, with the limits and what is left of them; op=generate makes the pictures. " +
-		"Each picture is kept as a file in your run's inbox and you get its reference (volume:inbox:generated/…), never its bytes; pass `to` to also copy it into a volume or a document. " +
+	return "Make pictures and vector drawings (SVG) from a prompt, with the models this deployment offers. " +
+		"op=profiles lists what you may ask for, by name, with the limits and what is left of them; op=generate makes them. " +
+		"Each one is kept as a file in your run's inbox and you get its reference (volume:inbox:generated/…), never its bytes; pass `to` to also copy it into a volume or a document. " +
+		"op=animate turns an SVG drawing into a Lottie animation from a list of motions: it calls no model and costs nothing. " +
 		"With to_model: true you are shown the pictures too, so you can judge them; use it only if you can see images. " +
 		"Every call costs money or machine time and is counted against a limit, so write the prompt with care and do not make more than you need. " +
 		"An error generation_unknown means the picture may have been made and billed: do not simply repeat the call."
@@ -127,20 +129,33 @@ func (m *Media) Description() string {
 const mediaInputSchema = `{
 	"type": "object",
 	"properties": {
-		"op":          {"type": "string", "enum": ["generate", "profiles"], "description": "profiles: what you may ask for, the limits and what is left. generate: make pictures."},
+		"op":          {"type": "string", "enum": ["generate", "animate", "profiles"], "description": "profiles: what you may ask for, the limits and what is left. generate: make pictures. animate: move the parts of an SVG drawing."},
 		"profile":     {"type": "string", "description": "generate: the profile to use, by a name op=profiles lists. Omit it to get the default for ` + "`makes`" + `."},
-		"makes":       {"type": "string", "enum": ["picture"], "description": "generate: what to make, when you name no profile."},
+		"makes":       {"type": "string", "enum": ["picture", "vector"], "description": "generate: what to make, when you name no profile. vector: an SVG drawing, such as an icon or a logo."},
 		"prompt":      {"type": "string", "description": "generate: what the picture shows, in plain words. Give colours, style and light as words too."},
 		"aspect":      {"type": "string", "enum": ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3"], "description": "generate: width to height. Default 1:1."},
-		"size":        {"type": "string", "enum": ["1k", "2k"], "description": "generate: a size the profile offers. Omit it for the profile's first."},
+		"size":        {"type": "string", "enum": ["1k", "2k"], "description": "generate: a size the profile offers; a vector drawing has none. Omit it for the profile's first."},
 		"transparent": {"type": "boolean", "description": "generate: a transparent background, for a profile that offers one."},
 		"count":       {"type": "integer", "minimum": 1, "maximum": 4, "description": "generate: how many variants, each its own call and its own cost. Default 1."},
 		"references":  {"type": "array", "items": {"type": "string"}, "description": "generate: pictures to work from, for a profile that takes them: volume:<name>:<path>, volume:inbox:<path> or document:<scope>/<chunk_id>. They are sent to the model's provider."},
 		"seed":        {"type": "integer", "minimum": 0, "description": "generate: repeat a picture, on an engine that takes a seed: the same seed, prompt and profile make the same one. With count, the next variants take the next seeds."},
-		"alt":         {"type": "string", "description": "generate: a few words saying what the picture shows. The file is named after it."},
-		"to":          {"type": "object", "additionalProperties": false, "properties": {"volume": {"type": "object", "additionalProperties": false, "properties": {"name": {"type": "string"}, "path": {"type": "string"}}, "required": ["name", "path"]}, "document": {"type": "object", "additionalProperties": false, "properties": {"scope": {"type": "string", "enum": ["agent", "user", "tenant"]}, "chunk_id": {"type": "string"}}, "required": ["scope", "chunk_id"]}}, "description": "generate: also put the result in one place. volume: a read-write volume of yours; a path ending in / is a folder and keeps the file's own name, count above 1 needs a folder, and an existing file is never replaced. document: an existing chunk, which becomes an image chunk; a picture it holds is replaced."},
-		"to_model":    {"type": "boolean", "description": "generate: show you the pictures. Default false."},
-		"dry_run":     {"type": "boolean", "description": "generate: check the call and estimate its cost without making anything."}
+		"alt":         {"type": "string", "description": "generate, animate: a few words saying what the picture shows. The file is named after it."},
+		"to":          {"type": "object", "additionalProperties": false, "properties": {"volume": {"type": "object", "additionalProperties": false, "properties": {"name": {"type": "string"}, "path": {"type": "string"}}, "required": ["name", "path"]}, "document": {"type": "object", "additionalProperties": false, "properties": {"scope": {"type": "string", "enum": ["agent", "user", "tenant"]}, "chunk_id": {"type": "string"}}, "required": ["scope", "chunk_id"]}}, "description": "generate, animate: also put the result in one place (an animation: a volume only). volume: a read-write volume of yours; a path ending in / is a folder and keeps the file's own name, count above 1 needs a folder, and an existing file is never replaced. document: an existing chunk, which becomes an image chunk; a picture it holds is replaced."},
+		"to_model":    {"type": "boolean", "description": "generate: show you the pictures; a vector drawing cannot be shown. Default false."},
+		"dry_run":     {"type": "boolean", "description": "generate: check the call and estimate its cost without making anything."},
+		"svg":         {"type": "string", "description": "animate: the drawing, as volume:<name>:<path>, volume:inbox:<path>, document:<scope>/<chunk_id> or the SVG itself."},
+		"duration_ms": {"type": "integer", "minimum": 1, "maximum": 60000, "description": "animate: how long the animation is."},
+		"loop":        {"type": "boolean", "description": "animate: it will be played over and over; you are told of a track that would jump then. Default false."},
+		"tracks":      {"type": "array", "minItems": 1, "maxItems": 100, "description": "animate: what moves. Each track moves one property of one element, from one value to another or through keyframes.", "items": {"type": "object", "additionalProperties": false, "properties": {
+			"target":    {"type": "string", "description": "The id of an element or a group in the drawing. One with no id is named by its kind and place: path-3 is the third path."},
+			"property":  {"type": "string", "enum": ["opacity", "x", "y", "scale", "rotate", "draw", "fill", "stroke"], "description": "opacity 0 to 1; x, y a shift in the drawing's units; scale 1 is the drawn size; rotate in degrees; draw 0 to 1, how much of the stroke is there; fill, stroke a colour. scale and rotate are about the element's centre."},
+			"from":      {"description": "The value at start."},
+			"to":        {"description": "The value at end."},
+			"start":     {"type": "integer", "minimum": 0, "description": "In ms. Default 0."},
+			"end":       {"type": "integer", "minimum": 0, "description": "In ms. Default duration_ms."},
+			"ease":      {"type": "string", "enum": ["linear", "in", "out", "in-out", "overshoot", "hold"], "description": "Default in-out. overshoot goes past the value and comes back; hold keeps a value until the next."},
+			"keyframes": {"type": "array", "minItems": 2, "maxItems": 32, "description": "Instead of from and to.", "items": {"type": "object", "additionalProperties": false, "properties": {"at": {"type": "integer", "minimum": 0}, "value": {}, "ease": {"type": "string", "enum": ["linear", "in", "out", "in-out", "overshoot", "hold"]}}, "required": ["at", "value"]}}
+		}, "required": ["target", "property"]}}
 	},
 	"required": ["op"]
 }`
@@ -162,6 +177,7 @@ type mediaInput struct {
 	To          *mediaTo `json:"to"`
 	ToModel     bool     `json:"to_model"`
 	DryRun      bool     `json:"dry_run"`
+	mediaMotion
 }
 
 type mediaTo struct {
@@ -199,8 +215,10 @@ func (m *Media) Execute(ctx context.Context, raw json.RawMessage) (tools.Result,
 		return m.profiles(ctx, budget)
 	case "generate":
 		return m.generate(ctx, in, budget)
+	case "animate":
+		return m.animate(ctx, in)
 	}
-	return errValidation(mediaText(mediaInvalidInput, fmt.Sprintf("unknown op %q", in.Op)), "Use op=profiles or op=generate."), nil
+	return errValidation(mediaText(mediaInvalidInput, fmt.Sprintf("unknown op %q", in.Op)), "Use op=profiles, op=generate or op=animate."), nil
 }
 
 // ---- profiles and limits ----
@@ -307,7 +325,11 @@ func (m *Media) profiles(ctx context.Context, b *mediaBudget) (tools.Result, err
 		def, _ := tools.PolicyOf(ctx).Media.Pick(m.Config, "", p.Makes)
 		v := mediaProfileView{Profile: name, Makes: p.Makes, Default: def == name, About: p.About, Sizes: p.Sizes,
 			Transparent: p.Transparent, References: p.References, License: e.License, Terms: p.Terms}
-		if cost, cur, priced := m.Ledger.Price(e.Provider, e.Model, estimateCounts("", p.Sizes[0], 0)); priced {
+		size := ""
+		if len(p.Sizes) > 0 {
+			size = p.Sizes[0]
+		}
+		if cost, cur, priced := m.Ledger.Price(e.Provider, e.Model, estimateCounts("", p.Makes, size, 0)); priced {
 			c := roundMoney(cost)
 			v.Estimate, currency = &c, cur
 		}
@@ -393,11 +415,15 @@ func (m *Media) plan(ctx context.Context, in mediaInput) (mediaPlan, tools.Resul
 	allowed := m.allowed(ctx)
 	names := strings.Join(allowed, ", ")
 	if in.Profile == "" && in.Makes == "" {
-		return bad("name a profile, or say what it makes", "Pass profile, one of: "+names+", or makes: picture.")
+		return bad("name a profile, or say what it makes", "Pass profile, one of: "+names+", or makes: picture or vector.")
 	}
 	name, ok := tools.PolicyOf(ctx).Media.Pick(m.Config, in.Profile, in.Makes)
 	if !ok {
-		return mediaPlan{}, errValidation(mediaText(mediaProfileNotAllowed, fmt.Sprintf("profile %q is not one you may use for this", in.Profile)),
+		what := fmt.Sprintf("profile %q is not one you may use for this", in.Profile)
+		if in.Profile == "" {
+			what = fmt.Sprintf("you may use no profile that makes %q", in.Makes)
+		}
+		return mediaPlan{}, errValidation(mediaText(mediaProfileNotAllowed, what),
 			"Use one of: "+names+"."), false
 	}
 	p := mediaPlan{in: in, name: name, profile: m.Config.Profiles[name], engine: m.Engines[name], count: in.Count, size: in.Size}
@@ -420,10 +446,13 @@ func (m *Media) plan(ctx context.Context, in mediaInput) (mediaPlan, tools.Resul
 	if p.count < 1 || p.count > mediaMaxCount {
 		return bad(fmt.Sprintf("count must be 1 to %d", mediaMaxCount), "")
 	}
-	if p.size == "" {
+	if p.size == "" && !p.vector() {
 		p.size = p.profile.Sizes[0]
 	}
-	if !slices.Contains(p.profile.Sizes, p.size) {
+	if p.vector() && p.size != "" {
+		return bad("a vector drawing has no size", "Leave size out; aspect sets its shape.")
+	}
+	if !p.vector() && !slices.Contains(p.profile.Sizes, p.size) {
 		return bad(fmt.Sprintf("profile %q does not offer size %q", name, p.size), "Use one of: "+strings.Join(p.profile.Sizes, ", ")+".")
 	}
 	aspect := in.Aspect
@@ -437,6 +466,9 @@ func (m *Media) plan(ctx context.Context, in mediaInput) (mediaPlan, tools.Resul
 	p.width, p.height = wh[0], wh[1]
 	if p.size == config.MediaSize2K {
 		p.width, p.height = 2*p.width, 2*p.height
+	}
+	if in.Transparent && p.vector() {
+		return bad("transparent is for a picture", "Leave it out, and ask in the prompt for no background.")
 	}
 	if in.Transparent && !p.profile.Transparent {
 		return bad(fmt.Sprintf("profile %q makes no transparent background", name), "Leave transparent out, or use a profile that op=profiles lists with transparent: true.")
@@ -460,10 +492,12 @@ func (m *Media) plan(ctx context.Context, in mediaInput) (mediaPlan, tools.Resul
 	default:
 		p.seed = *in.Seed
 	}
-	p.estimate = estimateCounts(in.Prompt, p.size, len(p.refs))
+	p.estimate = estimateCounts(in.Prompt, p.profile.Makes, p.size, len(p.refs))
 	p.each, p.currency, _ = m.Ledger.Price(p.engine.Provider, p.engine.Model, p.estimate)
 	return p, tools.Result{}, true
 }
+
+func (p mediaPlan) vector() bool { return p.profile.Makes == config.MediaMakesVector }
 
 func mediaOthers(names string) string {
 	if names == "" {
@@ -474,13 +508,18 @@ func mediaOthers(names string) string {
 
 // estimateCounts is about what one picture bills as. The output leaves room
 // for the engine's own thinking, billed as well: a 1k picture listed at 1120
-// tokens came to about 1400 (RFC IT §12).
-func estimateCounts(prompt, size string, refs int) config.GenerationCounts {
-	out := 1700
-	if size == config.MediaSize2K {
-		out = 4200
+// tokens came to about 1400 (RFC IT §12). A drawing is text, and thought about
+// for longer: one icon took 3228 thought tokens. Its preview may be billed as a
+// picture.
+func estimateCounts(prompt, makes, size string, refs int) config.GenerationCounts {
+	n := config.GenerationCounts{TextInput: utf8.RuneCountInString(prompt)/3 + 1, ImageInput: 1200 * refs, ImageOutput: 1700, Pieces: 1}
+	switch {
+	case makes == config.MediaMakesVector:
+		n.TextOutput, n.ImageOutput = 4500, 1120
+	case size == config.MediaSize2K:
+		n.ImageOutput = 4200
 	}
-	return config.GenerationCounts{TextInput: utf8.RuneCountInString(prompt)/3 + 1, ImageInput: 1200 * refs, ImageOutput: out, Pieces: 1}
+	return n
 }
 
 type mediaFile struct {
@@ -490,8 +529,12 @@ type mediaFile struct {
 	Height    int    `json:"height"`
 	Bytes     int64  `json:"bytes"`
 	SHA256    string `json:"sha256"`
-	HasAlpha  bool   `json:"has_alpha"`
-	Seed      *int64 `json:"seed,omitempty"`
+	// HasAlpha is absent for a drawing: whether it has a background is in its
+	// shapes.
+	HasAlpha *bool `json:"has_alpha,omitempty"`
+	// LeftOut names the parts of a drawing its rebuild dropped.
+	LeftOut []string `json:"left_out,omitempty"`
+	Seed    *int64   `json:"seed,omitempty"`
 	// Copied is where to put it; CopyFailed why it is only in the inbox.
 	Copied     string `json:"copied,omitempty"`
 	CopyFailed string `json:"copy_failed,omitempty"`
@@ -526,7 +569,15 @@ func (m *Media) make(ctx context.Context, p mediaPlan, b *mediaBudget, hold *med
 		cost    float64
 		anyCost bool
 	)
+	runCap, treeCap := m.caps(ctx)
 	for i := range p.count {
+		if i > 0 {
+			if why := hold.overspent(runCap, treeCap, p.currency); why != "" {
+				stop = &mediaStop{code: mediaRunCap, what: why, next: "The files made cost more than was estimated. Finish with the ones you have."}
+				hold.release(p.count - i)
+				break
+			}
+		}
 		f, pic, spent, s := m.one(ctx, p, i, hold)
 		if spent != nil {
 			cost, anyCost = cost+*spent, true
@@ -537,11 +588,13 @@ func (m *Media) make(ctx context.Context, p mediaPlan, b *mediaBudget, hold *med
 			break
 		}
 		files = append(files, f)
-		if p.in.Transparent && !f.HasAlpha {
+		if p.in.Transparent && !*f.HasAlpha {
 			notes = append(notes, f.Ref+" was asked for with a transparent background and has none")
 		}
 		if p.in.ToModel {
-			if im, why := m.showable(ctx, pic); why == "" {
+			if p.vector() {
+				notes = append(notes, f.Ref+" is a drawing, which no model can be shown; put it on a surface and look at it with Surface op=snapshot")
+			} else if im, why := m.showable(ctx, pic); why == "" {
 				images = append(images, im)
 			} else {
 				notes = append(notes, f.Ref+" is not shown: "+why)
@@ -577,7 +630,7 @@ func (m *Media) make(ctx context.Context, p mediaPlan, b *mediaBudget, hold *med
 func (m *Media) one(ctx context.Context, p mediaPlan, i int, hold *mediaHold) (f mediaFile, pic []byte, spent *float64, stop *mediaStop) {
 	seed := p.seed + int64(i)
 	resp, err := p.engine.Images.GenerateImage(ctx, providers.ImageRequest{
-		Model: p.engine.Model, Prompt: p.in.Prompt, Width: p.width, Height: p.height,
+		Model: p.engine.Model, Prompt: p.in.Prompt, Width: p.width, Height: p.height, Vector: p.vector(),
 		Transparent: p.in.Transparent, Seed: &seed, References: p.refs,
 	})
 	if err != nil {
@@ -599,9 +652,9 @@ func (m *Media) one(ctx context.Context, p mediaPlan, i int, hold *mediaHold) (f
 	// keeps the file.
 	ctx = context.WithoutCancel(ctx)
 	spent = m.bill(ctx, p, resp, hold)
-	info, clean, alpha, err := checkGenerated(resp.Image)
+	info, clean, alpha, leftOut, err := checkGenerated(resp.Image, p.vector())
 	if err != nil {
-		return mediaFile{}, nil, spent, &mediaStop{code: mediaTypeRefused, what: "the engine's answer is not a picture that can be kept: " + err.Error(),
+		return mediaFile{}, nil, spent, &mediaStop{code: mediaTypeRefused, what: "the engine's answer is not a file that can be kept: " + fence.EscapeUntrusted(err.Error()),
 			next: "The call was paid for. Another profile may do better."}
 	}
 	rec := &store.GeneratedRecord{
@@ -616,12 +669,13 @@ func (m *Media) one(ctx context.Context, p mediaPlan, i int, hold *mediaHold) (f
 	if spent != nil {
 		rec.Cost, rec.Currency = *spent, p.currency
 	}
-	ref, stop := m.keepGenerated(ctx, p, info.MediaType, clean, rec)
+	ref, stop := m.keepGenerated(ctx, p.name, p.in.Alt, info.MediaType, clean, rec)
 	if stop != nil {
+		stop.next = "The call was paid for. " + stop.next
 		return mediaFile{}, nil, spent, stop
 	}
 	f = mediaFile{Ref: ref.Ref, MediaType: info.MediaType, Width: info.Width, Height: info.Height,
-		Bytes: ref.Size, SHA256: ref.SHA256, HasAlpha: alpha, Seed: rec.Seed}
+		Bytes: ref.Size, SHA256: ref.SHA256, HasAlpha: alpha, LeftOut: leftOut, Seed: rec.Seed}
 	if p.in.To != nil {
 		f.Copied, f.CopyFailed = m.copyOut(ctx, f.Ref, p.in.To)
 	}

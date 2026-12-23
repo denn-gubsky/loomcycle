@@ -37,6 +37,7 @@ var mediaMakes = map[string]string{
 // operator should read at boot, not a model on its first call.
 var mediaDrivers = map[string][]string{
 	MediaMakesPicture: {"gemini", "openai"},
+	MediaMakesVector:  {"gemini"},
 }
 
 // The sizes a profile may offer, by the longer side's nominal pixels.
@@ -95,12 +96,12 @@ type MediaProfile struct {
 	Makes string `yaml:"makes"`
 	// About tells an agent's model what the profile is for.
 	About string `yaml:"about"`
-	// Sizes are the picture sizes a call may ask for; the first is what a call
-	// gets that names none. Omitted = [1k].
+	// Sizes, of a picture only, are the sizes a call may ask for; the first is
+	// what a call gets that names none. Omitted = [1k].
 	Sizes []string `yaml:"sizes"`
 	// Transparent states that the engine returns a real alpha channel. It is
 	// the operator's word, checked before a call: an engine without one
-	// answers such a request with an opaque picture.
+	// answers such a request with an opaque picture. Of a picture only.
 	Transparent bool `yaml:"transparent"`
 	// References is how many pictures a call may send along. 0 refuses them:
 	// sending a person's picture to a vendor is the operator's explicit choice.
@@ -291,6 +292,12 @@ func (c *Config) validateMediaProfile(name string, p MediaProfile) error {
 	}
 	if !slices.Contains(drivers, pc.Driver) {
 		return fmt.Errorf("%s.model: models.%s is served by provider %q on the %q driver, which does not make a %s (drivers that do: %s)", place, p.Model, ref.Provider, pc.Driver, p.Makes, strings.Join(drivers, ", "))
+	}
+	if p.Makes != MediaMakesPicture && len(p.Sizes) > 0 {
+		return fmt.Errorf("%s.sizes is for a picture; a %s has none", place, p.Makes)
+	}
+	if p.Makes != MediaMakesPicture && p.Transparent {
+		return fmt.Errorf("%s.transparent is for a picture; a drawing has no background unless the engine draws one", place)
 	}
 	seen := map[string]bool{}
 	for _, s := range p.Sizes {

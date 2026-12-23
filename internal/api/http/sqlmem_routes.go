@@ -2,14 +2,11 @@ package http
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"math"
 	"net/http"
 	"strconv"
-	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
@@ -32,7 +29,7 @@ import (
 // plane builds (tools.OffRunIdentity + tools.OffRunSqlMemPolicy) and calls
 // the Memory tool's own SQL path (builtin.Memory.SQL*), so the validator,
 // limits, quota, document-table guard and audit are the ones a run gets.
-// Values are mapped by column type here and only here (sqlValueForWire); the
+// Values are mapped by column type here and only here (builtin.SQLValueForWire); the
 // Memory tool's output is unchanged (D6).
 
 // sqlRouteMaxRequestBytes bounds a request body: a batch of the maximum
@@ -195,7 +192,7 @@ func sqlArgs(in []any) []any {
 	return out
 }
 
-// sqlWireRows maps every value of a result for the wire (sqlValueForWire).
+// sqlWireRows maps every value of a result for the wire (builtin.SQLValueForWire).
 func sqlWireRows(res *sqlmem.QueryResult) [][]any {
 	rows := make([][]any, len(res.Rows))
 	for i, row := range res.Rows {
@@ -205,62 +202,11 @@ func sqlWireRows(res *sqlmem.QueryResult) [][]any {
 			if j < len(res.ColumnTypes) {
 				typ = res.ColumnTypes[j]
 			}
-			out[j] = sqlValueForWire(v, typ)
+			out[j] = builtin.SQLValueForWire(v, typ)
 		}
 		rows[i] = out
 	}
 	return rows
-}
-
-// sqlValueForWire maps one value so every client reads the same JSON (RFC HN
-// §3.7): a 64-bit integer column and a numeric as a string (a JavaScript
-// number rounds past 2^53 and a numeric past its float), timestamps and dates
-// as ISO-8601, JSON parsed, bytes as base64. A value of a type not named here
-// is sent as the driver returned it.
-//
-// The type is the column's database type name. On SQLite that is the declared
-// type, so an INTEGER column (and an expression, which has none) stays a JSON
-// number: assumed to hold ids and counts well inside 2^53. Declare BIGINT for
-// a column that may not.
-func sqlValueForWire(v any, typ string) any {
-	switch x := v.(type) {
-	case nil:
-		return nil
-	case int64:
-		if typ == "INT8" || typ == "BIGINT" {
-			return strconv.FormatInt(x, 10)
-		}
-		return x
-	case float64:
-		switch {
-		case typ == "NUMERIC" || typ == "DECIMAL":
-			return strconv.FormatFloat(x, 'f', -1, 64)
-		case math.IsNaN(x) || math.IsInf(x, 0):
-			return strconv.FormatFloat(x, 'g', -1, 64) // not representable in JSON
-		}
-		return x
-	case time.Time:
-		switch typ {
-		case "DATE":
-			return x.Format(time.DateOnly)
-		case "TIMESTAMP":
-			return x.Format("2006-01-02T15:04:05.999999999")
-		}
-		return x.UTC().Format(time.RFC3339Nano)
-	case string:
-		switch typ {
-		case "JSON", "JSONB":
-			if json.Valid([]byte(x)) {
-				return json.RawMessage(x)
-			}
-		case "BYTEA", "BLOB":
-			return base64.StdEncoding.EncodeToString([]byte(x))
-		}
-		return x
-	case []byte:
-		return base64.StdEncoding.EncodeToString(x)
-	}
-	return v
 }
 
 type sqlQueryWire struct {
