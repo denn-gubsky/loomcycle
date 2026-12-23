@@ -1,6 +1,7 @@
 package modelconfig
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"path"
@@ -47,7 +48,7 @@ type Effective struct {
 	problems      map[string]string
 	hidden        map[string]hiddenAlias // hidden by a layer, and not set again
 	newUserTiers  map[string]bool
-	overCode      map[string]bool // a tenant's aliases that were no alias, on a default provider that runs code
+	overCode      map[string]bool // a tenant's aliases of names that ran code
 	layered       bool
 }
 
@@ -275,9 +276,10 @@ func (b *builder) apply(l *Layer, source string) {
 		both(path, hide.Models, name)
 		b.checkAlias(path, name, a, source)
 		was, had := b.was[name]
-		// Judged on the default below the tenant's own, which merges after this:
-		// that is what ran the name.
-		b.e.overCode[name] = source == SourceTenant && !had && RunsCode(c, c.Defaults.Provider)
+		// What ran the name before: the alias's provider or, for no alias or one
+		// that names none, the default below the tenant's own (which merges
+		// after this).
+		b.e.overCode[name] = source == SourceTenant && RunsCode(c, cmp.Or(was.Provider, c.Defaults.Provider))
 		c.Models[name] = a.ref(was, had)
 		delete(b.e.hidden, name)
 		b.e.sources[path] = source

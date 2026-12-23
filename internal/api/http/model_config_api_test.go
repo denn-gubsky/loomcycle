@@ -390,3 +390,43 @@ func TestModelConfigAPI_AnUnreadableLayerCanBeSeenAndRemoved(t *testing.T) {
 		t.Errorf("delete: %+v, %v", res, err)
 	}
 }
+
+// The question a transport's gate asks is asked again behind it, so a caller
+// that reaches the connector another way is held to its access rules too.
+func TestModelConfigAPI_AnAccessRuleHoldsBehindTheGate(t *testing.T) {
+	srv, _, _ := aclMgmtServer(t, authz.ModeCompat)
+	ops := aclCaller(t, srv, "acme", "ops", auth.ScopeTenant)
+	for _, w := range [][2]string{
+		{"acldef", `{"op":"create","name":"models-fixed","rules":[{"effect":"deny","actions":["manage"],"resources":["runtime:routing"]}]}`},
+		{"aclbinding", `{"op":"create","acl":"models-fixed","subject_kind":"user","subject_id":"kim"}`},
+	} {
+		if res := twinCall(t, srv, ops, w[0], w[1]); res.IsError {
+			t.Fatalf("%s: %s", w[1], res.Text)
+		}
+	}
+	kim := aclCaller(t, srv, "acme", "kim", auth.ScopeTenant)
+	base := int64(0)
+	for _, op := range []string{"update", "delete", "restore", "test", "provider_models", "set_policy"} {
+		_, err := srv.ModelConfig(kim, connector.ModelConfigRequest{Op: op, BaseRevision: &base, Patch: []byte(`{}`), Revision: 1, Provider: "p", Model: "m"})
+		var denied *errACLDenied
+		if !errors.As(err, &denied) {
+			t.Errorf("%s: %v, want the access rule's refusal", op, err)
+		}
+	}
+	if _, err := srv.ModelConfig(kim, connector.ModelConfigRequest{Op: "get"}); err != nil {
+		t.Errorf("reading is not managing: %v", err)
+	}
+}
+
+// An admin's test of a tenant's model is the tenant's call: its spent budget
+// refuses it.
+func TestModelConfigAPI_ATestOfAnotherTenantsModelAsksItsBudget(t *testing.T) {
+	srv, _, prov := tenantModelsServer(t)
+	spent := int64(0)
+	srv.LimitsTracker().PutLimit(store.TokenLimitRow{TenantID: "acme", Scope: "tenant", HardLimit: &spent})
+	_, err := srv.ModelConfig(modelCaller("ops", auth.ScopeAdmin), connector.ModelConfigRequest{Op: "test", Tenant: "acme", Model: "fast"})
+	var limited *connector.TokenLimitError
+	if !errors.As(err, &limited) || len(prov.waitForRequests(t, 0)) != 0 {
+		t.Errorf("err = %v after %d call(s), want the tenant's budget to refuse", err, len(prov.waitForRequests(t, 0)))
+	}
+}
