@@ -295,15 +295,21 @@ func toWireInvitation(r store.GateInvitationRow, now time.Time) wireGateInvitati
 // used nor ended, and with ?all=1 the rest too. Like the delete it does not
 // ask for the gate's option: turning that off leaves the rows, and an operator
 // must still see and end them.
+//
+// An auth:manage credential is shown those it could itself end and no other:
+// the rest are addresses of people it has no say over.
 func (s *Server) handleListGateInvitations(w http.ResponseWriter, r *http.Request) {
 	if !s.requireStore(w) {
 		return
 	}
-	tenant, _, ok := s.manageTenant(w, r.Context(), r.URL.Query().Get("tenant"))
+	tenant, caller, ok := s.manageTenant(w, r.Context(), r.URL.Query().Get("tenant"))
 	if !ok {
 		return
 	}
 	rows, err := s.store.GateInvitationList(r.Context(), tenant, r.URL.Query().Get("all") == "1")
+	if err == nil && caller == gateCallerManager {
+		rows, err = s.invitationsManagerMayEnd(r.Context(), tenant, rows)
+	}
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, "invitation_list_failed", err.Error())
 		return
@@ -314,6 +320,35 @@ func (s *Server) handleListGateInvitations(w http.ResponseWriter, r *http.Reques
 		out = append(out, toWireInvitation(row, now))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"invitations": out})
+}
+
+// invitationsManagerMayEnd keeps the rows whose user the calling auth:manage
+// credential could end an invitation for: the two questions
+// handleEndGateInvitation asks, without the refusal records an attempt leaves.
+// A question that cannot be answered fails the list rather than shortening it.
+func (s *Server) invitationsManagerMayEnd(ctx context.Context, tenant string, rows []store.GateInvitationRow) ([]store.GateInvitationRow, error) {
+	p, _ := auth.PrincipalFromContext(ctx)
+	may := map[string]bool{} // by subject: one user may hold several
+	out := make([]store.GateInvitationRow, 0, len(rows))
+	for _, r := range rows {
+		ok, asked := may[r.Subject]
+		if !asked {
+			res := authz.EvaluateSurface(ctx, p.Effective, manageUser(r.Subject), true)
+			if res.Unavailable {
+				return nil, errors.New("access control could not be evaluated; retry")
+			}
+			above, _, err := s.aboveFloor(ctx, tenant, r.Subject, nil)
+			if err != nil && !isNotFound(err) {
+				return nil, fmt.Errorf("checking an invited user: %w", err)
+			}
+			ok = res.Allowed && !above
+			may[r.Subject] = ok
+		}
+		if ok {
+			out = append(out, r)
+		}
+	}
+	return out, nil
 }
 
 // handleEndGateInvitation serves DELETE /v1/_users/invitations/{id}.
@@ -578,11 +613,15 @@ func (s *Server) refusesNamedSubject(w http.ResponseWriter, gate, subject string
 // could not: these paths do not name the user, so it asked about users in
 // general, which a rule on one user does not answer.
 func (s *Server) mayManageInvited(w http.ResponseWriter, ctx context.Context, subject string) bool {
-	if refusal := s.aclAsk(ctx, authz.Surface{Action: "manage", Type: "principal", Name: "user:" + subject}); refusal != nil {
+	if refusal := s.aclAsk(ctx, manageUser(subject)); refusal != nil {
 		writeACLReply(w, *refusal)
 		return false
 	}
 	return true
+}
+
+func manageUser(subject string) authz.Surface {
+	return authz.Surface{Action: "manage", Type: "principal", Name: "user:" + subject}
 }
 
 // invitableUser checks that inv's user exists and can be bound at its gate.

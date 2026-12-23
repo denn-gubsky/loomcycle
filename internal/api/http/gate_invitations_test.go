@@ -250,8 +250,52 @@ func TestGateInvitations_AuthManageIsHeldToTheFloor(t *testing.T) {
 	if code, _ := f.call(t, bSite, "DELETE", invitationsPath+"/"+oid+q, ""); code != 403 {
 		t.Errorf("ending an owner's invitation = %d, want 403", code)
 	}
+	// Nor see it, ended or not: the list holds what it could itself end.
+	refused := f.count("auth_manage_refused")
+	for _, all := range []string{"", "&all=1"} {
+		if got := f.invitationIDs(t, bSite, q+all); len(got) != 1 || got[0] != id {
+			t.Errorf("list%s = %v, want %s alone", all, got, id)
+		}
+	}
+	if n := f.count("auth_manage_refused"); n != refused {
+		t.Errorf("listing wrote %d refusals", n-refused)
+	}
+	if got := f.invitationIDs(t, bAcmeOp, ""); len(got) != 2 {
+		t.Errorf("the tenant's operator lists %v, want both", got)
+	}
 	if code, _ := f.call(t, bSite, "DELETE", invitationsPath+"/"+id+q, ""); code != 204 {
 		t.Errorf("ending its own = %d, want 204", code)
+	}
+}
+
+// The credential's own rules narrow its list as they do its deletes.
+func TestGateInvitations_ManagerListAsksAboutEachUser(t *testing.T) {
+	f := inviteFixture(t)
+	f.srv.SetACLResolver(aclres.New(f.st, authz.ModeCompat, 0))
+	ctx := context.Background()
+	const q = "?tenant=acme"
+	for _, u := range []string{"ann", "victim"} {
+		f.addUser(t, "acme", u, "isolated")
+		f.invite(t, bAcmeOp, "", `{"gate":"google","email":"`+u+`@b.example","subject":"`+u+`"}`, 201)
+	}
+	if got := f.invitationIDs(t, bSite, q); len(got) != 2 {
+		t.Fatalf("list before the rule = %v, want both", got)
+	}
+	// Bound in the credential's own tenant, for every user of that name.
+	if _, err := f.st.AclDefPut(ctx, store.AclDefRow{TenantID: "site", Name: "hands-off",
+		Rules: json.RawMessage(`[{"effect":"deny","actions":["manage"],"resources":["principal:user:victim"]}]`)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.st.AclBindingPut(ctx, store.AclBindingRow{TenantID: "site", ACLName: "hands-off", SubjectKind: "user", SubjectID: "site"}); err != nil {
+		t.Fatal(err)
+	}
+	f.srv.aclResolver.Invalidate("site")
+	got := f.invitationIDs(t, bSite, q)
+	if len(got) != 1 {
+		t.Fatalf("list = %v, want ann's alone", got)
+	}
+	if code, _ := f.call(t, bSite, "DELETE", invitationsPath+"/"+got[0]+q, ""); code != 204 {
+		t.Errorf("ending the one listed = %d, want 204", code)
 	}
 }
 
