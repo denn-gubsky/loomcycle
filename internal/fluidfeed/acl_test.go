@@ -82,3 +82,34 @@ func TestMayCall_AFeedOfARunHeldToNoRules(t *testing.T) {
 		t.Fatal("enforce: a feed with no caller's rules was called")
 	}
 }
+
+// A rule's conditions read the declaring run: the agent of any feed, and the
+// transport, address and depth of one stored with them.
+func TestAuthority_JudgesAsTheDeclaringRun(t *testing.T) {
+	deny := func(when authz.Condition) *authz.Effective {
+		return rulesFor(t, authz.Rule{Effect: authz.Deny, Actions: []string{"invoke"}, Resources: []string{"mcp:flights/status"}, When: &when})
+	}
+	origin := &fluid.FeedOrigin{Transport: "http", SourceIP: "10.0.0.7", Depth: 1}
+	for _, c := range []struct {
+		name    string
+		when    authz.Condition
+		origin  *fluid.FeedOrigin
+		refused bool
+	}{
+		{"its agent", authz.Condition{Agent: "dash"}, nil, true},
+		{"another agent", authz.Condition{Agent: "other"}, origin, false},
+		{"its transport", authz.Condition{Transport: []string{"http"}}, origin, true},
+		{"another transport", authz.Condition{Transport: []string{"mcp"}}, origin, false},
+		{"a transport nobody recorded", authz.Condition{Transport: []string{"mcp"}}, nil, true},
+		{"its address", authz.Condition{SourceCIDR: []string{"10.0.0.0/8"}}, origin, true},
+		{"another address", authz.Condition{SourceCIDR: []string{"192.168.0.0/16"}}, origin, false},
+	} {
+		eff := deny(c.when)
+		f := mcpStored(&fluid.FeedACLSubject{TenantID: "t", ID: "alice"})
+		f.Source.Origin = c.origin
+		err := MayCall(context.Background(), func(context.Context, authz.Subject) (*authz.Effective, error) { return eff, nil }, authz.ModeCompat, f)
+		if (err != nil) != c.refused {
+			t.Errorf("a deny on %s: err = %v, want refused %v", c.name, err, c.refused)
+		}
+	}
+}

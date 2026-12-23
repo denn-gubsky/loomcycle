@@ -26,6 +26,13 @@ func TestCheck_MediaToNeedsFileKeep(t *testing.T) {
 			t.Errorf("%s: refusal = %v, want allowed %v", tc.name, d.Refusal, tc.ok)
 		}
 	}
+	const moving = `{"op":"animate","svg":"<svg/>","to":{"volume":{"name":"docs","path":"a/"}}}`
+	for _, file := range []string{"stat", "keep"} {
+		g := Grant{Tools: map[string][]string{"Media": {"animate"}, "File": {file}}}
+		if d := Check(g, "Media", []byte(moving)); (d.Refusal == nil) != (file == "keep") {
+			t.Errorf("animate with File %s: %v", file, d.Refusal)
+		}
+	}
 	g := Grant{Tools: map[string][]string{"Media": {"generate"}, "Document": {"set_asset"}}, ModelBudget: true}
 	if d := Check(g, "Media", []byte(chunk)); d.Refusal != nil {
 		t.Errorf("a chunk with Document set_asset: %v", d.Refusal)

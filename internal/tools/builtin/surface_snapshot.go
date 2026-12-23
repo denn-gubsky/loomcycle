@@ -41,7 +41,7 @@ const snapshotEntry = "/v1/workspaces/exposures/snapshot/"
 
 // snapshotNoticeKinds are the notices a snapshot returns (RFC IE §4.3);
 // anything else the page reports is dropped.
-var snapshotNoticeKinds = map[string]bool{"text_clipped": true, "overflow_x": true, "image_failed": true, "empty": true, "skipped": true, "below_fold": true}
+var snapshotNoticeKinds = map[string]bool{"text_clipped": true, "overflow_x": true, "image_failed": true, "empty": true, "skipped": true, "below_fold": true, "effects_skipped": true}
 
 const (
 	maxSnapshotNotices = 50
@@ -90,12 +90,16 @@ func (s *Surface) givenSnapshotSource(ctx context.Context, in surfaceInput) (sna
 	// A given tree's store sources are pinned as a render's are, so the
 	// bundle draws them; nothing refers to them after, and the idle sweep
 	// collects them past the grace period.
-	if refusal, ok := s.pinMedia(ctx, tools.RunIdentity(ctx).TenantID, fluid.Tree{}, tree); !ok {
+	if refusal, ok := s.pin(ctx, tools.RunIdentity(ctx).TenantID, fluid.Tree{}, tree); !ok {
+		return snapshotSource{}, refusal, false
+	}
+	rows, refusal, ok := s.readRows(ctx, fluid.Tree{}, tree, fluid.Data{})
+	if !ok {
 		return snapshotSource{}, refusal, false
 	}
 	src := snapshotSource{tree: tree, given: true}
-	if len(in.Data) > 0 {
-		d, refusal, ok := s.newData(in.Data, 0)
+	if len(in.Data) > 0 || len(rows.ops) > 0 {
+		d, refusal, ok := s.nextData(fluid.Data{}, in.Data, rows)
 		if !ok {
 			return snapshotSource{}, refusal, false
 		}
@@ -185,7 +189,7 @@ func (s *Surface) snapshot(ctx context.Context, owner lifecycle.Owner, row store
 		return workspaceError(err, row.Name)
 	}
 	sum := sha256.Sum256(res.PNG)
-	notices, truncated := snapshotNotices(cur, res.Report.Notices)
+	notices, truncated := snapshotNotices(cur, echo, res.Report.Notices)
 	out := map[string]any{
 		"workspace": row.Name, "rev": cur.Rev, "data_rev": data.Rev,
 		"width": res.Report.Width, "height": res.Report.Height, "scale": args.Scale,
@@ -436,11 +440,17 @@ func (s *Surface) bundleTenantFonts(ctx context.Context, row store.WorkspaceRow,
 }
 
 // snapshotNotices keeps of what the page reported only notices of a known
-// kind about a node of the tree, each once, at most maxSnapshotNotices.
-func snapshotNotices(t fluid.Tree, in []workspace.SnapshotNotice) ([]map[string]string, bool) {
+// kind about a node of the tree, or one a step named (a step before it may
+// have drawn it), each once, at most maxSnapshotNotices.
+func snapshotNotices(t fluid.Tree, steps []snapshotAction, in []workspace.SnapshotNotice) ([]map[string]string, bool) {
 	ids := map[string]bool{}
 	for _, id := range fluid.NodeIDs(t) {
 		ids[id] = true
+	}
+	for _, a := range steps {
+		if a.kind != "key" {
+			ids[a.target] = true
+		}
 	}
 	out := []map[string]string{}
 	seen := map[string]bool{}

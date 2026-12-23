@@ -34,7 +34,7 @@ The rest of this guide is one page per topic in [`tools/`](tools/). Describe a c
 | <a id="the-git-tool"></a>[The `Git` tool](tools/git.md) | Repositories. |
 | [The `Identity` tool](tools/identity.md) | The tenant directory. |
 | <a id="the-interruption-tool--human-in-the-loop-primitive-v0816"></a>[The `Interruption` tool](tools/interruption.md) | Ask a person. |
-| <a id="the-media-tool--generated-pictures"></a>[The `Media` tool](tools/media.md) | Generated pictures. |
+| <a id="the-media-tool--generated-pictures"></a>[The `Media` tool](tools/media.md) | Generated pictures and sounds. |
 | <a id="the-memory-tool--persistent-agent-scoped-storage-v080"></a><a id="previous-values-and-restore-rfc-hw"></a>[The `Memory` tool](tools/memory.md) | Storage an agent keeps between runs. |
 | [Vector search in Memory](tools/memory-vector-search.md) | Embedders, consolidation bands and verified writes. |
 | <a id="the-skill-tool--on-demand-skills-with-a-per-agent-allowlist-rfc-ba"></a>[The `Skill` tool](tools/skill.md) | On-demand skills. |

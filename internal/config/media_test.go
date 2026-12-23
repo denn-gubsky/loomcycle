@@ -11,6 +11,7 @@ const mediaBase = `
 providers:
   media-local: { driver: openai, base_url: "http://xollama:22434/v1" }
   claude: { driver: anthropic, api_key_env: ANTHROPIC_API_KEY }
+  oai: { driver: openai, api_key_env: OPENAI_API_KEY }
   goog: { driver: gemini, api_key_env: GEMINI_API_KEY }
 models:
   img-z:    { provider: media-local, model: "mannix/z-image:turbo", kind: image_generator, license: commercial }
@@ -20,6 +21,7 @@ models:
   img-goog: { provider: goog, model: "gemini-nano-banana-3", kind: image_generator }
   img-glob: { provider: media-local, model_pattern: "z-*", kind: image_generator }
   sfx:      { provider: media-local, model: "sfx", kind: audio_generator }
+  sfx-oai:  { provider: oai, model: "sfx", kind: audio_generator }
   plain:    { provider: media-local, model: "chatty" }
 `
 
@@ -73,13 +75,23 @@ func TestMedia_LoadRefuses(t *testing.T) {
 		"no model":           {profile("{ makes: picture }"), "media.profiles.picture.model is required"},
 		"no makes":           {profile("{ model: img-z }"), "media.profiles.picture.makes is required"},
 		"unknown makes":      {profile("{ model: img-z, makes: video }"), `"video" is not one of music, picture, sound, vector`},
-		"unbuilt makes":      {profile("{ model: sfx, makes: sound }"), "no driver of this version makes a sound"},
+		"unbuilt makes":      {profile("{ model: sfx, makes: music }"), "no driver of this version makes a music"},
+		"sound, no price":    {"media: { profiles: { fx: { model: sfx, makes: sound } } }\n", `no "media-local/sfx", so its cost could not be counted: add it (per_minute: 0`},
+		"sound at OpenAI":    {profile("{ model: sfx-oai, makes: sound }"), "names no base_url"},
+		"sound size":         {profile("{ model: sfx, makes: sound, sizes: [1k] }"), "sizes is for a picture"},
+		"sound references":   {profile("{ model: sfx, makes: sound, references: 1 }"), "references is for a picture"},
+		"sound length":       {profile("{ model: sfx, makes: sound, max_seconds: 181 }"), "max_seconds must be 1 to 180"},
+		"picture length":     {profile("{ model: img-z, makes: picture, max_seconds: 5 }"), "max_seconds is for a sound"},
+		"negative seconds":   {mediaPrices + "media: { max_audio_seconds_per_run: -1, profiles: { picture: { model: img-z, makes: picture } } }\n", "max_audio_seconds_per_run must be >= 0"},
 		"not an alias":       {profile("{ model: nope, makes: picture }"), "is not a models: alias"},
 		"untagged alias":     {profile("{ model: plain, makes: picture }"), "untagged (chat)"},
 		"another kind":       {profile("{ model: sfx, makes: picture }"), "is kind: audio_generator"},
 		"pattern":            {profile("{ model: img-glob, makes: picture }"), "must name its model"},
 		"driver":             {profile("{ model: img-anth, makes: picture }"), `"anthropic" driver, which does not make a picture`},
 		"size":               {profile("{ model: img-z, makes: picture, sizes: [8k] }"), `"8k" is not one of 1k, 2k`},
+		"vector driver":      {profile("{ model: img-z, makes: vector }"), `"openai" driver, which does not make a vector (drivers that do: gemini)`},
+		"vector size":        {profile("{ model: img-goog, makes: vector, sizes: [1k] }"), "sizes is for a picture"},
+		"vector transparent": {profile("{ model: img-goog, makes: vector, transparent: true }"), "transparent is for a picture"},
 		"references":         {profile("{ model: img-z, makes: picture, references: 17 }"), "references must be 0 to 16"},
 		"profile name":       {mediaPrices + "media: { profiles: { \"My Pic\": { model: img-z, makes: picture } } }\n", "is not a profile name"},
 		"no price":           {"media: { profiles: { picture: { model: img-z, makes: picture } } }\n", `pricing.models has no "media-local/mannix/z-image:turbo"`},
@@ -103,7 +115,7 @@ func TestMedia_LoadRefuses(t *testing.T) {
 func TestMedia_AGeminiPictureProfileLoads(t *testing.T) {
 	cfg, err := loadMedia(t, `
 pricing: { models: { "goog/gemini-nano-banana-3": { input: 1.50, output: 7.50, image_output: 30 } } }
-media: { profiles: { photo: { model: img-goog, makes: picture, sizes: [1k, 2k], transparent: true, references: 14 } } }
+media: { profiles: { photo: { model: img-goog, makes: picture, sizes: [1k, 2k], transparent: true, references: 14 }, icon: { model: img-goog, makes: vector } } }
 `)
 	if err != nil {
 		t.Fatal(err)
@@ -111,6 +123,25 @@ media: { profiles: { photo: { model: img-goog, makes: picture, sizes: [1k, 2k], 
 	// RFC IT §12: a 1k picture with 1,714 thought tokens.
 	cost, _, ok := cfg.Pricing.CostGeneration("goog", "gemini-nano-banana-3", GenerationCounts{TextInput: 100, TextOutput: 1714, ImageOutput: 1120, Pieces: 1})
 	if !ok || math.Abs(cost-0.046605) > 1e-9 {
+		t.Errorf("cost = %v, priced %v", cost, ok)
+	}
+}
+
+// TestMedia_ASoundProfileLoads — with its length and the run's seconds filled in,
+// and a price per minute.
+func TestMedia_ASoundProfileLoads(t *testing.T) {
+	cfg, err := loadMedia(t, `
+pricing: { models: { "media-local/sfx": { per_minute: 0.12 } } }
+media: { profiles: { fx: { model: sfx, makes: sound } } }
+agents: { a: { model: plain, media: { max_audio_seconds_per_run: 60 } } }
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := cfg.Media; m.Profiles["fx"].MaxSeconds != 10 || m.MaxAudioSecondsPerRun != 600 || len(m.Profiles["fx"].Sizes) != 0 || m.Defaults["sound"] != "fx" {
+		t.Errorf("media = %+v", m)
+	}
+	if cost, _, ok := cfg.Pricing.CostGeneration("media-local", "sfx", GenerationCounts{Pieces: 1, Seconds: 30}); !ok || math.Abs(cost-0.06) > 1e-9 {
 		t.Errorf("cost = %v, priced %v", cost, ok)
 	}
 }

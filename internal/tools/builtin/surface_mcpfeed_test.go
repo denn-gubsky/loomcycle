@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/authz"
-	"github.com/denn-gubsky/loomcycle/internal/fluid"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/mcp"
 )
@@ -74,7 +73,7 @@ func TestSurface_MCPFeedStoresTheToolAndTheAgentItIsCalledAs(t *testing.T) {
 		t.Fatal("no feeds stored")
 	}
 	got := s.Feeds["flight"]
-	if got.Source != (fluid.FeedSource{Tool: "mcp__flights__status", Agent: "dash"}) {
+	if src := got.Source; src.Tool != "mcp__flights__status" || src.Agent != "dash" || src.ACL != nil || src.Origin == nil || src.Channel != "" || src.Route != "" || src.Isolated {
 		t.Fatalf("source = %+v", got.Source)
 	}
 	if got.MCP == nil || got.MCP.Server != "flights" || got.MCP.Tool != "status" {

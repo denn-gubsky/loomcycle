@@ -35,9 +35,11 @@ The page posts each half when it changes, and the core merges a post into the st
   - `text_clipped`: a text's content is cut by its box.
   - `overflow_x`: a node is wider than the viewport.
   - `image_failed`: a picture did not load.
+  - `media_poster_missing`: a `video` has no `poster`, so the picture shows only its label.
   - `empty`: a node bound to data drew nothing.
   - `skipped`: a node a snapshot does not draw.
   - `below_fold`: without `full_height`, the first node under the viewport.
+  - `effects_skipped`: a step tapped something with [`effects`](effects.md), which a snapshot does not play.
   
   `errors`, when the page threw, comes fenced as untrusted text.
 - **Steps on the page (`actions`).** Up to 20 steps, taken as a person's gestures before the picture: `{tap: node}` (a `tabs`' panel is tapped on its tab, a `section` on its title row, a `dialog` on its close button), `{tap: {node, key, action}}` (a `list` item's action) and `{tap: {node, value}}` (a `rating`'s star or half star of that value), `{type: {node, text}}` (on a `date_input`, `text` is a value it may send, typed part by part in the order the browser draws the field; press Tab after it, or wait a second, to send the change), `{clear: node}`, `{select: {node, value}}` (an option of a `choices` node: on a `dropdown` its picker is opened and the option clicked, in a `multiple` one with the platform's toggle key, which adds the option or takes it out; on a selectable `table`, the value is a row's key and its select control is clicked wherever the page's sort put it), `{key: Enter|Tab|Escape|Space|arrow}`, `{wait_ms: n}` (at most 2000), and `{shot: true}` for a picture mid-way (at most 4). The result adds `actions` (each step's `ok`, or why not: `not_found`, `hidden`, `disabled`, `covered`, `skipped`, `not_a_field`), `events` (what the page would have sent, each with its step, the runtime's `check` of it (`ok`, `stale: …` for an event the runtime would drop quietly as stale, or why it would refuse it), and `then: applied_locally` when a prepared reaction drew), `state` (the person's input as last reported), and `step_pictures`. A failed step stops the list; the final picture is still taken. Nothing is published: no run hears the events, and the stored tree does not change.

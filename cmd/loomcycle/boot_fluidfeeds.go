@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"log/slog"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/fluid"
 	"github.com/denn-gubsky/loomcycle/internal/fluidfeed"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -60,17 +61,35 @@ func (b *boot) startFluidFeeds() {
 	// credentials resolve; the run's own bearer is never lent (D20).
 	// Before each call the caller's access-control rules are read again, so
 	// a tool denied since the feed was declared is no longer called.
-	if ft := b.mcpFeedTools; ft != nil {
-		var resolve fluidfeed.RulesResolver
-		if b.aclResolver != nil {
-			resolve = b.aclResolver.ResolveSubject
+	var resolve fluidfeed.RulesResolver
+	if b.aclResolver != nil {
+		resolve = b.aclResolver.ResolveSubject
+	}
+	// The mode is the surface's tenant's, read for each call: acl_modes may
+	// hold a tenant to a stricter one than the deployment's.
+	modeFor := func(tenant string) authz.Mode {
+		if b.srv == nil {
+			return b.aclMode
 		}
-		mode := b.aclMode
+		return b.srv.ACLModeFor(tenant)
+	}
+	if ft := b.mcpFeedTools; ft != nil {
 		r.Call = func(ctx context.Context, exp store.WorkspaceExposure, f fluid.StoredFeed) ([]byte, error) {
-			if err := fluidfeed.MayCall(ctx, resolve, mode, f); err != nil {
+			if err := fluidfeed.MayCall(ctx, resolve, modeFor(exp.TenantID), f); err != nil {
 				return nil, err
 			}
 			return ft.Call(feedRunCtx(ctx, exp, f), f.MCP.Server, f.MCP.Tool, f.MCP.Args)
+		}
+	}
+	// Document and sql feeds (RFC IR P5) read the store as the surface's run,
+	// its caller's rules read again before each.
+	if st := b.surfaceTool; st != nil {
+		r.Read = func(ctx context.Context, exp store.WorkspaceExposure, f fluid.StoredFeed) ([]byte, error) {
+			ctx, eff, err := fluidfeed.Authority(ctx, resolve, modeFor(exp.TenantID), f)
+			if err != nil {
+				return nil, err
+			}
+			return st.ReadFeed(ctx, exp, f, eff)
 		}
 	}
 	goSupervised(b.bgCtx, "fluidfeed.runner", r.Run)

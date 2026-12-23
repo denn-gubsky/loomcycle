@@ -57,7 +57,8 @@ type Event struct {
 	SqlError      string `json:"sql_error,omitempty"`
 	// SqlTransport is where the call came from (RFC HN §3.6): "app" for a
 	// workspace program's call (RFC IO), "run" for any other call inside a
-	// run, "mcp" over the MCP endpoint, "http" over the SQL Memory routes.
+	// run, "feed" for a surface feed's query
+	// (RFC IR), "mcp" over the MCP endpoint, "http" over the SQL Memory routes.
 	// The app a token came from travels in AuthClient.
 	SqlTransport string `json:"sql_transport,omitempty"`
 

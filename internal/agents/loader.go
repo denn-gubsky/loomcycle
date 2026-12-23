@@ -380,10 +380,11 @@ type Transcription struct {
 // config-free). json: tags are LOAD-BEARING for content_sha256; json.Marshal
 // sorts the map's keys, so it hashes canonically.
 type Media struct {
-	Profiles          []string          `json:"profiles,omitempty"`
-	Defaults          map[string]string `json:"defaults,omitempty"`
-	MaxPicturesPerRun int               `json:"max_pictures_per_run,omitempty"`
-	MaxCostPerRun     float64           `json:"max_cost_per_run,omitempty"`
+	Profiles              []string          `json:"profiles,omitempty"`
+	Defaults              map[string]string `json:"defaults,omitempty"`
+	MaxPicturesPerRun     int               `json:"max_pictures_per_run,omitempty"`
+	MaxAudioSecondsPerRun int               `json:"max_audio_seconds_per_run,omitempty"`
+	MaxCostPerRun         float64           `json:"max_cost_per_run,omitempty"`
 }
 
 // Speech mirrors config.AgentSpeech locally (the agents package stays

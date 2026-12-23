@@ -52,7 +52,7 @@ A node is `{"id", "type", ...props, "children"?, "on"?, "bind"?, "from"?}`.
   you change it: the page morphs it to its new place and content. A new id
   enters, a missing one leaves.
 - `on`: a gesture to `{"event": "<name>", "wake": true|false, "then"?: [...],
-  "exclusive"?: true, "claim"?: true}`. Name events `a-z0-9_`, starting
+  "exclusive"?: true, "claim"?: true, "effects"?: [...]}`. Name events `a-z0-9_`, starting
   with a letter. `then` is a prepared reaction (below); `exclusive` and
   `claim` hold a gesture against other people's (Several people at once,
   below).
@@ -62,6 +62,19 @@ A node is `{"id", "type", ...props, "children"?, "on"?, "bind"?, "from"?}`.
   with `state`, or have a `form` send it).
 - `from`: binds props to the data model, `{"<prop>": "<JSON Pointer>"}`
   (Live data, below).
+- `motion`, on any node but an `x-` one: `{"enter": "fade" | "rise" |
+  "drop" | "scale" | "none", "attention": "pulse" | "shake" | "glow",
+  "cue": <number, string, boolean, or JSON Pointer into the data>, "loop":
+  "spin" | "bob" | "breathe" | "none"}`. `enter` plays when the node first
+  appears, `attention` once each time the value of `cue` changes, `loop`
+  all the time (at most 8 nodes). An `update` replaces the whole prop.
+  People may have motion turned off: never let it be the only sign.
+- `effects`, on an `on` entry: 1 to 8 of `{"motion": <node id>, "attention":
+  "pulse" | "shake" | "glow", "delay_ms"?: 0..5000}`, which the page plays
+  at the person's gesture without you. `when`, on any node but an `x-` one:
+  at most 2 of `{"path": <JSON Pointer into the data>, "on": "change" |
+  "rise" | "fall" | "equals", "value"?: <for equals>, "effects": [...]}`,
+  played when the data changes so. Each names a node of the tree.
 
 The types:
 
@@ -74,9 +87,11 @@ The types:
 | `divider` | `spacing` (0-12 space steps) | — |
 | `spacer` | `size` (0-12 space steps, default 4) | — |
 | `heading` | `text`, `level` (1-3) | — |
-| `text` | `text`, `tone` (`muted`) | — |
-| `markdown` | `text` (bold, italic, code, lists, https links) | — |
-| `image` | `svg` (drawn, no scripts), `emoji`, or `file` (a picture in the workspace); `alt` | — |
+| `text` | `text`, or `src` (below); `tone` (`muted`) | — |
+| `markdown` | `text`, or `src` (below): bold, italic, code, lists, https links | — |
+| `image` | `svg` (drawn, no scripts or style sheets; `animate`, `set`, `animateTransform` and `animateMotion` play), `emoji`, or `file` (a picture in the workspace); `alt`. A picture that moves (GIF, APNG, WebP, AVIF, SVG) gets a pause button, and waits for the person under reduced motion | — |
+| `video` | `src` (a source: `{"volume": {"name", "path"}}`, `{"document": {"scope", "chunk_id"}}`, `{"inbox": path}`, `{"file": path}`), or `sources` [{`src`, `type`}] (1-3, the browser plays the first it can: MP4 H.264+AAC, then WebM VP9); `label`, `poster` (a picture's source; `op=snapshot` draws it), `captions` [{`src`, `lang`, `label`, `default`}] (WebVTT), `controls` (default true), `autoplay` (starts silent, on screen only), `loop`, `muted`, `start`, `end` (seconds), `fit`, `aspect`. Only where the operator turned video on | `play`, `pause`, `seek`: the position in seconds; `ended`: none. Only what the person did, and the end; an event name for each |
+| `audio` | `src` or `sources` (M4A, MP3, Ogg Opus, WAV); `label`, `controls`, `autoplay` (once the person has acted on the page), `loop`, `muted`, `start`, `end` | as `video` |
 | `progress` | `value`, `max` (default 1) | — |
 | `badge` | `text`, `tone` (`good`, `warn`, `bad`) | — |
 | `stat` | `label`, `value`, `delta` (an arrow and tone from its sign), `good` (`up`, `down`: which way is good), `spark` (an array of numbers, a small line), `format` | — |
@@ -101,6 +116,19 @@ The types:
 | `form` | children; `submit_label` | `submit`: an object of its inputs' bind keys |
 | `theme_switch` | `label`, `themes` (2-8: `auto` or themes of the design) | none of yours: the person's pick reaches you on `input` (below) |
 | `x-<name>` | any (a custom component, below) | names of your choosing: any JSON, at most 8 KiB |
+
+Show a document's text without reading it yourself: give a `text` or
+`markdown` node `"src": {"document": {"scope": "user", "chunk_id": "…"}}`.
+The core reads the chunk's own body (not its children's) with your run's
+authority and keeps it as the node's text; everybody who sees the node sees
+it. Send `src` again without `revision` to show a newer text, or only
+`text` to write your own.
+
+Fill a `table` from SQL Memory the same way: `"src": {"sql": {"scope":
+"user", "query": "SELECT …"}}` with `"from": {"rows": "/orders"}`. The core
+runs the query once with your run's authority and writes the rows, at most
+`max_rows`, to the data there. Every column it returns reaches the page.
+Send `src` again without `read_at` to run it again.
 
 A tree is at most 2000 nodes and 256 KiB, a `render` or `patch` 64 KiB (the
 operator may set other bounds).
@@ -340,6 +368,21 @@ never enter your context.
   it is JSON. An error answer, anything else, or over 1 MiB is a failure.
 - **`every_s`, watching and staleness** as for a route feed. One call at a
   time to a server for a surface.
+
+### Document and SQL feeds
+
+```json
+{"op": "feeds", "workspace": "w", "feeds": {
+  "notes": {"document": {"scope": "user", "chunk_id": "…"}, "every_s": 60, "pick": "/body", "into": "/notes"},
+  "orders": {"sql": {"scope": "user", "query": "SELECT id, total FROM orders ORDER BY id DESC LIMIT 20"},
+             "every_s": 30, "pick": "/rows", "into": "/orders"}}}
+```
+
+The runtime reads a chunk (as `Document op=get_chunk` answers it), or runs
+a read-only query (`{"rows": [{column: value}], "more": bool}`), again and
+again while the page is open. You need the `Document` or `Memory` tool and
+the scope. Later reads run as you, on that scope, under your caller's
+access-control rules as they then stand. What is picked is at most 16 KiB.
 
 - Refusals: `invalid_feed`, `too_many_feeds`, `not_granted` (a channel you
   may not read, or a tool that is not one of your feed tools), `no_route`
@@ -626,8 +669,8 @@ export default class Dial {
 headless browser and returns its picture, with notices of what the page
 saw in its own drawing: `text_clipped`, `overflow_x`, `image_failed`,
 `empty` (a node bound to data drew nothing), `skipped` (a custom component,
-drawn as a placeholder), `below_fold` (the first node under the viewport)
-and `media_poster_missing` (a video without a `poster`). Fix what they name, then look again.
+drawn as a placeholder), `below_fold` (the first node under the viewport),
+`effects_skipped` (a step tapped something with `effects`) and `media_poster_missing` (a video without a `poster`). Fix what they name, then look again.
 
 - `width`, `height` (at most 1920 by 1080, default 1280 by 800), `scale`
   1 or 2, `full_height` for the whole page, `theme` to draw a theme

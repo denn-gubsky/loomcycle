@@ -17,10 +17,10 @@ A node is a JSON object:
 - **`id`**: 1 to 64 of `A-Z a-z 0-9 _ -`, unique in the tree. It is what the page animates by: a node that keeps its id (and its type) keeps its element and morphs to its new place, size and content; a new id enters; a missing one leaves. A node whose type changes under the same id is built anew.
 - **`type`**: a type of the catalog below, or a custom component `x-<name>` (see RFC HM P2 below). Any other type is refused.
 - **`children`**: only on the container types.
-- **`on`**: maps a gesture of the type to `{"event": "<name>", "wake": true|false, "then"?: [ops]}`, and any other key is refused. The event name is `a-z 0-9 _`, starting with a letter, at most 32. `wake` (default false) chooses the channel: `events` with `wake: true`, `input` without. `then` is a prepared reaction, a patch the core applies when the event fires (see [Prepared reactions](reactions-and-components.md#prepared-reactions-then-and-custom-components-rfc-hm-p2)).
+- **`on`**: maps a gesture of the type to `{"event": "<name>", "wake": true|false, "then"?: [ops]}`, and any other key is refused. The event name is `a-z 0-9 _`, starting with a letter, at most 32. `wake` (default false) chooses the channel: `events` with `wake: true`, `input` without. `then` is a prepared reaction, a patch the core applies when the event fires (see [Prepared reactions](reactions-and-components.md#prepared-reactions-then-and-custom-components-rfc-hm-p2)). `effects` is what the page plays at the gesture ([Effects](effects.md)).
 - **`bind`**: a key (a letter or `_`, then letters, digits and `_`, at most 64) under which the page keeps an input's value as the person types, without the agent. Only `choices`, `text_input`, `number_input`, `date_input`, `slider`, `toggle` and `rating` bind.
 - **`from`**: binds props to the surface's data model, a prop name to a JSON Pointer (see [Live data](live-data.md#live-data-the-data-model-from-stat-gauge-and-clock-rfc-hr-p1)). Reserved like `on` and `bind`.
-- **Every other key is a prop**, kept as sent; the page reads the ones its type uses. A few props pick among the design's options on the types they apply to (`variant`, `size`, `gap`, `pad`, a card's `style`; see [Design systems and themes](design-systems.md#design-systems-and-themes-rfc-hm-amendment-4)).
+- **Every other key is a prop**, kept as sent; the page reads the ones its type uses. `motion` is one that any type of the catalog takes ([Motion on a node](motion.md)), and `when` another ([Effects](effects.md)). A few props pick among the design's options on the types they apply to (`variant`, `size`, `gap`, `pad`, a card's `style`; see [Design systems and themes](design-systems.md#design-systems-and-themes-rfc-hm-amendment-4)).
 
 The catalog, version 1, with what each type's events may carry (the **value rule** the core checks):
 
@@ -33,9 +33,11 @@ The catalog, version 1, with what each type's events may carry (the **value rule
 | `divider` | `spacing` (0 to 12 steps of the design's space unit, above and below) | — | — |
 | `spacer` | `size` (0 to 12 steps of the design's space unit, default 4) | — | — |
 | `heading` | `text`, `level` (1 to 3, default 2) | — | — |
-| `text` | `text`, `tone` (`muted`) | — | — |
-| `markdown` | `text`: bold, italic, code, `-` lists, `#` headings, `http`/`https` links; no HTML | — | — |
+| `text` | `text`, or `src` (a chunk of a document, below); `tone` (`muted`) | — | — |
+| `markdown` | `text`, or `src` (a chunk of a document, below): bold, italic, code, `-` lists, `#` headings, `http`/`https` links; no HTML | — | — |
 | `image` | `src` (a picture pinned from the store, RFC IR), `svg` (inline, rebuilt from an allowlist), `emoji`, or `file` (a picture of the workspace); `alt`; `poster`, `fit`, `aspect`, `width`, `shape`, `caption` | — | — |
+| `video` | `src` or `sources`; `label`, `poster`, `captions`, `controls`, `autoplay`, `loop`, `muted`, `start`, `end`, `fit`, `aspect` ([Video and sound](video-and-sound.md)) | `play`, `pause`, `seek`, `ended` | the position in seconds; `ended` none |
+| `audio` | `src` or `sources`; `label`, `controls`, `autoplay`, `loop`, `muted`, `start`, `end` | `play`, `pause`, `seek`, `ended` | the same |
 | `progress` | `value`, `max` (default 1) | — | — |
 | `badge` | `text`, `tone` (`good`, `warn`, `bad`) | — | — |
 | `stat` | `label`, `value`, `delta`, `good` (`up` or `down`), `spark` (numbers), `format` (see [Live data](live-data.md#live-data-the-data-model-from-stat-gauge-and-clock-rfc-hr-p1)) | — | — |
@@ -61,6 +63,13 @@ The catalog, version 1, with what each type's events may carry (the **value rule
 | `theme_switch` | `label`, `themes` (2 to 8 distinct: `auto` or themes of the surface's design) | none to declare: the core's own `theme` event, on `input` (see [Design systems and themes](design-systems.md#design-systems-and-themes-rfc-hm-amendment-4)) | one of its `themes` that the design has |
 
 Bounds: a tree is at most 32 levels deep, `workspace.surface.max_nodes` nodes (default 2000) and `max_tree_bytes` (default 256 KiB). One command (an `open` with a tree, a `render` or a `patch`) is at most 64 KiB, and a patch at most 500 operations, so a tree grows past 64 KiB, up to `max_tree_bytes`, only through patches. A JSON object anywhere in a command that names a key twice, or two keys that differ only in case, is refused, so the check and the agent never read different values.
+
+**Text from a document** (RFC IR). A `text` or `markdown` node may name a chunk instead of carrying its text: `"src": {"document": {"scope": "user", "chunk_id": "…"}}`, so a long text never passes through the model.
+
+- The core reads the chunk when the tree arrives, with your run's authority: it needs the `Document` tool and a scope the agent may read, and the tool's hooks see the read. It writes the chunk's own body as the node's `text` and the revision it read into `src.revision`. A chunk's children are not included.
+- The text then belongs to the surface, like text you send: it counts in `max_tree_bytes`, everybody the node is visible to sees it whether or not they may read the document, and a later edit of the document does not change it. Send `src` again without `revision` to show the new text.
+- `text` beside `src` is replaced by the chunk's. A patch or a reaction that sets `text` (or `from.text`) without `src` makes the text yours: the node's `src` is dropped. `src` does not go with `from.text`.
+- A reaction's `then` may carry such a node; its text is read with the tree, not at the gesture. An `update` there may set `src` on a text the tree already holds (drawn or in a `then`); for one you add later, prepare the whole node. One command reads at most 32 chunks.
 
 `svg` and `markdown` never run a script: the page rebuilds an SVG from an allowlist of elements and attributes (no script, no `foreignObject`, no event attribute, no reference outside the picture), and builds Markdown node by node. Nothing the agent sends is parsed as HTML.
 

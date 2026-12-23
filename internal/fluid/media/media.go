@@ -6,10 +6,10 @@
 // photo was taken (Exif, XMP) so a pinned picture does not publish its
 // owner's location.
 //
-// Only raster pictures in the formats every current browser shows are taken:
-// PNG (APNG included), JPEG, GIF, WebP and AVIF. SVG is refused: a store
-// source never takes it, since it is a document that can carry script and
-// references, not a picture.
+// Raster pictures are taken in the formats every current browser shows: PNG
+// (APNG included), JPEG, GIF, WebP and AVIF. An SVG can carry script and
+// references, so its bytes are never kept: what is, is a new drawing that
+// internal/svg writes from an allowlist (RFC IT §4.5).
 package media
 
 import (
@@ -22,6 +22,8 @@ import (
 	_ "image/png"
 
 	_ "golang.org/x/image/webp"
+
+	"github.com/denn-gubsky/loomcycle/internal/svg"
 )
 
 // Media types CheckPicture reports.
@@ -31,6 +33,7 @@ const (
 	TypeGIF  = "image/gif"
 	TypeWebP = "image/webp"
 	TypeAVIF = "image/avif"
+	TypeSVG  = "image/svg+xml"
 )
 
 // The refusals, each the code a tool answers with. Every error CheckPicture returns
@@ -101,22 +104,49 @@ func SniffPicture(b []byte) string {
 		return TypeWebP
 	case isAVIF(b):
 		return TypeAVIF
+	case isSVG(b):
+		return TypeSVG
 	}
 	return ""
 }
 
+// isSVG reports whether b reads as a text that holds an SVG; whether it is one
+// is the rebuild's to say.
+func isSVG(b []byte) bool {
+	b = bytes.TrimSpace(bytes.TrimPrefix(b, []byte("\xEF\xBB\xBF")))
+	return bytes.HasPrefix(b, []byte("<")) && bytes.Contains(b, []byte("<svg"))
+}
+
+// checkSVG is CheckPicture for a drawing: its bytes are the rebuilt ones. A
+// drawing has no pixels, so internal/svg's own bounds stand in for lim's.
+func checkSVG(b []byte) (Info, []byte, error) {
+	d, err := svg.Rebuild(b)
+	switch {
+	case errors.Is(err, svg.ErrTooLarge):
+		return Info{}, nil, fmt.Errorf("%w: %w", ErrTooLarge, err)
+	case errors.Is(err, svg.ErrEmpty):
+		return Info{}, nil, fmt.Errorf("%w: %w", ErrTypeRefused, err)
+	case err != nil:
+		return Info{}, nil, fmt.Errorf("%w: %w", ErrMalformed, err)
+	}
+	return Info{MediaType: TypeSVG, Width: d.Width, Height: d.Height, Frames: 1}, d.SVG, nil
+}
+
 // CheckPicture checks b as a picture within lim and returns what it is and
-// its bytes with Exif and XMP removed (a new slice; b is not changed). It
-// refuses anything that is not one of the five formats by signature, bytes
-// over the bound, a canvas or frame over the dimension bounds, more frames
-// than the bound, and a structure it cannot walk.
+// its bytes with Exif and XMP removed, or an SVG's rebuilt (a new slice; b is
+// not changed). It refuses anything that is not one of the six formats by
+// signature, bytes over the bound, a canvas or frame over the dimension
+// bounds, more frames than the bound, and a structure it cannot walk.
 func CheckPicture(b []byte, lim Limits) (Info, []byte, error) {
 	if lim.MaxBytes <= 0 || int64(len(b)) > lim.MaxBytes {
 		return Info{}, nil, fmt.Errorf("%w: %d bytes, at most %d", ErrTooLarge, len(b), lim.MaxBytes)
 	}
 	info := Info{MediaType: SniffPicture(b), Frames: 1}
 	if info.MediaType == "" {
-		return Info{}, nil, fmt.Errorf("%w: not a PNG, JPEG, GIF, WebP or AVIF picture", ErrTypeRefused)
+		return Info{}, nil, fmt.Errorf("%w: not a PNG, JPEG, GIF, WebP, AVIF or SVG picture", ErrTypeRefused)
+	}
+	if info.MediaType == TypeSVG {
+		return checkSVG(b)
 	}
 	var (
 		out []byte

@@ -62,6 +62,8 @@ type Surface struct {
 	// sources.
 	Docs  *Document
 	Media SurfaceMediaStore
+	// Memory runs the query a table takes its rows from (RFC IR §4.10).
+	Memory *Memory
 
 	// awaitPoll and awaitRecheck are op=await's read and admission
 	// intervals; zero is the defaults. Tests shorten them.
@@ -129,7 +131,7 @@ func (s *Surface) InputSchema() json.RawMessage {
 			"base_rev":       {"type": "integer", "description": "patch: the tree's revision the patch was written against; data: the data model's revision. Refused when it has moved on."},
 			"data":           {"type": "object", "description": "open, render: the data model's values, which nodes bind to with from. A render without data keeps the data as it is. snapshot, with tree: the values the given tree draws with."},
 			"with_data":      {"type": "boolean", "description": "state, await: also return the data model, fenced as untrusted."},
-			"feeds":          {"type": "object", "description": "open, feeds: names to feeds the core runs, replacing the set ({} removes them). A feed is {channel, pick, into, append?, stale_after_s?, replay?}: each message on the channel (one you may read) has pick (a pointer, or names to pointers) read from it and written at into; append {from, into, max} adds {t, v} to an array. Or {route, path, every_s, pick, into, append?, stale_after_s?}: a GET of path under a route the workspace holds, JSON only, every every_s seconds (at least 10) while the page is open. Or {mcp: {server, tool, args?}, every_s, pick, into, ...}: a tool your definition lists in workspace.feed_tools, called with args every every_s seconds while the page is open; its structured content (or its text as JSON) is what pick reads. The status of each is at /_feeds/<name>."},
+			"feeds":          {"type": "object", "description": "open, feeds: names to feeds the core runs, replacing the set ({} removes them). A feed is {channel, pick, into, append?, stale_after_s?, replay?}: each message on the channel (one you may read) has pick (a pointer, or names to pointers) read from it and written at into; append {from, into, max} adds {t, v} to an array. Or {route, path, every_s, pick, into, append?, stale_after_s?}: a GET of path under a route the workspace holds, JSON only, every every_s seconds (at least 10) while the page is open. Or {mcp: {server, tool, args?}, every_s, pick, into, ...}: a tool your definition lists in workspace.feed_tools, called with args every every_s seconds while the page is open; its structured content (or its text as JSON) is what pick reads. Or {document: {scope, chunk_id}, every_s, pick, into, ...}: a chunk as Document op=get_chunk answers it (pick /body). Or {sql: {scope, query}, every_s, pick, into, ...}: a read-only SQL Memory query, answering {rows: [{column: value}], more} (pick /rows). The status of each is at /_feeds/<name>."},
 			"transition":     {"description": "render, patch: morph (default), fade, slide or none, or {kind, ms}."},
 			"design":         {"type": "object", "description": "open, render, design: {system, overrides?, theme?, blend_host?}. system is a built-in (op=designs lists them); overrides is a partial design merged over it (type, space, shape, motion, density, components, themes; a new theme needs a scheme); theme is one of its themes or auto (the default follows the person's light or dark); blend_host keeps the client's own colours and fonts. A render without design keeps the design. snapshot, with tree: the design the given tree draws in."},
 			"theme":          {"type": "string", "description": "theme: a theme of the surface's design, or auto. snapshot: draw in this theme without changing the surface."},
@@ -452,20 +454,23 @@ func (s *Surface) open(ctx context.Context, owner lifecycle.Owner, pol tools.Wor
 		return workspaceRefusal("sharing_off", lifecycle.ErrSharingOff.Error())
 	}
 	// The first tree is checked before anything starts.
-	first := fluid.Tree{}
+	first, rows := fluid.Tree{}, storeRows{}
 	if len(in.Tree) > 0 {
 		_, next, refusal, ok := s.command(fluid.Tree{}, fluid.KindRender, in.Tree, nil, nil, in.Transition)
 		if !ok {
 			return refusal
 		}
-		if refusal, ok := s.pinMedia(ctx, row.TenantID, fluid.Tree{}, next); !ok {
+		if refusal, ok := s.pin(ctx, row.TenantID, fluid.Tree{}, next); !ok {
+			return refusal
+		}
+		if rows, refusal, ok = s.readRows(ctx, fluid.Tree{}, next, fluid.Data{}); !ok {
 			return refusal
 		}
 		first = next
 	}
 	var data *fluid.Data
-	if len(in.Data) > 0 {
-		d, refusal, ok := s.newData(in.Data, 0)
+	if len(in.Data) > 0 || len(rows.ops) > 0 {
+		d, refusal, ok := s.nextData(fluid.Data{}, in.Data, rows)
 		if !ok {
 			return refusal
 		}
@@ -563,6 +568,9 @@ func (s *Surface) open(ctx context.Context, owner lifecycle.Owner, pol tools.Wor
 	out := map[string]any{"workspace": row.Name, "exposure_id": e.ID, "base_path": lifecycle.ExposurePrefix(e.ID), "rev": first.Rev, "data_rev": dataRev}
 	if design != nil {
 		out["design_rev"], out["theme"] = designRev, design.Theme
+	}
+	if rows.read != nil {
+		out["rows"] = rows.read
 	}
 	if len(feeds) > 0 {
 		out["feeds"] = feedNames(feeds)
@@ -701,11 +709,21 @@ func (s *Surface) change(ctx context.Context, row store.WorkspaceRow, exp store.
 	if !ok {
 		return refusal
 	}
-	if refusal, ok := s.pinMedia(ctx, row.TenantID, cur, next); !ok {
+	if refusal, ok := s.pin(ctx, row.TenantID, cur, next); !ok {
 		return refusal
 	}
-	if len(in.Data) > 0 {
-		if _, refusal, ok := s.newData(in.Data, 0); !ok {
+	var kept fluid.Data // what the command leaves of the data
+	if len(in.Data) == 0 {
+		if kept, refusal, ok = readData(exp); !ok {
+			return refusal
+		}
+	}
+	rows, refusal, ok := s.readRows(ctx, cur, next, kept)
+	if !ok {
+		return refusal
+	}
+	if len(in.Data) > 0 || len(rows.ops) > 0 {
+		if refusal, ok := s.checkRowsFit(exp, in.Data, rows); !ok {
 			return refusal
 		}
 	}
@@ -738,18 +756,24 @@ func (s *Surface) change(ctx context.Context, row store.WorkspaceRow, exp store.
 		return workspaceRefusal("conflict", "the surface's tree changed while this command was made: read it again and retry")
 	}
 	out := map[string]any{"workspace": row.Name, "rev": next.Rev}
-	if len(in.Data) > 0 {
-		values := in.Data
+	if len(in.Data) > 0 || len(rows.ops) > 0 {
 		d, refusal, ok := s.writeData(ctx, row, exp, func(cur fluid.Data) (fluid.Data, tools.Result, bool) {
-			return s.newData(values, cur.Rev)
+			still, refusal, ok := s.currentRows(ctx, row, exp.ID, rows)
+			if !ok {
+				return fluid.Data{}, refusal, false
+			}
+			return s.nextData(cur, in.Data, still)
 		})
 		if !ok {
 			// The tree is already stored: say so, or the agent would take
 			// the whole render as refused and patch against the old rev.
 			class, detail := refusalParts(refusal)
-			return workspaceRefusal(class, fmt.Sprintf("%s (the tree was rendered at rev %d; the data was not written)", detail, next.Rev))
+			return workspaceRefusal(class, fmt.Sprintf("%s (the tree was rendered at rev %d; the data was not written: send it, and a table's src without read_at, again)", detail, next.Rev))
 		}
 		out["data_rev"] = d.Rev
+		if rows.read != nil {
+			out["rows"] = rows.read
+		}
 	}
 	if design != nil {
 		d, refusal, ok := s.replaceDesign(ctx, row, exp, *design, nil)

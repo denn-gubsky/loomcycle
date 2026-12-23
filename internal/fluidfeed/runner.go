@@ -21,6 +21,9 @@
 // so stored credentials resolve), on the same schedule as a route feed. One
 // call at a time to a server for a surface, and every call holds one of the
 // replica's places for feed requests in flight.
+//
+// RFC IR P5 has the document and the sql source (§4.10): the core reads a
+// chunk, or runs a read-only query, as the run, on the same schedule.
 package fluidfeed
 
 import (
@@ -67,6 +70,11 @@ type Fetcher func(ctx context.Context, exp store.WorkspaceExposure, route, path 
 // that is JSON. Its error is one line, safe to write into the data model; it
 // never holds a credential or the call's arguments.
 type Caller func(ctx context.Context, exp store.WorkspaceExposure, f fluid.StoredFeed) ([]byte, error)
+
+// Reader reads a document or a sql feed's source for the surface's run and
+// returns it as JSON. Its error is one line, safe to write into the data
+// model: it never names the chunk or the query.
+type Reader func(ctx context.Context, exp store.WorkspaceExposure, f fluid.StoredFeed) ([]byte, error)
 
 // Noter tells a surface's agent that a feed keeps failing (§3.2): one
 // message on the workspace's input channel, which wakes no one.
@@ -137,7 +145,10 @@ type Runner struct {
 	// Call makes mcp feeds' calls; nil records each mcp feed as failing
 	// ("this runtime calls no MCP tools for feeds").
 	Call Caller
-	// MaxCalls bounds route and mcp feed requests in flight together
+	// Read reads document and sql feeds' sources; nil records each as
+	// failing.
+	Read Reader
+	// MaxCalls bounds route, mcp, document and sql feed requests in flight together
 	// (workspace.surface.max_feed_calls); zero is DefaultMaxCalls.
 	MaxCalls int
 	// FetchTimeout: zero is DefaultFetchTimeout.
@@ -589,14 +600,11 @@ type fetchResult struct {
 }
 
 // pollKey names a polling feed by what it fetches, so a feed declared again
-// under its name with another route, path, tool or arguments is fetched as
-// a new one.
+// under its name with another source, or by another caller, is fetched as a
+// new one.
 func pollKey(name string, f fluid.StoredFeed) string {
-	key := name + "\x00" + f.Route + "\x00" + f.Path
-	if m := f.MCP; m != nil {
-		key += "\x00" + f.Source.Tool + "\x00" + f.Source.Agent + "\x00" + m.Server + "\x00" + m.Tool + "\x00" + string(m.Args)
-	}
-	return key
+	b, _ := json.Marshal([]any{f.Route, f.Path, f.MCP, f.Document, f.SQL, f.Source})
+	return name + "\x00" + string(b)
 }
 
 // watched reports whether someone has the surface open: a page used it
@@ -718,7 +726,9 @@ func (r *Runner) fetch(ctx context.Context, exp store.WorkspaceExposure, f fluid
 	switch {
 	case f.MCP != nil && r.Call == nil:
 		return nil, errors.New("this runtime calls no MCP tools for feeds")
-	case f.MCP == nil && r.Fetch == nil:
+	case f.FromStore() && r.Read == nil:
+		return nil, errors.New("this runtime reads no documents or SQL Memory for feeds")
+	case f.Route != "" && r.Fetch == nil:
 		return nil, errors.New("this runtime fetches no route feeds")
 	}
 	if ctx.Err() != nil {
@@ -735,6 +745,9 @@ func (r *Runner) fetch(ctx context.Context, exp store.WorkspaceExposure, f fluid
 	}
 	if f.MCP != nil {
 		return r.Call(ctx, exp, f)
+	}
+	if f.FromStore() {
+		return r.Read(ctx, exp, f)
 	}
 	return r.Fetch(ctx, exp, f.Route, f.Path)
 }

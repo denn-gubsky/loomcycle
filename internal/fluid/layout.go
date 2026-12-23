@@ -149,7 +149,7 @@ func dialogOpen(n *Node) bool {
 func closeDismissedDialog(t Tree, dialog string, ops []PatchOp, lim Limits) []PatchOp {
 	after := t
 	if len(ops) > 0 {
-		next, err := Apply(t, Command{Fluid: Version, Kind: KindPatch, Ops: ops}, lim)
+		next, err := apply(t, Command{Fluid: Version, Kind: KindPatch, Ops: ops}, lim)
 		if err != nil {
 			// The then no longer applies (React skips it); the close
 			// alone still does.
