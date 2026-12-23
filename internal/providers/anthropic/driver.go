@@ -85,8 +85,8 @@ func (d *Driver) SetKeyEnvName(name string) { d.keyEnvName = name }
 // "operator" when none did. The source/scopeID ride the per-call Usage so the
 // server can attribute spend (RFC AV). RFC AX: a RESTRICTED run with no override
 // gets ErrOperatorKeyForbidden instead of the host key — Call aborts on it.
-// Model-availability probes (fetchModels) stay on the operator key — which
-// models are reachable is an operator concern.
+// A model list (fetchModels) is read with the same key: the background probe's
+// ctx names no caller, so it reads the operator's.
 func (d *Driver) resolveKey(ctx context.Context) (key, source, scopeID string, err error) {
 	return providers.ResolveKeyOrOperator(ctx, d.keyEnvName, d.apiKey)
 }
@@ -1152,15 +1152,24 @@ func anthropicEffortBudget(effort, model string) int {
 // small enough (handful of models) that one page is enough for the
 // resolver's purposes.
 func (d *Driver) fetchModels(ctx context.Context) ([]string, error) {
+	apiKey, source, _, err := d.resolveKey(ctx)
+	if err != nil {
+		return nil, err
+	}
 	if d.auth != nil {
 		// Bedrock serves no /v1/models on its Anthropic route.
+		if source != "operator" {
+			// Its own listing is signed with the operator's credentials, which
+			// are not this caller's to use.
+			return nil, errors.New("this provider lists its models only for the operator's own credentials, and the caller uses a key of its own")
+		}
 		return d.auth.ListModels(ctx)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, d.baseURL+"/v1/models", nil)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("x-api-key", d.apiKey)
+	req.Header.Set("x-api-key", apiKey)
 	req.Header.Set("anthropic-version", apiVersion)
 	resp, err := d.http.Do(req)
 	if err != nil {

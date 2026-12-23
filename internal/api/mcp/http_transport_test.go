@@ -817,6 +817,10 @@ func (m *httpMockConnector) ConfiguredRunInput(context.Context, string, connecto
 }
 func (m *httpMockConnector) DeleteConfiguredRun(context.Context, string) error { return nil }
 
+func (m *httpMockConnector) ModelConfig(context.Context, connector.ModelConfigRequest) (connector.ModelConfigResult, error) {
+	return connector.ModelConfigResult{}, nil
+}
+
 func (m *httpMockConnector) TenantTelemetry(context.Context, connector.TenantTelemetryRequest) (connector.TenantTelemetryResult, error) {
 	return connector.TenantTelemetryResult{}, nil
 }

@@ -46,6 +46,8 @@ type Manager struct {
 	st   store.ModelConfigStore
 	base func() *config.Config
 
+	calls callLimiter
+
 	bpMu sync.Mutex
 	bp   coord.Backplane
 
@@ -295,6 +297,19 @@ func (m *Manager) Policy(ctx context.Context, tenant string) (Policy, error) {
 		return Policy{}, err
 	}
 	return s.policy(m.base(), tenant)
+}
+
+// DeploymentProblems are the problems the deployment's own layer has under base:
+// every tenant's runs meet them, and so do those of no tenant.
+func (m *Manager) DeploymentProblems(ctx context.Context, base *config.Config) ([]Problem, error) {
+	s, err := m.current(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if s.deployment.err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrUnavailable, s.deployment.err)
+	}
+	return Build(base, s.deployment.layer, nil, DefaultPolicy()).Problems(), nil
 }
 
 // TenantProblems are the problems each tenant's own layer has under base (the

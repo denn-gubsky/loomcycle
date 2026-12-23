@@ -833,3 +833,45 @@ type OntologyPlacementsRefusal struct {
 }
 
 func (e *OntologyPlacementsRefusal) Error() string { return e.Message }
+
+// The model configuration changed while the service runs (Connector.
+// ModelConfig, RFC IU). Each is returned wrapped WithMessage. A configuration
+// this server cannot know is modelconfig.ErrUnavailable, as a run's refusal is.
+var (
+	// ErrModelConfigNoStore — no store is configured, so there is nowhere to
+	// keep a change. HTTP 503 / gRPC FailedPrecondition.
+	ErrModelConfigNoStore = errors.New("connector: model configuration requires persistence")
+	// ErrModelConfigInvalid — an unknown op, or a request that names nothing
+	// that can be changed. A document the rules refuse is a
+	// *ModelConfigInvalidError, which is this one too.
+	ErrModelConfigInvalid = errors.New("connector: invalid model configuration request")
+	// ErrModelConfigForbidden — the caller may not make this change: a tenant
+	// other than its own, the deployment's layer, the policy, or its own layer
+	// where the operator turned self_service off.
+	ErrModelConfigForbidden = errors.New("connector: model configuration change not allowed")
+	// ErrModelConfigNotFound — the revision to read or restore is not kept.
+	ErrModelConfigNotFound = errors.New("connector: model configuration revision not found")
+	// ErrModelConfigConflict — base_revision is not the current revision. HTTP
+	// 409 / gRPC Aborted.
+	ErrModelConfigConflict = errors.New("connector: the model configuration changed since it was read")
+	// ErrModelConfigAuditUnavailable — nothing was changed because the audit
+	// record could not be written.
+	ErrModelConfigAuditUnavailable = errors.New("connector: model configuration audit record could not be written")
+	// ErrModelConfigRateLimited — a test or a model list asked for too soon
+	// after the last one. HTTP 429 / gRPC ResourceExhausted.
+	ErrModelConfigRateLimited = errors.New("connector: model configuration call rate limited")
+	// ErrModelConfigProvider — the provider could not be asked for its models.
+	// HTTP 502 / gRPC Unavailable.
+	ErrModelConfigProvider = errors.New("connector: the provider could not be reached")
+)
+
+// ModelConfigInvalidError is a change refused whole, with every entry that
+// cannot work.
+type ModelConfigInvalidError struct {
+	Message  string
+	Problems []ModelConfigIssue
+}
+
+func (e *ModelConfigInvalidError) Error() string { return e.Message }
+
+func (e *ModelConfigInvalidError) Unwrap() error { return ErrModelConfigInvalid }
