@@ -68,4 +68,5 @@
 
 # Security policy and threat model
 /SECURITY.md                            @denn-gubsky
+/docs/security/                         @denn-gubsky
 /MAINTAINERS.md                         @denn-gubsky

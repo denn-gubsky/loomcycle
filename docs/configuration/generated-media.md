@@ -67,4 +67,4 @@ agents:
 
 **Seeing the profiles.** `GET /v1/_routing` (`media.profiles`) and the Web UI's routing page, under "services", list each profile with what it makes, its provider and model, whether the provider is reachable, and whether its model list carries the model. An unlisted model is only a hint: the call is made all the same. Under `LOOMCYCLE_OPERATOR_KEY_RESTRICTION` a tenant sees only the profiles it can key.
 
-What an agent does with the tool is in [TOOLS.md](../TOOLS.md#the-media-tool--generated-pictures).
+What an agent does with the tool is in [TOOLS.md](../tools/media.md#the-media-tool--generated-pictures).

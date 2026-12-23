@@ -1,0 +1,107 @@
+# The `Context` tool
+
+[Tools and tool policy](../TOOLS.md)
+
+## `Context op=wait` — wait for something outside loomcycle
+
+`{"op":"wait","ms":30000,"reason":"CI on PR 12"}` blocks one tool call, so an agent that waits for a CI job or a deploy spends one call per check instead of a model call every few seconds. `ms` is required and more than 0; `reason` (at most 200 characters) is kept in the answer. The answer is `{waited_ms, ended_by, now, clamped_to_ms?, reason?}`.
+
+- **Cap.** `LOOMCYCLE_CONTEXT_WAIT_CAP_MS` (default 60000, at most 600000) bounds one wait. A longer `ms` is clamped, and `clamped_to_ms` says to what. `0` turns the op off: it answers `wait_disabled`.
+- **What ends it.** `ended_by` is `time`; `steer` when input arrives for the run (an operator's message, a compaction, a delivery from a channel it listens to), which the run takes at its next step; or `pause` when the runtime is pausing, so the run parks instead of holding the pause up. A cancel ends it like any other call. An interactive run in the `stateful` context mode, which otherwise holds a message until its turn ends, takes one that ended a wait at once. Input for a parent run does not end its sub-agent's wait.
+- **Accounting.** The run keeps its concurrency slot for the whole wait. Its run clock counts the time as waiting, not as active time.
+- **Restart.** A pause ends the wait first, so a paused or snapshotted run carries its answer. If the process stops during a wait, the call has no recorded result and no `ended_by`: as for any interrupted call, the session's next turn gives the model an error result saying the call was cut off. A recorded result is read back, never waited again.
+- **Inside a run only.** The MCP `context` tool refuses it.
+
+## `Context op=capabilities` — what this deployment supports (v1.34.0)
+
+Loomcycle deployments differ: one has pgvector and an embedder, another has
+neither; one runs workspaces, another does not. Before v1.34.0 an agent
+found out by *calling* and reading a refusal (`vector_unsupported`,
+`embedder_not_configured`, `capability_unsupported`, `SQL Memory is not
+enabled …`). `op=capabilities` lets a client **branch before calling**.
+
+```jsonc
+{
+  "vector_memory":    {"available": true,
+                       "embedder": {"provider": "ollama-local",
+                                    "model": "embeddinggemma", "dimension": 768}},
+  "full_text_memory": {"available": true},
+  "memory_layer":     {"available": true},
+  "sql_memory":       {"available": true},
+  "documents":        {"available": true},
+  "bash":             {"available": false},
+  "bashbox":          {"available": false},
+  "scheduler":        {"available": true},
+  "webhooks":         {"available": false},
+  "retention":        {"available": false},
+  "code_js":          {"available": false},
+  "search":           {"available": true, "providers": ["brave", "searxng"]},
+  "consolidation":    {"available": false, "configured": true,
+                       "merge_threshold": 0.95, "related_threshold": 0.85},
+  "storage":          {"backend": "postgres"},          // admin-only
+  "limits": {
+    "max_request_bytes": 16777216,
+    "max_consolidation_targets": 32,
+    "max_consolidation_concurrency": 4,
+    "memory_inject_max_tokens": 1024
+  }
+}
+```
+
+Every field is read from **live runtime state**, not asserted:
+
+- `vector_memory` is end-to-end — a vector-capable store **and** an embedder.
+  The `dimension` is reported because an agent needs it to know whether stored
+  vectors are comparable.
+- `sql_memory` / `documents` read the **constructed** SQL-Memory manager, not
+  the config flag: the flag says the operator asked for it, the pointer says
+  they got it.
+- `scheduler` / `webhooks` mirror the **boot** condition (flag **and** a store),
+  so an agent authoring a `ScheduleDef` is never told it will fire when it
+  won't.
+- `bash` and `bashbox` always report `available: false`: both tools were
+  removed in v1.172.0, and the keys stay for this release so a prompt that
+  checks them reads "no". The `sandbox` key is gone with the builder sidecar.
+- `consolidation` separates `configured` from `available`: a staged-off
+  consolidator means queued `Memory op=add` items are durable but nothing is
+  draining them — the state that otherwise looks like "recall is broken". It
+  also carries the two similarity bands as **effective** values (an unset band
+  reads as the number in force, never as `0`), because cosine scale is a
+  property of the embedding model: a band this deployment's embedder never
+  reaches means merging can never fire, and nothing else makes that visible.
+  Measure yours with [`loomcycle memory-calibrate`](memory-vector-search.md#calibrating-the-bands--loomcycle-memory-calibrate).
+
+The shape is **always complete**. Absent-vs-false is the one distinction a
+discovery API must not have: an absent key deserializes as undefined, which is
+falsy in some clients and a `KeyError` in others. With no config every key
+still reports `available: false` — "can't confirm" reads as "unavailable",
+which is the fail-safe direction, so a caller declines to attempt rather than
+attempting something that will refuse. (`storage` is the exception:
+admin-gated infrastructure with no honest zero value, and nothing branches on
+it.)
+
+Available in-band to any agent holding `Context`, and over MCP as
+`context {"op":"capabilities"}`.
+
+### Security posture
+
+This surface is readable by every agent and every MCP client, so two rules are
+absolute and CI-enforced by tests driven with **planted** values (a Brave key,
+a `postgres://…@db.internal:5432/…` DSN, a SearXNG `base_url`, an
+`api_key_env` name):
+
+1. **No secrets** — no API keys, tokens, DSNs or credential values, and no
+   `api_key_env` **names** either (the variable an operator chose is itself a
+   hint about their key management).
+2. **No infrastructure topology** — no base URLs, hostnames, IPs, ports, file
+   paths or container detail. `provider: ollama-local` is a capability;
+   `http://192.168.0.77:11434` is a map of the operator's network. This is why
+   the `search` block emits only the configured provider **names**: the config
+   value behind each carries a SearXNG `base_url`, and marshalling it would
+   hand every agent a SearXNG address.
+
+**Tenant posture** mirrors the routing view: availability reaches **every**
+caller — a tenant needs it to branch — and only `storage`, which is pure
+operator infrastructure and never needed to decide whether a call will work, is
+admin-gated. A `substrate:tenant` caller's output is therefore always a subset
+of an admin's.
