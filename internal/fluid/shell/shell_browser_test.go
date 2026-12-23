@@ -41,15 +41,7 @@ type harnessResult struct {
 
 func runHarness(t *testing.T, reduce bool) {
 	t.Helper()
-	// The countdown is checked against the wall clock, a bound a loaded
-	// runner can miss: under LOOMCYCLE_TEST_SKIP_TIMING=1 (pull-request CI)
-	// only its form is checked, and the nightly run checks the count.
-	skip := "false"
-	if os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") == "1" {
-		skip = "true"
-	}
-	js := strings.Replace(checkJS, `"use strict";`, `"use strict";`+"\nconst skipTiming = "+skip+";", 1)
-	res, componentEvents := servePage(t, js, reduce)
+	res, componentEvents := servePage(t, checkJS, reduce)
 	if res.Checks == 0 {
 		t.Fatal("the harness ran no checks")
 	}
@@ -508,7 +500,17 @@ const checkJS = `"use strict";
   check(matchMedia("(prefers-reduced-motion: reduce)").matches === reduce, "the browser's reduced motion is " + !reduce);
   check(window.__streams.length === 1 && window.__streams[0].url === "./_fluid/stream", "the page opened its stream");
 
-  const kick = new Date(Date.now() + 65000).toISOString();
+  const kickAt = Date.now() + 65000;
+  const kick = new Date(kickAt).toISOString();
+  // counts reports whether a countdown to kickAt, last drawn at some moment
+  // between from and to, may show shown. The page's own clock sets the
+  // bounds, so a slow machine widens them rather than failing the check.
+  const counts = (shown, from, to) => {
+    const m = /^(\d{2}):(\d{2})$/.exec(shown);
+    const left = (now) => Math.floor(Math.max(kickAt - now, 0) / 1000);
+    const s = m ? Number(m[1]) * 60 + Number(m[2]) : NaN;
+    return s >= left(to) && s <= left(from);
+  };
   const tree = { id: "s", type: "screen", children: [
     { id: "t", type: "text", text: "—", from: { text: "/w/temp" } },
     { id: "miss", type: "text", text: "placeholder", from: { text: "/nope/x" } },
@@ -529,6 +531,7 @@ const checkJS = `"use strict";
   window.__emit("snapshot", { fluid: 1, rev: 1, tree, closed: false });
   const values = { w: { temp: 21.5, change: -1.5, series: [1, 3, 2, { v: 5 }] }, evil, obj: { a: 1 },
     "a/b": { "c~d": "escaped" }, g: 25, g2: "7", kick, pnum: "abc" };
+  const boundAt = Date.now();
   window.__emit("data", { rev: 1, values });
   await window.__settled("s");
 
@@ -551,7 +554,9 @@ const checkJS = `"use strict";
   check(q("g").getAttribute("aria-valuenow") === "25", "the gauge reports its value");
   const bar = () => q("gl").querySelector(".fl-gauge-bar").getAttribute("width");
   check(bar() === "70.00", "a numeric string fills the linear gauge, got " + bar());
-  check((skipTiming ? /^\d{2}:\d{2}$/ : /^01:0[45]$/).test(q("c").querySelector(".fl-clock-time").textContent), "the countdown counts to at, got " + q("c").querySelector(".fl-clock-time").textContent);
+  const countdown = () => q("c").querySelector(".fl-clock-time").textContent;
+  const shown = countdown(), shownBy = Date.now();
+  check(counts(shown, boundAt, shownBy), "the countdown counts to at, got " + shown + " with " + (kickAt - shownBy) + " ms left");
   check(/^\d{2}:\d{2}:\d{2}/.test(q("ct").querySelector(".fl-clock-time").textContent), "the clock shows the time");
 
   // A data frame redraws only the bound nodes: no element is built again or
@@ -574,7 +579,6 @@ const checkJS = `"use strict";
     }
   });
   mo.observe(document.getElementById("fluid-root"), { childList: true, subtree: true });
-  const clockBefore = q("c").querySelector(".fl-clock-time").textContent;
 
   const next = Object.assign({}, values, { w: { temp: 30, change: 2, series: [1, 2] }, g: 75 });
   window.__holdFrames();
@@ -596,8 +600,16 @@ const checkJS = `"use strict";
     window.__stepFrames(t0 + 1000);
   }
   window.__releaseFrames();
-  // The countdown checked below ticks once a second.
+  // The page's clock jumps 30 s ahead, so the countdown's next tick must
+  // show 30 s less. One that is frozen, or runs at a wrong rate, is then off
+  // by far more than any second the check could blame on the machine.
+  const realNow = Date.now;
+  Date.now = () => realNow.call(Date) + 30000;
+  const clockBefore = countdown(), jumpedAt = Date.now();
   await sleep(1250);
+  for (let i = 0; i < 100 && countdown() === clockBefore; i++) await sleep(100);
+  const ticked = countdown(), tickedBy = Date.now();
+  Date.now = realNow;
   mo.disconnect();
   check(stv.textContent === "30.0 °C", "the stat ends at its new value, got " + stv.textContent);
   check(needle() === "rotate(45.00 60 62)", "the needle ends at 75, got " + needle());
@@ -607,7 +619,8 @@ const checkJS = `"use strict";
   for (const [id, el] of before) check(q(id) === el, "node " + id + " was built again by a data frame");
   check(document.activeElement === input && input.value === "typing" && input.selectionStart === 2 && input.selectionEnd === 4,
     "the field the person types in kept its focus, text and selection");
-  check(q("c").querySelector(".fl-clock-time").textContent !== clockBefore, "the countdown ticks each second");
+  check(ticked !== clockBefore, "the countdown ticks each second");
+  check(counts(ticked, jumpedAt, tickedBy), "the countdown follows the clock, got " + ticked + " with " + (kickAt - tickedBy) + " ms left");
 
   // A value the data no longer holds gives the tree's placeholder back.
   window.__emit("data", { rev: 3, values: { w: {} } });
