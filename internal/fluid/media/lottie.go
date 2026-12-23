@@ -49,6 +49,7 @@ const (
 	// maxLottieStops a gradient's: the library loops over each.
 	maxLottiePoints = 200
 	maxLottieStops  = 32
+	maxLottieDashes = 128 // the lengths in a line's pattern
 	// maxLottieModifiers is how many modifiers one path may be under: each
 	// works on what the one before it made.
 	maxLottieModifiers = 4
@@ -749,8 +750,8 @@ func (c *lottieCheck) shapeParts(ty string, one, s map[string]any, under *paint)
 		one["g"] = kept
 	}
 	if d, ok := s["d"].([]any); ok && (ty == "st" || ty == "gs") { // dashes
-		if len(d) > maxLottieStops {
-			return cost, malformed("a line has over %d dashes", maxLottieStops)
+		if len(d) > maxLottieDashes {
+			return cost, malformed("a line has over %d dashes", maxLottieDashes)
 		}
 		var kept []any
 		for _, v := range d {
@@ -765,19 +766,17 @@ func (c *lottieCheck) shapeParts(ty string, one, s map[string]any, under *paint)
 			}
 			kept = append(kept, dash)
 		}
-		// Dashes nobody can tell apart take the browser seconds to draw.
-		period, longest := 0.0, 0.0
+		// A long line of very short dashes takes the browser seconds to draw.
+		each, period, longest := 0.0, 0.0, 0.0
 		for _, v := range kept {
 			if dash := v.(map[string]any); dash["n"] != "o" {
 				period += smallest(dash["v"])
 				longest += largest(dash["v"])
+				each += 0.5 // a dash and its gap
 			}
 		}
-		if longest > 0 && !(period >= 0.5) {
-			return cost, malformed("a line's dashes are under half a pixel")
-		}
-		if period > 0 {
-			under.dashes += 1 / period
+		if longest > 0 { // without any length the line is a whole one
+			under.dashes += each / max(period, 1e-6)
 		}
 		one["d"] = kept
 	}
