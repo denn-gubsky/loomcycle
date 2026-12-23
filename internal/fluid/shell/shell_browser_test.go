@@ -41,15 +41,7 @@ type harnessResult struct {
 
 func runHarness(t *testing.T, reduce bool) {
 	t.Helper()
-	// The countdown is checked against the wall clock, a bound a loaded
-	// runner can miss: under LOOMCYCLE_TEST_SKIP_TIMING=1 (pull-request CI)
-	// only its form is checked, and the nightly run checks the count.
-	skip := "false"
-	if os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") == "1" {
-		skip = "true"
-	}
-	js := strings.Replace(checkJS, `"use strict";`, `"use strict";`+"\nconst skipTiming = "+skip+";", 1)
-	res, componentEvents := servePage(t, js, reduce)
+	res, componentEvents := servePage(t, checkJS, reduce)
 	if res.Checks == 0 {
 		t.Fatal("the harness ran no checks")
 	}
@@ -551,7 +543,11 @@ const checkJS = `"use strict";
   check(q("g").getAttribute("aria-valuenow") === "25", "the gauge reports its value");
   const bar = () => q("gl").querySelector(".fl-gauge-bar").getAttribute("width");
   check(bar() === "70.00", "a numeric string fills the linear gauge, got " + bar());
-  check((skipTiming ? /^\d{2}:\d{2}$/ : /^01:0[45]$/).test(q("c").querySelector(".fl-clock-time").textContent), "the countdown counts to at, got " + q("c").querySelector(".fl-clock-time").textContent);
+  // The page wrote it between the start and now, so it shows no more than it
+  // started with and no less than is left, however slow the machine.
+  const shown = /^(\d{2}):(\d{2})$/.exec(q("c").querySelector(".fl-clock-time").textContent) || [];
+  const secs = shown[1] * 60 + Number(shown[2]);
+  check(secs <= 65 && secs >= Math.floor((Date.parse(kick) - Date.now()) / 1000), "the countdown counts to at, got " + shown[0]);
   check(/^\d{2}:\d{2}:\d{2}/.test(q("ct").querySelector(".fl-clock-time").textContent), "the clock shows the time");
 
   // A data frame redraws only the bound nodes: no element is built again or
