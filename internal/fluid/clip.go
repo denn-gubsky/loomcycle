@@ -43,6 +43,11 @@ var (
 		".m4a": media.TypeMP4Audio, ".mp3": media.TypeMP3, ".ogg": media.TypeOgg, ".oga": media.TypeOgg,
 		".opus": media.TypeOgg, ".wav": media.TypeWAV,
 	}
+	// soundTypes are those an effect may play: AudioTypes but M4A, whose AAC
+	// frames cannot be counted before the page decodes them all.
+	soundTypes = map[string]string{
+		".mp3": media.TypeMP3, ".ogg": media.TypeOgg, ".oga": media.TypeOgg, ".opus": media.TypeOgg, ".wav": media.TypeWAV,
+	}
 	captionTypes = map[string]string{".vtt": media.TypeVTT}
 	// clipSourceTypes are what a sources entry may say a file is, for the
 	// browser to pick by.

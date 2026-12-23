@@ -316,6 +316,15 @@ func walkOgg(s *clip) error {
 		}
 		ended = p.b[5]&oggLast != 0
 		off += int64(len(p.b))
+		// A reader that checks a page's sum skips a damaged one and looks for
+		// the next inside it, where whole pages may lie uncounted.
+		if s.whole {
+			b := bytes.Clone(p.b)
+			clear(b[22:26])
+			if oggCRC(b) != binary.LittleEndian.Uint32(p.b[22:]) {
+				return malformed("ogg: a damaged page at %d", p.off)
+			}
+		}
 		if tags {
 			if g := binary.LittleEndian.Uint64(p.b[6:]); g != 1<<64-1 {
 				last = max(last, g)

@@ -5,13 +5,14 @@ import (
 	"encoding/binary"
 	"errors"
 	"os"
+	"slices"
 	"testing"
 	"time"
 )
 
 func TestCheckSound_TakesShortSoundsEveryBrowserDecodes(t *testing.T) {
 	for name, want := range map[string]error{
-		"tags.mp3": nil, "tags.opus": nil, "list.wav": nil, "aac.m4a": nil,
+		"tags.mp3": nil, "tags.opus": nil, "list.wav": nil, "aac.m4a": ErrTypeRefused,
 		"h264-aac.mp4": ErrTypeRefused, "vp9-opus.webm": ErrTypeRefused, "plain.webp": ErrTypeRefused,
 	} {
 		b, err := os.ReadFile("testdata/" + name)
@@ -59,40 +60,31 @@ func TestCheckSound_CountsTheLengthFromTheSound(t *testing.T) {
 		}
 		return append(b, page(2, oggLast, 48000, list...)...)
 	}
-	m4a, err := os.ReadFile("testdata/aac.m4a")
-	if err != nil {
-		t.Fatal(err)
-	}
-	at := func(b []byte, typ string) int {
-		i := bytes.Index(b, []byte(typ))
-		if i < 0 {
-			t.Fatalf("the file has no %s", typ)
+	// Whole pages in the payload of one whose sum is wrong.
+	nested := func() []byte {
+		b := opus(1, 0x98)
+		inner := b[len(b)-29:]
+		for len(inner) < 60*255 {
+			inner = append(inner, page(3, 0, 48000, slices.Repeat([][]byte{{0x19}}, 200)...)...)
 		}
-		return i + 4
+		laces := len(inner)/255 + 1
+		outer := append([]byte("OggS"), 0, 0)
+		outer = binary.LittleEndian.AppendUint64(outer, 48000)
+		outer = append(outer, 7, 0, 0, 0, 2, 0, 0, 0, 1, 2, 3, 4, byte(laces))
+		outer = append(outer, bytes.Repeat([]byte{255}, laces-1)...)
+		outer = append(outer, byte(len(inner)%255))
+		return append(append(b[:len(b)-29:len(b)-29], outer...), inner...)
 	}
-	// The decoder's configuration, 5 bits of type and 4 of rate, follows a
-	// descriptor's tag and its length in four bytes.
-	slow := bytes.Clone(m4a)
-	config := at(slow, "esds")
-	config += bytes.Index(slow[config:], []byte{5, 0x80, 0x80, 0x80}) + 5
-	slow[config], slow[config+1] = slow[config]&^7|6, slow[config+1]&0x7f // 7350 a second
-	edited := bytes.Clone(m4a)
-	binary.BigEndian.PutUint32(edited[at(edited, "elst")+8:], 1<<20)
-	other := bytes.Clone(m4a)
-	other[config] = other[config]&7 | 1<<3 // AAC Main
 
 	for name, c := range map[string]struct {
 		b    []byte
 		want error
 	}{
-		"50 packets of 20 ms":            {opus(50, 0x98), nil},
-		"255 packets of 120 ms":          {opus(255, 0x19), ErrDuration},
-		"packets of many frames":         {opus(255, 0x1b, 6), ErrDuration},
-		"packets of nothing":             {opus(255), ErrDuration},
-		"an M4A":                         {bytes.Clone(m4a), nil},
-		"an M4A that decodes slower":     {slow, ErrDuration},
-		"an M4A that plays itself again": {edited, ErrDuration},
-		"an M4A of an AAC not counted":   {other, ErrDuration},
+		"50 packets of 20 ms":     {opus(50, 0x98), nil},
+		"255 packets of 120 ms":   {opus(255, 0x19), ErrDuration},
+		"packets of many frames":  {opus(255, 0x1b, 6), ErrDuration},
+		"packets of nothing":      {opus(255), ErrDuration},
+		"pages in a damaged page": {nested(), ErrMalformed},
 	} {
 		if info, err := CheckSound(c.b, 2*time.Second); !errors.Is(err, c.want) {
 			t.Errorf("%s: %+v, %v; want %v", name, info, err, c.want)

@@ -50,6 +50,7 @@ func TestPinMedia_RefusesASoundItCannotPlay(t *testing.T) {
 	}{
 		"a name that lies": {"lie.mp3", func(f *pinFixture) { f.write(t, "lie.mp3", webm) }, "media_type_refused"},
 		"a video":          {"h264-aac.mp4", nil, "media_type_refused"},
+		"an M4A":           {"aac.m4a", nil, "media_type_refused"},
 		"not a sound":      {"en.vtt", nil, "media_type_refused"},
 		"too large":        {"big.mp3", func(f *pinFixture) { f.write(t, "big.mp3", make([]byte, 512<<10+1)) }, "524288"},
 		"too long": {"long.wav", func(f *pinFixture) {

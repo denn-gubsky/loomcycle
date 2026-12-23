@@ -48,7 +48,7 @@ A `sound` node holds a sound and is drawn as nothing (so it cannot be a panel of
    {"sound": "ding"}, {"motion": "score", "attention": "pulse"}]}]}
 ```
 
-- `src` names the sound as an [audio node's](video-and-sound.md) does, pinned the same way. MP3, Ogg Opus, WAV or AAC in M4A, known by its bytes and its name; no WebM, and no video's sound. At most 512 KiB and 10 seconds unless the operator set other bounds. A pinned sound past them is refused (`media_too_large`, `media_duration`); a workspace file (`file`) past them, or of another kind, is silent. The length is counted from the sound itself, whatever the file says of it. A file that is not there yet is asked for again as the page redraws or an effect names it; one you change in place is not, so write a new sound under a new name.
+- `src` names the sound as an [audio node's](video-and-sound.md) does, pinned the same way. MP3, Ogg Opus or WAV, known by its bytes and its name; no M4A (make it one of those: `ffmpeg -i in.m4a out.mp3`), no WebM, and no video's sound. At most 512 KiB and 10 seconds unless the operator set other bounds. A pinned sound past them is refused (`media_too_large`, `media_duration`); a workspace file (`file`) past them, or of another kind, is silent. The length is counted from the sound itself, whatever the file says of it; that of an M4A cannot be. A file that is not there yet is asked for again as the page redraws or an effect names it; one you change in place is not, so write a new sound under a new name.
 - `volume` is 0 to 1, by default 0.8. An effect's own `volume` takes its place.
 - A tree holds at most 16 sound nodes. The page loads each once and holds it ready. One node plays one sound at a time: played again, it starts over.
 

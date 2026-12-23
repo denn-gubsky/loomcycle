@@ -370,7 +370,7 @@ func (s *Surface) fitsNode(site fluid.SourceSite, m store.SurfaceMedia) (tools.R
 	case site.Role == fluid.SitePicture && kind != "image":
 		takes = "a picture"
 	case site.Role == fluid.SiteSound && !fluid.IsSoundType(mediaType):
-		takes = "a sound: MP3, Ogg Opus, WAV or M4A"
+		takes = "a sound: MP3, Ogg Opus or WAV"
 	case site.Role == fluid.SiteSound:
 		if most, longest := s.soundBounds(); m.Size > most || m.DurationMS > longest.Milliseconds() {
 			return workspaceRefusal("media_too_large", fmt.Sprintf("node %q: a sound is at most %d KiB and %s", site.Node, most>>10, longest)), false
@@ -563,7 +563,7 @@ func soundsOff(what string) tools.Result {
 func (s *Surface) pinSound(ctx context.Context, tenantID string, f storeFile) (m store.SurfaceMedia, refusal tools.Result, ok bool) {
 	most, longest := s.soundBounds()
 	if !fluid.IsSoundType(f.declared) {
-		return m, workspaceRefusal("media_type_refused", f.name+": a sound is an MP3, Ogg Opus, WAV or M4A file, and its name ends so"), false
+		return m, workspaceRefusal("media_type_refused", f.name+": a sound is an MP3, Ogg Opus or WAV file, and its name ends so"), false
 	}
 	held, err := f.read(ctx, most)
 	if err != nil {

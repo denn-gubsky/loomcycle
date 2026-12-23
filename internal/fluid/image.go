@@ -153,7 +153,7 @@ func (r sourceRole) takesFile(p string) (ok bool, takes string) {
 		// An audio may play the sound of a video container.
 		return workspaceFile(p, AudioTypes) || workspaceFile(p, VideoTypes), "a sound of the workspace: a relative path ending .m4a, .mp3, .ogg, .oga, .opus, .wav, .mp4 or .webm and no dot-file"
 	case roleSound:
-		return workspaceFile(p, AudioTypes), "a sound of the workspace: a relative path ending .mp3, .ogg, .oga, .opus, .wav or .m4a and no dot-file"
+		return workspaceFile(p, soundTypes), "a sound of the workspace: a relative path ending .mp3, .ogg, .oga, .opus or .wav and no dot-file"
 	case roleCaptions:
 		return workspaceFile(p, captionTypes), "a WebVTT file of the workspace: a relative path ending .vtt and no dot-file"
 	case roleAny:

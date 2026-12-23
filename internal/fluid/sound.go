@@ -96,5 +96,5 @@ func SoundNodes(t Tree) []string {
 
 // IsSoundType reports whether a sound node plays media of type mt.
 func IsSoundType(mt string) bool {
-	return oneOf(mt, media.TypeMP3, media.TypeOgg, media.TypeWAV, media.TypeMP4Audio)
+	return oneOf(mt, media.TypeMP3, media.TypeOgg, media.TypeWAV)
 }

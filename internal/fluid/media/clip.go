@@ -50,6 +50,9 @@ var ErrDuration = errors.New("media_duration")
 // refuses.
 type ClipLimits struct {
 	MaxVideoBytes, MaxAudioBytes int64
+	// decodedWhole: the sound is decoded at once and not streamed, so its
+	// length must be sure.
+	decodedWhole bool
 }
 
 // ClipInfo is what CheckClip learned. Width and Height are 0 for audio, and
@@ -106,7 +109,7 @@ func walkClip(f ClipFile, size int64, lim ClipLimits) (*clip, error) {
 	if size <= 0 || size > max(lim.MaxVideoBytes, lim.MaxAudioBytes) {
 		return nil, fmt.Errorf("%w: %d bytes, at most %d", ErrTooLarge, size, max(lim.MaxVideoBytes, lim.MaxAudioBytes))
 	}
-	s := &clip{f: f, size: size}
+	s := &clip{f: f, size: size, whole: lim.decodedWhole}
 	head, err := s.read(0, min(size, 12))
 	if err != nil {
 		return nil, err
@@ -170,9 +173,9 @@ type clip struct {
 	info  ClipInfo
 	edits []edit
 	// decodedMS is how long the sound plays once decoded whole, by its own
-	// packets and not by what the file says of them; 0 when the walk counts
-	// the length itself.
+	// packets and not by what the file says of them; only an Ogg says so.
 	decodedMS int64
+	whole     bool // ClipLimits.decodedWhole
 	// elems counts the EBML elements walked.
 	elems int
 	// window is the last read ahead, from windowAt.
