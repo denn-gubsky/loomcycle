@@ -1,0 +1,633 @@
+package http
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/denn-gubsky/loomcycle/internal/audit"
+	"github.com/denn-gubsky/loomcycle/internal/authgate/oidc/oidctest"
+	"github.com/denn-gubsky/loomcycle/internal/config"
+	"github.com/denn-gubsky/loomcycle/internal/store"
+)
+
+func TestNormalEmail(t *testing.T) {
+	for in, want := range map[string]string{
+		" Ann@Example.COM ": "ann@example.com",
+		"a.b+tag@gmail.com": "a.b+tag@gmail.com",
+		// The Kelvin sign folds to "k" in Unicode; it is another address.
+		"\u212Aim@example.com": "\u212Aim@example.com",
+		"":                     "", "ann": "", "@example.com": "", "ann@": "", "a@b@c": "", "a b@c.d": "", "a@b\n.c": "",
+		strings.Repeat("a", 320) + "@b.c": "",
+	} {
+		if got, ok := normalEmail(in); got != want || ok != (want != "") {
+			t.Errorf("normalEmail(%q) = %q, %v; want %q", in, got, ok, want)
+		}
+	}
+}
+
+// ---- the routes ----
+
+const invitationsPath = "/v1/_users/invitations"
+
+// inviteFixture is newGateFixture with the identity gate "google", which
+// takes invitations into acme, and "plain", which takes none.
+func inviteFixture(t *testing.T) *gateFixture {
+	t.Helper()
+	f := newGateFixture(t)
+	cfg := f.srv.cfg()
+	on := identityGateCfg("google", config.AuthIdentityMap{Tenant: "acme", Provision: config.ProvisionKnown, Invitations: true})
+	off := identityGateCfg("plain", config.AuthIdentityMap{Tenant: "acme", Provision: config.ProvisionKnown})
+	cfg.ResolvedAuth.Gates = append(cfg.ResolvedAuth.Gates, on, off)
+	return f
+}
+
+func (f *gateFixture) invite(t *testing.T, bearer, query, body string, want int) map[string]any {
+	t.Helper()
+	code, out := f.call(t, bearer, "POST", invitationsPath+query, body)
+	if code != want {
+		t.Fatalf("invite %s = %d %v, want %d", body, code, out, want)
+	}
+	return out
+}
+
+func (f *gateFixture) invitationIDs(t *testing.T, bearer, query string) []string {
+	t.Helper()
+	code, out := f.call(t, bearer, "GET", invitationsPath+query, "")
+	rows, ok := out["invitations"].([]any)
+	if code != 200 || !ok {
+		t.Fatalf("list = %d %v", code, out)
+	}
+	ids := []string{}
+	for _, r := range rows {
+		ids = append(ids, r.(map[string]any)["id"].(string))
+	}
+	return ids
+}
+
+func TestGateInvitations_CreateListEnd(t *testing.T) {
+	f := inviteFixture(t)
+	f.addUser(t, "acme", "ann", "isolated")
+	out := f.invite(t, bAcmeOp, "", `{"gate":"google","email":" Ann@Example.com","subject":"ann","note":"order 7"}`, 201)
+	id, _ := out["id"].(string)
+	if id == "" || out["email"] != "ann@example.com" || out["subject"] != "ann" || out["tenant_id"] != "acme" || out["live"] != true ||
+		out["note"] != "order 7" || out["created_by"] != "acme-op" {
+		t.Fatalf("created = %v", out)
+	}
+	created, _ := time.Parse(time.RFC3339Nano, out["created_at"].(string))
+	expires, _ := time.Parse(time.RFC3339Nano, out["expires_at"].(string))
+	if expires.Sub(created) != 7*24*time.Hour {
+		t.Errorf("default lifetime = %v, want 7 days", expires.Sub(created))
+	}
+	evs := f.auditOf(auditInviteCreated)
+	if len(evs) == 0 || evs[0].TargetSubject != "ann" || evs[0].AuthGate != "google" || evs[0].ActorSubject != "acme-op" ||
+		evs[0].AuthEmailSHA256 != "71d4f55f72fa128dfb468a1a3901507c804b74316488744d769d7f4b16696476" {
+		t.Fatalf("audit = %+v", evs)
+	}
+	if raw, _ := json.Marshal(evs); strings.Contains(string(raw), "example.com") {
+		t.Errorf("the audit record holds the address: %s", raw)
+	}
+	if code, ins := f.call(t, bAcmeOp, "GET", "/v1/_users/ann", ""); code != 200 || ins["invitations"] != float64(1) {
+		t.Errorf("user view = %d %v, want invitations 1", code, ins["invitations"])
+	}
+	if got := f.invitationIDs(t, bAcmeOp, ""); len(got) != 1 || got[0] != id {
+		t.Fatalf("list = %v", got)
+	}
+
+	// Another tenant's operator sees and ends nothing of it.
+	if got := f.invitationIDs(t, bOtherOp, "?all=1"); len(got) != 0 {
+		t.Errorf("another tenant lists %v", got)
+	}
+	if code, _ := f.call(t, bOtherOp, "DELETE", invitationsPath+"/"+id, ""); code != 404 {
+		t.Errorf("another tenant's end = %d, want 404", code)
+	}
+
+	for range 2 {
+		if code, out := f.call(t, bAcmeOp, "DELETE", invitationsPath+"/"+id, ""); code != 204 {
+			t.Fatalf("end = %d %v, want 204, also when repeated", code, out)
+		}
+	}
+	if got := f.invitationIDs(t, bAcmeOp, ""); len(got) != 0 {
+		t.Errorf("list after the end = %v", got)
+	}
+	if got := f.invitationIDs(t, bAcmeOp, "?all=1"); len(got) != 1 {
+		t.Errorf("list all = %v", got)
+	}
+	if code, ins := f.call(t, bAcmeOp, "GET", "/v1/_users/ann", ""); code != 200 || ins["invitations"] != nil {
+		t.Errorf("user view after the end = %d %v, want no invitations field", code, ins["invitations"])
+	}
+	if f.count(auditInviteEnded) == 0 {
+		t.Error("the end was not recorded")
+	}
+}
+
+func TestGateInvitations_CreateMakesTheUser(t *testing.T) {
+	f := inviteFixture(t)
+	if _, err := f.st.GroupCreate(context.Background(), store.GroupRow{TenantID: "acme", Name: "customers"}); err != nil {
+		t.Fatal(err)
+	}
+	out := f.invite(t, bAcmeOp, "", `{"gate":"google","email":"a@b.example","create":{"groups":["customers"]}}`, 201)
+	sub, _ := out["subject"].(string)
+	if !strings.HasPrefix(sub, "inv-") {
+		t.Fatalf("generated subject = %q", sub)
+	}
+	u, err := f.st.UserGet(context.Background(), "acme", sub)
+	if err != nil || u.AccessMode != "isolated" || u.Status != "active" || u.CreatedBy != "acme-op" {
+		t.Fatalf("user = %+v, %v", u, err)
+	}
+	if got := f.groupsOf(t, sub); len(got) != 1 || got[0] != "customers" {
+		t.Errorf("groups = %v", got)
+	}
+	if f.count("user_created") == 0 {
+		t.Error("the user's creation was not recorded")
+	}
+	f.invite(t, bAcmeOp, "", `{"gate":"google","email":"c@b.example","create":{"subject":"cust-1","access_mode":"tenant"}}`, 201)
+	if u, err := f.st.UserGet(context.Background(), "acme", "cust-1"); err != nil || u.AccessMode != "tenant" {
+		t.Errorf("named user = %+v, %v", u, err)
+	}
+	if out := f.invite(t, bAcmeOp, "", `{"gate":"google","email":"d@b.example","create":{"subject":"cust-1"}}`, 409); out["code"] != "user_exists" {
+		t.Errorf("taken subject = %v", out)
+	}
+}
+
+func TestGateInvitations_CreateRefusals(t *testing.T) {
+	f := inviteFixture(t)
+	ctx := context.Background()
+	for _, u := range []string{"ann", "linked", "off", "gone", "guest:pool:bob", "google:123"} {
+		f.addUser(t, "acme", u, "isolated")
+	}
+	f.addLogin(t, "acme", "linked", "google", "g-9")
+	off := "disabled"
+	if err := f.st.UserUpdate(ctx, "acme", "off", store.UserPatch{Status: &off}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.st.UserErase(ctx, "acme", "gone", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	f.invite(t, bAcmeOp, "", `{"gate":"google","email":"taken@b.example","subject":"ann"}`, 201)
+	at := func(d time.Duration) string { return time.Now().Add(d).UTC().Format(time.RFC3339) }
+	for name, c := range map[string]struct {
+		body string
+		code int
+		err  string
+	}{
+		"unknown gate":        {`{"gate":"nope","email":"a@b.c","subject":"ann"}`, 404, "unknown_gate"},
+		"gate without it":     {`{"gate":"plain","email":"a@b.c","subject":"ann"}`, 400, "gate_takes_no_invitations"},
+		"password gate":       {`{"gate":"local","email":"a@b.c","subject":"ann"}`, 400, "gate_takes_no_invitations"},
+		"not an address":      {`{"gate":"google","email":"ann","subject":"ann"}`, 400, "invalid_email"},
+		"no user":             {`{"gate":"google","email":"a@b.c"}`, 400, "invalid_body"},
+		"both users":          {`{"gate":"google","email":"a@b.c","subject":"ann","create":{}}`, 400, "invalid_body"},
+		"unknown field":       {`{"gate":"google","email":"a@b.c","subject":"ann","tenant":"x"}`, 400, "invalid_body"},
+		"note of two lines":   {`{"gate":"google","email":"a@b.c","subject":"ann","note":"a\nb"}`, 400, "invalid_note"},
+		"past expiry":         {`{"gate":"google","email":"a@b.c","subject":"ann","expires_at":"` + at(-time.Hour) + `"}`, 400, "invalid_expires_at"},
+		"31 days":             {`{"gate":"google","email":"a@b.c","subject":"ann","expires_at":"` + at(31*24*time.Hour) + `"}`, 400, "invalid_expires_at"},
+		"missing user":        {`{"gate":"google","email":"a@b.c","subject":"nobody"}`, 404, "user_not_found"},
+		"disabled user":       {`{"gate":"google","email":"a@b.c","subject":"off"}`, 409, "user_disabled"},
+		"erased user":         {`{"gate":"google","email":"a@b.c","subject":"gone"}`, 409, "user_erased"},
+		"linked user":         {`{"gate":"google","email":"a@b.c","subject":"linked"}`, 409, "identity_exists"},
+		"guest":               {`{"gate":"google","email":"a@b.c","subject":"guest:pool:bob"}`, 400, "reserved_subject"},
+		"gate's own name":     {`{"gate":"google","email":"a@b.c","subject":"google:123"}`, 400, "reserved_subject"},
+		"new, runtime's name": {`{"gate":"google","email":"a@b.c","create":{"subject":"_admin"}}`, 400, "reserved_subject"},
+		"new, bad mode":       {`{"gate":"google","email":"a@b.c","create":{"access_mode":"root"}}`, 400, "invalid_access_mode"},
+		"new, unknown group":  {`{"gate":"google","email":"a@b.c","create":{"groups":["nope"]}}`, 400, "unknown_group"},
+		"invited address":     {`{"gate":"google","email":"TAKEN@b.example","create":{"subject":"n-1"}}`, 409, "invite_exists"},
+	} {
+		if out := f.invite(t, bAcmeOp, "", c.body, c.code); out["code"] != c.err {
+			t.Errorf("%s: %v, want %s", name, out, c.err)
+		}
+	}
+	if _, err := f.st.UserGet(ctx, "acme", "n-1"); !isNotFound(err) {
+		t.Errorf("a refused invitation made its user: %v", err)
+	}
+	// The gate lands nobody in other, so its operator learns nothing about
+	// who is invited there.
+	f.addUser(t, "other", "eve", "isolated")
+	if out := f.invite(t, bOtherOp, "", `{"gate":"google","email":"taken@b.example","subject":"eve"}`, 400); out["code"] != "gate_takes_no_invitations" {
+		t.Errorf("another tenant's operator = %v", out)
+	}
+	// An admin names the tenant.
+	f.invite(t, bAdmin, "?tenant=acme", `{"gate":"google","email":"z@b.example","subject":"ann"}`, 201)
+}
+
+func TestGateInvitations_AuthManageIsHeldToTheFloor(t *testing.T) {
+	f := inviteFixture(t)
+	f.addUser(t, "acme", "owner", "tenant")
+	f.addUser(t, "acme", "ann", "isolated")
+	const q = "?tenant=acme"
+	if out := f.invite(t, bSite, "", `{"gate":"google","email":"a@b.c","subject":"ann"}`, 400); out["code"] != "tenant_required" {
+		t.Errorf("no tenant = %v", out)
+	}
+	if out := f.invite(t, bSite, q, `{"gate":"google","email":"a@b.c","subject":"owner"}`, 403); out["code"] != "target_beyond_floor" {
+		t.Errorf("an owner = %v", out)
+	}
+	for _, create := range []string{`{"access_mode":"tenant"}`, `{"groups":["everyone"]}`} {
+		if out := f.invite(t, bSite, q, `{"gate":"google","email":"a@b.c","create":`+create+`}`, 403); out["code"] != "beyond_floor" {
+			t.Errorf("create %s = %v", create, out)
+		}
+	}
+	id := f.invite(t, bSite, q, `{"gate":"google","email":"a@b.c","subject":"ann"}`, 201)["id"].(string)
+	if row, err := f.st.GateInvitationGet(context.Background(), "acme", id); err != nil || !row.IssuedByManager {
+		t.Errorf("row = %+v, %v; want issued by a manager", row, err)
+	}
+	if got := f.invitationIDs(t, bSite, q); len(got) != 1 {
+		t.Errorf("list = %v", got)
+	}
+	// It may not end an owner's invitation.
+	oid := f.invite(t, bAcmeOp, "", `{"gate":"google","email":"o@b.c","subject":"owner"}`, 201)["id"].(string)
+	if code, _ := f.call(t, bSite, "DELETE", invitationsPath+"/"+oid+q, ""); code != 403 {
+		t.Errorf("ending an owner's invitation = %d, want 403", code)
+	}
+	if code, _ := f.call(t, bSite, "DELETE", invitationsPath+"/"+id+q, ""); code != 204 {
+		t.Errorf("ending its own = %d, want 204", code)
+	}
+}
+
+func TestGateInvitations_CreateIsThrottledPerOperator(t *testing.T) {
+	f := inviteFixture(t)
+	f.addUser(t, "acme", "ann", "isolated")
+	for i := range invitationLimit {
+		f.invite(t, bAcmeOp, "", fmt.Sprintf(`{"gate":"google","email":"a%d@b.example","subject":"ann"}`, i), 201)
+	}
+	if out := f.invite(t, bAcmeOp, "", `{"gate":"google","email":"more@b.example","subject":"ann"}`, 429); out["code"] != "too_many_invitations" {
+		t.Errorf("past the limit = %v", out)
+	}
+	f.invite(t, bAdmin, "?tenant=acme", `{"gate":"google","email":"more@b.example","subject":"ann"}`, 201)
+}
+
+// failingAudit refuses every record.
+type failingAudit struct{}
+
+func (failingAudit) Record(audit.Event) error { return errors.New("disk full") }
+
+func TestGateInvitations_NothingChangesUnrecorded(t *testing.T) {
+	f := inviteFixture(t)
+	f.addUser(t, "acme", "ann", "isolated")
+	id := f.invite(t, bAcmeOp, "", `{"gate":"google","email":"a@b.c","subject":"ann"}`, 201)["id"].(string)
+	f.srv.SetTokenAudit(failingAudit{})
+	f.invite(t, bAcmeOp, "", `{"gate":"google","email":"b@b.c","create":{"subject":"n-1"}}`, 503)
+	if code, _ := f.call(t, bAcmeOp, "DELETE", invitationsPath+"/"+id, ""); code != 503 {
+		t.Errorf("unrecorded end = %d, want 503", code)
+	}
+	if got := f.invitationIDs(t, bAcmeOp, ""); len(got) != 1 || got[0] != id {
+		t.Errorf("invitations = %v, want only %s, still open", got, id)
+	}
+	if _, err := f.st.UserGet(context.Background(), "acme", "n-1"); !isNotFound(err) {
+		t.Errorf("an unrecorded create made its user: %v", err)
+	}
+}
+
+func TestGateInvitations_ExpiredOnesAreEndedByTheSweepAndByANewOne(t *testing.T) {
+	f := inviteFixture(t)
+	ctx := context.Background()
+	f.addUser(t, "acme", "ann", "isolated")
+	old := time.Now().UTC().Add(-48 * time.Hour).Truncate(time.Microsecond)
+	for i, email := range []string{"a@b.c", "b@b.c"} {
+		if err := f.st.GateInvitationCreate(ctx, store.GateInvitationNew{Invitation: store.GateInvitationRow{ID: fmt.Sprint("giv-", i), TenantID: "acme",
+			Gate: "google", EmailNorm: email, Subject: "ann", CreatedAt: old, ExpiresAt: old.Add(time.Hour)}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id := f.invite(t, bAcmeOp, "", `{"gate":"google","email":"a@b.c","subject":"ann"}`, 201)["id"].(string)
+	if f.count(auditInviteExpired) != 1 {
+		t.Fatalf("expired records after a new invitation = %d, want 1", f.count(auditInviteExpired))
+	}
+	f.srv.AuthLifecycleSweep(ctx, time.Now())
+	evs := f.auditOf(auditInviteExpired)
+	if len(evs) != 2 || evs[1].ActorSubject != lifecycleActor || evs[1].AuthRecordID != "giv-1" {
+		t.Fatalf("expired records after the sweep = %+v", evs)
+	}
+	if got := f.invitationIDs(t, bAcmeOp, ""); len(got) != 1 || got[0] != id {
+		t.Errorf("open = %v, want the live one only", got)
+	}
+}
+
+// ---- the sign-in ----
+
+type invitedFixture struct {
+	*oidcFixture
+	t *testing.T
+}
+
+// newInvitedFixture is the OIDC fixture with preset google and invitations
+// on, the user acme/cust, and (email != "") a live invitation for it.
+func newInvitedFixture(t *testing.T, provision, email string) invitedFixture {
+	t.Helper()
+	m := config.AuthIdentityMap{Tenant: "acme", Provision: provision, Invitations: true}
+	f := invitedFixture{t: t, oidcFixture: newOIDCFixture(t, m, func(o *config.AuthOIDCGate) {
+		o.Preset, o.Issuer, o.AnyAccount = config.OIDCPresetGoogle, config.GoogleIssuer, true
+	})}
+	f.p.Set(func(p *oidctest.Provider) { p.Issuer = config.GoogleIssuer })
+	f.user("cust")
+	if email != "" {
+		f.invite("giv-1", "cust", email, time.Hour)
+	}
+	return f
+}
+
+func (f invitedFixture) user(subject string) {
+	f.t.Helper()
+	if err := f.st.UserCreate(context.Background(), store.UserRow{TenantID: "acme", Subject: subject, AccessMode: "isolated", Status: "active"}); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f invitedFixture) invite(id, subject, email string, ttl time.Duration) {
+	f.t.Helper()
+	now := time.Now().UTC()
+	if err := f.st.GateInvitationCreate(context.Background(), store.GateInvitationNew{Invitation: store.GateInvitationRow{ID: id, TenantID: "acme",
+		Gate: "idp", EmailNorm: email, Subject: subject, CreatedAt: now.Add(-48 * time.Hour), ExpiresAt: now.Add(ttl)}}); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f invitedFixture) as(sub, email string, more map[string]any) *httptest.ResponseRecorder {
+	f.t.Helper()
+	f.p.Claims = map[string]any{"sub": sub, "email": email, "email_verified": true}
+	for k, v := range more {
+		f.p.Claims[k] = v
+	}
+	rec, _, _ := f.login(f.t, "")
+	return rec
+}
+
+// linkedTo is the subject the provider account is linked to, "" for none.
+func (f invitedFixture) linkedTo(sub string) string {
+	f.t.Helper()
+	row, err := f.st.UserIdentityGet(context.Background(), "idp", f.p.Issuer, sub)
+	if err != nil && !isNotFound(err) {
+		f.t.Fatal(err)
+	}
+	return row.Subject
+}
+
+func (f invitedFixture) reasons() []string {
+	var out []string
+	for _, e := range f.sink.events {
+		if e.Action == "auth_login_failed" {
+			out = append(out, e.AuthReason)
+		}
+	}
+	return out
+}
+
+func (f invitedFixture) signedIn(rec *httptest.ResponseRecorder) bool {
+	return rec.Code == http.StatusSeeOther && !strings.HasPrefix(rec.Header().Get("Location"), "/ui/login")
+}
+
+func TestInvitedSignIn_BindsTheAccountOnceAndForgetsTheAddress(t *testing.T) {
+	f := newInvitedFixture(t, config.ProvisionKnown, "ann@gmail.com")
+	f.invite("giv-2", "cust", "ann@other.example", time.Hour)
+	if rec := f.as("g-1", "Ann@Gmail.com", nil); !f.signedIn(rec) {
+		t.Fatalf("invited sign-in = %d %q", rec.Code, rec.Header().Get("Location"))
+	}
+	if got := f.linkedTo("g-1"); got != "cust" {
+		t.Fatalf("linked to %q, want cust", got)
+	}
+	row, err := f.st.GateInvitationGet(context.Background(), "acme", "giv-1")
+	if err != nil || row.UsedAt.IsZero() || row.UsedSubject != "g-1" {
+		t.Fatalf("invitation = %+v, %v; want used by g-1", row, err)
+	}
+	if rest, _ := f.st.GateInvitationGet(context.Background(), "acme", "giv-2"); rest.EndedAt.IsZero() {
+		t.Error("the user's other invitation at the gate is still open")
+	}
+	var redeemed, ended *audit.Event
+	for i, e := range f.sink.events {
+		switch e.Action {
+		case auditInviteRedeemed:
+			redeemed = &f.sink.events[i]
+		case auditInviteEnded:
+			ended = &f.sink.events[i]
+		}
+	}
+	if redeemed == nil || redeemed.TargetSubject != "cust" || redeemed.AuthRecordID != "giv-1" || len(redeemed.AuthEmailSHA256) != 64 {
+		t.Errorf("redeemed record = %+v", redeemed)
+	}
+	if ended == nil || ended.AuthRecordID != "giv-2" {
+		t.Errorf("ended record = %+v", ended)
+	}
+
+	// The address now belongs to somebody else: another account with it is
+	// nobody's invitation.
+	if rec := f.as("g-2", "ann@gmail.com", nil); f.signedIn(rec) || f.linkedTo("g-2") != "" {
+		t.Fatalf("a second account with the address came in (linked to %q)", f.linkedTo("g-2"))
+	}
+	// The person's own account stays the user under any address.
+	if rec := f.as("g-1", "renamed@elsewhere.example", nil); !f.signedIn(rec) {
+		t.Fatalf("the bound account under another address = %q", rec.Header().Get("Location"))
+	}
+	if ids, _ := f.st.UserIdentityListSubject(context.Background(), "acme", "cust"); len(ids) != 1 {
+		t.Errorf("identities = %+v, want one", ids)
+	}
+}
+
+// Every way an invitation does not match gets the answer a stranger gets, and
+// the reason goes to the audit stream alone.
+func TestInvitedSignIn_WhatDoesNotMatchIsAStranger(t *testing.T) {
+	stranger := newInvitedFixture(t, config.ProvisionKnown, "").as("g-1", "ann@gmail.com", nil)
+	for name, c := range map[string]struct {
+		invited string // the invitation's address; "" for none made here
+		setup   func(invitedFixture)
+		email   string
+		claims  map[string]any
+		reason  string
+	}{
+		"expired": {setup: func(f invitedFixture) { f.invite("giv-1", "cust", "ann@gmail.com", -time.Hour) }, email: "ann@gmail.com"},
+		"ended": {invited: "ann@gmail.com", email: "ann@gmail.com", setup: func(f invitedFixture) {
+			if _, err := f.st.GateInvitationEnd(context.Background(), "acme", "giv-1", time.Now()); err != nil {
+				f.t.Fatal(err)
+			}
+		}},
+		"another tenant's": {email: "ann@gmail.com", reason: "invite_wrong_tenant", setup: func(f invitedFixture) {
+			now := time.Now()
+			u := store.UserRow{TenantID: "other", Subject: "eve", AccessMode: "isolated", Status: "active", CreatedAt: now}
+			if err := f.st.GateInvitationCreate(context.Background(), store.GateInvitationNew{User: &u, Invitation: store.GateInvitationRow{ID: "giv-1",
+				TenantID: "other", Gate: "idp", EmailNorm: "ann@gmail.com", Subject: "eve", CreatedAt: now, ExpiresAt: now.Add(time.Hour)}}); err != nil {
+				f.t.Fatal(err)
+			}
+		}},
+		"another address":     {invited: "ann@gmail.com", email: "a.nn@gmail.com"},
+		"not authoritative":   {invited: "ann@corp.example", email: "ann@corp.example", reason: "invite_address_not_authoritative"},
+		"another domain's hd": {invited: "ann@corp.example", email: "ann@corp.example", claims: map[string]any{"hd": "evil.example"}, reason: "invite_address_not_authoritative"},
+		"disabled user": {invited: "ann@gmail.com", email: "ann@gmail.com", reason: "invite_user_unavailable", setup: func(f invitedFixture) {
+			off := "disabled"
+			if err := f.st.UserUpdate(context.Background(), "acme", "cust", store.UserPatch{Status: &off}); err != nil {
+				f.t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newInvitedFixture(t, config.ProvisionKnown, c.invited)
+			if c.setup != nil {
+				c.setup(f)
+			}
+			rec := f.as("g-1", c.email, c.claims)
+			if rec.Code != stranger.Code || rec.Header().Get("Location") != stranger.Header().Get("Location") || rec.Body.String() != stranger.Body.String() {
+				t.Errorf("answer = %d %q %q, a stranger's is %d %q", rec.Code, rec.Header().Get("Location"), rec.Body.String(),
+					stranger.Code, stranger.Header().Get("Location"))
+			}
+			if got := f.linkedTo("g-1"); got != "" {
+				t.Errorf("linked to %q", got)
+			}
+			got := strings.Join(f.reasons(), "|")
+			want := errUnknownUser.Error()
+			if c.reason != "" {
+				want = c.reason + "|" + want
+			}
+			if got != want {
+				t.Errorf("recorded reasons = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// The generic preset takes an address whose verification is false or missing
+// (google's own refuses it earlier); the invitation does not.
+func TestInvitedSignIn_UnverifiedAddressDoesNotMatch(t *testing.T) {
+	m := config.AuthIdentityMap{Tenant: "acme", Provision: config.ProvisionKnown, Invitations: true}
+	f := invitedFixture{t: t, oidcFixture: newOIDCFixture(t, m, nil)}
+	f.user("cust")
+	f.invite("giv-1", "cust", "ann@corp.example", time.Hour)
+	for _, v := range []any{false, nil} {
+		if rec := f.as("g-1", "ann@corp.example", map[string]any{"email_verified": v}); f.signedIn(rec) || f.linkedTo("g-1") != "" {
+			t.Fatalf("email_verified %v redeemed the invitation", v)
+		}
+	}
+	if rec := f.as("g-1", "ann@corp.example", nil); !f.signedIn(rec) || f.linkedTo("g-1") != "cust" {
+		t.Fatalf("a verified address on another preset = %q", rec.Header().Get("Location"))
+	}
+}
+
+func TestInvitedSignIn_WorkspaceDomainIsAuthoritative(t *testing.T) {
+	f := newInvitedFixture(t, config.ProvisionKnown, "ann@corp.example")
+	if rec := f.as("g-1", "ann@corp.example", map[string]any{"hd": "Corp.example"}); !f.signedIn(rec) || f.linkedTo("g-1") != "cust" {
+		t.Fatalf("hd equal to the domain = %q", rec.Header().Get("Location"))
+	}
+}
+
+func TestInvitedSignIn_AutoGateStillMakesUninvitedUsers(t *testing.T) {
+	f := newInvitedFixture(t, config.ProvisionAuto, "ann@gmail.com")
+	if rec := f.as("g-1", "ann@gmail.com", nil); !f.signedIn(rec) || f.linkedTo("g-1") != "cust" {
+		t.Fatalf("invited = %q, linked to %q", rec.Header().Get("Location"), f.linkedTo("g-1"))
+	}
+	if rec := f.as("g-2", "bob@gmail.com", nil); !f.signedIn(rec) || f.linkedTo("g-2") != "idp:g-2" {
+		t.Fatalf("uninvited = %q, linked to %q", rec.Header().Get("Location"), f.linkedTo("g-2"))
+	}
+}
+
+// An invitation never moves an account that is linked already.
+func TestInvitedSignIn_LinkedAccountKeepsItsUser(t *testing.T) {
+	f := newInvitedFixture(t, config.ProvisionKnown, "ann@gmail.com")
+	f.user("bob")
+	if err := f.st.UserIdentityCreate(context.Background(), store.UserIdentityRow{TenantID: "acme", Subject: "bob", Gate: "idp",
+		Issuer: f.p.Issuer, ExternalSubject: "g-1", CreatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.as("g-1", "ann@gmail.com", nil); !f.signedIn(rec) || f.linkedTo("g-1") != "bob" {
+		t.Fatalf("linked account = %q, linked to %q", rec.Header().Get("Location"), f.linkedTo("g-1"))
+	}
+	if row, _ := f.st.GateInvitationGet(context.Background(), "acme", "giv-1"); !row.Open() {
+		t.Error("the invitation was used up by an account that did not need it")
+	}
+}
+
+// With the option off nothing changes, live invitation or not: the same
+// answers, the same records, and the row untouched. Turning it off on a
+// running gate is the same thing.
+func TestInvitedSignIn_OptionOffIsToday(t *testing.T) {
+	for _, provision := range []string{config.ProvisionKnown, config.ProvisionAuto} {
+		run := func(invited string) (string, []audit.Event, invitedFixture) {
+			f := newInvitedFixture(t, provision, invited)
+			gates := f.s.cfg().ResolvedAuth.Gates
+			gates[len(gates)-1].Identity.Invitations = false
+			rec := f.as("g-1", "ann@gmail.com", nil)
+			evs := append([]audit.Event(nil), f.sink.events...)
+			for i := range evs {
+				evs[i].TS = time.Time{}
+			}
+			return fmt.Sprint(rec.Code, rec.Header().Get("Location"), rec.Body.String()), evs, f
+		}
+		wantAnswer, wantEvents, _ := run("")
+		answer, events, f := run("ann@gmail.com")
+		if answer != wantAnswer {
+			t.Errorf("%s: answer %q, want %q", provision, answer, wantAnswer)
+		}
+		got, _ := json.Marshal(events)
+		want, _ := json.Marshal(wantEvents)
+		if string(got) != string(want) {
+			t.Errorf("%s: records\n%s\nwant\n%s", provision, got, want)
+		}
+		if f.linkedTo("g-1") == "cust" {
+			t.Errorf("%s: the invitation was used", provision)
+		}
+		if row, _ := f.st.GateInvitationGet(context.Background(), "acme", "giv-1"); !row.Open() {
+			t.Errorf("%s: the row changed: %+v", provision, row)
+		}
+	}
+}
+
+// Two accounts proving one address at once: one becomes the user, the other
+// gets the gate's ordinary answer.
+func TestInvitedSignIn_ConcurrentAccountsHaveOneWinner(t *testing.T) {
+	f := newInvitedFixture(t, config.ProvisionKnown, "ann@gmail.com")
+	g, ok := f.s.configuredGate("idp")
+	if !ok {
+		t.Fatal("no gate")
+	}
+	f.s.SetTokenAudit(&captureSink{})
+	const n = 6
+	errs := make([]error, n)
+	outs := make([]identityLogin, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			a := assertion(fmt.Sprint("g-", i), nil)
+			a.Issuer, a.Email, a.EmailVerified = f.p.Issuer, "ann@gmail.com", true
+			outs[i], errs[i] = f.s.provisionOrRefuse(context.Background(), g, a, "")
+		}()
+	}
+	wg.Wait()
+	won := 0
+	for i := range n {
+		switch {
+		case errs[i] == nil && outs[i].Subject == "cust":
+			won++
+		case !errors.Is(errs[i], errIdentityRefused):
+			t.Errorf("sign-in %d = %+v, %v; want the ordinary refusal", i, outs[i], errs[i])
+		}
+	}
+	if won != 1 {
+		t.Fatalf("%d sign-ins became the invited user, want 1", won)
+	}
+}
+
+// A website's invitation does not outlive its user's rise above the floor,
+// even one the store did not end (a group's new binding).
+func TestInvitedSignIn_ManagerInvitationIsHeldToTheFloorAgain(t *testing.T) {
+	f := newInvitedFixture(t, config.ProvisionKnown, "")
+	ctx, now := context.Background(), time.Now().UTC()
+	if _, err := f.st.GroupCreate(ctx, store.GroupRow{TenantID: "acme", Name: "ops"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.GroupMemberAdd(ctx, store.GroupMemberRow{TenantID: "acme", GroupName: "ops", MemberKind: store.GroupMemberUser, MemberID: "cust"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.GateInvitationCreate(ctx, store.GateInvitationNew{Invitation: store.GateInvitationRow{ID: "giv-1", TenantID: "acme", Gate: "idp",
+		EmailNorm: "ann@gmail.com", Subject: "cust", IssuedByManager: true, CreatedAt: now, ExpiresAt: now.Add(time.Hour)}}); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.as("g-1", "ann@gmail.com", nil); f.signedIn(rec) || f.linkedTo("g-1") != "" {
+		t.Fatal("a website's invitation signed a person in as a user above the floor")
+	}
+	if got := f.reasons(); len(got) == 0 || got[0] != "invite_user_above_floor" {
+		t.Errorf("reasons = %v", got)
+	}
+}

@@ -32,6 +32,8 @@ DELETE /v1/_snapshots/x	substrate:admin	false	manage runtime:snapshot
 DELETE /v1/_telemetry	substrate:tenant	false	manage runtime:telemetry
 DELETE /v1/_users/guests	substrate:tenant	false	manage principal:user:guests
 DELETE /v1/_users/guests/x	substrate:tenant	false	manage principal:user:x
+DELETE /v1/_users/invitations	substrate:tenant	false	manage principal:user:invitations
+DELETE /v1/_users/invitations/x	substrate:tenant	false	manage principal:user:*
 DELETE /v1/_users/u	substrate:tenant	false	manage principal:user:u
 DELETE /v1/_users/u/app-sign-ins/f	substrate:tenant	false	manage principal:user:u
 DELETE /v1/_users/u/app-sign-ins/x	substrate:tenant	false	manage principal:user:u
@@ -183,6 +185,7 @@ GET /v1/_usage	substrate:tenant	false	read runtime:usage
 GET /v1/_usage/speed	substrate:tenant	false	read runtime:usage
 GET /v1/_users	any	false	read principal:user:*
 GET /v1/_users/guests	substrate:tenant	false	read principal:user:*
+GET /v1/_users/invitations	substrate:tenant	false	read principal:user:*
 GET /v1/_users/u	substrate:tenant	false	read principal:user:u
 GET /v1/_users/u/app-sign-ins	substrate:tenant	false	read principal:user:u
 GET /v1/_users/x	substrate:tenant	false	read principal:user:x
@@ -376,6 +379,7 @@ HEAD /v1/_usage	substrate:tenant	false	read runtime:usage
 HEAD /v1/_usage/speed	substrate:tenant	false	read runtime:usage
 HEAD /v1/_users	any	false	read principal:user:*
 HEAD /v1/_users/guests	substrate:tenant	false	read principal:user:*
+HEAD /v1/_users/invitations	substrate:tenant	false	read principal:user:*
 HEAD /v1/_users/u	substrate:tenant	false	read principal:user:u
 HEAD /v1/_users/u/app-sign-ins	substrate:tenant	false	read principal:user:u
 HEAD /v1/_users/x	substrate:tenant	false	read principal:user:x
@@ -462,6 +466,7 @@ PATCH /v1/_channels/_broadcast	substrate:tenant	false	broadcast channel:*
 PATCH /v1/_channels/x	substrate:tenant	false	manage channel:x
 PATCH /v1/_users/guests	substrate:tenant	false	manage principal:user:guests
 PATCH /v1/_users/guests/x	substrate:tenant	false	manage principal:user:x
+PATCH /v1/_users/invitations	substrate:tenant	false	manage principal:user:invitations
 PATCH /v1/_users/u	substrate:tenant	false	manage principal:user:u
 PATCH /v1/_users/x	substrate:tenant	false	manage principal:user:x
 PATCH /v1/runs/r	runs:create	true	run agent:*
@@ -637,6 +642,7 @@ POST /v1/_teams/x/x/webhooks/x	substrate:admin	false	run team:*
 POST /v1/_telemetry:test	substrate:tenant	false	manage runtime:telemetry
 POST /v1/_users	substrate:tenant	false	manage principal:user:*
 POST /v1/_users/guests	substrate:tenant	false	manage principal:user:*
+POST /v1/_users/invitations	substrate:tenant	false	manage principal:user:*
 POST /v1/_users/x/approve	substrate:tenant	false	manage principal:user:x
 POST /v1/_users/x/identities	substrate:tenant	false	manage principal:user:x
 POST /v1/_users/x/tokens	substrate:tenant	false	mint principal:user:x

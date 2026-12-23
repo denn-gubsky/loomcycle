@@ -3979,6 +3979,10 @@ func (s *Server) userRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /v1/_users/guests", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleAdmitGuest))))
 	mux.Handle("PATCH /v1/_users/guests/{subject}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleUpdateGuest))))
 	mux.Handle("DELETE /v1/_users/guests/{subject}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleRemoveGuest))))
+	// RFC IV P1: invitations for an identity gate (gate_invitations.go).
+	mux.Handle("GET /v1/_users/invitations", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleListGateInvitations))))
+	mux.Handle("POST /v1/_users/invitations", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleCreateGateInvitation))))
+	mux.Handle("DELETE /v1/_users/invitations/{id}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleEndGateInvitation))))
 	mux.Handle("PATCH /v1/_users/{subject}", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleUpdateUser))))
 	// RFC FA P1: the approval queue (pending → active). ScopeTenant via the
 	// /v1/_users/ prefix; auth:manage for floor users (authManageRoute).

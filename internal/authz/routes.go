@@ -600,6 +600,10 @@ var httpRoutes = []Route{
 	row("POST /v1/_users/guests", ScopeTenant, false, q("manage", "principal", "user:*")),
 	rowFn("DELETE /v1/_users/guests/{subject}", ScopeTenant, false, guestAsk("manage")),
 	rowFn("PATCH /v1/_users/guests/{subject}", ScopeTenant, false, guestAsk("manage")),
+	// Gate invitations (RFC IV): the path names an invitation, not a user.
+	row("GET /v1/_users/invitations", ScopeTenant, false, q("read", "principal", "user:*")),
+	row("POST /v1/_users/invitations", ScopeTenant, false, q("manage", "principal", "user:*")),
+	row("DELETE /v1/_users/invitations/{id}", ScopeTenant, false, q("manage", "principal", "user:*")),
 	rowFn("DELETE /v1/_users/{subject}", ScopeTenant, false, userAsk("manage")),
 	rowFn("GET /v1/_users/{subject}", ScopeTenant, false, userAsk("read")),
 	rowFn("PATCH /v1/_users/{subject}", ScopeTenant, false, userAsk("manage")),

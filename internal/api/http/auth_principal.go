@@ -1377,7 +1377,7 @@ func userSelfServiceRoute(method, path string) bool {
 
 // authManageRoute is the whole reach of an auth:manage credential (RFC FA
 // D16): the password gate's management API, and the user roster's list,
-// create, update and delete. Not GET /v1/_users/{subject} (the per-subject
+// create, update and delete, and gate invitations. Not GET /v1/_users/{subject} (the per-subject
 // view aggregates usage, limits and memory), not the token routes under it,
 // not whoami. A deny-by-default allowlist: a route added later is closed to
 // it until it is listed here.
@@ -1387,6 +1387,13 @@ func authManageRoute(method, path string) bool {
 	}
 	if path == "/v1/_users" {
 		return method == http.MethodGet || method == http.MethodPost
+	}
+	// Gate invitations (RFC IV), held to the floor by the handlers.
+	if path == "/v1/_users/invitations" {
+		return method == http.MethodGet || method == http.MethodPost
+	}
+	if id, ok := strings.CutPrefix(path, "/v1/_users/invitations/"); ok && id != "" && !strings.Contains(id, "/") {
+		return method == http.MethodDelete
 	}
 	if rest, ok := strings.CutPrefix(path, "/v1/_users/"); ok && rest != "" && !strings.Contains(rest, "/") {
 		return method == http.MethodPatch || method == http.MethodDelete

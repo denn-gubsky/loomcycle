@@ -72,6 +72,9 @@ func TestHTTPSurface_RepresentativeRoutes(t *testing.T) {
 		{"POST", "/v1/_users/guests", instance("manage", "principal", "user:*"), true},
 		{"PATCH", "/v1/_users/guests/guest:pool:alice", instance("manage", "principal", "user:guest:pool:alice"), true},
 		{"DELETE", "/v1/_users/guests/guest:pool:alice", instance("manage", "principal", "user:guest:pool:alice"), true},
+		{"GET", "/v1/_users/invitations", instance("read", "principal", "user:*"), true},
+		{"POST", "/v1/_users/invitations", instance("manage", "principal", "user:*"), true},
+		{"DELETE", "/v1/_users/invitations/giv_1", instance("manage", "principal", "user:*"), true},
 		{"POST", "/v1/_users/alice/tokens", instance("mint", "principal", "user:alice"), true},
 		{"GET", "/v1/_users/alice", instance("read", "principal", "user:alice"), true},
 		// RFC FA D14: a user's sign-in identities are the user plane's like
