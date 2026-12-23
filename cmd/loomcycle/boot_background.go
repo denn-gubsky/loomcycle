@@ -410,6 +410,7 @@ func (b *boot) startRunSweepers() {
 	// started with; the server reports those, not a later reload's.
 	if srv != nil {
 		srv.SetRetentionRunning(lchttp.RetentionRunningFrom(cfg.Env))
+		srv.SetSurfaceMediaRunning(lchttp.SurfaceMediaRunningFrom(cfg.Workspace)) // as the Surface tool
 	}
 
 	// Usage rollup-and-prune sweeper (RFC AV Phase 2b) — same placement
