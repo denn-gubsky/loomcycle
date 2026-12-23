@@ -600,7 +600,7 @@ func (a *runAdmission) buildLoopCtx() {
 func (a *runAdmission) buildOptions() {
 	s := a.s
 	s.runPhase("options")
-	fbPolicy, fbReResolve := s.fallbackForRun(a.effectiveTenantID, a.effectiveUserID, a.effectiveAgentName, a.in.UserTier, a.operatorKeyRestricted, a.runRouting)
+	fbPolicy, fbReResolve := s.fallbackForRun(a.loopCtx, a.effectiveTenantID, a.effectiveUserID, a.effectiveAgentName, a.in.UserTier, a.operatorKeyRestricted, a.runRouting)
 	seed, seeded := statefulContinuationSeed(a.sessionEvents, a.mergedContext, a.provider.Capabilities().Local, a.in.Interactive, a.segments)
 	if seeded {
 		a.priorMessages = nil
@@ -613,7 +613,7 @@ func (a *runAdmission) buildOptions() {
 	a.runOpts = loop.RunOptions{
 		Provider:            a.provider,
 		Model:               a.model,
-		PriceCall:           s.priceCall,
+		PriceCall:           s.priceCallFor(a.loopCtx, a.effectiveTenantID),
 		Tools:               a.allowedTools,
 		Dispatcher:          a.dispatcher,
 		Segments:            injectMetadataSegments(a.segments, a.provider.Capabilities().MetadataViaInput, a.in.Metadata, a.in.PayloadMetadata),
@@ -681,7 +681,7 @@ func (a *runAdmission) buildOptions() {
 		ReResolve:              fbReResolve,
 		MoveForQueue:           s.queueMoveFn(a.agentDef, a.runCfg.Routing, a.runID, a.effectiveTenantID, a.effectiveUserID, a.effectiveAgentName, a.in.UserTier, a.operatorKeyRestricted),
 		Hooks:                  s.hookDispatcher,
-		MaxSameProviderRetries: s.retryAttemptsForAgent(a.agentDef, a.in.UserTier),
+		MaxSameProviderRetries: s.retryAttemptsForAgent(a.loopCtx, a.effectiveTenantID, a.agentDef, a.in.UserTier),
 		// RFC DC P3: a parked run adopts a retune on its next operator turn.
 		ReResolveOnOperatorTurn: s.reResolveOnOperatorTurnFn(a.runID, a.effectiveTenantID, a.effectiveUserID, a.effectiveAgentName, a.in.UserTier, a.operatorKeyRestricted, a.runCfg.Routing, a.liveInterruption),
 

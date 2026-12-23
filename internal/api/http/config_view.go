@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"sort"
 	"time"
@@ -193,7 +194,7 @@ func (s *Server) buildConfig(ctx context.Context, view string) configResponse {
 	// on and the caller is not an admin, advertise only providers the caller can
 	// key itself. Applied to the public view too — a public reader is the least
 	// entitled caller there is, so it must not learn more than a tenant would.
-	restricted := s.cfg() != nil && s.cfg().Env.OperatorKeyRestriction && !admin
+	restricted := s.restrictedView(ctx, admin)
 	var restrictTenant, restrictUser string
 	if restricted && !public {
 		if p, ok := auth.PrincipalFromContext(ctx); ok {
@@ -203,8 +204,19 @@ func (s *Server) buildConfig(ctx context.Context, view string) configResponse {
 
 	snap := s.callerSnapshot(ctx, admin || public)
 
-	utNames := make([]string, 0, len(s.cfg().UserTiers))
-	for name := range s.cfg().UserTiers {
+	// A public reader is no tenant's: it sees the deployment's configuration.
+	viewTenant := ""
+	if !public {
+		viewTenant = tenantFromCtx(ctx)
+	}
+	models, err := s.tenantModels(ctx, viewTenant)
+	if err != nil {
+		slog.Warn("config view: the model configuration is not available; its models are left out", "tenant", viewTenant, "err", err)
+		resp.Providers, resp.Models, resp.Search = []configProvider{}, []configModel{}, []configSearch{}
+		return resp
+	}
+	utNames := make([]string, 0, len(models.Config.UserTiers))
+	for name := range models.Config.UserTiers {
 		utNames = append(utNames, name)
 	}
 	sort.Strings(utNames)
@@ -227,15 +239,18 @@ func (s *Server) buildConfig(ctx context.Context, view string) configResponse {
 	agg := map[[2]string]*modelAgg{}
 	keyableUnion := map[string]bool{}
 	for _, ut := range utNames {
-		overlay := s.userTierOverlay(ut)
-		for _, tier := range s.routingTierNames() {
-			req := resolve.AgentRequest{Name: "config-view", Tier: tier, UserTier: overlay}
+		overlay := userTierOverlay(models, ut)
+		for _, tier := range routingTierNames(models) {
+			req := resolve.AgentRequest{Name: "config-view", Tier: tier, UserTier: overlay, Library: libraryOf(models)}
 			var keyable map[string]bool
 			if restricted {
 				keyable = s.keyableProvidersFor(ctx, req, restrictTenant, "", restrictUser)
 				for p := range keyable {
 					keyableUnion[p] = true
 				}
+			}
+			if models.TierProblem(ut, tier) != nil {
+				continue // no run can use it
 			}
 			selectedMarked := false
 			for _, c := range s.resolver.Cascade(req) {

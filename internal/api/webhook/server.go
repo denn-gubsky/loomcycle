@@ -170,6 +170,7 @@ type Receiver struct {
 	allowUnauthenticated bool
 	logger               *slog.Logger
 	clientIP             func(*http.Request) net.IP
+	userTierKnown        func(ctx context.Context, tenant, name string) bool
 
 	dedup   *dedupCache
 	limiter *rateLimiter
@@ -228,6 +229,9 @@ type Deps struct {
 	// trusted proxy names), stamped for an access-control source_cidr
 	// condition. Nil: the peer itself.
 	ClientIP func(*http.Request) net.IP
+	// UserTierKnown reports whether the runs of a tenant may name a user tier
+	// (each tenant can have its own, RFC IU). Nil: any name is passed on.
+	UserTierKnown func(ctx context.Context, tenant, name string) bool
 	// Logger receives the receiver's log lines. Nil discards them.
 	Logger *slog.Logger
 	// Counts stores each definition's delivery counters (RFC EK §9). May be
@@ -276,6 +280,7 @@ func New(d Deps) *Receiver {
 		secrets:              secrets,
 		allowUnauthenticated: d.AllowUnauthenticated,
 		clientIP:             d.ClientIP,
+		userTierKnown:        d.UserTierKnown,
 		logger:               logger,
 		dedup:                newDedupCache(now),
 		limiter:              newRateLimiter(now),
@@ -659,13 +664,11 @@ func (rec *Receiver) deliverSpawn(ctx context.Context, w http.ResponseWriter, sp
 	// operator typo) would silently drop to the agent default — surface it
 	// loudly instead, mirroring the HTTP 400 and the never-silently-degrade
 	// contract.
-	if in.UserTier != "" && len(rec.cfg.UserTiers) > 0 {
-		if _, ok := rec.cfg.UserTiers[in.UserTier]; !ok {
-			rec.releaseHeld(ctx, name, held)
-			rec.finish(span, whKey, did, "rejected_unknown_user_tier", "")
-			writeError(w, http.StatusBadRequest, "unknown_user_tier", "")
-			return
-		}
+	if in.UserTier != "" && rec.userTierKnown != nil && !rec.userTierKnown(ctx, in.TenantID, in.UserTier) {
+		rec.releaseHeld(ctx, name, held)
+		rec.finish(span, whKey, did, "rejected_unknown_user_tier", "")
+		writeError(w, http.StatusBadRequest, "unknown_user_tier", "")
+		return
 	}
 
 	// RFC H Decision 10 "Layer 2" durable dedup: stamp the run with the

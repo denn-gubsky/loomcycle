@@ -220,7 +220,7 @@ type Library struct {
 }
 
 // UserTierOverlay carries the per-request user-tier policy. Built by
-// the HTTP server from cfg.UserTiers[req.user_tier] and threaded into
+// the HTTP server from the tenant's user tier the request names and threaded into
 // AgentRequest. PR 1 plumbs ProviderPriority + Tiers through the
 // resolver; PR 2 consumes FallbackOnError + MaxFallbackAttempts in the
 // loop's runtime-fallback path.

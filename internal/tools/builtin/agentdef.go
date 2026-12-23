@@ -76,6 +76,10 @@ type AgentDef struct {
 	// ceiling enforcement and to refuse `create` over a static name.
 	Cfg *config.Config
 
+	// TenantConfig is Cfg as a tenant's runs resolve models against it, with
+	// the stored model configuration merged in (RFC IU). Nil: Cfg itself.
+	TenantConfig func(ctx context.Context, tenant string) (*config.Config, error)
+
 	// MaxDefinitionBytes caps the serialised definition JSON (the server
 	// sets AgentDefMaxDefinitionBytes). 0 = no cap.
 	MaxDefinitionBytes int
@@ -858,7 +862,7 @@ func (a *AgentDef) execFork(ctx context.Context, policy tools.AgentDefPolicyValu
 	// AgentDef rights replacing a bundled KB agent's body and keeping its
 	// tenant Document reach). Such a fork is judged as a create is: every
 	// grant, the tools included, against the forker's own.
-	if a.forkChangesCode(def, *base) {
+	if a.forkChangesCode(ctx, def, *base) {
 		base = nil
 		if err := forkerToolsCeiling(ctx, def); err != nil {
 			return errResult(fmt.Sprintf("fork: %s", err)), nil

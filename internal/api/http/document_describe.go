@@ -36,6 +36,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/lanegate"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/resolve"
@@ -351,8 +352,20 @@ func (s *Server) resolveVisionModel(ctx context.Context, tier string) (string, p
 	if s.resolver == nil {
 		return "", nil, "", errNoVisionResolver
 	}
-	req := resolve.AgentRequest{Name: "document_describe_images", Tier: tier}
 	rid := tools.RunIdentity(ctx) // the off-run identity the call's key is looked up under
+	models, err := s.tenantModels(ctx, rid.TenantID)
+	if err != nil {
+		return "", nil, "", err
+	}
+	if err := brokenRoute(models, config.AgentDef{Tier: tier}, ""); err != nil {
+		return "", nil, "", err
+	}
+	req := resolve.AgentRequest{Name: "document_describe_images", Tier: tier, Library: libraryOf(models)}
+	if models.Layered() {
+		// The lists brokenRoute judged are the default user tier's before the
+		// library's, so those are the lists to walk.
+		req.UserTier = userTierOverlay(models, "")
+	}
 	req.KeyOwners = s.keyOwners(&runKeys{ctx: ctx, tenantID: rid.TenantID, userID: rid.UserID}, req)
 	dec, err := s.resolveInference(ctx, req)
 	if err != nil {
