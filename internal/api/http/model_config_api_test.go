@@ -300,7 +300,7 @@ func TestModelConfigAPI_AChangeSaysWhatItWillBreak(t *testing.T) {
 }
 
 // What the operator removes can break a tenant's configuration: the admin is
-// told when changing the deployment's layer and when reloading the yaml.
+// told when changing the deployment's layer, as when reloading the yaml.
 func TestModelConfigAPI_ADeploymentChangeNamesTheTenantsItBreaks(t *testing.T) {
 	srv, _, _ := tenantModelsServer(t)
 	setModels(t, srv, store.ModelConfigDeployment, "", `{"models":{"shared":{"provider":"primary","model":"model-a"}}}`)

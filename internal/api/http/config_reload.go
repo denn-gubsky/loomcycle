@@ -203,6 +203,7 @@ func (s *Server) ReloadConfig(ctx context.Context, dryRun bool) (ReloadResult, e
 	}
 	changedSet := make(map[string]bool, len(changed))
 	res := ReloadResult{DryRun: dryRun, Applied: []string{}, RestartRequired: []string{}, Warnings: candidate.Warnings}
+	s.warnTenantModels(ctx, candidate, &res)
 	for _, sec := range changed {
 		changedSet[sec] = true
 		if s.reloadableSet[sec] {
@@ -258,24 +259,32 @@ func (s *Server) ReloadConfig(ctx context.Context, dryRun bool) (ReloadResult, e
 			res.Warnings = append(res.Warnings, fmt.Sprintf("%d stored access-control list(s) share a name with a config-declared or shared list (a config-declared list resolves first, a tenant's list before a shared one); the log names each tenant and list", n))
 		}
 	}
-	// A tenant's stored configuration names the operator's entries: one this
-	// reload removed fails that tenant's runs until someone acts.
-	if m := s.modelConfig; m != nil {
-		broken, err := m.TenantProblems(ctx, candidate, nil)
-		if err != nil {
-			slog.WarnContext(ctx, "config reload: the tenants' model configurations could not be checked", "err", err)
-		}
-		tenants := slices.Sorted(maps.Keys(broken))
-		for _, t := range tenants {
-			for _, p := range broken[t] {
-				slog.WarnContext(ctx, "config reload: a tenant's model configuration no longer works; its runs that need the entry are refused", "tenant", t, "entry", p.Path, "err", p.Message)
-			}
-		}
-		if len(tenants) > 0 {
-			res.Warnings = append(res.Warnings, fmt.Sprintf("the stored model configuration of %d tenant(s) names something that no longer works, and their runs that need it are refused; the log names each tenant and entry", len(tenants)))
+	return res, nil
+}
+
+// warnTenantModels adds a warning when candidate takes away something a
+// tenant's stored model configuration names: that tenant's runs fail until
+// someone acts. A dry run says so too, which is when it can still be avoided.
+func (s *Server) warnTenantModels(ctx context.Context, candidate *config.Config, res *ReloadResult) {
+	if s.modelConfig == nil {
+		return
+	}
+	broken, err := s.modelConfig.TenantProblems(ctx, candidate, nil)
+	if err != nil {
+		slog.WarnContext(ctx, "config reload: the tenants' model configurations could not be checked", "err", err)
+		res.Warnings = append(slices.Clone(res.Warnings), "the tenants' stored model configurations could not be checked against this config")
+		return
+	}
+	if len(broken) == 0 {
+		return
+	}
+	for _, t := range slices.Sorted(maps.Keys(broken)) {
+		for _, p := range broken[t] {
+			slog.WarnContext(ctx, "config reload: a tenant's model configuration does not work on this config; its runs that need the entry are refused",
+				"dry_run", res.DryRun, "tenant", t, "entry", p.Path, "err", p.Message)
 		}
 	}
-	return res, nil
+	res.Warnings = append(slices.Clone(res.Warnings), fmt.Sprintf("the stored model configuration of %d tenant(s) names something that does not work on this config, and their runs that need it are refused; the log names each tenant and entry", len(broken)))
 }
 
 // endRemovedGatesAppSignIns revokes the app sign-ins made through each gate

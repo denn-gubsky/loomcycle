@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -22,6 +23,46 @@ func TestReloadConfig_TheTenantModelPolicyAppliesWithoutARestart(t *testing.T) {
 	res, err := s.ReloadConfig(context.Background(), true)
 	if err != nil || !slices.Contains(res.Applied, "model_config") || slices.Contains(res.RestartRequired, "model_config") {
 		t.Errorf("reload = %+v, %v; want model_config applied", res, err)
+	}
+}
+
+// An alias taken out of the yaml fails the runs of a tenant whose own tier names
+// it, and the reload says so, the dry run included.
+func TestReloadConfig_WarnsOfTheTenantsItBreaks(t *testing.T) {
+	st, err := storesqlite.Open(t.TempDir() + "/models.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	running := baselineCfg()
+	running.Models = map[string]config.ModelRef{"shared": {Provider: "ollama-local", Model: "m"}}
+	s := &Server{cfgHolder: config.NewHolder(running)}
+	s.modelConfig = modelconfig.NewManager(st, s.cfg)
+	if _, err := st.ModelConfigAppend(context.Background(), store.ModelConfigRow{Scope: store.ModelConfigTenant, TenantID: "acme", Body: `{"tiers":{"middle":["shared"]}}`}, 0); err != nil {
+		t.Fatal(err)
+	}
+	warned := func(next *config.Config) int {
+		t.Helper()
+		s.SetConfigReloader(func() (*config.Config, error) { return next, nil })
+		res, err := s.ReloadConfig(context.Background(), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, w := range res.Warnings {
+			if strings.Contains(w, "1 tenant(s)") {
+				n++
+			}
+		}
+		return n
+	}
+	if n := warned(baselineCfg()); n != 1 {
+		t.Errorf("the alias is gone: %d warning(s), want 1", n)
+	}
+	same := baselineCfg()
+	same.Models = running.Models
+	if n := warned(same); n != 0 {
+		t.Errorf("the alias is still there: %d warning(s)", n)
 	}
 }
 
