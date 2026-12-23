@@ -47,7 +47,7 @@ type Effective struct {
 	problems      map[string]string
 	hidden        map[string]hiddenAlias // hidden by a layer, and not set again
 	newUserTiers  map[string]bool
-	newAliases    map[string]bool // named by no layer below the one that set it
+	overCode      map[string]bool // a tenant's aliases that were no alias, on a default provider that runs code
 	layered       bool
 }
 
@@ -86,9 +86,9 @@ func (e *Effective) UserTierListOrder(userTier, tier string) bool {
 // of those without a provider_priority limits no agent; the YAML's does.
 func (e *Effective) UserTierAnyProvider(userTier string) bool { return e.newUserTiers[userTier] }
 
-// NewAlias reports that name is an alias only since a stored layer added it. A
-// definition that named it before then named a model of the default provider.
-func (e *Effective) NewAlias(name string) bool { return e.newAliases[name] }
+// AliasOverCode reports that a definition naming only name ran its code on the
+// default provider until the tenant made the name an alias.
+func (e *Effective) AliasOverCode(name string) bool { return e.overCode[name] }
 
 // Source is the layer that last set the entry at path: "models.<name>",
 // "tiers.<tier>", "user_tiers.<name>", "user_tiers.<name>.tiers.<tier>",
@@ -179,7 +179,7 @@ func Build(base *config.Config, deployment, tenant *Layer, policy Policy) *Effec
 		Config: base, Policy: policy,
 		listOrder: map[string]bool{}, userListOrder: map[string]map[string]bool{},
 		sources: map[string]string{}, problems: map[string]string{},
-		hidden: map[string]hiddenAlias{}, newUserTiers: map[string]bool{}, newAliases: map[string]bool{},
+		hidden: map[string]hiddenAlias{}, newUserTiers: map[string]bool{}, overCode: map[string]bool{},
 	}
 	if deployment.Empty() && tenant.Empty() {
 		return e
@@ -275,7 +275,9 @@ func (b *builder) apply(l *Layer, source string) {
 		both(path, hide.Models, name)
 		b.checkAlias(path, name, a, source)
 		was, had := b.was[name]
-		b.e.newAliases[name] = !had
+		// Judged on the default below the tenant's own, which merges after this:
+		// that is what ran the name.
+		b.e.overCode[name] = source == SourceTenant && !had && RunsCode(c, c.Defaults.Provider)
 		c.Models[name] = a.ref(was, had)
 		delete(b.e.hidden, name)
 		b.e.sources[path] = source

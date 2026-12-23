@@ -107,8 +107,7 @@ func brokenRoute(models *modelconfig.Effective, def config.AgentDef, userTier st
 	if def.Provider == config.CodeJSProvider {
 		return nil // runs its code, on no model
 	}
-	if def.Provider == "" && models.NewAlias(def.Model) && models.Source("models."+def.Model) == modelconfig.SourceTenant &&
-		modelconfig.RunsCode(models.Config, models.Config.Defaults.Provider) {
+	if def.Provider == "" && models.AliasOverCode(def.Model) {
 		return invalidModels(fmt.Errorf("the agent runs code under the name %q, which the tenant's configuration may not turn into a model", def.Model))
 	}
 	provider, model, pattern := config.ExpandModelAlias(models.Config.Models, def.Provider, def.Model)

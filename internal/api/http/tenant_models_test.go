@@ -350,6 +350,19 @@ func TestTenantModels_ANewAliasDoesNotTurnACodeAgentIntoAModel(t *testing.T) {
 			t.Errorf("model: %s: %v, want refused %v", model, err, refused)
 		}
 	}
+
+	// The operator's default came to run code after the tenant set its own.
+	srv, _, _ = tenantModelsServer(t)
+	setModels(t, srv, store.ModelConfigTenant, "acme", `{"defaults":{"provider":"primary","model":"model-a"},"models":{"my-script":{"provider":"primary","model":"model-a"}}}`)
+	next := *srv.cfg()
+	next.Defaults = config.Defaults{Provider: "script", Model: "robot"}
+	models, err = modelconfig.NewManager(srv.store, func() *config.Config { return &next }).Effective(context.Background(), "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := brokenRoute(models, config.AgentDef{Model: "my-script"}, ""); err == nil {
+		t.Error("the tenant's own default hides that the agent ran code")
+	}
 }
 
 // The describe pass walks the list whose health it checked.
