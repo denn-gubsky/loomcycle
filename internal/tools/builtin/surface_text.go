@@ -2,6 +2,7 @@ package builtin
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
 	"github.com/denn-gubsky/loomcycle/internal/fluid"
@@ -24,9 +25,9 @@ func (s *Surface) pin(ctx context.Context, tenantID string, cur, next fluid.Tree
 // pinTexts fills, in place, the texts next takes from a document's chunk
 // (RFC IR §4.10), read with the run's own authority. A source with the
 // revision the core wrote keeps the text cur shows for it, as pinned media
-// do (Q3); one the agent sends without a revision, or with one cur does not
-// hold, is read afresh, so a text or a revision the agent wrote beside a
-// source is never shown as the document's.
+// do (Q3); one sent without a revision, with one cur does not hold or with
+// another text is read afresh, so a text or a revision the agent wrote
+// beside a source is never shown as the document's.
 func (s *Surface) pinTexts(ctx context.Context, cur, next fluid.Tree) (tools.Result, bool) {
 	sites, write := fluid.EditTexts(next)
 	if len(sites) == 0 {
@@ -41,19 +42,19 @@ func (s *Surface) pinTexts(ctx context.Context, cur, next fluid.Tree) (tools.Res
 		if shown[site.Source] == nil {
 			shown[site.Source] = map[string]bool{}
 		}
-		shown[site.Source][site.Text()] = true
+		if text, ok := site.Text(); ok {
+			shown[site.Source][text] = true
+		}
 	}
 	type chunk struct {
-		body     string
+		body     json.RawMessage
 		revision int
 	}
 	read := map[fluid.TextSource]chunk{}
+	total, most := 0, s.limits().TreeBytes()
 	for _, site := range sites {
-		if texts := shown[site.Source]; texts != nil {
-			if texts[site.Text()] {
-				continue
-			}
-			return workspaceRefusal("invalid_tree", fmt.Sprintf("node %q shows the text of a document's chunk, so its text is not yours to set: send src null with it to write your own, or src without revision to read the chunk again", site.Node)), false
+		if text, ok := site.Text(); ok && shown[site.Source][text] {
+			continue
 		}
 		src := site.Source
 		src.Revision = 0
@@ -62,11 +63,21 @@ func (s *Surface) pinTexts(ctx context.Context, cur, next fluid.Tree) (tools.Res
 			if len(read) >= maxTextsPerCommand {
 				return workspaceRefusal("text_too_many", fmt.Sprintf("one command reads at most %d chunks; send the rest in a later patch", maxTextsPerCommand)), false
 			}
-			var refusal tools.Result
-			if c.body, c.revision, refusal, ok = s.readText(ctx, site.Node, src); !ok {
+			body, revision, refusal, ok := s.readText(ctx, site.Node, src)
+			if !ok {
 				return refusal, false
 			}
+			raw, err := json.Marshal(body)
+			if err != nil {
+				return workspaceRefusal("invalid_tree", err.Error()), false
+			}
+			c = chunk{body: raw, revision: revision}
 			read[src] = c
+		}
+		// Counted before the tree is built: a small command may name one
+		// long chunk in many nodes.
+		if total += len(c.body); total > most {
+			return workspaceRefusal("invalid_tree", fmt.Sprintf("node %q: the texts read from documents take over %d bytes, the most a tree may hold", site.Node, most)), false
 		}
 		if err := site.Set(c.body, c.revision); err != nil {
 			return workspaceRefusal("invalid_tree", err.Error()), false
@@ -97,6 +108,9 @@ func (s *Surface) readText(ctx context.Context, node string, src fluid.TextSourc
 		return "", 0, workspaceRefusal("text_unavailable", "documents are not available on this runtime"), false
 	}
 	body, revision, refusal, ok = (refStores{Docs: s.Docs}).readChunk(ctx, ref)
+	if !ok {
+		refusal.Text = fmt.Sprintf("node %q: %s", node, refusal.Text)
+	}
 	if ok && (body == "" || revision < 1) {
 		return "", 0, workspaceRefusal("text_empty", fmt.Sprintf("node %q: chunk %s has no text of its own; name the chunk that holds it (a section's text may be in its children)", node, src.ChunkID)), false
 	}

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -207,5 +208,23 @@ func TestFluidSurface_MediaOnlyForPicturesTheTreeShows(t *testing.T) {
 		if w := f.as(alice, http.MethodGet, mediaBase+sha, nil); w.Code != http.StatusNotFound {
 			t.Errorf("%s: %d, want 404", name, w.Code)
 		}
+	}
+}
+
+// The page learns a picture's hash and a text's words, never where the agent
+// read them.
+func TestFluidSnapshot_NamesNoSource(t *testing.T) {
+	const doc = `"src":{"document":{"scope":"user","chunk_id":"SECRET"}`
+	snap, err := snapshotOf(`{"rev":1,"root":{"id":"r","type":"stack","children":[
+	  {"id":"p","type":"image",`+doc+`,"media":"`+shownMedia+`"}},{"id":"t","type":"text","text":"words",`+doc+`,"revision":2}}]}}`, false, false, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(b); strings.Contains(got, "SECRET") || !strings.Contains(got, shownMedia) || !strings.Contains(got, "words") {
+		t.Errorf("the page is sent %s", got)
 	}
 }

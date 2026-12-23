@@ -380,6 +380,7 @@ func updateProps(n *Node, props map[string]json.RawMessage) error {
 			fields[k] = v
 		}
 	}
+	detachText(n, fields, props)
 	fields["id"], _ = json.Marshal(n.ID)
 	fields["type"], _ = json.Marshal(n.Type)
 	// The children are read with the node: a check may hold a prop to

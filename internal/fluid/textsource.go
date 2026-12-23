@@ -21,6 +21,7 @@ func isText(n *Node) bool { return n.Type == "text" || n.Type == "markdown" }
 // reactions' nodes included, to their shape. Like checkImages it never runs
 // when a stored tree is read.
 func checkTexts(root *Node) (err error) {
+	kinds := idKinds(Tree{Root: root})
 	walkPrepared(Tree{Root: root}, func(n *Node) {
 		raw, ok := n.Props["src"]
 		switch {
@@ -32,7 +33,18 @@ func checkTexts(root *Node) (err error) {
 				err = invalidf("node %q: a %s's src must be {document: {scope: agent, user or tenant, chunk_id}}", n.ID, n.Type)
 			}
 		}
-	}, nil)
+	}, func(op PatchOp) {
+		raw, k := op.Props["src"], kinds[op.ID]
+		if err != nil || len(raw) == 0 || isNull(raw) || !k.text {
+			return
+		}
+		switch _, ok := parseTextSource(raw); {
+		case ok && k.picture:
+			err = invalidf("a reaction updates the src of %q, which is a text in one place and a picture or a clip in another: replace the node instead", op.ID)
+		case !ok && !k.picture:
+			err = invalidf("a reaction's update of %q: a text's src must be {document: {scope: agent, user or tenant, chunk_id}}", op.ID)
+		}
+	})
 	return err
 }
 
@@ -75,16 +87,16 @@ type TextSite struct {
 	props  map[string]json.RawMessage
 }
 
-// Text is the text the site holds now.
-func (s TextSite) Text() string {
-	var t string
-	_ = json.Unmarshal(s.props["text"], &t)
-	return t
+// Text is the text the site holds now; ok is false when it holds none.
+func (s TextSite) Text() (text string, ok bool) {
+	raw, has := s.props["text"]
+	return text, has && json.Unmarshal(raw, &text) == nil
 }
 
-// Set writes the text read from the source and the revision it was read at.
-// The tree has them once EditTexts' write is called.
-func (s TextSite) Set(text string, revision int) error {
+// Set writes the text read from the source, as JSON, and the revision it was
+// read at. The sites of one chunk share the text's bytes. The tree has them
+// once EditTexts' write is called.
+func (s TextSite) Set(text json.RawMessage, revision int) error {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(s.props["src"], &fields); err != nil {
 		return err
@@ -94,18 +106,14 @@ func (s TextSite) Set(text string, revision int) error {
 	if err != nil {
 		return err
 	}
-	body, err := json.Marshal(text)
-	if err != nil {
-		return err
-	}
-	s.props["src"], s.props["text"] = src, body
+	s.props["src"], s.props["text"] = src, text
 	return nil
 }
 
 // EditTexts lists the texts t takes from the store, in a stable order; write
 // puts what the caller set into the tree.
 func EditTexts(t Tree) (out []TextSite, write func() error) {
-	texts := textNodes(t)
+	kinds := idKinds(t)
 	add := func(props map[string]json.RawMessage, id string) {
 		if src, ok := parseTextSource(props["src"]); ok {
 			out = append(out, TextSite{Node: id, Source: src, props: props})
@@ -116,20 +124,48 @@ func EditTexts(t Tree) (out []TextSite, write func() error) {
 			add(n.Props, n.ID)
 		}
 	}, func(op PatchOp) {
-		if texts[op.ID] {
+		if updatesText(kinds, op) {
 			add(op.Props, op.ID)
 		}
 	})
 	return out, write
 }
 
-// textNodes are the ids whose every node, drawn or prepared, is a text: a
-// reaction's update of one sets a text's src, not a picture's.
-func textNodes(t Tree) map[string]bool {
-	out := map[string]bool{}
+// idKind is what the nodes of one id are, drawn or prepared: a reaction may
+// put a node of another type in one's place.
+type idKind struct{ text, picture bool }
+
+func idKinds(t Tree) map[string]idKind {
+	out := map[string]idKind{}
 	walkPrepared(t, func(n *Node) {
-		was, seen := out[n.ID]
-		out[n.ID] = isText(n) && (was || !seen)
+		k := out[n.ID]
+		k.text = k.text || isText(n)
+		k.picture = k.picture || n.Type == "image" || isClip(n)
+		out[n.ID] = k
 	}, nil)
 	return out
+}
+
+// updatesText reports whether a reaction's update sets a text's source, not
+// a picture's: some node of its id is a text, or the source carries the
+// revision only the core writes, whatever the id's nodes are now.
+func updatesText(kinds map[string]idKind, op PatchOp) bool {
+	src, ok := parseTextSource(op.Props["src"])
+	return ok && (src.Revision > 0 || kinds[op.ID].text)
+}
+
+// detachText drops the source of a text whose text an update sets without
+// it, here or in a reaction: what the agent writes is its own, never the
+// document's.
+func detachText(n *Node, fields, props map[string]json.RawMessage) {
+	_, text := props["text"]
+	_, from := props["from"]
+	if _, src := props["src"]; isText(n) && !src && (text || from && fromText(props["from"])) {
+		delete(fields, "src")
+	}
+}
+
+func fromText(raw json.RawMessage) bool {
+	var from map[string]json.RawMessage
+	return json.Unmarshal(raw, &from) == nil && from["text"] != nil
 }

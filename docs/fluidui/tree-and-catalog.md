@@ -66,8 +66,8 @@ Bounds: a tree is at most 32 levels deep, `workspace.surface.max_nodes` nodes (d
 
 - The core reads the chunk when the tree arrives, with your run's authority: it needs the `Document` tool and a scope the agent may read, and the tool's hooks see the read. It writes the chunk's own body as the node's `text` and the revision it read into `src.revision`. A chunk's children are not included.
 - The text then belongs to the surface, like text you send: it counts in `max_tree_bytes`, everybody the node is visible to sees it whether or not they may read the document, and a later edit of the document does not change it. Send `src` again without `revision` to show the new text.
-- `text` beside `src` is replaced by the chunk's. A patch that sets only `text` on such a node is refused; send `"src": null` with it to write your own. `src` does not go with `from.text`.
-- A reaction's `then` may carry such a node; its text is read with the tree, not at the gesture. One command reads at most 32 chunks.
+- `text` beside `src` is replaced by the chunk's. A patch or a reaction that sets `text` (or `from.text`) without `src` makes the text yours: the node's `src` is dropped. `src` does not go with `from.text`.
+- A reaction's `then` may carry such a node; its text is read with the tree, not at the gesture. An `update` there may set `src` on a text the tree already holds (drawn or in a `then`); for one you add later, prepare the whole node. One command reads at most 32 chunks.
 
 `svg` and `markdown` never run a script: the page rebuilds an SVG from an allowlist of elements and attributes (no script, no `foreignObject`, no event attribute, no reference outside the picture), and builds Markdown node by node. Nothing the agent sends is parsed as HTML.
 
