@@ -633,12 +633,13 @@ jobs:
     # internal/tools/builtin: each is ~2,100 tests that run one after another,
     # so more cores did not help and a shard of their own is still their whole
     # length. Each is split by test name (scripts/ci/split-tests.sh deals the
-    # sorted names round-robin, so every test lands in exactly one part). The
-    # next heaviest (cmd/loomcycle, the sqlite store, snapshot) share a shard,
-    # and every other package runs in the last. Sized from the first sharded
-    # run: api/http halves ran 381s, builtin halves 291s, the rest 553s. A pull
-    # request runs only the packages its change can reach, and a shard left
-    # with none is skipped.
+    # sorted names round-robin, so every test lands in exactly one part).
+    # cmd/loomcycle is split too since 2026-12-23: whole, it took 33 to 54
+    # minutes from night to night and then passed its 60. The sqlite store and
+    # snapshot share a shard, and every other package runs in the last. Sized
+    # from the first sharded run: api/http halves ran 381s, builtin halves 291s,
+    # the rest 553s. A pull request runs only the packages its change can reach,
+    # and a shard left with none is skipped.
     name: Go race (${{ matrix.shard }})
     needs: changes
     if: needs.changes.outputs.go == 'true'
@@ -662,12 +663,21 @@ jobs:
           - shard: tools/builtin 2/2
             within: ./internal/tools/builtin/
             split: 2/2
-          - shard: cmd, store, snapshot
-            within: ./cmd/... ./internal/store/... ./internal/snapshot/...
+          - shard: cmd 1/3
+            within: ./cmd/loomcycle/
+            split: 1/3
+          - shard: cmd 2/3
+            within: ./cmd/loomcycle/
+            split: 2/3
+          - shard: cmd 3/3
+            within: ./cmd/loomcycle/
+            split: 3/3
+          - shard: store, snapshot
+            within: ./internal/store/... ./internal/snapshot/...
           - shard: rest
             within: ./...
             # Every package a shard above names, or it runs twice.
-            without: ./internal/api/http/ ./internal/tools/builtin/ ./cmd/... ./internal/store/... ./internal/snapshot/...
+            without: ./internal/api/http/ ./internal/tools/builtin/ ./cmd/loomcycle/ ./internal/store/... ./internal/snapshot/...
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
