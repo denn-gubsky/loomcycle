@@ -67,6 +67,11 @@ func callOnce(t *testing.T, o Own, req providers.Request) (*providers.Usage, err
 }
 
 func TestOwnProvider_NoDriverReachesAnInternalAddress(t *testing.T) {
+	// A short form such as 127.1 is an address to some systems' resolvers and an
+	// unknown name to others. A timeout or a refused connection was an attempt.
+	refused := func(err error) bool {
+		return err != nil && (strings.Contains(err.Error(), "blocked") || strings.Contains(err.Error(), "no such host"))
+	}
 	hosts := []string{
 		"127.0.0.1", "localhost", "127.1", "2130706433", "0.0.0.0", "10.0.0.5", "172.16.0.1", "192.168.1.1", "100.64.0.1",
 		"169.254.169.254", "[::1]", "[::]", "[fd00::1]", "[fe80::1]", "[::ffff:127.0.0.1]", "[::ffff:169.254.169.254]", "[64:ff9b::7f00:1]",
@@ -75,11 +80,11 @@ func TestOwnProvider_NoDriverReachesAnInternalAddress(t *testing.T) {
 		for _, host := range hosts {
 			o := Own{ID: "x", Driver: driver, BaseURL: "https://" + host + ":1/v1", Key: tenantKey("k")}
 			_, err := callOnce(t, o, providers.Request{Model: "m"})
-			if err == nil || !strings.Contains(err.Error(), "blocked") {
+			if !refused(err) {
 				t.Errorf("%s calling %s: %v, want it blocked", driver, host, err)
 			}
 			p, _ := OwnProvider(o)
-			if _, err := p.ListModels(t.Context()); err == nil || !strings.Contains(err.Error(), "blocked") {
+			if _, err := p.ListModels(t.Context()); !refused(err) {
 				t.Errorf("%s: listing the models of %s: %v", driver, host, err)
 			}
 		}
