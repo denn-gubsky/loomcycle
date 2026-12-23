@@ -1084,6 +1084,27 @@ type ModelRef struct {
 	// refuses a noncommercial model; a speech voice using one adds a load
 	// warning, and the Settings panel can read it to warn.
 	License string `yaml:"license"`
+
+	// Stored marks an alias set while the service runs (RFC IU), and Was is the
+	// operator's alias of the same name that it stands in front of, if any. A
+	// stored alias has its meaning only where it is named alone: beside an
+	// explicit provider the name keeps the meaning it has without it. Otherwise
+	// an alias named like a model would turn every {provider, that model} pair,
+	// an agent's pin included, into another model of that provider.
+	Stored bool      `yaml:"-" json:"-"`
+	Was    *ModelRef `yaml:"-" json:"-"`
+}
+
+// BesideProvider is what the alias means next to an explicit provider; ok is
+// false when the name is then a model's own.
+func (r ModelRef) BesideProvider() (ref ModelRef, ok bool) {
+	if !r.Stored {
+		return r, true
+	}
+	if r.Was == nil {
+		return ModelRef{}, false
+	}
+	return *r.Was, true
 }
 
 // The values ModelRef.License accepts besides "".
@@ -6428,7 +6449,11 @@ func (c *Config) checkBedrockEmbedder(provider string, pc ProviderConfig, declar
 // For a pattern alias the returned model is "" and pattern is the glob — the
 // resolver (which owns the live catalog) turns the glob into a concrete model.
 func ExpandModelAlias(models map[string]ModelRef, provider, model string) (rProvider, rModel, rPattern string) {
-	if ref, ok := models[model]; ok {
+	ref, ok := models[model]
+	if ok && provider != "" {
+		ref, ok = ref.BesideProvider()
+	}
+	if ok {
 		model = ref.Model
 		rPattern = ref.ModelPattern
 		if provider == "" {
@@ -7488,6 +7513,13 @@ func (c *Config) knownProviderIDs() map[string]bool {
 	}
 	return out
 }
+
+// KnownProviderIDs is the set a provider reference may name; the caller must
+// not modify it.
+func (c *Config) KnownProviderIDs() map[string]bool { return c.knownProviderIDs() }
+
+// ValidTierName reports whether name is one of the tiers (low, middle, high).
+func ValidTierName(name string) bool { return validTierNames[name] }
 
 // validTierNames is the closed set of tier names. Operators choose
 // per-agent which tier they want; the names are not user-extensible
