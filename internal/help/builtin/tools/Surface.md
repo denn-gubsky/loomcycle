@@ -74,8 +74,8 @@ The types:
 | `divider` | `spacing` (0-12 space steps) | — |
 | `spacer` | `size` (0-12 space steps, default 4) | — |
 | `heading` | `text`, `level` (1-3) | — |
-| `text` | `text`, `tone` (`muted`) | — |
-| `markdown` | `text` (bold, italic, code, lists, https links) | — |
+| `text` | `text`, or `src` (below); `tone` (`muted`) | — |
+| `markdown` | `text`, or `src` (below): bold, italic, code, lists, https links | — |
 | `image` | `svg` (drawn, no scripts), `emoji`, or `file` (a picture in the workspace); `alt` | — |
 | `progress` | `value`, `max` (default 1) | — |
 | `badge` | `text`, `tone` (`good`, `warn`, `bad`) | — |
@@ -101,6 +101,13 @@ The types:
 | `form` | children; `submit_label` | `submit`: an object of its inputs' bind keys |
 | `theme_switch` | `label`, `themes` (2-8: `auto` or themes of the design) | none of yours: the person's pick reaches you on `input` (below) |
 | `x-<name>` | any (a custom component, below) | names of your choosing: any JSON, at most 8 KiB |
+
+Show a document's text without reading it yourself: give a `text` or
+`markdown` node `"src": {"document": {"scope": "user", "chunk_id": "…"}}`.
+The core reads the chunk's own body (not its children's) with your run's
+authority and keeps it as the node's text; everybody who sees the node sees
+it. Send `src` again without `revision` to show a newer text, or only
+`text` to write your own.
 
 A tree is at most 2000 nodes and 256 KiB, a `render` or `patch` 64 KiB (the
 operator may set other bounds).
