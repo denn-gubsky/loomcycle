@@ -581,11 +581,17 @@ body.fl-waiting .fl-thinking { display: flex; }
 :root[data-fl-gauge-track="thick"] .fl-gauge[data-kind="linear"] svg { height: 18px; border-radius: 9px; }
 
 /* A theme switch cross-fades the colours (shell.js sets data-fl-theming
-   for the duration, never under reduced motion). */
+   for the duration, never under reduced motion). The text's colour fades on
+   the body alone: were it set on what inherits it too, Safari would start
+   each element's fade after its parent's, and deep text would stay dark on
+   a page already dark. */
 :root[data-fl-theming] body, :root[data-fl-theming] body * {
-  transition: background-color var(--fl-duration) var(--fl-easing, ease), color var(--fl-duration) var(--fl-easing, ease),
-    border-color var(--fl-duration) var(--fl-easing, ease), fill var(--fl-duration) var(--fl-easing, ease),
-    stroke var(--fl-duration) var(--fl-easing, ease), box-shadow var(--fl-duration) var(--fl-easing, ease) !important;
+  --fl-fade: var(--fl-duration) var(--fl-easing, ease);
+  transition: background-color var(--fl-fade), border-color var(--fl-fade), fill var(--fl-fade),
+    stroke var(--fl-fade), box-shadow var(--fl-fade) !important;
+}
+:root[data-fl-theming] body {
+  transition: background-color var(--fl-fade), color var(--fl-fade) !important;
 }
 @media (prefers-reduced-motion: reduce) {
   :root[data-fl-design]:not([data-motion="full"]) .fl-choice, :root[data-fl-design]:not([data-motion="full"]) .fl-button { transition: none; }
