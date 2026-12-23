@@ -179,6 +179,7 @@ func TestCheckLottie_CountsWhatTheLibraryDoes(t *testing.T) {
 		return `{"ty":3,` + lottieKS + `,"masksProperties":[{"mode":"a","pt":{"k":` + points(n) + `}}]}`
 	}
 	for name, c := range map[string]struct{ over, under string }{
+		"layers":                      {lottieOf(many(1001, shapeLayer(rect)), ""), lottieOf(many(1000, shapeLayer(rect)), "")},
 		"shapes":                      {shape(many(15001, rect)), shape(many(9000, rect))},
 		"fills over a path":           {shape(path(1000) + "," + many(200, fill)), shape(path(1000) + "," + many(100, fill))},
 		"trims over a path":           {shape(many(4, path(1000)) + "," + trim + "," + trim), shape(path(400) + "," + trim + "," + trim)},
