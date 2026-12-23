@@ -1,0 +1,31 @@
+# Pictures
+
+[FluidUI](../FLUIDUI.md)
+
+An `image` node shows one of:
+
+- `svg`: an SVG you write inline. It is rebuilt from an allowlist (shapes, paths, text, gradients, groups, `use` of a local `#id`); anything else is dropped. The cheapest way to draw an animal, a chart or an icon.
+- `emoji`: one or a few emoji, shown large.
+- `file`: a picture file of the workspace, a path relative to the workspace's root (e.g. `pics/owl.png`). The page loads it from `./_fluid/files/<path>`; the core reads it through the workspace's worker and serves it only when it has a picture's extension (`png`, `jpg`, `jpeg`, `gif`, `webp`, `svg`), no segment is a dot-file, and it is at most 8 MiB. It is served with its image type, `nosniff` and a content security policy of `sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:`, so an SVG file opened on its own runs no script and loads nothing. Put the file there first (`Workspace op=write` for an SVG, `File op=copy` from a volume, or a command that makes it), then send the node that shows it.
+
+- `src` (RFC IR): a picture from the tenant's store, with `workspace.surface.media.enabled`. Name exactly one source:
+  - `{"document": {"scope": "user", "chunk_id": "…"}}`: an image asset of a document chunk you may read;
+  - `{"volume": {"name": "docs", "path": "pics/owl.png"}}`: a file of a volume bound to you;
+  - `{"inbox": "scan.png"}`: a file of the run's inbox, by its path there;
+  - `{"file": "pics/owl.png"}`: a picture of the workspace, as `file` above;
+  - `{"media": "<sha256>"}`: a picture the tenant already holds, by its hash.
+
+  A store source is read with your run's authority when the tree arrives, checked by its bytes (PNG, APNG, JPEG, GIF, WebP or AVIF, never SVG; within `max_picture_mb`, 16384 pixels a side, 100 megapixels and 2000 frames), stripped of its Exif and XMP, and kept once per tenant by its SHA-256. The stored tree then carries the hash beside the source (`"media": "…"`), and the page loads the picture from `./_fluid/media/<sha256>`, which serves only a hash the tree, as shown to that person, names. The surface keeps what it pinned: a later `render` or `patch` with the same source and hash reads nothing again. An image with `src` shows no `svg`, `emoji` or `file`.
+
+The layout of a picture (any of the above but `svg` and `emoji`):
+
+- `fit`: `contain` (the default) or `cover` (fill the box, cropping).
+- `aspect`: `1:1`, `4:3`, `3:2`, `16:9`, `21:9`, `3:4` or `9:16`. The box is reserved before the picture arrives, so the page does not jump.
+- `width`: `xs` (96 px), `sm` (160), `md` (320), `lg` (480), `xl` (720) or `full` (the column).
+- `shape`: `rounded` or `circle` (a square crop).
+- `caption`: text under the picture.
+- `poster`: a source like `src`, shown behind the picture until it loads, and in its place when the person asks for reduced motion (use it for an animated picture).
+
+Pictures load lazily and decode off the page's main thread. One that cannot load (its file gone, its hash no longer held) draws as an empty box, and `Surface op=snapshot` reports it `image_failed`.
+
+`alt` labels the picture for a screen reader. There is no image search and no image generation (RFC HM D4): draw, use emoji, make a file, or pin one from the store.
