@@ -314,6 +314,8 @@ var tableCoverageMap = map[string]tableCoverage{
 		Reason: "not carried: hashes of single-use second-factor recovery codes; a carried code would bypass the second factor on the target"},
 	"auth_invites": {Kind: coverNever, Backends: onBoth,
 		Reason: "not carried: hashes of single-use sign-up codes; a restored live invite would admit a sign-up (or attach a password to a user) on the target"},
+	"gate_invitations": {Kind: coverNever, Backends: onBoth,
+		Reason: "RFC IV: not carried: a restored live invitation would let whoever holds the address sign in as the user on the target; an operator there invites the person again"},
 	"auth_resets": {Kind: coverNever, Backends: onBoth,
 		Reason: "not carried: hashes of single-use password-reset codes; a restored live reset would set a user's password on the target"},
 	// RFC FA P4: the replay cache holds only labels of assertions already

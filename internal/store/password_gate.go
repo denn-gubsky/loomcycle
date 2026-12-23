@@ -387,6 +387,9 @@ type PasswordGateStore interface {
 	//     row holds a single-purpose scope (auth.HoldsSinglePurposeScope): a
 	//     scrape, SCIM or user-management credential gives the subject's
 	//     account nothing a password link could carry onto it.
+	//
+	// The subject's live manager-issued gate invitations (RFC IV) are ended
+	// (ended_at = at) and counted with them.
 	AuthRevokeManagerIssued(ctx context.Context, tenantID, subject string, at time.Time) (int, error)
 
 	// AuthThrottleGet returns a throttle key's failures inside its current
@@ -467,6 +470,9 @@ const (
 	AuthFamilyAppFamilies      = "sign_in_app_families"
 	AuthFamilySCIMUsers        = "sign_in_scim_users"
 	AuthFamilySCIMMemberships  = "sign_in_scim_memberships"
+	// AuthFamilyGateInvitations is the subject's identity-gate invitations
+	// (RFC IV), used and ended ones included: each holds an address.
+	AuthFamilyGateInvitations = "sign_in_gate_invitations"
 	// AuthFamilyGuestMembership is the RFC IP record that a person of another
 	// tenant works here as this subject.
 	AuthFamilyGuestMembership = "guest_membership"
@@ -483,6 +489,6 @@ func AuthSubjectFamilies() []string {
 		AuthFamilyPasskeys, AuthFamilyPasskeyCeremony, AuthFamilyInvites, AuthFamilyResets,
 		AuthFamilyLinkLogins, AuthFamilySessions, AuthFamilyDeviceLogins, AuthFamilyAppCodes,
 		AuthFamilyAppRefreshTokens, AuthFamilyAppFamilies, AuthFamilySCIMMemberships, AuthFamilySCIMUsers,
-		AuthFamilyGuestMembership, AuthFamilyAccount,
+		AuthFamilyGateInvitations, AuthFamilyGuestMembership, AuthFamilyAccount,
 	}
 }

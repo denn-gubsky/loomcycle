@@ -938,8 +938,8 @@ func (s *Store) AuthResetDeleteExpired(ctx context.Context, before time.Time) (i
 	return int(n), err
 }
 
-// AuthRevokeManagerIssued implements store.PasswordGateStore. Both updates
-// run in one transaction, so a failure closes neither kind of link and the
+// AuthRevokeManagerIssued implements store.PasswordGateStore. The updates
+// run in one transaction, so a failure closes no kind of link and the
 // caller's authority-raising write is refused with nothing half-done.
 func (s *Store) AuthRevokeManagerIssued(ctx context.Context, tenantID, subject string, at time.Time) (int, error) {
 	ns := gateStamp(at).UnixNano()
@@ -956,6 +956,9 @@ func (s *Store) AuthRevokeManagerIssued(ctx context.Context, tenantID, subject s
 		`UPDATE auth_invites SET revoked_at = ?1
 		WHERE tenant_id = ?2 AND subject = ?3 AND issued_by_manager = 1
 			AND redeemed_at IS NULL AND revoked_at IS NULL AND expires_at > ?1`,
+		`UPDATE gate_invitations SET ended_at = ?1
+		WHERE tenant_id = ?2 AND subject = ?3 AND issued_by_manager = 1
+			AND used_at IS NULL AND ended_at IS NULL AND expires_at > ?1`,
 	} {
 		res, err := tx.ExecContext(ctx, q, ns, tenantID, subject)
 		if err != nil {
