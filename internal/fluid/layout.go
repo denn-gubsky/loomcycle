@@ -77,6 +77,9 @@ func checkTabs(n *Node) error {
 		return invalidf("node %q: a tabs has at most %d panels, not %d", n.ID, MaxTabs, len(n.Children))
 	}
 	for _, c := range n.Children {
+		if c.Type == "sound" {
+			return invalidf("node %q: a sound is drawn as nothing, so it cannot be a panel of a tabs; put %q beside the tabs", n.ID, c.ID)
+		}
 		if err := requiredText(c, "label", "each panel of a tabs"); err != nil {
 			return invalidf("node %q: panel %q of a tabs needs a label, 1 to %d characters", n.ID, c.ID, MaxLabel)
 		}

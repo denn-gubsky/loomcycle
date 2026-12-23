@@ -118,7 +118,7 @@ func (s *Surface) Description() string {
 		"(live-data types stat, gauge, clock, chart, table and map; a chart's series and a map's trail name their points by pointer; open and render take an initial data object); " +
 		"on maps a gesture to {event, wake, then?, exclusive?, claim?, effects?, share?}, then being patch ops the runtime applies at once when the event fires; on a shared surface, visible_to on a node shows it only to some people, exclusive refuses a gesture on a node changed since the person saw it, and claim lets only the first person take it. What the person does reaches you as messages on <workspace>/events (wake: true, " +
 		"which brings you back while you wait) and <workspace>/input (the rest, delivered with your next turn); only values your tree " +
-		"leaves room for get through. effect draws the eye to a node once on the open pages. snapshot draws the surface as stored in a headless browser and returns its picture and what the page noticed (clipped text, overflow, a picture that did not load), changing nothing. " +
+		"leaves room for get through. effect draws the eye to a node, or plays a sound node, once on the open pages. snapshot draws the surface as stored in a headless browser and returns its picture and what the page noticed (clipped text, overflow, a picture that did not load), changing nothing. " +
 		"Help topic Surface for the node types, and for custom components (type x-<name>, drawn by your file components/<name>.js)."
 }
 
@@ -133,7 +133,7 @@ func (s *Surface) InputSchema() json.RawMessage {
 			"value":          {"description": "act: the value the gesture sends, as a person's would (a choice's value, an input's text)."},
 			"seen_rev":       {"type": "integer", "description": "act: the revision you read the node at (op=state's rev); a node marked exclusive changed since is refused."},
 			"after_view":     {"type": "string", "description": "await: the view op=state or op=await with surface last answered; return once what you see differs from it (default: what you see now). A change hidden from you never differs."},
-			"effects":        {"type": "array", "items": {"type": "object"}, "description": "effect: 1 to 8 of {motion: <node id>, attention: pulse|shake|glow, delay_ms?}, played once now on the pages open on the surface; nothing is stored. Answers delivered, how many pages took them."},
+			"effects":        {"type": "array", "items": {"type": "object"}, "description": "effect: 1 to 8 of {motion: <node id>, attention: pulse|shake|glow, delay_ms?} or {sound: <id of a sound node>, volume?, delay_ms?}, played once now on the pages open on the surface; nothing is stored. Answers delivered, how many pages took them."},
 			"to":             {"type": "array", "items": {"type": "string"}, "description": "effect: only these people's pages, named as in visible_to (owner, participants, viewers, user:<id>, group:<id>); default everyone who sees the nodes."},
 			"timeout_s":      {"type": "integer", "description": "await: how long to wait, at most 600 seconds (default 60)."},
 			"as":             {"type": "object", "description": "snapshot: draw what one person sees on a shared surface: {role: owner|participant|viewer} or {member: <user id>} (a user who holds a role on it); nodes whose visible_to leaves them out are not drawn."},

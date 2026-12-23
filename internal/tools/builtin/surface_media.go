@@ -12,6 +12,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/fluid"
@@ -83,6 +84,14 @@ type shownMedia struct {
 func (s *Surface) pinMedia(ctx context.Context, tenantID string, cur, next fluid.Tree) (tools.Result, bool) {
 	if refusal, ok := s.admitClips(cur, next); !ok {
 		return refusal, false
+	}
+	if !s.Config.Media.SoundsOn() {
+		had := fluid.SoundNodes(cur)
+		for _, id := range fluid.SoundNodes(next) {
+			if !slices.Contains(had, id) {
+				return soundsOff(fmt.Sprintf("node %q", id)), false
+			}
+		}
 	}
 	sites, write := fluid.EditSources(next)
 	if len(sites) == 0 {
@@ -171,7 +180,7 @@ func (s *Surface) pinMedia(ctx context.Context, tenantID string, cur, next fluid
 				}
 				pinned[at] = m
 			}
-			if refusal, ok := fitsNode(site, m.MediaType); !ok {
+			if refusal, ok := s.fitsNode(site, m); !ok {
 				return refusal, false
 			}
 		}
@@ -213,6 +222,8 @@ func (s *Surface) pinSource(ctx context.Context, tenantID, node string, src flui
 		return m, videoOff(node), false
 	case had >= maxPinsPerCommand:
 		return m, workspaceRefusal("media_too_many", fmt.Sprintf("one command pins at most %d store files; send the rest in a later patch", maxPinsPerCommand)), false
+	case as == fluid.SiteSound && !s.Config.Media.SoundsOn():
+		return m, soundsOff(fmt.Sprintf("node %q", node)), false
 	}
 	f := storeFile{size: -1}
 	if src.Kind == fluid.SourceDocument {
@@ -233,6 +244,9 @@ func (s *Surface) pinSource(ctx context.Context, tenantID, node string, src flui
 	}
 	if as == fluid.SitePicture {
 		return s.pinPicture(ctx, tenantID, f)
+	}
+	if as == fluid.SiteSound {
+		return s.pinSound(ctx, tenantID, f)
 	}
 	return s.pinClip(ctx, tenantID, node, f, as)
 }
@@ -305,7 +319,7 @@ func (s *Surface) heldMedia(ctx context.Context, tenantID string, site fluid.Sou
 		// holds, so saying which one it lacks tells nothing more.
 		return m, workspaceRefusal("media_unknown", fmt.Sprintf("this tenant holds no pinned media %s; name a store source (document, volume or inbox) to pin it", sha)), false
 	}
-	refusal, ok := fitsNode(site, m.MediaType)
+	refusal, ok := s.fitsNode(site, m)
 	return m, refusal, ok
 }
 
@@ -347,13 +361,22 @@ func clipExtType(p string) string {
 	return fluid.AudioTypes[ext]
 }
 
-// fitsNode refuses media of a kind the site's node does not show.
-func fitsNode(site fluid.SourceSite, mediaType string) (tools.Result, bool) {
+// fitsNode refuses media of a kind the site's node does not show, and for a
+// sound one kept as something longer or larger.
+func (s *Surface) fitsNode(site fluid.SourceSite, m store.SurfaceMedia) (tools.Result, bool) {
+	mediaType := m.MediaType
 	kind, _, _ := strings.Cut(mediaType, "/")
 	takes := ""
 	switch {
 	case site.Role == fluid.SitePicture && kind != "image":
 		takes = "a picture"
+	case site.Role == fluid.SiteSound && !fluid.IsSoundType(mediaType):
+		takes = "a sound: MP3, Ogg Opus or WAV"
+	case site.Role == fluid.SiteSound:
+		if most, longest := s.soundBounds(); m.Size > most || m.DurationMS > longest.Milliseconds() {
+			return workspaceRefusal("media_too_large", fmt.Sprintf("node %q: a sound is at most %d KiB and %s", site.Node, most>>10, longest)), false
+		}
+		return tools.Result{}, true
 	case site.Role == fluid.SiteCaptions && mediaType != media.TypeVTT:
 		takes = "WebVTT captions"
 	case site.Role == fluid.SiteClip && site.Clip == fluid.TypeVideo && kind != "video":
@@ -518,6 +541,45 @@ func (s *Surface) pinPicture(ctx context.Context, tenantID string, f storeFile) 
 	}
 	return s.keepMedia(ctx, f.name, store.SurfaceMedia{TenantID: tenantID, MediaType: info.MediaType,
 		Width: info.Width, Height: info.Height, Frames: info.Frames, Data: clean}, perTenant)
+}
+
+// soundBounds are the most bytes and the longest a sound may be.
+func (s *Surface) soundBounds() (int64, time.Duration) {
+	kb, sec := s.Config.Media.MaxSoundKB, s.Config.Media.MaxSoundS
+	if kb <= 0 {
+		kb = config.DefaultWorkspaceSurfaceMediaMaxSoundKB
+	}
+	if sec <= 0 {
+		sec = config.DefaultWorkspaceSurfaceMediaMaxSoundS
+	}
+	return int64(kb) << 10, time.Duration(sec) * time.Second
+}
+
+func soundsOff(what string) tools.Result {
+	return workspaceRefusal("sounds_off", what+": a surface plays sounds only when workspace.surface.media.enabled is on and .sounds is not off")
+}
+
+// pinSound reads f, checks it as a sound an effect plays and keeps it in the
+// tenant's media store.
+func (s *Surface) pinSound(ctx context.Context, tenantID string, f storeFile) (m store.SurfaceMedia, refusal tools.Result, ok bool) {
+	most, longest := s.soundBounds()
+	if !fluid.IsSoundType(f.declared) {
+		return m, workspaceRefusal("media_type_refused", f.name+": a sound is an MP3, Ogg Opus or WAV file, and its name ends so"), false
+	}
+	held, err := f.read(ctx, most)
+	if err != nil {
+		return m, workspaceRefusal("media_unavailable", err.Error()), false
+	}
+	b := bytes.Clone(held) // the check edits it
+	info, err := media.CheckEffectSound(b, longest)
+	if err != nil {
+		return m, workspaceRefusal(media.Code(err), fmt.Sprintf("%s: %v", f.name, err)), false
+	}
+	if info.MediaType != f.declared {
+		return m, workspaceRefusal("media_type_refused", fmt.Sprintf("%s is named %s but its bytes are %s", f.name, f.declared, info.MediaType)), false
+	}
+	_, perTenant, _ := s.mediaBounds()
+	return s.keepMedia(ctx, f.name, store.SurfaceMedia{TenantID: tenantID, MediaType: info.MediaType, DurationMS: info.DurationMS, Data: b}, perTenant)
 }
 
 // keepMedia keeps m, checked and small enough to hold whole, under the hash

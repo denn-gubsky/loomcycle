@@ -8,11 +8,12 @@ A host that is a React app does not have to write that half: the npm package `@l
 
 **Client to page.** The page takes a message only when the browser marks it trusted, it comes from the page's parent window (`event.source === window.parent`, and the page is framed), it carries `fluidHost: 1`, and its type is one of these two. Anything else is ignored silently. The client sends with `targetOrigin "*"`, because the page's origin is opaque.
 
-- `context`, at load (after the page's `ready`) and whenever a field changes: `{color_scheme, locale, width, height, reduced_motion, tokens?}`. The page checks each field on its own, and a bad field counts as not given while the others still apply:
+- `context`, at load (after the page's `ready`) and whenever a field changes: `{color_scheme, locale, width, height, reduced_motion, muted?, tokens?}`. The page checks each field on its own, and a bad field counts as not given while the others still apply:
   - `color_scheme` is `light` or `dark` and sets the page's theme;
   - `locale` is a BCP 47 tag of at most 35 characters and sets `<html lang>`;
   - `width` and `height` are numbers from 0 to 100000;
-  - `reduced_motion` is a boolean and overrides the system setting for the page's animations.
+  - `reduced_motion` is a boolean and overrides the system setting for the page's animations;
+  - `muted` is a boolean and turns the page's [sounds](effects.md#sounds) off or on. A value the client sends again changes nothing, so that it does not undo the person's own press on the page.
 
   A context is whole: tokens it no longer sends are removed.
 - `visibility {visible}`, when the surface goes on or off screen.
@@ -22,6 +23,7 @@ A host that is a React app does not have to write that half: the npm package `@l
 - `ready`: sent at load, when the page listens. The client sends `context` now.
 - `size {height}`: the height the page's content wants, in whole pixels, for an inline card. It is sent when the height changes (debounced 100 ms), and it can shrink. The client clamps it to its own bounds.
 - `title {title}`: the tree root's `title` prop after `$host` substitution, trimmed, plain text of at most 200 characters, sent when it changes. A tree without a root `title` sends none.
+- `mute {muted}`: the person turned the page's sounds off or on. A client that wants the choice to last keeps it for the surface and sends it in the next `context`.
 - `attention {}`: the tree changed while the last `visibility` said hidden, sent once per hidden period. The client may mark its tab.
 
 **Tokens.** The client's design tokens make a surface look at home: the page sets each one that passes as a CSS custom property `--lc-<name>` on its root. The rules:

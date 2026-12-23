@@ -31,11 +31,45 @@ const (
 	MaxTreeTriggers = 16
 )
 
-// Effect is one item of a list: a node's attention preset (motion.go).
+// Effect is one item of a list: a node's attention preset (motion.go), or
+// the sound of a sound node (sound.go).
 type Effect struct {
-	Motion    string `json:"motion"`
-	Attention string `json:"attention"`
-	DelayMS   int    `json:"delay_ms,omitempty"`
+	Motion    string `json:"motion,omitempty"`
+	Attention string `json:"attention,omitempty"`
+	Sound     string `json:"sound,omitempty"`
+	// Volume is a sound item's own, nil for its node's.
+	Volume  *float64 `json:"volume,omitempty"`
+	DelayMS int      `json:"delay_ms,omitempty"`
+}
+
+// Target is the id of the node e plays.
+func (e Effect) Target() string {
+	if e.Sound != "" {
+		return e.Sound
+	}
+	return e.Motion
+}
+
+// HasSound reports whether effects plays a sound.
+func HasSound(effects []Effect) bool {
+	for _, e := range effects {
+		if e.Sound != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// lostTarget says why e has nothing to play in a tree whose nodes are types,
+// "" when it has.
+func (e Effect) lostTarget(types map[string]string) string {
+	switch t, ok := types[e.Target()]; {
+	case !ok:
+		return fmt.Sprintf("node %q, which is not in the tree", e.Target())
+	case e.Sound != "" && t != TypeSound:
+		return fmt.Sprintf("node %q as a sound, and it is a %s", e.Sound, t)
+	}
+	return ""
 }
 
 // Trigger is one entry of a node's when.
@@ -59,17 +93,29 @@ func parseEffects(raw json.RawMessage) ([]Effect, error) {
 		var keys map[string]json.RawMessage
 		_ = json.Unmarshal(item, &keys)
 		if _, ok := keys["lottie"]; ok {
-			return nil, fmt.Errorf("effect %d: there is no lottie node yet; use motion", i)
+			return nil, fmt.Errorf("effect %d: there is no lottie node yet; use motion or sound", i)
 		}
 		var e Effect
-		if err := decodeOnly(item, &e, "motion", "attention", "delay_ms"); err != nil {
-			return nil, fmt.Errorf("effect %d must be {motion: <node id>, attention, delay_ms?}: %v", i, err)
-		}
-		if !idPattern.MatchString(e.Motion) {
-			return nil, fmt.Errorf("effect %d: motion is the id of the node to move", i)
-		}
-		if words := motionWords["attention"]; !contains(words, e.Attention) {
-			return nil, fmt.Errorf("effect %d: attention must be one of %s", i, strings.Join(words, ", "))
+		if _, ok := keys["sound"]; ok {
+			if err := decodeOnly(item, &e, "sound", "volume", "delay_ms"); err != nil {
+				return nil, fmt.Errorf("effect %d must be {sound: <node id>, volume?, delay_ms?}: %v", i, err)
+			}
+			if !idPattern.MatchString(e.Sound) {
+				return nil, fmt.Errorf("effect %d: sound is the id of a sound node", i)
+			}
+			if e.Volume != nil && (*e.Volume < 0 || *e.Volume > 1) {
+				return nil, fmt.Errorf("effect %d: %v", i, volumeError{})
+			}
+		} else {
+			if err := decodeOnly(item, &e, "motion", "attention", "delay_ms"); err != nil {
+				return nil, fmt.Errorf("effect %d must be {motion: <node id>, attention, delay_ms?} or {sound: <node id>, volume?, delay_ms?}: %v", i, err)
+			}
+			if !idPattern.MatchString(e.Motion) {
+				return nil, fmt.Errorf("effect %d: motion is the id of the node to move", i)
+			}
+			if words := motionWords["attention"]; !contains(words, e.Attention) {
+				return nil, fmt.Errorf("effect %d: attention must be one of %s", i, strings.Join(words, ", "))
+			}
 		}
 		if e.DelayMS < 0 || e.DelayMS > MaxEffectDelayMS {
 			return nil, fmt.Errorf("effect %d: delay_ms is 0 to %d", i, MaxEffectDelayMS)
@@ -157,7 +203,7 @@ func nodeTriggers(n *Node) ([]Trigger, error) {
 // are not known before it is applied.) was is the tree before, as in
 // checkMotions.
 func checkEffects(was, root *Node, c Command) error {
-	ids := idsOf(root)
+	types := typesOf(root)
 	written := writtenNodes(root, c)
 	for _, n := range written {
 		ts, err := nodeTriggers(n)
@@ -173,8 +219,8 @@ func checkEffects(was, root *Node, c Command) error {
 		}
 		for _, where := range sortedKeys(lists) {
 			for _, e := range lists[where] {
-				if !ids[e.Motion] {
-					return invalidf("node %q: %s: an effect names node %q, which is not in the tree", n.ID, where, e.Motion)
+				if lost := e.lostTarget(types); lost != "" {
+					return invalidf("node %q: %s: an effect names %s", n.ID, where, lost)
 				}
 			}
 		}
@@ -195,10 +241,11 @@ func checkEffects(was, root *Node, c Command) error {
 	return nil
 }
 
-func idsOf(root *Node) map[string]bool {
-	ids := map[string]bool{}
-	walk(root, nil, func(n, _ *Node) bool { ids[n.ID] = true; return true })
-	return ids
+// typesOf is each node's type by its id.
+func typesOf(root *Node) map[string]string {
+	types := map[string]string{}
+	walk(root, nil, func(n, _ *Node) bool { types[n.ID] = n.Type; return true })
+	return types
 }
 
 // dropLostEffects takes out of root the effects whose node it no longer has.
@@ -207,21 +254,21 @@ func idsOf(root *Node) map[string]bool {
 // What a then holds stays as written, as it names what is there when it
 // runs: an op in one may go on naming a node that is gone.
 func dropLostEffects(root *Node) {
-	ids := idsOf(root)
+	types := typesOf(root)
 	walk(root, nil, func(n, _ *Node) bool {
-		keepEffects(n, func(id string) bool { return ids[id] })
+		keepEffects(n, func(e Effect) bool { return e.lostTarget(types) == "" })
 		return true
 	})
 }
 
-// keepEffects leaves n only the effects whose node keep keeps. A when that
+// keepEffects leaves n only the effects keep keeps. A when that
 // does not read (a tree stored before it was a prop) is taken out: it plays
 // nothing, and what it names cannot be told.
-func keepEffects(n *Node, keep func(id string) bool) {
+func keepEffects(n *Node, keep func(Effect) bool) {
 	kept := func(effects []Effect) []Effect {
 		var out []Effect
 		for _, e := range effects {
-			if keep(e.Motion) {
+			if keep(e) {
 				out = append(out, e)
 			}
 		}
@@ -266,9 +313,13 @@ func EffectsFor(t Tree, raw json.RawMessage) ([]Effect, error) {
 	if err != nil {
 		return nil, invalidf("%v", err)
 	}
+	types := map[string]string{}
+	if t.Root != nil {
+		types = typesOf(t.Root)
+	}
 	for _, e := range effects {
-		if FindNode(t, e.Motion) == nil {
-			return nil, fmt.Errorf("%w: %q", ErrEffectTarget, e.Motion)
+		if lost := e.lostTarget(types); lost != "" {
+			return nil, fmt.Errorf("%w: an effect names %s", ErrEffectTarget, lost)
 		}
 	}
 	return effects, nil
@@ -293,7 +344,7 @@ func ShownEffects(t Tree, v Viewer, effects []Effect) []Effect {
 	shown := VisibleTree(t, v)
 	var out []Effect
 	for _, e := range effects {
-		if FindNode(shown, e.Motion) != nil {
+		if FindNode(shown, e.Target()) != nil {
 			out = append(out, e)
 		}
 	}

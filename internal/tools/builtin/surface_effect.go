@@ -26,6 +26,9 @@ func (s *Surface) effect(ctx context.Context, row store.WorkspaceRow, exp store.
 	case err != nil:
 		return workspaceRefusal("invalid_argument", err.Error())
 	}
+	if fluid.HasSound(list) && !s.Config.Media.SoundsOn() {
+		return soundsOff("effects")
+	}
 	if err := fluid.CheckAudience(in.To); err != nil {
 		return workspaceRefusal("invalid_argument", err.Error())
 	}

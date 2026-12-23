@@ -238,7 +238,7 @@ func prune(n *Node, v Viewer, hidden map[string]bool) *Node {
 			c.On[g] = h
 		}
 	}
-	keepEffects(c, func(id string) bool { return !hidden[id] })
+	keepEffects(c, func(e Effect) bool { return !hidden[e.Target()] })
 	for _, k := range n.Children {
 		if v.sees(k) {
 			c.Children = append(c.Children, prune(k, v, hidden))

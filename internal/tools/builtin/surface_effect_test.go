@@ -23,9 +23,10 @@ func TestSurface_EffectPlaysOnTheOpenPages(t *testing.T) {
 	f := newFluidFixture(t)
 	hub := &sentEffects{}
 	f.surface.Effects = hub
+	f.surface.Config.Media.Enabled = true
 	ctx := f.runCtx(t, "alice", "", wsSurface)
 	f.mustOK(t, ctx, `{"op":"open","name":"game"}`)
-	out := f.surfaceOK(t, ctx, `{"op":"open","workspace":"game","tree":{"id":"s","type":"screen","children":[{"id":"score","type":"text","text":"1"}]}}`)
+	out := f.surfaceOK(t, ctx, `{"op":"open","workspace":"game","tree":{"id":"s","type":"screen","children":[{"id":"score","type":"text","text":"1"},{"id":"ding","type":"sound","src":{"file":"ding.mp3"}}]}}`)
 	id, _ := out["exposure_id"].(string)
 	_, before := f.storedTree(t, ctx, "game")
 
@@ -37,9 +38,17 @@ func TestSurface_EffectPlaysOnTheOpenPages(t *testing.T) {
 	if want := `[{"exposure":"` + id + `","effects":[{"motion":"score","attention":"glow","delay_ms":40}],"to":["user:bob","owner"]}]`; string(b) != want {
 		t.Errorf("sent %s, want %s", b, want)
 	}
+	f.surfaceOK(t, ctx, `{"op":"effect","workspace":"game","effects":[{"sound":"ding","volume":0}]}`)
+	b, _ = json.Marshal(hub.plays[1].Effects)
+	if string(b) != `[{"sound":"ding","volume":0}]` {
+		t.Errorf("sent the sound as %s", b)
+	}
+	off := false
+	f.surface.Config.Media.Sounds = &off
 	for args, code := range map[string]string{
-		``:              "invalid_argument",
-		`,"effects":[]`: "invalid_argument",
+		`,"effects":[{"sound":"ding"}]`: "sounds_off",
+		``:                              "invalid_argument",
+		`,"effects":[]`:                 "invalid_argument",
 		`,"effects":[{"motion":"score","attention":"spin"}]`:              "invalid_argument",
 		`,"effects":[{"motion":"gone","attention":"glow"}]`:               "effect_target_missing",
 		`,"to":["bob"],"effects":[{"motion":"score","attention":"glow"}]`: "invalid_argument",
@@ -51,7 +60,7 @@ func TestSurface_EffectPlaysOnTheOpenPages(t *testing.T) {
 			t.Errorf("%s: %s, want %s", args, res.Text, code)
 		}
 	}
-	if len(hub.plays) != 1 {
+	if len(hub.plays) != 2 {
 		t.Errorf("a refused call sent effects: %d", len(hub.plays))
 	}
 	if _, after := f.storedTree(t, ctx, "game"); *after.FluidTree != *before.FluidTree {

@@ -142,6 +142,8 @@ func (s *Server) fluidSurface(x *exposureHandler, w http.ResponseWriter, r *http
 		fluidStream(x, w, r, stored, p, frame, func(ctx context.Context, d *string) *string {
 			return s.fluidMemberDesign(ctx, row, stored, p.Subject, d)
 		}, s.fluidPresence(x, row, p), s.fluidEffects)
+	case strings.HasPrefix(rest, fluidFilesPath) && clipType != "" && asSound(r):
+		s.fluidLiveSound(x, w, r, e, row, clip)
 	case strings.HasPrefix(rest, fluidFilesPath) && clipType != "" && e.Parked():
 		s.fluidParkedClip(x, w, r, e, clip, clipType)
 	case strings.HasPrefix(rest, fluidFilesPath) && clipType != "":
@@ -290,6 +292,10 @@ func (s *Server) fluidMedia(x *exposureHandler, w http.ResponseWriter, r *http.R
 		return
 	}
 	t, err := fluid.ParseTree([]byte(*e.FluidTree))
+	if err == nil && asSound(r) {
+		s.fluidPinnedSound(x, w, r, row, t, sha)
+		return
+	}
 	if err == nil && slices.Contains(fluid.ClipMedia(t), sha) && !slices.Contains(fluid.PictureMedia(t), sha) {
 		s.fluidPinnedClip(x, w, r, row, sha)
 		return

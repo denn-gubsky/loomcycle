@@ -39,6 +39,7 @@ The catalog, version 1, with what each type's events may carry (the **value rule
 | `gallery` | `label`, `layout` (`grid`, the default, or `row`), `columns` (1 to 6, default 3), `aspect` (as an image's, default `1:1`); its children are `image` nodes, at most 60 | — | — |
 | `video` | `src` or `sources`; `label`, `poster`, `captions`, `controls`, `autoplay`, `loop`, `muted`, `start`, `end`, `fit`, `aspect` ([Video and sound](video-and-sound.md)) | `play`, `pause`, `seek`, `ended` | the position in seconds; `ended` none |
 | `audio` | `src` or `sources`; `label`, `controls`, `autoplay`, `loop`, `muted`, `start`, `end` | `play`, `pause`, `seek`, `ended` | the same |
+| `sound` | `src`, `volume`, `label`; drawn as nothing, played by an [effect](effects.md#sounds) | | |
 | `progress` | `value`, `max` (default 1) | — | — |
 | `badge` | `text`, `tone` (`good`, `warn`, `bad`) | — | — |
 | `stat` | `label`, `value`, `delta`, `good` (`up` or `down`), `spark` (numbers), `format` (see [Live data](live-data.md#live-data-the-data-model-from-stat-gauge-and-clock-rfc-hr-p1)) | — | — |
