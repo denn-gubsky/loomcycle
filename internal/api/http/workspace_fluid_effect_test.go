@@ -12,7 +12,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/coord"
 	"github.com/denn-gubsky/loomcycle/internal/fluid"
-	"github.com/denn-gubsky/loomcycle/internal/fluid/effects"
+	"github.com/denn-gubsky/loomcycle/internal/fluideffects"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/lifecycle"
 )
 
@@ -26,13 +26,13 @@ const effectTree = `{"rev":3,"root":{"id":"s1","type":"screen","children":[
 
 type effectFixture struct {
 	*sharedFixture
-	hub              *effects.Hub
+	hub              *fluideffects.Hub
 	alice, bob, erin *syncRecorder
 }
 
 func newEffectFixture(t *testing.T) *effectFixture {
 	t.Helper()
-	f := &effectFixture{sharedFixture: newSharedFixture(t, effectTree, lifecycle.SharingLimits{}), hub: effects.NewHub()}
+	f := &effectFixture{sharedFixture: newSharedFixture(t, effectTree, lifecycle.SharingLimits{}), hub: fluideffects.NewHub()}
 	f.srv.SetFluidEffects(f.hub)
 	f.share(t, lifecycle.MemberEntry{Kind: "user", ID: "erin", Role: "viewer"})
 	f.alice, f.bob, f.erin = f.streamAs(t, alice, sharedBase), f.streamAs(t, bob, sharedBase), f.streamAs(t, erin, sharedBase)
@@ -50,7 +50,7 @@ func newEffectFixture(t *testing.T) *effectFixture {
 
 func (f *effectFixture) send(t *testing.T, node string, to ...string) int {
 	t.Helper()
-	return f.hub.Send(context.Background(), f.storedTree(t), effects.Play{Exposure: sharedID, To: to, Effects: []fluid.Effect{{Motion: node, Attention: "pulse", DelayMS: 7}}})
+	return f.hub.Send(context.Background(), f.storedTree(t), fluideffects.Play{Exposure: sharedID, To: to, Effects: []fluid.Effect{{Motion: node, Attention: "pulse", DelayMS: 7}}})
 }
 
 // An effect goes to the pages of the people it is for who see its node.
@@ -155,7 +155,7 @@ func TestFluidEffect_FromAnotherReplicaIsHeldToEachPerson(t *testing.T) {
 	if err := f.hub.Join(t.Context(), other); err != nil {
 		t.Fatal(err)
 	}
-	play := func(delay int, node string, p effects.Play) {
+	play := func(delay int, node string, p fluideffects.Play) {
 		p.Exposure, p.Effects = sharedID, []fluid.Effect{{Motion: node, Attention: "shake", DelayMS: delay}}
 		b, _ := json.Marshal(p)
 		other.in <- coord.Event{Payload: b}
@@ -163,10 +163,10 @@ func TestFluidEffect_FromAnotherReplicaIsHeldToEachPerson(t *testing.T) {
 	got := func(w *syncRecorder, delay int) bool {
 		return strings.Contains(w.body(), fmt.Sprintf(`"delay_ms":%d}`, delay))
 	}
-	play(11, "mine", effects.Play{})
-	play(12, "all", effects.Play{To: []string{"user:erin"}})
-	play(13, "all", effects.Play{NotSubject: "bob"})
-	play(14, "all", effects.Play{})
+	play(11, "mine", fluideffects.Play{})
+	play(12, "all", fluideffects.Play{To: []string{"user:erin"}})
+	play(13, "all", fluideffects.Play{NotSubject: "bob"})
+	play(14, "all", fluideffects.Play{})
 	for _, c := range []struct {
 		who  string
 		w    *syncRecorder

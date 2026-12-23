@@ -11,7 +11,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/credential"
 	"github.com/denn-gubsky/loomcycle/internal/fluid"
-	"github.com/denn-gubsky/loomcycle/internal/fluid/effects"
+	"github.com/denn-gubsky/loomcycle/internal/fluideffects"
 	"github.com/denn-gubsky/loomcycle/internal/gitsource"
 	"github.com/denn-gubsky/loomcycle/internal/lookup"
 	memory "github.com/denn-gubsky/loomcycle/internal/memory"
@@ -493,7 +493,7 @@ func (b *boot) wireWorkspaceLink() {
 		b.srv.SetFluidIntake(h, b.storeIface, fluid.Limits{MaxNodes: surface.MaxNodes, MaxTreeBytes: surface.MaxTreeBytes})
 		// An agent member's act takes the same intake as a person's
 		// gesture (RFC IH §6.10).
-		b.fluidEffects = effects.NewHub()
+		b.fluidEffects = fluideffects.NewHub()
 		b.srv.SetFluidEffects(b.fluidEffects)
 		if b.surfaceTool != nil {
 			b.surfaceTool.Actor = b.srv

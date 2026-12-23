@@ -39,8 +39,8 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/fluid"
-	"github.com/denn-gubsky/loomcycle/internal/fluid/effects"
 	"github.com/denn-gubsky/loomcycle/internal/fluid/shell"
+	"github.com/denn-gubsky/loomcycle/internal/fluideffects"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/workspace"
 	"github.com/denn-gubsky/loomcycle/internal/workspacelink"
@@ -108,7 +108,7 @@ func (s *Server) SetFluidIntake(h *workspacelink.Handler, trees fluidTreeWriter,
 
 // SetFluidEffects sets the hub that carries one-off effects to the surfaces'
 // open pages (RFC IR §11). Boot wiring only; without it none is sent.
-func (s *Server) SetFluidEffects(h *effects.Hub) { s.fluidEffects = h }
+func (s *Server) SetFluidEffects(h *fluideffects.Hub) { s.fluidEffects = h }
 
 // fluidSurface serves every path of a surface's exposure, and reports
 // whether the exposure is a surface: anything else goes on to the
@@ -443,7 +443,7 @@ func storedText(s *string) string {
 // groups are read again on every recheck, so a node shown to a group they
 // joined or left is sent or taken back then.
 func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e store.WorkspaceExposure, p auth.Principal, frame *frameAdmission,
-	memberDesign func(context.Context, *string) *string, presence func(context.Context, store.WorkspaceExposure, presenceMark), hub *effects.Hub) {
+	memberDesign func(context.Context, *string) *string, presence func(context.Context, store.WorkspaceExposure, presenceMark), hub *fluideffects.Hub) {
 	if x.reauth == nil || x.expiry == nil {
 		http.Error(w, "the page's stream cannot be checked on this server", http.StatusServiceUnavailable)
 		return
@@ -553,11 +553,11 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 	var now atomic.Pointer[store.WorkspaceExposure]
 	admitted := who
 	now.Store(&admitted)
-	page, leave := hub.Open(e.ID, func(ctx context.Context, t fluid.Tree, play effects.Play) bool {
+	page, leave := hub.Open(e.ID, func(ctx context.Context, t fluid.Tree, play fluideffects.Play) bool {
 		return len(fluidPlayFor(ctx, x, *now.Load(), p, t, play)) > 0
 	})
 	defer leave()
-	var plays []effects.Play
+	var plays []fluideffects.Play
 	recheck := time.NewTicker(every)
 	defer recheck.Stop()
 	poll, quiet := time.NewTicker(fluidStreamPoll), time.Now()

@@ -16,7 +16,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/fluid"
-	"github.com/denn-gubsky/loomcycle/internal/fluid/effects"
+	"github.com/denn-gubsky/loomcycle/internal/fluideffects"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/workspacelink"
 	"github.com/denn-gubsky/loomcycle/internal/wsspec"
@@ -191,7 +191,7 @@ func (s *Server) fluidShareEffects(ctx context.Context, in fluidEventIn, m fluid
 	if len(list) == 0 {
 		return
 	}
-	play := effects.Play{Exposure: in.e.ID, Effects: list}
+	play := fluideffects.Play{Exposure: in.e.ID, Effects: list}
 	if in.person.Agent == "" {
 		play.NotSubject = in.claimer
 	}

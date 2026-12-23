@@ -1,8 +1,8 @@
-// Package effects carries one-off effects (RFC IR §11) to the pages that
+// Package fluideffects carries one-off effects (RFC IR §11) to the pages that
 // have a surface open: those an agent sends with Surface op=effect, and those
 // of a person's gesture marked share. Nothing is stored. A page that is not
 // open, or that is behind, misses them.
-package effects
+package fluideffects
 
 import (
 	"context"
