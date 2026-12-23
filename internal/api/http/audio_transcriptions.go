@@ -118,17 +118,23 @@ func (s *Server) handleAudioTranscriptions(w http.ResponseWriter, r *http.Reques
 		Config:  stt.Config.STT,
 		Ledger:  stt.Ledger,
 		Scratch: func(context.Context) (string, error) { return scratch, nil },
-		Slot:    queue.take,
+		Slot:    s.audioSlot(queue, &s.audioQ.ownTrans),
 		Convert: s.converter,
 	}
 	plan, err := sttpass.Prepare(ctx, deps, caps, src, form.size, sniffed)
 	if err != nil {
+		if writeAudioModelError(ctx, w, err) {
+			return
+		}
 		writeTranscriptionPrepareError(ctx, w, stt.Engine, err)
 		return
 	}
 	p := sttpass.Run(ctx, deps, plan, src, opts, caps, []*transcribe.Budget{transcribe.NewBudget(caps)})
 	if fail := p.Failure(); fail != nil {
 		if r.Context().Err() != nil {
+			return
+		}
+		if p.CapErr == nil && writeAudioModelError(ctx, w, fail) {
 			return
 		}
 		switch {

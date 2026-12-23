@@ -486,6 +486,24 @@ describe("a provider of the tenant's own", () => {
   });
 });
 
+describe("a speech alias", () => {
+  it("can be pointed at another model, keeps its kind, and cannot be hidden", async () => {
+    const c = config();
+    const speech = { provider: "primary", model: "tts-1", kind: "synthesizer", source: "yaml" as const };
+    c.effective!.models["voice"] = speech;
+    c.inherited!.models["voice"] = speech;
+    answers["GET /v1/_model_config"] = () => [200, c];
+    await mount();
+    await click([...el.querySelectorAll<HTMLElement>(".etree-name")].find((x) => x.textContent === "voice")!);
+    expect(has("Hide")).toBe(false);
+    expect(has("Try it")).toBe(false);
+    expect(text()).toContain("per million characters");
+    await pick("primary", "tts-1-hd", "Use this");
+    await click(button("Save"));
+    expect(patches()[0]!.body!.patch).toEqual({ models: { voice: { provider: "primary", model: "tts-1-hd", kind: "synthesizer" } } });
+  });
+});
+
 describe("an admin", () => {
   it("edits the layer on screen, not the tenant typed since", async () => {
     answers["GET /v1/_model_config"] = (c) => [200, c.url.includes("scope=deployment") ? config({ scope: "deployment", tenant: undefined, policy: undefined }) : config({ tenant: new URLSearchParams(c.url.split("?")[1]).get("tenant") ?? "acme" })];

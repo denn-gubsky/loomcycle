@@ -5,7 +5,6 @@ import (
 	"errors"
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
-	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/builtin"
 	"github.com/denn-gubsky/loomcycle/internal/transcribe"
@@ -26,12 +25,10 @@ func (s *Server) FileOCR() (*builtin.FileOCR, error) {
 		return nil, errors.New("transcription.ocr: only the vision engine is built")
 	}
 	engine, err := vision.New(vision.Options{
-		Config:  *t.OCR,
-		Resolve: s.ResolveOCRModel,
-		Provider: func(ctx context.Context, id string) (providers.Provider, error) {
-			return s.providerFor(ctx, tools.RunIdentity(ctx).TenantID, id)
-		},
-		Images: s.converter,
+		Config:   *t.OCR,
+		Resolve:  s.ResolveOCRModel,
+		Provider: s.providerForCaller,
+		Images:   s.converter,
 	})
 	if err != nil {
 		return nil, err

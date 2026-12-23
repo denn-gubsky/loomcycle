@@ -494,6 +494,9 @@ func modelConfigWire(e *modelconfig.Effective) *connector.ModelConfigView {
 	}
 	for name, ref := range c.Models {
 		path := "models." + name
+		if stt := c.Transcription.STT; stt != nil && stt.Model == name && ref.Provider == "" {
+			ref.Provider = stt.Provider // such an alias may leave it to transcription.stt
+		}
 		v.Models[name] = connector.ModelConfigAlias{Provider: ref.Provider, Model: ref.Model, ModelPattern: ref.ModelPattern, Kind: ref.Kind,
 			Source: e.Source(path), Problem: problems[path]}
 	}

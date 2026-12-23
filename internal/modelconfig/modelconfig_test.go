@@ -678,3 +678,47 @@ func TestBuild_ATenantCannotTurnFallbackOnOverCode(t *testing.T) {
 		t.Errorf("a list of models: %s", problemText(e))
 	}
 }
+
+func audioBase() *config.Config {
+	c := base()
+	c.Models["voice"] = config.ModelRef{Provider: "openai", Model: "tts-1", Kind: config.ModelKindSynthesizer}
+	c.Models["ears"] = config.ModelRef{Provider: "openai", Model: "whisper-1", Kind: config.ModelKindTranscriber}
+	return c
+}
+
+func TestBuild_ASpeechAliasMayPointAtAnotherModelOfItsKind(t *testing.T) {
+	doc := layer(t, `{"providers":{"gw":{"driver":"openai","base_url":"https://llm.acme.example/v1"}},
+	  "models":{"voice":{"provider":"openai","model":"tts-1-hd","kind":"synthesizer"},"ears":{"provider":"gw","model":"whisper-xl","kind":"transcriber"}}}`)
+	policy := DefaultPolicy()
+	policy.OwnProviders = true
+	e := Build(audioBase(), nil, doc, policy)
+	if p := problemText(e); p != "" {
+		t.Fatal(p)
+	}
+	if v, s := e.Config.Models["voice"], e.Config.Models["ears"]; v.Model != "tts-1-hd" || v.Kind != "synthesizer" || s.Provider != "gw" || s.Kind != "transcriber" {
+		t.Errorf("voice %+v, ears %+v", v, s)
+	}
+	for name, tc := range map[string]struct{ doc, says string }{
+		"no kind":           {`{"models":{"voice":{"provider":"openai","model":"tts-1-hd"}}}`, "give the new one that kind"},
+		"another kind":      {`{"models":{"voice":{"provider":"openai","model":"w","kind":"transcriber"}}}`, "kind: synthesizer"},
+		"a chat alias":      {`{"models":{"sonnet":{"provider":"openai","model":"tts-1","kind":"synthesizer"}}}`, "nothing would use it"},
+		"a new alias":       {`{"models":{"voice2":{"provider":"openai","model":"tts-1","kind":"synthesizer"}}}`, "nothing would use it"},
+		"another driver":    {`{"models":{"voice":{"provider":"anthropic","model":"m","kind":"synthesizer"}}}`, "openai driver"},
+		"a pattern":         {`{"models":{"voice":{"provider":"openai","model_pattern":"tts*","kind":"synthesizer"}}}`, "must name its model"},
+		"hidden":            {`{"hide":{"models":["voice"]}}`, "cannot be hidden"},
+		"no model for chat": {`{"tiers":{"low":["voice"]}}`, "kind: synthesizer"},
+	} {
+		if p := problemText(Build(audioBase(), nil, layer(t, tc.doc), DefaultPolicy())); !strings.Contains(p, tc.says) {
+			t.Errorf("%s: want %q, got %q", name, tc.says, p)
+		}
+	}
+	narrow := DefaultPolicy()
+	narrow.Models = []string{"gpt-*"}
+	if p := problemText(Build(audioBase(), nil, layer(t, `{"models":{"voice":{"provider":"openai","model":"tts-1-hd","kind":"synthesizer"}}}`), narrow)); p == "" {
+		t.Error("the policy's models do not limit a speech alias")
+	}
+	// The operator took the alias away: the entry says so and breaks no other.
+	if err := Build(base(), nil, doc, policy).ModelProblem("", "ears"); err == nil {
+		t.Error("an alias the operator no longer has is still usable")
+	}
+}

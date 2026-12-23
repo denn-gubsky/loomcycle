@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 
@@ -189,5 +190,36 @@ func TestOwnProvider_WithoutAKeyIsStillTheTenants(t *testing.T) {
 	o.Key = nil
 	if u, err := callOnce(t, o, providers.Request{Model: "m"}); err != nil || u == nil || u.CredentialSource != "tenant" {
 		t.Errorf("%+v, %v", u, err)
+	}
+}
+
+// An answer to a transcription begins only when the work is done: the
+// provider's header timeout is for chat. The other guards stay.
+func TestOwnProvider_AudioWaitsPastTheHeaderTimeout(t *testing.T) {
+	redirect := false
+	o := endpoint(t, "openai", func(w http.ResponseWriter, r *http.Request) {
+		if redirect {
+			http.Redirect(w, r, "https://elsewhere.example/", http.StatusTemporaryRedirect)
+			return
+		}
+		time.Sleep(300 * time.Millisecond)
+		_, _ = w.Write([]byte(`{"text":"heard"}`))
+	})
+	o.HeaderTimeout = 50 * time.Millisecond
+	p, err := OwnProvider(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at, ok := providers.As[providers.AudioTranscriber](p)
+	if !ok {
+		t.Fatal("no transcription")
+	}
+	req := providers.AudioRequest{Model: "whisper", File: []byte("RIFF"), Filename: "a.wav"}
+	if _, err := at.TranscribeAudio(t.Context(), req); err != nil {
+		t.Errorf("a slow answer: %v", err)
+	}
+	redirect = true
+	if _, err := at.TranscribeAudio(t.Context(), req); err == nil || !strings.Contains(err.Error(), "redirect") {
+		t.Errorf("a redirect: %v", err)
 	}
 }

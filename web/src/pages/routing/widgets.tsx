@@ -178,6 +178,8 @@ export function NumberField({
 }
 
 const PRICE_FIELDS = ["input", "output", "cache_read", "cache_write"] as const;
+/** A speech model is billed by its tokens, the minute or the character. */
+const AUDIO_PRICE_FIELDS = ["input", "output", "per_minute", "per_million_chars"] as const;
 
 /** A model's price, folded. Editing one field writes the whole price, because a
  *  layer replaces a price whole. */
@@ -186,6 +188,7 @@ export function PriceRow({
   view,
   own,
   canEdit,
+  audio,
   onChange,
 }: {
   /** provider/model. */
@@ -194,6 +197,8 @@ export function PriceRow({
   /** This layer sets the price. */
   own: boolean;
   canEdit: boolean;
+  /** It speaks or transcribes. */
+  audio?: boolean;
   onChange: (p: ModelConfigPriceInput | null) => void;
 }) {
   const t = useCostT();
@@ -204,12 +209,17 @@ export function PriceRow({
   return (
     <details className="routing-price">
       <summary>
-        {price
+        {price && audio && (price.per_minute || price.per_million_chars)
+          ? t(price.per_minute ? "cost.routing.edit.pricePerMinute" : "cost.routing.edit.pricePerChars", {
+              price: money(price.per_minute || price.per_million_chars),
+              currency,
+            })
+          : price
           ? t("cost.routing.edit.price", { input: money(price.input), output: money(price.output), currency })
           : t("cost.routing.edit.noPrice")}
       </summary>
       <div className="routing-price-fields">
-        {PRICE_FIELDS.map((k) => (
+        {(audio ? AUDIO_PRICE_FIELDS : PRICE_FIELDS).map((k) => (
           <NumberField
             key={k}
             label={t(`cost.routing.edit.price.${k}`)}

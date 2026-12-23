@@ -455,11 +455,24 @@ export function AliasPane({ p, name }: { p: PaneProps; name: string }) {
   const a = p.view.models[name];
   const was = p.inherited.models[name];
   const chat = !a?.kind || a.kind === "chat";
+  const audio = a?.kind === "synthesizer" || a?.kind === "transcriber";
+  const mine = name in (p.draft.models ?? {});
   const pair = a?.provider && a.model ? `${a.provider}/${a.model}` : "";
   return (
     <Detail
       crumbs={[{ label: t("cost.routing.edit.aliases"), onClick: () => p.select({ kind: "overview" }) }, { label: name }]}
-      actions={chat && <EntryActions p={p} block="models" name={name} after={() => p.select({ kind: "overview" })} />}
+      actions={
+        chat ? (
+          <EntryActions p={p} block="models" name={name} after={() => p.select({ kind: "overview" })} />
+        ) : (
+          // It cannot be hidden: the operator's speech settings name it.
+          audio && mine && p.canEdit && (
+            <button type="button" onClick={() => p.edit(resetEntry(p.draft, "models", name))}>
+              {t("cost.routing.edit.reset")}
+            </button>
+          )
+        )
+      }
     >
       <Problem text={problemAt(p.problems, `models.${name}`) ?? a?.problem} />
       {!a ? (
@@ -476,8 +489,9 @@ export function AliasPane({ p, name }: { p: PaneProps; name: string }) {
               [t("cost.routing.edit.inheritedLabel"), name in (p.draft.models ?? {}) && was ? <code key="w">{`${was.provider}/${was.model ?? was.model_pattern}`}</code> : null],
             ]}
           />
-          {chat && pair && (
+          {(chat || audio) && pair && (
             <PriceRow
+              audio={audio}
               pair={pair}
               view={p.view}
               own={pair in (p.draft.pricing?.models ?? {})}
@@ -486,17 +500,17 @@ export function AliasPane({ p, name }: { p: PaneProps; name: string }) {
             />
           )}
           {chat && p.canEdit && a.provider && <TryModel key={pair} target={p.target} c={a.model ? { provider: a.provider, model: a.model } : { alias: name }} />}
-          {!chat && <p className="settings-help">{t("cost.routing.edit.notChat")}</p>}
-          {chat && p.canEdit && (
+          {!chat && <p className="settings-help">{t(audio ? "cost.routing.edit.audioAlias" : "cost.routing.edit.notChat")}</p>}
+          {(chat || audio) && p.canEdit && (
             <>
               <div className="console-section-label">{t("cost.routing.edit.pointElsewhere")}</div>
               <ModelPicker
                 models={p.models}
-                providers={p.providers}
+                providers={audio ? p.providers.filter((x) => x.driver === "openai") : p.providers}
                 view={p.view}
                 withAlias={false}
                 submit={t("cost.routing.edit.use")}
-                onPick={(c) => p.edit(setAlias(p.draft, name, c.provider!, c.model!))}
+                onPick={(c) => p.edit(setAlias(p.draft, name, c.provider!, c.model!, a.kind))}
               />
             </>
           )}

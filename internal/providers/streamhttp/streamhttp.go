@@ -91,11 +91,22 @@ func NewClient(headerTimeout time.Duration) *http.Client {
 	}
 }
 
+// PatientTransport is a transport that can copy itself without its
+// response-header timeout.
+type PatientTransport interface {
+	http.RoundTripper
+	WithoutHeaderTimeout() http.RoundTripper
+}
+
 // WithoutHeaderTimeout is c without its response-header timeout, for a call
 // whose answer begins only when the work is done; the caller's ctx bounds it.
-// The Transport is copied, keeping its proxy and TLS settings. A client whose
-// Transport is not an *http.Transport (a test's) is returned as it is.
+// The Transport is copied, keeping its proxy and TLS settings. One that wraps an
+// *http.Transport gives its own copy (PatientTransport), so what it guards stays
+// guarded. A client with any other Transport (a test's) is returned as it is.
 func WithoutHeaderTimeout(c *http.Client) *http.Client {
+	if w, ok := c.Transport.(PatientTransport); ok {
+		return &http.Client{Transport: w.WithoutHeaderTimeout(), CheckRedirect: c.CheckRedirect, Jar: c.Jar}
+	}
 	t, ok := c.Transport.(*http.Transport)
 	if !ok || t.ResponseHeaderTimeout <= 0 {
 		return c

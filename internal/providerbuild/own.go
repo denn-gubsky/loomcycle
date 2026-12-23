@@ -139,6 +139,14 @@ func (t boundedTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	return resp, err
 }
 
+// WithoutHeaderTimeout is t for a call whose answer begins only when the work is
+// done, such as a transcription (streamhttp.PatientTransport).
+func (t boundedTransport) WithoutHeaderTimeout() http.RoundTripper {
+	inner := t.inner.Clone()
+	inner.ResponseHeaderTimeout = 0
+	return boundedTransport{base: t.base, inner: inner}
+}
+
 type boundedBody struct {
 	io.ReadCloser
 	left int64

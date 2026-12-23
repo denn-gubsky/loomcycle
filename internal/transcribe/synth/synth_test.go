@@ -95,7 +95,7 @@ func deps(cfg *config.SpeechConfig, e *engine, l *ledger) Deps {
 		Resolve: func(_ context.Context, alias string) (string, string, error) {
 			return "speech-local", "model-of-" + alias, nil
 		},
-		Provider: func(string) (providers.Provider, error) { return e, nil },
+		Provider: func(context.Context, string) (providers.Provider, error) { return e, nil },
 		Ledger:   l,
 	}
 }
@@ -185,7 +185,7 @@ func TestRun_SplitsJoinsAndChargesEachPiece(t *testing.T) {
 	e, l := &engine{}, &ledger{}
 	d := deps(cfg, e, l)
 	slots := 0
-	d.Slot = func(context.Context) (func(), error) { slots++; return func() {}, nil }
+	d.Slot = func(context.Context, string) (func(), error) { slots++; return func() {}, nil }
 	b := speech.NewBudget(caps)
 	res, err := Run(context.Background(), d, job, []*speech.Budget{b})
 	if err != nil {

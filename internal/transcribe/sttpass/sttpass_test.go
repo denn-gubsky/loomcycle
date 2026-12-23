@@ -76,7 +76,7 @@ func TestRun_TakesASlotPerRequestAndReleasesIt(t *testing.T) {
 	d := minuteChunks(e)
 	var mu sync.Mutex
 	held, most, taken, given := 0, 0, 0, 0
-	d.Slot = func(context.Context) (func(), error) {
+	d.Slot = func(context.Context, string) (func(), error) {
 		mu.Lock()
 		defer mu.Unlock()
 		held++
@@ -103,7 +103,7 @@ func TestRun_RefusedSlotStopsBeforeTheRequestAndGivesTheSecondsBack(t *testing.T
 	e := &engine{}
 	d := minuteChunks(e)
 	n := 0
-	d.Slot = func(ctx context.Context) (func(), error) {
+	d.Slot = func(ctx context.Context, _ string) (func(), error) {
 		if n++; n == 2 {
 			return nil, context.Canceled
 		}

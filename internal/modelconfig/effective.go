@@ -364,7 +364,7 @@ func (b *builder) hide(l *Layer, source string) {
 			// naming it is still broken.
 			continue
 		}
-		b.checkShadow(path, ref, source)
+		b.checkShadow(path, ref, "", source)
 		_, beside := ref.BesideProvider()
 		b.e.hidden[name] = hiddenAlias{by: source, beside: beside}
 		b.gone.models[name] = ref
@@ -440,14 +440,50 @@ func (b *builder) checkPriority(path string, order []string, source string) {
 }
 
 // checkShadow refuses to replace or hide an operator alias this layer must not
-// touch: one that runs agents as code (checkRunsCode), and one of a kind the
-// layers do not carry yet.
-func (b *builder) checkShadow(path string, was config.ModelRef, source string) {
+// touch: one that runs agents as code (checkRunsCode), and one that something
+// other than an agent calls. to is the kind it would become, "" when hidden: a
+// speech alias may only become another of its kind (checkAudio).
+func (b *builder) checkShadow(path string, was config.ModelRef, to, source string) {
 	if source == SourceTenant && RunsCode(b.e.Config, was.Provider) {
 		b.problem(path, "the operator's alias of this name runs agents as code (provider %q), which a tenant may not change", was.Provider)
 	}
-	if was.Kind != "" && was.Kind != config.ModelKindChat {
-		b.problem(path, "the alias it replaces or hides is kind: %s, and only chat models can be changed here", was.Kind)
+	switch {
+	case was.Kind == "" || was.Kind == config.ModelKindChat:
+	case !audioKind(was.Kind):
+		b.problem(path, "the alias it replaces or hides is kind: %s, and only chat, speech and transcription models can be changed here", was.Kind)
+	case to == "":
+		b.problem(path, "the alias is kind: %s and cannot be hidden, because the operator's settings name it: point it at another model", was.Kind)
+	case to != was.Kind:
+		b.problem(path, "the alias it replaces is kind: %s: give the new one that kind", was.Kind)
+	}
+}
+
+// audioKind reports a kind the operator's speech and transcription settings
+// name an alias of. Generated media follows once RFC IT's build has settled.
+func audioKind(kind string) bool {
+	return kind == config.ModelKindSynthesizer || kind == config.ModelKindTranscriber
+}
+
+// checkAudio holds a speech or transcription alias to what config load holds
+// the YAML's to: a named model, on the one driver with those endpoints.
+func (b *builder) checkAudio(path, name string, a Alias, source string) {
+	if b.was[name].Kind != a.Kind {
+		b.problem(path, "the operator's configuration has no alias of this name with kind: %s, so nothing would use it", a.Kind)
+		return
+	}
+	if a.Model == "" {
+		b.problem(path, "a kind: %s alias must name its model", a.Kind)
+		return
+	}
+	if b.refusesProvider(a.Provider, source) != "" {
+		return // checkUse says why
+	}
+	driver := a.Provider
+	if p, ok := b.e.Config.Providers[a.Provider]; ok {
+		driver = p.Driver
+	}
+	if driver != "openai" {
+		b.problem(path, "provider %q is on the %q driver, and only a provider on the openai driver serves kind: %s", a.Provider, driver, a.Kind)
 	}
 }
 
@@ -456,7 +492,7 @@ func (b *builder) checkAlias(path, name string, a Alias, source string) {
 		b.problem(path, "%s", msg)
 	}
 	if was, ok := b.was[name]; ok {
-		b.checkShadow(path, was, source)
+		b.checkShadow(path, was, cmp.Or(a.Kind, config.ModelKindChat), source)
 	}
 	if a.Provider == "" {
 		b.problem(path, "provider is required")
@@ -470,8 +506,11 @@ func (b *builder) checkAlias(path, name string, a Alias, source string) {
 			b.problem(path, "invalid model_pattern %q: %v", a.ModelPattern, err)
 		}
 	}
-	if a.Kind != "" && a.Kind != config.ModelKindChat {
-		b.problem(path, "kind %q: only chat models can be configured here", a.Kind)
+	switch {
+	case audioKind(a.Kind):
+		b.checkAudio(path, name, a, source)
+	case a.Kind != "" && a.Kind != config.ModelKindChat:
+		b.problem(path, "kind %q: only chat, speech and transcription models can be configured here", a.Kind)
 	}
 	b.checkUse(path, a.Provider, a.Model, a.ModelPattern, source)
 }
