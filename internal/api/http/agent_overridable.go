@@ -1,6 +1,7 @@
 package http
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"sort"
@@ -81,7 +82,7 @@ func (s *Server) handleAgentOverridable(w http.ResponseWriter, r *http.Request) 
 		"agent":               name,
 		"allow_overrides":     !agentLocksOverrides(def),
 		"restricted_by_token": hasPrincipal && p.Restrictions.Overrides != nil,
-		"fields":              s.overridableFields(def, p, hasPrincipal),
+		"fields":              s.overridableFields(ctx, tenant, def, p, hasPrincipal),
 	}
 	// Only a dynamic AgentDef has versions; yaml and a registered agent do
 	// not, and an empty id would read as "a version with no id".
@@ -96,7 +97,7 @@ func (s *Server) handleAgentOverridable(w http.ResponseWriter, r *http.Request) 
 // the wire name a run request uses. That set covers every field
 // agentDefOverridability lets a run set except Tools, which only narrows and
 // is never locked (TestAgentOverridable_CoversEveryOverridableDefField).
-func (s *Server) overridableFields(def config.AgentDef, p auth.Principal, hasPrincipal bool) map[string]overridableField {
+func (s *Server) overridableFields(ctx context.Context, tenant string, def config.AgentDef, p auth.Principal, hasPrincipal bool) map[string]overridableField {
 	agentLocked := agentLocksOverrides(def)
 	out := make(map[string]overridableField, len(auth.LockableOverrides))
 	for _, wire := range auth.LockableOverrides {
@@ -116,8 +117,8 @@ func (s *Server) overridableFields(def config.AgentDef, p auth.Principal, hasPri
 		case "effort":
 			f.Values = sortedNames(knownEfforts)
 		case "tier":
-			if tiers := s.cfg().Tiers; len(tiers) > 0 {
-				f.Values = sortedNames(tiers)
+			if models, err := s.tenantModels(ctx, tenant); err == nil && len(models.Config.Tiers) > 0 {
+				f.Values = sortedNames(models.Config.Tiers)
 			}
 		case "provider":
 			// Each declared provider through the check a run's override goes

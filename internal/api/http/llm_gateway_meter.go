@@ -45,7 +45,7 @@ func (s *Server) callGateway(ctx context.Context, provider providers.Provider, r
 	ctx = lcotel.WithTenant(ctx, tenantFromCtx(ctx))
 	// A no-trace caller's call is traced by class: a provider's error text
 	// can quote the request, which such a caller's content may not leave in.
-	mc := loop.StartModelCall(ctx, gatewayModelPurpose, provider, req, s.priceCall, principalIsNoTrace(ctx))
+	mc := loop.StartModelCall(ctx, gatewayModelPurpose, provider, req, s.priceCallFor(ctx, tenantFromCtx(ctx)), principalIsNoTrace(ctx))
 	ch, err := provider.Call(mc.Ctx(), req)
 	if err != nil {
 		mc.End(err.Error())

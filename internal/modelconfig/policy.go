@@ -142,11 +142,11 @@ var tenantDrivers = map[string]bool{
 // before any policy. The id is asked about too: an agent on "code-js" runs as
 // code whatever driver the config gives that id.
 func tenantMayUse(c *config.Config, provider string) bool {
-	return tenantDrivers[driverOf(c, provider)] && !runsCode(c, provider)
+	return tenantDrivers[driverOf(c, provider)] && !RunsCode(c, provider)
 }
 
-// runsCode reports whether an agent on provider runs as code.
-func runsCode(c *config.Config, provider string) bool {
+// RunsCode reports whether an agent on provider runs as code.
+func RunsCode(c *config.Config, provider string) bool {
 	return provider == codeProvider || driverOf(c, provider) == codeProvider
 }
 

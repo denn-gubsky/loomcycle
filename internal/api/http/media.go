@@ -27,7 +27,7 @@ type mediaLedger struct{ s *Server }
 func (s *Server) ImageReencoder() tools.ImageReencoder { return s.imageReencoder }
 
 func (l mediaLedger) Price(provider, model string, n config.GenerationCounts) (float64, string, bool) {
-	return l.s.cfg().Pricing.CostGeneration(provider, model, n)
+	return l.s.operatorPricing(context.Background()).CostGeneration(provider, model, n)
 }
 
 func (l mediaLedger) Charge(ctx context.Context, c builtin.MediaCharge) error {
@@ -61,7 +61,7 @@ func (l mediaLedger) MonthSpent(ctx context.Context, from time.Time) (float64, e
 	if err != nil {
 		return 0, err
 	}
-	currency, sum := l.s.cfg().Pricing.DefaultCurrency(), 0.0
+	currency, sum := l.s.operatorPricing(ctx).DefaultCurrency(), 0.0
 	for _, r := range rows {
 		if r.TenantID == tenant && r.Currency == currency {
 			sum += r.Cost

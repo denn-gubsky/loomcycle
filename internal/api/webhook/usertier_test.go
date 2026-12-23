@@ -1,6 +1,7 @@
 package webhook
 
 import (
+	"context"
 	"net/http"
 	"testing"
 	"time"
@@ -8,14 +9,13 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 )
 
-// receiverWithTiers builds a Receiver whose cfg carries the given webhooks
-// AND user_tiers (newTestReceiver only wires webhooks), so the spawn-path
-// user_tier validation can be exercised.
+// receiverWithTiers builds a Receiver that knows the given user tiers
+// (newTestReceiver only wires webhooks), so the spawn-path user_tier
+// validation can be exercised.
 func receiverWithTiers(t *testing.T, wh config.Webhook, tiers map[string]config.UserTier, fr *fakeRunner, env map[string]string, now time.Time) *Receiver {
 	t.Helper()
 	cfg := &config.Config{
-		Webhooks:  map[string]config.Webhook{"gh": wh},
-		UserTiers: tiers,
+		Webhooks: map[string]config.Webhook{"gh": wh},
 	}
 	return New(Deps{
 		Cfg:          cfg,
@@ -23,6 +23,10 @@ func receiverWithTiers(t *testing.T, wh config.Webhook, tiers map[string]config.
 		EnvAllowlist: map[string]bool{"WH_SECRET": true},
 		Now:          fixedClock(now),
 		Getenv:       mapGetenv(env),
+		UserTierKnown: func(_ context.Context, _, name string) bool {
+			_, ok := tiers[name]
+			return ok
+		},
 	})
 }
 

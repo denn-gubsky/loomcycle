@@ -56,11 +56,15 @@ var knownEfforts = map[string]bool{"low": true, "medium": true, "high": true}
 //     elsewhere is not an answer to it. The tier is cleared deliberately, and
 //     that trade — losing the cascade — is the caller's to make by naming a
 //     model.
-func (s *Server) applyRoutingOverride(ctx context.Context, def config.AgentDef, ov *routingOverride) (config.AgentDef, error) {
+func (s *Server) applyRoutingOverride(ctx context.Context, tenant string, def config.AgentDef, ov *routingOverride) (config.AgentDef, error) {
 	if ov.isZero() {
 		return def, nil
 	}
-	cfg := s.cfg()
+	models, err := s.tenantModels(ctx, tenant)
+	if err != nil {
+		return def, err
+	}
+	cfg := models.Config
 
 	if ov.Effort != "" {
 		if !knownEfforts[ov.Effort] {
@@ -96,7 +100,7 @@ func (s *Server) applyRoutingOverride(ctx context.Context, def config.AgentDef, 
 	}
 
 	if ov.Model != "" {
-		provider, err := s.checkModelAllowed(ctx, def, ov.Model, ov.Provider)
+		provider, err := s.checkModelAllowed(ctx, tenant, def, ov.Model, ov.Provider)
 		if err != nil {
 			return def, err
 		}
@@ -141,7 +145,7 @@ func (s *Server) checkProviderAllowed(def config.AgentDef, provider string) erro
 //  3. neither — the operator did not restrict this agent, so any model its
 //     provider serves is fair game. The caller supplies the provider or the
 //     definition's own pin does.
-func (s *Server) checkModelAllowed(ctx context.Context, def config.AgentDef, model, wantProvider string) (string, error) {
+func (s *Server) checkModelAllowed(ctx context.Context, tenant string, def config.AgentDef, model, wantProvider string) (string, error) {
 	if len(def.Models) > 0 {
 		for _, cands := range def.Models {
 			for _, c := range cands {
@@ -158,7 +162,7 @@ func (s *Server) checkModelAllowed(ctx context.Context, def config.AgentDef, mod
 	}
 
 	if routesByTier(def) {
-		if provider, ok := s.providerForModel(ctx, def, "", "", "", "", false, model); ok {
+		if provider, ok := s.providerForModel(ctx, def, tenant, "", "", "", false, model); ok {
 			if wantProvider != "" {
 				return wantProvider, nil
 			}
