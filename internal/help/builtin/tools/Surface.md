@@ -71,7 +71,9 @@ A node is `{"id", "type", ...props, "children"?, "on"?, "bind"?, "from"?}`.
   People may have motion turned off: never let it be the only sign.
 - `effects`, on an `on` entry: 1 to 8 of `{"motion": <node id>, "attention":
   "pulse" | "shake" | "glow", "delay_ms"?: 0..5000}` or `{"sound": <id of a
-  sound node>, "volume"?: 0..1, "delay_ms"?}`, which the page plays at the
+  sound node>, "volume"?: 0..1, "delay_ms"?}` or `{"lottie": <id of a lottie
+  node>, "segment"?: <marker name or [from, to] in frames>, "loop"?,
+  "speed"?, "delay_ms"?}` (`"stop": true` instead stops it), which the page plays at the
   person's gesture without you. `when`, on any node but an `x-` one:
   at most 2 of `{"path": <JSON Pointer into the data>, "on": "change" |
   "rise" | "fall" | "equals", "value"?: <for equals>, "effects": [...]}`,
@@ -99,6 +101,7 @@ The types:
 | `video` | `src` (a source: `{"volume": {"name", "path"}}`, `{"document": {"scope", "chunk_id"}}`, `{"inbox": path}`, `{"file": path}`), or `sources` [{`src`, `type`}] (1-3, the browser plays the first it can: MP4 H.264+AAC, then WebM VP9); `label`, `poster` (a picture's source; `op=snapshot` draws it), `captions` [{`src`, `lang`, `label`, `default`}] (WebVTT), `controls` (default true), `autoplay` (starts silent, on screen only), `loop`, `muted`, `start`, `end` (seconds), `fit`, `aspect`. Only where the operator turned video on | `play`, `pause`, `seek`: the position in seconds; `ended`: none. Only what the person did, and the end; an event name for each |
 | `audio` | `src` or `sources` (M4A, MP3, Ogg Opus, WAV); `label`, `controls`, `autoplay` (once the person has acted on the page), `loop`, `muted`, `start`, `end` | as `video` |
 | `sound` | `src` (MP3, Ogg Opus or WAV; short), `volume` 0 to 1, `label`; drawn as nothing, played by an effect; at most 16 | |
+| `lottie` | `src` (as a `video`'s; a Lottie JSON or `.lottie` file, at most 2 MiB, no expressions, text layers or outside files), `label` (what it shows; without one it is decoration), `loop` (true), `autoplay` (true), `speed` (0.1 to 10), `fit`, `aspect`, `width`. Under reduced motion it stands at its first frame until the person plays it; at most 12 | `complete`: none; it played to its end (not sent for a loop or under reduced motion) |
 | `progress` | `value`, `max` (default 1) | — |
 | `badge` | `text`, `tone` (`good`, `warn`, `bad`) | — |
 | `stat` | `label`, `value`, `delta` (an arrow and tone from its sign), `good` (`up`, `down`: which way is good), `spark` (an array of numbers, a small line), `format` | — |

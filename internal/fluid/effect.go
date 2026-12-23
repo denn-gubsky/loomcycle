@@ -31,8 +31,9 @@ const (
 	MaxTreeTriggers = 16
 )
 
-// Effect is one item of a list: a node's attention preset (motion.go), or
-// the sound of a sound node (sound.go).
+// Effect is one item of a list: a node's attention preset (motion.go), the
+// sound of a sound node (sound.go), or a lottie node (lottie.go) played or
+// stopped.
 type Effect struct {
 	Motion    string `json:"motion,omitempty"`
 	Attention string `json:"attention,omitempty"`
@@ -40,12 +41,23 @@ type Effect struct {
 	// Volume is a sound item's own, nil for its node's.
 	Volume  *float64 `json:"volume,omitempty"`
 	DelayMS int      `json:"delay_ms,omitempty"`
+	Lottie  string   `json:"lottie,omitempty"`
+	// Segment is the part of the file to play, a marker's name or
+	// [from, to] in frames; the whole of it when absent.
+	Segment json.RawMessage `json:"segment,omitempty"`
+	Loop    bool            `json:"loop,omitempty"`
+	// Speed is nil for the node's own.
+	Speed *float64 `json:"speed,omitempty"`
+	Stop  bool     `json:"stop,omitempty"`
 }
 
 // Target is the id of the node e plays.
 func (e Effect) Target() string {
 	if e.Sound != "" {
 		return e.Sound
+	}
+	if e.Lottie != "" {
+		return e.Lottie
 	}
 	return e.Motion
 }
@@ -66,6 +78,8 @@ func (e Effect) lostTarget(types map[string]string) string {
 	switch t, ok := types[e.Target()]; {
 	case !ok:
 		return fmt.Sprintf("node %q, which is not in the tree", e.Target())
+	case e.Lottie != "" && t != TypeLottie:
+		return fmt.Sprintf("node %q as a lottie, and it is a %s", e.Lottie, t)
 	case e.Sound != "" && t != TypeSound:
 		return fmt.Sprintf("node %q as a sound, and it is a %s", e.Sound, t)
 	}
@@ -92,11 +106,13 @@ func parseEffects(raw json.RawMessage) ([]Effect, error) {
 	for i, item := range items {
 		var keys map[string]json.RawMessage
 		_ = json.Unmarshal(item, &keys)
-		if _, ok := keys["lottie"]; ok {
-			return nil, fmt.Errorf("effect %d: there is no lottie node yet; use motion or sound", i)
-		}
 		var e Effect
-		if _, ok := keys["sound"]; ok {
+		if _, ok := keys["lottie"]; ok {
+			var err error
+			if e, err = parseLottieEffect(item); err != nil {
+				return nil, fmt.Errorf("effect %d %v", i, err)
+			}
+		} else if _, ok := keys["sound"]; ok {
 			if err := decodeOnly(item, &e, "sound", "volume", "delay_ms"); err != nil {
 				return nil, fmt.Errorf("effect %d must be {sound: <node id>, volume?, delay_ms?}: %v", i, err)
 			}
@@ -108,7 +124,7 @@ func parseEffects(raw json.RawMessage) ([]Effect, error) {
 			}
 		} else {
 			if err := decodeOnly(item, &e, "motion", "attention", "delay_ms"); err != nil {
-				return nil, fmt.Errorf("effect %d must be {motion: <node id>, attention, delay_ms?} or {sound: <node id>, volume?, delay_ms?}: %v", i, err)
+				return nil, fmt.Errorf("effect %d must be {motion: <node id>, attention, delay_ms?}, {sound: <node id>, volume?, delay_ms?} or {lottie: <node id>, segment?, loop?, speed?, delay_ms?}: %v", i, err)
 			}
 			if !idPattern.MatchString(e.Motion) {
 				return nil, fmt.Errorf("effect %d: motion is the id of the node to move", i)
@@ -123,6 +139,41 @@ func parseEffects(raw json.RawMessage) ([]Effect, error) {
 		out = append(out, e)
 	}
 	return out, nil
+}
+
+// maxMarkerName bounds a segment's marker, as media.CheckLottie does a
+// file's.
+const maxMarkerName = 200
+
+// parseLottieEffect reads {lottie, segment?, loop?, speed?, delay_ms?} or
+// {lottie, stop: true, delay_ms?}. The refusal follows "effect <n> ".
+func parseLottieEffect(item json.RawMessage) (Effect, error) {
+	var e Effect
+	if err := decodeOnly(item, &e, "lottie", "segment", "loop", "speed", "stop", "delay_ms"); err != nil {
+		return e, fmt.Errorf("must be {lottie: <node id>, segment?, loop?, speed?, delay_ms?} or {lottie: <node id>, stop: true}: %v", err)
+	}
+	if !idPattern.MatchString(e.Lottie) {
+		return e, errors.New("names no node: lottie is the id of a lottie node")
+	}
+	if isNull(e.Segment) {
+		e.Segment = nil
+	}
+	if e.Stop && (e.Segment != nil || e.Loop || e.Speed != nil) {
+		return e, errors.New("stops the animation, so it takes no segment, loop or speed")
+	}
+	if e.Speed != nil && !lottieSpeed(*e.Speed) {
+		return e, fmt.Errorf("is refused: %v", speedError{})
+	}
+	if e.Segment != nil {
+		var marker string
+		var frames []float64
+		named := json.Unmarshal(e.Segment, &marker) == nil && marker != "" && len(marker) <= maxMarkerName
+		ranged := json.Unmarshal(e.Segment, &frames) == nil && len(frames) == 2 && frames[0] != frames[1]
+		if !named && !ranged {
+			return e, errors.New("is refused: segment is the name of a marker in the file, or [from, to], two different frames")
+		}
+	}
+	return e, nil
 }
 
 // decodeOnly decodes one JSON object, refusing any key but keys. They are

@@ -1,0 +1,797 @@
+package media
+
+import (
+	"archive/zip"
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"math"
+	"regexp"
+	"strings"
+)
+
+// A Lottie animation (RFC IR §4.9) is data a library draws in the page
+// itself, so it is not only checked but built again: what CheckLottie
+// answers holds the known parts of the file and nothing else. The library
+// writes a layer's names into the page as ids and classes, loads fonts and
+// pictures by address, runs expressions in its full build, and repeats
+// shapes as often as the file says; none of that may come through.
+
+// TypeLottie is the media type a checked animation is kept and served as.
+// The registered one, video/lottie+json, would read as a video.
+const TypeLottie = "application/json"
+
+// The bounds of an animation. Layers and shapes are counted as they are
+// drawn: a composition once for each layer that shows it, a repeated shape
+// once for each copy.
+const (
+	MaxLottieBytes    = 2 << 20
+	maxLottieLayers   = 500
+	maxLottieShapes   = 5000
+	maxLottieSide     = 4096
+	maxLottieRate     = 120
+	maxLottieSeconds  = 600
+	maxLottieMarkers  = 100
+	maxLottieAssets   = 500
+	maxLottieDepth    = 60
+	maxLottieNumber   = 1e7
+	maxLottiePictures = 20
+	maxLottieString   = 200
+	// maxLottiePoints bounds a star's or polygon's corners, and
+	// maxLottieStops a gradient's: the library loops over each.
+	maxLottiePoints = 200
+	maxLottieStops  = 32
+	// verticesPerShape is how many vertices of a path, over its keyframes,
+	// weigh as one more shape.
+	verticesPerShape = 100
+)
+
+// LottieInfo is what CheckLottie learned of an animation.
+type LottieInfo struct {
+	Width, Height int
+	DurationMS    int64
+	// Markers are the names of its parts, in order.
+	Markers []string
+}
+
+// CheckLottie checks b as a Lottie animation, a JSON file or a .lottie
+// archive's first one, and answers it built again from
+// its known parts. Refused: an expression, a text layer, a font, a picture
+// that is not in the file, a layer or shape of an unknown kind, and more
+// than the bounds.
+func CheckLottie(b []byte) (LottieInfo, []byte, error) {
+	var info LottieInfo
+	if len(b) > MaxLottieBytes {
+		return info, nil, fmt.Errorf("%w: %d bytes, at most %d", ErrTooLarge, len(b), MaxLottieBytes)
+	}
+	var files map[string]*zip.File
+	if bytes.HasPrefix(b, []byte("PK\x03\x04")) {
+		var err error
+		if b, files, err = openDotLottie(b); err != nil {
+			return info, nil, err
+		}
+	}
+	dec := json.NewDecoder(bytes.NewReader(b))
+	var root any
+	if dec.Decode(&root) != nil {
+		return info, nil, fmt.Errorf("%w: not a Lottie JSON file", ErrTypeRefused)
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return info, nil, malformed("more than one JSON value")
+	}
+	top, ok := root.(map[string]any)
+	layers, hasLayers := top["layers"].([]any)
+	if !ok || !hasLayers {
+		return info, nil, fmt.Errorf("%w: not a Lottie JSON file (it has no layers)", ErrTypeRefused)
+	}
+	c := lottieCheck{files: files, assets: map[string]any{}, weights: map[string]lottieWeight{}, open: map[string]bool{}}
+	out, err := c.root(top, layers, &info)
+	if err != nil {
+		return LottieInfo{}, nil, err
+	}
+	clean, err := json.Marshal(out)
+	if err != nil {
+		return LottieInfo{}, nil, malformed("%v", err)
+	}
+	if len(clean) > MaxLottieBytes {
+		return LottieInfo{}, nil, fmt.Errorf("%w: %d bytes once read, at most %d", ErrTooLarge, len(clean), MaxLottieBytes)
+	}
+	return info, clean, nil
+}
+
+// openDotLottie reads a .lottie archive's animation, the one its manifest
+// names first, and answers it with the archive's files by path.
+func openDotLottie(b []byte) ([]byte, map[string]*zip.File, error) {
+	z, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
+	if err != nil {
+		return nil, nil, malformed("a .lottie archive: %v", err)
+	}
+	if len(z.File) > maxLottieAssets {
+		return nil, nil, malformed("a .lottie archive of %d files, at most %d", len(z.File), maxLottieAssets)
+	}
+	files := map[string]*zip.File{}
+	for _, f := range z.File {
+		files[f.Name] = f
+	}
+	var manifest struct {
+		Animations []struct {
+			ID string `json:"id"`
+		} `json:"animations"`
+	}
+	if f := files["manifest.json"]; f != nil {
+		m, err := readPacked(f)
+		if err != nil {
+			return nil, nil, err
+		}
+		_ = json.Unmarshal(m, &manifest)
+	}
+	if len(manifest.Animations) > 0 {
+		id := manifest.Animations[0].ID
+		for _, name := range []string{"animations/" + id + ".json", "a/" + id + ".json"} {
+			if f := files[name]; f != nil {
+				animation, err := readPacked(f)
+				return animation, files, err
+			}
+		}
+	}
+	return nil, nil, fmt.Errorf("%w: a .lottie archive whose manifest names no animation it holds", ErrTypeRefused)
+}
+
+// readPacked reads one file of an archive, at most MaxLottieBytes of it
+// whatever size the archive states.
+func readPacked(f *zip.File) ([]byte, error) {
+	r, err := f.Open()
+	if err != nil {
+		return nil, malformed("a file of a .lottie archive: %v", err)
+	}
+	defer func() { _ = r.Close() }()
+	b, err := io.ReadAll(io.LimitReader(r, MaxLottieBytes+1))
+	if err != nil {
+		return nil, malformed("a file of a .lottie archive: %v", err)
+	}
+	if len(b) > MaxLottieBytes {
+		return nil, fmt.Errorf("%w: a file of a .lottie archive is over %d bytes", ErrTooLarge, MaxLottieBytes)
+	}
+	return b, nil
+}
+
+// lottieWeight is what drawing something costs.
+type lottieWeight struct{ layers, shapes int }
+
+type lottieCheck struct {
+	files    map[string]*zip.File    // of a .lottie archive, by path
+	assets   map[string]any          // the file's assets by id
+	weights  map[string]lottieWeight // of the compositions checked
+	open     map[string]bool         // compositions being checked, to see a cycle
+	clean    []any                   // the assets built again
+	pictures int
+}
+
+func (c *lottieCheck) root(top map[string]any, layers []any, info *LottieInfo) (map[string]any, error) {
+	w, h := num(top["w"]), num(top["h"])
+	if !(w >= 1 && w <= maxLottieSide && h >= 1 && h <= maxLottieSide) {
+		return nil, fmt.Errorf("%w: an animation is 1 to %d pixels a side", ErrDimensions, maxLottieSide)
+	}
+	fr, ip, op := num(top["fr"]), num(top["ip"]), num(top["op"])
+	if !(fr >= 1 && fr <= maxLottieRate) || !(op > ip) || math.Abs(ip) > maxLottieNumber {
+		return nil, malformed("an animation needs fr, 1 to %d frames a second, and op after ip", maxLottieRate)
+	}
+	if sec := (op - ip) / fr; sec > maxLottieSeconds {
+		return nil, fmt.Errorf("%w: an animation is at most %d seconds long", ErrDuration, maxLottieSeconds)
+	}
+	info.Width, info.Height = int(math.Ceil(w)), int(math.Ceil(h))
+	info.DurationMS = max(1, int64((op-ip)/fr*1000))
+	list, _ := top["assets"].([]any)
+	if len(list) > maxLottieAssets {
+		return nil, malformed("%d assets, at most %d", len(list), maxLottieAssets)
+	}
+	for _, a := range list {
+		m, _ := a.(map[string]any)
+		id, _ := m["id"].(string)
+		if id == "" || len(id) > maxLottieString {
+			return nil, malformed("an asset has no id")
+		}
+		if _, twice := c.assets[id]; twice {
+			return nil, malformed("two assets have one id")
+		}
+		c.assets[id] = m
+	}
+	kept, _, err := c.layers(layers, 0)
+	if err != nil {
+		return nil, err
+	}
+	// The library reads an old file's colours and closed paths by its version.
+	version, _ := top["v"].(string)
+	if !lottieVersion.MatchString(version) {
+		version = "5.7.0"
+	}
+	out := map[string]any{"v": version, "fr": fr, "ip": ip, "op": op, "w": w, "h": h, "ddd": 0, "layers": kept, "assets": c.clean}
+	if c.clean == nil {
+		out["assets"] = []any{}
+	}
+	marks, _ := top["markers"].([]any)
+	if len(marks) > maxLottieMarkers {
+		return nil, malformed("%d markers, at most %d", len(marks), maxLottieMarkers)
+	}
+	cleanMarks := []any{}
+	for _, a := range marks {
+		m, _ := a.(map[string]any)
+		name, tm, dr := markerName(m["cm"]), num(m["tm"]), num(m["dr"])
+		if name == "" || math.IsNaN(tm) || math.Abs(tm) > maxLottieNumber {
+			continue // nothing could name it
+		}
+		if !(dr >= 0 && dr <= maxLottieNumber) {
+			dr = 0
+		}
+		cleanMarks = append(cleanMarks, map[string]any{"cm": name, "tm": tm, "dr": dr})
+		info.Markers = append(info.Markers, name)
+	}
+	out["markers"] = cleanMarks
+	return out, nil
+}
+
+// markerName is a marker's name: its comment, or the name in the JSON some
+// exporters put there. "" when it has none that can be used.
+func markerName(v any) string {
+	s, _ := v.(string)
+	var in struct {
+		Name string `json:"name"`
+	}
+	if strings.HasPrefix(strings.TrimSpace(s), "{") && json.Unmarshal([]byte(s), &in) == nil {
+		s = in.Name
+	}
+	s = strings.TrimSpace(s)
+	if len(s) > maxLottieString || strings.ContainsAny(s, "\r\n\x00") {
+		return ""
+	}
+	return s
+}
+
+// num is v as a number, NaN when it is none.
+func num(v any) float64 {
+	if f, ok := v.(float64); ok {
+		return f
+	}
+	return math.NaN()
+}
+
+// What a layer keeps. Not kept: its names (nm, mn, ln, cl, tg), effects (ef,
+// which the light build does not draw), styles, expressions' helpers and
+// anything new.
+var (
+	lottieLayerFlags = []string{"ddd", "ind", "parent", "ip", "op", "st", "sr", "ao", "bm", "td", "tt", "tp", "hd", "ct"}
+	lottieHex        = regexp.MustCompile(`^#[0-9a-fA-F]{3,8}$`)
+	lottieVersion    = regexp.MustCompile(`^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$`)
+)
+
+func (c *lottieCheck) layers(list []any, depth int) ([]any, lottieWeight, error) {
+	var sum lottieWeight
+	if depth > maxLottieDepth {
+		return nil, sum, malformed("compositions nested over %d deep", maxLottieDepth)
+	}
+	out := make([]any, 0, len(list))
+	for _, v := range list {
+		l, ok := v.(map[string]any)
+		if !ok {
+			return nil, sum, malformed("a layer is not an object")
+		}
+		kept, w, err := c.layer(l, depth)
+		if err != nil {
+			return nil, sum, err
+		}
+		sum.layers += w.layers
+		sum.shapes += w.shapes
+		if err := sum.check(); err != nil {
+			return nil, sum, err
+		}
+		out = append(out, kept)
+	}
+	return out, sum, checkParents(out)
+}
+
+// checkParents refuses layers that are, over any number of steps, their own
+// parent, which the library follows without end.
+func checkParents(layers []any) error {
+	parent := map[any]any{}
+	for _, v := range layers {
+		l := v.(map[string]any)
+		if l["ind"] != nil && l["parent"] != nil {
+			parent[l["ind"]] = l["parent"]
+		}
+	}
+	for at := range parent {
+		steps := 0
+		for p, ok := parent[at]; ok; p, ok = parent[p] {
+			if steps++; steps > len(parent) {
+				return malformed("a layer is its own parent")
+			}
+		}
+	}
+	return nil
+}
+
+func (w lottieWeight) check() error {
+	if w.layers > maxLottieLayers || w.shapes > maxLottieShapes {
+		return fmt.Errorf("%w: over %d layers or %d shapes, each counted as often as it is drawn", ErrTooLarge, maxLottieLayers, maxLottieShapes)
+	}
+	return nil
+}
+
+func (c *lottieCheck) layer(l map[string]any, depth int) (map[string]any, lottieWeight, error) {
+	w := lottieWeight{layers: 1}
+	ty := num(l["ty"])
+	out := map[string]any{"ty": ty}
+	if err := scalars(out, l, lottieLayerFlags); err != nil {
+		return nil, w, err
+	}
+	if sr, ok := out["sr"].(float64); ok && !(sr >= 0.001 && sr <= 1000) {
+		return nil, w, malformed("a layer's stretch is out of range")
+	}
+	if err := props(out, l, "ks", "tm"); err != nil {
+		return nil, w, err
+	}
+	if m, ok := l["masksProperties"]; ok {
+		masks, ok := m.([]any)
+		if !ok || len(masks) > maxLottieShapes {
+			return nil, w, malformed("a layer's masks are not a list")
+		}
+		var kept []any
+		for _, v := range masks {
+			mask, _ := v.(map[string]any)
+			mode, _ := mask["mode"].(string)
+			one := map[string]any{"mode": mode}
+			if len(mode) != 1 || !strings.Contains("nasidlf", mode) {
+				return nil, w, malformed("a mask has no known mode")
+			}
+			if err := scalars(one, mask, []string{"inv", "cl"}); err != nil {
+				return nil, w, err
+			}
+			if err := props(one, mask, "pt", "o", "x", "f"); err != nil {
+				return nil, w, err
+			}
+			if one["pt"] == nil {
+				return nil, w, malformed("a mask has no path")
+			}
+			w.shapes += 1 + vertices(mask["pt"])/verticesPerShape
+			kept = append(kept, one)
+		}
+		if len(kept) > 0 {
+			out["hasMask"], out["masksProperties"] = true, kept
+		}
+	}
+	switch ty {
+	case 0: // a composition
+		id, _ := l["refId"].(string)
+		in, err := c.composition(id, depth+1)
+		if err != nil {
+			return nil, w, err
+		}
+		w.layers += in.layers
+		w.shapes += in.shapes
+		out["refId"] = id
+		err = scalars(out, l, []string{"w", "h"})
+		return out, w, err
+	case 1: // a solid
+		if err := scalars(out, l, []string{"sw", "sh"}); err != nil {
+			return nil, w, err
+		}
+		sc, _ := l["sc"].(string)
+		if !lottieHex.MatchString(sc) {
+			return nil, w, malformed("a solid layer's colour is not #rrggbb")
+		}
+		out["sc"] = sc
+	case 2: // a picture
+		id, _ := l["refId"].(string)
+		if err := c.picture(id); err != nil {
+			return nil, w, err
+		}
+		out["refId"] = id
+	case 3: // nothing: a parent for others
+	case 4: // shapes
+		list, _ := l["shapes"].([]any)
+		kept, n, err := c.shapes(list, 0)
+		if err != nil {
+			return nil, w, err
+		}
+		w.shapes += n
+		out["shapes"] = kept
+	case 5:
+		return nil, w, fmt.Errorf("%w: a text layer; turn the text into shapes when you export", ErrTypeRefused)
+	default:
+		return nil, w, fmt.Errorf("%w: a layer of kind %v, which the page does not draw", ErrTypeRefused, l["ty"])
+	}
+	return out, w, w.check()
+}
+
+// composition checks asset id as a composition, once, and answers what one
+// layer showing it costs.
+func (c *lottieCheck) composition(id string, depth int) (lottieWeight, error) {
+	if w, ok := c.weights[id]; ok {
+		return w, nil
+	}
+	a, _ := c.assets[id].(map[string]any)
+	list, ok := a["layers"].([]any)
+	if !ok {
+		return lottieWeight{}, malformed("a layer names a composition the file does not hold")
+	}
+	if c.open[id] {
+		return lottieWeight{}, malformed("a composition shows itself")
+	}
+	c.open[id] = true
+	kept, w, err := c.layers(list, depth)
+	delete(c.open, id)
+	if err != nil {
+		return w, err
+	}
+	c.weights[id] = w
+	c.clean = append(c.clean, map[string]any{"id": id, "layers": kept})
+	return w, nil
+}
+
+// picture checks asset id as a picture held in the file itself.
+func (c *lottieCheck) picture(id string) error {
+	key := "picture\x00" + id
+	if _, ok := c.weights[key]; ok {
+		return nil
+	}
+	a, _ := c.assets[id].(map[string]any)
+	p, _ := a["p"].(string)
+	head, data, inline := strings.Cut(p, ";base64,")
+	mt := strings.TrimPrefix(head, "data:")
+	inline = inline && (mt == TypePNG || mt == TypeJPEG || mt == TypeWebP || mt == "image/jpg")
+	var packed *zip.File
+	for _, dir := range []string{"images/", "i/"} {
+		if f := c.files[dir+p]; f != nil && packed == nil {
+			packed = f
+		}
+	}
+	if !inline && packed == nil {
+		return fmt.Errorf("%w: a picture that is not in the file; embed it as PNG, JPEG or WebP when you export", ErrTypeRefused)
+	}
+	if c.pictures++; c.pictures > maxLottiePictures {
+		return fmt.Errorf("%w: over %d pictures", ErrTooLarge, maxLottiePictures)
+	}
+	if _, twice := c.weights[id]; twice {
+		return malformed("an asset is both a picture and a composition")
+	}
+	var raw []byte
+	var err error
+	if packed != nil {
+		raw, err = readPacked(packed)
+	} else if raw, err = base64.StdEncoding.DecodeString(data); err != nil {
+		err = malformed("a picture's base64: %v", err)
+	}
+	if err != nil {
+		return err
+	}
+	info, clean, err := CheckPicture(raw, Limits{MaxBytes: MaxLottieBytes, MaxWidth: maxLottieSide, MaxHeight: maxLottieSide, MaxPixels: maxLottieSide * maxLottieSide, MaxFrames: 1})
+	if err != nil {
+		return err
+	}
+	if info.MediaType != TypePNG && info.MediaType != TypeJPEG && info.MediaType != TypeWebP {
+		return fmt.Errorf("%w: a picture in the file is %s", ErrTypeRefused, info.MediaType)
+	}
+	w, h := num(a["w"]), num(a["h"])
+	if !(w >= 1 && w <= maxLottieSide && h >= 1 && h <= maxLottieSide) {
+		w, h = float64(info.Width), float64(info.Height)
+	}
+	c.weights[key] = lottieWeight{}
+	c.clean = append(c.clean, map[string]any{"id": id, "w": w, "h": h, "u": "", "e": 1,
+		"p": "data:" + info.MediaType + ";base64," + base64.StdEncoding.EncodeToString(clean)})
+	return nil
+}
+
+// lottieShapes is what each kind of shape keeps: its plain values and its
+// animated ones.
+var lottieShapes = map[string]struct{ plain, animated []string }{
+	"sh": {[]string{"d", "ind", "closed"}, []string{"ks"}},
+	"el": {[]string{"d"}, []string{"p", "s"}},
+	"rc": {[]string{"d"}, []string{"p", "s", "r"}},
+	"sr": {[]string{"d", "sy"}, []string{"pt", "p", "r", "ir", "is", "or", "os"}},
+	"fl": {[]string{"r", "bm"}, []string{"c", "o"}},
+	"st": {[]string{"lc", "lj", "ml", "bm"}, []string{"c", "o", "w", "ml2"}},
+	"gf": {[]string{"r", "t", "bm"}, []string{"o", "s", "e", "h", "a"}},
+	"gs": {[]string{"t", "lc", "lj", "ml", "bm"}, []string{"o", "w", "s", "e", "h", "a", "ml2"}},
+	"tr": {nil, []string{"a", "p", "s", "r", "o", "sk", "sa", "so", "eo"}},
+	"tm": {[]string{"m"}, []string{"s", "e", "o"}},
+	"rd": {nil, []string{"r"}},
+	"pb": {nil, []string{"a"}},
+	"op": {[]string{"lj"}, []string{"a", "ml"}},
+	"rp": {[]string{"m"}, []string{"c", "o"}},
+}
+
+// shapes checks a list of shapes and answers how many are drawn: a
+// repeater draws what stands before it once for each copy.
+func (c *lottieCheck) shapes(list []any, depth int) ([]any, int, error) {
+	if depth > maxLottieDepth {
+		return nil, 0, malformed("groups nested over %d deep", maxLottieDepth)
+	}
+	out, n := make([]any, 0, len(list)), 0
+	for _, v := range list {
+		s, _ := v.(map[string]any)
+		ty, _ := s["ty"].(string)
+		if ty == "mm" { // a merge, which the library does not draw
+			continue
+		}
+		one := map[string]any{"ty": ty}
+		if err := scalars(one, s, []string{"hd"}); err != nil {
+			return nil, 0, err
+		}
+		n++
+		if ty == "gr" {
+			in, _ := s["it"].([]any)
+			kept, k, err := c.shapes(in, depth+1)
+			if err != nil {
+				return nil, 0, err
+			}
+			n += k
+			one["it"] = kept
+			if len(kept) == 0 || !isTransform(kept[len(kept)-1]) {
+				return nil, 0, malformed("a group does not end with its transform")
+			}
+		} else {
+			known, ok := lottieShapes[ty]
+			if !ok {
+				return nil, 0, fmt.Errorf("%w: a shape of kind %.10q, which the page does not draw", ErrTypeRefused, ty)
+			}
+			if err := scalars(one, s, known.plain); err != nil {
+				return nil, 0, err
+			}
+			if err := props(one, s, known.animated...); err != nil {
+				return nil, 0, err
+			}
+			k, err := shapeParts(ty, one, s)
+			if err != nil {
+				return nil, 0, err
+			}
+			n = n*k.times + k.more
+		}
+		if err := (lottieWeight{shapes: n}).check(); err != nil {
+			return nil, 0, err
+		}
+		out = append(out, one)
+	}
+	return out, n, nil
+}
+
+func isTransform(v any) bool {
+	m, _ := v.(map[string]any)
+	return m["ty"] == "tr"
+}
+
+type shapeCost struct{ times, more int }
+
+// shapeParts adds what a kind of shape holds beyond its values, and answers
+// what it adds to the drawing.
+func shapeParts(ty string, one, s map[string]any) (shapeCost, error) {
+	cost := shapeCost{times: 1}
+	need := map[string]string{"sh": "ks", "el": "s", "rc": "s", "sr": "pt", "fl": "c", "st": "c", "rp": "c", "tr": "p", "tm": "s", "rd": "r", "pb": "a", "op": "a"}[ty]
+	if need != "" && one[need] == nil {
+		return cost, malformed("a shape of kind %s has no %s", ty, need)
+	}
+	switch ty {
+	case "sh":
+		cost.more = vertices(s["ks"]) / verticesPerShape
+	case "sr":
+		if most := largest(one["pt"]); !(most <= maxLottiePoints) {
+			return cost, fmt.Errorf("%w: a star or polygon has at most %d points", ErrTooLarge, maxLottiePoints)
+		}
+	case "rp":
+		copies, offset := largest(one["c"]), largest(one["o"])
+		if !(copies <= maxLottieShapes) || !(offset <= maxLottieShapes) {
+			return cost, fmt.Errorf("%w: a repeater's copies", ErrTooLarge)
+		}
+		cost.times = max(1, int(math.Ceil(copies)))
+		tr, _ := s["tr"].(map[string]any)
+		kept := map[string]any{"ty": "tr"}
+		if err := props(kept, tr, lottieShapes["tr"].animated...); err != nil {
+			return cost, err
+		}
+		for _, k := range []string{"a", "p", "s", "r", "so", "eo"} {
+			if kept[k] == nil {
+				return cost, malformed("a repeater's transform has no %s", k)
+			}
+		}
+		one["tr"] = kept
+	case "gf", "gs":
+		g, _ := s["g"].(map[string]any)
+		stops := num(g["p"])
+		kept := map[string]any{"p": stops}
+		if !(stops >= 1 && stops <= maxLottieStops && stops == math.Trunc(stops)) {
+			return cost, malformed("a gradient has 1 to %d colours", maxLottieStops)
+		}
+		if err := props(kept, g, "k"); err != nil {
+			return cost, err
+		}
+		if kept["k"] == nil || one["s"] == nil || one["e"] == nil {
+			return cost, malformed("a gradient has no colours, start or end")
+		}
+		one["g"] = kept
+	}
+	if d, ok := s["d"].([]any); ok && (ty == "st" || ty == "gs") { // dashes
+		if len(d) > maxLottieStops {
+			return cost, malformed("a line has over %d dashes", maxLottieStops)
+		}
+		var kept []any
+		for _, v := range d {
+			m, _ := v.(map[string]any)
+			n, _ := m["n"].(string)
+			dash := map[string]any{"n": n}
+			if n != "d" && n != "g" && n != "o" {
+				return cost, malformed("a dash of an unknown kind")
+			}
+			if err := props(dash, m, "v"); err != nil || dash["v"] == nil {
+				return cost, malformed("a dash has no length")
+			}
+			kept = append(kept, dash)
+		}
+		one["d"] = kept
+	}
+	return cost, nil
+}
+
+// scalars copies the plain values named keys: a number, a boolean or null's
+// absence.
+func scalars(out, in map[string]any, keys []string) error {
+	for _, k := range keys {
+		switch v := in[k].(type) {
+		case float64:
+			if math.Abs(v) > maxLottieNumber {
+				return malformed("%s is out of range", k)
+			}
+			out[k] = v
+		case bool:
+			out[k] = v
+		}
+	}
+	return nil
+}
+
+// props copies the animated values named keys, each built again by value.
+func props(out, in map[string]any, keys ...string) error {
+	for _, k := range keys {
+		v, ok := in[k]
+		if !ok || v == nil {
+			continue
+		}
+		kept, err := lottieValue(v, 0)
+		if err != nil {
+			return err
+		}
+		if _, ok := kept.(map[string]any); !ok {
+			return malformed("%s is not a value of an animation", k)
+		}
+		out[k] = kept
+	}
+	return nil
+}
+
+// lottieValueKeys are what an animated value, its keyframes, their easing
+// and a path or a transform in it hold.
+var lottieValueKeys = map[string]bool{
+	"a": true, "k": true, "s": true, "e": true, "t": true, "h": true, "i": true, "o": true, "to": true, "ti": true,
+	"x": true, "y": true, "z": true, "v": true, "c": true, "p": true, "r": true, "rx": true, "ry": true, "rz": true,
+	"or": true, "sk": true, "sa": true, "so": true, "eo": true, "l": true,
+}
+
+// lottieValue builds an animated value again: numbers, booleans, lists and
+// the keys above. A string anywhere is refused, as an expression is one.
+func lottieValue(v any, depth int) (any, error) {
+	if depth > 12 {
+		return nil, malformed("a value nested too deep")
+	}
+	switch v := v.(type) {
+	case float64:
+		if math.Abs(v) > maxLottieNumber {
+			return nil, malformed("a number is out of range")
+		}
+		return v, nil
+	case bool:
+		return v, nil
+	case []any:
+		out := make([]any, len(v))
+		for i, e := range v {
+			var err error
+			if out[i], err = lottieValue(e, depth+1); err != nil {
+				return nil, err
+			}
+		}
+		return out, nil
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for k, e := range v {
+			if s, ok := e.(string); ok && k == "x" && s != "" {
+				return nil, fmt.Errorf("%w: an expression, which is a script; bake it into keyframes when you export", ErrTypeRefused)
+			}
+			if !lottieValueKeys[k] {
+				continue
+			}
+			if _, ok := e.(string); ok || e == nil {
+				continue
+			}
+			kept, err := lottieValue(e, depth+1)
+			if err != nil {
+				return nil, err
+			}
+			out[k] = kept
+		}
+		return out, nil
+	}
+	return nil, malformed("a value that is no number, list or object")
+}
+
+// largest is the largest number an animated value takes: its own, or its
+// keyframes'. Infinity when it cannot be told.
+func largest(v any) float64 {
+	m, ok := v.(map[string]any)
+	if v == nil {
+		return 0
+	}
+	if !ok {
+		return math.Inf(1)
+	}
+	switch k := m["k"].(type) {
+	case float64:
+		return math.Abs(k)
+	case []any:
+		most := 0.0
+		for _, e := range k {
+			frame, isFrame := e.(map[string]any)
+			if !isFrame {
+				most = max(most, spread(e))
+				continue
+			}
+			for _, key := range []string{"s", "e"} {
+				if p, ok := frame[key]; ok {
+					most = max(most, spread(p))
+				}
+			}
+			// An easing outside 0 to 1 passes the values it runs between.
+			for _, key := range []string{"i", "o"} {
+				if b, ok := frame[key].(map[string]any); ok && spread(b["y"]) > 1 {
+					return math.Inf(1)
+				}
+			}
+		}
+		return most
+	}
+	return math.Inf(1)
+}
+
+// spread is the largest number in a number or a list of them.
+func spread(v any) float64 {
+	switch v := v.(type) {
+	case nil:
+		return 0
+	case float64:
+		return math.Abs(v)
+	case []any:
+		most := 0.0
+		for _, e := range v {
+			most = max(most, spread(e))
+		}
+		return most
+	}
+	return math.Inf(1)
+}
+
+// vertices counts the vertices of a path in v, over all its keyframes.
+func vertices(v any) int {
+	n := 0
+	switch v := v.(type) {
+	case []any:
+		for _, e := range v {
+			n += vertices(e)
+		}
+	case map[string]any:
+		if l, ok := v["v"].([]any); ok {
+			n += len(l)
+		}
+		for _, k := range []string{"k", "s", "e"} {
+			n += vertices(v[k])
+		}
+	}
+	return n
+}

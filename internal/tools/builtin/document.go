@@ -469,7 +469,7 @@ const documentInputSchema = `{
 		"amending_document_id": {"type": "string", "description": "import_md with reimport and work_key: the document of this scope that made the edition — the amending act. Each part the edition renumbered or moved gets an amends statement from its root, mod_type renumbering, dated edition_date. You must be able to read and link it."},
 		"anchor":      {"type": "string", "description": "resolve_anchor: a part of the work, by its anchor (its heading path, e.g. article-12/paragraph-3) or the anchor it first had."},
 		"create_placeholder": {"type": "boolean", "description": "resolve_anchor: file a placeholder document for a work this scope does not hold yet, so citations of it have a target; importing the work later fills it in."},
-		"media_type":  {"type": "string", "description": "set_asset: the file's MIME type: a picture (image/png, image/jpeg, image/gif, image/webp), or for a surface to show a video (video/mp4, video/webm), a sound (audio/mp4, audio/webm, audio/mpeg, audio/ogg, audio/wav) or captions (text/vtt). Not needed with from_file."},
+		"media_type":  {"type": "string", "description": "set_asset: the file's MIME type: a picture (image/png, image/jpeg, image/gif, image/webp), or for a surface to show a video (video/mp4, video/webm), a sound (audio/mp4, audio/webm, audio/mpeg, audio/ogg, audio/wav) captions (text/vtt) or a Lottie animation (application/json). Not needed with from_file."},
 		"data":        {"type": "string", "description": "set_asset: the file's bytes as standard base64 (no data: prefix); a video or sound at most 32 MiB."},
 		"from_file":   {"type": "string", "description": "set_asset: instead of data, a file to take the image from: volume:inbox:<path> or volume:<name>:<path>. The bytes do not pass through you."},
 		"filename":    {"type": "string", "description": "set_asset: an optional original filename (metadata only)."},
@@ -4172,7 +4172,7 @@ func ValidImageMediaType(mt string) bool { return validImageMediaTypes[mt] }
 // defaultMaxAssetBytes bounds a decoded image when the tool has no configured cap.
 const defaultMaxAssetBytes = 8 << 20 // 8 MiB
 
-// Video, audio and captions a chunk may hold for a surface to show (RFC IR
+// Video, audio, captions and Lottie animations a chunk may hold for a surface to show (RFC IR
 // ruling R4); a larger file is pinned from a volume or the inbox.
 const (
 	MaxClipAssetBytes     = 32 << 20
@@ -4189,6 +4189,8 @@ func (d *Document) assetKind(mt string) (kind string, most int) {
 		return "audio", MaxClipAssetBytes
 	case media.TypeVTT:
 		return "captions", maxCaptionsAssetBytes
+	case media.TypeLottie:
+		return "animation", media.MaxLottieBytes
 	}
 	if validImageMediaTypes[mt] {
 		return "image", d.maxAssetBytes()

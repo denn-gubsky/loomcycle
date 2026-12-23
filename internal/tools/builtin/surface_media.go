@@ -237,7 +237,10 @@ func (s *Surface) pinSource(ctx context.Context, tenantID, node string, src flui
 			return m, refusal, false
 		}
 		f.name, f.declared = f.ref.raw, clipExtType(src.Path)
-		if as == fluid.SitePicture {
+		switch {
+		case fluid.LottieFile(path.Base(src.Path)):
+			f.declared = media.TypeLottie
+		case as == fluid.SitePicture:
 			f.declared = pictureExtTypes[strings.ToLower(path.Ext(src.Path))]
 		}
 	}
@@ -246,6 +249,9 @@ func (s *Surface) pinSource(ctx context.Context, tenantID, node string, src flui
 	}
 	if as == fluid.SiteSound {
 		return s.pinSound(ctx, tenantID, f)
+	}
+	if as == fluid.SiteLottie {
+		return s.pinLottie(ctx, tenantID, f)
 	}
 	return s.pinClip(ctx, tenantID, node, f, as)
 }
@@ -332,6 +338,9 @@ func pinnedAs(role fluid.SiteRole, src fluid.Source) fluid.SiteRole {
 	if src.Kind == fluid.SourceDocument {
 		return role // its record says, once read (pinSource)
 	}
+	if fluid.LottieFile(path.Base(src.Path)) {
+		return fluid.SiteLottie
+	}
 	return typeRole(clipExtType(src.Path))
 }
 
@@ -341,6 +350,8 @@ func typeRole(mt string) fluid.SiteRole {
 	switch {
 	case mt == media.TypeVTT:
 		return fluid.SiteCaptions
+	case mt == media.TypeLottie:
+		return fluid.SiteLottie
 	case strings.HasPrefix(mt, "video/"), strings.HasPrefix(mt, "audio/"):
 		return fluid.SiteClip
 	}
@@ -376,6 +387,8 @@ func (s *Surface) fitsNode(site fluid.SourceSite, m store.SurfaceMedia) (tools.R
 			return workspaceRefusal("media_too_large", fmt.Sprintf("node %q: a sound is at most %d KiB and %s", site.Node, most>>10, longest)), false
 		}
 		return tools.Result{}, true
+	case site.Role == fluid.SiteLottie && mediaType != media.TypeLottie:
+		takes = "a Lottie animation"
 	case site.Role == fluid.SiteCaptions && mediaType != media.TypeVTT:
 		takes = "WebVTT captions"
 	case site.Role == fluid.SiteClip && site.Clip == fluid.TypeVideo && kind != "video":
@@ -540,6 +553,25 @@ func (s *Surface) pinPicture(ctx context.Context, tenantID string, f storeFile) 
 	}
 	return s.keepMedia(ctx, f.name, store.SurfaceMedia{TenantID: tenantID, MediaType: info.MediaType,
 		Width: info.Width, Height: info.Height, Frames: info.Frames, Data: clean}, perTenant)
+}
+
+// pinLottie reads f and keeps in the tenant's media store the animation
+// media.CheckLottie builds of it.
+func (s *Surface) pinLottie(ctx context.Context, tenantID string, f storeFile) (m store.SurfaceMedia, refusal tools.Result, ok bool) {
+	if f.declared != media.TypeLottie {
+		return m, workspaceRefusal("media_type_refused", f.name+": a lottie shows a Lottie animation, and a file's name ends .json or .lottie"), false
+	}
+	b, err := f.read(ctx, media.MaxLottieBytes)
+	if err != nil {
+		return m, workspaceRefusal("media_unavailable", err.Error()), false
+	}
+	info, clean, err := media.CheckLottie(b)
+	if err != nil {
+		return m, workspaceRefusal(media.Code(err), fmt.Sprintf("%s: %v", f.name, err)), false
+	}
+	_, perTenant, _ := s.mediaBounds()
+	return s.keepMedia(ctx, f.name, store.SurfaceMedia{TenantID: tenantID, MediaType: media.TypeLottie,
+		Width: info.Width, Height: info.Height, Data: clean}, perTenant)
 }
 
 // soundBounds are the most bytes and the longest a sound may be.

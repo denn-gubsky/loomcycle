@@ -44,21 +44,7 @@ func (s *Server) fluidLiveSound(x *exposureHandler, w http.ResponseWriter, r *ht
 	if !playsClip(e, fluid.SoundFiles, rel) {
 		most = 0
 	}
-	var b []byte
-	if most > 0 && e.Parked() {
-		if p := x.persistenceOf(); p != nil {
-			if a, err := p.SurfaceAsset(r.Context(), e, rel); err == nil && int64(len(a.Bytes)) <= most {
-				b = bytes.Clone(a.Bytes)
-			}
-		}
-	} else if reader, ok := x.x.(clipReader); most > 0 && ok {
-		var buf bytes.Buffer
-		if fi, err := reader.StatRow(r.Context(), row, workspace.FStatArgs{Path: rel}); err == nil && fi.Type == workspace.EntryFile && fi.Size <= most {
-			if _, err := reader.GetFileRow(r.Context(), row, workspace.GetArgs{Path: rel}, &buf, most); err == nil {
-				b = buf.Bytes()
-			}
-		}
-	}
+	b := fluidWholeFile(x, r, e, row, rel, most)
 	if len(b) == 0 {
 		http.Error(w, "no such media", http.StatusNotFound)
 		return
@@ -70,6 +56,36 @@ func (s *Server) fluidLiveSound(x *exposureHandler, w http.ResponseWriter, r *ht
 	}
 	sum := sha256.Sum256(b)
 	serveClip(x, w, r, row.ID, info.MediaType, "no-store", hex.EncodeToString(sum[:]), time.Time{}, bytes.NewReader(b))
+}
+
+// fluidWholeFile reads file rel of the workspace, or its copy while the
+// surface is parked, whole and for the caller to change; nil when it cannot
+// or the file is over most bytes.
+func fluidWholeFile(x *exposureHandler, r *http.Request, e store.WorkspaceExposure, row store.WorkspaceRow, rel string, most int64) []byte {
+	if most <= 0 {
+		return nil
+	}
+	if e.Parked() {
+		if p := x.persistenceOf(); p != nil {
+			if a, err := p.SurfaceAsset(r.Context(), e, rel); err == nil && int64(len(a.Bytes)) <= most {
+				return bytes.Clone(a.Bytes)
+			}
+		}
+		return nil
+	}
+	reader, ok := x.x.(clipReader)
+	if !ok {
+		return nil
+	}
+	fi, err := reader.StatRow(r.Context(), row, workspace.FStatArgs{Path: rel})
+	if err != nil || fi.Type != workspace.EntryFile || fi.Size > most {
+		return nil
+	}
+	var buf bytes.Buffer
+	if _, err := reader.GetFileRow(r.Context(), row, workspace.GetArgs{Path: rel}, &buf, most); err != nil {
+		return nil
+	}
+	return buf.Bytes()
 }
 
 // fluidPinnedSound serves pinned media sha, which a sound node of the tree

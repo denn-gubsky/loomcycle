@@ -1,6 +1,6 @@
 ---
 name: Document/set_asset
-description: "Document op=set_asset — attach an image (a file, or base64 bytes), or a video, sound or caption file for a surface to show (base64 bytes), to an existing chunk."
+description: "Document op=set_asset — attach an image (a file, or base64 bytes), or a video, sound, caption or Lottie file for a surface to show (base64 bytes), to an existing chunk."
 ---
 `set_asset` stores an image on a chunk. The chunk must already exist — create
 it first with `create_chunk`, giving it a title and, as its body, a caption
@@ -9,8 +9,8 @@ that says what the image shows (the caption is what makes the image findable by
 media type and size in its fields. Calling it again replaces the image.
 
 A chunk may also hold a clip for a surface (`Surface`): a video makes it a
-`video` chunk, a sound an `audio` chunk and a WebVTT file a `captions` chunk.
-Only a surface plays it; an exported or rendered document carries the chunk's
+`video` chunk, a sound an `audio` chunk, a WebVTT file a `captions` chunk and a
+Lottie animation an `animation` chunk. Only a surface plays it; an exported or rendered document carries the chunk's
 caption and leaves the file out.
 
 ## Arguments
@@ -24,7 +24,8 @@ caption and leaves the file out.
   `data:image/png;base64,` prefix** — the bare base64 text only.
 - `media_type` — required with `data`: `image/png`, `image/jpeg`, `image/gif` or
   `image/webp`; `video/mp4` or `video/webm`; `audio/mp4`, `audio/webm`,
-  `audio/mpeg`, `audio/ogg` or `audio/wav`; `text/vtt`. SVG is not accepted.
+  `audio/mpeg`, `audio/ogg` or `audio/wav`; `text/vtt`; `application/json`
+  for a Lottie animation, and no other JSON. SVG is not accepted.
   With `from_file` leave it out: the file's own bytes decide.
 - `filename` — the original file name, kept as metadata. With `from_file` it
   defaults to the file's name.
@@ -32,7 +33,7 @@ caption and leaves the file out.
   `{"op":"help","topic":"scopes"}`.
 
 An image may be at most 8 MiB decoded unless the operator set another cap, a
-video or a sound 32 MiB, captions 512 KiB. Show a larger clip from a volume or
+video or a sound 32 MiB, captions 512 KiB, a Lottie animation 2 MiB. Show a larger clip from a volume or
 the inbox instead.
 
 ## Returns

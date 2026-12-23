@@ -45,12 +45,12 @@ func (d *Document) readAssetInput(ctx context.Context, in docInput) (assetInput,
 		return assetInput{}, errValidation("set_asset: "+text, fix), false
 	}
 	if in.MediaType == "" {
-		return bad("missing required field: media_type", "Pass media_type: image/png, image/jpeg, image/gif or image/webp, or a video, audio or text/vtt type.")
+		return bad("missing required field: media_type", "Pass media_type: image/png, image/jpeg, image/gif or image/webp, a video, audio or text/vtt type, or application/json for a Lottie animation.")
 	}
 	kind, maxB := d.assetKind(in.MediaType)
 	if kind == "" {
 		return bad(fmt.Sprintf("unsupported media_type %q (allowed: image/png, image/jpeg, image/gif, image/webp, %s)", in.MediaType,
-			strings.Join([]string{media.TypeMP4, media.TypeWebM, media.TypeMP4Audio, media.TypeWebMAudio, media.TypeMP3, media.TypeOgg, media.TypeWAV, media.TypeVTT}, ", ")), "Convert the file to one of the allowed types and resend.")
+			strings.Join([]string{media.TypeMP4, media.TypeWebM, media.TypeMP4Audio, media.TypeWebMAudio, media.TypeMP3, media.TypeOgg, media.TypeWAV, media.TypeVTT, media.TypeLottie}, ", ")), "Convert the file to one of the allowed types and resend.")
 	}
 	smaller := "Send a smaller image (resize or recompress it)."
 	if kind != "image" {
@@ -75,6 +75,12 @@ func (d *Document) readAssetInput(ctx context.Context, in docInput) (assetInput,
 	}
 	if len(raw) > maxB {
 		return bad(fmt.Sprintf("%s is %d bytes, exceeds the %d-byte cap", kind, len(raw), maxB), smaller)
+	}
+	if in.MediaType == media.TypeLottie {
+		// Any JSON would pass by its type; the file is kept as sent.
+		if _, _, err := media.CheckLottie(raw); err != nil {
+			return bad("not a Lottie animation a surface shows: "+err.Error(), "Send a Lottie JSON or .lottie file.")
+		}
 	}
 	return assetInput{kind: kind, mediaType: in.MediaType, filename: in.Filename, data: raw}, tools.Result{}, true
 }

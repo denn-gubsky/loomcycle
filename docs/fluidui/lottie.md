@@ -1,0 +1,43 @@
+# Lottie animations
+
+[FluidUI](../FLUIDUI.md)
+
+A `lottie` node draws a vector animation from a file (RFC IR §4.9), as a design tool exports it: a mascot, a check mark that draws itself, a burst of confetti.
+
+```json
+{"id": "cat", "type": "lottie", "label": "A cat waving", "width": "sm",
+ "src": {"volume": {"name": "assets", "path": "cat.json"}}}
+```
+
+- `src` names one source, as a [picture's](pictures.md) does: `volume`, `document`, `inbox`, `file` or `media`. All but `file` need `workspace.surface.media.enabled`. The file is a Lottie `.json`, or a `.lottie` archive, of which the first animation is taken. A document chunk takes one with `set_asset` and `media_type: application/json`.
+- `autoplay` (default true) starts it when it is on the screen; `loop` (default true) starts it over at its end; `speed` is 0.1 to 10, by default 1.
+- `label` says what it shows. Without one a screen reader skips it as decoration.
+- `width`, `aspect` and `fit` are a picture's. Without `aspect` it takes the file's own proportions.
+- `on.complete` fires each time it has played to its end. A loop has no end.
+
+A tree holds at most 12 lottie nodes. An animation moves only while it is on the screen and the page is visible. One that plays by itself or loops has a button that pauses it.
+
+**Under reduced motion** it stands at its first frame, and the button plays it if the person wants. No effect plays on it and no `complete` is sent, so never wait on `complete` alone.
+
+## What a file may hold
+
+At most 2 MiB (unpacked, for a `.lottie`), 500 layers and 5000 shapes, each counted as often as it is drawn: a composition used three times counts three times. The runtime rebuilds the file from the parts it knows, so what it keeps is not the file's own bytes.
+
+- **Refused:** an expression (bake it into keyframes when you export), a text layer (turn the text into shapes), a picture that is not inlined as PNG, JPEG or WebP, a file outside the animation, and a layer or shape of an unknown kind. For a stored source the call is refused with `media_type_refused`, `media_malformed` or `media_too_large`, saying what to change. A workspace `file` is checked when the page asks for it, and draws as an empty box when it does not pass.
+- **Dropped:** names, layer effects (a blur, a glow, which the player does not draw), and anything else the player does not use.
+
+## As an effect
+
+An [effect](effects.md) may play a node's animation, or a part of it, at a gesture, on a data change or from the agent.
+
+```json
+{"id": "cat", "type": "lottie", "autoplay": false, "src": {"file": "cat.json"}},
+{"id": "pet", "type": "button", "label": "Pet the cat",
+ "on": {"press": {"event": "pet", "effects": [{"lottie": "cat", "segment": "purr"}]}}}
+```
+
+- `segment` is the name of a marker in the file, or `[from, to]` in frames; from high to low it plays backwards. Without it the whole animation plays. A marker without a length ends where the next begins. The runtime does not check the name: one the file does not have plays nothing.
+- `loop: true` repeats it until another effect or the person stops it. `speed` takes the place of the node's own.
+- `{"lottie": "cat", "stop": true}` stops it where it is.
+
+After an effect that does not loop, a node that was looping by itself goes on. An animation the person paused, and one that is off the screen, plays no effect. An effect's play sends `complete` too, but not when `complete`'s own effects started it, so a chain ends.

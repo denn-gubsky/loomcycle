@@ -61,6 +61,8 @@ const (
 	fluidTenantFontsPath = "/_fluid/fonts/t/"
 	// fluidMediaPath is the tenant's pinned media (RFC IR §4.2), by hash.
 	fluidMediaPath = "/_fluid/media/"
+	// fluidLottiePath is the library that draws lottie nodes (§4.9).
+	fluidLottiePath = "/_fluid/lottie/"
 )
 
 // The bounds of a surface's stream and pictures.
@@ -142,6 +144,10 @@ func (s *Server) fluidSurface(x *exposureHandler, w http.ResponseWriter, r *http
 		fluidStream(x, w, r, stored, p, frame, func(ctx context.Context, d *string) *string {
 			return s.fluidMemberDesign(ctx, row, stored, p.Subject, d)
 		}, s.fluidPresence(x, row, p), s.fluidEffects)
+	case strings.HasPrefix(rest, fluidLottiePath):
+		fluidLottiePlayer(w, r, strings.TrimPrefix(rest, fluidLottiePath))
+	case strings.HasPrefix(rest, fluidFilesPath) && fluid.LottieFile(clip):
+		s.fluidLiveLottie(x, w, r, e, row, clip)
 	case strings.HasPrefix(rest, fluidFilesPath) && clipType != "" && asSound(r):
 		s.fluidLiveSound(x, w, r, e, row, clip)
 	case strings.HasPrefix(rest, fluidFilesPath) && clipType != "" && e.Parked():
@@ -294,6 +300,10 @@ func (s *Server) fluidMedia(x *exposureHandler, w http.ResponseWriter, r *http.R
 	t, err := fluid.ParseTree([]byte(*e.FluidTree))
 	if err == nil && asSound(r) {
 		s.fluidPinnedSound(x, w, r, row, t, sha)
+		return
+	}
+	if err == nil && slices.Contains(fluid.LottieMedia(t), sha) {
+		s.fluidPinnedLottie(x, w, r, row, sha)
 		return
 	}
 	if err == nil && slices.Contains(fluid.ClipMedia(t), sha) && !slices.Contains(fluid.PictureMedia(t), sha) {

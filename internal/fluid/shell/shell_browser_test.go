@@ -143,7 +143,7 @@ func serveHarnessWith(t *testing.T, check string, reduce, framed bool, o browser
 		if o.sandboxed {
 			w.Header().Set("Access-Control-Allow-Origin", "*")
 		}
-		if clips.serve(w, r, rest) {
+		if serveLottie(w, r, rest) || clips.serve(w, r, rest) {
 			return
 		}
 		if rest == "/release-slow" {

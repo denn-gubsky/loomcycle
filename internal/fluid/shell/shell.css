@@ -134,6 +134,15 @@ h3.fl-heading { font-size: 1.15em; }
 .fl-moving-button { position: absolute; right: 6px; bottom: 6px; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: rgb(0 0 0 / .65); color: #fff; font-size: 11px; line-height: 28px; text-align: center; cursor: pointer; }
 .fl-moving-button[hidden] { display: none; }
 .fl-moving-button:focus-visible { outline: 2px solid var(--fl-accent); outline-offset: 2px; }
+.fl-lottie { position: relative; margin: 0 auto; width: 320px; max-width: 100%; }
+.fl-lottie[data-width="xs"] { width: 96px; }
+.fl-lottie[data-width="sm"] { width: 160px; }
+.fl-lottie[data-width="lg"] { width: 480px; }
+.fl-lottie[data-width="xl"] { width: 720px; }
+.fl-lottie[data-width="full"] { width: 100%; }
+.fl-lottie-box { aspect-ratio: var(--fl-aspect, var(--fl-lottie, 1 / 1)); }
+.fl-lottie-box > svg { display: block; }
+.fl-lottie[data-missing] > .fl-lottie-box { box-sizing: border-box; aspect-ratio: var(--fl-aspect, auto); min-height: 64px; border: 1px dashed var(--fl-border); border-radius: var(--fl-radius, 8px); background: var(--fl-card); }
 .fl-image-caption { margin-top: 6px; font-size: .9em; color: var(--fl-muted); text-align: center; }
 /* RFC IR §4.5: a clip. Its box is reserved before the clip arrives, 16:9
    until the video says otherwise, unless the node names an aspect. */

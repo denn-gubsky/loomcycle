@@ -17,6 +17,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/fence"
 	"github.com/denn-gubsky/loomcycle/internal/fluid"
+	"github.com/denn-gubsky/loomcycle/internal/fluid/media"
 	"github.com/denn-gubsky/loomcycle/internal/fluid/shell"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
@@ -366,7 +367,8 @@ func (s *Surface) snapshotBundle(ctx context.Context, row store.WorkspaceRow, cu
 		ct := fluid.PictureTypes[strings.ToLower(path.Ext(rel))]
 		b.Files[snapshotEntry+"_fluid/files/"+rel] = workspace.SnapshotFile{Headers: map[string]string{"Content-Type": ct, "X-Content-Type-Options": "nosniff"}, Body: buf.Bytes()}
 	}
-	_ = s.bundleMedia(ctx, row, cur, b, room)
+	room = s.bundleMedia(ctx, row, cur, b, room)
+	s.bundleLotties(ctx, row, cur, b, room)
 	out, err := json.Marshal(b)
 	if err != nil {
 		return nil, err
@@ -405,6 +407,44 @@ func (s *Surface) bundleMedia(ctx context.Context, row store.WorkspaceRow, t flu
 		b.Files[snapshotEntry+"_fluid/media/"+sha] = workspace.SnapshotFile{Headers: map[string]string{"Content-Type": m.MediaType, "X-Content-Type-Options": "nosniff"}, Body: m.Data}
 	}
 	return room
+}
+
+// bundleLotties adds the tree's animations to b and, when it has any, the
+// library that draws them: each as the live page would be given it.
+func (s *Surface) bundleLotties(ctx context.Context, row store.WorkspaceRow, t fluid.Tree, b workspace.SnapshotBundle, room int64) {
+	files, pinned := fluid.LottieFiles(t), fluid.LottieMedia(t)
+	player, ct, _ := shell.Lottie(shell.LottiePlayer)
+	if len(files)+len(pinned) == 0 || int64(len(player)) > room {
+		return
+	}
+	add := func(at, ct string, body []byte) {
+		if int64(len(body)) <= room {
+			room -= int64(len(body))
+			b.Files[snapshotEntry+at] = workspace.SnapshotFile{Headers: map[string]string{"Content-Type": ct, "X-Content-Type-Options": "nosniff"}, Body: body}
+		}
+	}
+	add("_fluid/lottie/"+shell.LottiePlayer, ct, player)
+	for _, rel := range files {
+		var buf bytes.Buffer
+		if !fluid.LottieFile(rel) {
+			continue
+		}
+		if _, err := s.snapshotter().GetFileRow(ctx, row, workspace.GetArgs{Path: rel}, &buf, media.MaxLottieBytes); err != nil {
+			continue
+		}
+		if _, clean, err := media.CheckLottie(buf.Bytes()); err == nil {
+			add("_fluid/files/"+rel, media.TypeLottie, clean)
+		}
+	}
+	ms, ok := s.Store.(snapshotMediaStore)
+	for _, sha := range pinned {
+		if !ok {
+			return
+		}
+		if m, err := ms.SurfaceMediaGet(ctx, row.TenantID, sha); err == nil && m.MediaType == media.TypeLottie {
+			add("_fluid/media/"+sha, media.TypeLottie, m.Data)
+		}
+	}
 }
 
 // snapshotFontStore reads a tenant's font face files for a snapshot's

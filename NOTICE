@@ -31,7 +31,11 @@ feature/ec2/imds and service/sts modules)
 Smithy Go (github.com/aws/smithy-go)
   Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 
-This product also bundles the following MIT-licensed data.
+This product also bundles the following MIT-licensed works.
+
+lottie-web 5.13.0, light build (embedded in internal/fluid/shell/lottie/ as the
+player of a surface's Lottie animations; license in that directory)
+  Copyright (c) 2015 Bodymovin
 
 SecLists Passwords/Common-Credentials/10k-most-common.txt (embedded in
 internal/authgate/password/breached/ as the password gate's built-in breached
