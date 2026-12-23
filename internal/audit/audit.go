@@ -140,7 +140,7 @@ type Event struct {
 	// runs. TargetName is whose layer, "tenant" or "deployment"; the tenant is
 	// in TargetTenant. The revision written, and the entries that changed. The
 	// record is written before the change is made; one more with "_failed" after
-	// the action says it was not.
+	// the action says it was not, and "_unconfirmed" that the store did not say.
 	ModelConfigRevision int64    `json:"model_config_revision,omitempty"`
 	ModelConfigEntries  []string `json:"model_config_entries,omitempty"`
 

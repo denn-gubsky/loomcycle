@@ -262,6 +262,31 @@ func TestModelConfigAPI_TheAuditSaysWhenARecordedChangeWasNotMade(t *testing.T) 
 	}
 }
 
+// A client that goes away after the record is written leaves a finished change,
+// and a store that does not answer one nobody calls failed.
+func TestModelConfigAPI_ARecordedChangeIsFinishedOrCalledUnconfirmed(t *testing.T) {
+	srv, _, _ := tenantModelsServer(t)
+	zero := int64(0)
+	req := connector.ModelConfigRequest{Op: "update", BaseRevision: &zero, Patch: json.RawMessage(toModelB)}
+	ctx, cancel := context.WithCancel(modelCaller("acme", auth.ScopeTenant))
+	defer cancel()
+	sink := &racingSink{race: cancel}
+	srv.tokenAudit = sink
+	_, _ = srv.ModelConfig(ctx, req)
+	if row, err := srv.ModelConfigManager().Layer(context.Background(), store.ModelConfigTenant, "acme"); err != nil || row.Revision != 1 || len(sink.events) != 1 {
+		t.Errorf("after the client went away: %+v, %v, audited %+v", row, err, sink.events)
+	}
+
+	sink = &racingSink{race: func() { _ = srv.store.Close() }}
+	srv.tokenAudit = sink
+	if _, err := srv.ModelConfig(modelCaller("beta", auth.ScopeTenant), req); err == nil {
+		t.Error("a closed store took a change")
+	}
+	if len(sink.events) != 2 || sink.events[1].Action != "model_config_update_unconfirmed" {
+		t.Errorf("audited %+v", sink.events)
+	}
+}
+
 func TestModelConfigAPI_TheAuditNamesThePolicyFieldsThatChanged(t *testing.T) {
 	srv, _, _ := tenantModelsServer(t)
 	sink := &recordingSink{}
