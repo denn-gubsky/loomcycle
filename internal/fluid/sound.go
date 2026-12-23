@@ -9,7 +9,7 @@ import (
 // The sound node (RFC IR Amendment 2, §11) is drawn as nothing: it holds a
 // short sound that an effect names. Its src takes the shapes an audio's
 // does; what the file is and how long, the pin checks, and for a file of the
-// workspace the route that serves it (media.CheckSound).
+// workspace the route that serves it (media.CheckEffectSound).
 const (
 	TypeSound = "sound"
 	// MaxTreeSounds bounds a tree's sound nodes: the page holds each decoded.

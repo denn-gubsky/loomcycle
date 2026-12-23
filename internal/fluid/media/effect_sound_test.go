@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-func TestCheckSound_TakesShortSoundsEveryBrowserDecodes(t *testing.T) {
+func TestCheckEffectSound_TakesShortSoundsEveryBrowserDecodes(t *testing.T) {
 	for name, want := range map[string]error{
 		"tags.mp3": nil, "tags.opus": nil, "list.wav": nil, "aac.m4a": ErrTypeRefused,
 		"h264-aac.mp4": ErrTypeRefused, "vp9-opus.webm": ErrTypeRefused, "plain.webp": ErrTypeRefused,
@@ -19,14 +19,14 @@ func TestCheckSound_TakesShortSoundsEveryBrowserDecodes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		info, err := CheckSound(b, 10*time.Second)
+		info, err := CheckEffectSound(b, 10*time.Second)
 		if !errors.Is(err, want) || want == nil && info.DurationMS <= 0 {
 			t.Errorf("%s: %+v, %v; want %v", name, info, err, want)
 		}
 		if want != nil {
 			continue
 		}
-		if _, err := CheckSound(b, time.Duration(info.DurationMS-1)*time.Millisecond); !errors.Is(err, ErrDuration) {
+		if _, err := CheckEffectSound(b, time.Duration(info.DurationMS-1)*time.Millisecond); !errors.Is(err, ErrDuration) {
 			t.Errorf("%s: a sound past the longest gave %v", name, err)
 		}
 	}
@@ -34,7 +34,7 @@ func TestCheckSound_TakesShortSoundsEveryBrowserDecodes(t *testing.T) {
 
 // A page decodes a sound whole, so what the file says of its length does not
 // count: the packets in it do.
-func TestCheckSound_CountsTheLengthFromTheSound(t *testing.T) {
+func TestCheckEffectSound_CountsTheLengthFromTheSound(t *testing.T) {
 	page := func(seq uint32, flags byte, granule uint64, packets ...[]byte) []byte {
 		b := append([]byte("OggS"), 0, flags)
 		b = binary.LittleEndian.AppendUint64(b, granule)
@@ -86,7 +86,7 @@ func TestCheckSound_CountsTheLengthFromTheSound(t *testing.T) {
 		"packets of nothing":      {opus(255), ErrDuration},
 		"pages in a damaged page": {nested(), ErrMalformed},
 	} {
-		if info, err := CheckSound(c.b, 2*time.Second); !errors.Is(err, c.want) {
+		if info, err := CheckEffectSound(c.b, 2*time.Second); !errors.Is(err, c.want) {
 			t.Errorf("%s: %+v, %v; want %v", name, info, err, c.want)
 		}
 	}
