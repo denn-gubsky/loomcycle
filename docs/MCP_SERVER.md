@@ -141,6 +141,7 @@ These tools need a scope of their own:
 | `decision` | `runs:create` (it spends tokens) |
 | `retention_override` | `substrate:tenant` (an admin or a tenant operator; a member may not) |
 | `telemetry` | `substrate:tenant` (an admin or a tenant operator; where the tenant's traces and metrics go, with which of its credentials, is not a member's call) |
+| `modelconfig` | `substrate:tenant` (an admin or a tenant operator; which provider sees the tenant's text, and at what price, is not a member's call) |
 | `crypto` | `substrate:tenant` (a member may not: decrypting with the tenant's keys would let it read whatever the tenant sealed) |
 | `ontology` | `substrate:tenant` (an admin or a tenant operator; which of two subjects survives a merge (`op: merge_subjects`), and which user a subject is (`op: bind_principal`), are not a member's call; a release (`op: releases`, `op: release_diff`) keeps text an edit or an erasure removed from the ontology, so a member does not read one; the rename job (`op: job`, `op: resume_job`) rewrites rows in every scope of the tenant; a lens map refit (`op: refit_lens_map`) rewrites the tenant's map; a rollback (`op: rollback`) rewrites its vocabulary) |
 | `teamdef` | per operation: `run` and `cancel` need `runs:create`, `poll` needs `runs:read`; the other operations need none |
