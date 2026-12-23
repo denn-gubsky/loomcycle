@@ -183,9 +183,9 @@ Further rules:
 
 A failed nightly run opens an issue labelled `nightly-ci`, or comments on the open one, with the failed jobs and the commits since the last green nightly run (`.github/workflows/nightly-report.yml`).
 
-**How the race suite is spread.** The `go-race` job runs seven shards:
-- `internal/api/http` in thirds and `internal/tools/builtin` in halves. Each package is about 2,100 tests that run one after another, so only splitting them shortens them. `scripts/ci/split-tests.sh` deals the sorted `go test -list` names round-robin into a `-run` regexp, so every test lands in exactly one part.
-- `cmd`, the store and snapshot in one shard.
+**How the race suite is spread.** The `go-race` job runs ten shards:
+- `internal/api/http` in thirds, `internal/tools/builtin` in halves and `cmd/loomcycle` in thirds. Each package's tests run one after another, so only splitting them shortens them. `scripts/ci/split-tests.sh` deals the sorted `go test -list` names round-robin into a `-run` regexp, so every test lands in exactly one part.
+- the store and snapshot in one shard.
 - everything else, in every module, in the last.
 
 On a pull request each shard runs `-race` on its part of the `-direct` selection, then the rest of its selection without `-race`.
