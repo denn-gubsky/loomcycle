@@ -205,6 +205,10 @@ func TestCheckLottie_CountsWhatTheLibraryDoes(t *testing.T) {
 		"dashes on a long path":       {shape(line("1e6") + "," + dash("1", "1")), shape(line("1e3") + "," + dash("1", "1"))},
 		"an easing below nothing":     {shape(rect + "," + dash(`[{"t":0,"s":[1],"i":{"x":[1],"y":[1]},"o":{"x":[0],"y":[-0.9]}},{"t":9,"s":[9]}]`, "0")), shape(rect + "," + dash(`[{"t":0,"s":[1],"i":{"x":[1],"y":[1]},"o":{"x":[0],"y":[0.9]}},{"t":9,"s":[9]}]`, "0"))},
 		"numbers behind a truth":      {shape(`{"ty":"rc","s":{"k":[true,` + many(17, "9") + `]},"p":{"k":[0,0]},"r":{"k":0}}`), shape(rect)},
+		"dashes by no number":         {shape(rect + `,{"ty":"pb","a":{"k":true}},` + dash("0.0001", "0.0001")), shape(rect + `,{"ty":"pb","a":{"k":1}},` + dash("1", "1"))},
+		"a transform out of place":    {shape(group(`{"ty":"tr"},` + rect)), shape(group(rect + `,{"ty":"tr"}`))},
+		"a path with a decoy":         {shape(strings.Replace(line("1e6"), `"c":false`, `"k":1,"c":false`, 1)), shape(line("1e6"))},
+		"a size along a curve":        {shape(`{"ty":"el","p":{"k":[0,0]},"s":{"k":[{"t":0,"s":[9,9],"to":[1e7,0],"ti":[0,0]},{"t":9,"s":[9,9]}]}},` + dash("1", "1")), shape(`{"ty":"el","p":{"k":[0,0]},"s":{"k":[{"t":0,"s":[9,9],"to":[9,0],"ti":[0,0]},{"t":9,"s":[9,9]}]}},` + dash("1", "1"))},
 		"a point in a list":           {shape(line("[9]")), shape(line("9"))},
 		"two parents of one number":   {lottieOf(null(`"ind":1,`)+","+null(`"ind":1,`)+","+null(`"parent":1,`), ""), lottieOf(null(`"ind":1,`)+","+null(`"ind":1,`)+","+null(`"ind":2,`)+","+null(`"parent":2,`), "")},
 	} {
@@ -230,6 +234,9 @@ func TestCheckLottie_TakesWhatTheLibraryDoes(t *testing.T) {
 		if !strings.Contains(string(out), want) {
 			t.Errorf("no %s in %s", want, out)
 		}
+	}
+	if _, out, err = CheckLottie([]byte(lottieOf(shapeLayer(`{"ty":"gr","it":[]}`), ""))); err != nil || !strings.Contains(string(out), `"ty":"tr"`) {
+		t.Errorf("a group without a transform: %v %s", err, out)
 	}
 	for _, gone := range []string{`"ind"`, `"parent"`, `"tw"`} {
 		if strings.Contains(string(out), gone) {
@@ -335,8 +342,8 @@ func TestCheckLottie_FillsItsSlots(t *testing.T) {
 		want error
 	}{
 		"slots in slots":      {slots(shapeLayer(rect+`{"ty":"fl","c":{"sid":"s11"},"o":{"k":100}}`), nested), nil},
-		"one used many times": {slots(shapeLayer(strings.Repeat(`{"ty":"tr","p":{"sid":"big"}},`, 4000)+rect+`{"ty":"no"}`), `"big":`+path(20000)), ErrTooLarge},
-		"one of junk":         {slots(shapeLayer(strings.Repeat(`{"ty":"tr","p":{"sid":"junk"}},`, 4000)+rect+`{"ty":"no"}`), `"junk":{"p":{"k":[1,2]`+junk.String()+`}}`), ErrTooLarge},
+		"one used many times": {slots(shapeLayer(strings.Repeat(`{"ty":"el","s":{"k":[9,9]},"p":{"sid":"big"}},`, 4000)+rect+`{"ty":"no"}`), `"big":`+path(20000)), ErrTooLarge},
+		"one of junk":         {slots(shapeLayer(strings.Repeat(`{"ty":"el","s":{"k":[9,9]},"p":{"sid":"junk"}},`, 4000)+rect+`{"ty":"no"}`), `"junk":{"p":{"k":[1,2]`+junk.String()+`}}`), ErrTooLarge},
 		"a mask's path":       {slots(`{"ty":3,`+lottieKS+`,"masksProperties":[`+strings.TrimSuffix(strings.Repeat(`{"mode":"a","pt":{"sid":"big"}},`, 40), ",")+`]}`, `"big":`+path(16000)), ErrTooLarge},
 	} {
 		if _, out, err := CheckLottie([]byte(c.file)); !errors.Is(err, c.want) || strings.Contains(string(out), "sid") || len(out) > 10000 {

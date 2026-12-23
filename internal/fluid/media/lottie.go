@@ -591,7 +591,7 @@ func (c *lottieCheck) shapes(list []any, under paint, depth int) ([]any, int, er
 	}
 	under.around = under.repeaters
 	out, cost := make([]any, 0, len(list)), 0.0
-	for _, v := range slices.Backward(list) {
+	for i, v := range slices.Backward(list) {
 		s, _ := v.(map[string]any)
 		ty, _ := s["ty"].(string)
 		if ty == "mm" || ty == "tw" { // a merge or a twist, which the library does not draw
@@ -600,6 +600,10 @@ func (c *lottieCheck) shapes(list []any, under paint, depth int) ([]any, int, er
 		one := map[string]any{"ty": ty}
 		if err := scalars(one, s, []string{"hd"}); err != nil {
 			return nil, 0, err
+		}
+		if ty == "tr" && i != len(list)-1 {
+			// It would hold for the whole list all the same.
+			return nil, 0, malformed("a group's transform is not its last part")
 		}
 		cost += under.times
 		if ty == "op" { // the library takes seconds over a few of them
@@ -612,6 +616,12 @@ func (c *lottieCheck) shapes(list []any, under paint, depth int) ([]any, int, er
 				return nil, 0, err
 			}
 			cost += float64(n)
+			if n := len(kept); n == 0 || kept[n-1].(map[string]any)["ty"] != "tr" {
+				// Without one the library takes that of a group around it.
+				still := func(k any) any { return map[string]any{"a": 0.0, "k": k} }
+				kept = append(kept, map[string]any{"ty": "tr", "a": still([]any{0.0, 0.0}), "p": still([]any{0.0, 0.0}),
+					"s": still([]any{100.0, 100.0}), "r": still(0.0), "o": still(100.0)})
+			}
 			one["it"] = kept
 		} else {
 			known, ok := lottieShapes[ty]
@@ -656,7 +666,7 @@ func (p paint) drawn(n, length float64) float64 {
 		each *= modifiedShapes
 	}
 	dashes := 0.0
-	if p.dashes > 0 {
+	if p.dashes != 0 { // not a number stays that, and is refused
 		dashes = p.times * p.dashes * (length + p.fold*n) / dashesDrawn
 	}
 	return p.times*(each-1) + dashes
@@ -705,7 +715,9 @@ func (c *lottieCheck) shapeParts(ty string, one, s map[string]any, under *paint)
 		switch ty {
 		case "pb":
 			// It moves the points and their handles apart by that much.
-			under.dashes *= 1 + largest(one["a"])/50
+			if under.dashes > 0 {
+				under.dashes *= 1 + largest(one["a"])/50
+			}
 		case "tm":
 			under.trims++
 			under.grow *= 2
@@ -913,6 +925,9 @@ func (c *lottieCheck) value(v any, depth int) (any, error) {
 			}
 		}
 		_, points := v["v"]
+		if points && (v["k"] != nil || v["s"] != nil || v["e"] != nil) {
+			return nil, malformed("a path that is a value too")
+		}
 		out := map[string]any{}
 		for k, e := range v {
 			if s, ok := e.(string); ok && k == "x" && s != "" {
@@ -1016,7 +1031,7 @@ func largest(v any) float64 {
 	case float64:
 		return math.Abs(k)
 	case []any:
-		most, reach := 0.0, 0.0
+		most, reach, bend := 0.0, 0.0, 0.0
 		for _, e := range k {
 			frame, isFrame := e.(map[string]any)
 			if !isFrame {
@@ -1029,8 +1044,10 @@ func largest(v any) float64 {
 				}
 			}
 			reach = max(reach, overshoot(frame))
+			// The handles of the curve it moves along.
+			bend = max(bend, spread(frame["to"])+spread(frame["ti"]))
 		}
-		return most * (1 + reach)
+		return (most + bend) * (1 + reach)
 	}
 	return math.Inf(1)
 }
