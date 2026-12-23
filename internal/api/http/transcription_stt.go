@@ -61,9 +61,19 @@ func (s *Server) ResolveSTTModel(ctx context.Context) (string, string, error) {
 		return "", "", fmt.Errorf("transcription.stt.model %q is not a models: alias naming a model", stt.Model)
 	}
 	if ref.Stored {
-		return ref.Provider, ref.Model, nil
+		return ref.Provider, ref.Model, s.askStoredModelUse(ctx, ref)
 	}
 	return stt.Provider, ref.Model, nil
+}
+
+// askStoredModelUse asks `use model:` of a speech or transcription model a stored
+// layer chose. One the yaml names was never asked about, and a deployment without
+// layers is not to change: there the operator chose both the model and the rule.
+func (s *Server) askStoredModelUse(ctx context.Context, ref config.ModelRef) error {
+	if !ref.Stored || reportOnlyResolution(ctx) {
+		return nil
+	}
+	return s.askPinnedModelUse(ctx, ref.Model)
 }
 
 // audioModels is the configuration of the tenant on ctx, for a speech or

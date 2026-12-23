@@ -70,7 +70,7 @@ type Deps struct {
 	Scratch func(ctx context.Context) (string, error)
 	// Slot, when set, is taken before each engine request and released after
 	// it, so a caller can bound how many requests reach the engine at once.
-	Slot func(ctx context.Context) (release func(), err error)
+	Slot func(ctx context.Context, providerID string) (release func(), err error)
 	// MaxBytes bounds the joined and the encoded audio; 0 is DefaultMaxBytes.
 	MaxBytes int64
 	// Convert, when set, encodes instead of the encoder run in this process
@@ -278,7 +278,7 @@ func Run(ctx context.Context, d Deps, job Job, budgets []*speech.Budget) (Result
 	audio := make([][]byte, 0, len(job.Pieces))
 	gaps := make([]time.Duration, 0, len(job.Pieces))
 	for i, pc := range job.Pieces {
-		a, secs, err := speakOne(ctx, d, synth, model, job.Voice, pc.Text)
+		a, secs, err := speakOne(ctx, d, synth, providerID, model, job.Voice, pc.Text)
 		if err != nil {
 			return Result{}, fmt.Errorf("piece %d of %d: %w", i+1, len(job.Pieces), err)
 		}
@@ -342,9 +342,9 @@ func reserve(budgets []*speech.Budget, chars int, seconds float64) error {
 
 // speakOne makes one engine request for one piece, inside the caller's slot
 // when it bounds them, and measures the audio it returned.
-func speakOne(ctx context.Context, d Deps, synth providers.SpeechSynthesizer, model, voice, text string) (providers.SpeechResponse, float64, error) {
+func speakOne(ctx context.Context, d Deps, synth providers.SpeechSynthesizer, providerID, model, voice, text string) (providers.SpeechResponse, float64, error) {
 	if d.Slot != nil {
-		release, err := d.Slot(ctx)
+		release, err := d.Slot(ctx, providerID)
 		if err != nil {
 			return providers.SpeechResponse{}, 0, err
 		}
@@ -358,7 +358,7 @@ func speakOne(ctx context.Context, d Deps, synth providers.SpeechSynthesizer, mo
 	defer cancel()
 	a, err := synth.SynthesizeSpeech(callCtx, providers.SpeechRequest{Model: model, Voice: voice, Input: text, Format: config.SpeechFormatWAV})
 	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		if callCtx.Err() != nil && ctx.Err() == nil {
 			return a, 0, fmt.Errorf("the speech request took longer than %s (speech.timeout_s)", timeout)
 		}
 		return a, 0, err

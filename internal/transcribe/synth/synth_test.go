@@ -185,7 +185,7 @@ func TestRun_SplitsJoinsAndChargesEachPiece(t *testing.T) {
 	e, l := &engine{}, &ledger{}
 	d := deps(cfg, e, l)
 	slots := 0
-	d.Slot = func(context.Context) (func(), error) { slots++; return func() {}, nil }
+	d.Slot = func(context.Context, string) (func(), error) { slots++; return func() {}, nil }
 	b := speech.NewBudget(caps)
 	res, err := Run(context.Background(), d, job, []*speech.Budget{b})
 	if err != nil {

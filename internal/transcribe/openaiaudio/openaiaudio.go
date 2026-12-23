@@ -32,7 +32,14 @@ import (
 // deployment can move between them.
 const MaxUploadBytes = 25 << 20
 
-const maxTemplateTokens = 8 << 10
+const (
+	// What a server's own prompt template, or its marks between segments, adds.
+	maxTemplateTokens = 8 << 10
+	// Audio models take 10 to 50 tokens for a second of sound.
+	maxAudioTokensPerSecond = 100
+	// As for a chat answer that set no limit (providerbuild).
+	maxAnswerTokens = 256 << 10
+)
 
 // Resolver names the provider and concrete model speech-to-text calls use.
 type Resolver func(ctx context.Context) (providerID, model string, err error)
@@ -198,7 +205,7 @@ func (e *Engine) Transcribe(ctx context.Context, plan transcribe.STTPlan, unit t
 	res.Reached = true
 	resp, err := at.TranscribeAudio(callCtx, providers.AudioRequest{Model: plan.Model, File: data, Filename: "audio" + ext, Fields: fields})
 	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		if callCtx.Err() != nil && ctx.Err() == nil {
 			return res, fmt.Errorf("the speech-to-text request took longer than %s (transcription.stt.timeout_s)", e.timeout)
 		}
 		return res, err
@@ -207,12 +214,23 @@ func (e *Engine) Transcribe(ctx context.Context, plan transcribe.STTPlan, unit t
 	if err := parse(resp.Body, unit.Span.End-unit.Span.Start, &res); err != nil {
 		return res, err
 	}
-	// The endpoint counts its own tokens, and they are spent from budgets the
-	// caller may share. None carries more than a byte of what was sent or came
-	// back; the rest is what a prompt template adds.
-	res.InputTokens = min(res.InputTokens, len(data)+len(opts.Vocabulary)+maxTemplateTokens)
-	res.OutputTokens = min(res.OutputTokens, len(resp.Body)+maxTemplateTokens)
+	boundTokens(&res, unit, len(data), len(opts.Vocabulary))
 	return res, nil
+}
+
+// boundTokens holds the endpoint's own token counts to what the call can have
+// used: they are spent from budgets the caller may share.
+func boundTokens(res *transcribe.STTResult, unit transcribe.Unit, sent, vocabulary int) {
+	heard := sent
+	if span := (unit.Span.End - unit.Span.Start).Seconds(); span > 0 {
+		heard = min(heard, int(math.Ceil(span*maxAudioTokensPerSecond)))
+	}
+	res.InputTokens = min(res.InputTokens, heard+vocabulary+maxTemplateTokens)
+	text := 0
+	for _, s := range res.Segments {
+		text += len(s.Text)
+	}
+	res.OutputTokens = min(res.OutputTokens, text+maxTemplateTokens, maxAnswerTokens)
 }
 
 // wireResponse is the union of the json, verbose_json and diarized_json

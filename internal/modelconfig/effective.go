@@ -466,7 +466,7 @@ func audioKind(kind string) bool {
 
 // checkAudio holds a speech or transcription alias to what config load holds
 // the YAML's to: a named model, on the one driver with those endpoints.
-func (b *builder) checkAudio(path, name string, a Alias) {
+func (b *builder) checkAudio(path, name string, a Alias, source string) {
 	if b.was[name].Kind != a.Kind {
 		b.problem(path, "the operator's configuration has no alias of this name with kind: %s, so nothing would use it", a.Kind)
 		return
@@ -474,6 +474,9 @@ func (b *builder) checkAudio(path, name string, a Alias) {
 	if a.Model == "" {
 		b.problem(path, "a kind: %s alias must name its model", a.Kind)
 		return
+	}
+	if b.refusesProvider(a.Provider, source) != "" {
+		return // checkUse says why
 	}
 	driver := a.Provider
 	if p, ok := b.e.Config.Providers[a.Provider]; ok {
@@ -505,7 +508,7 @@ func (b *builder) checkAlias(path, name string, a Alias, source string) {
 	}
 	switch {
 	case audioKind(a.Kind):
-		b.checkAudio(path, name, a)
+		b.checkAudio(path, name, a, source)
 	case a.Kind != "" && a.Kind != config.ModelKindChat:
 		b.problem(path, "kind %q: only chat, speech and transcription models can be configured here", a.Kind)
 	}

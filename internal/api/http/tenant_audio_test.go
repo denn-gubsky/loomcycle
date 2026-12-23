@@ -3,14 +3,20 @@ package http
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
+	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/transcribe"
@@ -43,6 +49,9 @@ func TestTenantAudio_SpeechUsesTheTenantsModel(t *testing.T) {
 	if want := "acme-voice kokoro acme-voice kokoro"; strings.Join(got, " ") != want {
 		t.Errorf("models %v, want %s", got, want)
 	}
+	if err := srv.askStoredModelUse(t.Context(), config.ModelRef{Stored: true, Model: "acme-voice"}); err != nil {
+		t.Errorf("no rules, yet %v", err)
+	}
 	// Broken by the operator afterwards: refused, and not sent to the
 	// operator's model. The caller is not told the provider.
 	cfg.Providers["speaches"] = config.ProviderConfig{Driver: "anthropic"}
@@ -63,7 +72,7 @@ func TestTenantAudio_TranscriptionGoesToTheTenantsProvider(t *testing.T) {
 			return
 		}
 		models = append(models, r.FormValue("model"))
-		_, _ = io.WriteString(w, `{"text":"heard","usage":{"type":"tokens","input_tokens":900000000,"output_tokens":900000000}}`)
+		_, _ = io.WriteString(w, strings.Repeat(" ", 1<<20)+`{"text":"heard","usage":{"type":"tokens","input_tokens":900000000,"output_tokens":900000000}}`)
 	}))
 	t.Cleanup(own.Close)
 	cfg := srv.cfg()
@@ -96,5 +105,105 @@ func TestTenantAudio_TranscriptionGoesToTheTenantsProvider(t *testing.T) {
 	// What the endpoint says it used is spent from budgets others share.
 	if res.InputTokens > 10_000 || res.OutputTokens > 10_000 {
 		t.Errorf("believed %d and %d tokens for four bytes of sound", res.InputTokens, res.OutputTokens)
+	}
+}
+
+// A tenant that chooses the model is held to the access rules on models.
+func TestTenantAudio_AModelRuleHoldsForAStoredAlias(t *testing.T) {
+	denyM1 := authz.Rule{Effect: authz.Deny, Actions: []string{"use"}, Resources: []string{"model:m1"}}
+	srv, _ := audioServer(t, &speakingProvider{}, &hearingEngine{})
+	srv.cfg().Providers = map[string]config.ProviderConfig{"speaches": {Driver: "openai"}, "whisper-local": {Driver: "openai"}}
+	setModels(t, srv, store.ModelConfigTenant, "acme", `{"models":{"en-voice":{"provider":"speaches","model":"m1","kind":"synthesizer"},"whisper":{"provider":"whisper-local","model":"m1","kind":"transcriber"}}}`)
+	ctx := tools.WithRunIdentity(asCaller(t, denyM1), tools.RunIdentityValue{TenantID: "acme"})
+	var denied *errACLDenied
+	if _, _, err := srv.resolveSynthesizer(ctx, "en-voice"); !errors.As(err, &denied) {
+		t.Errorf("speech: %v", err)
+	}
+	if _, _, err := srv.ResolveSTTModel(ctx); !errors.As(err, &denied) {
+		t.Errorf("transcription: %v", err)
+	}
+	if _, _, err := srv.ResolveSTTModel(withReportOnlyResolution(ctx)); err != nil {
+		t.Errorf("a report asks nothing: %v", err)
+	}
+	rec := httptest.NewRecorder()
+	if !writeAudioModelError(ctx, rec, fmt.Errorf("resolve: %w", denied)) || rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "acl_denied") {
+		t.Errorf("answer: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestTenantAudio_AHangingEndpointHoldsUpItsOwnTenantOnly(t *testing.T) {
+	srv, _, _ := ownProviderServer(t, nil)
+	setModels(t, srv, store.ModelConfigTenant, "acme", `{"providers":{"gateway":{"driver":"openai","base_url":"https://llm.acme.example/v1"}}}`)
+	srv.cfg().Env.AudioMaxInflight = 1
+	queue, _ := srv.audioQueues()
+	slot := srv.audioSlot(queue, &srv.audioQ.ownSpeech)
+	as := func(tenant string) context.Context {
+		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		t.Cleanup(cancel)
+		return tools.WithRunIdentity(ctx, tools.RunIdentityValue{TenantID: tenant})
+	}
+	release, err := slot(as("acme"), "gateway")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := slot(as("acme"), "gateway"); err == nil {
+		t.Error("the tenant's own requests are not bounded")
+	}
+	for _, tenant := range []string{"beta", "acme"} {
+		give, err := slot(as(tenant), "primary")
+		if err != nil {
+			t.Fatalf("%s waits for acme's endpoint: %v", tenant, err)
+		}
+		give()
+	}
+	release()
+	release()
+	if n := len(srv.audioQ.ownSpeech.of); n != 0 {
+		t.Errorf("%d queues kept with nobody in them", n)
+	}
+}
+
+// A policy withdrawn after the save: the caller learns that trying again does
+// not help, and nothing goes to the operator's model.
+func TestTenantAudio_ABrokenTranscriptionModelIsSaidToBe(t *testing.T) {
+	srv, _, _ := ownProviderServer(t, nil)
+	cfg := srv.cfg()
+	cfg.Env.MaxRequestBytes = 16 << 20
+	cfg.Models["ears"] = config.ModelRef{Model: "op-ears", Kind: config.ModelKindTranscriber}
+	cfg.Transcription.STT = &config.STTConfig{Engine: config.STTEngineOpenAIAudio, Provider: "primary", Model: "ears"}
+	view := func() connector.ModelConfigResult {
+		res, err := srv.ModelConfig(context.Background(), connector.ModelConfigRequest{Op: "get", Tenant: "acme"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	if a := view().Effective.Models["ears"]; a.Provider != "primary" {
+		t.Errorf("the page shows the alias on provider %q", a.Provider)
+	}
+	setModels(t, srv, store.ModelConfigTenant, "acme", `{"providers":{"gateway":{"driver":"openai","base_url":"https://llm.acme.example/v1"}},
+		"models":{"ears":{"provider":"gateway","model":"acme-ears","kind":"transcriber"}}}`)
+	stt, err := srv.FileSTT()
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.SetSTT(stt)
+	if err := srv.ModelConfigManager().SetPolicy(t.Context(), "acme", []byte(`{}`), "ops"); err != nil {
+		t.Fatal(err)
+	}
+	if p := view().Effective.Models["ears"].Problem; !strings.Contains(p, "does not let this tenant") {
+		t.Errorf("the page's reason: %q", p)
+	}
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	part, _ := mw.CreateFormFile("file", "a.wav")
+	_, _ = part.Write(pcmWAV(16000, time.Second))
+	_ = mw.Close()
+	r := newLocalRequest("POST", "/v1/audio/transcriptions", &body)
+	r.Header.Set("Content-Type", mw.FormDataContentType())
+	rec := httptest.NewRecorder()
+	srv.handleAudioTranscriptions(rec, r.WithContext(auth.WithPrincipal(r.Context(), auth.Principal{TenantID: "acme", Subject: "u1", Scopes: []string{auth.ScopeTenant}})))
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_model_config") || strings.Contains(rec.Body.String(), "gateway") {
+		t.Errorf("%d %s", rec.Code, rec.Body)
 	}
 }

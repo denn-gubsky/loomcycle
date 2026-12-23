@@ -66,7 +66,7 @@ type Deps struct {
 	// it, so a caller can bound how many requests reach the engine at once.
 	// An error (the caller gave up waiting) stops the pass like a failed
 	// request that never left.
-	Slot func(ctx context.Context) (release func(), err error)
+	Slot func(ctx context.Context, providerID string) (release func(), err error)
 }
 
 // IsRecording reports a media type a pass reads.
@@ -361,7 +361,7 @@ func run(ctx context.Context, d Deps, p *Pass, source io.ReaderAt, size int64, m
 // bounds them. A slot not granted is a request that never left.
 func transcribeOne(ctx context.Context, d Deps, plan transcribe.STTPlan, unit transcribe.Unit, opts transcribe.STTOptions) (transcribe.STTResult, error) {
 	if d.Slot != nil {
-		release, err := d.Slot(ctx)
+		release, err := d.Slot(ctx, plan.Provider)
 		if err != nil {
 			return transcribe.STTResult{Provider: plan.Provider, Model: plan.Model}, err
 		}

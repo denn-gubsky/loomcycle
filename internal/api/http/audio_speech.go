@@ -87,7 +87,7 @@ func (s *Server) handleAudioSpeech(w http.ResponseWriter, r *http.Request) {
 	if req.Model != "" {
 		models, err := s.tenantModels(r.Context(), tenantFromCtx(r.Context()))
 		if err != nil {
-			writeSpeechModelsError(w, r, err)
+			_ = writeAudioModelError(r.Context(), w, err)
 			return
 		}
 		ref, ok := models.Config.Models[req.Model]
@@ -129,12 +129,15 @@ func (s *Server) handleAudioSpeech(w http.ResponseWriter, r *http.Request) {
 		Provider: s.providerForCaller,
 		Ledger:   transcriptionLedger{s: s},
 		Scratch:  func(context.Context) (string, error) { return scratch, nil },
-		Slot:     queue.take,
+		Slot:     s.audioSlot(queue, &s.audioQ.ownSpeech),
 		Convert:  s.converter,
 	}, job, []*speech.Budget{speech.NewBudget(caps)})
 	if err != nil {
 		if r.Context().Err() != nil {
 			// The caller hung up: there is nobody to answer.
+			return
+		}
+		if writeAudioModelError(ctx, w, err) {
 			return
 		}
 		var capErr *speech.CapError
@@ -143,8 +146,6 @@ func (s *Server) handleAudioSpeech(w http.ResponseWriter, r *http.Request) {
 			writeSpeechCapError(w, capErr)
 		case errors.Is(err, providers.ErrOperatorKeyForbidden):
 			writeJSONError(w, http.StatusForbidden, "operator_key_restricted", operatorKeyRestrictedMsg)
-		case errors.Is(err, runner.ErrInvalidArgument), errors.Is(err, modelconfig.ErrUnavailable):
-			writeSpeechModelsError(w, r, err)
 		default:
 			// The engine's error can name its provider, model or URL, which a
 			// caller is never shown (GET /v1/_speech names none either). The
@@ -180,19 +181,28 @@ func (s *Server) resolveSynthesizer(ctx context.Context, alias string) (string, 
 	if !ok || ref.Provider == "" || ref.Model == "" {
 		return "", "", fmt.Errorf("%q is not a models: alias naming a provider and a model", alias)
 	}
-	return ref.Provider, ref.Model, nil
+	return ref.Provider, ref.Model, s.askStoredModelUse(ctx, ref)
 }
 
-// writeSpeechModelsError answers a request the tenant's model configuration
-// stops. The reason can name a provider or a model, which a caller of this route
-// is never shown; whoever may change the configuration sees it there.
-func writeSpeechModelsError(w http.ResponseWriter, r *http.Request, err error) {
-	slog.WarnContext(r.Context(), "audio: text-to-speech refused by the model configuration", "err", err)
-	if errors.Is(err, modelconfig.ErrUnavailable) {
+// writeAudioModelError answers a request that the tenant's model configuration
+// or an access rule on its model stops, on either audio route; false for any
+// other error. The reason can name a provider, which a caller of these routes is
+// never shown; whoever may change the configuration sees it there.
+func writeAudioModelError(ctx context.Context, w http.ResponseWriter, err error) bool {
+	var denied *errACLDenied
+	switch {
+	case errors.As(err, &denied):
+		writeACLDenied(w, denied.surface, denied.decision)
+		return true
+	case errors.Is(err, modelconfig.ErrUnavailable):
 		writeJSONError(w, http.StatusServiceUnavailable, "model_config_unavailable", "the model configuration cannot be read now; try again later")
-		return
+	case errors.Is(err, runner.ErrInvalidArgument):
+		writeJSONError(w, http.StatusBadRequest, "invalid_model_config", "the model set for this tenant cannot be used; its operator sees why on the routing page")
+	default:
+		return false
 	}
-	writeJSONError(w, http.StatusBadRequest, "invalid_model_config", "the speech model set for this tenant cannot be used; its operator sees why on the routing page")
+	slog.WarnContext(ctx, "audio: refused by the model configuration", "err", err)
+	return true
 }
 
 // checkSpeechCaps refuses a job no fresh request budget could hold.
