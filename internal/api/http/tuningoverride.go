@@ -94,8 +94,8 @@ type runOverrides struct {
 // one with the run's own choices applied, as a COPY. The stored definition and
 // its content hash are never touched, which is what keeps an override out of
 // the definition's identity (D2).
-func (s *Server) effectiveDef(ctx context.Context, def config.AgentDef, ov runOverrides) (config.AgentDef, error) {
-	out, err := s.applyRoutingOverride(ctx, def, ov.Routing)
+func (s *Server) effectiveDef(ctx context.Context, tenant string, def config.AgentDef, ov runOverrides) (config.AgentDef, error) {
+	out, err := s.applyRoutingOverride(ctx, tenant, def, ov.Routing)
 	if err != nil {
 		return def, err
 	}

@@ -1,6 +1,7 @@
 package http
 
 import (
+	"context"
 	"testing"
 
 	"github.com/denn-gubsky/loomcycle/internal/config"
@@ -83,7 +84,7 @@ func TestRetryAttemptsForAgent_PerAgentOverrideWins(t *testing.T) {
 				}),
 			}
 			agentDef := config.AgentDef{RetryAttempts: tc.agent}
-			got := srv.retryAttemptsForAgent(agentDef, tc.tier)
+			got := srv.retryAttemptsForAgent(context.Background(), "", agentDef, tc.tier)
 			if got != tc.want {
 				t.Errorf("retryAttemptsForAgent(agent=%v, tier=%q with budget=%d) = %d, want %d",
 					tc.agent, tc.tier, tc.tierBudget, got, tc.want)
@@ -99,7 +100,7 @@ func TestRetryAttemptsForAgent_NilCfgFallsThroughToZero(t *testing.T) {
 	srv := &Server{cfgHolder: config.NewHolder(nil)}
 	agentDef := config.AgentDef{} // no override
 
-	got := srv.retryAttemptsForAgent(agentDef, "anything")
+	got := srv.retryAttemptsForAgent(context.Background(), "", agentDef, "anything")
 	if got != 0 {
 		t.Errorf("nil cfg + no override should be 0, got %d", got)
 	}
@@ -107,10 +108,10 @@ func TestRetryAttemptsForAgent_NilCfgFallsThroughToZero(t *testing.T) {
 	// With an override the cfg is irrelevant.
 	zero := 0
 	five := 5
-	if got := srv.retryAttemptsForAgent(config.AgentDef{RetryAttempts: &zero}, "anything"); got != 0 {
+	if got := srv.retryAttemptsForAgent(context.Background(), "", config.AgentDef{RetryAttempts: &zero}, "anything"); got != 0 {
 		t.Errorf("nil cfg + agent override 0 should be 0, got %d", got)
 	}
-	if got := srv.retryAttemptsForAgent(config.AgentDef{RetryAttempts: &five}, "anything"); got != 5 {
+	if got := srv.retryAttemptsForAgent(context.Background(), "", config.AgentDef{RetryAttempts: &five}, "anything"); got != 5 {
 		t.Errorf("nil cfg + agent override 5 should be 5, got %d", got)
 	}
 }

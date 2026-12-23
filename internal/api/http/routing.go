@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/modelconfig"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/resolve"
 )
@@ -149,11 +150,33 @@ type routingUserTier struct {
 	// Name is the user_tier name; "" in library-mode (no user_tiers configured).
 	Name  string        `json:"name"`
 	Tiers []routingTier `json:"tiers"`
+	// Source is the layer that last changed the user tier: yaml, deployment or
+	// tenant (RFC IU). Each tier carries its own.
+	Source string `json:"source"`
 }
 
 type routingTier struct {
 	Tier    string             `json:"tier"` // low / middle / high
 	Cascade []routingCandidate `json:"cascade"`
+	// Source is the layer that set the list this cascade comes from.
+	Source string `json:"source"`
+	// Problem is why runs on this tier are refused now, e.g. an alias it lists
+	// that the operator has since removed. No candidate is selected then.
+	Problem string `json:"problem,omitempty"`
+}
+
+// userTierSource is the layer that last changed a user tier.
+func userTierSource(models *modelconfig.Effective, name string) string {
+	return models.Source("user_tiers." + name)
+}
+
+// tierSource is the layer that set the list tier resolves to for a user tier:
+// its own list, else the library's.
+func tierSource(models *modelconfig.Effective, userTier, tier string) string {
+	if len(models.Config.UserTiers[userTier].Tiers[tier]) > 0 {
+		return models.Source("user_tiers." + userTier + ".tiers." + tier)
+	}
+	return models.Source("tiers." + tier)
 }
 
 type routingCandidate struct {
@@ -230,8 +253,13 @@ func (s *Server) handleRouting(w http.ResponseWriter, r *http.Request) {
 	snap := s.callerSnapshot(r.Context(), admin)
 
 	// user_tiers, sorted; library-mode (none configured) → a single "" entry.
-	utNames := make([]string, 0, len(s.cfg().UserTiers))
-	for name := range s.cfg().UserTiers {
+	models, err := s.tenantModels(r.Context(), s.adminFocusedTenant(r.Context(), r.URL.Query().Get("tenant")))
+	if err != nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "model_config_unavailable", err.Error())
+		return
+	}
+	utNames := make([]string, 0, len(models.Config.UserTiers))
+	for name := range models.Config.UserTiers {
 		utNames = append(utNames, name)
 	}
 	sort.Strings(utNames)
@@ -239,7 +267,7 @@ func (s *Server) handleRouting(w http.ResponseWriter, r *http.Request) {
 		utNames = []string{""}
 	}
 
-	tierNames := s.routingTierNames()
+	tierNames := routingTierNames(models)
 
 	// RFC AX operator-key gate: when LOOMCYCLE_OPERATOR_KEY_RESTRICTION is ON and
 	// this is a non-admin (tenant) caller, filter the advertised cascade to
@@ -254,7 +282,7 @@ func (s *Server) handleRouting(w http.ResponseWriter, r *http.Request) {
 	// handler holds substrate:tenant, so the helper would never fire here (dead
 	// filter). This predicate meets the two documented criteria (admin ⇒ off,
 	// gate-off ⇒ off) while actually filtering the tenant view.
-	restricted := s.cfg().Env.OperatorKeyRestriction && !admin
+	restricted := s.restrictedView(r.Context(), admin)
 	var restrictTenant, restrictUser string
 	if restricted {
 		if p, ok := auth.PrincipalFromContext(r.Context()); ok {
@@ -272,12 +300,12 @@ func (s *Server) handleRouting(w http.ResponseWriter, r *http.Request) {
 		keyableUnion = map[string]bool{}
 	}
 	for _, ut := range utNames {
-		overlay := s.userTierOverlay(ut)
+		overlay := userTierOverlay(models, ut)
 		// Non-nil so an empty tier set serializes as [] not null (the routing-view
 		// UI does [...ut.tiers] / tier.cascade.length and blanks on a null).
-		rut := routingUserTier{Name: ut, Tiers: []routingTier{}}
+		rut := routingUserTier{Name: ut, Source: userTierSource(models, ut), Tiers: []routingTier{}}
 		for _, tier := range tierNames {
-			req := resolve.AgentRequest{Name: "routing-view", Tier: tier, UserTier: overlay}
+			req := resolve.AgentRequest{Name: "routing-view", Tier: tier, UserTier: overlay, Library: libraryOf(models)}
 			casc := s.resolver.Cascade(req)
 			// Keyability is provider-based (KeyEnvName + own CredentialDef),
 			// independent of rank. keyableProvidersFor walks this same cascade, so
@@ -295,8 +323,12 @@ func (s *Server) handleRouting(w http.ResponseWriter, r *http.Request) {
 			// Non-nil cascade so a tier with zero resolved candidates (a valid
 			// config state) serializes as [] not null — a null crashes the routing
 			// view's TierCard (tier.cascade.length).
-			rt := routingTier{Tier: tier, Cascade: []routingCandidate{}}
+			rt := routingTier{Tier: tier, Cascade: []routingCandidate{}, Source: tierSource(models, ut, tier)}
 			selectedMarked := false
+			if err := models.TierProblem(ut, tier); err != nil {
+				// Every run on it is refused, whatever is available.
+				rt.Problem, selectedMarked = err.Error(), true
+			}
 			for _, c := range casc {
 				if restricted && !keyable[c.Provider] {
 					continue
@@ -394,7 +426,7 @@ func (s *Server) handleRouting(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	resp.Embedder = s.routingEmbedder()
+	resp.Embedder = s.routingEmbedder(models)
 	resp.Decision = s.routingDecision(r.Context(), snap, restricted, restrictTenant, restrictUser)
 	resp.Media = s.routingMedia(r.Context(), snap, restricted, restrictTenant, restrictUser)
 
@@ -406,14 +438,14 @@ func (s *Server) handleRouting(w http.ResponseWriter, r *http.Request) {
 }
 
 // routingEmbedder reports the configured embedder, or nil when there is none.
-func (s *Server) routingEmbedder() *routingEmbedder {
+func (s *Server) routingEmbedder(models *modelconfig.Effective) *routingEmbedder {
 	h := s.embedderHealth()
 	if h.State == providers.EmbedderAbsent {
 		return nil
 	}
 	e := &routingEmbedder{EmbedderHealth: h, Dimension: s.embedder.Dimension()}
 	if m := s.cfg().Memory.Embedder.Model; m != "" {
-		if _, ok := s.cfg().Models[m]; ok {
+		if _, ok := models.Config.Models[m]; ok {
 			e.Alias = m
 		}
 	}
@@ -524,20 +556,20 @@ func (s *Server) searchProviderKeyable(ctx context.Context, id, env, tenantID, u
 	return s.credKeyable != nil && s.credKeyable(ctx, tenantID, "", userID, env)
 }
 
-// routingTierNames returns the configured tier names (keys of cfg.Tiers) in a
+// routingTierNames returns the configured tier names of models in a
 // stable, human order: low → middle → high first, then any others sorted.
-func (s *Server) routingTierNames() []string {
+func routingTierNames(models *modelconfig.Effective) []string {
 	pref := []string{"low", "middle", "high"}
 	seen := map[string]bool{}
 	var out []string
 	for _, p := range pref {
-		if _, ok := s.cfg().Tiers[p]; ok {
+		if _, ok := models.Config.Tiers[p]; ok {
 			out = append(out, p)
 			seen[p] = true
 		}
 	}
 	var extra []string
-	for name := range s.cfg().Tiers {
+	for name := range models.Config.Tiers {
 		if !seen[name] {
 			extra = append(extra, name)
 		}

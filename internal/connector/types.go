@@ -84,7 +84,7 @@ type SpawnRunRequest struct {
 	AgentID string `json:"agent_id,omitempty"`
 
 	// UserTier is the v0.8.2 user-facing-tier policy name. Empty
-	// falls through to cfg.UserTiers["default"] when configured.
+	// falls through to the tenant's "default" user tier when there is one.
 	UserTier string `json:"user_tier,omitempty"`
 
 	// UserBearer is the v0.8.14 per-run MCP bearer token. Substituted
