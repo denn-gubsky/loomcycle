@@ -128,8 +128,10 @@ func TestModelConfig_IsOperatorOnlyOnEveryOp(t *testing.T) {
 		"a restricted token": {auth.Principal{TenantID: "acme", Subject: "s", Scopes: []string{auth.ScopeTenant}, Restrictions: auth.Restrictions{Agents: []string{"judge"}}}, false},
 	} {
 		for _, op := range []string{"get", "update", "delete", "revisions", "restore", "test", "provider_models", "set_policy", ""} {
-			if got := RPCAdmits(tc.p, "ModelConfig", op); got != tc.want {
-				t.Errorf("%s, op %q: admitted=%v, want %v", what, op, got, tc.want)
+			// What a tenant may change is an admin's to say, as on the HTTP route.
+			want := tc.want && (op != "set_policy" || what == "an admin")
+			if got := RPCAdmits(tc.p, "ModelConfig", op); got != want {
+				t.Errorf("%s, op %q: admitted=%v, want %v", what, op, got, want)
 			}
 		}
 	}
