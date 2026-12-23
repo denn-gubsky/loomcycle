@@ -38,11 +38,12 @@ type SurfaceMediaStore = store.SurfaceMediaStore
 const maxPinsPerCommand = 32
 
 // pictureExtTypes are the picture types a store path's extension may name,
-// for the agreement between the name and the bytes (§4.6). SVG is no store
-// source's: it stays a live workspace file's.
+// for the agreement between the name and the bytes (§4.6). An SVG is
+// pinned as the core's rebuild of it (RFC IT §4.5).
 var pictureExtTypes = map[string]string{
 	".png": media.TypePNG, ".jpg": media.TypeJPEG, ".jpeg": media.TypeJPEG,
 	".gif": media.TypeGIF, ".webp": media.TypeWebP, ".avif": media.TypeAVIF,
+	".svg": media.TypeSVG,
 }
 
 // mediaBounds are workspace.surface.media's bounds in bytes, their
@@ -506,7 +507,7 @@ func (s *Surface) pinPicture(ctx context.Context, tenantID string, f storeFile) 
 		return m, workspaceRefusal("media_unavailable", err.Error()), false
 	}
 	if f.declared == "" {
-		return m, workspaceRefusal("media_type_refused", f.name+": a pinned picture's name ends .png, .jpg, .jpeg, .gif, .webp or .avif"), false
+		return m, workspaceRefusal("media_type_refused", f.name+": a pinned picture's name ends .png, .jpg, .jpeg, .gif, .webp, .avif or .svg"), false
 	}
 	info, clean, err := media.CheckPicture(b, media.PictureLimits(perPicture))
 	if err != nil {

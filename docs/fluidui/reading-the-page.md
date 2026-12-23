@@ -35,6 +35,7 @@ The page posts each half when it changes, and the core merges a post into the st
   - `text_clipped`: a text's content is cut by its box.
   - `overflow_x`: a node is wider than the viewport.
   - `image_failed`: a picture did not load.
+  - `media_poster_missing`: a `video` has no `poster`, so the picture shows only its label.
   - `empty`: a node bound to data drew nothing.
   - `skipped`: a node a snapshot does not draw.
   - `below_fold`: without `full_height`, the first node under the viewport.

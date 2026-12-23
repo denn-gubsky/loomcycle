@@ -304,7 +304,7 @@ func (s *Server) fluidMedia(x *exposureHandler, w http.ResponseWriter, r *http.R
 	// A picture's row is read whole, so max_picture_mb is what one request
 	// may hold in memory.
 	maxBytes := int64(c.Workspace.Resolved().Surface.Media.MaxPictureMB) << 20
-	if !strings.HasPrefix(m.MediaType, "image/") || m.MediaType == "image/svg+xml" || m.Size > maxBytes || int64(len(m.Data)) > maxBytes {
+	if !strings.HasPrefix(m.MediaType, "image/") || m.Size > maxBytes || int64(len(m.Data)) > maxBytes {
 		http.Error(w, "no such media", http.StatusNotFound)
 		return
 	}
@@ -344,6 +344,9 @@ type fluidSnapshot struct {
 func snapshotOf(stored string, closed, away bool, role string) (fluidSnapshot, error) {
 	t, err := fluid.ParseTree([]byte(stored))
 	if err != nil {
+		return fluidSnapshot{}, err
+	}
+	if err := fluid.HideSources(t); err != nil {
 		return fluidSnapshot{}, err
 	}
 	// Normalised again on the way out: a tree stored before the core

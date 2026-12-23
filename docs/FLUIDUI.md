@@ -21,6 +21,7 @@ The rest of this guide is one page per topic in [`fluidui/`](fluidui/). Describe
 | Page | What it covers |
 |---|---|
 | <a id="pictures"></a>[Pictures](fluidui/pictures.md) | Images on a surface. |
+| <a id="video-and-sound"></a>[Video and sound](fluidui/video-and-sound.md) | Clips and their players on a surface. |
 | <a id="prepared-reactions-then-and-custom-components-rfc-hm-p2"></a>[Prepared reactions and custom components](fluidui/reactions-and-components.md) | `then`, and `x-<name>` components. |
 | <a id="the-host-channel-host-tokens-rfc-hm-p3"></a>[The host channel](fluidui/host-channel.md) | `$host` and theme tokens. |
 | <a id="design-systems-and-themes-rfc-hm-amendment-4"></a><a id="a-tenants-own-design-systems"></a><a id="a-tenants-own-fonts"></a>[Design systems, themes and fonts](fluidui/design-systems.md) | A tenant's own look. |

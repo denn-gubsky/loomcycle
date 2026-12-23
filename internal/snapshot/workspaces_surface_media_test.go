@@ -31,7 +31,12 @@ func pinnedPicture(t *testing.T, w int) store.SurfaceMedia {
 	if err := png.Encode(&b, img); err != nil {
 		t.Fatal(err)
 	}
-	info, clean, err := media.CheckPicture(b.Bytes(), media.PictureLimits(1<<20))
+	return pinnedBytes(t, b.Bytes())
+}
+
+func pinnedBytes(t *testing.T, b []byte) store.SurfaceMedia {
+	t.Helper()
+	info, clean, err := media.CheckPicture(b, media.PictureLimits(1<<20))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +59,7 @@ func parkedWithMedia(t *testing.T) (*wsSource, string, store.SurfaceMedia, store
 	if _, err := w.st.WorkspaceExposureCreate(ctx, held, 2); err != nil {
 		t.Fatal(err)
 	}
-	a, b := pinnedPicture(t, 2), pinnedPicture(t, 3)
+	a, b := pinnedPicture(t, 2), pinnedBytes(t, []byte(`<svg viewBox="0 0 3 1"><path d="M0 0h3"/></svg>`))
 	for _, m := range []store.SurfaceMedia{a, b} {
 		if _, err := w.st.SurfaceMediaPut(ctx, m, 1<<30); err != nil {
 			t.Fatal(err)
@@ -92,7 +97,7 @@ func TestSnapshotSurface_PinnedPicturesTravelAndAreReferenced(t *testing.T) {
 	}
 	for _, m := range []store.SurfaceMedia{a, b} {
 		got, err := dst.SurfaceMediaGet(ctx, "acme", m.SHA256)
-		if err != nil || !bytes.Equal(got.Data, m.Data) || got.MediaType != "image/png" || got.Width != m.Width {
+		if err != nil || !bytes.Equal(got.Data, m.Data) || got.MediaType != m.MediaType || got.Width != m.Width {
 			t.Fatalf("picture %s on the target = %+v, %v", m.SHA256, got, err)
 		}
 	}
