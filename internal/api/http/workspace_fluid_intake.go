@@ -34,11 +34,13 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/fluid"
 	"github.com/denn-gubsky/loomcycle/internal/fluid/shell"
+	"github.com/denn-gubsky/loomcycle/internal/fluideffects"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/workspace"
 	"github.com/denn-gubsky/loomcycle/internal/workspacelink"
@@ -104,6 +106,10 @@ func (s *Server) SetFluidIntake(h *workspacelink.Handler, trees fluidTreeWriter,
 	s.fluidLimits = lim
 }
 
+// SetFluidEffects sets the hub that carries one-off effects to the surfaces'
+// open pages (RFC IR §11). Boot wiring only; without it none is sent.
+func (s *Server) SetFluidEffects(h *fluideffects.Hub) { s.fluidEffects = h }
+
 // fluidSurface serves every path of a surface's exposure, and reports
 // whether the exposure is a surface: anything else goes on to the
 // workspace, as any page's requests do.
@@ -135,7 +141,7 @@ func (s *Server) fluidSurface(x *exposureHandler, w http.ResponseWriter, r *http
 	case rest == fluidStreamPath:
 		fluidStream(x, w, r, stored, p, frame, func(ctx context.Context, d *string) *string {
 			return s.fluidMemberDesign(ctx, row, stored, p.Subject, d)
-		}, s.fluidPresence(x, row, p))
+		}, s.fluidPresence(x, row, p), s.fluidEffects)
 	case strings.HasPrefix(rest, fluidFilesPath) && clipType != "" && e.Parked():
 		s.fluidParkedClip(x, w, r, e, clip, clipType)
 	case strings.HasPrefix(rest, fluidFilesPath) && clipType != "":
@@ -425,12 +431,16 @@ func storedText(s *string) string {
 // opens the page again (closed, it ends) and, through a frame, checks the
 // frame's life. Without those checks it is not opened.
 //
+// An "event: effect" frame is a list of effects the page plays once (RFC IR
+// §11). It carries what has changed since the last poll first, so an effect
+// on a node the agent has just drawn finds it.
+//
 // Each revision is filtered for the person (RFC IH §6.4) before it is sent,
 // and a member's design carries their own theme (memberDesign, D6). Their
 // groups are read again on every recheck, so a node shown to a group they
 // joined or left is sent or taken back then.
 func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e store.WorkspaceExposure, p auth.Principal, frame *frameAdmission,
-	memberDesign func(context.Context, *string) *string, presence func(context.Context, store.WorkspaceExposure, presenceMark)) {
+	memberDesign func(context.Context, *string) *string, presence func(context.Context, store.WorkspaceExposure, presenceMark), hub *fluideffects.Hub) {
 	if x.reauth == nil || x.expiry == nil {
 		http.Error(w, "the page's stream cannot be checked on this server", http.StatusServiceUnavailable)
 		return
@@ -535,11 +545,35 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 		// unshare reaches an open member stream: a bound of its own.
 		every = memberStreamRecheck
 	}
+	// now is who the person is, for the hub, which asks from its senders'
+	// goroutines.
+	var now atomic.Pointer[store.WorkspaceExposure]
+	admitted := who
+	now.Store(&admitted)
+	page, leave := hub.Open(e.ID, func(ctx context.Context, t fluid.Tree, play fluideffects.Play) bool {
+		return len(fluidPlayFor(ctx, x, *now.Load(), p, t, play)) > 0
+	})
+	defer leave()
+	var plays []fluideffects.Play
 	recheck := time.NewTicker(every)
 	defer recheck.Stop()
 	poll, quiet := time.NewTicker(fluidStreamPoll), time.Now()
 	defer poll.Stop()
 	for {
+		if len(plays) > 0 {
+			t, _ := fluid.ParseTree([]byte(last))
+			for _, play := range plays {
+				list := fluidPlayFor(ctx, x, who, p, t, play)
+				if len(list) == 0 {
+					continue
+				}
+				if b, _ := json.Marshal(map[string]any{"effects": list}); !writeEvent("effect", b) || rc.Flush() != nil {
+					return
+				}
+				quiet = time.Now()
+			}
+			plays = nil
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -568,6 +602,8 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 			// The person's role and groups as of now: a tree they now see
 			// otherwise is sent at once.
 			who.MemberRole, who.PresenceEvents = open.MemberRole, open.PresenceEvents
+			admitted := who
+			now.Store(&admitted)
 			view, viewGroups = viewer(ctx, last), fluidNamesGroups(last)
 			if _, key, ok := fluidPersonalView(last, view); ok && (key.view != sentKey.view || who.MemberRole != sentRole) {
 				if !snapshot(last, false) || rc.Flush() != nil {
@@ -575,6 +611,11 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 				}
 			}
 			continue
+		case play := <-page.Plays:
+			// Those waiting behind it go with one read of the surface.
+			for plays = append(plays, play); len(page.Plays) > 0; {
+				plays = append(plays, <-page.Plays)
+			}
 		case <-poll.C:
 		}
 		// The poll reads the page's row only, as its owner: a member's

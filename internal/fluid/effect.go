@@ -204,6 +204,8 @@ func idsOf(root *Node) map[string]bool {
 // dropLostEffects takes out of root the effects whose node it no longer has.
 // Left in, they would play nothing, and would tell a person the id of a node
 // that was hidden from them while it was there.
+// What a then holds stays as written, as it names what is there when it
+// runs: an op in one may go on naming a node that is gone.
 func dropLostEffects(root *Node) {
 	ids := idsOf(root)
 	walk(root, nil, func(n, _ *Node) bool {
@@ -228,6 +230,7 @@ func keepEffects(n *Node, keep func(id string) bool) {
 	for g, h := range n.On {
 		if len(h.Effects) > 0 {
 			h.Effects = kept(h.Effects)
+			h.Share = h.Share && len(h.Effects) > 0
 			n.On[g] = h
 		}
 	}
@@ -252,4 +255,47 @@ func keepEffects(n *Node, keep func(id string) bool) {
 		props[PropWhen], _ = json.Marshal(left)
 	}
 	n.Props = props
+}
+
+// ErrEffectTarget is an effect whose node the tree does not have.
+var ErrEffectTarget = errors.New("fluid: no such effect target")
+
+// EffectsFor reads a list of effects sent to a surface that shows t.
+func EffectsFor(t Tree, raw json.RawMessage) ([]Effect, error) {
+	effects, err := parseEffects(raw)
+	if err != nil {
+		return nil, invalidf("%v", err)
+	}
+	for _, e := range effects {
+		if FindNode(t, e.Motion) == nil {
+			return nil, fmt.Errorf("%w: %q", ErrEffectTarget, e.Motion)
+		}
+	}
+	return effects, nil
+}
+
+// SharedEffects are the effects node's event name plays on other people's
+// pages; none unless the entry says share.
+func SharedEffects(t Tree, node, name string) []Effect {
+	n := FindNode(t, node)
+	if n == nil {
+		return nil
+	}
+	h, ok := handlerFor(n, name)
+	if !ok || !h.Share {
+		return nil
+	}
+	return h.Effects
+}
+
+// ShownEffects are those of effects whose node v sees in t.
+func ShownEffects(t Tree, v Viewer, effects []Effect) []Effect {
+	shown := VisibleTree(t, v)
+	var out []Effect
+	for _, e := range effects {
+		if FindNode(shown, e.Motion) != nil {
+			out = append(out, e)
+		}
+	}
+	return out
 }

@@ -52,7 +52,7 @@ A node is `{"id", "type", ...props, "children"?, "on"?, "bind"?, "from"?}`.
   you change it: the page morphs it to its new place and content. A new id
   enters, a missing one leaves.
 - `on`: a gesture to `{"event": "<name>", "wake": true|false, "then"?: [...],
-  "exclusive"?: true, "claim"?: true, "effects"?: [...]}`. Name events `a-z0-9_`, starting
+  "exclusive"?: true, "claim"?: true, "effects"?: [...], "share"?: true}`. Name events `a-z0-9_`, starting
   with a letter. `then` is a prepared reaction (below); `exclusive` and
   `claim` hold a gesture against other people's (Several people at once,
   below).
@@ -75,6 +75,11 @@ A node is `{"id", "type", ...props, "children"?, "on"?, "bind"?, "from"?}`.
   at most 2 of `{"path": <JSON Pointer into the data>, "on": "change" |
   "rise" | "fall" | "equals", "value"?: <for equals>, "effects": [...]}`,
   played when the data changes so. Each names a node of the tree.
+  `"share": true` beside `effects` plays them for the surface's other
+  people too, once the event is accepted. To play some yourself, once:
+  `{"op":"effect","workspace","effects":[...],"to"?:["user:<id>",...]}`,
+  which stores nothing and answers `delivered`, the pages of this replica
+  that took it (help topic Surface/effect).
 
 The types:
 
