@@ -3,6 +3,7 @@ package connector
 import (
 	"errors"
 
+	"github.com/denn-gubsky/loomcycle/internal/modelconfig"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 )
@@ -863,7 +864,39 @@ var (
 	// ErrModelConfigProvider — the provider could not be asked for its models.
 	// HTTP 502 / gRPC Unavailable.
 	ErrModelConfigProvider = errors.New("connector: the provider could not be reached")
+	// ErrModelConfigFailed — anything else. Its cause is logged and not told: a
+	// store's error can name hosts and accounts. HTTP 500 / gRPC Internal.
+	ErrModelConfigFailed = errors.New("connector: the model configuration request failed")
 )
+
+// ModelConfigErrorCode is the code a model-configuration refusal has on every
+// transport, "" for an error that is none of them.
+func ModelConfigErrorCode(err error) string {
+	var invalid *ModelConfigInvalidError
+	if errors.As(err, &invalid) {
+		return "invalid_model_config"
+	}
+	for _, c := range []struct {
+		err  error
+		code string
+	}{
+		{ErrModelConfigInvalid, "bad_request"},
+		{ErrModelConfigForbidden, "forbidden"},
+		{ErrModelConfigNotFound, "not_found"},
+		{ErrModelConfigConflict, "revision_conflict"},
+		{ErrModelConfigRateLimited, "rate_limited"},
+		{ErrModelConfigProvider, "provider_unavailable"},
+		{ErrModelConfigNoStore, "no_store"},
+		{ErrModelConfigAuditUnavailable, "audit_unavailable"},
+		{modelconfig.ErrUnavailable, "model_config_unavailable"},
+		{ErrModelConfigFailed, "internal"},
+	} {
+		if errors.Is(err, c.err) {
+			return c.code
+		}
+	}
+	return ""
+}
 
 // ModelConfigInvalidError is a change refused whole, with every entry that
 // cannot work.

@@ -37,3 +37,19 @@ Pictures load lazily and decode off the page's main thread. One that cannot load
 ```
 
 `alt` labels the picture for a screen reader. There is no image search and no image generation (RFC HM D4): draw, use emoji, make a file, or pin one from the store.
+
+## Galleries (RFC IR)
+
+A `gallery` shows its `image` children as tiles of one shape, in a `grid` of `columns` or a `row` that scrolls sideways. The person clicks one to see it large over the page, and steps through the rest with the buttons or the arrow keys; Escape closes it.
+
+```json
+{"id": "trip", "type": "gallery", "label": "Lviv", "columns": 3, "aspect": "4:3", "children": [
+  {"id": "p1", "type": "image", "src": {"file": "lviv/square.jpg"}, "alt": "Rynok Square", "caption": "Rynok Square"},
+  {"id": "p2", "type": "image", "src": {"document": {"scope": "user", "chunk_id": "…"}}, "alt": "The opera house"}]}
+```
+
+- Its images take every source an `image` does, with the same checks and bounds.
+- The tile's shape is the gallery's: an image's own `width`, `aspect` and `shape` are not used, and `fit` is `cover` unless the image says `contain`. The large view shows the whole picture, with its caption.
+- Enlarging is the page's own: no event is sent, and `state` does not say which picture is open.
+- Give each image an `alt`: it names the button that enlarges it.
+- In `Surface op=snapshot`, a `tap` on an image of the gallery enlarges it (with a browser image built from this release on; an older one answers `invalid`), and `ArrowRight`, `ArrowLeft` and `Escape` work as for a person.

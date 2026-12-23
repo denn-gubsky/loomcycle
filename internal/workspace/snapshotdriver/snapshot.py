@@ -262,7 +262,7 @@ PART = """(() => {
 })()"""
 
 # The parts PART may name, and those it finds by their key.
-LAYOUT_PARTS = ("tab", "summary", "close")
+LAYOUT_PARTS = ("tab", "summary", "close", "tile")
 KEYED_PARTS = ("row", "action", "star")
 
 # INPUT_OF is the node's own input element, for its parts.

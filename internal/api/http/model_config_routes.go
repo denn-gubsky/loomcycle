@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
@@ -17,12 +16,27 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 )
 
+// modelConfigStatus is the HTTP status of each connector.ModelConfigErrorCode.
+var modelConfigStatus = map[string]int{
+	"bad_request":              http.StatusBadRequest,
+	"forbidden":                http.StatusForbidden,
+	"not_found":                http.StatusNotFound,
+	"revision_conflict":        http.StatusConflict,
+	"rate_limited":             http.StatusTooManyRequests,
+	"provider_unavailable":     http.StatusBadGateway,
+	"no_store":                 http.StatusServiceUnavailable,
+	"audit_unavailable":        http.StatusServiceUnavailable,
+	"model_config_unavailable": http.StatusServiceUnavailable,
+	"internal":                 http.StatusInternalServerError,
+}
+
 // writeModelConfigError is the HTTP form of a ModelConfig error.
 func writeModelConfigError(w http.ResponseWriter, err error) {
 	var (
 		denied  *errACLDenied
 		invalid *connector.ModelConfigInvalidError
 		over    *connector.TokenLimitError
+		code    = connector.ModelConfigErrorCode(err)
 	)
 	switch {
 	case errors.As(err, &denied) && denied.unavailable:
@@ -30,25 +44,9 @@ func writeModelConfigError(w http.ResponseWriter, err error) {
 	case errors.As(err, &denied):
 		writeACLDenied(w, denied.surface, denied.decision)
 	case errors.As(err, &invalid):
-		writeJSONErrorBody(w, http.StatusBadRequest, map[string]any{"code": "invalid_model_config", "error": err.Error(), "problems": invalid.Problems})
-	case errors.Is(err, connector.ErrModelConfigInvalid):
-		writeJSONError(w, http.StatusBadRequest, "bad_request", err.Error())
-	case errors.Is(err, connector.ErrModelConfigForbidden):
-		writeJSONError(w, http.StatusForbidden, "forbidden", err.Error())
-	case errors.Is(err, connector.ErrModelConfigNotFound):
-		writeJSONError(w, http.StatusNotFound, "not_found", err.Error())
-	case errors.Is(err, connector.ErrModelConfigConflict):
-		writeJSONError(w, http.StatusConflict, "revision_conflict", err.Error())
-	case errors.Is(err, connector.ErrModelConfigRateLimited):
-		writeJSONError(w, http.StatusTooManyRequests, "rate_limited", err.Error())
-	case errors.Is(err, connector.ErrModelConfigProvider):
-		writeJSONError(w, http.StatusBadGateway, "provider_unavailable", err.Error())
-	case errors.Is(err, connector.ErrModelConfigNoStore):
-		writeJSONError(w, http.StatusServiceUnavailable, "no_store", err.Error())
-	case errors.Is(err, connector.ErrModelConfigAuditUnavailable):
-		writeJSONError(w, http.StatusServiceUnavailable, "audit_unavailable", err.Error())
-	case errors.Is(err, modelconfig.ErrUnavailable):
-		writeJSONError(w, http.StatusServiceUnavailable, "model_config_unavailable", err.Error())
+		writeJSONErrorBody(w, http.StatusBadRequest, map[string]any{"code": code, "error": err.Error(), "problems": invalid.Problems})
+	case code != "":
+		writeJSONError(w, modelConfigStatus[code], code, err.Error())
 	// The refusals of a model test, as any model call gets them.
 	case errors.As(err, &over):
 		writeTokenLimitError(w, &over.Info)
@@ -56,9 +54,6 @@ func writeModelConfigError(w http.ResponseWriter, err error) {
 		writeRateLimited(w, err)
 	case concurrency.IsPerUserQuotaExhausted(err):
 		writeQuotaError(w, err)
-	default:
-		slog.Error("model configuration request failed", "err", err)
-		writeJSONError(w, http.StatusInternalServerError, "internal", "the model configuration request failed")
 	}
 }
 

@@ -152,6 +152,8 @@ var catalog = map[string]typeSpec{
 	"grid":   {container: true},
 	"card":   {container: true},
 	"screen": {container: true},
+	// RFC IR §4.3 (gallery.go).
+	TypeGallery: {container: true, check: checkGallery},
 	// Content.
 	"text":     {bindable: props("text")},
 	"heading":  {bindable: props("text")},

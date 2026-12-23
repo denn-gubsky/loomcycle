@@ -157,12 +157,13 @@ var grpcRPCs = map[string]RPC{
 
 	// The tenant operator's reports and controls, each tenant-confined by its
 	// connector as its HTTP route is. An RPC that carries list|set|delete
-	// (TokenLimit, RetentionOverride, TenantTelemetry) asks the family's
+	// (TokenLimit, RetentionOverride, TenantTelemetry, ModelConfig) asks the family's
 	// weakest verb; the gate asks each op its HTTP twin's question.
 	"UsageReport":       rpc(ScopeTenant, false, q("read", "runtime", "usage")),
 	"TokenLimit":        rpc(ScopeTenant, false, q("read", "runtime", "limits")),
 	"RetentionOverride": rpc(ScopeTenant, false, q("read", "runtime", "retention")),
 	"TenantTelemetry":   rpc(ScopeTenant, false, q("read", "runtime", "telemetry")),
+	"ModelConfig":       rpc(ScopeTenant, false, q("read", "runtime", "routing")),
 	// Erasure: answering and executing a data-subject request are the tenant
 	// operator's job; dry_run defaults true and confirm must equal the
 	// subject.
@@ -348,11 +349,12 @@ var mcpToolRows = map[string]MCPTool{
 	// Evaluation: the floor POST /v1/_evaluation gates on.
 	"evaluation": {ScopeRunsRead, false},
 	// The operator's controls, kept from a tenant's members as their routes
-	// keep them: a no-trace override, the tenant's trace export, its keys, a
+	// keep them: a no-trace override, the tenant's trace export, its models, its keys, a
 	// subject merge, erasure, groups, lists and bindings, app clients, and
 	// handing out credentials.
 	"retention_override": {ScopeTenant, false},
 	"telemetry":          {ScopeTenant, false},
+	"modelconfig":        {ScopeTenant, false},
 	"crypto":             {ScopeTenant, false},
 	"ontology":           {ScopeTenant, false},
 	"erasure":            {ScopeTenant, false},

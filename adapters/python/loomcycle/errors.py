@@ -24,7 +24,7 @@ one it is (see ``LoomcycleError``).
 """
 
 from __future__ import annotations
-from typing import Any, Optional
+from typing import Any, List, Mapping, Optional
 
 
 class LoomcycleError(Exception):
@@ -64,11 +64,13 @@ class LoomcycleError(Exception):
 # conditions that never do, maps to a class whose answer is otherwise False.
 # The server classifies each as transient:
 #   runtime_paused (UNAVAILABLE)      new runs refused until the operator resumes
+#   model_config_unavailable (UNAVAILABLE)  the stored model configuration
+#                                     could not be read, so the run was refused
 #   tier_unavailable, pin_unavailable no provider for the tier/pin is up right now
 #   call_failed (UNAVAILABLE)         a decision-model call did not complete
 #   timeout (DEADLINE_EXCEEDED)       a decision-model call did not answer in time
 _TRANSIENT_REASONS = frozenset(
-    {"runtime_paused", "tier_unavailable", "pin_unavailable", "call_failed", "timeout"}
+    {"runtime_paused", "model_config_unavailable", "tier_unavailable", "pin_unavailable", "call_failed", "timeout"}
 )
 
 # RESOURCE_EXHAUSTED reasons that do NOT clear by waiting: an operator or the
@@ -171,7 +173,15 @@ class InvalidArgumentError(LoomcycleError):
       malformed JSON in ``input_json``. ``code`` is
       ``grpc.StatusCode.INVALID_ARGUMENT`` for these cases.
 
-    Callers wanting to distinguish should inspect ``e.code``."""
+    Callers wanting to distinguish should inspect ``e.code``.
+
+    ``problems`` names each entry a refused model configuration cannot have
+    (``update_model_config``, ``reason`` ``invalid_model_config``), as
+    ``{"path", "message"}``; empty on every other refusal."""
+
+    def __init__(self, message: str, code: Optional[Any] = None) -> None:
+        super().__init__(message, code)
+        self.problems: List[Mapping[str, str]] = []
 
 
 # v0.8.18 — Pause/Resume/Snapshot typed errors. Each maps from a

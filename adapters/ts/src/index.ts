@@ -65,6 +65,16 @@
  *     getRouting(): Promise<RoutingResponse>                      // per user_tier × tier cascade
  *     listProviderModels(providerId): Promise<ProviderModelsResponse>   // admin token only
  *
+ *     // Model configuration changed at run time (RFC IU)
+ *     getModelConfig(opts?): Promise<ModelConfigResult>
+ *     updateModelConfig(patch, opts): Promise<ModelConfigResult>        // dryRun shows what would move
+ *     deleteModelConfig(opts?): Promise<ModelConfigResult>
+ *     listModelConfigRevisions(opts?): Promise<ModelConfigResult>
+ *     restoreModelConfig(revision, opts?): Promise<ModelConfigResult>
+ *     testModel({provider?, model}, opts?): Promise<ModelConfigTest>    // a charged call
+ *     listModelConfigProviderModels(provider, opts?): Promise<string[]>
+ *     setModelConfigPolicy(policy, opts?): Promise<ModelConfigResult>   // admin token only
+ *
  *     // Snapshot lifecycle (v0.8.17/8.18)
  *     createSnapshot(opts?): Promise<SnapshotCreateResponse>
  *     listSnapshots(opts?): Promise<SnapshotDescriptor[]>
@@ -456,6 +466,23 @@ export type {
   // Pause / Resume / State
   PauseResult,
   RetentionOverride,
+  MergePatch,
+  ModelConfigAgent,
+  ModelConfigCandidateInput,
+  ModelConfigIssue,
+  ModelConfigLayer,
+  ModelConfigList,
+  ModelConfigMove,
+  ModelConfigPatch,
+  ModelConfigPolicy,
+  ModelConfigPriceInput,
+  ModelConfigProvider,
+  ModelConfigResult,
+  ModelConfigRevision,
+  ModelConfigSource,
+  ModelConfigTarget,
+  ModelConfigTest,
+  ModelConfigView,
   TenantTelemetryPolicy,
   TenantTelemetryPolicyInput,
   TenantTelemetryResult,
