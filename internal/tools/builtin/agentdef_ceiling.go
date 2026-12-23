@@ -1021,23 +1021,7 @@ func (a *AgentDef) forkChangesCode(ctx context.Context, def, base mergedDef) boo
 		return true
 	}
 	// A run may be started on another tier than the definition's own.
-	tiers := map[string]bool{}
-	for _, d := range []mergedDef{def, base} {
-		for t := range d.Models {
-			tiers[t] = true
-		}
-	}
-	if cfg != nil {
-		for t := range cfg.Tiers {
-			tiers[t] = true
-		}
-		for _, ut := range cfg.UserTiers {
-			for t := range ut.Tiers {
-				tiers[t] = true
-			}
-		}
-	}
-	for t := range tiers {
+	for t := range namedTiers(cfg, def, base) {
 		d, b := def, base
 		d.Tier, d.Provider, d.Model = t, "", ""
 		b.Tier, b.Provider, b.Model = t, "", ""
@@ -1046,6 +1030,28 @@ func (a *AgentDef) forkChangesCode(ctx context.Context, def, base mergedDef) boo
 		}
 	}
 	return false
+}
+
+// namedTiers is every tier c or one of defs has a list for.
+func namedTiers(c *config.Config, defs ...mergedDef) map[string]bool {
+	tiers := map[string]bool{}
+	for _, d := range defs {
+		for t := range d.Models {
+			tiers[t] = true
+		}
+	}
+	if c == nil {
+		return tiers
+	}
+	for t := range c.Tiers {
+		tiers[t] = true
+	}
+	for _, ut := range c.UserTiers {
+		for t := range ut.Tiers {
+			tiers[t] = true
+		}
+	}
+	return tiers
 }
 
 // routeChangesCode reports whether the route of def and that of base differ in
