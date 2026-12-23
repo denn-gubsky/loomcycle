@@ -30,6 +30,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/lanegate"
+	"github.com/denn-gubsky/loomcycle/internal/modelconfig"
 )
 
 // holderLiveSections take effect on the atomic config-holder swap ALONE — read
@@ -262,18 +263,25 @@ func (s *Server) ReloadConfig(ctx context.Context, dryRun bool) (ReloadResult, e
 	return res, nil
 }
 
-// warnTenantModels adds a warning when candidate takes away something a
-// tenant's stored model configuration names: that tenant's runs fail until
-// someone acts. A dry run says so too, which is when it can still be avoided.
+// warnTenantModels adds a warning when candidate takes away something a stored
+// model configuration names, the deployment's or a tenant's: the runs that need
+// it fail until someone acts. A dry run says so too, which is when it can still be avoided.
 func (s *Server) warnTenantModels(ctx context.Context, candidate *config.Config, res *ReloadResult) {
 	if s.modelConfig == nil {
 		return
 	}
-	broken, err := s.modelConfig.TenantProblems(ctx, candidate, nil)
+	own, err := s.modelConfig.DeploymentProblems(ctx, candidate)
+	var broken map[string][]modelconfig.Problem
+	if err == nil {
+		broken, err = s.modelConfig.TenantProblems(ctx, candidate, nil)
+	}
 	if err != nil {
-		slog.WarnContext(ctx, "config reload: the tenants' model configurations could not be checked", "err", err)
-		res.Warnings = append(slices.Clone(res.Warnings), "the tenants' stored model configurations could not be checked against this config")
+		slog.WarnContext(ctx, "config reload: the stored model configurations could not be checked", "err", err)
+		res.Warnings = append(slices.Clone(res.Warnings), "the stored model configurations could not be checked against this config")
 		return
+	}
+	for _, p := range own {
+		res.Warnings = append(slices.Clone(res.Warnings), fmt.Sprintf("the deployment's stored model configuration does not work on this config, and every tenant's runs that need the entry are refused: %v", p))
 	}
 	if len(broken) == 0 {
 		return

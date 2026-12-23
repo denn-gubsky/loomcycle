@@ -3,9 +3,12 @@ package http
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"slices"
 	"strconv"
 
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
@@ -68,16 +71,31 @@ func (s *Server) serveModelConfig(w http.ResponseWriter, r *http.Request, req co
 	writeJSON(w, http.StatusOK, res)
 }
 
-// modelConfigQuery is the layer a request names in its query.
-func modelConfigQuery(op string, r *http.Request) connector.ModelConfigRequest {
-	q := r.URL.Query()
-	return connector.ModelConfigRequest{Op: op, Scope: q.Get("scope"), Tenant: q.Get("tenant")}
+// modelConfigQuery is the layer a request names in its query. A parameter the
+// route does not read is refused: a dry_run in the query of a route that takes
+// it in the body would otherwise be a real change.
+func modelConfigQuery(w http.ResponseWriter, r *http.Request, op string, also ...string) (connector.ModelConfigRequest, bool) {
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, "bad_request", "the query cannot be read: "+err.Error())
+		return connector.ModelConfigRequest{}, false
+	}
+	for k := range q {
+		if k != "scope" && k != "tenant" && !slices.Contains(also, k) {
+			writeJSONError(w, http.StatusBadRequest, "bad_request", fmt.Sprintf("this request takes no query parameter %q", k))
+			return connector.ModelConfigRequest{}, false
+		}
+	}
+	return connector.ModelConfigRequest{Op: op, Scope: q.Get("scope"), Tenant: q.Get("tenant")}, true
 }
 
 // modelConfigBody reads a JSON body over what the query names. The op is the
 // route's: a body that carries one is refused, so it cannot be another.
 func modelConfigBody(w http.ResponseWriter, r *http.Request, op string) (connector.ModelConfigRequest, bool) {
-	req := modelConfigQuery("", r)
+	req, ok := modelConfigQuery(w, r, "")
+	if !ok {
+		return req, false
+	}
 	// A layer's size and room for the envelope.
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, modelconfig.MaxLayerBytes+16<<10))
 	dec.DisallowUnknownFields()
@@ -114,12 +132,21 @@ func (s *Server) modelConfigWithBody(op string) http.HandlerFunc {
 
 // handleModelConfigGet serves GET /v1/_model_config?tenant=&scope=.
 func (s *Server) handleModelConfigGet(w http.ResponseWriter, r *http.Request) {
-	s.serveModelConfig(w, r, modelConfigQuery(connector.ModelConfigOpGet, r))
+	if req, ok := modelConfigQuery(w, r, connector.ModelConfigOpGet); ok {
+		s.serveModelConfig(w, r, req)
+	}
 }
 
 // handleModelConfigDelete serves DELETE /v1/_model_config?base_revision=&dry_run=.
 func (s *Server) handleModelConfigDelete(w http.ResponseWriter, r *http.Request) {
-	req := modelConfigQuery(connector.ModelConfigOpDelete, r)
+	req, ok := modelConfigQuery(w, r, connector.ModelConfigOpDelete, "base_revision", "dry_run")
+	if !ok {
+		return
+	}
+	if n, _ := io.CopyN(io.Discard, r.Body, 1); n > 0 {
+		writeJSONError(w, http.StatusBadRequest, "bad_request", "a delete takes base_revision and dry_run in the query, and no body")
+		return
+	}
 	if v := r.URL.Query().Get("base_revision"); v != "" {
 		n, err := strconv.ParseInt(v, 10, 64)
 		if err != nil {
@@ -143,7 +170,10 @@ func (s *Server) handleModelConfigDelete(w http.ResponseWriter, r *http.Request)
 // handleModelConfigRevisions serves GET /v1/_model_config/revisions, and one
 // revision in full with ?revision=.
 func (s *Server) handleModelConfigRevisions(w http.ResponseWriter, r *http.Request) {
-	req := modelConfigQuery(connector.ModelConfigOpRevisions, r)
+	req, ok := modelConfigQuery(w, r, connector.ModelConfigOpRevisions, "revision")
+	if !ok {
+		return
+	}
 	if v := r.URL.Query().Get("revision"); v != "" {
 		n, err := strconv.ParseInt(v, 10, 64)
 		if err != nil || n < 1 {
@@ -157,7 +187,8 @@ func (s *Server) handleModelConfigRevisions(w http.ResponseWriter, r *http.Reque
 
 // handleModelConfigProviderModels serves GET /v1/_model_config/providers/{id}/models.
 func (s *Server) handleModelConfigProviderModels(w http.ResponseWriter, r *http.Request) {
-	req := modelConfigQuery(connector.ModelConfigOpProviderModels, r)
-	req.Provider = r.PathValue("id")
-	s.serveModelConfig(w, r, req)
+	if req, ok := modelConfigQuery(w, r, connector.ModelConfigOpProviderModels); ok {
+		req.Provider = r.PathValue("id")
+		s.serveModelConfig(w, r, req)
+	}
 }

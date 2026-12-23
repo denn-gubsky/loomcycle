@@ -17,6 +17,20 @@ import (
 // change's effect cover. Each stored definition is one read.
 const maxModelConfigAgents = 500
 
+// tenantsOwnAgents counts the agents in use that belong to a tenant: a change of
+// the deployment's configuration can reach them, and tenantAgents of the shared
+// tenant leaves them out.
+func (s *Server) tenantsOwnAgents(ctx context.Context) (int, error) {
+	rows, err := s.store.AgentDefListNames(ctx)
+	n := 0
+	for _, r := range rows {
+		if r.TenantID != "" && r.ActiveDefID != "" && !r.ActiveRetired {
+			n++
+		}
+	}
+	return n, err
+}
+
 type namedAgent struct {
 	name string
 	def  config.AgentDef
@@ -34,7 +48,8 @@ func (s *Server) tenantAgents(ctx context.Context, tenant string) (defs []namedA
 		return nil, false, err
 	}
 	for _, r := range rows {
-		if r.TenantID == tenant && r.ActiveDefID != "" && !r.ActiveRetired {
+		// A shared agent runs for every tenant, on that tenant's models.
+		if (r.TenantID == tenant || r.TenantID == "") && r.ActiveDefID != "" && !r.ActiveRetired {
 			seen[r.Name] = true
 		}
 	}
@@ -54,10 +69,24 @@ func (s *Server) tenantAgents(ctx context.Context, tenant string) (defs []namedA
 	return defs, truncated, nil
 }
 
+// usableProviders are the providers tenant's runs have a key for where the
+// policy keeps the operator's from them, else nil: any.
+func (s *Server) usableProviders(ctx context.Context, tenant string, models *modelconfig.Effective) map[string]bool {
+	if models.Policy.OperatorKey != modelconfig.OperatorKeyDeny {
+		return nil
+	}
+	out := map[string]bool{}
+	for id := range models.Config.KnownProviderIDs() {
+		out[id] = s.modelKeySource(ctx, tenant, id, models) != connector.ModelConfigKeyMissing
+	}
+	return out
+}
+
 // modelRoute is where a run of def goes first under models: the configured
 // first choice, whatever is up at the moment, so the answer is the same each
-// time it is asked. problem is why such a run is refused.
-func (s *Server) modelRoute(models *modelconfig.Effective, name string, def config.AgentDef, userTier string) (provider, model, problem string) {
+// time it is asked. usable is usableProviders. problem is why such a run is
+// refused.
+func (s *Server) modelRoute(models *modelconfig.Effective, usable map[string]bool, name string, def config.AgentDef, userTier string) (provider, model, problem string) {
 	if err := brokenRoute(models, def, userTier); err != nil {
 		return "", "", err.Error()
 	}
@@ -69,11 +98,19 @@ func (s *Server) modelRoute(models *modelconfig.Effective, name string, def conf
 		if len(cascade) == 0 {
 			return "", "", fmt.Sprintf("tier %q has no model on a provider this agent may use", def.Tier)
 		}
-		return cascade[0].Provider, cascade[0].Model, ""
+		for _, c := range cascade {
+			if usable == nil || usable[c.Provider] {
+				return c.Provider, c.Model, ""
+			}
+		}
+		return "", "", fmt.Sprintf("the tenant has no key for any provider of tier %q, and may not use the operator's", def.Tier)
 	}
 	provider, model, pattern, err := models.Config.ResolveAgentDefModel(name, def)
 	if err != nil {
 		return "", "", err.Error()
+	}
+	if usable != nil && !usable[provider] {
+		return "", "", fmt.Sprintf("the tenant has no key for provider %q, and may not use the operator's", provider)
 	}
 	if pattern != "" {
 		model = pattern
@@ -81,7 +118,7 @@ func (s *Server) modelRoute(models *modelconfig.Effective, name string, def conf
 	return provider, model, ""
 }
 
-func (s *Server) modelConfigAgent(models *modelconfig.Effective, a namedAgent) connector.ModelConfigAgent {
+func (s *Server) modelConfigAgent(models *modelconfig.Effective, usable map[string]bool, a namedAgent) connector.ModelConfigAgent {
 	out := connector.ModelConfigAgent{Name: a.name}
 	if routesByTier(a.def) {
 		out.Tier = a.def.Tier
@@ -91,7 +128,7 @@ func (s *Server) modelConfigAgent(models *modelconfig.Effective, a namedAgent) c
 	} else {
 		out.Fixed = a.def.Provider != "" || a.def.Model != ""
 	}
-	out.Provider, out.Model, out.Problem = s.modelRoute(models, a.name, a.def, "")
+	out.Provider, out.Model, out.Problem = s.modelRoute(models, usable, a.name, a.def, "")
 	return out
 }
 
@@ -110,12 +147,23 @@ func (s *Server) modelConfigEffect(ctx context.Context, call modelConfigCall, c 
 		warn("", "only the first %d agents were checked", maxModelConfigAgents)
 	}
 
+	if call.scope == store.ModelConfigDeployment {
+		n, err := s.tenantsOwnAgents(ctx)
+		if err != nil {
+			return nil, nil, err
+		}
+		if n > 0 {
+			warn("", "%d agent(s) that tenants made themselves were not checked", n)
+		}
+	}
+
+	usableBefore, usableAfter := s.usableProviders(ctx, call.tenant, c.Before), s.usableProviders(ctx, call.tenant, c.After)
 	type key struct{ userTier, from, to, reason string }
 	groups := map[key]*connector.ModelConfigMove{}
 	for _, ut := range sharedUserTiers(c.Before.Config.UserTiers, c.After.Config.UserTiers) {
 		for _, a := range agents {
-			fromP, fromM, was := s.modelRoute(c.Before, a.name, a.def, ut)
-			toP, toM, reason := s.modelRoute(c.After, a.name, a.def, ut)
+			fromP, fromM, was := s.modelRoute(c.Before, usableBefore, a.name, a.def, ut)
+			toP, toM, reason := s.modelRoute(c.After, usableAfter, a.name, a.def, ut)
 			k := key{ut, modelLabel(fromP, fromM), modelLabel(toP, toM), reason}
 			if k.from == k.to && was == reason {
 				continue
