@@ -5,9 +5,11 @@ import {
   type ModelConfigResult,
   type ModelConfigTarget,
   type RoutingResponse,
+  deleteModelConfig,
   getModelConfig,
   getOwnModelConfig,
   getRouting,
+  listModelConfigProviderModels,
   updateModelConfig,
 } from "../../api";
 import ErrorNotice from "../../components/ErrorNotice";
@@ -16,7 +18,7 @@ import Splitter from "../../components/Splitter";
 import TenantCombobox from "../../components/TenantCombobox";
 import { CollapseButton, PaneRail, TreeItem, treeKeyDown, usePersistedFlag } from "../../components/console/parts";
 import { useCostT } from "../../i18n/cost";
-import { TIERS, applyPatch, candidateLabel, changedPaths, mergePatch, tierPath, viewOf } from "./draft";
+import { TIERS, candidateLabel, changedPaths, mergePatch, rebase, tierPath, viewOf } from "./draft";
 import { DecisionCard, Detail, EmbedderCard, MediaCard, SearchRow } from "./cards";
 import {
   AgentsPane,
@@ -45,13 +47,40 @@ const selKey = (s: Sel): string => ("name" in s ? `${s.kind}:${s.name}` : s.kind
 
 const targetOf = (r: ModelConfigResult): ModelConfigTarget => (r.scope === "deployment" ? { scope: "deployment" } : r.tenant ? { tenant: r.tenant } : {});
 
+// An unsaved draft outlives the page in the tab's storage: the left menu leaves
+// without asking. It is kept with the layer it was made on, so what was saved
+// since is not undone when it comes back.
+const keptKey = (subject: string, r: ModelConfigResult): string => `loomcycle.routing.draft:${JSON.stringify([subject, r.scope, r.tenant ?? ""])}`;
+
+function keptDraft(key: string, layer: ModelConfigLayer): ModelConfigLayer {
+  try {
+    const kept = JSON.parse(sessionStorage.getItem(key) ?? "null") as { base: ModelConfigLayer; draft: ModelConfigLayer } | null;
+    return kept ? rebase(kept.base, kept.draft, layer) : layer;
+  } catch {
+    return layer;
+  }
+}
+
+function keepDraft(key: string, kept: { base: ModelConfigLayer; draft: ModelConfigLayer } | null): void {
+  try {
+    if (kept) sessionStorage.setItem(key, JSON.stringify(kept));
+    else sessionStorage.removeItem(key);
+  } catch {
+    // No storage: the draft lives as long as the page.
+  }
+}
+
+// How long a provider's model list is used again without asking.
+const LIST_AGE_MS = 5 * 60_000;
+
 export default function ModelConfigPage({ initial }: { initial: ModelConfigResult }) {
   const t = useCostT();
   const principal = usePrincipal();
   // A null principal is open mode, which is admin-equivalent.
   const isAdmin = !principal || principal.is_admin;
+  const subject = principal?.subject ?? "";
   const [result, setResult] = useState(initial);
-  const [draft, setDraft] = useState<ModelConfigLayer>(initial.layer ?? {});
+  const [draft, setDraft] = useState<ModelConfigLayer>(() => keptDraft(keptKey(subject, initial), initial.layer ?? {}));
   const [resp, setResp] = useState<RoutingResponse | null>(null);
   const [tenant, setTenant] = useState("");
   const [sel, setSel] = useState<Sel>({ kind: "overview" });
@@ -64,7 +93,12 @@ export default function ModelConfigPage({ initial }: { initial: ModelConfigResul
   const [err, setErr] = useState<unknown>(null);
   const [flash, setFlash] = useState("");
   const [busy, setBusy] = useState(false);
+  // Another layer is on its way, so an edit of this one would be lost.
+  const [leaving, setLeaving] = useState(false);
+  // Counts discards: a box's half-typed text goes with the draft.
+  const [discards, setDiscards] = useState(0);
   const call = useRef(0);
+  const paneBox = useRef<HTMLDivElement>(null);
 
   // An admin's calls name the tenant on screen, so a tenant typed but not loaded
   // cannot receive another tenant's draft. Anyone else's name none.
@@ -83,27 +117,35 @@ export default function ModelConfigPage({ initial }: { initial: ModelConfigResul
   }, []);
 
   const load = useCallback(
-    // null is the caller's own layer.
-    async (tg: ModelConfigTarget | null) => {
+    // A null target is the caller's own layer. since: the same layer is read
+    // again, and what the draft holds beyond since is carried over to it.
+    async (tg: ModelConfigTarget | null, since?: ModelConfigLayer): Promise<boolean> => {
       const n = ++call.current;
       setBusy(true);
+      setLeaving(!since);
       setErr(null);
       try {
         const r = await (tg ? getModelConfig(tg) : getOwnModelConfig());
-        if (n !== call.current) return;
+        if (n !== call.current) return false;
+        const layer = r.layer ?? {};
         setResult(r);
-        setDraft(r.layer ?? {});
+        setDraft((cur) => (since ? rebase(since, cur, layer) : keptDraft(keptKey(subject, r), layer)));
         setAnswer(null);
         setRefused(null);
         setResp(null);
         loadRouting(tg ?? targetOf(r));
+        return true;
       } catch (e) {
         if (n === call.current) setErr(e);
+        return false;
       } finally {
-        if (n === call.current) setBusy(false);
+        if (n === call.current) {
+          setBusy(false);
+          setLeaving(false);
+        }
       }
     },
-    [loadRouting],
+    [loadRouting, subject],
   );
 
   useEffect(() => {
@@ -111,6 +153,24 @@ export default function ModelConfigPage({ initial }: { initial: ModelConfigResul
     // Once: later loads bring their own.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    keepDraft(keptKey(subject, result), dirty ? { base: stored, draft } : null);
+  }, [subject, result, dirty, stored, draft]);
+
+  const lists = useRef(new Map<string, { at: number; list: Promise<string[]> }>());
+  const models = useCallback(
+    (provider: string) => {
+      const k = JSON.stringify([target, provider]);
+      const had = lists.current.get(k);
+      if (had && Date.now() - had.at < LIST_AGE_MS) return had.list;
+      const list = listModelConfigProviderModels(target, provider).then((r) => r.models ?? []);
+      lists.current.set(k, { at: Date.now(), list });
+      list.catch(() => lists.current.delete(k));
+      return list;
+    },
+    [target],
+  );
 
   useEffect(() => {
     if (!dirty) return;
@@ -126,6 +186,14 @@ export default function ModelConfigPage({ initial }: { initial: ModelConfigResul
   };
 
   const send = async (dryRun: boolean) => {
+    const bad = paneBox.current?.querySelector<HTMLInputElement>('input[aria-invalid="true"]');
+    if (bad) {
+      // The draft holds the last number that made sense, not what the box shows.
+      bad.closest("details")?.setAttribute("open", "");
+      bad.reportValidity();
+      setFlash(bad.validationMessage);
+      return;
+    }
     const about = draft;
     setBusy(true);
     setErr(null);
@@ -137,7 +205,7 @@ export default function ModelConfigPage({ initial }: { initial: ModelConfigResul
       if (dryRun) {
         setAnswer({ about, res });
       } else {
-        await load(target);
+        await load(target, about);
         setAnswer({ about, res });
         setFlash(t("cost.routing.edit.saved", { n: res.revision }));
       }
@@ -145,12 +213,23 @@ export default function ModelConfigPage({ initial }: { initial: ModelConfigResul
       if (e instanceof ModelConfigError && e.status === 409) {
         // Someone saved since. The edits move onto their version, to be looked at
         // again before they are saved.
-        const patch = mergePatch(stored, about);
-        await load(target).then(() => setDraft((fresh) => applyPatch(fresh, patch)));
-        setFlash(t("cost.routing.edit.conflict"));
+        if (await load(target, stored)) setFlash(t("cost.routing.edit.conflict"));
       } else if (e instanceof ModelConfigError && e.problems.length > 0) {
         setRefused({ about, err: e });
       } else setErr(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const empty = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      await deleteModelConfig(target, result.revision);
+      await load(target);
+    } catch (e) {
+      setErr(e);
     } finally {
       setBusy(false);
     }
@@ -178,11 +257,13 @@ export default function ModelConfigPage({ initial }: { initial: ModelConfigResul
           view,
           draft,
           edit: (l) => {
+            if (leaving) return;
             setDraft(l);
             setFlash("");
           },
           canEdit: result.can_edit,
           target,
+          models,
           resp,
           problems,
           select: setSel,
@@ -190,6 +271,14 @@ export default function ModelConfigPage({ initial }: { initial: ModelConfigResul
       : null;
 
   const key = selKey(sel);
+  const folded =
+    (sel.kind === "alias" && closed.has("aliases")) ||
+    (sel.kind === "provider" && closed.has("providers")) ||
+    (sel.kind === "usertier" && closed.has("usertiers")) ||
+    (sel.kind === "tier" && (sel.userTier ? closed.has("usertiers") || closed.has(`usertier:${sel.userTier}`) : closed.has("default")));
+  // The keyboard enters the tree at the selected row, or at the first one while
+  // the selected one is not in it.
+  const noRow = folded || sel.kind === "history" || sel.kind === "new";
   const toggle = (k: string) =>
     setClosed((cur) => {
       const n = new Set(cur);
@@ -238,7 +327,7 @@ export default function ModelConfigPage({ initial }: { initial: ModelConfigResul
         onToggle={() => toggle(id)}
         selected={key === own}
         onSelect={() => (opts.sel ? setSel(opts.sel) : toggle(id))}
-        tabbable={key === own}
+        tabbable={key === own || (noRow && id === "default")}
         name={name}
         marks={opts.marks}
         count={
@@ -272,7 +361,7 @@ export default function ModelConfigPage({ initial }: { initial: ModelConfigResul
       const first = list?.candidates[0];
       const text = first ? candidateLabel(first.alias ? { alias: first.alias } : { ...first }) : userTier && view.tiers[tier] ? t("cost.routing.edit.asDefault") : t("cost.routing.noCandidates");
       return leaf({ kind: "tier", userTier, tier }, tier, {
-        marks: mark(own, bad(tierPath({ userTier, tier })) || !!list?.problem),
+        marks: mark(own, bad(tierPath({ userTier, tier })) || !!list?.problem || !!list?.candidates.some((c) => !c.provider)),
         count: (
           <span className="etree-count routing-tree-model" title={text}>
             {text}
@@ -365,7 +454,7 @@ export default function ModelConfigPage({ initial }: { initial: ModelConfigResul
           <span className="telemetry-tenant" title={dirty ? t("cost.routing.edit.finishFirst") : undefined}>
             <label>
               {t("cost.routing.edit.tenant")}
-              <TenantCombobox value={tenant} onChange={setTenant} onPick={(x) => !dirty && go(x ? { tenant: x } : null)} enabled placeholder={t("cost.routing.edit.tenantPlaceholder")} />
+              <TenantCombobox value={tenant} onChange={setTenant} onPick={(x) => !dirty && !busy && go(x ? { tenant: x } : null)} enabled placeholder={t("cost.routing.edit.tenantPlaceholder")} allLabel={t("cost.routing.edit.tenantPlaceholder")} />
             </label>
             <button type="button" className="console-btn" disabled={busy || dirty} onClick={() => go(tenant.trim() ? { tenant: tenant.trim() } : null)}>
               {t("cost.routing.edit.load")}
@@ -401,7 +490,7 @@ export default function ModelConfigPage({ initial }: { initial: ModelConfigResul
               <button
                 type="button"
                 className="console-btn console-icon-btn"
-                onClick={() => go(target)}
+                onClick={() => void load(target, stored)}
                 disabled={busy || dirty}
                 title={t("cost.routing.reload")}
                 aria-label={t("cost.routing.reload")}
@@ -413,16 +502,26 @@ export default function ModelConfigPage({ initial }: { initial: ModelConfigResul
           </div>
           <div className="console-tree-box">{tree}</div>
         </div>
-        <div className="console-pane">
+        <div className="console-pane" ref={paneBox}>
+          {!pane && (
+            // What is stored cannot be used, so there is nothing to edit: an
+            // earlier version, or none, is the way out.
+            <>
+              <HistoryPane p={{ result, target, canEdit: true, select: setSel }} dirty={false} onRestored={() => void load(target)} />
+              <button type="button" className="console-btn" disabled={busy} onClick={() => void empty()}>
+                {t("cost.routing.edit.emptyLayer")}
+              </button>
+            </>
+          )}
           {pane && (
             <PaneBody
               // A pane's own state (a try's answer, a half-typed name) belongs to
               // its entry and its tenant.
-              key={`${result.scope}|${result.tenant ?? ""}|${key}`}
+              key={`${result.scope}|${result.tenant ?? ""}|${key}|${discards}`}
               p={pane}
               sel={sel}
               dirty={dirty}
-              onStored={() => void load(target)}
+              onStored={() => void load(target, stored)}
             />
           )}
           {dirty && (
@@ -446,6 +545,7 @@ export default function ModelConfigPage({ initial }: { initial: ModelConfigResul
                     disabled={busy}
                     onClick={() => {
                       setDraft(stored);
+                      setDiscards((n) => n + 1);
                       setFlash("");
                     }}
                   >

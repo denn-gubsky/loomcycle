@@ -40,7 +40,7 @@ function config(over: Partial<ModelConfigResult> = {}): ModelConfigResult {
 }
 
 type Call = { method: string; url: string; body?: Record<string, unknown> };
-type Answer = [status: number, body: unknown];
+type Answer = [status: number, body: unknown] | Promise<[status: number, body: unknown]>;
 
 let calls: Call[];
 // Overrides of the stub, keyed "METHOD path" without the query.
@@ -48,6 +48,7 @@ let answers: Record<string, (c: Call) => Answer>;
 
 beforeEach(() => {
   localStorage.clear();
+  sessionStorage.clear();
   calls = [];
   answers = {};
   vi.stubGlobal(
@@ -57,7 +58,7 @@ beforeEach(() => {
       calls.push(c);
       const hit = answers[`${c.method} ${c.url.split("?")[0]}`];
       const [status, body] = hit
-        ? hit(c)
+        ? await hit(c)
         : c.url.startsWith("/v1/_model_config")
           ? [200, config()]
           : c.url.startsWith("/v1/_routing")
@@ -226,6 +227,138 @@ describe("the routing page as an editor", () => {
     expect(patches()[0]!.body!.patch).toEqual({ models: null });
   });
 
+  it("keeps an edit made while a save is on its way", async () => {
+    let done = (_: [number, unknown]) => {};
+    let current = config();
+    answers["GET /v1/_model_config"] = () => [200, current];
+    answers["PATCH /v1/_model_config"] = (c) => {
+      current = config({ revision: 5, layer: c.body!.patch as ModelConfigLayer });
+      return new Promise((r) => (done = r));
+    };
+    await mount();
+    await open("model aliases", "fast");
+    await pick("primary", "x", "Use this");
+    await click(button("Save"));
+    await open("model aliases", "slow");
+    await pick("primary", "y", "Use this");
+    done([200, current]);
+    await settle();
+    expect(text()).toContain("Saved as version 5.");
+    expect(text()).toContain("1 change");
+    await click(button("Save"));
+    expect(patches()[1]!.body).toEqual({ base_revision: 5, patch: { models: { slow: { provider: "primary", model: "y" } } }, dry_run: false });
+  });
+
+  it("does not say a conflict was settled when the newer version could not be read", async () => {
+    await mount();
+    answers["GET /v1/_model_config"] = () => [500, { code: "internal", error: "boom" }];
+    answers["PATCH /v1/_model_config"] = () => [409, { code: "revision_conflict", error: "changed" }];
+    await open("model aliases", "fast");
+    await pick("primary", "x", "Use this");
+    await click(button("Save"));
+    expect(text()).toContain("boom");
+    expect(text()).not.toContain("Someone else saved a change");
+    expect(has("Save")).toBe(true);
+  });
+
+  it("has the unsaved draft again after the page was left", async () => {
+    await mount();
+    await open("model aliases", "fast");
+    await pick("primary", "x", "Use this");
+    act(() => root!.unmount());
+    el.remove();
+    await mount({ ...operator, subject: "someone-else" });
+    expect(has("Save")).toBe(false);
+    act(() => root!.unmount());
+    el.remove();
+    await mount();
+    expect(text()).toContain("1 change");
+    await click(button("Discard"));
+    act(() => root!.unmount());
+    el.remove();
+    await mount();
+    expect(has("Save")).toBe(false);
+  });
+
+  it("leaves an emptied number box empty, and does not save over one it cannot read", async () => {
+    const pro = (n: number) => ({ ...inherited, user_tiers: { default: { ...inherited.user_tiers.default!, retry_attempts: n } } });
+    answers["GET /v1/_model_config"] = () => [200, config({ layer: { user_tiers: { default: { retry_attempts: 3 } } }, effective: pro(3) })];
+    await mount();
+    await open("user tiers", "default");
+    const box = () => [...el.querySelectorAll<HTMLLabelElement>("label")].find((l) => l.textContent === "repeats of a failed call")!.querySelector("input")!;
+    box().focus();
+    await type(box(), "");
+    expect(box().value).toBe("");
+    await type(box(), "5");
+    expect(box().value).toBe("5");
+    await type(box(), "1,250");
+    await click(button("Save"));
+    expect(patches()).toHaveLength(0);
+    expect(text()).toContain("Write a whole number");
+    await type(box(), "7");
+    await click(button("Save"));
+    expect(patches()[0]!.body!.patch).toEqual({ user_tiers: { default: { retry_attempts: 7 } } });
+  });
+
+  it("takes a price away when its last number is cleared, instead of making the model free", async () => {
+    await mount();
+    await open("model aliases", "fast");
+    const box = () => [...el.querySelectorAll<HTMLLabelElement>(".routing-price label")].find((l) => l.textContent === "input")!.querySelector("input")!;
+    await type(box(), "5");
+    expect(text()).toContain("1 change");
+    await type(box(), "");
+    expect(has("Save")).toBe(false);
+    expect(text()).toContain("no price");
+  });
+
+  it("offers an earlier version, or none, when what is stored cannot be used", async () => {
+    let broken = true;
+    answers["GET /v1/_model_config"] = () => [200, broken ? { scope: "tenant", tenant: "acme", revision: 4, can_edit: false, problems: [{ path: "", message: "cannot be read" }] } : config()];
+    answers["GET /v1/_model_config/revisions"] = () => [200, { revisions: [{ revision: 3, action: "update" }] }];
+    answers["DELETE /v1/_model_config"] = () => ((broken = false), [200, config({ revision: 5 })]);
+    await mount();
+    expect(text()).toContain("cannot be read");
+    expect(has("version 3")).toBe(true);
+    await click(button("Empty this layer"));
+    expect(calls.find((c) => c.method === "DELETE")!.url).toContain("base_revision=4");
+    expect(el.querySelector('[role="tree"]')).not.toBeNull();
+  });
+
+  it("asks a provider for its models once", async () => {
+    await mount();
+    await open("model aliases", "fast");
+    await pick("primary", "x", "Use this");
+    await open("model aliases", "slow");
+    await pick("primary", "y", "Use this");
+    expect(calls.filter((c) => c.url.includes("/providers/primary/models"))).toHaveLength(1);
+  });
+
+  it("keeps a way into the tree for the keyboard when no row is selected", async () => {
+    await mount();
+    await click(button("history"));
+    expect(el.querySelectorAll('[role="treeitem"][tabindex="0"]')).toHaveLength(1);
+  });
+
+  it("counts only the agents that follow a tier, and names those a change moves", async () => {
+    answers["GET /v1/_model_config"] = () => [200, config({ agents: [{ name: "writer", tier: "middle" }, { name: "own-list", tier: "middle", fixed: true }] })];
+    answers["PATCH /v1/_model_config"] = () => [200, config({ dry_run: true, changed: true, moves: [{ from: "a/b", to: "c/d", agents: ["writer"] }] })];
+    await mount();
+    await open("default routing", "middle");
+    expect(text()).toContain("followed by 1 agent");
+    await click(button("Remove fast"));
+    await click(button("Check"));
+    expect(el.querySelector(".routing-moves details")!.textContent).toContain("writer");
+  });
+
+  it("can show again a name that is hidden here and gone below", async () => {
+    answers["GET /v1/_model_config"] = () => [200, config({ layer: { hide: { models: ["old"] } } })];
+    await mount();
+    await open("model aliases", "old");
+    await click(button("Show again"));
+    await click(button("Save"));
+    expect(patches()[0]!.body!.patch).toEqual({ hide: null });
+  });
+
   it("tries a model and says what it cost, or that it has no price", async () => {
     answers["POST /v1/_model_config:test"] = () => [200, config({ test: { ok: true, provider: "primary", model: "model-a", answer: "hello", duration_ms: 1500, input_tokens: 5, output_tokens: 3 } })];
     await mount();
@@ -246,7 +379,7 @@ describe("the routing page as an editor", () => {
     expect(box.value).toBe("0.");
     await type(box, "0.5");
     await click(button("Save"));
-    expect(patches()[0]!.body!.patch).toEqual({ pricing: { models: { "primary/model-a": { input: 10, per_minute: 2, output: 0.5 } } } });
+    expect(patches()[0]!.body!.patch).toEqual({ pricing: { models: { "primary/model-a": { input: 10, per_minute: 2, output: 0.5, currency: "USD" } } } });
   });
 
   it("offers no change where the tenant may not make one", async () => {

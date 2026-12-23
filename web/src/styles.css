@@ -6079,6 +6079,7 @@ h6.doc-chunk-title {
   border-color: var(--accent);
 }
 .console-btn:disabled,
+.console-btn[aria-disabled="true"],
 .console-detail-actions button:disabled {
   opacity: 0.5;
   cursor: not-allowed;

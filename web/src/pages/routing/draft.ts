@@ -20,24 +20,18 @@ export interface Candidate {
   alias?: string;
   provider?: string;
   model?: string;
+  /** The alias gives the model alone: the entry names its own provider. */
+  model_only?: boolean;
 }
 
 export const candidateLabel = (c: Candidate): string => c.alias ?? `${c.provider ?? ""}/${c.model ?? ""}`;
 
 type Aliases = Pick<ModelConfigView, "models">;
 
-// besideProvider: the entry names an alias AND a provider of its own, as the
-// yaml may ({provider: ollama, model: fast}), so the alias's provider is not the
-// one it runs on. It shows only where the two differ, which is where it matters.
-const besideProvider = (view: Aliases, c: Candidate): boolean => {
-  const a = c.alias ? view.models[c.alias] : undefined;
-  return !!a && (a.provider !== c.provider || (a.model ?? a.model_pattern) !== c.model);
-};
-
-const toInput = (view: Aliases, c: Candidate): ModelConfigCandidateInput =>
+const toInput = (c: Candidate): ModelConfigCandidateInput =>
   !c.alias
     ? { provider: c.provider ?? "", model: c.model ?? "" }
-    : besideProvider(view, c)
+    : c.model_only
       ? { provider: c.provider ?? "", model: c.alias }
       : c.alias; // sent by name, so it follows the alias when that is changed
 
@@ -70,18 +64,40 @@ export function mergePatch(from: ModelConfigLayer, to: ModelConfigLayer): ModelC
   return diff(from as Record<string, unknown>, to as Record<string, unknown>) as ModelConfigPatch;
 }
 
-/** from with patch applied: a draft carried over to a newer revision. */
-export function applyPatch(from: ModelConfigLayer, patch: ModelConfigPatch): ModelConfigLayer {
-  const apply = (a: unknown, p: unknown): unknown => {
-    if (!plain(p)) return p;
-    const out: Record<string, unknown> = plain(a) ? { ...a } : {};
-    for (const [k, v] of Object.entries(p)) {
-      if (v === null) delete out[k];
-      else out[k] = apply(out[k], v);
+// What a layer is made of. An entry (null) is taken whole: half of one person's
+// alias and half of another's would name a model neither chose.
+type Shape = null | "names" | { [key: string]: Shape };
+const LAYER: Shape = {
+  models: { "*": null },
+  tiers: { "*": null },
+  user_tiers: { "*": { "*": null, tiers: { "*": null } } },
+  pricing: { "*": null, models: { "*": null } },
+  hide: { "*": "names" },
+  "*": null,
+};
+
+/** The edits from base to mine, made to fresh instead: a draft carried over to
+ *  what was stored since. Entry by entry, so that taking out the last entry of a
+ *  block does not take out one that someone else added to it. */
+export function rebase(base: ModelConfigLayer, mine: ModelConfigLayer, fresh: ModelConfigLayer): ModelConfigLayer {
+  const merge = (shape: Shape, a: unknown, b: unknown, onto: unknown): unknown => {
+    if (same(a, b)) return onto;
+    if (shape === null) return b;
+    if (shape === "names") {
+      const [was, now] = [(a ?? []) as string[], (b ?? []) as string[]];
+      return [...((onto ?? []) as string[]).filter((n) => now.includes(n) || !was.includes(n)), ...now.filter((n) => !was.includes(n))]
+        .filter((n, i, all) => all.indexOf(n) === i)
+        .sort();
     }
-    return out;
+    const [x, y, z] = [a, b, onto].map((v) => (plain(v) ? v : {})) as [Record<string, unknown>, Record<string, unknown>, Record<string, unknown>];
+    const out: Record<string, unknown> = {};
+    for (const k of new Set([...Object.keys(z), ...Object.keys(x), ...Object.keys(y)])) {
+      const v = merge(k in shape ? shape[k]! : (shape["*"] ?? null), x[k], y[k], z[k]);
+      if (v !== undefined) out[k] = v;
+    }
+    return Object.keys(out).length === 0 && b === undefined ? undefined : out;
   };
-  return tidy(apply(from, patch) as ModelConfigLayer);
+  return tidy((merge(LAYER, base, mine, fresh) ?? {}) as ModelConfigLayer);
 }
 
 // tidy drops blocks with nothing in them, so that undoing an edit leaves no
@@ -146,11 +162,26 @@ export function viewOf(inherited: ModelConfigView, layer: ModelConfigLayer, sour
   for (const n of hidden.tiers ?? []) delete v.tiers[n];
   for (const n of hidden.user_tiers ?? []) delete v.user_tiers[n];
   for (const [n, a] of Object.entries(layer.models ?? {})) v.models[n] = { ...a, source };
-  // Every list is read again: an alias this layer retargets moves the lists
-  // that name it, inherited ones too.
-  const reread = (l: ModelConfigList): ModelConfigList => ({ ...l, candidates: l.candidates.map((c) => (c.alias && layer.models?.[c.alias] && !besideProvider(inherited, c) ? expand(v, c.alias) : c)) });
+  const touched = new Set([...Object.keys(layer.models ?? {}), ...(hidden.models ?? [])]);
+  // Every list is read again: an alias this layer retargets or hides changes the
+  // lists that name it, inherited ones too. What was wrong with such a list may
+  // be what the change repairs, so its problem is left for the server to find.
+  const reread = (l: ModelConfigList): ModelConfigList => {
+    const moves = (c: Candidate) => !!c.alias && touched.has(c.alias);
+    if (!l.candidates.some(moves)) return l;
+    // Beside a provider the name keeps what the file says, and is this alias no more.
+    const read = (c: Candidate): Candidate => (c.model_only && v.models[c.alias!] ? { provider: c.provider, model: c.model } : expand(v, c.alias!));
+    return { ...l, problem: undefined, candidates: l.candidates.map((c) => (moves(c) ? read(c) : c)) };
+  };
+  // A name beside a provider is the configuration file's alias of that name, if
+  // it has one: a layer's own aliases mean something only by themselves.
+  const entry = (c: ModelConfigCandidateInput): Candidate => {
+    const a = typeof c === "string" ? undefined : inherited.models[c.model];
+    if (typeof c === "string" || a?.source !== "yaml") return expand(v, c);
+    return { alias: c.model, provider: c.provider, model: a.model ?? a.model_pattern, model_only: true };
+  };
   const list = (cands: ModelConfigCandidateInput[], listOrder: boolean): ModelConfigList => ({
-    candidates: cands.map((c) => expand(v, c)),
+    candidates: cands.map(entry),
     list_order: listOrder,
     source,
   });
@@ -176,7 +207,10 @@ export function viewOf(inherited: ModelConfigView, layer: ModelConfigLayer, sour
   }
   if (layer.defaults) v.defaults = { ...layer.defaults, ...(layer.defaults.provider ? {} : expandDefault(v, layer.defaults.model)), source };
   for (const [k, p] of Object.entries(layer.pricing?.models ?? {})) v.pricing.models[k] = { ...p, source };
-  if (layer.pricing?.currency) v.pricing.currency = layer.pricing.currency;
+  // A tenant's currency is that of its own prices; the inherited ones keep theirs.
+  const currency = layer.pricing?.currency ?? v.pricing.currency;
+  if (source !== "tenant") v.pricing.currency = currency;
+  else for (const k of Object.keys(layer.pricing?.models ?? {})) v.pricing.models[k] = { currency, ...v.pricing.models[k]! };
   return v;
 }
 
@@ -200,13 +234,14 @@ const unhide = (l: ModelConfigLayer, block: "models" | "tiers" | "user_tiers", n
   return { ...l, hide: { ...l.hide, [block]: left } };
 };
 
-/** Sets a tier's list; null goes back to the inherited one. */
-export function setList(l: ModelConfigLayer, r: TierRef, list: Candidate[] | null, view: Aliases): ModelConfigLayer {
+/** Sets a tier's list; null goes back to the inherited one. A user tier that is
+ *  the layer's own (not inheritedToo) stays when its last list goes. */
+export function setList(l: ModelConfigLayer, r: TierRef, list: Candidate[] | null, inheritedToo: boolean): ModelConfigLayer {
   const put = (tiers: Record<string, ModelConfigCandidateInput[]> | undefined) =>
-    list ? { ...tiers, [r.tier]: list.map((c) => toInput(view, c)) } : without({ ...tiers }, r.tier);
+    list ? { ...tiers, [r.tier]: list.map(toInput) } : without({ ...tiers }, r.tier);
   if (!r.userTier) return tidy({ ...unhide(l, "tiers", r.tier), tiers: put(l.tiers) });
   const ut = l.user_tiers?.[r.userTier] ?? {};
-  return dropIdle(tidy({ ...l, user_tiers: { ...l.user_tiers, [r.userTier]: { ...ut, tiers: put(ut.tiers) } } }), r.userTier, list !== null);
+  return dropIdle(tidy({ ...l, user_tiers: { ...l.user_tiers, [r.userTier]: { ...ut, tiers: put(ut.tiers) } } }), r.userTier, !inheritedToo);
 }
 
 // dropIdle takes out a user tier's entry that says nothing, unless it is the

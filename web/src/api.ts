@@ -6232,7 +6232,9 @@ export interface ModelConfigIssue {
 }
 
 export interface ModelConfigList {
-  candidates: { alias?: string; provider?: string; model?: string }[];
+  /** `model_only`: the entry names its provider beside the alias, so a change
+   *  of the alias does not move it. */
+  candidates: { alias?: string; provider?: string; model?: string; model_only?: boolean }[];
   /** They run in this order. Otherwise `provider_priority` orders them, and one
    *  on a provider it leaves out never runs. */
   list_order: boolean;
@@ -6441,6 +6443,9 @@ export const listModelConfigProviderModels = (target: ModelConfigTarget, provide
   modelConfigCall("GET", `/providers/${encodeURIComponent(provider)}/models`, target);
 
 /** What a tenant may change; null takes the tenant's own policy away. */
+export const deleteModelConfig = (target: ModelConfigTarget, base: number) =>
+  modelConfigCall("DELETE", "", target, { query: { base_revision: String(base) } });
+
 export const setModelConfigPolicy = (target: ModelConfigTarget, policy: Partial<ModelConfigPolicy> | null) =>
   modelConfigCall("PUT", "/policy", target, { body: { policy } });
 

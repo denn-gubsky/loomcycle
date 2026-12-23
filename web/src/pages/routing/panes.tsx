@@ -14,7 +14,6 @@ import {
   type ModelConfigView,
   type RoutingCandidate,
   type RoutingResponse,
-  listModelConfigProviderModels,
   listModelConfigRevisions,
   restoreModelConfig,
   setModelConfigPolicy,
@@ -43,7 +42,7 @@ import {
   tierPath,
 } from "./draft";
 import { Detail, candidateStatusText, userTierLabel } from "./cards";
-import { ModelPicker, NumberField, OrderEditor, PriceRow, RowButtons, TryModel } from "./widgets";
+import { type ModelLists, ModelPicker, NumberField, OrderEditor, PriceRow, RowButtons, TryModel } from "./widgets";
 
 // The right pane of the routing page, one component per kind of tree entry. Each
 // reads the view and writes the draft through `edit`; none of them saves.
@@ -63,6 +62,7 @@ export interface PaneProps {
   edit: (l: ModelConfigLayer) => void;
   canEdit: boolean;
   target: ModelConfigTarget;
+  models: ModelLists;
   resp: RoutingResponse | null;
   problems: ModelConfigIssue[];
   select: (s: Sel) => void;
@@ -112,7 +112,7 @@ function EntryActions({ p, block, name, after }: { p: PaneProps; block: "models"
   const hidden = (p.draft.hide?.[block] ?? []).includes(name);
   return (
     <>
-      {inherited && (own || hidden) && (
+      {(hidden || (inherited && own)) && (
         <button type="button" onClick={() => p.edit(resetEntry(p.draft, block, name))}>
           {hidden ? t("cost.routing.edit.showAgain") : t("cost.routing.edit.reset")}
         </button>
@@ -151,8 +151,8 @@ export function TierPane({ p, at }: { p: PaneProps; at: TierRef }) {
   const shown = runList(p.view, at);
   const borrowed = !list && at.userTier !== "";
   const editable = p.canEdit && !borrowed;
-  const set = (cands: Candidate[] | null) => p.edit(setList(p.draft, at, cands, p.view));
-  const agents = (p.result.agents ?? []).filter((a) => a.tier === at.tier);
+  const set = (cands: Candidate[] | null) => p.edit(setList(p.draft, at, cands, at.userTier in p.inherited.user_tiers));
+  const agents = (p.result.agents ?? []).filter((a) => a.tier === at.tier && !a.fixed);
   const fixed = (p.result.agents ?? []).filter((a) => a.fixed);
   return (
     <Detail
@@ -164,7 +164,7 @@ export function TierPane({ p, at }: { p: PaneProps; at: TierRef }) {
         p.canEdit && (
           <>
             {(own || hidden) && (
-              <button type="button" onClick={() => p.edit(hidden ? resetEntry(p.draft, "tiers", at.tier) : setList(p.draft, at, null, p.view))}>
+              <button type="button" onClick={() => (hidden ? p.edit(resetEntry(p.draft, "tiers", at.tier)) : set(null))}>
                 {hidden ? t("cost.routing.edit.showAgain") : inheritedList || at.userTier ? t("cost.routing.edit.reset") : t("cost.routing.edit.delete")}
               </button>
             )}
@@ -195,7 +195,7 @@ export function TierPane({ p, at }: { p: PaneProps; at: TierRef }) {
       )}
       {editable && !hidden && (
         <ModelPicker
-          target={p.target}
+          models={p.models}
           providers={p.result.providers ?? []}
           view={p.view}
           withAlias
@@ -226,6 +226,7 @@ function TierList({ p, list, fallback, canEdit, onChange }: { p: PaneProps; list
   const t = useCostT();
   const avail = availability(p.resp);
   const cands = list.candidates;
+  const seen = new Map<string, number>();
   return (
     <>
       {!list.list_order && <p className="settings-help">{t("cost.routing.edit.providerOrders", { order: p.view.provider_priority.join(", ") })}</p>}
@@ -234,10 +235,14 @@ function TierList({ p, list, fallback, canEdit, onChange }: { p: PaneProps; list
           const pair = c.provider && c.model ? `${c.provider}/${c.model}` : "";
           const pattern = !!(c.alias && p.view.models[c.alias]?.model_pattern);
           const live = avail.get(pair);
+          // By name, not by place: a moved entry keeps its focus and its open price.
+          const label = candidateLabel(c);
+          const nth = seen.get(label) ?? 0;
+          seen.set(label, nth + 1);
           const provider = p.result.providers?.find((x) => x.id === c.provider);
           const up = live?.available ?? provider?.reachable;
           return (
-            <li key={`${candidateLabel(c)}/${i}`} className={`routing-cand${up === false ? " unavail" : ""}`}>
+            <li key={`${label}/${nth}`} className={`routing-cand${up === false ? " unavail" : ""}`}>
               {up === undefined ? <span className="routing-dot-space" aria-hidden="true" /> : <span className={`routing-dot ${up ? "up" : "down"}`} aria-hidden="true" />}
               <div className="routing-cand-body">
                 <span className="routing-model">
@@ -443,7 +448,7 @@ export function AliasPane({ p, name }: { p: PaneProps; name: string }) {
   const a = p.view.models[name];
   const was = p.inherited.models[name];
   const chat = !a?.kind || a.kind === "chat";
-  const pair = a?.model ? `${a.provider}/${a.model}` : "";
+  const pair = a?.provider && a.model ? `${a.provider}/${a.model}` : "";
   return (
     <Detail
       crumbs={[{ label: t("cost.routing.edit.aliases"), onClick: () => p.select({ kind: "overview" }) }, { label: name }]}
@@ -473,13 +478,13 @@ export function AliasPane({ p, name }: { p: PaneProps; name: string }) {
               onChange={(price) => p.edit(setPrice(p.draft, pair, price))}
             />
           )}
-          {chat && p.canEdit && <TryModel key={pair} target={p.target} c={a.model ? { provider: a.provider, model: a.model } : { alias: name }} />}
+          {chat && p.canEdit && a.provider && <TryModel key={pair} target={p.target} c={a.model ? { provider: a.provider, model: a.model } : { alias: name }} />}
           {!chat && <p className="settings-help">{t("cost.routing.edit.notChat")}</p>}
           {chat && p.canEdit && (
             <>
               <div className="console-section-label">{t("cost.routing.edit.pointElsewhere")}</div>
               <ModelPicker
-                target={p.target}
+                models={p.models}
                 providers={p.result.providers ?? []}
                 view={p.view}
                 withAlias={false}
@@ -515,7 +520,7 @@ export function NewPane({ p, what }: { p: PaneProps; what: "alias" | "usertier" 
         n &&
         !taken && (
           <ModelPicker
-            target={p.target}
+            models={p.models}
             providers={p.result.providers ?? []}
             view={p.view}
             withAlias={false}
@@ -564,7 +569,7 @@ export function ProviderPane({ p, id }: { p: PaneProps; id: string }) {
     setBusy(true);
     setErr(null);
     try {
-      setModels((await listModelConfigProviderModels(p.target, id)).models ?? []);
+      setModels(await p.models(id));
     } catch (e) {
       setErr(e);
     } finally {
@@ -586,14 +591,16 @@ export function ProviderPane({ p, id }: { p: PaneProps; id: string }) {
           ],
           [t("cost.routing.edit.driver"), info.driver],
           [t("cost.routing.edit.keyUsed"), keyText(t, info)],
-          [t("cost.routing.edit.credential"), info.key_name ? <Link key="c" to="/credentials">{info.key_name}</Link> : null],
+          [t("cost.routing.edit.credential"), info.key_name ? <Link key="c" to="/credentials" target="_blank" rel="noopener">{info.key_name}</Link> : null],
           [t("cost.routing.field.lastError"), live?.last_error ? <code key="e">{live.last_error}</code> : null],
         ]}
       />
       {info.key_name && p.target.scope !== "deployment" && <p className="settings-help">{t("cost.routing.edit.keyHelp", { name: info.key_name })}</p>}
-      <button type="button" className="console-btn" onClick={() => void list()} disabled={busy || !!info.refused}>
-        {t("cost.routing.edit.listModels")}
-      </button>
+      {p.canEdit && (
+        <button type="button" className="console-btn" onClick={() => void list()} disabled={busy || !!info.refused}>
+          {t("cost.routing.edit.listModels")}
+        </button>
+      )}
       <ErrorNotice error={err} />
       {models && (
         <ul className="routing-uses routing-model-list">
@@ -629,7 +636,7 @@ export function SettingsPane({ p }: { p: PaneProps }) {
         )}
       </p>
       {p.canEdit && (
-        <ModelPicker target={p.target} providers={p.result.providers ?? []} view={p.view} withAlias submit={t("cost.routing.edit.use")} onPick={(c) => p.edit(setDefaults(p.draft, c))} />
+        <ModelPicker models={p.models} providers={p.result.providers ?? []} view={p.view} withAlias submit={t("cost.routing.edit.use")} onPick={(c) => p.edit(setDefaults(p.draft, c))} />
       )}
       <div className="console-section-label">{t("cost.routing.edit.providerOrder")}</div>
       <p className="settings-help">{t("cost.routing.edit.orderHelp")}</p>
@@ -762,11 +769,16 @@ export function MoveList({ moves }: { moves: ModelConfigMove[] }) {
   return (
     <ul className="routing-moves">
       {moves.map((m, i) => (
-        <li key={i} title={m.agents.join(", ")}>
-          {m.to
-            ? t("cost.routing.edit.move", { count: m.agents.length, from: m.from ?? "", to: m.to })
-            : t("cost.routing.edit.moveRefused", { count: m.agents.length, reason: m.reason ?? "" })}
-          {m.user_tier && <span className="settings-muted"> ({userTierLabel(t, m.user_tier)})</span>}
+        <li key={i}>
+          <details>
+            <summary>
+              {m.to
+                ? t("cost.routing.edit.move", { count: m.agents.length, from: m.from ?? "", to: m.to })
+                : t("cost.routing.edit.moveRefused", { count: m.agents.length, reason: m.reason ?? "" })}
+              {m.user_tier && <span className="settings-muted"> ({userTierLabel(t, m.user_tier)})</span>}
+            </summary>
+            {m.agents.join(", ")}
+          </details>
         </li>
       ))}
     </ul>
@@ -800,7 +812,7 @@ function actionText(t: CostT, action: string): string {
   }
 }
 
-export function HistoryPane({ p, dirty, onRestored }: { p: PaneProps; dirty: boolean; onRestored: () => void }) {
+export function HistoryPane({ p, dirty, onRestored }: { p: Pick<PaneProps, "result" | "target" | "canEdit" | "select">; dirty: boolean; onRestored: () => void }) {
   const t = useCostT();
   const f = useFormat();
   const [revs, setRevs] = useState<ModelConfigRevision[] | null>(null);

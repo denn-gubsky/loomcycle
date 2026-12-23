@@ -442,7 +442,7 @@ func modelConfigWire(e *modelconfig.Effective) *connector.ModelConfigView {
 				w.Model = pattern
 			}
 			if ref, ok := c.Models[cand.Model]; ok && (cand.Provider == "" || !ref.Stored) {
-				w.Alias = cand.Model
+				w.Alias, w.ModelOnly = cand.Model, cand.Provider != ""
 			} else if cand.Provider == "" {
 				// An alias that is gone: named, so the reader sees what is missing.
 				w = connector.ModelConfigCandidate{Alias: cand.Model}

@@ -1,11 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   type ModelConfigPriceInput,
   type ModelConfigProvider,
   type ModelConfigTarget,
   type ModelConfigTest,
   type ModelConfigView,
-  listModelConfigProviderModels,
   testModelConfigModel,
 } from "../../api";
 import Combobox from "../../components/Combobox";
@@ -18,17 +17,21 @@ import { type Candidate, expand, moved } from "./draft";
 
 const ALIAS = "\u0000alias"; // no provider id can be this
 
+/** A provider's model list, read once in a while (ModelConfigPage): the server
+ *  asks the provider for it, and only so often. */
+export type ModelLists = (provider: string) => Promise<string[]>;
+
 /** Picks one model: a provider and then a model from its live list (or typed),
  *  or an alias. */
 export function ModelPicker({
-  target,
+  models: listOf,
   providers,
   view,
   withAlias,
   submit,
   onPick,
 }: {
-  target: ModelConfigTarget;
+  models: ModelLists;
   providers: ModelConfigProvider[];
   view: ModelConfigView;
   withAlias: boolean;
@@ -41,21 +44,20 @@ export function ModelPicker({
   // null while the list is on its way or could not be had: typing still works.
   const [models, setModels] = useState<string[] | null>(null);
   const [note, setNote] = useState("");
-  const { scope, tenant } = target;
 
   useEffect(() => {
     setModels(null);
     setNote("");
     if (!provider || provider === ALIAS) return;
     let gone = false;
-    listModelConfigProviderModels({ scope, tenant }, provider).then(
-      (r) => !gone && setModels(r.models ?? []),
+    listOf(provider).then(
+      (r) => !gone && setModels(r),
       (e: unknown) => !gone && setNote(e instanceof Error ? e.message : String(e)),
     );
     return () => {
       gone = true;
     };
-  }, [provider, scope, tenant]);
+  }, [provider, listOf]);
 
   const aliases = Object.keys(view.models)
     .filter((n) => (view.models[n]!.kind ?? "chat") === "chat" && view.models[n]!.provider)
@@ -131,28 +133,41 @@ export function NumberField({
   disabled?: boolean;
   onChange: (v: number | undefined) => void;
 }) {
+  const t = useCostT();
+  const box = useRef<HTMLInputElement>(null);
   const parse = (s: string): number | undefined | null => {
     if (s.trim() === "") return undefined;
+    // "1,250" is a thousand to one reader and one and a quarter to another.
+    if (/^[1-9]\d{0,2},\d{3}$/.test(s.trim())) return null;
     const n = Number(s.trim().replace(",", "."));
     return Number.isFinite(n) && n >= 0 && (!integer || Number.isInteger(n)) ? n : null;
   };
   const [text, setText] = useState(value === undefined ? "" : String(value));
   const shown = parse(text);
+  const invalid = shown === null;
   useEffect(() => {
-    // Only when the value changed from outside: a reset, or another entry.
-    setText((cur) => (parse(cur) === value ? cur : value === undefined ? "" : String(value)));
+    // Save asks the page's boxes whether they are valid (ModelConfigPage).
+    box.current?.setCustomValidity(invalid ? t(integer ? "cost.routing.edit.badWhole" : "cost.routing.edit.badNumber") : "");
+  }, [invalid, integer, t]);
+  const follow = () => setText((cur) => (parse(cur) === value ? cur : value === undefined ? "" : String(value)));
+  useEffect(() => {
+    // The value changed from outside: a reset, or another entry. Not while it is
+    // being typed: an emptied box would fill with the inherited value at once.
+    if (document.activeElement !== box.current) follow();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value]);
   return (
     <label className="routing-number">
       <span>{label}</span>
       <input
+        ref={box}
         type="text"
         inputMode={integer ? "numeric" : "decimal"}
         value={text}
         placeholder={placeholder}
         disabled={disabled}
-        aria-invalid={shown === null}
+        aria-invalid={invalid}
+        onBlur={() => !invalid && follow()}
         onChange={(e) => {
           setText(e.target.value);
           const v = parse(e.target.value);
@@ -206,7 +221,11 @@ export function PriceRow({
               for (const [name, x] of Object.entries(price ?? {})) if (name !== "source") Object.assign(next, { [name]: x });
               if (v === undefined) delete next[k];
               else next[k] = v;
-              onChange(next);
+              // Named, because the copied numbers are in it whatever currency
+              // this layer's own prices are in.
+              if (currency) next.currency = currency;
+              // A price of nothing is a price of zero, which counts calls as free.
+              onChange(Object.keys(next).some((name) => name !== "currency") ? next : null);
             }}
           />
         ))}
@@ -324,15 +343,19 @@ export function RowButtons({
   onRemove?: () => void;
 }) {
   const t = useCostT();
-
   return (
     <span className="routing-row-buttons">
-      <button type="button" className="console-btn console-icon-btn" disabled={first} onClick={() => onMove(-1)} aria-label={t("cost.routing.edit.moveUp", { name })} title={t("cost.routing.edit.moveUp", { name })}>
-        ↑
-      </button>
-      <button type="button" className="console-btn console-icon-btn" disabled={last} onClick={() => onMove(1)} aria-label={t("cost.routing.edit.moveDown", { name })} title={t("cost.routing.edit.moveDown", { name })}>
-        ↓
-      </button>
+      {/* Not `disabled` at the end of the list: that would drop the keyboard's
+          place on the entry just moved there. */}
+      {([-1, 1] as const).map((by) => {
+        const end = by < 0 ? first : last;
+        const label = by < 0 ? t("cost.routing.edit.moveUp", { name }) : t("cost.routing.edit.moveDown", { name });
+        return (
+          <button key={by} type="button" className="console-btn console-icon-btn" aria-disabled={end} onClick={() => !end && onMove(by)} aria-label={label} title={label}>
+            {by < 0 ? "↑" : "↓"}
+          </button>
+        );
+      })}
       {onRemove && (
         <button type="button" className="console-btn console-icon-btn" onClick={onRemove} aria-label={t("cost.routing.edit.remove", { name })} title={t("cost.routing.edit.remove", { name })}>
           ×

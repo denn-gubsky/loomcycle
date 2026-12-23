@@ -372,7 +372,7 @@ describe("cost & models in the pseudo-locale", () => {
     clean("history");
     // An unsaved change, checked.
     await select(el, (n) => n === "high");
-    await act(async () => el.querySelectorAll<HTMLElement>(".routing-row-buttons button:not(:disabled)")[0]!.click());
+    await act(async () => el.querySelectorAll<HTMLElement>(".routing-row-buttons button:not([aria-disabled=\"true\"])")[0]!.click());
     await settle();
     await act(async () => el.querySelectorAll<HTMLElement>(".routing-bar button")[1]!.click());
     await settle();

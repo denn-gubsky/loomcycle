@@ -38,17 +38,22 @@ func TestModelConfig_TheWebUIsFixtureIsWhatTheServerAnswers(t *testing.T) {
 		{"a new user tier", `{}`, `{"user_tiers":{"pro":{},"max":{"tiers":{"high":["slow"]}}}}`},
 		{"hidden entries", `{}`, `{"hide":{"models":["slow"],"tiers":["high"]}}`},
 		{"defaults and prices", `{}`, `{"defaults":{"model":"slow"},"pricing":{"models":{"primary/model-a":{"input":1,"output":2}}}}`},
+		{"prices in the tenant's currency", `{}`, `{"pricing":{"currency":"EUR","models":{"primary/model-a":{"input":1},"primary/model-b":{"input":2,"currency":"PLN"}}}}`},
+		{"an alias that a list names beside its provider", `{}`, `{"models":{"same":{"provider":"secondary","model":"model-c"}}}`},
+		{"a name beside a provider", `{}`, `{"tiers":{"low":[{"provider":"secondary","model":"any"},{"provider":"primary","model":"model-z"}]}}`},
 		{"over the deployment's entries", `{"models":{"extra":{"provider":"primary","model":"model-e"}},"tiers":{"high":["extra"]}}`, `{"models":{"extra":{"provider":"secondary","model":"model-f"}}}`},
 	} {
 		srv, _, _ := tenantModelsServer(t)
 		cfg := srv.cfg()
 		cfg.Models = map[string]config.ModelRef{
-			"fast": {Provider: "primary", Model: "model-a"}, "slow": {Provider: "secondary", Model: "model-b"}, "any": {Model: "model-any"},
+			"fast": {Provider: "primary", Model: "model-a"}, "slow": {Provider: "secondary", Model: "model-b"}, "any": {Model: "model-any"}, "same": {Provider: "primary", Model: "model-s"},
 		}
 		cfg.Tiers = map[string][]config.TierCandidate{
 			"middle": {{Model: "fast"}, {Provider: "secondary", Model: "model-b"}},
 			"high":   {{Model: "slow"}, {Provider: "secondary", Model: "any"}},
 		}
+		cfg.Tiers["low"] = []config.TierCandidate{{Provider: "primary", Model: "same"}}
+		cfg.Pricing = config.PricingConfig{Currency: "USD", Models: map[string]config.ModelPrice{"primary/model-s": {Input: 3, Output: 4}}}
 		cfg.UserTiers["default"] = config.UserTier{ProviderPriority: []string{"primary", "secondary"}, RetryAttempts: 2,
 			Tiers: map[string][]config.TierCandidate{"low": {{Model: "fast"}}}}
 		cfg.ProviderPriority = []string{"primary", "secondary"}

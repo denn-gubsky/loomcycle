@@ -14,6 +14,11 @@
           "model": "model-a",
           "source": "yaml"
         },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
+          "source": "yaml"
+        },
         "slow": {
           "provider": "secondary",
           "model": "model-b",
@@ -31,7 +36,20 @@
             {
               "alias": "any",
               "provider": "secondary",
-              "model": "model-any"
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
             }
           ],
           "list_order": false,
@@ -90,8 +108,9 @@
       "pricing": {
         "currency": "USD",
         "models": {
-          "primary/model-a": {
-            "input": 10,
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
             "source": "yaml"
           }
         }
@@ -109,6 +128,11 @@
           "model": "model-a",
           "source": "yaml"
         },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
+          "source": "yaml"
+        },
         "slow": {
           "provider": "secondary",
           "model": "model-b",
@@ -126,7 +150,20 @@
             {
               "alias": "any",
               "provider": "secondary",
-              "model": "model-any"
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
             }
           ],
           "list_order": false,
@@ -185,8 +222,9 @@
       "pricing": {
         "currency": "USD",
         "models": {
-          "primary/model-a": {
-            "input": 10,
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
             "source": "yaml"
           }
         }
@@ -221,6 +259,11 @@
           "model": "model-a",
           "source": "yaml"
         },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
+          "source": "yaml"
+        },
         "slow": {
           "provider": "secondary",
           "model": "model-b",
@@ -238,7 +281,20 @@
             {
               "alias": "any",
               "provider": "secondary",
-              "model": "model-any"
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
             }
           ],
           "list_order": false,
@@ -297,8 +353,9 @@
       "pricing": {
         "currency": "USD",
         "models": {
-          "primary/model-a": {
-            "input": 10,
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
             "source": "yaml"
           }
         }
@@ -314,6 +371,11 @@
         "fast": {
           "provider": "primary",
           "model": "model-a",
+          "source": "yaml"
+        },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
           "source": "yaml"
         },
         "slow": {
@@ -332,6 +394,18 @@
           ],
           "list_order": true,
           "source": "tenant"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
         },
         "middle": {
           "candidates": [
@@ -387,8 +461,9 @@
       "pricing": {
         "currency": "USD",
         "models": {
-          "primary/model-a": {
-            "input": 10,
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
             "source": "yaml"
           }
         }
@@ -421,6 +496,11 @@
           "model": "model-a",
           "source": "yaml"
         },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
+          "source": "yaml"
+        },
         "slow": {
           "provider": "secondary",
           "model": "model-b",
@@ -438,7 +518,20 @@
             {
               "alias": "any",
               "provider": "secondary",
-              "model": "model-any"
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
             }
           ],
           "list_order": false,
@@ -497,8 +590,9 @@
       "pricing": {
         "currency": "USD",
         "models": {
-          "primary/model-a": {
-            "input": 10,
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
             "source": "yaml"
           }
         }
@@ -521,6 +615,11 @@
           "model": "model-d",
           "source": "tenant"
         },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
+          "source": "yaml"
+        },
         "slow": {
           "provider": "secondary",
           "model": "model-b",
@@ -538,7 +637,20 @@
             {
               "alias": "any",
               "provider": "secondary",
-              "model": "model-any"
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
             }
           ],
           "list_order": false,
@@ -597,8 +709,9 @@
       "pricing": {
         "currency": "USD",
         "models": {
-          "primary/model-a": {
-            "input": 10,
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
             "source": "yaml"
           }
         }
@@ -625,6 +738,11 @@
           "model": "model-a",
           "source": "yaml"
         },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
+          "source": "yaml"
+        },
         "slow": {
           "provider": "secondary",
           "model": "model-b",
@@ -642,7 +760,20 @@
             {
               "alias": "any",
               "provider": "secondary",
-              "model": "model-any"
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
             }
           ],
           "list_order": false,
@@ -702,8 +833,9 @@
       "pricing": {
         "currency": "USD",
         "models": {
-          "primary/model-a": {
-            "input": 10,
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
             "source": "yaml"
           }
         }
@@ -719,6 +851,11 @@
         "fast": {
           "provider": "primary",
           "model": "model-a",
+          "source": "yaml"
+        },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
           "source": "yaml"
         },
         "slow": {
@@ -738,7 +875,20 @@
             {
               "alias": "any",
               "provider": "secondary",
-              "model": "model-any"
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
             }
           ],
           "list_order": false,
@@ -798,8 +948,9 @@
       "pricing": {
         "currency": "USD",
         "models": {
-          "primary/model-a": {
-            "input": 10,
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
             "source": "yaml"
           }
         }
@@ -830,6 +981,11 @@
           "model": "model-a",
           "source": "yaml"
         },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
+          "source": "yaml"
+        },
         "slow": {
           "provider": "secondary",
           "model": "model-b",
@@ -847,7 +1003,20 @@
             {
               "alias": "any",
               "provider": "secondary",
-              "model": "model-any"
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
             }
           ],
           "list_order": false,
@@ -906,8 +1075,9 @@
       "pricing": {
         "currency": "USD",
         "models": {
-          "primary/model-a": {
-            "input": 10,
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
             "source": "yaml"
           }
         }
@@ -923,6 +1093,11 @@
         "fast": {
           "provider": "primary",
           "model": "model-a",
+          "source": "yaml"
+        },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
           "source": "yaml"
         },
         "slow": {
@@ -942,7 +1117,20 @@
             {
               "alias": "any",
               "provider": "secondary",
-              "model": "model-any"
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
             }
           ],
           "list_order": false,
@@ -996,8 +1184,9 @@
       "pricing": {
         "currency": "USD",
         "models": {
-          "primary/model-a": {
-            "input": 10,
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
             "source": "yaml"
           }
         }
@@ -1031,6 +1220,11 @@
           "model": "model-a",
           "source": "yaml"
         },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
+          "source": "yaml"
+        },
         "slow": {
           "provider": "secondary",
           "model": "model-b",
@@ -1048,7 +1242,20 @@
             {
               "alias": "any",
               "provider": "secondary",
-              "model": "model-any"
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
             }
           ],
           "list_order": false,
@@ -1107,8 +1314,9 @@
       "pricing": {
         "currency": "USD",
         "models": {
-          "primary/model-a": {
-            "input": 10,
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
             "source": "yaml"
           }
         }
@@ -1124,6 +1332,11 @@
         "fast": {
           "provider": "primary",
           "model": "model-a",
+          "source": "yaml"
+        },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
           "source": "yaml"
         },
         "slow": {
@@ -1143,7 +1356,20 @@
             {
               "alias": "any",
               "provider": "secondary",
-              "model": "model-any"
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
             }
           ],
           "list_order": false,
@@ -1201,8 +1427,9 @@
       "pricing": {
         "currency": "USD",
         "models": {
-          "primary/model-a": {
-            "input": 10,
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
             "source": "yaml"
           }
         }
@@ -1232,6 +1459,11 @@
           "model": "model-a",
           "source": "yaml"
         },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
+          "source": "yaml"
+        },
         "slow": {
           "provider": "secondary",
           "model": "model-b",
@@ -1249,7 +1481,20 @@
             {
               "alias": "any",
               "provider": "secondary",
-              "model": "model-any"
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
             }
           ],
           "list_order": false,
@@ -1308,8 +1553,9 @@
       "pricing": {
         "currency": "USD",
         "models": {
-          "primary/model-a": {
-            "input": 10,
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
             "source": "yaml"
           }
         }
@@ -1325,6 +1571,11 @@
         "fast": {
           "provider": "primary",
           "model": "model-a",
+          "source": "yaml"
+        },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
           "source": "yaml"
         },
         "slow": {
@@ -1344,7 +1595,20 @@
             {
               "alias": "any",
               "provider": "secondary",
-              "model": "model-any"
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
             }
           ],
           "list_order": false,
@@ -1402,8 +1666,9 @@
       "pricing": {
         "currency": "USD",
         "models": {
-          "primary/model-a": {
-            "input": 10,
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
             "source": "yaml"
           }
         }
@@ -1436,6 +1701,11 @@
           "model": "model-a",
           "source": "yaml"
         },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
+          "source": "yaml"
+        },
         "slow": {
           "provider": "secondary",
           "model": "model-b",
@@ -1453,7 +1723,20 @@
             {
               "alias": "any",
               "provider": "secondary",
-              "model": "model-any"
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
             }
           ],
           "list_order": false,
@@ -1512,8 +1795,9 @@
       "pricing": {
         "currency": "USD",
         "models": {
-          "primary/model-a": {
-            "input": 10,
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
             "source": "yaml"
           }
         }
@@ -1529,6 +1813,11 @@
         "fast": {
           "provider": "primary",
           "model": "model-a",
+          "source": "yaml"
+        },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
           "source": "yaml"
         },
         "slow": {
@@ -1548,7 +1837,20 @@
             {
               "alias": "any",
               "provider": "secondary",
-              "model": "model-any"
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
             }
           ],
           "list_order": false,
@@ -1629,8 +1931,9 @@
       "pricing": {
         "currency": "USD",
         "models": {
-          "primary/model-a": {
-            "input": 10,
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
             "source": "yaml"
           }
         }
@@ -1661,6 +1964,11 @@
           "model": "model-a",
           "source": "yaml"
         },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
+          "source": "yaml"
+        },
         "slow": {
           "provider": "secondary",
           "model": "model-b",
@@ -1678,7 +1986,20 @@
             {
               "alias": "any",
               "provider": "secondary",
-              "model": "model-any"
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
             }
           ],
           "list_order": false,
@@ -1737,8 +2058,9 @@
       "pricing": {
         "currency": "USD",
         "models": {
-          "primary/model-a": {
-            "input": 10,
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
             "source": "yaml"
           }
         }
@@ -1755,9 +2077,26 @@
           "provider": "primary",
           "model": "model-a",
           "source": "yaml"
+        },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
+          "source": "yaml"
         }
       },
       "tiers": {
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
         "middle": {
           "candidates": [
             {
@@ -1811,8 +2150,9 @@
       "pricing": {
         "currency": "USD",
         "models": {
-          "primary/model-a": {
-            "input": 10,
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
             "source": "yaml"
           }
         }
@@ -1846,6 +2186,11 @@
           "model": "model-a",
           "source": "yaml"
         },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
+          "source": "yaml"
+        },
         "slow": {
           "provider": "secondary",
           "model": "model-b",
@@ -1863,7 +2208,20 @@
             {
               "alias": "any",
               "provider": "secondary",
-              "model": "model-any"
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
             }
           ],
           "list_order": false,
@@ -1922,8 +2280,9 @@
       "pricing": {
         "currency": "USD",
         "models": {
-          "primary/model-a": {
-            "input": 10,
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
             "source": "yaml"
           }
         }
@@ -1939,6 +2298,11 @@
         "fast": {
           "provider": "primary",
           "model": "model-a",
+          "source": "yaml"
+        },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
           "source": "yaml"
         },
         "slow": {
@@ -1958,7 +2322,20 @@
             {
               "alias": "any",
               "provider": "secondary",
-              "model": "model-any"
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
             }
           ],
           "list_order": false,
@@ -2020,7 +2397,754 @@
           "primary/model-a": {
             "input": 1,
             "output": 2,
+            "currency": "USD",
             "source": "tenant"
+          },
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
+            "source": "yaml"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "prices in the tenant's currency",
+    "layer": {
+      "pricing": {
+        "currency": "EUR",
+        "models": {
+          "primary/model-a": {
+            "input": 1
+          },
+          "primary/model-b": {
+            "input": 2,
+            "currency": "PLN"
+          }
+        }
+      }
+    },
+    "inherited": {
+      "models": {
+        "any": {
+          "provider": "",
+          "model": "model-any",
+          "source": "yaml"
+        },
+        "fast": {
+          "provider": "primary",
+          "model": "model-a",
+          "source": "yaml"
+        },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
+          "source": "yaml"
+        },
+        "slow": {
+          "provider": "secondary",
+          "model": "model-b",
+          "source": "yaml"
+        }
+      },
+      "tiers": {
+        "high": {
+          "candidates": [
+            {
+              "alias": "slow",
+              "provider": "secondary",
+              "model": "model-b"
+            },
+            {
+              "alias": "any",
+              "provider": "secondary",
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "middle": {
+          "candidates": [
+            {
+              "alias": "fast",
+              "provider": "primary",
+              "model": "model-a"
+            },
+            {
+              "provider": "secondary",
+              "model": "model-b"
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        }
+      },
+      "user_tiers": {
+        "default": {
+          "tiers": {
+            "low": {
+              "candidates": [
+                {
+                  "alias": "fast",
+                  "provider": "primary",
+                  "model": "model-a"
+                }
+              ],
+              "list_order": false,
+              "source": "yaml"
+            }
+          },
+          "provider_priority": [
+            "primary",
+            "secondary"
+          ],
+          "fallback_on_error": false,
+          "retry_attempts": 2,
+          "source": "yaml"
+        }
+      },
+      "provider_priority": [
+        "primary",
+        "secondary"
+      ],
+      "provider_priority_source": "yaml",
+      "defaults": {
+        "provider": "stub",
+        "model": "stub-model",
+        "source": "yaml"
+      },
+      "pricing": {
+        "currency": "USD",
+        "models": {
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
+            "source": "yaml"
+          }
+        }
+      }
+    },
+    "effective": {
+      "models": {
+        "any": {
+          "provider": "",
+          "model": "model-any",
+          "source": "yaml"
+        },
+        "fast": {
+          "provider": "primary",
+          "model": "model-a",
+          "source": "yaml"
+        },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
+          "source": "yaml"
+        },
+        "slow": {
+          "provider": "secondary",
+          "model": "model-b",
+          "source": "yaml"
+        }
+      },
+      "tiers": {
+        "high": {
+          "candidates": [
+            {
+              "alias": "slow",
+              "provider": "secondary",
+              "model": "model-b"
+            },
+            {
+              "alias": "any",
+              "provider": "secondary",
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "middle": {
+          "candidates": [
+            {
+              "alias": "fast",
+              "provider": "primary",
+              "model": "model-a"
+            },
+            {
+              "provider": "secondary",
+              "model": "model-b"
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        }
+      },
+      "user_tiers": {
+        "default": {
+          "tiers": {
+            "low": {
+              "candidates": [
+                {
+                  "alias": "fast",
+                  "provider": "primary",
+                  "model": "model-a"
+                }
+              ],
+              "list_order": false,
+              "source": "yaml"
+            }
+          },
+          "provider_priority": [
+            "primary",
+            "secondary"
+          ],
+          "fallback_on_error": false,
+          "retry_attempts": 2,
+          "source": "yaml"
+        }
+      },
+      "provider_priority": [
+        "primary",
+        "secondary"
+      ],
+      "provider_priority_source": "yaml",
+      "defaults": {
+        "provider": "stub",
+        "model": "stub-model",
+        "source": "yaml"
+      },
+      "pricing": {
+        "currency": "USD",
+        "models": {
+          "primary/model-a": {
+            "input": 1,
+            "currency": "EUR",
+            "source": "tenant"
+          },
+          "primary/model-b": {
+            "input": 2,
+            "currency": "PLN",
+            "source": "tenant"
+          },
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
+            "source": "yaml"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "an alias that a list names beside its provider",
+    "layer": {
+      "models": {
+        "same": {
+          "provider": "secondary",
+          "model": "model-c"
+        }
+      }
+    },
+    "inherited": {
+      "models": {
+        "any": {
+          "provider": "",
+          "model": "model-any",
+          "source": "yaml"
+        },
+        "fast": {
+          "provider": "primary",
+          "model": "model-a",
+          "source": "yaml"
+        },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
+          "source": "yaml"
+        },
+        "slow": {
+          "provider": "secondary",
+          "model": "model-b",
+          "source": "yaml"
+        }
+      },
+      "tiers": {
+        "high": {
+          "candidates": [
+            {
+              "alias": "slow",
+              "provider": "secondary",
+              "model": "model-b"
+            },
+            {
+              "alias": "any",
+              "provider": "secondary",
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "middle": {
+          "candidates": [
+            {
+              "alias": "fast",
+              "provider": "primary",
+              "model": "model-a"
+            },
+            {
+              "provider": "secondary",
+              "model": "model-b"
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        }
+      },
+      "user_tiers": {
+        "default": {
+          "tiers": {
+            "low": {
+              "candidates": [
+                {
+                  "alias": "fast",
+                  "provider": "primary",
+                  "model": "model-a"
+                }
+              ],
+              "list_order": false,
+              "source": "yaml"
+            }
+          },
+          "provider_priority": [
+            "primary",
+            "secondary"
+          ],
+          "fallback_on_error": false,
+          "retry_attempts": 2,
+          "source": "yaml"
+        }
+      },
+      "provider_priority": [
+        "primary",
+        "secondary"
+      ],
+      "provider_priority_source": "yaml",
+      "defaults": {
+        "provider": "stub",
+        "model": "stub-model",
+        "source": "yaml"
+      },
+      "pricing": {
+        "currency": "USD",
+        "models": {
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
+            "source": "yaml"
+          }
+        }
+      }
+    },
+    "effective": {
+      "models": {
+        "any": {
+          "provider": "",
+          "model": "model-any",
+          "source": "yaml"
+        },
+        "fast": {
+          "provider": "primary",
+          "model": "model-a",
+          "source": "yaml"
+        },
+        "same": {
+          "provider": "secondary",
+          "model": "model-c",
+          "source": "tenant"
+        },
+        "slow": {
+          "provider": "secondary",
+          "model": "model-b",
+          "source": "yaml"
+        }
+      },
+      "tiers": {
+        "high": {
+          "candidates": [
+            {
+              "alias": "slow",
+              "provider": "secondary",
+              "model": "model-b"
+            },
+            {
+              "alias": "any",
+              "provider": "secondary",
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "provider": "primary",
+              "model": "model-s"
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "middle": {
+          "candidates": [
+            {
+              "alias": "fast",
+              "provider": "primary",
+              "model": "model-a"
+            },
+            {
+              "provider": "secondary",
+              "model": "model-b"
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        }
+      },
+      "user_tiers": {
+        "default": {
+          "tiers": {
+            "low": {
+              "candidates": [
+                {
+                  "alias": "fast",
+                  "provider": "primary",
+                  "model": "model-a"
+                }
+              ],
+              "list_order": false,
+              "source": "yaml"
+            }
+          },
+          "provider_priority": [
+            "primary",
+            "secondary"
+          ],
+          "fallback_on_error": false,
+          "retry_attempts": 2,
+          "source": "yaml"
+        }
+      },
+      "provider_priority": [
+        "primary",
+        "secondary"
+      ],
+      "provider_priority_source": "yaml",
+      "defaults": {
+        "provider": "stub",
+        "model": "stub-model",
+        "source": "yaml"
+      },
+      "pricing": {
+        "currency": "USD",
+        "models": {
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
+            "source": "yaml"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "a name beside a provider",
+    "layer": {
+      "tiers": {
+        "low": [
+          {
+            "provider": "secondary",
+            "model": "any"
+          },
+          {
+            "provider": "primary",
+            "model": "model-z"
+          }
+        ]
+      }
+    },
+    "inherited": {
+      "models": {
+        "any": {
+          "provider": "",
+          "model": "model-any",
+          "source": "yaml"
+        },
+        "fast": {
+          "provider": "primary",
+          "model": "model-a",
+          "source": "yaml"
+        },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
+          "source": "yaml"
+        },
+        "slow": {
+          "provider": "secondary",
+          "model": "model-b",
+          "source": "yaml"
+        }
+      },
+      "tiers": {
+        "high": {
+          "candidates": [
+            {
+              "alias": "slow",
+              "provider": "secondary",
+              "model": "model-b"
+            },
+            {
+              "alias": "any",
+              "provider": "secondary",
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "middle": {
+          "candidates": [
+            {
+              "alias": "fast",
+              "provider": "primary",
+              "model": "model-a"
+            },
+            {
+              "provider": "secondary",
+              "model": "model-b"
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        }
+      },
+      "user_tiers": {
+        "default": {
+          "tiers": {
+            "low": {
+              "candidates": [
+                {
+                  "alias": "fast",
+                  "provider": "primary",
+                  "model": "model-a"
+                }
+              ],
+              "list_order": false,
+              "source": "yaml"
+            }
+          },
+          "provider_priority": [
+            "primary",
+            "secondary"
+          ],
+          "fallback_on_error": false,
+          "retry_attempts": 2,
+          "source": "yaml"
+        }
+      },
+      "provider_priority": [
+        "primary",
+        "secondary"
+      ],
+      "provider_priority_source": "yaml",
+      "defaults": {
+        "provider": "stub",
+        "model": "stub-model",
+        "source": "yaml"
+      },
+      "pricing": {
+        "currency": "USD",
+        "models": {
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
+            "source": "yaml"
+          }
+        }
+      }
+    },
+    "effective": {
+      "models": {
+        "any": {
+          "provider": "",
+          "model": "model-any",
+          "source": "yaml"
+        },
+        "fast": {
+          "provider": "primary",
+          "model": "model-a",
+          "source": "yaml"
+        },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
+          "source": "yaml"
+        },
+        "slow": {
+          "provider": "secondary",
+          "model": "model-b",
+          "source": "yaml"
+        }
+      },
+      "tiers": {
+        "high": {
+          "candidates": [
+            {
+              "alias": "slow",
+              "provider": "secondary",
+              "model": "model-b"
+            },
+            {
+              "alias": "any",
+              "provider": "secondary",
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "any",
+              "provider": "secondary",
+              "model": "model-any",
+              "model_only": true
+            },
+            {
+              "provider": "primary",
+              "model": "model-z"
+            }
+          ],
+          "list_order": true,
+          "source": "tenant"
+        },
+        "middle": {
+          "candidates": [
+            {
+              "alias": "fast",
+              "provider": "primary",
+              "model": "model-a"
+            },
+            {
+              "provider": "secondary",
+              "model": "model-b"
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        }
+      },
+      "user_tiers": {
+        "default": {
+          "tiers": {
+            "low": {
+              "candidates": [
+                {
+                  "alias": "fast",
+                  "provider": "primary",
+                  "model": "model-a"
+                }
+              ],
+              "list_order": false,
+              "source": "yaml"
+            }
+          },
+          "provider_priority": [
+            "primary",
+            "secondary"
+          ],
+          "fallback_on_error": false,
+          "retry_attempts": 2,
+          "source": "yaml"
+        }
+      },
+      "provider_priority": [
+        "primary",
+        "secondary"
+      ],
+      "provider_priority_source": "yaml",
+      "defaults": {
+        "provider": "stub",
+        "model": "stub-model",
+        "source": "yaml"
+      },
+      "pricing": {
+        "currency": "USD",
+        "models": {
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
+            "source": "yaml"
           }
         }
       }
@@ -2053,6 +3177,11 @@
           "model": "model-a",
           "source": "yaml"
         },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
+          "source": "yaml"
+        },
         "slow": {
           "provider": "secondary",
           "model": "model-b",
@@ -2070,6 +3199,18 @@
           ],
           "list_order": true,
           "source": "deployment"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
         },
         "middle": {
           "candidates": [
@@ -2124,8 +3265,9 @@
       "pricing": {
         "currency": "USD",
         "models": {
-          "primary/model-a": {
-            "input": 10,
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
             "source": "yaml"
           }
         }
@@ -2148,6 +3290,11 @@
           "model": "model-a",
           "source": "yaml"
         },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
+          "source": "yaml"
+        },
         "slow": {
           "provider": "secondary",
           "model": "model-b",
@@ -2165,6 +3312,18 @@
           ],
           "list_order": true,
           "source": "deployment"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
         },
         "middle": {
           "candidates": [
@@ -2219,8 +3378,9 @@
       "pricing": {
         "currency": "USD",
         "models": {
-          "primary/model-a": {
-            "input": 10,
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
             "source": "yaml"
           }
         }
