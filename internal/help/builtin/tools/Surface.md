@@ -52,7 +52,7 @@ A node is `{"id", "type", ...props, "children"?, "on"?, "bind"?, "from"?}`.
   you change it: the page morphs it to its new place and content. A new id
   enters, a missing one leaves.
 - `on`: a gesture to `{"event": "<name>", "wake": true|false, "then"?: [...],
-  "exclusive"?: true, "claim"?: true}`. Name events `a-z0-9_`, starting
+  "exclusive"?: true, "claim"?: true, "effects"?: [...]}`. Name events `a-z0-9_`, starting
   with a letter. `then` is a prepared reaction (below); `exclusive` and
   `claim` hold a gesture against other people's (Several people at once,
   below).
@@ -69,6 +69,12 @@ A node is `{"id", "type", ...props, "children"?, "on"?, "bind"?, "from"?}`.
   appears, `attention` once each time the value of `cue` changes, `loop`
   all the time (at most 8 nodes). An `update` replaces the whole prop.
   People may have motion turned off: never let it be the only sign.
+- `effects`, on an `on` entry: 1 to 8 of `{"motion": <node id>, "attention":
+  "pulse" | "shake" | "glow", "delay_ms"?: 0..5000}`, which the page plays
+  at the person's gesture without you. `when`, on any node but an `x-` one:
+  at most 2 of `{"path": <JSON Pointer into the data>, "on": "change" |
+  "rise" | "fall" | "equals", "value"?: <for equals>, "effects": [...]}`,
+  played when the data changes so. Each names a node of the tree.
 
 The types:
 
@@ -83,7 +89,7 @@ The types:
 | `heading` | `text`, `level` (1-3) | — |
 | `text` | `text`, or `src` (below); `tone` (`muted`) | — |
 | `markdown` | `text`, or `src` (below): bold, italic, code, lists, https links | — |
-| `image` | `svg` (drawn, no scripts), `emoji`, or `file` (a picture in the workspace); `alt`. A GIF, APNG, WebP or AVIF that moves gets a pause button, and waits for the person under reduced motion | — |
+| `image` | `svg` (drawn, no scripts or style sheets; `animate`, `set`, `animateTransform` and `animateMotion` play), `emoji`, or `file` (a picture in the workspace); `alt`. A picture that moves (GIF, APNG, WebP, AVIF, SVG) gets a pause button, and waits for the person under reduced motion | — |
 | `video` | `src` (a source: `{"volume": {"name", "path"}}`, `{"document": {"scope", "chunk_id"}}`, `{"inbox": path}`, `{"file": path}`), or `sources` [{`src`, `type`}] (1-3, the browser plays the first it can: MP4 H.264+AAC, then WebM VP9); `label`, `poster` (a picture's source; `op=snapshot` draws it), `captions` [{`src`, `lang`, `label`, `default`}] (WebVTT), `controls` (default true), `autoplay` (starts silent, on screen only), `loop`, `muted`, `start`, `end` (seconds), `fit`, `aspect`. Only where the operator turned video on | `play`, `pause`, `seek`: the position in seconds; `ended`: none. Only what the person did, and the end; an event name for each |
 | `audio` | `src` or `sources` (M4A, MP3, Ogg Opus, WAV); `label`, `controls`, `autoplay` (once the person has acted on the page), `loop`, `muted`, `start`, `end` | as `video` |
 | `progress` | `value`, `max` (default 1) | — |
@@ -663,8 +669,8 @@ export default class Dial {
 headless browser and returns its picture, with notices of what the page
 saw in its own drawing: `text_clipped`, `overflow_x`, `image_failed`,
 `empty` (a node bound to data drew nothing), `skipped` (a custom component,
-drawn as a placeholder), `below_fold` (the first node under the viewport)
-and `media_poster_missing` (a video without a `poster`). Fix what they name, then look again.
+drawn as a placeholder), `below_fold` (the first node under the viewport),
+`effects_skipped` (a step tapped something with `effects`) and `media_poster_missing` (a video without a `poster`). Fix what they name, then look again.
 
 - `width`, `height` (at most 1920 by 1080, default 1280 by 800), `scale`
   1 or 2, `full_height` for the whole page, `theme` to draw a theme

@@ -163,6 +163,7 @@ export const agentDefRegistry: DefRegistry = {
         { key: "profiles", label: "Profiles", group: "limits", type: "string-list", placeholder: "picture", hint: "The profiles a call may name. Empty means every profile the server lists." },
         { key: "defaults", label: "Default profiles", group: "limits", type: "json", hint: "The profile a call gets that names none, by what it makes, e.g. {\"picture\": \"photo\"}." },
         { key: "max_pictures_per_run", label: "Max pictures per run", group: "limits", type: "int", min: 1, hint: "At most the server's media.max_pictures_per_run." },
+        { key: "max_audio_seconds_per_run", label: "Max seconds of sound per run", group: "limits", type: "int", min: 1, hint: "At most the server's media.max_audio_seconds_per_run." },
         { key: "max_cost_per_run", label: "Max generation cost per run", group: "limits", type: "float", min: 0, hint: "At most the server's media.max_cost_per_run, in its pricing currency." },
       ] },
     { key: "max_concurrent_children", label: "Max concurrent children", group: "limits", type: "int", min: 1,

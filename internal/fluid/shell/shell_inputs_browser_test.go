@@ -190,6 +190,13 @@ type inputsPage struct {
 
 func openInputsPage(t *testing.T, treeJS string) *inputsPage {
 	t.Helper()
+	page, _, _ := Asset("/index.html")
+	return openPersonsPage(t, page, treeJS)
+}
+
+// openPersonsPage is openInputsPage for the shell page index.
+func openPersonsPage(t *testing.T, index []byte, treeJS string) *inputsPage {
+	t.Helper()
 	chrome := chromeOrSkip(t)
 	p := &inputsPage{t: t, events: make(chan string, 32)}
 	const base = "/v1/workspaces/exposures/xp_inputs/"
@@ -211,8 +218,7 @@ func openInputsPage(t *testing.T, treeJS string) *inputsPage {
 		ct := "text/javascript; charset=utf-8"
 		switch rest {
 		case "/":
-			page, _, _ := Asset("/index.html")
-			body = []byte(strings.Replace(string(page), `<script src="./shell.js" defer></script>`,
+			body = []byte(strings.Replace(string(index), `<script src="./shell.js" defer></script>`,
 				`<script src="./fake-stream.js"></script><script src="./shell.js" defer></script><script src="./tree.js" defer></script>`, 1))
 			ct = "text/html; charset=utf-8"
 		case "/fake-stream.js":

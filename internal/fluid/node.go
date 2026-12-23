@@ -80,6 +80,8 @@ type Handler struct {
 	Then      []PatchOp `json:"then,omitempty"`
 	Exclusive bool      `json:"exclusive,omitempty"`
 	Claim     bool      `json:"claim,omitempty"`
+	// Effects are what the page plays at the gesture (effect.go).
+	Effects []Effect `json:"effects,omitempty"`
 }
 
 // Node is one node of the tree. Props holds every other key as the agent
@@ -184,6 +186,9 @@ func checkNode(n *Node, spec typeSpec) error {
 			// they prepare no reaction (RFC HM Amendment 3).
 			if len(h.Then) > 0 {
 				return invalidf("node %q: a custom component's events carry no then", n.ID)
+			}
+			if len(h.Effects) > 0 {
+				return invalidf("node %q: a custom component's events carry no effects", n.ID)
 			}
 			// Nor are they the person's to hold to what they saw or to claim
 			// with (RFC IH §6.7).

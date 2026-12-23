@@ -178,3 +178,32 @@ func (g *imageGenerator) GenerateImage(ctx context.Context, req providers.ImageR
 	}
 	return g.inner.GenerateImage(ctx, req)
 }
+
+// audioGenerator is imageGenerator for a providers.AudioGenerator, in the
+// audio-generator lane.
+type audioGenerator struct {
+	inner   providers.AudioGenerator
+	id      string
+	sched   *concurrency.CallScheduler
+	floor   *concurrency.Lane
+	timeout time.Duration
+}
+
+// WrapAudioGenerator is WrapImageGenerator for the audio_generator lane.
+func WrapAudioGenerator(id string, inner providers.AudioGenerator, sched *concurrency.CallScheduler, timeout time.Duration) providers.AudioGenerator {
+	return &audioGenerator{inner: inner, id: id, sched: sched, floor: newFloor(), timeout: timeout}
+}
+
+func (g *audioGenerator) GenerateAudio(ctx context.Context, req providers.GenerateAudioRequest) (providers.GenerateAudioResponse, error) {
+	release, _, err := acquire(ctx, g.sched, g.floor, g.id, config.ModelKindAudioGenerator, req.Model, runReporter(ctx), nil, nil)
+	if err != nil {
+		return providers.GenerateAudioResponse{}, err
+	}
+	defer release()
+	if g.timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, g.timeout)
+		defer cancel()
+	}
+	return g.inner.GenerateAudio(ctx, req)
+}
