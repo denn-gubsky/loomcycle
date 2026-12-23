@@ -18,12 +18,13 @@ func init() {
 // SetKeyEnvName, and with none an endpoint other than DeepSeek's API has no key
 // name at all (KeyEnvNameFor).
 func newFromOptions(o providers.DriverOptions) (providers.Provider, error) {
-	d := New(o.APIKey, o.BaseURL, o.StreamOpts, nil)
+	d := New(o.APIKey, o.BaseURL, o.StreamOpts, o.HTTPClient)
 	if o.ID != "" {
 		d.id = o.ID
 	}
 	d.SetKeyEnvName(o.KeyEnvNameFor(d.KeyEnvName(), defaultBaseURL))
 	d.capsPatch = o.Capabilities
+	d.SetKeySource(o.KeySource)
 	providers.WarnUnknownOptions(o.Logger, "deepseek", o.Options)
 	return d, nil
 }

@@ -82,6 +82,9 @@ func (d *Driver) KeyEnvName() string { return d.inner.KeyEnvName() }
 // key (RFC AR), delegating to the inner openai driver.
 func (d *Driver) SetKeyEnvName(name string) { d.inner.SetKeyEnvName(name) }
 
+// SetKeySource makes src the only place the inner driver takes its key from.
+func (d *Driver) SetKeySource(src providers.KeySource) { d.inner.SetKeySource(src) }
+
 // Capabilities reports the provider's advertised surface. vLLM serves a wide
 // range of models, so the driver inherits the openai defaults and defers the
 // per-deployment truth (context window, vision, thinking) to the operator's

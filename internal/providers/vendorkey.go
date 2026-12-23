@@ -20,9 +20,10 @@ import (
 // as tenant-paid. So with no configured name and an endpoint that is not the
 // vendor's, the provider has no key name: no tenant credential is looked up and
 // the call carries no key. An operator whose OpenAI-compatible proxy needs the
-// OpenAI key names api_key_env explicitly.
+// OpenAI key names api_key_env explicitly. A tenant's own provider (KeySource) has
+// no such name either.
 func (o DriverOptions) KeyEnvNameFor(vendorKeyName, vendorBaseURL string) string {
-	if o.KeyEnvName != "" || vendorKeyName == "" {
+	if o.KeyEnvName != "" || vendorKeyName == "" || o.KeySource != nil {
 		return o.KeyEnvName
 	}
 	if IsVendorEndpoint(o.BaseURL, vendorBaseURL) {

@@ -49,6 +49,7 @@ type Effective struct {
 	hidden        map[string]hiddenAlias // hidden by a layer, and not set again
 	newUserTiers  map[string]bool
 	overCode      map[string]bool // a tenant's aliases of names that ran code
+	own           map[string]OwnProvider
 	layered       bool
 }
 
@@ -150,6 +151,9 @@ func (e *Effective) TierProblem(userTier, tier string) error {
 // with or without a provider, cannot resolve, or nil. Without it, an alias that
 // a layer hid would be sent on as if it were a model's own name.
 func (e *Effective) ModelProblem(provider, model string) error {
+	if err := e.problemAt("providers." + provider); err != nil {
+		return err
+	}
 	if model == "" {
 		return nil
 	}
@@ -254,6 +258,7 @@ func (b *builder) apply(l *Layer, source string) {
 	}
 	c := b.e.Config
 	b.sizes(l)
+	b.providers(l.Providers, source)
 	b.was = maps.Clone(b.gone.models)
 	maps.Copy(b.was, c.Models)
 	b.wasTiers = maps.Clone(b.gone.tiers)
@@ -479,6 +484,12 @@ func (b *builder) checkUse(path, provider, model, pattern, source string) {
 	if source != SourceTenant {
 		return
 	}
+	if b.e.isOwn(provider) { // the policy is about the operator's
+		if pattern != "" {
+			b.problem(path, "a model of your own provider must be named: a model_pattern is matched against a model list the server does not keep for it")
+		}
+		return
+	}
 	if msg := b.e.Policy.refuses(provider, model, pattern); msg != "" {
 		b.problem(path, "%s", msg)
 	}
@@ -486,6 +497,9 @@ func (b *builder) checkUse(path, provider, model, pattern, source string) {
 
 // refusesProvider is why source's layer may not name provider, or "".
 func (b *builder) refusesProvider(provider, source string) string {
+	if msg, broken := b.e.problems["providers."+provider]; broken {
+		return fmt.Sprintf("provider %q: %s", provider, msg)
+	}
 	switch {
 	case !b.known[provider]:
 		return fmt.Sprintf("unknown provider %q", provider)
@@ -493,6 +507,8 @@ func (b *builder) refusesProvider(provider, source string) string {
 		return ""
 	case !tenantMayUse(b.e.Config, provider):
 		return fmt.Sprintf("provider %q (driver %q) cannot be used in a tenant's configuration", provider, DriverOf(b.e.Config, provider))
+	case b.e.isOwn(provider):
+		return ""
 	}
 	return b.e.Policy.refusesProvider(provider)
 }
@@ -707,7 +723,7 @@ func (b *builder) pricing(p Pricing, source string) {
 		case !ok || model == "":
 			b.problem(path, "a price is keyed provider/model, with the model's own name rather than an alias")
 		case !b.known[provider]:
-			b.problem(path, "unknown provider %q", provider)
+			b.problem(path, "%s", b.refusesProvider(provider, source))
 		}
 		for _, v := range []float64{pr.Input, pr.Output, pr.CacheWrite, pr.CacheWriteLong, pr.CacheRead, pr.PerMinute,
 			pr.PerMillionChars, pr.PerPiece, pr.ImageInput, pr.ImageOutput} {
@@ -779,6 +795,14 @@ func (b *builder) checkMerged(path string, list []config.TierCandidate) {
 		if by, gone := b.e.hides(cand.Provider, cand.Model); gone {
 			b.problem(path, "it names alias %q, which the %s configuration hides", cand.Model, by)
 			continue
+		}
+		// The operator's own list names a provider whose id the tenant also
+		// took: which one is meant is not a guess to make with a tenant's text.
+		if p, _, _ := config.ExpandModelAlias(b.e.Config.Models, cand.Provider, cand.Model); p != "" {
+			if m, bad := b.e.problems["providers."+p]; bad {
+				b.problem(path, "provider %q: %s", p, m)
+				continue
+			}
 		}
 		if cand.Provider != "" {
 			continue

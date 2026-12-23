@@ -41,6 +41,7 @@ func TestModelConfig_TheWebUIsFixtureIsWhatTheServerAnswers(t *testing.T) {
 		{"prices in the tenant's currency", `{}`, `{"pricing":{"currency":"EUR","models":{"primary/model-a":{"input":1},"primary/model-b":{"input":2,"currency":"PLN"}}}}`},
 		{"an alias that a list names beside its provider", `{}`, `{"models":{"same":{"provider":"secondary","model":"model-c"}}}`},
 		{"a name beside a provider", `{}`, `{"tiers":{"low":[{"provider":"secondary","model":"any"},{"provider":"primary","model":"model-z"}]}}`},
+		{"a provider of its own", `{}`, `{"providers":{"gateway":{"driver":"openai","base_url":"https://llm.acme.example/v1"}},"tiers":{"middle":[{"provider":"gateway","model":"llama"}]},"user_tiers":{"pro":{}}}`},
 		{"over the deployment's entries", `{"models":{"extra":{"provider":"primary","model":"model-e"}},"tiers":{"high":["extra"]}}`, `{"models":{"extra":{"provider":"secondary","model":"model-f"}}}`},
 	} {
 		srv, _, _ := tenantModelsServer(t)
@@ -57,6 +58,9 @@ func TestModelConfig_TheWebUIsFixtureIsWhatTheServerAnswers(t *testing.T) {
 		cfg.UserTiers["default"] = config.UserTier{ProviderPriority: []string{"primary", "secondary"}, RetryAttempts: 2,
 			Tiers: map[string][]config.TierCandidate{"low": {{Model: "fast"}}}}
 		cfg.ProviderPriority = []string{"primary", "secondary"}
+		if err := srv.ModelConfigManager().SetPolicy(context.Background(), "acme", []byte(`{"own_providers":true}`), "ops"); err != nil {
+			t.Fatal(err)
+		}
 		setModels(t, srv, store.ModelConfigDeployment, "", tc.deployment)
 		setModels(t, srv, store.ModelConfigTenant, "acme", tc.layer)
 		res, err := srv.ModelConfig(context.Background(), connector.ModelConfigRequest{Op: "get", Tenant: "acme"})

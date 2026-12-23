@@ -6,7 +6,7 @@ import {
   type ModelConfigList,
   type ModelConfigMove,
   type ModelConfigPolicy,
-  type ModelConfigProvider,
+  type ModelConfigOwnProvider,
   type ModelConfigResult,
   type ModelConfigRevision,
   type ModelConfigSource,
@@ -14,6 +14,8 @@ import {
   type ModelConfigView,
   type RoutingCandidate,
   type RoutingResponse,
+  createCredential,
+  listCredentials,
   listModelConfigRevisions,
   restoreModelConfig,
   setModelConfigPolicy,
@@ -25,6 +27,7 @@ import { useCostT, type CostT } from "../../i18n/cost";
 import {
   TIERS,
   type Candidate,
+  type DraftProvider,
   type TierRef,
   type UserTierFields,
   candidateLabel,
@@ -38,6 +41,7 @@ import {
   setList,
   setPrice,
   setPriority,
+  setProvider,
   setUserTier,
   tierPath,
 } from "./draft";
@@ -51,7 +55,7 @@ export type Sel =
   | { kind: "overview" | "settings" | "agents" | "policy" | "history" | "services" }
   | { kind: "usertier" | "alias" | "provider"; name: string }
   | { kind: "tier"; userTier: string; tier: string }
-  | { kind: "new"; what: "alias" | "usertier" };
+  | { kind: "new"; what: "alias" | "usertier" | "provider" };
 
 export interface PaneProps {
   result: ModelConfigResult;
@@ -63,6 +67,9 @@ export interface PaneProps {
   canEdit: boolean;
   target: ModelConfigTarget;
   models: ModelLists;
+  providers: DraftProvider[];
+  /** The signed-in person's own credentials are this tenant's. */
+  ownTenant: boolean;
   resp: RoutingResponse | null;
   problems: ModelConfigIssue[];
   select: (s: Sel) => void;
@@ -73,7 +80,7 @@ export function sourceText(t: CostT, s: ModelConfigSource): string {
   return s === "deployment" ? t("cost.routing.edit.source.deployment") : t("cost.routing.edit.source.yaml");
 }
 
-export function keyText(t: CostT, p: ModelConfigProvider | undefined): string {
+export function keyText(t: CostT, p: DraftProvider | undefined): string {
   switch (p?.key) {
     case "tenant":
       return t("cost.routing.edit.key.tenant");
@@ -196,7 +203,7 @@ export function TierPane({ p, at }: { p: PaneProps; at: TierRef }) {
       {editable && !hidden && (
         <ModelPicker
           models={p.models}
-          providers={p.result.providers ?? []}
+          providers={p.providers}
           view={p.view}
           withAlias
           submit={t("cost.routing.edit.addModel")}
@@ -239,7 +246,7 @@ function TierList({ p, list, fallback, canEdit, onChange }: { p: PaneProps; list
           const label = candidateLabel(c);
           const nth = seen.get(label) ?? 0;
           seen.set(label, nth + 1);
-          const provider = p.result.providers?.find((x) => x.id === c.provider);
+          const provider = p.providers.find((x) => x.id === c.provider);
           const up = live?.available ?? provider?.reachable;
           return (
             <li key={`${label}/${nth}`} className={`routing-cand${up === false ? " unavail" : ""}`}>
@@ -325,7 +332,7 @@ export function UserTierPane({ p, name }: { p: PaneProps; name: string }) {
           <div className="console-section-label">{t("cost.routing.edit.providerOrder")}</div>
           <p className="settings-help">{t("cost.routing.edit.userTierOrderHelp")}</p>
           <Problem text={problemAt(p.problems, `user_tiers.${name}.provider_priority`)} />
-          <OrderEditor items={ut.provider_priority ?? []} all={(p.result.providers ?? []).filter((x) => !x.refused).map((x) => x.id)} canEdit={p.canEdit} onChange={(v) => set({ provider_priority: v })} />
+          <OrderEditor items={ut.provider_priority ?? []} all={p.providers.filter((x) => !x.refused).map((x) => x.id)} canEdit={p.canEdit} onChange={(v) => set({ provider_priority: v })} />
           {own?.provider_priority && p.canEdit && (
             <button type="button" className="console-btn" onClick={() => set({ provider_priority: undefined })}>
               {t("cost.routing.edit.reset")}
@@ -464,7 +471,7 @@ export function AliasPane({ p, name }: { p: PaneProps; name: string }) {
               [t("cost.routing.field.provider"), a.provider],
               [t("cost.routing.edit.model"), <code key="m">{a.model ?? a.model_pattern}</code>],
               [t("cost.routing.edit.kind"), chat ? null : a.kind],
-              [t("cost.routing.edit.keyUsed"), keyText(t, p.result.providers?.find((x) => x.id === a.provider))],
+              [t("cost.routing.edit.keyUsed"), keyText(t, p.providers.find((x) => x.id === a.provider))],
               [t("cost.routing.edit.setByLabel"), sourceText(t, a.source)],
               [t("cost.routing.edit.inheritedLabel"), name in (p.draft.models ?? {}) && was ? <code key="w">{`${was.provider}/${was.model ?? was.model_pattern}`}</code> : null],
             ]}
@@ -485,7 +492,7 @@ export function AliasPane({ p, name }: { p: PaneProps; name: string }) {
               <div className="console-section-label">{t("cost.routing.edit.pointElsewhere")}</div>
               <ModelPicker
                 models={p.models}
-                providers={p.result.providers ?? []}
+                providers={p.providers}
                 view={p.view}
                 withAlias={false}
                 submit={t("cost.routing.edit.use")}
@@ -502,9 +509,17 @@ export function AliasPane({ p, name }: { p: PaneProps; name: string }) {
 
 // --- new entries ---
 
-export function NewPane({ p, what }: { p: PaneProps; what: "alias" | "usertier" }) {
+export function NewPane({ p, what }: { p: PaneProps; what: "alias" | "usertier" | "provider" }) {
   const t = useCostT();
   const [name, setName] = useState("");
+  if (what === "provider") {
+    return (
+      <Detail crumbs={[{ label: t("cost.routing.providers"), onClick: () => p.select({ kind: "overview" }) }, { label: t("cost.routing.edit.newProvider") }]}>
+        <p className="settings-help">{t("cost.routing.edit.newProviderHelp")}</p>
+        <ProviderForm p={p} />
+      </Detail>
+    );
+  }
   const n = name.trim();
   const taken = what === "alias" ? n in p.view.models : n in p.view.user_tiers;
   const title = what === "alias" ? t("cost.routing.edit.newAlias") : t("cost.routing.edit.newUserTier");
@@ -521,7 +536,7 @@ export function NewPane({ p, what }: { p: PaneProps; what: "alias" | "usertier" 
         !taken && (
           <ModelPicker
             models={p.models}
-            providers={p.result.providers ?? []}
+            providers={p.providers}
             view={p.view}
             withAlias={false}
             submit={t("cost.routing.edit.create")}
@@ -550,13 +565,113 @@ export function NewPane({ p, what }: { p: PaneProps; what: "alias" | "usertier" 
 
 // --- a provider ---
 
+const DRIVERS = ["openai", "anthropic", "gemini", "deepseek", "ollama", "vllm", "llamacpp"] as const;
+
+/** The credential the page stores a provider's key in. */
+export const keyNameOf = (id: string): string => `${id.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_KEY`;
+
+/** Adds a provider of the tenant's, or changes one (id). The key is stored at
+ *  once, in the tenant's credentials and for this address alone; the rest waits
+ *  in the draft. */
+function ProviderForm({ p, id }: { p: PaneProps; id?: string }) {
+  const t = useCostT();
+  const was = id === undefined ? undefined : p.draft.providers?.[id];
+  const [name, setName] = useState(id ?? "");
+  const [driver, setDriver] = useState<ModelConfigOwnProvider["driver"]>(was?.driver ?? "openai");
+  const [url, setURL] = useState(was?.base_url ?? "");
+  const [key, setKey] = useState("");
+  const [keyless, setKeyless] = useState(!!was && !was.credential);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<unknown>(null);
+  const n = name.trim();
+  const base = url.trim();
+  const taken = id === undefined && p.providers.some((x) => x.id === n);
+  const secret = keyNameOf(n);
+  const credential = keyless ? undefined : key || !was?.credential ? secret : was.credential;
+  const save = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      if (key && !keyless) {
+        // A credential of that name that is not this provider's is something
+        // else's key: storing over it would break that.
+        const held = was?.credential === secret ? [] : (await listCredentials("tenant")).credentials;
+        if (held.some((c) => c.name === secret)) throw new Error(t("cost.routing.edit.keyNameTaken", { name: secret }));
+        await createCredential({ scope: "tenant", name: secret, value: key, allowed_urls: [base] });
+        setKey("");
+      }
+      const { credential: _, ...rest } = was ?? {};
+      p.edit(setProvider(p.draft, n, { ...rest, driver, base_url: base, ...(credential ? { credential } : {}) }));
+      p.select({ kind: "provider", name: n });
+    } catch (e) {
+      setErr(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <form
+      className="routing-provider-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save();
+      }}
+    >
+      {id === undefined && (
+        <label className="routing-number routing-wide">
+          <span>{t("cost.routing.edit.name")}</span>
+          <input type="text" value={name} required pattern="[a-z0-9][a-z0-9._\-]*" title={t("cost.routing.edit.providerNameRule")} /* i18n-allow: example id */ placeholder="acme-gateway" onChange={(e) => setName(e.target.value)} />
+        </label>
+      )}
+      {taken && <Problem text={t("cost.routing.edit.nameTaken")} />}
+      <label className="routing-number routing-wide">
+        <span>{t("cost.routing.edit.providerType")}</span>
+        <select value={driver} onChange={(e) => setDriver(e.target.value as ModelConfigOwnProvider["driver"])}>
+          {DRIVERS.map((d) => (
+            <option key={d} value={d}>
+              {d === "openai" ? t("cost.routing.edit.openaiCompatible") : d}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="routing-number routing-wide">
+        <span>{t("cost.routing.edit.address")}</span>
+        <input type="url" value={url} required pattern="https://.+" title={t("cost.routing.edit.addressRule")} /* i18n-allow: example address */ placeholder="https://llm.example.com/v1" onChange={(e) => setURL(e.target.value)} />
+      </label>
+      <label className="routing-check">
+        <input type="checkbox" checked={keyless} onChange={(e) => setKeyless(e.target.checked)} />
+        <span>{t("cost.routing.edit.takesNoKey")}</span>
+      </label>
+      {!keyless &&
+        (p.ownTenant ? (
+          <>
+            <label className="routing-number routing-wide">
+              <span>{was?.credential ? t("cost.routing.edit.newKey") : t("cost.routing.edit.keyUsed")}</span>
+              <input type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} />
+            </label>
+            <p className="settings-help">{t("cost.routing.edit.keyStored", { name: n ? secret : "…" })}</p>
+            {was?.credential && base !== was.base_url && !key && <p className="settings-help">{t("cost.routing.edit.keyForOldAddress")}</p>}
+          </>
+        ) : (
+          credential && n && <p className="settings-help">{t("cost.routing.edit.keyElsewhere", { name: credential })}</p>
+        ))}
+      <ErrorNotice error={err} />
+      <button type="submit" className="console-btn" disabled={busy || taken || !n || !base}>
+        {id === undefined ? t("cost.routing.edit.create") : t("cost.routing.edit.use")}
+      </button>
+    </form>
+  );
+}
+
 export function ProviderPane({ p, id }: { p: PaneProps; id: string }) {
   const t = useCostT();
   const [models, setModels] = useState<string[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<unknown>(null);
-  const info = p.result.providers?.find((x) => x.id === id);
-  const live = p.resp?.providers?.find((x) => x.provider === id);
+  const info = p.providers.find((x) => x.id === id);
+  const own = p.draft.providers?.[id];
+  // The operator's health of a provider says nothing of a tenant's of that name.
+  const live = own ? undefined : p.resp?.providers?.find((x) => x.provider === id);
   if (!info) return null;
   const up = live ? live.reachable && !live.excluded : info.reachable;
   const uses: TierRef[] = [];
@@ -577,8 +692,24 @@ export function ProviderPane({ p, id }: { p: PaneProps; id: string }) {
     }
   };
   return (
-    <Detail crumbs={[{ label: t("cost.routing.providers"), onClick: () => p.select({ kind: "overview" }) }, { label: id }]}>
-      <Problem text={info.refused} />
+    <Detail
+      crumbs={[{ label: t("cost.routing.providers"), onClick: () => p.select({ kind: "overview" }) }, { label: id }]}
+      actions={
+        own &&
+        p.canEdit && (
+          <button
+            type="button"
+            onClick={() => {
+              p.edit(setProvider(p.draft, id, null));
+              p.select({ kind: "overview" });
+            }}
+          >
+            {t("cost.routing.edit.delete")}
+          </button>
+        )
+      }
+    >
+      <Problem text={problemAt(p.problems, `providers.${id}`) ?? info.refused} />
       <MetaGrid
         rows={[
           [
@@ -590,14 +721,15 @@ export function ProviderPane({ p, id }: { p: PaneProps; id: string }) {
             ),
           ],
           [t("cost.routing.edit.driver"), info.driver],
+          [t("cost.routing.edit.address"), own ? <code key="u">{own.base_url}</code> : null],
           [t("cost.routing.edit.keyUsed"), keyText(t, info)],
           [t("cost.routing.edit.credential"), info.key_name ? <Link key="c" to="/credentials" target="_blank" rel="noopener">{info.key_name}</Link> : null],
           [t("cost.routing.field.lastError"), live?.last_error ? <code key="e">{live.last_error}</code> : null],
         ]}
       />
-      {info.key_name && p.target.scope !== "deployment" && <p className="settings-help">{t("cost.routing.edit.keyHelp", { name: info.key_name })}</p>}
+      {info.key_name && !own && p.target.scope !== "deployment" && <p className="settings-help">{t("cost.routing.edit.keyHelp", { name: info.key_name })}</p>}
       {p.canEdit && (
-        <button type="button" className="console-btn" onClick={() => void list()} disabled={busy || !!info.refused}>
+        <button type="button" className="console-btn" onClick={() => void list()} disabled={busy || !!info.refused || info.unsaved} title={info.unsaved ? t("cost.routing.edit.saveFirst") : undefined}>
           {t("cost.routing.edit.listModels")}
         </button>
       )}
@@ -612,6 +744,12 @@ export function ProviderPane({ p, id }: { p: PaneProps; id: string }) {
         </ul>
       )}
       {models?.length === 0 && <p className="settings-help">{t("cost.routing.edit.noModels")}</p>}
+      {own && p.canEdit && (
+        <>
+          <div className="console-section-label">{t("cost.routing.edit.changeProvider")}</div>
+          <ProviderForm key={JSON.stringify(own)} p={p} id={id} />
+        </>
+      )}
       <Uses p={p} uses={uses} />
     </Detail>
   );
@@ -636,14 +774,14 @@ export function SettingsPane({ p }: { p: PaneProps }) {
         )}
       </p>
       {p.canEdit && (
-        <ModelPicker models={p.models} providers={p.result.providers ?? []} view={p.view} withAlias submit={t("cost.routing.edit.use")} onPick={(c) => p.edit(setDefaults(p.draft, c))} />
+        <ModelPicker models={p.models} providers={p.providers} view={p.view} withAlias submit={t("cost.routing.edit.use")} onPick={(c) => p.edit(setDefaults(p.draft, c))} />
       )}
       <div className="console-section-label">{t("cost.routing.edit.providerOrder")}</div>
       <p className="settings-help">{t("cost.routing.edit.orderHelp")}</p>
       <Problem text={problemAt(p.problems, "provider_priority")} />
       <OrderEditor
         items={p.view.provider_priority}
-        all={(p.result.providers ?? []).filter((x) => !x.refused).map((x) => x.id)}
+        all={p.providers.filter((x) => !x.refused).map((x) => x.id)}
         canEdit={p.canEdit}
         onChange={(v) => p.edit(setPriority(p.draft, v))}
       />
@@ -754,6 +892,10 @@ export function PolicyPane({ p, dirty, onSaved }: { p: PaneProps; dirty: boolean
       <label className="routing-check">
         <input type="checkbox" checked={now.operator_key === "allow"} onChange={(e) => setTouched({ ...touched, operator_key: e.target.checked ? "allow" : "deny" })} />
         <span>{t("cost.routing.edit.policyOperatorKey")}</span>
+      </label>
+      <label className="routing-check">
+        <input type="checkbox" checked={now.own_providers} onChange={(e) => setTouched({ ...touched, own_providers: e.target.checked })} />
+        <span>{t("cost.routing.edit.policyOwnProviders")}</span>
       </label>
       {list("providers", t("cost.routing.edit.policyProviders"))}
       {list("models", t("cost.routing.edit.policyModels"))}

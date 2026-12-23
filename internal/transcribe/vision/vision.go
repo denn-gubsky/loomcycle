@@ -49,7 +49,7 @@ type Options struct {
 	// Resolve and Provider are the server's model resolution and its
 	// provider registry.
 	Resolve  Resolver
-	Provider func(id string) (providers.Provider, error)
+	Provider func(ctx context.Context, id string) (providers.Provider, error)
 	// Images, when set, re-encodes an image that must be scaled instead of
 	// this engine's own decoder (RFC GO: a convert.Client satisfies it).
 	Images ImageReencoder
@@ -65,7 +65,7 @@ type ImageReencoder interface {
 type Engine struct {
 	cfg      config.OCRConfig
 	resolve  Resolver
-	provider func(id string) (providers.Provider, error)
+	provider func(ctx context.Context, id string) (providers.Provider, error)
 	// decode is image.Decode; a test counts its calls.
 	decode func(io.Reader) (image.Image, string, error)
 	// decodeSlot admits one image decode at a time. It hangs off the engine,
@@ -119,7 +119,7 @@ func (e *Engine) Plan(ctx context.Context, mediaType, agentModel string) (transc
 	if err != nil {
 		return transcribe.Plan{}, fmt.Errorf("the OCR model could not be resolved: %w", err)
 	}
-	prov, err := e.provider(providerID)
+	prov, err := e.provider(ctx, providerID)
 	if err != nil {
 		return transcribe.Plan{}, fmt.Errorf("the OCR model's provider %q is not available: %w", providerID, err)
 	}
@@ -137,7 +137,7 @@ func (e *Engine) Plan(ctx context.Context, mediaType, agentModel string) (transc
 // OCR makes one call for unit: a PDF page range as a document, or one image.
 func (e *Engine) OCR(ctx context.Context, plan transcribe.Plan, unit transcribe.Unit, opts transcribe.OCROptions) (transcribe.Result, error) {
 	res := transcribe.Result{Provider: plan.Provider, Model: plan.Model}
-	prov, err := e.provider(plan.Provider)
+	prov, err := e.provider(ctx, plan.Provider)
 	if err != nil {
 		return res, fmt.Errorf("the OCR model's provider %q is not available: %w", plan.Provider, err)
 	}

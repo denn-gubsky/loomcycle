@@ -258,6 +258,7 @@ func (s *Server) handleRouting(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusServiceUnavailable, "model_config_unavailable", err.Error())
 		return
 	}
+	snap = s.withOwnProviders(snap, s.adminFocusedTenant(r.Context(), r.URL.Query().Get("tenant")), models)
 	utNames := make([]string, 0, len(models.Config.UserTiers))
 	for name := range models.Config.UserTiers {
 		utNames = append(utNames, name)
@@ -518,7 +519,7 @@ func (s *Server) routingMedia(ctx context.Context, snap map[string]resolve.Avail
 // keyableProvidersFor answers the same question for a whole cascade.
 func (s *Server) providerKeyable(ctx context.Context, provider, tenantID, userID string) bool {
 	env := ""
-	if p, err := s.providers.Get(provider); err == nil {
+	if p, err := s.providerFor(ctx, tenantID, provider); err == nil {
 		if kp, ok := providers.As[providers.KeyedProvider](p); ok {
 			env = kp.KeyEnvName()
 		}

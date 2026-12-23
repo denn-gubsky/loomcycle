@@ -24,9 +24,10 @@ func init() {
 // options map.
 func newFromOptions(o providers.DriverOptions) (providers.Provider, error) {
 	// New defaults providerID to "ollama" when o.ID == "".
-	d := New(o.ID, o.APIKey, o.BaseURL, o.StreamOpts, nil)
+	d := New(o.ID, o.APIKey, o.BaseURL, o.StreamOpts, o.HTTPClient)
 	d.SetKeyEnvName(o.KeyEnvNameFor(d.KeyEnvName(), cloudBaseURL))
 	d.capsPatch = o.Capabilities
+	d.SetKeySource(o.KeySource)
 	if n, ok := providers.IntOption(o.Options, "num_ctx"); ok {
 		d.WithNumCtx(n)
 	}

@@ -502,7 +502,7 @@ func (s *Server) reResolveOnOperatorTurnFn(runID, tenantID, userID, agentName, u
 			lastRouting = routingKey
 			return nil, "", "", false, nil
 		}
-		provider, err := s.providers.Get(providerID)
+		provider, err := s.providerFor(ctx, tenantID, providerID)
 		if err != nil {
 			return nil, "", "", false, err
 		}

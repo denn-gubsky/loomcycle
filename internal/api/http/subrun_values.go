@@ -254,8 +254,8 @@ func recordInheritedPolicy(ctx context.Context, subRunCfg *runConfigRecord, pare
 
 // subRunProvider is the provider the child's model resolved to, and settles
 // its iteration limit and residency in its configuration record.
-func (s *Server) subRunProvider(providerID, name string, def config.AgentDef, interactive bool, subRunCfg *runConfigRecord) (providers.Provider, error) {
-	provider, err := s.providers.Get(providerID)
+func (s *Server) subRunProvider(ctx context.Context, tenant, providerID, name string, def config.AgentDef, interactive bool, subRunCfg *runConfigRecord) (providers.Provider, error) {
+	provider, err := s.providerFor(ctx, tenant, providerID)
 	if err != nil {
 		return nil, fmt.Errorf("provider for sub-agent %q: %w", name, err)
 	}

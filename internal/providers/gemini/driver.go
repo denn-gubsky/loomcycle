@@ -37,6 +37,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -54,6 +55,7 @@ const (
 // Driver speaks Gemini's generateContent API.
 type Driver struct {
 	apiKey      string
+	keySource   providers.KeySource // see providers.DriverOptions
 	baseURL     string
 	http        *http.Client
 	idleTimeout time.Duration
@@ -102,6 +104,15 @@ func (d *Driver) ID() string { return d.id }
 // read from.
 func (d *Driver) SetKeyEnvName(name string) { d.keyEnvName = name }
 
+// SetKeySource makes src the only place the key comes from
+// (providers.DriverOptions.KeySource): the driver then has no key name whose
+// credential could stand in for it. Nil leaves the driver as it is.
+func (d *Driver) SetKeySource(src providers.KeySource) {
+	if src != nil {
+		d.keySource, d.keyEnvName = src, ""
+	}
+}
+
 // resolveKey returns the API key to authenticate an inference request AND which
 // credential scope it came from. A tenant/user credential named GEMINI_API_KEY
 // overrides the operator's host key (RFC AR); source is "operator" when none
@@ -111,7 +122,7 @@ func (d *Driver) SetKeyEnvName(name string) { d.keyEnvName = name }
 // A model list (fetchModels) is read with the same key: the background probe's
 // ctx names no caller, so it reads the host's.
 func (d *Driver) resolveKey(ctx context.Context) (key, source, scopeID string, err error) {
-	return providers.ResolveKeyOrOperator(ctx, d.keyEnvName, d.apiKey)
+	return providers.ResolveKeyFrom(ctx, d.keySource, d.keyEnvName, d.apiKey)
 }
 
 // KeyEnvName reports the env-var name whose tenant/user credential can key this
@@ -171,7 +182,7 @@ func (d *Driver) Call(ctx context.Context, req providers.Request) (<-chan provid
 		return nil, err
 	}
 
-	url := d.baseURL + "/models/" + req.Model + ":streamGenerateContent?alt=sse"
+	endpoint := d.baseURL + "/models/" + url.PathEscape(req.Model) + ":streamGenerateContent?alt=sse"
 	attempt := func(attemptCtx context.Context) (*http.Response, error) {
 		// v0.10.0 OTEL: one loomcycle.provider.call span per attempt.
 		spanCtx, span := lcotel.RecordProviderCall(attemptCtx, lcotel.ProviderCallAttrs{
@@ -180,7 +191,7 @@ func (d *Driver) Call(ctx context.Context, req providers.Request) (<-chan provid
 			Effort:   req.Effort,
 		})
 		defer span.End()
-		httpReq, err := http.NewRequestWithContext(spanCtx, "POST", url, bytes.NewReader(body))
+		httpReq, err := http.NewRequestWithContext(spanCtx, "POST", endpoint, bytes.NewReader(body))
 		if err != nil {
 			lcotel.SetSpanError(span, err)
 			return nil, err
@@ -751,8 +762,8 @@ func (d *Driver) fetchModels(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	url := d.baseURL + "/models"
-	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+	endpoint := d.baseURL + "/models"
+	req, err := http.NewRequestWithContext(ctx, "GET", endpoint, nil)
 	if err != nil {
 		return nil, fmt.Errorf("build models request: %w", err)
 	}

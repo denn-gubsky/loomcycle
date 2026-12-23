@@ -371,7 +371,7 @@ func (s *Server) resolveVisionModel(ctx context.Context, tier string) (string, p
 	if err != nil {
 		return "", nil, "", err
 	}
-	prov, err := s.providers.Get(dec.Provider)
+	prov, err := s.providerIn(models, rid.TenantID, dec.Provider)
 	if err != nil {
 		return "", nil, "", err
 	}

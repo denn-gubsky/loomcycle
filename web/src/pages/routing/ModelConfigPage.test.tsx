@@ -405,6 +405,76 @@ describe("the routing page as an editor", () => {
   });
 });
 
+describe("a provider of the tenant's own", () => {
+  const allowed = { self_service: true, providers: ["*"], models: ["*"], own_providers: true, operator_key: "allow" as const };
+  const field = (label: string) => [...el.querySelectorAll<HTMLLabelElement>(".routing-provider-form label")].find((l) => l.querySelector("span")?.textContent === label)!.querySelector("input")!;
+  const fill = async (key: string) => {
+    await click(button("add a provider"));
+    await type(field("name"), "acme-gateway");
+    await type(field("address"), "https://llm.acme.example/v1");
+    if (key) await type(field("key"), key);
+    await click(button("Create"));
+  };
+  const creates = () => calls.filter((c) => c.url === "/v1/_credentialdef" && c.body!.op === "create");
+  let held: { name: string }[];
+  beforeEach(() => {
+    held = [];
+    answers["GET /v1/_model_config"] = () => [200, config({ policy: allowed })];
+    answers["POST /v1/_credentialdef"] = (c) => [200, c.body!.op === "list" ? { scope: "tenant", credentials: held } : {}];
+  });
+
+  it("is added with its key in the credentials, for its address alone, and never in the document", async () => {
+    await mount();
+    await fill("sk-secret");
+    expect(creates().map((c) => c.body)).toEqual([
+      { op: "create", scope: "tenant", name: "ACME_GATEWAY_KEY", value: "sk-secret", allowed_urls: ["https://llm.acme.example/v1"] },
+    ]);
+    expect(JSON.stringify({ ...sessionStorage })).not.toContain("sk-secret");
+    expect(text()).toContain("https://llm.acme.example/v1");
+    expect(button("List its models").disabled).toBe(true);
+    await open("default routing", "middle");
+    await pick("acme-gateway", "llama-70b", "Add");
+    expect(calls.filter((c) => c.url.includes("/providers/acme-gateway/"))).toHaveLength(0);
+    await click(button("Save"));
+    expect(patches()[0]!.body!.patch).toEqual({
+      providers: { "acme-gateway": { driver: "openai", base_url: "https://llm.acme.example/v1", credential: "ACME_GATEWAY_KEY" } },
+      tiers: { middle: ["fast", { provider: "secondary", model: "model-b" }, { provider: "acme-gateway", model: "llama-70b" }] },
+    });
+  });
+
+  it("does not store its key over a credential that is something else's", async () => {
+    held = [{ name: "ACME_GATEWAY_KEY" }];
+    await mount();
+    await fill("sk-secret");
+    expect(creates()).toHaveLength(0);
+    expect(text()).toContain("already a credential named ACME_GATEWAY_KEY");
+    expect(has("Save")).toBe(false);
+  });
+
+  it("can be added before its key is stored, and taken out again", async () => {
+    await mount();
+    await fill("");
+    expect(calls.filter((c) => c.url === "/v1/_credentialdef")).toHaveLength(0);
+    expect(text()).toContain("1 change");
+    await click(button("Delete"));
+    expect(has("Save")).toBe(false);
+  });
+
+  it("is not offered where the policy keeps it out, and its key is not asked for in another tenant", async () => {
+    answers["GET /v1/_model_config"] = () => [200, config()];
+    await mount();
+    expect(has("add a provider")).toBe(false);
+    act(() => root!.unmount());
+    el.remove();
+    answers["GET /v1/_model_config"] = () => [200, config({ tenant: "globex", policy: allowed })];
+    await mount(admin);
+    await click(button("add a provider"));
+    await type(field("name"), "gw");
+    expect(el.querySelector('input[type="password"]')).toBeNull();
+    expect(text()).toContain("GW_KEY");
+  });
+});
+
 describe("an admin", () => {
   it("edits the layer on screen, not the tenant typed since", async () => {
     answers["GET /v1/_model_config"] = (c) => [200, c.url.includes("scope=deployment") ? config({ scope: "deployment", tenant: undefined, policy: undefined }) : config({ tenant: new URLSearchParams(c.url.split("?")[1]).get("tenant") ?? "acme" })];

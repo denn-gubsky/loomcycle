@@ -207,7 +207,7 @@ func (s *Server) computeReplayCompaction(ctx context.Context, agentDef config.Ag
 	if rerr != nil {
 		return "", 0, false, false, fmt.Errorf("resolve provider/model: %w", rerr)
 	}
-	provider, perr := s.providers.Get(providerID)
+	provider, perr := s.providerFor(ctx, tenant, providerID)
 	if perr != nil {
 		return "", 0, false, false, fmt.Errorf("provider unavailable: %w", perr)
 	}

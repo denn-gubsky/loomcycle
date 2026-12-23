@@ -902,6 +902,10 @@ func (r *Resolver) ReloadPolicy(libraryPriority []string, libraryTiers map[strin
 // next MarkRateLimited or successful probe clears the stored field.
 // This keeps isAvailableLocked free of lock upgrades on the hot path.
 func (r *Resolver) isAvailableLocked(provider, model, owner string) bool {
+	if isOwnProvider(owner) {
+		// As below: nobody probes a tenant's own provider.
+		return r.usableLocked(owner, provider, model, ModelStatus{}, time.Now())
+	}
 	avail, ok := r.matrix[provider]
 	if ok && avail.OwnKeyOnly {
 		// Nobody probed it, so nothing says what it lists: the run's own call
@@ -930,7 +934,7 @@ func (r *Resolver) isAvailableLocked(provider, model, owner string) bool {
 // unavailable and falls through.
 func (r *Resolver) newestMatchingLocked(provider, glob, owner string) (string, bool) {
 	avail, ok := r.matrix[provider]
-	if !ok || avail.Excluded || !avail.Reachable {
+	if !ok || avail.Excluded || !avail.Reachable || isOwnProvider(owner) {
 		return "", false
 	}
 	now := time.Now()

@@ -10816,6 +10816,14 @@ button.danger:disabled {
   align-items: baseline;
   gap: 8px;
 }
+.routing-provider-form {
+  display: grid;
+  gap: 8px;
+  max-width: 34rem;
+}
+.routing-provider-form > button {
+  justify-self: start;
+}
 .routing-row-buttons {
   display: inline-flex;
   gap: 2px;

@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
   type ModelConfigPriceInput,
-  type ModelConfigProvider,
   type ModelConfigTarget,
   type ModelConfigTest,
   type ModelConfigView,
@@ -11,7 +10,7 @@ import Combobox from "../../components/Combobox";
 import ErrorNotice from "../../components/ErrorNotice";
 import { useFormat } from "@loomcycle/i18n";
 import { useCostT } from "../../i18n/cost";
-import { type Candidate, expand, moved } from "./draft";
+import { type Candidate, type DraftProvider, expand, moved } from "./draft";
 
 // The inputs the routing page's panes share.
 
@@ -32,7 +31,7 @@ export function ModelPicker({
   onPick,
 }: {
   models: ModelLists;
-  providers: ModelConfigProvider[];
+  providers: DraftProvider[];
   view: ModelConfigView;
   withAlias: boolean;
   submit: string;

@@ -31,6 +31,7 @@ const (
 // Driver is the Anthropic Messages API implementation of providers.Provider.
 type Driver struct {
 	apiKey      string
+	keySource   providers.KeySource // see providers.DriverOptions
 	baseURL     string
 	http        *http.Client
 	idleTimeout time.Duration
@@ -79,6 +80,15 @@ func (d *Driver) ID() string { return d.id }
 // host key was read from.
 func (d *Driver) SetKeyEnvName(name string) { d.keyEnvName = name }
 
+// SetKeySource makes src the only place the key comes from
+// (providers.DriverOptions.KeySource): the driver then has no key name whose
+// credential could stand in for it. Nil leaves the driver as it is.
+func (d *Driver) SetKeySource(src providers.KeySource) {
+	if src != nil {
+		d.keySource, d.keyEnvName = src, ""
+	}
+}
+
 // resolveKey returns the API key to authenticate an inference request AND which
 // credential scope it came from. A tenant/user credential named
 // ANTHROPIC_API_KEY overrides the operator's host key (RFC AR); source is
@@ -88,7 +98,7 @@ func (d *Driver) SetKeyEnvName(name string) { d.keyEnvName = name }
 // A model list (fetchModels) is read with the same key: the background probe's
 // ctx names no caller, so it reads the operator's.
 func (d *Driver) resolveKey(ctx context.Context) (key, source, scopeID string, err error) {
-	return providers.ResolveKeyOrOperator(ctx, d.keyEnvName, d.apiKey)
+	return providers.ResolveKeyFrom(ctx, d.keySource, d.keyEnvName, d.apiKey)
 }
 
 // KeyEnvName reports the env-var name whose tenant/user credential can key this

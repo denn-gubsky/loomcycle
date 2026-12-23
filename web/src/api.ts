@@ -6189,7 +6189,21 @@ export interface ModelConfigPriceInput {
 }
 
 /** A layer: what the deployment or a tenant changes, and nothing else. */
+/** An endpoint a tenant brought (its policy's `own_providers` must allow it).
+ *  Only a tenant's layer holds these. */
+export interface ModelConfigOwnProvider {
+  driver: "openai" | "anthropic" | "gemini" | "deepseek" | "ollama" | "vllm" | "llamacpp";
+  /** An https address. */
+  base_url: string;
+  /** Names a credential in the tenant's own scope; absent = it takes no key. */
+  credential?: string;
+  max_context_tokens?: number;
+  header_timeout_ms?: number;
+  idle_timeout_ms?: number;
+}
+
 export interface ModelConfigLayer {
+  providers?: Record<string, ModelConfigOwnProvider>;
   models?: Record<string, { provider: string; model?: string; model_pattern?: string; kind?: string }>;
   /** A tier's list is replaced whole and runs in the order written. */
   tiers?: Record<string, ModelConfigCandidateInput[]>;
@@ -6275,6 +6289,8 @@ export interface ModelConfigProvider {
   key: "none" | "tenant" | "operator" | "missing";
   /** The credential name that holds the tenant's own key. */
   key_name?: string;
+  /** The tenant added it (`providers` of its layer). */
+  own?: boolean;
   /** The last check of the provider; absent before the first. */
   reachable?: boolean;
   /** Why the tenant's policy keeps it from naming this provider. */

@@ -205,6 +205,8 @@ type ModelConfigProvider struct {
 	KeyName string `json:"key_name,omitempty"`
 	// Reachable is the last check of the provider; absent before the first.
 	Reachable *bool `json:"reachable,omitempty"`
+	// Own: the tenant added it, and only its own key goes there.
+	Own bool `json:"own,omitempty"`
 	// Refused is why the policy keeps the tenant from naming it.
 	Refused string `json:"refused,omitempty"`
 }

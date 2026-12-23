@@ -511,7 +511,7 @@ func (a *runAdmission) resolveProvider() error {
 	if err != nil {
 		return err // already wrapped with runner.Err* sentinel
 	}
-	a.provider, err = s.providers.Get(a.providerID)
+	a.provider, err = s.providerFor(a.startCtx, a.effectiveTenantID, a.providerID)
 	if err != nil {
 		return fmt.Errorf("%w: %v", runner.ErrUnknownProvider, err)
 	}

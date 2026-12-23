@@ -124,7 +124,7 @@ func (s *Server) overridableFields(ctx context.Context, tenant string, def confi
 			// Each declared provider through the check a run's override goes
 			// through, so one the deployment no longer configures drops out.
 			for _, id := range def.Providers {
-				if s.checkProviderAllowed(def, id) == nil {
+				if s.checkProviderAllowed(ctx, tenant, def, id) == nil {
 					f.Values = append(f.Values, id)
 				}
 			}

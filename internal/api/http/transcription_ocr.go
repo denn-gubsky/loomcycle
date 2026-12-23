@@ -26,10 +26,12 @@ func (s *Server) FileOCR() (*builtin.FileOCR, error) {
 		return nil, errors.New("transcription.ocr: only the vision engine is built")
 	}
 	engine, err := vision.New(vision.Options{
-		Config:   *t.OCR,
-		Resolve:  s.ResolveOCRModel,
-		Provider: func(id string) (providers.Provider, error) { return s.providers.Get(id) },
-		Images:   s.converter,
+		Config:  *t.OCR,
+		Resolve: s.ResolveOCRModel,
+		Provider: func(ctx context.Context, id string) (providers.Provider, error) {
+			return s.providerFor(ctx, tools.RunIdentity(ctx).TenantID, id)
+		},
+		Images: s.converter,
 	})
 	if err != nil {
 		return nil, err

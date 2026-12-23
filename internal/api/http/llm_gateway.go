@@ -152,7 +152,7 @@ func (s *Server) prepareGatewayDispatch(w http.ResponseWriter, r *http.Request, 
 		writeJSONError(w, resolveErrorToStatus(err), "resolve_failed", err.Error())
 		return gatewayDispatch{}, false
 	}
-	provider, err := s.providers.Get(providerID)
+	provider, err := s.providerFor(ctx, tenantFromCtx(ctx), providerID)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, "provider_unavailable", err.Error())
 		return gatewayDispatch{}, false
@@ -318,7 +318,7 @@ func (s *Server) serveLLMChatJSON(
 // The caller's own key being unusable (expired, for one) is for the caller to
 // fix: a 502 would have its client retry it.
 func writeGatewayCallError(w http.ResponseWriter, err error) {
-	if errors.Is(err, providers.ErrCredentialUnusable) {
+	if errors.Is(err, providers.ErrCredentialUnusable) || errors.Is(err, providers.ErrOwnProviderKey) {
 		writeJSONError(w, http.StatusBadRequest, "credential_unusable", err.Error())
 		return
 	}

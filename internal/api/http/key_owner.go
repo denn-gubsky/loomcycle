@@ -79,6 +79,9 @@ func (s *Server) usedKeyOwner(k *runKeys, provider string) string {
 	if k == nil {
 		return ""
 	}
+	if own := s.ownProviderOwner(k.ctx, k.tenantID, provider); own != "" {
+		return own
+	}
 	used, ok := k.ctx.Value(usedKeysCtx{}).(*usedKeys)
 	if !ok {
 		return ""
@@ -143,9 +146,6 @@ func (s *Server) notConfigured(provider string) error {
 // are looked up: for any other whose key it is decides nothing, and the common
 // resolution reads no credential.
 func (s *Server) keyOwners(k *runKeys, req resolve.AgentRequest) map[string]string {
-	if s.credHolder == nil {
-		return nil
-	}
 	if req.PinProvider != "" {
 		return s.keyOwnersOf(k, req.PinProvider)
 	}
@@ -158,24 +158,30 @@ func (s *Server) keyOwners(k *runKeys, req resolve.AgentRequest) map[string]stri
 }
 
 func (s *Server) keyOwnersOf(k *runKeys, providerIDs ...string) map[string]string {
-	if s.credHolder == nil {
-		return nil
-	}
 	var out map[string]string
+	set := func(id, owner string) {
+		if out == nil {
+			out = map[string]string{}
+		}
+		out[id] = owner
+	}
 	seen := make(map[string]bool, len(providerIDs))
 	for _, id := range providerIDs {
 		if seen[id] {
 			continue
 		}
 		seen[id] = true
-		if !s.resolver.HasFeedback(id) && !s.resolver.OwnKeyOnly(id) {
+		if k != nil {
+			if own := s.ownProviderOwner(k.ctx, k.tenantID, id); own != "" {
+				set(id, own)
+				continue
+			}
+		}
+		if s.credHolder == nil || !s.resolver.HasFeedback(id) && !s.resolver.OwnKeyOnly(id) {
 			continue
 		}
 		if owner := s.keyOwner(k, id); owner != "" {
-			if out == nil {
-				out = map[string]string{}
-			}
-			out[id] = owner
+			set(id, owner)
 		}
 	}
 	return out

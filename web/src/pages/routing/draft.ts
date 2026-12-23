@@ -2,6 +2,8 @@ import type {
   ModelConfigCandidateInput,
   ModelConfigLayer,
   ModelConfigList,
+  ModelConfigOwnProvider,
+  ModelConfigProvider,
   ModelConfigPatch,
   ModelConfigPriceInput,
   ModelConfigSource,
@@ -68,6 +70,7 @@ export function mergePatch(from: ModelConfigLayer, to: ModelConfigLayer): ModelC
 // alias and half of another's would name a model neither chose.
 type Shape = null | "names" | { [key: string]: Shape };
 const LAYER: Shape = {
+  providers: { "*": null },
   models: { "*": null },
   tiers: { "*": null },
   user_tiers: { "*": { "*": null, tiers: { "*": null } } },
@@ -111,7 +114,7 @@ function tidy(l: ModelConfigLayer): ModelConfigLayer {
   }
   if (out.pricing?.models && Object.keys(out.pricing.models).length === 0) out.pricing = without(out.pricing, "models");
   if (out.hide) out.hide = Object.fromEntries(Object.entries(out.hide).filter(([, v]) => (v as string[]).length > 0));
-  for (const k of ["models", "tiers", "user_tiers", "defaults", "pricing", "hide"] as const) {
+  for (const k of ["providers", "models", "tiers", "user_tiers", "defaults", "pricing", "hide"] as const) {
     if (out[k] && Object.keys(out[k]!).length === 0) delete out[k];
   }
   return out;
@@ -127,6 +130,7 @@ function without<T extends object>(o: T, key: string): T {
 export function changedPaths(from: ModelConfigLayer, to: ModelConfigLayer): string[] {
   const entries = (l: ModelConfigLayer): Map<string, unknown> => {
     const out = new Map<string, unknown>();
+    for (const [n, v] of Object.entries(l.providers ?? {})) out.set(`providers.${n}`, v);
     for (const [n, v] of Object.entries(l.models ?? {})) out.set(`models.${n}`, v);
     for (const [n, v] of Object.entries(l.tiers ?? {})) out.set(`tiers.${n}`, v);
     for (const [n, ut] of Object.entries(l.user_tiers ?? {})) {
@@ -161,6 +165,12 @@ export function viewOf(inherited: ModelConfigView, layer: ModelConfigLayer, sour
   for (const n of hidden.models ?? []) delete v.models[n];
   for (const n of hidden.tiers ?? []) delete v.tiers[n];
   for (const n of hidden.user_tiers ?? []) delete v.user_tiers[n];
+  // An inherited user tier's order also says which providers it may use, and
+  // could not name the tenant's own.
+  const own = Object.keys(layer.providers ?? {}).sort();
+  if (own.length > 0)
+    for (const [n, ut] of Object.entries(v.user_tiers))
+      if (ut.provider_priority?.length) v.user_tiers[n] = { ...ut, provider_priority: [...ut.provider_priority, ...own] };
   for (const [n, a] of Object.entries(layer.models ?? {})) v.models[n] = { ...a, source };
   const touched = new Set([...Object.keys(layer.models ?? {}), ...(hidden.models ?? [])]);
   // Every list is read again: an alias this layer retargets or hides changes the
@@ -274,6 +284,24 @@ export function hideEntry(l: ModelConfigLayer, block: "models" | "tiers" | "user
 
 export function setAlias(l: ModelConfigLayer, name: string, provider: string, model: string): ModelConfigLayer {
   return tidy({ ...unhide(l, "models", name), models: { ...l.models, [name]: { provider, model } } });
+}
+
+/** A provider as the page shows it. key is absent where only a save will tell. */
+export type DraftProvider = Omit<ModelConfigProvider, "key"> & { key?: ModelConfigProvider["key"]; unsaved?: boolean };
+
+/** The providers a draft can name: the server's list, and the draft's own. */
+export function draftProviders(stored: ModelConfigLayer, draft: ModelConfigLayer, listed: ModelConfigProvider[]): DraftProvider[] {
+  const own = draft.providers ?? {};
+  const out: DraftProvider[] = listed.filter((p) => !p.own || (p.id in own && same(own[p.id], stored.providers?.[p.id])));
+  for (const [id, p] of Object.entries(own)) {
+    if (!out.some((x) => x.id === id)) out.push({ id, driver: p.driver, key: p.credential ? undefined : "none", key_name: p.credential, own: true, unsaved: true });
+  }
+  return out.sort((a, b) => (a.id < b.id ? -1 : 1));
+}
+
+/** Sets one of the tenant's own providers; null takes it out. */
+export function setProvider(l: ModelConfigLayer, id: string, p: ModelConfigOwnProvider | null): ModelConfigLayer {
+  return tidy({ ...l, providers: p ? { ...l.providers, [id]: p } : without({ ...l.providers }, id) });
 }
 
 export function setDefaults(l: ModelConfigLayer, c: Candidate | null): ModelConfigLayer {

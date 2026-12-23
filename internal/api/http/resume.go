@@ -1030,7 +1030,7 @@ func (s *Server) resumeRoute(ctx context.Context, run store.Run, runCfg runConfi
 			slog.Warn("resume: the run started on a model the definition no longer permits; using the definition's", "run_id", run.ID, "started_model", run.Model, "model", model)
 		}
 	}
-	provider, perr := s.providers.Get(providerID)
+	provider, perr := s.providerFor(ctx, run.TenantID, providerID)
 	if perr != nil {
 		return r, fmt.Sprintf("provider %q unavailable: %v", providerID, perr), fmt.Errorf("provider %q: %w", providerID, perr)
 	}

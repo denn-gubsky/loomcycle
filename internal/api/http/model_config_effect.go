@@ -282,10 +282,11 @@ func (s *Server) modelConfigSupplyWarnings(ctx context.Context, call modelConfig
 // modelKeySource is whose key tenant's runs would call provider with. A user's
 // own key is not counted: it serves that user alone.
 func (s *Server) modelKeySource(ctx context.Context, tenant, provider string, models *modelconfig.Effective) string {
-	if _, err := s.providers.Get(provider); err != nil {
+	if _, err := s.providerIn(models, tenant, provider); err != nil {
 		return connector.ModelConfigKeyMissing
 	}
-	name := s.providerKeyName(provider)
+	_, isOwn, _ := models.Own(provider)
+	name := s.modelKeyName(models, provider)
 	if name == "" {
 		return connector.ModelConfigKeyNone
 	}
@@ -295,10 +296,19 @@ func (s *Server) modelKeySource(ctx context.Context, tenant, provider string, mo
 			return connector.ModelConfigKeyTenant
 		}
 	}
-	if models.Policy.OperatorKey == modelconfig.OperatorKeyDeny || s.resolver != nil && s.resolver.OwnKeyOnly(provider) {
+	if isOwn || models.Policy.OperatorKey == modelconfig.OperatorKeyDeny || s.resolver != nil && s.resolver.OwnKeyOnly(provider) {
 		return connector.ModelConfigKeyMissing
 	}
 	return connector.ModelConfigKeyOperator
+}
+
+// modelKeyName is the credential that holds the tenant's key for provider, ""
+// for a provider that takes none.
+func (s *Server) modelKeyName(models *modelconfig.Effective, provider string) string {
+	if own, ok, _ := models.Own(provider); ok {
+		return own.Credential
+	}
+	return s.providerKeyName(provider)
 }
 
 // hiddenTierTriggers names the schedules and webhooks that start runs under a
@@ -412,14 +422,15 @@ func (s *Server) modelConfigProviders(ctx context.Context, call modelConfigCall,
 		if !modelconfig.CanRoute(models.Config, id) {
 			continue
 		}
-		if _, err := s.providers.Get(id); err != nil {
+		if _, err := s.providerIn(models, call.tenant, id); err != nil {
 			continue // not built on this server: nothing could run on it
 		}
 		p := connector.ModelConfigProvider{ID: id, Driver: modelconfig.DriverOf(models.Config, id), Key: s.modelKeySource(ctx, call.tenant, id, models),
-			KeyName: s.providerKeyName(id), Reachable: reachable[id]}
+			KeyName: s.modelKeyName(models, id), Reachable: reachable[id]}
 		if call.scope == store.ModelConfigTenant {
 			p.Refused = models.Refuses(id, "")
 		}
+		_, p.Own, _ = models.Own(id)
 		out = append(out, p)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })

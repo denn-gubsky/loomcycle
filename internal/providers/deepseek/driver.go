@@ -90,6 +90,9 @@ func (d *Driver) KeyEnvName() string { return d.inner.KeyEnvName() }
 // DeepSeek mirror naming its own key var).
 func (d *Driver) SetKeyEnvName(name string) { d.inner.SetKeyEnvName(name) }
 
+// SetKeySource makes src the only place the inner driver takes its key from.
+func (d *Driver) SetKeySource(src providers.KeySource) { d.inner.SetKeySource(src) }
+
 // Capabilities reports the provider's MAXIMUM surface — what at
 // least one model on DeepSeek can do — not the per-model details.
 // The interface contract is per-provider, not per-model (see

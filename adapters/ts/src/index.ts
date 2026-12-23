@@ -469,6 +469,7 @@ export type {
   MergePatch,
   ModelConfigAgent,
   ModelConfigCandidateInput,
+  ModelConfigOwnProvider,
   ModelConfigIssue,
   ModelConfigLayer,
   ModelConfigList,
