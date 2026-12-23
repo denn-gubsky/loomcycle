@@ -38,7 +38,7 @@ function agg(extra: Record<string, unknown>, cost: number) {
   };
 }
 
-function stub(): string[] {
+function stub(media?: { enabled: boolean; used_bytes: number }): string[] {
   const urls: string[] = [];
   vi.stubGlobal(
     "fetch",
@@ -59,6 +59,7 @@ function stub(): string[] {
         }
         return json({ group_by: [group], rows: [agg({ class: "foreground", credential_source: "operator" }, 0.6)] });
       }
+      if (url.startsWith("/v1/_usage/media")) return media ? json({ tenant_id: "acme", limit_bytes: 2 * 1024 ** 3, ...media }) : new Response("forbidden", { status: 403 });
       if (url.startsWith("/v1/_limits")) return json({ limits: [] });
       if (url.startsWith("/v1/_users")) return json({ users: [] });
       return new Response("404 page not found", { status: 404 });
@@ -138,6 +139,30 @@ describe("UsageDashboard", () => {
     expect(el.querySelector(".usage-tabs")).toBeNull();
     expect(row(el, "u-1").textContent).toContain("0.2000 USD");
     expect(crumbs(el)).toContain("users");
+  });
+
+  it("shows how full one tenant's media store is, and only there", async () => {
+    const figure = () => [...el.querySelectorAll(".usage-stat")].find((x) => x.textContent?.includes("surface media stored"));
+    const asked = stub({ enabled: true, used_bytes: 1.9 * 1024 ** 3 });
+    await mount("/usage/overview?tenant=acme");
+    expect(asked).toContain("/v1/_usage/media?tenant=acme");
+    expect(figure()?.textContent).toContain("1.90 GiB of 2.00 GiB");
+    expect(figure()?.className).toContain("usage-warn");
+    act(() => root!.unmount());
+
+    // Every tenant at once has no one store, and a member may read none.
+    const all = stub({ enabled: true, used_bytes: 5 });
+    await mount("/usage/overview");
+    expect(all.some((u) => u.startsWith("/v1/_usage/media"))).toBe(false);
+    act(() => root!.unmount());
+    stub();
+    await mount("/usage/overview?tenant=acme");
+    expect(figure()).toBeUndefined();
+    act(() => root!.unmount());
+    stub({ enabled: false, used_bytes: 0 });
+    await mount("/usage/overview?tenant=acme");
+    expect(figure()).toBeUndefined();
+    expect(el.querySelector(".usage-stat")).not.toBeNull();
   });
 
   it("opens a row alone, with its figures and its own use over time", async () => {

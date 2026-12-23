@@ -2,12 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   getUsage,
+  getUsageMedia,
   getUsageSpeed,
   listLimits,
   listUsers,
   type TokenLimit,
   type UsageAggregate,
   type UsageReportParams,
+  type UsageMedia,
   type UsageSpeed,
 } from "../../api";
 import { useFocusTenant, usePrincipal } from "../../components/Layout";
@@ -54,6 +56,8 @@ import {
 import { Donut, TimeChart, colorOf, usePalette } from "./charts";
 import { dateTimeFormat } from "../../lib/intlDate";
 import { dimWords, useCostNumbers, useCostT } from "../../i18n/cost";
+import { useSystemT } from "../../i18n/system";
+import { formatBytes } from "../snapshots/model";
 
 // UsageDashboard — the Usage pages (RFC FM), as the two-pane console of the
 // other pages: the reports on the left, the active one opened to its ranked
@@ -77,6 +81,7 @@ interface Loaded {
   overview?: { model: Rows; provider: Rows; tier: Rows; class: Rows; top: Rows };
   limits?: TokenLimit[]; // users and tenants: the month's budgets
   speed?: UsageSpeed[]; // models: how fast each answered (D6)
+  media?: UsageMedia; // overview of one tenant: its surface media store
 }
 
 // Noun is the kind of row a report lists; the sentences that name it are in
@@ -133,6 +138,7 @@ export default function UsageDashboard() {
   const [sp, setSp] = useSearchParams();
   const palette = usePalette();
   const t = useCostT();
+  const systemT = useSystemT();
   const nw = useCostNumbers();
   const words = useMemo(() => dimWords(t), [t]);
 
@@ -223,6 +229,9 @@ export default function UsageDashboard() {
       }
       if (tab === "models") {
         out.speed = (await getUsageSpeed(main).catch(() => ({ models: [] }))).models ?? [];
+      }
+      if (tab === "overview" && (!isAdmin || tenant)) {
+        out.media = await getUsageMedia(tenant || undefined).catch(() => undefined);
       }
       if (tab === "overview") {
         const [m, p, t, c, top] = await Promise.all([
@@ -705,6 +714,16 @@ export default function UsageDashboard() {
                   <Figure label={t("cost.usage.figure.backgroundShare")} value={nw.f.percent(bgTotal / allTotal, 0)} />
                 )}
                 {unpriced > 0 && <Figure label={t("cost.usage.figure.unpricedCalls")} value={nw.f.number(unpriced)} warn />}
+                {data.media && (data.media.enabled || data.media.used_bytes > 0) && (
+                  <Figure
+                    label={t("cost.usage.figure.media")}
+                    value={t("cost.usage.figure.mediaOf", {
+                      used: formatBytes(data.media.used_bytes, systemT, nw.f),
+                      limit: formatBytes(data.media.limit_bytes, systemT, nw.f),
+                    })}
+                    warn={data.media.used_bytes >= 0.9 * data.media.limit_bytes}
+                  />
+                )}
               </div>
 
               {tab === "overview" && data.overview ? (

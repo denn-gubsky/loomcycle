@@ -217,6 +217,45 @@ func (s *Server) handleUsageSpeed(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(resp)
 }
 
+// usageMediaResponse is the wire shape of GET /v1/_usage/media.
+type usageMediaResponse struct {
+	TenantID   string `json:"tenant_id"`
+	Enabled    bool   `json:"enabled"`
+	UsedBytes  int64  `json:"used_bytes"`
+	LimitBytes int64  `json:"limit_bytes"`
+}
+
+// handleUsageMedia serves GET /v1/_usage/media — the bytes one tenant's
+// surface media store holds (RFC IR §4.7) and the most it may,
+// workspace.surface.media.max_tenant_mb.
+//
+// A tenant operator reads its own tenant's; an admin any, by ?tenant= (the
+// shared tenant without one). Members are refused: the store is everyone's.
+// enabled says whether surfaces may pin media now; what was pinned before it
+// was turned off is counted still.
+func (s *Server) handleUsageMedia(w http.ResponseWriter, r *http.Request) {
+	if p, ok := auth.PrincipalFromContext(r.Context()); auth.OwnRowsOnly(p, ok) {
+		writeJSONError(w, http.StatusForbidden, "forbidden", "the media store is the whole tenant's: a tenant operator reads it")
+		return
+	}
+	cfg := s.cfg()
+	if s.store == nil || cfg == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "store_unavailable",
+			"store not configured; usage reporting requires a persistent store")
+		return
+	}
+	tenantID, _ := s.principalTenantScope(r.Context(), r.URL.Query().Get("tenant"))
+	used, err := s.store.SurfaceMediaUsage(r.Context(), tenantID)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "internal", err.Error())
+		return
+	}
+	m := cfg.Workspace.Resolved().Surface.Media
+	writeJSON(w, http.StatusOK, usageMediaResponse{
+		TenantID: tenantID, Enabled: m.Enabled, UsedBytes: used, LimitBytes: int64(m.MaxTenantMB) << 20,
+	})
+}
+
 // pinUsageToOwnRows confines a member's usage question to its own user: the
 // route is member-open for the member's own figures (read runtime:usage), but
 // the tenant pin alone handed a member every colleague's activity and spend

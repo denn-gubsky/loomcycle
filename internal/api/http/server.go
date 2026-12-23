@@ -4250,6 +4250,7 @@ func (s *Server) routes() *http.ServeMux {
 	mux.Handle("GET /v1/_audit", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleAuditExport))))
 	mux.Handle("GET /v1/_usage", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleUsageReport))))
 	mux.Handle("GET /v1/_usage/speed", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleUsageSpeed))))
+	mux.Handle("GET /v1/_usage/media", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleUsageMedia))))
 	// RFC BM — the data-retention view. Tenant-readable config; the cross-tenant
 	// purgeable counts + export dir are admin-only (stripped in the handler).
 	// Scope-gated to substrate:tenant in the route table (authz.HTTPRoute).
