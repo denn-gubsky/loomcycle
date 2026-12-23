@@ -250,8 +250,8 @@ func testGateInvitationRedeemRefusesWhatDoesNotMatch(t *testing.T, s store.Store
 		id    string
 		ident store.UserIdentityRow
 	}{
-		"expired":            {"giv-1", googleSignIn("acme", "alice", "g-1", pwgT0.Add(24*time.Hour))},
-		"ended":              {"giv-old", googleSignIn("acme", "bob", "g-1", pwgT0)},
+		"expired": {"giv-1", googleSignIn("acme", "alice", "g-1", pwgT0.Add(24*time.Hour))},
+		"ended":   {"giv-old", googleSignIn("acme", "bob", "g-1", pwgT0)},
 		// Both users exist and are active: the invitation is what refuses.
 		"another tenant":     {"giv-1", googleSignIn("other", "alice", "g-1", pwgT0)},
 		"another subject":    {"giv-1", googleSignIn("acme", "carol", "g-1", pwgT0)},
