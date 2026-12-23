@@ -130,7 +130,7 @@ func TestFallbackForRun_PinAndTierRowNeverFallsBackToTierProvider(t *testing.T) 
 	_, restore := captureLog(t)
 	defer restore()
 
-	policy, reResolve := s.fallbackForRun("", "", "walker", "", false, nil)
+	policy, reResolve := s.fallbackForRun(context.Background(), "", "", "walker", "", false, nil)
 	if !policy.Enabled || reResolve == nil {
 		t.Fatal("fallback policy not armed — fixture does not exercise the fallback path")
 	}
@@ -187,7 +187,7 @@ func TestProviderForModel_PinAndTierDefRestoresNothingFromTheTier(t *testing.T) 
 func TestApplyRoutingOverride_ModelOnPinAndTierDefIsARepin(t *testing.T) {
 	s := pinTierServer(t)
 	def := config.AgentDef{Provider: "ollama-local", Model: "qwen3:32b", Tier: "middle"}
-	got, err := s.applyRoutingOverride(context.Background(), def, &routingOverride{Model: "qwen3:14b"})
+	got, err := s.applyRoutingOverride(context.Background(), "", def, &routingOverride{Model: "qwen3:14b"})
 	if err != nil {
 		t.Fatalf("model override on a pinned definition refused: %v", err)
 	}
@@ -202,7 +202,7 @@ func TestApplyRoutingOverride_ModelOnPinAndTierDefIsARepin(t *testing.T) {
 func TestApplyRoutingOverride_ProviderOnPinAndTierDefReplacesThePinProvider(t *testing.T) {
 	s := pinTierServer(t)
 	def := config.AgentDef{Provider: "ollama-local", Model: "qwen3:32b", Tier: "middle"}
-	got, err := s.applyRoutingOverride(context.Background(), def, &routingOverride{Provider: "anthropic"})
+	got, err := s.applyRoutingOverride(context.Background(), "", def, &routingOverride{Provider: "anthropic"})
 	if err != nil {
 		t.Fatalf("applyRoutingOverride: %v", err)
 	}

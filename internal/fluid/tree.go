@@ -78,6 +78,12 @@ func Validate(root *Node, lim Limits) error {
 	if err := checkImages(root); err != nil {
 		return err
 	}
+	if err := checkTexts(root); err != nil {
+		return err
+	}
+	if err := checkRowSources(root); err != nil {
+		return err
+	}
 	// A patch puts nodes, and the reactions they carry, under a parent the
 	// node was not parsed beneath, so its depth is known only here. A tree
 	// stored deeper than ParseTree reads would stop the surface: its page,
@@ -238,7 +244,26 @@ func transitionKind(name string) string {
 // Apply returns the tree after the command, with its revision one higher.
 // It never changes t. A patch whose base_rev is not the tree's revision is
 // refused: it was written against a tree that has moved on.
+//
+// The effects the command writes must name nodes of the tree it makes.
 func Apply(t Tree, c Command, lim Limits) (Tree, error) {
+	next, err := apply(t, c, lim)
+	if err != nil || next.Root == nil {
+		return next, err
+	}
+	if err := checkMotions(t.Root, next.Root, c); err != nil {
+		return Tree{}, err
+	}
+	if err := checkEffects(t.Root, next.Root, c); err != nil {
+		return Tree{}, err
+	}
+	dropLostEffects(next.Root)
+	return next, nil
+}
+
+// apply is Apply for a person's prepared reaction, which was checked as the
+// agent wrote it.
+func apply(t Tree, c Command, lim Limits) (Tree, error) {
 	var root *Node
 	switch c.Kind {
 	case KindRender:
@@ -374,6 +399,7 @@ func updateProps(n *Node, props map[string]json.RawMessage) error {
 			fields[k] = v
 		}
 	}
+	detachText(n, fields, props)
 	fields["id"], _ = json.Marshal(n.ID)
 	fields["type"], _ = json.Marshal(n.Type)
 	// The children are read with the node: a check may hold a prop to

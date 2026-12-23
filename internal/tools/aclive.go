@@ -105,7 +105,7 @@ func applyLive(ctx context.Context, p RunPolicy) RunPolicy {
 	if st.latest == p.ACL || !sameSubject(st.latest.Subject, p.ACL.Subject) {
 		return p
 	}
-	return narrowPolicyByACL(ctx, p, st.within(p.ACL))
+	return NarrowPolicyByACL(ctx, p, st.within(p.ACL))
 }
 
 // sameSubject: the set a run carries is its live view's caller. A policy
@@ -115,13 +115,13 @@ func sameSubject(a, b authz.Subject) bool {
 	return a.TenantID == b.TenantID && a.ID == b.ID && a.TokenDefID == b.TokenDefID && a.Class == b.Class
 }
 
-// narrowPolicyByACL applies the run-start narrowings again, with eff: tools
+// NarrowPolicyByACL applies the run-start narrowings again, with eff: tools
 // it may not invoke leave the tool list (and are added to ACLRemovedTools),
 // volumes, keyspaces and skills narrow as NarrowVolumesByACL,
 // NarrowScopesByACL and NarrowSkillsByACL do, and eff becomes the set every
 // per-call question is asked of. Every slice is replaced, never written
 // through (p is a shallow copy of the ctx's policy).
-func narrowPolicyByACL(ctx context.Context, p RunPolicy, eff *authz.Effective) RunPolicy {
+func NarrowPolicyByACL(ctx context.Context, p RunPolicy, eff *authz.Effective) RunPolicy {
 	var removed []string
 	kept := make([]string, 0, len(p.Tools))
 	for _, name := range p.Tools {
@@ -277,7 +277,7 @@ func livePolicyFor(ctx context.Context, raw RunPolicy, st *liveState) RunPolicy 
 	if raw.ACL == nil || st.latest == raw.ACL || !sameSubject(st.latest.Subject, raw.ACL.Subject) {
 		return raw
 	}
-	return narrowPolicyByACL(ctx, raw, st.within(raw.ACL))
+	return NarrowPolicyByACL(ctx, raw, st.within(raw.ACL))
 }
 
 // diffNames is what a has and b lacks, and what b has and a lacks.

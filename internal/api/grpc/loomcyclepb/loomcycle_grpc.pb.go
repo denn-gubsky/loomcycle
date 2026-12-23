@@ -77,6 +77,7 @@ const (
 	Loomcycle_TokenLimit_FullMethodName                   = "/loomcycle.v1.Loomcycle/TokenLimit"
 	Loomcycle_RetentionOverride_FullMethodName            = "/loomcycle.v1.Loomcycle/RetentionOverride"
 	Loomcycle_TenantTelemetry_FullMethodName              = "/loomcycle.v1.Loomcycle/TenantTelemetry"
+	Loomcycle_ModelConfig_FullMethodName                  = "/loomcycle.v1.Loomcycle/ModelConfig"
 	Loomcycle_MergeSubjects_FullMethodName                = "/loomcycle.v1.Loomcycle/MergeSubjects"
 	Loomcycle_BindSubjectPrincipal_FullMethodName         = "/loomcycle.v1.Loomcycle/BindSubjectPrincipal"
 	Loomcycle_PlanOntology_FullMethodName                 = "/loomcycle.v1.Loomcycle/PlanOntology"
@@ -436,6 +437,21 @@ type LoomcycleClient interface {
 	//
 	// Mirrors GET/PUT/DELETE /v1/_telemetry and POST /v1/_telemetry:test.
 	TenantTelemetry(ctx context.Context, in *TenantTelemetryRequest, opts ...grpc.CallOption) (*TenantTelemetryResponse, error)
+	// ModelConfig reads and changes the model configuration while the service
+	// runs (RFC IU): aliases, tiers, user tiers, the default model and prices, for
+	// the deployment or for one tenant. One op-based RPC (op ∈ get|update|delete|
+	// revisions|restore|test|provider_models|set_policy).
+	//
+	// An admin for the deployment and any tenant, and the only one who sets a
+	// policy; a tenant operator for its own tenant (PERMISSION_DENIED otherwise,
+	// also for naming another, or where the operator turned self-service off). A
+	// refusal carries a google.rpc.ErrorInfo whose reason is the code HTTP
+	// returns; for a change the rules refuse (INVALID_ARGUMENT,
+	// invalid_model_config) a google.rpc.BadRequest names each entry (the first 4 KiB of them). A base
+	// revision that is no longer current is ABORTED (revision_conflict).
+	//
+	// Mirrors /v1/_model_config and the routes below it.
+	ModelConfig(ctx context.Context, in *ModelConfigRequest, opts ...grpc.CallOption) (*ModelConfigResponse, error)
 	// MergeSubjects folds one tenant ontology subject (duplicate) into another
 	// (survivor), each named by document id or natural key, in one transaction:
 	// the duplicate's facts move under the survivor, its statements are copied
@@ -1567,6 +1583,16 @@ func (c *loomcycleClient) TenantTelemetry(ctx context.Context, in *TenantTelemet
 	return out, nil
 }
 
+func (c *loomcycleClient) ModelConfig(ctx context.Context, in *ModelConfigRequest, opts ...grpc.CallOption) (*ModelConfigResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ModelConfigResponse)
+	err := c.cc.Invoke(ctx, Loomcycle_ModelConfig_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *loomcycleClient) MergeSubjects(ctx context.Context, in *MergeSubjectsRequest, opts ...grpc.CallOption) (*MergeSubjectsResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(MergeSubjectsResponse)
@@ -2599,6 +2625,21 @@ type LoomcycleServer interface {
 	//
 	// Mirrors GET/PUT/DELETE /v1/_telemetry and POST /v1/_telemetry:test.
 	TenantTelemetry(context.Context, *TenantTelemetryRequest) (*TenantTelemetryResponse, error)
+	// ModelConfig reads and changes the model configuration while the service
+	// runs (RFC IU): aliases, tiers, user tiers, the default model and prices, for
+	// the deployment or for one tenant. One op-based RPC (op ∈ get|update|delete|
+	// revisions|restore|test|provider_models|set_policy).
+	//
+	// An admin for the deployment and any tenant, and the only one who sets a
+	// policy; a tenant operator for its own tenant (PERMISSION_DENIED otherwise,
+	// also for naming another, or where the operator turned self-service off). A
+	// refusal carries a google.rpc.ErrorInfo whose reason is the code HTTP
+	// returns; for a change the rules refuse (INVALID_ARGUMENT,
+	// invalid_model_config) a google.rpc.BadRequest names each entry (the first 4 KiB of them). A base
+	// revision that is no longer current is ABORTED (revision_conflict).
+	//
+	// Mirrors /v1/_model_config and the routes below it.
+	ModelConfig(context.Context, *ModelConfigRequest) (*ModelConfigResponse, error)
 	// MergeSubjects folds one tenant ontology subject (duplicate) into another
 	// (survivor), each named by document id or natural key, in one transaction:
 	// the duplicate's facts move under the survivor, its statements are copied
@@ -3399,6 +3440,9 @@ func (UnimplementedLoomcycleServer) RetentionOverride(context.Context, *Retentio
 }
 func (UnimplementedLoomcycleServer) TenantTelemetry(context.Context, *TenantTelemetryRequest) (*TenantTelemetryResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method TenantTelemetry not implemented")
+}
+func (UnimplementedLoomcycleServer) ModelConfig(context.Context, *ModelConfigRequest) (*ModelConfigResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ModelConfig not implemented")
 }
 func (UnimplementedLoomcycleServer) MergeSubjects(context.Context, *MergeSubjectsRequest) (*MergeSubjectsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method MergeSubjects not implemented")
@@ -4288,6 +4332,24 @@ func _Loomcycle_TenantTelemetry_Handler(srv interface{}, ctx context.Context, de
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(LoomcycleServer).TenantTelemetry(ctx, req.(*TenantTelemetryRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Loomcycle_ModelConfig_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ModelConfigRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(LoomcycleServer).ModelConfig(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Loomcycle_ModelConfig_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(LoomcycleServer).ModelConfig(ctx, req.(*ModelConfigRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -5751,6 +5813,10 @@ var Loomcycle_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "TenantTelemetry",
 			Handler:    _Loomcycle_TenantTelemetry_Handler,
+		},
+		{
+			MethodName: "ModelConfig",
+			Handler:    _Loomcycle_ModelConfig_Handler,
 		},
 		{
 			MethodName: "MergeSubjects",

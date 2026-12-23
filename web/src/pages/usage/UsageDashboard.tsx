@@ -2,12 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   getUsage,
+  getUsageMedia,
   getUsageSpeed,
   listLimits,
   listUsers,
   type TokenLimit,
   type UsageAggregate,
   type UsageReportParams,
+  type UsageMedia,
   type UsageSpeed,
 } from "../../api";
 import { useFocusTenant, usePrincipal } from "../../components/Layout";
@@ -54,6 +56,8 @@ import {
 import { Donut, TimeChart, colorOf, usePalette } from "./charts";
 import { dateTimeFormat } from "../../lib/intlDate";
 import { dimWords, useCostNumbers, useCostT } from "../../i18n/cost";
+import { useSystemT } from "../../i18n/system";
+import { formatBytes } from "../snapshots/model";
 
 // UsageDashboard — the Usage pages (RFC FM), as the two-pane console of the
 // other pages: the reports on the left, the active one opened to its ranked
@@ -133,6 +137,7 @@ export default function UsageDashboard() {
   const [sp, setSp] = useSearchParams();
   const palette = usePalette();
   const t = useCostT();
+  const systemT = useSystemT();
   const nw = useCostNumbers();
   const words = useMemo(() => dimWords(t), [t]);
 
@@ -253,6 +258,29 @@ export default function UsageDashboard() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab, range, step, measure, compare, tenant, tierDim, filterKey]);
+
+  // The surface media store, on its own so it never holds the report back. It
+  // is one tenant's, whoever filled it, so a filter hides it; an admin looking
+  // at every tenant sees the shared one, which is all a one-tenant install
+  // has. A member may not read it.
+  const operator = isAdmin || principal.scopes.includes("substrate:tenant");
+  const wantsMedia = operator && tab === "overview" && filterKey === "{}";
+  const [media, setMedia] = useState<UsageMedia | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    setMedia(null);
+    if (!wantsMedia) return;
+    getUsageMedia(tenant || undefined)
+      .then((m) => {
+        if (!cancelled) setMedia(m);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [wantsMedia, tenant, tick]);
+  const everyTenant = isAdmin && !tenant;
+  const showMedia = media && (media.used_bytes > 0 || (media.enabled && !everyTenant)) ? media : null;
 
   // Display names for users, where the identity store knows them (D9). Best
   // effort: a viewer who may not list users sees subject ids.
@@ -707,6 +735,16 @@ export default function UsageDashboard() {
                   <Figure label={t("cost.usage.figure.backgroundShare")} value={nw.f.percent(bgTotal / allTotal, 0)} />
                 )}
                 {unpriced > 0 && <Figure label={t("cost.usage.figure.unpricedCalls")} value={nw.f.number(unpriced)} warn />}
+                {showMedia && (
+                  <Figure
+                    label={t(everyTenant ? "cost.usage.figure.mediaShared" : "cost.usage.figure.media")}
+                    value={t("cost.usage.figure.mediaOf", {
+                      used: formatBytes(showMedia.used_bytes, systemT, nw.f),
+                      limit: formatBytes(showMedia.limit_bytes, systemT, nw.f),
+                    })}
+                    warn={showMedia.used_bytes >= 0.9 * showMedia.limit_bytes}
+                  />
+                )}
               </div>
 
               {tab === "overview" && data.overview ? (

@@ -233,7 +233,7 @@ type RunInput struct {
 	AgentID string
 
 	// UserTier is the v0.8.2 user-facing-tier policy name. Empty
-	// falls through to cfg.UserTiers["default"] when configured.
+	// falls through to the tenant's "default" user tier when there is one.
 	// See internal/api/http/server.go resolveAgent for the overlay
 	// semantics and docs/PLAN.md → v0.8.2 for the full design.
 	UserTier string

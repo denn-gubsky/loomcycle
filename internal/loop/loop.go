@@ -752,7 +752,7 @@ type RunOptions struct {
 	// are NOT retried regardless of this setting — they're surfaced
 	// immediately so the caller can see the real cause.
 	//
-	// Sourced from cfg.UserTiers[req.user_tier].RetryAttempts on the
+	// Sourced from the tenant's user tier's RetryAttempts on the
 	// HTTP layer. The HTTP layer caps at 5 before passing to the loop.
 	MaxSameProviderRetries int
 
@@ -788,7 +788,7 @@ type PauseGate interface {
 }
 
 // FallbackPolicy controls the v0.8.2 runtime fallback path. The HTTP
-// server builds this from cfg.UserTiers[req.user_tier]; the gRPC
+// server builds this from the tenant's user tier; the gRPC
 // server does the same. Zero value disables fallback (preserves
 // v0.7.x error-out semantics).
 //

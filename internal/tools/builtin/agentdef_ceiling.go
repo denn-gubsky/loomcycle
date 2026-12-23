@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -1005,20 +1006,106 @@ func ceilDefScopes(ctx context.Context, name string, def mergedDef, base *merged
 // Code-js is decided on the provider the run resolves, not the raw field. A
 // model agent's rewritten prompt is not judged here: keeping the lineage's
 // grants is the documented fork contract.
-func (a *AgentDef) forkChangesCode(def, base mergedDef) bool {
-	return def.Code != base.Code || a.isCodeJS(a.resolvedProvider(def)) != a.isCodeJS(a.resolvedProvider(base))
+func (a *AgentDef) forkChangesCode(ctx context.Context, def, base mergedDef) bool {
+	if def.Code != base.Code {
+		return true
+	}
+	cfg := a.Cfg
+	if a.TenantConfig != nil {
+		var err error
+		if cfg, err = a.TenantConfig(ctx, tools.RunIdentity(ctx).TenantID); err != nil {
+			return true // which provider either runs on is unknown
+		}
+	}
+	if a.routeChangesCode(cfg, def, base) {
+		return true
+	}
+	// A run may be started on another tier than the definition's own.
+	for t := range namedTiers(cfg, def, base) {
+		d, b := def, base
+		d.Tier, d.Provider, d.Model = t, "", ""
+		b.Tier, b.Provider, b.Model = t, "", ""
+		if a.routeChangesCode(cfg, d, b) {
+			return true
+		}
+	}
+	return false
+}
+
+// namedTiers is every tier c or one of defs has a list for.
+func namedTiers(c *config.Config, defs ...mergedDef) map[string]bool {
+	tiers := map[string]bool{}
+	for _, d := range defs {
+		for t := range d.Models {
+			tiers[t] = true
+		}
+	}
+	if c == nil {
+		return tiers
+	}
+	for t := range c.Tiers {
+		tiers[t] = true
+	}
+	for _, ut := range c.UserTiers {
+		for t := range ut.Tiers {
+			tiers[t] = true
+		}
+	}
+	return tiers
+}
+
+// routeChangesCode reports whether the route of def and that of base differ in
+// what can run on them: a code body, a model or either. Where either may, which
+// one does is the same only if everything that chooses it is.
+func (a *AgentDef) routeChangesCode(c *config.Config, def, base mergedDef) bool {
+	code, model := a.codeRoutes(c, def)
+	baseCode, baseModel := a.codeRoutes(c, base)
+	if code != baseCode || model != baseModel {
+		return true
+	}
+	return code && model && (def.Tier != base.Tier || !reflect.DeepEqual(def.Models[def.Tier], base.Models[base.Tier]) ||
+		!slices.Equal(def.Providers, base.Providers) || !reflect.DeepEqual(def.Routing, base.Routing))
+}
+
+// codeRoutes reports whether a run of d can execute a code body, and whether it
+// can run on a model. A definition routed by its tier can reach every candidate
+// of the list it uses that is on one of its providers, so both may be true.
+func (a *AgentDef) codeRoutes(c *config.Config, d mergedDef) (code, model bool) {
+	if c == nil || d.Tier == "" || d.Provider != "" || d.Model != "" {
+		code = a.isCodeJS(resolvedProvider(c, d))
+		return code, !code
+	}
+	list := d.Models[d.Tier]
+	if len(list) == 0 {
+		list = slices.Clone(c.Tiers[d.Tier])
+		for _, ut := range c.UserTiers {
+			list = append(list, ut.Tiers[d.Tier]...)
+		}
+	}
+	for _, cand := range list {
+		provider, _, _ := config.ExpandModelAlias(c.Models, cand.Provider, cand.Model)
+		switch {
+		case len(d.Providers) > 0 && !slices.Contains(d.Providers, provider):
+		case a.isCodeJS(provider):
+			code = true
+		default:
+			model = true
+		}
+	}
+	// A tier with nothing to run executes no code.
+	return code, model || !code
 }
 
 // resolvedProvider is the provider a run of d resolves to, the way
 // config.ResolveAgentDefModel resolves it: the def's own, else the one its
 // `models:` alias names, else the defaults.
-func (a *AgentDef) resolvedProvider(d mergedDef) string {
-	if a.Cfg == nil {
+func resolvedProvider(c *config.Config, d mergedDef) string {
+	if c == nil {
 		return d.Provider
 	}
-	provider, _, _ := config.ExpandModelAlias(a.Cfg.Models, d.Provider, d.Model)
+	provider, _, _ := config.ExpandModelAlias(c.Models, d.Provider, d.Model)
 	if provider == "" {
-		provider = a.Cfg.Defaults.Provider
+		provider = c.Defaults.Provider
 	}
 	return provider
 }

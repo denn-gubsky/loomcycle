@@ -150,6 +150,7 @@ function stubServer() {
           models: [{ model: "claude-sonnet-5-5", calls: 9, duration_p50_ms: 2500, duration_p95_ms: 42000, ttft_p50_ms: 340, output_tokens_per_s: 61.4 }],
         });
       }
+      if (url.startsWith("/v1/_usage/media")) return json({ tenant_id: "acme", enabled: true, used_bytes: 12 * MB, limit_bytes: 2048 * MB });
       if (url.startsWith("/v1/_usage?")) {
         const q = new URLSearchParams(url.slice(url.indexOf("?") + 1));
         const group = q.get("group_by") ?? "";
@@ -238,7 +239,7 @@ async function select(el: HTMLElement, match: (name: string) => boolean) {
 describe("cost & models in the pseudo-locale", () => {
   it("TestCost_UsageOverviewHasNoUntranslatedText", async () => {
     stubServer();
-    const el = await render(pseudo(<UsageDashboard />), "/usage/overview?compare=1", "/usage/:tab?");
+    const el = await render(pseudo(<UsageDashboard />), "/usage/overview?compare=1&tenant=acme", "/usage/:tab?");
     expect(el.querySelector(".usage-table tbody tr")).not.toBeNull();
     expect(findUntranslatedText(el, { allow: ALLOW })).toEqual([]);
   });
