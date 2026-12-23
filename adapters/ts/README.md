@@ -653,7 +653,7 @@ What a tenant's runs resolve against is the operator's YAML, then the deployment
 
 ```ts
 const { revision } = await client.getModelConfig();
-const patch = { tiers: { middle: [{ provider: "openai", model: "gpt-5" }] } };
+const patch = { tiers: { middle: [{ provider: "openai", model: "gpt-5.4-mini" }] } };
 const { moves, warnings } = await client.updateModelConfig(patch, { dryRun: true });
 await client.updateModelConfig(patch, { baseRevision: revision });
 ```
