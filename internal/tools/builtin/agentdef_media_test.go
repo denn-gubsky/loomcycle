@@ -36,10 +36,11 @@ func TestAgentDef_MediaBlock(t *testing.T) {
 	}
 
 	for overlay, want := range map[string]string{
-		`{"profiles":["other"]}`:         "is not one of the operator's profiles",
-		`{"max_pictures_per_run":21}`:    "is above the operator's media.max_pictures_per_run (20)",
-		`{"max_pictures_per_run":-1}`:    "media.max_pictures_per_run must be >= 0",
-		`{"defaults":{"sound":"photo"}}`: "makes picture",
+		`{"profiles":["other"]}`:            "is not one of the operator's profiles",
+		`{"max_pictures_per_run":21}`:       "is above the operator's media.max_pictures_per_run (20)",
+		`{"max_audio_seconds_per_run":601}`: "is above the operator's media.max_audio_seconds_per_run (600)",
+		`{"max_pictures_per_run":-1}`:       "media.max_pictures_per_run must be >= 0",
+		`{"defaults":{"sound":"photo"}}`:    "makes picture",
 	} {
 		for _, op := range []string{
 			`{"op":"create","name":"other","overlay":{"tier":"middle","system_prompt":"s","media":` + overlay + `}}`,

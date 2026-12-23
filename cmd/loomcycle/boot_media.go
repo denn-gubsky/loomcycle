@@ -22,16 +22,25 @@ func buildMediaTool(cfg *config.Config, reg providerGetter, sched *concurrency.C
 	}
 	timeout := time.Duration(cfg.Media.TimeoutSeconds) * time.Second
 	images := map[string]providers.ImageGenerator{}
+	sounds := map[string]providers.AudioGenerator{}
 	engines := map[string]builtin.MediaEngine{}
 	for _, name := range cfg.Media.ProfileNames() {
 		ref := cfg.Models[cfg.Media.Profiles[name].Model]
-		g := images[ref.Provider]
-		if g == nil {
-			// One wrapper per provider: the built-in floor is its own.
-			g = lanegate.WrapImageGenerator(ref.Provider, liveImages{reg: reg, id: ref.Provider}, sched, timeout)
-			images[ref.Provider] = g
+		e := builtin.MediaEngine{Provider: ref.Provider, Model: ref.Model, License: ref.License}
+		live := liveGenerator{reg: reg, id: ref.Provider}
+		// One wrapper per provider and lane: the built-in floor is its own.
+		if ref.Kind == config.ModelKindAudioGenerator {
+			if sounds[ref.Provider] == nil {
+				sounds[ref.Provider] = lanegate.WrapAudioGenerator(ref.Provider, live, sched, timeout)
+			}
+			e.Sounds = sounds[ref.Provider]
+		} else {
+			if images[ref.Provider] == nil {
+				images[ref.Provider] = lanegate.WrapImageGenerator(ref.Provider, live, sched, timeout)
+			}
+			e.Images = images[ref.Provider]
 		}
-		engines[name] = builtin.MediaEngine{Provider: ref.Provider, Model: ref.Model, License: ref.License, Images: g}
+		engines[name] = e
 		if _, err := reg.Get(ref.Provider); err != nil {
 			slog.Warn("media: a profile's provider is not available, so its calls will fail", "profile", name, "provider", ref.Provider)
 			continue
@@ -45,14 +54,14 @@ type providerGetter interface {
 	Get(id string) (providers.Provider, error)
 }
 
-// liveImages finds the provider at each call, so one rebuilt by a config
-// reload (a new base_url or key) serves the next picture.
-type liveImages struct {
+// liveGenerator finds the provider at each call, so one rebuilt by a config
+// reload (a new base_url or key) serves the next one.
+type liveGenerator struct {
 	reg providerGetter
 	id  string
 }
 
-func (l liveImages) GenerateImage(ctx context.Context, req providers.ImageRequest) (providers.ImageResponse, error) {
+func (l liveGenerator) GenerateImage(ctx context.Context, req providers.ImageRequest) (providers.ImageResponse, error) {
 	p, err := l.reg.Get(l.id)
 	if err != nil {
 		return providers.ImageResponse{}, err
@@ -62,4 +71,16 @@ func (l liveImages) GenerateImage(ctx context.Context, req providers.ImageReques
 		return providers.ImageResponse{}, fmt.Errorf("provider %q makes no pictures", l.id)
 	}
 	return g.GenerateImage(ctx, req)
+}
+
+func (l liveGenerator) GenerateAudio(ctx context.Context, req providers.GenerateAudioRequest) (providers.GenerateAudioResponse, error) {
+	p, err := l.reg.Get(l.id)
+	if err != nil {
+		return providers.GenerateAudioResponse{}, err
+	}
+	g, ok := providers.As[providers.AudioGenerator](p)
+	if !ok {
+		return providers.GenerateAudioResponse{}, fmt.Errorf("provider %q makes no sounds", l.id)
+	}
+	return g.GenerateAudio(ctx, req)
 }

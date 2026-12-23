@@ -23,10 +23,11 @@ import (
 func TestMediaLedger_ChargesTheRunAndSumsItsTenantsMonth(t *testing.T) {
 	srv, st := newUsageTestServer(t)
 	l := srv.MediaLedger()
+	seconds := map[string]float64{store.UsagePurposeMusicGeneration: 30.5}
 	charge := func(ctx context.Context, purpose, currency string, cost float64) {
 		t.Helper()
 		if err := l.Charge(ctx, builtin.MediaCharge{Purpose: purpose, Provider: "cloud", Model: "nano",
-			InputTokens: 10, OutputTokens: 1100, Pieces: 1, Cost: cost, Currency: currency, Priced: true}); err != nil {
+			InputTokens: 10, OutputTokens: 1100, Pieces: 1, Seconds: seconds[purpose], Cost: cost, Currency: currency, Priced: true}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -51,6 +52,9 @@ func TestMediaLedger_ChargesTheRunAndSumsItsTenantsMonth(t *testing.T) {
 	}
 	if r := rows[0]; r.Purpose != store.UsagePurposeImageGeneration || r.Pieces != 1 || r.OutputTokens != 1100 || r.Cost != 0.5 ||
 		r.CredentialSource != "operator" || r.UserID != "u1" || r.AgentID != "clerk" || r.SessionID != "s1" {
+		t.Errorf("row = %+v", r)
+	}
+	if r := rows[1]; r.Purpose != store.UsagePurposeMusicGeneration || r.AudioSeconds != 30.5 {
 		t.Errorf("row = %+v", r)
 	}
 	from := time.Now().UTC().Add(-time.Hour)

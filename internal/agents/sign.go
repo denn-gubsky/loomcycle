@@ -449,7 +449,7 @@ func normalize(c *AgentContent) {
 		c.Speech = nil
 	}
 	// And for an empty media block.
-	if m := c.Media; m != nil && len(m.Profiles) == 0 && len(m.Defaults) == 0 && m.MaxPicturesPerRun == 0 && m.MaxCostPerRun == 0 {
+	if m := c.Media; m != nil && len(m.Profiles) == 0 && len(m.Defaults) == 0 && m.MaxPicturesPerRun == 0 && m.MaxAudioSecondsPerRun == 0 && m.MaxCostPerRun == 0 {
 		c.Media = nil
 	}
 	// And for an empty telemetry block.

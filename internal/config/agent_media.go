@@ -27,6 +27,9 @@ type AgentMedia struct {
 	Defaults map[string]string `json:"defaults,omitempty" yaml:"defaults"`
 	// MaxPicturesPerRun bounds this agent's own run. 0 = the operator's.
 	MaxPicturesPerRun int `json:"max_pictures_per_run,omitempty" yaml:"max_pictures_per_run"`
+	// MaxAudioSecondsPerRun bounds the sound of this agent's own run.
+	// 0 = the operator's.
+	MaxAudioSecondsPerRun int `json:"max_audio_seconds_per_run,omitempty" yaml:"max_audio_seconds_per_run"`
 	// MaxCostPerRun bounds what this agent's own run spends. 0 = the
 	// operator's: an agent cannot lift a cap, so 0 needs no meaning of its own.
 	MaxCostPerRun float64 `json:"max_cost_per_run,omitempty" yaml:"max_cost_per_run"`
@@ -43,7 +46,8 @@ func (a *AgentMedia) UnmarshalYAML(n *yaml.Node) error {
 // IsZero reports whether nothing is set, so an empty block collapses to nil and
 // an agent that never mentions it keeps its content hash.
 func (a *AgentMedia) IsZero() bool {
-	return a == nil || (len(a.Profiles) == 0 && len(a.Defaults) == 0 && a.MaxPicturesPerRun == 0 && a.MaxCostPerRun == 0)
+	return a == nil || (len(a.Profiles) == 0 && len(a.Defaults) == 0 && a.MaxPicturesPerRun == 0 &&
+		a.MaxAudioSecondsPerRun == 0 && a.MaxCostPerRun == 0)
 }
 
 // Clone returns a copy that shares nothing with a, or nil for an empty block.
@@ -83,6 +87,9 @@ func (a *AgentMedia) Validate() error {
 	if a.MaxPicturesPerRun < 0 {
 		return fmt.Errorf("media.max_pictures_per_run must be >= 0, got %d", a.MaxPicturesPerRun)
 	}
+	if a.MaxAudioSecondsPerRun < 0 {
+		return fmt.Errorf("media.max_audio_seconds_per_run must be >= 0, got %d", a.MaxAudioSecondsPerRun)
+	}
 	if a.MaxCostPerRun < 0 || math.IsNaN(a.MaxCostPerRun) || math.IsInf(a.MaxCostPerRun, 0) {
 		return fmt.Errorf("media.max_cost_per_run must be an amount >= 0, got %v", a.MaxCostPerRun)
 	}
@@ -120,6 +127,9 @@ func (c *Config) CheckAgentMedia(a *AgentMedia) error {
 	}
 	if a.MaxPicturesPerRun > op.MaxPicturesPerRun {
 		return fmt.Errorf("media.max_pictures_per_run (%d) is above the operator's media.max_pictures_per_run (%d): an agent may only lower it", a.MaxPicturesPerRun, op.MaxPicturesPerRun)
+	}
+	if a.MaxAudioSecondsPerRun > op.MaxAudioSecondsPerRun {
+		return fmt.Errorf("media.max_audio_seconds_per_run (%d) is above the operator's media.max_audio_seconds_per_run (%d): an agent may only lower it", a.MaxAudioSecondsPerRun, op.MaxAudioSecondsPerRun)
 	}
 	if a.MaxCostPerRun == 0 {
 		return nil
