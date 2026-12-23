@@ -596,6 +596,8 @@ type Server struct {
 	fluidLimits fluid.Limits
 	// fluidEffects carries one-off effects to surfaces' open pages.
 	fluidEffects *fluideffects.Hub
+	// fluidLotties keeps the last live Lottie files checked (RFC IR §4.9).
+	fluidLotties lottieCache
 	// fluidTiles serves the tiles of surfaces' maps (RFC HR §6); nil while
 	// workspace.surface.map_tiles is unset.
 	fluidTiles *fluidTiles

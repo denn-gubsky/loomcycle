@@ -56,12 +56,14 @@ const lottiePrelude = `
   const near = (x, y) => Math.abs(x - y) < 1.5;
   const drawn = (id) => until(() => svg(id) && svg(id).querySelector("path[fill]"));
   const scripts = () => document.querySelectorAll('script[src*="/lottie/"]').length;
-  const play = (e) => window.__emit("effect", { effects: [e] });
+  const play = (e, more) => window.__emit("effect", Object.assign({ effects: [e] }, more || {}));
 `
 
+// runLottieHarness frames the page in a client when reduce is set, which can
+// then say otherwise.
 func runLottieHarness(t *testing.T, js string, reduce bool, o browserOptions) {
 	t.Helper()
-	runClipHarness(t, strings.NewReplacer("{{L}}", harnessLottie, "{{BROKEN}}", harnessLottieBroken).Replace(lottiePrelude+js), reduce, false, o)
+	runClipHarness(t, strings.NewReplacer("{{L}}", harnessLottie, "{{BROKEN}}", harnessLottieBroken).Replace(lottiePrelude+js), reduce, reduce, o)
 }
 
 func TestShell_ALottiePlaysAndCanBePaused(t *testing.T) {
@@ -115,15 +117,25 @@ func TestShell_ALottiePlaysPartsAsEffects(t *testing.T) {
   await sleep(300);
   check(names("l").length === 1, "and sends no complete of its own, " + names("l").length);
 
+  // What another person's complete started here sends none either.
+  play({ lottie: "l", segment: [20, 25], speed: 9 }, { chained: true });
+  await sleep(300);
+  check(near(at("l"), 24) && names("l").length === 1, "a complete shared from another page is not answered with one, " + names("l").length + " at " + at("l"));
+
   play({ lottie: "l", segment: [50, 20], speed: 1 });
   check(await until(() => near(at("l"), 50)) && await until(() => near(at("l"), 20) || at("l") < 20), "a range from high to low plays backwards");
   await until(() => near(at("l"), 10)); // complete's effect again
   play({ lottie: "l", loop: true });
   check(await until(() => !button("l").hidden && at("l") > 12), "an effect that loops can be paused");
+  button("l").focus();
+  button("l").click();
+  check(button("l").getAttribute("aria-label") === "Play animation", "the button pauses it");
   play({ lottie: "l", stop: true });
   const held = at("l");
   await sleep(150);
   check(at("l") === held, "stop stops it where it is");
+  play({ lottie: "l", loop: true });
+  check(await until(() => at("l") !== held), "and a pause of what was stopped holds nothing back");
 
   play({ lottie: "idle", segment: [40, 50], speed: 1 });
   check(await until(() => at("idle") > 45), "an effect plays over one that loops");
@@ -140,6 +152,17 @@ func TestShell_UnderReducedMotionALottieWaits(t *testing.T) {
   check(near(at("l"), 0) && button("l").getAttribute("aria-label") === "Play animation" && !button("l").hidden, "at its first frame, with a button");
   button("l").click();
   check(await until(() => at("l") > 5), "which plays it");
+
+  // The client turns the person's choice off: what waited for it plays.
+  await draw([{ id: "still", type: "lottie", src: L, autoplay: false }]);
+  check(await drawn("still"), "another is drawn");
+  play({ lottie: "still", segment: "jump" });
+  await sleep(100);
+  check(near(at("still"), 0) && button("still").hidden, "it does not play");
+  window.parent.postMessage({ harness: "context", context: { reduced_motion: false } }, "*");
+  await sleep(200);
+  play({ lottie: "still", segment: "jump" });
+  check(await until(() => at("still") > 29), "it plays once less motion is no longer asked for");
 `, true, browserOptions{})
 }
 
@@ -150,6 +173,14 @@ func TestShell_ALottieThatCannotBeDrawnIsMarked(t *testing.T) {
   for (const id of ["bad", "gone", "unpinned"]) check(await until(() => "missing" in q(id).dataset), id + " is marked missing");
   check(!svg("bad"), "nothing half drawn stays");
   check(await drawn("l") && await until(() => at("l") > 2), "and the one beside them plays");
+
+  // A file replaced while its failure is still to come: the new one stays.
+  await draw([{ id: "x", type: "lottie", src: { media: "{{BROKEN}}" } }]);
+  await sleep(300);
+  await draw([{ id: "x", type: "lottie", src: L }]);
+  check(await drawn("x"), "the file that replaced it is drawn");
+  await sleep(1300);
+  check(svg("x") && !("missing" in q("x").dataset), "and outlives the old one's failure");
 `, false, browserOptions{})
 }
 

@@ -580,7 +580,11 @@ func fluidStream(x *exposureHandler, w http.ResponseWriter, r *http.Request, e s
 				if len(list) == 0 {
 					continue
 				}
-				if b, _ := json.Marshal(map[string]any{"effects": list}); !writeEvent("effect", b) || rc.Flush() != nil {
+				frame := map[string]any{"effects": list}
+				if play.Chained {
+					frame["chained"] = true
+				}
+				if b, _ := json.Marshal(frame); !writeEvent("effect", b) || rc.Flush() != nil {
 					return
 				}
 				quiet = time.Now()

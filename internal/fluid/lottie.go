@@ -73,3 +73,10 @@ func LottieFiles(t Tree) []string { return typeStrings(t, TypeLottie, SourceFile
 
 // LottieMedia lists the pinned hashes the drawn tree's animations name.
 func LottieMedia(t Tree) []string { return typeStrings(t, TypeLottie, SourceMedia) }
+
+// IsLottie is whether node id of t is a lottie node, whose only gesture is
+// complete.
+func IsLottie(t Tree, id string) bool {
+	n := FindNode(t, id)
+	return n != nil && n.Type == "lottie"
+}

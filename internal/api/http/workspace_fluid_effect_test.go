@@ -114,6 +114,20 @@ func TestFluidEffect_AGestureIsSharedWithTheOthers(t *testing.T) {
 	mustNotContain(t, "alice", f.alice.body(), []string{`"attention":"glow"}]}` + "\n\n"})
 }
 
+// What a lottie's complete shares says so: the animations it plays there send
+// no complete, or two pages could start each other's without end.
+func TestFluidEffect_WhatACompleteSharesIsMarkedChained(t *testing.T) {
+	f := newEffectFixture(t)
+	f.setSharedTree(t, strings.Replace(strings.Replace(effectTree, `"rev":3`, `"rev":4`, 1), `
+  {"id":"all"`, `
+  {"id":"cat","type":"lottie","src":{"file":"cat.json"},"on":{"complete":{"event":"over","share":true,"effects":[{"lottie":"cat"}]}}},
+  {"id":"all"`, 1))
+	if w := f.postAs(bob, sharedBase+fluidEventPath, "application/json", `{"node":"cat","name":"over"}`); w.Code != http.StatusAccepted {
+		t.Fatal(w.Code, w.Body.String())
+	}
+	f.alice.waitFor(t, `data: {"chained":true,"effects":[{"lottie":"cat"}]}`)
+}
+
 // A list sent to several people plays on each page as far as it shows its
 // nodes: without one hidden from the person, or one the gesture's own
 // reaction has just removed.

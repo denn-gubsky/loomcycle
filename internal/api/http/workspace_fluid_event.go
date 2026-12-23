@@ -191,7 +191,7 @@ func (s *Server) fluidShareEffects(ctx context.Context, in fluidEventIn, m fluid
 	if len(list) == 0 {
 		return
 	}
-	play := fluideffects.Play{Exposure: in.e.ID, Effects: list}
+	play := fluideffects.Play{Exposure: in.e.ID, Effects: list, Chained: fluid.IsLottie(in.stored, m.Node)}
 	if in.person.Agent == "" {
 		play.NotSubject = in.claimer
 	}

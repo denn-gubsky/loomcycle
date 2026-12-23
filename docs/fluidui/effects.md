@@ -13,7 +13,7 @@ An effect draws the eye to a node, plays a short sound or a part of a Lottie ani
 
 An effect is `{"motion": <node id>, "attention": "pulse" | "shake" | "glow", "delay_ms"?: 0..5000}`, with the words and the time of a node's own [`attention`](motion.md). Or it is a [sound](#sounds): `{"sound": <node id>, "volume"?: 0..1, "delay_ms"?}`, or a part of a [Lottie animation](lottie.md#as-an-effect): `{"lottie": <node id>, "segment"?, "loop"?, "speed"?, "delay_ms"?}` or `{"lottie": <node id>, "stop": true, "delay_ms"?}`. A list holds 1 to 8 of them.
 
-- **At a gesture**: `effects` on an `on` entry. The page plays the list as the person acts, before the event is sent and whether or not it is accepted. A viewer's page plays only those of what a viewer may do on their own page: tabs, dialogs, video and audio.
+- **At a gesture**: `effects` on an `on` entry. The page plays the list as the person acts, before the event is sent and whether or not it is accepted. A viewer's page plays only those of what a viewer may do on their own page: tabs, dialogs, video, audio and Lottie animations.
 - **On a data change**: `when` on any node but an `x-` one, a list of at most 2 of `{path, on, value?, effects}`, 16 in a tree. `path` is a JSON Pointer into the data. `on` is `change` (another value), `rise` or `fall` (a number that grew or shrank), or `equals` (the value became `value`: a string, a number or a boolean).
 
 ```json
