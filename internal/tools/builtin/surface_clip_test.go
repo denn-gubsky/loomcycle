@@ -357,7 +357,7 @@ func TestSetAsset_AClipIsNoPicture(t *testing.T) {
 		mt   string
 		size int
 		want string
-	}{{"text/vtt", 512<<10 + 1, "exceeds"}, {"audio/wav", MaxClipAssetBytes + 1, "exceeds"}, {"audio/wav", MaxClipAssetBytes, ""}, {"image/png", 8<<20 + 1, "exceeds"}, {"image/png", 8 << 20, ""}, {"image/svg+xml", 4, "unsupported"}, {"video/quicktime", 4, "unsupported"}} {
+	}{{"text/vtt", 512<<10 + 1, "exceeds"}, {"audio/wav", MaxClipAssetBytes + 1, "exceeds"}, {"audio/wav", MaxClipAssetBytes, ""}, {"image/png", 8<<20 + 1, "exceeds"}, {"image/png", 8 << 20, ""}, {"image/bmp", 4, "unsupported"}, {"video/quicktime", 4, "unsupported"}} {
 		_, r := docExec(t, d, f.ctx, fmt.Sprintf(`{"op":"set_asset","scope":"user","id":%q,"media_type":%q,"data":%q}`, id, c.mt, base64.StdEncoding.EncodeToString(make([]byte, c.size))))
 		if r.IsError != (c.want != "") || !strings.Contains(r.Text, c.want) {
 			t.Errorf("%s of %d bytes: %.200s", c.mt, c.size, r.Text)
