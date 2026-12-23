@@ -10,7 +10,7 @@
  * the boring fetch + error-translation machinery lives here.
  */
 
-import type { AuthzReason, CalcErrorCategory, TokenProvider } from "./types.js";
+import type { AuthzReason, CalcErrorCategory, ModelConfigIssue, TokenProvider } from "./types.js";
 import {
   AclDeniedError,
   AgentIDInUseError,
@@ -335,7 +335,10 @@ export async function raiseFromResponse(resp: Response): Promise<never> {
 
   switch (status) {
     case 400:
-      throw new InvalidArgumentError(msg, opts);
+      throw new InvalidArgumentError(msg, {
+        ...opts,
+        problems: opts.code === "invalid_model_config" ? modelConfigIssues(bodyObject(bodyText)?.problems) : undefined,
+      });
     case 401:
       throw new AuthError(msg, opts);
     case 403: {
@@ -377,7 +380,8 @@ export async function raiseFromResponse(resp: Response): Promise<never> {
       // caller-chosen names (a group called "session-ops"), which the
       // keyword matches below would misread.
       // So do a plan's refusals, whose messages quote entry names (RFC GQ P2.4).
-      if (opts.code !== undefined && (ACL_CONFLICT_CODES.has(opts.code) || ONTOLOGY_PLAN_CODES.has(opts.code)))
+      // And a model configuration saved by someone else in between.
+      if (opts.code !== undefined && (ACL_CONFLICT_CODES.has(opts.code) || ONTOLOGY_PLAN_CODES.has(opts.code) || opts.code === "revision_conflict"))
         throw new LoomcycleError(msg, opts);
       if (bodyLower.includes("already_pausing") || bodyLower.includes("already paused"))
         throw new AlreadyPausingError(msg, opts);
@@ -565,6 +569,21 @@ const ACL_CONFLICT_CODES: ReadonlySet<string> = new Set([
 /** The 409 codes of a destructive change to a tenant-ontology entry made without
  *  a current plan's fingerprint; the body's `fingerprint` is the current one. */
 const ONTOLOGY_PLAN_CODES: ReadonlySet<string> = new Set(["plan_required", "plan_stale"]);
+
+/** modelConfigIssues reads an `invalid_model_config` body's `problems`, keeping
+ *  only entries that name a path and a message. */
+function modelConfigIssues(v: unknown): ModelConfigIssue[] {
+  if (!Array.isArray(v)) return [];
+  const out: ModelConfigIssue[] = [];
+  for (const p of v) {
+    if (p === null || typeof p !== "object") continue;
+    const o = p as Record<string, unknown>;
+    const path = stringField(o.path);
+    const message = stringField(o.message);
+    if (path !== undefined && message !== undefined) out.push({ path, message });
+  }
+  return out;
+}
 
 /** aclReasons reads an `acl_denied` body's `reasons`, keeping only entries
  *  with the fields a reason always has: a proxy's or an older server's

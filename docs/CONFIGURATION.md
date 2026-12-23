@@ -36,6 +36,7 @@ Four terms are used with one meaning throughout:
 | Page | What it covers | Was section |
 |---|---|---|
 | <a id="0-why-this-doc-exists"></a><a id="1-the-four-resolution-axes-overview"></a><a id="2-resolution-precedence--decision-tree"></a><a id="3-pattern-1--single-provider-model-tiers--model-aliases"></a><a id="4-pattern-2--multiple-providers-model-tiers--model-names"></a><a id="5-pattern-3--single-provider-multiple-user-tiers"></a><a id="6-pattern-4--multiple-providers--multiple-user-tiers-production-grade"></a><a id="8-conflict-resolution--what-wins-when"></a>[Model routing](configuration/model-routing.md) | Tiers, aliases, user tiers, fallbacks, and what wins when they disagree. | 0, 1, 2, 3, 4, 5, 6, 8 |
+| [Changing models without a restart](configuration/tenant-models.md) | Aliases, tiers, user tiers and prices changed over the API, for the deployment or one tenant. |  |
 | <a id="6c-config-driven-providers--add-a-3rd-party-or-self-hosted-provider"></a>[Config-driven providers](configuration/custom-providers.md) | Add a third-party or self-hosted provider. | 6c |
 | <a id="6b-local-models-ollama--configuring--slow-model-advice"></a>[Local models (Ollama)](configuration/local-models.md) | Context window, timeouts and advice for slow models. | 6b |
 | <a id="history_preload--a-new-chat-starts-with-recent-history"></a>[Context and compaction](configuration/context-and-compaction.md) | What a long run keeps in its context, and what it drops. |  |
@@ -43,7 +44,7 @@ Four terms are used with one meaning throughout:
 | <a id="9g-model-kinds-and-the-decision-block"></a>[Model kinds and decision models](configuration/model-kinds.md) | Chat, decision and embedding models; the `decision:` block. | 9g |
 | <a id="9h-transcription--ocr-and-speech-to-text"></a>[Transcription](configuration/transcription.md) | OCR and speech-to-text. | 9h |
 | <a id="9i-speech--text-to-speech"></a>[Speech](configuration/speech.md) | Text-to-speech. | 9i |
-| <a id="9r-generated-media--pictures-media"></a>[Generated media](configuration/generated-media.md) | Pictures and vector drawings (`media:`). | 9r |
+| <a id="9r-generated-media--pictures-media"></a>[Generated media](configuration/generated-media.md) | Pictures, vector drawings and sounds (`media:`). | 9r |
 
 ## Agents and teams
 

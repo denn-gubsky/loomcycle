@@ -10,8 +10,9 @@ media type and size in its fields. Calling it again replaces the image.
 
 An SVG is not stored as you send it. The runtime writes a new one that keeps
 shapes, paths, text, gradients, patterns, clips, masks and `use` of a part of
-the same drawing. Scripts, style sheets, `style` attributes, animation, embedded
-pictures and links are left out, so set colours with attributes such as `fill`.
+the same drawing, and animation (`animate`, `set`, `animateTransform`,
+`animateMotion`) of its geometry, paint, opacity and transforms. Scripts, style
+sheets, `style` attributes, embedded pictures and links are left out, so set colours with attributes such as `fill`.
 A drawing with nothing visible left is refused.
 
 A chunk may also hold a clip for a surface (`Surface`): a video makes it a

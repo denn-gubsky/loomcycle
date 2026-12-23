@@ -137,6 +137,19 @@ GET /v1/_memorybackenddef/names	substrate:tenant	false	read def:memorybackend/*
 GET /v1/_metrics/runs/x	substrate:admin	false	read runtime:metrics
 GET /v1/_metrics/samples	substrate:admin	false	read runtime:metrics
 GET /v1/_metrics/summary	substrate:admin	false	read runtime:metrics
+DELETE /v1/_model_config	substrate:tenant	false	manage runtime:routing
+GET /v1/_model_config	substrate:tenant	false	read runtime:routing
+GET /v1/_model_config/providers/p/models	substrate:tenant	false	manage runtime:routing
+GET /v1/_model_config/providers/x/models	substrate:tenant	false	manage runtime:routing
+GET /v1/_model_config/revisions	substrate:tenant	false	read runtime:routing
+HEAD /v1/_model_config	substrate:tenant	false	read runtime:routing
+HEAD /v1/_model_config/providers/p/models	substrate:tenant	false	manage runtime:routing
+HEAD /v1/_model_config/providers/x/models	substrate:tenant	false	manage runtime:routing
+HEAD /v1/_model_config/revisions	substrate:tenant	false	read runtime:routing
+PATCH /v1/_model_config	substrate:tenant	false	manage runtime:routing
+POST /v1/_model_config:restore	substrate:tenant	false	manage runtime:routing
+POST /v1/_model_config:test	substrate:tenant	false	manage runtime:routing
+PUT /v1/_model_config/policy	substrate:admin	false	manage runtime:routing
 GET /v1/_models	substrate:tenant	false	read runtime:routing
 GET /v1/_oauth/authorize	substrate:admin	false	-
 GET /v1/_oauth/clients/x/logo	substrate:admin	false	-

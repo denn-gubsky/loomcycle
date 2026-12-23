@@ -64,6 +64,12 @@ var tenantConfinableTools = map[string]bool{
 	// also needs substrate:tenant by name (toolScope): where the
 	// tenant's traces go, with which of its credentials, is the operator's.
 	"telemetry": true,
+	// modelconfig: which models the tenant's runs use. The connector takes the
+	// tenant from the PRINCIPAL for anyone but an admin and refuses another one,
+	// the deployment's layer and the policy. It also needs substrate:tenant by
+	// name (toolScope): which provider sees the tenant's text is its operator's
+	// decision.
+	"modelconfig": true,
 	// ontology: merge_subjects folds one subject into another in the
 	// connector, which takes the tenant from the PRINCIPAL for anyone but an
 	// admin and checks write on both documents. It also needs substrate:tenant
@@ -512,6 +518,16 @@ var mcpToolTwins = map[string]mcpToolTwin{
 		"set":    {Method: "PUT", Path: "/v1/_telemetry"},
 		"delete": {Method: "DELETE", Path: "/v1/_telemetry"},
 		"test":   {Method: "POST", Path: "/v1/_telemetry:test"},
+	}},
+	"modelconfig": {DefaultOp: "get", Ops: map[string]mcpOpTwin{
+		"get":             {Method: "GET", Path: "/v1/_model_config"},
+		"update":          {Method: "PATCH", Path: "/v1/_model_config"},
+		"delete":          {Method: "DELETE", Path: "/v1/_model_config"},
+		"revisions":       {Method: "GET", Path: "/v1/_model_config/revisions"},
+		"restore":         {Method: "POST", Path: "/v1/_model_config:restore"},
+		"test":            {Method: "POST", Path: "/v1/_model_config:test"},
+		"provider_models": {Method: "GET", Path: "/v1/_model_config/providers/p/models"},
+		"set_policy":      {Method: "PUT", Path: "/v1/_model_config/policy"},
 	}},
 	"erasure": {DefaultOp: "report", Ops: map[string]mcpOpTwin{
 		"report":  {Method: "GET", Path: "/v1/_erasure"},

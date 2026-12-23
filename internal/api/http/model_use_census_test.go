@@ -43,6 +43,7 @@ var modelResolutionCallers = map[string]string{
 	"providerForModel":          "report",
 	"buildConfig":               "report",
 	"handleRouting":             "report",
+	"modelRoute":                "report",
 }
 
 func TestModelUse_EveryResolutionIsClassified(t *testing.T) {

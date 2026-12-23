@@ -2765,7 +2765,7 @@ func signFromMergedDef(name string, def mergedDef) string {
 	// Media is content-identifying: it decides what the agent's runs may make
 	// and spend.
 	if m := def.Media; !m.IsZero() {
-		c.Media = &agents.Media{Profiles: m.Profiles, Defaults: m.Defaults, MaxPicturesPerRun: m.MaxPicturesPerRun, MaxCostPerRun: m.MaxCostPerRun}
+		c.Media = &agents.Media{Profiles: m.Profiles, Defaults: m.Defaults, MaxPicturesPerRun: m.MaxPicturesPerRun, MaxAudioSecondsPerRun: m.MaxAudioSecondsPerRun, MaxCostPerRun: m.MaxCostPerRun}
 	}
 	// Telemetry is content-identifying, same as Speech (RFC GG P3).
 	if tl := def.Telemetry; !tl.IsZero() {

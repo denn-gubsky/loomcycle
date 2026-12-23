@@ -99,15 +99,15 @@
       local = {};
       data = {};
       els.clear();
-      dropClips();
-      settleMotion();
-      settleSounds();
       owned.clear();
       frames.clear();
       const p = document.createElement("p");
       p.className = "fl-closed";
       p.textContent = snap.closed ? "This surface is closed." : "Waiting for the agent…";
       root.replaceChildren(p);
+      dropClips();
+      settleMotion();
+      settleSounds();
       if (changed) hostTreeChanged(first);
       return;
     }
@@ -278,7 +278,7 @@
     // The person is typing in a field the new tree keeps: the field stays
     // where it is rather than leave with the whole surface.
     if ((kind === "fade" || kind === "slide") && focus && focus.kept) kind = "morph";
-    const draw = () => { render(); restoreFocus(focus); };
+    const draw = () => { render(); restoreFocus(focus); settleDrawings(); requestAnimationFrame(settleDrawings); };
     if (kind === "none" || reducedMotion()) return draw();
     if (document.startViewTransition) return viewTransition(kind, draw, dur);
     if (kind === "morph") return flip(draw, dur);
@@ -325,7 +325,7 @@
     }
     if (kind === "morph") vt.ready.then(() => staggerEntering(before, ms), () => {});
     const clear = () => { if (token === motionToken) delete de.dataset.flMotion; };
-    vt.finished.then(clear, clear);
+    vt.finished.then(clear, clear).then(settleDrawings);
   }
 
   // staggerEntering starts each new node's entrance a beat after the one
@@ -440,6 +440,9 @@
     g.classList.add("fl-ghost");
     Object.assign(g.style, { left: rect.left + "px", top: rect.top + "px", width: rect.width + "px", height: rect.height + "px" });
     document.body.appendChild(g);
+    // A copied drawing starts anew: it stands where the first one stood.
+    const moved = el.querySelectorAll(".fl-drawing > svg");
+    g.querySelectorAll(".fl-drawing > svg").forEach((d, i) => { d.setCurrentTime(moved[i].getCurrentTime()); d.pauseAnimations(); });
     const a = g.animate(LEAVE, { duration: ms * 0.7, easing: "ease-in", fill: "forwards" });
     a.onfinish = a.oncancel = () => g.remove();
   }
@@ -917,6 +920,7 @@
         setChildren(el, (node.children || []).map((c) => build(c, keep)));
       },
     },
+    gallery: { create: createGallery, update: drawGallery },
     card: {
       create: () => { const el = document.createElement("div"); el.className = "fl-card"; return el; },
       update: (el, node, keep) => {
@@ -1504,6 +1508,7 @@
   // again.
   function dismissDialog(el) {
     const st = drawn(el);
+    if (st.close) { st.close(); return; }
     const node = st.node;
     const own = node && owned.get("dialog:" + node.id);
     if (!node || !own || !own.value) return;
@@ -1540,6 +1545,12 @@
       const d = topDialog();
       if (!d) return;
       if (e.key === "Escape") { e.preventDefault(); dismissDialog(d); return; }
+      const { step } = drawn(d);
+      if (step && (e.key === "ArrowLeft" || e.key === "ArrowRight") && !e.altKey && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        step((e.key === "ArrowRight") !== isRTL() ? 1 : -1);
+        return;
+      }
       if (e.key !== "Tab") return;
       // The focus cycles within the dialog while it is open.
       // The page's own buttons end the cycle: they lie over the dialog, and
@@ -1548,10 +1559,10 @@
       const fs = focusables(d).concat(own);
       const at = fs.indexOf(document.activeElement);
       if (!fs.length) { e.preventDefault(); return; }
-      const step = e.shiftKey ? -1 : 1;
-      const to = at < 0 ? (e.shiftKey ? fs.length - 1 : 0) : (at + step + fs.length) % fs.length;
+      const by = e.shiftKey ? -1 : 1;
+      const to = at < 0 ? (e.shiftKey ? fs.length - 1 : 0) : (at + by + fs.length) % fs.length;
       // Between two of the dialog's own the browser moves it.
-      if (at < 0 || to !== at + step || own.includes(fs[at]) || own.includes(fs[to])) { e.preventDefault(); fs[to].focus(); }
+      if (at < 0 || to !== at + by || own.includes(fs[at]) || own.includes(fs[to])) { e.preventDefault(); fs[to].focus(); }
     });
     // Focus that leaves an open dialog (a click on nothing, a script of
     // the browser's) is taken back.
@@ -1566,9 +1577,9 @@
   // client's, else the browser's): en, uk and ru; any other reads en.
   // %1 and %2 stand for the values a string names (sayShell's args).
   const SHELL_TEXT = {
-    en: { close: "Close", pause_picture: "Pause animation", play_picture: "Play animation", pause_motion: "Pause motion", play_motion: "Play motion", sounds_off: "Turn sounds off", sounds_on: "Turn sounds on", sort: "Sort by %1", select_row: "Select", rating_of: "%1 of %2", step_of: "Step %1 of %2" },
-    uk: { close: "Закрити", pause_picture: "Призупинити анімацію", play_picture: "Відтворити анімацію", pause_motion: "Призупинити рух", play_motion: "Відновити рух", sounds_off: "Вимкнути звуки", sounds_on: "Увімкнути звуки", sort: "Сортувати за %1", select_row: "Вибрати", rating_of: "%1 з %2", step_of: "Крок %1 з %2" },
-    ru: { close: "Закрыть", pause_picture: "Приостановить анимацию", play_picture: "Воспроизвести анимацию", pause_motion: "Приостановить движение", play_motion: "Возобновить движение", sounds_off: "Выключить звуки", sounds_on: "Включить звуки", sort: "Сортировать по %1", select_row: "Выбрать", rating_of: "%1 из %2", step_of: "Шаг %1 из %2" },
+    en: { close: "Close", enlarge: "Enlarge %1", enlarge_nth: "Enlarge picture %1", previous: "Previous picture", next: "Next picture", pause_picture: "Pause animation", play_picture: "Play animation", pause_motion: "Pause motion", play_motion: "Play motion", sounds_off: "Turn sounds off", sounds_on: "Turn sounds on", sort: "Sort by %1", select_row: "Select", rating_of: "%1 of %2", step_of: "Step %1 of %2" },
+    uk: { close: "Закрити", enlarge: "Збільшити: %1", enlarge_nth: "Збільшити зображення %1", previous: "Попереднє зображення", next: "Наступне зображення", pause_picture: "Призупинити анімацію", play_picture: "Відтворити анімацію", pause_motion: "Призупинити рух", play_motion: "Відновити рух", sounds_off: "Вимкнути звуки", sounds_on: "Увімкнути звуки", sort: "Сортувати за %1", select_row: "Вибрати", rating_of: "%1 з %2", step_of: "Крок %1 з %2" },
+    ru: { close: "Закрыть", enlarge: "Увеличить: %1", enlarge_nth: "Увеличить изображение %1", previous: "Предыдущее изображение", next: "Следующее изображение", pause_picture: "Приостановить анимацию", play_picture: "Воспроизвести анимацию", pause_motion: "Приостановить движение", play_motion: "Возобновить движение", sounds_off: "Выключить звуки", sounds_on: "Включить звуки", sort: "Сортировать по %1", select_row: "Выбрать", rating_of: "%1 из %2", step_of: "Шаг %1 из %2" },
   };
   function shellText(key, args) {
     const lang = String(pageLocale()).toLowerCase().split("-")[0];
@@ -3754,12 +3765,24 @@
 
   const SVG_NS = "http://www.w3.org/2000/svg";
   const SVG_TAGS = new Set(["svg", "g", "path", "circle", "ellipse", "rect", "line", "polyline", "polygon", "text", "tspan",
-    "defs", "linearGradient", "radialGradient", "stop", "title", "desc", "clipPath", "mask", "pattern", "use", "symbol"]);
+    "defs", "linearGradient", "radialGradient", "stop", "title", "desc", "clipPath", "mask", "pattern", "use", "symbol",
+    "animate", "set", "animateTransform", "animateMotion", "mpath"]);
   const SVG_ATTRS = new Set(["viewBox", "width", "height", "x", "y", "x1", "y1", "x2", "y2", "cx", "cy", "r", "rx", "ry",
     "d", "points", "fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity", "stroke-linecap",
     "stroke-linejoin", "stroke-dasharray", "opacity", "transform", "id", "class", "offset", "stop-color", "stop-opacity",
     "gradientUnits", "gradientTransform", "font-size", "font-family", "font-weight", "text-anchor", "dominant-baseline",
-    "clip-path", "mask", "preserveAspectRatio", "href", "xlink:href", "xmlns", "xmlns:xlink", "role", "aria-label", "patternUnits"]);
+    "clip-path", "mask", "preserveAspectRatio", "href", "xlink:href", "xmlns", "xmlns:xlink", "role", "aria-label", "patternUnits",
+    "stroke-dashoffset", "attributeName", "begin", "end", "dur", "from", "to", "by", "values", "type", "path", "repeatCount", "repeatDur",
+    "calcMode", "keyTimes", "keySplines", "keyPoints", "rotate", "additive", "accumulate", "restart"]);
+
+  // The attributes an animation may change, and when one begins or ends.
+  const SVG_ANIMATED = new Set(["x", "y", "x1", "y1", "x2", "y2", "cx", "cy", "r", "rx", "ry", "width", "height", "viewBox", "d", "points",
+    "fill", "fill-opacity", "stroke", "stroke-width", "stroke-opacity", "stroke-dasharray", "stroke-dashoffset", "opacity",
+    "transform", "gradientTransform", "offset", "stop-color", "stop-opacity", "font-size"]);
+  const SVG_CLOCK = String.raw`(?:(?:\d+:)?\d\d:\d\d(?:\.\d+)?|(?:\d+(?:\.\d*)?|\.\d+)(?:h|min|s|ms)?)`;
+  const SVG_SPACE = String.raw`[ \t\r\n]*`;
+  const SVG_MOMENT_ITEM = String.raw`(?:indefinite|(?:[+-]${SVG_SPACE})?${SVG_CLOCK}|[A-Za-z0-9_]+\.(?:begin|end|click)(?:${SVG_SPACE}[+-]${SVG_SPACE}${SVG_CLOCK})?)`;
+  const SVG_MOMENT = new RegExp(`^${SVG_SPACE}${SVG_MOMENT_ITEM}(?:${SVG_SPACE};${SVG_SPACE}${SVG_MOMENT_ITEM})*${SVG_SPACE}(?:;${SVG_SPACE})?$`);
 
   // imageLayout sets an image's layout choices (RFC IR §4.3), each picked
   // from the lists the core checks them against; a value off the list (a
@@ -3845,6 +3868,113 @@
     return span;
   }
 
+  // --- gallery (RFC IR §4.3) ----------------------------------------------
+  // Tiles of one shape, each an image node's own element in a wrapper the
+  // gallery owns, over a button that enlarges it. The enlarged picture is
+  // drawn over the page as a dialog is, and is the page's own: it sends no
+  // event, and stays open across redraws while its image is there.
+  function createGallery() {
+    const el = document.createElement("div"); el.className = "fl-gallery";
+    const tiles = document.createElement("div"); tiles.className = "fl-gallery-tiles"; tiles.setAttribute("role", "list");
+    const viewer = buildDialog(); viewer.classList.add("fl-gallery-viewer");
+    const stage = types.image.create(); stage.classList.add("fl-gallery-stage");
+    const nav = document.createElement("div"); nav.className = "fl-gallery-nav";
+    const step = (key, mark) => {
+      const b = document.createElement("button"); b.type = "button"; b.className = "fl-gallery-step";
+      const m = document.createElement("span"); m.setAttribute("aria-hidden", "true"); m.textContent = mark;
+      b.appendChild(m);
+      sayShell(b, "aria", key);
+      return b;
+    };
+    const at = document.createElement("span"); at.className = "fl-gallery-at"; at.setAttribute("aria-live", "polite"); at.setAttribute("aria-atomic", "true");
+    // Its place for all, and its name for a screen reader.
+    const name = document.createElement("span"); name.className = "fl-gallery-name";
+    at.append(document.createElement("span"), name);
+    nav.append(step("previous", "\u2039"), at, step("next", "\u203A"));
+    viewer.querySelector(".fl-dialog-body").append(stage, nav);
+    el.append(tiles, viewer);
+    return el;
+  }
+
+  function drawGallery(el, node, keep) {
+    const st = drawn(el);
+    const [tiles, viewer] = el.children;
+    if (!st.tiles) { st.tiles = new Map(); st.at = null; }
+    st.kids = (Array.isArray(node.children) ? node.children : []).filter((c) => c && c.type === "image").map(withHost);
+    el.dataset.layout = node.layout === "row" ? "row" : "grid";
+    el.style.setProperty("--fl-cols", String(Number.isInteger(node.columns) ? Math.min(Math.max(node.columns, 1), 6) : 3));
+    const label = str(node.label);
+    if (label) tiles.setAttribute("aria-label", label); else tiles.removeAttribute("aria-label");
+    const aspect = IMAGE_ASPECTS.includes(node.aspect) ? node.aspect : "1:1";
+    setChildren(tiles, st.kids.map((c, i) => {
+      let t = st.tiles.get(c.id);
+      if (!t) {
+        t = document.createElement("div"); t.className = "fl-gallery-tile"; t.setAttribute("role", "listitem");
+        const b = document.createElement("button"); b.type = "button"; b.className = "fl-gallery-open"; b.dataset.flPart = "tile";
+        t.appendChild(b);
+        st.tiles.set(c.id, t);
+      }
+      const b = t.firstChild, name = str(c.alt) || str(c.caption);
+      sayShell(b, "aria", name ? "enlarge" : "enlarge_nth", [name || i + 1]);
+      b.onclick = (e) => { if (e.isTrusted) enlarge(el, c.id); };
+      // The tile's shape is the gallery's to set.
+      setChildren(t, [b, build(Object.assign({}, c, { width: "full", shape: null, aspect, fit: IMAGE_FITS.includes(c.fit) ? c.fit : "cover" }), keep)]);
+      return t;
+    }));
+    for (const id of [...st.tiles.keys()]) if (!st.kids.some((c) => c.id === id)) st.tiles.delete(id);
+
+    const vs = drawn(viewer);
+    vs.close = () => enlarge(el, null);
+    const panel = viewer.firstChild, close = panel.querySelector(".fl-dialog-close");
+    const [prev, , next] = panel.querySelector(".fl-gallery-nav").children;
+    if (label) panel.setAttribute("aria-label", label); else panel.removeAttribute("aria-label");
+    close.setAttribute("aria-label", shellText("close"));
+    close.onclick = (e) => { if (e.isTrusted) enlarge(el, null); };
+    prev.onclick = (e) => { if (e.isTrusted) stepGallery(el, -1); };
+    next.onclick = (e) => { if (e.isTrusted) stepGallery(el, 1); };
+    vs.step = (by) => stepGallery(el, by);
+    if (st.at !== null) enlarge(el, st.tiles.has(st.at) ? st.at : null);
+  }
+
+  // stepGallery enlarges the next picture, the first after the last.
+  function stepGallery(el, by) {
+    const { kids, at } = drawn(el);
+    const i = kids.findIndex((c) => c.id === at);
+    if (i >= 0 && kids.length > 1) enlarge(el, kids[(i + by + kids.length) % kids.length].id);
+  }
+
+  // enlarge shows the picture of image id over the page, or closes it (null).
+  function enlarge(el, id) {
+    const st = drawn(el), viewer = el.lastChild;
+    const stage = viewer.querySelector(".fl-gallery-stage"), nav = viewer.querySelector(".fl-gallery-nav");
+    const i = st.kids.findIndex((c) => c.id === id);
+    if (i < 0) {
+      // The focus goes to the picture the person stopped at, else back to
+      // where it was.
+      const tile = st.tiles.get(st.at);
+      if (tile) drawn(viewer).returnTo = tile.firstChild;
+      st.at = null;
+      setDialogOpen(viewer, false);
+      if (tile && document.activeElement === document.body) tile.firstChild.focus({ preventScroll: true });
+      releaseMoving(stage);
+      stage.replaceChildren();
+      delete stage.dataset.flPicture;
+      return;
+    }
+    st.at = id;
+    const was = !viewer.hidden;
+    types.image.update(stage, Object.assign({}, st.kids[i], { width: null, shape: null, aspect: null, fit: null }));
+    nav.hidden = st.kids.length < 2;
+    const said = nav.children[1], [place, name] = said.children;
+    sayShell(place, "text", "rating_of", [i + 1, st.kids.length]);
+    const alt = str(st.kids[i].alt);
+    if (name.textContent !== alt) name.textContent = alt;
+    setDialogOpen(viewer, true);
+    // The control in use may have gone with the last picture.
+    const a = document.activeElement;
+    if (was && (!viewer.contains(a) || (nav.hidden && nav.contains(a))) && topDialog() === viewer) viewer.firstChild.focus({ preventScroll: true });
+  }
+
   // --- moving pictures ----------------------------------------------------
   //
   // A GIF, APNG, WebP or AVIF that moves gets a button that pauses it, and
@@ -3853,9 +3983,11 @@
   // decodes its frames into a canvas. Where the browser has no ImageDecoder
   // (a page not served over https has none), or cannot decode the file, the
   // <img> plays and a canvas holding its first frame, which is all a canvas
-  // is ever given of an <img>, stands in while it is paused.
+  // is ever given of an <img>, stands in while it is paused. A drawing file
+  // that moves is always shown that way. One written in the tree is in the
+  // page, and is paused as it stands (watchDrawing).
   const moving = new Map(); // an image's figure -> its state
-  const MOVING_FILE = /\.(gif|png|webp|avif)$/i;
+  const MOVING_FILE = /\.(gif|png|webp|avif|svg)$/i;
   const MAX_CANVAS = 4096; // Safari draws nothing in a larger one
   const MAX_HEAD = 1 << 20; // as far as a file is read to see if it moves
   // How long the page waits for a file that sends nothing, and for one look
@@ -3867,6 +3999,7 @@
   function watchPicture(el, node) {
     const src = node.src && typeof node.src === "object" ? node.src : !node.svg && node.file ? { file: str(node.file) } : null;
     const img = el.firstElementChild, url = sourceURL(src);
+    if (!snapshotMode && img instanceof SVGSVGElement) { watchDrawing(el, img); return; }
     if (snapshotMode || !url || img.tagName !== "IMG" || (!src.media && !MOVING_FILE.test(src.file))) return;
     const still = reducedMotion(), poster = still && !!sourceURL(node.poster);
     const st = { el, img, url, alt: str(node.alt), poster, wrap: null, button: null, canvas: null, pic: poster ? null : img,
@@ -3897,6 +4030,42 @@
       }, { once: true });
     };
     watch();
+  }
+
+  // watchDrawing gives the drawing of el its button when it holds an
+  // animation. Under reduced motion it stands at its first moment.
+  function watchDrawing(el, drawing) {
+    if (!drawing.querySelector("animate, set, animateTransform, animateMotion")) return;
+    const st = { el, drawing, wrap: null, button: null, on: !reducedMotion(), asked: false, seen: true, turn: 0, look: new AbortController(), stood: null };
+    moving.set(el, st);
+    wrapMoving(st, drawing);
+    st.wrap.className = "fl-drawing";
+    st.wrap.prepend(drawing);
+    st.button.hidden = false;
+  }
+
+  // settleDrawing runs or stops st's drawing, afresh each time: Chrome does
+  // not start one put in during a view transition, and one the page moves
+  // plays on or goes back to its beginning, whatever it says of itself.
+  function settleDrawing(st, run) {
+    const d = st.drawing;
+    if (!d.isConnected) return;
+    if (run) {
+      d.pauseAnimations();
+      if (st.stood !== null) d.setCurrentTime(st.stood);
+      st.stood = null;
+      d.unpauseAnimations();
+      return;
+    }
+    if (st.stood === null) st.stood = !st.asked && reducedMotion() ? 0 : d.getCurrentTime();
+    d.unpauseAnimations();
+    d.pauseAnimations();
+    d.setCurrentTime(st.stood);
+  }
+
+  // settleDrawings does so once the page has drawn a tree.
+  function settleDrawings() {
+    for (const st of moving.values()) if (st.drawing) settleDrawing(st, mayMove(st));
   }
 
   // stays: the picture is drawn as it is.
@@ -3941,6 +4110,19 @@
     if (!bytes) return false;
     const type = pictureType(bytes);
     if (type === "image/gif" && !gifMoves(bytes)) return false;
+    if (type === "image/svg+xml") {
+      const root = /<svg\b[^>]*/.exec(new TextDecoder().decode(bytes));
+      st.vector = root && /\swidth\s*=\s*["']\s*[\d.]+(px)?\s*["']/.test(root[0]) ? "sized" : "fills";
+      if (!st.wrap) return true;
+      // Drawn anew, now that it is known to be one, from a copy at its first
+      // moment.
+      const first = new Image();
+      first.src = st.url;
+      await first.decode();
+      if (!st.poster && !st.asked) { st.pic = first; first.alt = st.alt; }
+      drawFirst(st);
+      return true;
+    }
     if (window.ImageDecoder) {
       let dec = null;
       try {
@@ -3969,7 +4151,8 @@
     if (ascii(b, 0, 4) === "GIF8") return "image/gif";
     if (ascii(b, 1, 4) === "PNG") return "image/png";
     if (ascii(b, 8, 12) === "WEBP") return "image/webp";
-    return ascii(b, 4, 8) === "ftyp" ? "image/avif" : "";
+    if (ascii(b, 4, 8) === "ftyp") return "image/avif";
+    return /^(\xEF\xBB\xBF)?\s*</.test(ascii(b, 0, 64)) ? "image/svg+xml" : "";
   }
 
   // gifMoves is whether a GIF has a second frame.
@@ -3995,6 +4178,9 @@
     switch (pictureType(b)) {
       case "image/gif":
         return true; // only its frames say
+      case "image/svg+xml":
+        // A workspace's own file may move by its style sheet too.
+        return /<(?:[\w-]+:)?(?:animate|set\b)|@(?:-\w+-)?keyframes/.test(new TextDecoder("latin1").decode(b)) || null;
       case "image/webp":
         return ascii(b, 12, 16) === "VP8X" && (b[20] & 2) !== 0;
       case "image/avif":
@@ -4075,10 +4261,19 @@
   // The button shows once the picture is known to move.
   function holdMoving(st) {
     if (st.wrap) return;
-    const wrap = st.wrap = document.createElement("div"), b = st.button = document.createElement("button");
     st.canvas = document.createElement("canvas");
-    wrap.className = "fl-moving";
     if (st.alt) { st.canvas.setAttribute("role", "img"); st.canvas.setAttribute("aria-label", st.alt); }
+    st.img.style.visibility = "";
+    wrapMoving(st, st.img);
+    drawFirst(st);
+    st.wrap.prepend(st.poster ? st.img : st.canvas);
+    settleMoving();
+  }
+
+  // wrapMoving puts a box with the button, hidden, in the place of shown.
+  function wrapMoving(st, shown) {
+    const wrap = st.wrap = document.createElement("div"), b = st.button = document.createElement("button");
+    wrap.className = "fl-moving";
     b.type = "button";
     b.className = "fl-moving-button";
     b.hidden = true;
@@ -4088,10 +4283,8 @@
       st.on = !st.on;
       settleMoving();
     };
-    st.img.style.visibility = "";
-    st.img.replaceWith(wrap);
-    drawFirst(st);
-    wrap.append(st.poster ? st.img : st.canvas, b);
+    shown.replaceWith(wrap);
+    wrap.append(b);
     if (!movingSight && typeof IntersectionObserver === "function") {
       movingSight = new IntersectionObserver((entries) => {
         for (const e of entries) for (const x of moving.values()) if (x.wrap === e.target) x.seen = e.isIntersecting;
@@ -4099,13 +4292,22 @@
       });
     }
     if (movingSight) movingSight.observe(wrap);
-    settleMoving();
   }
 
   // drawFirst draws the first frame from the <img>, which needs no decoder.
   function drawFirst(st) {
-    if (st.pic && st.pic.naturalWidth) drawInto(st.canvas, st.pic, st.pic.naturalWidth, st.pic.naturalHeight);
+    if (!st.pic || !st.pic.naturalWidth) return;
+    let w = st.pic.naturalWidth, h = st.pic.naturalHeight;
+    if (st.vector) {
+      // Its own size says nothing of the size it is shown at.
+      if (st.vector === "sized") st.wrap.style.setProperty("--fl-natural", w + "px"); else { st.wrap.dataset.fill = ""; st.wrap.style.setProperty("--fl-ratio", w / h); }
+      const k = Math.max(1, 1440 / Math.max(w, h));
+      w *= k; h *= k;
+    }
+    drawInto(st.canvas, st.pic, w, h);
   }
+
+  function mayMove(st) { return st.on && st.seen && host.visible !== false; }
 
   // settleMoving starts and stops the moving pictures: each moves while the
   // person lets it and can see it.
@@ -4118,6 +4320,7 @@
         sayShell(st.button, "aria", word);
         st.button.textContent = st.on ? "\u275A\u275A" : "\u25B6\uFE0E";
       }
+      if (st.drawing) { settleDrawing(st, mayMove(st)); continue; }
       // Its poster stands for it until the person first plays it.
       if (st.on) st.poster = false;
       if (!st.dec && !st.pic && !st.poster) {
@@ -4131,7 +4334,7 @@
         // The button stays where it is, and keeps the focus.
         st.wrap.firstChild.replaceWith(show);
       }
-      const run = !!st.dec && st.on && st.seen && host.visible !== false;
+      const run = !!st.dec && mayMove(st);
       if (run && !st.running) playMoving(st);
       if (!run && st.running) { st.turn++; st.running = false; }
     }
@@ -4620,7 +4823,10 @@
   // dropClips lets go of every clip and moving picture the tree no longer
   // has.
   function dropClips() {
-    for (const el of [...moving.keys()]) if (els.get(el.dataset.flId) !== el) releaseMoving(el);
+    for (const el of [...moving.keys()]) {
+      const stage = el.classList.contains("fl-gallery-stage"); // an enlarged picture is no node's element
+      if (stage ? !el.isConnected : els.get(el.dataset.flId) !== el) releaseMoving(el);
+    }
     for (const st of [...lotties.values()]) if (els.get(st.node.id) !== st.el) dropLottie(st);
     for (const st of [...clips]) {
       if (els.get(st.el.dataset.flId) === st.el) continue;
@@ -4878,10 +5084,18 @@
   function copy(src) {
     if (!SVG_TAGS.has(src.localName)) return null;
     const el = document.createElementNS(SVG_NS, src.localName);
+    let follows = 0;
     for (const a of src.attributes) {
       const name = a.name;
       const v = a.value;
       if (!SVG_ATTRS.has(name) || !keepSVGValue(name, v)) continue;
+      if (name === "begin" || name === "end") {
+        // Each may follow one other animation. Two that follow each other
+        // twice over begin more often without end, and Chrome's tab dies.
+        const n = (v.match(/\.(?:begin|end)/g) || []).length;
+        if (follows + n > 1) continue;
+        follows += n;
+      }
       el.setAttribute(name === "xlink:href" ? "href" : name, v);
     }
     for (const c of src.childNodes) {
@@ -4895,6 +5109,9 @@
   function keepSVGValue(name, v) {
     const local = /^url\(\s*#[A-Za-z0-9_-]+\s*\)$/i.test(v.trim());
     if ((name === "href" || name === "xlink:href") && !/^#[A-Za-z0-9_-]+$/.test(v)) return false;
+    if (name === "attributeName") return SVG_ANIMATED.has(v);
+    if (name === "begin" || name === "end") return SVG_MOMENT.test(v);
+    if (["from", "to", "by", "values"].includes(name) && /url\s*\(|inherit|unset|revert/i.test(v)) return false;
     // These attributes are read as CSS, where \75rl( is url(.
     if (v.includes("\\")) return false;
     if (/url\s*\(/i.test(v) && !local) return false;
@@ -5474,6 +5691,8 @@
       if (componentType(el.dataset.flType || "")) { add(id, "skipped"); continue; }
       const r = el.getBoundingClientRect();
       if (r.width === 0 && r.height === 0) continue;
+      // A row gallery scrolls sideways: its tiles are meant to pass the edge.
+      if (el.closest('.fl-gallery[data-layout="row"] > .fl-gallery-tiles')) wide.delete(el);
       const leaf = !el.querySelector("[data-fl-id]");
       // The deepest node that is too wide: its own fault, not its parent's.
       if (wide.has(el) && ![...el.querySelectorAll("[data-fl-id]")].some((k) => wide.has(k))) add(id, "overflow_x");

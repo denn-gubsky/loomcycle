@@ -1,0 +1,1 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10"><rect width="20" height="10" fill="#f00"><animate attributeName="fill" values="#f00;#0f0;#00f;#ff0" calcMode="discrete" dur="0.8s" repeatCount="indefinite"/></rect></svg>

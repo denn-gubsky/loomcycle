@@ -27,6 +27,7 @@ func TestSign_Media_IsContentIdentifyingAndAbsentIsStable(t *testing.T) {
 		"profiles": {Profiles: []string{"photo"}},
 		"defaults": {Defaults: map[string]string{"picture": "photo"}},
 		"pictures": {MaxPicturesPerRun: 3},
+		"seconds":  {MaxAudioSecondsPerRun: 3},
 		"cost":     {MaxCostPerRun: 0.5},
 	} {
 		c := base

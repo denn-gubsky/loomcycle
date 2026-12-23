@@ -98,3 +98,38 @@ func TestImageGenerator_TheWaitIsNotTheCallsTime(t *testing.T) {
 		t.Errorf("err = %v, want the timeout", err)
 	}
 }
+
+// fakeSounds is fakeImages for sounds.
+type fakeSounds struct{ *fakeImages }
+
+func (f fakeSounds) GenerateAudio(ctx context.Context, _ providers.GenerateAudioRequest) (providers.GenerateAudioResponse, error) {
+	_, err := f.GenerateImage(ctx, providers.ImageRequest{})
+	return providers.GenerateAudioResponse{}, err
+}
+
+func TestAudioGenerator_TakesItsOwnLaneAndHasADeadline(t *testing.T) {
+	sched := kindLane(config.ModelKindAudioGenerator, concurrency.LaneConfig{MaxConcurrent: 1})
+	f := newFakeImages()
+	g := WrapAudioGenerator("p", fakeSounds{f}, sched, 200*time.Millisecond)
+	ask := func() <-chan error {
+		ch := make(chan error, 1)
+		go func() {
+			_, err := g.GenerateAudio(context.Background(), providers.GenerateAudioRequest{Model: "m"})
+			ch <- err
+		}()
+		return ch
+	}
+	first := ask()
+	<-f.started
+	second := ask()
+	waitKind(t, sched, config.ModelKindAudioGenerator, "one waiting", func(s concurrency.LaneStats) bool { return s.Queued == 1 })
+	// The first ends at its deadline and gives the slot back.
+	if err := recv(t, "the first call", first); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("the first call: %v", err)
+	}
+	<-f.started
+	close(f.gate)
+	if err := recv(t, "the second call", second); err != nil {
+		t.Errorf("the second call: %v", err)
+	}
+}

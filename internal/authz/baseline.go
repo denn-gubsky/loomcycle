@@ -86,9 +86,9 @@ func mcpTools(names ...string) []string {
 }
 
 // memberMCPTools is what the per-tool gate admits a non-isolated member to:
-// the tenant-confinable tools less the fourteen that need substrate:tenant by
-// name (retention_override, telemetry, crypto, groupdef, acldef, aclbinding,
-// clientdef, ontology, erasure, operatortokendef, egressroutedef,
+// the tenant-confinable tools less the fifteen that need substrate:tenant by
+// name (retention_override, telemetry, modelconfig, crypto, groupdef, acldef,
+// aclbinding, clientdef, ontology, erasure, operatortokendef, egressroutedef,
 // outboundwebhookdef, designsystemdef, fontdef).
 var memberMCPTools = []string{
 	"spawn_run", "spawn_runs", "cancel_run", "get_run", "compact_run", "retune_run", "review_run",
@@ -104,8 +104,8 @@ var memberMCPTools = []string{
 	"review",
 }
 
-// tenantMCPTools is what it admits a tenant operator to: every
-// tenant-confinable tool, the token tool among them (its own tenant's scrape
+// tenantMCPTools is what it admits a tenant operator to besides those: every
+// other tenant-confinable tool, the token tool among them (its own tenant's scrape
 // tokens only). The runtime-global ones (snapshots, pause and resume, the
 // resolver probe, the all-channel list) stay the admin's.
 //
@@ -113,7 +113,7 @@ var memberMCPTools = []string{
 // workspace worker, so a member reaches it only when an operator grants it
 // `invoke mcp-tool:workspace` through an access-control list (RFC GW P9,
 // D-P9-13 as ruled by the owner on 2026-11-23).
-var tenantMCPTools = append([]string{"retention_override", "telemetry", "crypto", "groupdef", "acldef", "aclbinding", "clientdef", "ontology", "erasure", "operatortokendef", "egressroutedef", "outboundwebhookdef", "designsystemdef", "fontdef", "workspace"}, memberMCPTools...)
+var tenantMCPTools = []string{"retention_override", "telemetry", "modelconfig", "crypto", "groupdef", "acldef", "aclbinding", "clientdef", "ontology", "erasure", "operatortokendef", "egressroutedef", "outboundwebhookdef", "designsystemdef", "fontdef", "workspace"}
 
 // selfTokenRule is every user's say over its own credentials (RFC FA P5):
 // approving a device login, which mints a token for the approver themselves
@@ -134,6 +134,8 @@ func Baselines() map[string]ACL {
 			Rules: append(allowAll("agent", "volume", "tool", "skill", "mcp", "a2a", "client", "localapi",
 				"memory", "sqlmem", "document", "history", "channel", "team", "credential", "crypto", "model", "tier",
 				"gateway", "evaluation", "run", "transport", "git", "surface"),
+				// Two rules, because one holds at most MaxResourcesPerRule tools.
+				Rule{Effect: Allow, Actions: []string{"invoke"}, Resources: mcpTools(memberMCPTools...)},
 				Rule{Effect: Allow, Actions: []string{"invoke"}, Resources: mcpTools(tenantMCPTools...)},
 				// Every definition family; `manage` (the firing controls)
 				// on schedules only — the webhook test and delivery views

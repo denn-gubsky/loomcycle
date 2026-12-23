@@ -635,6 +635,29 @@ for (const e of entries.filter((e) => e.active_def_id)) {
 | `getRouting()` | `Promise<RoutingResponse>` | Per user tier × tier, the ordered provider/model cascade with live availability and the `selected` candidate. Tenant-readable; a non-admin gets no raw `last_error`, and under the operator-key gate only providers it can key. `GET /v1/_routing`. |
 | `listProviderModels(providerId)` | `Promise<ProviderModelsResponse>` | A live listing from the provider. **Admin token only** — a tenant token gets a 403 `LoomcycleError`; fall back to `listModels()` plus free-text entry. `GET /v1/_providers/{id}/models`. |
 
+### Changing models without a restart
+
+What a tenant's runs resolve against is the operator's YAML, then the deployment's changes, then the tenant's own. These methods read and change the last two; the next run uses a change. For an admin or a tenant operator.
+
+| Method | Returns | Notes |
+|---|---|---|
+| `getModelConfig(opts?)` | `Promise<ModelConfigResult>` | The layer, what runs resolve against with the source of each entry, the providers and whose key each uses, the agents and where each runs. `GET /v1/_model_config`. |
+| `updateModelConfig(patch, {baseRevision, dryRun?})` | `Promise<ModelConfigResult>` | A merge patch; `null` takes an entry out. `dryRun: true` stores nothing and answers with `moves` and `warnings`. A save someone else's save overtook throws with code `revision_conflict`; one the rules refuse throws `InvalidArgumentError` with `problems`. `PATCH /v1/_model_config`. |
+| `deleteModelConfig(opts?)` | `Promise<ModelConfigResult>` | Inherit everything again. `DELETE /v1/_model_config`. |
+| `listModelConfigRevisions(opts?)`, `restoreModelConfig(revision, opts?)` | `Promise<ModelConfigResult>` | The history, and going back to one of its entries. |
+| `testModel({provider?, model}, opts?)` | `Promise<ModelConfigTest>` | One short, **charged** call on the key the tenant's runs would use. A failure is `ok: false`, not an exception. |
+| `listModelConfigProviderModels(provider, opts?)` | `Promise<string[]>` | What the provider lists on that key, within the tenant's policy. |
+| `setModelConfigPolicy(policy, {tenant?})` | `Promise<ModelConfigResult>` | What a tenant may change; `null` takes its own policy away. **Admin token only.** |
+
+`opts` names the layer: `{ tenant }` (an admin's choice; otherwise the caller's own) or `{ scope: "deployment" }`.
+
+```ts
+const { revision } = await client.getModelConfig();
+const patch = { tiers: { middle: [{ provider: "openai", model: "gpt-5.4-mini" }] } };
+const { moves, warnings } = await client.updateModelConfig(patch, { dryRun: true });
+await client.updateModelConfig(patch, { baseRevision: revision });
+```
+
 Store an alias from `listModels()` on an agent or fork rather than the model it names: the agent then follows the operator's retarget of the alias.
 
 ### Def name listings

@@ -233,6 +233,11 @@ class LoomcycleStub:
                 request_serializer=loomcycle__pb2.TenantTelemetryRequest.SerializeToString,
                 response_deserializer=loomcycle__pb2.TenantTelemetryResponse.FromString,
                 _registered_method=True)
+        self.ModelConfig = channel.unary_unary(
+                '/loomcycle.v1.Loomcycle/ModelConfig',
+                request_serializer=loomcycle__pb2.ModelConfigRequest.SerializeToString,
+                response_deserializer=loomcycle__pb2.ModelConfigResponse.FromString,
+                _registered_method=True)
         self.MergeSubjects = channel.unary_unary(
                 '/loomcycle.v1.Loomcycle/MergeSubjects',
                 request_serializer=loomcycle__pb2.MergeSubjectsRequest.SerializeToString,
@@ -1081,6 +1086,26 @@ class LoomcycleServicer:
         written is not made (UNAVAILABLE).
 
         Mirrors GET/PUT/DELETE /v1/_telemetry and POST /v1/_telemetry:test.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ModelConfig(self, request, context):
+        """ModelConfig reads and changes the model configuration while the service
+        runs (RFC IU): aliases, tiers, user tiers, the default model and prices, for
+        the deployment or for one tenant. One op-based RPC (op ∈ get|update|delete|
+        revisions|restore|test|provider_models|set_policy).
+
+        An admin for the deployment and any tenant, and the only one who sets a
+        policy; a tenant operator for its own tenant (PERMISSION_DENIED otherwise,
+        also for naming another, or where the operator turned self-service off). A
+        refusal carries a google.rpc.ErrorInfo whose reason is the code HTTP
+        returns; for a change the rules refuse (INVALID_ARGUMENT,
+        invalid_model_config) a google.rpc.BadRequest names each entry (the first 4 KiB of them). A base
+        revision that is no longer current is ABORTED (revision_conflict).
+
+        Mirrors /v1/_model_config and the routes below it.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -2353,6 +2378,11 @@ def add_LoomcycleServicer_to_server(servicer, server):
                     servicer.TenantTelemetry,
                     request_deserializer=loomcycle__pb2.TenantTelemetryRequest.FromString,
                     response_serializer=loomcycle__pb2.TenantTelemetryResponse.SerializeToString,
+            ),
+            'ModelConfig': grpc.unary_unary_rpc_method_handler(
+                    servicer.ModelConfig,
+                    request_deserializer=loomcycle__pb2.ModelConfigRequest.FromString,
+                    response_serializer=loomcycle__pb2.ModelConfigResponse.SerializeToString,
             ),
             'MergeSubjects': grpc.unary_unary_rpc_method_handler(
                     servicer.MergeSubjects,
@@ -3782,6 +3812,33 @@ class Loomcycle:
             '/loomcycle.v1.Loomcycle/TenantTelemetry',
             loomcycle__pb2.TenantTelemetryRequest.SerializeToString,
             loomcycle__pb2.TenantTelemetryResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ModelConfig(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/loomcycle.v1.Loomcycle/ModelConfig',
+            loomcycle__pb2.ModelConfigRequest.SerializeToString,
+            loomcycle__pb2.ModelConfigResponse.FromString,
             options,
             channel_credentials,
             insecure,

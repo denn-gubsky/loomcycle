@@ -255,6 +255,16 @@ func sameFormat(want, got Format, i int) error {
 	return nil
 }
 
+// WriteWAV is pcm, whole frames of f, as a canonical WAV file.
+func WriteWAV(f Format, pcm []byte) ([]byte, error) {
+	if len(pcm) > riffMaxBody {
+		return nil, ErrTooLarge
+	}
+	out := make([]byte, wavHeaderSize, wavHeaderSize+len(pcm))
+	putHeader(out, f, uint32(len(pcm)))
+	return append(out, pcm...), nil
+}
+
 // putHeader writes a canonical 44-byte PCM WAV header for dataSize bytes of
 // samples into h.
 func putHeader(h []byte, f Format, dataSize uint32) {
