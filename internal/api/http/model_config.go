@@ -14,8 +14,10 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
+	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/modelconfig"
+	"github.com/denn-gubsky/loomcycle/internal/runner"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
 
@@ -45,9 +47,24 @@ type modelConfigCall struct {
 func (s *Server) ModelConfig(ctx context.Context, req connector.ModelConfigRequest) (connector.ModelConfigResult, error) {
 	res, err := s.modelConfigDo(ctx, req)
 	if err != nil {
-		return connector.ModelConfigResult{}, modelConfigErr(err)
+		return connector.ModelConfigResult{}, modelConfigPublicErr(ctx, modelConfigErr(err))
 	}
 	return res, nil
+}
+
+// modelConfigPublicErr passes a refusal every transport knows, and keeps the
+// text of any other error here, for all of them at once.
+func modelConfigPublicErr(ctx context.Context, err error) error {
+	var (
+		denied *errACLDenied
+		over   *connector.TokenLimitError
+	)
+	if connector.ModelConfigErrorCode(err) != "" || errors.As(err, &denied) || errors.As(err, &over) ||
+		errors.Is(err, runner.ErrRateLimited) || concurrency.IsPerUserQuotaExhausted(err) {
+		return err
+	}
+	slog.ErrorContext(ctx, "model configuration request failed", "err", err)
+	return connector.WithMessage(connector.ErrModelConfigFailed, "the model configuration request failed")
 }
 
 func (s *Server) modelConfigDo(ctx context.Context, req connector.ModelConfigRequest) (connector.ModelConfigResult, error) {

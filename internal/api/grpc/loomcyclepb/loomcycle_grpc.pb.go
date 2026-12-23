@@ -447,7 +447,7 @@ type LoomcycleClient interface {
 	// also for naming another, or where the operator turned self-service off). A
 	// refusal carries a google.rpc.ErrorInfo whose reason is the code HTTP
 	// returns; for a change the rules refuse (INVALID_ARGUMENT,
-	// invalid_model_config) a google.rpc.BadRequest names each entry. A base
+	// invalid_model_config) a google.rpc.BadRequest names each entry (the first 4 KiB of them). A base
 	// revision that is no longer current is ABORTED (revision_conflict).
 	//
 	// Mirrors /v1/_model_config and the routes below it.
@@ -2635,7 +2635,7 @@ type LoomcycleServer interface {
 	// also for naming another, or where the operator turned self-service off). A
 	// refusal carries a google.rpc.ErrorInfo whose reason is the code HTTP
 	// returns; for a change the rules refuse (INVALID_ARGUMENT,
-	// invalid_model_config) a google.rpc.BadRequest names each entry. A base
+	// invalid_model_config) a google.rpc.BadRequest names each entry (the first 4 KiB of them). A base
 	// revision that is no longer current is ABORTED (revision_conflict).
 	//
 	// Mirrors /v1/_model_config and the routes below it.

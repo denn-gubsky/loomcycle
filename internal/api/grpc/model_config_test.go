@@ -3,7 +3,6 @@ package grpc
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"testing"
 
@@ -66,7 +65,7 @@ func TestModelConfig_ARefusalKeepsItsReason(t *testing.T) {
 		{connector.WithMessage(connector.ErrModelConfigAuditUnavailable, "why"), codes.Unavailable, "audit_unavailable"},
 		{fmt.Errorf("%w: store down", modelconfig.ErrUnavailable), codes.Unavailable, "model_config_unavailable"},
 		{&connector.TokenLimitError{Info: providers.LimitInfo{}}, codes.ResourceExhausted, "token_limit_exceeded"},
-		{errors.New("pq: password authentication failed"), codes.Internal, ""},
+		{connector.WithMessage(connector.ErrModelConfigFailed, "why"), codes.Internal, "internal"},
 	} {
 		mc.modelConfigErr = tc.err
 		_, err := client.ModelConfig(context.Background(), &loomcyclepb.ModelConfigRequest{Op: "get"})
@@ -88,6 +87,33 @@ func TestModelConfig_ARefusalKeepsItsReason(t *testing.T) {
 	if v := viewOf(t, err); v.reason != "invalid_model_config" || len(fields) != 2 || fields["tiers.middle"] != "one" || fields["models.x"] != "two" {
 		t.Errorf("reason %q, fields %v", v.reason, fields)
 	}
+}
+
+// A trailer over 8 KiB can reach the caller as ResourceExhausted.
+func TestModelConfig_ManyProblemsStillFitTheTrailer(t *testing.T) {
+	mc := &mockConnector{}
+	client, cleanup := startTestServerWithConnector(t, mc)
+	defer cleanup()
+	bad := &connector.ModelConfigInvalidError{Message: "refused"}
+	for i := range 500 {
+		bad.Problems = append(bad.Problems, connector.ModelConfigIssue{Path: fmt.Sprintf("models.m%d", i), Message: "unknown provider \"nope\""})
+	}
+	mc.modelConfigErr = bad
+	_, err := client.ModelConfig(context.Background(), &loomcyclepb.ModelConfigRequest{Op: "update"})
+	st := status.Convert(err)
+	if size := proto.Size(st.Proto()); st.Code() != codes.InvalidArgument || size > 6000 {
+		t.Errorf("%v in %d bytes", st.Code(), size)
+	}
+	for _, d := range st.Details() {
+		if b, ok := d.(*errdetails.BadRequest); ok {
+			v := b.GetFieldViolations()
+			if last := v[len(v)-1]; len(v) < 20 || last.GetField() != "" || last.GetDescription() != fmt.Sprintf("and %d more", 500-len(v)+1) {
+				t.Errorf("%d entries, the last %v", len(v), last)
+			}
+			return
+		}
+	}
+	t.Error("no entries")
 }
 
 func TestModelConfig_IsOperatorOnlyOnEveryOp(t *testing.T) {

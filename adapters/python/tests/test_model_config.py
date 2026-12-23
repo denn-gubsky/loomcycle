@@ -99,3 +99,10 @@ async def test_a_conflict_and_an_unreadable_configuration_are_told_apart():
     with pytest.raises(UnavailableError) as u:
         await _client(_Stub(error=_refusal(grpc.StatusCode.UNAVAILABLE, "model_config_unavailable"))).get_model_config()
     assert u.value.retryable
+
+
+@pytest.mark.asyncio
+async def test_a_missing_revision_is_not_a_missing_agent():
+    with pytest.raises(LoomcycleError) as e:
+        await _client(_Stub(error=_refusal(grpc.StatusCode.NOT_FOUND, "not_found"))).restore_model_config(99)
+    assert type(e.value) is LoomcycleError and e.value.reason == "not_found"

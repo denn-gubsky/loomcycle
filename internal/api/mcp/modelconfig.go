@@ -7,6 +7,7 @@ import (
 	"errors"
 
 	"github.com/denn-gubsky/loomcycle/internal/connector"
+	"github.com/denn-gubsky/loomcycle/internal/tools"
 	loommcp "github.com/denn-gubsky/loomcycle/internal/tools/mcp"
 )
 
@@ -37,9 +38,43 @@ func handleModelConfig(ctx context.Context, env *handlerEnv, args json.RawMessag
 			}
 			return toolErrValidation(msg, "Correct the entries named and send the change again; nothing was stored."), nil
 		}
-		return toolErrFrom("modelconfig "+req.Op, err), nil
+		res := toolErrFrom("modelconfig "+req.Op, err)
+		if info, ok := modelConfigErrInfo(connector.ModelConfigErrorCode(err)); ok {
+			res.StructuredContent = loommcp.StructuredErrorJSON(info)
+		}
+		return res, nil
 	}
 	return toolResultJSON(res), nil
+}
+
+// modelConfigErrInfo says what to do about a refusal, by its code. Not in
+// errclassify: "no_store" and "rate_limited" there speak of runs.
+func modelConfigErrInfo(code string) (tools.ErrorInfo, bool) {
+	wait := func(desc string) (tools.ErrorInfo, bool) {
+		return tools.ErrorInfo{Category: tools.CategoryTransient, Retryable: true, Description: desc}, true
+	}
+	stop := func(c tools.ErrorCategory, desc string) (tools.ErrorInfo, bool) {
+		return tools.ErrorInfo{Category: c, Description: desc}, true
+	}
+	switch code {
+	case "bad_request":
+		return stop(tools.CategoryValidation, "Correct the argument named and call again.")
+	case "not_found":
+		return stop(tools.CategoryValidation, "Use a revision that op=revisions lists.")
+	case "revision_conflict":
+		return stop(tools.CategoryBusiness, "Someone saved since you read it, and nothing was stored. Read again with op=get, check that the change still fits, and send it with the new revision.")
+	case "forbidden":
+		return stop(tools.CategoryPermission, "You may not make this change. Retrying will not help; an administrator of the deployment can.")
+	case "no_store":
+		return stop(tools.CategoryBusiness, "This deployment keeps no configuration changes. Retrying will not help.")
+	case "rate_limited":
+		return wait("Wait a few seconds, then call again.")
+	case "provider_unavailable":
+		return wait("The provider did not give its models. Call again later, or name the model yourself.")
+	case "audit_unavailable":
+		return wait("Nothing was changed. Call again later.")
+	}
+	return tools.ErrorInfo{}, false
 }
 
 // modelConfigToolDescriptor is the `modelconfig` tool.

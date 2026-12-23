@@ -674,7 +674,8 @@ class LoomcycleClient:
         needs ``base_revision``, the revision the change was made from: when
         someone saved since, it raises with ``reason`` ``revision_conflict``
         and stores nothing. A change the rules refuse raises
-        InvalidArgumentError with each entry in ``problems``. Audited."""
+        InvalidArgumentError with the entries in ``problems``; past 4 KiB of
+        them the last one, with an empty path, counts the rest. Audited."""
         return await self._model_config(
             pb.ModelConfigRequest(
                 op="update",
@@ -767,7 +768,13 @@ class LoomcycleClient:
         try:
             resp = await self._stub.ModelConfig(req, metadata=self._auth_metadata())
         except grpc.aio.AioRpcError as e:
-            _raise_from_grpc(e)
+            try:
+                _raise_from_grpc(e)
+            except AgentNotFoundError as not_found:
+                # NOT_FOUND here is a revision, never an agent.
+                missing = LoomcycleError(not_found.message, code=not_found.code)
+                missing.reason = not_found.reason
+                raise missing from e
         return json.loads(resp.result_json)
 
     # ---- Decision models (Decide / ListDecisionModels RPCs) ----

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -12,18 +13,28 @@ import (
 	"strings"
 	"testing"
 
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/status"
 
 	"github.com/denn-gubsky/loomcycle/internal/api/grpc/loomcyclepb"
 	lcmcp "github.com/denn-gubsky/loomcycle/internal/api/mcp"
 	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
+	"github.com/denn-gubsky/loomcycle/internal/modelconfig"
+	"github.com/denn-gubsky/loomcycle/internal/store"
 	loommcp "github.com/denn-gubsky/loomcycle/internal/tools/mcp"
 )
 
+// brokenHistory fails with what only the operator's log may say.
+type brokenHistory struct{ store.ModelConfigStore }
+
+func (brokenHistory) ModelConfigRevisions(context.Context, string, string) ([]store.ModelConfigRow, error) {
+	return nil, errors.New("password authentication failed at db.internal:5432")
+}
+
 // One script of calls, on every transport: each step answers alike and leaves
-// alike state, a refusal included. A field added to one transport and
-// forgotten on another fails here.
+// alike state, a refusal and its code included. It runs in open mode, so who may
+// call is not its subject; the gates' own tests are.
 func TestModelConfig_IsTheSameOnEveryTransport(t *testing.T) {
 	type step struct {
 		name string
@@ -54,24 +65,36 @@ func TestModelConfig_IsTheSameOnEveryTransport(t *testing.T) {
 		{"deployment names a tenant", connector.ModelConfigRequest{Op: "get", Scope: "deployment", Tenant: "acme"}},
 	}
 	type transport func(t *testing.T, srv *Server, ts *httptest.Server) func(connector.ModelConfigRequest) string
+	const failed = 20 // the step after the store broke
+	steps = append(steps, step{"store broken", connector.ModelConfigRequest{Op: "revisions", Tenant: "acme"}})
 	transports := map[string]transport{"http": modelConfigOverHTTP, "grpc": modelConfigOverGRPC, "mcp": modelConfigOverMCP}
 	answers := map[string][]string{}
 	for name, open := range transports {
 		srv, ts, _ := tenantModelsServer(t)
 		call := open(t, srv, ts)
-		for _, s := range steps {
+		for i, s := range steps {
+			if i == failed {
+				srv.modelConfig = modelconfig.NewManager(brokenHistory{srv.store.(store.ModelConfigStore)}, srv.cfg)
+			}
 			answers[name] = append(answers[name], call(s.req))
 		}
 	}
 	for i, s := range steps {
 		want := answers["http"][i]
 		for _, name := range []string{"grpc", "mcp"} {
+			want := want
+			if name == "mcp" {
+				_, text, ok := strings.Cut(want, "] ") // it has no code to compare
+				if ok {
+					want = "refused: " + text
+				}
+			}
 			if got := answers[name][i]; !reflect.DeepEqual(got, want) {
 				t.Errorf("%s over %s:\n got %s\nwant %s", s.name, name, got, want)
 			}
 		}
 	}
-	for i, wantErr := range map[int]string{3: "changed since base_revision", 4: "needs base_revision", 5: "tiers.middle", 10: "not in the history", 14: "too soon", 19: "names no tenant"} {
+	for i, wantErr := range map[int]string{3: "changed since base_revision", 4: "needs base_revision", 5: "tiers.middle", 10: "not in the history", 14: "too soon", 19: "names no tenant", failed: "[internal] the model configuration request failed"} {
 		if !strings.HasPrefix(answers["http"][i], "refused: ") || !strings.Contains(answers["http"][i], wantErr) {
 			t.Errorf("%s = %s, want a refusal saying %q", steps[i].name, answers["http"][i], wantErr)
 		}
@@ -161,11 +184,11 @@ func modelConfigOverHTTP(t *testing.T, _ *Server, ts *httptest.Server) func(conn
 		if resp.StatusCode == http.StatusOK {
 			return comparableModelConfig(t, out.Bytes())
 		}
-		var e struct{ Error string }
+		var e struct{ Error, Code string }
 		if err := json.Unmarshal(out.Bytes(), &e); err != nil {
 			t.Fatalf("%d %s", resp.StatusCode, out.String())
 		}
-		return "refused: " + e.Error
+		return "refused: [" + e.Code + "] " + e.Error
 	}
 }
 
@@ -177,7 +200,13 @@ func modelConfigOverGRPC(t *testing.T, srv *Server, _ *httptest.Server) func(con
 			Revision: r.Revision, Provider: r.Provider, Model: r.Model, PolicyJson: r.Policy,
 		})
 		if err != nil {
-			return "refused: " + status.Convert(err).Message()
+			reason := ""
+			for _, d := range status.Convert(err).Details() {
+				if info, ok := d.(*errdetails.ErrorInfo); ok {
+					reason = info.GetReason()
+				}
+			}
+			return "refused: [" + reason + "] " + status.Convert(err).Message()
 		}
 		return comparableModelConfig(t, resp.GetResultJson())
 	}

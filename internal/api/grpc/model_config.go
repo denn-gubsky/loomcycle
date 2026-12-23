@@ -7,6 +7,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc/codes"
@@ -15,7 +17,6 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/api/grpc/loomcyclepb"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
-	"github.com/denn-gubsky/loomcycle/internal/modelconfig"
 )
 
 // ModelConfig reads and changes the stored model configuration.
@@ -38,50 +39,66 @@ func (s *Server) ModelConfig(ctx context.Context, req *loomcyclepb.ModelConfigRe
 	return &loomcyclepb.ModelConfigResponse{Scope: res.Scope, Tenant: res.Tenant, Revision: res.Revision, ResultJson: raw}, nil
 }
 
+// modelConfigCode is the gRPC code of each connector.ModelConfigErrorCode.
+var modelConfigCode = map[string]codes.Code{
+	"invalid_model_config":     codes.InvalidArgument,
+	"bad_request":              codes.InvalidArgument,
+	"forbidden":                codes.PermissionDenied,
+	"not_found":                codes.NotFound,
+	"revision_conflict":        codes.Aborted,
+	"rate_limited":             codes.ResourceExhausted,
+	"provider_unavailable":     codes.Unavailable,
+	"no_store":                 codes.FailedPrecondition,
+	"audit_unavailable":        codes.Unavailable,
+	"model_config_unavailable": codes.Unavailable,
+	"internal":                 codes.Internal,
+}
+
+// maxViolationBytes bounds the entries a refusal names. They travel in the
+// trailer, and a client that gets over 8 KiB of it may report the call as
+// ResourceExhausted instead: a refusal that never clears, read as "retry".
+const maxViolationBytes = 4096
+
+func modelConfigViolations(problems []connector.ModelConfigIssue) *errdetails.BadRequest {
+	cut := func(s string) string {
+		if len(s) > 512 {
+			return strings.ToValidUTF8(s[:512], "") + "..."
+		}
+		return s
+	}
+	bad := &errdetails.BadRequest{}
+	size := 0
+	for i, p := range problems {
+		v := &errdetails.BadRequest_FieldViolation{Field: cut(p.Path), Description: cut(p.Message)}
+		if size += len(v.Field) + len(v.Description) + 8; size > maxViolationBytes {
+			bad.FieldViolations = append(bad.FieldViolations, &errdetails.BadRequest_FieldViolation{Description: fmt.Sprintf("and %d more", len(problems)-i)})
+			break
+		}
+		bad.FieldViolations = append(bad.FieldViolations, v)
+	}
+	return bad
+}
+
 // modelConfigErrToStatus maps a refusal onto the gRPC code for HTTP's status,
 // with HTTP's code as the ErrorInfo reason.
 func modelConfigErrToStatus(err error) error {
 	if st, ok := aclRefusalStatus(err); ok {
 		return st
 	}
-	var (
-		code    codes.Code
-		reason  string
-		details []protoadapt.MessageV1
-		invalid *connector.ModelConfigInvalidError
-	)
-	switch {
-	case errors.As(err, &invalid):
-		code, reason = codes.InvalidArgument, "invalid_model_config"
-		bad := &errdetails.BadRequest{}
-		for _, p := range invalid.Problems {
-			bad.FieldViolations = append(bad.FieldViolations, &errdetails.BadRequest_FieldViolation{Field: p.Path, Description: p.Message})
-		}
-		details = append(details, bad)
-	case errors.Is(err, connector.ErrModelConfigInvalid):
-		code, reason = codes.InvalidArgument, "bad_request"
-	case errors.Is(err, connector.ErrModelConfigForbidden):
-		code, reason = codes.PermissionDenied, "forbidden"
-	case errors.Is(err, connector.ErrModelConfigNotFound):
-		code, reason = codes.NotFound, "not_found"
-	case errors.Is(err, connector.ErrModelConfigConflict):
-		code, reason = codes.Aborted, "revision_conflict"
-	case errors.Is(err, connector.ErrModelConfigRateLimited):
-		code, reason = codes.ResourceExhausted, "rate_limited"
-	case errors.Is(err, connector.ErrModelConfigProvider):
-		code, reason = codes.Unavailable, "provider_unavailable"
-	case errors.Is(err, connector.ErrModelConfigNoStore):
-		code, reason = codes.FailedPrecondition, "no_store"
-	case errors.Is(err, connector.ErrModelConfigAuditUnavailable):
-		code, reason = codes.Unavailable, "audit_unavailable"
-	case errors.Is(err, modelconfig.ErrUnavailable):
-		code, reason = codes.Unavailable, "model_config_unavailable"
-	default:
+	reason := connector.ModelConfigErrorCode(err)
+	if reason == "" {
 		// The refusals of a model test (a budget, a rate, no free slot), as any
 		// model call gets them.
 		return mapRunnerErr(err)
 	}
-	st := status.New(code, err.Error())
+	var (
+		details []protoadapt.MessageV1
+		invalid *connector.ModelConfigInvalidError
+	)
+	if errors.As(err, &invalid) {
+		details = append(details, modelConfigViolations(invalid.Problems))
+	}
+	st := status.New(modelConfigCode[reason], err.Error())
 	details = append([]protoadapt.MessageV1{&errdetails.ErrorInfo{Reason: reason, Domain: errorDomain}}, details...)
 	if with, derr := st.WithDetails(details...); derr == nil {
 		return with.Err()
