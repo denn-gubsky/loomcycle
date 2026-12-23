@@ -36,6 +36,7 @@ The catalog, version 1, with what each type's events may carry (the **value rule
 | `text` | `text`, `tone` (`muted`) | — | — |
 | `markdown` | `text`: bold, italic, code, `-` lists, `#` headings, `http`/`https` links; no HTML | — | — |
 | `image` | `src` (a picture pinned from the store, RFC IR), `svg` (inline, rebuilt from an allowlist), `emoji`, or `file` (a picture of the workspace); `alt`; `poster`, `fit`, `aspect`, `width`, `shape`, `caption` | — | — |
+| `gallery` | `label`, `layout` (`grid`, the default, or `row`), `columns` (1 to 6, default 3), `aspect` (as an image's, default `1:1`); its children are `image` nodes, at most 60 | — | — |
 | `video` | `src` or `sources`; `label`, `poster`, `captions`, `controls`, `autoplay`, `loop`, `muted`, `start`, `end`, `fit`, `aspect` ([Video and sound](video-and-sound.md)) | `play`, `pause`, `seek`, `ended` | the position in seconds; `ended` none |
 | `audio` | `src` or `sources`; `label`, `controls`, `autoplay`, `loop`, `muted`, `start`, `end` | `play`, `pause`, `seek`, `ended` | the same |
 | `progress` | `value`, `max` (default 1) | — | — |

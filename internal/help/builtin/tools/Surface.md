@@ -77,6 +77,7 @@ The types:
 | `text` | `text`, `tone` (`muted`) | — |
 | `markdown` | `text` (bold, italic, code, lists, https links) | — |
 | `image` | `svg` (drawn, no scripts), `emoji`, or `file` (a picture in the workspace); `alt`. A GIF, APNG, WebP or AVIF that moves gets a pause button, and waits for the person under reduced motion | — |
+| `gallery` | `label`, `layout` (`grid` or `row`), `columns` (1-6, default 3), `aspect` (default `1:1`); children: `image` nodes only, at most 60. The person enlarges one and steps through the rest, with no event | — |
 | `video` | `src` (a source: `{"volume": {"name", "path"}}`, `{"document": {"scope", "chunk_id"}}`, `{"inbox": path}`, `{"file": path}`), or `sources` [{`src`, `type`}] (1-3, the browser plays the first it can: MP4 H.264+AAC, then WebM VP9); `label`, `poster` (a picture's source; `op=snapshot` draws it), `captions` [{`src`, `lang`, `label`, `default`}] (WebVTT), `controls` (default true), `autoplay` (starts silent, on screen only), `loop`, `muted`, `start`, `end` (seconds), `fit`, `aspect`. Only where the operator turned video on | `play`, `pause`, `seek`: the position in seconds; `ended`: none. Only what the person did, and the end; an event name for each |
 | `audio` | `src` or `sources` (M4A, MP3, Ogg Opus, WAV); `label`, `controls`, `autoplay` (once the person has acted on the page), `loop`, `muted`, `start`, `end` | as `video` |
 | `progress` | `value`, `max` (default 1) | — |

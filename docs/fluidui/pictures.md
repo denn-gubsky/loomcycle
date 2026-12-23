@@ -31,3 +31,18 @@ Pictures load lazily and decode off the page's main thread. One that cannot load
 **A picture that moves** (GIF, APNG, animated WebP or AVIF) gets a small button that pauses it and plays it on, and with a decoder (below) it moves only while it is on the screen. When the person asks for reduced motion it waits: it shows its `poster`, or its first frame, until they press the button. The page reads this from the file itself, so there is nothing to set. Pausing holds the frame shown in a browser with `ImageDecoder`, which a browser offers only to a page served over https (or from localhost); elsewhere, and for a file the browser cannot decode, a paused picture goes back to its first frame. A picture the page cannot read is drawn as it is, or, under reduced motion, still with the button. For a loop of more than a few seconds use a muted, looping `video` instead: it is a fraction of the size. In a workspace with ffmpeg, `ffmpeg -i loop.gif -movflags +faststart -pix_fmt yuv420p -vf "scale=trunc(iw/2)*2:trunc(ih/2)*2" loop.mp4` makes one, and `ffmpeg -i loop.gif -frames:v 1 loop.png` its poster.
 
 `alt` labels the picture for a screen reader. There is no image search and no image generation (RFC HM D4): draw, use emoji, make a file, or pin one from the store.
+
+## Galleries (RFC IR)
+
+A `gallery` shows its `image` children as tiles of one shape, in a `grid` of `columns` or a `row` that scrolls sideways. The person clicks one to see it large over the page, and steps through the rest with the buttons or the arrow keys; Escape closes it.
+
+```json
+{"id": "trip", "type": "gallery", "label": "Lviv", "columns": 3, "aspect": "4:3", "children": [
+  {"id": "p1", "type": "image", "src": {"file": "lviv/square.jpg"}, "alt": "Rynok Square", "caption": "Rynok Square"},
+  {"id": "p2", "type": "image", "src": {"document": {"scope": "user", "chunk_id": "…"}}, "alt": "The opera house"}]}
+```
+
+- Its images take every source an `image` does, with the same checks and bounds.
+- The tile's shape is the gallery's: an image's own `width`, `aspect` and `shape` are not used, and `fit` is `cover` unless the image says `contain`. The large view shows the whole picture, with its caption.
+- Enlarging is the page's own: no event is sent, and `state` does not say which picture is open.
+- Give each image an `alt`: it names the button that enlarges it.
