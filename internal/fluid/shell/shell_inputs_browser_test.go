@@ -193,6 +193,7 @@ func openInputsPage(t *testing.T, treeJS string) *inputsPage {
 	chrome := chromeOrSkip(t)
 	p := &inputsPage{t: t, events: make(chan string, 32)}
 	const base = "/v1/workspaces/exposures/xp_inputs/"
+	clips := newHarnessClips()
 	mux := http.NewServeMux()
 	mux.HandleFunc(base, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
@@ -203,6 +204,9 @@ func openInputsPage(t *testing.T, treeJS string) *inputsPage {
 			return
 		}
 		rest := "/" + strings.TrimPrefix(r.URL.Path, base)
+		if clips.serve(w, r, rest) {
+			return
+		}
 		var body []byte
 		ct := "text/javascript; charset=utf-8"
 		switch rest {

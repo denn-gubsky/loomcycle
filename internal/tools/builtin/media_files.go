@@ -18,6 +18,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/fsops"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/store"
+	"github.com/denn-gubsky/loomcycle/internal/svg"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/tools/inbox"
 )
@@ -85,24 +86,30 @@ func (m *Media) readReference(ctx context.Context, raw string) (providers.ImageR
 
 // checkGenerated types an engine's picture by its bytes and bounds it, and
 // removes what an engine writes beside the pixels: Exif, XMP, and a PNG's text
-// chunks, where self-hosted engines put the prompt.
-func checkGenerated(b []byte) (info media.Info, clean []byte, alpha bool, err error) {
+// chunks, where self-hosted engines put the prompt. A drawing is rebuilt, and
+// leftOut names what that dropped. alpha is nil for one.
+func checkGenerated(b []byte, vector bool) (info media.Info, clean []byte, alpha *bool, leftOut []string, err error) {
+	if vector {
+		d, err := svg.Rebuild(b)
+		return media.Info{MediaType: media.TypeSVG, Width: d.Width, Height: d.Height, Frames: 1}, d.SVG, nil, d.Dropped, err
+	}
 	info, clean, err = media.CheckPicture(b, media.PictureLimits(providers.MaxImageResponseBytes))
 	if err != nil {
-		return info, nil, false, err
+		return info, nil, nil, nil, err
 	}
 	switch info.MediaType {
 	case media.TypePNG:
 		clean = dropPNGText(clean)
 	case media.TypeJPEG, media.TypeWebP:
 	default:
-		return info, nil, false, fmt.Errorf("%s is not PNG, JPEG or WebP", info.MediaType)
+		return info, nil, nil, nil, fmt.Errorf("%s is not PNG, JPEG or WebP", info.MediaType)
 	}
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(clean))
 	if err != nil {
-		return info, nil, false, err
+		return info, nil, nil, nil, err
 	}
-	return info, clean, hasAlpha(cfg.ColorModel), nil
+	has := hasAlpha(cfg.ColorModel)
+	return info, clean, &has, nil, nil
 }
 
 func hasAlpha(m color.Model) bool {
@@ -136,9 +143,12 @@ func dropPNGText(b []byte) []byte {
 	return out
 }
 
+// mediaExt makes a picture type's second half a file name's ending.
+var mediaExt = strings.NewReplacer("jpeg", "jpg", "svg+xml", "svg")
+
 // keepGenerated puts the picture in the inbox with the record of what made it.
 func (m *Media) keepGenerated(ctx context.Context, p mediaPlan, mediaType string, data []byte, gen *store.GeneratedRecord) (inbox.Record, *mediaStop) {
-	name := mediaSlug(p.in.Alt, p.name) + "." + strings.Replace(strings.TrimPrefix(mediaType, "image/"), "jpeg", "jpg", 1)
+	name := mediaSlug(p.in.Alt, p.name) + "." + mediaExt.Replace(strings.TrimPrefix(mediaType, "image/"))
 	kept := inbox.Capture(ctx, inbox.Item{Name: name, MediaType: mediaType, Origin: "media:" + p.name, Dir: "generated"}, data)
 	if !kept.Kept {
 		return inbox.Record{}, &mediaStop{code: mediaNotKept, what: "the picture was made and paid for but could not be kept: " + kept.Stub,

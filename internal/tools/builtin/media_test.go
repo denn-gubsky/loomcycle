@@ -61,7 +61,7 @@ type mediaFakeLedger struct {
 func (l *mediaFakeLedger) Price(_, _ string, n config.GenerationCounts) (float64, string, bool) {
 	c := l.each * float64(n.Pieces)
 	if l.tokens {
-		c += float64(n.ImageOutput) / 1000
+		c += float64(n.TextOutput+n.ImageOutput) / 1000
 	}
 	return c, "USD", true
 }
@@ -203,7 +203,7 @@ func TestMedia_KeepsThePictureItsRecordAndItsBill(t *testing.T) {
 		t.Fatalf("result = %s", res.Text)
 	}
 	f := a.Files[0]
-	if f.Ref != "volume:inbox:generated/red-kite.png" || f.Width != 8 || f.Height != 4 || f.HasAlpha || f.Seed == nil || *f.Seed != 7 {
+	if f.Ref != "volume:inbox:generated/red-kite.png" || f.Width != 8 || f.Height != 4 || *f.HasAlpha || f.Seed == nil || *f.Seed != 7 {
 		t.Errorf("file = %+v", f)
 	}
 	if a.Cost != 0.1 || a.License != "commercial" || a.Terms != "Say it is generated." || a.Left.Pictures != 19 || *a.Left.Cost != 1.9 {
@@ -393,6 +393,111 @@ func TestMedia_ARefusalTheEngineBilledIsCharged(t *testing.T) {
 	}
 }
 
+// offerDrawings adds a profile that makes vector drawings.
+func (r *mediaRig) offerDrawings() {
+	cfg := *r.tool.Config
+	cfg.Profiles["icon"] = config.MediaProfile{Model: "i", Makes: "vector", About: "Icons"}
+	r.tool.Config = cfg.Resolved()
+	r.tool.Engines["icon"] = r.tool.Engines["photo"]
+}
+
+func TestMedia_MakesADrawing(t *testing.T) {
+	r := newMediaRig(t)
+	r.offerDrawings()
+	r.engine.pic = []byte(hostileSVG)
+	if err := os.Mkdir(filepath.Join(r.docs, "icons"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, res := r.call(t, `{"op":"profiles"}`); res.IsError || !strings.Contains(res.Text, `"profile":"icon","makes":"vector","default":true`) {
+		t.Fatalf("profiles = %s", res.Text)
+	}
+	a, res := r.call(t, `{"op":"generate","makes":"vector","prompt":"a kite","aspect":"16:9","alt":"Red kite","to_model":true,"to":{"volume":{"name":"docs","path":"icons/"}}}`)
+	if res.IsError || len(a.Files) != 1 {
+		t.Fatalf("result = %s", res.Text)
+	}
+	f := a.Files[0]
+	if f.Ref != "volume:inbox:generated/red-kite.svg" || f.MediaType != "image/svg+xml" || f.Width != 24 || f.Height != 12 || f.HasAlpha != nil || strings.Join(f.LeftOut, " ") != "<script> on*" {
+		t.Errorf("file = %+v", f)
+	}
+	if q := r.engine.reqs[0]; !q.Vector || q.Transparent || q.Width != 1360 || q.Height != 768 {
+		t.Errorf("asked = %+v", q)
+	}
+	if b, err := os.ReadFile(filepath.Join(r.docs, "icons", "red-kite.svg")); err != nil || string(b) != rebuiltSVG {
+		t.Errorf("the copy = %s, %v", b, err)
+	}
+	if len(res.Images) != 0 || len(a.Notes) != 1 || !strings.Contains(a.Notes[0], "Surface op=snapshot") {
+		t.Errorf("%d drawings sent to the model, notes %q", len(res.Images), a.Notes)
+	}
+	r.refused(t, `{"op":"generate","makes":"vector","prompt":"x","size":"1k"}`, "invalid_input", "no size")
+	r.refused(t, `{"op":"generate","makes":"vector","prompt":"x","transparent":true}`, "invalid_input", "no background")
+
+	// What is no drawing is paid for and not kept, and a picture asked for
+	// is never answered with a drawing.
+	r.engine.pic = mediaTestPNG(t, false)
+	if _, res := r.call(t, `{"op":"generate","makes":"vector","prompt":"x"}`); !strings.HasPrefix(res.Text, "Media: media_type_refused: ") || len(r.ledger.charges) != 2 {
+		t.Errorf("a PNG: %q after %d charges", res.Text, len(r.ledger.charges))
+	}
+	r.engine.pic = []byte(rebuiltSVG)
+	if _, res := r.call(t, genArgs("")); !strings.HasPrefix(res.Text, "Media: media_type_refused: ") {
+		t.Errorf("a drawing for a photo: %q", res.Text)
+	}
+}
+
+// TestMedia_ADrawingIsReservedAndBilledAsOne — a drawing's text costs far more
+// than a picture's, so both the estimates and a call without a token report use
+// the drawing's own numbers.
+func TestMedia_ADrawingIsReservedAndBilledAsOne(t *testing.T) {
+	r := newMediaRig(t)
+	r.offerDrawings()
+	r.ledger.each, r.ledger.tokens = 0, true
+	r.tool.Config.MaxCostPerRun = new(float64)
+	const want = 5.62
+	if _, res := r.call(t, `{"op":"profiles"}`); !strings.Contains(res.Text, `"estimate":5.62`) {
+		t.Errorf("profiles = %s", res.Text)
+	}
+	if _, res := r.call(t, `{"op":"generate","makes":"vector","prompt":"x","dry_run":true}`); !strings.Contains(res.Text, `"estimate":5.62`) {
+		t.Errorf("dry run = %s", res.Text)
+	}
+	r.engine.pic = []byte(rebuiltSVG)
+	if a, res := r.call(t, `{"op":"generate","makes":"vector","prompt":"x"}`); a.Cost != want {
+		t.Errorf("no token report: %s", res.Text)
+	}
+	r.engine.errs = []error{nil, providers.ErrGenerationUnknown}
+	r.call(t, `{"op":"generate","makes":"vector","prompt":"x"}`)
+	if n := len(r.ledger.charges); n != 2 || r.ledger.charges[1].Cost != want {
+		t.Errorf("a lost answer: %+v", r.ledger.charges)
+	}
+}
+
+// TestMedia_VariantsStopOnceTheMoneyIsSpent — a detailed drawing can cost many
+// times what was reserved for it.
+func TestMedia_VariantsStopOnceTheMoneyIsSpent(t *testing.T) {
+	r := newMediaRig(t)
+	r.offerDrawings()
+	limit := 30.0
+	r.ledger.each, r.ledger.tokens, r.tool.Config.MaxCostPerRun = 0, true, &limit
+	*r.tool.Config.MaxCostPerTenantMonth = 1000
+	r.engine.pic, r.engine.usage = []byte(rebuiltSVG), &providers.ImageUsage{TextOutput: 40_000}
+	a, res := r.call(t, `{"op":"generate","makes":"vector","prompt":"x","count":4}`)
+	if len(r.engine.reqs) != 1 || len(a.Files) != 1 || a.Stopped == nil || a.Stopped.Code != "media_run_cap" || a.Stopped.Made != 1 {
+		t.Fatalf("%d calls: %s", len(r.engine.reqs), res.Text)
+	}
+	b, _ := mediaBudgetFor(r.ctx)
+	if run, tree := b.used("r1"); run != (mediaSpent{1, 40}) || tree != run {
+		t.Errorf("counted %+v, tree %+v; the variants not made must be given back", run, tree)
+	}
+}
+
+// TestEstimate_ADrawingCostsLessThanItsReservation — one icon was measured at
+// 3228 thought tokens and about $0.029 on Google's prices.
+func TestEstimate_ADrawingCostsLessThanItsReservation(t *testing.T) {
+	n := estimateCounts("", "vector", "", 0)
+	if got := (float64(n.TextOutput)*7.5 + float64(n.ImageOutput)*30) / 1e6; got < 0.029 || got > 0.1 {
+		t.Errorf("reserved $%.3f", got)
+	}
+}
+
 func TestMedia_WhatWasMadeBeforeAFailureIsKept(t *testing.T) {
 	r := newMediaRig(t)
 	r.engine.errs = []error{nil, errors.New("boom")}
@@ -501,12 +606,12 @@ func TestMedia_ToModelShowsThePictureAndOnlyThen(t *testing.T) {
 func TestMedia_SaysWhetherThePictureHasAnAlphaChannel(t *testing.T) {
 	r := newMediaRig(t)
 	a, _ := r.call(t, genArgs(`,"transparent":true`))
-	if a.Files[0].HasAlpha || len(a.Notes) != 1 {
+	if *a.Files[0].HasAlpha || len(a.Notes) != 1 {
 		t.Errorf("an opaque picture: %+v, notes %v", a.Files[0], a.Notes)
 	}
 	r.engine.pic = mediaTestPNG(t, true)
 	a, _ = r.call(t, genArgs(`,"transparent":true`))
-	if !a.Files[0].HasAlpha || len(a.Notes) != 0 || !r.engine.reqs[1].Transparent {
+	if !*a.Files[0].HasAlpha || len(a.Notes) != 0 || !r.engine.reqs[1].Transparent {
 		t.Errorf("a transparent picture: %+v, notes %v", a.Files[0], a.Notes)
 	}
 }
@@ -600,6 +705,10 @@ func TestMediaHelp_EveryExampleIsACallTheToolTakes(t *testing.T) {
 		if err := os.Mkdir(filepath.Join(r.docs, "pictures"), 0o755); err != nil {
 			t.Fatal(err)
 		}
+		if strings.Contains(args, `"vector"`) {
+			r.offerDrawings()
+			r.engine.pic = []byte(rebuiltSVG)
+		}
 		if _, res := r.call(t, args); res.IsError {
 			t.Errorf("example %s\n = %s", args, res.Text)
 		}
@@ -647,7 +756,7 @@ func TestMedia_AProgramNeedsAGrantThatReadsContentsForAReference(t *testing.T) {
 func TestEstimateCounts_CoversAThinkingPictureModel(t *testing.T) {
 	const text, picture = 7.50, 30.0
 	for size, tokens := range map[string]float64{config.MediaSize1K: 1120, config.MediaSize2K: 1680} {
-		if est, seen := float64(estimateCounts("", size, 0).ImageOutput)*picture, tokens*picture+1714*text; est < seen {
+		if est, seen := float64(estimateCounts("", "picture", size, 0).ImageOutput)*picture, tokens*picture+1714*text; est < seen {
 			t.Errorf("%s: reserved %.0f, seen %.0f", size, est, seen)
 		}
 	}

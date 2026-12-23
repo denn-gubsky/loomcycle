@@ -406,6 +406,10 @@ export function SurfaceFrame(props: SurfaceFrameProps) {
           // The whole of the page's containment: scripts, and nothing else.
           // With allow-same-origin the page would run in the server's origin.
           sandbox="allow-scripts"
+          // For the page's videos, and nothing else of the browser's. Where a
+          // sandboxed frame may not go full screen (Firefox, Safari) a video
+          // plays in the page.
+          allow="fullscreen; picture-in-picture"
           referrerPolicy="no-referrer"
           title={title ?? (pageTitle || "Surface")}
           aria-hidden={hidden || undefined}
