@@ -4737,7 +4737,8 @@
     on("loadedmetadata", () => {
       const to = st.at || clipSpan(st).start;
       st.at = 0;
-      if (to && to < media.duration && !media.currentTime) seekClip(st, to);
+      // On a slow page it may be playing already.
+      if (to && to < media.duration && media.currentTime < Math.min(to, CLIP_RESTART_S)) seekClip(st, to);
     });
     on("loadeddata", () => unslotClip(st));
     // Safari stops at the length and draws no frame ahead.
@@ -4776,6 +4777,7 @@
     on("timeupdate", () => {
       if (media.seeking) return;
       st.last = media.currentTime;
+      if (media.paused) st.atEnd = clipOver(media);
       if (st.last > clipSpan(st).start + CLIP_RESTART_S) st.restart = false;
       if (!media.paused && media.currentTime >= clipSpan(st).end) endClip(st);
     });
@@ -4784,8 +4786,7 @@
     // says the seek is done.
     on("seeking", () => { st.from = st.last; });
     on("seeked", () => {
-      // Taken to the end while paused, a clip tells no "ended".
-      st.atEnd = media.ended;
+      st.atEnd = clipOver(media);
       if (st.ownSeek) { st.ownSeek = false; return; }
       if (st.restart && media.currentTime <= clipSpan(st).start + CLIP_RESTART_S) return;
       st.ended = false;
@@ -4796,6 +4797,12 @@
       const at = clipAt(st);
       st.seekTimer = setTimeout(() => sendClip(st, "seek", at), CLIP_SETTLE_MS);
     });
+  }
+
+  // clipOver: the clip stands at the end of its file. Taken there while paused
+  // it tells no "ended", and the player may say so a moment after the seek.
+  function clipOver(media) {
+    return media.ended || media.currentTime >= media.duration - 0.05;
   }
 
   // endClip is the end of the clip, or of the part of it that plays.

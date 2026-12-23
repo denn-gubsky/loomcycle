@@ -396,6 +396,23 @@ const clipPlayerJS = `
   first = -1;
   await s.play();
   check(await until(() => first >= 0) && first >= 0.29, "from the end of the file the part starts at its own start, got " + first);
+  // On a slow machine: the player says it ended only after the drag is done,
+  check(await until(() => s.paused), "the part ends again");
+  await sleep(400);
+  const told = names("span").filter((n) => n === "span-moved").length;
+  Object.defineProperty(s, "ended", { configurable: true, get: () => false });
+  s.currentTime = s.duration;
+  check(await until(() => names("span").filter((n) => n === "span-moved").length === told + 1), "a second drag to the end is told");
+  delete s.ended;
+  first = -1;
+  await s.play();
+  check(await until(() => first >= 0) && first >= 0.29, "an end told late: the part starts at its own start, got " + first);
+  // and it plays before the page hears that the clip has loaded.
+  check(await until(() => s.paused), "the part ends once more");
+  s.currentTime = 0.01;
+  await until(() => !s.seeking);
+  s.dispatchEvent(new Event("loadedmetadata"));
+  check(s.currentTime >= 0.29, "a load told late: the part starts at its own start, got " + s.currentTime);
 
   // A viewer's player works, and tells the agent nothing.
   await draw(next, { role: "viewer" });
