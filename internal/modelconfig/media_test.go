@@ -85,9 +85,9 @@ func TestBuild_AMediaModelNeedsAPriceWhileAMoneyLimitHolds(t *testing.T) {
 		{img("gw", "p2", ""), false, ""},
 		{img("gw", "p2", `,"pricing":{"models":{"gw/p2":{"per_piece":0.1}}}`), true, ""},
 		{img("gw", "p2", `,"pricing":{"models":{"gw/p2":{"per_piece":0.1,"currency":"EUR"}}}`), true, "add it under pricing"},
-		{img("gw", "p2", `,"pricing":{"models":{"gw/p2":{"per_piece":0.1,"currency":"EUR"}}}`), false, "could not count"},
+		{img("gw", "p2", `,"pricing":{"models":{"gw/p2":{"per_piece":0.1,"currency":"EUR"}}}`), false, "is counted in"},
 		// The tenant's price of the operator's own media model.
-		{`{"pricing":{"currency":"EUR","models":{"openai/img-1":{"per_piece":0.1}}}}`, false, "could not count"},
+		{`{"pricing":{"currency":"EUR","models":{"openai/img-1":{"per_piece":0.1}}}}`, false, "is counted in"},
 		// Its other prices are its own affair.
 		{`{"pricing":{"currency":"EUR","models":{"openai/m":{"input":1}}}}`, true, ""},
 	} {

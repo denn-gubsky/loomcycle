@@ -10,7 +10,6 @@ import (
 	"math/rand/v2"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -52,8 +51,8 @@ type Media struct {
 	// those that fit as they are.
 	Shrink tools.ImageReencoder
 
-	// loops is held while a piece of music is searched for a loop.
-	loops sync.Mutex
+	// loops are the turns of searching a piece of music for a loop.
+	loops mediaTurns
 }
 
 // MediaEngine is the model behind a profile.
@@ -141,6 +140,9 @@ const (
 	// one file is taken to cost in output, as for a chat answer (providerbuild).
 	mediaMaxTemplateTokens = 8 << 10
 	mediaMaxOutputTokens   = 256 << 10
+	// A reference is billed by its pixels, which a plain one packs into a few
+	// hundred bytes.
+	mediaMaxReferenceTokens = 8 << 10
 )
 
 // mediaAspects is the width and height of each aspect at size 1k; 2k is twice
@@ -764,12 +766,11 @@ func (s *mediaStop) result() tools.Result {
 // was made before it is kept and reported beside the reason.
 func (m *Media) make(ctx context.Context, p mediaPlan, b *mediaBudget, hold *mediaHold) (tools.Result, error) {
 	var (
-		files   []mediaFile
-		images  []tools.Image
-		notes   []string
-		stop    *mediaStop
-		cost    float64
-		anyCost bool
+		files  []mediaFile
+		images []tools.Image
+		notes  []string
+		stop   *mediaStop
+		cost   *mediaCost
 	)
 	runCap, treeCap := m.caps(ctx)
 	for i := range p.count {
@@ -782,7 +783,10 @@ func (m *Media) make(ctx context.Context, p mediaPlan, b *mediaBudget, hold *med
 		}
 		f, made, spent, s := m.one(ctx, p, i, hold)
 		if spent != nil {
-			cost, anyCost = cost+*spent, true
+			if cost == nil {
+				cost = &mediaCost{currency: spent.currency}
+			}
+			cost.amount += spent.amount
 		}
 		if s != nil {
 			stop = s
@@ -818,8 +822,8 @@ func (m *Media) make(ctx context.Context, p mediaPlan, b *mediaBudget, hold *med
 	if terms := m.terms(p.name, p.engine); terms != "" {
 		out["terms"] = terms
 	}
-	if anyCost {
-		out["cost"], out["currency"] = roundMoney(cost), p.currency
+	if cost != nil {
+		out["cost"], out["currency"] = roundMoney(cost.amount), cost.currency
 	}
 	if len(notes) > 0 {
 		out["notes"] = notes
@@ -830,6 +834,13 @@ func (m *Media) make(ctx context.Context, p mediaPlan, b *mediaBudget, hold *med
 	res, err := okJSONRaw(out)
 	res.Images = images
 	return res, err
+}
+
+// mediaCost is what calls came to. Its currency is known once they are billed:
+// before that it is not known whose price holds.
+type mediaCost struct {
+	amount   float64
+	currency string
 }
 
 // engineAnswer is an engine's answer, of whatever kind.
@@ -848,7 +859,7 @@ func (p mediaPlan) ask(ctx context.Context, seed int64) (engineAnswer, error) {
 	if a.usage != nil {
 		sent := len(p.in.Prompt) + mediaMaxTemplateTokens
 		for _, r := range p.refs {
-			sent += len(r.Data)
+			sent += max(len(r.Data), mediaMaxReferenceTokens)
 		}
 		u := *a.usage
 		u.TextInput = min(max(u.TextInput, 0), sent)
@@ -875,7 +886,7 @@ func (p mediaPlan) call(ctx context.Context, seed int64) (engineAnswer, error) {
 
 // one makes, checks, bills and keeps the i-th file. spent is what it cost, nil
 // when it was not billed or has no price.
-func (m *Media) one(ctx context.Context, p mediaPlan, i int, hold *mediaHold) (f mediaFile, made mediaChecked, spent *float64, stop *mediaStop) {
+func (m *Media) one(ctx context.Context, p mediaPlan, i int, hold *mediaHold) (f mediaFile, made mediaChecked, spent *mediaCost, stop *mediaStop) {
 	seed := p.seed + int64(i)
 	resp, err := p.ask(ctx, seed)
 	if err != nil {
@@ -917,7 +928,7 @@ func (m *Media) one(ctx context.Context, p mediaPlan, i int, hold *mediaHold) (f
 		rec.Seed = &seed
 	}
 	if spent != nil {
-		rec.Cost, rec.Currency = *spent, p.currency
+		rec.Cost, rec.Currency = spent.amount, spent.currency
 	}
 	ref, stop := m.keepGenerated(ctx, p.name, p.in.Alt, made.mediaType, made.data, rec)
 	if stop != nil {
@@ -937,7 +948,7 @@ func (m *Media) one(ctx context.Context, p mediaPlan, i int, hold *mediaHold) (f
 
 // bill records the call and settles its reservation. seconds is a sound's real
 // length, 0 for one not known, which is billed as asked for.
-func (m *Media) bill(ctx context.Context, p mediaPlan, resp engineAnswer, seconds float64, hold *mediaHold) *float64 {
+func (m *Media) bill(ctx context.Context, p mediaPlan, resp engineAnswer, seconds float64, hold *mediaHold) *mediaCost {
 	c := MediaCharge{Purpose: store.UsagePurposeImageGeneration, Provider: p.engine.Provider, Model: p.engine.Model,
 		CredentialSource: resp.keySource, CredentialScopeID: resp.keyOwner, Pieces: 1}
 	// An engine that reports no tokens is billed at the estimate: a
@@ -967,7 +978,7 @@ func (m *Media) bill(ctx context.Context, p mediaPlan, resp engineAnswer, second
 	if !c.Priced {
 		return nil
 	}
-	return &c.Cost
+	return &mediaCost{c.Cost, c.Currency}
 }
 
 // mediaErrClass names an engine's failure for the log. The error's own text is

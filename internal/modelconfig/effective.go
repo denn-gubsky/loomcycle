@@ -863,7 +863,7 @@ func (b *builder) checkMediaPrices() {
 		key := ref.Provider + "/" + ref.Model
 		theirs, priced := b.e.TenantPricing.CurrencyOf(ref.Provider, ref.Model)
 		if priced && theirs != want {
-			b.problem("pricing."+key, "the money limits on generated media are amounts in %s, and could not count this model's cost in %s", want, theirs)
+			b.problem("pricing."+key, "what generated media costs is counted in %s, so this model's price cannot be in %s", want, theirs)
 		}
 		if !ref.Stored || !c.Media.CapsMoney() || len(b.mediaProfiles(name)) == 0 {
 			continue

@@ -427,7 +427,7 @@ export const cost = {
   "cost.routing.edit.saveFirst": "save the provider first",
   "cost.routing.edit.takesNoKey": "This address takes no key",
   "cost.routing.edit.audioAlias": "The deployment’s speech settings use this alias. The voices stay as they are set there, so the new model must know them.",
-  "cost.routing.edit.mediaAlias": "The deployment’s media settings use this alias. The sizes, options and limits stay as they are set there, so the new model must be able to do the same. While a money limit is set, the model needs a price.",
+  "cost.routing.edit.mediaAlias": "The deployment’s media settings use this alias. The sizes, options and limits stay as they are set there, so the new model must be able to do the same. While a money limit is set, the model needs a price: on one of the deployment’s providers, one the operator sets.",
   "cost.routing.edit.pricePerPiece": "{price} {currency} per file",
   "cost.routing.edit.price.per_piece": "per file",
   "cost.routing.edit.price.image_input": "image input",
