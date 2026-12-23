@@ -77,6 +77,8 @@ The types:
 | `text` | `text`, or `src` (below); `tone` (`muted`) | — |
 | `markdown` | `text`, or `src` (below): bold, italic, code, lists, https links | — |
 | `image` | `svg` (drawn, no scripts), `emoji`, or `file` (a picture in the workspace); `alt` | — |
+| `video` | `src` (a source: `{"volume": {"name", "path"}}`, `{"document": {"scope", "chunk_id"}}`, `{"inbox": path}`, `{"file": path}`), or `sources` [{`src`, `type`}] (1-3, the browser plays the first it can: MP4 H.264+AAC, then WebM VP9); `label`, `poster` (a picture's source; `op=snapshot` draws it), `captions` [{`src`, `lang`, `label`, `default`}] (WebVTT), `controls` (default true), `autoplay` (starts silent, on screen only), `loop`, `muted`, `start`, `end` (seconds), `fit`, `aspect`. Only where the operator turned video on | `play`, `pause`, `seek`: the position in seconds; `ended`: none. Only what the person did, and the end; an event name for each |
+| `audio` | `src` or `sources` (M4A, MP3, Ogg Opus, WAV); `label`, `controls`, `autoplay` (once the person has acted on the page), `loop`, `muted`, `start`, `end` | as `video` |
 | `progress` | `value`, `max` (default 1) | — |
 | `badge` | `text`, `tone` (`good`, `warn`, `bad`) | — |
 | `stat` | `label`, `value`, `delta` (an arrow and tone from its sign), `good` (`up`, `down`: which way is good), `spark` (an array of numbers, a small line), `format` | — |

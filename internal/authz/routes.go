@@ -590,6 +590,7 @@ var httpRoutes = []Route{
 	row("POST /v1/_telemetry:test", ScopeTenant, false, q("manage", "runtime", "telemetry")),
 	row("GET /v1/_tenants", ScopeAdmin, false, q("read", "runtime", "tenants")),
 	row("GET /v1/_usage", ScopeTenant, false, q("read", "runtime", "usage")),
+	row("GET /v1/_usage/media", ScopeTenant, false, q("read", "runtime", "usage")),
 	row("GET /v1/_usage/speed", ScopeTenant, false, q("read", "runtime", "usage")),
 	// The user roster. Listing it is any principal's (the handler
 	// tenant-scopes it); the rest is the tenant operator's.

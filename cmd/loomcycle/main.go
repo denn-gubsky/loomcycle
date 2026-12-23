@@ -380,6 +380,7 @@ func main() {
 	b.startBackground() // 8. background work and triggers
 	b.startCluster()
 	b.startTenantTelemetry()
+	b.startModelConfig()
 	b.startRunSweepers()
 	b.seedServerState()
 	b.startStoreSweepers()
