@@ -90,7 +90,7 @@ func (s *Surface) givenSnapshotSource(ctx context.Context, in surfaceInput) (sna
 	// A given tree's store sources are pinned as a render's are, so the
 	// bundle draws them; nothing refers to them after, and the idle sweep
 	// collects them past the grace period.
-	if refusal, ok := s.pinMedia(ctx, tools.RunIdentity(ctx).TenantID, fluid.Tree{}, tree); !ok {
+	if refusal, ok := s.pin(ctx, tools.RunIdentity(ctx).TenantID, fluid.Tree{}, tree); !ok {
 		return snapshotSource{}, refusal, false
 	}
 	src := snapshotSource{tree: tree, given: true}
