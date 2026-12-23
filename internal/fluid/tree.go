@@ -244,14 +244,20 @@ func transitionKind(name string) string {
 // Apply returns the tree after the command, with its revision one higher.
 // It never changes t. A patch whose base_rev is not the tree's revision is
 // refused: it was written against a tree that has moved on.
+//
+// The effects the command writes must name nodes of the tree it makes.
 func Apply(t Tree, c Command, lim Limits) (Tree, error) {
 	next, err := apply(t, c, lim)
 	if err != nil || next.Root == nil {
 		return next, err
 	}
-	if err := checkMotions(next.Root, c); err != nil {
+	if err := checkMotions(t.Root, next.Root, c); err != nil {
 		return Tree{}, err
 	}
+	if err := checkEffects(t.Root, next.Root, c); err != nil {
+		return Tree{}, err
+	}
+	dropLostEffects(next.Root)
 	return next, nil
 }
 

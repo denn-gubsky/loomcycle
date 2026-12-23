@@ -82,7 +82,7 @@ func TestMotion_IsCheckedInAPreparedReaction(t *testing.T) {
 	insert := `{"op":"insert","parent":"s","node":{"id":"new","type":"text","motion":{"enter":"explode"}}}`
 	for _, op := range []string{
 		insert,
-		`{"op":"update","id":"new","props":{"motion":{"enter":"explode"}}}`,
+		`{"op":"insert","parent":"s","node":{"id":"new","type":"text"}},{"op":"update","id":"new","props":{"motion":{"enter":"explode"}}}`,
 		`{"op":"update","id":"b","props":{"on":{"press":{"event":"go","then":[` + insert + `]}}}}`,
 	} {
 		err := motionTree(t, `{"id":"b","type":"button","text":"Go","on":{"press":{"event":"go","then":[`+op+`]}}}`)
