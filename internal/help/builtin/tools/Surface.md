@@ -124,6 +124,12 @@ authority and keeps it as the node's text; everybody who sees the node sees
 it. Send `src` again without `revision` to show a newer text, or only
 `text` to write your own.
 
+Fill a `table` from SQL Memory the same way: `"src": {"sql": {"scope":
+"user", "query": "SELECT …"}}` with `"from": {"rows": "/orders"}`. The core
+runs the query once with your run's authority and writes the rows, at most
+`max_rows`, to the data there. Every column it returns reaches the page.
+Send `src` again without `read_at` to run it again.
+
 A tree is at most 2000 nodes and 256 KiB, a `render` or `patch` 64 KiB (the
 operator may set other bounds).
 

@@ -318,9 +318,9 @@ func TestSQLValueForWire_MapsByColumnType(t *testing.T) {
 		{nil, "TEXT", `null`},
 		{true, "BOOL", `true`},
 	} {
-		b, err := json.Marshal(sqlValueForWire(c.v, c.typ))
+		b, err := json.Marshal(builtin.SQLValueForWire(c.v, c.typ))
 		if err != nil || string(b) != c.want {
-			t.Errorf("sqlValueForWire(%#v, %s) = %s (%v), want %s", c.v, c.typ, b, err, c.want)
+			t.Errorf("SQLValueForWire(%#v, %s) = %s (%v), want %s", c.v, c.typ, b, err, c.want)
 		}
 	}
 }
