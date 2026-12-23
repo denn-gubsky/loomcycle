@@ -26,6 +26,9 @@ var mediaBase = surfaceBase + fluidMediaPath
 // mediaBytes is a stored picture large enough for a range to be partial.
 var mediaBytes = append([]byte("\x89PNG\r\n\x1a\n"), []byte(strings.Repeat("p", 4096))...)
 
+// shownDrawing is a stored SVG.
+var shownDrawing = []byte(`<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0h9"></path></svg>`)
+
 func mediaSHA(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
 
 var (
@@ -43,19 +46,21 @@ func mediaSurface(t *testing.T, enabled bool) *exposureFixture {
 	tree := `{"rev":1,"root":{"id":"s1","type":"screen","children":[
 	  {"id":"pic","type":"image","alt":"x","src":{"document":{"scope":"user","chunk_id":"c1"},"media":"` + shownMedia + `"}},
 	  {"id":"bobs","type":"image","alt":"x","visible_to":["user:bob"],"src":{"media":"` + hiddenMedia + `"}},
+	  {"id":"drawn","type":"image","alt":"x","src":{"media":"` + mediaSHA(shownDrawing) + `"}},
 	  {"id":"far","type":"image","alt":"x","src":{"media":"` + foreignMedia + `"}}]}}`
 	f := surfaceExposureOf(t, false, tree, `{"from": "app", "wake": true}`)
 	ctx := context.Background()
-	put := func(tenant string, data []byte) {
-		m := store.SurfaceMedia{TenantID: tenant, SHA256: mediaSHA(data), MediaType: "image/png", Size: int64(len(data)), Data: data}
+	put := func(tenant, mt string, data []byte) {
+		m := store.SurfaceMedia{TenantID: tenant, SHA256: mediaSHA(data), MediaType: mt, Size: int64(len(data)), Data: data}
 		if _, err := f.st.SurfaceMediaPut(ctx, m, 1<<30); err != nil {
 			t.Fatal(err)
 		}
 	}
-	put("acme", mediaBytes)
-	put("acme", []byte("hidden"))
-	put("acme", []byte("unnamed"))
-	put("other", []byte("foreign"))
+	put("acme", "image/png", mediaBytes)
+	put("acme", "image/svg+xml", shownDrawing)
+	put("acme", "image/png", []byte("hidden"))
+	put("acme", "image/png", []byte("unnamed"))
+	put("other", "image/png", []byte("foreign"))
 	cfg := &config.Config{}
 	cfg.Workspace.Surface.Media.Enabled = enabled
 	srv := &Server{store: f.st, cfgHolder: config.NewHolder(cfg)}
@@ -103,6 +108,17 @@ func TestFluidSurface_ServesPinnedMediaWithRanges(t *testing.T) {
 	w = f.as(alice, http.MethodHead, mediaBase+shownMedia, nil)
 	if w.Code != http.StatusOK || w.Body.Len() != 0 {
 		t.Errorf("HEAD: %d with %d bytes", w.Code, w.Body.Len())
+	}
+}
+
+// A pinned drawing opened as a page of its own runs nothing.
+func TestFluidSurface_ServesAPinnedDrawingSandboxed(t *testing.T) {
+	f := mediaSurface(t, true)
+	w := f.as(alice, http.MethodGet, mediaBase+mediaSHA(shownDrawing), nil)
+	h := w.Header()
+	if w.Code != http.StatusOK || w.Body.String() != string(shownDrawing) || h.Get("Content-Type") != "image/svg+xml" ||
+		h.Get("X-Content-Type-Options") != "nosniff" || h.Get("Content-Security-Policy") != fluidPicturePolicy {
+		t.Errorf("%d %s %v", w.Code, w.Body, h)
 	}
 }
 
@@ -184,7 +200,6 @@ func TestFluidSurface_MediaOnlyForPicturesTheTreeShows(t *testing.T) {
 	inThen := mediaSHA([]byte("then"))
 	onText := mediaSHA([]byte("text"))
 	video := mediaSHA([]byte("video"))
-	svg := mediaSHA([]byte("<svg/>"))
 	big := bytes.Repeat([]byte("b"), 1<<20+1)
 	bigSHA := mediaSHA(big)
 	tree := `{"rev":1,"root":{"id":"s1","type":"screen","children":[
@@ -192,19 +207,17 @@ func TestFluidSurface_MediaOnlyForPicturesTheTreeShows(t *testing.T) {
 	    {"op":"replace","id":"go","node":{"id":"go","type":"image","src":{"media":"` + inThen + `"}}}]}}},
 	  {"id":"t","type":"text","text":"x","src":{"media":"` + onText + `"}},
 	  {"id":"v","type":"image","src":{"media":"` + video + `"}},
-	  {"id":"g","type":"image","src":{"media":"` + svg + `"}},
 	  {"id":"b","type":"image","src":{"media":"` + bigSHA + `"}}]}}`
 	f := surfaceExposureOf(t, false, tree, `{"from": "app", "wake": true}`)
 	putMedia(t, f.st, "acme", "image/png", []byte("then"))
 	putMedia(t, f.st, "acme", "image/png", []byte("text"))
 	putMedia(t, f.st, "acme", "video/mp4", []byte("video"))
-	putMedia(t, f.st, "acme", "image/svg+xml", []byte("<svg/>"))
 	putMedia(t, f.st, "acme", "image/png", big)
 	srv := &Server{store: f.st}
 	mediaOn(srv)
 	f.fluid = srv.fluidSurface
 	f.rebuild()
-	for name, sha := range map[string]string{"then": inThen, "text node": onText, "video": video, "svg": svg, "over the bound": bigSHA} {
+	for name, sha := range map[string]string{"then": inThen, "text node": onText, "video": video, "over the bound": bigSHA} {
 		if w := f.as(alice, http.MethodGet, mediaBase+sha, nil); w.Code != http.StatusNotFound {
 			t.Errorf("%s: %d, want 404", name, w.Code)
 		}
