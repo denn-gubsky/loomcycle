@@ -5887,7 +5887,7 @@ export interface UsageAggregate {
   provider?: string;
   model?: string;
   credential_source?: string; // operator | tenant | user
-  purpose?: string; // chat | gateway | consolidation | rerank | … | ocr | stt | tts
+  purpose?: string; // chat | gateway | consolidation | rerank | … | ocr | stt | tts | image_generation | …
   tier?: string;
   user_tier?: string;
   agent?: string;
@@ -5906,9 +5906,11 @@ export interface UsageAggregate {
   currency?: string;
   call_count: number;
   unpriced_calls: number;
-  // Seconds of audio the group's speech calls transcribed (stt) or produced
-  // (tts); absent when it has none.
+  // Seconds of audio the group's calls transcribed (stt), spoke (tts) or made
+  // (sounds and music); absent when it has none.
   audio_seconds?: number;
+  // Pictures, sounds and pieces of music made; absent when none.
+  pieces?: number;
 }
 
 export interface UsageReportResponse {

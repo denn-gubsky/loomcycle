@@ -34,7 +34,7 @@ The built-in providers in the table above ship as an **embedded default layer** 
 | `api_key_env` | The **env-var NAME** (never the value) whose credential authenticates this provider — resolved server-side, and overridable per-tenant/user (a tenant's own key shadows the operator's — see [CREDENTIALS.md](CREDENTIALS.md)). **Omit for a keyless endpoint.** |
 | `auth` | Authenticate with **AWS credentials** instead of a key: SigV4 signing or a minted short-term Bedrock key, for Amazon Bedrock. Exclusive with `api_key_env`. See [Amazon Bedrock with AWS credentials](#amazon-bedrock-with-aws-credentials-auth). |
 | `max_concurrent` | Cap the model **calls** in flight to this provider (see below) — shorthand for `lanes.chat.max_concurrent`. `0` / unset = unbounded. |
-| `lanes` | A queue per kind of model (`chat` / `decision` / `embedder`): its own `max_concurrent`, plus `affinity_hold_ms`, `quantum_calls`, `background_share` and `model_caps` (see below). |
+| `lanes` | A queue per kind of model (`chat` / `decision` / `embedder` / `image_generator` / `audio_generator`): its own `max_concurrent`, plus `affinity_hold_ms`, `quantum_calls`, `background_share` and `model_caps` (see below). |
 | `max_models_in_flight` | How many different models may compute on this provider at once, across all lanes. `0` / unset = unlimited. |
 | `models_in_flight_exempt_kinds` | Model kinds `max_models_in_flight` leaves out, e.g. `[embedder]`. Only with `max_models_in_flight`. |
 | `model_switch_max_wait_ms` | How long a waiting model can be held off by calls to the models in flight. Default `30000`; only with `max_models_in_flight`. |
@@ -94,7 +94,7 @@ Because the cap counts calls and not runs, eight agents on two slots take turns 
 
 #### Lanes: a queue per kind of model
 
-`max_concurrent` is shorthand for the **chat** lane. A provider can cap each kind of model it serves (the `models:` `kind` tag — `chat`, `decision`, `embedder`) separately, and shape how the runs waiting in a lane take turns:
+`max_concurrent` is shorthand for the **chat** lane. A provider can cap each kind of model it serves (the `models:` `kind` tag — `chat`, `decision`, `embedder`, `image_generator`, `audio_generator`) separately, and shape how the runs waiting in a lane take turns:
 
 ```yaml
 providers:
@@ -117,7 +117,7 @@ providers:
 | `lanes.<kind>.model_caps` | Calls in flight **per model** inside the lane: `{ <model>: <n> }`, keyed by model name or a `models:` alias of this provider. A call whose model already has `n` calls in flight waits even while a slot is free; calls to other models are not held up behind it. A key covers the model at every context size (`qwen3.6:latest` covers `qwen3.6:latest@65536`). Each `n` is `>= 1` and at most the lane's `max_concurrent`; a key that is a `model_pattern` alias, an alias of another provider, or names the same model as another key is refused at load, as is `model_caps` on a lane with no `max_concurrent`. |
 | `max_models_in_flight` | How many **different models** may compute on the provider at once, across all lanes. Some local hosts fail, or thrash loading and evicting weights, when several do. Any number of calls to a model already in flight are admitted; a call to another model waits until one drains. A run whose call waits here gives up the slots it holds reserved in the provider's lanes (`affinity_hold_ms`), so the model in flight is not kept from computing by a slot nobody can use. `0` / unset = unlimited. |
 | `model_switch_max_wait_ms` | How long a waiting model can be held off by new calls to the models in flight: after this long those queue behind it, so it gets its turn. Default `30000`; only meaningful with `max_models_in_flight`. |
-| `models_in_flight_exempt_kinds` | Kinds of model (`chat` / `decision` / `embedder`) that `max_models_in_flight` does not count and never holds back; their own lane still caps them. Setting it without `max_models_in_flight` is refused at load. |
+| `models_in_flight_exempt_kinds` | Kinds of model (`chat` / `decision` / `embedder` / `image_generator` / `audio_generator`) that `max_models_in_flight` does not count and never holds back; their own lane still caps them. Setting it without `max_models_in_flight` is refused at load. |
 
 Waiting calls are served round-robin across (tenant, user), so one user's fan-out cannot hold a lane against everyone else.
 
@@ -155,6 +155,8 @@ providers:
 | `memory.reranker` with `kind: listwise`; `memory.unit_generator` | `chat` of the provider the block resolves to |
 | The `decision:` block (the `Decision` tool, a team's decision states, `POST /v1/_decide`); `memory.reranker` with `kind: decision` | `decision` |
 | The embedder (`memory.embedder`): Memory, Document and History searches and writes, trace indexing, `/v1/embeddings` | `embedder` |
+| The `Media` tool: pictures and vector drawings | `image_generator` |
+| The `Media` tool: sounds and music | `audio_generator` |
 
 - The lane is the **provider's**, even when a block points its calls at another endpoint with its own `base_url`. An embedder moved to a host of its own is capped by the provider's `embedder` lane, which no chat call takes.
 - A call made by a tool inside a run queues **as that run**: it takes its turn by the run's (tenant, user), and a listwise rerank uses the slot the run's lease holds.

@@ -36,7 +36,7 @@ Pictures load lazily and decode off the page's main thread. One that cannot load
 {"id": "spin", "type": "image", "alt": "Working", "svg": "<svg viewBox='0 0 24 24'><path d='M12 3a9 9 0 1 1-9 9' fill='none' stroke='#36c' stroke-width='3'><animateTransform attributeName='transform' type='rotate' from='0 12 12' to='360 12 12' dur='1s' repeatCount='indefinite'/></path></svg>"}
 ```
 
-`alt` labels the picture for a screen reader. There is no image search and no image generation (RFC HM D4): draw, use emoji, make a file, or pin one from the store.
+`alt` labels the picture for a screen reader. There is no image search: draw, use emoji, make a file, pin one from the store, or, with the `Media` tool, have [one made](../tools/media.md#the-media-tool--generated-pictures-and-sounds).
 
 ## Galleries (RFC IR)
 

@@ -9963,8 +9963,9 @@ export interface UsageAggregate {
   /** operator | tenant | user */
   credential_source?: string;
   /** chat | gateway | consolidation | rerank | decision | compaction | recap |
-   *  unit_generation | image_description | embedding | ocr | stt | tts — set
-   *  when grouped by `purpose`. */
+   *  unit_generation | image_description | embedding | ocr | stt | tts |
+   *  image_generation | sound_generation | music_generation — set when grouped
+   *  by `purpose`. */
   purpose?: string;
   tier?: string;
   user_tier?: string;
@@ -9990,9 +9991,12 @@ export interface UsageAggregate {
   currency?: string;
   call_count: number;
   unpriced_calls: number;
-  /** Seconds of audio the group's speech calls transcribed (stt) or produced
-   *  (tts), the unit a per-minute price is computed from; absent when it has none. */
+  /** Seconds of audio the group's calls transcribed (stt), spoke (tts) or made
+   *  (sounds and music), the unit a per-minute price is computed from; absent
+   *  when it has none. */
   audio_seconds?: number;
+  /** Pictures, sounds and pieces of music generation calls made; absent when none. */
+  pieces?: number;
 }
 
 export interface UsageReportResponse {

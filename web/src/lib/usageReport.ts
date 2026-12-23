@@ -287,6 +287,7 @@ export function sumBy(rows: UsageAggregate[], spec: DimSpec): Map<string, UsageA
     cur.unpriced_calls += r.unpriced_calls;
     cur.audio_seconds = (cur.audio_seconds ?? 0) + (r.audio_seconds ?? 0);
     cur.input_chars = (cur.input_chars ?? 0) + (r.input_chars ?? 0);
+    cur.pieces = (cur.pieces ?? 0) + (r.pieces ?? 0);
   }
   return out;
 }

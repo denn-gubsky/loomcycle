@@ -197,6 +197,7 @@ export const cost = {
   "cost.usage.col.cache": "cache",
   "cost.usage.col.audio": "audio",
   "cost.usage.col.characters": "characters",
+  "cost.usage.col.pieces": "files made",
   "cost.usage.col.calls": "calls",
   "cost.usage.col.cost": "cost",
   "cost.usage.col.share": "share",
