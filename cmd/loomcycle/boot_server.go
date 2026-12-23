@@ -203,7 +203,7 @@ func (b *boot) buildServer() {
 	// serves, asked of the route's own predicate on the live config.
 	b.fileTool.DownloadsClosed = srv.VolumeDownloadsClosed
 	if mediaTool != nil {
-		mediaTool.Ledger = srv.MediaLedger()
+		mediaTool.Ledger, mediaTool.Models = srv.MediaLedger(), srv.MediaModels()
 		mediaTool.Shrink = srv.ImageReencoder()
 	}
 	fileOCR, err := srv.FileOCR()

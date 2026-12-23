@@ -17,7 +17,7 @@ var modelConfigExempt = map[string]struct {
 	n   int
 	why string
 }{
-	"cmd/loomcycle/boot_media.go":        {1, "boot: a media profile's model; the layers do not carry media models yet"},
+	"cmd/loomcycle/boot_media.go":        {1, "boot: a media profile's model in the YAML; a stored one is found at each call (media_engines.go)"},
 	"cmd/loomcycle/boot_tools.go":        {4, "boot: logs what the YAML declares"},
 	"cmd/loomcycle/main.go":              {4, "boot: the lane caps, and the resolver's own library, which a request without layers uses"},
 	"internal/api/http/tenant_models.go": {1, "the accessor itself: the operator's prices where the stored ones cannot be read"},

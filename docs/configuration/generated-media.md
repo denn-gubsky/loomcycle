@@ -60,6 +60,7 @@ media:
 - **Lanes.** Calls take the provider's `image_generator` lane. A sound takes `audio_generator`. With none set, a built-in floor holds them to 4 in flight per provider.
 - **Keys.** A tenant's or user's own credential goes before yours. Under `LOOMCYCLE_OPERATOR_KEY_RESTRICTION` a profile the caller has no key for is not offered to it.
 - **Config load fails on** an unknown key, a profile with no `model` or `makes`, an alias that is untagged, of another kind or a `model_pattern`, an undeclared provider or one on another driver, a missing price, two profiles that make the same thing with no default, or a default that names no fitting profile. An alias with `license: noncommercial` loads with a warning.
+- **Another model without a restart.** The alias behind a profile can be [pointed at another model](tenant-models.md) for the deployment or for one tenant. The profiles and limits here still hold.
 - Changing the block needs a restart. A changed lane, key or `base_url` applies to the next call.
 
 **Per agent.** The grant is the `Media` tool in the agent's `tools:`. An optional block narrows it:

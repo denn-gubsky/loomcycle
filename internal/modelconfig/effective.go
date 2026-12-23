@@ -442,15 +442,15 @@ func (b *builder) checkPriority(path string, order []string, source string) {
 // checkShadow refuses to replace or hide an operator alias this layer must not
 // touch: one that runs agents as code (checkRunsCode), and one that something
 // other than an agent calls. to is the kind it would become, "" when hidden: a
-// speech alias may only become another of its kind (checkAudio).
+// speech or media alias may only become another of its kind (checkService).
 func (b *builder) checkShadow(path string, was config.ModelRef, to, source string) {
 	if source == SourceTenant && RunsCode(b.e.Config, was.Provider) {
 		b.problem(path, "the operator's alias of this name runs agents as code (provider %q), which a tenant may not change", was.Provider)
 	}
 	switch {
 	case was.Kind == "" || was.Kind == config.ModelKindChat:
-	case !audioKind(was.Kind):
-		b.problem(path, "the alias it replaces or hides is kind: %s, and only chat, speech and transcription models can be changed here", was.Kind)
+	case !serviceKind(was.Kind):
+		b.problem(path, "the alias it replaces or hides is kind: %s, and only chat, speech, transcription and media models can be changed here", was.Kind)
 	case to == "":
 		b.problem(path, "the alias is kind: %s and cannot be hidden, because the operator's settings name it: point it at another model", was.Kind)
 	case to != was.Kind:
@@ -458,15 +458,15 @@ func (b *builder) checkShadow(path string, was config.ModelRef, to, source strin
 	}
 }
 
-// audioKind reports a kind the operator's speech and transcription settings
-// name an alias of. Generated media follows once RFC IT's build has settled.
-func audioKind(kind string) bool {
-	return kind == config.ModelKindSynthesizer || kind == config.ModelKindTranscriber
+// serviceKind reports a kind that the operator's speech, transcription and media
+// settings name an alias of.
+func serviceKind(kind string) bool {
+	return kind == config.ModelKindSynthesizer || kind == config.ModelKindTranscriber || config.IsMediaKind(kind)
 }
 
-// checkAudio holds a speech or transcription alias to what config load holds
-// the YAML's to: a named model, on the one driver with those endpoints.
-func (b *builder) checkAudio(path, name string, a Alias, source string) {
+// checkService holds such an alias to what config load holds the YAML's to: a
+// named model, on a driver that does what the settings ask of it.
+func (b *builder) checkService(path, name string, a Alias, source string) {
 	if b.was[name].Kind != a.Kind {
 		b.problem(path, "the operator's configuration has no alias of this name with kind: %s, so nothing would use it", a.Kind)
 		return
@@ -478,13 +478,32 @@ func (b *builder) checkAudio(path, name string, a Alias, source string) {
 	if b.refusesProvider(a.Provider, source) != "" {
 		return // checkUse says why
 	}
-	driver := a.Provider
+	driver, baseURL := a.Provider, ""
 	if p, ok := b.e.Config.Providers[a.Provider]; ok {
-		driver = p.Driver
+		driver, baseURL = p.Driver, p.BaseURL
+	}
+	if config.IsMediaKind(a.Kind) {
+		for _, profile := range b.mediaProfiles(name) {
+			makes := b.e.Config.Media.Profiles[profile].Makes
+			switch drivers := config.MediaDrivers(makes); {
+			case !slices.Contains(drivers, driver):
+				b.problem(path, "media profile %q makes %s, and provider %q on the %q driver does not (drivers that do: %s)",
+					profile, makes, a.Provider, driver, strings.Join(drivers, ", "))
+			case makes == config.MediaMakesSound && baseURL == "":
+				b.problem(path, "media profile %q makes sound, which OpenAI itself does not: name a provider with a base_url", profile)
+			}
+		}
+		return
 	}
 	if driver != "openai" {
 		b.problem(path, "provider %q is on the %q driver, and only a provider on the openai driver serves kind: %s", a.Provider, driver, a.Kind)
 	}
+}
+
+// mediaProfiles are the media profiles that use the alias name, in name order.
+func (b *builder) mediaProfiles(name string) []string {
+	m := b.e.Config.Media
+	return slices.DeleteFunc(m.ProfileNames(), func(p string) bool { return m.Profiles[p].Model != name })
 }
 
 func (b *builder) checkAlias(path, name string, a Alias, source string) {
@@ -507,10 +526,10 @@ func (b *builder) checkAlias(path, name string, a Alias, source string) {
 		}
 	}
 	switch {
-	case audioKind(a.Kind):
-		b.checkAudio(path, name, a, source)
+	case serviceKind(a.Kind):
+		b.checkService(path, name, a, source)
 	case a.Kind != "" && a.Kind != config.ModelKindChat:
-		b.problem(path, "kind %q: only chat, speech and transcription models can be configured here", a.Kind)
+		b.problem(path, "kind %q: only chat, speech, transcription and media models can be configured here", a.Kind)
 	}
 	b.checkUse(path, a.Provider, a.Model, a.ModelPattern, source)
 }
@@ -791,7 +810,7 @@ func (b *builder) mediaLimits() bool {
 
 func (b *builder) isMedia(provider, model string) bool {
 	for _, ref := range b.e.Config.Models {
-		if ref.Provider == provider && ref.Model == model && (ref.Kind == config.ModelKindImageGenerator || ref.Kind == config.ModelKindAudioGenerator) {
+		if ref.Provider == provider && ref.Model == model && config.IsMediaKind(ref.Kind) {
 			return true
 		}
 	}
@@ -822,6 +841,41 @@ func (b *builder) check() {
 		}
 		for tier, list := range ut.Tiers {
 			b.checkMerged("user_tiers."+name+".tiers."+tier, list)
+		}
+	}
+	b.checkMediaPrices()
+}
+
+// checkMediaPrices holds the prices of media models to what the money limits on
+// generation can count: amounts in the operator's currency. A model a layer chose
+// must have such a price while a limit is in force, as config load asks of the
+// YAML's.
+func (b *builder) checkMediaPrices() {
+	c := b.e.Config
+	if !b.mediaLimits() {
+		return
+	}
+	want := c.Pricing.DefaultCurrency()
+	for name, ref := range c.Models {
+		if !config.IsMediaKind(ref.Kind) || ref.Model == "" {
+			continue
+		}
+		key := ref.Provider + "/" + ref.Model
+		theirs, priced := b.e.TenantPricing.CurrencyOf(ref.Provider, ref.Model)
+		if priced && theirs != want {
+			b.problem("pricing."+key, "the money limits on generated media are amounts in %s, and could not count this model's cost in %s", want, theirs)
+		}
+		if !ref.Stored || !c.Media.CapsMoney() || len(b.mediaProfiles(name)) == 0 {
+			continue
+		}
+		// On an operator's provider the operator's price is needed whoever pays:
+		// the tenant's key may be gone at the next call.
+		if b.e.isOwn(ref.Provider) {
+			if !priced || theirs != want {
+				b.problem("models."+name, "a money limit on generated media is in force, so %q needs a price in %s: add it under pricing (0 for a model that costs nothing)", key, want)
+			}
+		} else if cur, ok := c.Pricing.CurrencyOf(ref.Provider, ref.Model); !ok || cur != want {
+			b.problem("models."+name, "a money limit on generated media is in force, and the deployment has no price in %s for %q: an operator adds it to the deployment's prices", want, key)
 		}
 	}
 }

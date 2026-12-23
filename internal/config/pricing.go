@@ -186,6 +186,12 @@ func (p PricingConfig) DefaultCurrency() string {
 	return p.Currency
 }
 
+// CurrencyOf is the currency the pair is priced in, false for one with no price.
+func (p PricingConfig) CurrencyOf(provider, model string) (string, bool) {
+	_, currency, ok := p.lookup(provider, model)
+	return currency, ok
+}
+
 // lookup finds the pair's prices and its currency (per-model, else the table
 // default, else USD).
 func (p PricingConfig) lookup(provider, model string) (ModelPrice, string, bool) {

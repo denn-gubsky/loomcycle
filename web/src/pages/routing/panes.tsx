@@ -45,7 +45,7 @@ import {
   tierPath,
 } from "./draft";
 import { Detail, candidateStatusText, userTierLabel } from "./cards";
-import { type ModelLists, ModelPicker, NumberField, OrderEditor, PriceRow, RowButtons, TryModel } from "./widgets";
+import { type ModelLists, ModelPicker, NumberField, OrderEditor, PriceRow, RowButtons, type Service, TryModel } from "./widgets";
 
 // The right pane of the routing page, one component per kind of tree entry. Each
 // reads the view and writes the draft through `edit`; none of them saves.
@@ -450,12 +450,22 @@ function Uses({ p, uses }: { p: PaneProps; uses: TierRef[] }) {
   );
 }
 
+/** The drivers that speak and transcribe, and those that make media. The server
+ *  knows more, such as that only one of the latter draws, and says it on a check. */
+const SERVICE_DRIVERS: Record<Service, string[]> = { audio: ["openai"], media: ["openai", "gemini"] };
+
+function serviceOf(kind: string | undefined): Service | undefined {
+  if (kind === "synthesizer" || kind === "transcriber") return "audio";
+  if (kind === "image_generator" || kind === "audio_generator") return "media";
+  return undefined;
+}
+
 export function AliasPane({ p, name }: { p: PaneProps; name: string }) {
   const t = useCostT();
   const a = p.view.models[name];
   const was = p.inherited.models[name];
   const chat = !a?.kind || a.kind === "chat";
-  const audio = a?.kind === "synthesizer" || a?.kind === "transcriber";
+  const service = serviceOf(a?.kind);
   const mine = name in (p.draft.models ?? {});
   const pair = a?.provider && a.model ? `${a.provider}/${a.model}` : "";
   return (
@@ -465,8 +475,8 @@ export function AliasPane({ p, name }: { p: PaneProps; name: string }) {
         chat ? (
           <EntryActions p={p} block="models" name={name} after={() => p.select({ kind: "overview" })} />
         ) : (
-          // It cannot be hidden: the operator's speech settings name it.
-          audio && mine && p.canEdit && (
+          // It cannot be hidden: the operator's settings name it.
+          service && mine && p.canEdit && (
             <button type="button" onClick={() => p.edit(resetEntry(p.draft, "models", name))}>
               {t("cost.routing.edit.reset")}
             </button>
@@ -489,9 +499,9 @@ export function AliasPane({ p, name }: { p: PaneProps; name: string }) {
               [t("cost.routing.edit.inheritedLabel"), name in (p.draft.models ?? {}) && was ? <code key="w">{`${was.provider}/${was.model ?? was.model_pattern}`}</code> : null],
             ]}
           />
-          {(chat || audio) && pair && (
+          {(chat || service) && pair && (
             <PriceRow
-              audio={audio}
+              service={service}
               pair={pair}
               view={p.view}
               own={pair in (p.draft.pricing?.models ?? {})}
@@ -500,13 +510,13 @@ export function AliasPane({ p, name }: { p: PaneProps; name: string }) {
             />
           )}
           {chat && p.canEdit && a.provider && <TryModel key={pair} target={p.target} c={a.model ? { provider: a.provider, model: a.model } : { alias: name }} />}
-          {!chat && <p className="settings-help">{t(audio ? "cost.routing.edit.audioAlias" : "cost.routing.edit.notChat")}</p>}
-          {(chat || audio) && p.canEdit && (
+          {!chat && <p className="settings-help">{t(service ? `cost.routing.edit.${service}Alias` : "cost.routing.edit.notChat")}</p>}
+          {(chat || service) && p.canEdit && (
             <>
               <div className="console-section-label">{t("cost.routing.edit.pointElsewhere")}</div>
               <ModelPicker
                 models={p.models}
-                providers={audio ? p.providers.filter((x) => x.driver === "openai") : p.providers}
+                providers={service ? p.providers.filter((x) => SERVICE_DRIVERS[service].includes(x.driver ?? "")) : p.providers}
                 view={p.view}
                 withAlias={false}
                 submit={t("cost.routing.edit.use")}
