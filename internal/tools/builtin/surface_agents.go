@@ -141,6 +141,9 @@ func agentView(m lifecycle.AgentMember, e store.WorkspaceExposure) (fluid.Tree, 
 	if err != nil {
 		return fluid.Tree{}, err
 	}
+	if err := fluid.HideSources(t); err != nil {
+		return fluid.Tree{}, err
+	}
 	return fluid.VisibleTree(t, fluid.Viewer{Subject: m.ActingFor, Role: m.Role, Groups: m.Groups}), nil
 }
 
