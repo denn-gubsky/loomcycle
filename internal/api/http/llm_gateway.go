@@ -160,7 +160,7 @@ func (s *Server) prepareGatewayDispatch(w http.ResponseWriter, r *http.Request, 
 	keys := offRunKeys(ctx)
 	// Both asked before the first byte is written: the driver would refuse the
 	// call too, but inside a stream that has already answered 200.
-	if !providers.OperatorKeyAllowed(ctx) && !s.providerKeyable(ctx, providerID, keys.tenantID, keys.userID) {
+	if !providers.OperatorKeyAllowed(ctx) && !s.providerKeyable(ctx, providerID, keys.tenantID, "", keys.userID) {
 		writeJSONError(w, http.StatusForbidden, "operator_key_restricted", operatorKeyRestrictedMsg)
 		return gatewayDispatch{}, false
 	}

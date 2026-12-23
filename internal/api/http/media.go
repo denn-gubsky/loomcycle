@@ -86,7 +86,7 @@ func (l mediaLedger) TokenBudgetRefusal(ctx context.Context) string {
 
 func (l mediaLedger) MayUse(ctx context.Context, provider string) error {
 	rid := tools.RunIdentity(ctx)
-	if rid.OperatorKeyRestricted && !l.s.providerKeyable(ctx, provider, rid.TenantID, rid.UserID) {
+	if rid.OperatorKeyRestricted && !l.s.providerKeyable(ctx, provider, rid.TenantID, tools.AgentName(ctx), rid.UserID) {
 		return providers.ErrOperatorKeyForbidden
 	}
 	keys := &runKeys{ctx: ctx, tenantID: rid.TenantID, agentName: tools.AgentName(ctx), userID: rid.UserID}

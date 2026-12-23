@@ -107,7 +107,7 @@ The log has a warning with the profile and an `error_class` for each call that f
 | The tool is offered to no agent | No `media:` block, or `Media` is not in the agent's `tools:` |
 | Every call is refused with `no_run` | No volume has `dynamic_root: true`, so runs have no inbox ([Before the first file](#before-the-first-file)); `loomcycle validate` and the start log warn of it. The code is also the answer to a call made outside a run |
 | `provider_key_missing`, or a profile is missing from `op=profiles` | The variable named in the provider's `api_key_env` is not set, and the caller has no credential of that name. Set the variable and restart |
-| `operator_key_restricted` | `LOOMCYCLE_OPERATOR_KEY_RESTRICTION` is on, and the caller has no key of its own for the profile's provider |
+| `operator_key_restricted` | `LOOMCYCLE_OPERATOR_KEY_RESTRICTION` is on, or the tenant's policy says `operator_key: deny`, and the caller has no key of its own for the profile's provider |
 | `to` is refused with "needs the Write tool", a reference with "needs the Read tool" | Add that tool to the agent's `tools:` |
 | `generation_unknown`, class `answer_too_large` | The answer has more bytes than 48 MiB, or for a sound more than twice the length asked for plus ten seconds could need |
 | `generation_unknown` after `timeout_s` | The model loads or computes too slowly. Raise `media.timeout_s`, or keep the model loaded |

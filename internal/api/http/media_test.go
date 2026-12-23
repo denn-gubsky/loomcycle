@@ -93,6 +93,15 @@ func TestMediaLedger_ARestrictedRunMayUseOnlyAProviderItHoldsAKeyFor(t *testing.
 	if l.MayUse(ctx, "cloud") != nil {
 		t.Error("a restricted run may not use a provider it holds a key for")
 	}
+	srv.credKeyable = func(_ context.Context, tenant, agent, _, env string) bool {
+		return tenant == "t1" && agent == "artist" && env == "CLOUD_API_KEY"
+	}
+	if l.MayUse(tools.WithAgentName(ctx, "artist"), "cloud") != nil {
+		t.Error("a restricted run may not use a provider its agent holds a key for")
+	}
+	if !errors.Is(l.MayUse(tools.WithAgentName(ctx, "writer"), "cloud"), providers.ErrOperatorKeyForbidden) {
+		t.Error("a restricted run may use a provider another agent holds a key for")
+	}
 }
 
 // TestMedia_OffersOnlyProfilesSomeoneHoldsAKeyFor — a provider the server has
