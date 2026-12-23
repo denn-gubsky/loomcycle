@@ -95,6 +95,9 @@ type GeneratedRecord struct {
 	Model   string `json:"model,omitempty"`
 	// Seed is the random seed used, nil when the engine takes none.
 	Seed *int64 `json:"seed,omitempty"`
+	// Finished says whether the runtime trimmed and levelled a sound, nil for
+	// what is no sound.
+	Finished *bool `json:"finished,omitempty"`
 	// License and Terms are the operator's words about the model at the time.
 	License string `json:"license,omitempty"`
 	Terms   string `json:"terms,omitempty"`

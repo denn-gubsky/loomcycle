@@ -4,7 +4,33 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"io"
 )
+
+// CheckSound is CheckClip for a sound held in memory: it returns a copy of b
+// with the metadata removed. A file with a video track is refused.
+func CheckSound(b []byte, maxBytes int64) (ClipInfo, []byte, error) {
+	f := soundBytes(bytes.Clone(b))
+	info, err := CheckClip(f, int64(len(f)), ClipLimits{MaxAudioBytes: maxBytes})
+	if err != nil {
+		return ClipInfo{}, nil, err
+	}
+	return info, f, nil
+}
+
+// soundBytes is a ClipFile in memory. CheckClip writes only within it.
+type soundBytes []byte
+
+func (s soundBytes) ReadAt(p []byte, off int64) (int, error) {
+	return bytes.NewReader(s).ReadAt(p, off)
+}
+
+func (s soundBytes) WriteAt(p []byte, off int64) (int, error) {
+	if off < 0 || off+int64(len(p)) > int64(len(s)) {
+		return 0, io.ErrShortWrite
+	}
+	return copy(s[off:], p), nil
+}
 
 // ---- MP3 ----
 

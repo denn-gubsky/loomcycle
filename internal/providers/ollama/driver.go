@@ -1461,12 +1461,16 @@ func (d *Driver) ListModels(ctx context.Context) ([]string, error) {
 // resolver treats that as "provider reachable, every candidate
 // stalled until something gets pulled" — distinct from probe failure.
 func (d *Driver) fetchTags(ctx context.Context) ([]string, error) {
+	apiKey, _, _, err := d.resolveKey(ctx)
+	if err != nil {
+		return nil, err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, d.baseURL+"/api/tags", nil)
 	if err != nil {
 		return nil, err
 	}
-	if d.apiKey != "" {
-		req.Header.Set("Authorization", "Bearer "+d.apiKey)
+	if apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+apiKey)
 	}
 	resp, err := d.http.Do(req)
 	if err != nil {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -21,7 +22,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/tools/inbox"
 )
 
-// Media makes pictures and SVG drawings with the operator's models (RFC IT) and
+// Media makes pictures, SVG drawings and sounds with the operator's models (RFC IT) and
 // keeps them as files in the run's inbox. The bytes never pass through the
 // calling model.
 //
@@ -50,7 +51,9 @@ type Media struct {
 // MediaEngine is the model behind a profile.
 type MediaEngine struct {
 	Provider, Model, License string
-	Images                   providers.ImageGenerator
+	// The one that fits what the profile makes.
+	Images providers.ImageGenerator
+	Sounds providers.AudioGenerator
 }
 
 // MediaLedger is what the server knows about money, for the run on ctx.
@@ -73,6 +76,7 @@ type MediaCharge struct {
 	Purpose, Provider, Model            string
 	CredentialSource, CredentialScopeID string
 	InputTokens, OutputTokens, Pieces   int
+	Seconds                             float64
 	Cost                                float64
 	Currency                            string
 	Priced                              bool
@@ -117,31 +121,33 @@ var mediaAspectNames = []string{"1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3
 func (m *Media) Name() string { return MediaToolName }
 
 func (m *Media) Description() string {
-	return "Make pictures and vector drawings (SVG) from a prompt, with the models this deployment offers. " +
+	return "Make pictures, vector drawings (SVG) and short sounds from a prompt, with the models this deployment offers. " +
 		"op=profiles lists what you may ask for, by name, with the limits and what is left of them; op=generate makes them. " +
 		"Each one is kept as a file in your run's inbox and you get its reference (volume:inbox:generated/…), never its bytes; pass `to` to also copy it into a volume or a document. " +
 		"op=animate turns an SVG drawing into a Lottie animation from a list of motions: it calls no model and costs nothing. " +
 		"With to_model: true you are shown the pictures too, so you can judge them; use it only if you can see images. " +
 		"Every call costs money or machine time and is counted against a limit, so write the prompt with care and do not make more than you need. " +
-		"An error generation_unknown means the picture may have been made and billed: do not simply repeat the call."
+		"An error generation_unknown means the file may have been made and billed: do not simply repeat the call."
 }
 
 const mediaInputSchema = `{
 	"type": "object",
 	"properties": {
-		"op":          {"type": "string", "enum": ["generate", "animate", "profiles"], "description": "profiles: what you may ask for, the limits and what is left. generate: make pictures. animate: move the parts of an SVG drawing."},
+		"op":          {"type": "string", "enum": ["generate", "animate", "profiles"], "description": "profiles: what you may ask for, the limits and what is left. generate: make pictures, drawings or sounds. animate: move the parts of an SVG drawing."},
 		"profile":     {"type": "string", "description": "generate: the profile to use, by a name op=profiles lists. Omit it to get the default for ` + "`makes`" + `."},
-		"makes":       {"type": "string", "enum": ["picture", "vector"], "description": "generate: what to make, when you name no profile. vector: an SVG drawing, such as an icon or a logo."},
-		"prompt":      {"type": "string", "description": "generate: what the picture shows, in plain words. Give colours, style and light as words too."},
+		"makes":       {"type": "string", "enum": ["picture", "vector", "sound"], "description": "generate: what to make, when you name no profile. vector: an SVG drawing, such as an icon or a logo. sound: a short effect, such as a click or a chime."},
+		"prompt":      {"type": "string", "description": "generate: what the picture shows, in plain words, with colours, style and light; for a sound, what is heard."},
 		"aspect":      {"type": "string", "enum": ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3"], "description": "generate: width to height. Default 1:1."},
 		"size":        {"type": "string", "enum": ["1k", "2k"], "description": "generate: a size the profile offers; a vector drawing has none. Omit it for the profile's first."},
 		"transparent": {"type": "boolean", "description": "generate: a transparent background, for a profile that offers one."},
 		"count":       {"type": "integer", "minimum": 1, "maximum": 4, "description": "generate: how many variants, each its own call and its own cost. Default 1."},
 		"references":  {"type": "array", "items": {"type": "string"}, "description": "generate: pictures to work from, for a profile that takes them: volume:<name>:<path>, volume:inbox:<path> or document:<scope>/<chunk_id>. They are sent to the model's provider."},
-		"seed":        {"type": "integer", "minimum": 0, "description": "generate: repeat a picture, on an engine that takes a seed: the same seed, prompt and profile make the same one. With count, the next variants take the next seeds."},
-		"alt":         {"type": "string", "description": "generate, animate: a few words saying what the picture shows. The file is named after it."},
-		"to":          {"type": "object", "additionalProperties": false, "properties": {"volume": {"type": "object", "additionalProperties": false, "properties": {"name": {"type": "string"}, "path": {"type": "string"}}, "required": ["name", "path"]}, "document": {"type": "object", "additionalProperties": false, "properties": {"scope": {"type": "string", "enum": ["agent", "user", "tenant"]}, "chunk_id": {"type": "string"}}, "required": ["scope", "chunk_id"]}}, "description": "generate, animate: also put the result in one place (an animation: a volume only). volume: a read-write volume of yours; a path ending in / is a folder and keeps the file's own name, count above 1 needs a folder, and an existing file is never replaced. document: an existing chunk, which becomes an image chunk; a picture it holds is replaced."},
-		"to_model":    {"type": "boolean", "description": "generate: show you the pictures; a vector drawing cannot be shown. Default false."},
+		"seed":        {"type": "integer", "minimum": 0, "description": "generate: repeat a file, on an engine that takes a seed: the same seed, prompt and profile make the same one. With count, the next variants take the next seeds."},
+		"seconds":     {"type": "number", "minimum": 0.5, "maximum": 180, "description": "generate: how long a sound is; op=profiles gives the most a profile makes. Required for a sound."},
+		"finish":      {"type": "boolean", "description": "generate: cut the silence around a sound, fade its ends and bring it to a common level. Default true."},
+		"alt":         {"type": "string", "description": "generate, animate: a few words saying what it is. The file is named after it."},
+		"to":          {"type": "object", "additionalProperties": false, "properties": {"volume": {"type": "object", "additionalProperties": false, "properties": {"name": {"type": "string"}, "path": {"type": "string"}}, "required": ["name", "path"]}, "document": {"type": "object", "additionalProperties": false, "properties": {"scope": {"type": "string", "enum": ["agent", "user", "tenant"]}, "chunk_id": {"type": "string"}}, "required": ["scope", "chunk_id"]}}, "description": "generate, animate: also put the result in one place (an animation or a sound: a volume only). volume: a read-write volume of yours; a path ending in / is a folder and keeps the file's own name, count above 1 needs a folder, and an existing file is never replaced. document: an existing chunk, which becomes an image chunk; a picture it holds is replaced."},
+		"to_model":    {"type": "boolean", "description": "generate: show you the pictures; a drawing or a sound cannot be shown. Default false."},
 		"dry_run":     {"type": "boolean", "description": "generate: check the call and estimate its cost without making anything."},
 		"svg":         {"type": "string", "description": "animate: the drawing, as volume:<name>:<path>, volume:inbox:<path>, document:<scope>/<chunk_id> or the SVG itself."},
 		"duration_ms": {"type": "integer", "minimum": 1, "maximum": 60000, "description": "animate: how long the animation is."},
@@ -177,6 +183,8 @@ type mediaInput struct {
 	To          *mediaTo `json:"to"`
 	ToModel     bool     `json:"to_model"`
 	DryRun      bool     `json:"dry_run"`
+	Seconds     float64  `json:"seconds"`
+	Finish      *bool    `json:"finish"`
 	mediaMotion
 }
 
@@ -239,11 +247,14 @@ func (m *Media) allowed(ctx context.Context) []string {
 // operator's, the first lowered by the agent's block.
 func (m *Media) caps(ctx context.Context) (run, tree mediaCaps) {
 	limit, _ := config.MediaMoneyCap(m.Config.MaxCostPerRun)
-	tree = mediaCaps{pictures: m.Config.MaxPicturesPerRun, maxCost: limit}
+	tree = mediaCaps{pictures: m.Config.MaxPicturesPerRun, seconds: float64(m.Config.MaxAudioSecondsPerRun), maxCost: limit}
 	run = tree
 	if a := tools.PolicyOf(ctx).Media; a != nil {
 		if a.MaxPicturesPerRun > 0 {
 			run.pictures = min(run.pictures, a.MaxPicturesPerRun)
+		}
+		if a.MaxAudioSecondsPerRun > 0 {
+			run.seconds = math.Min(run.seconds, float64(a.MaxAudioSecondsPerRun))
 		}
 		if a.MaxCostPerRun > 0 && (run.maxCost <= 0 || a.MaxCostPerRun < run.maxCost) {
 			run.maxCost = a.MaxCostPerRun
@@ -272,8 +283,10 @@ func (m *Media) month(ctx context.Context) (limit, spent float64, restarts time.
 
 // mediaLeft is what remains of the limits, for the model to plan by.
 type mediaLeft struct {
-	Pictures int      `json:"pictures"`
-	Cost     *float64 `json:"cost,omitempty"`
+	Pictures int `json:"pictures"`
+	// AudioSeconds is absent where no profile makes sound.
+	AudioSeconds *float64 `json:"audio_seconds,omitempty"`
+	Cost         *float64 `json:"cost,omitempty"`
 	// Month is what is left of the tenant's month.
 	Month *float64 `json:"month,omitempty"`
 }
@@ -282,6 +295,10 @@ func (m *Media) left(ctx context.Context, b *mediaBudget) mediaLeft {
 	runCap, treeCap := m.caps(ctx)
 	run, tree := b.used(tools.RunID(ctx))
 	out := mediaLeft{Pictures: max(min(runCap.pictures-run.pictures, treeCap.pictures-tree.pictures), 0)}
+	if m.sounds() {
+		v := math.Round(math.Max(math.Min(runCap.seconds-run.seconds, treeCap.seconds-tree.seconds), 0)*10) / 10
+		out.AudioSeconds = &v
+	}
 	for _, c := range []struct {
 		caps mediaCaps
 		used mediaSpent
@@ -300,6 +317,16 @@ func (m *Media) left(ctx context.Context, b *mediaBudget) mediaLeft {
 	return out
 }
 
+// sounds reports whether the deployment makes any sound.
+func (m *Media) sounds() bool {
+	for _, p := range m.Config.Profiles {
+		if config.MediaMakesAudio(p.Makes) {
+			return true
+		}
+	}
+	return false
+}
+
 func roundMoney(v float64) float64 { return float64(int64(v*1e6+0.5)) / 1e6 }
 
 type mediaProfileView struct {
@@ -310,9 +337,11 @@ type mediaProfileView struct {
 	Sizes       []string `json:"sizes,omitempty"`
 	Transparent bool     `json:"transparent"`
 	References  int      `json:"references"`
+	MaxSeconds  int      `json:"max_seconds,omitempty"`
 	License     string   `json:"license,omitempty"`
 	Terms       string   `json:"terms,omitempty"`
-	// Estimate is about what one picture costs at the first size.
+	// Estimate is about what one file costs: a picture at the first size, a
+	// sound at the most seconds.
 	Estimate *float64 `json:"estimate,omitempty"`
 }
 
@@ -324,12 +353,16 @@ func (m *Media) profiles(ctx context.Context, b *mediaBudget) (tools.Result, err
 		p, e := m.Config.Profiles[name], m.Engines[name]
 		def, _ := tools.PolicyOf(ctx).Media.Pick(m.Config, "", p.Makes)
 		v := mediaProfileView{Profile: name, Makes: p.Makes, Default: def == name, About: p.About, Sizes: p.Sizes,
-			Transparent: p.Transparent, References: p.References, License: e.License, Terms: p.Terms}
+			Transparent: p.Transparent, References: p.References, MaxSeconds: p.MaxSeconds, License: e.License, Terms: p.Terms}
 		size := ""
 		if len(p.Sizes) > 0 {
 			size = p.Sizes[0]
 		}
-		if cost, cur, priced := m.Ledger.Price(e.Provider, e.Model, estimateCounts("", p.Makes, size, 0)); priced {
+		counts := estimateCounts("", p.Makes, size, 0)
+		if config.MediaMakesAudio(p.Makes) {
+			counts = soundCounts("", float64(p.MaxSeconds))
+		}
+		if cost, cur, priced := m.Ledger.Price(e.Provider, e.Model, counts); priced {
 			c := roundMoney(cost)
 			v.Estimate, currency = &c, cur
 		}
@@ -340,8 +373,12 @@ func (m *Media) profiles(ctx context.Context, b *mediaBudget) (tools.Result, err
 	if run.maxCost > 0 {
 		limits["max_cost_per_run"] = run.maxCost
 	}
+	with := map[string]any{"max_pictures_per_run": tree.pictures, "max_cost_per_run": tree.maxCost}
+	if m.sounds() {
+		limits["max_audio_seconds_per_run"], with["max_audio_seconds_per_run"] = run.seconds, tree.seconds
+	}
 	if run != tree {
-		limits["with_sub_agents"] = map[string]any{"max_pictures_per_run": tree.pictures, "max_cost_per_run": tree.maxCost}
+		limits["with_sub_agents"] = with
 	}
 	if limit, on := config.MediaMoneyCap(m.Config.MaxCostPerTenantMonth); on {
 		limits["max_cost_per_tenant_month"] = limit
@@ -369,8 +406,9 @@ type mediaPlan struct {
 	refHashes     []string
 	seed          int64
 	estimate      config.GenerationCounts
-	each          float64
-	currency      string
+	// each is what one file is about to take from the limits.
+	each     mediaSpent
+	currency string
 }
 
 func (m *Media) generate(ctx context.Context, in mediaInput, b *mediaBudget) (tools.Result, error) {
@@ -385,7 +423,7 @@ func (m *Media) generate(ctx context.Context, in mediaInput, b *mediaBudget) (to
 		return errBusiness(mediaText(mediaTokenLimit, why), "Nothing was made. An operator raises the token limit, or it starts again next month."), nil
 	}
 	if limit, spent, restarts, known := m.month(ctx); known {
-		if ask := p.each * float64(p.count); ask > 0 && spent+ask > limit {
+		if ask := p.each.cost * float64(p.count); ask > 0 && spent+ask > limit {
 			return errBusiness(mediaText(mediaMonthLimit, fmt.Sprintf("this tenant may spend %s a month on generation: %s used, about %s asked. The count starts again on %s",
 				mediaMoney(limit, p.currency), mediaMoney(spent, p.currency), mediaMoney(ask, p.currency), restarts.Format(time.DateOnly))),
 				"Nothing was made. Ask for fewer, use a cheaper profile, or tell the person the month's limit is reached."), nil
@@ -398,9 +436,14 @@ func (m *Media) generate(ctx context.Context, in mediaInput, b *mediaBudget) (to
 	}
 	if in.DryRun {
 		hold.release(p.count)
-		out := map[string]any{"dry_run": true, "profile": p.name, "count": p.count, "width": p.width, "height": p.height, "left": m.left(ctx, b)}
+		out := map[string]any{"dry_run": true, "profile": p.name, "count": p.count, "left": m.left(ctx, b)}
+		if p.audio() {
+			out["seconds"] = in.Seconds
+		} else {
+			out["width"], out["height"] = p.width, p.height
+		}
 		if p.currency != "" {
-			out["estimate"], out["currency"] = roundMoney(p.each*float64(p.count)), p.currency
+			out["estimate"], out["currency"] = roundMoney(p.each.cost*float64(p.count)), p.currency
 		}
 		return okJSON(out)
 	}
@@ -415,7 +458,7 @@ func (m *Media) plan(ctx context.Context, in mediaInput) (mediaPlan, tools.Resul
 	allowed := m.allowed(ctx)
 	names := strings.Join(allowed, ", ")
 	if in.Profile == "" && in.Makes == "" {
-		return bad("name a profile, or say what it makes", "Pass profile, one of: "+names+", or makes: picture or vector.")
+		return bad("name a profile, or say what it makes", "Pass profile, one of: "+names+", or makes: picture, vector or sound.")
 	}
 	name, ok := tools.PolicyOf(ctx).Media.Pick(m.Config, in.Profile, in.Makes)
 	if !ok {
@@ -426,16 +469,16 @@ func (m *Media) plan(ctx context.Context, in mediaInput) (mediaPlan, tools.Resul
 		return mediaPlan{}, errValidation(mediaText(mediaProfileNotAllowed, what),
 			"Use one of: "+names+"."), false
 	}
-	p := mediaPlan{in: in, name: name, profile: m.Config.Profiles[name], engine: m.Engines[name], count: in.Count, size: in.Size}
+	p := mediaPlan{in: in, name: name, profile: m.Config.Profiles[name], engine: m.Engines[name], count: in.Count}
 	if !slices.Contains(allowed, name) {
 		return mediaPlan{}, errPermission(mediaText(mediaKeyRestricted, fmt.Sprintf("profile %q spends the operator's provider key, which this run may not use, and there is no key of your own for it", name)),
 			mediaOthers(names)), false
 	}
-	if p.engine.Images == nil {
+	if (p.audio() && p.engine.Sounds == nil) || (!p.audio() && p.engine.Images == nil) {
 		return mediaPlan{}, errBusiness(mediaText(mediaFailed, fmt.Sprintf("profile %q has no engine here", name)), mediaOthers(names)), false
 	}
 	if strings.TrimSpace(in.Prompt) == "" {
-		return bad("prompt is required", "Say what the picture shows.")
+		return bad("prompt is required", "Say what the picture shows, or what is heard.")
 	}
 	if n := utf8.RuneCountInString(in.Prompt); n > mediaMaxPromptRunes {
 		return bad(fmt.Sprintf("the prompt is %d characters, and at most %d are taken", n, mediaMaxPromptRunes), "Shorten it.")
@@ -446,6 +489,41 @@ func (m *Media) plan(ctx context.Context, in mediaInput) (mediaPlan, tools.Resul
 	if p.count < 1 || p.count > mediaMaxCount {
 		return bad(fmt.Sprintf("count must be 1 to %d", mediaMaxCount), "")
 	}
+	switch {
+	case in.Seed == nil:
+		// 31 bits: the widest every engine's seed field takes.
+		p.seed = int64(rand.Int32())
+	case *in.Seed < 0:
+		return bad("seed must be 0 or more", "")
+	default:
+		p.seed = *in.Seed
+	}
+	if p.audio() {
+		if what, fix := p.planSound(); what != "" {
+			return bad(what, fix)
+		}
+		p.estimate, p.each = soundCounts(in.Prompt, in.Seconds), mediaSpent{seconds: in.Seconds}
+	} else {
+		if res, ok := m.planPicture(ctx, &p); !ok {
+			return mediaPlan{}, res, false
+		}
+		p.estimate, p.each = estimateCounts(in.Prompt, p.profile.Makes, p.size, len(p.refs)), mediaSpent{pictures: 1}
+	}
+	p.each.cost, p.currency, _ = m.Ledger.Price(p.engine.Provider, p.engine.Model, p.estimate)
+	return p, tools.Result{}, true
+}
+
+// planPicture checks what only a picture or a drawing takes, and reads the
+// references.
+func (m *Media) planPicture(ctx context.Context, p *mediaPlan) (tools.Result, bool) {
+	in, name := p.in, p.name
+	bad := func(what, fix string) (tools.Result, bool) {
+		return errValidation(mediaText(mediaInvalidInput, what), fix), false
+	}
+	if in.Seconds != 0 || in.Finish != nil {
+		return bad("seconds and finish are for sounds", "Leave them out.")
+	}
+	p.size = in.Size
 	if p.size == "" && !p.vector() {
 		p.size = p.profile.Sizes[0]
 	}
@@ -479,29 +557,31 @@ func (m *Media) plan(ctx context.Context, in mediaInput) (mediaPlan, tools.Resul
 	for _, ref := range in.References {
 		pic, digest, res, ok := m.readReference(ctx, ref)
 		if !ok {
-			return mediaPlan{}, res, false
+			return res, false
 		}
 		p.refs, p.refHashes = append(p.refs, pic), append(p.refHashes, digest)
 	}
-	switch {
-	case in.Seed == nil:
-		// 31 bits: the widest every engine's seed field takes.
-		p.seed = int64(rand.Int32())
-	case *in.Seed < 0:
-		return bad("seed must be 0 or more", "")
-	default:
-		p.seed = *in.Seed
-	}
-	p.estimate = estimateCounts(in.Prompt, p.profile.Makes, p.size, len(p.refs))
-	p.each, p.currency, _ = m.Ledger.Price(p.engine.Provider, p.engine.Model, p.estimate)
-	return p, tools.Result{}, true
+	return tools.Result{}, true
 }
 
 func (p mediaPlan) vector() bool { return p.profile.Makes == config.MediaMakesVector }
 
+func (p mediaPlan) audio() bool { return config.MediaMakesAudio(p.profile.Makes) }
+
+// noun is what the call makes, in a sentence.
+func (p mediaPlan) noun() string {
+	switch {
+	case p.audio():
+		return "sound"
+	case p.vector():
+		return "drawing"
+	}
+	return "picture"
+}
+
 func mediaOthers(names string) string {
 	if names == "" {
-		return "No profile is usable here. Go on without the picture and say so."
+		return "No profile is usable here. Go on without the file and say so."
 	}
 	return "Use one of: " + names + "."
 }
@@ -525,10 +605,14 @@ func estimateCounts(prompt, makes, size string, refs int) config.GenerationCount
 type mediaFile struct {
 	Ref       string `json:"ref"`
 	MediaType string `json:"media_type"`
-	Width     int    `json:"width"`
-	Height    int    `json:"height"`
-	Bytes     int64  `json:"bytes"`
-	SHA256    string `json:"sha256"`
+	Width     int    `json:"width,omitempty"`
+	Height    int    `json:"height,omitempty"`
+	// Seconds is a sound's length, Finished whether it was trimmed and
+	// levelled.
+	Seconds  float64 `json:"seconds,omitempty"`
+	Finished *bool   `json:"finished,omitempty"`
+	Bytes    int64   `json:"bytes"`
+	SHA256   string  `json:"sha256"`
 	// HasAlpha is absent for a drawing: whether it has a background is in its
 	// shapes.
 	HasAlpha *bool `json:"has_alpha,omitempty"`
@@ -540,7 +624,7 @@ type mediaFile struct {
 	CopyFailed string `json:"copy_failed,omitempty"`
 }
 
-// mediaStop is why a call made fewer pictures than it was asked for.
+// mediaStop is why a call made fewer files than it was asked for.
 type mediaStop struct {
 	code, what, next string
 	transient        bool
@@ -558,7 +642,7 @@ func (s *mediaStop) result() tools.Result {
 	return errBusiness(text, s.next)
 }
 
-// make calls the engine once per picture. One that fails ends the call: what
+// make calls the engine once per file. One that fails ends the call: what
 // was made before it is kept and reported beside the reason.
 func (m *Media) make(ctx context.Context, p mediaPlan, b *mediaBudget, hold *mediaHold) (tools.Result, error) {
 	var (
@@ -573,12 +657,12 @@ func (m *Media) make(ctx context.Context, p mediaPlan, b *mediaBudget, hold *med
 	for i := range p.count {
 		if i > 0 {
 			if why := hold.overspent(runCap, treeCap, p.currency); why != "" {
-				stop = &mediaStop{code: mediaRunCap, what: why, next: "The files made cost more than was estimated. Finish with the ones you have."}
+				stop = &mediaStop{code: mediaRunCap, what: why, next: "The files made cost more, or are longer, than was estimated. Finish with the ones you have."}
 				hold.release(p.count - i)
 				break
 			}
 		}
-		f, pic, spent, s := m.one(ctx, p, i, hold)
+		f, made, spent, s := m.one(ctx, p, i, hold)
 		if spent != nil {
 			cost, anyCost = cost+*spent, true
 		}
@@ -588,13 +672,18 @@ func (m *Media) make(ctx context.Context, p mediaPlan, b *mediaBudget, hold *med
 			break
 		}
 		files = append(files, f)
+		if made.note != "" {
+			notes = append(notes, f.Ref+" "+made.note)
+		}
 		if p.in.Transparent && !*f.HasAlpha {
 			notes = append(notes, f.Ref+" was asked for with a transparent background and has none")
 		}
 		if p.in.ToModel {
-			if p.vector() {
+			if p.audio() {
+				notes = append(notes, f.Ref+" is a sound, which you cannot be given to hear")
+			} else if p.vector() {
 				notes = append(notes, f.Ref+" is a drawing, which no model can be shown; put it on a surface and look at it with Surface op=snapshot")
-			} else if im, why := m.showable(ctx, pic); why == "" {
+			} else if im, why := m.showable(ctx, made.data); why == "" {
 				images = append(images, im)
 			} else {
 				notes = append(notes, f.Ref+" is not shown: "+why)
@@ -625,79 +714,106 @@ func (m *Media) make(ctx context.Context, p mediaPlan, b *mediaBudget, hold *med
 	return res, err
 }
 
-// one makes, bills, checks and keeps the i-th picture. spent is what it cost,
-// nil when it was not billed or has no price.
-func (m *Media) one(ctx context.Context, p mediaPlan, i int, hold *mediaHold) (f mediaFile, pic []byte, spent *float64, stop *mediaStop) {
-	seed := p.seed + int64(i)
-	resp, err := p.engine.Images.GenerateImage(ctx, providers.ImageRequest{
+// engineAnswer is an engine's answer, of whatever kind.
+type engineAnswer struct {
+	data                []byte
+	seedSent            bool
+	usage               *providers.ImageUsage
+	keySource, keyOwner string
+}
+
+func (p mediaPlan) ask(ctx context.Context, seed int64) (engineAnswer, error) {
+	if p.audio() {
+		r, err := p.engine.Sounds.GenerateAudio(ctx, providers.GenerateAudioRequest{Model: p.engine.Model, Prompt: p.in.Prompt, Seconds: p.in.Seconds, Seed: &seed})
+		return engineAnswer{data: r.Audio, seedSent: r.SeedSent, keySource: r.CredentialSource, keyOwner: r.CredentialScopeID}, err
+	}
+	r, err := p.engine.Images.GenerateImage(ctx, providers.ImageRequest{
 		Model: p.engine.Model, Prompt: p.in.Prompt, Width: p.width, Height: p.height, Vector: p.vector(),
 		Transparent: p.in.Transparent, Seed: &seed, References: p.refs,
 	})
+	return engineAnswer{data: r.Image, seedSent: r.SeedSent, usage: r.Usage, keySource: r.CredentialSource, keyOwner: r.CredentialScopeID}, err
+}
+
+// one makes, checks, bills and keeps the i-th file. spent is what it cost, nil
+// when it was not billed or has no price.
+func (m *Media) one(ctx context.Context, p mediaPlan, i int, hold *mediaHold) (f mediaFile, made mediaChecked, spent *float64, stop *mediaStop) {
+	seed := p.seed + int64(i)
+	resp, err := p.ask(ctx, seed)
 	if err != nil {
 		stop := m.engineStop(ctx, p, err)
 		if stop.code == mediaUnknown {
 			// It may have been billed: the ledger gets the estimate, since the
 			// month's limit and a program's budget are read from there.
-			return mediaFile{}, nil, m.bill(context.WithoutCancel(ctx), p, resp, hold), stop
+			return f, made, m.bill(context.WithoutCancel(ctx), p, resp, 0, hold), stop
 		}
-		if stop.code == mediaRefused && resp.Usage != nil {
+		if stop.code == mediaRefused && resp.usage != nil {
 			// Refused after the model ran: it made nothing and billed that.
 			stop.next = "Nothing was made, but the attempt was billed and counts against your limits. Change what the prompt asks for; the same prompt will be refused again."
-			return mediaFile{}, nil, m.bill(context.WithoutCancel(ctx), p, resp, hold), stop
+			return f, made, m.bill(context.WithoutCancel(ctx), p, resp, 0, hold), stop
 		}
 		hold.release(1)
-		return mediaFile{}, nil, nil, stop
+		return f, made, nil, stop
 	}
 	// The call is paid for: from here a cancelled run still bills it and
 	// keeps the file.
 	ctx = context.WithoutCancel(ctx)
-	spent = m.bill(ctx, p, resp, hold)
-	info, clean, alpha, leftOut, err := checkGenerated(resp.Image, p.vector())
+	made, err = p.check(resp.data)
+	spent = m.bill(ctx, p, resp, made.billed, hold)
 	if err != nil {
-		return mediaFile{}, nil, spent, &mediaStop{code: mediaTypeRefused, what: "the engine's answer is not a file that can be kept: " + fence.EscapeUntrusted(err.Error()),
+		return f, made, spent, &mediaStop{code: mediaTypeRefused, what: "the engine's answer is not a file that can be kept: " + fence.EscapeUntrusted(err.Error()),
 			next: "The call was paid for. Another profile may do better."}
 	}
 	rec := &store.GeneratedRecord{
 		Profile: p.name, Model: p.engine.Model, License: p.engine.License, Terms: p.profile.Terms,
 		RunID: tools.RunID(ctx), Agent: mediaAgent(ctx), At: time.Now().UTC(), By: tools.RunIdentity(ctx).UserID,
-		ReferencesSHA256: p.refHashes,
+		ReferencesSHA256: p.refHashes, Finished: made.finished,
 	}
 	rec.Prompt, _ = cutRunes(p.in.Prompt, mediaRecordedPrompt)
-	if resp.SeedSent {
+	if resp.seedSent {
 		rec.Seed = &seed
 	}
 	if spent != nil {
 		rec.Cost, rec.Currency = *spent, p.currency
 	}
-	ref, stop := m.keepGenerated(ctx, p.name, p.in.Alt, info.MediaType, clean, rec)
+	ref, stop := m.keepGenerated(ctx, p.name, p.in.Alt, made.mediaType, made.data, rec)
 	if stop != nil {
 		stop.next = "The call was paid for. " + stop.next
-		return mediaFile{}, nil, spent, stop
+		return f, made, spent, stop
 	}
-	f = mediaFile{Ref: ref.Ref, MediaType: info.MediaType, Width: info.Width, Height: info.Height,
-		Bytes: ref.Size, SHA256: ref.SHA256, HasAlpha: alpha, LeftOut: leftOut, Seed: rec.Seed}
+	f = mediaFile{Ref: ref.Ref, MediaType: made.mediaType, Width: made.width, Height: made.height, Seconds: made.seconds, Finished: made.finished,
+		Bytes: ref.Size, SHA256: ref.SHA256, HasAlpha: made.alpha, LeftOut: made.leftOut, Seed: rec.Seed}
 	if p.in.To != nil {
 		f.Copied, f.CopyFailed = m.copyOut(ctx, f.Ref, p.in.To)
 	}
-	return f, clean, spent, nil
+	return f, made, spent, nil
 }
 
-// bill records the call and settles its reservation.
-func (m *Media) bill(ctx context.Context, p mediaPlan, resp providers.ImageResponse, hold *mediaHold) *float64 {
+// bill records the call and settles its reservation. seconds is a sound's real
+// length, 0 for one not known, which is billed as asked for.
+func (m *Media) bill(ctx context.Context, p mediaPlan, resp engineAnswer, seconds float64, hold *mediaHold) *float64 {
 	c := MediaCharge{Purpose: store.UsagePurposeImageGeneration, Provider: p.engine.Provider, Model: p.engine.Model,
-		CredentialSource: resp.CredentialSource, CredentialScopeID: resp.CredentialScopeID, Pieces: 1}
+		CredentialSource: resp.keySource, CredentialScopeID: resp.keyOwner, Pieces: 1}
 	// An engine that reports no tokens is billed at the estimate: a
 	// token-priced model would otherwise look free.
 	counts := p.estimate
-	if u := resp.Usage; u != nil {
+	if u := resp.usage; u != nil {
 		counts = config.GenerationCounts{TextInput: u.TextInput, ImageInput: u.ImageInput, TextOutput: u.TextOutput, ImageOutput: u.ImageOutput, Pieces: 1}
 		c.InputTokens, c.OutputTokens = u.TextInput+u.ImageInput, u.TextOutput+u.ImageOutput
+	}
+	if p.audio() {
+		c.Purpose = store.UsagePurposeSoundGeneration
+		if seconds > 0 {
+			counts.Seconds = seconds
+		}
+		c.Seconds = counts.Seconds
 	}
 	c.Cost, c.Currency, c.Priced = m.Ledger.Price(p.engine.Provider, p.engine.Model, counts)
 	if err := m.Ledger.Charge(ctx, c); err != nil {
 		slog.WarnContext(ctx, "media: a generation call's usage was not recorded", "err", err)
 	}
-	hold.settle(c.Cost)
+	// The limit is what guards an engine that costs nothing, so one that
+	// answers with less than was asked still uses it up.
+	hold.settle(c.Cost, max(c.Seconds, p.each.seconds))
 	if !c.Priced {
 		return nil
 	}
@@ -713,6 +829,8 @@ func mediaErrClass(err error) string {
 		return "key_refused"
 	case providers.IsRateLimit(err):
 		return "rate_limited"
+	case errors.Is(err, providers.ErrGenerationTooLarge):
+		return "answer_too_large"
 	}
 	return providers.ClassifyError(err).String()
 }
@@ -723,7 +841,7 @@ func (m *Media) engineStop(ctx context.Context, p mediaPlan, err error) *mediaSt
 	switch {
 	case errors.Is(err, providers.ErrGenerationUnknown):
 		slog.WarnContext(ctx, "media: a generation call ended without an answer", "profile", p.name, "error_class", mediaErrClass(err))
-		return &mediaStop{code: mediaUnknown, what: "the engine did not answer in time or its answer was lost, so the picture may have been made and billed",
+		return &mediaStop{code: mediaUnknown, what: "the engine did not answer in time or its answer was lost, so the " + p.noun() + " may have been made and billed",
 			next: "It counts against your limits. Do not repeat the call unless paying for it twice is acceptable."}
 	case errors.As(err, &refused):
 		why := "the engine refused the request under its own content rules"
@@ -738,7 +856,7 @@ func (m *Media) engineStop(ctx context.Context, p mediaPlan, err error) *mediaSt
 	}
 	slog.WarnContext(ctx, "media: a generation call failed", "profile", p.name, "error_class", mediaErrClass(err))
 	return &mediaStop{code: mediaFailed, what: "the call to the engine failed", transient: true,
-		next: "Nothing was made or counted. Try once more; if it fails again, go on without the picture and say so."}
+		next: "Nothing was made or counted. Try once more; if it fails again, go on without the " + p.noun() + " and say so."}
 }
 
 func mediaAgent(ctx context.Context) string {

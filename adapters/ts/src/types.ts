@@ -8360,6 +8360,8 @@ export interface AgentMedia {
   defaults?: Record<string, string>;
   /** At most the server's `media.max_pictures_per_run`. */
   max_pictures_per_run?: number;
+  /** Seconds of sound; at most the server's `media.max_audio_seconds_per_run`. */
+  max_audio_seconds_per_run?: number;
   /** At most the server's `media.max_cost_per_run`, in its pricing currency. */
   max_cost_per_run?: number;
 }

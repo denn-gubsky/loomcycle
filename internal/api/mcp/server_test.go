@@ -35,9 +35,12 @@ import (
 // the ones explicitly exercised. Lets tests focus on what they care
 // about without faking unrelated surfaces.
 type mockConnector struct {
-	retentionReq connector.RetentionOverrideRequest
-	retentionRes connector.RetentionOverrideResult
-	retentionErr error
+	retentionReq   connector.RetentionOverrideRequest
+	retentionRes   connector.RetentionOverrideResult
+	retentionErr   error
+	modelConfigReq connector.ModelConfigRequest
+	modelConfigRes connector.ModelConfigResult
+	modelConfigErr error
 
 	telemetryReq connector.TenantTelemetryRequest
 	telemetryRes connector.TenantTelemetryResult
@@ -2023,6 +2026,13 @@ func TestServer_AReadOnlyMemberCannotStartARun(t *testing.T) {
 	if !strings.Contains(resps[0].Error.Message, auth.ScopeRunsCreate) {
 		t.Errorf("refusal %q must name the scope the token lacks", resps[0].Error.Message)
 	}
+}
+
+// ModelConfig records the request and answers with the configured result
+// (connector.Connector).
+func (m *mockConnector) ModelConfig(_ context.Context, req connector.ModelConfigRequest) (connector.ModelConfigResult, error) {
+	m.modelConfigReq = req
+	return m.modelConfigRes, m.modelConfigErr
 }
 
 // TenantTelemetry records the request and answers with the configured

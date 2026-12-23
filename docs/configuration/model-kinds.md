@@ -18,7 +18,7 @@ models:
 | `memory.embedder.model` | `embedder` |
 | `transcription.stt.model` ([§9h](transcription.md#9h-transcription--ocr-and-speech-to-text)) | `transcriber` — the tag is required here; an untagged alias is refused |
 | `speech.voices.<language>.model` ([§9i](speech.md#9i-speech--text-to-speech)) | `synthesizer` — the tag is required here; an untagged alias is refused |
-| `media.profiles.<name>.model` ([§9r](generated-media.md#9r-generated-media--pictures-media)) | `image_generator` — the tag is required here; an untagged alias is refused |
+| `media.profiles.<name>.model` ([§9r](generated-media.md#9r-generated-media-media)) | `image_generator`, or `audio_generator` for `makes: sound` — the tag is required here; an untagged alias is refused |
 
 - A tagged alias in the wrong place **fails config load**; the error names the alias, its kind and the place.
 - An **untagged** alias used as a decision model or an embedder still loads, with a warning at boot and in `loomcycle validate` naming the alias and the tag to add. A later release will make this a failure, so tag them now.
@@ -43,7 +43,7 @@ decision:
 - The embedded `local` preset ([§9f](presets-and-bundles.md#9f-embedded-presets--bundles-rfc-aq)) ships a `local-decide` alias (`ollama-local` / `nimble`) and no block: add `decision: { default: local-decide }` to your own config to turn it on.
 - An agent narrows its own list with `agents.<name>.decision: {default, models}`; it can only narrow.
 
-**Seeing them at run time.** `GET /v1/_routing` and the Web UI's routing page show both kinds under "service models", beside the media profiles ([§9r](generated-media.md#9r-generated-media--pictures-media)):
+**Seeing them at run time.** `GET /v1/_routing` and the Web UI's routing page show both kinds under "service models", beside the media profiles ([§9r](generated-media.md#9r-generated-media-media)):
 
 - **The embedder**, with the alias `memory.embedder` names and what its calls have done since boot: `untried` (nothing embedded yet, so unknown), `ok` or `failing`, with counts. This is observed, not probed, because the embedder may call a host other than its provider's.
 - **Each decision model**, with its provider's reachability and whether the provider lists the model. For Ollama, listed means pulled; a bare name also matches its `:latest` tag.

@@ -10,7 +10,7 @@ import (
 // reads again, and is refused rather than sent to the operator's models while
 // it is not known what its tenant chose.
 func (b *boot) startModelConfig() {
-	m := b.srv.ModelConfig()
+	m := b.srv.ModelConfigManager()
 	if m == nil {
 		return
 	}

@@ -7,15 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"mime/multipart"
-	"net/http"
 	"net/textproto"
-	"slices"
 	"strings"
 
 	"github.com/denn-gubsky/loomcycle/internal/providers"
-	"github.com/denn-gubsky/loomcycle/internal/providers/ratelimit"
 )
 
 var _ providers.ImageGenerator = (*Driver)(nil)
@@ -26,9 +22,6 @@ var _ providers.ImageGenerator = (*Driver)(nil)
 //
 // response_format is never sent: OpenAI's image models refuse the field, and
 // answer in base64 without it.
-//
-// Only a 429 is retried, since nothing was made for it. Once a request is on
-// the wire, any end but the engine's own answer is ErrGenerationUnknown.
 func (d *Driver) GenerateImage(ctx context.Context, req providers.ImageRequest) (providers.ImageResponse, error) {
 	if req.Model == "" || req.Prompt == "" || req.Width <= 0 || req.Height <= 0 {
 		return providers.ImageResponse{}, errors.New("openai-image: a model, a prompt and a size are required")
@@ -42,76 +35,28 @@ func (d *Driver) GenerateImage(ctx context.Context, req providers.ImageRequest) 
 	if err != nil {
 		return providers.ImageResponse{}, fmt.Errorf("openai-image: build request: %w", err)
 	}
-	// RFC AR/AX: the key and whose it is, once per call, as Call resolves it.
-	apiKey, credSource, credScopeID, err := d.resolveKey(ctx)
-	if err != nil {
-		return providers.ImageResponse{}, err
-	}
-	paidBy := providers.ImageResponse{CredentialSource: credSource, CredentialScopeID: credScopeID}
-	client := d.audioHTTP()
-	attempt := func(c context.Context) (*http.Response, error) {
-		build := func() (*http.Request, error) {
-			r, err := http.NewRequestWithContext(c, http.MethodPost, d.baseURL+path, bytes.NewReader(body))
-			if err != nil {
-				return nil, err
-			}
-			r.Header.Set("Content-Type", contentType)
-			return r, nil
-		}
-		if d.auth != nil && credSource == "operator" {
-			return providers.DoWithAuth(client, d.auth, body, build, setBearer)
-		}
-		r, err := build()
-		if err != nil {
-			return nil, err
-		}
-		if apiKey != "" {
-			setBearer(r, apiKey)
-		}
-		return client.Do(r)
-	}
-	resp, unanswered, err := ratelimit.DoGeneration(ctx, ratelimit.Config{Provider: "openai", ParseHeader: ratelimit.OpenAIRetryAfter}, attempt)
-	if err != nil {
-		if unanswered {
-			return paidBy, unknownImage(err)
-		}
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return providers.ImageResponse{}, err
-		}
-		return providers.ImageResponse{}, fmt.Errorf("openai-image: http: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return paidBy, imageFailure(resp, credSource)
-	}
 	// Base64 is four bytes for three; the rest of the JSON is small.
-	limit := int64(providers.MaxImageResponseBytes)/3*4 + 1<<20
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	raw, credSource, credScopeID, err := d.generation(ctx, "openai-image", path, contentType, body, int64(providers.MaxImageResponseBytes)/3*4+1<<20)
+	paidBy := providers.ImageResponse{CredentialSource: credSource, CredentialScopeID: credScopeID}
 	if err != nil {
-		return paidBy, unknownImage(err)
+		return paidBy, err
 	}
-	if int64(len(raw)) > limit {
-		return paidBy, unknownImage(fmt.Errorf("the picture is over %d bytes", providers.MaxImageResponseBytes))
-	}
+	unknownImage := func(what string) error { return unknownGeneration("openai-image", errors.New(what)) }
 	var out imageAnswer
 	if err := json.Unmarshal(raw, &out); err != nil {
-		return paidBy, unknownImage(errors.New("the answer is not JSON"))
+		return paidBy, unknownImage("the answer is not JSON")
 	}
 	if len(out.Data) == 0 || out.Data[0].B64 == "" {
-		return paidBy, unknownImage(errors.New("the answer holds no picture in base64"))
+		return paidBy, unknownImage("the answer holds no picture in base64")
 	}
 	img, err := base64.StdEncoding.DecodeString(out.Data[0].B64)
 	if err != nil {
-		return paidBy, unknownImage(errors.New("the picture is not base64"))
+		return paidBy, unknownImage("the picture is not base64")
 	}
 	return providers.ImageResponse{
 		Image: img, SeedSent: seedSent, Usage: out.Usage.split(),
 		CredentialSource: credSource, CredentialScopeID: credScopeID,
 	}, nil
-}
-
-func unknownImage(cause error) error {
-	return fmt.Errorf("openai-image: %w: %w", providers.ErrGenerationUnknown, cause)
 }
 
 // imageBody is the request's path, content type and bytes.
@@ -199,37 +144,4 @@ func (u *imageUsage) split() *providers.ImageUsage {
 		s.ImageOutput = out - s.TextOutput
 	}
 	return s
-}
-
-// The error codes and type OpenAI's image endpoint answers with when it will
-// not make the picture asked for.
-var imageRefusals = []string{"moderation_blocked", "content_policy_violation", "image_generation_user_error"}
-
-// imageFailure is a non-200 answer as an error.
-func imageFailure(resp *http.Response, credSource string) error {
-	preview, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-	var e struct {
-		Error struct {
-			Message string `json:"message"`
-			Type    string `json:"type"`
-			Code    any    `json:"code"`
-		} `json:"error"`
-	}
-	_ = json.Unmarshal(preview, &e)
-	code, _ := e.Error.Code.(string)
-	if slices.Contains(imageRefusals, code) || slices.Contains(imageRefusals, e.Error.Type) {
-		return &providers.GenerationRefusedError{Reason: e.Error.Message}
-	}
-	if len(preview) > 1024 {
-		preview = preview[:1024]
-	}
-	// One word before the status: see SynthesizeSpeech.
-	err := fmt.Errorf("openai-image %d: %s", resp.StatusCode, strings.TrimSpace(string(preview)))
-	switch resp.StatusCode {
-	case http.StatusBadGateway, http.StatusGatewayTimeout, 524:
-		// A proxy gave up on an engine that may still be drawing. 524 is
-		// Cloudflare's name for it.
-		return fmt.Errorf("%w: %w", err, providers.ErrGenerationUnknown)
-	}
-	return providers.WithKeySource(err, credSource)
 }

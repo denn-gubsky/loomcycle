@@ -247,6 +247,8 @@ export const registry: Catalog = {
   "agentdef.media.defaults.hint": "Профиль для вызова, который не указал ни одного, по тому, что он создает, например {\"picture\": \"photo\"}.",
   "agentdef.media.max_pictures_per_run.label": "Макс. изображений за запуск",
   "agentdef.media.max_pictures_per_run.hint": "Не больше, чем media.max_pictures_per_run сервера.",
+  "agentdef.media.max_audio_seconds_per_run.label": "Макс. секунд звука за запуск",
+  "agentdef.media.max_audio_seconds_per_run.hint": "Не больше, чем media.max_audio_seconds_per_run сервера.",
   "agentdef.media.max_cost_per_run.label": "Макс. стоимость генерации за запуск",
   "agentdef.media.max_cost_per_run.hint": "Не больше, чем media.max_cost_per_run сервера, в валюте его цен.",
   "agentdef.max_concurrent_children.label": "Макс. параллельных субагентов",
