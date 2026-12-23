@@ -100,13 +100,13 @@ func TestTuningOverride_SurvivesResumeAndReachesItsConsumer(t *testing.T) {
 	// And the restored record reaches the definition the resumed run runs
 	// under — asserted through the same accessor the loop's retry budget uses.
 	restored, _ := decodeRunConfig(mustGetRun(t, st, run.ID).RunConfig)
-	eff, err := srv.effectiveDef(context.Background(), srv.cfg().Agents["router"], runOverrides{
+	eff, err := srv.effectiveDef(context.Background(), "", srv.cfg().Agents["router"], runOverrides{
 		Routing: restored.Routing, Resources: restored.Resources, Tuning: restored.Tuning,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := srv.retryAttemptsForAgent(eff, ""); got != 7 {
+	if got := srv.retryAttemptsForAgent(context.Background(), "", eff, ""); got != 7 {
 		t.Errorf("a resumed run's retry budget = %d, want 7 — the restored override did not "+
 			"reach the consumer that reads the definition", got)
 	}

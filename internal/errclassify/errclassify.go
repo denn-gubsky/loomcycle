@@ -23,6 +23,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/concurrency"
 	"github.com/denn-gubsky/loomcycle/internal/credential"
+	"github.com/denn-gubsky/loomcycle/internal/modelconfig"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/resolve"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
@@ -210,6 +211,12 @@ func categoryOf(err error) (tools.ErrorInfo, bool) {
 	case errors.Is(err, runner.ErrACLUnavailable):
 		return transient(
 			"The access-control rules that bind this run could not be read right now, so it was not started without them. The request is valid and should succeed once they can be read.",
+			nil,
+		), true
+
+	case errors.Is(err, modelconfig.ErrUnavailable):
+		return transient(
+			"The tenant's model configuration could not be read, so the run was not started: which models the tenant chose is not known. The request is valid and should succeed once it can be read.",
 			nil,
 		), true
 

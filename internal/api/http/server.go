@@ -1734,7 +1734,8 @@ func (s *Server) admitTeamRun(ctx context.Context) (context.Context, error) {
 	// (op=run is also an agent tool): a run's bits outlive a looser principal on
 	// its ctx — a draft started by another user keeps its creator's — so the
 	// principal must not win over them, or the walk's agents escape the run.
-	restricted := tools.AuthorOperatorKeyRestricted(ctx, s.cfg().Env.OperatorKeyRestriction)
+	restricted := tools.AuthorOperatorKeyRestricted(ctx, s.cfg().Env.OperatorKeyRestriction) ||
+		s.tenantDeniesOperatorKey(ctx, id.TenantID)
 	id.OperatorKeyRestricted = restricted
 	id.Isolated = tools.AuthorIsolated(ctx)
 	ctx = tools.WithRunIdentity(ctx, id)
@@ -1978,7 +1979,11 @@ func (s *Server) markRateLimitedFn(tier string, keys *runKeys) func(p, m string,
 	if s.resolver == nil {
 		return nil
 	}
-	operatorCooldown := s.rateLimitCooldownForTier(tier)
+	ctx, tenant := context.Background(), "" // no keys of its own: the operator's configuration
+	if keys != nil {
+		ctx, tenant = keys.ctx, keys.tenantID
+	}
+	operatorCooldown := s.rateLimitCooldownForTier(ctx, tenant, tier)
 	return func(p, m string, retryAfter time.Duration) {
 		if retryAfter <= 0 && operatorCooldown > 0 {
 			retryAfter = operatorCooldown
@@ -2052,7 +2057,8 @@ func (s *Server) clearStallFn(keys *runKeys) func(p, m string) {
 func resolveErrorToStatus(err error) int {
 	switch {
 	case errors.Is(err, resolve.ErrTierUnavailable),
-		errors.Is(err, resolve.ErrPinUnavailable):
+		errors.Is(err, resolve.ErrPinUnavailable),
+		errors.Is(err, modelconfig.ErrUnavailable):
 		return http.StatusServiceUnavailable
 	case errors.Is(err, runner.ErrAgentNotAllowed), errors.Is(err, runner.ErrOverrideNotAllowed):
 		return http.StatusForbidden
@@ -2187,8 +2193,8 @@ func writeQuotaError(w http.ResponseWriter, err error) {
 // pre-resolution errors keeps the wire-error vocabulary stable.
 //
 // userTier is the v0.8.2 user-facing-tier name from the request body.
-// Empty falls through to cfg.UserTiers["default"] when an operator
-// has a user_tiers block; otherwise the resolver operates without an
+// Empty falls through to the tenant's "default" user tier when there
+// is one; otherwise the resolver operates without an
 // overlay (v0.7.x behaviour). Unknown names are rejected upstream
 // before this is called.
 func (s *Server) resolveAgent(ctx context.Context, tenantID, userID, agentName, userTier string, restricted bool, routing *routingOverride) (providerID, model, effort string, err error) {
@@ -2205,7 +2211,7 @@ func (s *Server) resolveAgent(ctx context.Context, tenantID, userID, agentName, 
 	}
 	// RFC DC P1: resolve against the RUN's routing, not the definition's, when
 	// the caller chose one. nil is every caller that has no run to speak for.
-	def, oerr := s.applyRoutingOverride(ctx, def, routing)
+	def, oerr := s.applyRoutingOverride(ctx, tenantID, def, routing)
 	if oerr != nil {
 		return "", "", "", oerr
 	}
@@ -2282,6 +2288,13 @@ func (s *Server) lookupAgent(ctx context.Context, tenantID, name string) (config
 // pinning.
 func (s *Server) resolveAgentDef(ctx context.Context, def config.AgentDef, tenantID, userID, agentName, userTier string, restricted bool) (providerID, model, effort string, err error) {
 	keys := &runKeys{ctx: ctx, tenantID: tenantID, agentName: agentName, userID: userID}
+	models, err := s.tenantModels(ctx, tenantID)
+	if err != nil {
+		return "", "", "", err
+	}
+	if err := brokenRoute(models, def, userTier); err != nil {
+		return "", "", "", fmt.Errorf("agent %q: %w", agentName, err)
+	}
 	hasPin := def.Provider != "" || def.Model != ""
 	hasTier := routesByTier(def)
 	if hasPin && def.Tier != "" {
@@ -2310,19 +2323,12 @@ func (s *Server) resolveAgentDef(ctx context.Context, def config.AgentDef, tenan
 		// model would otherwise be sent to a chat endpoint.
 		for tier, cands := range def.Models {
 			for i, cand := range cands {
-				if kerr := s.cfg().CheckModelKind(cand.Model, config.ModelKindChat); kerr != nil {
+				if kerr := models.Config.CheckModelKind(cand.Model, config.ModelKindChat); kerr != nil {
 					return "", "", "", fmt.Errorf("%w: agent %q: models.%s[%d]: %v", runner.ErrInvalidArgument, agentName, tier, i, kerr)
 				}
 			}
 		}
-		req := resolve.AgentRequest{
-			Name:      agentName,
-			Tier:      def.Tier,
-			Effort:    def.Effort,
-			Providers: def.Providers,
-			Models:    convertConfigCandidates(def.Models, s.cfg().Models),
-			UserTier:  s.userTierOverlay(userTier),
-		}
+		req := s.tierRequest(models, def, agentName, userTier)
 		// RFC AX Layer 1: a restricted run resolves only to providers the tenant
 		// can key itself. Build the filter HERE (credential-store I/O in the
 		// server, not the lock-free resolver), then hand it to Resolve. An
@@ -2356,11 +2362,11 @@ func (s *Server) resolveAgentDef(ctx context.Context, def config.AgentDef, tenan
 
 	// Pin path (or fallback to defaults): use the v0.6.x logic against
 	// the caller-supplied def, NOT the static cfg.Agents entry.
-	if !hasPin && s.cfg().Defaults.Model == "" {
+	if !hasPin && models.Config.Defaults.Model == "" {
 		return "", "", "", fmt.Errorf("%w: agent %q has no pin, no tier, and no defaults", runner.ErrInvalidArgument, agentName)
 	}
 	var pattern string
-	providerID, model, pattern, err = s.cfg().ResolveAgentDefModel(agentName, def)
+	providerID, model, pattern, err = models.Config.ResolveAgentDefModel(agentName, def)
 	if err != nil {
 		return "", "", "", fmt.Errorf("%w: %v", runner.ErrInvalidArgument, err)
 	}
@@ -2604,8 +2610,8 @@ func (s *Server) keyableProvidersFor(ctx context.Context, req resolve.AgentReque
 	return set
 }
 
-// userTierOverlay builds the resolver's UserTierOverlay from
-// cfg.UserTiers[name]. Returns nil when:
+// userTierOverlay builds the resolver's UserTierOverlay from the user tier
+// name of models. Returns nil when:
 //   - the operator has no user_tiers block configured (v0.7-era
 //     deploys, unaffected by v0.8.2),
 //   - the name is empty AND there's no "default" entry,
@@ -2615,21 +2621,27 @@ func (s *Server) keyableProvidersFor(ctx context.Context, req resolve.AgentReque
 // When the operator HAS configured user_tiers, an empty name falls
 // through to "default" — preserves v0.7.x clients that don't yet send
 // user_tier in the request body.
-func (s *Server) userTierOverlay(name string) *resolve.UserTierOverlay {
-	if s.cfg() == nil || len(s.cfg().UserTiers) == 0 {
+func userTierOverlay(models *modelconfig.Effective, name string) *resolve.UserTierOverlay {
+	if len(models.Config.UserTiers) == 0 {
 		return nil
 	}
 	if name == "" {
 		name = "default"
 	}
-	ut, ok := s.cfg().UserTiers[name]
+	ut, ok := models.Config.UserTiers[name]
 	if !ok {
 		return nil
+	}
+	listOrder := make(map[string]bool, len(ut.Tiers))
+	for tier := range ut.Tiers {
+		listOrder[tier] = models.UserTierListOrder(name, tier)
 	}
 	return &resolve.UserTierOverlay{
 		Name:                name,
 		ProviderPriority:    ut.ProviderPriority,
-		Tiers:               convertConfigCandidates(ut.Tiers, s.cfg().Models),
+		AnyProvider:         models.UserTierAnyProvider(name),
+		Tiers:               convertConfigCandidates(ut.Tiers, models.Config.Models),
+		ListOrder:           listOrder,
 		FallbackOnError:     ut.FallbackOnError,
 		MaxFallbackAttempts: ut.MaxFallbackAttempts,
 		RetryAttempts:       ut.RetryAttempts,
@@ -2664,8 +2676,12 @@ func clampRateLimitCooldownMs(ms int) int {
 // loop should use for runs carrying this user_tier. Sourced from
 // the user_tier yaml (UserTier.RetryAttempts); falls through to 0
 // when no overlay exists or the field was omitted.
-func (s *Server) retryAttemptsForTier(name string) int {
-	overlay := s.userTierOverlay(name)
+func (s *Server) retryAttemptsForTier(ctx context.Context, tenant, name string) int {
+	models, err := s.tenantModels(ctx, tenant)
+	if err != nil {
+		return 0
+	}
+	overlay := userTierOverlay(models, name)
 	if overlay == nil {
 		return 0
 	}
@@ -2679,15 +2695,19 @@ func (s *Server) retryAttemptsForTier(name string) int {
 // resolver.MarkRateLimited, which substitutes its own default
 // (30 s) when retryAfter <= 0.
 //
-// Reads s.cfg() directly (not via userTierOverlay) — this is called
+// Reads the user tier directly (not via userTierOverlay) — this is called
 // once per RunOptions construction and we only need a single int
 // field; rebuilding the full overlay (with candidate conversion)
 // would be wasted work per run.
-func (s *Server) rateLimitCooldownForTier(name string) time.Duration {
-	if s.cfg() == nil || name == "" {
+func (s *Server) rateLimitCooldownForTier(ctx context.Context, tenant, name string) time.Duration {
+	if name == "" {
 		return 0
 	}
-	ut, ok := s.cfg().UserTiers[name]
+	models, err := s.tenantModels(ctx, tenant)
+	if err != nil {
+		return 0
+	}
+	ut, ok := models.Config.UserTiers[name]
 	if !ok {
 		return 0
 	}
@@ -2706,11 +2726,11 @@ func (s *Server) rateLimitCooldownForTier(name string) time.Duration {
 // distinguishable from "0" (explicitly disable retries even under a
 // generous tier — high-stakes side-effectful agents force this
 // regardless of operator tier policy).
-func (s *Server) retryAttemptsForAgent(agentDef config.AgentDef, tier string) int {
+func (s *Server) retryAttemptsForAgent(ctx context.Context, tenant string, agentDef config.AgentDef, tier string) int {
 	if agentDef.RetryAttempts != nil {
 		return *agentDef.RetryAttempts
 	}
-	return s.retryAttemptsForTier(tier)
+	return s.retryAttemptsForTier(ctx, tenant, tier)
 }
 
 // substratePoliciesForAgent returns the v0.8.5 AgentDef +
@@ -3410,8 +3430,12 @@ func (s *Server) StaticChannels() map[string]config.Channel {
 //
 // A fallback moves no concurrency slot: a run holds none between calls, and
 // its next call takes one in the lane of whichever provider it is made to.
-func (s *Server) fallbackForRun(tenantID, userID, agentName, userTier string, restricted bool, routing *routingOverride) (loop.FallbackPolicy, func(ctx context.Context, failedProvider, failedModel string, cause error) (providers.Provider, string, string, error)) {
-	overlay := s.userTierOverlay(userTier)
+func (s *Server) fallbackForRun(ctx context.Context, tenantID, userID, agentName, userTier string, restricted bool, routing *routingOverride) (loop.FallbackPolicy, func(ctx context.Context, failedProvider, failedModel string, cause error) (providers.Provider, string, string, error)) {
+	models, err := s.tenantModels(ctx, tenantID)
+	if err != nil {
+		return loop.FallbackPolicy{}, nil
+	}
+	overlay := userTierOverlay(models, userTier)
 	if overlay == nil || !overlay.FallbackOnError {
 		return loop.FallbackPolicy{}, nil
 	}
@@ -3455,6 +3479,9 @@ func (s *Server) fallbackForRun(tenantID, userID, agentName, userTier string, re
 		// close, arriving here through a different door.
 		newProviderID, newModel, newEffort, err := s.resolveAgent(ctx, tenantID, userID, agentName, userTier, restricted, routing)
 		if err != nil {
+			return nil, "", "", err
+		}
+		if err := s.refuseFallbackToCode(ctx, tenantID, failedProvider, newProviderID); err != nil {
 			return nil, "", "", err
 		}
 		newProvider, err := s.providers.Get(newProviderID)
@@ -5065,9 +5092,8 @@ type runRequest struct {
 	AgentID string `json:"agent_id,omitempty"`
 	// UserTier names the user-facing-tier policy the resolver should
 	// overlay for this run (v0.8.2+). When set, MUST exist in
-	// cfg.UserTiers (unknown → 400). When omitted, the resolver uses
-	// cfg.UserTiers["default"] if the operator has a user_tiers
-	// block, otherwise falls through to the v0.7-era library + per-
+	// the tenant's user tiers (unknown → 400). When omitted, the resolver
+	// uses its "default" user tier if there is one, otherwise falls through to the v0.7-era library + per-
 	// agent overrides. See docs/PLAN.md → v0.8.2 for the full
 	// resolver overlay precedence chain.
 	UserTier string `json:"user_tier,omitempty"`
@@ -5371,7 +5397,7 @@ func (s *Server) handleRuns(w http.ResponseWriter, r *http.Request) {
 	}
 	// The request's own shape, with this route's 400 bodies. Everything that
 	// needs the agent, the session or a slot is RunOnce's.
-	if msg, ok := s.runsShapeError(req, principalSubject(r.Context())); !ok {
+	if msg, ok := s.runsShapeError(r.Context(), req, principalSubject(r.Context())); !ok {
 		http.Error(w, msg, http.StatusBadRequest)
 		return
 	}
@@ -5412,7 +5438,7 @@ func (s *Server) handleRuns(w http.ResponseWriter, r *http.Request) {
 // runsShapeError checks what a POST /v1/runs request can be refused for on its
 // own, before anything is looked up, in the order and words the route has
 // always used.
-func (s *Server) runsShapeError(req runRequest, own string) (string, bool) {
+func (s *Server) runsShapeError(ctx context.Context, req runRequest, own string) (string, bool) {
 	if err := req.ToolChoice.Validate(); err != nil {
 		return err.Error(), false
 	}
@@ -5451,7 +5477,7 @@ func (s *Server) runsShapeError(req runRequest, own string) (string, bool) {
 	if req.AgentID != "" && !validIdent(req.AgentID) {
 		return `agent_id must match [A-Za-z0-9_-]{1,128}`, false
 	}
-	if msg, ok := s.runIdentityShapeError(req.UserTier, req.UserBearer, req.UserCredentials, req.ParentContext); !ok {
+	if msg, ok := s.runIdentityShapeError(ctx, wireTenant(ctx, req.TenantID), req.UserTier, req.UserBearer, req.UserCredentials, req.ParentContext); !ok {
 		return msg, false
 	}
 	if req.IdempotencyKey != "" {
@@ -5497,7 +5523,7 @@ type messagesRequest struct {
 	// continuation. Unlike UserID (session-bound), user_tier is
 	// per-request so a user upgrading mid-session sees the new tier
 	// applied immediately. Empty falls through to
-	// cfg.UserTiers["default"] when user_tiers is configured.
+	// the tenant's "default" user tier when there is one.
 	UserTier string `json:"user_tier,omitempty"`
 	// UserBearer follows runRequest semantics. Per-request (not
 	// session-bound) so different continuations in the same session
@@ -5668,7 +5694,7 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 	}
 	// The request's own shape, with this route's 400 bodies. Everything that
 	// needs the session, the agent or a slot is RunOnce's.
-	if msg, ok := s.messagesShapeError(body); !ok {
+	if msg, ok := s.messagesShapeError(r.Context(), id, body); !ok {
 		http.Error(w, msg, http.StatusBadRequest)
 		return
 	}
@@ -5697,7 +5723,7 @@ func (s *Server) handleMessages(w http.ResponseWriter, r *http.Request) {
 
 // messagesShapeError checks what a continuation request can be refused for
 // on its own, before anything is looked up.
-func (s *Server) messagesShapeError(body messagesRequest) (string, bool) {
+func (s *Server) messagesShapeError(ctx context.Context, sessionID string, body messagesRequest) (string, bool) {
 	if err := body.ToolChoice.Validate(); err != nil {
 		return err.Error(), false
 	}
@@ -5713,7 +5739,7 @@ func (s *Server) messagesShapeError(body messagesRequest) (string, bool) {
 	if err := loop.ValidateSegmentTypes(body.Segments); err != nil {
 		return err.Error(), false
 	}
-	if msg, ok := s.runIdentityShapeError(body.UserTier, body.UserBearer, body.UserCredentials, body.ParentContext); !ok {
+	if msg, ok := s.runIdentityShapeError(ctx, s.continuedTenant(ctx, sessionID, body.UserTier), body.UserTier, body.UserBearer, body.UserCredentials, body.ParentContext); !ok {
 		return msg, false
 	}
 	if body.AgentID != "" && !validIdent(body.AgentID) {
@@ -5725,11 +5751,9 @@ func (s *Server) messagesShapeError(body messagesRequest) (string, bool) {
 // runIdentityShapeError checks the fields both run-start routes take for who
 // the run acts as: its user tier, its per-run bearer and credentials, and the
 // caller's tracking context.
-func (s *Server) runIdentityShapeError(userTier, bearer string, creds map[string]string, pc *store.ParentContext) (string, bool) {
-	if userTier != "" && len(s.cfg().UserTiers) > 0 {
-		if _, ok := s.cfg().UserTiers[userTier]; !ok {
-			return fmt.Sprintf("unknown user_tier %q", userTier), false
-		}
+func (s *Server) runIdentityShapeError(ctx context.Context, tenant, userTier, bearer string, creds map[string]string, pc *store.ParentContext) (string, bool) {
+	if !s.UserTierKnown(ctx, tenant, userTier) {
+		return fmt.Sprintf("unknown user_tier %q", userTier), false
 	}
 	if bearer != "" && !validUserBearer(bearer) {
 		return `user_bearer must match [A-Za-z0-9._\-+/=]{16,512}`, false
@@ -6574,7 +6598,7 @@ func (s *Server) recordCallUsage(ctx context.Context, runID string, rid tools.Ru
 		// No ledger, but a workspace program's budget still counts the
 		// call, as appendUsageRow would have charged its row.
 		if m := appMeterOf(ctx); m != nil {
-			cost, currency := s.priceCall(u.Provider, u.Model, u)
+			cost, currency := s.priceCall(ctx, rid.TenantID, u.Provider, u.Model, u)
 			m.spendRow(store.TokenUsageRow{Purpose: purpose, InputTokens: u.InputTokens, OutputTokens: u.OutputTokens,
 				CacheCreationTokens: u.CacheCreationTokens, CacheReadTokens: u.CacheReadTokens, Cost: cost, CostCurrency: currency})
 		}
@@ -6590,7 +6614,7 @@ func (s *Server) recordCallUsage(ctx context.Context, runID string, rid tools.Ru
 	if rid.RootRunID != "" && rid.RootRunID != runID {
 		parentRunID = rid.RootRunID
 	}
-	cost, currency := s.priceCall(u.Provider, u.Model, u)
+	cost, currency := s.priceCall(ctx, rid.TenantID, u.Provider, u.Model, u)
 	row := store.TokenUsageRow{
 		RunID:               runID,
 		SessionID:           sessionID,
@@ -6733,11 +6757,11 @@ func runSummarySource(u providers.Usage) string {
 }
 
 // priceCall computes a call's money cost (RFC AV, O1: loomcycle owns pricing). A
-// provider/gateway-reported cost wins when present; otherwise the operator's
-// pricing table prices it. An empty returned currency means UNPRICED (model
+// provider/gateway-reported cost wins when present; otherwise the table of whoever
+// paid prices it (callPricing). An empty returned currency means UNPRICED (model
 // absent from the table) — the store persists a NULL cost, distinct from a
 // genuine zero (e.g. code-js / mock, which carry a currency).
-func (s *Server) priceCall(provider, model string, u *providers.Usage) (float64, string) {
+func (s *Server) priceCall(ctx context.Context, tenant, provider, model string, u *providers.Usage) (float64, string) {
 	if u.ProviderReportedCost > 0 {
 		cur := u.ProviderCostCurrency
 		if cur == "" {
@@ -6745,18 +6769,16 @@ func (s *Server) priceCall(provider, model string, u *providers.Usage) (float64,
 		}
 		return u.ProviderReportedCost, cur
 	}
-	if s.cfg() == nil {
-		return 0, "" // unpriced (no config — e.g. a minimal test server)
+	for _, pricing := range s.callPricing(ctx, tenant, u.CredentialSource) {
+		if cost, currency, ok := pricing.Cost(provider, model, config.TokenCounts{
+			Input: u.InputTokens, Output: u.OutputTokens,
+			CacheWrite: u.CacheCreationTokens, CacheWriteLong: u.CacheCreationLong,
+			CacheRead: u.CacheReadTokens,
+		}); ok {
+			return cost, currency
+		}
 	}
-	cost, currency, ok := s.cfg().Pricing.Cost(provider, model, config.TokenCounts{
-		Input: u.InputTokens, Output: u.OutputTokens,
-		CacheWrite: u.CacheCreationTokens, CacheWriteLong: u.CacheCreationLong,
-		CacheRead: u.CacheReadTokens,
-	})
-	if !ok {
-		return 0, "" // unpriced → NULL cost
-	}
-	return cost, currency
+	return 0, "" // unpriced → NULL cost
 }
 
 // maskCredentialCreateValue blanks the plaintext `value` field of a CredentialDef
@@ -7575,7 +7597,7 @@ func (s *Server) prepareSubRunValues(ctx context.Context, name string, src nameS
 	// sub-agents spawned from callers that didn't supply user_id naturally
 	// inherit empty. v0.8.2: reading user_tier from ctx keeps the same tier
 	// policy + fallback posture applied to the whole sub-run tree.
-	parentIdentity := tools.RunIdentity(ctx)
+	ctx, parentIdentity := s.parentForChild(ctx)
 	parentTier := parentIdentity.UserTier
 	s.runPhase("subrun.budget")
 	// Strict budgets: a tree whose (tenant, user) is over a hard budget starts
@@ -7784,14 +7806,15 @@ func (s *Server) prepareSubRunValues(ctx context.Context, name string, src nameS
 	s.runPhase("subrun.options")
 	// nil routing: inheritance is RFC DC P5. A child resolves from its own
 	// definition today, which is what it did before this phase.
-	fbPolicy, fbReResolve := s.fallbackForRun(tenantFromCtx(ctx), parentIdentity.UserID, name, parentTier, parentIdentity.OperatorKeyRestricted, nil)
+	// The run's tenant, not the principal's, which an admin's may differ from.
+	fbPolicy, fbReResolve := s.fallbackForRun(ctx, parentIdentity.TenantID, parentIdentity.UserID, name, parentTier, parentIdentity.OperatorKeyRestricted, nil)
 	// Its own record of the keys it calls with, not its parent's.
 	loopCtx := s.withRunCredentials(subCtx)
 	subKeys := &runKeys{ctx: loopCtx, tenantID: subIdentity.TenantID, agentName: name, userID: subIdentity.UserID}
 	opts := loop.RunOptions{
 		Provider:            provider,
 		Model:               model,
-		PriceCall:           s.priceCall,
+		PriceCall:           s.priceCallFor(ctx, parentIdentity.TenantID),
 		Tools:               subTools,
 		Dispatcher:          subDispatcher,
 		Segments:            segs,
@@ -7830,9 +7853,9 @@ func (s *Server) prepareSubRunValues(ctx context.Context, name string, src nameS
 		UserTier:               parentTier,
 		FallbackPolicy:         fbPolicy,
 		ReResolve:              fbReResolve,
-		MoveForQueue:           s.queueMoveFn(def, subRunCfg.Routing, subRunID, tenantFromCtx(ctx), parentIdentity.UserID, name, parentTier, parentIdentity.OperatorKeyRestricted),
+		MoveForQueue:           s.queueMoveFn(def, subRunCfg.Routing, subRunID, parentIdentity.TenantID, parentIdentity.UserID, name, parentTier, parentIdentity.OperatorKeyRestricted),
 		Hooks:                  s.hookDispatcher,
-		MaxSameProviderRetries: s.retryAttemptsForAgent(def, parentTier),
+		MaxSameProviderRetries: s.retryAttemptsForAgent(ctx, parentIdentity.TenantID, def, parentTier),
 		// A sub-agent's workspaces are its own run's: it is told of them.
 		WorkspaceNote: s.workspaceNoteFor(subRunID),
 	}
@@ -8878,6 +8901,7 @@ func (s *Server) compactRunWithSource(ctx context.Context, runID, source string)
 	}
 	// RFC AX: a restricted run's compaction summary call must also route only to
 	// tenant-keyable providers (never the operator's key).
+	run.OperatorKeyRestricted = run.OperatorKeyRestricted || s.tenantDeniesOperatorKey(ctx, run.TenantID)
 	providerID, model, _, rerr := s.resolveAgentDef(ctx, agentDef, run.TenantID, run.UserID, run.Agent, run.UserTier, run.OperatorKeyRestricted)
 	if rerr != nil {
 		return connector.CompactResult{}, &compactErr{status: http.StatusInternalServerError, msg: "resolve provider/model: " + rerr.Error()}
@@ -9149,6 +9173,7 @@ func (s *Server) RecapSession(ctx context.Context, sessionID string) (string, er
 		}
 	}
 
+	restricted = restricted || s.tenantDeniesOperatorKey(ctx, sess.TenantID)
 	providerID, model, _, err := s.resolveAgentDef(ctx, agentDef, sess.TenantID, userID, sess.Agent, userTier, restricted)
 	if err != nil {
 		return "", fmt.Errorf("resolve provider/model: %w", err)

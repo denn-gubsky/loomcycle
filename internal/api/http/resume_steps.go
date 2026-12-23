@@ -872,7 +872,7 @@ func (r *resumeAttempt) buildRunOptions() {
 	stateful, resident, reviewArmed, startParked, resumeHeld := r.stateful, r.resident, r.reviewArmed, r.startParked, r.resumeHeld
 	pollLedger, residents, resumeChildren := r.pollLedger, r.residents, r.resumeChildren
 	heartbeat := s.makeHeartbeat(run.ID)
-	fbPolicy, fbReResolve := s.fallbackForRun(run.TenantID, run.UserID, run.Agent, run.UserTier, run.OperatorKeyRestricted, runCfg.Routing)
+	fbPolicy, fbReResolve := s.fallbackForRun(loopCtx, run.TenantID, run.UserID, run.Agent, run.UserTier, run.OperatorKeyRestricted, runCfg.Routing)
 	gate, deregGate := s.newPauseGate(run.ID, run.Retention == retentionmode.None)
 	// RFC X Phase 3: a re-dispatched run that itself fans out can park too.
 	loopCtx = tools.WithPauseGate(loopCtx, gate)
@@ -896,7 +896,7 @@ func (r *resumeAttempt) buildRunOptions() {
 		Resumed:             true,
 		Provider:            provider,
 		Model:               model,
-		PriceCall:           s.priceCall,
+		PriceCall:           s.priceCallFor(loopCtx, run.TenantID),
 		Tools:               allowedTools,
 		Dispatcher:          dispatcher,
 		Segments:            segments,
@@ -960,7 +960,7 @@ func (r *resumeAttempt) buildRunOptions() {
 		ReResolve:              fbReResolve,
 		MoveForQueue:           s.queueMoveFn(agentDef, runCfg.Routing, run.ID, run.TenantID, run.UserID, run.Agent, run.UserTier, run.OperatorKeyRestricted),
 		Hooks:                  s.hookDispatcher,
-		MaxSameProviderRetries: s.retryAttemptsForAgent(agentDef, run.UserTier),
+		MaxSameProviderRetries: s.retryAttemptsForAgent(loopCtx, run.TenantID, agentDef, run.UserTier),
 		// RFC DC P3: a RESTORED parked chat is the case this matters most for —
 		// it is the one an operator comes back to and retunes.
 		ReResolveOnOperatorTurn: s.reResolveOnOperatorTurnFn(run.ID, run.TenantID, run.UserID, run.Agent, run.UserTier, run.OperatorKeyRestricted, runCfg.Routing, liveInterruption),

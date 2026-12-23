@@ -217,7 +217,7 @@ func (s *Server) handleEffectiveConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	rec, _ := decodeRunConfig(run.RunConfig)
 
-	eff, err := s.effectiveDef(r.Context(), agentDef, runOverrides{
+	eff, err := s.effectiveDef(r.Context(), run.TenantID, agentDef, runOverrides{
 		Routing: rec.Routing, Resources: rec.Resources, Tuning: rec.Tuning,
 		// ⚠️ Context was MISSING here, and the omission made the `inert` array
 		// contradict the `fields` beside it in the same response.
@@ -367,7 +367,7 @@ func (s *Server) effectiveCtxFor(ctx context.Context, run store.Run, eff config.
 		// retry_attempts falls back to the user TIER's policy, which is operator
 		// configuration published on no endpoint — one of the three values a
 		// client genuinely could not know.
-		retryAttempts:      s.retryAttemptsForAgent(eff, run.UserTier),
+		retryAttempts:      s.retryAttemptsForAgent(ctx, run.TenantID, eff, run.UserTier),
 		startedInteractive: run.Interactive,
 	}
 	providerID, model, _, err := s.resolveAgentDef(withReportOnlyResolution(ctx), eff, run.TenantID, run.UserID, run.Agent, run.UserTier, run.OperatorKeyRestricted)
