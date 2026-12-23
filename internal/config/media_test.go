@@ -80,6 +80,9 @@ func TestMedia_LoadRefuses(t *testing.T) {
 		"pattern":            {profile("{ model: img-glob, makes: picture }"), "must name its model"},
 		"driver":             {profile("{ model: img-anth, makes: picture }"), `"anthropic" driver, which does not make a picture`},
 		"size":               {profile("{ model: img-z, makes: picture, sizes: [8k] }"), `"8k" is not one of 1k, 2k`},
+		"vector driver":      {profile("{ model: img-z, makes: vector }"), `"openai" driver, which does not make a vector (drivers that do: gemini)`},
+		"vector size":        {profile("{ model: img-goog, makes: vector, sizes: [1k] }"), "sizes is for a picture"},
+		"vector transparent": {profile("{ model: img-goog, makes: vector, transparent: true }"), "transparent is for a picture"},
 		"references":         {profile("{ model: img-z, makes: picture, references: 17 }"), "references must be 0 to 16"},
 		"profile name":       {mediaPrices + "media: { profiles: { \"My Pic\": { model: img-z, makes: picture } } }\n", "is not a profile name"},
 		"no price":           {"media: { profiles: { picture: { model: img-z, makes: picture } } }\n", `pricing.models has no "media-local/mannix/z-image:turbo"`},
@@ -103,7 +106,7 @@ func TestMedia_LoadRefuses(t *testing.T) {
 func TestMedia_AGeminiPictureProfileLoads(t *testing.T) {
 	cfg, err := loadMedia(t, `
 pricing: { models: { "goog/gemini-nano-banana-3": { input: 1.50, output: 7.50, image_output: 30 } } }
-media: { profiles: { photo: { model: img-goog, makes: picture, sizes: [1k, 2k], transparent: true, references: 14 } } }
+media: { profiles: { photo: { model: img-goog, makes: picture, sizes: [1k, 2k], transparent: true, references: 14 }, icon: { model: img-goog, makes: vector } } }
 `)
 	if err != nil {
 		t.Fatal(err)

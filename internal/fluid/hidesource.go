@@ -2,9 +2,10 @@ package fluid
 
 import "encoding/json"
 
-// HideSources takes out of t, in place, where its nodes' media and texts
-// were read from: a document's chunk, a volume's or the inbox's path. A page
-// and an agent member need only what was read (the hash, the text); the source stays in the stored tree, for the agent that
+// HideSources takes out of t, in place, where its nodes' media, texts and
+// rows were read from: a document's chunk, a volume's or the inbox's path, a
+// query. A page and an agent member need only what was read (the hash, the
+// text, the rows); the source stays in the stored tree, for the agent that
 // wrote it (RFC IR §4.2). t is a tree the caller parsed for this answer.
 func HideSources(t Tree) error {
 	hide := func(props map[string]json.RawMessage) {
@@ -44,8 +45,11 @@ func HideSources(t Tree) error {
 }
 
 // withoutSource is a source without what it was read from: a pinned file's
-// hash and length, nil for a text's, and anything else as it is.
+// hash and length, nil for a text's or a table's, and anything else as it is.
 func withoutSource(raw json.RawMessage) json.RawMessage {
+	if _, ok := parseRowSource(raw); ok {
+		return nil
+	}
 	if src, ok := ParseSource(raw); ok {
 		if !src.IsStore() {
 			return raw
