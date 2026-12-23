@@ -243,11 +243,13 @@ func testFileProvenanceClearSubjectEmptiesOnlyItsName(t *testing.T, s store.Stor
 }
 
 func mkGenerated(by string) *store.GeneratedRecord {
-	seed := int64(0) // a real seed, not "none"
+	seed := int64(0)  // a real seed, not "none"
+	finished := false // likewise not "no sound"
 	return &store.GeneratedRecord{Profile: "photo", Model: "z-image", Seed: &seed, License: "commercial",
 		Terms: "Not to be passed off as made by a human.", Cost: 0.0102, Currency: "USD", RunID: "run-1",
 		Agent: "artist", At: time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC),
-		By: by, Prompt: "Alice's kitchen, morning light", ReferencesSHA256: []string{"aa", "bb"}}
+		By: by, Prompt: "Alice's kitchen, morning light", ReferencesSHA256: []string{"aa", "bb"}, Finished: &finished, Loop: &store.GeneratedLoop{Start: 31.32, End: 79.32, Match: 0.84},
+		Drawing: &store.GeneratedDrawing{Ref: "volume:docs:alice.svg", SHA256: "cc", Profile: "icon", Model: "nano"}}
 }
 
 // testFileProvenanceGeneratedRecordRoundTrips: a generated file's record reads
@@ -301,7 +303,7 @@ func testFileProvenanceClearSubjectReachesACopiedPrompt(t *testing.T, s store.St
 		t.Fatalf("clear alice = %d, %v; want 2", n, err)
 	}
 	want := mkGenerated("")
-	want.Prompt, want.ReferencesSHA256 = "", nil
+	want.Prompt, want.ReferencesSHA256, want.Drawing = "", nil, nil
 	for _, path := range []string{"alices.png", "copy.png"} {
 		if got, err := s.FileProvenanceGet(ctx, "acme", "docs", path); err != nil || !reflect.DeepEqual(got.Generated, want) {
 			t.Errorf("%s after clearing the asker: %+v, %v; want the facts alone", path, got.Generated, err)

@@ -112,7 +112,76 @@ h3.fl-heading { font-size: 1.15em; }
 .fl-image[data-shape="circle"] > img { border-radius: 50%; aspect-ratio: 1 / 1; object-fit: cover; max-height: none; }
 .fl-image[data-shape="circle"]:not([data-width]) > img { width: min(100%, 320px); }
 .fl-image > img[data-missing] { min-width: 96px; min-height: 64px; border: 1px dashed var(--fl-border); border-radius: var(--fl-radius, 8px); background: var(--fl-card); }
+/* A picture that moves: a canvas (or its img) and the button that stops it. */
+.fl-moving { position: relative; display: flex; max-width: 100%; max-height: 50vh; }
+.fl-image:is([data-width="full"], [data-aspect], [data-shape="circle"]) > .fl-moving { max-height: none; }
+.fl-image[data-shape="circle"] > .fl-moving { align-self: flex-start; }
+.fl-moving > img, .fl-moving > canvas { display: block; max-width: 100%; height: auto; max-height: 50vh; object-fit: contain; }
+.fl-image[data-width="xs"] > .fl-moving { width: 96px; }
+.fl-image[data-width="sm"] > .fl-moving { width: 160px; }
+.fl-image[data-width="md"] > .fl-moving { width: 320px; }
+.fl-image[data-width="lg"] > .fl-moving { width: 480px; }
+.fl-image[data-width="xl"] > .fl-moving { width: 720px; }
+.fl-image[data-width="full"] > .fl-moving { width: 100%; }
+.fl-image[data-aspect]:not([data-width]) > .fl-moving { width: min(100%, 480px); }
+.fl-image[data-shape="circle"]:not([data-width]) > .fl-moving { width: min(100%, 320px); }
+.fl-image:is([data-width], [data-aspect], [data-shape="circle"]) > .fl-moving > :first-child { width: 100%; }
+.fl-image[data-width="full"] > .fl-moving > :first-child { max-height: none; }
+.fl-image[data-aspect] > .fl-moving > :first-child { aspect-ratio: var(--fl-aspect); max-height: none; }
+.fl-image[data-fit="cover"] > .fl-moving > :first-child { object-fit: cover; }
+.fl-image[data-shape="rounded"] > .fl-moving > :first-child { border-radius: var(--fl-radius, 8px); }
+.fl-image[data-shape="circle"] > .fl-moving > :first-child { border-radius: 50%; aspect-ratio: 1 / 1; object-fit: cover; max-height: none; }
+/* A drawing file has its own width, or fills the place it is given. */
+.fl-moving > canvas { width: var(--fl-natural, auto); }
+.fl-moving[data-fill] { width: min(100%, 50vh * var(--fl-ratio, 1)); }
+.fl-moving[data-fill] > * { width: 100%; }
+.fl-moving[data-fill] > .fl-moving-button { width: 28px; }
+.fl-drawing { position: relative; display: flex; justify-content: center; width: min(100%, 320px); max-height: 50vh; }
+.fl-moving-button { position: absolute; right: 6px; bottom: 6px; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: rgb(0 0 0 / .65); color: #fff; font-size: 11px; line-height: 28px; text-align: center; cursor: pointer; }
+.fl-moving-button[hidden] { display: none; }
+.fl-moving-button:focus-visible { outline: 2px solid var(--fl-accent); outline-offset: 2px; }
+/* A gallery (RFC IR §4.3): tiles of one shape, each over a button that
+   enlarges it and takes every click but those on a moving picture's own. */
+.fl-gallery { min-width: 0; }
+.fl-gallery-tiles { display: grid; gap: 8px; grid-template-columns: repeat(var(--fl-cols, 3), minmax(0, 1fr)); }
+.fl-gallery[data-layout="row"] > .fl-gallery-tiles { display: flex; overflow-x: auto; scroll-snap-type: x proximity; padding: 4px; }
+.fl-gallery[data-layout="row"] .fl-gallery-tile { flex: 0 0 min(200px, 70%); scroll-snap-align: start; }
+.fl-gallery-tile { position: relative; min-width: 0; border-radius: var(--fl-radius, 8px); }
+.fl-gallery-tile :is(img, canvas) { border-radius: var(--fl-radius, 8px); }
+.fl-gallery-open { position: absolute; inset: 0; width: 100%; padding: 0; border: 0; border-radius: inherit; background: none; cursor: zoom-in; }
+.fl-gallery-open:focus-visible { outline: 3px solid var(--fl-accent); outline-offset: 2px; }
+.fl-gallery-tile > .fl-image { pointer-events: none; }
+.fl-gallery-tile .fl-moving-button { pointer-events: auto; }
+.fl-gallery-tile > .fl-image > :is(svg, .fl-emoji) { width: 100%; max-height: none; aspect-ratio: var(--fl-aspect); }
+.fl-gallery-tile > .fl-image > .fl-emoji { display: flex; align-items: center; justify-content: center; }
+.fl-gallery-viewer { background: rgb(0 0 0 / .7); }
+.fl-gallery-viewer > .fl-dialog-panel { width: min(1100px, 100%); }
+.fl-gallery-stage { flex-direction: column; align-items: center; min-width: 0; }
+/* What stands around the picture takes some 230px of the frame. */
+.fl-gallery-stage :is(svg, img, canvas, .fl-moving) { max-height: max(100px, min(75vh, calc(100vh - 230px))) !important; }
+.fl-gallery-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* Named, the open viewer stays above the tiles, which have names too, while
+   a revision comes in. */
+.fl-gallery-viewer:not([hidden]) { view-transition-name: flgallery; }
+.fl-gallery-stage svg { width: 100%; }
+.fl-gallery-nav { position: sticky; bottom: 0; display: flex; align-items: center; justify-content: center; gap: 12px; }
+.fl-gallery-nav[hidden] { display: none; }
+.fl-gallery-at { color: var(--fl-muted); min-width: 5em; text-align: center; }
+.fl-gallery-step { font: inherit; font-size: 1.6em; line-height: 1; width: 44px; height: 44px; border: 1px solid var(--fl-border); border-radius: 50%; background: var(--fl-card); color: var(--fl-fg); cursor: pointer; }
+.fl-gallery-step:focus-visible { outline: 3px solid var(--fl-accent); outline-offset: 2px; }
+:root[dir="rtl"] .fl-gallery-step > span { display: inline-block; transform: scaleX(-1); }
 .fl-image-caption { margin-top: 6px; font-size: .9em; color: var(--fl-muted); text-align: center; }
+/* RFC IR §4.5: a clip. Its box is reserved before the clip arrives, 16:9
+   until the video says otherwise, unless the node names an aspect. */
+.fl-clip { margin: 0; display: flex; flex-direction: column; align-items: center; min-height: 1px; }
+.fl-clip > video, .fl-clip > img { width: min(100%, 720px); height: auto; max-height: 75vh; aspect-ratio: auto 16 / 9; object-fit: contain; border-radius: var(--fl-radius, 8px); background: var(--fl-card); }
+.fl-clip[data-aspect] > video, .fl-clip[data-aspect] > img { aspect-ratio: var(--fl-aspect); max-height: none; }
+.fl-clip[data-fit="cover"] > video, .fl-clip[data-fit="cover"] > img { object-fit: cover; }
+.fl-clip > audio { width: min(100%, 480px); }
+.fl-clip-still { box-sizing: border-box; width: min(100%, 720px); min-height: 64px; padding: 12px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; text-align: center; color: var(--fl-muted); border: 1px solid var(--fl-border); border-radius: var(--fl-radius, 8px); background: var(--fl-card); }
+.fl-clip[data-kind="video"] > .fl-clip-still { aspect-ratio: var(--fl-aspect, 16 / 9); }
+.fl-clip[data-missing] > .fl-clip-still { border-style: dashed; }
+.fl-clip-still p { margin: 0; }
 .fl-emoji { font-size: 5rem; line-height: 1; }
 
 .fl-progress { width: 100%; height: 8px; border-radius: 4px; background: var(--fl-border); overflow: hidden; }
@@ -233,6 +302,32 @@ body.fl-waiting .fl-thinking { display: flex; }
 @keyframes fl-slide-in { from { transform: translateX(100%); opacity: .4; } }
 @keyframes fl-slide-out-rtl { to { transform: translateX(100%); opacity: .4; } }
 @keyframes fl-slide-in-rtl { from { transform: translateX(-100%); opacity: .4; } }
+/* A node that keeps moving (RFC IR §4.8). A picture moves without its
+   caption or its pause button; a box around a dialog stays, as moving it
+   would hold the dialog inside it. */
+@keyframes fl-loop-spin { to { rotate: 360deg; } }
+@keyframes fl-loop-bob { 50% { translate: 0 -6px; } }
+@keyframes fl-loop-breathe { 50% { scale: .95; } }
+[data-fl-loop="spin"] { --fl-loop: fl-loop-spin 2.4s linear infinite; }
+[data-fl-loop="bob"] { --fl-loop: fl-loop-bob 2s ease-in-out infinite; }
+[data-fl-loop="breathe"] { --fl-loop: fl-loop-breathe 3.2s ease-in-out infinite; }
+[data-fl-loop]:not(.fl-image, :has(.fl-dialog)),
+.fl-image[data-fl-loop] > :first-child:not(.fl-moving),
+.fl-image[data-fl-loop] > .fl-moving > :first-child { animation: var(--fl-loop); }
+:root[data-fl-loops-paused] :is([data-fl-loop], .fl-image[data-fl-loop] > :first-child, .fl-image[data-fl-loop] > .fl-moving > :first-child) { animation-play-state: paused; }
+.fl-loops-button { position: fixed; left: 16px; bottom: 16px; z-index: 40; padding: 4px 10px; border: 1px solid var(--fl-border); border-radius: 999px; background: var(--fl-bg); color: var(--fl-fg); font: inherit; font-size: 12px; cursor: pointer; }
+.fl-loops-button[hidden] { display: none; }
+/* Room under the last content, or the button would cover it for good. */
+:root[data-fl-loops] body { padding-bottom: 52px; }
+.fl-loops-button:focus-visible { outline: 2px solid var(--fl-accent); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="full"]) [data-fl-loop] { --fl-loop: none; }
+  :root:not([data-motion="full"]) .fl-loops-button { display: none; }
+  :root[data-fl-loops]:not([data-motion="full"]) body { padding-bottom: 0; }
+}
+:root[data-motion="reduce"] [data-fl-loop] { --fl-loop: none; }
+:root[data-motion="reduce"] .fl-loops-button { display: none; }
+:root[data-fl-loops][data-motion="reduce"] body { padding-bottom: 0; }
 /* A removed node fading out where it was, where there are no view
    transitions (shell.js ghost). */
 .fl-ghost { position: fixed; margin: 0; pointer-events: none; z-index: 1; }
@@ -572,6 +667,11 @@ body.fl-waiting .fl-thinking { display: flex; }
   padding: 16px; background: rgb(0 0 0 / .35);
 }
 .fl-dialog[hidden] { display: none; }
+/* A node's view-transition-name makes it a stacking context, which keeps a
+   dialog inside it under whatever follows that node: while the dialog is
+   open, what holds it stands above its neighbours. The names stay, or a
+   revision that closes the dialog would draw its card as a new one. */
+[data-fl-id]:not(.fl-dialog):has(.fl-dialog:not([hidden])) { position: relative; z-index: 40; }
 .fl-dialog-panel {
   background: var(--fl-bg); color: var(--fl-fg); border: 1px solid var(--fl-border); border-radius: var(--fl-radius);
   width: min(560px, 100%); max-height: 100%; overflow: auto; padding: 16px;

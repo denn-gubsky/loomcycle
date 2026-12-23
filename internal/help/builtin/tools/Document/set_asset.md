@@ -8,6 +8,13 @@ that says what the image shows (the caption is what makes the image findable by
 `search`). The call sets the chunk's type to `image` and records the image's
 media type and size in its fields. Calling it again replaces the image.
 
+An SVG is not stored as you send it. The runtime writes a new one that keeps
+shapes, paths, text, gradients, patterns, clips, masks and `use` of a part of
+the same drawing, and animation (`animate`, `set`, `animateTransform`,
+`animateMotion`) of its geometry, paint, opacity and transforms. Scripts, style
+sheets, `style` attributes, embedded pictures and links are left out, so set colours with attributes such as `fill`.
+A drawing with nothing visible left is refused.
+
 A chunk may also hold a clip for a surface (`Surface`): a video makes it a
 `video` chunk, a sound an `audio` chunk and a WebVTT file a `captions` chunk.
 Only a surface plays it; an exported or rendered document carries the chunk's
@@ -22,24 +29,25 @@ caption and leaves the file out.
   a file. Copy a workspace file into the inbox first with `File op=copy`.
 - `data` — instead of `from_file`, the file's bytes as standard base64. **No
   `data:image/png;base64,` prefix** — the bare base64 text only.
-- `media_type` — required with `data`: `image/png`, `image/jpeg`, `image/gif` or
-  `image/webp`; `video/mp4` or `video/webm`; `audio/mp4`, `audio/webm`,
-  `audio/mpeg`, `audio/ogg` or `audio/wav`; `text/vtt`. SVG is not accepted.
+- `media_type` — required with `data`: `image/png`, `image/jpeg`, `image/gif`,
+  `image/webp` or `image/svg+xml`; `video/mp4` or `video/webm`; `audio/mp4`, `audio/webm`,
+  `audio/mpeg`, `audio/ogg` or `audio/wav`; `text/vtt`.
   With `from_file` leave it out: the file's own bytes decide.
 - `filename` — the original file name, kept as metadata. With `from_file` it
   defaults to the file's name.
 - `scope` — `user` (default), `agent` or `tenant`. See
   `{"op":"help","topic":"scopes"}`.
 
-An image may be at most 8 MiB decoded unless the operator set another cap, a
-video or a sound 32 MiB, captions 512 KiB. Show a larger clip from a volume or
+An image may be at most 8 MiB decoded unless the operator set another cap, an
+SVG 1 MiB, a video or a sound 32 MiB, captions 512 KiB. Show a larger clip from a volume or
 the inbox instead.
 
 ## Returns
 
 The updated chunk, as `get_chunk` returns it: `{id, document_id, title, type:
 "image", body, fields: {kind, media_type, size, filename?}, asset: {media_type,
-size}, ...}`. The image bytes themselves are never returned by a Document op.
+size}, ...}`. `left_out` names the parts of an SVG that were not kept
+(`on*` for event attributes, `other` for names SVG does not draw with). The image bytes themselves are never returned by a Document op.
 
 A picture the `Media` tool made, taken with `from_file`, also has
 `asset.generated`: the profile, the model, its licence, the prompt and the

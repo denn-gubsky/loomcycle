@@ -482,6 +482,23 @@ func ParsePointer(p string) ([]string, error) {
 	return parts, nil
 }
 
+// Holds reports whether the model has a value at path.
+func (d Data) Holds(path string) bool {
+	tokens, err := ParsePointer(path)
+	if err != nil {
+		return false
+	}
+	var at any = d.Values
+	for _, tok := range tokens {
+		next, ok, err := child(at, tok)
+		if err != nil || !ok {
+			return false
+		}
+		at = next
+	}
+	return true
+}
+
 func pointerOf(tokens []string) string {
 	var b strings.Builder
 	for _, t := range tokens {

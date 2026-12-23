@@ -5,8 +5,9 @@ import (
 	"errors"
 )
 
-// ImageGenerator is a driver that makes pictures from a prompt (RFC IT). One
-// request makes one picture: a caller that wants several calls again.
+// ImageGenerator is a driver that makes pictures, or SVG drawings, from a
+// prompt (RFC IT). One request makes one picture: a caller that wants several
+// calls again.
 //
 // The call resolves its key exactly as a chat call of the same driver does: a
 // tenant's or user's own credential for the driver's key name overrides the
@@ -29,6 +30,10 @@ type ImageGenerator interface {
 // not repeated without someone deciding to.
 var ErrGenerationUnknown = errors.New("generation outcome unknown")
 
+// ErrGenerationTooLarge goes with ErrGenerationUnknown for an answer over the
+// size limit.
+var ErrGenerationTooLarge = errors.New("the answer is too large")
+
 // GenerationRefusedError is an engine declining a request under its own
 // content policy. Reason is the engine's text: untrusted.
 type GenerationRefusedError struct{ Reason string }
@@ -44,6 +49,9 @@ type ImageRequest struct {
 	// Width and Height are the pixels asked for. An engine may answer with
 	// another size; the caller reads the real one from the bytes.
 	Width, Height int
+	// Vector asks for an SVG drawing: anything else is no answer. A driver that
+	// makes none refuses the request before it is sent.
+	Vector bool
 	// Transparent asks for a real alpha channel.
 	Transparent bool
 	// Seed is sent where the endpoint takes one. nil = none.
