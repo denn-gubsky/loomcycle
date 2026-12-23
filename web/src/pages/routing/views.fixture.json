@@ -1,0 +1,3390 @@
+[
+  {
+    "name": "nothing changed",
+    "layer": {},
+    "inherited": {
+      "models": {
+        "any": {
+          "provider": "",
+          "model": "model-any",
+          "source": "yaml"
+        },
+        "fast": {
+          "provider": "primary",
+          "model": "model-a",
+          "source": "yaml"
+        },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
+          "source": "yaml"
+        },
+        "slow": {
+          "provider": "secondary",
+          "model": "model-b",
+          "source": "yaml"
+        }
+      },
+      "tiers": {
+        "high": {
+          "candidates": [
+            {
+              "alias": "slow",
+              "provider": "secondary",
+              "model": "model-b"
+            },
+            {
+              "alias": "any",
+              "provider": "secondary",
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "middle": {
+          "candidates": [
+            {
+              "alias": "fast",
+              "provider": "primary",
+              "model": "model-a"
+            },
+            {
+              "provider": "secondary",
+              "model": "model-b"
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        }
+      },
+      "user_tiers": {
+        "default": {
+          "tiers": {
+            "low": {
+              "candidates": [
+                {
+                  "alias": "fast",
+                  "provider": "primary",
+                  "model": "model-a"
+                }
+              ],
+              "list_order": false,
+              "source": "yaml"
+            }
+          },
+          "provider_priority": [
+            "primary",
+            "secondary"
+          ],
+          "fallback_on_error": false,
+          "retry_attempts": 2,
+          "source": "yaml"
+        }
+      },
+      "provider_priority": [
+        "primary",
+        "secondary"
+      ],
+      "provider_priority_source": "yaml",
+      "defaults": {
+        "provider": "stub",
+        "model": "stub-model",
+        "source": "yaml"
+      },
+      "pricing": {
+        "currency": "USD",
+        "models": {
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
+            "source": "yaml"
+          }
+        }
+      }
+    },
+    "effective": {
+      "models": {
+        "any": {
+          "provider": "",
+          "model": "model-any",
+          "source": "yaml"
+        },
+        "fast": {
+          "provider": "primary",
+          "model": "model-a",
+          "source": "yaml"
+        },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
+          "source": "yaml"
+        },
+        "slow": {
+          "provider": "secondary",
+          "model": "model-b",
+          "source": "yaml"
+        }
+      },
+      "tiers": {
+        "high": {
+          "candidates": [
+            {
+              "alias": "slow",
+              "provider": "secondary",
+              "model": "model-b"
+            },
+            {
+              "alias": "any",
+              "provider": "secondary",
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "middle": {
+          "candidates": [
+            {
+              "alias": "fast",
+              "provider": "primary",
+              "model": "model-a"
+            },
+            {
+              "provider": "secondary",
+              "model": "model-b"
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        }
+      },
+      "user_tiers": {
+        "default": {
+          "tiers": {
+            "low": {
+              "candidates": [
+                {
+                  "alias": "fast",
+                  "provider": "primary",
+                  "model": "model-a"
+                }
+              ],
+              "list_order": false,
+              "source": "yaml"
+            }
+          },
+          "provider_priority": [
+            "primary",
+            "secondary"
+          ],
+          "fallback_on_error": false,
+          "retry_attempts": 2,
+          "source": "yaml"
+        }
+      },
+      "provider_priority": [
+        "primary",
+        "secondary"
+      ],
+      "provider_priority_source": "yaml",
+      "defaults": {
+        "provider": "stub",
+        "model": "stub-model",
+        "source": "yaml"
+      },
+      "pricing": {
+        "currency": "USD",
+        "models": {
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
+            "source": "yaml"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "a library list",
+    "layer": {
+      "tiers": {
+        "high": [
+          {
+            "provider": "secondary",
+            "model": "model-b"
+          }
+        ],
+        "middle": [
+          "slow",
+          "fast"
+        ]
+      }
+    },
+    "inherited": {
+      "models": {
+        "any": {
+          "provider": "",
+          "model": "model-any",
+          "source": "yaml"
+        },
+        "fast": {
+          "provider": "primary",
+          "model": "model-a",
+          "source": "yaml"
+        },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
+          "source": "yaml"
+        },
+        "slow": {
+          "provider": "secondary",
+          "model": "model-b",
+          "source": "yaml"
+        }
+      },
+      "tiers": {
+        "high": {
+          "candidates": [
+            {
+              "alias": "slow",
+              "provider": "secondary",
+              "model": "model-b"
+            },
+            {
+              "alias": "any",
+              "provider": "secondary",
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "middle": {
+          "candidates": [
+            {
+              "alias": "fast",
+              "provider": "primary",
+              "model": "model-a"
+            },
+            {
+              "provider": "secondary",
+              "model": "model-b"
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        }
+      },
+      "user_tiers": {
+        "default": {
+          "tiers": {
+            "low": {
+              "candidates": [
+                {
+                  "alias": "fast",
+                  "provider": "primary",
+                  "model": "model-a"
+                }
+              ],
+              "list_order": false,
+              "source": "yaml"
+            }
+          },
+          "provider_priority": [
+            "primary",
+            "secondary"
+          ],
+          "fallback_on_error": false,
+          "retry_attempts": 2,
+          "source": "yaml"
+        }
+      },
+      "provider_priority": [
+        "primary",
+        "secondary"
+      ],
+      "provider_priority_source": "yaml",
+      "defaults": {
+        "provider": "stub",
+        "model": "stub-model",
+        "source": "yaml"
+      },
+      "pricing": {
+        "currency": "USD",
+        "models": {
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
+            "source": "yaml"
+          }
+        }
+      }
+    },
+    "effective": {
+      "models": {
+        "any": {
+          "provider": "",
+          "model": "model-any",
+          "source": "yaml"
+        },
+        "fast": {
+          "provider": "primary",
+          "model": "model-a",
+          "source": "yaml"
+        },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
+          "source": "yaml"
+        },
+        "slow": {
+          "provider": "secondary",
+          "model": "model-b",
+          "source": "yaml"
+        }
+      },
+      "tiers": {
+        "high": {
+          "candidates": [
+            {
+              "provider": "secondary",
+              "model": "model-b"
+            }
+          ],
+          "list_order": true,
+          "source": "tenant"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "middle": {
+          "candidates": [
+            {
+              "alias": "slow",
+              "provider": "secondary",
+              "model": "model-b"
+            },
+            {
+              "alias": "fast",
+              "provider": "primary",
+              "model": "model-a"
+            }
+          ],
+          "list_order": true,
+          "source": "tenant"
+        }
+      },
+      "user_tiers": {
+        "default": {
+          "tiers": {
+            "low": {
+              "candidates": [
+                {
+                  "alias": "fast",
+                  "provider": "primary",
+                  "model": "model-a"
+                }
+              ],
+              "list_order": false,
+              "source": "yaml"
+            }
+          },
+          "provider_priority": [
+            "primary",
+            "secondary"
+          ],
+          "fallback_on_error": false,
+          "retry_attempts": 2,
+          "source": "yaml"
+        }
+      },
+      "provider_priority": [
+        "primary",
+        "secondary"
+      ],
+      "provider_priority_source": "yaml",
+      "defaults": {
+        "provider": "stub",
+        "model": "stub-model",
+        "source": "yaml"
+      },
+      "pricing": {
+        "currency": "USD",
+        "models": {
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
+            "source": "yaml"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "an alias that inherited lists name",
+    "layer": {
+      "models": {
+        "fast": {
+          "provider": "secondary",
+          "model": "model-c"
+        },
+        "mine": {
+          "provider": "primary",
+          "model": "model-d"
+        }
+      }
+    },
+    "inherited": {
+      "models": {
+        "any": {
+          "provider": "",
+          "model": "model-any",
+          "source": "yaml"
+        },
+        "fast": {
+          "provider": "primary",
+          "model": "model-a",
+          "source": "yaml"
+        },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
+          "source": "yaml"
+        },
+        "slow": {
+          "provider": "secondary",
+          "model": "model-b",
+          "source": "yaml"
+        }
+      },
+      "tiers": {
+        "high": {
+          "candidates": [
+            {
+              "alias": "slow",
+              "provider": "secondary",
+              "model": "model-b"
+            },
+            {
+              "alias": "any",
+              "provider": "secondary",
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "middle": {
+          "candidates": [
+            {
+              "alias": "fast",
+              "provider": "primary",
+              "model": "model-a"
+            },
+            {
+              "provider": "secondary",
+              "model": "model-b"
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        }
+      },
+      "user_tiers": {
+        "default": {
+          "tiers": {
+            "low": {
+              "candidates": [
+                {
+                  "alias": "fast",
+                  "provider": "primary",
+                  "model": "model-a"
+                }
+              ],
+              "list_order": false,
+              "source": "yaml"
+            }
+          },
+          "provider_priority": [
+            "primary",
+            "secondary"
+          ],
+          "fallback_on_error": false,
+          "retry_attempts": 2,
+          "source": "yaml"
+        }
+      },
+      "provider_priority": [
+        "primary",
+        "secondary"
+      ],
+      "provider_priority_source": "yaml",
+      "defaults": {
+        "provider": "stub",
+        "model": "stub-model",
+        "source": "yaml"
+      },
+      "pricing": {
+        "currency": "USD",
+        "models": {
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
+            "source": "yaml"
+          }
+        }
+      }
+    },
+    "effective": {
+      "models": {
+        "any": {
+          "provider": "",
+          "model": "model-any",
+          "source": "yaml"
+        },
+        "fast": {
+          "provider": "secondary",
+          "model": "model-c",
+          "source": "tenant"
+        },
+        "mine": {
+          "provider": "primary",
+          "model": "model-d",
+          "source": "tenant"
+        },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
+          "source": "yaml"
+        },
+        "slow": {
+          "provider": "secondary",
+          "model": "model-b",
+          "source": "yaml"
+        }
+      },
+      "tiers": {
+        "high": {
+          "candidates": [
+            {
+              "alias": "slow",
+              "provider": "secondary",
+              "model": "model-b"
+            },
+            {
+              "alias": "any",
+              "provider": "secondary",
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "middle": {
+          "candidates": [
+            {
+              "alias": "fast",
+              "provider": "secondary",
+              "model": "model-c"
+            },
+            {
+              "provider": "secondary",
+              "model": "model-b"
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        }
+      },
+      "user_tiers": {
+        "default": {
+          "tiers": {
+            "low": {
+              "candidates": [
+                {
+                  "alias": "fast",
+                  "provider": "secondary",
+                  "model": "model-c"
+                }
+              ],
+              "list_order": false,
+              "source": "yaml"
+            }
+          },
+          "provider_priority": [
+            "primary",
+            "secondary"
+          ],
+          "fallback_on_error": false,
+          "retry_attempts": 2,
+          "source": "yaml"
+        }
+      },
+      "provider_priority": [
+        "primary",
+        "secondary"
+      ],
+      "provider_priority_source": "yaml",
+      "defaults": {
+        "provider": "stub",
+        "model": "stub-model",
+        "source": "yaml"
+      },
+      "pricing": {
+        "currency": "USD",
+        "models": {
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
+            "source": "yaml"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "a provider order over the deployment's lists",
+    "layer": {
+      "provider_priority": [
+        "secondary",
+        "primary"
+      ]
+    },
+    "inherited": {
+      "models": {
+        "any": {
+          "provider": "",
+          "model": "model-any",
+          "source": "yaml"
+        },
+        "fast": {
+          "provider": "primary",
+          "model": "model-a",
+          "source": "yaml"
+        },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
+          "source": "yaml"
+        },
+        "slow": {
+          "provider": "secondary",
+          "model": "model-b",
+          "source": "yaml"
+        }
+      },
+      "tiers": {
+        "high": {
+          "candidates": [
+            {
+              "alias": "slow",
+              "provider": "secondary",
+              "model": "model-b"
+            },
+            {
+              "alias": "any",
+              "provider": "secondary",
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "middle": {
+          "candidates": [
+            {
+              "alias": "slow",
+              "provider": "secondary",
+              "model": "model-b"
+            },
+            {
+              "alias": "fast",
+              "provider": "primary",
+              "model": "model-a"
+            }
+          ],
+          "list_order": true,
+          "source": "deployment"
+        }
+      },
+      "user_tiers": {
+        "default": {
+          "tiers": {
+            "low": {
+              "candidates": [
+                {
+                  "alias": "fast",
+                  "provider": "primary",
+                  "model": "model-a"
+                }
+              ],
+              "list_order": false,
+              "source": "yaml"
+            }
+          },
+          "provider_priority": [
+            "primary",
+            "secondary"
+          ],
+          "fallback_on_error": false,
+          "retry_attempts": 2,
+          "source": "yaml"
+        }
+      },
+      "provider_priority": [
+        "primary",
+        "secondary"
+      ],
+      "provider_priority_source": "yaml",
+      "defaults": {
+        "provider": "stub",
+        "model": "stub-model",
+        "source": "yaml"
+      },
+      "pricing": {
+        "currency": "USD",
+        "models": {
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
+            "source": "yaml"
+          }
+        }
+      }
+    },
+    "effective": {
+      "models": {
+        "any": {
+          "provider": "",
+          "model": "model-any",
+          "source": "yaml"
+        },
+        "fast": {
+          "provider": "primary",
+          "model": "model-a",
+          "source": "yaml"
+        },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
+          "source": "yaml"
+        },
+        "slow": {
+          "provider": "secondary",
+          "model": "model-b",
+          "source": "yaml"
+        }
+      },
+      "tiers": {
+        "high": {
+          "candidates": [
+            {
+              "alias": "slow",
+              "provider": "secondary",
+              "model": "model-b"
+            },
+            {
+              "alias": "any",
+              "provider": "secondary",
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "middle": {
+          "candidates": [
+            {
+              "alias": "slow",
+              "provider": "secondary",
+              "model": "model-b"
+            },
+            {
+              "alias": "fast",
+              "provider": "primary",
+              "model": "model-a"
+            }
+          ],
+          "list_order": false,
+          "source": "deployment"
+        }
+      },
+      "user_tiers": {
+        "default": {
+          "tiers": {
+            "low": {
+              "candidates": [
+                {
+                  "alias": "fast",
+                  "provider": "primary",
+                  "model": "model-a"
+                }
+              ],
+              "list_order": false,
+              "source": "yaml"
+            }
+          },
+          "provider_priority": [
+            "primary",
+            "secondary"
+          ],
+          "fallback_on_error": false,
+          "retry_attempts": 2,
+          "source": "yaml"
+        }
+      },
+      "provider_priority": [
+        "secondary",
+        "primary"
+      ],
+      "provider_priority_source": "tenant",
+      "defaults": {
+        "provider": "stub",
+        "model": "stub-model",
+        "source": "yaml"
+      },
+      "pricing": {
+        "currency": "USD",
+        "models": {
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
+            "source": "yaml"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "a provider order beside a list",
+    "layer": {
+      "tiers": {
+        "middle": [
+          "slow"
+        ]
+      },
+      "provider_priority": [
+        "secondary"
+      ]
+    },
+    "inherited": {
+      "models": {
+        "any": {
+          "provider": "",
+          "model": "model-any",
+          "source": "yaml"
+        },
+        "fast": {
+          "provider": "primary",
+          "model": "model-a",
+          "source": "yaml"
+        },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
+          "source": "yaml"
+        },
+        "slow": {
+          "provider": "secondary",
+          "model": "model-b",
+          "source": "yaml"
+        }
+      },
+      "tiers": {
+        "high": {
+          "candidates": [
+            {
+              "alias": "slow",
+              "provider": "secondary",
+              "model": "model-b"
+            },
+            {
+              "alias": "any",
+              "provider": "secondary",
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "middle": {
+          "candidates": [
+            {
+              "alias": "fast",
+              "provider": "primary",
+              "model": "model-a"
+            },
+            {
+              "provider": "secondary",
+              "model": "model-b"
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        }
+      },
+      "user_tiers": {
+        "default": {
+          "tiers": {
+            "low": {
+              "candidates": [
+                {
+                  "alias": "fast",
+                  "provider": "primary",
+                  "model": "model-a"
+                }
+              ],
+              "list_order": false,
+              "source": "yaml"
+            }
+          },
+          "provider_priority": [
+            "primary",
+            "secondary"
+          ],
+          "fallback_on_error": false,
+          "retry_attempts": 2,
+          "source": "yaml"
+        }
+      },
+      "provider_priority": [
+        "primary",
+        "secondary"
+      ],
+      "provider_priority_source": "yaml",
+      "defaults": {
+        "provider": "stub",
+        "model": "stub-model",
+        "source": "yaml"
+      },
+      "pricing": {
+        "currency": "USD",
+        "models": {
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
+            "source": "yaml"
+          }
+        }
+      }
+    },
+    "effective": {
+      "models": {
+        "any": {
+          "provider": "",
+          "model": "model-any",
+          "source": "yaml"
+        },
+        "fast": {
+          "provider": "primary",
+          "model": "model-a",
+          "source": "yaml"
+        },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
+          "source": "yaml"
+        },
+        "slow": {
+          "provider": "secondary",
+          "model": "model-b",
+          "source": "yaml"
+        }
+      },
+      "tiers": {
+        "high": {
+          "candidates": [
+            {
+              "alias": "slow",
+              "provider": "secondary",
+              "model": "model-b"
+            },
+            {
+              "alias": "any",
+              "provider": "secondary",
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "middle": {
+          "candidates": [
+            {
+              "alias": "slow",
+              "provider": "secondary",
+              "model": "model-b"
+            }
+          ],
+          "list_order": false,
+          "source": "tenant"
+        }
+      },
+      "user_tiers": {
+        "default": {
+          "tiers": {
+            "low": {
+              "candidates": [
+                {
+                  "alias": "fast",
+                  "provider": "primary",
+                  "model": "model-a"
+                }
+              ],
+              "list_order": false,
+              "source": "yaml"
+            }
+          },
+          "provider_priority": [
+            "primary",
+            "secondary"
+          ],
+          "fallback_on_error": false,
+          "retry_attempts": 2,
+          "source": "yaml"
+        }
+      },
+      "provider_priority": [
+        "secondary"
+      ],
+      "provider_priority_source": "tenant",
+      "defaults": {
+        "provider": "stub",
+        "model": "stub-model",
+        "source": "yaml"
+      },
+      "pricing": {
+        "currency": "USD",
+        "models": {
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
+            "source": "yaml"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "a user tier's fields and one list",
+    "layer": {
+      "user_tiers": {
+        "default": {
+          "tiers": {
+            "low": [
+              "slow"
+            ]
+          },
+          "fallback_on_error": true,
+          "retry_attempts": 0
+        }
+      }
+    },
+    "inherited": {
+      "models": {
+        "any": {
+          "provider": "",
+          "model": "model-any",
+          "source": "yaml"
+        },
+        "fast": {
+          "provider": "primary",
+          "model": "model-a",
+          "source": "yaml"
+        },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
+          "source": "yaml"
+        },
+        "slow": {
+          "provider": "secondary",
+          "model": "model-b",
+          "source": "yaml"
+        }
+      },
+      "tiers": {
+        "high": {
+          "candidates": [
+            {
+              "alias": "slow",
+              "provider": "secondary",
+              "model": "model-b"
+            },
+            {
+              "alias": "any",
+              "provider": "secondary",
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "middle": {
+          "candidates": [
+            {
+              "alias": "fast",
+              "provider": "primary",
+              "model": "model-a"
+            },
+            {
+              "provider": "secondary",
+              "model": "model-b"
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        }
+      },
+      "user_tiers": {
+        "default": {
+          "tiers": {
+            "low": {
+              "candidates": [
+                {
+                  "alias": "fast",
+                  "provider": "primary",
+                  "model": "model-a"
+                }
+              ],
+              "list_order": false,
+              "source": "yaml"
+            }
+          },
+          "provider_priority": [
+            "primary",
+            "secondary"
+          ],
+          "fallback_on_error": false,
+          "retry_attempts": 2,
+          "source": "yaml"
+        }
+      },
+      "provider_priority": [
+        "primary",
+        "secondary"
+      ],
+      "provider_priority_source": "yaml",
+      "defaults": {
+        "provider": "stub",
+        "model": "stub-model",
+        "source": "yaml"
+      },
+      "pricing": {
+        "currency": "USD",
+        "models": {
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
+            "source": "yaml"
+          }
+        }
+      }
+    },
+    "effective": {
+      "models": {
+        "any": {
+          "provider": "",
+          "model": "model-any",
+          "source": "yaml"
+        },
+        "fast": {
+          "provider": "primary",
+          "model": "model-a",
+          "source": "yaml"
+        },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
+          "source": "yaml"
+        },
+        "slow": {
+          "provider": "secondary",
+          "model": "model-b",
+          "source": "yaml"
+        }
+      },
+      "tiers": {
+        "high": {
+          "candidates": [
+            {
+              "alias": "slow",
+              "provider": "secondary",
+              "model": "model-b"
+            },
+            {
+              "alias": "any",
+              "provider": "secondary",
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "middle": {
+          "candidates": [
+            {
+              "alias": "fast",
+              "provider": "primary",
+              "model": "model-a"
+            },
+            {
+              "provider": "secondary",
+              "model": "model-b"
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        }
+      },
+      "user_tiers": {
+        "default": {
+          "tiers": {
+            "low": {
+              "candidates": [
+                {
+                  "alias": "slow",
+                  "provider": "secondary",
+                  "model": "model-b"
+                }
+              ],
+              "list_order": true,
+              "source": "tenant"
+            }
+          },
+          "provider_priority": [
+            "primary",
+            "secondary"
+          ],
+          "fallback_on_error": true,
+          "source": "tenant"
+        }
+      },
+      "provider_priority": [
+        "primary",
+        "secondary"
+      ],
+      "provider_priority_source": "yaml",
+      "defaults": {
+        "provider": "stub",
+        "model": "stub-model",
+        "source": "yaml"
+      },
+      "pricing": {
+        "currency": "USD",
+        "models": {
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
+            "source": "yaml"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "a user tier's order over the deployment's list",
+    "layer": {
+      "user_tiers": {
+        "default": {
+          "provider_priority": [
+            "primary"
+          ]
+        }
+      }
+    },
+    "inherited": {
+      "models": {
+        "any": {
+          "provider": "",
+          "model": "model-any",
+          "source": "yaml"
+        },
+        "fast": {
+          "provider": "primary",
+          "model": "model-a",
+          "source": "yaml"
+        },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
+          "source": "yaml"
+        },
+        "slow": {
+          "provider": "secondary",
+          "model": "model-b",
+          "source": "yaml"
+        }
+      },
+      "tiers": {
+        "high": {
+          "candidates": [
+            {
+              "alias": "slow",
+              "provider": "secondary",
+              "model": "model-b"
+            },
+            {
+              "alias": "any",
+              "provider": "secondary",
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "middle": {
+          "candidates": [
+            {
+              "alias": "fast",
+              "provider": "primary",
+              "model": "model-a"
+            },
+            {
+              "provider": "secondary",
+              "model": "model-b"
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        }
+      },
+      "user_tiers": {
+        "default": {
+          "tiers": {
+            "low": {
+              "candidates": [
+                {
+                  "alias": "slow",
+                  "provider": "secondary",
+                  "model": "model-b"
+                }
+              ],
+              "list_order": true,
+              "source": "deployment"
+            }
+          },
+          "provider_priority": [
+            "primary",
+            "secondary"
+          ],
+          "fallback_on_error": false,
+          "retry_attempts": 2,
+          "source": "deployment"
+        }
+      },
+      "provider_priority": [
+        "primary",
+        "secondary"
+      ],
+      "provider_priority_source": "yaml",
+      "defaults": {
+        "provider": "stub",
+        "model": "stub-model",
+        "source": "yaml"
+      },
+      "pricing": {
+        "currency": "USD",
+        "models": {
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
+            "source": "yaml"
+          }
+        }
+      }
+    },
+    "effective": {
+      "models": {
+        "any": {
+          "provider": "",
+          "model": "model-any",
+          "source": "yaml"
+        },
+        "fast": {
+          "provider": "primary",
+          "model": "model-a",
+          "source": "yaml"
+        },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
+          "source": "yaml"
+        },
+        "slow": {
+          "provider": "secondary",
+          "model": "model-b",
+          "source": "yaml"
+        }
+      },
+      "tiers": {
+        "high": {
+          "candidates": [
+            {
+              "alias": "slow",
+              "provider": "secondary",
+              "model": "model-b"
+            },
+            {
+              "alias": "any",
+              "provider": "secondary",
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "middle": {
+          "candidates": [
+            {
+              "alias": "fast",
+              "provider": "primary",
+              "model": "model-a"
+            },
+            {
+              "provider": "secondary",
+              "model": "model-b"
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        }
+      },
+      "user_tiers": {
+        "default": {
+          "tiers": {
+            "low": {
+              "candidates": [
+                {
+                  "alias": "slow",
+                  "provider": "secondary",
+                  "model": "model-b"
+                }
+              ],
+              "list_order": false,
+              "source": "deployment"
+            }
+          },
+          "provider_priority": [
+            "primary"
+          ],
+          "fallback_on_error": false,
+          "retry_attempts": 2,
+          "source": "tenant"
+        }
+      },
+      "provider_priority": [
+        "primary",
+        "secondary"
+      ],
+      "provider_priority_source": "yaml",
+      "defaults": {
+        "provider": "stub",
+        "model": "stub-model",
+        "source": "yaml"
+      },
+      "pricing": {
+        "currency": "USD",
+        "models": {
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
+            "source": "yaml"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "a new user tier",
+    "layer": {
+      "user_tiers": {
+        "max": {
+          "tiers": {
+            "high": [
+              "slow"
+            ]
+          }
+        },
+        "pro": {}
+      }
+    },
+    "inherited": {
+      "models": {
+        "any": {
+          "provider": "",
+          "model": "model-any",
+          "source": "yaml"
+        },
+        "fast": {
+          "provider": "primary",
+          "model": "model-a",
+          "source": "yaml"
+        },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
+          "source": "yaml"
+        },
+        "slow": {
+          "provider": "secondary",
+          "model": "model-b",
+          "source": "yaml"
+        }
+      },
+      "tiers": {
+        "high": {
+          "candidates": [
+            {
+              "alias": "slow",
+              "provider": "secondary",
+              "model": "model-b"
+            },
+            {
+              "alias": "any",
+              "provider": "secondary",
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "middle": {
+          "candidates": [
+            {
+              "alias": "fast",
+              "provider": "primary",
+              "model": "model-a"
+            },
+            {
+              "provider": "secondary",
+              "model": "model-b"
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        }
+      },
+      "user_tiers": {
+        "default": {
+          "tiers": {
+            "low": {
+              "candidates": [
+                {
+                  "alias": "fast",
+                  "provider": "primary",
+                  "model": "model-a"
+                }
+              ],
+              "list_order": false,
+              "source": "yaml"
+            }
+          },
+          "provider_priority": [
+            "primary",
+            "secondary"
+          ],
+          "fallback_on_error": false,
+          "retry_attempts": 2,
+          "source": "yaml"
+        }
+      },
+      "provider_priority": [
+        "primary",
+        "secondary"
+      ],
+      "provider_priority_source": "yaml",
+      "defaults": {
+        "provider": "stub",
+        "model": "stub-model",
+        "source": "yaml"
+      },
+      "pricing": {
+        "currency": "USD",
+        "models": {
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
+            "source": "yaml"
+          }
+        }
+      }
+    },
+    "effective": {
+      "models": {
+        "any": {
+          "provider": "",
+          "model": "model-any",
+          "source": "yaml"
+        },
+        "fast": {
+          "provider": "primary",
+          "model": "model-a",
+          "source": "yaml"
+        },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
+          "source": "yaml"
+        },
+        "slow": {
+          "provider": "secondary",
+          "model": "model-b",
+          "source": "yaml"
+        }
+      },
+      "tiers": {
+        "high": {
+          "candidates": [
+            {
+              "alias": "slow",
+              "provider": "secondary",
+              "model": "model-b"
+            },
+            {
+              "alias": "any",
+              "provider": "secondary",
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "middle": {
+          "candidates": [
+            {
+              "alias": "fast",
+              "provider": "primary",
+              "model": "model-a"
+            },
+            {
+              "provider": "secondary",
+              "model": "model-b"
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        }
+      },
+      "user_tiers": {
+        "default": {
+          "tiers": {
+            "low": {
+              "candidates": [
+                {
+                  "alias": "fast",
+                  "provider": "primary",
+                  "model": "model-a"
+                }
+              ],
+              "list_order": false,
+              "source": "yaml"
+            }
+          },
+          "provider_priority": [
+            "primary",
+            "secondary"
+          ],
+          "fallback_on_error": false,
+          "retry_attempts": 2,
+          "source": "yaml"
+        },
+        "max": {
+          "tiers": {
+            "high": {
+              "candidates": [
+                {
+                  "alias": "slow",
+                  "provider": "secondary",
+                  "model": "model-b"
+                }
+              ],
+              "list_order": true,
+              "source": "tenant"
+            }
+          },
+          "fallback_on_error": false,
+          "source": "tenant"
+        },
+        "pro": {
+          "tiers": {},
+          "fallback_on_error": false,
+          "source": "tenant"
+        }
+      },
+      "provider_priority": [
+        "primary",
+        "secondary"
+      ],
+      "provider_priority_source": "yaml",
+      "defaults": {
+        "provider": "stub",
+        "model": "stub-model",
+        "source": "yaml"
+      },
+      "pricing": {
+        "currency": "USD",
+        "models": {
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
+            "source": "yaml"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "hidden entries",
+    "layer": {
+      "hide": {
+        "models": [
+          "slow"
+        ],
+        "tiers": [
+          "high"
+        ]
+      }
+    },
+    "inherited": {
+      "models": {
+        "any": {
+          "provider": "",
+          "model": "model-any",
+          "source": "yaml"
+        },
+        "fast": {
+          "provider": "primary",
+          "model": "model-a",
+          "source": "yaml"
+        },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
+          "source": "yaml"
+        },
+        "slow": {
+          "provider": "secondary",
+          "model": "model-b",
+          "source": "yaml"
+        }
+      },
+      "tiers": {
+        "high": {
+          "candidates": [
+            {
+              "alias": "slow",
+              "provider": "secondary",
+              "model": "model-b"
+            },
+            {
+              "alias": "any",
+              "provider": "secondary",
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "middle": {
+          "candidates": [
+            {
+              "alias": "fast",
+              "provider": "primary",
+              "model": "model-a"
+            },
+            {
+              "provider": "secondary",
+              "model": "model-b"
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        }
+      },
+      "user_tiers": {
+        "default": {
+          "tiers": {
+            "low": {
+              "candidates": [
+                {
+                  "alias": "fast",
+                  "provider": "primary",
+                  "model": "model-a"
+                }
+              ],
+              "list_order": false,
+              "source": "yaml"
+            }
+          },
+          "provider_priority": [
+            "primary",
+            "secondary"
+          ],
+          "fallback_on_error": false,
+          "retry_attempts": 2,
+          "source": "yaml"
+        }
+      },
+      "provider_priority": [
+        "primary",
+        "secondary"
+      ],
+      "provider_priority_source": "yaml",
+      "defaults": {
+        "provider": "stub",
+        "model": "stub-model",
+        "source": "yaml"
+      },
+      "pricing": {
+        "currency": "USD",
+        "models": {
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
+            "source": "yaml"
+          }
+        }
+      }
+    },
+    "effective": {
+      "models": {
+        "any": {
+          "provider": "",
+          "model": "model-any",
+          "source": "yaml"
+        },
+        "fast": {
+          "provider": "primary",
+          "model": "model-a",
+          "source": "yaml"
+        },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
+          "source": "yaml"
+        }
+      },
+      "tiers": {
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "middle": {
+          "candidates": [
+            {
+              "alias": "fast",
+              "provider": "primary",
+              "model": "model-a"
+            },
+            {
+              "provider": "secondary",
+              "model": "model-b"
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        }
+      },
+      "user_tiers": {
+        "default": {
+          "tiers": {
+            "low": {
+              "candidates": [
+                {
+                  "alias": "fast",
+                  "provider": "primary",
+                  "model": "model-a"
+                }
+              ],
+              "list_order": false,
+              "source": "yaml"
+            }
+          },
+          "provider_priority": [
+            "primary",
+            "secondary"
+          ],
+          "fallback_on_error": false,
+          "retry_attempts": 2,
+          "source": "yaml"
+        }
+      },
+      "provider_priority": [
+        "primary",
+        "secondary"
+      ],
+      "provider_priority_source": "yaml",
+      "defaults": {
+        "provider": "stub",
+        "model": "stub-model",
+        "source": "yaml"
+      },
+      "pricing": {
+        "currency": "USD",
+        "models": {
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
+            "source": "yaml"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "defaults and prices",
+    "layer": {
+      "defaults": {
+        "model": "slow"
+      },
+      "pricing": {
+        "models": {
+          "primary/model-a": {
+            "input": 1,
+            "output": 2
+          }
+        }
+      }
+    },
+    "inherited": {
+      "models": {
+        "any": {
+          "provider": "",
+          "model": "model-any",
+          "source": "yaml"
+        },
+        "fast": {
+          "provider": "primary",
+          "model": "model-a",
+          "source": "yaml"
+        },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
+          "source": "yaml"
+        },
+        "slow": {
+          "provider": "secondary",
+          "model": "model-b",
+          "source": "yaml"
+        }
+      },
+      "tiers": {
+        "high": {
+          "candidates": [
+            {
+              "alias": "slow",
+              "provider": "secondary",
+              "model": "model-b"
+            },
+            {
+              "alias": "any",
+              "provider": "secondary",
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "middle": {
+          "candidates": [
+            {
+              "alias": "fast",
+              "provider": "primary",
+              "model": "model-a"
+            },
+            {
+              "provider": "secondary",
+              "model": "model-b"
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        }
+      },
+      "user_tiers": {
+        "default": {
+          "tiers": {
+            "low": {
+              "candidates": [
+                {
+                  "alias": "fast",
+                  "provider": "primary",
+                  "model": "model-a"
+                }
+              ],
+              "list_order": false,
+              "source": "yaml"
+            }
+          },
+          "provider_priority": [
+            "primary",
+            "secondary"
+          ],
+          "fallback_on_error": false,
+          "retry_attempts": 2,
+          "source": "yaml"
+        }
+      },
+      "provider_priority": [
+        "primary",
+        "secondary"
+      ],
+      "provider_priority_source": "yaml",
+      "defaults": {
+        "provider": "stub",
+        "model": "stub-model",
+        "source": "yaml"
+      },
+      "pricing": {
+        "currency": "USD",
+        "models": {
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
+            "source": "yaml"
+          }
+        }
+      }
+    },
+    "effective": {
+      "models": {
+        "any": {
+          "provider": "",
+          "model": "model-any",
+          "source": "yaml"
+        },
+        "fast": {
+          "provider": "primary",
+          "model": "model-a",
+          "source": "yaml"
+        },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
+          "source": "yaml"
+        },
+        "slow": {
+          "provider": "secondary",
+          "model": "model-b",
+          "source": "yaml"
+        }
+      },
+      "tiers": {
+        "high": {
+          "candidates": [
+            {
+              "alias": "slow",
+              "provider": "secondary",
+              "model": "model-b"
+            },
+            {
+              "alias": "any",
+              "provider": "secondary",
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "middle": {
+          "candidates": [
+            {
+              "alias": "fast",
+              "provider": "primary",
+              "model": "model-a"
+            },
+            {
+              "provider": "secondary",
+              "model": "model-b"
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        }
+      },
+      "user_tiers": {
+        "default": {
+          "tiers": {
+            "low": {
+              "candidates": [
+                {
+                  "alias": "fast",
+                  "provider": "primary",
+                  "model": "model-a"
+                }
+              ],
+              "list_order": false,
+              "source": "yaml"
+            }
+          },
+          "provider_priority": [
+            "primary",
+            "secondary"
+          ],
+          "fallback_on_error": false,
+          "retry_attempts": 2,
+          "source": "yaml"
+        }
+      },
+      "provider_priority": [
+        "primary",
+        "secondary"
+      ],
+      "provider_priority_source": "yaml",
+      "defaults": {
+        "provider": "secondary",
+        "model": "model-b",
+        "source": "tenant"
+      },
+      "pricing": {
+        "currency": "USD",
+        "models": {
+          "primary/model-a": {
+            "input": 1,
+            "output": 2,
+            "currency": "USD",
+            "source": "tenant"
+          },
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
+            "source": "yaml"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "prices in the tenant's currency",
+    "layer": {
+      "pricing": {
+        "currency": "EUR",
+        "models": {
+          "primary/model-a": {
+            "input": 1
+          },
+          "primary/model-b": {
+            "input": 2,
+            "currency": "PLN"
+          }
+        }
+      }
+    },
+    "inherited": {
+      "models": {
+        "any": {
+          "provider": "",
+          "model": "model-any",
+          "source": "yaml"
+        },
+        "fast": {
+          "provider": "primary",
+          "model": "model-a",
+          "source": "yaml"
+        },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
+          "source": "yaml"
+        },
+        "slow": {
+          "provider": "secondary",
+          "model": "model-b",
+          "source": "yaml"
+        }
+      },
+      "tiers": {
+        "high": {
+          "candidates": [
+            {
+              "alias": "slow",
+              "provider": "secondary",
+              "model": "model-b"
+            },
+            {
+              "alias": "any",
+              "provider": "secondary",
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "middle": {
+          "candidates": [
+            {
+              "alias": "fast",
+              "provider": "primary",
+              "model": "model-a"
+            },
+            {
+              "provider": "secondary",
+              "model": "model-b"
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        }
+      },
+      "user_tiers": {
+        "default": {
+          "tiers": {
+            "low": {
+              "candidates": [
+                {
+                  "alias": "fast",
+                  "provider": "primary",
+                  "model": "model-a"
+                }
+              ],
+              "list_order": false,
+              "source": "yaml"
+            }
+          },
+          "provider_priority": [
+            "primary",
+            "secondary"
+          ],
+          "fallback_on_error": false,
+          "retry_attempts": 2,
+          "source": "yaml"
+        }
+      },
+      "provider_priority": [
+        "primary",
+        "secondary"
+      ],
+      "provider_priority_source": "yaml",
+      "defaults": {
+        "provider": "stub",
+        "model": "stub-model",
+        "source": "yaml"
+      },
+      "pricing": {
+        "currency": "USD",
+        "models": {
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
+            "source": "yaml"
+          }
+        }
+      }
+    },
+    "effective": {
+      "models": {
+        "any": {
+          "provider": "",
+          "model": "model-any",
+          "source": "yaml"
+        },
+        "fast": {
+          "provider": "primary",
+          "model": "model-a",
+          "source": "yaml"
+        },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
+          "source": "yaml"
+        },
+        "slow": {
+          "provider": "secondary",
+          "model": "model-b",
+          "source": "yaml"
+        }
+      },
+      "tiers": {
+        "high": {
+          "candidates": [
+            {
+              "alias": "slow",
+              "provider": "secondary",
+              "model": "model-b"
+            },
+            {
+              "alias": "any",
+              "provider": "secondary",
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "middle": {
+          "candidates": [
+            {
+              "alias": "fast",
+              "provider": "primary",
+              "model": "model-a"
+            },
+            {
+              "provider": "secondary",
+              "model": "model-b"
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        }
+      },
+      "user_tiers": {
+        "default": {
+          "tiers": {
+            "low": {
+              "candidates": [
+                {
+                  "alias": "fast",
+                  "provider": "primary",
+                  "model": "model-a"
+                }
+              ],
+              "list_order": false,
+              "source": "yaml"
+            }
+          },
+          "provider_priority": [
+            "primary",
+            "secondary"
+          ],
+          "fallback_on_error": false,
+          "retry_attempts": 2,
+          "source": "yaml"
+        }
+      },
+      "provider_priority": [
+        "primary",
+        "secondary"
+      ],
+      "provider_priority_source": "yaml",
+      "defaults": {
+        "provider": "stub",
+        "model": "stub-model",
+        "source": "yaml"
+      },
+      "pricing": {
+        "currency": "USD",
+        "models": {
+          "primary/model-a": {
+            "input": 1,
+            "currency": "EUR",
+            "source": "tenant"
+          },
+          "primary/model-b": {
+            "input": 2,
+            "currency": "PLN",
+            "source": "tenant"
+          },
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
+            "source": "yaml"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "an alias that a list names beside its provider",
+    "layer": {
+      "models": {
+        "same": {
+          "provider": "secondary",
+          "model": "model-c"
+        }
+      }
+    },
+    "inherited": {
+      "models": {
+        "any": {
+          "provider": "",
+          "model": "model-any",
+          "source": "yaml"
+        },
+        "fast": {
+          "provider": "primary",
+          "model": "model-a",
+          "source": "yaml"
+        },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
+          "source": "yaml"
+        },
+        "slow": {
+          "provider": "secondary",
+          "model": "model-b",
+          "source": "yaml"
+        }
+      },
+      "tiers": {
+        "high": {
+          "candidates": [
+            {
+              "alias": "slow",
+              "provider": "secondary",
+              "model": "model-b"
+            },
+            {
+              "alias": "any",
+              "provider": "secondary",
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "middle": {
+          "candidates": [
+            {
+              "alias": "fast",
+              "provider": "primary",
+              "model": "model-a"
+            },
+            {
+              "provider": "secondary",
+              "model": "model-b"
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        }
+      },
+      "user_tiers": {
+        "default": {
+          "tiers": {
+            "low": {
+              "candidates": [
+                {
+                  "alias": "fast",
+                  "provider": "primary",
+                  "model": "model-a"
+                }
+              ],
+              "list_order": false,
+              "source": "yaml"
+            }
+          },
+          "provider_priority": [
+            "primary",
+            "secondary"
+          ],
+          "fallback_on_error": false,
+          "retry_attempts": 2,
+          "source": "yaml"
+        }
+      },
+      "provider_priority": [
+        "primary",
+        "secondary"
+      ],
+      "provider_priority_source": "yaml",
+      "defaults": {
+        "provider": "stub",
+        "model": "stub-model",
+        "source": "yaml"
+      },
+      "pricing": {
+        "currency": "USD",
+        "models": {
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
+            "source": "yaml"
+          }
+        }
+      }
+    },
+    "effective": {
+      "models": {
+        "any": {
+          "provider": "",
+          "model": "model-any",
+          "source": "yaml"
+        },
+        "fast": {
+          "provider": "primary",
+          "model": "model-a",
+          "source": "yaml"
+        },
+        "same": {
+          "provider": "secondary",
+          "model": "model-c",
+          "source": "tenant"
+        },
+        "slow": {
+          "provider": "secondary",
+          "model": "model-b",
+          "source": "yaml"
+        }
+      },
+      "tiers": {
+        "high": {
+          "candidates": [
+            {
+              "alias": "slow",
+              "provider": "secondary",
+              "model": "model-b"
+            },
+            {
+              "alias": "any",
+              "provider": "secondary",
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "provider": "primary",
+              "model": "model-s"
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "middle": {
+          "candidates": [
+            {
+              "alias": "fast",
+              "provider": "primary",
+              "model": "model-a"
+            },
+            {
+              "provider": "secondary",
+              "model": "model-b"
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        }
+      },
+      "user_tiers": {
+        "default": {
+          "tiers": {
+            "low": {
+              "candidates": [
+                {
+                  "alias": "fast",
+                  "provider": "primary",
+                  "model": "model-a"
+                }
+              ],
+              "list_order": false,
+              "source": "yaml"
+            }
+          },
+          "provider_priority": [
+            "primary",
+            "secondary"
+          ],
+          "fallback_on_error": false,
+          "retry_attempts": 2,
+          "source": "yaml"
+        }
+      },
+      "provider_priority": [
+        "primary",
+        "secondary"
+      ],
+      "provider_priority_source": "yaml",
+      "defaults": {
+        "provider": "stub",
+        "model": "stub-model",
+        "source": "yaml"
+      },
+      "pricing": {
+        "currency": "USD",
+        "models": {
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
+            "source": "yaml"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "a name beside a provider",
+    "layer": {
+      "tiers": {
+        "low": [
+          {
+            "provider": "secondary",
+            "model": "any"
+          },
+          {
+            "provider": "primary",
+            "model": "model-z"
+          }
+        ]
+      }
+    },
+    "inherited": {
+      "models": {
+        "any": {
+          "provider": "",
+          "model": "model-any",
+          "source": "yaml"
+        },
+        "fast": {
+          "provider": "primary",
+          "model": "model-a",
+          "source": "yaml"
+        },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
+          "source": "yaml"
+        },
+        "slow": {
+          "provider": "secondary",
+          "model": "model-b",
+          "source": "yaml"
+        }
+      },
+      "tiers": {
+        "high": {
+          "candidates": [
+            {
+              "alias": "slow",
+              "provider": "secondary",
+              "model": "model-b"
+            },
+            {
+              "alias": "any",
+              "provider": "secondary",
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "middle": {
+          "candidates": [
+            {
+              "alias": "fast",
+              "provider": "primary",
+              "model": "model-a"
+            },
+            {
+              "provider": "secondary",
+              "model": "model-b"
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        }
+      },
+      "user_tiers": {
+        "default": {
+          "tiers": {
+            "low": {
+              "candidates": [
+                {
+                  "alias": "fast",
+                  "provider": "primary",
+                  "model": "model-a"
+                }
+              ],
+              "list_order": false,
+              "source": "yaml"
+            }
+          },
+          "provider_priority": [
+            "primary",
+            "secondary"
+          ],
+          "fallback_on_error": false,
+          "retry_attempts": 2,
+          "source": "yaml"
+        }
+      },
+      "provider_priority": [
+        "primary",
+        "secondary"
+      ],
+      "provider_priority_source": "yaml",
+      "defaults": {
+        "provider": "stub",
+        "model": "stub-model",
+        "source": "yaml"
+      },
+      "pricing": {
+        "currency": "USD",
+        "models": {
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
+            "source": "yaml"
+          }
+        }
+      }
+    },
+    "effective": {
+      "models": {
+        "any": {
+          "provider": "",
+          "model": "model-any",
+          "source": "yaml"
+        },
+        "fast": {
+          "provider": "primary",
+          "model": "model-a",
+          "source": "yaml"
+        },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
+          "source": "yaml"
+        },
+        "slow": {
+          "provider": "secondary",
+          "model": "model-b",
+          "source": "yaml"
+        }
+      },
+      "tiers": {
+        "high": {
+          "candidates": [
+            {
+              "alias": "slow",
+              "provider": "secondary",
+              "model": "model-b"
+            },
+            {
+              "alias": "any",
+              "provider": "secondary",
+              "model": "model-any",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "any",
+              "provider": "secondary",
+              "model": "model-any",
+              "model_only": true
+            },
+            {
+              "provider": "primary",
+              "model": "model-z"
+            }
+          ],
+          "list_order": true,
+          "source": "tenant"
+        },
+        "middle": {
+          "candidates": [
+            {
+              "alias": "fast",
+              "provider": "primary",
+              "model": "model-a"
+            },
+            {
+              "provider": "secondary",
+              "model": "model-b"
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        }
+      },
+      "user_tiers": {
+        "default": {
+          "tiers": {
+            "low": {
+              "candidates": [
+                {
+                  "alias": "fast",
+                  "provider": "primary",
+                  "model": "model-a"
+                }
+              ],
+              "list_order": false,
+              "source": "yaml"
+            }
+          },
+          "provider_priority": [
+            "primary",
+            "secondary"
+          ],
+          "fallback_on_error": false,
+          "retry_attempts": 2,
+          "source": "yaml"
+        }
+      },
+      "provider_priority": [
+        "primary",
+        "secondary"
+      ],
+      "provider_priority_source": "yaml",
+      "defaults": {
+        "provider": "stub",
+        "model": "stub-model",
+        "source": "yaml"
+      },
+      "pricing": {
+        "currency": "USD",
+        "models": {
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
+            "source": "yaml"
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "over the deployment's entries",
+    "layer": {
+      "models": {
+        "extra": {
+          "provider": "secondary",
+          "model": "model-f"
+        }
+      }
+    },
+    "inherited": {
+      "models": {
+        "any": {
+          "provider": "",
+          "model": "model-any",
+          "source": "yaml"
+        },
+        "extra": {
+          "provider": "primary",
+          "model": "model-e",
+          "source": "deployment"
+        },
+        "fast": {
+          "provider": "primary",
+          "model": "model-a",
+          "source": "yaml"
+        },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
+          "source": "yaml"
+        },
+        "slow": {
+          "provider": "secondary",
+          "model": "model-b",
+          "source": "yaml"
+        }
+      },
+      "tiers": {
+        "high": {
+          "candidates": [
+            {
+              "alias": "extra",
+              "provider": "primary",
+              "model": "model-e"
+            }
+          ],
+          "list_order": true,
+          "source": "deployment"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "middle": {
+          "candidates": [
+            {
+              "alias": "fast",
+              "provider": "primary",
+              "model": "model-a"
+            },
+            {
+              "provider": "secondary",
+              "model": "model-b"
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        }
+      },
+      "user_tiers": {
+        "default": {
+          "tiers": {
+            "low": {
+              "candidates": [
+                {
+                  "alias": "fast",
+                  "provider": "primary",
+                  "model": "model-a"
+                }
+              ],
+              "list_order": false,
+              "source": "yaml"
+            }
+          },
+          "provider_priority": [
+            "primary",
+            "secondary"
+          ],
+          "fallback_on_error": false,
+          "retry_attempts": 2,
+          "source": "yaml"
+        }
+      },
+      "provider_priority": [
+        "primary",
+        "secondary"
+      ],
+      "provider_priority_source": "yaml",
+      "defaults": {
+        "provider": "stub",
+        "model": "stub-model",
+        "source": "yaml"
+      },
+      "pricing": {
+        "currency": "USD",
+        "models": {
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
+            "source": "yaml"
+          }
+        }
+      }
+    },
+    "effective": {
+      "models": {
+        "any": {
+          "provider": "",
+          "model": "model-any",
+          "source": "yaml"
+        },
+        "extra": {
+          "provider": "secondary",
+          "model": "model-f",
+          "source": "tenant"
+        },
+        "fast": {
+          "provider": "primary",
+          "model": "model-a",
+          "source": "yaml"
+        },
+        "same": {
+          "provider": "primary",
+          "model": "model-s",
+          "source": "yaml"
+        },
+        "slow": {
+          "provider": "secondary",
+          "model": "model-b",
+          "source": "yaml"
+        }
+      },
+      "tiers": {
+        "high": {
+          "candidates": [
+            {
+              "alias": "extra",
+              "provider": "secondary",
+              "model": "model-f"
+            }
+          ],
+          "list_order": true,
+          "source": "deployment"
+        },
+        "low": {
+          "candidates": [
+            {
+              "alias": "same",
+              "provider": "primary",
+              "model": "model-s",
+              "model_only": true
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        },
+        "middle": {
+          "candidates": [
+            {
+              "alias": "fast",
+              "provider": "primary",
+              "model": "model-a"
+            },
+            {
+              "provider": "secondary",
+              "model": "model-b"
+            }
+          ],
+          "list_order": false,
+          "source": "yaml"
+        }
+      },
+      "user_tiers": {
+        "default": {
+          "tiers": {
+            "low": {
+              "candidates": [
+                {
+                  "alias": "fast",
+                  "provider": "primary",
+                  "model": "model-a"
+                }
+              ],
+              "list_order": false,
+              "source": "yaml"
+            }
+          },
+          "provider_priority": [
+            "primary",
+            "secondary"
+          ],
+          "fallback_on_error": false,
+          "retry_attempts": 2,
+          "source": "yaml"
+        }
+      },
+      "provider_priority": [
+        "primary",
+        "secondary"
+      ],
+      "provider_priority_source": "yaml",
+      "defaults": {
+        "provider": "stub",
+        "model": "stub-model",
+        "source": "yaml"
+      },
+      "pricing": {
+        "currency": "USD",
+        "models": {
+          "primary/model-s": {
+            "input": 3,
+            "output": 4,
+            "source": "yaml"
+          }
+        }
+      }
+    }
+  }
+]

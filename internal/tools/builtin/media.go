@@ -10,6 +10,7 @@ import (
 	"math/rand/v2"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -22,7 +23,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/tools/inbox"
 )
 
-// Media makes pictures, SVG drawings and sounds with the operator's models (RFC IT) and
+// Media makes pictures, SVG drawings, sounds and music with the operator's models (RFC IT) and
 // keeps them as files in the run's inbox. The bytes never pass through the
 // calling model.
 //
@@ -46,6 +47,9 @@ type Media struct {
 	// Shrink fits a picture the calling model asked to see; nil sends only
 	// those that fit as they are.
 	Shrink tools.ImageReencoder
+
+	// loops is held while a piece of music is searched for a loop.
+	loops sync.Mutex
 }
 
 // MediaEngine is the model behind a profile.
@@ -121,7 +125,7 @@ var mediaAspectNames = []string{"1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3
 func (m *Media) Name() string { return MediaToolName }
 
 func (m *Media) Description() string {
-	return "Make pictures, vector drawings (SVG) and short sounds from a prompt, with the models this deployment offers. " +
+	return "Make pictures, vector drawings (SVG), short sounds and music from a prompt, with the models this deployment offers. " +
 		"op=profiles lists what you may ask for, by name, with the limits and what is left of them; op=generate makes them. " +
 		"Each one is kept as a file in your run's inbox and you get its reference (volume:inbox:generated/…), never its bytes; pass `to` to also copy it into a volume or a document. " +
 		"op=animate turns an SVG drawing into a Lottie animation from a list of motions: it calls no model and costs nothing. " +
@@ -133,25 +137,26 @@ func (m *Media) Description() string {
 const mediaInputSchema = `{
 	"type": "object",
 	"properties": {
-		"op":          {"type": "string", "enum": ["generate", "animate", "profiles"], "description": "profiles: what you may ask for, the limits and what is left. generate: make pictures, drawings or sounds. animate: move the parts of an SVG drawing."},
+		"op":          {"type": "string", "enum": ["generate", "animate", "profiles"], "description": "profiles: what you may ask for, the limits and what is left. generate: make pictures, drawings, sounds or music. animate: move the parts of an SVG drawing."},
 		"profile":     {"type": "string", "description": "generate: the profile to use, by a name op=profiles lists. Omit it to get the default for ` + "`makes`" + `."},
-		"makes":       {"type": "string", "enum": ["picture", "vector", "sound"], "description": "generate: what to make, when you name no profile. vector: an SVG drawing, such as an icon or a logo. sound: a short effect, such as a click or a chime."},
-		"prompt":      {"type": "string", "description": "generate: what the picture shows, in plain words, with colours, style and light; for a sound, what is heard."},
+		"makes":       {"type": "string", "enum": ["picture", "vector", "sound", "music"], "description": "generate: what to make, when you name no profile. vector: an SVG drawing, such as an icon or a logo. sound: a short effect, such as a click or a chime. music: a piece to play in the background."},
+		"prompt":      {"type": "string", "description": "generate: what the picture shows, in plain words, with colours, style and light; for a sound, what is heard; for music, its instruments, tempo and mood."},
 		"aspect":      {"type": "string", "enum": ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3"], "description": "generate: width to height. Default 1:1."},
 		"size":        {"type": "string", "enum": ["1k", "2k"], "description": "generate: a size the profile offers; a vector drawing has none. Omit it for the profile's first."},
 		"transparent": {"type": "boolean", "description": "generate: a transparent background, for a profile that offers one."},
 		"count":       {"type": "integer", "minimum": 1, "maximum": 4, "description": "generate: how many variants, each its own call and its own cost. Default 1."},
 		"references":  {"type": "array", "items": {"type": "string"}, "description": "generate: pictures to work from, for a profile that takes them: volume:<name>:<path>, volume:inbox:<path> or document:<scope>/<chunk_id>. They are sent to the model's provider."},
 		"seed":        {"type": "integer", "minimum": 0, "description": "generate: repeat a file, on an engine that takes a seed: the same seed, prompt and profile make the same one. With count, the next variants take the next seeds."},
-		"seconds":     {"type": "number", "minimum": 0.5, "maximum": 180, "description": "generate: how long a sound is; op=profiles gives the most a profile makes. Required for a sound."},
+		"seconds":     {"type": "number", "minimum": 0.5, "maximum": 300, "description": "generate: how long a sound or a piece of music is; op=profiles gives the most a profile makes. Required for a sound; for music it is a wish the engine may miss by far."},
 		"finish":      {"type": "boolean", "description": "generate: cut the silence around a sound, fade its ends and bring it to a common level. Default true."},
+		"instrumental": {"type": "boolean", "description": "generate: music with no voice. Default true."},
 		"alt":         {"type": "string", "description": "generate, animate: a few words saying what it is. The file is named after it."},
 		"to":          {"type": "object", "additionalProperties": false, "properties": {"volume": {"type": "object", "additionalProperties": false, "properties": {"name": {"type": "string"}, "path": {"type": "string"}}, "required": ["name", "path"]}, "document": {"type": "object", "additionalProperties": false, "properties": {"scope": {"type": "string", "enum": ["agent", "user", "tenant"]}, "chunk_id": {"type": "string"}}, "required": ["scope", "chunk_id"]}}, "description": "generate, animate: also put the result in one place (an animation or a sound: a volume only). volume: a read-write volume of yours; a path ending in / is a folder and keeps the file's own name, count above 1 needs a folder, and an existing file is never replaced. document: an existing chunk, which becomes an image chunk; a picture it holds is replaced."},
 		"to_model":    {"type": "boolean", "description": "generate: show you the pictures; a drawing or a sound cannot be shown. Default false."},
 		"dry_run":     {"type": "boolean", "description": "generate: check the call and estimate its cost without making anything."},
 		"svg":         {"type": "string", "description": "animate: the drawing, as volume:<name>:<path>, volume:inbox:<path>, document:<scope>/<chunk_id> or the SVG itself."},
 		"duration_ms": {"type": "integer", "minimum": 1, "maximum": 60000, "description": "animate: how long the animation is."},
-		"loop":        {"type": "boolean", "description": "animate: it will be played over and over; you are told of a track that would jump then. Default false."},
+		"loop":        {"type": "boolean", "description": "animate: it will be played over and over; you are told of a track that would jump then. generate, for music: find a stretch that repeats and give its start and end in seconds. Default false."},
 		"tracks":      {"type": "array", "minItems": 1, "maxItems": 100, "description": "animate: what moves. Each track moves one property of one element, from one value to another or through keyframes.", "items": {"type": "object", "additionalProperties": false, "properties": {
 			"target":    {"type": "string", "description": "The id of an element or a group in the drawing. One with no id is named by its kind and place: path-3 is the third path."},
 			"property":  {"type": "string", "enum": ["opacity", "x", "y", "scale", "rotate", "draw", "fill", "stroke"], "description": "opacity 0 to 1; x, y a shift in the drawing's units; scale 1 is the drawn size; rotate in degrees; draw 0 to 1, how much of the stroke is there; fill, stroke a colour. scale and rotate are about the element's centre."},
@@ -185,6 +190,8 @@ type mediaInput struct {
 	DryRun      bool     `json:"dry_run"`
 	Seconds     float64  `json:"seconds"`
 	Finish      *bool    `json:"finish"`
+	// Instrumental is of music, nil for true.
+	Instrumental *bool `json:"instrumental"`
 	mediaMotion
 }
 
@@ -395,11 +402,13 @@ func (m *Media) profiles(ctx context.Context, b *mediaBudget) (tools.Result, err
 // mediaPlan is a call that has been checked against everything that can be
 // checked before spending.
 type mediaPlan struct {
-	in            mediaInput
-	name          string
-	profile       config.MediaProfile
-	engine        MediaEngine
-	size          string
+	in      mediaInput
+	name    string
+	profile config.MediaProfile
+	engine  MediaEngine
+	size    string
+	// seconds is what is held for a sound or music.
+	seconds       float64
 	width, height int
 	count         int
 	refs          []providers.ImageReference
@@ -432,13 +441,17 @@ func (m *Media) generate(ctx context.Context, in mediaInput, b *mediaBudget) (to
 	runCap, treeCap := m.caps(ctx)
 	hold, why := b.reserve(tools.RunID(ctx), p.count, p.each, runCap, treeCap, p.currency)
 	if hold == nil {
-		return errBusiness(mediaText(mediaRunCap, why), "Nothing was made. Ask for fewer, or finish with the files you have."), nil
+		next := "Nothing was made. Ask for fewer, or finish with the files you have."
+		if p.music() && in.Seconds == 0 {
+			next = "Nothing was made. Without a length the longest piece is held; pass seconds for a shorter one, or finish with the files you have."
+		}
+		return errBusiness(mediaText(mediaRunCap, why), next), nil
 	}
 	if in.DryRun {
 		hold.release(p.count)
 		out := map[string]any{"dry_run": true, "profile": p.name, "count": p.count, "left": m.left(ctx, b)}
 		if p.audio() {
-			out["seconds"] = in.Seconds
+			out["seconds"] = p.seconds
 		} else {
 			out["width"], out["height"] = p.width, p.height
 		}
@@ -458,7 +471,7 @@ func (m *Media) plan(ctx context.Context, in mediaInput) (mediaPlan, tools.Resul
 	allowed := m.allowed(ctx)
 	names := strings.Join(allowed, ", ")
 	if in.Profile == "" && in.Makes == "" {
-		return bad("name a profile, or say what it makes", "Pass profile, one of: "+names+", or makes: picture, vector or sound.")
+		return bad("name a profile, or say what it makes", "Pass profile, one of: "+names+", or makes: picture, vector, sound or music.")
 	}
 	name, ok := tools.PolicyOf(ctx).Media.Pick(m.Config, in.Profile, in.Makes)
 	if !ok {
@@ -499,10 +512,14 @@ func (m *Media) plan(ctx context.Context, in mediaInput) (mediaPlan, tools.Resul
 		p.seed = *in.Seed
 	}
 	if p.audio() {
-		if what, fix := p.planSound(); what != "" {
+		if what, fix := p.planAudio(); what != "" {
 			return bad(what, fix)
 		}
-		p.estimate, p.each = soundCounts(in.Prompt, in.Seconds), mediaSpent{seconds: in.Seconds}
+		p.seconds = in.Seconds
+		if p.music() {
+			p.seconds = p.musicHold()
+		}
+		p.estimate, p.each = soundCounts(in.Prompt, p.seconds), mediaSpent{seconds: p.seconds}
 	} else {
 		if res, ok := m.planPicture(ctx, &p); !ok {
 			return mediaPlan{}, res, false
@@ -520,8 +537,8 @@ func (m *Media) planPicture(ctx context.Context, p *mediaPlan) (tools.Result, bo
 	bad := func(what, fix string) (tools.Result, bool) {
 		return errValidation(mediaText(mediaInvalidInput, what), fix), false
 	}
-	if in.Seconds != 0 || in.Finish != nil {
-		return bad("seconds and finish are for sounds", "Leave them out.")
+	if in.Seconds != 0 || in.Finish != nil || in.Instrumental != nil || in.Loop {
+		return bad("seconds, finish, instrumental and loop are for sounds and music", "Leave them out.")
 	}
 	p.size = in.Size
 	if p.size == "" && !p.vector() {
@@ -568,9 +585,13 @@ func (p mediaPlan) vector() bool { return p.profile.Makes == config.MediaMakesVe
 
 func (p mediaPlan) audio() bool { return config.MediaMakesAudio(p.profile.Makes) }
 
+func (p mediaPlan) music() bool { return p.profile.Makes == config.MediaMakesMusic }
+
 // noun is what the call makes, in a sentence.
 func (p mediaPlan) noun() string {
 	switch {
+	case p.music():
+		return "piece of music"
 	case p.audio():
 		return "sound"
 	case p.vector():
@@ -611,8 +632,11 @@ type mediaFile struct {
 	// levelled.
 	Seconds  float64 `json:"seconds,omitempty"`
 	Finished *bool   `json:"finished,omitempty"`
-	Bytes    int64   `json:"bytes"`
-	SHA256   string  `json:"sha256"`
+	// Loop is the stretch of music that repeats, null for none found, absent
+	// when none was asked for.
+	Loop   json.RawMessage `json:"loop,omitempty"`
+	Bytes  int64           `json:"bytes"`
+	SHA256 string          `json:"sha256"`
 	// HasAlpha is absent for a drawing: whether it has a background is in its
 	// shapes.
 	HasAlpha *bool `json:"has_alpha,omitempty"`
@@ -680,7 +704,7 @@ func (m *Media) make(ctx context.Context, p mediaPlan, b *mediaBudget, hold *med
 		}
 		if p.in.ToModel {
 			if p.audio() {
-				notes = append(notes, f.Ref+" is a sound, which you cannot be given to hear")
+				notes = append(notes, f.Ref+" is a "+p.noun()+", which you cannot be given to hear")
 			} else if p.vector() {
 				notes = append(notes, f.Ref+" is a drawing, which no model can be shown; put it on a surface and look at it with Surface op=snapshot")
 			} else if im, why := m.showable(ctx, made.data); why == "" {
@@ -724,8 +748,9 @@ type engineAnswer struct {
 
 func (p mediaPlan) ask(ctx context.Context, seed int64) (engineAnswer, error) {
 	if p.audio() {
-		r, err := p.engine.Sounds.GenerateAudio(ctx, providers.GenerateAudioRequest{Model: p.engine.Model, Prompt: p.in.Prompt, Seconds: p.in.Seconds, Seed: &seed})
-		return engineAnswer{data: r.Audio, seedSent: r.SeedSent, keySource: r.CredentialSource, keyOwner: r.CredentialScopeID}, err
+		r, err := p.engine.Sounds.GenerateAudio(ctx, providers.GenerateAudioRequest{Model: p.engine.Model, Prompt: p.in.Prompt, Seconds: p.in.Seconds, Seed: &seed,
+			Instrumental: p.music() && (p.in.Instrumental == nil || *p.in.Instrumental)})
+		return engineAnswer{data: r.Audio, seedSent: r.SeedSent, usage: r.Usage, keySource: r.CredentialSource, keyOwner: r.CredentialScopeID}, err
 	}
 	r, err := p.engine.Images.GenerateImage(ctx, providers.ImageRequest{
 		Model: p.engine.Model, Prompt: p.in.Prompt, Width: p.width, Height: p.height, Vector: p.vector(),
@@ -756,8 +781,12 @@ func (m *Media) one(ctx context.Context, p mediaPlan, i int, hold *mediaHold) (f
 	}
 	// The call is paid for: from here a cancelled run still bills it and
 	// keeps the file.
+	asked := ctx
 	ctx = context.WithoutCancel(ctx)
 	made, err = p.check(resp.data)
+	if err == nil && p.music() && p.in.Loop {
+		m.findLoop(asked, &made)
+	}
 	spent = m.bill(ctx, p, resp, made.billed, hold)
 	if err != nil {
 		return f, made, spent, &mediaStop{code: mediaTypeRefused, what: "the engine's answer is not a file that can be kept: " + fence.EscapeUntrusted(err.Error()),
@@ -766,7 +795,7 @@ func (m *Media) one(ctx context.Context, p mediaPlan, i int, hold *mediaHold) (f
 	rec := &store.GeneratedRecord{
 		Profile: p.name, Model: p.engine.Model, License: p.engine.License, Terms: p.profile.Terms,
 		RunID: tools.RunID(ctx), Agent: mediaAgent(ctx), At: time.Now().UTC(), By: tools.RunIdentity(ctx).UserID,
-		ReferencesSHA256: p.refHashes, Finished: made.finished,
+		ReferencesSHA256: p.refHashes, Finished: made.finished, Loop: made.loop,
 	}
 	rec.Prompt, _ = cutRunes(p.in.Prompt, mediaRecordedPrompt)
 	if resp.seedSent {
@@ -782,6 +811,9 @@ func (m *Media) one(ctx context.Context, p mediaPlan, i int, hold *mediaHold) (f
 	}
 	f = mediaFile{Ref: ref.Ref, MediaType: made.mediaType, Width: made.width, Height: made.height, Seconds: made.seconds, Finished: made.finished,
 		Bytes: ref.Size, SHA256: ref.SHA256, HasAlpha: made.alpha, LeftOut: made.leftOut, Seed: rec.Seed}
+	if p.music() && p.in.Loop {
+		f.Loop, _ = json.Marshal(made.loop)
+	}
 	if p.in.To != nil {
 		f.Copied, f.CopyFailed = m.copyOut(ctx, f.Ref, p.in.To)
 	}
@@ -797,11 +829,14 @@ func (m *Media) bill(ctx context.Context, p mediaPlan, resp engineAnswer, second
 	// token-priced model would otherwise look free.
 	counts := p.estimate
 	if u := resp.usage; u != nil {
-		counts = config.GenerationCounts{TextInput: u.TextInput, ImageInput: u.ImageInput, TextOutput: u.TextOutput, ImageOutput: u.ImageOutput, Pieces: 1}
+		counts = config.GenerationCounts{TextInput: u.TextInput, ImageInput: u.ImageInput, TextOutput: u.TextOutput, ImageOutput: u.ImageOutput, Pieces: 1, Seconds: p.estimate.Seconds}
 		c.InputTokens, c.OutputTokens = u.TextInput+u.ImageInput, u.TextOutput+u.ImageOutput
 	}
 	if p.audio() {
 		c.Purpose = store.UsagePurposeSoundGeneration
+		if p.music() {
+			c.Purpose = store.UsagePurposeMusicGeneration
+		}
 		if seconds > 0 {
 			counts.Seconds = seconds
 		}
@@ -813,7 +848,7 @@ func (m *Media) bill(ctx context.Context, p mediaPlan, resp engineAnswer, second
 	}
 	// The limit is what guards an engine that costs nothing, so one that
 	// answers with less than was asked still uses it up.
-	hold.settle(c.Cost, max(c.Seconds, p.each.seconds))
+	hold.settle(c.Cost, max(c.Seconds, p.in.Seconds))
 	if !c.Priced {
 		return nil
 	}

@@ -6079,6 +6079,7 @@ h6.doc-chunk-title {
   border-color: var(--accent);
 }
 .console-btn:disabled,
+.console-btn[aria-disabled="true"],
 .console-detail-actions button:disabled {
   opacity: 0.5;
   cursor: not-allowed;
@@ -10724,4 +10725,150 @@ button.danger:disabled {
   .fonts-layout {
     grid-template-columns: 1fr;
   }
+}
+
+/* Routing where the model configuration can be changed: the inline pickers, the
+   per-model rows, and the bar that holds unsaved changes. */
+.routing-own {
+  color: var(--accent);
+  font-size: 10px;
+}
+.routing-hidden > .etree-row .etree-name {
+  text-decoration: line-through;
+  color: var(--fg-soft);
+}
+.console-page .routing-add {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: none;
+  color: var(--fg-soft);
+  cursor: pointer;
+}
+.console-page .routing-add:hover,
+.console-page .routing-add:focus-visible {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.routing-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  max-width: 40rem;
+}
+.routing-picker .combo {
+  flex: 1;
+  min-width: 14rem;
+}
+.routing-picker-note {
+  flex-basis: 100%;
+  margin: 0;
+}
+.routing-problem {
+  margin: 0;
+  color: var(--lc-failed);
+  overflow-wrap: anywhere;
+}
+.routing-number {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--fg-soft);
+  font-size: var(--lc-text-xs);
+}
+.routing-number input {
+  width: 9rem;
+}
+.routing-number input[aria-invalid="true"] {
+  border-color: var(--lc-failed);
+}
+.routing-wide {
+  display: flex;
+  max-width: 36rem;
+}
+.routing-wide input {
+  width: 100%;
+}
+.routing-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.routing-price summary {
+  width: fit-content;
+  color: var(--fg-soft);
+  font-size: var(--lc-text-xs);
+  cursor: pointer;
+}
+.routing-price-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 12px;
+  padding: 6px 0;
+}
+.routing-try {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+.routing-row-buttons {
+  display: inline-flex;
+  gap: 2px;
+  margin-left: 8px;
+}
+.routing-order {
+  margin: 0 0 6px;
+  padding-left: 20px;
+}
+.routing-order li + li {
+  margin-top: 4px;
+}
+.routing-agents {
+  border-collapse: collapse;
+}
+.routing-agents th,
+.routing-agents td {
+  padding: 4px 16px 4px 0;
+  text-align: left;
+  vertical-align: baseline;
+}
+.routing-agents th {
+  color: var(--fg-soft);
+  font-size: var(--lc-text-xs);
+  font-weight: 400;
+}
+.routing-model-list {
+  max-height: 20rem;
+  overflow: auto;
+}
+.routing-moves {
+  margin: 0;
+  padding-left: 18px;
+  max-height: 8rem;
+  overflow: auto;
+}
+.routing-layer {
+  max-height: 24rem;
+  margin: 0;
+  overflow: auto;
+}
+.routing-bar {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+}
+.routing-bar-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }

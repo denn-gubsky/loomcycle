@@ -4628,7 +4628,9 @@ export interface ModelConfigIssue {
 }
 
 export interface ModelConfigList {
-  candidates: { alias?: string; provider?: string; model?: string }[];
+  /** `model_only`: the entry names its provider beside the alias, so a change
+   *  of the alias does not move it. */
+  candidates: { alias?: string; provider?: string; model?: string; model_only?: boolean }[];
   /** They run in this order. Otherwise `provider_priority` orders them, and one
    *  on a provider it leaves out never runs. */
   list_order: boolean;

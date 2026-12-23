@@ -1,10 +1,10 @@
 ---
 name: Media
-description: "Media tool — make pictures, vector drawings and short sounds from a prompt with the models this deployment offers, and turn an SVG into a Lottie animation; the files are kept in your run's inbox."
+description: "Media tool — make pictures, vector drawings, short sounds and music from a prompt with the models this deployment offers, and turn an SVG into a Lottie animation; the files are kept in your run's inbox."
 ---
-The `Media` tool makes pictures, vector drawings (SVG) and short sounds. You
-describe one, a model the operator chose makes it, and the file is kept in your
-run's inbox. You get a reference to it, not its bytes.
+The `Media` tool makes pictures, vector drawings (SVG), short sounds and music.
+You describe one, a model the operator chose makes it, and the file is kept in
+your run's inbox. You get a reference to it, not its bytes.
 
 - `op=profiles` lists what you may ask for, what it costs and what is left of
   your limits. Start here.
