@@ -247,7 +247,7 @@ func (r *rebuilder) start(t xml.StartElement, dec *xml.Decoder) error {
 
 func (r *rebuilder) attributes(el *element, list []xml.Attr) error {
 	seen := map[string]bool{}
-	href := ""
+	href, follows := "", 0
 	for _, a := range list {
 		if a.Name.Space == "xmlns" || (a.Name.Space == "" && a.Name.Local == "xmlns") {
 			continue // the root gets its own
@@ -264,6 +264,16 @@ func (r *rebuilder) attributes(el *element, list []xml.Attr) error {
 		if (a.Name.Space != "" && !isLink) || !attrs[name] || !keepValue(name, a.Value) {
 			r.drop(name, attrs[name] || leftOutAttrs[name])
 			continue
+		}
+		if name == "begin" || name == "end" {
+			// Each may follow one other animation. Two that follow each other
+			// twice over begin more often without end, and Chrome's tab dies.
+			n := len(follow.FindAllString(a.Value, -1))
+			if follows+n > 1 {
+				r.drop(name, true)
+				continue
+			}
+			follows += n
 		}
 		if isLink {
 			href = a.Value // the last of href and xlink:href, as in the shell
@@ -314,15 +324,18 @@ var (
 	localURL = regexp.MustCompile(`(?i)^url\(\s*#([A-Za-z0-9_-]+)\s*\)$`)
 	anyURL   = regexp.MustCompile(`(?i)url\s*\(`)
 	schemes  = regexp.MustCompile(`(?i)javascript:|data:`)
+	inherits = regexp.MustCompile(`(?i)inherit|unset|revert`)
+	follow   = regexp.MustCompile(`\.(?:begin|end)`)
 	// moment is when an animation begins or ends: times, and the beginning,
-	// end or click of a part of the drawing.
+	// end or click of a part of the drawing. A browser reads a hyphen in the
+	// part's id as a minus.
 	moment = regexp.MustCompile(`^` + space + momentItem + `(?:` + space + `;` + space + momentItem + `)*` + space + `(?:;` + space + `)?$`)
 )
 
 const (
 	space      = `[ \t\r\n]*`
 	clock      = `(?:(?:\d+:)?\d\d:\d\d(?:\.\d+)?|(?:\d+(?:\.\d*)?|\.\d+)(?:h|min|s|ms)?)`
-	momentItem = `(?:indefinite|(?:[+-]` + space + `)?` + clock + `|[A-Za-z0-9_-]+\.(?:begin|end|click)(?:` + space + `[+-]` + space + clock + `)?)`
+	momentItem = `(?:indefinite|(?:[+-]` + space + `)?` + clock + `|[A-Za-z0-9_]+\.(?:begin|end|click)(?:` + space + `[+-]` + space + clock + `)?)`
 )
 
 // keepValue reports whether an allowed attribute's value is safe to keep. The
@@ -335,9 +348,9 @@ func keepValue(name, v string) bool {
 		return animated[v]
 	case name == "begin" || name == "end":
 		return moment.MatchString(v)
-	case (name == "from" || name == "to" || name == "by" || name == "values") && anyURL.MatchString(v):
-		// Not even a local one: what an animation paints with is not in the
-		// count of what is drawn.
+	case (name == "from" || name == "to" || name == "by" || name == "values") && (anyURL.MatchString(v) || inherits.MatchString(v)):
+		// Not even a local one, nor the parent's: what an animation paints with
+		// is not in the count of what is drawn.
 		return false
 	case strings.Contains(v, `\`):
 		// These attributes are read as CSS, where \75rl( is url(.

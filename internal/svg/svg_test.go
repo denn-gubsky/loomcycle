@@ -32,6 +32,8 @@ func TestRebuild_KeepsOnlyWhatDraws(t *testing.T) {
 			head + `<path id="a"></path><use href="#a"></use></svg>`, nil},
 		"animation": {`<svg><circle r="1"><animate attributeName="r" values="1;2" begin="a.end+1s" dur="1s"/><set attributeName="onclick" to="x()" begin="click"/></circle></svg>`,
 			head + `<circle r="1"><animate attributeName="r" values="1;2" begin="a.end+1s" dur="1s"></animate><set to="x()"></set></circle></svg>`, []string{"attributeName", "begin"}},
+		"one animation to follow": {`<svg><circle><animate begin="0s;a.begin;b.end" end="a.end"/><animate begin="a.click;b.click;c.end+1s" end="c.begin"/></circle></svg>`,
+			head + `<circle><animate end="a.end"></animate><animate begin="a.click;b.click;c.end+1s"></animate></circle></svg>`, []string{"begin", "end"}},
 		"animated paint": {`<svg><circle><animate attributeName="fill" to="url(#g)" from="red"/></circle></svg>`,
 			head + `<circle><animate attributeName="fill" from="red"></animate></circle></svg>`, []string{"to"}},
 		"escapes": {`<svg><text aria-label="&quot;&#xA;&lt;">&lt;b&gt;` + "\n" + `</text></svg>`,

@@ -267,7 +267,7 @@
     // The person is typing in a field the new tree keeps: the field stays
     // where it is rather than leave with the whole surface.
     if ((kind === "fade" || kind === "slide") && focus && focus.kept) kind = "morph";
-    const draw = () => { render(); restoreFocus(focus); };
+    const draw = () => { render(); restoreFocus(focus); settleDrawings(); requestAnimationFrame(settleDrawings); };
     if (kind === "none" || reducedMotion()) return draw();
     const dur = ms === null ? DEFAULT_MS : ms;
     if (document.startViewTransition) return viewTransition(kind, draw, dur);
@@ -315,7 +315,7 @@
     }
     if (kind === "morph") vt.ready.then(() => staggerEntering(before, ms), () => {});
     const clear = () => { if (token === motionToken) delete de.dataset.flMotion; };
-    vt.finished.then(clear, clear);
+    vt.finished.then(clear, clear).then(settleDrawings);
   }
 
   // staggerEntering starts each new node's entrance a beat after the one
@@ -408,8 +408,8 @@
     Object.assign(g.style, { left: rect.left + "px", top: rect.top + "px", width: rect.width + "px", height: rect.height + "px" });
     document.body.appendChild(g);
     // A copied drawing starts anew: it stands where the first one stood.
-    const moved = el.querySelectorAll(".fl-moving > svg");
-    g.querySelectorAll(".fl-moving > svg").forEach((d, i) => { d.setCurrentTime(moved[i].getCurrentTime()); d.pauseAnimations(); });
+    const moved = el.querySelectorAll(".fl-drawing > svg");
+    g.querySelectorAll(".fl-drawing > svg").forEach((d, i) => { d.setCurrentTime(moved[i].getCurrentTime()); d.pauseAnimations(); });
     const a = g.animate(LEAVE, { duration: ms * 0.7, easing: "ease-in", fill: "forwards" });
     a.onfinish = a.oncancel = () => g.remove();
   }
@@ -3399,7 +3399,7 @@
     "transform", "gradientTransform", "offset", "stop-color", "stop-opacity", "font-size"]);
   const SVG_CLOCK = String.raw`(?:(?:\d+:)?\d\d:\d\d(?:\.\d+)?|(?:\d+(?:\.\d*)?|\.\d+)(?:h|min|s|ms)?)`;
   const SVG_SPACE = String.raw`[ \t\r\n]*`;
-  const SVG_MOMENT_ITEM = String.raw`(?:indefinite|(?:[+-]${SVG_SPACE})?${SVG_CLOCK}|[A-Za-z0-9_-]+\.(?:begin|end|click)(?:${SVG_SPACE}[+-]${SVG_SPACE}${SVG_CLOCK})?)`;
+  const SVG_MOMENT_ITEM = String.raw`(?:indefinite|(?:[+-]${SVG_SPACE})?${SVG_CLOCK}|[A-Za-z0-9_]+\.(?:begin|end|click)(?:${SVG_SPACE}[+-]${SVG_SPACE}${SVG_CLOCK})?)`;
   const SVG_MOMENT = new RegExp(`^${SVG_SPACE}${SVG_MOMENT_ITEM}(?:${SVG_SPACE};${SVG_SPACE}${SVG_MOMENT_ITEM})*${SVG_SPACE}(?:;${SVG_SPACE})?$`);
 
   // imageLayout sets an image's layout choices (RFC IR §4.3), each picked
@@ -3547,22 +3547,36 @@
   // animation. Under reduced motion it stands at its first moment.
   function watchDrawing(el, drawing) {
     if (!drawing.querySelector("animate, set, animateTransform, animateMotion")) return;
-    const st = { el, drawing, wrap: null, button: null, on: !reducedMotion(), asked: false, seen: true, turn: 0, look: new AbortController() };
+    const st = { el, drawing, wrap: null, button: null, on: !reducedMotion(), asked: false, seen: true, turn: 0, look: new AbortController(), stood: null };
     moving.set(el, st);
     wrapMoving(st, drawing);
+    st.wrap.className = "fl-drawing";
     st.wrap.prepend(drawing);
     st.button.hidden = false;
   }
 
-  // settleDrawing runs or stops st's drawing. It is told to stop again each
-  // time: one the page has moved goes on, though it may say it is paused.
+  // settleDrawing runs or stops st's drawing, afresh each time: Chrome does
+  // not start one put in during a view transition, and one the page moves
+  // plays on or goes back to its beginning, whatever it says of itself.
   function settleDrawing(st, run) {
     const d = st.drawing;
     if (!d.isConnected) return;
-    if (!run || d.animationsPaused()) d.unpauseAnimations();
-    if (run) return;
+    if (run) {
+      d.pauseAnimations();
+      if (st.stood !== null) d.setCurrentTime(st.stood);
+      st.stood = null;
+      d.unpauseAnimations();
+      return;
+    }
+    if (st.stood === null) st.stood = !st.asked && reducedMotion() ? 0 : d.getCurrentTime();
+    d.unpauseAnimations();
     d.pauseAnimations();
-    if (!st.asked && reducedMotion()) d.setCurrentTime(0);
+    d.setCurrentTime(st.stood);
+  }
+
+  // settleDrawings does so once the page has drawn a tree.
+  function settleDrawings() {
+    for (const st of moving.values()) if (st.drawing) settleDrawing(st, mayMove(st));
   }
 
   // stays: the picture is drawn as it is.
@@ -3608,9 +3622,16 @@
     const type = pictureType(bytes);
     if (type === "image/gif" && !gifMoves(bytes)) return false;
     if (type === "image/svg+xml") {
-      st.vector = true;
-      // Drawn anew, now that it is known to be one.
-      if (st.wrap) drawFirst(st);
+      const root = /<svg\b[^>]*/.exec(new TextDecoder().decode(bytes));
+      st.vector = root && /\swidth\s*=\s*["']\s*[\d.]+(px)?\s*["']/.test(root[0]) ? "sized" : "fills";
+      if (!st.wrap) return true;
+      // Drawn anew, now that it is known to be one, from a copy at its first
+      // moment.
+      const first = new Image();
+      first.src = st.url;
+      await first.decode();
+      if (!st.poster && !st.asked) { st.pic = first; first.alt = st.alt; }
+      drawFirst(st);
       return true;
     }
     if (window.ImageDecoder) {
@@ -3790,12 +3811,14 @@
     let w = st.pic.naturalWidth, h = st.pic.naturalHeight;
     if (st.vector) {
       // Its own size says nothing of the size it is shown at.
-      st.canvas.style.setProperty("--fl-natural", w + "px");
+      if (st.vector === "sized") st.wrap.style.setProperty("--fl-natural", w + "px"); else { st.wrap.dataset.fill = ""; st.wrap.style.setProperty("--fl-ratio", w / h); }
       const k = Math.max(1, 1440 / Math.max(w, h));
       w *= k; h *= k;
     }
     drawInto(st.canvas, st.pic, w, h);
   }
+
+  function mayMove(st) { return st.on && st.seen && host.visible !== false; }
 
   // settleMoving starts and stops the moving pictures: each moves while the
   // person lets it and can see it.
@@ -3808,7 +3831,7 @@
         sayShell(st.button, "aria", word);
         st.button.textContent = st.on ? "\u275A\u275A" : "\u25B6\uFE0E";
       }
-      if (st.drawing) { settleDrawing(st, st.on && st.seen && host.visible !== false); continue; }
+      if (st.drawing) { settleDrawing(st, mayMove(st)); continue; }
       // Its poster stands for it until the person first plays it.
       if (st.on) st.poster = false;
       if (!st.dec && !st.pic && !st.poster) {
@@ -3822,7 +3845,7 @@
         // The button stays where it is, and keeps the focus.
         st.wrap.firstChild.replaceWith(show);
       }
-      const run = !!st.dec && st.on && st.seen && host.visible !== false;
+      const run = !!st.dec && mayMove(st);
       if (run && !st.running) playMoving(st);
       if (!run && st.running) { st.turn++; st.running = false; }
     }
@@ -4333,10 +4356,18 @@
   function copy(src) {
     if (!SVG_TAGS.has(src.localName)) return null;
     const el = document.createElementNS(SVG_NS, src.localName);
+    let follows = 0;
     for (const a of src.attributes) {
       const name = a.name;
       const v = a.value;
       if (!SVG_ATTRS.has(name) || !keepSVGValue(name, v)) continue;
+      if (name === "begin" || name === "end") {
+        // Each may follow one other animation. Two that follow each other
+        // twice over begin more often without end, and Chrome's tab dies.
+        const n = (v.match(/\.(?:begin|end)/g) || []).length;
+        if (follows + n > 1) continue;
+        follows += n;
+      }
       el.setAttribute(name === "xlink:href" ? "href" : name, v);
     }
     for (const c of src.childNodes) {
@@ -4352,7 +4383,7 @@
     if ((name === "href" || name === "xlink:href") && !/^#[A-Za-z0-9_-]+$/.test(v)) return false;
     if (name === "attributeName") return SVG_ANIMATED.has(v);
     if (name === "begin" || name === "end") return SVG_MOMENT.test(v);
-    if (["from", "to", "by", "values"].includes(name) && /url\s*\(/i.test(v)) return false;
+    if (["from", "to", "by", "values"].includes(name) && /url\s*\(|inherit|unset|revert/i.test(v)) return false;
     // These attributes are read as CSS, where \75rl( is url(.
     if (v.includes("\\")) return false;
     if (/url\s*\(/i.test(v) && !local) return false;
