@@ -1,6 +1,6 @@
 {
   "name": "@loomcycle/fluid-host",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "description": "Embed a loomcycle FluidUI surface in your own React app: a sandboxed frame that holds the page's lease and speaks the host half of the fluidHost protocol (context, tokens, visibility, size, title, attention).",
   "license": "Apache-2.0",

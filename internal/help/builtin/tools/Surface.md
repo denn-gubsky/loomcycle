@@ -74,9 +74,11 @@ The types:
 | `divider` | `spacing` (0-12 space steps) | — |
 | `spacer` | `size` (0-12 space steps, default 4) | — |
 | `heading` | `text`, `level` (1-3) | — |
-| `text` | `text`, `tone` (`muted`) | — |
-| `markdown` | `text` (bold, italic, code, lists, https links) | — |
-| `image` | `svg` (drawn, no scripts), `emoji`, or `file` (a picture in the workspace); `alt` | — |
+| `text` | `text`, or `src` (below); `tone` (`muted`) | — |
+| `markdown` | `text`, or `src` (below): bold, italic, code, lists, https links | — |
+| `image` | `svg` (drawn, no scripts), `emoji`, or `file` (a picture in the workspace); `alt`. A GIF, APNG, WebP or AVIF that moves gets a pause button, and waits for the person under reduced motion | — |
+| `video` | `src` (a source: `{"volume": {"name", "path"}}`, `{"document": {"scope", "chunk_id"}}`, `{"inbox": path}`, `{"file": path}`), or `sources` [{`src`, `type`}] (1-3, the browser plays the first it can: MP4 H.264+AAC, then WebM VP9); `label`, `poster` (a picture's source; `op=snapshot` draws it), `captions` [{`src`, `lang`, `label`, `default`}] (WebVTT), `controls` (default true), `autoplay` (starts silent, on screen only), `loop`, `muted`, `start`, `end` (seconds), `fit`, `aspect`. Only where the operator turned video on | `play`, `pause`, `seek`: the position in seconds; `ended`: none. Only what the person did, and the end; an event name for each |
+| `audio` | `src` or `sources` (M4A, MP3, Ogg Opus, WAV); `label`, `controls`, `autoplay` (once the person has acted on the page), `loop`, `muted`, `start`, `end` | as `video` |
 | `progress` | `value`, `max` (default 1) | — |
 | `badge` | `text`, `tone` (`good`, `warn`, `bad`) | — |
 | `stat` | `label`, `value`, `delta` (an arrow and tone from its sign), `good` (`up`, `down`: which way is good), `spark` (an array of numbers, a small line), `format` | — |
@@ -101,6 +103,19 @@ The types:
 | `form` | children; `submit_label` | `submit`: an object of its inputs' bind keys |
 | `theme_switch` | `label`, `themes` (2-8: `auto` or themes of the design) | none of yours: the person's pick reaches you on `input` (below) |
 | `x-<name>` | any (a custom component, below) | names of your choosing: any JSON, at most 8 KiB |
+
+Show a document's text without reading it yourself: give a `text` or
+`markdown` node `"src": {"document": {"scope": "user", "chunk_id": "…"}}`.
+The core reads the chunk's own body (not its children's) with your run's
+authority and keeps it as the node's text; everybody who sees the node sees
+it. Send `src` again without `revision` to show a newer text, or only
+`text` to write your own.
+
+Fill a `table` from SQL Memory the same way: `"src": {"sql": {"scope":
+"user", "query": "SELECT …"}}` with `"from": {"rows": "/orders"}`. The core
+runs the query once with your run's authority and writes the rows, at most
+`max_rows`, to the data there. Every column it returns reaches the page.
+Send `src` again without `read_at` to run it again.
 
 A tree is at most 2000 nodes and 256 KiB, a `render` or `patch` 64 KiB (the
 operator may set other bounds).

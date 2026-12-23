@@ -49,6 +49,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	memrank "github.com/denn-gubsky/loomcycle/internal/memory"
 	"github.com/denn-gubsky/loomcycle/internal/metrics"
+	"github.com/denn-gubsky/loomcycle/internal/modelconfig"
 	lcotel "github.com/denn-gubsky/loomcycle/internal/otel"
 	"github.com/denn-gubsky/loomcycle/internal/pause"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
@@ -141,6 +142,9 @@ type Server struct {
 	// retentionAtBoot is what the retention and usage sweepers were started
 	// with (SetRetentionRunning); nil when this server started none.
 	retentionAtBoot atomic.Pointer[RetentionRunning]
+	// surfaceMediaAtBoot is what the Surface tool was started with
+	// (SetSurfaceMediaRunning); nil when nothing told.
+	surfaceMediaAtBoot atomic.Pointer[SurfaceMediaRunning]
 
 	// reloadMu serializes concurrent reloads.
 	reloadLoad    func() (*config.Config, error)
@@ -792,6 +796,10 @@ type Server struct {
 	// answering feature_disabled.
 	tenantTelemetry *tenanttelemetry.Manager
 
+	// modelConfig holds the model configuration changed while the service runs
+	// (RFC IU). Nil only without a store.
+	modelConfig *modelconfig.Manager
+
 	// aclResolver is the RFC EY groups + compiled-set resolver; nil leaves
 	// every gate on the scope answer alone.
 	aclResolver *aclres.Resolver
@@ -950,6 +958,9 @@ func New(cfg *config.Config, pr ProviderResolver, builtinTools []tools.Tool, sem
 	// (Check always allows, Add no-ops), so a store-less server keeps today's
 	// unlimited behavior. Seeded from the ledger at boot via SeedLimits.
 	s.limits = limits.New(st)
+	if st != nil {
+		s.modelConfig = modelconfig.NewManager(st, s.cfg)
+	}
 	s.runRate = newRunRateLimiter(nil)
 	// RFC DT: the throughput estimate (nil when timeout_scaling.mode is off).
 	s.throughput = throughput.New(cfg, s.isLocalProvider, s.concreteModel)
@@ -4250,6 +4261,7 @@ func (s *Server) routes() *http.ServeMux {
 	mux.Handle("GET /v1/_audit", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleAuditExport))))
 	mux.Handle("GET /v1/_usage", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleUsageReport))))
 	mux.Handle("GET /v1/_usage/speed", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleUsageSpeed))))
+	mux.Handle("GET /v1/_usage/media", recoveryMiddleware(s.authMiddleware(http.HandlerFunc(s.handleUsageMedia))))
 	// RFC BM — the data-retention view. Tenant-readable config; the cross-tenant
 	// purgeable counts + export dir are admin-only (stripped in the handler).
 	// Scope-gated to substrate:tenant in the route table (authz.HTTPRoute).

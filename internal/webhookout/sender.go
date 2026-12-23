@@ -162,6 +162,13 @@ func (s *Sender) Attempt(ctx context.Context, req Request) (Response, error) {
 	if query != "" {
 		target += "?" + query
 	}
+	if ref, ok := credential.ParseRef(def.URLCredential); ok {
+		// From here on base is the URL the credential holds, so every other
+		// credential is checked against where the request really goes.
+		if base, target, err = secrets.resolveURL(ctx, ref, def); err != nil {
+			return Response{}, err
+		}
+	}
 	method := def.Method
 	var reader io.Reader
 	if len(body) > 0 {
@@ -402,6 +409,77 @@ func (c *secrets) resolve(ctx context.Context, name, target string) (credential.
 		c.s.Register(ctx, c.row.TenantID, res.Value)
 	}
 	return res, nil
+}
+
+// The shortest part of a secret URL that is masked when it appears without
+// the rest. In the response a part masked for nothing costs little. A value
+// registered with the redactor is masked in all of the tenant's transcripts,
+// where a short one ("2016-06-01", "workflows") is ordinary text.
+const (
+	minMaskedURLPart     = 8
+	minRegisteredURLPart = 16
+)
+
+// resolveURL opens a definition's url_credential, whose value is the whole
+// URL to call. It returns the URL without its query and the URL to request.
+//
+// The credential is resolved for the definition's url, and its value then
+// held both to that url and to the credential's own allowed_urls. The host is
+// therefore the one prepare checked against the operator's list.
+func (c *secrets) resolveURL(ctx context.Context, name string, def config.OutboundWebhook) (base, target string, err error) {
+	res, err := c.resolve(ctx, name, def.CoverURL())
+	if err != nil {
+		return "", "", err
+	}
+	base, query, err := def.SecretURL(res.Value)
+	if err != nil {
+		return "", "", refuse("credential %q cannot be used as this webhook's URL: its value %s", name, err)
+	}
+	if !credential.URLAllowed(res.AllowedURLs, base) {
+		return "", "", refuse("credential %q holds a URL its own allowed_urls do not cover", name)
+	}
+	target = base + query
+	for _, part := range secretURLParts(def.CoverURL(), base, query) {
+		if len(part) >= minMaskedURLPart {
+			c.add(part)
+		}
+		if len(part) >= minRegisteredURLPart && c.s.Register != nil {
+			c.s.Register(ctx, c.row.TenantID, part)
+		}
+	}
+	if target != res.Value {
+		c.add(target)
+		if c.s.Register != nil {
+			c.s.Register(ctx, c.row.TenantID, target)
+		}
+	}
+	return base, target, nil
+}
+
+// secretURLParts are the parts of a secret URL an endpoint may echo without
+// the rest: the path below the public url and each of its segments, the
+// query, and each query value as written and decoded.
+func secretURLParts(public, base, query string) []string {
+	var parts []string
+	if path := strings.Trim(strings.TrimPrefix(base, public), "/"); path != "" {
+		parts = append(parts, path)
+		parts = append(parts, strings.Split(path, "/")...)
+	}
+	if query = strings.TrimPrefix(query, "?"); query != "" {
+		parts = append(parts, query)
+		for _, pair := range strings.Split(query, "&") {
+			_, v, ok := strings.Cut(pair, "=")
+			if !ok {
+				v = pair // "?<secret>", a key with no value
+			}
+			parts = append(parts, v)
+			if d, err := url.QueryUnescape(v); err == nil && d != v {
+				parts = append(parts, d)
+			}
+		}
+	}
+	slices.Sort(parts)
+	return slices.Compact(parts)
 }
 
 // add remembers a value and the forms an endpoint is likely to echo it in:

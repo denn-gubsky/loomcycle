@@ -282,6 +282,13 @@ func (b *boot) startCluster() {
 				fatal("coord: tenant telemetry invalidation subscribe failed", "err", err)
 			}
 		}
+		// RFC IU: re-read the stored model configuration when a peer replica
+		// changed it (the minute refresh is the backstop).
+		if m := srv.ModelConfig(); m != nil {
+			if err := m.Subscribe(bgCtx, bp); err != nil {
+				fatal("coord: model configuration invalidation subscribe failed", "err", err)
+			}
+		}
 		// RFC EY: drop a tenant's compiled ACL sets when a peer replica
 		// changed its rules, groups or bindings.
 		if r := srv.ACLResolver(); r != nil {
@@ -410,6 +417,7 @@ func (b *boot) startRunSweepers() {
 	// started with; the server reports those, not a later reload's.
 	if srv != nil {
 		srv.SetRetentionRunning(lchttp.RetentionRunningFrom(cfg.Env))
+		srv.SetSurfaceMediaRunning(lchttp.SurfaceMediaRunningFrom(cfg.Workspace)) // as the Surface tool
 	}
 
 	// Usage rollup-and-prune sweeper (RFC AV Phase 2b) — same placement
