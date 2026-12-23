@@ -38,7 +38,7 @@ func storeFeedFixture(t *testing.T) (f *fluidFixture, ctx context.Context, exec 
 
 func storeFeeds(chunk string) string {
 	return `{"op":"feeds","workspace":"shop","feeds":{
-	  "note":{"document":{"scope":"user","chunk_id":"` + chunk + `"},"pick":"/body","into":"/note"},
+	  "note":{"document":{"scope":"user","chunk_id":"` + chunk + `"},"every_s":10,"pick":"/body","into":"/note"},
 	  "orders":{"sql":{"scope":"user","query":"SELECT id FROM orders ORDER BY id"},"every_s":10,"pick":"/rows","into":"/orders"}}}`
 }
 
@@ -116,5 +116,65 @@ func TestSurfaceStoreFeed_DeclaringReadsAsTheRun(t *testing.T) {
 		if _, stored := f.storedFeeds(t, ctx, "shop"); stored {
 			t.Fatalf("%s: a refused feed was stored", c.name)
 		}
+	}
+}
+
+// An agent-scope feed reads the declaring agent's own store, an isolated
+// caller's never the tenant's, and under enforce nothing is read without a
+// rule that lets it.
+func TestSurfaceStoreFeed_KeepsTheAgentTheIsolationAndTheMode(t *testing.T) {
+	f, ctx, _, _ := storeFeedFixture(t)
+	ctx = tools.WithAgentName(tools.UpdateRunPolicy(ctx, func(p *tools.RunPolicy) {
+		p.SqlMem.AllowedScopes = []string{"agent", "tenant"}
+	}), "board")
+	for _, scope := range []string{"agent", "tenant"} {
+		for _, stmt := range []string{`CREATE TABLE notes (n TEXT)`, `INSERT INTO notes VALUES ('` + scope + `')`} {
+			in, _ := json.Marshal(map[string]string{"op": "sql_exec", "scope": scope, "statement": stmt})
+			if res, err := f.surface.Memory.Execute(ctx, in); err != nil || res.IsError {
+				t.Fatalf("%s: %v %s", stmt, err, res.Text)
+			}
+		}
+	}
+	feed := func(scope string) string {
+		return `"` + scope + `":{"sql":{"scope":"` + scope + `","query":"SELECT n FROM notes"},"every_s":10,"pick":"/rows","into":"/` + scope + `"}`
+	}
+	f.surfaceOK(t, ctx, `{"op":"feeds","workspace":"shop","feeds":{`+feed("agent")+`,`+feed("tenant")+`}}`)
+	s, _ := f.storedFeeds(t, ctx, "shop")
+	_, exp := f.storedTree(t, ctx, "shop")
+	compat := authz.WithMode(context.Background(), authz.ModeCompat)
+	for scope, sf := range s.Feeds {
+		if b, err := f.surface.ReadFeed(compat, exp, sf, nil); err != nil || !strings.Contains(string(b), `"n":"`+scope+`"`) {
+			t.Errorf("%s: %s, %v", scope, b, err)
+		}
+		if b, err := f.surface.ReadFeed(authz.WithMode(context.Background(), authz.ModeEnforce), exp, sf, nil); err == nil {
+			t.Errorf("%s under enforce with no rules: %s", scope, b)
+		}
+	}
+	sink := &recordingSink{}
+	f.surface.Memory.SqlAudit = sink
+	if _, err := f.surface.ReadFeed(authz.WithTransport(compat, "http"), exp, s.Feeds["agent"], nil); err != nil || len(sink.evs) != 1 || sink.evs[0].SqlTransport != "feed" {
+		t.Errorf("a feed's query is audited as %+v (%v), want transport feed", sink.evs, err)
+	}
+	other := s.Feeds["agent"]
+	other.Source.Agent = "clerk"
+	if b, err := f.surface.ReadFeed(compat, exp, other, nil); err == nil {
+		t.Errorf("another agent's feed read board's notes: %s", b)
+	}
+	isolated := s.Feeds["tenant"]
+	isolated.Source.Isolated = true
+	if b, err := f.surface.ReadFeed(compat, exp, isolated, nil); err == nil {
+		t.Errorf("an isolated caller's feed read the tenant's notes: %s", b)
+	}
+
+	// What the declaring run was is kept, its isolation included.
+	ident := tools.RunIdentity(ctx)
+	ident.Isolated = true
+	run := authz.WithRunFacts(authz.WithTransport(tools.WithRunIdentity(ctx, ident), "mcp"), authz.RunFacts{Agent: "board", Depth: 2})
+	src, res, ok := f.surface.prepareStoreFeed(run, "a", s.Feeds["agent"].Feed)
+	if !ok {
+		t.Fatal(res.Text)
+	}
+	if o := src.Origin; !src.Isolated || src.Agent != "board" || src.Tool != "Memory" || o == nil || o.Transport != "mcp" || o.Depth != 2 {
+		t.Errorf("source = %+v, origin %+v", src, src.Origin)
 	}
 }

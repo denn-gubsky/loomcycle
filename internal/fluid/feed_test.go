@@ -366,7 +366,7 @@ func TestParseStoredFeeds_RoundTrips(t *testing.T) {
 func TestParseFeeds_StoreSources(t *testing.T) {
 	const doc, sql = `"document":{"scope":"user","chunk_id":"c1"}`, `"sql":{"scope":"user","query":"SELECT 1 AS a"}`
 	for body, want := range map[string]string{
-		doc:                    "",
+		doc:                    "every_s must be 5",
 		doc + `,"every_s":10`:  "",
 		sql + `,"every_s":10`:  "",
 		sql:                    "every_s must be 10",

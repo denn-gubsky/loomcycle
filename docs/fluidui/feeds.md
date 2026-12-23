@@ -19,13 +19,13 @@
 
 - **The set replaces the last one** whole (RFC HR D14); `{}` removes every feed. A feed declared again exactly as it was, on the same channel, keeps its place in the channel and its failure count, so declaring the same set twice replays nothing. A feed that changed starts over.
 - **A name** is a letter, then letters, digits, `_` or `-`, at most 64.
-- **`channel`** (or `route` or `mcp`, below) names a channel the agent's own `Channel` tool could peek: on its subscribe grant, in the scope the channel declares (the run's user, its agent, or the tenant). A workspace's own channels (`@<workspace>/…`) are refused: they are the agent's conversation with its workspace, not data.
+- **`channel`** (or `route`, `mcp`, `document` or `sql`, below) names a channel the agent's own `Channel` tool could peek: on its subscribe grant, in the scope the channel declares (the run's user, its agent, or the tenant). A workspace's own channels (`@<workspace>/…`) are refused: they are the agent's conversation with its workspace, not data.
 - **`pick`** is a JSON Pointer into the message's payload, or a map of names to pointers (at most 32); what it picks is written at **`into`**. A map writes an object of the picked values.
 - **`append`** is `{from, into, max?}`: `{t, v}` added to the array at `into`, `v` the value at `from` and `t` when the message arrived, keeping the newest `max` (default and at most 1000). It is a chart's series.
 - A feed needs `pick` with `into`, or `append`, or both. Its pointers may not be the root, may not be under `/_feeds`, and `into` and `append.into` may not overlap.
 - **`stale_after_s`** (1 to 86400) marks the values stale on the page once the feed's last success is older (below).
 - **`replay`** (default `true`) applies the channel's newest message at once, so the page is not empty until the next one. `false` waits for the next message.
-- **`route`** makes a route feed, **`mcp`** an MCP feed (both below). A feed has exactly one source.
+- **`route`** makes a route feed, **`mcp`** an MCP feed, **`document`** and **`sql`** a feed from the runtime's own store (all below). A feed has exactly one source.
 
 Refusals: `invalid_feed` (a rule above), `too_many_feeds`, `not_granted` (a channel the run may not read, a workspace channel, or a tool that is not one of the agent's feed tools), `no_route` (a route the workspace was not opened with), `no_tool` (no such tool on a server the run's tenant sees), `destructive` (a tool its server marks destructive), `feeds_off` (the runtime runs no feeds, or calls no MCP tools for them). Nothing is stored when any feed is refused.
 
@@ -138,12 +138,14 @@ The result is the tool's `structuredContent`, else its first text block, which m
              "pick": "/rows", "into": "/orders"}}}
 ```
 
-- **`document`** reads one chunk as `Document op=get_chunk` answers it: pick `/body`, `/title`, `/revision`, `/status`, `/fields/…`. `every_s` may be left out (the operator's floor).
+- **`document`** reads one chunk as `Document op=get_chunk` answers it: pick `/body`, `/title`, `/revision`, `/status`, `/fields/…`.
 - **`sql`** runs one read-only query and answers `{"rows": [{column: value}], "more": bool}`, at most 1000 rows. `every_s` is at least 10. Values and column names follow a [table's query](live-data.md); two columns of one name are refused. What a feed picks is at most 16 KiB, so select few rows and columns.
-- **Authority.** Declaring reads the source once as your run: the `Document` or `Memory` tool, its hooks, and the scopes and document rules those tools hold a call to (`sql_scopes` for a query). A read that is refused then refuses the feed. Later reads run as the surface's tenant and user and your agent, on that one scope, after your caller's access-control rules are read again. The tool's hooks, and a later change of the agent's definition, are not asked again: redeclare or remove the feed.
+- **Authority.** Declaring reads the source once as your run: the `Document` or `Memory` tool, its hooks, and the scopes and document rules those tools hold a call to (`sql_scopes` for a query). A read that is refused then refuses the feed. Later reads run as the surface's tenant and user and your agent, on that one scope, after your caller's access-control rules are read again (their conditions see your run: its agent, transport and address). The tool's hooks run before that first read only, and none after it, so a hook that redacts an answer does not see what a feed writes. They, and a later change of the agent's definition, are not asked at later reads: redeclare or remove the feed.
 - **When it reads.** As a route feed polls: once when declared, then every `every_s` while the page is watched, within `workspace.surface.max_feed_calls`.
 - **Who sees it.** Everybody the surface is shared with sees what is picked. Like any feed, it needs `with_feeds` on a shared surface.
-- **Failures** say only what failed, never the chunk or the query.
+- **The audit.** Each run of a query is one SQL audit record, with the transport `feed`: a feed of 10 s on a page that is always open makes 8640 a day.
+- **An open transaction.** On SQLite a scope has one connection, so a query waits while your run holds a SQL transaction on that scope, and may fail with `timeout` until you end it.
+- **Failures** say only what failed, never the chunk or the query. A refused declaration carries the `Document` or `Memory` tool's own refusal, or `rows_unreadable`.
 
 ### Worked example: a live match board
 

@@ -600,18 +600,11 @@ type fetchResult struct {
 }
 
 // pollKey names a polling feed by what it fetches, so a feed declared again
-// under its name with another route, path, tool or arguments is fetched as
-// a new one.
+// under its name with another source, or by another caller, is fetched as a
+// new one.
 func pollKey(name string, f fluid.StoredFeed) string {
-	key := name + "\x00" + f.Route + "\x00" + f.Path
-	if m := f.MCP; m != nil {
-		key += "\x00" + f.Source.Tool + "\x00" + f.Source.Agent + "\x00" + m.Server + "\x00" + m.Tool + "\x00" + string(m.Args)
-	}
-	if f.FromStore() {
-		b, _ := json.Marshal([]any{f.Document, f.SQL, f.Source.Agent})
-		key += "\x00" + string(b)
-	}
-	return key
+	b, _ := json.Marshal([]any{f.Route, f.Path, f.MCP, f.Document, f.SQL, f.Source})
+	return name + "\x00" + string(b)
 }
 
 // watched reports whether someone has the surface open: a page used it

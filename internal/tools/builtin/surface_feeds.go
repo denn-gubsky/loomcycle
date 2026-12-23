@@ -9,6 +9,7 @@ import (
 	"slices"
 	"sort"
 
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/fluid"
 	"github.com/denn-gubsky/loomcycle/internal/fluidfeed"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -122,7 +123,12 @@ func (s *Surface) prepareMCPFeed(ctx context.Context, name string, f fluid.Feed)
 // feedToolSource is the source of a feed read with tool, as the declaring
 // run.
 func feedToolSource(ctx context.Context, tool string) fluid.FeedSource {
-	src := fluid.FeedSource{Tool: tool, Agent: tools.AgentName(ctx)}
+	c := authz.ContextFrom(ctx)
+	src := fluid.FeedSource{Tool: tool, Agent: tools.AgentName(ctx),
+		Origin: &fluid.FeedOrigin{Transport: c.Transport, NoClient: c.NoClient, Depth: c.Depth, Interactive: c.Interactive}}
+	if c.SourceIP != nil {
+		src.Origin.SourceIP = c.SourceIP.String()
+	}
 	if eff := tools.PolicyOf(ctx).ACL; eff != nil {
 		s := eff.Subject
 		src.ACL = &fluid.FeedACLSubject{TenantID: s.TenantID, ID: s.ID, Groups: slices.Clone(s.Groups), TokenDefID: s.TokenDefID, Class: s.Class}

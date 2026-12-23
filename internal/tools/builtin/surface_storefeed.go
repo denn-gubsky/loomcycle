@@ -56,10 +56,14 @@ func feedChunk(d *fluid.FeedDocument) dataRef {
 	return dataRef{raw: "the feed's chunk", kind: refDocument, scope: d.Scope, chunkID: d.ChunkID}
 }
 
+// feedReadKey marks a sql feed's read for the SQL audit, which files it as a
+// feed's and not as a request of the person's.
+type feedReadKey struct{}
+
 // ReadFeed reads a document or a sql feed's source outside a run, as the run
 // that declared it: the surface's tenant and user, the feed's agent, the one
 // scope it was declared on, held to eff, the caller's access-control rules
-// as they stand now (ctx carries the deployment's mode). A document's answer
+// as they stand now (fluidfeed.Authority made ctx and eff). A document's answer
 // is the chunk as get_chunk returns it, a query's {rows, more}. The error
 // goes into the surface's data, so it says no more than what failed.
 func (s *Surface) ReadFeed(ctx context.Context, exp store.WorkspaceExposure, f fluid.StoredFeed, eff *authz.Effective) ([]byte, error) {
@@ -77,7 +81,10 @@ func (s *Surface) ReadFeed(ctx context.Context, exp store.WorkspaceExposure, f f
 		}
 		in, _ := json.Marshal(map[string]string{"op": "get_chunk", "scope": f.Document.Scope, "id": f.Document.ChunkID})
 		res, err := s.Docs.Execute(ctx, in)
-		if err != nil || res.IsError {
+		if err != nil || ctx.Err() != nil || res.IsError && res.Error != nil && res.Error.Category == tools.CategoryTransient {
+			return nil, errors.New("the document's chunk could not be read now; tried again at the next interval")
+		}
+		if res.IsError {
 			return nil, errors.New("the document's chunk could not be read: it is gone, or the caller may no longer read it")
 		}
 		return []byte(res.Text), nil
@@ -85,7 +92,7 @@ func (s *Surface) ReadFeed(ctx context.Context, exp store.WorkspaceExposure, f f
 	if s.Memory == nil || f.SQL == nil {
 		return nil, errors.New("SQL Memory is not available on this server")
 	}
-	res, failure := s.Memory.SQLQuery(ctx, f.SQL.Scope, f.SQL.Query, nil)
+	res, failure := s.Memory.SQLQuery(context.WithValue(ctx, feedReadKey{}, true), f.SQL.Scope, f.SQL.Query, nil)
 	if failure != nil {
 		return nil, fmt.Errorf("the query failed (%s)", failure.Code)
 	}

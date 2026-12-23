@@ -229,9 +229,6 @@ func parseFeed(name string, raw json.RawMessage, opt FeedOptions) (Feed, error) 
 	if err := checkSource(name, f, opt); err != nil {
 		return Feed{}, err
 	}
-	if f.Document != nil && f.EveryS == 0 {
-		f.EveryS = opt.minInterval()
-	}
 	hasPick, hasInto := !isNull(f.Pick), f.Into != ""
 	if hasPick != hasInto {
 		return Feed{}, feedErrorf(FeedCodeInvalid, "feed %s: pick and into go together", name)
@@ -345,7 +342,7 @@ func checkStoreFeed(name string, f Feed, opt FeedOptions) error {
 	if f.Path != "" || f.Replay != nil {
 		return feedErrorf(FeedCodeInvalid, "feed %s: path is a route feed's and replay a channel feed's", name)
 	}
-	if every := f.EveryS; (every != 0 || f.SQL != nil) && (every < least || every > MaxEveryS) {
+	if f.EveryS < least || f.EveryS > MaxEveryS {
 		return feedErrorf(FeedCodeInvalid, "feed %s: every_s must be %d to %d", name, least, MaxEveryS)
 	}
 	return nil
@@ -529,21 +526,33 @@ type FeedSource struct {
 	ScopeID string `json:"scope_id,omitempty"`
 	Route   string `json:"route,omitempty"`
 	// Tool is the mcp feed's tool as the run knows it, mcp__<server>__<tool>,
-	// checked against the definition's feed_tools at declaration.
+	// checked against the definition's feed_tools at declaration; a document
+	// feed's is Document and a sql feed's Memory, with Scope the one scope the
+	// declaring run read.
 	Tool string `json:"tool,omitempty"`
-	// A document or a sql feed's is the tool that reads for it, Document or
-	// Memory, and Scope the one scope the declaring run could read.
-	//
 	// Agent is the agent whose run declared the feed: its stored credentials
 	// ($cred:) and its agent scope resolve for it when the core reads.
 	Agent string `json:"agent,omitempty"`
 	// ACL is the caller whose access-control rules the declaring run was
 	// held to, nil for a run held to none. The core reads that caller's
-	// rules again before each call of an mcp feed, as a run following its
+	// rules again before each call or read of a polled feed, as a run following its
 	// caller's rules live does, so a tool denied since is no longer called.
 	ACL *FeedACLSubject `json:"acl,omitempty"`
+	// Origin is what the caller's conditional rules read of the declaring
+	// run; nil for a feed stored before it was kept.
+	Origin *FeedOrigin `json:"origin,omitempty"`
 	// Isolated is the declaring run's isolation: kept off the tenant scope.
 	Isolated bool `json:"isolated,omitempty"`
+}
+
+// FeedOrigin is the run a feed was declared in, as a rule's condition sees
+// it (authz.Context), so a later read is judged as that run's own would be.
+type FeedOrigin struct {
+	Transport   string `json:"transport,omitempty"`
+	SourceIP    string `json:"source_ip,omitempty"`
+	NoClient    bool   `json:"no_client,omitempty"`
+	Depth       int    `json:"depth,omitempty"`
+	Interactive bool   `json:"interactive,omitempty"`
 }
 
 // FeedACLSubject is the caller an mcp feed's rules are read for: the
