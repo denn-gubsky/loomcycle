@@ -321,7 +321,7 @@ func TestTenantModels_AnUnreadableConfigurationLeavesAPausedRunPaused(t *testing
 	if _, err := srv.store.ModelConfigAppend(ctx, store.ModelConfigRow{Scope: store.ModelConfigTenant, TenantID: "acme", Body: `{"from_the_future":1}`}, 0); err != nil {
 		t.Fatal(err)
 	}
-	if err := srv.ModelConfig().Refresh(ctx); err != nil {
+	if err := srv.ModelConfigManager().Refresh(ctx); err != nil {
 		t.Fatal(err)
 	}
 	run := store.Run{ID: "r_1", TenantID: "acme", Agent: "router"}

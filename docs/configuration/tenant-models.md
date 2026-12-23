@@ -33,6 +33,7 @@ A layer holds only what it changes. Take an entry out of the layer and the layer
 - **`hide` takes away an entry of a lower layer.** A run that names a hidden or unknown user tier is refused once a stored layer exists; on yaml alone an unknown one still falls back to `default`.
 - **A stored alias has its meaning only when it is named alone.** Where an agent names a provider beside it, the name keeps the meaning it has in the yaml.
 - **An agent that names a concrete model, or has its own `models:` list, does not move.**
+- **`compaction.model` of an agent does not follow.** It is a model name sent to whichever provider the run is on. Where a tenant moves such an agent to another provider, give the agent a model of that provider, or leave the field out: the run's own model then writes the summary.
 - **Not changeable here yet:** a provider's address, and speech, transcription, decision, embedding and media models. They stay in the yaml.
 - **A provider that runs agents as code (`code-js`) cannot be named**, and a tenant cannot replace, hide or reorder an entry in a way that would move an agent between a model and code.
 
@@ -71,10 +72,10 @@ An admin adds `?tenant=<id>` for a tenant's layer or `?scope=deployment` for the
 ```sh
 # What would change? Nothing is stored.
 curl -X PATCH "$LOOMCYCLE/v1/_model_config" -H "Authorization: Bearer $TOKEN" \
-  -d '{"dry_run": true, "patch": {"tiers": {"middle": ["fast"]}}}'
+  -H 'Content-Type: application/json' -d '{"dry_run": true, "patch": {"tiers": {"middle": ["fast"]}}}'
 # Change it, from revision 0 (never set).
 curl -X PATCH "$LOOMCYCLE/v1/_model_config" -H "Authorization: Bearer $TOKEN" \
-  -d '{"base_revision": 0, "patch": {"tiers": {"middle": ["fast"]}}}'
+  -H 'Content-Type: application/json' -d '{"base_revision": 0, "patch": {"tiers": {"middle": ["fast"]}}}'
 ```
 
 - **A dry run and a save both answer** with `moves` (the agents that go to another model, by user tier) and `warnings`: a model its provider does not list, a tier with no usable key, an agent left with no model, a schedule or webhook that names a user tier the change takes away.
