@@ -88,8 +88,9 @@ Name the instruments, the tempo ("100 BPM"), the key and the mood.
 Every file goes to the inbox under `generated/`, and the inbox is deleted with
 the run. To keep one, pass `to` with one place:
 
-- `volume` — copies it into a volume. A path ending in `/` is a folder; a file
-  already there is never replaced.
+- `volume` — copies it into a read-write volume of yours, which needs the
+  `Write` tool. A path ending in `/` is a folder; a file already there is never
+  replaced.
 - `document` — puts it on a chunk that exists, by `scope` and `chunk_id`, as
   `Document op=set_asset` does. A picture the chunk holds is replaced, and
   `count` must be 1. To choose between several, make them first and put the best
@@ -112,6 +113,8 @@ says why and the file is in the inbox.
   such as a drawing over 1 MiB. The call was paid for.
 - `generation_failed` — nothing was made or billed. One more try is fine.
 - `operator_key_restricted` — you have no key for this profile's provider.
+- `provider_key_missing` — no key is set up for this profile's provider. An
+  operator must set one; until then use another profile.
 
 With `count` above 1, some files may be made before a failure. They are in
 `files`, and `stopped` says why the rest are missing. With `media_run_cap` there,
