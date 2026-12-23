@@ -223,10 +223,13 @@ func (m *Manager) current(ctx context.Context) (*stored, error) {
 		return s, nil // read while this one waited
 	}
 	if m.failure != nil && time.Since(m.failedAt) < failureHold {
-		return nil, fmt.Errorf("%w: %v", ErrUnavailable, m.failure)
+		return nil, ErrUnavailable
 	}
 	if err := m.refresh(ctx); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
+		// The refused run's caller is not told why: a store's error can name
+		// its hosts and accounts.
+		slog.ErrorContext(ctx, "model configuration: the store cannot be read; runs are refused until it can", "err", err)
+		return nil, ErrUnavailable
 	}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
