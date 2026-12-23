@@ -71,8 +71,9 @@ chunk. So does a body that is only `![caption](volume:<name>:<path>)` (or
 file, so its bytes never pass through you. That read is yours: it needs the
 Read tool and a volume you are bound to, and Read's hooks apply. One import
 reads at most 64 such pictures and 64 MiB of them; a picture that cannot be
-read, is not a PNG, JPEG, GIF or WebP, or is over the size limit stays a
-plain link. Tags are not read from Markdown; add them afterwards with
+read, is not a PNG, JPEG, GIF, WebP or SVG, or is over the size limit stays a
+plain link. An SVG is kept as the runtime writes it anew, without scripts and
+other parts that do not draw. Tags are not read from Markdown; add them afterwards with
 `add_tags`.
 
 ## A new edition: `reimport`
