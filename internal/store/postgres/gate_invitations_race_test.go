@@ -100,8 +100,8 @@ func TestGateInvitationCreate_UserDeleteBehindItRemovesTheInvitation(t *testing.
 	r := newInvitationRace(t)
 	// Another invitation for the address, uncommitted, stops the create at
 	// its insert: it holds the user by then.
-	other, otherPID := r.begin(`INSERT INTO gate_invitations (id, tenant_id, gate, email_norm, subject, created_at, expires_at)
-		VALUES ('giv-other', 'other', 'google', 'a@example.com', 'eve', $1, $1)`, r.at)
+	other, otherPID := r.begin(`INSERT INTO gate_invitations (id, tenant_id, gate, issuer, email_norm, subject, created_at, expires_at)
+		VALUES ('giv-other', 'other', 'google', 'https://idp', 'a@example.com', 'eve', $1, $1)`, r.at)
 	invited := make(chan error, 1)
 	go func() { invited <- r.invite() }()
 	createPID := waitBlockedBy(t, r.s, otherPID)
