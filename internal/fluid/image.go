@@ -512,7 +512,7 @@ var soleRoles = map[string]SiteRole{TypeSound: SiteSound, TypeLottie: SiteLottie
 // EditSources is SourceSites for a caller that sets some: write puts what it
 // set into the tree.
 func EditSources(t Tree) (out []SourceSite, write func() error) {
-	known, clips, only := map[string]bool{}, map[string]string{}, map[string]SiteRole{}
+	known, clips, only, kinds := map[string]bool{}, map[string]string{}, map[string]SiteRole{}, idKinds(t)
 	walkPrepared(t, func(n *Node) {
 		known[n.ID] = true
 		if role, ok := soleRoles[n.Type]; ok {
@@ -562,6 +562,9 @@ func EditSources(t Tree) (out []SourceSite, write func() error) {
 			add(n.Props, n.ID, soleRoles[n.Type], false)
 		}
 	}, func(op PatchOp) {
+		if updatesText(kinds, op) {
+			return // its src is a text's (EditTexts)
+		}
 		role := SitePicture
 		switch {
 		case clips[op.ID] != "":

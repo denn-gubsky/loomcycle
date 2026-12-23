@@ -72,6 +72,8 @@ const outboundWebhookDefDescription = `Write the outbound webhooks this tenant's
 	`signing_secret ("$cred:<name>"), the params a caller may fill ({in: path|query, type, enum, pattern, max_length, required}), an optional ` +
 	`body_schema (a subset of JSON Schema), modes (call, send), timeout_ms, max_request_bytes, max_response_bytes, retries, send ` +
 	`{max_attempts, max_age_seconds}, rate_limit and enabled. ` +
+	`Where the URL itself is the secret (a Teams workflow, a Slack or Discord incoming webhook), url holds only its public start (the host, or more of the path) ` +
+	`and url_credential ("$cred:<name>") names the credential whose value is the whole URL, query included; it takes no params and no placeholders. ` +
 	`Operations: create, fork, get, list, promote, retire, delete, test, deliveries. level is tenant (the default: every agent of the tenant granted the name) ` +
 	`or user with user_id (only runs for that user); a run resolves a name at its user's level first, then at tenant level. ` +
 	`Every credential it names, the signing secret included, must be restricted (allowed_urls) to URLs covering the url up to its first placeholder: a tenant credential ` +
@@ -221,6 +223,9 @@ func (o *OutboundWebhookDef) checkDefinition(ctx context.Context, op string, key
 		// The decoder's message names the key and never a value.
 		return nil, fmt.Errorf("%s: definition: %s", op, strings.TrimPrefix(err.Error(), "json: "))
 	}
+	// A copied URL often carries ":443". Dropped before it is stored, as a
+	// credential's allowed_urls do, so one endpoint is written one way.
+	def.URL = config.DropDefaultPort(def.URL)
 	if err := config.ValidateOutboundWebhook(def); err != nil {
 		return nil, fmt.Errorf("%s: %s", op, err)
 	}

@@ -642,6 +642,11 @@ body.fl-waiting .fl-thinking { display: flex; }
   padding: 16px; background: rgb(0 0 0 / .35);
 }
 .fl-dialog[hidden] { display: none; }
+/* A node's view-transition-name makes it a stacking context, which keeps a
+   dialog inside it under whatever follows that node: while the dialog is
+   open, what holds it stands above its neighbours. The names stay, or a
+   revision that closes the dialog would draw its card as a new one. */
+[data-fl-id]:not(.fl-dialog):has(.fl-dialog:not([hidden])) { position: relative; z-index: 40; }
 .fl-dialog-panel {
   background: var(--fl-bg); color: var(--fl-fg); border: 1px solid var(--fl-border); border-radius: var(--fl-radius);
   width: min(560px, 100%); max-height: 100%; overflow: auto; padding: 16px;

@@ -78,6 +78,9 @@ func Validate(root *Node, lim Limits) error {
 	if err := checkImages(root); err != nil {
 		return err
 	}
+	if err := checkTexts(root); err != nil {
+		return err
+	}
 	// A patch puts nodes, and the reactions they carry, under a parent the
 	// node was not parsed beneath, so its depth is known only here. A tree
 	// stored deeper than ParseTree reads would stop the surface: its page,
@@ -399,6 +402,7 @@ func updateProps(n *Node, props map[string]json.RawMessage) error {
 			fields[k] = v
 		}
 	}
+	detachText(n, fields, props)
 	fields["id"], _ = json.Marshal(n.ID)
 	fields["type"], _ = json.Marshal(n.Type)
 	// The children are read with the node: a check may hold a prop to

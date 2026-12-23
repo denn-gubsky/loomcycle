@@ -480,7 +480,7 @@ func (s *Surface) open(ctx context.Context, owner lifecycle.Owner, pol tools.Wor
 		if !ok {
 			return refusal
 		}
-		if refusal, ok := s.pinMedia(ctx, row.TenantID, fluid.Tree{}, next); !ok {
+		if refusal, ok := s.pin(ctx, row.TenantID, fluid.Tree{}, next); !ok {
 			return refusal
 		}
 		first = next
@@ -723,7 +723,7 @@ func (s *Surface) change(ctx context.Context, row store.WorkspaceRow, exp store.
 	if !ok {
 		return refusal
 	}
-	if refusal, ok := s.pinMedia(ctx, row.TenantID, cur, next); !ok {
+	if refusal, ok := s.pin(ctx, row.TenantID, cur, next); !ok {
 		return refusal
 	}
 	if len(in.Data) > 0 {
