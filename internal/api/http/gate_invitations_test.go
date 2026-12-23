@@ -594,16 +594,17 @@ func TestAuthoritativeAddress_GoogleIssuerUnderAnyPreset(t *testing.T) {
 	}
 }
 
-// The generic preset takes an address whose verification is false or missing
+// The generic preset takes an address whose verification is false, missing or
+// not a boolean
 // (google's own refuses it earlier); the invitation does not.
 func TestInvitedSignIn_UnverifiedAddressDoesNotMatch(t *testing.T) {
 	m := config.AuthIdentityMap{Tenant: "acme", Provision: config.ProvisionKnown, Invitations: true, InvitationDomains: []string{"corp.example"}}
 	f := invitedFixture{t: t, oidcFixture: newOIDCFixture(t, m, nil)}
 	f.user("cust")
 	f.invite("giv-1", "cust", "ann@corp.example", time.Hour)
-	for _, v := range []any{false, nil} {
+	for _, v := range []any{false, nil, "true", 1} {
 		if rec := f.as("g-1", "ann@corp.example", map[string]any{"email_verified": v}); f.signedIn(rec) || f.linkedTo("g-1") != "" {
-			t.Fatalf("email_verified %v redeemed the invitation", v)
+			t.Fatalf("email_verified %v (%T) redeemed the invitation", v, v)
 		}
 	}
 	if rec := f.as("g-1", "ann@corp.example", nil); !f.signedIn(rec) || f.linkedTo("g-1") != "cust" {
@@ -727,7 +728,7 @@ func TestInvitedSignIn_ConcurrentAccountsHaveOneWinner(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			a := assertion(fmt.Sprint("g-", i), nil)
+			a := assertion(fmt.Sprint("g-", i), map[string]any{"email_verified": true})
 			a.Issuer, a.Email, a.EmailVerified = f.p.Issuer, "ann@gmail.com", true
 			outs[i], errs[i] = f.s.provisionOrRefuse(context.Background(), g, a, "")
 		}()

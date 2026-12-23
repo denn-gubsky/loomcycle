@@ -89,7 +89,11 @@ func invitationEvent(action string, r store.GateInvitationRow, reason string) au
 // to redeem, and the gate's ordinary rule then decides.
 func (s *Server) redeemInvitation(ctx context.Context, g config.AuthGate, a authgate.Assertion, source string) (tgt identity.Target, ok bool, err error) {
 	email, valid := normalEmail(a.Email)
-	if !valid || !a.EmailVerified {
+	// The claim itself, and only the JSON true: a.EmailVerified also takes the
+	// string "true" some providers send, which is not enough to become
+	// somebody on.
+	verified, _ := a.Claims["email_verified"].(bool)
+	if !valid || !verified {
 		return identity.Target{}, false, nil
 	}
 	inv, err := s.store.GateInvitationOpen(ctx, g.Name, email)
