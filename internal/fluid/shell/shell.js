@@ -3820,7 +3820,7 @@
     el.className = "fl-clip";
     el.dataset.kind = node.type;
     const st = { el, node, media: null, key: "", near: false, seen: false, primed: false, slot: false, ours: false,
-      auto: false, taken: false, shown: false, again: false, told: "pause", ended: false, last: 0, from: 0, at: 0, played: 0,
+      auto: false, taken: false, shown: false, again: false, told: "pause", ended: false, atEnd: false, last: 0, from: 0, at: 0, played: 0,
       starts: 0, ownSeek: false, restart: false, ownVolume: false, timer: null, seekTimer: null, retry: null };
     clipOf.set(el, st);
     clips.add(st);
@@ -3910,7 +3910,7 @@
       track.default = !!c.default;
       media.append(track);
     }
-    Object.assign(st, { auto: !!node.autoplay, taken: false, shown: false, told: "pause", ended: false, last: 0, at: 0, played: 0,
+    Object.assign(st, { auto: !!node.autoplay, taken: false, shown: false, told: "pause", ended: false, atEnd: false, last: 0, at: 0, played: 0,
       primed: false, ownSeek: false, restart: false, ownVolume: false });
     listenClip(st, media);
     clipProps(st);
@@ -4110,8 +4110,9 @@
   // parkClip lets go of what a paused clip loads. It keeps its place, and
   // loads ahead again when there is room.
   function parkClip(st) {
-    st.at = st.ended ? 0 : clipAt(st);
-    st.ended = st.primed = st.slot = false;
+    st.at = st.ended || st.atEnd ? 0 : clipAt(st);
+    st.ended = st.atEnd = st.primed = st.slot = false;
+    st.ownSeek = st.restart = false; // a load drops a seek under way
     st.played = 0;
     st.media.preload = "none";
     st.media.load();
@@ -4169,15 +4170,14 @@
     on("loadedmetadata", () => setTimeout(() => { if (st.media === media) unslotClip(st); }, 1000));
     on("play", () => {
       st.played = ++plays;
+      // The browser takes a clip at its end back to 0 by itself. When it is
+      // done before the page's own seek, two seeks end, neither the person's.
+      const over = st.ended || st.atEnd;
+      if (over) st.restart = true;
       if (media.paused) return; // paused again before this was told
       const { start, end } = clipSpan(st);
-      if (media.readyState > 0 && (st.ended || media.currentTime >= end)) {
-        // The browser takes an ended clip back to 0 by itself too. When it is
-        // done with that first, two seeks end, neither the person's.
-        st.restart = true;
-        seekClip(st, start);
-      }
-      st.ended = false;
+      if (media.readyState > 0 && (over || media.currentTime >= end)) seekClip(st, start);
+      st.ended = st.atEnd = false;
       if (st.ours) { st.told = "play"; settleClips(); return; }
       takeClip(st);
       st.slot = false;
@@ -4185,6 +4185,7 @@
       tellClip(st);
     });
     on("pause", () => {
+      setTimeout(() => { if (media.paused && !media.seeking) st.restart = false; }, CLIP_SETTLE_MS);
       if (st.ended || media.ended || !media.paused) return;
       // A pause the page did not make is the person's, or the browser's own
       // for a clip off screen, which the page would have paused as well.
@@ -4209,6 +4210,8 @@
     // says the seek is done.
     on("seeking", () => { st.from = st.last; });
     on("seeked", () => {
+      // Taken to the end while paused, a clip tells no "ended".
+      st.atEnd = media.ended;
       if (st.ownSeek) { st.ownSeek = false; return; }
       if (st.restart && media.currentTime <= clipSpan(st).start + CLIP_RESTART_S) return;
       st.ended = false;
