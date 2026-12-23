@@ -43,6 +43,9 @@ var holderLiveSections = map[string]bool{
 	"agents":     true,
 	"defaults":   true,
 	"channels":   true,
+	// model_config (RFC IU): the tenant policy is read from s.cfg() whenever
+	// a tenant's configuration is merged.
+	"model_config": true,
 }
 
 // SectionReloader rebuilds one or more boot-snapshot subsystems in place from a

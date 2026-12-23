@@ -50,6 +50,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/loop"
 	memrank "github.com/denn-gubsky/loomcycle/internal/memory"
 	"github.com/denn-gubsky/loomcycle/internal/metrics"
+	"github.com/denn-gubsky/loomcycle/internal/modelconfig"
 	lcotel "github.com/denn-gubsky/loomcycle/internal/otel"
 	"github.com/denn-gubsky/loomcycle/internal/pause"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
@@ -800,6 +801,10 @@ type Server struct {
 	// answering feature_disabled.
 	tenantTelemetry *tenanttelemetry.Manager
 
+	// modelConfig holds the model configuration changed while the service runs
+	// (RFC IU). Nil only without a store.
+	modelConfig *modelconfig.Manager
+
 	// aclResolver is the RFC EY groups + compiled-set resolver; nil leaves
 	// every gate on the scope answer alone.
 	aclResolver *aclres.Resolver
@@ -958,6 +963,9 @@ func New(cfg *config.Config, pr ProviderResolver, builtinTools []tools.Tool, sem
 	// (Check always allows, Add no-ops), so a store-less server keeps today's
 	// unlimited behavior. Seeded from the ledger at boot via SeedLimits.
 	s.limits = limits.New(st)
+	if st != nil {
+		s.modelConfig = modelconfig.NewManager(st, s.cfg)
+	}
 	s.runRate = newRunRateLimiter(nil)
 	// RFC DT: the throughput estimate (nil when timeout_scaling.mode is off).
 	s.throughput = throughput.New(cfg, s.isLocalProvider, s.concreteModel)
