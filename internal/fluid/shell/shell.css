@@ -154,10 +154,9 @@ h3.fl-heading { font-size: 1.15em; }
 /* What stands around the picture takes some 230px of the frame. */
 .fl-gallery-stage :is(svg, img, canvas, .fl-moving) { max-height: max(100px, min(75vh, calc(100vh - 230px))) !important; }
 .fl-gallery-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-/* A node's view-transition-name makes it a stacking context, which would
-   keep the viewer under whatever follows the gallery; named, a tile would
-   also be lifted over it while a revision comes in. */
-:root:has(.fl-gallery-viewer:not([hidden])) [data-fl-id] { view-transition-name: none !important; }
+/* Named, the open viewer stays above the tiles, which have names too, while
+   a revision comes in. */
+.fl-gallery-viewer:not([hidden]) { view-transition-name: flgallery; }
 .fl-gallery-stage svg { width: 100%; }
 .fl-gallery-nav { position: sticky; bottom: 0; display: flex; align-items: center; justify-content: center; gap: 12px; }
 .fl-gallery-nav[hidden] { display: none; }
@@ -636,6 +635,11 @@ body.fl-waiting .fl-thinking { display: flex; }
   padding: 16px; background: rgb(0 0 0 / .35);
 }
 .fl-dialog[hidden] { display: none; }
+/* A node's view-transition-name makes it a stacking context, which keeps a
+   dialog inside it under whatever follows that node: while the dialog is
+   open, what holds it stands above its neighbours. The names stay, or a
+   revision that closes the dialog would draw its card as a new one. */
+[data-fl-id]:not(.fl-dialog):has(.fl-dialog:not([hidden])) { position: relative; z-index: 40; }
 .fl-dialog-panel {
   background: var(--fl-bg); color: var(--fl-fg); border: 1px solid var(--fl-border); border-radius: var(--fl-radius);
   width: min(560px, 100%); max-height: 100%; overflow: auto; padding: 16px;
