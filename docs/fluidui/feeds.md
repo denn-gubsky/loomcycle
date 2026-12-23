@@ -203,7 +203,7 @@ Each minute the collector answers `{"home":2,"away":1,"minute":37}`, and the hoo
 
 ```json
 {"op": "open", "workspace": "hr", "title": "Match board",
- "tree": {"id": "s", "type": "screen", "title": "Match board", "children": [
+ "tree": {"id": "s", "type": "screen", "children": [
    {"id": "row", "type": "row", "children": [
      {"id": "home", "type": "stat", "label": "Home", "value": "—", "from": {"value": "/match/home"}},
      {"id": "away", "type": "stat", "label": "Away", "value": "—", "from": {"value": "/match/away"}},

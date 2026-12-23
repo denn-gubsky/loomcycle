@@ -102,7 +102,7 @@ ENV NODE_PATH=/opt/loomcycle/node
 # PYTHONPATH comes before site-packages, so this copy shadows a `loomcycle`
 # a program pip-installs into its own venv; such a program unsets it.
 RUN install -d -m 0755 /opt/loomcycle/python /opt/loomcycle/python/loomcycle
-COPY --chmod=0644 adapters/python/loomcycle/__init__.py adapters/python/loomcycle/errors.py adapters/python/loomcycle/events.py adapters/python/loomcycle/signature.py adapters/python/loomcycle/workspace.py adapters/python/loomcycle/py.typed /opt/loomcycle/python/loomcycle/
+COPY --chmod=0644 adapters/python/loomcycle/__init__.py adapters/python/loomcycle/errors.py adapters/python/loomcycle/events.py adapters/python/loomcycle/signature.py adapters/python/loomcycle/surface_tree.py adapters/python/loomcycle/workspace.py adapters/python/loomcycle/py.typed /opt/loomcycle/python/loomcycle/
 # Compiled here: the root is read-only in a session, so Python could not
 # write the bytecode cache at first import.
 RUN python3 -m compileall -q /opt/loomcycle/python
