@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func ball(t testing.TB) string {
@@ -179,6 +180,7 @@ func TestCheckLottie_ReadsADotLottieArchive(t *testing.T) {
 func FuzzCheckLottie(f *testing.F) {
 	f.Add([]byte(ball(f)))
 	f.Add([]byte(lottieOf(shapeLayer(`{"ty":"gf","g":{"p":2}}`), "")))
+	f.Add([]byte(strings.TrimSuffix(lottieOf(shapeLayer(`{"ty":"fl","c":{"sid":"a"},"o":{"sid":"b"}}`), ""), "}") + `,"slots":{"a":{"p":{"k":[1,0,{"sid":"b"}]}},"b":{"p":{"sid":"a","k":9}}}}`))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		_, out, err := CheckLottie(b)
 		if err != nil {
@@ -200,6 +202,37 @@ func TestCheckLottie_FillsItsSlots(t *testing.T) {
 	_, out, err := CheckLottie([]byte(file))
 	if err != nil {
 		t.Fatal(err)
+	}
+	// One slot in another is left as it is, and so has no value; one used too
+	// often, or that holds a mask's path, counts as what it is filled with.
+	slots := func(layer, slots string) string {
+		return strings.TrimSuffix(lottieOf(layer, ""), "}") + `,"slots":{` + slots + `}}`
+	}
+	rect := `{"ty":"rc","s":{"k":[9,9]},"p":{"k":[0,0]},"r":{"k":0}},`
+	path := func(n int) string {
+		p := strings.TrimSuffix(strings.Repeat("[1,2],", n), ",")
+		return `{"p":{"k":{"c":true,"v":[` + p + `],"i":[` + p + `],"o":[` + p + `]}}}`
+	}
+	nested := `"s0":{"p":{"k":[1]}}`
+	for i := 1; i < 12; i++ {
+		ref := fmt.Sprintf(`{"sid":"s%d"}`, i-1)
+		nested += fmt.Sprintf(`,"s%d":{"p":{"k":[%s]}}`, i, strings.TrimSuffix(strings.Repeat(ref+",", 20), ","))
+	}
+	start := time.Now()
+	for name, c := range map[string]struct {
+		file string
+		want error
+	}{
+		"slots in slots":      {slots(shapeLayer(rect+`{"ty":"fl","c":{"sid":"s11"},"o":{"k":100}}`), nested), nil},
+		"one used many times": {slots(shapeLayer(strings.Repeat(`{"ty":"tr","p":{"sid":"big"}},`, 4000)+rect+`{"ty":"no"}`), `"big":`+path(20000)), ErrTooLarge},
+		"a mask's path":       {slots(`{"ty":3,`+lottieKS+`,"masksProperties":[`+strings.TrimSuffix(strings.Repeat(`{"mode":"a","pt":{"sid":"big"}},`, 40), ",")+`]}`, `"big":`+path(16000)), ErrTooLarge},
+	} {
+		if _, out, err := CheckLottie([]byte(c.file)); !errors.Is(err, c.want) || strings.Contains(string(out), "sid") || len(out) > 10000 {
+			t.Errorf("%s: %v, %d bytes, want %v", name, err, len(out), c.want)
+		}
+	}
+	if took := time.Since(start); took > 10*time.Second && os.Getenv("LOOMCYCLE_TEST_SKIP_TIMING") == "" {
+		t.Errorf("they took %s", took)
 	}
 	if strings.Count(string(out), `"c":{"a":0,"k":[0,1,0,1]}`) != 2 || strings.Contains(string(out), "sid") {
 		t.Errorf("built %s", out)

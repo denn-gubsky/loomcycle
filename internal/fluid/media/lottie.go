@@ -42,6 +42,9 @@ const (
 	maxLottieNumber   = 1e7
 	maxLottiePictures = 20
 	maxLottieString   = 200
+	// maxLottieParts is more than a file within MaxLottieBytes can hold, so
+	// only one that uses its slots over and over reaches it.
+	maxLottieParts = 1 << 20
 	// maxLottiePoints bounds a star's or polygon's corners, and
 	// maxLottieStops a gradient's: the library loops over each.
 	maxLottiePoints = 200
@@ -180,6 +183,8 @@ type lottieCheck struct {
 	open     map[string]bool         // compositions being checked, to see a cycle
 	clean    []any                   // the assets built again
 	slots    map[string]any          // values the file names once and uses by "sid"
+	filling  bool                    // a slot's value is being read
+	parts    int                     // of the values built, those from slots each time
 	pictures int
 	pixels   int // of the pictures
 }
@@ -370,7 +375,7 @@ func (c *lottieCheck) layer(l map[string]any, depth int) (map[string]any, lottie
 			if one["pt"] == nil {
 				return nil, w, malformed("a mask has no path")
 			}
-			w.shapes += 1 + vertices(mask["pt"])/verticesPerShape
+			w.shapes += 1 + vertices(one["pt"])/verticesPerShape
 			kept = append(kept, one)
 		}
 		if len(kept) > 0 {
@@ -780,6 +785,9 @@ func (c *lottieCheck) value(v any, depth int) (any, error) {
 	if depth > 12 {
 		return nil, malformed("a value nested too deep")
 	}
+	if c.parts++; c.parts > maxLottieParts {
+		return nil, fmt.Errorf("%w: the slots it fills", ErrTooLarge)
+	}
 	switch v := v.(type) {
 	case float64:
 		if math.Abs(v) > maxLottieNumber {
@@ -789,6 +797,9 @@ func (c *lottieCheck) value(v any, depth int) (any, error) {
 	case bool:
 		return v, nil
 	case []any:
+		if c.parts+len(v) > maxLottieParts {
+			return nil, fmt.Errorf("%w: the slots it fills", ErrTooLarge)
+		}
 		out := make([]any, len(v))
 		for i, e := range v {
 			var err error
@@ -798,8 +809,13 @@ func (c *lottieCheck) value(v any, depth int) (any, error) {
 		}
 		return out, nil
 	case map[string]any:
-		v = c.slotted(v)
-		out := make(map[string]any, len(v))
+		// A slot in a slot is not filled: each could hold the next many times.
+		if _, ok := v["sid"].(string); ok && !c.filling {
+			c.filling = true
+			defer func() { c.filling = false }()
+			v = c.slotted(v)
+		}
+		out := map[string]any{}
 		for k, e := range v {
 			if s, ok := e.(string); ok && k == "x" && s != "" {
 				return nil, fmt.Errorf("%w: an expression, which is a script; bake it into keyframes when you export", ErrTypeRefused)
