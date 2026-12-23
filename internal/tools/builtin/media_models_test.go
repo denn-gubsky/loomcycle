@@ -159,3 +159,14 @@ func TestMedia_TheKeyAskedForIsTheStoredModelsNotTheYamls(t *testing.T) {
 		}
 	}
 }
+
+func TestMedia_AKeyOfTheCallersOwnThatCannotBeUsedIsNotWorthARetry(t *testing.T) {
+	for _, cause := range []error{providers.ErrOwnProviderKey, providers.ErrCredentialUnusable} {
+		r := newMediaRig(t)
+		r.engine.errs = []error{fmt.Errorf("THEIR_API_KEY at theirs: %w", cause)}
+		res, err := r.tool.Execute(r.ctx, json.RawMessage(`{"op":"generate","profile":"photo","prompt":"x"}`))
+		if err != nil || !strings.HasPrefix(res.Text, "Media: provider_key_missing: ") || res.Error == nil || res.Error.Retryable || strings.Contains(res.Text, "THEIR") {
+			t.Errorf("%v: %v %s", cause, err, res.Text)
+		}
+	}
+}

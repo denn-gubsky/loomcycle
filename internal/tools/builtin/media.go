@@ -1027,6 +1027,10 @@ func (m *Media) engineStop(ctx context.Context, p mediaPlan, err error) *mediaSt
 		return &mediaStop{code: mediaRefused, what: why, next: "Nothing was made or counted. Change what the prompt asks for; the same prompt will be refused again."}
 	case errors.Is(err, providers.ErrNoOperatorKey):
 		return mediaNoKey(p.name, others())
+	case errors.Is(err, providers.ErrOwnProviderKey), errors.Is(err, providers.ErrCredentialUnusable):
+		slog.WarnContext(ctx, "media: the caller's own key cannot be used", "profile", p.name, "err", err)
+		return &mediaStop{code: mediaKeyMissing, what: fmt.Sprintf("the key of your own for profile %q is missing or cannot be used, so it makes nothing until whoever manages the credentials sets it", p.name),
+			next: mediaOthers(others())}
 	case errors.Is(err, providers.ErrOperatorKeyForbidden):
 		return &mediaStop{code: mediaKeyRestricted, what: "this run may not use the operator's provider key, and has none of its own for this provider",
 			next: mediaOthers(others())}
