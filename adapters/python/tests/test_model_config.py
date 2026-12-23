@@ -75,7 +75,7 @@ async def test_each_method_builds_its_request():
         pb.ModelConfigRequest(
             op="set_policy", tenant="acme", policy_json=b'{"self_service": false, "providers": []}'
         ),
-        pb.ModelConfigRequest(op="set_policy", tenant="acme"),
+        pb.ModelConfigRequest(op="set_policy", tenant="acme", policy_json=b"null"),
     ]
     assert stub.reqs == want
     # 0 is a layer never set; none given is a different request.

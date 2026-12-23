@@ -38,8 +38,8 @@ type ModelConfigRequest struct {
 	// alias. provider_models reads Provider only.
 	Provider string `json:"provider,omitempty"`
 	Model    string `json:"model,omitempty"`
-	// Policy is what the tenant may change (set_policy, an admin's); empty or
-	// null takes the tenant's own policy away.
+	// Policy is what the tenant may change (set_policy, an admin's); null takes
+	// the tenant's own policy away, and none at all is refused.
 	Policy json.RawMessage `json:"policy,omitempty"`
 }
 

@@ -760,7 +760,7 @@ class LoomcycleClient:
         """Set what a tenant may change, replacing the last; ``None`` takes the
         tenant's own policy away. A field left out keeps the deployment's
         value. For an admin."""
-        body = b"" if policy is None else json.dumps(policy).encode("utf-8")
+        body = json.dumps(policy).encode("utf-8")  # None is null; no policy at all is refused
         return await self._model_config(pb.ModelConfigRequest(op="set_policy", tenant=tenant, policy_json=body))
 
     async def _model_config(self, req: "pb.ModelConfigRequest") -> Mapping[str, Any]:

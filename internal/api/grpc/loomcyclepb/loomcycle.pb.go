@@ -10818,8 +10818,8 @@ type ModelConfigRequest struct {
 	// provider_models: the provider.
 	Provider string `protobuf:"bytes,8,opt,name=provider,proto3" json:"provider,omitempty"`
 	Model    string `protobuf:"bytes,9,opt,name=model,proto3" json:"model,omitempty"`
-	// set_policy: what the tenant may change, UTF-8 JSON; empty or null takes the
-	// tenant's own policy away.
+	// set_policy: what the tenant may change, UTF-8 JSON; null takes the
+	// tenant's own policy away, and empty is refused.
 	PolicyJson    []byte `protobuf:"bytes,10,opt,name=policy_json,json=policyJson,proto3" json:"policy_json,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

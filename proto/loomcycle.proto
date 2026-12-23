@@ -3081,8 +3081,8 @@ message ModelConfigRequest {
   // provider_models: the provider.
   string provider = 8;
   string model = 9;
-  // set_policy: what the tenant may change, UTF-8 JSON; empty or null takes the
-  // tenant's own policy away.
+  // set_policy: what the tenant may change, UTF-8 JSON; null takes the
+  // tenant's own policy away, and empty is refused.
   bytes policy_json = 10;
 }
 
