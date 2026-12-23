@@ -3968,6 +3968,8 @@ export interface RoutingCandidate {
 export interface RoutingTier {
   tier: string; // low / middle / high
   cascade: RoutingCandidate[];
+  // Why runs on this tier are refused now, whatever is available.
+  problem?: string;
 }
 
 export interface RoutingUserTier {
@@ -4077,8 +4079,9 @@ export interface SearchRoutingProvider {
   last_error?: string; // admin-only
 }
 
-export function getRouting(): Promise<RoutingResponse> {
-  return jsonFetch<RoutingResponse>("/v1/_routing");
+// tenant is an admin's choice; anyone else gets their own whatever they name.
+export function getRouting(tenant?: string): Promise<RoutingResponse> {
+  return jsonFetch<RoutingResponse>(withTenant("/v1/_routing", tenant));
 }
 
 // ---- Lanes view (GET /v1/_concurrency/stats) ----
@@ -6158,6 +6161,288 @@ export function deleteTelemetry(tenant?: string): Promise<TelemetryResult> {
 export function testTelemetry(tenant?: string): Promise<TelemetryResult> {
   return telemetryCall("POST", "/v1/_telemetry:test", tenant);
 }
+
+// --- Model configuration changed while the service runs (/v1/_model_config, RFC IU) ---
+//
+// The types are @loomcycle/client's, kept the same by hand.
+
+/** Which layer set an entry. */
+export type ModelConfigSource = "yaml" | "deployment" | "tenant";
+
+/** One model of a tier: an alias by name, or a provider and its model. */
+export type ModelConfigCandidateInput = string | { provider: string; model: string };
+
+/** Prices per million tokens unless the field says otherwise. */
+export interface ModelConfigPriceInput {
+  input?: number;
+  output?: number;
+  cache_write?: number;
+  cache_write_long?: number;
+  cache_read?: number;
+  per_minute?: number;
+  per_million_chars?: number;
+  per_piece?: number;
+  image_input?: number;
+  image_output?: number;
+  /** Three-letter code; the document's own when absent. */
+  currency?: string;
+}
+
+/** A layer: what the deployment or a tenant changes, and nothing else. */
+export interface ModelConfigLayer {
+  models?: Record<string, { provider: string; model?: string; model_pattern?: string; kind?: string }>;
+  /** A tier's list is replaced whole and runs in the order written. */
+  tiers?: Record<string, ModelConfigCandidateInput[]>;
+  user_tiers?: Record<
+    string,
+    {
+      tiers?: Record<string, ModelConfigCandidateInput[]>;
+      provider_priority?: string[];
+      fallback_on_error?: boolean;
+      max_fallback_attempts?: number;
+      retry_attempts?: number;
+      rate_limit_cooldown_ms?: number;
+    }
+  >;
+  provider_priority?: string[];
+  defaults?: { provider?: string; model?: string };
+  /** Keyed `provider/model`. */
+  pricing?: { currency?: string; models?: Record<string, ModelConfigPriceInput> };
+  /** Entries of a lower layer to take away. */
+  hide?: { models?: string[]; tiers?: string[]; user_tiers?: string[] };
+}
+
+/** A JSON merge patch (RFC 7396) of a layer: `null` takes an entry out, so
+ *  that the inherited one shows again. A list is replaced whole. */
+export type ModelConfigPatch = MergePatch<ModelConfigLayer>;
+
+/** T with every key optional and nullable, at any depth but inside a list. */
+export type MergePatch<T> = T extends readonly unknown[]
+  ? T
+  : T extends object
+    ? { [K in keyof T]?: MergePatch<T[K]> | null }
+    : T;
+
+/** One entry, by its path in the document, and what is wrong with it.
+ *  `tenant` is set when a change of the deployment's breaks a tenant's. */
+export interface ModelConfigIssue {
+  path: string;
+  message: string;
+  tenant?: string;
+}
+
+export interface ModelConfigList {
+  candidates: { alias?: string; provider?: string; model?: string }[];
+  /** They run in this order. Otherwise `provider_priority` orders them, and one
+   *  on a provider it leaves out never runs. */
+  list_order: boolean;
+  source: ModelConfigSource;
+  problem?: string;
+}
+
+/** A merged configuration; every entry names the layer that set it. */
+export interface ModelConfigView {
+  models: Record<
+    string,
+    { provider: string; model?: string; model_pattern?: string; kind?: string; source: ModelConfigSource; problem?: string }
+  >;
+  tiers: Record<string, ModelConfigList>;
+  user_tiers: Record<
+    string,
+    {
+      tiers: Record<string, ModelConfigList>;
+      provider_priority?: string[];
+      fallback_on_error: boolean;
+      max_fallback_attempts?: number;
+      retry_attempts?: number;
+      rate_limit_cooldown_ms?: number;
+      source: ModelConfigSource;
+    }
+  >;
+  provider_priority: string[];
+  provider_priority_source: ModelConfigSource;
+  defaults: { provider?: string; model?: string; source: ModelConfigSource; problem?: string };
+  pricing: { currency?: string; models: Record<string, ModelConfigPriceInput & { source: ModelConfigSource }> };
+}
+
+export interface ModelConfigProvider {
+  id: string;
+  driver: string;
+  /** Whose key the tenant's runs would use; `none` when the provider needs
+   *  none, `missing` when there is no key to use. */
+  key: "none" | "tenant" | "operator" | "missing";
+  /** The credential name that holds the tenant's own key. */
+  key_name?: string;
+  /** The last check of the provider; absent before the first. */
+  reachable?: boolean;
+  /** Why the tenant's policy keeps it from naming this provider. */
+  refused?: string;
+}
+
+/** Where one agent runs under the default user tier. `fixed`: it names a
+ *  concrete model or carries its own list, so changing tiers and aliases does
+ *  not move it. */
+export interface ModelConfigAgent {
+  name: string;
+  tier?: string;
+  alias?: string;
+  fixed?: boolean;
+  provider?: string;
+  model?: string;
+  problem?: string;
+}
+
+/** Agents a change sends from one first choice to another. No `to`: their runs
+ *  are refused after it, and `reason` says why. */
+export interface ModelConfigMove {
+  user_tier?: string;
+  /** `provider/model`. */
+  from?: string;
+  to?: string;
+  reason?: string;
+  agents: string[];
+}
+
+/** What the operator lets a tenant change. */
+export interface ModelConfigPolicy {
+  self_service: boolean;
+  providers: string[];
+  models: string[];
+  own_providers: boolean;
+  operator_key: "allow" | "deny";
+}
+
+export interface ModelConfigRevision {
+  revision: number;
+  action: string;
+  created_at?: string;
+  created_by?: string;
+  /** Only when the call named the revision. */
+  layer?: ModelConfigLayer;
+}
+
+/** The outcome of one short, charged call to a model. */
+export interface ModelConfigTest {
+  ok: boolean;
+  provider: string;
+  model: string;
+  /** Whose key paid. */
+  key?: string;
+  answer?: string;
+  error?: string;
+  duration_ms: number;
+  input_tokens?: number;
+  output_tokens?: number;
+  cost?: number;
+  currency?: string;
+}
+
+/** The answer of every model-configuration call: the layer it was about, and
+ *  what the call returns. */
+export interface ModelConfigResult {
+  scope: "tenant" | "deployment";
+  tenant?: string;
+  /** The layer's current revision; 0 when it was never set. */
+  revision: number;
+  updated_at?: string;
+  updated_by?: string;
+  layer?: ModelConfigLayer;
+  /** What runs resolve against. Absent while the stored configuration cannot be
+   *  read (see `problems`). */
+  effective?: ModelConfigView;
+  /** The same without this layer. */
+  inherited?: ModelConfigView;
+  providers?: ModelConfigProvider[];
+  agents?: ModelConfigAgent[];
+  agents_truncated?: boolean;
+  policy?: ModelConfigPolicy;
+  /** The part of the policy an admin set for this tenant alone. */
+  stored_policy?: Partial<ModelConfigPolicy>;
+  /** This caller may change the layer. */
+  can_edit: boolean;
+  problems?: ModelConfigIssue[];
+  /** Nothing was stored. */
+  dry_run?: boolean;
+  /** The change differs from what is stored. */
+  changed?: boolean;
+  warnings?: ModelConfigIssue[];
+  moves?: ModelConfigMove[];
+  revisions?: ModelConfigRevision[];
+  test?: ModelConfigTest;
+  models?: string[];
+}
+
+/** Whose layer a call is about; neither is the caller's own tenant. */
+export interface ModelConfigTarget {
+  scope?: "deployment";
+  tenant?: string;
+}
+
+/** A refused call. `problems` names each entry the rules refuse. */
+export class ModelConfigError extends ApiError {
+  problems: ModelConfigIssue[] = [];
+}
+
+async function modelConfigCall(
+  method: string,
+  path: string,
+  target: ModelConfigTarget,
+  opts: { query?: Record<string, string>; body?: unknown } = {},
+): Promise<ModelConfigResult> {
+  const q = new URLSearchParams(opts.query);
+  if (target.scope) q.set("scope", target.scope);
+  if (target.tenant) q.set("tenant", target.tenant);
+  const resp = await fetch(`${baseURL}/v1/_model_config${path}${q.size ? `?${q}` : ""}`, {
+    method,
+    credentials: "same-origin",
+    headers: { Accept: "application/json", ...(opts.body === undefined ? {} : { "Content-Type": "application/json" }) },
+    body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+  });
+  if (resp.ok) return resp.json() as Promise<ModelConfigResult>;
+  if (redirectToLoginOn401(resp.status)) return new Promise<ModelConfigResult>(() => {});
+  const raw = await resp.text();
+  const e = apiError(resp.status, resp.statusText, raw, { serverMessage: true });
+  const err = new ModelConfigError(e.message, e.status, e.code, e.acl, e.requiredScope, e.detail);
+  try {
+    const body = JSON.parse(raw) as { problems?: ModelConfigIssue[] };
+    if (Array.isArray(body.problems)) err.problems = body.problems;
+  } catch {
+    // not JSON: a proxy's page, which the message already carries
+  }
+  throw err;
+}
+
+export const getModelConfig = (target: ModelConfigTarget) => modelConfigCall("GET", "", target);
+
+/** The caller's own layer: its tenant's, or the deployment's for an admin of no
+ *  tenant, who has no other and is refused without naming one. */
+export const getOwnModelConfig = () =>
+  getModelConfig({}).catch((e: unknown) => {
+    if (e instanceof ApiError && e.status === 400) return getModelConfig({ scope: "deployment" });
+    throw e;
+  });
+
+/** Stores the patch over base, or with `dryRun` only says what it would do. */
+export const updateModelConfig = (target: ModelConfigTarget, patch: ModelConfigPatch, base: number, dryRun = false) =>
+  modelConfigCall("PATCH", "", target, { body: { base_revision: base, patch, dry_run: dryRun } });
+
+/** The history, or with `revision` that one in full. */
+export const listModelConfigRevisions = (target: ModelConfigTarget, revision?: number) =>
+  modelConfigCall("GET", "/revisions", target, revision ? { query: { revision: String(revision) } } : {});
+
+export const restoreModelConfig = (target: ModelConfigTarget, revision: number, base: number, dryRun = false) =>
+  modelConfigCall("POST", ":restore", target, { body: { revision, base_revision: base, dry_run: dryRun } });
+
+/** One short, charged call. Without a provider, model is an alias. */
+export const testModelConfigModel = (target: ModelConfigTarget, provider: string, model: string) =>
+  modelConfigCall("POST", ":test", target, { body: { model, ...(provider ? { provider } : {}) } });
+
+export const listModelConfigProviderModels = (target: ModelConfigTarget, provider: string) =>
+  modelConfigCall("GET", `/providers/${encodeURIComponent(provider)}/models`, target);
+
+/** What a tenant may change; null takes the tenant's own policy away. */
+export const setModelConfigPolicy = (target: ModelConfigTarget, policy: Partial<ModelConfigPolicy> | null) =>
+  modelConfigCall("PUT", "/policy", target, { body: { policy } });
 
 // ─── RFC EY / EZ — access control: groups, rule lists, bindings, decisions ───
 //
