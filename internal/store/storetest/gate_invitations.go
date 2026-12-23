@@ -16,7 +16,7 @@ import (
 const invGate = "google"
 
 func gateInvitation(id, tenant, subject, email string) store.GateInvitationRow {
-	return store.GateInvitationRow{ID: id, TenantID: tenant, Gate: invGate, EmailNorm: email, Subject: subject,
+	return store.GateInvitationRow{ID: id, TenantID: tenant, Gate: invGate, Issuer: "https://idp", EmailNorm: email, Subject: subject,
 		CreatedBy: "op", CreatedAt: pwgT0, ExpiresAt: pwgT0.Add(24 * time.Hour)}
 }
 

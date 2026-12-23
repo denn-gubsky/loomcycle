@@ -109,6 +109,9 @@ func (s *Server) redeemInvitation(ctx context.Context, g config.AuthGate, a auth
 		s.recordAuthEvent(ev)
 		return identity.Target{}, false, nil
 	}
+	if !sameIssuer(inv.Issuer, a.Issuer) {
+		return refuse("invite_wrong_issuer")
+	}
 	if !authoritativeAddress(g, a, email) {
 		return refuse("invite_address_not_authoritative")
 	}
@@ -169,7 +172,7 @@ func authoritativeAddress(g config.AuthGate, a authgate.Assertion, email string)
 	if !google && !trustedInvitationDomain(g, email) {
 		return false
 	}
-	if !google && a.Issuer != config.GoogleIssuer && "https://"+a.Issuer != config.GoogleIssuer {
+	if !google && !isGoogleIssuer(a.Issuer) {
 		return true
 	}
 	domain := emailDomain(email)
@@ -178,6 +181,24 @@ func authoritativeAddress(g config.AuthGate, a authgate.Assertion, email string)
 	}
 	hd, _ := a.Claims["hd"].(string)
 	return strings.ToLower(hd) == domain
+}
+
+// isGoogleIssuer knows both spellings Google puts in iss.
+func isGoogleIssuer(iss string) bool {
+	return iss == config.GoogleIssuer || "https://"+iss == config.GoogleIssuer
+}
+
+func sameIssuer(a, b string) bool {
+	return a == b || (isGoogleIssuer(a) && isGoogleIssuer(b))
+}
+
+// invitationIssuer is the one issuer whose tokens g accepts, "" when it has
+// none (config loads no such gate with invitations on).
+func invitationIssuer(g config.AuthGate) string {
+	if g.OIDC == nil || g.OIDC.IssuerTemplate {
+		return ""
+	}
+	return g.OIDC.Issuer
 }
 
 func trustedInvitationDomain(g config.AuthGate, email string) bool {
@@ -379,12 +400,12 @@ func (s *Server) handleCreateGateInvitation(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
-	inv.Gate = gate.Name
+	inv.Gate, inv.Issuer = gate.Name, invitationIssuer(gate)
 	if inv.EmailNorm, ok = normalEmail(req.Email); !ok {
 		writeJSONError(w, http.StatusBadRequest, "invalid_email", "email must be one address")
 		return
 	}
-	if gate.OIDC != nil && gate.OIDC.Preset != config.OIDCPresetGoogle && !trustedInvitationDomain(gate, inv.EmailNorm) {
+	if gate.OIDC.Preset != config.OIDCPresetGoogle && !trustedInvitationDomain(gate, inv.EmailNorm) {
 		writeJSONError(w, http.StatusBadRequest, "email_domain_not_allowed",
 			"this gate's provider is not trusted for that address's domain (identity_map.invitation_domains)")
 		return
@@ -472,7 +493,7 @@ func (s *Server) invitingGate(w http.ResponseWriter, name, tenant string) (confi
 		writeJSONError(w, http.StatusNotFound, "unknown_gate", "no such sign-in gate")
 		return config.AuthGate{}, false
 	}
-	if g.Identity == nil || !g.Identity.Invitations || !g.Identity.LandsIn(tenant) {
+	if g.Identity == nil || !g.Identity.Invitations || !g.Identity.LandsIn(tenant) || invitationIssuer(g) == "" {
 		writeJSONError(w, http.StatusBadRequest, "gate_takes_no_invitations",
 			"this gate takes no invitations for this tenant (identity_map.invitations)")
 		return config.AuthGate{}, false

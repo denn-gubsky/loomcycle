@@ -33,7 +33,7 @@ func newInvitationRace(t *testing.T) invitationRace {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	t.Cleanup(cancel)
 	at := time.Now().UTC().Truncate(time.Microsecond)
-	r := invitationRace{t: t, s: s, ctx: ctx, at: at, inv: store.GateInvitationRow{ID: "giv-1", TenantID: "acme", Gate: "google",
+	r := invitationRace{t: t, s: s, ctx: ctx, at: at, inv: store.GateInvitationRow{ID: "giv-1", TenantID: "acme", Gate: "google", Issuer: "https://idp",
 		EmailNorm: "a@example.com", Subject: "alice", CreatedAt: at, ExpiresAt: at.Add(time.Hour)}}
 	r.addUser()
 	return r

@@ -46,6 +46,7 @@ func inviteFixture(t *testing.T) *gateFixture {
 	f := newGateFixture(t)
 	cfg := f.srv.cfg()
 	on := identityGateCfg("google", config.AuthIdentityMap{Tenant: "acme", Provision: config.ProvisionKnown, Invitations: true})
+	on.OIDC = &config.AuthOIDCGate{Preset: config.OIDCPresetGoogle, Issuer: config.GoogleIssuer}
 	off := identityGateCfg("plain", config.AuthIdentityMap{Tenant: "acme", Provision: config.ProvisionKnown})
 	cfg.ResolvedAuth.Gates = append(cfg.ResolvedAuth.Gates, on, off)
 	return f
@@ -82,6 +83,9 @@ func TestGateInvitations_CreateListEnd(t *testing.T) {
 	if id == "" || out["email"] != "ann@example.com" || out["subject"] != "ann" || out["tenant_id"] != "acme" || out["live"] != true ||
 		out["note"] != "order 7" || out["created_by"] != "acme-op" {
 		t.Fatalf("created = %v", out)
+	}
+	if row, err := f.st.GateInvitationGet(context.Background(), "acme", id); err != nil || row.Issuer != config.GoogleIssuer {
+		t.Errorf("stored = %+v, %v; want the gate's issuer", row, err)
 	}
 	created, _ := time.Parse(time.RFC3339Nano, out["created_at"].(string))
 	expires, _ := time.Parse(time.RFC3339Nano, out["expires_at"].(string))
@@ -300,7 +304,7 @@ func TestGateInvitations_CreateRefusesAnAddressOutsideTheListedDomains(t *testin
 	f := inviteFixture(t)
 	f.addUser(t, "acme", "ann", "isolated")
 	g := identityGateCfg("kc", config.AuthIdentityMap{Tenant: "acme", Provision: config.ProvisionKnown, Invitations: true, InvitationDomains: []string{"corp.example"}})
-	g.OIDC = &config.AuthOIDCGate{Preset: config.OIDCPresetKeycloak}
+	g.OIDC = &config.AuthOIDCGate{Preset: config.OIDCPresetKeycloak, Issuer: testIssuer}
 	cfg := f.srv.cfg()
 	cfg.ResolvedAuth.Gates = append(cfg.ResolvedAuth.Gates, g)
 	if out := f.invite(t, bAcmeOp, "", `{"gate":"kc","email":"ann@sub.corp.example","subject":"ann"}`, 400); out["code"] != "email_domain_not_allowed" {
@@ -350,7 +354,7 @@ func TestGateInvitations_ExpiredOnesAreEndedByTheSweepAndByANewOne(t *testing.T)
 	old := time.Now().UTC().Add(-48 * time.Hour).Truncate(time.Microsecond)
 	for i, email := range []string{"a@b.c", "b@b.c"} {
 		if err := f.st.GateInvitationCreate(ctx, store.GateInvitationNew{Invitation: store.GateInvitationRow{ID: fmt.Sprint("giv-", i), TenantID: "acme",
-			Gate: "google", EmailNorm: email, Subject: "ann", CreatedAt: old, ExpiresAt: old.Add(time.Hour)}}); err != nil {
+			Gate: "google", Issuer: config.GoogleIssuer, EmailNorm: email, Subject: "ann", CreatedAt: old, ExpiresAt: old.Add(time.Hour)}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -402,7 +406,7 @@ func (f invitedFixture) invite(id, subject, email string, ttl time.Duration) {
 	f.t.Helper()
 	now := time.Now().UTC()
 	if err := f.st.GateInvitationCreate(context.Background(), store.GateInvitationNew{Invitation: store.GateInvitationRow{ID: id, TenantID: "acme",
-		Gate: "idp", EmailNorm: email, Subject: subject, CreatedAt: now.Add(-48 * time.Hour), ExpiresAt: now.Add(ttl)}}); err != nil {
+		Gate: "idp", Issuer: f.p.Issuer, EmailNorm: email, Subject: subject, CreatedAt: now.Add(-48 * time.Hour), ExpiresAt: now.Add(ttl)}}); err != nil {
 		f.t.Fatal(err)
 	}
 }
@@ -508,7 +512,7 @@ func TestInvitedSignIn_WhatDoesNotMatchIsAStranger(t *testing.T) {
 			now := time.Now()
 			u := store.UserRow{TenantID: "other", Subject: "eve", AccessMode: "isolated", Status: "active", CreatedAt: now}
 			if err := f.st.GateInvitationCreate(context.Background(), store.GateInvitationNew{User: &u, Invitation: store.GateInvitationRow{ID: "giv-1",
-				TenantID: "other", Gate: "idp", EmailNorm: "ann@gmail.com", Subject: "eve", CreatedAt: now, ExpiresAt: now.Add(time.Hour)}}); err != nil {
+				TenantID: "other", Gate: "idp", Issuer: f.p.Issuer, EmailNorm: "ann@gmail.com", Subject: "eve", CreatedAt: now, ExpiresAt: now.Add(time.Hour)}}); err != nil {
 				f.t.Fatal(err)
 			}
 		}},
@@ -611,6 +615,37 @@ func TestInvitedSignIn_WorkspaceDomainIsAuthoritative(t *testing.T) {
 	f := newInvitedFixture(t, config.ProvisionKnown, "ann@corp.example")
 	if rec := f.as("g-1", "ann@corp.example", map[string]any{"hd": "Corp.example"}); !f.signedIn(rec) || f.linkedTo("g-1") != "cust" {
 		t.Fatalf("hd equal to the domain = %q", rec.Header().Get("Location"))
+	}
+}
+
+// The gate's name alone does not carry an invitation over to another provider:
+// one made before the gate was pointed elsewhere is refused.
+func TestInvitedSignIn_OnlyTheProviderTheInvitationWasMadeUnder(t *testing.T) {
+	m := config.AuthIdentityMap{Tenant: "acme", Provision: config.ProvisionKnown, Invitations: true, InvitationDomains: []string{"corp.example"}}
+	f := invitedFixture{t: t, oidcFixture: newOIDCFixture(t, m, nil)}
+	f.user("cust")
+	now := time.Now().UTC()
+	if err := f.st.GateInvitationCreate(context.Background(), store.GateInvitationNew{Invitation: store.GateInvitationRow{ID: "giv-1", TenantID: "acme",
+		Gate: "idp", Issuer: "https://before.example", EmailNorm: "ann@corp.example", Subject: "cust", CreatedAt: now, ExpiresAt: now.Add(time.Hour)}}); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.as("g-1", "ann@corp.example", nil); f.signedIn(rec) || f.linkedTo("g-1") != "" {
+		t.Fatalf("another provider's account used the invitation (linked to %q)", f.linkedTo("g-1"))
+	}
+	if got := f.reasons(); len(got) == 0 || got[0] != "invite_wrong_issuer" {
+		t.Errorf("reasons = %v", got)
+	}
+	if row, _ := f.st.GateInvitationGet(context.Background(), "acme", "giv-1"); !row.Open() {
+		t.Errorf("the refused invitation changed: %+v", row)
+	}
+}
+
+// Google puts its issuer in tokens in two spellings; both are one provider.
+func TestInvitedSignIn_EitherSpellingOfGooglesIssuer(t *testing.T) {
+	f := newInvitedFixture(t, config.ProvisionKnown, "ann@gmail.com")
+	f.p.Mutate = func(c map[string]any) { c["iss"] = "accounts.google.com" }
+	if rec := f.as("g-1", "ann@gmail.com", nil); !f.signedIn(rec) {
+		t.Fatalf("the short spelling = %q, reasons %v", rec.Header().Get("Location"), f.reasons())
 	}
 }
 
@@ -724,7 +759,7 @@ func TestInvitedSignIn_ManagerInvitationIsHeldToTheFloorAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := f.st.GateInvitationCreate(ctx, store.GateInvitationNew{Invitation: store.GateInvitationRow{ID: "giv-1", TenantID: "acme", Gate: "idp",
-		EmailNorm: "ann@gmail.com", Subject: "cust", IssuedByManager: true, CreatedAt: now, ExpiresAt: now.Add(time.Hour)}}); err != nil {
+		Issuer: f.p.Issuer, EmailNorm: "ann@gmail.com", Subject: "cust", IssuedByManager: true, CreatedAt: now, ExpiresAt: now.Add(time.Hour)}}); err != nil {
 		t.Fatal(err)
 	}
 	if rec := f.as("g-1", "ann@gmail.com", nil); f.signedIn(rec) || f.linkedTo("g-1") != "" {

@@ -16,6 +16,10 @@ type GateInvitationRow struct {
 	ID       string
 	TenantID string
 	Gate     string
+	// Issuer is the provider the gate signed people in with when the
+	// invitation was made. A gate pointed at another provider since does not
+	// carry its invitations over: whoever redeems compares it.
+	Issuer string
 	// EmailNorm is the address in its normal form (trimmed, lower-cased).
 	EmailNorm string
 	// Subject is the user of TenantID the person becomes.

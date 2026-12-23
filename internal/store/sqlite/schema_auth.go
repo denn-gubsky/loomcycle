@@ -463,6 +463,7 @@ func oauthSection() schemaPlan {
 			id                TEXT    PRIMARY KEY,
 			tenant_id         TEXT    NOT NULL,
 			gate              TEXT    NOT NULL,
+			issuer            TEXT    NOT NULL,
 			email_norm        TEXT    NOT NULL,
 			subject           TEXT    NOT NULL,
 			note              TEXT    NOT NULL DEFAULT '',

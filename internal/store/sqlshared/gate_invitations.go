@@ -13,7 +13,7 @@ import (
 // starts with a write, so SQLite's deferred one holds the write lock from its
 // first statement.
 
-const gateInvitationCols = `id, tenant_id, gate, email_norm, subject, note, created_by, issued_by_manager,
+const gateInvitationCols = `id, tenant_id, gate, issuer, email_norm, subject, note, created_by, issued_by_manager,
 	created_at, expires_at, used_at, used_subject, ended_at`
 
 const gateInvitationSelect = `SELECT ` + gateInvitationCols + ` FROM gate_invitations`
@@ -24,7 +24,7 @@ const gateInvitationOpen = `used_at IS NULL AND ended_at IS NULL`
 
 func scanGateInvitation(d Dialect, r Row) (store.GateInvitationRow, error) {
 	var out store.GateInvitationRow
-	err := r.Scan(&out.ID, &out.TenantID, &out.Gate, &out.EmailNorm, &out.Subject, &out.Note, &out.CreatedBy, &out.IssuedByManager,
+	err := r.Scan(&out.ID, &out.TenantID, &out.Gate, &out.Issuer, &out.EmailNorm, &out.Subject, &out.Note, &out.CreatedBy, &out.IssuedByManager,
 		d.TimeDest(&out.CreatedAt), d.TimeDest(&out.ExpiresAt), &nullTimeDest{&out.UsedAt}, &out.UsedSubject, &nullTimeDest{&out.EndedAt})
 	return out, err
 }
@@ -49,8 +49,8 @@ func gateInvitationQuery(ctx context.Context, q Querier, where string, args ...a
 // GateInvitationCreate implements store.GateInvitationStore.
 func GateInvitationCreate(ctx context.Context, db DB, n store.GateInvitationNew) error {
 	inv := n.Invitation
-	if inv.ID == "" || inv.Gate == "" || inv.EmailNorm == "" || inv.Subject == "" || inv.CreatedAt.IsZero() || inv.ExpiresAt.IsZero() {
-		return errors.New("gate invitation create: id, gate, address, subject, created_at and expires_at are required")
+	if inv.ID == "" || inv.Gate == "" || inv.Issuer == "" || inv.EmailNorm == "" || inv.Subject == "" || inv.CreatedAt.IsZero() || inv.ExpiresAt.IsZero() {
+		return errors.New("gate invitation create: id, gate, issuer, address, subject, created_at and expires_at are required")
 	}
 	err := db.InTx(ctx, func(tx Querier) error {
 		d := tx.Dialect()
@@ -64,9 +64,9 @@ func GateInvitationCreate(ctx context.Context, db DB, n store.GateInvitationNew)
 			return &store.ErrNotFound{Kind: "user", ID: inv.Subject}
 		}
 		_, err := tx.Exec(ctx, `INSERT INTO gate_invitations
-			(id, tenant_id, gate, email_norm, subject, note, created_by, issued_by_manager, created_at, expires_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			inv.ID, inv.TenantID, inv.Gate, inv.EmailNorm, inv.Subject, inv.Note, inv.CreatedBy, inv.IssuedByManager,
+			(id, tenant_id, gate, issuer, email_norm, subject, note, created_by, issued_by_manager, created_at, expires_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			inv.ID, inv.TenantID, inv.Gate, inv.Issuer, inv.EmailNorm, inv.Subject, inv.Note, inv.CreatedBy, inv.IssuedByManager,
 			d.TimeArg(inv.CreatedAt), d.TimeArg(inv.ExpiresAt))
 		if IsUniqueViolation(err) {
 			return &store.ErrConflict{Kind: "gate_invitation", ID: inv.ID}

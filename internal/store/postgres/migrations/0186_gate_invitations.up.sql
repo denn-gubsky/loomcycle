@@ -6,13 +6,15 @@
 -- id into user_identities and used_at here, in one transaction, and the
 -- address is never read again. An open row (used_at and ended_at NULL) holds
 -- its (gate, address) in every tenant, expired or not, until it is ended: the
--- index cannot ask the clock. issued_by_manager marks an auth:manage
+-- index cannot ask the clock. issuer is the gate's provider when the row was
+-- made: only that provider's word redeems it. issued_by_manager marks an auth:manage
 -- credential's, which a rise in the user's authority ends. No secret is kept.
 -- Mirrors the SQLite schema_auth section.
 CREATE TABLE IF NOT EXISTS gate_invitations (
     id                TEXT        PRIMARY KEY,
     tenant_id         TEXT        NOT NULL,
     gate              TEXT        NOT NULL,
+    issuer            TEXT        NOT NULL,
     email_norm        TEXT        NOT NULL,
     subject           TEXT        NOT NULL,
     note              TEXT        NOT NULL DEFAULT '',
