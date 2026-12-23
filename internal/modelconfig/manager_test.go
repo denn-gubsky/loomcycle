@@ -242,11 +242,15 @@ func TestManager_AStoreThatCannotBeRead(t *testing.T) {
 	// to the operator's.
 	if _, err := m.Effective(ctx, "acme"); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("effective = %v, want ErrUnavailable", err)
+	} else if strings.Contains(err.Error(), "refused") {
+		t.Errorf("the refusal gives the store's own error: %v", err)
 	}
 	st.broken.Store(false)
 	// Within failureHold the failure answers for the runs behind it.
 	if _, err := m.Effective(ctx, "acme"); !errors.Is(err, ErrUnavailable) {
 		t.Errorf("right after the failure: %v, want ErrUnavailable", err)
+	} else if strings.Contains(err.Error(), "refused") {
+		t.Errorf("the refusal gives the store's own error: %v", err)
 	}
 	m.failedAt = m.failedAt.Add(-failureHold)
 	if got := first(f.effective(t, m, "acme"), "low"); got != "sonnet" {
