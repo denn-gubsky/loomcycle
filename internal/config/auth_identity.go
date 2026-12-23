@@ -145,6 +145,10 @@ type AuthIdentityMapConfig struct {
 	// to the user "<same_subject_as>:<value>" when that user signed in
 	// through the named gate, so one person is one user across both.
 	SameSubjectAs string `yaml:"same_subject_as,omitempty"`
+	// Invitations (OIDC gates only for now, RFC IV) lets an operator invite a
+	// person to the gate by address: the first sign-in that proves the
+	// address binds the provider's own id to the invited user.
+	Invitations bool `yaml:"invitations,omitempty"`
 }
 
 // AuthIdentityGroupsConfig is identity_map.groups.
@@ -196,6 +200,25 @@ type AuthIdentityMap struct {
 	// against the named gate in checkSameSubjectAs, once every gate is
 	// resolved.
 	SameSubjectAs string
+	// Invitations: see AuthIdentityMapConfig.Invitations. Checked against
+	// the gate's kind and subject claim in checkInvitations.
+	Invitations bool
+}
+
+// LandsIn reports whether the map can land an identity in tenant.
+func (m *AuthIdentityMap) LandsIn(tenant string) bool {
+	if m == nil || tenant == "" {
+		return false
+	}
+	if m.Tenant != "" {
+		return m.Tenant == tenant
+	}
+	for _, t := range m.AllowedTenants {
+		if t == tenant {
+			return true
+		}
+	}
+	return false
 }
 
 // defaultLifecycle is the deployment floor when auth.lifecycle is absent.
@@ -337,7 +360,7 @@ func resolveIdentityMap(gate string, m *AuthIdentityMapConfig, floor AuthNewUser
 		return nil, fmt.Errorf("%s: required — it names the tenant this gate's identities land in "+
 			"(tenant: <id>, or tenant_claim + allowed_tenants)", where)
 	}
-	out := &AuthIdentityMap{Trusted: trusted, AuthoritativeForUsers: m.AuthoritativeForUsers}
+	out := &AuthIdentityMap{Trusted: trusted, AuthoritativeForUsers: m.AuthoritativeForUsers, Invitations: m.Invitations}
 	tenant, claim := strings.TrimSpace(m.Tenant), strings.TrimSpace(m.TenantClaim)
 	switch {
 	case tenant != "" && claim != "":
@@ -531,6 +554,29 @@ func checkSubjectClaim(gate, kind, preset string, m *AuthIdentityMapConfig) erro
 		return fmt.Errorf("%s.subject: %q is not %s, the provider's own id for this gate: a claim the provider may give "+
 			"to another person (an e-mail, a username) would sign that person in as this one. Key on %s, or set "+
 			"subject_claim_immutable: true if your identity provider never reassigns %s", where, claim, ids, ids, claim)
+	}
+	return nil
+}
+
+// checkInvitations refuses identity_map.invitations (RFC IV) where it could
+// not mean what it says. The invitation is found by address once and the
+// provider's own id is the identity from then on, so the gate must be keyed on
+// that id, not on an address or a claim the provider may reassign.
+func checkInvitations(gate, kind, preset string, m *AuthIdentityMapConfig) error {
+	if m == nil || !m.Invitations {
+		return nil
+	}
+	where := "auth.gates." + gate + ".identity_map.invitations"
+	if kind != AuthGateKindOIDC {
+		return fmt.Errorf("%s: applies only to kind: oidc", where)
+	}
+	stable, _ := stableSubjectClaims(kind, preset)
+	if claim := strings.TrimSpace(m.Subject); claim != "" && !slices.Contains(stable, claim) {
+		return fmt.Errorf("%s: needs the gate keyed on the provider's own id (identity_map.subject: %s), not %q",
+			where, strings.Join(stable, " or "), claim)
+	}
+	if strings.TrimSpace(m.Provision) == ProvisionNever {
+		return fmt.Errorf("%s: provision: never admits only identities that are linked already; use known or auto", where)
 	}
 	return nil
 }

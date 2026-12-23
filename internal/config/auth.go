@@ -707,6 +707,9 @@ func resolveAuth(c *Config) error {
 			if err := checkSubjectClaim(name, kind, preset, g.IdentityMap); err != nil {
 				return err
 			}
+			if err := checkInvitations(name, kind, preset, g.IdentityMap); err != nil {
+				return err
+			}
 		}
 		var dev *AuthDeviceGate
 		if kind == AuthGateKindDevice {
