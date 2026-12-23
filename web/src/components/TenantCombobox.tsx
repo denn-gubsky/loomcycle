@@ -24,10 +24,12 @@ interface Props {
   enabled: boolean;
   placeholder?: string;
   title?: string;
+  // What the empty row stands for where it is not "all tenants".
+  allLabel?: string;
 }
 
-function toRow(t: WebT, row: TenantOption): ComboRow {
-  if (row.id === "") return { id: "", label: t("shell.tenant.all"), quiet: true };
+function toRow(t: WebT, row: TenantOption, allLabel?: string): ComboRow {
+  if (row.id === "") return { id: "", label: allLabel ?? t("shell.tenant.all"), quiet: true };
   return {
     id: row.id,
     label: row.id,
@@ -35,7 +37,7 @@ function toRow(t: WebT, row: TenantOption): ComboRow {
   };
 }
 
-export default function TenantCombobox({ enabled, ...field }: Props) {
+export default function TenantCombobox({ enabled, allLabel, ...field }: Props) {
   // null = no list to offer (not loaded yet, or the load failed) → plain input.
   const [known, setKnown] = useState<TenantOption[] | null>(null);
   const t = useWebT();
@@ -55,7 +57,7 @@ export default function TenantCombobox({ enabled, ...field }: Props) {
   return (
     <Combobox
       {...field}
-      rows={enabled && known !== null ? (q) => filterTenants(known, q).map((row) => toRow(t, row)) : null}
+      rows={enabled && known !== null ? (q) => filterTenants(known, q).map((row) => toRow(t, row, allLabel)) : null}
       onFocus={load}
       listLabel={t("shell.tenant.known")}
       toggleLabel={t("shell.tenant.showKnown")}

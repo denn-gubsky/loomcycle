@@ -137,6 +137,10 @@ type ModelConfigCandidate struct {
 	Alias    string `json:"alias,omitempty"`
 	Provider string `json:"provider,omitempty"`
 	Model    string `json:"model,omitempty"`
+	// ModelOnly: the entry names its provider beside the alias, which gives it
+	// the model alone. Only the YAML's aliases do that, so a layer that changes
+	// the alias leaves the entry as it is.
+	ModelOnly bool `json:"model_only,omitempty"`
 }
 
 // ModelConfigUserTier is one user tier. A tier it does not list runs the

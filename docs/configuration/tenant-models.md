@@ -54,6 +54,14 @@ model_config:
 
 An admin can store another policy for one tenant with `PUT /v1/_model_config/policy`; a field it leaves out keeps the yaml's value. An empty list means none, and a null or an unknown key is refused. The policy limits what the tenant's own layer names, not what the operator's layers give it. `operator_key: deny` covers every run of the tenant, whichever token starts it; set in the yaml it covers the shared tenant `""` as well.
 
+## In the Web UI
+
+The **routing** page changes the layer. Pick a tier, a user tier, a provider or an alias on the left and change it on the right; `●` marks what this tenant changed, and **Reset** goes back to what is inherited. **Try it** sends a model one short prompt and shows its answer, time and cost.
+
+Changes wait in the bar at the bottom until you save them. **Check** shows which agents would move to another model, and **Save** stores all of it as one revision. **History** shows earlier revisions, and what going back to one would do.
+
+An admin picks a tenant, or **Deployment** for the layer every tenant inherits, and sets what the tenant may change. Someone who may only look sees the same page without the controls.
+
 ## The API
 
 | Request | What it does |
