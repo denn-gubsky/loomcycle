@@ -98,6 +98,8 @@ type GeneratedRecord struct {
 	// Finished says whether the runtime trimmed and levelled a sound, nil for
 	// what is no sound.
 	Finished *bool `json:"finished,omitempty"`
+	// Loop is the stretch of a piece of music that repeats, when one was found.
+	Loop *GeneratedLoop `json:"loop,omitempty"`
 	// License and Terms are the operator's words about the model at the time.
 	License string `json:"license,omitempty"`
 	Terms   string `json:"terms,omitempty"`
@@ -118,6 +120,14 @@ type GeneratedRecord struct {
 	Prompt           string            `json:"prompt,omitempty"`
 	ReferencesSHA256 []string          `json:"references_sha256,omitempty"`
 	Drawing          *GeneratedDrawing `json:"drawing,omitempty"`
+}
+
+// GeneratedLoop is a stretch in seconds, and how alike the music after its two
+// ends is, of 1.
+type GeneratedLoop struct {
+	Start float64 `json:"start"`
+	End   float64 `json:"end"`
+	Match float64 `json:"match"`
 }
 
 // GeneratedDrawing names the drawing an animation was built from, by the

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RoutingResponse, RoutingTier } from "../api";
-import { mediaDot, providerUses, runsNow, tierRank } from "./RoutingView";
+import { mediaDot, providerUses, runsNow, tierRank } from "./routing/cards";
 
 const tier = (cascade: RoutingTier["cascade"]): RoutingTier => ({ tier: "low", cascade });
 
