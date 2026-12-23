@@ -67,6 +67,7 @@ Four terms are used with one meaning throughout:
 | <a id="external-gate--kind-external-rfc-fa-p4"></a>[External gate](configuration/external-gate.md) | `kind: external`: your own site signs people in. |  |
 | <a id="app-sign-in--authclients-and-clientdef-rfc-fl"></a>[App sign-in](configuration/app-sign-in.md) | `auth.clients` and ClientDef. |  |
 | [Guests](configuration/guests.md) | A user of another tenant works in yours. |  |
+| [Gate invitations](configuration/gate-invitations.md) | Invite a person to an OIDC gate by address. |  |
 
 ## Files and workers
 
