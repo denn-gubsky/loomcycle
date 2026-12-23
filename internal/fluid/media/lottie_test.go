@@ -159,6 +159,15 @@ func TestCheckLottie_CountsWhatTheLibraryDoes(t *testing.T) {
 		return `{"ty":"gf","t":1,"o":{"k":100},"s":{"k":[0,0]},"e":{"k":[9,9]},"g":{"p":1,"k":{"k":[` + many(n, "0") + `]}}}`
 	}
 	null := func(more string) string { return `{"ty":3,` + more + lottieKS + `}` }
+	scaled := func(s string, by float64) string {
+		return group(s + fmt.Sprintf(`,{"ty":"tr","s":{"k":[%g,100]}}`, by))
+	}
+	star := func(round string) string {
+		return `{"ty":"sr","sy":2,"pt":{"k":5},"p":{"k":[0,0]},"r":{"k":0},"or":{"k":9},"os":{"k":` + round + `}}`
+	}
+	line := func(x string) string {
+		return `{"ty":"sh","ks":{"k":{"c":false,"v":[[0,0],[` + x + `,0]],"i":[[0,0],[0,0]],"o":[[0,0],[0,0]]}}}`
+	}
 	keyed := func(n int) string {
 		return `{"ty":"el","p":{"k":[` + many(n, `{"t":1,"s":[1,2]}`) + `]},"s":{"k":[9,9]}}`
 	}
@@ -188,6 +197,15 @@ func TestCheckLottie_CountsWhatTheLibraryDoes(t *testing.T) {
 		"dashes that become fine":     {shape(rect + "," + dash(`[{"t":0,"s":[9]},{"t":9,"s":[0.0001]}]`, "0")), shape(rect + "," + dash(`[{"t":0,"s":[9]},{"t":9,"s":[1]}]`, "0"))},
 		"dashes along long lines":     {shape(many(300, `{"ty":"el","p":{"k":[0,0]},"s":{"k":[900,900]}}`) + "," + dash("1", "1")), shape(many(300, `{"ty":"el","p":{"k":[0,0]},"s":{"k":[900,900]}}`) + "," + dash("20", "20"))},
 		"what a shape needs":          {shape(`{"ty":"rc","s":{"k":[9,9]},"p":{"k":[0,0]}}`), shape(rect)},
+		"dashes a group enlarges":     {shape(scaled(rect, 1e6) + "," + dash("1", "1")), shape(scaled(rect+","+dash("1", "1"), 1e6))},
+		"dashes a repeater enlarges":  {shape(rect + "," + strings.Replace(repeat(30), "[100,100]", "[200,200]", 1) + "," + dash("1", "1")), shape(rect + "," + repeat(30) + "," + dash("1", "1"))},
+		"dashes a pucker enlarges":    {shape(rect + `,{"ty":"pb","a":{"k":1e6}},` + dash("1", "1")), shape(rect + `,{"ty":"pb","a":{"k":50}},` + dash("1", "1"))},
+		"dashes on a wide zigzag":     {shape(rect + "," + strings.Replace(zig(9), `"k":3`, `"k":1e6`, 1) + "," + dash("1", "1")), shape(rect + "," + zig(9) + "," + dash("1", "1"))},
+		"dashes on a round star":      {shape(star("1e7") + "," + dash("1", "1")), shape(star("50") + "," + dash("1", "1"))},
+		"dashes on a long path":       {shape(line("1e6") + "," + dash("1", "1")), shape(line("1e3") + "," + dash("1", "1"))},
+		"an easing below nothing":     {shape(rect + "," + dash(`[{"t":0,"s":[1],"i":{"x":[1],"y":[1]},"o":{"x":[0],"y":[-0.9]}},{"t":9,"s":[9]}]`, "0")), shape(rect + "," + dash(`[{"t":0,"s":[1],"i":{"x":[1],"y":[1]},"o":{"x":[0],"y":[0.9]}},{"t":9,"s":[9]}]`, "0"))},
+		"numbers behind a truth":      {shape(`{"ty":"rc","s":{"k":[true,` + many(17, "9") + `]},"p":{"k":[0,0]},"r":{"k":0}}`), shape(rect)},
+		"a point in a list":           {shape(line("[9]")), shape(line("9"))},
 		"two parents of one number":   {lottieOf(null(`"ind":1,`)+","+null(`"ind":1,`)+","+null(`"parent":1,`), ""), lottieOf(null(`"ind":1,`)+","+null(`"ind":1,`)+","+null(`"ind":2,`)+","+null(`"parent":2,`), "")},
 	} {
 		if _, _, err := CheckLottie([]byte(c.over)); err == nil {

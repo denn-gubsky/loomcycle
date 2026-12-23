@@ -575,7 +575,8 @@ type paint struct {
 	trims     int     // of modifiers: each measures the path along its length
 	repeaters int     // of modifiers
 	around    int     // of repeaters: those in the lists around this one
-	dashes    float64 // how many dashes the lines make of one unit of length
+	dashes    float64 // how many dashes the lines make of one unit of length here
+	fold      float64 // the length a zigzag adds at each vertex
 	times     float64 // how often each shape stands in the drawing
 	grow      float64 // how many vertices the modifiers make of one
 }
@@ -654,7 +655,11 @@ func (p paint) drawn(n, length float64) float64 {
 	if p.modifiers > 0 {
 		each *= modifiedShapes
 	}
-	return p.times * (each - 1 + p.dashes*length*p.grow/dashesDrawn)
+	dashes := 0.0
+	if p.dashes > 0 {
+		dashes = p.times * p.dashes * (length + p.fold*n) / dashesDrawn
+	}
+	return p.times*(each-1) + dashes
 }
 
 // shapeParts adds what a kind of shape holds beyond its values, answers what
@@ -682,7 +687,14 @@ func (c *lottieCheck) shapeParts(ty string, one, s map[string]any, under *paint)
 			most *= 2
 			reach += largest(one["ir"])
 		}
-		cost = under.drawn(most, 2*most*reach)
+		// Its roundness lengthens the handles.
+		cost = under.drawn(most, 2*most*reach*(1+(largest(one["os"])+largest(one["is"]))/50))
+	case "tr":
+		// The library writes a group's transform into the paths that the
+		// lines outside the group draw.
+		if under.dashes > 0 {
+			under.dashes *= stretch(one)
+		}
 	case "fl", "st", "gf", "gs", "no":
 		under.over++
 	case "tm", "rd", "pb", "zz", "rp":
@@ -691,6 +703,9 @@ func (c *lottieCheck) shapeParts(ty string, one, s map[string]any, under *paint)
 		}
 		under.modifiers++
 		switch ty {
+		case "pb":
+			// It moves the points and their handles apart by that much.
+			under.dashes *= 1 + largest(one["a"])/50
 		case "tm":
 			under.trims++
 			under.grow *= 2
@@ -702,6 +717,7 @@ func (c *lottieCheck) shapeParts(ty string, one, s map[string]any, under *paint)
 				return 0, fmt.Errorf("%w: a zigzag has at most %d ridges a side", ErrTooLarge, maxLottiePoints)
 			}
 			under.grow *= ridges + 3
+			under.fold += 2 * largest(one["s"])
 		}
 	}
 	if ty == "rp" {
@@ -728,6 +744,9 @@ func (c *lottieCheck) shapeParts(ty string, one, s map[string]any, under *paint)
 			if kept[k] == nil {
 				return 0, malformed("a repeater's transform has no %s", k)
 			}
+		}
+		if under.dashes > 0 { // each copy is that much larger than the last
+			under.dashes *= math.Pow(stretch(kept), copies+offset)
 		}
 		one["tr"] = kept
 	}
@@ -864,9 +883,12 @@ func (c *lottieCheck) value(v any, depth int) (any, error) {
 	case bool:
 		return v, nil
 	case []any:
+		// Only keyframes, which are objects, may be many; path does the points.
 		if len(v) > c.widest {
-			if _, ok := v[0].(float64); ok {
-				return nil, malformed("a value of over %d numbers", c.widest)
+			for _, e := range v {
+				if _, ok := e.(map[string]any); !ok {
+					return nil, malformed("a value of over %d numbers", c.widest)
+				}
 			}
 		}
 		if c.parts+len(v) > maxLottieParts {
@@ -890,6 +912,7 @@ func (c *lottieCheck) value(v any, depth int) (any, error) {
 				return nil, err
 			}
 		}
+		_, points := v["v"]
 		out := map[string]any{}
 		for k, e := range v {
 			if s, ok := e.(string); ok && k == "x" && s != "" {
@@ -901,7 +924,11 @@ func (c *lottieCheck) value(v any, depth int) (any, error) {
 			if _, ok := e.(string); ok || e == nil {
 				continue
 			}
-			kept, err := c.value(e, depth+1)
+			read := c.value
+			if points && (k == "v" || k == "i" || k == "o") {
+				read = c.points
+			}
+			kept, err := read(e, depth+1)
 			if err != nil {
 				return nil, err
 			}
@@ -910,6 +937,69 @@ func (c *lottieCheck) value(v any, depth int) (any, error) {
 		return out, nil
 	}
 	return nil, malformed("a value that is no number, list or object")
+}
+
+// points builds a list of a path's points or handles again, each two numbers.
+func (c *lottieCheck) points(v any, _ int) (any, error) {
+	list, ok := v.([]any)
+	if !ok {
+		return nil, malformed("a path's points are not a list")
+	}
+	if c.parts += 3 * len(list); c.parts > maxLottieParts {
+		return nil, fmt.Errorf("%w: a path's points", ErrTooLarge)
+	}
+	out := make([]any, len(list))
+	for i, e := range list {
+		p, _ := e.([]any)
+		if len(p) < 2 {
+			return nil, malformed("a path's point is not two numbers")
+		}
+		x, y := num(p[0]), num(p[1])
+		if !(math.Abs(x) <= maxLottieNumber && math.Abs(y) <= maxLottieNumber) {
+			return nil, malformed("a path's point is not two numbers")
+		}
+		out[i] = []any{x, y}
+	}
+	return out, nil
+}
+
+// stretch is how much longer transform tr makes a path at most.
+func stretch(tr map[string]any) float64 {
+	by := 1.0
+	if tr["s"] != nil {
+		by = max(by, largest(tr["s"])/100)
+	}
+	if skew := largest(tr["sk"]); skew >= 89 {
+		return math.Inf(1)
+	} else if skew > 0 {
+		by *= 1 + math.Tan(skew*math.Pi/180)
+	}
+	return by
+}
+
+// overshoot is how far an easing of keyframe f takes a value past those it
+// runs between, as a part of the largest: 0 when it stays between them.
+func overshoot(f map[string]any) float64 {
+	past := 0.0
+	var walk func(v any)
+	walk = func(v any) {
+		switch v := v.(type) {
+		case []any:
+			for _, e := range v {
+				walk(e)
+			}
+		case float64:
+			if v < 0 || v > 1 {
+				past = max(past, 2*math.Abs(v))
+			}
+		}
+	}
+	for _, k := range []string{"i", "o"} {
+		if b, ok := f[k].(map[string]any); ok {
+			walk(b["y"])
+		}
+	}
+	return past
 }
 
 // largest is the largest number an animated value takes: its own, or its
@@ -938,15 +1028,7 @@ func largest(v any) float64 {
 					most = max(most, spread(p))
 				}
 			}
-			// An easing outside 0 to 1 passes the values it runs between, by
-			// at most that much of the way from one to the other.
-			for _, key := range []string{"i", "o"} {
-				if b, ok := frame[key].(map[string]any); ok {
-					if y := spread(b["y"]); y > 1 {
-						reach = max(reach, 2*y)
-					}
-				}
-			}
+			reach = max(reach, overshoot(frame))
 		}
 		return most * (1 + reach)
 	}
@@ -1004,10 +1086,15 @@ func smallest(v any) float64 {
 func widestPath(v any) (most, length float64) {
 	switch v := v.(type) {
 	case []any:
+		past := 0.0
 		for _, e := range v {
 			n, l := widestPath(e)
 			most, length = max(most, n), max(length, l)
+			if frame, ok := e.(map[string]any); ok {
+				past = max(past, overshoot(frame))
+			}
 		}
+		length *= 1 + past
 	case map[string]any:
 		if at, ok := v["v"].([]any); ok {
 			most = float64(len(at))
