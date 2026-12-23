@@ -789,6 +789,7 @@ func (m *Media) one(ctx context.Context, p mediaPlan, i int, hold *mediaHold) (f
 	}
 	spent = m.bill(ctx, p, resp, made.billed, hold)
 	if err != nil {
+		slog.WarnContext(ctx, "media: a generation call was paid for and gave no file that can be kept", "profile", p.name, "error_class", "unusable_answer")
 		return f, made, spent, &mediaStop{code: mediaTypeRefused, what: "the engine's answer is not a file that can be kept: " + fence.EscapeUntrusted(err.Error()),
 			next: "The call was paid for. Another profile may do better."}
 	}

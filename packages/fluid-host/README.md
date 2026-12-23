@@ -62,6 +62,7 @@ The client must send the page's own user's bearer in the `Authorization` header:
 | `colorScheme` | the browser's | `light` or `dark`. |
 | `locale` | the browser's | A BCP 47 tag. |
 | `reducedMotion` | the browser's | |
+| `muted` | the page's own, on | Whether the page's sounds are off: pass what `onMuted` last said for this surface. The person's press on the page holds until this prop changes. |
 | `tokens` | none | Your design tokens, name → CSS value. |
 | `height` | `"auto"` | A number is a fixed height in pixels. `"auto"` follows the height the page asks for, inside the bounds. `"fill"` takes the container's height. |
 | `minHeight`, `maxHeight` | 80, 2000 | The bounds a page's `size` is clamped to. |
@@ -73,6 +74,7 @@ The client must send the page's own user's bearer in the `Authorization` header:
 | `onReady` | | The page listens and has the context. |
 | `onTitle(title)` | | The page's title: plain text, at most 200 characters. |
 | `onAttention()` | | The page changed while hidden. Once per hidden period. |
+| `onMuted(muted)` | | The person turned the page's sounds off or on. Keep it for the surface if you want it to last. |
 | `onSize(height)` | | The height the page wants, clamped to the bounds. Called in every height mode. |
 | `onRole(role)` | | The person's role, once known: the prop, or what the frame read. A read that failed reports nothing. |
 | `onError(err, stage)` | | `stage` is `"frame"` (the mint failed; nothing is shown) or `"lease"` (the lease was refused; the page still shows). |

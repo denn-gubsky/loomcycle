@@ -13,6 +13,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/fence"
 	"github.com/denn-gubsky/loomcycle/internal/fluid"
+	"github.com/denn-gubsky/loomcycle/internal/fluideffects"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/tools"
 	"github.com/denn-gubsky/loomcycle/internal/workspace/lifecycle"
@@ -57,6 +58,10 @@ type Surface struct {
 	// intake (RFC IH §6.10): the HTTP server. nil refuses op=act.
 	Actor SurfaceAgentActor
 
+	// Effects plays op=effect on the surface's open pages (RFC IR §11); nil
+	// reaches none.
+	Effects SurfaceEffects
+
 	// Docs reads a document's image asset for a tree that names one, and
 	// Media keeps what is pinned (RFC IR §4.2). nil Media refuses store
 	// sources.
@@ -72,11 +77,19 @@ type Surface struct {
 	// posts bounds each surface's posts from its workspace's programs
 	// (RFC HR §3.6), on this replica.
 	posts postRate
+	// plays bounds each surface's op=effect, on this replica.
+	plays postRate
 	// shots bounds each run's snapshots (RFC IE §4.7), on this replica.
 	shots shotRate
 	// awaits bounds each run's concurrent op=await (RFC IH §6.10), on this
 	// replica.
 	awaits awaitSlots
+}
+
+// SurfaceEffects plays effects on a surface's open pages and says how many
+// took them.
+type SurfaceEffects interface {
+	Send(ctx context.Context, t fluid.Tree, p fluideffects.Play) int
 }
 
 // SurfaceStore is what the Surface tool reads and writes in the store.
@@ -103,9 +116,9 @@ func (s *Surface) Description() string {
 		"each without resending the tree; values are typed tokens checked by the runtime, and a colour pair under readable contrast is refused. " +
 		"A node is {id, type, ...props, children?, on?, bind?, from?}; from maps a prop to a JSON Pointer into the data model, so the page redraws it when the data changes " +
 		"(live-data types stat, gauge, clock, chart, table and map; a chart's series and a map's trail name their points by pointer; open and render take an initial data object); " +
-		"on maps a gesture to {event, wake, then?, exclusive?, claim?}, then being patch ops the runtime applies at once when the event fires; on a shared surface, visible_to on a node shows it only to some people, exclusive refuses a gesture on a node changed since the person saw it, and claim lets only the first person take it. What the person does reaches you as messages on <workspace>/events (wake: true, " +
+		"on maps a gesture to {event, wake, then?, exclusive?, claim?, effects?, share?}, then being patch ops the runtime applies at once when the event fires; on a shared surface, visible_to on a node shows it only to some people, exclusive refuses a gesture on a node changed since the person saw it, and claim lets only the first person take it. What the person does reaches you as messages on <workspace>/events (wake: true, " +
 		"which brings you back while you wait) and <workspace>/input (the rest, delivered with your next turn); only values your tree " +
-		"leaves room for get through. snapshot draws the surface as stored in a headless browser and returns its picture and what the page noticed (clipped text, overflow, a picture that did not load), changing nothing. " +
+		"leaves room for get through. effect draws the eye to a node, or plays a sound node, once on the open pages. snapshot draws the surface as stored in a headless browser and returns its picture and what the page noticed (clipped text, overflow, a picture that did not load), changing nothing. " +
 		"Help topic Surface for the node types, and for custom components (type x-<name>, drawn by your file components/<name>.js)."
 }
 
@@ -113,13 +126,15 @@ func (s *Surface) InputSchema() json.RawMessage {
 	return json.RawMessage(`{
 		"type": "object",
 		"properties": {
-			"op":             {"type": "string", "enum": ["open","render","patch","data","feeds","state","close","design","theme","designs","snapshot","share","unshare","persist","adopt","act","await"]},
+			"op":             {"type": "string", "enum": ["open","render","patch","data","feeds","state","close","design","theme","designs","snapshot","share","unshare","persist","adopt","act","await","effect"]},
 			"workspace":      {"type": "string", "description": "The workspace (open it first with Workspace op=open). Every op but designs, act and await needs it, and state without surface."},
 			"surface":        {"type": "string", "description": "state, act, await: the exposure id of a surface another run opened, which you join as an agent member (workspace.surface_join): one your user is a member of, or one whose agent added your run. You act as an agent for your user, never as them, at no more than their role."},
 			"node":           {"type": "string", "description": "act: the node you act on, by id, as op=state with surface shows it."},
 			"value":          {"description": "act: the value the gesture sends, as a person's would (a choice's value, an input's text)."},
 			"seen_rev":       {"type": "integer", "description": "act: the revision you read the node at (op=state's rev); a node marked exclusive changed since is refused."},
 			"after_view":     {"type": "string", "description": "await: the view op=state or op=await with surface last answered; return once what you see differs from it (default: what you see now). A change hidden from you never differs."},
+			"effects":        {"type": "array", "items": {"type": "object"}, "description": "effect: 1 to 8 of {motion: <node id>, attention: pulse|shake|glow, delay_ms?} or {sound: <id of a sound node>, volume?, delay_ms?}, played once now on the pages open on the surface; nothing is stored. Answers delivered, how many pages took them."},
+			"to":             {"type": "array", "items": {"type": "string"}, "description": "effect: only these people's pages, named as in visible_to (owner, participants, viewers, user:<id>, group:<id>); default everyone who sees the nodes."},
 			"timeout_s":      {"type": "integer", "description": "await: how long to wait, at most 600 seconds (default 60)."},
 			"as":             {"type": "object", "description": "snapshot: draw what one person sees on a shared surface: {role: owner|participant|viewer} or {member: <user id>} (a user who holds a role on it); nodes whose visible_to leaves them out are not drawn."},
 			"presence_events": {"type": "boolean", "description": "open, share: also tell you on <workspace>/input, with no wake, when a member comes or goes (at most once a minute each); false stops it. op=state with_members says who is here either way."},
@@ -213,6 +228,9 @@ type surfaceInput struct {
 	// share's opt-in to presence notices (§6.8).
 	As             json.RawMessage `json:"as"`
 	PresenceEvents *bool           `json:"presence_events"`
+	// Effects and To are op=effect's (RFC IR §11).
+	Effects json.RawMessage `json:"effects"`
+	To      []string        `json:"to"`
 }
 
 // surfaceOpArgs lists the arguments each op takes beside op and workspace.
@@ -233,6 +251,8 @@ var surfaceOpArgs = map[string][]string{
 	// RFC IH §6.10: an agent member of a surface another run opened.
 	"act":   {"surface", "node", "name", "value", "seen_rev"},
 	"await": {"surface", "after_view", "timeout_s", "with_data"},
+	// RFC IR §11: effects played once on the open pages.
+	"effect": {"effects", "to"},
 	// RFC HM Amendment 4: a design and its theme, and the built-ins.
 	"design":  {"design", "base_design_rev"},
 	"theme":   {"theme", "base_design_rev"},
@@ -251,7 +271,7 @@ func decodeSurfaceInput(raw json.RawMessage) (surfaceInput, error) {
 	}
 	takes, ok := surfaceOpArgs[in.Op]
 	if !ok {
-		return in, fmt.Errorf("op must be open, render, patch, data, feeds, state, close, design, theme, designs, snapshot, share, unshare, persist, adopt, act or await")
+		return in, fmt.Errorf("op must be open, render, patch, data, feeds, state, close, design, theme, designs, snapshot, share, unshare, persist, adopt, act, await or effect")
 	}
 	var fields map[string]json.RawMessage
 	_ = json.Unmarshal(raw, &fields)
@@ -350,6 +370,8 @@ func (s *Surface) Execute(ctx context.Context, raw json.RawMessage) (tools.Resul
 			return s.withMembers(ctx, row, exp, out), nil
 		}
 		return out, nil
+	case "effect":
+		return s.effect(ctx, row, exp, cur, in), nil
 	case "share":
 		return s.share(ctx, owner, pol, row, exp, in), nil
 	case "unshare":

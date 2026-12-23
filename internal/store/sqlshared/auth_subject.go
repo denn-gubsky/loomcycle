@@ -43,6 +43,7 @@ func authSubjectFamilies() []authSubjectFamily {
 		{store.AuthFamilyAppFamilies, "oauth_refresh_families", "tenant_id = ? AND subject = ?"},
 		{store.AuthFamilySCIMMemberships, "scim_group_members", "tenant_id = ? AND subject = ?"},
 		{store.AuthFamilySCIMUsers, "scim_users", "tenant_id = ? AND subject = ?"},
+		{store.AuthFamilyGateInvitations, "gate_invitations", "tenant_id = ? AND subject = ?"},
 		{store.AuthFamilyGuestMembership, "guest_memberships", "tenant_id = ? AND subject = ?"},
 	}
 }

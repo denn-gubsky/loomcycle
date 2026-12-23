@@ -237,6 +237,32 @@ func TestEffects_AReactionPastTheBoundStopsNoPatch(t *testing.T) {
 	wantRefusal(t, "one more", err, "over 16")
 }
 
+func TestEffects_ShareIsForEffects(t *testing.T) {
+	const b = `{"id":"b","type":"button","text":"Go","on":{"press":{"event":"go","share":true%s}}},{"id":"u","type":"text","visible_to":["owner"]}`
+	_, err := renderRaw(t, effectTree(fmt.Sprintf(b, "")))
+	wantRefusal(t, "share alone", err, "share is for effects")
+	tr, err := renderRaw(t, effectTree(fmt.Sprintf(b, `,"effects":[{"motion":"u","attention":"pulse"}]`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(SharedEffects(tr, "b", "go")) != 1 || SharedEffects(tr, "b", "other") != nil || SharedEffects(tr, "x", "go") != nil {
+		t.Error("the shared effects are the entry's")
+	}
+	other := Viewer{Subject: "bob", Role: "participant"}
+	if h := FindNode(VisibleTree(tr, other), "b").On["press"]; h.Share || len(h.Effects) != 0 {
+		t.Errorf("a view keeps %+v", h)
+	}
+	if got := ShownEffects(tr, other, SharedEffects(tr, "b", "go")); len(got) > 0 {
+		t.Error("bob does not see the target")
+	}
+	if !other.Among([]string{"owner", "user:bob"}) || other.Among([]string{"viewers"}) {
+		t.Error("to names people as visible_to does")
+	}
+	if CheckAudience([]string{"bob"}) == nil || CheckAudience([]string{"group:team"}) != nil {
+		t.Error("an audience is held to visible_to's names")
+	}
+}
+
 // A when from before it was a prop is not read, so a view does not pass on
 // what it may name.
 func TestEffects_AViewDropsAWhenItCannotRead(t *testing.T) {

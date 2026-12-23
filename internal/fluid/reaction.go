@@ -33,21 +33,25 @@ func parseHandlers(raw json.RawMessage, id string, depth int) (map[string]Handle
 			Exclusive bool              `json:"exclusive"`
 			Claim     bool              `json:"claim"`
 			Effects   json.RawMessage   `json:"effects"`
+			Share     bool              `json:"share"`
 		}
 		dec := json.NewDecoder(bytes.NewReader(entries[g]))
 		dec.DisallowUnknownFields()
 		if err := dec.Decode(&h); err != nil {
-			return nil, invalidf("node %q: on %q must be {event, wake?, then?, exclusive?, claim?, effects?}: %v", id, g, err)
+			return nil, invalidf("node %q: on %q must be {event, wake?, then?, exclusive?, claim?, effects?, share?}: %v", id, g, err)
 		}
 		if !namePattern.MatchString(h.Event) {
 			return nil, invalidf("node %q: event name %q: a-z, 0-9 and _, starting with a letter, at most 32", id, h.Event)
 		}
-		handler := Handler{Event: h.Event, Wake: h.Wake, Exclusive: h.Exclusive, Claim: h.Claim}
+		handler := Handler{Event: h.Event, Wake: h.Wake, Exclusive: h.Exclusive, Claim: h.Claim, Share: h.Share}
 		if len(h.Effects) > 0 && !isNull(h.Effects) {
 			var err error
 			if handler.Effects, err = parseEffects(h.Effects); err != nil {
 				return nil, invalidf("node %q: on %q: %v", id, g, err)
 			}
+		}
+		if h.Share && len(handler.Effects) == 0 {
+			return nil, invalidf("node %q: on %q: share is for effects, and there are none", id, g)
 		}
 		if h.Then != nil {
 			if len(h.Then) == 0 || len(h.Then) > MaxPatchOps {

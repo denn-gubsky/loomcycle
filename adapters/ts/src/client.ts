@@ -206,6 +206,9 @@ import type {
   GuestsResponse,
   AdmitGuestBody,
   UpdateGuestBody,
+  GateInvitation,
+  GateInvitationsResponse,
+  CreateGateInvitationBody,
   MyTenantsResponse,
   MintedUserToken,
   TokenSurface,
@@ -2928,6 +2931,49 @@ export class LoomcycleClient {
     return deleteRequest(
       this.ctx,
       this.aclPath(`/v1/_users/guests/${encodeURIComponent(subject)}`, opts?.tenant),
+      { signal: opts?.signal },
+    );
+  }
+
+  // ---- RFC IV: gate invitations — a person invited to an OIDC gate by address ----
+  //
+  // For a tenant operator, or an admin (`opts.tenant`). The first sign-in that
+  // proves the address binds the person's provider account to the invited
+  // user; the address is not asked again. loomcycle sends no mail.
+
+  /** The tenant's gate invitations that were neither used nor ended
+   *  (`GET /v1/_users/invitations`); `all: true` adds the rest. */
+  async listGateInvitations(
+    opts?: { tenant?: string; all?: boolean; signal?: AbortSignal },
+  ): Promise<GateInvitationsResponse> {
+    const path = this.aclPath("/v1/_users/invitations", opts?.tenant, opts?.all ? { all: "1" } : undefined);
+    return jsonFetch<GateInvitationsResponse>(this.ctx, path, opts);
+  }
+
+  /** Invite a person to an identity gate by address
+   *  (`POST /v1/_users/invitations`), as an existing user (`subject`) or a new
+   *  one (`create`). 400 `gate_takes_no_invitations` when the gate's identity
+   *  map does not set `invitations: true`, 409 `invite_exists` when the address
+   *  has a live invitation there, 409 `identity_exists` when the user is linked
+   *  at the gate already. */
+  async createGateInvitation(
+    body: CreateGateInvitationBody,
+    opts?: { tenant?: string; signal?: AbortSignal },
+  ): Promise<GateInvitation> {
+    return postJSON<GateInvitation>(this.ctx, this.aclPath("/v1/_users/invitations", opts?.tenant), body, {
+      signal: opts?.signal,
+    });
+  }
+
+  /** End an invitation (`DELETE /v1/_users/invitations/{id}`, 204). Safe to
+   *  repeat; 409 `invite_used` when the person signed in with it. */
+  async endGateInvitation(
+    id: string,
+    opts?: { tenant?: string; signal?: AbortSignal },
+  ): Promise<void> {
+    return deleteRequest(
+      this.ctx,
+      this.aclPath(`/v1/_users/invitations/${encodeURIComponent(id)}`, opts?.tenant),
       { signal: opts?.signal },
     );
   }

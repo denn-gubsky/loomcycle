@@ -137,6 +137,7 @@ const (
 	roleVideo
 	roleAudio
 	roleCaptions
+	roleSound
 	// roleAny takes what any other role does: a reaction's update, whose
 	// node's type is not known until it applies.
 	roleAny
@@ -151,6 +152,8 @@ func (r sourceRole) takesFile(p string) (ok bool, takes string) {
 	case roleAudio:
 		// An audio may play the sound of a video container.
 		return workspaceFile(p, AudioTypes) || workspaceFile(p, VideoTypes), "a sound of the workspace: a relative path ending .m4a, .mp3, .ogg, .oga, .opus, .wav, .mp4 or .webm and no dot-file"
+	case roleSound:
+		return workspaceFile(p, soundTypes), "a sound of the workspace: a relative path ending .mp3, .ogg, .oga, .opus or .wav and no dot-file"
 	case roleCaptions:
 		return workspaceFile(p, captionTypes), "a WebVTT file of the workspace: a relative path ending .vtt and no dot-file"
 	case roleAny:
@@ -433,6 +436,8 @@ const (
 	SiteClip
 	// SiteCaptions: a video's captions.
 	SiteCaptions
+	// SiteSound: what a sound node holds.
+	SiteSound
 	// SiteUpdate: the src a reaction's update would set on a node the tree
 	// does not hold.
 	SiteUpdate
@@ -499,9 +504,12 @@ func SourceSites(t Tree) []SourceSite {
 // EditSources is SourceSites for a caller that sets some: write puts what it
 // set into the tree.
 func EditSources(t Tree) (out []SourceSite, write func() error) {
-	known, clips, kinds := map[string]bool{}, map[string]string{}, idKinds(t)
+	known, clips, sounds, kinds := map[string]bool{}, map[string]string{}, map[string]bool{}, idKinds(t)
 	walkPrepared(t, func(n *Node) {
 		known[n.ID] = true
+		if n.Type == TypeSound {
+			sounds[n.ID] = true
+		}
 		if isClip(n) && clips[n.ID] != TypeVideo {
 			clips[n.ID] = n.Type
 		}
@@ -542,6 +550,8 @@ func EditSources(t Tree) (out []SourceSite, write func() error) {
 			add(n.Props, n.ID, SitePicture, false)
 		case isClip(n):
 			add(n.Props, n.ID, SiteClip, true)
+		case n.Type == TypeSound:
+			add(n.Props, n.ID, SiteSound, false)
 		}
 	}, func(op PatchOp) {
 		if updatesText(kinds, op) {
@@ -551,10 +561,12 @@ func EditSources(t Tree) (out []SourceSite, write func() error) {
 		switch {
 		case clips[op.ID] != "":
 			role = SiteClip
+		case sounds[op.ID]:
+			role = SiteSound
 		case !known[op.ID]:
 			role = SiteUpdate
 		}
-		add(op.Props, op.ID, role, role != SitePicture)
+		add(op.Props, op.ID, role, role == SiteClip || role == SiteUpdate)
 	})
 	return out, write
 }

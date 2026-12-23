@@ -72,6 +72,10 @@ export interface SurfaceFrameProps {
   locale?: string;
   /** Default: the browser's `prefers-reduced-motion`, live. */
   reducedMotion?: boolean;
+  /** Whether the page's sounds are off: the choice kept from `onMuted`. The
+   *  person may change it on the page, which holds until this prop changes.
+   *  Default: the page's own, on. */
+  muted?: boolean;
   /** The host's design tokens, name → CSS value (`accent`, `bg`, `fg`, …). */
   tokens?: HostTokens;
 
@@ -105,6 +109,9 @@ export interface SurfaceFrameProps {
   onTitle?: (title: string) => void;
   /** The page changed while it was told hidden; once per hidden period. */
   onAttention?: () => void;
+  /** The person turned the page's sounds off or on; keep it for this surface
+   *  and pass it as `muted` the next time. */
+  onMuted?: (muted: boolean) => void;
   /** The height the page wants, already clamped to the bounds. */
   onSize?: (height: number) => void;
   /** The person's role on the page, once known: the `role` prop, or what
@@ -151,8 +158,8 @@ function useLatest<T>(value: T): { readonly current: T } {
  * draws the page in an `<iframe sandbox="allow-scripts">` (never
  * `allow-same-origin`, so the page runs in an opaque origin and reaches
  * nothing of the host's), and speaks the client half of the `fluidHost: 1`
- * protocol. From the page it takes only `ready`, `size`, `title` and
- * `attention`, each as data.
+ * protocol. From the page it takes only `ready`, `size`, `title`,
+ * `attention` and `mute`, each as data.
  */
 export function SurfaceFrame(props: SurfaceFrameProps) {
   const {
@@ -183,6 +190,7 @@ export function SurfaceFrame(props: SurfaceFrameProps) {
     onReady: props.onReady,
     onTitle: props.onTitle,
     onAttention: props.onAttention,
+    onMuted: props.onMuted,
     onSize: props.onSize,
     onRole: props.onRole,
     onError: props.onError,
@@ -276,6 +284,11 @@ export function SurfaceFrame(props: SurfaceFrameProps) {
     return () => ro.disconnect();
   }, [src]);
 
+  // The host's choice, and the person's since: a context is sent again for
+  // any change in it, and must not undo what they pressed.
+  const [muted, setMuted] = useState(props.muted);
+  useEffect(() => setMuted(props.muted), [props.muted, exposureId]);
+
   const context: HostContext = {
     color_scheme: colorScheme ?? (prefersDark ? "dark" : "light"),
     locale: locale ?? (typeof navigator !== "undefined" ? navigator.language : "") ?? "",
@@ -284,6 +297,7 @@ export function SurfaceFrame(props: SurfaceFrameProps) {
     reduced_motion: reducedMotion ?? prefersReduced,
   };
   const sentTokens = hostTokens(tokens);
+  if (muted !== undefined) context.muted = muted;
   if (sentTokens) context.tokens = sentTokens;
   const contextKey = JSON.stringify(context);
 
@@ -377,6 +391,10 @@ export function SurfaceFrame(props: SurfaceFrameProps) {
           break;
         case "attention":
           callbacks.current.onAttention?.();
+          break;
+        case "mute":
+          setMuted(msg.muted);
+          callbacks.current.onMuted?.(msg.muted);
           break;
       }
     };

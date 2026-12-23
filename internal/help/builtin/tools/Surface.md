@@ -52,7 +52,7 @@ A node is `{"id", "type", ...props, "children"?, "on"?, "bind"?, "from"?}`.
   you change it: the page morphs it to its new place and content. A new id
   enters, a missing one leaves.
 - `on`: a gesture to `{"event": "<name>", "wake": true|false, "then"?: [...],
-  "exclusive"?: true, "claim"?: true, "effects"?: [...]}`. Name events `a-z0-9_`, starting
+  "exclusive"?: true, "claim"?: true, "effects"?: [...], "share"?: true}`. Name events `a-z0-9_`, starting
   with a letter. `then` is a prepared reaction (below); `exclusive` and
   `claim` hold a gesture against other people's (Several people at once,
   below).
@@ -70,11 +70,17 @@ A node is `{"id", "type", ...props, "children"?, "on"?, "bind"?, "from"?}`.
   all the time (at most 8 nodes). An `update` replaces the whole prop.
   People may have motion turned off: never let it be the only sign.
 - `effects`, on an `on` entry: 1 to 8 of `{"motion": <node id>, "attention":
-  "pulse" | "shake" | "glow", "delay_ms"?: 0..5000}`, which the page plays
-  at the person's gesture without you. `when`, on any node but an `x-` one:
+  "pulse" | "shake" | "glow", "delay_ms"?: 0..5000}` or `{"sound": <id of a
+  sound node>, "volume"?: 0..1, "delay_ms"?}`, which the page plays at the
+  person's gesture without you. `when`, on any node but an `x-` one:
   at most 2 of `{"path": <JSON Pointer into the data>, "on": "change" |
   "rise" | "fall" | "equals", "value"?: <for equals>, "effects": [...]}`,
   played when the data changes so. Each names a node of the tree.
+  `"share": true` beside `effects` plays them for the surface's other
+  people too, once the event is accepted. To play some yourself, once:
+  `{"op":"effect","workspace","effects":[...],"to"?:["user:<id>",...]}`,
+  which stores nothing and answers `delivered`, the pages of this replica
+  that took it (help topic Surface/effect).
 
 The types:
 
@@ -93,6 +99,7 @@ The types:
 | `gallery` | `label`, `layout` (`grid` or `row`), `columns` (1-6, default 3), `aspect` (default `1:1`); children: `image` nodes only, at most 60. The person enlarges one and steps through the rest, with no event | — |
 | `video` | `src` (a source: `{"volume": {"name", "path"}}`, `{"document": {"scope", "chunk_id"}}`, `{"inbox": path}`, `{"file": path}`), or `sources` [{`src`, `type`}] (1-3, the browser plays the first it can: MP4 H.264+AAC, then WebM VP9); `label`, `poster` (a picture's source; `op=snapshot` draws it), `captions` [{`src`, `lang`, `label`, `default`}] (WebVTT), `controls` (default true), `autoplay` (starts silent, on screen only), `loop`, `muted`, `start`, `end` (seconds), `fit`, `aspect`. Only where the operator turned video on | `play`, `pause`, `seek`: the position in seconds; `ended`: none. Only what the person did, and the end; an event name for each |
 | `audio` | `src` or `sources` (M4A, MP3, Ogg Opus, WAV); `label`, `controls`, `autoplay` (once the person has acted on the page), `loop`, `muted`, `start`, `end` | as `video` |
+| `sound` | `src` (MP3, Ogg Opus or WAV; short), `volume` 0 to 1, `label`; drawn as nothing, played by an effect; at most 16 | |
 | `progress` | `value`, `max` (default 1) | — |
 | `badge` | `text`, `tone` (`good`, `warn`, `bad`) | — |
 | `stat` | `label`, `value`, `delta` (an arrow and tone from its sign), `good` (`up`, `down`: which way is good), `spark` (an array of numbers, a small line), `format` | — |

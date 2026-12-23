@@ -150,7 +150,7 @@ The agent receives `{"node": "answers", "name": "reveal", "value": {"animal": "a
 
 ## See also
 
-- Help topics `Surface`, `Surface/open`, `Surface/render`, `Surface/patch`, `Surface/data`, `Surface/feeds`, `Surface/state`, `Surface/close` and `workspace-channels` (`Context op=help topic=…`).
+- Help topics `Surface`, `Surface/open`, `Surface/render`, `Surface/patch`, `Surface/data`, `Surface/effect`, `Surface/feeds`, `Surface/state`, `Surface/close` and `workspace-channels` (`Context op=help topic=…`).
 - The workspaces guide: "Showing a page to the user", "Talking to the programs: workspace channels" and the egress routes a workspace holds.
 - The configuration reference: `workspace.surface`, `workspace.link`, `workspace.expose` and `channel_listen`, and an agent's `workspace.feed_tools`.
 - The scheduled runs and inbound webhooks guides, for `on_complete` hooks and `include_result`.

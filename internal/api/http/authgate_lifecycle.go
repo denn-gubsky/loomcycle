@@ -200,8 +200,8 @@ func (s *Server) recordLockKept(ctx context.Context, tenant, subject, by, what, 
 
 // AuthLifecycleSweep runs one tick of the removal policy: users dormant past
 // dormant_after are removed, guest memberships that no longer stand are ended
-// (RFC IP), and every removal with a stage due advances by
-// exactly one stage. Errors are logged per user and retried next tick.
+// (RFC IP), expired gate invitations too and spent ones deleted (RFC IV), and every
+// removal with a stage due advances by exactly one stage. Errors are logged per user and retried next tick.
 func (s *Server) AuthLifecycleSweep(ctx context.Context, now time.Time) {
 	if s.store == nil {
 		return
@@ -232,6 +232,8 @@ func (s *Server) AuthLifecycleSweep(ctx context.Context, now time.Time) {
 		}
 	}
 	s.sweepGuests(ctx, now)
+	s.sweepInvitations(ctx, now)
+	s.deleteSpentInvitations(ctx, now)
 	for i := 0; i < lifecycleBatches; i++ {
 		due, err := s.store.AuthRemovalDue(ctx, now, lifecycleBatch)
 		if err != nil {

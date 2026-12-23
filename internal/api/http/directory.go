@@ -18,6 +18,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/directory"
@@ -59,7 +60,12 @@ func (s *Server) handleInspectUser(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, "inspect_failed", err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, inspectUserView{Inspection: ins, GitAuthor: s.gitAuthorOf(r.Context(), tenant, subject)})
+	invitations, err := s.store.GateInvitationCountLive(r.Context(), tenant, subject, time.Now())
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, "inspect_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, inspectUserView{Inspection: ins, GitAuthor: s.gitAuthorOf(r.Context(), tenant, subject), Invitations: invitations})
 }
 
 // inspectUserView is the inspection plus, under git.author mode user, the
@@ -68,6 +74,8 @@ func (s *Server) handleInspectUser(w http.ResponseWriter, r *http.Request) {
 type inspectUserView struct {
 	directory.Inspection
 	GitAuthor *useraddr.Author `json:"git_author,omitempty"`
+	// Invitations counts the user's live gate invitations (RFC IV).
+	Invitations int `json:"invitations,omitempty"`
 }
 
 // handleListTenants serves GET /v1/_tenants.

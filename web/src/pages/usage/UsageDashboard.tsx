@@ -397,6 +397,7 @@ export default function UsageDashboard() {
   const tableTotal = tableRows.reduce((s, r) => s + measureOf(r, measure), 0);
   const hasAudio = tableRows.some((r) => (r.audio_seconds ?? 0) > 0);
   const hasChars = tableRows.some((r) => (r.input_chars ?? 0) > 0);
+  const hasPieces = tableRows.some((r) => (r.pieces ?? 0) > 0);
   const speed = tab === "models" && data?.speed?.length ? speedByModel(data.speed) : undefined;
   const now = new Date();
   const budgetOf = (r: UsageAggregate): Budget | undefined => {
@@ -442,7 +443,7 @@ export default function UsageDashboard() {
       : undefined;
 
   const exportCSV = () => {
-    const header = [CSV_NOUN[noun], "input", "output", "cache", ...(hasAudio ? ["audio_minutes"] : []), ...(hasChars ? ["characters"] : []), "calls", "unpriced_calls", "cost", "currency"];
+    const header = [CSV_NOUN[noun], "input", "output", "cache", ...(hasAudio ? ["audio_minutes"] : []), ...(hasChars ? ["characters"] : []), ...(hasPieces ? ["files_made"] : []), "calls", "unpriced_calls", "cost", "currency"];
     const body = tableRows.map((r) => [
       spec.label(r, names, words),
       r.input_tokens,
@@ -450,6 +451,7 @@ export default function UsageDashboard() {
       r.cache_creation_tokens + r.cache_read_tokens,
       ...(hasAudio ? [((r.audio_seconds ?? 0) / 60).toFixed(2)] : []),
       ...(hasChars ? [r.input_chars ?? 0] : []),
+      ...(hasPieces ? [r.pieces ?? 0] : []),
       r.call_count,
       r.unpriced_calls,
       r.cost.toFixed(6),
@@ -806,6 +808,7 @@ export default function UsageDashboard() {
                       <th className="num">{t("cost.usage.col.cache")}</th>
                       {hasAudio && <th className="num">{t("cost.usage.col.audio")}</th>}
                       {hasChars && <th className="num">{t("cost.usage.col.characters")}</th>}
+                      {hasPieces && <th className="num">{t("cost.usage.col.pieces")}</th>}
                       <th className="num">{t("cost.usage.col.calls")}</th>
                       <th className="num">{t("cost.usage.col.cost")}</th>
                       <th className="num">{t("cost.usage.col.share")}</th>
@@ -849,6 +852,7 @@ export default function UsageDashboard() {
                         {hasChars && (
                           <td className="num">{(r.input_chars ?? 0) > 0 ? formatMeasure(r.input_chars ?? 0, "chars", undefined, nw) : "—"}</td>
                         )}
+                        {hasPieces && <td className="num">{(r.pieces ?? 0) > 0 ? nw.f.number(r.pieces ?? 0) : "—"}</td>}
                         <td className="num">
                           {nw.f.number(r.call_count)}
                           {r.unpriced_calls > 0 && (
@@ -956,6 +960,7 @@ function ItemDetail(props: {
             [t("cost.usage.col.cache"), tokens(r.cache_creation_tokens + r.cache_read_tokens)],
             [t("cost.usage.col.audio"), (r.audio_seconds ?? 0) > 0 ? formatMeasure((r.audio_seconds ?? 0) / 60, "audio", undefined, nw) : null],
             [t("cost.usage.col.characters"), (r.input_chars ?? 0) > 0 ? formatMeasure(r.input_chars ?? 0, "chars", undefined, nw) : null],
+            [t("cost.usage.col.pieces"), (r.pieces ?? 0) > 0 ? nw.f.number(r.pieces ?? 0) : null],
             [
               t("cost.usage.col.typical"),
               s ? t("cost.usage.item.typical", { duration: formatMs(s.duration_p50_ms, nw), count: s.calls }) : null,

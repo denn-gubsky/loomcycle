@@ -239,8 +239,11 @@ type oggPage struct {
 
 const (
 	oggHeader = 27
-	oggFirst  = 0x02 // header flags: the first and last page of a stream
-	oggLast   = 0x04
+	// Header flags: the page begins inside a packet, is the first of its
+	// stream, is the last.
+	oggContinued = 0x01
+	oggFirst     = 0x02
+	oggLast      = 0x04
 )
 
 func (s *clip) oggPageAt(off int64) (oggPage, error) {
@@ -263,6 +266,50 @@ func (s *clip) oggPageAt(off int64) (oggPage, error) {
 	return p, err
 }
 
+// opusSamples is how many samples of 48 kHz the packets that begin on the page
+// decode to, and whether its last one goes on in the next page; open says that
+// the page before ended so.
+func (p oggPage) opusSamples(open bool) (n uint64, goesOn bool) {
+	begins := !open || p.b[5]&oggContinued == 0
+	at := p.payload
+	for _, lace := range p.b[oggHeader:p.payload] {
+		if begins {
+			n += opusPacketSamples(p.b[at : at+int(lace)])
+		}
+		at += int(lace)
+		begins = lace < 255
+	}
+	return n, p.payload > oggHeader && !begins || p.payload == oggHeader && open
+}
+
+// opusPacketSamples is how long the packet beginning with b plays, by its
+// first bytes (RFC 6716 §3.1): the length of a frame, and how many.
+func opusPacketSamples(b []byte) uint64 {
+	const longest = 5760 // 120 ms
+	if len(b) == 0 {
+		return longest
+	}
+	var frame uint64
+	switch config := b[0] >> 3; {
+	case config < 12:
+		frame = [...]uint64{480, 960, 1920, 2880}[config&3]
+	case config < 16:
+		frame = [...]uint64{480, 960}[config&1]
+	default:
+		frame = 120 << (config & 3)
+	}
+	switch b[0] & 3 {
+	case 0:
+		return frame
+	case 1, 2:
+		return 2 * frame
+	}
+	if len(b) < 2 {
+		return longest
+	}
+	return min(frame*uint64(b[1]&63), longest)
+}
+
 // walkOgg takes one Opus stream (RFC 7845). Its second packet, OpusTags, is
 // rewritten as one with no vendor and no comments, padded with zeros, and the
 // checksums of the pages it is on are made again.
@@ -278,7 +325,8 @@ func walkOgg(s *clip) error {
 	serial, preSkip := string(first.b[14:18]), uint64(binary.LittleEndian.Uint16(head[10:]))
 	off := int64(len(first.b))
 	tags, started, ended := false, false, false
-	var last uint64
+	var last, decoded uint64
+	open := false // a packet goes on in the next page
 	for pages := 0; off < s.size; pages++ {
 		p, err := s.oggPageAt(off)
 		if err != nil {
@@ -294,10 +342,22 @@ func walkOgg(s *clip) error {
 		}
 		ended = p.b[5]&oggLast != 0
 		off += int64(len(p.b))
+		// A reader that checks a page's sum skips a damaged one and looks for
+		// the next inside it, where whole pages may lie uncounted.
+		if s.whole {
+			b := bytes.Clone(p.b)
+			clear(b[22:26])
+			if oggCRC(b) != binary.LittleEndian.Uint32(p.b[22:]) {
+				return malformed("ogg: a damaged page at %d", p.off)
+			}
+		}
 		if tags {
 			if g := binary.LittleEndian.Uint64(p.b[6:]); g != 1<<64-1 {
 				last = max(last, g)
 			}
+			var n uint64
+			n, open = p.opusSamples(open)
+			decoded += n
 			continue
 		}
 		var fill []byte
@@ -326,6 +386,7 @@ func walkOgg(s *clip) error {
 		return malformed("ogg: no OpusTags")
 	}
 	s.info.MediaType, s.info.AudioCodec = TypeOgg, "opus"
+	s.decodedMS = int64(decoded / 48)
 	return s.setDuration(max(last, preSkip)-preSkip, 48000)
 }
 

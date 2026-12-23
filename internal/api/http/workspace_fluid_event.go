@@ -16,6 +16,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
 	"github.com/denn-gubsky/loomcycle/internal/fluid"
+	"github.com/denn-gubsky/loomcycle/internal/fluideffects"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 	"github.com/denn-gubsky/loomcycle/internal/workspacelink"
 	"github.com/denn-gubsky/loomcycle/internal/wsspec"
@@ -168,6 +169,9 @@ func (s *Server) fluidEvent(ctx context.Context, in fluidEventIn) workspacelink.
 		// never reached the agent.
 		commit.release(ctx)
 	}
+	if a.Status == http.StatusAccepted {
+		s.fluidShareEffects(ctx, in, m)
+	}
 	if in.e.Parked() && channel == fluid.ChannelEvents && a.Status == http.StatusAccepted && in.starter != nil {
 		// The event is queued: with on_event start it may also start the
 		// owner's run (RFC IH §6.13.4). Whatever happens to the start, the
@@ -177,6 +181,21 @@ func (s *Server) fluidEvent(ctx context.Context, in fluidEventIn) workspacelink.
 		}
 	}
 	return a
+}
+
+// fluidShareEffects plays an accepted event's effects on the pages of the
+// surface's other people, when its entry says share. The person's own page
+// has played them already; an agent member has none.
+func (s *Server) fluidShareEffects(ctx context.Context, in fluidEventIn, m fluid.Message) {
+	list := fluid.SharedEffects(in.stored, m.Node, m.Name)
+	if len(list) == 0 {
+		return
+	}
+	play := fluideffects.Play{Exposure: in.e.ID, Effects: list}
+	if in.person.Agent == "" {
+		play.NotSubject = in.claimer
+	}
+	s.fluidEffects.Send(ctx, in.stored, play)
 }
 
 // agentClaimer is who an agent member's claim is recorded for: its own

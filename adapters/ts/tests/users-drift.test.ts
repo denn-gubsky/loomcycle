@@ -75,6 +75,7 @@ const MANAGE = "internal/api/http/authgate_manage.go";
 const EXTERNAL = "internal/api/http/authgate_external.go";
 
 const GUESTS = "internal/api/http/guests.go";
+const INVITATIONS = "internal/api/http/gate_invitations.go";
 
 /** TS interface → the Go struct whose JSON it receives (or, for a request
  *  body, the struct the server decodes it into), and the Go keys the TS
@@ -87,6 +88,9 @@ const PAIRS: Array<[string, [string, string], string[]?]> = [
   ["Guest", [GUESTS, "wireGuest"]],
   ["AdmitGuestBody", [GUESTS, "admitGuestRequest"]],
   ["UpdateGuestBody", [GUESTS, "updateGuestRequest"]],
+  ["GateInvitation", [INVITATIONS, "wireGateInvitation"]],
+  ["CreateGateInvitationBody", [INVITATIONS, "createInvitationRequest"]],
+  ["CreateGateInvitationUser", [INVITATIONS, "createInvitationUser"]],
   ["MyTenant", ["internal/api/http/guest_entry.go", "wireMyTenant"]],
   ["UserIdentity", [LINK, "wireUserIdentity"]],
   ["AppSignIn", ["internal/connector/connector.go", "AppSignIn"]],

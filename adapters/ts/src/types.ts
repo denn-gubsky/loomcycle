@@ -2664,6 +2664,8 @@ export interface DirectoryInspection {
   /** Who this person's commits name as author. Present only under
    *  `git.author.mode: user` (RFC IF). */
   git_author?: GitAuthor;
+  /** How many live gate invitations the user has (RFC IV); absent for none. */
+  invitations?: number;
 }
 
 /** The author a commit made for a person names (RFC IF): the display name,
@@ -4067,6 +4069,55 @@ export interface UpdateGuestBody {
   /** RFC3339, or null to remove the expiry. */
   expires_at?: string | null;
   note?: string;
+}
+
+/** One invitation for an identity gate (RFC IV, /v1/_users/invitations): the
+ *  person who proves they hold `email` at their first sign-in is `subject`. It
+ *  holds no secret. */
+export interface GateInvitation {
+  id: string;
+  tenant_id: string;
+  gate: string;
+  /** Trimmed and lower-cased. */
+  email: string;
+  subject: string;
+  note: string;
+  created_at: string;
+  created_by: string;
+  expires_at: string;
+  /** When a sign-in used it, and the provider's id of the account that did. */
+  used_at?: string;
+  used_subject?: string;
+  /** When it was ended unused. */
+  ended_at?: string;
+  /** Whether a sign-in can still use it. */
+  live: boolean;
+}
+
+export interface GateInvitationsResponse {
+  invitations: GateInvitation[];
+}
+
+/** Give `subject` or `create`, not both. */
+export interface CreateGateInvitationBody {
+  gate: string;
+  email: string;
+  /** An existing user of the tenant with no identity at the gate. */
+  subject?: string;
+  /** Make the user in the same call. */
+  create?: CreateGateInvitationUser;
+  /** RFC3339, at most 30 days ahead; 7 days when left out. */
+  expires_at?: string;
+  /** One line, at most 500 characters. */
+  note?: string;
+}
+
+export interface CreateGateInvitationUser {
+  /** `inv-<random>` when left out. */
+  subject?: string;
+  /** "isolated" when left out. */
+  access_mode?: "tenant" | "isolated" | (string & {});
+  groups?: string[];
 }
 
 /** One tenant the caller can work in (GET /v1/_me/tenants). */
@@ -9928,8 +9979,9 @@ export interface UsageAggregate {
   /** operator | tenant | user */
   credential_source?: string;
   /** chat | gateway | consolidation | rerank | decision | compaction | recap |
-   *  unit_generation | image_description | embedding | ocr | stt | tts — set
-   *  when grouped by `purpose`. */
+   *  unit_generation | image_description | embedding | ocr | stt | tts |
+   *  image_generation | sound_generation | music_generation — set when grouped
+   *  by `purpose`. */
   purpose?: string;
   tier?: string;
   user_tier?: string;
@@ -9955,9 +10007,12 @@ export interface UsageAggregate {
   currency?: string;
   call_count: number;
   unpriced_calls: number;
-  /** Seconds of audio the group's speech calls transcribed (stt) or produced
-   *  (tts), the unit a per-minute price is computed from; absent when it has none. */
+  /** Seconds of audio the group's calls transcribed (stt), spoke (tts) or made
+   *  (sounds and music), the unit a per-minute price is computed from; absent
+   *  when it has none. */
   audio_seconds?: number;
+  /** Pictures, sounds and pieces of music generation calls made; absent when none. */
+  pieces?: number;
 }
 
 export interface UsageReportResponse {

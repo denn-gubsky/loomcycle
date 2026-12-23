@@ -505,6 +505,11 @@ func UserDeleteUnbind(ctx context.Context, db DB, tenantID, subject string) (boo
 		if _, err := tx.Exec(ctx, `DELETE FROM guest_memberships WHERE tenant_id = ? AND subject = ?`, tenantID, subject); err != nil {
 			return err
 		}
+		// So do the user's gate invitations (RFC IV): an address invited as
+		// this user must not sign in as whoever is given the subject next.
+		if _, err := tx.Exec(ctx, `DELETE FROM gate_invitations WHERE tenant_id = ? AND subject = ?`, tenantID, subject); err != nil {
+			return err
+		}
 		b, err := tx.Exec(ctx, `UPDATE acl_bindings SET retired_at = ?
 			WHERE tenant_id = ? AND subject_kind = 'user' AND subject_id = ? AND retired_at IS NULL`,
 			tx.Dialect().TimeArg(time.Now().UTC()), tenantID, subject)

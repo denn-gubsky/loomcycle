@@ -32,6 +32,21 @@ func TestShell_ADataChangeWaitsForItsTree(t *testing.T) {
 	runClipHarness(t, motionPrelude+effectsPrelude+effectsOrderJS, false, false, browserOptions{})
 }
 
+// What the stream sends plays once, on a node that came just before it too.
+func TestShell_ASentEffectPlays(t *testing.T) {
+	runClipHarness(t, motionPrelude+effectsPrelude+`
+  await draw([text("t")]);
+  const send = (effects) => window.__emit("effect", { effects });
+  send([fx("t", "shake"), fx("gone", "pulse")]);
+  check(eye("t") === 1, "it plays, got " + eye("t"));
+  send([fx("t", "nope")]); send("x"); window.__emit("effect", null);
+  window.__emit("snapshot", { rev: ++rev, closed: false, tree: { id: "s", type: "screen", children: [text("t"), text("fresh")] } });
+  send([fx("fresh", "glow")]);
+  check(await until(() => eye("fresh") === 1), "one on a node that is not drawn yet waits for it");
+  check(eye("t") === 1, "and nothing plays twice");
+`, false, false, browserOptions{})
+}
+
 // A feed that changes many nodes nobody sees takes no room from a press.
 func TestShell_ABusyFeedLeavesRoomForAGesture(t *testing.T) {
 	runClipHarness(t, motionPrelude+effectsPrelude+effectsBusyJS, false, false, browserOptions{})

@@ -561,7 +561,7 @@ func surfaceCursorKey(r store.WorkspaceRow, name, runID string) store.ChannelCur
 
 // copySurfaceAssets copies the pictures, component scripts and clips e's
 // tree names from r into the core (D24): only those, each within its own
-// bound, all within persist.max_asset_mb. Clips come last, so a large one
+// bound, all within persist.max_asset_mb. Sounds and clips come last, so a large one
 // takes no picture's room. One the copy cannot take is left out.
 func (m *Manager) copySurfaceAssets(ctx context.Context, r store.WorkspaceRow, e store.WorkspaceExposure) {
 	tree, err := fluid.ParseTree([]byte(*e.FluidTree))
@@ -581,7 +581,13 @@ func (m *Manager) copySurfaceAssets(ctx context.Context, r store.WorkspaceRow, e
 	for _, name := range fluid.ComponentNames(tree) {
 		files = append(files, want{"components/" + name + ".js", "text/javascript; charset=utf-8", maxComponentAsset})
 	}
+	clips := fluid.SoundFiles(tree)
 	for _, p := range fluid.ClipFiles(tree) {
+		if !slices.Contains(clips, p) { // a file may be both
+			clips = append(clips, p)
+		}
+	}
+	for _, p := range clips {
 		if mt := fluid.ClipFileType(p); mt != "" {
 			files = append(files, want{p, mt, m.persist.MaxAssetBytes})
 		}

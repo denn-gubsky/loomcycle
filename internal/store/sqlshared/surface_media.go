@@ -59,9 +59,9 @@ func SurfaceMediaPut(ctx context.Context, db DB, m store.SurfaceMedia, maxTenant
 			if err := reserveSurfaceMedia(ctx, tx, m.TenantID, m.Size, maxTenantBytes); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx, `INSERT INTO surface_media (tenant_id, sha256, media_type, size, width, height, frames, data, created_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				m.TenantID, m.SHA256, m.MediaType, m.Size, m.Width, m.Height, m.Frames, m.Data, d.TimeArg(now)); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO surface_media (tenant_id, sha256, media_type, size, width, height, frames, duration_ms, data, created_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				m.TenantID, m.SHA256, m.MediaType, m.Size, m.Width, m.Height, m.Frames, m.DurationMS, m.Data, d.TimeArg(now)); err != nil {
 				return fmt.Errorf("surface_media insert: %w", err)
 			}
 		}
