@@ -34,6 +34,13 @@ type OutboundWebhook struct {
 	// URL is https on the default port, with no user, query or fragment. A
 	// path segment may be a placeholder, "{name}", naming a path parameter.
 	URL string `json:"url"`
+	// URLCredential, "$cred:<name>", names a stored credential whose value
+	// is the whole URL to call, query included: for an endpoint whose URL is
+	// itself the secret (a Teams workflow, a Slack or Discord incoming
+	// webhook). URL is then only the public part, and every attempt holds
+	// the value to it (SecretURL). It leaves a caller no part of the URL to
+	// fill: no params, no placeholders.
+	URLCredential string `json:"url_credential,omitempty"`
 	// Method is POST (the default), PUT, PATCH, GET or DELETE.
 	Method string `json:"method,omitempty"`
 	// Auth is the credential the request carries, if any.
@@ -142,6 +149,7 @@ const (
 	maxOutboundPatternLen     = 256
 	maxOutboundDescriptionLen = 1024
 	maxOutboundEnumValues     = 64
+	maxOutboundSecretURLLen   = 2048
 )
 
 var outboundMethods = []string{"POST", "PUT", "PATCH", "GET", "DELETE"}
@@ -244,14 +252,17 @@ func (p OutboundWebhookParam) IsRequired() bool {
 }
 
 // CredentialRefs are the names of the stored credentials the request uses:
-// the ones it sends (auth and header values) and the signing secret, sorted
-// and without duplicates. The signing secret is never sent, but it is held to
+// the ones it sends (the URL, auth and header values) and the signing secret,
+// sorted and without duplicates. The signing secret is never sent, but it is held to
 // the same rule as one that is (restricted to URLs covering the webhook's):
 // a signature is a MAC under the key over a body the receiver knows, so a
 // definition free to name any credential as its signing secret could collect
 // MACs under a key stored for another destination.
 func (w OutboundWebhook) CredentialRefs() []string {
 	seen := map[string]bool{}
+	if name, ok := credential.ParseRef(w.URLCredential); ok {
+		seen[name] = true
+	}
 	if name, ok := credential.ParseRef(w.Auth.Credential); ok {
 		seen[name] = true
 	}
@@ -283,6 +294,9 @@ func ValidateOutboundWebhook(w OutboundWebhook) error {
 	placeholders, err := outboundURLPlaceholders(w.URL)
 	if err != nil {
 		return fmt.Errorf("url: %w", err)
+	}
+	if err := validateOutboundURLCredential(w, placeholders); err != nil {
+		return err
 	}
 	if w.Method != "" && !slices.Contains(outboundMethods, w.Method) {
 		return fmt.Errorf("method: %q is not one of %s", w.Method, strings.Join(outboundMethods, ", "))
@@ -348,6 +362,25 @@ func ValidateOutboundWebhook(w OutboundWebhook) error {
 		if rl.Burst < 0 {
 			return errors.New("rate_limit.burst: may not be negative")
 		}
+	}
+	return nil
+}
+
+// validateOutboundURLCredential checks url_credential. Its value is not known
+// here: SecretURL checks that at every attempt.
+func validateOutboundURLCredential(w OutboundWebhook, placeholders []string) error {
+	if w.URLCredential == "" {
+		return nil
+	}
+	if _, ok := credential.ParseRef(w.URLCredential); !ok {
+		// Never quoted: a literal here is a secret.
+		return errors.New(`url_credential takes only a stored credential, written "$cred:<name>", whose value is the whole URL`)
+	}
+	if len(placeholders) > 0 {
+		return errors.New("url_credential: the url may have no {placeholder}: the credential's value is the whole URL")
+	}
+	if len(w.Params) > 0 {
+		return errors.New("url_credential: params are not allowed with it: the credential's value is the whole URL, query included")
 	}
 	return nil
 }
@@ -583,6 +616,63 @@ func (w OutboundWebhook) CoverURL() string {
 		}
 	}
 	return strings.Join(segs, "/")
+}
+
+// DropDefaultPort removes ":443" from an https URL's host, where a URL copied
+// from another product often has it. Anything else is returned as it is, for
+// the checks that follow to judge.
+func DropDefaultPort(raw string) string {
+	rest, ok := strings.CutPrefix(raw, "https://")
+	if !ok {
+		return raw
+	}
+	host, tail := rest, ""
+	if i := strings.IndexAny(rest, "/?#"); i >= 0 {
+		host, tail = rest[:i], rest[i:]
+	}
+	return "https://" + strings.TrimSuffix(host, ":443") + tail
+}
+
+// SecretURL splits the value of the definition's url_credential into the URL
+// without its query, in the form allowed_urls are checked against, and the
+// query with its "?" ("" when there is none), exactly as stored: a signed
+// query decoded and encoded again is a different query.
+//
+// The value must be under the definition's url on a segment boundary, so
+// replacing the credential cannot move the request to a host or a path the
+// definition does not name. No error quotes the value: it is a secret.
+func (w OutboundWebhook) SecretURL(value string) (base, query string, err error) {
+	if value == "" || len(value) > maxOutboundSecretURLLen {
+		return "", "", fmt.Errorf("must be a URL of 1..%d characters", maxOutboundSecretURLLen)
+	}
+	for i := 0; i < len(value); i++ {
+		if value[i] <= 0x20 || value[i] >= 0x7f {
+			return "", "", errors.New("has a space, a line break or a character outside ASCII")
+		}
+	}
+	if strings.Contains(value, "#") {
+		return "", "", errors.New("has a fragment, which is not allowed")
+	}
+	base = DropDefaultPort(value)
+	if i := strings.IndexByte(base, '?'); i >= 0 {
+		base, query = base[:i], base[i:]
+	}
+	if rest, ok := strings.CutPrefix(base, "https://"); ok {
+		host, path, slash := strings.Cut(rest, "/")
+		base = "https://" + strings.ToLower(host)
+		if slash {
+			base += "/" + path
+		}
+	}
+	in := []string{base}
+	norm, nerr := credential.NormalizeAllowedURLs(&in)
+	if nerr != nil || strings.TrimSuffix(base, "/") != (*norm)[0] {
+		return "", "", errors.New("is not a plain https URL (no user, no percent-encoding, dot segment or doubled slash in the path)")
+	}
+	if !credential.URLAllowed(&[]string{w.CoverURL()}, base) {
+		return "", "", errors.New("is not under the definition's url")
+	}
+	return base, query, nil
 }
 
 // Host is the URL's host name.
