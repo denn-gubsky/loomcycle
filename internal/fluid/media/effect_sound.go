@@ -28,7 +28,7 @@ func (h heldClip) WriteAt(p []byte, off int64) (int, error) {
 	return copy(h[off:], p), nil
 }
 
-// CheckSound checks b as a sound a surface plays as an effect (RFC IR §11),
+// CheckEffectSound checks b as a sound a surface plays as an effect (RFC IR §11),
 // as CheckClip does, tags removed in place, and holds it to longest: the
 // page decodes it whole, and a small file may hold hours. It takes MP3, Ogg
 // Opus and WAV, which every browser decodes, and the length held is the one
@@ -36,7 +36,7 @@ func (h heldClip) WriteAt(p []byte, off int64) (int, error) {
 // left for what an encoder adds at each end. An M4A is refused: one of its
 // samples may hold many AAC frames, a few bytes each, which Chrome decodes
 // and only a decoder could count.
-func CheckSound(b []byte, longest time.Duration) (ClipInfo, error) {
+func CheckEffectSound(b []byte, longest time.Duration) (ClipInfo, error) {
 	s, err := walkClip(heldClip(b), int64(len(b)), ClipLimits{MaxVideoBytes: int64(len(b)), MaxAudioBytes: int64(len(b)), decodedWhole: true})
 	if err != nil {
 		return ClipInfo{}, err

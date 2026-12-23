@@ -63,7 +63,7 @@ func (s *Server) fluidLiveSound(x *exposureHandler, w http.ResponseWriter, r *ht
 		http.Error(w, "no such media", http.StatusNotFound)
 		return
 	}
-	info, err := media.CheckSound(b, longest)
+	info, err := media.CheckEffectSound(b, longest)
 	if err != nil {
 		http.Error(w, "no such media", http.StatusNotFound)
 		return

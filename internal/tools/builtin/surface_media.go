@@ -571,7 +571,7 @@ func (s *Surface) pinSound(ctx context.Context, tenantID string, f storeFile) (m
 		return m, workspaceRefusal("media_unavailable", err.Error()), false
 	}
 	b := bytes.Clone(held) // the check edits it
-	info, err := media.CheckSound(b, longest)
+	info, err := media.CheckEffectSound(b, longest)
 	if err != nil {
 		return m, workspaceRefusal(media.Code(err), fmt.Sprintf("%s: %v", f.name, err)), false
 	}
