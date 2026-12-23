@@ -4,11 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/denn-gubsky/loomcycle/internal/auth"
+	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/modelconfig"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
@@ -63,6 +66,28 @@ func (s *Server) callableProvider(ctx context.Context, call modelConfigCall, mod
 	return p, nil
 }
 
+// providerFailure is a provider's error for the caller. A tenant operator gets
+// the kind of failure: the error's own text can name the operator's addresses
+// and quote what the provider said about the operator's account. The log has it.
+func (c modelConfigCall) providerFailure(ctx context.Context, id string, err error) string {
+	if c.admin {
+		return err.Error()
+	}
+	slog.WarnContext(ctx, "model configuration: a provider call failed", "tenant", c.tenant, "provider", id, "err", err)
+	status := providers.StatusFromError(err)
+	switch {
+	case providers.IsKeyRefusal(err):
+		return "it refused the key"
+	case status == http.StatusTooManyRequests:
+		return "it is limiting requests: try again later"
+	case status == http.StatusNotFound:
+		return "it does not serve this model (HTTP 404)"
+	case status != 0:
+		return fmt.Sprintf("it answered HTTP %d", status)
+	}
+	return "it could not be reached or did not answer as expected"
+}
+
 func (s *Server) modelConfigCallAllowed(call modelConfigCall, what string) error {
 	if !call.m.MayCall(call.scope + "\x00" + call.tenant + "\x00" + what) {
 		return connector.WithMessage(connector.ErrModelConfigRateLimited, fmt.Sprintf("asked again too soon: wait %s between calls", modelconfig.CallInterval))
@@ -90,7 +115,7 @@ func (s *Server) modelConfigProviderModels(ctx context.Context, call modelConfig
 	defer cancel()
 	names, err := p.ListModels(ctx)
 	if err != nil {
-		return res, connector.WithMessage(connector.ErrModelConfigProvider, fmt.Sprintf("%s did not list its models: %v", id, err))
+		return res, connector.WithMessage(connector.ErrModelConfigProvider, fmt.Sprintf("%s did not list its models: %s", id, call.providerFailure(ctx, id, err)))
 	}
 	for _, n := range names {
 		if call.scope == store.ModelConfigTenant && models.Refuses(id, n) != "" {
@@ -117,17 +142,22 @@ func (s *Server) modelConfigTest(ctx context.Context, call modelConfigCall, id, 
 		return invalid("name the model to test")
 	}
 	if id == "" {
-		if err := models.ModelProblem("", model); err != nil {
-			return invalid("%v", err)
-		}
-		ref, ok := models.Config.Models[model]
-		if !ok || ref.Provider == "" {
+		if ref, ok := models.Config.Models[model]; models.ModelProblem("", model) == nil && (!ok || ref.Provider == "") {
 			return invalid("there is no model alias %q: name a provider beside the model", model)
 		}
-		if ref.Model == "" {
-			return invalid("the alias %q finds its model by the pattern %q: name one of the provider's models to test", model, ref.ModelPattern)
-		}
-		id, model = ref.Provider, ref.Model
+	}
+	// Read as a tier's entry is: a yaml alias beside a provider means its model
+	// there too, and an alias of another kind is not one to chat with.
+	if err := models.ModelProblem(id, model); err != nil {
+		return invalid("%v", err)
+	}
+	if err := models.Config.CheckModelKind(model, config.ModelKindChat); err != nil {
+		return invalid("%v", err)
+	}
+	alias := model
+	id, model, pattern := config.ExpandModelAlias(models.Config.Models, id, model)
+	if pattern != "" {
+		return invalid("the alias %q finds its model by the pattern %q: name one of the provider's models to test", alias, pattern)
 	}
 	provider, err := s.callableProvider(ctx, call, models, id, model)
 	if err != nil {
@@ -181,7 +211,7 @@ func (s *Server) modelConfigTest(ctx context.Context, call modelConfigCall, id, 
 	}
 	test.DurationMS = time.Since(start).Milliseconds()
 	if err != nil {
-		test.Error = err.Error()
+		test.Error = call.providerFailure(ctx, id, err)
 		if errors.Is(err, context.DeadlineExceeded) {
 			test.Error = fmt.Sprintf("no answer within %s", modelTestTimeout)
 		}

@@ -138,7 +138,9 @@ type Event struct {
 	//
 	// Which providers and models a tenant's runs use, changed while the service
 	// runs. TargetName is whose layer, "tenant" or "deployment"; the tenant is
-	// in TargetTenant. The revision written, and the entries that changed.
+	// in TargetTenant. The revision written, and the entries that changed. The
+	// record is written before the change is made; one more with "_failed" after
+	// the action says it was not.
 	ModelConfigRevision int64    `json:"model_config_revision,omitempty"`
 	ModelConfigEntries  []string `json:"model_config_entries,omitempty"`
 

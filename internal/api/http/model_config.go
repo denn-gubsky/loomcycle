@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
+	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -65,6 +68,9 @@ func (s *Server) modelConfigDo(ctx context.Context, req connector.ModelConfigReq
 		return none, connector.WithMessage(connector.ErrModelConfigInvalid,
 			"op must be one of: get, update, delete, revisions, restore, test, provider_models, set_policy")
 	}
+	if err := modelConfigFields(req); err != nil {
+		return none, err
+	}
 	switch req.Op {
 	case connector.ModelConfigOpGet:
 		return s.modelConfigView(ctx, call)
@@ -78,6 +84,29 @@ func (s *Server) modelConfigDo(ctx context.Context, req connector.ModelConfigReq
 		return s.modelConfigSetPolicy(ctx, call, req.Policy)
 	}
 	return s.modelConfigChange(ctx, call, req)
+}
+
+// modelConfigFields refuses a field its op does not read. Ignored, a dry_run
+// where there is none would do what the caller asked not to do.
+func modelConfigFields(req connector.ModelConfigRequest) error {
+	changes := req.Op == connector.ModelConfigOpUpdate || req.Op == connector.ModelConfigOpDelete || req.Op == connector.ModelConfigOpRestore
+	for _, f := range []struct {
+		name       string
+		given, may bool
+	}{
+		{"dry_run", req.DryRun, changes},
+		{"base_revision", req.BaseRevision != nil, changes},
+		{"patch", len(req.Patch) > 0, req.Op == connector.ModelConfigOpUpdate},
+		{"revision", req.Revision != 0, req.Op == connector.ModelConfigOpRestore || req.Op == connector.ModelConfigOpRevisions},
+		{"provider", req.Provider != "", req.Op == connector.ModelConfigOpTest || req.Op == connector.ModelConfigOpProviderModels},
+		{"model", req.Model != "", req.Op == connector.ModelConfigOpTest},
+		{"policy", len(req.Policy) > 0, req.Op == connector.ModelConfigOpSetPolicy},
+	} {
+		if f.given && !f.may {
+			return connector.WithMessage(connector.ErrModelConfigInvalid, fmt.Sprintf("%s takes no %s", req.Op, f.name))
+		}
+	}
+	return nil
 }
 
 // modelConfigCaller settles who is asking and whose layer it is about. Asked
@@ -176,8 +205,9 @@ func (s *Server) modelConfigView(ctx context.Context, call modelConfigCall) (con
 		return connector.ModelConfigResult{}, err
 	}
 	res.AgentsTruncated = truncated
+	usable := s.usableProviders(ctx, call.tenant, models)
 	for _, d := range defs {
-		res.Agents = append(res.Agents, s.modelConfigAgent(models, d))
+		res.Agents = append(res.Agents, s.modelConfigAgent(models, usable, d))
 	}
 	return res, nil
 }
@@ -256,6 +286,8 @@ func (s *Server) modelConfigChange(ctx context.Context, call modelConfigCall, re
 	if err != nil {
 		return none, err
 	}
+	res := connector.ModelConfigResult{Scope: call.scope, Tenant: call.tenant, Revision: c.Base, CanEdit: true,
+		Layer: json.RawMessage(c.Body), Effective: modelConfigWire(c.After), Problems: modelConfigIssues("", c.After.Problems())}
 	changed := !c.Same()
 	if changed && !req.DryRun {
 		// Audited before it takes effect, and refused if it cannot be: whose
@@ -266,16 +298,21 @@ func (s *Server) modelConfigChange(ctx context.Context, call modelConfigCall, re
 		}
 		row, err := call.m.Commit(ctx, c, principalSubject(ctx))
 		if err != nil {
+			// The record above says it was made: someone else's change came
+			// between, or the store failed.
+			s.recordModelConfigAudit(ctx, "model_config_"+c.Action+"_failed", call, c.Base+1, c.Paths())
 			return none, err
 		}
+		res.Revision = row.Revision
 		slog.InfoContext(ctx, "model configuration changed", "by", principalSubject(ctx), "action", c.Action,
 			"scope", call.scope, "tenant", call.tenant, "revision", row.Revision)
 	}
-	res := connector.ModelConfigResult{Scope: call.scope, Tenant: call.tenant, Revision: c.Base, CanEdit: true,
-		Layer: json.RawMessage(c.Body), Effective: modelConfigWire(c.After), Problems: modelConfigIssues("", c.After.Problems())}
 	if !req.DryRun {
-		if res, err = s.modelConfigView(ctx, call); err != nil {
-			return none, err
+		if view, err := s.modelConfigView(ctx, call); err == nil {
+			res = view
+		} else {
+			// The change stands: answered as a failure, it would be repeated.
+			slog.WarnContext(ctx, "model configuration changed, but could not be read back", "err", err)
 		}
 	}
 	res.DryRun, res.Changed, res.Moves, res.Warnings = req.DryRun, changed, moves, warnings
@@ -291,25 +328,62 @@ func (s *Server) modelConfigSetPolicy(ctx context.Context, call modelConfigCall,
 		return none, connector.WithMessage(connector.ErrModelConfigInvalid,
 			"a stored policy is one tenant's; the deployment's is model_config.tenant_policy in the yaml")
 	}
+	if len(body) == 0 {
+		return none, connector.WithMessage(connector.ErrModelConfigInvalid, "name the policy to set, or null to take the tenant's own away")
+	}
 	if strings.TrimSpace(string(body)) == "null" {
-		body = nil
+		body = nil // SetPolicy takes the policy away only for a nil body
 	}
 	if len(body) > 0 {
 		if _, _, err := modelconfig.DecodePolicy(body); err != nil {
 			return none, err
 		}
 	}
-	if !s.recordModelConfigAudit(ctx, "model_config_policy", call, 0, []string{"policy"}) {
+	stored, err := call.m.StoredPolicy(ctx, call.tenant)
+	if err != nil {
+		return none, err
+	}
+	var before []byte
+	if stored != nil {
+		before = []byte(stored.Body)
+	}
+	changed := policyChanges(before, body)
+	if !s.recordModelConfigAudit(ctx, "model_config_policy", call, 0, changed) {
 		return none, connector.WithMessage(connector.ErrModelConfigAuditUnavailable, "the policy was not set: its audit record could not be written")
 	}
-	if len(body) == 0 {
-		body = nil // SetPolicy takes the policy away only for a nil body
-	}
 	if err := call.m.SetPolicy(ctx, call.tenant, body, principalSubject(ctx)); err != nil {
+		s.recordModelConfigAudit(ctx, "model_config_policy_failed", call, 0, changed)
 		return none, err
 	}
 	slog.InfoContext(ctx, "model configuration policy set", "by", principalSubject(ctx), "tenant", call.tenant, "removed", body == nil)
-	return s.modelConfigView(ctx, call)
+	res, err := s.modelConfigView(ctx, call)
+	if err != nil {
+		slog.WarnContext(ctx, "model configuration policy set, but could not be read back", "err", err)
+		return connector.ModelConfigResult{Scope: call.scope, Tenant: call.tenant, StoredPolicy: body, CanEdit: true}, nil
+	}
+	return res, nil
+}
+
+// policyChanges are the entries two policy documents differ in, as the audit
+// names them. A policy has no history, so this is the only record of which
+// limit an admin moved.
+func policyChanges(before, after []byte) []string {
+	var a, b map[string]any
+	_ = json.Unmarshal(before, &a) // a stored one no version can read counts as empty
+	_ = json.Unmarshal(after, &b)
+	out := []string{}
+	for k, v := range b {
+		if was, ok := a[k]; !ok || !reflect.DeepEqual(was, v) {
+			out = append(out, "policy."+k)
+		}
+	}
+	for k := range a {
+		if _, ok := b[k]; !ok {
+			out = append(out, "policy."+k)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // recordModelConfigAudit writes the audit record of a change, and reports

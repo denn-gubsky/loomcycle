@@ -39,7 +39,7 @@ A layer holds only what it changes. Take an entry out of the layer and the layer
 
 **Keys.** A tenant's runs use the tenant's own key when it has stored one under the provider's credential name (`OPENAI_API_KEY` and so on), else the operator's. A tenant's key that the provider refuses is an error; the run does not go over to the operator's key. **Prices:** a tenant's price applies to the calls its own key paid for. A call on the operator's key is costed at the operator's price.
 
-**When something breaks.** A tenant's entry can stop working because the operator removed what it names. A run that needs that entry is refused with the reason. The entry's `problem` says so on `GET /v1/_model_config` and `/v1/_routing`, a change of the deployment's layer lists the tenants it would break, and a yaml reload warns with their number and logs each one. While the stored configuration cannot be read at all, runs are refused with 503 `model_config_unavailable` instead of going to a model the tenant did not choose.
+**When something breaks.** A tenant's entry can stop working because the operator removed what it names. A run that needs that entry is refused with the reason. The entry's `problem` says so on `GET /v1/_model_config` and `/v1/_routing`, a change of the deployment's layer lists the tenants it would break, and a yaml reload warns when it breaks the deployment's layer or tenants', and logs each entry. While the stored configuration cannot be read at all, runs are refused with 503 `model_config_unavailable` instead of going to a model the tenant did not choose.
 
 ## What a tenant may change
 
@@ -60,7 +60,7 @@ An admin can store another policy for one tenant with `PUT /v1/_model_config/pol
 |---|---|
 | `GET /v1/_model_config` | The layer, the effective and the inherited configuration, providers and whose key each would use, where each agent runs, the policy, and any problems |
 | `PATCH /v1/_model_config` | Change the layer with a [JSON merge patch](https://www.rfc-editor.org/rfc/rfc7396): `{"base_revision": 3, "patch": {…}}`; `null` takes an entry out |
-| `DELETE /v1/_model_config` | Empty the layer |
+| `DELETE /v1/_model_config` | Empty the layer; `?dry_run=true` and `?base_revision=N` go in the query |
 | `GET /v1/_model_config/revisions` | Its history; `?revision=N` returns one in full |
 | `POST /v1/_model_config:restore` | Go back to one: `{"revision": 2}`, stored as a new revision |
 | `POST /v1/_model_config:test` | Send one short prompt to `{"provider": …, "model": …}` or to an alias, `{"model": "fast"}` |
@@ -81,8 +81,9 @@ curl -X PATCH "$LOOMCYCLE/v1/_model_config" -H "Authorization: Bearer $TOKEN" \
 - **A dry run and a save both answer** with `moves` (the agents that go to another model, by user tier) and `warnings`: a model its provider does not list, a tier with no usable key, an agent left with no model, a schedule or webhook that names a user tier the change takes away.
 - **`base_revision`** is the revision you read. If someone else saved since, the answer is 409 `revision_conflict` and nothing is stored. A save that is not a dry run must name it.
 - **A refused change** answers 400 `invalid_model_config` with `problems`, one for each entry. A change is refused only for what it breaks itself, so an entry that was already broken does not block a repair elsewhere.
+- **A parameter a request does not read is refused**, so a `dry_run` in the wrong place never becomes a change.
 - **A test is a real, charged model call**, counted against the tenant's limits. Tests are limited to one every 10 seconds per tenant, and model lists to one per provider in the same time (429 `rate_limited`).
-- **Every change is audited** before it is made (`model_config_update`, `_delete`, `_restore`, `_policy`), with the entries that changed. When the record cannot be written, the change is not made.
+- **Every change is audited** before it is made (`model_config_update`, `_delete`, `_restore`, `_policy`), with the entries that changed. When the record cannot be written, the change is not made; when a recorded change then fails, a second record says so (`…_failed`). A tenant operator is told only what kind of error a provider gave; an admin sees its text, and the log has it.
 - **Access rules:** reading asks `read runtime routing`; everything else asks `manage runtime routing`.
 
 With several replicas, a change is announced to the others at once, and each re-reads the store every minute in case it missed one. Snapshots carry the stored layers and policies.
