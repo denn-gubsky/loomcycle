@@ -5,7 +5,7 @@ import warnings
 
 from . import loomcycle_pb2 as loomcycle__pb2
 
-GRPC_GENERATED_VERSION = '1.80.0'
+GRPC_GENERATED_VERSION = '1.81.1'
 GRPC_VERSION = grpc.__version__
 _version_not_supported = False
 
@@ -25,7 +25,7 @@ if _version_not_supported:
     )
 
 
-class LoomcycleStub(object):
+class LoomcycleStub:
     """========================
     Service
     ========================
@@ -610,7 +610,7 @@ class LoomcycleStub(object):
                 _registered_method=True)
 
 
-class LoomcycleServicer(object):
+class LoomcycleServicer:
     """========================
     Service
     ========================
@@ -2762,7 +2762,7 @@ def add_LoomcycleServicer_to_server(servicer, server):
 
 
  # This class is part of an EXPERIMENTAL API.
-class Loomcycle(object):
+class Loomcycle:
     """========================
     Service
     ========================
