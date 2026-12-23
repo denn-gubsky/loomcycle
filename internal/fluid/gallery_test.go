@@ -50,3 +50,11 @@ func TestApply_AGalleryTakesOnlyImages(t *testing.T) {
 		}
 	}
 }
+
+// A snapshot's tap on a gallery's image lands on what enlarges it.
+func TestSnapshotTapPart_ReachesAGallerysImageByItsTile(t *testing.T) {
+	tree := rendered(t, `{"id":"g","type":"gallery","children":[{"id":"a","type":"image","emoji":"x"},{"id":"b","type":"image","emoji":"y"}]}`)
+	if node, part, index, ok := SnapshotTapPart(tree, "b"); node != "g" || part != "tile" || index != 1 || !ok {
+		t.Errorf("%q %q %d %v, want g tile 1 true", node, part, index, ok)
+	}
+}

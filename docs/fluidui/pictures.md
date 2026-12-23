@@ -46,3 +46,4 @@ A `gallery` shows its `image` children as tiles of one shape, in a `grid` of `co
 - The tile's shape is the gallery's: an image's own `width`, `aspect` and `shape` are not used, and `fit` is `cover` unless the image says `contain`. The large view shows the whole picture, with its caption.
 - Enlarging is the page's own: no event is sent, and `state` does not say which picture is open.
 - Give each image an `alt`: it names the button that enlarges it.
+- In `Surface op=snapshot`, a `tap` on an image of the gallery enlarges it (with a browser image built from this release on; an older one answers `invalid`), and `ArrowRight`, `ArrowLeft` and `Escape` work as for a person.

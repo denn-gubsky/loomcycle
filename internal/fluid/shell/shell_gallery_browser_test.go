@@ -16,10 +16,11 @@ func galleryTree(rev int, ids ...string) string {
 		if id == "m" {
 			pic = `src: { media: "` + strings.Repeat("6", 63) + `0" }`
 		}
-		kids = append(kids, `{ id: "`+id+`", type: "image", alt: "Picture `+id+`", caption: "About `+id+`", width: "xs", `+pic+` }`)
+		kids = append(kids, `{ id: "`+id+`", type: "image", alt: "Picture `+id+`$host.locale", caption: "About `+id+`", width: "xs", `+pic+` }`)
 	}
 	return `window.__emit("snapshot", { fluid: 1, rev: ` + strconv.Itoa(rev) + `, closed: false, tree: { id: "s", type: "screen", children: [
-  { id: "g", type: "gallery", label: "Trip", columns: 2, aspect: "4:3", children: [` + strings.Join(kids, ",") + `] } ] } });`
+  { id: "g", type: "gallery", label: "Trip", columns: 2, aspect: "4:3", children: [` + strings.Join(kids, ",") + `] },
+  { id: "after", type: "card", children: [ { id: "pay", type: "button", label: "Pay now" } ] } ] } });`
 }
 
 // RFC IR §4.3: a gallery's tiles share one shape; one opens large over the
@@ -55,7 +56,7 @@ func TestShell_AGalleryEnlargesAndStepsThroughItsPictures(t *testing.T) {
 		waitFor(ctx, t, c, `!!document.querySelector(".fl-gallery-viewer")`)
 		var got string
 		c.evalInto(ctx, t, `(() => { const v = document.querySelector(".fl-gallery-viewer"); if (v.hidden) return "closed";
-		  return v.querySelector("figcaption").textContent + ", " + v.querySelector(".fl-gallery-at").textContent; })()`, &got)
+		  return v.querySelector("figcaption").textContent + ", " + v.querySelector(".fl-gallery-at").firstChild.textContent; })()`, &got)
 		if got != want {
 			t.Errorf("%s: %q, want %q", when, got, want)
 		}
@@ -71,6 +72,14 @@ func TestShell_AGalleryEnlargesAndStepsThroughItsPictures(t *testing.T) {
 	shows("ArrowRight", "About m, 2 of 3")
 	waitFor(ctx, t, c, `!!document.querySelector(".fl-gallery-stage .fl-moving-button:not([hidden])")`)
 
+	// Nothing that follows the gallery is drawn over it, nor takes a click.
+	var over string
+	c.evalInto(ctx, t, `(() => { const r = document.querySelector('[data-fl-id="pay"]').getBoundingClientRect();
+	  return String(!!document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2).closest(".fl-gallery-viewer")); })()`, &over)
+	if over != "true" {
+		t.Error("the button after the gallery is over the enlarged picture")
+	}
+
 	// A redraw keeps it open, its moving picture still in hand.
 	c.eval(ctx, t, galleryTree(2, "a", "m", "c", "d"))
 	waitFor(ctx, t, c, `document.querySelectorAll(".fl-gallery-tile").length === 4 && !document.documentElement.dataset.flMotion`)
@@ -78,6 +87,13 @@ func TestShell_AGalleryEnlargesAndStepsThroughItsPictures(t *testing.T) {
 	p.click("the enlarged picture's pause button", `.fl-gallery-stage .fl-moving-button`, 0)
 	waitFor(ctx, t, c, `document.querySelector(".fl-gallery-stage .fl-moving-button").getAttribute("aria-label") === "Play animation"`)
 
+	// That button goes with the picture; the keys still work, from there and
+	// after a click on nothing.
+	p.key("ArrowRight", 39, "", 0)
+	shows("a step off the paused picture", "About c, 3 of 4")
+	c.eval(ctx, t, `document.activeElement.blur()`)
+	p.key("ArrowLeft", 37, "", 0)
+	shows("a key with the focus nowhere", "About m, 2 of 4")
 	p.click("next", `.fl-gallery-step:last-child`, 0)
 	p.click("next", `.fl-gallery-step:last-child`, 0)
 	shows("two steps on", "About d, 4 of 4")

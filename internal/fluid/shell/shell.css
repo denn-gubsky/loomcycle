@@ -151,9 +151,15 @@ h3.fl-heading { font-size: 1.15em; }
 .fl-gallery-viewer { background: rgb(0 0 0 / .7); }
 .fl-gallery-viewer > .fl-dialog-panel { width: min(1100px, 100%); }
 .fl-gallery-stage { flex-direction: column; align-items: center; min-width: 0; }
-.fl-gallery-stage :is(svg, img, canvas, .fl-moving) { max-height: 70vh !important; }
+/* What stands around the picture takes some 230px of the frame. */
+.fl-gallery-stage :is(svg, img, canvas, .fl-moving) { max-height: max(100px, min(75vh, calc(100vh - 230px))) !important; }
+.fl-gallery-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* A node's view-transition-name makes it a stacking context, which would
+   keep the viewer under whatever follows the gallery; named, a tile would
+   also be lifted over it while a revision comes in. */
+:root:has(.fl-gallery-viewer:not([hidden])) [data-fl-id] { view-transition-name: none !important; }
 .fl-gallery-stage svg { width: 100%; }
-.fl-gallery-nav { display: flex; align-items: center; justify-content: center; gap: 12px; }
+.fl-gallery-nav { position: sticky; bottom: 0; display: flex; align-items: center; justify-content: center; gap: 12px; }
 .fl-gallery-nav[hidden] { display: none; }
 .fl-gallery-at { color: var(--fl-muted); min-width: 5em; text-align: center; }
 .fl-gallery-step { font: inherit; font-size: 1.6em; line-height: 1; width: 44px; height: 44px; border: 1px solid var(--fl-border); border-radius: 50%; background: var(--fl-card); color: var(--fl-fg); cursor: pointer; }

@@ -92,13 +92,13 @@
       local = {};
       data = {};
       els.clear();
-      dropClips();
       owned.clear();
       frames.clear();
       const p = document.createElement("p");
       p.className = "fl-closed";
       p.textContent = snap.closed ? "This surface is closed." : "Waiting for the agent…";
       root.replaceChildren(p);
+      dropClips();
       if (changed) hostTreeChanged(first);
       return;
     }
@@ -1182,6 +1182,12 @@
       const d = topDialog();
       if (!d) return;
       if (e.key === "Escape") { e.preventDefault(); dismissDialog(d); return; }
+      const { step } = drawn(d);
+      if (step && (e.key === "ArrowLeft" || e.key === "ArrowRight") && !e.altKey && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        step((e.key === "ArrowRight") !== isRTL() ? 1 : -1);
+        return;
+      }
       if (e.key !== "Tab") return;
       // The focus cycles within the dialog while it is open.
       const fs = focusables(d);
@@ -3491,7 +3497,10 @@
       sayShell(b, "aria", key);
       return b;
     };
-    const at = document.createElement("span"); at.className = "fl-gallery-at"; at.setAttribute("aria-live", "polite");
+    const at = document.createElement("span"); at.className = "fl-gallery-at"; at.setAttribute("aria-live", "polite"); at.setAttribute("aria-atomic", "true");
+    // Its place for all, and its name for a screen reader.
+    const name = document.createElement("span"); name.className = "fl-gallery-name";
+    at.append(document.createElement("span"), name);
     nav.append(step("previous", "\u2039"), at, step("next", "\u203A"));
     viewer.querySelector(".fl-dialog-body").append(stage, nav);
     el.append(tiles, viewer);
@@ -3502,7 +3511,7 @@
     const st = drawn(el);
     const [tiles, viewer] = el.children;
     if (!st.tiles) { st.tiles = new Map(); st.at = null; }
-    st.kids = (Array.isArray(node.children) ? node.children : []).filter((c) => c && c.type === "image");
+    st.kids = (Array.isArray(node.children) ? node.children : []).filter((c) => c && c.type === "image").map(withHost);
     el.dataset.layout = node.layout === "row" ? "row" : "grid";
     el.style.setProperty("--fl-cols", String(Number.isInteger(node.columns) ? Math.min(Math.max(node.columns, 1), 6) : 3));
     const label = str(node.label);
@@ -3512,7 +3521,7 @@
       let t = st.tiles.get(c.id);
       if (!t) {
         t = document.createElement("div"); t.className = "fl-gallery-tile"; t.setAttribute("role", "listitem");
-        const b = document.createElement("button"); b.type = "button"; b.className = "fl-gallery-open";
+        const b = document.createElement("button"); b.type = "button"; b.className = "fl-gallery-open"; b.dataset.flPart = "tile";
         t.appendChild(b);
         st.tiles.set(c.id, t);
       }
@@ -3534,14 +3543,7 @@
     close.onclick = (e) => { if (e.isTrusted) enlarge(el, null); };
     prev.onclick = (e) => { if (e.isTrusted) stepGallery(el, -1); };
     next.onclick = (e) => { if (e.isTrusted) stepGallery(el, 1); };
-    viewer.onkeydown = (e) => {
-      if (!e.isTrusted || e.altKey || e.ctrlKey || e.metaKey) return;
-      const back = isRTL() ? "ArrowRight" : "ArrowLeft", fwd = isRTL() ? "ArrowLeft" : "ArrowRight";
-      if (e.key === back) stepGallery(el, -1);
-      else if (e.key === fwd) stepGallery(el, 1);
-      else return;
-      e.preventDefault();
-    };
+    vs.step = (by) => stepGallery(el, by);
     if (st.at !== null) enlarge(el, st.tiles.has(st.at) ? st.at : null);
   }
 
@@ -3564,16 +3566,24 @@
       if (tile) drawn(viewer).returnTo = tile.firstChild;
       st.at = null;
       setDialogOpen(viewer, false);
+      if (tile && document.activeElement === document.body) tile.firstChild.focus({ preventScroll: true });
       releaseMoving(stage);
       stage.replaceChildren();
       delete stage.dataset.flPicture;
       return;
     }
     st.at = id;
+    const was = !viewer.hidden;
     types.image.update(stage, Object.assign({}, st.kids[i], { width: null, shape: null, aspect: null, fit: null }));
     nav.hidden = st.kids.length < 2;
-    sayShell(nav.children[1], "text", "rating_of", [i + 1, st.kids.length]);
+    const said = nav.children[1], [place, name] = said.children;
+    sayShell(place, "text", "rating_of", [i + 1, st.kids.length]);
+    const alt = str(st.kids[i].alt);
+    if (name.textContent !== alt) name.textContent = alt;
     setDialogOpen(viewer, true);
+    // The control in use may have gone with the last picture.
+    const a = document.activeElement;
+    if (was && (!viewer.contains(a) || (nav.hidden && nav.contains(a))) && topDialog() === viewer) viewer.firstChild.focus({ preventScroll: true });
   }
 
   // --- moving pictures ----------------------------------------------------
@@ -4963,6 +4973,8 @@
       if (componentType(el.dataset.flType || "")) { add(id, "skipped"); continue; }
       const r = el.getBoundingClientRect();
       if (r.width === 0 && r.height === 0) continue;
+      // A row gallery scrolls sideways: its tiles are meant to pass the edge.
+      if (el.closest('.fl-gallery[data-layout="row"] > .fl-gallery-tiles')) wide.delete(el);
       const leaf = !el.querySelector("[data-fl-id]");
       // The deepest node that is too wide: its own fault, not its parent's.
       if (wide.has(el) && ![...el.querySelectorAll("[data-fl-id]")].some((k) => wide.has(k))) add(id, "overflow_x");
