@@ -195,6 +195,15 @@ func ClassifyError(err error) ErrorClass {
 // body that happens to contain the substring.
 var statusRe = regexp.MustCompile(`^[a-z][a-z0-9_-]* (\d{3}):`)
 
+// StatusFromError is the HTTP status a provider's driver reported, or 0 when
+// the error is not such an answer.
+func StatusFromError(err error) int {
+	if err == nil {
+		return 0
+	}
+	return statusFromError(err)
+}
+
 // statusFromError extracts the HTTP status code from a driver-formatted
 // error, or 0 if the error doesn't match the "<name> <code>:" prefix.
 func statusFromError(err error) int {

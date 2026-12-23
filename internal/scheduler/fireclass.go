@@ -6,6 +6,7 @@ import (
 
 	"github.com/denn-gubsky/loomcycle/internal/errclassify"
 	"github.com/denn-gubsky/loomcycle/internal/errkind"
+	"github.com/denn-gubsky/loomcycle/internal/modelconfig"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/resolve"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
@@ -60,6 +61,10 @@ const (
 	// slot has not run, so it is given back and fired again on the next tick,
 	// as a full queue's is, and does not use up max_fires.
 	fireACLUnavailable
+	// fireModelsUnavailable: the tenant's model configuration could not be read
+	// (RFC IU), so which provider it chose is unknown. Treated as
+	// fireACLUnavailable is, for the same reasons.
+	fireModelsUnavailable
 )
 
 // classifyFire buckets a run error. Each case is errors.Is so a wrapped
@@ -81,6 +86,8 @@ func classifyFire(err error) fireClass {
 		return firePaused
 	case errors.Is(err, runner.ErrACLUnavailable):
 		return fireACLUnavailable
+	case errors.Is(err, modelconfig.ErrUnavailable):
+		return fireModelsUnavailable
 	default:
 		return fireFailed
 	}
@@ -104,12 +111,14 @@ func (c fireClass) status() string {
 // countsAsFire reports whether a fire of this class uses up one of the
 // schedule's max_fires.
 func (c fireClass) countsAsFire() bool {
-	return c != fireUnknownAgent && c != fireTeamNotStartable && c != firePaused && c != fireBackpressure && c != fireACLUnavailable
+	return c != fireUnknownAgent && c != fireTeamNotStartable && c != firePaused && !c.retried()
 }
 
 // retried reports whether a run or team fire of this class gives its slot
 // back to be fired again on the next tick.
-func (c fireClass) retried() bool { return c == fireBackpressure || c == fireACLUnavailable }
+func (c fireClass) retried() bool {
+	return c == fireBackpressure || c == fireACLUnavailable || c == fireModelsUnavailable
+}
 
 // retriedNote ends a full-queue refusal's last_error, so the operator reads
 // that the slot was not lost.

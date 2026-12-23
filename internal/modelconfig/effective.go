@@ -1,6 +1,7 @@
 package modelconfig
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"path"
@@ -47,6 +48,7 @@ type Effective struct {
 	problems      map[string]string
 	hidden        map[string]hiddenAlias // hidden by a layer, and not set again
 	newUserTiers  map[string]bool
+	overCode      map[string]bool // a tenant's aliases of names that ran code
 	layered       bool
 }
 
@@ -84,6 +86,10 @@ func (e *Effective) UserTierListOrder(userTier, tier string) bool {
 // UserTierAnyProvider reports whether a stored layer made this user tier. One
 // of those without a provider_priority limits no agent; the YAML's does.
 func (e *Effective) UserTierAnyProvider(userTier string) bool { return e.newUserTiers[userTier] }
+
+// AliasOverCode reports that a definition naming only name ran its code on the
+// default provider until the tenant made the name an alias.
+func (e *Effective) AliasOverCode(name string) bool { return e.overCode[name] }
 
 // Source is the layer that last set the entry at path: "models.<name>",
 // "tiers.<tier>", "user_tiers.<name>", "user_tiers.<name>.tiers.<tier>",
@@ -174,7 +180,7 @@ func Build(base *config.Config, deployment, tenant *Layer, policy Policy) *Effec
 		Config: base, Policy: policy,
 		listOrder: map[string]bool{}, userListOrder: map[string]map[string]bool{},
 		sources: map[string]string{}, problems: map[string]string{},
-		hidden: map[string]hiddenAlias{}, newUserTiers: map[string]bool{},
+		hidden: map[string]hiddenAlias{}, newUserTiers: map[string]bool{}, overCode: map[string]bool{},
 	}
 	if deployment.Empty() && tenant.Empty() {
 		return e
@@ -270,6 +276,10 @@ func (b *builder) apply(l *Layer, source string) {
 		both(path, hide.Models, name)
 		b.checkAlias(path, name, a, source)
 		was, had := b.was[name]
+		// What ran the name before: the alias's provider or, for no alias or one
+		// that names none, the default below the tenant's own (which merges
+		// after this).
+		b.e.overCode[name] = source == SourceTenant && RunsCode(c, cmp.Or(was.Provider, c.Defaults.Provider))
 		c.Models[name] = a.ref(was, had)
 		delete(b.e.hidden, name)
 		b.e.sources[path] = source
@@ -404,7 +414,7 @@ func (b *builder) checkRunsCode(path string, was []config.TierCandidate, source 
 		return
 	}
 	for _, cand := range was {
-		if p, _, _ := config.ExpandModelAlias(b.was, cand.Provider, cand.Model); runsCode(b.e.Config, p) {
+		if p, _, _ := config.ExpandModelAlias(b.was, cand.Provider, cand.Model); RunsCode(b.e.Config, p) {
 			b.problem(path, "the operator's configuration here runs agents as code (provider %q), which a tenant may not change", p)
 			return
 		}
@@ -427,7 +437,7 @@ func (b *builder) checkPriority(path string, order []string, source string) {
 // touch: one that runs agents as code (checkRunsCode), and one of a kind the
 // layers do not carry yet.
 func (b *builder) checkShadow(path string, was config.ModelRef, source string) {
-	if source == SourceTenant && runsCode(b.e.Config, was.Provider) {
+	if source == SourceTenant && RunsCode(b.e.Config, was.Provider) {
 		b.problem(path, "the operator's alias of this name runs agents as code (provider %q), which a tenant may not change", was.Provider)
 	}
 	if was.Kind != "" && was.Kind != config.ModelKindChat {
@@ -482,7 +492,7 @@ func (b *builder) refusesProvider(provider, source string) string {
 	case source != SourceTenant:
 		return ""
 	case !tenantMayUse(b.e.Config, provider):
-		return fmt.Sprintf("provider %q (driver %q) cannot be used in a tenant's configuration", provider, driverOf(b.e.Config, provider))
+		return fmt.Sprintf("provider %q (driver %q) cannot be used in a tenant's configuration", provider, DriverOf(b.e.Config, provider))
 	}
 	return b.e.Policy.refusesProvider(provider)
 }

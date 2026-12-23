@@ -62,6 +62,13 @@ A node is `{"id", "type", ...props, "children"?, "on"?, "bind"?, "from"?}`.
   with `state`, or have a `form` send it).
 - `from`: binds props to the data model, `{"<prop>": "<JSON Pointer>"}`
   (Live data, below).
+- `motion`, on any node but an `x-` one: `{"enter": "fade" | "rise" |
+  "drop" | "scale" | "none", "attention": "pulse" | "shake" | "glow",
+  "cue": <number, string, boolean, or JSON Pointer into the data>, "loop":
+  "spin" | "bob" | "breathe" | "none"}`. `enter` plays when the node first
+  appears, `attention` once each time the value of `cue` changes, `loop`
+  all the time (at most 8 nodes). An `update` replaces the whole prop.
+  People may have motion turned off: never let it be the only sign.
 
 The types:
 
@@ -76,7 +83,7 @@ The types:
 | `heading` | `text`, `level` (1-3) | — |
 | `text` | `text`, or `src` (below); `tone` (`muted`) | — |
 | `markdown` | `text`, or `src` (below): bold, italic, code, lists, https links | — |
-| `image` | `svg` (drawn, no scripts), `emoji`, or `file` (a picture in the workspace); `alt`. A GIF, APNG, WebP or AVIF that moves gets a pause button, and waits for the person under reduced motion | — |
+| `image` | `svg` (drawn, no scripts or style sheets; `animate`, `set`, `animateTransform` and `animateMotion` play), `emoji`, or `file` (a picture in the workspace); `alt`. A picture that moves (GIF, APNG, WebP, AVIF, SVG) gets a pause button, and waits for the person under reduced motion | — |
 | `gallery` | `label`, `layout` (`grid` or `row`), `columns` (1-6, default 3), `aspect` (default `1:1`); children: `image` nodes only, at most 60. The person enlarges one and steps through the rest, with no event | — |
 | `video` | `src` (a source: `{"volume": {"name", "path"}}`, `{"document": {"scope", "chunk_id"}}`, `{"inbox": path}`, `{"file": path}`), or `sources` [{`src`, `type`}] (1-3, the browser plays the first it can: MP4 H.264+AAC, then WebM VP9); `label`, `poster` (a picture's source; `op=snapshot` draws it), `captions` [{`src`, `lang`, `label`, `default`}] (WebVTT), `controls` (default true), `autoplay` (starts silent, on screen only), `loop`, `muted`, `start`, `end` (seconds), `fit`, `aspect`. Only where the operator turned video on | `play`, `pause`, `seek`: the position in seconds; `ended`: none. Only what the person did, and the end; an event name for each |
 | `audio` | `src` or `sources` (M4A, MP3, Ogg Opus, WAV); `label`, `controls`, `autoplay` (once the person has acted on the page), `loop`, `muted`, `start`, `end` | as `video` |
@@ -356,6 +363,21 @@ never enter your context.
   it is JSON. An error answer, anything else, or over 1 MiB is a failure.
 - **`every_s`, watching and staleness** as for a route feed. One call at a
   time to a server for a surface.
+
+### Document and SQL feeds
+
+```json
+{"op": "feeds", "workspace": "w", "feeds": {
+  "notes": {"document": {"scope": "user", "chunk_id": "…"}, "every_s": 60, "pick": "/body", "into": "/notes"},
+  "orders": {"sql": {"scope": "user", "query": "SELECT id, total FROM orders ORDER BY id DESC LIMIT 20"},
+             "every_s": 30, "pick": "/rows", "into": "/orders"}}}
+```
+
+The runtime reads a chunk (as `Document op=get_chunk` answers it), or runs
+a read-only query (`{"rows": [{column: value}], "more": bool}`), again and
+again while the page is open. You need the `Document` or `Memory` tool and
+the scope. Later reads run as you, on that scope, under your caller's
+access-control rules as they then stand. What is picked is at most 16 KiB.
 
 - Refusals: `invalid_feed`, `too_many_feeds`, `not_granted` (a channel you
   may not read, or a tool that is not one of your feed tools), `no_route`

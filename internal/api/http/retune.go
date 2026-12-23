@@ -348,7 +348,7 @@ func (s *Server) retuneRun(ctx context.Context, run store.Run, in *runOverridesW
 
 		// Refuse now, not next turn — the routing block included: queue_aware
 		// on a run that resolves to a pin is refused as at start.
-		if _, err := s.effectiveDef(ctx, agentDef, runOverrides{
+		if _, err := s.effectiveDef(ctx, run.TenantID, agentDef, runOverrides{
 			Routing: merged.Routing, Resources: merged.Resources, Tuning: merged.Tuning,
 			QueueRouting: merged.QueueRouting,
 		}); err != nil {
@@ -484,7 +484,7 @@ func (s *Server) reResolveOnOperatorTurnFn(runID, tenantID, userID, agentName, u
 		if routingKey == lastRouting {
 			return nil, "", "", false, nil
 		}
-		eff, err := s.effectiveDef(ctx, agentDef, runOverrides{
+		eff, err := s.effectiveDef(ctx, tenantID, agentDef, runOverrides{
 			Routing: cfg.Routing, Resources: cfg.Resources, Tuning: cfg.Tuning,
 		})
 		if err != nil {

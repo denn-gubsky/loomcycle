@@ -142,20 +142,20 @@ var tenantDrivers = map[string]bool{
 // before any policy. The id is asked about too: an agent on "code-js" runs as
 // code whatever driver the config gives that id.
 func tenantMayUse(c *config.Config, provider string) bool {
-	return tenantDrivers[driverOf(c, provider)] && !runsCode(c, provider)
+	return tenantDrivers[DriverOf(c, provider)] && !RunsCode(c, provider)
 }
 
-// runsCode reports whether an agent on provider runs as code.
-func runsCode(c *config.Config, provider string) bool {
-	return provider == codeProvider || driverOf(c, provider) == codeProvider
+// RunsCode reports whether an agent on provider runs as code.
+func RunsCode(c *config.Config, provider string) bool {
+	return provider == codeProvider || DriverOf(c, provider) == codeProvider
 }
 
 const codeProvider = "code-js"
 
-// driverOf is the wire driver behind provider id. A built-in that the config
+// DriverOf is the wire driver behind provider id. A built-in that the config
 // does not declare is served by the driver of its own name; the dev-only
 // OAuth provider is not, and stays out of a tenant's reach.
-func driverOf(c *config.Config, id string) string {
+func DriverOf(c *config.Config, id string) string {
 	if pc, ok := c.Providers[id]; ok {
 		return strings.TrimSpace(pc.Driver)
 	}

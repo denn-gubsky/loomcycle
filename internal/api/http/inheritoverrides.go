@@ -76,7 +76,7 @@ func (s *Server) inheritOverridesForChild(
 		return def, childCfg
 	}
 
-	inherited, err := s.effectiveDef(ctx, def, ov)
+	inherited, err := s.effectiveDef(ctx, tools.RunIdentity(ctx).TenantID, def, ov)
 	if err != nil {
 		slog.Warn("spawn: child does not inherit its parent's overrides — they no longer validate "+
 			"against the definition; the child runs on its own settings", "agent", childName, "err", err)

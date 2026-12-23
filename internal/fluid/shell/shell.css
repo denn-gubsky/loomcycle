@@ -131,6 +131,12 @@ h3.fl-heading { font-size: 1.15em; }
 .fl-image[data-fit="cover"] > .fl-moving > :first-child { object-fit: cover; }
 .fl-image[data-shape="rounded"] > .fl-moving > :first-child { border-radius: var(--fl-radius, 8px); }
 .fl-image[data-shape="circle"] > .fl-moving > :first-child { border-radius: 50%; aspect-ratio: 1 / 1; object-fit: cover; max-height: none; }
+/* A drawing file has its own width, or fills the place it is given. */
+.fl-moving > canvas { width: var(--fl-natural, auto); }
+.fl-moving[data-fill] { width: min(100%, 50vh * var(--fl-ratio, 1)); }
+.fl-moving[data-fill] > * { width: 100%; }
+.fl-moving[data-fill] > .fl-moving-button { width: 28px; }
+.fl-drawing { position: relative; display: flex; justify-content: center; width: min(100%, 320px); max-height: 50vh; }
 .fl-moving-button { position: absolute; right: 6px; bottom: 6px; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: rgb(0 0 0 / .65); color: #fff; font-size: 11px; line-height: 28px; text-align: center; cursor: pointer; }
 .fl-moving-button[hidden] { display: none; }
 .fl-moving-button:focus-visible { outline: 2px solid var(--fl-accent); outline-offset: 2px; }
@@ -296,6 +302,32 @@ body.fl-waiting .fl-thinking { display: flex; }
 @keyframes fl-slide-in { from { transform: translateX(100%); opacity: .4; } }
 @keyframes fl-slide-out-rtl { to { transform: translateX(100%); opacity: .4; } }
 @keyframes fl-slide-in-rtl { from { transform: translateX(-100%); opacity: .4; } }
+/* A node that keeps moving (RFC IR §4.8). A picture moves without its
+   caption or its pause button; a box around a dialog stays, as moving it
+   would hold the dialog inside it. */
+@keyframes fl-loop-spin { to { rotate: 360deg; } }
+@keyframes fl-loop-bob { 50% { translate: 0 -6px; } }
+@keyframes fl-loop-breathe { 50% { scale: .95; } }
+[data-fl-loop="spin"] { --fl-loop: fl-loop-spin 2.4s linear infinite; }
+[data-fl-loop="bob"] { --fl-loop: fl-loop-bob 2s ease-in-out infinite; }
+[data-fl-loop="breathe"] { --fl-loop: fl-loop-breathe 3.2s ease-in-out infinite; }
+[data-fl-loop]:not(.fl-image, :has(.fl-dialog)),
+.fl-image[data-fl-loop] > :first-child:not(.fl-moving),
+.fl-image[data-fl-loop] > .fl-moving > :first-child { animation: var(--fl-loop); }
+:root[data-fl-loops-paused] :is([data-fl-loop], .fl-image[data-fl-loop] > :first-child, .fl-image[data-fl-loop] > .fl-moving > :first-child) { animation-play-state: paused; }
+.fl-loops-button { position: fixed; left: 16px; bottom: 16px; z-index: 40; padding: 4px 10px; border: 1px solid var(--fl-border); border-radius: 999px; background: var(--fl-bg); color: var(--fl-fg); font: inherit; font-size: 12px; cursor: pointer; }
+.fl-loops-button[hidden] { display: none; }
+/* Room under the last content, or the button would cover it for good. */
+:root[data-fl-loops] body { padding-bottom: 52px; }
+.fl-loops-button:focus-visible { outline: 2px solid var(--fl-accent); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="full"]) [data-fl-loop] { --fl-loop: none; }
+  :root:not([data-motion="full"]) .fl-loops-button { display: none; }
+  :root[data-fl-loops]:not([data-motion="full"]) body { padding-bottom: 0; }
+}
+:root[data-motion="reduce"] [data-fl-loop] { --fl-loop: none; }
+:root[data-motion="reduce"] .fl-loops-button { display: none; }
+:root[data-fl-loops][data-motion="reduce"] body { padding-bottom: 0; }
 /* A removed node fading out where it was, where there are no view
    transitions (shell.js ghost). */
 .fl-ghost { position: fixed; margin: 0; pointer-events: none; z-index: 1; }

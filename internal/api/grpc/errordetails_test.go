@@ -10,6 +10,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/denn-gubsky/loomcycle/internal/errkind"
+	"github.com/denn-gubsky/loomcycle/internal/modelconfig"
 	"github.com/denn-gubsky/loomcycle/internal/providers"
 	"github.com/denn-gubsky/loomcycle/internal/runner"
 )
@@ -107,6 +108,15 @@ func TestResourceExhausted_TransientAndBudgetAreDistinguishable(t *testing.T) {
 	}
 }
 
+// A tenant whose model configuration cannot be read is refused as a fault to
+// retry, as the HTTP 503 is, not as a mistake in the request.
+func TestErrorDetails_AnUnreadableModelConfigurationIsUnavailable(t *testing.T) {
+	v := viewOf(t, mapRunnerErr(fmt.Errorf("run: %w", modelconfig.ErrUnavailable)))
+	if v.code != codes.Unavailable || v.retryable != "true" {
+		t.Errorf("code %v, retryable %s; want Unavailable and true", v.code, v.retryable)
+	}
+}
+
 // Reasons are the contract a client branches on, so a change to one must be
 // deliberate. These mirror the HTTP surface's `code` values on purpose.
 func TestErrorDetails_ReasonsAreStable(t *testing.T) {
@@ -116,6 +126,7 @@ func TestErrorDetails_ReasonsAreStable(t *testing.T) {
 		runner.ErrBackpressure:          "backpressure",
 		runner.ErrRuntimePaused:         "runtime_paused",
 		runner.ErrUnknownAgent:          "unknown_agent",
+		modelconfig.ErrUnavailable:      "model_config_unavailable",
 	} {
 		if got := viewOf(t, mapRunnerErr(err)).reason; got != want {
 			t.Errorf("reason for %v = %q, want %q", err, got, want)
