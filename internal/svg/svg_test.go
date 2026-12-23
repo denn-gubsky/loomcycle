@@ -30,6 +30,10 @@ func TestRebuild_KeepsOnlyWhatDraws(t *testing.T) {
 			head + `<path></path><use></use></svg>`, []string{"href", "other"}},
 		"old links become new": {`<svg xmlns:xlink="http://www.w3.org/1999/xlink"><path id="a"/><use xlink:href="#a"/></svg>`,
 			head + `<path id="a"></path><use href="#a"></use></svg>`, nil},
+		"animation": {`<svg><circle r="1"><animate attributeName="r" values="1;2" begin="a.end+1s" dur="1s"/><set attributeName="onclick" to="x()" begin="click"/></circle></svg>`,
+			head + `<circle r="1"><animate attributeName="r" values="1;2" begin="a.end+1s" dur="1s"></animate><set to="x()"></set></circle></svg>`, []string{"attributeName", "begin"}},
+		"animated paint": {`<svg><circle><animate attributeName="fill" to="url(#g)" from="red"/></circle></svg>`,
+			head + `<circle><animate attributeName="fill" from="red"></animate></circle></svg>`, []string{"to"}},
 		"escapes": {`<svg><text aria-label="&quot;&#xA;&lt;">&lt;b&gt;` + "\n" + `</text></svg>`,
 			head + `<text aria-label="&quot;&#xA;&lt;">&lt;b&gt;` + "\n" + `</text></svg>`, nil},
 	} {
@@ -71,6 +75,7 @@ func TestRebuild_Refuses(t *testing.T) {
 		"another encoding":              {"<?xml version='1.0' encoding='utf-16'?><svg><path/></svg>", ErrNotSVG},
 		"empty":                         {"<svg/>", ErrEmpty},
 		"only dropped parts":            {"<svg><script/><image href='x'/></svg>", ErrEmpty},
+		"only an animation":             {"<svg><animate attributeName='x' to='1'/></svg>", ErrEmpty},
 		"only definitions":              {"<svg><defs><path/></defs><clipPath><g><rect/></g></clipPath></svg>", ErrEmpty},
 		"text without words":            {"<svg><text> \n </text><title>t</title></svg>", ErrEmpty},
 		"too many bytes":                {"<svg><path/>" + strings.Repeat(" ", MaxBytes) + "</svg>", ErrTooLarge},
@@ -197,7 +202,7 @@ func TestLists_AreTheShells(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, want := range map[string]map[string]bool{"SVG_TAGS": tags, "SVG_ATTRS": attrs} {
+	for name, want := range map[string]map[string]bool{"SVG_TAGS": tags, "SVG_ATTRS": attrs, "SVG_ANIMATED": animated} {
 		m := regexp.MustCompile(`const ` + name + ` = new Set\(\[([^\]]*)\]\)`).FindSubmatch(js)
 		if m == nil {
 			t.Fatalf("the shell has no %s", name)

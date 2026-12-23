@@ -44,7 +44,8 @@ const namespace = "http://www.w3.org/2000/svg"
 // another name, which draws nothing. A dropped element takes what is inside it
 // along.
 var tags = set("svg", "g", "path", "circle", "ellipse", "rect", "line", "polyline", "polygon", "text", "tspan",
-	"defs", "linearGradient", "radialGradient", "stop", "title", "desc", "clipPath", "mask", "pattern", "use", "symbol")
+	"defs", "linearGradient", "radialGradient", "stop", "title", "desc", "clipPath", "mask", "pattern", "use", "symbol",
+	"animate", "set", "animateTransform", "animateMotion", "mpath")
 
 // attrs are the attributes kept, by exact name too. Values are checked as well:
 // see keepValue.
@@ -52,7 +53,18 @@ var attrs = set("viewBox", "width", "height", "x", "y", "x1", "y1", "x2", "y2", 
 	"d", "points", "fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity", "stroke-linecap",
 	"stroke-linejoin", "stroke-dasharray", "opacity", "transform", "id", "class", "offset", "stop-color", "stop-opacity",
 	"gradientUnits", "gradientTransform", "font-size", "font-family", "font-weight", "text-anchor", "dominant-baseline",
-	"clip-path", "mask", "preserveAspectRatio", "href", "xlink:href", "xmlns", "xmlns:xlink", "role", "aria-label", "patternUnits")
+	"clip-path", "mask", "preserveAspectRatio", "href", "xlink:href", "xmlns", "xmlns:xlink", "role", "aria-label", "patternUnits",
+	"stroke-dashoffset", "attributeName", "begin", "end", "dur", "from", "to", "by", "values", "type", "path", "repeatCount", "repeatDur",
+	"calcMode", "keyTimes", "keySplines", "keyPoints", "rotate", "additive", "accumulate", "restart")
+
+// animated are the attributes an animation may change: geometry, paint, opacity
+// and transform. An address, a style and an event attribute are not among them.
+var animated = set("x", "y", "x1", "y1", "x2", "y2", "cx", "cy", "r", "rx", "ry", "width", "height", "viewBox", "d", "points",
+	"fill", "fill-opacity", "stroke", "stroke-width", "stroke-opacity", "stroke-dasharray", "stroke-dashoffset", "opacity",
+	"transform", "gradientTransform", "offset", "stop-color", "stop-opacity", "font-size")
+
+// animations are the elements that change another one and draw nothing.
+var animations = set("animate", "set", "animateTransform", "animateMotion", "mpath")
 
 // shapes draw by themselves; hidden elements draw only where something refers
 // to them.
@@ -64,10 +76,9 @@ var (
 // The names worth telling an author about when they are left out, besides those
 // of the lists above.
 var (
-	leftOutTags = set("script", "style", "foreignObject", "image", "a", "animate", "animateMotion", "animateTransform",
-		"set", "filter", "marker", "textPath", "switch", "metadata")
+	leftOutTags  = set("script", "style", "foreignObject", "image", "a", "filter", "marker", "textPath", "switch", "metadata")
 	leftOutAttrs = set("style", "filter", "marker-start", "marker-mid", "marker-end", "clip-rule", "stroke-miterlimit",
-		"stroke-dashoffset", "letter-spacing", "font-style", "display", "visibility", "color", "clipPathUnits", "maskUnits")
+		"letter-spacing", "font-style", "display", "visibility", "color", "clipPathUnits", "maskUnits")
 )
 
 func set(names ...string) map[string]bool {
@@ -280,7 +291,11 @@ func (r *rebuilder) attributes(el *element, list []xml.Attr) error {
 		r.write(name, a.Value)
 	}
 	if href != "" {
-		el.refs = append(el.refs, href[1:])
+		// An animation's link names what it changes, or the path it follows:
+		// nothing more is drawn.
+		if !animations[el.name] {
+			el.refs = append(el.refs, href[1:])
+		}
 		r.write("href", href)
 	}
 	return nil
@@ -299,6 +314,15 @@ var (
 	localURL = regexp.MustCompile(`(?i)^url\(\s*#([A-Za-z0-9_-]+)\s*\)$`)
 	anyURL   = regexp.MustCompile(`(?i)url\s*\(`)
 	schemes  = regexp.MustCompile(`(?i)javascript:|data:`)
+	// moment is when an animation begins or ends: times, and the beginning,
+	// end or click of a part of the drawing.
+	moment = regexp.MustCompile(`^` + space + momentItem + `(?:` + space + `;` + space + momentItem + `)*` + space + `(?:;` + space + `)?$`)
+)
+
+const (
+	space      = `[ \t\r\n]*`
+	clock      = `(?:(?:\d+:)?\d\d:\d\d(?:\.\d+)?|(?:\d+(?:\.\d*)?|\.\d+)(?:h|min|s|ms)?)`
+	momentItem = `(?:indefinite|(?:[+-]` + space + `)?` + clock + `|[A-Za-z0-9_-]+\.(?:begin|end|click)(?:` + space + `[+-]` + space + clock + `)?)`
 )
 
 // keepValue reports whether an allowed attribute's value is safe to keep. The
@@ -306,6 +330,14 @@ var (
 func keepValue(name, v string) bool {
 	switch {
 	case (name == "href" || name == "xlink:href") && !localRef.MatchString(v):
+		return false
+	case name == "attributeName":
+		return animated[v]
+	case name == "begin" || name == "end":
+		return moment.MatchString(v)
+	case (name == "from" || name == "to" || name == "by" || name == "values") && anyURL.MatchString(v):
+		// Not even a local one: what an animation paints with is not in the
+		// count of what is drawn.
 		return false
 	case strings.Contains(v, `\`):
 		// These attributes are read as CSS, where \75rl( is url(.

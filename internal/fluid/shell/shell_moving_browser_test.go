@@ -18,6 +18,8 @@ var harnessMoving = map[string][2]string{
 	strings.Repeat("6", 63) + "3": {"moving.avif", "image/avif"},
 	strings.Repeat("6", 63) + "4": {"moving-once.gif", "image/gif"},
 	strings.Repeat("6", 63) + "5": {"moving-not.webp", "image/webp"},
+	strings.Repeat("6", 63) + "6": {"moving.svg", "image/svg+xml"},
+	strings.Repeat("6", 63) + "7": {"moving-not.svg", "image/svg+xml"},
 }
 
 func serveMoving(w http.ResponseWriter, sha string) bool {
