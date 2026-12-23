@@ -245,6 +245,19 @@ func transitionKind(name string) string {
 // It never changes t. A patch whose base_rev is not the tree's revision is
 // refused: it was written against a tree that has moved on.
 func Apply(t Tree, c Command, lim Limits) (Tree, error) {
+	next, err := apply(t, c, lim)
+	if err != nil || next.Root == nil {
+		return next, err
+	}
+	if err := checkMotions(next.Root, c); err != nil {
+		return Tree{}, err
+	}
+	return next, nil
+}
+
+// apply is Apply for a person's prepared reaction, which was checked as the
+// agent wrote it.
+func apply(t Tree, c Command, lim Limits) (Tree, error) {
 	var root *Node
 	switch c.Kind {
 	case KindRender:

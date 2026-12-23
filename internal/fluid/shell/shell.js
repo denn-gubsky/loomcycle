@@ -44,6 +44,7 @@
 
   function connect() {
     const es = new EventSource("./_fluid/stream");
+    es.addEventListener("open", () => { caughtUp.tree = caughtUp.data = false; });
     es.addEventListener("snapshot", (e) => {
       let snap;
       try { snap = JSON.parse(e.data); } catch (_) { return; }
@@ -93,6 +94,7 @@
       data = {};
       els.clear();
       dropClips();
+      settleMotion();
       owned.clear();
       frames.clear();
       const p = document.createElement("p");
@@ -128,6 +130,7 @@
       }
       for (const id of [...els.keys()]) if (!keep.has(id)) { els.delete(id); dropComponent(id); }
       dropClips();
+      settleMotion();
       for (const k of [...owned.keys()]) if (!keep.has(k.slice(k.indexOf(":") + 1))) owned.delete(k);
       markStale();
     });
@@ -256,10 +259,10 @@
     const asked = hint && typeof hint === "object" ? hint.kind : hint;
     let kind = KINDS.includes(asked) ? asked : "morph";
     const ms = hint && typeof hint === "object" && Number.isFinite(hint.ms) ? Math.round(Math.min(Math.max(hint.ms, 0), 2000)) : null;
-    // A revision without ms falls back to the stylesheet's duration, not
-    // to the last hint's.
-    if (ms !== null) document.documentElement.style.setProperty("--fl-duration", ms + "ms");
-    else document.documentElement.style.removeProperty("--fl-duration");
+    // A revision without ms falls back to the design's duration, not to the
+    // last hint's.
+    const dur = ms === null ? motionMs() : ms;
+    document.documentElement.style.setProperty("--fl-duration", dur + "ms");
     // A render the fallback still holds goes in first, without motion: this
     // one starts from the screen it makes.
     if (held) held(false);
@@ -269,7 +272,6 @@
     if ((kind === "fade" || kind === "slide") && focus && focus.kept) kind = "morph";
     const draw = () => { render(); restoreFocus(focus); };
     if (kind === "none" || reducedMotion()) return draw();
-    const dur = ms === null ? DEFAULT_MS : ms;
     if (document.startViewTransition) return viewTransition(kind, draw, dur);
     if (kind === "morph") return flip(draw, dur);
     whole(kind, draw, dur);
@@ -326,10 +328,11 @@
     for (const el of root.querySelectorAll("[data-fl-id]")) {
       if (before.has(el.dataset.flId)) continue;
       const delay = Math.min(i++, 8) * 40;
-      if (!delay) continue;
+      const own = entrance(el);
+      if (!delay && !own) continue;
       try {
-        document.documentElement.animate(ENTER, {
-          duration: ms, delay, easing: EASE, fill: "backwards",
+        document.documentElement.animate(own || ENTER, {
+          duration: ms, delay, easing: own ? motionEasing() : EASE, fill: "backwards",
           pseudoElement: "::view-transition-new(fl-" + el.dataset.flId + ")",
         });
       } catch (_) { return; /* the browser animates no transition pseudo-element */ }
@@ -339,6 +342,21 @@
   const EASE = "cubic-bezier(.2,.8,.2,1)";
   const ENTER = [{ opacity: 0, transform: "scale(.92)" }, { opacity: 1, transform: "none" }];
   const LEAVE = [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "scale(.96)" }];
+
+  // ENTRANCES are what a node's motion.enter asks for (RFC IR §4.8), in the
+  // two properties of ENTER, which they replace. The core keeps only these
+  // words.
+  const ENTRANCES = {
+    fade: [{ opacity: 0, transform: "none" }, { opacity: 1, transform: "none" }],
+    rise: [{ opacity: 0, transform: "translateY(24px)" }, { opacity: 1, transform: "none" }],
+    drop: [{ opacity: 0, transform: "translateY(-24px)" }, { opacity: 1, transform: "none" }],
+    scale: [{ opacity: 0, transform: "scale(.6)" }, { opacity: 1, transform: "none" }],
+    none: [{ opacity: 1, transform: "none" }, { opacity: 1, transform: "none" }],
+  };
+  function entrance(el) {
+    const m = motions.get(el.dataset.flId);
+    return m && typeof m.enter === "string" && own(ENTRANCES, m.enter) ? ENTRANCES[m.enter] : null;
+  }
 
   // flip is morph where the browser has no view transitions: first, last,
   // invert, play for the nodes that stay; an entrance for the new ones; and
@@ -364,22 +382,29 @@
       const up = el.parentElement && el.parentElement.closest("[data-fl-id]");
       if (!b || b.el !== el) {
         // An entering node inside another entering one comes in with it.
-        if (up && !moved.has(up)) continue;
-        el.animate(ENTER, { duration: ms, delay: Math.min(i++, 8) * 40, easing: EASE, fill: "backwards" });
+        // unless it asks for an entrance of its own.
+        const own = b ? null : entrance(el);
+        if (up && !moved.has(up) && !own) continue;
+        el.animate(own || ENTER, { duration: ms, delay: Math.min(i++, 8) * 40, easing: own ? motionEasing() : EASE, fill: "backwards" });
         continue;
       }
       const now = last.get(el);
-      let dx = b.rect.left - now.left, dy = b.rect.top - now.top;
+      // A node that loops is turned or scaled about its middle, so that is
+      // what moves, and by translate: the browser would turn a transform.
+      const loops = "flLoop" in el.dataset;
+      const mid = loops ? 0.5 : 0;
+      let dx = b.rect.left - now.left + mid * (b.rect.width - now.width), dy = b.rect.top - now.top + mid * (b.rect.height - now.height);
       moved.set(el, [dx, dy]);
       // A node moves with its parent: only its own part of the move is its.
       const p = up && moved.get(up);
       if (p) { dx -= p[0]; dy -= p[1]; }
       // A leaf resizes too; a container only moves, or its children would
       // stretch with it.
-      const leaf = !el.querySelector("[data-fl-id]");
+      const leaf = !loops && !el.querySelector("[data-fl-id]");
       const sx = leaf && now.width ? b.rect.width / now.width : 1;
       const sy = leaf && now.height ? b.rect.height / now.height : 1;
       if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 && Math.abs(sx - 1) < 0.01 && Math.abs(sy - 1) < 0.01) continue;
+      if (loops) { el.animate([{ translate: `${dx}px ${dy}px` }, { translate: "0" }], { duration: ms, easing: EASE }); continue; }
       el.animate([{ transformOrigin: "0 0", transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})` },
                   { transformOrigin: "0 0", transform: "none" }], { duration: ms, easing: EASE });
     }
@@ -453,7 +478,8 @@
       els.set(node.id, el);
     }
     typeOf(node).update(el, bound(withHost(node)), keep);
-    if (!componentType(node.type)) nodeDesign(el, node);
+    if (!componentType(node.type)) { nodeDesign(el, node); nodeMotion(el, node); }
+    else { motions.delete(node.id); cues.delete(node.id); }
     claimMark(el, node);
     viewerMark(el, node);
     return el;
@@ -520,6 +546,105 @@
     if (pad) el.style.padding = pad; else el.style.removeProperty("padding");
   }
   const CONTAINERS = ["screen", "stack", "row", "grid", "card", "form"];
+
+  // --- a node's own motion (RFC IR §4.8) ------------------------------------
+  // enter is drawn with the transition (ENTRANCES), loop by the stylesheet
+  // from data-fl-loop. attention plays when the value of cue changes: the
+  // cue itself, or what the data holds at it when it is a pointer.
+
+  const motions = new Map(); // node id -> its motion, for the nodes drawn
+  const cues = new Map(); // node id -> the last value of its cue, as JSON
+  const LOOPS = ["spin", "bob", "breathe"];
+  // None grows past the node's box, which would make a full-width one
+  // scroll the page. scale and translate add to a morph's transform.
+  const ATTENTION = {
+    pulse: [{ scale: 1 }, { scale: .93 }, { scale: 1 }, { scale: .93 }, { scale: 1 }],
+    shake: [{ translate: "0" }, { translate: "-6px" }, { translate: "6px" }, { translate: "-6px" }, { translate: "6px" }, { translate: "0" }],
+    glow: [{ boxShadow: "0 0 0 0 transparent" }, { boxShadow: "0 0 18px 4px var(--fl-accent)" }, { boxShadow: "0 0 0 0 transparent" }],
+  };
+  let loopsButton = null;
+
+  // caughtUp: whether the page has the tree and the data since its stream
+  // last opened. The runtime sends both at once then, and what changed
+  // while the page was away plays nothing.
+  const caughtUp = { tree: false, data: false };
+
+  // The design's motion tokens. --fl-duration itself may hold a revision's
+  // own ms.
+  let designMs = DEFAULT_MS;
+  function motionMs() { return designMs; }
+  function motionEasing() {
+    return getComputedStyle(document.documentElement).getPropertyValue("--fl-easing").trim() || EASE;
+  }
+
+  function nodeMotion(el, node) {
+    const m = node.motion && typeof node.motion === "object" ? node.motion : null;
+    if (m) motions.set(node.id, m); else motions.delete(node.id);
+    // A dialog lies over the page: it does not loop.
+    if (m && LOOPS.includes(m.loop) && node.type !== "dialog") el.dataset.flLoop = m.loop; else delete el.dataset.flLoop;
+  }
+
+  // settleMotion follows a new tree: it forgets the nodes that are gone,
+  // plays what was cued, and shows the button that pauses the loops while
+  // there are any.
+  function settleMotion() {
+    for (const id of [...motions.keys()]) if (!els.has(id)) motions.delete(id);
+    for (const id of [...cues.keys()]) if (!motions.has(id)) cues.delete(id);
+    playCues(!caughtUp.tree);
+    caughtUp.tree = true;
+    const loops = [...motions.keys()].some((id) => "flLoop" in els.get(id).dataset);
+    if (loops && !loopsButton) {
+      const b = loopsButton = document.createElement("button");
+      const say = () => sayShell(b, "text", "flLoopsPaused" in document.documentElement.dataset ? "play_motion" : "pause_motion");
+      b.type = "button";
+      b.className = "fl-loops-button";
+      b.onclick = () => {
+        const d = document.documentElement.dataset;
+        if ("flLoopsPaused" in d) delete d.flLoopsPaused; else d.flLoopsPaused = "";
+        say();
+      };
+      b.onblur = () => settleButton();
+      say();
+      document.body.append(b);
+    }
+    anyLoops = loops;
+    settleButton();
+  }
+
+  // The button stays while it has the focus, which would else be lost.
+  let anyLoops = false;
+  function settleButton() {
+    if (!loopsButton) return;
+    loopsButton.hidden = !anyLoops && document.activeElement !== loopsButton;
+    if (loopsButton.hidden) delete document.documentElement.dataset.flLoops; else document.documentElement.dataset.flLoops = "";
+  }
+
+  // quiet: the values are noted, and nothing plays.
+  function playCues(quiet) {
+    for (const [id, m] of motions) {
+      if (!own(ATTENTION, String(m.attention))) { cues.delete(id); continue; }
+      const now = typeof m.cue === "string" && m.cue[0] === "/" ? lookup(m.cue) : m.cue;
+      // Data not here yet is no value: its arrival plays nothing.
+      if (now === undefined || now === null) continue;
+      const value = JSON.stringify(now), last = cues.get(id);
+      cues.set(id, value);
+      if (!quiet && last !== undefined && last !== value) playAttention(id, m.attention);
+    }
+  }
+
+  function playAttention(id, kind) {
+    let el = els.get(id);
+    if (!el || !el.animate || reducedMotion()) return;
+    if (el.classList.contains("fl-dialog")) el = el.firstElementChild;
+    // One at a time, so a cue that changes many times a second does not
+    // make the node flash.
+    if (el.getAnimations().some((a) => a.id === "fl-attention")) return;
+    // A moved box would hold an open dialog inside itself.
+    if (kind !== "glow" && el.querySelector(".fl-dialog")) return;
+    // Never so short that a node cued again and again flashes.
+    const ms = motionMs();
+    if (ms) el.animate(ATTENTION[kind], { id: "fl-attention", duration: Math.max(600, ms * 2), easing: motionEasing() });
+  }
 
   function create(node) {
     return typeOf(node).create(node);
@@ -1182,17 +1307,20 @@
       if (e.key === "Escape") { e.preventDefault(); dismissDialog(d); return; }
       if (e.key !== "Tab") return;
       // The focus cycles within the dialog while it is open.
+      // The button that stops the loops ends the cycle: it lies over the
+      // dialog, and a loop may be inside.
       const fs = focusables(d);
+      if (loopsButton && loopsButton.getClientRects().length) fs.push(loopsButton);
       const at = fs.indexOf(document.activeElement);
       if (!fs.length) { e.preventDefault(); return; }
-      if (e.shiftKey && at <= 0) { e.preventDefault(); fs[fs.length - 1].focus(); }
-      else if (!e.shiftKey && (at < 0 || at === fs.length - 1)) { e.preventDefault(); fs[0].focus(); }
+      if (e.shiftKey && (at <= 0 || fs[at] === loopsButton)) { e.preventDefault(); fs[(at <= 0 ? fs.length : at) - 1].focus(); }
+      else if (!e.shiftKey && (at < 0 || at === fs.length - 1 || fs[at + 1] === loopsButton)) { e.preventDefault(); fs[(at + 1) % fs.length].focus(); }
     });
     // Focus that leaves an open dialog (a click on nothing, a script of
     // the browser's) is taken back.
     document.addEventListener("focusin", (e) => {
       const d = topDialog();
-      if (d && e.target instanceof Node && !d.contains(e.target)) focusInto(d, false);
+      if (d && e.target instanceof Node && !d.contains(e.target) && e.target !== loopsButton) focusInto(d, false);
     });
   }
 
@@ -1201,9 +1329,9 @@
   // client's, else the browser's): en, uk and ru; any other reads en.
   // %1 and %2 stand for the values a string names (sayShell's args).
   const SHELL_TEXT = {
-    en: { close: "Close", pause_picture: "Pause animation", play_picture: "Play animation", sort: "Sort by %1", select_row: "Select", rating_of: "%1 of %2", step_of: "Step %1 of %2" },
-    uk: { close: "Закрити", pause_picture: "Призупинити анімацію", play_picture: "Відтворити анімацію", sort: "Сортувати за %1", select_row: "Вибрати", rating_of: "%1 з %2", step_of: "Крок %1 з %2" },
-    ru: { close: "Закрыть", pause_picture: "Приостановить анимацию", play_picture: "Воспроизвести анимацию", sort: "Сортировать по %1", select_row: "Выбрать", rating_of: "%1 из %2", step_of: "Шаг %1 из %2" },
+    en: { close: "Close", pause_picture: "Pause animation", play_picture: "Play animation", pause_motion: "Pause motion", play_motion: "Play motion", sort: "Sort by %1", select_row: "Select", rating_of: "%1 of %2", step_of: "Step %1 of %2" },
+    uk: { close: "Закрити", pause_picture: "Призупинити анімацію", play_picture: "Відтворити анімацію", pause_motion: "Призупинити рух", play_motion: "Відновити рух", sort: "Сортувати за %1", select_row: "Вибрати", rating_of: "%1 з %2", step_of: "Крок %1 з %2" },
+    ru: { close: "Закрыть", pause_picture: "Приостановить анимацию", play_picture: "Воспроизвести анимацию", pause_motion: "Приостановить движение", play_motion: "Возобновить движение", sort: "Сортировать по %1", select_row: "Выбрать", rating_of: "%1 из %2", step_of: "Шаг %1 из %2" },
   };
   function shellText(key, args) {
     const lang = String(pageLocale()).toLowerCase().split("-")[0];
@@ -1225,7 +1353,7 @@
 
   // relabel sets each of the shell's own labels again, for a new locale.
   function relabel() {
-    for (const el of root.querySelectorAll("[data-fl-text]")) {
+    for (const el of document.querySelectorAll("[data-fl-text]")) {
       let args = [];
       try { args = el.dataset.flArgs ? JSON.parse(el.dataset.flArgs) : []; } catch (_) { /* none */ }
       const s = shellText(el.dataset.flText, args);
@@ -1808,6 +1936,8 @@
     if (!d || typeof d !== "object" || !Number.isInteger(d.rev)) return;
     data = d.values && typeof d.values === "object" && !Array.isArray(d.values) ? d.values : {};
     if (tree) redraw(tree, (n) => readsData(n));
+    playCues(!caughtUp.data);
+    caughtUp.data = true;
     markStale();
   }
 
@@ -3301,8 +3431,8 @@
     if (value !== null && value !== undefined) body.value = value;
     if (tz) body.tz = tz;
     // Back to the runtime's tree when it did not apply the reaction and has
-    // sent nothing newer.
-    const back = () => { if (ahead && rev === sentRev && stored) show(stored); };
+    // sent nothing newer. Its cues change back, which plays nothing.
+    const back = () => { if (ahead && rev === sentRev && stored) { cues.clear(); show(stored); } };
     let res;
     try {
       res = await post("./_fluid/event", body);
@@ -4634,6 +4764,7 @@
     for (const name of designAttrs) docEl.removeAttribute("data-fl-" + name);
     designVars = [];
     designAttrs = [];
+    designMs = DEFAULT_MS;
     if (!design) {
       delete docEl.dataset.flDesign;
       drawnTheme = "";
@@ -4665,6 +4796,8 @@
     for (const [k, v] of Object.entries(colours)) set(k, v);
     for (const [k, v] of Object.entries(vars)) style.setProperty("--fl-" + k, v);
     designVars = Object.keys(vars);
+    const ms = parseFloat(vars.duration);
+    if (Number.isFinite(ms)) designMs = ms;
     for (const [k, v] of Object.entries(r.attrs || {})) {
       if (!DESIGN_KEY.test(k) || typeof v !== "string" || !DESIGN_ENUM.test(v)) continue;
       docEl.setAttribute("data-fl-" + k, v);
