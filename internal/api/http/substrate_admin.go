@@ -243,11 +243,14 @@ func (s *Server) handleSubstrateDocumentAsset(w http.ResponseWriter, r *http.Req
 	}
 	w.Header().Set("Content-Type", mediaType)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	// An SVG opened on its own is a document of this origin; it is stored
+	// rebuilt, and this keeps any that was not from running or loading.
+	w.Header().Set("Content-Security-Policy", fluidPicturePolicy)
 	w.Header().Set("Content-Disposition", "inline")
 	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 	w.Header().Set("Cache-Control", "private, max-age=300")
 	w.WriteHeader(http.StatusOK)
-	// #nosec G705 -- the stored media type must pass ValidImageMediaType (png/jpeg/gif/webp) and is sent with nosniff, so the bytes are never read as HTML
+	// #nosec G705 -- the stored media type must pass ValidImageMediaType (png/jpeg/gif/webp/svg) and is sent with nosniff under a sandbox policy, so the bytes are never read as HTML and run nothing
 	_, _ = w.Write(data)
 }
 
