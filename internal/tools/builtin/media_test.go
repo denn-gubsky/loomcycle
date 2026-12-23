@@ -407,7 +407,7 @@ func TestMedia_WhatWasMadeBeforeAFailureIsKept(t *testing.T) {
 
 func TestMedia_AnAnswerThatIsNoPictureIsRefusedButPaidFor(t *testing.T) {
 	r := newMediaRig(t)
-	r.engine.pic = []byte(`<svg xmlns="http://www.w3.org/2000/svg"/>`)
+	r.engine.pic = []byte(rebuiltSVG)
 	_, res := r.call(t, genArgs(""))
 	if !strings.HasPrefix(res.Text, "Media: media_type_refused: ") || len(r.ledger.charges) != 1 {
 		t.Errorf("result %q, charges %v", res.Text, r.ledger.charges)
