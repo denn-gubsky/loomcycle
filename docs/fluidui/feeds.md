@@ -46,7 +46,7 @@ Refusals: `invalid_feed` (a rule above), `too_many_feeds`, `not_granted` (a chan
 
 **Feeding a channel from a run's answer.** A schedule's or a webhook's `on_complete` `channel.publish` hook takes `include_result: true` (D17), which adds the run's final answer to the message as `result`: the parsed value when the whole answer is one JSON value, otherwise the text. Past 64 KiB the text is cut and the message adds `result_truncated: true`. Only a completed run's answer is passed on; any other run gives `result: null`. A collector agent run on a schedule ("fetch the scores, answer as JSON") then feeds every surface whose feed reads that channel, with `pick` pointers under `/result`. A webhook can also publish straight onto a channel (`delivery: channel`), and a feed picks from its payload. There is no `delivery: surface` (D19): the channel is the one way in.
 
-**Configuration.** `workspace.surface.max_feeds` caps a surface's feeds (default 8, 1 to 64). `workspace.surface.feed_min_interval_s` is the shortest interval a route or MCP feed may ask for (default 10, 2 to 86400). `workspace.surface.max_feed_calls` caps the route requests and MCP calls in flight on one replica, together (default 16, 1 to 256).
+**Configuration.** `workspace.surface.max_feeds` caps a surface's feeds (default 8, 1 to 64). `workspace.surface.feed_min_interval_s` is the shortest interval a polling feed (route, MCP, document or SQL) may ask for (default 10, 2 to 86400). `workspace.surface.max_feed_calls` caps the reads polling feeds have in flight on one replica, together (default 16, 1 to 256).
 
 ### Route feeds: the runtime polls a workspace's route (RFC HR P3)
 
