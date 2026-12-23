@@ -63,6 +63,8 @@ var handlersByName = map[string]toolHandler{
 	"retention_override": handleRetentionOverride,
 	// A tenant's own trace export (telemetry.go).
 	"telemetry": handleTelemetry,
+	// The model configuration (modelconfig.go).
+	"modelconfig": handleModelConfig,
 	// Operator actions on the tenant ontology: merge_subjects, bind_principal,
 	// plan, rollback, releases, release_diff, job, resume_job, refit_lens_map
 	// (ontology.go).

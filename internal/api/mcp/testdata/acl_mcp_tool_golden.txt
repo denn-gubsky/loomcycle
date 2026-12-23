@@ -44,6 +44,7 @@ list_team_channels	channel:read	false
 mcpserverdef	-	false
 memory	-	false
 memorybackenddef	-	false
+modelconfig	substrate:tenant	false
 no_such_tool	-	false
 ontology	substrate:tenant	false
 operatortokendef	substrate:tenant	false

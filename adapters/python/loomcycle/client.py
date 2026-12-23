@@ -641,6 +641,135 @@ class LoomcycleClient:
             _raise_from_grpc(e)
         return _tenant_telemetry_result(resp)
 
+    # ---- Model configuration changed at run time (ModelConfig RPC, RFC IU) ----
+    #
+    # Each method returns the dict ``GET /v1/_model_config`` and its siblings
+    # answer with: ``scope``, ``tenant``, ``revision`` and what the call is
+    # about. For an admin or a tenant operator. ``scope="deployment"`` is the
+    # layer under every tenant's, and an admin's; ``tenant`` is an admin's
+    # choice, and otherwise the caller's own.
+
+    async def get_model_config(self, *, scope: str = "", tenant: str = "") -> Mapping[str, Any]:
+        """The layer and its ``revision``, what runs resolve against
+        (``effective``, each entry with the ``source`` layer that set it), the
+        ``providers`` and whose key each would use, and where each of the
+        ``agents`` runs."""
+        return await self._model_config(pb.ModelConfigRequest(op="get", scope=scope, tenant=tenant))
+
+    async def update_model_config(
+        self,
+        patch: Mapping[str, Any],
+        *,
+        base_revision: Optional[int] = None,
+        dry_run: bool = False,
+        scope: str = "",
+        tenant: str = "",
+    ) -> Mapping[str, Any]:
+        """Change the layer; the next run uses it. ``patch`` is a JSON merge
+        patch: ``{"tiers": {"middle": ["fast"]}}`` replaces that tier's list,
+        and ``None`` takes an entry out, so that the inherited one shows again.
+
+        Try it first with ``dry_run=True``: nothing is stored, and the answer
+        has the agents that would move (``moves``) and ``warnings``. A save
+        needs ``base_revision``, the revision the change was made from: when
+        someone saved since, it raises with ``reason`` ``revision_conflict``
+        and stores nothing. A change the rules refuse raises
+        InvalidArgumentError with each entry in ``problems``. Audited."""
+        return await self._model_config(
+            pb.ModelConfigRequest(
+                op="update",
+                scope=scope,
+                tenant=tenant,
+                base_revision=base_revision,
+                patch_json=json.dumps(patch).encode("utf-8"),
+                dry_run=dry_run,
+            )
+        )
+
+    async def delete_model_config(
+        self,
+        *,
+        base_revision: Optional[int] = None,
+        dry_run: bool = False,
+        scope: str = "",
+        tenant: str = "",
+    ) -> Mapping[str, Any]:
+        """Empty the layer: everything is inherited again. It can be undone
+        with ``restore_model_config``."""
+        return await self._model_config(
+            pb.ModelConfigRequest(
+                op="delete", scope=scope, tenant=tenant, base_revision=base_revision, dry_run=dry_run
+            )
+        )
+
+    async def list_model_config_revisions(
+        self, *, revision: int = 0, scope: str = "", tenant: str = ""
+    ) -> Mapping[str, Any]:
+        """The layer's history, newest first, in ``revisions``; with
+        ``revision``, that one alone and its document."""
+        return await self._model_config(
+            pb.ModelConfigRequest(op="revisions", scope=scope, tenant=tenant, revision=revision)
+        )
+
+    async def restore_model_config(
+        self,
+        revision: int,
+        *,
+        base_revision: Optional[int] = None,
+        dry_run: bool = False,
+        scope: str = "",
+        tenant: str = "",
+    ) -> Mapping[str, Any]:
+        """Go back to an earlier revision, stored as a new one."""
+        return await self._model_config(
+            pb.ModelConfigRequest(
+                op="restore",
+                scope=scope,
+                tenant=tenant,
+                revision=revision,
+                base_revision=base_revision,
+                dry_run=dry_run,
+            )
+        )
+
+    async def test_model(
+        self, model: str, *, provider: str = "", scope: str = "", tenant: str = ""
+    ) -> Mapping[str, Any]:
+        """Send one short prompt to a model on the key the tenant's runs would
+        use: a real, charged call, at most one every 10 seconds per tenant.
+        Without ``provider``, ``model`` is an alias. A model that fails is an
+        answer with ``ok`` False and ``error``, not an exception."""
+        res = await self._model_config(
+            pb.ModelConfigRequest(op="test", scope=scope, tenant=tenant, provider=provider, model=model)
+        )
+        return res["test"]
+
+    async def list_model_config_provider_models(
+        self, provider: str, *, scope: str = "", tenant: str = ""
+    ) -> List[str]:
+        """The models a provider lists on the key the tenant's runs would use,
+        less what the tenant's policy keeps from it."""
+        res = await self._model_config(
+            pb.ModelConfigRequest(op="provider_models", scope=scope, tenant=tenant, provider=provider)
+        )
+        return res.get("models") or []
+
+    async def set_model_config_policy(
+        self, policy: Optional[Mapping[str, Any]], *, tenant: str = ""
+    ) -> Mapping[str, Any]:
+        """Set what a tenant may change, replacing the last; ``None`` takes the
+        tenant's own policy away. A field left out keeps the deployment's
+        value. For an admin."""
+        body = b"" if policy is None else json.dumps(policy).encode("utf-8")
+        return await self._model_config(pb.ModelConfigRequest(op="set_policy", tenant=tenant, policy_json=body))
+
+    async def _model_config(self, req: "pb.ModelConfigRequest") -> Mapping[str, Any]:
+        try:
+            resp = await self._stub.ModelConfig(req, metadata=self._auth_metadata())
+        except grpc.aio.AioRpcError as e:
+            _raise_from_grpc(e)
+        return json.loads(resp.result_json)
+
     # ---- Decision models (Decide / ListDecisionModels RPCs) ----
 
     async def decide(
@@ -5878,11 +6007,14 @@ def _raise_from_grpc(err: grpc.aio.AioRpcError) -> "None":
         _raise_typed_from_grpc(err)
     except LoomcycleError as e:
         e.reason = _error_reason(err)
+        if e.reason == "invalid_model_config" and isinstance(e, InvalidArgumentError):
+            e.problems = _field_violations(err)
         raise
 
 
 _STATUS_DETAILS_KEY = "grpc-status-details-bin"
 _ERROR_INFO_TYPE_URL = "type.googleapis.com/google.rpc.ErrorInfo"
+_BAD_REQUEST_TYPE_URL = "type.googleapis.com/google.rpc.BadRequest"
 
 
 def _error_reason(err: Any) -> Optional[str]:
@@ -5937,6 +6069,36 @@ def _error_info(err: Any) -> Optional[Tuple[str, Mapping[str, str]]]:
     except Exception:  # noqa: BLE001 - see the docstring: never mask the error
         return None
     return None
+
+
+def _field_violations(err: Any) -> List[Mapping[str, str]]:
+    """The entries of the ``google.rpc.BadRequest`` a failed call carries, each
+    as ``{"path", "message"}``. Read off the wire for the reason
+    ``_error_info`` gives:
+
+        BadRequest     { repeated FieldViolation field_violations = 1; }
+        FieldViolation { string field = 1; string description = 2; }
+    """
+    out: List[Mapping[str, str]] = []
+    try:
+        for key, value in err.trailing_metadata() or ():
+            if key != _STATUS_DETAILS_KEY or not isinstance(value, bytes):
+                continue
+            for number, detail in _length_delimited_fields(value):
+                if number != 3:
+                    continue
+                packed = any_pb2.Any.FromString(detail)
+                if packed.type_url != _BAD_REQUEST_TYPE_URL:
+                    continue
+                for field, raw in _length_delimited_fields(packed.value):
+                    if field == 1:
+                        entry = dict(_length_delimited_fields(raw))
+                        out.append(
+                            {"path": entry.get(1, b"").decode("utf-8"), "message": entry.get(2, b"").decode("utf-8")}
+                        )
+    except Exception:  # noqa: BLE001 - as _error_info: never mask the error
+        return []
+    return out
 
 
 def _length_delimited_fields(buf: bytes) -> Iterable[Tuple[int, bytes]]:
