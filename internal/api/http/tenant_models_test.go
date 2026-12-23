@@ -338,14 +338,15 @@ func TestTenantModels_AnUnreadableConfigurationLeavesAPausedRunPaused(t *testing
 func TestTenantModels_ANewAliasDoesNotTurnACodeAgentIntoAModel(t *testing.T) {
 	srv, _, _ := tenantModelsServer(t)
 	srv.cfg().Defaults = config.Defaults{Provider: "script", Model: "robot"}
-	doc := `{"models":{"my-script":{"provider":"primary","model":"model-a"},"fast":{"provider":"secondary","model":"model-b"}}}`
+	srv.cfg().Models["no-provider"] = config.ModelRef{Model: "robot"}
+	doc := `{"models":{"no-provider":{"provider":"primary","model":"model-a"},"my-script":{"provider":"primary","model":"model-a"},"fast":{"provider":"secondary","model":"model-b"}}}`
 	setModels(t, srv, store.ModelConfigTenant, "acme", doc)
 	setModels(t, srv, store.ModelConfigDeployment, "", `{"models":{"theirs":{"provider":"primary","model":"model-a"}}}`)
 	models, err := srv.tenantModels(context.Background(), "acme")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for model, refused := range map[string]bool{"my-script": true, "fast": false, "theirs": false, "robot": false} {
+	for model, refused := range map[string]bool{"my-script": true, "no-provider": true, "fast": false, "theirs": false, "robot": false} {
 		if err := brokenRoute(models, config.AgentDef{Model: model}, ""); (err != nil) != refused {
 			t.Errorf("model: %s: %v, want refused %v", model, err, refused)
 		}
