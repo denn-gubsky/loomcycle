@@ -464,7 +464,7 @@ func (s *Server) routingDecision(ctx context.Context, snap map[string]resolve.Av
 	}
 	out := &routingDecision{Default: list.Default, Models: []routingDecisionModel{}}
 	for _, m := range list.Models {
-		if restricted && !s.providerKeyable(ctx, m.Provider, tenantID, userID) {
+		if restricted && !s.providerKeyable(ctx, m.Provider, tenantID, "", userID) {
 			continue
 		}
 		dm := routingDecisionModel{Name: m.Name, Provider: m.Provider, Model: m.Model, Default: m.Name == list.Default}
@@ -496,7 +496,7 @@ func (s *Server) routingMedia(ctx context.Context, snap map[string]resolve.Avail
 	out := &routingMedia{Profiles: []routingMediaProfile{}}
 	for _, name := range tool.Config.ProfileNames() {
 		e, makes := tool.Engines[name], tool.Config.Profiles[name].Makes
-		if restricted && !s.providerKeyable(ctx, e.Provider, tenantID, userID) {
+		if restricted && !s.providerKeyable(ctx, e.Provider, tenantID, "", userID) {
 			continue
 		}
 		p := routingMediaProfile{Name: name, Makes: makes, Default: tool.Config.Defaults[makes] == name, Provider: e.Provider, Model: e.Model}
@@ -515,16 +515,16 @@ func (s *Server) routingMedia(ctx context.Context, snap map[string]resolve.Avail
 
 // providerKeyable reports whether the caller can key provider itself: the
 // provider takes no key, or the caller holds its own credential under the
-// provider's key name (agent="" — the routing view has no agent).
+// provider's key name. agent is "" where there is none, as in the routing view.
 // keyableProvidersFor answers the same question for a whole cascade.
-func (s *Server) providerKeyable(ctx context.Context, provider, tenantID, userID string) bool {
+func (s *Server) providerKeyable(ctx context.Context, provider, tenantID, agent, userID string) bool {
 	env := ""
 	if p, err := s.providerFor(ctx, tenantID, provider); err == nil {
 		if kp, ok := providers.As[providers.KeyedProvider](p); ok {
 			env = kp.KeyEnvName()
 		}
 	}
-	return env == "" || (s.credKeyable != nil && s.credKeyable(ctx, tenantID, "", userID, env))
+	return env == "" || (s.credKeyable != nil && s.credKeyable(ctx, tenantID, agent, userID, env))
 }
 
 // modelListed reports whether a provider's probed model list carries model. A
