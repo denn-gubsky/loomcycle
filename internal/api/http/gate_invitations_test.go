@@ -12,8 +12,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/denn-gubsky/loomcycle/internal/aclres"
 	"github.com/denn-gubsky/loomcycle/internal/audit"
 	"github.com/denn-gubsky/loomcycle/internal/authgate/oidc/oidctest"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/store"
 )
@@ -247,6 +249,64 @@ func TestGateInvitations_AuthManageIsHeldToTheFloor(t *testing.T) {
 	if code, _ := f.call(t, bSite, "DELETE", invitationsPath+"/"+id+q, ""); code != 204 {
 		t.Errorf("ending its own = %d, want 204", code)
 	}
+}
+
+// A rule about one user holds on the invitation routes too, whose paths do
+// not name the user.
+func TestGateInvitations_AskAboutTheInvitedUser(t *testing.T) {
+	f := inviteFixture(t)
+	f.srv.SetACLResolver(aclres.New(f.st, authz.ModeCompat, 0))
+	f.addUser(t, "acme", "victim", "isolated")
+	f.addUser(t, "acme", "ann", "isolated")
+	id := f.invite(t, bAcmeOp, "", `{"gate":"google","email":"v@b.example","subject":"victim"}`, 201)["id"].(string)
+	putACL(t, f.st, "hands-off", `[{"effect":"deny","actions":["manage"],"resources":["principal:user:victim","principal:user:vip"]}]`)
+	bind(t, f.st, "hands-off", "user", "acme-op")
+	f.srv.aclResolver.Invalidate("acme")
+
+	f.invite(t, bAcmeOp, "", `{"gate":"google","email":"w@b.example","subject":"victim"}`, 403)
+	f.invite(t, bAcmeOp, "", `{"gate":"google","email":"w@b.example","create":{"subject":"vip"}}`, 403)
+	if _, err := f.st.UserGet(context.Background(), "acme", "vip"); !isNotFound(err) {
+		t.Errorf("a refused invitation made its user: %v", err)
+	}
+	if code, _ := f.call(t, bAcmeOp, "DELETE", invitationsPath+"/"+id, ""); code != 403 {
+		t.Errorf("ending the invitation of a user kept out of reach = %d, want 403", code)
+	}
+	if got := f.invitationIDs(t, bAcmeOp, ""); len(got) != 1 || got[0] != id {
+		t.Errorf("open = %v, want %s alone", got, id)
+	}
+	f.invite(t, bAcmeOp, "", `{"gate":"google","email":"a@b.example","subject":"ann"}`, 201)
+}
+
+// On a gate whose new users wait for approval a website's invitation makes a
+// waiting user, as its password-gate invites do; an operator's is the approval.
+func TestGateInvitations_WebsiteDoesNotSkipTheApprovalQueue(t *testing.T) {
+	f := inviteFixture(t)
+	gates := f.srv.cfg().ResolvedAuth.Gates
+	for i := range gates {
+		if gates[i].Name == "google" {
+			gates[i].Identity.NewUser.Status = store.UserStatusPending
+		}
+	}
+	for bearer, want := range map[string]string{bSite: store.UserStatusPending, bAcmeOp: "active", bAdmin: "active"} {
+		out := f.invite(t, bearer, "?tenant=acme", `{"gate":"google","email":"`+want+bearer+`@b.example","create":{}}`, 201)
+		u, err := f.st.UserGet(context.Background(), "acme", out["subject"].(string))
+		if err != nil || u.Status != want {
+			t.Errorf("%s made %+v, %v; want %s", bearer, u, err, want)
+		}
+	}
+}
+
+func TestGateInvitations_CreateRefusesAnAddressOutsideTheListedDomains(t *testing.T) {
+	f := inviteFixture(t)
+	f.addUser(t, "acme", "ann", "isolated")
+	g := identityGateCfg("kc", config.AuthIdentityMap{Tenant: "acme", Provision: config.ProvisionKnown, Invitations: true, InvitationDomains: []string{"corp.example"}})
+	g.OIDC = &config.AuthOIDCGate{Preset: config.OIDCPresetKeycloak}
+	cfg := f.srv.cfg()
+	cfg.ResolvedAuth.Gates = append(cfg.ResolvedAuth.Gates, g)
+	if out := f.invite(t, bAcmeOp, "", `{"gate":"kc","email":"ann@sub.corp.example","subject":"ann"}`, 400); out["code"] != "email_domain_not_allowed" {
+		t.Errorf("outside the list = %v", out)
+	}
+	f.invite(t, bAcmeOp, "", `{"gate":"kc","email":"ann@Corp.example","subject":"ann"}`, 201)
 }
 
 func TestGateInvitations_CreateIsThrottledPerOperator(t *testing.T) {
@@ -487,10 +547,53 @@ func TestInvitedSignIn_WhatDoesNotMatchIsAStranger(t *testing.T) {
 	}
 }
 
+// A provider other than Google is believed for the listed domains alone, and
+// for a subdomain of none of them.
+func TestInvitedSignIn_OtherProvidersOnlyInTheirListedDomains(t *testing.T) {
+	for email, want := range map[string]bool{
+		"ann@corp.example": true, "Ann@CORP.example": true,
+		"ann@gmail.com": false, "ann@sub.corp.example": false, "ann@evilcorp.example": false,
+	} {
+		m := config.AuthIdentityMap{Tenant: "acme", Provision: config.ProvisionKnown, Invitations: true, InvitationDomains: []string{"corp.example"}}
+		f := invitedFixture{t: t, oidcFixture: newOIDCFixture(t, m, nil)}
+		f.user("cust")
+		norm, _ := normalEmail(email)
+		f.invite("giv-1", "cust", norm, time.Hour)
+		// An hd claim from a provider that is not Google means nothing.
+		rec := f.as("g-1", email, map[string]any{"hd": emailDomain(norm)})
+		if f.signedIn(rec) != want || (f.linkedTo("g-1") == "cust") != want {
+			t.Errorf("%s: signed in %v, linked to %q; want %v", email, f.signedIn(rec), f.linkedTo("g-1"), want)
+		}
+		if got := f.reasons(); !want && (len(got) == 0 || got[0] != "invite_address_not_authoritative") {
+			t.Errorf("%s: reasons = %v", email, got)
+		}
+	}
+}
+
+// Config refuses Google under another preset; the sign-in does not rest on it.
+func TestAuthoritativeAddress_GoogleIssuerUnderAnyPreset(t *testing.T) {
+	for _, iss := range []string{config.GoogleIssuer, "accounts.google.com"} {
+		for _, preset := range []string{config.OIDCPresetGoogle, config.OIDCPresetGeneric, config.OIDCPresetKeycloak} {
+			g := identityGateCfg("g", config.AuthIdentityMap{Tenant: "acme", InvitationDomains: []string{"corp.example", "gmail.com"}})
+			g.OIDC = &config.AuthOIDCGate{Preset: preset}
+			for _, c := range []struct {
+				email, hd string
+				want      bool
+			}{{"ann@corp.example", "", false}, {"ann@corp.example", "evil.example", false}, {"ann@corp.example", "corp.example", true}, {"ann@gmail.com", "", true}} {
+				a := assertion("s", map[string]any{"hd": c.hd})
+				a.Issuer = iss
+				if got := authoritativeAddress(g, a, c.email); got != c.want {
+					t.Errorf("%s, preset %s, %s with hd %q = %v, want %v", iss, preset, c.email, c.hd, got, c.want)
+				}
+			}
+		}
+	}
+}
+
 // The generic preset takes an address whose verification is false or missing
 // (google's own refuses it earlier); the invitation does not.
 func TestInvitedSignIn_UnverifiedAddressDoesNotMatch(t *testing.T) {
-	m := config.AuthIdentityMap{Tenant: "acme", Provision: config.ProvisionKnown, Invitations: true}
+	m := config.AuthIdentityMap{Tenant: "acme", Provision: config.ProvisionKnown, Invitations: true, InvitationDomains: []string{"corp.example"}}
 	f := invitedFixture{t: t, oidcFixture: newOIDCFixture(t, m, nil)}
 	f.user("cust")
 	f.invite("giv-1", "cust", "ann@corp.example", time.Hour)

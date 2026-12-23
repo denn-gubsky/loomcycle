@@ -704,10 +704,7 @@ func resolveAuth(c *Config) error {
 			if oidc != nil {
 				preset = oidc.Preset
 			}
-			if err := checkSubjectClaim(name, kind, preset, g.IdentityMap); err != nil {
-				return err
-			}
-			if err := checkInvitations(name, kind, preset, g.IdentityMap); err != nil {
+			if err := checkIdentityKey(name, kind, preset, g.IdentityMap); err != nil {
 				return err
 			}
 		}

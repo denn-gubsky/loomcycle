@@ -19,7 +19,22 @@ auth:
         invitations: true       # default false
 ```
 
-It loads only on `kind: oidc`, with the subject claim left at the provider's own id (`sub`; `oid` also works on `entra`), and not with `provision: never`. With `provision: auto` an invited person becomes the invited user and anyone else gets a new one.
+On any other preset, list the e-mail domains the provider is trusted to verify addresses in:
+
+```yaml
+    corp:
+      kind: oidc
+      preset: keycloak
+      issuer: https://sso.example.com/realms/corp
+      client_id: loomcycle
+      client_secret_env: LOOMCYCLE_GATE_CORP_SECRET
+      identity_map:
+        tenant: customers
+        invitations: true
+        invitation_domains: [example.com, example.org]   # exact domains; a subdomain is another domain
+```
+
+`invitations: true` loads only on `kind: oidc`, with the subject claim left at `sub`, and not with `provision: never`. It does not load on `preset: entra`, whose tokens do not say an address is verified, nor on any preset but `google` without `invitation_domains`. The list does not apply to `google`. With `provision: auto` an invited person becomes the invited user and anyone else gets a new one.
 
 | Route | What |
 |---|---|
@@ -37,9 +52,11 @@ curl -X POST "$LOOMCYCLE_BASE_URL/v1/_users/invitations" \
 
 - **loomcycle sends no mail.** Tell the person yourself, and send them to the gate's sign-in page. There is no secret in the invitation, so a forwarded message lets nobody in.
 - **Who may call.** A `substrate:tenant` operator for its own tenant, or an admin for any (`?tenant=`). An `auth:manage` token too, naming the tenant: it makes only `isolated` users in no group, and invites and ends only for users at the provisioning floor. Raising such a user's authority ends the invitations it made. `groups` asks the same access-control questions as adding the member on the group route. One operator makes at most 60 an hour (`429 too_many_invitations`).
+- **A rule about one user holds here too.** Inviting and ending ask `manage` on `principal:user:<subject>`, as the `/v1/_users/{subject}` routes do; listing asks what listing users asks.
+- **Approval.** A user made by the call is `active`: an operator's invitation is the approval. Made by an `auth:manage` token on a gate whose new users are `pending`, it is `pending` too. An invited user that is `pending` stays so after the sign-in.
 - **The user exists before the person arrives.** So it can be given groups, a budget and guest memberships first. It must not be disabled, erased or a guest, nor be named `<gate>:<id>`, and it must have no identity at the gate (`409 identity_exists`; `DELETE /v1/_users/{subject}/identities/{gate}` removes one, and is how you move a person to another account).
 - **The address.** Compared after trimming and lower-casing A–Z; dots and `+tags` count. One open invitation per gate and address, in all tenants together (`409 invite_exists`). A user may be invited under several addresses; the first one used ends the others at that gate.
-- **What the sign-in needs.** The provider says the address is verified (`email_verified: true`), and on the `google` preset it must also be Google's to vouch for: `@gmail.com`, `@googlemail.com`, or a Workspace account whose `hd` claim is the address's domain. An address in a secondary domain of a Workspace does not match, because `hd` names the primary one. The identity map must land the account in the invitation's tenant. An account linked to a user already keeps that user and leaves the invitation alone.
+- **What the sign-in needs.** The provider says the address is verified (`email_verified: true`) and it is the provider's to vouch for. With Google: `@gmail.com`, `@googlemail.com`, or a Workspace account whose `hd` claim is the address's domain. With any other provider: the address's domain is in `invitation_domains` (an invitation for another domain is refused with `400 email_domain_not_allowed`). An address in a secondary domain of a Workspace does not match, because `hd` names the primary one. The identity map must land the account in the invitation's tenant. An account linked to a user already keeps that user and leaves the invitation alone.
 - **When it does not match** the gate's ordinary rule decides, and the person sees its ordinary answer. The audit stream says why: `auth_login_failed` with `invite_address_not_authoritative`, `invite_wrong_tenant`, `invite_user_unavailable` or `invite_user_above_floor`.
 - **Expiry.** An expired invitation matches nothing from that instant. The hourly sweep ends it, or the next invitation for the address does. A disabled user's invitation is refused while the user is disabled.
 - **Turning the option off** stops invitations at the next sign-in. The rows stay, and can still be listed and ended.

@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,6 +27,7 @@ import (
 	"github.com/denn-gubsky/loomcycle/internal/authgate"
 	"github.com/denn-gubsky/loomcycle/internal/authgate/identity"
 	"github.com/denn-gubsky/loomcycle/internal/authgate/password"
+	"github.com/denn-gubsky/loomcycle/internal/authz"
 	"github.com/denn-gubsky/loomcycle/internal/config"
 	"github.com/denn-gubsky/loomcycle/internal/connector"
 	"github.com/denn-gubsky/loomcycle/internal/store"
@@ -150,20 +152,42 @@ func (s *Server) redeemInvitation(ctx context.Context, g config.AuthGate, a auth
 }
 
 // authoritativeAddress reports whether the provider itself controls the
-// address it calls verified. Google verifies an account made on somebody
-// else's domain once, when it is made, and goes on calling the address
-// verified after the domain gave it to another person; only for its own
-// domains and for a Workspace's (the hd claim) does it know who holds it now.
+// address it calls verified.
+//
+// Google verifies an account made on somebody else's domain once, when it is
+// made, and goes on calling the address verified after the domain gave it to
+// another person; only for its own domains and for a Workspace's (the hd
+// claim) does it know who holds it now. That is asked of every token Google
+// issued, whatever the preset: config refuses Google under another one, and
+// this must not rest on that alone.
+//
+// Any other provider may vouch for an address it has no authority over (a
+// broker passes on what somebody else told it), so it is believed for the
+// domains the operator listed and no other.
 func authoritativeAddress(g config.AuthGate, a authgate.Assertion, email string) bool {
-	if g.OIDC == nil || g.OIDC.Preset != config.OIDCPresetGoogle {
+	google := g.OIDC != nil && g.OIDC.Preset == config.OIDCPresetGoogle
+	if !google && !trustedInvitationDomain(g, email) {
+		return false
+	}
+	if !google && a.Issuer != config.GoogleIssuer && "https://"+a.Issuer != config.GoogleIssuer {
 		return true
 	}
-	_, domain, _ := strings.Cut(email, "@")
+	domain := emailDomain(email)
 	if domain == "gmail.com" || domain == "googlemail.com" {
 		return true
 	}
 	hd, _ := a.Claims["hd"].(string)
 	return strings.ToLower(hd) == domain
+}
+
+func trustedInvitationDomain(g config.AuthGate, email string) bool {
+	return g.Identity != nil && slices.Contains(g.Identity.InvitationDomains, emailDomain(email))
+}
+
+// emailDomain is the domain of an address normalEmail returned.
+func emailDomain(email string) string {
+	_, domain, _ := strings.Cut(email, "@")
+	return domain
 }
 
 // ---- the sweep ----
@@ -287,6 +311,9 @@ func (s *Server) handleEndGateInvitation(w http.ResponseWriter, r *http.Request)
 		writeJSONError(w, http.StatusInternalServerError, "invitation_end_failed", err.Error())
 		return
 	}
+	if !s.mayManageInvited(w, ctx, inv.Subject) {
+		return
+	}
 	if _, ok := s.holdManagerToFloorTarget(w, ctx, caller, nil, tenant, inv.Subject, "end_gate_invitation", false); !ok {
 		return
 	}
@@ -348,11 +375,18 @@ func (s *Server) handleCreateGateInvitation(w http.ResponseWriter, r *http.Reque
 	n := store.GateInvitationNew{Invitation: store.GateInvitationRow{TenantID: tenant, CreatedBy: principalSubject(ctx),
 		IssuedByManager: caller == gateCallerManager, CreatedAt: now}}
 	inv := &n.Invitation
-	if inv.Gate, ok = s.invitingGate(w, req.Gate, tenant); !ok {
+	gate, ok := s.invitingGate(w, req.Gate, tenant)
+	if !ok {
 		return
 	}
+	inv.Gate = gate.Name
 	if inv.EmailNorm, ok = normalEmail(req.Email); !ok {
 		writeJSONError(w, http.StatusBadRequest, "invalid_email", "email must be one address")
+		return
+	}
+	if gate.OIDC != nil && gate.OIDC.Preset != config.OIDCPresetGoogle && !trustedInvitationDomain(gate, inv.EmailNorm) {
+		writeJSONError(w, http.StatusBadRequest, "email_domain_not_allowed",
+			"this gate's provider is not trusted for that address's domain (identity_map.invitation_domains)")
 		return
 	}
 	if inv.Note, ok = guestNote(w, req.Note); !ok {
@@ -370,7 +404,7 @@ func (s *Server) handleCreateGateInvitation(w http.ResponseWriter, r *http.Reque
 		writeJSONError(w, http.StatusBadRequest, "invalid_body", "name the user with subject, or make one with create, not both")
 		return
 	case req.Create != nil:
-		ok = s.invitedNewUser(w, ctx, caller, *req.Create, &n)
+		ok = s.invitedNewUser(w, ctx, caller, gate, *req.Create, &n)
 	default:
 		inv.Subject = req.Subject
 		ok = s.invitableUser(w, ctx, caller, *inv)
@@ -431,19 +465,19 @@ func (s *Server) createInvitation(w http.ResponseWriter, ctx context.Context, n 
 // invitingGate checks that name is a gate that takes invitations into tenant.
 // One that can land nobody there takes none for it, which also keeps "this
 // address is invited already" from an operator the gate is not for.
-func (s *Server) invitingGate(w http.ResponseWriter, name, tenant string) (string, bool) {
+func (s *Server) invitingGate(w http.ResponseWriter, name, tenant string) (config.AuthGate, bool) {
 	name = strings.TrimSpace(name)
 	g, ok := s.configuredGate(name)
 	if !ok {
 		writeJSONError(w, http.StatusNotFound, "unknown_gate", "no such sign-in gate")
-		return "", false
+		return config.AuthGate{}, false
 	}
 	if g.Identity == nil || !g.Identity.Invitations || !g.Identity.LandsIn(tenant) {
 		writeJSONError(w, http.StatusBadRequest, "gate_takes_no_invitations",
 			"this gate takes no invitations for this tenant (identity_map.invitations)")
-		return "", false
+		return config.AuthGate{}, false
 	}
-	return g.Name, true
+	return g, true
 }
 
 func invitationExpiry(w http.ResponseWriter, asked *time.Time, now time.Time) (time.Time, bool) {
@@ -514,9 +548,21 @@ func (s *Server) refusesNamedSubject(w http.ResponseWriter, gate, subject string
 	return true
 }
 
+// mayManageInvited asks the caller's access-control set about the one user an
+// invitation is for, as every /v1/_users/{subject} route does. The route gate
+// could not: these paths do not name the user, so it asked about users in
+// general, which a rule on one user does not answer.
+func (s *Server) mayManageInvited(w http.ResponseWriter, ctx context.Context, subject string) bool {
+	if refusal := s.aclAsk(ctx, authz.Surface{Action: "manage", Type: "principal", Name: "user:" + subject}); refusal != nil {
+		writeACLReply(w, *refusal)
+		return false
+	}
+	return true
+}
+
 // invitableUser checks that inv's user exists and can be bound at its gate.
 func (s *Server) invitableUser(w http.ResponseWriter, ctx context.Context, caller gateCaller, inv store.GateInvitationRow) bool {
-	if s.refusesNamedSubject(w, inv.Gate, inv.Subject) {
+	if s.refusesNamedSubject(w, inv.Gate, inv.Subject) || !s.mayManageInvited(w, ctx, inv.Subject) {
 		return false
 	}
 	u, err := s.store.UserGet(ctx, inv.TenantID, inv.Subject)
@@ -555,7 +601,11 @@ func (s *Server) invitableUser(w http.ResponseWriter, ctx context.Context, calle
 
 // invitedNewUser fills n with the user the call makes: isolated unless asked
 // otherwise, as a gate makes one. A website's credential makes nothing more.
-func (s *Server) invitedNewUser(w http.ResponseWriter, ctx context.Context, caller gateCaller, req createInvitationUser, n *store.GateInvitationNew) bool {
+//
+// The user is active: an operator's own invitation is the approval. Not a
+// website's on a gate whose new users wait for one; there it is pending, as
+// its password-gate invites are (redeemedUserStatus).
+func (s *Server) invitedNewUser(w http.ResponseWriter, ctx context.Context, caller gateCaller, g config.AuthGate, req createInvitationUser, n *store.GateInvitationNew) bool {
 	inv := &n.Invitation
 	inv.Subject = strings.TrimSpace(req.Subject)
 	if inv.Subject == "" {
@@ -571,6 +621,11 @@ func (s *Server) invitedNewUser(w http.ResponseWriter, ctx context.Context, call
 	}
 	if !connector.ValidUserID(inv.Subject) {
 		writeJSONError(w, http.StatusBadRequest, "invalid_subject", "create.subject may hold letters, digits and _-:.@| only")
+		return false
+	}
+	// Asked here too, unlike by POST /v1/_users: nobody makes an active user
+	// this way whom they could not approve.
+	if !s.mayManageInvited(w, ctx, inv.Subject) {
 		return false
 	}
 	mode := strings.TrimSpace(req.AccessMode)
@@ -592,7 +647,11 @@ func (s *Server) invitedNewUser(w http.ResponseWriter, ctx context.Context, call
 		return false
 	}
 	n.Groups = groups
-	n.User = &store.UserRow{TenantID: inv.TenantID, Subject: inv.Subject, AccessMode: mode, Status: "active",
+	status := "active"
+	if caller == gateCallerManager && g.Identity.NewUser.Status == store.UserStatusPending {
+		status = store.UserStatusPending
+	}
+	n.User = &store.UserRow{TenantID: inv.TenantID, Subject: inv.Subject, AccessMode: mode, Status: status,
 		CreatedAt: inv.CreatedAt, CreatedBy: inv.CreatedBy}
 	if b := s.floorNewUserBudget(); b != nil {
 		n.Budget = &store.TokenLimitRow{SoftLimit: b.SoftLimit, HardLimit: b.HardLimit, UpdatedBy: inv.CreatedBy}

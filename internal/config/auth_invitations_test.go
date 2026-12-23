@@ -1,6 +1,7 @@
 package config
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -11,16 +12,21 @@ func TestResolveAuth_GateInvitations(t *testing.T) {
 	anyGoogle := func(m AuthIdentityMapConfig) AuthGateConfig {
 		return AuthGateConfig{Preset: "google", AuthGateOAuthConfig: AuthGateOAuthConfig{AllowAnyAccount: true}, IdentityMap: &m}
 	}
-	entra := func(subject string) AuthGateConfig {
-		return AuthGateConfig{Preset: "entra", AllowedTIDs: []string{"11111111-2222-3333-4444-555555555555"},
-			IdentityMap: &AuthIdentityMapConfig{Tenant: "acme", Subject: subject, Invitations: true}}
+	on := func(preset string, domains ...string) AuthGateConfig {
+		return AuthGateConfig{Preset: preset, Issuer: "https://idp.example/realms/acme",
+			IdentityMap: &AuthIdentityMapConfig{Tenant: "acme", Invitations: true, InvitationDomains: domains}}
 	}
+	entra := on("entra", "corp.example")
+	entra.Issuer, entra.AllowedTIDs = "", []string{"11111111-2222-3333-4444-555555555555"}
+	unused := on("generic", "corp.example")
+	unused.IdentityMap.Invitations = false
+	google := anyGoogle(AuthIdentityMapConfig{Tenant: "acme", Invitations: true, InvitationDomains: []string{"corp.example"}})
 	for name, g := range map[string]AuthGateConfig{
 		"any google account, known": anyGoogle(AuthIdentityMapConfig{Tenant: "acme", Provision: ProvisionKnown, Invitations: true}),
 		"any google account, auto and pending": anyGoogle(AuthIdentityMapConfig{Tenant: "acme", Provision: ProvisionAuto, Invitations: true,
 			NewUser: &AuthNewUserConfig{Status: UserStatusPending}}),
-		"entra on oid": entra("oid"),
-		"entra on sub": entra(""),
+		"generic with its domains":  on("generic", "corp.example"),
+		"keycloak with its domains": on("keycloak", "corp.example", "Other.Example"),
 	} {
 		c := oidcConfig(t, "", g)
 		if err := resolveAuth(c); err != nil {
@@ -41,7 +47,17 @@ func TestResolveAuth_GateInvitations(t *testing.T) {
 	}{
 		"keyed on the address": {anyGoogle(AuthIdentityMapConfig{Tenant: "acme", Subject: "email", SubjectClaimImmutable: true, Invitations: true}),
 			"the provider's own id"},
-		"provision never": {anyGoogle(AuthIdentityMapConfig{Tenant: "acme", Provision: ProvisionNever, Invitations: true}), "provision: never"},
+		// Such a provider can call any address verified.
+		"generic without domains":    {on("generic"), "invitation_domains"},
+		"keycloak without domains":   {on("keycloak"), "invitation_domains"},
+		"auth0 without domains":      {on("auth0"), "invitation_domains"},
+		"okta without domains":       {on("okta"), "invitation_domains"},
+		"not a domain":               {on("generic", "*.example"), "is not a domain"},
+		"an address for a domain":    {on("generic", "a@corp.example"), "is not a domain"},
+		"entra verifies no address":  {entra, "entra"},
+		"google with domains":        {google, "does not apply to preset google"},
+		"domains with nothing to do": {unused, "applies only with invitations"},
+		"provision never":            {anyGoogle(AuthIdentityMapConfig{Tenant: "acme", Provision: ProvisionNever, Invitations: true}), "provision: never"},
 		// Loosens nothing: a stranger still may not make a working user.
 		"any account, auto and active": {anyGoogle(AuthIdentityMapConfig{Tenant: "acme", Provision: ProvisionAuto, Invitations: true}),
 			"allow_any_account"},
@@ -49,6 +65,10 @@ func TestResolveAuth_GateInvitations(t *testing.T) {
 		if err := resolveAuth(oidcConfig(t, "", tc.g)); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v, want an error naming %q", name, err, tc.want)
 		}
+	}
+	c = oidcConfig(t, "", on("generic", " Corp.EXAMPLE "))
+	if err := resolveAuth(c); err != nil || !slices.Equal(c.ResolvedAuth.Gates[0].Identity.InvitationDomains, []string{"corp.example"}) {
+		t.Errorf("domains = %v, %v; want lower-cased", c.ResolvedAuth.Gates, err)
 	}
 	oauth := oauthGateConfig(t, AuthGateConfig{Preset: "github", AuthGateOAuthConfig: AuthGateOAuthConfig{AllowAnyAccount: true},
 		IdentityMap: &AuthIdentityMapConfig{Tenant: "acme", Invitations: true}})
