@@ -362,3 +362,30 @@ func TestParseStoredFeeds_RoundTrips(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestParseFeeds_StoreSources(t *testing.T) {
+	const doc, sql = `"document":{"scope":"user","chunk_id":"c1"}`, `"sql":{"scope":"user","query":"SELECT 1 AS a"}`
+	for body, want := range map[string]string{
+		doc:                    "",
+		doc + `,"every_s":10`:  "",
+		sql + `,"every_s":10`:  "",
+		sql:                    "every_s must be 10",
+		sql + `,"every_s":5`:   "every_s must be 10",
+		doc + `,"every_s":2`:   "every_s must be 5",
+		doc + "," + sql:        "more than one source",
+		doc + `,"path":"x"`:    "path is a route feed's",
+		doc + `,"replay":true`: "replay a channel feed's",
+		`"document":{"scope":"run","chunk_id":"c1"}`:         "document needs scope",
+		`"sql":{"scope":"user","query":" "},"every_s":10`:    "sql needs scope",
+		`"document":{"scope":"user","chunk_id":"c1","at":1}`: "unknown field",
+	} {
+		feeds, err := ParseFeeds([]byte(`{"a":{`+body+`,"pick":"/x","into":"/x"}}`), FeedOptions{MinIntervalS: 5})
+		if want == "" {
+			if err != nil || !feeds["a"].Polls() || feeds["a"].EveryS < 5 {
+				t.Errorf("%s: %+v, %v", body, feeds["a"], err)
+			}
+		} else if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: err = %v, want %q", body, err, want)
+		}
+	}
+}

@@ -64,6 +64,14 @@ func (s *Surface) prepareFeeds(ctx context.Context, row store.WorkspaceRow, raw 
 			out[name] = fluid.StoredFeed{Feed: f, Source: src}
 			continue
 		}
+		if f.FromStore() {
+			src, refusal, ok := s.prepareStoreFeed(ctx, name, f)
+			if !ok {
+				return nil, refusal, false
+			}
+			out[name] = fluid.StoredFeed{Feed: f, Source: src}
+			continue
+		}
 		if f.Polls() {
 			if !slices.Contains(row.Egress, f.Route) {
 				return nil, workspaceRefusal("no_route", fmt.Sprintf("feed %s: workspace %q holds no route %q; a route feed uses only the routes its workspace was opened with", name, row.Name, f.Route)), false
@@ -108,12 +116,18 @@ func (s *Surface) prepareMCPFeed(ctx context.Context, name string, f fluid.Feed)
 	if desc.DeclaresDestructive() {
 		return fluid.FeedSource{}, workspaceRefusal("destructive", fmt.Sprintf("feed %s: server %q declares %s destructive (destructiveHint); a feed repeats its call, so it calls no such tool", name, f.MCP.Server, f.MCP.Tool)), false
 	}
+	return feedToolSource(ctx, tool), tools.Result{}, true
+}
+
+// feedToolSource is the source of a feed read with tool, as the declaring
+// run.
+func feedToolSource(ctx context.Context, tool string) fluid.FeedSource {
 	src := fluid.FeedSource{Tool: tool, Agent: tools.AgentName(ctx)}
-	if eff := pol.ACL; eff != nil {
+	if eff := tools.PolicyOf(ctx).ACL; eff != nil {
 		s := eff.Subject
 		src.ACL = &fluid.FeedACLSubject{TenantID: s.TenantID, ID: s.ID, Groups: slices.Clone(s.Groups), TokenDefID: s.TokenDefID, Class: s.Class}
 	}
-	return src, tools.Result{}, true
+	return src
 }
 
 // unresolvedFeedRoutes is, for the routes feeds poll that row holds, why
@@ -124,7 +138,7 @@ func (s *Surface) prepareMCPFeed(ctx context.Context, name string, f fluid.Feed)
 func (s *Surface) unresolvedFeedRoutes(ctx context.Context, row store.WorkspaceRow, feeds map[string]fluid.Feed) (map[string]string, tools.Result, bool) {
 	var names []string
 	for _, f := range feeds {
-		if f.Polls() && slices.Contains(row.Egress, f.Route) && !slices.Contains(names, f.Route) {
+		if f.Route != "" && slices.Contains(row.Egress, f.Route) && !slices.Contains(names, f.Route) {
 			names = append(names, f.Route)
 		}
 	}

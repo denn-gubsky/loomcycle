@@ -128,6 +128,23 @@ The result is the tool's `structuredContent`, else its first text block, which m
 
 **Failures** are status, as for any feed: one line such as `the tool answered an error`, `the tool's result is not JSON`, `the tool did not answer in time`, `MCP server "flights" could not be reached`, or a credential the feed does not carry. The line never carries the server's URL, the call's arguments or a credential.
 
+### Document and SQL feeds: the runtime reads its own store (RFC IR)
+
+```json
+{"op": "feeds", "workspace": "shop", "feeds": {
+  "notes": {"document": {"scope": "user", "chunk_id": "…"}, "every_s": 60,
+            "pick": {"text": "/body", "at": "/revision"}, "into": "/notes"},
+  "orders": {"sql": {"scope": "user", "query": "SELECT id, total FROM orders ORDER BY id DESC LIMIT 20"}, "every_s": 30,
+             "pick": "/rows", "into": "/orders"}}}
+```
+
+- **`document`** reads one chunk as `Document op=get_chunk` answers it: pick `/body`, `/title`, `/revision`, `/status`, `/fields/…`. `every_s` may be left out (the operator's floor).
+- **`sql`** runs one read-only query and answers `{"rows": [{column: value}], "more": bool}`, at most 1000 rows. `every_s` is at least 10. Values and column names follow a [table's query](live-data.md); two columns of one name are refused. What a feed picks is at most 16 KiB, so select few rows and columns.
+- **Authority.** Declaring reads the source once as your run: the `Document` or `Memory` tool, its hooks, and the scopes and document rules those tools hold a call to (`sql_scopes` for a query). A read that is refused then refuses the feed. Later reads run as the surface's tenant and user and your agent, on that one scope, after your caller's access-control rules are read again. The tool's hooks, and a later change of the agent's definition, are not asked again: redeclare or remove the feed.
+- **When it reads.** As a route feed polls: once when declared, then every `every_s` while the page is watched, within `workspace.surface.max_feed_calls`.
+- **Who sees it.** Everybody the surface is shared with sees what is picked. Like any feed, it needs `with_feeds` on a shared surface.
+- **Failures** say only what failed, never the chunk or the query.
+
 ### Worked example: a live match board
 
 A board that two sources keep current while its agent does nothing: a collector agent run every minute, and a webhook that pushes ticker updates. Neither source knows the board exists; each publishes on a channel, and the board's feeds read the channels.
